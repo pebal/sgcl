@@ -34,9 +34,9 @@ and on any third thread a snapshot of no particular moment; it is exact once the
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -58,6 +58,6 @@ Output:
 
 ## See also
 
-- [empty](empty.md), [full](full.md): the size against zero and the capacity
+- [empty](../mixin/bounded_queue/empty.md), [full](../mixin/bounded_queue/full.md): the size against zero and the capacity
 - [capacity](capacity.md): the number of cells
 - [sgcl::concurrent::spsc_queue\<T\>](README.md)

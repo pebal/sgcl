@@ -32,8 +32,8 @@ The pointer keeps nothing alive: it is valid while the slice, or another holder 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <cstdio>
 
 using namespace sgcl;

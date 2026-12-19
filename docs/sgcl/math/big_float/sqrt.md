@@ -27,8 +27,8 @@ One integer square root of a number of about twice the precision.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 using namespace sgcl;
 

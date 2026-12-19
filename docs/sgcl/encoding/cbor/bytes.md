@@ -3,7 +3,7 @@
 # sgcl::encoding::cbor::bytes
 
 ```cpp
-static cbor bytes(const slice<const byte>& b) noexcept;
+static cbor bytes(span<const byte> b) noexcept;
 ```
 
 A byte string of a copy of the bytes (major type 2): a key, a hash, an image — what JSON writes in base64.
@@ -29,8 +29,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -14,8 +14,10 @@
 // fixed key and certificate.
 //
 //   tests/fuzz/run.sh tests/crypto/fuzz/cms_fuzz.cpp 300
-#include "sgcl/core/rooted.h"
-#include "tests/crypto/fuzz/cms_fixed.h"
+#include <tests/expected_access.h>
+#include <tests/fuzz/input.h>
+#include <sgcl/core/box.h>
+#include <tests/crypto/fuzz/cms_fixed.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -33,18 +35,22 @@ namespace {
 }
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
-    static const rooted<cms_fuzz::Fixed> fixed(std::in_place);
-    const slice<const byte> input(reinterpret_cast<const byte*>(data), size);
+    static const box<cms_fuzz::Fixed> fixed(std::in_place);
+    const span<const byte> input(reinterpret_cast<const byte*>(data), size);
+    // the forms that keep (they parse through asn1::parse) read a slice of a
+    // buffer of exactly the input's size (DESIGN 826, 832)
+    const sgcl_fuzz::exact exact(data, size);
+    const slice<const byte> owned = exact.bytes();
     const auto vo = fixed->options();
-    if (auto v = cms::verify(input, vo)) {
+    if (auto v = cms::verify(owned, vo)) {
         check(!v->signer.empty() && v->signer[0] == fixed->cert, "a SignedData verified by another signer than the root");
     }
-    (void)cms::verify_detached(input, input, vo);
-    (void)cms::decrypt(input, fixed->cert, fixed->key);
+    (void)cms::verify_detached(owned, input, vo);
+    (void)cms::decrypt(owned, fixed->cert, fixed->key);
     (void)crypto::smime::verify(input, vo);
     (void)crypto::smime::decrypt(input, fixed->cert, fixed->key);
     if (size <= 2048) {
-        auto sd = cms::sign(input, fixed->cert, fixed->key);
+        auto sd = value_of(cms::sign(input, fixed->cert, fixed->key));
         auto v = cms::verify(sd, vo);
         check(v && v->content == vector<byte>(input.data(), input.data() + size), "a content signed does not verify to itself");
         sgcl::crypto::x509::chain to;

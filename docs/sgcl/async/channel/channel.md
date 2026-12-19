@@ -42,8 +42,8 @@ itself; a larger one is an array of its own, a power of two of slots at least `c
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

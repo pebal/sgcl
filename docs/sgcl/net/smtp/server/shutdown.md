@@ -3,14 +3,18 @@
 # sgcl::net::smtp::server::shutdown, async_shutdown
 
 ```cpp
-void shutdown() const;
-async::task<> async_shutdown() const noexcept;
+void shutdown() const;                            // (1), from net::mixin::server
+async::task<> async_shutdown() const noexcept;    // (2)
 ```
 
 Gracefully: the listeners closed, the sessions waiting for a command closed, the others answered 421 after the
 command they are in; returns when all of them have ended.
 
+A connection accepted but not yet started when `shutdown` begins is closed without a greeting (no 220).
+
 `shutdown` waits on the calling thread; a task awaits `async_shutdown`.
+
+(1) comes from [net::mixin::server](../../mixin/server/shutdown.md), the form for a thread: (2) waited for.
 
 ## Parameters
 
@@ -26,17 +30,17 @@ As long as the sessions take.
 
 ## Exceptions
 
-- `shutdown`: `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- `async_shutdown`: none.
+- (1) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
+- (2) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
-#include "sgcl/net/smtp.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
+#include <sgcl/net/smtp.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

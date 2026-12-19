@@ -34,9 +34,9 @@ are destroyed by the collector, as an erased element always is.
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

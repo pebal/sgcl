@@ -3,7 +3,7 @@
 # sgcl::io::set_terminal_size
 
 ```cpp
-#include "sgcl/io/terminal.h"   // or "sgcl/io.h"
+#include <sgcl/io/terminal.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
     expected<void, error> set_terminal_size(int fd, const terminal_size& size) noexcept;
@@ -37,7 +37,7 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

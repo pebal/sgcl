@@ -28,14 +28,16 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    auto key = crypto::jose::jwk::symmetric("a secret of thirty-two bytes ...", {.kid = "s1"});
-    auto token = crypto::jose::jws::sign_json("hello", crypto::jose::jwk_set{key});
+    auto key = crypto::jose::jwk::symmetric(
+        crypto::secret_text("a secret of thirty-two bytes ...").as_span(), {.kid = "s1"});
+    auto token =
+        crypto::jose::jws::sign_json(string("hello").as_span(), crypto::jose::jwk_set{key});
     auto j = crypto::jose::jws::parse(token);
     println("{}", string(j->unverified_payload()));
 }

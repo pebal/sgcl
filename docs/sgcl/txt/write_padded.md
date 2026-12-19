@@ -3,7 +3,7 @@
 # sgcl::txt::write_padded
 
 ```cpp
-#include "sgcl/txt/format.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/format.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     constexpr void write_padded(format_sink& out, std::string_view text,
@@ -40,8 +40,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

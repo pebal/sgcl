@@ -3,10 +3,17 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-#include "tests/types.h"
+#include <tests/types.h>
+#include <tests/common/temp_dir.h>
+#include <tests/common/linearity.h>
+#include <tests/common/memory_meter.h>
 
+#include <cstdio>
 #include <string>
 #include <string_view>
+#include <vector>
+
+#include <unistd.h>
 
 namespace {
     using namespace sgcl::io;
@@ -55,6 +62,23 @@ TEST(IoPath_Tests, Clean) {
     EXPECT_EQ(v(path::clean("abc/./../def")), "def");
     EXPECT_EQ(v(path::clean("abc//./../def")), "def");
     EXPECT_EQ(v(path::clean("abc/../../././../def")), "../../def");
+}
+
+TEST(IoPath_Tests, CleanGivesACleanPathBack) {
+    // a clean path is the same string, no copy; any other one cleaned, and
+    // its cleaning clean (a second clean the same string)
+    for (const char* text : {".", "/", "..", "../..", "../../a", "a", "a/b", "/a/b", "/a/b/c.txt", ".hidden", "a/..b", "a/b..", "...", "a/.../b"}) {
+        const sgcl::string p(text);
+        const sgcl::string c = path::clean(p);
+        EXPECT_EQ(v(c), text);
+        EXPECT_EQ(c.data(), p.data()) << text;
+    }
+    for (const char* text : {"", "./", "./a", "a/.", "a/./b", "a//b", "a/", "//a", "/..", "/../a", "a/..", "a/../..", "../a/..", "a/b/../c", "/a/./b/"}) {
+        const sgcl::string c = path::clean(text);
+        const sgcl::string again = path::clean(c);
+        EXPECT_EQ(again.data(), c.data()) << text;
+        EXPECT_NE(v(c), text);
+    }
 }
 
 TEST(IoPath_Tests, JoinBaseDirExtStemSplit) {
@@ -174,7 +198,7 @@ TEST(IoPath_Tests, Match) {
 }
 
 TEST(IoPath_Tests, Glob) {
-    auto d = make_temp_dir({}, "sgcl-glob-*");
+    auto d = make_temp_dir(sgcl_test::temp_root_str(), "sgcl-glob-*");
     ASSERT_TRUE(d);
     string dir = *d;
     ASSERT_TRUE(io::mkdir_all(path::join(dir, "a/x")));
@@ -196,6 +220,13 @@ TEST(IoPath_Tests, Glob) {
     ASSERT_EQ(g->size(), 0u);
     g = path::glob(dir + "/nodir/*");
     ASSERT_EQ(g->size(), 0u);
+    // a link whose target is gone is a name that is there (Go's Lstat; audit io-slog 17)
+    ASSERT_EQ(::symlink("nowhere", (dir + "/dangling").c_str()), 0);
+    g = path::glob(dir + "/dangling");
+    ASSERT_EQ(g->size(), 1u);
+    EXPECT_EQ((*g)[0], dir + "/dangling");
+    g = path::glob(dir + "/dang*");
+    ASSERT_EQ(g->size(), 1u);
     auto bad = path::glob("src/[");   // the operation is glob's own, the pattern its path
     ASSERT_FALSE(bad);
     EXPECT_EQ(bad.error().code(), make_error_code(errc::invalid_pattern));
@@ -223,4 +254,276 @@ TEST(IoPath_Tests, IsLocalAndUnder) {
     ASSERT_FALSE(escaped);
     EXPECT_EQ(escaped.error().code(), io::errc::insecure_path);
     EXPECT_FALSE(path::under("public", "/etc/passwd"));
+}
+
+// fix-glob-dos: one element against a name as the matching was before, a
+// backtracking to the last '*' at each failure (sgcl/io/path.cpp at
+// a6df0142f), the model of the tests below: |pattern| x |name| steps for a
+// '*' before a long part that fails at its end
+namespace {
+sgcl::optional<bool> model_match_element(std::string_view pat, std::string_view name) {
+        size_t p = 0, n = 0;
+        size_t star_p = std::string_view::npos, star_n = 0;
+        while (n < name.size() || p < pat.size()) {
+            if (p < pat.size()) {
+                char c = pat[p];
+                if (c == '*') {
+                    star_p = ++p;
+                    star_n = n;
+                    continue;
+                }
+                if (n < name.size()) {
+                    auto [nc, nl] = sgcl::utf8::decode(name, n);
+                    if (c == '?') {
+                        ++p;
+                        n += nl;
+                        continue;
+                    }
+                    if (c == '[') {
+                        size_t q = p + 1;
+                        bool negate = false;
+                        if (q < pat.size() && (pat[q] == '^' || pat[q] == '!')) {
+                            negate = true;
+                            ++q;
+                        }
+                        bool matched = false;
+                        bool any = false;
+                        for (;;) {
+                            if (q >= pat.size()) {
+                                return sgcl::nullopt;
+                            }
+                            if (pat[q] == ']' && any) {
+                                break;
+                            }
+                            auto range_end = [&](size_t& at) -> sgcl::optional<char32_t> {
+                                if (pat[at] == '\\') {
+                                    if (++at >= pat.size()) {
+                                        return sgcl::nullopt;
+                                    }
+                                }
+                                auto [cp, len] = sgcl::utf8::decode(pat, at);
+                                at += len;
+                                return cp;
+                            };
+                            auto lo = range_end(q);
+                            if (!lo) {
+                                return sgcl::nullopt;
+                            }
+                            char32_t hi = *lo;
+                            if (q + 1 < pat.size() && pat[q] == '-' && pat[q + 1] != ']') {
+                                ++q;
+                                auto h = range_end(q);
+                                if (!h) {
+                                    return sgcl::nullopt;
+                                }
+                                hi = *h;
+                            }
+                            if (*lo > hi) {
+                                return sgcl::nullopt;
+                            }
+                            if (*lo <= nc && nc <= hi) {
+                                matched = true;
+                            }
+                            any = true;
+                        }
+                        if (matched != negate) {
+                            p = q + 1;
+                            n += nl;
+                            continue;
+                        }
+                    } else {
+                        if (c == '\\') {
+                            if (++p >= pat.size()) {
+                                return sgcl::nullopt;
+                            }
+                        }
+                        auto [pc, pl] = sgcl::utf8::decode(pat, p);
+                        // An invalid byte decodes as U+FFFD on both sides:
+                        // it matches only the same byte, not another one
+                        if (pc == nc && pl == nl && (pc != sgcl::utf8::replacement || pl != 1 || pat[p] == name[n])) {
+                            p += pl;
+                            n += nl;
+                            continue;
+                        }
+                    }
+                }
+            }
+            if (star_p != std::string_view::npos && star_n < name.size()) {
+                p = star_p;
+                star_n += sgcl::utf8::decode(name, star_n).second;
+                n = star_n;
+                continue;
+            }
+            return false;
+        }
+        return true;
+    }
+
+}
+
+// fix-glob-dos (the third path the fuzz finding of glob led to): an element
+// "*" + "a" x k + "b" against a name of n "a" was tried from each of the
+// name's characters to the "b": a pattern of 4000 characters and a name of
+// 500 000 took 4.3 s. Past 4 steps a byte of the two the parts between the
+// '*' are matched in place, linear. Counted as the processor's
+// instructions, the pattern and the name growing together (the old ratio
+// at 4n: 16); a '?' and a class in the part looked for, which is then
+// looked for by its blocks of literals and a test of the class at the
+// places they agree on
+TEST(IoPath_Tests, StarBeforeALongPartIsLinear) {
+    struct Input {
+        sgcl::string pattern;
+        sgcl::string name;
+    };
+    auto gen = [](const char* front, const char* back) {
+        return [=](size_t n) {
+            return Input{sgcl::string(std::string(front) + std::string(n / 4, 'a') + back), sgcl::string(std::string(n, 'a'))};
+        };
+    };
+    auto f = [](const Input& in) { return value_of(path::match(in.pattern, in.name)); };
+    const linearity::Options o{.n = 2000, .max_n = 1u << 16};   // names within the 64 KiB a subject may have
+    EXPECT_LINEAR(gen("*", "b"), f, o);
+    EXPECT_LINEAR(gen("*a?", "b*"), f, o);
+    EXPECT_LINEAR(gen("*[ab]", "b*a"), f, o);
+    EXPECT_LINEAR(gen("*?*", "b*"), f, o);
+    // the answers: the part found, and not
+    auto m = [](const std::string& p, const std::string& n) { return value_of(path::match(sgcl::string(p), sgcl::string(n))); };
+    const std::string k(1000, 'a'), a3(3000, 'a');
+    EXPECT_TRUE(m("*" + k + "b", a3 + "b"));
+    EXPECT_FALSE(m("*" + k + "b", a3));
+    EXPECT_TRUE(m("*a?" + k + "b*", a3 + "b"));
+    EXPECT_FALSE(m("*a?" + k + "b*", a3 + "xb"));
+    EXPECT_TRUE(m("*a[!a]" + k + "b*a", a3 + "b" + k + "ba"));
+    EXPECT_FALSE(m("*a[!a]" + k + "b*a", a3 + "a" + k + "ba"));
+}
+
+// fix-glob-dos: the parts between two '*' hold at most 64 '?' and classes
+// (each one more is a pass over the name more); the first and the last
+// part, matched in place, any number; a separator begins a new element
+TEST(IoPath_Tests, WildcardsBetweenTwoStarsAreBounded) {
+    static_assert(path::detail::MaxSegmentWildcards == 64);
+    auto qs = [](size_t n) { return std::string(n, '?'); };
+    auto m = [](const std::string& p, const std::string& n) { return path::match(sgcl::string(p), sgcl::string(n)); };
+    EXPECT_TRUE(m("*" + qs(64) + "*", "a"));
+    auto refused = m("*" + qs(65) + "*", "a");
+    ASSERT_FALSE(refused);
+    EXPECT_EQ(refused.error().code(), make_error_code(errc::invalid_pattern));
+    EXPECT_FALSE(m("*" + qs(32) + "[a]" + qs(32) + "*", "a"));          // a class is one of them
+    EXPECT_TRUE(m("*" + qs(32) + "*" + qs(64) + "*", "a"));            // each part between two '*' on its own
+    EXPECT_TRUE(m(qs(1000) + "*" + qs(1000), "a"));                     // the first and the last: any number
+    EXPECT_TRUE(m("*" + qs(64) + "*/*" + qs(64) + "*", "a/b"));        // each element on its own
+    EXPECT_FALSE(m("*" + qs(64) + "*/*" + qs(65) + "*", "a/b"));
+    EXPECT_TRUE(m("*" + std::string(10000, 'a') + "*", "a"));          // literals: any number
+    EXPECT_TRUE(m("*\\?" + qs(64) + "*", "a"));                         // an escaped '?' is a literal
+    EXPECT_TRUE(m("*[?*]" + qs(63) + "*", "a"));                        // '?' and '*' in a class are its characters
+    EXPECT_TRUE(value_of(m("*" + qs(64) + "*", std::string(64, 'x'))));
+    EXPECT_FALSE(value_of(m("*" + qs(64) + "*", std::string(63, 'x'))));
+    EXPECT_FALSE(path::detail::match_element_linear("*" + qs(65) + "*", "a"));
+}
+
+// fix-glob-dos: match_element (backtracking, then the parts in place past
+// its share) and match_element_linear answer as the model, over patterns
+// of literals ("a", "b", "é", an invalid byte), '?', classes ("[ab]",
+// "[!a]", "[a-é]", "[\x80]") and '*', against names of the same
+// characters; mostly "a" in some rounds, so that the backtracking passes
+// its share and the parts are looked for in place
+TEST(IoPath_Tests, MatchElementAnswersAsTheBacktracking) {
+    // (review: top-level escapes, several and overlapping ranges, ']' first, '^')
+    const char* atoms[] = {"a", "b", "\xc3\xa9", "\x80", "?", "[ab]", "[!a]", "[a-\xc3\xa9]", "[\\\x80]", "*",
+                           "\\*", "\\?", "\\[", "\\a", "[a-cb-d]", "[a-bx-z]", "[]a]", "[^a]", "[^]b]", "[\\]]", "**"};
+    constexpr uint64_t atom_count = sizeof atoms / sizeof atoms[0];
+    const char* chars[] = {"a", "b", "\xc3\xa9", "\x80", "\xc3", "]", "*", "?", "[", "c", "x", "z"};
+    constexpr uint64_t char_count = sizeof chars / sizeof chars[0];
+    uint64_t state = 0x2545F4914F6CDD1Dull;
+    auto next = [&](uint64_t bound) {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        return state % bound;
+    };
+    size_t matched = 0, total = 0;
+    for (int round = 0; round < 20000; ++round) {
+        const uint64_t other = uint64_t(1) << next(6);   // a character other than "a" one time in 1 to 32
+        std::string pat, name;
+        const size_t pn = 1 + next(40), nn = next(120);
+        for (size_t i = 0; i < pn; ++i) {
+            pat += next(other) == 0 || next(4) == 0 ? atoms[next(atom_count)] : "a";
+        }
+        for (size_t i = 0; i < nn; ++i) {
+            name += next(other) == 0 ? chars[next(char_count)] : "a";
+        }
+        const auto model = model_match_element(pat, name);
+        ASSERT_TRUE(model.has_value()) << pat;
+        EXPECT_EQ(path::detail::match_element(pat, name), model) << pat << " " << name;
+        if (path::detail::valid_pattern(pat)) {
+            EXPECT_EQ(path::detail::match_element_linear(pat, name), model) << pat << " " << name;
+        }
+        matched += *model;
+        ++total;
+    }
+    std::printf("fix-glob-dos: %zu of %zu matched\n", matched, total);
+    EXPECT_GT(matched, 200u);   // 269 of this sequence: both answers seen
+    EXPECT_LT(matched, 19800u);
+}
+
+// DESIGN 603: a name longer than 64 KiB (detail::MaxMatchSubject) is not a
+// path and matches nothing (no error: the pattern is well formed), refused
+// before anything of it is read; a malformed pattern is still the error
+TEST(IoPath_Tests, NamesPast64KiBMatchNothing) {
+    constexpr size_t most = path::detail::MaxMatchSubject;
+    static_assert(most == 65536);
+    EXPECT_TRUE(value_of(path::match("*", sgcl::string(std::string(most, 'a')))));
+    auto past = path::match("*", sgcl::string(std::string(most + 1, 'a')));
+    ASSERT_TRUE(past);
+    EXPECT_FALSE(*past);
+    std::string deep;
+    while (deep.size() + 2 <= most) {
+        deep += deep.empty() ? "a" : "/a";
+    }
+    std::string pattern;
+    for (size_t i = 0; i < deep.size(); i += 2) {
+        pattern += i ? "/?" : "?";
+    }
+    EXPECT_TRUE(value_of(path::match(sgcl::string(pattern), sgcl::string(deep))));
+    EXPECT_FALSE(path::match("[", sgcl::string(std::string(most + 1, 'a'))));
+}
+
+// fix-glob-dos review: the memory of match_element_linear, a unit one
+// character of the name: the name's characters, 4 bytes each, reserved at
+// the name's bytes (one a character here, "a"), and the pattern's atoms (a
+// few, the same at every size). Bound: 4 a unit, peak and allocated.
+// Unmanaged, counted in Release too
+TEST(IoPath_Tests, MatchElementLinearMemoryPerCharacter) {
+    const auto r = memory_linearity::measure([](size_t n) { return std::string(n, 'a'); },
+                                             [](const std::string& name) { return path::detail::match_element_linear("*a?b*", name).value_or(false); },
+                                             memory_linearity::Options{.n = 10000, .peak_per_unit = 4, .allocated_per_unit = 4,
+                                                                       .which = memory_linearity::memory::unmanaged});
+    if (r.skipped) {
+        GTEST_SKIP() << r.reason;
+    }
+    std::printf("match_element_linear: %s\n", r.describe().c_str());
+    EXPECT_TRUE(r.ok) << r.describe();
+}
+
+// fix-glob-dos review B2: valid_pattern reads a pattern whole, so a class or
+// an escape across a separator passes it ("b[/]", "a\/b"), and path::match
+// splits it into a malformed element ("b[", "a\"): the backtracking answers
+// false where it fails before the bad byte, the matching in place refuses
+// the element (nullopt). The fuzzing's check compares the two only where
+// every element is well formed (path_fuzz.cpp); the seeds
+// regression_split_class and regression_split_escape keep these inputs
+TEST(IoPath_Tests, ClassOrEscapeAcrossASeparator) {
+    EXPECT_TRUE(path::detail::valid_pattern("b[/]"));
+    EXPECT_TRUE(path::detail::valid_pattern("a\\/b"));
+    EXPECT_FALSE(path::detail::valid_pattern("b["));
+    EXPECT_FALSE(path::detail::valid_pattern("a\\"));
+    auto m = path::match("b[/]", "a");
+    ASSERT_TRUE(m);
+    EXPECT_FALSE(*m);
+    auto e = path::match("a\\/b", "x");
+    ASSERT_TRUE(e);
+    EXPECT_FALSE(*e);
+    EXPECT_EQ(path::detail::match_element("b[", "a"), sgcl::optional<bool>(false));   // fails at 'b' first
+    EXPECT_FALSE(path::detail::match_element_linear("b[", "a").has_value());
+    EXPECT_FALSE(path::detail::match_element_linear("a\\", "x").has_value());
 }

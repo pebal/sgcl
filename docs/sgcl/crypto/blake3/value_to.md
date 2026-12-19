@@ -3,7 +3,7 @@
 # sgcl::crypto::blake3::value_to
 
 ```cpp
-void value_to(const slice<byte>& out, uint64_t position = 0) const noexcept;
+void value_to(span<byte> out, uint64_t position = 0) const noexcept;
 ```
 
 Writes `out.size()` bytes of the output, from byte `position` of it on: the extendable output of BLAKE3, of any
@@ -35,9 +35,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

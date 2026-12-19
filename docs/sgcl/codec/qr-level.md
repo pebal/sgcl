@@ -3,12 +3,12 @@
 # sgcl::codec::qr::level
 
 ```cpp
-#include "sgcl/codec/qr.h"   // or "sgcl/codec.h"
+#include <sgcl/codec/qr.h>   // or <sgcl/codec.h>
 
 namespace sgcl::codec {
     class qr {
     public:
-        enum class level : uint8_t { low, medium, quartile, high };
+        enum class level : uint8_t { low, medium, quartile, high, detection };
     };
 }
 ```
@@ -22,12 +22,13 @@ over it, and still read. More correction is a larger symbol for the same data.
 | `medium` | M: about 15 %; the default |
 | `quartile` | Q: about 25 % |
 | `high` | H: about 30 % |
+| `detection` | Micro QR M1's: errors detected, none corrected; only with `options.micro` |
 
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

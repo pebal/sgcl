@@ -6,8 +6,8 @@
 void notify_one();
 ```
 
-Wakes the first waiter, if there is one: pops it from the queue and sends it the signal on its channel. A waiter
-that has not reached its receive yet keeps the signal and does not wait. With no waiter the notify is lost, so a
+Wakes the first waiter, if there is one: pops it from the queue and notifies it. A waiter that has not begun to
+wait yet keeps the notify and does not wait. With no waiter the notify is lost, so a
 waiter checks its condition under the mutex before it waits.
 
 The notify need not be made under the mutex, but a change of the condition must be, and a notify made under the
@@ -23,18 +23,24 @@ None.
 
 ## Complexity
 
-Constant: one pop from the queue and one send.
+Constant: one pop from the queue and one atomic exchange.
 
 ## Exceptions
 
 `std::system_error` when the wake of a waiting task must start the scheduler's workers and a thread cannot be
 started ([README: The rules](../README.md#the-rules), 5).
 
+## Notes
+
+In a destructor the collector runs (a member of garbage, a local of an abandoned task), on a condition variable that
+dies in the same sweep, `notify_one()` does nothing: nothing of its state is read ([the rules of
+core](../../core/README.md#the-rules), rule 5).
+
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 #include <mutex>
 
 using namespace sgcl;

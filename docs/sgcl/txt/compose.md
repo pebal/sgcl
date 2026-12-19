@@ -3,7 +3,7 @@
 # sgcl::txt::compose
 
 ```cpp
-#include "sgcl/txt/normalize.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/normalize.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     inline constexpr /* unspecified */ compose {};   // called as compose(a, b)
@@ -46,8 +46,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

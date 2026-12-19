@@ -3,12 +3,12 @@
 # sgcl::io::map
 
 ```cpp
-#include "sgcl/io/mapping.h"   // or "sgcl/io.h"
+#include <sgcl/io/mapping.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
     expected<mapping, error> map(const string& path, const map_options& options) noexcept;    // (1)
     expected<mapping, error> map(const string& path) noexcept;                                // (2)
-    expected<mapping, error> map(const file& f, const map_options& options = {}) noexcept;    // (3)
+    expected<mapping, error> map(const file& f, const map_options& options = {});             // (3)
 }
 ```
 
@@ -51,19 +51,20 @@ Constant: the pages are brought in when they are touched, not by the map.
 
 ## Exceptions
 
-None.
+- (1–2) None.
+- (3) `std::logic_error` when `f` is empty (default-constructed).
 
 ## Example
 
 A file read through a mapping: the bytes where they lie, no read calls.
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::write_file("lines.txt", string("one\ntwo\nthree\n"));
+    io::write_file("lines.txt", string("one\ntwo\nthree\n"));
     io::mapping m = io::map("lines.txt");
     size_t lines = 0;
     for (byte b : m.data()) {
@@ -82,18 +83,18 @@ Output:
 The errors, and an open file mapped and closed:
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     println("{}", io::map("missing.txt").error().message());
-    (void)io::write_file("short.txt", string("0123456789"));
+    io::write_file("short.txt", string("0123456789"));
     println("{}", io::map("short.txt", {.offset = 4, .length = 7}).error().message());
 
     io::file f = io::open("short.txt");
     io::mapping m = io::map(f, {.offset = 4});
-    (void)f.close();
+    if (auto done = f.close(); !done) println("{}", done.error().message());
     println("{}", string(m.data()));
     println("{}", io::map(f).error().message());
 }

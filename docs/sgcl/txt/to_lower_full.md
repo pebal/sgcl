@@ -3,7 +3,7 @@
 # sgcl::txt::to_lower_full
 
 ```cpp
-#include "sgcl/txt/case.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/case.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     string to_lower_full(const string& text, locale where = {});
@@ -39,8 +39,8 @@ Linear in the length of the text. A text all ASCII, with the root locale, is map
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

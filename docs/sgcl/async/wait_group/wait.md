@@ -34,16 +34,22 @@ Constant at zero: a look at the count. Otherwise a waiter is registered on the r
 
 ## Exceptions
 
-- (1) None. A receive of a channel may wake a waiting sender, whose wake may start the scheduler's workers, but
+- (1) None: the receive of a channel of signals throws nothing (a sender it releases is woken without throwing), and
   nobody sends on a round's channel: the count reaching zero closes it.
 - (2) None from the call; the `co_await` is the same receive, and is not declared `noexcept`.
+
+## Notes
+
+In a destructor the collector runs (a member of garbage, a local of an abandoned task), on a wait group that dies in
+the same sweep, `wait()` returns at once, as for a group done: nothing of its state is read ([the rules of
+core](../../core/README.md#the-rules), rule 5).
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

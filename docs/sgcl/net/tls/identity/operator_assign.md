@@ -10,7 +10,8 @@ identity& operator=(identity&& other) noexcept;         // (2), implicitly decla
 Makes this handle one of the identity `other` holds; the two share its chain and its key. The move is the copy:
 `other` keeps the identity.
 
-The identity this handle held before is left to the collector when nothing else holds it; its key is zeroed then.
+The identity this handle held before is left to the collector when nothing else holds it; its key is zeroed by its
+[close](close.md), or when the collector takes it.
 
 ## Parameters
 
@@ -33,9 +34,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
-#include "sgcl/net/tls.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
+#include <sgcl/net/tls.h>
 
 using namespace sgcl;
 

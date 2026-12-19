@@ -10,7 +10,7 @@
 // every member, a move into itself, a frame past one page and of a size
 // that is not a whole number of words, a coroutine destroyed where it
 // waits and one released.
-#include "tests/types.h"
+#include <tests/types.h>
 
 #include <array>
 #include <coroutine>
@@ -207,6 +207,17 @@ TEST(FrameBoundaries_Tests, EmptyAtEveryMember) {
     f = std::move(f);
     EXPECT_FALSE(f);
     EXPECT_TRUE(f.done());
+}
+
+// A managed_frame made on its own, the base of no promise (a program has no
+// use for one, and nothing forbids it): its word is null, and stays so
+TEST(FrameBoundaries_Tests, AManagedFrameOfNoCoroutineHoldsNothing) {
+    managed_frame f;
+    EXPECT_FALSE(f.self);
+    managed_frame g = f;
+    f = g;
+    EXPECT_FALSE(g.self);
+    EXPECT_FALSE(f.self);
 }
 
 TEST(FrameBoundaries_Tests, MovedFromAndItself) {

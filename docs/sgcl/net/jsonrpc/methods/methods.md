@@ -4,22 +4,21 @@
 
 ```cpp
 methods();                                 // (1)
-methods(const methods& other) noexcept;    // (2)
+explicit methods(const options& o);        // (2)
+methods(const methods& other) noexcept;    // (3)
 ```
 
-1. An empty table.
-2. The same table as `other`: a method added to one is in both.
+1. An empty table, with the default [options](../methods-options.md): a batch of at most 1000 elements, 32 of its
+   requests to methods that wait running at once.
+2. An empty table with the limits of a batch the options give.
+3. The same table as `other`: a method added to one is in both.
 
 ## Parameters
 
 | Parameter | Description |
 |---|---|
+| `o` | the [options](../methods-options.md): the limits of a batch |
 | `other` | the handle copied |
-
-
-## Return value
-
-None.
 
 ## Complexity
 
@@ -32,9 +31,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
-#include "sgcl/net/jsonrpc.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
+#include <sgcl/net/jsonrpc.h>
 
 using namespace sgcl;
 
@@ -57,5 +56,6 @@ Output:
 
 ## See also
 
+- [options](../methods-options.md)
 - [add](add.md)
 - [methods](README.md)

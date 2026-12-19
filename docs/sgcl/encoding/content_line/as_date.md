@@ -9,7 +9,8 @@ optional<time::datetime> as_datetime(const time::zone& floating) const noexcept;
 ```
 
 1. A DATE (`19970714`), or the date of a DATE-TIME as written.
-2. A DATE-TIME in UTC (`19970714T173000Z`), or of a TZID the system knows (an IANA name: `Europe/Warsaw`), as that
+2. A DATE-TIME in UTC (`19970714T173000Z`), or of a TZID the system knows (an IANA name as the database spells it:
+   `Europe/Warsaw`, while `europe/warsaw` is no zone, [zone::load](../../time/zone/load.md)), as that
    clock in the zone (a time the zone skips moved on by the skip, one it shows twice the first: RFC 5545 §3.3.5);
    `nullopt` for a floating one, a DATE, and a TZID of a calendar's own VTIMEZONE, which
    [icalendar::datetime_of](../icalendar/datetime_of.md) reads.
@@ -38,9 +39,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/time.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/time.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -3,7 +3,7 @@
 # sgcl::net::acme::certificate_chain
 
 ```cpp
-#include "sgcl/net/acme/types.h"   // or "sgcl/net/acme.h"
+#include <sgcl/net/acme/types.h>   // or <sgcl/net/acme.h>
 
 namespace sgcl::net::acme {
     struct certificate_chain {
@@ -14,7 +14,7 @@ namespace sgcl::net::acme {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 A certificate the CA issued, as RFC 8555 §7.4.2 downloads it: the chain from the leaf to the CA's root in PEM
 (`application/pem-certificate-chain`), its certificates read, and the URLs of the other chains of the same certificate
@@ -32,8 +32,8 @@ the CA offers (Link `rel="alternate"`), each one [certificate](client/certificat
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/acme.h"
+#include <sgcl/io.h>
+#include <sgcl/net/acme.h>
 
 using namespace sgcl;
 
@@ -47,13 +47,13 @@ int main() {
     auto key = crypto::p256::private_key::generate();
     crypto::x509::certificate_request_template t;
     t.dns_names = {"example.com"};
-    auto csr = crypto::x509::create_certificate_request(t, key);
+    auto csr = crypto::x509::create_certificate_request(t, key).value();
     net::acme::order done = acme.finalize(acme.wait_order(o.url), csr);
     net::acme::certificate_chain chain = acme.certificate(done.certificate);
     println("{} certificates, {} alternate", chain.certificates.size(), chain.alternates.size());
     const auto& certs = chain.certificates;
     println("{} issued by {}", certs[0].dns_names()[0], certs[1].subject().common_name());
-    net::tls::identity id(chain.pem, key.to_pem());
+    net::tls::identity id(chain.pem, key.to_pem().as_span());
     println("{}", id.certificates().size());
 }
 ```

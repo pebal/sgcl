@@ -3,10 +3,10 @@
 # sgcl::txt::restriction_level_of
 
 ```cpp
-#include "sgcl/txt/identifier.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/identifier.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
-    restriction_level restriction_level_of(const string& text) noexcept;
+    restriction_level restriction_level_of(string_view text) noexcept;
 }
 ```
 
@@ -47,6 +47,8 @@ None.
 - **Script_Extensions is not used** ([is_single_script](is_single_script.md)): a code point that is `Common` although
   only a few scripts use it counts as belonging to all of them, so the rung answered here may be narrower than the
   specification's, never wider.
+- The scripts resolve through the augmented sets of §5.1 ([is_single_script](is_single_script.md)): Japanese
+  written in Han, Hiragana and Katakana is `single_script`, and `highly_restrictive` with Latin beside it.
 - A ninth distinct script settles every rung below the last one: it is not one script, it is not one of the three
   writing systems, which are four scripts at their widest, and it is not Latin with one other, so the text is
   `minimally_restrictive`.
@@ -54,8 +56,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

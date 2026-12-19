@@ -3,8 +3,8 @@
 # sgcl::encoding::yaml::parse, async_parse
 
 ```cpp
-static expected<yaml, error> parse(const string& text) noexcept;                             // (1)
-static expected<yaml, error> parse(const string& text, const options& o) noexcept;           // (2)
+static expected<yaml, error> parse(string_view text) noexcept;                               // (1)
+static expected<yaml, error> parse(string_view text, const options& o) noexcept;             // (2)
 static expected<yaml, error> parse(const io::reader& in);                                    // (3)
 static expected<yaml, error> parse(const io::reader& in, const options& o);                  // (4)
 static async::task<expected<yaml, error>> async_parse(io::reader in) noexcept;               // (5)
@@ -16,9 +16,12 @@ document of a stream).
 
 1. Of the text, with the default [options](../yaml-options.md).
 2. The same with the options given.
-3. Of the text of the stream, read to its end.
+3. Of the text of the stream, read to its end: at most `max_size` + 1 bytes of it, and past `max_size`
+   `limit_exceeded` before the rest of the stream is read or held. Over a stream that has `async_read` alone,
+   directly or through one of io's wrappers, the read is (5)'s, run once and waited for: its reads go into one
+   block made for the whole read, with no block of io's [bounce](../../io/reader/read.md#how-it-works) a read.
 4. The same with the options given.
-5. (3) for a task.
+5. (3) for a task: past `max_size` the same error, no more than `max_size` bytes held.
 6. (4) for a task.
 
 ## Parameters
@@ -31,16 +34,23 @@ document of a stream).
 
 ## Return value
 
-The node, or the [error](../error/README.md) with its line and column: `syntax` for what the grammar does not
-take (a mapping value where none may be, an indentation that is no block's, a tab in it, a simple key without its
-`:`, an alias of no anchor, a second document); `unexpected_end` for a quoted scalar or a flow collection not
-closed; `invalid_escape`; `invalid_utf8`; `invalid_character` for a character YAML does not allow; `type_mismatch`
-for a core tag on a node it does not fit (`!!int x`); `duplicate_key`; `depth_limit`; `limit_exceeded` for the nodes
-reached through aliases past `max_alias_nodes`; `io` for a stream that failed.
+The node, or the [error](../error/README.md) with its line and column: `syntax` for what the grammar does not take (a
+mapping value where none may be, an indentation that is no block's, a tab in it, a simple key without its `:`, an
+alias of no anchor, a second document); `unexpected_end` for a quoted scalar or a flow collection not closed;
+`invalid_escape`; `invalid_utf8`; `invalid_character` for a character YAML does not allow; `type_mismatch` for a core
+tag on a node it does not fit (`!!int x`); `duplicate_key`; `depth_limit`; `limit_exceeded` for the nodes reached
+through aliases past `max_alias_nodes`, a scalar's text and a tag weighing a node per 64 bytes; `limit_exceeded` for
+a text past `max_size` (of a stream, without a place); `io` for a stream that failed.
 
 ## Complexity
 
-Linear in the length of the text, and in the members of each mapping for the check of its keys.
+Linear in the length of the text: a key is compared only with the earlier keys of its hash (a table past 16 members),
+in constant time on average. Collections nested to `max_depth` are read on a stack of the parse's own, in memory it
+frees when it returns, not on the thread's stack: a thread of 128 KB reads the deepest document the options take, and
+a deeper one is `depth_limit`. The first 8 levels' frames lie in the parse's own frame; a document deeper than that
+takes, once, room for as many levels as the default limit and the text allow (513 at most, whatever `max_depth`
+allows), and past them its arrays of levels grow as a push grows them: a level of flow sequences costs about 500 bytes
+at the peak, its node included, and one of block mappings about 490.
 
 ## Exceptions
 
@@ -50,14 +60,14 @@ Linear in the length of the text, and in the members of each mapping for the che
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     auto doc = encoding::yaml::parse("name: app\nports:\n  - 80\n  - 443\n");
-    println("{} {}", doc->operator[]("name").as_string("?"), doc->operator[]("ports").size());
+    println("{} {}", doc->operator[]("name").as_string(), doc->operator[]("ports").size());
     for (const char* bad : {"a: b: c", "a: 1\na: 2", "list: [1, 2", "a: &x 1\nb: *y"}) {
         println(encoding::yaml::parse(bad).error().message());
     }
@@ -75,9 +85,9 @@ app 2
 ```
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

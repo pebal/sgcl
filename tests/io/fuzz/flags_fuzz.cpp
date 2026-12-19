@@ -12,7 +12,13 @@
 //   - a value taken is one the converter reads back to itself (its Go text
 //     read again gives the same value), and a plain decimal integer or
 //     number gives what std::from_chars gives;
-//   - the usage is made and holds every flag's name.
+//   - the usage is made and holds every flag's name;
+//   - ParseFloat's reading takes exactly the texts the model's grammar
+//     takes (the Go specification's float_lit after an optional sign, a
+//     decimal mantissa alone, the special words: regular expressions, a
+//     technique apart from the scan's), a number taken has strtod's value
+//     of its text without separators, and every separator of a number
+//     taken passes go_digit_separators_valid.
 // One addition of the library's is in the model: a token of one-letter
 // bools only (-bb), which Go refuses, is the bools combined
 // (tests/io/fuzz/flags_beyond_fuzz.cpp has the rest of them).
@@ -20,12 +26,15 @@
 // of the control flow and the converters' consistency, on any bytes.
 // Built with libFuzzer (tests/fuzz/run.sh tests/io/fuzz/flags_fuzz.cpp) or
 // replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/io/flags.h"
-#include "tests/fuzz/input.h"
+#include <sgcl/io/flags.h>
+#include <tests/fuzz/input.h>
 
+#include <cctype>
 #include <charconv>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
+#include <regex>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -57,6 +66,21 @@ namespace {
             }
         }
         return true;
+    }
+
+    // The model of ParseFloat's syntax (texts up to 128 bytes: libc++'s
+    // regular expressions recurse per character)
+    bool float_model_takes(std::string_view s) {
+        static const std::regex number(
+                "[+-]?([0-9](_?[0-9])*(\\.([0-9](_?[0-9])*)?)?([eE][+-]?[0-9](_?[0-9])*)?"
+                "|\\.[0-9](_?[0-9])*([eE][+-]?[0-9](_?[0-9])*)?"
+                "|0[xX](_?[0-9a-fA-F](_?[0-9a-fA-F])*(\\.([0-9a-fA-F](_?[0-9a-fA-F])*)?)?|\\.[0-9a-fA-F](_?[0-9a-fA-F])*)[pP][+-]?[0-9](_?[0-9])*)");
+        static const std::regex special("[+-]?(inf|infinity)|nan");
+        std::string lower(s);
+        for (char& c : lower) {
+            c = char(std::tolower(static_cast<unsigned char>(c)));
+        }
+        return std::regex_match(std::string(s), number) || std::regex_match(lower, special);
     }
 
     // Whether the converter of the flag takes the text (the converters are
@@ -205,7 +229,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         check(e.what == Expect::ok);
         check(rest.size() == args.size() - e.end);
         for (size_t k = 0; k < rest.size(); ++k) {
-            check(rest[k].view() == args[e.end + k]);
+            check(rest[k].as_string_view() == args[e.end + k]);
         }
         // every value taken reads back to itself
         int64_t n2;
@@ -220,7 +244,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     } else if (r.error().code() == io::errc::help_requested) {
         check(e.what == Expect::help);
     } else {
-        std::string_view m = r.error().path().view();
+        std::string_view m = r.error().path().as_string_view();
         switch (e.what) {
             case Expect::syntax: check(m.starts_with("bad flag syntax: ")); break;
             case Expect::undefined: check(m.starts_with("flag provided but not defined: -")); break;
@@ -253,13 +277,33 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
             check(d::go_parse_float(a, g) == d::GoNumber::ok);
             check(g == double(y));
         }
+        if (a.size() <= 128 && a.find('\0') == std::string_view::npos) {
+            double v = 0;
+            const auto r = d::go_parse_float(a, v);
+            check((r != d::GoNumber::syntax) == float_model_takes(a));
+            std::string lower(a);
+            for (char& c : lower) {
+                c = char(std::tolower(static_cast<unsigned char>(c)));
+            }
+            if (r != d::GoNumber::syntax && lower.find('n') == std::string::npos) {   // a number, not a special word
+                check(d::go_digit_separators_valid(a));
+                std::string clean;
+                for (char c : a) {
+                    if (c != '_') {
+                        clean += c;
+                    }
+                }
+                const double want = std::strtod(clean.c_str(), nullptr);
+                check(r == d::GoNumber::range ? std::isinf(v) && v == want : v == want);
+            }
+        }
         std::string q;
         d::go_quote(q, a);
         check(q.size() >= 2 && q.front() == '"' && q.back() == '"');
     }
     string usage = fl.usage();
     for (auto name : Names) {
-        check(usage.view().find(std::string("  -") + std::string(name)) != std::string_view::npos);
+        check(usage.as_string_view().find(std::string("  -") + std::string(name)) != std::string_view::npos);
     }
     return 0;
 }

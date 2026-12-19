@@ -3,7 +3,7 @@
 # sgcl::net::imap::memory_backend::open
 
 ```cpp
-expected<mailbox_contents, io::error> open(const string& user, const string& name) const;
+expected<mailbox_contents, io::error> open(string_view user, string_view name) const;
 ```
 
 Returns a mailbox: its UIDVALIDITY, next UID, highest mod-sequence and the data of its messages, as a server opens it
@@ -31,8 +31,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/imap.h"
+#include <sgcl/io.h>
+#include <sgcl/net/imap.h>
 
 using namespace sgcl;
 

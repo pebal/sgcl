@@ -7,6 +7,8 @@
 
 // AMQP 0-9-1, RabbitMQ's protocol: a client of a broker's exchanges and
 // queues (net::amqp)
-#include "client.h"
-#include "error.h"
-#include "types.h"
+// IWYU pragma: begin_exports (the module's umbrella: every header it includes is its API)
+#include <sgcl/net/amqp/client.h>
+#include <sgcl/net/amqp/error.h>
+#include <sgcl/net/amqp/types.h>
+// IWYU pragma: end_exports

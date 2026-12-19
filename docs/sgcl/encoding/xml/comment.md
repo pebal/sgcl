@@ -7,7 +7,8 @@ static xml comment(const string& text);
 ```
 
 A comment, `<!--text-->`. A comment cannot hold `--` or end with `-`, which would end it or make it ill formed: such
-a `text` is a mistake of the program, `invalid_argument`. A character XML cannot hold is written as U+FFFD.
+a `text` is a mistake of the program, `invalid_argument`. So is a carriage return: a reader makes it a line feed, and
+a comment has no character reference that would keep it. A character XML cannot hold is written as U+FFFD.
 
 A tree read by [parse](parse.md) holds the document's comments only with
 [options::keep_comments](../xml-options.md).
@@ -28,13 +29,13 @@ Linear in the length of `text`, which is checked.
 
 ## Exceptions
 
-`invalid_argument` when `text` holds `--` or ends with `-`.
+`invalid_argument` when `text` holds `--` or a carriage return, or ends with `-`.
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

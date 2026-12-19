@@ -3,40 +3,45 @@
 # sgcl::encoding::email
 
 ```cpp
-#include "sgcl/encoding/email.h"   // or "sgcl/encoding.h"
+#include <sgcl/encoding/email.h>   // or <sgcl/encoding.h>
 
 namespace sgcl::encoding {
-    class email {
+    class email
+    : public mixin::file_format<email> {
     public:
+        using families = sgcl::families<encoding::family::file_format>;
+
         class address;
         class part;
+        struct fields;
         struct limits;
         struct write_options;
     };
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::encoding::email` is a mail message — the Internet Message Format of RFC 5322 with the MIME structure of
 RFC 2045–2049 — built, written and parsed: Python's `email.message.EmailMessage`, what Go spreads over `net/mail`,
 `mime`, `mime/multipart` and `mime/quotedprintable`. A message of a text is one line,
-`encoding::email m(from, to, subject, text)`; [set_html](set_html.md), [attach](attach.md) and [embed](embed.md)
-give it the shape every reader of mail knows (multipart/mixed of the body and the attachments, the body
-multipart/alternative of the text and the HTML, the HTML multipart/related with its inline images), and
-[to_string](to_string.md) writes it. [parse](parse.md) reads a message from its bytes; [text](text.md),
-[html](html.md) and [attachments](attachments.md) take out what a reader looks for, [body](body.md) gives the
-whole MIME tree as [parts](../email-part/README.md). [net::smtp](../../net/smtp/README.md) sends and receives it.
+`encoding::email m(from, {to}, subject, text)`, or the same parts named, [fields](../email-fields.md);
+[set_html](set_html.md), [attach](attach.md) and [embed](embed.md) give it the shape every reader of mail knows
+(multipart/mixed of the body and the attachments, the body multipart/alternative of the text and the HTML, the HTML
+multipart/related with its inline images), and [to_string](to_string.md) writes it. [parse](parse.md) reads a
+message from its bytes; [text](text.md), [html](html.md) and [attachments](attachments.md) take out what a reader
+looks for, [body](body.md) gives the whole MIME tree as [parts](../email-part/README.md).
+[net::smtp](../../net/smtp/README.md) sends and receives it.
 
 The head's fields are set and read by name ([header](header.md), [set_header](set_header.md)); the addresses
 ([from](from.md), [to](to.md), [address](../email-address/README.md)), the subject, the date and the Message-ID have
 calls of their own. What is written follows the RFCs without being asked: text past ASCII in the head as encoded
 words (RFC 2047), a file's name past ASCII by RFC 2231, a domain past ASCII by IDNA, the transfer encoding each
 part's content needs (7bit, quoted-printable, base64; 8bit and UTF-8 in the head only where the transport takes
-them, [write_options](../email-write_options.md)), lines folded at 78 characters, CRLF everywhere, a boundary drawn
-at random and checked against the content. What is read is taken as the readers of mail take it: the obsolete
-syntax of RFC 5322 §4, UTF-8 in the head (RFC 6532), LF for CRLF, encoded words where they should not be, a
-multipart without its closing delimiter, the charsets [txt](../../txt/README.md) converts; only the
+them, [write_options](../email-write_options.md)), lines folded at 78 characters and never past 998, CRLF
+everywhere, a boundary drawn at random and checked against the content. What is read is taken as the readers of mail
+take it: the obsolete syntax of RFC 5322 §4, UTF-8 in the head (RFC 6532), LF for CRLF, encoded words where they
+should not be, a multipart without its closing delimiter, the charsets [txt](../../txt/README.md) converts; only the
 [limits](../email-limits.md) refuse a message.
 
 ## Rules
@@ -50,7 +55,9 @@ multipart without its closing delimiter, the charsets [txt](../../txt/README.md)
 - A field set by the program is kept as text and encoded when it is written: an address field
   (From, To, Cc, Bcc, Reply-To, Sender and their Resent- forms) as addresses, an id or a date as it is, any other
   as unstructured text with encoded words where it needs them; a line break in a value is a space, so no value
-  ends its line. A field read from the wire is written back as it came.
+  ends its line. A word too long for a line of 998 characters goes as encoded words in unstructured text and is
+  `invalid_argument` from [to_string](to_string.md) in any other field. A field read from the wire is written back
+  as it came.
 - [set_text](set_text.md), [set_html](set_html.md), [attach](attach.md) and [embed](embed.md) take the body
   apart into its text, its HTML, its inline parts and its attachments, change one, and put it back in the shape
   above; a parsed body of another shape is put in that shape when one of them is called.
@@ -66,14 +73,15 @@ multipart without its closing delimiter, the charsets [txt](../../txt/README.md)
 | `error` | [encoding::error](../error/README.md) |
 | [address](../email-address/README.md) | an address: a display name and an addr-spec |
 | [part](../email-part/README.md) | a part of the MIME tree |
-| [limits](../email-limits.md) | what a parse takes: the bytes of a head, the nesting, the parts |
+| [fields](../email-fields.md) | the parts of a message by name, for the constructor |
+| [limits](../email-limits.md) | what a parse takes: the bytes of a head, the nesting, the parts, the bytes of a reader |
 | [write_options](../email-write_options.md) | how a message is written: 8bit, UTF-8 in the head, the Bcc |
 
 ## Member functions
 
 | Function | Description |
 |---|---|
-| [(constructor)](email.md) | an empty message, or one of a text from one address to others |
+| [(constructor)](email.md) | an empty message, one of a text from one address to others, or one of its parts by name |
 | `(destructor)` | drops the handle; the message is left to the collector |
 | `operator=` | the handle of another message |
 
@@ -144,6 +152,17 @@ multipart without its closing delimiter, the charsets [txt](../../txt/README.md)
 | [parse](parse.md) | a message read from text, bytes or a reader (static) |
 | [load, async_load](load.md) | a message read from a file (static) |
 
+#### From encoding::mixin::file_format
+
+The file's forms, the same in every format of the module kept in a file
+([mixin::file_format](../mixin/file_format/README.md)); a function over
+[family::file_format](../family/file_format.md) takes the class.
+
+| Function | Description |
+|---|---|
+| [async_load](../mixin/file_format/load.md) | `load(path)` in a task (static) |
+| [async_save](../mixin/file_format/save.md) | `save(path)` in a task |
+
 ## Non-member functions
 
 | Function | Description |
@@ -153,15 +172,15 @@ multipart without its closing delimiter, the charsets [txt](../../txt/README.md)
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
-#include "sgcl/time.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 
 
 int main() {
-    encoding::email m("Łucja <lucja@example.pl>", "bob@example.org", "Zażółć", "Hi, Bob.\n");
+    encoding::email m("Łucja <lucja@example.pl>", {"bob@example.org"}, "Zażółć", "Hi, Bob.\n");
     m.set_date(time::datetime::from_unix(1791203400, time::zone::utc()));
     m.set_message_id("1@example.com");
 
@@ -192,6 +211,7 @@ Hi, Bob.
 - [net::smtp](../../net/smtp/README.md): sending and receiving messages
 - [quoted_printable](../quoted_printable/README.md), [base64](../base64/README.md): the transfer encodings
 - [time::email](../../time/layout/README.md): the date of a message
+- [family::file_format](../family/file_format.md): the family it declares
 - RFC 5322, RFC 2045–2049, RFC 2047, RFC 2231, RFC 6532; `tests/encoding/email.cpp` (the RFCs' examples),
   `tests/encoding/email_oracle.cpp` (Python's `email` package and Go's `net/mail` and `mime` read what this writes,
   and this reads what they write)

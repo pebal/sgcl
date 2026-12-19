@@ -3,7 +3,7 @@
 # sgcl::encoding::csv::options
 
 ```cpp
-#include "sgcl/encoding/csv.h"   // or "sgcl/encoding.h"
+#include <sgcl/encoding/csv.h>   // or <sgcl/encoding.h>
 
 namespace sgcl::encoding {
     class csv {
@@ -23,10 +23,14 @@ stream holds. A writer reads `separator` and `comment` alone. A program sets the
 - The separator is not a quote, `'\r'`, `'\n'`, NUL or a byte past ASCII, and the comment character, when there is
   one, is not the separator, a quote, a line ending or a byte past ASCII: the constructor of a reader or a writer
   given other throws `invalid_argument`.
-- `max_record_size` bounds what a reader of a stream holds of one record: the text of its fields. Every record of
+- `max_record_size` bounds what a reader of a stream holds of one record: the text of its fields and 12 bytes a
+  field for its place (held in 8: its end and its column), so that a stream of separators alone, fields without text, is
+  bounded too. Every record of
   a stream is checked, the same however the stream hands its bytes out — one longer than the bound is
   `out_of_range` at its line, also when it came whole in one read, and a record still being gathered is refused as
-  soon as it passes the bound. A reader of a text has the whole text already and never checks it.
+  soon as it passes the bound. A reader of a text has the whole text already and never checks it. A record whose
+  text and 12 bytes a field reach 4 GiB, which a row's places of 32 bits do not hold, is `out_of_range`, a text's or
+  a stream's.
 
 ### From code written for Go
 
@@ -48,13 +52,13 @@ stream holds. A writer reads `separator` and `comment` alone. A program sets the
 | `bool trim_leading_space = false` | a reader drops the white space at a field's start, as Go's `unicode.IsSpace` says: the ASCII spaces, U+0085, U+00A0, U+1680, U+2000 to U+200A, U+2028, U+2029, U+202F, U+205F, U+3000 |
 | `bool lazy_quotes = false` | a quote inside an unquoted field is a byte of it, and so is a quote in a quoted field not followed by the separator or a line ending; a quoted field the input ends in is a field and not an error |
 | `bool same_field_count = true` | every record as long as the first, or the reader stops with `field_count`; `false` takes records of any length |
-| `size_t max_record_size = size_t(16) << 20` | the longest record of a stream, the text of its fields: past it the reader stops with `errc::out_of_range` |
+| `size_t max_record_size = size_t(16) << 20` | the longest record of a stream, the text of its fields and 12 bytes of each field's place: past it the reader stops with `errc::out_of_range` |
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -3,7 +3,7 @@
 # sgcl::encoding::little_endian
 
 ```cpp
-#include "sgcl/encoding/binary.h"   // or "sgcl/encoding.h"
+#include <sgcl/encoding/binary.h>   // or <sgcl/encoding.h>
 
 namespace sgcl::encoding {
     class little_endian;
@@ -66,8 +66,8 @@ Constant.
 The start of a ZIP file's local header: its signature, the version and the flags:
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

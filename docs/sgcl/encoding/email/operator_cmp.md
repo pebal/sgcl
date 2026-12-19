@@ -29,14 +29,14 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 
 int main() {
-    encoding::email m("a@example.com", "b@example.com", "s", "t");
+    encoding::email m("a@example.com", {"b@example.com"}, "s", "t");
     encoding::email copy = m;
     encoding::email other = encoding::email::parse(m.to_string()).value();
     println("{} {}", copy == m, other == m);

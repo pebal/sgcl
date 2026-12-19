@@ -35,8 +35,8 @@ keep the element alive; a `tracked_ptr` copied out of the queue does keep the ob
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

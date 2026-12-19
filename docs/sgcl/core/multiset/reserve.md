@@ -3,7 +3,7 @@
 # sgcl::multiset\<Key, Hash, KeyEqual\>::reserve
 
 ```cpp
-void reserve(size_type count) noexcept;
+void reserve(size_type count);
 ```
 
 Sets the number of buckets for `count` elements, equal ones counted each: [rehash](rehash.md) of
@@ -11,8 +11,12 @@ Sets the number of buckets for `count` elements, equal ones counted each: [rehas
 `rehash`, the table may shrink when `count` asks for fewer buckets than there are, though never below what the
 elements need.
 
-A `count` whose buckets the managed heap cannot give, up to `SIZE_MAX`, ends the program as any refused managed
-allocation does ([collector](../collector/README.md#the-memory-limit)), as [rehash](rehash.md) of their number does.
+A `count` whose buckets would pass [max_bucket_count()](max_bucket_count.md), `count / max_load_factor()` above 2^59,
+throws `length_error`, checked on entry with the multiset unchanged; it is decided in integers, as
+`count > max_bucket_count() * max_load_factor()`, a product a `double` holds exactly (a power of two times a
+`float`), so a count one past the limit is refused, never rounded down into it. Within the limit, buckets the managed
+heap cannot give end the program as any refused managed allocation does
+([collector](../collector/README.md#the-memory-limit)), as [rehash](rehash.md) of their number does.
 
 ## Parameters
 
@@ -30,13 +34,13 @@ Linear in `size()` and the new bucket count.
 
 ## Exceptions
 
-None.
+`length_error` when the buckets for `count` elements would pass `max_bucket_count()`; the multiset is unchanged.
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

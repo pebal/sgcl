@@ -23,10 +23,10 @@
 //              on stderr each), the defaults taken, the program runs
 //
 // Exit 0 when every check holds.
-#include "sgcl/async/blocking.h"
-#include "sgcl/async/scheduler.h"
-#include "sgcl/core/collector.h"
-#include "sgcl/core/detail/os.h"
+#include <sgcl/async/blocking.h>
+#include <sgcl/async/scheduler.h>
+#include <sgcl/core/collector.h>
+#include <sgcl/core/detail/os.h>
 
 #include <algorithm>
 #include <chrono>

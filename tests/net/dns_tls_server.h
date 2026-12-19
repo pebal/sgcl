@@ -16,9 +16,12 @@
 // each query and whether it carried the Padding option (RFC 7830).
 #pragma once
 
-#include "tests/net/dns_server.h"
-#include "tests/source_root.h"
-#include "sgcl/net/tls.h"
+#include <tests/net/dns_server.h>
+#include <tests/net/loopback_target.h>
+#include <tests/source_root.h>
+#include <sgcl/net/tls.h>
+#include <sgcl/encoding/base64.h>
+#include <sgcl/encoding/pem.h>
 
 #include <fstream>
 #include <sstream>
@@ -33,7 +36,7 @@ namespace dns_test {
 
     inline net::tls::config dot_server_tls(std::vector<std::string> alpn = {"dot"}) {
         net::tls::config c;
-        c.identities = {net::tls::identity(sgcl::string(tls_testdata("ecdsa.pem")), sgcl::string(tls_testdata("ecdsa.key")))};
+        c.identities = {net::tls::identity(sgcl::string(tls_testdata("ecdsa.pem")), sgcl::string(tls_testdata("ecdsa.key")).as_span())};
         for (auto& a : alpn) {
             c.alpn.push_back(sgcl::string(a));
         }
@@ -44,7 +47,7 @@ namespace dns_test {
     inline std::string leaf_pin() {
         auto cert = crypto::x509::certificate::from_pem(sgcl::string(tls_testdata("ecdsa.pem")));
         auto digest = crypto::sha256::of(cert->raw_subject_public_key_info());
-        return std::string(encoding::base64::standard.encode(slice<const byte>(digest)).view());
+        return std::string(encoding::base64::standard.encode(slice<const byte>(digest)).as_string_view());
     }
 
     inline std::string ca_pem() {
@@ -198,17 +201,35 @@ namespace dns_test {
         }
     }
 
-    // The server on a port of 127.0.0.1 for as long as the object lives
+    // The server on a port of 127.0.0.1 for as long as the object lives;
+    // with `both_loopbacks` on [::1] at the same port too, for a test that
+    // dials the name localhost, whichever address its race takes (DESIGN
+    // 1482, tests/net/loopback_target.h: not ok() when no port held both)
     struct DotServer {
         Behaviour& b;
         DotBehaviour d;
         net::listener l;
+        net::listener l6;
         tracked_ptr<DotConns> conns = make_tracked<DotConns>();
         async::task<> serving;
+        async::task<> serving6;
         uint16_t port = 0;
 
-        explicit DotServer(Behaviour& behaviour, net::tls::config c = dot_server_tls())
+        explicit DotServer(Behaviour& behaviour, net::tls::config c = dot_server_tls(), bool both_loopbacks = false)
         : b(behaviour) {
+            if (both_loopbacks) {
+                auto both = sgcl_test::listen_both_loopbacks([&c](const sgcl::string& at) { return net::tls::listen(at, c); });
+                if (both.ok) {
+                    l = both.v4;
+                    l6 = both.v6;
+                    port = l.local_endpoint().port();
+                    serving = async::spawn(dot_serve(l, &b, &d, conns));
+                    if (l6) {   // empty on a host without an IPv6 loopback
+                        serving6 = async::spawn(dot_serve(l6, &b, &d, conns));
+                    }
+                }
+                return;
+            }
             auto made = net::tls::listen("127.0.0.1:0", c);
             if (made) {
                 l = *made;
@@ -232,6 +253,10 @@ namespace dns_test {
             }
             (void)l.close();
             serving.wait();
+            if (l6) {
+                (void)l6.close();
+                serving6.wait();
+            }
             conns->close_all();
             for (int i = 0; i < 500 && b.live_connections.load() > 0; ++i) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -242,8 +267,9 @@ namespace dns_test {
             return "tls://127.0.0.1:" + std::to_string(port);
         }
 
-        // Strict, the test CA trusted
-        net::dns::options options(std::chrono::milliseconds timeout = std::chrono::milliseconds(1000), int attempts = 1) const {
+        // Strict, the test CA trusted; the default timeout a net (RULES,
+        // tests under load), not a measure: a test of a timeout passes its own
+        net::dns::options options(std::chrono::milliseconds timeout = std::chrono::milliseconds(30000), int attempts = 1) const {
             net::dns::options o;
             o.servers = {sgcl::string(address())};
             o.timeout = timeout;

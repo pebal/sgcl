@@ -3,7 +3,7 @@
 # sgcl::compress::sevenzip::entry_info
 
 ```cpp
-#include "sgcl/compress/sevenzip.h"   // or "sgcl/compress.h"
+#include <sgcl/compress/sevenzip.h>   // or <sgcl/compress.h>
 
 namespace sgcl::compress::sevenzip {
     struct entry_info {
@@ -17,7 +17,7 @@ namespace sgcl::compress::sevenzip {
 }
 ```
 
-**Requires [rooted](../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::compress::sevenzip::entry_info` is what an entry the [writer](sevenzip-writer/README.md) writes is besides its name
 and data: its times, its mode, whether it is a link. [create](sevenzip-writer/create.md),
@@ -38,9 +38,9 @@ and data: its times, its mode, whether it is a link. [create](sevenzip-writer/cr
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
-#include "sgcl/time.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 
@@ -49,8 +49,8 @@ int main() {
     compress::sevenzip::writer w(archive);
     compress::sevenzip::entry_info info{.mode = io::permissions(0600)};
     info.modified = time::datetime::from_unix(1790000000, time::zone::utc());
-    w.add("private.txt", "secret\n", info);
-    (void)w.close();
+    w.add("private.txt", string("secret\n").as_span(), info);
+    if (auto done = w.close(); !done) println("{}", done.error().message());
 
     auto e = compress::sevenzip::archive::from(archive.data())->entries()[0];
     println("{} {} {:o}", e.name, *e.modified, (e.attributes >> 16) & 0777);

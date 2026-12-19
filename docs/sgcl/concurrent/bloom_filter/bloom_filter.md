@@ -11,6 +11,8 @@ bloom_filter(bloom_filter&&) noexcept = default;                                
 1. A filter of the optimal shape for `expected_items` keys and a rate of false positives: *m* = −*n* ln *p* / ln²2
    bits, rounded up to whole words of 64, and *k* = *m*/*n* ln 2 hashes, from 1 to 64. An expected count of zero is
    one. More keys than expected may be added; the rate grows with them ([false_positive_rate](false_positive_rate.md)).
+   *m* is computed and checked against the bound of 2^40 bits before anything is allocated
+   ([README: Rules](README.md#rules)).
 2. A handle of the same filter: the copy shares the bits.
 3. The same, taken from the other handle, which stands for the same filter still.
 
@@ -28,14 +30,22 @@ bloom_filter(bloom_filter&&) noexcept = default;                                
 
 ## Exceptions
 
-- (1) `invalid_argument` for a rate outside (0, 1), or NaN.
+- (1) `invalid_argument` for a rate outside (0, 1), or NaN, and for a shape of more than 2^40 bits, too many keys for
+  the rate ("sgcl::concurrent::bloom_filter: a shape of more than 2^40 bits (too many items for the rate)").
 - (2–3) None.
+
+## Notes
+
+A shape up to 2^40 bits is allocated, not refused: one past the managed heap's ceiling ends the process when its
+allocation is refused, as every refused managed allocation ends it. On a machine of 64 GiB the ceiling is about 90 %
+of it: 61 847 529 030 bytes as a process printed it, about 2^38.85 bits. The bound refuses only the shapes no machine
+of up to about 140 GiB could hold ([README: Rules](README.md#rules)).
 
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

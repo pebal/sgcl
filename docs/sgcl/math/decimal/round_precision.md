@@ -35,8 +35,8 @@ The length of the unscaled part, and a division by a power of ten of the digits 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 using namespace sgcl;
 

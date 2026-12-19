@@ -5,10 +5,12 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../constant_time.h"
-#include "../secure_zero.h"
-#include "keccak.h"
-#include "mlkem_poly.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/detail/os.h>
+#include <sgcl/crypto/constant_time.h>
+#include <sgcl/crypto/secure_zero.h>
+#include <sgcl/crypto/detail/mlkem_poly.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -22,7 +24,7 @@
 // message, the sponges that read a seed) is zeroed before the function
 // returns. The matrix Â is public (it is made from ρ, a part of the
 // encapsulation key), and so are its rejection sampling's loops.
-namespace sgcl::crypto::detail::mlkem {
+namespace sgcl::inline v1::crypto::detail::mlkem {
     // The parameter sets of §8 (Table 2)
     struct Params512 {
         static constexpr unsigned k = 2, eta1 = 3, eta2 = 2, du = 10, dv = 4;
@@ -61,70 +63,20 @@ namespace sgcl::crypto::detail::mlkem {
     // The hash functions of §4.1: H = SHA3-256, J = SHAKE256 of 32 bytes,
     // G = SHA3-512 split in two halves; PRF_η = SHAKE256 of 64·η bytes; XOF
     // = SHAKE128. Each over the pieces given, one after another
-    inline void sha3_256(uint8_t out[32], const uint8_t* a, size_t na, const uint8_t* b = nullptr, size_t nb = 0) noexcept {
-        KeccakSponge<136> s;
-        s.init();
-        s.absorb(a, na);
-        if (nb) {
-            s.absorb(b, nb);
-        }
-        s.pad(0x06);
-        s.squeeze(out, 32);
-        secure_zero_object(s);
-    }
+    SGCL_API void sha3_256(uint8_t out[32], const uint8_t* a, size_t na, const uint8_t* b = nullptr, size_t nb = 0) noexcept;
 
-    inline void sha3_512(uint8_t out[64], const uint8_t* a, size_t na, const uint8_t* b = nullptr, size_t nb = 0) noexcept {
-        KeccakSponge<72> s;
-        s.init();
-        s.absorb(a, na);
-        if (nb) {
-            s.absorb(b, nb);
-        }
-        s.pad(0x06);
-        s.squeeze(out, 64);
-        secure_zero_object(s);
-    }
+    SGCL_API void sha3_512(uint8_t out[64], const uint8_t* a, size_t na, const uint8_t* b = nullptr, size_t nb = 0) noexcept;
 
-    inline void shake256(uint8_t* out, size_t n, const uint8_t* a, size_t na, const uint8_t* b = nullptr, size_t nb = 0) noexcept {
-        KeccakSponge<136> s;
-        s.init();
-        s.absorb(a, na);
-        if (nb) {
-            s.absorb(b, nb);
-        }
-        s.pad(0x1F);
-        s.squeeze(out, n);
-        secure_zero_object(s);
-    }
+    SGCL_API void shake256(uint8_t* out, size_t n, const uint8_t* a, size_t na, const uint8_t* b = nullptr, size_t nb = 0) noexcept;
 
     // Algorithm 7: a polynomial in the transform's domain, uniform, from
     // the 34 bytes ρ‖j‖i by rejection sampling on SHAKE128 (public data)
-    inline void sample_ntt(Poly& a, const uint8_t rho[32], uint8_t j, uint8_t i) noexcept {
-        KeccakSponge<168> s;
-        s.init();
-        s.absorb(rho, 32);
-        uint8_t ji[2] = {j, i};
-        s.absorb(ji, 2);
-        s.pad(0x1F);
-        uint8_t block[168];
-        size_t at = sizeof block;
-        size_t n = 0;
-        while (n < N) {
-            if (at == sizeof block) {
-                s.squeeze(block, sizeof block);
-                at = 0;
-            }
-            uint16_t d1 = uint16_t(block[at] | (uint16_t(block[at + 1] & 0x0F) << 8));
-            uint16_t d2 = uint16_t((block[at + 1] >> 4) | (uint16_t(block[at + 2]) << 4));
-            at += 3;
-            if (d1 < Q) {
-                a[n++] = d1;
-            }
-            if (d2 < Q && n < N) {
-                a[n++] = d2;
-            }
-        }
-    }
+    SGCL_API void sample_ntt(Poly& a, const uint8_t rho[32], uint8_t j, uint8_t i) noexcept;
+
+    // `count` of them (count <= 4), out[k] from ρ‖j[k]‖i[k], the SHAKE128
+    // permutations of those that still need blocks side by side
+    // (keccak_permute_n)
+    SGCL_API void sample_ntt_many(Poly* const* out, const uint8_t* j, const uint8_t* i, size_t count, const uint8_t rho[32]) noexcept;
 
     // Algorithm 8: a polynomial with small coefficients, the centred
     // binomial distribution of η, from 64·η bytes: each coefficient the
@@ -165,10 +117,17 @@ namespace sgcl::crypto::detail::mlkem {
     // Â[i][j] = SampleNTT(ρ‖j‖i)
     template<class P>
     inline void expand_matrix(Matrix<P>& m, const uint8_t rho[32]) noexcept {
-        for (unsigned i = 0; i < P::k; ++i) {
-            for (unsigned j = 0; j < P::k; ++j) {
-                sample_ntt(m.a[i][j], rho, uint8_t(j), uint8_t(i));
+        constexpr unsigned count = P::k * P::k;
+        for (unsigned e = 0; e < count; e += 4) {
+            const size_t n = count - e < 4 ? count - e : 4;
+            Poly* out[4];
+            uint8_t j[4], i[4];
+            for (size_t k = 0; k < n; ++k) {
+                out[k] = &m.a[(e + k) / P::k][(e + k) % P::k];
+                j[k] = uint8_t((e + k) % P::k);
+                i[k] = uint8_t((e + k) / P::k);
             }
+            sample_ntt_many(out, j, i, n, rho);
         }
     }
 

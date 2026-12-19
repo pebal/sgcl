@@ -4,7 +4,7 @@
 
 ```cpp
 template<class T>
-size_t format_to(const slice<char>& buffer, T value) const noexcept;
+size_t format_to(span<char> buffer, T value) const noexcept;
 ```
 
 Writes a number into memory the caller lends, nothing allocated, as [txt::format_to](../format_to.md) does: what
@@ -32,8 +32,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

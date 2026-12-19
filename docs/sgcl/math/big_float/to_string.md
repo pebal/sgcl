@@ -15,6 +15,9 @@ std::ostream& operator<<(std::ostream& os, const big_float& v);    // (2)
    may read back as the value below; these never do). `+Inf`, `-Inf`, `0`, `-0`.
 2. Writes `to_string()` to the stream.
 
+A value whose decimal exponent is past a million either way — made by arithmetic, or read from a hexadecimal text
+near parse's binary limit of 3400000 — is written all the same, but [parse](parse.md) refuses that text.
+
 A number of digits is asked through [txt::format](../../txt/format.md): `{:.30f}`, `{:.10e}` ([format_value](format_value.md)).
 
 ## Parameters
@@ -31,7 +34,10 @@ A number of digits is asked through [txt::format](../../txt/format.md): `{:.30f}
 
 ## Complexity
 
-The exact decimal ends of the value's interval (a power of five of its exponent) and a few divisions.
+One power of ten of the value's decimal exponent (about 0.3 times its binary exponent), one product or division
+by it for the value and each end of its interval, taken at the scale of the precision's digits, and a few divisions
+of numbers of those digits: 10^-1000000 at 64 bits is a power of ten of a million digits and divisions of twenty,
+not a conversion of all the value's digits.
 
 ## Exceptions
 
@@ -40,8 +46,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 #include <iostream>
 

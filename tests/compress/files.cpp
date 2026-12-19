@@ -14,10 +14,15 @@
 // the modes, the links' targets. Then what no tool shows: a name or a
 // link that leaves the directory refused with nothing written, max_size,
 // keep = false, the async forms.
-#include "common.h"
+#include <tests/compress/common.h>
+#include <tests/common/temp_dir.h>
 
 #include <map>
 #include <thread>
+#if defined(__APPLE__) || defined(__linux__)
+#include <fcntl.h>   // AT_FDCWD
+#include <stdio.h>   // renamex_np, renameat2
+#endif
 
 using namespace compress_test;
 
@@ -65,7 +70,7 @@ namespace {
         std::string dir;
 
         Scratch() {
-            dir = (std::filesystem::temp_directory_path() / ("sgcl_compress_files_" + std::to_string(::getpid()) + "_" + std::to_string(next()))).string();
+            dir = (sgcl_test::temp_root() / ("sgcl_compress_files_" + std::to_string(::getpid()) + "_" + std::to_string(next()))).string();
             std::filesystem::remove_all(dir);
             std::filesystem::create_directories(dir);
         }
@@ -105,11 +110,11 @@ namespace {
     }
 
     bool have(const char* tool) {
-        return std::system(("command -v " + std::string(tool) + " > /dev/null 2>&1").c_str()) == 0;
+        return run_status(shell_line("command -v " + std::string(tool)), probe_cap) == 0;
     }
 
     int run(const std::string& command) {
-        return std::system(("COPYFILE_DISABLE=1 " + command + " > /dev/null 2>&1").c_str());
+        return run_status(shell_line("COPYFILE_DISABLE=1 " + command), convert_cap);
     }
 
     std::string q(const std::string& path) {
@@ -146,46 +151,193 @@ TEST(CompressFiles_Tests, TarBothWaysWithBsdtar) {
     EXPECT_GT(std::filesystem::file_size(s / "one.tar.gz"), std::filesystem::file_size(s / "nine.tar.gz"));
 }
 
-TEST(CompressFiles_Tests, TarReadsBzip2) {
+// bzip2, zstd and lz4 around the archive both ways: ours unpacked by the
+// tool's -d into bsdtar, the tool's (bsdtar's tar through it) unpacked by
+// us; the name says what create writes, the first bytes what extract reads
+TEST(CompressFiles_Tests, TarBothWaysWithBzip2ZstdLz4) {
     if (!have("tar")) {
         GTEST_SKIP() << "no tar";
     }
+    struct Wrap {
+        std::string ext;
+        const char* tool;
+    };
+    for (const Wrap& w : {Wrap{".tar.bz2", "bzip2"}, Wrap{".tbz2", "bzip2"}, Wrap{".tbz", "bzip2"}, Wrap{".tar.zst", "zstd"},
+                          Wrap{".tzst", "zstd"}, Wrap{".tar.lz4", "lz4"}}) {
+        if (!have(w.tool)) {
+            ADD_FAILURE() << "no " << w.tool << " for " << w.ext;   // Homebrew's zstd and lz4, the system's bzip2
+            continue;
+        }
+        Scratch s;
+        auto src = make_source(s);
+        auto want = tree_of(src);
+        std::string tool = w.tool;
+        ASSERT_TRUE(compress::tar::create(string(src), string(s / ("ours" + w.ext)))) << w.ext;
+        std::filesystem::create_directories(s / "by_tool");
+        ASSERT_EQ(run(tool + " -dc < " + q(s / ("ours" + w.ext)) + " | tar -xf - -C " + q(s / "by_tool")), 0) << w.ext;
+        EXPECT_EQ(tree_of(s / "by_tool"), want) << w.ext;
+        ASSERT_EQ(run("tar -cf - -C " + q(src) + " . | " + tool + " -c > " + q(s / ("tool" + w.ext))), 0) << w.ext;
+        auto r = compress::tar::extract(string(s / ("tool" + w.ext)), string(s / "by_us"));
+        ASSERT_TRUE(r) << w.ext << ": " << std::string_view(r.error().message());
+        EXPECT_EQ(tree_of(s / "by_us"), want) << w.ext;
+        // read by the first bytes, whatever the name
+        std::filesystem::rename(s / ("tool" + w.ext), s / "renamed.tar");
+        auto renamed = compress::tar::extract(string(s / "renamed.tar"), string(s / "by_bytes"));
+        ASSERT_TRUE(renamed) << w.ext << ": " << std::string_view(renamed.error().message());
+        EXPECT_EQ(tree_of(s / "by_bytes"), want) << w.ext;
+    }
+}
+
+// What each name writes, by the first bytes of the file, and the levels:
+// unset, each tool's default; set, the tool's -N (0 the format's 1)
+TEST(CompressFiles_Tests, TarNamesAndLevels) {
     Scratch s;
     auto src = make_source(s);
-    ASSERT_EQ(run("tar -cjf " + q(s / "t.tar.bz2") + " -C " + q(src) + " ."), 0);
-    ASSERT_TRUE(compress::tar::extract(string(s / "t.tar.bz2"), string(s / "out")));
-    EXPECT_EQ(tree_of(s / "out"), tree_of(src));
-    auto w = compress::tar::create(string(src), string(s / "made.tar.bz2"));
-    ASSERT_FALSE(w);
-    EXPECT_EQ(w.error().code(), compress::errc::unsupported);
-    EXPECT_FALSE(std::filesystem::exists(s / "made.tar.bz2"));
+    auto head = [&](const std::string& name) {
+        std::ifstream in(s / name, std::ios::binary);
+        std::string h(512, '\0');
+        in.read(h.data(), 512);
+        return h.substr(0, size_t(in.gcount()));
+    };
+    struct Name {
+        std::string ext;
+        std::string magic;
+    };
+    // a plain tar: "ustar" at 257 of its first header (a pax header first,
+    // when a time has nanoseconds)
+    for (const Name& n : {Name{".tar", "ustar"}, Name{".tar.gz", "\x1f\x8b"}, Name{".tgz", "\x1f\x8b"},
+                          Name{".tar.xz", std::string("\xfd" "7zXZ\0", 6)}, Name{".txz", std::string("\xfd" "7zXZ\0", 6)},
+                          Name{".tar.bz2", "BZh9"}, Name{".tbz2", "BZh9"}, Name{".tbz", "BZh9"},
+                          Name{".tar.zst", "\x28\xb5\x2f\xfd"}, Name{".tzst", "\x28\xb5\x2f\xfd"},
+                          Name{".tar.lz4", "\x04\x22\x4d\x18"}, Name{".tar.zstd", "ustar"}, Name{".tlz4", "ustar"}}) {
+        ASSERT_TRUE(compress::tar::create(string(src), string(s / ("t" + n.ext)))) << n.ext;
+        size_t at = n.magic == "ustar" ? 257 : 0;
+        EXPECT_EQ(head("t" + n.ext).substr(at, n.magic.size()), n.magic) << n.ext;
+        auto back = compress::tar::extract(string(s / ("t" + n.ext)), string(s / ("x" + n.ext)));
+        ASSERT_TRUE(back) << n.ext << ": " << std::string_view(back.error().message());
+        EXPECT_EQ(tree_of(s / ("x" + n.ext)), tree_of(src)) << n.ext;
+    }
+    // bzip2's level is its block size, in the header: BZh1 for 1 and for 0
+    ASSERT_TRUE(compress::tar::create(string(src), string(s / "one.tar.bz2"), {.level = 1}));
+    EXPECT_EQ(head("one.tar.bz2").substr(0, 4), "BZh1");
+    ASSERT_TRUE(compress::tar::create(string(src), string(s / "zero.tar.bz2"), {.level = 0}));
+    EXPECT_EQ(head("zero.tar.bz2").substr(0, 4), "BZh1");
+    ASSERT_TRUE(compress::tar::create(string(src), string(s / "huff.tar.bz2"), {.level = compress::level::huffman_only}));
+    EXPECT_EQ(head("huff.tar.bz2").substr(0, 4), "BZh1");
+    // zstd and lz4: unset is their tool's own default, byte for byte the
+    // same as the level said; 9 another than 1 (not smaller: on the tree's
+    // random letters zstd -1 is smaller than -9, libzstd's too)
+    for (std::string ext : {".tar.zst", ".tar.lz4"}) {
+        int standard = ext == ".tar.zst" ? 3 : 1;
+        ASSERT_TRUE(compress::tar::create(string(src), string(s / ("default" + ext))));
+        ASSERT_TRUE(compress::tar::create(string(src), string(s / ("said" + ext)), {.level = standard}));
+        ASSERT_TRUE(compress::tar::create(string(src), string(s / ("zero" + ext)), {.level = 0}));
+        ASSERT_TRUE(compress::tar::create(string(src), string(s / ("one" + ext)), {.level = 1}));
+        ASSERT_TRUE(compress::tar::create(string(src), string(s / ("nine" + ext)), {.level = 9}));
+        auto bytes_of_file = [&](const std::string& name) {
+            std::ifstream in(s / name, std::ios::binary);
+            std::stringstream ss;
+            ss << in.rdbuf();
+            return ss.str();
+        };
+        // the tar inside holds the files' times, the same in every archive of the tree
+        EXPECT_EQ(bytes_of_file("default" + ext), bytes_of_file("said" + ext)) << ext;
+        EXPECT_EQ(bytes_of_file("zero" + ext), bytes_of_file("one" + ext)) << ext;
+        EXPECT_NE(bytes_of_file("one" + ext), bytes_of_file("nine" + ext)) << ext;
+    }
+    // gzip and xz: unset is 6, as before
+    ASSERT_TRUE(compress::tar::create(string(src), string(s / "d.tar.gz")));
+    ASSERT_TRUE(compress::tar::create(string(src), string(s / "six.tar.gz"), {.level = 6}));
+    EXPECT_EQ(std::filesystem::file_size(s / "d.tar.gz"), std::filesystem::file_size(s / "six.tar.gz"));
+}
+
+// Concatenated frames, members and streams read on as one archive, as
+// zstd -d, lz4 -d, gunzip, xz -d and bunzip2 read them; a wrapper cut short
+// is an error and writes nothing; a byte changed is found by the wrapper's
+// checksum at its end, read past the archive's end blocks
+TEST(CompressFiles_Tests, TarWrappersCutShortOrConcatenated) {
+    Scratch s;
+    auto src = make_source(s);
+    for (std::string ext : {".tar.gz", ".tar.xz", ".tar.bz2", ".tar.zst", ".tar.lz4"}) {
+        ASSERT_TRUE(compress::tar::create(string(src), string(s / ("t" + ext))));
+        std::ifstream in(s / ("t" + ext), std::ios::binary);
+        std::stringstream ss;
+        ss << in.rdbuf();
+        std::string whole = ss.str();
+        // the archive split in two frames: what the writer of each format reads on
+        std::string tarred;
+        {
+            ASSERT_TRUE(compress::tar::create(string(src), string(s / "plain.tar")));
+            std::ifstream t(s / "plain.tar", std::ios::binary);
+            std::stringstream ts;
+            ts << t.rdbuf();
+            tarred = ts.str();
+        }
+        auto wrap = [&](std::string_view part) -> std::string {
+            auto data = sgcl::span<const std::byte>(reinterpret_cast<const std::byte*>(part.data()), part.size());
+            sgcl::vector<std::byte> out;
+            if (ext == ".tar.gz") {
+                out = compress::gzip::compress(data);
+            } else if (ext == ".tar.xz") {
+                out = compress::xz::compress(data);
+            } else if (ext == ".tar.bz2") {
+                out = compress::bzip2::compress(data);
+            } else if (ext == ".tar.zst") {
+                out = compress::zstd::compress(data);
+            } else {
+                out = compress::lz4::compress(data);
+            }
+            return std::string(reinterpret_cast<const char*>(out.data()), out.size());
+        };
+        std::string two = wrap(std::string_view(tarred).substr(0, 1000)) + wrap(std::string_view(tarred).substr(1000));
+        write_file(s / ("two" + ext), two);
+        auto r = compress::tar::extract(string(s / ("two" + ext)), string(s / ("two_out" + ext)));
+        ASSERT_TRUE(r) << ext << ": " << std::string_view(r.error().message());
+        EXPECT_EQ(tree_of(s / ("two_out" + ext)), tree_of(src)) << ext;
+        // cut short: an error, and nothing written
+        write_file(s / ("cut" + ext), whole.substr(0, whole.size() / 2));
+        auto cut = compress::tar::extract(string(s / ("cut" + ext)), string(s / ("cut_out" + ext)));
+        EXPECT_FALSE(cut) << ext;
+        EXPECT_FALSE(std::filesystem::exists(s / ("cut_out" + ext))) << ext;
+        // a byte of the data changed: the check of the format, or tar's, refuses it
+        std::string bad = whole;
+        bad[bad.size() / 2] = char(bad[bad.size() / 2] ^ 0x40);
+        write_file(s / ("bad" + ext), bad);
+        auto broken = compress::tar::extract(string(s / ("bad" + ext)), string(s / ("bad_out" + ext)));
+        EXPECT_FALSE(broken) << ext;
+    }
 }
 
 // A name that leaves the directory, or a link whose target does, is
 // refused before anything is written
 TEST(CompressFiles_Tests, TarInsecurePathsWriteNothing) {
     Scratch s;
-    auto tar_with = [&](const std::string& path, const sgcl::vector<compress::tar::entry>& entries) {
-        auto f = io::create(string(path));
-        ASSERT_TRUE(f);
-        compress::tar::writer w(*f);
+    // the writer refuses such names and links (audit compress-enc 10): a
+    // stand-in written, the header's field changed after (tar_patch)
+    auto tar_with = [&](const std::string& path, const sgcl::vector<compress::tar::entry>& entries, std::string_view from, std::string_view to,
+                        size_t field) {
+        io::buffer sink;
+        compress::tar::writer w(sink);
         for (auto& e : entries) {
             ASSERT_TRUE(w.write_header(e));
             if (e.size) {
                 std::string data(e.size, 'x');
-                ASSERT_TRUE(w.write(sgcl::slice<const std::byte>(reinterpret_cast<const std::byte*>(data.data()), data.size())));
+                ASSERT_TRUE(w.write(sgcl::span<const std::byte>(reinterpret_cast<const std::byte*>(data.data()), data.size())));
             }
         }
         ASSERT_TRUE(w.close());
-        ASSERT_TRUE(f->close());
+        auto held = sink.data();
+        std::string archive(reinterpret_cast<const char*>(held.data()), held.size());
+        ASSERT_EQ(compress_test::tar_patch(archive, from, to, field), 1u);
+        write_file(path, archive);
     };
     compress::tar::entry ok;
     ok.name = "fine.txt";
     ok.size = 3;
     ok.mode = io::permissions(0644);
     compress::tar::entry up = ok;
-    up.name = "../evil.txt";
-    tar_with(s / "up.tar", sgcl::vector<compress::tar::entry>{ok, up});
+    up.name = "xx/evil.txt";
+    tar_with(s / "up.tar", sgcl::vector<compress::tar::entry>{ok, up}, "xx/evil.txt", "../evil.txt", 0);
     auto r = compress::tar::extract(string(s / "up.tar"), string(s / "out1"));
     ASSERT_FALSE(r);
     EXPECT_EQ(r.error().code(), compress::errc::insecure_path);
@@ -195,8 +347,8 @@ TEST(CompressFiles_Tests, TarInsecurePathsWriteNothing) {
     compress::tar::entry link;
     link.name = "sub/link";
     link.type = compress::tar::kind::symlink;
-    link.link_name = "../../outside";
-    tar_with(s / "link.tar", sgcl::vector<compress::tar::entry>{ok, link});
+    link.link_name = "xx/xx/outside";
+    tar_with(s / "link.tar", sgcl::vector<compress::tar::entry>{ok, link}, "xx/xx/outside", "../../outside", 157);
     r = compress::tar::extract(string(s / "link.tar"), string(s / "out2"));
     ASSERT_FALSE(r);
     EXPECT_EQ(r.error().code(), compress::errc::insecure_path);
@@ -256,10 +408,15 @@ TEST(CompressFiles_Tests, ZipInsecurePathWritesNothing) {
         auto f = io::create(string(s / "up.zip"));
         ASSERT_TRUE(f);
         compress::zip::writer w(*f);
-        ASSERT_TRUE(w.add("fine.txt", "abc"));
-        ASSERT_TRUE(w.add("../evil.txt", "abc"));
+        ASSERT_TRUE(w.add("fine.txt", bytes("abc")));
+        ASSERT_TRUE(w.add("xx/evil.txt", bytes("abc")));   // "../evil.txt", which the writer refuses: changed after
         ASSERT_TRUE(w.close());
         ASSERT_TRUE(f->close());
+    }
+    {
+        std::string archive = compress_test::slurp(s / "up.zip");
+        ASSERT_EQ(compress_test::zip_rename(archive, "xx/evil.txt", "../evil.txt"), 2u);   // the local header and the central record
+        write_file(s / "up.zip", archive);
     }
     auto r = compress::zip::extract(string(s / "up.zip"), string(s / "out"));
     ASSERT_FALSE(r);
@@ -320,7 +477,7 @@ TEST(CompressFiles_Tests, SevenZipAsyncForms) {
         ok = ok && co_await compress::sevenzip::async_extract(dir + "/s.7z", dir + "/s");
         // a password: the key made at the call, the caller's bytes overwritten before the task runs
         std::string pw = "pw";
-        auto creating = compress::sevenzip::async_create(src, dir + "/p.7z", {.password = std::string_view(pw)});
+        auto creating = compress::sevenzip::async_create(src, dir + "/p.7z", {.password = sgcl::crypto::secret_text(pw)});
         std::fill(pw.begin(), pw.end(), 'x');
         ok = ok && co_await std::move(creating);
         ok = ok && co_await compress::sevenzip::async_extract(dir + "/p.7z", dir + "/p", {.password = "pw"});
@@ -344,10 +501,10 @@ TEST(CompressFiles_Tests, GzipFilesWithGzip) {
     ASSERT_TRUE(compress::gzip::compress_file(string(s / "log.txt")));
     EXPECT_TRUE(std::filesystem::exists(s / "log.txt"));   // kept
     EXPECT_EQ(unsigned(std::filesystem::status(s / "log.txt.gz").permissions()) & 0777, 0640u);
-    ASSERT_EQ(std::system(("gzip -dc " + q(s / "log.txt.gz") + " > " + q(s / "back.txt")).c_str()), 0);
+    ASSERT_EQ(run("gzip -dc " + q(s / "log.txt.gz") + " > " + q(s / "back.txt")), 0);
     EXPECT_EQ(tree_of(s.dir)["back.txt"].data, text);
     // the name in the header, as gzip -l shows it
-    ASSERT_EQ(std::system(("gzip -lN " + q(s / "log.txt.gz") + " | grep -q 'log.txt$'").c_str()), 0);
+    ASSERT_EQ(run("gzip -lN " + q(s / "log.txt.gz") + " | grep -q 'log.txt$'"), 0);
     // gzip's, decompressed by us
     write_file(s / "g.txt", text);
     ASSERT_EQ(run("gzip -k -9 " + q(s / "g.txt")), 0);
@@ -403,13 +560,13 @@ namespace {
     // its message, which is the words alone
     void expect_no_place(const compress::error& e, const std::string& message) {
         EXPECT_EQ(e.offset(), 0u) << message;
-        EXPECT_EQ(std::string(e.message().view()), message);
+        EXPECT_EQ(std::string(e.message().as_string_view()), message);
     }
 
     // The same for a failure of a file: the io error's words after the code's
     void expect_file_error(const compress::error& e) {
         ASSERT_TRUE(e.io_error());
-        expect_no_place(e, "input/output error: " + std::string(e.io_error()->message().view()));
+        expect_no_place(e, "input/output error: " + std::string(e.io_error()->message().as_string_view()));
     }
 }
 
@@ -448,12 +605,14 @@ TEST(CompressFiles_Tests, ErrorsNotFromTheDataHaveNoPlace) {
     auto sc = compress::sevenzip::create(string(s / "src"), nowhere + ".7z");
     ASSERT_FALSE(sc);
     expect_file_error(sc.error());
-    auto tb = compress::tar::create(string(s / "src"), string(s / "a.tar.bz2"));
-    ASSERT_FALSE(tb);
-    expect_no_place(tb.error(), "tar: bzip2 is read, not written: " + (s / "a.tar.bz2"));
+    for (std::string ext : {".tar.bz2", ".tar.zst", ".tar.lz4"}) {
+        auto tw = compress::tar::create(string(s / "src"), nowhere + ext);
+        ASSERT_FALSE(tw) << ext;
+        expect_file_error(tw.error());
+    }
     {
         compress::sevenzip::writer w(nowhere + ".7z");
-        w.add("a.txt", "a");
+        w.add("a.txt", bytes("a"));
         auto r = w.close();
         ASSERT_FALSE(r);
         expect_file_error(r.error());
@@ -495,7 +654,7 @@ TEST(CompressFiles_Tests, ErrorsNotFromTheDataHaveNoPlace) {
     // an error of the data keeps its place
     auto bad = compress::zip::archive::from(bytes("not a zip at all"));
     ASSERT_FALSE(bad);
-    EXPECT_EQ(std::string(bad.error().message().view()).rfind("offset ", 0), 0u) << bad.error().message();
+    EXPECT_EQ(std::string(bad.error().message().as_string_view()).rfind("offset ", 0), 0u) << bad.error().message();
 }
 
 // A writer's mistake, or a failure of what it writes into, is not a place
@@ -516,7 +675,9 @@ TEST(CompressFiles_Tests, WriterMistakesHaveNoPlace) {
         ASSERT_TRUE(w.close());
         auto r = w.create(string("late.txt"));
         ASSERT_FALSE(r);
-        expect_no_place(r.error(), "zip: create after close");
+        expect_file_error(r.error());   // io::errc::closed, as 7z and tar answer (DESIGN 1023)
+        ASSERT_TRUE(r.error().io_error());
+        EXPECT_TRUE(r.error().io_error()->is_closed());
     }
     {
         sgcl::io::buffer b;
@@ -542,6 +703,30 @@ TEST(CompressFiles_Tests, WriterMistakesHaveNoPlace) {
     }
 }
 
+// The file at `path` made a directory in one step: a directory made beside
+// it and the two exchanged, atomically where the system can (macOS's
+// renamex_np, Linux's renameat2), so that a reader opens the file or the
+// directory and never a name with nothing behind it. A remove and a create
+// in two steps left that window: on a loaded machine the 7z create opened
+// b.txt between them and failed with ENOENT, not EISDIR
+static bool make_directory_in_place(const std::string& path) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+#if defined(__APPLE__) || defined(__linux__)
+    const std::string dir = path + ".dir";
+    if (!fs::create_directory(dir, ec)) {
+        return false;
+    }
+#if defined(__APPLE__)
+    return renamex_np(dir.c_str(), path.c_str(), RENAME_SWAP) == 0;
+#else
+    return renameat2(AT_FDCWD, dir.c_str(), AT_FDCWD, path.c_str(), RENAME_EXCHANGE) == 0;
+#endif
+#else
+    return fs::remove(path, ec) && fs::create_directory(path, ec);
+#endif
+}
+
 // A source file whose read fails stops the create with the read's error,
 // without a place, and the archive is removed: zip, tar and 7z alike. The
 // failure: b.txt, a file when the tree is listed, is made a directory
@@ -549,7 +734,11 @@ TEST(CompressFiles_Tests, WriterMistakesHaveNoPlace) {
 // encoder is still at a.bin, random bytes that keep it ~150 ms (eight
 // megabytes for deflate, one for xz and LZMA2); b.txt then opens and
 // its read fails (EISDIR). 7z's create ignored that read and wrote the
-// archive without b.txt's bytes, with no error
+// archive without b.txt's bytes, with no error. Nothing tells the test
+// when the encoder reaches b.txt, so on a loaded machine the swap may come
+// after b.txt was read: a round whose create succeeded is read back, and
+// b.txt whole in it says the swap came late (another round), b.txt
+// missing or short is 7z's old fault
 TEST(CompressFiles_Tests, CreateStopsAtAFailedRead) {
     namespace fs = std::filesystem;
     Scratch s;
@@ -558,35 +747,55 @@ TEST(CompressFiles_Tests, CreateStopsAtAFailedRead) {
     for (auto& c : noise) {
         c = char(rng());
     }
-    auto attempt = [&](const std::string& name, size_t size, auto create) {
+    auto attempt = [&](const std::string& name, size_t size, auto create, auto extract) {
         SCOPED_TRACE(name);
-        const std::string src = s / ("src-" + name);
-        const std::string archive = s / name;
-        fs::create_directories(src);
-        write_file(src + "/a.bin", noise.substr(0, size));
-        write_file(src + "/b.txt", "b\n");
-        std::atomic<bool> done{false};
-        std::atomic<bool> swapped{false};
-        std::thread swap([&] {
-            while (!done.load() && !fs::exists(archive)) {
+        constexpr int Rounds = 20;
+        for (int round = 0; round < Rounds; ++round) {
+            const std::string tag = name + "-" + std::to_string(round);
+            const std::string src = s / ("src-" + tag);
+            const std::string archive = s / (tag + "-" + name);
+            fs::create_directories(src);
+            write_file(src + "/a.bin", noise.substr(0, size));
+            write_file(src + "/b.txt", "b\n");
+            std::atomic<bool> done{false};
+            std::atomic<bool> swapped{false};
+            std::thread swap([&] {
+                while (!done.load() && !fs::exists(archive)) {
+                }
+                if (!done.load() && make_directory_in_place(src + "/b.txt")) {
+                    swapped = true;
+                }
+            });
+            auto r = create(string(src), string(archive));
+            done = true;
+            swap.join();
+            if (r) {
+                // the swap came after the create had read b.txt (or never
+                // came): b.txt must then be in the archive whole
+                const std::string out = s / ("out-" + tag);
+                ASSERT_TRUE(extract(string(archive), string(out)));
+                std::ifstream in(out + "/b.txt", std::ios::binary);
+                const std::string b((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+                ASSERT_EQ(b, "b\n") << "the create succeeded without b.txt's bytes";
+                continue;
             }
-            std::error_code ec;
-            if (!done.load() && fs::remove(src + "/b.txt", ec) && fs::create_directory(src + "/b.txt", ec)) {
-                swapped = true;
-            }
-        });
-        auto r = create(string(src), string(archive));
-        done = true;
-        swap.join();
-        ASSERT_TRUE(swapped.load());
-        ASSERT_FALSE(r);
-        expect_file_error(r.error());
-        EXPECT_EQ(r.error().io_error()->code(), std::errc::is_a_directory) << std::string_view(r.error().message());
-        EXPECT_FALSE(fs::exists(archive));
+            ASSERT_TRUE(swapped.load());
+            expect_file_error(r.error());
+            EXPECT_EQ(r.error().io_error()->code(), std::errc::is_a_directory) << std::string_view(r.error().message());
+            EXPECT_FALSE(fs::exists(archive));
+            return;
+        }
+        FAIL() << "the swap never came while the encoder was at a.bin, in " << Rounds << " rounds";
     };
-    attempt("a.zip", size_t(8) << 20, [](const string& d, const string& a) { return compress::zip::create(d, a); });
-    attempt("a.tar.xz", size_t(1) << 20, [](const string& d, const string& a) { return compress::tar::create(d, a); });
-    attempt("a.7z", size_t(1) << 20, [](const string& d, const string& a) { return compress::sevenzip::create(d, a); });
+    attempt("a.zip", size_t(8) << 20,
+            [](const string& d, const string& a) { return compress::zip::create(d, a); },
+            [](const string& a, const string& d) { return compress::zip::extract(a, d); });
+    attempt("a.tar.xz", size_t(1) << 20,
+            [](const string& d, const string& a) { return compress::tar::create(d, a); },
+            [](const string& a, const string& d) { return compress::tar::extract(a, d); });
+    attempt("a.7z", size_t(1) << 20,
+            [](const string& d, const string& a) { return compress::sevenzip::create(d, a); },
+            [](const string& a, const string& d) { return compress::sevenzip::extract(a, d); });
 }
 
 // A name past ISO 8859-1 is written as the bytes of the file's name, as
@@ -598,7 +807,7 @@ TEST(CompressFiles_Tests, GzipFileNamePastLatin1AsGzip) {
     const std::string euro = "\xE2\x82\xAC.txt";   // €.txt
     write_file(s / euro, "euro\n");
     auto done = compress::gzip::compress_file(string(s / euro), {.keep = false});
-    ASSERT_TRUE(done) << std::string(done.error().message().view());
+    ASSERT_TRUE(done) << std::string(done.error().message().as_string_view());
     EXPECT_FALSE(std::filesystem::exists(s / euro));
     std::string gz = tree_of(s.dir)[euro + ".gz"].data;
     ASSERT_GT(gz.size(), 10u);
@@ -609,7 +818,7 @@ TEST(CompressFiles_Tests, GzipFileNamePastLatin1AsGzip) {
         compress::gzip::reader r(file);
         auto h = r.header();
         ASSERT_TRUE(h);
-        EXPECT_EQ(std::string(h->name.view()), euro);
+        EXPECT_EQ(std::string(h->name.as_string_view()), euro);
         (void)r.close();
     }
     ASSERT_TRUE(compress::gzip::decompress_file(string(s / (euro + ".gz")), {.keep = false}));

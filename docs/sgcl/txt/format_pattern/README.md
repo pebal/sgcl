@@ -3,7 +3,7 @@
 # sgcl::txt::format_pattern\<A...\>
 
 ```cpp
-#include "sgcl/txt/format.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/format.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     template<class... A>
@@ -59,8 +59,8 @@ the program runs, but `go vet`.
 A function of one's own whose pattern the compiler checks:
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

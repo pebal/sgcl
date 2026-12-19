@@ -3,7 +3,7 @@
 # sgcl::crypto::argon2
 
 ```cpp
-#include "sgcl/crypto/argon2.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/argon2.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto {
     class argon2;
@@ -38,8 +38,13 @@ needs but the password, and `verify` takes the password and the string and says 
   its thread, or its worker in a task, for as long as it computes, tens of milliseconds at the defaults.
 - **The memory is plain memory** from the system, never the collector's: it holds what the password makes, and may be
   gigabytes. It is zeroed before it is freed.
-- **A stored string cannot ask for anything**: [verify](verify.md) refuses costs past 4 GiB of memory, 2^16 passes or
-  255 lanes as `errc::unsupported`, so that a forged string makes the program spend no more than that.
+- **A stored string cannot ask for anything**: [verify](verify.md) refuses costs past its
+  [limits](../argon2-limits.md) as `errc::unsupported`, the message naming the limit, before anything is allocated:
+  256 MiB of memory, 10 passes and 255 lanes by default, the module's cap on a derivation that comes with data, so
+  that a forged string makes the program spend no more than that; what `generate` makes by default verifies under
+  them. A program whose own hashes ask more raises the limits for the strings it trusts, up to the format's caps of
+  4 GiB, 2^16 passes and 255 lanes, past which no string verifies; a program verifying strings from users sets them
+  to what its own hashes use.
 - **Side channels**: Argon2i, and the first half of Argon2id's first pass, choose the blocks they read from a counter
   alone; Argon2d, and the rest of Argon2id, from the data, as RFC 9106 designs them, to resist trade-offs of time
   against memory. Every compression is additions, multiplications of 32-bit halves, XORs and rotations, and the hash
@@ -52,7 +57,8 @@ needs but the password, and `verify` takes the password and the string and says 
 | Type | Definition |
 |---|---|
 | [variant](../argon2-variant.md) | Argon2d, Argon2i, Argon2id |
-| [options](../argon2-options.md) | the variant and the costs: memory, passes, lanes; a pepper, associated data |
+| [options](../argon2-options.md) | the variant and the costs: passes, memory, lanes; a pepper, associated data |
+| [limits](../argon2-limits.md) | the most a stored string's costs may make [verify](verify.md) spend |
 
 ## Member functions
 
@@ -68,22 +74,26 @@ needs but the password, and `verify` takes the password and the string and says 
 Linear in the memory times the passes: `memory` blocks of 1 KiB, each one compression G of two blocks, `iterations`
 times over. On arm64 G runs on NEON with the SHA-3 extension's XAR, two of its sixteen permutations side by side, about
 9 % faster than plain C++ where the memory fits the cache and 2 % at 64 MiB, where the memory's latency is most of the
-cost; on x86-64 it runs on SSE2, the multiplication of the low halves one PMULUDQ. Elsewhere, and with
+cost; on x86-64 it runs on SSE2, the multiplication of the low halves one PMULUDQ, and on AVX2 where the processor
+has it, a row of the permutation a register. Elsewhere, and with
 `SGCL_CRYPTO_PORTABLE` defined, it is plain C++; the tests run every vector on both.
 
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    string stored = crypto::argon2::generate("correct horse battery staple");
+    string stored =
+        crypto::argon2::generate(crypto::secret_text("correct horse battery staple").as_span());
     println("{}", stored);
-    println("{}", bool(crypto::argon2::verify("correct horse battery staple", stored)));
-    println("{}", bool(crypto::argon2::verify("Tr0ub4dor&3", stored)));
+    println("{}", bool(crypto::argon2::verify(
+                      crypto::secret_text("correct horse battery staple").as_span(), stored)));
+    println("{}",
+            bool(crypto::argon2::verify(crypto::secret_text("Tr0ub4dor&3").as_span(), stored)));
 }
 ```
 
@@ -98,5 +108,6 @@ false
 ## See also
 
 - [options](../argon2-options.md): the variant and the costs
+- [limits](../argon2-limits.md): what a stored string may ask
 - [pbkdf2](../pbkdf2/README.md): a key from a password where a format names PBKDF2
 - [The module](../README.md)

@@ -3,19 +3,24 @@
 # sgcl::math::int_rect
 
 ```cpp
-#include "sgcl/math/geometry.h"   // or "sgcl/math.h"
+#include <sgcl/math/geometry.h>   // or <sgcl/math.h>
 
 namespace sgcl::math {
-    struct int_rect;
+    struct int_rect : public mixin::rectangle<int_rect> {
+        using families = sgcl::families<family::rectangle>;
+    };
 }
 ```
 
 `sgcl::math::int_rect` is a rectangle of whole pixels, four `int32_t` `x`, `y`, `width` and `height`: the part of an
 image to copy, the damaged area of a window, a cell range of a grid. It has the members and the rules of
 [rect](rect.md) — half-open, empty when a side is zero or below — over whole numbers. The right and bottom edges are
-computed in 64 bits, so a rectangle reaching past `INT32_MAX` still compares and intersects right; a result that
-does not fit an `int32_t` (a union of rectangles more than 2³¹ apart) is cut as a conversion cuts.
-[rect::rounded_out](rect.md) gives the one that holds a rectangle of floats.
+computed in 64 bits, so a rectangle reaching past `INT32_MAX` still compares and intersects right; a width or a
+height made from edges that does not fit an `int32_t` (`from_points` of two corners, a union of rectangles more than
+2³¹ apart, `inflated` past the range) is held to `int32_t`'s range — `INT32_MAX` for a rectangle wider than it, which
+then ends `INT32_MAX` past its left edge, short of the far one — never cut to an empty rectangle. The position moved
+by `translated` and `inflated` wraps, as [int_point](int_point.md)'s arithmetic. [rect::rounded_out](rect.md) gives
+the one that holds a rectangle of floats.
 
 ## Member objects
 
@@ -35,12 +40,20 @@ does not fit an `int32_t` (a union of rectangles more than 2³¹ apart) is cut a
 | `left`, `top`, `right`, `bottom` | the edges as `int64_t` |
 | `origin`, `extent` | the top-left corner as an [int_point](int_point.md), the [int_size](int_size.md) |
 | `is_empty` | whether it covers nothing |
-| `contains` | a pixel (half-open), or a whole rectangle, neither empty |
-| `intersects` | the two share a pixel |
+| `contains` | `bool contains(const int_point&) const`: a pixel, half-open; of a rectangle from the provider, below |
 | `intersection` | the pixels both cover, or the empty rectangle |
 | `united` | the smallest rectangle covering both, an empty one ignored |
 | `translated` | `int_rect translated(int32_t dx, int32_t dy) const`: moved |
 | `inflated` | `int_rect inflated(int32_t dx, int32_t dy) const`: grown on each side, shrunk by negative ones |
+
+#### From math::mixin::rectangle
+
+The questions both rectangles ask of another of their class ([mixin::rectangle](mixin/rectangle/README.md)).
+
+| Function | Description |
+|---|---|
+| [contains](mixin/rectangle/contains.md) | `bool contains(const int_rect&) const`: the other lies wholly inside, neither empty |
+| [intersects](mixin/rectangle/intersects.md) | `bool intersects(const int_rect&) const`: the two share a pixel, neither empty |
 
 ## Non-member functions
 
@@ -51,8 +64,8 @@ does not fit an `int32_t` (a union of rectangles more than 2³¹ apart) is cut a
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 using namespace sgcl;
 
@@ -61,7 +74,8 @@ int main() {
     math::int_rect dirty(600, 400, 100, 100);
     math::int_rect copy = image.intersection(dirty);
     println("{} {} {} {}", copy.x, copy.y, copy.width, copy.height);
-    println("{} {}", image.contains(math::int_point(639, 479)), image.contains(math::int_point(640, 0)));
+    println("{} {}", image.contains(math::int_point(639, 479)),
+            image.contains(math::int_point(640, 0)));
     math::int_rect far(INT32_MAX - 10, 0, 100, 1);
     println(far.right());
 }
@@ -79,4 +93,6 @@ true false
 
 - [rect](rect.md): the rectangle in floats, and its rules
 - [int_point](int_point.md), [int_size](int_size.md): its corner and its extent
+- [family::rectangle](family/rectangle.md), [mixin::rectangle](mixin/rectangle/README.md): the family of the rectangles
+  and its provider
 - [README: math](README.md)

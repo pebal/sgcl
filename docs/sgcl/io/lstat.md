@@ -3,10 +3,10 @@
 # sgcl::io::lstat, async_lstat
 
 ```cpp
-#include "sgcl/io/fs.h"   // or "sgcl/io.h"
+#include <sgcl/io/fs.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
-    expected<file_info, error> lstat(const string& path) noexcept;                       // (1)
+    expected<file_info, error> lstat(string_view path) noexcept;                         // (1)
     async::task<expected<file_info, error>> async_lstat(const string& path) noexcept;    // (2)
 }
 ```
@@ -39,13 +39,13 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::write_file("target.txt", "data");
-    (void)io::symlink("target.txt", "link.txt");
+    io::write_file("target.txt", "data");
+    io::symlink("target.txt", "link.txt");
     auto link = io::lstat("link.txt");
     auto target = io::stat("link.txt");
     println("{} {}", link->is_symlink(), target->is_regular());

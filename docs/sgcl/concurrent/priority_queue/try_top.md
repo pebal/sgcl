@@ -35,9 +35,9 @@ copy is what stays valid. The element may be gone by the time the copy is read; 
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

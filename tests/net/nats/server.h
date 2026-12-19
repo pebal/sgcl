@@ -14,10 +14,15 @@
 // this machine.
 #pragma once
 
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/net.h"
-#include "sgcl/net/nats.h"
+#include <sgcl/async.h>
+#include <sgcl/encoding/base64.h>
+#include <sgcl/encoding/json.h>
+#include <src/encoding/detail/kind_values.h>
+#include <src/net/nats/detail/protocol.h>
+#include <sgcl/core.h>
+#include <sgcl/net.h>
+#include <sgcl/net/nats.h>
+#include <tests/common/eventually.h>
 
 #include <atomic>
 #include <chrono>
@@ -34,7 +39,7 @@ namespace nats_test {
     namespace nats = sgcl::net::nats;
 
     inline std::string str(const sgcl::string& s) {
-        return std::string(s.view());
+        return std::string(s.as_string_view());
     }
 
     struct Conn {
@@ -44,6 +49,7 @@ namespace nats_test {
         bool headers = false;
         bool no_responders = false;
         bool authed = false;
+        std::atomic<bool> written{false};   // the writer ended: what was queued is on the wire
     };
 
     struct Sub {
@@ -89,9 +95,9 @@ namespace nats_test {
                     c->out.close();
                 }
             }
-            for (int i = 0; i < 500 && connections.load() > 0; ++i) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(5));
-            }
+            // every connection's task ended before the server they point to goes;
+            // a net (RULES, tests under load), not a measure
+            (void)test_wait::eventually([&] { return connections.load() == 0; });
         }
 
         uint16_t port() const {
@@ -127,6 +133,11 @@ namespace nats_test {
         }
 
         static async::task<> writer(Server* self, tracked_ptr<Conn> conn) {
+            co_await write_all(self, conn);
+            conn->written.store(true);
+        }
+
+        static async::task<> write_all(Server*, tracked_ptr<Conn> conn) {
             for (;;) {
                 auto b = co_await conn->out.receive();
                 if (!b) {
@@ -136,7 +147,7 @@ namespace nats_test {
                 while (auto more = conn->out.try_receive()) {
                     all += *more;
                 }
-                if (!co_await conn->c.async_write(slice<const byte>(reinterpret_cast<const byte*>(all.data()), all.size()))) {
+                if (!co_await conn->c.async_write(all)) {
                     co_return;
                 }
             }
@@ -169,12 +180,12 @@ namespace nats_test {
             if (uint16_t(b[33] | b[34] << 8) != nd::nats_crc16(b, 33) || b[0] != nd::NkeyUserPrefix) {
                 return false;
             }
-            auto key = crypto::ed25519::public_key::from_bytes(slice<const byte>(raw->data() + 1, 32));
+            auto key = crypto::ed25519::public_key::from_bytes(span<const byte>(raw->data() + 1, 32));
             auto s = encoding::base64::raw_url.decode(sgcl::string(sig));
             if (!key || !s || s->size() != 64) {
                 return false;
             }
-            return key->verify(slice<const byte>(reinterpret_cast<const byte*>(nonce.data()), nonce.size()), slice<const byte>(s->data(), s->size()));
+            return key->verify(span<const byte>(reinterpret_cast<const byte*>(nonce.data()), nonce.size()), span<const byte>(s->data(), s->size()));
         }
 
         static bool match(std::string_view filter, std::string_view subject) {
@@ -256,16 +267,16 @@ namespace nats_test {
         static async::task<> serve(Server* self, tracked_ptr<Conn> conn) {
             (void)conn->out.try_send(self->info());
             std::string buf;
-            std::vector<char> block(65536);
+            sgcl::vector<byte> block(65536);   // an async read keeps its buffer: a managed one
             bool connected = false;
             for (;;) {
                 size_t eol = buf.find("\r\n");
                 if (eol == std::string::npos) {
-                    auto r = co_await conn->c.async_read(slice<byte>(reinterpret_cast<byte*>(block.data()), block.size()));
+                    auto r = co_await conn->c.async_read(block.as_slice());
                     if (!r || *r == 0) {
                         break;
                     }
-                    buf.append(block.data(), *r);
+                    buf.append(reinterpret_cast<const char*>(block.data()), *r);
                     continue;
                 }
                 std::string line = buf.substr(0, eol);
@@ -291,11 +302,11 @@ namespace nats_test {
                         break;
                     }
                     if (buf.size() < eol + 2 + total + 2) {
-                        auto r = co_await conn->c.async_read(slice<byte>(reinterpret_cast<byte*>(block.data()), block.size()));
+                        auto r = co_await conn->c.async_read(block.as_slice());
                         if (!r || *r == 0) {
                             break;
                         }
-                        buf.append(block.data(), *r);
+                        buf.append(reinterpret_cast<const char*>(block.data()), *r);
                         continue;
                     }
                     std::string payload = buf.substr(eol + 2, total);
@@ -319,15 +330,15 @@ namespace nats_test {
                         std::lock_guard g(self->mu);
                         self->last_connect = json;
                     }
-                    conn->headers = (*j)["headers"].as_bool().value_or(false);
-                    conn->no_responders = (*j)["no_responders"].as_bool().value_or(false);
+                    conn->headers = sgcl::encoding::detail::boolean_of((*j)["headers"]).value_or(false);
+                    conn->no_responders = sgcl::encoding::detail::boolean_of((*j)["no_responders"]).value_or(false);
                     bool ok = true;
                     if (!self->user.empty()) {
-                        ok = str((*j)["user"].as_string(sgcl::string())) == self->user && str((*j)["pass"].as_string(sgcl::string())) == self->password;
+                        ok = str((*j)["user"].as_string()) == self->user && str((*j)["pass"].as_string()) == self->password;
                     } else if (!self->token.empty()) {
-                        ok = str((*j)["auth_token"].as_string(sgcl::string())) == self->token;
+                        ok = str((*j)["auth_token"].as_string()) == self->token;
                     } else if (!self->nkey.empty()) {
-                        ok = self->nkey_ok(str((*j)["nkey"].as_string(sgcl::string())), str((*j)["sig"].as_string(sgcl::string())));
+                        ok = self->nkey_ok(str((*j)["nkey"].as_string()), str((*j)["sig"].as_string()));
                     }
                     if (!ok) {
                         (void)conn->out.try_send("-ERR 'Authorization Violation'\r\n");
@@ -381,8 +392,16 @@ namespace nats_test {
                 std::erase_if(self->subs, [&](const Sub& s) { return s.conn == conn->id; });
                 self->conns.erase(conn->id);
             }
-            conn->out.close();
-            co_await async::sleep_until(sgcl::clock::now() + std::chrono::milliseconds(20));
+            conn->out.close();   // the writer sends what is queued (an -ERR), then ends
+            // the socket closed once the writer ended, never before: a fixed
+            // pause of 20 ms here could lose the -ERR under load (the client saw
+            // an end of stream, not the server's error). The writer ends at once
+            // when the peer is gone; the cap is a net (RULES, tests under
+            // load), not a measure
+            const auto until = sgcl::clock::now() + test_wait::hang_net();
+            while (!conn->written.load() && sgcl::clock::now() < until) {
+                co_await async::sleep_until(sgcl::clock::now() + std::chrono::milliseconds(1));
+            }
             (void)conn->c.close();
             --self->connections;
         }

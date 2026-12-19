@@ -16,9 +16,11 @@ A range is an address and a mask of the same size, the mask ones then zeros: `10
 address of a certificate is its IPv4 address, IPv4 ranges applying to it (Go keeps the 16 bytes and compares them
 with IPv6 ranges).
 
-A CA's name constraints (RFC 5280 §4.2.1.10, checked by Go's rules) apply to every name of every certificate below
-it, intermediates' too. A permitted list of a kind lets through only what one of its entries covers, an excluded one
-stops what any covers, and a kind no list names passes.
+A CA's name constraints (RFC 5280 §4.2.1.10, checked as RFC 5280 has them; where Go differs, [verify](verify.md) says)
+apply to every name of every certificate below it, intermediates' too, but a self-issued intermediate's (a CA's new
+key signed by its old one, RFC 5280 §6.1.3). A permitted list of a kind lets through only what one of its entries
+covers, an excluded one stops what any covers, and a kind no list names passes. A subtree whose minimum is not zero,
+or which has a maximum, is not processed: a critical nameConstraints with one is unhandled.
 
 ## Parameters
 
@@ -39,9 +41,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

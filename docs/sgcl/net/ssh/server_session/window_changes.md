@@ -3,7 +3,7 @@
 # sgcl::net::ssh::server_session::window_changes
 
 ```cpp
-async::receive_channel<void> window_changes() const noexcept;
+async::receive_channel<void> window_changes() const;
 ```
 
 A notification of every window change the client sends (RFC 4254 §6.7), for the handler that runs a program on a
@@ -27,7 +27,7 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
@@ -35,10 +35,10 @@ A server that runs the session's command with `/bin/sh` on a pseudo-terminal of 
 does, and resizes it with the client's window:
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/ssh.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/ssh.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -70,7 +70,9 @@ async::task<> shell(net::ssh::server_session s) {
 int main() {
     net::ssh::server srv;
     srv.host_keys = {net::ssh::private_key::generate()};
-    srv.check_password = [](const string& user, const string& password) { return password == "secret"; };
+    srv.check_password = [](const string& user, string_view password) {
+        return password == "secret";
+    };
     srv.handle(shell);
     net::listener l = net::tcp::listen("127.0.0.1:0");
     async::go(srv.async_serve(l));

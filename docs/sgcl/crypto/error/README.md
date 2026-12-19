@@ -3,14 +3,17 @@
 # sgcl::crypto::error
 
 ```cpp
-#include "sgcl/crypto/error.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/error.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto {
-    class error;
+    class error {
+    public:
+        using families = sgcl::families<sgcl::family::error>;
+    };
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::crypto::error` is the error of the whole module: what went wrong in data it was given, in the
 [expected](../../core/expected/README.md) that a function taking such data returns — `open` of an AEAD, a key or a signature
@@ -29,6 +32,9 @@ system is neither: [random](../random/README.md) ends the program.
 
 ## Rules
 
+- Declares [family::error](../../core/family/error.md), the family of the library's errors: a function over any of them,
+  `const req::declares<family::error> auto&`, takes it, and the text they share is the error's own
+  [message](message.md).
 - A value: copied, compared, held in an `expected`.
 - What an error says is not secret: a failed `open` of an AEAD is `errc::authentication` and nothing more, so that
   it tells nothing of which byte was wrong.
@@ -59,9 +65,9 @@ system is neither: [random](../random/README.md) ends the program.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -92,3 +98,4 @@ offset 6: the key is of another algorithm
 - [errc](../errc.md): the codes
 - [x509::reason](../x509-reason.md): why a chain does not verify
 - [expected](../../core/expected/README.md): the result that holds a value or the error
+- [family::error](../../core/family/error.md): the family of the library's errors, taken by `const req::declares<family::error> auto&`

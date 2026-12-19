@@ -3,7 +3,7 @@
 # sgcl::encoding::dotenv::member
 
 ```cpp
-#include "sgcl/encoding/dotenv.h"   // or "sgcl/encoding.h"
+#include <sgcl/encoding/dotenv.h>   // or <sgcl/encoding.h>
 
 namespace sgcl::encoding {
     class dotenv {
@@ -16,7 +16,7 @@ namespace sgcl::encoding {
 }
 ```
 
-**Requires [rooted](../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::encoding::dotenv::member` is an entry of a [dotenv](dotenv/README.md): a key and its value, what
 [from](dotenv/from.md) takes and [members](dotenv/members.md) gives; it works with `[key, value]`.
@@ -31,8 +31,8 @@ namespace sgcl::encoding {
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

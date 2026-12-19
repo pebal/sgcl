@@ -8,9 +8,16 @@
 // length (0 to 300, across PBKDF2's blocks of 32); the password and the
 // salt are cut from the rest. A difference aborts.
 //
+// The memory is the algorithm's: 128 r (N + p + 2) bytes (RFC 7914, what
+// scrypt::derive documents), 1 054 720 at the harness's largest N, r and p
+// (1024, 8, 4), whatever the input's size: the row crypto/scrypt of
+// tests/fuzz/memory_bounds.txt holds that. OpenSSL's run, the reference, is
+// not counted (unmetered).
+//
 //   SGCL_FUZZ_LIBS="-I/opt/homebrew/opt/openssl@3/include /opt/homebrew/opt/openssl@3/lib/libcrypto.dylib" \
 //       sh tests/fuzz/run.sh tests/crypto/fuzz/scrypt_fuzz.cpp 300
-#include "sgcl/crypto/crypto.h"
+#include <sgcl/crypto/crypto.h>
+#include <tests/fuzz/memory.h>
 
 #include <openssl/evp.h>
 #include <openssl/kdf.h>
@@ -24,8 +31,8 @@
 namespace {
     using namespace sgcl;
 
-    slice<const byte> view(const uint8_t* p, size_t n) {
-        return slice<const byte>(reinterpret_cast<const byte*>(p), n);
+    span<const byte> view(const uint8_t* p, size_t n) {
+        return span<const byte>(reinterpret_cast<const byte*>(p), n);
     }
 }
 
@@ -42,8 +49,13 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     size_t pw = std::min<size_t>(left, data[4] >> 1);
     static const uint8_t none = 0;
     std::vector<uint8_t> expected(len + 1);
-    if (EVP_PBE_scrypt(reinterpret_cast<const char*>(pw ? rest : &none), pw, left - pw ? rest + pw : &none, left - pw, n, r, p,
-                       uint64_t(1) << 32, expected.data(), len) != 1) {
+    int openssl = 0;
+    {
+        sgcl_fuzz::unmetered off;
+        openssl = EVP_PBE_scrypt(reinterpret_cast<const char*>(pw ? rest : &none), pw, left - pw ? rest + pw : &none, left - pw, n, r, p,
+                                 uint64_t(1) << 32, expected.data(), len);
+    }
+    if (openssl != 1) {
         if (len == 0) {
             return 0;   // OpenSSL derives nothing of nothing
         }
@@ -52,7 +64,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     }
     auto got = crypto::scrypt::derive(view(rest, pw), view(rest + pw, left - pw), len,
                                       {.cost = n, .block_size = r, .parallelism = p});
-    if (got.size() != len || (len && std::memcmp(got.as_slice().data(), expected.data(), len) != 0)) {
+    if (got.size() != len || (len && std::memcmp(got.as_span().data(), expected.data(), len) != 0)) {
         std::fprintf(stderr, "scrypt_fuzz: differs from OpenSSL\n");
         std::abort();
     }

@@ -34,8 +34,8 @@ multiplications at the result's full length. A power of two is linear in the len
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 using namespace sgcl;
 

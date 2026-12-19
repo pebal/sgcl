@@ -32,8 +32,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -43,12 +43,12 @@ int main() {
 
     key.resize(100);  // past the 64 inline bytes
     array<byte, 68> zeros{};
-    bool kept = crypto::constant_time::equal(key.as_slice().subslice(0, 32), copy);
+    bool kept = crypto::constant_time::equal(key.as_span().first(32), copy);
     println("{} {}", key.size(), kept);
-    println("{}", crypto::constant_time::equal(key.as_slice().subslice(32), zeros));
+    println("{}", crypto::constant_time::equal(key.as_span().subspan(32), zeros));
 
     key.resize(16);
-    kept = crypto::constant_time::equal(key, copy.as_slice().subslice(0, 16));
+    kept = crypto::constant_time::equal(key, copy.as_span().first(16));
     println("{} {}", key.size(), kept);
 }
 ```

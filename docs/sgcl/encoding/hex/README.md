@@ -3,10 +3,13 @@
 # sgcl::encoding::hex
 
 ```cpp
-#include "sgcl/encoding/hex.h"   // or "sgcl/encoding.h"
+#include <sgcl/encoding/hex.h>   // or <sgcl/encoding.h>
 
 namespace sgcl::encoding {
-    class hex;
+    class hex {
+    public:
+        using families = sgcl::families<encoding::family::binary_text>;
+    };
 }
 ```
 
@@ -85,13 +88,14 @@ there.
 
 ## Complexity
 
-Linear in the size of the input: the loops of [base64](../base64/README.md#complexity), a byte into two digits.
+Linear in the size of the input: the loops of [base64](../base64/README.md#complexity), sixteen bytes a step with
+NEON and a byte into two digits otherwise.
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -124,4 +128,5 @@ offset 1: invalid character 'x'
 - [hex::encoder](../hex-encoder/README.md), [hex::decoder](../hex-decoder/README.md), [hex::dumper](../hex-dumper/README.md): the streams
 - [base64](../base64/README.md), [base32](../base32/README.md): the same codec with more bits a character
 - [error](../error/README.md), [errc](../errc.md): why a text is not hexadecimal, and where
+- [family::binary_text](../family/binary_text.md): the family it declares
 - [sgcl::encoding](../README.md)

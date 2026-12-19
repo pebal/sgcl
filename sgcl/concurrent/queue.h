@@ -5,16 +5,27 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/aliases.h"
-#include "../core/atomic.h"
-#include "../core/config.h"
-#include "../core/make_tracked.h"
-#include "../core/tracked_ptr.h"
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/atomic.h>
+#include <sgcl/core/detail/backoff.h>
+#include <sgcl/core/detail/heap.h>   // IWYU pragma: keep (needed by the build with assertions)
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/family.h>
+#include <sgcl/core/make_tracked.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/core/detail/park.h>
+#include <sgcl/concurrent/family.h>
 
+#include <atomic>
 #include <cassert>
+#include <cstddef>
+#include <ranges>
+#include <thread>
+#include <type_traits>
 #include <utility>
 
-namespace sgcl::concurrent {
+namespace sgcl::inline v1::concurrent {
     namespace detail { using namespace sgcl::detail; }
     namespace detail {
         // The tag of a queue made without its first node: the node is a
@@ -22,6 +33,15 @@ namespace sgcl::concurrent {
         // link() once the owner has left make_tracked's unique_ptr and
         // before anyone else sees the queue
         struct QueueUnlinked {};
+
+        // The tag of the members the library's own lists use and a program
+        // does not (remove_if, linked_nodes): the async module's lists of
+        // waiters sweep their dead entries with them
+        struct QueueInternal {};
+
+        // The library's own uses of a queue, which a program does not make
+        // (RULES 4: members taking a detail tag are private): below the class
+        struct QueueAccess;
     }
     // An unbounded lock-free FIFO queue shared by any number of producers
     // and consumers: the Michael–Scott queue (1996) in the form Java's
@@ -51,10 +71,22 @@ namespace sgcl::concurrent {
     // lock-free; push and try_pop are linearizable at their
     // compare-exchange on a link and on a node's flag. pop() blocks on an
     // empty queue, on the atomic link of the last node, and every push
-    // notifies. The head and the tail are kept a cache line apart
-    // (config::cache_line_size).
+    // notifies. The library's own lists also take elements out of the
+    // middle (remove_if, Java's removeIf): an element is held by its flag
+    // for the look of a predicate, and a pop that reaches it waits out that
+    // look (a few loads, unless the sweeping thread is descheduled in it);
+    // a node taken there is unlinked past its live predecessor, as Java's
+    // ConcurrentLinkedQueue unlinks one. A program's queue never has such a
+    // look: there every operation stays lock-free. The head and the tail
+    // are kept a cache line apart (config::cache_line_size).
     template<class T>
     class queue {
+        // A node's flag: its element there (Free), taken by a pop or by
+        // remove_if (Gone), or held for remove_if's look at it (Held), which
+        // a pop that reaches it waits out: the element may stay, and it is
+        // the first
+        static constexpr unsigned char Free = 0, Gone = 1, Held = 2;
+
         struct Node {
             Node() noexcept = default;
 
@@ -66,15 +98,17 @@ namespace sgcl::concurrent {
             struct Taken {};
 
             SGCL_INLINE_HOT explicit Node(Taken) noexcept
-            : taken(true) {
+            : taken(Gone) {
             }
 
             atomic<tracked_ptr<Node>> next;
             optional<T> value;                 // disengaged once taken
-            atomic<bool> taken = {false};   // the claim on the element: one pop wins it
+            atomic<unsigned char> taken = {Free};   // the claim on the element: one pop wins it (Free to Gone); remove_if holds it for its look (Free to Held, then back, or on to Gone)
         };
 
     public:
+        using families = sgcl::families<family::queue<T>>;
+
         using value_type = T;
         using size_type = size_t;
 
@@ -82,6 +116,17 @@ namespace sgcl::concurrent {
         // element is taken
         SGCL_INLINE_HOT queue() noexcept
         : queue(make_tracked<Node>(typename Node::Taken{})) {
+        }
+
+        // The elements of a range enqueued in its order, on the thread that
+        // makes the queue, before anyone shares it (C++23's from_range)
+        template<std::ranges::input_range R>
+        requires std::is_constructible_v<T, std::ranges::range_reference_t<R>>
+        explicit queue(R&& r)
+        : queue() {
+            for (auto&& e : r) {
+                emplace(std::forward<decltype(e)>(e));
+            }
         }
 
         // The first node kept in the owner's object instead of one of its
@@ -102,13 +147,11 @@ namespace sgcl::concurrent {
             Node _node{typename Node::Taken{}};
         };
 
-        SGCL_INLINE_HOT explicit queue(detail::QueueUnlinked) noexcept {
-        }
-
         SGCL_INLINE_HOT void link(first_node& first) noexcept {
             assert(!_head.load(std::memory_order_relaxed) && "a queue linked twice");
-            assert(sgcl::detail::Heap::contains(&first) && "the first node of a queue in an object off the managed heap");
+            assert(sgcl::detail::Heap::contains_acquire(&first) && "the first node of a queue in an object off the managed heap");
             tracked_ptr<Node> node(&first._node);
+            // rules-lint: ok the node is a field of first_node, in the object that holds the queue: held as long as the queue, whatever order the head's store is seen in
             _head.store(node, std::memory_order_relaxed);
             _tail.store(node, std::memory_order_release);
         }
@@ -133,7 +176,7 @@ namespace sgcl::concurrent {
             for (;;) {
                 tracked_ptr<Node> q = p->next.load(std::memory_order_acquire);
                 if (!q) {   // p is the last node
-                    if (p->next.compare_exchange_weak(q, node, std::memory_order_release, std::memory_order_relaxed)) {
+                    if (p->next.compare_exchange_weak(q, node, std::memory_order_seq_cst, std::memory_order_relaxed)) {   // seq_cst: the store of the gate below (audit conc-imm 5)
                         if (p != tail) {   // two or more nodes past the tail: swing it; a failure is another push's success
                             _tail.compare_exchange_weak(tail, node, std::memory_order_release, std::memory_order_relaxed);
                         }
@@ -148,8 +191,16 @@ namespace sgcl::concurrent {
                         // between two tasks over a rendezvous with nine
                         // workers asleep (measured). The gate loses no wake:
                         // the link's store then the seq_cst load here, the
-                        // count's increment then the look in pop() (a store
-                        // followed by a load on each side: one sees the other).
+                        // count's increment then wait()'s seq_cst load of the
+                        // link in pop() (a store followed by a load on each
+                        // side: one sees the other). Both stores are seq_cst,
+                        // as the stack's are: with a release link the C++
+                        // model let this load read 0 while the waiter's load
+                        // read no link, a waiter asleep on a queue that is not
+                        // empty (arm64's casl and ldar, x86's locked exchange,
+                        // never did; a compiler or a model checker may). On
+                        // arm64 casal for casl (ldaxr for ldxr without LSE);
+                        // x86 the same code.
                         if (_waiters.load(std::memory_order_seq_cst)) {
                             p->next.notify_all();
                         }
@@ -198,6 +249,7 @@ namespace sgcl::concurrent {
             tracked_ptr<Node> end = chain;
             for (++first; first != last; ++first) {
                 tracked_ptr<Node> node = make_tracked<Node>(std::in_place, *first);
+                // rules-lint: ok the node is held by `end` until end's next assignment, a release store that orders this link before that drop (DESIGN 1377, 1390); on a throw the chain was never linked into the queue, its nodes going together
                 end->next.store(node, std::memory_order_relaxed);   // published by the release of the exchange below
                 end = std::move(node);
             }
@@ -206,7 +258,7 @@ namespace sgcl::concurrent {
             for (;;) {
                 tracked_ptr<Node> q = p->next.load(std::memory_order_acquire);
                 if (!q) {
-                    if (p->next.compare_exchange_weak(q, chain, std::memory_order_release, std::memory_order_relaxed)) {
+                    if (p->next.compare_exchange_weak(q, chain, std::memory_order_seq_cst, std::memory_order_relaxed)) {   // seq_cst: the gate's store, as in emplace
                         _tail.compare_exchange_strong(tail, end, std::memory_order_release, std::memory_order_relaxed);   // to the chain's end, or it lags by the chain: a failure is another push's success, past it
                         if (_waiters.load(std::memory_order_seq_cst)) {   // the gate of emplace
                             p->next.notify_all();
@@ -258,7 +310,7 @@ namespace sgcl::concurrent {
                     _waiters.fetch_sub(1, std::memory_order_relaxed);
                     return std::move(*value);
                 }
-                last->next.wait(nullptr, std::memory_order_seq_cst);   // the link a push notifies
+                sgcl::detail::parked([&] { last->next.wait(nullptr, std::memory_order_seq_cst); });   // the link a push notifies
                 _waiters.fetch_sub(1, std::memory_order_relaxed);
             }
         }
@@ -272,7 +324,7 @@ namespace sgcl::concurrent {
         size_type size() const noexcept {
             size_type n = 0;
             for (tracked_ptr<Node> p = _first(); p; p = _after(p)) {
-                if (!p->taken.load(std::memory_order_acquire)) {
+                if (p->taken.load(std::memory_order_acquire) != Gone) {
                     ++n;
                 }
             }
@@ -286,6 +338,119 @@ namespace sgcl::concurrent {
         }
 
     private:
+        friend struct detail::QueueAccess;
+
+        // A queue made without its first node (detail::QueueAccess::
+        // unlinked): the library's alone, RULES 4 (a constructor from a
+        // detail tag is private)
+        SGCL_INLINE_HOT explicit queue(detail::QueueUnlinked) noexcept {
+        }
+
+        // The library's own (QueueInternal): every element for which
+        // pred(element) holds taken out, wherever it stands, and given
+        // nothing back; the others left in their order. The walk of Java's
+        // removeIf: an element is held for the look (its flag Free to
+        // Held, so that no pop takes it while pred reads it; a pop that
+        // reaches it waits out these few loads), then taken (Gone) or let
+        // go (Free). A node taken, by this walk or by a pop, is unlinked
+        // past the last live node behind it with a compare-exchange on that
+        // node's link; taken nodes at the front are passed by the head, as
+        // a pop passes them. The last node stays linked, taken or not: a
+        // push links after it. Only a taken node is ever unlinked, and only
+        // ever to the node that followed it: every link points forward and
+        // every node it skips is taken, so a walk with a stale view links
+        // back at worst a node already taken, never past a live one (Java's
+        // reasoning). pred is short and throws nothing. Concurrent with
+        // every operation, and with another remove_if. What it took and
+        // what it left, counted on the walk.
+        template<class P>
+        pair<size_type, size_type> remove_if(detail::QueueInternal, P pred) noexcept {
+            static_assert(std::is_nothrow_invocable_r_v<bool, P&, const T&>, "the look at a held element throws nothing");
+            size_type removed = 0, kept = 0;
+        restart:
+            kept = 0;
+            tracked_ptr<Node> head = _head.load(std::memory_order_acquire);
+            assert(head && "a queue made unlinked, used before link()");
+            tracked_ptr<Node> p = head;
+            tracked_ptr<Node> live;   // the last node behind p holding an element: what a taken node is unlinked past
+            for (;;) {
+                unsigned char flag = p->taken.load(std::memory_order_acquire);
+                if (flag == Free && p->taken.compare_exchange_strong(flag, Held, std::memory_order_acq_rel, std::memory_order_acquire)) {
+                    if (pred(*p->value)) {
+                        p->value.reset();
+                        p->taken.store(Gone, std::memory_order_release);
+                        flag = Gone;
+                        ++removed;
+                    } else {
+                        p->taken.store(Free, std::memory_order_release);
+                        flag = Free;
+                    }
+                }
+                if (flag != Gone) {   // left, popped meanwhile not seen, or held by another walk: live for this one
+                    ++kept;
+                }
+                tracked_ptr<Node> q = p->next.load(std::memory_order_acquire);
+                if (!q) {   // the last node: it stays
+                    if (!live && p != head) {
+                        _update_head(head, p);   // every node before it taken: the head passes them
+                    }
+                    return {removed, kept};
+                }
+                if (q == p) {   // p left the list under the walk (the head passed it): the walk from the head again
+                    goto restart;
+                }
+                if (flag == Gone) {
+                    if (live) {
+                        tracked_ptr<Node> e = p;
+                        live->next.compare_exchange_strong(e, q, std::memory_order_release, std::memory_order_relaxed);   // a failure: live left the list, or its link moved on already
+                    }
+                } else {
+                    if (!live && p != head) {
+                        _update_head(head, p);   // the taken nodes before the first live one passed by the head
+                    }
+                    live = p;
+                }
+                p = q;
+            }
+        }
+
+        // The library's own (QueueInternal): the nodes linked from the head
+        // at some moment of the walk, taken ones included (the tests of the
+        // lists' sweeps: what the list holds in memory, not its elements)
+        size_type linked_nodes(detail::QueueInternal) const noexcept {
+        restart:
+            size_type n = 0;
+            tracked_ptr<Node> p = _head.load(std::memory_order_acquire);
+            assert(p && "a queue made unlinked, used before link()");
+            for (;;) {
+                ++n;
+                tracked_ptr<Node> q = p->next.load(std::memory_order_acquire);
+                if (!q) {
+                    return n;
+                }
+                if (q == p) {
+                    goto restart;
+                }
+                p = q;
+            }
+        }
+
+        // A node held for remove_if's look: waited out, a few loads; the
+        // core given up to the system after a few rounds of pauses, for a
+        // sweeping thread descheduled in the middle of its look
+        SGCL_NOINLINE static void _wait_held(const Node& p) noexcept {
+            detail::Backoff<> backoff;
+            for (unsigned round = 0; p.taken.load(std::memory_order_acquire) == Held; ++round) {
+                if (round < HeldSpins) {
+                    backoff();
+                } else {
+                    std::this_thread::yield();
+                }
+            }
+        }
+
+        static constexpr unsigned HeldSpins = 16;
+
         SGCL_INLINE_HOT explicit queue(const tracked_ptr<Node>& first) noexcept
         : _head(first)
         , _tail(first) {
@@ -302,9 +467,9 @@ namespace sgcl::concurrent {
             assert(head && "a queue made unlinked, used before link()");
             tracked_ptr<Node> p = head;
             for (;;) {
-                if (!p->taken.load(std::memory_order_acquire)) {
-                    bool expected = false;
-                    if (p->taken.compare_exchange_strong(expected, true, std::memory_order_acq_rel, std::memory_order_relaxed)) {
+                unsigned char flag = p->taken.load(std::memory_order_acquire);
+                if (flag == Free) {
+                    if (p->taken.compare_exchange_strong(flag, Gone, std::memory_order_acq_rel, std::memory_order_acquire)) {
                         optional<T> value(std::in_place, std::move(*p->value));
                         p->value.reset();
                         if (p != head) {
@@ -313,6 +478,10 @@ namespace sgcl::concurrent {
                         }
                         return value;
                     }
+                }
+                if (flag == Held) [[unlikely]] {   // under remove_if's look: the first element, unless the look takes it
+                    _wait_held(*p);
+                    continue;
                 }
                 tracked_ptr<Node> q = p->next.load(std::memory_order_acquire);
                 if (!q) {   // the last node, every element before it taken
@@ -345,7 +514,7 @@ namespace sgcl::concurrent {
             tracked_ptr<Node> p = _head.load(std::memory_order_acquire);
             assert(p && "a queue made unlinked, used before link()");
             for (;;) {
-                if (!p->taken.load(std::memory_order_acquire)) {
+                if (p->taken.load(std::memory_order_acquire) != Gone) {   // a node held for a look holds its element still
                     return p;
                 }
                 tracked_ptr<Node> q = p->next.load(std::memory_order_acquire);
@@ -373,4 +542,35 @@ namespace sgcl::concurrent {
         atomic<tracked_ptr<Node>> _tail;
         atomic<unsigned> _waiters = {0};   // threads in pop() past their last look: the push's notify gated on it (on the tail's line: a push writes both)
     };
+
+    namespace detail {
+        // A queue made unlinked (the owner's field, linked by link()), and
+        // the async module's sweeps of its lists of waiters: remove_if and
+        // linked_nodes as the queue's private members describe them
+        struct QueueAccess {
+            template<class T>
+            SGCL_INLINE_HOT static queue<T> unlinked() noexcept {
+                return queue<T>(QueueUnlinked{});
+            }
+
+            template<class T, class P>
+            static pair<typename queue<T>::size_type, typename queue<T>::size_type> remove_if(queue<T>& q, P pred) noexcept {
+                return q.remove_if(QueueInternal{}, std::move(pred));
+            }
+
+            template<class T>
+            static typename queue<T>::size_type linked_nodes(const queue<T>& q) noexcept {
+                return q.linked_nodes(QueueInternal{});
+            }
+        };
+    }
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::concurrent::queue<int>) == 144);
+    static_assert(alignof(sgcl::concurrent::queue<int>) == 8);
+}
+#endif
+// ABI layout end

@@ -25,15 +25,15 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/ssh.h"
+#include <sgcl/io.h>
+#include <sgcl/net/ssh.h>
 
 using namespace sgcl;
 
 int main() {
     net::ssh::public_key key = net::ssh::public_key::parse(io::read_text("tests/net/ssh/testdata/p256.pub"));
     net::ssh::authorized_keys none;
-    println("{} {}", none.size(), none.allows("ann", key));
+    println("{} {}", none.size(), bool(none.allows("ann", key)));
 }
 ```
 

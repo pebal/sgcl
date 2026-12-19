@@ -5,45 +5,71 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "error.h"
-#include "fields.h"
-#include "detail/json_number.h"
-#include "detail/json_out.h"
-#include "detail/json_text.h"
-#include "detail/position.h"
-#include "detail/text_buffer.h"
-#include "../async/coroutine.h"
-#include "../core/aliases.h"
-#include "../core/detail/maker.h"
-#include "../core/expected.h"
-#include "../core/make_tracked.h"
-#include "../core/root_ptr.h"
-#include "../core/slice.h"
-#include "../core/string.h"
-#include "../core/tracked_ptr.h"
-#include "../core/unique_ptr.h"
-#include "../core/vector.h"
-#include "../io/stream.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/detail/handle_word.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/detail/value_ops.h>
+#include <sgcl/core/family.h>
+#include <sgcl/core/field_list.h>
+#include <sgcl/encoding/detail/constraints.h>   // IWYU pragma: keep (header_budget: no other header of sgcl/ includes it, nothing here uses it)
+#include <sgcl/encoding/detail/bool_class.h>
+#include <sgcl/encoding/error.h>
+#include <sgcl/core/mapper.h>
+#include <sgcl/core/detail/json_number.h>
+#include <sgcl/encoding/detail/element_block.h>
+#include <sgcl/encoding/detail/typed_walks.h>
+#include <sgcl/encoding/detail/json_out.h>
+#include <sgcl/encoding/detail/held_store.h>
+#include <sgcl/encoding/detail/kept_way.h>
+#include <sgcl/encoding/detail/json_relaxed.h>
+#include <sgcl/encoding/detail/json_text.h>
+#include <sgcl/encoding/detail/task_value.h>
+#include <sgcl/encoding/mixin/document_ops.h>
+#include <sgcl/encoding/family.h>
+#include <sgcl/encoding/mixin/file_format.h>
+#include <sgcl/async/coroutine.h>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/keyed_hash.h>
+#include <sgcl/core/detail/maker.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/core/root_ptr.h>
+#include <sgcl/core/slice.h>
+#include <sgcl/core/string.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/core/unique_ptr.h>
+#include <sgcl/core/vector.h>
+#include <sgcl/io/detail/bind.h>
+#include <sgcl/io/error.h>
 
 #include <algorithm>
 #include <bit>
+#include <cassert>
 #include <cmath>
+#include <compare>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <initializer_list>
-#include <limits>
 #include <memory>
 #include <new>
 #include <ranges>
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
-namespace sgcl::encoding {
+// The operations of the types and their tables are core's (core/detail/value_ops.h)
+namespace sgcl::inline v1::encoding::detail {
+    using namespace sgcl::detail;
+}
+
+namespace sgcl::inline v1::encoding {
     namespace detail {
         using namespace sgcl::detail;
 
@@ -55,6 +81,9 @@ namespace sgcl::encoding {
 
         struct JsonAccess;
         class JsonParser;
+        class JsonReaderState;
+        struct JsonReaderAccess;
+        struct JsonWriterCore;
 
         template<class T>
         struct JsonScalar;
@@ -85,8 +114,11 @@ namespace sgcl::encoding {
     // from the decimal, or its text with options.keep_number_text. A
     // number is written back with the shortest digits that read as the
     // same double, laid out as ECMAScript's JSON.stringify does.
-    class json {
+    class json
+    : public mixin::document_ops<json>
+    , public mixin::file_format<json> {
     public:
+        using families = sgcl::families<encoding::family::document, encoding::family::file_format>;
         using error = encoding::error;
 
         enum class kind : uint8_t {
@@ -111,6 +143,9 @@ namespace sgcl::encoding {
             bool keep_number_text = false;        // a number that is not an integer kept as its literal
             bool reject_unknown_fields = false;   // a typed read: a key no field has is an error
             size_t max_token_size = size_t(64) << 20;   // what a reader of a stream holds at once, a token or a value read whole: errc::out_of_range past it
+            bool comments = false;                // // and /* */ are white space (JSONC: VS Code's settings, tsconfig)
+            bool trailing_commas = false;         // one ',' before ']' or '}' (JSONC)
+            bool json5 = false;                   // JSON5 1.0.0 whole: comments, trailing commas, its keys, strings and numbers
         };
 
         // How a value is written
@@ -135,9 +170,22 @@ namespace sgcl::encoding {
         SGCL_INLINE_HOT json(std::nullptr_t) noexcept {
         }
 
-        SGCL_INLINE_HOT json(bool b) noexcept
+        // A bool alone: a pointer converts to bool, so json(u8"text") or
+        // json(&n) would be true (DESIGN 1456)
+        template<class B>
+        requires std::same_as<B, bool>
+        SGCL_INLINE_HOT json(B b) noexcept
         : _bits(b), _tag(Tag::boolean) {
         }
+
+        // A class whose implicit conversion picks bool
+        // (std::vector<bool>::reference, std::atomic<bool>, an operator
+        // bool however qualified) is refused, never taken for a number: the
+        // program writes bool(x) (DESIGN 1456)
+        template<class B>
+        requires detail::BoolClass<B> && (!std::derived_from<std::remove_cvref_t<B>, json>)
+              && (!req::declares<std::remove_cvref_t<B>, sgcl::family::text>)
+        json(B&&) = delete;
 
         template<class I>
         requires detail::JsonInteger<I>
@@ -178,7 +226,7 @@ namespace sgcl::encoding {
         : json(string(s)) {
         }
 
-        SGCL_INLINE_HOT json(const slice<const char>& s) noexcept
+        SGCL_INLINE_HOT json(const string_slice& s) noexcept
         : json(string(s)) {
         }
 
@@ -195,25 +243,34 @@ namespace sgcl::encoding {
         // --- reading it in ---
 
         // The one value of the text, with nothing but white space around
-        static expected<json, error> parse(const string& text) noexcept;
-        static expected<json, error> parse(const string& text, const options& o) noexcept;
+        SGCL_API static expected<json, error> parse(string_view text) noexcept;
+        static expected<json, error> parse(string_view text, const options& o) noexcept;
 
         // The one value of the stream, to its end; in a task
         // `co_await json::async_parse(in)`
-        static expected<json, error> parse(const io::reader& in);
-        static expected<json, error> parse(const io::reader& in, const options& o);
-        static async::task<expected<json, error>> async_parse(const io::reader& in) noexcept;
-        static async::task<expected<json, error>> async_parse(io::reader in, options o) noexcept;
+        SGCL_API static expected<json, error> parse(const io::reader& in);
+        SGCL_API static expected<json, error> parse(const io::reader& in, const options& o);
+        SGCL_API static async::task<expected<json, error>> async_parse(const io::reader& in) noexcept;
+        SGCL_API static async::task<expected<json, error>> async_parse(io::reader in, options o) noexcept;
 
-        // --- typed values: a type of fields.h (describe, to_json, to_text) or
+        // --- typed values: a type of core/field_list.h (describe, to_json, to_text) or
         // any the fields may have (a number, a string, a container...) ---
 
         // The value of the text as a T: its fields by their names, the
-        // error with the path of the value that failed ("/users/3/age")
+        // error with the path of the value that failed ("/users/3/age").
+        // The program's code the reading runs (a setter, a value form, a
+        // from_text, a container's own operations) that empties or changes
+        // what holds a value being read: std::logic_error. Not caught: a
+        // text value in an optional whose own from_text empties that
+        // optional is assigned by core straight after from_text (core's
+        // limit, DESIGN 1511), and a constructor, destructor or move of the
+        // program's, or a comparison or hash of the program's that core runs
+        // inside its own putting of an element into a set, that empties such
+        // a holder (DESIGN 1510)
         template<class T>
-        static expected<T, error> parse(const string& text);
+        static expected<T, error> parse(string_view text);
         template<class T>
-        static expected<T, error> parse(const string& text, const options& o);
+        static expected<T, error> parse(string_view text, const options& o);
         template<class T>
         static expected<T, error> parse(const io::reader& in);
         template<class T>
@@ -223,40 +280,101 @@ namespace sgcl::encoding {
         template<class T>
         static async::task<expected<T, error>> async_parse(io::reader in, options o) noexcept;
 
+        // The value of the text read through a mapper of T: a T, or a V
+        // holding Ts (parse<vector<user>>(text, m)), every T by the mapper,
+        // an object as the entries (a pair, a tuple, an array or a container
+        // as a record), any other value as T's kind: a map written under a
+        // view with no readable entry is not read back through it (its keys
+        // are no entries)
+        template<class T>
+        static expected<T, error> parse(string_view text, const mapper<T>& m);
+        template<class T>
+        static expected<T, error> parse(string_view text, const mapper<T>& m, const options& o);
+        template<class V, class T>
+        requires (!std::is_same_v<V, T>)
+        static expected<V, error> parse(string_view text, const mapper<T>& m);
+        template<class V, class T>
+        requires (!std::is_same_v<V, T>)
+        static expected<V, error> parse(string_view text, const mapper<T>& m, const options& o);
+        template<class T>
+        static expected<T, error> parse(const io::reader& in, const mapper<T>& m);
+        template<class T>
+        static async::task<expected<T, error>> async_parse(io::reader in, mapper<T> m) noexcept;
+
         // The text of a T; fails on NaN, a value past its names, nesting
-        // past 512 (a cycle), a variant's alternative with no describe()
+        // past 512 (a cycle), a variant's alternative with no describe().
+        // The program's code that takes away the element being written (a
+        // vector's element erased, an optional emptied, a hash container or
+        // one not on the library's closed list moved under its iteration, a
+        // map of keys with a text of their own moved while an entry is open) throws
+        // std::logic_error (DESIGN 1514). Not caught (stringify.md, until
+        // core's change of DESIGN 1510): a getter that erases the list's,
+        // set's or map's element it is given, and a getter of a value that
+        // cannot be copied returning a reference into its object while the
+        // program's code below moves the object, each read a destroyed
+        // element; and a std::vector or std::deque over a program
+        // allocator whose pointer type throws, which ends the program
+        // inside std's and core's noexcept element access
         template<class T>
         static expected<string, error> stringify(const T& value);
         template<class T>
         static expected<string, error> stringify(const T& value, const style& s);
 
+        // The text of a value through a view of T: the value a T, or one
+        // holding Ts, every T by the view, a pair, a tuple, an array or a
+        // container as a record, a scalar as its first readable
+        // representation alone; with no readable entry, as its kind writes it
+        template<class V, class T>
+        static expected<string, error> stringify(const V& value, const mapper_view<T>& view);
+        template<class V, class T>
+        static expected<string, error> stringify(const V& value, const mapper_view<T>& view, const style& s);
+
         // --- files: one line each (DESIGN 285) ---
 
-        // The value of a file, read as it comes: json::load("config.json"),
-        // json::load<config>("config.json"); a file that does not open is
-        // errc::io, io_error() saying why
-        static expected<json, error> load(const string& path);
+        // The value of a file, read as it comes: json::load("config.json")
+        // (mixin::file_format's), json::load<config>("config.json"); a file
+        // that does not open is errc::io, io_error() saying why
+        using file_format::load;
+        using file_format::async_load;
         template<class T>
         static expected<T, error> load(const string& path);
-        static async::task<expected<json, error>> async_load(string path) noexcept;
         template<class T>
         static async::task<expected<T, error>> async_load(string path) noexcept;
+        template<class T>
+        static expected<T, error> load(const string& path, const mapper<T>& m);
+        template<class T>
+        static async::task<expected<T, error>> async_load(string path, mapper<T> m) noexcept;
 
         // The text of a T into a file, made or written over, with a new
         // line after it: json::save("config.json", cfg); the value's own
-        // save(path) for a json
+        // save(path) for a json (its async_save is mixin::file_format's,
+        // over this save). A task's text that views memory (a
+        // std::string_view, a char pointer) is copied into a string before
+        // the task starts (DESIGN 677); a slice is kept as it is, holding
+        // its owner
         template<class T>
-        static expected<void, error> save(const string& path, const T& value);
+        static expected<void, error> save(string_view path, const T& value);
         template<class T>
-        static async::task<expected<void, error>> async_save(string path, T value) noexcept(std::is_nothrow_move_constructible_v<T>);
-        expected<void, error> save(const string& path) const;
-        async::task<expected<void, error>> async_save(string path) const noexcept;
+        static async::task<expected<void, error>> async_save(string path, T value) noexcept(detail::nothrow_task_value<T>());
+        // A char array: copied at the call to its first NUL or its end, as
+        // save reads it (by value it would be a pointer, read to a NUL past
+        // an array that has none)
+        template<size_t N>
+        static async::task<expected<void, error>> async_save(string path, const char (&value)[N]) noexcept;
+        template<class V, class T>
+        static expected<void, error> save(string_view path, const V& value, const mapper_view<T>& view);
+        template<class V, class T>
+        static async::task<expected<void, error>> async_save(string path, V value, mapper_view<T> view) noexcept(detail::nothrow_task_value<V>());
+        SGCL_API expected<void, error> save(string_view path) const;
+        using file_format::async_save;
 
         // The value of a T, as xml::from makes an element of one: what
         // stringify writes, read back as a value (through the text: a
         // value made once, for a tree to go on building or to hand on)
         template<class T>
         static expected<json, error> from(const T& value);
+        template<class V, class T>
+        static expected<json, error> from(const V& value, const mapper_view<T>& view);
 
         // This value as a T
         template<class T>
@@ -264,36 +382,48 @@ namespace sgcl::encoding {
         template<class T>
         expected<T, error> as(const options& o) const;
 
+        // This value read through a mapper of T: a T, or a V holding Ts
+        template<class T>
+        expected<T, error> as(const mapper<T>& m) const;
+        template<class T>
+        expected<T, error> as(const mapper<T>& m, const options& o) const;
+        template<class V, class T>
+        requires (!std::is_same_v<V, T>)
+        expected<V, error> as(const mapper<T>& m) const;
+        template<class V, class T>
+        requires (!std::is_same_v<V, T>)
+        expected<V, error> as(const mapper<T>& m, const options& o) const;
+
         // --- writing it out ---
 
         // A value always has a text: the strings' invalid UTF-8 is written
         // as �, and a json holds no NaN
-        string to_string(const style& s = compact) const;
+        SGCL_API string to_string(const style& s = compact) const;
 
         // --- the kind ---
 
-        kind type() const noexcept {
+        SGCL_API kind type() const noexcept;
+
+        // The kind as every tree format names it (encoding::value_kind): an
+        // object is a map
+        SGCL_INLINE_HOT encoding::value_kind value_kind() const noexcept {
             switch (_tag) {
-                case Tag::null: return kind::null;
-                case Tag::boolean: return kind::boolean;
+                case Tag::null: return encoding::value_kind::null;
+                case Tag::boolean: return encoding::value_kind::boolean;
                 case Tag::int64:
                 case Tag::uint64:
                 case Tag::float64:
-                case Tag::number_text: return kind::number;
-                case Tag::string: return kind::string;
-                case Tag::array: return kind::array;
+                case Tag::number_text: return encoding::value_kind::number;
+                case Tag::string: return encoding::value_kind::string;
+                case Tag::array: return encoding::value_kind::array;
                 case Tag::object:
-                case Tag::large_object: return kind::object;
+                case Tag::large_object: return encoding::value_kind::map;
             }
-            return kind::null;
+            return encoding::value_kind::null;
         }
 
         SGCL_INLINE_HOT bool is_null() const noexcept {
             return _tag == Tag::null;
-        }
-
-        SGCL_INLINE_HOT bool is_bool() const noexcept {
-            return _tag == Tag::boolean;
         }
 
         SGCL_INLINE_HOT bool is_number() const noexcept {
@@ -301,8 +431,9 @@ namespace sgcl::encoding {
         }
 
         // A number whose value is an integer an int64 or an uint64 holds
+        // (a kind's question: a string "5" is no integer)
         SGCL_INLINE_HOT bool is_integer() const noexcept {
-            return as_int() || as_uint();
+            return value_kind() == encoding::value_kind::number && (is_int() || is_uint());
         }
 
         SGCL_INLINE_HOT bool is_string() const noexcept {
@@ -317,50 +448,20 @@ namespace sgcl::encoding {
             return _tag == Tag::object || _tag == Tag::large_object;
         }
 
-        // --- the value: nullopt when the kind differs or the value does not fit exactly ---
+        // --- the value (DESIGN 713, 857): mixin::document_ops's is_bool …
+        //     is_string, the conversions as_bool() … as_double() (an
+        //     optional) and as_bool(fallback) … as_double(fallback), empty() ---
 
-        SGCL_INLINE_HOT optional<bool> as_bool() const noexcept {
-            if (_tag != Tag::boolean) {
-                return nullopt;
+        // The text of the value whatever its kind (DESIGN 720): a string's
+        // characters (its object shared, no copy), a number's shortest form
+        // (1e30 is "1e+30", 2.0 "2") or its literal kept, "true" or
+        // "false", "" for null, an array's or an object's to_string().
+        // length_error past a string's size
+        SGCL_INLINE_HOT string as_string() const {
+            if (_tag == Tag::string) {
+                return _string();
             }
-            return _bits != 0;
-        }
-
-        // 2.0 is 2; 2.5 and 2^63 are nullopt
-        optional<int64_t> as_int() const noexcept;
-        optional<uint64_t> as_uint() const noexcept;
-
-        // Any number, rounded to the nearest double; nullopt for a number
-        // kept as text that is out of a double's range
-        optional<double> as_double() const noexcept;
-
-        SGCL_INLINE_HOT optional<string> as_string() const noexcept {
-            if (_tag != Tag::string) {
-                return nullopt;
-            }
-            return _string();
-        }
-
-        // The same with a value for when there is none: j["name"].as_string("?")
-        SGCL_INLINE_HOT bool as_bool(bool fallback) const noexcept {
-            return as_bool().value_or(fallback);
-        }
-
-        SGCL_INLINE_HOT int64_t as_int(int64_t fallback) const noexcept {
-            return as_int().value_or(fallback);
-        }
-
-        SGCL_INLINE_HOT uint64_t as_uint(uint64_t fallback) const noexcept {
-            return as_uint().value_or(fallback);
-        }
-
-        SGCL_INLINE_HOT double as_double(double fallback) const noexcept {
-            return as_double().value_or(fallback);
-        }
-
-        SGCL_INLINE_HOT string as_string(const string& fallback) const noexcept {
-            auto s = as_string();
-            return s ? *s : fallback;
+            return _text_of_value();
         }
 
         // The literal of a number kept as its text (an integer past uint64,
@@ -374,16 +475,18 @@ namespace sgcl::encoding {
 
         // --- what is inside ---
 
-        // The member's value, or null when there is none (or this is not an object)
-        SGCL_INLINE_HOT const json& operator[](const string& key) const noexcept {
-            return _find(key.view(), key.empty() ? string::hash_of({}) : key.hash());
+        // The member's value, or null when there is none (or this is not an
+        // object); a key of any text a view is made of (a document node's
+        // as_string(), spelled at the call)
+        SGCL_INLINE_HOT const json& operator[](string_view key) const noexcept {
+            return _find(key, string::hash_of(key));
         }
 
-        template<size_t N>
-        SGCL_INLINE_HOT const json& operator[](const char (&key)[N]) const noexcept {
-            std::string_view k(key, std::char_traits<char>::length(key));
-            return _find(k, string::hash_of(k));
-        }
+        // No key of a null pointer: the keys are text, and a null pointer,
+        // which a view takes (C++20), is none (a literal 0 is the index)
+        template<class N>
+        requires std::same_as<N, std::nullptr_t>
+        const json& operator[](N) const = delete;
 
         // The element, or null past the end (or when this is not an array)
         SGCL_INLINE_HOT const json& operator[](size_t index) const noexcept {
@@ -393,17 +496,16 @@ namespace sgcl::encoding {
             return _elements()[index];
         }
 
-        SGCL_INLINE_HOT bool contains(const string& key) const noexcept {
-            return _find_index(key.view(), key.empty() ? string::hash_of({}) : key.hash()) != NotFound;
+        SGCL_INLINE_HOT bool contains(string_view key) const noexcept {
+            return _find_index(key, string::hash_of(key)) != NotFound;
         }
+        // No key of a null pointer: a view takes one (C++20) and reads address 0;
+        // each lookup by a text below refuses it beside its view form
+        bool contains(std::same_as<std::nullptr_t> auto) const = delete;
 
         // The elements or the members; 0 for anything else
         SGCL_INLINE_HOT size_t size() const noexcept {
             return is_array() || is_object() ? size_t(_bits) : 0;
-        }
-
-        SGCL_INLINE_HOT bool empty() const noexcept {
-            return size() == 0;
         }
 
         SGCL_INLINE_HOT slice<const json> elements() const noexcept {
@@ -418,20 +520,26 @@ namespace sgcl::encoding {
 
         // The value at a JSON Pointer (RFC 6901): "" is this, "/users/0/name"
         // a member of an element of a member; ~0 is '~' and ~1 is '/'
-        optional<json> at_path(const string& pointer) const noexcept;
+        SGCL_API optional<json> at_path(string_view pointer) const noexcept;
+        optional<json> at_path(std::same_as<std::nullptr_t> auto) const = delete;
+
+        // The values a JSONPath query (RFC 9535) selects in this value, in
+        // the query's order (json_path.h: a query compiled once)
+        SGCL_API expected<vector<json>, error> query(const string& path) const noexcept;
 
         // --- new versions (this value never changes) ---
 
         // An object with the member added or its value replaced; on a value
         // that is not an object, an object of one member
-        json set(const string& key, const json& value) const noexcept;
+        SGCL_API json set(const string& key, const json& value) const noexcept;
 
         // The object without the member (the same value when there is none)
-        json erase(const string& key) const noexcept;
+        SGCL_API json erase(string_view key) const noexcept;
+        json erase(std::same_as<std::nullptr_t> auto) const = delete;
 
         // An array with the element replaced; an index past the end is the
         // same value
-        json set(size_t index, const json& value) const noexcept;
+        SGCL_API json set(size_t index, const json& value) const noexcept;
 
         // An array with the element at the end; on a value that is not an
         // array, an array of one element
@@ -442,32 +550,34 @@ namespace sgcl::encoding {
         // missing on the way are made as objects (null is replaced by one).
         // A pointer that goes through a number, a string or a boolean, or
         // past the end of an array, gives this value unchanged.
-        json set_path(const string& pointer, const json& value) const noexcept;
+        SGCL_API json set_path(string_view pointer, const json& value) const noexcept;
+        json set_path(std::same_as<std::nullptr_t> auto, const json&) const = delete;
 
         // The value without the one at the pointer, as RFC 6902's remove
         // takes it: a member removed, an element removed and the rest moved
         // down; this value when there is none at the pointer
-        json erase_path(const string& pointer) const noexcept;
+        SGCL_API json erase_path(string_view pointer) const noexcept;
+        json erase_path(std::same_as<std::nullptr_t> auto) const = delete;
 
         // The pointer of the tokens, each escaped (RFC 6901: '~' as ~0, '/'
         // as ~1): path_of({"a/b", "0"}) is "/a~1b/0"; none is ""
-        static string path_of(std::initializer_list<string> tokens) noexcept;
+        SGCL_API static string path_of(std::initializer_list<string> tokens) noexcept;
 
         // RFC 6902: the operations of the patch (an array of objects of
         // "op", "path", "from", "value") applied in their order, all or
         // nothing: the new value, or the error of the first that fails, its
         // path the operation's place in the patch ("/2")
-        expected<json, error> patch(const json& operations) const noexcept;
+        SGCL_API expected<json, error> patch(const json& operations) const noexcept;
 
         // RFC 7396: an object merged member by member (null removes a
         // member, an object merges into the member's value), anything else
         // the value instead of this
-        json merge_patch(const json& patch) const noexcept;
+        SGCL_API json merge_patch(const json& patch) const noexcept;
 
         // A JSON Patch (RFC 6902) that turns from into to: patch applied to
         // from gives to. Members removed, added and replaced, arrays element
         // by element and their tails removed or added
-        static json diff(const json& from, const json& to) noexcept;
+        SGCL_API static json diff(const json& from, const json& to) noexcept;
 
         // Deep. Numbers by value: two integers exactly, an integer and a
         // double as doubles (1 == 1.0, and an integer past 2^53 equals the
@@ -480,11 +590,67 @@ namespace sgcl::encoding {
             return a._equals(b);
         }
 
-        size_t hash() const noexcept;
+        // A string node of these characters, in either order: a node is text
+        // (its as_string()), and this keeps == in the node's meaning (the
+        // number 8080 is no "8080")
+        SGCL_INLINE_HOT friend bool operator==(const json& a, const string& b) noexcept {
+            return a._tag == Tag::string && a._string() == b;
+        }
+
+        // The same of a literal or a pointer to characters, as json(b) reads it
+        SGCL_INLINE_HOT friend bool operator==(const json& a, const char* b) noexcept {
+            return a == json(b);
+        }
+
+        // The same of a slice of characters, in either order: one of its
+        // own, so that the text provider's comparison of a slice with a
+        // text (by the node's text: 8080 would equal "8080") never stands
+        // for a node (DESIGN 785)
+        SGCL_INLINE_HOT friend bool operator==(const json& a, const string_slice& b) noexcept {
+            return a._tag == Tag::string && a._string().as_string_view() == b.as_string_view();
+        }
+
+        // The same of a slice of mutable characters (a vector<char>'s or a
+        // managed array's as_slice()): text too, through the same provider,
+        // so one of its own as well (DESIGN 785)
+        SGCL_INLINE_HOT friend bool operator==(const json& a, const slice<char>& b) noexcept {
+            return a._tag == Tag::string && a._string().as_string_view() == b.as_string_view();
+        }
+
+        // No order of a node against text: a node is text by its
+        // as_string(), and the text provider's <=> would order it by that
+        // text, while == above keeps the node's meaning; s < j does not
+        // compile, in either order (DESIGN 785)
+        friend std::strong_ordering operator<=>(const json&, const string&) = delete;
+        friend std::strong_ordering operator<=>(const json&, const string_slice&) = delete;
+        friend std::strong_ordering operator<=>(const json&, const slice<char>&) = delete;
+        friend std::strong_ordering operator<=>(const json&, const char*) = delete;
+
+        SGCL_API size_t hash() const noexcept;
 
     private:
         friend struct detail::JsonAccess;
         friend class detail::JsonParser;
+        friend struct detail::DocumentAccess;
+
+        SGCL_API string _text_of_value() const;
+
+        // The value of a boolean or a number node for mixin::document_ops,
+        // read from the word; a literal kept as text read in JSON's grammar
+        SGCL_INLINE_HOT detail::DocumentNumber _number() const noexcept {
+            switch (_tag) {
+                case Tag::boolean: return detail::DocumentNumber::of_bool(_bits != 0);
+                case Tag::int64: return detail::DocumentNumber::of_int(int64_t(_bits));
+                case Tag::uint64: return detail::DocumentNumber::of_uint(_bits);
+                case Tag::float64: return detail::DocumentNumber::of_double(std::bit_cast<double>(_bits));
+                case Tag::number_text: return _literal_number();
+                default: return {};
+            }
+        }
+
+        // A literal kept as text read in JSON's grammar: out of the hot
+        // path (its string copy would make every call keep a frame)
+        SGCL_API detail::DocumentNumber _literal_number() const noexcept;
 
         enum class Tag : uint8_t {
             null = 0,        // all bits zero: a zeroed json is null
@@ -518,13 +684,20 @@ namespace sgcl::encoding {
         const member* _members() const noexcept;
         size_t _find_index(std::string_view key, size_t hash) const noexcept;
         const json& _find(std::string_view key, size_t hash) const noexcept;
-        bool _equals(const json& o) const noexcept;
+        SGCL_API bool _equals(const json& o) const noexcept;
+        // The walk of _equals; Counted: each pair of values compared costs
+        // 1, a pair of strings 1 more for every 64 bytes of the shorter, a
+        // pair of numbers 1 more for every 64 digits of the sides kept as
+        // text, taken from *left; past it Over
+        enum class Equal : uint8_t {
+            no,
+            yes,
+            over
+        };
+        template<bool Counted>
+        static Equal _equals_walk(const json* a, const json* b, size_t* left) noexcept;
 
-        static const json& _null() noexcept {
-            // never constructed and never written: a zeroed json is null
-            alignas(8) static const unsigned char bytes[24] = {};
-            return *std::launder(reinterpret_cast<const json*>(bytes));
-        }
+        static const json& _null() noexcept;
 
         tracked_ptr<const void> _ptr;
         uint64_t _bits = 0;
@@ -547,14 +720,21 @@ namespace sgcl::encoding {
         // of two twice the count at least; 0 is empty, i + 1 the member i)
         inline constexpr size_t SmallObject = 16;
 
+        // json::_null()'s value: one zeroed json per process, in the library
+        struct alignas(8) JsonNullBytes {
+            unsigned char bytes[24];
+        };
+        SGCL_API extern const JsonNullBytes json_null_bytes;
+
         struct JsonLargeObject {
             // the members' buffer, by its first element (a buffer's element
             // is never addressed by a typed tracked_ptr)
             tracked_ptr<const void> members;
-            // The index is numbers, nothing the collector has to see: plain
-            // memory the node's destructor frees when the sweep takes the
-            // node, and one managed buffer fewer for every large object
-            std::unique_ptr<uint32_t[]> slots;
+            // The index of the keys, a power of two 2-4 times the members
+            // (8-16 B a member), by its first element: numbers in a managed
+            // buffer the marking never reads, counted by the collector's
+            // trigger with the members (DESIGN 919)
+            tracked_ptr<const void> slots;
             uint32_t mask = 0;
 
             SGCL_INLINE_HOT const json::member* member_data() const noexcept {
@@ -562,7 +742,7 @@ namespace sgcl::encoding {
             }
 
             SGCL_INLINE_HOT const uint32_t* slot_data() const noexcept {
-                return slots.get();
+                return static_cast<const uint32_t*>(slots.get());
             }
         };
 
@@ -572,12 +752,35 @@ namespace sgcl::encoding {
         SGCL_INLINE_HOT T* json_buffer(size_t n, tracked_ptr<const void>& owner) noexcept {
             auto u = unique_ptr<T>(Maker<T[]>::make_tracked_data(n));
             T* p = u.get();
-            owner = tracked_ptr<const void>(std::move(u));
+            owner = std::move(u);
             return p;
         }
 
         // What the parser, the builder and the typed walk make values with
         struct JsonAccess {
+            // The child i (< size()) of an array or an object, and the key
+            // of an object's member i: no slice (a JSONPath walk per node)
+            SGCL_INLINE_HOT static const json& child(const json& v, size_t i) noexcept {
+                return v._tag == json::Tag::array ? v._elements()[i] : v._members()[i].value;
+            }
+
+            SGCL_INLINE_HOT static std::string_view key(const json& v, size_t i) noexcept {
+                return v._members()[i].key.as_string_view();
+            }
+
+            // The member named key of an object: nullptr when there is none
+            // (or v is not an object); one lookup
+            SGCL_INLINE_HOT static const json* find(const json& v, std::string_view key) noexcept {
+                const size_t i = v._find_index(key, string::hash_of(key));
+                return i == json::NotFound ? nullptr : &v._members()[i].value;
+            }
+
+            // A number held as a double: not an integer, not a text (as_int
+            // reads an integral double as an integer)
+            SGCL_INLINE_HOT static bool is_double(const json& j) noexcept {
+                return j._tag == json::Tag::float64;
+            }
+
             SGCL_INLINE_HOT static json number_text(const string& literal) noexcept {
                 json j;
                 j._ptr = literal.as_slice().owner();
@@ -590,131 +793,35 @@ namespace sgcl::encoding {
             }
 
             // The values [first, first + n) moved into a new array
-            static json array_of(json* first, size_t n) noexcept {
-                json j;
-                j._tag = json::Tag::array;
-                j._bits = n;
-                if (n) {
-                    json* p = json_buffer<json>(n, j._ptr);
-                    for (size_t i = 0; i < n; ++i) {
-                        Maker<json>::construct(p + i, std::move(first[i]));
-                    }
-                }
-                return j;
-            }
+            SGCL_API static json array_of(json* first, size_t n) noexcept;
+
+            // a == b, its work counted: each pair of values the comparison
+            // walks costs 1, a pair of strings 1 more for every 64 bytes of
+            // the shorter, a pair of numbers 1 more for every 64 digits of
+            // the sides kept as text, taken from left;
+            // nullopt when the walk would pass left (a JSONPath filter's
+            // comparison under max_nodes)
+            SGCL_API static optional<bool> equal_within(const json& a, const json& b, size_t& left) noexcept;
 
             // The members moved into a new object; the keys are all
             // different (the caller made sure)
-            static json object_of(json::member* first, size_t n) noexcept {
-                json j;
-                j._tag = json::Tag::object;
-                j._bits = n;
-                if (n == 0) {
-                    return j;
-                }
-                tracked_ptr<const void> owner;
-                json::member* p = json_buffer<json::member>(n, owner);
-                for (size_t i = 0; i < n; ++i) {
-                    Maker<json::member>::construct(p + i, std::move(first[i]));
-                }
-                if (n <= SmallObject) {
-                    j._ptr = std::move(owner);
-                    return j;
-                }
-                size_t cap = std::bit_ceil(n * 2);
-                std::unique_ptr<uint32_t[]> slots_owner(new uint32_t[cap]());
-                uint32_t* slots = slots_owner.get();
-                size_t mask = cap - 1;
-                for (size_t i = 0; i < n; ++i) {
-                    size_t s = p[i].key.hash() & mask;
-                    while (slots[s]) {
-                        s = (s + 1) & mask;
-                    }
-                    slots[s] = uint32_t(i + 1);
-                }
-                auto node = make_tracked<JsonLargeObject>();
-                node->members = std::move(owner);
-                node->slots = std::move(slots_owner);
-                node->mask = uint32_t(mask);
-                j._ptr = tracked_ptr<const void>(std::move(node));
-                j._tag = json::Tag::large_object;
-                return j;
-            }
+            SGCL_API static json object_of(json::member* first, size_t n) noexcept;
 
             // The members with every key given once: an earlier member with
             // the key of a later one is dropped (the last one wins). The
             // index of the first key given twice, or n when every key is
             // different; with keep_last false the members are left as they
             // were and that index is all the caller wants.
-            static size_t distinct(vector<json::member>& ms, size_t from, bool keep_last) noexcept {
-                size_t n = ms.size() - from;
-                json::member* m = ms.data() + from;
-                size_t first_dup = NotFoundIndex;
-                std::vector<bool> dropped;
-                auto drop = [&](size_t earlier, size_t later) {
-                    if (first_dup == NotFoundIndex || later < first_dup) {
-                        first_dup = later;
-                    }
-                    if (keep_last) {
-                        if (dropped.empty()) {
-                            dropped.assign(n, false);
-                        }
-                        dropped[earlier] = true;
-                    }
-                };
-                if (n <= SmallObject) {
-                    for (size_t i = 1; i < n; ++i) {
-                        auto ki = m[i].key.view();
-                        for (size_t k = 0; k < i; ++k) {
-                            if (m[k].key.size() == ki.size() && m[k].key.view() == ki && (dropped.empty() || !dropped[k])) {
-                                drop(k, i);
-                                if (!keep_last) {
-                                    return first_dup;
-                                }
-                                break;
-                            }
-                        }
-                    }
-                } else {
-                    size_t cap = std::bit_ceil(n * 2);
-                    size_t mask = cap - 1;
-                    std::vector<uint32_t> slots(cap, 0);
-                    for (size_t i = 0; i < n; ++i) {
-                        size_t s = m[i].key.hash() & mask;
-                        for (;;) {
-                            uint32_t e = slots[s];
-                            if (!e) {
-                                slots[s] = uint32_t(i + 1);
-                                break;
-                            }
-                            if (m[e - 1].key == m[i].key) {
-                                drop(e - 1, i);
-                                if (!keep_last) {
-                                    return first_dup;
-                                }
-                                slots[s] = uint32_t(i + 1);
-                                break;
-                            }
-                            s = (s + 1) & mask;
-                        }
-                    }
-                }
-                if (first_dup != NotFoundIndex && keep_last) {
-                    size_t w = 0;
-                    for (size_t i = 0; i < n; ++i) {
-                        if (!dropped[i]) {
-                            if (w != i) {
-                                m[w] = std::move(m[i]);
-                            }
-                            ++w;
-                        }
-                    }
-                    ms.resize(from + w);
-                }
-                return first_dup == NotFoundIndex ? n : first_dup;
-            }
+            SGCL_API static size_t distinct(vector<json::member>& ms, size_t from, bool keep_last) noexcept;
 
             static constexpr size_t NotFoundIndex = size_t(-1);
+
+            // The value of an object's member by its key, through the
+            // object's index when it has one; null when there is none
+            SGCL_INLINE_HOT static const json* member_of(const json& j, std::string_view key) noexcept {
+                const size_t i = j._find_index(key, string::hash_of(key));
+                return i == json::NotFound ? nullptr : &j._members()[i].value;
+            }
 
             SGCL_INLINE_HOT static const tracked_ptr<const void>& pointer(const json& j) noexcept {
                 return j._ptr;
@@ -731,49 +838,10 @@ namespace sgcl::encoding {
             // A number's literal as JSON writes it: the text it was read
             // with, else its digits written into `room` (a number, which
             // is_number said j is)
-            static std::string_view number_literal(const json& j, char (&room)[NumberTextSize]) noexcept {
-                switch (j._tag) {
-                    case json::Tag::int64:
-                        return std::string_view(room, encoding::detail::integer_text(room, int64_t(j._bits)));
-                    case json::Tag::uint64:
-                        return std::string_view(room, encoding::detail::integer_text(room, j._bits));
-                    case json::Tag::float64:
-                        return std::string_view(room, encoding::detail::number_text(room, std::bit_cast<double>(j._bits)));
-                    case json::Tag::number_text:
-                        return j._string().view();
-                    default:
-                        return {};
-                }
-            }
+            SGCL_API static std::string_view number_literal(const json& j, char (&room)[NumberTextSize]) noexcept;
 
             // A number, a string, a boolean or null into the text
-            static void write_scalar(JsonOut& out, const json& j) noexcept {
-                switch (j._tag) {
-                    case json::Tag::null:
-                        out.null();
-                        break;
-                    case json::Tag::boolean:
-                        out.boolean(j._bits != 0);
-                        break;
-                    case json::Tag::int64:
-                        out.integer(int64_t(j._bits));
-                        break;
-                    case json::Tag::uint64:
-                        out.integer(j._bits);
-                        break;
-                    case json::Tag::float64:
-                        out.floating(std::bit_cast<double>(j._bits));
-                        break;
-                    case json::Tag::number_text:
-                        out.literal(j._string().view());
-                        break;
-                    case json::Tag::string:
-                        out.quoted(j._string().view());
-                        break;
-                    default:
-                        break;
-                }
-            }
+            SGCL_API static void write_scalar(JsonOut& out, const json& j) noexcept;
         };
 
         // --- numbers compared by value ---
@@ -789,29 +857,7 @@ namespace sgcl::encoding {
             friend bool operator==(const NormalDecimal&, const NormalDecimal&) = default;
         };
 
-        inline NormalDecimal normal_decimal(std::string_view lit) noexcept {
-            Decimal d = decimal_of(lit);
-            NormalDecimal r;
-            std::string all;
-            all.reserve(d.integer.size() + d.fraction.size());
-            all.append(d.integer);
-            all.append(d.fraction);
-            size_t lead = 0;
-            while (lead < all.size() && all[lead] == '0') {
-                ++lead;
-            }
-            size_t last = all.size();
-            while (last > lead && all[last - 1] == '0') {
-                --last;
-            }
-            if (lead == last) {
-                return r;   // zero
-            }
-            r.negative = d.negative;
-            r.digits = all.substr(lead, last - lead);
-            r.point = int64_t(d.integer.size()) - int64_t(lead) + d.exponent;
-            return r;
-        }
+        SGCL_API NormalDecimal normal_decimal(std::string_view lit) noexcept;
 
         SGCL_INLINE_HOT size_t mix(size_t h) noexcept {
             h ^= h >> 33;
@@ -862,14 +908,16 @@ namespace sgcl::encoding {
         return slice<const member>(_ptr, _members(), size_t(_bits));
     }
 
-    inline size_t json::_find_index(std::string_view key, size_t hash) const noexcept {
+
+
+    SGCL_INLINE_HOT size_t json::_find_index(std::string_view key, size_t hash) const noexcept {
         if (_tag == Tag::object) {
             // a line, by the hash each key keeps in its string (computed
             // once; the keys of a parse are shared) and then the characters,
             // which measured faster than the characters alone for keys alike
             auto m = _members();
             for (size_t i = 0; i < _bits; ++i) {
-                if (m[i].key.hash() == hash && m[i].key.view() == key) {
+                if (m[i].key.hash() == hash && m[i].key.as_string_view() == key) {
                     return i;
                 }
             }
@@ -882,7 +930,7 @@ namespace sgcl::encoding {
             size_t s = hash & node->mask;
             while (uint32_t e = slots[s]) {
                 auto& k = m[e - 1].key;
-                if (k.size() == key.size() && k.view() == key) {
+                if (k.size() == key.size() && k.as_string_view() == key) {
                     return e - 1;
                 }
                 s = (s + 1) & node->mask;
@@ -891,230 +939,35 @@ namespace sgcl::encoding {
         return NotFound;
     }
 
+    SGCL_INLINE_HOT const json& json::_null() noexcept {
+        // never constructed and never written: a zeroed json is null
+        return *std::launder(reinterpret_cast<const json*>(detail::json_null_bytes.bytes));
+    }
+
     SGCL_INLINE_HOT const json& json::_find(std::string_view key, size_t hash) const noexcept {
         size_t i = _find_index(key, hash);
         return i == NotFound ? _null() : _members()[i].value;
     }
 
-    inline optional<int64_t> json::as_int() const noexcept {
-        switch (_tag) {
-            case Tag::int64:
-                return int64_t(_bits);
-            case Tag::uint64:
-                return nullopt;
-            case Tag::float64: {
-                double d = std::bit_cast<double>(_bits);
-                if (d >= -9223372036854775808.0 && d < 9223372036854775808.0 && d == std::trunc(d)) {
-                    return int64_t(d);
-                }
-                return nullopt;
-            }
-            case Tag::number_text:
-                return detail::exact_integer<int64_t>(_string().view());
-            default:
-                return nullopt;
-        }
-    }
 
-    inline optional<uint64_t> json::as_uint() const noexcept {
-        switch (_tag) {
-            case Tag::int64:
-                if (int64_t(_bits) < 0) {
-                    return nullopt;
-                }
-                return _bits;
-            case Tag::uint64:
-                return _bits;
-            case Tag::float64: {
-                double d = std::bit_cast<double>(_bits);
-                if (d >= 0 && d < 18446744073709551616.0 && d == std::trunc(d)) {
-                    return uint64_t(d);
-                }
-                return nullopt;
-            }
-            case Tag::number_text:
-                return detail::exact_integer<uint64_t>(_string().view());
-            default:
-                return nullopt;
-        }
-    }
 
-    inline optional<double> json::as_double() const noexcept {
-        switch (_tag) {
-            case Tag::int64:
-                return double(int64_t(_bits));
-            case Tag::uint64:
-                return double(_bits);
-            case Tag::float64:
-                return std::bit_cast<double>(_bits);
-            case Tag::number_text:
-                return detail::floating_of<double>(_string().view());
-            default:
-                return nullopt;
-        }
-    }
 
-    inline bool json::_equals(const json& o) const noexcept {
-        // an explicit stack of the pairs still to compare: a value built
-        // by hand may be deeper than any stack of calls
-        std::vector<pair<const json*, const json*>> todo;
-        todo.emplace_back(this, &o);
-        while (!todo.empty()) {
-            auto [a, b] = todo.back();
-            todo.pop_back();
-            kind ka = a->type(), kb = b->type();
-            if (ka != kb) {
-                return false;
-            }
-            switch (ka) {
-                case kind::null:
-                    break;
-                case kind::boolean:
-                    if (a->_bits != b->_bits) {
-                        return false;
-                    }
-                    break;
-                case kind::string:
-                    if (a->_string() != b->_string()) {
-                        return false;
-                    }
-                    break;
-                case kind::number: {
-                    Tag ta = a->_tag, tb = b->_tag;
-                    if (ta > tb) {
-                        std::swap(a, b);
-                        std::swap(ta, tb);
-                    }
-                    // ta <= tb: int64 < uint64 < float64 < number_text
-                    bool same;
-                    if (tb == Tag::number_text) {
-                        if (ta == Tag::number_text) {
-                            same = detail::normal_decimal(a->_string().view()) == detail::normal_decimal(b->_string().view());
-                        } else if (ta == Tag::float64) {
-                            auto d = b->as_double();
-                            same = d && *d == std::bit_cast<double>(a->_bits);
-                        } else if (ta == Tag::int64) {
-                            auto i = b->as_int();
-                            same = i && *i == int64_t(a->_bits);
-                        } else {
-                            auto u = b->as_uint();
-                            same = u && *u == a->_bits;
-                        }
-                    } else if (ta == tb) {
-                        same = ta == Tag::float64 ? std::bit_cast<double>(a->_bits) == std::bit_cast<double>(b->_bits) : a->_bits == b->_bits;
-                    } else if (tb == Tag::float64) {
-                        // an integer and a double compare as doubles: what a
-                        // double is written as, read back as an integer, is it
-                        double d = std::bit_cast<double>(b->_bits);
-                        same = (ta == Tag::int64 ? double(int64_t(a->_bits)) : double(a->_bits)) == d;
-                    } else {
-                        same = false;   // an int64 and an uint64 never hold the same value: the uint64 is past INT64_MAX
-                    }
-                    if (!same) {
-                        return false;
-                    }
-                    break;
-                }
-                case kind::array: {
-                    if (a->_bits != b->_bits) {
-                        return false;
-                    }
-                    auto ea = a->_elements(), eb = b->_elements();
-                    for (size_t i = 0; i < a->_bits; ++i) {
-                        todo.emplace_back(ea + i, eb + i);
-                    }
-                    break;
-                }
-                case kind::object: {
-                    if (a->_bits != b->_bits) {
-                        return false;
-                    }
-                    auto ma = a->_members();
-                    for (size_t i = 0; i < a->_bits; ++i) {
-                        auto& k = ma[i].key;
-                        size_t j = b->_find_index(k.view(), k.hash());
-                        if (j == NotFound) {
-                            return false;
-                        }
-                        todo.emplace_back(&ma[i].value, &b->_members()[j].value);
-                    }
-                    break;
-                }
-            }
-        }
-        return true;
-    }
 
-    inline size_t json::hash() const noexcept {
-        // numbers hash by their double (equal numbers have equal doubles),
-        // an array by its elements in order, an object by the sum of its
-        // members' hashes, in any order; iterative, as the comparison is.
-        // A container's hash is folded in when its last child is done.
-        struct Frame {
-            const json* value;
-            size_t next;
-            size_t h;
-        };
-        auto scalar = [](const json& j) -> size_t {
-            switch (j._tag) {
-                case Tag::null:
-                    return 0x6e756c6c;
-                case Tag::boolean:
-                    return detail::mix(j._bits + 0x626f6f6c);
-                case Tag::string:
-                    return j._string().hash();
-                default: {
-                    if (auto d = j.as_double()) {
-                        return detail::mix(std::bit_cast<uint64_t>(*d == 0 ? 0.0 : *d));
-                    }
-                    auto n = detail::normal_decimal(j._string().view());
-                    return detail::mix(string::hash_of(n.digits) ^ uint64_t(n.point) ^ n.negative);
-                }
-            }
-        };
-        std::vector<Frame> stack;
-        size_t result = 0;
-        const json* v = this;
-        for (;;) {
-            size_t h;
-            if (v->is_array() || v->is_object()) {
-                stack.push_back(Frame{v, 0, (v->is_array() ? 0x61727261u : 0x6f626a65u) + v->_bits});
-                h = 0;
-                v = nullptr;
-            } else {
-                h = scalar(*v);
-            }
-            // h is the hash of the value just done (none when a container
-            // was opened): fold it into its parent, and close the parents done
-            bool pending = v != nullptr;
-            for (;;) {
-                if (stack.empty()) {
-                    return pending ? h : result;
-                }
-                Frame& f = stack.back();
-                if (pending) {
-                    if (f.value->is_array()) {
-                        f.h = detail::mix(f.h * 31 + h);
-                    } else {
-                        f.h += detail::mix(f.value->_members()[f.next - 1].key.hash() ^ (h * 0x9E3779B97F4A7C15ull));
-                    }
-                }
-                if (f.next < f.value->_bits) {
-                    size_t i = f.next++;
-                    v = f.value->is_array() ? &f.value->_elements()[i] : &f.value->_members()[i].value;
-                    break;
-                }
-                h = f.h;
-                pending = true;
-                stack.pop_back();
-                result = h;
-            }
-        }
-    }
+
+
+
+
+
 
     // --- the parser of a text in memory ---
 
     namespace detail {
+        // The relaxed readings options ask for (json_relaxed.h): JSON5 takes
+        // comments and trailing commas with it
+        SGCL_INLINE_HOT JsonRelaxedMode relaxed_mode(const json::options& o) noexcept {
+            return JsonRelaxedMode{o.comments || o.json5, o.trailing_commas || o.json5, o.json5};
+        }
+
         // The error of a text in memory at a byte of it: the detail's words,
         // the offset counted from the start of the whole input
         SGCL_INLINE_HOT std::string char_name(const char* p, const char* end) noexcept {
@@ -1142,12 +995,7 @@ namespace sgcl::encoding {
             std::string scratch;
             optional<error> failure;
 
-            bool fail(errc code, const char* at, std::string detail) noexcept {
-                if (!failure) {
-                    failure = error(code, base + uint64_t(at - begin), string(detail));
-                }
-                return false;
-            }
+            SGCL_API bool fail(errc code, const char* at, std::string detail) noexcept;
 
             SGCL_INLINE_HOT void space() noexcept {
                 p = skip_space(p, end);
@@ -1164,45 +1012,12 @@ namespace sgcl::encoding {
 
             // A string at p (the quote): its characters, which are the
             // text's own or the scratch's, valid until the next string
-            bool string_token(std::string_view& out) noexcept {
-                const char* start = ++p;
-                StringScan state;
-                errc code = errc::syntax;
-                auto s = scan_string(start, p, end, true, state, scratch, options.allow_invalid_utf8, code);
-                if (s != ScanStatus::done) {
-                    return fail_string(code, p);
-                }
-                out = state.decoded ? std::string_view(scratch) : std::string_view(start, size_t(p - 1 - start));
-                return true;
-            }
+            SGCL_API bool string_token(std::string_view& out) noexcept;
 
-            bool fail_string(errc code, const char* at) noexcept {
-                switch (code) {
-                    case errc::unexpected_end:
-                        return fail(code, at, "unexpected end of input inside a string");
-                    case errc::invalid_escape:
-                        return fail(code, at, "invalid escape sequence in a string");
-                    case errc::invalid_utf8:
-                        return fail(code, at, "invalid UTF-8 in a string");
-                    default:
-                        return fail(code, at, "invalid character " + char_name(at, end) + " in a string: a control character must be escaped");
-                }
-            }
+            SGCL_API bool fail_string(errc code, const char* at) noexcept;
 
             // A number at p: its literal, and whether it is an integer's
-            bool number_token(std::string_view& literal, bool& plain) noexcept {
-                const char* start = p;
-                NumberState s = NumberState::start;
-                plain = true;
-                if (scan_number(p, end, true, s, plain) != ScanStatus::done) {
-                    if (p == end) {
-                        return fail(errc::unexpected_end, p, "unexpected end of input inside a number");
-                    }
-                    return fail(errc::syntax, p, "invalid character " + char_name(p, end) + " in a number");
-                }
-                literal = std::string_view(start, size_t(p - start));
-                return true;
-            }
+            SGCL_API bool number_token(std::string_view& literal, bool& plain) noexcept;
 
             SGCL_INLINE_HOT bool word(std::string_view w) noexcept {
                 if (scan_word(p, end, true, w) != ScanStatus::done) {
@@ -1215,13 +1030,7 @@ namespace sgcl::encoding {
             }
 
             // A number's literal out of a double's range
-            bool fail_range(const char* at, std::string_view literal) noexcept {
-                std::string lit(literal.substr(0, 40));
-                if (literal.size() > 40) {
-                    lit += "...";
-                }
-                return fail(errc::out_of_range, at, "the number " + lit + " is out of range");
-            }
+            SGCL_API bool fail_range(const char* at, std::string_view literal) noexcept;
         };
 
         // The stacks a parse gathers the elements and the members of its
@@ -1258,10 +1067,7 @@ namespace sgcl::encoding {
             bool busy = false;
         };
 
-        inline JsonScratchSlot& json_scratch_slot() noexcept {
-            static thread_local JsonScratchSlot slot;
-            return slot;
-        }
+        SGCL_API JsonScratchSlot& json_scratch_slot() noexcept;
 
         // The scratch of one parse: the thread's when it is free, its own
         // otherwise. The stacks are handed back empty, their elements
@@ -1270,19 +1076,7 @@ namespace sgcl::encoding {
         // what makes a key met in the last document free in this one.
         class JsonScratchLease {
         public:
-            JsonScratchLease() noexcept {
-                auto& slot = json_scratch_slot();
-                if (!slot.busy) {
-                    if (!slot.scratch) {
-                        slot.scratch.emplace(make_tracked<JsonScratch>());
-                    }
-                    slot.busy = true;
-                    _slot = &slot;
-                    _scratch = slot.scratch->get();
-                } else {
-                    _scratch = &_own;
-                }
-            }
+            SGCL_API JsonScratchLease() noexcept;
 
             JsonScratchLease(const JsonScratchLease&) = delete;
             JsonScratchLease& operator=(const JsonScratchLease&) = delete;
@@ -1330,180 +1124,14 @@ namespace sgcl::encoding {
 
             // The value at the start of [begin, end) with nothing but white
             // space after it; offsets in errors count from base
-            expected<json, error> parse(const char* begin, const char* end, uint64_t base, uint32_t max_depth) {
-                JsonCursor c(begin, end, base, _options);
-                json v;
-                if (!_value(c, max_depth, v)) {
-                    return unexpected<error>(std::move(*c.failure));
-                }
-                c.space();
-                if (!c.at_end()) {
-                    c.fail(errc::syntax, c.p, "invalid character " + char_name(c.p, c.end) + " after the value");
-                    return unexpected<error>(std::move(*c.failure));
-                }
-                return v;
-            }
+            SGCL_API expected<json, error> parse(const char* begin, const char* end, uint64_t base, uint32_t max_depth);
 
             // One value from the cursor, which is left past it
-            bool _value(JsonCursor& c, uint32_t max_depth, json& out) {
-                struct Frame {
-                    bool object;
-                    uint32_t start;   // the first of its elements or members on the stacks
-                };
-                std::vector<Frame> frames;
-                JsonScratchLease scratch;
-                _scratch = &*scratch;
-                auto& values = _scratch->values;
-                auto& members = _scratch->members;
-                std::vector<const char*> key_at;   // where each key of members starts, for an error
-                string key;
-                json v;
-                for (;;) {
-                    // --- a value ---
-                    c.space();
-                    if (c.at_end()) {
-                        return c.fail_end("a value");
-                    }
-                    bool opened = false;
-                    switch (*c.p) {
-                        case '{':
-                        case '[': {
-                            bool object = *c.p == '{';
-                            if (frames.size() >= max_depth) {
-                                return c.fail(errc::depth_limit, c.p, "nesting deeper than " + std::to_string(max_depth));
-                            }
-                            ++c.p;
-                            c.space();
-                            if (c.at_end()) {
-                                return c.fail_end(object ? "a key or '}'" : "a value or ']'");
-                            }
-                            if (*c.p == (object ? '}' : ']')) {
-                                ++c.p;
-                                v = object ? JsonAccess::object_of(nullptr, 0) : JsonAccess::array_of(nullptr, 0);
-                                break;
-                            }
-                            frames.push_back(Frame{object, uint32_t(object ? members.size() : values.size())});
-                            opened = true;
-                            break;
-                        }
-                        case '"': {
-                            std::string_view s;
-                            if (!c.string_token(s)) {
-                                return false;
-                            }
-                            v = json(string(s));
-                            break;
-                        }
-                        case 't':
-                            if (!c.word("true")) {
-                                return false;
-                            }
-                            v = json(true);
-                            break;
-                        case 'f':
-                            if (!c.word("false")) {
-                                return false;
-                            }
-                            v = json(false);
-                            break;
-                        case 'n':
-                            if (!c.word("null")) {
-                                return false;
-                            }
-                            v = json();
-                            break;
-                        default:
-                            if (*c.p == '-' || is_digit(*c.p)) {
-                                const char* at = c.p;
-                                std::string_view lit;
-                                bool plain;
-                                if (!c.number_token(lit, plain) || !_number(c, at, lit, plain, v)) {
-                                    return false;
-                                }
-                                break;
-                            }
-                            return c.fail(errc::syntax, c.p, "invalid character " + char_name(c.p, c.end) + " where a value was expected");
-                    }
-                    if (opened) {
-                        if (frames.back().object) {
-                            if (!_key(c, members, key_at)) {
-                                return false;
-                            }
-                        }
-                        continue;
-                    }
-                    // --- the value is v: where it goes, and what may follow ---
-                    for (;;) {
-                        if (frames.empty()) {
-                            out = std::move(v);
-                            return true;
-                        }
-                        Frame& f = frames.back();
-                        if (f.object) {
-                            members.back().value = std::move(v);
-                        } else {
-                            values.push_back(std::move(v));
-                        }
-                        c.space();
-                        if (c.at_end()) {
-                            return c.fail_end(f.object ? "',' or '}'" : "',' or ']'");
-                        }
-                        if (*c.p == ',') {
-                            ++c.p;
-                            if (f.object && !_key(c, members, key_at)) {
-                                return false;
-                            }
-                            break;   // the next value
-                        }
-                        if (*c.p != (f.object ? '}' : ']')) {
-                            return c.fail(errc::syntax, c.p, "invalid character " + char_name(c.p, c.end) + (f.object ? " after an object member, expected ',' or '}'" : " after an array element, expected ',' or ']'"));
-                        }
-                        ++c.p;
-                        if (f.object) {
-                            size_t n = members.size() - f.start;
-                            size_t dup = JsonAccess::distinct(members, f.start, _options.allow_duplicate_keys);
-                            if (dup != n && !_options.allow_duplicate_keys) {
-                                auto& k = members[f.start + dup].key;
-                                return c.fail(errc::duplicate_key, key_at[f.start + dup], "duplicate key \"" + std::string(k.view()) + "\"");
-                            }
-                            v = JsonAccess::object_of(members.data() + f.start, members.size() - f.start);
-                            members.resize(f.start);
-                            key_at.resize(f.start);
-                        } else {
-                            v = JsonAccess::array_of(values.data() + f.start, values.size() - f.start);
-                            values.resize(f.start);
-                        }
-                        frames.pop_back();
-                    }
-                }
-            }
+            SGCL_API bool _value(JsonCursor& c, uint32_t max_depth, json& out);
 
         private:
             // A key and its colon, the member pushed with a null value
-            bool _key(JsonCursor& c, vector<json::member>& members, std::vector<const char*>& key_at) {
-                c.space();
-                if (c.at_end()) {
-                    return c.fail_end("a key");
-                }
-                if (*c.p != '"') {
-                    return c.fail(errc::syntax, c.p, "invalid character " + char_name(c.p, c.end) + " where a key was expected");
-                }
-                key_at.push_back(c.p);
-                std::string_view k;
-                if (!c.string_token(k)) {
-                    return false;
-                }
-                members.push_back(json::member{_shared_key(k), json()});
-                c.space();
-                if (c.at_end()) {
-                    return c.fail_end("':'");
-                }
-                if (*c.p != ':') {
-                    return c.fail(errc::syntax, c.p, "invalid character " + char_name(c.p, c.end) + " after an object key, expected ':'");
-                }
-                ++c.p;
-                return true;
-            }
+            SGCL_API bool _key(JsonCursor& c, vector<json::member>& members, std::vector<const char*>& key_at);
 
             // A key made once per parse: the table of the keys seen last,
             // by a cheap hash of the characters (a collision only makes a
@@ -1512,50 +1140,9 @@ namespace sgcl::encoding {
             // the ones asked for, compared in full; a key longer than
             // KeyCacheMax is never put in it, so the table a thread keeps
             // between parses is at most KeyTable short strings.
-            string _shared_key(std::string_view k) {
-                if (k.size() > KeyCacheMax) {
-                    return string(k);
-                }
-                auto& keys = _scratch->keys;
-                if (keys.empty()) {
-                    keys.resize(KeyTable);
-                }
-                size_t h = k.size();
-                for (char ch : k) {
-                    h = h * 31 + uint8_t(ch);
-                }
-                auto& slot = keys[(h ^ (h >> 7)) & (KeyTable - 1)];
-                if (slot.size() == k.size() && slot.view() == k) {
-                    return slot;
-                }
-                slot = string(k);
-                return slot;
-            }
+            SGCL_API string _shared_key(std::string_view k);
 
-            bool _number(JsonCursor& c, const char* at, std::string_view lit, bool plain, json& v) {
-                if (plain) {
-                    auto r = integer_of(lit);
-                    if (r.fit == IntegerFit::int64) {
-                        // -0 is the double -0.0, which an integer cannot be
-                        v = r.i == 0 && lit[0] == '-' ? json(-0.0) : json(r.i);
-                    } else if (r.fit == IntegerFit::uint64) {
-                        v = json(r.u);
-                    } else {
-                        v = JsonAccess::number_text(string(lit));
-                    }
-                    return true;
-                }
-                if (_options.keep_number_text) {
-                    v = JsonAccess::number_text(string(lit));
-                    return true;
-                }
-                auto d = floating_of<double>(lit);
-                if (!d) {
-                    return c.fail_range(at, lit);
-                }
-                v = json(*d);
-                return true;
-            }
+            SGCL_API bool _number(JsonCursor& c, const char* at, std::string_view lit, bool plain, json& v);
 
             static constexpr size_t KeyTable = 256;
             static constexpr size_t KeyCacheMax = 32;   // bytes
@@ -1564,12 +1151,21 @@ namespace sgcl::encoding {
         };
     }
 
-    SGCL_INLINE_HOT expected<json, json::error> json::parse(const string& text) noexcept {
-        return parse(text, options());
-    }
-
-    SGCL_INLINE_HOT expected<json, json::error> json::parse(const string& text, const options& o) noexcept {
+    SGCL_INLINE_HOT expected<json, json::error> json::parse(string_view text, const options& o) noexcept {
         detail::JsonParser parser(o);
+        if (detail::relaxed_mode(o).any()) [[unlikely]] {
+            std::string strict;
+            detail::JsonOffsetMap map;
+            error failed;
+            if (!detail::json_relax(text, detail::relaxed_mode(o), strict, map, failed)) {
+                return unexpected<error>(std::move(failed.locate(text)));
+            }
+            auto r = parser.parse(strict.data(), strict.data() + strict.size(), 0, o.max_depth);
+            if (!r) {
+                return unexpected<error>(detail::json_relaxed_error(std::move(r.error()), map, text));
+            }
+            return r;
+        }
         auto r = parser.parse(text.data(), text.data() + text.size(), 0, o.max_depth);
         if (!r) {
             r.error().locate(text);
@@ -1582,75 +1178,10 @@ namespace sgcl::encoding {
     namespace detail {
         // A value into the text: iterative, as the comparison is (a value
         // built by hand may be deeper than a stack of calls)
-        inline void write_json(JsonOut& out, const json& root) noexcept {
-            struct Frame {
-                const json* value;
-                size_t next;
-            };
-            // The open values: a vector the thread keeps from one writing
-            // to the next (none of its calls writes inside another), so a
-            // value's writing allocates nothing here once one has run; one
-            // grown past 4096 levels is let go. (A stack of 32 levels on
-            // this frame, with a branch in every step, measured 3 per cent
-            // slower over a large document.)
-            thread_local std::vector<Frame> kept;
-            std::vector<Frame> stack;
-            stack.swap(kept);
-            stack.clear();
-            struct GiveBack {
-                std::vector<Frame>& stack;
-                std::vector<Frame>& kept;
-                ~GiveBack() {
-                    if (stack.capacity() <= 4096) {
-                        stack.clear();
-                        kept.swap(stack);
-                    }
-                }
-            } give_back{stack, kept};
-            auto emit = [&](const json& v) {
-                if (v.is_array() || v.is_object()) {
-                    bool object = v.is_object();
-                    out.begin(object);
-                    if (v.empty()) {
-                        out.end(object);
-                    } else {
-                        stack.push_back(Frame{&v, 0});
-                    }
-                    return;
-                }
-                JsonAccess::write_scalar(out, v);
-            };
-            emit(root);
-            while (!stack.empty()) {
-                Frame& f = stack.back();
-                const json& v = *f.value;
-                if (f.next == v.size()) {
-                    out.end(v.is_object());
-                    stack.pop_back();
-                    continue;
-                }
-                size_t i = f.next++;
-                if (v.is_object()) {
-                    auto& m = JsonAccess::raw_members(v)[i];
-                    out.key(m.key.view());
-                    emit(m.value);
-                } else {
-                    emit(JsonAccess::raw_elements(v)[i]);
-                }
-            }
-        }
+        SGCL_API void write_json(JsonOut& out, const json& root) noexcept;
     }
 
-    inline string json::to_string(const style& s) const {
-        detail::JsonOut out(s.indent, s.escape_html);
-        detail::JsonLent lent(out);   // the thread's block and stack: nothing allocated but the string
-        out.limit(string::max_size());
-        detail::write_json(out, *this);
-        if (out.too_long()) {
-            throw length_error("sgcl::encoding::json: a text longer than a string can hold");
-        }
-        return string(out.text().view());
-    }
+
 
     // --- new versions ---
 
@@ -1658,110 +1189,18 @@ namespace sgcl::encoding {
         // The tokens of a JSON Pointer (RFC 6901): "" none, "/a/b" two, ~1
         // and ~0 the '/' and the '~' of a key; nullopt for a text that is
         // not a pointer (no leading '/', a '~' followed by anything else)
-        inline optional<std::vector<std::string>> pointer_tokens(std::string_view p) noexcept {
-            std::vector<std::string> out;
-            if (p.empty()) {
-                return out;
-            }
-            if (p[0] != '/') {
-                return nullopt;
-            }
-            size_t i = 1;
-            std::string t;
-            for (;;) {
-                if (i == p.size() || p[i] == '/') {
-                    out.push_back(std::move(t));
-                    t.clear();
-                    if (i == p.size()) {
-                        return out;
-                    }
-                    ++i;
-                    continue;
-                }
-                if (p[i] == '~') {
-                    if (i + 1 == p.size() || (p[i + 1] != '0' && p[i + 1] != '1')) {
-                        return nullopt;
-                    }
-                    t += p[i + 1] == '0' ? '~' : '/';
-                    i += 2;
-                    continue;
-                }
-                t += p[i++];
-            }
-        }
+        SGCL_API optional<std::vector<std::string>> pointer_tokens(std::string_view p) noexcept;
 
         // The index an array token names: digits, no leading zero but in
         // "0" itself; nullopt for anything else ("-" among them)
-        inline optional<size_t> pointer_index(std::string_view t) noexcept {
-            if (t.empty() || t.size() > 18 || (t.size() > 1 && t[0] == '0')) {
-                return nullopt;
-            }
-            size_t v = 0;
-            for (char c : t) {
-                if (!is_digit(c)) {
-                    return nullopt;
-                }
-                v = v * 10 + size_t(c - '0');
-            }
-            return v;
-        }
+        SGCL_API optional<size_t> pointer_index(std::string_view t) noexcept;
     }
 
-    inline optional<json> json::at_path(const string& pointer) const noexcept {
-        auto tokens = detail::pointer_tokens(pointer.view());
-        if (!tokens) {
-            return nullopt;
-        }
-        const json* v = this;
-        for (auto& t : *tokens) {
-            if (v->is_object()) {
-                size_t i = v->_find_index(t, string::hash_of(t));
-                if (i == NotFound) {
-                    return nullopt;
-                }
-                v = &v->_members()[i].value;
-            } else if (v->is_array()) {
-                auto i = detail::pointer_index(t);
-                if (!i || *i >= v->_bits) {
-                    return nullopt;
-                }
-                v = &v->_elements()[*i];
-            } else {
-                return nullopt;
-            }
-        }
-        return *v;
-    }
 
-    inline json json::set(const string& key, const json& value) const noexcept {
-        if (!is_object()) {
-            member m{key, value};
-            return detail::JsonAccess::object_of(&m, 1);
-        }
-        size_t at = _find_index(key.view(), key.empty() ? string::hash_of({}) : key.hash());
-        vector<member> ms(_members(), _members() + _bits);
-        if (at == NotFound) {
-            ms.push_back(member{key, value});
-        } else {
-            ms[at].value = value;
-        }
-        return detail::JsonAccess::object_of(ms.data(), ms.size());
-    }
 
-    inline json json::erase(const string& key) const noexcept {
-        size_t at = is_object() ? _find_index(key.view(), key.empty() ? string::hash_of({}) : key.hash()) : NotFound;
-        if (at == NotFound) {
-            return *this;
-        }
-        vector<member> ms;
-        ms.reserve(_bits - 1);
-        for (size_t i = 0; i < _bits; ++i) {
-            if (i != at) {
-                ms.push_back(_members()[i]);
-            }
-        }
-        return detail::JsonAccess::object_of(ms.data(), ms.size());
-    }
+
+
+
 
     SGCL_INLINE_HOT json json::set(size_t index, const json& value) const noexcept {
         if (!is_array() || index >= _bits) {
@@ -1782,70 +1221,7 @@ namespace sgcl::encoding {
         return detail::JsonAccess::array_of(es.data(), es.size());
     }
 
-    inline json json::set_path(const string& pointer, const json& value) const noexcept {
-        auto tokens = detail::pointer_tokens(pointer.view());
-        if (!tokens) {
-            return *this;
-        }
-        if (tokens->empty()) {
-            return value;
-        }
-        // the containers on the way, top down; then rebuilt bottom up
-        vector<json> chain;
-        chain.push_back(*this);
-        size_t n = tokens->size();
-        for (size_t i = 0; i + 1 < n; ++i) {
-            json& cur = chain.back();
-            auto& t = (*tokens)[i];
-            if (cur.is_null()) {
-                cur = detail::JsonAccess::object_of(nullptr, 0);
-            }
-            json next;
-            if (cur.is_object()) {
-                size_t at = cur._find_index(t, string::hash_of(t));
-                next = at == NotFound ? detail::JsonAccess::object_of(nullptr, 0) : cur._members()[at].value;
-            } else if (cur.is_array()) {
-                auto at = detail::pointer_index(t);
-                if (!at || *at >= cur._bits) {
-                    return *this;
-                }
-                next = cur._elements()[*at];
-            } else {
-                return *this;
-            }
-            chain.push_back(std::move(next));
-        }
-        json result;
-        {
-            json& cur = chain.back();
-            auto& t = tokens->back();
-            if (cur.is_null() || cur.is_object()) {
-                result = cur.set(string(t), value);
-            } else if (cur.is_array()) {
-                if (t == "-") {
-                    result = cur.push_back(value);
-                } else {
-                    auto at = detail::pointer_index(t);
-                    if (!at || *at > cur._bits) {
-                        return *this;
-                    }
-                    result = *at == cur._bits ? cur.push_back(value) : cur.set(*at, value);
-                }
-            } else {
-                return *this;
-            }
-        }
-        for (size_t i = n - 1; i-- > 0;) {
-            json& parent = chain[i];
-            auto& t = (*tokens)[i];
-            if (parent.is_array()) {
-                result = parent.set(*detail::pointer_index(t), result);
-            } else {
-                result = parent.set(string(t), result);
-            }
-        }
-        return result;
-    }
+
 
     namespace detail {
         // The JSON Patch of RFC 6902 over json values: a strict walk to the
@@ -1859,334 +1235,112 @@ namespace sgcl::encoding {
                 std::string text;
             };
 
-            static Result fail(fault f, std::string t) noexcept {
-                Result r;
-                r.why = f;
-                r.text = std::move(t);
-                return r;
-            }
+            SGCL_API static Result fail(fault f, std::string t) noexcept;
 
-            // The value at the tokens, or none
-            static const json* at(const json& doc, const std::vector<std::string>& tokens, size_t n) noexcept {
-                const json* v = &doc;
-                for (size_t i = 0; i < n; ++i) {
-                    const auto& t = tokens[i];
-                    if (v->is_object()) {
-                        auto found = v->members();
-                        const json* next = nullptr;
-                        for (const auto& m : found) {
-                            if (m.key.view() == t) {
-                                next = &m.value;
-                            }
-                        }
-                        if (!next) {
-                            return nullptr;
-                        }
-                        v = next;
-                    } else if (v->is_array()) {
-                        auto i2 = pointer_index(t);
-                        if (!i2 || *i2 >= v->size()) {
-                            return nullptr;
-                        }
-                        v = &v->elements()[*i2];
-                    } else {
-                        return nullptr;
-                    }
-                }
-                return v;
-            }
+            // The value at the tokens [from, n), or none
+            SGCL_API static const json* at(const json& doc, const std::vector<std::string>& tokens, size_t n, size_t from = 0) noexcept;
 
             enum class edit { add, remove, replace };
 
             // add, remove or replace at the tokens; the containers on the way
             // must be there
-            static Result change(const json& doc, const std::vector<std::string>& tokens, edit e, const json& value, const char* what) noexcept {
-                if (tokens.empty()) {
-                    if (e == edit::remove) {
-                        return fail(fault::syntax, std::string(what) + ": the whole document cannot be removed");
-                    }
-                    Result r;
-                    r.value = value;
-                    return r;
-                }
-                size_t n = tokens.size();
-                // the containers down to the target's parent
-                vector<json> chain;
-                chain.push_back(doc);
-                for (size_t i = 0; i + 1 < n; ++i) {
-                    const json& cur = chain.back();
-                    std::vector<std::string> one{tokens[i]};
-                    const json* v = at(cur, one, 1);
-                    if (!v) {
-                        return fail(fault::missing, std::string(what) + ": no value at " + prefix(tokens, i + 1));
-                    }
-                    chain.push_back(*v);
-                }
-                const json& parent = chain.back();
-                const std::string& last = tokens.back();
-                json result;
-                if (parent.is_object()) {
-                    bool there = parent.contains(string(last));
-                    if (e != edit::add && !there) {
-                        return fail(fault::missing, std::string(what) + ": no value at " + prefix(tokens, n));
-                    }
-                    result = e == edit::remove ? parent.erase(string(last)) : parent.set(string(last), value);
-                } else if (parent.is_array()) {
-                    size_t size = parent.size();
-                    size_t index;
-                    if (last == "-") {
-                        if (e != edit::add) {
-                            return fail(fault::range, std::string(what) + ": \"-\" names no element at " + prefix(tokens, n));
-                        }
-                        index = size;
-                    } else {
-                        auto i = pointer_index(last);
-                        if (!i) {
-                            return fail(fault::range, std::string(what) + ": not an index of an array at " + prefix(tokens, n));
-                        }
-                        index = *i;
-                    }
-                    if (index > size || (e != edit::add && index == size)) {
-                        return fail(fault::range, std::string(what) + ": an index past the end of the array at " + prefix(tokens, n));
-                    }
-                    vector<json> es(parent.elements().begin(), parent.elements().end());
-                    if (e == edit::add) {
-                        es.insert(es.begin() + ptrdiff_t(index), value);
-                    } else if (e == edit::remove) {
-                        es.erase(es.begin() + ptrdiff_t(index));
-                    } else {
-                        es[index] = value;
-                    }
-                    result = json::array(es);
-                } else {
-                    return fail(fault::missing, std::string(what) + ": no container at " + prefix(tokens, n - 1));
-                }
-                // rebuilt upward
-                for (size_t i = n - 1; i-- > 0;) {
-                    const json& p = chain[i];
-                    if (p.is_array()) {
-                        result = p.set(*pointer_index(tokens[i]), result);
-                    } else {
-                        result = p.set(string(tokens[i]), result);
-                    }
-                }
-                Result r;
-                r.value = std::move(result);
-                return r;
-            }
+            SGCL_API static Result change(const json& doc, const std::vector<std::string>& tokens, edit e, const json& value, const char* what) noexcept;
 
-            static std::string prefix(const std::vector<std::string>& tokens, size_t n) noexcept {
-                std::string s;
-                for (size_t i = 0; i < n; ++i) {
-                    s += '/';
-                    for (char c : tokens[i]) {
-                        if (c == '~') {
-                            s += "~0";
-                        } else if (c == '/') {
-                            s += "~1";
-                        } else {
-                            s += c;
-                        }
-                    }
-                }
-                return s.empty() ? std::string("\"\"") : s;
-            }
+            SGCL_API static std::string prefix(const std::vector<std::string>& tokens, size_t n) noexcept;
+        };
+
+        // A document a JSON Patch is applied to, changed in place: a
+        // container an operation went into is open (its elements or
+        // members as slots, each the value as it was or the node of one an
+        // operation opened), so that an operation costs its path and its
+        // change, not a copy of every container on the path (100 000
+        // appends to an array were 5·10⁹ copies of values). A node is
+        // closed into a json when an operation reads it (copy, move)
+        // and at the end, and keeps that json until it changes again. The
+        // nodes are managed: they hold the values.
+        class JsonPatchDoc {
+        public:
+            using Result = JsonPatch::Result;
+            using fault = JsonPatch::fault;
+
+            SGCL_API explicit JsonPatchDoc(const json& doc) noexcept;
 
             // One operation of the patch
-            static Result apply(const json& doc, const json& op) noexcept {
-                if (!op.is_object()) {
-                    return fail(fault::syntax, "an operation that is not an object");
-                }
-                auto name = op["op"].as_string();
-                if (!name) {
-                    return fail(fault::syntax, "an operation without \"op\"");
-                }
-                auto path_text = op["path"].as_string();
-                if (!path_text) {
-                    return fail(fault::syntax, "an operation without \"path\"");
-                }
-                auto path = pointer_tokens(path_text->view());
-                if (!path) {
-                    return fail(fault::syntax, "\"path\" is not a JSON Pointer: " + std::string(path_text->view()));
-                }
-                std::string n(name->view());
-                bool has_value = op.contains("value");
-                json value = op["value"];
-                if (n == "add" || n == "replace" || n == "test") {
-                    if (!has_value) {
-                        return fail(fault::syntax, "a " + n + " without \"value\"");
-                    }
-                    if (n == "test") {
-                        const json* v = at(doc, *path, path->size());
-                        if (!v) {
-                            return fail(fault::missing, "test: no value at " + prefix(*path, path->size()));
-                        }
-                        if (!(*v == value)) {
-                            return fail(fault::test, "test: the value at " + prefix(*path, path->size()) + " is not the one given");
-                        }
-                        Result r;
-                        r.value = doc;
-                        return r;
-                    }
-                    return change(doc, *path, n == "add" ? edit::add : edit::replace, value, n.c_str());
-                }
-                if (n == "remove") {
-                    return change(doc, *path, edit::remove, json(), "remove");
-                }
-                if (n == "move" || n == "copy") {
-                    auto from_text = op["from"].as_string();
-                    if (!from_text) {
-                        return fail(fault::syntax, "a " + n + " without \"from\"");
-                    }
-                    auto from = pointer_tokens(from_text->view());
-                    if (!from) {
-                        return fail(fault::syntax, "\"from\" is not a JSON Pointer: " + std::string(from_text->view()));
-                    }
-                    const json* v = at(doc, *from, from->size());
-                    if (!v) {
-                        return fail(fault::missing, n + ": no value at " + prefix(*from, from->size()));
-                    }
-                    json moved = *v;
-                    if (n == "copy") {
-                        return change(doc, *path, edit::add, moved, "copy");
-                    }
-                    // a value cannot move into one of its own children
-                    if (from->size() < path->size() && std::equal(from->begin(), from->end(), path->begin())) {
-                        return fail(fault::syntax, "move: from " + prefix(*from, from->size()) + " into its own child");
-                    }
-                    if (*from == *path) {
-                        Result r;
-                        r.value = doc;
-                        return r;
-                    }
-                    auto removed = change(doc, *from, edit::remove, json(), "move");
-                    if (removed.why != fault::none) {
-                        return removed;
-                    }
-                    return change(removed.value, *path, edit::add, moved, "move");
-                }
-                return fail(fault::syntax, "an unknown operation: " + n);
+            SGCL_API Result apply(const json& op) noexcept;
+
+            // The document as it is now
+            SGCL_API json value() noexcept;
+
+        private:
+            struct Node;
+
+            // A value of an open container: as it was, or the node of it
+            // an operation opened (whose value it is then)
+            struct Slot {
+                json value;
+                tracked_ptr<Node> node;
+            };
+
+            struct Node {
+                json value;              // closed: the value; open and clean: its last closing
+                bool open = false;
+                bool clean = true;       // value is what the node holds
+                bool object = false;
+                vector<Slot> slots;      // the elements, or the members' values
+                vector<string> keys;     // an object's keys, by slot
+                // plain: a node of one patch call, unreachable once the call returns: a call's working data (DESIGN 681, 886)
+                std::vector<uint8_t> removed;   // an object's slots taken out (kept, so that index's views stay)
+                // plain: a node of one patch call, unreachable once the call returns: a call's working data (DESIGN 681, 886)
+                std::unordered_map<std::string_view, size_t, sgcl::detail::KeyedHash, std::equal_to<>> index;   // an object's keys in use
+            };
+
+            static bool _container(const Node& n) noexcept {
+                return n.open || n.value.is_array() || n.value.is_object();
             }
+
+            SGCL_API static void _open(Node& n) noexcept;
+
+            SGCL_API static Slot* _slot(Node& n, const std::string& token) noexcept;
+
+            SGCL_API static Node& _child(Slot& s) noexcept;
+
+            // The open container at tokens[0, n), the ones on the way opened
+            // and listed in path; null, and r the failure, when there is none
+            SGCL_API Node* _parent(const std::vector<std::string>& tokens, size_t n, const char* what, Result& r, std::vector<Node*>& path) noexcept;
+
+            // add, remove or replace at the tokens; the containers on the way
+            // must be there
+            SGCL_API Result _change(const std::vector<std::string>& tokens, JsonPatch::edit e, const json& value, const char* what) noexcept;
+
+            // Whether the value at the tokens equals `value` (nullopt: none
+            // there), with nothing closed: an open node that changed is
+            // compared by its slots, so a test after each change of a large
+            // container costs the value tested, not a rebuild of the container
+            SGCL_API optional<bool> _test(const std::vector<std::string>& tokens, const json& value) noexcept;
+
+            // A node and a value compared as json's == compares them (objects
+            // as sets of members, numbers by value), the open nodes that
+            // changed by their slots, without recursion
+            SGCL_API static bool _equal(Node& top, const json& value) noexcept;
+
+            // The value at the tokens, closing only the nodes on the way
+            SGCL_API optional<json> _get(const std::vector<std::string>& tokens) noexcept;
+
+            // The node's json: the open nodes under it that changed built
+            // again, children first, without recursion
+            SGCL_API static json _close(Node& top) noexcept;
+
+            tracked_ptr<Node> _root;
         };
     }
 
-    inline json json::erase_path(const string& pointer) const noexcept {
-        auto tokens = detail::pointer_tokens(pointer.view());
-        if (!tokens || tokens->empty()) {
-            return *this;
-        }
-        auto r = detail::JsonPatch::change(*this, *tokens, detail::JsonPatch::edit::remove, json(), "remove");
-        return r.why == detail::JsonPatch::fault::none ? r.value : *this;
-    }
 
-    inline string json::path_of(std::initializer_list<string> tokens) noexcept {
-        std::vector<std::string> ts;
-        for (const auto& t : tokens) {
-            ts.emplace_back(t.view());
-        }
-        if (ts.empty()) {
-            return string();
-        }
-        return string(detail::JsonPatch::prefix(ts, ts.size()));
-    }
 
-    inline expected<json, json::error> json::patch(const json& operations) const noexcept {
-        if (!operations.is_array()) {
-            error e(errc::syntax, 0, string("a JSON Patch that is not an array"));
-            detail::ErrorAccess::without_place(e);
-            return unexpected<error>(std::move(e));
-        }
-        json doc = *this;
-        auto ops = operations.elements();
-        for (size_t i = 0; i < ops.size(); ++i) {
-            auto r = detail::JsonPatch::apply(doc, ops[i]);
-            if (r.why != detail::JsonPatch::fault::none) {
-                errc code = r.why == detail::JsonPatch::fault::syntax ? errc::syntax
-                          : r.why == detail::JsonPatch::fault::missing ? errc::missing_field
-                          : r.why == detail::JsonPatch::fault::range ? errc::out_of_range
-                                                                     : errc::type_mismatch;
-                error e(code, 0, string(r.text));
-                detail::ErrorAccess::without_place(e);
-                e.set_path(string("/" + std::to_string(i)));
-                return unexpected<error>(std::move(e));
-            }
-            doc = std::move(r.value);
-        }
-        return doc;
-    }
 
-    inline json json::merge_patch(const json& patch) const noexcept {
-        // RFC 7396 §2 without recursion: a frame for each object of the
-        // patch, the target's member under it, the members merged so far
-        struct Frame {
-            json target;
-            json patch;
-            size_t next;
-            vector<member> out;
-            string key;                // the key of this frame in its parent
-            size_t place;              // where it goes back among the parent's members
-        };
-        if (!patch.is_object()) {
-            return patch;
-        }
-        vector<Frame> stack;
-        stack.push_back(Frame{is_object() ? *this : object({}), patch, 0, {}, string(), 0});
-        auto& first = stack.back();
-        for (const auto& m : first.target.members()) {
-            first.out.push_back(m);
-        }
-        json result;
-        while (!stack.empty()) {
-            Frame& f = stack.back();
-            auto pm = f.patch.members();
-            if (f.next == pm.size()) {
-                json made = f.out.empty() ? object({}) : detail::JsonAccess::object_of(f.out.data(), f.out.size());
-                string key = f.key;
-                size_t place = f.place;
-                stack.pop_back();
-                if (stack.empty()) {
-                    result = made;
-                } else {
-                    auto& out = stack.back().out;
-                    out.insert(out.begin() + ptrdiff_t(place), member{key, made});
-                }
-                continue;
-            }
-            const member& m = pm[f.next++];
-            // the member's place in what is merged so far
-            size_t at = f.out.size();
-            for (size_t i = 0; i < f.out.size(); ++i) {
-                if (f.out[i].key == m.key) {
-                    at = i;
-                    break;
-                }
-            }
-            if (m.value.is_null()) {
-                if (at != f.out.size()) {
-                    f.out.erase(f.out.begin() + ptrdiff_t(at));
-                }
-                continue;
-            }
-            if (!m.value.is_object()) {
-                if (at == f.out.size()) {
-                    f.out.push_back(m);
-                } else {
-                    f.out[at].value = m.value;
-                }
-                continue;
-            }
-            json target = at == f.out.size() ? json() : f.out[at].value;
-            if (at != f.out.size()) {
-                f.out.erase(f.out.begin() + ptrdiff_t(at));
-            }
-            Frame child{target.is_object() ? target : object({}), m.value, 0, {}, m.key, at};
-            for (const auto& tm : child.target.members()) {
-                child.out.push_back(tm);
-            }
-            stack.push_back(std::move(child));
-        }
-        return result;
-    }
+
+
+
+
 
     // Makes an array or an object in a loop without copying it at every
     // step: push_back gathers the elements of an array, set the members
@@ -2196,6 +1350,7 @@ namespace sgcl::encoding {
     // for one thread at a time.
     class json::builder {
     public:
+        using families = sgcl::families<encoding::family::builder>;
         builder() noexcept = default;
 
         builder(const builder&) = default;
@@ -2241,17 +1396,7 @@ namespace sgcl::encoding {
             return _mode == Mode::object ? _members.size() : _elements.size();
         }
 
-        json build() noexcept {
-            json out;
-            if (_mode == Mode::object) {
-                detail::JsonAccess::distinct(_members, 0, true);
-                out = detail::JsonAccess::object_of(_members.data(), _members.size());
-            } else {
-                out = detail::JsonAccess::array_of(_elements.data(), _elements.size());
-            }
-            _empty();
-            return out;
-        }
+        SGCL_API json build() noexcept;
 
     private:
         SGCL_INLINE_HOT void _empty() noexcept {
@@ -2271,85 +1416,7 @@ namespace sgcl::encoding {
         Mode _mode = Mode::none;
     };
 
-    inline json json::diff(const json& from, const json& to) noexcept {
-        builder ops;
-        bool any = false;
-        auto op = [&](const char* name, const std::string& path, const json* value) {
-            builder o;
-            o.set("op", json(name));
-            o.set("path", json(string(path)));
-            if (value) {
-                o.set("value", *value);
-            }
-            ops.push_back(o.build());
-            any = true;
-        };
-        auto escape = [](const string& key) {
-            std::string s = "/";
-            for (char c : key.view()) {
-                if (c == '~') {
-                    s += "~0";
-                } else if (c == '/') {
-                    s += "~1";
-                } else {
-                    s += c;
-                }
-            }
-            return s;
-        };
-        // pairs to compare, with their pointer
-        struct Pair {
-            json a;
-            json b;
-            std::string path;
-        };
-        vector<Pair> todo;
-        todo.push_back(Pair{from, to, std::string()});
-        while (!todo.empty()) {
-            Pair p = todo.back();
-            todo.pop_back();
-            if (p.a == p.b && p.a.type() == p.b.type()) {
-                continue;
-            }
-            if (p.a.is_object() && p.b.is_object()) {
-                for (const auto& m : p.a.members()) {
-                    if (!p.b.contains(m.key)) {
-                        op("remove", p.path + escape(m.key), nullptr);
-                    }
-                }
-                for (const auto& m : p.b.members()) {
-                    if (!p.a.contains(m.key)) {
-                        op("add", p.path + escape(m.key), &m.value);
-                    }
-                }
-                // the members of both, last first so the operations come in order
-                auto bm = p.b.members();
-                for (size_t i = bm.size(); i-- > 0;) {
-                    if (p.a.contains(bm[i].key)) {
-                        todo.push_back(Pair{p.a[bm[i].key], bm[i].value, p.path + escape(bm[i].key)});
-                    }
-                }
-                continue;
-            }
-            if (p.a.is_array() && p.b.is_array()) {
-                size_t na = p.a.size(), nb = p.b.size();
-                size_t common = na < nb ? na : nb;
-                // the tail first: removed from the end, or added after the end
-                for (size_t i = na; i-- > nb;) {
-                    op("remove", p.path + "/" + std::to_string(i), nullptr);
-                }
-                for (size_t i = na; i < nb; ++i) {
-                    op("add", p.path + "/-", &p.b.elements()[i]);
-                }
-                for (size_t i = common; i-- > 0;) {
-                    todo.push_back(Pair{p.a.elements()[i], p.b.elements()[i], p.path + "/" + std::to_string(i)});
-                }
-                continue;
-            }
-            op("replace", p.path, &p.b);
-        }
-        return any ? ops.build() : array({});
-    }
+
 
 
     // --- the reader ---
@@ -2359,7 +1426,8 @@ namespace sgcl::encoding {
     // "true", "false", "null", or the bracket. The text is a slice of the
     // reader's block: it holds the block, but the reader reuses it, so a
     // text kept past the next call of the reader is copied (string(t.text())).
-    class json::token {
+    class json::token
+    : public mixin::document_ops<json::token> {
     public:
         enum class kind : uint8_t {
             begin_object,
@@ -2379,59 +1447,52 @@ namespace sgcl::encoding {
             return _kind;
         }
 
-        SGCL_INLINE_HOT const slice<const char>& text() const noexcept {
+        SGCL_INLINE_HOT const string_slice& text() const noexcept {
             return _text;
         }
 
-        SGCL_INLINE_HOT optional<bool> as_bool() const noexcept {
-            if (_kind != kind::boolean) {
-                return nullopt;
+        // The kind as every tree format names it (encoding::value_kind): a
+        // key and a string a string, a bracket other
+        SGCL_INLINE_HOT encoding::value_kind value_kind() const noexcept {
+            switch (_kind) {
+                case kind::key:
+                case kind::string: return encoding::value_kind::string;
+                case kind::number: return encoding::value_kind::number;
+                case kind::boolean: return encoding::value_kind::boolean;
+                case kind::null: return encoding::value_kind::null;
+                default: return encoding::value_kind::other;
             }
-            return _text.size() == 4;
         }
 
-        // A number whose value is an integer the type holds exactly (1e2 is 100)
-        SGCL_INLINE_HOT optional<int64_t> as_int() const noexcept {
-            if (_kind != kind::number) {
-                return nullopt;
-            }
-            return detail::exact_integer<int64_t>(_text.view());
+        // The text of the token whatever its kind (DESIGN 720), copied out
+        // of the reader's block: a key's or a string's characters, a
+        // number's literal, "true" or "false", "" for null, a bracket
+        string as_string() const noexcept {
+            return _kind == kind::null ? string() : string(_text);
         }
 
-        SGCL_INLINE_HOT optional<uint64_t> as_uint() const noexcept {
-            if (_kind != kind::number) {
-                return nullopt;
-            }
-            return detail::exact_integer<uint64_t>(_text.view());
-        }
-
-        // A number rounded to the nearest double; nullopt past its range
-        SGCL_INLINE_HOT optional<double> as_double() const noexcept {
-            if (_kind != kind::number) {
-                return nullopt;
-            }
-            return detail::floating_of<double>(_text.view());
-        }
-
-        // The same with a value for when there is none
-        SGCL_INLINE_HOT bool as_bool(bool fallback) const noexcept {
-            return as_bool().value_or(fallback);
-        }
-
-        SGCL_INLINE_HOT int64_t as_int(int64_t fallback) const noexcept {
-            return as_int().value_or(fallback);
-        }
-
-        SGCL_INLINE_HOT uint64_t as_uint(uint64_t fallback) const noexcept {
-            return as_uint().value_or(fallback);
-        }
-
-        SGCL_INLINE_HOT double as_double(double fallback) const noexcept {
-            return as_double().value_or(fallback);
-        }
+        // is_bool … is_string, the conversions as_bool() … as_double() and
+        // as_bool(fallback) … as_double(fallback): mixin::document_ops's,
+        // a number read from its literal (1e2 is the integer 100)
 
     private:
-        friend class json::reader;
+        friend class detail::JsonReaderState;
+        friend struct detail::DocumentAccess;
+
+        // The value of a boolean or a number token for mixin::document_ops:
+        // an integer of the literal at once, the rest read whole
+        SGCL_INLINE_HOT detail::DocumentNumber _number() const noexcept {
+            if (_kind == kind::boolean) {
+                return detail::DocumentNumber::of_bool(_text.size() == 4);
+            }
+            if (_kind != kind::number) {
+                return {};
+            }
+            if (auto v = detail::exact_integer<int64_t>(_text.as_string_view())) {
+                return detail::DocumentNumber::of_int(*v);
+            }
+            return detail::json_document_number(_text.as_string_view());
+        }
 
         // The tag of the reader, which makes a token in place in its
         // optional: the text's slice built once, not made and moved twice
@@ -2441,13 +1502,13 @@ namespace sgcl::encoding {
         // nothing outside the reader can name their first parameter.
         struct Made {
         private:
-            friend class json::reader;
+            friend class detail::JsonReaderState;
             Made() noexcept = default;
         };
 
     public:
         SGCL_INLINE_HOT token(Made, kind k, const tracked_ptr<const void>& owner, const char* p, size_t n) noexcept
-        : _kind(k), _text(owner, p, n) {
+        : _kind(k), _text(sgcl::detail::SliceAccess::held(owner, p, n)) {   // the reader's block or buffer: a token of characters has its owner
         }
 
         SGCL_INLINE_HOT token(Made, kind k) noexcept
@@ -2456,12 +1517,12 @@ namespace sgcl::encoding {
 
     private:
 
-        SGCL_INLINE_HOT token(kind k, const slice<const char>& text) noexcept
+        SGCL_INLINE_HOT token(kind k, const string_slice& text) noexcept
         : _kind(k), _text(text) {
         }
 
         kind _kind = kind::null;
-        slice<const char> _text;
+        string_slice _text;
     };
 
     namespace detail {
@@ -2469,59 +1530,72 @@ namespace sgcl::encoding {
         // given twice: a line of them while an object is small, a table of
         // their indexes by the keyed hash of the characters once it is not
         // (so that a key the input repeats a million times costs the same
-        // as one it does not). No tracked pointer: the characters are
-        // copied into a byte buffer.
+        // as one it does not). The characters are copied into a buffer of
+        // their own; the tables of the objects open lie one after another,
+        // the innermost last, the only one that grows. About 40 bytes a key
+        // of the objects open, in blocks of plain memory held in the mode
+        // their holder chose (ElementBlock; DESIGN 1418): the
+        // ordinary allocator where the holder is one call (a synchronous
+        // parse's reader on its stack, a typed parse, skip_value), counted
+        // where it is a reader's state the collector destroys
+        // (make_counted), so that readers let go of after a large object
+        // bring their cycle (DESIGN 870 point 5). let_go() gives the blocks
+        // back where the reader's work ends (EncodingCountedHolders.
+        // AJsonReadersKeysAreCounted, AJsonReaderReadToItsEndGivesItsKeysBack,
+        // AJsonParseOfAStreamLeavesTheCountWhereItWas).
         class KeySeen {
         public:
             SGCL_INLINE_HOT void open() noexcept {
-                _levels.push_back(Level{_entries.size(), _bytes.size(), {}});
+                _levels.push_back(Level{_entries.size(), _bytes.size(), _tables.size(), 0});
             }
 
             SGCL_INLINE_HOT void close() noexcept {
-                auto& l = _levels.back();
-                _entries.resize(l.first);
+                const Level& l = _levels.back();
+                _entries.truncate(l.first);
                 _bytes.truncate(l.bytes);
+                if (l.table_size) {
+                    _tables.truncate(l.table_at);
+                }
                 _levels.pop_back();
             }
+
+            // The blocks counted from here on (a reader's state the
+            // collector destroys, before the first key)
+            SGCL_INLINE_HOT void make_counted() noexcept {
+                _entries.make_counted();
+                _bytes.make_counted();
+                _levels.make_counted();
+                _tables.make_counted();
+            }
+
+            // Emptied, no object open, and each block's room past `keep`
+            // bytes given back: where a value of the input ends (the keep)
+            // and where the reader's work ends (0: its input read out, or
+            // its error)
+            SGCL_INLINE_HOT void clear_keeping(size_t keep) noexcept {
+                _entries.clear_keeping(keep);
+                _bytes.clear_keeping(keep);
+                _levels.clear_keeping(keep);
+                _tables.clear_keeping(keep);
+            }
+
+            SGCL_INLINE_HOT void let_go() noexcept {
+                clear_keeping(0);
+            }
+
+            // The four blocks into a report (counted: 4 or 0, the mode is
+            // the holder's, set on all of them at once)
+            SGCL_API void report(BlockReport& r) const noexcept;
 
             // false: the key was met before in the object open last. The
             // characters compared while the object is small; past that,
             // the keyed hash of each key, and a table
-            bool insert(std::string_view key) noexcept {
-                auto& l = _levels.back();
-                size_t count = _entries.size() - l.first;
-                size_t h = 0;
-                if (count < SmallObject) {
-                    for (size_t i = l.first; i < _entries.size(); ++i) {
-                        if (_entries[i].size == key.size() && _key(i) == key) {
-                            return false;
-                        }
-                    }
-                } else {
-                    h = string::hash_of(key);
-                    size_t mask = l.table.size() - 1;
-                    for (size_t s = h & mask; uint32_t e = l.table[s]; s = (s + 1) & mask) {
-                        size_t i = l.first + e - 1;
-                        if (_entries[i].hash == h && _key(i) == key) {
-                            return false;
-                        }
-                    }
-                }
-                _entries.push_back(Entry{_bytes.size(), key.size(), h});
-                _bytes.append(key);
-                if (count + 1 == SmallObject) {
-                    for (size_t i = l.first; i < _entries.size(); ++i) {
-                        _entries[i].hash = string::hash_of(_key(i));
-                    }
-                    _rebuild(l, 64);
-                } else if (count + 1 > SmallObject) {
-                    if ((count + 1) * 2 > l.table.size()) {
-                        _rebuild(l, l.table.size() * 2);
-                    } else {
-                        _place(l, _entries.size() - 1);
-                    }
-                }
-                return true;
+            SGCL_API bool insert(std::string_view key) noexcept;
+
+            // The memory the keys of the objects open hold: their characters,
+            // their entries and the tables' slots
+            SGCL_INLINE_HOT size_t held() const noexcept {
+                return _bytes.size() + _entries.size() * (sizeof(Entry) + 4 * sizeof(uint32_t));   // a table holds 2 to 4 slots an entry
             }
 
         private:
@@ -2531,35 +1605,103 @@ namespace sgcl::encoding {
                 size_t hash;
             };
 
+            // An object open: its first entry, its first character, and its
+            // table in _tables (none while the object is small)
             struct Level {
                 size_t first;
                 size_t bytes;
-                std::vector<uint32_t> table;
+                size_t table_at;
+                size_t table_size;
             };
 
             SGCL_INLINE_HOT std::string_view _key(size_t i) const noexcept {
-                return _bytes.view().substr(_entries[i].offset, _entries[i].size);
+                return std::string_view(_bytes.data() + _entries[i].offset, _entries[i].size);
             }
 
-            void _place(Level& l, size_t i) noexcept {
-                size_t mask = l.table.size() - 1;
-                size_t s = _entries[i].hash & mask;
-                while (l.table[s]) {
-                    s = (s + 1) & mask;
-                }
-                l.table[s] = uint32_t(i - l.first + 1);
-            }
+            SGCL_API void _place(const Level& l, size_t i) noexcept;
 
-            void _rebuild(Level& l, size_t size) noexcept {
-                l.table.assign(size, 0);
-                for (size_t i = l.first; i < _entries.size(); ++i) {
-                    _place(l, i);
-                }
-            }
+            SGCL_API void _rebuild(Level& l, size_t size) noexcept;
 
-            std::vector<Entry> _entries;
-            JsonText _bytes;   // appended to inline, not by a call into the library
-            std::vector<Level> _levels;
+            // The first keys, their characters and the first objects in the
+            // object itself: a small document (a record of a few fields, one
+            // or two objects deep) makes no block, so that a reader made per
+            // document allocates and frees none (measured: 25 ns of a 100-byte
+            // document's 440 with four counted blocks; DESIGN 1418)
+            static constexpr size_t InlineKeys = 8;
+            static constexpr size_t InlineKeyBytes = 64;
+            static constexpr size_t InlineObjects = 2;
+
+            ElementBlock<Entry, InlineKeys> _entries;
+            ElementBlock<char, InlineKeyBytes> _bytes;   // appended to inline, not by a call into the library
+            ElementBlock<Level, InlineObjects> _levels;
+            ElementBlock<uint32_t> _tables;
+        };
+    }
+
+    namespace detail {
+        // A value of a reader's input where a typed read stopped: its bytes,
+        // the offset of the first in the input, the options and the depth
+        // the value may still take (json::reader::read<T>)
+        struct JsonExtent {
+            const char* begin;
+            const char* end;
+            uint64_t base;
+            const json::options* options;
+            uint32_t depth_left;
+        };
+
+        // The parse of an extent as a T, out of the library's code: the T
+        // made into the optional<T> at `out`, or false with the failure
+        // (json_typed_parse<T>, below the reader)
+        struct JsonTyped {
+            bool (*parse)(void* out, const JsonExtent& e, CallView view, json::error& failure);
+            void* out;
+            CallView view;
+        };
+
+        template<class T>
+        bool json_typed_parse(void* out, const JsonExtent& e, CallView view, json::error& failure);
+
+        // What the typed reads of json::reader (templates, in this header)
+        // ask of its state (src/encoding/json_state.h), which they cannot
+        // see: the steps to a value's extent without input, the refill, the
+        // parse through JsonTyped and the step past the value. The plain
+        // forms and the parses of a stream run whole in the library, the
+        // task's form steps here and awaits the stream between the steps
+        struct JsonReaderAccess {
+            // The state's working blocks into a report: 5 counted (the levels
+            // and the keys' four) in a handle's state, 0 on a synchronous
+            // parse's stack
+            SGCL_API static void report(const JsonReaderState& s, BlockReport& r) noexcept;
+
+            enum class Typed : uint8_t {
+                ready,   // the extent of the next value is in the block
+                more,    // the block ends first: room(), the stream's read, received()
+                stop     // the end of the input, or an error
+            };
+
+            SGCL_API static Typed typed_step(JsonReaderState& s) noexcept;
+
+            SGCL_API static slice<byte> room(JsonReaderState& s) noexcept;
+
+            // false: the reader failed (the stream's error, or one before)
+            SGCL_API static bool received(JsonReaderState& s, const expected<size_t, io::error>& r) noexcept;
+
+            SGCL_API static const io::reader& source(const JsonReaderState& s) noexcept;
+
+            // The value at the extent parsed through t, and the reader past
+            // it; false at a failure, which the reader keeps
+            SGCL_API static bool typed_done(JsonReaderState& s, const JsonTyped& t);
+
+            // read<T>(): the steps, the refills, typed_done
+            SGCL_API static bool read_typed(JsonReaderState& s, const JsonTyped& t);
+
+            // json::parse<T> of a stream: a reader's state on the stack (no
+            // handle made), the value, nothing after it
+            SGCL_API static expected<void, json::error> parse_typed(const io::reader& in, const json::options& o, const JsonTyped& t);
+
+            // async_parse<T>: the same with the state in the task's frame
+            SGCL_API static async::task<expected<void, json::error>> async_parse_typed(io::reader in, json::options o, JsonTyped t) noexcept;
         };
     }
 
@@ -2582,875 +1724,145 @@ namespace sgcl::encoding {
     // where the data ends and goes on from there when the next block
     // comes, and a value read whole is gathered in the block first (a
     // block that is too small grows).
+    //
+    // A handle of one word (DESIGN 866, 870): the position, the block and
+    // the error are a state in managed memory, and a copy is the same
+    // reader (a read through one advances every copy); a reader moved from
+    // is the same reader too. A task's form writes the state, never the
+    // handle, so `r.async_next().wait()` is right wherever r lies. A
+    // reader made by its default constructor is empty: operator bool is
+    // false, == compares, every other operation throws std::logic_error.
     class json::reader {
     public:
-        SGCL_INLINE_HOT explicit reader(const string& text) noexcept
-        : reader(text, options()) {
-        }
+        using families = sgcl::families<encoding::family::token_reader>;
 
-        SGCL_INLINE_HOT reader(const string& text, const options& o) noexcept
-        : _text(text), _options(o), _eof(true) {
-            _owner = text.as_slice().owner();
-            _d = text.data();
-            _n = text.size();
-        }
+        reader() noexcept = default;
 
-        SGCL_INLINE_HOT explicit reader(const io::reader& in) noexcept
-        : reader(in, options()) {
-        }
+        SGCL_API explicit reader(const string& text) noexcept;
 
-        SGCL_INLINE_HOT reader(const io::reader& in, const options& o) noexcept
-        : _in(in), _options(o) {
-        }
+        SGCL_API reader(const string& text, const options& o) noexcept;
 
-        reader(const reader&) = delete;
-        reader& operator=(const reader&) = delete;
+        // std::invalid_argument for an empty in
+        SGCL_API explicit reader(const io::reader& in);
 
-        SGCL_INLINE_HOT const optional<error>& last_error() const noexcept {
-            return _error;
-        }
+        SGCL_API reader(const io::reader& in, const options& o);
+
+        SGCL_API const optional<error>& last_error() const;
 
         // The byte of the input where the next token starts (or its white space)
-        SGCL_INLINE_HOT uint64_t offset() const noexcept {
-            return _base + _pos;
-        }
+        SGCL_API uint64_t offset() const;
 
         // The arrays and objects open
-        SGCL_INLINE_HOT uint32_t depth() const noexcept {
-            return uint32_t(_stack.size());
-        }
+        SGCL_API uint32_t depth() const;
 
-    private:
-        friend class json;
-
-        enum class Expect : uint8_t {
-            top,           // a value, or the end of the input
-            value,         // a value (after ',' in an array, after ':')
-            first_value,   // a value or ']'
-            key,           // a key (after ',' in an object)
-            first_key,     // a key or '}'
-            colon,
-            after_value    // ',' or the end of the array or object
-        };
-
-        enum class Step : uint8_t {
-            token,
-            more,
-            end,
-            failed
-        };
-
-        enum class Pending : uint8_t {
-            none,
-            string,
-            key,
-            number,
-            word
-        };
-
-        // --- the step every method is made of ---
-
-        Step _step() noexcept {
-            if (_error) {
-                return Step::failed;
-            }
-            for (;;) {
-                if (_pending != Pending::none) {
-                    return _resume();
-                }
-                size_t i = size_t(detail::skip_space(_d + _pos, _d + _n) - _d);
-                _pos = i;
-                if (i == _n) {
-                    if (!_eof) {
-                        return Step::more;
-                    }
-                    if (_expect == Expect::top) {
-                        return Step::end;
-                    }
-                    return _fail(errc::unexpected_end, i, "unexpected end of input, expected " + _expected());
-                }
-                char c = _d[i];
-                switch (_expect) {
-                    case Expect::after_value: {
-                        bool object = _stack.back();
-                        if (c == ',') {
-                            ++_pos;
-                            _expect = object ? Expect::key : Expect::value;
-                            continue;
-                        }
-                        if (c == (object ? '}' : ']')) {
-                            return _close(object);
-                        }
-                        return _fail(errc::syntax, i, "invalid character " + detail::quoted_byte(uint8_t(c)) + (object ? " after an object member, expected ',' or '}'" : " after an array element, expected ',' or ']'"));
-                    }
-                    case Expect::colon:
-                        if (c == ':') {
-                            ++_pos;
-                            _expect = Expect::value;
-                            continue;
-                        }
-                        return _fail(errc::syntax, i, "invalid character " + detail::quoted_byte(uint8_t(c)) + " after an object key, expected ':'");
-                    case Expect::first_key:
-                        if (c == '}') {
-                            return _close(true);
-                        }
-                        [[fallthrough]];
-                    case Expect::key:
-                        if (c != '"') {
-                            return _fail(errc::syntax, i, "invalid character " + detail::quoted_byte(uint8_t(c)) + " where a key was expected");
-                        }
-                        _begin(Pending::key);
-                        continue;
-                    case Expect::first_value:
-                        if (c == ']') {
-                            return _close(false);
-                        }
-                        [[fallthrough]];
-                    case Expect::value:
-                    case Expect::top:
-                        switch (c) {
-                            case '{':
-                            case '[': {
-                                if (_stack.size() >= _options.max_depth) {
-                                    return _fail(errc::depth_limit, i, "nesting deeper than " + std::to_string(_options.max_depth));
-                                }
-                                bool object = c == '{';
-                                _stack.push_back(object);
-                                if (object && !_options.allow_duplicate_keys) {
-                                    _keys.open();
-                                }
-                                _expect = object ? Expect::first_key : Expect::first_value;
-                                _token(object ? token::kind::begin_object : token::kind::begin_array, i, 1);
-                                ++_pos;
-                                return Step::token;
-                            }
-                            case '"':
-                                _begin(Pending::string);
-                                continue;
-                            case 't':
-                            case 'f':
-                            case 'n':
-                                _begin(Pending::word);
-                                continue;
-                            default:
-                                if (c == '-' || detail::is_digit(c)) {
-                                    _begin(Pending::number);
-                                    continue;
-                                }
-                                return _fail(errc::syntax, i, "invalid character " + detail::quoted_byte(uint8_t(c)) + " where a value was expected");
-                        }
-                }
-            }
-        }
-
-        std::string _expected() const noexcept {
-            switch (_expect) {
-                case Expect::after_value: return _stack.back() ? "',' or '}'" : "',' or ']'";
-                case Expect::colon: return "':'";
-                case Expect::first_key: return "a key or '}'";
-                case Expect::key: return "a key";
-                case Expect::first_value: return "a value or ']'";
-                default: return "a value";
-            }
-        }
-
-        SGCL_INLINE_HOT void _begin(Pending p) noexcept {
-            _pending = p;
-            _tok_pos = _pos + (p == Pending::string || p == Pending::key ? 1 : 0);
-            _sscan = {};
-            _nstate = detail::NumberState::start;
-            _plain = true;
-        }
-
-        SGCL_INLINE_HOT void _token(token::kind k, size_t from, size_t n, bool scratch = false) noexcept {
-            _kind = k;
-            _text_from = from;
-            _text_size = n;
-            _text_scratch = scratch;
-        }
-
-        SGCL_INLINE_HOT void _value_done() noexcept {
-            _expect = _stack.empty() ? Expect::top : Expect::after_value;
-        }
-
-        Step _close(bool object) noexcept {
-            _token(object ? token::kind::end_object : token::kind::end_array, _pos, 1);
-            ++_pos;
-            _stack.pop_back();
-            if (object && !_options.allow_duplicate_keys) {
-                _keys.close();
-            }
-            _value_done();
-            return Step::token;
-        }
-
-        // A token cut by the end of the data, gone on with
-        Step _resume() noexcept {
-            const char* end = _d + _n;
-            switch (_pending) {
-                case Pending::string:
-                case Pending::key: {
-                    const char* start = _d + _pos + 1;
-                    const char* p = _d + _tok_pos;
-                    errc code = errc::syntax;
-                    auto s = detail::scan_string(start, p, end, _eof, _sscan, _scratch, _options.allow_invalid_utf8, code);
-                    _tok_pos = size_t(p - _d);
-                    if (s == detail::ScanStatus::more) {
-                        return Step::more;
-                    }
-                    if (s == detail::ScanStatus::failed) {
-                        _pending = Pending::none;
-                        return _fail_string(code, _tok_pos);
-                    }
-                    bool key = _pending == Pending::key;
-                    _pending = Pending::none;
-                    size_t from = _pos + 1;
-                    size_t n = _tok_pos - 1 - from;
-                    if (_sscan.decoded) {
-                        _token(key ? token::kind::key : token::kind::string, 0, _scratch.size(), true);
-                    } else {
-                        _token(key ? token::kind::key : token::kind::string, from, n);
-                    }
-                    if (key && !_options.allow_duplicate_keys) {
-                        std::string_view k = _sscan.decoded ? std::string_view(_scratch.data(), _scratch.size()) : std::string_view(_d + from, n);
-                        if (!_keys.insert(k)) {
-                            return _fail(errc::duplicate_key, _pos, "duplicate key \"" + std::string(k) + "\"");
-                        }
-                    }
-                    _pos = _tok_pos;
-                    if (key) {
-                        _expect = Expect::colon;
-                    } else {
-                        _value_done();
-                    }
-                    return Step::token;
-                }
-                case Pending::number: {
-                    const char* p = _d + _tok_pos;
-                    auto s = detail::scan_number(p, end, _eof, _nstate, _plain);
-                    _tok_pos = size_t(p - _d);
-                    if (s == detail::ScanStatus::more) {
-                        return Step::more;
-                    }
-                    _pending = Pending::none;
-                    if (s == detail::ScanStatus::failed) {
-                        if (p == end) {
-                            return _fail(errc::unexpected_end, _tok_pos, "unexpected end of input inside a number");
-                        }
-                        return _fail(errc::syntax, _tok_pos, "invalid character " + detail::quoted_byte(uint8_t(*p)) + " in a number");
-                    }
-                    _token(token::kind::number, _pos, _tok_pos - _pos);
-                    _pos = _tok_pos;
-                    _value_done();
-                    return Step::token;
-                }
-                case Pending::word: {
-                    char c = _d[_pos];
-                    std::string_view word = c == 't' ? "true" : c == 'f' ? "false" : "null";
-                    const char* p = _d + _pos;
-                    auto s = detail::scan_word(p, end, _eof, word);
-                    if (s == detail::ScanStatus::more) {
-                        return Step::more;
-                    }
-                    _pending = Pending::none;
-                    size_t at = size_t(p - _d);
-                    if (s == detail::ScanStatus::failed) {
-                        if (p == end) {
-                            return _fail(errc::unexpected_end, at, "unexpected end of input inside the literal " + std::string(word));
-                        }
-                        return _fail(errc::syntax, at, "invalid character " + detail::quoted_byte(uint8_t(*p)) + " in the literal " + std::string(word));
-                    }
-                    _token(c == 'n' ? token::kind::null : token::kind::boolean, _pos, word.size());
-                    _pos = at;
-                    _value_done();
-                    return Step::token;
-                }
-                default:
-                    return Step::failed;
-            }
-        }
-
-        Step _fail_string(errc code, size_t at) noexcept {
-            switch (code) {
-                case errc::unexpected_end:
-                    return _fail(code, at, "unexpected end of input inside a string");
-                case errc::invalid_escape:
-                    return _fail(code, at, "invalid escape sequence in a string");
-                case errc::invalid_utf8:
-                    return _fail(code, at, "invalid UTF-8 in a string");
-                default:
-                    return _fail(code, at, "invalid character " + detail::quoted_byte(uint8_t(_d[at])) + " in a string: a control character must be escaped");
-            }
-        }
-
-        Step _fail(errc code, size_t at, std::string detail) noexcept {
-            _set_error(error(code, _base + at, string(detail)), at);
-            return Step::failed;
-        }
-
-        // For json::parse of a stream: what follows its value (read: a
-        // value was read), or no value at all, in the words and with the
-        // place the parse of a text gives
-        const error& _whole_error(bool read) noexcept {
-            if (!_error) {
-                if (read) {
-                    _fail(errc::syntax, _pos, "invalid character " + detail::char_name(_d + _pos, _d + _n) + " after the value");
-                } else {
-                    _fail(errc::unexpected_end, _pos, "unexpected end of input, expected a value");
-                }
-            }
-            return *_error;
-        }
-
-        // The error, with the line and the column of the byte at of the
-        // data: the lines of the blocks let go were counted when they went
-        void _set_error(error e, size_t at) noexcept {
-            if (_error) {
-                return;
-            }
-            auto p = detail::position_of(std::string_view(_d, _n), at);
-            uint32_t line = _lines + p.line;
-            uint32_t column = p.line == 1 ? _column + p.column : p.column;
-            e.set_position(line, column);
-            _error = std::move(e);
-        }
-
-        optional<token> _result(Step s) noexcept {
-            if (s != Step::token) {
-                return nullopt;
-            }
-            if (_text_scratch) {
-                if (!_scratch.size()) {
-                    return optional<token>(std::in_place, token::Made(), _kind);
-                }
-                return optional<token>(std::in_place, token::Made(), _kind, _scratch.owner(), _scratch.data(), _scratch.size());
-            }
-            if (!_text_size) {
-                return optional<token>(std::in_place, token::Made(), _kind);
-            }
-            return optional<token>(std::in_place, token::Made(), _kind, _owner, _d + _text_from, _text_size);
-        }
-
-        // --- the input ---
-
-        // Room for more of the stream: the bytes before the one the reader
-        // is at are let go (their line endings counted), and a block that
-        // is full still grows
-        slice<byte> _room() noexcept {
-            if (_pos > 0) {
-                auto gone = std::string_view(_d, _pos);
-                auto nl = gone.rfind('\n');
-                if (nl == std::string_view::npos) {
-                    _column += uint32_t(detail::position_of(gone, gone.size()).column - 1);
-                } else {
-                    _lines += uint32_t(std::count(gone.begin(), gone.end(), '\n'));
-                    _column = uint32_t(detail::position_of(gone.substr(nl + 1), gone.size()).column - 1);
-                }
-                _block.drop_front(_pos);
-                _base += _pos;
-                _tok_pos -= _pos;
-                _ext_pos -= std::min(_ext_pos, _pos);
-                _pos = 0;
-            }
-            if (_block.size() > _options.max_token_size) {   // a token or a value of a stream longer than the bound (the block holds it from its first byte): memory from the network is not unbounded
-                _refresh();
-                _set_error(error(errc::out_of_range, _base, string("a token longer than options.max_token_size (" + std::to_string(_options.max_token_size) + " bytes)")), 0);
-                return slice<byte>();
-            }
-            if (_block.size() == _block.capacity()) {
-                _block.reserve(_block.capacity() + 1);
-            }
-            _refresh();
-            return slice<byte>(_block.owner(), reinterpret_cast<byte*>(_block.data() + _block.size()), _block.capacity() - _block.size());
-        }
-
-        void _received(const expected<size_t, io::error>& r) noexcept {
-            if (_error) {
-                return;
-            }
-            if (!r) {
-                _set_error(error(r.error(), _base + _n), _n);
-                return;
-            }
-            if (*r == 0) {
-                _eof = true;
-            } else {
-                _block.resize(_block.size() + *r);
-            }
-            _refresh();
-        }
-
-        SGCL_INLINE_HOT void _refresh() noexcept {
-            _owner = _block.owner();
-            _d = _block.data();
-            _n = _block.size();
-        }
-
-        SGCL_INLINE_HOT bool _fill() {
-            auto room = _room();
-            _received(_in.read(room));
-            return !_error;
-        }
-
-        // --- a value whole: its extent in the block, then a parse ---
-
-        // To the start of the next value: ',' and ':' passed over. value:
-        // _pos is at it; end: the input ended between values; failed: an
-        // end of an array or an object is next, or the text is wrong.
-        Step _to_value() noexcept {
-            if (_error) {
-                return Step::failed;
-            }
-            if (_pending != Pending::none) {
-                return _fail(errc::syntax, _pos, "a value read in the middle of a token");
-            }
-            for (;;) {
-                size_t i = size_t(detail::skip_space(_d + _pos, _d + _n) - _d);
-                _pos = i;
-                if (i == _n) {
-                    if (!_eof) {
-                        return Step::more;
-                    }
-                    if (_expect == Expect::top) {
-                        return Step::end;
-                    }
-                    return _fail(errc::unexpected_end, i, "unexpected end of input, expected " + _expected());
-                }
-                char c = _d[i];
-                switch (_expect) {
-                    case Expect::after_value:
-                        if (c == ',') {
-                            ++_pos;
-                            _expect = _stack.back() ? Expect::key : Expect::value;
-                            continue;
-                        }
-                        return _fail(errc::syntax, i, "invalid character " + detail::quoted_byte(uint8_t(c)) + " where a value was expected");
-                    case Expect::colon:
-                        if (c == ':') {
-                            ++_pos;
-                            _expect = Expect::value;
-                            continue;
-                        }
-                        return _fail(errc::syntax, i, "invalid character " + detail::quoted_byte(uint8_t(c)) + " after an object key, expected ':'");
-                    case Expect::first_key:
-                    case Expect::key:
-                        if (c != '"') {
-                            return _fail(errc::syntax, i, "invalid character " + detail::quoted_byte(uint8_t(c)) + " where a key was expected");
-                        }
-                        _ext_started = false;
-                        return Step::token;
-                    default:
-                        if (c == ']' || c == '}') {
-                            return _fail(errc::syntax, i, "invalid character " + detail::quoted_byte(uint8_t(c)) + " where a value was expected");
-                        }
-                        _ext_started = false;
-                        return Step::token;
-                }
-            }
-        }
-
-        // Where the value at _pos ends, found without reading it: the
-        // brackets counted outside strings. token: _ext_end is past it
-        // (or at the end of the input, when the value is cut short: the
-        // parse says so); more: the block ends inside it.
-        Step _extent() noexcept {
-            if (!_ext_started) {
-                _ext_started = true;
-                char c = _d[_pos];
-                _ext_pos = _pos + 1;
-                _ext_depth = 0;
-                _ext_escape = false;
-                _ext_in_string = c == '"';
-                _ext_kind = c == '{' || c == '[' ? 2 : c == '"' ? 1 : 0;
-                if (_ext_kind == 2) {
-                    _ext_depth = 1;
-                    if (_stack.size() + 1 > _options.max_depth) {
-                        return _fail(errc::depth_limit, _pos, "nesting deeper than " + std::to_string(_options.max_depth));
-                    }
-                }
-            }
-            size_t i = _ext_pos;
-            if (_ext_kind == 0) {
-                while (i < _n) {
-                    char c = _d[i];
-                    if (detail::is_json_space(c) || c == ',' || c == ']' || c == '}' || c == ':' || c == '[' || c == '{' || c == '"') {
-                        break;
-                    }
-                    ++i;
-                }
-                if (i == _n && !_eof) {
-                    _ext_pos = i;
-                    return Step::more;
-                }
-                _ext_end = i;
-                return Step::token;
-            }
-            while (i < _n) {
-                if (_ext_in_string) {
-                    if (_ext_escape) {
-                        _ext_escape = false;
-                        ++i;
-                        continue;
-                    }
-                    const char* q = detail::find_any_of(_d + i, _d + _n, '"', '\\', '"', '\\');
-                    i = size_t(q - _d);
-                    if (i == _n) {
-                        break;
-                    }
-                    ++i;
-                    if (*q == '\\') {
-                        _ext_escape = true;
-                        continue;
-                    }
-                    _ext_in_string = false;
-                    if (_ext_kind == 1) {
-                        _ext_end = i;
-                        return Step::token;
-                    }
-                    continue;
-                }
-                char c = _d[i++];
-                if (c == '"') {
-                    _ext_in_string = true;
-                } else if (c == '{' || c == '[') {
-                    if (_stack.size() + ++_ext_depth > _options.max_depth) {
-                        return _fail(errc::depth_limit, i - 1, "nesting deeper than " + std::to_string(_options.max_depth));
-                    }
-                } else if (c == '}' || c == ']') {
-                    if (--_ext_depth == 0) {
-                        _ext_end = i;
-                        return Step::token;
-                    }
-                }
-            }
-            if (_eof) {
-                _ext_end = _n;
-                return Step::token;
-            }
-            _ext_pos = i;
-            return Step::more;
-        }
-
-        // The value [_pos, _ext_end) read as a T, and the reader past it
-        template<class T>
-        optional<T> _typed_extent();
-
-        // The value [_pos, _ext_end) parsed, and the reader past it
-        optional<json> _parse_extent() {
-            detail::JsonParser parser(_options);
-            bool key = _expect == Expect::key || _expect == Expect::first_key;
-            auto r = parser.parse(_d + _pos, _d + _ext_end, _base + _pos, _options.max_depth - uint32_t(_stack.size()));
-            if (!r) {
-                _set_error(std::move(r.error()), size_t(r.error().offset() - _base));
-                return nullopt;
-            }
-            if (key) {
-                if (!_options.allow_duplicate_keys && !_keys.insert(r->as_string()->view())) {
-                    _fail(errc::duplicate_key, _pos, "duplicate key \"" + std::string(r->as_string()->view()) + "\"");
-                    return nullopt;
-                }
-                _expect = Expect::colon;
-            } else {
-                _value_done();
-            }
-            _pos = _ext_end;
-            return std::move(*r);
-        }
-
-    public:
         // The next token; nullopt at the end of the input or at an error
-        optional<token> next() {
-            for (;;) {
-                Step s = _step();
-                if (s == Step::more) {
-                    if (!_fill()) {
-                        return nullopt;
-                    }
-                    continue;
-                }
-                return _result(s);
-            }
-        }
+        SGCL_API optional<token> next() const;
 
         // In a task: `co_await r.async_next()`
-        async::task<optional<token>> async_next() noexcept {
-            for (;;) {
-                Step s = _step();
-                if (s == Step::more) {
-                    auto room = _room();
-                    _received(co_await _in.async_read(room));
-                    if (_error) {
-                        co_return nullopt;
-                    }
-                    continue;
-                }
-                co_return _result(s);
-            }
-        }
-
+        SGCL_API async::task<optional<token>> async_next() const;
 
         // Whether the array or the object open has another element (at the
         // top level: whether another value follows). It only looks: the
         // element is read by what comes next.
-        bool more() {
-            for (;;) {
-                if (auto m = _more_step()) {
-                    return *m;
-                }
-                if (!_fill()) {
-                    return false;
-                }
-            }
-        }
+        SGCL_API bool more() const;
 
-        async::task<bool> async_more() noexcept {
-            for (;;) {
-                if (auto m = _more_step()) {
-                    co_return *m;
-                }
-                auto room = _room();
-                _received(co_await _in.async_read(room));
-                if (_error) {
-                    co_return false;
-                }
-            }
-        }
+        SGCL_API async::task<bool> async_more() const;
 
         // The next value, whole, as a json; nullopt at the end of the input
         // or at an error. Where a key is next, the key as a string.
-        optional<json> read() {
-            for (Step s;;) {
-                s = _to_value();
-                if (s == Step::more) {
-                    if (!_fill()) {
-                        return nullopt;
-                    }
-                    continue;
-                }
-                if (s != Step::token) {
-                    return nullopt;
-                }
-                break;
-            }
-            for (;;) {
-                Step s = _extent();
-                if (s == Step::more) {
-                    if (!_fill()) {
-                        return nullopt;
-                    }
-                    continue;
-                }
-                if (s != Step::token) {
-                    return nullopt;
-                }
-                return _parse_extent();
-            }
-        }
+        SGCL_API optional<json> read() const;
 
-        async::task<optional<json>> async_read() noexcept {
-            for (;;) {
-                Step s = _to_value();
-                if (s == Step::more) {
-                    auto room = _room();
-                    _received(co_await _in.async_read(room));
-                    if (_error) {
-                        co_return nullopt;
-                    }
-                    continue;
-                }
-                if (s != Step::token) {
-                    co_return nullopt;
-                }
-                break;
-            }
-            for (;;) {
-                Step s = _extent();
-                if (s == Step::more) {
-                    auto room = _room();
-                    _received(co_await _in.async_read(room));
-                    if (_error) {
-                        co_return nullopt;
-                    }
-                    continue;
-                }
-                if (s != Step::token) {
-                    co_return nullopt;
-                }
-                co_return _parse_extent();
-            }
-        }
+        SGCL_API async::task<optional<json>> async_read() const;
 
-
-
-        // The next value as a T (fields.h); nullopt at the end of the input
-        // or at an error, which last_error() gives with its path
+        // The next value as a T (describe, core/field_list.h); nullopt at the
+        // end of the input or at an error, which last_error() gives with its path
         template<class T>
-        optional<T> read();
+        optional<T> read() const;
 
         template<class T>
-        async::task<optional<T>> async_read() noexcept;
+        async::task<optional<T>> async_read() const;
+
+        // The next value read through a mapper: a T, or a V holding Ts
+        template<class T>
+        optional<T> read(const mapper<T>& m) const;
+
+        template<class V, class T>
+        requires (!std::is_same_v<V, T>)
+        optional<V> read(const mapper<T>& m) const;
+
+        template<class T>
+        async::task<optional<T>> async_read(mapper<T> m) const;
 
         // The next value checked and passed over (a key and its value where
         // a key is next): false at the end of the input or at an error
-        bool skip() {
-            size_t depth = 0;
-            bool started = false;
-            for (;;) {
-                Step s = _step();
-                if (s == Step::more) {
-                    if (!_fill()) {
-                        return false;
-                    }
-                    continue;
-                }
-                if (s != Step::token) {
-                    return false;
-                }
-                if (!started) {
-                    if (!_skip_start(s, depth)) {
-                        return false;
-                    }
-                    started = true;
-                }
-                if (_skipped(depth)) {
-                    return true;
-                }
-            }
+        SGCL_API bool skip() const;
+
+        SGCL_API async::task<bool> async_skip() const;
+
+        SGCL_INLINE_HOT explicit operator bool() const noexcept {
+            return bool(_s);
         }
 
-        async::task<bool> async_skip() noexcept {
-            size_t depth = 0;
-            bool started = false;
-            for (;;) {
-                Step s = _step();
-                if (s == Step::more) {
-                    auto room = _room();
-                    _received(co_await _in.async_read(room));
-                    if (_error) {
-                        co_return false;
-                    }
-                    continue;
-                }
-                if (s != Step::token) {
-                    co_return false;
-                }
-                if (!started) {
-                    if (!_skip_start(s, depth)) {
-                        co_return false;
-                    }
-                    started = true;
-                }
-                if (_skipped(depth)) {
-                    co_return true;
-                }
-            }
+        SGCL_INLINE_HOT friend bool operator==(const reader& a, const reader& b) noexcept {
+            return a._s == b._s;
         }
 
     private:
-        // more: nullopt when the data so far cannot tell
-        optional<bool> _more_step() noexcept {
-            if (_error) {
-                return false;
-            }
-            size_t i = size_t(detail::skip_space(_d + _pos, _d + _n) - _d);
-            _pos = i;
-            if (i == _n) {
-                if (!_eof) {
-                    return nullopt;
-                }
-                return false;
-            }
-            if (_stack.empty()) {
-                return true;
-            }
-            return _d[i] != ']' && _d[i] != '}';
+        friend struct sgcl::detail::HandleWord;
+
+        SGCL_INLINE_HOT reader(sgcl::detail::FromWord, const tracked_ptr<detail::JsonReaderState>& w) noexcept
+        : _s(w) {
         }
 
-        // skip: whether the tokens so far make a value whole (a key alone
-        // does not, nor an array still open)
-        SGCL_INLINE_HOT bool _skipped(size_t depth) const noexcept {
-            return _stack.size() == depth && _kind != token::kind::key;
+        SGCL_INLINE_HOT tracked_ptr<detail::JsonReaderState>& _handle_word() noexcept {
+            return _s;
         }
 
-        SGCL_INLINE_HOT bool _skip_start(Step s, size_t& depth) noexcept {
-            // the first token of the value: an end of an array or an object is not one
-            if (_kind == token::kind::end_array || _kind == token::kind::end_object) {
-                _fail(errc::syntax, _pos - 1, "skip() where an array or an object ends");
-                return false;
-            }
-            (void)s;
-            depth = _stack.size() - (_kind == token::kind::begin_array || _kind == token::kind::begin_object ? 1 : 0);
-            return true;
+        SGCL_INLINE_HOT const tracked_ptr<detail::JsonReaderState>& _handle_word() const noexcept {
+            return _s;
         }
 
-        // the input: the text, or the block of the stream
-        string _text;
-        io::reader _in;
-        detail::TextBuffer _block;
-        tracked_ptr<const void> _owner;
-        const char* _d = nullptr;
-        size_t _n = 0;
-        size_t _pos = 0;           // the next byte to look at
-        uint64_t _base = 0;        // the offset of _d[0] in the input
-        uint32_t _lines = 0;       // the line endings let go with the blocks
-        uint32_t _column = 0;      // the characters after the last of them
-        options _options;
-        bool _eof = false;
-        // the structure
-        std::vector<bool> _stack;  // the arrays (false) and objects (true) open
-        Expect _expect = Expect::top;
-        detail::KeySeen _keys;
-        // a token cut by the end of the data
-        Pending _pending = Pending::none;
-        size_t _tok_pos = 0;
-        detail::StringScan _sscan;
-        detail::NumberState _nstate = detail::NumberState::start;
-        bool _plain = true;
-        detail::TextBuffer _scratch;
-        // the token found last
-        token::kind _kind = token::kind::null;
-        size_t _text_from = 0;
-        size_t _text_size = 0;
-        bool _text_scratch = false;
-        // the extent of a value read whole
-        size_t _ext_pos = 0;
-        size_t _ext_end = 0;
-        uint32_t _ext_depth = 0;
-        uint8_t _ext_kind = 0;     // 0 a number or a word, 1 a string, 2 an array or an object
-        bool _ext_started = false;
-        bool _ext_in_string = false;
-        bool _ext_escape = false;
-        optional<error> _error;
+        // The state, or std::logic_error for an empty reader
+        SGCL_INLINE_HOT const tracked_ptr<detail::JsonReaderState>& _held() const {
+            return io::detail::held(_s, "encoding::json::reader");
+        }
+
+        template<class T>
+        optional<T> _read(detail::CallView view) const;
+
+        // The task of a typed read: over the state's word, never the
+        // handle, which may be gone before the task ends; m the mapper the
+        // task keeps, or nullptr
+        template<class T, class M>
+        static async::task<optional<T>> _co_read(tracked_ptr<detail::JsonReaderState> s, M m);
+
+        tracked_ptr<detail::JsonReaderState> _s;
     };
 
-    SGCL_INLINE_HOT expected<json, json::error> json::parse(const io::reader& in, const options& o) {
-        reader r(in, o);
-        auto v = r.read();
-        if (v && !r.more() && !r.last_error()) {
-            return std::move(*v);
-        }
-        return unexpected<error>(r._whole_error(bool(v)));
-    }
-
-    SGCL_INLINE_HOT expected<json, json::error> json::parse(const io::reader& in) {
-        return parse(in, options());
-    }
-
-    inline async::task<expected<json, json::error>> json::async_parse(io::reader in, options o) noexcept {
-        reader r(std::move(in), o);
-        auto v = co_await r.async_read();
-        bool more = v ? co_await r.async_more() : false;
-        if (v && !more && !r.last_error()) {
-            co_return std::move(*v);
-        }
-        co_return unexpected<error>(r._whole_error(bool(v)));
-    }
-
-    SGCL_INLINE_HOT async::task<expected<json, json::error>> json::async_parse(const io::reader& in) noexcept {
-        return async_parse(in, options());
-    }
 
     // --- the writer ---
+
+    namespace detail {
+        // What json::writer's inline writes touch, and only that: the text
+        // gathered and the style. The base of the writer's state, whose
+        // rest — the stream, the stage of a task's write, the stream's
+        // error — is the library's (src/encoding/json_state.h); the
+        // handle's word holds the state at this base, so that a token
+        // written is the append it was, with no call into the library
+        struct JsonWriterCore {
+            // The text and the levels open in counted plain memory
+            // (JsonOut::make_counted, called by the state's constructor in
+            // the library), counted by the collector's trigger (RULES 3.6 e,
+            // DESIGN 1418); a flush gives the text's room past an io block
+            // (8 KiB) back.
+            JsonOut out;
+            json::style style;
+
+            SGCL_INLINE_HOT explicit JsonWriterCore(const json::style& s) noexcept
+            : out(s.indent, s.escape_html, true), style(s) {
+            }
+        };
+    }
 
     // JSON written piece by piece into a stream: begin_object, key, value,
     // end_object... chained, the text gathered in the writer and handed to
@@ -3461,148 +1873,124 @@ namespace sgcl::encoding {
     // a line ending, as Go's Encoder writes it: a stream of values (NDJSON).
     // A long stream of values is flushed in the loop: what is not flushed
     // is held in memory.
+    //
+    // A handle of one word (DESIGN 866, 870): the text, the stream and the
+    // error are a state in managed memory, a copy is the same writer (what
+    // one writes, every copy flushes), a writer moved from is the same
+    // writer, and `w.async_flush().wait()` is right wherever w lies. A
+    // writer made by its default constructor is empty: operator bool is
+    // false, == compares, every other operation throws std::logic_error.
     class json::writer {
     public:
-        SGCL_INLINE_HOT explicit writer(const io::writer& out) noexcept
-        : writer(out, compact) {
-        }
+        using families = sgcl::families<encoding::family::token_writer>;
 
-        SGCL_INLINE_HOT writer(const io::writer& out, const style& s) noexcept
-        : _out(s.indent, s.escape_html, true), _sink(out), _style(s) {
-        }
+        writer() noexcept = default;
 
-        writer(const writer&) = delete;
-        writer& operator=(const writer&) = delete;
+        // std::invalid_argument for an empty out
+        SGCL_API explicit writer(const io::writer& out);
 
-        SGCL_INLINE_HOT writer& begin_object() noexcept {
-            _out.begin(true);
+        SGCL_API writer(const io::writer& out, const style& s);
+
+        SGCL_INLINE_HOT const writer& begin_object() const {
+            _core().out.begin(true);
             return *this;
         }
 
-        SGCL_INLINE_HOT writer& end_object() noexcept {
-            _out.end(true);
+        SGCL_INLINE_HOT const writer& end_object() const {
+            _core().out.end(true);
             return *this;
         }
 
-        SGCL_INLINE_HOT writer& begin_array() noexcept {
-            _out.begin(false);
+        SGCL_INLINE_HOT const writer& begin_array() const {
+            _core().out.begin(false);
             return *this;
         }
 
-        SGCL_INLINE_HOT writer& end_array() noexcept {
-            _out.end(false);
+        SGCL_INLINE_HOT const writer& end_array() const {
+            _core().out.end(false);
             return *this;
         }
 
-        SGCL_INLINE_HOT writer& key(const string& name) noexcept {
-            _out.key(name.view());
+        SGCL_INLINE_HOT const writer& key(string_view name) const {
+            _core().out.key(name);
             return *this;
         }
 
-        template<size_t N>
-        SGCL_INLINE_HOT writer& key(const char (&name)[N]) noexcept {
-            _out.key(std::string_view(name, std::char_traits<char>::length(name)));
+        SGCL_INLINE_HOT const writer& value(std::nullptr_t) const {
+            _core().out.null();
             return *this;
         }
 
-        SGCL_INLINE_HOT writer& value(std::nullptr_t) noexcept {
-            _out.null();
-            return *this;
-        }
-
-        SGCL_INLINE_HOT writer& value(const char* text) noexcept {
-            _out.quoted(std::string_view(text));
+        SGCL_INLINE_HOT const writer& value(const char* text) const {
+            _core().out.quoted(std::string_view(text));
             return *this;
         }
 
         // A json, a boolean, a number, a text (string, slice, std::string)
         template<class T>
-        writer& value(const T& v) noexcept(detail::JsonScalar<T>::value);
+        const writer& value(const T& v) const;
+
+        // A value written through a view: of its type, or of the records it holds
+        template<class V, class T>
+        const writer& value(const V& v, const mapper_view<T>& view) const;
 
         // The text so far to the stream: the first mistake in the structure
         // (an io::error of the encoding category), or the stream's failure
-        expected<void, io::error> flush() {
-            if (auto e = _check()) {
-                return io::detail::fail(*e);
-            }
-            if (!_out.text().empty()) {
-                auto w = _sink.write(_pending());
-                if (!w) {
-                    _error = w.error();
-                    _stop();
-                    return io::detail::fail(w);
-                }
-                _out.text().clear();
-            }
-            return {};
-        }
+        SGCL_API expected<void, io::error> flush() const;
 
         // In a task: `co_await w.async_flush()`
-        async::task<expected<void, io::error>> async_flush() noexcept {
-            if (auto e = _check()) {
-                co_return io::detail::fail(*e);
-            }
-            if (!_out.text().empty()) {
-                // a copy the write's slice holds: the stream may write on the
-                // pool, past the frame of a task let go of (io::detail::AsyncStage)
-                auto w = co_await _sink.async_write(_stage.stage(_pending()));
-                _stage.done();
-                if (!w) {
-                    _error = w.error();
-                    _stop();
-                    co_return io::detail::fail(w);
-                }
-                _out.text().clear();
-            }
-            co_return expected<void, io::error>();
+        SGCL_API async::task<expected<void, io::error>> async_flush() const;
+
+        SGCL_INLINE_HOT explicit operator bool() const noexcept {
+            return bool(_s);
+        }
+
+        SGCL_INLINE_HOT friend bool operator==(const writer& a, const writer& b) noexcept {
+            return a._s == b._s;
         }
 
     private:
-        SGCL_INLINE_HOT optional<io::error> _check() noexcept {
-            if (_error) {
-                return _error;
+        friend struct sgcl::detail::HandleWord;
+
+        SGCL_INLINE_HOT writer(sgcl::detail::FromWord, const tracked_ptr<detail::JsonWriterCore>& w) noexcept
+        : _s(w) {
+        }
+
+        SGCL_INLINE_HOT tracked_ptr<detail::JsonWriterCore>& _handle_word() noexcept {
+            return _s;
+        }
+
+        SGCL_INLINE_HOT const tracked_ptr<detail::JsonWriterCore>& _handle_word() const noexcept {
+            return _s;
+        }
+
+        // The state, or std::logic_error for an empty writer: one plain
+        // load of the handle's own word and its test, all a write pays for
+        // the handle (held() and the dereference were two atomic loads of
+        // the word, which the compiler keeps apart; DESIGN 870)
+        SGCL_INLINE_HOT detail::JsonWriterCore& _core() const {
+            auto* core = sgcl::detail::load_plain(_s);
+            if (!core) [[unlikely]] {
+                io::detail::used_empty("encoding::json::writer");
             }
-            if (_out.failed()) {
-                _error = io::error(make_error_code(_out.code()), string("json: " + _out.detail()));
-                return _error;
-            }
-            return nullopt;
+            return *core;
         }
 
-        // The stream failed for good: what was gathered is let go, and the
-        // writing stops as at a mistake, so that nothing more is gathered
-        // for a flush that would never write it
-        void _stop() noexcept {
-            _out.fail(errc::io, "the stream failed");
-            size_t capacity = 0;
-            (void)_out.text().give_back(capacity);
-        }
-
-        SGCL_INLINE_HOT slice<const byte> _pending() const noexcept {
-            auto& t = const_cast<detail::JsonOut&>(_out).text();
-            return slice<const byte>(reinterpret_cast<const byte*>(t.data()), t.size());
-        }
-
-        template<class T>
-        friend struct detail::JsonValueWriter;
-
-        detail::JsonOut _out;
-        io::writer _sink;
-        io::detail::AsyncStage _stage;   // the text a task's write is given
-        style _style;
-        optional<io::error> _error;
+        tracked_ptr<detail::JsonWriterCore> _s;
     };
 
     namespace detail {
         // What json::writer::value and stringify write for a value of T:
-        // the scalars here; a typed value by its fields (fields.h, the
+        // the scalars here; a typed value by its fields (core/field_list.h, the
         // specialization for the rest)
         template<class T>
         struct JsonScalar : std::false_type {};
 
         template<class T>
         requires std::same_as<T, json> || std::same_as<T, bool> || JsonInteger<T> || std::floating_point<T> || std::same_as<T, string>
-            || std::same_as<T, slice<const char>> || std::same_as<T, std::string> || std::same_as<T, std::string_view>
+            || std::same_as<T, string_slice> || std::same_as<T, std::string> || std::same_as<T, std::string_view>
+            || std::same_as<T, const char*> || std::same_as<T, char*>
+            || (std::is_array_v<T> && std::same_as<std::remove_cv_t<std::remove_extent_t<T>>, char>)
         struct JsonScalar<T> : std::true_type {};
 
         template<class T>
@@ -3619,67 +2007,87 @@ namespace sgcl::encoding {
                 } else {
                     out.floating(v);
                 }
-            } else if constexpr (std::is_same_v<T, string> || std::is_same_v<T, slice<const char>>) {
-                out.quoted(v.view());
+            } else if constexpr (std::is_same_v<T, string> || std::is_same_v<T, string_slice>) {
+                out.quoted(v.as_string_view());
+            } else if constexpr (std::is_pointer_v<T>) {
+                out.quoted(v ? std::string_view(v) : std::string_view());   // a C text to its NUL, a null pointer empty
+            } else if constexpr (std::is_array_v<T>) {
+                // an array of char to its first NUL or its end, never past it
+                const char* nul = std::char_traits<char>::find(v, std::extent_v<T>, '\0');
+                out.quoted(std::string_view(v, nul ? size_t(nul - v) : std::extent_v<T>));
             } else {
                 out.quoted(std::string_view(v));
             }
         }
 
         template<class T>
-        bool write_typed(JsonOut& out, const T& v, const json::style& s);
+        bool write_typed(JsonOut& out, const T& v, const json::style& s, CallView view);
 
         template<class T>
         struct JsonValueWriter {
-            SGCL_INLINE_HOT static void write(json::writer& w, const T& v) noexcept(JsonScalar<T>::value) {
+            SGCL_INLINE_HOT static void write(JsonWriterCore& w, const T& v, CallView view = {}) noexcept(JsonScalar<T>::value) {
                 if constexpr (JsonScalar<T>::value) {
-                    write_scalar_value(w._out, v);
+                    write_scalar_value(w.out, v);
                 } else {
-                    write_typed(w._out, v, w._style);
+                    write_typed(w.out, v, w.style, view);
                 }
             }
         };
     }
 
     template<class T>
-    SGCL_INLINE_HOT json::writer& json::writer::value(const T& v) noexcept(detail::JsonScalar<T>::value) {
-        detail::JsonValueWriter<T>::write(*this, v);
+    SGCL_INLINE_HOT const json::writer& json::writer::value(const T& v) const {
+        detail::JsonValueWriter<T>::write(_core(), v);
         return *this;
     }
 
-    // --- typed values ---
+    template<class V, class T>
+    SGCL_INLINE_HOT const json::writer& json::writer::value(const V& v, const mapper_view<T>& view) const {
+        detail::JsonValueWriter<V>::write(_core(), v, detail::MapperAccess::call(view));
+        return *this;
+    }
 
+}
+
+// --- typed values ---
+
+// The kinds json and custom_json of the operations of a type (declared in
+// core/detail/value_ops.h, where json is not known)
+namespace sgcl::inline v1::detail {
+    template<class T>
+    SGCL_INLINE_HOT encoding::json JsonHooks<T>::to_json(const void* p) noexcept(std::is_same_v<T, encoding::json>) {
+        if constexpr (std::is_same_v<T, encoding::json>) {
+            return *static_cast<const encoding::json*>(p);
+        } else {
+            return encoding::json(static_cast<const T*>(p)->to_json());
+        }
+    }
+
+    template<class T>
+    bool JsonHooks<T>::from_json(void* p, const encoding::json& j) noexcept(std::is_same_v<T, encoding::json>) {
+        if constexpr (std::is_same_v<T, encoding::json>) {
+            *static_cast<encoding::json*>(p) = j;
+            return true;
+        } else {
+            auto r = T::from_json(j);
+            if (!r) {
+                return false;
+            }
+            *static_cast<T*>(p) = std::move(*r);
+            return true;
+        }
+    }
+}
+
+namespace sgcl::inline v1::encoding {
     namespace detail {
-        template<class T>
-        SGCL_INLINE_HOT json JsonHooks<T>::to_json(const void* p) noexcept(std::is_same_v<T, json>) {
-            if constexpr (std::is_same_v<T, json>) {
-                return *static_cast<const json*>(p);
-            } else {
-                return json(static_cast<const T*>(p)->to_json());
-            }
-        }
-
-        template<class T>
-        bool JsonHooks<T>::from_json(void* p, const json& j) noexcept(std::is_same_v<T, json>) {
-            if constexpr (std::is_same_v<T, json>) {
-                *static_cast<json*>(p) = j;
-                return true;
-            } else {
-                auto r = T::from_json(j);
-                if (!r) {
-                    return false;
-                }
-                *static_cast<T*>(p) = std::move(*r);
-                return true;
-            }
-        }
 
         // The options of a field that reach its values — an enum's names,
         // a variant's tag, as_string — through an optional, a pointer and
         // the elements of a container, but not into the fields of a record
         struct FieldOptions {
-            const field_list* list = nullptr;
-            const FieldInfo* info = nullptr;
+            const MapperTable* list = nullptr;
+            const MapperEntry* info = nullptr;
 
             SGCL_INLINE_HOT bool as_string() const noexcept {
                 return info && (info->flags & AsString);
@@ -3706,165 +2114,49 @@ namespace sgcl::encoding {
         // is in: a segment a level, the innermost first
         class ErrorPath {
         public:
-            void key(std::string_view k) noexcept {
-                std::string e;
-                for (char c : k) {
-                    if (c == '~') {
-                        e += "~0";
-                    } else if (c == '/') {
-                        e += "~1";
-                    } else {
-                        e += c;
-                    }
-                }
-                _segments.push_back(std::move(e));
-            }
+            SGCL_API void key(std::string_view k) noexcept;
 
             SGCL_INLINE_HOT void index(size_t i) noexcept {
                 _segments.push_back(std::to_string(i));
             }
 
-            string text() const noexcept {
-                std::string t;
-                for (auto it = _segments.rbegin(); it != _segments.rend(); ++it) {
-                    t += '/';
-                    t += *it;
-                }
-                return string(t);
-            }
+            SGCL_API string text() const noexcept;
 
         private:
             std::vector<std::string> _segments;
         };
 
-        inline const char* found_kind(const char* p, const char* end) noexcept {
-            if (p == end) {
-                return "the end of the input";
-            }
-            switch (*p) {
-                case '{': return "an object";
-                case '[': return "an array";
-                case '"': return "a string";
-                case 't':
-                case 'f': return "a boolean";
-                case 'n': return "null";
-                default: return "a number";
-            }
-        }
+        SGCL_API const char* found_kind(const char* p, const char* end) noexcept;
+
+        // The objects a typed variant's scan for its tag passed over, each
+        // with the place of its key of that name (the last, as the last
+        // wins with allow_duplicate_keys): a variant among
+        // them finds its tag there, with no scan of its own (in a variant
+        // of variants whose tags come last, each level's scan went over
+        // the levels below it again: depth times the input)
+        struct TagNotes {
+            std::string tag;
+            std::unordered_map<const char*, const char*> at;   // an object's '{' -> the '"' of its (last) key `tag`
+        };
 
         // A value of the text checked and passed over: iterative, its keys
-        // checked for one given twice as a parse checks them
-        inline bool skip_value(JsonCursor& c, uint32_t max_depth) noexcept {
-            std::vector<bool> stack;   // the objects (true) and arrays open
-            KeySeen keys;
-            bool unique = !c.options.allow_duplicate_keys;
-            for (;;) {
-                c.space();
-                if (c.at_end()) {
-                    return c.fail_end("a value");
-                }
-                char ch = *c.p;
-                if (ch == '{' || ch == '[') {
-                    if (stack.size() >= max_depth) {
-                        return c.fail(errc::depth_limit, c.p, "nesting deeper than " + std::to_string(max_depth));
-                    }
-                    bool object = ch == '{';
-                    ++c.p;
-                    c.space();
-                    if (!c.at_end() && *c.p == (object ? '}' : ']')) {
-                        ++c.p;
-                    } else {
-                        stack.push_back(object);
-                        if (object) {
-                            if (unique) {
-                                keys.open();
-                            }
-                            goto key;
-                        }
-                        continue;
-                    }
-                } else if (ch == '"') {
-                    std::string_view s;
-                    if (!c.string_token(s)) {
-                        return false;
-                    }
-                } else if (ch == 't' || ch == 'f' || ch == 'n') {
-                    if (!c.word(ch == 't' ? "true" : ch == 'f' ? "false" : "null")) {
-                        return false;
-                    }
-                } else if (ch == '-' || is_digit(ch)) {
-                    std::string_view lit;
-                    bool plain;
-                    if (!c.number_token(lit, plain)) {
-                        return false;
-                    }
-                } else {
-                    return c.fail(errc::syntax, c.p, "invalid character " + char_name(c.p, c.end) + " where a value was expected");
-                }
-                // after a value
-                for (;;) {
-                    if (stack.empty()) {
-                        return true;
-                    }
-                    bool object = stack.back();
-                    c.space();
-                    if (c.at_end()) {
-                        return c.fail_end(object ? "',' or '}'" : "',' or ']'");
-                    }
-                    if (*c.p == ',') {
-                        ++c.p;
-                        if (object) {
-                            goto key;
-                        }
-                        break;
-                    }
-                    if (*c.p != (object ? '}' : ']')) {
-                        return c.fail(errc::syntax, c.p, "invalid character " + char_name(c.p, c.end) + (object ? " after an object member, expected ',' or '}'" : " after an array element, expected ',' or ']'"));
-                    }
-                    ++c.p;
-                    if (object && unique) {
-                        keys.close();
-                    }
-                    stack.pop_back();
-                }
-                continue;
-            key:
-                c.space();
-                if (c.at_end()) {
-                    return c.fail_end("a key");
-                }
-                if (*c.p != '"') {
-                    return c.fail(errc::syntax, c.p, "invalid character " + char_name(c.p, c.end) + " where a key was expected");
-                }
-                {
-                    const char* at = c.p;
-                    std::string_view k;
-                    if (!c.string_token(k)) {
-                        return false;
-                    }
-                    if (unique && !keys.insert(k)) {
-                        return c.fail(errc::duplicate_key, at, "duplicate key \"" + std::string(k) + "\"");
-                    }
-                }
-                c.space();
-                if (c.at_end()) {
-                    return c.fail_end("':'");
-                }
-                if (*c.p != ':') {
-                    return c.fail(errc::syntax, c.p, "invalid character " + char_name(c.p, c.end) + " after an object key, expected ':'");
-                }
-                ++c.p;
-            }
-        }
+        // checked for one given twice as a parse checks them; the objects
+        // with a key notes->tag noted, when notes are given
+        SGCL_API bool skip_value(JsonCursor& c, uint32_t max_depth, TagNotes* notes = nullptr) noexcept;
 
         // A typed value read from the text through a cursor, the type
         // known by its table of operations: recursive by the type, as
         // deep as the input nests its values, which max_depth bounds
         class JsonTypedReader {
+            struct RecordFrame;
+
         public:
             SGCL_INLINE_HOT JsonTypedReader(JsonCursor& c, uint32_t max_depth) noexcept
-            : _c(c), _max(max_depth) {
+            : _c(c), _max(max_depth), _calls(typed_walks_by_frames ? 0 : CallLevels) {
             }
+
+            // The levels read by calls; the ones below them by frames
+            static constexpr uint32_t CallLevels = 32;
 
             ErrorPath path;
 
@@ -3873,263 +2165,84 @@ namespace sgcl::encoding {
             // record 512 deep is read on a thread of 512 KB of stack (and
             // under ASan); what is not a container is read in a frame of
             // its own, left before the next level
-            bool value(void* p, const ValueOps* ops, const FieldOptions& opt, uint32_t depth) {
-                _c.space();
-                if (_c.at_end()) {
-                    return _c.fail_end("a value");
-                }
-                // through optionals and pointers without a frame each
-                while (ops->kind == ValueKind::optional || ops->kind == ValueKind::pointer) {
-                    if (*_c.p == 'n') {
-                        return _null(p, ops);
-                    }
-                    p = ops->emplace(p);
-                    ops = ops->inner();
-                }
-                if (*_c.p == 'n' && ops->kind != ValueKind::json && ops->kind != ValueKind::custom_json) {
-                    return _null(p, ops);
-                }
-                switch (ops->kind) {
-                    case ValueKind::sequence:
-                    case ValueKind::set:
-                        return _sequence(p, ops, opt, depth);
-                    case ValueKind::fixed:
-                    case ValueKind::tuple:
-                        return _fixed(p, ops, opt, depth);
-                    case ValueKind::map:
-                        return _map(p, ops, opt, depth);
-                    case ValueKind::record:
-                        return _record(p, ops, depth, {});
-                    case ValueKind::variant:
-                        return _variant(p, ops, opt, depth);
-                    default:
-                        return _leaf(p, ops, opt, depth);
-                }
-            }
+            SGCL_API bool value(void* p, const ValueOps* ops, const FieldOptions& opt, uint32_t depth);
 
             // The fields of a record from an object; the key `ignore` (a
-            // variant's tag) passed over. What a record needs across its
+            // variant's tag) passed over, none when it is {} (a view
+            // without characters: the key "" is a key like any other,
+            // which reject_unknown_fields refuses). What a record needs across its
             // members — the list of its fields, the ones seen — is in a
-            // frame of the reader's kept for its depth, not on the stack
-            bool _record(void* p, const ValueOps* ops, uint32_t depth, std::string_view ignore) {
-                if (*_c.p != '{') {
-                    return _mismatch(ops);
-                }
-                RecordFrame& r = _frame(depth);
-                if (!_record_begin(p, ops, depth, r)) {
-                    return false;
-                }
-                while (!r.done) {
-                    int got = _member_key(r, ignore);
-                    if (got < 0) {
-                        return false;
-                    }
-                    if (got == 1) {
-                        if (!value(r.info().address, r.info().ops, r.options, depth + 1)) {
-                            path.key(r.info().name);
-                            return false;
-                        }
-                    } else if (!skip_value(_c, _max > depth ? _max - depth : 0)) {
-                        return false;
-                    }
-                    if (!_member_end(r)) {
-                        return false;
-                    }
-                }
-                return _record_end(r);
-            }
+            // frame of the reader's kept for its depth, not on the stack.
+            // given: the table of a view of named entries over a value
+            // that is not a record (a pair, a container: DESIGN 1528), read
+            // as a record of them; nullptr, the record's own
+            SGCL_API bool _record(void* p, const ValueOps* ops, uint32_t depth, std::string_view ignore, const MapperTable* given = nullptr);
+
+            // The views of the call and of the entries the reader is in
+            ViewSet views;
 
         private:
             KeySeen _keys;
 
             struct RecordFrame {
-                field_list fields;
+                const MapperTable* table = nullptr;   // a type described object by object: its list in _lists at the depth
                 std::vector<bool> seen;
                 FieldOptions options;
                 size_t field = 0;
+                uint32_t next = 0;               // the entry the next key is looked for at first
                 bool unique = true;
                 bool done = false;
 
-                SGCL_INLINE_HOT const FieldInfo& info() const noexcept {
-                    return FieldAccess::fields(fields)[field];
+                SGCL_INLINE_HOT const MapperEntry& info() const noexcept {
+                    return table->entries[field];
                 }
             };
 
-            // The reader's frames of records, one a depth, reused
+            // A member through its setter or its view, or one with a
+            // constraint (min, max, length, pattern, one_of: once it is read)
+            SGCL_API SGCL_NOINLINE bool _member_value(void* p, RecordFrame& r, const MapperEntry& e, uint32_t depth);
+
+            // A value of a type a view is given for at this place: a scalar
+            // by its representations or its value form, a record by its
+            // value form where the input is no object (or always, for a
+            // value form of json: its own decoder), else by its entries
+            SGCL_API SGCL_NOINLINE bool _viewed(void* p, const ValueOps* ops, const MapperTable* t, const FieldOptions& opt, uint32_t depth);
+
+            // The value form's setter given the value of the input
+            SGCL_API SGCL_NOINLINE bool _value_form(void* p, const ValueOps* ops, const MapperTable* t, const FieldOptions& opt, uint32_t depth);
+
+            // A scalar from one of its representations: an object of exactly
+            // one key, {"in": 2}
+            SGCL_API SGCL_NOINLINE bool _representation(void* p, const ValueOps* ops, const MapperTable* t, uint32_t depth);
+
+            // The reader's frames of records, one a depth, reused; the field
+            // lists of the types described object by object, one a depth
+            // where such a type is met (a list is about 2 KB)
             std::vector<std::unique_ptr<RecordFrame>> _frames;
+            FieldFrames _lists;
 
-            RecordFrame& _frame(uint32_t depth) noexcept {
-                while (_frames.size() <= depth) {
-                    _frames.push_back(std::make_unique<RecordFrame>());
-                }
-                return *_frames[depth];
-            }
+            SGCL_API RecordFrame& _frame(uint32_t depth) noexcept;
 
-            SGCL_NOINLINE bool _record_begin(void* p, const ValueOps* ops, uint32_t depth, RecordFrame& r) {
-                if (!_open(depth)) {
-                    return false;
-                }
-                FieldAccess::clear(r.fields);
-                ops->describe(p, r.fields);
-                r.seen.assign(FieldAccess::fields(r.fields).size(), false);
-                r.unique = !_c.options.allow_duplicate_keys;
-                if (r.unique) {
-                    _keys.open();
-                }
-                ++_c.p;
-                _c.space();
-                r.done = !_c.at_end() && *_c.p == '}';
-                if (r.done) {
-                    ++_c.p;
-                }
-                return true;
-            }
+            SGCL_API SGCL_NOINLINE bool _record_begin(void* p, const ValueOps* ops, uint32_t depth, RecordFrame& r, const MapperTable* given = nullptr);
 
-            SGCL_NOINLINE bool _record_end(RecordFrame& r) noexcept {
-                if (r.unique) {
-                    _keys.close();
-                }
-                auto& list = FieldAccess::fields(r.fields);
-                for (size_t f = 0; f < list.size(); ++f) {
-                    if (!r.seen[f] && (list[f].flags & Required)) {
-                        _c.fail(errc::missing_field, _c.p - 1, "missing field");
-                        path.key(list[f].name);
-                        return false;
-                    }
-                }
-                return true;
-            }
+            SGCL_API SGCL_NOINLINE bool _record_end(RecordFrame& r) noexcept;
 
             // A member's key and its colon: 1, a field (r.field); 0, a key
             // no field has (to be skipped); -1, an error (a key given
             // twice, an unknown one refused, the text wrong)
-            SGCL_NOINLINE int _member_key(RecordFrame& r, std::string_view ignore) noexcept {
-                _c.space();
-                if (_c.at_end()) {
-                    _c.fail_end("a key");
-                    return -1;
-                }
-                if (*_c.p != '"') {
-                    _c.fail(errc::syntax, _c.p, "invalid character " + char_name(_c.p, _c.end) + " where a key was expected");
-                    return -1;
-                }
-                const char* at = _c.p;
-                std::string_view k;
-                if (!_c.string_token(k)) {
-                    return -1;
-                }
-                if (r.unique && !_keys.insert(k)) {
-                    _c.fail(errc::duplicate_key, at, "duplicate key \"" + std::string(k) + "\"");
-                    return -1;
-                }
-                auto& list = FieldAccess::fields(r.fields);
-                size_t f = 0;
-                while (f < list.size() && list[f].name != k) {
-                    ++f;
-                }
-                bool known = f < list.size();
-                if (!known && k != ignore && _c.options.reject_unknown_fields) {
-                    _c.fail(errc::unknown_field, at, "unknown field \"" + std::string(k) + "\"");
-                    path.key(k);
-                    return -1;
-                }
-                if (!_colon()) {
-                    return -1;
-                }
-                if (known) {
-                    r.field = f;
-                    r.seen[f] = true;
-                    r.options = FieldOptions{&r.fields, &list[f]};
-                }
-                return known ? 1 : 0;
-            }
+            SGCL_API SGCL_NOINLINE int _member_key(RecordFrame& r, std::string_view ignore) noexcept;
 
             // After a member: another member, or the '}' (r.done); false: an error
-            SGCL_NOINLINE bool _member_end(RecordFrame& r) noexcept {
-                _c.space();
-                if (_c.at_end()) {
-                    return _c.fail_end("',' or '}'");
-                }
-                if (*_c.p == ',') {
-                    ++_c.p;
-                    return true;
-                }
-                if (*_c.p != '}') {
-                    return _c.fail(errc::syntax, _c.p, "invalid character " + char_name(_c.p, _c.end) + " after an object member, expected ',' or '}'");
-                }
-                ++_c.p;
-                r.done = true;
-                return true;
-            }
+            SGCL_API SGCL_NOINLINE bool _member_end(RecordFrame& r) noexcept;
 
             // null into a container, a record or a variant: its default
             // value; into an optional or a pointer: nothing
-            SGCL_NOINLINE bool _null(void* p, const ValueOps* ops) {
-                if (!_c.word("null")) {
-                    return false;
-                }
-                if (ops->kind == ValueKind::optional || ops->kind == ValueKind::pointer) {
-                    ops->reset(p);
-                } else {
-                    ops->clear(p);
-                }
-                return true;
-            }
+            SGCL_API SGCL_NOINLINE bool _null(void* p, const ValueOps* ops);
 
             // A value that is not a container: in its own frame
-            SGCL_NOINLINE bool _leaf(void* p, const ValueOps* ops, const FieldOptions& opt, uint32_t depth) {
-                char ch = *_c.p;
-                if (ch == 'n' && ops->kind != ValueKind::json && ops->kind != ValueKind::custom_json) {
-                    return _null(p, ops);
-                }
-                switch (ops->kind) {
-                    case ValueKind::boolean:
-                        return _boolean(p, ops, opt);
-                    case ValueKind::signed_integer:
-                    case ValueKind::unsigned_integer:
-                    case ValueKind::floating:
-                        return _number(p, ops, opt);
-                    case ValueKind::enumeration:
-                        if (opt.name_count()) {
-                            return _named(p, ops, opt);
-                        }
-                        return _number(p, ops, opt);
-                    case ValueKind::string:
-                    case ValueKind::text: {
-                        if (ch != '"') {
-                            return _mismatch(ops);
-                        }
-                        const char* at = _c.p;
-                        std::string_view s;
-                        if (!_c.string_token(s)) {
-                            return false;
-                        }
-                        if (!ops->set_text(p, s)) {
-                            return _c.fail(errc::type_mismatch, at, "\"" + std::string(s.substr(0, 40)) + "\" is not a valid value of the field");
-                        }
-                        return true;
-                    }
-                    case ValueKind::json:
-                    case ValueKind::custom_json: {
-                        const char* at = _c.p;
-                        JsonParser parser(_c.options);
-                        json j;
-                        if (!parser._value(_c, _max > depth ? _max - depth : 0, j)) {
-                            return false;
-                        }
-                        if (!ops->from_json(p, j)) {
-                            return _c.fail(errc::type_mismatch, at, "the value is not one the field's from_json takes");
-                        }
-                        return true;
-                    }
-                    default:
-                        return _mismatch(ops);
-                }
-            }
+            SGCL_API SGCL_NOINLINE bool _leaf(void* p, const ValueOps* ops, const FieldOptions& opt, uint32_t depth);
 
-            bool _mismatch(const ValueOps* ops) noexcept {
-                return _c.fail(errc::type_mismatch, _c.p, std::string("expected ") + ops->name + ", found " + found_kind(_c.p, _c.end));
-            }
+            SGCL_API bool _mismatch(const ValueOps* ops) noexcept;
 
             SGCL_INLINE_HOT bool _open(uint32_t depth) noexcept {
                 if (depth >= _max) {
@@ -4150,620 +2263,385 @@ namespace sgcl::encoding {
                 return true;
             }
 
-            bool _boolean(void* p, const ValueOps* ops, const FieldOptions& opt) {
-                char ch = *_c.p;
-                if (opt.as_string()) {
-                    if (ch != '"') {
-                        return _mismatch(ops);
-                    }
-                    const char* at = _c.p;
-                    std::string_view s;
-                    if (!_c.string_token(s)) {
-                        return false;
-                    }
-                    if (s != "true" && s != "false") {
-                        return _c.fail(errc::type_mismatch, at, "expected \"true\" or \"false\"");
-                    }
-                    ops->set_bool(p, s == "true");
-                    return true;
-                }
-                if (ch != 't' && ch != 'f') {
-                    return _mismatch(ops);
-                }
-                if (!_c.word(ch == 't' ? "true" : "false")) {
-                    return false;
-                }
-                ops->set_bool(p, ch == 't');
-                return true;
-            }
+            SGCL_API bool _boolean(void* p, const ValueOps* ops, const FieldOptions& opt);
 
-            bool _number(void* p, const ValueOps* ops, const FieldOptions& opt) {
-                const char* at = _c.p;
-                std::string_view lit;
-                if (opt.as_string()) {
-                    if (*_c.p != '"') {
-                        return _mismatch(ops);
-                    }
-                    if (!_c.string_token(lit)) {
-                        return false;
-                    }
-                } else {
-                    if (*_c.p != '-' && !is_digit(*_c.p)) {
-                        return _mismatch(ops);
-                    }
-                    bool plain;
-                    if (!_c.number_token(lit, plain)) {
-                        return false;
-                    }
-                }
-                switch (ops->set_literal(p, lit)) {
-                    case 0:
-                        return true;
-                    case 1:
-                        return _c.fail(errc::type_mismatch, at, "expected " + std::string(ops->name) + ", found " + std::string(lit.substr(0, 40)));
-                    default:
-                        return _c.fail(errc::out_of_range, at, "the number " + std::string(lit.substr(0, 40)) + " is out of the field's range");
-                }
-            }
+            SGCL_API bool _number(void* p, const ValueOps* ops, const FieldOptions& opt);
 
-            bool _named(void* p, const ValueOps* ops, const FieldOptions& opt) {
-                if (*_c.p != '"') {
-                    return _c.fail(errc::type_mismatch, _c.p, std::string("expected a name, found ") + found_kind(_c.p, _c.end));
-                }
-                const char* at = _c.p;
-                std::string_view s;
-                if (!_c.string_token(s)) {
-                    return false;
-                }
-                size_t i = opt.index_of(s);
-                if (i == opt.name_count() || !ops->set_int(p, int64_t(i))) {
-                    return _c.fail(errc::type_mismatch, at, "\"" + std::string(s.substr(0, 40)) + "\" is none of the field's names");
-                }
-                return true;
-            }
+            SGCL_API bool _named(void* p, const ValueOps* ops, const FieldOptions& opt);
 
+            // A sequence read inside its own read_elements: the container's
+            // place found again where the program's code ran (seen behind
+            // _ran) before core writes into it again (DESIGN 1528)
             struct Elements {
                 JsonTypedReader* self;
                 const ValueOps* inner;
                 const FieldOptions* opt;
                 uint32_t depth;
+                void* container;
+                KeptWay::Place here;
+                uint32_t seen;
+                bool program;    // a program's container: its own operations run between the elements
+                bool anchored;   // an element below which the way may be passed (not a leaf that runs no code)
                 size_t index = 0;
                 bool first = true;
             };
 
-            bool _sequence(void* p, const ValueOps* ops, const FieldOptions& opt, uint32_t depth) {
-                if (*_c.p != '[') {
-                    return _mismatch(ops);
-                }
-                if (!_open(depth)) {
-                    return false;
-                }
-                ++_c.p;
-                Elements e{this, ops->inner(), &opt, depth + 1};
-                auto more = [](void* ctx) -> bool {
-                    auto& e = *static_cast<Elements*>(ctx);
-                    auto& c = e.self->_c;
-                    c.space();
-                    if (c.at_end()) {
-                        c.fail_end(e.first ? "a value or ']'" : "',' or ']'");
-                        return false;
-                    }
-                    if (*c.p == ']') {
-                        ++c.p;
-                        return false;
-                    }
-                    if (!e.first) {
-                        if (*c.p != ',') {
-                            c.fail(errc::syntax, c.p, "invalid character " + char_name(c.p, c.end) + " after an array element, expected ',' or ']'");
-                            return false;
-                        }
-                        ++c.p;
-                    }
-                    e.first = false;
-                    return true;
-                };
-                auto read = [](void* ctx, void* v) -> bool {
-                    auto& e = *static_cast<Elements*>(ctx);
-                    if (!e.self->value(v, e.inner, *e.opt, e.depth)) {
-                        e.self->path.index(e.index);
-                        return false;
-                    }
-                    ++e.index;
-                    return true;
-                };
-                return ops->read_elements(p, &e, more, read) && !_c.failure;
-            }
+            SGCL_API bool _sequence(void* p, const ValueOps* ops, const FieldOptions& opt, uint32_t depth);
 
-            bool _fixed(void* p, const ValueOps* ops, const FieldOptions& opt, uint32_t depth) {
-                if (*_c.p != '[') {
-                    return _mismatch(ops);
-                }
-                if (!_open(depth)) {
-                    return false;
-                }
-                const char* at = _c.p;
-                ++_c.p;
-                size_t n = ops->fixed_count;
-                auto wrong_count = [&] {
-                    return _c.fail(errc::type_mismatch, at, "expected an array of " + std::to_string(n) + " elements");
-                };
-                for (size_t i = 0; i < n; ++i) {
-                    _c.space();
-                    if (_c.at_end()) {
-                        return _c.fail_end("a value");
-                    }
-                    if (*_c.p == ']') {
-                        return wrong_count();
-                    }
-                    if (i) {
-                        if (*_c.p != ',') {
-                            return _c.fail(errc::syntax, _c.p, "invalid character " + char_name(_c.p, _c.end) + " after an array element, expected ',' or ']'");
-                        }
-                        ++_c.p;
-                    }
-                    const ValueOps* eo = nullptr;
-                    void* ep = ops->element(p, i, &eo);
-                    if (!value(ep, eo, ops->kind == ValueKind::fixed ? opt : FieldOptions{}, depth + 1)) {
-                        path.index(i);
-                        return false;
-                    }
-                }
-                _c.space();
-                if (_c.at_end()) {
-                    return _c.fail_end("']'");
-                }
-                if (*_c.p != ']') {
-                    return *_c.p == ',' ? wrong_count() : _c.fail(errc::syntax, _c.p, "invalid character " + char_name(_c.p, _c.end) + " after an array element, expected ']'");
-                }
-                ++_c.p;
-                return true;
-            }
+            SGCL_API bool _fixed(void* p, const ValueOps* ops, const FieldOptions& opt, uint32_t depth);
 
+            // A map being read: its keys checked in the reader's _keys, a
+            // level of it open while the map is (as a record's), so that a
+            // nested map's frame holds no KeySeen of its own
             struct Entries {
                 JsonTypedReader* self;
                 const ValueOps* inner;
                 const FieldOptions* opt;
                 uint32_t depth;
-                KeySeen keys;
+                void* container;
+                KeptWay::Place here;
+                uint32_t seen;
+                bool program;    // a program's map: its own operations run between the entries
+                bool anchored;
+                bool key_code;   // a key core makes by the program's code (its from_text) after next()
                 std::string key;
                 const char* key_at = nullptr;
                 bool unique;
                 bool first = true;
             };
 
-            bool _map(void* p, const ValueOps* ops, const FieldOptions& opt, uint32_t depth) {
-                if (*_c.p != '{') {
-                    return _mismatch(ops);
-                }
-                if (!_open(depth)) {
-                    return false;
-                }
-                ++_c.p;
-                Entries e{this, ops->inner(), &opt, depth + 1, {}, {}, nullptr, !_c.options.allow_duplicate_keys};
-                if (e.unique) {
-                    e.keys.open();
-                }
-                auto next = [](void* ctx, std::string_view& key) -> bool {
-                    auto& e = *static_cast<Entries*>(ctx);
-                    auto& c = e.self->_c;
-                    c.space();
-                    if (c.at_end()) {
-                        c.fail_end(e.first ? "a key or '}'" : "',' or '}'");
-                        return false;
-                    }
-                    if (*c.p == '}') {
-                        ++c.p;
-                        return false;
-                    }
-                    if (!e.first) {
-                        if (*c.p != ',') {
-                            c.fail(errc::syntax, c.p, "invalid character " + char_name(c.p, c.end) + " after an object member, expected ',' or '}'");
-                            return false;
+            SGCL_API bool _map(void* p, const ValueOps* ops, const FieldOptions& opt, uint32_t depth);
+
+            // A level's place found again after the program's code ran
+            // (DESIGN 1528): what it lay in gone, a std::logic_error
+            SGCL_API SGCL_NOINLINE void* _found_again(const KeptWay::Place& here);
+
+            // The same where core keeps the place (a container it fills, an
+            // object a setter is given): found elsewhere, gone as well
+            SGCL_API SGCL_NOINLINE void _stays(const KeptWay::Place& here, const void* p);
+
+            SGCL_API bool _variant(void* p, const ValueOps* ops, const FieldOptions& opt, uint32_t depth);
+
+            // A variant's alternative made from the name its tag gives, the
+            // cursor back at the object's start: its record to read next
+            SGCL_API SGCL_NOINLINE bool _alternative(void* p, const ValueOps* ops, const FieldOptions& opt, uint32_t depth, void*& ap, const ValueOps*& ao);
+
+            // A value from CallLevels down: its containers and records by
+            // frames, what goes through a setter, a view or a value form by
+            // the calls again (each such call asks for the stack left: the
+            // net under them), and so does a vector, a deque or a list of
+            // values, a list of pointers (read inside its read_elements). A
+            // vector's or a deque's pointers and a staged container's
+            // elements are made before they are read, so its count is taken
+            // first, from _counts
+            SGCL_API SGCL_NOINLINE bool _by_frames(void* p, const ValueOps* ops, const FieldOptions& opt, uint32_t depth);
+
+            // The elements of every array and the members of every object
+            // that is not empty in the value at `at`, by the place of its
+            // bracket, found by one pass over its text that reads its
+            // structure as skip_value does (a container a failure stops has
+            // the elements begun before it; the frames reading it stop there
+            // or before); 16 bytes a container of 3 bytes or more, kept for
+            // one value at a time. The pass stops at the first bracket the
+            // walk refuses (its depth, `at`'s and the containers open in the
+            // pass, reaching max_depth): it reads no more than the walk does
+            struct Count {
+                const char* at;
+                size_t n;
+            };
+            std::vector<Count> _counts;
+            const char* _count_base = nullptr;
+            const char* _counted = nullptr;   // the end of the text counted
+
+            SGCL_API SGCL_NOINLINE void _count(const char* at, uint32_t depth);
+
+            // The elements or members of the container whose bracket is at
+            // `at`, at the walk's depth `depth`, counted first where the last
+            // pass did not reach it
+            SGCL_API size_t _elements(const char* at, uint32_t depth);
+
+            SGCL_API SGCL_NOINLINE int _miscounted(const char* at) noexcept;
+
+            // Where the tag of the object at `open` is, when a scan for a
+            // tag of this name passed over the object; nullptr otherwise
+            // (the note taken out: each object is read once)
+            SGCL_INLINE_HOT const char* _noted(std::string_view tag, const char* open) noexcept {
+                for (auto& n : _tag_notes) {
+                    if (n.tag == tag) {
+                        if (n.at.empty()) {
+                            return nullptr;
                         }
-                        ++c.p;
-                        c.space();
+                        auto it = n.at.find(open);
+                        if (it == n.at.end()) {
+                            return nullptr;
+                        }
+                        const char* at = it->second;
+                        n.at.erase(it);
+                        return at;
                     }
-                    e.first = false;
-                    if (c.at_end() || *c.p != '"') {
-                        c.fail(c.at_end() ? errc::unexpected_end : errc::syntax, c.p, c.at_end() ? "unexpected end of input, expected a key" : "invalid character " + char_name(c.p, c.end) + " where a key was expected");
-                        return false;
-                    }
-                    e.key_at = c.p;
-                    std::string_view k;
-                    if (!c.string_token(k)) {
-                        return false;
-                    }
-                    if (e.unique && !e.keys.insert(k)) {
-                        c.fail(errc::duplicate_key, e.key_at, "duplicate key \"" + std::string(k) + "\"");
-                        return false;
-                    }
-                    e.key.assign(k);
-                    if (!e.self->_colon()) {
-                        return false;
-                    }
-                    key = e.key;
-                    return true;
-                };
-                auto read = [](void* ctx, void* v) -> bool {
-                    auto& e = *static_cast<Entries*>(ctx);
-                    std::string key = e.key;
-                    if (!e.self->value(v, e.inner, *e.opt, e.depth)) {
-                        e.self->path.key(key);
-                        return false;
-                    }
-                    return true;
-                };
-                auto status = ops->read_entries(p, &e, next, read);
-                if (status == EntryStatus::bad_key) {
-                    return _c.fail(errc::type_mismatch, e.key_at, "\"" + e.key.substr(0, 40) + "\" is not a key of the map's type");
                 }
-                return status == EntryStatus::done && !_c.failure;
+                return nullptr;
             }
 
-            bool _variant(void* p, const ValueOps* ops, const FieldOptions& opt, uint32_t depth) {
-                if (!opt.tag()) {
-                    return _c.fail(errc::unsupported_value, _c.p, "a variant field without tagged()");
-                }
-                if (*_c.p != '{') {
-                    return _mismatch(ops);
-                }
-                // the tag first, wherever it is among the members; then the
-                // members again, as the alternative's
-                const char* start = _c.p;
-                std::string_view tag(opt.tag());
-                optional<size_t> which;
-                ++_c.p;
-                _c.space();
-                bool first = true;
-                while (!_c.at_end() && *_c.p != '}') {
-                    if (!first) {
-                        if (*_c.p != ',') {
-                            return _c.fail(errc::syntax, _c.p, "invalid character " + char_name(_c.p, _c.end) + " after an object member, expected ',' or '}'");
-                        }
-                        ++_c.p;
-                        _c.space();
-                    }
-                    first = false;
-                    if (_c.at_end() || *_c.p != '"') {
-                        return _c.at_end() ? _c.fail_end("a key") : _c.fail(errc::syntax, _c.p, "invalid character " + char_name(_c.p, _c.end) + " where a key was expected");
-                    }
-                    std::string_view k;
-                    if (!_c.string_token(k)) {
-                        return false;
-                    }
-                    bool is_tag = k == tag;
-                    if (!_colon()) {
-                        return false;
-                    }
-                    _c.space();
-                    if (is_tag) {
-                        const char* at = _c.p;
-                        std::string_view name;
-                        if (_c.at_end() || *_c.p != '"') {
-                            return _c.fail(errc::type_mismatch, _c.p, "expected the name of an alternative, found " + std::string(found_kind(_c.p, _c.end)));
-                        }
-                        if (!_c.string_token(name)) {
-                            return false;
-                        }
-                        size_t i = opt.index_of(name);
-                        if (i == opt.name_count() || i >= ops->alternatives) {
-                            _c.fail(errc::type_mismatch, at, "\"" + std::string(name.substr(0, 40)) + "\" is none of the alternatives");
-                            path.key(tag);
-                            return false;
-                        }
-                        which = i;
-                    } else if (!skip_value(_c, _max > depth ? _max - depth : 0)) {
-                        return false;
-                    }
-                    _c.space();
-                }
-                if (!which) {
-                    _c.fail(errc::missing_field, _c.at_end() ? _c.p : _c.p, "missing field");
-                    path.key(tag);
-                    return false;
-                }
-                _c.p = start;
-                const ValueOps* ao = nullptr;
-                void* ap = ops->emplace_alternative(p, *which, &ao);
-                if (ao->kind != ValueKind::record) {
-                    return _c.fail(errc::unsupported_value, start, "a variant's alternative with no describe()");
-                }
-                return _record(ap, ao, depth, tag);
-            }
+            // The notes of the scans for a tag of this name: the names a
+            // type's variants use, a few
+            SGCL_API TagNotes& _notes(std::string_view tag) noexcept;
 
             JsonCursor& _c;
             uint32_t _max;
+            uint32_t _calls;
+            std::vector<TagNotes> _tag_notes;
+
+            // Inside a sequence the frames read by calls (_by_frames): a
+            // vector's, a deque's or a list's of values by value, a list's
+            // of pointers, read inside its own read_elements, which makes
+            // each element apart and adds it whole. value() goes on by
+            // calls there, the stack left asked a level from CallLevels down
+            bool _within = false;
+
+            // The way to the places of the levels open, found again where
+            // the program's code ran: a setter, a value form, a from_text,
+            // a from_json, a program's container, a key of the program's
+            // text, a record described object by object (DESIGN 1528). _ran
+            // counts those runs: a level whose count moved since it took its
+            // place finds the place again
+            KeptWay _way;
+            uint32_t _ran = 0;
         };
+
+        class PlainCopies;   // src/encoding/detail/plain_copies.h
 
         // A typed value written into the text through its operations
         class JsonTypedWriter {
         public:
-            SGCL_INLINE_HOT JsonTypedWriter(JsonOut& out, const json::style& s, uint32_t max_depth) noexcept
-            : _out(out), _style(s), _max(max_depth) {
+            // frames: the field lists of the types described object by
+            // object, a depth each, the writer's own or (a writer of a set's
+            // element) its parent's; way: the way to the places of the levels
+            // open, the caller's (a writer of a set's element: its parent's)
+            SGCL_INLINE_HOT JsonTypedWriter(JsonOut& out, const json::style& s, uint32_t max_depth, KeptWay& way, FieldFrames* frames = nullptr) noexcept
+            : _out(out), _style(s), _max(max_depth), _calls(typed_walks_by_frames ? 0 : CallLevels), _frames(frames ? frames : &_own), _way(way) {
             }
+
+            // The levels written by calls; the ones below them by frames
+            static constexpr uint32_t CallLevels = 32;
+
+            JsonTypedWriter(const JsonTypedWriter&) = delete;
+            JsonTypedWriter& operator=(const JsonTypedWriter&) = delete;
 
             ErrorPath path;
 
-            bool value(const void* p, const ValueOps* ops, const FieldOptions& opt, uint32_t depth) {
-                if (_out.failed()) {
-                    return false;
-                }
-                switch (ops->kind) {
-                    case ValueKind::boolean: {
-                        bool b = ops->get_bool(p);
-                        if (opt.as_string()) {
-                            _out.quoted(b ? "true" : "false");
-                        } else {
-                            _out.boolean(b);
-                        }
-                        return true;
-                    }
-                    case ValueKind::floating:
-                        if (!std::isfinite(ops->get_double(p))) {
-                            return _fail(errc::unsupported_value, std::isnan(ops->get_double(p)) ? "NaN is not a JSON number" : "an infinity is not a JSON number");
-                        }
-                        [[fallthrough]];
-                    case ValueKind::signed_integer:
-                    case ValueKind::unsigned_integer: {
-                        char buf[NumberTextSize];
-                        size_t n = ops->number_text(p, buf);
-                        if (opt.as_string()) {
-                            _out.quoted(std::string_view(buf, n));
-                        } else {
-                            _out.literal(std::string_view(buf, n));
-                        }
-                        return true;
-                    }
-                    case ValueKind::enumeration: {
-                        if (opt.name_count()) {
-                            int64_t i = ops->get_int(p);
-                            if (i < 0 || uint64_t(i) >= opt.name_count()) {
-                                return _fail(errc::unsupported_value, "the value " + std::to_string(i) + " has no name");
-                            }
-                            _out.quoted(opt.name(size_t(i)));
-                            return true;
-                        }
-                        char buf[NumberTextSize];
-                        size_t n = ops->number_text(p, buf);
-                        _out.literal(std::string_view(buf, n));
-                        return true;
-                    }
-                    case ValueKind::string:
-                    case ValueKind::text: {
-                        auto t = ops->get_text(p);
-                        _out.quoted(t.view());
-                        return true;
-                    }
-                    case ValueKind::optional:
-                    case ValueKind::pointer:
-                        if (!ops->has_value(p)) {
-                            _out.null();
-                            return true;
-                        }
-                        return value(ops->value(p), ops->inner(), opt, depth);
-                    case ValueKind::sequence:
-                    case ValueKind::set:
-                    case ValueKind::fixed: {
-                        if (!_open(depth)) {
-                            return false;
-                        }
-                        if (ops->hashed && _style.sort_keys) {
-                            return _sorted_set(p, ops, opt, depth);
-                        }
-                        _out.begin(false);
-                        struct Ctx {
-                            JsonTypedWriter* self;
-                            const ValueOps* inner;
-                            const FieldOptions* opt;
-                            uint32_t depth;
-                            size_t index;
-                        } ctx{this, ops->inner(), &opt, depth + 1, 0};
-                        bool ok = ops->for_each(p, &ctx, [](void* c, const void* e) -> bool {
-                            auto& x = *static_cast<Ctx*>(c);
-                            if (!x.self->value(e, x.inner, *x.opt, x.depth)) {
-                                x.self->path.index(x.index);
-                                return false;
-                            }
-                            ++x.index;
-                            return true;
-                        });
-                        if (!ok) {
-                            return false;
-                        }
-                        _out.end(false);
-                        return true;
-                    }
-                    case ValueKind::tuple: {
-                        if (!_open(depth)) {
-                            return false;
-                        }
-                        _out.begin(false);
-                        for (size_t i = 0; i < ops->fixed_count; ++i) {
-                            const ValueOps* eo = nullptr;
-                            const void* ep = ops->element_of(p, i, &eo);
-                            if (!value(ep, eo, FieldOptions{}, depth + 1)) {
-                                path.index(i);
-                                return false;
-                            }
-                        }
-                        _out.end(false);
-                        return true;
-                    }
-                    case ValueKind::map: {
-                        if (!_open(depth)) {
-                            return false;
-                        }
-                        _out.begin(true);
-                        struct Ctx {
-                            JsonTypedWriter* self;
-                            const ValueOps* inner;
-                            const FieldOptions* opt;
-                            uint32_t depth;
-                        } ctx{this, ops->inner(), &opt, depth + 1};
-                        bool ok = ops->for_each_entry(p, &ctx, [](void* c, std::string_view k, const void* v) -> bool {
-                            auto& x = *static_cast<Ctx*>(c);
-                            x.self->_out.key(k);
-                            if (!x.self->value(v, x.inner, *x.opt, x.depth)) {
-                                x.self->path.key(k);
-                                return false;
-                            }
-                            return true;
-                        }, ops->hashed && _style.sort_keys);
-                        if (!ok) {
-                            return false;
-                        }
-                        _out.end(true);
-                        return true;
-                    }
-                    case ValueKind::record:
-                        if (!_open(depth)) {
-                            return false;
-                        }
-                        _out.begin(true);
-                        if (!_fields(p, ops, depth)) {
-                            return false;
-                        }
-                        _out.end(true);
-                        return true;
-                    case ValueKind::variant: {
-                        if (!opt.tag()) {
-                            return _fail(errc::unsupported_value, "a variant field without tagged()");
-                        }
-                        size_t i = ops->index(p);
-                        if (i >= opt.name_count()) {
-                            return _fail(errc::unsupported_value, "the variant's alternative " + std::to_string(i) + " has no name");
-                        }
-                        const ValueOps* ao = nullptr;
-                        const void* ap = ops->alternative(p, &ao);
-                        if (!ap || ao->kind != ValueKind::record) {
-                            return _fail(errc::unsupported_value, "a variant's alternative with no describe()");
-                        }
-                        if (!_open(depth)) {
-                            return false;
-                        }
-                        _out.begin(true);
-                        _out.key(opt.tag());
-                        _out.quoted(opt.name(i));
-                        if (!_fields(ap, ao, depth)) {
-                            return false;
-                        }
-                        _out.end(true);
-                        return true;
-                    }
-                    case ValueKind::json:
-                    case ValueKind::custom_json: {
-                        json j = ops->to_json(p);
-                        write_json(_out, j);
-                        return !_out.failed();
-                    }
-                }
-                return false;
-            }
+            // A level of the nesting goes through value() and _fields
+            // (and _fields_of): their frames hold only what the level below
+            // needs; a kind's work of its own (a number's text, a string, a
+            // container's context, a variant's tag, the words of a failure)
+            // is in a function of its own, out of line, whose frame is gone
+            // before the next level begins. An optional or a pointer is a
+            // loop, not a call a level.
+            SGCL_API bool value(const void* p, const ValueOps* ops, const FieldOptions& opt, uint32_t depth);
+
+            // The views of the call and of the entries the writer is in
+            ViewSet views;
 
         private:
-            bool _fail(errc code, std::string detail) noexcept {
-                _out.fail(code, std::move(detail));
-                return false;
-            }
+            // A value from CallLevels down: its records, its vectors and
+            // deques (an element by its index), its fixed arrays and tuples
+            // by frames, and the values of its getters and views' value forms
+            // held or in their places. What a frame cannot hold the place of
+            // across the program's callbacks (the elements of a set, of a
+            // map, of a list, of a sequence not in place: a concurrent or a
+            // weak container's may go meanwhile, a list's or a map's element
+            // a callback erases) and a getter's value that cannot be copied
+            // are written by the calls,
+            // inside the container's iteration or the getter's call, and so
+            // is everything below them (_within), each level asking for the
+            // stack left: the net under them
+            SGCL_API SGCL_NOINLINE bool _by_frames(const void* p, const ValueOps* ops, const FieldOptions& opt, uint32_t depth);
+
+            // Inside a container or a getter written by the calls (by
+            // _by_frames): value() goes on by calls, the stack left asked a
+            // level from CallLevels down
+            bool _within = false;
+
+            // A value of a kind with no values inside: a boolean, a number,
+            // an enum, a string, a json
+            SGCL_API SGCL_NOINLINE bool _scalar(const void* p, const ValueOps* ops, const FieldOptions& opt);
+
+            // A value of a type a view is given for here: a record walked by
+            // the view (or written as its value form), a scalar as the object
+            // of its representations, or its value form, or itself
+            SGCL_API SGCL_NOINLINE bool _viewed(const void* p, const ValueOps* ops, const MapperTable* t, const FieldOptions& opt, uint32_t depth);
+
+            // The value the view's unnamed entry gives, written as it is
+            SGCL_API SGCL_NOINLINE bool _value_form(const void* p, const ValueOps* ops, const MapperTable* t, uint32_t depth);
+            // a container its own iteration writes, found again after an
+            // element's code: true where it stays, false with its new place
+            // where it moved, a std::logic_error where it is gone
+            SGCL_API bool _container_stays(const void*& container, const KeptWay::Place& place);
+
+            // An entry through its getter or its view
+            SGCL_API SGCL_NOINLINE bool _field(const void* p, const MapperTable& t, const MapperEntry& f, uint32_t depth);
+
+            SGCL_API SGCL_NOINLINE bool _sequence(const void* p, const ValueOps* ops, const FieldOptions& opt, uint32_t depth);
+
+            // A list's, a set's of std's (std_node_container) whose
+            // elements' writing runs the program's code: from copies of its
+            // elements made first (DESIGN 1564); 1 written, 0 failed, -1 an
+            // element the copy cannot take, nothing written
+            SGCL_API SGCL_NOINLINE int _copied(const void* p, const ValueOps* ops, const FieldOptions& opt, uint32_t depth);
+
+            // A vector's, a deque's or a fixed array's elements by their
+            // index, the container found again through the way after each
+            // whose writing may run the program's code; standard: a std
+            // vector's or deque's, its elements found again outside any
+            // noexcept function (the closed list's second class)
+            SGCL_API SGCL_NOINLINE bool _indexed(const void* p, const ValueOps* ops, const FieldOptions& opt, uint32_t depth, bool standard);
+
+            // A set's or a list's of the library's node containers
+            // (elements_held) whose elements' writing runs the program's
+            // code, in its own order: every element's node held, one the
+            // code erased meanwhile passed over, one it added not given, the
+            // open element found again through its node (KeptWay::HeldEntry)
+            // and, erased by its own code, gone (walk_held_elements;
+            // package 1576). Its state the sequence's walk (x, on the frame of
+            // _sequence, which a level has always kept), so that its own
+            // frame a level keeps little more than the walk's level of the
+            // store: the depth on a small stack (DESIGN 1502)
+            struct SequenceWalk;
+            SGCL_API SGCL_NOINLINE bool _held_elements(const void* p, SequenceWalk& x);
+
+            // Whether writing the elements of such a container may run the
+            // program's code: false for numbers, strings, enums and records
+            // of them alone in place (plain_record), with no view of the call
+            // over their types, decided once from the first element's table
+            SGCL_API SGCL_NOINLINE bool _elements_run_code(const void* p, const ValueOps* ops, uint32_t depth);
+
+            SGCL_API SGCL_NOINLINE bool _tuple(const void* p, const ValueOps* ops, uint32_t depth);
+
+            SGCL_API SGCL_NOINLINE bool _map(const void* p, const ValueOps* ops, const FieldOptions& opt, uint32_t depth);
+
+            // A map of std's whose values' writing runs the program's code
+            // (written_by_keys): from copies of its entries made first, in
+            // its own order (PlainEntries; package 1576); 1 written, 0
+            // failed, -1 a value the copy cannot take, nothing written
+            SGCL_API SGCL_NOINLINE int _copied_entries(const void* p, const ValueOps* ops, const FieldOptions& opt, uint32_t depth);
+
+            // A map of the library's node containers whose entries run the
+            // program's code (a value's, a key's to_text), in its own order:
+            // every entry's node held, an entry the code erased meanwhile
+            // passed over, one it added not given, the open entry's value
+            // found again through its node (KeptWay::HeldEntry; DESIGN 1558);
+            // a map moved with its nodes followed, one moved by a copy gone
+            // (walk_held)
+            SGCL_API SGCL_NOINLINE bool _held_map(const void* p, const ValueOps* ops, const FieldOptions& opt, uint32_t depth);
+
+            SGCL_API SGCL_NOINLINE bool _variant(const void* p, const ValueOps* ops, const FieldOptions& opt, uint32_t depth);
+
+            SGCL_API SGCL_NOINLINE bool _fail(errc code, std::string detail) noexcept;
 
             SGCL_INLINE_HOT bool _open(uint32_t depth) noexcept {
-                if (depth >= _max) {
-                    return _fail(errc::unsupported_value, "nesting deeper than " + std::to_string(_max) + " (a cycle?)");
-                }
-                return true;
+                return depth < _max || _too_deep();
+            }
+
+            SGCL_NOINLINE bool _too_deep() noexcept {
+                return _fail(errc::unsupported_value, "nesting deeper than " + std::to_string(_max) + " (a cycle?)");
             }
 
             // A hashed set in the order of its elements' texts: a set has no
             // order of its own, and the text of one must not depend on the
-            // key of the hash
-            bool _sorted_set(const void* p, const ValueOps* ops, const FieldOptions& opt, uint32_t depth) {
-                if (_style.indent == 0 && !_style.escape_html) {
-                    // the compact text an element is sorted by is the text
-                    // it is written as: written once, into one text lent by
-                    // the thread (a line each), and copied out sorted
-                    struct Element {
-                        size_t from;
-                        size_t size;
-                    };
-                    struct Once {
-                        std::vector<Element> elements;
-                        JsonOut text;
-                        const ValueOps* inner;
-                        const FieldOptions* opt;
-                        const json::style* style;
-                    } once{{}, JsonOut(0, false, true), ops->inner(), &opt, &_style};
-                    JsonLent lent(once.text);
-                    ops->for_each(p, &once, [](void* c, const void* e) -> bool {
-                        auto& x = *static_cast<Once*>(c);
-                        size_t from = x.text.text().size();
-                        JsonTypedWriter w(x.text, *x.style, 512);
-                        w.value(e, x.inner, *x.opt, 0);
-                        size_t to = x.text.text().size();
-                        x.elements.push_back(Element{from, to > from ? to - from - 1 : 0});   // without its newline
-                        return !x.text.failed();
-                    });
-                    if (!once.text.failed()) {
-                        auto all = once.text.text().view();
-                        std::sort(once.elements.begin(), once.elements.end(), [&](const Element& a, const Element& b) {
-                            return all.substr(a.from, a.size) < all.substr(b.from, b.size);
-                        });
-                        _out.begin(false);
-                        for (auto& e : once.elements) {
-                            _out.literal(all.substr(e.from, e.size));
-                        }
-                        _out.end(false);
-                        return true;
-                    }
-                    // an element that cannot be written: the way below,
-                    // which says which one and why
-                }
-                struct Ctx {
-                    std::vector<std::pair<std::string, const void*>> elements;
-                    const ValueOps* inner;
-                    const FieldOptions* opt;
-                    const json::style* style;
-                    bool failed = false;
-                } ctx{{}, ops->inner(), &opt, &_style};
-                ops->for_each(p, &ctx, [](void* c, const void* e) -> bool {
-                    auto& x = *static_cast<Ctx*>(c);
-                    JsonOut text(0, false);
-                    JsonTypedWriter w(text, *x.style, 512);
-                    w.value(e, x.inner, *x.opt, 0);
-                    x.elements.emplace_back(std::string(text.text().view()), e);
-                    return true;
-                });
-                std::sort(ctx.elements.begin(), ctx.elements.end(), [](auto& a, auto& b) { return a.first < b.first; });
-                _out.begin(false);
-                for (size_t i = 0; i < ctx.elements.size(); ++i) {
-                    if (!value(ctx.elements[i].second, ctx.inner, opt, depth + 1)) {
-                        path.index(i);
-                        return false;
-                    }
-                }
-                _out.end(false);
-                return true;
-            }
+            // key of the hash. Each element is written once, compact, into
+            // one text lent by the thread (a line each), at the depth it is
+            // at (a cycle through sets ends at the depth limit), and copied
+            // out sorted: as it is into a compact text, laid out into an
+            // indented or HTML-escaped one (json_relayout). The order is
+            // that of the compact texts in every layout.
+            //
+            // The writing stops at the first element that cannot be
+            // written, as an array's does: its failure is the set's, at its
+            // index among the elements written up to it (the elements after
+            // it are not written: a set of several elements on a cycle
+            // wrote each of them again at every level, m^depth)
+            // copies: the elements' copies (_copied), in place of the set's
+            SGCL_API bool _sorted_set(const void* p, const ValueOps* ops, const FieldOptions& opt, uint32_t depth, PlainCopies* copies = nullptr);
 
-            bool _fields(const void* p, const ValueOps* ops, uint32_t depth) {
-                field_list fields;
-                ops->describe(const_cast<void*>(p), fields);
-                for (auto& f : FieldAccess::fields(fields)) {
-                    if ((f.flags & OmitEmpty) && f.ops->is_empty(f.address)) {
-                        continue;
-                    }
-                    _out.key(f.name);
-                    FieldOptions fo{&fields, &f};
-                    if (!value(f.address, f.ops, fo, depth + 1)) {
-                        path.key(f.name);
-                        return false;
-                    }
-                }
-                return true;
-            }
+            // A hashed map in the order of its keys' texts (sort_keys): a
+            // hash map has no order of its own, and the text must not depend
+            // on the key of the hash. Each entry is written where it lies in
+            // the text, in the map's own order: a map of the library's node
+            // containers whose entries run the program's code by its held
+            // nodes (_held_staged: an entry that code erased meanwhile passed
+            // over, one it added not given; DESIGN 1558), any other inside
+            // the map's own iteration; its key's text is copied aside.
+            // After the iteration the entries' bytes are moved into the
+            // order of the keys' texts in place (_map_close): the text is the
+            // one the entries written in that order make. A failure is the
+            // first failing entry's in the iteration's order. The maps open,
+            // their entries and keys lie in one scratch of the writing's
+            // (MapScratch, lent by the thread to the outermost map:
+            // _sorted_map_lent), each map's above those of the map around it,
+            // so that a level of maps keeps little more of the stack than an
+            // unsorted map's (_staged_entry, an entry, holds the rest)
+            SGCL_API SGCL_NOINLINE bool _sorted_map(const void* p, const ValueOps* ops, const FieldOptions& opt, uint32_t depth);
+
+            SGCL_API SGCL_NOINLINE bool _sorted_map_lent(const void* p, const ValueOps* ops, const FieldOptions& opt, uint32_t depth);
+
+            SGCL_API SGCL_NOINLINE bool _staged_entry(std::string_view k, const void* v);
+
+            // The held form of the hashed map's entries (DESIGN 1558): each
+            // staged by _staged_write, its node asked before it is
+            // A map of std's whose values' writing runs the program's code,
+            // staged from copies of its entries made first (PlainEntries,
+            // package 1576), out of line so that the copies lie in no frame
+            // a level of maps keeps; -1: a value the copy cannot take,
+            // nothing staged (the map's own iteration then); else whether
+            // every entry was staged
+            SGCL_API SGCL_NOINLINE int _sorted_copied(const void* p, const ValueOps* ops);
+
+            SGCL_API SGCL_NOINLINE bool _held_staged(const void* p, const ValueOps* ops);
+
+            // A held entry staged and written: node, where its value runs
+            // the program's code, its way's link (KeptWay::HeldEntry from
+            // the map at container); the map's own iteration's entries are
+            // _staged_entry's, which stages them inline
+            SGCL_API SGCL_NOINLINE bool _staged_write(std::string_view k, const void* v, const void* container, const void* node);
+
+            // The failure of the staged entry i: its key's text into the path
+            SGCL_API SGCL_NOINLINE bool _staged_failed(size_t i);
+
+            // The innermost map open closed: its entries put in the order
+            // of their keys (ok), taken off the scratch
+            SGCL_API SGCL_NOINLINE bool _map_close(bool ok);
+
+            // The entries of the scratch from `first` (one map's, written
+            // from `start` of the text) put in the order of their keys
+            SGCL_API SGCL_NOINLINE void _map_order(size_t start, size_t first);
+
+            // A record: its table (the view in force, or its type's), and
+            // the object of its entries, or its value form
+            SGCL_API bool _record(const void* p, const ValueOps* ops, uint32_t depth);
+
+            // The entries of an object its caller began, and the object's
+            // end: the callers call it last, in the tail
+            SGCL_API bool _fields(const void* p, const MapperTable& t, uint32_t depth);
+
+            // A record of a type described object by object: its place
+            // found again after its describe()
+            SGCL_API SGCL_NOINLINE bool _record_by_object(const void* p, const ValueOps* ops, uint32_t depth);
+
+            // The link to an optional's value, or the anchor of an object
+            // a pointer leads to, out of value()'s frame
+            SGCL_API SGCL_NOINLINE void _pass_way(const void* p, const void* v, const ValueOps* ops);
+
 
             JsonOut& _out;
             const json::style& _style;
             uint32_t _max;
+            uint32_t _calls;
+            FieldFrames _own;
+            FieldFrames* _frames;
+            struct MapScratch;
+            MapScratch* _map_scratch = nullptr;   // the hashed maps' scratch, lent while one is open
+            KeptWay& _way;                        // the way to the places of the levels open, found again after the program's code
+            HeldStore _held_store;                // the entries of the held maps open (walk_held, DESIGN 1558)
         };
 
         // A typed value read from a json: the reader of the text over the
@@ -4771,288 +2649,94 @@ namespace sgcl::encoding {
         class JsonDomReader {
         public:
             SGCL_INLINE_HOT explicit JsonDomReader(uint32_t max_depth) noexcept
-            : _max(max_depth) {
+            : _max(max_depth), _calls(typed_walks_by_frames ? 0 : CallLevels) {
             }
+
+            // The levels read by calls; the ones below them by frames
+            static constexpr uint32_t CallLevels = 32;
 
             ErrorPath path;
             optional<error> failure;
 
-            bool value(void* p, const ValueOps* ops, const FieldOptions& opt, const json& j, uint32_t depth) {
-                if (j.is_null() && ops->kind != ValueKind::optional && ops->kind != ValueKind::pointer && ops->kind != ValueKind::json && ops->kind != ValueKind::custom_json) {
-                    ops->clear(p);
-                    return true;
-                }
-                switch (ops->kind) {
-                    case ValueKind::boolean:
-                        if (opt.as_string()) {
-                            auto s = j.as_string();
-                            if (!s || (s->view() != "true" && s->view() != "false")) {
-                                return _fail(errc::type_mismatch, "expected \"true\" or \"false\"");
-                            }
-                            ops->set_bool(p, s->view() == "true");
-                            return true;
-                        }
-                        if (!j.is_bool()) {
-                            return _mismatch(ops, j);
-                        }
-                        ops->set_bool(p, *j.as_bool());
-                        return true;
-                    case ValueKind::enumeration:
-                        if (opt.name_count()) {
-                            auto s = j.as_string();
-                            if (!s) {
-                                return _mismatch(ops, j);
-                            }
-                            size_t i = opt.index_of(s->view());
-                            if (i == opt.name_count() || !ops->set_int(p, int64_t(i))) {
-                                return _fail(errc::type_mismatch, "\"" + std::string(s->view().substr(0, 40)) + "\" is none of the field's names");
-                            }
-                            return true;
-                        }
-                        [[fallthrough]];
-                    case ValueKind::signed_integer:
-                    case ValueKind::unsigned_integer:
-                    case ValueKind::floating: {
-                        // the literal as a view: of the json's own string,
-                        // of its number's text, or of a number written on
-                        // the stack; no allocation for a field
-                        char room[NumberTextSize];
-                        std::string_view lit;
-                        optional<string> text;
-                        if (opt.as_string()) {
-                            text = j.as_string();
-                            if (!text) {
-                                return _mismatch(ops, j);
-                            }
-                            lit = text->view();
-                        } else {
-                            if (!j.is_number()) {
-                                return _mismatch(ops, j);
-                            }
-                            lit = JsonAccess::number_literal(j, room);
-                        }
-                        switch (ops->set_literal(p, lit)) {
-                            case 0:
-                                return true;
-                            case 1:
-                                return _fail(errc::type_mismatch, "expected " + std::string(ops->name) + ", found " + std::string(lit.substr(0, 40)));
-                            default:
-                                return _fail(errc::out_of_range, "the number " + std::string(lit.substr(0, 40)) + " is out of the field's range");
-                        }
-                    }
-                    case ValueKind::string:
-                    case ValueKind::text: {
-                        auto s = j.as_string();
-                        if (!s) {
-                            return _mismatch(ops, j);
-                        }
-                        if (!ops->set_text(p, s->view())) {
-                            return _fail(errc::type_mismatch, "\"" + std::string(s->view().substr(0, 40)) + "\" is not a valid value of the field");
-                        }
-                        return true;
-                    }
-                    case ValueKind::optional:
-                    case ValueKind::pointer:
-                        if (j.is_null()) {
-                            ops->reset(p);
-                            return true;
-                        }
-                        return value(ops->emplace(p), ops->inner(), opt, j, depth);
-                    case ValueKind::sequence:
-                    case ValueKind::set: {
-                        if (!j.is_array()) {
-                            return _mismatch(ops, j);
-                        }
-                        if (!_open(depth)) {
-                            return false;
-                        }
-                        struct Ctx {
-                            JsonDomReader* self;
-                            const ValueOps* inner;
-                            const FieldOptions* opt;
-                            const json* array;
-                            uint32_t depth;
-                            size_t index;
-                        } ctx{this, ops->inner(), &opt, &j, depth + 1, 0};
-                        return ops->read_elements(p, &ctx, [](void* c) -> bool {
-                            auto& x = *static_cast<Ctx*>(c);
-                            return x.index < x.array->size();
-                        }, [](void* c, void* v) -> bool {
-                            auto& x = *static_cast<Ctx*>(c);
-                            if (!x.self->value(v, x.inner, *x.opt, (*x.array)[x.index], x.depth)) {
-                                x.self->path.index(x.index);
-                                return false;
-                            }
-                            ++x.index;
-                            return true;
-                        });
-                    }
-                    case ValueKind::fixed:
-                    case ValueKind::tuple: {
-                        if (!j.is_array()) {
-                            return _mismatch(ops, j);
-                        }
-                        if (j.size() != ops->fixed_count) {
-                            return _fail(errc::type_mismatch, "expected an array of " + std::to_string(ops->fixed_count) + " elements");
-                        }
-                        if (!_open(depth)) {
-                            return false;
-                        }
-                        for (size_t i = 0; i < ops->fixed_count; ++i) {
-                            const ValueOps* eo = nullptr;
-                            void* ep = ops->element(p, i, &eo);
-                            if (!value(ep, eo, ops->kind == ValueKind::fixed ? opt : FieldOptions{}, j[i], depth + 1)) {
-                                path.index(i);
-                                return false;
-                            }
-                        }
-                        return true;
-                    }
-                    case ValueKind::map: {
-                        if (!j.is_object()) {
-                            return _mismatch(ops, j);
-                        }
-                        if (!_open(depth)) {
-                            return false;
-                        }
-                        struct Ctx {
-                            JsonDomReader* self;
-                            const ValueOps* inner;
-                            const FieldOptions* opt;
-                            const json* object;
-                            uint32_t depth;
-                            size_t index;
-                        } ctx{this, ops->inner(), &opt, &j, depth + 1, 0};
-                        auto status = ops->read_entries(p, &ctx, [](void* c, std::string_view& k) -> bool {
-                            auto& x = *static_cast<Ctx*>(c);
-                            if (x.index == x.object->size()) {
-                                return false;
-                            }
-                            k = JsonAccess::raw_members(*x.object)[x.index].key.view();
-                            return true;
-                        }, [](void* c, void* v) -> bool {
-                            auto& x = *static_cast<Ctx*>(c);
-                            auto& m = JsonAccess::raw_members(*x.object)[x.index];
-                            if (!x.self->value(v, x.inner, *x.opt, m.value, x.depth)) {
-                                x.self->path.key(m.key.view());
-                                return false;
-                            }
-                            ++x.index;
-                            return true;
-                        });
-                        if (status == EntryStatus::bad_key) {
-                            path.key(JsonAccess::raw_members(j)[ctx.index].key.view());
-                            return _fail(errc::type_mismatch, "not a key of the map's type");
-                        }
-                        return status == EntryStatus::done;
-                    }
-                    case ValueKind::record:
-                        if (!j.is_object()) {
-                            return _mismatch(ops, j);
-                        }
-                        return _record(p, ops, j, depth, {});
-                    case ValueKind::variant: {
-                        if (!opt.tag()) {
-                            return _fail(errc::unsupported_value, "a variant field without tagged()");
-                        }
-                        if (!j.is_object()) {
-                            return _mismatch(ops, j);
-                        }
-                        std::string_view tag(opt.tag());
-                        auto& t = j[string(tag)];
-                        if (t.is_null()) {
-                            path.key(tag);
-                            return _fail(errc::missing_field, "missing field");
-                        }
-                        auto name = t.as_string();
-                        size_t i = name ? opt.index_of(name->view()) : opt.name_count();
-                        if (i == opt.name_count() || i >= ops->alternatives) {
-                            path.key(tag);
-                            return _fail(errc::type_mismatch, "none of the alternatives");
-                        }
-                        const ValueOps* ao = nullptr;
-                        void* ap = ops->emplace_alternative(p, i, &ao);
-                        if (ao->kind != ValueKind::record) {
-                            return _fail(errc::unsupported_value, "a variant's alternative with no describe()");
-                        }
-                        return _record(ap, ao, j, depth, tag);
-                    }
-                    case ValueKind::json:
-                    case ValueKind::custom_json:
-                        if (!ops->from_json(p, j)) {
-                            return _fail(errc::type_mismatch, "the value is not one the field's from_json takes");
-                        }
-                        return true;
-                }
-                return _mismatch(ops, j);
-            }
+            // A level of the nesting goes through value() and _record
+            // (and _record_of): their frames hold only what the level below
+            // needs; a kind's work of its own (a number's literal, a
+            // string, a container's context, a variant's tag, the words of
+            // a failure) is in a function of its own, out of line, whose
+            // frame is gone before the next level begins. An optional or a
+            // pointer is a loop, not a call a level.
+            SGCL_API bool value(void* p, const ValueOps* ops, const FieldOptions& opt, const json& j, uint32_t depth);
 
             const json::options* options = nullptr;
 
-        private:
-            bool _fail(errc code, std::string detail) noexcept {
-                if (!failure) {
-                    failure = error(code, 0, string(detail));
-                }
-                return false;
-            }
+            // The views of the call and of the entries the reader is in
+            ViewSet views;
 
-            bool _mismatch(const ValueOps* ops, const json& j) noexcept {
-                static constexpr const char* Kinds[] = {"null", "a boolean", "a number", "a string", "an array", "an object"};
-                return _fail(errc::type_mismatch, std::string("expected ") + ops->name + ", found " + Kinds[size_t(j.type())]);
-            }
+        private:
+            // A value of a kind with no values inside: a boolean, a number,
+            // an enum, a string, a json
+            SGCL_API SGCL_NOINLINE bool _scalar(void* p, const ValueOps* ops, const FieldOptions& opt, const json& j);
+
+            // A value of a type a view is given for here (as the typed
+            // reader's _viewed)
+            SGCL_API SGCL_NOINLINE bool _viewed(void* p, const ValueOps* ops, const MapperTable* t, const FieldOptions& opt, const json& j, uint32_t depth);
+
+            SGCL_API SGCL_NOINLINE bool _sequence(void* p, const ValueOps* ops, const FieldOptions& opt, const json& j, uint32_t depth);
+
+            SGCL_API SGCL_NOINLINE bool _fixed(void* p, const ValueOps* ops, const FieldOptions& opt, const json& j, uint32_t depth);
+
+            SGCL_API SGCL_NOINLINE bool _map(void* p, const ValueOps* ops, const FieldOptions& opt, const json& j, uint32_t depth);
+
+            SGCL_API SGCL_NOINLINE bool _variant(void* p, const ValueOps* ops, const FieldOptions& opt, const json& j, uint32_t depth);
+
+            SGCL_API SGCL_NOINLINE bool _fail(errc code, std::string detail) noexcept;
+
+            SGCL_API SGCL_NOINLINE bool _mismatch(const ValueOps* ops, const json& j) noexcept;
 
             SGCL_INLINE_HOT bool _open(uint32_t depth) noexcept {
-                if (depth >= _max) {
-                    return _fail(errc::depth_limit, "nesting deeper than " + std::to_string(_max));
-                }
-                return true;
+                return depth < _max || _too_deep();
             }
 
-            bool _record(void* p, const ValueOps* ops, const json& j, uint32_t depth, std::string_view ignore) {
-                if (!_open(depth)) {
-                    return false;
-                }
-                field_list fields;
-                ops->describe(p, fields);
-                auto& list = FieldAccess::fields(fields);
-                std::vector<bool> seen(list.size(), false);
-                for (auto& m : j.members()) {
-                    auto k = m.key.view();
-                    size_t f = 0;
-                    while (f < list.size() && list[f].name != k) {
-                        ++f;
-                    }
-                    if (f < list.size()) {
-                        seen[f] = true;
-                        FieldOptions fo{&fields, &list[f]};
-                        if (!value(list[f].address, list[f].ops, fo, m.value, depth + 1)) {
-                            path.key(k);
-                            return false;
-                        }
-                    } else if (k != ignore && options && options->reject_unknown_fields) {
-                        path.key(k);
-                        return _fail(errc::unknown_field, "unknown field \"" + std::string(k) + "\"");
-                    }
-                }
-                for (size_t f = 0; f < list.size(); ++f) {
-                    if (!seen[f] && (list[f].flags & Required)) {
-                        path.key(list[f].name);
-                        return _fail(errc::missing_field, "missing field");
-                    }
-                }
-                return true;
+            SGCL_NOINLINE bool _too_deep() noexcept {
+                return _fail(errc::depth_limit, "nesting deeper than " + std::to_string(_max));
             }
 
+            SGCL_API SGCL_NOINLINE bool _unknown_field(std::string_view k) noexcept;
+
+            SGCL_API bool _record(void* p, const ValueOps* ops, const json& j, uint32_t depth, std::string_view ignore, const MapperTable* given = nullptr);
+
+            // An entry through its setter or its view
+            SGCL_API SGCL_NOINLINE bool _entry(void* p, const MapperTable& list, const MapperEntry& e, const json& v, uint32_t depth);
+
+            // A value from CallLevels down: its containers and records by
+            // frames over the tree, what goes through a setter, a view's
+            // value form or a representation by the calls again (each such
+            // call asks for the stack left: the net under them), and so does
+            // a vector, a deque or a list of values, a list of pointers (read
+            // inside its read_elements)
+            SGCL_API SGCL_NOINLINE bool _by_frames(void* p, const ValueOps* ops, const FieldOptions& opt, const json& j, uint32_t depth);
+
+            FieldFrames _frames;
             uint32_t _max;
+            uint32_t _calls;
+            bool _within = false;   // inside a sequence the frames read by calls (as the typed reader's)
+
+            // The way to the places of the levels open and the count of the
+            // program's code run, as the typed reader's (DESIGN 1528)
+            KeptWay _way;
+            uint32_t _ran = 0;
+
+            SGCL_API SGCL_NOINLINE void* _found_again(const KeptWay::Place& here);
+            SGCL_API SGCL_NOINLINE void _stays(const KeptWay::Place& here, const void* p);
         };
 
         // A T read from [begin, end) of a text in memory, all of it
         template<class T>
-        expected<T, error> parse_typed(const char* begin, const char* end, uint64_t base, const json::options& o, uint32_t max_depth, bool whole) {
+        expected<T, error> parse_typed(const char* begin, const char* end, uint64_t base, const json::options& o, uint32_t max_depth, bool whole, CallView view = {}) {
             static_assert(std::is_default_constructible_v<T>, "json::parse<T>: T needs a default constructor");
             JsonCursor c(begin, end, base, o);
             JsonTypedReader r(c, max_depth);
+            r.views.use(view);
             T value{};
             if (!r.value(std::addressof(value), value_ops<T>(), FieldOptions{}, 0)) {
                 c.failure->set_path(r.path.text());
@@ -5070,8 +2754,10 @@ namespace sgcl::encoding {
 
         // A typed value into the text; the path of a failure into path
         template<class T>
-        SGCL_INLINE_HOT bool write_typed(JsonOut& out, const T& v, const json::style& s, string* path) {
-            JsonTypedWriter w(out, s, 512);
+        SGCL_INLINE_HOT bool write_typed(JsonOut& out, const T& v, const json::style& s, string* path, CallView view = {}) {
+            KeptWay way;
+            JsonTypedWriter w(out, s, 512, way);
+            w.views.use(view);
             if (!w.value(std::addressof(v), value_ops<T>(), FieldOptions{}, 0)) {
                 *path = w.path.text();
                 return false;
@@ -5081,11 +2767,11 @@ namespace sgcl::encoding {
 
         // For json::writer: the path goes into the words of the mistake
         template<class T>
-        SGCL_INLINE_HOT bool write_typed(JsonOut& out, const T& v, const json::style& s) {
+        SGCL_INLINE_HOT bool write_typed(JsonOut& out, const T& v, const json::style& s, CallView view) {
             string path;
-            if (!write_typed(out, v, s, &path)) {
+            if (!write_typed(out, v, s, &path, view)) {
                 if (!path.empty()) {
-                    out.set_detail(std::string(path.view()) + ": " + out.detail());
+                    out.set_detail(std::string(path.as_string_view()) + ": " + out.detail());
                 }
                 return false;
             }
@@ -5094,12 +2780,25 @@ namespace sgcl::encoding {
     }
 
     template<class T>
-    SGCL_INLINE_HOT expected<T, json::error> json::parse(const string& text) {
+    SGCL_INLINE_HOT expected<T, json::error> json::parse(string_view text) {
         return parse<T>(text, options());
     }
 
     template<class T>
-    SGCL_INLINE_HOT expected<T, json::error> json::parse(const string& text, const options& o) {
+    SGCL_INLINE_HOT expected<T, json::error> json::parse(string_view text, const options& o) {
+        if (detail::relaxed_mode(o).any()) [[unlikely]] {
+            std::string strict;
+            detail::JsonOffsetMap map;
+            error failed;
+            if (!detail::json_relax(text, detail::relaxed_mode(o), strict, map, failed)) {
+                return unexpected<error>(std::move(failed.locate(text)));
+            }
+            auto r = detail::parse_typed<T>(strict.data(), strict.data() + strict.size(), 0, o, o.max_depth, true);
+            if (!r) {
+                return unexpected<error>(detail::json_relaxed_error(std::move(r.error()), map, text));
+            }
+            return r;
+        }
         auto r = detail::parse_typed<T>(text.data(), text.data() + text.size(), 0, o, o.max_depth, true);
         if (!r) {
             r.error().locate(text);
@@ -5113,13 +2812,13 @@ namespace sgcl::encoding {
     }
 
     template<class T>
-    SGCL_INLINE_HOT expected<T, json::error> json::parse(const io::reader& in, const options& o) {
-        reader r(in, o);
-        auto v = r.read<T>();
-        if (v && !r.more() && !r.last_error()) {
-            return std::move(*v);
+    expected<T, json::error> json::parse(const io::reader& in, const options& o) {
+        optional<T> out;
+        auto r = detail::JsonReaderAccess::parse_typed(in, o, detail::JsonTyped{&detail::json_typed_parse<T>, &out, {}});
+        if (!r) {
+            return unexpected<error>(std::move(r.error()));
         }
-        return unexpected<error>(r._whole_error(bool(v)));
+        return std::move(*out);
     }
 
     template<class T>
@@ -5129,13 +2828,12 @@ namespace sgcl::encoding {
 
     template<class T>
     async::task<expected<T, json::error>> json::async_parse(io::reader in, options o) noexcept {
-        reader r(std::move(in), o);
-        auto v = co_await r.async_read<T>();
-        bool more = v ? co_await r.async_more() : false;
-        if (v && !more && !r.last_error()) {
-            co_return std::move(*v);
+        optional<T> out;   // in this frame: the library's task writes it, this one awaits
+        auto r = co_await detail::JsonReaderAccess::async_parse_typed(std::move(in), std::move(o), detail::JsonTyped{&detail::json_typed_parse<T>, &out, {}});
+        if (!r) {
+            co_return unexpected<error>(std::move(r.error()));
         }
-        co_return unexpected<error>(r._whole_error(bool(v)));
+        co_return std::move(*out);
     }
 
     template<class T>
@@ -5192,111 +2890,230 @@ namespace sgcl::encoding {
         return value;
     }
 
+    namespace detail {
+        // The extent parsed as a T into the optional<T> at out
+        template<class T>
+        bool json_typed_parse(void* out, const JsonExtent& e, CallView view, json::error& failure) {
+            auto r = parse_typed<T>(e.begin, e.end, e.base, *e.options, e.depth_left, true, view);
+            if (!r) {
+                failure = std::move(r.error());
+                return false;
+            }
+            static_cast<optional<T>*>(out)->emplace(std::move(*r));
+            return true;
+        }
+    }
+
     template<class T>
-    optional<T> json::reader::_typed_extent() {
-        bool key = _expect == Expect::key || _expect == Expect::first_key;
-        auto r = detail::parse_typed<T>(_d + _pos, _d + _ext_end, _base + _pos, _options, _options.max_depth - uint32_t(_stack.size()), true);
-        if (!r) {
-            _set_error(std::move(r.error()), size_t(r.error().offset() - _base));
+    optional<T> json::reader::_read(detail::CallView view) const {
+        optional<T> out;
+        if (!detail::JsonReaderAccess::read_typed(*_held(), detail::JsonTyped{&detail::json_typed_parse<T>, &out, view})) {
             return nullopt;
         }
-        if (key) {
-            _expect = Expect::colon;
-        } else {
-            _value_done();
-        }
-        _pos = _ext_end;
-        return std::move(*r);
+        return out;
     }
 
-    template<class T>
-    optional<T> json::reader::read() {
-        for (;;) {
-            Step s = _to_value();
-            if (s == Step::more) {
-                if (!_fill()) {
-                    return nullopt;
-                }
-                continue;
-            }
-            if (s != Step::token) {
-                return nullopt;
-            }
-            break;
+    template<class T, class M>
+    async::task<optional<T>> json::reader::_co_read(tracked_ptr<detail::JsonReaderState> s, M m) {
+        using Access = detail::JsonReaderAccess;
+        detail::CallView view;
+        if constexpr (!std::is_same_v<M, std::nullptr_t>) {
+            view = detail::MapperAccess::call(m);
         }
+        auto& r = *s;   // s, in this frame, holds the state
         for (;;) {
-            Step s = _extent();
-            if (s == Step::more) {
-                if (!_fill()) {
-                    return nullopt;
-                }
-                continue;
-            }
-            if (s != Step::token) {
-                return nullopt;
-            }
-            return _typed_extent<T>();
-        }
-    }
-
-    template<class T>
-    async::task<optional<T>> json::reader::async_read() noexcept {
-        for (;;) {
-            Step s = _to_value();
-            if (s == Step::more) {
-                auto room = _room();
-                _received(co_await _in.async_read(room));
-                if (_error) {
+            auto step = Access::typed_step(r);
+            if (step == Access::Typed::more) {
+                auto room = Access::room(r);
+                if (!Access::received(r, co_await Access::source(r).async_read(room))) {
                     co_return nullopt;
                 }
                 continue;
             }
-            if (s != Step::token) {
+            if (step == Access::Typed::stop) {
                 co_return nullopt;
             }
             break;
         }
-        for (;;) {
-            Step s = _extent();
-            if (s == Step::more) {
-                auto room = _room();
-                _received(co_await _in.async_read(room));
-                if (_error) {
-                    co_return nullopt;
-                }
-                continue;
-            }
-            if (s != Step::token) {
-                co_return nullopt;
-            }
-            co_return _typed_extent<T>();
+        optional<T> out;
+        if (!Access::typed_done(r, detail::JsonTyped{&detail::json_typed_parse<T>, &out, view})) {
+            co_return nullopt;
         }
+        co_return out;
+    }
+
+    template<class T>
+    SGCL_INLINE_HOT optional<T> json::reader::read() const {
+        return _read<T>({});
+    }
+
+    template<class T>
+    SGCL_INLINE_HOT async::task<optional<T>> json::reader::async_read() const {
+        return _co_read<T>(_held(), nullptr);
+    }
+
+    template<class T>
+    SGCL_INLINE_HOT optional<T> json::reader::read(const mapper<T>& m) const {
+        return _read<T>(detail::MapperAccess::call(m));
+    }
+
+    template<class V, class T>
+    requires (!std::is_same_v<V, T>)
+    SGCL_INLINE_HOT optional<V> json::reader::read(const mapper<T>& m) const {
+        return _read<V>(detail::MapperAccess::call(m));
+    }
+
+    template<class T>
+    SGCL_INLINE_HOT async::task<optional<T>> json::reader::async_read(mapper<T> m) const {
+        return _co_read<T>(_held(), std::move(m));
+    }
+
+    // --- through a view or a mapper ---
+
+    namespace detail {
+        // The value of a text as a V, through the view of a call
+        template<class V>
+        expected<V, json::error> parse_viewed(string_view text, CallView view, const json::options& o) {
+            if (relaxed_mode(o).any()) [[unlikely]] {
+                std::string strict;
+                JsonOffsetMap map;
+                json::error failed;
+                if (!json_relax(text, relaxed_mode(o), strict, map, failed)) {
+                    return unexpected<json::error>(std::move(failed.locate(text)));
+                }
+                auto r = parse_typed<V>(strict.data(), strict.data() + strict.size(), 0, o, o.max_depth, true, view);
+                if (!r) {
+                    return unexpected<json::error>(json_relaxed_error(std::move(r.error()), map, text));
+                }
+                return r;
+            }
+            auto r = parse_typed<V>(text.data(), text.data() + text.size(), 0, o, o.max_depth, true, view);
+            if (!r) {
+                r.error().locate(text);
+            }
+            return r;
+        }
+
+        // A json's value as a V, through the view of a call
+        template<class V>
+        expected<V, json::error> as_viewed(const json& j, CallView view, const json::options& o) {
+            static_assert(std::is_default_constructible_v<V>, "json::as: the type read needs a default constructor");
+            JsonDomReader r(o.max_depth);
+            r.options = &o;
+            r.views.use(view);
+            V value{};
+            if (!r.value(std::addressof(value), value_ops<V>(), FieldOptions{}, j, 0)) {
+                r.failure->set_path(r.path.text());
+                return unexpected<json::error>(std::move(ErrorAccess::without_place(*r.failure)));
+            }
+            return value;
+        }
+    }
+
+    template<class T>
+    SGCL_INLINE_HOT expected<T, json::error> json::parse(string_view text, const mapper<T>& m) {
+        return detail::parse_viewed<T>(text, detail::MapperAccess::call(m), options());
+    }
+
+    template<class T>
+    SGCL_INLINE_HOT expected<T, json::error> json::parse(string_view text, const mapper<T>& m, const options& o) {
+        return detail::parse_viewed<T>(text, detail::MapperAccess::call(m), o);
+    }
+
+    template<class V, class T>
+    requires (!std::is_same_v<V, T>)
+    SGCL_INLINE_HOT expected<V, json::error> json::parse(string_view text, const mapper<T>& m) {
+        return detail::parse_viewed<V>(text, detail::MapperAccess::call(m), options());
+    }
+
+    template<class V, class T>
+    requires (!std::is_same_v<V, T>)
+    SGCL_INLINE_HOT expected<V, json::error> json::parse(string_view text, const mapper<T>& m, const options& o) {
+        return detail::parse_viewed<V>(text, detail::MapperAccess::call(m), o);
+    }
+
+    template<class T>
+    expected<T, json::error> json::parse(const io::reader& in, const mapper<T>& m) {
+        optional<T> out;
+        auto r = detail::JsonReaderAccess::parse_typed(in, options(), detail::JsonTyped{&detail::json_typed_parse<T>, &out, detail::MapperAccess::call(m)});
+        if (!r) {
+            return unexpected<error>(std::move(r.error()));
+        }
+        return std::move(*out);
+    }
+
+    template<class T>
+    async::task<expected<T, json::error>> json::async_parse(io::reader in, mapper<T> m) noexcept {
+        optional<T> out;   // in this frame, and so the mapper the view reads
+        auto r = co_await detail::JsonReaderAccess::async_parse_typed(std::move(in), options(), detail::JsonTyped{&detail::json_typed_parse<T>, &out, detail::MapperAccess::call(m)});
+        if (!r) {
+            co_return unexpected<error>(std::move(r.error()));
+        }
+        co_return std::move(*out);
+    }
+
+    template<class V, class T>
+    SGCL_INLINE_HOT expected<string, json::error> json::stringify(const V& value, const mapper_view<T>& view) {
+        return stringify(value, view, compact);
+    }
+
+    template<class V, class T>
+    expected<string, json::error> json::stringify(const V& value, const mapper_view<T>& view, const style& s) {
+        detail::JsonOut out(s.indent, s.escape_html);
+        detail::JsonLent lent(out);
+        out.limit(string::max_size());
+        string path;
+        detail::write_typed(out, value, s, &path, detail::MapperAccess::call(view));
+        if (out.too_long()) {
+            throw length_error("sgcl::encoding::json: a text longer than a string can hold");
+        }
+        if (out.failed()) {
+            error e(out.code(), 0, string(out.detail()));
+            e.set_path(path);
+            return unexpected<error>(std::move(detail::ErrorAccess::without_place(e)));
+        }
+        return string(out.text().view());
+    }
+
+    template<class V, class T>
+    SGCL_INLINE_HOT expected<json, json::error> json::from(const V& value, const mapper_view<T>& view) {
+        auto text = stringify(value, view, compact);
+        if (!text) {
+            return unexpected<error>(std::move(text.error()));
+        }
+        return parse(*text);
+    }
+
+    template<class T>
+    SGCL_INLINE_HOT expected<T, json::error> json::as(const mapper<T>& m) const {
+        return detail::as_viewed<T>(*this, detail::MapperAccess::call(m), options());
+    }
+
+    template<class T>
+    SGCL_INLINE_HOT expected<T, json::error> json::as(const mapper<T>& m, const options& o) const {
+        return detail::as_viewed<T>(*this, detail::MapperAccess::call(m), o);
+    }
+
+    template<class V, class T>
+    requires (!std::is_same_v<V, T>)
+    SGCL_INLINE_HOT expected<V, json::error> json::as(const mapper<T>& m) const {
+        return detail::as_viewed<V>(*this, detail::MapperAccess::call(m), options());
+    }
+
+    template<class V, class T>
+    requires (!std::is_same_v<V, T>)
+    SGCL_INLINE_HOT expected<V, json::error> json::as(const mapper<T>& m, const options& o) const {
+        return detail::as_viewed<V>(*this, detail::MapperAccess::call(m), o);
     }
 }
 
 // The files of json: io's open and write_file under parse and stringify
-#include "detail/files.h"
+#include <sgcl/encoding/detail/files.h>
 
-namespace sgcl::encoding {
-    namespace detail {
-        // A json's save in a task: the value copied into the frame (a task
-        // starts when it is awaited, the object it came from may be gone)
-        inline async::task<expected<void, json::error>> json_save_task(string path, json value) noexcept {
-            co_return co_await async::spawn_blocking([path, value] { return value.save(path); });
-        }
-    }
-
-    SGCL_INLINE_HOT expected<json, json::error> json::load(const string& path) {
-        return detail::with_file(path, [](const io::reader& in) { return json::parse(in); });
-    }
-
+namespace sgcl::inline v1::encoding {
     template<class T>
     SGCL_INLINE_HOT expected<T, json::error> json::load(const string& path) {
         return detail::with_file(path, [](const io::reader& in) { return json::parse<T>(in); });
-    }
-
-    inline async::task<expected<json, json::error>> json::async_load(string path) noexcept {
-        co_return co_await async::spawn_blocking([path] { return json::load(path); });
     }
 
     template<class T>
@@ -5305,7 +3122,17 @@ namespace sgcl::encoding {
     }
 
     template<class T>
-    SGCL_INLINE_HOT expected<void, json::error> json::save(const string& path, const T& value) {
+    SGCL_INLINE_HOT expected<T, json::error> json::load(const string& path, const mapper<T>& m) {
+        return detail::with_file(path, [&m](const io::reader& in) { return json::parse(in, m); });
+    }
+
+    template<class T>
+    async::task<expected<T, json::error>> json::async_load(string path, mapper<T> m) noexcept {
+        co_return co_await async::spawn_blocking([path, m] { return json::load(path, m); });
+    }
+
+    template<class T>
+    SGCL_INLINE_HOT expected<void, json::error> json::save(string_view path, const T& value) {
         auto text = stringify(value);
         if (!text) {
             return unexpected(text.error());
@@ -5313,16 +3140,61 @@ namespace sgcl::encoding {
         return detail::save_text(path, *text);
     }
 
+    namespace detail {
+        // The save on the pool, of a value owned already (task_value.h)
+        template<class T>
+        async::task<expected<void, json::error>> json_save_task(string path, T value) noexcept(std::is_nothrow_move_constructible_v<T>) {
+            co_return co_await async::spawn_blocking([path = std::move(path), value = std::move(value)] { return json::save(path, value); });
+        }
+
+        template<class V, class T>
+        async::task<expected<void, json::error>> json_save_task(string path, V value, mapper_view<T> view) noexcept(std::is_nothrow_move_constructible_v<V>) {
+            co_return co_await async::spawn_blocking([path = std::move(path), value = std::move(value), view = std::move(view)] { return json::save(path, value, view); });
+        }
+    }
+
+    // The value made owned before the task starts (DESIGN 677)
     template<class T>
-    async::task<expected<void, json::error>> json::async_save(string path, T value) noexcept(std::is_nothrow_move_constructible_v<T>) {
-        co_return co_await async::spawn_blocking([path, value] { return json::save(path, value); });
+    async::task<expected<void, json::error>> json::async_save(string path, T value) noexcept(detail::nothrow_task_value<T>()) {
+        return detail::json_save_task(std::move(path), detail::task_value(value));
     }
 
-    SGCL_INLINE_HOT expected<void, json::error> json::save(const string& path) const {
-        return detail::save_text(path, to_string());
+    template<size_t N>
+    async::task<expected<void, json::error>> json::async_save(string path, const char (&value)[N]) noexcept {
+        return detail::json_save_task(std::move(path), string(value));
     }
 
-    SGCL_INLINE_HOT async::task<expected<void, json::error>> json::async_save(string path) const noexcept {
-        return detail::json_save_task(std::move(path), *this);
+    template<class V, class T>
+    SGCL_INLINE_HOT expected<void, json::error> json::save(string_view path, const V& value, const mapper_view<T>& view) {
+        auto text = stringify(value, view);
+        if (!text) {
+            return unexpected(text.error());
+        }
+        return detail::save_text(path, *text);
+    }
+
+    template<class V, class T>
+    async::task<expected<void, json::error>> json::async_save(string path, V value, mapper_view<T> view) noexcept(detail::nothrow_task_value<V>()) {
+        return detail::json_save_task(std::move(path), detail::task_value(value), std::move(view));
     }
 }
+
+// JSONPath: json::query and json_path
+#include <sgcl/encoding/json_path.h>   // IWYU pragma: export (JSONPath, json::query: one API)
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::encoding::json) == 24);
+    static_assert(alignof(sgcl::encoding::json) == 8);
+    static_assert(sizeof(sgcl::encoding::json::builder) == 56);
+    static_assert(alignof(sgcl::encoding::json::builder) == 8);
+    static_assert(sizeof(sgcl::encoding::json::reader) == 8);
+    static_assert(alignof(sgcl::encoding::json::reader) == 8);
+    static_assert(sizeof(sgcl::encoding::json::token) == 32);
+    static_assert(alignof(sgcl::encoding::json::token) == 8);
+    static_assert(sizeof(sgcl::encoding::json::writer) == 8);
+    static_assert(alignof(sgcl::encoding::json::writer) == 8);
+}
+#endif
+// ABI layout end

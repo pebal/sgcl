@@ -30,15 +30,15 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     // RFC 4231, test case 2
-    crypto::hmac_sha512 mac("Jefe");
+    crypto::hmac_sha512 mac(crypto::secret_text("Jefe").as_span());
     mac.update("what do ya want ");
     auto prefix = mac.value();  // the hmac goes on
     mac.update("for nothing?");

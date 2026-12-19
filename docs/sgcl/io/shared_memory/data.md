@@ -3,7 +3,7 @@
 # sgcl::io::shared_memory::data
 
 ```cpp
-slice<byte> data() const noexcept;
+slice<byte> data() const;
 ```
 
 Returns the region's bytes, to read and to write: the region is always both. What one process writes there another
@@ -25,7 +25,7 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Notes
 
@@ -35,12 +35,12 @@ never left a hole.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::shared_memory::remove("sgcl-example-data");
+    io::shared_memory::remove("sgcl-example-data");
     slice<byte> bytes;
     {
         io::shared_memory region = io::shared_memory::create("sgcl-example-data", 64);
@@ -49,7 +49,7 @@ int main() {
     bytes[0] = byte('s');  // the slice holds the region
     io::shared_memory again = io::shared_memory::open("sgcl-example-data");
     println("{}", char(again.data()[0]));
-    (void)io::shared_memory::remove("sgcl-example-data");
+    io::shared_memory::remove("sgcl-example-data");
 }
 ```
 

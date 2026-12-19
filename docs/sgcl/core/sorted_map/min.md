@@ -7,7 +7,7 @@ const value_type& min() const noexcept;
 ```
 
 Returns the element with the smallest key, `*begin()`: the first element in the order of `Compare`, read in
-constant time. It hides [mixin::enumerable](../mixin/enumerable/README.md)'s `min`, a walk of the elements, and its
+constant time. It hides [mixin::container_ops](../mixin/container_ops/README.md)'s `min`, a walk of the elements, and its
 `min(cmp)` with a comparator too: a map is ordered by its own comparator.
 
 The map must not be empty: on an empty map the call is undefined, as `front()` is on an empty vector; nothing is
@@ -32,8 +32,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <functional>
 
 using namespace sgcl;

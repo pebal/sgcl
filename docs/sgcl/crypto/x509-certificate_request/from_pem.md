@@ -3,7 +3,7 @@
 # sgcl::crypto::x509::certificate_request::from_pem
 
 ```cpp
-[[nodiscard]] static expected<certificate_request, error> from_pem(const string& text) noexcept;
+[[nodiscard]] static expected<certificate_request, error> from_pem(string_view text) noexcept;
 ```
 
 The first CERTIFICATE REQUEST block of a PEM text (RFC 7468), or NEW CERTIFICATE REQUEST as older tools label it, read
@@ -30,9 +30,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -40,7 +40,7 @@ int main() {
     auto key = crypto::ed25519::private_key::generate();
     crypto::x509::certificate_request_template t;
     t.dns_names = {"example.com"};
-    auto csr = crypto::x509::create_certificate_request(t, key);
+    auto csr = crypto::x509::create_certificate_request(t, key).value();
     auto der = vector<byte>(csr.raw().begin(), csr.raw().end());
     string text = encoding::pem("CERTIFICATE REQUEST", der).to_string();
     auto read = crypto::x509::certificate_request::from_pem("a request:\n" + text);

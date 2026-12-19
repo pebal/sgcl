@@ -7,7 +7,7 @@ array<byte, 4> digest() const noexcept;
 ```
 
 `value()` as four bytes, the most significant first: what zlib writes at the end of a stream, Go's `h.Sum(nil)`,
-and the form a function written over any hasher ([req::hasher](../req/hasher.md)) takes,
+and the form a function written over any hasher ([family::hasher](../family/hasher.md)) takes,
 [crypto::sha256](../../crypto/sha256/README.md) among them.
 
 ## Parameters
@@ -29,9 +29,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/hash.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/hash.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

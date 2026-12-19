@@ -5,16 +5,24 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/aliases.h"
-#include "../core/atomic.h"
-#include "../core/config.h"
-#include "../core/make_tracked.h"
-#include "../core/tracked_ptr.h"
-#include "../core/detail/backoff.h"
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/atomic.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/family.h>
+#include <sgcl/core/make_tracked.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/core/detail/backoff.h>
+#include <sgcl/core/detail/park.h>
+#include <sgcl/concurrent/family.h>
 
+#include <atomic>
+#include <cstddef>
+#include <ranges>
+#include <type_traits>
 #include <utility>
 
-namespace sgcl::concurrent {
+namespace sgcl::inline v1::concurrent {
     namespace detail { using namespace sgcl::detail; }
     // A lock-free stack shared by any number of threads: the Treiber stack,
     // a compare-exchange on the head and nothing else, the textbook
@@ -53,10 +61,24 @@ namespace sgcl::concurrent {
         };
 
     public:
+        using families = sgcl::families<family::queue<T>>;
+
         using value_type = T;
         using size_type = size_t;
 
         stack() noexcept = default;
+
+        // The elements of a range pushed in its order (the last on top), on
+        // the thread that makes the stack, before anyone shares it
+        template<std::ranges::input_range R>
+        requires std::is_constructible_v<T, std::ranges::range_reference_t<R>>
+        explicit stack(R&& r)
+        : stack() {
+            for (auto&& e : r) {
+                emplace(std::forward<decltype(e)>(e));
+            }
+        }
+
         stack(const stack&) = delete;
         stack& operator=(const stack&) = delete;
 
@@ -93,6 +115,7 @@ namespace sgcl::concurrent {
         optional<T> try_pop() noexcept(std::is_nothrow_move_constructible_v<T>) {
             tracked_ptr<Node> node = _head.load(std::memory_order_acquire);
             detail::Backoff backoff;
+            // rules-lint: ok the next stored stays reachable from the head either way: as the new head, or through the popped node the old head names, which holds it
             while (node && !_head.compare_exchange_weak(node, node->next, std::memory_order_acquire, std::memory_order_acquire)) {
                 backoff();
             }
@@ -111,7 +134,7 @@ namespace sgcl::concurrent {
                     return std::move(*value);
                 }
                 _waiters.fetch_add(1, std::memory_order_seq_cst);
-                _head.wait(nullptr, std::memory_order_seq_cst);
+                sgcl::detail::parked([&] { _head.wait(nullptr, std::memory_order_seq_cst); });
                 _waiters.fetch_sub(1, std::memory_order_relaxed);
             }
         }
@@ -147,3 +170,12 @@ namespace sgcl::concurrent {
         atomic<unsigned> _waiters = {0};   // the threads in pop() waiting for an element: the gate of the notify
     };
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::concurrent::stack<int>) == 16);
+    static_assert(alignof(sgcl::concurrent::stack<int>) == 8);
+}
+#endif
+// ABI layout end

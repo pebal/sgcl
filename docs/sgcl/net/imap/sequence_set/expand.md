@@ -16,11 +16,11 @@ Returns the numbers of the set, `*` given the value `largest`, those past `large
 
 ## Return value
 
-The numbers, ascending, without repeats.
+The numbers, ascending, without repeats: at most `largest` of them, however often the ranges repeat them.
 
 ## Complexity
 
-O(n log n) in the numbers.
+O(r log r + n): r the ranges, sorted and joined first, n the numbers made, each once.
 
 ## Exceptions
 
@@ -29,8 +29,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/imap.h"
+#include <sgcl/io.h>
+#include <sgcl/net/imap.h>
 
 using namespace sgcl;
 

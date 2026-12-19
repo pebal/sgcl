@@ -3,13 +3,13 @@
 # sgcl::crypto::hkdf\<H\>::prk::bytes
 
 ```cpp
-slice<const byte> bytes() const noexcept;
+span<const byte> bytes() const noexcept;
 ```
 
 The key's bytes, where they lie in this object: no copy, valid while the object lives. For a protocol that writes the
 PRK down or feeds it on — TLS 1.3 takes one secret from another — and for [expand](../hkdf/expand.md) (2), which
-takes a PRK as bytes. The slice holds no owner: it must not outlive the object, which zeroes the bytes when it dies or
-is moved from.
+takes a PRK as bytes. The span is a view: it must not outlive the object, which zeroes the bytes when it dies or is
+moved from.
 
 ## Parameters
 
@@ -17,7 +17,7 @@ None.
 
 ## Return value
 
-A slice of `size` bytes, the key.
+A span of `size` bytes, the key.
 
 ## Complexity
 
@@ -30,9 +30,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

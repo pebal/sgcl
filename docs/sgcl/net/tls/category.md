@@ -3,7 +3,7 @@
 # sgcl::net::tls::category
 
 ```cpp
-#include "sgcl/net/tls/error.h"   // or "sgcl/net/tls.h"
+#include <sgcl/net/tls/error.h>   // or <sgcl/net/tls.h>
 
 namespace sgcl::net::tls {
     const std::error_category& category() noexcept;
@@ -47,10 +47,10 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
-#include "sgcl/net/tls.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
+#include <sgcl/net/tls.h>
 
 using namespace sgcl;
 
@@ -64,9 +64,9 @@ int main() {
         net::tls::identity(io::read_text("tests/net/tls_testdata/ecdsa.pem"),
                            crypto::read_secret("tests/net/tls_testdata/ecdsa.key"))};
     net::listener incoming = net::tls::listen("127.0.0.1:0", server_cfg);
-    auto c = net::tls::connect("localhost:" + to_string(incoming.local_endpoint().port()));
+    auto c = net::tls::connect(incoming.local_endpoint().to_string());
     println("{}", c.error().code().category() == tls_errors);
-    incoming.close();
+    if (auto done = incoming.close(); !done) println("{}", done.error().message());
 }
 ```
 

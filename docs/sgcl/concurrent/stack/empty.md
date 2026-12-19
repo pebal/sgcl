@@ -33,9 +33,9 @@ consumer takes an element with [try_pop](try_pop.md), whose answer is the elemen
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

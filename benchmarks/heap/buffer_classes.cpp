@@ -12,8 +12,8 @@
 //   bench_buffer_classes pages          10 000 buffers of 1-64 KB alive after a full cycle: pages
 // A timed case runs 0.3 s untimed first (the first case in a process
 // reads high), then ~2 s.
-#include "sgcl/core/core.h"
-#include "benchmarks/common.h"
+#include <sgcl/core/core.h>
+#include <benchmarks/common.h>
 
 #include <cstdio>
 #include <cstdlib>

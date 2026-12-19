@@ -3,14 +3,14 @@
 # sgcl::net::dns_sd::browser
 
 ```cpp
-#include "sgcl/net/mdns.h"   // or "sgcl/net.h"
+#include <sgcl/net/mdns.h>   // or <sgcl/net.h>
 
 namespace sgcl::net::dns_sd {
     class browser;
 }
 ```
 
-**Requires [rooted](../../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::dns_sd::browser` is a browse of a service type, what [browse](../browse.md) gives: the instances of the
 link as they come and go, one [event](../event.md) at each [next](next.md), for as long as it is open. Under it the
@@ -24,6 +24,8 @@ takes the event from the others.
 
 ## Rules
 
+- A browser made by the default constructor holds none (`!b`), nor does a copy of one: `operator bool` and `==` work
+  on it, and every other operation throws `std::logic_error` at the call, an async form before its task is made.
 - [next](next.md) waits for the next event; the task form takes a stop token.
 - [close](close.md) ends the browse: no more queries, the events not taken dropped, a wait in `next` ended with
   `io::errc::closed`. A browser dropped without it ends when the collector finds it.
@@ -48,9 +50,9 @@ takes the event from the others.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;

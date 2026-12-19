@@ -19,7 +19,8 @@
 //
 // SGCL_DUDECT_N=<count> takes more measurements (40000 by default): a real
 // dependence grows |t| with the square root of the count, noise does not.
-#include "curve25519_common.h"
+#include <tests/crypto/curve25519_common.h>
+#include <tests/common/watchdog.h>
 
 #include <algorithm>
 #include <chrono>
@@ -71,6 +72,7 @@ namespace {
     double measure(const char* name, size_t count, Prepare prepare, Run run) {
         if (const char* n = std::getenv("SGCL_DUDECT_N")) {
             count = size_t(std::atoll(n));
+            test_watchdog::long_mode("SGCL_DUDECT_N");
         }
         random_source r(2017);
         std::vector<int> cls(count);

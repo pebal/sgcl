@@ -3,73 +3,90 @@
 # sgcl::async::semaphore::acquire
 
 ```cpp
-auto acquire() noexcept;
+auto acquire() noexcept;            // (1)
+auto acquire(size_t n) noexcept;    // (2)
 ```
 
-Takes a permit, waiting while there is none: a receive of one of the channel's signals. The call does nothing yet;
-it returns an [operation](../operation/README.md), carried out in one of two ways
+Takes permits, waiting while they are not free: one (1), or `n` together (2), after the waiters that came before.
+The call does nothing yet; it returns an [operation](../operation/README.md), carried out in one of two ways
 ([README: Waiting operations](../README.md#waiting-operations)):
 
-- `co_await s.acquire()` in a task: the task suspends while no permit is free, holding no thread, and is resumed by
-  the [release](release.md) that gives it one.
-- `s.acquire().wait()` on a thread: blocks the thread until a permit is free.
+- `co_await s.acquire(n)` in a task: the task suspends while the permits are not free, holding no thread, and is
+  resumed by the [release](release.md) that grants them.
+- `s.acquire(n).wait()` on a thread: blocks the thread until they are granted.
+
+The permits are taken all at once or not at all: a waiter of 8 does not hold 5 of them while it waits for the rest,
+and a large request at the head of the waiters is not overtaken by small ones behind it. An `n` of zero is taken at
+once; an `n` past [max](max.md) can never be, and the operation gives `false` at once. The permits taken are the
+caller's to [release](release.md): a task that holds them and is abandoned (destroyed by the collector) never gives
+them back. The operation keeps the semaphore's address: the semaphore outlives it, to the end of its wait.
 
 ## Parameters
 
-None.
+| Parameter | Description |
+|---|---|
+| `n` | the permits to take together |
 
 ## Return value
 
-An [operation](../operation/README.md). Carried out, by `co_await` or by `.wait()`, it gives a `bool`: `true`, a permit
-taken. The channel of a semaphore is never closed, so the wait ends only with a permit.
+An [operation](../operation/README.md). Carried out, by `co_await` or by `.wait()`, it gives a `bool`: `true`, the
+permits taken; `false`, only for an `n` past the maximum, with nothing taken.
 
 ## Complexity
 
-Constant when a permit is free: a receive through the channel's ring. Otherwise a waiter is registered on the
-channel's list until a release serves it.
+Constant when the permits are free and nobody waits: a compare-exchange. Otherwise a waiter is made and put on the
+list until a release grants it.
 
 ## Exceptions
 
-The call: none. Carried out: the receive is not `noexcept`, as a receive of a channel is not: it may wake a waiting
-sender, and the wake may start the scheduler's workers (`std::system_error` when a thread cannot be started). A
-semaphore has no waiting sender, since [release](release.md) never waits.
+None: the call throws nothing, and the wait wakes nobody.
+
+## Notes
+
+In a destructor the collector runs (a member of garbage, a local of an abandoned task), on a semaphore that dies in
+the same sweep, `acquire(n).wait()` gives `false` at once, nothing acquired: nothing of its state is read ([the rules
+of core](../../core/README.md#the-rules), rule 5).
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
-async::task<> worker(async::semaphore& start) {
-    co_await start.acquire();  // waits for main's release
-    println("the task got a permit");
+// At most 64 KB of uploads in flight, whatever their number
+async::task<> upload(async::semaphore& bytes, size_t size) {
+    co_await bytes.acquire(size);
+    co_await async::yield();  // the transfer
+    bytes.release(size);
 }
 
 int main() {
-    async::semaphore start(0);
-    async::task<> t = async::spawn(worker(start));
-    println("main releases");
-    start.release();
-    t.wait();
-
-    start.release();
-    println("{}", start.acquire().wait());  // a thread
+    async::semaphore bytes(65536);
+    vector<async::task<>> uploads;
+    for (size_t size : {40000, 30000, 20000, 10000}) {
+        uploads.push_back(async::spawn(upload(bytes, size)));
+    }
+    for (auto& u : uploads) {
+        u.wait();
+    }
+    println("{} free", bytes.available());
+    println("{}", bytes.acquire(100000).wait());  // past the maximum
 }
 ```
 
 Output:
 
 ```text
-main releases
-the task got a permit
-true
+65536 free
+false
 ```
 
 ## See also
 
-- [try_acquire](try_acquire.md): a permit without the wait
-- [release](release.md): gives a permit back
+- [try_acquire](try_acquire.md): the permits without the wait
+- [release](release.md): gives them back
 - [on_acquire](on_acquire.md): the acquire as a case of a select
 - [sgcl::async::semaphore](README.md)

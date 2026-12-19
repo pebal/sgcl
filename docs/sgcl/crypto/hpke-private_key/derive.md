@@ -3,7 +3,7 @@
 # sgcl::crypto::hpke::private_key::derive
 
 ```cpp
-static private_key derive(hpke::kem k, const slice<const byte>& ikm);
+static private_key derive(hpke::kem k, span<const byte> ikm);
 ```
 
 The key of a seed (DeriveKeyPair, RFC 9180 §7.1.3): the same key every time for the same seed, of the KEM's KDF over
@@ -15,7 +15,7 @@ its last bit). The seed should have as many bytes of entropy as the key has (32,
 | Parameter | Description |
 |---|---|
 | `k` | the KEM |
-| `ikm` | the seed, bytes or text |
+| `ikm` | the seed, bytes (a text through `as_span()`) |
 
 ## Return value
 
@@ -33,14 +33,20 @@ curve (DeriveKeyPairError, which no seed is known to give).
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    auto a = crypto::hpke::private_key::derive(crypto::hpke::kem::dhkem_x25519, "a seed of thirty-two bytes ....");
-    auto b = crypto::hpke::private_key::derive(crypto::hpke::kem::dhkem_x25519, "a seed of thirty-two bytes ....");
+    auto a =
+        crypto::hpke::private_key::derive(crypto::hpke::kem::dhkem_x25519,
+                                          crypto::secret_text("a seed of thirty-two bytes ....")
+                                              .as_span());
+    auto b =
+        crypto::hpke::private_key::derive(crypto::hpke::kem::dhkem_x25519,
+                                          crypto::secret_text("a seed of thirty-two bytes ....")
+                                              .as_span());
     println("{}", a.public_key() == b.public_key());
 }
 ```

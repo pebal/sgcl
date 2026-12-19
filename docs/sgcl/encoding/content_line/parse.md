@@ -3,7 +3,7 @@
 # sgcl::encoding::content_line::parse
 
 ```cpp
-static expected<content_line, error> parse(const string& line) noexcept;
+static expected<content_line, error> parse(string_view line) noexcept;
 ```
 
 One line, unfolded: `[group.]NAME[;PARAM=value,...]:value` by the [rules](README.md#rules).
@@ -31,8 +31,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

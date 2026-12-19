@@ -5,14 +5,18 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/make_tracked.h"
-#include "../core/tracked_ptr.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/make_tracked.h>
+#include <sgcl/core/tracked_ptr.h>
 
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
 
-namespace sgcl::slog {
+namespace sgcl::inline v1::slog {
     // The importance of a record, with Go's values, so that the levels
     // between them compare and read as Go's do: level(2) is written
     // INFO+2, level(-5) DEBUG-1. A logger writes the records at its level
@@ -29,50 +33,25 @@ namespace sgcl::slog {
         // named level at or below it, and the distance above that (or
         // below debug) as a signed number: "INFO", "WARN-1", "ERROR+5".
         // Into out (at least 12 bytes); the bytes written.
-        inline size_t level_text(char* out, level l) noexcept {
-            int v = int(l);
-            const char* name;
-            int base;
-            if (v < int(level::info)) {
-                name = "DEBUG";
-                base = int(level::debug);
-            } else if (v < int(level::warn)) {
-                name = "INFO";
-                base = int(level::info);
-            } else if (v < int(level::error)) {
-                name = "WARN";
-                base = int(level::warn);
-            } else {
-                name = "ERROR";
-                base = int(level::error);
-            }
-            size_t n = 0;
-            while (name[n]) {
-                out[n] = name[n];
-                ++n;
-            }
-            int d = v - base;
-            if (d != 0) {
-                out[n++] = d < 0 ? '-' : '+';
-                unsigned a = unsigned(d < 0 ? -d : d);
-                char digits[4];
-                int k = 0;
-                do {
-                    digits[k++] = char('0' + a % 10);
-                    a /= 10;
-                } while (a);
-                while (k) {
-                    out[n++] = digits[--k];
-                }
-            }
-            return n;
-        }
+        SGCL_API size_t level_text(char* out, level l) noexcept;
 
         // The door of the module's own code to the insides of its public
         // types (a logger's state, a level_var's word, a record's data)
         struct Access;
 
         struct LevelVarState {
+            // ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+            static void _abi_layout() noexcept {
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Winvalid-offsetof"
+                static_assert(sizeof(LevelVarState) == 1);
+                static_assert(alignof(LevelVarState) == 1);
+                static_assert(offsetof(LevelVarState, value) == 0);
+#pragma GCC diagnostic pop
+            }
+#endif
+            // ABI layout end
             SGCL_INLINE_HOT explicit LevelVarState(level l) noexcept
             : value(int8_t(l)) {
             }

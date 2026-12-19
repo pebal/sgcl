@@ -3,21 +3,22 @@
 # sgcl::codec::frames
 
 ```cpp
-#include "sgcl/codec/frames.h"   // or "sgcl/codec.h"
+#include <sgcl/codec/frames.h>   // or <sgcl/codec.h>
 
 namespace sgcl::codec {
     class frames;
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
-`sgcl::codec::frames` is the frames of an animation, GIF or WebP, read one by one as they are asked for. Each
+`sgcl::codec::frames` is the frames of an animation, GIF, WebP or APNG, read one by one as they are asked for. Each
 [frame](../frame.md) is a new [image](../image/README.md) of the whole canvas, with what came before composed under it as the
 format says: the disposal and transparency of GIF, the disposal and alpha blending of WebP. Nothing is decoded ahead
 of [next](next.md): the reading keeps the canvas, and a frame is the program's to keep or let go of. There is
-no public constructor: [gif::frames](../gif/frames.md) and [webp::frames](../webp/frames.md) make one, and
-[decode_frames](../decode_frames.md) makes either, told by the signature.
+no public constructor: [gif::frames](../gif/frames.md), [webp::frames](../webp/frames.md) and
+[png::frames](../png/frames.md) make one, and [decode_frames](../decode_frames.md) makes any of them, told by the
+signature.
 
 The frames' pixels are those of the format's reference decoder bit for bit. WebP's blending onto the canvas is RFC
 9649's exact formula, which libwebp approximates in fixed point, so a blended pixel may differ from libwebp's
@@ -29,8 +30,9 @@ covers, leaving the composing to the program; here the frames come composed, one
 - A handle of one word: a tracked pointer to the state of the reading. Copies share the reading, and a frame read
   through one copy is not read again through another. A move copies the word, as a `tracked_ptr`'s does: the moved-from
   frames are another handle of the same reading.
-- What it reads from lives while the frames do: the file's bytes, held (a slice of memory that is not managed must
-  outlive the frames), or the stream, read as the frames are asked for.
+- What it reads from lives while the frames do: the bytes of an object of the
+  [bytes](../../core/family/bytes.md) family, held with their owner (a piece of a string or a vector keeps all of
+  it), their own copy of bytes given as a span, or the stream, read as the frames are asked for.
 - After the last frame, [next](next.md) gives `nullopt`, and again on every call. An error of the data comes
   where it is found, and again on every call after; a file of no frame is `errc::corrupt` at the first call. A read
   of the stream that throws stops the reading: `errc::io` after it.
@@ -53,8 +55,8 @@ covers, leaving the composing to the program; here the frames come composed, one
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

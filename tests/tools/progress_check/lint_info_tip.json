@@ -1,0 +1,7 @@
+[
+{"code": "C1", "file": "src/core/other.cpp", "line": 12, "details": ["std::vector<sgcl::string>"], "state": "baselined"},
+{"code": "C1", "file": "src/core/widget.cpp", "line": 30, "details": ["std::vector<sgcl::widget>"], "state": "NEW"},
+{"code": "S2", "file": "sgcl/core/widget.h", "line": 6, "details": ["sgcl::widget::scan"], "state": "info"},
+{"code": "V8", "file": "sgcl/core/widget.h", "line": 11, "details": ["sgcl::widget::sum : const vector<int>&"], "state": "info"},
+{"code": "Q7", "file": "src/core/widget.cpp", "line": 40, "details": ["sgcl::detail::Widget::later"], "state": "info"}
+]

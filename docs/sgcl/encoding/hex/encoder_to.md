@@ -3,7 +3,7 @@
 # sgcl::encoding::hex::encoder_to
 
 ```cpp
-static encoder encoder_to(const io::writer& out) noexcept;
+static encoder encoder_to(const io::writer& out);
 ```
 
 A writer that writes the lower-case digits of what it is given to `out`: Go's `hex.NewEncoder`. A byte is a whole
@@ -27,13 +27,14 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::invalid_argument` when `out` is an empty writer (default-constructed, or made of an empty stream or a null
+pointer); nothing is made.
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -43,7 +44,7 @@ int main() {
     digits.write("Hi");
     println("{}", out.text());
     digits.write("!");
-    digits.close();
+    if (auto done = digits.close(); !done) println("{}", done.error().message());
     println("{}", out.text());
 }
 ```

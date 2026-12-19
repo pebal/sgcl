@@ -3,7 +3,7 @@
 # sgcl::txt::format_spec
 
 ```cpp
-#include "sgcl/txt/format.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/format.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     struct format_spec;
@@ -38,8 +38,8 @@ parsing the specification itself.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 
@@ -52,7 +52,7 @@ namespace probe {
                                   spec.fill, spec.align ? spec.align : '-',
                                   spec.sign ? spec.sign : '-', spec.alternate, spec.zero,
                                   spec.width, spec.precision, spec.type ? spec.type : '-');
-        out.put(text.view());
+        out.put(text.as_string_view());
     }
 }
 

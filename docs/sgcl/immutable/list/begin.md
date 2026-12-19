@@ -39,8 +39,9 @@ other that shares the cell. A walk of a million cells built one version at a tim
 ## Example
 
 ```cpp
-#include "sgcl/immutable.h"
-#include "sgcl/io.h"
+#include <sgcl/core/ranges.h>
+#include <sgcl/immutable.h>
+#include <sgcl/io.h>
 #include <algorithm>
 
 using namespace sgcl;
@@ -51,7 +52,7 @@ int main() {
     for (int x : l) {
         sum += x;
     }
-    auto four = std::ranges::find(l, 4);
+    auto four = ranges::find(l, 4);
     println("sum {}, after 4: {}", sum, *++four);
     println("{}", *l.cbegin());
 }

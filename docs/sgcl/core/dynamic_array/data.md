@@ -36,8 +36,9 @@ assigned over, moved from or destroyed. The pointer does not keep the buffer ali
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/core/ranges.h>
+#include <sgcl/io.h>
 #include <algorithm>
 #include <cstring>
 #include <string_view>
@@ -46,7 +47,7 @@ using namespace sgcl;
 
 int main() {
     dynamic_array<char> text(6, '\0');
-    std::ranges::copy(std::string_view("hello"), text.data());
+    ranges::copy(std::string_view("hello"), text.data());
     println("{} {}", text.data(), std::strlen(text.data()));
 
     dynamic_array<int> none;

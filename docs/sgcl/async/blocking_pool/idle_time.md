@@ -6,8 +6,10 @@
 static duration idle_time();
 ```
 
-Returns how long a thread of the pool that finds the queue empty waits for a job before it exits: the time
+Returns how long a thread of the pool that finds the queue empty waits parked for a job before it exits: the time
 [set_idle_time](set_idle_time.md) set, else `config::blocking_idle_milliseconds` (10 s, `-DSGCL_BLOCKING_IDLE_MS`).
+It is counted from the park, after the thread's look for more work: the one thread that spins looks first for the
+runtime's spin window ([scheduler::set_worker_spin](../scheduler/set_worker_spin.md), 20 µs by default).
 
 ## Parameters
 
@@ -28,8 +30,8 @@ Constant.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;

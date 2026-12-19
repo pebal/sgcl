@@ -3,7 +3,7 @@
 # sgcl::async::operation\<F\>
 
 ```cpp
-#include "sgcl/async/operation.h"   // or "sgcl/async.h"
+#include <sgcl/async/operation.h>   // or <sgcl/async.h>
 
 namespace sgcl::async {
     template<class F>
@@ -61,8 +61,8 @@ function that made it.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -79,7 +79,7 @@ int main() {
     println("{}", ch.size());
 
     println("{}", first(ch).wait());
-    (void)ch.send(2).wait();
+    ch.send(2).wait();
     println("{}", *ch.receive().wait());
 }
 ```

@@ -12,7 +12,9 @@ version 1: text with arguments `{name}`, `{name, type}`, `{name, type, style}` (
 the types number, date, time, plural, selectordinal and select; apostrophes as ICU's default reads them (`''` is
 one, an apostrophe before a brace, or a `#` inside a plural, quotes up to the next one, any other is a letter). The
 styles are resolved once here: a number's keyword (integer, percent, currency), a skeleton after `::` or a pattern
-of DecimalFormat; a date's short, medium, long, full, a skeleton or a pattern.
+of DecimalFormat; a date's short, medium, long, full, a skeleton or a pattern. The numbers of a plural's `offset:`
+and `=value` are read with a point whatever the C locale of the program (`setlocale` with a Polish `LC_NUMERIC` does
+not make `=1.5` into 1).
 
 ## Parameters
 
@@ -39,8 +41,8 @@ None that the program can cause; running out of memory ends it.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

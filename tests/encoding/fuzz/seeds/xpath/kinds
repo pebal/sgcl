@@ -1,0 +1,1 @@
+id('i1')/namespace::* | //comment() | //processing-instruction('pi') | //text()[lang('pl')]

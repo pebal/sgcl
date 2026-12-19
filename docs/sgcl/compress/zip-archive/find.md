@@ -3,7 +3,7 @@
 # sgcl::compress::zip::archive::find
 
 ```cpp
-optional<entry> find(const string& name) const noexcept;
+optional<entry> find(string_view name) const noexcept;
 ```
 
 Finds the first entry of the name, in the order of the central directory.
@@ -29,16 +29,16 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     io::buffer archive;
     compress::zip::writer w(archive);
-    (void)w.add("config.json", "{}");
-    (void)w.close();
+    w.add("config.json", string("{}").as_span());
+    if (auto done = w.close(); !done) println("{}", done.error().message());
 
     auto a = compress::zip::archive::from(archive.data());
     if (auto e = a->find("config.json")) {

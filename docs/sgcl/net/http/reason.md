@@ -3,7 +3,7 @@
 # sgcl::net::http::reason
 
 ```cpp
-#include "sgcl/net/http/status.h"   // or "sgcl/net/http.h"
+#include <sgcl/net/http/status.h>   // or <sgcl/net/http.h>
 
 namespace sgcl::net::http {
     constexpr const char* reason(int code) noexcept;
@@ -35,8 +35,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 

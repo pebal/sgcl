@@ -14,7 +14,8 @@
 // rule. A difference aborts.
 //
 //   sh tests/fuzz/run.sh tests/crypto/fuzz/bcrypt_fuzz.cpp 300
-#include "sgcl/crypto/crypto.h"
+#include <sgcl/crypto/crypto.h>
+#include <src/crypto/detail/bcrypt.h>   // the text form of a hash read (the library's, DESIGN 571)
 
 #include <cstdio>
 #include <cstdlib>
@@ -31,14 +32,14 @@ namespace {
         }
     }
 
-    slice<const byte> view(const uint8_t* p, size_t n) {
-        return slice<const byte>(reinterpret_cast<const byte*>(p), n);
+    span<const byte> view(const uint8_t* p, size_t n) {
+        return span<const byte>(reinterpret_cast<const byte*>(p), n);
     }
 }
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     if (size != 0 && data[0] == '$') {
-        slice<const char> text(reinterpret_cast<const char*>(data), size);
+        const std::string_view text(reinterpret_cast<const char*>(data), size);
         crypto::detail::BcryptHash parsed;
         auto r = crypto::detail::bcrypt_parse(text, parsed);
         if (!r) {
@@ -47,11 +48,11 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         }
         string again = crypto::detail::bcrypt_format(parsed.cost, parsed.salt, parsed.hash);
         crypto::detail::BcryptHash second;
-        check(bool(crypto::detail::bcrypt_parse(slice<const char>(again.data(), again.size()), second)), "a hash written is not read");
+        check(bool(crypto::detail::bcrypt_parse(again.as_string_view(), second)), "a hash written is not read");
         check(second.cost == parsed.cost && std::memcmp(second.salt, parsed.salt, 16) == 0 && std::memcmp(second.hash, parsed.hash, 23) == 0,
               "a hash written is read otherwise");
         if (parsed.cost <= 5) {
-            auto v = crypto::bcrypt::verify("password", string(text.data(), text.size()));
+            auto v = crypto::bcrypt::verify(crypto::secret_text("password").as_span(), string(text.data(), text.size()));
             check(v || v.error().code() == crypto::errc::authentication, "verify of a hash read");
         }
         return 0;
@@ -65,7 +66,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     check(bool(crypto::bcrypt::verify(view(data, size), *h)), "verify of its own hash");
     std::string longer(reinterpret_cast<const char*>(data), size);
     longer += 'x';
-    bool same = bool(crypto::bcrypt::verify(slice<const byte>(reinterpret_cast<const byte*>(longer.data()), longer.size()), *h));
+    bool same = bool(crypto::bcrypt::verify(span<const byte>(reinterpret_cast<const byte*>(longer.data()), longer.size()), *h));
     check(same == (size >= 72), "the 72-byte rule");
     return 0;
 }

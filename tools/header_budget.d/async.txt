@@ -1,0 +1,55 @@
+# The async module's headers (tools/header_budget.py; DESIGN 571 addendum, 572)
+check sgcl/async.h sgcl/async/**.h
+
+# The inline rule (DESIGN 572): bodies over 3 lines that stay (tools/move_bodies.d/async.py: KEEP)
+inline sgcl/async/detail/scheduler_core.h _push_local                # the worker's push of a task made ready, inlined into every enqueue (enqueue_on_workers)
+inline sgcl/async/detail/scheduler_core.h _wake_one_if_none_looking  # the test after every enqueue and the first frame of a batch (_gather): a load and a branch, the wake itself a call
+inline sgcl/async/coroutine.h resume                      # task<void>'s first run by hand (an explicit specialization): the body task<T>::resume has as a template, per co_await of a task
+inline sgcl/async/coroutine.h _start                      # task<void>'s start: per spawn and co_await, as task<T>'s (a template); the enqueue inline behind it (_push_local)
+inline sgcl/async/wait_group.h add                         # wait_group's add: the count's fetch_add per task added, the state's layout frozen for it (LAYOUT_STATES)
+
+# Budget rows (Apple clang 21, libc++, arm64; -std=c++20, nothing defined): tools/header_budget.py --rows after the include
+# diet of the module, 2026-10-13 (the most preprocessed lines: measured + 5%; the most CPU milliseconds of a parse:
+# measured x1.5, the least of three runs, on a loaded machine). A row is raised only with the reason in the commit
+sgcl/async.h                                      115400   1450
+sgcl/async/async.h                                115400   1500
+sgcl/async/barrier.h                              100500   1150
+sgcl/async/blocking.h                             102400   1150
+sgcl/async/broadcast.h                            100100   1100
+sgcl/async/cache_load.h                           101900   1150
+sgcl/async/channel.h                               99600   1100
+sgcl/async/circuit_breaker.h                      100500   1150
+sgcl/async/condition_variable.h                    99800   1150
+sgcl/async/coroutine.h                             67000    700
+sgcl/async/debounce.h                             101600   1200
+sgcl/async/delay_queue.h                          101500   1150
+sgcl/async/event.h                                 99700   1100
+sgcl/async/every.h                                101100   1150
+sgcl/async/executor.h                              97100   1100
+sgcl/async/family.h                                51800    550   # DESIGN 791 (families-async-txt): the seven tags of async; core/family.h for families and req::declares (49284 lines, 364 ms measured 2026-10-28, + 5%, x1.5)
+sgcl/async/generator.h                             67100    700
+sgcl/async/mutex.h                                 99700   1100
+sgcl/async/once.h                                  99700   1150
+sgcl/async/operation.h                              51900   450   # DESIGN 744 (fix round 2026-10-26): <span> through core/aliases.h (the `span` alias), included here without slice.h or <ranges>; 49364 lines measured (44887 before)
+sgcl/async/parallel.h                              98400   1050
+sgcl/async/pool.h                                 102400   1200
+sgcl/async/promise.h                              100000   1150
+sgcl/async/rate_limiter.h                         101300   1200
+sgcl/async/reactor.h                              100500   1200
+sgcl/async/retry.h                                101300   1200
+sgcl/async/run.h                                  103700   1250
+sgcl/async/scheduler.h                             96900   1050
+sgcl/async/select.h                               100000   1150
+sgcl/async/semaphore.h                             99800   1100
+sgcl/async/shared_mutex.h                         100000   1150
+sgcl/async/signal.h                               102900   1150
+sgcl/async/singleflight.h                         101800   1150
+sgcl/async/stop_token.h                           100700   1150
+sgcl/async/supervisor.h                           102800   1200
+sgcl/async/task_group.h                           101200   1200
+sgcl/async/task_local.h                            67100    700
+sgcl/async/timeout.h                              101300   1200
+sgcl/async/timer.h                                100500   1150
+sgcl/async/wait_group.h                            99700   1150
+sgcl/async/watch.h                                100000   1150
+sgcl/async/when.h                                  99700   1150

@@ -18,7 +18,7 @@ hand).
 
 | Parameter | Description |
 |---|---|
-| `name` | the command's name on the command line: not empty, not beginning with `-` |
+| `name` | the command's name on the command line: not empty, not beginning with `-`, of letters, digits and `_ - . / +` of ASCII alone (a word every shell reads as it is: the [completion scripts](completion_script.md) put it where a shell would expand anything else) |
 | `command` | its description; it outlives the parse |
 
 ## Return value
@@ -31,12 +31,13 @@ Linear in the number of commands added so far: the name is checked against them.
 
 ## Exceptions
 
-`std::invalid_argument` when the name is empty or begins with `-`, and when a command of the name was added already.
+`std::invalid_argument` when the name is empty, begins with `-` or holds another character than a letter, a digit and
+`_ - . / +` of ASCII, and when a command of the name was added already.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -52,7 +53,7 @@ int main() {
     auto r = root.parse(vector<string>{"-v", "serve", "-port", "9090"});
     println("{} {} {} {}", bool(r), verbose, serve.chosen(), port);
     println("{}", root.parse(vector<string>{"stop"}).error().path());
-    vector<string> lines(root.usage().split('\n'));
+    vector<string> lines(from_range, root.usage().split('\n'));
     for (const string& line : lines.as_slice(1)) {
         if (!line.empty()) {
             println("{}", line);

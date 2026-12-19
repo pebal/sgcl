@@ -8,7 +8,12 @@ optional<entry> find(const ssh::public_key& key) const noexcept;
 
 The line of a key: a plain key's own line (one without `cert-authority`), or, for a certificate whose signature
 verifies, the `cert-authority` line of the authority that signed it. Whether the certificate holds for a user is
-[allows](allows.md)'s to decide; the options are the program's to apply.
+[allows](allows.md)'s to decide, and the line `allows` lets a user in by is this one, carried in its
+[authorization](../authorization/README.md), whose options the server applies. The first such line of the file is
+given, as written, also a refused one: a line whose options sshd(8)'s parser refuses (a name it does not know, a flag
+given a value, an option without its value, a second `from=`, `command=` or `principals=`, a value it does not read;
+the list is [allows](allows.md)'), by which `allows` lets no one in, and a server given it in an authorization lets no
+one in either.
 
 ## Parameters
 
@@ -31,8 +36,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/ssh.h"
+#include <sgcl/io.h>
+#include <sgcl/net/ssh.h>
 
 using namespace sgcl;
 

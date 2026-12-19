@@ -3,11 +3,11 @@
 # sgcl::io::chmod, async_chmod
 
 ```cpp
-#include "sgcl/io/fs.h"   // or "sgcl/io.h"
+#include <sgcl/io/fs.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
-    expected<void, error> chmod(const string& path, permissions p) noexcept;    // (1)
-    async::task<expected<void, error>> async_chmod(const string& path,          // (2)
+    expected<void, error> chmod(string_view path, permissions p) noexcept;    // (1)
+    async::task<expected<void, error>> async_chmod(const string& path,        // (2)
                                                  permissions p) noexcept;
 }
 ```
@@ -40,13 +40,13 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::write_file("deploy.sh", "#!/bin/sh\n");
-    (void)io::chmod("deploy.sh", io::permissions(0755));
+    io::write_file("deploy.sh", "#!/bin/sh\n");
+    io::chmod("deploy.sh", io::permissions(0755));
     println("{:o}", unsigned(io::stat("deploy.sh")->mode));
     println("{}", io::chmod("none.sh", io::permissions::all).error().message());
 }

@@ -24,8 +24,8 @@
 // sgcl1 (grain 1: an index a claim), sgcltask (the sgcl loops called inside
 // a task). The lanes of sgcl are the scheduler's workers, one per core by
 // default (SGCL_WORKERS).
-#include "benchmarks/common.h"
-#include "sgcl/async.h"
+#include <benchmarks/common.h>
+#include <sgcl/async.h>
 
 #include <algorithm>
 #include <atomic>

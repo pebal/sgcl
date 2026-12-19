@@ -29,11 +29,11 @@
 // harnesses' settings or of the messages:
 //
 //   tests_net --gtest_also_run_disabled_tests --gtest_filter=TlsFuzzSeeds.*
-#include "tests/types.h"
-#include "tests/source_root.h"
+#include <tests/types.h>
+#include <tests/source_root.h>
 
-#include "tests/net/fuzz/tls_fuzz_settings.h"
-#include "tests/net/tls12_server.h"
+#include <tests/net/fuzz/tls_fuzz_settings.h>
+#include <tests/net/tls12_server.h>
 
 #include <fstream>
 #include <string>
@@ -43,7 +43,7 @@ namespace {
     namespace tls = sgcl::net::tls::detail;
     using bytes_t = std::vector<uint8_t>;
 
-    bytes_t of(const sgcl::slice<const sgcl::byte>& s) {
+    bytes_t of(sgcl::span<const sgcl::byte> s) {
         auto p = reinterpret_cast<const uint8_t*>(s.data());
         return bytes_t(p, p + s.size());
     }
@@ -286,7 +286,8 @@ TEST(TlsFuzzSeeds, DISABLED_Write) {
     write("tls_ticket", "session_ticket", ticket);
     std::vector<sgcl::byte> content;
     tls::Builder w(content);
-    tls::write_ticket_content(w, s->cipher, s->received_ms, s->lifetime, s->age_add, *s->psk, sgcl::crypto::x509::chain());
+    const uint8_t trust[tls::TicketTrustSize] = {};   // the fuzz server's settings: no trust set
+    tls::write_ticket_content(w, s->cipher, s->received_ms, s->lifetime, s->age_add, *s->psk, sgcl::crypto::x509::chain(), trust);
     bytes_t c = {1};
     c.insert(c.end(), reinterpret_cast<const uint8_t*>(content.data()), reinterpret_cast<const uint8_t*>(content.data()) + content.size());
     write("tls_ticket", "session_content", c);
@@ -296,7 +297,7 @@ TEST(TlsFuzzSeeds, DISABLED_Write) {
     chain.push_back(sgcl::crypto::x509::certificate::parse(tls::bytes_of(der.data(), der.size())).value());
     std::vector<sgcl::byte> with_chain;
     tls::Builder w2(with_chain);
-    tls::write_ticket_content(w2, 0x1302, tls_fuzz::Now, 3600, 7, *s->psk, chain);
+    tls::write_ticket_content(w2, 0x1302, tls_fuzz::Now, 3600, 7, *s->psk, chain, trust);
     bytes_t c2 = {1};
     c2.insert(c2.end(), reinterpret_cast<const uint8_t*>(with_chain.data()), reinterpret_cast<const uint8_t*>(with_chain.data()) + with_chain.size());
     write("tls_ticket", "content_with_chain", c2);
@@ -400,4 +401,101 @@ TEST(TlsFuzzSeeds, DISABLED_WriteEch) {
         }
         write("tls_ech", c.name, input(uint8_t(2 | c.server_mode << 2), t.client));
     }
+}
+
+namespace {
+    // The messages of a step's sends and its change_cipher_spec records
+    // (the pseudo-message 0xFF, tls_fuzz::ChangeCipherSpec), in order
+    std::vector<bytes_t> events(const tls::Step& step) {
+        std::vector<bytes_t> out;
+        for (auto& a : step.actions) {
+            if (a.kind == tls::Action::Kind::send) {
+                for (auto& m : split(of(step.bytes(a)))) {
+                    out.push_back(m);
+                }
+            } else if (a.kind == tls::Action::Kind::change_cipher_spec) {
+                out.push_back(bytes_t{tls_fuzz::ChangeCipherSpec, 0, 0, 0});
+            }
+        }
+        return out;
+    }
+
+    const tls::Step& deliver(tls::ClientHandshake& c, const bytes_t& m) {
+        return m[0] == tls_fuzz::ChangeCipherSpec ? c.change_cipher_spec() : c.feed(tls::bytes_of(m.data(), m.size()));
+    }
+
+    const tls::Step& deliver(tls::ServerHandshake& s, const bytes_t& m) {
+        return m[0] == tls_fuzz::ChangeCipherSpec ? s.change_cipher_spec() : s.feed(tls::bytes_of(m.data(), m.size()));
+    }
+}
+
+// The server harness's TLS 1.2 (modes 8 to 15): the client's messages and
+// change_cipher_spec records of a full handshake (8), one resumed by the
+// fixed 1.2 session's ticket (10), one with a client certificate (12), and
+// a renegotiation after a full one (its ClientHello again); the messages
+// harness: 1.2's ClientHello, ClientKeyExchange and CertificateStatus; the
+// ticket harness: the fixed 1.2 session's ticket and its content
+TEST(TlsFuzzSeeds, DISABLED_WriteServer12) {
+    struct Case {
+        uint8_t mode;
+        const char* name;
+        bool session, renegotiate;
+    };
+    for (Case c : {Case{8, "tls12_full", false, false}, Case{10, "tls12_resumed", true, false}, Case{12, "tls12_client_certificate", false, false},
+                   Case{8, "tls12_renegotiation", false, true}}) {
+        SCOPED_TRACE(c.name);
+        tls_fuzz::ClientEntropy ce;
+        tls::ClientHandshake client(tls_fuzz::tls12_server_client_settings(c.session), ce.entropy(), tls_fuzz::clock());
+        tls_fuzz::ServerEntropy se;
+        tls::ServerHandshake server(tls_fuzz::server_settings(c.mode), se.entropy(), tls_fuzz::clock());
+        std::vector<bytes_t> sent, to_server = events(client.start()), to_client;
+        std::vector<bytes_t> from_server;
+        for (int round = 0; round < 10 && (!to_server.empty() || !to_client.empty()); ++round) {
+            for (auto& m : to_server) {
+                sent.push_back(m);
+                for (auto& r : events(deliver(server, m))) {
+                    to_client.push_back(r);
+                }
+            }
+            to_server.clear();
+            for (auto& m : to_client) {
+                from_server.push_back(m);
+                for (auto& r : events(deliver(client, m))) {
+                    to_server.push_back(r);
+                }
+            }
+            to_client.clear();
+        }
+        ASSERT_TRUE(client.established() && server.established());
+        EXPECT_EQ(server.result().version, tls::Tls12);
+        EXPECT_EQ(server.result().resumed, c.session);
+        EXPECT_EQ(client.result().certificate_sent, c.mode == 12);
+        if (c.renegotiate) {
+            sent.push_back(sent.front());
+        }
+        write("tls_server", c.name, input(c.mode, sent));
+        if (c.mode == 8 && !c.renegotiate) {
+            write("tls_messages", "tls12-ClientHello", sent.front());
+            write("tls_messages", "tls12-ClientKeyExchange", first_of(sent, tls::HandshakeType::client_key_exchange));
+        }
+    }
+    // CertificateStatus (RFC 6066 §8) of the length of a short response
+    write("tls_messages", "tls12-CertificateStatus", bytes_t{22, 0, 0, 9, 1, 0, 0, 5, 0x30, 0x03, 0x02, 0x01, 0x00});
+    // the ticket harness: the 1.2 ticket as a client offers it (even mode),
+    // and its content to be sealed (odd)
+    auto session = tls_fuzz::server_session12();
+    bytes_t ticket = {0};
+    auto t = reinterpret_cast<const uint8_t*>(session->ticket.data());
+    ticket.insert(ticket.end(), t, t + session->ticket.size());
+    write("tls_ticket", "tls12_ticket", ticket);
+    std::vector<sgcl::byte> content;
+    tls::Builder w(content);
+    const uint8_t trust[tls::TicketTrustSize] = {};
+    const char name[] = "example.test";
+    tls::write_ticket_content12(w, session->cipher, session->received_ms, session->lifetime, *session->psk, sgcl::crypto::x509::chain(), trust, session->group,
+                                tls::bytes_of(name, 12));
+    bytes_t sealed = {1};
+    auto c = reinterpret_cast<const uint8_t*>(content.data());
+    sealed.insert(sealed.end(), c, c + content.size());
+    write("tls_ticket", "tls12_content", sealed);
 }

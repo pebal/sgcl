@@ -38,9 +38,9 @@ containers of the library and of `std`; otherwise what they throw.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 using namespace sgcl;
 

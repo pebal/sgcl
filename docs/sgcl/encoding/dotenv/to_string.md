@@ -29,8 +29,8 @@ Linear in the size of the entries.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -54,5 +54,5 @@ EMPTY=
 ## See also
 
 - [parse](parse.md)
-- [save](save.md)
+- [save](../mixin/file_format/save.md)
 - [sgcl::encoding::dotenv](README.md)

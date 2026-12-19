@@ -37,8 +37,8 @@ This vector is never changed, so an exception leaves it as it was; no new vector
 ## Example
 
 ```cpp
-#include "sgcl/immutable.h"
-#include "sgcl/io.h"
+#include <sgcl/immutable.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -47,7 +47,7 @@ int main() {
     auto bonus = scores.update(1, [](int s) { return s + 5; });
     println("{} {}", scores[1], bonus[1]);
     try {
-        (void)scores.update(3, [](int s) { return s + 5; });
+        scores.update(3, [](int s) { return s + 5; });
     } catch (const out_of_range& e) {
         println("{}", e.what());
     }

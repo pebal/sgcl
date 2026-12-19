@@ -3,19 +3,24 @@
 # sgcl::encoding::xml::reader::operator=
 
 ```cpp
-reader& operator=(reader&& other) = default;    // (1)
-reader& operator=(const reader&) = delete;      // (2)
+reader& operator=(const reader& other) noexcept;    // (1), implicitly declared
+reader& operator=(reader&& other) noexcept;         // (2), implicitly declared
 ```
 
-1. Takes the reading of `other` over, where it is; what this reader read before is dropped, and `other` is left to
-   be destroyed or assigned to.
-2. A reader is not copied: two readers would take turns at one stream.
+Makes this handle one of the reader `other` holds — one position, one token peeked, one error, shared — or an empty
+one when `other` is empty.
+
+1. `other` keeps the reader: the two handles share it.
+2. The same; `other` stays the same reader, a move of the word being a copy.
+
+The reader this handle held before is not read through it any more; other handles may still read it, and a reader no
+handle holds is left to the collector, the rest of its input not read.
 
 ## Parameters
 
 | Parameter | Description |
 |---|---|
-| `other` | the reader taken over |
+| `other` | the handle whose reader this one takes |
 
 ## Return value
 
@@ -32,13 +37,13 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    encoding::xml::reader r("<a/>");
+    encoding::xml::reader r;
     for (string doc : {"<b>1</b>", "<c>2</c>"}) {
         r = encoding::xml::reader(doc);
         println(r.read()->to_string());
@@ -55,5 +60,6 @@ Output:
 
 ## See also
 
-- [(constructor)](xml-reader.md)
+- [(constructor)](xml-reader.md): a copy that shares the reader
+- [operator==](operator_cmp.md): whether two handles are one reader
 - [sgcl::encoding::xml::reader](README.md)

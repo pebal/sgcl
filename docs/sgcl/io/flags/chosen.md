@@ -9,7 +9,9 @@ bool chosen() const noexcept;
 Checks whether the last [parse](parse.md) of the description this one was added to as a command
 ([add_command](add_command.md)) chose it: the command line named it, its flags were read into its variables. Set
 before the command's own flags are read, so that a `-h` of the command, or an error in its flags, leaves it set and
-the program prints this command's [usage](usage.md). `false` for a description parsed on its own.
+the program prints this command's [usage](usage.md); cleared at the start of every parse, so that a parse that names
+no command, or fails before it or on the parent's required flags, leaves none chosen. `false` for a description parsed
+on its own.
 
 ## Parameters
 
@@ -30,7 +32,7 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

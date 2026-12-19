@@ -3,7 +3,7 @@
 # sgcl::encoding::little_endian::read_u32
 
 ```cpp
-static uint32_t read_u32(const slice<const byte>& at) noexcept;
+static uint32_t read_u32(span<const byte> at) noexcept;
 ```
 
 The number of 32 bits at the front of `at`, the low byte first: Go's `binary.LittleEndian.Uint32`. `at` holds at
@@ -31,8 +31,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

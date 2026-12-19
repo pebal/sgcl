@@ -3,7 +3,7 @@
 # sgcl::crypto::blake3::update
 
 ```cpp
-void update(const slice<const byte>& data) noexcept;
+void update(span<const byte> data) noexcept;
 ```
 
 Hashes the bytes of `data` in, after everything hashed before: an input fed in pieces of any length has the output of
@@ -11,8 +11,8 @@ the whole. The whole chunks of `data` that more input follows are hashed straigh
 subtrees joined; the chunk at the end waits in the hasher, since the last chunk and the last two subtrees are joined
 otherwise when they are the root, and only the next call or the output tells which they are.
 
-The text forms — a `string`, a text slice, a literal, a C string, a `std::string_view` — and a `std::span` of bytes
-are the mixin's ([hash::mixin::hasher](../../hash/mixin/hasher/README.md)).
+The text forms — a `string`, a text slice, a literal, a C string, a `std::string_view` — and a `span<byte>` are the
+mixin's ([hash::mixin::hasher](../../hash/mixin/hasher/README.md)).
 
 ## Parameters
 
@@ -35,9 +35,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

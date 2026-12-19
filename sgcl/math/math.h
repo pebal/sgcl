@@ -10,17 +10,36 @@
 // small algebra of a 3D scene (algebra.h), interpolation and easing
 // (interpolation.h), Bézier curves (bezier.h), the Fourier transform
 // (fft.h), binary floating point of any precision (big_float.h) and
-// statistics: accumulators, a t-digest, histograms (statistics.h).
+// statistics: accumulators, a t-digest, histograms (statistics.h); the
+// order of a graph of dependencies and its strongly connected components
+// (graph.h); dense linear algebra: matrices, LU, Cholesky, QR, SVD and
+// eigenproblems (linalg.h); special functions (special.h), probability
+// distributions (distributions.h) and statistical tests (hypothesis.h);
+// roots, minima and least squares (optimize.h); integrals and ODEs
+// (integrate.h); the families of the module's types, tags with their
+// contracts (family.h), and the providers of their shared code (math/mixin/).
 #pragma once
 
-#include "algebra.h"
-#include "bezier.h"
-#include "big_float.h"
-#include "big_integer.h"
-#include "decimal.h"
-#include "fft.h"
-#include "geometry.h"
-#include "interpolation.h"
-#include "random.h"
-#include "rational.h"
-#include "statistics.h"
+// IWYU pragma: begin_exports (the module's umbrella: every header it includes is its API)
+#include <sgcl/math/algebra.h>
+#include <sgcl/math/bezier.h>
+#include <sgcl/math/big_float.h>
+#include <sgcl/math/big_integer.h>
+#include <sgcl/math/decimal.h>
+#include <sgcl/math/distributions.h>
+#include <sgcl/math/error.h>
+#include <sgcl/math/family.h>
+#include <sgcl/math/fft.h>
+#include <sgcl/math/geometry.h>
+#include <sgcl/math/graph.h>
+#include <sgcl/math/hypothesis.h>
+#include <sgcl/math/integrate.h>
+#include <sgcl/math/interpolation.h>
+#include <sgcl/math/linalg.h>
+#include <sgcl/math/money.h>
+#include <sgcl/math/optimize.h>
+#include <sgcl/math/random.h>
+#include <sgcl/math/rational.h>
+#include <sgcl/math/special.h>
+#include <sgcl/math/statistics.h>
+// IWYU pragma: end_exports

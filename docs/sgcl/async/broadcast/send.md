@@ -16,8 +16,10 @@ A value nobody subscribes to is dropped.
 2. Sends `value`, moved.
 
 Many threads and tasks may send at once; each subscription sees the values in the order their positions were taken.
-A send never waits for a subscriber. It waits only when the position a lap before is not committed yet, for a
-sender between its reservation and its store: a few instructions.
+A send never waits for a subscriber. It waits only when the senders are a ring ahead of the commit point, the
+position a lap before its own not committed yet, for a sender between its reservation and its store: a few
+instructions. It waits before it takes a position, holding none, pausing at first and then giving up its processor
+at every round, so that a sender the system took off its core is not kept from one.
 
 ## Parameters
 
@@ -31,7 +33,7 @@ sender between its reservation and its store: a few instructions.
 
 ## Complexity
 
-Linear in the number of subscriptions: the node allocated, an atomic add, a store and the commit, then a walk over
+Linear in the number of subscriptions: the node allocated, a load and a compare-exchange, a store and the commit, then a walk over
 the subscriptions, a load each, to wake the ones that wait.
 
 ## Exceptions
@@ -40,11 +42,17 @@ the subscriptions, a load each, to wake the ones that wait.
   cannot be started.
 - What the copy (1) or the move constructor of `T` throws, before anything is sent.
 
+## Notes
+
+In a destructor the collector runs (a member of garbage, a local of an abandoned task), on a broadcast that dies in
+the same sweep, `send(v)` gives `false`, as on a closed broadcast: nothing of its state is read ([the rules of
+core](../../core/README.md#the-rules), rule 5).
+
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

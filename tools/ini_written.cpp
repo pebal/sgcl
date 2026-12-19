@@ -6,7 +6,7 @@
 // sections, in the corpus form ("#%%% written N" before each) that
 // tools/ini_oracle.py reads (its header says how the two are run): so that
 // configparser reads what the writer writes as the sections written.
-#include "sgcl/encoding/ini.h"
+#include <sgcl/encoding/ini.h>
 
 #include <cstdio>
 #include <random>
@@ -33,7 +33,7 @@ int main() {
                 v = v.set(name, "only", "1").erase(name, "only");
             }
         }
-        std::printf("#%%%%%% written %d\n%s", i, std::string(v.to_string().view()).c_str());
+        std::printf("#%%%%%% written %d\n%s", i, std::string(v.to_string().as_string_view()).c_str());
     }
     std::printf("#%%%%%% end\n");
 }

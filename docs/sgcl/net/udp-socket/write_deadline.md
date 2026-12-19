@@ -3,11 +3,11 @@
 # sgcl::net::udp::socket::write_deadline
 
 ```cpp
-time_point write_deadline() const noexcept;
+time_point write_deadline() const;
 ```
 
 Returns the deadline of the sends, set by [set_write_deadline](set_write_deadline.md) or
-[set_deadline](set_deadline.md); `time_point()` when there is none.
+[set_deadline](../mixin/datagram_socket/set_deadline.md); `time_point()` when there is none.
 
 ## Parameters
 
@@ -23,14 +23,14 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;

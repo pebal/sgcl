@@ -7,8 +7,9 @@ bool empty() const noexcept;
 ```
 
 Checks whether the string has no characters. The empty string is null, the word without an object: a string made of
-no characters, from whichever source (an empty literal, an empty view, `(0, c)`, a `substr` past the last character,
-the `trim` of white space), allocates nothing and is that null word, so the check is a test of the word.
+no characters, from whichever source (an empty literal, an empty view, `(0, c)`, an empty slice such as a `substr`
+past the last character or the `trim` of white space), allocates nothing and is that null word, so the check is a
+test of the word.
 
 ## Parameters
 
@@ -29,8 +30,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

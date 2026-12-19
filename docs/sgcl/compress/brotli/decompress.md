@@ -3,9 +3,8 @@
 # sgcl::compress::brotli::decompress
 
 ```cpp
-static expected<vector<byte>, error> decompress(const slice<const byte>& data) noexcept;    // (1)
-static expected<vector<byte>, error> decompress(const slice<const byte>& data,              // (2)
-                                                const limits& l) noexcept;
+static expected<vector<byte>, error> decompress(span<const byte> data) noexcept;                     // (1)
+static expected<vector<byte>, error> decompress(span<const byte> data, const limits& l) noexcept;    // (2)
 ```
 
 Decompresses a whole brotli stream at once, to its last meta-block: metadata meta-blocks passed over, stored ones
@@ -16,6 +15,15 @@ for one).
 
 1. With the default [limits](../limits.md).
 2. With the limits given.
+
+## How it works
+
+The output is decoded into one vector, sized at first by a guess and doubled as the data needs. The vector returned
+keeps a capacity of at most the largest of twice its size, 8 times the input and 4 KiB, and up to a sixteenth more for
+the allocator's size classes: a room past that (a first room of more than a hundred kilobytes past a short result) is
+given back at the return, by one copy of the result into a block of its size, and within it nothing is copied. Ordinary
+data stays within it: a megabyte decompressed from text or from noise is returned with no copy. A result of a few
+kilobytes, decoded into the first room, is copied once: a few kilobytes.
 
 ## Parameters
 
@@ -43,8 +51,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -61,7 +69,7 @@ Output:
 
 ```text
 a message
-offset 14: brotli: bytes after the end of the stream
+offset 11: brotli: bytes after the end of the stream
 ```
 
 ## See also

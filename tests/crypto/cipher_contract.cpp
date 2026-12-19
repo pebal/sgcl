@@ -8,9 +8,17 @@
 // written (the output zeroed, in place too); a broken contract is an
 // exception of its kind; keys are move-only, zeroed when destroyed and when
 // moved from, and unusable after a move; the nonce counter never repeats.
-#include "cipher_test.h"
+#include <tests/crypto/cipher_test.h>
+#include <tests/crypto/stack_search.h>
 
+#include <sgcl/crypto/detail/chacha_core.h>
+#include <sgcl/crypto/detail/poly1305.h>
+
+#include <array>
+#include <cstdio>
+#include <cstring>
 #include <new>
+#include <set>
 #include <type_traits>
 
 using namespace cipher_test;
@@ -266,21 +274,21 @@ TEST(CryptoContract_Tests, OutputTooSmallOrOverlappingThrows) {
     EXPECT_THROW((void)g.open_to(small2, nonce, sealed), std::length_error);
     // shifted by a byte either way: not in place and not apart
     bytes buf(100);
-    EXPECT_THROW(g.seal_to(slice<std::byte>(buf.data() + 1, 60), nonce, slice<const std::byte>(buf.data(), 40)), std::invalid_argument);
-    EXPECT_THROW(g.seal_to(slice<std::byte>(buf.data(), 60), nonce, slice<const std::byte>(buf.data() + 1, 40)), std::invalid_argument);
+    EXPECT_THROW(g.seal_to(span<byte>(buf.data() + 1, 60), nonce, span<const byte>(buf.data(), 40)), std::invalid_argument);
+    EXPECT_THROW(g.seal_to(span<byte>(buf.data(), 60), nonce, span<const byte>(buf.data() + 1, 40)), std::invalid_argument);
     std::memcpy(buf.data() + 1, sealed.data(), sealed.size());
-    EXPECT_THROW((void)g.open_to(slice<std::byte>(buf.data(), 40), nonce, slice<const std::byte>(buf.data() + 1, 56)), std::invalid_argument);
+    EXPECT_THROW((void)g.open_to(span<byte>(buf.data(), 40), nonce, span<const byte>(buf.data() + 1, 56)), std::invalid_argument);
     // exactly in place and exactly apart are fine
-    EXPECT_EQ(g.seal_to(slice<std::byte>(buf.data(), 56), nonce, slice<const std::byte>(buf.data(), 40)), 56u);
-    EXPECT_EQ(g.seal_to(slice<std::byte>(buf.data() + 40, 56), nonce, slice<const std::byte>(buf.data(), 40)), 56u);
+    EXPECT_EQ(g.seal_to(span<byte>(buf.data(), 56), nonce, span<const byte>(buf.data(), 40)), 56u);
+    EXPECT_EQ(g.seal_to(span<byte>(buf.data() + 40, 56), nonce, span<const byte>(buf.data(), 40)), 56u);
     // the streams
     crypto::aes_ctr ctr(bytes(16), bytes(16));
     crypto::chacha20 ch(bytes(32), bytes(12));
     bytes in(20), out(19);
     EXPECT_THROW(ctr.xor_key_stream(out, in), std::length_error);
     EXPECT_THROW(ch.xor_key_stream(out, in), std::length_error);
-    EXPECT_THROW(ch.xor_key_stream(slice<std::byte>(buf.data() + 1, 20), slice<const std::byte>(buf.data(), 20)), std::invalid_argument);
-    EXPECT_THROW(ctr.xor_key_stream(slice<std::byte>(buf.data(), 20), slice<const std::byte>(buf.data() + 3, 20)), std::invalid_argument);
+    EXPECT_THROW(ch.xor_key_stream(span<byte>(buf.data() + 1, 20), span<const byte>(buf.data(), 20)), std::invalid_argument);
+    EXPECT_THROW(ctr.xor_key_stream(span<byte>(buf.data(), 20), span<const byte>(buf.data() + 3, 20)), std::invalid_argument);
 }
 
 // 2^32 blocks of keystream, then std::length_error, as Go panics
@@ -387,7 +395,7 @@ TEST(CryptoContract_Tests, SealRandomDrawsAFreshNonce) {
         ASSERT_EQ(a.size(), n + 24 + 16);
         EXPECT_NE(to_hex(a.data(), 24), to_hex(b.data(), 24));
         // the same as seal with the nonce it drew
-        auto again = x.seal(slice<const std::byte>(a.data(), 24), pt, aad);
+        auto again = x.seal(span<const byte>(a.data(), 24), pt, aad);
         EXPECT_EQ(to_hex(again), to_hex(a.data() + 24, a.size() - 24));
         auto opened = x.open_random(a, aad);
         ASSERT_TRUE(opened.has_value());
@@ -454,3 +462,167 @@ TEST(CryptoContract_Tests, ErrorValues) {
     EXPECT_EQ(ec.category().name(), std::string("crypto"));
     EXPECT_EQ(ec.message(), "invalid key");
 }
+
+#if defined(SGCL_TEST_STACK_WORDS)
+// The words of r and its powers r..r^4 as the four-block Poly1305 path
+// (src/crypto/detail/poly1305.cpp, namespace four: builds without a vector
+// path) holds them, limbs of 44, 44 and 42 bits with the upper two times 20:
+// the multiplication written again from that path's comment (h' = (h + m1)·
+// r^4 + ..., a product at 2^132 back times 20, the carries 44/44/42 with the
+// excess times 5), 20 words
+static std::set<uint64_t> four_block_power_words(uint64_t r0, uint64_t r1) {
+    using Wide = unsigned __int128;
+    constexpr uint64_t m44 = (uint64_t(1) << 44) - 1, m42 = (uint64_t(1) << 42) - 1;
+    struct Limbs {
+        uint64_t v0, v1, v2;
+    };
+    const Limbs r = {r0 & m44, (r0 >> 44 | r1 << 20) & m44, r1 >> 24};
+    std::set<uint64_t> words;
+    Limbs a = r;
+    for (int k = 0; k < 4; ++k) {
+        for (uint64_t w : {a.v0, a.v1, a.v2, a.v1 * 20, a.v2 * 20}) {
+            words.insert(w);
+        }
+        // a·r, as the path's mul_add and carry
+        const uint64_t s1 = a.v1 * 20, s2 = a.v2 * 20;
+        Wide d0 = Wide(r.v0) * a.v0 + Wide(r.v1) * s2 + Wide(r.v2) * s1;
+        Wide d1 = Wide(r.v0) * a.v1 + Wide(r.v1) * a.v0 + Wide(r.v2) * s2;
+        Wide d2 = Wide(r.v0) * a.v2 + Wide(r.v1) * a.v1 + Wide(r.v2) * a.v0;
+        Limbs b;
+        d1 += uint64_t(d0 >> 44);
+        b.v0 = uint64_t(d0) & m44;
+        d2 += uint64_t(d1 >> 44);
+        b.v1 = uint64_t(d1) & m44;
+        b.v2 = uint64_t(d2) & m42;
+        b.v0 += uint64_t(d2 >> 42) * 5;
+        b.v1 += b.v0 >> 44;
+        b.v0 &= m44;
+        a = b;
+    }
+    return words;
+}
+
+// What ChaCha20-Poly1305's seal, open and a failed open, and Poly1305 alone,
+// leave on the stack below the caller (the pages' "The state of a message";
+// DESIGN 588, 753), at a length of the first batch alone, one of the seal's
+// stitched steps with a tail, and many steps (Poly1305 alone at 8, 15, 16
+// and 40 blocks: the scalar blocks, the vector path's first count, and the
+// four-block path's at 40, from 24 blocks):
+// no 8-byte word of the key, of the one-time Poly1305 key (as drawn, and r
+// clamped with s1 = r1 + r1/4), no word of r or its powers in the four-block
+// path's limbs and, on NEON, no 16-byte row of the powers the vector path
+// keeps (the kernels read the initial state from the key's object after the
+// rounds; the frames of the vector and the four-block paths are wiped). In
+// every build the search runs in, the portable one included. Printed, not
+// asserted: a key's 32-bit word in both halves of a word (k·2^32 + k, a
+// lane pair of a vector of the initial state), the form of the vector
+// kernels' round state, which DESIGN 588 leaves unwiped. The search's own
+// control: a copy left in a stack array on purpose is found
+TEST(CryptoContract_Tests, ChachaPolyStackResidue) {
+    std::mt19937_64 rng(39);
+    namespace d = crypto::detail;
+    using Lanes = std::array<uint32_t, 4>;
+    for (size_t n : {size_t(64), size_t(1350), size_t(16384)}) {
+        const bytes key = random_bytes(rng, 32), nonce = random_bytes(rng, 12), pt = random_bytes(rng, n), aad = random_bytes(rng, 13);
+        // the key's words; the one-time key's as drawn; r clamped (RFC 8439
+        // §2.5.1) with s1 = r1 + r1/4, the words of the scalar step
+        std::set<uint64_t> key_words, otk_words, r_words, key_pairs;
+        std::set<Lanes> rows;
+        for (size_t i = 0; i < 32; i += 8) {
+            key_words.insert(d::load_le64(u8(key) + i));
+        }
+        for (size_t i = 0; i < 32; i += 4) {
+            const uint64_t k = d::load_le32(u8(key) + i);
+            key_pairs.insert(k << 32 | k);
+        }
+        d::ChachaState s;
+        d::chacha_load(s, u8(key), u8(nonce));
+        unsigned char otk[64];
+        d::chacha_block(s, 0, otk);
+        for (size_t i = 0; i < 32; i += 8) {
+            otk_words.insert(d::load_le64(otk + i));
+        }
+        const uint64_t r0 = d::load_le64(otk) & 0x0ffffffc0fffffffull, r1 = d::load_le64(otk + 8) & 0x0ffffffc0ffffffcull;
+        r_words.insert(r0);
+        r_words.insert(r1);
+        r_words.insert(r1 + (r1 >> 2));
+        const std::set<uint64_t> power_words = four_block_power_words(r0, r1);
+#if defined(SGCL_CRYPTO_NEON)
+        // the rows of the vector path's powers (the lanes hold them only
+        // where that path ran)
+        {
+            d::Poly1305 mac;
+            mac.init(otk);
+            const bytes some = random_bytes(rng, 16 * 16);
+            mac.blocks(u8(some), 16, 1);
+            for (auto& set : mac.lanes) {
+                for (auto& row : set) {
+                    Lanes v;
+                    std::memcpy(v.data(), &row, 16);
+                    rows.insert(v);
+                }
+            }
+            mac.finish(otk + 32);
+        }
+#endif
+        crypto::chacha20_poly1305 a(key);
+        bytes sealed(n + 16), opened(n), forged;
+        EXPECT_EQ(stack_search::left_by(key_words, [&] {
+            uint64_t copy[2] = {*key_words.begin(), *key_words.rbegin()};
+            __asm__ __volatile__("" : : "r"(copy) : "memory");
+        }), 2u);
+        const auto seal = [&] { (void)a.seal_to(sealed, nonce, pt, aad); };
+        const auto open = [&] { (void)a.open_to(opened, nonce, sealed, aad); };
+        const auto failed_open = [&] { (void)a.open_to(opened, nonce, forged, aad); };
+        const auto counts_of = [&](const auto& f) {
+            return std::array<size_t, 6>{stack_search::left_by(key_words, f), stack_search::left_by(otk_words, f), stack_search::left_by(r_words, f),
+                                         stack_search::left_by(power_words, f), stack_search::left_by(rows, f),         stack_search::left_by(key_pairs, f)};
+        };
+        seal();
+        forged = sealed;
+        forged[n] ^= std::byte(1);
+        const std::array<size_t, 6> counts[3] = {counts_of(seal), counts_of(open), counts_of(failed_open)};
+        const char* names[3] = {"seal", "open", "failed open"};
+        ASSERT_FALSE(a.open_to(opened, nonce, forged, aad));
+        ASSERT_TRUE(a.open_to(opened, nonce, sealed, aad));
+        ASSERT_TRUE(opened == pt);
+        for (int k = 0; k < 3; ++k) {
+            std::printf("[ residue  ] chacha20_poly1305 %zu bytes %s: key %zu of 4, one-time key %zu of 4, r %zu of 3, four-block powers %zu of %zu, power rows %zu of "
+                        "%zu; key words in pairs %zu of 8\n",
+                        n, names[k], counts[k][0], counts[k][1], counts[k][2], counts[k][3], power_words.size(), counts[k][4], rows.size(), counts[k][5]);
+            SCOPED_TRACE(names[k]);
+            EXPECT_EQ(counts[k][0], 0u);
+            EXPECT_EQ(counts[k][1], 0u);
+            EXPECT_EQ(counts[k][2], 0u);
+            EXPECT_EQ(counts[k][3], 0u);
+            EXPECT_EQ(counts[k][4], 0u);
+        }
+        // Poly1305 alone, init, update and finish under the search
+        if (n == 64) {
+            for (size_t blocks : {size_t(8), size_t(15), size_t(16), size_t(40)}) {
+                const bytes msg = random_bytes(rng, 16 * blocks);
+                unsigned char tag[16];
+                const auto alone = [&] {
+                    d::Poly1305 mac;
+                    mac.init(otk);
+                    mac.update(u8(msg), msg.size());
+                    mac.finish(tag);
+                };
+                const size_t left[4] = {stack_search::left_by(otk_words, alone), stack_search::left_by(r_words, alone), stack_search::left_by(power_words, alone),
+                                        stack_search::left_by(rows, alone)};
+                std::printf("[ residue  ] poly1305 %zu blocks: one-time key %zu of 4, r %zu of 3, four-block powers %zu of %zu, power rows %zu of %zu\n", blocks, left[0],
+                            left[1], left[2], power_words.size(), left[3], rows.size());
+                SCOPED_TRACE(blocks);
+                EXPECT_EQ(left[0], 0u);
+                EXPECT_EQ(left[1], 0u);
+                EXPECT_EQ(left[2], 0u);
+                EXPECT_EQ(left[3], 0u);
+            }
+        }
+    }
+}
+#else
+TEST(CryptoContract_Tests, ChachaPolyStackResidue) {
+    GTEST_SKIP() << "searched only in an optimized build without a sanitizer";
+}
+#endif

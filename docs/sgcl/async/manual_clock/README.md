@@ -3,7 +3,7 @@
 # sgcl::async::manual_clock
 
 ```cpp
-#include "sgcl/async/timer.h"   // or "sgcl/async.h"
+#include <sgcl/async/timer.h>   // or <sgcl/async.h>
 
 namespace sgcl::async {
     class manual_clock;
@@ -75,6 +75,7 @@ through its loop one lap per call, and what the test checks after each is settle
 | [uninstall](uninstall.md) | makes the steady clock the time again |
 | [advance](advance.md) | moves the time forward by a span, firing the timers due |
 | [advance_to](advance_to.md) | moves the time forward to a point, firing the timers due |
+| [run](run.md) | runs a task to its end, the time moved to each next timer while every task waits |
 
 ## Complexity
 
@@ -85,9 +86,9 @@ workers to settle.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;
@@ -135,3 +136,4 @@ true
   [timeout](../timeout.md): the timers it serves
 - [stop_source::stop_after](../stop_source/stop_after.md): a deadline through the clock
 - [with_timeout](../with_timeout.md): a race against the time, tested the same way
+- [net::simulated_network](../../net/simulated_network/README.md): a network on the manual time

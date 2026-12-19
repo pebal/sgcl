@@ -3,14 +3,14 @@
 # sgcl::crypto::x509::ocsp_response
 
 ```cpp
-#include "sgcl/crypto/x509_revocation.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/x509_revocation.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::x509 {
     class ocsp_response;
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::crypto::x509::ocsp_response` is an OCSP response (RFC 6960 §4.2): a responder's signed answer about the
 revocation of one or more certificates, read from DER, and verified for a certificate and its issuer. What a responder
@@ -68,8 +68,8 @@ must: the signer, the signature, the certificate, the times, the nonce.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -3,7 +3,7 @@
 # sgcl::txt::currency_display
 
 ```cpp
-#include "sgcl/txt/number.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/number.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     enum class currency_display : uint8_t {
@@ -30,9 +30,9 @@ names](names.md); without the locale's, the code.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
-#include "sgcl/txt/names/en.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
+#include <sgcl/txt/names/en.h>
 
 using namespace sgcl;
 

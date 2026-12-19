@@ -3,7 +3,7 @@
 # sgcl::net::tls::connect, async_connect
 
 ```cpp
-#include "sgcl/net/tls.h"
+#include <sgcl/net/tls.h>
 
 namespace sgcl::net::tls {
     expected<net::connection, io::error> connect(const string& address,                         // (1)
@@ -63,11 +63,11 @@ A server of the tree's test certificate (`tests/net/tls_testdata`: a leaf for lo
 and its client, which trusts that CA rather than the system's roots:
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
-#include "sgcl/net/tls.h"
+#include <sgcl/async.h>
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
+#include <sgcl/net/tls.h>
 
 using namespace sgcl;
 
@@ -75,7 +75,7 @@ async::task<> greet(net::listener incoming) {
     auto c = co_await incoming.async_accept();  // its handshake done
     if (c) {
         co_await c->async_write(string("hello over tls\n"));
-        co_await c->async_close();
+        if (auto done = co_await c->async_close(); !done) println("{}", done.error().message());
     }
 }
 
@@ -90,15 +90,15 @@ int main() {
     net::tls::config cfg;
     cfg.roots = crypto::x509::certificate_pool::from_pem(
         io::read_text("tests/net/tls_testdata/ca.pem"));
-    auto c = net::tls::connect("localhost:" + to_string(incoming.local_endpoint().port()), cfg);
+    auto c = net::tls::connect(incoming.local_endpoint().to_string(), cfg);
     if (!c) {
         eprintln("{}", c.error().message());
         return 1;
     }
     println("{}", **c->read_line());
-    c->close();
+    if (auto done = c->close(); !done) println("{}", done.error().message());
     serving.wait();
-    incoming.close();
+    if (auto done = incoming.close(); !done) println("{}", done.error().message());
 }
 ```
 
@@ -111,11 +111,11 @@ hello over tls
 A task that dials with the default config: the system's roots do not know the test CA, and the chain is refused.
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
-#include "sgcl/net/tls.h"
+#include <sgcl/async.h>
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
+#include <sgcl/net/tls.h>
 
 using namespace sgcl;
 
@@ -134,8 +134,8 @@ int main() {
         net::tls::identity(io::read_text("tests/net/tls_testdata/ecdsa.pem"),
                            crypto::read_secret("tests/net/tls_testdata/ecdsa.key"))};
     net::listener incoming = net::tls::listen("127.0.0.1:0", server_cfg);
-    async::run(dial("localhost:" + to_string(incoming.local_endpoint().port())));
-    incoming.close();
+    async::run(dial(incoming.local_endpoint().to_string()));
+    if (auto done = incoming.close(); !done) println("{}", done.error().message());
 }
 ```
 

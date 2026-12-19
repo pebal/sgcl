@@ -4,16 +4,13 @@
 
 ```cpp
 [[nodiscard]] expected<size_t, error>
-decrypt_oaep_to(const slice<byte>& out, hash_id id,                  // (1)
-                const slice<const byte>& ciphertext) const;
+decrypt_oaep_to(span<byte> out, hash_id id, span<const byte> ciphertext) const;           // (1)
 [[nodiscard]] expected<size_t, error>
-decrypt_oaep_to(const slice<byte>& out, hash_id id,                  // (2)
-                const slice<const byte>& ciphertext,
-                const slice<const byte>& label) const;
+decrypt_oaep_to(span<byte> out, hash_id id, span<const byte> ciphertext,                  // (2)
+                span<const byte> label) const;
 [[nodiscard]] expected<size_t, error>
-decrypt_oaep_to(const slice<byte>& out, hash_id id, hash_id mgf1,    // (3)
-                const slice<const byte>& ciphertext,
-                const slice<const byte>& label) const;
+decrypt_oaep_to(span<byte> out, hash_id id, hash_id mgf1, span<const byte> ciphertext,    // (3)
+                span<const byte> label) const;
 ```
 
 Writes the message of an OAEP ciphertext into `out`, the program's own buffer, which it clears with
@@ -58,8 +55,8 @@ Cubic in the bits of the modulus, as [sign_digest](sign_digest.md).
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

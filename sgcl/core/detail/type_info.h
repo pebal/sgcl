@@ -5,13 +5,18 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "cell_block.h"
-#include "frame_word.h"
-#include "page_info.h"
-#include "tracked.h"
-#include "weak_cell.h"
+#include <sgcl/core/detail/array_base.h>
+#include <sgcl/core/detail/cell_block.h>
+#include <sgcl/core/detail/frame_word.h>
+#include <sgcl/core/detail/page_info.h>
+#include <sgcl/core/detail/tracked.h>
+#include <sgcl/core/detail/types.h>
+#include <sgcl/core/detail/weak_cell.h>
 
-namespace sgcl::detail {
+#include <cstddef>
+#include <type_traits>
+
+namespace sgcl::inline v1::detail {
     template<class T>
     struct MayContainTracked {
         static constexpr size_t PointerSize = sizeof(RawPointer);

@@ -3,12 +3,15 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-#include "tests/types.h"
+#include <tests/types.h>
+#include <tests/common/eventually.h>
+#include <src/async/scheduler_hooks.h>   // scheduler_refused_test_hook
 
 using namespace sgcl::async;
 
 #include <atomic>
 #include <chrono>
+#include <system_error>
 #include <thread>
 #include <sys/resource.h>
 #include <sys/socket.h>
@@ -262,11 +265,7 @@ TEST(Reactor_Test, AWaitBetweenCancelAndCloseDoesNotPoisonTheNumber) {
     auto fresh = sgcl::async::readable(fd);
     [[maybe_unused]] auto n = ::write(q[1], "x", 1);
     auto waited = [](auto& ch) {
-        auto start = std::chrono::steady_clock::now();
-        while (!ch.is_set() && std::chrono::steady_clock::now() - start < 2s) {
-            std::this_thread::sleep_for(1ms);
-        }
-        return ch.is_set();
+        return test_wait::eventually([&] { return ch.is_set(); });   // a hang net (2 s before)
     };
     EXPECT_TRUE(waited(fresh));                                // signalled: the data is there
     auto later = sgcl::async::readable(fd);
@@ -330,16 +329,195 @@ TEST(Reactor_Test, TheThreadInItsWaitHoldsNothingOfWhatItWoke) {
     });
     std::this_thread::sleep_for(20ms);
     [[maybe_unused]] auto w = ::write(p.fd[1], "x", 1);
-    for (int i = 0; i < 5000 && !done.load(); ++i) {
-        std::this_thread::sleep_for(1ms);
-    }
+    (void)test_wait::eventually([&] { return done.load(); });
     ASSERT_TRUE(done.load());
-    bool gone = false;
-    for (int i = 0; i < 100 && !gone; ++i) {   // the frame's end and the reactor's wait a moment later
+    // the frame's end and the reactor's wait a moment later: a collection
+    // at each look until then, with a hang net (100 looks 5 ms apart
+    // before, which a loaded machine's worker could outlast)
+    EXPECT_TRUE(test_wait::eventually([] {
         std::this_thread::sleep_for(5ms);
         collector::clear_stack();
         collector::force_collect(true);
-        gone = InFrame::alive.load() == 0;
+        return InFrame::alive.load() == 0;
+    }));   // no other event, no stop(): the frame gone
+}
+
+namespace {
+    // The workers' start refused and counted (async::detail::
+    // scheduler_start_test_hook), as std::thread refuses one in a process
+    // at its limit of threads (EAGAIN)
+    std::atomic<int> refused_starts = {0};
+
+    bool refuse_and_count(unsigned) noexcept {
+        refused_starts.fetch_add(1);
+        return true;   // refused: the start throws what std::thread throws
     }
-    EXPECT_TRUE(gone);   // no other event, no stop(): the frame gone
+
+    // The first start refused, the later ones let through
+    bool refuse_once(unsigned) noexcept {
+        return refused_starts.fetch_add(1) == 0;
+    }
+
+    // The refused start held between its failure and the push of the frames
+    // it woke (scheduler_refused_test_hook) until the test lets it go
+    std::atomic<bool> in_window = {false};
+    std::atomic<bool> hold_window = {false};
+
+    void held_in_window() noexcept {
+        in_window = true;
+        const auto net = std::chrono::steady_clock::now() + test_wait::hang_net();
+        while (hold_window.load() && std::chrono::steady_clock::now() < net) {
+            std::this_thread::yield();
+        }
+    }
+
+    // The hooks cleared and the hold let go on every way out of a test, a
+    // failed ASSERT's included: a hook left installed would refuse the next
+    // test's start, a hold left set would keep a library thread spinning
+    struct ClearedHooks {
+        ClearedHooks() = default;
+        ClearedHooks(const ClearedHooks&) = delete;
+
+        ~ClearedHooks() {
+            sgcl::async::detail::scheduler_start_test_hook.store(nullptr);
+            sgcl::async::detail::scheduler_refused_test_hook.store(nullptr);
+            hold_window = false;
+        }
+    };
+
+    // A task suspended in its co_await of `ready` (a one-shot wait of the
+    // reactor), then the workers alone stopped: the scheduler's own stop,
+    // not scheduler::stop(), which stops the reactor's thread too and ends
+    // its waits. The state the stage close's tests_http reached once a task
+    // the stop's end of its waits had woken registered another, which started
+    // the reactor's thread again (DESIGN 1116)
+    sgcl::async::task<int> await_ready(sgcl::async::event ready, int fd, std::atomic<bool>& awaiting) {
+        awaiting = true;
+        co_await ready;
+        if (!sgcl::async::detail::EventAccess::ready(ready)) {
+            co_return -1;   // ended with nothing
+        }
+        char c = 0;
+        [[maybe_unused]] auto n = ::read(fd, &c, 1);
+        co_return c;
+    }
+}
+
+// DESIGN 1116 (the stage close's finding T): the reactor's thread ends a
+// one-shot wait (readable, writable, exited, a vnode's note) by closing its
+// channel, whose wake makes the waiting task ready. Where the workers are not
+// running and their start fails, the wake's std::system_error left
+// Reactor::_run and ended the program from the reactor's thread
+// ("terminating due to uncaught exception of type std::system_error"); now
+// the reactor's thread wakes quietly: the task is queued for the workers'
+// next start and runs then
+TEST(Reactor_Test, AReadinessWhereTheWorkersCannotStartQueuesItsTask) {
+    ClearedHooks cleared;
+    Pipe p;
+    auto ready = sgcl::async::readable(p.fd[0]);
+    std::atomic<bool> awaiting = {false};
+    auto t = sgcl::async::spawn(await_ready(ready, p.fd[0], awaiting));
+    ASSERT_TRUE(test_wait::eventually([&] { return awaiting.load(); }));
+    sgcl::async::detail::scheduler_instance().stop();   // the workers joined once the task's step ends: suspended in its co_await
+    ASSERT_GT(sgcl::async::detail::reactor_instance().live(), 0u) << "the reactor's thread runs on: the test's premise";
+    refused_starts = 0;
+    sgcl::async::detail::scheduler_start_test_hook.store(&refuse_and_count);
+    [[maybe_unused]] auto w = ::write(p.fd[1], "x", 1);   // the reactor's thread ends the wait; its wake cannot start the workers
+    EXPECT_TRUE(test_wait::eventually([&] { return refused_starts.load() > 0 && ready.is_set(); }));
+    sgcl::async::detail::scheduler_start_test_hook.store(nullptr);
+    EXPECT_FALSE(t.done());
+    (void)sgcl::async::scheduler::workers();
+    EXPECT_EQ(t.wait(), 'x');
+    sgcl::async::scheduler::stop();
+}
+
+// DESIGN 1116, round 1 (the review's D1): a start of the workers that fails
+// queues the frames it woke; when another thread's start ends between the
+// failure and the push, its workers find the queue empty and sleep. The
+// push used to wake nobody, so the task waited for an unrelated wake (in an
+// idle program, for good) though the workers ran. Now the push is followed
+// by a seq_cst fence and, the workers running, the wake of one. The
+// reactor's thread fails the start (refused once) and is held between the
+// failure and the push while this thread starts the workers and waits until
+// none of them looks for work; then the push: the task runs, with no other
+// enqueue in the test
+TEST(Reactor_Test, AFailedStartsFramesRunWhenAnotherStartEndsFirst) {
+    ClearedHooks cleared;
+    Pipe p;
+    auto ready = sgcl::async::readable(p.fd[0]);
+    std::atomic<bool> awaiting = {false};
+    auto t = sgcl::async::spawn(await_ready(ready, p.fd[0], awaiting));
+    ASSERT_TRUE(test_wait::eventually([&] { return awaiting.load(); }));
+    sgcl::async::detail::scheduler_instance().stop();   // the workers alone: the reactor's thread goes on
+    ASSERT_GT(sgcl::async::detail::reactor_instance().live(), 0u) << "the reactor's thread runs on: the test's premise";
+    refused_starts = 0;
+    in_window = false;
+    hold_window = true;
+    sgcl::async::detail::scheduler_refused_test_hook.store(&held_in_window);
+    sgcl::async::detail::scheduler_start_test_hook.store(&refuse_once);
+    [[maybe_unused]] auto w = ::write(p.fd[1], "x", 1);   // the reactor's thread: its start refused, then held before the push
+    ASSERT_TRUE(test_wait::eventually([&] { return in_window.load(); }));
+    sgcl::async::detail::scheduler_refused_test_hook.store(nullptr);
+    EXPECT_GT(sgcl::async::scheduler::workers(), 0u);   // this thread's start, let through, ends first
+    // the workers past their looking, every one asleep or at the reactor's
+    // queue: a frame pushed now is found only by a wake
+    EXPECT_TRUE(test_wait::eventually([&] {
+        const auto st = sgcl::async::scheduler::get_statistics();
+        return st.spinning == 0 && st.global_queued == 0;
+    }));
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));   // past a worker's spin before it sleeps (microseconds), so that none is still looking
+    hold_window = false;   // the push
+    EXPECT_TRUE(test_wait::eventually([&] { return t.done(); })) << "the task was queued and nobody woken for it";
+    sgcl::async::detail::scheduler_start_test_hook.store(nullptr);
+    if (!t.done()) {
+        (void)sgcl::async::spawn([]() -> sgcl::async::task<> { co_return; }()).wait();   // an unrelated wake, which runs it: the test ends
+    }
+    EXPECT_EQ(t.wait(), 'x');
+    sgcl::async::scheduler::stop();
+}
+
+// DESIGN 1119 (the review of DESIGN 1116, O1): cancel_waits ends every
+// one-shot wait of a descriptor (Reactor::_end), each by its channel's close,
+// whose wake may start the workers; where they cannot start, the first wake's
+// std::system_error goes to the caller (rule 5 of the module: the operation
+// is done all the same). The walk used to stop at it: the waits after it,
+// already taken off the reactor's lists, were never closed, and their tasks
+// waited for good. Now every wait is closed and the first error rethrown:
+// two waits on one descriptor, one cancel, one throw, both tasks queued and
+// run at the workers' next start
+TEST(Reactor_Test, ACancelWhereTheWorkersCannotStartEndsEveryWait) {
+    ClearedHooks cleared;
+    Pipe p;
+    auto first = sgcl::async::readable(p.fd[0]);
+    auto second = sgcl::async::readable(p.fd[0]);
+    std::atomic<bool> awaiting_first = {false};
+    std::atomic<bool> awaiting_second = {false};
+    auto t1 = sgcl::async::spawn(await_ready(first, p.fd[0], awaiting_first));
+    auto t2 = sgcl::async::spawn(await_ready(second, p.fd[0], awaiting_second));
+    ASSERT_TRUE(test_wait::eventually([&] { return awaiting_first.load() && awaiting_second.load(); }));
+    sgcl::async::detail::scheduler_instance().stop();   // the workers joined once the tasks' steps end: both suspended in their co_await
+    refused_starts = 0;
+    sgcl::async::detail::scheduler_start_test_hook.store(&refuse_and_count);
+    int threw = 0;
+    try {
+        sgcl::async::cancel_waits(p.fd[0]);
+    } catch (const std::system_error&) {
+        ++threw;
+    }
+    sgcl::async::detail::scheduler_start_test_hook.store(nullptr);
+    EXPECT_EQ(threw, 1);
+    EXPECT_GE(refused_starts.load(), 1);
+    EXPECT_TRUE(first.is_set());
+    EXPECT_TRUE(second.is_set()) << "the wait after the throwing close was never ended";
+    EXPECT_FALSE(t1.done());
+    EXPECT_FALSE(t2.done());
+    (void)sgcl::async::scheduler::workers();   // the next start: both queued tasks run
+    EXPECT_TRUE(test_wait::eventually([&] { return t1.done() && t2.done(); }));
+    if (t1.done()) {
+        EXPECT_EQ(t1.wait(), -1);   // ended with nothing
+    }
+    if (t2.done()) {
+        EXPECT_EQ(t2.wait(), -1);
+    }
+    sgcl::async::scheduler::stop();
 }

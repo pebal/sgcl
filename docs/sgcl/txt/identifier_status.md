@@ -3,7 +3,7 @@
 # sgcl::txt::identifier_status
 
 ```cpp
-#include "sgcl/txt/identifier.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/identifier.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     enum class identifier_status : uint8_t {
@@ -26,8 +26,8 @@ a name at all. `Allowed` is exactly the code points whose [identifier type](iden
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

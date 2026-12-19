@@ -16,215 +16,139 @@
 // source: io::copy of a limit_reader into an io::buffer, a tee_reader read
 // to the end with its copy in a second buffer, a multi_reader of the data
 // cut in two, and lines() to the end: each must give the data (or its
-// lines) as one read of the whole does.
+// lines) as one read of the whole does. Last, an io::buffer of the data
+// takes the operations again as writes of slices of its own bytes back
+// into it (own_bytes_written_back below), held to a model of its bytes.
 //
-// The input: a mode byte (bit 0: a line bound, bit 1: an io::buffer for
-// the source of the operations), the bound, four piece sizes, the count
-// of operations, two bytes an operation, then the data.
+// The sources here are synchronous; the same streams over a class with
+// async_read alone are streams_async_fuzz.cpp's, whose memory follows a
+// coroutine frame a piece and has a row of its own (tests/fuzz/
+// memory_bounds.txt). This harness keeps the default bound, 64 x the input
+// + 1 MB.
+//
+// The input (streams_model.h): a mode byte (bit 0: a line bound, bit 1: an
+// io::buffer for the source of the operations), the bound, four piece
+// sizes, the count of operations, two bytes an operation, then the data.
 //
 // Built with libFuzzer (tests/fuzz/run.sh tests/io/fuzz/streams_fuzz.cpp)
 // or replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/io/buffered.h"
-#include "sgcl/io/stream.h"
+#include <tests/io/fuzz/streams_model.h>
 
-#include <algorithm>
-#include <cstdint>
-#include <cstring>
-#include <string_view>
-#include <vector>
+#include <string>
 
 namespace {
-    using namespace sgcl;
+    using namespace streams_fuzz;
 
-    void check(bool ok) {
-        if (!ok) {
-            __builtin_trap();
-        }
-    }
-
-    // The data handed out in pieces of the given sizes (never 0 before
-    // the end); lives on the harness's stack, the reader holds a pointer
-    struct Pieces {
-        const uint8_t* p = nullptr;
-        size_t n = 0;
-        size_t at = 0;
-        size_t sizes[4] = {1, 1, 1, 1};
-        size_t k = 0;
-
-        io::reader reader() {
-            return io::reader([this](slice<byte> b) -> size_t {
-                size_t m = std::min({b.size(), sizes[k++ % 4], n - at});
-                std::memcpy(b.data(), p + at, m);
-                at += m;
-                return m;
-            });
-        }
-    };
-
-    bool same(const void* a, const uint8_t* b, size_t n) {
-        return n == 0 || std::memcmp(a, b, n) == 0;
-    }
-
-    // The model: the reader's position in the data
-    struct Model {
-        const uint8_t* p;
-        size_t n;
-        size_t at = 0;
-
-        size_t left() const {
-            return n - at;
-        }
-
-        // The token up to the delimiter (its length without it, and
-        // whether it was found)
-        size_t token(char d, bool& found) const {
-            auto q = static_cast<const uint8_t*>(std::memchr(p + at, uint8_t(d), left()));
-            found = q != nullptr;
-            return found ? size_t(q - (p + at)) : left();
-        }
-    };
-
-    // One operation, the model moved as the reader must have moved
-    bool step(const io::buffered_reader& r, Model& m, uint8_t op, uint8_t arg, size_t max_line) {
-        switch (op % 8) {
-        case 0: {   // read
-            std::vector<uint8_t> b(size_t(arg) * 37 + 1);
-            auto got = r.read(slice<byte>(reinterpret_cast<byte*>(b.data()), b.size()));
-            check(got.has_value());
-            if (m.left() == 0) {
-                check(*got == 0);
-            } else {
-                check(*got >= 1 && *got <= std::min(b.size(), m.left()));
-                check(same(b.data(), m.p + m.at, *got));
+    // A slice of an io::buffer's own bytes written back into it, an
+    // operation of the input's two bytes each: appended as it is, after
+    // clear(), after reads took the front (all of it: the buffer clears
+    // itself), after other bytes went over the slice's place, and at a
+    // position a seek set (inside what is held, or past it, the gap's zeros
+    // over the slice). The slice holds the buffer's old block as its owner,
+    // so after a clear() it views memory past the size, where the write
+    // puts its bytes. The model is the bytes the buffer holds; a slice
+    // gives the model's bytes where nothing wrote over them, and its write
+    // gives the bytes it viewed just before the call. The buffer stays
+    // within 2 x the data + 4 KB (an append that would pass it is made
+    // after a clear() instead), each operation moves at most 15.5 KB: the
+    // memory and the work per input stay within the harness's default bound
+    void own_bytes_written_back(const Input& in, const uint8_t* p, size_t n) {
+        io::buffer b(span<const byte>(reinterpret_cast<const byte*>(p), n));
+        std::string model(reinterpret_cast<const char*>(p), n);
+        const size_t cap = 2 * n + 4096;
+        std::vector<byte> taken;
+        for (size_t i = 0; i < in.ops; ++i) {
+            const uint8_t op = in.op[2 * i];
+            const uint8_t arg = in.op[2 * i + 1];
+            if (model.empty()) {   // refilled from the data
+                const size_t m = std::min(n, size_t(arg) + 1);
+                check(b.write(span<const byte>(reinterpret_cast<const byte*>(p), m)).value_or(0) == m);
+                model.assign(reinterpret_cast<const char*>(p), m);
+                continue;
             }
-            m.at += *got;
-            return true;
-        }
-        case 1:     // read_line
-        case 2: {   // read_until
-            const bool line = op % 8 == 1;
-            const char d = line ? '\n' : char(arg);
-            bool found = false;
-            const size_t len = m.token(d, found);
-            auto got = line ? r.read_line() : r.read_until(d);
-            if (max_line && len > max_line) {
-                check(!got && got.error().code() == io::errc::line_too_long);
-                m.at += len + (found ? 1 : 0);   // skipped whole
-                return true;
+            const size_t live = model.size();
+            const size_t from = (size_t(op) * 257 + arg) % live;
+            const size_t len = std::min(live - from, size_t(arg) * 61 + 1);
+            const slice<const byte> s = b.data().subslice(from, len);
+            check(same(s.data(), reinterpret_cast<const uint8_t*>(model.data()) + from, len));
+            const std::string want = model.substr(from, len);
+            unsigned kind = op % 5;
+            const size_t k = size_t(op / 5) % live + 1;   // the bytes reads take first (kind 2)
+            if ((kind == 0 && live + len > cap) || (kind == 2 && live - k + len > cap)) {
+                kind = 1;   // an append past the bound: after clear() instead
             }
-            check(got.has_value());
-            if (m.left() == 0) {
-                check(!*got);
-                return true;
+            size_t at = 0;   // where the slice's bytes go in the model
+            switch (kind) {
+            case 0:   // appended as it is
+                at = live;
+                check(b.write(s).value_or(0) == len);
+                model += want;
+                break;
+            case 1:   // after clear()
+                b.clear();
+                check(b.write(s).value_or(0) == len);
+                model = want;
+                break;
+            case 2: {   // after reads took the front
+                taken.resize(k);
+                check(b.read_full(taken).value_or(0) == k);
+                model.erase(0, k);
+                at = model.size();
+                check(b.write(s).value_or(0) == len);
+                model += want;
+                break;
             }
-            check(bool(*got));
-            size_t want = len + (!line && found ? 1 : 0);
-            if (line && want > 0 && m.p[m.at + want - 1] == '\r') {
-                --want;
+            case 3:
+            case 4: {   // other bytes first, then the slice at the end or at a seek's position
+                b.clear();
+                const size_t m = std::min(n, size_t(op / 5) % 64);
+                check(b.write(span<const byte>(reinterpret_cast<const byte*>(p), m)).value_or(0) == m);
+                model.assign(reinterpret_cast<const char*>(p), m);
+                at = kind == 3 ? m : size_t(arg) % (m + 64);
+                if (kind == 4) {
+                    check(b.seek(int64_t(at)).value_or(~uint64_t(0)) == at);
+                }
+                const std::string viewed(reinterpret_cast<const char*>(s.data()), len);   // what the slice views at the call
+                check(b.write(s).value_or(0) == len);
+                model.resize(std::max(model.size(), at + len), '\0');
+                model.replace(at, len, viewed);
+                if (kind == 4) {
+                    check(b.seek(0, io::seek_from::end).value_or(~uint64_t(0)) == model.size());
+                }
+                break;
             }
-            check((*got)->size() == want && same((*got)->data(), m.p + m.at, want));
-            m.at += len + (found ? 1 : 0);
-            return true;
-        }
-        case 3: {   // peek
-            const size_t k = size_t(arg) * 40;
-            auto got = r.peek(k);
-            check(got.has_value());
-            const size_t want = std::min({k, config::io_buffer_size, m.left()});
-            check(got->size() == want && same(got->data(), m.p + m.at, want));
-            return true;
-        }
-        case 4: {   // read_byte
-            auto got = r.read_byte();
-            check(got.has_value());
-            if (m.left() == 0) {
-                check(!*got);
-            } else {
-                check(bool(*got) && uint8_t(**got) == m.p[m.at]);
-                ++m.at;
             }
-            return true;
+            check(b.size() == model.size());
+            check(same(b.data().data() + at, reinterpret_cast<const uint8_t*>(model.data()) + at, len));
         }
-        case 5: {   // discard
-            const size_t k = size_t(arg) * 37;
-            auto got = r.discard(k);
-            check(got.has_value() && *got == std::min(k, m.left()));
-            m.at += *got;
-            return true;
-        }
-        case 6:     // buffered
-            check(r.buffered() <= m.left());
-            return true;
-        default: {  // read_all: the rest
-            auto got = io::read_all(r);
-            check(got.has_value() && got->size() == m.left() && same(got->data(), m.p + m.at, m.left()));
-            m.at = m.n;
-            return true;
-        }
-        }
-    }
-
-    std::vector<std::string_view> model_lines(const uint8_t* p, size_t n) {
-        std::vector<std::string_view> out;
-        size_t at = 0;
-        while (at < n) {
-            auto q = static_cast<const uint8_t*>(std::memchr(p + at, '\n', n - at));
-            size_t end = q ? size_t(q - p) : n;
-            size_t len = end - at;
-            if (len > 0 && p[at + len - 1] == '\r') {
-                --len;
-            }
-            out.emplace_back(reinterpret_cast<const char*>(p + at), len);
-            at = q ? end + 1 : n;
-        }
-        return out;
+        check(b.size() == model.size() && same(b.data().data(), reinterpret_cast<const uint8_t*>(model.data()), model.size()));
     }
 }
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
-    if (size < 7) {
+    using namespace streams_fuzz;
+    const Input in = parse(data, size);
+    if (!in.ok) {
         return 0;
     }
-    const uint8_t mode = data[0];
-    const size_t max_line = (mode & 1) ? size_t(data[1]) * 4 + 1 : 0;
-    size_t sizes[4];
-    for (int i = 0; i < 4; ++i) {
-        sizes[i] = size_t(data[2 + i]) * 37 + 1;
-    }
-    const size_t ops = std::min<size_t>(data[6], (size - 7) / 2);
-    const uint8_t* op = data + 7;
-    const uint8_t* p = op + 2 * ops;
-    const size_t n = size_t(data + size - p);
-
-    auto pieces = [&](const uint8_t* q, size_t m) {
-        Pieces s;
-        s.p = q;
-        s.n = m;
-        std::copy(sizes, sizes + 4, s.sizes);
-        return s;
-    };
+    const uint8_t* p = in.p;
+    const size_t n = in.n;
 
     // The operations
     {
-        Pieces src = pieces(p, n);
-        io::buffered_reader r = (mode & 2) ? io::buffered_reader(io::buffer(slice<const byte>(reinterpret_cast<const byte*>(p), n)))
-                                           : io::buffered_reader(src.reader());
-        r.set_max_line(max_line);
-        Model m{p, n};
-        for (size_t i = 0; i < ops; ++i) {
-            if (!step(r, m, op[2 * i], op[2 * i + 1], max_line)) {
-                break;
-            }
-        }
+        Pieces src = pieces(in, p, n);
+        io::buffered_reader r = (in.mode & 2) ? io::buffered_reader(io::buffer(span<const byte>(reinterpret_cast<const byte*>(p), n)))
+                                              : io::buffered_reader(src.reader());
+        run_operations(in, r);
     }
 
     // copy of a limit_reader into a buffer
     {
-        Pieces src = pieces(p, n);
-        const uint64_t limit = uint64_t(data[1]) * 97;
+        Pieces src = pieces(in, p, n);
+        const uint64_t limit = uint64_t(in.bound) * 97;
         io::limit_reader lim(src.reader(), limit);
         io::buffer out;
-        auto got = io::copy(out, lim);
+        auto got = io::copy(out, std::move(lim));   // a temporary: the value keeps its own copy
         const size_t want = size_t(std::min<uint64_t>(limit, n));
         check(got.has_value() && *got == want);
         check(out.size() == want && same(out.data().data(), p, want));
@@ -232,35 +156,32 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
 
     // a tee_reader read to the end
     {
-        Pieces src = pieces(p, n);
+        Pieces src = pieces(in, p, n);
         io::buffer copy;
         io::tee_reader tee(src.reader(), copy);
-        auto got = io::read_all(tee);
+        auto got = tee.read_all();
         check(got.has_value() && got->size() == n && same(got->data(), p, n));
         check(copy.size() == n && same(copy.data().data(), p, n));
     }
 
     // a multi_reader of the data cut in two
     {
-        const size_t cut = n ? size_t(data[1]) * 131 % (n + 1) : 0;
-        Pieces a = pieces(p, cut);
-        Pieces b = pieces(p + cut, n - cut);
+        const size_t cut = n ? size_t(in.bound) * 131 % (n + 1) : 0;
+        Pieces a = pieces(in, p, cut);
+        Pieces b = pieces(in, p + cut, n - cut);
         io::multi_reader both(vector<io::reader>{a.reader(), b.reader()});
-        auto got = io::read_all(both);
+        auto got = both.read_all();
         check(got.has_value() && got->size() == n && same(got->data(), p, n));
     }
 
     // lines() to the end
     {
-        Pieces src = pieces(p, n);
+        Pieces src = pieces(in, p, n);
         io::buffered_reader r(src.reader());
-        auto want = model_lines(p, n);
-        size_t i = 0;
-        for (auto line : r.lines()) {
-            check(i < want.size() && line.size() == want[i].size() && same(line.data(), reinterpret_cast<const uint8_t*>(want[i].data()), line.size()));
-            ++i;
-        }
-        check(i == want.size() && !r.last_error());
+        check_lines(r, p, n);
     }
+
+    // an io::buffer's own bytes written back into it
+    own_bytes_written_back(in, p, n);
     return 0;
 }

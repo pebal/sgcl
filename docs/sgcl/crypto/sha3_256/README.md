@@ -3,13 +3,32 @@
 # sgcl::crypto::sha3_256
 
 ```cpp
-#include "sgcl/crypto/sha3.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/sha3.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto {
-    class sha3_256;
-    class sha3_224;
-    class sha3_384;
-    class sha3_512;
+    class sha3_256
+    : public hash::mixin::hasher<sha3_256> {
+    public:
+        using families = sgcl::families<hash::family::hasher>;
+    };
+
+    class sha3_224
+    : public hash::mixin::hasher<sha3_224> {
+    public:
+        using families = sgcl::families<hash::family::hasher>;
+    };
+
+    class sha3_384
+    : public hash::mixin::hasher<sha3_384> {
+    public:
+        using families = sgcl::families<hash::family::hasher>;
+    };
+
+    class sha3_512
+    : public hash::mixin::hasher<sha3_512> {
+    public:
+        using families = sgcl::families<hash::family::hasher>;
+    };
 }
 ```
 
@@ -32,13 +51,17 @@ The four have the shape of every hasher of the [hash module](../../hash/README.m
 ## Rules
 
 - **The shape of a hasher** of the [hash module](../../hash/README.md), as [sha256](../sha256/README.md) has it: `update`,
-  `value()`, `digest()`, `reset()`, `of`, `copy_from`. Each goes wherever a `hash::req::hasher` is asked for.
+  `value()`, `digest()`, `reset()`, `of`, `copy_from`. Each declares
+  [hash::family::hasher](../../hash/family/hasher.md) and goes wherever a function over any hasher takes one.
 - **`block_size` is the rate**: 144, 136, 104 and 72 bytes for SHA3-224, -256, -384 and -512, what
   [hmac](../hmac/README.md) pads its key to.
 - **Not open to length extension**, unlike SHA-2, so a keyed digest `sha3_256::of(key + message)` is a sound MAC;
   [hmac\<sha3_256\>](../hmac/README.md) is there for protocols that name it.
 - **A copy is a branch.** A hasher is the 200 bytes of the state and a position, trivially copyable and nothing for
-  the collector, so it lives anywhere a plain struct does. Its state is not zeroed when it dies.
+  the collector, so it lives anywhere a plain struct does.
+- **A secret hashed here is left behind**, as [sha256](../sha256/README.md) says: neither the state nor the copy
+  `value()` finishes on the stack is zeroed, and [secure_zero](../secure_zero.md) reaches only the first; the forms made
+  for a secret are [hmac](../hmac/README.md), [hkdf](../hkdf/README.md) and [pbkdf2](../pbkdf2/README.md).
 - **Hashing never fails and never waits**: `update`, `value`, `digest`, `reset` and `of` are `noexcept`; only the
   mixin's `copy_from` and `of_file` wait, for a stream or a file, and return its error.
 
@@ -65,16 +88,16 @@ The four have the shape of every hasher of the [hash module](../../hash/README.m
 | [digest](digest.md) | the same bytes, under the name every hasher has |
 | [reset](reset.md) | as new |
 
-#### From mixin::hasher
+#### From hash::mixin::hasher
 
 The forms every hasher has ([hash::mixin::hasher](../../hash/mixin/hasher/README.md)).
 
 | Function | Description |
 |---|---|
-| `update` | text (a `string`, a text slice, a literal, a C string, a `std::string_view`), a digest, a `std::span` of bytes |
-| `of` | the digest of data in one call (static) |
-| `copy_from`, `async_copy_from` | a stream read to its end into the hasher |
-| `of_file`, `async_of_file` | the digest of a whole file, or the file's error (static) |
+| [update](../../hash/mixin/hasher/update.md) | text (a `string`, a text slice, a literal, a C string, a `std::string_view`), a digest, a `span<byte>` |
+| [of](../../hash/mixin/hasher/of.md) | the digest of data in one call (static) |
+| [copy_from, async_copy_from](../../hash/mixin/hasher/copy_from.md) | a stream read to its end into the hasher |
+| [of_file, async_of_file](../../hash/mixin/hasher/of_file.md) | the digest of a whole file, or the file's error (static) |
 
 ## Complexity
 
@@ -88,9 +111,9 @@ against each other.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -116,4 +139,5 @@ e642824c3f8cf24ad09234ee7d3c766fc9a3a5168d0c94ad73b46fdf
 - [hmac](../hmac/README.md): a tag under a key
 - [hash_id](../hash_id.md): a digest chosen at run time
 - [hash::mixin::hasher](../../hash/mixin/hasher/README.md): the shape every hasher shares
+- [hash::family::hasher](../../hash/family/hasher.md): the family they declare
 - [The module](../README.md)

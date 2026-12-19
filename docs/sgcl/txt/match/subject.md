@@ -3,7 +3,7 @@
 # sgcl::txt::match::subject
 
 ```cpp
-const slice<const char>& subject() const noexcept;
+const string_slice& subject() const noexcept;
 ```
 
 Returns the whole text the match was found in, as a slice of it: Python's `m.string`. The positions of the match
@@ -15,7 +15,7 @@ None.
 
 ## Return value
 
-The text the search was given; for a C text, the copy the match holds.
+The text the search was given, a slice that holds its object.
 
 ## Complexity
 
@@ -28,8 +28,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

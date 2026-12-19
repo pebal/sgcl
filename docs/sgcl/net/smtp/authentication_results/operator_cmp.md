@@ -3,7 +3,8 @@
 # sgcl::net::smtp::authentication_results::operator==
 
 ```cpp
-friend bool operator==(const authentication_results&, const authentication_results&) noexcept = default;
+friend bool operator==(const authentication_results&,
+                       const authentication_results&) noexcept = default;
 ```
 
 Whether two values say the same: the same authserv-id and the same results in the same order. Two fields that differ
@@ -28,9 +29,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net/smtp.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net/smtp.h>
 
 using namespace sgcl;
 

@@ -3,13 +3,11 @@
 # sgcl::txt::fold_matches::fold_matches
 
 ```cpp
-fold_matches() noexcept;                                                             // (1)
-fold_matches(const string& text, const string& pattern) noexcept;                    // (2)
-fold_matches(const string& text, searcher_type pattern) noexcept;                    // (3)
-fold_matches(const slice<const char>& text, searcher_type pattern);                  // (4)
-template<size_t N> fold_matches(const char (&text)[N], searcher_type pattern);       // (5)
-template<class P> requires std::same_as<P, const char*> || std::same_as<P, char*>
-fold_matches(P text, searcher_type pattern);                                         // (6)
+fold_matches() noexcept;                                                   // (1)
+fold_matches(const string_slice& text, const string& pattern) noexcept;    // (2)
+fold_matches(const string_slice& text, searcher_type pattern) noexcept;    // (3)
+fold_matches(const string& text, const string& pattern) noexcept;          // (4)
+fold_matches(const string& text, searcher_type pattern) noexcept;          // (5)
 ```
 
 Constructs the range of the occurrences of a pattern in a text: maps the text once — folds it for `fold_matches`,
@@ -17,13 +15,22 @@ decomposes it for `normalized_matches`, whose constructors are the same — and 
 pattern in one tracked object.
 
 1. An empty range: an empty text and an empty pattern, held as the other constructors hold theirs.
-2. A text and a pattern as strings; the pattern is mapped here. A literal text with a literal pattern comes here.
-3. A text as a string and a pattern mapped once before, a [fold_searcher](../fold_searcher/README.md) or a
+2. A text as a [string_slice](../../core/slice/README.md), a string or a piece of one, and a pattern as a string,
+   mapped here.
+3. A text as a slice and a pattern mapped once before, a [fold_searcher](../fold_searcher/README.md) or a
    [normalized_searcher](../fold_searcher/README.md).
-4. A piece of a text, kept as that piece, which copies those bytes: the positions the range answers with are the
-   piece's own.
-5. An array of `char` up to its first NUL or its end, copied into a string the range holds.
-6. The characters at a pointer up to their NUL, copied into a string the range holds.
+4. A text that is a [string](../../core/string/README.md), taken whole as a slice of itself and held as (2) holds it:
+   the same object, nothing copied. A literal text with a literal pattern comes here.
+5. A text that is a string and a pattern mapped once before, as (3).
+
+- (2–3) The range holds the slice as it is, with the object its bytes lie in, nothing copied: the occurrences are
+  slices of that object, the positions the iterator answers are bytes of the slice, and [text](text.md) is the slice.
+- (4–5) A literal or another array of `char` comes here as a string made once at the call, which the range holds,
+  read up to its first NUL or its end, never past it; a `char*` or a `const char*` up to its NUL (a null pointer the
+  empty text); a `std::string` is copied into that string; a `std::string_view` does not convert by itself and comes
+  as the copy the call spells, `string(view)`. A text of [family::text](../../core/family/text.md) with an
+  `as_slice()` of its own converts to both a string and a slice and makes the call ambiguous: it is written
+  `txt::fold_matches(x.as_slice(), pattern)`.
 
 ## Parameters
 
@@ -35,19 +42,18 @@ pattern in one tracked object.
 ## Complexity
 
 - (1) Constant.
-- (2–6) Linear in the length of the text, and (2) of the pattern.
+- (2–5) Linear in the length of the text, and (2), (4) of the pattern.
 
 ## Exceptions
 
-- (1–3) None.
-- (4–6) `length_error` when the text is longer than 4294967295 bytes, the most a [string](../../core/string/README.md)
-  holds.
+None. A text converted to a string at the call throws `length_error` there, before the constructor runs, when it is
+longer than 4294967295 bytes, the most a [string](../../core/string/README.md) holds.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 
@@ -58,8 +64,9 @@ int main() {
     }
     println();
     string log = "błąd: X; BŁĄD: Y";
-    for (auto m : txt::fold_matches(log.as_slice(6), txt::fold_searcher("błąd"))) {
-        println("[{}]", m);
+    auto found = txt::fold_matches(log.as_slice(6), "błąd");
+    for (auto it = found.begin(); it != found.end(); ++it) {
+        println("[{}] at {} of [{}]", *it, it.pos(), found.text());
     }
 }
 ```
@@ -68,7 +75,7 @@ Output:
 
 ```text
 1 1 0 
-[BŁĄD]
+[BŁĄD] at 5 of [: X; BŁĄD: Y]
 ```
 
 ## See also

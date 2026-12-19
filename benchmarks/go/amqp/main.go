@@ -5,10 +5,11 @@
 // bench_amqp's broker (benchmarks/net/amqp.cpp has the SGCL side, the same
 // cases). Prints one line, ns per operation.
 //
-//	amqp_publish ADDR [n]   publications of 64 B, then a declaration as the point they all arrived: per message
-//	amqp_confirm ADDR [n]   publications with publisher confirms, each waited for: per message
-//	amqp_consume ADDR [n]   deliveries the broker streams, each acked: per delivery
-//	amqp_get ADDR [n]       basic.get and its message, in turn: per get
+//	amqp_publish ADDR [n] [size]   publications of size bytes (64 by default), then a declaration as the point they all arrived: per message
+//	amqp_confirm ADDR [n] [size]   publications with publisher confirms, each waited for: per message
+//	amqp_consume ADDR [n] [size]   deliveries of size bytes the broker streams, each acked: per delivery
+//	amqp_get ADDR [n] [size]       basic.get and its message of size bytes (the queue "bench:SIZE", "bench" for 64), in turn, after 1000 gets of warm-up: per get
+//	amqp_get_64k ADDR [n]          amqp_get of 65536 bytes
 package main
 
 import (
@@ -76,12 +77,17 @@ func (w *writer) content(ch uint16, body []byte) {
 	w.u16(0)
 	binary.BigEndian.PutUint32(w.b[start+3:], uint32(len(w.b)-start-7))
 	w.u8(0xCE)
-	start = len(w.b)
-	w.u8(3)
-	w.u16(ch)
-	w.u32(uint32(len(body)))
-	w.b = append(w.b, body...)
-	w.u8(0xCE)
+	for off := 0; off < len(body); off += 131072 - 8 { // body frames of frame_max - 8 bytes (§4.2.3)
+		end := off + 131072 - 8
+		if end > len(body) {
+			end = len(body)
+		}
+		w.u8(3)
+		w.u16(ch)
+		w.u32(uint32(end - off))
+		w.b = append(w.b, body[off:end]...)
+		w.u8(0xCE)
+	}
 }
 
 type frame struct {
@@ -160,7 +166,11 @@ func main() {
 	w.method(1, 20, 10, func(w *writer) { w.short("") })
 	send()
 	expect(r, id(20, 11))
-	body := make([]byte, 64)
+	size := 64
+	if what == "amqp_get_64k" {
+		size = 65536
+	}
+	body := make([]byte, count(4, size))
 	for i := range body {
 		body[i] = 'm'
 	}
@@ -197,7 +207,13 @@ func main() {
 	case "amqp_consume":
 		n := count(3, 1000000)
 		t0 := time.Now()
-		w.method(1, 60, 20, func(w *writer) { w.u16(0); w.short("stream:" + strconv.Itoa(n)); w.short(""); w.u8(0); w.u32(0) })
+		w.method(1, 60, 20, func(w *writer) {
+			w.u16(0)
+			w.short("stream:" + strconv.Itoa(n) + ":" + strconv.Itoa(len(body)))
+			w.short("")
+			w.u8(0)
+			w.u32(0)
+		})
 		send()
 		expect(r, id(60, 21))
 		for i := 0; i < n; i++ {
@@ -215,11 +231,18 @@ func main() {
 			send()
 		}
 		report(what, time.Since(t0), n)
-	case "amqp_get":
-		n := count(3, 50000)
-		t0 := time.Now()
-		for i := 0; i < n; i++ {
-			w.method(1, 60, 70, func(w *writer) { w.u16(0); w.short("bench"); w.u8(0) })
+	case "amqp_get", "amqp_get_64k":
+		def := 50000
+		if what == "amqp_get_64k" {
+			def = 20000
+		}
+		n := count(3, def)
+		queue := "bench" // the broker's default of 64 bytes, as the sgcl side asks for it
+		if len(body) != 64 {
+			queue = "bench:" + strconv.Itoa(len(body))
+		}
+		get := func() {
+			w.method(1, 60, 70, func(w *writer) { w.u16(0); w.short(queue); w.u8(0) })
 			send()
 			expect(r, id(60, 71))
 			h, _ := readFrame(r)
@@ -229,6 +252,16 @@ func main() {
 				b, _ := readFrame(r)
 				got += uint64(len(b.payload))
 			}
+			if got != uint64(len(body)) {
+				panic(fmt.Sprintf("a body of %d bytes", got))
+			}
+		}
+		for i := 0; i < 1000; i++ { // warm-up, not counted
+			get()
+		}
+		t0 := time.Now()
+		for i := 0; i < n; i++ {
+			get()
 		}
 		report(what, time.Since(t0), n)
 	}

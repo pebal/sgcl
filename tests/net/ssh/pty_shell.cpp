@@ -9,7 +9,10 @@
 // terminal's resize (the shell's SIGWINCH), the shell's exit status the
 // session's. The client is net::ssh's own; OpenSSH's ssh against it where
 // the machine has one.
-#include "tests/net/ssh/helpers.h"
+#include <sgcl/io.h>
+#include <tests/net/capped_starts.h>
+#include <tests/net/terminal_child.h>
+#include <tests/net/ssh/helpers.h>
 
 #include <chrono>
 #include <thread>
@@ -41,11 +44,22 @@ namespace {
     // A session's shell (or its command) on a pseudo-terminal of the size
     // the client asked for; a session without a pty-req gets the pipes
     async::task<> shell_on_pty(net::ssh::server_session s) {
-        io::command sh("/bin/sh");
+        vector<string> args;
         if (s.kind() == net::ssh::session_kind::exec) {
-            sh.args = {string("-c"), s.command()};
+            args = {string("-c"), s.command()};
         }
         auto req = s.pty();
+        // On the pipes the shell runs under the query's cap
+        // (tests/net/capped_starts.h), its exit status the wrapper's. On the
+        // terminal it runs outside the cap: it is what the test drives (the
+        // library's start of a program on a pty, its job control), no query
+        // to a reference, and the wrapper would start it in a background
+        // group of the terminal's session, where an interactive shell's
+        // read of the terminal stops it (SIGTTIN). It ends with the session
+        // (its stop) and with the frame, past its net at the latest
+        // (tests/net/terminal_child.h; DESIGN 1603)
+        // outside the cap on a pty: a shell the test drives, no query to a reference; its net is terminal_child (DESIGN 1603)
+        io::command sh = req ? io::command(string("/bin/sh"), args) : test_helpers::capped(test_helpers::QueryCap, "/bin/sh", args);
         if (!req) {
             sh.in = s.input();
             sh.out = s.output();
@@ -65,15 +79,22 @@ namespace {
             env.push_back(e);
         }
         sh.env = env;
+        sh.stop = s.stop();   // the shell killed when the session or its connection ends: a test's end (the server's close) ends it
         if (auto r = term.start(sh); !r) {
             co_await s.error_output().async_write(r.error().message() + "\n");
             co_await s.async_exit(127);
             co_return;
         }
+        // past the net (four hang nets: above the sum of the nets a test of
+        // this file waits with) the shell's session is killed, so the
+        // terminal closes, the copy below ends and the test fails on the
+        // status it reads; a frame that goes first kills and waits for it
+        test_helpers::terminal_child net(sh, 4 * test_wait::hang_net());
         async::go(type_input(s.input(), term));
         async::go(follow_window(s, term));
         (void)co_await io::async_copy(s.output(), term);   // the screen, until the shell and what it left let go of the terminal
         (void)co_await sh.async_wait();
+        net.release();
         (void)term.close();
         if (sh.state && sh.state->signaled()) {
             co_await s.async_exit_signal(string(sh.state->signal() == SIGHUP ? "HUP" : sh.state->signal() == SIGINT ? "INT" : "TERM"));
@@ -88,8 +109,10 @@ namespace {
         return srv;
     }
 
+    // The screen read until `what` shows, the end, or the hang net (30 s,
+    // RULES tests under load: a net, not a measure)
     std::string read_until(io::buffered_reader& out, std::string& seen, std::string_view what) {
-        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        auto deadline = std::chrono::steady_clock::now() + test_wait::hang_net();
         while (seen.find(what) == std::string::npos && std::chrono::steady_clock::now() < deadline) {
             vector<byte> b(512);
             auto n = out.read(b);
@@ -144,11 +167,27 @@ TEST(SshPtyShell, AnInteractiveShell) {
     // the window-change is the terminal's new size (an interactive shell
     // runs its WINCH trap only once its line is read: the SIGWINCH itself
     // is tests/io/pty.cpp's)
+    // the request is not answered, and the window change and the typed
+    // input reach the terminal by two tasks (follow_window, type_input):
+    // "stty size" is typed again until the terminal shows the new size,
+    // within the hang net (a sleep of 100 ms before one "stty size" was too
+    // short under load; RULES, tests under load). Each try ends with a
+    // mark the shell computes, so that its echoed input does not match
     ASSERT_TRUE(sess->window_change(120, 40));
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));   // the request is not answered: give it time to arrive
-    ASSERT_TRUE(sess->input().write(string("stty size\n")));
-    read_until(out, seen, "40 120\r\n");
-    EXPECT_NE(seen.find("40 120\r\n"), std::string::npos) << seen;
+    const auto asked = std::chrono::steady_clock::now();
+    bool resized = false;
+    for (int i = 0; !resized; ++i) {
+        const std::string mark = "mark-" + std::to_string(1000 + i) + "-end\r\n";
+        const size_t from = seen.size();
+        ASSERT_TRUE(sess->input().write(string("stty size; echo mark-$((1000+" + std::to_string(i) + "))-end\n")));
+        read_until(out, seen, mark);
+        ASSERT_NE(seen.find(mark, from), std::string::npos) << seen;
+        resized = seen.find("40 120\r\n", from) != std::string::npos;
+        if (!resized && std::chrono::steady_clock::now() - asked > test_wait::hang_net()) {
+            break;
+        }
+    }
+    EXPECT_TRUE(resized) << seen;
     ASSERT_TRUE(sess->input().write(string("echo $((6*7))\n")));
     read_until(out, seen, "42\r\n");
     EXPECT_NE(seen.find("42\r\n"), std::string::npos) << seen;
@@ -164,7 +203,10 @@ TEST(SshPtyShell, ControlCReachesTheShellsCommand) {
     auto c = *net::ssh::client::connect(s.address(), client_options());
     auto sess = c.open_session();
     ASSERT_TRUE(sess->request_pty(net::ssh::pty{}));
-    ASSERT_TRUE(sess->exec(string("echo ready; sleep 30")));
+    // a sleep of 120 s, past the net of 30 s below: an end within the net is
+    // the ^C's, whatever the load (RULES, tests under load; the signal
+    // says so too)
+    ASSERT_TRUE(sess->exec(string("echo ready; sleep 120")));
     io::buffered_reader out(sess->output());
     std::string seen;
     read_until(out, seen, "ready\r\n");
@@ -174,7 +216,7 @@ TEST(SshPtyShell, ControlCReachesTheShellsCommand) {
     auto st = sess->wait();
     ASSERT_TRUE(st);
     EXPECT_EQ(st->signal, "INT");
-    EXPECT_LT(std::chrono::steady_clock::now() - started, std::chrono::seconds(10));
+    EXPECT_LT(std::chrono::steady_clock::now() - started, std::chrono::seconds(30));   // a net, not a measure
 }
 
 TEST(SshPtyShell, WithoutATerminalThePipes) {

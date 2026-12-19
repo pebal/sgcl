@@ -36,11 +36,17 @@ Copies of a source share its state: the copy and the assignment are the implicit
 - (2) `std::system_error` when a stop it makes (of itself, under a parent stopped already, or of a sibling the
   parent's stop passed) wakes a task and the wake starts the scheduler's workers, which cannot be started.
 
+## Notes
+
+In a destructor the collector runs (a member of garbage, a local of an abandoned task), on a source that dies in the
+same sweep, a source made from its token is stopped at once and is not registered with it: nothing of its state is
+read ([the rules of core](../../core/README.md#the-rules), rule 5).
+
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

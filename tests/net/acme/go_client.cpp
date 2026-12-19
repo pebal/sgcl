@@ -12,8 +12,10 @@
 // acmeIdentifier) against what acme::client computes. Skipped without go or
 // without x/crypto v0.31.0 in the module cache (the build is offline:
 // GOPROXY=off).
-#include "acme_test.h"
-#include "tests/source_root.h"
+#include <tests/net/acme/acme_test.h>
+#include <tests/common/temp_dir.h>
+#include <tests/net/capped_starts.h>
+#include <tests/source_root.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -27,16 +29,16 @@ namespace {
     // The oracle built once in a module of its own, in a temporary directory
     const std::string& oracle() {
         static std::string path = [] {
-            if (std::system("command -v go > /dev/null 2>&1") != 0) {
+            if (!test_helpers::have_tool("go")) {
                 return std::string();
             }
-            auto dir = std::filesystem::temp_directory_path() / "sgcl_acme_go";
+            auto dir = sgcl_test::temp_root() / "sgcl_acme_go";
             std::filesystem::create_directories(dir);
             std::filesystem::copy_file(source_root() / "tests/net/acme/go_acme/main.go", dir / "main.go", std::filesystem::copy_options::overwrite_existing);
             std::ofstream(dir / "go.mod") << "module acmeoracle\n\ngo 1.23\n\nrequire golang.org/x/crypto v0.31.0\n";
             auto out = dir / "go_acme";
             std::string cmd = "cd '" + dir.string() + "' && GOFLAGS=-mod=mod GOPROXY=off GOSUMDB=off go build -o '" + out.string() + "' . > build.log 2>&1";
-            if (std::system(cmd.c_str()) != 0) {
+            if (test_helpers::status_of(cmd, test_helpers::BuildCap) != 0) {
                 return std::string();
             }
             return out.string();
@@ -45,18 +47,7 @@ namespace {
     }
 
     std::string run(const std::string& args) {
-        std::string out;
-        FILE* p = ::popen((oracle() + " " + args + " 2>&1").c_str(), "r");
-        if (!p) {
-            return out;
-        }
-        char buf[4096];
-        size_t n;
-        while ((n = std::fread(buf, 1, sizeof buf, p)) > 0) {
-            out.append(buf, n);
-        }
-        ::pclose(p);
-        return out;
+        return test_helpers::output_of(oracle() + " " + args + " 2>&1");
     }
 }
 
@@ -91,7 +82,7 @@ TEST(AcmeGoClient, ExternalAccountBinding) {
     so.skip_validation = true;
     so.require_external_account = true;
     std::string mac = text(encoding::base64::raw_url.encode(crypto::random::bytes(32).as_slice()));
-    so.external_accounts.push_back({"go-kid", string(mac)});
+    so.external_accounts.push_back({"go-kid", crypto::secret_text(mac)});
     net::acme::test_server ca(so);
     std::string out = run("'" + text(ca.directory_url()) + "' go-kid " + mac);
     EXPECT_NE(out.find("ok register valid"), std::string::npos) << out;
@@ -110,10 +101,10 @@ TEST(AcmeGoClient, TheChallengesValuesAgree) {
     for (auto alg : {net::acme::key_algorithm::es256, net::acme::key_algorithm::es384, net::acme::key_algorithm::rs256}) {
         net::acme::account_key key(alg);
         auto pem = key.to_pem();
-        auto file = std::filesystem::temp_directory_path() / "sgcl_acme_go_key.pem";
+        auto file = sgcl_test::temp_root() / "sgcl_acme_go_key.pem";
         {
             std::ofstream f(file, std::ios::binary);
-            f.write(reinterpret_cast<const char*>(pem.as_slice().data()), long(pem.as_slice().size()));
+            f.write(reinterpret_cast<const char*>(pem.as_span().data()), long(pem.as_span().size()));
         }
         std::string out = run("values '" + file.string() + "' tok_EN-123");
         std::filesystem::remove(file);

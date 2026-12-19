@@ -6,7 +6,7 @@
 // function and move_only_function: std::function's interface, a closure
 // with tracked pointers in a managed object of its own, followed by the
 // collector.
-#include "tests/types.h"
+#include <tests/types.h>
 
 #include <cstring>
 #include <memory>
@@ -37,15 +37,6 @@ namespace {
         tracked_ptr<Node> node;
         inline static sgcl::atomic<int> alive = {0};
     };
-
-    // Inlined into the test's frame: a frame of its own would sit where
-    // the dead frames were and keep their words (root_ptr.cpp: live_after_collect)
-    SGCL_ALWAYS_INLINE void settle() {
-        collector::clear_stack();
-        for (int i = 0; i < 3; ++i) {
-            collector::force_collect(true);
-        }
-    }
 
     // The storage's word: the second word of the object, after the
     // manager (value_storage.h); null when nothing lies in it and no node
@@ -155,7 +146,7 @@ TEST(Function_Tests, AReferenceWrapperIsHeldInsideTheFunction) {
 // lies in the function's buffer, as a closure without data does, and
 // a thousand of them make no managed object (they made a node each)
 TEST(Function_Tests, AClosureOfPlainDataIsHeldInsideTheFunction) {
-    settle();
+    settle_heap();
     const auto before = collector::get_statistics().live_objects;
     vector<function<double()>> kept;
     off_frame([&] {
@@ -165,7 +156,7 @@ TEST(Function_Tests, AClosureOfPlainDataIsHeldInsideTheFunction) {
             kept.emplace_back([x] { return x; });
         }
     });
-    settle();
+    settle_heap();
     EXPECT_LE(collector::get_statistics().live_objects, before + 1);   // the vector's buffer and no node
     EXPECT_EQ(kept[999](), 999.0);
     int64_t n = 40;
@@ -196,14 +187,14 @@ TEST(Function_Tests, AClosureWhoseConstructorThrowsLeavesTheFunctionAsItWas) {
 }
 
 TEST(Function_Tests, AClosureWithPointersLivesInAManagedObject) {
-    settle();
+    settle_heap();
     const int before = Node::alive.load();
     function<int()> f;
     off_frame([&] {
         tracked_ptr node = make_tracked<Node>(1);
         f = [node] { return node->value; };
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), before + 1);   // the closure keeps the node
     EXPECT_EQ(f(), 1);
     function<int()> copy = f;                    // another managed object, the same node
@@ -211,12 +202,12 @@ TEST(Function_Tests, AClosureWithPointersLivesInAManagedObject) {
     off_frame([&] {
         f = nullptr;
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), before + 1);   // the copy still
     off_frame([&] {
         copy = [] { return 0; };
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), before);
 }
 
@@ -237,7 +228,7 @@ TEST(Function_Tests, TheClosureObjectIsDestroyedAtOnce) {
 }
 
 TEST(Function_Tests, ClosuresInsideManagedObjectsAreFollowed) {
-    settle();
+    settle_heap();
     const int before = Node::alive.load();
     constexpr int Count = 1000;
     tracked_ptr<Holder> list;
@@ -254,7 +245,7 @@ TEST(Function_Tests, ClosuresInsideManagedObjectsAreFollowed) {
             list = holder;
         }
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), before + Count / 2);
     int sum = 0;
     off_frame([&] {
@@ -264,12 +255,12 @@ TEST(Function_Tests, ClosuresInsideManagedObjectsAreFollowed) {
     });
     EXPECT_EQ(sum, Count / 2);
     list = nullptr;
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), before);
 }
 
 TEST(Function_Tests, AClosureCapturingItsOwnerIsACycle) {
-    settle();
+    settle_heap();
     const int before = Node::alive.load();
     struct Button {
         explicit Button(int v) : node(make_tracked<Node>(v)) {}
@@ -283,7 +274,7 @@ TEST(Function_Tests, AClosureCapturingItsOwnerIsACycle) {
         button->once = [button] { return button->node->value; };
         EXPECT_EQ(button->on_click(), 1);
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), before);                   // the cycle collected
 }
 
@@ -331,19 +322,67 @@ TEST(MoveOnlyFunction_Tests, FromAnEmptyOneOfAnotherSignatureItIsEmpty) {
 }
 
 TEST(MoveOnlyFunction_Tests, AClosureWithPointersIsFollowed) {
-    settle();
+    settle_heap();
     const int before = Node::alive.load();
     move_only_function<int()> f;
     off_frame([&] {
         tracked_ptr node = make_tracked<Node>(1);
         f = [node, p = std::make_unique<int>(2)] { return node->value + *p; };
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), before + 1);
     EXPECT_EQ(f(), 3);
     off_frame([&] {
         f = nullptr;
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), before);
+}
+
+// Two types of one name (same-type, DESIGN 589): the values made in
+// tests/core/any.cpp of its anonymous namespace's SameName and of the local
+// type of its static same_name_kind, asked for here by this translation
+// unit's types of the very names: never one of them (in the shared build
+// detail::same_type compares names on a mismatch, and never trusts a name
+// with a mark of internal linkage).
+namespace {
+    struct SameName {
+        int v = 9;
+        int operator()(int x) const { return x - v; }
+    };
+}
+
+static bool same_name_kind(tracked_ptr<void>& p) {
+    struct Local {
+        int v = 0;
+    };
+    if (!p) {
+        p = make_tracked<Local>();
+    }
+    return p.is<Local>();
+}
+
+namespace same_type_tests {
+    sgcl::any any_of_same_name();
+    function<int(int)> function_of_same_name();
+    tracked_ptr<void> tracked_of_same_name();
+    tracked_ptr<void> tracked_of_local_kind();
+}
+
+TEST(Function_Tests, TwoTypesOfOneNameInTwoUnitsAreTwo) {
+    ASSERT_STREQ(typeid(SameName).name(), "N12_GLOBAL__N_18SameNameE");   // the name any.cpp's type has too
+    sgcl::any a = same_type_tests::any_of_same_name();
+    EXPECT_EQ(any_cast<SameName>(&a), nullptr);
+    EXPECT_STREQ(a.type().name(), typeid(SameName).name());
+    function<int(int)> f = same_type_tests::function_of_same_name();
+    EXPECT_EQ(f.target<SameName>(), nullptr);
+    EXPECT_EQ(f(1), 8);   // any.cpp's: x + 7
+    tracked_ptr<void> t = same_type_tests::tracked_of_same_name();
+    EXPECT_FALSE(t.is<SameName>());
+    tracked_ptr<void> local = same_type_tests::tracked_of_local_kind();
+    ASSERT_NE(local, nullptr);
+    EXPECT_FALSE(same_name_kind(local));
+    tracked_ptr<void> mine;
+    EXPECT_TRUE(same_name_kind(mine));
+    EXPECT_STREQ(local.type().name(), mine.type().name());   // one name, two types
 }

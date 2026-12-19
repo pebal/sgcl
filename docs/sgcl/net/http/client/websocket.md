@@ -15,9 +15,11 @@ A [WebSocket](../websocket/README.md) to `url` (`ws://` or `wss://`) through thi
 (an HTTP proxy as a `CONNECT` tunnel, never a forwarded request; SOCKS5 as a tunnel), its `tls` settings (the roots,
 the groups, `insecure_skip_verify`) with ALPN `http/1.1` alone, its `dial` function, its `connect_timeout` for the
 dial and its `max_response_header_bytes` for the answer's head. The handshake is
-[websocket::connect](../websocket/connect.md)'s; the connection is not the pool's.
+[websocket::connect](../websocket/connect.md)'s; the connection is not the pool's. A `Proxy-Authorization` among the
+options' fields is left out of the handshake: the handshake goes straight or through a tunnel, never to a proxy that
+forwards it, so the origin would read it; a tunnel's `CONNECT` carries the proxy URL's credentials alone.
 
-- (1, 3) The default [options](../websocket-options.md).
+- (1, 3) The default [options](../websocket-options.md), a ping every 30 s among them.
 - (2, 4) Those of `o`.
 - (1–2) Run the exchange on the scheduler and wait for it on the calling thread: for a thread of the program, never a
   handler.
@@ -48,10 +50,10 @@ The dial, the proxy's and TLS's round trips, and the handshake's.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -62,15 +64,15 @@ int main() {
         co_await ws.async_send("through the proxy");
         co_await ws.async_receive();
     });
-    net::listener listener = net::tcp::listen("127.0.0.1:0");
-    auto serving = async::spawn(srv.async_serve(listener));
-    string url = "ws://127.0.0.1:" + to_string(listener.local_endpoint().port()) + "/ws";
+    net::listener l = net::tcp::listen("127.0.0.1:0");
+    auto serving = async::spawn(srv.async_serve(l));
+    string url = "ws://127.0.0.1:" + to_string(l.local_endpoint().port()) + "/ws";
 
     net::http::client web;
     web.proxy = net::http::proxy("http://127.0.0.1:3128");
     net::http::websocket ws = web.websocket(url).value();
     println("{}", ws.receive()->text());
-    ws.close();
+    if (auto done = ws.close(); !done) println("{}", done.error().message());
     srv.close();
 }
 ```

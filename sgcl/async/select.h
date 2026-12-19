@@ -5,16 +5,27 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "channel.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
 
-#include <array>
+#include <sgcl/core/aliases.h>
+#include <sgcl/async/channel.h>
+#include <sgcl/async/scheduler.h>   // runtime_exiting
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/park.h>
+#include <sgcl/core/detail/thread.h>
+#include <sgcl/core/make_tracked.h>
+#include <sgcl/core/tracked_ptr.h>
+
+#include <atomic>
 #include <cassert>
+#include <concepts>
+#include <coroutine>
+#include <cstddef>
 #include <cstdint>
-#include <tuple>
 #include <type_traits>
 #include <utility>
 
-namespace sgcl::async {
+namespace sgcl::inline v1::async {
     namespace detail { using namespace sgcl::detail; }
     // The select of Go: a wait on several channels at once, for a thread
     // (`select(...)`, which blocks) or a coroutine (`co_await
@@ -30,9 +41,18 @@ namespace sgcl::async {
     // channel, on that channel's list, all sharing one state
     // (detail::SelectState); the channel that serves a case wins it by a
     // compare-exchange on that state, and the other cases' waiters stay
-    // on their lists as dead entries, dropped when reached, reclaimed by
-    // the collector. A select that registered and then finds a case ready
-    // cancels the state the same way and looks again.
+    // on their lists as dead entries, dropped when a take reaches them;
+    // the select counts them on their lists, and a list is swept once
+    // they reach its live entries (channel.h: Waiters::died): what keeps
+    // bounded the list of a channel nobody takes from (a stop token's).
+    // A select that registered and then finds a case ready cancels the
+    // state and looks again; the state is published to the channels
+    // (Pending) only after that look, by a compare-exchange from
+    // Registering: a close, or a claim on a thread that sweeps, that met
+    // a case meanwhile marked the state Missed rather than wait for the
+    // registration (whose pushes make managed memory, which at the memory
+    // ceiling waits for the collection whose sweep may be that close), and
+    // the select then looks again (channel.h: Waiter; package 1518).
     template<class F>
     class otherwise_case {
     public:
@@ -59,14 +79,23 @@ namespace sgcl::async {
         template<class C>
         concept IsOtherwise = requires { C::is_otherwise; };
 
+        // What a select takes as a case: what the module's waits give for
+        // one (a receiver's on_receive, a channel's on_send, a promise's
+        // on_done, a mutex's on_lock, timeout, ...: a case over the
+        // channel_type it waits on, a receive or a send), or otherwise
+        template<class C>
+        concept SelectCase = IsOtherwise<C> || requires(const C& c) {
+            { C::is_send } -> std::convertible_to<bool>;
+            { c.ch() } -> std::same_as<typename C::channel_type&>;
+        };
+
+        // A receive case of a queue whose wait ends at the end of the
+        // program (delay_queue.h: DelayState::closed_at_exit)
+        template<class C>
+        concept ClosedAtExit = !IsOtherwise<C> && requires { C::channel_type::closed_at_exit; } && !C::is_send;
+
         // Fairness: the case looked at first is a random one
-        inline uint32_t select_random() noexcept {
-            static thread_local uint32_t x = 2463534242u ^ (uint32_t)(uintptr_t)&x;
-            x ^= x << 13;
-            x ^= x >> 17;
-            x ^= x << 5;
-            return x;
-        }
+        SGCL_API uint32_t select_random() noexcept;
 
         template<class... Cases>
         class Select {
@@ -74,6 +103,13 @@ namespace sgcl::async {
             static constexpr size_t Otherwise = [] {
                 size_t i = 0, found = N;
                 ((IsOtherwise<Cases> ? found = i : 0, ++i), ...);
+                return found;
+            }();
+            // The first case whose queue ends its wait at the end of the
+            // program (a delay queue's: DelayState::closed_at_exit), N for none
+            static constexpr size_t ExitCase = [] {
+                size_t i = 0, found = N;
+                ((found == N && ClosedAtExit<Cases> ? found = i : 0, ++i), ...);
                 return found;
             }();
             static_assert(N > 0, "a select needs a case");
@@ -84,20 +120,54 @@ namespace sgcl::async {
             : _cases(std::move(cases)...) {
             }
 
-            // The blocking form: the index of the case served
+            // The blocking form: the index of the case served. The state
+            // is Registering from the pushes to the look, as the awaitable
+            // form's is: no channel claims a case before the look. A case
+            // claimed through one channel in the middle of the pushes made
+            // the look's cancel fail; the taker that put the case back
+            // looked at its own channel's close alone, and a close the look
+            // had seen on another channel (a case not yet pushed when that
+            // close walked its list) was missed, the select waiting on
             size_t wait() {
+                // a select with an otherwise case never waits (_try_any serves it): not asserted
+                assert((Otherwise < N || !detail::on_worker()) && "wait() blocks the worker: co_await the select from a task");
                 for (;;) {
                     if (_try_any()) {
                         return _result;
                     }
                     tracked_ptr state = make_tracked<SelectState>();
+                    state->state.store(SelectState::Registering, std::memory_order_relaxed);
                     _register(state);
                     std::atomic_thread_fence(std::memory_order_seq_cst);   // the pushes before the looks (channel.h: _fence)
-                    if (_any_ready() && _cancel(*state)) {
+                    if (_any_ready()) {
+                        state->state.store(SelectState::Cancelled, std::memory_order_release);   // nobody claimed a case: a claim waits for Pending
+                        _died(N);
                         _take_back();
                         continue;
                     }
-                    state->signal.wait(0, std::memory_order_acquire);
+                    if constexpr (ExitCase < N) {
+                        if (detail::runtime_exiting()) [[unlikely]] {
+                            // The end of the program (scheduler.h:
+                            // runtime_exit): no timer fires any more, so a
+                            // delay queue with nothing due never serves its
+                            // case; the first such case is served as a closed
+                            // queue's, the queue left open, as its blocking
+                            // receive answers (DESIGN 1092). Channel cases
+                            // alone keep waiting: a sender may still come
+                            state->state.store(SelectState::Cancelled, std::memory_order_release);
+                            _died(N);
+                            _take_back();
+                            _serve_at_exit<ExitCase>();
+                            return _result;
+                        }
+                    }
+                    if (!_publish(*state)) {
+                        _died(N);   // a close, or a serve on a thread that sweeps, met a case registering (Missed): cancelled, looked at again
+                        _take_back();
+                        continue;
+                    }
+                    sgcl::detail::parked([&] { state->signal.wait(0, std::memory_order_acquire); });
+                    _died(state->winner);
                     return _finish(state->winner);
                 }
             }
@@ -117,17 +187,20 @@ namespace sgcl::async {
                 for (;;) {
                     tracked_ptr state = make_tracked<SelectState>();
                     state->state.store(SelectState::Registering, std::memory_order_relaxed);
-                    state->coro = h;
                     state->frame = frame_of(h);
                     _state = state;
                     auto locals = _prepare(state);
                     _push(locals);
                     std::atomic_thread_fence(std::memory_order_seq_cst);
                     if (!_any_ready(locals)) {
-                        state->state.store(SelectState::Pending, std::memory_order_release);
-                        return true;   // suspended: served, or woken by a close, later
+                        if (_publish(*state)) {
+                            return true;   // suspended: served, or woken by a close, later
+                        }
+                        // a close, or a serve on a thread that sweeps, met a case registering (Missed): cancelled, looked at again
                     }
                     state->state.store(SelectState::Cancelled, std::memory_order_release);
+                    state->frame = nullptr;   // no claim succeeds now: the dead entries keep no frame
+                    _died(N);
                     _take_back();
                     _state = nullptr;
                     if (_try_any()) {
@@ -138,14 +211,34 @@ namespace sgcl::async {
 
             SGCL_INLINE_HOT size_t await_resume() {
                 if (_state) {
-                    return _finish(_state->winner);
+                    _died(::sgcl::detail::nonnull(_state)->winner);
+                    return _finish(::sgcl::detail::nonnull(_state)->winner);
                 }
                 return _result;
             }
 
         private:
             template<size_t I>
-            using Case = std::tuple_element_t<I, std::tuple<Cases...>>;
+            using Case = tuple_element_t<I, tuple<Cases...>>;
+
+            // The state published to the channels after the look: a
+            // compare-exchange from Registering, which fails when a close,
+            // or a claim on a thread that sweeps, met a case meanwhile and
+            // marked the state Missed rather than wait for this
+            // registration (channel.h: Waiter; package 1518): the state
+            // then cancelled, and the select looks again, where the read of
+            // the mark makes the marker's close or element seen (the
+            // state stays Missed, dead for every taker). A close
+            // before the look is seen by the look (the fence protocol); one
+            // between the look and this publication marks; one after it
+            // finds the state Pending and claims the case
+            SGCL_INLINE_HOT static bool _publish(SelectState& state) noexcept {
+                int e = SelectState::Registering;
+                if (state.state.compare_exchange_strong(e, SelectState::Pending, std::memory_order_acq_rel, std::memory_order_acquire)) [[likely]] {
+                    return true;
+                }
+                return false;   // Missed: dead for every taker, as Cancelled
+            }
 
             // A send case's element moved into its waiter and back: the
             // element's own operations, the only throws of the
@@ -177,22 +270,35 @@ namespace sgcl::async {
                     return false;
                 } else {
                     auto& ch = c.ch();
-                    if constexpr (Case<I>::is_send) {
-                        if (ch._closed.load(std::memory_order_acquire)) {
+                    if (detail::dies_in_sweep(&ch)) [[unlikely]] {   // a select a destructor the sweep runs, on a channel that dies with it: nothing of the channel touched, its case served as a closed channel's (README of core, rule 5)
+                        if constexpr (requires { Case<I>::channel_type::closed_is_grant; }) {
+                            return false;   // a semaphore's signal: its close is the grant, never given by a dying one
+                        } else if constexpr (Case<I>::is_send) {
                             _result = I;
                             c.run(false);
                             return true;
+                        } else {
+                            _result = I;
+                            c.run(nullopt);
+                            return true;
                         }
-                        if (ch._try_send(c.value())) {
+                    }
+                    if constexpr (Case<I>::is_send) {
+                        if (ch._try_send_tested(c.value())) {   // tested above; a closed channel refused in the exchange of the tail (channel.h: Closed)
                             _result = I;
                             c.run(true);
+                            return true;
+                        }
+                        if (ch._is_closed()) {
+                            _result = I;
+                            c.run(false);
                             return true;
                         }
                         return false;
                     } else {
                         auto v = ch._try_receive();
-                        if (!v && ch._closed.load(std::memory_order_acquire)) {
-                            v = ch._try_receive();
+                        if (!v && ch._is_closed()) {
+                            v = ch._receive_closed();   // what was sent before the close, to the last element (channel.h)
                             _result = I;
                             c.run(std::move(v));
                             return true;
@@ -266,7 +372,7 @@ namespace sgcl::async {
 
             template<size_t... Is>
             SGCL_INLINE_HOT auto _prepare(const tracked_ptr<SelectState>& state, std::index_sequence<Is...>) noexcept(_nothrow_cases()) {
-                return std::tuple(_prepare_one<Is>(state)...);
+                return tuple(_prepare_one<Is>(state)...);
             }
 
             SGCL_INLINE_HOT auto _prepare(const tracked_ptr<SelectState>& state) noexcept(_nothrow_cases()) {
@@ -277,6 +383,9 @@ namespace sgcl::async {
             template<size_t I, class L>
             SGCL_INLINE_HOT static void _push_one(L& l) noexcept {
                 if constexpr (!std::is_same_v<L, NoLocal>) {
+                    if (detail::dies_in_sweep(l.ch)) [[unlikely]] {   // a select a destructor the sweep runs, on a channel that dies with it: its case not ready, nothing of the channel touched (README of core, rule 5)
+                        return;
+                    }
                     if constexpr (Case<I>::is_send) {
                         l.ch->_senders.push(l.waiter);
                     } else {
@@ -295,6 +404,8 @@ namespace sgcl::async {
             template<size_t I, class L>
             SGCL_INLINE_HOT static bool _ready_one(const L& l) noexcept {
                 if constexpr (std::is_same_v<L, NoLocal>) {
+                    return false;
+                } else if (detail::dies_in_sweep(l.ch)) [[unlikely]] {   // a select a destructor the sweep runs, on a channel that dies with it: its case not ready, nothing of the channel touched (README of core, rule 5)
                     return false;
                 } else if constexpr (Case<I>::is_send) {
                     return l.ch->_something_to_send_to();
@@ -328,6 +439,9 @@ namespace sgcl::async {
                     return false;
                 } else {
                     auto& c = std::get<I>(_cases);
+                    if (detail::dies_in_sweep(&c.ch())) [[unlikely]] {   // a select a destructor the sweep runs, on a channel that dies with it: its case not ready, nothing of the channel touched (README of core, rule 5)
+                        return false;
+                    }
                     if constexpr (Case<I>::is_send) {
                         return c.ch()._something_to_send_to();
                     } else {
@@ -370,11 +484,6 @@ namespace sgcl::async {
                 }(std::make_index_sequence<N>());
             }
 
-            SGCL_INLINE_HOT static bool _cancel(SelectState& state) noexcept {
-                int e = SelectState::Pending;
-                return state.state.compare_exchange_strong(e, SelectState::Cancelled, std::memory_order_acq_rel, std::memory_order_acquire);
-            }
-
             // After a cancel: the send cases' elements back from their waiters
             SGCL_INLINE_HOT void _take_back() noexcept(_nothrow_cases()) {
                 [&]<size_t... Is>(std::index_sequence<Is...>) {
@@ -393,6 +502,48 @@ namespace sgcl::async {
                 }
             }
 
+            // The waiters left dead on their lists, counted there: every
+            // case's but the winner's (N: every case's, a registration
+            // cancelled to look again). The winner's was taken off its
+            // list by the side that served it
+            SGCL_INLINE_HOT void _died(size_t winner) noexcept {
+                [&]<size_t... Is>(std::index_sequence<Is...>) {
+                    (_died_one<Is>(winner), ...);
+                }(std::make_index_sequence<N>());
+            }
+
+            template<size_t I>
+            SGCL_INLINE_HOT void _died_one(size_t winner) noexcept {
+                if constexpr (!IsOtherwise<Case<I>>) {
+                    if (I != winner) {
+                        auto& ch = std::get<I>(_cases).ch();
+                        if (detail::dies_in_sweep(&ch)) [[unlikely]] {   // a select a destructor the sweep runs, on a channel that dies with it: its case not ready, nothing of the channel touched (README of core, rule 5)
+                            return;
+                        }
+                        if constexpr (Case<I>::is_send) {
+                            ch._senders.died();
+                        } else {
+                            ch._receivers.died();
+                        }
+                    }
+                }
+            }
+
+            // At the end of the program, case I (a delay queue's) served as
+            // a closed queue's: what is due now, else nullopt; the queue
+            // left open
+            template<size_t I>
+            void _serve_at_exit() {
+                auto& c = std::get<I>(_cases);
+                auto& ch = c.ch();
+                _result = I;
+                if (detail::dies_in_sweep(&ch)) [[unlikely]] {   // as _try: nothing of a dying queue touched
+                    c.run(nullopt);
+                    return;
+                }
+                c.run(ch._receive_closed());
+            }
+
             // The case served while the select waited: its body, its index
             SGCL_INLINE_HOT size_t _finish(size_t winner) {
                 [&]<size_t... Is>(std::index_sequence<Is...>) {
@@ -408,7 +559,7 @@ namespace sgcl::async {
                     auto& w = *c.waiter;
                     if constexpr (!std::is_nothrow_move_constructible_v<typename Case<I>::channel_type::value_type>) {
                         if (w.error) {
-                            std::rethrow_exception(w.error);   // the move of the case's element threw on the side that served it (channel.h: _fail)
+                            w.take_error();   // the move of the case's element threw on the side that served it (channel.h: _fail, _refill_from; delay_queue.h: _serve)
                         }
                     }
                     if constexpr (Case<I>::is_send) {
@@ -417,13 +568,13 @@ namespace sgcl::async {
                         if (w.value) {
                             c.run(std::move(w.value));
                         } else {
-                            c.run(c.ch()._try_receive());   // woken by the close: what was sent before it, if anything is left
+                            c.run(c.ch()._receive_closed());   // woken by the close: what was sent before it, if anything is left
                         }
                     }
                 }
             }
 
-            std::tuple<Cases...> _cases;
+            tuple<Cases...> _cases;
             tracked_ptr<SelectState> _state;
             size_t _result = 0;
         };
@@ -435,6 +586,7 @@ namespace sgcl::async {
     // result is: a program keeps it in auto, carries it out once and names
     // nothing of it
     template<class... Cases>
+        requires (detail::SelectCase<Cases> && ...)
     [[nodiscard]] SGCL_INLINE_HOT auto select(Cases... cases) noexcept((std::is_nothrow_move_constructible_v<Cases> && ...)) {
         return detail::Select<Cases...>(std::move(cases)...);
     }

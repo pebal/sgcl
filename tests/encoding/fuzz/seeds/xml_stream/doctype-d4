@@ -1,0 +1,4 @@
+	¿<?xml version='1.0'?>
+<!DOCTYPE r [<!ENTITY e 'x'>]>
+<r xmlns='urn:a' xmlns:p='urn:p'><p:a p:k='v'>&amp;&#x41;&#66;</p:a><b/></r>
+<!--after-->

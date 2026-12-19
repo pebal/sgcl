@@ -6,7 +6,8 @@
 bool has(std::string_view name) const noexcept;
 ```
 
-Whether the line has the option `name`, with a value or without.
+Whether the line has the option `name`, with a value or without; the name read without case, as sshd reads it
+(`No-Pty` is `no-pty`).
 
 ## Parameters
 
@@ -29,8 +30,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/ssh.h"
+#include <sgcl/io.h>
+#include <sgcl/net/ssh.h>
 
 using namespace sgcl;
 

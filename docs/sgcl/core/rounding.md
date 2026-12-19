@@ -3,7 +3,7 @@
 # sgcl::rounding
 
 ```cpp
-#include "sgcl/core/rounding.h"   // or "sgcl/core.h"
+#include <sgcl/core/rounding.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     enum class rounding : uint8_t {
@@ -44,9 +44,9 @@ and txt share it.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 using namespace sgcl;
 

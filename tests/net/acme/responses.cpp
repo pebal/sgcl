@@ -10,8 +10,9 @@
 // HTTP date, an account without its Location, Link fields of several
 // relations, a chain that is not PEM; and the readers of the objects
 // themselves on the edges of what they take.
-#include "acme_test.h"
-#include "sgcl/net/acme/detail/parse.h"
+#include <tests/net/acme/acme_test.h>
+#include <src/net/acme/client_state.h>
+#include <src/net/acme/detail/parse.h>
 
 #include <atomic>
 
@@ -106,7 +107,7 @@ TEST(AcmeResponses, ProblemsAndRetries) {
         int n = calls.fetch_add(1);
         if (n == 0) {
             // a 503 whose Retry-After is an HTTP date two seconds away: waited for
-            w.set_header("Retry-After", time::datetime::from_unix(time::now().unix() + 2, time::zone::utc()).format(time::http));
+            w.set_header("Retry-After", time::datetime::from_unix(time::now().unix_seconds() + 2, time::zone::utc()).format(time::http));
             w.set_status(503);
             return;
         }
@@ -192,12 +193,15 @@ TEST(AcmeResponses, WhatTheClientNeedsOfAnAnswer) {
     EXPECT_EQ(text(alts[2]), s.base + "/cert/1/c");
     EXPECT_EQ(ad::links_of(h, "up", string(s.base)).size(), 1u);
     EXPECT_TRUE(ad::links_of(h, "next", string(s.base)).empty());
-    // a challenge of §8 without a token, a status of no state
-    for (const char* u : {"/authz/1", "/authz/2"}) {
-        auto z = k.authorization(string(s.base + u));
-        ASSERT_FALSE(z.has_value()) << u;
-        EXPECT_EQ(z.error().code(), net::acme::errc::malformed_response) << u;
-    }
+    // a challenge of §8 without a token: left out of its authorization, the
+    // others kept (RFC 8555 §7.1.4; here none is left); a status of no state:
+    // malformed
+    auto tokenless = k.authorization(string(s.base + "/authz/1"));
+    ASSERT_TRUE(tokenless.has_value()) << text(tokenless.error().message());
+    EXPECT_TRUE(tokenless->challenges.empty());
+    auto stateless = k.authorization(string(s.base + "/authz/2"));
+    ASSERT_FALSE(stateless.has_value());
+    EXPECT_EQ(stateless.error().code(), net::acme::errc::malformed_response);
 }
 
 TEST(AcmeResponses, TheReadersOnTheirEdges) {
@@ -226,7 +230,7 @@ TEST(AcmeResponses, TheReadersOnTheirEdges) {
     // times of RFC 3339 with fractions; a window backwards refused
     auto o = ad::parse_order(j("{\"status\":\"ready\",\"expires\":\"2026-10-05T10:00:00.123456Z\",\"identifiers\":[],\"authorizations\":[],\"finalize\":\"f\"}"), string("u"));
     ASSERT_TRUE(o.has_value());
-    EXPECT_EQ(o->expires->unix(), 1791194400);
+    EXPECT_EQ(o->expires->unix_seconds(), 1791194400);
     EXPECT_FALSE(ad::parse_renewal_info(j("{\"suggestedWindow\":{\"start\":\"2026-10-06T00:00:00Z\",\"end\":\"2026-10-05T00:00:00Z\"}}")).has_value());
     EXPECT_FALSE(ad::parse_renewal_info(j("{\"suggestedWindow\":{\"start\":\"2026-10-05\"}}")).has_value());
     // every status by its name, an unknown one refused
@@ -247,4 +251,70 @@ TEST(AcmeResponses, TheReadersOnTheirEdges) {
     EXPECT_EQ(ad::retry_after_of(h), std::chrono::hours(365 * 24));
     h.set("Retry-After", "Thu, 01 Jan 1970 00:00:00 GMT");
     EXPECT_EQ(ad::retry_after_of(h), duration::zero());
+}
+
+// The audit's finding net-mail-cloud 16 (DESIGN 540): the token of a
+// challenge of RFC 8555 §8 is base64url without padding and carries 128
+// bits at least (§8.3), so 22 characters of that alphabet or more; any other
+// is a malformed answer (it went unchecked into the http-01 path, the key
+// authorization and the dns-01 value)
+TEST(AcmeResponses, ChallengeTokensOfBase64Url) {
+    auto challenge = [](const std::string& type, const std::string& token) {
+        std::string doc = "{\"type\":\"" + type + "\",\"url\":\"https://ca/ch/1\",\"status\":\"pending\",\"token\":\"" + token + "\"}";
+        return ad::parse_challenge(*encoding::json::parse(string(doc)));
+    };
+    const std::string good = "evaGxfADs6pSRb2LAv9IZf17Dt3juxGJ-PCt92wr-oA";   // RFC 8555 §8.3's example
+    for (const char* type : {"http-01", "dns-01", "tls-alpn-01"}) {
+        auto ok = challenge(type, good);
+        ASSERT_TRUE(ok.has_value()) << type;
+        EXPECT_EQ(text(ok->token), good);
+        EXPECT_TRUE(challenge(type, std::string(22, 'A')).has_value()) << type;
+        for (const std::string& bad : {std::string(21, 'A'), good + "=", std::string("abc+def/ghijklmnopqrstuvwxyz"), std::string("../../../../etc/passwd/aaaa"),
+                                       good.substr(0, 20) + " x", good + "\\u0000"}) {
+            auto refused = challenge(type, bad);
+            ASSERT_FALSE(refused.has_value()) << type << " " << bad;
+            EXPECT_EQ(refused.error().code(), net::acme::errc::malformed_response) << type << " " << bad;
+        }
+    }
+    // a challenge of a type the client does not know: its token not read
+    EXPECT_TRUE(challenge("x-unknown-01", "t").has_value());
+}
+
+// Review 2 of net-mail-cloud 16: an authorization holding one challenge of a
+// bad token is not refused whole (it was malformed for it): that challenge is
+// left out and the others kept, the client fulfilling one of them (RFC 8555
+// §7.1.4); one whose every challenge is bad has none left. A challenge read
+// alone (the answer to responding to it) is still malformed for its token
+TEST(AcmeResponses, ABadTokenLeavesOutItsChallengeOnly) {
+    const std::string good = "evaGxfADs6pSRb2LAv9IZf17Dt3juxGJ-PCt92wr-oA";
+    auto authz = [](const std::string& challenges) {
+        std::string doc = "{\"identifier\":{\"type\":\"dns\",\"value\":\"example.test\"},\"status\":\"pending\",\"challenges\":[" + challenges + "]}";
+        return ad::parse_authorization(*encoding::json::parse(string(doc)), string("https://ca/authz/1"));
+    };
+    auto one = [](const std::string& type, const std::string& token, const std::string& n) {
+        return "{\"type\":\"" + type + "\",\"url\":\"https://ca/ch/" + n + "\",\"status\":\"pending\",\"token\":\"" + token + "\"}";
+    };
+    auto mixed = authz(one("http-01", "../../etc/passwd", "1") + "," + one("dns-01", good, "2") + "," + one("tls-alpn-01", "short", "3") + ","
+                       + "{\"type\":\"http-01\",\"url\":\"https://ca/ch/4\",\"status\":\"pending\"}");
+    ASSERT_TRUE(mixed.has_value()) << text(mixed.error().message());
+    ASSERT_EQ(mixed->challenges.size(), 1u);
+    EXPECT_EQ(text(mixed->challenges[0].type), "dns-01");
+    EXPECT_EQ(text(mixed->challenges[0].token), good);
+    auto none = authz(one("http-01", "x", "1"));
+    ASSERT_TRUE(none.has_value()) << text(none.error().message());
+    EXPECT_TRUE(none->challenges.empty());
+    // a challenge without its url is still a malformed authorization
+    auto broken = authz(one("dns-01", good, "1") + ",{\"type\":\"http-01\",\"status\":\"pending\",\"token\":\"" + good + "\"}");
+    ASSERT_FALSE(broken.has_value());
+    EXPECT_EQ(broken.error().code(), net::acme::errc::malformed_response);
+    EXPECT_FALSE(ad::parse_challenge(*encoding::json::parse(string(one("http-01", "x", "1")))).has_value());
+    // an empty type or url names nothing: malformed, alone or in an
+    // authorization (the fuzzer's acme_objects found a challenge of type ""
+    // kept in one)
+    auto empty_type = authz(one("dns-01", good, "1") + "," + one("", "a0!", "2"));
+    ASSERT_FALSE(empty_type.has_value());
+    EXPECT_EQ(empty_type.error().code(), net::acme::errc::malformed_response);
+    std::string no_url = "{\"type\":\"dns-01\",\"url\":\"\",\"status\":\"pending\",\"token\":\"" + good + "\"}";
+    EXPECT_FALSE(ad::parse_challenge(*encoding::json::parse(string(no_url))).has_value());
+    EXPECT_FALSE(authz(no_url).has_value());
 }

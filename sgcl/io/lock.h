@@ -5,23 +5,26 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "error.h"
-#include "file.h"
-#include "../async/coroutine.h"
-#include "../async/timer.h"
-#include "../core/aliases.h"
-#include "../core/duration.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
 
-#include <algorithm>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/thread.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/core/string.h>
+#include <sgcl/io/error.h>
+#include <sgcl/io/file.h>
+#include <sgcl/async/coroutine.h>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/duration.h>
+
 #include <cerrno>
-#include <chrono>
 #include <cstdint>
 #include <fcntl.h>
 #include <sys/file.h>
-#include <thread>
+#include <system_error>
 #include <unistd.h>
 
-namespace sgcl::io {
+namespace sgcl::inline v1::io {
     // Locks of files between processes, advisory as everywhere on POSIX: a
     // whole file by flock (the lock flock(1) and the Maildir programs take;
     // LockFileEx on Windows, written in detail/win_lock.h), a byte range by
@@ -61,109 +64,15 @@ namespace sgcl::io {
 #endif
 
         // One attempt, or a wait in the kernel (`wait`): 0 or the errno
-        inline int lock_once(int fd, const lock_options& o, bool wait) noexcept {
-            if (!lock_is_range(o)) {
-                int op = (o.mode == lock_mode::exclusive ? LOCK_EX : LOCK_SH) | (wait ? 0 : LOCK_NB);
-                while (::flock(fd, op) != 0) {
-                    if (errno != EINTR) {
-                        return errno == EWOULDBLOCK ? EWOULDBLOCK : errno;
-                    }
-                }
-                return 0;
-            }
-#if defined(F_OFD_SETLK)
-            if (o.offset > uint64_t(INT64_MAX) || o.length > uint64_t(INT64_MAX)) {
-                return EINVAL;
-            }
-            struct ::flock fl = {};
-            fl.l_type = o.mode == lock_mode::exclusive ? F_WRLCK : F_RDLCK;
-            fl.l_whence = SEEK_SET;
-            fl.l_start = off_t(o.offset);
-            fl.l_len = off_t(o.length);
-            fl.l_pid = 0;   // an OFD lock asks for 0
-            while (::fcntl(fd, wait ? F_OFD_SETLKW : F_OFD_SETLK, &fl) != 0) {
-                if (errno != EINTR) {
-                    return errno == EAGAIN || errno == EACCES ? EWOULDBLOCK : errno;
-                }
-            }
-            return 0;
-#else
-            (void)fd;
-            (void)wait;
-            return ENOTSUP;
-#endif
-        }
+        SGCL_API int lock_once(int fd, const lock_options& o, bool wait) noexcept;
 
         // A wait of at most `timeout`: macOS's kernel waits for a range itself
         // (F_OFD_SETLKWTIMEOUT); otherwise attempts, a sleep between them,
         // 1 ms doubling to 50 ms, to the deadline. 0, ETIMEDOUT or the errno
-        inline int lock_within(int fd, const lock_options& o, duration timeout) noexcept {
-#if defined(F_OFD_SETLKWTIMEOUT)
-            if (lock_is_range(o)) {
-                if (o.offset > uint64_t(INT64_MAX) || o.length > uint64_t(INT64_MAX)) {
-                    return EINVAL;
-                }
-                struct ::flocktimeout ft = {};
-                ft.fl.l_type = o.mode == lock_mode::exclusive ? F_WRLCK : F_RDLCK;
-                ft.fl.l_whence = SEEK_SET;
-                ft.fl.l_start = off_t(o.offset);
-                ft.fl.l_len = off_t(o.length);
-                const auto ns = std::max<int64_t>(0, timeout.nanoseconds());
-                ft.timeout.tv_sec = time_t(ns / 1000000000);
-                ft.timeout.tv_nsec = long(ns % 1000000000);
-                while (::fcntl(fd, F_OFD_SETLKWTIMEOUT, &ft) != 0) {
-                    if (errno != EINTR) {
-                        return errno == EAGAIN || errno == EACCES ? ETIMEDOUT : errno;
-                    }
-                }
-                return 0;
-            }
-#endif
-            const auto deadline = std::chrono::steady_clock::now() + std::chrono::nanoseconds(timeout.nanoseconds());
-            auto pause = std::chrono::milliseconds(1);
-            for (;;) {
-                int e = lock_once(fd, o, false);
-                if (e != EWOULDBLOCK) {
-                    return e;
-                }
-                auto now = std::chrono::steady_clock::now();
-                if (now >= deadline) {
-                    return ETIMEDOUT;
-                }
-                std::this_thread::sleep_for(std::min<std::chrono::steady_clock::duration>(pause, deadline - now));
-                pause = std::min(pause * 2, std::chrono::milliseconds(50));
-            }
-        }
+        SGCL_API int lock_within(int fd, const lock_options& o, duration timeout) noexcept;
 
         // The lock given back: flock's LOCK_UN, or the range unlocked
-        inline int unlock_once(int fd, bool range, uint64_t offset, uint64_t length) noexcept {
-            if (!range) {
-                while (::flock(fd, LOCK_UN) != 0) {
-                    if (errno != EINTR) {
-                        return errno;
-                    }
-                }
-                return 0;
-            }
-#if defined(F_OFD_SETLK)
-            struct ::flock fl = {};
-            fl.l_type = F_UNLCK;
-            fl.l_whence = SEEK_SET;
-            fl.l_start = off_t(offset);
-            fl.l_len = off_t(length);
-            while (::fcntl(fd, F_OFD_SETLK, &fl) != 0) {
-                if (errno != EINTR) {
-                    return errno;
-                }
-            }
-            return 0;
-#else
-            (void)fd;
-            (void)offset;
-            (void)length;
-            return ENOTSUP;
-#endif
-        }
+        SGCL_API int unlock_once(int fd, bool range, uint64_t offset, uint64_t length) noexcept;
 
         struct FileLockAccess;
     }
@@ -177,49 +86,28 @@ namespace sgcl::io {
     public:
         file_lock() noexcept = default;
 
-        SGCL_INLINE_HOT file_lock(file_lock&& other) noexcept
-        : _file(other._file), _mode(other._mode), _offset(other._offset), _length(other._length), _range(other._range), _held(other._held) {
-            other._held = false;
-        }
+        SGCL_API file_lock(file_lock&& other) noexcept;
 
-        SGCL_INLINE_HOT file_lock& operator=(file_lock&& other) noexcept {
-            if (this != &other) {
-                (void)unlock();
-                _file = other._file;
-                _mode = other._mode;
-                _offset = other._offset;
-                _length = other._length;
-                _range = other._range;
-                _held = other._held;
-                other._held = false;
-            }
-            return *this;
-        }
+        SGCL_API file_lock& operator=(file_lock&& other) noexcept;
 
         file_lock(const file_lock&) = delete;
         file_lock& operator=(const file_lock&) = delete;
 
+        // Run by the sweep (a guard in an abandoned coroutine's frame), a
+        // file that dies in the same sweep is left alone: its descriptor,
+        // closed by its own destructor, gives the lock back, and an unlock
+        // through a destroyed state could reach a number another file has
+        // taken since (README of core, rule 5)
         SGCL_INLINE_HOT ~file_lock() {
-            (void)unlock();
+            if (!sgcl::detail::dies_in_sweep(detail::FileAccess::state(_file).get())) {
+                (void)unlock();
+            }
         }
 
         // The lock given back now; once: a second, or one of a guard that
         // holds none, does nothing and succeeds. A file closed meanwhile
         // has given it back already (errc::closed)
-        expected<void, error> unlock() noexcept {
-            if (!_held) {
-                return {};
-            }
-            _held = false;
-            int fd = _file.fd();
-            if (fd < 0) {
-                return detail::fail(error(errc::closed, "unlock", _file.path()));
-            }
-            if (int e = detail::unlock_once(fd, _range, _offset, _length)) {
-                return detail::fail(error(error_code(e, std::system_category()), "unlock", _file.path()));
-            }
-            return {};
-        }
+        SGCL_API expected<void, error> unlock() noexcept;
 
         // What it holds: shared or exclusive, the range (both 0 for the
         // whole file), the file
@@ -269,51 +157,17 @@ namespace sgcl::io {
 
         // The error of a lock not taken: the errno as it is (EWOULDBLOCK and
         // ETIMEDOUT are_timeout())
-        SGCL_INLINE_HOT error lock_error(int e, const file& f) noexcept {
+        SGCL_INLINE_HOT error lock_error(int e, const file& f) {
             return error(error_code(e, std::system_category()), "lock", f.path());
         }
 
         // The lock file at the path: opened for reading and writing,
         // created when missing
-        SGCL_INLINE_HOT expected<file, error> lock_file_at(const string& path) noexcept {
-            return open(path, open_flags::read | open_flags::write | open_flags::create);
-        }
+        SGCL_API expected<file, error> lock_file_at(const string& path) noexcept;
 
-        inline async::task<expected<file_lock, error>> co_lock_file(file f, lock_options o) noexcept {
-            const int fd = f.fd();
-            if (fd < 0) {
-                co_return detail::fail(error(errc::closed, "lock", f.path()));
-            }
-            const bool limited = o.timeout.has_value();
-            const auto deadline = limited ? clock::now() + *o.timeout : clock::time_point::max();
-            duration pause = std::chrono::milliseconds(1);
-            for (;;) {
-                int e = lock_once(fd, o, false);
-                if (e == 0) {
-                    co_return FileLockAccess::make(f, o);
-                }
-                if (e != EWOULDBLOCK) {
-                    co_return detail::fail(lock_error(e, f));
-                }
-                if (limited && *o.timeout == duration::zero()) {
-                    co_return detail::fail(lock_error(EWOULDBLOCK, f));
-                }
-                auto now = clock::now();
-                if (limited && now >= deadline) {
-                    co_return detail::fail(lock_error(ETIMEDOUT, f));
-                }
-                co_await async::sleep(limited ? std::min(pause, duration(deadline - now)) : pause);
-                pause = std::min(pause * 2, duration(std::chrono::milliseconds(50)));
-            }
-        }
+        SGCL_API async::task<expected<file_lock, error>> co_lock_file(file f, lock_options o) noexcept;
 
-        inline async::task<expected<file_lock, error>> co_lock_path(string path, lock_options o) noexcept {
-            auto f = co_await async_open(path, open_flags::read | open_flags::write | open_flags::create);
-            if (!f) {
-                co_return detail::fail(f);
-            }
-            co_return co_await co_lock_file(*f, o);
-        }
+        SGCL_API async::task<expected<file_lock, error>> co_lock_path(string path, lock_options o) noexcept;
     }
 
     // The file locked as the options say: the whole file (flock) or a byte
@@ -322,44 +176,17 @@ namespace sgcl::io {
     // waiting at most the timeout (ETIMEDOUT). errc::closed for a closed
     // file; ENOTSUP for a range where the system has no OFD lock; EINVAL for
     // a range past INT64_MAX
-    inline expected<file_lock, error> lock_file(const file& f, const lock_options& options = {}) noexcept {
-        const int fd = f.fd();
-        if (fd < 0) {
-            return detail::fail(error(errc::closed, "lock", f.path()));
-        }
-        int e;
-        if (!options.timeout) {
-            e = detail::lock_once(fd, options, true);
-        } else if (*options.timeout <= duration::zero()) {
-            e = detail::lock_once(fd, options, false);
-        } else {
-            e = detail::lock_within(fd, options, *options.timeout);
-        }
-        if (e != 0) {
-            return detail::fail(detail::lock_error(e, f));
-        }
-        return detail::FileLockAccess::make(f, options);
-    }
+    SGCL_API expected<file_lock, error> lock_file(const file& f, const lock_options& options = {});
 
     // The one-line form: the lock file at the path opened (created when
     // missing, 0666 less the umask) and locked; the guard holds it open
-    inline expected<file_lock, error> lock_file(const string& path, const lock_options& options = {}) noexcept {
-        auto f = detail::lock_file_at(path);
-        if (!f) {
-            return detail::fail(f);
-        }
-        return lock_file(*f, options);
-    }
+    SGCL_API expected<file_lock, error> lock_file(const string& path, const lock_options& options = {}) noexcept;
 
     // `lock_file(...)` on this thread, `co_await async_lock_file(...)` in a
     // task: the lock tried, and a sleep on the timers between the tries
     // (1 ms doubling to 50 ms), so that no thread is held for the length of
     // somebody else's lock; a timeout as the blocking form's
-    SGCL_INLINE_HOT async::task<expected<file_lock, error>> async_lock_file(const file& f, lock_options options = {}) noexcept {
-        return detail::co_lock_file(f, std::move(options));
-    }
+    SGCL_API async::task<expected<file_lock, error>> async_lock_file(const file& f, lock_options options = {});
 
-    SGCL_INLINE_HOT async::task<expected<file_lock, error>> async_lock_file(const string& path, lock_options options = {}) noexcept {
-        return detail::co_lock_path(path, std::move(options));
-    }
+    SGCL_API async::task<expected<file_lock, error>> async_lock_file(const string& path, lock_options options = {}) noexcept;
 }

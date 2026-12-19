@@ -21,7 +21,9 @@
 //     sides by alpha alone; pixels not compared where a lossy frame's
 //     coefficients go past what an encoder makes (libwebp's C, NEON and
 //     SSE2 paths differ from each other there: vp8::Decoder);
-//   - the frames read from memory and through a stream of pieces alike;
+//   - the frames read from memory and through a stream of pieces alike,
+//     and decode_frames' span form (the same bytes, copied; DESIGN 1011)
+//     answering as its member form at the call and at every frame;
 //   - the loop count libwebp's, known before the first frame and the same
 //     after the last.
 //
@@ -39,7 +41,11 @@
 // Seeds: seeds/webp_decode/ (libwebp-test-data's small lossless files and
 // animations made by tests/codec/webp_builder.h); the dictionary
 // tests/fuzz/dict/webp_decode.dict.
-#include "sgcl/codec/codec.h"
+#include <sgcl/codec/codec.h>
+#include <src/codec/detail/input.h>   // the container read over memory (the library's, DESIGN 571)
+#include <src/codec/detail/webp_container.h>
+#include <tests/fuzz/memory.h>
+#include <tests/fuzz/input.h>
 
 #include <webp/decode.h>
 #include <webp/demux.h>
@@ -63,12 +69,14 @@ namespace {
     }
 
     struct pieces {
+        using families = sgcl::families<io::family::reader>;
+
         const uint8_t* data;
         size_t size;
         size_t step;
         size_t at = 0;
 
-        expected<size_t, io::error> read(const slice<std::byte>& b) {
+        expected<size_t, io::error> read(span<std::byte> b) {
             size_t n = std::min({step, b.size(), size - at});
             std::memcpy(b.data(), data + at, n);
             at += n;
@@ -209,13 +217,15 @@ namespace {
 }
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
-    const slice<const byte> bytes(reinterpret_cast<const byte*>(data), size);
+    const sgcl_fuzz::exact input(data, size);   // the owner the kept slice holds (DESIGN 825, 832)
+    const slice<const byte> bytes = input.bytes();
     const codec::decode_options d{.want = codec::pixel_format::rgba8, .limits = {.max_pixels = MaxPixels}};
 
     // every frame, from memory and through a stream of pieces
     std::vector<std::string> ours;
     bool ours_all = true, lossy = false, too_large = false;
     uint32_t loops = 1;   // the loop count, known before the first frame
+    codec::errc ours_error{};   // the member form's error at next(), where it stopped on one
     // VP8X's animation flag: canvases blended, compared within the blend's error
     const bool animated = size >= 21 && std::memcmp(data + 12, "VP8X", 4) == 0 && (data[20] & 0x02);
     {
@@ -230,6 +240,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
                 auto n = f->next();
                 if (!n) {
                     ours_all = false;
+                    ours_error = n.error().code();
                     lossy = unsupported(n.error());
                     too_large = n.error().code() == codec::errc::too_large;
                     break;
@@ -238,13 +249,39 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
                     break;
                 }
                 ours.push_back(pixels_of((*n)->picture));
+                sgcl_fuzz::output(ours.back().size());   // what the library produced (tests/fuzz/memory.h)
             }
             check(!ours_all || f->loop_count() == loops, "the loop count changes as the frames are read");
+        }
+        // the span form: the same bytes copied, the same answer at the call
+        // (its error code), the same loop count, the same frames and the same
+        // end as the member form (an error of the same code at the same frame)
+        {
+            auto h = codec::decode_frames(span<const byte>(bytes.data(), bytes.size()), d);
+            check(bool(h) == bool(f) && (h || h.error().code() == f.error().code()), "the span form answers otherwise at the call");
+            if (h) {
+                check(h->loop_count() == loops, "the span form's loop count before the first frame is not the member form's");
+                for (size_t i = 0; i <= ours.size() && i < 256; ++i) {
+                    auto n = h->next();
+                    if (!n) {
+                        check(i == ours.size() && !ours_all && n.error().code() == ours_error,
+                              "the span form fails elsewhere, or otherwise, than the member form");
+                        break;
+                    }
+                    if (!*n) {
+                        check(i == ours.size() && ours_all, "the span form ends elsewhere than the member form");
+                        break;
+                    }
+                    sgcl_fuzz::output((*n)->picture.pixels().size());
+                    check(i < ours.size() && pixels_of((*n)->picture) == ours[i], "the span form's frame is not the member form's");
+                }
+                check(!ours_all || h->loop_count() == f->loop_count(), "the span form's loop count after its frames is not the member form's");
+            }
         }
         // the stream: memory's frames, and where memory reads them all, its
         // end (memory refuses a file shorter than its RIFF size at once, a
         // stream when it gets there)
-        pieces p{data, size, size ? size_t(data[size - 1]) % 61 + 1 : 1};
+        tracked_ptr<pieces> p = make_tracked<pieces>(data, size, size ? size_t(data[size - 1]) % 61 + 1 : 1);
         auto g = codec::decode_frames(io::reader(p), d);
         check(bool(g) || !ours_all, "a stream refuses what memory reads");
         if (g) {
@@ -254,6 +291,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
                     check(!ours_all || (n && i == ours.size()), "a stream ends elsewhere than memory");
                     break;
                 }
+                sgcl_fuzz::output((*n)->picture.pixels().size());
                 if (i < ours.size()) {
                     check(pixels_of((*n)->picture) == ours[i], "a stream's frame is not memory's");
                 } else {
@@ -263,6 +301,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         }
     }
     auto first = codec::decode(bytes, d);
+    sgcl_fuzz::output(first ? first->pixels().size() : 0);
     if (first) {
         check(!ours.empty() && pixels_of(*first) == ours[0], "decode is not the first frame");
     }
@@ -270,13 +309,30 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         return 0;
     }
 
-    const Theirs t = libwebp(data, size);
+    // libwebp's memory is not the library's (tests/fuzz/memory.h)
+    const Theirs t = [&] {
+        sgcl_fuzz::unmetered off;
+        return libwebp(data, size);
+    }();
     if (t.too_large) {
         return 0;
     }
     const bool damaged = ((!ours_all && t.all) || (!first && t.demuxed && t.first)) && damage_of(bytes) != codec::detail::WebpDamage::none;
-    check(ours_all == t.all || damaged, ours_all ? "frames takes what libwebp refuses" : "frames refuses what libwebp takes");
-    check(bool(first) == (t.demuxed && t.first) || damaged, first ? "decode takes what libwebp refuses" : "decode refuses what libwebp takes");
+    // libwebp's two answers part on a still image whose VP8X has no alpha
+    // flag and whose ALPH chunk does not decode: WebPAnimDecoder leaves the
+    // image opaque and takes it, WebPDecode applies the ALPH chunk whatever
+    // the flag says and refuses it. The module decodes a still image as
+    // WebPDecode does (tests/codec/webp.cpp), so there it refuses with it
+    bool split = false;
+    if (!animated && t.all && (!ours_all || !first)) {
+        int w = 0, h = 0;
+        sgcl_fuzz::unmetered off;
+        uint8_t* rgba = WebPDecodeRGBA(data, size, &w, &h);
+        split = rgba == nullptr;
+        WebPFree(rgba);
+    }
+    check(ours_all == t.all || damaged || (split && !ours_all), ours_all ? "frames takes what libwebp refuses" : "frames refuses what libwebp takes");
+    check(bool(first) == (t.demuxed && t.first) || damaged || (split && !first), first ? "decode takes what libwebp refuses" : "decode refuses what libwebp takes");
     const bool wide = (ours_all || first) && beyond_encoders(bytes);
     if (ours_all && t.all && animated) {
         check(loops == t.loops, "a loop count unlike libwebp's");
@@ -289,6 +345,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     }
     if (first && !animated && !wide) {
         int w = 0, h = 0;
+        sgcl_fuzz::unmetered off;
         uint8_t* rgba = WebPDecodeRGBA(data, size, &w, &h);
         if (rgba) {
             const std::string theirs(reinterpret_cast<const char*>(rgba), size_t(w) * size_t(h) * 4);

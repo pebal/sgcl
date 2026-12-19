@@ -7,7 +7,7 @@
 A tracked word (a tracked_ptr, and every type that holds one: string, vector,
 slice, weak_ptr, io::file, net::connection, async::channel, codec::image…)
 may live only on a thread's stack or inside a managed object; unmanaged
-memory reaches one through root_ptr or rooted. A Debug build asserts it at
+memory reaches one through box, box_ptr or root_ptr. A Debug build asserts it at
 run time ("a tracked_ptr must live on the stack or inside a managed object");
 a Release build never notices. This finds the usual ways in, one line per
 finding, `path:line: error|check: what`:
@@ -38,16 +38,31 @@ finding, `path:line: error|check: what`:
   fixture      a handle as a member of a gtest or benchmark fixture: the
                framework allocates fixtures with new
 
-The handle types are derived from sgcl/: every class whose layout holds a
-tracked word (a member, a base, an alias of one, a template argument of a
-class that keeps its argument in place) is one, and so is every class of a
+The handle types are derived from the library's headers, sgcl/ and src/
+(DESIGN 571: the private ones): every class whose layout holds a tracked
+word (a member, a base, an alias of one, a template argument of a class
+that keeps its argument in place) is one, and so is every class of a
 scanned file built the same way (a test's `struct Item { string name; }`).
+A macro of attributes before a class's name (`class SGCL_TYPE_VISIBLE
+error`) is skipped; a member function defined out of its class finds names
+in that class.
 What the scan cannot see is listed below (EXPLICIT_*), with the reason.
 `--list-types` prints what it knows. A type is resolved as the compiler
 would find it: through the file's namespaces, `using` directives and
 declarations, aliases, and the tree's own headers it includes
 (tests/types.h brings `using namespace sgcl`); the return type of a
 function of the tree names what `auto x = f(...)` holds.
+
+Read too: a variable with its constructor's arguments in parentheses
+(`static regex re("a+")`), a class template or a function template that keeps
+its parameter in a std container (`holder<io::file>`, `f<io::file>()`), a
+class nested in a class template naming the outer parameters, `decltype(x)`
+of a local and `decltype(std::declval<X&>().f())` of a member, a std container
+deduced from a braced list (`std::vector v{img}`), a thrown std::pair/tuple,
+std::bind handed to a thread, a fixture's base named through using. Not read:
+macros of other files and object-like macros (a function-like macro of the
+file is expanded for the container and layout kinds only), a deduced
+template argument of a call, a return type deduced deeper than one call.
 
 `error` is a finding about a type the scan knows. `check` is one to read:
 a type inferred (`auto x = f(...)`, a structured binding, a helper followed
@@ -56,19 +71,34 @@ which hold a word only by what they hold at run time (a slice over
 unmanaged bytes has none). A line that is right as it is carries
 `// lint-handles: ok <reason>`, on the line or on a comment line above it.
 
-  tools/lint_handles.py                  sgcl/, tests/, benchmarks/, docs/ and README.md
+Namespaces are read in every form the tree writes them: `namespace
+sgcl::inline v1::net {`, `namespace sgcl { inline namespace v1 {`, an
+unnamed one; an inline namespace is its enclosing one for every lookup, so
+`sgcl::string`, `sgcl::v1::string` and `string` under `using namespace sgcl`
+name one type. A form of namespace the scan cannot read would find nothing
+anywhere, so the run stops (status 2) when a name of the explicit lists is
+not declared, when a module's canary (CANARIES: one known handle per module)
+is not a handle, when a module of sgcl/ gives no handle type at all, when
+a library header opens a namespace at the top other than sgcl and std, when
+a library class lies outside sgcl and std, or when a block at the top of a
+library header is opened by a macro (`SGCL_NAMESPACE(txt) {`).
+
+  tools/lint_handles.py                  sgcl/, src/, tests/, benchmarks/, docs/ and README.md
   tools/lint_handles.py PATH ...         those files, or the files under PATH
   tools/lint_handles.py --root DIR ...   the tree at DIR (PATHs relative to it)
   tools/lint_handles.py --list-types     the handle types it derived
+  tools/lint_handles.py --verbose ...    also the size of the derived set and the time, on stderr
   tools/lint_handles.py --no-docs        without the ```cpp blocks of the docs
 
-The exit status is 1 when anything was found.
+The exit status is 1 when anything was found, 2 when the scan of sgcl/ is
+broken (above). The tool's own test: tests/tools/lint_handles_test.py.
 """
 
 import bisect
 import os
 import re
 import sys
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SUPPRESS = 'lint-handles: ok'
@@ -84,6 +114,9 @@ EXPLICIT_HANDLE = {
     'sgcl::move_only_function': EXPLICIT_MAYBE_FUNCTION,
     'sgcl::any': EXPLICIT_MAYBE_FUNCTION,
     'sgcl::detail::Pointer': 'the word of the collector (root cells, the atomics); only the engine keeps one',
+    'sgcl::async::operation': 'keeps in optional<Awaitable> what its F makes when awaited (std::invoke_result_t of '
+                              'a lambda, which the scan cannot evaluate): the awaiter of a channel\'s, a timer\'s '
+                              'state (event::wait_op, stop_token, promise hold one by decltype)',
 }
 
 # Keep their template arguments in place: a handle when an argument is one
@@ -92,6 +125,13 @@ EXPLICIT_TRANSPARENT = {
     'sgcl::variant': 'the alternatives in raw storage of its own (variant.h)',
     'sgcl::expected': 'the value or the error in a union',
     'sgcl::atomic': 'the word of the handle it is specialized for',
+}
+
+# Keep a parameter in a std container only when it holds no tracked word: the
+# choice a std::conditional_t of a trait makes, which the scan cannot evaluate
+EXPLICIT_NO_HEAP = {
+    'sgcl::async::detail::DelayState': 'its elements in an sgcl::vector when T may hold a tracked word '
+                                       '(TypeInfo<T>::MayContainTracked), in a std::vector only otherwise',
 }
 
 # A tracked word only by what they hold at run time. A slice over unmanaged
@@ -114,7 +154,8 @@ MODE = [0]
 # Never a handle in unmanaged memory: the holders the rule allows
 EXPLICIT_ALLOWED = {
     'sgcl::root_ptr': 'the allowed holder: a root cell of a managed CellBlock, a raw pointer here',
-    'sgcl::rooted': 'the allowed holder: a root_ptr to a managed copy',
+    'sgcl::box': 'the allowed holder: the value in place where traced, a unique managed object elsewhere',
+    'sgcl::box_ptr': 'the allowed holder: a traced word where traced, a root cell elsewhere',
     'sgcl::atomic_ref': 'a reference to a word that lives elsewhere',
     'sgcl::thread': 'its closure lives in a managed node, held by a root_ptr (thread.h)',
 }
@@ -474,6 +515,7 @@ class Class(Scope):
         self.line = line
         self.specs = []
         self.fixture = False
+        self.heap = {}              # Param -> the member that keeps it in a std container (heap_params)
 
     always = property(lambda self: self._always[MODE[0]], lambda self, v: self._always.__setitem__(MODE[0], v))
     dep = property(lambda self: self._dep[MODE[0]], lambda self, v: self._dep.__setitem__(MODE[0], v))
@@ -535,6 +577,7 @@ class Universe:
             std.names[n] = Std(n)
         self.classes = []
         self.headers = {}       # path -> File: the tree's own headers a test includes
+        self.top_namespaces = {}    # a namespace the library's headers open at the top -> where first
 
 
 # --- Lookup --------------------------------------------------------------
@@ -797,6 +840,11 @@ def evaluate_entity(ent, args, scope, env, depth):
                 chosen = args[k:] if p.pack else args[k:k + 1]
                 for a in chosen:
                     r = orv(r, evaluate(a, scope, env, depth + 1))
+        for p in ent.dep:
+            if p.owner is not ent:
+                # a parameter of an enclosing class template (struct Opened : Table inside WeakTable<Key,
+                # Table>): bound where that class is, else the enclosing class depends on it
+                r = orv(r, evaluate_entity(p, [], scope, env, depth + 1))
         return r
     return False
 
@@ -866,9 +914,8 @@ def classify(block, parent_kind):
     block.tparams = tp
     st = h2.strip()
     if re.match(r'(?:inline\s+)?namespace\b', st):
-        m = re.match(r'(?:inline\s+)?namespace\s+([\w:]+)', st)
         block.kind = 'ns'
-        block.name = m.group(1) if m else ''
+        block.name = namespace_name(st)
         return
     if re.match(r'extern\s*"\s*"\s*$', st):
         block.kind = 'transparent'
@@ -903,6 +950,122 @@ def classify(block, parent_kind):
         block.kind = 'init'
 
 
+_NS_HEAD = re.compile(r'(inline\s+)?namespace\s+((?:inline\s+)?[A-Za-z_]\w*(?:\s*::\s*(?:inline\s+)?[A-Za-z_]\w*)*)')
+
+
+def namespace_name(st):
+    """The parts of a namespace definition's name, '::'-joined; an inline one marked 'inline X':
+    `namespace sgcl::inline v1::net` -> 'sgcl::inline v1::net', `inline namespace v1` -> 'inline v1'."""
+    m = _NS_HEAD.match(st)
+    if not m:
+        return ''      # an unnamed namespace
+    parts = [re.sub(r'\s+', ' ', x.strip()) for x in m.group(2).split('::')]
+    if m.group(1):
+        parts[0] = 'inline ' + parts[0]
+    return '::'.join(parts)
+
+
+def out_of_line_owner(head):
+    """The class a function's definition head names it a member of (`T X<A>::Y::f(...)`: 'X<A>::Y'), or None."""
+    h, _ = strip_template_prefix(clean_head(head))
+    depth = 0
+    for i, c in enumerate(h):
+        if c == '<':
+            depth += 1
+        elif c == '>' and depth > 0:
+            depth -= 1
+        elif c == '(' and depth == 0:
+            m = re.search(r'((?:::\s*)?[A-Za-z_]\w*(?:\s*<[^()]*?>)?(?:\s*::\s*[A-Za-z_]\w*(?:\s*<[^()]*?>)?)*)'
+                          r'\s*::\s*(?:~?[A-Za-z_]\w*|operator\b.*)\s*$', h[:i])
+            return m.group(1) if m else None
+    return None
+
+
+_EXPRESSION = re.compile(r'^\s*(?:["\'\d+\-!~&]|(?:nullptr|true|false|this)\b)|["{]|\.|->|[+\-/%?|^]|\w\s*\((?!\s*[&*])')
+
+
+class Var:
+    """A variable declared at namespace or class scope: a name in a constructor's arguments that is no type."""
+    __slots__ = ()
+
+
+VAR = Var()
+
+
+def names_variable(arg, scope):
+    """The argument is a lone name the scope knows as a variable (`static regex r(pat)` with pat a global)."""
+    a = arg.strip()
+    if not re.match(r'(?:::)?[A-Za-z_]\w*(?:\s*::\s*[A-Za-z_]\w*)*$', a):
+        return False
+    return isinstance(resolve(type_of_text(a), scope), Var)
+
+
+def is_expression(arg):
+    """An argument of a constructor, not a parameter's declaration (`T x`, `const A&... a`, `T x = {}`,
+    `const char (&s)[N]`): a literal, a call, a braced value, an operator, a member access."""
+    a = split_top(arg, '=')[0].replace('...', ' ')
+    a = blank_type_parts(a)
+    return _EXPRESSION.search(a) is not None
+
+
+def blank_type_parts(a):
+    """A parameter's text with what belongs to its type blanked: template arguments (`function<void(int)>`),
+    decltype/sizeof/alignof/noexcept(...) and array bounds."""
+    out, i, n = [], 0, len(a)
+    while i < n:
+        m = re.match(r'(?:decltype|sizeof|alignof|noexcept)\s*\(', a[i:])
+        if m and (i == 0 or not (a[i - 1].isalnum() or a[i - 1] == '_')):
+            e = matching(a, i + m.end() - 1, '(', ')')
+            if e > 0:
+                out.append(' _type_ ')
+                i = e
+                continue
+        c = a[i]
+        if c in '<[':
+            e = angle_end(a, i) if c == '<' else matching(a, i, '[', ']')
+            if e > 0:
+                out.append(' _type_ ')
+                i = e
+                continue
+        out.append(c)
+        i += 1
+    return ''.join(out)
+
+
+def constructor_arguments_off(t, kind, scope=None):
+    """A variable's declaration with its constructor's arguments in parentheses (`static regex re("a+")`)
+    without them; any other text as it is. At block scope a declaration that reaches here is static or
+    thread_local, never a function's; elsewhere `T name(...)` is a variable when it is thread_local or when
+    an argument is an expression (a literal, a call, an operator), a function when the parentheses are empty
+    or hold parameters (`T f(int n)`, `T f(string)`: a lone name is taken for a type)."""
+    depth = 0
+    for i, c in enumerate(t):
+        if c == '<':
+            depth += 1
+        elif c == '>' and depth > 0:
+            depth -= 1
+        elif c in '={' and depth == 0:
+            return t
+        elif c == '(' and depth == 0:
+            before = t[:i].rstrip()
+            if not re.search(r'[\w>&*]\s+\w+$|[&*]\s*\w+$', before) or re.search(r'\boperator\s*\w*$', before):
+                return t
+            e = matching(t, i, '(', ')')
+            if e < 0 or t[e:].strip():
+                return t
+            args = t[i + 1:e - 1]
+            if not args.strip():
+                return t      # T f(): a function
+            variable = kind in ('func', 'lambda', 'control', 'init') or re.search(r'\bthread_local\b', before)
+            if not variable:
+                for a in split_top(args):
+                    if is_expression(a) or scope is not None and names_variable(a, scope):
+                        variable = True
+                        break
+            return before if variable else t
+    return t
+
+
 def parse_class_head(st):
     """(the qualifying names, the name, a specialization, the bases) of a class's head, or None."""
     m = re.match(r'(?:typedef\s+)?(?:requires\b.*?\s)?\b(class|struct|union)\b', st, re.S)
@@ -911,6 +1074,9 @@ def parse_class_head(st):
     rest = st[m.end():]
     rest = re.sub(r'^\s*(?:\[\[.*?\]\]\s*)*', '', rest, flags=re.S)
     rest = re.sub(r'^\s*alignas\s*\([^()]*(?:\([^()]*\)[^()]*)*\)', '', rest)
+    # a macro of attributes before the name (class SGCL_TYPE_VISIBLE error, DESIGN 571): an all-capitals
+    # name, its arguments if any, followed by the class's name
+    rest = re.sub(r'^(?:\s*[A-Z][A-Z0-9_]*(?:\s*\([^()]*\))?(?=\s+(?!final\b)[A-Za-z_]))+', '', rest)
     comps = []
     spec = False
     while True:
@@ -980,6 +1146,7 @@ class File:
     def __init__(self, path, text, universe, local, line_offset=0, display=None):
         self.path = path
         self.display = display or shown(path)
+        text = text.replace('\ufeff', ' ', 1) if text.startswith('\ufeff') else text   # a byte order mark (txt/names/*.h)
         self.text = text
         self.lines = text.split('\n')
         self.s = strip_source(text)
@@ -1000,15 +1167,16 @@ class File:
     def include_headers(self):
         """The tree's headers this file includes, outside sgcl/: their names seen from here (tests/types.h
         brings `using namespace sgcl`)."""
-        for m in re.finditer(r'^\s*#\s*include\s*"([^"]+)"', self.text, re.M):
-            inc = m.group(1)
-            for cand in (os.path.join(os.path.dirname(self.path), inc), os.path.join(ROOT, inc)):
+        for m in re.finditer(r'^\s*#\s*include\s*(?:"([^"]+)"|<([^>]+)>)', self.text, re.M):
+            inc = m.group(1) if m.group(1) is not None else m.group(2)
+            beside = () if m.group(1) is None else (os.path.join(os.path.dirname(self.path), inc),)
+            for cand in beside + (os.path.join(ROOT, inc),):
                 cand = os.path.normpath(cand)
                 if os.path.isfile(cand):
                     break
             else:
                 continue
-            if cand.startswith(os.path.join(ROOT, 'sgcl') + os.sep):
+            if cand.startswith(LIBRARY_DIRS()):
                 continue
             h = header_file(cand, self.universe)
             if h is not None and h is not self:
@@ -1068,11 +1236,17 @@ class File:
         self._scopes(top, self.root, 'root')
         self._statements(None, top, self.root)
 
-    def _ns_scope(self, parent_scope, name):
+    def _ns_scope(self, parent_scope, name, off=0):
         cur = parent_scope
         for part in name.split('::'):
             part = part.strip()
             if not part:
+                continue
+            if part.startswith('inline '):
+                # an inline namespace (sgcl::inline v1, DESIGN 570/571): its members are the enclosing
+                # namespace's for every lookup, so it is that namespace; its name, written in a
+                # qualified name (sgcl::v1::string) or a using-directive, names it too
+                cur.names.setdefault(part[7:].strip(), cur)
                 continue
             if self.local:
                 key = (id(cur), part)
@@ -1088,6 +1262,8 @@ class File:
                 if not isinstance(ex, Namespace):
                     ex = Namespace(cur, part)
                     cur.names[part] = ex
+                    if cur is self.universe.root:
+                        self.universe.top_namespaces.setdefault(part, '%s:%d' % (self.display, self.line(off)))
                 cur = ex
         return cur
 
@@ -1095,15 +1271,21 @@ class File:
         for b in blocks:
             classify(b, kind)
             if b.kind == 'ns':
-                b.scope = self._ns_scope(scope, b.name) if b.name else scope
+                b.scope = self._ns_scope(scope, b.name, b.open) if b.name else scope
             elif b.kind == 'transparent':
                 b.scope = scope
             elif b.kind in ('class', 'spec'):
                 owner = scope
-                for part in b.prefix:
+                for k, part in enumerate(b.prefix):
                     nxt = owner.names.get(part) if isinstance(owner, Scope) else None
                     if nxt is None and isinstance(owner, Scope) and owner.fallback is not None:
                         nxt = owner.fallback.names.get(part)
+                    if nxt is None and not self.local and isinstance(owner, Namespace) or \
+                            nxt is None and not self.local and owner is self.universe.root and part in TOP_NAMESPACES:
+                        # struct sgcl::txt::formatter<...> before the header that opens sgcl::txt is read
+                        nxt = self._ns_scope(owner, '::'.join(b.prefix[k:]), b.open)
+                        owner = nxt
+                        break
                     if not isinstance(nxt, Scope):
                         owner = scope
                         break
@@ -1131,9 +1313,14 @@ class File:
             elif b.kind == 'enum':
                 b.scope = scope
             else:
-                if b.kind == 'func' and kind in ('root', 'ns', 'class', 'spec', 'transparent'):
-                    self.function(b.head, scope)
                 fs = Scope('func', scope)
+                if b.kind == 'func' and kind in ('root', 'ns', 'class', 'spec', 'transparent'):
+                    self.function(b.head, scope, self.s[b.open + 1:b.close])
+                    owner = out_of_line_owner(b.head)
+                    if owner:
+                        # a member defined out of its class (`auto xml::writer::f() -> ...`): its body
+                        # looks names up in the class before the namespace
+                        fs.usings.append((owner, scope))
                 for pname, pack in template_params(b.tparams):
                     fs.names[pname] = Param(pname, pack, fs)
                 b.scope = fs
@@ -1239,12 +1426,14 @@ class File:
         if kind in ('func', 'lambda', 'control', 'init'):
             if not re.match(r'(?:static|thread_local)\b', t):
                 return
-        decl = self.declaration(t)
+        decl = self.declaration(t, kind, scope)
         if decl is None:
             if kind in ('root', 'ns', 'transparent', 'class', 'spec') and '(' in t:
                 self.function(t, scope)
             return
         typ, name, is_static = decl
+        if kind in ('root', 'ns', 'transparent'):
+            scope.names.setdefault(name, VAR)     # a variable at namespace scope: no type of that name
         if kind in ('class', 'spec'):
             if is_static:
                 self.statics.append((typ, off, scope, 'the static member %s' % name, t))
@@ -1257,11 +1446,13 @@ class File:
         else:
             self.statics.append((typ, off, scope, 'the static local %s' % name, t))
 
-    def function(self, t, scope):
-        """A function's declaration or definition head: its return type kept under its name."""
+    def function(self, t, scope, body=None):
+        """A function's declaration or definition head: its return type kept under its name (a deduced one,
+        `auto f() { return g(...); }`, as '@g': what g is or returns, read by return_type)."""
         t = clean_head(t)
         t, tp = strip_template_prefix(t)
         t = re.sub(r'\b(?:inline|static|constexpr|consteval|friend|virtual|explicit|extern)\b', ' ', t)
+        t = re.sub(r'\bSGCL_[A-Z0-9_]+\b(?:\s*\([^()]*\))?', ' ', t)    # SGCL_API, SGCL_INLINE_HOT: macros of attributes
         depth = 0
         cut = -1
         for i, c in enumerate(t):
@@ -1285,9 +1476,13 @@ class File:
         if ret in ('auto', 'decltype(auto)'):
             e = matching(t, cut, '(', ')')
             mm = re.match(r'[^-{]*->\s*(.+?)\s*(?:requires\b.*)?$', t[e:], re.S) if e > 0 else None
-            if not mm:
-                return
-            ret = mm.group(1)
+            if mm:
+                ret = mm.group(1)
+            else:
+                mm = re.search(r'\breturn\s+((?:::)?[A-Za-z_][\w:]*)\s*(?:<[^;]*?>)?\s*[({]', body or '')
+                if not mm or mm.group(1) in KEYWORDS:
+                    return
+                ret = '@' + mm.group(1)
         fs = scope
         params = template_params(tp)
         if params:
@@ -1296,9 +1491,10 @@ class File:
                 fs.names[pname] = Param(pname, pack, fs)
         scope.funcs.setdefault(name, []).append((ret, fs))
 
-    def declaration(self, t):
+    def declaration(self, t, kind='root', scope=None):
         """(type text, name, static) of a variable's declaration, or None."""
         is_static = bool(re.match(r'(?:\w+\s+)*?(?:static|thread_local)\b', t)) and bool(re.search(r'\b(?:static|thread_local)\b', t.split('<')[0]))
+        t = constructor_arguments_off(t, kind, scope)
         # the initializer off
         depth = 0
         cut = len(t)
@@ -1314,7 +1510,7 @@ class File:
                 cut = i
                 break
         d = t[:cut]
-        if _paren_outside_angles(d) and not re.search(r'\(\s*\*', d):
+        if _paren_outside_angles(without_decltype(d)) and not re.search(r'\(\s*\*', d):
             return None
         if re.search(r'\(\s*\*', d):
             return None
@@ -1384,13 +1580,161 @@ def header_file(path, universe):
 
 def settle(classes):
     """Each class's status from its members and bases, to a fixpoint: with the views counted, then
-    without them."""
+    without them; then which of its parameters it keeps in a std container (Class.heap)."""
     for mode in (1, 0):
         MODE[0] = mode
         try:
             _settle(classes)
         finally:
             MODE[0] = 0
+    settle_heap(classes)
+
+
+def heap_params(node, scope, env=None, depth=0):
+    """{Param: what keeps it} for the template parameters a type keeps as elements of a std container or
+    in a std::variant/expected (`std::vector<T>`, `seq<T>` with seq an alias of one, `holder<T>` with holder
+    a class that does), at any depth of its arguments."""
+    out = {}
+    if node is None or node is False or node.ptr or node.func or depth > 8:
+        return out
+    ent = deref(resolve(node, scope, depth), depth)
+    args = node.comps[-1][1] or []
+    if isinstance(ent, Std) and ent.kind in ('heap', 'layout'):
+        for a in args:
+            r = evaluate(a, scope, env, depth + 1) if a is not None else False
+            if r and r is not True:
+                for p in r:
+                    out.setdefault(p, written(node))
+    elif isinstance(ent, Class) and ent.heap:
+        for p, why in ent.heap.items():
+            if p.owner is not ent:
+                out.setdefault(p, why)
+                continue
+            k = ent.params.index(p)
+            for a in (args[k:] if p.pack else args[k:k + 1]):
+                r = evaluate(a, scope, env, depth + 1) if a is not None else False
+                if r and r is not True:
+                    for q in r:
+                        out.setdefault(q, '%s (%s)' % (written(node), why))
+    elif isinstance(ent, Alias) and not ent.params and ent.node():
+        # a member alias (using list = std::vector<T>; list items;)
+        for p, why in heap_params(ent.node(), ent.scope, env, depth + 1).items():
+            out.setdefault(p, '%s (%s)' % (written(node), why))
+    elif isinstance(ent, Alias) and ent.params and args:
+        tn = ent.node()
+        if tn:
+            inner = heap_params(tn, ent.scope, None, depth + 1)
+            for p, why in inner.items():
+                if p in ent.params:
+                    k = ent.params.index(p)
+                    for a in (args[k:] if p.pack else args[k:k + 1]):
+                        r = evaluate(a, scope, env, depth + 1) if a is not None else False
+                        if r and r is not True:
+                            for q in r:
+                                out.setdefault(q, '%s (%s)' % (written(node), why))
+    for a in args:
+        if a is not None:
+            for p, why in heap_params(a, scope, env, depth + 1).items():
+                out.setdefault(p, why)
+    return out
+
+
+def settle_heap(classes):
+    """Class.heap of each class template, to a fixpoint: a member or a base that keeps a parameter of the
+    class (or of a class around it) as a std container's element."""
+    for _ in range(10):
+        changed = False
+        for c in classes:
+            own = set(outer_params(c))
+            if not own or c.qual() in EXPLICIT_NO_HEAP:
+                continue
+            heap = dict(c.heap)
+            for typ, off in c.members:
+                for p, why in heap_params(type_of_text(typ), c).items():
+                    if p in own:
+                        heap.setdefault(p, 'its member %s' % why)
+            for b in c.bases:
+                for p, why in heap_params(type_of_text(b), base_scope(c)).items():
+                    if p in own:
+                        heap.setdefault(p, 'its base %s' % why)
+            if len(heap) != len(c.heap):
+                c.heap = heap
+                changed = True
+        if not changed:
+            break
+
+
+_DECLVAL = re.compile(r'^\s*decltype\s*\(\s*std\s*::\s*declval\s*<\s*(.+?)\s*>\s*\(\s*\)\s*\.\s*(\w+)\s*\(', re.S)
+
+
+def without_decltype(t):
+    """t with each `decltype(...)` written as one word: a member typed by decltype is no function."""
+    while True:
+        m = re.search(r'\bdecltype\s*\(', t)
+        if not m:
+            return t
+        e = matching(t, m.end() - 1, '(', ')')
+        if e < 0:
+            return t
+        t = t[:m.start()] + '_decltype_' + t[e:]
+
+
+def return_type(ret, fs, depth=0):
+    """(node, scope) of a function's return type: the declared one, or for a deduced one ('@g') what g is
+    (a type made in the return) or what g returns."""
+    if not ret.startswith('@'):
+        node = type_of_text(ret)
+        return (node, fs) if node is not None else None
+    node = type_of_text(ret[1:])
+    if node is None or depth > 3:
+        return None
+    if isinstance(deref(resolve(node, fs)), (Class, Alias, Std)):
+        return node, fs
+    for r2, fs2 in lookup_funcs(node, fs):
+        x = return_type(r2, fs2, depth + 1)
+        if x:
+            return x
+    return None
+
+
+def type_node(text, scope):
+    """(node, scope) of a member's or a base's type: `decltype(std::declval<X&>().f(...))` is what X's f
+    returns; any other text as written."""
+    m = _DECLVAL.match(text)
+    if m:
+        owner = type_of_text(m.group(1))
+        ent = deref(resolve(owner, scope)) if owner is not None else None
+        if isinstance(ent, Alias) and not ent.params and ent.node():
+            ent = deref(resolve(ent.node(), ent.scope))
+        if isinstance(ent, Class):
+            for ret, fs in ent.funcs.get(m.group(2), []):
+                x = return_type(ret, fs)
+                if x:
+                    return x
+        return None, scope
+    return type_of_text(text), scope
+
+
+def base_scope(c):
+    """Where a class's bases are looked up: its enclosing scope, with its template parameters (and those of
+    the classes around it) in reach (struct derived : std::vector<T>)."""
+    bs = getattr(c, '_base_scope', None)
+    if bs is None:
+        bs = Scope('alias', c.parent)
+        for p in outer_params(c):
+            bs.names.setdefault(p.name, p)
+        c._base_scope = bs
+    return bs
+
+
+def outer_params(c):
+    """The template parameters a class's members may name: its own and those of the classes around it."""
+    out = []
+    s = c
+    while isinstance(s, Class):
+        out += s.params
+        s = s.parent
+    return out
 
 
 def _settle(classes):
@@ -1410,22 +1754,23 @@ def _settle(classes):
             dep = set(c.dep)
             always = False
             why = ''
+            own = set(outer_params(c))
             for typ, off in c.members:
-                r = evaluate(type_of_text(typ), c)
+                r = evaluate(*type_node(typ, c))
                 if r is True:
                     always, why = True, 'member ' + typ.strip()
                     break
                 if r:
-                    dep |= {p for p in r if p in c.params}
+                    dep |= {p for p in r if p in own}
             if not always:
                 for b in c.bases:
-                    r = evaluate(type_of_text(b), c.parent)
+                    r = evaluate(*type_node(b, base_scope(c)))
                     if r is True:
                         always, why = True, 'base ' + b
                         break
                     if r:
-                        # a base that depends on a parameter of this class
-                        dep |= {p for p in r if p in c.params}
+                        # a base that depends on a parameter of this class (or of a class around it)
+                        dep |= {p for p in r if p in own}
             if not always:
                 for sp in c.specs:
                     if sp.always:
@@ -1463,7 +1808,7 @@ def heap_finding(node, scope, env=None, deep=False, depth=0):
             if sev:
                 note = VIEW_NOTE if sev == 'check' else ''
                 if ent.kind == 'heap':
-                    return 'container', 'std::%s of %s: the elements live in unmanaged memory (an sgcl container, or root_ptr)%s' % (ent.name, written(a), note), sev
+                    return 'container', 'std::%s of %s: the elements live in unmanaged memory (an sgcl container, a box, or root_ptr)%s' % (ent.name, written(a), note), sev
                 return 'layout', 'std::%s holding %s: no fixed word for the pointer (sgcl::%s)%s' % (ent.name, written(a), ent.name, note), sev
     if isinstance(ent, Alias) and ent.params and args:
         tn = ent.node()
@@ -1472,6 +1817,15 @@ def heap_finding(node, scope, env=None, deep=False, depth=0):
             r = heap_finding(tn, ent.scope, new_env, True, depth + 1)
             if r:
                 return r[0], '%s: %s' % (written(node), r[1]), r[2]
+    if isinstance(ent, Class) and ent.heap:
+        for k, p in enumerate(ent.params):
+            if p not in ent.heap:
+                continue
+            for a in (args[k:] if p.pack else args[k:k + 1]):
+                sev = certainty(a, scope, env) if a is not None else None
+                if sev:
+                    return 'container', '%s keeps %s in a std container, %s: unmanaged memory%s' % (
+                        written(node), written(a), ent.heap[p], VIEW_NOTE if sev == 'check' else ''), sev
     if deep:
         for a in args:
             if a is not None:
@@ -1481,10 +1835,32 @@ def heap_finding(node, scope, env=None, deep=False, depth=0):
     return None
 
 
+def base_spellings(b, scope, depth=0):
+    """A base's text and what it is written for: the target of a using-declaration or an alias that names it
+    (`using ::testing::Test; struct F : Test`), the namespaces of the using-directives around it (`using
+    namespace testing;`) in front of it."""
+    out = [b]
+    node = type_of_text(b)
+    if node is None or depth > 4:
+        return out
+    if len(node.comps) == 1 and not node.glob:
+        ent = lookup(node.comps[0][0], scope)
+        if isinstance(ent, UsingDecl) or isinstance(ent, Alias) and not ent.params:
+            out += base_spellings(ent.target, ent.scope, depth + 1)
+    s = scope
+    while s is not None:
+        for u, _ in s.usings:
+            if isinstance(u, str):
+                out.append(u.strip() + '::' + b)
+        s = s.parent
+    return out
+
+
 class Checker:
     def __init__(self, universe):
         self.universe = universe
         self.helpers = {}      # function name -> {param index}: forwards that argument to a thread by value
+        self.templates = {}    # id(file's root scope) -> {function template name -> {index: what keeps it in a std container}}
         self.files = []
 
     def check(self, f):
@@ -1507,6 +1883,8 @@ class Checker:
             r = heap_finding(node, scope)
             if r:
                 f.report(m.start(), r[2], r[0], r[1])
+            elif 'decltype' in s[m.start(1):e]:
+                self.decltype_arguments(f, node, scope, s[m.start(1):e], m.start())
             # the variables that hold threads or std::functions
             ent = deref(resolve(node, scope))
             tail = re.match(r'\s*&?\s*(\w+)\s*(=|\(|\{|;)', s[e:e + 200])
@@ -1521,6 +1899,15 @@ class Checker:
                         decls.setdefault(tail.group(1), []).append((e, 'thread'))
                     elif isinstance(ae, Std) and ae.kind == 'function' and ent.kind == 'heap':
                         decls.setdefault(tail.group(1), []).append((e, 'functions'))
+        # 1b. a std container deduced from a braced list of handles (std::vector v{img})
+        for m in re.finditer(r'(?<![\w.:])((?:::\s*)?std\s*::\s*(vector|deque|list|forward_list|set|multiset|unordered_set|'
+                             r'unordered_multiset|queue|stack|priority_queue))\s+(\w+)\s*\{', s):
+            close = matching(s, m.end() - 1, '{', '}')
+            r = self.argument_handle(f, s[m.end():close - 1], m.start()) if close > 0 else None
+            if r:
+                f.report(m.start(), r[1], 'container', 'std::%s deduced from %s: the elements live in unmanaged memory (an sgcl container, a box, or root_ptr)' % (m.group(2), r[0]))
+        # 1c. the function-like macros of the file, expanded where they are used
+        self.macro_uses(f)
         # 2. std::thread, std::jthread, std::async
         for m in re.finditer(r'(?<![\w.])((?:::\s*)?(?:\w+\s*::\s*)*(?:thread|jthread|async))\b', s):
             node = type_of_text(m.group(1))
@@ -1572,10 +1959,20 @@ class Checker:
             mm = re.match(r'((?:::)?[A-Za-z_][\w:]*(?:\s*<[^;]*?>)?)\s*[({]', seg, re.S)
             node = type_of_text(mm.group(1)) if mm else None
             ent = deref(resolve(node, scope)) if node is not None else None
-            sev = certainty(node, scope) if isinstance(ent, (Class, Alias)) else None
+            held = isinstance(ent, (Class, Alias)) or isinstance(ent, Std) and ent.kind in ('transparent', 'layout')
+            sev = certainty(node, scope) if held else None
             if sev:
-                f.report(m.start(), sev, 'throw', 'an exception object of %s: the runtime allocates it, unmanaged memory (a std::string message, or a rooted member)' % written(node))
+                f.report(m.start(), sev, 'throw', 'an exception object of %s: the runtime allocates it, unmanaged memory (a std::string message, or a box member)' % written(node))
                 continue
+            if node is not None and re.match(r'(?:::)?(?:std\s*::\s*)?(?:make_pair|make_tuple|pair|tuple)$', node.name().replace(' ', '')) \
+                    and not node.comps[-1][1]:
+                # std::make_pair(1, string("x")), std::tuple(a, b): the object holds what the arguments are
+                open_at = m.end() + mm.end() - 1
+                close = matching(s, open_at, s[open_at], ')' if s[open_at] == '(' else '}')
+                r = self.argument_handle(f, s[open_at + 1:close - 1], m.start()) if close > 0 else None
+                if r:
+                    f.report(m.start(), r[1], 'throw', 'an exception object of %s holding %s: the runtime allocates it, unmanaged memory' % (written(node), r[0]))
+                    continue
             mm = re.match(r'(?:std::move\s*\(\s*)?(\w+)\s*\)?\s*\)?\s*$', seg)
             if mm:
                 r = self.local_type(f, mm.group(1), m.start())
@@ -1592,7 +1989,7 @@ class Checker:
                 if r:
                     node, sev, note = r[0], r[1], ''
             if sev:
-                f.report(off, sev, 'static', '%s (%s): static storage is neither the stack nor a managed object (root_ptr)%s' % (what, written(node), note))
+                f.report(off, sev, 'static', '%s (%s): static storage is neither the stack nor a managed object (a box, or root_ptr)%s' % (what, written(node), note))
         # 7. fixtures
         for c in f.classes:
             if self.is_fixture(c):
@@ -1603,6 +2000,50 @@ class Checker:
                         f.report(off, sev, 'fixture', 'the fixture %s holds %s: the framework makes it with new' % (c.name, written(node)))
         # 8. the helpers this file defines, and their calls
         self.find_helpers(f)
+        self.find_templates(f)
+
+    def decltype_arguments(self, f, node, scope, text, off):
+        """`std::vector<decltype(x)>`: a std container or variant whose argument is the type of a local."""
+        ent = deref(resolve(node, scope))
+        if not (isinstance(ent, Std) and ent.kind in ('heap', 'layout')):
+            return
+        for dm in re.finditer(r'[<,]\s*decltype\s*\(\s*(\w+)\s*\)(?=\s*[,>])', text):   # an argument itself, not decltype(x)*
+            r = self.local_type(f, dm.group(1), off)
+            if r:
+                rule = 'container' if ent.kind == 'heap' else 'layout'
+                f.report(off, r[1], rule, 'std::%s of decltype(%s) (%s): the elements live in unmanaged memory (an sgcl container, a box, or root_ptr)' % (ent.name, dm.group(1), written(r[0])))
+                return
+
+    def macro_uses(self, f):
+        """The file's function-like macros that write a template-id (`#define VEC(T) std::vector<T>`), expanded
+        at each use and checked as a template-id written there. Macros of other files, object-like macros and
+        the other finding kinds through a macro are not read."""
+        macros = {}
+        for m in re.finditer(r'^[ \t]*#[ \t]*define[ \t]+(\w+)\(([^)]*)\)((?:[^\n]*\\\n)*[^\n]*)', f.text, re.M):
+            body = m.group(3).replace('\\\n', ' ')
+            if '<' in body:
+                macros[m.group(1)] = ([p.strip() for p in m.group(2).split(',')], body)
+        if not macros:
+            return
+        s = f.s
+        pat = re.compile(r'(?<![\w#])(' + '|'.join(re.escape(k) for k in macros) + r')\s*\(')
+        for m in pat.finditer(s):
+            close = matching(s, m.end() - 1, '(', ')')
+            if close < 0:
+                continue
+            params, body = macros[m.group(1)]
+            args = split_top(s[m.end():close - 1])
+            for p, a in zip(params, args):
+                if p:
+                    body = re.sub(r'\b%s\b' % re.escape(p), lambda _m, a=a: a.strip(), body)
+            scope = f.scope_at(m.start())
+            for tm in _TEMPLATE_ID.finditer(body):
+                e = angle_end(body, tm.end() - 1)
+                node = type_of_text(body[tm.start(1):e]) if e > 0 else None
+                r = heap_finding(node, scope) if node is not None else None
+                if r:
+                    f.report(m.start(), r[2], r[0], '%s (through the macro %s)' % (r[1], m.group(1)))
+                    break
 
     def declared(self, f, decls, pos):
         """Which of a name's declarations a use at pos means: the nearest one before it in the same
@@ -1622,7 +2063,8 @@ class Checker:
         if c.fixture:
             return True
         for b in c.bases:
-            if re.search(r'(?:^|::)\s*(?:Test|TestWithParam|Fixture)\b', b) and re.search(r'testing|benchmark', b):
+            if any(re.search(r'(?:^|::)\s*(?:Test|TestWithParam|Fixture)\b', x) and re.search(r'testing|benchmark', x)
+                   for x in base_spellings(b, c.parent)):
                 c.fixture = True
                 return True
             if depth < 4:
@@ -1660,8 +2102,16 @@ class Checker:
                 continue
             if skip_first and k == 0 and re.match(r'(?:std::)?launch\b', st):
                 continue
+            bound = re.match(r'(?:std\s*::\s*)?bind(?:_front|_back)?\s*\(', st)
             if st.startswith('['):
                 self.lambda_at(f, off + lead, what)
+            elif first and bound:
+                # std::bind copies its arguments into the callable, the thread copies that into its state
+                e = matching(st, bound.end() - 1, '(', ')')
+                if e > 0:
+                    for b in split_top(st[bound.end():e - 1])[1:]:
+                        if b.strip():
+                            self.argument(f, b.strip(), off + lead, what + ' (through std::bind)')
             elif first:
                 # the callable named: a lambda kept in a variable
                 mm = re.match(r'(?:std::move\s*\(\s*)?(\w+)\s*\)?$', st)
@@ -1683,6 +2133,25 @@ class Checker:
         for m in re.finditer(r'\b(?:auto|const\s+auto)\s*&?\s*' + re.escape(name) + r'\s*=\s*(?=\[)', region):
             found = start + m.end()
         return found
+
+    def argument_handle(self, f, args_text, off):
+        """(what, severity) of the first argument in a call's text that is a handle: a value made in place
+        (`string("x")`, `T{...}`) or a local variable; None."""
+        for a in split_top(args_text):
+            st = a.strip()
+            mm = re.match(r'(?:std::move\s*\(\s*)?(\w+)\s*\)?$', st)
+            if mm:
+                r = self.local_type(f, mm.group(1), off)
+                if r:
+                    return '%s (%s)' % (mm.group(1), written(r[0])), r[1]
+                continue
+            mm = re.match(r'((?:::)?[\w:]+(?:\s*<.*>)?)\s*[({]', st, re.S)
+            if mm:
+                node = type_of_text(mm.group(1))
+                sev = certainty(node, f.scope_at(off)) if node is not None else None
+                if sev:
+                    return written(node), sev
+        return None
 
     def argument(self, f, st, off, what):
         """An argument passed on to a thread's state by value."""
@@ -1810,6 +2279,16 @@ class Checker:
 
     def infer(self, f, init, off, scope, depth, decl_at):
         init = init.strip()
+        mm = re.match(r'std\s*::\s*forward\s*<(.+)>\s*\(\s*(\w+)\s*\)$', init, re.S)
+        if mm:
+            # std::forward<T>(x): a T, or else what x is
+            node = type_of_text(mm.group(1))
+            if node is not None and certainty(node, scope):
+                return node, 'check', scope, decl_at
+            if node is not None and deref(resolve(node, scope)) is not None:
+                return None
+            r = self.local_type(f, mm.group(2), decl_at, depth + 1)
+            return (r[0], 'check', r[2], r[3]) if r else None
         mm = re.match(r'std\s*::\s*move\s*\(\s*(\w+)\s*\)', init)
         if mm:
             r = self.local_type(f, mm.group(1), decl_at, depth + 1)
@@ -1822,6 +2301,9 @@ class Checker:
             return n, 'check', scope, decl_at
         mm = re.match(r'((?:::)?[A-Za-z_][\w:]*(?:\s*<[^;]*?>)?)\s*[({]', init)
         if mm:
+            close = matching(init, mm.end() - 1, init[mm.end() - 1], ')' if init[mm.end() - 1] == '(' else '}')
+            if close > 0 and re.match(r'\s*(?:\.|->)', init[close:]):
+                return None     # f(...).value(): what a member of the result gives, unknown
             node = type_of_text(mm.group(1))
             if node is not None:
                 ent = deref(resolve(node, scope))
@@ -1871,7 +2353,9 @@ class Checker:
                 if not mm:
                     continue
                 if mm.group(2):
-                    init = mm.group(3).rstrip(')}').strip()
+                    init = mm.group(3).strip()
+                    if mm.group(2) in '{(' and init[-1:] in ')}':
+                        init = init[:-1].strip()     # [x{v}], [x(v)]: the bracket of the capture
                     r = self.infer(f, init, at, f.scope_at(at), 0, at)
                     if r:
                         f.report(rep, r[1], 'thread', '%s gets a lambda that captures %s (%s) by value: a copy in unmanaged memory (capture by reference, or a root_ptr)' % (what, mm.group(1), written(r[0])))
@@ -1926,7 +2410,60 @@ class Checker:
                    re.search(launch + r'\[[^\]]*(?<![&\w])' + q + r'\b[^\]]*\]', body):
                     self.helpers.setdefault(fname, set()).add(k)
 
+    def find_templates(self, f):
+        """Function templates that keep a template parameter as a std container's element in their body
+        (`template<class T> void f() { std::vector<T> v; }`): a call with a handle for it is a finding."""
+        s = f.s
+        for b in f.blocks:
+            if b.kind != 'func' or not b.tparams:
+                continue
+            head, _ = strip_template_prefix(clean_head(b.head))
+            mm = re.search(r'(\w+)\s*\(', head)
+            if not mm or mm.group(1) in KEYWORDS:
+                continue
+            params = [b.scope.names.get(n) for n, _ in template_params(b.tparams)]
+            found = {}
+            for m in _TEMPLATE_ID.finditer(s, b.open, b.close):
+                e = angle_end(s, m.end() - 1)
+                if e < 0:
+                    continue
+                node = type_of_text(s[m.start(1):e])
+                for p, why in heap_params(node, f.scope_at(m.start())).items():
+                    if p in params:
+                        found.setdefault(params.index(p), why)
+            if found:
+                self.templates.setdefault(id(f.root), {}).setdefault(mm.group(1), {}).update(found)
+
+    def template_calls(self, f):
+        """Calls of those function templates with a handle for such a parameter: `f<io::file>()`."""
+        # the templates of this file, of the tree's headers it includes, of the library
+        known = {}
+        for root in [f.root] + [u for u, _ in f.root.usings if isinstance(u, Scope)] + [self.universe.root]:
+            for name, info in self.templates.get(id(root), {}).items():
+                known.setdefault(name, {}).update(info)
+        if not known:
+            return
+        s = f.s
+        pat = re.compile(r'(?<![\w.])((?:\w+\s*::\s*)*(' + '|'.join(re.escape(t) for t in known) + r'))\s*<')
+        for m in pat.finditer(s):
+            e = angle_end(s, m.end() - 1)
+            if e < 0 or not re.match(r'\s*\(', s[e:e + 20]):
+                continue
+            node = type_of_text(s[m.start(1):e])
+            args = node.comps[-1][1] if node is not None else None
+            if not args:
+                continue
+            scope = f.scope_at(m.start())
+            for k, why in sorted(known[m.group(2)].items()):
+                a = args[k] if k < len(args) else None
+                sev = certainty(a, scope) if a is not None else None
+                if sev:
+                    f.report(m.start(), sev, 'container', '%s keeps %s in a std container (%s in its body): unmanaged memory%s' % (
+                        written(node), written(a), why, VIEW_NOTE if sev == 'check' else ''))
+                    break
+
     def helper_calls(self, f):
+        self.template_calls(f)
         if not self.helpers:
             return
         s = f.s
@@ -1992,15 +2529,99 @@ def doc_blocks(path):
     return out
 
 
+LIBRARY = ('sgcl', 'src')     # the library's headers: public (sgcl/) and private (src/, DESIGN 571)
+
+
+def LIBRARY_DIRS():
+    return tuple(os.path.join(ROOT, d) + os.sep for d in LIBRARY)
+
+
 def load_library(universe):
+    """The headers of sgcl/ and src/ read into one universe: a private header's types are the library's,
+    named by their namespaces from anywhere (a test's `tls::Bytes`, with tls = sgcl::net::tls::detail)."""
     files = []
-    for path in sources(['sgcl']):
+    for path in sources(list(LIBRARY)):
         if not path.endswith('.h'):
             continue
         with open(path, encoding='utf-8', errors='replace') as fh:
             files.append(File(path, fh.read(), universe, local=False))
     settle(universe.classes)
+    universe.library_files = files
     return files
+
+
+def derived_counts(universe):
+    """(handles always, handles by an argument, classes read) of the library's headers."""
+    always = dep = 0
+    for c in universe.classes:
+        q = c.qual()
+        if q in EXPLICIT_ALLOWED:
+            continue
+        if c.always:
+            always += 1
+        elif c.dep or q in EXPLICIT_TRANSPARENT:
+            dep += 1
+    return always, dep, len(universe.classes)
+
+
+# One known handle per module (the review of 2026-10-18, F8): each must come out a handle, so that a form of
+# namespace the scan cannot read in any one module stops the run instead of hiding the module
+CANARIES = {
+    'async': 'sgcl::async::channel', 'codec': 'sgcl::codec::image', 'compress': 'sgcl::compress::zip::entry',
+    'concurrent': 'sgcl::concurrent::map', 'core': 'sgcl::vector', 'crypto': 'sgcl::crypto::x509::certificate',
+    'encoding': 'sgcl::encoding::json', 'hash': 'sgcl::hash::ring', 'immutable': 'sgcl::immutable::vector',
+    'io': 'sgcl::io::file', 'math': 'sgcl::math::graph', 'net': 'sgcl::net::connection',
+    'net/http': 'sgcl::net::http::client', 'slog': 'sgcl::slog::logger', 'time': 'sgcl::time::zone',
+    'txt': 'sgcl::txt::regex',
+}
+
+# The namespaces the library's headers may open at the top: any other is a form the scan does not read
+TOP_NAMESPACES = {'sgcl', 'std'}
+
+
+def library_problems(universe):
+    """What shows that the scan did not read the library as the compiler does, one line each: a name of the
+    explicit lists no class has, a canary that is not a handle, a module of sgcl/ with no handle at all, a
+    namespace opened at the top that is not sgcl's (a macro, a new version's form)."""
+    by_qual = {}
+    modules = {}
+    for c in universe.classes:
+        by_qual.setdefault(c.qual(), []).append(c)
+        parts = c.path.replace(os.sep, '/').split('/')
+        if len(parts) > 2 and parts[0] == 'sgcl' and c.always:
+            modules[parts[1]] = modules.get(parts[1], 0) + 1
+    out = []
+    for table in (EXPLICIT_HANDLE, EXPLICIT_TRANSPARENT, EXPLICIT_MAYBE, EXPLICIT_ALLOWED, EXPLICIT_NO_HEAP):
+        for q in table:
+            if q not in by_qual:
+                out.append('%s (an explicit type) is not declared' % q)
+    for module, q in sorted(CANARIES.items()):
+        if not any(c.always for c in by_qual.get(q, [])):
+            out.append('%s (the canary of %s) is %s' % (q, module, 'not a handle' if q in by_qual else 'not declared'))
+    lib = os.path.join(ROOT, 'sgcl')
+    if os.path.isdir(lib):
+        for d in sorted(os.listdir(lib)):
+            if os.path.isdir(os.path.join(lib, d)) and not modules.get(d) and \
+                    any(n.endswith('.h') for _, _, ns in os.walk(os.path.join(lib, d)) for n in ns):
+                out.append('the module %s gives no handle type' % d)
+    for name, where in sorted(universe.top_namespaces.items()):
+        if name not in TOP_NAMESPACES:
+            out.append('a namespace %s opened at the top (%s)' % (name, where))
+    # a class outside sgcl and std: what holds it was not read as a namespace (re-review R6)
+    outside = [c for c in universe.classes if c.qual().split('::')[0] not in TOP_NAMESPACES]
+    for c in outside[:10]:
+        out.append('the class %s at %s:%d is outside sgcl and std' % (c.qual() or '(unnamed)', c.path, c.line))
+    if len(outside) > 10:
+        out.append('... and %d classes more outside sgcl and std' % (len(outside) - 10))
+    # a block at the top of a library header that is a macro's: `SGCL_NAMESPACE(txt) {`, `SGCL_TXT_BEGIN {`
+    for f in getattr(universe, 'library_files', []):
+        for b in f.top:
+            if b.kind in ('ns', 'transparent'):
+                continue
+            head, _ = strip_template_prefix(clean_head(b.head))
+            if re.match(r'\s*[A-Za-z_]\w*\s*(?:\([^()]*(?:\([^()]*\)[^()]*)*\))?\s*$', head):
+                out.append('a block at the top of %s:%d opened by %s, not a namespace' % (f.display, f.line(b.open), head.strip()))
+    return out
 
 
 def list_types(universe):
@@ -2018,7 +2639,8 @@ def list_types(universe):
         elif q in EXPLICIT_TRANSPARENT:
             rows.append((q, 'when an argument is one', EXPLICIT_TRANSPARENT[q]))
         elif c.dep:
-            rows.append((q, 'when %s is one' % ', '.join(p.name for p in c.params if p in c.dep), ''))
+            rows.append((q, 'when %s is one' % ', '.join([p.name for p in c.params if p in c.dep] +
+                                                         sorted(p.name for p in c.dep if p.owner is not c)), ''))
     seen = set()
     for q, when, why in sorted(rows):
         if q in seen:
@@ -2041,15 +2663,30 @@ def main(argv):
             return 2
         ROOT = os.path.abspath(argv[k + 1])
         del argv[k:k + 2]
+    verbose = '--verbose' in argv
+    t0 = time.time()
     universe = Universe()
     lib = load_library(universe)
+    problems = library_problems(universe)
+    if problems:
+        print('lint_handles: the library under %s is not read as the compiler reads it (a form of namespace the '
+              'scan does not know?):' % ROOT, file=sys.stderr)
+        for p in problems:
+            print('  ' + p, file=sys.stderr)
+        return 2
+    if verbose:
+        always, dep, total = derived_counts(universe)
+        print('handle types derived from sgcl/ and src/: %d always, %d when an argument is one (%d classes read; explicit: '
+              '%d handles, %d by argument, %d by content, %d allowed holders)' % (
+                  always, dep, total, len(EXPLICIT_HANDLE), len(EXPLICIT_TRANSPARENT), len(EXPLICIT_MAYBE),
+                  len(EXPLICIT_ALLOWED)), file=sys.stderr)
     if '--list-types' in argv:
         list_types(universe)
         return 0
     docs = '--no-docs' not in argv
     targets = [a for a in argv if not a.startswith('--')]
     if not targets:
-        targets = ['sgcl', 'tests', 'benchmarks'] + (['docs', 'README.md'] if docs else [])
+        targets = ['sgcl', 'src', 'tests', 'benchmarks'] + (['docs', 'README.md'] if docs else [])
     checker = Checker(universe)
     lib_by_path = {f.path: f for f in lib}
     files = []
@@ -2083,6 +2720,8 @@ def main(argv):
             print('%s:%d: %s: %s: %s' % (f.display, ln, sev, rule, what))
             count += 1
     print('%d finding%s' % (count, '' if count == 1 else 's'), file=sys.stderr)
+    if verbose:
+        print('%d files, %.1f s' % (len(files), time.time() - t0), file=sys.stderr)
     return 1 if count else 0
 
 

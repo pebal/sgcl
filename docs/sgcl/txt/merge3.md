@@ -3,9 +3,9 @@
 # sgcl::txt::merge3
 
 ```cpp
-#include "sgcl/txt/diff.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/diff.h>   // or <sgcl/txt.h>
 
-merge_result merge3(const string& base, const string& ours, const string& theirs,
+merge_result merge3(string_view base, string_view ours, string_view theirs,
                     const merge_options& o = {});
 ```
 
@@ -14,6 +14,13 @@ taken, the same change made on both is taken once, and changes of the same lines
 conflict, written between markers: `<<<<<<<` with the label of ours, our lines, `=======`, their lines, `>>>>>>>`
 with the label of theirs (and, with `diff3`, the base's lines after `|||||||`). Without `diff3` a conflict is
 narrowed to the lines that differ, as git narrows it; a side that ends without a line feed gets one before a marker.
+
+## How it works
+
+The text is written once, straight into the string returned: no `std::string` between, and no copy at the end but for a
+text that fills less than half of its room, which goes into a string of its exact size. Its room doubles as it grows,
+each doubling copying what was written so far into the new room (fewer than 2n characters copied in all), the rooms of a
+text of n characters adding up to less than 4n, and the string returned keeps at most as much room again as its length.
 
 ## Parameters
 
@@ -45,8 +52,8 @@ merges where they differ are equally short.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

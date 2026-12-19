@@ -60,8 +60,8 @@ Constant: one managed allocation for a callable in a node (5–7), none for the 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <memory>
 #include <utility>
 

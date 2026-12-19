@@ -14,6 +14,13 @@ Returns the canonical object of `value` in the default pool of the type: `pool()
 2. Interns a value of another type, with no `T` built for the search: a `string_view` or a literal for strings.
    Takes part only when `Hash` and `KeyEqual` both have `is_transparent`.
 
+## How it works
+
+The default pool is made by the first call that reaches it, once for the program, and every call is
+[of](of.md#how-it-works) on it: one walk of the value's hash, each entry of that hash locked once into the handle
+handed back and its object compared, nothing allocated for a known value but a bucket's first dummy node; for a new
+value its object (a `string` passed in is its own), its weak cell and its node made and the entry inserted.
+
 ## Parameters
 
 | Parameter | Description |
@@ -35,14 +42,16 @@ What the construction of `T` from `value` throws; none when it is noexcept.
 ## Notes
 
 Lock-free, as `of` is. Every thread that makes a value gets the one object, alive while anyone holds it: the values
-the whole program shares need no pool of their own.
+the whole program shares need no pool of their own. One object for one value holds as the pool's
+[Rules](README.md#rules) say: after a cycle found the object unreachable, its value made again is a new object, even
+when a weak pointer of the program brought the old one back.
 
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

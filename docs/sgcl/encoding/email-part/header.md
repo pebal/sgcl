@@ -3,10 +3,22 @@
 # sgcl::encoding::email::part::header
 
 ```cpp
-string header(const string& name) const;
+string header(string_view name) const;                              // (1)
+string header(std::same_as<std::nullptr_t> auto) const = delete;    // (2)
 ```
 
 The first value of the field `name` (its case aside), unfolded, its encoded words decoded.
+
+2. Deleted: `nullptr` does not compile, which would otherwise reach the key's view: the keys are text, and a null
+   pointer is none.
+
+## How it works
+
+A field read from the wire on one line, with one space after its colon and no blank at either end of its value, is
+kept as that value's text, and the part writes it back as it came, `name: value`; the value handed out is that string
+itself, the same object with nothing made, unless it holds an encoded word (`=?`). Another wire value with no line
+break and no encoded word is its text trimmed, one string made; any other value is unfolded and its encoded words
+decoded into a string made for it. A value the program set is handed out as its own string, the same object.
 
 ## Parameters
 
@@ -29,8 +41,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

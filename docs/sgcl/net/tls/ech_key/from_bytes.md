@@ -3,7 +3,8 @@
 # sgcl::net::tls::ech_key::from_bytes
 
 ```cpp
-static expected<ech_key, io::error> from_bytes(const slice<const byte>& config, const slice<const byte>& private_key,
+static expected<ech_key, io::error> from_bytes(span<const byte> config,
+                                               span<const byte> private_key,
                                                bool retry = true) noexcept;
 ```
 
@@ -32,9 +33,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
-#include "sgcl/net/tls.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
+#include <sgcl/net/tls.h>
 
 using namespace sgcl;
 

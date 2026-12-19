@@ -6,7 +6,7 @@
 slice<const jwk> keys() const noexcept;
 ```
 
-The keys, in the order of the set.
+A copy of the keys, in the order of the set: the set is a value that may grow or go while the copy is kept.
 
 ## Parameters
 
@@ -14,11 +14,13 @@ None.
 
 ## Return value
 
-A slice of the keys, valid while the set is not changed.
+The keys, a [slice](../../core/slice/README.md) of a buffer of their own, made at the call: they live as long as any slice
+of them, after the set is changed or gone. Each key is a handle, so a key of the copy is the set's own key:
+[close](close.md) closes it too.
 
 ## Complexity
 
-Constant.
+Linear in the size: one buffer and a copy of each key's handle a call.
 
 ## Exceptions
 
@@ -27,8 +29,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

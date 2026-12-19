@@ -3,9 +3,8 @@
 # sgcl::encoding::quoted_printable::encoder::write, async_write
 
 ```cpp
-expected<size_t, io::error> write(const slice<const byte>& data) const;                      // (1)
-async::task<expected<size_t, io::error>> async_write(const slice<const byte>& data) const    // (2)
-    noexcept;
+expected<size_t, io::error> write(span<const byte> data) const;                               // (1)
+async::task<expected<size_t, io::error>> async_write(const slice<const byte>& data) const;    // (2)
 ```
 
 Encodes `data` into the writer under the encoder: the text of the bytes goes out at once, but a space or a tab at
@@ -22,7 +21,7 @@ byte of the writers of the library, `enc.write("text")`, are [io::mixin::writer]
 
 | Parameter | Description |
 |---|---|
-| `data` | the bytes to encode |
+| `data` | the bytes to encode: (1) the caller's memory, any contiguous bytes (an array on the stack, a `vector<byte>`, a `std::vector`, a slice), nothing of it kept once the call returns; (2) a slice, which the task holds, and its owner with it, until it ends |
 
 ## Return value
 
@@ -34,14 +33,15 @@ Linear in the size of `data`.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task
+  is made.
 - (1) What the write of the writer under it throws; the writers of the library throw nothing.
-- (2) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -51,7 +51,7 @@ int main() {
     auto enc = encoding::quoted_printable::standard.encoder_to(out);
     println("{}", *enc.write("a = b "));
     println("'{}'", out.text());  // the space waits
-    enc.close();
+    if (auto done = enc.close(); !done) println("{}", done.error().message());
     println("'{}'", out.text());
     println("{}", enc.write("x").error().message());
 }

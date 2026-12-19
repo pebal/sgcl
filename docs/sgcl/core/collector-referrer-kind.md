@@ -3,7 +3,7 @@
 # sgcl::collector::referrer::kind
 
 ```cpp
-#include "sgcl/core/collector.h"   // or "sgcl/core.h"
+#include <sgcl/core/collector.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     class collector {
@@ -30,8 +30,8 @@ namespace sgcl {
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -3,7 +3,7 @@
 # sgcl::net::ldap::client::options
 
 ```cpp
-#include "sgcl/net/ldap/client.h"   // or "sgcl/net/ldap.h"
+#include <sgcl/net/ldap/client.h>   // or <sgcl/net/ldap.h>
 
 namespace sgcl::net::ldap {
     class client {
@@ -18,7 +18,7 @@ namespace sgcl::net::ldap {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::ldap::client::options` is how a [client](client/README.md) talks to its server, the argument of
 [connect](client/connect.md): how the connection is protected and how long it waits.
@@ -29,14 +29,14 @@ namespace sgcl::net::ldap {
 |---|---|
 | `security` | the [security](security.md); `automatic` by default: TLS for `ldaps://` and port 636, StartTLS for the rest |
 | `tls` | the [tls::config](../tls/config.md) of `ldaps://` and StartTLS: the roots, a client certificate; the server's name the URL's host when none is set |
-| `timeout` | the dial and TLS's handshake, then each operation's wait; 30 s by default; zero: none |
+| `timeout` | the dial and TLS's handshake, then each operation's wait; 30 s by default; zero: none. Past it an operation is abandoned and the session goes on; a bind or StartTLS ends the session ([the rules](README.md#the-rules), 5) |
 | `stop` | ends the dial with `ECANCELED` |
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/ldap.h"
+#include <sgcl/io.h>
+#include <sgcl/net/ldap.h>
 
 using namespace sgcl;
 

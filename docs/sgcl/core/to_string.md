@@ -3,7 +3,7 @@
 # sgcl::to_string
 
 ```cpp
-#include "sgcl/core/string.h"   // or "sgcl/core.h"
+#include <sgcl/core/string.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     template<class T>
@@ -50,8 +50,8 @@ another form, is written by [txt::format](../txt/format.md): `txt::format("{}", 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

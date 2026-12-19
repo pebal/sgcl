@@ -3,7 +3,7 @@
 # sgcl::txt::collator::find
 
 ```cpp
-optional<match> find(const string& text, const string& pattern, size_t from = 0) const noexcept;
+optional<match> find(string_view text, string_view pattern, size_t from = 0) const noexcept;
 ```
 
 Finds where the pattern is in the text at or after the byte `from`, counting as equal whatever this collator counts
@@ -44,8 +44,9 @@ when there is none at or after `from`.
 
 ## Complexity
 
-Linear in the length of the text for the weighing, which is the whole cost; the search is linear in the text on
-ordinary text and the text times the pattern at worst.
+Linear in the length of the text for the weighing, which is the whole cost; the search is linear in the text and the
+pattern: a pattern of up to eight elements is walked at each place, a longer one found by the failure function of Knuth,
+Morris and Pratt over the elements, which reads each place once.
 
 ## Exceptions
 
@@ -61,8 +62,8 @@ A [collated_text](../collated_text/README.md) kept, or [collated_matches](../col
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

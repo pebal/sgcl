@@ -3,7 +3,7 @@
 # sgcl::net::connection::set_deadline
 
 ```cpp
-void set_deadline(time_point t) const noexcept;
+void set_deadline(time_point t) const;
 ```
 
 Sets the deadline of both directions to `t`, an absolute time on the module's [clock](../../core/clock/README.md): Go's
@@ -14,6 +14,19 @@ together. A read or a write that starts after the deadline of its direction, or 
 A change applies to the operations in progress too: a deadline in the past, set from another task, ends a read that
 waits at once. The deadline is a time, not a duration: a limit on each operation is
 `c.set_read_deadline(clock::now() + 5s)` before each, and a limit on a whole conversation one deadline before it.
+On a pair in memory ([in_memory](in_memory.md)) a deadline is a timer while it is set, and a half of the end that
+has ended — both after [close](close.md), the writes after [close_write](close_write.md) — keeps its deadline as a
+time and arms no timer.
+
+## How it works
+
+On a socket the deadline of each direction is one timer of the scheduler's, armed when an operation of that direction
+first waits past now (a deadline nobody waits under costs no timer), and holding the connection weakly, so that a
+connection dropped without [close](close.md) is collected before its deadline. A later deadline keeps the armed timer,
+which fires at its old point, wakes nobody and arms a timer for the rest. An earlier one moves that timer to the new
+point in the timers' heap at the next wait, O(log n) in the timers waiting, with no new timer and none left behind (only
+a timer caught as it fires is replaced by a new one). So a loop that sets an earlier deadline before each operation
+costs no timer a round.
 
 ## Parameters
 
@@ -31,7 +44,7 @@ Constant; the operations waiting are woken to look at the new deadline.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Notes
 
@@ -42,9 +55,9 @@ test moves them with a [manual_clock](../../async/manual_clock/README.md).
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;

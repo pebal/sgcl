@@ -5,25 +5,34 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "aliases.h"
-#include "detail/rb_tree.h"
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/from_range.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/rb_tree.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/detail/transparent.h>
+#include <sgcl/core/family.h>
+#include <sgcl/core/less.h>
+#include <sgcl/core/mixin/comparable.h>
+#include <sgcl/core/mixin/container_ops.h>
+#include <sgcl/core/mixin/lookup.h>
 
-#include <functional>
-#include <stdexcept>
+#include <initializer_list>
+#include <iterator>
+#include <ranges>
+#include <utility>
 
-namespace sgcl {
+namespace sgcl::inline v1 {
     // std::map on a garbage-collected red-black tree (detail/rb_tree.h).
     // The container holds a tracked pointer, so it lives on the stack or
     // inside a managed object only; its iterators are raw node pointers
     // (trivially copyable, storable anywhere) that stay valid for as long
     // as the element is in the container, exactly as in std.
-    template<class Key, class T, class Compare = std::less<Key>>
+    template<class Key, class T, class Compare = sgcl::less<Key>>
     class sorted_map
     : public detail::RbTree<detail::MapTraits<Key, T, Compare, false>>
-    , public mixin::bidirectional<sorted_map<Key, T, Compare>>
-    , public mixin::comparable<sorted_map<Key, T, Compare>>
-    , public mixin::enumerable<sorted_map<Key, T, Compare>>
-    , public mixin::equatable<sorted_map<Key, T, Compare>>
+    , public mixin::comparable<sorted_map<Key, T, Compare>, pair<const Key, T>>
+    , public mixin::container_ops<sorted_map<Key, T, Compare>, pair<const Key, T>>
     , public mixin::lookup<sorted_map<Key, T, Compare>> {
         using Base = detail::RbTree<detail::MapTraits<Key, T, Compare, false>>;
 
@@ -33,17 +42,20 @@ namespace sgcl {
         using key_type = Key;
         using mapped_type = T;
         using typename Base::value_type;
+        using families = sgcl::families<family::bidirectional<value_type>, family::lookup<value_type>>;
         using typename Base::iterator;
         using typename Base::const_iterator;
         using typename Base::insert_return_type;
 
         using Base::Base;
 
-        // By the key, the container's own, in place of mixin::enumerable's walk
+        // By the key, the container's own, in place of mixin::container_ops's walk
         using Base::contains;
+        using Base::lower_bound;   // by the key, O(log n): the container's own, in place of mixin::container_ops's over the walk
+        using Base::upper_bound;
 
         // The smallest and the largest element are the ends of the order,
-        // O(1), in place of mixin::enumerable's walk (hidden, the overloads with
+        // O(1), in place of mixin::container_ops's walk (hidden, the overloads with
         // a comparator too: the container orders by its own comparator)
 
         SGCL_INLINE_HOT const value_type& min() const noexcept {
@@ -229,13 +241,11 @@ namespace sgcl {
         }
     };
 
-    template<std::input_iterator InputIt,
-             class Compare = std::less<std::remove_const_t<typename std::iterator_traits<InputIt>::value_type::first_type>>>
-    sorted_map(InputIt, InputIt, Compare = Compare())
-        -> sorted_map<std::remove_const_t<typename std::iterator_traits<InputIt>::value_type::first_type>,
-               typename std::iterator_traits<InputIt>::value_type::second_type, Compare>;
+    template<std::input_iterator InputIt, class Compare = sgcl::less<detail::IterKey<InputIt>>> sorted_map(InputIt, InputIt, Compare = Compare()) -> sorted_map<detail::IterKey<InputIt>, detail::IterMapped<InputIt>, Compare>;
 
-    template<class Key, class T, class Compare = std::less<Key>>
+    template<std::ranges::input_range R, class Compare = sgcl::less<detail::RangeKey<R>>> sorted_map(from_range_t, R&&, Compare = Compare()) -> sorted_map<detail::RangeKey<R>, detail::RangeMapped<R>, Compare>;
+
+    template<class Key, class T, class Compare = sgcl::less<Key>>
     sorted_map(std::initializer_list<pair<Key, T>>, Compare = Compare()) -> sorted_map<Key, T, Compare>;
 
     template<class Key, class T, class Compare>
@@ -260,3 +270,12 @@ namespace sgcl {
 namespace std {
     using sgcl::erase_if;
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::sorted_map<int, int>) == 16);
+    static_assert(alignof(sgcl::sorted_map<int, int>) == 8);
+}
+#endif
+// ABI layout end

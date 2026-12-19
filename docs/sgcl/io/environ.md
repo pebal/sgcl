@@ -3,7 +3,7 @@
 # sgcl::io::environ
 
 ```cpp
-#include "sgcl/io/os.h"   // or "sgcl/io.h"
+#include <sgcl/io/os.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
     vector<pair<string, string>> environ() noexcept;
@@ -33,12 +33,12 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::setenv("APP_COLOR", "blue");
+    io::setenv("APP_COLOR", "blue");
     for (const auto& [name, value] : io::environ()) {
         if (name == "APP_COLOR") {
             println("{}={}", name, value);

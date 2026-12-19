@@ -7,14 +7,16 @@
 // from tools/math_vectors.py decimal): parsing, the exact operations, the
 // division to a scale and to digits in every rounding mode, rescaling,
 // rounding to digits, square roots, the text both ways, the doubles both
-// ways, the fractions; the representation (unscaled part and scale) is
-// checked, not the value alone. Then what Python cannot say: NaN and the
+// ways, the fractions, each branch of the rounding of a quotient and a root
+// (the ties), the digit count's estimate past 128 bits; the representation
+// (unscaled part and scale) is checked, not the value alone. Then what Python cannot say: NaN and the
 // infinities as PostgreSQL has them, the order and the hash, the errors,
 // PostgreSQL's range, the edges of the small form, the laws over random
 // values against rational, and that a small value allocates nothing.
-#include "tests/types.h"
-#include "sgcl/math/math.h"
-#include "decimal_vectors.h"
+#include <tests/types.h>
+#include <sgcl/math/math.h>
+#include <tests/math/decimal_vectors.h>
+#include <src/math/number_access.h>
 
 #include <cmath>
 #include <cstring>
@@ -200,6 +202,48 @@ TEST(Decimal_Tests, LongResultsAgainstPython) {
     EXPECT_LT((back - 2).abs(), D("1e-998"));
 }
 
+// Each branch of the rounding of a quotient and a root, which the pairs
+// reach only by chance: the digit past the last one 4, 5 with and without a
+// remainder, 6; twice the remainder below, at and above the divisor; a carry
+// into a new digit; an exact quotient's zeros kept at the ideal scale; each
+// in the wide form and in big_integer's (decimal_vectors.h names them)
+TEST(Decimal_Tests, TiesAgainstPython) {
+    for (auto& t : decimal_vectors::ties) {
+        decimal a = D(t.a);
+        decimal b = D(t.b);
+        for (int m = 0; m < 7; ++m) {
+            EXPECT_TRUE(is(a.div(b, t.places, Modes[m]), t.div[m], t.places))
+                << t.a << " / " << t.b << " to " << t.places << " mode " << m;
+            EXPECT_TRUE(is(a.div_precision(b, t.digits, Modes[m]), t.div_precision[m], t.div_precision_scale[m]))
+                << t.a << " / " << t.b << " to " << t.digits << " digits mode " << m;
+            EXPECT_TRUE(is(a.rescale(t.places, Modes[m]), t.rescaled[m], t.places))
+                << t.a << " to " << t.places << " mode " << m;
+        }
+    }
+    for (auto& t : decimal_vectors::roots) {
+        EXPECT_TRUE(is(D(t.a).sqrt(t.digits), t.root, t.root_scale)) << t.a << " to " << t.digits;
+    }
+}
+
+// precision() of a value past 128 bits starts from an estimate of its digits
+// taken from the bit length and raises it by tens: the estimate must never be
+// above the count (DESIGN 1574, fix round 1). At bit lengths no value of a test
+// could have (28851004951 bits is 3.4 GiB, 69137221244 bits 8 GiB: the double
+// estimate before the fix gave one too many at the first where its product and
+// subtraction round once, as on arm64, at the second where they round twice),
+// and at the two least it takes, 1 and 2 (a bits - 2 in place of bits - 1
+// wraps at 1), against the digits of 2^(bits - 1) that Python gives: never
+// above them, and below 2·10^14 bits at most one short (the theorem
+// estimate_le_ndigits of tests/proof_lean/Sgcl/Decimal/Estimate.lean states
+// the first for every bit length)
+TEST(Decimal_Tests, DigitEstimateAgainstPython) {
+    for (auto& t : decimal_vectors::digit_counts) {
+        size_t e = math::detail::decimal_digit_estimate(t.bits);
+        EXPECT_LE(e, t.digits) << t.bits;
+        EXPECT_GE(e + 1, t.digits) << t.bits;
+    }
+}
+
 TEST(Decimal_Tests, ParseErrors) {
     struct Case {
         const char* text;
@@ -250,6 +294,21 @@ TEST(Decimal_Tests, ParseErrors) {
     EXPECT_THROW(decimal(string("1.2.3")), bad_expected_access<math::parse_error>);
     // a text with an embedded NUL is not read past it
     EXPECT_FALSE(decimal::parse(string(std::string("12\0" "3", 4))).has_value());
+    // a view ends where its size says, a digit after it never read: in the
+    // whole part, the fraction and the exponent
+    std::string longer = "1234.5678e123";
+    EXPECT_TRUE(is(*decimal::parse(string_view(longer.data(), 2)), "12", 0));
+    EXPECT_TRUE(is(*decimal::parse(string_view(longer.data(), 6)), "12345", 1));
+    EXPECT_TRUE(is(*decimal::parse(string_view(longer.data(), 11)), "12345678", 3));
+    // a byte after the exponent's mark that is no digit: not a digit, not
+    // the missing digits the end of the text gives
+    for (auto& c : {Case{"1ex", 2, "not a digit in base 10 at byte 2"}, Case{"1e+x", 3, "not a digit in base 10 at byte 3"},
+                    Case{"1E-.5", 3, "not a digit in base 10 at byte 3"}}) {
+        auto d = decimal::parse(c.text);
+        ASSERT_FALSE(d.has_value()) << c.text;
+        EXPECT_EQ(d.error().offset(), c.offset) << c.text;
+        EXPECT_EQ(str(d.error().message()), c.message) << c.text;
+    }
 }
 
 TEST(Decimal_Tests, NanAndInfinityAsPostgreSql) {
@@ -286,6 +345,11 @@ TEST(Decimal_Tests, NanAndInfinityAsPostgreSql) {
     EXPECT_THROW(inf.div(0, 3), std::domain_error);
     EXPECT_TRUE(inf.div_precision(-3, 5) == -inf);
     EXPECT_TRUE(one.div_precision(inf, 5) == 0);
+    EXPECT_TRUE(nan.div_precision(2, 5).is_nan());
+    EXPECT_TRUE(one.div_precision(nan, 5).is_nan());
+    EXPECT_TRUE(nan.div_precision(0, 5).is_nan());
+    EXPECT_TRUE(inf.div_precision(inf, 5).is_nan());
+    EXPECT_TRUE(inf.div_precision(-inf, 5).is_nan());
     EXPECT_TRUE((inf % 2).is_nan());
     EXPECT_TRUE((D("2.5") % inf).identical(D("2.5")));
     EXPECT_TRUE((nan % 0).is_nan());
@@ -425,6 +489,18 @@ TEST(Decimal_Tests, ErrorsOfTheProgram) {
     EXPECT_THROW(decimal(1, INT32_MIN) * decimal(1, -1), std::length_error);
     EXPECT_THROW(tiny.div_precision(decimal(1, INT32_MIN), 3), std::length_error);
     EXPECT_TRUE(is(tiny * decimal(1, INT32_MIN), "1", -1));
+    // the comparison, to_double and to_int64 answer at the scale limits from
+    // the magnitudes, never through 10^(2^31 - 1)
+    decimal huge(1, -INT32_MAX);
+    EXPECT_TRUE(tiny < huge);
+    EXPECT_TRUE(huge > tiny);
+    EXPECT_TRUE(-huge < -tiny);
+    EXPECT_EQ(huge.to_double(), HUGE_VAL);
+    EXPECT_EQ((-huge).to_double(), -HUGE_VAL);
+    EXPECT_EQ(tiny.to_double(), 0.0);
+    EXPECT_TRUE(std::signbit((-tiny).to_double()));
+    EXPECT_FALSE(tiny.to_int64().has_value());
+    EXPECT_FALSE((-tiny).to_int64().has_value());
 }
 
 // PostgreSQL's NUMERIC: up to 131072 digits before the point and 16383 after
@@ -471,7 +547,7 @@ TEST(Decimal_Tests, Boundaries) {
     decimal big = D("123456789012345678901234567890.5");
     decimal taken = std::move(big);
     EXPECT_TRUE(taken == D("123456789012345678901234567890.5"));
-    EXPECT_TRUE(big.is_finite());   // moved from: a valid value (zero at its scale)
+    EXPECT_TRUE(big.is_finite());   // moved from: a valid value (zero at scale 0)
     EXPECT_EQ(big.sign(), 0);
     big = taken;
     EXPECT_TRUE(big.identical(taken));
@@ -518,6 +594,22 @@ TEST(Decimal_Tests, Boundaries) {
     EXPECT_FALSE(D("1e-50").to_int64().has_value());
     EXPECT_EQ(D("12345678901234567890123e-5").to_int64(), nullopt);
     EXPECT_EQ(D("1234567890123456789000000e-6").to_int64(), 1234567890123456789);
+    // the scales where the int64_t form ends: 10^18 is the last power of
+    // ten int64_t holds, a scale of 18 the last its table has
+    EXPECT_EQ(D("1e18").to_int64(), 1000000000000000000);
+    EXPECT_EQ(D("9e18").to_int64(), 9000000000000000000);
+    EXPECT_FALSE(D("1e-18").to_int64().has_value());
+    EXPECT_EQ(D("1.000000000000000000").to_int64(), 1);
+    EXPECT_EQ(D("-5.000000000000000000").to_int64(), -5);
+    EXPECT_FALSE(D("5e-19").to_int64().has_value());
+    EXPECT_FALSE(D("5e-1000").to_int64().has_value());
+    EXPECT_FALSE(D("-5e-1000000").to_int64().has_value());
+    // zero is 0.0 at any scale, never -0.0
+    for (const char* zero : {"0", "0.000", "0e5", "0e-1000", "0e1000", "-0.00"}) {
+        double x = D(zero).to_double();
+        EXPECT_EQ(x, 0.0) << zero;
+        EXPECT_FALSE(std::signbit(x)) << zero;
+    }
     // to_big_integer in each mode
     EXPECT_EQ(D("-2.5").to_big_integer(), -2);
     EXPECT_EQ(D("-2.5").to_big_integer(rounding::floor), -3);
@@ -540,10 +632,79 @@ TEST(Decimal_Tests, Boundaries) {
     EXPECT_EQ(D("99999999999999999999").precision(), 20u);
     EXPECT_EQ(D("18446744073709551615").precision(), 20u);
     EXPECT_EQ(D("18446744073709551616").precision(), 20u);
+    // every decade of 128 bits: the count estimated from the bit length and
+    // set right by one look at the table, whose estimate is closest to one
+    // too low at 10^31, 10^34 and 10^37 (bit lengths 103, 113 and 123)
+    for (int k = 1; k <= 39; ++k) {
+        EXPECT_EQ(D(std::string(size_t(k), '9').c_str()).precision(), size_t(k));
+        EXPECT_EQ(D(("1" + std::string(size_t(k), '0')).c_str()).precision(), size_t(k + 1));
+    }
     for (int k = 1; k < 400; k += 7) {
         std::string nines(size_t(k), '9');
         EXPECT_EQ(D(nines.c_str()).precision(), size_t(k));
         EXPECT_EQ(D(("1" + std::string(size_t(k), '0')).c_str()).precision(), size_t(k + 1));
+    }
+}
+
+TEST(Decimal_Tests, Int64AtTheScaleLimits) {
+    // to_int64 on both sides of the scales 18 and 19 and of -18 and -19,
+    // where its form for an unscaled part within int64_t ends (package
+    // 1574's mutant 1676 widened that form to a scale of 19). The page's
+    // promise: the value when it is whole and int64_t holds it, else
+    // nothing. Each expected value is that promise applied by hand to the
+    // text's value; the scale each text keeps is asserted, so the inputs
+    // stand where the test says.
+    auto at = [](const std::string& digits, int zeros, int scale) {
+        return D((digits + std::string(size_t(zeros), '0') + "e" + std::to_string(-scale)).c_str());
+    };
+    // 2^63, 10^18 and lcm(1..42)·42 = 9200527969062830400 (every integer up
+    // to 42 divides it): unscaled parts within int64_t with many divisors
+    // scale 19: |unscaled| <= 2^63 - 1 < 10^19, so every nonzero such value
+    // lies strictly between -1 and 1 and is no whole number
+    for (const char* u : {"1", "-1", "5", "9223372036854775807", "-9223372036854775808", "1000000000000000000",
+                          "-1000000000000000000", "9200527969062830400", "-9200527969062830400"}) {
+        decimal x = at(u, 0, 19);
+        EXPECT_EQ(x.scale(), 19) << u;
+        EXPECT_EQ(x.to_int64(), nullopt) << u;
+    }
+    // scale 19 with an unscaled part past int64_t: 10^19·10^-19 is 1;
+    // (10^19 - 1)·10^-19 is 0.9999999999999999999, not whole
+    EXPECT_EQ(at("1", 19, 19).to_int64(), 1);
+    EXPECT_EQ(at("-1", 19, 19).to_int64(), -1);
+    EXPECT_EQ(at("9999999999999999999", 0, 19).to_int64(), nullopt);
+    EXPECT_EQ(at("-9999999999999999999", 0, 19).to_int64(), nullopt);
+    EXPECT_EQ(at("1", 19, 19).scale(), 19);
+    // the largest and smallest results at scale 19: 2^63 - 1 and -2^63 hold,
+    // 2^63 and -2^63 - 1 do not
+    EXPECT_EQ(at("9223372036854775807", 19, 19).to_int64(), INT64_MAX);
+    EXPECT_EQ(at("-9223372036854775808", 19, 19).to_int64(), INT64_MIN);
+    EXPECT_EQ(at("9223372036854775808", 19, 19).to_int64(), nullopt);
+    EXPECT_EQ(at("-9223372036854775809", 19, 19).to_int64(), nullopt);
+    // scale 18 with an unscaled part within int64_t: whole only for a
+    // multiple of 10^18, at most 9·10^18 in magnitude
+    EXPECT_EQ(at("9", 18, 18).to_int64(), 9);
+    EXPECT_EQ(at("-9", 18, 18).to_int64(), -9);
+    EXPECT_EQ(at("1", 18, 18).to_int64(), 1);
+    EXPECT_EQ(at("9223372036854775807", 0, 18).to_int64(), nullopt);
+    EXPECT_EQ(at("-9223372036854775808", 0, 18).to_int64(), nullopt);
+    EXPECT_EQ(at("1000000000000000001", 0, 18).to_int64(), nullopt);
+    EXPECT_EQ(at("9", 18, 18).scale(), 18);
+    // the largest and smallest results at scale 18
+    EXPECT_EQ(at("9223372036854775807", 18, 18).to_int64(), INT64_MAX);
+    EXPECT_EQ(at("-9223372036854775808", 18, 18).to_int64(), INT64_MIN);
+    EXPECT_EQ(at("9223372036854775808", 18, 18).to_int64(), nullopt);
+    EXPECT_EQ(at("-9223372036854775809", 18, 18).to_int64(), nullopt);
+    // scale -18: 9·10^18 holds, 10·10^18 = 10^19 does not
+    EXPECT_EQ(at("9", 0, -18).to_int64(), 9000000000000000000);
+    EXPECT_EQ(at("-9", 0, -18).to_int64(), -9000000000000000000);
+    EXPECT_EQ(at("10", 0, -18).to_int64(), nullopt);
+    EXPECT_EQ(at("-10", 0, -18).to_int64(), nullopt);
+    EXPECT_EQ(at("9", 0, -18).scale(), -18);
+    // scale -19: every nonzero value is at least 10^19 in magnitude
+    for (const char* u : {"1", "-1", "9223372036854775807", "-9223372036854775808"}) {
+        decimal x = at(u, 0, -19);
+        EXPECT_EQ(x.scale(), -19) << u;
+        EXPECT_EQ(x.to_int64(), nullopt) << u;
     }
 }
 
@@ -562,6 +723,14 @@ TEST(Decimal_Tests, Format) {
     EXPECT_EQ(str(txt::format("{:.3e}", D("0"))), "0.000e+3");
     EXPECT_EQ(str(txt::format("{:.3e}", D("0.00"))), "0.000e+1");
     EXPECT_EQ(str(txt::format("{:.0e}", D("0"))), "0e+0");
+    // no places: the first digit alone, rounded (Python's format gives each)
+    EXPECT_EQ(str(txt::format("{:.0e}", D("123.45"))), "1e+2");
+    EXPECT_EQ(str(txt::format("{:.0e}", D("-0.5"))), "-5e-1");
+    EXPECT_EQ(str(txt::format("{:.0e}", D("9.5"))), "1e+1");
+    // one digit short of the places: padded with a zero
+    EXPECT_EQ(str(txt::format("{:.2e}", D("1.2"))), "1.20e+0");
+    EXPECT_EQ(str(txt::format("{:.1e}", D("7"))), "7.0e+0");
+    EXPECT_EQ(str(txt::format("{:.1e}", D("1.25"))), "1.2e+0");
     EXPECT_EQ(str(txt::format("{:+}", D("1.5"))), "+1.5");
     EXPECT_EQ(str(txt::format("{: }", D("1.5"))), " 1.5");
     EXPECT_EQ(str(txt::format("{:>8}", D("-1.5"))), "    -1.5");
@@ -643,4 +812,32 @@ TEST(Decimal_Tests, SmallValuesAllocateNothing) {
              + int64_t(a.precision()) + *r.unscaled().to_int64() + int64_t(a.to_double());
     });
     EXPECT_EQ(bytes, 0u);
+}
+
+// A decimal moved from is decimal(), zero at scale 0, as a default-constructed
+// one, whatever it held: a value int64_t holds, one of limbs, any scale, a
+// NaN or an infinity, by construction and by assignment (decimal.md (13),
+// operator_assign.md (2); RULES 4); a decimal moved into itself keeps its value
+TEST(Decimal_Tests, AMoveLeavesDecimalForEveryValue) {
+    for (const decimal& value : {D("12.50"), D("-0.005"), D("123456789012345678901234567890.5"), decimal(int64_t(15), int32_t(-2)),
+                                 D("0.000"), decimal::nan(), decimal::infinity(), -decimal::infinity()}) {
+        decimal from = value;
+        decimal to = std::move(from);
+        EXPECT_TRUE(to.identical(value)) << show(value);
+        EXPECT_TRUE(from.identical(decimal())) << show(value);
+        EXPECT_EQ(str(from.to_string()), "0");
+        decimal source = value;
+        decimal target = D("7.7");
+        target = std::move(source);
+        EXPECT_TRUE(target.identical(value)) << show(value);
+        EXPECT_TRUE(source.identical(decimal())) << show(value);
+        source += D("1.5");   // a moved-from value works as decimal()
+        EXPECT_TRUE(source.identical(D("1.5")));
+        decimal self = value;
+        decimal& alias = self;
+        self = std::move(alias);
+        EXPECT_TRUE(self.identical(value)) << show(value);
+    }
+    static_assert(std::is_nothrow_move_constructible_v<decimal> && std::is_nothrow_move_assignable_v<decimal>);
+    static_assert(std::is_nothrow_copy_constructible_v<decimal> && std::is_nothrow_copy_assignable_v<decimal>);
 }

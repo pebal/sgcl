@@ -3,10 +3,10 @@
 # sgcl::net::http::is_public_suffix
 
 ```cpp
-#include "sgcl/net/http/public_suffix.h"   // or "sgcl/net/http.h"
+#include <sgcl/net/http/public_suffix.h>   // or <sgcl/net/http.h>
 
 namespace sgcl::net::http {
-    bool is_public_suffix(const string& host, suffix_rules rules = suffix_rules::all) noexcept;
+    bool is_public_suffix(string_view host, suffix_rules rules = suffix_rules::all) noexcept;
 }
 ```
 
@@ -40,8 +40,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 

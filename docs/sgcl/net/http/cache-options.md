@@ -3,7 +3,7 @@
 # sgcl::net::http::cache::options
 
 ```cpp
-#include "sgcl/net/http/cache.h"   // or "sgcl/net/http.h"
+#include <sgcl/net/http/cache.h>   // or <sgcl/net/http.h>
 
 namespace sgcl::net::http {
     class cache {
@@ -32,11 +32,11 @@ namespace sgcl::net::http {
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net.h>
 
 #include <atomic>
 
@@ -50,16 +50,16 @@ int main() {
         w.set_header("Last-Modified", "Mon, 01 Jan 2024 00:00:00 GMT");
         w.write("report");
     });
-    net::listener listener = net::tcp::listen("127.0.0.1:0");
-    auto serving = async::spawn(srv.async_serve(listener));
-    string url = "http://127.0.0.1:" + to_string(listener.local_endpoint().port()) + "/report";
+    net::listener l = net::tcp::listen("127.0.0.1:0");
+    auto serving = async::spawn(srv.async_serve(l));
+    string url = "http://127.0.0.1:" + to_string(l.local_endpoint().port()) + "/report";
 
     net::http::cache::options none;
     none.heuristic = 0;  // no freshness without max-age or Expires
     net::http::client web;
     web.cache = net::http::cache(none);
-    (void)web.get(url)->text();
-    (void)web.get(url)->text();
+    web.get(url)->text();
+    web.get(url)->text();
     println("{}", asked.load());
     srv.close();
 }

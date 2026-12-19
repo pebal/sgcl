@@ -19,7 +19,8 @@ A new key equal to this one.
 
 ## Complexity
 
-Linear in the size of the object.
+Linear in the size of the object (3746, 7074 or 11426 bytes for the three sets): the seed, the expanded key and the
+matrix are copied, nothing made again.
 
 ## Exceptions
 
@@ -28,8 +29,8 @@ Linear in the size of the object.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -52,6 +53,7 @@ true
 
 ## See also
 
-- [(constructor)](mlkem768-decapsulation_key.md): the move
+- [mlkem768::decapsulation_key: (constructor)](mlkem768-decapsulation_key.md): the
+  move
 - [seed](seed.md): the key's seed, to make it again later
-- [sgcl::crypto::mlkem768::decapsulation_key](README.md)
+- [mlkem768::decapsulation_key](README.md)

@@ -8,10 +8,12 @@
 // cancellation, timeouts) and over a WebSocket, the client over HTTP against
 // the methods as an HTTP handler, and a peer of Python's (json and socket
 // alone, python/peer.py) as an implementation of its own of LSP's framing.
-#include "tests/types.h"
-#include "tests/source_root.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net/jsonrpc.h"
+#include <tests/types.h>
+#include <tests/net/capped_starts.h>
+#include <tests/source_root.h>
+#include <tests/common/eventually.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net/jsonrpc.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -22,7 +24,7 @@ namespace {
     using encoding::json;
 
     std::string str(const sgcl::string& s) {
-        return std::string(s.view());
+        return std::string(s.as_string_view());
     }
 
     json parse(const char* text) {
@@ -59,6 +61,13 @@ namespace {
         return r ? str(*r) : std::string("(none)");
     }
 
+    // A method's task that answers once the gate is closed (by a time of its
+    // own it could answer before a short timeout on a loaded machine)
+    async::task<expected<json, rpc::error>> late_after(async::channel<int> gate) {
+        (void)co_await gate.receive();
+        co_return json("late");
+    }
+
     // Two connections of one TCP connection over the loopback
     std::pair<net::connection, net::connection> socket_pair() {
         auto l = net::tcp::listen("127.0.0.1:0").value();
@@ -70,18 +79,7 @@ namespace {
     }
 
     std::string run_command(const std::string& cmd) {
-        std::string out;
-        FILE* p = popen(cmd.c_str(), "r");
-        if (!p) {
-            return out;
-        }
-        char buf[4096];
-        size_t n;
-        while ((n = fread(buf, 1, sizeof(buf), p)) > 0) {
-            out.append(buf, n);
-        }
-        pclose(p);
-        return out;
+        return test_helpers::output_of(cmd);
     }
 }
 
@@ -168,7 +166,7 @@ TEST(JsonRpcPeer, BothWaysOverTcp) {
         });
         rpc::methods client_side;
         client_side.add("upper", [](const json& p) -> expected<json, rpc::error> {
-            std::string s = str(p[0].as_string(sgcl::string()));
+            std::string s = str(p[0].as_string());
             for (char& ch : s) {
                 ch = char(std::toupper(uint8_t(ch)));
             }
@@ -179,7 +177,7 @@ TEST(JsonRpcPeer, BothWaysOverTcp) {
         co.methods = client_side;
         auto client = rpc::peer::connect(a, co);
         EXPECT_EQ(client.call("add", json::array({json(2), json(3)})).value().as_int(0), 5);
-        EXPECT_EQ(str(client.call("ask", json::array({json("shout")})).value().as_string(sgcl::string())), "SHOUT");
+        EXPECT_EQ(str(client.call("ask", json::array({json("shout")})).value().as_string()), "SHOUT");
         ASSERT_TRUE(client.notify("bump"));
         ASSERT_TRUE(client.notify("bump", json::array({})));
         auto missing = client.call("nope");
@@ -192,9 +190,7 @@ TEST(JsonRpcPeer, BothWaysOverTcp) {
         EXPECT_EQ(r[0]->as_int(0), 2);
         EXPECT_EQ(r[1].error().code(), rpc::errc::method_not_found);
         EXPECT_EQ(r[2]->as_int(0), 10);
-        for (int i = 0; i < 100 && notes.load() < 3; ++i) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        }
+        EXPECT_TRUE(test_wait::eventually([&] { return notes.load() >= 3; }));
         EXPECT_EQ(notes.load(), 3);
         // many at once from many tasks
         vector<async::task<bool>> all;
@@ -217,46 +213,50 @@ TEST(JsonRpcPeer, CancellationAndTimeout) {
     auto [a, b] = socket_pair();
     rpc::methods m;
     std::atomic<bool> saw_stop{false};
-    m.add_task("slow", [&saw_stop](json, async::stop_token stop) -> async::task<expected<json, rpc::error>> {
+    std::atomic<bool> started{false};
+    m.add_task("slow", [&saw_stop, &started](json, async::stop_token stop) -> async::task<expected<json, rpc::error>> {
+        started = true;
         bool stopped = false;
-        co_await async::select(stop.on_stop([&] { stopped = true; }), async::timeout(std::chrono::seconds(5), [] {}));
+        // its own wait past the test's hang net: a handler the cancel did not
+        // reach never passes for a stopped one
+        co_await async::select(stop.on_stop([&] { stopped = true; }), async::timeout(std::chrono::seconds(60), [] {}));
         saw_stop = stopped;
         if (stopped) {
             co_return unexpected(rpc::error(rpc::errc::request_cancelled, "cancelled"));
         }
         co_return json("done");
     });
-    m.add_task("late", [](json, async::stop_token) -> async::task<expected<json, rpc::error>> {
-        co_await async::sleep_until(sgcl::clock::now() + std::chrono::milliseconds(300));
-        co_return json("late");
-    });
+    async::channel<int> gate(1);
+    m.add_task("late", [gate](json, async::stop_token) { return late_after(gate); });
     rpc::peer::options so;
     so.methods = m;
     auto server = rpc::peer::connect(b, so);
     auto client = rpc::peer::connect(a);
     async::stop_source cancel;
-    auto pending = async::spawn(client.async_call(sgcl::string("slow"), json(), {std::chrono::seconds(10), cancel.token()}));
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    // its timeout past the hang nets: the call ends by the cancel, the code below says so
+    auto pending = async::spawn(client.async_call(sgcl::string("slow"), json(), {std::chrono::seconds(60), cancel.token()}));
+    // the cancel once the handler runs (a pause of 50 ms could cancel the call
+    // before its request reached the server, and the handler never ran)
+    ASSERT_TRUE(test_wait::eventually([&] { return started.load(); }));
     cancel.request_stop();
     auto r = pending.wait();
     ASSERT_FALSE(r);
     EXPECT_EQ(r.error().code(), std::errc::operation_canceled);
-    for (int i = 0; i < 200 && !saw_stop.load(); ++i) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    }
-    EXPECT_TRUE(saw_stop.load());   // the server's handler was stopped by $/cancelRequest
+    EXPECT_TRUE(test_wait::eventually([&] { return saw_stop.load(); }));   // the server's handler was stopped by $/cancelRequest
+    // the answer held until after the timeout, so it always comes late
     auto t = client.call("late", json(), {std::chrono::milliseconds(50), {}});
     ASSERT_FALSE(t);
     EXPECT_TRUE(t.error().is_timeout());
+    gate.close();   // the late answer comes now, and every later call's at once
     // the connection goes on after both
-    EXPECT_EQ(str(client.call("late").value().as_string(sgcl::string())), "late");
+    EXPECT_EQ(str(client.call("late").value().as_string()), "late");
     client.close();
     server.close();
 }
 
 TEST(JsonRpcPeer, WebSocketAndHttp) {
     rpc::methods m;
-    m.add("hello", [](const json& p) -> expected<json, rpc::error> { return json(sgcl::string("hello " + str(p["name"].as_string(sgcl::string("?"))))); });
+    m.add("hello", [](const json& p) -> expected<json, rpc::error> { return json(sgcl::string("hello " + str(p["name"].is_string() ? p["name"].as_string() : sgcl::string("?")))); });
     m.add_notification("ping", [](const json&) {});
     http::server srv;
     srv.route("/rpc", [m](http::request r, http::response_writer w) { return m.async_serve(r, w); });
@@ -275,14 +275,14 @@ TEST(JsonRpcPeer, WebSocketAndHttp) {
     std::string base = "127.0.0.1:" + std::to_string(l.local_endpoint().port());
     // over HTTP
     rpc::client c(sgcl::string("http://" + base + "/rpc"));
-    EXPECT_EQ(str(c.call("hello", json::object({{"name", json("http")}})).value().as_string(sgcl::string())), "hello http");
+    EXPECT_EQ(str(c.call("hello", json::object({{"name", json("http")}})).value().as_string()), "hello http");
     ASSERT_TRUE(c.notify("ping"));
     auto missing = c.call("nope");
     ASSERT_FALSE(missing);
     EXPECT_EQ(missing.error().code(), rpc::errc::method_not_found);
     auto b = c.batch({{"hello", json::object({{"name", json("a")}}), false}, {"ping", json(), true}, {"hello", json::object({{"name", json("b")}}), false}}).value();
     ASSERT_EQ(b.size(), 2u);
-    EXPECT_EQ(str(b[1]->as_string(sgcl::string())), "hello b");
+    EXPECT_EQ(str(b[1]->as_string()), "hello b");
     EXPECT_TRUE(c.batch({{"ping", json(), true}}).value().empty());   // notifications only: 204
     auto get = http::client().get(sgcl::string("http://" + base + "/rpc")).value();
     EXPECT_EQ(get.status(), 405);
@@ -291,14 +291,14 @@ TEST(JsonRpcPeer, WebSocketAndHttp) {
     // over a WebSocket
     auto ws = http::websocket::connect(sgcl::string("ws://" + base + "/ws")).value();
     auto p = rpc::peer::connect(ws);
-    EXPECT_EQ(str(p.call("hello", json::object({{"name", json("ws")}})).value().as_string(sgcl::string())), "hello ws");
+    EXPECT_EQ(str(p.call("hello", json::object({{"name", json("ws")}})).value().as_string()), "hello ws");
     p.close();
     srv.close();
     serving.wait();
 }
 
 TEST(JsonRpcPeer, PythonPeerOverContentLength) {
-    if (std::system("command -v python3 > /dev/null 2>&1") != 0) {
+    if (!test_helpers::have_tool("python3")) {
         GTEST_SKIP() << "no python3";
     }
     auto l = net::tcp::listen("127.0.0.1:0").value();
@@ -308,27 +308,25 @@ TEST(JsonRpcPeer, PythonPeerOverContentLength) {
     rpc::methods m;
     std::atomic<int> logs{0};
     m.add("upper", [](const json& p) -> expected<json, rpc::error> {
-        std::string s = str(p["text"].as_string(sgcl::string()));
+        std::string s = str(p["text"].as_string());
         for (char& ch : s) {
             ch = char(std::toupper(uint8_t(ch)));
         }
         return json(sgcl::string(s));
     });
-    m.add_notification("log", [&](const json& p) { logs += p["message"].as_string(sgcl::string()) == "hi" ? 1 : 0; });
+    m.add_notification("log", [&](const json& p) { logs += p["message"].as_string() == "hi" ? 1 : 0; });
     rpc::peer::options o;
     o.methods = m;
     auto p = rpc::peer::connect(c, o);
     EXPECT_EQ(p.call("add", json::array({json(40), json(2)})).value().as_int(0), 42);
     EXPECT_EQ(p.call("echo", json::object({{"k", json("v")}})).value().to_string(), "{\"k\":\"v\"}");
-    EXPECT_EQ(str(p.call("ask_upper", json::object({{"text", json("lsp")}})).value().as_string(sgcl::string())), "LSP");
+    EXPECT_EQ(str(p.call("ask_upper", json::object({{"text", json("lsp")}})).value().as_string()), "LSP");
     EXPECT_TRUE(p.call("say", json::object({{"text", json("hi")}})).value().as_bool(false));
-    for (int i = 0; i < 100 && logs.load() == 0; ++i) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    }
+    EXPECT_TRUE(test_wait::eventually([&] { return logs.load() != 0; }));
     EXPECT_EQ(logs.load(), 1);
     auto missing = p.call("nope");
     ASSERT_FALSE(missing);
-    EXPECT_EQ(rpc::error_of(missing.error())->data->as_string(sgcl::string()), "nope");
+    EXPECT_EQ(rpc::error_of(missing.error())->data->as_string(), "nope");
     auto b = p.batch({{"x", json::array({json(1)}), false}, {"y", json::array({json(2)}), false}}).value();
     EXPECT_EQ(b[1]->to_string(), "[2]");
     EXPECT_TRUE(p.call("exit").has_value());

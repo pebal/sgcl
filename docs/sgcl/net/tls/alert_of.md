@@ -3,7 +3,7 @@
 # sgcl::net::tls::alert_of
 
 ```cpp
-#include "sgcl/net/tls/error.h"   // or "sgcl/net/tls.h"
+#include <sgcl/net/tls/error.h>   // or <sgcl/net/tls.h>
 
 namespace sgcl::net::tls {
     optional<alert> alert_of(const io::error& e) noexcept;
@@ -37,10 +37,10 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
-#include "sgcl/net/tls.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
+#include <sgcl/net/tls.h>
 
 using namespace sgcl;
 
@@ -51,7 +51,7 @@ int main() {
                            crypto::read_secret("tests/net/tls_testdata/ecdsa.key"))};
     server_cfg.alpn = {"echo/1"};
     net::listener incoming = net::tls::listen("127.0.0.1:0", server_cfg);
-    string address = "localhost:" + to_string(incoming.local_endpoint().port());
+    string address = incoming.local_endpoint().to_string();
 
     net::tls::config cfg;
     cfg.roots = crypto::x509::certificate_pool::from_pem(
@@ -62,7 +62,7 @@ int main() {
 
     auto untrusted = net::tls::connect(address);  // the system's roots
     println("{}", net::tls::alert_of(untrusted.error()).has_value());
-    incoming.close();
+    if (auto done = incoming.close(); !done) println("{}", done.error().message());
 }
 ```
 

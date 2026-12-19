@@ -34,14 +34,14 @@ encryption's length is one), and for a value of no algorithm.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     auto key = crypto::jose::jwk::generate(crypto::jose::algorithm::es384, {.kid = "k"});
-    println("{} {}", key.crv(), key.parameters()["alg"].as_string("?"));
+    println("{} {}", key.crv(), key.parameters()["alg"].as_string());
 }
 ```
 

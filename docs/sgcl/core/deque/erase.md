@@ -48,8 +48,8 @@ of its end, as after [pop_front](pop_front.md) and [pop_back](pop_back.md).
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -30,8 +30,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -59,6 +59,6 @@ Output:
 
 ## See also
 
-- [contains](contains.md): checks whether an object has an entry
+- [contains](../mixin/weak_container/contains.md): checks whether an object has an entry
 - [equal_range](equal_range.md): the entries of an object
 - [sgcl::weak_multimap\<Key, T\>](README.md)

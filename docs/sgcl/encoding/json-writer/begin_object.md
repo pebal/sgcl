@@ -3,7 +3,7 @@
 # sgcl::encoding::json::writer::begin_object
 
 ```cpp
-writer& begin_object() noexcept;
+const writer& begin_object() const;
 ```
 
 Opens an object: `{`. An object is a value, so it stands where a value may — at the top level, as an element of
@@ -25,13 +25,13 @@ Amortized constant: the bracket, and the line ending and the indent of a laid-ou
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

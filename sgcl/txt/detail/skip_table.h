@@ -24,8 +24,8 @@
 // of a character cannot appear inside another one, so a match of valid
 // UTF-8 inside valid UTF-8 always begins on a character, and no test for
 // that is needed.
-namespace sgcl::txt::detail {
-    struct skip_table {
+namespace sgcl::inline v1::txt::detail {
+    struct SkipTable {
         uint16_t skip[256] = {};
 
         // Capped, not truncated: a pattern of exactly 65536 bytes

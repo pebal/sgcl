@@ -10,7 +10,8 @@ Whether two zones are the same zone: the same name loaded twice, the same offset
 name, the same TZ string. `!=` is made from it by the compiler. A default-constructed zone, `utc()`,
 `load("UTC")` and `fixed` of zero are all UTC. Zones with the same rules under two names are two zones: `Poland`
 and `Europe/Warsaw`, one a link to the other, and a zone made by [from_tzif](from_tzif.md) and one loaded by the
-same name from the same file.
+same name from the same file. Two zones made from the same bytes or TZ string are the same zone while no cycle has
+found the first unreachable before the second was made ([from_posix](from_posix.md)).
 
 ## Parameters
 
@@ -33,8 +34,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/time.h"
+#include <sgcl/io.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 

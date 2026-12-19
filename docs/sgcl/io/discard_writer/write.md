@@ -3,7 +3,7 @@
 # sgcl::io::discard_writer::write, async_write
 
 ```cpp
-expected<size_t, error> write(const slice<const byte>& data) noexcept;                // (1)
+expected<size_t, error> write(span<const byte> data) noexcept;                        // (1)
 async::task<expected<size_t, error>> async_write(slice<const byte> data) noexcept;    // (2)
 ```
 
@@ -19,7 +19,7 @@ byte.
 
 | Parameter | Description |
 |---|---|
-| `data` | the bytes to drop |
+| `data` | the bytes to drop: (1) the caller's memory, any contiguous bytes (an array on the stack, a `vector<byte>`, a `std::vector`, a slice), nothing of it kept once the call returns; (2) a slice, which the task holds, and its owner with it, until it ends |
 
 ## Return value
 
@@ -36,8 +36,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

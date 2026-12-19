@@ -11,8 +11,8 @@
 // frame gives (only a header too long can be refused early); and whatever
 // reads as a frame of a known type, written again by the writers, reads
 // back the same (type, stream, flags that matter, fields, payload).
-#include "sgcl/net/http/detail/h2/frame.h"
-#include "tests/fuzz/input.h"
+#include <src/net/http/detail/h2/frame.h>
+#include <tests/fuzz/input.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -30,7 +30,7 @@ namespace {
         }
     }
 
-    const uint8_t* bytes(const slice<const byte>& s) {
+    const uint8_t* bytes(span<const byte> s) {
         return reinterpret_cast<const uint8_t*>(s.data());
     }
 

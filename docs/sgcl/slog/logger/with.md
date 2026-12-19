@@ -15,6 +15,20 @@ is cut to fit, at the start of a code point. After a [group](group.md) they go i
 
 The new logger shares this one's output; this one writes as it did, without the attributes.
 
+## How it works
+
+The call makes two managed objects: the new logger's state and its context, which holds the copies of the attributes
+and their renderings. The context holds a `with` of two attributes whole (a request's `with("request_id", id)`); a
+larger one goes on into managed blocks, each as large as all before it, up to 64 KB, and a large value a block of its
+own sized to it. The list of the context's levels and its rendered texts are plain memory the context owns, a few
+dozen bytes for such a `with`, freed with it. A record of the new logger then adds the rendered bytes to its line, or
+gives a handler of the program the copies as they are: nothing of them is copied per record.
+
+A logger made per request (`log.with("request_id", id)`) costs these objects each time, left to the collector when
+the request ends: a `with` and a record of it take less than half the time of Go's `With` and `Info`, which
+allocate as well ([benchmarks](../benchmarks.md#a-logger-per-request)). Attributes that every record of a task should carry, whatever
+logger it logs through, are [with_context](../with_context.md)'s.
+
 ## Parameters
 
 | Parameter | Description |
@@ -34,11 +48,17 @@ Linear in the size of the attributes, this logger's and the new ones: they are c
 What the text of a value of the program throws (its `to_text`, `to_string` or `format_value`); none for the values
 of the library.
 
+## Notes
+
+The attributes are redacted by the logger's [options](../options.md)`::redact` and given to its `replace_attr` hook
+once, when the logger is made, not for each record; a container or a document among their values is written then,
+once, with the list looking into it.
+
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/slog.h"
+#include <sgcl/io.h>
+#include <sgcl/slog.h>
 
 using namespace sgcl;
 

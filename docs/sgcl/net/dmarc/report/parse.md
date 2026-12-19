@@ -3,7 +3,7 @@
 # sgcl::net::dmarc::report::parse
 
 ```cpp
-static expected<report, io::error> parse(const string& xml_text);
+static expected<report, io::error> parse(string_view xml_text);
 ```
 
 A report of its XML ([encoding::xml](../../../encoding/xml/README.md)): a `feedback` document with its
@@ -33,9 +33,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net/smtp.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net/smtp.h>
 
 using namespace sgcl;
 

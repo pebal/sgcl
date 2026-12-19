@@ -2,6 +2,7 @@
 // SGCL: a C++20 application platform
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
+// Data: the Unicode Character Database 16.0.0, Copyright Unicode, Inc.; Unicode-3.0, see NOTICE
 //------------------------------------------------------------------------------
 #pragma once
 
@@ -19,7 +20,7 @@
 #include <cstddef>
 #include <cstdint>
 
-namespace sgcl::detail {
+namespace sgcl::inline v1::detail {
     inline constexpr const char* UnicodeVersion = "16.0.0";
 
     // A bound of the plane needs sixteen bits. The delta keeps

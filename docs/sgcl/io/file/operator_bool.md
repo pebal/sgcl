@@ -29,7 +29,7 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -37,7 +37,7 @@ int main() {
     io::file f;
     println("{}", static_cast<bool>(f));
     f = io::create("held.txt");
-    f.close();
+    if (auto done = f.close(); !done) println("{}", done.error().message());
     println("{}", static_cast<bool>(f));
 }
 ```

@@ -27,7 +27,7 @@ The instant, or `nullopt` for a value that is no DATE or DATE-TIME, an unknown T
 
 ## Complexity
 
-Linear in the calendar's components, and in a VTIMEZONE's observances.
+Linear in the calendar's components, and in a VTIMEZONE's onsets, at most 10 000 (past them its last offset holds).
 
 ## Exceptions
 
@@ -36,9 +36,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/time.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/time.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

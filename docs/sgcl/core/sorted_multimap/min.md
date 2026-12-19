@@ -7,7 +7,7 @@ const value_type& min() const noexcept;
 ```
 
 Returns the first element with the smallest key, `*begin()`: of several under that key, the one inserted first.
-It is read in constant time and hides [mixin::enumerable](../mixin/enumerable/README.md)'s `min`, a walk of the
+It is read in constant time and hides [mixin::container_ops](../mixin/container_ops/README.md)'s `min`, a walk of the
 elements, and its `min(cmp)` with a comparator too: a multimap is ordered by its own comparator.
 
 The multimap must not be empty: on an empty multimap the call is undefined, as `front()` is on an empty vector;
@@ -32,8 +32,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

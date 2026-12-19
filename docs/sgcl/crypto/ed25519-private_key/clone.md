@@ -29,15 +29,16 @@ Constant.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     auto key = crypto::ed25519::private_key::generate();
     auto copy = key.clone();
-    println("{} {}", copy == key, copy.sign("a message") == key.sign("a message"));
+    println("{} {}", copy == key,
+            copy.sign(string("a message").as_span()) == key.sign(string("a message").as_span()));
 }
 ```
 

@@ -3,10 +3,10 @@
 # sgcl::txt::detect_bom
 
 ```cpp
-#include "sgcl/txt/encoding.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/encoding.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
-    byte_order_mark detect_bom(const slice<const byte>& bytes) noexcept;
+    byte_order_mark detect_bom(span<const byte> bytes) noexcept;
 }
 ```
 
@@ -36,8 +36,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 
@@ -45,7 +45,7 @@ int main() {
     byte page[] = {byte(0xFF), byte(0xFE), byte('h'), byte(0), byte('i'), byte(0)};
     auto bom = txt::detect_bom(page);
     println("{}, {} bytes: {}", txt::name_of(*bom.says), bom.size,
-            txt::decode(slice<const byte>(page).subslice(bom.size), *bom.says));
+            txt::decode(span<const byte>(page).subspan(bom.size), *bom.says));
 }
 ```
 

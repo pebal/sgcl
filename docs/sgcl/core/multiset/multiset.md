@@ -3,20 +3,23 @@
 # sgcl::multiset\<Key, Hash, KeyEqual\>::multiset
 
 ```cpp
-multiset() noexcept(std::is_nothrow_default_constructible_v<hasher> &&                   // (1)
+multiset() noexcept(std::is_nothrow_default_constructible_v<hasher> &&                      // (1)
                     std::is_nothrow_default_constructible_v<key_equal>);
-explicit multiset(size_type bucket_count, const hasher& hash = hasher(),                 // (2)
+explicit multiset(size_type bucket_count, const hasher& hash = hasher(),                    // (2)
                   const key_equal& equal = key_equal())
     noexcept(std::is_nothrow_copy_constructible_v<hasher> &&
              std::is_nothrow_copy_constructible_v<key_equal>);
 template<std::input_iterator InputIt>
-multiset(InputIt first, InputIt last, size_type bucket_count = 0,                        // (3)
+multiset(InputIt first, InputIt last, size_type bucket_count = 0,                           // (3)
          const hasher& hash = hasher(), const key_equal& equal = key_equal());
-multiset(std::initializer_list<value_type> ilist, size_type bucket_count = 0,            // (4)
+multiset(std::initializer_list<value_type> ilist, size_type bucket_count = 0,               // (4)
          const hasher& hash = hasher(), const key_equal& equal = key_equal());
-multiset(const multiset& other);                                                         // (5)
-multiset(multiset&& other) noexcept(std::is_nothrow_move_constructible_v<hasher> &&      // (6)
+multiset(const multiset& other);                                                            // (5)
+multiset(multiset&& other) noexcept(std::is_nothrow_move_constructible_v<hasher> &&         // (6)
                                     std::is_nothrow_move_constructible_v<key_equal>);
+template<std::ranges::input_range R>
+multiset(from_range_t, R&& r, size_type bucket_count = 0, const hasher& hash = hasher(),    // (7)
+         const key_equal& equal = key_equal());
 ```
 
 Constructs a multiset from one of the sources below.
@@ -31,6 +34,10 @@ Constructs a multiset from one of the sources below.
    hasher and its equality.
 6. Takes the table of `other` over, with its hasher, its equality and its `max_load_factor`; `other` is left
    empty, without buckets.
+7. The elements of the range `r`, as (3); the end of `r` may be a sentinel of another type than its iterator. Its one
+   spelling is C++23's, `multiset(from_range, r, ...)`: a range given without the tag does not compile. Takes part
+   when a `value_type` is made of the elements of `r`; a multiset is a range like another here, its elements copied.
+   `r | ranges::to<multiset>()` builds a multiset by it.
 
 - (2–4) A `bucket_count` the managed heap cannot give, up to `SIZE_MAX`, ends the program as any refused managed
   allocation does ([collector](../collector/README.md#the-memory-limit)): a count past the largest array an address space
@@ -44,6 +51,7 @@ Constructs a multiset from one of the sources below.
 | `hash` | the hash function |
 | `equal` | the equality of the keys |
 | `first`, `last` | the range the elements are made from |
+| `r` | the range the elements are made from |
 | `ilist` | the list the elements are copied from |
 | `other` | the multiset the elements are copied or taken from |
 
@@ -55,6 +63,7 @@ Constructs a multiset from one of the sources below.
 - (4) Linear in `ilist.size()` on average.
 - (5) Linear in `other.size()` and `other.bucket_count()`.
 - (6) Constant.
+- (7) As (3), over the elements of `r`.
 
 ## Exceptions
 
@@ -76,8 +85,8 @@ point into the new multiset from then on.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

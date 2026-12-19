@@ -5,14 +5,19 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "detail/value_storage.h"
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/detail/value_storage.h>
 
 #include <cassert>
+#include <cstddef>
 #include <functional>
+#include <initializer_list>
+#include <type_traits>
 #include <typeinfo>
 #include <utility>
 
-namespace sgcl {
+namespace sgcl::inline v1 {
     using std::bad_function_call;
 
     namespace detail {
@@ -177,12 +182,12 @@ namespace sgcl {
 
         template<class T>
         SGCL_INLINE_HOT T* target() noexcept {
-            return this->_manager && this->_manager->type == typeid(T) ? static_cast<T*>(this->_get()) : nullptr;
+            return this->_manager && detail::same_type(this->_manager->type, typeid(T)) ? static_cast<T*>(this->_get()) : nullptr;
         }
 
         template<class T>
         SGCL_INLINE_HOT const T* target() const noexcept {
-            return this->_manager && this->_manager->type == typeid(T) ? static_cast<const T*>(this->_get()) : nullptr;
+            return this->_manager && detail::same_type(this->_manager->type, typeid(T)) ? static_cast<const T*>(this->_get()) : nullptr;
         }
 
     private:
@@ -355,3 +360,12 @@ namespace sgcl {
         using Base::operator=;
     };
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::function<int(int)>) == 32);
+    static_assert(alignof(sgcl::function<int(int)>) == 8);
+}
+#endif
+// ABI layout end

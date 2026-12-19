@@ -28,15 +28,15 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
 int main() {
     net::udp::socket none;
     net::udp::socket s = net::udp::bind("127.0.0.1:0");
-    s.close();
+    if (auto done = s.close(); !done) println("{}", done.error().message());
     println("{} {}", static_cast<bool>(none), static_cast<bool>(s));
 }
 ```

@@ -14,7 +14,7 @@
 // bytes.
 #if !defined(_WIN32)
 
-#include "tests/types.h"
+#include <tests/types.h>
 
 #include <cstddef>
 #include <cstring>
@@ -23,7 +23,7 @@
 #include <termios.h>
 #include <type_traits>
 
-#include "sgcl/io/detail/posix_tty.h"
+#include <sgcl/io/detail/posix_tty.h>
 
 namespace tty = sgcl::io::detail::tty;
 
@@ -92,9 +92,9 @@ TEST(IoTtyPlatform_Tests, TheDeclarationsAreTheLibcs) {
         const void* symbol = dlsym(RTLD_DEFAULT, name);
         return symbol != nullptr && resolved(ours) == symbol && resolved(theirs) == symbol;
     };
-    EXPECT_TRUE(same(&tty::tty_get_attributes, &::tcgetattr, "tcgetattr")) << "tcgetattr";
-    EXPECT_TRUE(same(&tty::tty_set_attributes, &::tcsetattr, "tcsetattr")) << "tcsetattr";
-    EXPECT_TRUE(same(&tty::tty_ioctl, &::ioctl, "ioctl")) << "ioctl";
+    EXPECT_TRUE(same(&tty::sgcl_tcgetattr, &::tcgetattr, "tcgetattr")) << "tcgetattr";
+    EXPECT_TRUE(same(&tty::sgcl_tcsetattr, &::tcsetattr, "tcsetattr")) << "tcsetattr";
+    EXPECT_TRUE(same(&tty::sgcl_ioctl, &::ioctl, "ioctl")) << "ioctl";
 }
 
 // A terminal's modes and size read through the declarations and through the
@@ -107,12 +107,12 @@ TEST(IoTtyPlatform_Tests, ATerminalReadBothWays) {
     struct termios theirs = {};
     tty::Termios ours = {};
     ASSERT_EQ(::tcgetattr(t, &theirs), 0);
-    ASSERT_EQ(tty::tty_get_attributes(t, &ours), 0);
+    ASSERT_EQ(tty::sgcl_tcgetattr(t, &ours), 0);
     EXPECT_EQ(std::memcmp(&theirs, &ours, sizeof ours), 0);
 
     ours.c_lflag &= ~tty::Echo;
     ours.c_cc[tty::MinimumIndex] = 3;
-    ASSERT_EQ(tty::tty_set_attributes(t, tty::Now, &ours), 0);
+    ASSERT_EQ(tty::sgcl_tcsetattr(t, tty::Now, &ours), 0);
     ASSERT_EQ(::tcgetattr(t, &theirs), 0);
     EXPECT_FALSE(theirs.c_lflag & ECHO);
     EXPECT_EQ(theirs.c_cc[VMIN], 3);
@@ -120,14 +120,14 @@ TEST(IoTtyPlatform_Tests, ATerminalReadBothWays) {
     struct winsize w = {};
     tty::WindowSize v = {};
     ASSERT_EQ(::ioctl(t, TIOCGWINSZ, &w), 0);
-    ASSERT_EQ(tty::tty_ioctl(t, tty::GetWindowSize, &v), 0);
+    ASSERT_EQ(tty::sgcl_ioctl(t, tty::GetWindowSize, &v), 0);
     EXPECT_EQ(v.ws_row, 30);
     EXPECT_EQ(v.ws_col, 100);
     EXPECT_EQ(v.ws_xpixel, 640);
     EXPECT_EQ(v.ws_ypixel, 480);
     EXPECT_EQ(std::memcmp(&w, &v, sizeof v), 0);
     v.ws_row = 41;
-    ASSERT_EQ(tty::tty_ioctl(p.fd(), tty::SetWindowSize, &v), 0);
+    ASSERT_EQ(tty::sgcl_ioctl(p.fd(), tty::SetWindowSize, &v), 0);
     ASSERT_EQ(::ioctl(t, TIOCGWINSZ, &w), 0);
     EXPECT_EQ(w.ws_row, 41);
     EXPECT_EQ(w.ws_col, 100);

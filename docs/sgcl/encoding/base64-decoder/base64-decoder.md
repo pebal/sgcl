@@ -7,8 +7,9 @@ decoder() noexcept;                        // (1)
 decoder(const decoder& other) noexcept;    // (2)
 ```
 
-1. A decoder that holds no stream: `!d` is `true`, and any other operation on it is a contract violation,
-   checked by `assert`. A decoder with a stream is made by a codec's [decoder_from](../base64/decoder_from.md).
+1. A decoder that holds no stream: `!d` is `true`; `operator bool` and `==` work on it, and every other operation
+   throws `std::logic_error` at the call, an async form before its task is made. A decoder with a stream is made by
+   a codec's [decoder_from](../mixin/binary_text/decoder_from.md).
 2. A handle of the stream `other` holds: the two are one decoder, and what one reads the other does not.
 
 ## Parameters
@@ -28,8 +29,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -56,6 +57,6 @@ lo
 
 ## See also
 
-- [decoder_from](../base64/decoder_from.md): a decoder with a stream
+- [decoder_from](../mixin/binary_text/decoder_from.md): a decoder with a stream
 - [operator==](operator_cmp.md): whether two handles share one stream
 - [sgcl::encoding::base64::decoder](README.md)

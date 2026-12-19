@@ -5,15 +5,25 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "aliases.h"
-#include "make_tracked.h"
-#include "mixin/mixin.h"
-#include "tracked_ptr.h"
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/from_range.h>
+#include <sgcl/core/detail/nested_destroy.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/detail/slot.h>
+#include <sgcl/core/detail/type_info.h>
+#include <sgcl/core/make_tracked.h>
+#include <sgcl/core/mixin/mixin.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/core/types.h>
+#include <sgcl/core/unique_ptr.h>
 
 #include <algorithm>
 #include <bit>
 #include <cassert>
 #include <compare>
+#include <concepts>
+#include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <initializer_list>
@@ -21,25 +31,23 @@
 #include <limits>
 #include <memory>
 #include <new>
-#include <stdexcept>
 #include <type_traits>
 #include <ranges>
 
-namespace sgcl {
+namespace sgcl::inline v1 {
     namespace detail {
-        // A block of a deque: raw storage for N elements, of which those at
-        // [first, last) are constructed, a range the deque maintains as it
-        // pushes and pops. The elements come first, so that a pointer to
-        // the block is a pointer to its first slot. The collector runs the
-        // destructor when the block is garbage; a deque that dies inside a
-        // garbage managed object has its map pointer nulled before its own
-        // destructor, and the elements still in the range are destroyed
-        // here. The range is read on the collector's thread after the
-        // deque let the block go; the ordering between the deque's last
-        // write and that read is the collector's (a block is destroyed
-        // only after a cycle found it unreferenced), which the thread
-        // sanitizer cannot see: the reads are hidden from it.
-        // The page is zeroed when this type takes it from the heap and a
+        // A block of a deque: storage for N elements, which the deque
+        // constructs and destroys itself, as it pushes and pops, at erase,
+        // clear and assignment and in its own destructor, wherever that
+        // runs (DESIGN 637, 668). The block is the collector's: its
+        // destructor is deleted, so the engine has no destroy function for
+        // it and frees a dead block running nothing, in any order (slot.h):
+        // the elements, in a union, are never destroyed by the block, and a
+        // deque dying in a sweep beside its blocks reads them intact, their
+        // memory kept until the sweep's end. A type of its own per element
+        // type (the pointer maps are per type). The elements come first, so
+        // that a pointer to the block is a pointer to its first slot. The
+        // page is zeroed when this type takes it from the heap and a
         // destroyed element's tracked pointers are null again (maker.h:
         // _init), so the pointer map of the block never meets a stale
         // pointer in an unconstructed slot.
@@ -48,26 +56,20 @@ namespace sgcl {
             union {
                 T elems[N];
             };
-            uint32_t first;
-            uint32_t last;
+            // Eight bytes past the elements, never read or written: the
+            // block keeps the size it had with its range fields (4104
+            // bytes of longs, 15 to a page). Blocks of exactly 4096 bytes,
+            // 16 to a page, took a deque popped at both ends in turn from
+            // 1.6 to 2.5 ns a pop in most runs, for 6 % of its memory
+            // (DESIGN 668)
+            uint32_t pad[2];
 
-            DequeBlock() noexcept
-            : first(0)
-            , last(0) {
+            SGCL_INLINE_HOT DequeBlock() noexcept {
             }
 
             DequeBlock(const DequeBlock&) = delete;
             DequeBlock& operator=(const DequeBlock&) = delete;
-
-            SGCL_NO_SANITIZE ~DequeBlock() {
-                if constexpr (!std::is_trivially_destructible_v<T>) {
-                    auto f = *(const volatile uint32_t*)&first;
-                    auto l = *(const volatile uint32_t*)&last;
-                    for (; f < l; ++f) {
-                        elems[f].~T();
-                    }
-                }
-            }
+            ~DequeBlock() = delete;
         };
 
         // A block may hold pointers only when its elements may: a block of
@@ -107,13 +109,8 @@ namespace sgcl {
     // as in std.
     template<class T>
     class deque
-    : public mixin::bidirectional<deque<T>>
-    , public mixin::comparable<deque<T>>
-    , public mixin::enumerable<deque<T>>
-    , public mixin::equatable<deque<T>>
-    , public mixin::ordered<deque<T>>
-    , public mixin::random_access<deque<T>>
-    , public mixin::sequence<deque<T>> {
+    : public mixin::comparable<deque<T>, T>
+    , public mixin::container_ops<deque<T>, T> {
         static constexpr size_t BlockSize = std::bit_floor(std::max<size_t>(1, 4096 / sizeof(T)));
 
         using Block = detail::DequeBlock<T, BlockSize>;
@@ -273,6 +270,7 @@ namespace sgcl {
         };
 
     public:
+        using families = sgcl::families<family::random_access<T>, family::sequence<T>, family::ordered<T>>;
         using value_type = T;
         using size_type = size_t;
         using difference_type = ptrdiff_t;
@@ -313,26 +311,12 @@ namespace sgcl {
             }
         }
 
-        template<std::input_iterator InputIt>
-        deque(InputIt first, InputIt last)
-        : deque() {
-            try {
-                assign(first, last);
-            }
-            catch (...) {
-                clear();
-                throw;
-            }
-        }
+        template<std::input_iterator InputIt> SGCL_INLINE_HOT deque(InputIt first, InputIt last) : deque() { _construct_range(std::move(first), std::move(last)); }
 
         // From a range of what the elements are made of (the pieces of a
-        // string, a view, another container), as C++23's from_range: a
-        // container is copied by its own constructor, not this one
-        template<std::ranges::input_range R>
-        requires (!std::is_same_v<std::remove_cvref_t<R>, deque>) && std::is_constructible_v<T, std::ranges::range_reference_t<R>>
-        SGCL_INLINE_HOT explicit deque(R&& r)
-        : deque(std::ranges::begin(r), std::ranges::end(r)) {
-        }
+        // string, a view, another container), as C++23's from_range, its
+        // one form (DESIGN 1021). The end may be a sentinel
+        template<detail::CompatibleRange<T> R> SGCL_INLINE_HOT deque(from_range_t, R&& r) : deque() { _construct_range(std::ranges::begin(r), std::ranges::end(r)); }
 
         SGCL_INLINE_HOT deque(std::initializer_list<T> ilist)
         : deque(ilist.begin(), ilist.end()) {
@@ -353,11 +337,15 @@ namespace sgcl {
             other._size = 0;
         }
 
-        // The elements are destroyed here, unless the deque dies in a
-        // sweep (_destroy_all): its blocks are garbage of the same sweep,
-        // possibly destroyed already, and destroy the elements they still
-        // hold themselves.
+        // The elements die here, wherever the deque dies: on a stack, or in
+        // a sweep inside a managed object. Then its map and blocks may be
+        // garbage of the same sweep: a block has no destroy function and
+        // the map is a buffer, which the collector frees and never
+        // destroys, so their memory stays as it is until the sweep's end
+        // and the elements are intact until this runs, whatever thread the
+        // sweep is on (_destroy_all).
         SGCL_INLINE_HOT ~deque() {
+            static_assert(detail::NoDestroyFunction<Block>, "a block of a deque has no destructor (slot.h)");
             if (_map) {
                 _destroy_all();
             }
@@ -404,19 +392,9 @@ namespace sgcl {
             }
         }
 
-        template<std::input_iterator InputIt>
-        void assign(InputIt first, InputIt last) {
-            size_type i = 0;
-            for (; first != last && i < _size; ++first, ++i) {
-                _elem(i) = *first;
-            }
-            while (_size > i) {
-                pop_back();
-            }
-            for (; first != last; ++first) {
-                emplace_back(*first);
-            }
-        }
+        template<std::input_iterator InputIt> SGCL_INLINE_HOT void assign(InputIt first, InputIt last) { _assign_range(std::move(first), std::move(last)); }
+
+        template<detail::CompatibleRange<T> R> SGCL_INLINE_HOT void assign_range(R&& r) { _assign_range(std::ranges::begin(r), std::ranges::end(r)); }
 
         SGCL_INLINE_HOT void assign(std::initializer_list<T> ilist) {
             assign(ilist.begin(), ilist.end());
@@ -578,45 +556,13 @@ namespace sgcl {
                 });
         }
 
-        template<std::input_iterator InputIt>
-        iterator insert(const_iterator pos, InputIt first, InputIt last) {
-            size_type index = pos._index - _start;
-            if constexpr (!std::forward_iterator<InputIt>) {
-                // single pass: the elements are collected first, so that
-                // the count is known and a failure leaves the deque as it was
-                deque tmp(first, last);
-                return insert(begin() + index, std::make_move_iterator(tmp.begin()), std::make_move_iterator(tmp.end()));
-            } else {
-                if (first == last) {
-                    return begin() + index;
-                }
-                size_type count = size_type(std::distance(first, last));
-                _check_size(count, _size);
-                // At the front, a range walked backwards is pushed in its
-                // order; a forward-only one is pushed as it comes and the
-                // pushed elements reversed among themselves: either way the
-                // elements already there keep their places, and references
-                // to them stay valid
-                return _insert(index, count, true,
-                    [&] {
-                        if constexpr (std::bidirectional_iterator<InputIt>) {
-                            for (auto i = last; i != first;) {
-                                emplace_front(*--i);
-                            }
-                        } else {
-                            for (auto i = first; i != last; ++i) {
-                                emplace_front(*i);
-                            }
-                            std::reverse(begin(), begin() + count);
-                        }
-                    },
-                    [&] {
-                        for (auto i = first; i != last; ++i) {
-                            emplace_back(*i);
-                        }
-                    });
-            }
-        }
+        template<std::input_iterator InputIt> SGCL_INLINE_HOT iterator insert(const_iterator pos, InputIt first, InputIt last) { return _insert_range(pos, std::move(first), std::move(last)); }
+
+        template<detail::CompatibleRange<T> R> SGCL_INLINE_HOT iterator insert_range(const_iterator pos, R&& r) { return _insert_range(pos, std::ranges::begin(r), std::ranges::end(r)); }
+
+        template<detail::CompatibleRange<T> R> SGCL_INLINE_HOT void append_range(R&& r) { _insert_range(cend(), std::ranges::begin(r), std::ranges::end(r)); }
+
+        template<detail::CompatibleRange<T> R> SGCL_INLINE_HOT void prepend_range(R&& r) { _insert_range(cbegin(), std::ranges::begin(r), std::ranges::end(r)); }
 
         SGCL_INLINE_HOT iterator insert(const_iterator pos, std::initializer_list<T> ilist) {
             return insert(pos, ilist.begin(), ilist.end());
@@ -694,12 +640,9 @@ namespace sgcl {
             if (index < _map_size * BlockSize) {
                 auto block = _map.get()[index / BlockSize].get();
                 if (block) {
-                    auto offset = index % BlockSize;
-                    assert(block->last == offset);
-                    auto& value = *::new (static_cast<void*>(block->elems + offset)) T(std::forward<A>(a)...);
-                    block->last = uint32_t(offset + 1);
+                    auto& value = *::new (static_cast<void*>(block->elems + index % BlockSize)) T(std::forward<A>(a)...);
                     ++_size;
-                    return _value(value);
+                    return value;
                 }
             }
             return _emplace_back_slow(std::forward<A>(a)...);
@@ -713,8 +656,6 @@ namespace sgcl {
             auto index = _start + _size - 1;
             auto offset = index % BlockSize;
             auto block = _map.get_plain()[index / BlockSize].get_plain();
-            assert(block->last == offset + 1);
-            block->last = uint32_t(offset);
             block->elems[offset].~T();
             --_size;
             if (!_size) {
@@ -738,13 +679,10 @@ namespace sgcl {
                 auto index = _start - 1;
                 auto block = _map.get_plain()[index / BlockSize].get_plain();
                 if (block) {
-                    auto offset = index % BlockSize;
-                    assert(block->first == offset + 1);
-                    auto& value = *::new (static_cast<void*>(block->elems + offset)) T(std::forward<A>(a)...);
-                    block->first = uint32_t(offset);
+                    auto& value = *::new (static_cast<void*>(block->elems + index % BlockSize)) T(std::forward<A>(a)...);
                     --_start;
                     ++_size;
-                    return _value(value);
+                    return value;
                 }
             }
             return _emplace_front_slow(std::forward<A>(a)...);
@@ -754,8 +692,6 @@ namespace sgcl {
             auto index = _start;
             auto offset = index % BlockSize;
             auto block = _map.get_plain()[index / BlockSize].get_plain();
-            assert(block->first == offset);
-            block->first = uint32_t(offset + 1);
             block->elems[offset].~T();
             ++_start;
             --_size;
@@ -806,6 +742,78 @@ namespace sgcl {
         }
 
     private:
+        // The elements of a range in place of these: assigned over the old
+        // ones, the rest appended or popped; the end may be a sentinel
+        template<class It, class S>
+        void _assign_range(It first, S last) {
+            size_type i = 0;
+            for (; first != last && i < _size; ++first, ++i) {
+                _elem(i) = *first;
+            }
+            while (_size > i) {
+                pop_back();
+            }
+            for (; first != last; ++first) {
+                emplace_back(*first);
+            }
+        }
+
+        // The elements of a range inserted before pos (insert and the
+        // _range forms); the end may be a sentinel
+        template<class It, class S>
+        iterator _insert_range(const_iterator pos, It first, S last) {
+            size_type index = pos._index - _start;
+            if constexpr (!std::forward_iterator<It>) {
+                // single pass: the elements are collected first, so that
+                // the count is known and a failure leaves the deque as it was
+                deque tmp;
+                tmp._assign_range(std::move(first), std::move(last));
+                return insert(begin() + index, std::make_move_iterator(tmp.begin()), std::make_move_iterator(tmp.end()));
+            } else {
+                if (first == last) {
+                    return begin() + index;
+                }
+                size_type count = size_type(std::ranges::distance(first, last));
+                _check_size(count, _size);
+                // At the front, a range walked backwards is pushed in its
+                // order; a forward-only one is pushed as it comes and the
+                // pushed elements reversed among themselves: either way the
+                // elements already there keep their places, and references
+                // to them stay valid
+                return _insert(index, count, true,
+                    [&] {
+                        if constexpr (std::bidirectional_iterator<It> && std::same_as<It, S>) {
+                            for (auto i = last; i != first;) {
+                                emplace_front(*--i);
+                            }
+                        } else {
+                            for (auto i = first; i != last; ++i) {
+                                emplace_front(*i);
+                            }
+                            std::reverse(begin(), begin() + count);
+                        }
+                    },
+                    [&] {
+                        for (auto i = first; i != last; ++i) {
+                            emplace_back(*i);
+                        }
+                    });
+            }
+        }
+
+        // The elements of a range, into a deque being constructed (the
+        // constructors from a range); the end may be a sentinel
+        template<class It, class S>
+        void _construct_range(It first, S last) {
+            try {
+                _assign_range(std::move(first), std::move(last));
+            }
+            catch (...) {
+                clear();
+                throw;
+            }
+        }
+
         tracked_ptr<BlockPtr> _map;   // the root
         // _start and _size apart: push_front changes both, and next to each
         // other clang's SLP vectorizer made the two one 16-byte load, add and
@@ -841,12 +849,10 @@ namespace sgcl {
             return false;
         }
 
+        // The element at index i (one helper only: an overload taking an
+        // element was ambiguous with this one for deque<size_t>)
         SGCL_INLINE_HOT T& _value(size_type i) const noexcept {
             return _elem(i);
-        }
-
-        SGCL_INLINE_HOT static T& _value(T& e) noexcept {
-            return e;
         }
 
         // The blocks the elements occupy, and the spare ones at either end
@@ -898,7 +904,7 @@ namespace sgcl {
             }
             auto& value = _construct_in_new_block(_start + _size, _front_spare(), std::forward<A>(a)...);
             ++_size;
-            return _value(value);
+            return value;
         }
 
         // The slow paths of the pushes, out of line: a block to make or the
@@ -911,14 +917,13 @@ namespace sgcl {
             auto& value = _construct_in_new_block(_start - 1, _back_spare(), std::forward<A>(a)...);
             --_start;
             ++_size;
-            return _value(value);
+            return value;
         }
 
         // The entry of the slot `index` is null: the spare block of the
         // other end, at the entry `spare` when there is one, moves in,
-        // else a block is allocated; the element is constructed in it and
-        // the block's range becomes that one slot. The block is dropped
-        // again when the constructor throws.
+        // else a block is allocated; the element is constructed in it. The
+        // block is dropped again when the constructor throws.
         template<class... A>
         reference _construct_in_new_block(size_t index, size_t spare, A&&... a) noexcept(std::is_nothrow_constructible_v<T, A&&...>) {
             auto map = _map.get_plain();
@@ -931,12 +936,8 @@ namespace sgcl {
                 entry = make_tracked<Block>();
             }
             auto block = entry.get_plain();
-            auto offset = index % BlockSize;
             try {
-                auto& value = *::new (static_cast<void*>(block->elems + offset)) T(std::forward<A>(a)...);
-                block->first = uint32_t(offset);
-                block->last = uint32_t(offset + 1);
-                return _value(value);
+                return *::new (static_cast<void*>(block->elems + index % BlockSize)) T(std::forward<A>(a)...);
             }
             catch (...) {
                 entry = nullptr;
@@ -952,28 +953,69 @@ namespace sgcl {
             return std::is_nothrow_constructible_v<T, A...> && std::is_nothrow_move_constructible_v<T> && std::is_nothrow_move_assignable_v<T>;
         }
 
-        // Block by block, the map and the block loaded once per block; the
-        // ranges are emptied, so that the blocks destroy nothing when they
-        // are collected. A trivially destructible element has nothing to
-        // run: the blocks go with the map as they are. In a sweep (the
-        // destructor, a clear or an assignment from the destructor of a
-        // dying managed object) the blocks are garbage of the same sweep,
-        // possibly destroyed already with their elements: nothing is
-        // touched, each block destroys what it still holds.
-        void _destroy_all() noexcept {
+        // Every element destroyed (the destructor, clear, a move
+        // assignment), on every thread, the sweeping one included: a block
+        // has no destroy function, so nothing else destroys them, and in a
+        // sweep (the destructor of a dying managed object) the map and the
+        // blocks, garbage of the same sweep or not, are read through plain
+        // loads and nothing is stored into them with the barrier. A
+        // trivially destructible element has nothing to run: the blocks go
+        // with the map as they are. An element that holds a container
+        // destroys it inside this call: past the nesting depth the map goes
+        // to the thread's work list in a deque of its own, this one left
+        // empty (detail/nested_destroy.h); on a sweeping thread too, the
+        // word moved without the barrier (_detach_in_sweep)
+        SGCL_INLINE_HOT void _destroy_all() noexcept {
             if constexpr (!std::is_trivially_destructible_v<T>) {
-                if (detail::sweeping) {
-                    return;
+                if constexpr(detail::DestroysNested<T>) {
+                    if (_size) {
+                        detail::destroy_nested<deque, &deque::_destroy_detached>(
+                            [this]() noexcept { _destroy_elements(); },
+                            [this](deque& to) noexcept { swap(to); },
+                            [this](deque& to) noexcept { _detach_in_sweep(to); });
+                    }
+                } else {
+                    _destroy_elements();
                 }
+            }
+        }
+
+        // The map moved into the empty `to` in a sweep, where it may die
+        // with this deque's managed object: no barrier, which would store a
+        // state on a dying buffer (no marking runs during a sweep)
+        void _detach_in_sweep(deque& to) noexcept {
+            to._map.store(_map, barrier::off);
+            _map = nullptr;
+            to._map_size = _map_size;
+            to._start = _start;
+            to._size = _size;
+            _map_size = 0;
+            _start = 0;
+            _size = 0;
+        }
+
+        // The elements of a deque handed to the work list
+        static void _destroy_detached(deque& d) noexcept {
+            d._destroy_elements();
+        }
+
+        // Block by block, the map and the block loaded once per block; the
+        // count is 0 after it, so that a later clear or destructor of this
+        // deque (a record of the work list) destroys nothing again. In a
+        // thread sanitizer build a block that may be garbage of this sweep
+        // is acquired first (slot.h: acquire_dying)
+        void _destroy_elements() noexcept {
+            if constexpr (!std::is_trivially_destructible_v<T>) {
                 auto map = _map.get_plain();
                 for (auto index = _start, last = _start + _size; index < last;) {
                     auto block = map[index / BlockSize].get_plain();
+                    detail::acquire_dying(block);
                     auto stop = std::min(last, (index / BlockSize + 1) * BlockSize);
-                    block->first = block->last = 0;
                     for (; index < stop; ++index) {
                         block->elems[index % BlockSize].~T();
                     }
                 }
+                _size = 0;
             }
         }
 
@@ -1071,8 +1113,9 @@ namespace sgcl {
 
     };
 
-    template<std::input_iterator InputIt>
-    deque(InputIt, InputIt) -> deque<std::iter_value_t<InputIt>>;
+    template<std::input_iterator InputIt> deque(InputIt, InputIt) -> deque<std::iter_value_t<InputIt>>;
+
+    template<std::ranges::input_range R> deque(from_range_t, R&&) -> deque<std::ranges::range_value_t<R>>;
 
     template<class T>
     class deque<unique_ptr<T>>
@@ -1115,3 +1158,12 @@ namespace std {
     using sgcl::erase;
     using sgcl::erase_if;
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::deque<int>) == 32);
+    static_assert(alignof(sgcl::deque<int>) == 8);
+}
+#endif
+// ABI layout end

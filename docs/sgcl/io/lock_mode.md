@@ -3,7 +3,7 @@
 # sgcl::io::lock_mode
 
 ```cpp
-#include "sgcl/io/lock.h"   // or "sgcl/io.h"
+#include <sgcl/io/lock.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
     enum class lock_mode { shared, exclusive };
@@ -21,7 +21,7 @@ once, readers, or exclusive, one holder, a writer.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

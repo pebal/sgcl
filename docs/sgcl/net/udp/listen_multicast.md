@@ -3,7 +3,7 @@
 # sgcl::net::udp::listen_multicast
 
 ```cpp
-static expected<udp::socket, io::error> listen_multicast(const string& group,
+static expected<udp::socket, io::error> listen_multicast(string_view group,
                                                          const network_interface& ifi = {}) noexcept;
 ```
 
@@ -14,6 +14,15 @@ programs may listen on the same port and each gets every datagram; the group is 
 ([join_group](../udp-socket/join_group.md)), which is also the interface the socket's own datagrams to groups leave by
 ([set_multicast_interface](../udp-socket/set_multicast_interface.md)). Without an interface the system picks one, or
 an IPv6 group's zone names it (`"[ff02::fb%en0]:5353"`).
+
+Every datagram the socket receives says the IP TTL (IPv6: the hop limit) it came with, in
+[datagram](../udp-datagram.md)`::ttl`, and the address it was sent to, in `to`: the socket asks the system for them
+(`IP_RECVTTL`, `IPV6_RECVHOPLIMIT`; `IP_PKTINFO`, `IPV6_RECVPKTINFO`). The TTL is `-1` when the system refuses to
+give it, `-2` when it gives none with a datagram, and `-1` on a socket of a
+[simulated network](../simulated_network/README.md); `to` is empty when not known. A protocol of the link checks
+them: a sender on the link can set 255, and a datagram that passed a router comes with less, whatever its source
+address says; a query sent to this host's unicast address from off the link is ignored (multicast DNS, RFC 6762
+§5.5, §11).
 
 It never waits: there is no task form, and it serves on a worker as well. More groups join the same socket with
 [join_group](../udp-socket/join_group.md).
@@ -53,9 +62,9 @@ spreads them.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;
@@ -84,7 +93,7 @@ int main() {
 
     net::udp::socket sender = net::udp::bind("127.0.0.1:0");
     sender.set_multicast_interface(lo);
-    sender.send_to("to both", net::endpoint("239.255.20.1:" + port));
+    sender.send_to(string("to both").as_span(), net::endpoint("239.255.20.1:" + port));
 
     println("{} {}", received(first), received(second));
 
@@ -103,5 +112,6 @@ listen udp 10.0.0.1:5000: invalid address
 
 - [join_group](../udp-socket/join_group.md), [leave_group](../udp-socket/leave_group.md): the memberships of a socket
 - [interfaces](../interfaces.md): the interfaces to join on
+- [datagram](../udp-datagram.md): its `ttl`
 - [bind, async_bind](bind.md): a socket for unicast
 - [sgcl::net::udp](README.md)

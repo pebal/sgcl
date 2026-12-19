@@ -2,6 +2,7 @@
 // SGCL: a C++20 application platform
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
+// Data: the Unicode Character Database 16.0.0, Copyright Unicode, Inc.; Unicode-3.0, see NOTICE
 //------------------------------------------------------------------------------
 #pragma once
 
@@ -10,9 +11,9 @@
 // (detail/tables.h). A ValueRange's value is the property's enumerator,
 // except in DecimalDigit, where it is the digit of lo.
 
-#include "tables.h"
+#include <sgcl/txt/detail/tables.h>
 
-namespace sgcl::txt::detail::property_tables {
+namespace sgcl::inline v1::txt::detail::property_tables {
     // the general category: 3368 ranges
     // 2048 blocks of 32, 319 of them different
     inline constexpr uint16_t CategoryIndex[] = {

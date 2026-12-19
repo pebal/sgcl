@@ -12,7 +12,8 @@
 // and curl's IMAP: LIST, a message by UID, APPEND (-T), a custom command
 // (-X), STARTTLS (--ssl-reqd) and imaps://. Skipped where python3 or curl
 // is missing.
-#include "tests/net/imap/helpers.h"
+#include <tests/net/imap/helpers.h>
+#include <tests/net/loopback_target.h>
 
 #include <fstream>
 #include <map>
@@ -161,15 +162,14 @@ TEST(ImapInterop, CurlStartTlsAndImaps) {
     auto mail = standard_mail();
     mail.append("alice", "INBOX", message("secure", "over tls\r\n"));
     Server s(mail, false, [](imap::server& srv) { srv.tls = server_tls(); });
-    const std::string args = " -s --max-time 10 --user alice:secret --cacert " + testdata("ca.pem") + " --resolve localhost:" + std::to_string(s.port) + ":127.0.0.1 ";
-    std::string out = run_command("curl" + args + "--ssl-reqd 'imap://localhost:" + std::to_string(s.port) + "/INBOX;UID=1' 2>&1");
+    const std::string args = " -s --max-time 10 --user alice:secret --cacert " + testdata("ca.pem") + " ";
+    std::string out = run_command("curl" + args + "--ssl-reqd" + sgcl_test::curl_by_name("imap", "localhost", s.port, "/INBOX;UID=1") + "2>&1");
     EXPECT_TRUE(contains(out, "over tls")) << out;
     // without STARTTLS the server refuses the login
     int status = 0;
     out = run_command("curl -s --max-time 10 --user alice:secret 'imap://127.0.0.1:" + std::to_string(s.port) + "/INBOX;UID=1' 2>&1", &status);
     EXPECT_NE(status, 0) << out;
     Server s2(mail, true);
-    const std::string args2 = " -s --max-time 10 --user alice:secret --cacert " + testdata("ca.pem") + " --resolve localhost:" + std::to_string(s2.port) + ":127.0.0.1 ";
-    out = run_command("curl" + args2 + "'imaps://localhost:" + std::to_string(s2.port) + "/INBOX;UID=1' 2>&1");
+    out = run_command("curl" + args + sgcl_test::curl_by_name("imaps", "localhost", s2.port, "/INBOX;UID=1") + "2>&1");
     EXPECT_TRUE(contains(out, "over tls")) << out;
 }

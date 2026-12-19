@@ -3,7 +3,7 @@
 # sgcl::async::tick
 
 ```cpp
-#include "sgcl/async/timer.h"   // or "sgcl/async.h"
+#include <sgcl/async/timer.h>   // or <sgcl/async.h>
 
 namespace sgcl::async {
     channel<void> tick(duration d);                      // (1)
@@ -33,7 +33,7 @@ gives a nil channel for one: no timer is armed, and the channel stays open until
 ## Return value
 
 The channel of the ticks: a handle, one tracked word ([Handles](README.md#handles)), on a stack, in a task or in a
-managed object, and in a global or a std container as a `rooted<async::channel<void>>`. Its state lives as long
+managed object, and in a global or a std container as a `box<async::channel<void>>`. Its state lives as long
 as something holds it, the timer included, until the channel is closed.
 
 ## Complexity
@@ -55,9 +55,9 @@ what the timers share are on [sleep](sleep.md#notes).
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;
@@ -83,8 +83,8 @@ Output:
 A slow receiver and a first tick at a point, under a manual clock:
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;

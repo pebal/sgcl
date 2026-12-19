@@ -3,7 +3,7 @@
 # sgcl::crypto::slhdsa_sha2_128s ... slhdsa_shake_256f
 
 ```cpp
-#include "sgcl/crypto/slhdsa.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/slhdsa.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::slhdsa_sha2_128s {
     class private_key;
@@ -64,14 +64,15 @@ not been through an independent cryptographic audit.**
 - **The hashes**: the SHA-2 sets hash PK.seed padded to a block once per key, so that each of their millions of hashes
   costs the compression of what follows it, on the processor's SHA-256 and SHA-512 instructions where it has them;
   the SHAKE sets put a single-block input into the Keccak state lane by lane, on the SHA-3 instructions where the
-  processor has them. Signing takes 90 ms for SHA2-128s and 5 ms for SHA2-128f on the machine of the tests; the
-  SHAKE sets take about four times as long.
+  processor has them, and run the chains of a WOTS+ key side by side (two Keccak states a pass on the SHA-3
+  instructions, four on AVX2). Signing takes 90 ms for SHA2-128s and 5 ms for SHA2-128f on the machine of the tests;
+  the SHAKE sets take about three times as long.
 
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -82,13 +83,17 @@ int main() {
     println("public key: {} bytes", published.size());
 
     // a signature of a release, under the application's context
-    auto signature = key.sign("release 1.0.0", {.context = "releases"});
+    auto signature = key.sign(string("release 1.0.0").as_span(), {.context = string("releases")});
     println("signature: {} bytes", signature.size());
 
     // anyone with the public key verifies it
     auto verifier = crypto::slhdsa_sha2_128s::public_key::from_bytes(published).value();
-    println("{}", verifier.verify("release 1.0.0", signature, {.context = "releases"}));
-    println("{}", verifier.verify("release 1.0.1", signature, {.context = "releases"}));
+    println("{}",
+            verifier.verify(string("release 1.0.0").as_span(), signature,
+                            {.context = string("releases")}));
+    println("{}",
+            verifier.verify(string("release 1.0.1").as_span(), signature,
+                            {.context = string("releases")}));
 }
 ```
 

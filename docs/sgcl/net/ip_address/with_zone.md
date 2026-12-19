@@ -3,7 +3,7 @@
 # sgcl::net::ip_address::with_zone
 
 ```cpp
-ip_address with_zone(const string& zone) const;
+ip_address with_zone(string_view zone) const;
 ```
 
 The address with the zone given, Go's `Addr.WithZone`: the empty string removes the zone. An IPv4 address has no zone
@@ -35,8 +35,8 @@ Linear in the length of `zone`.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

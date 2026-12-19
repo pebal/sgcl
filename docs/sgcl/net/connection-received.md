@@ -3,7 +3,7 @@
 # sgcl::net::connection::received
 
 ```cpp
-#include "sgcl/net/connection.h"   // or "sgcl/net.h"
+#include <sgcl/net/connection.h>   // or <sgcl/net.h>
 
 namespace sgcl::net {
     class connection {
@@ -16,7 +16,7 @@ namespace sgcl::net {
 }
 ```
 
-**Requires [rooted](../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::connection::received` is what [receive_descriptors](connection/receive_descriptors.md) read: the
 bytes, and the descriptors that came with them, each an [io::file](../io/file/README.md) the program owns.
@@ -31,8 +31,8 @@ bytes, and the descriptors that came with them, each an [io::file](../io/file/RE
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -44,7 +44,7 @@ int main() {
     vector<byte> buffer(32);
     net::connection::received got = b.receive_descriptors(buffer).value();
     println("{} {}", got.size, got.files.size());
-    l.close();
+    if (auto done = l.close(); !done) println("{}", done.error().message());
 }
 ```
 

@@ -3,7 +3,7 @@
 # sgcl::io::mapping::writable_data
 
 ```cpp
-slice<byte> writable_data() const noexcept;
+slice<byte> writable_data() const;
 ```
 
 Returns the mapped bytes to write into: the same bytes as [data](data.md), as a `slice<byte>`, for a mapping made
@@ -29,24 +29,24 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 Written in place: the file has the bytes after `flush`.
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::write_file("greeting.txt", string("hello world"));
+    io::write_file("greeting.txt", string("hello world"));
     io::mapping m = io::map("greeting.txt", {.writable = true});
     slice<byte> bytes = m.writable_data();
     bytes[0] = byte('H');
     bytes[6] = byte('W');
-    (void)m.flush();
+    m.flush();
     println("{}", io::read_text("greeting.txt").value());
 }
 ```

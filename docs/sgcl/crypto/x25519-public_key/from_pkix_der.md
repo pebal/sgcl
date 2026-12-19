@@ -3,7 +3,7 @@
 # sgcl::crypto::x25519::public_key::from_pkix_der
 
 ```cpp
-static expected<public_key, error> from_pkix_der(const slice<const byte>& der) noexcept;
+static expected<public_key, error> from_pkix_der(span<const byte> der) noexcept;
 ```
 
 Makes the key of a SubjectPublicKeyInfo (RFC 8410, OID 1.3.101.110), the DER that OpenSSL writes and Go's
@@ -38,9 +38,9 @@ and its bytes given here.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

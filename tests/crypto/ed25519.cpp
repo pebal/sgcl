@@ -16,9 +16,11 @@
 // Wycheproof's ed25519_test.json, the cases of "ed25519 speccheck", the
 // SUPERCOP vectors Go's source tree carries (crypto/ed25519/testdata/
 // sign.input.gz), and a file of Go's own results (SGCL_CRYPTO_GO_VECTORS).
-#include "curve25519_common.h"
+#include <tests/common/text_bytes.h>
+#include <tests/crypto/curve25519_common.h>
+#include <tests/encoding/document_values.h>
 
-#include "sgcl/encoding/json.h"
+#include <sgcl/encoding/json.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -180,9 +182,9 @@ TEST(Crypto_Ed25519, EveryBitOfTheSignature) {
         other.resize(n);
         EXPECT_FALSE(pub.verify(view(msg), view(other))) << n;
     }
-    EXPECT_FALSE(pub.verify("sgcm", view(sig)));
-    EXPECT_TRUE(pub.verify("sgcl", view(sig)));   // text is its bytes
-    EXPECT_EQ(hex(k.sign("sgcl")), hex(sig));
+    EXPECT_FALSE(pub.verify(text_bytes("sgcm"), view(sig)));
+    EXPECT_TRUE(pub.verify(text_bytes("sgcl"), view(sig)));   // text is its bytes
+    EXPECT_EQ(hex(k.sign(text_bytes("sgcl"))), hex(sig));
     // another key
     auto other = key(bytes_t(32, 7));
     EXPECT_FALSE(other.public_key().verify(view(msg), view(sig)));
@@ -457,7 +459,7 @@ TEST(Crypto_Ed25519, TheSecretIsZeroed) {
     auto k = key(seed);
     auto c = k.clone();
     EXPECT_TRUE(c == k);
-    EXPECT_EQ(hex(c.sign("x")), hex(k.sign("x")));
+    EXPECT_EQ(hex(c.sign(text_bytes("x"))), hex(k.sign(text_bytes("x"))));
     auto moved = std::move(k);
     EXPECT_TRUE(all_zero(k));
     EXPECT_TRUE(moved == c);
@@ -481,13 +483,13 @@ TEST(Crypto_Ed25519, TheSecretIsZeroed) {
 TEST(Crypto_Ed25519, AKeyMovedFromIsUsedByNothing) {
     auto a = ed25519::private_key::generate();
     auto b = std::move(a);
-    EXPECT_THROW((void)a.sign("m"), std::logic_error);
+    EXPECT_THROW((void)a.sign(text_bytes("m")), std::logic_error);
     EXPECT_THROW((void)a.public_key(), std::logic_error);
     EXPECT_THROW((void)a.seed(), std::logic_error);
     EXPECT_THROW((void)a.bytes(), std::logic_error);
     EXPECT_THROW((void)a.to_pkcs8_der(), std::logic_error);
-    auto sig = b.sign("m");
-    EXPECT_TRUE(b.public_key().verify("m", sig));
+    auto sig = b.sign(text_bytes("m"));
+    EXPECT_TRUE(b.public_key().verify(text_bytes("m"), sig));
     // clone() and == too: they once gave another key moved from and
     // compared its zeros
     EXPECT_THROW((void)a.clone(), std::logic_error);
@@ -564,7 +566,7 @@ TEST(Crypto_Ed25519, DerAgainstOpenSsl) {
 
 namespace {
     std::string field(const sgcl::encoding::json& v, const char* key) {
-        auto s = v[sgcl::string(key)].as_string();
+        auto s = exact_string(v[sgcl::string(key)]);
         return s ? std::string(s->data(), s->size()) : std::string();
     }
 }

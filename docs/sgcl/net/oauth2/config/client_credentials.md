@@ -34,11 +34,11 @@ None: every failure is in the returned error.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net/oauth2.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net/oauth2.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -47,14 +47,14 @@ int main() {
     as.route("POST /token", [](net::http::request req, net::http::response_writer w) {
         w.write(R"({"access_token":"for-)" + req.basic_auth()->user + R"("})");
     });
-    net::listener listener = net::tcp::listen("127.0.0.1:0");
-    auto serving = async::spawn(as.async_serve(listener));
-    string base = "http://127.0.0.1:" + to_string(listener.local_endpoint().port());
+    net::listener l = net::tcp::listen("127.0.0.1:0");
+    auto serving = async::spawn(as.async_serve(l));
+    string base = "http://127.0.0.1:" + to_string(l.local_endpoint().port());
     net::oauth2::config cfg;
     cfg.client_id = "reports";
     cfg.client_secret = "s3cret";
     cfg.endpoints.token = base + "/token";
-    println("{}", cfg.client_credentials()->access_token);
+    println("{}", cfg.client_credentials()->access_token.as_string_view());
     as.close();
 }
 ```

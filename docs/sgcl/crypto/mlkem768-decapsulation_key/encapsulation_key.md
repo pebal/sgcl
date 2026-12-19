@@ -6,10 +6,9 @@
 mlkem768::encapsulation_key encapsulation_key() const;
 ```
 
-The public key of this key, Go's `EncapsulationKey`: the [encapsulation_key](../mlkem768-encapsulation_key/README.md) the
-owner publishes, whose bytes anyone reads and encapsulates to. It is taken from the expanded key with the matrix the
-key already has, so nothing is sampled again. `mlkem512::decapsulation_key::encapsulation_key` gives a
-`mlkem512::encapsulation_key`, `mlkem1024`'s a `mlkem1024::encapsulation_key`.
+The public key of this key, Go's `EncapsulationKey`: the encapsulation key of the same set, an
+[encapsulation_key](../mlkem768-encapsulation_key/README.md), which the owner publishes and whose bytes anyone reads and
+encapsulates to. It is taken from the expanded key with the matrix the key already has, so nothing is sampled again.
 
 ## Parameters
 
@@ -17,7 +16,9 @@ None.
 
 ## Return value
 
-The encapsulation key.
+The encapsulation key of the key's set: an
+[mlkem768::encapsulation_key](../mlkem768-encapsulation_key/README.md) for an `mlkem768::decapsulation_key`, an
+`mlkem512::encapsulation_key` for an `mlkem512` key, an `mlkem1024::encapsulation_key` for an `mlkem1024` one.
 
 ## Complexity
 
@@ -30,9 +31,9 @@ Linear in the size of the encapsulation key: its bytes and its matrix are copied
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -57,4 +58,4 @@ true
 ## See also
 
 - [mlkem768::encapsulation_key](../mlkem768-encapsulation_key/README.md): what it gives
-- [sgcl::crypto::mlkem768::decapsulation_key](README.md)
+- [mlkem768::decapsulation_key](README.md)

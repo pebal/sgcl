@@ -9,9 +9,13 @@
 // expansions. Then what is dotenv's own (escapes in double quotes, blanks
 // around '=', a comment's blank, CRLF, keys with dots), the errors and their
 // places, the environment, the typed lookups, the writer's round trip, new
-// versions, apply, and the boundaries.
-#include "common.h"
-#include "dotenv_tests.h"
+// versions, apply, and the boundaries; what the writer writes read by bash
+// after `set -a; . file`, the values it cannot give a shell form named.
+#include <tests/encoding/common.h>
+#include <tests/encoding/dotenv_tests.h>
+#if !defined(_WIN32)
+#include <tests/encoding/reference_runs.h>
+#endif
 
 #include <cstdlib>
 #include <map>
@@ -46,7 +50,7 @@ namespace {
         }
         std::map<std::string, std::string> sorted;
         for (auto& m : v->members()) {
-            sorted[std::string(m.key.view())] = std::string(m.value.view());
+            sorted[std::string(m.key.as_string_view())] = std::string(m.value.as_string_view());
         }
         std::string out;
         for (auto& [k, val] : sorted) {
@@ -60,7 +64,7 @@ namespace {
         o.use_environment = false;
         auto v = dotenv::parse(sgcl::string(text), o);
         if (!v) {
-            throw std::runtime_error(std::string("bad test .env: ") + text + ": " + std::string(v.error().message().view()));
+            throw std::runtime_error(std::string("bad test .env: ") + text + ": " + std::string(v.error().message().as_string_view()));
         }
         return *v;
     }
@@ -111,7 +115,7 @@ TEST(Dotenv_Tests, OwnRules) {
     auto required = dotenv::parse("A=${NOPE:?set NOPE first}");
     ASSERT_FALSE(required);
     EXPECT_EQ(required.error().code(), errc::missing_field);
-    EXPECT_EQ(std::string(required.error().message().view()), "1:3: NOPE: set NOPE first");
+    EXPECT_EQ(std::string(required.error().message().as_string_view()), "1:3: NOPE: set NOPE first");
     EXPECT_EQ(d("A=x\nB=${A:?}").get("B"), "x");
     EXPECT_FALSE(dotenv::parse("E=\nB=${E:?}"));
     EXPECT_TRUE(dotenv::parse("E=\nB=${E?}"));
@@ -128,6 +132,10 @@ TEST(Dotenv_Tests, OwnRules) {
     EXPECT_TRUE(dotenv::parse("A=0123456789\nB=$A$A$A", small));   // 10 + 30
     EXPECT_FALSE(dotenv::parse("A=0123456789\nB=$A$A$A$A", small));
     EXPECT_FALSE(dotenv::parse("A=0123456789\nB=${NOPE:-${A}${A}${A}${A}}", small));
+    // a value replaced still counts (DESIGN 581): lines that copy a value
+    // again made it each time, max_size a line of five bytes, kept or not
+    EXPECT_TRUE(dotenv::parse("A=0123456789\nA=$A\nA=$A", small));   // 30
+    EXPECT_FALSE(dotenv::parse("A=0123456789\nA=$A\nA=$A\nA=$A\nA=$A", small));   // 50
     // a default inside double quotes may hold escapes
     EXPECT_EQ(d("A=\"${NOPE:-a\\\"b}\"").get("A"), "a\"b");
 }
@@ -213,7 +221,7 @@ TEST(Dotenv_Tests, Lookups) {
 TEST(Dotenv_Tests, Writing) {
     dotenv v = dotenv::from({{"PLAIN", "value"}, {"EMPTY", ""}, {"SPACED", "two words"}, {"LEAD", " x"}, {"QUOTES", "a\"b'c"},
                              {"DOLLAR", "$HOME"}, {"HASH", "a #b"}, {"LINES", "one\ntwo\r\tthree"}, {"BACK", "a\\b"}});
-    EXPECT_EQ(std::string(v.to_string().view()),
+    EXPECT_EQ(std::string(v.to_string().as_string_view()),
               "PLAIN=value\nEMPTY=\nSPACED=two words\nLEAD=\" x\"\nQUOTES=\"a\\\"b'c\"\nDOLLAR=\"\\$HOME\"\nHASH=\"a #b\"\n"
               "LINES=\"one\\ntwo\\r\\tthree\"\nBACK=\"a\\\\b\"\n");
     auto back = dotenv::parse(v.to_string());
@@ -293,3 +301,104 @@ TEST(Dotenv_Tests, Boundaries) {
     EXPECT_EQ(task.wait(), 1);
     sgcl::async::scheduler::stop();
 }
+
+#if !defined(_WIN32)
+// to_string read by bash (inventory 1273, encoding.19): each value written
+// alone as V=..., the file sourced after `set -a` in a subshell of its own
+// (a line a shell cannot parse ends that subshell alone), in a directory of
+// the test's (a '>' the shell takes for a redirection makes its file
+// there); V's value then is the value written for every value of the
+// subset a shell and a .env agree on. The others are held to as they
+// stand, each with the reason bash reads it otherwise: the writer writes a
+// value plain unless it has a blank at an end, a quote, '#', '$', a
+// backslash or a control (to_string's page), and quotes it in double quotes
+// with the escapes of a .env (\n, \t, \r), which a shell keeps as they are:
+// a blank inside a plain value ends the assignment, ';' '&' '|' '>' and a
+// backquote are the shell's, '~' at the start is expanded, and a backquote
+// inside double quotes is a command still. One bash for every file: one
+// query. Runs in about 0.1 s.
+TEST(Dotenv_Tests, WrittenReadByBash) {
+    const std::string bash = enc_ref::first_of({"bash"});
+    if (bash.empty()) {
+        GTEST_SKIP() << "no bash";
+    }
+    struct Case {
+        const char* value;
+        const char* differs;   // why bash reads another value, or nullptr
+    };
+    const Case cases[] = {
+        {"plain", nullptr},
+        {"", nullptr},
+        {" lead", nullptr},
+        {"trail ", nullptr},
+        {"  ", nullptr},
+        {"it's", nullptr},
+        {"'", nullptr},
+        {"say \"hi\"", nullptr},
+        {"\"", nullptr},
+        {"$HOME", nullptr},
+        {"${HOME}", nullptr},
+        {"$", nullptr},
+        {"$5", nullptr},
+        {"back\\slash", nullptr},
+        {"C:\\dir\\", nullptr},
+        {"a #b", nullptr},
+        {"#c", nullptr},
+        {"x#y", nullptr},
+        {"*", nullptr},
+        {"a=b", nullptr},
+        {"a{b,c}", nullptr},
+        {"!bang", nullptr},
+        {"za\xc5\xbc\xc3\xb3\xc5\x82\xc4\x87", nullptr},
+        {"two words", "a blank inside a plain value ends the assignment: the rest is a command"},
+        {"a`true`b", "a backquote in a plain value is a command substitution"},
+        {"it's `true`", "a backquote inside double quotes is a command substitution"},
+        {"a;true", "';' in a plain value ends the command"},
+        {"a|true", "'|' in a plain value is a pipe"},
+        {"a&true", "'&' in a plain value runs the line in the background"},
+        {"a>b", "'>' in a plain value is a redirection"},
+        {"~/x", "'~' at the start of a plain value is the home directory"},
+        {"one\ntwo", "a line feed is written \\n, which double quotes in a shell keep as two characters"},
+        {"tab\there", "a tab is written \\t, which a shell keeps as two characters"},
+        {"cr\rhere", "a carriage return is written \\r, which a shell keeps as two characters"},
+    };
+    sgcl_test::TempDir dir("dotenv-bash");
+    std::string command = bash + " --noprofile --norc -c " +
+                          enc_ref::q("i=0; for f in \"$@\"; do printf '%s\\t' \"$i\"; (set -a; . \"$f\"; printf '%s\\t%s' \"${V+set}\" \"${V-}\"); "
+                                     "printf '\\000'; i=$((i+1)); done") +
+                          " bash";
+    size_t n = 0;
+    for (const Case& c : cases) {
+        const std::string name = "v" + std::to_string(n++) + ".env";
+        const sgcl::string text = dotenv::from({{"V", sgcl::string(c.value)}}).to_string();
+        enc_ref::put(dir.path() / name, std::string(text.as_string_view()));
+        command += " " + name;
+    }
+    enc_ref::runs runs("dotenv by bash");
+    auto r = runs(command, 60, {.dir = dir.path()});
+    ASSERT_EQ(r.status, 0) << r.err;
+    std::vector<std::string> records;
+    for (size_t at = 0; at < r.out.size();) {
+        const size_t end = r.out.find('\0', at);
+        ASSERT_NE(end, std::string::npos);
+        records.push_back(r.out.substr(at, end - at));
+        at = end + 1;
+    }
+    ASSERT_EQ(records.size(), n);
+    size_t agreed = 0, differed = 0;
+    for (size_t i = 0; i < n; ++i) {
+        const Case& c = cases[i];
+        const std::string written(dotenv::from({{"V", sgcl::string(c.value)}}).to_string().as_string_view());
+        const std::string want = std::to_string(i) + "\tset\t" + c.value;
+        if (c.differs) {
+            EXPECT_NE(records[i], want) << "bash now reads as written: " << written << "(" << c.differs << ")";
+            ++differed;
+        } else {
+            EXPECT_EQ(records[i], want) << written;
+            ++agreed;
+        }
+    }
+    EXPECT_EQ(agreed, 23u);
+    EXPECT_EQ(differed, 11u);
+}
+#endif

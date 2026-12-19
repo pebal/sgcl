@@ -3,18 +3,22 @@
 # sgcl::codec::jxl
 
 ```cpp
-#include "sgcl/codec/jxl.h"   // or "sgcl/codec.h"
+#include <sgcl/codec/jxl.h>   // or <sgcl/codec.h>
 
 namespace sgcl::codec {
-    class jxl;
+    class jxl {
+    public:
+        using families = sgcl::families<family::image_format>;
+    };
 }
 ```
 
 `sgcl::codec::jxl` reads JPEG XL (ISO/IEC 18181), through the system's codec as [heif](../heif/README.md) reads
 HEIF: one line, `codec::image picture = codec::jxl::decode(bytes);`, gives the first frame of a file. The module has
-no decoder of its own and writes no JPEG XL. Every member is static. [codec::decode](../decode.md) reads JPEG XL too,
-told by its signature (a bare codestream or the container), its [decode_options](../decode_options.md) setting
-anything else, and [metadata](../metadata/README.md) reads the EXIF and XMP of the container. Go's standard library
+no decoder of its own and writes no JPEG XL. Every member is static. [decode](decode.md) takes
+[decode_options](../decode_options.md) as every format does, the limits checked before anything is decoded;
+[codec::decode](../decode.md) reads JPEG XL too, told by its signature (a bare codestream or the container), and
+[metadata](../metadata/README.md) reads the EXIF and XMP of the container. Go's standard library
 reads no JPEG XL.
 
 ## Rules
@@ -40,13 +44,13 @@ reads no JPEG XL.
 
 | Function | Description |
 |---|---|
-| [decode](decode.md) | the first frame of a JPEG XL file (static) |
+| [decode](decode.md) | the first frame of a JPEG XL file, with its decode options (static) |
 
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -75,4 +79,5 @@ JPEG XL: true
 - [heif](../heif/README.md): HEIC, HEIF and AVIF through the same codec
 - [decode](../decode.md), [sniff](../sniff.md): any format, told by its signature
 - [metadata](../metadata/README.md): the EXIF and XMP of the container
+- [family::image_format](../family/image_format.md): the family it declares
 - [image](../image/README.md), [error](../error/README.md)

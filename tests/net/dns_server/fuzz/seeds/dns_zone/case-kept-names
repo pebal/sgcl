@@ -1,0 +1,15 @@
+$ORIGIN fuzz.test.
+$TTL 300
+@          SOA       ns1 hostmaster 1 3600 600 86400 300
+           NS        ns1
+up         NS        ns1.FUZZ.Test.
+alias      CNAME     FUZZ.TEST.
+s          SVCB      1 a.FUZZ.TEST.
+s          SVCB      1 a.fuzz.test.
+h          HTTPS     1 a.Fuzz.test. alpn=h2
+h          HTTPS     1 a.fuzz.test. alpn=h2
+n          NSEC      b.FUZZ.test. A
+n          NSEC      b.fuzz.test. A
+gw         IPSECKEY  10 3 2 gw.FUZZ.TEST. AQNRU3mG7TVTO2BkR47usntb102uFJtugbo6BSGvgqt4AQ==
+gw         IPSECKEY  10 3 2 gw.fuzz.test. AQNRU3mG7TVTO2BkR47usntb102uFJtugbo6BSGvgqt4AQ==
+gw         RRSIG     IPSECKEY 8 3 300 20261201000000 20261101000000 1 Fuzz.TEST. AQNRU3mG7TVTO2BkR47usntb102uFJtugbo6BSGvgqt4AQ==

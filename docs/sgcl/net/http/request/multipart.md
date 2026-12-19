@@ -41,10 +41,10 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -63,15 +63,15 @@ int main() {
             }
             if (!(*p)->filename.empty()) {
                 io::file out = (co_await io::async_create("saved-" + (*p)->filename)).value();
-                uint64_t n = (co_await io::async_copy(out, *parts)).value();
-                (void)out.close();
+                uint64_t n = (co_await parts->async_copy_to(out)).value();
+                if (auto done = out.close(); !done) println("{}", done.error().message());
                 w.write("saved " + (*p)->filename + ", " + to_string(n) + " bytes\n");
             }
         }
     });
-    net::listener listener = net::tcp::listen("127.0.0.1:0");
-    auto serving = async::spawn(srv.async_serve(listener));
-    string url = "http://127.0.0.1:" + to_string(listener.local_endpoint().port()) + "/upload";
+    net::listener l = net::tcp::listen("127.0.0.1:0");
+    auto serving = async::spawn(srv.async_serve(l));
+    string url = "http://127.0.0.1:" + to_string(l.local_endpoint().port()) + "/upload";
 
     io::write_file("photo.jpg", string(250000, 'p'));
     net::http::client web;

@@ -3,7 +3,7 @@
 # sgcl::net::imap::fetch_options
 
 ```cpp
-#include "sgcl/net/imap/client.h"   // or "sgcl/net/imap.h"
+#include <sgcl/net/imap/client.h>   // or <sgcl/net/imap.h>
 
 namespace sgcl::net::imap {
     struct fetch_options {
@@ -23,7 +23,7 @@ namespace sgcl::net::imap {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 What [fetch](client/fetch.md) asks for of each message, beside its UID, which it always does. The defaults ask for the
 flags alone; a section is fetched by BODY.PEEK, which leaves `\Seen` as it is, unless `mark_seen`.
@@ -47,10 +47,10 @@ flags alone; a section is fetched by BODY.PEEK, which leaves `\Seen` as it is, u
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/imap.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/imap.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -60,14 +60,14 @@ int main() {
     mail.append("alice", "INBOX", "From: Bob <bob@example.com>\r\nSubject: Lunch\r\n\r\nNoon?\r\n");
     net::imap::server srv;
     srv.backend = mail;
-    net::listener listener = net::tcp::listen("127.0.0.1:0");
-    auto serving = async::spawn(srv.async_serve(listener));
+    net::listener l = net::tcp::listen("127.0.0.1:0");
+    auto serving = async::spawn(srv.async_serve(l));
 
     net::imap::client::options o;
     o.user = "alice";
     o.password = "secret";
     o.security = net::imap::security::none;   // the loopback, no TLS
-    string address = "127.0.0.1:" + to_string(listener.local_endpoint().port());
+    string address = "127.0.0.1:" + to_string(l.local_endpoint().port());
     net::imap::client session = net::imap::client::connect(address, o);
     session.select("INBOX");
     net::imap::fetch_options what;

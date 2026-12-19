@@ -7,7 +7,8 @@ subscription() noexcept;                             // (1)
 subscription(const subscription& other) noexcept;    // (2)
 ```
 
-1. No subscription: `operator bool` is false; an operation on it is a contract violation.
+1. No subscription: `operator bool` is false and `==` compares; every other operation throws `std::logic_error`, an
+   async form at the call, before its task is made.
 2. The same subscription as `other`.
 
 ## Parameters
@@ -32,8 +33,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/nats.h"
+#include <sgcl/io.h>
+#include <sgcl/net/nats.h>
 
 using namespace sgcl;
 

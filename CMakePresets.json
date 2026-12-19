@@ -1,0 +1,153 @@
+{
+    "version": 3,
+    "cmakeMinimumRequired": { "major": 3, "minor": 21, "patch": 0 },
+    "configurePresets": [
+        {
+            "name": "agent",
+            "hidden": true,
+            "description": "The agents' builds: Homebrew clang 23.1.2 (pinned) with the system's libc++, the rules lint plugin in every compile (DESIGN 748, 750, 751); the Ninja generator, under which a source added to or removed from the library compiles that source alone with the library's precompiled header (the Makefile generator writes every source's precompiled-header options into the target's flags.make, so a change of the source list rebuilds the whole target; DESIGN 1285)",
+            "generator": "Ninja",
+            "toolchainFile": "${sourceDir}/tools/brew_clang.cmake",
+            "cacheVariables": { "SGCL_RULES_LINT_PLUGIN": "ON" }
+        },
+        {
+            "name": "apple",
+            "hidden": true,
+            "description": "The verification builds: Apple's clang, which loads no rules lint plugin (DESIGN 748, 750, 751)",
+            "cacheVariables": {
+                "CMAKE_C_COMPILER": "/usr/bin/cc",
+                "CMAKE_CXX_COMPILER": "/usr/bin/c++",
+                "SGCL_RULES_LINT_PLUGIN": "OFF"
+            }
+        },
+        {
+            "name": "agent-release",
+            "inherits": "agent",
+            "displayName": "Agent Release (Homebrew clang)",
+            "binaryDir": "${sourceDir}/build-rel",
+            "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
+        },
+        {
+            "name": "agent-int",
+            "inherits": "agent-release",
+            "displayName": "Agent integration (Homebrew clang, build-int)",
+            "description": "The merge gate's and the integration build, on the agents' toolchain (DESIGN 890), built incrementally with the library's precompiled header (DESIGN 1367); named on, so that a directory configured before without it takes it. The proof that every source includes what it uses is the stage close's one build of the library with -DSGCL_LIBRARY_PCH=OFF",
+            "binaryDir": "${sourceDir}/build-int",
+            "cacheVariables": { "SGCL_LIBRARY_PCH": "ON" }
+        },
+        {
+            "name": "agent-sim",
+            "inherits": "agent-release",
+            "displayName": "Agent Release with the simulation's variant (Homebrew clang, build-sim)",
+            "description": "agent-release with SGCL_BUILD_SIMULATION on: the library's deterministic-simulation variant (sgcl_sim) and its test program tests_sim beside the plain library, so that the build seat can build and run them (DESIGN 609, 1276)",
+            "binaryDir": "${sourceDir}/build-sim",
+            "cacheVariables": { "SGCL_BUILD_SIMULATION": "ON" }
+        },
+        {
+            "name": "agent-debug",
+            "inherits": "agent",
+            "displayName": "Agent Debug (Homebrew clang)",
+            "binaryDir": "${sourceDir}/build-dbg",
+            "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+        },
+        {
+            "name": "agent-checked",
+            "inherits": "agent-release",
+            "displayName": "Agent Release with assertions (Homebrew clang)",
+            "description": "The optimized build with the library's assertions on (package 1292, a trial): agent-release in every respect (the Release configuration's -O3, hidden visibility, dead stripping, the benchmarks' library) but for NDEBUG, which the Release flags no longer define, so every check that hangs on NDEBUG is compiled in (the assert sites, the checks of tracked_ptr, the managed-memory counters of the memory meter)",
+            "binaryDir": "${sourceDir}/build-chk",
+            "cacheVariables": {
+                "CMAKE_CXX_FLAGS_RELEASE": "-O3",
+                "CMAKE_C_FLAGS_RELEASE": "-O3"
+            }
+        },
+        {
+            "name": "agent-asan",
+            "inherits": "agent",
+            "displayName": "Agent ASan+UBSan (Homebrew clang)",
+            "binaryDir": "${sourceDir}/build-asan",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Debug",
+                "SGCL_SANITIZER": "address,undefined",
+                "SGCL_BUILD_BENCHMARKS": "OFF"
+            }
+        },
+        {
+            "name": "agent-tsan",
+            "inherits": "agent",
+            "displayName": "Agent TSan (Homebrew clang)",
+            "binaryDir": "${sourceDir}/build-tsan",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+                "CMAKE_CXX_FLAGS_RELWITHDEBINFO": "-O1",
+                "CMAKE_C_FLAGS_RELWITHDEBINFO": "-O1",
+                "SGCL_SANITIZER": "thread",
+                "SGCL_BUILD_BENCHMARKS": "OFF"
+            }
+        },
+        {
+            "name": "agent-overflow",
+            "inherits": "agent",
+            "displayName": "Agent integer-overflow checks (Homebrew clang, build-ovf)",
+            "description": "clang's unsigned and signed integer-overflow checks and its implicit integer truncation and sign-change checks in the library, the tests and googletest, the first report ending the program, the places that wrap on purpose left out by tools/overflow_ignorelist.txt (tools/overflow_checks.cmake, docs/tools/overflow_checks.md; package 1272a, DESIGN 1267); -O2 -g with NDEBUG, no benchmarks, no rules lint plugin (the lint is the release build's)",
+            "binaryDir": "${sourceDir}/build-ovf",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+                "SGCL_OVERFLOW_CHECKS": "unsigned-integer-overflow,signed-integer-overflow,implicit-integer-truncation,implicit-integer-sign-change",
+                "SGCL_RULES_LINT_PLUGIN": "OFF",
+                "SGCL_BUILD_BENCHMARKS": "OFF"
+            }
+        },
+        {
+            "name": "apple-release",
+            "inherits": "apple",
+            "displayName": "Apple Release (verification)",
+            "binaryDir": "${sourceDir}/build-apple-rel",
+            "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
+        },
+        {
+            "name": "apple-debug",
+            "inherits": "apple",
+            "displayName": "Apple Debug (verification)",
+            "binaryDir": "${sourceDir}/build-apple-dbg",
+            "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+        },
+        {
+            "name": "apple-asan",
+            "inherits": "apple",
+            "displayName": "Apple ASan (verification)",
+            "binaryDir": "${sourceDir}/build-apple-asan",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Debug",
+                "SGCL_SANITIZER": "address",
+                "SGCL_BUILD_BENCHMARKS": "OFF"
+            }
+        },
+        {
+            "name": "apple-tsan",
+            "inherits": "apple",
+            "displayName": "Apple TSan (verification)",
+            "binaryDir": "${sourceDir}/build-apple-tsan",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+                "CMAKE_CXX_FLAGS_RELWITHDEBINFO": "-O1",
+                "CMAKE_C_FLAGS_RELWITHDEBINFO": "-O1",
+                "SGCL_SANITIZER": "thread",
+                "SGCL_BUILD_BENCHMARKS": "OFF"
+            }
+        }
+    ],
+    "buildPresets": [
+        { "name": "agent-release", "configurePreset": "agent-release" },
+        { "name": "agent-sim", "configurePreset": "agent-sim" },
+        { "name": "agent-debug", "configurePreset": "agent-debug" },
+        { "name": "agent-checked", "configurePreset": "agent-checked" },
+        { "name": "agent-asan", "configurePreset": "agent-asan" },
+        { "name": "agent-tsan", "configurePreset": "agent-tsan" },
+        { "name": "agent-overflow", "configurePreset": "agent-overflow" },
+        { "name": "apple-release", "configurePreset": "apple-release" },
+        { "name": "apple-debug", "configurePreset": "apple-debug" },
+        { "name": "apple-asan", "configurePreset": "apple-asan" },
+        { "name": "apple-tsan", "configurePreset": "apple-tsan" }
+    ]
+}

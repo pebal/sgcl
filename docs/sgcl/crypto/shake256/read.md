@@ -33,20 +33,20 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     crypto::shake128 x;
-    x.update("seed");
+    x.update(string("seed").as_span());
     auto first = x.read(16);
     auto next = x.read(16);
     println(encoding::hex::encode(first));
     println(encoding::hex::encode(next));
-    println(encoding::hex::encode(crypto::shake128::of("seed", 32)));
+    println(encoding::hex::encode(crypto::shake128::of(string("seed").as_span(), 32).as_span()));
 }
 ```
 

@@ -3,8 +3,8 @@
 # sgcl::net::mdns::responder::publish, async_publish
 
 ```cpp
-expected<string, io::error> publish(const dns_sd::service& s) const;                                // (1)
-async::task<expected<string, io::error>> async_publish(const dns_sd::service& s) const noexcept;    // (2)
+expected<string, io::error> publish(const dns_sd::service& s) const;                       // (1)
+async::task<expected<string, io::error>> async_publish(const dns_sd::service& s) const;    // (2)
 ```
 
 Publishes a service on the responder (RFC 6763): the PTR of its type (`_http._tcp.local.`) to the instance, the
@@ -36,14 +36,15 @@ Three probes and two announcements on each interface and family.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task
+  is made.
 - (1) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- (2) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

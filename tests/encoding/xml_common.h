@@ -9,7 +9,7 @@
 // pieces; the files of the W3C conformance suite when they are on disk.
 #pragma once
 
-#include "common.h"
+#include <tests/encoding/common.h>
 
 #include <cstdlib>
 #include <fstream>
@@ -61,28 +61,28 @@ namespace xml_test {
         using kind = xml::token::kind;
         switch (t.type()) {
             case kind::start_element: {
-                std::string s = "S " + go_name(t.name().view(), t.namespace_uri().view());
+                std::string s = "S " + go_name(t.name().as_string_view(), t.namespace_uri().as_string_view());
                 for (auto& a : t.attributes()) {
-                    std::string v(a.value.view());
+                    std::string v(a.value.as_string_view());
                     if (go_values) {
                         for (auto& c : v) {
                             c = (c == '\t' || c == '\n' || c == '\r') ? ' ' : c;
                         }
                     }
-                    s += " " + go_name(a.name.view(), a.namespace_uri.view()) + "=" + shown(v);
+                    s += " " + go_name(a.name.as_string_view(), a.namespace_uri.as_string_view()) + "=" + shown(v);
                 }
                 return s;
             }
             case kind::end_element:
-                return "E " + go_name(t.name().view(), t.namespace_uri().view());
+                return "E " + go_name(t.name().as_string_view(), t.namespace_uri().as_string_view());
             case kind::text:
-                return "T " + shown(t.text().view());
+                return "T " + shown(t.text().as_string_view());
             case kind::comment:
-                return "C " + shown(t.text().view());
+                return "C " + shown(t.text().as_string_view());
             case kind::instruction:
-                return "P " + std::string(t.name().view()) + " " + shown(t.text().view());
+                return "P " + std::string(t.name().as_string_view()) + " " + shown(t.text().as_string_view());
             case kind::doctype:
-                return "D " + std::string(t.name().view());
+                return "D " + std::string(t.name().as_string_view());
         }
         return "?";
     }
@@ -194,7 +194,7 @@ namespace xml_test {
             }
             auto doc = xml::parse(string("<TESTCASES>" + text + "</TESTCASES>"));
             if (!doc) {
-                ADD_FAILURE() << catalog << ": " << doc.error().message().view();
+                ADD_FAILURE() << catalog << ": " << doc.error().message().as_string_view();
                 continue;
             }
             // every TEST at any depth of TESTCASES (IBM's nest them)
@@ -211,7 +211,7 @@ namespace xml_test {
                 }
             }
             for (auto& t : found) {
-                auto get = [&](const char* n) { return std::string(t.attribute(n).value_or("").view()); };
+                auto get = [&](const char* n) { return std::string(t.attribute(n).value_or("").as_string_view()); };
                 std::string version = get("VERSION");
                 std::string recommendation = get("RECOMMENDATION");
                 std::string edition = get("EDITION");

@@ -6,7 +6,8 @@
 size_t offset() const noexcept;
 ```
 
-The byte of the source the reading stopped on, counted from 0.
+The byte of the source the reading stopped on, counted from 0. For a render that reached a limit of
+[stencil_options](../stencil_options.md), 0.
 
 ## Parameters
 
@@ -27,8 +28,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

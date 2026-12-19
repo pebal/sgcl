@@ -3,7 +3,7 @@
 # sgcl::txt::match::text
 
 ```cpp
-slice<const char> text() const noexcept;
+string_slice text() const noexcept;
 ```
 
 Returns the whole match as a slice of the text it was found in: the bytes from [begin_at](begin_at.md) to
@@ -27,19 +27,20 @@ None.
 
 ## Notes
 
-The slice holds the text's object: it stays valid after the match, the regex and the string are gone.
+The slice holds the text's object: it stays valid after the match, the regex and the string are gone. A match of no
+width is an empty slice at its place, holding the object too (an empty text has none).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 
 int main() {
     auto m = txt::regex("\\p{Lu}\\w+").find("wczoraj Łódź, dziś Kraków");
-    slice<const char> word = m->text();
+    string_slice word = m->text();
     println("{} ({} bytes)", word, word.size());
 }
 ```

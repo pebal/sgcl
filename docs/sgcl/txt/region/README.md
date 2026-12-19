@@ -3,7 +3,7 @@
 # sgcl::txt::region
 
 ```cpp
-#include "sgcl/txt/locale.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/locale.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     class region;
@@ -39,10 +39,10 @@ from the optional headers of the [display names](../names.md).
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
-#include "sgcl/txt/names/de.h"
-#include "sgcl/txt/names/pl.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
+#include <sgcl/txt/names/de.h>
+#include <sgcl/txt/names/pl.h>
 
 using namespace sgcl;
 

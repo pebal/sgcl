@@ -13,7 +13,7 @@ ctx = None
 if len(sys.argv) > 3 and sys.argv[2] == "tls":
     ctx = ssl.create_default_context(cafile=sys.argv[3])
     ctx.check_hostname = False
-M = imaplib.IMAP4("127.0.0.1", port, timeout=10)
+M = imaplib.IMAP4("127.0.0.1", port, timeout=30)
 if ctx:
     print("starttls", M.starttls(ssl_context=ctx)[0])
 print("caps", " ".join(sorted(M.capabilities)))
@@ -58,7 +58,7 @@ print("uid_fetch", typ, data[0].decode())
 # IDLE: another connection appends, this one hears EXISTS
 def deliver():
     time.sleep(0.3)
-    N = imaplib.IMAP4("127.0.0.1", port, timeout=10)
+    N = imaplib.IMAP4("127.0.0.1", port, timeout=30)
     if ctx:
         N.starttls(ssl_context=ctx)
     N.login("alice", "secret")
@@ -67,7 +67,7 @@ def deliver():
 if hasattr(M, "idle"):
     t = threading.Thread(target=deliver)
     t.start()
-    with M.idle(duration=5) as idler:
+    with M.idle(duration=30) as idler:   # ended by the delivery; 30 s a net
         for response in idler:
             print("idle", response[0], response[1][0].decode() if response[1] else "")
             break

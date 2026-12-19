@@ -3,7 +3,7 @@
 # sgcl::txt::merge_result
 
 ```cpp
-#include "sgcl/txt/diff.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/diff.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     struct merge_result {
@@ -13,7 +13,7 @@ namespace sgcl::txt {
 }
 ```
 
-**Requires [rooted](../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::txt::merge_result` is what [merge3](merge3.md) returns.
 
@@ -27,8 +27,8 @@ namespace sgcl::txt {
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

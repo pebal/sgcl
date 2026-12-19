@@ -3,7 +3,7 @@
 # sgcl::codec::codec_category
 
 ```cpp
-#include "sgcl/codec/error.h"   // or "sgcl/codec.h"
+#include <sgcl/codec/error.h>   // or <sgcl/codec.h>
 
 namespace sgcl::codec {
     const std::error_category& codec_category() noexcept;
@@ -36,8 +36,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

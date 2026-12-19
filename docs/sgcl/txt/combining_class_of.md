@@ -3,7 +3,7 @@
 # sgcl::txt::combining_class_of
 
 ```cpp
-#include "sgcl/txt/normalize.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/normalize.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     inline constexpr /* unspecified */ combining_class_of {};   // called as combining_class_of(c)
@@ -44,8 +44,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

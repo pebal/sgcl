@@ -29,8 +29,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -38,7 +38,7 @@ struct person {
     string name;
     int age = 0;
 
-    void describe(encoding::field_list& f) {
+    void describe(field_list& f) {
         f.add("name", name);
         f.add("age", age);
     }

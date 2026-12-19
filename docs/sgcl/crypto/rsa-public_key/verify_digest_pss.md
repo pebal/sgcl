@@ -3,11 +3,10 @@
 # sgcl::crypto::rsa::public_key::verify_digest_pss
 
 ```cpp
-[[nodiscard]] bool verify_digest_pss(hash_id id, const slice<const byte>& digest,    // (1)
-                                 const slice<const byte>& signature) const;
-[[nodiscard]] bool verify_digest_pss(hash_id id, const slice<const byte>& digest,    // (2)
-                                 const slice<const byte>& signature,
-                                 size_t salt_length) const;
+[[nodiscard]] bool verify_digest_pss(hash_id id, span<const byte> digest,                  // (1)
+                                 span<const byte> signature) const;
+[[nodiscard]] bool verify_digest_pss(hash_id id, span<const byte> digest,                  // (2)
+                                 span<const byte> signature, size_t salt_length) const;
 ```
 
 Checks that `signature` is a PSS signature (RFC 8017 §8.1, JWS's PS256) of `digest` under this key, MGF1 over the same
@@ -46,8 +45,8 @@ Linear in the bits of the modulus times the bits of e, as [verify_digest](verify
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

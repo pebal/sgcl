@@ -3,7 +3,7 @@
 # sgcl::holds_alternative (sgcl::variant)
 
 ```cpp
-#include "sgcl/core/variant.h"   // or "sgcl/core.h"
+#include <sgcl/core/variant.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     template<class T, class... Ts>
@@ -36,8 +36,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

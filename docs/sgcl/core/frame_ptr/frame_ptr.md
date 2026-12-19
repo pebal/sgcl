@@ -11,10 +11,12 @@ frame_ptr(const frame_ptr&) = delete;          // (4)
 
 1. An empty `frame_ptr`: `false`, `done()`.
 2. Takes the coroutine's frame over: the frame passes from the state `managed_frame::operator new` left it in, owned
-   like the object of a `unique_ptr`, to a `root_ptr`, and the promise's `self` is set to the frame. `h` must be the
+   like the object of a `unique_ptr`, to this `frame_ptr` (a word the collector traces, or a cell in unmanaged
+   memory: [How it works](README.md#how-it-works)), and the promise's `self` is set to the frame. `h` must be the
    handle of a coroutine whose promise derives from `managed_frame`, and no other `frame_ptr` may have taken that
    frame; the place to call it is the promise's `get_return_object`, with
-   `std::coroutine_handle<Promise>::from_promise(*this)`.
+   `std::coroutine_handle<Promise>::from_promise(*this)`. A frame the library did not allocate (not in the managed
+   heap: a promise whose own `operator new` hides `managed_frame`'s) ends the program, with one line on stderr.
 3. Takes the frame and the handle of `o` over; `o` is empty after.
 4. Not copyable: a coroutine has one owner.
 
@@ -27,7 +29,7 @@ frame_ptr(const frame_ptr&) = delete;          // (4)
 
 ## Complexity
 
-Constant: (2) takes a root cell for the frame.
+Constant: (2) and (3) take a root cell only in unmanaged memory.
 
 ## Exceptions
 
@@ -36,8 +38,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <coroutine>
 #include <utility>
 

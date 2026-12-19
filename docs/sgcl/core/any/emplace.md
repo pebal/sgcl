@@ -43,8 +43,8 @@ The old value is destroyed before the new one is constructed: if the constructio
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

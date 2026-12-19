@@ -3,9 +3,8 @@
 # sgcl::io::buffered_reader::read_until, async_read_until
 
 ```cpp
-expected<optional<slice<const char>>, error> read_until(char delimiter) const;    // (1)
-async::task<expected<optional<slice<const char>>, error>>
-async_read_until(char delimiter) const noexcept;                                  // (2)
+expected<optional<string_slice>, error> read_until(char delimiter) const;                       // (1)
+async::task<expected<optional<string_slice>, error>> async_read_until(char delimiter) const;    // (2)
 ```
 
 Reads up to and including the next `delimiter` and returns the token as a slice of the reader's block. The token
@@ -34,19 +33,21 @@ The token; an empty `optional` at the end of the stream; or the error:
 
 ## Complexity
 
-Linear in the length of the token: a `memchr` over the block, a read of the stream per block.
+Linear in the length of the token: for `'\n'` a mask of 64 bytes kept between calls (`memchr` for a tail under 64
+bytes), for any other byte a `memchr` over the block; a read of the stream per block.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task is made.
 - (1) What the read of the stream underneath throws: a [file](../file/read.md)'s `std::system_error` when the
   reactor's thread cannot be started.
-- (2) None. What the read throws is the task's: its `co_await` rethrows it.
+- (2) What the read throws is the task's: its `co_await` rethrows it.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

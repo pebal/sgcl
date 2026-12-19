@@ -14,7 +14,18 @@ none), folded at 78 characters, the body with each part's transfer encoding, CRL
 2. As `o` says ([write_options](../email-write_options.md)): 8bit content, UTF-8 in the head, the Bcc or not.
 
 A boundary is drawn at random for each multipart that has none and checked against what is written inside it; a
-parsed multipart keeps its own when the content does not hold it.
+parsed multipart keeps its own when the content does not hold it. The boundaries are checked in one pass over the
+text, and a boundary found inside is drawn again and the message written again, eight times at most.
+
+Every level of the parts is written, however deep the program nested them, by a stack of the writer's own and not
+a call a level; [parse](parse.md) refuses nesting past [limits](../email-limits.md)`::max_depth` (32 by default), so
+a message nested deeper reads back only under a limit raised to take it.
+
+A line of a field is never longer than the 998 characters of RFC 5322 §2.1.1. In an unstructured field (Subject and
+the like) a word longer than a line holds goes as RFC 2047 encoded words, each of at most 75 characters, which a
+reader joins back: [subject](subject.md) of the message parsed is the same text. In the other fields — the
+addresses, Message-ID, References, the Content-* fields and the rest written as they are — such a word cannot be
+written, and is refused. A field read by [parse](parse.md) is written as it came.
 
 ## Parameters
 
@@ -32,20 +43,21 @@ Linear in the size of the message.
 
 ## Exceptions
 
-None.
+`invalid_argument` for a field other than an unstructured one with a word that does not fit a line of 998
+characters.
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
-#include "sgcl/time.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 
 
 int main() {
-    encoding::email m("a@example.com", "b@example.com", "Hi", "Treść");
+    encoding::email m("a@example.com", {"b@example.com"}, "Hi", "Treść");
     m.set_date(time::datetime::from_unix(1791203400, time::zone::utc()));
     m.set_message_id("1@example.com");
 
@@ -70,6 +82,34 @@ Content-Type: text/plain; charset=utf-8
 Content-Transfer-Encoding: 8bit
 
 Treść
+```
+
+```cpp
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
+
+using namespace sgcl;
+
+int main() {
+    encoding::email m("a@example.com", {"b@example.com"}, "Hi", "body");
+    m.set_subject(string(1200, 'a'));
+    auto back = encoding::email::parse(m.to_string()).value();
+    println("{}", back.subject() == m.subject());
+
+    m.set_message_id(string::concat(string(1200, 'a'), "@example.com"));
+    try {
+        println("{}", m.to_string().size());
+    } catch (const invalid_argument& e) {
+        println(e.what());
+    }
+}
+```
+
+Output:
+
+```text
+true
+sgcl::encoding::email: a header field with a word that does not fit a line of 998 characters
 ```
 
 ## See also

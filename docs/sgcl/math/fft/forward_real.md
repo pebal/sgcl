@@ -3,8 +3,8 @@
 # sgcl::math::fft::forward_real
 
 ```cpp
-void forward_real(const slice<const double>& in, const slice<std::complex<double>>& out) const;    // (1)
-void forward_real(const slice<const float>& in, const slice<std::complex<float>>& out) const;      // (2)
+void forward_real(span<const double> in, span<complex<double>> out) const;    // (1)
+void forward_real(span<const float> in, span<complex<float>> out) const;      // (2)
 ```
 
 The forward transform of n real numbers: their coefficients of the frequencies 0 … n/2, n/2 + 1 of them, into `out`.
@@ -37,9 +37,9 @@ O(n log n), about half of [forward](forward.md)'s for an even n.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 #include <cmath>
 #include <complex>
@@ -52,7 +52,7 @@ int main() {
     for (int i : range(8)) {
         samples.push_back(1 + std::cos(2 * 3.141592653589793 * 2 * i / 8));
     }
-    vector<std::complex<double>> spectrum(5);
+    vector<math::complex<double>> spectrum(5);
     math::fft(8).forward_real(samples, spectrum);
     for (auto c : spectrum) {
         println("{:.3f}", std::abs(c));

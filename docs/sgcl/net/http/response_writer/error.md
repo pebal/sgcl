@@ -3,8 +3,8 @@
 # sgcl::net::http::response_writer::error
 
 ```cpp
-void error(int code);                           // (1)
-void error(int code, const string& message);    // (2)
+void error(int code);                         // (1)
+void error(int code, string_view message);    // (2)
 ```
 
 Answers with an error, Go's `http.Error`: sets the status and writes a line of text as the body, in place of what was
@@ -12,7 +12,8 @@ buffered, with `Content-Type: text/plain; charset=utf-8` and `X-Content-Type-Opt
 handler set is dropped.
 
 1. The line is the status's [reason](../reason.md): `Not Found` for 404.
-2. The line is `message`.
+2. The line is `message`, read where it lies (a [string_view](../../../core/aliases.md), which every text converts
+   to) and copied into the body.
 
 After the head has gone, the status and the fields stay as sent and the line is added to the body; after the
 response has ended, nothing is.
@@ -39,10 +40,10 @@ Linear in the size of the message.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

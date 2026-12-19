@@ -3,7 +3,7 @@
 # sgcl::generator\<T\>::promise_type
 
 ```cpp
-#include "sgcl/core/generator.h"   // or "sgcl/core.h"
+#include <sgcl/core/generator.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     template<class T>
@@ -14,7 +14,7 @@ namespace sgcl {
 }
 ```
 
-**Requires [rooted](rooted/README.md) outside a stack or a managed object.**
+**Requires [box](box/README.md) outside a stack or a managed object.**
 
 The promise of a generator's coroutine: what the compiler finds through the return type `generator<T>` of a
 coroutine function, constructs in the frame and calls at the coroutine's points of suspension. A program does not
@@ -28,6 +28,8 @@ managed heap and its words are roots while the generator holds it.
 - `co_yield v` moves `v` into `value` and suspends; the coroutine ends with `co_return;` or by falling off its end,
   and may not `co_return` a value.
 - An exception that leaves the coroutine is kept in `error`, and `next()` rethrows it.
+- `co_await` does not compile in the coroutine: `await_transform` is deleted for every awaiter, so a sleep, a channel
+  or a task cannot be awaited where nothing would resume the frame but `next()`; `co_yield` is not affected.
 
 ## Member objects
 
@@ -38,8 +40,8 @@ managed heap and its words are roots while the generator holds it.
 
 ## Member functions
 
-Each is called by the compiler, none by the program; all but `yield_value` are `noexcept`, and `yield_value` is
-`noexcept` when the move of `T` is.
+Each is called by the compiler, none by the program; all but `yield_value` and the deleted `await_transform` are
+`noexcept`, and `yield_value` is `noexcept` when the move of `T` is.
 
 | Function | Description |
 |---|---|
@@ -49,12 +51,13 @@ Each is called by the compiler, none by the program; all but `yield_value` are `
 | `yield_value` | takes the value by value, `value.emplace(std::move(v))`, then suspends |
 | `return_void` | `co_return;` and the end of the body |
 | `unhandled_exception` | `error = std::current_exception()` |
+| `await_transform` | deleted: a `co_await` in the coroutine does not compile |
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <type_traits>
 
 using namespace sgcl;

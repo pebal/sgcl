@@ -4,7 +4,7 @@
 
 ```cpp
 bool ends_with(const searcher_type& pattern) const noexcept;    // (1)
-bool ends_with(const string& pattern) const noexcept;           // (2)
+bool ends_with(string_view pattern) const noexcept;             // (2)
 ```
 
 Checks whether the text ends with a pattern, by the same equality and the same boundaries as [find](find.md), with
@@ -14,7 +14,7 @@ as long as it is — so there is a single element it can begin at, and finding i
 length rather than over the text's.
 
 1. A pattern weighed once; one of another collator is weighed again with the text's own.
-2. A pattern as text, weighed on the call.
+2. A pattern as text, only read: weighed on the call into memory the thread lends, and not kept.
 
 ## Parameters
 
@@ -39,8 +39,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

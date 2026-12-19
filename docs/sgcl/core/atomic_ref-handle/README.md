@@ -3,7 +3,7 @@
 # sgcl::atomic_ref\<H\>
 
 ```cpp
-#include "sgcl/core/atomic_ref.h"   // or "sgcl/core.h"
+#include <sgcl/core/atomic_ref.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     template<req::handle H>
@@ -14,13 +14,13 @@ namespace sgcl {
 `sgcl::atomic_ref<H>` is the atomic view of a handle ([req::handle](../req/handle.md): a [string](../string/README.md),
 `io::file`, `net::connection`, `async::channel`, every public type that is one tracked word to the object inside)
 that lives somewhere already: the operations of [atomic\<H\>](../atomic-handle/README.md) on the handle's word, with the
-handle on the outside. It serves a handle that is a member of a managed object, or the one a [rooted](../rooted/README.md)
-handle holds (`static rooted<io::file> log(...); atomic_ref a(*log);`), replaced by one thread while others read
+handle on the outside. It serves a handle that is a member of a managed object, or the one a [box](../box/README.md)
+holds (`static box<io::file> log(...); atomic_ref a(*log);`), replaced by one thread while others read
 it. The compare-exchanges compare the object, not its contents, as those of `atomic<H>` do.
 
 ## Rules
 
-- The handle referred to lives where it may (a stack, a managed object, inside a `rooted`), and outlives every
+- The handle referred to lives where it may (a stack, a managed object, inside a `box`), and outlives every
   `atomic_ref` to it: it must not be moved or destroyed while a view of it exists. The `atomic_ref` itself is a
   plain reference and may live anywhere, like `std::atomic_ref`.
 - While any `atomic_ref` to a handle exists, the handle is accessed only through `atomic_ref`s, as with
@@ -74,12 +74,12 @@ atomic_ref(T&) -> atomic_ref<T>;
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
-static rooted<string> current_host(string("localhost"));  // a global, read by every thread
+static box<string> current_host(string("localhost"));  // a global, read by every thread
 
 int main() {
     vector<thread> readers;
@@ -112,5 +112,5 @@ Output:
 
 - [atomic\<H\>](../atomic-handle/README.md): the same operations on a handle declared atomic
 - [atomic_ref\<tracked_ptr\<T\>\>](../atomic_ref-tracked_ptr/README.md): the atomic view of a tracked pointer
-- [req::handle](../req/handle.md), [rooted](../rooted/README.md), [string](../string/README.md)
+- [req::handle](../req/handle.md), [box](../box/README.md), [string](../string/README.md)
 - [sgcl::atomic_ref\<T\>](../atomic_ref.md)

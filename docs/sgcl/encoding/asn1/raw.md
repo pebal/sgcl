@@ -3,7 +3,7 @@
 # sgcl::encoding::asn1::raw
 
 ```cpp
-static asn1 raw(tag_class c, uint32_t number, bool constructed, const slice<const byte>& content);
+static asn1 raw(tag_class c, uint32_t number, bool constructed, span<const byte> content);
 ```
 
 An element of any tag over the content given: a type the other functions do not name (a REAL, a
@@ -30,13 +30,15 @@ Linear in the size of the content.
 
 ## Exceptions
 
-`invalid_argument` for a number of 2^28 or more and for an element DER does not allow, with the reason.
+`invalid_argument` for a number of 2^28 or more and for an element DER does not allow, with the reason. A SET
+inside it is taken in the order given, as [parse](parse.md) takes it (BER's protocols, LDAP among them, write a SET
+OF in any order); [set](set.md) and [set_of](set_of.md) write DER's order.
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

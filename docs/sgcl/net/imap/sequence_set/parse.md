@@ -3,11 +3,11 @@
 # sgcl::net::imap::sequence_set::parse
 
 ```cpp
-static optional<sequence_set> parse(const string& text) noexcept;       // (1)
-static optional<sequence_set> parse(std::string_view text) noexcept;    // (2)
+static optional<sequence_set> parse(string_view text) noexcept;
 ```
 
-Reads a sequence set: numbers (1 to 2³² − 1) or `*`, ranges with `:`, separated by `,`; or `$`.
+Reads a sequence set: numbers (1 to 2³² − 1) or `*`, ranges with `:`, separated by `,`; or `$`. The text is given as
+a [string_view](../../../core/aliases.md), which every text converts to, and read where it lies.
 
 ## Parameters
 
@@ -30,8 +30,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/imap.h"
+#include <sgcl/io.h>
+#include <sgcl/net/imap.h>
 
 using namespace sgcl;
 

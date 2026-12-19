@@ -5,12 +5,22 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "array_base.h"
-#include "child_pointers.h"
-#include "header_slab.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
 
-namespace sgcl::detail {
+#include <sgcl/core/detail/child_pointers.h>
+#include <sgcl/core/detail/header_slab.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/detail/types.h>
+
+#include <atomic>
+#include <cstddef>
+#include <type_traits>
+#include <typeinfo>
+
+namespace sgcl::inline v1::detail {
     struct SharedHolder;   // tracked_ptr.h
+    struct ExpiryNode;     // expiry_node.h
 
     // What a Metadata is made of: constants only, one row per type
     // (page_info.h: private_metadata, a constexpr static of the type) or
@@ -18,6 +28,30 @@ namespace sgcl::detail {
     // string_data.h, and the buffers, maker.h), made into the Metadata by one function for all of
     // them (a constructor per type was ~330 bytes of code each).
     struct TypeConstants {
+        // ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+        static void _abi_layout() noexcept {
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Winvalid-offsetof"
+            static_assert(sizeof(TypeConstants) == 56);
+            static_assert(alignof(TypeConstants) == 8);
+            static_assert(offsetof(TypeConstants, destroy) == 0);
+            static_assert(offsetof(TypeConstants, free) == 8);
+            static_assert(offsetof(TypeConstants, type) == 16);
+            static_assert(offsetof(TypeConstants, object_size) == 24);
+            static_assert(offsetof(TypeConstants, header_size) == 32);
+            static_assert(offsetof(TypeConstants, object_count) == 40);
+            static_assert(offsetof(TypeConstants, is_array) == 44);
+            static_assert(offsetof(TypeConstants, pool_allocated) == 45);
+            static_assert(offsetof(TypeConstants, is_weak_cell) == 46);
+            static_assert(offsetof(TypeConstants, is_cell_block) == 47);
+            static_assert(offsetof(TypeConstants, is_root_holder) == 48);
+            static_assert(offsetof(TypeConstants, is_string) == 49);
+            static_assert(offsetof(TypeConstants, is_expiry_node) == 50);
+#pragma GCC diagnostic pop
+        }
+#endif
+        // ABI layout end
         void (*destroy)(void*) noexcept;
         void (*free)(Page*) noexcept;
         const std::type_info* type;
@@ -30,6 +64,7 @@ namespace sgcl::detail {
         bool is_cell_block;
         bool is_root_holder;
         bool is_string;
+        bool is_expiry_node;
 #if defined(SGCL_ASAN)
         size_t user_size;   // sizeof the type; object_size is its slot with the redzone (page_info.h: SlotSize)
 #endif
@@ -47,8 +82,26 @@ namespace sgcl::detail {
     // the record is data, and the functions that fill it take its
     // address, one for all the types. Constant-initialized (the slots
     // null, the number 0), so a use from a global's initializer in any
-    // translation unit is ordered with nothing (pull request #13).
+    // translation unit is ordered with nothing (a defect reported from
+    // outside: such a use found a record not made yet).
     struct TypeRecord {
+        // ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+        static void _abi_layout() noexcept {
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Winvalid-offsetof"
+            static_assert(sizeof(TypeRecord) == 88);
+            static_assert(alignof(TypeRecord) == 8);
+            static_assert(offsetof(TypeRecord, slot) == 0);
+            static_assert(offsetof(TypeRecord, metadata) == 8);
+            static_assert(offsetof(TypeRecord, child_pointers) == 16);
+            static_assert(offsetof(TypeRecord, constants) == 24);
+            static_assert(offsetof(TypeRecord, may_contain_tracked) == 80);
+            static_assert(offsetof(TypeRecord, conservative) == 81);
+#pragma GCC diagnostic pop
+        }
+#endif
+        // ABI layout end
         std::atomic<unsigned> slot = {0};                       // the type's number, 0 until the first allocation of the type on any thread (thread.h: _slot_index)
         std::atomic<Metadata*> metadata = {nullptr};            // the type's Metadata, set once
         std::atomic<ChildPointers*> child_pointers = {nullptr}; // the type's pointer map, set once
@@ -62,10 +115,38 @@ namespace sgcl::detail {
     // functions, the slab of its page headers, the size and count of its
     // objects, the kinds the collector treats apart, and for a pool type
     // the buffer of its emptied pages. The last three
-    // fields are the collector's: the list of the type's pages emptied by
-    // a cycle, on the way back to the allocators (collector.h:
-    // _release_unused_pages).
+    // fields are the releaser's: the list of the type's pages emptied by
+    // a cycle, on the way back to the allocators and the heap (collector.h:
+    // PageReleaser).
     struct Metadata {
+        // ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+        static void _abi_layout() noexcept {
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Winvalid-offsetof"
+            static_assert(sizeof(Metadata) == 96);
+            static_assert(alignof(Metadata) == 8);
+            static_assert(offsetof(Metadata, destroy) == 8);
+            static_assert(offsetof(Metadata, free) == 16);
+            static_assert(offsetof(Metadata, header_slab) == 24);
+            static_assert(offsetof(Metadata, object_size) == 32);
+            static_assert(offsetof(Metadata, object_count) == 40);
+            static_assert(offsetof(Metadata, is_array) == 44);
+            static_assert(offsetof(Metadata, pool_allocated) == 45);
+            static_assert(offsetof(Metadata, is_weak_cell) == 46);
+            static_assert(offsetof(Metadata, is_cell_block) == 47);
+            static_assert(offsetof(Metadata, is_root_holder) == 48);
+            static_assert(offsetof(Metadata, is_string) == 49);
+            static_assert(offsetof(Metadata, is_expiry_node) == 50);
+            static_assert(offsetof(Metadata, type_info) == 56);
+            static_assert(offsetof(Metadata, pages_buffer) == 64);
+            static_assert(offsetof(Metadata, empty_page) == 72);
+            static_assert(offsetof(Metadata, next) == 80);
+            static_assert(offsetof(Metadata, used) == 88);
+#pragma GCC diagnostic pop
+        }
+#endif
+        // ABI layout end
         // The constants of the type T (its size and count, its destroy and
         // free functions, the kinds the collector treats apart)
         template<class T>
@@ -75,7 +156,8 @@ namespace sgcl::detail {
             return {Info::get_destroy_function(), Info::Allocator::free, &typeid(T), Info::SlotSize, Info::HeaderSize,
                     (unsigned)Info::ObjectCount, Info::IsArray, Info::Allocator::IsPoolAllocator::value,
                     std::is_same_v<Type, WeakCell>, std::is_same_v<Type, CellBlock>,
-                    std::is_same_v<Type, SharedHolder> || std::is_same_v<Type, CellBlock>, Info::IsString
+                    std::is_same_v<Type, SharedHolder> || std::is_same_v<Type, CellBlock>, Info::IsString,
+                    std::is_same_v<Type, ExpiryNode>
 #if defined(SGCL_ASAN)
                   , Info::ObjectSize
 #endif
@@ -97,20 +179,7 @@ namespace sgcl::detail {
         // it by a CAS from null; the losers delete theirs, which nothing has
         // seen. The acquire pairs with the winner's release: the Metadata
         // is whole.
-        SGCL_NOINLINE static Metadata& of_pool(std::atomic<Metadata*>& published, const TypeConstants& c) {
-            auto m = published.load(std::memory_order_acquire);
-            if (m) {
-                return *m;
-            }
-            auto mine = make(c, *ChildPointers::make(false, c.object_size, *c.type, false));
-            if (published.compare_exchange_strong(m, mine, std::memory_order_acq_rel, std::memory_order_acquire)) {
-                return *mine;
-            }
-            delete &mine->child_pointers;
-            delete mine->header_slab;
-            delete mine;
-            return *m;
-        }
+        SGCL_API SGCL_NOINLINE static Metadata& of_pool(std::atomic<Metadata*>& published, const TypeConstants& c);
 
         // The Metadata of a type, published in its record on the type's
         // first use on any thread, with the type's pointer map. Cold: once
@@ -126,19 +195,7 @@ namespace sgcl::detail {
         // drop, and no thread ever waits on another; at most one spare
         // per racing thread, at the type's first use only. The acquire
         // pairs with the winner's release: the Metadata is whole.
-        SGCL_NOINLINE static Metadata& of_type(TypeRecord& r) {
-            auto m = r.metadata.load(std::memory_order_acquire);
-            if (m) {
-                return *m;
-            }
-            auto mine = make(r.constants, ChildPointers::of_type(r));
-            if (r.metadata.compare_exchange_strong(m, mine, std::memory_order_acq_rel, std::memory_order_acquire)) {
-                return *mine;
-            }
-            delete mine->header_slab;
-            delete mine;
-            return *m;
-        }
+        SGCL_API SGCL_NOINLINE static Metadata& of_type(TypeRecord& r);
 
         SGCL_INLINE_HOT Metadata(const TypeConstants& c, ChildPointers& cp, HeaderSlab* slab) noexcept
         : child_pointers(cp)
@@ -153,6 +210,7 @@ namespace sgcl::detail {
         , is_cell_block(c.is_cell_block)
         , is_root_holder(c.is_root_holder)
         , is_string(c.is_string)
+        , is_expiry_node(c.is_expiry_node)
         , type_info(*c.type)
 #if defined(SGCL_ASAN)
         , user_size(c.user_size)
@@ -172,34 +230,14 @@ namespace sgcl::detail {
         const bool is_cell_block;    // cell_block.h: the pages of the blocks of cells, traced by a map that stays full and released by state
         const bool is_root_holder;   // a SharedHolder (tracked_ptr.h: the object under a to_shared) or a CellBlock (cell_block.h: the cells of the root_ptrs): a root by state, never the target of a tracked_ptr, so a word naming one (the word of a shared_ptr's holder or of a root_ptr inside a managed object) is data (collector.h: _mark_childs)
         const bool is_string;        // string_data.h: the object holds a string's characters; a slice of the whole of one becomes the string (string.h)
+        const bool is_expiry_node;   // expiry_node.h: the pages the collector's walk for the expiry queues visits (in the padding: no size changes)
         const std::type_info& type_info;
 #if defined(SGCL_ASAN)
         const size_t user_size;   // sizeof the type, the bytes a slot has unpoisoned while its object lives (TypeConstants)
 #endif
-        std::atomic<Page*> pages_buffer = {nullptr};   // a pool type's emptied pages, sorted, for the allocators of every thread to refill from (object_pool_allocator_base.h, under its _buffers_mutex)
+        std::atomic<Page*> pages_buffer = {nullptr};   // a pool type's emptied pages, sorted, for the allocators of every thread to refill from (object_pool_allocator_base.h, under its buffers_mutex)
         Page* empty_page = {nullptr};
         Metadata* next = {nullptr};
         bool used = {false};
     };
-
-    // The pointer map of a type, published in its record on first use, by
-    // a CAS from null like the Metadata (Metadata::of_type, which names
-    // it, and the ArrayMetadata of the type's buffers, array_metadata.h):
-    // a loser deletes its own map, which nothing has seen
-    inline ChildPointers& ChildPointers::of_type(TypeRecord& r) {
-        auto p = r.child_pointers.load(std::memory_order_acquire);
-        if (p) {
-            return *p;
-        }
-#if defined(SGCL_ASAN)
-        auto mine = make(r.may_contain_tracked, r.constants.user_size, *r.constants.type, r.conservative);   // the object's words, not the redzone's
-#else
-        auto mine = make(r.may_contain_tracked, r.constants.object_size, *r.constants.type, r.conservative);
-#endif
-        if (r.child_pointers.compare_exchange_strong(p, mine, std::memory_order_acq_rel, std::memory_order_acquire)) {
-            return *mine;
-        }
-        delete mine;
-        return *p;
-    }
 }

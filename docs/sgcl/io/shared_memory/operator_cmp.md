@@ -31,17 +31,17 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::shared_memory::remove("sgcl-example-cmp");
+    io::shared_memory::remove("sgcl-example-cmp");
     io::shared_memory made = io::shared_memory::create("sgcl-example-cmp", 64);
     io::shared_memory copy = made;
     io::shared_memory opened = io::shared_memory::open("sgcl-example-cmp");
     println("{} {}", copy == made, opened != made);
-    (void)io::shared_memory::remove("sgcl-example-cmp");
+    io::shared_memory::remove("sgcl-example-cmp");
 }
 ```
 

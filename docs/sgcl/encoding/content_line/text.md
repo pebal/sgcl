@@ -3,8 +3,8 @@
 # sgcl::encoding::content_line::text
 
 ```cpp
-static content_line text(const string& name, const string& text) noexcept;    // (1)
-string text() const noexcept;                                                 // (2)
+static content_line text(string_view name, string_view text) noexcept;    // (1)
+string text() const noexcept;                                             // (2)
 ```
 
 1. A line of a TEXT value: `\\`, `;`, `,` and line breaks escaped (`\n`), as SUMMARY, DESCRIPTION, NOTE are
@@ -34,8 +34,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

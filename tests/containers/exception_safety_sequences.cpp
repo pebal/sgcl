@@ -10,7 +10,7 @@
 // page says in Exceptions: the strong guarantee where the page gives it
 // for that kind of throw, else the basic one (every element alive is the
 // container's or an argument's, none read after its end).
-#include "tests/containers/exception_safety.h"
+#include <tests/containers/exception_safety.h>
 
 #include <iterator>
 #include <numeric>

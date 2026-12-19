@@ -3,11 +3,15 @@
 # sgcl::encoding::json::erase
 
 ```cpp
-json erase(const string& key) const noexcept;
+json erase(string_view key) const noexcept;                      // (1)
+json erase(std::same_as<std::nullptr_t> auto) const = delete;    // (2)
 ```
 
 A new value: the object without the member under `key`, the others in their order. When there is no such member,
 or the value is not an object, this value itself. This value stays as it was.
+
+2. Deleted: `nullptr` does not compile, which would otherwise reach the key's view: the keys are text, and a null
+   pointer is none.
 
 ## Parameters
 
@@ -30,8 +34,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

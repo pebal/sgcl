@@ -3,7 +3,7 @@
 # sgcl::encoding::email::write_options
 
 ```cpp
-#include "sgcl/encoding/email.h"   // or "sgcl/encoding.h"
+#include <sgcl/encoding/email.h>   // or <sgcl/encoding.h>
 
 namespace sgcl::encoding {
     class email {
@@ -33,19 +33,19 @@ by name; the forms without it write for 7 bits, the Bcc included.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 
 int main() {
-    encoding::email m("Łucja <lucja@example.pl>", "b@example.com", "Zażółć", "x");
+    encoding::email m("Łucja <lucja@example.pl>", {"b@example.com"}, "Zażółć", "x");
     encoding::email::write_options o;
     o.allow_utf8 = true;
     auto text = m.to_string(o);
-    println("{}", text.view().find("Subject: Zażółć") != std::string_view::npos);
-    println("{}", m.to_string().view().find("Subject: =?utf-8?b?") != std::string_view::npos);
+    println("{}", text.as_string_view().find("Subject: Zażółć") != std::string_view::npos);
+    println("{}", m.to_string().as_string_view().find("Subject: =?utf-8?b?") != std::string_view::npos);
 }
 ```
 

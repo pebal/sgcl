@@ -3,7 +3,7 @@
 # sgcl::txt::truncate
 
 ```cpp
-#include "sgcl/txt/segment.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/segment.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     string truncate(const string& text, size_t width, const string& ellipsis);    // (1)
@@ -43,8 +43,8 @@ Linear in the length of the text.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

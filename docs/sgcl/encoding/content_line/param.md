@@ -3,14 +3,18 @@
 # sgcl::encoding::content_line::params, param
 
 ```cpp
-slice<const parameter> params() const noexcept;                             // (1)
-optional<string> param(const string& name) const noexcept;                  // (2)
-string param(const string& name, const string& fallback) const noexcept;    // (3)
+slice<const parameter> params() const noexcept;                                   // (1)
+optional<string> param(string_view name) const noexcept;                          // (2)
+string param(string_view name, const string& fallback) const noexcept;            // (3)
+optional<string> param(std::same_as<std::nullptr_t> auto) const = delete;         // (4)
+string param(std::same_as<std::nullptr_t> auto, const string&) const = delete;    // (5)
 ```
 
 1. The [parameters](../content_line-parameter.md) in order.
 2. The first value of the parameter of the name (in any case), or `nullopt`.
 3. The same, or `fallback`.
+- (4–5) Deleted: `nullptr` does not compile, which would otherwise reach the key's view: the keys are text, and a null
+  pointer is none.
 
 ## Parameters
 
@@ -21,11 +25,14 @@ string param(const string& name, const string& fallback) const noexcept;    // (
 
 ## Return value
 
-The parameters, or the value.
+- (1) The parameters, a [slice](../../core/slice/README.md) of the buffer they lie in, nothing copied: they live as long
+  as any slice of them, after the line is gone; a line [with_group](with_param.md) made shares them.
+- (2–3) The value.
 
 ## Complexity
 
-(1) Constant; (2–3) linear in the parameters.
+- (1) Constant.
+- (2–3) Linear in the parameters.
 
 ## Exceptions
 
@@ -34,8 +41,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

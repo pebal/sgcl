@@ -3,7 +3,7 @@
 # sgcl::slog::syslog::options
 
 ```cpp
-#include "sgcl/slog/syslog.h"   // or "sgcl/slog.h"
+#include <sgcl/slog/syslog.h>   // or <sgcl/slog.h>
 
 namespace sgcl::slog {
     class syslog {
@@ -20,7 +20,7 @@ namespace sgcl::slog {
 }
 ```
 
-**Requires [rooted](../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::slog::syslog::options` is what a [syslog](syslog/README.md) handler writes its messages with: a plain struct,
 filled by designated initializers: `{.app_name = "api", .octet_counting = true}`.
@@ -30,8 +30,8 @@ filled by designated initializers: `{.app_name = "api", .octet_counting = true}`
 | Member | Description |
 |---|---|
 | `facility` | the facility of every message ([syslog::facility](syslog-facility.md)); `user` by default |
-| `app_name` | RFC 5424's APP-NAME, RFC 3164's TAG; empty, the default: the program's name, the base of `args()[0]` |
-| `hostname` | the HOSTNAME; empty, the default: the system's, `-` when it has none |
+| `app_name` | RFC 5424's APP-NAME, RFC 3164's TAG; empty, the default: the program's name, the base of `args()[0]`. A byte outside printable US-ASCII, or a space, written as `_` (for the TAG `:`, `[` and `]` too), cut at 48 characters (the TAG at 32) |
+| `hostname` | the HOSTNAME; empty, the default: the system's, `-` when it has none. A byte outside printable US-ASCII, or a space, written as `_`, cut at 255 characters |
 | `format` | RFC 5424 or RFC 3164 ([syslog::format](syslog-format.md)); `automatic` by default: RFC 3164 for [local](syslog/local.md), RFC 5424 for a writer |
 | `octet_counting` | the framing of a stream, the length and a space before each message (RFC 6587, RFC 5425): for TCP and TLS; `false` by default |
 | `structured_data_id` | non-empty: the attributes as RFC 5424 SD-PARAMs under this SD-ID (`app@32473`, a name and a private enterprise number), their names flattened with dots and their values escaped, instead of the text after the message; RFC 5424 only |
@@ -39,8 +39,8 @@ filled by designated initializers: `{.app_name = "api", .octet_counting = true}`
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/slog.h"
+#include <sgcl/io.h>
+#include <sgcl/slog.h>
 
 using namespace sgcl;
 

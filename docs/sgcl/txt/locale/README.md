@@ -3,7 +3,7 @@
 # sgcl::txt::locale
 
 ```cpp
-#include "sgcl/txt/locale.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/locale.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     class locale;
@@ -57,6 +57,7 @@ Where Go has `language.Tag` and ICU `Locale`, this is eight bytes and no allocat
 | [region](region.md) | the region subtag: `"RS"`, `"419"` |
 | [to_string](to_string.md) | the tag in BCP-47's canonical form: `"sr-Latn-RS"` |
 | [latin_digits](latin_digits.md) | checks whether the tag asked for Latin digits, `-u-nu-latn` |
+| [calendar_keyword](calendar_keyword.md) | the calendar the tag asks for, `-u-ca-`: `"buddhist"`, `"japanese"`; empty for none |
 | [subtag](subtag.md) | the language subtag in four bytes |
 | [dotted_i](dotted_i.md) | checks whether the language writes an i the Turkish way |
 | [keeps_dot](keeps_dot.md) | checks whether the language keeps the dot above an i under an accent |
@@ -76,8 +77,8 @@ Where Go has `language.Tag` and ICU `Locale`, this is eight bytes and no allocat
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

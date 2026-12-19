@@ -3,7 +3,7 @@
 # sgcl::txt::bidi
 
 ```cpp
-#include "sgcl/txt/bidi.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/bidi.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     enum class bidi : uint8_t {
@@ -57,8 +57,8 @@ reads it runs in [bidi_runs](bidi_runs/README.md), [levels](levels.md), [visual_
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

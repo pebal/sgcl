@@ -7,7 +7,7 @@
 // gumbo's: shared by the tests and tools/html_driver.cpp.
 #pragma once
 
-#include "sgcl/txt/detail/html_tree.h"
+#include <src/txt/detail/html_tree.h>   // the library's own header
 
 #include <algorithm>
 #include <string>
@@ -49,7 +49,7 @@ namespace html_dump {
             case KElement: {
                 line(out, depth);
                 out += e.ns == NsSvg ? "<svg " : e.ns == NsMath ? "<math " : "<";
-                out += e.name + ">\n";
+                out += e.name.str() + ">\n";
                 std::vector<std::pair<std::string, std::string>> attrs;
                 for (const Attr& a : e.attrs) {
                     attrs.emplace_back(attr_display(e, a.name), a.value);
@@ -82,8 +82,8 @@ namespace html_dump {
                 break;
             case KDoctype:
                 line(out, depth);
-                if (!e.public_id.empty() || !e.system_id.empty()) {
-                    out += "<!DOCTYPE " + e.data + " \"" + e.public_id + "\" \"" + e.system_id + "\">\n";
+                if (!t.doctype_public.empty() || !t.doctype_system.empty()) {
+                    out += "<!DOCTYPE " + e.data + " \"" + t.doctype_public + "\" \"" + t.doctype_system + "\">\n";
                 } else {
                     out += "<!DOCTYPE " + e.data + ">\n";
                 }

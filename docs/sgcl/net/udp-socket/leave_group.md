@@ -3,7 +3,7 @@
 # sgcl::net::udp::socket::leave_group
 
 ```cpp
-expected<void, io::error> leave_group(const ip_address& group, const network_interface& ifi = {}) const noexcept;
+expected<void, io::error> leave_group(const ip_address& group, const network_interface& ifi = {}) const;
 ```
 
 Leaves the multicast `group` on the interface `ifi`, a membership [join_group](join_group.md) made: the socket no
@@ -35,14 +35,14 @@ One system call.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;
@@ -66,7 +66,7 @@ int main() {
     net::endpoint to(group, member.local_endpoint().port());
 
     member.leave_group(group, lo);
-    sender.send_to("nobody", to);
+    sender.send_to(string("nobody").as_span(), to);
     vector<byte> room(64);
     member.set_read_deadline(clock::now() + 200ms);
     println("{}", member.receive_from(room).error().is_timeout());

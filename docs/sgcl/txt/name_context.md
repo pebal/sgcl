@@ -3,7 +3,7 @@
 # sgcl::txt::name_context
 
 ```cpp
-#include "sgcl/txt/locale.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/locale.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     enum class name_context : uint8_t {
@@ -26,9 +26,9 @@ the names of months and days.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/time.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/time.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

@@ -9,9 +9,10 @@
 // side verifying the other's hedged signatures, OpenSSL's raw private key
 // read back; base_2b and the address against their definitions; and the
 // public types' contract at their boundaries.
-#include "curve25519_common.h"
+#include <tests/common/text_bytes.h>
+#include <tests/crypto/curve25519_common.h>
 
-#include "sgcl/crypto/slhdsa.h"
+#include <sgcl/crypto/slhdsa.h>
 
 #include <openssl/core_names.h>
 #include <openssl/evp.h>
@@ -26,7 +27,7 @@ namespace slh = sgcl::crypto::detail::slhdsa;
 using bytes_t = curve_test::bytes_t;
 
 namespace {
-    sgcl::slice<const byte> view(const bytes_t& v) {
+    sgcl::span<const byte> view(const bytes_t& v) {
         return curve_test::view(v);
     }
 
@@ -119,16 +120,16 @@ namespace {
         ASSERT_TRUE(read) << alg;
         EXPECT_TRUE(*read == key) << alg;
         // the deterministic signature, byte for byte
-        auto mine = key.sign(view(msg), {.context = view(ctx), .deterministic = true});
+        auto mine = key.sign(view(msg), {.context = kept_bytes(view(ctx)), .deterministic = true});
         EXPECT_EQ(curve_test::hex(mine), curve_test::hex(o.sign(msg, ctx, true))) << alg;
-        EXPECT_TRUE(pub.verify(view(msg), mine, {.context = view(ctx)})) << alg;
+        EXPECT_TRUE(pub.verify(view(msg), mine, {.context = kept_bytes(view(ctx))})) << alg;
         if (cross) {
             // hedged both ways
-            auto hedged = key.sign(view(msg), {.context = view(ctx)});
+            auto hedged = key.sign(view(msg), {.context = kept_bytes(view(ctx))});
             EXPECT_TRUE(o.verify(msg, ctx, hedged)) << alg << ": OpenSSL does not verify our hedged signature";
             auto theirs = o.sign(msg, ctx, false);
             sgcl::vector<byte> t(reinterpret_cast<const byte*>(theirs.data()), reinterpret_cast<const byte*>(theirs.data()) + theirs.size());
-            EXPECT_TRUE(pub.verify(view(msg), t, {.context = view(ctx)})) << alg;
+            EXPECT_TRUE(pub.verify(view(msg), t, {.context = kept_bytes(view(ctx))})) << alg;
             EXPECT_FALSE(pub.verify(view(msg), t)) << alg;
         }
     }
@@ -196,29 +197,29 @@ TEST(SlhDsa, Boundaries) {
     // the empty message and a megabyte; a context of 255 bytes, 256 refused on both sides
     for (size_t n : {size_t(0), size_t(1) << 20}) {
         sgcl::string m(std::string(n, 'm'));
-        auto sig = key.sign(m);
+        auto sig = key.sign(m.as_span());
         EXPECT_EQ(sig.size(), slhdsa_sha2_128f::signature_size);
-        EXPECT_TRUE(pub.verify(m, sig));
-        EXPECT_FALSE(pub.verify(m + sgcl::string("x"), sig));
+        EXPECT_TRUE(pub.verify(m.as_span(), sig));
+        EXPECT_FALSE(pub.verify((m + sgcl::string("x")).as_span(), sig));
     }
     sgcl::string c255(std::string(255, 'c')), c256(std::string(256, 'c'));
-    auto sc = key.sign("m", {.context = c255});
-    EXPECT_TRUE(pub.verify("m", sc, {.context = c255}));
-    EXPECT_FALSE(pub.verify("m", sc));
-    EXPECT_THROW((void)key.sign("m", {.context = c256}), std::invalid_argument);
-    EXPECT_FALSE(pub.verify("m", sc, {.context = c256}));
+    auto sc = key.sign(text_bytes("m"), {.context = c255});
+    EXPECT_TRUE(pub.verify(text_bytes("m"), sc, {.context = c255}));
+    EXPECT_FALSE(pub.verify(text_bytes("m"), sc));
+    EXPECT_THROW((void)key.sign(text_bytes("m"), {.context = c256}), std::invalid_argument);
+    EXPECT_FALSE(pub.verify(text_bytes("m"), sc, {.context = c256}));
     // hedged signatures differ, deterministic ones do not
-    EXPECT_FALSE(key.sign("m") == key.sign("m"));
-    EXPECT_TRUE(key.sign("m", {.deterministic = true}) == key.sign("m", {.deterministic = true}));
+    EXPECT_FALSE(key.sign(text_bytes("m")) == key.sign(text_bytes("m")));
+    EXPECT_TRUE(key.sign(text_bytes("m"), {.deterministic = true}) == key.sign(text_bytes("m"), {.deterministic = true}));
     // changed bytes across the signature: R, FORS, every layer of the hypertree
-    auto sig = key.sign("m");
+    auto sig = key.sign(text_bytes("m"));
     for (size_t i = 0; i < sig.size(); i += 97) {
         auto bad = sig;
         bad[i] = byte(uint8_t(bad[i]) ^ 1);
-        EXPECT_FALSE(pub.verify("m", bad)) << i;
+        EXPECT_FALSE(pub.verify(text_bytes("m"), bad)) << i;
     }
-    EXPECT_FALSE(pub.verify("m", slice<const byte>(sig.data(), sig.size() - 1)));
-    EXPECT_FALSE(pub.verify("m", slice<const byte>()));
+    EXPECT_FALSE(pub.verify(text_bytes("m"), span<const byte>(sig.data(), sig.size() - 1)));
+    EXPECT_FALSE(pub.verify(text_bytes("m"), slice<const byte>()));
     // keys: bytes round trip, a changed PK.root refused, lengths, clone, equality
     auto sk = key.bytes();
     static_assert(decltype(sk)::size == slhdsa_sha2_128f::private_key_size);
@@ -228,21 +229,21 @@ TEST(SlhDsa, Boundaries) {
     bytes_t wrong(reinterpret_cast<const uint8_t*>(sk.bytes().data()), reinterpret_cast<const uint8_t*>(sk.bytes().data()) + sk.size);
     wrong.back() ^= 1;
     EXPECT_FALSE(slhdsa_sha2_128f::private_key::from_bytes(view(wrong)));
-    EXPECT_FALSE(slhdsa_sha2_128f::private_key::from_bytes(slice<const byte>(sk.bytes().data(), 63)));
-    EXPECT_FALSE(slhdsa_sha2_128f::public_key::from_bytes(slice<const byte>(sk.bytes().data(), 31)));
+    EXPECT_FALSE(slhdsa_sha2_128f::private_key::from_bytes(span<const byte>(sk.bytes().data(), 63)));
+    EXPECT_FALSE(slhdsa_sha2_128f::public_key::from_bytes(span<const byte>(sk.bytes().data(), 31)));
     EXPECT_TRUE(slhdsa_sha2_128f::public_key::from_bytes(pub.bytes()).value() == pub);
     auto copy = key.clone();
     EXPECT_TRUE(copy == key);
     EXPECT_FALSE(slhdsa_sha2_128f::private_key::generate() == key);
     // another set's signature (the same sizes, SHAKE) does not verify
     auto shake = slhdsa_shake_128f::private_key::generate();
-    EXPECT_FALSE(pub.verify("m", shake.sign("m")));
+    EXPECT_FALSE(pub.verify(text_bytes("m"), shake.sign(text_bytes("m"))));
     // a public key is a value: copies verify
     auto pub2 = pub;
-    EXPECT_TRUE(pub2.verify("m", sig));
+    EXPECT_TRUE(pub2.verify(text_bytes("m"), sig));
     // a key moved from: std::logic_error; equal only to another one moved from
     auto moved = std::move(copy);
-    EXPECT_THROW((void)copy.sign("m"), std::logic_error);
+    EXPECT_THROW((void)copy.sign(text_bytes("m")), std::logic_error);
     EXPECT_THROW((void)copy.public_key(), std::logic_error);
     EXPECT_THROW((void)copy.bytes(), std::logic_error);
     EXPECT_THROW((void)copy.clone(), std::logic_error);

@@ -3,10 +3,14 @@
 # sgcl::compress::bzip2
 
 ```cpp
-#include "sgcl/compress/bzip2.h"   // or "sgcl/compress.h"
+#include <sgcl/compress/bzip2.h>   // or <sgcl/compress.h>
 
 namespace sgcl::compress {
-    class bzip2;
+    class bzip2
+    : public mixin::compressor<bzip2> {
+    public:
+        using families = sgcl::families<family::compressor>;
+    };
 }
 ```
 
@@ -53,12 +57,22 @@ for a byte hardly changes with the level; a larger block finds more of the data'
 | [compress](compress.md) | the whole of the data compressed into one stream (static) |
 | [decompress](decompress.md) | the whole of the data decompressed, every stream, checked against the limits (static) |
 
+#### From compress::mixin::compressor
+
+The form of compress for any text, the same in every compressor of the module
+([mixin::compressor](../mixin/compressor/README.md)), the provider of the family the class declares,
+[family::compressor](../family/compressor.md).
+
+| Function | Description |
+|---|---|
+| [compress](../mixin/compressor/compress.md) | a text compressed, taken as a `string_view` (a string or a piece of one, a `std::string`, a literal), with the options or without (static) |
+
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -84,7 +98,8 @@ hello, hello, hello
 ## See also
 
 - [bzip2::writer](../bzip2-writer/README.md), [bzip2::reader](../bzip2-reader/README.md): the streams
-- [tar](../tar.md): `.tar.bz2`, read
+- [tar](../tar.md): `.tar.bz2` archives, [create](../tar-create.md) and [extract](../tar-extract.md)
 - [sevenzip](../sevenzip.md): BZip2 folders, read
 - [benchmarks](../benchmarks.md): against libbz2
+- [family::compressor](../family/compressor.md): the family it declares
 - [sgcl::compress](../README.md)

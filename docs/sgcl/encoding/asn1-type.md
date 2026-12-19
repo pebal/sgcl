@@ -3,7 +3,7 @@
 # sgcl::encoding::asn1::type
 
 ```cpp
-#include "sgcl/encoding/asn1.h"   // or "sgcl/encoding.h"
+#include <sgcl/encoding/asn1.h>   // or <sgcl/encoding.h>
 
 namespace sgcl::encoding {
     class asn1 {
@@ -81,8 +81,8 @@ CHARACTER STRING are read and dumped as their bytes ([content](asn1/content.md))
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

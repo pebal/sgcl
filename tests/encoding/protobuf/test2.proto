@@ -1,0 +1,13 @@
+// proto2 for tests/encoding/protobuf.cpp: required, defaults, unpacked and
+// packed repeated numbers.
+syntax = "proto2";
+
+package sgcl_test2;
+
+message Old {
+  required int32 id = 1;
+  optional string name = 2 [default = "anon"];
+  repeated int32 nums = 3;
+  repeated int32 packed_nums = 4 [packed = true];
+  optional sint32 delta = 5 [default = -7];
+}

@@ -1,7 +1,9 @@
 // Same shape as benchmarks/encoding/encoding.cpp: the byte codecs of Go's
 // encoding packages over the same bytes.
 //   encoding [op=b64enc] [size=1024] [count]
-// ops: b64enc b64dec b64to b64decto b32enc b32dec hexenc hexdec
+// ops: b64enc b64dec b64to b64decto b32enc b32dec hexenc hexdec hexenctext hexdecctext
+// hexenctext encodes the bytes of a string ([]byte of it); hexdecctext is
+// hexdec (a Go text is a string either way)
 // b64to and b64decto write into a buffer kept across calls (Encode,
 // Decode); every other op makes its result each time (EncodeToString,
 // DecodeString).
@@ -87,7 +89,10 @@ func main() {
 		ns = timed(count, func() { b, _ := base32.StdEncoding.DecodeString(text); sink += len(b) })
 	case "hexenc":
 		ns = timed(count, func() { sink += len(hex.EncodeToString(data)) })
-	case "hexdec":
+	case "hexenctext":
+		text := string(data)
+		ns = timed(count, func() { sink += len(hex.EncodeToString([]byte(text))) })
+	case "hexdec", "hexdecctext":
 		text := hex.EncodeToString(data)
 		ns = timed(count, func() { b, _ := hex.DecodeString(text); sink += len(b) })
 	default:

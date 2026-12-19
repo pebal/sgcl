@@ -40,7 +40,7 @@ shared, and what is added to the copy afterwards is the copy's alone.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -48,7 +48,7 @@ int main() {
     int port = 8080;
     io::flags f("serves the files named");
     f.add("port", port, "the `port` to listen on");
-    vector<string> lines(f.usage().split('\n'));
+    vector<string> lines(from_range, f.usage().split('\n'));
     for (const string& line : lines.as_slice(1)) {
         if (!line.empty()) {
             println("{}", line);
@@ -68,14 +68,15 @@ serves the files named
 A description in one line, parsed:
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     int port = 8080;
     bool verbose = false;
-    io::flags f("a server", {{"port", port, "the port", {.short_name = "p"}}, {"verbose", verbose, "verbose"}});
+    io::flags f("a server", {{"port", port, "the port", {.short_name = "p"}},
+                             {"verbose", verbose, "verbose"}});
     auto r = f.parse(vector<string>{"-p", "9090", "-verbose"});
     println("{} {} {}", bool(r), port, verbose);
 }

@@ -3,7 +3,7 @@
 # sgcl::txt::regex::program_size
 
 ```cpp
-size_t program_size() const noexcept;
+size_t program_size() const;
 ```
 
 Returns the number of instructions the pattern was compiled into, for whoever wants to know what a `{n,m}` cost:
@@ -25,13 +25,13 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` on an empty regex (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

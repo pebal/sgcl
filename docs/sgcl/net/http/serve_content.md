@@ -3,12 +3,12 @@
 # sgcl::net::http::serve_content
 
 ```cpp
-#include "sgcl/net/http/serve.h"   // or "sgcl/net/http.h"
+#include <sgcl/net/http/serve.h>   // or <sgcl/net/http.h>
 
 namespace sgcl::net::http {
-    void serve_content(const request& req, const response_writer& w, const string& name,    // (1)
+    void serve_content(const request& req, const response_writer& w, string_view name,    // (1)
                        const io::file& content, const serve_options& o = {});
-    void serve_content(const request& req, const response_writer& w, const string& name,    // (2)
+    void serve_content(const request& req, const response_writer& w, string_view name,    // (2)
                        const slice<const byte>& content, const serve_options& o = {});
 }
 ```
@@ -22,7 +22,8 @@ and the ranges of RFC 9110, as [serve_file](serve_file.md) lists them, over an o
 2. Bytes in memory (a `string` converts to them), copied into the response. They have no time but the one the
    handler gives.
 
-- (1–2) `name` gives the `Content-Type` by its extension, when the writer has none; it is not sent. An `ETag` or a
+- (1–2) `name` gives the `Content-Type` by its extension, when the writer has none; it is not sent, only read (a
+  [string_view](../../core/aliases.md), which every text converts to). An `ETag` or a
   `Last-Modified` the handler set on the writer first is the validator the conditions and `If-Range` go by (Go reads
   only the handler's `ETag`); without one, the options' `ETag` is made: of the file's size and time, or of the
   bytes' digest (weak, XXH3-64; strong, XXH3-128).
@@ -48,14 +49,16 @@ None.
 
 ## Exceptions
 
-None.
+- (1) `std::logic_error` when `content` is an empty (default-constructed) file, at the call, the writer
+  untouched.
+- (2) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 

@@ -3,7 +3,7 @@
 # sgcl::net::ldap::result
 
 ```cpp
-#include "sgcl/net/ldap/error.h"   // or "sgcl/net/ldap.h"
+#include <sgcl/net/ldap/error.h>   // or <sgcl/net/ldap.h>
 
 namespace sgcl::net::ldap {
     struct result {
@@ -15,7 +15,7 @@ namespace sgcl::net::ldap {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::ldap::result` is a server's answer to an operation (RFC 4511 §4.1.9), as [result_of](result_of.md) reads it back from an error: the code, the part of the DN the server found, its message, and the URLs of a referral.
 
@@ -31,8 +31,8 @@ namespace sgcl::net::ldap {
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/ldap.h"
+#include <sgcl/io.h>
+#include <sgcl/net/ldap.h>
 
 using namespace sgcl;
 

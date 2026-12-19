@@ -3,7 +3,7 @@
 # sgcl::codec::metadata::read
 
 ```cpp
-static expected<metadata, error> read(const slice<const byte>& file,                  // (1)
+static expected<metadata, error> read(span<const byte> file,                          // (1)
                                       const limits& l = {}) noexcept;
 static expected<metadata, error> read(const io::reader& in, const limits& l = {});    // (2)
 ```
@@ -11,8 +11,11 @@ static expected<metadata, error> read(const io::reader& in, const limits& l = {}
 Reads the metadata of a file without decoding its pixels: the format told by its signature ([sniff](../sniff.md)),
 its container walked to the EXIF block and the XMP packet, and their fields typed.
 
-1. Reads the file in memory, in place.
-2. Reads the stream to its end, then the file as (1): a TIFF's or a HEIF's metadata lies anywhere in it.
+1. Reads the file in memory, in place: any memory, with no owner asked and nothing of it kept.
+2. Reads the stream as far as its metadata can lie, then what it kept as (1): a JPEG to its first scan, a PNG
+   and a WebP to their end with the image data read over, not kept (IDAT and fdAT; VP8, VP8L, ALPH and ANMF), any
+   other format to its end (a TIFF's or a HEIF's metadata lies anywhere in it). The memory is a block of the stream
+   and the parts kept: the segments or chunks before and around the image, not the file.
 
 - JPEG: APP1 `Exif` and APP1 of XMP, the markers before the first scan.
 - PNG: `eXIf` and the iTXt of `XML:com.adobe.xmp`, compressed or not.
@@ -39,7 +42,7 @@ value past its block is read past, and what is whole is read; a container that b
 
 The metadata, or the [error](../error/README.md): `errc::unsupported` for bytes of no format the module reads,
 `errc::too_large` for an EXIF block or an XMP packet past `l.max_metadata` (an XMP packet as it decompresses), and
-(2) for a stream longer than its limit, or `errc::io` when the stream fails.
+(2) for parts kept past its limit, or `errc::io` when the stream fails.
 
 ## Complexity
 
@@ -52,13 +55,18 @@ Linear in the size of the containers walked and of the blocks: a JPEG's markers 
 
 ## Notes
 
-The memory is the metadata's own: the blocks copied, the fields typed; a PNG's compressed packet decompressed once. (2) holds the file while it reads it.
+The memory is the metadata's own: the blocks copied, the fields typed; a PNG's compressed packet decompressed once.
+(2) holds what it keeps of the stream while it reads it, the whole file for a format read to its end. (2) asks a
+stream with only `async_read` at most 32 KB a read, since each read of it takes a managed block of the request's size
+([bounce](../../io/reader/read.md#how-it-works)): a block of 32 KB at most for each piece the stream gives, about 8
+bytes of block a byte of a stream that gives 4 KB a read, so the blocks grow with the file and not with the file times
+what is read ahead.
 
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

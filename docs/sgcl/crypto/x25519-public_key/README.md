@@ -3,10 +3,13 @@
 # sgcl::crypto::x25519::public_key
 
 ```cpp
-#include "sgcl/crypto/x25519.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/x25519.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::x25519 {
-    class public_key;
+    class public_key {
+    public:
+        using families = sgcl::families<family::public_key>;
+    };
 }
 ```
 
@@ -50,9 +53,9 @@ is a pointer; this is the 32 bytes themselves.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -78,4 +81,5 @@ true
 ## See also
 
 - [x25519::private_key](../x25519-private_key/README.md): the key that computes the shared secret
+- [family::public_key](../family/public_key.md): the public keys, and a function over any of them
 - [sgcl::crypto::x25519](../x25519.md)

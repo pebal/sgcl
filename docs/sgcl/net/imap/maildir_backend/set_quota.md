@@ -3,12 +3,13 @@
 # sgcl::net::imap::maildir_backend::set_quota
 
 ```cpp
-void set_quota(const string& user, uint64_t storage_kib, uint64_t messages) const;
+void set_quota(string_view user, uint64_t storage_kib, uint64_t messages) const;
 ```
 
-Sets limits of a user's mail: the storage in KiB and the number of messages, 0 for none. An append or a copy past one
-is `errc::over_quota`, the server's NO [OVERQUOTA], and [quota](quota.md) gives them (QUOTA, RFC 9208). The limits are
-the handle's, not on the disk.
+Sets limits of a user's mail: the storage in KiB and the number of messages, 0 for none. An append or a copy past one is
+`errc::over_quota`, the server's NO [OVERQUOTA], and [quota](quota.md) gives them (QUOTA, RFC 9208). The limits are the
+handle's, not on the disk. The user is a [string_view](../../../core/aliases.md), which every text converts to, copied
+into the handle's own state.
 
 ## Parameters
 
@@ -33,8 +34,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/imap.h"
+#include <sgcl/io.h>
+#include <sgcl/net/imap.h>
 
 using namespace sgcl;
 

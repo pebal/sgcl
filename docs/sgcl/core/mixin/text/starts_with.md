@@ -1,15 +1,17 @@
 [sgcl](../../../README.md) › [core](../../README.md) › [mixin](../README.md) › [text](README.md)
 
-# sgcl::mixin::text\<Derived, CharT, Traits\>::starts_with
+# sgcl::mixin::text\<D, CharT, Traits\>::starts_with
 
 ```cpp
-bool starts_with(view_type s) const noexcept;                                             // (1)
-bool starts_with(CharT c) const noexcept;                                                 // (2)
-template<size_t N> bool starts_with(const CharT (&s)[N]) const noexcept;                  // (3)
+bool starts_with(view_type s) const noexcept(/* see below */);                               // (1)
+bool starts_with(CharT c) const noexcept(/* see below */);                                   // (2)
+template<size_t N> bool starts_with(const CharT (&s)[N]) const noexcept(/* see below */);    // (3)
 template<class P> requires std::same_as<P, const CharT*> || std::same_as<P, CharT*>
-bool starts_with(P s) const noexcept;                                                     // (4)
-bool starts_with(char32_t c) const noexcept requires (!std::same_as<CharT, char32_t>);    // (5)
-bool starts_with(int) const = delete;                                                     // (6)
+bool starts_with(P s) const noexcept(/* see below */);                                       // (4)
+bool starts_with(char32_t c) const noexcept(/* see below */)                                 // (5)
+    requires (!std::same_as<CharT, char32_t>);
+bool starts_with(int) const = delete;                                                        // (6)
+bool starts_with(std::nullptr_t) const = delete;                                             // (7)
 ```
 
 Checks whether the text begins with the given prefix.
@@ -24,6 +26,8 @@ Checks whether the text begins with the given prefix.
    the character of (2).
 6. Deleted: `'ż'` in a UTF-8 source is a multi-character literal of type `int`, which would be cut to one byte. The
    call does not compile; the character is written `U'ż'`, or as text, `"ż"`.
+7. Deleted: `starts_with(nullptr)` does not compile, which would otherwise reach (1) through a null `const CharT*`
+   and be read as a C string; `starts_with(0)` is refused by (6).
 
 ## Parameters
 
@@ -42,13 +46,15 @@ Linear in the length of the prefix.
 
 ## Exceptions
 
-None.
+None for a string, a text slice and a class with `as_string_view()` or an own `as_slice()`, where the member is
+`noexcept`; what the class's `as_string()` throws for a text built on each call, the member `noexcept` when that
+`as_string()` is.
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -75,4 +81,5 @@ true
 
 - [ends_with](ends_with.md): checks whether the text ends with a suffix
 - [find](find.md): the position of a substring or a character
-- [sgcl::mixin::text\<Derived, CharT, Traits\>](README.md)
+- [ranges::starts_with](../../ranges/starts_with.md): the free algorithm, for any two ranges
+- [sgcl::mixin::text\<D, CharT, Traits\>](README.md)

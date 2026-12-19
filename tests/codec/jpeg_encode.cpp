@@ -10,7 +10,10 @@
 // band, and PngSuite decoded; so its size is cjpeg's. What it writes
 // decodes through the module and through libjpeg; EXIF and ICC carried; a
 // stream alike and a stream that fails.
-#include "oracle.h"
+#include <sgcl/io/stream.h>
+#include <tests/codec/oracle.h>
+#include <src/codec/detail/jpeg_fdct.h>   // the transforms against each other (the library's, DESIGN 571)
+#include <src/codec/detail/jpeg_idct.h>
 
 #include <cmath>
 #include <cstdio>
@@ -94,7 +97,7 @@ namespace {
             cmd += " -optimize";
         }
         cmd += " " + more + " -outfile '" + out + "' '" + src + "' 2>/dev/null";
-        if (std::system(cmd.c_str()) != 0) {
+        if (run_status(cmd, convert_cap) != 0) {
             return "";
         }
         return read_file(out);
@@ -143,10 +146,12 @@ namespace {
     }
 
     struct failing_writer {
+        using families = sgcl::families<io::family::writer>;
+
         size_t room;
         size_t took = 0;
 
-        expected<size_t, io::error> write(const slice<const std::byte>& b) {
+        expected<size_t, io::error> write(span<const std::byte> b) {
             if (took + b.size() > room) {
                 return unexpected(io::error(std::make_error_code(std::errc::no_space_on_device), "write", "test"));
             }
@@ -301,7 +306,7 @@ TEST(CodecJpegEncode_Tests, AStreamAndAStreamThatFails) {
     ASSERT_TRUE(codec::jpeg::encode(*im, out, {.optimize = true}));
     auto held = out.data();
     EXPECT_EQ(std::string(reinterpret_cast<const char*>(held.data()), held.size()), whole);
-    failing_writer f{1000};
+    tracked_ptr<failing_writer> f = make_tracked<failing_writer>(1000);
     auto r = codec::jpeg::encode(*im, io::writer(f));
     ASSERT_FALSE(r);
     EXPECT_EQ(r.error().code(), codec::errc::io);

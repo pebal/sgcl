@@ -3,16 +3,22 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-#include "tests/types.h"
+#include <sgcl/concurrent.h>
+#include <tests/common/eventually.h>
+#include <tests/types.h>
 
 #include <algorithm>
+#include <cstdint>
+#include <cstring>
 #include <forward_list>
 #include <iterator>
 #include <list>
+#include <new>
 #include <random>
 #include <sstream>
 #include <string>
 #include <thread>
+#include <type_traits>
 #include <vector>
 
 namespace {
@@ -28,13 +34,6 @@ namespace {
     template<class L, class O>
     bool same(const L& l, const O& o) {
         return l.size() == o.size() && std::equal(l.begin(), l.end(), o.begin());
-    }
-
-    void settle() {
-        collector::clear_stack();
-        for (int i = 0; i < 3; ++i) {
-            collector::force_collect(true);
-        }
     }
 }
 
@@ -72,11 +71,11 @@ TEST(ImList_Tests, RangeAndListConstructorsKeepTheOrder) {
     std::forward_list<int> f = {7, 8, 9};          // forward only: through a buffer
     sgcl::immutable::list<int> from_fwd(f.begin(), f.end());
     EXPECT_EQ(std::vector<int>(from_fwd.begin(), from_fwd.end()), (std::vector<int>{7, 8, 9}));
-    sgcl::immutable::list<int> from_range(v);              // a range of ints
+    sgcl::immutable::list<int> from_range(sgcl::from_range, v);   // a range of ints
     EXPECT_EQ(from_range, from_bidi);
     sgcl::immutable::list copied(from_range);              // a copy: the same chain
     EXPECT_EQ(copied, from_range);
-    sgcl::immutable::list<std::string> words(std::vector<const char*>{"a", "b"});   // a range of what the elements are made of
+    sgcl::immutable::list<std::string> words(sgcl::from_range, std::vector<const char*>{"a", "b"});   // a range of what the elements are made of
     EXPECT_EQ(words.front(), "a");
     sgcl::immutable::list deduced(v.begin(), v.end());
     static_assert(std::is_same_v<decltype(deduced), sgcl::immutable::list<int>>);
@@ -130,7 +129,7 @@ TEST(ImList_Tests, Sharing) {
 }
 
 TEST(ImList_Tests, ElementsDestroyedWithTheirCells) {
-    settle();
+    settle_heap();
     EXPECT_EQ(Int::counter, 0u);
     sgcl::immutable::list<Int> l, m;
     off_frame([&] {
@@ -139,25 +138,25 @@ TEST(ImList_Tests, ElementsDestroyedWithTheirCells) {
         }
         m = l.pop_front().pop_front();   // shares 98 cells with l
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(Int::counter, 100u);
     off_frame([&] { l = {}; });
-    settle();
+    settle_heap();
     EXPECT_EQ(Int::counter, 98u);        // the two cells only l reached
     off_frame([&] { m = {}; });
-    settle();
+    settle_heap();
     EXPECT_EQ(Int::counter, 0u);
 }
 
 TEST(ImList_Tests, TrackedElements) {
-    settle();
+    settle_heap();
     sgcl::immutable::list<tracked_ptr<Int>> l;
     off_frame([&] {
         for (int i = 0; i < 50; ++i) {
             l = l.push_front(make_tracked<Int>(i));
         }
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(Int::counter, 50u);       // traced through the cells
     off_frame([&] {                     // the walk in a frame of its own: a pointer it leaves would root an element
         int expected = 49;
@@ -166,7 +165,7 @@ TEST(ImList_Tests, TrackedElements) {
         }
         l = {};
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(Int::counter, 0u);
 }
 
@@ -174,24 +173,24 @@ TEST(ImList_Tests, InsideManagedObject) {
     struct Holder {
         sgcl::immutable::list<int> items;
     };
-    settle();
+    settle_heap();
     sgcl::tracked_ptr h = make_tracked<Holder>();
     off_frame([&] {
         h->items = counted(10);
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(h->items.size(), 10u);
     EXPECT_EQ(h->items.front(), 9);
 }
 
 TEST(ImList_Tests, ALongListDiesInOneSweep) {
-    settle();
+    settle_heap();
     const size_t before = collector::get_live_object_count();
     off_frame([&] {
         sgcl::immutable::list<int> l = counted(1000000);   // a million cells, dropped at once: no chain of destructors
         EXPECT_EQ(l.size(), 1000000u);
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(collector::get_live_object_count(), before);
 }
 
@@ -241,13 +240,15 @@ TEST(ImList_Tests, ReadersUnderCopyOnWrite) {
     sgcl::concurrent::copy_on_write<sgcl::immutable::list<int>> current;
     sgcl::atomic<bool> stop = {false};
     sgcl::atomic<long> reads = {0};
+    sgcl::atomic<int> started = {0};   // the readers that have read once
     sgcl::atomic<bool> bad = {false};
     off_frame([&] {
         std::vector<std::thread> readers;
         for (int t = 0; t < 6; ++t) {
             readers.emplace_back([&] {
                 size_t last = 0;
-                while (!stop.load(std::memory_order_relaxed)) {
+                bool first = true;
+                while (first || !stop.load(std::memory_order_relaxed)) {
                     auto s = current.load();   // a snapshot: the list as it was
                     if (s->size() < last) {
                         bad = true;
@@ -260,9 +261,17 @@ TEST(ImList_Tests, ReadersUnderCopyOnWrite) {
                         }
                     }
                     ++reads;
+                    if (first) {
+                        ++started;
+                        first = false;
+                    }
                 }
             });
         }
+        // every reader has read once before the writes begin: reads are a
+        // fact the test waits for, not an outcome of the scheduling (pitfall
+        // 20: the writes could end before a reader ran)
+        (void)test_wait::eventually([&] { return started.load() == 6; });
         for (int i = 0; i < 20000; ++i) {
             current.update([i](auto& l) { l = l.push_front(i); });   // O(1): one cell, the rest shared
             if (i % 4000 == 0) {
@@ -288,7 +297,7 @@ TEST(ImList_Tests, NoexceptFollowsTheElements) {
     int i = 0;
     std::string str;
     static_assert(noexcept(L().push_front(i)) && noexcept(L().emplace_front(1)) && noexcept(L().reverse()));
-    static_assert(noexcept(L(ints.begin(), ints.end())) && noexcept(L(ints)) && noexcept(L({1, 2})));
+    static_assert(noexcept(L(ints.begin(), ints.end())) && noexcept(L(sgcl::from_range, ints)) && noexcept(L({1, 2})));
     static_assert(!noexcept(S().push_front(str)) && noexcept(S().push_front(std::string())));   // a cell holds the element alone
     static_assert(!noexcept(S().reverse()) && !noexcept(S({"a"})));
     SUCCEED();
@@ -337,7 +346,7 @@ TEST(ImList_Tests, EmptyAndOneElement) {
     std::forward_list<int> no_cells;
     EXPECT_TRUE(sgcl::immutable::list<int>(none.begin(), none.end()).empty());
     EXPECT_TRUE(sgcl::immutable::list<int>(no_cells.begin(), no_cells.end()).empty());
-    EXPECT_TRUE(sgcl::immutable::list<int>(none).empty());
+    EXPECT_TRUE(sgcl::immutable::list<int>(sgcl::from_range, none).empty());
     EXPECT_TRUE(sgcl::immutable::list<int>({}).empty());
     std::istringstream nothing("");
     EXPECT_TRUE(sgcl::immutable::list<int>(std::istream_iterator<int>(nothing), std::istream_iterator<int>()).empty());
@@ -356,7 +365,7 @@ TEST(ImList_Tests, EmptyAndOneElement) {
         EXPECT_EQ(none_again, e);
         EXPECT_EQ(none_again.begin(), none_again.end());
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(collector::get_live_object_count(), before);   // the cells of the frame collected, none for the empty list
 }
 
@@ -407,4 +416,45 @@ TEST(ImList_Tests, ElementsWithoutADefaultConstructor) {
     EXPECT_EQ(l.reverse().front().name, "0");
     std::forward_list<Named> f = {Named(1), Named(2)};
     EXPECT_EQ(sgcl::immutable::list<Named>(f.begin(), f.end()).front().name, "1");
+}
+
+// max_size(): a cell an element, as many as the address space has room for
+// and an iterator's difference counts, as std::list's (DESIGN 1008); no
+// operation checks it, every element being a cell of its own
+TEST(ImList_Tests, MaxSize) {
+    using L = sgcl::immutable::list<int>;
+    using Cell = sgcl::immutable::detail::ListCell<int>;
+    EXPECT_EQ(L().max_size(), size_t(PTRDIFF_MAX) / sizeof(Cell));   // at run time: a list is no literal type
+    static_assert(noexcept(L().max_size()));
+    EXPECT_EQ(counted(3).max_size(), L().max_size());
+    EXPECT_GT(L().max_size(), size_t(1) << 50);
+    EXPECT_EQ(sgcl::immutable::list<std::string>().max_size(), size_t(PTRDIFF_MAX) / sizeof(sgcl::immutable::detail::ListCell<std::string>));
+}
+
+// DESIGN 1008, D6 (RULES 3.5): an iterator keeps a raw address of a cell, a
+// managed object, which the conservative scan of the stack would take for a
+// root while the dead iterator's word lies there; its destructor zeroes it
+// by a volatile store, as the vector's and the map's iterators do
+TEST(ImList_Tests, ADeadIteratorKeepsNoAddress) {
+    using It = sgcl::immutable::list<int>::const_iterator;
+    static_assert(!std::is_trivially_destructible_v<It>);
+    static_assert(std::is_nothrow_destructible_v<It>);
+    static_assert(std::forward_iterator<It>);
+    const auto l = counted(3);
+    alignas(It) unsigned char storage[sizeof(It)];
+    std::memset(storage, 0, sizeof storage);
+    It* it = new (storage) It(l.begin());
+    ASSERT_EQ(**it, 2);
+    uintptr_t word;
+    std::memcpy(&word, storage, sizeof word);
+    ASSERT_NE(word, 0u);   // the cell's address while it lives
+    it->~It();
+    for (unsigned char c : storage) {
+        ASSERT_EQ(c, 0);
+    }
+    It a = l.begin();   // copies and assignments as before
+    It b;
+    b = a;
+    EXPECT_EQ(a, b);
+    EXPECT_EQ(*++b, 1);
 }

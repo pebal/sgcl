@@ -3,8 +3,8 @@
 # sgcl::crypto::p256::public_key::verify_digest
 
 ```cpp
-[[nodiscard]] bool verify_digest(const slice<const byte>& digest,
-                                 const slice<const byte>& signature) const noexcept;
+[[nodiscard]] bool verify_digest(span<const byte> digest,
+                                 span<const byte> signature) const noexcept;
 ```
 
 Checks that `signature`, an ECDSA-Sig-Value in DER (what [sign_digest](../p256-private_key/sign_digest.md) gives,
@@ -45,9 +45,9 @@ and is not in constant time. As in every ECDSA, (r, n − s) verifies wherever (
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

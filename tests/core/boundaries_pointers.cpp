@@ -4,12 +4,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
 // The boundaries of the pointers (DESIGN 408): tracked_ptr, root_ptr,
-// rooted, weak_ptr, unique_ptr, make_tracked and the casts. A null and a
+// box, box_ptr, weak_ptr, unique_ptr, make_tracked and the casts. A null and a
 // default one at every member, a moved-from one, the pointer as its own
 // argument (a = a, a = move(a), swap with itself, reset to its own
 // target), a base subobject at a nonzero offset (Foo's Bar: Far comes
 // first), and what each page promises at those points.
-#include "tests/types.h"
+#include <tests/types.h>
 
 #include <functional>
 #include <memory>
@@ -340,64 +340,111 @@ TEST(PointerBoundaries_Tests, RootComparedWithATrackedOfAnotherType) {
     EXPECT_EQ(bar.as<Foo>().get(), foo.get());
 }
 
-// rooted
+// box: a moved-from one in unmanaged memory holds nothing until assigned
+// to; one in place holds a moved-from value. Itself as the argument.
 
-TEST(PointerBoundaries_Tests, RootedMovedFrom) {
-    rooted<Int> a(std::in_place, 4);
-    Int* raw = a.get();
-    rooted<Int> b(std::move(a));
-    EXPECT_EQ(a.get(), nullptr);   // null only for a rooted moved from (get.md)
-    EXPECT_FALSE(a.ptr());
-    EXPECT_EQ(b.get(), raw);
-    rooted<Int> c(std::in_place);
-    c = std::move(b);
-    EXPECT_EQ(b.get(), nullptr);
-    EXPECT_EQ(c.get(), raw);
-    b = c;   // assigned to after the move: shares the value again
-    EXPECT_EQ(b.get(), raw);
-    a = rooted<Int>(Int(6));
-    EXPECT_EQ(*a, 6);
-    rooted<Int> moved_away(std::move(c));
-    rooted<Int> copy_of_moved(c);   // a copy of a moved-from one holds nothing too
-    EXPECT_EQ(copy_of_moved.get(), nullptr);
-    a.swap(copy_of_moved);
-    EXPECT_EQ(a.get(), nullptr);
-    EXPECT_EQ(*copy_of_moved, 6);
+TEST(PointerBoundaries_Tests, BoxMovedFrom) {
+    auto* a = new box<Int>(std::in_place, 4);
+    Int* raw = a->get();
+    auto* b = new box<Int>(std::move(*a));
+    EXPECT_EQ(a->get(), nullptr);   // handed over (get.md)
+    EXPECT_EQ(b->get(), raw);
+    *a = *b;                        // assigned to after the move: a value of its own again
+    EXPECT_EQ(**a, 4);
+    EXPECT_NE(a->get(), raw);
+    box<Int> c(std::move(*b));      // to the stack: the value moved, the source keeps its object
+    EXPECT_EQ(b->get(), raw);
+    EXPECT_EQ(*c, 4);
+    box<Int> d(std::move(c));       // in place to in place
+    EXPECT_NE(c.get(), nullptr);
+    EXPECT_EQ(*d, 4);
+    delete a;
+    delete b;
 }
 
-TEST(PointerBoundaries_Tests, RootedItselfAsTheArgument) {
-    rooted<Int> r(std::in_place, 8);
+TEST(PointerBoundaries_Tests, BoxItselfAsTheArgument) {
+    box<Int> r(std::in_place, 8);
     Int* raw = r.get();
     r = r;
-    EXPECT_EQ(r.get(), raw);
     r = std::move(r);
-    EXPECT_EQ(r.get(), raw);
     r.swap(r);
-    EXPECT_EQ(r.get(), raw);
     swap(r, r);
     EXPECT_EQ(r.get(), raw);
-    rooted<Int> copy(*r);   // a copy of the value: another object
-    EXPECT_NE(copy.get(), raw);
-    EXPECT_EQ(*copy, 8);
-    r = rooted<Int>(*r);
-    EXPECT_NE(r.get(), raw);
     EXPECT_EQ(*r, 8);
+    auto* u = new box<Int>(std::in_place, 9);
+    Int* object = u->get();
+    *u = *u;
+    *u = std::move(*u);
+    u->swap(*u);
+    EXPECT_EQ(u->get(), object);   // a self move keeps the object
+    EXPECT_EQ(**u, 9);
+    delete u;
     collector::force_collect(true);
     EXPECT_EQ(*r, 8);
 }
 
-TEST(PointerBoundaries_Tests, RootedOfAValueWithPointers) {
-    rooted<string> s(std::in_place);
+TEST(PointerBoundaries_Tests, BoxOfAValueWithPointers) {
+    box<string> s;
     EXPECT_TRUE(s->empty());
-    rooted<string> t(string("text"));
+    box<string> t(string("text"));
     *s = *t;
     collector::force_collect(true);
     EXPECT_EQ(*s, "text");
-    rooted<tracked_ptr<Int>> p(std::in_place);
+    box<tracked_ptr<Int>> p;
     EXPECT_FALSE(*p);
     *p = make_tracked<Int>(1);
     collector::force_collect(true);
     EXPECT_EQ(**p, 1);
+}
+
+// box_ptr
+
+TEST(PointerBoundaries_Tests, BoxPtrNullAtEveryMember) {
+    for (bool unmanaged : {false, true}) {
+        box_ptr<Foo> local;
+        auto* made = unmanaged ? new box_ptr<Foo>() : nullptr;
+        box_ptr<Foo>& p = unmanaged ? *made : local;
+        EXPECT_FALSE(p);
+        EXPECT_EQ(p.get(), nullptr);
+        EXPECT_TRUE(p == nullptr);
+        EXPECT_FALSE(p.ptr());
+        EXPECT_TRUE(p.type() == typeid(Foo));
+        EXPECT_FALSE(p.is<Bar>());
+        EXPECT_FALSE(p.as<Bar>());
+        EXPECT_EQ(std::hash<box_ptr<Foo>>{}(p), std::hash<const void*>{}(nullptr));
+        p.reset();
+        p = nullptr;
+        box_ptr<Foo> q(p);
+        EXPECT_FALSE(q);
+        box_ptr<Foo> m(std::move(p));
+        EXPECT_FALSE(m);
+        EXPECT_FALSE(p);
+        p.swap(q);
+        EXPECT_FALSE(p);
+        delete made;
+    }
+}
+
+TEST(PointerBoundaries_Tests, BoxPtrItselfAndABaseAtAnOffset) {
+    ASSERT_TRUE(bar_is_offset());
+    tracked_ptr foo = make_tracked<Foo>(1);
+    for (bool unmanaged : {false, true}) {
+        box_ptr<Foo> local = foo;
+        auto* made = unmanaged ? new box_ptr<Foo>(foo) : nullptr;
+        box_ptr<Foo>& p = unmanaged ? *made : local;
+        p = p;
+        p = std::move(p);
+        p.swap(p);
+        EXPECT_EQ(p.get(), foo.get());
+        box_ptr<Bar> bar = p;          // a base at an offset
+        EXPECT_TRUE(bar == p);
+        EXPECT_TRUE((bar <=> p) == 0);
+        EXPECT_TRUE(bar.is<Foo>());
+        EXPECT_EQ(bar.as<Foo>().get(), foo.get());
+        p.reset(foo);
+        EXPECT_EQ(p.get(), foo.get());
+        delete made;
+    }
 }
 
 // weak_ptr
@@ -647,9 +694,14 @@ TEST(PointerBoundaries_Tests, MakeTrackedAtTheEdges) {
     tracked_ptr<const Int> t = std::move(c);
     EXPECT_EQ(*t, 5);
     struct Big { std::byte bytes[config::page_size - sizeof(sgcl::detail::ArrayBase)]; };   // the largest object a page takes
-    auto big = make_tracked<Big>();
-    EXPECT_EQ(big->bytes[0], std::byte{0});
-    EXPECT_EQ(big->bytes[sizeof(Big) - 1], std::byte{0});
+    auto big = make_tracked<Big>();   // default-initialized: a trivial type keeps the bytes its slot holds (maker.h), zeros only on a page fresh from the system
+    big->bytes[0] = std::byte{1};
+    big->bytes[sizeof(Big) - 1] = std::byte{2};
+    EXPECT_EQ(big->bytes[0], std::byte{1});
+    EXPECT_EQ(big->bytes[sizeof(Big) - 1], std::byte{2});
+    auto zeroed = make_tracked<Big>(Big{});   // value-initialized: zeros, whatever the page held
+    EXPECT_EQ(zeroed->bytes[0], std::byte{0});
+    EXPECT_EQ(zeroed->bytes[sizeof(Big) - 1], std::byte{0});
     static_assert(noexcept(make_tracked<Int>(1)));
     static_assert(!noexcept(make_tracked<std::string>("x")));
     auto s = make_tracked<std::string>(3, 'x');

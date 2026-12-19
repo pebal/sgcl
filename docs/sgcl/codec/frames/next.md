@@ -42,8 +42,8 @@ holds. The reading stops there: the calls after it give `errc::io`. None for fra
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

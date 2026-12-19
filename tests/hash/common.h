@@ -8,8 +8,8 @@
 // any hasher as text for comparing and for the failure message.
 #pragma once
 
-#include "tests/types.h"
-#include "sgcl/hash/hash.h"
+#include <tests/types.h>
+#include <sgcl/hash/hash.h>
 
 #include <cstdio>
 #include <cstring>
@@ -55,11 +55,11 @@ namespace hash_test {
         return b;
     }
 
-    inline sgcl::slice<const byte> bytes(const unsigned char* p, size_t n) {
-        return sgcl::slice<const byte>(reinterpret_cast<const byte*>(p), n);
+    inline sgcl::span<const byte> bytes(const unsigned char* p, size_t n) {
+        return sgcl::span<const byte>(reinterpret_cast<const byte*>(p), n);
     }
 
-    inline sgcl::slice<const byte> bytes(const std::vector<unsigned char>& v) {
+    inline sgcl::span<const byte> bytes(const std::vector<unsigned char>& v) {
         return bytes(v.data(), v.size());
     }
 

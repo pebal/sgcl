@@ -3,10 +3,15 @@
 # sgcl::hash::crc64
 
 ```cpp
-#include "sgcl/hash/crc64.h"   // or "sgcl/hash.h"
+#include <sgcl/hash/crc64.h>   // or <sgcl/hash.h>
 
 namespace sgcl::hash {
-    class crc64;  // CRC-64/XZ
+    // CRC-64/XZ
+    class crc64
+    : public mixin::hasher<crc64> {
+    public:
+        using families = sgcl::families<hash::family::hasher>;
+    };
 }
 ```
 
@@ -83,7 +88,7 @@ on several threads.
 |---|---|
 | [combine](combine.md) | the CRC of two pieces from their CRCs (static) |
 
-#### From mixin::hasher
+#### From hash::mixin::hasher
 
 The rest of the shape every hasher shares ([mixin::hasher](../mixin/hasher/README.md)).
 
@@ -97,8 +102,8 @@ The rest of the shape every hasher shares ([mixin::hasher](../mixin/hasher/READM
 ## Example
 
 ```cpp
-#include "sgcl/hash.h"
-#include "sgcl/io.h"
+#include <sgcl/hash.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -134,4 +139,5 @@ true true
 - [crc64_iso](../crc64_iso/README.md): Go's other 64-bit CRC
 - [crc32](../crc32/README.md): the 32-bit CRC of zlib and gzip
 - [mixin::hasher](../mixin/hasher/README.md): the shape every hasher shares
+- [family::hasher](../family/hasher.md): the family it declares
 - [sgcl::hash](../README.md)

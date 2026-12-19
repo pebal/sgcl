@@ -35,8 +35,8 @@ those two have no week date that [parse](parse.md) reads.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/time.h"
+#include <sgcl/io.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 

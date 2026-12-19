@@ -30,13 +30,13 @@ Constant.
 
 ## Exceptions
 
-None.
+`invalid_argument` on a moved-from server, which has no server to fail; nothing is changed.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/acme.h"
+#include <sgcl/io.h>
+#include <sgcl/net/acme.h>
 
 using namespace sgcl;
 

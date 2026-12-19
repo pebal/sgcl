@@ -3,11 +3,13 @@
 # sgcl::async::event
 
 ```cpp
-#include "sgcl/async/event.h"   // or "sgcl/async.h"
+#include <sgcl/async/event.h>   // or <sgcl/async.h>
 
 namespace sgcl::async {
     class event {
     public:
+        using families = sgcl::families<family::completion>;
+
         class wait_op;
 
         friend bool operator==(const event& a, const event& b) noexcept;
@@ -15,7 +17,7 @@ namespace sgcl::async {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::async::event` is set once and waited for by any number of tasks and threads, and a wait after the set does
 not wait. Under it is a channel of signals that [set](set.md) closes: Go's idiom of a channel closed to tell
@@ -38,6 +40,10 @@ ended with nothing, by a cancel or a stop. A wait woken by such an event looks a
   [on_set](on_set.md) case, [is_set](is_set.md) is `true`, for the events of the reactor and the timers
   too.
 - `wait()` is a thread's: a task on a worker writes `co_await e` ([README: The rules](../README.md#the-rules), 1).
+- In a destructor the collector runs (a member of garbage, a local of an abandoned task), on an event that dies in the
+  same sweep, every operation touches nothing of its state and wakes no one: `set()` does nothing, `is_set()` gives
+  `true`, and `wait()` and a select's case are over at once, as on a set event ([the rules of
+  core](../../core/README.md#the-rules), rule 5).
 
 ## Member types
 
@@ -86,9 +92,9 @@ channel; one that waits registers a waiter on the channel's list.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -129,3 +135,4 @@ set: true
 - [mutex](../mutex/README.md), [semaphore](../semaphore/README.md), [once](../once/README.md): the rest of the family
 - [channel](../channel/README.md): what it is made of; [select](../select.md): its case
 - [README: Handles](../README.md#handles)
+- [family::completion](../family/completion.md): the family it declares

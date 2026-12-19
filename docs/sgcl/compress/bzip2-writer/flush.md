@@ -3,8 +3,8 @@
 # sgcl::compress::bzip2::writer::flush, async_flush
 
 ```cpp
-expected<void, io::error> flush();                                // (1)
-async::task<expected<void, io::error>> async_flush() noexcept;    // (2)
+expected<void, io::error> flush() const;                       // (1)
+async::task<expected<void, io::error>> async_flush() const;    // (2)
 ```
 
 Compresses the block gathered so far and ends the stream, so that the other side can decode everything written:
@@ -30,14 +30,16 @@ Linear in what the writer holds.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the writer is an empty handle (default-constructed), at the call: (2) before its task
+  is made.
 - (1) What the `write` of `out` throws; the errors of the stream and of the format are returned.
-- (2) None: the task carries what it throws.
+- (2) Nothing else: the task carries what it throws.
 
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -46,13 +48,13 @@ int main() {
     compress::bzip2::writer w(sink);
     w.write("first message");
     println("before the flush: {} bytes", sink.size());
-    (void)w.flush();
+    w.flush();
     println("after it: {} bytes", sink.size());
 
     compress::bzip2::reader r(sink);  // the stream is not closed: read what is there
     byte message[13];
-    (void)r.read_full(message);
-    println("{}", string(slice<const byte>(message)));
+    r.read_full(message);
+    println("{}", string(span<const byte>(message)));
 }
 ```
 

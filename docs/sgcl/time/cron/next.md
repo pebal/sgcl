@@ -3,13 +3,15 @@
 # sgcl::time::cron::next
 
 ```cpp
-optional<datetime> next(const datetime& after) const noexcept;       // (1)
-vector<datetime> next(const datetime& after, size_t count) const;    // (2)
+optional<datetime> next(const datetime& after) const noexcept;                // (1)
+vector<datetime> next(const datetime& after, size_t count) const noexcept;    // (2)
 ```
 
 1. The first of the cron's times strictly after `after`, in the cron's zone; nothing when there is none before the end
    of a datetime's range (an expression that never matches, `0 0 30 2 *`).
-2. The next `count` times after `after`, each the next after the one before; fewer when the times end.
+2. The next `count` times after `after`, each the next after the one before; fewer when the times end. The vector
+   grows with the times found: a large `count` (a number from input, `SIZE_MAX`) takes no memory ahead of them,
+   but an expression that fires often still gives that many times (every second to 2262 is billions).
 
 The times are those the zone's clock shows, by ISC cron's rule at a change of the clock
 ([README: Rules](README.md#rules)): a fixed time the clock skips is the instant of the jump, one it shows twice its
@@ -30,19 +32,19 @@ the second it is in.
 
 ## Complexity
 
-A search of the calendar from `after`, a few steps a day of the allowed months, and a look at each change of the zone
-on the way.
+- (1) A search of the calendar from `after`, a few steps a day of the allowed months, and a look at each change of
+  the zone on the way.
+- (2) That search once per time found, from the time before: at most `count` searches.
 
 ## Exceptions
 
-- (1) None.
-- (2) None, but out of memory.
+None.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/time.h"
+#include <sgcl/io.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 

@@ -15,7 +15,8 @@
 // must not open; "acceptable" is not asked either way. Groups the module
 // does not have (GCM with an IV other than 96 bits or a tag other than 128)
 // are counted and skipped.
-#include "cipher_test.h"
+#include <tests/crypto/cipher_test.h>
+#include <tests/encoding/document_values.h>
 
 #include <cstdlib>
 #include <fstream>
@@ -31,7 +32,7 @@ namespace {
     };
 
     std::string field(const encoding::json& j, const char* name) {
-        auto s = j[string(name)].as_string();
+        auto s = exact_string(j[string(name)]);
         return s ? std::string(s->data(), s->size()) : std::string();
     }
 
@@ -48,13 +49,13 @@ namespace {
         for (size_t g = 0; g < groups.size(); ++g) {
             const auto& group = groups[g];
             const auto& tests = group["tests"];
-            if (group["ivSize"].as_int().value_or(-1) != iv_bits || group["tagSize"].as_int().value_or(-1) != 128) {
+            if (exact_int(group["ivSize"]).value_or(-1) != iv_bits || exact_int(group["tagSize"]).value_or(-1) != 128) {
                 skipped += tests.size();
                 continue;
             }
             for (size_t t = 0; t < tests.size(); ++t) {
                 const auto& c = tests[t];
-                cases.push_back({c["tcId"].as_int().value_or(-1), hex(field(c, "key")), hex(field(c, "iv")), hex(field(c, "aad")), hex(field(c, "msg")), hex(field(c, "ct")), hex(field(c, "tag")), field(c, "result")});
+                cases.push_back({exact_int(c["tcId"]).value_or(-1), hex(field(c, "key")), hex(field(c, "iv")), hex(field(c, "aad")), hex(field(c, "msg")), hex(field(c, "ct")), hex(field(c, "tag")), field(c, "result")});
             }
         }
         return cases;

@@ -6,10 +6,13 @@
 // io::flags beyond Go's flag package (tests/io/flags.cpp holds it to Go):
 // a second name, combined one-letter bools, lists, the environment's
 // defaults, required flags, subcommands, the one-line forms, and the usage
-// of each. Go has none of these in its standard library: the cases are
+// of each; audit io-rest 3 and 7: the command line wins over the
+// environment for a list too, a bad value of the environment refused only
+// when used, "--" before a command's name, a command's -h under a parent's
+// required flag, chosen() after a parse that fails. Go has none of these in its standard library: the cases are
 // written out here, and that a command line Go takes keeps its meaning is
 // tests/io/flags.cpp's Go oracle, run on the same parser.
-#include "tests/types.h"
+#include <tests/types.h>
 
 #include <cstdlib>
 #include <string>
@@ -35,7 +38,7 @@ namespace {
         if (r.error().code() == io::errc::help_requested) {
             return "help";
         }
-        return std::string(r.error().path().view());
+        return std::string(r.error().path().as_string_view());
     }
 
     std::string after_header(std::string_view usage) {
@@ -70,7 +73,7 @@ TEST(IoFlagsBeyondGo_Tests, ASecondName) {
     EXPECT_EQ(port, 3);
     EXPECT_EQ(refused(f.parse(line({"-p"}))), "flag needs an argument: -p");   // the name as written
     EXPECT_EQ(refused(f.parse(line({"-p", "x"}))), "invalid value \"x\" for flag -p: parse error");
-    EXPECT_EQ(after_header(f.usage().view()),
+    EXPECT_EQ(after_header(f.usage().as_string_view()),
               "  -p, -port int\n"
               "    \tthe port (default 8080)\n"
               "  -v, -verbose\n"
@@ -136,7 +139,7 @@ TEST(IoFlagsBeyondGo_Tests, Lists) {
     ASSERT_EQ(ports.size(), 1u);
     EXPECT_EQ(ports[0], 7);
     EXPECT_EQ(refused(f.parse(line({"-p"}))), "flag needs an argument: -p");
-    EXPECT_EQ(after_header(f.usage().view()),
+    EXPECT_EQ(after_header(f.usage().as_string_view()),
               "  -I string...\n"
               "    \tan include directory (default [/usr/include])\n"   // the default is the variable's at add, as Go's
               "  -p, -port int...\n"
@@ -169,13 +172,30 @@ TEST(IoFlagsBeyondGo_Tests, TheEnvironmentsDefaults) {
         EXPECT_EQ(timeout, sgcl::minute);
         EXPECT_EQ(refused(f.parse(line({"-port", "1", "-tag", "w"}))), "ok");   // the command line wins
         EXPECT_EQ(port, 1);
-        ASSERT_EQ(tags.size(), 5u);   // the environment's list, then the command line's value after it
-        EXPECT_EQ(tags[4], "w");
+        ASSERT_EQ(tags.size(), 1u);   // for a list too: the command line's values replace the environment's (audit io-rest 3)
+        EXPECT_EQ(tags[0], "w");
+        EXPECT_EQ(refused(f.parse(line({"-tag", "v", "-tag", "w"}))), "ok");
+        ASSERT_EQ(tags.size(), 2u);
+        EXPECT_EQ(tags[0], "v");
+        EXPECT_EQ(port, 9090);   // the flags the command line left out from the environment
+        EXPECT_EQ(timeout, sgcl::minute);
     }
     {
         Env a("SGCL_TEST_PORT", "eighty");
         EXPECT_EQ(refused(f.parse(line({}))), "invalid value \"eighty\" for $SGCL_TEST_PORT (flag -port): parse error");
-        EXPECT_EQ(refused(f.parse(line({"-port", "80"}))), "invalid value \"eighty\" for $SGCL_TEST_PORT (flag -port): parse error");
+        // the command line overrides a broken environment (audit io-rest 3)
+        EXPECT_EQ(refused(f.parse(line({"-port", "80"}))), "ok");
+        EXPECT_EQ(port, 80);
+    }
+    {
+        // the issue's own: APP_TAG=a,b and -tag c give [c]
+        Env a("SGCL_TEST_TAGS", "a,b");
+        EXPECT_EQ(refused(f.parse(line({"-tag", "c"}))), "ok");
+        ASSERT_EQ(tags.size(), 1u);
+        EXPECT_EQ(tags[0], "c");
+        EXPECT_EQ(refused(f.parse(line({}))), "ok");
+        ASSERT_EQ(tags.size(), 2u);
+        EXPECT_EQ(tags[1], "b");
     }
     {
         Env a("SGCL_TEST_PORT", "");   // empty: unset
@@ -183,7 +203,29 @@ TEST(IoFlagsBeyondGo_Tests, TheEnvironmentsDefaults) {
         EXPECT_EQ(refused(f.parse(line({}))), "ok");
         EXPECT_EQ(port, 3);
     }
-    EXPECT_NE(f.usage().view().find("  -port int\n    \tthe port (default 8080) [$SGCL_TEST_PORT]\n"), std::string_view::npos) << f.usage().view();
+    EXPECT_NE(f.usage().as_string_view().find("  -port int\n    \tthe port (default 8080) [$SGCL_TEST_PORT]\n"), std::string_view::npos) << f.usage().as_string_view();
+}
+
+// A flag's env that no variable can have (a NUL inside, '=', empty) reads
+// nothing: the system would cut the name at the NUL or split it at the '='
+// and give another variable's value. On the old code the cut name's 9090
+// came in (DESIGN 1512)
+TEST(IoFlagsBeyondGo_Tests, AnEnvNameNoVariableCanHaveReadsNothing) {
+    Env a("SGCL_TEST_CUTPORT", "9090");
+    Env b("SGCL_TEST_EQPORT", "7");
+    const std::string cut("SGCL_TEST_CUTPORT\0X", 19);
+    for (const std::string& name : {cut, std::string("SGCL_TEST_EQPORT=Z"), std::string()}) {
+        int port = 8080;
+        io::flags f;
+        f.add("port", port, "the port", {.env = string(name)});
+        EXPECT_EQ(refused(f.parse(line({}))), "ok");
+        EXPECT_EQ(port, 8080) << "read through " << name;
+    }
+    int port = 8080;
+    io::flags f;
+    f.add("port", port, "the port", {.env = "SGCL_TEST_CUTPORT"});   // the whole name reads
+    EXPECT_EQ(refused(f.parse(line({}))), "ok");
+    EXPECT_EQ(port, 9090);
 }
 
 TEST(IoFlagsBeyondGo_Tests, RequiredFlags) {
@@ -201,7 +243,7 @@ TEST(IoFlagsBeyondGo_Tests, RequiredFlags) {
         EXPECT_EQ(port, 2);
     }
     EXPECT_EQ(refused(f.parse(line({"-h"}))), "help");   // help before the check
-    EXPECT_NE(f.usage().view().find("  -user string\n    \tthe user (required)\n"), std::string_view::npos) << f.usage().view();
+    EXPECT_NE(f.usage().as_string_view().find("  -user string\n    \tthe user (required)\n"), std::string_view::npos) << f.usage().as_string_view();
 }
 
 TEST(IoFlagsBeyondGo_Tests, Subcommands) {
@@ -236,10 +278,16 @@ TEST(IoFlagsBeyondGo_Tests, Subcommands) {
     EXPECT_EQ(refused(root.parse(line({"serve", "extra"}))), "unexpected argument: extra");
     EXPECT_EQ(refused(root.parse(line({"serve", "-h"}))), "help");
     EXPECT_TRUE(serve.chosen());   // the help asked for is the command's
-    EXPECT_EQ(refused(root.parse(line({"--", "serve"}))), "ok");   // after --: still the command's name
+    // after --: an argument, never a command (audit io-rest 7); with no
+    // positional list it is refused, and no command is left chosen
+    EXPECT_EQ(refused(root.parse(line({"--", "serve"}))), "unexpected argument: serve");
+    EXPECT_FALSE(serve.chosen());
+    EXPECT_EQ(refused(root.parse(line({"serve"}))), "ok");
     EXPECT_TRUE(serve.chosen());
+    EXPECT_EQ(refused(root.parse(line({"-nope"}))), "flag provided but not defined: -nope");
+    EXPECT_FALSE(serve.chosen());   // cleared by the parse that failed before the command
     // the usage of the root lists the commands, a command's has its name in the header
-    EXPECT_EQ(after_header(root.usage().view()),
+    EXPECT_EQ(after_header(root.usage().as_string_view()),
               "a tool\n"
               "  -v\tverbose\n"
               "Commands:\n"
@@ -248,7 +296,7 @@ TEST(IoFlagsBeyondGo_Tests, Subcommands) {
               "    \ton two lines\n"
               "  serve\n"
               "    \truns the server\n");
-    EXPECT_TRUE(serve.usage().view().find(" serve:\nruns the server\n  -port int\n") != std::string_view::npos) << serve.usage().view();
+    EXPECT_TRUE(serve.usage().as_string_view().find(" serve:\nruns the server\n  -port int\n") != std::string_view::npos) << serve.usage().as_string_view();
     // a command's own commands
     io::flags nested("nested");
     bool deep = false;
@@ -256,7 +304,7 @@ TEST(IoFlagsBeyondGo_Tests, Subcommands) {
     serve.add_command("tls", nested);
     EXPECT_EQ(refused(root.parse(line({"serve", "-port", "2", "tls", "-deep"}))), "ok");
     EXPECT_TRUE(serve.chosen() && nested.chosen() && deep);
-    EXPECT_TRUE(nested.usage().view().find(" serve tls:\n") != std::string_view::npos) << nested.usage().view();
+    EXPECT_TRUE(nested.usage().as_string_view().find(" serve tls:\n") != std::string_view::npos) << nested.usage().as_string_view();
     // the rules at add_command
     io::flags x;
     EXPECT_THROW(root.add_command("serve", x), std::invalid_argument);
@@ -277,6 +325,36 @@ TEST(IoFlagsBeyondGo_Tests, CommandsBesideAPositionalList) {
     ASSERT_EQ(files.size(), 2u);
     EXPECT_EQ(refused(root.parse(line({"exec", "-now"}))), "ok");
     EXPECT_TRUE(exec.chosen() && run);
+    // after --, a command's name is a positional argument (audit io-rest 7)
+    EXPECT_EQ(refused(root.parse(line({"--", "exec", "-now"}))), "ok");
+    EXPECT_FALSE(exec.chosen());
+    ASSERT_EQ(files.size(), 2u);
+    EXPECT_EQ(files[0], "exec");
+    EXPECT_EQ(files[1], "-now");
+}
+
+// Audit io-rest 7: a parent's required flag no longer hides a command's
+// -h: the command's help comes first, the parent's required flags are
+// checked once the command parsed, its errors before them too
+TEST(IoFlagsBeyondGo_Tests, ACommandsHelpUnderARequiredFlag) {
+    string token;
+    int port = 0;
+    io::flags root;
+    root.add("token", token, "the token", {.required = true});
+    io::flags serve("serves");
+    serve.add("port", port, "the port");
+    root.add_command("serve", serve);
+    EXPECT_EQ(refused(root.parse(line({"serve", "-h"}))), "help");
+    EXPECT_TRUE(serve.chosen());   // the help is the command's
+    EXPECT_EQ(refused(root.parse(line({"serve", "-x"}))), "flag provided but not defined: -x");   // the command's error first
+    EXPECT_EQ(refused(root.parse(line({"serve", "-port", "1"}))), "flag is required: -token");
+    EXPECT_FALSE(serve.chosen());   // refused: not chosen
+    EXPECT_EQ(refused(root.parse(line({"-token", "t", "serve", "-port", "2"}))), "ok");
+    EXPECT_TRUE(serve.chosen());
+    EXPECT_EQ(port, 2);
+    EXPECT_EQ(refused(root.parse(line({}))), "flag is required: -token");
+    EXPECT_FALSE(serve.chosen());
+    EXPECT_EQ(refused(root.parse(line({"-h"}))), "help");
 }
 
 TEST(IoFlagsBeyondGo_Tests, TheOneLineForms) {

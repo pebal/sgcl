@@ -28,13 +28,15 @@ syslog(syslog&&) noexcept = default;                              // (3)
 
 ## Exceptions
 
-None.
+- (1) `std::invalid_argument` when `out` is an empty writer (default-constructed, or made of an empty stream or a
+  null pointer); nothing is made.
+- (2–3) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/slog.h"
+#include <sgcl/io.h>
+#include <sgcl/slog.h>
 
 using namespace sgcl;
 

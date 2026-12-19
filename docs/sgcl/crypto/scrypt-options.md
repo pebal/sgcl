@@ -3,7 +3,7 @@
 # sgcl::crypto::scrypt::options
 
 ```cpp
-#include "sgcl/crypto/scrypt.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/scrypt.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto {
     class scrypt {
@@ -32,16 +32,18 @@ encryption key is `N = 1048576`, 1 GiB.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     // RFC 7914's second vector, its first 32 bytes
     crypto::scrypt::options o{.cost = 1024, .block_size = 8, .parallelism = 16};
-    println(encoding::hex::encode(crypto::scrypt::derive("password", "NaCl", 32, o)));
+    println(encoding::hex::encode(crypto::scrypt::derive(crypto::secret_text("password").as_span(),
+                                                         string("NaCl").as_span(), 32, o)
+                                      .as_span()));
 }
 ```
 

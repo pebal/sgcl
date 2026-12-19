@@ -37,8 +37,8 @@ walked by every lookup of a key in that bucket, whatever the bucket count.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

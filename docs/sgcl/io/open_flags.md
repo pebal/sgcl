@@ -3,7 +3,7 @@
 # sgcl::io::open_flags
 
 ```cpp
-#include "sgcl/io/file.h"   // or "sgcl/io.h"
+#include <sgcl/io/file.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
     enum class open_flags : unsigned {
@@ -40,7 +40,7 @@ program the process executes.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

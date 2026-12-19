@@ -36,8 +36,8 @@ Quadratic in the length of `m` (Lehmer's method, as Go's).
 A toy RSA: two primes, a key, a message there and back.
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 using namespace sgcl;
 using namespace math::literals;

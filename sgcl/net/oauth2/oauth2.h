@@ -5,32 +5,29 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../http/client.h"
-#include "../http/request.h"
-#include "../http/response.h"
-#include "../http/detail/auth.h"
-#include "../url.h"
-#include "../../async/coroutine.h"
-#include "../../async/mutex.h"
-#include "../../async/stop_token.h"
-#include "../../async/timer.h"
-#include "../../core/aliases.h"
-#include "../../core/clock.h"
-#include "../../core/duration.h"
-#include "../../core/make_tracked.h"
-#include "../../core/string.h"
-#include "../../core/tracked_ptr.h"
-#include "../../core/vector.h"
-#include "../../crypto/random.h"
-#include "../../crypto/sha256.h"
-#include "../../encoding/base64.h"
-#include "../../encoding/json.h"
-#include "../../time/datetime.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API, SGCL_TYPE_VISIBLE
+
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/io/error.h>
+#include <sgcl/net/http/client.h>
+#include <sgcl/net/http/response.h>
+#include <sgcl/async/coroutine.h>
+#include <sgcl/async/stop_token.h>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/duration.h>
+#include <sgcl/core/string.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/core/vector.h>
+#include <sgcl/crypto/secret.h>
+#include <sgcl/encoding/json.h>
+#include <sgcl/time/datetime.h>
+#include <sgcl/core/family.h>
 
 #include <chrono>
 #include <cstdint>
-#include <string>
-#include <string_view>
+#include <utility>
 
 // An OAuth 2.0 client (RFC 6749, 6750) of an authorization server: the
 // authorization code grant with PKCE (RFC 7636), the client credentials
@@ -38,13 +35,14 @@
 // (RFC 7009) and introspection (RFC 7662); a token source that refreshes by
 // itself, and an http::client that sends its tokens. Its own namespace,
 // sgcl::net::oauth2, as net::acme's.
-namespace sgcl::net::oauth2 {
+namespace sgcl::inline v1::net::oauth2 {
     // An error of the protocol (RFC 6749 §5.2): the server's code
     // ("invalid_grant", "authorization_pending", ...), its description and
     // uri, the HTTP status; or a failure of the exchange itself (the
     // connection, a response that is not one of OAuth), then in transport()
-    class error {
+    class SGCL_TYPE_VISIBLE error {
     public:
+        using families = sgcl::families<sgcl::family::error>;
         error() noexcept = default;
 
         error(const string& code, const string& description, const string& uri = {}, int status = 0) noexcept
@@ -76,15 +74,7 @@ namespace sgcl::net::oauth2 {
         }
 
         // "invalid_grant: the code expired", or the transport's message
-        string message() const noexcept {
-            if (_transport) {
-                return _transport->message();
-            }
-            if (_description.empty()) {
-                return _code;
-            }
-            return string::concat(_code, ": ", _description);
-        }
+        SGCL_API string message() const noexcept;
 
     private:
         string _code;
@@ -96,47 +86,47 @@ namespace sgcl::net::oauth2 {
 
     // A token of the token endpoint (RFC 6749 §5.1): the access token, its
     // type, a refresh token, the scope granted, OpenID Connect's ID token,
-    // when it expires (now + expires_in when it was received), and the whole
-    // response for the server's own fields
+    // when it expires (now + expires_in when it was received), and the
+    // response without its two secrets for the server's own fields. The
+    // access and refresh tokens are secrets (crypto::secret_text, DESIGN
+    // 773): read where they are used through as_string_view(), set from a
+    // literal or by name, crypto::secret_text(s); a copy of the token copies
+    // them with it, each copy its own zeroed storage; a token replaced
+    // (a refresh) zeroes the old one. The ID token is a signed claims
+    // document, not a credential: a string, also in raw
     struct token {
-        string access_token;
+        crypto::secret_text access_token;
         string token_type = "Bearer";
-        string refresh_token;
+        crypto::secret_text refresh_token;
         string scope;
         string id_token;
         optional<time::datetime> expiry;
-        encoding::json raw;
+        encoding::json raw;                  // the response without "access_token" and "refresh_token"
 
         // An access token not expired, with 10 seconds of margin (a token
         // that dies on its way is no use): x/oauth2's rule
-        bool valid() const noexcept {
-            if (access_token.empty()) {
-                return false;
-            }
-            return !expiry || time::now().unix_milli() + 10000 < expiry->unix_milli();
-        }
+        SGCL_API bool valid() const noexcept;
     };
 
     // PKCE (RFC 7636): a verifier of 43 characters (256 random bits,
-    // base64url) and its S256 challenge
+    // base64url) and its S256 challenge. The verifier is a secret (§4.1,
+    // §7.1; crypto::secret_text, DESIGN 1608): read where it is used through
+    // as_string_view(); a copy of the struct copies it into storage of its
+    // own, zeroed when that copy goes
     struct pkce {
-        string verifier;
+        crypto::secret_text verifier;
         string challenge;
 
-        static pkce generate() {
-            byte raw[32];
-            crypto::random::fill(slice<byte>(raw, sizeof raw));
-            pkce out;
-            out.verifier = encoding::base64::raw_url.encode(slice<const byte>(raw, sizeof raw));
-            auto h = crypto::sha256::of(out.verifier);
-            out.challenge = encoding::base64::raw_url.encode(slice<const byte>(h.data(), h.size()));
-            return out;
-        }
+        SGCL_API static pkce generate();
     };
 
-    // RFC 8628 §3.2: what the device shows its user, and what it polls with
+    // RFC 8628 §3.2: what the device shows its user, and what it polls
+    // with. The device code is the credential the device polls with (§5.3):
+    // a crypto::secret_text (DESIGN 1608), read out of the answer straight
+    // into it, read where it is used through as_string_view(); a copy of
+    // the struct copies it into storage of its own
     struct device_authorization {
-        string device_code;
+        crypto::secret_text device_code;
         string user_code;
         string verification_uri;
         string verification_uri_complete;
@@ -170,7 +160,7 @@ namespace sgcl::net::oauth2 {
     // The endpoints of an authorization server (RFC 8414's names)
     struct endpoints {
         string authorization;
-        string token;
+        string token;   // rules-lint: ok the token endpoint, a URL
         string device_authorization;
         string revocation;
         string introspection;
@@ -183,88 +173,33 @@ namespace sgcl::net::oauth2 {
         using namespace sgcl::net::http::detail;
 
         // A value as application/x-www-form-urlencoded writes it
-        inline string form_escape(const string& v) {
-            net::query_params q;
-            (void)q.add("v", v);
-            const string all = q.to_string();
-            return string(all.view().substr(2));
-        }
+        SGCL_API string form_escape(const string& v);
 
         // A form urlencoded (application/x-www-form-urlencoded)
-        inline string form_of(const vector<pair<string, string>>& fields) {
-            net::query_params q;
-            for (auto& f : fields) {
-                (void)q.add(f.first, f.second);
-            }
-            return q.to_string();
-        }
+        SGCL_API string form_of(const vector<pair<string, string>>& fields);
 
-        inline optional<time::datetime> seconds_from_now(const encoding::json& v) noexcept {
-            if (auto n = v.as_int(); n && *n > 0) {
-                return time::datetime::from_unix_milli(time::now().unix_milli() + *n * 1000, time::zone::utc());
-            }
-            return nullopt;
-        }
+        SGCL_API optional<time::datetime> seconds_from_now(const encoding::json& v) noexcept;
 
-        inline optional<time::datetime> unix_time(const encoding::json& v) noexcept {
-            if (auto n = v.as_int()) {
-                return time::datetime::from_unix(*n, time::zone::utc());
-            }
-            return nullopt;
-        }
+        SGCL_API optional<time::datetime> unix_time(const encoding::json& v) noexcept;
 
         // A response of the server read: a 2xx's JSON object, or its error
         // (RFC 6749 §5.2: a JSON object with "error"; anything else an error
         // of the transport, net::errc::malformed_response or the status)
-        inline async::task<expected<encoding::json, error>> read_json(http::response res, bool empty_ok) noexcept {
-            auto body = co_await res.async_text();
-            if (!body) {
-                co_return unexpected(error(body.error()));
-            }
-            const int st = res.status();
-            if (st >= 200 && st < 300 && empty_ok && body->empty()) {
-                co_return encoding::json();
-            }
-            auto v = encoding::json::parse(*body);
-            if (st >= 200 && st < 300) {
-                if (!v || !v->is_object()) {
-                    co_return unexpected(error(net::detail::net_error(net::errc::malformed_response, "POST", res.url().to_string())));
-                }
-                co_return std::move(*v);
-            }
-            if (v && v->is_object() && (*v)["error"].as_string()) {
-                co_return unexpected(error((*v)["error"].as_string(""), (*v)["error_description"].as_string(""), (*v)["error_uri"].as_string(""), st));
-            }
-            co_return unexpected(error(string("http_status"), string(std::string_view(std::to_string(st))), string(), st));
-        }
+        SGCL_API async::task<expected<encoding::json, error>> read_json(http::response res, bool empty_ok) noexcept;
 
-        // A token response read (RFC 6749 §5.1)
-        inline expected<token, error> token_of(const encoding::json& v) {
-            token t;
-            t.access_token = v["access_token"].as_string("");
-            if (t.access_token.empty()) {
-                return unexpected(error(string("invalid_response"), string("no access_token")));
-            }
-            t.token_type = v["token_type"].as_string("Bearer");
-            t.refresh_token = v["refresh_token"].as_string("");
-            t.scope = v["scope"].as_string("");
-            t.id_token = v["id_token"].as_string("");
-            t.expiry = seconds_from_now(v["expires_in"]);
-            t.raw = v;
-            return t;
-        }
-
-        // A POST of a form to an endpoint with the client's authentication
-        inline async::task<expected<encoding::json, error>> post_form(const config& c, string endpoint, vector<pair<string, string>> fields,
-                                                                      bool empty_ok = false) noexcept;
     }
 
     // A client of an authorization server (x/oauth2's Config): a value, its
-    // fields set by name
+    // fields set by name. The secret is a crypto::secret_text (DESIGN 773):
+    // a literal sets it, a string by name, crypto::secret_text(s); a copy of
+    // the config copies it with itself; it is read where a request is made
+    // (the form or the Basic header) and kept, with the config, by a
+    // token_source until its close() (or, for a source never closed, until
+    // its state dies)
     class config {
     public:
         string client_id;
-        string client_secret;
+        crypto::secret_text client_secret;
         oauth2::endpoints endpoints;
         string redirect_url;
         vector<string> scopes;
@@ -275,27 +210,7 @@ namespace sgcl::net::oauth2 {
         // code, the client, the redirect, the scopes, the state, the PKCE
         // challenge (S256), and the extra parameters (OpenID's nonce, a
         // prompt) after them
-        string authorization_url(const string& state, const pkce& p, const vector<pair<string, string>>& extra = {}) const noexcept {
-            net::query_params q;
-            (void)q.add("response_type", "code");
-            (void)q.add("client_id", client_id);
-            if (!redirect_url.empty()) {
-                (void)q.add("redirect_uri", redirect_url);
-            }
-            if (!scopes.empty()) {
-                (void)q.add("scope", string::join(scopes, " "));
-            }
-            (void)q.add("state", state);
-            if (!p.challenge.empty()) {
-                (void)q.add("code_challenge", p.challenge);
-                (void)q.add("code_challenge_method", "S256");
-            }
-            for (auto& e : extra) {
-                (void)q.add(e.first, e.second);
-            }
-            const std::string_view sep = endpoints.authorization.view().find('?') == std::string_view::npos ? "?" : "&";
-            return string::concat(endpoints.authorization, sep, q.to_string());
-        }
+        SGCL_API string authorization_url(const string& state, const pkce& p, const vector<pair<string, string>>& extra = {}) const noexcept;
 
         // The code of the redirect exchanged for a token (§4.1.3), with the
         // PKCE verifier
@@ -303,23 +218,14 @@ namespace sgcl::net::oauth2 {
             return async_exchange(code, p).wait();
         }
 
-        async::task<expected<token, error>> async_exchange(string code, pkce p) const noexcept {
-            return _co_token(*this, {{string("grant_type"), string("authorization_code")}, {string("code"), code},
-                                     {string("redirect_uri"), redirect_url}, {string("code_verifier"), p.verifier}});
-        }
+        SGCL_API async::task<expected<token, error>> async_exchange(string code, pkce p) const noexcept;
 
         // The client's own token (§4.4)
         expected<token, error> client_credentials() const {
             return async_client_credentials().wait();
         }
 
-        async::task<expected<token, error>> async_client_credentials() const noexcept {
-            vector<pair<string, string>> f = {{string("grant_type"), string("client_credentials")}};
-            if (!scopes.empty()) {
-                f.push_back({string("scope"), string::join(scopes, " ")});
-            }
-            return _co_token(*this, std::move(f));
-        }
+        SGCL_API async::task<expected<token, error>> async_client_credentials() const noexcept;
 
         // The codes of the device flow (RFC 8628 §3.1)
         expected<device_authorization, error> device_authorize() const {
@@ -353,189 +259,49 @@ namespace sgcl::net::oauth2 {
         }
 
         // A token revoked (RFC 7009 §2.1); the hint is "access_token" or
-        // "refresh_token"
-        expected<void, error> revoke(const string& tok, const string& hint = {}) const {
-            return async_revoke(tok, hint).wait();
+        // "refresh_token". The token is read where it lies (a literal, a
+        // token's as_string_view()) and copied into a secret_text for the
+        // request, which the coroutine form takes by value
+        expected<void, error> revoke(string_view tok, const string& hint = {}) const {
+            return async_revoke(crypto::secret_text(tok), hint).wait();
         }
 
-        async::task<expected<void, error>> async_revoke(string tok, string hint = {}) const noexcept {
+        async::task<expected<void, error>> async_revoke(crypto::secret_text tok, string hint = {}) const noexcept {
             return _co_revoke(*this, std::move(tok), std::move(hint));
         }
 
-        // What the server says of a token (RFC 7662)
-        expected<introspection, error> introspect(const string& tok) const {
-            return async_introspect(tok).wait();
+        // What the server says of a token (RFC 7662); the token as revoke takes it
+        expected<introspection, error> introspect(string_view tok) const {
+            return async_introspect(crypto::secret_text(tok)).wait();
         }
 
-        async::task<expected<introspection, error>> async_introspect(string tok) const noexcept {
+        async::task<expected<introspection, error>> async_introspect(crypto::secret_text tok) const noexcept {
             return _co_introspect(*this, std::move(tok));
         }
 
         // A source of valid tokens from a token (refreshed by its refresh
         // token), or of the client's credentials (a new one when it expires)
-        token_source source(const token& t) const;
-        token_source source() const;
+        SGCL_API token_source source(const token& t) const;
+        SGCL_API token_source source() const;
 
     private:
-        static async::task<expected<token, error>> _co_token(config c, vector<pair<string, string>> fields) noexcept {
-            auto v = co_await detail::post_form(c, c.endpoints.token, std::move(fields));
-            if (!v) {
-                co_return unexpected(v.error());
-            }
-            co_return detail::token_of(*v);
-        }
+        SGCL_API static async::task<expected<token, error>> _co_token(config c, vector<pair<string, string>> fields) noexcept;
 
-        static async::task<expected<token, error>> _co_refresh(config c, token t) noexcept {
-            if (t.refresh_token.empty()) {
-                co_return unexpected(error(string("invalid_grant"), string("no refresh token")));
-            }
-            vector<pair<string, string>> f = {{string("grant_type"), string("refresh_token")}, {string("refresh_token"), t.refresh_token}};
-            auto v = co_await detail::post_form(c, c.endpoints.token, std::move(f));
-            if (!v) {
-                co_return unexpected(v.error());
-            }
-            auto fresh = detail::token_of(*v);
-            if (fresh && fresh->refresh_token.empty()) {
-                fresh->refresh_token = t.refresh_token;
-            }
-            co_return fresh;
-        }
+        SGCL_API static async::task<expected<token, error>> _co_refresh(config c, token t) noexcept;
 
-        static async::task<expected<device_authorization, error>> _co_device(config c) noexcept {
-            vector<pair<string, string>> f;
-            if (!c.scopes.empty()) {
-                f.push_back({string("scope"), string::join(c.scopes, " ")});
-            }
-            auto v = co_await detail::post_form(c, c.endpoints.device_authorization, std::move(f));
-            if (!v) {
-                co_return unexpected(v.error());
-            }
-            device_authorization d;
-            d.device_code = (*v)["device_code"].as_string("");
-            d.user_code = (*v)["user_code"].as_string("");
-            d.verification_uri = (*v)["verification_uri"].as_string("");
-            d.verification_uri_complete = (*v)["verification_uri_complete"].as_string("");
-            if (d.device_code.empty() || d.user_code.empty() || d.verification_uri.empty()) {
-                co_return unexpected(error(string("invalid_response"), string("no device_code, user_code or verification_uri")));
-            }
-            d.expiry = detail::seconds_from_now((*v)["expires_in"]).value_or(time::datetime::from_unix_milli(time::now().unix_milli() + 600000, time::zone::utc()));
-            if (auto i = (*v)["interval"].as_int(); i && *i > 0) {
-                d.interval = std::chrono::seconds(*i);
-            }
-            co_return d;
-        }
+        SGCL_API static async::task<expected<device_authorization, error>> _co_device(config c) noexcept;
 
-        static async::task<expected<token, error>> _co_device_token(config c, device_authorization d, async::stop_token stop) noexcept {
-            duration interval = d.interval;
-            for (;;) {
-                if (stop.stop_requested()) {
-                    co_return unexpected(error(io::error(std::make_error_code(std::errc::operation_canceled), "device_token", c.endpoints.token)));
-                }
-                if (time::now().unix_milli() >= d.expiry.unix_milli()) {
-                    co_return unexpected(error(string("expired_token"), string("the device code expired before the user approved")));
-                }
-                // the interval slept in slices, so that a stop ends the wait soon
-                for (int64_t left = interval.nanoseconds(); left > 0 && !stop.stop_requested(); left -= 100000000) {
-                    co_await async::sleep(duration(std::chrono::nanoseconds(left < 100000000 ? left : 100000000)));
-                }
-                if (stop.stop_requested()) {
-                    continue;
-                }
-                vector<pair<string, string>> f = {{string("grant_type"), string("urn:ietf:params:oauth:grant-type:device_code")},
-                                                  {string("device_code"), d.device_code}};
-                auto v = co_await detail::post_form(c, c.endpoints.token, std::move(f));
-                if (v) {
-                    co_return detail::token_of(*v);
-                }
-                const string code = v.error().code();
-                if (code == "authorization_pending") {
-                    continue;
-                }
-                if (code == "slow_down") {
-                    interval = interval + duration(std::chrono::seconds(5));   // RFC 8628 §3.5
-                    continue;
-                }
-                co_return unexpected(v.error());
-            }
-        }
+        SGCL_API static async::task<expected<token, error>> _co_device_token(config c, device_authorization d, async::stop_token stop) noexcept;
 
-        static async::task<expected<void, error>> _co_revoke(config c, string tok, string hint) noexcept {
-            vector<pair<string, string>> f = {{string("token"), tok}};
-            if (!hint.empty()) {
-                f.push_back({string("token_type_hint"), hint});
-            }
-            auto v = co_await detail::post_form(c, c.endpoints.revocation, std::move(f), true);
-            if (!v) {
-                co_return unexpected(v.error());
-            }
-            co_return expected<void, error>();
-        }
+        SGCL_API static async::task<expected<void, error>> _co_revoke(config c, crypto::secret_text tok, string hint) noexcept;
 
-        static async::task<expected<introspection, error>> _co_introspect(config c, string tok) noexcept {
-            auto v = co_await detail::post_form(c, c.endpoints.introspection, {{string("token"), tok}});
-            if (!v) {
-                co_return unexpected(v.error());
-            }
-            const encoding::json& j = *v;
-            introspection out;
-            out.active = j["active"].as_bool(false);
-            out.scope = j["scope"].as_string("");
-            out.client_id = j["client_id"].as_string("");
-            out.username = j["username"].as_string("");
-            out.token_type = j["token_type"].as_string("");
-            out.subject = j["sub"].as_string("");
-            out.issuer = j["iss"].as_string("");
-            if (j["aud"].is_array()) {
-                for (size_t i = 0; i < j["aud"].size(); ++i) {
-                    out.audience.push_back(j["aud"][i].as_string(""));
-                }
-            } else if (auto a = j["aud"].as_string()) {
-                out.audience.push_back(*a);
-            }
-            out.expiry = detail::unix_time(j["exp"]);
-            out.issued_at = detail::unix_time(j["iat"]);
-            out.not_before = detail::unix_time(j["nbf"]);
-            out.raw = j;
-            co_return out;
-        }
+        SGCL_API static async::task<expected<introspection, error>> _co_introspect(config c, crypto::secret_text tok) noexcept;
     };
 
     namespace detail {
-        inline async::task<expected<encoding::json, error>> post_form(const config& c, string endpoint, vector<pair<string, string>> fields,
-                                                                      bool empty_ok) noexcept {
-            config cc = c;
-            if (endpoint.empty()) {
-                co_return unexpected(error(io::error(std::make_error_code(std::errc::invalid_argument), "oauth2", "no endpoint for the request")));
-            }
-            if (cc.auth != client_auth::basic) {
-                fields.push_back({string("client_id"), cc.client_id});
-                if (cc.auth == client_auth::post && !cc.client_secret.empty()) {
-                    fields.push_back({string("client_secret"), cc.client_secret});
-                }
-            }
-            http::request req("POST", endpoint);
-            req.set_header("Content-Type", "application/x-www-form-urlencoded");
-            req.set_header("Accept", "application/json");
-            if (cc.auth == client_auth::basic) {
-                // RFC 6749 §2.3.1: the id and the secret form-urlencoded before Basic
-                req.set_basic_auth(form_escape(cc.client_id), form_escape(cc.client_secret));
-            }
-            req.set_body(form_of(fields));
-            auto res = co_await cc.http.async_send(req);
-            if (!res) {
-                co_return unexpected(error(res.error()));
-            }
-            co_return co_await read_json(*res, empty_ok);
-        }
-
         // What a token source keeps: the config, the token, a lock that lets
         // one refresh run at a time
-        struct SourceState {
-            config cfg;
-            oauth2::token current;
-            bool credentials = false;          // of client_credentials: a new token rather than a refresh
-            async::mutex lock;
-        };
+        struct SourceState;   // src/net/oauth2/oauth2_state.h (the library's alone)
     }
 
     // Valid tokens, refreshed when they expire, however many tasks ask at
@@ -554,7 +320,13 @@ namespace sgcl::net::oauth2 {
         }
 
         // The token refreshed now, whatever its expiry (a resource server
-        // that answered invalid_token)
+        // that answered invalid_token); the token held stays when the
+        // refresh fails
+        // `refresh(...)` on this thread, `co_await async_refresh(...)` in a task
+        expected<oauth2::token, error> refresh() const {
+            return async_refresh().wait();
+        }
+
         async::task<expected<oauth2::token, error>> async_refresh() const noexcept {
             return _co_token(_s, true);
         }
@@ -564,11 +336,18 @@ namespace sgcl::net::oauth2 {
         // 401 with error="invalid_token" by refreshing it and sending the
         // request again, once (x/oauth2's Config.Client). A copy of the
         // config's client, or of the one given (its settings, its pool)
-        http::client client() const {
-            return client(_s->cfg.http);
-        }
+        SGCL_API http::client client() const;
 
-        http::client client(const http::client& base) const;
+        SGCL_API http::client client(const http::client& base) const;
+
+        // The source's work ended, for every copy: the config's client
+        // secret, its client's credentials and the tokens zeroed (at once,
+        // or by the refresh copying them beside this); a token asked for
+        // after it, and every request of a client() made from the source,
+        // answers io::errc::closed (the error's transport()). The config's
+        // HTTP client is the program's: its idle connections closed. A
+        // second close() does nothing more
+        SGCL_API void close() const noexcept;
 
     private:
         friend class config;
@@ -577,48 +356,37 @@ namespace sgcl::net::oauth2 {
         : _s(std::move(s)) {
         }
 
-        static async::task<expected<oauth2::token, error>> _co_token(tracked_ptr<detail::SourceState> s, bool force) noexcept {
-            auto guard = co_await s->lock.scoped_lock();
-            if (!force && s->current.valid()) {
-                co_return s->current;
-            }
-            expected<oauth2::token, error> fresh = s->credentials ? co_await s->cfg.async_client_credentials() : co_await s->cfg.async_refresh(s->current);
-            if (!fresh) {
-                co_return unexpected(fresh.error());
-            }
-            s->current = *fresh;
-            co_return *fresh;
-        }
+        SGCL_API static async::task<expected<oauth2::token, error>> _co_token(tracked_ptr<detail::SourceState> s, bool force) noexcept;
 
         tracked_ptr<detail::SourceState> _s;
     };
 
-    inline token_source config::source(const token& t) const {
-        tracked_ptr s = make_tracked<detail::SourceState>();
-        s->cfg = *this;
-        s->current = t;
-        return token_source(s);
-    }
 
-    inline token_source config::source() const {
-        tracked_ptr s = make_tracked<detail::SourceState>();
-        s->cfg = *this;
-        s->credentials = true;
-        return token_source(s);
-    }
 
-    inline http::client token_source::client(const http::client& base) const {
-        http::client c = base;
-        auto s = _s;
-        http::detail::ClientAccess::set_authorization(c, [s](bool refresh) -> async::task<expected<string, io::error>> {
-            auto t = co_await _co_token(s, refresh);
-            if (!t) {
-                co_return unexpected(t.error().transport() ? *t.error().transport()
-                                                           : io::error(std::make_error_code(std::errc::permission_denied), "oauth2", t.error().message()));
-            }
-            co_return string::concat(t->token_type.empty() || detail::iequal(t->token_type.view(), "bearer") ? std::string_view("Bearer") : t->token_type.view(),
-                                     " ", t->access_token);
-        });
-        return c;
-    }
+
+
+
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::net::oauth2::error) == 72);
+    static_assert(alignof(sgcl::net::oauth2::error) == 8);
+    static_assert(sizeof(sgcl::net::oauth2::token) == 248);
+    static_assert(alignof(sgcl::net::oauth2::token) == 8);
+    static_assert(sizeof(sgcl::net::oauth2::pkce) == 96);
+    static_assert(alignof(sgcl::net::oauth2::pkce) == 8);
+    static_assert(sizeof(sgcl::net::oauth2::device_authorization) == 136);
+    static_assert(alignof(sgcl::net::oauth2::device_authorization) == 8);
+    static_assert(sizeof(sgcl::net::oauth2::introspection) == 176);
+    static_assert(alignof(sgcl::net::oauth2::introspection) == 8);
+    static_assert(sizeof(sgcl::net::oauth2::endpoints) == 40);
+    static_assert(alignof(sgcl::net::oauth2::endpoints) == 8);
+    static_assert(sizeof(sgcl::net::oauth2::config) == 1040);
+    static_assert(alignof(sgcl::net::oauth2::config) == 8);
+    static_assert(sizeof(sgcl::net::oauth2::token_source) == 8);
+    static_assert(alignof(sgcl::net::oauth2::token_source) == 8);
+}
+#endif
+// ABI layout end

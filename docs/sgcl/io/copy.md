@@ -3,13 +3,11 @@
 # sgcl::io::copy, async_copy
 
 ```cpp
-#include "sgcl/io/functions.h"   // or "sgcl/io.h"
+#include <sgcl/io/functions.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
-    template<req::writer W, req::reader R>
-    expected<size_t, error> copy(W&& w, R&& r) noexcept(/* see below */);                       // (1)
-    template<req::async_writer W, req::async_reader R>
-    async::task<expected<size_t, error>> async_copy(W&& w, R&& r) noexcept(/* see below */);    // (2)
+    expected<size_t, error> copy(const writer& w, const reader& r);         // (1)
+    async::task<expected<size_t, error>> async_copy(writer w, reader r);    // (2)
 }
 ```
 
@@ -20,9 +18,8 @@ Copies the stream `r` from its position to its end into the stream `w`, as Go's 
 1. Copies on the calling thread, `config::io_copy_buffer_size` (32 KB) at a time through one block on the stack of
    the call: a read of `r` into it, a write of what was read to `w`, until a read gives 0.
 2. The same for a task, through `async_read` and `async_write`. Its block is managed: a read of a task may run on
-   the blocking pool, and the slice it is given holds the block. A stream given as a temporary is moved into the
-   task's frame; one given by reference is the caller's to keep alive until the task is done, which
-   `co_await io::async_copy(w, r)` in one statement does by itself.
+   the blocking pool, and the slice it is given holds the block. The task holds the two values for its life: their
+   owners keep both streams.
 
 Where one of the two has a way of its own, the copy is that, in one call, and no block is used: a reader's
 `write_to(w)` (`async_write_to` for (2)), as Go's `WriterTo` — an [io::buffer](buffer/README.md) hands over what it holds in
@@ -31,10 +28,14 @@ one write — or else a writer's `read_from(r)` (`async_read_from`), as Go's `Re
 `sendfile` over TCP, with no copy through the process (over TLS the file is read in blocks and sealed where they
 lie), and the file's position moves past the bytes sent; a pipe goes through the block as any reader does.
 
-`r` is any [reader](req/reader.md) and `w` any [writer](req/writer.md) (2: an async reader and an async writer):
-an `async_copy` of a stream that has only the blocking half does not compile. A class that carries
-[mixin::reader](mixin/reader/README.md) has the same as [r.copy_to(w)](mixin/reader/copy_to.md), one that carries
-[mixin::writer](mixin/writer/README.md) as [w.copy_from(r)](mixin/writer/copy_from.md).
+`w` and `r` are the values [writer](writer/README.md) and [reader](reader/README.md): a handle of the library, a
+`tracked_ptr`, a temporary, a callable, `io::stdout` and `io::discard` convert to them at the call; an lvalue of a
+plain object does not (a stream of the program's is made with `make_tracked`). A source with `read` alone is
+copied by (2) too: its `async_read` runs the read on the [blocking pool](../async/spawn_blocking.md), as the value
+makes it. The bodies are compiled once in the library, whatever the streams. A class that derives
+[mixin::reader](mixin/reader/README.md) has the same as [r.copy_to(w)](mixin/reader/copy_to.md), one that derives
+[mixin::writer](mixin/writer/README.md) as [w.copy_from(r)](mixin/writer/copy_from.md), and the values have both as
+members.
 
 ## Parameters
 
@@ -54,16 +55,17 @@ Linear in the number of bytes copied: a read and a write per 32 KB, or the one c
 
 ## Exceptions
 
-- (1) What the read of `r` and the write of `w` throw, or the stream's own `write_to` or `read_from`; none when they
-  are noexcept, and then `copy` is declared noexcept.
-- (2) What the moves of streams given as temporaries into the task's frame throw; none for streams given by
-  reference. What a read or a write throws is the task's: its `co_await` rethrows it.
+- (1–2) `std::logic_error` when `w` or `r` is empty (default-constructed), `w`'s first; (2) throws it at the call,
+  before a task is made.
+- (1) What the read of `r` and the write of `w` throw, or the stream's own `write_to` or `read_from`; the function
+  is not declared noexcept, since the class behind a value may throw.
+- (2) What a read or a write throws is the task's: its `co_await` rethrows it.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -93,8 +95,9 @@ first
 
 ## See also
 
-- [mixin::reader::copy_to](mixin/reader/copy_to.md), [mixin::writer::copy_from](mixin/writer/copy_from.md): the same
-  as a member of a stream
+- [reader::copy_to](reader/copy_to.md), [writer::copy_from](writer/copy_from.md): the same as a member of a value;
+  [mixin::reader::copy_to](mixin/reader/copy_to.md), [mixin::writer::copy_from](mixin/writer/copy_from.md): by name
+  on a class
 - [limit_reader](limit_reader/README.md), [tee_reader](tee_reader/README.md), [multi_writer](multi_writer/README.md): streams over
   other streams
 - [discard](README.md): the writer that keeps nothing, `io::copy(io::discard, r)`

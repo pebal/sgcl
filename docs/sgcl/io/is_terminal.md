@@ -3,7 +3,7 @@
 # sgcl::io::is_terminal
 
 ```cpp
-#include "sgcl/io/os.h"   // or "sgcl/io.h"
+#include <sgcl/io/os.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
     bool is_terminal(int fd) noexcept;
@@ -35,7 +35,7 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

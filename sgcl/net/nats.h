@@ -5,4 +5,4 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "nats/nats.h"
+#include <sgcl/net/nats/nats.h>   // IWYU pragma: export (the short form of the module's umbrella)

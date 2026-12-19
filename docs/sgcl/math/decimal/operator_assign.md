@@ -3,14 +3,16 @@
 # sgcl::math::decimal::operator=
 
 ```cpp
-decimal& operator=(const decimal&) noexcept;    // (1), implicitly declared
-decimal& operator=(decimal&&) noexcept;         // (2), implicitly declared
+decimal& operator=(const decimal&) noexcept;    // (1)
+decimal& operator=(decimal&&) noexcept;         // (2)
 ```
 
 Replaces the decimal, its scale with it.
 
 1. With a copy of another: the unscaled part's object is shared.
-2. With another moved: its unscaled part's object is handed on, and the decimal moved from is zero at its scale.
+2. With another moved: its unscaled part's object is handed on; the decimal moved from is `decimal()`, zero at scale
+   0, as a default-constructed decimal, whatever it held (a value of any scale, NaN, an infinity). An assignment to
+   itself keeps the value.
 
 A whole number or a `big_integer` converts to a decimal at scale 0, so `d = 5` assigns `5`; a `double` does not
 convert by itself, and is assigned as `d = math::decimal(0.5)` or `d = math::decimal::shortest(x)`.
@@ -34,8 +36,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 using namespace sgcl;
 

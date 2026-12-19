@@ -3,10 +3,13 @@
 # sgcl::codec::tiff
 
 ```cpp
-#include "sgcl/codec/tiff.h"   // or "sgcl/codec.h"
+#include <sgcl/codec/tiff.h>   // or <sgcl/codec.h>
 
 namespace sgcl::codec {
-    class tiff;
+    class tiff {
+    public:
+        using families = sgcl::families<family::image_format>;
+    };
 }
 ```
 
@@ -20,17 +23,18 @@ the same and writes uncompressed or Deflate; libtiff, the reference, is the orac
 ## Rules
 
 - **What is read.** Compression none, PackBits, LZW (TIFF's, with its early change), Deflate (both codes) and JPEG
-  (through the module's JPEG decoder, JPEGTables in front of each strip); the horizontal predictor; bilevel and gray
-  of 1, 2, 4, 8 and 16 bits (WhiteIsZero inverted), palette, RGB and CMYK of 8 and 16 bits; an extra sample as
-  alpha when ExtraSamples says so (associated alpha divided out); chunky or planar. Floating-point samples, old-style
+  (through the module's JPEG decoder, JPEGTables in front of each strip); the horizontal predictor of samples of 8
+  and 16 bits; bilevel and gray of 1, 2, 4, 8 and 16 bits (WhiteIsZero inverted), palette, RGB and CMYK of 8 and 16
+  bits; an extra sample as alpha when ExtraSamples says so (associated alpha divided out, alpha of 1, 2 or 4 bits
+  widened to 8 as the gray); chunky or planar. Floating-point samples, old-style
   JPEG, CCITT, LAB and uncompressed YCbCr are `errc::unsupported`; BigTIFF too.
 - **The image** is `gray8`, `gray16`, `gray_alpha8`, `gray_alpha16`, `rgb8`, `rgb16`, `rgba8`, `rgba16` or `cmyk8` (CMYK
   as ink, as JPEG's), a palette `rgb8`, or the format of [decode_options](../decode_options.md)`::want`. The
   orientation tag and the ICC profile come with it.
 - **A stream** is read to its end first: TIFF's directories point anywhere in the file. A file is made in memory and
   written at once.
-- **Encoding** writes every pixel format as it is (CMYK as `Separated`, alpha as unassociated), in strips of about
-  64 KB, the image's orientation and ICC profile with it.
+- **Encoding** writes every integer pixel format as it is (CMYK as `Separated`, alpha as unassociated), a float one
+  at 16 bits through the sRGB curve, in strips of about 64 KB, the image's orientation and ICC profile with it.
 - **Errors are values**: an [expected](../../core/expected/README.md) with an [error](../error/README.md). A chain of
   directories that loops is `errc::corrupt`.
 
@@ -52,9 +56,9 @@ the same and writes uncompressed or Deflate; libtiff, the reference, is the orac
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -72,7 +76,7 @@ int main() {
 Output:
 
 ```text
-LZW 988 bytes, none 120168 bytes
+LZW 1032 bytes, none 120212 bytes
 rgb16 again: true
 ```
 
@@ -80,4 +84,5 @@ rgb16 again: true
 
 - [compression](../tiff-compression.md), [options](../tiff-options.md)
 - [decode](../decode.md), [save](../save.md): any format, told by the signature or by the extension
+- [family::image_format](../family/image_format.md): the family it declares
 - [image](../image/README.md), [error](../error/README.md)

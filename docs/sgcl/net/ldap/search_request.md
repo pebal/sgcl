@@ -3,7 +3,7 @@
 # sgcl::net::ldap::search_request
 
 ```cpp
-#include "sgcl/net/ldap/types.h"   // or "sgcl/net/ldap.h"
+#include <sgcl/net/ldap/types.h>   // or <sgcl/net/ldap.h>
 
 namespace sgcl::net::ldap {
     struct search_request {
@@ -16,13 +16,18 @@ namespace sgcl::net::ldap {
         duration time_limit = {};
         ldap::deref deref = ldap::deref::never;
         uint32_t page_size = 0;
+        size_t max_entries = 100000;
+        size_t max_bytes = 256 * 1024 * 1024;
     };
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
-`sgcl::net::ldap::search_request` is what a [search](client/search.md) asks (RFC 4511 §4.5.1): where it starts, how far it looks, what it matches, what it gives back, and its limits.
+`sgcl::net::ldap::search_request` is what a [search](client/search.md) asks (RFC 4511 §4.5.1): where it starts, how
+far it looks, what it matches, what it gives back, and its limits. The two limits of the client's own, `max_entries`
+and `max_bytes`, bound what a server can make the client keep, whatever the server's own limits and the pages say;
+they cost a count and a subtraction per message.
 
 ## Member objects
 
@@ -36,13 +41,15 @@ namespace sgcl::net::ldap {
 | `size_limit` | entries at most; 0 by default: the server's limit |
 | `time_limit` | the server's time for the search, in whole seconds; zero by default: the server's limit |
 | `deref` | when aliases are followed ([deref](deref.md)); `never` by default |
-| `page_size` | pages of this size asked for until the last (RFC 2696); 0 by default: one request |
+| `page_size` | pages of this size asked for until the last (RFC 2696), at most 10 000 pages; a page the same as the one before under the same cookie ends the search (no progress); either way the result is `truncated`. 0 by default: one request |
+| `max_entries` | the entries and references the client keeps at most, over every page; past it the rest is dropped and the result is `truncated` (a search without pages asks the server for a size limit of `max_entries`, `size_limit` when that is lower; a paged search is ended on the server with a page size of 0); 100 000 by default; 0: no cap |
+| `max_bytes` | the bytes of the entries and references the client keeps at most, their messages counted as received, over every page; past it the same: the rest dropped, the result `truncated`, a paged search ended on the server. A `max_bytes` equal to the messages' bytes keeps them all; one byte less drops the last. 256 MiB by default; 0: no cap |
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/ldap.h"
+#include <sgcl/io.h>
+#include <sgcl/net/ldap.h>
 
 using namespace sgcl;
 

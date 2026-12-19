@@ -3,14 +3,17 @@
 # sgcl::io::multi_writer
 
 ```cpp
-#include "sgcl/io/stream.h"   // or "sgcl/io.h"
+#include <sgcl/io/stream.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
-    class multi_writer;   // : public mixin::writer<multi_writer>
+    class multi_writer final : public mixin::writer<multi_writer> {
+    public:
+        using families = sgcl::families<family::writer>;
+    };
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::io::multi_writer` is a writer that writes to every one of several writers, in their order: what Go's
 `io.MultiWriter` is. A log to the terminal and to a file, a download to a file and to a hash, with one write. The
@@ -32,7 +35,7 @@ counterpart.
 | [(constructor)](multi_writer.md) | constructs the writer over a vector of writers |
 | [write, async_write](write.md) | writes bytes to every writer |
 
-#### From mixin::writer
+#### From io::mixin::writer
 
 The rest of what a writer does, each an algorithm of io over this stream ([mixin::writer](../mixin/writer/README.md)).
 
@@ -44,7 +47,7 @@ The rest of what a writer does, each an algorithm of io over this stream ([mixin
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

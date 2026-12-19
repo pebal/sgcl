@@ -3,7 +3,8 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-#include "tests/types.h"
+#include <tests/types.h>
+#include <tests/common/type_name.h>
 
 TEST(UniqueGcTrackedPtr_Tests, DefaultConstructor) {
     unique_ptr<int> ptr;
@@ -106,6 +107,24 @@ TEST(UniqueGcTrackedPtr_Tests, is) {
     unique_ptr<Bar> bar = make_tracked<Foo>(6);
     EXPECT_TRUE(bar.is<Foo>());
     EXPECT_FALSE(bar.is<Bar>());
+}
+
+// is<U>() of an object the library made, asked in the program (DESIGN
+// 580, same-type): the room of a long string written in place
+// (StringMaker::make_unfilled past the largest slot: _unfilled_large, the
+// library's code), a buffer of StringByte with the library's typeinfo of
+// StringByte[]. In the shared build that hidden type has a typeinfo per
+// image, compared by address: typeid's == with the program's
+// typeid(StringByte[]) is false for the very type. (as<U>() asks is<U>()
+// first; unique_ptr<T[]> has no as.)
+TEST(UniqueGcTrackedPtr_Tests, IsSeesATypeTheLibraryMade) {
+    char* chars = nullptr;
+    unique_ptr<void> buffer = detail::StringMaker::make_unfilled<char>(200000, chars);
+    ASSERT_NE(buffer, nullptr);
+    ASSERT_TRUE(is_type(&buffer.type(), typeid(detail::StringByte[]))) << buffer.type().name();
+    EXPECT_TRUE(buffer.is<detail::StringByte[]>());
+    EXPECT_FALSE(buffer.is<detail::StringByte>());
+    EXPECT_FALSE(buffer.is<unsigned char[]>());
 }
 
 TEST(UniqueGcTrackedPtr_Tests, as) {

@@ -3,11 +3,12 @@
 # sgcl::encoding::xml::writer::comment
 
 ```cpp
-writer& comment(const string& t) noexcept;
+const writer& comment(string_view t) const;
 ```
 
 Writes a comment, `<!--t-->`, a character XML cannot hold as U+FFFD. A text holding `--` or ending with `-` is a
-mistake (`errc::syntax`), kept and given by [flush](flush.md). With an indentation, a comment stands on a line of
+mistake (`errc::syntax`), kept and given by [flush](flush.md), and so is one holding a carriage return, which a reader
+would make a line feed: a comment has no character reference that would keep it. With an indentation, a comment stands on a line of
 its own, as an element does.
 
 ## Parameters
@@ -26,13 +27,13 @@ Linear in the length of `t`.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

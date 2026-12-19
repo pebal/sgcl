@@ -3,7 +3,7 @@
 # sgcl::net::acme::problem
 
 ```cpp
-#include "sgcl/net/acme/types.h"   // or "sgcl/net/acme.h"
+#include <sgcl/net/acme/types.h>   // or <sgcl/net/acme.h>
 
 namespace sgcl::net::acme {
     struct problem {
@@ -19,7 +19,7 @@ namespace sgcl::net::acme {
 }
 ```
 
-**Requires [rooted](../../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../../core/box/README.md) outside a stack or a managed object.**
 
 A problem document (RFC 7807, RFC 8555 §6.7) as an order, an authorization or a challenge holds it: why it is invalid.
 The CA's answer to a request that failed is the same document, made into an [io::error](../../../io/error/README.md)

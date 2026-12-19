@@ -55,11 +55,15 @@ A select with a send case needs `T` to be move-assignable too: the element is mo
 the select takes the case back, moved back. A select must not have a send case and a receive case on one channel,
 which would each find the other's waiter and wait for itself (Go's blocks); a debug build asserts.
 
+In a destructor the collector runs (a member of garbage, a local of an abandoned task), on a channel that dies in the
+same sweep, a select serves the case at once, as a closed channel's: the value is not delivered and `f` is not called:
+nothing of its state is read ([the rules of core](../../core/README.md#the-rules), rule 5).
+
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

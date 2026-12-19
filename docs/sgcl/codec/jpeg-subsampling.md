@@ -3,7 +3,7 @@
 # sgcl::codec::jpeg::subsampling
 
 ```cpp
-#include "sgcl/codec/jpeg.h"   // or "sgcl/codec.h"
+#include <sgcl/codec/jpeg.h>   // or <sgcl/codec.h>
 
 namespace sgcl::codec {
     class jpeg {
@@ -32,9 +32,9 @@ subsample. The default is `s420`; a value outside the three below is `invalid_ar
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

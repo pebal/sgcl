@@ -3,14 +3,14 @@
 # sgcl::math::decimal
 
 ```cpp
-#include "sgcl/math/decimal.h"   // or "sgcl/math.h"
+#include <sgcl/math/decimal.h>   // or <sgcl/math.h>
 
 namespace sgcl::math {
     class decimal;
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::math::decimal` is a decimal number of any precision: a whole number of any size, the unscaled part, and a
 scale, the value being *unscaled* × 10^−*scale*. It is what `java.math.BigDecimal` is and what PostgreSQL's
@@ -47,6 +47,9 @@ would be one nobody reads in the code.
   message; a value whose exponent in scientific form is past a million either way is such an error, as a dozen
   bytes would otherwise ask for megabytes when the value meets another. A decimal the program itself writes is constructed,
   `math::decimal price("19.99")`.
+- **A copy shares, a move empties.** A copy shares the unscaled part's object; a move hands it on, and the decimal
+  moved from is `decimal()`, zero at scale 0, as a default-constructed decimal, whatever it held (a value of any
+  scale, NaN, an infinity).
 - **PostgreSQL's range and beyond.** `NUMERIC` keeps up to 131072 digits before the point and 16383 after; the
   unscaled part has no limit but memory and the scale goes to ±2³¹.
 
@@ -146,8 +149,8 @@ computed in 64 and 128 bits.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 using namespace sgcl;
 

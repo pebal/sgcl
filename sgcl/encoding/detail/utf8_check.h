@@ -5,47 +5,21 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "json_text.h"
-#include "text_scan.h"
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/utf8.h>
 
 #include <cstddef>
-#include <cstdint>
 
-namespace sgcl::detail {}
+namespace sgcl::inline v1::detail {}
 
-namespace sgcl::encoding::detail {
+namespace sgcl::inline v1::encoding::detail {
     using namespace sgcl::detail;
 
     // Whether the bytes are UTF-8, each sequence well-formed (no overlong
     // form, no surrogate, nothing past U+10FFFF), as the text strings of
-    // CBOR, MessagePack, YAML and TOML must be. ASCII runs are passed
-    // eight bytes at a time in a word (a NEON loop of sixteen measured no
-    // faster: 24 GB/s either way, the memory's speed); a byte of 0x80 and
-    // above is weighed sequence by sequence
-    inline bool utf8_text_valid(const char* p, const char* end) noexcept {
-        for (;;) {
-            while (end - p >= 8) {
-                uint64_t m = load_word(p) & Highs;
-                if (m) {
-                    p = first_flagged(p, m);
-                    break;
-                }
-                p += 8;
-            }
-            while (p != end && uint8_t(*p) < 0x80) {
-                ++p;
-            }
-            if (p == end) {
-                return true;
-            }
-            // the sequences up to the next ASCII byte
-            while (p != end && uint8_t(*p) >= 0x80) {
-                int n = utf8_sequence(p, end);
-                if (n <= 0) {
-                    return false;
-                }
-                p += n;
-            }
-        }
+    // CBOR, MessagePack, YAML and TOML must be: utf8::valid's check
+    // (src/core/text_simd.cpp, sixteen bytes a step)
+    SGCL_INLINE_HOT bool utf8_text_valid(const char* p, const char* end) noexcept {
+        return sgcl::detail::utf8_valid(p, size_t(end - p));
     }
 }

@@ -3,17 +3,19 @@
 # sgcl::slog::syslog
 
 ```cpp
-#include "sgcl/slog/syslog.h"   // or "sgcl/slog.h"
+#include <sgcl/slog/syslog.h>   // or <sgcl/slog.h>
 
 namespace sgcl::slog {
     class syslog {
     public:
+        using families = sgcl::families<family::handler>;
+
         friend bool operator==(const syslog& a, const syslog& b) noexcept;
     };
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::slog::syslog` is a handler of the module that sends each record as one syslog message: to the machine's own
 daemon through its socket ([local](local.md)), or to a remote collector over a connection of the program's
@@ -30,11 +32,34 @@ below net, whose HTTP server logs through it, so it opens no network connection 
 ## Rules
 
 - A syslog is a handle: one word, a tracked word to the socket or the writer, which copies share;
-  [operator==](operator_cmp.md) says whether two are the same.
+  [operator==](operator_cmp.md) says whether two are the same. A move copies the word: the handle moved from is the
+  same handler. There is no empty syslog: [local](local.md) and the constructor make the state.
+- [close](close.md) ends it for every copy: the local socket closed, the remote writer let go of (the connection
+  stays the program's), a record after it counted in [dropped](dropped.md). A handler dropped without `close()`
+  keeps its socket until the collector takes the state, once no handle and no logger holds it.
 - One record, one write: a datagram to the local socket, from the thread that logs; a write to a remote stream under a
   short lock of the handler's, since a TLS connection does not take writes from many threads at once.
-- A write that fails throws nothing: [dropped](dropped.md) counts the messages lost. A connection that breaks is the
-  program's to make again.
+- The attributes, in the text and in the structured data, are the record's as the logger redacted them: a container
+  or a document in a value is read with the logger's [options](../options.md)`::redact`, its keys on the list written
+  as `[REDACTED]`.
+- A write that fails throws nothing: [dropped](dropped.md) counts the messages lost. The local socket is connected
+  again when its daemon went away (syslogd or journald restarted), once a failed send, and the message sent again; a
+  remote connection that breaks is the program's to make again. A remote write that fails, or comes back short, lets
+  the writer go as [close](close.md) does: part of the message may have gone, and a collector would read a frame
+  written after it from the middle of the cut one, so that message and every later one are counted in
+  [dropped](dropped.md). The handler cannot tell a write that sent nothing from one that sent part: the library's
+  streams answer a failed write with a count of 0 however many bytes the system took. A message too large for one
+  datagram is dropped and counted, never split and with no new connection: past `INT_MAX` bytes (0x7ffff000 on
+  Linux), the most one system call is given, it is refused before the call.
+- What a reader of the log or a terminal would act on is never written raw: the controls of the message (a line end,
+  ESC, the C1 controls, DEL, the line separators and the controls of bidirectional text) are written as `\xHH`, so
+  that a message cannot forge a record of its own for a reader that splits at a line end; a structured value's the
+  same, its backslash then escaped as RFC 5424 says. The attributes in the text are quoted as the text handler's.
+- The header's names are printable US-ASCII without a space: another byte of APP-NAME, HOSTNAME or RFC 3164's TAG
+  is written as `_` (for the TAG `:`, `[` and `]` too), APP-NAME cut at 48 characters, HOSTNAME at 255, the TAG at
+  32, and `-` for one left empty.
+- A syslog takes part in the atomics by its word ([atomic](../../core/atomic-handle/README.md)),
+  `atomic<slog::syslog>`, compared by identity.
 
 ## Member types
 
@@ -50,14 +75,15 @@ below net, whose HTTP server logs through it, so it opens no network connection 
 |---|---|
 | [(constructor)](syslog.md) | constructs a handler over a connection to a remote server |
 | [local](local.md) | constructs a handler over the machine's syslog socket |
-| `(destructor)` | lets go of the handle; the socket is closed once no handle holds it |
+| `(destructor)` | lets go of the handle; a socket not closed by `close()` is closed by the collector once no handle holds it |
 
 #### Records
 
 | Function | Description |
 |---|---|
 | [handle](handle.md) | sends a record as one message |
-| [dropped](dropped.md) | the messages whose write failed |
+| [dropped](dropped.md) | the messages whose write failed, or that came after the close |
+| [close](close.md) | no more messages: the local socket closed, the remote writer let go of |
 
 ## Non-member functions
 
@@ -68,8 +94,8 @@ below net, whose HTTP server logs through it, so it opens no network connection 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/slog.h"
+#include <sgcl/io.h>
+#include <sgcl/slog.h>
 
 using namespace sgcl;
 
@@ -92,6 +118,7 @@ Sample output:
 
 ## See also
 
+- [family::handler](../family/handler.md): the family it declares
 - [journald](../journald/README.md): systemd's journal
 - [options](../syslog-options.md), [facility](../syslog-facility.md), [format](../syslog-format.md)
 - [handler](../handler/README.md): what a logger takes

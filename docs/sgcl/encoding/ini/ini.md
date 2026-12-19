@@ -6,8 +6,8 @@
 ini() noexcept;
 ```
 
-No sections; [set](set.md) adds some, [parse](parse.md) and [load](load.md) read them. The copy and the move are
-the implicit ones and copy the handle.
+No sections; [set](set.md) adds some, [parse](parse.md) and [load](../mixin/file_format/load.md) read them. The copy
+and the move are the implicit ones and copy the handle.
 
 ## Parameters
 
@@ -24,8 +24,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

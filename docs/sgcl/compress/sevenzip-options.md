@@ -3,7 +3,7 @@
 # sgcl::compress::sevenzip::options
 
 ```cpp
-#include "sgcl/compress/sevenzip.h"   // or "sgcl/compress.h"
+#include <sgcl/compress/sevenzip.h>   // or <sgcl/compress.h>
 
 namespace sgcl::compress::sevenzip {
     struct options {
@@ -12,14 +12,12 @@ namespace sgcl::compress::sevenzip {
         bool solid = true;
         uint64_t solid_block = 0;
         bool auto_filters = true;
-        optional<slice<const byte>> password;
+        optional<crypto::secret_text> password;
         bool encrypt_header = true;
         limits limit;
     };
 }
 ```
-
-**Requires [rooted](../core/rooted/README.md) outside a stack or a managed object.**
 
 `sgcl::compress::sevenzip::options` is how an archive is written, and what reading one needs: the password and the
 limits, which are all a reader takes (`archive::open`, `from`, [extract](sevenzip-extract.md)); the
@@ -27,14 +25,13 @@ limits, which are all a reader takes (`archive::open`, `from`, [extract](sevenzi
 
 ## Rules
 
-- An aggregate: `{.level = 9, .solid = false}`, `{.password = secret}`, the other fields at their defaults.
-- **The password** is the caller's bytes — a [crypto::secret_bytes](../crypto/secret/README.md), a buffer or a literal —
-  pointed to and never copied into managed memory. They are read when the call is made (the archive opened, the
-  writer made, the extract or the create started), turned then into the key derivation's UTF-16LE in plain memory
-  and zeroed when the archive or the writer goes; so they have to live until that call and not after. The `async_`
-  forms read them before the task is made. A key is made once for each salt and k and kept with the archive (7-Zip's
-  archives and these use one salt for every folder: one derivation an archive), in a
-  [crypto::secret](../crypto/secret/README.md).
+- An aggregate: `{.level = 9, .solid = false}`, `{.password = "correct horse"}`, the other fields at their defaults.
+- **The password** is a [crypto::secret_text](../crypto/secret_text/README.md) of the options' own, UTF-8. A literal
+  sets it in a designated initializer, as above; a `string`, a `std::string` or a `string_view` is given as
+  `crypto::secret_text(s)`, a copy; a `crypto::secret_bytes` the program holds as
+  `crypto::secret_text(std::move(b))`, taken over with no copy; a `secret_text` variable as `s.clone()` or
+  `std::move(s)` (`{.password = s}` does not compile). The options copy it with themselves, each copy in storage of
+  its own, and zero it when they go.
 - **Folders.** In a solid archive (the default) entries go one after another into a folder until it has taken
   `solid_block` bytes — by default 128 times the dictionary for LZMA and LZMA2, 16 times the model's memory for
   PPMd, within 16 MiB to 4 GiB, and 16 MiB for Deflate and Copy, as 7-Zip reckons it — or until an entry calls for
@@ -52,6 +49,23 @@ limits, which are all a reader takes (`archive::open`, `from`, [extract](sevenzi
   password; `encrypt_header = false` leaves the header plain, the names listed by anyone. Entries without data
   (directories, empty files) are in no folder: only an encrypted header hides them.
 
+## How it works
+
+The field is a `secret_text`, 88 bytes: a password of up to 64 bytes lies in the options themselves and allocates
+nothing, a longer one in a block of plain memory zeroed before it is freed. Reading —
+[archive::open](sevenzip-archive/open.md) and `async_open`, [from](sevenzip-archive/from.md),
+[extract](sevenzip-extract.md) and `async_extract` — turns it at the call into the key derivation's UTF-16LE, in
+plain memory the archive keeps: the `async_` forms do it before the task is made, so the task holds no copy of the
+password, and the options' copy stays the caller's. The archive's [close](sevenzip-archive/close.md) zeroes the
+UTF-16LE and every key made from it, and lets go at once of the decoder, with the folder's key, of every reader and
+walk still alive, after which no encrypted entry is read; an archive never closed keeps them until the collector
+frees the archive's state. A key is made once for each salt and k and kept with the archive (7-Zip's archives and
+these use one salt for every folder: one derivation an archive), in a [crypto::secret](../crypto/secret/README.md). A
+[writer](sevenzip-writer/README.md) makes its key when it is made (2^19 rounds of SHA-256, about 12 ms), before its
+managed state, and the state keeps the options without the password; [create](sevenzip-create.md)'s `async_` form
+makes the key at the call, on the caller's thread. So the library keeps no copy of the password in managed memory,
+reading or writing, which the tests check by searching the managed pages.
+
 ## Member objects
 
 | Member | Description |
@@ -61,16 +75,16 @@ limits, which are all a reader takes (`archive::open`, `from`, [extract](sevenzi
 | `solid` | entries one after another in a folder; `true` by default |
 | `solid_block` | the data a folder takes before a new one starts; 0, by default, is 7-Zip's for the settings |
 | `auto_filters` | a branch converter or Delta by what an entry's first bytes are; `true` by default |
-| `password` | 7zAES, UTF-8: to read encrypted entries and headers; to write, every folder encrypted; none by default |
+| `password` | a [crypto::secret_text](../crypto/secret_text/README.md), 7zAES, UTF-8: to read encrypted entries and headers; to write, every folder encrypted; none by default |
 | `encrypt_header` | with a password, the header too, the names hidden (7-Zip's `-mhe=on`); `true` by default |
 | `limit` | reading: `max_size`, `max_memory`, `max_entries` ([limits](limits.md)) |
 
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
-#include "sgcl/time.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 
@@ -82,9 +96,9 @@ int main() {
         io::buffer archive;
         compress::sevenzip::writer w(archive, {.level = 9, .solid = solid});
         for (string name : {"a.txt", "b.txt", "c.txt"}) {
-            w.add(name, text, info);
+            w.add(name, text.as_span(), info);
         }
-        (void)w.close();
+        if (auto done = w.close(); !done) println("{}", done.error().message());
         println("solid {}: {} bytes", solid, archive.size());
     }
 }
@@ -101,4 +115,5 @@ solid false: 327 bytes
 
 - [method](sevenzip-method.md), [entry_info](sevenzip-entry_info.md)
 - [limits](limits.md)
+- [crypto::secret_text](../crypto/secret_text/README.md): the form of the password
 - [sgcl::compress::sevenzip](sevenzip.md)

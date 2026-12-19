@@ -3,10 +3,10 @@
 # sgcl::crypto::x509::certificate::verify_ip
 
 ```cpp
-[[nodiscard]] expected<void, error> verify_ip(const slice<const byte>& ip) const;    // (1)
+[[nodiscard]] expected<void, error> verify_ip(span<const byte> ip) const;    // (1)
 template<class T>
 requires std::is_convertible_v<const T&, std::string_view>
-expected<void, error> verify_ip(const T& text) const = delete;                       // (2)
+expected<void, error> verify_ip(const T& text) const = delete;               // (2)
 ```
 
 Checks that the certificate is for an IP address.
@@ -38,8 +38,8 @@ Linear in the number of addresses.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -50,8 +50,9 @@ int main() {
     const unsigned char v4[] = {127, 0, 0, 1};
     const unsigned char mapped[] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 127, 0, 0, 1};
     const unsigned char other[] = {192, 0, 2, 10};
-    println("{} {}", cert.verify_ip(v4).has_value(), cert.verify_ip(mapped).has_value());
-    println("{}", cert.verify_ip(other).error().message());
+    println("{} {}", cert.verify_ip(std::as_bytes(span(v4))).has_value(),
+                     cert.verify_ip(std::as_bytes(span(mapped))).has_value());
+    println("{}", cert.verify_ip(std::as_bytes(span(other))).error().message());
 }
 ```
 

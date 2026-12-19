@@ -3,7 +3,7 @@
 # sgcl::txt::tab_writer::write
 
 ```cpp
-string write(const string& text);
+string write(string_view text);
 ```
 
 Takes more text and gives back the lines whose columns it ended, aligned: a column's width is known only when its
@@ -26,7 +26,8 @@ The lines the text completed, aligned; empty while the block of columns goes on.
 
 ## Complexity
 
-Linear in the length of the text and of the lines it completes.
+Linear in the length of the text and of the lines it completes, which are their columns' widths on every line
+of a block (see [align_tabs](../align_tabs.md)).
 
 ## Exceptions
 
@@ -35,8 +36,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

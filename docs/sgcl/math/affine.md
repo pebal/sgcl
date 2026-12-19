@@ -3,7 +3,7 @@
 # sgcl::math::affine
 
 ```cpp
-#include "sgcl/math/geometry.h"   // or "sgcl/math.h"
+#include <sgcl/math/geometry.h>   // or <sgcl/math.h>
 
 namespace sgcl::math {
     struct affine;
@@ -61,8 +61,8 @@ perspective and Qt's `QTransform` of the plane. The identity by default.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 using namespace sgcl;
 

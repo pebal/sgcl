@@ -10,10 +10,11 @@
 // from tools/math_primes_oracle.go); the lists of pseudoprimes are from
 // the literature, each one checked in Python to be composite and to pass
 // what it is said to pass.
-#include "tests/types.h"
-#include "sgcl/math/math.h"
-#include "number_vectors.h"
-#include "prime_vectors.h"
+#include <tests/types.h>
+#include <sgcl/math/math.h>
+#include <src/math/detail/number.h>   // detail::Montgomery, the library's own
+#include <tests/math/number_vectors.h>
+#include <tests/math/prime_vectors.h>
 
 #include <functional>
 #include <random>

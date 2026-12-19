@@ -1,0 +1,1 @@
+<script type="module" type="text/plain">{{ .x }}</script><a onclick="f()" onmouseover="/{{ .x }}/">

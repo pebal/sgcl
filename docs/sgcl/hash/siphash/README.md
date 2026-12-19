@@ -3,10 +3,15 @@
 # sgcl::hash::siphash
 
 ```cpp
-#include "sgcl/hash/siphash.h"   // or "sgcl/hash.h"
+#include <sgcl/hash/siphash.h>   // or <sgcl/hash.h>
 
 namespace sgcl::hash {
-    class siphash;  // SipHash-2-4, a key of 128 bits
+    // SipHash-2-4, a key of 128 bits
+    class siphash
+    : public mixin::hasher<siphash> {
+    public:
+        using families = sgcl::families<hash::family::hasher>;
+    };
 }
 ```
 
@@ -26,6 +31,10 @@ library has no SipHash (the runtime's is internal); the Go column below is `gith
   `siphash::of(data)`, nor `of_file`, which needs a hasher made without arguments: a file goes in through
   [copy_from](../mixin/hasher/copy_from.md). A program makes a key once from a source of randomness,
   [crypto::random](../../crypto/random/README.md), and keeps it secret.
+- **The key is a hashing key, not a secret of crypto's.** It guards a table against keys chosen to collide, and is
+  kept as such: the hasher holds it as two plain words, the caller's array is left as it is, and nothing zeroes
+  either when they go (a destructor on this hot path would cost every hasher). Authentication of a message, where
+  the key is a secret, is [crypto::hmac](../../crypto/hmac/README.md)'s, whose object zeroes its state when it goes.
 - **The key's bytes** are read as two little-endian words, as the paper and the reference implementation read them,
   so a key written down as bytes gives the reference's values.
 - **The value** is the 64-bit result, as the paper writes it; `digest()` is, as every digest of the module, that
@@ -72,7 +81,7 @@ library has no SipHash (the runtime's is internal); the Go column below is `gith
 | [value](value.md) | the hash of the bytes so far |
 | [digest](digest.md) | the hash as bytes, the most significant first |
 
-#### From mixin::hasher
+#### From hash::mixin::hasher
 
 The rest of the shape every hasher shares ([mixin::hasher](../mixin/hasher/README.md)).
 
@@ -85,9 +94,9 @@ The rest of the shape every hasher shares ([mixin::hasher](../mixin/hasher/READM
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/hash.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/hash.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -123,4 +132,5 @@ true
 - [maphash](../maphash/README.md): the fast hash of a table whose hashes stay in the process
 - [xxh3_64](../xxh3_64/README.md): a hash for values written down
 - [mixin::hasher](../mixin/hasher/README.md): the shape every hasher shares
+- [family::hasher](../family/hasher.md): the family it declares
 - [sgcl::hash](../README.md)

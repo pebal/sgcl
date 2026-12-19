@@ -8,14 +8,15 @@ friend constexpr auto operator<=>(const array& a, const array& b);    // (2)
 ```
 
 Compares two arrays of the same type element by element, as for `std::array`. The operators come with
-[mixin::equatable](../mixin/equatable/README.md) and [mixin::comparable](../mixin/comparable/README.md), hidden friends found by
+[mixin::comparable](../mixin/comparable/README.md), hidden friends that are templates of the array's own type, found by
 the arguments' type; `!=`, `<`, `<=`, `>` and `>=` follow from them.
 
 1. `true` when every element of `a` is equal to the element of `b` at the same position, by `==`. Takes part
    only when `T` is [req::equatable](../req/equatable.md). Two `array<T, 0>` are equal.
 2. The lexicographical comparison of the elements, with the synthesized three-way comparison: `<=>` of `T` when
    it has one, else a `std::weak_ordering` built from `<`. The result is that comparison's type, so an array of
-   `double` gives a `std::partial_ordering`. Takes part only when `T` is
+   `double` gives a `std::partial_ordering`, an array of `char` a `std::strong_ordering` with the `char`s compared
+   as `unsigned char` on every platform ([the table](../mixin/comparable/README.md#rules)). Takes part only when `T` is
    [req::comparable](../req/comparable.md).
 
 Both are `constexpr`: two arrays built at compile time are compared at compile time.
@@ -44,8 +45,8 @@ its own exception specification to compute this one's.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <compare>
 
 using namespace sgcl;
@@ -75,5 +76,5 @@ true true
 
 ## See also
 
-- [mixin::equatable](../mixin/equatable/README.md), [mixin::comparable](../mixin/comparable/README.md)
+- [mixin::comparable](../mixin/comparable/README.md)
 - [sgcl::array\<T, N\>](README.md)

@@ -36,17 +36,19 @@ What the copy of `h` throws.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/ssh.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/ssh.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
 int main() {
     net::ssh::server srv;
     srv.host_keys = {net::ssh::private_key::generate()};
-    srv.check_password = [](const string& user, const string& password) { return password == "secret"; };
+    srv.check_password = [](const string& user, string_view password) {
+        return password == "secret";
+    };
     srv.handle([](net::ssh::server_session s) -> async::task<> {
         string text = (co_await s.input().async_read_all_text()).value();
         co_await s.output().async_write(text + text);

@@ -32,11 +32,11 @@ None.
 A server whose config takes the keys of another's resumes that one's tickets.
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
-#include "sgcl/net/tls.h"
+#include <sgcl/async.h>
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
+#include <sgcl/net/tls.h>
 
 using namespace sgcl;
 
@@ -47,7 +47,7 @@ int main() {
     first.identities = second.identities = third.identities = {id};
     second.ticket_keys = first.ticket_keys;
     net::listener transport = net::tcp::listen("127.0.0.1:0");
-    string address = "localhost:" + to_string(transport.local_endpoint().port());
+    string address = transport.local_endpoint().to_string();
 
     net::tls::config cfg;
     cfg.roots = crypto::x509::certificate_pool::from_pem(
@@ -60,10 +60,10 @@ int main() {
         served.write("hello\n");
         c->read_line();
         println("{}", net::tls::state_of(*c)->resumed);
-        c->close();
-        served.close();
+        if (auto done = c->close(); !done) println("{}", done.error().message());
+        if (auto done = served.close(); !done) println("{}", done.error().message());
     }
-    transport.close();
+    if (auto done = transport.close(); !done) println("{}", done.error().message());
 }
 ```
 

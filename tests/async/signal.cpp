@@ -5,7 +5,8 @@
 //------------------------------------------------------------------------------
 // sgcl::async::signals: the signals of the process as a channel, received by a
 // task, a thread, a select; reset and ignore
-#include "tests/types.h"
+#include <tests/types.h>
+#include <tests/common/eventually.h>
 
 using namespace sgcl::async;
 
@@ -14,6 +15,9 @@ using namespace sgcl::async;
 #include <csignal>
 #include <system_error>
 #include <thread>
+#include <coroutine>
+#include <string_view>
+#include <typeinfo>
 
 #include <sys/resource.h>
 #include <unistd.h>
@@ -42,14 +46,20 @@ TEST(Signal_Test, ReceivedByAThread) {
 
 TEST(Signal_Test, ReceivedByATask) {
     auto ch = sgcl::async::signals({SIGUSR1, SIGUSR2});
+    static std::atomic<int> received;
+    received = 0;
     auto t = sgcl::async::spawn([](sgcl::async::channel<int> ch) -> sgcl::async::task<int> {
         auto a = co_await ch.receive();   // no thread held while the process waits for the signal
+        ++received;
         auto b = co_await ch.receive();
         co_return (a ? *a : 0) * 100 + (b ? *b : 0);
     }(ch));
     std::this_thread::sleep_for(10ms);           // the task at its wait (not needed for the delivery: the channel holds one)
     ::raise(SIGUSR2);
-    std::this_thread::sleep_for(10ms);
+    // the first received before the second is raised, waited for and not
+    // slept for (10 ms before): two signals pending at once may be
+    // delivered in either order
+    ASSERT_TRUE(test_wait::eventually([] { return received.load() == 1; }));
     ::raise(SIGUSR1);
     EXPECT_EQ(t.wait(), SIGUSR2 * 100 + SIGUSR1);
     sgcl::async::reset_signals({SIGUSR1, SIGUSR2});
@@ -78,7 +88,10 @@ TEST(Signal_Test, InASelect) {
     }(sig, data));
     data.send(1).wait();
     data.send(2).wait();
-    std::this_thread::sleep_for(10ms);
+    // both taken before the signal, waited for and not slept for (10 ms
+    // before): with data and the signal both ready the select may serve
+    // either
+    ASSERT_TRUE(test_wait::eventually([&] { return data.empty(); }));
     ::raise(SIGUSR1);
     EXPECT_EQ(t.wait(), 2);
     sgcl::async::reset_signals({SIGUSR1});
@@ -131,6 +144,9 @@ TEST(Signal_Test, ABurstIsCoalesced) {
         (void)i;
         ::raise(SIGUSR1);
     }
+    // delivered to both, waited for (a sleep of 20 ms alone before), then
+    // a moment for the rest of the burst
+    EXPECT_TRUE(test_wait::eventually([&] { return !one.empty() && !four.empty(); }));
     std::this_thread::sleep_for(20ms);
     int a = 0, b = 0;
     while (one.try_receive()) {
@@ -174,4 +190,138 @@ TEST(Signal_Test, APipeThatCannotBeMadeIsAnError) {
     ASSERT_TRUE(n);
     EXPECT_EQ(*n, SIGUSR2);
     sgcl::async::reset_signals({SIGUSR2});
+}
+
+// The signals' thread keeps nothing it woke (frame-retention): it runs the
+// library's wake of a task waiting on the signals' channel, whose frames
+// leave the waiter's address in a word of that thread's stack, and then
+// waits in read() for the next signal. Waiting outside the library, the
+// thread was scanned whole, the frames below its stack pointer included:
+// the word kept the waiter until the next signal, and through what it
+// points to, whatever reused a freed address it held (AbandonedTasks_Tests
+// kept a frame through a waiter's stale handle into a channel state reusing
+// the memory: --gtest_shuffle --gtest_random_seed=4, 1 run in 3). The
+// waiter is found as what points to the task's frame while it waits; once
+// woken nothing but the test's own (hidden) word may lead to it: no word on
+// another thread's stack
+namespace {
+    std::atomic<void*> signal_frame = nullptr;
+    std::atomic<int> woken_by_signal = 0;
+
+    struct ItsFrame {
+        bool await_ready() noexcept {
+            return false;
+        }
+        bool await_suspend(std::coroutine_handle<> h) noexcept {
+            signal_frame = h.address();
+            return false;
+        }
+        void await_resume() noexcept {
+        }
+    };
+
+    sgcl::async::task<> waits_for_a_signal(sgcl::async::channel<int> sig) {
+        co_await ItsFrame{};
+        (void)co_await sig.receive();
+        ++woken_by_signal;
+    }
+
+    // The waiter on the channel: the object of its type (private to the
+    // channel, found by its name) whose words point to the task's frame,
+    // its address hidden from the scan
+    SGCL_NOINLINE uintptr_t the_waiter() {
+        auto [pause, refs] = sgcl::collector::get_referrers(signal_frame.load());
+        for (auto& r : refs) {
+            if (r.from == sgcl::collector::referrer::kind::object && r.type && std::string_view(r.type->name()).find("Waiter") != std::string_view::npos) {   // the channel's waiter, a private type
+                return hide(r.holder);
+            }
+        }
+        return 0;
+    }
+
+    // Whether a word on a stack other than the calling thread's leads to it
+    SGCL_NOINLINE bool held_from_another_stack(uintptr_t hidden) {
+        auto [pause, path] = sgcl::collector::get_path_to_root(unhide(hidden));
+        return !path.empty() && path.back().from == sgcl::collector::referrer::kind::stack && path.back().thread != std::this_thread::get_id();
+    }
+}
+
+TEST(Signal_Test, TheSignalsThreadKeepsNothingItWoke) {
+    auto sig = sgcl::async::signals({SIGUSR1});
+    signal_frame = nullptr;
+    woken_by_signal = 0;
+    auto t = sgcl::async::spawn(waits_for_a_signal(sig));
+    auto& state = *sgcl::async::detail::ChannelAccess::state(sig);
+    for (int i = 0; i < 30000 && state.waiter_entries() == 0; ++i) {   // the task at its wait (a 30 s net): the signal wakes it from the signals' thread
+        std::this_thread::sleep_for(1ms);
+    }
+    ASSERT_GT(state.waiter_entries(), 0u);
+    const uintptr_t waiter = the_waiter();
+    ASSERT_NE(waiter, 0u) << "no waiter found on the task's frame";
+    ::raise(SIGUSR1);
+    t.wait();
+    ASSERT_EQ(woken_by_signal.load(), 1);
+    // Until nothing on another stack leads to it: the collections the
+    // test waits by, at most 30 (a net); a word left on the signals'
+    // thread's stack stays until the next signal, past every one of them
+    // (pitfall 20: a condition, not one look)
+    bool held = true;
+    for (int i = 0; i < 30 && held; ++i) {
+        collector::clear_stack(SIZE_MAX);
+        collector::force_collect(true);
+        held = held_from_another_stack(waiter);
+    }
+    EXPECT_FALSE(held) << "a word of another thread's stack keeps the woken waiter";
+    sgcl::async::reset_signals({SIGUSR1});
+    sgcl::async::scheduler::stop();
+}
+
+namespace {
+    std::atomic<int> refused_worker_starts = {0};
+
+    bool refuse_worker_and_count(unsigned) noexcept {
+        refused_worker_starts.fetch_add(1);
+        return true;   // refused: the start throws what std::thread throws
+    }
+
+    // The hook cleared and the signal's disposition given back on every way
+    // out of the test, a failed ASSERT's included
+    struct ClearedSignalHook {
+        ClearedSignalHook() = default;
+        ClearedSignalHook(const ClearedSignalHook&) = delete;
+
+        ~ClearedSignalHook() {
+            sgcl::async::detail::scheduler_start_test_hook.store(nullptr);
+            sgcl::async::reset_signals({SIGUSR2});
+        }
+    };
+}
+
+// DESIGN 1116: the signals' thread hands a delivered signal to the task
+// waiting on the channel, a wake that makes the task ready; where the workers
+// are not running and their start fails (a process at its limit of threads,
+// here the test's hook), the wake's std::system_error left the signals'
+// thread and ended the program. The thread wakes quietly now: the task is
+// queued for the workers' next start and gets the signal then. The workers
+// alone are stopped (the scheduler's own stop)
+TEST(Signal_Test, ADeliveryWhereTheWorkersCannotStartQueuesItsTask) {
+    ClearedSignalHook cleared;
+    auto ch = sgcl::async::signals({SIGUSR2});
+    std::atomic<bool> awaiting = {false};
+    auto t = sgcl::async::spawn([](sgcl::async::channel<int> ch, std::atomic<bool>& awaiting) -> sgcl::async::task<int> {
+        awaiting = true;
+        auto n = co_await ch.receive();
+        co_return n ? *n : 0;
+    }(ch, awaiting));
+    ASSERT_TRUE(test_wait::eventually([&] { return awaiting.load(); }));
+    sgcl::async::detail::scheduler_instance().stop();   // the workers joined, the task suspended in its receive
+    refused_worker_starts = 0;
+    sgcl::async::detail::scheduler_start_test_hook.store(&refuse_worker_and_count);
+    ::raise(SIGUSR2);   // the signals' thread delivers it; its wake cannot start the workers
+    EXPECT_TRUE(test_wait::eventually([&] { return refused_worker_starts.load() > 0; }));
+    sgcl::async::detail::scheduler_start_test_hook.store(nullptr);
+    EXPECT_FALSE(t.done());
+    (void)sgcl::async::scheduler::workers();
+    EXPECT_EQ(t.wait(), SIGUSR2);
+    sgcl::async::scheduler::stop();
 }

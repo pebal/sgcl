@@ -4,8 +4,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
 // The ranges of txt (tests/ranges.h)
-#include "tests/types.h"
-#include "tests/ranges.h"
+#include <tests/types.h>
+#include <tests/ranges.h>
 
 #include <vector>
 

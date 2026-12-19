@@ -1,0 +1,1 @@
+[a-z-[aeiou]]+\p{IsBasicLatin}\i\c*

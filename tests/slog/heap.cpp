@@ -10,8 +10,8 @@
 // into its worker's plain batch. Twenty thousand records of each kind,
 // counted in pages the managed heap gives out with the collector parked
 // (tests/managed_pages.h): a byte per record would show as a page.
-#include "common.h"
-#include "tests/managed_pages.h"
+#include <tests/slog/common.h>
+#include <tests/managed_pages.h>
 
 using namespace std::chrono_literals;
 
@@ -21,7 +21,7 @@ namespace {
         string path = "/users/42";
         double score = 0.75;
 
-        void describe(encoding::field_list& f) {
+        void describe(field_list& f) {
             f.add("id", id);
             f.add("path", path);
             f.add("score", score);
@@ -29,6 +29,7 @@ namespace {
     };
 
     struct Quiet {
+        using families = sgcl::families<slog::family::handler>;   // DESIGN 783: a handler of the program's declares the family
         size_t* n;
 
         void handle(const slog::record& r) const {

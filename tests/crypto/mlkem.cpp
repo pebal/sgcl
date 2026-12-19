@@ -10,10 +10,11 @@
 // against Wycheproof's vectors of the three parameter sets; the public
 // types, encapsulation and decapsulation against the rest of Wycheproof,
 // their contract, and the key's memory zeroed.
-#include "curve25519_common.h"
+#include <tests/crypto/curve25519_common.h>
+#include <tests/encoding/document_values.h>
 
-#include "sgcl/crypto/mlkem.h"
-#include "sgcl/encoding/json.h"
+#include <sgcl/crypto/mlkem.h>
+#include <sgcl/encoding/json.h>
 
 #include <cstdint>
 #include <random>
@@ -110,6 +111,48 @@ TEST(MlKem_Ring, TheTransformIsInvertible) {
     }
 }
 
+// The transform, its inverse and the products of this build's path (NEON,
+// SSE2) against the plain C++ of the same algorithms, on random
+// polynomials and on the edges of Z_q (all 0, all q − 1, alternating)
+TEST(MlKem_Ring, ThePathsOfTheTransformAgree) {
+    std::mt19937 rng(9);
+    std::vector<Poly> cases;
+    for (uint16_t v : {uint16_t(0), uint16_t(1), uint16_t(Q - 1)}) {
+        Poly f;
+        f.fill(v);
+        cases.push_back(f);
+    }
+    Poly alt;
+    for (size_t i = 0; i < mlkem::N; ++i) {
+        alt[i] = i % 2 ? uint16_t(Q - 1) : uint16_t(0);
+    }
+    cases.push_back(alt);
+    for (int i = 0; i < 3000; ++i) {
+        cases.push_back(random_poly(rng));
+    }
+    for (size_t c = 0; c < cases.size(); ++c) {
+        const Poly& f = cases[c];
+        const Poly& g = cases[(c * 7 + 3) % cases.size()];
+        Poly a = f, b = f;
+        mlkem::ntt(a);
+        mlkem::ntt_portable(b);
+        ASSERT_EQ(a, b) << "ntt " << c;
+        a = f;
+        b = f;
+        mlkem::ntt_inverse(a);
+        mlkem::ntt_inverse_portable(b);
+        ASSERT_EQ(a, b) << "inverse " << c;
+        Poly h1, h2;
+        mlkem::multiply_ntts(h1, f, g);
+        mlkem::multiply_ntts_portable(h2, f, g);
+        ASSERT_EQ(h1, h2) << "product " << c;
+        Poly acc1 = g, acc2 = g;
+        mlkem::multiply_ntts_add(acc1, f, g);
+        mlkem::multiply_ntts_add_portable(acc2, f, g);
+        ASSERT_EQ(acc1, acc2) << "product added " << c;
+    }
+}
+
 // Algorithm 11 is the product in the ring: NTT⁻¹(NTT(f) × NTT(g)) = f·g
 TEST(MlKem_Ring, TheProductOfTransformsIsTheRingsProduct) {
     std::mt19937 rng(3);
@@ -149,6 +192,34 @@ TEST(MlKem_Ring, TheProductOfTransformsIsTheRingsProduct) {
 // d below 12, against ⌈(2^d/q)·x⌋ mod 2^d computed exactly: ⌊(x·2^(d+1) + q)
 // / 2q⌋. Decompress_d on every y < 2^d against ⌊(2qy + 2^d) / 2^(d+1)⌋, and
 // the round trip within ⌈q / 2^(d+1)⌋ (FIPS 203 §4.2.1)
+// SampleNTT one to four at a time (their sponges side by side) against
+// one at a time, every (j, i) of the largest matrix and random ρ
+TEST(MlKem_Ring, SamplesSideBySideAgreeWithOneAtATime) {
+    std::mt19937 rng(203);
+    for (int trial = 0; trial < 8; ++trial) {
+        uint8_t rho[32];
+        for (auto& b : rho) {
+            b = uint8_t(rng());
+        }
+        for (size_t count = 1; count <= 4; ++count) {
+            for (unsigned e = 0; e + count <= 16; ++e) {
+                Poly got[4], want;
+                Poly* out[4] = {&got[0], &got[1], &got[2], &got[3]};
+                uint8_t j[4], i[4];
+                for (size_t k = 0; k < count; ++k) {
+                    j[k] = uint8_t((e + k) % 4);
+                    i[k] = uint8_t((e + k) / 4);
+                }
+                mlkem::sample_ntt_many(out, j, i, count, rho);
+                for (size_t k = 0; k < count; ++k) {
+                    mlkem::sample_ntt(want, rho, j[k], i[k]);
+                    ASSERT_EQ(got[k], want) << count << " " << e << " " << k;
+                }
+            }
+        }
+    }
+}
+
 TEST(MlKem_Ring, CompressOnEveryValue) {
     for (unsigned d = 1; d <= 11; ++d) {
         for (uint32_t x = 0; x < Q; ++x) {
@@ -222,7 +293,7 @@ namespace {
         for (auto& group : (*doc)["testGroups"].elements()) {
             for (auto& t : group["tests"].elements()) {
                 auto field = [&](const char* key) {
-                    auto s = t[sgcl::string(key)].as_string();
+                    auto s = exact_string(t[sgcl::string(key)]);
                     return s ? std::string(s->data(), s->size()) : std::string();
                 };
                 each(field);
@@ -292,8 +363,8 @@ namespace {
     using curve_test::bytes_t;
     using curve_test::unhex;
 
-    sgcl::slice<const sgcl::byte> view(const bytes_t& v) {
-        return sgcl::slice<const sgcl::byte>(reinterpret_cast<const sgcl::byte*>(v.data()), v.size());
+    sgcl::span<const sgcl::byte> view(const bytes_t& v) {
+        return sgcl::span<const byte>(reinterpret_cast<const sgcl::byte*>(v.data()), v.size());
     }
 
     template<class T>

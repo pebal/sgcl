@@ -1,9 +1,9 @@
 [sgcl](../../../README.md) › [core](../../README.md) › [mixin](../README.md) › [lookup](README.md)
 
-# sgcl::mixin::lookup\<Derived\>::keys
+# sgcl::mixin::lookup\<D\>::keys
 
 ```cpp
-auto keys() const noexcept;
+auto keys() const noexcept -> decltype(std::views::keys(std::declval<const D&>()));
 ```
 
 Returns the keys of the map as a range: a view over the map's own range of pairs, `std::views::keys` of it, which
@@ -16,7 +16,8 @@ None.
 
 ## Return value
 
-A view of the keys, `const`, over the map; valid as long as the map, and following its changes.
+A view of the keys, `const`, over the map, `std::views::keys` of the class; valid as long as the map, and following
+its changes.
 
 ## Complexity
 
@@ -29,8 +30,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -62,4 +63,4 @@ b a (2 keys)
 ## See also
 
 - [values](values.md): the values as a range
-- [sgcl::mixin::lookup\<Derived\>](README.md)
+- [sgcl::mixin::lookup\<D\>](README.md)

@@ -22,19 +22,19 @@ Linear in the size of the key.
 
 ## Exceptions
 
-`std::logic_error` for an oct key, which has no public half.
+`std::logic_error` for an oct key, which has no public half, and for a key after [close](close.md).
 
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     auto key = crypto::jose::jwk::generate(crypto::jose::algorithm::es256);
-    auto token = crypto::jose::jws::sign("hello", key);
+    auto token = crypto::jose::jws::sign(string("hello").as_span(), key);
     println("{}", crypto::jose::jws::verify(token, key.public_key()).has_value());
 }
 ```

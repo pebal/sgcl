@@ -3,14 +3,14 @@
 # sgcl::net::http::digest_auth
 
 ```cpp
-#include "sgcl/net/http/auth.h"   // or "sgcl/net/http.h"
+#include <sgcl/net/http/auth.h>   // or <sgcl/net/http.h>
 
 namespace sgcl::net::http {
     class digest_auth;
 }
 ```
 
-**Requires [rooted](../../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../../core/box/README.md) outside a stack or a managed object.**
 
 Digest authentication of a server (RFC 7616), a [middleware](../middleware.md): the password never crosses the network,
 only a hash of it with a nonce of the server's, a nonce of the client's and the request's method and target. A request
@@ -31,9 +31,21 @@ and the browsers are its clients, and so is this module's [client](../client/REA
 - The uri of the credentials must be the request's target, the realm the middleware's, the algorithm and the qop ones
   it offered; the response is compared in constant time.
 - With `auth_int`, a request that asks for it has its body read whole before the handler (within the server's
-  `max_body_bytes`), hashed, and given to the handler from memory.
-- The password callback gives the password of a user, or `nullopt` for none; it is called for every request.
-- A handle of one word: copies share the settings and the nonces' key, which lives in plain memory.
+  `max_body_bytes`), hashed, and given to the handler from memory. What of its credentials holds without the body is
+  checked first (the nonce the server's, the realm, the uri, the algorithm, the form of the count), so a request
+  without a nonce of the server's is answered 401 before a byte of its body is read; the user is looked up after the
+  body for every name alike, so that the time of the answer does not tell which names exist. The Authorization is
+  parsed once, before the body, and let go of before the body comes in; what waits for the body is what the check
+  after it reads: the request's target, the user's name, the `cnonce` and the `response`, in unmanaged memory the
+  collector counts ([collector::statistics](../../../core/collector-statistics.md)' `plain_bytes`), within
+  `max_header_bytes`, and the nonce and the count, of fixed size; the nonce's MAC is checked once, before the body.
+- The password callback gives the password of a user as a [crypto::secret_text](../../../crypto/secret_text/README.md)
+  (a literal, or a `clone()` of one the program holds), or `nullopt` for none; it is called for every request, and what
+  it gives is read for the request's hash (`user:realm:password` and its hash, which stands for the password in the
+  realm, gathered in buffers zeroed as the call returns) and dropped with the request.
+- A handle of one word: copies share the settings and the nonces' key. The key, 32 random bytes made with the
+  middleware, is a [crypto::secret_bytes](../../../crypto/secret_bytes/README.md) in plain memory, zeroed when the
+  collector frees the middleware's state after its last copy has gone.
 
 ## Member types
 
@@ -52,25 +64,29 @@ and the browsers are its clients, and so is this module's [client](../client/REA
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
 int main() {
     net::http::server srv;
-    srv.use(net::http::digest_auth("files", [](const string& user) -> optional<string> {
+    auto password = [](const string& user) -> optional<crypto::secret_text> {
         if (user == "ann") {
-            return string("secret");
+            return crypto::secret_text("secret");
         }
         return nullopt;
-    }));
-    srv.route("GET /me", [](net::http::request req, net::http::response_writer w) { w.write(req.authenticated_user() + "\n"); });
-    net::listener listener = net::tcp::listen("127.0.0.1:0");
-    auto serving = async::spawn(srv.async_serve(listener));
-    string url = "http://127.0.0.1:" + to_string(listener.local_endpoint().port()) + "/me";
+    };
+    srv.use(net::http::digest_auth("files", password));
+    srv.route("GET /me", [](net::http::request req, net::http::response_writer w) {
+        w.write(req.authenticated_user() + "\n");
+    });
+    net::listener l = net::tcp::listen("127.0.0.1:0");
+    auto serving = async::spawn(srv.async_serve(l));
+    string url = "http://127.0.0.1:" + to_string(l.local_endpoint().port()) + "/me";
 
     net::http::client web;
     println("{}", web.get(url)->status());

@@ -13,9 +13,12 @@
 // portable one block by block. The whole file runs on both paths:
 // tests_crypto_portable, built with SGCL_CRYPTO_PORTABLE, runs every vector
 // on the plain C++.
-#include "digest_common.h"
+#include <tests/common/text_bytes.h>
+#include <tests/crypto/digest_common.h>
+#include <tests/common/temp_dir.h>
 
-#include "sgcl/io/stream.h"
+#include <sgcl/async.h>
+#include <sgcl/io/stream.h>
 
 #include <map>
 
@@ -138,9 +141,9 @@ TEST(Crypto_Sha, ShakeExamples) {
               "7f9c2ba4e88f827d616045507605853ed73b8093f6efbc88eb1a6eacfa66ef263cb1eea988004b93103cfb0aeefd2a686e01fa4a58e8a3639ca8a1e3f9ae57e2");
     EXPECT_EQ(hex(crypto::shake256::of(view(bytes_t()), 64)),
               "46b9dd2b0ba88d13233b3feb743eeb243fcd52ea62b81b82b50c27646ed5762fd75dc4ddd8c0f200cb05019d67b592f6fc821c49479ab48640292eacb3b7c4be");
-    EXPECT_EQ(hex(crypto::shake128::of("abc", 64)),
+    EXPECT_EQ(hex(crypto::shake128::of(text_bytes("abc"), 64)),
               "5881092dd818bf5cf8a3ddb793fbcba74097d5c526a6d35f97b83351940f2cc844c50af32acd3f2cdd066568706f509bc1bdde58295dae3f891a9a0fca578378");
-    EXPECT_EQ(hex(crypto::shake256::of("abc", 64)),
+    EXPECT_EQ(hex(crypto::shake256::of(text_bytes("abc"), 64)),
               "483366601360a8771c6863080cc4114d8db44530f8f1e1ee4f94ea37e78b5739d5a15bef186a5386c75744c0527e1faa9f8726e462a12a4feb06bd8801e751e4");
     EXPECT_EQ(hex(crypto::shake128::of(view(repeat(0xa3, 200)), 64)),
               "131ab8d2b594946b9c81333f9bb6e0ce75c3b93104fa3469d3917457385da037cf232ef7164a6d1eb448c8908186ad852d3f85a5cf28da1ab6fe343817197846");
@@ -186,7 +189,7 @@ TYPED_TEST(Crypto_Digest, InPiecesAgainstOpenSsl) {
 // is as new, the text forms hash the text's bytes, copy_from reads a stream
 TYPED_TEST(Crypto_Digest, TheHashersShape) {
     using H = TypeParam;
-    static_assert(sgcl::hash::req::hasher<H>);
+    static_assert(sgcl::req::declares<H, sgcl::hash::family::hasher>);
     static_assert(std::is_trivially_copyable_v<H>);
     static_assert(H::digest_size == decltype(H().value())().size());
     EXPECT_EQ(H::digest_size, size_t(EVP_MD_get_size(ossl_md<H>())));
@@ -233,8 +236,8 @@ TEST(Crypto_Sha, HashIdSizes) {
     EXPECT_EQ(crypto::block_size(crypto::hash_id::sha3_256), 136u);
     EXPECT_EQ(crypto::digest_size(crypto::hash_id::sha3_512), 64u);
     EXPECT_THROW((void)crypto::digest_size(crypto::hash_id(0)), std::invalid_argument);
-    EXPECT_THROW((void)crypto::digest(crypto::hash_id(200), "abc"), std::invalid_argument);
-    EXPECT_EQ(hex(crypto::digest(crypto::hash_id::sha3_256, "abc")), hex(crypto::sha3_256::of("abc")));
+    EXPECT_THROW((void)crypto::digest(crypto::hash_id(200), text_bytes("abc")), std::invalid_argument);
+    EXPECT_EQ(hex(crypto::digest(crypto::hash_id::sha3_256, text_bytes("abc"))), hex(crypto::sha3_256::of("abc")));
 }
 
 // SHAKE against OpenSSL: random inputs of every length to 400 in pieces,
@@ -254,7 +257,7 @@ void shake_against_openssl() {
             bytes_t got(out);
             for (size_t i = 0; i < out; i += piece) {
                 size_t take = std::min(piece, out - i);
-                x.read_to(sgcl::slice<byte>(reinterpret_cast<byte*>(got.data() + i), take));
+                x.read_to(sgcl::span<byte>(reinterpret_cast<byte*>(got.data() + i), take));
             }
             ASSERT_EQ(hex(got), expected) << "length " << n << " read by " << piece;
         }
@@ -271,19 +274,19 @@ TEST(Crypto_Shake, Shake256AgainstOpenSsl) {
 
 TEST(Crypto_Shake, ReadsGoOnAndInputCloses) {
     crypto::shake256 x;
-    x.update("seed");
+    x.update(text_bytes("seed"));
     auto first = x.read(16);
     auto second = x.read(16);
-    auto whole = crypto::shake256::of("seed", 32);
+    auto whole = crypto::shake256::of(text_bytes("seed"), 32);
     EXPECT_EQ(hex(first) + hex(second), hex(whole));
-    EXPECT_THROW(x.update("more"), std::invalid_argument);
+    EXPECT_THROW(x.update(text_bytes("more")), std::invalid_argument);
     crypto::shake256 branch = x;   // a copy is a branch, reading on alike
     EXPECT_EQ(hex(branch.read(8)), hex(x.read(8)));
     x.reset();
-    x.update("seed");
+    x.update(text_bytes("seed"));
     EXPECT_EQ(hex(x.read(32)), hex(whole));
     EXPECT_EQ(x.read(0).size(), 0u);
-    static_assert(!sgcl::hash::req::hasher<crypto::shake128>);
+    static_assert(!sgcl::req::declares<crypto::shake128, sgcl::hash::family::hasher>);
 }
 
 #if defined(SGCL_CRYPTO_ARM64)
@@ -339,6 +342,40 @@ TEST(Crypto_Sha, TheTwoPathsAgree) {
 }
 #endif
 
+#if defined(SGCL_CRYPTO_X86)
+// The schedule-in-vectors paths (no SHA-NI, behind cpu::wide()) against
+// the plain C++, block by block, on random blocks and chaining values
+TEST(Crypto_Sha, TheWidePathsAgree) {
+    namespace d = crypto::detail;
+    if (!sgcl::detail::cpu::wide()) {
+        GTEST_SKIP() << "no AVX2/BMI2 on this processor: the wide paths are not taken";
+    }
+    random_source r(6);
+    for (int round = 0; round < 500; ++round) {
+        size_t blocks = 1 + r.below(9);
+        bytes_t data = r.bytes(blocks * 128);
+        uint32_t f[5], g[5];
+        for (auto& w : f) w = uint32_t(r.g());
+        std::memcpy(g, f, sizeof f);
+        d::sha1_compress_portable(f, data.data(), 2 * blocks);
+        d::sha1_compress_wide(g, data.data(), 2 * blocks);
+        ASSERT_EQ(std::memcmp(f, g, sizeof f), 0) << "sha1";
+        uint32_t a[8], b[8];
+        for (auto& w : a) w = uint32_t(r.g());
+        std::memcpy(b, a, sizeof a);
+        d::sha256_compress_portable(a, data.data(), 2 * blocks);
+        d::sha256_compress_wide(b, data.data(), 2 * blocks);
+        ASSERT_EQ(std::memcmp(a, b, sizeof a), 0) << "sha256";
+        uint64_t c[8], e[8];
+        for (auto& w : c) w = r.g();
+        std::memcpy(e, c, sizeof c);
+        d::sha512_compress_portable(c, data.data(), blocks);
+        d::sha512_compress_wide(e, data.data(), blocks);
+        ASSERT_EQ(std::memcmp(c, e, sizeof c), 0) << "sha512";
+    }
+}
+#endif
+
 // Which path this build takes, in the output: the portable build's run
 // says so, the instructions' run says which features it found
 TEST(Crypto_Sha, ThePathOfThisBuild) {
@@ -354,7 +391,7 @@ TEST(Crypto_Sha, ThePathOfThisBuild) {
 // of_file: the digest of a whole file, what of() of its bytes gives
 TEST(Crypto_Sha, OfFile) {
     namespace io = sgcl::io;
-    auto dir = io::make_temp_dir({}, "crypto-test-*");
+    auto dir = io::make_temp_dir(sgcl_test::temp_root_str(), "crypto-test-*");
     ASSERT_TRUE(dir);
     random_source r(11);
     bytes_t data = r.bytes(100003);
@@ -383,7 +420,7 @@ TEST(Crypto_Sha, OfFile) {
 // co_await), the caller's path gone before the task runs
 TEST(Crypto_Sha, DigestFile) {
     namespace io = sgcl::io;
-    auto dir = io::make_temp_dir({}, "crypto-test-*");
+    auto dir = io::make_temp_dir(sgcl_test::temp_root_str(), "crypto-test-*");
     ASSERT_TRUE(dir);
     random_source r(12);
     const crypto::hash_id ids[] = {

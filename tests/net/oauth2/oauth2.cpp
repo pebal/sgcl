@@ -13,7 +13,8 @@
 // token source shared by many tasks (one refresh), and its http::client
 // (Bearer on every request, a 401 invalid_token refreshed once). PKCE by
 // RFC 7636 Appendix B. The boundaries against a server of the library's.
-#include "tests/net/oauth2/go_as.h"
+#include <sgcl/encoding/base64.h>
+#include <tests/net/oauth2/go_as.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -28,11 +29,11 @@ using oauth2_test::text;
 TEST(OAuth2_Tests, PkceOfTheRfc) {
     // RFC 7636 Appendix B: the verifier and its S256 challenge
     auto h = crypto::sha256::of(sgcl::string("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"));
-    EXPECT_EQ(text(encoding::base64::raw_url.encode(slice<const byte>(h.data(), h.size()))), "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
+    EXPECT_EQ(text(encoding::base64::raw_url.encode(span<const byte>(h.data(), h.size()))), "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
     auto p = net::oauth2::pkce::generate();
     EXPECT_EQ(p.verifier.size(), 43u);
-    auto h2 = crypto::sha256::of(p.verifier);
-    EXPECT_EQ(p.challenge, encoding::base64::raw_url.encode(slice<const byte>(h2.data(), h2.size())));
+    auto h2 = crypto::sha256::of(p.verifier.as_span());   // a secret_text (DESIGN 1608): its bytes
+    EXPECT_EQ(p.challenge, encoding::base64::raw_url.encode(span<const byte>(h2.data(), h2.size())));
     EXPECT_NE(net::oauth2::pkce::generate().verifier, p.verifier);
 }
 
@@ -99,20 +100,20 @@ TEST(OAuth2_Tests, CredentialsRefreshRevokeIntrospect) {
     ASSERT_TRUE(t);
     auto r = cfg.refresh(*t);
     ASSERT_TRUE(r) << text(r.error().message());
-    EXPECT_NE(r->access_token, t->access_token);
-    EXPECT_NE(r->refresh_token, t->refresh_token);   // rotated
+    EXPECT_FALSE(r->access_token == t->access_token);
+    EXPECT_FALSE(r->refresh_token == t->refresh_token);   // rotated
     auto old = cfg.refresh(*t);
     ASSERT_FALSE(old);
     EXPECT_EQ(old.error().code(), "invalid_grant");
-    auto info = cfg.introspect(r->access_token);
+    auto info = cfg.introspect(r->access_token.as_string_view());
     ASSERT_TRUE(info) << text(info.error().message());
     EXPECT_TRUE(info->active);
     EXPECT_EQ(info->client_id, "web");
     EXPECT_EQ(info->subject, "ann");
     ASSERT_EQ(info->audience.size(), 2u);
     EXPECT_TRUE(info->expiry);
-    ASSERT_TRUE(cfg.revoke(r->access_token, "access_token"));
-    auto gone = cfg.introspect(r->access_token);
+    ASSERT_TRUE(cfg.revoke(r->access_token.as_string_view(), "access_token"));
+    auto gone = cfg.introspect(r->access_token.as_string_view());
     ASSERT_TRUE(gone);
     EXPECT_FALSE(gone->active);
     net::oauth2::token none;
@@ -185,22 +186,22 @@ TEST(OAuth2_Tests, TheSourceAndItsClient) {
         (void)i;
         all.push_back(async::spawn(source.async_token()));
     }
-    sgcl::string seen;
+    crypto::secret_text seen;
     for (auto& task : all) {
         auto got = task.wait();
         ASSERT_TRUE(got) << text(got.error().message());
         if (seen.empty()) {
-            seen = got->access_token;
+            seen = got->access_token.clone();
         }
-        EXPECT_EQ(got->access_token, seen);
+        EXPECT_TRUE(got->access_token == seen);
     }
-    EXPECT_NE(seen, t->access_token);
+    EXPECT_FALSE(seen == t->access_token);
     auto after = web.get(sgcl::string(as.base + "/api"));
     ASSERT_TRUE(after);
     EXPECT_EQ(after->status(), 200);
     (void)after->text();
     // a token the server forgot (revoked): 401 invalid_token, refreshed and sent again once
-    ASSERT_TRUE(cfg.revoke(seen));
+    ASSERT_TRUE(cfg.revoke(seen.as_string_view()));
     auto retried = web.get(sgcl::string(as.base + "/api"));
     ASSERT_TRUE(retried);
     EXPECT_EQ(retried->status(), 200);
@@ -210,7 +211,159 @@ TEST(OAuth2_Tests, TheSourceAndItsClient) {
     auto ct = cc.token();
     ASSERT_TRUE(ct);
     EXPECT_FALSE(ct->access_token.empty());
-    EXPECT_EQ(cc.token()->access_token, ct->access_token);   // kept while valid
+    EXPECT_TRUE(cc.token()->access_token == ct->access_token);   // kept while valid
+}
+
+// DESIGN 773: the client's secret and the tokens are crypto::secret_texts.
+// Against a server of the library's that records what it sees: the
+// client_secret_post form carries the secret escaped (& + and a non-ASCII
+// byte), client_secret_basic the escaped id:secret under Basic, a token
+// source sends Authorization: Bearer of its secret_text token and refreshes
+// it (the refresh form carries the refresh token; the new token replaces the
+// old), revoke and introspect send the token given as a view; raw lacks the
+// two secrets and keeps the server's own member. The boundaries: an empty
+// secret (no client_secret field; "id:" under Basic), a moved-from
+// secret_text (empty), the fields' types and the forms' signatures
+namespace {
+    template<class S>
+    constexpr bool async_revoke_takes_a_reference = requires(const net::oauth2::config& c, const S& s) { c.async_revoke(s); };
+}
+
+TEST(OAuth2_Tests, SecretsAsSecretText) {
+    static_assert(std::is_same_v<decltype(net::oauth2::config::client_secret), crypto::secret_text>);
+    static_assert(std::is_same_v<decltype(net::oauth2::token::access_token), crypto::secret_text>);
+    static_assert(std::is_same_v<decltype(net::oauth2::token::refresh_token), crypto::secret_text>);
+    static_assert(std::is_same_v<decltype(net::oauth2::token::id_token), sgcl::string>);
+    static_assert(requires(const net::oauth2::config& c, std::string_view v, crypto::secret_text s) {
+        c.revoke(v);
+        c.revoke(v, sgcl::string("access_token"));
+        c.introspect(v);
+        c.async_revoke(std::move(s));
+        c.async_introspect(std::move(s));
+    });
+    static_assert(!async_revoke_takes_a_reference<crypto::secret_text>);   // a copy is spelled: clone(); a literal converts
+    static_assert(async_revoke_takes_a_reference<char[5]>);
+    struct Seen {
+        sgcl::string token_body;        // the last token request's body
+        sgcl::string token_auth;        // its Authorization header
+        sgcl::string api_auth;          // the last /api request's Authorization
+        sgcl::string revoke_body;
+        sgcl::string introspect_body;
+        int tokens = 0;
+    };
+    tracked_ptr<Seen> seen = make_tracked<Seen>();
+    net::http::server srv;
+    srv.route("POST /token", [seen](net::http::request r, net::http::response_writer w) -> async::task<> {
+        auto body = co_await r.async_text();
+        seen->token_body = body ? *body : sgcl::string("<no body>");
+        seen->token_auth = r.header("Authorization");
+        const int n = ++seen->tokens;
+        w.set_status(200);
+        w.write(sgcl::string("{\"access_token\":\"at-" + std::to_string(n) + "\",\"token_type\":\"Bearer\",\"expires_in\":3600,\"refresh_token\":\"rt-" + std::to_string(n)
+                             + "\",\"tenant\":\"eu\"}"));
+    });
+    srv.route("GET /api", [seen](net::http::request r, net::http::response_writer w) {
+        seen->api_auth = r.header("Authorization");
+        w.write("ok");
+    });
+    srv.route("POST /revoke", [seen](net::http::request r, net::http::response_writer w) -> async::task<> {
+        auto body = co_await r.async_text();
+        seen->revoke_body = body ? *body : sgcl::string("<no body>");
+        w.set_status(200);
+    });
+    srv.route("POST /introspect", [seen](net::http::request r, net::http::response_writer w) -> async::task<> {
+        auto body = co_await r.async_text();
+        seen->introspect_body = body ? *body : sgcl::string("<no body>");
+        w.write(R"({"active":true})");
+    });
+    net::http::test_server ts(srv);
+    const std::string base = text(ts.url());
+    const sgcl::string secret_text_source("s3cr&t pä+s");   // a string variable: the secret by name
+    net::oauth2::config c;
+    c.client_id = "cid";
+    c.client_secret = crypto::secret_text(secret_text_source.as_string_view());
+    c.endpoints.token = sgcl::string(base + "/token");
+    c.endpoints.revocation = sgcl::string(base + "/revoke");
+    c.endpoints.introspection = sgcl::string(base + "/introspect");
+    EXPECT_TRUE(c.client_secret.equals("s3cr&t pä+s"));
+    // client_secret_post: the secret escaped into the form, no Authorization
+    c.auth = net::oauth2::client_auth::post;
+    auto t1 = c.client_credentials();
+    ASSERT_TRUE(t1) << text(t1.error().message());
+    EXPECT_EQ(text(seen->token_body), "grant_type=client_credentials&client_id=cid&client_secret=s3cr%26t+p%C3%A4%2Bs");
+    EXPECT_TRUE(seen->token_auth.empty());
+    EXPECT_TRUE(t1->access_token.equals("at-1"));
+    EXPECT_TRUE(t1->refresh_token.equals("rt-1"));
+    EXPECT_EQ(t1->token_type, "Bearer");
+    // raw: the response without its two secrets, the server's own member kept
+    EXPECT_FALSE(t1->raw.contains(sgcl::string("access_token")));
+    EXPECT_FALSE(t1->raw.contains(sgcl::string("refresh_token")));
+    EXPECT_EQ(t1->raw["tenant"].as_string(), "eu");
+    EXPECT_EQ(t1->raw["token_type"].as_string(), "Bearer");
+    // client_secret_basic: "Basic" of the escaped id and secret, the form without them
+    c.auth = net::oauth2::client_auth::basic;
+    auto t2 = c.client_credentials();
+    ASSERT_TRUE(t2) << text(t2.error().message());
+    EXPECT_EQ(text(seen->token_body), "grant_type=client_credentials");
+    {
+        const std::string auth = text(seen->token_auth);
+        ASSERT_EQ(auth.substr(0, 6), "Basic ");
+        auto pair = encoding::base64::standard.decode(sgcl::string(auth.substr(6)));
+        ASSERT_TRUE(pair);
+        EXPECT_EQ(std::string(reinterpret_cast<const char*>(pair->data()), pair->size()), "cid:s3cr%26t+p%C3%A4%2Bs");
+    }
+    // a token source: Bearer of its secret_text token; expired, it is refreshed by the refresh token and replaced
+    net::oauth2::token expired = *t1;
+    expired.expiry = time::datetime::from_unix(1000, time::zone::utc());
+    auto source = c.source(expired);
+    auto web = source.client();
+    auto res = web.get(sgcl::string(base + "/api"));
+    ASSERT_TRUE(res) << text(res.error().message());
+    EXPECT_EQ(res->status(), 200);
+    (void)res->text();
+    EXPECT_EQ(text(seen->token_body), "grant_type=refresh_token&refresh_token=rt-1");
+    EXPECT_EQ(text(seen->api_auth), "Bearer at-3");
+    auto now = source.token();
+    ASSERT_TRUE(now);
+    EXPECT_TRUE(now->access_token.equals("at-3"));
+    EXPECT_TRUE(now->refresh_token.equals("rt-3"));
+    EXPECT_EQ(seen->tokens, 3);   // no second refresh for a valid token
+    // revoke and introspect take the token as a view (the secret_text read where it lies)
+    ASSERT_TRUE(c.revoke(now->access_token.as_string_view(), "access_token"));
+    EXPECT_EQ(text(seen->revoke_body), "token_type_hint=access_token&token=at-3");
+    ASSERT_TRUE(c.revoke(now->refresh_token.as_string_view()));
+    EXPECT_EQ(text(seen->revoke_body), "token=rt-3");
+    auto info = c.introspect(now->access_token.as_string_view());
+    ASSERT_TRUE(info);
+    EXPECT_TRUE(info->active);
+    EXPECT_EQ(text(seen->introspect_body), "token=at-3");
+    // the boundaries: an empty secret, a moved-from one
+    net::oauth2::config pub = c;
+    pub.client_secret.clear();
+    EXPECT_TRUE(pub.client_secret.empty());
+    pub.auth = net::oauth2::client_auth::post;
+    ASSERT_TRUE(pub.client_credentials());
+    EXPECT_EQ(text(seen->token_body), "grant_type=client_credentials&client_id=cid");
+    pub.auth = net::oauth2::client_auth::basic;
+    ASSERT_TRUE(pub.client_credentials());
+    {
+        const std::string auth = text(seen->token_auth);
+        auto pair = encoding::base64::standard.decode(sgcl::string(auth.substr(6)));
+        ASSERT_TRUE(pair);
+        EXPECT_EQ(std::string(reinterpret_cast<const char*>(pair->data()), pair->size()), "cid:");
+    }
+    crypto::secret_text moved_from("moved");
+    crypto::secret_text taken = std::move(moved_from);
+    pub.client_secret = std::move(moved_from);   // empty: as no secret
+    pub.auth = net::oauth2::client_auth::post;
+    ASSERT_TRUE(pub.client_credentials());
+    EXPECT_EQ(text(seen->token_body), "grant_type=client_credentials&client_id=cid");
+    EXPECT_TRUE(taken.equals("moved"));
+    // a config copied copies its secret with itself, each its own
+    net::oauth2::config copy = c;
+    EXPECT_TRUE(copy.client_secret == c.client_secret);
+    copy.client_secret.clear();
+    EXPECT_TRUE(c.client_secret.equals("s3cr&t pä+s"));
 }
 
 // DESIGN 408: the boundaries, against a server of the library's answering
@@ -279,10 +432,16 @@ TEST(OAuth2_Tests, Boundaries) {
     auto incomplete = at("/device_incomplete").device_authorize();
     ASSERT_FALSE(incomplete);
     EXPECT_EQ(incomplete.error().code(), "invalid_response");
+    const int64_t before = time::now().unix_milli();
     auto zero = at("/device_zero").device_authorize();
+    const int64_t after = time::now().unix_milli();
     ASSERT_TRUE(zero);
     EXPECT_EQ(zero->interval, duration(std::chrono::seconds(5)));   // 0 is no interval: the RFC's default
-    EXPECT_GT(zero->expiry.unix_milli(), time::now().unix_milli() + 590000);   // no expires_in: ten minutes
+    // no expires_in: ten minutes from the answer, which came within the call
+    // (it was read against a later now with 10 s to spare, which a loaded
+    // machine could use up); a second either way for a time kept in seconds
+    EXPECT_GE(zero->expiry.unix_milli(), before + 600000 - 1000);
+    EXPECT_LE(zero->expiry.unix_milli(), after + 600000 + 1000);
     EXPECT_TRUE(at("/revoke").revoke("t"));
     auto inactive = at("/inactive").introspect("t");
     ASSERT_TRUE(inactive);
@@ -299,8 +458,8 @@ TEST(OAuth2_Tests, Boundaries) {
     old.refresh_token = "rt-1";
     auto kept = at("/rotate_none").refresh(old);
     ASSERT_TRUE(kept);
-    EXPECT_EQ(kept->access_token, "at-2");
-    EXPECT_EQ(kept->refresh_token, "rt-1");
+    EXPECT_TRUE(kept->access_token.equals("at-2"));
+    EXPECT_TRUE(kept->refresh_token.equals("rt-1"));
     EXPECT_FALSE(kept->expiry);
     EXPECT_TRUE(kept->valid());
 
@@ -354,4 +513,76 @@ TEST(OAuth2_Tests, Boundaries) {
     ASSERT_FALSE(nothing);
     ASSERT_TRUE(nothing.error().transport());
     EXPECT_EQ(nothing.error().transport()->code(), std::errc::invalid_argument);
+}
+
+// token_source::refresh (RULES 4 "Waiting": the thread's form beside
+// async_refresh, which had no test at all; the module review's D6): the
+// token refreshed whatever its expiry; a source without endpoints, and a
+// refresh that fails half way (the server's answer cut inside its body),
+// fail and leave the token held as it was
+TEST(OAuth2_Tests, TheSourcesRefresh) {
+    net::http::server srv;
+    srv.route("POST /rotate", [](net::http::request, net::http::response_writer w) {
+        w.set_header("Content-Type", "application/json");
+        w.write(R"({"access_token":"at-2","token_type":"Bearer","expires_in":3600})");
+    });
+    srv.route("POST /cut", [](net::http::request, net::http::response_writer w) -> async::task<> {
+        auto taken = w.hijack();
+        if (taken) {
+            (void)co_await taken->first.async_write(
+                sgcl::string("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 200\r\n\r\n{\"access_token\":\"at-"));
+            (void)taken->first.close();
+        }
+    });
+    net::http::test_server ts(srv);
+    const std::string base = text(ts.url());
+    auto at = [&](const std::string& path) {
+        net::oauth2::config c;
+        c.client_id = "c";
+        c.client_secret = "s";
+        if (!path.empty()) {
+            c.endpoints.token = sgcl::string(base + path);
+        }
+        return c;
+    };
+    net::oauth2::token valid;
+    valid.access_token = "at-1";
+    valid.refresh_token = "rt-1";
+    valid.expiry = time::now() + std::chrono::hours(1);
+
+    // refreshed though valid: the new token, then held
+    auto source = at("/rotate").source(valid);
+    auto fresh = source.refresh();
+    ASSERT_TRUE(fresh) << text(fresh.error().message());
+    EXPECT_TRUE(fresh->access_token.equals("at-2"));
+    EXPECT_TRUE(fresh->refresh_token.equals("rt-1"));   // none sent: the old one kept
+    EXPECT_TRUE(source.token()->access_token.equals("at-2"));
+    auto again = source.async_refresh().wait();
+    ASSERT_TRUE(again);
+    EXPECT_TRUE(again->access_token.equals("at-2"));
+
+    // no endpoints: the refresh fails, the token held stays
+    auto none = at("").source(valid);
+    auto failed = none.refresh();
+    ASSERT_FALSE(failed);
+    EXPECT_FALSE(none.async_refresh().wait());
+    auto held = none.token();
+    ASSERT_TRUE(held);
+    EXPECT_TRUE(held->access_token.equals("at-1"));
+
+    // the answer cut inside its body: a transport error, the token held stays
+    auto cut = at("/cut").source(valid);
+    auto broken = cut.refresh();
+    ASSERT_FALSE(broken);
+    EXPECT_TRUE(broken.error().transport());
+    auto still = cut.token();
+    ASSERT_TRUE(still);
+    EXPECT_TRUE(still->access_token.equals("at-1"));
+
+    // a source of client credentials refreshes by a new grant
+    auto cc = at("/rotate").source();
+    auto granted = cc.refresh();
+    ASSERT_TRUE(granted);
+    EXPECT_TRUE(granted->access_token.equals("at-2"));
+    ts.close();
 }

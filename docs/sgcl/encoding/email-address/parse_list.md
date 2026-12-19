@@ -3,7 +3,7 @@
 # sgcl::encoding::email::address::parse_list
 
 ```cpp
-static expected<vector<address>, error> parse_list(const string& text);
+static expected<vector<address>, error> parse_list(string_view text);
 ```
 
 An address list read from text: mailboxes and groups (`Team: a@x, b@y;`) separated by commas, a group's members in
@@ -30,8 +30,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -13,7 +13,7 @@
 //     number, and its length is aligned as RFC 4253 §6 asks.
 // Built with libFuzzer (tests/fuzz/run.sh tests/net/ssh/fuzz/ssh_packet_fuzz.cpp)
 // or replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/net/ssh/detail/cipher.h"
+#include <src/net/ssh/detail/cipher.h>
 
 #include <cstdint>
 #include <cstring>

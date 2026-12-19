@@ -34,8 +34,7 @@ already there and `false`.
 
 ## Complexity
 
-Constant on average, plus, every so many insertions, a [sweep](sweep.md) linear in the number of entries:
-amortized constant, as [emplace](emplace.md).
+Constant on average, the erasure of the entries of at most 8 dead objects included, as [emplace](emplace.md).
 
 ## Exceptions
 
@@ -45,14 +44,15 @@ When the copy or the move of `T` throws, nothing is inserted and the map is as i
 
 ## Notes
 
-Every entry added counts towards the next sweep: the insertion that brings the count since the last sweep past the
-number of entries the map had after it, 16 at least, sweeps the dead entries out before it returns.
+After it has inserted, the call erases the entries of at most 8 dead objects whose keys have come, as every call
+that changes the map does ([sweep](sweep.md)): the value is copied or moved before anything is erased, so it may be
+the value of an entry whose object is gone and whose key has come.
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -85,7 +85,7 @@ int main() {
     vector<tracked_ptr<Node>> kept;
     for (int i : range(6)) {
         kept.push_back(make_tracked<Node>(200 + i));
-        names.insert(kept.back(), "kept");  // the seventeenth insertion sweeps
+        names.insert(kept.back(), "kept");  // then erases up to 8 dead entries
     }
     println("{} entries", names.size());
 }

@@ -3,7 +3,7 @@
 # sgcl::to_array
 
 ```cpp
-#include "sgcl/core/array.h"   // or "sgcl/core.h"
+#include <sgcl/core/array.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     template<class T, size_t N>
@@ -57,8 +57,8 @@ From a braced list the count is deduced, and the type of the elements may be nam
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <memory>
 #include <type_traits>
 #include <utility>

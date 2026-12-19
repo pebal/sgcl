@@ -3,20 +3,24 @@
 # sgcl::encoding::xml::writer::operator=
 
 ```cpp
-writer& operator=(writer&& other) noexcept = default;    // (1)
-writer& operator=(const writer&) = delete;               // (2)
+writer& operator=(const writer& other) noexcept;    // (1), implicitly declared
+writer& operator=(writer&& other) noexcept;         // (2), implicitly declared
 ```
 
-1. Takes the writing of `other` over, with its stream, what it gathered and not flushed, its open elements and its
-   mistake; what this writer gathered and did not flush is dropped, and `other` is left to be destroyed or
-   assigned to.
-2. A writer is not copied: two writers would hold one pending text and write it twice.
+Makes this handle one of the writer `other` holds — one text gathered, one stream, the elements open, one mistake,
+shared — or an empty one when `other` is empty.
+
+1. `other` keeps the writer: the two handles share it.
+2. The same; `other` stays the same writer, a move of the word being a copy.
+
+The writer this handle held before is not flushed by the assignment; other handles may still write into it and flush
+it, and a writer no handle holds is left to the collector with what it gathered and did not flush.
 
 ## Parameters
 
 | Parameter | Description |
 |---|---|
-| `other` | the writer taken over |
+| `other` | the handle whose writer this one takes |
 
 ## Return value
 
@@ -33,19 +37,20 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    encoding::xml::writer w(io::stdout);
-    w.start("draft").text("dropped");
-    encoding::xml::writer started(io::stdout);
-    started.start("note").text("kept");
-    w = std::move(started);
-    w.end().flush().value();
-    println();
+    io::buffer out;
+    encoding::xml::writer w;
+    w = encoding::xml::writer(out);
+    encoding::xml::writer same = w;
+    w.start("note");
+    same.text("kept").end();
+    w.flush().value();
+    println(out.text());
 }
 ```
 
@@ -57,5 +62,6 @@ Output:
 
 ## See also
 
-- [(constructor)](xml-writer.md)
+- [(constructor)](xml-writer.md): a copy that shares the writer
+- [operator==](operator_cmp.md): whether two handles are one writer
 - [sgcl::encoding::xml::writer](README.md)

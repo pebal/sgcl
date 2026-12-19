@@ -3,7 +3,7 @@
 # sgcl::crypto::cms
 
 ```cpp
-#include "sgcl/crypto/cms.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/cms.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::cms {
     struct sign_options;
@@ -12,14 +12,25 @@ namespace sgcl::crypto::cms {
     enum class content_cipher : uint8_t;
     struct encrypt_options;
 
-    vector<byte> sign(const slice<const byte>& content, const x509::certificate& signer,
-                      const x509::signing_key& key, const sign_options& o = {});
-    expected<verified, error> verify(const slice<const byte>& signed_data, const verify_options& o = {}) noexcept;
-    expected<verified, error> verify_detached(const slice<const byte>& signed_data, const slice<const byte>& content,
+    expected<vector<byte>, error> sign(span<const byte> content, const x509::certificate& signer,
+                                       const x509::signing_key& key, const sign_options& o = {});
+    expected<verified, error> verify(span<const byte> signed_data,
+                                     const verify_options& o = {}) noexcept;
+    expected<verified, error> verify(const req::declares<family::bytes> auto& signed_data,
+                                     const verify_options& o = {}) noexcept;
+    expected<verified, error> verify_detached(span<const byte> signed_data,
+                                              span<const byte> content,
                                               const verify_options& o = {}) noexcept;
-    vector<byte> encrypt(const slice<const byte>& content, const x509::chain& recipients,
+    expected<verified, error> verify_detached(const req::declares<family::bytes> auto& signed_data,
+                                              span<const byte> content,
+                                              const verify_options& o = {}) noexcept;
+    vector<byte> encrypt(span<const byte> content, const x509::chain& recipients,
                          const encrypt_options& o = {});
-    expected<vector<byte>, error> decrypt(const slice<const byte>& enveloped, const x509::certificate& recipient,
+    expected<vector<byte>, error> decrypt(span<const byte> enveloped,
+                                          const x509::certificate& recipient,
+                                          const x509::signing_key& key) noexcept;
+    expected<vector<byte>, error> decrypt(const req::declares<family::bytes> auto& enveloped,
+                                          const x509::certificate& recipient,
                                           const x509::signing_key& key) noexcept;
 }
 ```
@@ -27,11 +38,11 @@ namespace sgcl::crypto::cms {
 `sgcl::crypto::cms` is CMS, the Cryptographic Message Syntax (RFC 5652): data [signed](cms-sign.md) by the holder of a
 certificate and [verified](cms-verify.md) by anyone who trusts its issuer, and data [encrypted](cms-encrypt.md) to the
 holders of certificates and [decrypted](cms-decrypt.md) by them — what S/MIME ([smime](smime.md)), signed firmware and
-packages, PDF and code signatures, and time stamps are made of. The keys are the module's, of every kind, through
-[x509::signing_key](x509-signing_key/README.md), a typed key or a [PKCS #12](pkcs12/README.md) file's. Go's standard
-library has no CMS; this is what `go.mozilla.org/pkcs7` and `smallstep/pkcs7` give a Go program, and `openssl cms`
-the shell. Written from the RFCs; tested both ways against OpenSSL 3.6 for every kind of key. **The implementation has
-not been through an independent cryptographic audit.**
+packages, PDF and code signatures, and time stamps are made of. The keys are the module's, of every kind but Ed448,
+through [x509::signing_key](x509-signing_key/README.md), a typed key or a [PKCS #12](pkcs12/README.md) file's. Go's
+standard library has no CMS; this is what `go.mozilla.org/pkcs7` and `smallstep/pkcs7` give a Go program, and
+`openssl cms` the shell. Written from the RFCs; tested both ways against OpenSSL 3.6 for every kind of key it signs
+with. **The implementation has not been through an independent cryptographic audit.**
 
 ## Rules
 
@@ -39,7 +50,9 @@ not been through an independent cryptographic audit.**
   RFC 8419), with signed attributes (content type, message digest, signing time), the signer named by its issuer and
   serial number. Read besides: RSASSA-PSS, rsaEncryption as the signature algorithm (OpenSSL's), signatures without
   signed attributes, signers named by their subject key identifier, BER. Every signer of a SignedData must verify, and
-  its chain (emailProtection asked by default).
+  its chain (emailProtection asked by default); a signer's certificate with a keyUsage must allow digitalSignature or
+  nonRepudiation (RFC 8550 §4.4.2), and the content type, the message digest and the signing time are one attribute
+  each (RFC 5652 §11), never one of several taken.
 - **Encrypted**: AES-256-GCM (AuthEnvelopedData, RFC 5083) by default, or AES-256-CBC (EnvelopedData); the content key
   to RSA by RSAES-OAEP with SHA-256, to P-256, P-384, P-521 by ephemeral-static ECDH (RFC 5753), the X9.63 KDF and AES
   key wrap. Read besides: AES-128 and -192, OAEP and the KDF of SHA-1 to SHA-512.
@@ -76,9 +89,8 @@ not been through an independent cryptographic audit.**
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/crypto/smime.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -88,13 +100,14 @@ int main() {
     crypto::x509::certificate_template ct;
     ct.common_name = "Example CA";
     ct.is_ca = true;
-    auto ca = crypto::x509::create_certificate(ct, ca_key);
+    auto ca = crypto::x509::create_certificate(ct, ca_key).value();
     auto key = crypto::p256::private_key::generate();
     crypto::x509::certificate_template lt;
     lt.common_name = "alice";
     lt.email_addresses = {"alice@example.test"};
     lt.ext_key_usages = {crypto::x509::ext_key_usage::email_protection};
-    auto alice = crypto::x509::create_certificate(lt, key.public_key().to_pkix_der(), ca, ca_key);
+    auto alice = crypto::x509::create_certificate(lt, key.public_key().to_pkix_der(), ca,
+                                                  ca_key).value();
     crypto::cms::verify_options trust;
     trust.chain.roots = crypto::x509::certificate_pool();
     trust.chain.roots->add(ca);
@@ -102,7 +115,8 @@ int main() {
     to.push_back(alice);
 
     // signed, then sealed for alice; opened, then verified
-    auto sealed = crypto::cms::encrypt(crypto::cms::sign("meet at noon", alice, key), to);
+    auto signed_data = crypto::cms::sign(string("meet at noon").as_span(), alice, key).value();
+    auto sealed = crypto::cms::encrypt(signed_data, to);
     auto opened = crypto::cms::decrypt(sealed, alice, key).value();
     auto v = crypto::cms::verify(opened, trust).value();
     println("{} ({})", string(v.content), v.signer[0].subject().to_string());

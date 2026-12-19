@@ -27,13 +27,13 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     io::command killed("sh", "-c", "kill -9 $$");
-    (void)killed.run();
+    killed.run();
     println("{} {}", killed.state->signaled(), killed.state->signal());
 }
 ```

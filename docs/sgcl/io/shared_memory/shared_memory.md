@@ -6,9 +6,9 @@
 shared_memory() noexcept = default;
 ```
 
-Makes an empty handle, which holds no region (`!s`). The handle of a region is made by [create](create.md) or
-[open](open.md); the copy and the assignment are the implicit ones, which copy the word, and the copies are the same
-region.
+Makes an empty handle, which holds no region (`!s`): `operator bool` and `==` work on it, and every other operation
+throws `std::logic_error`. The handle of a region is made by [create](create.md) or [open](open.md); the copy and the
+assignment are the implicit ones, which copy the word, and the copies are the same region.
 
 ## Parameters
 
@@ -25,17 +25,17 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     io::shared_memory none;
-    (void)io::shared_memory::remove("sgcl-example-constructor");
+    io::shared_memory::remove("sgcl-example-constructor");
     io::shared_memory made = io::shared_memory::create("sgcl-example-constructor", 64);
     io::shared_memory copy = made;
     println("{} {} {}", bool(none), bool(made), copy == made);
-    (void)io::shared_memory::remove("sgcl-example-constructor");
+    io::shared_memory::remove("sgcl-example-constructor");
 }
 ```
 

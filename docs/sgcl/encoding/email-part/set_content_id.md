@@ -3,7 +3,7 @@
 # sgcl::encoding::email::part::set_content_id
 
 ```cpp
-part& set_content_id(const string& id);
+part& set_content_id(string_view id);
 ```
 
 Content-ID: `<id>` (the id given with or without its brackets) and Content-Disposition: inline (the file's name
@@ -25,13 +25,14 @@ Constant.
 
 ## Exceptions
 
-None.
+`invalid_argument` for an id that, without its angle brackets, is empty or holds a control character, white space,
+`<` or `>`. The part is then unchanged.
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -40,6 +41,11 @@ int main() {
     encoding::email::part p("image/png", vector<byte>(4, byte(0)));
     p.set_content_id("logo@example.com");
     println("{} {}", p.header("Content-ID"), p.disposition());
+    try {
+        p.set_content_id("a b@example.com");
+    } catch (const invalid_argument& e) {
+        println(e.what());
+    }
 }
 ```
 
@@ -47,6 +53,7 @@ Output:
 
 ```text
 <logo@example.com> inline
+sgcl::encoding::email::part::set_content_id: not a Content-ID
 ```
 
 ## See also

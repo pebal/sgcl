@@ -9,8 +9,8 @@
 // the test program alone.
 #pragma once
 
-#include "tests/types.h"
-#include "sgcl/crypto/crypto.h"
+#include <tests/types.h>
+#include <sgcl/crypto/crypto.h>
 
 #include <openssl/core_names.h>
 #include <openssl/evp.h>
@@ -29,20 +29,20 @@ namespace crypto_test {
     namespace crypto = sgcl::crypto;
     using bytes_t = std::vector<unsigned char>;
 
-    inline sgcl::slice<const byte> view(const unsigned char* p, size_t n) {
-        return sgcl::slice<const byte>(reinterpret_cast<const byte*>(p), n);
+    inline sgcl::span<const byte> view(const unsigned char* p, size_t n) {
+        return sgcl::span<const byte>(reinterpret_cast<const byte*>(p), n);
     }
 
-    inline sgcl::slice<const byte> view(const bytes_t& v) {
+    inline sgcl::span<const byte> view(const bytes_t& v) {
         return view(v.data(), v.size());
     }
 
-    inline sgcl::slice<const byte> view(const std::string& s) {
+    inline sgcl::span<const byte> view(const std::string& s) {
         return view(reinterpret_cast<const unsigned char*>(s.data()), s.size());
     }
 
-    inline sgcl::slice<byte> out_view(bytes_t& v) {
-        return sgcl::slice<byte>(reinterpret_cast<byte*>(v.data()), v.size());
+    inline sgcl::span<byte> out_view(bytes_t& v) {
+        return sgcl::span<byte>(reinterpret_cast<byte*>(v.data()), v.size());
     }
 
     inline std::string hex(const unsigned char* p, size_t n) {
@@ -60,7 +60,7 @@ namespace crypto_test {
     }
 
     inline std::string hex(const sgcl::crypto::secret_bytes& s) {
-        auto v = s.as_slice();
+        auto v = s.as_span();
         return hex(reinterpret_cast<const unsigned char*>(v.data()), v.size());
     }
 
@@ -115,6 +115,7 @@ namespace crypto_test {
 
     // The OpenSSL name of each digest of the module
     template<class H> const char* ossl_name();
+    template<> inline const char* ossl_name<crypto::md5>() { return "MD5"; }
     template<> inline const char* ossl_name<crypto::sha1>() { return "SHA1"; }
     template<> inline const char* ossl_name<crypto::sha224>() { return "SHA224"; }
     template<> inline const char* ossl_name<crypto::sha256>() { return "SHA256"; }
@@ -264,7 +265,7 @@ namespace crypto_test {
         }
     }
 
-    using Digests = ::testing::Types<crypto::sha1, crypto::sha224, crypto::sha256, crypto::sha384, crypto::sha512,
+    using Digests = ::testing::Types<crypto::md5, crypto::sha1, crypto::sha224, crypto::sha256, crypto::sha384, crypto::sha512,
                                      crypto::sha512_256, crypto::sha3_224, crypto::sha3_256, crypto::sha3_384,
                                      crypto::sha3_512>;
 }

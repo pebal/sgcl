@@ -3,10 +3,10 @@
 # sgcl::txt::to_utf16
 
 ```cpp
-#include "sgcl/txt/encoding.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/encoding.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
-    vector<char16_t> to_utf16(const string& text) noexcept;
+    vector<char16_t> to_utf16(string_view text) noexcept;
 }
 ```
 
@@ -33,8 +33,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

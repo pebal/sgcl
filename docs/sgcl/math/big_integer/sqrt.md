@@ -31,8 +31,8 @@ and so on down: the time of a few multiplications and divisions at full length.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 using namespace sgcl;
 

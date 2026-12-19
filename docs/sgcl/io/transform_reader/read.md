@@ -3,12 +3,12 @@
 # sgcl::io::transform_reader\<F\>::read, async_read
 
 ```cpp
-expected<size_t, error> read(const slice<byte>& buffer);                         // (1)
+expected<size_t, error> read(span<byte> buffer);                                 // (1)
 async::task<expected<size_t, error>> async_read(slice<byte> buffer) noexcept;    // (2)
 ```
 
-Reads from the source into `buffer`, then calls the function with the bytes just read, `buffer.first(n)`, which
-changes them in place before the read returns. A read of 0 and an error do not call it.
+Reads from the source into `buffer`, then calls the function with the bytes just read, `buffer.first(n)` as a
+`span<byte>`, which changes them in place before the read returns. A read of 0 and an error do not call it.
 
 1. Reads with the source's `read`.
 2. Returns a task that reads with the source's `async_read`, and calls the function in the task when the read is
@@ -19,7 +19,7 @@ changes them in place before the read returns. A read of 0 and an error do not c
 
 | Parameter | Description |
 |---|---|
-| `buffer` | where the bytes go |
+| `buffer` | where the bytes go: (1) the caller's memory, any contiguous bytes (an array on the stack, a `vector<byte>`, a `std::vector`, a slice), nothing of it kept once the call returns; (2) a slice, which the task holds, and its owner with it, until it ends |
 
 ## Return value
 
@@ -37,13 +37,13 @@ That of the source's read, and the function's call over the bytes read.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 async::task<void> masked(io::reader source) {
-    io::transform_reader hidden(source, [](slice<byte> bytes) {
+    io::transform_reader hidden(source, [](span<byte> bytes) {
         for (byte& b : bytes) {
             b = byte('*');
         }

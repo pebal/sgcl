@@ -3,7 +3,7 @@
 # sgcl::io::transform_reader\<F\>::transform_reader
 
 ```cpp
-transform_reader(const io::reader& r, F f) noexcept(std::is_nothrow_move_constructible_v<F>);
+transform_reader(const io::reader& r, F f);
 ```
 
 Constructs a reader of `r` that gives what it reads to `f` before it hands it on. The source is held as an
@@ -16,7 +16,7 @@ call.
 | Parameter | Description |
 |---|---|
 | `r` | the source |
-| `f` | the function called with the bytes of each read |
+| `f` | the function called with the bytes of each read, as a `span<byte>` it keeps nothing of |
 
 ## Complexity
 
@@ -24,18 +24,20 @@ Constant.
 
 ## Exceptions
 
-What the move constructor of `F` throws; none when it is noexcept.
+- `std::invalid_argument` when `r` is an empty reader (default-constructed, or made of an empty stream or a null
+  pointer); nothing is made.
+- What the move constructor of `F` throws.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     size_t lines = 0;
-    io::transform_reader counted(io::buffer("one\ntwo\nthree\n"), [&](slice<byte> bytes) {
+    io::transform_reader counted(io::buffer("one\ntwo\nthree\n"), [&](span<byte> bytes) {
         for (byte b : bytes) {
             lines += b == byte('\n');
         }

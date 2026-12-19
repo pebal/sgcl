@@ -4,8 +4,7 @@
 
 ```cpp
 template<class... A>
-vector emplace_back(A&&... a) const
-    noexcept(std::is_nothrow_copy_constructible_v<T> && std::is_nothrow_constructible_v<T, A...>);
+vector emplace_back(A&&... a) const;
 ```
 
 Returns the vector with one more element at the end, constructed from `a...` in its place in the new tail. This
@@ -29,16 +28,17 @@ branches, logarithmic in `size()`, base 32.
 
 ## Exceptions
 
-What the constructor of `T` from `a...` and the copy constructor of `T` throw; none when they are noexcept.
+- `length_error` when the vector holds [max_size](max_size.md) elements already, checked before anything is made.
+- What the constructor of `T` from `a...` and the copy constructor of `T` throw.
 
 This vector is never changed, so an exception leaves it as it was; no new vector is made.
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/immutable.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/immutable.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

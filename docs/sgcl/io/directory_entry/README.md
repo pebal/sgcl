@@ -3,14 +3,14 @@
 # sgcl::io::directory_entry
 
 ```cpp
-#include "sgcl/io/fs.h"   // or "sgcl/io.h"
+#include <sgcl/io/fs.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
     struct directory_entry;
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `io::directory_entry` is an entry of a directory listing, Go's `fs.DirEntry`: what [read_dir](../read_dir.md) returns
 and [walk_dir](../walk_dir.md) gives its function. The name and the type come from the listing itself, with no stat
@@ -34,13 +34,13 @@ per entry; the rest of what a stat says is [info()](info.md), asked when needed.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::mkdir_all("docs/img");
-    (void)io::write_file("docs/index.md", "# docs");
+    io::mkdir_all("docs/img");
+    io::write_file("docs/index.md", "# docs");
     auto entries = io::read_dir("docs");
     if (!entries) {
         return 1;

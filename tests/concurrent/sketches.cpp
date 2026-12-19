@@ -12,13 +12,20 @@
 // its byte, the hashes pinned to XXH3 (a sketch read by another process),
 // and many threads adding at once: nothing lost (every key added found,
 // every count summed, the estimate of the distinct as of one thread).
-#include "tests/types.h"
+#include <tests/types.h>
+#include <sgcl/hash.h>   // hash::xxh3_128 (the sketches' reference hashes)
 
+#include <array>
 #include <atomic>
 #include <cmath>
+#include <cstddef>
+#include <limits>
+#include <span>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -106,6 +113,196 @@ TEST(BloomFilter_Test, TheKeys) {
     // text and its bytes are the same key
     vector<byte> ann = {byte('a'), byte('n'), byte('n')};
     EXPECT_TRUE(f.contains(ann));
+}
+
+// DESIGN 1008, D3 (RULES 4, Bytes and elements in): a key's bytes are read
+// and kept by nothing, so the byte forms take span<const byte>, which every
+// contiguous buffer of bytes converts to; the template over what converts
+// to a slice refused a span, a std::vector and a std::array. Text goes to
+// the string_view form, a number to the uint64_t one, nothing else to any
+namespace {
+    template<class S, class K>
+    concept Adds = requires(S& s, const K& k) { s.add(k); };
+
+    template<class S, class K>
+    concept Asks = requires(const S& s, const K& k) { s.contains(k); };
+
+    template<class S, class K>
+    concept Estimates = requires(const S& s, const K& k) { s.estimate(k); };
+
+    template<class S>
+    constexpr bool takes_every_buffer = Adds<S, span<const byte>> && Adds<S, std::span<const byte, 4>> && Adds<S, vector<byte>>
+        && Adds<S, std::vector<byte>> && Adds<S, std::array<byte, 4>> && Adds<S, slice<const byte>> && Adds<S, dynamic_array<byte>>
+        && Adds<S, byte[4]> && Adds<S, span<byte>>
+        && Adds<S, const char*> && Adds<S, std::string> && Adds<S, string> && Adds<S, string_view> && Adds<S, string_slice>
+        && Adds<S, uint64_t> && Adds<S, int>;
+
+    template<class S>
+    constexpr bool refuses_the_rest = !Adds<S, std::vector<int>> && !Adds<S, span<const int>> && !Adds<S, span<const char>>
+        && !Adds<S, const int*> && !Adds<S, double*>;
+
+    vector<byte> bytes_of_text(std::string_view t) {
+        vector<byte> v;
+        for (char c : t) {
+            v.push_back(byte(c));
+        }
+        return v;
+    }
+}
+
+TEST(Sketches_Test, TheByteFormsTakeASpan) {
+    static_assert(takes_every_buffer<concurrent::bloom_filter> && refuses_the_rest<concurrent::bloom_filter>);
+    static_assert(takes_every_buffer<concurrent::count_min_sketch> && refuses_the_rest<concurrent::count_min_sketch>);
+    static_assert(takes_every_buffer<concurrent::hyperloglog> && refuses_the_rest<concurrent::hyperloglog>);
+    static_assert(Asks<concurrent::bloom_filter, std::vector<byte>> && Asks<concurrent::bloom_filter, std::array<byte, 4>> && !Asks<concurrent::bloom_filter, std::vector<int>>);
+    static_assert(Estimates<concurrent::count_min_sketch, std::vector<byte>> && Estimates<concurrent::count_min_sketch, span<const byte>> && !Estimates<concurrent::count_min_sketch, std::vector<int>>);
+    static_assert(noexcept(std::declval<concurrent::bloom_filter&>().add(span<const byte>())));
+    static_assert(noexcept(std::declval<const concurrent::count_min_sketch&>().estimate(span<const byte>())));
+    SUCCEED();
+}
+
+// The same bytes through every form are the same key: a sketch fed by one
+// form writes the bytes of a sketch fed by another
+TEST(Sketches_Test, EveryFormOfTheSameBytesIsOneKey) {
+    const std::string text = "ann";
+    const vector<byte> v = bytes_of_text(text);
+    const std::vector<byte> sv(v.begin(), v.end());
+    const std::array<byte, 3> a = {byte('a'), byte('n'), byte('n')};
+    const slice<const byte> sl = v;
+    const span<const byte> sp = v;
+    auto bloom = [&](auto&& feed) {
+        concurrent::bloom_filter f = concurrent::bloom_filter::with_size(4096, 5);
+        feed(f);
+        return f.to_bytes();
+    };
+    auto cms = [&](auto&& feed) {
+        concurrent::count_min_sketch c = concurrent::count_min_sketch::with_size(64, 4);
+        feed(c);
+        return c.to_bytes();
+    };
+    auto hll = [&](auto&& feed) {
+        concurrent::hyperloglog h(6);
+        feed(h);
+        return h.to_bytes();
+    };
+    const auto b0 = bloom([&](auto& s) { s.add(text); });
+    EXPECT_EQ(bloom([&](auto& s) { s.add(v); }), b0);
+    EXPECT_EQ(bloom([&](auto& s) { s.add(sv); }), b0);
+    EXPECT_EQ(bloom([&](auto& s) { s.add(a); }), b0);
+    EXPECT_EQ(bloom([&](auto& s) { s.add(sl); }), b0);
+    EXPECT_EQ(bloom([&](auto& s) { s.add(sp); }), b0);
+    EXPECT_NE(bloom([&](auto& s) { s.add("anna"); }), b0);
+    const auto c0 = cms([&](auto& s) { s.add(text, 3); });
+    EXPECT_EQ(cms([&](auto& s) { s.add(sv, 3); }), c0);
+    EXPECT_EQ(cms([&](auto& s) { s.add(a, 3); }), c0);
+    EXPECT_EQ(cms([&](auto& s) { s.add(sp, 1); s.add(sl, 2); }), c0);
+    const auto h0 = hll([&](auto& s) { s.add(text); });
+    EXPECT_EQ(hll([&](auto& s) { s.add(sv); }), h0);
+    EXPECT_EQ(hll([&](auto& s) { s.add(a); }), h0);
+    EXPECT_EQ(hll([&](auto& s) { s.add(sl); }), h0);
+    concurrent::bloom_filter f = concurrent::bloom_filter::with_size(4096, 5);
+    f.add(sv);
+    EXPECT_TRUE(f.contains(text) && f.contains(a) && f.contains(sl) && f.contains(sp) && f.contains(v));
+    concurrent::count_min_sketch c = concurrent::count_min_sketch::with_size(64, 4);
+    c.add(a, 5);
+    EXPECT_EQ(c.estimate(text), 5u);
+    EXPECT_EQ(c.estimate(sv), 5u);
+    EXPECT_EQ(c.estimate(sp), 5u);
+}
+
+// The empty key is a key, through a span as through the text
+TEST(Sketches_Test, AnEmptySpanIsTheEmptyKey) {
+    const span<const byte> none;
+    const std::vector<byte> empty;
+    concurrent::bloom_filter f = concurrent::bloom_filter::with_size(4096, 5);
+    EXPECT_FALSE(f.contains(none));
+    EXPECT_TRUE(f.add(none));
+    EXPECT_FALSE(f.add(""));   // the same key: its bits set
+    EXPECT_TRUE(f.contains(empty));
+    concurrent::count_min_sketch c = concurrent::count_min_sketch::with_size(64, 4);
+    c.add(none, 2);
+    c.add(std::string_view());
+    EXPECT_EQ(c.estimate(empty), 3u);
+    concurrent::hyperloglog h(6);
+    concurrent::hyperloglog g(6);
+    h.add(none);
+    g.add("");
+    EXPECT_EQ(h.to_bytes(), g.to_bytes());
+    EXPECT_GT(h.estimate(), 0.0);
+}
+
+// DESIGN 1008, D4: a shape past 2^47 bits was cut down to 2^47 without a
+// word (a filter answering yes far more often than asked, at 16 TiB, which
+// no heap gives); a shape past 2^40 bits, count_min_sketch's bound, is
+// refused as count_min_sketch refuses its shapes
+TEST(BloomFilter_Test, ShapesPastTheBoundAreRefused) {
+    const size_t bound = size_t(1) << 40;
+    EXPECT_THROW(concurrent::bloom_filter::with_size(SIZE_MAX, 1), std::invalid_argument);
+    EXPECT_THROW(concurrent::bloom_filter::with_size(bound + 1, 1), std::invalid_argument);   // rounded up to bound + 64
+    EXPECT_THROW(concurrent::bloom_filter::with_size(bound + 64, 7), std::invalid_argument);
+    EXPECT_THROW(concurrent::bloom_filter(SIZE_MAX, 1e-300), std::invalid_argument);
+    EXPECT_THROW(concurrent::bloom_filter(SIZE_MAX, 0.5), std::invalid_argument);
+    // m = ceil(-n ln p / ln²2) just past and just at the bound, p = 1/2: m = ceil(n / ln 2)
+    const double ln2 = std::log(2.0);
+    const size_t past = size_t(std::ceil(double(bound) * ln2)) + 1024;   // m a little over 2^40
+    EXPECT_THROW(concurrent::bloom_filter(past, 0.5), std::invalid_argument);
+    EXPECT_THROW(concurrent::bloom_filter::with_size(bound, 65), std::invalid_argument);   // the hashes first
+    // below the bound a filter is made as before
+    EXPECT_EQ(concurrent::bloom_filter::with_size(bound >> 30, 1).bit_count(), bound >> 30);
+    concurrent::bloom_filter smallest(1, std::numeric_limits<double>::denorm_min());   // the rarest rate: m = ceil(744.44 / ln²2) = 1550 bits, far below
+    EXPECT_EQ(smallest.bit_count(), 1600u);   // whole words
+    EXPECT_EQ(smallest.hash_count(), 64u);   // round(1550 · ln 2) = 1074, at most 64
+}
+
+// At the bound itself neither form refuses: the filter's 128 GiB of bits
+// are asked of the managed heap, which past its ceiling ends the program as
+// every refused managed allocation does. The child sets a ceiling of 1 GiB
+// first, so the outcome is the same on every machine (a death test, in a
+// child of its own); for the count-and-rate form m = ceil(n / ln 2) for p =
+// 1/2, n 1024 under the bound's (m about 1477 bits under 2^40, a margin over
+// the rounding of the double arithmetic; the test of the refusals takes n
+// 1024 over it)
+TEST(BloomFilter_Test, AFilterAtTheBoundIsAllocated) {
+    GTEST_FLAG_SET(death_test_style, "threadsafe");   // a forked child may not allocate managed memory (os.h)
+    const size_t bound = size_t(1) << 40;
+    auto under_a_ceiling = [](auto make) {
+        collector::set_memory_limit(size_t(1) << 30);
+        make();
+    };
+    EXPECT_DEATH(under_a_ceiling([&] { (void)concurrent::bloom_filter::with_size(bound, 1); }), "sgcl: out of managed memory");
+    EXPECT_DEATH(under_a_ceiling([&] { (void)concurrent::bloom_filter::with_size(bound - 63, 1); }), "sgcl: out of managed memory");   // rounded up to the bound
+    const size_t at = size_t(std::floor(double(bound) * std::log(2.0))) - 1024;   // m = ceil(at / ln 2) < 2^40
+    ASSERT_LE(std::ceil(double(at) / std::log(2.0)), double(bound));
+    EXPECT_DEATH(under_a_ceiling([&] { (void)concurrent::bloom_filter(at, 0.5); }), "sgcl: out of managed memory");
+}
+
+// from_bytes of a header declaring the bound reads on to the length check
+// (no bits follow); one declaring a word more is refused at the bits' field
+TEST(BloomFilter_Test, AHeaderPastTheBoundIsRefused) {
+    auto header = [](uint64_t bits) {
+        vector<byte> h(16);
+        h[0] = byte('S');
+        h[1] = byte('G');
+        h[2] = byte('B');
+        h[3] = byte('F');
+        h[4] = byte(1);   // the format's version
+        h[5] = byte(3);   // hashes
+        for (size_t i = 0; i < 8; ++i) {
+            h[8 + i] = byte(bits >> (8 * i));
+        }
+        return h;
+    };
+    const uint64_t bound = uint64_t(1) << 40;
+    auto at = concurrent::bloom_filter::from_bytes(header(bound));
+    ASSERT_FALSE(at);
+    EXPECT_EQ(string(at.error().message()), string("a Bloom filter's size does not match its bits"));
+    auto past = concurrent::bloom_filter::from_bytes(header(bound + 64));
+    ASSERT_FALSE(past);
+    EXPECT_EQ(string(past.error().message()), string("a Bloom filter of more than 2^40 bits"));
+    EXPECT_EQ(past.error().offset(), 8u);
+    auto far = concurrent::bloom_filter::from_bytes(header(uint64_t(1) << 47));
+    ASSERT_FALSE(far);
+    EXPECT_EQ(far.error().offset(), 8u);
 }
 
 // merge: the union; another shape refused; itself left as it is
@@ -367,6 +564,36 @@ TEST(CountMinSketch_Test, TheShape) {
     EXPECT_THROW(concurrent::count_min_sketch::with_size(0, 1), std::invalid_argument);
     EXPECT_THROW(concurrent::count_min_sketch::with_size(1, 0), std::invalid_argument);
     EXPECT_THROW(concurrent::count_min_sketch::with_size(1, 65), std::invalid_argument);
+}
+
+// ε and δ past the shapes with_size takes are refused, not converted: an ε
+// under e/2^64 made the width's conversion undefined, one near e/2^62
+// with depth 4 wrapped width × depth to a few counters, which add then
+// wrote past (audit conc-imm 3: a heap overflow under ASan); a δ under
+// e^-64 was clamped to 64 rows silently
+TEST(CountMinSketch_Test, ShapesPastTheBoundsAreRefused) {
+    const double e = 2.718281828459045;
+    EXPECT_THROW(concurrent::count_min_sketch(e / 4611686018427387904.0, 0.03), std::invalid_argument);   // e/2^62
+    EXPECT_THROW(concurrent::count_min_sketch(e / 18446744073709551616.0 / 4, 0.5), std::invalid_argument);   // under e/2^64
+    EXPECT_THROW(concurrent::count_min_sketch(1e-300, 0.5), std::invalid_argument);
+    EXPECT_THROW(concurrent::count_min_sketch(std::numeric_limits<double>::denorm_min(), 0.5), std::invalid_argument);
+    EXPECT_THROW(concurrent::count_min_sketch(e / 1099511627776.0 / 2, 0.5), std::invalid_argument);   // 2^41 counters, one row
+    EXPECT_THROW(concurrent::count_min_sketch(0.01, 1e-30), std::invalid_argument);   // 70 rows
+    EXPECT_THROW(concurrent::count_min_sketch(0.01, std::numeric_limits<double>::denorm_min()), std::invalid_argument);
+    EXPECT_THROW(concurrent::count_min_sketch(std::nan(""), 0.5), std::invalid_argument);
+    EXPECT_THROW(concurrent::count_min_sketch(0.5, std::nan("")), std::invalid_argument);
+    concurrent::count_min_sketch deepest(0.5, 2e-28);   // ceil(ln 5·10^27) = ceil(63.78) = 64 rows, the most
+    EXPECT_EQ(deepest.depth(), 64u);
+    EXPECT_EQ(deepest.width(), 6u);
+    EXPECT_THROW(concurrent::count_min_sketch(0.5, 1e-28), std::invalid_argument);   // ceil(64.47) = 65 rows
+    concurrent::count_min_sketch deep(0.01, 1e-27);   // ceil(ln 10^27) = 63 rows
+    EXPECT_EQ(deep.depth(), 63u);
+    EXPECT_EQ(deep.width(), 272u);
+    deep.add("x", 3);
+    EXPECT_EQ(deep.estimate("x"), 3u);
+    concurrent::count_min_sketch wide(1e-6, 0.5);   // ceil(e * 10^6) a row, one row
+    EXPECT_EQ(wide.width(), 2718282u);
+    EXPECT_EQ(wide.depth(), 1u);
 }
 
 // Never under the truth; over it by more than εN rarely

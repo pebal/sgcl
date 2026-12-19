@@ -5,7 +5,7 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-namespace sgcl::detail {
+namespace sgcl::inline v1::detail {
     // Whether a container's lookups take a key of another type than the
     // key type (a string_view for a string): the hash and the equality,
     // or the comparison, declare is_transparent, as in std. The

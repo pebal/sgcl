@@ -3,7 +3,7 @@
 # sgcl::net::udp::socket::join_group
 
 ```cpp
-expected<void, io::error> join_group(const ip_address& group, const network_interface& ifi = {}) const noexcept;
+expected<void, io::error> join_group(const ip_address& group, const network_interface& ifi = {}) const;
 ```
 
 Joins the multicast `group` on the interface `ifi`, so that the socket receives the datagrams sent to the group at
@@ -40,14 +40,14 @@ One system call.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;
@@ -70,7 +70,8 @@ int main() {
 
     net::udp::socket sender = net::udp::bind("127.0.0.1:0");
     sender.set_multicast_interface(lo);
-    sender.send_to("to the group", net::endpoint(group, member.local_endpoint().port()));
+    string note = "to the group";
+    sender.send_to(note.as_span(), net::endpoint(group, member.local_endpoint().port()));
 
     vector<byte> room(64);
     member.set_read_deadline(clock::now() + 2s);

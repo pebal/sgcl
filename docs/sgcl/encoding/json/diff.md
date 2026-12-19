@@ -23,7 +23,8 @@ The patch, an array of operations.
 
 ## Complexity
 
-Linear in the sizes of the values, and in the members of the objects for each lookup.
+Linear in the sizes of the values, each pair of values compared once, and in the lengths of the operations' paths,
+which are written only for the operations.
 
 ## Exceptions
 
@@ -32,8 +33,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

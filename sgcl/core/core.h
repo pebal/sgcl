@@ -5,56 +5,68 @@
 //------------------------------------------------------------------------------
 // The core module: the collector and the pointers, the value types, the
 // containers, atomic and atomic_ref, the clock, the managed coroutine frame
-// and the generator; everything in sgcl:: itself.
+// and the generator; everything in sgcl:: itself. mapper_view and mapper
+// are included apart, from core/mapper.h (each format includes it), and the
+// C++23 views and algorithms of sgcl::views and sgcl::ranges from
+// core/ranges.h, and to_underlying, unreachable and byteswap from
+// core/utility.h (DESIGN 528): they would take the umbrella past its budget
+// (DESIGN 572).
 #pragma once
 
-#include "aliases.h"
-#include "any.h"
-#include "array.h"
-#include "atomic.h"
-#include "atomic_ref.h"
-#include "clock.h"
-#include "collector.h"
-#include "config.h"
-#include "coroutine.h"
-#include "deque.h"
-#include "duration.h"
-#include "dynamic_array.h"
-#include "expected.h"
-#include "expiry_queue.h"
-#include "forward_list.h"
-#include "function.h"
-#include "generator.h"
-#include "list.h"
-#include "make_tracked.h"
-#include "map.h"
-#include "mixin/mixin.h"
-#include "multimap.h"
-#include "multiset.h"
-#include "ordered_map.h"
-#include "ordered_set.h"
-#include "queue.h"
-#include "range.h"
-#include "req.h"
-#include "root_ptr.h"
-#include "rounding.h"
-#include "rooted.h"
-#include "set.h"
-#include "slice.h"
-#include "sorted_map.h"
-#include "sorted_multimap.h"
-#include "sorted_multiset.h"
-#include "sorted_set.h"
-#include "stack.h"
-#include "string.h"
-#include "thread.h"
-#include "tracked_ptr.h"
-#include "types.h"
-#include "unicode.h"
-#include "unique_ptr.h"
-#include "utf8.h"
-#include "variant.h"
-#include "vector.h"
-#include "weak_map.h"
-#include "weak_ptr.h"
-#include "weak_set.h"
+// IWYU pragma: begin_exports (the module's umbrella: every header it includes is its API)
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/any.h>
+#include <sgcl/core/array.h>
+#include <sgcl/core/atomic.h>
+#include <sgcl/core/atomic_ref.h>
+#include <sgcl/core/box.h>
+#include <sgcl/core/box_ptr.h>
+#include <sgcl/core/clock.h>
+#include <sgcl/core/collector.h>
+#include <sgcl/core/config.h>
+#include <sgcl/core/coroutine.h>
+#include <sgcl/core/decision.h>
+#include <sgcl/core/deque.h>
+#include <sgcl/core/duration.h>
+#include <sgcl/core/dynamic_array.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/core/expiry_queue.h>
+#include <sgcl/core/field_list.h>
+#include <sgcl/core/flat_map.h>
+#include <sgcl/core/flat_set.h>
+#include <sgcl/core/forward_list.h>
+#include <sgcl/core/function.h>
+#include <sgcl/core/generator.h>
+#include <sgcl/core/list.h>
+#include <sgcl/core/make_tracked.h>
+#include <sgcl/core/map.h>
+#include <sgcl/core/mixin/mixin.h>
+#include <sgcl/core/multimap.h>
+#include <sgcl/core/multiset.h>
+#include <sgcl/core/ordered_map.h>
+#include <sgcl/core/ordered_set.h>
+#include <sgcl/core/queue.h>
+#include <sgcl/core/range.h>
+#include <sgcl/core/req.h>
+#include <sgcl/core/root_ptr.h>
+#include <sgcl/core/rounding.h>
+#include <sgcl/core/set.h>
+#include <sgcl/core/slice.h>
+#include <sgcl/core/sorted_map.h>
+#include <sgcl/core/sorted_multimap.h>
+#include <sgcl/core/sorted_multiset.h>
+#include <sgcl/core/sorted_set.h>
+#include <sgcl/core/stack.h>
+#include <sgcl/core/string.h>
+#include <sgcl/core/thread.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/core/types.h>
+#include <sgcl/core/unicode.h>
+#include <sgcl/core/unique_ptr.h>
+#include <sgcl/core/utf8.h>
+#include <sgcl/core/variant.h>
+#include <sgcl/core/vector.h>
+#include <sgcl/core/weak_map.h>
+#include <sgcl/core/weak_ptr.h>
+#include <sgcl/core/weak_set.h>
+// IWYU pragma: end_exports

@@ -3,7 +3,7 @@
 # sgcl::slog::level
 
 ```cpp
-#include "sgcl/slog/level.h"   // or "sgcl/slog.h"
+#include <sgcl/slog/level.h>   // or <sgcl/slog.h>
 
 namespace sgcl::slog {
     enum class level : int8_t { debug = -4, info = 0, warn = 4, error = 8 };
@@ -26,8 +26,8 @@ nearest named level at or below it and the distance from it, `slog::level(2)` as
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/slog.h"
+#include <sgcl/io.h>
+#include <sgcl/slog.h>
 
 using namespace sgcl;
 

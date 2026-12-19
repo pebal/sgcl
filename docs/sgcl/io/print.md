@@ -3,7 +3,7 @@
 # sgcl::io::print
 
 ```cpp
-#include "sgcl/io/print.h"   // or "sgcl/io.h"
+#include <sgcl/io/print.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
     template<class... A>
@@ -79,8 +79,8 @@ the calling worker; a program that prints much from tasks writes through a buffe
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

@@ -3,7 +3,7 @@
 # sgcl::encoding::hex::encode_to
 
 ```cpp
-static size_t encode_to(const slice<char>& out, const slice<const byte>& data);
+static size_t encode_to(span<char> out, span<const byte> data);
 ```
 
 The lower-case digits of `data` written into the caller's buffer, nothing allocated: Go's `hex.Encode`. `out`
@@ -33,8 +33,8 @@ Linear in the size of `data`.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -42,7 +42,7 @@ int main() {
     array<byte, 3> color = {byte(0x1E), byte(0x90), byte(0xFF)};
     array<char, 7> css = {};
     css[0] = '#';
-    size_t n = encoding::hex::encode_to(css.as_slice(1), color);
+    size_t n = encoding::hex::encode_to(css.as_span().subspan(1), color);
     println("{} {}", n, string(css.data(), 1 + n));
 }
 ```

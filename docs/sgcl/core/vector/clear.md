@@ -7,7 +7,7 @@ void clear() noexcept;
 ```
 
 Destroys every element, from the last to the first; the size is 0 after. The buffer stays, with its capacity, for
-the elements to come.
+the elements to come (except under deep nesting, see Notes).
 
 ## Parameters
 
@@ -31,11 +31,17 @@ The elements are destroyed at once, here, as `std::vector` destroys them, not la
 that should also give its buffer back calls [shrink_to_fit](shrink_to_fit.md) after, or is assigned an empty
 vector.
 
+A `clear` of a vector whose element type has a destructor (other than a `tracked_ptr`) can run deep inside nested
+destructions on one thread. The destruction that finds 16 container levels in progress starts the count again and
+keeps a list. A `clear` 16 levels under it hands the buffer, detached, with its elements to that list. The capacity
+is 0 after it, and those elements are destroyed after this call, before the outermost destructor or `clear` returns
+([containers](../README.md)).
+
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

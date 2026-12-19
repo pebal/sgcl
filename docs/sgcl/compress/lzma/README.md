@@ -3,10 +3,14 @@
 # sgcl::compress::lzma
 
 ```cpp
-#include "sgcl/compress/lzma.h"   // or "sgcl/compress.h"
+#include <sgcl/compress/lzma.h>   // or <sgcl/compress.h>
 
 namespace sgcl::compress {
-    class lzma;
+    class lzma
+    : public mixin::compressor<lzma> {
+    public:
+        using families = sgcl::families<family::compressor>;
+    };
 }
 ```
 
@@ -73,11 +77,21 @@ dictionaries and its two parsers ([options](../lzma-options.md)). The `.xz` cont
 | [compress](compress.md) | the whole of the data compressed, its size in the header (static) |
 | [decompress](decompress.md) | the whole of the data decompressed, checked against the limits (static) |
 
+#### From compress::mixin::compressor
+
+The form of compress for any text, the same in every compressor of the module
+([mixin::compressor](../mixin/compressor/README.md)), the provider of the family the class declares,
+[family::compressor](../family/compressor.md).
+
+| Function | Description |
+|---|---|
+| [compress](../mixin/compressor/compress.md) | a text compressed, taken as a `string_view` (a string or a piece of one, a `std::string`, a literal), with the options or without (static) |
+
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -108,4 +122,5 @@ Output:
 - [gzip](../gzip/README.md): for what must be fast or read by browsers
 - [benchmarks](../benchmarks.md): against liblzma
 - `tests/compress/lzma.cpp`: liblzma as the oracle both ways; `tests/compress/fuzz/lzma_fuzz.cpp`
+- [family::compressor](../family/compressor.md): the family it declares
 - [sgcl::compress](../README.md)

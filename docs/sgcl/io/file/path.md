@@ -3,7 +3,7 @@
 # sgcl::io::file::path
 
 ```cpp
-const string& path() const noexcept;
+const string& path() const;
 ```
 
 The path the file was opened with, as it was given; the name given to [from_fd](../from_fd.md); `"pipe"` for the
@@ -23,7 +23,7 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Notes
 
@@ -32,7 +32,7 @@ The path is what the file was opened by, not where it is now: a file renamed or 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

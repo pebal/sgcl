@@ -5,14 +5,19 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../../core/aliases.h"
-#include "../../core/duration.h"
-#include "../../core/string.h"
-#include "../../io/error.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API, SGCL_TYPE_VISIBLE
 
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/duration.h>
+#include <sgcl/core/string.h>
+#include <sgcl/io/error.h>
+
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <type_traits>
 
 // The failures of ACME form the acme category of io::error: every error
 // type of RFC 8555 §6.7 (and RFC 9773's alreadyReplaced, the profiles'
@@ -21,8 +26,8 @@
 // that breaks the RFC, a resource the CA does not offer, an order or an
 // authorization that ended invalid, no challenge of a type the client
 // solves, a name the manager's host policy refuses.
-namespace sgcl::net::acme {
-    enum class errc {
+namespace sgcl::inline v1::net::acme {
+    enum class SGCL_TYPE_VISIBLE errc {
         account_does_not_exist = 1,     // urn:ietf:params:acme:error:accountDoesNotExist
         already_revoked,                // alreadyRevoked
         bad_csr,                        // badCSR
@@ -103,31 +108,11 @@ namespace sgcl::net::acme {
                 return "acme";
             }
 
-            std::string message(int c) const noexcept override {
-                for (auto& t : problem_types) {
-                    if (int(t.code) == c) {
-                        return std::string("acme: ") + t.text;
-                    }
-                }
-                switch (errc(c)) {
-                    case errc::unknown_problem: return "acme: a problem of an unknown type";
-                    case errc::malformed_response: return "acme: malformed response";
-                    case errc::unsupported: return "acme: not offered by the CA";
-                    case errc::order_invalid: return "acme: the order is invalid";
-                    case errc::authorization_invalid: return "acme: the authorization is invalid";
-                    case errc::no_challenge: return "acme: no challenge of a supported type";
-                    case errc::host_not_allowed: return "acme: the host is not allowed";
-                    default: break;
-                }
-                return "acme: unknown error";
-            }
+            SGCL_API std::string message(int c) const noexcept override;
         };
     }
 
-    inline const std::error_category& category() noexcept {
-        static const detail::AcmeCategory instance;
-        return instance;
-    }
+    SGCL_API const std::error_category& category() noexcept;
 
     inline error_code make_error_code(errc e) noexcept {
         return error_code(static_cast<int>(e), category());
@@ -137,12 +122,13 @@ namespace sgcl::net::acme {
 template<>
 struct std::is_error_code_enum<sgcl::net::acme::errc> : std::true_type {};
 
-namespace sgcl::net::acme::detail {
+namespace sgcl::inline v1::net::acme::detail {
     // A span in whole seconds, rounded up: what Retry-After and the
-    // times of certificates count in
+    // times of certificates count in. Rounded by the remainder, not by a
+    // sum that duration::max() would overflow (DESIGN 1091)
     SGCL_INLINE_HOT constexpr int64_t whole_seconds(duration d) noexcept {
         const int64_t ns = d.nanoseconds();
-        return ns <= 0 ? 0 : (ns + 999999999) / 1000000000;
+        return ns <= 0 ? 0 : ns / 1000000000 + (ns % 1000000000 != 0);
     }
 
     inline io::error acme_error(errc e, const string& op, const string& what = {}) noexcept {

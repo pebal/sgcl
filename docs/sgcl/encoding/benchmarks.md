@@ -28,7 +28,8 @@ size), the same on both sides, and the text decoded is its encoding; the count i
 `bench_json` (`benchmarks/encoding/json.cpp`) against `benchmarks/go/json` (`encoding/json/v2`, `jsontext`,
 `encoding/csv`), as `json sgcl [op] [corpus=twitter] [seconds=2]`. A corpus of nativejson-benchmark is read from
 `~/Programming/oracles/nativejson/<corpus>.json` (`twitter`, `citm_catalog`, `canada`); `strings` is made by both
-sides: 2000 long ASCII strings, an escape in each. For the typed and the CSV cases the corpus is the count of
+sides: 2000 long ASCII strings, an escape in each; `small` too, a document of 100 bytes, where making a reader per
+document is a part of the cost that shows. For the typed and the CSV cases the corpus is the count of
 records (10000 in `compare.sh`).
 
 | Case | What is measured |
@@ -58,6 +59,26 @@ books); the time is per document.
 | `tree` | `xml::parse`, the whole tree; Go has no tree: `Unmarshal` into a node struct of any elements, attributes and chardata |
 | `typed` | `xml::parse<catalog>`, the books into a program's structures through `describe`; Go's `Unmarshal` into tagged structs |
 | `write` | `to_string` of the tree; Go's `Marshal` of the same nodes |
+
+## XML Schema
+
+`bench_xml_schema` (`benchmarks/encoding/xml_schema.cpp`), as `xml_schema sgcl [op=valid] [lines=45000]
+[seconds=2]`. Go's standard library has no validator; the reference is libxml2 2.9's `xmllint --noout --timing
+--schema` on the files `write` puts in a directory, its validation's own time. The schema is an invoice's (named
+types, patterns, enumerations, decimals with digits, dates, a key and a keyref), the document an invoice of 45 000
+lines. Two runs a side, interleaved, under a load of 3 to 13.
+
+| Case | SGCL | `xmllint` |
+|---|---|---|
+| `tree`: [validate](xml_schema/validate.md) of a tree parsed once | 98.7 to 100.4 ms, 94 to 96 MB | the validation 120 to 125 ms, 111 MB |
+| `valid`: validate of the text, read as it goes | 157.9 to 158.8 ms, 53 to 54 MB | parse and validate 165 to 186 ms |
+| `stream`: validate of a stream read 64 KB at a time | 159.5 to 161.2 ms, 53 to 54 MB | — |
+| `compile`: [parse](xml_schema/parse.md) of the schema | 89 to 100 µs | under 1 ms |
+| `repeat`: 100 000 elements under `(a+){1,100}`, counts that split | 8.9 ms | 8 ms |
+| `repeat`, `max=1`: 100 000 elements under `a+` | 8.6 ms | 2 ms |
+
+The text's cost is mostly [xml::reader](xml-reader/README.md)'s (some 0.35 µs a token); the last two rows show the
+validator's fixed cost an element, the same whether the counts split or not.
 
 ## See also
 

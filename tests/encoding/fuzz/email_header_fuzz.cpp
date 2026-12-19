@@ -17,10 +17,14 @@
 //     what the whole text gives; any bytes encoded (text and binary) decode
 //     back to themselves (binary) or to themselves with their line breaks
 //     CRLF (text);
-//   - a date and a part's head are read without a crash.
+//   - a date and a part's head are read without a crash; a field of one
+//     line without an encoded word reads as its text trimmed, through
+//     header() and headers(), and is written back as it came (DESIGN 970).
 // Built with libFuzzer (tests/fuzz/run.sh tests/encoding/fuzz/email_header_fuzz.cpp)
 // or replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/encoding/email.h"
+#include <sgcl/encoding/email.h>
+#include <sgcl/encoding/quoted_printable.h>
+#include <tests/fuzz/input.h>
 
 #include <cstdint>
 #include <string>
@@ -38,7 +42,7 @@ namespace {
     }
 
     std::string str(const string& s) {
-        return std::string(s.view());
+        return std::string(s.as_string_view());
     }
 
     std::string str(const vector<byte>& v) {
@@ -46,7 +50,7 @@ namespace {
     }
 
     void addresses(std::string_view in) {
-        auto list = email::address::parse_list(string(in));
+        auto list = email::address::parse_list(in);   // the input where it lies (tests/fuzz/input.h)
         if (!list) {
             return;
         }
@@ -60,19 +64,20 @@ namespace {
         }
         bool clean = true;
         for (auto& a : *list) {
-            for (char c : std::string_view(a.addr().view())) {
+            for (char c : std::string_view(a.addr().as_string_view())) {
                 clean &= uint8_t(c) >= 0x20 && uint8_t(c) < 0x7F;   // a domain past ASCII is written by IDNA
             }
-            for (char c : std::string_view(a.name().view())) {
+            for (char c : std::string_view(a.name().as_string_view())) {
                 clean &= uint8_t(c) >= 0x20 && c != 0x7F;
             }
-            clean &= !std::string_view(a.name().view()).starts_with(' ') && !std::string_view(a.name().view()).ends_with(' ');
-            clean &= std::string_view(a.name().view()).find("  ") == std::string_view::npos;
+            clean &= !std::string_view(a.name().as_string_view()).starts_with(' ') && !std::string_view(a.name().as_string_view()).ends_with(' ');
+            clean &= std::string_view(a.name().as_string_view()).find("  ") == std::string_view::npos;
         }
         if (!clean) {
             return;
         }
-        auto again = email::address::parse_list(string(text));
+        const sgcl_fuzz::exact written(text);   // in a buffer of its own size
+        auto again = email::address::parse_list(written.view());
         check(again.has_value());
         check(again->size() == list->size());
         for (size_t i = 0; i < list->size(); ++i) {
@@ -119,15 +124,16 @@ namespace {
                 c = '_';
             }
         }
-        p.set_filename(string(name));
+        p.set_filename(name);
         email m;
         m.set_body(p);
         auto back = email::parse(m.to_string());
         check(back.has_value());
         check(str(back->body().filename()) == name);
         // any text as a part's head
-        auto raw = email::parse(string(std::string("Content-Type: ") + std::string(in) + "\r\nContent-Disposition: " + std::string(in) +
-                                       "\r\n\r\nx"));
+        const sgcl_fuzz::exact head(std::string("Content-Type: ") + std::string(in) + "\r\nContent-Disposition: " + std::string(in) +
+                                    "\r\n\r\nx");   // a buffer of its own size (tests/fuzz/input.h)
+        auto raw = email::parse(head.view());
         if (raw) {
             (void)raw->body().filename();
             (void)raw->body().param("charset");
@@ -136,9 +142,9 @@ namespace {
     }
 
     void qp(std::string_view in, size_t piece) {
-        auto lax = quoted_printable::standard.lenient().decode(string(in));
+        auto lax = quoted_printable::standard.lenient().decode(in);
         check(lax.has_value());
-        auto strict = quoted_printable::standard.decode(string(in));
+        auto strict = quoted_printable::standard.decode(in);
         if (strict) {
             check(str(*strict) == str(*lax));
         }
@@ -182,6 +188,34 @@ namespace {
     }
 }
 
+namespace {
+    // A field read from the wire, of one line without an encoded word:
+    // header() gives its text with the blanks at its ends trimmed (RFC 5322
+    // section 2.2.3; a CR inside the line is text), whichever path gives it
+    // (a plain value kept as its text, or the trim and the unfolding), and
+    // the message is written back with the line as it came
+    void head_field(const email& m, std::string_view in) {
+        if (in.find('\n') != std::string_view::npos || in.find("=?") != std::string_view::npos) {
+            return;
+        }
+        std::string_view want = in;
+        auto blank = [](char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; };
+        while (!want.empty() && blank(want.front())) {
+            want.remove_prefix(1);
+        }
+        while (!want.empty() && blank(want.back())) {
+            want.remove_suffix(1);
+        }
+        check(str(m.header("Subject")) == want);
+        bool listed = false;
+        for (auto& [name, value] : m.headers()) {
+            listed |= str(name) == "Subject" && str(value) == want;
+        }
+        check(listed);
+        check(str(m.to_string()).find("Subject: " + std::string(in) + "\r\n") != std::string::npos);
+    }
+}
+
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     if (size < 2) {
         return 0;
@@ -203,18 +237,21 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
             qp(in, piece);
             break;
         case 4: {
-            auto m = email::parse(string(std::string("Date: ") + std::string(in) + "\r\n\r\n"));
+            const sgcl_fuzz::exact head(std::string("Date: ") + std::string(in) + "\r\n\r\n");
+            auto m = email::parse(head.view());
             if (m) {
                 (void)m->date();
             }
             break;
         }
         case 5: {
-            auto m = email::parse(string(std::string("Subject: ") + std::string(in) + "\r\nTo: " + std::string(in) + "\r\n\r\n"));
+            const sgcl_fuzz::exact head(std::string("Subject: ") + std::string(in) + "\r\nTo: " + std::string(in) + "\r\n\r\n");
+            auto m = email::parse(head.view());
             if (m) {
                 (void)m->subject();
                 (void)m->to();
                 (void)m->headers();
+                head_field(*m, in);
             }
             break;
         }

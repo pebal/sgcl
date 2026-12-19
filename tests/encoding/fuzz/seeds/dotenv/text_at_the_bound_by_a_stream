@@ -1,0 +1,3 @@
+°A=1
+B="two words"
+C=${A}x

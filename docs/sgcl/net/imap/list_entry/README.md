@@ -3,7 +3,7 @@
 # sgcl::net::imap::list_entry
 
 ```cpp
-#include "sgcl/net/imap/types.h"   // or "sgcl/net/imap.h"
+#include <sgcl/net/imap/types.h>   // or <sgcl/net/imap.h>
 
 namespace sgcl::net::imap {
     struct list_entry {
@@ -12,12 +12,12 @@ namespace sgcl::net::imap {
         vector<string> attributes;
         optional<imap::status> status;
 
-        bool has_attribute(const string& a) const noexcept;
+        bool has_attribute(string_view a) const noexcept;
     };
 }
 ```
 
-**Requires [rooted](../../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../../core/box/README.md) outside a stack or a managed object.**
 
 A mailbox as LIST gave it (RFC 9051 §7.3.1): its name in UTF-8, the hierarchy delimiter, its attributes and, when
 [list_options](../list_options.md) asked for it, its [status](../status.md). The attributes are LIST's:
@@ -43,10 +43,10 @@ too: their special use and `\Subscribed`, `\NonExistent` for a name subscribed w
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/imap.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/imap.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -56,14 +56,14 @@ int main() {
     mail.append("alice", "INBOX", "From: Bob <bob@example.com>\r\nSubject: Lunch\r\n\r\nNoon?\r\n");
     net::imap::server srv;
     srv.backend = mail;
-    net::listener listener = net::tcp::listen("127.0.0.1:0");
-    auto serving = async::spawn(srv.async_serve(listener));
+    net::listener l = net::tcp::listen("127.0.0.1:0");
+    auto serving = async::spawn(srv.async_serve(l));
 
     net::imap::client::options o;
     o.user = "alice";
     o.password = "secret";
-    o.security = net::imap::security::none;   // the loopback, no TLS
-    string address = "127.0.0.1:" + to_string(listener.local_endpoint().port());
+    o.security = net::imap::security::none;  // the loopback, no TLS
+    string address = "127.0.0.1:" + to_string(l.local_endpoint().port());
     net::imap::client session = net::imap::client::connect(address, o);
     session.create("Archive/2026");
     session.create("Sent", net::imap::special_use::sent);

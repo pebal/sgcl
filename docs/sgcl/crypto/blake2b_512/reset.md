@@ -28,14 +28,14 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    crypto::blake2b_256 mac({.key = "k"});
+    crypto::blake2b_256 mac({.key = crypto::secret_text("k").bytes().clone()});
     mac.update("first message");
     mac.reset();
     mac.update("hello world");

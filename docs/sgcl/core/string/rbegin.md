@@ -34,8 +34,8 @@ UTF-8 text reversed this way is not valid UTF-8.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

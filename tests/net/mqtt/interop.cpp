@@ -10,12 +10,14 @@
 // specifications, not from the module) and checks the broker's answers to
 // both versions, QoS 2's four packets, a ping, a malformed packet, an
 // unsupported level, a silent client past its keep alive.
-#include "helpers.h"
+#include <tests/net/mqtt/helpers.h>
+#include <sgcl/net/http.h>
 
 using namespace mqtt_test;
 
 TEST(MqttInterop, WebSocket) {
     mqtt::broker b;
+    b.allow_anonymous = true;   // open: a test of the WebSocket transport, not of who connects (DESIGN 1465)
     net::http::server srv;
     srv.route("/mqtt", [b](net::http::request r, net::http::response_writer w) -> async::task<> {
         (void)co_await b.async_accept(r, w);

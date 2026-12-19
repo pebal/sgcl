@@ -3,7 +3,7 @@
 # sgcl::crypto::digest_size
 
 ```cpp
-#include "sgcl/crypto/hash_id.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/hash_id.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto {
     size_t digest_size(hash_id id);
@@ -34,8 +34,8 @@ Constant.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

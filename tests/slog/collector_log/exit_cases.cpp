@@ -11,8 +11,9 @@
 //   hooks were set after collector_log's first call, so the exit writes
 //   the batches before it drains the collector's last lines.
 #define SGCL_LOG_PRINT_LEVEL 1
-#include "sgcl/io/io.h"
-#include "sgcl/slog/slog.h"
+#include <sgcl/core/collector.h>
+#include <sgcl/io/io.h>
+#include <sgcl/slog/slog.h>
 
 #include <cstring>
 

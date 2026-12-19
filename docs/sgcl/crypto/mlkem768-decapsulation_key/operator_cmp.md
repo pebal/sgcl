@@ -1,14 +1,15 @@
 [sgcl](../../README.md) › [crypto](../README.md) › [mlkem768](../mlkem.md) › [decapsulation_key](README.md)
 
-# sgcl::crypto::mlkem768::operator== (sgcl::crypto::mlkem768::decapsulation_key)
+# sgcl::crypto::mlkem768::operator==, operator!= (sgcl::crypto::mlkem768::decapsulation_key)
 
 ```cpp
-friend bool operator==(const decapsulation_key& a, const decapsulation_key& b);
+template<class B> requires std::same_as<B, decapsulation_key>
+friend bool operator==(const B& a, const B& b);
 ```
 
-Compares two keys by their seeds, in constant time: the time does not depend on where the seeds differ. `!=` is its
-negation, written by the language. A key moved from is compared with nothing: it is refused, as by every other
-operation.
+Compares two keys of one set by their seeds, in constant time: the time does not depend on where the seeds differ.
+`a != b` has no declaration of its own: the compiler rewrites it as `!(a == b)`. A key moved from is compared with
+nothing: it is refused, as by every other form.
 
 ## Parameters
 
@@ -31,8 +32,8 @@ Constant: the 64 bytes of the seeds.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -53,6 +54,6 @@ true
 
 ## See also
 
-- [mlkem768::encapsulation_key: operator==](../mlkem768-encapsulation_key/operator_cmp.md): the public keys
+- [encapsulation_key: operator==](../mlkem768-encapsulation_key/operator_cmp.md): the public keys
 - [constant_time](../constant_time/README.md): comparisons of secrets
-- [sgcl::crypto::mlkem768::decapsulation_key](README.md)
+- [mlkem768::decapsulation_key](README.md)

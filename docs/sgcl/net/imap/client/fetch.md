@@ -5,9 +5,9 @@
 ```cpp
 expected<vector<message>, io::error> fetch(const sequence_set& uids) const;                            // (1)
 expected<vector<message>, io::error> fetch(const sequence_set& uids, const fetch_options& o) const;    // (2)
-async::task<expected<vector<message>, io::error>> async_fetch(sequence_set uids) const noexcept;       // (3)
+async::task<expected<vector<message>, io::error>> async_fetch(sequence_set uids) const;                // (3)
 async::task<expected<vector<message>, io::error>> async_fetch(sequence_set uids,                       // (4)
-                                                              fetch_options o) const noexcept;
+                                                              fetch_options o) const;
 ```
 
 Sends UID FETCH: the messages of the selected mailbox whose UIDs are in the set, with what the options ask.
@@ -29,8 +29,11 @@ Sends UID FETCH: the messages of the selected mailbox whose UIDs are in the set,
 ## Return value
 
 The [messages](../message/README.md) in the server's order, those of the set only (a FETCH another session's change
-pushed meanwhile is an update, not a result); or the error, `errc::bad` with no mailbox selected. An empty set is
-nothing sent and nothing returned.
+pushed meanwhile is an update, not a result; `sequence_set::saved()`, the result a search saved, which the client
+does not keep, takes every message the server sends); or the error, `errc::bad` with no mailbox selected,
+`std::errc::invalid_argument` for a section holding CR, LF or NUL (before anything is sent), `errc::too_big` for a
+response past the limits of [options](../client-options.md)' `max_literal_bytes` (the connection closed with it). An
+empty set is nothing sent and nothing returned.
 
 ## Complexity
 
@@ -38,16 +41,17 @@ One round trip; the messages read as they come.
 
 ## Exceptions
 
-- (1, 2) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- (3, 4) None.
+- (1–4) `std::logic_error` when the handle is empty (default-constructed); (3–4) throw it at the call, before a task is
+  made.
+- (1–2) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/imap.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/imap.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -57,14 +61,14 @@ int main() {
     mail.append("alice", "INBOX", "From: Bob <bob@example.com>\r\nSubject: Lunch\r\n\r\nNoon?\r\n");
     net::imap::server srv;
     srv.backend = mail;
-    net::listener listener = net::tcp::listen("127.0.0.1:0");
-    auto serving = async::spawn(srv.async_serve(listener));
+    net::listener l = net::tcp::listen("127.0.0.1:0");
+    auto serving = async::spawn(srv.async_serve(l));
 
     net::imap::client::options o;
     o.user = "alice";
     o.password = "secret";
     o.security = net::imap::security::none;   // the loopback, no TLS
-    string address = "127.0.0.1:" + to_string(listener.local_endpoint().port());
+    string address = "127.0.0.1:" + to_string(l.local_endpoint().port());
     net::imap::client session = net::imap::client::connect(address, o);
     session.select("INBOX");
     net::imap::fetch_options what;

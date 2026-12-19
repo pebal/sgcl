@@ -3,7 +3,7 @@
 # sgcl::number_error::reason
 
 ```cpp
-#include "sgcl/core/string.h"   // or "sgcl/core.h"
+#include <sgcl/core/string.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     class number_error {
@@ -31,8 +31,8 @@ carries with it is given for each.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -9,9 +9,12 @@
 // that is not there and for a name out of the directory ("..%2f" among
 // them, which the URL's normalization does not see) — and https with the
 // certificate and the key read from their files.
-#include "tests/types.h"
-#include "tests/source_root.h"
-#include "sgcl/net/http/http.h"
+#include <tests/types.h>
+#include <tests/net/loopback_target.h>
+#include <tests/common/temp_dir.h>
+#include <src/net/http/detail/mime.h>
+#include <tests/source_root.h>
+#include <sgcl/net/http/http.h>
 
 #include <filesystem>
 #include <fstream>
@@ -42,7 +45,7 @@ namespace {
         std::string dir;
 
         Tree() {
-            root = std::filesystem::temp_directory_path() / ("sgcl_serve_" + std::to_string(::getpid()));
+            root = sgcl_test::temp_root() / ("sgcl_serve_" + std::to_string(::getpid()));
             std::filesystem::remove_all(root);
             write(root / "public/hello.txt", "hello\n");
             write(root / "public/pic.PNG", "not really a png");
@@ -118,7 +121,7 @@ TEST(HttpServe_Tests, NothingOutOfTheDirectory) {
         ASSERT_TRUE(res) << path;
         EXPECT_EQ(res->status(), 404) << path;
         auto body = res->text();
-        EXPECT_EQ(std::string(body->view()).find("secret"), std::string::npos) << path;
+        EXPECT_EQ(std::string(body->as_string_view()).find("secret"), std::string::npos) << path;
     }
 }
 
@@ -166,13 +169,13 @@ TEST(HttpServe_Tests, NotModified) {
 
 TEST(HttpServe_Tests, TheContentTypes) {
     using net::http::detail::content_type_of;
-    EXPECT_STREQ(content_type_of("a/index.html"), "text/html; charset=utf-8");
-    EXPECT_STREQ(content_type_of("app.JS"), "text/javascript; charset=utf-8");
-    EXPECT_STREQ(content_type_of("x.svg"), "image/svg+xml");
-    EXPECT_STREQ(content_type_of("x.wasm"), "application/wasm");
-    EXPECT_STREQ(content_type_of("dir.d/noext"), "application/octet-stream");
-    EXPECT_STREQ(content_type_of("x.verylongextension"), "application/octet-stream");
-    EXPECT_STREQ(content_type_of("Makefile"), "application/octet-stream");
+    EXPECT_EQ(content_type_of("a/index.html"), "text/html; charset=utf-8");
+    EXPECT_EQ(content_type_of("app.JS"), "text/javascript; charset=utf-8");
+    EXPECT_EQ(content_type_of("x.svg"), "image/svg+xml");
+    EXPECT_EQ(content_type_of("x.wasm"), "application/wasm");
+    EXPECT_EQ(content_type_of("dir.d/noext"), "application/octet-stream");
+    EXPECT_EQ(content_type_of("x.verylongextension"), "application/octet-stream");
+    EXPECT_EQ(content_type_of("Makefile"), "application/octet-stream");
 }
 
 TEST(HttpServe_Tests, TlsFromFiles) {
@@ -201,7 +204,7 @@ TEST(HttpServe_Tests, TlsFromFiles) {
     auto serving = async::spawn(srv.async_serve(*l));
     net::http::client web;
     web.tls.roots = crypto::x509::certificate_pool::from_pem(io::read_text(sgcl::string(testdata("ca.pem"))).value());
-    auto res = web.get(sgcl::string("https://localhost:" + std::to_string(l->local_endpoint().port()) + "/any/path"));
+    auto res = web.get(sgcl_test::url_of("https", *l, "/any/path"));
     ASSERT_TRUE(res) << text(res.error().message());
     EXPECT_EQ(*res->text(), "hello over HTTP/1.1\n");
     srv.close();
@@ -218,7 +221,7 @@ TEST(HttpServe_Tests, Boundaries) {
     ASSERT_EQ(::mkfifo((t.root / "public/fifo").c_str(), 0600), 0);
     Running r(t.dir);
     net::http::client web;
-    web.timeout = std::chrono::seconds(5);
+    web.timeout = std::chrono::seconds(30);   // a net (RULES, tests under load), not a measure
     auto empty = web.get(r.url("/empty.txt"));
     ASSERT_TRUE(empty);
     EXPECT_EQ(empty->status(), 200);
@@ -240,7 +243,7 @@ TEST(HttpServe_Tests, Boundaries) {
     first->close();
     ASSERT_TRUE(modified);
     net::http::request before("GET", r.url("/hello.txt"));
-    before.headers().set_date("If-Modified-Since", time::datetime::from_unix(modified->unix() - 1, time::zone::utc()));
+    before.headers().set_date("If-Modified-Since", time::datetime::from_unix(modified->unix_seconds() - 1, time::zone::utc()));
     auto changed = web.send(before);
     ASSERT_TRUE(changed);
     EXPECT_EQ(changed->status(), 200);

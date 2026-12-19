@@ -29,8 +29,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -38,7 +38,7 @@ int main() {
     auto key = crypto::jose::jwk::parse(R"({"kty":"OKP","crv":"Ed25519",
         "x":"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo","key_ops":["verify"],"x-team":"web"})");
     auto p = key->parameters();
-    println("{} {}", p["key_ops"][0].as_string("?"), p["x-team"].as_string("?"));
+    println("{} {}", p["key_ops"][0].as_string(), p["x-team"].as_string());
 }
 ```
 

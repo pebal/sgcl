@@ -3,7 +3,7 @@
 # sgcl::crypto::p256::public_key::from_bytes
 
 ```cpp
-static expected<public_key, error> from_bytes(const slice<const byte>& data) noexcept;
+static expected<public_key, error> from_bytes(span<const byte> data) noexcept;
 ```
 
 Reads a point in SEC 1's encoding (§2.3.3): the uncompressed form `04 ‖ X ‖ Y` (65 bytes) or the compressed one,
@@ -35,9 +35,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -8,8 +8,8 @@
 // quoting and escaping of texts as keys, values and messages, the numbers,
 // durations, times and levels, and the scenarios of with(), groups and the
 // values a type described by its fields becomes.
-#include "common.h"
-#include "oracle_cases.h"
+#include <tests/slog/common.h>
+#include <tests/slog/oracle_cases.h>
 
 #include <bit>
 #include <cmath>
@@ -51,7 +51,7 @@ namespace {
         int id = 5;
         string path = "/a";
 
-        void describe(encoding::field_list& f) {
+        void describe(field_list& f) {
             f.add("id", id);
             f.add("path", path);
         }
@@ -60,7 +60,7 @@ namespace {
     struct Home {
         string city = "Kraków";
 
-        void describe(encoding::field_list& f) {
+        void describe(field_list& f) {
             f.add("city", city);
         }
     };
@@ -70,7 +70,7 @@ namespace {
         Home home;
         int age = 30;
 
-        void describe(encoding::field_list& f) {
+        void describe(field_list& f) {
             f.add("name", name);
             f.add("home", home);
             f.add("age", age);
@@ -81,7 +81,7 @@ namespace {
     struct One {
         T v;
 
-        void describe(encoding::field_list& f) {
+        void describe(field_list& f) {
             f.add("v", v);
         }
     };
@@ -89,7 +89,7 @@ namespace {
     struct Tags {
         vector<string> tags{"a b", "<c>", ""};
 
-        void describe(encoding::field_list& f) {
+        void describe(field_list& f) {
             f.add("tags", tags);
         }
     };
@@ -98,7 +98,7 @@ namespace {
         vector<double> v{1e6, 0.5, 1e21, 1e-7, 0.0};
         vector<int> i{1, -2, 3};
 
-        void describe(encoding::field_list& f) {
+        void describe(field_list& f) {
             f.add("v", v);
             f.add("i", i);
         }
@@ -107,7 +107,7 @@ namespace {
     struct Mapped {
         map<string, int> m{{"b", 1}, {"a", 2}, {"c d", 3}};
 
-        void describe(encoding::field_list& f) {
+        void describe(field_list& f) {
             f.add("m", m);
         }
     };
@@ -116,7 +116,7 @@ namespace {
         int id = 0;
         string path;
 
-        void describe(encoding::field_list& f) {
+        void describe(field_list& f) {
             f.add("ID", id);
             f.add("Path", path);
         }
@@ -126,14 +126,14 @@ namespace {
         optional<int> o;
         int n = 1;
 
-        void describe(encoding::field_list& f) {
+        void describe(field_list& f) {
             f.add("o", o);
             f.add("n", n);
         }
     };
 
     struct Empty {
-        void describe(encoding::field_list&) {
+        void describe(field_list&) {
         }
     };
 
@@ -228,7 +228,7 @@ namespace {
 TEST(SlogOracle_Tests, TextsAsKeysValuesAndMessages) {
     slog_test::FixedTime at(slog_oracle::TimeNs);
     for (const auto& c : slog_oracle::Texts) {
-        slice<const char> s(c.s, c.n);
+        const string s(std::string_view(c.s, c.n));   // the text copied into a string: a slice holds its owner (DESIGN 825)
         const bool nul = std::string_view(c.s, c.n).find('\0') != std::string_view::npos;
         if (!nul) {   // a key is a C string: none holds a NUL
             expect_line(both([&](const slog::logger& l) { l.info("m", c.s, s); }), c.attr, "attr " + shown(std::string_view(c.s, c.n)));

@@ -3,7 +3,7 @@
 # sgcl::swap (sgcl::forward_list)
 
 ```cpp
-#include "sgcl/core/forward_list.h"   // or "sgcl/core.h"
+#include <sgcl/core/forward_list.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     template<class T> void swap(forward_list<T>& lhs, forward_list<T>& rhs) noexcept;
@@ -35,8 +35,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/core/ranges.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -46,7 +47,7 @@ int main() {
     swap(a, b);
     println("{} {}", a, b);
 
-    std::ranges::swap(a, b);
+    ranges::swap(a, b);
     println("{} {}", a, b);
 }
 ```

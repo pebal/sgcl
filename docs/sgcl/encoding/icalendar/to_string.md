@@ -28,8 +28,8 @@ Linear in the size of the component.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -51,5 +51,5 @@ END:VTODO
 ## See also
 
 - [parse](parse.md)
-- [save](save.md)
+- [save](../mixin/file_format/save.md)
 - [sgcl::encoding::icalendar](README.md)

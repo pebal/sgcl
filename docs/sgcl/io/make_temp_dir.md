@@ -3,11 +3,11 @@
 # sgcl::io::make_temp_dir, async_make_temp_dir
 
 ```cpp
-#include "sgcl/io/file.h"   // or "sgcl/io.h"
+#include <sgcl/io/file.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
-    expected<string, error> make_temp_dir(const string& dir = {},                            // (1)
-                                          const string& pattern = "*");
+    expected<string, error> make_temp_dir(string_view dir = {},                              // (1)
+                                          string_view pattern = "*");
     async::task<expected<string, error>> async_make_temp_dir(const string& dir = {},         // (2)
                                                              const string& pattern = "*")
         noexcept;
@@ -19,6 +19,10 @@ lower-case letters), or the ten appended when there is no `*`: `"build-*"` gives
 the permissions `0700` (before the umask), the names tried again when one exists. The caller removes it. Go's
 `os.MkdirTemp`; [temp_dir](temp_dir.md) is the system's directory itself.
 
+The pattern is one name in `dir`: one holding a path separator (`/`, on Windows `\` too), which would make the
+directory outside `dir` (`"../build-*"`), or a NUL, at which the system would end the name, is refused before any name
+is made, as Go refuses a separator; nothing is made. `..`, `.` and an empty pattern stay names in `dir`.
+
 1. On the calling thread.
 2. The same for a task, on the [blocking pool](../async/spawn_blocking.md), as [create](create.md).
 
@@ -27,13 +31,15 @@ the permissions `0700` (before the umask), the names tried again when one exists
 | Parameter | Description |
 |---|---|
 | `dir` | the directory to make it in; the system's temporary directory when empty, `$TMPDIR`, else `/tmp` |
-| `pattern` | the name, its last `*` replaced by the random characters |
+| `pattern` | the name, its last `*` replaced by the random characters; no separator, no NUL |
 
 ## Return value
 
-The path of the directory, `dir` joined with the name, or the [error](error/README.md) of [mkdir](mkdir.md)
-(`is_not_found()` for a `dir` that is not there, `is_permission()`); after 10000 names that all exist, an error
-with the code `std::errc::file_exists`, its operation `make_temp_dir` and its path `pattern`.
+The path of the directory, `dir` joined with the name, or the [error](error/README.md):
+[errc::invalid_path](errc.md) for a `pattern` holding a separator or a NUL, its operation `make_temp_dir` and its
+path `pattern`, nothing made; the error of [mkdir](mkdir.md) (`is_not_found()` for a `dir` that is not there,
+`is_permission()`, `ENAMETOOLONG` for a name longer than the system takes); after 10000 names that all exist, an
+error with the code `std::errc::file_exists`, its operation `make_temp_dir` and its path `pattern`.
 
 ## Complexity
 
@@ -48,7 +54,7 @@ One `mkdir` for each name tried: one, and more only when a name drawn exists alr
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -57,7 +63,7 @@ int main() {
     println("{}", dir);
     io::file object = io::temp_file(dir, "*.o").value();
     println("{}", object.path());
-    object.close();
+    if (auto done = object.close(); !done) println("{}", done.error().message());
     io::remove_all(dir);
     println("{}", io::exists(dir));
 }

@@ -3,8 +3,8 @@
 # sgcl::compress::gzip::decompress_file, async_decompress_file
 
 ```cpp
-static expected<void, error> decompress_file(const string& path);                            // (1)
-static expected<void, error> decompress_file(const string& path, const file_options& o);     // (2)
+static expected<void, error> decompress_file(string_view path);                              // (1)
+static expected<void, error> decompress_file(string_view path, const file_options& o);       // (2)
 static async::task<expected<void, error>> async_decompress_file(string path) noexcept;       // (3)
 static async::task<expected<void, error>> async_decompress_file(string path,                 // (4)
                                                                 file_options o) noexcept;
@@ -12,9 +12,12 @@ static async::task<expected<void, error>> async_decompress_file(string path,    
 
 What gunzip does to a file: takes a name ending in `.gz` and writes the name without it, every member one after
 another, with the time and the mode of the `.gz`. The name in the header is not read, as gunzip reads it only with
-`-N`; for a `.gz` that [compress_file](compress_file.md) made the two are the same, a name past ISO 8859-1 too. A
-file there already is written over. A file that is not gzip, or is damaged, leaves nothing behind: the half-made file
-is removed. The `.gz` stays unless `keep` is `false`.
+`-N`; for a `.gz` that [compress_file](compress_file.md) made the two are the same, a name past ISO 8859-1 too. The
+output is written as a temporary beside it, made under a name of its own with `O_EXCL`, and renamed over the name when
+whole: a file there already is replaced, a symbolic link there (one to the `.gz` itself among them) replaced as a
+link, never written through, and the mode is the `.gz`'s permission bits without the set-id bits. A file that is not
+gzip, or is damaged, leaves nothing behind: the temporary is removed and a file there before stays as it was. The
+`.gz` stays unless `keep` is `false`.
 
 - (1), (3) The `.gz` kept.
 - (2), (4) With the [file_options](../gzip-file_options.md) given; the level is not read.
@@ -46,9 +49,9 @@ Linear in the size of the output.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -59,11 +62,11 @@ async::task<> unpack() {
 }
 
 int main() {
-    (void)io::write_file("notes.txt.gz", compress::gzip::compress("some notes\n"));
+    io::write_file("notes.txt.gz", compress::gzip::compress("some notes\n"));
     async::spawn(unpack()).wait();
     print("{}", io::read_text("notes.txt").value_or(string("?")));
     println("{}", io::exists("notes.txt.gz"));
-    (void)io::remove("notes.txt");
+    io::remove("notes.txt");
 }
 ```
 

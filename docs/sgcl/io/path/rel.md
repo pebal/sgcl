@@ -3,7 +3,7 @@
 # sgcl::io::path::rel
 
 ```cpp
-expected<string, error> rel(const string& base_path, const string& target) noexcept;
+expected<string, error> rel(string_view base_path, string_view target) noexcept;
 ```
 
 Returns the path that leads from `base_path` to `target`, Go's `filepath.Rel`: both are [cleaned](clean.md) first,
@@ -35,7 +35,7 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -3,7 +3,7 @@
 # sgcl::io::last_error
 
 ```cpp
-#include "sgcl/io/error.h"   // or "sgcl/io.h"
+#include <sgcl/io/error.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
     error last_error(const string& op, const string& path = {}) noexcept;
@@ -36,7 +36,7 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 #include <unistd.h>
 
 using namespace sgcl;

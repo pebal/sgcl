@@ -5,16 +5,16 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../config.h"
-#include "os.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
 
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/detail/os.h>
+
+#include <cstddef>
 #include <cstdint>
 #include <type_traits>
-#if defined(__aarch64__) && defined(__ARM_NEON)
-#include <arm_neon.h>
-#endif
 
-namespace sgcl::detail {
+namespace sgcl::inline v1::detail {
     // The cells of the root_ptrs (root_ptr.h), the roots that live in
     // unmanaged memory, a line of the L1 cache of them to a block
     // (config::l1_line_size; 16 on a 128-byte line, 8 on a 64-byte one): a
@@ -47,6 +47,18 @@ namespace sgcl::detail {
     // them as the atomic words they are used as (a slot in use is a
     // detail::Pointer, the same word).
     struct CellBlock {
+        // ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+        static void _abi_layout() noexcept {
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Winvalid-offsetof"
+            static_assert(sizeof(CellBlock) == SGCL_ABI_LINE(128, 64));
+            static_assert(alignof(CellBlock) == 8);
+            static_assert(offsetof(CellBlock, slots) == 0);
+#pragma GCC diagnostic pop
+        }
+#endif
+        // ABI layout end
         static constexpr unsigned Slots = config::l1_line_size / sizeof(void*);
 
         SGCL_INLINE_HOT static uintptr_t word(const uintptr_t& s) noexcept {
@@ -57,38 +69,14 @@ namespace sgcl::detail {
             return word(*(const uintptr_t*)slot) == (uintptr_t)slot;
         }
 
-        bool all_free() const noexcept {
-            for (auto& s : slots) {
-                if (word(s) != (uintptr_t)&s) {
-                    return false;
-                }
-            }
-            return true;
-        }
+        SGCL_API bool all_free() const noexcept;
 
         // Every word of a page of blocks its own address: on arm64 four
         // words a step as two NEON vectors advanced by a constant (the
         // compiler's own vectorization of the plain loop rebuilds the
         // vectors from scalar registers every step); elsewhere the loop,
         // which the compiler vectorizes as it can
-        static void fill_page(void* data, size_t bytes) noexcept {
-            auto words = (uintptr_t*)data;
-            auto count = bytes / sizeof(uintptr_t);
-#if defined(__aarch64__) && defined(__ARM_NEON)
-            const uint64x2_t two = vdupq_n_u64(2 * sizeof(uintptr_t));
-            const uint64x2_t four = vdupq_n_u64(4 * sizeof(uintptr_t));
-            uint64x2_t v = {(uint64_t)words, (uint64_t)(words + 1)};
-            for (size_t i = 0; i < count; i += 4) {
-                vst1q_u64((uint64_t*)(words + i), v);
-                vst1q_u64((uint64_t*)(words + i + 2), vaddq_u64(v, two));
-                v = vaddq_u64(v, four);
-            }
-#else
-            for (size_t i = 0; i < count; ++i) {
-                words[i] = (uintptr_t)(words + i);
-            }
-#endif
-        }
+        SGCL_API static void fill_page(void* data, size_t bytes) noexcept;
 
         uintptr_t slots[Slots];
     };

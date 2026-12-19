@@ -3,9 +3,8 @@
 # sgcl::codec::jpeg::decode
 
 ```cpp
-static expected<image, error> decode(const slice<const byte>& data,                          // (1)
-                                     const decode_options& o = {}) noexcept;
-static expected<image, error> decode(const io::reader& in, const decode_options& o = {});    // (2)
+static expected<image, error> decode(span<const byte> data, const decode_options& o = {}) noexcept;    // (1)
+static expected<image, error> decode(const io::reader& in, const decode_options& o = {});              // (2)
 ```
 
 Decodes a JPEG file: baseline, extended sequential of 8 bits or progressive, with Huffman coding, every sampling
@@ -27,6 +26,14 @@ Without `o.want` the image comes in one of three formats:
 With `o.want` each row is converted to that format as it is decoded. A file with no Huffman tables of its own (a
 Motion-JPEG frame) takes the typical ones of Annex K, as libjpeg-turbo does.
 
+With `o.max_size` a smaller image may come, the smallest of those below whose longer side is still `o.max_size` or
+more: (1) the thumbnail in the file's EXIF (IFD1's JPEG), when it is that large and of the image's shape within two
+pixels, the file's EXIF and ICC profile put on it; else, (1) and (2), the image at 1/8, 1/4 or 1/2 of its sides
+(rounded up, as libjpeg's `scale_denom` gives them), each block's IDCT reduced to 1 × 1 (its DC, as libjpeg has it),
+2 × 2 or 4 × 4 samples (each the mean of the full IDCT's samples over its place) and the components upsampled at
+that size. The pixels differ from `djpeg -scale`'s by three levels at most (a small fraction of one on the mean), its reduced
+IDCTs rounding their own way.
+
 ## Parameters
 
 | Parameter | Description |
@@ -38,14 +45,16 @@ Motion-JPEG frame) takes the typical ones of Annex K, as libjpeg-turbo does.
 ## Return value
 
 The image, or the error: `errc::invalid_argument` for a `want` outside the list, `errc::corrupt` for data the
-format does not allow, `errc::unexpected_end` for a file that ends before EOI, `errc::unsupported` for what the
+format does not allow, `errc::unexpected_end` for a file that ends before EOI or whose bytes after the first scan's header are fewer than
+that scan's blocks take at the least (two bits a block, one a block of a progressive DC scan), `errc::unsupported` for what the
 class's [rules](README.md#rules) refuse, for a frame of 2 or more than 4 components and for a sampling factor that
 does not divide the largest, `errc::too_large` for an image of more pixels than `o.limits.max_pixels` or an EXIF
-block or ICC profile past `o.limits.max_metadata`, and (2) `errc::io` when the stream fails.
+block or ICC profile past `o.limits.max_metadata` and for a progressive frame of more than 500 scans (libjpeg-turbo's
+scan limit: each scan may walk every block from a few bytes), and (2) `errc::io` when the stream fails.
 
 ## Complexity
 
-Linear in the size of the file and in the pixels of the image.
+Linear in the size of the file and in the pixels of the image times its scans, at most 500 of a progressive one.
 
 ## Exceptions
 
@@ -55,15 +64,21 @@ Linear in the size of the file and in the pixels of the image.
 ## Notes
 
 The memory is the image and three rows of MCUs of each component: the one being decoded and two for the rows above
-and below a row being upsampled, all of it made when the first scan starts and none per MCU. A file of one scan per
+and below a row being upsampled, all of it made when the first scan starts and none per MCU, and only once the data
+left can hold that scan: a header that claims more than the file can hold costs nothing. A file of one scan per
 component keeps its components whole until the last scan, and a progressive file the coefficients of the whole
-image (2 bytes a sample of each component) until its end. (2) adds one block of the stream, not the file.
+image (2 bytes a sample of each component) until its end. (2) adds one block of the stream, not the file, and reads
+ahead the least the first scan takes (its blocks / 4 bytes) before the image, the buffer kept for the decode.
+(2) asks a stream with only `async_read` at most 32 KB a read, since each read of it takes a managed block of the
+request's size ([bounce](../../io/reader/read.md#how-it-works)): a block of 32 KB at most for each piece the stream
+gives, about 8 bytes of block a byte of a stream that gives 4 KB a read, so the blocks grow with the file and not with
+the file times what is read ahead.
 
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

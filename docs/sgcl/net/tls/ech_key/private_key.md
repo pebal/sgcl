@@ -22,14 +22,14 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` after [close](close.md).
 
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
-#include "sgcl/net/tls.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
+#include <sgcl/net/tls.h>
 
 using namespace sgcl;
 

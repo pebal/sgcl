@@ -3,7 +3,7 @@
 # sgcl::net::jsonrpc::framing
 
 ```cpp
-#include "sgcl/net/jsonrpc/peer.h"   // or "sgcl/net/jsonrpc.h"
+#include <sgcl/net/jsonrpc/peer.h>   // or <sgcl/net/jsonrpc.h>
 
 namespace sgcl::net::jsonrpc {
     enum class framing : uint8_t { content_length, line };
@@ -20,11 +20,11 @@ How a [peer](peer/README.md) over a byte stream cuts its messages ([options](pee
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
-#include "sgcl/net/jsonrpc.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
+#include <sgcl/net/jsonrpc.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

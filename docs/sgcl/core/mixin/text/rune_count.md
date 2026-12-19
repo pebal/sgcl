@@ -1,9 +1,9 @@
 [sgcl](../../../README.md) › [core](../../README.md) › [mixin](../README.md) › [text](README.md)
 
-# sgcl::mixin::text\<Derived, CharT, Traits\>::rune_count
+# sgcl::mixin::text\<D, CharT, Traits\>::rune_count
 
 ```cpp
-size_type rune_count() const noexcept;
+size_type rune_count() const noexcept(/* see below */);
 ```
 
 Returns the number of code points of the text: in a UTF-8 text `utf8::count` of its bytes, each invalid byte one
@@ -25,13 +25,15 @@ Linear in the size of a UTF-8 or UTF-16 text, a run of ASCII in UTF-8 counted ei
 
 ## Exceptions
 
-None.
+None for a string, a text slice and a class with `as_string_view()` or an own `as_slice()`, where the member is
+`noexcept`; what the class's `as_string()` throws for a text built on each call, the member `noexcept` when that
+`as_string()` is.
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -63,4 +65,4 @@ Output:
 
 - [length](length.md): the number of units
 - [runes](runes.md): the code points, walked
-- [sgcl::mixin::text\<Derived, CharT, Traits\>](README.md)
+- [sgcl::mixin::text\<D, CharT, Traits\>](README.md)

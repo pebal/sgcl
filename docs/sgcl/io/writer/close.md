@@ -3,8 +3,8 @@
 # sgcl::io::writer::close, async_close
 
 ```cpp
-expected<void, error> close() const;                                // (1)
-async::task<expected<void, error>> async_close() const noexcept;    // (2)
+expected<void, error> close() const;                       // (1)
+async::task<expected<void, error>> async_close() const;    // (2)
 ```
 
 Closes the stream through the writer, as Go's `io.WriteCloser` does: a file held as an `io::writer` is closed by
@@ -15,7 +15,7 @@ it, its descriptor released now rather than by its destructor on the collector's
 2. Returns a task that calls the stream's `async_close`; of a stream that has only `close`, the task runs it on the
    [blocking pool](../../async/spawn_blocking.md).
 
-A stream that has neither, and an empty writer, close nothing and succeed, and (2) touches no pool.
+A stream that has neither closes nothing and succeeds, and (2) touches no pool.
 
 ## Parameters
 
@@ -32,21 +32,24 @@ pool (2).
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the writer is empty (default-constructed); (2) throws it at the call, before a task
+  is made.
 - (1) What the stream's own `close` throws; for a stream that has only `async_close`, what its task throws,
   rethrown by the wait.
-- (2) None: what the task throws is rethrown by the `co_await`. A stream's own `async_close` that throws before it
-  returns its task, which a coroutine cannot, ends the program.
+- (2) The task's own exceptions are the task's: its `co_await` rethrows them.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 struct Sink {
-    expected<size_t, io::error> write(const slice<const byte>& data) {
+    using families = sgcl::families<io::family::writer, io::family::closer>;
+
+    expected<size_t, io::error> write(span<const byte> data) {
         return data.size();
     }
 
@@ -61,8 +64,7 @@ async::task<void> close_later(io::writer w) {
 }
 
 int main() {
-    Sink sink;
-    io::writer w = sink;
+    io::writer w = make_tracked<Sink>();  // a program's stream: made with make_tracked
     println("close: {}", w.close().error().message());
     async::run(close_later(w));
     println("stdout: {}", io::writer(io::stdout).close().has_value());

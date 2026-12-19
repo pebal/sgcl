@@ -3,7 +3,8 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-#include "tests/types.h"
+#include <tests/types.h>
+#include <tests/common/eventually.h>
 
 using namespace sgcl::async;
 
@@ -11,11 +12,28 @@ using namespace sgcl::async;
 #include <chrono>
 #include <deque>
 #include <mutex>
+#include <system_error>
 #include <thread>
 #include <vector>
 
 namespace {
     using namespace std::chrono_literals;
+
+    // The workers' start refused (async::detail::scheduler_start_test_hook),
+    // as std::thread refuses one in a process at its limit of threads, and
+    // the hook cleared on every way out of the test
+    bool refuse_start(unsigned) noexcept {
+        return true;   // refused: the start throws what std::thread throws
+    }
+
+    struct ClearedStartHook {
+        ClearedStartHook() = default;
+        ClearedStartHook(const ClearedStartHook&) = delete;
+
+        ~ClearedStartHook() {
+            sgcl::async::detail::scheduler_start_test_hook.store(nullptr);
+        }
+    };
 }
 
 TEST(ConditionVariable_Test, AWaitWithAPredicate) {
@@ -64,14 +82,22 @@ TEST(ConditionVariable_Test, NotifyOneWakesExactlyOne) {
             ++woken;
         }(m, cv, waiting, woken)));
     }
-    while (waiting.load() < 5) {
-        std::this_thread::sleep_for(1ms);
+    // every one of the five on the queue: each counts itself with the
+    // mutex held and lets go of it only on the queue, so the mutex taken
+    // once all five are counted says so (a sleep of 10 ms before, and no
+    // bound on the count)
+    ASSERT_TRUE(test_wait::eventually([&] { return waiting.load() == 5; }));
+    {
+        std::lock_guard lock(m);
     }
-    std::this_thread::sleep_for(10ms);     // every one of the five is on the queue
+    // each wake waited for, then a moment for a second one to show (sleeps
+    // of 20 ms before, which a woken task not yet run did not meet)
     cv.notify_one();
+    EXPECT_TRUE(test_wait::eventually([&] { return woken.load() >= 1; }));
     std::this_thread::sleep_for(20ms);
     EXPECT_EQ(woken, 1);
     cv.notify_one();
+    EXPECT_TRUE(test_wait::eventually([&] { return woken.load() >= 2; }));
     std::this_thread::sleep_for(20ms);
     EXPECT_EQ(woken, 2);
     cv.notify_all();
@@ -173,5 +199,88 @@ TEST(ConditionVariable_Test, ProducersAndConsumers) {
     EXPECT_EQ(consumed, 4000);
     EXPECT_EQ(sum, 4L * (0 + 999) * 1000 / 2 + 1000L * (0 + 1 + 2 + 3) * 1000);
     EXPECT_TRUE(queue.empty());
+    sgcl::async::scheduler::stop();
+}
+
+// A wait costs its waiter alone (fix-async-m M5): a word of state and a
+// task's frame, 16 bytes, the slot of a 16-byte object; it was a channel
+// of one signal, a channel's whole state (720 bytes) and its ring. A
+// thread's wait, woken by a notifier that keeps notifying; counted in pages
+// (managed_bytes_of), n large enough that a page's rounding is a few bytes
+// a wait. The concurrent queue's node of a waiter is counted in both.
+// Printed (Release, arm64): 49 bytes a wait (the waiter's 16 and the
+// queue's node), the bound 64; the old code 835. Under the address
+// sanitizer each of the two slots holds a redzone of 16 (page_info.h:
+// SlotSize): 81 bytes a wait printed, the bound 96
+TEST(ConditionVariable_Test, Memory_AWaitCostsItsWaiterAlone) {
+    constexpr size_t n = 20000;
+#if defined(SGCL_ASAN)
+    constexpr size_t WaitBytes = 64 + 2 * 16;
+#else
+    constexpr size_t WaitBytes = 64;
+#endif
+    sgcl::async::mutex m;
+    sgcl::async::condition_variable cv;
+    std::atomic<bool> stop = false;
+    std::thread notifier([&] {
+        while (!stop.load(std::memory_order_relaxed)) {
+            cv.notify_one();
+        }
+    });
+    size_t bytes = managed_bytes_of(n, [&] {
+        std::unique_lock lock(m);
+        cv.wait(lock);
+    });
+    stop = true;
+    notifier.join();
+    EXPECT_LE(bytes, n * WaitBytes + config::page_size) << bytes / n << " bytes a wait";
+}
+
+
+// DESIGN 1119: notify_all gathers the woken tasks in a batch
+// (scheduler.h: WakeBatch) of 32, handed over whole when full. Where the
+// workers cannot start, the hand-over of a full batch threw out of the walk:
+// the frame being added was dropped (its task never ran) and the waiters
+// still on the queue were never woken. Now the batch keeps the first error
+// for its flush: the walk wakes every waiter, notify_all throws once, and
+// every task runs at the workers' next start. Forty waiters: a full batch
+// and eight more
+TEST(ConditionVariable_Test, ANotifyAllWhereTheWorkersCannotStartWakesEveryWaiter) {
+    ClearedStartHook cleared;
+    constexpr int Waiters = 40;
+    sgcl::async::mutex m;
+    sgcl::async::condition_variable cv;
+    std::atomic<int> waiting = {0}, woken = {0};
+    std::vector<sgcl::async::task<>> tasks;
+    for (int i = 0; i < Waiters; ++i) {
+        tasks.push_back(sgcl::async::spawn([](sgcl::async::mutex& m, sgcl::async::condition_variable& cv, std::atomic<int>& waiting, std::atomic<int>& woken) -> sgcl::async::task<> {
+            auto guard = co_await m.scoped_lock();
+            ++waiting;
+            co_await cv.wait(guard);
+            ++woken;
+        }(m, cv, waiting, woken)));
+    }
+    ASSERT_TRUE(test_wait::eventually([&] { return waiting.load() == Waiters; }));
+    {
+        std::lock_guard lock(m);   // every one on the queue (NotifyOneWakesExactlyOne)
+    }
+    sgcl::async::detail::scheduler_instance().stop();   // the workers alone: every task suspended in its wait
+    sgcl::async::detail::scheduler_start_test_hook.store(&refuse_start);
+    int threw = 0;
+    try {
+        cv.notify_all();
+    } catch (const std::system_error&) {
+        ++threw;
+    }
+    sgcl::async::detail::scheduler_start_test_hook.store(nullptr);
+    EXPECT_EQ(threw, 1);
+    EXPECT_EQ(woken.load(), 0);
+    (void)sgcl::async::scheduler::workers();   // the next start: every queued task runs
+    EXPECT_TRUE(test_wait::eventually([&] { return woken.load() == Waiters; })) << woken.load() << " of " << Waiters << " woken";
+    if (woken.load() == Waiters) {
+        for (auto& t : tasks) {
+            t.wait();
+        }
+    }
     sgcl::async::scheduler::stop();
 }

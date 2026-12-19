@@ -8,7 +8,7 @@ array<byte, 20> digest() const noexcept;
 
 The digest of everything hashed in so far, the same bytes as [value](value.md). Every hasher has both: `value()` is
 the result in its natural type, a number for a CRC or an xxHash, and `digest()` is the result as bytes, the most
-significant first, so that code over any hasher (`hash::req::hasher`) reads it one way. For a digest of this module
+significant first, so that code over any hasher ([hash::family::hasher](../../hash/family/hasher.md)) reads it one way. For a digest of this module
 the natural type is the bytes.
 
 ## Parameters
@@ -30,8 +30,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

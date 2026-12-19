@@ -44,8 +44,8 @@ What a byte of the mapping costs, over ASCII and decoding a code point at a time
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

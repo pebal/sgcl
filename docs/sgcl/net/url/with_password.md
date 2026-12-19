@@ -3,7 +3,7 @@
 # sgcl::net::url::with_password
 
 ```cpp
-expected<url, io::error> with_password(const string& password) const noexcept;
+expected<url, io::error> with_password(string_view password) const noexcept;
 ```
 
 The URL with the password given, escaped with the standard's userinfo set; the empty string removes it. The error of a
@@ -32,8 +32,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

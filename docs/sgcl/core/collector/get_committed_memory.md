@@ -29,13 +29,15 @@ None.
 ## Notes
 
 The committed memory is what the [memory limit](README.md#the-memory-limit) bounds. The free chunks kept
-committed are `config::heap_free_chunk_reserve` at most ([config](../config.md)).
+committed are `config::heap_free_chunk_reserve` at most once they have been free for
+`config::heap_trim_idle_cycles` whole cycles; the chunks freed more recently stay committed beside them until then,
+and under memory pressure none is kept ([config](../config.md#the-managed-heap)).
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -5,9 +5,11 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "p256.h"
-#include "p384.h"
-#include "p521.h"
+// IWYU pragma: begin_exports (ECDSA's umbrella: the three curves' headers are its API)
+#include <sgcl/crypto/p256.h>
+#include <sgcl/crypto/p384.h>
+#include <sgcl/crypto/p521.h>
+// IWYU pragma: end_exports
 
 // ECDSA (FIPS 186-5 §6) over the NIST curves, Go's crypto/ecdsa: the keys
 // are p256::private_key, p384::private_key and p521::private_key, their

@@ -3,14 +3,14 @@
 # sgcl::net::http::event_stream
 
 ```cpp
-#include "sgcl/net/http/events.h"   // or "sgcl/net/http.h"
+#include <sgcl/net/http/events.h>   // or <sgcl/net/http.h>
 
 namespace sgcl::net::http {
     class event_stream;
 }
 ```
 
-**Requires [rooted](../../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::http::event_stream` is a server's stream of Server-Sent Events (the event stream of the WHATWG HTML
 Standard, §9.2) over the response of a handler: the fields of `text/event-stream` set on the writer, each
@@ -19,7 +19,8 @@ over HTTP/2. Go writes one by hand, the fields set and `http.Flusher` called aft
 the text of the standard's format and flushes it.
 
 A handle of one word over the [response_writer](../response_writer/README.md): copies are the same stream. The handler
-that sends is a task, and the response stays open for as long as it runs; a send that fails (the client gone) is the
+that sends is a task, and the response stays open for as long as it runs; a send that fails (the client gone, or one
+whose socket could take no more of the stream for the server's `write_idle_timeout`, `std::errc::timed_out`) is the
 handler's signal to stop.
 
 ## Rules
@@ -46,10 +47,10 @@ handler's signal to stop.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -68,9 +69,9 @@ int main() {
             co_await async::sleep(10 * millisecond);
         }
     });
-    net::listener listener = net::tcp::listen("127.0.0.1:0");
-    auto serving = async::spawn(srv.async_serve(listener));
-    string url = "http://127.0.0.1:" + to_string(listener.local_endpoint().port()) + "/clock";
+    net::listener l = net::tcp::listen("127.0.0.1:0");
+    auto serving = async::spawn(srv.async_serve(l));
+    string url = "http://127.0.0.1:" + to_string(l.local_endpoint().port()) + "/clock";
 
     net::http::client web;
     net::http::event_reader events(web.get(url).value());

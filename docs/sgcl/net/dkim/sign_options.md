@@ -3,7 +3,7 @@
 # sgcl::net::dkim::sign_options
 
 ```cpp
-#include "sgcl/net/dkim.h"   // or "sgcl/net/smtp.h"
+#include <sgcl/net/dkim.h>   // or <sgcl/net/smtp.h>
 
 namespace sgcl::net::dkim {
     struct sign_options {
@@ -19,7 +19,7 @@ namespace sgcl::net::dkim {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::dkim::sign_options` is how [sign](signer/sign.md) signs: the canonicalizations, the fields covered, and the tags
 of the signature a sender may want — the identity, the body's length, the time and the expiration. The defaults are
@@ -41,16 +41,17 @@ what senders use: relaxed both ways, the fields RFC 6376 recommends, each oversi
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net/smtp.h"
-#include "sgcl/time.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net/smtp.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;
 
 int main() {
-    auto s = net::dkim::signer::generate("example.com", "s1", net::dkim::algorithm::ed25519_sha256);
+    auto s = net::dkim::signer::generate({.domain = "example.com", .selector = "s1"},
+                                         net::dkim::algorithm::ed25519_sha256);
     net::dkim::sign_options o;
     o.headers = {"Subject"};
     o.oversign = false;
@@ -58,7 +59,7 @@ int main() {
     o.time = time::datetime::from_unix(1791244800, time::zone::utc());
     o.expiration = 7 * 24h;
     string m = s.sign("From: alice@example.com\r\nSubject: Hi\r\n\r\nHello\r\n", o).value();
-    println("{}", m.view().substr(0, m.find("bh=")));
+    println("{}", m.as_string_view().substr(0, m.find("bh=")));
 }
 ```
 

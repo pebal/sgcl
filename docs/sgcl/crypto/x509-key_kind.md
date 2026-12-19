@@ -3,7 +3,7 @@
 # sgcl::crypto::x509::key_kind
 
 ```cpp
-#include "sgcl/crypto/x509.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/x509.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::x509 {
     enum class key_kind : uint8_t {
@@ -12,7 +12,8 @@ namespace sgcl::crypto::x509 {
         p256,
         p384,
         ed25519,
-        p521
+        p521,
+        ed448
     };
 }
 ```
@@ -28,12 +29,13 @@ index of the key in the public key's `value()`.
 | `p384` | a p384::public_key ([p384](p384.md)) |
 | `ed25519` | an [ed25519::public_key](ed25519-public_key/README.md) |
 | `p521` | a p521::public_key ([p521](p521.md)); after `ed25519`, so that the values of version 1.0 stay |
+| `ed448` | an [ed448::public_key](ed448-public_key/README.md); appended after `p521` |
 
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

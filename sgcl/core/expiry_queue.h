@@ -5,200 +5,80 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "function.h"
-#include "vector.h"
-#include "weak_ptr.h"
+#include <sgcl/core/detail/expiry_list.h>
+#include <sgcl/core/detail/expiry_node.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/page.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/detail/types.h>
+#include <sgcl/core/make_tracked.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/core/types.h>
+#include <sgcl/core/weak_ptr.h>
 
-namespace sgcl {
-    // What to do with an object once nothing else reaches it, decided by
-    // an observer rather than by the object's destructor: watch(object, f)
-    // makes a weak cell for the object and keeps f next to it. When a cycle finds the object unreachable it does not
-    // destroy it: it keeps it alive for the queue (detail/weak_cell.h:
-    // Expired), and drain() calls f with the object, alive one last time,
-    // as a tracked_ptr; f may use it, or keep it, which is the object's
-    // return to life. Then the entry is dropped and the object dies with
-    // the next cycle that finds it unreachable, its destructor as ever.
-    // f runs on the thread that calls drain(), at that moment, with the
-    // heap in a consistent state: no collector thread, none of the rules
-    // of destructors. f is a function (function.h): its closure may
-    // capture tracked pointers, which the collector follows; a closure
-    // holding a strong pointer to the watched object itself keeps the
-    // object alive and the entry never expires (the object comes as the
-    // argument instead). The queue drains by itself every so
-    // many watch() calls, as many as it has entries (a pass costs less
-    // than the calls that paid for it); a thread that watches little and
-    // wants its cleanups on time calls drain() in its loop, and an object
-    // found unreachable waits for that call. watch() returns an entry
-    // handle: cancel() withdraws the entry (the object no longer kept,
-    // f never called: a resource released by hand), weak() is a weak_ptr
-    // to the object sharing the entry's cell. The queue holds its entries
-    // and the handle its cell by tracked_ptrs, what watch() takes and
-    // what f receives, so they live where one may: on a stack or in a
-    // managed object. Shared between threads with the program's own
-    // synchronization; cancel() alone is
-    // an atomic flag and may come from any thread.
-    template<class T>
+#include <cassert>
+#include <concepts>
+#include <cstddef>
+
+namespace sgcl::inline v1 {
+    // The expiry queue as a list of the expired alone (DESIGN 1407, 1410).
+    // watch(object) makes a node for the object, two words, and drops its
+    // pointer: nothing of the queue holds the node, the queue keeps no
+    // table of what it watches, and nothing is kept alive for it. The
+    // collector keeps a watching node while it keeps the queue's container,
+    // and in the cycle that sweeps the object, after that cycle's weak
+    // cells are settled, links the node into the container's list
+    // (collector.cpp: _publish_expired): every weak pointer of the object
+    // is expired then. pop() hands out the oldest published node as an
+    // expired weak pointer whose cell is the node's own (no allocation):
+    // it equals every other expired weak pointer of the object, so it
+    // erases the entries a program made for the object in the containers
+    // keyed by weak pointers (a weak_map, a map of weak pointers), and
+    // nothing else. drain(f) calls f with each, on the calling thread.
+    // The publication stands before the sweep: a pop() between them hands
+    // out a key whose object's destructor has not run yet.
+    // What it costs: watch() a managed allocation of 16 bytes and the
+    // barrier's test of the container's state and of the object's; the collector reads every
+    // watching node once a cycle, young or full, as it reads every weak
+    // cell; pop() reads the published alone, one exchange for a whole
+    // cycle's list, and an idle pop() is one read of a word.
+    // watch() may run on any threads at once, also beside the one thread
+    // that reads the queue (pop, drain, empty) and beside the collector;
+    // moving, assigning or clearing the queue needs the program's own
+    // synchronization. The queue lives where a tracked_ptr may: on a stack
+    // or in a managed object. When the queue is gone, its container and
+    // the nodes still watching are freed by the next cycle that finds the
+    // container unreachable; nothing is called. An array type is refused
+    // as weak_ptr refuses it (types.h: detail::NotArray).
+    template<detail::NotArray T>
     class expiry_queue {
     public:
-        using value_type = tracked_ptr<T>;
+        using element_type = typename tracked_ptr<T>::element_type;
         using weak_type = weak_ptr<T>;
-        using function_type = function<void(value_type)>;
         using size_type = size_t;
 
-        // The handle of one entry: the entry's cell, which watch() made.
-        // Empty for a null object. Copies share the entry.
-        class entry {
-        public:
-            entry() noexcept = default;
-
-            // Withdraws the entry: the object is no longer kept for the
-            // queue and its function will not be called; the entry leaves
-            // the queue with the next drain(). True when the entry was
-            // still pending (not drained, not cancelled before).
-            SGCL_INLINE_HOT bool cancel() noexcept {
-                auto cell = _cell.get();
-                if (!cell) {
-                    return false;
-                }
-                auto old = cell->flags.fetch_or(detail::WeakCell::Drained, std::memory_order_acq_rel);
-                return !(old & detail::WeakCell::Drained);
-            }
-
-            // The collector has found the object unreachable: its function
-            // waits for drain() (or was called, or the entry was cancelled)
-            SGCL_INLINE_HOT bool expired() const noexcept {
-                auto cell = _cell.get();
-                return cell && (cell->flags.load(std::memory_order_acquire) & detail::WeakCell::Expired);
-            }
-
-            // A weak pointer to the object, sharing the entry's cell: an
-            // ordinary weak_ptr (lock(), expired()), holding nothing
-            SGCL_INLINE_HOT weak_type weak() const noexcept {
-                return weak_type(_cell);
-            }
-
-            SGCL_INLINE_HOT explicit operator bool() const noexcept {
-                return _cell.get() != nullptr;
-            }
-
-        private:
-            SGCL_INLINE_HOT explicit entry(const tracked_ptr<detail::WeakCell>& cell) noexcept
-            : _cell(cell) {
-            }
-
-            tracked_ptr<detail::WeakCell> _cell;
-
-            friend class expiry_queue;
-        };
-
-        expiry_queue() = default;
-
-        // An entry for the object, with f kept for the day the object is
-        // found unreachable; a null object, or an empty function (a null
-        // pointer, an empty function object), gets no entry: an empty
-        // handle, as drain() would have nothing to call. The function is
-        // made before the cell: it may throw, and a Watched cell with no
-        // entry behind it would keep its target one cycle longer than the
-        // cell itself lives.
-        template<class F>
-        entry watch(const value_type& object, F&& on_expire) {
-            if (!object) {
-                return {};
-            }
-            function_type f(std::forward<F>(on_expire));
-            if (!f) {
-                return {};
-            }
-            weak_type w(weak_type::_make_cell(object.get(), detail::WeakCell::Watched));
-            _entries.push_back(Entry{w._cell, std::move(f)});
-            if (++_watched > _threshold) {
-                drain();
-            }
-            return entry(w._cell);
+        // An empty queue: its container, a managed object of 40 bytes, is
+        // made here (RULES 3.14: no lazy state)
+        expiry_queue() noexcept
+        : _list(make_tracked<detail::ExpiryList>()) {
         }
 
-        // Calls f with the object of every entry whose object a cycle has
-        // found unreachable, and drops the entry; drops the cancelled
-        // entries without a call. Returns how many functions were called.
-        // The Drained flag is what decides: a cancel() from another thread
-        // between the load of the flags and the release of the cell has
-        // set it first and returned true, so its entry is dropped without
-        // the call, as one cancelled before the load is.
-        size_type drain() {
-            size_type count = 0;
-            for (size_type i = 0; i < _entries.size();) {
-                auto cell = _entries[i].cell.get();
-                auto flags = cell->flags.load(std::memory_order_acquire);
-                if (flags & detail::WeakCell::Drained) {   // cancelled: no call
-                    _entries[i] = std::move(_entries.back());
-                    _entries.pop_back();
-                } else if (flags & detail::WeakCell::Expired) {
-                    value_type object = weak_type(_entries[i].cell).lock();
-                    auto on_expire = std::move(_entries[i].on_expire);
-                    bool pending = !(_release(cell) & detail::WeakCell::Drained);
-                    _entries[i] = std::move(_entries.back());
-                    _entries.pop_back();
-                    if (pending) {
-                        ++count;
-                        on_expire(std::move(object));
-                    }
-                } else {
-                    ++i;
-                }
-            }
-            _watched = 0;
-            _threshold = std::max<size_type>(16, _entries.size());
-            return count;
+        // A move takes the container and what was taken from it and not
+        // handed out yet; the source is left a new empty queue, as a
+        // default-constructed one
+        expiry_queue(expiry_queue&& other) noexcept
+        : _list(other._list)
+        , _taken(other._taken) {
+            other._list = make_tracked<detail::ExpiryList>();
+            other._taken = nullptr;
         }
 
-        // The entries not drained yet, expired or not (a cancelled one
-        // counts until the next drain)
-        SGCL_INLINE_HOT size_type size() const noexcept {
-            return _entries.size();
-        }
-
-        SGCL_INLINE_HOT bool empty() const noexcept {
-            return _entries.empty();
-        }
-
-        // Drops every entry without calling its function: the objects are
-        // no longer kept
-        void clear() noexcept {
-            for (auto& entry : _entries) {
-                _release(entry.cell.get());
-            }
-            _entries.clear();
-            _watched = 0;
-            _threshold = 16;
-        }
-
-        SGCL_INLINE_HOT ~expiry_queue() {
-            clear();
-        }
-
-        // A move takes the entries over with the count of the automatic
-        // drain; the source is left empty, as after clear()
-        SGCL_INLINE_HOT expiry_queue(expiry_queue&& other) noexcept
-        : _entries(std::move(other._entries))
-        , _watched(other._watched)
-        , _threshold(other._threshold) {
-            other._watched = 0;
-            other._threshold = 16;
-        }
-
-        // The entries this queue held are dropped as clear() drops them,
-        // without a call: released, their objects are no longer kept
-        // (defaulted, the assignment let the old cells go still Watched,
-        // and every handle or weak pointer of theirs kept its object for
-        // as long as it lived)
         expiry_queue& operator=(expiry_queue&& other) noexcept {
             if (this != &other) {
-                clear();
-                _entries = std::move(other._entries);
-                _watched = other._watched;
-                _threshold = other._threshold;
-                other._watched = 0;
-                other._threshold = 16;
+                _list = other._list;
+                _taken = other._taken;
+                other._list = make_tracked<detail::ExpiryList>();
+                other._taken = nullptr;
             }
             return *this;
         }
@@ -206,21 +86,107 @@ namespace sgcl {
         expiry_queue(const expiry_queue&) = delete;
         expiry_queue& operator=(const expiry_queue&) = delete;
 
-    private:
-        struct Entry {
-            tracked_ptr<detail::WeakCell> cell;
-            function_type on_expire;
-        };
-
-        // The cell is an ordinary weak cell from now on: its target is no
-        // longer kept for the queue. Returns the flags as they were: the
-        // Drained among them says a cancel() got there first.
-        SGCL_INLINE_HOT static unsigned _release(detail::WeakCell* cell) noexcept {
-            return cell->flags.fetch_or(detail::WeakCell::Drained, std::memory_order_acq_rel);
+        // The object watched: a node made for it and let go of. A null
+        // pointer makes none. After the node is made, the container and
+        // the object are given the state a copy of a pointer gives, as the
+        // making of a weak cell gives it to its target and for its reason
+        // (weak_ptr.h: _make_cell): a node the cycle in progress did not
+        // register is neither read nor swept by that cycle, so what it
+        // names must survive that cycle too. The object, for the next
+        // cycle's walk to find it. The container, because the queue may
+        // let go of it (clear(), a move, the queue's end) before that
+        // cycle reaches the queue's holder: swept beside a node it did not
+        // sweep, the container would leave the node a link to a freed
+        // slot, which the next cycles' walks publish into (DESIGN 1381,
+        // round 2: expiry_node.h says why the shade closes every case).
+        SGCL_INLINE_HOT void watch(const tracked_ptr<T>& object) noexcept {
+            auto p = static_cast<element_type*>(object.get());
+            if (!p) {
+                return;
+            }
+            assert(!detail::Page::is_unique(p) && "an expiry_queue cannot watch an object a unique_ptr owns");
+            auto list = _list.get();
+            {
+                // released to a tracked_ptr and let go of: nothing holds
+                // the node but the collector's walk
+                tracked_ptr<detail::ExpiryNode> node = make_tracked<detail::ExpiryNode>(list, (void*)p);
+            }
+            SGCL_DEBUG_CHECK_SHADE(list);
+            detail::Page::set_state<detail::State::Reachable>(list);
+            SGCL_DEBUG_CHECK_SHADE(p);
+            detail::Page::set_state<detail::State::Reachable>(p);
         }
 
-        vector<Entry> _entries;
-        size_type _watched = 0;
-        size_type _threshold = 16;
+        // The oldest expired weak pointer not handed out yet, or a null
+        // one: its object is dead (no lock() of any weak pointer returns
+        // it), and it equals every expired weak pointer of that object.
+        // The node's link is cleared before the weak pointer leaves, so a
+        // weak pointer a program keeps holds its own node and no other.
+        weak_type pop() noexcept {
+            auto node = _pop();
+            return node ? weak_type(node, typename weak_type::FromNode{}) : weak_type();
+        }
+
+        // f(w) for every expired weak pointer not handed out yet, oldest
+        // first; returns how many were handed out. f may watch, pop or
+        // drain. An exception of f leaves drain(): the weak pointer it was
+        // given was handed out, the rest wait.
+        template<class F>
+            requires std::invocable<F&, const weak_type&>
+        size_type drain(F&& f) {
+            size_type count = 0;
+            while (auto node = _pop()) {
+                weak_type w(node, typename weak_type::FromNode{});
+                ++count;
+                f(w);
+            }
+            return count;
+        }
+
+        // No expired weak pointer waits (one published a moment ago by a
+        // cycle still running may not be seen yet)
+        SGCL_INLINE_HOT bool empty() const noexcept {
+            return !_taken && _list->empty();
+        }
+
+        // Every observation dropped, the expired not handed out too: a new
+        // container; the old one and its nodes go with the next cycle that
+        // finds it unreachable
+        void clear() noexcept {
+            _list = make_tracked<detail::ExpiryList>();
+            _taken = nullptr;
+        }
+
+    private:
+        // The oldest node not handed out, its link cleared; null when
+        // there is none. What was taken from the container and not handed
+        // out yet stays under _taken, a tracked pointer of this object,
+        // read first; each store of the reader is a tracked word's store
+        // with its barrier, so a root scan that reads the words one by one
+        // never misses a node between two of them
+        tracked_ptr<detail::ExpiryNode> _pop() noexcept {
+            if (!_taken) {
+                _taken = _list->take();
+                if (!_taken) {
+                    return {};
+                }
+            }
+            tracked_ptr<detail::ExpiryNode> node = _taken;
+            _taken = tracked_ptr<detail::ExpiryNode>((detail::ExpiryNode*)node->link.load());
+            node->link.store(nullptr);
+            return node;
+        }
+
+        tracked_ptr<detail::ExpiryList> _list;
+        tracked_ptr<detail::ExpiryNode> _taken;
     };
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::expiry_queue<int>) == 16);
+    static_assert(alignof(sgcl::expiry_queue<int>) == 8);
+}
+#endif
+// ABI layout end

@@ -3,10 +3,14 @@
 # sgcl::compress::xz
 
 ```cpp
-#include "sgcl/compress/xz.h"   // or "sgcl/compress.h"
+#include <sgcl/compress/xz.h>   // or <sgcl/compress.h>
 
 namespace sgcl::compress {
-    class xz;
+    class xz
+    : public mixin::compressor<xz> {
+    public:
+        using families = sgcl::families<family::compressor>;
+    };
 }
 ```
 
@@ -68,11 +72,21 @@ bytes apart. Both at once: the converter first ([options](../xz-options.md)).
 | [compress](compress.md) | the whole of the data compressed into one stream of one block (static) |
 | [decompress](decompress.md) | every stream decompressed and checked, against the limits (static) |
 
+#### From compress::mixin::compressor
+
+The form of compress for any text, the same in every compressor of the module
+([mixin::compressor](../mixin/compressor/README.md)), the provider of the family the class declares,
+[family::compressor](../family/compressor.md).
+
+| Function | Description |
+|---|---|
+| [compress](../mixin/compressor/compress.md) | a text compressed, taken as a `string_view` (a string or a piece of one, a `std::string`, a literal), with the options or without (static) |
+
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -104,4 +118,5 @@ Output:
 - [benchmarks](../benchmarks.md): against liblzma, and the converters' speed
 - `tests/compress/xz.cpp`: liblzma as the oracle both ways, every converter against liblzma's byte for byte;
   `tests/compress/fuzz/xz_fuzz.cpp`
+- [family::compressor](../family/compressor.md): the family it declares
 - [sgcl::compress](../README.md)

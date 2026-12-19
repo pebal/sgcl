@@ -3,14 +3,18 @@
 # sgcl::txt::collated_text
 
 ```cpp
-#include "sgcl/txt/collate.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/collate.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
-    class collated_text;
+    class collated_text
+    : public mixin::prepared_text<collated_text> {
+    public:
+        using families = sgcl::families<family::prepared_text>;
+    };
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::txt::collated_text` is a text weighed once by a [collator](../collator/README.md) and asked as often as you like
 whether a pattern is in it, counting as equal what the collator counts as equal: the counterpart, for a search by
@@ -59,7 +63,6 @@ nothing the collator looks at found nowhere — are those of [collator::find](..
 | Function | Description |
 |---|---|
 | [find](find.md) | where a pattern is found at or after a position |
-| [contains](contains.md) | checks whether a pattern is found |
 | [starts_with](starts_with.md) | checks whether the text begins with a pattern |
 | [ends_with](ends_with.md) | checks whether the text ends with a pattern |
 | [count](count.md) | the number of occurrences that do not overlap |
@@ -75,17 +78,27 @@ nothing the collator looks at found nowhere — are those of [collator::find](..
 | [at](at.md) | where in the text an element came from |
 | [empty](empty.md) | checks whether it weighed to nothing |
 
+#### From txt::mixin::prepared_text
+
+The question whose answer is the same in every text prepared once
+([mixin::prepared_text](../mixin/prepared_text/README.md)).
+
+| Function | Description |
+|---|---|
+| [contains](../mixin/prepared_text/contains.md) | checks whether a pattern is found, as a `collated_searcher` or as a string |
+
 ## Complexity
 
-Building is linear in the length of the text. A search from a byte starts by a bisection over the elements; the
-scan is linear in the rest of the text on ordinary text and the text times the pattern at worst.
+Building is linear in the length of the text. A search from a byte starts by a bisection over the elements; the scan is
+linear in the rest of the text and the pattern: a pattern of up to eight elements is walked at each place, a longer one
+found by the failure function of Knuth, Morris and Pratt over the elements, which reads each place once.
 [starts_with](starts_with.md) and [ends_with](ends_with.md) try one place.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 
@@ -111,3 +124,5 @@ Output:
 - [collated_matches](../collated_matches/README.md): every occurrence, as a range
 - [collator::find](../collator/find.md): the one-shot form, and the rules
 - [folded_text, normalized_text](../folded_text/README.md): a text folded or decomposed once
+- [family::prepared_text](../family/prepared_text.md),
+  [mixin::prepared_text](../mixin/prepared_text/README.md): the family it declares and its provider

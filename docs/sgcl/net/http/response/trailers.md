@@ -31,27 +31,27 @@ None.
 A server written by hand on a connection, its chunked answer followed by a trailer:
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
-async::task<> answer(net::listener listener) {
-    net::connection c = co_await listener.async_accept();
+async::task<> answer(net::listener l) {
+    net::connection c = co_await l.async_accept();
     vector<byte> request(4096);
-    (void)co_await c.async_read(request);
+    co_await c.async_read(request);
     co_await c.async_write("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n"
                            "Connection: close\r\n\r\n"
                            "4\r\nbuy \r\n4\r\nmilk\r\n0\r\nX-Checksum: 42\r\n\r\n");
-    (void)c.close();
+    if (auto done = c.close(); !done) println("{}", done.error().message());
 }
 
 int main() {
-    net::listener listener = net::tcp::listen("127.0.0.1:0");
-    auto answering = async::spawn(answer(listener));
-    string base = "http://127.0.0.1:" + to_string(listener.local_endpoint().port());
+    net::listener l = net::tcp::listen("127.0.0.1:0");
+    auto answering = async::spawn(answer(l));
+    string base = "http://127.0.0.1:" + to_string(l.local_endpoint().port());
 
     net::http::client web;
     net::http::response res = web.get(base + "/");

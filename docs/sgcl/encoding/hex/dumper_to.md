@@ -3,7 +3,7 @@
 # sgcl::encoding::hex::dumper_to
 
 ```cpp
-static dumper dumper_to(const io::writer& out) noexcept;
+static dumper dumper_to(const io::writer& out);
 ```
 
 A writer that writes the dump of what it is given to `out`: Go's `hex.Dumper`. A line goes out as soon as its
@@ -28,13 +28,14 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::invalid_argument` when `out` is an empty writer (default-constructed, or made of an empty stream or a null
+pointer); nothing is made.
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -42,7 +43,8 @@ int main() {
     // what goes over a wire, dumped as it goes
     encoding::hex::dumper wire = encoding::hex::dumper_to(io::stdout);
     wire.write("a line of twenty bytes");
-    wire.close();  // the short line at the end
+    // the short line at the end
+    if (auto done = wire.close(); !done) println("{}", done.error().message());
 }
 ```
 

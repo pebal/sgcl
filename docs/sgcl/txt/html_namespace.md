@@ -3,7 +3,7 @@
 # sgcl::txt::html_namespace
 
 ```cpp
-#include "sgcl/txt/html.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/html.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     enum class html_namespace : uint8_t {
@@ -26,8 +26,8 @@ integration point (`foreignObject`, `annotation-xml` of HTML) returns to HTML.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

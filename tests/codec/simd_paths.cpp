@@ -9,17 +9,29 @@
 // roads alone; this is where the two meet.
 #include <gtest/gtest.h>
 
-#include "sgcl/codec/detail/jpeg_color.h"
-#include "sgcl/codec/detail/jpeg_fdct.h"
-#include "sgcl/codec/detail/jpeg_idct.h"
-#include "sgcl/codec/detail/png_filter.h"
-#include "sgcl/codec/detail/vp8_decoder.h"
-#include "sgcl/codec/detail/vp8_yuv.h"
-#include "sgcl/codec/detail/vp8l_simd.h"
+#include <src/codec/detail/bmp_codec.h>
+#include <src/codec/detail/exr_codec.h>
+#include <src/codec/detail/exr_codecs.h>
+#include <src/codec/detail/exr_dwa.h>
+#include <src/codec/detail/hdr_codec.h>
+#include <src/codec/detail/jpeg_color.h>
+#include <src/codec/detail/jpeg_fdct.h>
+#include <src/codec/detail/jpeg_idct.h>
+#include <src/codec/detail/jpeg_idct_scaled.h>
+#include <src/codec/detail/orient.h>
+#include <src/codec/detail/png_filter.h>
+#include <src/codec/detail/vp8_decoder.h>
+#include <src/codec/detail/vp8_encoder.h>
+#include <src/codec/detail/vp8_yuv.h>
+#include <src/codec/detail/vp8l_simd.h>
+#include <sgcl/codec/detail/pixels.h>
 
 #include <algorithm>
+#include <bit>
+#include <cmath>
 #include <cstring>
 #include <random>
+#include <tuple>
 #include <vector>
 
 using namespace sgcl::codec::detail;
@@ -108,7 +120,88 @@ TEST(CodecSimd_Tests, IdctAgainstThePlainRoad) {
 #endif
 }
 
+// fuzz-fix-a 3 (fuzz 2026-10-15, codec_simd): the NEON road's test of a
+// value fitting 16 bits compared the saturated narrowing with the wrapped
+// one, which agree on x = ±2^15 + k·2^16 outside the range (−98304 wraps to
+// −32768 as it saturates): it took such blocks and made other pixels than
+// the plain road. A first pass of −24576·4 = −98304 (a column of its DC
+// alone, the fuzz input's block: the old road failed here); dequantized
+// coefficients of −6·16384 = −98304 and 197·499 = 98303 = 32767 + 2^16
+// (the old road took them as ∓2^15, whose first pass then left 16 bits and
+// the block). The vector road either leaves the block (writing nothing) or
+// makes the plain road's pixels
+TEST(CodecSimd_Tests, IdctValuesThatWrapOntoTheSaturationBound) {
+#if defined(SGCL_CODEC_NEON) || defined(SGCL_CODEC_SSE2)
+    struct Case {
+        int at;
+        int16_t coef;
+        uint16_t quant;
+    };
+    const Case cases[] = {{0, -6, 16384}, {9, 197, 499}, {2, -1, 24576}};
+    for (const auto& k : cases) {
+        int16_t coef[64] = {};
+        uint16_t quant[64];
+        for (auto& q : quant) {
+            q = 1;
+        }
+        coef[k.at] = k.coef;
+        quant[k.at] = k.quant;
+        uint8_t a[64], b[64];
+        std::memset(b, 0xAA, sizeof b);
+        idct_islow_plain(coef, quant, a, 8);
+        if (idct_islow_vector(coef, quant, b, 8)) {
+            EXPECT_EQ(std::memcmp(a, b, 64), 0) << "coefficient " << k.coef << " x quantizer " << k.quant << " at " << k.at;
+        } else {
+            uint8_t untouched[64];
+            std::memset(untouched, 0xAA, sizeof untouched);
+            EXPECT_EQ(std::memcmp(b, untouched, 64), 0);
+        }
+    }
+#else
+    GTEST_SKIP() << "the plain road only";
+#endif
+}
+
 // YCbCr to RGB: every Y, Cb and Cr, the vector road's pixels the tables'
+TEST(CodecSimd_Tests, ScaledIdctAgainstThePlainRoad) {
+#if defined(SGCL_CODEC_NEON)
+    // the reduced IDCTs of 2 and 4 (scaled decoding) in floats against the
+    // integer road of 13-bit tables: a level apart at most, where a sum
+    // falls near a half; 98% of the samples the same
+    std::mt19937_64 rng(43);
+    size_t samples = 0, apart = 0;
+    // (the dequantized coefficients of 8-bit samples, within ±2^14; past
+    // that the integer road's 13-bit tables are the coarser of the two)
+    for (const auto& [cb, qb, density] : {std::tuple{64, 64, 0.2}, std::tuple{256, 16, 0.5}, std::tuple{1023, 8, 0.3}, std::tuple{2047, 1, 1.0}}) {
+        for (int round = 0; round < 20000; ++round) {
+            int16_t coef[64];
+            uint16_t quant[64];
+            random_block(rng, coef, cb, density);
+            random_quant(rng, quant, qb);
+            for (unsigned nw : {2u, 4u}) {
+                for (unsigned nh : {2u, 4u}) {
+                    uint8_t a[4 * 5] = {}, b[4 * 5] = {};
+                    idct_scaled_plain(coef, quant, a, 5, nw, nh);
+                    idct_scaled_neon(coef, quant, b, 5, nw, nh);
+                    for (unsigned y = 0; y < nh; ++y) {
+                        for (unsigned x = 0; x < nw; ++x) {
+                            const int d = std::abs(int(a[y * 5 + x]) - int(b[y * 5 + x]));
+                            ASSERT_LE(d, 1) << cb << " " << qb << " " << nw << "x" << nh;
+                            apart += d != 0;
+                            ++samples;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    EXPECT_LT(double(apart), 0.02 * double(samples));
+    std::printf("[ scaled   ] %zu of %zu samples a level apart\n", apart, samples);
+#else
+    GTEST_SKIP() << "no vector road";
+#endif
+}
+
 TEST(CodecSimd_Tests, YccToRgbAgainstThePlainRoad) {
 #if defined(SGCL_CODEC_NEON) || defined(SGCL_CODEC_SSE2)
     uint8_t y[256], cb[256], cr[256], a[3 * 256 + 4], b[3 * 256 + 4];
@@ -739,6 +832,531 @@ TEST(CodecSimd_Tests, Vp8lPredictLeftAgainstThePlainRoad) {
                 b = a;   // a[0] is L of the first pixel
                 predict_left_run_plain(mode, a.data() + 1, top.data() + 1, n);
                 predict_left_run(mode, b.data() + 1, top.data() + 1, n);
+                ASSERT_EQ(a, b) << "mode " << mode << " n " << n << " round " << round;
+            }
+        }
+    }
+}
+
+TEST(CodecSimd_Tests, Vp8EncoderKernelsAgainstThePlainRoad) {
+    // the encoder's 4×4 DCT of the residue, its quantizer and the squared
+    // error (vp8_encoder.h)
+#if defined(SGCL_CODEC_NEON) || defined(SGCL_CODEC_SSE2)
+    std::mt19937 rng(11);
+    for (int t = 0; t < 20000; ++t) {
+        uint8_t src[64], pred[64];
+        for (int i = 0; i < 64; ++i) {
+            src[i] = uint8_t(rng());
+            pred[i] = t % 3 == 0 ? uint8_t(rng()) : uint8_t(src[i] + int(rng() % 9) - 4);
+        }
+        int16_t a[16], b[16];
+        vp8::residue_dct(src, 8, pred, 8, a);
+        vp8::residue_dct_plain(src, 8, pred, 8, b);
+        ASSERT_EQ(std::memcmp(a, b, sizeof a), 0) << t;
+        const int16_t qs[] = {4, 8, 37, 157, 314};
+        const vp8::Quantizer4 k(qs[rng() % 5], qs[rng() % 5]);
+        const int first = int(rng() % 2);
+        int16_t la[16], lb[16], da[16], db[16];
+        const int last_a = vp8::quantize(a, first, k, la, da);
+        const int last_b = vp8::quantize_plain(a, first, k, lb, db);
+        ASSERT_EQ(last_a, last_b) << t;
+        ASSERT_EQ(std::memcmp(la, lb, sizeof la), 0) << t;
+        ASSERT_EQ(std::memcmp(da, db, sizeof da), 0) << t;
+        for (int w : {4, 8}) {
+            ASSERT_EQ(vp8::sse(src, 8, pred, 8, w, 8), vp8::sse_plain(src, 8, pred, 8, w, 8));
+        }
+    }
+    uint8_t s16[16 * 16], p16[16 * 16];
+    for (int i = 0; i < 256; ++i) {
+        s16[i] = uint8_t(rng());
+        p16[i] = uint8_t(rng());
+    }
+    EXPECT_EQ(vp8::sse(s16, 16, p16, 16, 16, 16), vp8::sse_plain(s16, 16, p16, 16, 16, 16));
+    // the extremes: a full-scale residue
+    uint8_t white[16], black[16];
+    std::memset(white, 255, 16);
+    std::memset(black, 0, 16);
+    int16_t a[16], b[16];
+    vp8::residue_dct(white, 4, black, 4, a);
+    vp8::residue_dct_plain(white, 4, black, 4, b);
+    EXPECT_EQ(std::memcmp(a, b, sizeof a), 0);
+    // checkerboards of full-scale residues (the largest sums of each pass)
+    for (int pattern = 0; pattern < 1 << 16; pattern += 37) {
+        uint8_t s[16], p[16];
+        for (int i = 0; i < 16; ++i) {
+            s[i] = pattern >> i & 1 ? 255 : 0;
+            p[i] = uint8_t(255 - s[i]);
+        }
+        vp8::residue_dct(s, 4, p, 4, a);
+        vp8::residue_dct_plain(s, 4, p, 4, b);
+        ASSERT_EQ(std::memcmp(a, b, sizeof a), 0) << pattern;
+    }
+    // the quantizer at its edges: every 16-bit coefficient, the smallest and
+    // the largest steps (q = 1 wraps the 32-bit product past 32768), the
+    // DC alone, a level in the last place only, every `first`
+    std::uniform_int_distribution<int> any(-32768, 32767);
+    const int16_t steps[] = {1, 2, 3, 127, 2048, 8191, 32767};
+    for (int t = 0; t < 40000; ++t) {
+        int16_t c[16];
+        for (int i = 0; i < 16; ++i) {
+            const int kind = int(rng() % 4);
+            c[i] = int16_t(kind == 0 ? 0 : kind == 1 ? any(rng) : kind == 2 ? (rng() & 1 ? -32768 : 32767) : int(rng() % 64) - 32);
+        }
+        if (t % 7 == 0) {
+            std::memset(c, 0, sizeof c);
+            c[t % 14 == 0 ? 0 : 15] = int16_t(any(rng));
+        }
+        const vp8::Quantizer4 k(steps[rng() % 7], steps[rng() % 7]);
+        const int first = int(rng() % 2);
+        int16_t la[16], lb[16], da[16], db[16];
+        ASSERT_EQ(vp8::quantize(c, first, k, la, da), vp8::quantize_plain(c, first, k, lb, db)) << t;
+        ASSERT_EQ(std::memcmp(la, lb, sizeof la), 0) << t;
+        ASSERT_EQ(std::memcmp(da, db, sizeof da), 0) << t;
+    }
+    // the squared error at full scale, every height, unaligned rows
+    uint8_t big_a[17 * 16 + 1], big_b[17 * 16 + 1];
+    for (int i = 0; i < int(sizeof big_a); ++i) {
+        big_a[i] = uint8_t(i & 1 ? 255 : rng());
+        big_b[i] = uint8_t(i & 1 ? 0 : rng());
+    }
+    for (int w : {4, 8, 16}) {
+        for (int h = 0; h <= 16; ++h) {
+            ASSERT_EQ(vp8::sse(big_a + 1, 17, big_b, 16, w, h), vp8::sse_plain(big_a + 1, 17, big_b, 16, w, h)) << w << " " << h;
+        }
+    }
+#else
+    GTEST_SKIP() << "no vector road";
+#endif
+}
+
+// OpenEXR's ZIP/RLE predictor (exr_codecs.h): the split and delta, and the
+// prefix sum and join back, on the vector road and the plain one: every
+// length to 200 (the vector road starts at 64; its blocks of 16 and 32),
+// unaligned starts, random bytes and every byte value in runs
+TEST(CodecSimd_Tests, ExrPredictorAgainstThePlainRoad) {
+    using namespace sgcl::codec::detail::openexr;
+    std::mt19937_64 rng(83);
+    for (size_t n = 0; n <= 200; ++n) {
+        for (int round = 0; round < 8; ++round) {
+            const size_t at = size_t(round % 4);
+            std::vector<uint8_t> raw(n + at), a(n + at, 0xAA), b(n + at, 0xAA);
+            for (size_t i = 0; i < n; ++i) {
+                raw[at + i] = round < 4 ? uint8_t(rng()) : uint8_t(i * 7 + round);
+            }
+            predict_and_split(raw.data() + at, n, a.data() + at);
+            predict_and_split_portable(raw.data() + at, n, b.data() + at);
+            ASSERT_EQ(a, b) << "split " << n << " " << round;
+            std::vector<uint8_t> ja(n + at, 0x55), jb(n + at, 0x55), ta = a, tb = a;
+            unpredict_and_join(ta.data() + at, n, ja.data() + at);
+            unpredict_and_join_portable(tb.data() + at, n, jb.data() + at);
+            ASSERT_EQ(ta, tb) << "sums " << n << " " << round;
+            ASSERT_EQ(ja, jb) << "join " << n << " " << round;
+            ASSERT_TRUE(std::equal(ja.begin() + long(at), ja.end(), raw.begin() + long(at))) << n << " " << round;
+        }
+    }
+}
+
+// DWA's 8×8 inverse DCT (exr_dwa.h) on the vector road and the plain one:
+// a DC alone, the first row, sparse and full blocks, zeros of either sign
+// (NEON fuses the multiply-adds: a rounding apart at most, relative)
+TEST(CodecSimd_Tests, DwaIdctAgainstThePlainRoad) {
+#if defined(SGCL_CODEC_NEON) || defined(SGCL_CODEC_SSE2)
+    using namespace sgcl::codec::detail::openexr;
+    const DwaTables& t = dwa_tables();
+    std::mt19937_64 rng(91);
+    for (int round = 0; round < 20000; ++round) {
+        float a[64] = {}, p[64];
+        const int fill = round % 5;   // DC alone, the first row, a few, all, a negative zero below
+        for (int i = 0; i < 64; ++i) {
+            if (i == 0 || (fill == 1 && i < 8) || (fill == 2 && rng() % 8 == 0) || fill == 3) {
+                a[i] = float(int64_t(rng() % 200001) - 100000) / 64.0f;
+            }
+        }
+        if (fill == 4) {
+            a[8 + rng() % 56] = -0.0f;
+        }
+        std::memcpy(p, a, sizeof a);
+        dwa_idct(a, t.basis);
+        dwa_idct_portable(p, t.basis);
+        for (int i = 0; i < 64; ++i) {
+            ASSERT_NEAR(a[i], p[i], 1e-5f * (1.0f + std::fabs(p[i]))) << round << " " << i;
+        }
+    }
+#else
+    GTEST_SKIP() << "no vector road";
+#endif
+}
+
+// VP8L's ARGB words to RGBA and RGB bytes (vp8l_simd.h) against the formula,
+// one pixel at a time: every length to 100 (blocks of 4 and 16, tails),
+// unaligned sources and destinations, all byte values
+TEST(CodecSimd_Tests, Vp8lArgbOutAgainstOnePixelAtATime) {
+    using namespace sgcl::codec::detail::vp8l;
+    std::mt19937 rng(61);
+    for (size_t n = 0; n <= 100; ++n) {
+        for (size_t at = 0; at < 4; ++at) {
+            std::vector<uint32_t> src(n + 1);
+            for (auto& v : src) {
+                v = at == 3 ? uint32_t(rng() % 4 == 0 ? 0xffffffffu : 0u) : uint32_t(rng());
+            }
+            std::vector<uint8_t> rgba(n * 4 + at + 1, 0xAA), rgb(n * 3 + at + 1, 0xAA);
+            argb_to_rgba(src.data() + (at & 1), rgba.data() + at, n);
+            argb_to_rgb(src.data() + (at & 1), rgb.data() + at, n);
+            for (size_t i = 0; i < n; ++i) {
+                const uint32_t v = src[i + (at & 1)];
+                const uint8_t want[4] = {uint8_t(v >> 16), uint8_t(v >> 8), uint8_t(v), uint8_t(v >> 24)};
+                ASSERT_EQ(std::memcmp(rgba.data() + at + i * 4, want, 4), 0) << n << " " << at << " " << i;
+                ASSERT_EQ(std::memcmp(rgb.data() + at + i * 3, want, 3), 0) << n << " " << at << " " << i;
+            }
+            // nothing written past the end
+            ASSERT_EQ(rgba.back(), 0xAA) << n;
+            ASSERT_EQ(rgb.back(), 0xAA) << n;
+        }
+    }
+}
+
+// image's eight transforms (orient.h) on the vector road against the plain
+// one: every pixel size, sides around the blocks (2, 4, 8) and the tiles
+// (64), wide and tall
+TEST(CodecSimd_Tests, OrientAgainstThePlainRoad) {
+    using namespace sgcl::codec::detail;
+    std::mt19937 rng(67);
+    for (unsigned bytes : {1u, 2u, 3u, 4u, 6u, 8u, 12u, 16u}) {
+        for (auto [w, h] : {std::pair<size_t, size_t>{1, 1}, {2, 2}, {4, 4}, {7, 9}, {8, 8}, {9, 7}, {15, 17}, {16, 16}, {17, 33}, {64, 64}, {65, 130}, {200, 3}, {3, 200}}) {
+            std::vector<uint8_t> src(w * h * bytes), a(src.size()), b(src.size());
+            for (auto& v : src) {
+                v = uint8_t(rng());
+            }
+            for (unsigned o = 1; o <= 8; ++o) {
+                orient::apply(src.data(), w, h, bytes, o, a.data());
+                orient::apply_plain(src.data(), w, h, bytes, o, b.data());
+                ASSERT_EQ(a, b) << "bytes " << bytes << " " << w << "x" << h << " o " << o;
+            }
+        }
+    }
+}
+
+// The PNG encoder's filters and their score in one pass (png_filter.h:
+// filter_scored, score) against filter() and the plain score: every
+// filter, every bpp the encoder uses, every length to 80 and long rows,
+// unaligned rows, random bytes and the extremes (where Paeth's distances
+// tie and pc passes 255)
+TEST(CodecSimd_Tests, PngFilterScoredAgainstThePlainRoad) {
+    std::mt19937_64 rng(71);
+    for (unsigned bpp : {1u, 2u, 3u, 4u, 6u, 8u}) {
+        for (size_t n : [] {
+                 std::vector<size_t> v;
+                 for (size_t k = 0; k <= 80; ++k) {
+                     v.push_back(k);
+                 }
+                 v.insert(v.end(), {127, 128, 129, 1000, 4099});
+                 return v;
+             }()) {
+            for (int round = 0; round < 6; ++round) {
+                const size_t at = size_t(round % 3);
+                std::vector<uint8_t> x(n + at), prior(n + at), a(n + at, 0xAA), b(n + at, 0xAA);
+                for (size_t i = 0; i < n; ++i) {
+                    static const uint8_t edges[] = {0, 1, 127, 128, 129, 254, 255};
+                    x[at + i] = round < 3 ? uint8_t(rng()) : edges[rng() % 7];
+                    prior[at + i] = round < 3 ? uint8_t(rng()) : edges[rng() % 7];
+                }
+                for (uint8_t type = FilterNone; type <= FilterPaeth; ++type) {
+                    const uint64_t sa = filter_scored(type, x.data() + at, prior.data() + at, a.data() + at, n, bpp);
+                    const uint64_t sb = filter_scored_plain(type, x.data() + at, prior.data() + at, b.data() + at, n, bpp);
+                    ASSERT_EQ(a, b) << "type " << int(type) << " bpp " << bpp << " n " << n << " round " << round;
+                    ASSERT_EQ(sa, sb) << "type " << int(type) << " bpp " << bpp << " n " << n << " round " << round;
+                    ASSERT_EQ(score(a.data() + at, n), score_plain(b.data() + at, n)) << n;
+                }
+            }
+        }
+    }
+}
+
+// Radiance HDR's runs of pixels (hdr_codec.h: rgbe_to_float_run,
+// float_to_rgbe_run) against the pixel functions: every exponent (0, the
+// subnormal scales below 10, the rest), every length to 70; floats of
+// every kind (negative, NaN, infinite, past the largest RGBE, below the
+// fast form's 2^-100, ones that round up to the next exponent)
+TEST(CodecSimd_Tests, HdrRunsAgainstThePixelFunctions) {
+    using namespace sgcl::codec::detail;
+    std::mt19937_64 rng(73);
+    for (size_t n = 0; n <= 70; ++n) {
+        for (int round = 0; round < 40; ++round) {
+            std::vector<uint8_t> rgbe(4 * n);
+            for (size_t j = 0; j < n; ++j) {
+                for (int c = 0; c < 3; ++c) {
+                    rgbe[4 * j + size_t(c)] = uint8_t(rng());
+                }
+                // mostly ordinary exponents; a small one in some rounds
+                rgbe[4 * j + 3] = round % 4 == 3 ? uint8_t(rng() % 12) : uint8_t(10 + rng() % 246);
+            }
+            std::vector<float> a(3 * n, -1.0f), b(3 * n, -2.0f);
+            rgbe_to_float_run(rgbe.data(), a.data(), n);
+            for (size_t j = 0; j < n; ++j) {
+                rgbe_to_float(rgbe.data() + 4 * j, b.data() + 3 * j);
+            }
+            ASSERT_EQ(std::memcmp(a.data(), b.data(), a.size() * sizeof(float)), 0) << n << " " << round;
+            // and back, from those floats and from floats of every kind
+            std::vector<float> f = a;
+            if (round % 2) {
+                for (auto& v : f) {
+                    switch (rng() % 10) {
+                        case 0: v = -float(rng() % 1000); break;
+                        case 1: v = std::nanf(""); break;
+                        case 2: v = INFINITY; break;
+                        case 3: v = 1e38f * float(1 + rng() % 3); break;
+                        case 4: v = 0x1p-110f * float(rng() % 1000); break;
+                        case 5: v = 0.999999f * std::ldexp(1.0f, int(rng() % 40) - 20); break;
+                        default: v = std::ldexp(float(rng() % 100000) / 100000.0f, int(rng() % 60) - 30); break;
+                    }
+                }
+            }
+            for (bool planar : {true, false}) {
+                std::vector<uint8_t> x(4 * n, 0xAA), y(4 * n, 0x55);
+                float_to_rgbe_run(f.data(), n, x.data(), planar);
+                for (size_t j = 0; j < n; ++j) {
+                    uint8_t q[4];
+                    float_to_rgbe(f[3 * j], f[3 * j + 1], f[3 * j + 2], q);
+                    for (size_t c = 0; c < 4; ++c) {
+                        y[planar ? c * n + j : 4 * j + c] = q[c];
+                    }
+                }
+                ASSERT_EQ(x, y) << n << " " << round << " planar " << planar;
+            }
+        }
+    }
+}
+
+// PIZ's wavelet (exr_codecs.h): its finest level goes eight blocks at once
+// for channels of one word a sample (ox = 1); the same channel at a stride
+// of two words (ox = 2, a float channel's layout) stays on the plain road,
+// so the two layouts give the vector road and the plain one. 14-bit and
+// 16-bit arithmetic, every side to 40 and some longer, and back
+TEST(CodecSimd_Tests, PizWaveletAgainstThePlainRoad) {
+    using namespace sgcl::codec::detail::openexr;
+    std::mt19937_64 rng(79);
+    std::vector<std::pair<size_t, size_t>> sides;
+    for (size_t nx = 1; nx <= 40; ++nx) {
+        sides.push_back({nx, 1 + rng() % 40});
+    }
+    sides.insert(sides.end(), {{64, 64}, {100, 3}, {3, 100}, {257, 9}, {1, 1}, {16, 2}, {17, 2}});
+    for (auto [nx, ny] : sides) {
+        for (uint16_t mx : {uint16_t(0x3fff), uint16_t(0xffff)}) {
+            for (int round = 0; round < 4; ++round) {
+                std::vector<uint16_t> one(nx * ny), two(2 * nx * ny, 0x5a5a);
+                for (size_t i = 0; i < one.size(); ++i) {
+                    one[i] = round == 3 ? uint16_t(rng() & 1 ? 0 : mx) : uint16_t(rng() % (size_t(mx) + 1));
+                    two[2 * i] = one[i];
+                }
+                const std::vector<uint16_t> orig = one;
+                wav2_encode(one.data(), nx, 1, ny, nx, mx);
+                wav2_encode(two.data(), nx, 2, ny, 2 * nx, mx);
+                for (size_t i = 0; i < one.size(); ++i) {
+                    ASSERT_EQ(one[i], two[2 * i]) << "encode " << nx << "x" << ny << " mx " << mx << " at " << i;
+                }
+                wav2_decode(one.data(), nx, 1, ny, nx, mx);
+                wav2_decode(two.data(), nx, 2, ny, 2 * nx, mx);
+                for (size_t i = 0; i < one.size(); ++i) {
+                    ASSERT_EQ(one[i], two[2 * i]) << "decode " << nx << "x" << ny << " mx " << mx << " at " << i;
+                    ASSERT_EQ(two[2 * i + 1], 0x5a5a);
+                }
+                ASSERT_EQ(one, orig) << nx << "x" << ny;
+            }
+        }
+    }
+}
+
+// DWA's 8×8 forward DCT (exr_dwa.h) on the vector road against the plain
+// one: the same products in the same order, so the same floats (bit for
+// bit; the zeros' signs aside)
+TEST(CodecSimd_Tests, DwaFdctAgainstThePlainRoad) {
+    using namespace sgcl::codec::detail::openexr;
+    const DwaTables& t = dwa_tables();
+    std::mt19937_64 rng(97);
+    for (int round = 0; round < 20000; ++round) {
+        float a[64], p[64];
+        for (int i = 0; i < 64; ++i) {
+            a[i] = round % 3 == 0 ? float(int(rng() % 2001) - 1000) / 400.0f : float(int64_t(rng() % 2000001) - 1000000) / 1024.0f;
+        }
+        std::memcpy(p, a, sizeof a);
+        dwa_fdct(a, t.basis, t.basis_t);
+        dwa_fdct_portable(p, t.basis);
+        for (int i = 0; i < 64; ++i) {
+            ASSERT_EQ(a[i] + 0.0f, p[i] + 0.0f) << round << " " << i;
+        }
+    }
+}
+
+// The EXR encoder's line split into channels (exr_codec.h: split_line) on
+// the vector road against the plain one: 16- and 32-bit samples, 3 and 4
+// channels in every order, every width to 40
+TEST(CodecSimd_Tests, ExrSplitLineAgainstThePlainRoad) {
+    using namespace sgcl::codec::detail::openexr;
+    std::mt19937_64 rng(101);
+    unsigned order[4] = {0, 1, 2, 3};
+    for (uint32_t nx = 0; nx <= 40; ++nx) {
+        for (unsigned nch : {3u, 4u}) {
+            for (int round = 0; round < 6; ++round) {
+                std::shuffle(order, order + nch, rng);
+                if (nch == 3 && std::find(order, order + 3, 3u) != order + 3) {
+                    std::sort(order, order + 4);
+                }
+                std::vector<uint8_t> src(size_t(nx) * nch * 4 + 1), a(src.size() + 8, 0xAA), b(src.size() + 8, 0xAA);
+                for (auto& v : src) {
+                    v = uint8_t(rng());
+                }
+                ASSERT_EQ(split_line<uint16_t>(src.data(), nx, nch, order, a.data()) - a.data(), split_line_plain<uint16_t>(src.data(), nx, nch, order, b.data()) - b.data());
+                ASSERT_EQ(a, b) << "16-bit " << nx << " " << nch;
+                ASSERT_EQ(split_line<uint32_t>(src.data(), nx, nch, order, a.data()) - a.data(), split_line_plain<uint32_t>(src.data(), nx, nch, order, b.data()) - b.data());
+                ASSERT_EQ(a, b) << "32-bit " << nx << " " << nch;
+            }
+        }
+    }
+}
+
+namespace {
+    // converter(S, D) (the table, with its hand kernels) against the
+    // template it stands for, both transfers, every length to 70,
+    // unaligned rows, random bytes and the extremes
+    template<sgcl::codec::pixel_format S, sgcl::codec::pixel_format D>
+    void convert_against_template(std::mt19937_64& rng) {
+        using namespace sgcl::codec::detail;
+        constexpr size_t sb = bytes_per_pixel(S), db = bytes_per_pixel(D);
+        for (size_t n = 0; n <= 70; ++n) {
+            for (int round = 0; round < 6; ++round) {
+                const size_t at = size_t(round % 3);
+                std::vector<std::byte> src(n * sb + at), a(n * db + at + 1, std::byte{0xAA}), b(n * db + at + 1, std::byte{0xAA});
+                for (auto& v : src) {
+                    v = std::byte(round < 3 ? uint8_t(rng()) : uint8_t(rng() & 1 ? 255 : 0));
+                }
+                for (auto t : {sgcl::codec::transfer::srgb, sgcl::codec::transfer::linear}) {
+                    converter(S, D, t)(src.data() + at, a.data() + at, n);
+                    convert_pixels<S, D, false>(src.data() + at, b.data() + at, n);
+                    ASSERT_EQ(a, b) << int(S) << " -> " << int(D) << " n " << n << " round " << round;
+                }
+            }
+        }
+    }
+}
+
+TEST(CodecSimd_Tests, PixelConversionsAgainstTheTemplate) {
+    using pf = sgcl::codec::pixel_format;
+    std::mt19937_64 rng(103);
+    convert_against_template<pf::gray8, pf::rgba8>(rng);
+    convert_against_template<pf::gray8, pf::rgb8>(rng);
+    convert_against_template<pf::rgba8, pf::gray8>(rng);
+    convert_against_template<pf::rgb8, pf::gray8>(rng);
+    convert_against_template<pf::rgba8, pf::gray_alpha8>(rng);
+    convert_against_template<pf::rgb8, pf::rgba8>(rng);
+    convert_against_template<pf::rgba16, pf::rgba8>(rng);
+    convert_against_template<pf::rgb16, pf::rgb8>(rng);
+    convert_against_template<pf::gray_alpha16, pf::gray_alpha8>(rng);
+    convert_against_template<pf::gray16, pf::gray8>(rng);
+    convert_against_template<pf::rgba_f16, pf::rgba_f32>(rng);
+    convert_against_template<pf::rgb_f16, pf::rgb_f32>(rng);
+    convert_against_template<pf::rgba_f32, pf::rgba_f16>(rng);
+    convert_against_template<pf::rgb_f32, pf::rgb_f16>(rng);
+}
+
+// Half floats through the conversion table: every one of the 65536 halves
+// to floats, and floats around every rounding boundary of the halves (each
+// half's bits shifted up, ±1 and ±2^12 ulp: ties, the subnormal range, the
+// overflow to infinity), NaN payloads and infinities back, against the
+// pixel functions (on x86-64 with the wide gate open the F16C kernels against
+// the portable bit forms, otherwise the SSE2 or NEON ones)
+TEST(CodecSimd_Tests, HalfFloatBatchesAgainstThePixelFunctions) {
+    using namespace sgcl::codec::detail;
+    using pf = sgcl::codec::pixel_format;
+    std::vector<uint16_t> halves(65536);
+    for (uint32_t h = 0; h < 65536; ++h) {
+        halves[h] = uint16_t(h);
+    }
+    std::vector<float> f(65536);
+    converter(pf::rgba_f16, pf::rgba_f32)(reinterpret_cast<const std::byte*>(halves.data()), reinterpret_cast<std::byte*>(f.data()), 16384);
+    for (uint32_t h = 0; h < 65536; ++h) {
+        ASSERT_EQ(std::bit_cast<uint32_t>(f[h]), std::bit_cast<uint32_t>(half_to_float(uint16_t(h)))) << h;
+    }
+    std::vector<float> in;
+    for (uint32_t h = 0; h < 0x8000; ++h) {
+        const uint32_t up = std::bit_cast<uint32_t>(half_to_float(uint16_t(h)));
+        for (int64_t d : {-4096, -4095, -1, 0, 1, 4095, 4096}) {
+            const uint32_t b = uint32_t(int64_t(up) + d);
+            in.push_back(std::bit_cast<float>(b));
+            in.push_back(std::bit_cast<float>(b | 0x80000000u));
+        }
+    }
+    for (uint32_t b : {0x7f800000u, 0x7f800001u, 0x7fc00000u, 0x7fffffffu, 0x7fa5a5a5u, 0x477ff000u, 0x477fefffu, 0x38800000u, 0x387fffffu, 0x00000001u}) {
+        in.push_back(std::bit_cast<float>(b));
+        in.push_back(std::bit_cast<float>(b | 0x80000000u));
+    }
+    while (in.size() % 4) {
+        in.push_back(0.0f);
+    }
+    std::vector<uint16_t> out(in.size());
+    converter(pf::rgba_f32, pf::rgba_f16)(reinterpret_cast<const std::byte*>(in.data()), reinterpret_cast<std::byte*>(out.data()), in.size() / 4);
+    for (size_t i = 0; i < in.size(); ++i) {
+        ASSERT_EQ(out[i], float_to_half(in[i])) << std::hex << std::bit_cast<uint32_t>(in[i]);
+    }
+}
+
+// BMP's 24-bit rows, B and R swapped (bmp_codec.h: swap_rb24): the
+// dispatching entry and, where the processor has SSSE3, the PSHUFB loop
+// itself against the plain road; every length to 80, unaligned rows
+TEST(CodecSimd_Tests, BmpSwapAgainstThePlainRoad) {
+    using namespace sgcl::codec::detail;
+    std::mt19937_64 rng(107);
+    for (size_t n = 0; n <= 80; ++n) {
+        for (size_t at = 0; at < 3; ++at) {
+            std::vector<uint8_t> src(3 * n + at), a(3 * n + at + 1, 0xAA), b(3 * n + at + 1, 0xAA);
+            for (auto& v : src) {
+                v = uint8_t(rng());
+            }
+            swap_rb24(src.data() + at, a.data() + at, n);
+            swap_rb24_plain(src.data() + at, b.data() + at, n);
+            ASSERT_EQ(a, b) << n << " " << at;
+#if defined(__x86_64__) && (defined(__clang__) || defined(__GNUC__)) && !defined(SGCL_CODEC_PORTABLE)
+            if (__builtin_cpu_supports("ssse3")) {
+                std::vector<uint8_t> c(a.size(), 0xAA);
+                const size_t done = swap_rb24_ssse3(src.data() + at, c.data() + at, n);
+                ASSERT_LE(done, n);
+                swap_rb24_plain(src.data() + at + 3 * done, c.data() + at + 3 * done, n - done);
+                ASSERT_EQ(c, b) << n << " " << at;
+                ASSERT_TRUE(n < 6 || done > 0) << n;
+            }
+#endif
+        }
+    }
+}
+
+// The VP8L encoder's residuals (vp8l_simd.h: residuals) on the vector road
+// against the plain one: every mode, every run length to 40, random pixels
+// and pixels of extremes (Select's sums tie, the clamps act)
+TEST(CodecSimd_Tests, Vp8lResidualsAgainstThePlainRoad) {
+    using namespace sgcl::codec::detail::vp8l;
+    std::mt19937_64 rng(109);
+    for (unsigned mode = 0; mode < 14; ++mode) {
+        for (size_t n = 0; n <= 40; ++n) {
+            for (int round = 0; round < 200; ++round) {
+                auto pixel = [&] {
+                    if (round % 3 == 0) {
+                        uint32_t v = 0;
+                        for (int c = 0; c < 4; ++c) {
+                            static const uint8_t edges[] = {0, 1, 127, 128, 254, 255};
+                            v |= uint32_t(edges[rng() % 6]) << (8 * c);
+                        }
+                        return v;
+                    }
+                    return uint32_t(rng());
+                };
+                std::vector<uint32_t> top(n + 2), cur(n + 1), a(n + 1, 0xAAAAAAAAu), b(n + 1, 0xAAAAAAAAu);
+                for (auto& x : top) {
+                    x = pixel();
+                }
+                for (auto& x : cur) {
+                    x = pixel();
+                }
+                residuals(mode, cur.data() + 1, top.data() + 1, a.data(), n);
+                residuals_plain(mode, cur.data() + 1, top.data() + 1, b.data(), n);
                 ASSERT_EQ(a, b) << "mode " << mode << " n " << n << " round " << round;
             }
         }

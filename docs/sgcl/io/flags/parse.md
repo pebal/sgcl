@@ -17,12 +17,14 @@ Reads a command line into the variables of the flags, and the arguments after th
 2. The arguments given, without the program's name: Go's `FlagSet.Parse` with `ContinueOnError`. Nothing is printed
    and the process runs on; the result says what came of it.
 
-Beyond Go: the variables of the environment named by [flag_options](../flag_options.md) are read first and the
-command line wins over them; a required flag that neither gave refuses the command line (`flag is required: -port`);
-a token of one-letter bools that is no flag's name is the bools combined (`-vx`); and when commands were added
-([add_command](add_command.md)), the first argument after the flags that names one hands the rest to it, a name that
-is none is refused (`unknown command: x`) unless the description has a positional list, and the command's `-h` and
-errors print the command's usage.
+Beyond Go: the variables of the environment named by [flag_options](../flag_options.md) give the flags the command
+line left out, read after it, so that the command line wins for a list as for a value and a value of the environment
+that does not parse fails only when it would be used; a required flag that neither gave refuses the command line
+(`flag is required: -port`); a token of one-letter bools that is no flag's name is the bools combined (`-vx`); and
+when commands were added ([add_command](add_command.md)), the first argument after the flags that names one hands the
+rest to it (not after `--`, past which every argument is a positional one), a name that is none is refused
+(`unknown command: x`) unless the description has a positional list, and the command's `-h` and errors print the
+command's usage, before the parent's required flags are checked.
 
 The variables before a refused argument are set, as in Go; the variable of a value refused keeps what it held (Go's
 `Set` stores what `strconv` returned, 0 or the type's limit, before it fails).
@@ -48,15 +50,15 @@ Linear in the number of arguments times the number of flags.
 ## Exceptions
 
 - What `T::parse` of a flag of a type of the program's throws.
-- (1) `std::system_error` when the standard error is non-blocking and the thread of the reactor cannot be made for
-  the message.
+- (1) `std::system_error` when the standard error is served by the reactor (non-blocking, and on macOS not a FIFO or
+  pipe) and the thread of the reactor cannot be made for the message.
 
 ## Example
 
 The program's own command line: run with no arguments, the defaults stay.
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -84,7 +86,7 @@ Run as `serve -port 9090 -v a.txt b.txt`, the same program prints `port 9090, ve
 made in the program:
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -119,7 +121,7 @@ serves the files named
 A command line refused, without ending the process:
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

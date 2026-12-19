@@ -3,15 +3,18 @@
 # sgcl::concurrent::stack\<T\>
 
 ```cpp
-#include "sgcl/concurrent/stack.h"   // or "sgcl/concurrent.h"
+#include <sgcl/concurrent/stack.h>   // or <sgcl/concurrent.h>
 
 namespace sgcl::concurrent {
     template<class T>
-    class stack;
+    class stack {
+    public:
+        using families = sgcl::families<family::queue<T>>;
+    };
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::concurrent::stack<T>` is a lock-free LIFO stack shared by any number of threads: the Treiber stack, one
 atomic word for the head and a compare-exchange to push or pop, written as it is written for a runtime with a
@@ -95,9 +98,9 @@ sixteen threads; without it, sixteen threads at one word spent 607
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -143,3 +146,4 @@ Output:
 - [benchmarks/concurrent/lockfree_stack.cpp](../../../../benchmarks/concurrent/lockfree_stack.cpp): the same
   structure written by hand
 - [README: Lock-free containers](../README.md#lock-free-containers)
+- [concurrent::family::queue](../family/queue.md): the family of the queues

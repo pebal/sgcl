@@ -6,7 +6,9 @@
 string password() const noexcept;
 ```
 
-The password, escaped as the URL writes it. Go keeps it in `URL.User`.
+The password, escaped as the URL writes it. Go keeps it in `URL.User`. It is the program's text: the mail and small
+clients — imap, pop3, smtp, mqtt, nats, ldap, webdav, amqp — decode a `user:password@` of a URL straight into a
+[crypto::secret_text](../../crypto/secret_text/README.md) and keep no string of it in their states.
 
 ## Parameters
 
@@ -27,8 +29,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

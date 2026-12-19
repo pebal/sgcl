@@ -5,7 +5,7 @@
 //------------------------------------------------------------------------------
 // thread: std::thread's interface, the callable and the arguments in a
 // managed node of their own, followed by the collector.
-#include "tests/types.h"
+#include <tests/types.h>
 
 using namespace sgcl::async;
 
@@ -39,13 +39,6 @@ namespace {
         void operator()() const {}
         tracked_ptr<Node> node;
     };
-
-    SGCL_ALWAYS_INLINE void settle() {
-        collector::clear_stack();
-        for (int i = 0; i < 3; ++i) {
-            collector::force_collect(true);
-        }
-    }
 }
 
 // The captured pointer is the object's only reference once the frame
@@ -63,12 +56,12 @@ TEST(Thread_Tests, ACapturedTrackedPtrKeepsItsObject) {
             seen = node->value;
         });
     });
-    settle();                                                 // nothing on this stack points at the node now
+    settle_heap();                                            // nothing on this stack points at the node now
     EXPECT_EQ(Node::alive.load(), 1);
     collected.count_down();
     t.join();
     EXPECT_EQ(seen, 7);
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), 0);                          // the closure died with the call, the node with it
 }
 
@@ -82,12 +75,12 @@ TEST(Thread_Tests, ArgumentsGoToTheNodeToo) {
         tracked_ptr node = make_tracked<Node>(3);
         t = thread(Counted(node), &out, &go);
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), 1);                          // held by the callable in the node, the thread waiting
     go.count_down();
     t.join();
     EXPECT_EQ(out, 3);
-    settle();
+    settle_heap();
     EXPECT_EQ(Counted::alive.load(), 0);
     EXPECT_EQ(Node::alive.load(), 0);
 }
@@ -99,7 +92,7 @@ TEST(Thread_Tests, ACopyThatThrowsLeavesNothingBehind) {
         f.node = make_tracked<Node>(1);
         EXPECT_THROW(thread{f}, std::runtime_error);
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), 0);
 }
 
@@ -181,7 +174,7 @@ namespace {
             p->next = head;
             head = p;
         }
-        collector::force_collect(false);
+        collector::force_collect(true);
         int i = count;
         for (auto p = head; p; p = p->next) {
             --i;

@@ -3,10 +3,15 @@
 # sgcl::io::standard_stream
 
 ```cpp
-#include "sgcl/io/os.h"   // or "sgcl/io.h"
+#include <sgcl/io/os.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
-    class standard_stream;
+    class standard_stream final
+    : public mixin::reader<standard_stream>
+    , public mixin::writer<standard_stream> {
+    public:
+        using families = sgcl::families<family::reader, family::writer>;
+    };
 
     inline standard_stream stdin(0, "stdin");
     inline standard_stream stdout(1, "stdout");
@@ -24,7 +29,8 @@ carries [mixin::reader](../mixin/reader/README.md) and [mixin::writer](../mixin/
 
 The descriptor's flags are left as they are. A terminal, a redirected file and a pipe from the shell, which are
 blocking, have their asynchronous operations run on the [blocking pool](../../async/spawn_blocking.md); a descriptor the
-parent made non-blocking is served by the [reactor](../../async/readable.md).
+parent made non-blocking is served by the [reactor](../../async/readable.md), but on macOS a non-blocking FIFO or pipe
+by the pool, its calls waiting in the call, as [from_fd](../from_fd.md) serves it.
 
 `<cstdio>` defines `stdin`, `stdout` and `stderr` as macros for its `FILE` streams. `os.h` removes the macros and,
 where a macro named another variable (macOS: `__stdinp`, `__stdoutp`, `__stderrp`), binds the C streams under the
@@ -34,9 +40,10 @@ where the variable carries the name already (glibc), the removal alone does it. 
 
 ## Rules
 
-- The three objects are the streams; a `standard_stream` is neither copied nor moved. A stream is passed by
-  reference, which an [io::reader](../reader/README.md) or an [io::writer](../writer/README.md) holds as a reference: the objects live
-  as long as the process.
+- The three objects are the streams; a `standard_stream` is neither copied nor moved. A stream is passed as it
+  stands, and an [io::reader](../reader/README.md) or an [io::writer](../writer/README.md) binds it as the process's
+  stream, with no owner: the objects live as long as the process. They declare a reader and a writer, and no closer:
+  no value closes them.
 - What takes a [file](../file/README.md) is given [file()](file.md): a child's standard stream shared with
   the program's (`cmd.out = io::stdout.file()`).
 
@@ -51,7 +58,7 @@ where the variable carries the name already (glibc), the removal alone does it. 
 | [fd](fd.md) | the descriptor |
 | [is_terminal](is_terminal.md) | checks whether the descriptor is a terminal |
 
-#### From mixin::reader
+#### From io::mixin::reader
 
 | Function | Description |
 |---|---|
@@ -60,7 +67,7 @@ where the variable carries the name already (glibc), the removal alone does it. 
 | [read_all_text, async_read_all_text](../mixin/reader/read_all_text.md) | reads to the end, as text |
 | [copy_to, async_copy_to](../mixin/reader/copy_to.md) | copies to the end into a writer |
 
-#### From mixin::writer
+#### From io::mixin::writer
 
 | Function | Description |
 |---|---|
@@ -70,13 +77,13 @@ where the variable carries the name already (glibc), the removal alone does it. 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::stdout.write("to the standard output\n");
-    (void)io::stderr.write("to the standard error\n");
+    io::stdout.write("to the standard output\n");
+    io::stderr.write("to the standard error\n");
     auto input = io::stdin.read_all_text();
     println("{} bytes on the standard input", input ? input->size() : 0);
 }

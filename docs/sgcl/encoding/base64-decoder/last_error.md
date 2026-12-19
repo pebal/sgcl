@@ -3,7 +3,7 @@
 # sgcl::encoding::base64::decoder::last_error
 
 ```cpp
-const optional<error>& last_error() const noexcept;
+const optional<error>& last_error() const;
 ```
 
 Why the decoder's reads fail: the [error](../error/README.md) of the text, with its code and its offset in the text, or,
@@ -25,13 +25,13 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -57,5 +57,5 @@ offset 4: invalid character 0x0A
 ## See also
 
 - [read, async_read](read.md): the reads that fail
-- [lenient](../base64/lenient.md): a codec that takes the line ending
+- [lenient](../mixin/binary_text/lenient.md): a codec that takes the line ending
 - [sgcl::encoding::base64::decoder](README.md)

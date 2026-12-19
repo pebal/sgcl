@@ -6,7 +6,7 @@
 expected<uint32_t, io::error> append(const string& mailbox, const string& message, const vector<string>& flags = {},    // (1)
                                      const optional<time::datetime>& date = nullopt) const;
 async::task<expected<uint32_t, io::error>> async_append(string mailbox, string message, vector<string> flags = {},      // (2)
-                                                        optional<time::datetime> date = nullopt) const noexcept;
+                                                        optional<time::datetime> date = nullopt) const;
 ```
 
 Sends APPEND: a message added to a mailbox, with its flags and its internal date. The message goes as a literal
@@ -37,16 +37,17 @@ One round trip.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task is
+  made.
 - (1) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- (2) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/imap.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/imap.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -55,16 +56,17 @@ int main() {
     mail.add_user("alice", "secret");
     net::imap::server srv;
     srv.backend = mail;
-    net::listener listener = net::tcp::listen("127.0.0.1:0");
-    auto serving = async::spawn(srv.async_serve(listener));
+    net::listener l = net::tcp::listen("127.0.0.1:0");
+    auto serving = async::spawn(srv.async_serve(l));
 
     net::imap::client::options o;
     o.user = "alice";
     o.password = "secret";
     o.security = net::imap::security::none;   // the loopback, no TLS
-    string address = "127.0.0.1:" + to_string(listener.local_endpoint().port());
+    string address = "127.0.0.1:" + to_string(l.local_endpoint().port());
     net::imap::client session = net::imap::client::connect(address, o);
-    uint32_t uid = session.append("INBOX", "Subject: draft\r\n\r\nTo be written.\r\n", {net::imap::flag::draft});
+    uint32_t uid = session.append("INBOX", "Subject: draft\r\n\r\nTo be written.\r\n",
+                                  {net::imap::flag::draft});
     println("{}", uid);
     session.select("INBOX");
     println("{}", (*session.fetch(uid))[0].flags);

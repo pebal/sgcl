@@ -7,9 +7,10 @@ static asn1 set(std::initializer_list<asn1> elements) noexcept;    // (1)
 static asn1 set(const vector<asn1>& elements) noexcept;            // (2)
 ```
 
-A SET (or SET OF) of the elements in DER's order (X.690 §11.6): by their encodings compared as octet
-strings, the shorter padded with zeros at its end — what Go's `Marshal` writes of a SET OF, and what a signature
-over X.509's attributes and CMS's signed attributes is computed on. An [asn1()](asn1.md) among them is left out.
+A SET of the elements in DER's order (X.690 §10.3, X.680 §8.6): a SET's components, whose tags all differ, by
+their tags — the universal class first, then application, context-specific and private, each by its number. Elements
+with a tag given twice, which no SET has, are a SET OF and go by their encodings, as [set_of](set_of.md) orders
+them. An [asn1()](asn1.md) among them is left out.
 
 1. Of a list written out.
 2. Of a [vector](../../core/vector/README.md) made in a loop.
@@ -26,7 +27,7 @@ The element.
 
 ## Complexity
 
-Linearithmic in the count of the elements, linear in their bytes.
+Linearithmic in the count of the elements; a comparison of two encodings linear in the shorter.
 
 ## Exceptions
 
@@ -35,14 +36,16 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    encoding::asn1 s = encoding::asn1::set({encoding::asn1::integer(300), encoding::asn1::integer(2),
-                                            encoding::asn1::integer(-1), encoding::asn1::boolean(true)});
+    encoding::asn1 tagged = encoding::asn1::implicit_tag(1, encoding::asn1::integer(7));
+    encoding::asn1 version = encoding::asn1::explicit_tag(0, encoding::asn1::integer(5));
+    encoding::asn1 s = encoding::asn1::set({tagged, version, encoding::asn1::boolean(true)});
+    println(encoding::hex::encode(s.bytes()));
     print(s.to_string());
 }
 ```
@@ -50,14 +53,16 @@ int main() {
 Output:
 
 ```text
+310b0101ffa003020105810107
 SET
   BOOLEAN true
-  INTEGER 2
-  INTEGER -1
-  INTEGER 300
+  [0]
+    INTEGER 5
+  [1] (1 byte) 07
 ```
 
 ## See also
 
+- [set_of](set_of.md): a SET OF, by the encodings
 - [sequence](sequence.md): in the order given
 - [sgcl::encoding::asn1](README.md)

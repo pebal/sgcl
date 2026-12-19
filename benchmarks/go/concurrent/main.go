@@ -11,7 +11,10 @@
 //   concurrent chan [threads=4] [capacity=64] [n=200000]
 //   concurrent bcast [subscribers=1] [capacity=1024] [n=1000000]
 //   concurrent pqueue [threads=4] [mode=mixed] [n=200000] [prefill=0]
-//   concurrent intern [threads=4] [distinct=1000] [n=1000000]
+//   concurrent intern [threads=4] [distinct=1000] [n=1000000] [length=0]
+//   concurrent counter [threads=8] [n=10000000]   (every goroutine adds 1 n times to one atomic.Int64: Go has no striped counter)
+//   concurrent uiter [threads=4] [keys=100000] [calls=1000] [drain=20000]   (sync.Map after its elements are deleted: the first element, emptiness, churn, iteration, the drain, Clear, a wave)
+//   concurrent <wmap_churn|wset_churn> [threads=4] [window=1024] [n=1000000]   (the weak containers' churn of benchmarks/concurrent/concurrent.cpp: Go's library has no weak map; sync.Map keyed by weak.Pointer, each object's cleanup deleting its entry, an erasure stopping it)
 // pqueue is container/heap under a sync.Mutex (Go's library has no
 // concurrent priority queue): every thread pushes a pseudo-random
 // priority and pops the least, n times. intern is unique.Make on strings
@@ -37,12 +40,15 @@ import (
 	"math/rand/v2"
 	"os"
 	"runtime"
+	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"unique"
 	"sync/atomic"
 	"syscall"
 	"time"
+	"weak"
 )
 
 type item struct {
@@ -535,11 +541,15 @@ func (q *pqueue) pop() int64 {
 	return heap.Pop(&q.h).(*item).value
 }
 
-// intern: unique.Make on the strings of a pool, n per thread
-func runIntern(threads int, distinct int, n int64) {
+// intern: unique.Make on the strings of a pool, n per thread; length pads
+// every string with 'x' to that many characters (0: as they are)
+func runIntern(threads int, distinct int, n int64, length int) {
 	pool := make([]string, distinct)
 	for i := range pool {
 		pool[i] = "key" + strconv.Itoa(i) + "-value"
+		if len(pool[i]) < length {
+			pool[i] += strings.Repeat("x", length-len(pool[i]))
+		}
 	}
 	var wg sync.WaitGroup
 	t0 := time.Now()
@@ -564,7 +574,79 @@ func runIntern(threads int, distinct int, n int64) {
 	wg.Wait()
 	wall := time.Since(t0).Seconds()
 	ops := float64(n) * float64(threads)
-	fmt.Printf("intern threads=%d distinct=%d ns/op=%.1f ops/s=%.0f wall=%.2fs cpu=%.2fs\n", threads, distinct, wall*1e9/ops, ops/wall, wall, cpuSeconds())
+	fmt.Printf("intern threads=%d distinct=%d length=%d ns/op=%.1f ops/s=%.0f wall=%.2fs cpu=%.2fs\n", threads, distinct, length, wall*1e9/ops, ops/wall, wall, cpuSeconds())
+}
+
+// wmap_churn, wset_churn: every goroutine keeps a window of live objects;
+// a step makes an object and enters it, looks it up and an older one of the
+// window, and lets the window's oldest go: deleted by the object one step
+// in four, after a lookup one in four, left to die the other two (its
+// cleanup deletes its entry). The entry keeps the cleanup, stopped at an
+// erasure, which sgcl's weak containers have no counterpart of; a set's
+// entry is the same as a map's (no value of its own in Go's sync.Map)
+type wentry struct {
+	value   int64
+	cleanup runtime.Cleanup
+}
+
+func runWchurn(what string, threads int, window int64, n int64) {
+	var m sync.Map
+	var wg sync.WaitGroup
+	t0 := time.Now()
+	for t := 0; t < threads; t++ {
+		wg.Add(1)
+		go func(t int) {
+			defer wg.Done()
+			ring := make([]*item, window)
+			x := uint64(88172645463325252) + uint64(t)
+			var sum int64
+			for i := int64(0); i < n; i++ {
+				x ^= x << 13
+				x ^= x >> 7
+				x ^= x << 17
+				slot := &ring[i%window]
+				if *slot != nil {
+					k := weak.Make(*slot)
+					switch i & 3 {
+					case 0:
+						if v, ok := m.LoadAndDelete(k); ok {
+							v.(*wentry).cleanup.Stop()
+							sum++
+						}
+					case 1:
+						if v, ok := m.Load(k); ok {
+							m.Delete(k)
+							v.(*wentry).cleanup.Stop()
+							sum++
+						}
+					}
+				}
+				o := &item{value: i}
+				*slot = o
+				k := weak.Make(o)
+				e := &wentry{value: i}
+				e.cleanup = runtime.AddCleanup(o, func(k weak.Pointer[item]) { m.Delete(k) }, k)
+				if _, loaded := m.LoadOrStore(k, e); !loaded {
+					sum++
+				}
+				if _, ok := m.Load(weak.Make(o)); ok {
+					sum++
+				}
+				if older := ring[x%uint64(window)]; older != nil {
+					if _, ok := m.Load(weak.Make(older)); ok {
+						sum++
+					}
+				}
+			}
+			if sum == -1 {
+				fmt.Print("?")
+			}
+		}(t)
+	}
+	wg.Wait()
+	wall := time.Since(t0).Seconds()
+	ops := float64(n) * float64(threads)
+	fmt.Printf("%s threads=%d window=%d ns/op=%.1f ops/s=%.0f wall=%.2fs cpu=%.2fs\n", what, threads, window, wall*1e9/ops, ops/wall, wall, cpuSeconds())
 }
 
 func runContainer(what string, c container, threads int, mode string, n int64, prefill int64) {
@@ -611,6 +693,106 @@ func runContainer(what string, c container, threads int, mode string, n int64, p
 		ops *= 2
 	}
 	fmt.Printf("%s threads=%d mode=%s prefill=%d ns/op=%.1f ops/s=%.0f wall=%.2fs cpu=%.2fs\n", what, threads, mode, prefill, wall*1e9/ops, ops/wall, wall, cpuSeconds())
+}
+
+// One stack per line of 128 bytes; an array of 64 of them is 8 KB, an
+// object of its own size class, which Go's allocator places at the start
+// of a page of 8 KB (after its 8-byte header): stack k lies at line k of a
+// 4 KB-aligned block, as the C++ program's offsets do
+type stackSlot struct {
+	s stack
+	_ [120]byte
+}
+
+const spreadLines = 8
+
+// stack: the loops of runContainer with the head at 8 line offsets in
+// turn, n / 8 per goroutine at each (benchmarks/line_spread.h, DESIGN
+// 810); ns/op is the median over the offsets, slow the mean of the
+// slowest two
+func runStack(threads int, mode string, n int64) {
+	pairs := mode == "pairs"
+	slots := new([64]stackSlot)
+	per := n / spreadLines
+	if per < 1 {
+		per = 1
+	}
+	starts := make([]time.Time, threads)
+	ends := make([]time.Time, threads)
+	ops := float64(per) * float64(threads)
+	if !pairs {
+		ops *= 2
+	}
+	var ns []float64
+	wall := 0.0
+	for k := 0; k <= spreadLines; k++ { // k == 0: the warm-up, at the first offset
+		line := 0
+		if k > 0 {
+			line = k - 1
+		}
+		c := &slots[line].s
+		var wg sync.WaitGroup
+		for t := 0; t < threads; t++ {
+			wg.Add(1)
+			go func(t int) {
+				defer wg.Done()
+				starts[t] = time.Now()
+				var sum int64
+				if !pairs {
+					for i := int64(0); i < per; i++ {
+						c.push(i)
+						sum += c.pop()
+					}
+				} else if t%2 == 0 {
+					for i := int64(0); i < per; i++ {
+						c.push(i)
+					}
+				} else {
+					for i := int64(0); i < per; {
+						v := c.pop()
+						if v >= 0 {
+							sum += v
+							i++
+						} else {
+							runtime.Gosched()
+						}
+					}
+				}
+				if sum == -1 {
+					fmt.Print("?")
+				}
+				ends[t] = time.Now()
+			}(t)
+		}
+		wg.Wait()
+		c.head.Store(nil)
+		first, last := starts[0], ends[0]
+		for t := 1; t < threads; t++ {
+			if starts[t].Before(first) {
+				first = starts[t]
+			}
+			if ends[t].After(last) {
+				last = ends[t]
+			}
+		}
+		if k > 0 {
+			s := last.Sub(first).Seconds()
+			wall += s
+			ns = append(ns, s*1e9/ops)
+		}
+	}
+	parts := make([]string, len(ns))
+	for i, v := range ns {
+		parts[i] = fmt.Sprintf("%.1f", v)
+	}
+	sort.Float64s(ns)
+	median := (ns[(spreadLines-1)/2] + ns[spreadLines/2]) / 2
+	slow := 0.0
+	for i := spreadLines - spreadLines/4; i < spreadLines; i++ {
+		slow += ns[i]
+	}
+	slow /= spreadLines / 4
+	fmt.Printf("stack threads=%d mode=%s prefill=0 lines=%d ns/op=%.1f slow=%.1f per_line=%s ops/s=%.0f wall=%.2fs cpu=%.2fs\n", threads, mode, spreadLines, median, slow, strings.Join(parts, ","), 1e9/median, wall, cpuSeconds())
 }
 
 func phase(threads int, body func(t int)) float64 {
@@ -713,6 +895,173 @@ func runMap(what string, m keyed, threads int, keys, n int64) {
 	fmt.Printf("%s threads=%d keys=%d insert=%.1f find=%.1f mixed=%.1f wall=%.2fs cpu=%.2fs\n", what, threads, keys, insert*1e9/float64(keys), find*1e9/ops, mixed*1e9/ops, insert+find+mixed, cpuSeconds())
 }
 
+// uiter: the work of bench_concurrent's uiter on sync.Map: the threads
+// store `keys` disjoint keys and delete them; one goroutine then asks
+// whether the map is empty (Range stopped at the first element; empty_first
+// the first call, in microseconds) and for its first element (the same
+// Range) `calls` times each, then churns the emptied map `calls` times (a
+// store into any bucket, its deletion and the emptiness question); the
+// keys go in again and one goroutine ranges over the map; the drain,
+// deleting the first element Range gives until there is none, from a map
+// of `drain` keys; Clear of the refilled map; and a wave, the threads storing `keys` into a fresh
+// map, deleting seven eighths and storing them again, four times (sync.Map
+// keeps no bucket array: the reference for the price of the buckets
+// following the elements; no erase_max_ms, buckets_before or buckets_after)
+func runUiter(threads int, keys, calls, drain int64) {
+	var m sync.Map
+	fill := func(t int) {
+		for k := int64(t); k < keys; k += int64(threads) {
+			m.LoadOrStore(k, &item{value: k})
+		}
+	}
+	insert := phase(threads, fill)
+	erase := phase(threads, func(t int) {
+		for k := int64(t); k < keys; k += int64(threads) {
+			m.LoadAndDelete(k)
+		}
+	})
+	empty := func(mp *sync.Map) bool {
+		e := true
+		mp.Range(func(_, _ any) bool {
+			e = false
+			return false
+		})
+		return e
+	}
+	var sink int64
+	t0 := time.Now()
+	if empty(&m) {
+		sink++
+	}
+	emptyFirst := time.Since(t0).Seconds()
+	t0 = time.Now()
+	for i := int64(1); i < calls; i++ {
+		if empty(&m) {
+			sink++
+		}
+	}
+	emptyRest := time.Since(t0).Seconds()
+	t0 = time.Now()
+	for i := int64(0); i < calls; i++ {
+		var first any
+		m.Range(func(k, _ any) bool {
+			first = k
+			return false
+		})
+		if first == nil {
+			sink++
+		}
+	}
+	begin := time.Since(t0).Seconds()
+	t0 = time.Now()
+	for i := int64(0); i < calls; i++ {
+		k := keys + ((i * 2654435761) & 0xFFFFF)
+		m.LoadOrStore(k, &item{value: k})
+		m.LoadAndDelete(k)
+		if empty(&m) {
+			sink++
+		}
+	}
+	churn := time.Since(t0).Seconds()
+	phase(threads, fill)
+	t0 = time.Now()
+	var seen int64
+	m.Range(func(_, v any) bool {
+		sink += v.(*item).value
+		seen++
+		return true
+	})
+	iterate := time.Since(t0).Seconds()
+	var d sync.Map
+	for k := int64(0); k < drain; k++ {
+		d.Store(k, &item{value: k})
+	}
+	t0 = time.Now()
+	var drained int64
+	for {
+		var first any
+		d.Range(func(k, _ any) bool {
+			first = k
+			return false
+		})
+		if first == nil {
+			break
+		}
+		d.Delete(first)
+		drained++
+	}
+	drainS := time.Since(t0).Seconds()
+	t0 = time.Now()
+	m.Clear()
+	cleared := time.Since(t0).Seconds()
+	var w sync.Map
+	keep := keys / 8
+	var waveOps int64
+	t0 = time.Now()
+	for round := 0; round < 4; round++ {
+		phase(threads, func(t int) {
+			for k := int64(t); k < keys; k += int64(threads) {
+				if round == 0 || k >= keep {
+					w.LoadOrStore(k, &item{value: k})
+				}
+			}
+		})
+		phase(threads, func(t int) {
+			for k := keep + int64(t); k < keys; k += int64(threads) {
+				w.LoadAndDelete(k)
+			}
+		})
+		if round == 0 {
+			waveOps += keys
+		} else {
+			waveOps += keys - keep
+		}
+		waveOps += keys - keep
+	}
+	wave := time.Since(t0).Seconds()
+	if sink == -1 || seen != keys || drained != drain {
+		fmt.Printf("? seen=%d drained=%d\n", seen, drained)
+	}
+	emptyPer := 0.0
+	if calls > 1 {
+		emptyPer = emptyRest * 1e9 / float64(calls-1)
+	}
+	dn := drain
+	if dn == 0 {
+		dn = 1
+	}
+	fmt.Printf("uiter threads=%d keys=%d calls=%d drain=%d insert=%.1f erase=%.1f empty_first=%.1f empty=%.1f begin=%.1f churn=%.1f iterate=%.2f drain_per=%.1f clear=%.1f wave=%.1f wall=%.2fs cpu=%.2fs\n",
+		threads, keys, calls, drain, insert*1e9/float64(keys), erase*1e9/float64(keys), emptyFirst*1e6, emptyPer, begin*1e9/float64(calls), churn*1e9/float64(calls),
+		iterate*1e9/float64(keys), drainS*1e9/float64(dn), cleared*1e9/float64(keys), wave*1e9/float64(waveOps), insert+erase+emptyFirst+emptyRest+begin+churn+iterate+drainS+cleared+wave, cpuSeconds())
+}
+
+func runCounter(threads int, n int64) {
+	var c atomic.Int64
+	var wg sync.WaitGroup
+	var start sync.WaitGroup
+	start.Add(1)
+	for t := 0; t < threads; t++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			start.Wait()
+			for i := int64(0); i < n; i++ {
+				c.Add(1)
+			}
+		}()
+	}
+	t0 := time.Now()
+	start.Done()
+	wg.Wait()
+	wall := time.Since(t0).Seconds()
+	ops := float64(threads) * float64(n)
+	wrong := ""
+	if c.Load() != int64(ops) {
+		wrong = " (count wrong)"
+	}
+	fmt.Printf("counter go threads=%d ns/op=%.2f ops/s=%.0f wall=%.2fs cpu=%.2fs%s\n", threads, wall*1e9/ops, ops/wall, wall, cpuSeconds(), wrong)
+}
+
 func main() {
 	what := "queue"
 	threads := 4
@@ -748,6 +1097,32 @@ func main() {
 		runBcast(subscribers, capacity, n)
 		return
 	}
+	if what == "counter" {
+		n := int64(10000000)
+		if len(os.Args) <= 2 {
+			threads = 8
+		}
+		if len(os.Args) > 3 {
+			n, _ = strconv.ParseInt(os.Args[3], 10, 64)
+		}
+		runCounter(threads, n)
+		return
+	}
+	if what == "wmap_churn" || what == "wset_churn" {
+		window, n := int64(1024), int64(1000000)
+		if len(os.Args) > 3 {
+			window, _ = strconv.ParseInt(os.Args[3], 10, 64)
+		}
+		if len(os.Args) > 4 {
+			n, _ = strconv.ParseInt(os.Args[4], 10, 64)
+		}
+		if window < 1 || n < 1 {
+			fmt.Fprintf(os.Stderr, "concurrent %s: the window and n are at least 1\n", what)
+			os.Exit(2)
+		}
+		runWchurn(what, threads, window, n)
+		return
+	}
 	if what == "intern" {
 		distinct, n := 1000, int64(1000000)
 		if len(os.Args) > 3 {
@@ -756,7 +1131,11 @@ func main() {
 		if len(os.Args) > 4 {
 			n, _ = strconv.ParseInt(os.Args[4], 10, 64)
 		}
-		runIntern(threads, distinct, n)
+		length := 0
+		if len(os.Args) > 5 {
+			length, _ = strconv.Atoi(os.Args[5])
+		}
+		runIntern(threads, distinct, n, length)
 		return
 	}
 	if what == "cow" {
@@ -768,6 +1147,20 @@ func main() {
 			threads = 16
 		}
 		runCow(threads, n)
+		return
+	}
+	if what == "uiter" {
+		keys, calls, drain := int64(100000), int64(1000), int64(20000)
+		if len(os.Args) > 3 {
+			keys, _ = strconv.ParseInt(os.Args[3], 10, 64)
+		}
+		if len(os.Args) > 4 {
+			calls, _ = strconv.ParseInt(os.Args[4], 10, 64)
+		}
+		if len(os.Args) > 5 {
+			drain, _ = strconv.ParseInt(os.Args[5], 10, 64)
+		}
+		runUiter(threads, keys, calls, drain)
 		return
 	}
 	if what == "map" || what == "umap" || what == "set" {
@@ -802,7 +1195,7 @@ func main() {
 		prefill, _ = strconv.ParseInt(os.Args[5], 10, 64)
 	}
 	if what == "stack" {
-		runContainer(what, &stack{}, threads, mode, n, prefill)
+		runStack(threads, mode, n)
 	} else if what == "pqueue" {
 		runContainer(what, &pqueue{}, threads, mode, n, prefill)
 	} else {

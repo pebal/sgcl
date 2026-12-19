@@ -24,14 +24,14 @@ Constant.
 
 ## Exceptions
 
-None. A receive of a channel may wake a waiting sender, whose wake may start the scheduler's workers, but the
-mutex's channel never has one: [unlock](unlock.md) never waits.
+None: the receive of a channel of signals throws nothing (a sender it releases is woken without throwing), and the
+mutex's channel never has a waiting sender: [unlock](unlock.md) never waits.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

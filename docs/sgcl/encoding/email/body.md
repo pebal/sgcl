@@ -28,14 +28,14 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 
 int main() {
-    encoding::email m("a@example.com", "b@example.com", "s", "plain");
+    encoding::email m("a@example.com", {"b@example.com"}, "s", "plain");
     m.set_html("<p>x</p>");
     auto root = m.body();
     println("{}", root.content_type());

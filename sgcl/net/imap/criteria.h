@@ -5,14 +5,21 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "types.h"
-#include "../../core/duration.h"
-#include "../../time/date.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
 
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/string.h>
+#include <sgcl/net/imap/types.h>
+#include <sgcl/core/duration.h>
+#include <sgcl/time/date.h>
+
+#include <cstdint>
 #include <string>
 #include <string_view>
 
-namespace sgcl::net::imap {
+namespace sgcl::inline v1::net::imap {
     class criteria;
 
     namespace detail {
@@ -24,15 +31,7 @@ namespace sgcl::net::imap {
         // bytes (a NUL cannot be searched for, RFC 9051 §4.3), so that the
         // client writes it as its connection allows (quoted, a literal, a
         // literal after CHARSET UTF-8)
-        inline void put_argument(std::string& out, std::string_view s) {
-            out += '\0';
-            for (char c : s) {
-                if (c != '\0') {
-                    out += c;
-                }
-            }
-            out += '\0';
-        }
+        SGCL_API void put_argument(std::string& out, std::string_view s);
     }
 
     // What a search looks for (RFC 9051 §6.4.4): a search key, or keys
@@ -91,54 +90,48 @@ namespace sgcl::net::imap {
         }
 
         // A keyword set ("$Forwarded"), or not set
-        SGCL_INLINE_HOT static criteria keyword(const string& k) noexcept {
+        SGCL_INLINE_HOT static criteria keyword(string_view k) noexcept {
             return _key_atom("KEYWORD", k);
         }
 
-        SGCL_INLINE_HOT static criteria unkeyword(const string& k) noexcept {
+        SGCL_INLINE_HOT static criteria unkeyword(string_view k) noexcept {
             return _key_atom("UNKEYWORD", k);
         }
 
         // --- the header and the text ---
-        SGCL_INLINE_HOT static criteria from(const string& s) noexcept {
+        SGCL_INLINE_HOT static criteria from(string_view s) noexcept {
             return _key_string("FROM", s);
         }
 
-        SGCL_INLINE_HOT static criteria to(const string& s) noexcept {
+        SGCL_INLINE_HOT static criteria to(string_view s) noexcept {
             return _key_string("TO", s);
         }
 
-        SGCL_INLINE_HOT static criteria cc(const string& s) noexcept {
+        SGCL_INLINE_HOT static criteria cc(string_view s) noexcept {
             return _key_string("CC", s);
         }
 
-        SGCL_INLINE_HOT static criteria bcc(const string& s) noexcept {
+        SGCL_INLINE_HOT static criteria bcc(string_view s) noexcept {
             return _key_string("BCC", s);
         }
 
-        SGCL_INLINE_HOT static criteria subject(const string& s) noexcept {
+        SGCL_INLINE_HOT static criteria subject(string_view s) noexcept {
             return _key_string("SUBJECT", s);
         }
 
         // The body, the text after the header
-        SGCL_INLINE_HOT static criteria body(const string& s) noexcept {
+        SGCL_INLINE_HOT static criteria body(string_view s) noexcept {
             return _key_string("BODY", s);
         }
 
         // The header or the body
-        SGCL_INLINE_HOT static criteria text(const string& s) noexcept {
+        SGCL_INLINE_HOT static criteria text(string_view s) noexcept {
             return _key_string("TEXT", s);
         }
 
         // A field of the header holding the value; an empty value: any
         // message with the field
-        static criteria header(const string& field, const string& value) noexcept {
-            std::string t = "HEADER ";
-            detail::put_argument(t, field.view());
-            t += ' ';
-            detail::put_argument(t, value.view());
-            return criteria(string(t), true);
-        }
+        SGCL_API static criteria header(string_view field, string_view value) noexcept;
 
         // --- dates (of the day, the time and zone left out, RFC 9051) ---
         // INTERNALDATE: received before, on, since (on or after) the day
@@ -188,7 +181,7 @@ namespace sgcl::net::imap {
 
         // The UIDs of the set
         SGCL_INLINE_HOT static criteria uid(const sequence_set& s) noexcept {
-            return criteria(string("UID " + std::string(s.to_string().view())), true);
+            return criteria(string("UID " + std::string(s.to_string().as_string_view())), true);
         }
 
         // The message numbers of the set
@@ -203,15 +196,7 @@ namespace sgcl::net::imap {
 
         // --- combinations ---
         // Both
-        friend criteria operator&&(const criteria& a, const criteria& b) noexcept {
-            if (a._text.empty()) {
-                return b;
-            }
-            if (b._text.empty()) {
-                return a;
-            }
-            return criteria(a._text + " " + b._text, false);
-        }
+        SGCL_API friend criteria operator&&(const criteria& a, const criteria& b) noexcept;
 
         // Either
         friend criteria operator||(const criteria& a, const criteria& b) noexcept {
@@ -225,24 +210,7 @@ namespace sgcl::net::imap {
 
         // The search keys as the command writes them, strings quoted
         // ("UNSEEN FROM \"alice\"")
-        string to_string() const noexcept {
-            if (_text.empty()) {
-                return string("ALL");
-            }
-            std::string out;
-            std::string_view t = _text.view();
-            size_t i = 0;
-            while (i < t.size()) {
-                if (t[i] == '\0') {
-                    const size_t end = t.find('\0', i + 1);
-                    detail::put_quoted(out, t.substr(i + 1, end - i - 1));
-                    i = end + 1;
-                } else {
-                    out += t[i++];
-                }
-            }
-            return string(out);
-        }
+        SGCL_API string to_string() const noexcept;
 
     private:
         friend struct detail::CriteriaAccess;
@@ -256,51 +224,15 @@ namespace sgcl::net::imap {
             return criteria(string(k), true);
         }
 
-        static criteria _key_string(const char* k, const string& s) noexcept {
-            std::string t = k;
-            t += ' ';
-            detail::put_argument(t, s.view());
-            return criteria(string(t), true);
-        }
+        SGCL_API static criteria _key_string(const char* k, string_view s) noexcept;
 
-        static criteria _key_atom(const char* k, const string& s) noexcept {
-            std::string t = k;
-            t += ' ';
-            bool atom = !s.empty();
-            for (unsigned char c : s.view()) {
-                atom &= detail::atom_char(c);
-            }
-            if (atom) {
-                t += s.view();
-            } else {
-                detail::put_argument(t, s.view());
-            }
-            return criteria(string(t), true);
-        }
+        SGCL_API static criteria _key_atom(const char* k, string_view s) noexcept;
 
-        static criteria _key_number(const char* k, uint64_t n) noexcept {
-            std::string t = k;
-            t += ' ';
-            detail::put_number(t, n);
-            return criteria(string(t), true);
-        }
+        SGCL_API static criteria _key_number(const char* k, uint64_t n) noexcept;
 
-        static criteria _key_date(const char* k, const time::date& d) noexcept {
-            std::string t = k;
-            t += ' ';
-            t += detail::format_date(detail::days_from_civil(d.year(), unsigned(int(d.month())), unsigned(d.day())));
-            return criteria(string(t), true);
-        }
+        SGCL_API static criteria _key_date(const char* k, const time::date& d) noexcept;
 
-        string _single_text() const noexcept {
-            if (_text.empty()) {
-                return string("ALL");
-            }
-            if (_single) {
-                return _text;
-            }
-            return "(" + _text + ")";
-        }
+        SGCL_API string _single_text() const noexcept;
 
         string _text;          // empty: ALL
         bool _single = true;   // one search key (NOT and OR take it as it is)
@@ -312,3 +244,12 @@ namespace sgcl::net::imap {
         }
     }
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::net::imap::criteria) == 16);
+    static_assert(alignof(sgcl::net::imap::criteria) == 8);
+}
+#endif
+// ABI layout end

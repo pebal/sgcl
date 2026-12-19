@@ -31,8 +31,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/acme.h"
+#include <sgcl/io.h>
+#include <sgcl/net/acme.h>
 
 using namespace sgcl;
 
@@ -44,7 +44,8 @@ net::acme::order issued(const net::acme::client& acme, const string& name) {
     auto key = crypto::p256::private_key::generate();
     crypto::x509::certificate_request_template t;
     t.dns_names = {name};
-    return acme.finalize(acme.wait_order(o.url), crypto::x509::create_certificate_request(t, key));
+    return acme.finalize(acme.wait_order(o.url),
+                         crypto::x509::create_certificate_request(t, key).value());
 }
 
 int main() {
@@ -53,7 +54,7 @@ int main() {
     acme.register_account({.terms_agreed = true});
     auto leaf = acme.certificate(issued(acme, "example.com").certificate)->certificates[0];
     string id = *net::acme::client::renewal_id(leaf);
-    println("{}", id.view().find('.') != std::string_view::npos);
+    println("{}", id.as_string_view().find('.') != std::string_view::npos);
 }
 ```
 

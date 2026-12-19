@@ -11,7 +11,7 @@ D = "{DAV:}"
 
 
 def req(method, path, body=None, headers=None):
-    c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
     c.request(method, path, body=body, headers=headers or {})
     r = c.getresponse()
     data = r.read()

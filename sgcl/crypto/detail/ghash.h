@@ -5,10 +5,16 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../constant_time.h"
-#include "aes_core.h"
-#include "words.h"
-#include "../../core/detail/bytes.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/detail/cpu.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/crypto/detail/aes_core.h>
+#include <sgcl/crypto/detail/bytes.h>
+#include <sgcl/crypto/detail/paths.h>
+#include <sgcl/crypto/detail/words.h>
+#include <sgcl/core/detail/bytes.h>
+#include <sgcl/crypto/secure_zero.h>
 
 #include <array>
 #include <cstddef>
@@ -45,7 +51,7 @@
 // that a column of the integer product sums at most eight bits and its
 // parity, the carry-less bit, is not disturbed by carries from the next
 // column. No table and no branch on H or the data.
-namespace sgcl::crypto::detail {
+namespace sgcl::inline v1::crypto::detail {
     // A block's bits reversed within each byte (a word of eight bytes)
     SGCL_INLINE_HOT uint64_t reverse_bits_in_bytes(uint64_t w) noexcept {
         w = ((w >> 1) & 0x5555555555555555ull) | ((w & 0x5555555555555555ull) << 1);
@@ -112,12 +118,14 @@ namespace sgcl::crypto::detail {
         }
     }
 
-#if defined(SGCL_CRYPTO_ARM64)
+#if defined(SGCL_CRYPTO_LAYOUT_ARM64)
     struct GhashArm64Key {
         std::array<uint64x2_t, 8> h;    // h[i] = H^(i+1)
         std::array<uint64x2_t, 8> hs;   // the same with its halves swapped
     };
+#endif
 
+#if defined(SGCL_CRYPTO_ARM64)
     // Y as a vector: the field element's words in its two lanes
     SGCL_INLINE_HOT uint64x2_t field_vector(const Field& y) noexcept {
         return vcombine_u64(vcreate_u64(y.lo), vcreate_u64(y.hi));
@@ -192,23 +200,18 @@ namespace sgcl::crypto::detail {
         return reduce(acc);
     }
 
-    SGCL_TARGET_ARM64_CRYPTO
-    inline void ghash_init_arm64(GhashArm64Key& k, const unsigned char* h) noexcept {
-        uint64x2_t h1 = to_field(vld1q_u8(h));
-        uint64x2_t p = h1;
-        for (int i = 0; i < 8; ++i) {
-            k.h[i] = p;
-            k.hs[i] = swap_halves(p);
-            p = field_mul_arm64(p, h1);
-        }
-    }
+    SGCL_API SGCL_TARGET_ARM64_CRYPTO
+    void ghash_init_arm64(GhashArm64Key& k, const unsigned char* h) noexcept;
 
-    // n blocks (1..8) already in field form, x[0] carrying Y: the first
-    // times H^n, the last times H
+    // n blocks (1..8) already in field form and Y: the first block XOR Y
+    // times H^n, the last times H. Y comes in a register, never folded into
+    // x[0]: x holds the input's blocks alone (the AAD, the ciphertext,
+    // nothing secret), so that it needs no wipe; Y XOR a block in memory
+    // gives H back with the data
     SGCL_TARGET_ARM64_CRYPTO
-    inline uint64x2_t ghash_many(const GhashArm64Key& k, const uint64x2_t* x, unsigned n) noexcept {
+    inline uint64x2_t ghash_many(const GhashArm64Key& k, const uint64x2_t* x, unsigned n, uint64x2_t y) noexcept {
         Unreduced acc;
-        mul_first(acc, x[0], k.h[n - 1], k.hs[n - 1]);
+        mul_first(acc, veorq_u64(x[0], y), k.h[n - 1], k.hs[n - 1]);
         for (unsigned i = 1; i < n; ++i) {
             mul_add(acc, x[i], k.h[n - 1 - i], k.hs[n - 1 - i]);
         }
@@ -243,14 +246,13 @@ namespace sgcl::crypto::detail {
             for (size_t i = 0; i < n; ++i) {
                 x[i] = to_field(vld1q_u8(p + 16 * i));
             }
-            x[0] = veorq_u64(x[0], y);
-            y = ghash_many(k, x, unsigned(n));
+            y = ghash_many(k, x, unsigned(n), y);
         }
         state = field_of(y);
     }
 #endif
 
-#if defined(SGCL_CRYPTO_X86)
+#if defined(SGCL_CRYPTO_LAYOUT_X86)
     // x86-64: PCLMULQDQ multiplies 64 by 64 bits carry-less, the halves
     // chosen by its immediate, so the middle products need no swapped key;
     // eight blocks at once against H^8..H and one reduction, the same folds
@@ -259,7 +261,9 @@ namespace sgcl::crypto::detail {
     struct GhashX86Key {
         std::array<__m128i, 8> h;   // h[i] = H^(i+1)
     };
+#endif
 
+#if defined(SGCL_CRYPTO_X86)
     struct UnreducedX86 {
         __m128i lo, mid, hi;
     };
@@ -307,23 +311,15 @@ namespace sgcl::crypto::detail {
         return _mm_xor_si128(_mm_unpacklo_epi64(acc.lo, x), u);                   // [p0, p1] ^ it
     }
 
-    SGCL_TARGET_X86_AES
-    inline void ghash_init_x86(GhashX86Key& k, const unsigned char* h) noexcept {
-        const __m128i h1 = to_field_x86(_mm_loadu_si128(reinterpret_cast<const __m128i*>(h)));
-        __m128i p = h1;
-        for (int i = 0; i < 8; ++i) {
-            k.h[i] = p;
-            UnreducedX86 acc;
-            mul_first_x86(acc, p, h1);
-            p = reduce_x86(acc);
-        }
-    }
+    SGCL_API SGCL_TARGET_X86_AES
+    void ghash_init_x86(GhashX86Key& k, const unsigned char* h) noexcept;
 
-    // n blocks (1..8) in field form, x[0] carrying Y: the first times H^n
+    // n blocks (1..8) in field form and Y in a register (as ghash_many):
+    // the first block XOR Y times H^n
     SGCL_TARGET_X86_AES
-    inline __m128i ghash_many_x86(const GhashX86Key& k, const __m128i* x, unsigned n) noexcept {
+    inline __m128i ghash_many_x86(const GhashX86Key& k, const __m128i* x, unsigned n, __m128i y) noexcept {
         UnreducedX86 acc;
-        mul_first_x86(acc, x[0], k.h[n - 1]);
+        mul_first_x86(acc, _mm_xor_si128(x[0], y), k.h[n - 1]);
         for (unsigned i = 1; i < n; ++i) {
             mul_add_x86(acc, x[i], k.h[n - 1 - i]);
         }
@@ -358,8 +354,7 @@ namespace sgcl::crypto::detail {
             for (size_t i = 0; i < n; ++i) {
                 x[i] = to_field_x86(_mm_loadu_si128(reinterpret_cast<const __m128i*>(p + 16 * i)));
             }
-            x[0] = _mm_xor_si128(x[0], y);
-            y = ghash_many_x86(k, x, unsigned(n));
+            y = ghash_many_x86(k, x, unsigned(n), y);
         }
         state = field_of_x86(y);
     }
@@ -370,10 +365,10 @@ namespace sgcl::crypto::detail {
         AesPath path = AesPath::portable;
         union {
             GhashPortableKey portable;
-#if defined(SGCL_CRYPTO_ARM64)
+#if defined(SGCL_CRYPTO_LAYOUT_ARM64)
             GhashArm64Key arm64;
 #endif
-#if defined(SGCL_CRYPTO_X86)
+#if defined(SGCL_CRYPTO_LAYOUT_X86)
             GhashX86Key x86;
 #endif
         };
@@ -388,28 +383,7 @@ namespace sgcl::crypto::detail {
         Field y;
     };
 
-    inline void ghash_init(GhashKey& k, const unsigned char* h, AesPath path) noexcept {
-#if defined(SGCL_CRYPTO_ARM64)
-        if (path == AesPath::arm64) {
-            k.path = path;
-            k.arm64 = GhashArm64Key{};
-            ghash_init_arm64(k.arm64, h);
-            return;
-        }
-#endif
-#if defined(SGCL_CRYPTO_X86)
-        if (path == AesPath::x86) {
-            k.path = path;
-            k.x86 = GhashX86Key{};
-            ghash_init_x86(k.x86, h);
-            return;
-        }
-#endif
-        (void)path;
-        k.path = AesPath::portable;
-        k.portable = GhashPortableKey{};
-        ghash_init_portable(k.portable, h);
-    }
+    SGCL_API void ghash_init(GhashKey& k, const unsigned char* h, AesPath path) noexcept;
 
     SGCL_INLINE_HOT void ghash_start(GhashState& s) noexcept {
         s.y = {0, 0};
@@ -436,9 +410,21 @@ namespace sgcl::crypto::detail {
         store_le64(out + 8, reverse_bits_in_bytes(s.y.hi));
     }
 
+    // The tag: GHASH's sum XOR mask (E(K, J0)) into out, which may be
+    // mask. The sum goes from the state to out through registers alone:
+    // with the data it gives H back, so it is never put in a buffer of
+    // its own (a buffer would need a wipe, and a 16-byte array stored as
+    // two words and read as one vector cost the seal 6 ns)
+    SGCL_INLINE_HOT void ghash_finish_masked(const GhashState& s, const unsigned char* mask, unsigned char* out) noexcept {
+        const uint64_t lo = reverse_bits_in_bytes(s.y.lo) ^ load_le64(mask);
+        const uint64_t hi = reverse_bits_in_bytes(s.y.hi) ^ load_le64(mask + 8);
+        store_le64(out, lo);
+        store_le64(out + 8, hi);
+    }
+
     // The bytes that do not fill a block, padded with zeros (§7.1: the
     // AAD and the ciphertext are each padded to a whole block)
-    inline void ghash_padded(const GhashKey& k, GhashState& s, const unsigned char* p, size_t n) noexcept {
+    SGCL_INLINE_HOT void ghash_padded(const GhashKey& k, GhashState& s, const unsigned char* p, size_t n) noexcept {
         size_t whole = n & ~size_t(15);
         ghash_blocks(k, s, p, whole / 16);
         if (n > whole) {

@@ -11,15 +11,22 @@
 //
 //   parse   toml::parse of the text, the tree made each time (json: json::parse
 //           of the corpus's JSON with its nulls left out, the same data)
+//   read    toml::parse of an io::reader handing the text out, as a file
+//           would (read within max_size)
 //   write   to_string of the tree parsed once
 //
-// The document: a corpus of nativejson-benchmark
+// The document: "deep", 512 arrays and 512 inline tables one inside another
+// (the default max_depth), or a corpus of nativejson-benchmark
 // (~/Programming/oracles/nativejson/<corpus>.json) read as JSON and written
 // as TOML by toml.h's writer (nulls have no TOML and are left out). Prints
 // nanoseconds per document and megabytes of it per second.
-#include "benchmarks/common.h"
-#include "sgcl/encoding/encoding.h"
+#include <benchmarks/common.h>
+#include <sgcl/core/detail/bytes.h>
+#include <sgcl/encoding/encoding.h>
+#include <sgcl/io/mixin/reader.h>
+#include <sgcl/io/reader.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -33,7 +40,37 @@ using encoding::toml;
 namespace {
     volatile size_t sink = 0;
 
+    // The text handed out as a file would hand it out, as much as each read
+    // asks, for the stream form of the parse (DESIGN 1456: read within a bound)
+    class text_stream final : public io::mixin::reader<text_stream> {
+    public:
+        using families = sgcl::families<io::family::reader>;
+
+        explicit text_stream(const string& text) noexcept : _text(text) {}
+
+        expected<size_t, io::error> read(span<byte> out) noexcept {
+            const size_t k = std::min(out.size(), _text.size() - _at);
+            sgcl::detail::copy_bytes(out.data(), _text.data() + _at, k);
+            _at += k;
+            return k;
+        }
+
+    private:
+        string _text;
+        size_t _at = 0;
+    };
+
     toml corpus(const char* name) {
+        if (!std::strcmp(name, "deep")) {
+            // at the default max_depth: 512 arrays and 512 inline tables one
+            // inside another (DESIGN 1456: their parse goes by frames)
+            std::string t = "a = " + std::string(512, '[') + "1" + std::string(512, ']') + "\nb = ";
+            for (int i = 0; i < 512; ++i) {
+                t += "{x = ";
+            }
+            t += "1" + std::string(512, '}') + "\n";
+            return toml::parse(t).value();
+        }
         std::string path = std::string(std::getenv("HOME")) + "/Programming/oracles/nativejson/" + name + ".json";
         std::ifstream f(path, std::ios::binary);
         if (!f) {
@@ -76,6 +113,8 @@ int main(int argc, char** argv) {
     size_t bytes = text.size();
     if (!std::strcmp(variant, "sgcl") && !std::strcmp(op, "parse")) {
         ns = timed(seconds, count, [&] { sink += toml::parse(text)->size(); });
+    } else if (!std::strcmp(variant, "sgcl") && !std::strcmp(op, "read")) {
+        ns = timed(seconds, count, [&] { sink += toml::parse(io::reader(make_tracked<text_stream>(text)))->size(); });
     } else if (!std::strcmp(variant, "sgcl") && !std::strcmp(op, "write")) {
         ns = timed(seconds, count, [&] { sink += value.to_string().size(); });
     } else if (!std::strcmp(variant, "json") && !std::strcmp(op, "parse")) {
@@ -83,7 +122,7 @@ int main(int argc, char** argv) {
         bytes = j.size();
         ns = timed(seconds, count, [&] { sink += json::parse(j)->size(); });
     } else {
-        std::fprintf(stderr, "usage: toml sgcl|json [parse|write] [corpus] [seconds]\n");
+        std::fprintf(stderr, "usage: toml sgcl|json [parse|read|write] [corpus] [seconds]\n");
         return 2;
     }
     std::printf("%s op=%s corpus=%s bytes=%zu count=%ld ns/op=%.0f MB/s=%.0f\n", variant, op, name, bytes, count, ns, double(bytes) / ns * 1e3);

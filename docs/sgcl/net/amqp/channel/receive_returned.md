@@ -3,8 +3,8 @@
 # sgcl::net::amqp::channel::receive_returned, async_receive_returned
 
 ```cpp
-expected<returned, io::error> receive_returned() const;                                // (1)
-async::task<expected<returned, io::error>> async_receive_returned() const noexcept;    // (2)
+expected<returned, io::error> receive_returned() const;                       // (1)
+async::task<expected<returned, io::error>> async_receive_returned() const;    // (2)
 ```
 
 The next publication the broker gave back (basic.return): a mandatory one no queue took. Waits for one; the
@@ -26,14 +26,15 @@ Constant.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task
+  is made.
 - (1) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- (2) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/amqp.h"
+#include <sgcl/io.h>
+#include <sgcl/net/amqp.h>
 
 using namespace sgcl;
 
@@ -42,7 +43,7 @@ int main() {
     net::amqp::channel ch = c.open_channel().value();
     ch.publish("", "nobody-listens", "lost", {}, {.mandatory = true}).value();
     auto r = ch.receive_returned().value();
-    println("{} {} {}", r.reply_code, r.reply_text, r.body);
+    println("{} {} {}", r.reply_code, r.reply_text, r.text());
 }
 ```
 

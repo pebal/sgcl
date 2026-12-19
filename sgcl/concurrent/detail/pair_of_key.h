@@ -5,11 +5,11 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../../core/aliases.h"
+#include <sgcl/core/aliases.h>
 
 #include <type_traits>
 
-namespace sgcl::concurrent::detail {
+namespace sgcl::inline v1::concurrent::detail {
     // Whether P is a pair whose first is of the type Key: the argument of
     // a map's insert whose key the search can read before the element is
     // built (skip_list.h, split_list.h)

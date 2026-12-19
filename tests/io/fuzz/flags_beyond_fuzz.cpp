@@ -13,14 +13,15 @@
 //     combined tokens, the int's last value under either name, the list's
 //     values in their order (the default gone at the first), the
 //     arguments that went to the positional list, the command chosen and
-//     its own flag and arguments;
+//     its own flag and arguments (after "--" a command's name is an
+//     argument of the list: audit io-rest 7);
 //   - a refused command line says why in one of the messages the parser has;
 //   - the usages are made and name every flag and the command.
 // Go has none of these (tests/io/flags_fuzz.cpp holds the parser to Go's
 // syntax). Built with libFuzzer (tests/fuzz/run.sh
 // tests/io/fuzz/flags_beyond_fuzz.cpp) or replayed by the library's own
 // driver (tests/fuzz/driver.cpp).
-#include "sgcl/io/flags.h"
+#include <sgcl/io/flags.h>
 
 #include <cstdint>
 #include <string>
@@ -56,6 +57,7 @@ namespace {
     struct Level {
         Kind kind = Kind::ok;
         size_t end = 0;
+        bool dashes = false;   // the flags ended at "--"
     };
 
     bool int32_of(std::string_view text, int32_t& out) {
@@ -78,6 +80,7 @@ namespace {
             }
             if (s == "--") {
                 ++i;
+                l.dashes = true;
                 break;
             }
             std::string_view body = s.substr(s[1] == '-' ? 2 : 1);
@@ -189,7 +192,7 @@ namespace {
         if (l.kind != Kind::ok) {
             return l.kind;
         }
-        if (l.end < args.size() && args[l.end] == "sub") {
+        if (l.end < args.size() && args[l.end] == "sub" && !l.dashes) {
             st.sub = true;
             std::vector<std::string_view> rest(args.begin() + ptrdiff_t(l.end) + 1, args.end());
             return sub_flags(rest, st);
@@ -251,19 +254,19 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
             check(q == st.q);
             check(subrest.size() == st.subrest.size());
             for (size_t k = 0; k < subrest.size(); ++k) {
-                check(subrest[k].view() == st.subrest[k]);
+                check(subrest[k].as_string_view() == st.subrest[k]);
             }
         } else {
             check(rest.size() == st.rest.size());
             for (size_t k = 0; k < rest.size(); ++k) {
-                check(rest[k].view() == st.rest[k]);
+                check(rest[k].as_string_view() == st.rest[k]);
             }
         }
     } else if (r.error().code() == io::errc::help_requested) {
         check(want == Kind::help);
     } else {
         check(want == Kind::refused);
-        std::string_view m = r.error().path().view();
+        std::string_view m = r.error().path().as_string_view();
         bool known = false;
         for (auto p : Messages) {
             known = known || m.starts_with(p);
@@ -272,8 +275,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     }
     string u = root.usage();
     for (const char* name : {"  -a\t", "  -b\t", "  -n, -number int", "  -l, -list int...", "Commands:\n  sub\n"}) {
-        check(u.view().find(name) != std::string_view::npos);
+        check(u.as_string_view().find(name) != std::string_view::npos);
     }
-    check(sub.usage().view().find(" sub:\nthe command\n  -q int\n") != std::string_view::npos);
+    check(sub.usage().as_string_view().find(" sub:\nthe command\n  -q int\n") != std::string_view::npos);
     return 0;
 }

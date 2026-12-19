@@ -1,0 +1,8 @@
+A1 APPEND INBOX {56+}
+Subject: odd
+Content-Transfer-Encoding: x-uue
+
+body
+
+A2 NOOP
+A3 FETCH 1:* BINARY[1]

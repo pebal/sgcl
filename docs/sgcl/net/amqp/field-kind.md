@@ -3,7 +3,7 @@
 # sgcl::net::amqp::field::kind
 
 ```cpp
-#include "sgcl/net/amqp/types.h"   // or "sgcl/net/amqp.h"
+#include <sgcl/net/amqp/types.h>   // or <sgcl/net/amqp.h>
 
 namespace sgcl::net::amqp {
     class field {
@@ -35,8 +35,8 @@ The type of a [field](field/README.md)'s value, as the wire has it.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/amqp.h"
+#include <sgcl/io.h>
+#include <sgcl/net/amqp.h>
 
 using namespace sgcl;
 

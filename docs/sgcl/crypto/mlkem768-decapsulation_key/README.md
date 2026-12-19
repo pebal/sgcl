@@ -3,27 +3,36 @@
 # sgcl::crypto::mlkem768::decapsulation_key
 
 ```cpp
-#include "sgcl/crypto/mlkem.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/mlkem.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::mlkem768 {
-    class decapsulation_key;
+    class decapsulation_key final {
+    public:
+        using families = sgcl::families<family::decapsulator>;
+    };
 }
 
 namespace sgcl::crypto::mlkem512 {
-    class decapsulation_key;
+    class decapsulation_key final {
+    public:
+        using families = sgcl::families<family::decapsulator>;
+    };
 }
 
 namespace sgcl::crypto::mlkem1024 {
-    class decapsulation_key;
+    class decapsulation_key final {
+    public:
+        using families = sgcl::families<family::decapsulator>;
+    };
 }
 ```
 
 `sgcl::crypto::mlkem768::decapsulation_key` is the secret half of an [ML-KEM](../mlkem.md) key pair, Go's
-`mlkem.DecapsulationKey768`: its owner publishes the
-[encapsulation_key](encapsulation_key.md) it gives, and
-[decapsulates](decapsulate.md) every ciphertext sent to it into the shared key the sender
-made. A key is made by [generate](generate.md) or from its seed by
-[from_seed](from_seed.md).
+`mlkem.DecapsulationKey768`: its owner publishes the [encapsulation_key](encapsulation_key.md) it gives, and
+[decapsulates](decapsulate.md) every ciphertext sent to it into the shared key the sender made. A key is made by
+[generate](generate.md) or from its seed by [from_seed](from_seed.md). It is a member of
+[family::decapsulator](../family/decapsulator.md) by its line, as every set's decapsulation key is: a function over
+`const req::declares<crypto::family::decapsulator> auto&` takes it.
 
 The key is kept as its seed d‖z, 64 bytes (FIPS 203 §7.1, the form Go keeps), together with the expanded key made
 from it once and the matrix Â of its encapsulation key. `mlkem512::decapsulation_key` and
@@ -53,14 +62,9 @@ the ciphertexts they take are 768 and 1568 bytes, and their encapsulation keys a
 | [(constructor)](mlkem768-decapsulation_key.md) | the move; there is no copy |
 | `(destructor)` | zeroes the whole object |
 | [operator=](operator_assign.md) | the move assignment |
-| [clone](clone.md) | a second key of the same seed |
-
-#### Creation
-
-| Function | Description |
-|---|---|
 | [generate](generate.md) | a new key from crypto::random (static) |
 | [from_seed](from_seed.md) | the key of a seed of 64 bytes (static) |
+| [clone](clone.md) | a second key of the same seed |
 
 #### Decapsulation
 
@@ -73,24 +77,19 @@ the ciphertexts they take are 768 and 1568 bytes, and their encapsulation keys a
 | Function | Description |
 |---|---|
 | [encapsulation_key](encapsulation_key.md) | the public key to publish |
-
-#### Encodings
-
-| Function | Description |
-|---|---|
 | [seed](seed.md) | the seed d‖z, as a secret |
 
 ## Non-member functions
 
 | Function | Description |
 |---|---|
-| [operator==](operator_cmp.md) | compares two keys in constant time |
+| [operator==](operator_cmp.md) | compares two keys of one set in constant time |
 
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -123,6 +122,7 @@ true
 
 - [mlkem768::encapsulation_key](../mlkem768-encapsulation_key/README.md): the published key
 - [mlkem768::encapsulation](../mlkem768-encapsulation.md): the shared key and the ciphertext
+- [family::decapsulator](../family/decapsulator.md): the family, and a function over any set's key
 - [ML-KEM](../mlkem.md): the parameter sets, the sizes, the rules
 - [secret](../secret/README.md): the form of the shared key and of the seed
 - [x25519::private_key](../x25519-private_key/README.md): the classical counterpart

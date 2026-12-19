@@ -10,7 +10,7 @@
 // No gtest: a reason in a string, empty when everything came back the same.
 #pragma once
 
-#include "sgcl/net/tls/detail/messages.h"
+#include <src/net/tls/detail/messages.h>
 
 #include <cstdint>
 #include <string>
@@ -88,7 +88,7 @@ namespace tls_roundtrip {
                 break;
             case tls::ExtensionType::application_layer_protocol_negotiation:
                 take(tls::read_protocols(e.body), [&](auto& l) {
-                    std::vector<tls::Bytes> names(l.begin(), l.end());   // lint-handles: ok slices over unmanaged bytes, no owner
+                    sgcl::vector<tls::Bytes> names(l.begin(), l.end());
                     tls::write_protocols(w, names);
                 });
                 break;
@@ -133,7 +133,7 @@ namespace tls_roundtrip {
                 break;
             case tls::ExtensionType::certificate_authorities:
                 take(tls::read_certificate_authorities(e.body), [&](auto& n) {
-                    std::vector<tls::Bytes> names;   // lint-handles: ok slices over unmanaged bytes, no owner
+                    sgcl::vector<tls::Bytes> names;
                     n.each([&](const tls::Bytes& b) { names.push_back(b); });
                     tls::write_certificate_authorities(w, names);
                 });
@@ -178,7 +178,27 @@ namespace tls_roundtrip {
                 if (!m) {
                     return std::string("ClientHello refused: ") + m.error().what;
                 }
-                tls::write_client_hello(w, m->random, m->session_id, m->cipher_suites, raw(m->extensions));
+                // as read: legacy_version and the compression methods of any
+                // value (the server decides by version), the extensions
+                // absent when the body ends after the methods (RFC 5246 §7.4.1.2)
+                {
+                    auto msg = w.message(tls::HandshakeType::client_hello);
+                    w.u16(m->legacy_version);
+                    w.bytes(m->random);
+                    {
+                        auto sid = w.block8(32);
+                        w.bytes(m->session_id);
+                    }
+                    tls::write_u16_list(w, 2, m->cipher_suites);
+                    {
+                        auto c = w.block8();
+                        w.bytes(m->compression);
+                    }
+                    const size_t bare = 2 + 32 + 1 + m->session_id.size() + 2 + m->cipher_suites.raw.size() + 1 + m->compression.size();
+                    if (h->body.size() != bare) {
+                        tls::write_extensions(w, raw(m->extensions));
+                    }
+                }
                 each(tls::HandshakeType::client_hello, false, m->extensions);
                 break;
             }
@@ -227,7 +247,7 @@ namespace tls_roundtrip {
                 if (!m) {
                     return std::string("Certificate refused: ") + m.error().what;
                 }
-                std::vector<tls::CertificateEntry> entries(m->begin(), m->end());   // lint-handles: ok slices over unmanaged bytes, no owner
+                sgcl::vector<tls::CertificateEntry> entries(m->begin(), m->end());
                 tls::write_certificate(w, m->context, entries);
                 break;
             }
@@ -315,7 +335,7 @@ namespace tls_roundtrip {
                 if (!m) {
                     return "";
                 }
-                std::vector<tls::Bytes> ders;   // lint-handles: ok slices over unmanaged bytes, no owner
+                sgcl::vector<tls::Bytes> ders;
                 m->each([&](const tls::Bytes& d) { ders.push_back(d); });
                 if (ders.size() != m->count) {
                     return "Certificate (1.2): the entries walked are not the entries counted";
@@ -352,6 +372,22 @@ namespace tls_roundtrip {
                     return "";
                 }
                 tls::write_new_session_ticket12(w, m->lifetime_hint, m->ticket);
+                break;
+            }
+            case tls::HandshakeType::client_key_exchange: {
+                auto m = tls::read_client_key_exchange12(h->body);
+                if (!m) {
+                    return "";
+                }
+                tls::write_client_key_exchange12(w, *m);
+                break;
+            }
+            case tls::HandshakeType::certificate_status: {
+                auto m = tls::read_certificate_status(h->body);
+                if (!m) {
+                    return "";
+                }
+                tls::write_certificate_status12(w, *m);
                 break;
             }
             default:

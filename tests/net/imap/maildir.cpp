@@ -12,9 +12,15 @@
 // renaming INBOX, quota, subscriptions kept; a server over it whose idle
 // client hears a delivery made by another program; the parsers of names
 // and lists (detail/maildir_names.h).
-#include "tests/net/imap/helpers.h"
+#include <tests/net/imap/helpers.h>
+#include <src/net/imap/detail/maildir_names.h>
+#include <tests/common/deep_tree.h>
+#include <tests/common/small_stack.h>
+#include <sgcl/core/atomic.h>
 
+#include <concepts>
 #include <fstream>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -96,6 +102,29 @@ TEST(ImapMaildir, Layout) {
     EXPECT_FALSE(md.add_user("a/b", "x"));
 }
 
+// A Maildir store is a handle (RULES 4 "Shape of types"): == by its state,
+// its word in the atomics (core/detail/handle_word.h). Two handles made on
+// one directory are two stores (two processes' view), not equal
+static_assert(std::equality_comparable<imap::maildir_backend>);
+
+TEST(ImapMaildir, AHandleEqualsByStoreAndIsAtomic) {
+    Dir dir("handle");
+    imap::maildir_backend a{sgcl::string(dir.path)};
+    imap::maildir_backend b{sgcl::string(dir.path)};
+    const imap::maildir_backend copy = a;
+    EXPECT_TRUE(copy == a);
+    EXPECT_FALSE(a == b);
+    ASSERT_TRUE(copy.add_user("alice", "pw"));
+    sgcl::atomic<imap::maildir_backend> current(b);   // no empty Maildir store: made with one
+    current.store(a);
+    imap::maildir_backend expected = b;
+    EXPECT_FALSE(current.compare_exchange_strong(expected, b));
+    EXPECT_TRUE(expected == a);
+    EXPECT_TRUE(current.load().authenticate("alice", "pw"));
+    EXPECT_TRUE(current.compare_exchange_strong(expected, b));
+    EXPECT_TRUE(current.exchange(a) == b);
+}
+
 TEST(ImapMaildir, FoldersAndNames) {
     Dir dir("folders");
     imap::maildir_backend md{sgcl::string(dir.path)};
@@ -150,6 +179,160 @@ TEST(ImapMaildir, FoldersAndNames) {
     EXPECT_EQ(d::size_in_name("1.x,S=10,W=12", 3), 12u);
     EXPECT_EQ(d::size_in_name("1.x,S=10", 3), 10u);
     EXPECT_EQ(d::size_in_name("1.x", 3), 3u);
+}
+
+// A folder removed with a tree under it as deep as a path can name (made by
+// another program: Maildir++ makes no such tree), on a thread of 128 KB of
+// stack (DESIGN 545): the removal went down it a call a directory, past the
+// end of the stack; now a loop, and everything goes, the folder renamed
+// aside first and nothing of it left there
+TEST(ImapMaildir, RemovesADeepTreeOnASmallStack) {
+    Dir dir("deep");
+    imap::maildir_backend md{sgcl::string(dir.path)};
+    md.add_user("alice");
+    ASSERT_TRUE(md.create("alice", "Deep", ""));
+    const std::string folder = dir.path + "/alice/.Deep";
+    ASSERT_TRUE(fs::is_directory(folder + "/cur"));
+    // the name it is renamed to, "..DELETED.<pid>.<time>.<count>", is
+    // longer than ".Deep": the tree is as deep as a path under a name of 40
+    // bytes there can go
+    const size_t levels = deep_tree::deepest(dir.path + "/alice/" + std::string(40, 'x'), "d", "leaf");
+    ASSERT_GT(levels, 300u);
+    ASSERT_TRUE(deep_tree::make_chain(folder, levels, "d", "leaf"));
+    ASSERT_TRUE(fs::exists(folder + "/cur"));
+    bool removed = false;
+    small_stack::on_stack([&] { removed = bool(md.remove("alice", "Deep")); }, 128 * 1024);
+    EXPECT_TRUE(removed);
+    EXPECT_FALSE(fs::exists(folder));
+    for (const auto& f : files(dir.path + "/alice")) {
+        EXPECT_EQ(f.find("DELETED"), std::string::npos) << f;
+    }
+}
+
+// Past what a path can name: the folder and everything in it removed, the
+// removal through descriptors (io::remove_all), which no PATH_MAX stops
+// (DESIGN 550; the removal by paths left the tree past it in a directory
+// named ..DELETED.*, without a word)
+TEST(ImapMaildir, RemovesATreePastWhatAPathNames) {
+    Dir dir("deep-past");
+    imap::maildir_backend md{sgcl::string(dir.path)};
+    md.add_user("alice");
+    ASSERT_TRUE(md.create("alice", "Deep", ""));
+    const std::string folder = dir.path + "/alice/.Deep";
+    // past the limit under the name it is renamed to, which is shorter than 40 bytes
+    const size_t levels = deep_tree::deepest(dir.path + "/alice/" + std::string(40, 'x'), "d") + 20;
+    ASSERT_TRUE(deep_tree::make_chain(folder, levels, "d", "leaf"));
+    bool removed = false;
+    small_stack::on_stack([&] { removed = bool(md.remove("alice", "Deep")); }, 128 * 1024);
+    EXPECT_TRUE(removed);
+    EXPECT_FALSE(fs::exists(folder));
+    for (const auto& f : files(dir.path + "/alice")) {
+        EXPECT_EQ(f.find("DELETED"), std::string::npos) << f;
+        if (f.find("DELETED") != std::string::npos) {
+            deep_tree::remove_chain(dir.path + "/alice/" + f, levels, "d");
+        }
+    }
+}
+
+// What cannot be deleted (a file in a directory of the folder that may not
+// be written, made by another program) stays under the name the folder was
+// renamed to, and the removal says so: the folder is gone from the store,
+// the error the first one the deletion met (EACCES), its path that
+// directory (a process that may write anything, root, deletes it all:
+// skipped then)
+TEST(ImapMaildir, RemovingAFolderNotDeletedWholeSaysSo) {
+    if (::geteuid() == 0) {
+        GTEST_SKIP() << "root writes a directory of mode 0500";
+    }
+    Dir dir("undeletable");
+    imap::maildir_backend md{sgcl::string(dir.path)};
+    md.add_user("alice");
+    ASSERT_TRUE(md.create("alice", "Kept", ""));
+    const std::string folder = dir.path + "/alice/.Kept";
+    ASSERT_EQ(::mkdir((folder + "/locked").c_str(), 0755), 0);
+    write(folder + "/locked/f", "x");
+    ASSERT_EQ(::chmod((folder + "/locked").c_str(), 0500), 0);
+    auto r = md.remove("alice", "Kept");
+    std::string left;
+    for (const auto& f : files(dir.path + "/alice")) {
+        if (f.find("..DELETED.") == 0) {
+            left = dir.path + "/alice/" + f;
+        }
+    }
+    ASSERT_FALSE(left.empty());
+    ASSERT_EQ(::chmod((left + "/locked").c_str(), 0755), 0);
+    ASSERT_FALSE(r);
+    EXPECT_EQ(r.error().code(), std::errc::permission_denied);
+    EXPECT_EQ(text(r.error().path()), left);
+    EXPECT_EQ(text(r.error().op()), "delete");
+    EXPECT_FALSE(fs::exists(folder));
+    auto boxes = md.mailboxes("alice");
+    ASSERT_TRUE(boxes);
+    for (const auto& b : *boxes) {
+        EXPECT_NE(text(b.name), "Kept");
+    }
+    EXPECT_TRUE(fs::exists(left + "/locked/f"));
+}
+
+namespace {
+    std::mutex delete_reports_lock;
+    std::vector<std::string> delete_reports;   // what the server of DeleteOfAFolderNotRemovedWhole... gave on_error
+}
+
+// DESIGN 557: a DELETE whose folder left the store though something of it
+// stayed on the disk (a file in a directory that may not be written) is a
+// DELETE that took effect: OK to the client, the mailbox gone from LIST,
+// the hub of a session that had it selected ended (BYE [NONEXISTENT]), and
+// the leftover reported to the administrator through on_error, never to
+// the client (a process that may write anything, root, deletes it all:
+// skipped then)
+TEST(ImapMaildir, DeleteOfAFolderNotRemovedWholeSucceedsAndIsReported) {
+    if (::geteuid() == 0) {
+        GTEST_SKIP() << "root writes a directory of mode 0500";
+    }
+    Dir dir("delete-left");
+    imap::maildir_backend md{sgcl::string(dir.path)};
+    md.add_user("alice", "secret");
+    ASSERT_TRUE(md.create("alice", "Kept", ""));
+    const std::string folder = dir.path + "/alice/.Kept";
+    ASSERT_EQ(::mkdir((folder + "/locked").c_str(), 0755), 0);
+    write(folder + "/locked/f", "x");
+    ASSERT_EQ(::chmod((folder + "/locked").c_str(), 0500), 0);
+    {
+        std::lock_guard<std::mutex> g(delete_reports_lock);
+        delete_reports.clear();
+    }
+    std::string left;
+    {
+        Server s(md, false, [](net::imap::server& srv) {
+            srv.on_error = [](const sgcl::string& what) {
+                std::lock_guard<std::mutex> g(delete_reports_lock);
+                delete_reports.push_back(std::string(what.as_string_view()));
+            };
+        });
+        Raw a(s.port), b(s.port);
+        a.login();
+        b.login();
+        EXPECT_TRUE(contains(b.cmd("s", "SELECT Kept"), "s OK"));
+        std::string r = a.cmd("d", "DELETE Kept");
+        EXPECT_TRUE(contains(r, "d OK")) << r;
+        r = b.cmd("n", "NOOP");
+        EXPECT_TRUE(contains(r, "* BYE [NONEXISTENT]")) << r;
+        r = a.cmd("l", "LIST \"\" *");
+        EXPECT_TRUE(contains(r, "l OK")) << r;
+        EXPECT_FALSE(contains(r, "Kept")) << r;
+        for (const auto& f : files(dir.path + "/alice")) {
+            if (f.find("..DELETED.") == 0) {
+                left = dir.path + "/alice/" + f;
+            }
+        }
+    }
+    ASSERT_FALSE(left.empty());
+    ASSERT_EQ(::chmod((left + "/locked").c_str(), 0755), 0);
+    std::lock_guard<std::mutex> g(delete_reports_lock);
+    ASSERT_EQ(delete_reports.size(), 1u);
+    EXPECT_TRUE(contains(delete_reports[0], "DELETE Kept")) << delete_reports[0];
+    EXPECT_TRUE(contains(delete_reports[0], left)) << delete_reports[0];
 }
 
 TEST(ImapMaildir, WhatOtherProgramsDo) {
@@ -300,7 +483,7 @@ TEST(ImapMaildir, ServerHearsADeliveryOfAnotherProgram) {
         write(dir.path + "/alice/tmp/1800000000.M2P2.mta", "Subject: polled\r\n\r\nx\r\n");
         fs::rename(dir.path + "/alice/tmp/1800000000.M2P2.mta", dir.path + "/alice/new/1800000000.M2P2.mta");
     });
-    auto u = c->idle(5s);
+    auto u = c->idle(30s);   // ended by the delivery; 30 s a net (RULES, tests under load), not a measure
     mta.join();
     ASSERT_TRUE(u) << text(u.error().message());
     ASSERT_FALSE(u->empty());
@@ -313,7 +496,7 @@ TEST(ImapMaildir, ServerHearsADeliveryOfAnotherProgram) {
         std::this_thread::sleep_for(100ms);
         md.append("alice", "INBOX", message("direct"));
     });
-    auto u2 = c->idle(5s);
+    auto u2 = c->idle(30s);
     smtp.join();
     ASSERT_TRUE(u2);
     ASSERT_FALSE(u2->empty());

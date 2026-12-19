@@ -3,18 +3,18 @@
 # sgcl::crypto::x509::public_key
 
 ```cpp
-#include "sgcl/crypto/x509.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/x509.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::x509 {
     class public_key;
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::crypto::x509::public_key` is the public key of a [certificate](../x509-certificate/README.md) as one of the module's key
 types, or none: [kind](kind.md) says which, and [rsa](rsa.md),
-[p256](p256.md), [p384](p384.md), [ed25519](ed25519.md) and [p521](p521.md) give it.
+[p256](p256.md), [p384](p384.md), [ed25519](ed25519.md), [p521](p521.md) and [ed448](ed448.md) give it.
 [algorithm](algorithm.md) is the OID of the SubjectPublicKeyInfo whatever the kind.
 
 Go's `Certificate.PublicKey` is an `any` that a program asserts to a type; here the kinds are a closed list, a
@@ -22,16 +22,17 @@ Go's `Certificate.PublicKey` is an `any` that a program asserts to a type; here 
 
 ## Rules
 
-- **None is a kind.** A key of an algorithm the module has no type for (DSA, X25519, P-521, ML-DSA), a key its type
+- **None is a kind.** A key of an algorithm the module has no type for (DSA, X25519, X448, ML-DSA), a key its type
   refuses (an RSA key under 1024 bits, a point off the curve), or an EC key whose parameters are explicit or NULL
   rather than a named curve is `key_kind::none`, and the certificate is still read. A certificate signed by such a key
   does not verify (`unsupported_algorithm`).
 - **The wrong kind is the program's mistake**: `rsa()` of a key that is not RSA is `logic_error`, as the others are.
+
 ## Member types
 
 | Type | Definition |
 |---|---|
-| `value_type` | `variant<monostate, crypto::rsa::public_key, crypto::p256::public_key, crypto::p384::public_key, crypto::ed25519::public_key, crypto::p521::public_key>` |
+| `value_type` | `variant<monostate, crypto::rsa::public_key, crypto::p256::public_key, crypto::p384::public_key, crypto::ed25519::public_key, crypto::p521::public_key, crypto::ed448::public_key>`; its alternative 0, the key of kind `none`, is the library's [monostate](../../core/variant/README.md#helper-classes-and-objects), not `std::monostate` |
 
 ## Member functions
 
@@ -50,14 +51,15 @@ Go's `Certificate.PublicKey` is an `any` that a program asserts to a type; here 
 | [p384](p384.md) | the P-384 key |
 | [p521](p521.md) | the P-521 key |
 | [ed25519](ed25519.md) | the Ed25519 key |
+| [ed448](ed448.md) | the Ed448 key |
 | [value](value.md) | the key as the variant |
 | [algorithm](algorithm.md) | the OID of the key's algorithm |
 
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

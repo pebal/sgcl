@@ -3,7 +3,7 @@
 # sgcl::net::ping_options
 
 ```cpp
-#include "sgcl/net/ping.h"
+#include <sgcl/net/ping.h>
 
 namespace sgcl::net {
     struct ping_options {
@@ -15,7 +15,7 @@ namespace sgcl::net {
 }
 ```
 
-**Requires [rooted](../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::ping_options` is how a [ping](ping.md) is asked.
 
@@ -31,8 +31,8 @@ namespace sgcl::net {
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/ping.h"
+#include <sgcl/io.h>
+#include <sgcl/net/ping.h>
 
 using namespace sgcl;
 

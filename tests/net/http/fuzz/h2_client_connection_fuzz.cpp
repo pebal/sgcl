@@ -19,9 +19,13 @@
 // GOAWAY; a response's DATA and trailers come only after its final fields,
 // on a stream the client opened; a stream the server never processed is
 // above the GOAWAY's last; the streams open stay within ours; after a
-// connection error nothing more is read and the output ends with GOAWAY.
-#include "sgcl/net/http/detail/h2/client_connection.h"
-#include "tests/fuzz/input.h"
+// connection error nothing more is read and the output ends with GOAWAY;
+// without streams and with its output sent, the machine holds no more than
+// its HPACK tables and the first sizes of its buffers.
+#include <src/net/http/detail/h2/client_connection.h>
+#include <tests/fuzz/input.h>
+#include <tests/fuzz/memory.h>
+#include <tests/common/text_bytes.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -111,6 +115,17 @@ namespace {
     };
 }
 
+namespace {
+    // What a machine without streams and with its output sent may hold
+    // (DESIGN 564, P-D): both HPACK tables at their 4096 (twice 4096 + 1
+    // bytes and 129 entries of 12 each), the stream table's first 16
+    // places of 48, and its strings and vectors at KeepRoom at most (the
+    // output, a field block, the decoder's scratch and its places, the
+    // pieces in place): not what a burst grew them to
+    constexpr size_t IdleMost = 2 * (2 * 4096 + 1 + 129 * 12) + 16 * 48 + 4 * KeepRoom
+        + ClientConnection<Sink>::PiecesKeep * sizeof(ClientConnection<Sink>::OutPiece);
+}
+
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     Reader in{data, size};
     const uint8_t pick = in.byte();
@@ -138,6 +153,11 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     uint32_t peer_frame = DefaultMaxFrameSize;
     uint32_t last_id = 0;
     std::vector<uint8_t> payload(70000, 'q');
+    slice<const byte> payload_owned;   // the payload in place: a slice holds its owner (DESIGN 682)
+    {
+        sgcl_fuzz::unmetered off;
+        payload_owned = kept_bytes(span<const byte>(reinterpret_cast<const byte*>(payload.data()), payload.size()));
+    }
 
     auto feed = [&]() {
         // the bytes waiting from a buffer of their own size: a std::string's
@@ -162,10 +182,10 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     // back among its bytes, each piece inside the payload it came from
     // (the bit is shared with the stream count's, a choice either way)
     const bool in_place = (pick & 0x20) != 0;
-    std::string taken_bytes;
+    Bytes taken_bytes;   // the machine's output type: counted plain memory (DESIGN 1412)
     sgcl::vector<ClientConnection<Sink>::OutPiece> taken_pieces;
     std::string whole;
-    auto output = [&]() -> slice<const byte> {
+    auto output = [&]() -> span<const byte> {
         if (!in_place) {
             return m.output();
         }
@@ -175,13 +195,13 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         for (auto& q : taken_pieces) {
             check(q.at >= at && q.at <= taken_bytes.size());
             const uint8_t* qp = reinterpret_cast<const uint8_t*>(q.piece.data());
-            check(!q.piece.owned() && qp >= payload.data() && qp + q.piece.size() <= payload.data() + payload.size());
+            check(q.piece.owner() && q.piece.data() >= payload_owned.data() && q.piece.data() + q.piece.size() <= payload_owned.data() + payload_owned.size());
             whole.append(taken_bytes, at, q.at - at);
             whole.append(reinterpret_cast<const char*>(qp), q.piece.size());
             at = q.at;
         }
         whole.append(taken_bytes, at, std::string::npos);
-        return slice<const byte>(reinterpret_cast<const byte*>(whole.data()), whole.size());
+        return span<const byte>(reinterpret_cast<const byte*>(whole.data()), whole.size());
     };
 
     // everything waiting read as frames and checked, then sent
@@ -295,6 +315,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
             check(id != 0 && (id & 1) && id > last_id);
             last_id = id;
             sink.opened.push_back(id);
+            sgcl_fuzz::output(block.size());   // the client's own request framed (memory_bounds.txt: unit output)
             break;
         }
         case 4: {
@@ -306,8 +327,9 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
             const size_t n = size_t(in.byte()) << 8;
             const int64_t before = m.connection_send_window();
             const size_t k = std::min(n, payload.size());
-            const size_t taken = in_place ? m.send_data_in_place(id, slice<const byte>(reinterpret_cast<const byte*>(payload.data()), k), (op & 0x40) != 0) : m.send_data(id, payload.data(), k, (op & 0x40) != 0);
+            const size_t taken = in_place ? m.send_data_in_place(id, payload_owned.first(k), (op & 0x40) != 0) : m.send_data(id, payload.data(), k, (op & 0x40) != 0);
             check(int64_t(taken) <= std::max<int64_t>(before, 0));
+            sgcl_fuzz::output(taken);   // the client's own body framed (memory_bounds.txt: unit output)
             break;
         }
         case 5: {
@@ -347,6 +369,9 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         check(m.open_streams() <= std::max(1u, s.max_concurrent_streams));
         check(m.stream_limit() <= std::max(1u, s.max_concurrent_streams));
         check(m.connection_send_window() <= int64_t(LargestWindow));
+        if (m.open_streams() == 0 && m.pending_output() == 0) {
+            check(m.held_bytes() <= IdleMost);
+        }
         if (m.goaway_received()) {
             check(!m.can_open());
         }

@@ -3,7 +3,7 @@
 # sgcl::net::http::compression::options
 
 ```cpp
-#include "sgcl/net/http/compression.h"   // or "sgcl/net/http.h"
+#include <sgcl/net/http/compression.h>   // or <sgcl/net/http.h>
 
 namespace sgcl::net::http {
     class compression {
@@ -22,7 +22,7 @@ namespace sgcl::net::http {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::http::compression::options` is what a [compression](compression/README.md) compresses and how hard: a plain
 struct, its fields set by name. Its defaults are for live responses: compressing costs every response its time, so the
@@ -42,9 +42,9 @@ level is the compressor's default rather than its smallest.
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 

@@ -5,16 +5,19 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "coroutine.h"
-#include "select.h"
-#include "stop_token.h"
-#include "timer.h"
+#include <sgcl/async/channel.h>
+#include <sgcl/async/coroutine.h>
+#include <sgcl/async/select.h>
+#include <sgcl/async/stop_token.h>
+#include <sgcl/async/timer.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/duration.h>
 
 #include <concepts>
-#include <type_traits>
+#include <cstddef>
 #include <utility>
 
-namespace sgcl::async {
+namespace sgcl::inline v1::async {
     namespace detail { using namespace sgcl::detail; }
     // `async::every(d, f)`: f called every d, in a task of its own, until
     // the stop_source it returns is stopped — the loop over tick(d) with a
@@ -31,6 +34,7 @@ namespace sgcl::async {
             channel<void> ticks;
 
             SGCL_INLINE_HOT ~EveryTicks() {
+                QuietWakes quiet;   // a destructor's wake (DESIGN 1130): where the workers cannot start, a waiter is queued for their next start
                 ticks.close();
             }
         };

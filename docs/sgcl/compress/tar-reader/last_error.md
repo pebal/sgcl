@@ -3,7 +3,7 @@
 # sgcl::compress::tar::reader::last_error
 
 ```cpp
-const optional<error>& last_error() const noexcept;
+const optional<error>& last_error() const;
 ```
 
 Returns the whole of the last failure: its code, the byte of the archive where it was found, the entry it was in. A
@@ -24,26 +24,26 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the reader is an empty handle (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     io::buffer archive;
     compress::tar::writer w(archive);
-    (void)w.write_header({.name = "big.bin", .size = 5000});
-    (void)w.write(vector<byte>(5000));
-    (void)w.close();
+    w.write_header({.name = "big.bin", .size = 5000});
+    w.write(vector<byte>(5000));
+    if (auto done = w.close(); !done) println("{}", done.error().message());
 
     auto cut = slice<const byte>(archive.data()).first(2048);  // cut short on the way
     compress::tar::reader r{io::buffer(cut)};
-    (void)r.next();
+    r.next();
     auto data = r.read_all();
     println("{}", data.error().message());
     println("{}", r.last_error()->message());

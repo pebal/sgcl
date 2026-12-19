@@ -5,20 +5,23 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../config.h"
-#include "os.h"
-#include "types.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
 
-#include <algorithm>
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/types.h>
+
+#include <atomic>
 #include <bit>
 #include <cassert>
-#include <cstdio>
-#include <cstdlib>
-#include <exception>
-#include <mutex>
-#include <vector>
+#include <cstddef>
+#include <cstdint>
+#include <mutex>    // Heap::_mutex, taken by the inline free_range
+#include <vector>   // Heap's free chunks, has-free words and bins (members)
 
-namespace sgcl::detail {
+namespace sgcl::inline v1::detail {
     // The managed heap is one virtual range reserved at first use and backed
     // lazily. It is handed out in 64 KB pages taken from 2 MB chunks aligned
     // to 2 MB: a chunk is committed when first used and decommitted when every
@@ -34,12 +37,45 @@ namespace sgcl::detail {
     // separate statics the linker laid them next to a mutex taken once per
     // page and the page counters written once per cycle, whose writes took
     // the line from every mutator (Heap::globals).
+    // The range and the tables are atomics, read relaxed (the same loads
+    // as plain fields): the heap is made at the first allocation, on any
+    // thread, and a thread that never went through Heap::instance() may
+    // test an address against the range meanwhile (a tracked_ptr's
+    // Debug assert, Page::is_object, io's owner_of). The constructor
+    // stores size last, with release; those tests load it with acquire
+    // (contains_acquire, page_of_checked_acquire), so that a size read as
+    // non-zero comes with the base and the tables, and a 0 reads as
+    // outside the heap. With plain fields a thread could read the size
+    // before the base (ARM) and take a stack address for one inside the
+    // range, through a null table. The collector's thread starts after the
+    // heap is made and the barrier gets managed pointers only: both stay
+    // relaxed.
     struct alignas(config::cache_line_size) HeapGlobals {
-        uintptr_t base = 0;
-        size_t size = 0;
-        std::atomic<Page*>* table = nullptr;
-        std::atomic<Page*>* biased_table = nullptr;   // table - (base >> PageShift)
-        std::atomic<uint8_t>* cards = nullptr;         // CardCount cards, one per 64 KB of address space (card_of)
+        // ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+        static void _abi_layout() noexcept {
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Winvalid-offsetof"
+            static_assert(sizeof(HeapGlobals) == 128);
+            static_assert(alignof(HeapGlobals) == 128);
+            static_assert(offsetof(HeapGlobals, base) == 0);
+            static_assert(offsetof(HeapGlobals, size) == 8);
+            static_assert(offsetof(HeapGlobals, table) == 16);
+            static_assert(offsetof(HeapGlobals, biased_table) == 24);
+            static_assert(offsetof(HeapGlobals, cards) == 32);
+            static_assert(offsetof(HeapGlobals, epoch) == 40);
+            static_assert(offsetof(HeapGlobals, epoch_byte) == 44);
+            static_assert(offsetof(HeapGlobals, current_reachable) == 45);
+            static_assert(offsetof(HeapGlobals, stack_epoch) == 48);
+#pragma GCC diagnostic pop
+        }
+#endif
+        // ABI layout end
+        std::atomic<uintptr_t> base = {0};
+        std::atomic<size_t> size = {0};
+        std::atomic<std::atomic<Page*>*> table = {nullptr};
+        std::atomic<std::atomic<Page*>*> biased_table = {nullptr};   // table - (base >> PageShift)
+        std::atomic<std::atomic<uint8_t>*> cards = {nullptr};         // CardCount cards, one per 64 KB of address space (card_of)
         std::atomic<uint32_t> epoch = {1};             // the cycle number, advanced at the start of every cycle (page.h: flip_epoch)
         std::atomic<uint8_t> epoch_byte = {1};         // its low byte, for the cards
         // Reachable with the parity of the epoch, stored by the collector at
@@ -67,36 +103,49 @@ namespace sgcl::detail {
         // Never destroyed: the GC thread may still be returning pages while
         // the process runs its static destructors, and the range is meant to
         // live as long as the process anyway.
-        static Heap& instance() {
-            static Heap* heap = new Heap;
-            return *heap;
-        }
+        SGCL_API static Heap& instance();
 
         // Write-barrier path: the pointer is known to be managed. The table
         // pointer is pre-biased by base >> PageShift, so this is one global
         // load, a shift and one load from a hot table.
         SGCL_INLINE_HOT static Page* page_of(const void* p) noexcept {
-            return globals.biased_table[(uintptr_t)p >> PageShift].load(std::memory_order_relaxed);
+            return globals.biased_table.load(std::memory_order_relaxed)[(uintptr_t)p >> PageShift].load(std::memory_order_relaxed);
         }
 
         // For pointers of unknown origin (stack scanning): null when the
         // address is outside the heap or the page holds no object. Acquire
         // pairs with the release in set_pages: the header is complete.
+        // The form for the collector (the heap was made before its thread)
+        // and for the threads that synchronized with the heap's making (an
+        // allocator, through Heap::instance(); a query under the pause).
         SGCL_INLINE_HOT static Page* page_of_checked(const void* p) noexcept {
-            auto offset = (uintptr_t)p - globals.base;
-            return offset < globals.size ? globals.table[offset >> PageShift].load(std::memory_order_acquire) : nullptr;
+            return _page_of_checked(p, globals.size.load(std::memory_order_relaxed));
+        }
+
+        // The same from a mutator that may not have made the heap, nor
+        // synchronized with the thread that did (Page::is_object, io's
+        // owner_of): the size with acquire (HeapGlobals)
+        SGCL_INLINE_HOT static Page* page_of_checked_acquire(const void* p) noexcept {
+            return _page_of_checked(p, globals.size.load(std::memory_order_acquire));
         }
 
         SGCL_INLINE_HOT static bool contains(const void* p) noexcept {
-            return (uintptr_t)p - globals.base < globals.size;
+            return (uintptr_t)p - globals.base.load(std::memory_order_relaxed) < globals.size.load(std::memory_order_relaxed);
+        }
+
+        // contains() from a mutator, as page_of_checked_acquire (the Debug
+        // asserts of tracked_ptr and of concurrent::queue)
+        SGCL_INLINE_HOT static bool contains_acquire(const void* p) noexcept {
+            auto size = globals.size.load(std::memory_order_acquire);
+            return (uintptr_t)p - globals.base.load(std::memory_order_relaxed) < size;
         }
 
         SGCL_INLINE_HOT static uintptr_t base() noexcept {
-            return globals.base;
+            return globals.base.load(std::memory_order_relaxed);
         }
 
         SGCL_INLINE_HOT static size_t size() noexcept {
-            return globals.size;
+            return globals.size.load(std::memory_order_relaxed);
         }
 
         // Card marking for the young cycles (page.h: mark_card): one byte
@@ -118,7 +167,7 @@ namespace sgcl::detail {
         static constexpr size_t CardCount = size_t(1) << (47 - PageShift);
 
         SGCL_INLINE_HOT static std::atomic<uint8_t>& card_of(const void* location) noexcept {
-            return globals.cards[((uintptr_t)location >> PageShift) & (CardCount - 1)];
+            return globals.cards.load(std::memory_order_relaxed)[((uintptr_t)location >> PageShift) & (CardCount - 1)];
         }
 
         SGCL_INLINE_HOT static void stamp_card(const void* location, uint32_t epoch) noexcept {
@@ -150,79 +199,35 @@ namespace sgcl::detail {
         // its fence (types.h: BarrierRegion), since a thread preempted here
         // across the flip stamped the old epoch after the next cycle's
         // dirty pass, and the cycle after that took the page for clean
-        SGCL_NOINLINE static void _stamp_slow(std::atomic<uint8_t>& card) noexcept {
-            BarrierRegion region;
-            card.store(globals.epoch_byte.load(std::memory_order_seq_cst), std::memory_order_release);   // the load of the Dekker pair with the region's raise
-        }
+        SGCL_API SGCL_NOINLINE static void _stamp_slow(std::atomic<uint8_t>& card) noexcept;
 
         SGCL_INLINE_HOT static void set_epoch(uint32_t epoch) noexcept {
             globals.epoch_byte.store((uint8_t)epoch, std::memory_order_relaxed);
         }
 
-        static bool dirty_since_last(const void* data, size_t pages, uint32_t epoch) noexcept {
-            if constexpr(!config::generational) {
-                return false;
-            }
-            for (size_t i = 0; i < pages; ++i) {
-                auto card = card_of((const char*)data + i * PageSize).load(std::memory_order_acquire);
-                if ((uint8_t)(epoch - card) <= 1) {
-                    return true;
-                }
-            }
-            return false;
-        }
+        SGCL_API static bool dirty_since_last(const void* data, size_t pages, uint32_t epoch) noexcept;
 
         // Publishes the header of one page, or of every page of a range.
-        static void set_pages(const void* data, size_t pages, Page* page) noexcept {
-            auto first = ((uintptr_t)data - globals.base) >> PageShift;
-            // a release store per entry (a release fence and relaxed stores
-            // would do, but the thread sanitizer does not follow fences)
-            for (size_t i = 0; i < pages; ++i) {
-                globals.table[first + i].store(page, std::memory_order_release);
-            }
-        }
+        SGCL_API static void set_pages(const void* data, size_t pages, Page* page) noexcept;
 
         // Single pages for the pool allocators; fills up to `count` entries.
-        unsigned alloc_pages(void** out, unsigned count) {
-            std::lock_guard<std::mutex> lock(_mutex);
-            unsigned n = 0;
-            while (n < count) {
-                auto p = _alloc_page_locked();
-                if (!p) {
-                    break;
-                }
-                out[n++] = p;
-            }
-            return n;
-        }
+        SGCL_API unsigned alloc_pages(void** out, unsigned count);
 
-        void free_pages(void* const* pages, unsigned count) noexcept {
-            std::lock_guard<std::mutex> lock(_mutex);
-            for (unsigned i = 0; i < count; ++i) {
-                _free_page_locked(pages[i]);
-            }
-        }
+        SGCL_API void free_pages(void* const* pages, unsigned count) noexcept;
 
-        // Contiguous pages for objects larger than a page.
-        SGCL_INLINE_HOT void* alloc_range(size_t pages) {
-            std::lock_guard<std::mutex> lock(_mutex);
-            return _alloc_range_locked(pages);
-        }
+        // Contiguous pages for objects larger than a page. The chunks the
+        // trim advised reusable that the range covers whole take their
+        // advice after the lock is released, before the range is returned
+        // (heap.cpp: _alloc_range_locked)
+        SGCL_API void* alloc_range(size_t pages);
 
         SGCL_INLINE_HOT void free_range(const void* data, size_t pages) noexcept {
             std::lock_guard<std::mutex> lock(_mutex);
-            _free_range_locked(((uintptr_t)data - globals.base) >> PageShift, pages);
+            _free_range_locked(((uintptr_t)data - base()) >> PageShift, pages);
         }
 
         // Diagnostics: free page ranges outside the pool chunks.
-        size_t free_range_count() noexcept {
-            std::lock_guard<std::mutex> lock(_mutex);
-            size_t n = 0;
-            for (auto& bin : _bins) {
-                n += bin.size();
-            }
-            return n;
-        }
+        SGCL_API size_t free_range_count() noexcept;
 
         SGCL_INLINE_HOT size_t committed_bytes() const noexcept {
             return _committed_chunks.load(std::memory_order_relaxed) * ChunkSize;
@@ -244,7 +249,7 @@ namespace sgcl::detail {
         }
 
         SGCL_INLINE_HOT size_t reserved_bytes() const noexcept {
-            return globals.size;
+            return size();
         }
 
     private:
@@ -253,356 +258,95 @@ namespace sgcl::detail {
             bool committed;
             bool in_pool;         // hands out single pages
             bool free_committed;  // entirely free, still committed
-            uint32_t free_epoch;  // trim() epoch in which it became free
+            bool reusable;        // decommitted with an advice that takes os::reuse() at the commit (Darwin)
+            uint32_t free_epoch;  // trim() epoch in which it became free; trim() returns it config::heap_trim_idle_cycles epochs later
         };
 
         // A chunk taken for pages again: no longer idle for trim()
-        SGCL_INLINE_HOT void _mark_in_use(size_t c) noexcept {
-            auto& chunk = _chunks[c];
-            if (chunk.free_committed) {
-                chunk.free_committed = false;
-                --_free_committed;
-            }
-        }
+        SGCL_INLINE_HOT void _mark_in_use(size_t c) noexcept;
+
+        // The runs of chunks a range takes back from the trim's advice,
+        // noted under the lock and advised after it (heap.cpp)
+        struct ReuseRuns;
+
+        SGCL_API void _reuse_runs(const ReuseRuns& runs) noexcept;
 
         struct Range {            // free pages outside the pool chunks
             size_t first;
             size_t count;
         };
 
-        Heap() {
-            auto physical = os::physical_memory();
-            size_t size = std::max(physical * config::heap_reserve_factor, config::heap_reserve_minimum);
-            os::Reservation r;
-            // The range gets a guard chunk at both ends (never allocated,
-            // never committed): the write barrier takes an address within
-            // ChunkSize of its own frame for a stack address without
-            // looking at the range (page.h: mark_card), which holds only
-            // if no object can lie that close to anything outside the range.
-            while (size >= config::heap_reserve_floor) {
-                r = os::reserve(size + 3 * ChunkSize);   // slack to align the base to a chunk, two guards
-                if (r.base) {
-                    break;
-                }
-                size /= 2;
-            }
-            if (!r.base) {
-                std::fprintf(stderr, "[sgcl] cannot reserve address space for the managed heap\n");
-                std::terminate();
-            }
-            _reservation = r;
-            globals.base = (((uintptr_t)r.base + ChunkSize - 1) & ~(uintptr_t)(ChunkSize - 1)) + ChunkSize;
-            globals.size = size & ~(uintptr_t)(ChunkSize - 1);
-            _needs_commit = r.needs_commit;
-            _page_count = globals.size >> PageShift;
-            _chunk_count = globals.size >> ChunkShift;
-            _top_chunk = _chunk_count;
-            // calloc: large allocations come from the OS as untouched zero
-            // pages, so only the used part of these tables costs memory.
-            globals.table = (std::atomic<Page*>*)std::calloc(_page_count, sizeof(std::atomic<Page*>));
-            _chunks = (Chunk*)std::calloc(_chunk_count, sizeof(Chunk));
-            _tags = (Tag*)std::calloc(_page_count, sizeof(Tag));
-            if constexpr(config::generational) {
-                globals.cards = (std::atomic<uint8_t>*)os::map_lazy(CardCount);
-            }
-            globals.biased_table = globals.table - (globals.base >> PageShift);
-            if (!globals.table || !_chunks || !_tags || (config::generational && !globals.cards)) {
-                std::fprintf(stderr, "[sgcl] cannot allocate the heap tables\n");
-                std::terminate();
-            }
-            _has_free.assign((_chunk_count + 63) / 64, 0);
-            os::advise_huge_pages((void*)globals.base, globals.size);
-            _limit.store(os::default_memory_limit(), std::memory_order_relaxed);   // SGCL_MEMORY_LIMIT or the default share (os.h), read once here
-        }
+        SGCL_API Heap();
 
         ~Heap() = default;   // the range lives as long as the process
 
         SGCL_INLINE_HOT uintptr_t _chunk_address(size_t c) const noexcept {
-            return globals.base + (c << ChunkShift);
+            return base() + (c << ChunkShift);
         }
 
-        bool _commit_chunk(size_t c) noexcept {
-            auto& chunk = _chunks[c];
-            if (!chunk.committed) {
-                auto limit = memory_limit();
-                if (limit && committed_bytes() + ChunkSize > limit) {
-                    return false;   // the caller collects and retries, then throws
-                }
-                if (_needs_commit && !os::commit((void*)_chunk_address(c), ChunkSize)) {
-                    return false;
-                }
-                chunk.committed = true;
-                _committed_chunks.fetch_add(1, std::memory_order_relaxed);
-            }
-            return true;
-        }
+        SGCL_API bool _commit_chunk(size_t c) noexcept;
 
-        SGCL_INLINE_HOT void _decommit_chunk(size_t c) noexcept {
-            auto& chunk = _chunks[c];
-            if (chunk.committed) {
-                os::decommit((void*)_chunk_address(c), ChunkSize, _needs_commit);
-                chunk.committed = false;
-                _committed_chunks.fetch_sub(1, std::memory_order_relaxed);
-            }
-        }
+        SGCL_INLINE_HOT void _decommit_chunk(size_t c) noexcept;
 
-        SGCL_INLINE_HOT void _set_has_free(size_t c, bool value) noexcept {
-            auto mask = uint64_t(1) << (c % 64);
-            if (value) {
-                _has_free[c / 64] |= mask;
-            } else {
-                _has_free[c / 64] &= ~mask;
-            }
-        }
+        SGCL_INLINE_HOT void _set_has_free(size_t c, bool value) noexcept;
 
-        SGCL_INLINE_HOT void* _take_page_from_chunk(size_t c) noexcept {
-            auto& chunk = _chunks[c];
-            unsigned bit = std::countr_zero(chunk.free_mask);
-            chunk.free_mask &= ~(uint32_t(1) << bit);
-            if (!chunk.free_mask) {
-                _set_has_free(c, false);
-            }
-            return (void*)(_chunk_address(c) + ((size_t)bit << PageShift));
-        }
+        SGCL_INLINE_HOT void* _take_page_from_chunk(size_t c) noexcept;
 
         // One page for a pool: from a pool chunk with a free page, else a
         // free chunk kept for the pools, else a fresh chunk from the bottom
         // of the range (the arrays' ranges come from the top), committed
         // on the way if the system needs it.
-        void* _alloc_page_locked() {
-            // 1. a pool chunk with a free page, scanning from the last hit
-            auto words = _has_free.size();
-            for (size_t w = 0; w < words; ++w) {
-                auto i = _hint + w;
-                if (i >= words) {
-                    i -= words;
-                }
-                if (auto word = _has_free[i]) {
-                    _hint = i;
-                    return _take_page_from_chunk(i * 64 + std::countr_zero(word));
-                }
-            }
-            // 2. a chunk the pools gave back, else a fresh one from the
-            // bottom of the range (the arrays take theirs from the top)
-            size_t c;
-            if (!_free_pool_chunks.empty()) {
-                c = _free_pool_chunks.back();
-                _free_pool_chunks.pop_back();
-                _mark_in_use(c);
-            } else {
-                if (_next_chunk >= _top_chunk) {
-                    return nullptr;
-                }
-                c = _next_chunk++;
-            }
-            if (!_commit_chunk(c)) {
-                _free_pool_chunks.push_back(c);
-                return nullptr;
-            }
-            auto& chunk = _chunks[c];
-            chunk.in_pool = true;
-            chunk.free_mask = ~uint32_t(0);
-            _set_has_free(c, true);
-            _hint = c / 64;
-            return _take_page_from_chunk(c);
-        }
+        SGCL_API void* _alloc_page_locked();
 
         // A pool page back to its chunk; a chunk with every page free leaves
         // the pool and waits, committed, for trim()
-        void _free_page_locked(void* p) noexcept {
-            auto index = ((uintptr_t)p - globals.base) >> PageShift;
-            globals.table[index].store(nullptr, std::memory_order_relaxed);
-            auto c = index / PagesPerChunk;
-            auto& chunk = _chunks[c];
-            chunk.free_mask |= uint32_t(1) << (index % PagesPerChunk);
-            if (chunk.free_mask == ~uint32_t(0)) {
-                // every page free: leave the pool, keep the chunk for the
-                // pools (committed until trim() finds it idle for a cycle)
-                chunk.in_pool = false;
-                chunk.free_mask = 0;
-                _set_has_free(c, false);
-                if (chunk.committed && !chunk.free_committed) {
-                    chunk.free_committed = true;
-                    chunk.free_epoch = _epoch;
-                    ++_free_committed;
-                }
-                _free_pool_chunks.push_back(c);
-            } else {
-                _set_has_free(c, true);
-            }
-        }
+        SGCL_API void _free_page_locked(void* p) noexcept;
 
-        // Splits a chunk-aligned run of 32 pages out of the free ranges.
-        void* _alloc_range_locked(size_t pages) {
-            // more pages than the whole heap: refused before anything is
-            // computed from the count. Past it pages < 2^32 (the range is
-            // under 2^48 bytes of 64 KB pages), so the bin below stays under
-            // 32 for the shift of the mask and the counts fit the tags'
-            // 32 bits; no sum of the count passes the range's pages
-            if (pages > _page_count) [[unlikely]] {
-                return nullptr;
-            }
-            size_t first;
-            bool found = false;
-            // the smallest bin that can hold the request, first fit inside
-            // it; the ranges of every higher bin fit, the first one is taken
-            auto bin = _bin_of(pages);
-            for (auto bits = _bin_mask >> bin << bin; bits && !found; bits &= bits - 1) {
-                auto b = std::countr_zero(bits);
-                for (auto r : _bins[b]) {
-                    if (r.count >= pages) {
-                        _remove(r);
-                        first = r.first;
-                        if (r.count > pages) {
-                            _insert_range(first + pages, r.count - pages);
-                        }
-                        found = true;
-                        break;
-                    }
-                }
-            }
-            if (!found) {
-                // fresh chunks from the top of the range, down towards the
-                // pools: the two never interleave, so a freed array range
-                // coalesces with its neighbours instead of breaking on a
-                // pool chunk
-                auto chunks = (pages + PagesPerChunk - 1) / PagesPerChunk;
-                if (_top_chunk < _next_chunk + chunks) {
-                    return nullptr;
-                }
-                _top_chunk -= chunks;
-                first = _top_chunk * PagesPerChunk;
-                auto leftover = chunks * PagesPerChunk - pages;
-                if (leftover) {
-                    _insert_range(first + pages, leftover);
-                }
-            }
-            for (auto c = first / PagesPerChunk; c <= (first + pages - 1) / PagesPerChunk; ++c) {
-                _mark_in_use(c);
-                if (!_commit_chunk(c)) {
-                    _free_range_locked(first, pages);
-                    return nullptr;
-                }
-            }
-            return (void*)(globals.base + (first << PageShift));
-        }
+        // A range from the free ranges, first fit, else fresh chunks from
+        // the top; the advised chunks it covers whole noted in `runs`
+        SGCL_API void* _alloc_range_locked(size_t pages, ReuseRuns& runs);
 
         // A range of an array back to the bins, merged with its free
         // neighbours; the whole chunks inside the merged range wait for
         // trim()
-        void _free_range_locked(size_t first, size_t count) noexcept {
-            for (size_t i = 0; i < count; ++i) {
-                globals.table[first + i].store(nullptr, std::memory_order_relaxed);
-            }
-            auto merged = _insert_range(first, count);
-            // Chunks now entirely free stay committed; trim() returns them to
-            // the system once they have been free for a whole GC cycle, so
-            // steady-state churn never pays for decommit and page faults.
-            auto begin = (merged.first + PagesPerChunk - 1) / PagesPerChunk;
-            auto end = (merged.first + merged.count) / PagesPerChunk;
-            for (auto c = begin; c < end; ++c) {
-                auto& chunk = _chunks[c];
-                if (chunk.committed && !chunk.free_committed) {
-                    chunk.free_committed = true;
-                    chunk.free_epoch = _epoch;
-                    ++_free_committed;
-                }
-            }
-        }
+        SGCL_API void _free_range_locked(size_t first, size_t count) noexcept;
 
     public:
-        // GC thread, once per cycle: decommits chunks that were already free
-        // at the previous call, keeping config::heap_free_chunk_reserve of them.
-        void trim() noexcept {
-            std::lock_guard<std::mutex> lock(_mutex);
-            auto previous = _epoch++;
-            // under memory pressure every free chunk goes back at once
-            bool pressure = under_pressure();
-            size_t reserve = pressure ? 0 : config::heap_free_chunk_reserve;
-            if (_free_committed <= reserve) {   // the usual case: nothing to return
-                return;
-            }
-            for (auto c : _free_pool_chunks) {
-                auto& chunk = _chunks[c];
-                if (_free_committed > reserve && chunk.free_committed && (pressure || chunk.free_epoch < previous)) {
-                    chunk.free_committed = false;
-                    --_free_committed;
-                    _decommit_chunk(c);
-                }
-            }
-            for (auto bits = _bin_mask >> _bin_of(PagesPerChunk) << _bin_of(PagesPerChunk); bits; bits &= bits - 1) {
-                for (auto& r : _bins[std::countr_zero(bits)]) {
-                    auto begin = (r.first + PagesPerChunk - 1) / PagesPerChunk;
-                    auto end = (r.first + r.count) / PagesPerChunk;
-                    for (auto c = begin; c < end && _free_committed > reserve; ++c) {
-                        auto& chunk = _chunks[c];
-                        if (chunk.free_committed && (pressure || chunk.free_epoch < previous)) {
-                            chunk.free_committed = false;
-                            --_free_committed;
-                            _decommit_chunk(c);
-                        }
-                    }
-                }
-            }
-        }
+        // What a trim leaves and did, for the collector's statistics
+        // (collector::statistics: kept_bytes, returned_bytes; DESIGN 1161)
+        struct TrimCounts {
+            size_t kept_chunks;       // entirely free and still committed, after the trim
+            size_t returned_chunks;   // decommitted by this trim
+        };
+
+        // GC thread, once per cycle: decommits chunks that have been free for
+        // config::heap_trim_idle_cycles calls, keeping
+        // config::heap_free_chunk_reserve of them; under memory pressure
+        // every free chunk at once.
+        SGCL_API TrimCounts trim() noexcept;
 
     private:
+        SGCL_INLINE_HOT static Page* _page_of_checked(const void* p, size_t size) noexcept {
+            auto offset = (uintptr_t)p - globals.base.load(std::memory_order_relaxed);
+            return offset < size ? globals.table.load(std::memory_order_relaxed)[offset >> PageShift].load(std::memory_order_acquire) : nullptr;
+        }
 
         SGCL_INLINE_HOT static unsigned _bin_of(size_t count) noexcept {
             return std::bit_width(count) - 1;
         }
 
-        SGCL_INLINE_HOT void _tag(const Range& r, uint32_t pos) noexcept {
-            _tags[r.first] = {(uint32_t)r.count, pos};
-            _tags[r.first + r.count - 1] = {(uint32_t)r.count, pos};
-        }
+        SGCL_INLINE_HOT void _tag(const Range& r, uint32_t pos) noexcept;
 
-        SGCL_INLINE_HOT void _push(const Range& r) noexcept {
-            auto& bin = _bins[_bin_of(r.count)];
-            bin.push_back(r);
-            _bin_mask |= uint32_t(1) << _bin_of(r.count);
-            _tag(r, (uint32_t)(bin.size() - 1));
-        }
+        SGCL_INLINE_HOT void _push(const Range& r) noexcept;
 
-        void _remove(const Range& r) noexcept {
-            auto b = _bin_of(r.count);
-            auto& bin = _bins[b];
-            auto pos = _tags[r.first].pos;
-            assert(pos < bin.size() && bin[pos].first == r.first);
-            _tags[r.first] = {0, 0};
-            _tags[r.first + r.count - 1] = {0, 0};
-            if (pos + 1 != bin.size()) {
-                bin[pos] = bin.back();
-                _tag(bin[pos], pos);
-            }
-            bin.pop_back();
-            if (bin.empty()) {
-                _bin_mask &= ~(uint32_t(1) << b);
-            }
-        }
+        SGCL_API void _remove(const Range& r) noexcept;
 
         // Adds a free range, coalesced with a free neighbour on either
         // side; returns the range the new one became part of.
-        Range _insert_range(size_t first, size_t count) noexcept {
-            Range merged{first, count};
-            if (first > 0 && _tags[first - 1].count) {
-                Range prev{first - _tags[first - 1].count, _tags[first - 1].count};
-                _remove(prev);
-                merged.first = prev.first;
-                merged.count += prev.count;
-            }
-            auto next = first + count;
-            if (next < _page_count && _tags[next].count) {
-                Range after{next, _tags[next].count};
-                _remove(after);
-                merged.count += after.count;
-            }
-            _push(merged);
-            return merged;
-        }
+        SGCL_API Range _insert_range(size_t first, size_t count) noexcept;
 
     public:
-        inline static HeapGlobals globals;
+        SGCL_API static constinit HeapGlobals globals;
     private:
 
         os::Reservation _reservation;
@@ -650,20 +394,7 @@ namespace sgcl::detail {
     // The pointer first, relaxed, then the epoch with release: a collector
     // that reads the epoch (acquire) reads this pointer or a later one,
     // each sampled after the same flip.
-    SGCL_NOINLINE inline uint64_t record_stack_slow(StackRecord& r) noexcept {
-        auto e = Heap::globals.stack_epoch.load(std::memory_order_acquire);
-        uintptr_t sp;
-#if defined(__aarch64__) && (defined(__GNUC__) || defined(__clang__))
-        asm volatile("mov %0, sp" : "=r"(sp) :: "memory");
-#elif defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
-        asm volatile("mov %%rsp, %0" : "=r"(sp) :: "memory");
-#else
-        return e;   // no record: the full query for this thread
-#endif
-        r.sp.store(sp, std::memory_order_relaxed);
-        r.epoch.store(e, std::memory_order_release);
-        return e;
-    }
+    SGCL_API SGCL_NOINLINE uint64_t record_stack_slow(StackRecord& r) noexcept;
 
     // The test of the allocators: one relaxed load of the epoch (the line
     // of the heap's statics every allocation reads) against the epoch this
@@ -674,19 +405,21 @@ namespace sgcl::detail {
         }
     }
 
+    // A test hook: called with every range of chunks the heap advises
+    // os::reuse(), before the advice, on the allocating thread: after the
+    // heap's mutex for the runs of whole chunks a range takes back, under
+    // it for a pool chunk, a chunk a range covers in part and a run past
+    // the eight a range notes (tests/core/heap.cpp: a page allocated while
+    // a range's advice is held). Declared, defined and called in every
+    // build (DESIGN 1089): the call stands beside the advice, never on a
+    // hot path
+    using DebugReuseHook = void (*)(void* p, size_t bytes) noexcept;
+    SGCL_API extern constinit std::atomic<DebugReuseHook> debug_reuse_hook;
+
     // A managed allocation refused after the full collection: the program
     // ends. Nothing can be done with the error (the memory a handler would
     // need is the memory that ran out), so it is not thrown; one line on
     // stderr says why. Out of line and cold: the allocators' slow paths
     // keep only the call.
-    [[noreturn]] SGCL_COLD inline void out_of_managed_memory() noexcept {
-        auto& heap = Heap::instance();
-        auto limit = heap.memory_limit();
-        if (limit) {
-            std::fprintf(stderr, "sgcl: out of managed memory: %zu bytes committed, limit %zu\n", heap.committed_bytes(), limit);
-        } else {
-            std::fprintf(stderr, "sgcl: out of managed memory: %zu bytes committed, no limit\n", heap.committed_bytes());
-        }
-        std::terminate();
-    }
+    [[noreturn]] SGCL_API SGCL_COLD void out_of_managed_memory() noexcept;
 }

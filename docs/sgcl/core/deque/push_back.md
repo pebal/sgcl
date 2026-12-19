@@ -13,10 +13,11 @@ Appends an element at the end.
 2. Appends `value`, moved.
 
 The common case, a block with room at the end (the last one in use, or the spare), is a load of the map, a load
-of the block, the construction and two stores (the block's range and the count). The map at its end or a missing
-block goes the slow way: the spare block of the front moves across when there is one, else a block is allocated;
-a map at its end is replaced by a fresh one, twice as large when more than half full, else of the same size with
-the blocks re-centred. The elements already there never move, so `value` may be an element of this deque.
+of the block, the construction and a store of the count; nothing but the element is written into the block. The
+map at its end or a missing block goes the slow way: the spare block of the front moves across when there is one,
+else a block is allocated; a map at its end is replaced by a fresh one, twice as large when more than half full,
+else of the same size with the blocks re-centred. The elements already there never move, so `value` may be an
+element of this deque.
 
 ## Parameters
 
@@ -48,8 +49,8 @@ freed at once ([Benchmarks: Containers](../benchmarks.md#containers): 2.0 ns per
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

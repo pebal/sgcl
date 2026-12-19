@@ -24,7 +24,7 @@
 // (K again) and of c with the bit flipped (K', the implicit rejection).
 // A difference is printed with its case and ends the run. The hash:
 // SHAKE128 over ek‖c‖K‖K' of every case in order, 32 bytes.
-#include "sgcl/crypto/mlkem.h"
+#include <sgcl/crypto/mlkem.h>
 
 #include <openssl/core_names.h>
 #include <openssl/evp.h>

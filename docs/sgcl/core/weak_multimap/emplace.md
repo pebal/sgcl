@@ -25,9 +25,7 @@ An iterator to the inserted entry.
 
 ## Complexity
 
-Constant on average, plus, when the insertion brings the count since the last sweep past the threshold, a
-[sweep](sweep.md), linear in the number of entries: amortized constant, as the threshold is the number of entries
-the map had after the last sweep, 16 at least.
+Constant on average, plus linear in the entries of at most 8 dead objects, which the call erases after its insertion.
 
 ## Exceptions
 
@@ -40,14 +38,16 @@ When it throws, nothing is inserted and the map is as it was.
 The call is not `noexcept`, even for a value whose construction is: the entry, a pair of the weak pointer and the
 value, is built by the piecewise constructor of `std::pair`, which `std` does not declare `noexcept`.
 
-Every insertion counts towards the next sweep, which the insertion that brings the count past the threshold runs
-before it returns.
+After it has inserted, the call erases the entries of at most 8 dead objects whose keys have come, as every call
+that changes the map does ([sweep](sweep.md)): the arguments are read before anything is erased. The first entry of an object has the object watched by the map's expiry
+queue, one node of 16 bytes, unless the map has it already from entries erased while the object lived; the next
+entries of the object make none.
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

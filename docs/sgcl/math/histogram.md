@@ -3,14 +3,17 @@
 # sgcl::math::histogram
 
 ```cpp
-#include "sgcl/math/statistics.h"   // or "sgcl/math.h"
+#include <sgcl/math/statistics.h>   // or <sgcl/math.h>
 
 namespace sgcl::math {
-    class histogram;
+    class histogram {
+    public:
+        using families = sgcl::families<family::accumulator>;
+    };
 }
 ```
 
-**Requires [rooted](../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::math::histogram` counts numbers over fixed buckets, as a Prometheus histogram does: bucket i counts the values
 above the bound of bucket i − 1 and up to and including its own (Prometheus's `le`), and a last bucket counts
@@ -32,7 +35,7 @@ same bounds merge.
 
 | Function | Description |
 |---|---|
-| `(constructor)` | `explicit histogram(const slice<const double>& upper_bounds)` |
+| `(constructor)` | `explicit histogram(span<const double> upper_bounds)` |
 | `linear` | `static histogram linear(double start, double width, size_t count)`: `count` bounds `start`, `start + width`, …; a width not above zero or no bounds `invalid_argument` |
 | `exponential` | `static histogram exponential(double start, double factor, size_t count)`: `count` bounds `start`, `start·factor`, … (each the one before times the factor); a start not above zero, a factor not above one or no bounds `invalid_argument` |
 | `add` | `void add(double x)`: one value into the first bucket whose bound is not below it |
@@ -50,8 +53,9 @@ same bounds merge.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 using namespace sgcl;
 
@@ -60,7 +64,7 @@ int main() {
     for (double ms : {0.5, 1.0, 1.5, 2.0, 3.0, 8.0, 9.0}) {
         h.add(ms);
     }
-    for (size_t i = 0; i < h.bucket_count(); ++i) {
+    for (size_t i : range(h.bucket_count())) {
         println("{} {}", h.upper_bound(i), h.count(i));
     }
     println("{} {} {}", h.count(), h.sum(), h.quantile(0.5));
@@ -82,4 +86,5 @@ inf 1
 
 - [t_digest](t_digest.md): quantiles without fixed buckets
 - [summary](summary.md): the moments
+- [family::accumulator](family/accumulator.md): the family of the streaming statistics, and a function over any of them
 - [README: math](README.md)

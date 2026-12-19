@@ -3,12 +3,12 @@
 # sgcl::io::glob, async_glob
 
 ```cpp
-#include "sgcl/io/glob.h"   // or "sgcl/io.h"
+#include <sgcl/io/glob.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
-    expected<vector<string>, error> glob(const string& pattern, const glob_options& options = {}) noexcept;    // (1)
-    expected<vector<string>, error> glob(const glob_pattern& pattern) noexcept;                                // (2)
-    async::task<expected<vector<string>, error>> async_glob(const string& pattern,                             // (3)
+    expected<vector<string>, error> glob(string_view pattern, const glob_options& options = {}) noexcept;    // (1)
+    expected<vector<string>, error> glob(const glob_pattern& pattern) noexcept;                              // (2)
+    async::task<expected<vector<string>, error>> async_glob(const string& pattern,                           // (3)
                                                             const glob_options& options = {}) noexcept;
 }
 ```
@@ -44,12 +44,21 @@ The paths, sorted by their bytes, each once (Python's come in the directory's or
 them: relative to the working directory for a relative pattern. A directory that cannot be read is skipped, as Go and
 Python skip it; nothing matching is an empty vector. Or the [error](error/README.md) `errc::invalid_pattern`, its
 operation `glob` and its path the pattern, for a malformed pattern (a class that does not close or holds a range
-backwards, a `\` at the end, braces of more than 1024 alternatives).
+backwards, a `\` at the end, more than 64 `?` and classes in a part of a component between two `*`, more than 64
+components with a wildcard in a run between two `**`, braces of more than 1024 alternatives, of more than 16 MB of
+them together or of more than 64 Ki components in all of them, counted as their separators and one more for each
+alternative). A path the
+walk reaches that is longer than the system takes (`PATH_MAX`) and is there, a directory it cannot enter so, is the
+error `ENAMETOOLONG`, its operation `glob` and its path that path, never skipped as an unreadable directory is; one
+with an element that is not there names nothing, as a shorter one would not match. A pattern with a NUL byte inside
+is `errc::invalid_path` before the walk, in every form: the system would end a path at the NUL. A
+[glob_pattern](glob_pattern/README.md) keeps one, so its `match` still works on it; (2) refuses it as (1) does.
 
 ## Complexity
 
 Linear in the entries of the directories the pattern reaches, times the length of a name; `**` reaches every
-directory under it.
+directory under it, reading each whole before it goes into its subdirectories, so that one directory is open at a time
+whatever the depth.
 
 ## Exceptions
 
@@ -59,7 +68,7 @@ directory under it.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

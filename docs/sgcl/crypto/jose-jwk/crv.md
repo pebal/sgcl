@@ -6,7 +6,8 @@
 string crv() const noexcept;
 ```
 
-The curve of an EC or OKP key, its `crv`.
+The curve of an EC or OKP key, its `crv`; after the key's [close](close.md), the `crv` of its public members, which
+the close leaves.
 
 ## Parameters
 
@@ -14,7 +15,7 @@ None.
 
 ## Return value
 
-`P-256`, `P-384`, `P-521`, `Ed25519` or `X25519`; empty for an RSA key and an oct key.
+`P-256`, `P-384`, `P-521`, `Ed25519`, `X25519`, `Ed448` or `X448`; empty for an RSA key and an oct key.
 
 ## Complexity
 
@@ -27,8 +28,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

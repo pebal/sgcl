@@ -3,7 +3,7 @@
 # sgcl::ordered_set\<Key, Hash, KeyEqual\>::node_type
 
 ```cpp
-#include "sgcl/core/ordered_set.h"   // or "sgcl/core.h"
+#include <sgcl/core/ordered_set.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     template<class Key, class Hash, class KeyEqual>
@@ -14,7 +14,7 @@ namespace sgcl {
 }
 ```
 
-**Requires [rooted](../rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../box/README.md) outside a stack or a managed object.**
 
 `ordered_set<Key, Hash, KeyEqual>::node_type` is the node handle of an [ordered_set](../ordered_set/README.md), as
 `std::unordered_set::node_type` is of its set: it owns one node that [extract](../ordered_set/extract.md) has
@@ -29,9 +29,9 @@ the two links of the order, which a `set`'s have not.
 
 ## Rules
 
-- The element is destroyed by the handle that dies holding it, on a stack or inside a managed object destroyed by
-  hand. A handle dying in a sweep, inside a managed object nobody refers to any more, leaves its node to the same
-  sweep, which destroys the element.
+- The element is destroyed by the handle that dies holding it, wherever it dies: a handle dying in a sweep, inside
+  a managed object nobody refers to any more, destroys it there, on a collector thread. The node has no destructor:
+  the collector frees it later and runs nothing on it.
 - `value()` of an empty handle is undefined, as in `std`; nothing is checked.
 
 ## Member types
@@ -55,8 +55,8 @@ the two links of the order, which a `set`'s have not.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <type_traits>
 
 using namespace sgcl;

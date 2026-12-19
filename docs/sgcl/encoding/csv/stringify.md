@@ -4,20 +4,29 @@
 
 ```cpp
 template<class R>
-static expected<string, error> stringify(const R& records);                      // (1)
+static expected<string, error> stringify(const R& records);                                // (1)
 template<class R>
-static expected<string, error> stringify(const R& records, const options& o);    // (2)
+static expected<string, error> stringify(const R& records, const options& o);              // (2)
+template<class R, class T>
+static expected<string, error> stringify(const R& records, const mapper_view<T>& view);    // (3)
+template<class R, class T>
+static expected<string, error> stringify(const R& records, const mapper_view<T>& view,     // (4)
+                                         const options& o);
 ```
 
 The text of the records in one call, what a [writer](../csv-writer/README.md) writes of them; the form of a text that
 [save](save.md) is of a file, as [json::stringify](../json/stringify.md) is of JSON. `records` is a range of what
 [writer::write](../csv-writer/write.md) takes: values of a type with `describe(field_list&)`
-([field_list](../field_list/README.md)), written with a header of their fields' names first; or [rows](../csv-row/README.md) and
+([field_list](../../core/field_list/README.md)), written with a header of their fields' names first; or [rows](../csv-row/README.md) and
 ranges of texts, a record each and no header. Each record ends with `'\n'`.
 
 1. The text with Go's settings: fields separated by `','`.
 2. The same with the [options](../csv-options.md) `o`: a separator of `';'`, a comment character that a first field
    starting with it is quoted for.
+3. The records, values of `T`, through a [view](../../core/mapper_view/README.md) of `T`: a header of the view's
+   readable names, then the values of its entries, a computed one by its getter; a field of a record type is its
+   view's value form ([as_value](../../core/mapper_view/as_value.md)), and one without is `unsupported_value`.
+4. The same with the options `o`.
 
 ## Parameters
 
@@ -25,6 +34,7 @@ ranges of texts, a record each and no header. Each record ends with `'\n'`.
 |---|---|
 | `records` | the records to write |
 | `o` | the separator, the comment character and Go's other settings |
+| `view` | (3–4) the view the records are written through |
 
 ## Return value
 
@@ -46,8 +56,8 @@ Linear in the size of the text.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -55,7 +65,7 @@ struct city {
     string name;
     int people = 0;
 
-    void describe(encoding::field_list& f) {
+    void describe(field_list& f) {
         f.add("name", name);
         f.add("people", people);
     }
@@ -80,6 +90,40 @@ Oslo,709037
 "Bergen, Norway",291940
 a;"say ""hi"""
 b;
+```
+
+Columns of a view, one of them computed:
+
+```cpp
+#include <sgcl/core.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
+
+using namespace sgcl;
+
+struct order {
+    int64_t id = 0;
+    string customer;
+    double net = 0;
+};
+
+int main() {
+    auto columns = mapper_view<order>({
+        {"id", &order::id},
+        {"customer", &order::customer},
+        {"gross", [](const order& o) { return o.net * 1.25; }},
+    });
+    vector<order> orders = {{1, "Ala", 100}, {2, "Ola", 8}};
+    print(encoding::csv::stringify(orders, columns).value());
+}
+```
+
+Output:
+
+```text
+id,customer,gross
+1,Ala,125
+2,Ola,10
 ```
 
 ## See also

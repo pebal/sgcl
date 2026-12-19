@@ -9,8 +9,9 @@ static xml instruction(const string& target, const string& data = {});
 A processing instruction, `<?target data?>` (`<?target?>` without data). The target is a name without a colon;
 `xml` in any case is reserved for the XML declaration, which is not a node here ([style](../xml-style.md)
 `::declaration` writes it). Data holding `?>`, which would end the instruction, is refused, and so is data
-starting with white space, which a reader takes for the separator after the target and drops. Each of these is a
-mistake of the program, `invalid_argument`.
+starting with white space, which a reader takes for the separator after the target and drops, and data holding a
+carriage return, which a reader makes a line feed, with no character reference in an instruction to keep it. Each of
+these is a mistake of the program, `invalid_argument`.
 
 [name](name.md) and [local_name](local_name.md) of an instruction are its target, [text](text.md) its data.
 
@@ -31,14 +32,14 @@ Linear in the length of `target` and `data`, which are checked.
 
 ## Exceptions
 
-`invalid_argument` when `target` is not a name without a colon or is `xml` in any case, or when `data` holds `?>` or
-starts with white space.
+`invalid_argument` when `target` is not a name without a colon or is `xml` in any case, or when `data` holds `?>` or a
+carriage return or starts with white space.
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -3,8 +3,8 @@
 # sgcl::io::buffered_writer::flush, async_flush
 
 ```cpp
-expected<void, error> flush() const;                                // (1)
-async::task<expected<void, error>> async_flush() const noexcept;    // (2)
+expected<void, error> flush() const;                       // (1)
+async::task<expected<void, error>> async_flush() const;    // (2)
 ```
 
 Writes what the block holds to the stream underneath, in one write, and empties the block; an empty block writes
@@ -30,15 +30,16 @@ Linear in the number of bytes buffered: one write of the stream.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task is made.
 - (1) What the write of the stream underneath throws: a [file](../file/write.md)'s `std::system_error` when the
   reactor's thread cannot be started.
-- (2) None. What the write throws is the task's: its `co_await` rethrows it.
+- (2) What the write throws is the task's: its `co_await` rethrows it.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

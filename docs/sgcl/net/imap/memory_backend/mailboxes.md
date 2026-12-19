@@ -3,7 +3,7 @@
 # sgcl::net::imap::memory_backend::mailboxes
 
 ```cpp
-expected<vector<list_entry>, io::error> mailboxes(const string& user) const;
+expected<vector<list_entry>, io::error> mailboxes(string_view user) const;
 ```
 
 Returns the user's mailboxes: their special use and `\Subscribed` in their attributes, and the names subscribed
@@ -30,8 +30,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/imap.h"
+#include <sgcl/io.h>
+#include <sgcl/net/imap.h>
 
 using namespace sgcl;
 

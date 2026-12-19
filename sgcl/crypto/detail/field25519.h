@@ -5,8 +5,11 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "bytes.h"
-#include "../secure_zero.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/detail/os.h>
+#include <sgcl/crypto/detail/bytes.h>
+#include <sgcl/crypto/secure_zero.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -33,8 +36,8 @@
 // and 2^52 - 2), which is above any loose limb, so that no limb goes
 // below zero. A canonical form (the value below p, limbs below 2^51) is
 // made only when the element is written out as bytes or compared.
-namespace sgcl::crypto::detail {
-    using u128 = unsigned __int128;
+namespace sgcl::inline v1::crypto::detail {
+    using U128 = unsigned __int128;
 
     // A value the optimizer may not reason about, so that a mask made from
     // a secret bit stays a mask and is not turned back into a branch. The
@@ -116,7 +119,7 @@ namespace sgcl::crypto::detail {
     // Five 128-bit column sums brought back to loose limbs: each column's
     // low 51 bits stay, its high part goes to the next column (the top
     // one's times 19 to the bottom), and a last carry pass evens them out
-    inline Fe fe_reduce_wide(u128 r0, u128 r1, u128 r2, u128 r3, u128 r4) noexcept {
+    inline Fe fe_reduce_wide(U128 r0, U128 r1, U128 r2, U128 r3, U128 r4) noexcept {
         Fe h;
         uint64_t h0 = uint64_t(r0 >> 51);
         uint64_t h1 = uint64_t(r1 >> 51);
@@ -136,11 +139,11 @@ namespace sgcl::crypto::detail {
         uint64_t a0 = a.v[0], a1 = a.v[1], a2 = a.v[2], a3 = a.v[3], a4 = a.v[4];
         uint64_t b0 = b.v[0], b1 = b.v[1], b2 = b.v[2], b3 = b.v[3], b4 = b.v[4];
         uint64_t b1_19 = b1 * 19, b2_19 = b2 * 19, b3_19 = b3 * 19, b4_19 = b4 * 19;
-        u128 r0 = u128(a0) * b0 + u128(a1) * b4_19 + u128(a2) * b3_19 + u128(a3) * b2_19 + u128(a4) * b1_19;
-        u128 r1 = u128(a0) * b1 + u128(a1) * b0 + u128(a2) * b4_19 + u128(a3) * b3_19 + u128(a4) * b2_19;
-        u128 r2 = u128(a0) * b2 + u128(a1) * b1 + u128(a2) * b0 + u128(a3) * b4_19 + u128(a4) * b3_19;
-        u128 r3 = u128(a0) * b3 + u128(a1) * b2 + u128(a2) * b1 + u128(a3) * b0 + u128(a4) * b4_19;
-        u128 r4 = u128(a0) * b4 + u128(a1) * b3 + u128(a2) * b2 + u128(a3) * b1 + u128(a4) * b0;
+        U128 r0 = U128(a0) * b0 + U128(a1) * b4_19 + U128(a2) * b3_19 + U128(a3) * b2_19 + U128(a4) * b1_19;
+        U128 r1 = U128(a0) * b1 + U128(a1) * b0 + U128(a2) * b4_19 + U128(a3) * b3_19 + U128(a4) * b2_19;
+        U128 r2 = U128(a0) * b2 + U128(a1) * b1 + U128(a2) * b0 + U128(a3) * b4_19 + U128(a4) * b3_19;
+        U128 r3 = U128(a0) * b3 + U128(a1) * b2 + U128(a2) * b1 + U128(a3) * b0 + U128(a4) * b4_19;
+        U128 r4 = U128(a0) * b4 + U128(a1) * b3 + U128(a2) * b2 + U128(a3) * b1 + U128(a4) * b0;
         return fe_reduce_wide(r0, r1, r2, r3, r4);
     }
 
@@ -149,11 +152,11 @@ namespace sgcl::crypto::detail {
         uint64_t a0 = a.v[0], a1 = a.v[1], a2 = a.v[2], a3 = a.v[3], a4 = a.v[4];
         uint64_t d0 = a0 * 2, d1 = a1 * 2;
         uint64_t a3_19 = a3 * 19, a4_19 = a4 * 19;
-        u128 r0 = u128(a0) * a0 + u128(d1) * a4_19 + u128(a2 * 2) * a3_19;
-        u128 r1 = u128(d0) * a1 + u128(a2 * 2) * a4_19 + u128(a3) * a3_19;
-        u128 r2 = u128(d0) * a2 + u128(a1) * a1 + u128(a3 * 2) * a4_19;
-        u128 r3 = u128(d0) * a3 + u128(d1) * a2 + u128(a4) * a4_19;
-        u128 r4 = u128(d0) * a4 + u128(d1) * a3 + u128(a2) * a2;
+        U128 r0 = U128(a0) * a0 + U128(d1) * a4_19 + U128(a2 * 2) * a3_19;
+        U128 r1 = U128(d0) * a1 + U128(a2 * 2) * a4_19 + U128(a3) * a3_19;
+        U128 r2 = U128(d0) * a2 + U128(a1) * a1 + U128(a3 * 2) * a4_19;
+        U128 r3 = U128(d0) * a3 + U128(d1) * a2 + U128(a4) * a4_19;
+        U128 r4 = U128(d0) * a4 + U128(d1) * a3 + U128(a2) * a2;
         return fe_reduce_wide(r0, r1, r2, r3, r4);
     }
 
@@ -167,24 +170,15 @@ namespace sgcl::crypto::detail {
 
     // a times a small constant (below 2^32): the ladder's a24
     SGCL_INLINE_HOT Fe fe_mul_small(const Fe& a, uint32_t k) noexcept {
-        return fe_reduce_wide(u128(a.v[0]) * k, u128(a.v[1]) * k, u128(a.v[2]) * k, u128(a.v[3]) * k,
-                              u128(a.v[4]) * k);
+        return fe_reduce_wide(U128(a.v[0]) * k, U128(a.v[1]) * k, U128(a.v[2]) * k, U128(a.v[3]) * k,
+                              U128(a.v[4]) * k);
     }
 
     // 32 bytes little-endian; bit 255 is ignored, as RFC 7748 §5 and RFC
     // 8032 §5.1.3 both read a coordinate. A value from p to 2^255 - 1 is
     // taken as it is and reduced by the arithmetic (it is the caller's
     // business to reject it where a canonical encoding is required)
-    inline Fe fe_from_bytes(const unsigned char* s) noexcept {
-        uint64_t w0 = load_le64(s), w1 = load_le64(s + 8), w2 = load_le64(s + 16), w3 = load_le64(s + 24);
-        Fe h;
-        h.v[0] = w0 & fe_mask51;
-        h.v[1] = (w0 >> 51 | w1 << 13) & fe_mask51;
-        h.v[2] = (w1 >> 38 | w2 << 26) & fe_mask51;
-        h.v[3] = (w2 >> 25 | w3 << 39) & fe_mask51;
-        h.v[4] = (w3 >> 12) & fe_mask51;
-        return h;
-    }
+    SGCL_API Fe fe_from_bytes(const unsigned char* s) noexcept;
 
     // The canonical form: the value below p, each limb below 2^51
     inline Fe fe_canonical(const Fe& a) noexcept {
@@ -241,7 +235,7 @@ namespace sgcl::crypto::detail {
     }
 
     // a and b exchanged where mask is all ones
-    inline void fe_cswap(Fe& a, Fe& b, uint64_t mask) noexcept {
+    SGCL_INLINE_HOT void fe_cswap(Fe& a, Fe& b, uint64_t mask) noexcept {
         for (int i = 0; i < 5; ++i) {
             uint64_t t = mask & (a.v[i] ^ b.v[i]);
             a.v[i] ^= t;

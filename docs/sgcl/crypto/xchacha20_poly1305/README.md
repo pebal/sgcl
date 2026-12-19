@@ -3,10 +3,14 @@
 # sgcl::crypto::xchacha20_poly1305
 
 ```cpp
-#include "sgcl/crypto/chacha20_poly1305.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/chacha20_poly1305.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto {
-    class xchacha20_poly1305;
+    class xchacha20_poly1305
+    : public mixin::aead<xchacha20_poly1305> {
+    public:
+        using families = sgcl::families<family::aead>;
+    };
 }
 ```
 
@@ -33,13 +37,24 @@ What Go's `golang.org/x/crypto/chacha20poly1305.NewX(key)` makes; what a Go prog
   overwrite with zeros; the object is move-only, and a copy is [clone](clone.md). On the stack
   or in a `unique_ptr`, not in a managed object, where it would stay in memory until the collector's cycle.
 - **The state of a message** (the HChaCha20 subkey, the Poly1305 key and the keystream kept for the first blocks)
-  lives on the stack for the call and is zeroed before it returns.
+  lives on the stack for the call and is zeroed before it returns. On arm64 a message over 192 bytes may leave
+  the last round's words of some blocks on the thread's stack until the stack is overwritten: part of the
+  keystream and, with known plaintext, two of the subkey's eight words.
 - **A key from data is a value, a key in the program a contract**: [from_key](from_key.md)
   gives `errc::invalid_key` for a wrong length, the constructor throws `invalid_argument`.
 - **Open is two passes**, the tag first, then the decryption; nothing of a forgery is written
   ([mixin::aead](../mixin/aead/README.md)). One object seals and opens from any number of threads at once.
 - **Constant time**, on the paths of [chacha20_poly1305](../chacha20_poly1305/README.md): HChaCha20 is ChaCha20's rounds
   without the final addition.
+
+## How it works
+
+HChaCha20 of the key and the nonce's first 16 bytes makes the message's subkey: the twenty rounds of one block in
+general registers, about 0.1 µs on an Apple M2 Ultra. The message is then sealed or opened as
+[chacha20_poly1305](../chacha20_poly1305/README.md#how-it-works) does it under that subkey and the nonce's last 8
+bytes: on arm64 a seal of 1 KiB or more in one pass, ChaCha20 in NEON registers and Poly1305 in general ones; an
+open with the tag first. `seal_to` and `open_to` allocate nothing; `seal`, `open`, `seal_random` and `open_random`
+allocate only their result (`seal_random`'s with the nonce in front of the ciphertext).
 
 ## Member objects
 
@@ -68,7 +83,7 @@ What Go's `golang.org/x/crypto/chacha20poly1305.NewX(key)` makes; what a Go prog
 | [seal_random](seal_random.md) | seals under a random nonce, written in front: nonce, ciphertext, tag |
 | [open_random](open_random.md) | opens what `seal_random` made, the nonce read from the front |
 
-#### From mixin::aead
+#### From crypto::mixin::aead
 
 The calls every AEAD of the module shares ([mixin::aead](../mixin/aead/README.md)).
 
@@ -82,9 +97,9 @@ The calls every AEAD of the module shares ([mixin::aead](../mixin/aead/README.md
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -98,12 +113,12 @@ int main() {
     string text = "Ladies and Gentlemen";
 
     crypto::xchacha20_poly1305 aead(key);
-    auto sealed = aead.seal(nonce, text, aad);
+    auto sealed = aead.seal(nonce, text.as_span(), aad);
     println("{}", encoding::hex::encode(sealed.as_slice(0, 20)));
 
     // A random nonce for each message, written before the ciphertext
-    auto a = aead.seal_random(text);
-    auto b = aead.seal_random(text);
+    auto a = aead.seal_random(text.as_span());
+    auto b = aead.seal_random(text.as_span());
     println("{} bytes, the same twice: {}", a.size(), a == b);
     println("{}", string(aead.open_random(a)));
 }
@@ -123,4 +138,5 @@ Ladies and Gentlemen
 - [chacha20_poly1305](../chacha20_poly1305/README.md): the same with a nonce of 12 bytes
 - [chacha20](../chacha20/README.md): XChaCha20 alone, with a nonce of 24 bytes
 - [random](../random/README.md): the system's generator the nonces come from
+- [family::aead](../family/aead.md): the AEADs, and a function over any of them
 - [The module](../README.md)

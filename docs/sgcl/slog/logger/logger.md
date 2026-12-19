@@ -17,9 +17,10 @@ Constructs a logger with an output of its own.
    or a [level_var](../level_var/README.md), `source`, `utc`, `buffered` and the sampling.
 3. Text lines on `out` from the level `l`: `options{.out = out, .level = l}`. An empty writer is no output: every
    record is lost and counted by [dropped](dropped.md), as a failed write is.
-4. The records given to the handler `h` from the level `l`: `options{.handler = h, .level = l}`. Any type with
-   `handle(const record&)` converts to a [handler](../handler/README.md), so `slog::logger(kept)` of a
-   [memory](../memory/README.md) takes it. An empty handler is none: the lines go to `io::stderr`, as in (3).
+4. The records given to the handler `h` from the level `l`: `options{.handler = h, .level = l}`. Every member of
+   [family::handler](../family/handler.md) converts to a [handler](../handler/README.md) — a handle of the library, a
+   `tracked_ptr` to a handler of the program's, a temporary, a lambda `void(const record&)` — so
+   `slog::logger(kept)` of a [memory](../memory/README.md) takes it. An empty handler is none: the lines go to `io::stderr`, as in (3).
 
 ## Parameters
 
@@ -41,8 +42,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/slog.h"
+#include <sgcl/io.h>
+#include <sgcl/slog.h>
 
 using namespace sgcl;
 

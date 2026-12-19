@@ -5,7 +5,9 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "os.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/detail/os.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -27,7 +29,8 @@
 // does not know. The rule (DESIGN 394): our own code for short runs, where
 // libc is dear, and libc from the length where it stops losing. The caller
 // does not choose; it calls copy_bytes, fill_bytes or move_bytes, and the
-// length chooses.
+// length chooses. What the caller says is only what a length cannot: that
+// the code right after a fill reads the run back (fill_bytes_read_back).
 //
 // A memcpy or memset of a length the compiler knows is not a call but the
 // moves it would emit anyway — `ldp q0, q1` / `stp q0, q1` for thirty-two
@@ -56,23 +59,30 @@
 //         48, 64   1.76, 1.80 / 4.89, 2.67      2.48, 2.55 / 5.11, 2.78
 //         80..128  2.21..2.39 / 2.90..3.11      4.70..4.97 / 4.83..5.94
 //
-// Above those lengths our blocks lost in cache — copy 80..256 by 1.06 to
-// 1.31x, fill 80..112 with two 64-byte blocks by 1.04 to 1.18x — and the
-// 128-byte loops that were here before by up to 1.6x at 1 to 64 KB and 2x
-// for a zero fill of a megabyte. So fill is ours to 64 bytes and move to
-// 128 (eight q registers read before any is written), and libc's above,
-// with one exception: a zero fill of 16 to 32 KB, which dc zva does in
-// whole 64-byte blocks without reading the lines first. libc's memset
-// turns to dc zva only from 32 KB (below it stores pairs whatever the
-// value): fresh, ours is 0.42x of it at 16 and 24 KB (242 against 559 ns,
-// 277 against 665), in cache level within the noise (0.75 to 1.09x over
-// five runs); from 32 KB the two are the same. A copy is ours to 128
-// bytes (two blocks of 32 to 64, four from 65, without a loop), the base
-// loop's from 129 bytes to 4 KB and libc's from 4 KB: the
-// destination of a copy is often a slot the allocator has just handed
-// out, and there, at 160 to 256 bytes, the loop beat libc's memcpy
-// (bench_string make 160 and 200: libc +9.2% and +7.3%, DESIGN 403),
-// while from 4 KB libc wins cold and in cache (DESIGN 402).
+// Above those lengths our copy blocks lost in cache, measured alone in a
+// loop (copy 80..256 by 1.06 to 1.31x), and the 128-byte loops that were
+// here before by up to 1.6x at 1 to 64 KB and 2x for a zero fill of a
+// megabyte. A fill is ours to 256 bytes (DESIGN 643): two blocks that
+// overlap in the middle, of 32 to 64 bytes, of 64 to 128, of 128 to 256.
+// In the uses that kept libc until then it beats memset: a vector resized
+// by 1 to 32 longs 4.9 -> 4.6 ns a step, by 16 4.3 -> 3.5, a new vector
+// resized 17.5 -> 15.1, json::pretty of the nativejson corpora 0.85 to
+// 0.93x and of indentations to 256 bytes 0.92 to 0.94x. Alone in a loop
+// over lines that miss L1 the blocks of 128 lost to memset by 10 to 17%
+// (129..256 bytes, 6.11 against 5.52 ns); in those uses, new slots
+// included, they did not. A move is ours to 128 (eight q registers read
+// before any is written). Above those, libc's, with one exception: a zero
+// fill of 16 to 32 KB, which dc zva does in whole 64-byte blocks without
+// reading the lines first. libc's memset turns to dc zva only from 32 KB
+// (below it stores pairs whatever the value): fresh, ours is 0.42x of it
+// at 16 and 24 KB (242 against 559 ns, 277 against 665), in cache level
+// within the noise (0.75 to 1.09x over five runs); from 32 KB the two are
+// the same. A copy is ours to 128 bytes (two blocks of 32 to 64, four from
+// 65, without a loop), the base loop's from 129 bytes to 4 KB and libc's
+// from 4 KB: the destination of a copy is often a slot the allocator has
+// just handed out, and there, at 160 to 256 bytes, the loop beat libc's
+// memcpy (bench_string make 160 and 200: libc +9.2% and +7.3%, DESIGN
+// 403), while from 4 KB libc wins cold and in cache (DESIGN 402).
 //
 // What a call site carries is the short path alone: a run under 32 bytes
 // (to 32 for a move) meets one compare and the ladder; a longer one is one
@@ -99,11 +109,10 @@
 // 17.0, because the caller grew past what the compiler keeps in registers
 // (notes 162 and 167).
 //
-// A short fill read back at once (SHA-2's padding before the compression)
-// is slower than libc's memset, which stores eight bytes and then single
-// bytes without overlap: here the two blocks overlap, and a load over
-// bytes two stores in flight both wrote waits for them.
-namespace sgcl::detail {
+// A fill that the code right after it reads back (SHA-2's padding before
+// the compression) is fill_bytes_read_back, whose stores are libc's: every
+// shape of our own measured slower there (below).
+namespace sgcl::inline v1::detail {
     // The lengths up to which the work is our own blocks
     inline constexpr size_t CopyOwnUpTo = 128;
     // From CopyOwnUpTo to CopyLibcFrom the base loop stays: into a slot the
@@ -111,7 +120,11 @@ namespace sgcl::detail {
     // (bench_string make 160 +9.2%, 200 +7.3%, DESIGN 403: never slower);
     // from 4 KB libc wins cold and in cache (DESIGN 402).
     inline constexpr size_t CopyLibcFrom = 4096;
-    inline constexpr size_t FillOwnUpTo = 64;
+    // A fill is ours to FillOwnUpTo; a length the compiler knows above
+    // FillBlocksUpTo is libc's memset with the constant, which the compiler
+    // expands in place (a vector of 16 longs zeroed by four stp q0, q0)
+    inline constexpr size_t FillOwnUpTo = 256;
+    inline constexpr size_t FillBlocksUpTo = 64;
     inline constexpr size_t MoveOwnUpTo = 128;
     // A zero fill in [ZeroLinesFrom, ZeroLinesBelow), of a zero the
     // compiler sees, goes by dc zva (arm64)
@@ -124,129 +137,29 @@ namespace sgcl::detail {
     // 65 to 128 bytes the loop took two or three turns of 32 and the tail,
     // a branch each, which a mixture of lengths mispredicts; the four blocks
     // take none
-    SGCL_NOINLINE inline void copy_long(unsigned char* d, const unsigned char* s, size_t n) noexcept {
-        if (n <= CopyOwnUpTo) {
-            if (n <= 64) {
-                std::memcpy(d, s, 32);
-                std::memcpy(d + n - 32, s + n - 32, 32);
-            } else {
-                std::memcpy(d, s, 32);
-                std::memcpy(d + 32, s + 32, 32);
-                std::memcpy(d + n - 64, s + n - 64, 32);
-                std::memcpy(d + n - 32, s + n - 32, 32);
-            }
-            return;
-        }
-        if (n >= CopyLibcFrom) {
-            std::memcpy(d, s, n);
-            return;
-        }
-        size_t at = 0;
-#if defined(__ARM_NEON)
-        for (; at + 128 <= n; at += 128) {
-            uint8x16x4_t a = vld1q_u8_x4(s + at);
-            uint8x16x4_t b = vld1q_u8_x4(s + at + 64);
-            vst1q_u8_x4(d + at, a);
-            vst1q_u8_x4(d + at + 64, b);
-        }
-#endif
-        for (; at + 32 <= n; at += 32) {
-            std::memcpy(d + at, s + at, 32);
-        }
-        if (at < n) {
-            std::memcpy(d + n - 32, s + n - 32, 32);
-        }
-    }
+    SGCL_API SGCL_NOINLINE void copy_long(unsigned char* d, const unsigned char* s, size_t n) noexcept;
 
-    // A fill of 32 bytes and more: to FillOwnUpTo two overlapping blocks of
-    // 32, from there libc
-    SGCL_NOINLINE inline void fill_long(unsigned char* d, unsigned char value, size_t n) noexcept {
-        if (n <= FillOwnUpTo) {
-            std::memset(d, value, 32);
-            std::memset(d + n - 32, value, 32);
-            return;
-        }
-        std::memset(d, value, n);
-    }
+    // A fill of 32 bytes and more: to FillOwnUpTo two blocks that overlap
+    // in the middle (of 32 to 64 bytes, of 64 to 128, of 128 to 256), from
+    // there libc
+    SGCL_API SGCL_NOINLINE void fill_long(unsigned char* d, unsigned char value, size_t n) noexcept;
 
 #if defined(SGCL_BYTES_ZVA)
     // Zeroing by whole 64-byte blocks with dc zva, the unaligned head and
     // tail by plain stores; libc's memset when DCZID_EL0 says the
     // instruction is prohibited or its block is not 64 bytes. n is at
     // least ZeroLinesFrom, so there are many blocks.
-    SGCL_NOINLINE inline void zero_lines(unsigned char* d, size_t n) noexcept {
-        uint64_t id;
-        __asm__ volatile("mrs %0, dczid_el0" : "=r"(id));
-        if ((id & 31) != 4) {
-            std::memset(d, 0, n);
-            return;
-        }
-        unsigned char* end = d + n;
-        auto p = (unsigned char*)(((uintptr_t)d + 63) & ~uintptr_t(63));
-        auto last = (unsigned char*)((uintptr_t)end & ~uintptr_t(63));
-        std::memset(d, 0, 64);
-        for (; p < last; p += 64) {
-            __asm__ volatile("dc zva, %0" : : "r"(p) : "memory");
-        }
-        std::memset(end - 64, 0, 64);
-    }
+    SGCL_API SGCL_NOINLINE void zero_lines(unsigned char* d, size_t n) noexcept;
 
     // fill_long for a zero the compiler sees: the same, and the zero lines
     // in [ZeroLinesFrom, ZeroLinesBelow)
-    SGCL_NOINLINE inline void zero_long(unsigned char* d, size_t n) noexcept {
-        if (n <= FillOwnUpTo) {
-            std::memset(d, 0, 32);
-            std::memset(d + n - 32, 0, 32);
-            return;
-        }
-        if (n - ZeroLinesFrom < ZeroLinesBelow - ZeroLinesFrom) {
-            zero_lines(d, n);
-            return;
-        }
-        std::memset(d, 0, n);
-    }
+    SGCL_API SGCL_NOINLINE void zero_long(unsigned char* d, size_t n) noexcept;
 #endif
 
     // A move of more than 32 bytes: to MoveOwnUpTo every block read into a
     // register before any is written, so an overlap either way cannot lose
     // a byte; from there, and without 128-bit registers, memmove
-    SGCL_NOINLINE inline void move_long(unsigned char* d, const unsigned char* s, size_t n) noexcept {
-#if defined(SGCL_BYTES_NEON) || defined(SGCL_BYTES_SSE2)
-        if (n > MoveOwnUpTo) {
-            std::memmove(d, s, n);
-            return;
-        }
-#if defined(SGCL_BYTES_NEON)
-        using Block = uint8x16_t;
-        auto load = [](const unsigned char* p) noexcept { return vld1q_u8(p); };
-        auto store = [](unsigned char* p, Block b) noexcept { vst1q_u8(p, b); };
-#else
-        using Block = __m128i;
-        auto load = [](const unsigned char* p) noexcept { return _mm_loadu_si128((const __m128i*)p); };
-        auto store = [](unsigned char* p, Block b) noexcept { _mm_storeu_si128((__m128i*)p, b); };
-#endif
-        if (n <= 64) {
-            Block a = load(s), b = load(s + 16), c = load(s + n - 32), e = load(s + n - 16);
-            store(d, a);
-            store(d + 16, b);
-            store(d + n - 32, c);
-            store(d + n - 16, e);
-            return;
-        }
-        Block a = load(s), b = load(s + 16), c = load(s + 32), e = load(s + 48);
-        Block f = load(s + n - 64), g = load(s + n - 48), h = load(s + n - 32), i = load(s + n - 16);
-        store(d, a);
-        store(d + 16, b);
-        store(d + 32, c);
-        store(d + 48, e);
-        store(d + n - 64, f);
-        store(d + n - 48, g);
-        store(d + n - 32, h);
-        store(d + n - 16, i);
-#else
-        std::memmove(d, s, n);
-#endif
-    }
+    SGCL_API SGCL_NOINLINE void move_long(unsigned char* d, const unsigned char* s, size_t n) noexcept;
 
     inline void copy_bytes(void* to, const void* from, size_t n) noexcept {
         auto d = (unsigned char*)to;
@@ -278,7 +191,7 @@ namespace sgcl::detail {
     inline void fill_bytes(void* to, unsigned char value, size_t n) noexcept {
         auto d = (unsigned char*)to;
         if (n >= 32) {
-            if (__builtin_constant_p(n) && n > FillOwnUpTo) {
+            if (__builtin_constant_p(n) && n > FillBlocksUpTo) {
 #if defined(SGCL_BYTES_ZVA)
                 if (__builtin_constant_p(value) && value == 0 && n - ZeroLinesFrom < ZeroLinesBelow - ZeroLinesFrom) {
                     zero_lines(d, n);
@@ -314,6 +227,25 @@ namespace sgcl::detail {
             d[n / 2] = value;
             d[n - 1] = value;
         }
+    }
+
+    // A fill that the code right after it reads back: the padding of a block
+    // that a compression or a cipher loads at once (the last block of SHA-1,
+    // SHA-2, MD5 and BLAKE2, the last block of CBC's padding, CCM's counter
+    // block and the padding of its MAC, OCB's last partial block). Its stores
+    // are libc's at every length: whatever our own shape, the loads that
+    // follow waited for it. SHA-256 of 0 and 32 bytes in bench_crypto, ns,
+    // libc / ours: two overlapping blocks (fill_bytes) 33.8 / 42.2 and 37.2 /
+    // 49.6; stores of 64, 32, 16, 8, 4, 2 and 1 bytes by the bits of the
+    // length, none overlapping, 1.32 and 1.42x; the same out of line 1.35 and
+    // 1.34x; aligned 16-byte blocks between a head and a tail of such stores
+    // 1.72 and 1.20x (out of line 1.04 and 1.37x); single bytes 1.53 and
+    // 1.25x; big_integer::from_bytes of 32 bytes, when it still ORed each byte
+    // into zeroed limbs, 50.6 / 60.4 (DESIGN 643). Only a load-merge-store of
+    // whole aligned 16 bytes came near (0.87x at 32 bytes, 1.11x at 55), and
+    // it reads and writes bytes outside the run, which no fill may.
+    inline void fill_bytes_read_back(void* to, unsigned char value, size_t n) noexcept {
+        std::memset(to, value, n);
     }
 
     // The same where the two runs may overlap. Every block is read into a

@@ -3,15 +3,17 @@
 # sgcl::txt::folded_text, normalized_text
 
 ```cpp
-#include "sgcl/txt/search.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/search.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     using folded_text = /* a text folded once */;
     using normalized_text = /* a text decomposed once */;
+    // each a class: public mixin::prepared_text<…>, with
+    // using families = sgcl::families<family::prepared_text>;
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::txt::folded_text` is a text folded once ([fold_case](../fold_case.md)) and asked as often as you like without
 regard to case; `sgcl::txt::normalized_text` is a text decomposed and put in canonical order once, asked without
@@ -29,7 +31,9 @@ prepared [fold_searcher](../fold_searcher/README.md). A match takes whole charac
 ## Rules
 
 - A text holds a [slice](../../core/slice/README.md) of the text it was built from and
-  [vectors](../../core/vector/README.md) of the mapping. The slice keeps the text alive.
+  [vectors](../../core/vector/README.md) of the mapping. The slice keeps the text alive, the object of the string it
+  is a piece of, nothing copied; a literal, a `std::string` or a `std::string_view` is copied into a `string` by the
+  caller, `string("…")`.
 - Nothing in it changes after it is built: one text may be asked by any number of threads at once.
 - The positions it answers with are bytes of the text as it was given, not of the mapped copy.
 - The mapping is kept as a code point and its byte position in the text for every code point the text mapped to,
@@ -55,7 +59,6 @@ prepared [fold_searcher](../fold_searcher/README.md). A match takes whole charac
 | Function | Description |
 |---|---|
 | [find](find.md) | the first occurrence of a pattern at or after a position: where it begins and the bytes it covers |
-| [contains](contains.md) | checks whether a pattern occurs in the text |
 | [count](count.md) | the number of occurrences of a pattern that do not overlap |
 
 #### Observers
@@ -67,17 +70,28 @@ prepared [fold_searcher](../fold_searcher/README.md). A match takes whole charac
 | [empty](empty.md) | checks whether the text mapped to nothing |
 | [points](points.md) | the mapped text: its code points and the byte each came from |
 
+#### From txt::mixin::prepared_text
+
+The question whose answer is the same in every text prepared once
+([mixin::prepared_text](../mixin/prepared_text/README.md)).
+
+| Function | Description |
+|---|---|
+| [contains](../mixin/prepared_text/contains.md) | checks whether a pattern occurs in the text, as a `searcher_type` or as a string |
+
 ## Complexity
 
-Building is linear in the length of the text. A search starts by a bisection over the positions, so a search from
-any byte costs no walk to it; the scan is linear in the rest of the text on ordinary text and the text times the
-pattern at worst.
+Building is linear in the length of the text. A search starts by a bisection over the positions, so a search from any
+byte costs no walk to it; the scan is linear in the rest of the text and the pattern: a pattern of up to eight code
+points is compared whole at each place its first code point stands, at most eight comparisons a place; a longer one the
+same way while those comparisons stay within twice the places passed and four times the pattern, and from there on by
+the failure function of Knuth, Morris and Pratt, which reads each place once.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 
@@ -108,3 +122,5 @@ true true false
 - [fold_matches, normalized_matches](../fold_matches/README.md): every occurrence, as a range
 - [find_fold](../find_fold.md), [find_normalized](../find_normalized.md): the one-shot forms
 - [collated_text](../collated_text/README.md): a text weighed once by a collator
+- [family::prepared_text](../family/prepared_text.md),
+  [mixin::prepared_text](../mixin/prepared_text/README.md): the family it declares and its provider

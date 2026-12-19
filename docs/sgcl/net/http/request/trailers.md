@@ -31,10 +31,10 @@ None.
 A request written by hand on a connection, its chunked body followed by a trailer:
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -48,10 +48,10 @@ int main() {
         w.write(text + ", " + to_string(before) + " trailers before, checksum " +
                 req.trailers().get("X-Checksum") + "\n");
     });
-    net::listener listener = net::tcp::listen("127.0.0.1:0");
-    auto serving = async::spawn(srv.async_serve(listener));
+    net::listener l = net::tcp::listen("127.0.0.1:0");
+    auto serving = async::spawn(srv.async_serve(l));
 
-    net::connection c = net::tcp::connect(listener.local_endpoint());
+    net::connection c = net::tcp::connect(l.local_endpoint());
     c.write("POST /upload HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n"
             "4\r\nbuy \r\n4\r\nmilk\r\n0\r\nX-Checksum: 42\r\n\r\n");
     string answer = c.read_all_text().value();

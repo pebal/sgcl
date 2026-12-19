@@ -52,8 +52,8 @@ The old alternative is destroyed first: if the construction throws, the variant 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

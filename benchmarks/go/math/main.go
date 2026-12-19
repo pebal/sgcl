@@ -31,6 +31,13 @@
 // exact Quo; dsqrt has no Go side; dparse SetString; dformat
 // FloatString(2); dsum Add, per term
 //
+// money, Go having no money type nor a decimal (n digits, two after the
+// point): the nearest a Go program writes, an amount of int64 minor units
+// and its code — mtostr and mformat fmt.Sprintf("%d.%02d %s"), mformatw
+// the same through "%24s", mformatto fmt.Appendf of it into a buffer kept;
+// mconvert a big.Rat amount times the rate, FloatString(2); mmove has no
+// Go side (a Go value is copied, never moved)
+//
 // big.Float (n the precision in bits, as bench_math's f cases): fadd, fmul,
 // fdiv, fsqrt (z of precision n), ftext (Text('g', -1)), fparse
 // (ParseFloat of that text at precision n)
@@ -49,6 +56,7 @@
 package main
 
 import (
+	"container/heap"
 	crand "crypto/rand"
 	"fmt"
 	"math/big"
@@ -56,6 +64,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -166,6 +175,44 @@ func rat(s string) *big.Rat {
 	return v
 }
 
+func moneyOp(op string, n int) float64 {
+	r := rand.New(rand.NewPCG(1, 2))
+	at := decimalText(r, n)
+	a := rat(at)
+	units, _ := strconv.ParseInt(strings.Replace(at, ".", "", 1), 10, 64)
+	code := "PLN"
+	switch op {
+	case "mconvert":
+		rate := rat("0.2349")
+		return measure(func(count int) {
+			for i := 0; i < count; i++ {
+				sink += uint64(len(new(big.Rat).Mul(a, rate).FloatString(2)))
+			}
+		})
+	case "mtostr", "mformat":
+		return measure(func(count int) {
+			for i := 0; i < count; i++ {
+				sink += uint64(len(fmt.Sprintf("%d.%02d %s", units/100, units%100, code)))
+			}
+		})
+	case "mformatw":
+		return measure(func(count int) {
+			for i := 0; i < count; i++ {
+				sink += uint64(len(fmt.Sprintf("%24s", fmt.Sprintf("%d.%02d %s", units/100, units%100, code))))
+			}
+		})
+	case "mformatto":
+		room := make([]byte, 0, 64)
+		return measure(func(count int) {
+			for i := 0; i < count; i++ {
+				room = fmt.Appendf(room[:0], "%d.%02d %s", units/100, units%100, code)
+				sink += uint64(len(room))
+			}
+		})
+	}
+	return -1
+}
+
 func floatOp(op string, n int) float64 {
 	r := rand.New(rand.NewPCG(1, 2))
 	if n == 0 {
@@ -190,6 +237,12 @@ func floatOp(op string, n int) float64 {
 	switch op {
 	case "fadd":
 		return run(func(z *big.Float) *big.Float { return z.Add(a, b) })
+	case "faddfar":
+		m := randomBig(r, (n+63)/64)
+		m.Rsh(m, uint(((n+63)/64)*64-n))
+		far := new(big.Float).SetPrec(prec).SetInt(m)
+		far.SetMantExp(far, -n/2-n)
+		return run(func(z *big.Float) *big.Float { return z.Add(a, far) })
 	case "fmul":
 		return run(func(z *big.Float) *big.Float { return z.Mul(a, b) })
 	case "fdiv":
@@ -389,6 +442,46 @@ func bigOp(op string, n int) float64 {
 				sink += uint64(z.BitLen())
 			}
 		})
+	case "shl":
+		a := randomBig(r, n)
+		bits := uint(n)*64 + 5
+		return measure(func(count int) {
+			for i := 0; i < count; i++ {
+				sink += uint64(new(big.Int).Lsh(a, bits).BitLen())
+			}
+		})
+	case "and":
+		a := new(big.Int).Neg(randomBig(r, n))
+		b := randomBig(r, n/2+1)
+		return measure(func(count int) {
+			for i := 0; i < count; i++ {
+				sink += uint64(new(big.Int).And(a, b).BitLen())
+			}
+		})
+	case "frombytes":
+		bytes := make([]byte, n*8)
+		for i := range bytes {
+			bytes[i] = byte(r.Uint64())
+		}
+		bytes[0] |= 0x80
+		return measure(func(count int) {
+			for i := 0; i < count; i++ {
+				sink += uint64(new(big.Int).SetBytes(bytes).BitLen())
+			}
+		})
+	case "parsehex":
+		digits := make([]byte, n*16)
+		for i := range digits {
+			digits[i] = "0123456789abcdef"[r.Uint64()%16]
+		}
+		digits[0] = 'f'
+		text := string(digits)
+		return measure(func(count int) {
+			for i := 0; i < count; i++ {
+				v, _ := new(big.Int).SetString(text, 16)
+				sink += uint64(v.BitLen())
+			}
+		})
 	case "sqrt":
 		a := randomBig(r, n)
 		return measure(func(count int) {
@@ -462,6 +555,20 @@ func bigOp(op string, n int) float64 {
 	return -1
 }
 
+type intHeap []int
+
+func (h intHeap) Len() int            { return len(h) }
+func (h intHeap) Less(i, j int) bool  { return h[i] < h[j] }
+func (h intHeap) Swap(i, j int)       { h[i], h[j] = h[j], h[i] }
+func (h *intHeap) Push(x interface{}) { *h = append(*h, x.(int)) }
+func (h *intHeap) Pop() interface{} {
+	old := *h
+	n := len(old)
+	x := old[n-1]
+	*h = old[:n-1]
+	return x
+}
+
 func randomOp(op string) float64 {
 	var seed [32]byte
 	seed[0] = 1
@@ -507,6 +614,78 @@ func randomOp(op string) float64 {
 				r.Shuffle(len(v), func(i, j int) { v[i], v[j] = v[j], v[i] })
 			}
 		}) / float64(len(v))
+	case "rzipf":
+		z := rand.NewZipf(r, 1.1, 1, 999999)
+		return measure(func(count int) {
+			for i := 0; i < count; i++ {
+				sink += z.Uint64()
+			}
+		})
+	case "gorder", "gcomponents":
+		if op == "gcomponents" {
+			return -1
+		}
+		// the DAG of bench_math's gorder: 100 000 nodes, 4 predecessors each among the 1000 before;
+		// Kahn's order over maps of names, the ties by the order first named (a heap of indexes)
+		gr := rand.New(rand.NewChaCha8([32]byte{9}))
+		index := map[string]int{}
+		var names []string
+		var succ [][]int
+		var preds [][]int
+		node := func(n string) int {
+			if i, ok := index[n]; ok {
+				return i
+			}
+			index[n] = len(names)
+			names = append(names, n)
+			succ = append(succ, nil)
+			preds = append(preds, nil)
+			return len(names) - 1
+		}
+		for i := 0; i < 100000; i++ {
+			b := node("n" + strconv.Itoa(i))
+			for k := 0; k < 4 && i > 0; k++ {
+				lim := i
+				if lim > 1000 {
+					lim = 1000
+				}
+				a := node("n" + strconv.Itoa(i-1-int(gr.Int64N(int64(lim)))))
+				dup := false
+				for _, s := range succ[a] {
+					if s == b {
+						dup = true
+					}
+				}
+				if !dup {
+					succ[a] = append(succ[a], b)
+					preds[b] = append(preds[b], a)
+				}
+			}
+		}
+		return measure(func(count int) {
+			for c := 0; c < count; c++ {
+				left := make([]int, len(names))
+				h := &intHeap{}
+				for i := range names {
+					left[i] = len(preds[i])
+					if left[i] == 0 {
+						heap.Push(h, i)
+					}
+				}
+				out := make([]string, 0, len(names))
+				for h.Len() > 0 {
+					v := heap.Pop(h).(int)
+					out = append(out, names[v])
+					for _, s := range succ[v] {
+						left[s]--
+						if left[s] == 0 {
+							heap.Push(h, s)
+						}
+					}
+				}
+				sink += uint64(len(out))
+			}
+		})
 	case "make":
 		return measure(func(count int) {
 			for i := 0; i < count; i++ {
@@ -544,9 +723,10 @@ func main() {
 				n = 10
 			}
 		}
-		if len(op) > 1 && op[0] == 'd' && op != "div" && op != "double" {
+		if ns = moneyOp(op, n); ns >= 0 {
+		} else if len(op) > 1 && op[0] == 'd' && op != "div" && op != "double" {
 			ns = decimalOp(op, n)
-		} else if len(op) > 1 && op[0] == 'f' && op != "fact" && op != "factorial" && op != "fib" {
+		} else if len(op) > 1 && op[0] == 'f' && op != "fact" && op != "factorial" && op != "fib" && op != "frombytes" {
 			ns = floatOp(op, n)
 		} else {
 			ns = bigOp(op, n)

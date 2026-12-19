@@ -5,23 +5,31 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/aliases.h"
-#include "../core/atomic.h"
-#include "../core/make_tracked.h"
-#include "../core/tracked_ptr.h"
-#include "channel.h"
-#include "coroutine.h"
-#include "mutex.h"
-#include "operation.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/async/scheduler.h>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/atomic.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/detail/thread.h>
+#include <sgcl/core/family.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/async/channel.h>
+#include <sgcl/async/coroutine.h>
+#include <sgcl/async/family.h>
+#include <sgcl/async/mutex.h>
+#include <sgcl/async/operation.h>
 
 #include <atomic>
+#include <cassert>
 #include <coroutine>
+#include <cstddef>
 #include <cstdint>
-#include <system_error>
 #include <type_traits>
 #include <utility>
 
-namespace sgcl::async {
+namespace sgcl::inline v1::async {
     namespace detail { using namespace sgcl::detail; }
     // A shared mutex: any number of readers at once, or one writer; Go's
     // sync.RWMutex, Java's ReentrantReadWriteLock. Not a channel under a
@@ -55,6 +63,22 @@ namespace sgcl::async {
     // and the awaitable one; no select case: a select waits on channels,
     // and the lock is a word.
     class shared_mutex {
+        // ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+        static void _abi_layout() noexcept {
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Winvalid-offsetof"
+            static_assert(sizeof(shared_mutex) == 1480);
+            static_assert(alignof(shared_mutex) == 8);
+            static_assert(offsetof(shared_mutex, _word) == 0);
+            static_assert(offsetof(shared_mutex, _reader_wait) == 8);
+            static_assert(offsetof(shared_mutex, _writers) == 16);
+            static_assert(offsetof(shared_mutex, _drained) == 744);
+            static_assert(offsetof(shared_mutex, _round) == 1472);
+#pragma GCC diagnostic pop
+        }
+#endif
+        // ABI layout end
         static constexpr uint64_t Writer = 1;                       // a writer holds or waits
         static constexpr uint64_t Reader = 2;                       // one reader holding or waiting: bits 1..31
         static constexpr uint64_t Generation = uint64_t(1) << 32;   // one writer more: bits 32..63
@@ -68,6 +92,8 @@ namespace sgcl::async {
         }
 
     public:
+        using families = sgcl::families<family::lockable>;
+
         shared_mutex() noexcept = default;
         shared_mutex(const shared_mutex&) = delete;
         shared_mutex& operator=(const shared_mutex&) = delete;
@@ -77,6 +103,7 @@ namespace sgcl::async {
         // noexcept, as lock(): a round's channel has no sender, the writer
         // closes it
         SGCL_INLINE_HOT void lock_shared() noexcept {
+            assert(!detail::on_worker() && "lock_shared() blocks the worker: co_await m.scoped_lock_shared() from a task");
             uint32_t writer;
             if (!_enter_shared(writer)) {
                 _wait_shared(writer);
@@ -84,15 +111,7 @@ namespace sgcl::async {
         }
 
         // Taken when no writer holds or waits
-        bool try_lock_shared() noexcept {
-            auto w = _word.load(std::memory_order_acquire);
-            while (!(w & Writer)) {
-                if (_word.compare_exchange_weak(w, w + Reader, std::memory_order_acq_rel, std::memory_order_acquire)) {
-                    return true;
-                }
-            }
-            return false;
-        }
+        SGCL_API bool try_lock_shared() noexcept;
 
         // Counted out; the last reader a pending writer waits for signals it
         SGCL_INLINE_HOT void unlock_shared() {
@@ -108,25 +127,14 @@ namespace sgcl::async {
         // waiting sender (an unlock_shared's signal is a try_send), so
         // their receives wake nobody (mutex.h: MutexState::lock)
         SGCL_INLINE_HOT void lock() noexcept {
+            assert(!detail::on_worker() && "lock() blocks the worker: co_await m.scoped_lock() from a task");
             _writers.lock();
             if (!_claim()) {
                 (void)_drained.receive().wait();
             }
         }
 
-        bool try_lock() {
-            if (!_writers.try_lock()) {
-                return false;
-            }
-            auto w = _word.load(std::memory_order_acquire);
-            while (_readers(w) == 0) {
-                if (_word.compare_exchange_weak(w, w + Generation + Writer, std::memory_order_acq_rel, std::memory_order_acquire)) {
-                    return true;
-                }
-            }
-            _writers.unlock();
-            return false;
-        }
+        SGCL_API bool try_lock();
 
         // The bit cleared, the readers held back woken, the next writer let in
         SGCL_INLINE_HOT void unlock() {
@@ -143,6 +151,8 @@ namespace sgcl::async {
         // (std::shared_lock and std::lock_guard do the same for a thread)
         class shared_guard {
         public:
+            using families = sgcl::families<family::lock_guard>;
+
             explicit shared_guard(shared_mutex& m) noexcept
             : _m(&m) {
             }
@@ -158,14 +168,7 @@ namespace sgcl::async {
             // a start of the workers the wake of a waiting writer could not
             // make, comes after that writer is queued (mutex::guard), and
             // is let go of
-            ~shared_guard() {
-                if (_m) {
-                    try {
-                        _m->unlock_shared();
-                    } catch (const std::system_error&) {
-                    }
-                }
-            }
+            SGCL_API ~shared_guard();
 
             // The mutex held, as mutex::guard::owner(); by its address, a
             // shared mutex being an object and not a handle, and null for
@@ -177,7 +180,7 @@ namespace sgcl::async {
             // The mutex let go of by the guard, still locked: the caller
             // unlocks it (std::unique_lock::release); null for an empty
             // guard
-            SGCL_INLINE_HOT shared_mutex* release() noexcept {
+            [[nodiscard]] SGCL_INLINE_HOT shared_mutex* release() noexcept {
                 return std::exchange(_m, nullptr);
             }
 
@@ -187,6 +190,8 @@ namespace sgcl::async {
 
         class guard {
         public:
+            using families = sgcl::families<family::lock_guard>;
+
             SGCL_INLINE_HOT explicit guard(shared_mutex& m) noexcept
             : _m(&m) {
             }
@@ -204,7 +209,7 @@ namespace sgcl::async {
             // scope, so that every one of them is woken and the writers'
             // mutex let go of; the tasks run at the next start
             SGCL_INLINE_HOT ~guard() {
-                if (_m) {
+                if (_m && !detail::dies_in_sweep(_m)) {   // run by the sweep: a mutex dying with the guard left alone (README, rule 5)
                     detail::QuietWakes quiet;
                     _m->unlock();
                 }
@@ -220,7 +225,7 @@ namespace sgcl::async {
             // The mutex let go of by the guard, still locked: the caller
             // unlocks it (std::unique_lock::release); null for an empty
             // guard
-            SGCL_INLINE_HOT shared_mutex* release() noexcept {
+            [[nodiscard]] SGCL_INLINE_HOT shared_mutex* release() noexcept {
                 return std::exchange(_m, nullptr);
             }
 
@@ -243,7 +248,7 @@ namespace sgcl::async {
             }
 
             template<class P>
-            bool await_suspend(std::coroutine_handle<P> h) {
+            std::coroutine_handle<> await_suspend(std::coroutine_handle<P> h) {   // the task's own at the end: it may start by a transfer (coroutine.h: task::awaiter)
                 if constexpr (Shared) {
                     _slow = _m->_async_wait_shared(_writer);
                 } else {
@@ -282,7 +287,7 @@ namespace sgcl::async {
         // `co_await m.scoped_lock_shared()`, and `.wait()` on a thread
         SGCL_INLINE_HOT auto scoped_lock_shared() noexcept {
             return detail::make_operation([this](auto how) {
-                if constexpr (std::is_same_v<decltype(how), detail::awaited_t>) {
+                if constexpr (std::is_same_v<decltype(how), detail::Awaited>) {
                     return lock_op<true, true>(*this);
                 } else {
                     lock_shared();
@@ -293,7 +298,7 @@ namespace sgcl::async {
 
         SGCL_INLINE_HOT auto scoped_lock() noexcept {
             return detail::make_operation([this](auto how) {
-                if constexpr (std::is_same_v<decltype(how), detail::awaited_t>) {
+                if constexpr (std::is_same_v<decltype(how), detail::Awaited>) {
                     return lock_op<false, true>(*this);
                 } else {
                     lock();
@@ -322,37 +327,11 @@ namespace sgcl::async {
         }
 
         // The round the held-back readers wait on: the one there, or a new one
-        tracked_ptr<detail::ChannelState<void>> _round_or_new() noexcept {
-            tracked_ptr<detail::ChannelState<void>> round = _round.load(std::memory_order_acquire);
-            while (!round) {
-                if (_round.compare_exchange_strong(round, detail::make_linked_state<void>(), std::memory_order_acq_rel, std::memory_order_acquire)) {
-                    round = _round.load(std::memory_order_acquire);
-                }
-            }
-            return round;
-        }
+        SGCL_API tracked_ptr<detail::ChannelState<void>> _round_or_new() noexcept;
 
-        void _wait_shared(uint32_t writer) noexcept {
-            for (;;) {
-                tracked_ptr<detail::ChannelState<void>> round = _round_or_new();
-                std::atomic_thread_fence(std::memory_order_seq_cst);
-                if (_writer_gone(writer)) {
-                    return;
-                }
-                (void)round->receive().wait();
-            }
-        }
+        SGCL_API void _wait_shared(uint32_t writer) noexcept;
 
-        task<> _async_wait_shared(uint32_t writer) {
-            for (;;) {
-                tracked_ptr<detail::ChannelState<void>> round = _round_or_new();
-                std::atomic_thread_fence(std::memory_order_seq_cst);
-                if (_writer_gone(writer)) {
-                    co_return;
-                }
-                co_await round->receive();
-            }
-        }
+        SGCL_API task<> _async_wait_shared(uint32_t writer);
 
         // The writer's bit set (the writers' mutex held): true when no
         // reader holds the lock; else the readers counted are waited for,
@@ -375,15 +354,7 @@ namespace sgcl::async {
             return _claim();
         }
 
-        task<> _async_wait(int stage) {
-            if (stage == 0) {
-                co_await _writers.ch.receive();
-                if (_claim()) {
-                    co_return;
-                }
-            }
-            co_await _drained.receive();
-        }
+        SGCL_API task<> _async_wait(int stage);
 
         atomic<uint64_t> _word = {0};
         std::atomic<long> _reader_wait = {0};

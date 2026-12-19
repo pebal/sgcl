@@ -3,8 +3,8 @@
 # sgcl::encoding::icalendar::parse_all
 
 ```cpp
-static expected<vector<icalendar>, error> parse_all(const string& text) noexcept;                      // (1)
-static expected<vector<icalendar>, error> parse_all(const string& text, const options& o) noexcept;    // (2)
+static expected<vector<icalendar>, error> parse_all(string_view text) noexcept;                      // (1)
+static expected<vector<icalendar>, error> parse_all(string_view text, const options& o) noexcept;    // (2)
 ```
 
 Every VCALENDAR of the text, in order; none for an empty text.
@@ -34,8 +34,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -3,7 +3,7 @@
 # sgcl::txt::percent_set
 
 ```cpp
-#include "sgcl/txt/percent.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/percent.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     class percent_set;
@@ -45,8 +45,8 @@ compose: `|` puts two together, `-` takes one from another. The sets of both fam
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

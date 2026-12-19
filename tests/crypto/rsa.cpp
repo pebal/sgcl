@@ -17,10 +17,12 @@
 // secrets (every block a key frees is zero), and Wycheproof's files when
 // they lie in ~/Programming/oracles/wycheproof/testvectors_v1 (skipped
 // otherwise).
-#include "rsa_common.h"
-#include "tests/source_root.h"
+#include <tests/common/text_bytes.h>
+#include <tests/crypto/rsa_common.h>
+#include <tests/source_root.h>
+#include <tests/encoding/document_values.h>
 
-#include "sgcl/encoding/json.h"
+#include <sgcl/encoding/json.h>
 
 #include <cstdlib>
 #include <fstream>
@@ -644,7 +646,7 @@ TEST(Crypto_Rsa, OaepAgainstOpenSsl) {
                     EXPECT_EQ(to_bytes(*mine), msg);
                     // into the program's buffer: the same bytes, the rest untouched
                     bytes_t buffer(max + 3, 0xee);
-                    sgcl::slice<byte> out(reinterpret_cast<byte*>(buffer.data()), buffer.size());
+                    sgcl::span<byte> out(reinterpret_cast<byte*>(buffer.data()), buffer.size());
                     auto n = p.id == p.mgf && l == 0 ? key.decrypt_oaep_to(out, p.id, view(theirs)) : key.decrypt_oaep_to(out, p.id, p.mgf, view(theirs), view(label));
                     ASSERT_TRUE(n.has_value());
                     ASSERT_EQ(*n, len);
@@ -797,10 +799,10 @@ TEST(Crypto_Rsa, OaepFailuresAreOneError) {
     // one error and leaves the buffer as it was
     size_t max = pub.max_oaep_message_size(hash_id::sha256);
     bytes_t small(max - 1), buffer(max, 0xee);
-    EXPECT_THROW((void)key.decrypt_oaep_to(sgcl::slice<byte>(reinterpret_cast<byte*>(small.data()), small.size()), hash_id::sha256, view(ct), view(label)), std::length_error);
+    EXPECT_THROW((void)key.decrypt_oaep_to(sgcl::span<byte>(reinterpret_cast<byte*>(small.data()), small.size()), hash_id::sha256, view(ct), view(label)), std::length_error);
     bytes_t bad = ct;
     bad[k / 2] ^= 1;
-    auto refused = key.decrypt_oaep_to(sgcl::slice<byte>(reinterpret_cast<byte*>(buffer.data()), buffer.size()), hash_id::sha256, view(bad), view(label));
+    auto refused = key.decrypt_oaep_to(sgcl::span<byte>(reinterpret_cast<byte*>(buffer.data()), buffer.size()), hash_id::sha256, view(bad), view(label));
     ASSERT_FALSE(refused.has_value());
     EXPECT_EQ(refused.error().code(), crypto::errc::authentication);
     EXPECT_EQ(buffer, bytes_t(max, 0xee));
@@ -1277,7 +1279,7 @@ namespace {
     }
 
     std::string field(const sgcl::encoding::json& v, const char* key) {
-        auto s = v[sgcl::string(key)].as_string();
+        auto s = exact_string(v[sgcl::string(key)]);
         return s ? std::string(s->data(), s->size()) : std::string();
     }
 
@@ -1333,10 +1335,10 @@ namespace {
                 bool ok = pss ? key->verify_digest_pss(*id, view(digest), view(sig)) : key->verify_digest(*id, view(digest), view(sig));
                 std::string result = field(t, "result");
                 if (result == "valid") {
-                    EXPECT_TRUE(ok) << file << " tcId " << t["tcId"].as_int().value_or(0);
+                    EXPECT_TRUE(ok) << file << " tcId " << exact_int(t["tcId"]).value_or(0);
                 } else if (result == "invalid" && ok) {
                     bool auto_ok = pss && ossl_verify(ossl, *id, digest, sig, true, RSA_PSS_SALTLEN_AUTO);
-                    EXPECT_TRUE(auto_ok) << file << " tcId " << t["tcId"].as_int().value_or(0);
+                    EXPECT_TRUE(auto_ok) << file << " tcId " << exact_int(t["tcId"]).value_or(0);
                 }
                 ++cases;
             }
@@ -1363,10 +1365,10 @@ namespace {
                 auto m = key->decrypt_oaep(*id, *mgf, view(unhex(field(t, "ct"))), view(unhex(field(t, "label"))));
                 std::string result = field(t, "result");
                 if (result == "valid") {
-                    ASSERT_TRUE(m.has_value()) << file << " tcId " << t["tcId"].as_int().value_or(0);
+                    ASSERT_TRUE(m.has_value()) << file << " tcId " << exact_int(t["tcId"]).value_or(0);
                     EXPECT_EQ(hex(to_bytes(*m)), field(t, "msg"));
                 } else if (result == "invalid") {
-                    EXPECT_FALSE(m.has_value()) << file << " tcId " << t["tcId"].as_int().value_or(0);
+                    EXPECT_FALSE(m.has_value()) << file << " tcId " << exact_int(t["tcId"]).value_or(0);
                 }
                 ++cases;
             }
@@ -1526,7 +1528,7 @@ TEST(Crypto_Rsa, TheLargestKey) {
     ASSERT_TRUE(ossl);
     EXPECT_EQ(hex(ossl_pkcs8(ossl)), hex(p8));
     EXPECT_EQ(hex(to_bytes(key.to_pkcs1_der())), hex(ossl_pkcs1_private(ossl)));
-    auto again = SK::from_pem(key.to_pem().as_slice());
+    auto again = SK::from_pem(key.to_pem().as_span());
     ASSERT_TRUE(again.has_value());
     EXPECT_EQ(hex(to_bytes(again->to_pkcs8_der())), hex(p8));
     auto pub = key.public_key();
@@ -1603,4 +1605,126 @@ TEST(Crypto_Rsa, SignAndVerifyAMessage) {
     EXPECT_THROW((void)key.sign_pss(hash_id::sha256, view(bytes_t(1))), std::logic_error);
     PK moved_pub = std::move(pub);
     EXPECT_THROW((void)pub.verify(hash_id::sha256, view(bytes_t(1)), view(empty)), std::logic_error);
+}
+
+// The forms of family::signer and family::verifier (DESIGN 647, 788): sign(message)
+// is sign(hash_id::sha256, message), PKCS #1 v1.5 with SHA-256 byte for byte
+// as OpenSSL signs it (the scheme is deterministic), and verify(message,
+// signature) its check; a PSS signature is not one of it
+TEST(Crypto_Rsa, TheFamilyFormsAreRs256) {
+    random_source r(42);
+    const TestKey& tk = test_key(2048);
+    auto key = our_key(tk);
+    auto pub = key.public_key();
+    for (size_t n : {size_t(0), size_t(1), size_t(63), size_t(64), size_t(65), size_t(1) << 16}) {
+        bytes_t m = r.bytes(n);
+        bytes_t sig = to_bytes(key.sign(view(m)));
+        EXPECT_EQ(hex(sig), hex(ossl_sign(tk.ossl, hash_id::sha256, ossl_digest(hash_id::sha256, m), false))) << n;
+        EXPECT_EQ(hex(sig), hex(to_bytes(key.sign(hash_id::sha256, view(m))))) << n;
+        EXPECT_TRUE(pub.verify(view(m), view(sig))) << n;
+        EXPECT_TRUE(pub.verify(hash_id::sha256, view(m), view(sig))) << n;
+        EXPECT_FALSE(pub.verify(view(m), view(to_bytes(key.sign(hash_id::sha384, view(m)))))) << n;
+        EXPECT_FALSE(pub.verify(view(m), view(to_bytes(key.sign_pss(hash_id::sha256, view(m)))))) << n;
+        bytes_t changed = m;
+        changed.push_back(0);
+        EXPECT_FALSE(pub.verify(view(changed), view(sig))) << n;
+        EXPECT_FALSE(pub.verify(view(m), view(bytes_t(sig.begin(), sig.end() - 1)))) << n;
+    }
+    EXPECT_FALSE(pub.verify(view(bytes_t()), sgcl::slice<const byte>()));
+    EXPECT_TRUE(pub.verify(text_bytes("text"), key.sign(text_bytes("text"))));
+    SK gone = std::move(key);
+    EXPECT_THROW((void)key.sign(view(bytes_t(1))), std::logic_error);
+    PK moved_pub = std::move(pub);
+    EXPECT_THROW((void)pub.verify(view(bytes_t(1)), view(bytes_t(256))), std::logic_error);
+    EXPECT_TRUE(moved_pub.verify(view(bytes_t(1)), view(to_bytes(gone.sign(view(bytes_t(1)))))));
+}
+
+// RFC 5958 §2: a publicKey [1] belongs to version 2 (1) alone; in a version
+// 1 (0) PKCS#8 structure it was accepted and skipped (audit crypto-asym 2),
+// as the 25519 keys refuse it: malformed, at the [1]. In version 2 it is
+// skipped (the private key holds n and e and is checked whole); one that
+// cannot be read, and attributes that cannot, are malformed
+TEST(Crypto_Rsa, Pkcs8PublicKeyOnlyInVersion2) {
+    auto tlv = [](unsigned char tag, const bytes_t& content) {
+        bytes_t out = {tag};
+        const size_t n = content.size();
+        if (n < 0x80) {
+            out.push_back((unsigned char)n);
+        } else if (n < 0x100) {
+            out.insert(out.end(), {0x81, (unsigned char)n});
+        } else {
+            out.insert(out.end(), {0x82, (unsigned char)(n >> 8), (unsigned char)n});
+        }
+        out.insert(out.end(), content.begin(), content.end());
+        return out;
+    };
+    const TestKey& tk = test_key(2048);
+    const bytes_t& pkcs8 = tk.pkcs8;
+    // the fields of the outer SEQUENCE (its length in two bytes at 2048 bits)
+    ASSERT_EQ(pkcs8[1], 0x82);
+    bytes_t fields(pkcs8.begin() + 4, pkcs8.end());
+    ASSERT_EQ(fields[0], 0x02);
+    ASSERT_EQ(fields[2], 0x00);
+    bytes_t fields_v2 = fields;
+    fields_v2[2] = 0x01;
+    const bytes_t spki_bits = [&] {
+        bytes_t b = {0x00};
+        bytes_t pkcs1 = ossl_pkcs1_public(tk.ossl);
+        b.insert(b.end(), pkcs1.begin(), pkcs1.end());
+        return b;
+    }();
+    const bytes_t public_field = tlv(0x81, spki_bits);
+    auto with = [&](const bytes_t& f, const bytes_t& extra) {
+        bytes_t all = f;
+        all.insert(all.end(), extra.begin(), extra.end());
+        return tlv(0x30, all);
+    };
+    const bytes_t v0 = with(fields, public_field);
+    auto r0 = SK::from_pkcs8_der(view(v0));
+    EXPECT_EQ(error_of(r0).code(), crypto::errc::malformed);
+    EXPECT_EQ(error_of(r0).offset(), v0.size() - public_field.size());
+    auto r2 = SK::from_pkcs8_der(view(with(fields_v2, public_field)));
+    ASSERT_TRUE(r2.has_value());
+    EXPECT_EQ(hex(to_bytes(r2->to_pkcs8_der())), hex(pkcs8));
+    EXPECT_TRUE(SK::from_pkcs8_der(view(with(fields_v2, {}))).has_value());
+    EXPECT_TRUE(SK::from_pkcs8_der(view(with(fields, {}))).has_value());
+    // a [1] whose length runs past the end, attributes the same: malformed at the element
+    const bytes_t cut = with(fields_v2, bytes_t{0x81, 0x05});
+    EXPECT_EQ(error_of(SK::from_pkcs8_der(view(cut))).code(), crypto::errc::malformed);
+    EXPECT_EQ(error_of(SK::from_pkcs8_der(view(cut))).offset(), cut.size() - 2);
+    const bytes_t cut0 = with(fields, bytes_t{0xa0, 0x05});
+    EXPECT_EQ(error_of(SK::from_pkcs8_der(view(cut0))).code(), crypto::errc::malformed);
+    EXPECT_EQ(error_of(SK::from_pkcs8_der(view(cut0))).offset(), cut0.size() - 2);
+}
+
+// FIPS 186-5 A.1.1: a key's d is above 2^(nlen/2), or the primes are drawn
+// again; generate did not check it (audit crypto-asym 4). The check at its
+// edges, for a half on a word's first bit, inside a word, on its last bit
+TEST(Crypto_Rsa, PrivateExponentAboveHalf) {
+    using crypto::detail::Rsa;
+    auto with_bits = [](std::initializer_list<size_t> set) {
+        std::vector<uint64_t> d(34, 0);
+        for (size_t b : set) {
+            d[b / 64] |= uint64_t(1) << (b % 64);
+        }
+        return d;
+    };
+    auto below = [](size_t half) {   // 2^half - 1
+        std::vector<uint64_t> d(34, 0);
+        for (size_t b = 0; b < half; ++b) {
+            d[b / 64] |= uint64_t(1) << (b % 64);
+        }
+        return d;
+    };
+    for (size_t bits : {size_t(2048), size_t(2050), size_t(2047), size_t(2174)}) {
+        const size_t half = bits / 2;
+        EXPECT_FALSE(Rsa::d_above_half(std::vector<uint64_t>(34, 0).data(), 34, bits)) << bits;
+        EXPECT_FALSE(Rsa::d_above_half(below(half).data(), 34, bits)) << bits;
+        EXPECT_FALSE(Rsa::d_above_half(with_bits({half}).data(), 34, bits)) << bits;   // 2^half itself
+        EXPECT_TRUE(Rsa::d_above_half(with_bits({half, 0}).data(), 34, bits)) << bits;
+        EXPECT_TRUE(Rsa::d_above_half(with_bits({half, half - 1}).data(), 34, bits)) << bits;
+        EXPECT_TRUE(Rsa::d_above_half(with_bits({half + 1}).data(), 34, bits)) << bits;
+        EXPECT_TRUE(Rsa::d_above_half(with_bits({2111}).data(), 34, bits)) << bits;
+        EXPECT_FALSE(Rsa::d_above_half(with_bits({half - 1, 0}).data(), 34, bits)) << bits;
+    }
 }

@@ -3,10 +3,12 @@
 # sgcl::crypto::rsa::public_key
 
 ```cpp
-#include "sgcl/crypto/rsa.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/rsa.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::rsa {
     using public_key = /* unspecified */;
+    // a class, with
+    // using families = sgcl::families<family::public_key, family::verifier>;
 }
 ```
 
@@ -69,7 +71,7 @@ exists is a valid one.
 
 | Function | Description |
 |---|---|
-| [verify](verify.md) | checks a PKCS #1 v1.5 signature of a message, hashed inside |
+| [verify](verify.md) | checks a PKCS #1 v1.5 signature of a message, hashed inside, SHA-256 (RS256) by default |
 | [verify_pss](verify_pss.md) | checks a PSS signature of a message, hashed inside |
 | [verify_digest](verify_digest.md) | checks a PKCS #1 v1.5 signature of a digest |
 | [verify_digest_pss](verify_digest_pss.md) | checks a PSS signature of a digest |
@@ -90,8 +92,8 @@ exists is a valid one.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -125,4 +127,6 @@ false
 - [private_key](../rsa-private_key/README.md): the key that signs and decrypts
 - [x509::public_key](../x509-public_key/README.md): the key of a certificate
 - [encoding::pem](../../encoding/pem/README.md): a public key's PEM
+- [family::public_key](../family/public_key.md): the public keys, and a function over any of them
+- [family::verifier](../family/verifier.md): the keys that verify, and a function over any of them
 - [sgcl::crypto::rsa](../rsa.md)

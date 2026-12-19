@@ -3,11 +3,15 @@
 # sgcl::net::imap::maildir_backend::add_user
 
 ```cpp
-expected<void, io::error> add_user(const string& user, const string& password = string()) const;
+expected<void, io::error> add_user(string_view user, string_view password = {}) const;
 ```
 
 Makes the user's Maildir (`<root>/<user>/` with `cur/`, `new/` and `tmp/`) and keeps the password
-[authenticate](authenticate.md) checks, in the handle (an empty one: none).
+[authenticate](authenticate.md) checks, in the handle (an empty one: none): copied into a
+[crypto::secret_text](../../../crypto/secret_text/README.md), a user already there getting it and the one kept before
+zeroed, and never written to the disk. The user and the password are each a [string_view](../../../core/aliases.md),
+which every text converts to: a literal, a `string` and any other text pass; the user's name is copied into the handle's
+own state.
 
 ## Parameters
 
@@ -31,8 +35,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/imap.h"
+#include <sgcl/io.h>
+#include <sgcl/net/imap.h>
 
 using namespace sgcl;
 

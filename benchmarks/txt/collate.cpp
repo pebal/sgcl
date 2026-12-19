@@ -22,6 +22,13 @@
 //             buffers' inline part (256)
 //   long      the same over 1000 letters: past the inline part, the
 //             rest of each buffer in the vector behind it
+//   ukrainian a language that moves a script ([reorder] Cyrl): every
+//             first weight through the language's byte table
+//   hindi     the same with ten Indic scripts in an order of their own
+//   chinese   pinyin (sgcl/txt/collation/zh.h): the ideographs by rank
+//   stroke    Chinese by strokes (zh-stroke.h)
+//   japanese  kana with the length mark's context (ja.h)
+//   korean    Hangul and a hanja beside its reading (ko.h)
 //
 // search takes the three shapes of the same question over a text of `kb`
 // kilobytes, and prints microseconds for one pass over the whole text
@@ -30,8 +37,13 @@
 //             every call — the shape to measure against
 //   prepared  collated_matches, the text weighed once
 //   build     the weighing alone, to say how much of `prepared` it is
-#include "benchmarks/common.h"
-#include "sgcl/sgcl.h"
+//   long      collated_matches of a pattern of 11 letters and a space,
+//             past the eight elements up to which the walk compares it
+//             whole at every place: the failure function's path
+#include <benchmarks/common.h>
+#include <sgcl/core.h>
+#include <sgcl/txt.h>
+#include <sgcl/txt/collation/all.h>
 
 #include <cstdio>
 #include <cstring>
@@ -79,6 +91,21 @@ namespace {
         if (!std::strcmp(op, "backwards")) {
             return {"coté", "côte"};
         }
+        if (!std::strcmp(op, "ukrainian")) {
+            return {"Олена", "Олеся"};
+        }
+        if (!std::strcmp(op, "hindi")) {
+            return {"रामलाल", "रामनाथ"};
+        }
+        if (!std::strcmp(op, "chinese") || !std::strcmp(op, "stroke")) {
+            return {"张伟明", "张伟强"};
+        }
+        if (!std::strcmp(op, "japanese")) {
+            return {"さとーみ", "さとうみ"};
+        }
+        if (!std::strcmp(op, "korean")) {
+            return {"김철수", "金철호"};
+        }
         return {"zamek", "zamku"};
     }
 
@@ -98,6 +125,12 @@ namespace {
         }
         if (!std::strcmp(op, "backwards")) {
             return txt::collator(txt::collator::options{.backwards = true});
+        }
+        for (auto [name, tag] : {std::pair{"ukrainian", "uk"}, std::pair{"hindi", "hi"}, std::pair{"chinese", "zh"},
+                                 std::pair{"stroke", "zh-TW"}, std::pair{"japanese", "ja"}, std::pair{"korean", "ko"}}) {
+            if (!std::strcmp(op, name)) {
+                return txt::collator(string(tag));
+            }
         }
         return txt::collator();
     }
@@ -152,7 +185,7 @@ namespace {
         if (!std::strcmp(op, "build")) {
             return txt::collated_text(c, text).size();
         }
-        if (!std::strcmp(op, "prepared")) {
+        if (!std::strcmp(op, "prepared") || !std::strcmp(op, "long")) {
             return txt::collated_matches(c, text, pattern).count();
         }
         size_t n = 0;
@@ -165,7 +198,7 @@ namespace {
     double run_search(const char* op, size_t kb, size_t& found) {
         auto raw = text_of(kb * 1024);
         string text(raw.data(), raw.size());
-        string pattern("KOTA");
+        string pattern(!std::strcmp(op, "long") ? "Kota Wiadro" : "KOTA");
         // at primary strength, which is what a search box asks for: the
         // case and the accents are not differences
         txt::collator c{txt::collator::options{.strength = txt::strength::primary}};
@@ -190,7 +223,7 @@ int main(int argc, char** argv) {
     }
     if (!std::strcmp(variant, "search")) {
         const char* op = argc > 2 ? argv[2] : "prepared";
-        if (!bench::has_variant(op, {"oneshot", "prepared", "build"})) {
+        if (!bench::has_variant(op, {"oneshot", "prepared", "build", "long"})) {
             std::fprintf(stderr, "collate search: no op called %s\n", op);
             return 2;
         }
@@ -201,7 +234,8 @@ int main(int argc, char** argv) {
         return 0;
     }
     const char* op = argc > 2 ? argv[2] : "root";
-    if (!bench::has_variant(op, {"root", "polish", "numeric", "shifted", "case", "backwards", "mid", "long"})) {
+    if (!bench::has_variant(op, {"root", "polish", "numeric", "shifted", "case", "backwards", "mid", "long", "ukrainian",
+                                 "hindi", "chinese", "stroke", "japanese", "korean"})) {
         std::fprintf(stderr, "collate %s: no op called %s\n", variant, op);
         return 2;
     }

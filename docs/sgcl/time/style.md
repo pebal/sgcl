@@ -3,7 +3,7 @@
 # sgcl::time::style
 
 ```cpp
-#include "sgcl/time/date.h"   // or "sgcl/time.h"
+#include <sgcl/time/date.h>   // or <sgcl/time.h>
 
 namespace sgcl::time {
     enum class style : uint8_t {
@@ -32,9 +32,9 @@ date and one for the time; a date and a time together are joined by the pattern 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/time.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/time.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

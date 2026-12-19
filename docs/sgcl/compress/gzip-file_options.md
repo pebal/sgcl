@@ -3,7 +3,7 @@
 # sgcl::compress::gzip::file_options
 
 ```cpp
-#include "sgcl/compress/gzip.h"   // or "sgcl/compress.h"
+#include <sgcl/compress/gzip.h>   // or <sgcl/compress.h>
 
 namespace sgcl::compress {
     class gzip {
@@ -31,16 +31,16 @@ with member initializers cannot be inside its class.
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::write_file("notes.txt", "one line\n");
-    (void)compress::gzip::compress_file("notes.txt", {.level = 9, .keep = false});
+    io::write_file("notes.txt", "one line\n");
+    compress::gzip::compress_file("notes.txt", {.level = 9, .keep = false});
     println("{} {}", io::exists("notes.txt"), io::exists("notes.txt.gz"));
-    (void)io::remove("notes.txt.gz");
+    io::remove("notes.txt.gz");
 }
 ```
 

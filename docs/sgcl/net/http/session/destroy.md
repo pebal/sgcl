@@ -7,8 +7,12 @@ void destroy() noexcept;
 ```
 
 The session ended: its values gone, its cookie expired in the browser (`Max-Age=0`), an
-[in_memory](../sessions/in_memory.md) store's entry dropped at once. A cookie of [in_cookie](../sessions/in_cookie.md)
-kept elsewhere stays valid to its time: a store that must end sessions for good is the server's.
+[in_memory](../sessions/in_memory.md) store's entry dropped at once and the session's copy of its [id](id.md) zeroed.
+A request of the same session that loaded it before and saves after it writes nothing back to that store and sets no
+cookie, so the logout stays. The entry dropped is the one this request loaded, wherever it lies now: when another
+request of the session renewed it meanwhile, the renewed session ends too, under its new id. A cookie of
+[in_cookie](../sessions/in_cookie.md) kept elsewhere stays valid to its time: a store that must end sessions for good
+is the server's.
 
 ## Parameters
 
@@ -29,8 +33,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 

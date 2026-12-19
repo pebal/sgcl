@@ -5,16 +5,21 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "bytes.h"
-#include "wide.h"
-#include "xxhash.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/array.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/hash/detail/bytes.h>
+#include <sgcl/hash/detail/wide.h>
+#include <sgcl/hash/detail/xxhash.h>
 
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 
-#include "../../core/detail/bytes.h"
-#include "../../core/detail/cpu.h"
+#include <sgcl/core/detail/bytes.h>
+#include <sgcl/core/detail/cpu.h>   // IWYU pragma: keep (needed by x86-64)
 
 #if defined(__aarch64__) && defined(__AARCH64EL__) && defined(__ARM_NEON) && !defined(SGCL_HASH_PORTABLE)
 #define SGCL_HASH_XXH3_NEON 1
@@ -53,7 +58,7 @@
 // The streaming state (Xxh3Stream) keeps what no stripe has taken yet in a
 // buffer of four stripes, and takes a stripe only when more bytes come
 // after it, so that a hash in pieces is the hash in one call.
-namespace sgcl::hash::detail {
+namespace sgcl::inline v1::hash::detail {
     inline constexpr uint64_t Xxh3MixPrime1 = 0x165667919E3779F9ull;
     inline constexpr uint64_t Xxh3MixPrime2 = 0x9FB21C651E98DF25ull;
 
@@ -88,16 +93,7 @@ namespace sgcl::hash::detail {
 
     // The secret of a seed: the default one with the seed added to its even
     // words and taken from its odd ones (a seed of 0 gives the default)
-    inline void xxh3_derive_secret(unsigned char (&out)[Xxh3SecretSize], uint64_t seed) noexcept {
-        for (size_t i = 0; i < Xxh3SecretSize; i += 16) {
-            const uint64_t even = load_le64(Xxh3Secret + i) + seed;
-            const uint64_t odd = load_le64(Xxh3Secret + i + 8) - seed;
-            for (size_t k = 0; k < 8; ++k) {
-                out[i + k] = (unsigned char)(even >> (8 * k));
-                out[i + 8 + k] = (unsigned char)(odd >> (8 * k));
-            }
-        }
-    }
+    SGCL_API void xxh3_derive_secret(unsigned char (&out)[Xxh3SecretSize], uint64_t seed) noexcept;
 
     // The final mixes: of XXH3, and the stronger one of the 4–8 path (the
     // shortest inputs take XXH64's, xxhash.h)
@@ -271,77 +267,12 @@ namespace sgcl::hash::detail {
     // shifted down) and the words swapped within each pair for the
     // neighbour's sum, as on NEON. A block completed is scrambled by the
     // plain code on the stored lanes. The index of the next stripe in its block
-    inline void xxh3_scramble_lanes(uint64_t* acc, const unsigned char* s) noexcept {
-        for (size_t i = 0; i < 8; ++i) {
-            uint64_t a = acc[i];
-            a ^= a >> 47;
-            a ^= load_le64(s + 8 * i);
-            acc[i] = a * Xxh32Prime1;
-        }
-    }
+    SGCL_API void xxh3_scramble_lanes(uint64_t* acc, const unsigned char* s) noexcept;
 
-    inline size_t xxh3_stripes_sse2(uint64_t* acc, const unsigned char* p, size_t count, size_t first, const unsigned char* secret) noexcept {
-        __m128i a[4];
-        for (size_t j = 0; j < 4; ++j) {
-            a[j] = _mm_loadu_si128(reinterpret_cast<const __m128i*>(acc + 2 * j));
-        }
-        for (size_t k = 0; k < count; ++k) {
-            const unsigned char* d = p + Xxh3StripeSize * k;
-            const unsigned char* sec = secret + 8 * first;
-            for (size_t j = 0; j < 4; ++j) {
-                const __m128i data = _mm_loadu_si128(reinterpret_cast<const __m128i*>(d + 16 * j));
-                const __m128i keyed = _mm_xor_si128(data, _mm_loadu_si128(reinterpret_cast<const __m128i*>(sec + 16 * j)));
-                const __m128i product = _mm_mul_epu32(keyed, _mm_srli_epi64(keyed, 32));
-                a[j] = _mm_add_epi64(_mm_add_epi64(a[j], _mm_shuffle_epi32(data, 0x4E)), product);
-            }
-            if (++first == Xxh3StripesPerBlock) {
-                for (size_t j = 0; j < 4; ++j) {
-                    _mm_storeu_si128(reinterpret_cast<__m128i*>(acc + 2 * j), a[j]);
-                }
-                xxh3_scramble_lanes(acc, secret + Xxh3ScrambleAt);
-                for (size_t j = 0; j < 4; ++j) {
-                    a[j] = _mm_loadu_si128(reinterpret_cast<const __m128i*>(acc + 2 * j));
-                }
-                first = 0;
-            }
-        }
-        for (size_t j = 0; j < 4; ++j) {
-            _mm_storeu_si128(reinterpret_cast<__m128i*>(acc + 2 * j), a[j]);
-        }
-        return first;
-    }
+    SGCL_API size_t xxh3_stripes_sse2(uint64_t* acc, const unsigned char* p, size_t count, size_t first, const unsigned char* secret) noexcept;
 
-    SGCL_TARGET_X86_WIDE
-    inline size_t xxh3_stripes_avx2(uint64_t* acc, const unsigned char* p, size_t count, size_t first, const unsigned char* secret) noexcept {
-        __m256i a[2];
-        for (size_t j = 0; j < 2; ++j) {
-            a[j] = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(acc + 4 * j));
-        }
-        for (size_t k = 0; k < count; ++k) {
-            const unsigned char* d = p + Xxh3StripeSize * k;
-            const unsigned char* sec = secret + 8 * first;
-            for (size_t j = 0; j < 2; ++j) {
-                const __m256i data = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(d + 32 * j));
-                const __m256i keyed = _mm256_xor_si256(data, _mm256_loadu_si256(reinterpret_cast<const __m256i*>(sec + 32 * j)));
-                const __m256i product = _mm256_mul_epu32(keyed, _mm256_srli_epi64(keyed, 32));
-                a[j] = _mm256_add_epi64(_mm256_add_epi64(a[j], _mm256_shuffle_epi32(data, 0x4E)), product);
-            }
-            if (++first == Xxh3StripesPerBlock) {
-                for (size_t j = 0; j < 2; ++j) {
-                    _mm256_storeu_si256(reinterpret_cast<__m256i*>(acc + 4 * j), a[j]);
-                }
-                xxh3_scramble_lanes(acc, secret + Xxh3ScrambleAt);
-                for (size_t j = 0; j < 2; ++j) {
-                    a[j] = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(acc + 4 * j));
-                }
-                first = 0;
-            }
-        }
-        for (size_t j = 0; j < 2; ++j) {
-            _mm256_storeu_si256(reinterpret_cast<__m256i*>(acc + 4 * j), a[j]);
-        }
-        return first;
-    }
+    SGCL_API SGCL_TARGET_X86_WIDE
+    size_t xxh3_stripes_avx2(uint64_t* acc, const unsigned char* p, size_t count, size_t first, const unsigned char* secret) noexcept;
 #endif
 
     // The eight lanes of the long path
@@ -349,88 +280,18 @@ namespace sgcl::hash::detail {
         uint64_t acc[8] = {Xxh32Prime3, Xxh64Prime1, Xxh64Prime2, Xxh64Prime3, Xxh64Prime4, Xxh32Prime2, Xxh64Prime5, Xxh32Prime1};
 
         // One stripe of 64 bytes against the secret at s
-        void stripe(const unsigned char* p, const unsigned char* s) noexcept {
-            for (size_t i = 0; i < 8; ++i) {
-                const uint64_t data = load_le64(p + 8 * i);
-                const uint64_t keyed = data ^ load_le64(s + 8 * i);
-                acc[i ^ 1] += data;
-                acc[i] += (keyed & 0xffffffffu) * (keyed >> 32);
-            }
-        }
+        SGCL_API void stripe(const unsigned char* p, const unsigned char* s) noexcept;
 
         // After a block: every lane shaken and multiplied
-        void scramble(const unsigned char* s) noexcept {
-            for (size_t i = 0; i < 8; ++i) {
-                uint64_t a = acc[i];
-                a ^= a >> 47;
-                a ^= load_le64(s + 8 * i);
-                acc[i] = a * Xxh32Prime1;
-            }
-        }
+        SGCL_API void scramble(const unsigned char* s) noexcept;
 
         // `count` stripes from p, the first of them stripe `first` of its
         // block; a block completed is scrambled. Every stripe given here has
         // a byte after it. The index of the next stripe in its block
-        size_t stripes(const unsigned char* p, size_t count, size_t first, const unsigned char* secret) noexcept {
-#if defined(SGCL_HASH_XXH3_NEON)
-            // The lanes in four vectors of two, the whole run of stripes:
-            // a stripe is four loads, four XORs, four narrowings of each
-            // half and four widening products, and the words swapped
-            // within each pair for the neighbour's sum. The compiler does
-            // not find this in the loop of stripe() (it keeps eight scalar
-            // multiply-adds)
-            uint64x2_t a[4];
-            for (size_t j = 0; j < 4; ++j) {
-                a[j] = vld1q_u64(acc + 2 * j);
-            }
-            for (size_t k = 0; k < count; ++k) {
-                const unsigned char* d = p + Xxh3StripeSize * k;
-                const unsigned char* s = secret + 8 * first;
-                for (size_t j = 0; j < 4; ++j) {
-                    const uint64x2_t data = vreinterpretq_u64_u8(vld1q_u8(d + 16 * j));
-                    const uint64x2_t keyed = veorq_u64(data, vreinterpretq_u64_u8(vld1q_u8(s + 16 * j)));
-                    const uint64x2_t product = vmull_u32(vmovn_u64(keyed), vshrn_n_u64(keyed, 32));
-                    a[j] = vaddq_u64(vaddq_u64(a[j], vextq_u64(data, data, 1)), product);
-                }
-                if (++first == Xxh3StripesPerBlock) {
-                    for (size_t j = 0; j < 4; ++j) {
-                        vst1q_u64(acc + 2 * j, a[j]);
-                    }
-                    scramble(secret + Xxh3ScrambleAt);
-                    for (size_t j = 0; j < 4; ++j) {
-                        a[j] = vld1q_u64(acc + 2 * j);
-                    }
-                    first = 0;
-                }
-            }
-            for (size_t j = 0; j < 4; ++j) {
-                vst1q_u64(acc + 2 * j, a[j]);
-            }
-#elif defined(SGCL_HASH_XXH3_X86)
-            if (count >= 4 && sgcl::detail::cpu::wide()) {
-                return xxh3_stripes_avx2(acc, p, count, first, secret);
-            }
-            return xxh3_stripes_sse2(acc, p, count, first, secret);
-#else
-            for (size_t k = 0; k < count; ++k) {
-                stripe(p + Xxh3StripeSize * k, secret + 8 * first);
-                if (++first == Xxh3StripesPerBlock) {
-                    scramble(secret + Xxh3ScrambleAt);
-                    first = 0;
-                }
-            }
-#endif
-            return first;
-        }
+        SGCL_API size_t stripes(const unsigned char* p, size_t count, size_t first, const unsigned char* secret) noexcept;
 
         // Four lanes' pairs into one word, from `start`
-        uint64_t merge(const unsigned char* s, uint64_t start) const noexcept {
-            uint64_t h = start;
-            for (size_t i = 0; i < 4; ++i) {
-                h += fold_product(acc[2 * i] ^ load_le64(s + 16 * i), acc[2 * i + 1] ^ load_le64(s + 16 * i + 8));
-            }
-            return xxh3_avalanche(h);
-        }
+        SGCL_API uint64_t merge(const unsigned char* s, uint64_t start) const noexcept;
 
         SGCL_INLINE_HOT uint64_t result64(const unsigned char* secret, uint64_t n) const noexcept {
             return merge(secret + Xxh3MergeAt, n * Xxh64Prime1);

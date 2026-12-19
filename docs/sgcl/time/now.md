@@ -3,7 +3,7 @@
 # sgcl::time::now
 
 ```cpp
-#include "sgcl/time/datetime.h"   // or "sgcl/time.h"
+#include <sgcl/time/datetime.h>   // or <sgcl/time.h>
 
 namespace sgcl::time {
     datetime now() noexcept;
@@ -38,9 +38,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/time.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 

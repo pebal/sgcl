@@ -3,7 +3,7 @@
 # sgcl::encoding::email::address
 
 ```cpp
-#include "sgcl/encoding/email.h"   // or "sgcl/encoding.h"
+#include <sgcl/encoding/email.h>   // or <sgcl/encoding.h>
 
 namespace sgcl::encoding {
     class email {
@@ -13,7 +13,7 @@ namespace sgcl::encoding {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::encoding::email::address` is an address of mail (RFC 5322 §3.4): a display name and an addr-spec,
 `Alice Doe <alice@example.com>`. Go's `mail.Address`, Python's `email.headerregistry.Address`. A value of two
@@ -54,8 +54,8 @@ of a local part joined by dots with white space between), groups' members in the
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

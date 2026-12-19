@@ -3,14 +3,17 @@
 # sgcl::net::oauth2::error
 
 ```cpp
-#include "sgcl/net/oauth2/oauth2.h"   // or "sgcl/net/oauth2.h"
+#include <sgcl/net/oauth2/oauth2.h>   // or <sgcl/net/oauth2.h>
 
 namespace sgcl::net::oauth2 {
-    class error;
+    class error {
+    public:
+        using families = sgcl::families<sgcl::family::error>;
+    };
 }
 ```
 
-**Requires [rooted](../../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../../core/box/README.md) outside a stack or a managed object.**
 
 What a call of the module failed with. Either the server's answer (RFC 6749 §5.2): a JSON object whose `error` is the
 code (`invalid_grant`, `invalid_client`, `authorization_pending`, `access_denied`, …), with its description, its URI and
@@ -19,6 +22,9 @@ OAuth — whose [io::error](../../../io/error/README.md) is in [transport](trans
 
 ## Rules
 
+- Declares [family::error](../../../core/family/error.md), the family of the library's errors: a function over any of them,
+  `const req::declares<family::error> auto&`, takes it, and the text they share is the error's own
+  [message](message.md).
 - A response without an OAuth error object is the code `http_status` and the status as its description; a 2xx whose
   body is not a JSON object is a transport error, `net::errc::malformed_response`.
 - A token response without `access_token` is the code `invalid_response`.
@@ -38,11 +44,11 @@ OAuth — whose [io::error](../../../io/error/README.md) is in [transport](trans
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net/oauth2.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net/oauth2.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -52,9 +58,9 @@ int main() {
         w.set_status(400);
         w.write(R"({"error":"invalid_grant","error_description":"the code expired"})");
     });
-    net::listener listener = net::tcp::listen("127.0.0.1:0");
-    auto serving = async::spawn(as.async_serve(listener));
-    string base = "http://127.0.0.1:" + to_string(listener.local_endpoint().port());
+    net::listener l = net::tcp::listen("127.0.0.1:0");
+    auto serving = async::spawn(as.async_serve(l));
+    string base = "http://127.0.0.1:" + to_string(l.local_endpoint().port());
     net::oauth2::config cfg;
     cfg.endpoints.token = base + "/token";
     auto t = cfg.exchange("c-1", net::oauth2::pkce::generate());
@@ -73,3 +79,4 @@ invalid_grant | 400 | invalid_grant: the code expired
 
 - [config](../config/README.md)
 - [io::error](../../../io/error/README.md)
+- [family::error](../../../core/family/error.md): the family of the library's errors, taken by `const req::declares<family::error> auto&`

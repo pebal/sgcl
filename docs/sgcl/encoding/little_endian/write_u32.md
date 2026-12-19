@@ -3,7 +3,7 @@
 # sgcl::encoding::little_endian::write_u32
 
 ```cpp
-static void write_u32(const slice<byte>& at, uint32_t v) noexcept;
+static void write_u32(span<byte> at, uint32_t v) noexcept;
 ```
 
 Writes the 32 bits of `v` into the front of `at`, the low byte first: Go's `binary.LittleEndian.PutUint32`. `at`
@@ -31,14 +31,14 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     array<byte, 6> bytes = {};
-    encoding::little_endian::write_u32(bytes.as_slice(1), 0xCAFEBABE);
+    encoding::little_endian::write_u32(bytes.as_span().subspan(1), 0xCAFEBABE);
     println(encoding::hex::encode(bytes));
 }
 ```

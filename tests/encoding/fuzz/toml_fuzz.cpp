@@ -11,7 +11,11 @@
 // Python's tomllib after a campaign (tools/toml_oracle.py has the form).
 // Built with libFuzzer (tests/fuzz/run.sh tests/encoding/fuzz/toml_fuzz.cpp)
 // or replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/encoding/encoding.h"
+// The options byte's top bits ask for the check of the text bound and of
+// the stream form (tests/encoding/fuzz/stream_bound.h, DESIGN 1456).
+#include <tests/encoding/fuzz/document_invariants.h>
+#include <sgcl/encoding/encoding.h>
+#include <tests/encoding/fuzz/stream_bound.h>
 
 #include <cstdint>
 #include <cstdio>
@@ -48,18 +52,32 @@ namespace {
 }
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
-    if (size < 1 || size > 65536) {
+    if (size < 1 || size > (size_t(1) << 20)) {   // inputs up to 1 MiB (DESIGN 566 point 3: SGCL_FUZZ_MAX_LEN reaches them)
         return 0;
     }
     toml::options o;
     o.max_depth = (data[0] & 1) ? 8 : 512;
-    std::string text(reinterpret_cast<const char*>(data + 1), size - 1);
-    auto v = toml::parse(string(text), o);
+    // the input where libFuzzer lies it, a buffer of exactly its size: the
+    // parse reads the caller's characters as they are (RULES 7, DESIGN 969)
+    const std::string_view text(reinterpret_cast<const char*>(data + 1), size - 1);
+    // the text bound (DESIGN 1456): asked by the options byte's top bit
+    if (sgcl_fuzz_stream::asked(data[0])) {
+        sgcl_fuzz_stream::check_bound(
+            data[0], text,
+            [&]<class In>(const In& in, size_t max) {
+                toml::options b = o;
+                b.max_size = max;
+                return toml::parse(in, b);
+            },
+            [](const toml& a, const toml& b) { return a == b; }, check);
+    }
+    auto v = toml::parse(text, o);
     if (!v) {
         check(v.error().offset() <= text.size());
         return 0;
     }
     touch(*v, 0);
+    sgcl_fuzz_documents::document_conversions(*v, size + 16);   // DESIGN 785: the family's invariants on every node
     auto written = v->to_string();
     auto back = toml::parse(written);
     if (!back || !(*back == *v)) {

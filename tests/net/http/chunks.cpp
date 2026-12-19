@@ -8,9 +8,9 @@
 // place, then blocks), against a std::string with the same operations,
 // under a deterministic generator: appends and takes of every size across
 // block edges, the slices in order, the copies whole and cut.
-#include "tests/types.h"
-#include "sgcl/net/http/detail/chunks.h"
-#include "sgcl/net/http/http.h"
+#include <tests/types.h>
+#include <src/net/http/detail/chunks.h>
+#include <sgcl/net/http/http.h>
 
 #include <random>
 #include <string>
@@ -101,7 +101,7 @@ TEST(HttpChunks_Tests, BodyBufferInPlaceThenBlocks) {
             model += p;
         }
         std::string all;
-        body.each([&](const slice<const byte>& x) {
+        body.each([&](const net::detail::WritePart& x) {   // a piece of a slice, or the small bytes lent
             all.append(reinterpret_cast<const char*>(x.data()), x.size());
         });
         ASSERT_EQ(all, model) << seed;
@@ -124,7 +124,7 @@ TEST(HttpChunks_Tests, BlocksComeBackToTheWorkersPool) {
     net::http::server s;
     static const std::string big(65536, 'z');
     s.route("GET /big", [](net::http::request, net::http::response_writer w) {
-        w.write(slice<const byte>(reinterpret_cast<const byte*>(big.data()), big.size()));
+        w.write(span<const byte>(reinterpret_cast<const byte*>(big.data()), big.size()));
     });
     net::listener l = *net::tcp::listen("127.0.0.1:0");
     auto serving = async::spawn(s.async_serve(l));

@@ -12,9 +12,14 @@
 // extensions, name constraints of every kind, wildcards and IP addresses,
 // the limit of ten intermediates, loops of cross-signatures, a missing root;
 // then every case of Go's verify_test.go and name_constraints_test.go
-// (tests/crypto/data/x509), checked against the verdict Go gave.
-#include "x509_common.h"
+// (tests/crypto/data/x509), checked against the verdict Go gave. Where the
+// module follows RFC 5280 against Go (a mailbox or URI constraint without a
+// leading '.' is one host; a self-issued intermediate skips the name
+// constraints above it; an empty extKeyUsage or list of subtrees does not
+// parse), the test of it says so; none of Go's cases reaches those rules.
+#include <tests/crypto/x509_common.h>
 
+#include <algorithm>
 #include <functional>
 
 using namespace x509_test;
@@ -22,8 +27,8 @@ using sgcl::crypto::errc;
 
 namespace {
     // Ours and OpenSSL's verdicts: both the one expected; where OpenSSL's
-    // rule differs from Go's (which this module follows), its own expected
-    // reason is given apart
+    // rule differs from this module's, its own expected reason is given
+    // apart
     void expect_verdict(const chain_case& c, reason want, const char* what, int openssl_want = -1, size_t want_length = 0) {
         std::string message;
         size_t length = 0;
@@ -66,7 +71,7 @@ TEST(Crypto_X509_Verify, EveryAlgorithm) {
                    alg{key_type::rsa1024, sig::sha256}, alg{key_type::p256, sig::sha256}, alg{key_type::p256, sig::sha384},
                    alg{key_type::p256, sig::sha512}, alg{key_type::p384, sig::sha256}, alg{key_type::p384, sig::sha384},
                    alg{key_type::p384, sig::sha512}, alg{key_type::ed25519, sig::sha256}, alg{key_type::p521, sig::sha512},
-                   alg{key_type::p521, sig::sha256}}) {
+                   alg{key_type::p521, sig::sha256}, alg{key_type::ed448, sig::sha256}}) {
         SCOPED_TRACE(std::string(key_name(a.key)) + " " + std::to_string(int(a.s)));
         auto c = simple(a.key, a.s);
         expect_verdict(c, reason::none, "valid");
@@ -348,6 +353,40 @@ TEST(Crypto_X509_Verify, NameConstraints) {
         {"critical,excluded;email:.example.com", "DNS:www.example.com,email:a@sub.example.com", reason::name_constraints},
         {"critical,permitted;URI:.example.com", "DNS:www.example.com,URI:https://www.example.com/x", reason::none},
         {"critical,permitted;URI:.example.com", "DNS:www.example.com,URI:https://www.example.org/x", reason::name_constraints},
+        // an rfc822Name or URI constraint without a leading '.' is one host,
+        // with one the hosts below it (RFC 5280 §4.2.1.10; PKITS 4.13.24,
+        // 4.13.25, 4.13.36, x509-limbo's nc-permits-*-rejects-subdomain).
+        // Go takes "example.com" as the domain and its subdomains: here, as
+        // OpenSSL, it is not
+        {"critical,permitted;email:example.com", "DNS:www.example.com,email:a@sub.example.com", reason::name_constraints},
+        {"critical,permitted;email:example.com", "DNS:www.example.com,email:a@EXAMPLE.com", reason::none},
+        {"critical,permitted;email:.example.com", "DNS:www.example.com,email:a@sub.example.com", reason::none},
+        {"critical,permitted;email:.example.com", "DNS:www.example.com,email:a@example.com", reason::name_constraints},
+        {"critical,excluded;email:example.com", "DNS:www.example.com,email:a@sub.example.com", reason::none},
+        {"critical,excluded;email:example.com", "DNS:www.example.com,email:a@example.com", reason::name_constraints},
+        {"critical,permitted;URI:example.com", "DNS:www.example.com,URI:https://example.com/x", reason::none},
+        {"critical,permitted;URI:example.com", "DNS:www.example.com,URI:https://sub.example.com/x", reason::name_constraints},
+        {"critical,permitted;URI:.example.com", "DNS:www.example.com,URI:https://example.com/x", reason::name_constraints},
+        {"critical,excluded;URI:example.com", "DNS:www.example.com,URI:https://sub.example.com/x", reason::none},
+        {"critical,excluded;URI:example.com", "DNS:www.example.com,URI:https://Example.COM/x", reason::name_constraints},
+        // under a URI constraint the host must be a fully qualified domain
+        // name (RFC 5280 §4.2.1.10): a host percent-encoded (the same name
+        // once decoded, RFC 3986 §2.1, which RFC 5280 §7.4 compares), with a
+        // '*', an underscore, a '!' or a hyphen at a label's end is refused,
+        // permitted or excluded; OpenSSL compares the text and accepts them.
+        // An A-label of an IDN is letters, digits and hyphens, and compared
+        // as written
+        {"critical,excluded;URI:example.com", "DNS:www.example.com,URI:https://ex%61mple.com/x", reason::name_constraints, int(reason::none)},
+        {"critical,excluded;URI:.example.com", "DNS:www.example.com,URI:https://www.ex%61mple.com/x", reason::name_constraints, int(reason::none)},
+        {"critical,excluded;URI:a.example.com", "DNS:www.example.com,URI:https://*.example.com/x", reason::name_constraints, int(reason::none)},
+        {"critical,excluded;URI:example.com", "DNS:www.example.com,URI:https://a!b.example.org/x", reason::name_constraints, int(reason::none)},
+        {"critical,excluded;URI:example.com", "DNS:www.example.com,URI:https://a_b.example.org/x", reason::name_constraints, int(reason::none)},
+        {"critical,permitted;URI:.example.com", "DNS:www.example.com,URI:https://a-.example.com/x", reason::name_constraints, int(reason::none)},
+        {"critical,permitted;URI:.example.com", "DNS:www.example.com,URI:https://xn--bcher-kva.example.com/x", reason::none},
+        {"critical,permitted;URI:.example.com", "DNS:www.example.com,URI:https://www.example.com:8443/x", reason::none},
+        // without a URI constraint the host is not compared, and the rule
+        // does not apply
+        {"critical,permitted;DNS:example.com", "DNS:www.example.com,URI:https://a_b.example.org/x", reason::none},
         // a kind not constrained passes
         {"critical,permitted;DNS:example.com", "DNS:www.example.com,IP:1.2.3.4", reason::none},
         {"critical,permitted;DNS:example.com,permitted;IP:10.0.0.0/255.0.0.0", "DNS:www.example.com,IP:1.2.3.4", reason::name_constraints},
@@ -376,6 +415,158 @@ TEST(Crypto_X509_Verify, NameConstraints) {
     c.intermediates.push_back(make_cert(i, &c.roots[0]));
     c.leaf = make_cert(leaf_spec(key_type::p256, "DNS:www.example.com"), &c.intermediates[0]);
     expect_verdict(c, reason::name_constraints, "an intermediate's SAN outside the root's constraints");
+}
+
+namespace {
+    // The certificate signed again by issuer's key (nullptr: its own) after
+    // its subject or its extensions were changed through OpenSSL
+    void sign_again(made& m, const made* issuer = nullptr) {
+        X509_sign(m.cert.get(), (issuer ? issuer : &m)->key.get(), EVP_sha256());
+        unsigned char* p = nullptr;
+        int n = i2d_X509(m.cert.get(), &p);
+        m.der.assign(p, p + n);
+        OPENSSL_free(p);
+    }
+}
+
+// A self-issued intermediate (a CA's new key, signed by its old one) is not
+// held to the name constraints above it; the last certificate is, self-issued
+// or not (RFC 5280 §6.1.3 (b), (c); x509-limbo's
+// rfc5280::nc::permitted-self-issued). Self-issued is the same bytes of the
+// issuer and the subject, the comparison the chain is built by: an
+// intermediate whose subject only reads like its issuer's (a PrintableString
+// where the issuer's name has a UTF8String) is held to them, where OpenSSL,
+// which compares names folded, skips it
+TEST(Crypto_X509_Verify, SelfIssuedCertificatesAndNameConstraints) {
+    auto with_root = [](const char* inter_san) {
+        chain_case c;
+        spec r = root_spec(key_type::p256, "Rollover CA");
+        r.name_constraints = "critical,permitted;DNS:example.com";
+        c.roots.push_back(make_cert(r));
+        spec i = intermediate_spec(key_type::p256, "Rollover CA");   // the root's name: self-issued
+        i.o = r.o;
+        i.san = inter_san;
+        c.intermediates.push_back(make_cert(i, &c.roots[0]));
+        c.leaf = make_cert(leaf_spec(key_type::p256, "DNS:www.example.com"), &c.intermediates[0]);
+        c.dns = "www.example.com";
+        return c;
+    };
+    expect_verdict(with_root("DNS:not-example.org"), reason::none, "a self-issued intermediate outside the constraints");
+    expect_verdict(with_root("DNS:ca.example.com"), reason::none, "a self-issued intermediate inside the constraints");
+    // the last certificate self-issued: a self-signed leaf under a root of
+    // its name, the root's constraints apply to it
+    {
+        chain_case c;
+        spec r = root_spec(key_type::p256, "Rollover CA");
+        r.name_constraints = "critical,permitted;DNS:example.com";
+        c.roots.push_back(make_cert(r));
+        spec l = leaf_spec(key_type::p256, "DNS:www.example.org");
+        l.cn = r.cn;
+        l.o = r.o;
+        c.leaf = make_cert(l, &c.roots[0]);
+        c.dns = "www.example.org";
+        expect_verdict(c, reason::name_constraints, "a self-issued leaf outside the constraints");
+    }
+    // an intermediate whose subject is the root's name written as a
+    // PrintableString (the root's is a UTF8String): not self-issued here
+    {
+        chain_case c = with_root("DNS:not-example.org");
+        made& i = c.intermediates[0];
+        X509_NAME* n = X509_NAME_new();
+        X509_NAME_add_entry_by_txt(n, "O", V_ASN1_PRINTABLESTRING, reinterpret_cast<const unsigned char*>("SGCL Tests"), -1, -1, 0);
+        X509_NAME_add_entry_by_txt(n, "CN", V_ASN1_PRINTABLESTRING, reinterpret_cast<const unsigned char*>("Rollover CA"), -1, -1, 0);
+        X509_set_subject_name(i.cert.get(), n);
+        X509_NAME_free(n);
+        sign_again(i, &c.roots[0]);
+        c.leaf = make_cert(leaf_spec(key_type::p256, "DNS:www.example.com"), &i);
+        auto inter = parse_or_fail(i.der);
+        auto issuer = inter.raw_issuer();
+        auto subject = inter.raw_subject();
+        ASSERT_FALSE(std::ranges::equal(issuer.as_span(), subject.as_span()));
+        expect_verdict(c, reason::name_constraints, "an intermediate whose names only read alike", int(reason::none));
+    }
+}
+
+// A subtree whose minimum is not zero, or which has a maximum, is not
+// processed: a critical nameConstraints with one is unhandled (RFC 5280
+// §4.2.1.10: such fields are processed or the certificate rejected);
+// OpenSSL refuses it as unsupported (X509_V_ERR_SUBTREE_MINMAX). A
+// non-critical one keeps its base, as if the fields were absent; OpenSSL
+// refuses that too. A minimum written as zero is the default
+TEST(Crypto_X509_Verify, SubtreeMinimumAndMaximum) {
+    auto bytes_of = [](const std::string& t) { return bytes_t(t.begin(), t.end()); };
+    struct test {
+        const char* what;
+        bytes_t fields;   // after the base
+        bool critical;
+        const char* leaf;
+        reason want;
+        int openssl;
+    };
+    std::vector<test> tests = {
+        {"a minimum of 1", der(0x80, {0x01}), true, "example.com", reason::unhandled_critical_extension, int(reason::name_constraints)},
+        {"a maximum of 0", der(0x81, {0x00}), true, "www.example.com", reason::unhandled_critical_extension, int(reason::name_constraints)},
+        {"a minimum of 0 and a maximum of 2", cat({der(0x80, {0x00}), der(0x81, {0x02})}), true, "www.example.com", reason::unhandled_critical_extension,
+         int(reason::name_constraints)},
+        {"a minimum written as 0", der(0x80, {0x00}), true, "www.example.com", reason::none, -1},
+        {"a minimum written as 0, a name outside", der(0x80, {0x00}), true, "www.example.org", reason::name_constraints, -1},
+        {"a minimum of 1, not critical: the base kept", der(0x80, {0x01}), false, "www.example.com", reason::none, int(reason::name_constraints)},
+        {"a minimum of 1, not critical, a name outside the base", der(0x80, {0x01}), false, "www.example.org", reason::name_constraints, -1},
+    };
+    for (auto& t : tests) {
+        SCOPED_TRACE(t.what);
+        chain_case c;
+        made root = make_cert(root_spec(key_type::p256));
+        bytes_t subtree = der(0x30, cat({der(0x82, bytes_of("example.com")), t.fields}));
+        raw_ext(root.cert.get(), "2.5.29.30", t.critical, der(0x30, der(0xa0, subtree)));
+        sign_again(root);
+        c.roots.push_back(root);
+        c.leaf = make_cert(leaf_spec(key_type::p256, std::string("DNS:") + t.leaf), &c.roots[0]);
+        c.dns = t.leaf;
+        c.intermediates.clear();
+        expect_verdict(c, t.want, t.what, t.openssl, 2);
+    }
+}
+
+// An extKeyUsage that lists no usage and a nameConstraints with an empty
+// list of permitted or excluded subtrees violate SIZE (1..MAX) (RFC 5280
+// §4.2.1.12, §4.2.1.10) and do not parse: read leniently, the first would
+// allow every usage and the second lift a constraint (x509-limbo's
+// rfc5280::eku::ee-eku-empty, nc::permitted-empty-sequence-excluded-nonempty,
+// nc::permitted-nonempty-excluded-empty-sequence). Go reads all three as if
+// the extension or the list were absent
+TEST(Crypto_X509_Verify, AnEmptyListOfUsagesOrSubtreesDoesNotParse) {
+    made root = make_cert(root_spec(key_type::p256));
+    auto bytes_of = [](const std::string& s) { return bytes_t(s.begin(), s.end()); };
+    bytes_t subtree = der(0x30, der(0x82, bytes_of("bad.example")));
+    struct test {
+        const char* what;
+        const char* oid;
+        bytes_t value;
+        bool ca;
+    };
+    std::vector<test> tests = {
+        {"an empty extKeyUsage", "2.5.29.37", {0x30, 0x00}, false},
+        {"empty permitted subtrees", "2.5.29.30", der(0x30, cat({der(0xa0, {}), der(0xa1, subtree)})), true},
+        {"empty excluded subtrees", "2.5.29.30", der(0x30, cat({der(0xa0, subtree), der(0xa1, {})})), true},
+    };
+    for (auto& t : tests) {
+        SCOPED_TRACE(t.what);
+        spec s = t.ca ? intermediate_spec(key_type::p256) : leaf_spec(key_type::p256);
+        s.ext_key_usage.clear();
+        made m = make_cert(s, &root);
+        raw_ext(m.cert.get(), t.oid, true, t.value);
+        sign_again(m, &root);
+        auto c = x509::certificate::parse(view(m.der));
+        ASSERT_FALSE(c.has_value());
+        EXPECT_EQ(c.error().code(), sgcl::crypto::errc::malformed);
+    }
+    // the same extensions with one entry parse
+    spec s = intermediate_spec(key_type::p256);
+    made m = make_cert(s, &root);
+    raw_ext(m.cert.get(), "2.5.29.30", true, der(0x30, der(0xa0, subtree)));
+    sign_again(m, &root);
+    EXPECT_TRUE(x509::certificate::parse(view(m.der)).has_value());
 }
 
 // Names asked of the leaf: DNS names with wildcards, IP addresses
@@ -576,7 +767,7 @@ namespace {
                 pool.add(*p);
             } else {
                 ++unparsed;
-                message += std::string(what) + " not parsed: " + std::string(p.error().message().view()) + "; ";
+                message += std::string(what) + " not parsed: " + std::string(p.error().message().as_string_view()) + "; ";
             }
         };
         for (auto& r : c.roots) {
@@ -593,18 +784,18 @@ namespace {
         }
         auto leaf = x509::certificate::parse(view(c.leaf));
         if (!leaf) {
-            message += std::string(leaf.error().message().view());
+            message += std::string(leaf.error().message().as_string_view());
             return "parse_error";
         }
         auto r = leaf->verify(o);
         if (r) {
             std::string names;
             for (size_t i = 0; i < r->size(); ++i) {
-                names += (i == 0 ? "" : " / ") + std::string((*r)[i].subject().common_name().view());
+                names += (i == 0 ? "" : " / ") + std::string((*r)[i].subject().common_name().as_string_view());
             }
             return "ok " + names;
         }
-        message += std::string(r.error().message().view());
+        message += std::string(r.error().message().as_string_view());
         return reason_name(r.error().reason());
     }
 
@@ -670,7 +861,7 @@ TEST(Crypto_X509_Verify, GoNameConstraintCases) {
 
 // verify() with no roots: the system's; a leaf of the tests is unknown to it
 TEST(Crypto_X509_Verify, SystemRootsByDefault) {
-    int64_t real_now = sgcl::time::now().unix();
+    int64_t real_now = sgcl::time::now().unix_seconds();
     spec rs = root_spec(key_type::p256);
     rs.not_before = real_now - 86400;
     auto root = make_cert(rs);
@@ -691,7 +882,7 @@ TEST(Crypto_X509_Verify, SystemRootsByDefault) {
     for (auto& root : pool->certificates()) {
         x509::verify_options o;
         o.key_usages.push_back(x509::ext_key_usage::any);
-        o.time = sgcl::time::datetime::from_unix(root.not_before().unix() + 3600, sgcl::time::zone::utc());
+        o.time = sgcl::time::datetime::from_unix(root.not_before().unix_seconds() + 3600, sgcl::time::zone::utc());
         auto v = root.verify(o);
         if (v) {
             EXPECT_EQ(v->size(), 1u);

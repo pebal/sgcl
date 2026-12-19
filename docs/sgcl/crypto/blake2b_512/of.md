@@ -3,16 +3,16 @@
 # sgcl::crypto::blake2b_512::of
 
 ```cpp
-static array<byte, digest_size> of(const slice<const byte>& data) noexcept;                    // (1)
-static array<byte, digest_size> of(const slice<const byte>& data, const blake2_options& o);    // (2)
+static array<byte, digest_size> of(span<const byte> data) noexcept;                    // (1)
+static array<byte, digest_size> of(span<const byte> data, const blake2_options& o);    // (2)
 ```
 
 The digest of `data` in one call: a hasher made, updated with the data, asked its value.
 
-1. The plain digest, the mixin's form ([hash::mixin::hasher](../../hash/mixin/hasher/README.md)): bytes or text, which
-   the slice takes both, and the other forms `update` takes.
-2. With the key, the salt and the personalization of `o`: the data first and the options after it, as every keyed
-   type of the module has it (`hmac::of(data, key)`). The state made inside is zeroed before the call returns when
+1. The plain digest, the mixin's form ([hash::mixin::hasher](../../hash/mixin/hasher/README.md)): bytes, a text and
+   the other forms `update` takes.
+2. With the key, the salt and the personalization of `o`: the data first, in every form (1) takes, and the options
+   after it, as every keyed type of the module has it (`hmac::of(data, key)`). The state made inside is zeroed before the call returns when
    it is keyed.
 
 ## Parameters
@@ -38,15 +38,16 @@ Linear in `data.size()`.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     println(encoding::hex::encode(crypto::blake2b_256::of("abc")));
-    println(encoding::hex::encode(crypto::blake2b_256::of("hello world", {.key = "k"})));
+    const crypto::blake2_options keyed{.key = crypto::secret_text("k").bytes().clone()};
+    println(encoding::hex::encode(crypto::blake2b_256::of("hello world", keyed)));
 }
 ```
 

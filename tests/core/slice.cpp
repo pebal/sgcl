@@ -3,12 +3,16 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-#include "tests/types.h"
+#include <tests/types.h>
+#include <sgcl/core/array.h>
+#include <sgcl/core/inplace_vector.h>
 
 #include <array>
 #include <cstring>
 #include <span>
+#include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -17,74 +21,157 @@ namespace {
         int values[8] = {0, 1, 2, 3, 4, 5, 6, 7};
         char text[16] = "  hello world  ";
     };
-
-    void settle() {
-        collector::clear_stack();
-        for (int i = 0; i < 3; ++i) {
-            collector::force_collect(true);
-        }
-    }
 }
 
-TEST(Slice_Tests, UnmanagedMemoryGivesASliceWithoutAnOwner) {
+// A slice always holds its owner (DESIGN 682, 825): memory without one (a
+// C array, a std container, a span, a pointer and a length) makes no slice,
+// in both directions of the constructor and the conversion
+template<class S, class... A>
+constexpr bool makes = std::is_constructible_v<S, A...>;
+
+template<class C>
+concept HasAsSlice = requires(C& c) { c.as_slice(); };
+
+TEST(Slice_Tests, UnmanagedMemoryMakesNoSlice) {
     static_assert(sizeof(slice<int>) == 3 * sizeof(void*));
-    int raw[4] = {1, 2, 3, 4};
-    slice s(raw);
-    static_assert(std::is_same_v<decltype(s), slice<int>>);
-    EXPECT_FALSE(s.owned());
-    EXPECT_EQ(s.owner(), nullptr);
+    static_assert(!makes<slice<int>, int (&)[4]>);
+    static_assert(!makes<slice<const int>, const int (&)[4]>);
+    static_assert(!makes<slice<int>, int*, int*>);
+    static_assert(!makes<slice<int>, int*, size_t>);
+    static_assert(!makes<slice<int>, std::vector<int>&>);
+    static_assert(!makes<slice<const int>, const std::vector<int>&>);
+    static_assert(!makes<slice<int>, std::array<int, 2>&>);
+    static_assert(!makes<slice<const int>, const std::array<int, 2>&>);
+    static_assert(!makes<slice<int>, std::span<int>>);
+    static_assert(!makes<slice<const int>, std::span<const int>>);
+    static_assert(!std::is_convertible_v<std::span<int>, slice<int>>);
+    static_assert(!makes<slice<int>, std::nullptr_t>);
+    // what remains: the owner given, another slice, a member of a data family
+    static_assert(makes<slice<int>, const tracked_ptr<const void>&, int*, int*>);
+    static_assert(makes<slice<int>, const tracked_ptr<const void>&, int*, size_t>);
+    static_assert(makes<slice<const int>, const slice<int>&>);
+    static_assert(makes<slice<const int>, const sgcl::vector<int>&>);
+    sgcl::tracked_ptr b = make_tracked<Block>();
+    slice<int> s(b, b->values, 4);
+    EXPECT_EQ(s.owner().get(), b.get());
     EXPECT_EQ(s.size(), 4u);
-    EXPECT_EQ(s[2], 3);
     s[2] = 30;                                  // writable: the elements are T
-    EXPECT_EQ(raw[2], 30);
-    std::vector<int> v = {5, 6, 7};
-    slice sv(v);
-    EXPECT_EQ(sv.front(), 5);
-    EXPECT_EQ(sv.back(), 7);
-    const std::vector<int>& cv = v;
-    slice csv(cv);
-    static_assert(std::is_same_v<decltype(csv), slice<const int>>);
-    std::array<int, 2> a = {8, 9};
-    slice sa(a);
-    EXPECT_EQ(sa.size(), 2u);
-    std::span<int> sp(raw);
-    slice ssp(sp);
-    EXPECT_EQ(ssp.data(), raw);
-    std::span<const int> back = csv;            // to a std span, for a std interface
-    EXPECT_EQ(back.size(), 3u);
-    slice<int> empty;
-    EXPECT_TRUE(empty.empty() && !empty.owned() && empty.begin() == empty.end());
-    slice<const int> widened = s;               // T to const T
+    EXPECT_EQ(b->values[2], 30);
+    std::span<const int> back = s;              // to a std span, for a std interface
+    EXPECT_EQ(back.size(), 4u);
+    EXPECT_EQ(back.data(), b->values);
+    slice<int> empty;                           // the one slice without an owner: the empty one
+    EXPECT_TRUE(empty.empty() && empty.owner() == nullptr && empty.begin() == empty.end());
+    slice<const int> widened = s;               // T to const T, the owner carried over
     EXPECT_EQ(widened[2], 30);
+    EXPECT_EQ(widened.owner(), s.owner());
 }
 
-TEST(Slice_Tests, AnArrayGivesASliceWithoutAnOwner) {
+// The constructor with the owner refuses a null owner with elements in
+// every build (a mistake of the calling program, RULES §4 "Errors"):
+// slice(owner, first, last) with no owner would be the removed (T*, n) under
+// another spelling. A null owner with an empty range is the empty slice's
+// equal; the constructors that remain run as their pages say
+TEST(Slice_Tests, ANullOwnerWithElementsIsRefused) {
+    int local[3] = {1, 2, 3};
+    std::string text = "characters with no owner at all";
+    constexpr bool owner_form_nothrow = noexcept(slice<int>(std::declval<const tracked_ptr<const void>&>(), static_cast<int*>(nullptr), static_cast<int*>(nullptr)));
+    constexpr bool count_form_nothrow = noexcept(slice<int>(std::declval<const tracked_ptr<const void>&>(), static_cast<int*>(nullptr), size_t(0)));
+    EXPECT_FALSE(owner_form_nothrow);
+    EXPECT_FALSE(count_form_nothrow);
+    EXPECT_THROW(slice<int>(tracked_ptr<const void>(), local, 3), std::invalid_argument);
+    EXPECT_THROW(slice<int>(tracked_ptr<const void>(), local, local + 3), std::invalid_argument);
+    EXPECT_THROW(slice<int>({}, local, local + 1), std::invalid_argument);
+    EXPECT_THROW(string_slice(nullptr, text.data(), text.data() + text.size()), std::invalid_argument);
+    sgcl::tracked_ptr b = make_tracked<Block>();
+    EXPECT_THROW(slice<int>(tracked_ptr<const void>(), b->values, 4), std::invalid_argument);   // managed memory, no owner given
+    try {
+        [[maybe_unused]] slice<int> s(tracked_ptr<const void>(), local, 3);
+        ADD_FAILURE() << "no refusal";
+    } catch (const std::invalid_argument& e) {
+        EXPECT_NE(std::string_view(e.what()).find("owner"), std::string_view::npos) << e.what();
+    }
+    // a null owner with nothing in the range: the empty slice
+    slice<int> none(tracked_ptr<const void>(), local, local);
+    EXPECT_TRUE(none.empty() && none.owner() == nullptr);
+    slice<int> none_n(tracked_ptr<const void>(), local, size_t(0));
+    EXPECT_TRUE(none_n.empty() && none_n.owner() == nullptr);
+    // the constructors that remain
+    slice<int> empty;
+    EXPECT_TRUE(empty.empty() && empty.owner() == nullptr);
+    slice<int> range(b, b->values, b->values + 4);
+    slice<int> counted(b, b->values + 4, size_t(4));
+    EXPECT_EQ(range.owner().get(), b.get());
+    EXPECT_EQ(counted.owner().get(), b.get());
+    EXPECT_EQ(range.size() + counted.size(), 8u);
+    EXPECT_EQ(counted[0], 4);
+    slice<const int> widened = range;
+    EXPECT_EQ(widened.owner(), range.owner());
+    EXPECT_EQ(widened.data(), range.data());
+    string hello("hello, owner");
+    string_slice chars = hello;
+    slice<const byte> bytes = chars;
+    EXPECT_EQ(bytes.owner(), chars.owner());
+    EXPECT_EQ(static_cast<const void*>(bytes.data()), static_cast<const void*>(chars.data()));
+    sgcl::vector<int> v = {7, 8, 9};
+    slice<const int> of_family = v;
+    EXPECT_EQ(of_family.size(), 3u);
+    EXPECT_NE(of_family.owner(), nullptr);
+    static_assert(!makes<slice<int>, std::nullptr_t>);
+}
+
+// An array (and an inplace_vector) keeps its elements in itself, where no
+// owner is known: it gives a span, never a slice (DESIGN 825); an array in an
+// object of its own gives a slice with that object as the owner
+TEST(Slice_Tests, AnArrayGivesASpan) {
+    static_assert(!makes<slice<int>, sgcl::array<int, 4>&>);
+    static_assert(!makes<slice<const int>, const sgcl::array<int, 4>&>);
+    static_assert(!std::is_convertible_v<sgcl::array<int, 4>&, slice<int>>);
+    static_assert(!req::declares<sgcl::array<int, 4>, family::elements<int>>);
+    static_assert(req::declares<sgcl::array<int, 4>, family::contiguous<int>>);
+    static_assert(!req::declares<sgcl::array<int, 0>, family::elements<int>>);
+    static_assert(!HasAsSlice<sgcl::array<int, 4>> && !HasAsSlice<inplace_vector<int, 4>>);
     sgcl::array<int, 4> a = {1, 2, 3, 4};
-    slice s(a);
-    static_assert(std::is_same_v<decltype(s), slice<int>>);
-    EXPECT_FALSE(s.owned());
+    span<int> s = a.as_span();
     EXPECT_EQ(s.data(), a.data());
     EXPECT_EQ(s.size(), 4u);
     s[1] = 20;
     EXPECT_EQ(a[1], 20);
     const sgcl::array<int, 4>& ca = a;
-    slice cs(ca);
-    static_assert(std::is_same_v<decltype(cs), slice<const int>>);
-    auto sum = [](slice<const int> v) { int n = 0; for (int x : v) n += x; return n; };
-    EXPECT_EQ(sum(a), 1 + 20 + 3 + 4);            // a parameter of a slice takes the array
-    EXPECT_EQ(a.as_slice(2).size(), 2u);
-    EXPECT_THROW((void)a.as_slice(5), sgcl::out_of_range);
+    static_assert(std::is_same_v<decltype(ca.as_span()), span<const int>>);
+    auto sum = [](span<const int> v) { int n = 0; for (int x : v) n += x; return n; };
+    EXPECT_EQ(sum(a), 1 + 20 + 3 + 4);            // a parameter of a span takes the array
     sgcl::array<int, 0> none;
-    EXPECT_TRUE(none.as_slice().empty());
+    EXPECT_TRUE(none.as_span().empty());
+    sgcl::tracked_ptr<sgcl::array<int, 4>> held = make_tracked<sgcl::array<int, 4>>(sgcl::array<int, 4>{5, 6, 7, 8});
+    slice<int> of_held(held, held->data(), held->size());   // the array in an object of its own: the owner
+    EXPECT_EQ(of_held.owner().get(), held.get());
+    EXPECT_EQ(of_held[3], 8);
+    // an array of bytes is a member of family::bytes (its contract is
+    // as_span()): a slice of bytes made of it is a copy with an owner of its
+    // own, and the constructor is explicit exactly there (DESIGN 887, 889):
+    // a member whose as_slice() the provider derives by a copy is
+    // constructible, not convertible; one whose as_slice() is its own, and
+    // a text's characters as bytes, stay implicit
+    static_assert(req::declares<sgcl::array<byte, 8>, family::bytes>);
+    static_assert(std::is_constructible_v<slice<const byte>, sgcl::array<byte, 8>> && !std::is_convertible_v<sgcl::array<byte, 8>, slice<const byte>>);
+    static_assert(std::is_constructible_v<slice<const byte>, sgcl::array<byte, 0>> && !std::is_convertible_v<sgcl::array<byte, 0>, slice<const byte>>);
+    static_assert(std::is_constructible_v<slice<const byte>, sgcl::inplace_vector<byte, 4>> && !std::is_convertible_v<sgcl::inplace_vector<byte, 4>, slice<const byte>>);
+    static_assert(std::is_convertible_v<sgcl::vector<byte>, slice<const byte>> && std::is_convertible_v<sgcl::dynamic_array<byte>, slice<const byte>>);
+    static_assert(std::is_convertible_v<string, slice<const byte>> && std::is_convertible_v<string, string_slice> && std::is_convertible_v<string_slice, slice<const byte>>);
+    static_assert(std::is_convertible_v<sgcl::vector<int>, slice<const int>> && std::is_convertible_v<sgcl::dynamic_array<int>, slice<const int>> && std::is_convertible_v<slice<int>, slice<const int>>);
     sgcl::array<byte, 8> bytes = {};
-    slice<byte> b = bytes;
+    bytes[3] = byte(7);
+    slice<const byte> b(bytes);   // the copy spelled
     EXPECT_EQ(b.size(), 8u);
+    EXPECT_NE(b.owner(), nullptr);
+    EXPECT_NE(static_cast<const void*>(b.data()), static_cast<const void*>(bytes.data()));
+    EXPECT_EQ(b[3], byte(7));
 }
 
 TEST(Slice_Tests, SubslicesShareTheOwner) {
     sgcl::tracked_ptr b = make_tracked<Block>();
     slice<int> s(b, b->values, 8);
-    EXPECT_TRUE(s.owned());
     EXPECT_EQ(s.owner().get(), b.get());
     auto mid = s.subslice(2, 3);
     EXPECT_EQ(mid.size(), 3u);
@@ -102,13 +189,13 @@ TEST(Slice_Tests, SubslicesShareTheOwner) {
     EXPECT_TRUE(std::equal(narrowed.rbegin(), narrowed.rend(), std::vector<int>{6, 5, 4, 3, 2, 1}.begin()));
     slice<int> other(b, b->values, 8);
     EXPECT_EQ(s, other);                        // the same range
-    int copy[8] = {0, 1, 2, 3, 4, 5, 6, 7};
-    EXPECT_EQ(s, slice<int>(copy));             // equal elements, another range
+    sgcl::tracked_ptr c = make_tracked<Block>();
+    EXPECT_EQ(s, slice<int>(c, c->values, 8));  // equal elements, another range
     EXPECT_NE(mid, s);
 }
 
 TEST(Slice_Tests, TheOwnerIsKeptAlive) {
-    settle();
+    settle_heap();
     EXPECT_EQ(Int::counter, 0u);
     struct Holder {
         Int items[4] = {Int(1), Int(2), Int(3), Int(4)};
@@ -118,14 +205,14 @@ TEST(Slice_Tests, TheOwnerIsKeptAlive) {
         sgcl::tracked_ptr h = make_tracked<Holder>();
         kept = slice<const Int>(h, h->items + 1, 2);   // the owner arrives by assignment: the slice roots it
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(Int::counter, 4u);                // the holder lives: the slice is its only root
     off_frame([&] {                             // the reads off the test frame: a reference into the holder left in
         EXPECT_EQ(kept[0], 2);                  // a spilled word would root it under the conservative scan (TSan's
         EXPECT_EQ(kept[1], 3);                  // frames showed it)
         kept = slice<const Int>();
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(Int::counter, 0u);                // and dies once no slice holds it
 }
 
@@ -133,7 +220,7 @@ TEST(Slice_Tests, ADeadSliceInAContainerRootsNothing) {
     // The raw begin and end of a slice inside a managed buffer look like
     // pointers to the collector's map: the destructor nulls them, so a
     // slot a slice was destroyed in keeps no object alive
-    settle();
+    settle_heap();
     struct Holder {
         Int items[2] = {Int(1), Int(2)};
     };
@@ -144,18 +231,18 @@ TEST(Slice_Tests, ADeadSliceInAContainerRootsNothing) {
             slices.push_back(slice<const Int>(h, h->items, 2));
         }
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(Int::counter, 6u);
     off_frame([&] {
         slices.clear();                         // the slots destroyed, their words null
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(Int::counter, 0u);
 }
 
 TEST(Slice_Tests, TextSlicesHaveTheStringInterface) {
     sgcl::tracked_ptr b = make_tracked<Block>();
-    slice<const char> t(b, b->text, std::strlen(b->text));
+    string_slice t(b, b->text, std::strlen(b->text));
     EXPECT_EQ(t, "  hello world  ");
     auto trimmed = t.trim();
     EXPECT_EQ(trimmed, "hello world");
@@ -186,9 +273,6 @@ TEST(Slice_Tests, TextSlicesHaveTheStringInterface) {
     std::ostringstream out;
     out << trimmed;
     EXPECT_EQ(out.str(), "hello world");
-    slice<const char> from_view(std::string_view("abc"));   // a std view: no owner
-    EXPECT_FALSE(from_view.owned());
-    EXPECT_EQ(from_view, "abc");
 }
 
 TEST(Slice_Tests, BytesOfASlice) {
@@ -207,7 +291,7 @@ TEST(Slice_Tests, AnOwnedSliceOnAFreshThreadRegistersIt) {
     // A thread that never made a tracked_ptr receives an owned slice: the
     // assignment registers the thread's stack, so the slice roots the
     // object from there
-    settle();
+    settle_heap();
     struct Holder {
         Int items[1] = {Int(7)};
     };
@@ -232,7 +316,7 @@ TEST(Slice_Tests, AnOwnedSliceOnAFreshThreadRegistersIt) {
     off_frame([&] {
         shared = nullptr;                       // the thread's slice is the only holder now
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(Int::counter, 1u);
     go = true;
     t.join();
@@ -259,118 +343,99 @@ namespace {
     }
 }
 
-TEST(Slice_Tests, TextAndRawArraysAreBytes) {
+TEST(Slice_Tests, TextIsBytesWithItsOwner) {
     string s = "hello world";
     slice<const byte> b = s;                    // a string: its bytes, its owner
     EXPECT_EQ(b.size(), 11u);
     EXPECT_EQ(static_cast<const void*>(b.data()), static_cast<const void*>(s.data()));
-    EXPECT_TRUE(b.owned());
     EXPECT_EQ(b.owner().get(), s.object());
-    slice<const char> t = s.as_slice(6);
+    string_slice t = s.as_slice(6);
     slice<const byte> tb = t;                   // a text slice: the same, the owner carried over
     EXPECT_EQ(tb.size(), 5u);
     EXPECT_EQ(static_cast<const void*>(tb.data()), static_cast<const void*>(t.data()));
     EXPECT_EQ(tb.owner(), t.owner());
-    char buffer[] = "abc";
-    slice<char> mutable_text(buffer, 3);
+    sgcl::tracked_ptr block = make_tracked<Block>();
+    slice<char> mutable_text(block, block->text, 3);
     slice<const byte> mb = mutable_text;
     EXPECT_EQ(mb.size(), 3u);
-    EXPECT_FALSE(mb.owned());
-    std::string_view v = "view";
-    slice<const byte> vb = v;                   // a std view: no owner
-    EXPECT_EQ(vb.size(), 4u);
-    EXPECT_FALSE(vb.owned());
-    EXPECT_EQ(static_cast<const void*>(vb.data()), static_cast<const void*>(v.data()));
+    EXPECT_EQ(mb.owner().get(), block.get());
     slice<const byte> empty = string();
     EXPECT_TRUE(empty.empty());
-    EXPECT_EQ(size_of(s), 11u);                 // a parameter of bytes takes a text
+    EXPECT_EQ(size_of(s), 11u);                 // a parameter of bytes takes a text with its owner
     EXPECT_EQ(size_of(t), 5u);
-    EXPECT_EQ(size_of(v), 4u);
 }
 
-TEST(Slice_Tests, ACharacterArrayIsTextToItsFirstNul) {
-    slice<const byte> literal = "abc";
-    EXPECT_EQ(literal.size(), 3u);              // no terminator
-    EXPECT_EQ(literal[0], byte('a'));
-    EXPECT_FALSE(literal.owned());
-    EXPECT_EQ(size_of("ab\0cd"), 2u);           // cut at the NUL inside, as a std::string_view of it
-    EXPECT_EQ(size_of(""), 0u);
-    char full[3] = {'x', 'y', 'z'};             // no NUL: all of it, never past its end
-    EXPECT_EQ(size_of(full), 3u);
-    char padded[8] = "ab";
-    EXPECT_EQ(size_of(padded), 2u);
-    unsigned char raw[4] = {0, 1, 0, 2};        // bytes: all of them, NULs included
-    slice<const byte> rb = raw;
-    EXPECT_EQ(rb.size(), 4u);
-    EXPECT_EQ(rb[3], byte(2));
-    const uint8_t fixed[2] = {7, 8};
-    EXPECT_EQ(size_of(fixed), 2u);
-    std::array<uint8_t, 5> a = {1, 2, 3, 4, 5};
-    slice<const byte> ab = a;
-    EXPECT_EQ(ab.size(), 5u);
-    EXPECT_EQ(static_cast<const void*>(ab.data()), static_cast<const void*>(a.data()));
-    const std::array<uint8_t, 5>& ca = a;
-    EXPECT_EQ(size_of(ca), 5u);
-}
-
-// A text slice of a literal is the text without its terminator, as the
-// byte slice of one and every member of mixin::text read an array: up to
-// its first NUL or its end. A slice of characters that may be written is
-// a buffer, all of it.
-TEST(Slice_Tests, ATextSliceOfALiteralHasNoTerminator) {
-    string_slice s = "ab";
+// Text and bytes without an owner make no slice (DESIGN 682, 825): a literal,
+// a character array, a C string, a std::string_view and a std::string are
+// read through string_view and span, or copied into a string
+TEST(Slice_Tests, TextWithoutAnOwnerMakesNoSlice) {
+    static_assert(!makes<string_slice, const char (&)[3]>);
+    static_assert(!makes<string_slice, char (&)[8]>);
+    static_assert(!makes<string_slice, const char*>);
+    static_assert(!makes<string_slice, char*>);
+    static_assert(!makes<string_slice, std::string_view>);
+    static_assert(!makes<string_slice, const std::string&>);
+    static_assert(!makes<slice<const char16_t>, const char16_t (&)[5]>);
+    static_assert(!makes<slice<char>, char (&)[8]>);
+    static_assert(!makes<slice<const byte>, const char (&)[4]>);
+    static_assert(!makes<slice<const byte>, std::string_view>);
+    static_assert(!makes<slice<const byte>, const std::string&>);
+    static_assert(!makes<slice<const byte>, const char*>);
+    static_assert(!makes<slice<const byte>, const unsigned char (&)[4]>);
+    static_assert(!makes<slice<const byte>, const std::array<uint8_t, 4>&>);
+    static_assert(!makes<slice<const byte>, std::span<const byte>>);
+    // the same characters copied into a string: a slice with its owner
+    const string copied(std::string_view("ab"));
+    string_slice s = copied;
     EXPECT_EQ(s.size(), 2u);
     EXPECT_TRUE(s == "ab");
-    EXPECT_FALSE(s.owned());
-    slice<const char16_t> u = u"żółw";
-    EXPECT_EQ(u.size(), 4u);
-    slice<const char> cut = "ab\0cd";
-    EXPECT_EQ(cut.size(), 2u);
-    const char full[3] = {'x', 'y', 'z'};
-    EXPECT_EQ(string_slice(full).size(), 3u);   // no NUL: all of it
-    char buffer[8] = {};
-    slice<char> b = buffer;
-    EXPECT_EQ(b.size(), 8u);                    // a buffer to write into: every element
-    int ints[3] = {0, 0, 0};
-    EXPECT_EQ(slice<const int>(ints).size(), 3u);
+    EXPECT_EQ(s.owner().get(), copied.object());
 }
 
 TEST(Slice_Tests, BytesTakeTextWithoutAmbiguity) {
-    // what converts to bytes, and what does not
+    // what converts to bytes, and what does not: only what has an owner
     static_assert(std::is_convertible_v<const string&, slice<const byte>>);
-    static_assert(std::is_convertible_v<const slice<const char>&, slice<const byte>>);
+    static_assert(std::is_convertible_v<const string_slice&, slice<const byte>>);
     static_assert(std::is_convertible_v<const slice<char>&, slice<const byte>>);
-    static_assert(std::is_convertible_v<std::string_view, slice<const byte>>);
-    static_assert(std::is_convertible_v<const char (&)[4], slice<const byte>>);
-    static_assert(std::is_convertible_v<char (&)[4], slice<const byte>>);
-    static_assert(std::is_convertible_v<const unsigned char (&)[4], slice<const byte>>);
-    static_assert(std::is_convertible_v<const std::array<uint8_t, 4>&, slice<const byte>>);
-    static_assert(!std::is_convertible_v<const char*, slice<const byte>>);          // a pointer has no length
-    static_assert(!std::is_convertible_v<const std::string&, slice<const byte>>);   // nor a std::string (a std::string_view of it does)
+    static_assert(!std::is_convertible_v<std::string_view, slice<const byte>>);
+    static_assert(!std::is_convertible_v<const char (&)[4], slice<const byte>>);
+    static_assert(!std::is_convertible_v<char (&)[4], slice<const byte>>);
+    static_assert(!std::is_convertible_v<const unsigned char (&)[4], slice<const byte>>);
+    static_assert(!std::is_convertible_v<const std::array<uint8_t, 4>&, slice<const byte>>);
+    static_assert(!std::is_convertible_v<const char*, slice<const byte>>);
+    static_assert(!std::is_convertible_v<const std::string&, slice<const byte>>);
     static_assert(!std::is_convertible_v<const std::array<char, 4>&, slice<const byte>>);
-    static_assert(!std::is_convertible_v<const slice<const byte>&, slice<const char>>);   // bytes are not text
+    static_assert(!std::is_convertible_v<const slice<const byte>&, string_slice>);   // bytes are not text
     static_assert(!std::is_constructible_v<slice<byte>, const string&>);            // nor a buffer to write into
     static_assert(!std::is_constructible_v<slice<byte>, const char (&)[4]>);
     static_assert(!std::is_convertible_v<const slice<const wchar_t>&, slice<const byte>>);
     // a text and bytes in one overload set: a string picks the string's
-    // overload, a literal and a std::string_view are ambiguous without an
-    // exact match of their own and pick it with one
+    // overload; a text slice converts to both (a string made of a slice
+    // implicitly), so it is ambiguous without an exact match of its own
+    // (detail::TextArgument) and picks it with one; a literal and a
+    // std::string convert to the string alone, since they make no slice; a
+    // std::string_view converts to neither (the string's constructor from a
+    // view is explicit, DESIGN 985) and is spelled string(v)
     static_assert(resolves<const string&>);
     static_assert(resolves<const slice<const byte>&>);
-    static_assert(resolves<const slice<const char>&>);
-    static_assert(resolves<const unsigned char (&)[4]>);
-    static_assert(!resolves<const char (&)[4]>);
+    static_assert(!resolves<const string_slice&>);
+    static_assert(resolves<const std::string&>);
+    static_assert(!resolves<const unsigned char (&)[4]>);
+    static_assert(resolves<const char (&)[4]>);
     static_assert(!resolves<std::string_view>);
+    static_assert(requires(std::string_view v) { pick_two(string(v)); });
     string s = "text";
     EXPECT_EQ(pick_two(s), 1);
+    EXPECT_EQ(pick_two("text"), 1);
+    EXPECT_EQ(pick_two(string(std::string_view("text"))), 1);
+    EXPECT_EQ(pick_two(std::string("text")), 1);
     EXPECT_EQ(pick(s), 1);
     EXPECT_EQ(pick("text"), 3);
     char buffer[8] = "text";
     EXPECT_EQ(pick(buffer), 3);
     EXPECT_EQ(pick(std::string_view("text")), 3);
-    EXPECT_EQ(pick(s.as_slice()), 2);           // a text slice converts to bytes alone
-    unsigned char raw[2] = {1, 2};
-    EXPECT_EQ(pick(raw), 2);
+    EXPECT_EQ(pick(s.as_slice()), 3);           // a text slice: the exact match, its bytes
+    EXPECT_EQ(pick(std::string("text")), 3);
     const char* c_string = "text";
     EXPECT_EQ(pick(c_string), 1);               // a C string: to the string, as before
 }

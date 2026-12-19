@@ -19,16 +19,18 @@
 // out again.
 //
 // The input: a byte of which zone and how many instants, eight bytes per
-// instant, then the text.
+// instant, then the text, read where libFuzzer put it (the input's tail,
+// never a managed copy) by the reader cron::parse forwards to.
 //
 // Built with libFuzzer (tests/fuzz/run.sh tests/time/fuzz/cron_fuzz.cpp)
 // or replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/time.h"
+#include <sgcl/time.h>
 
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <source_location>
+#include <string_view>
 
 namespace {
     using namespace sgcl;
@@ -63,14 +65,10 @@ namespace {
         }
         dom = dom || (f.last_weekday && nearest(length) == day);
         bool dow = (f.weekdays >> wd & 1) || ((f.last_of >> wd & 1) && day > length - 7) || (f.nth >> (wd * 8 + (day + 6) / 7) & 1);
-        if (f.day_star && f.weekday_star) {
-            return true;
-        }
-        if (f.day_star) {
-            return dow;
-        }
-        if (f.weekday_star) {
-            return dom;
+        // Vixie's rule: both when a day field begins with * or is ?, else
+        // either (a plain * sets every bit; */2 keeps its own)
+        if (f.day_star || f.weekday_star) {
+            return dom && dow;
         }
         return dom || dow;
     }
@@ -84,7 +82,7 @@ namespace {
 
     bool is_change(const time::zone& z, int64_t s) {
         auto n = z.next_transition(time::datetime::from_unix(s - 1, z));
-        return n && n->unix() == s;
+        return n && n->unix_seconds() == s;
     }
 }
 
@@ -104,20 +102,24 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         afters[i] = 1735689600 + int64_t(v % (40ull * 366 * 86400));   // 2025 .. 2065
     }
     size_t text_at = 1 + 8 * size_t(instants);
-    string text(reinterpret_cast<const char*>(data + text_at), size - text_at);
-    time::zone z = in_warsaw ? time::zone::load("Europe/Warsaw").value_or(time::zone::utc()) : time::zone::utc();   // read once, from memory after
-    auto c = time::cron::parse(text, z);
-    if (!c) {
-        check(c.error().offset() <= text.size());
+    std::string_view bytes(reinterpret_cast<const char*>(data + text_at), size - text_at);
+    Fields read;
+    auto refused = time::detail::CronParser(bytes).read(read);
+    if (refused) {
+        check(refused->offset() <= bytes.size());
         return 0;
     }
+    string text(bytes);
+    time::zone z = in_warsaw ? time::zone::load("Europe/Warsaw").value_or(time::zone::utc()) : time::zone::utc();   // read once, from memory after
+    auto c = time::cron::parse(text, z);
+    check(c.has_value());
     const Fields& f = time::detail::CronAccess::fields(*c);
     const bool six = f.seconds != 1;
     for (int i = 0; i < instants; ++i) {
         int64_t after = afters[i];
         auto n = c->next(time::datetime::from_unix(after, z));
         if (n) {
-            check(n->unix() > after);
+            check(n->unix_seconds() > after);
             check(c->matches(*n));
         }
         auto many = c->next(time::datetime::from_unix(after, z), 3);
@@ -133,7 +135,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         }
         if (in_warsaw && f.fixed) {
             if (n) {
-                check(fields_ok(f, *n) || is_change(z, n->unix()));
+                check(fields_ok(f, *n) || is_change(z, n->unix_seconds()));
             }
             continue;
         }
@@ -149,9 +151,9 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
             }
         }
         if (found) {
-            check(n && n->unix() == *found);
+            check(n && n->unix_seconds() == *found);
         } else {
-            check(!n || n->unix() > after + horizon - step);
+            check(!n || n->unix_seconds() > after + horizon - step);
         }
     }
     return 0;

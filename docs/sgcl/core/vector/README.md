@@ -3,18 +3,23 @@
 # sgcl::vector\<T\>
 
 ```cpp
-#include "sgcl/core/vector.h"   // or "sgcl/core.h"
+#include <sgcl/core/vector.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     template<class T>
-    class vector;
+    class vector {
+    public:
+        // family::bytes besides, for elements of byte
+        using families = sgcl::families<family::contiguous<T>, family::sequence<T>, family::ordered<T>,
+                                        family::elements<T>>;
+    };
 
     template<class T>
     class vector<unique_ptr<T>>;
 }
 ```
 
-**Requires [rooted](../rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../box/README.md) outside a stack or a managed object.**
 
 `sgcl::vector<T>` is a sequence of elements stored contiguously in one buffer on the managed heap, with the
 interface and the behaviour of `std::vector`: elements are constructed and destroyed one at a time, an explicit
@@ -44,6 +49,14 @@ changes the vector in place instead of returning a new one. The view is [as_slic
   element is valid exactly as long as with `std::vector` ([Iterator invalidation](#iterator-invalidation)).
 - Thread safety is that of `std::vector`: concurrent readers, or one writer, with the program's own
   synchronization. The collector never waits for a mutator and never touches a buffer a vector still holds.
+- The vector declares the families `contiguous<T>`, `sequence<T>`, `ordered<T>` and
+  [elements](../family/elements.md)`<T>`, and [bytes](../family/bytes.md) when `T` is `byte`
+  ([the families](../family/README.md)): a `slice<const T>` is made of it with the buffer as the owner, and a
+  `vector<byte>` gives its bytes by [as_span](as_span.md).
+
+- A `vector<char>` orders its elements as `unsigned char` on every platform — `<=>`, `min`, `max`, `sort`, the
+  binary searches — unlike `std::vector<char>`, where `char` is signed or not as the platform says
+  ([sgcl::less](../less/README.md)); `signed char` and `unsigned char` are what they are.
 
 ## Template parameters
 
@@ -75,6 +88,7 @@ changes the vector in place instead of returning a new one. The view is [as_slic
 | `(destructor)` | destroys the elements; the buffer is left to the collector |
 | [operator=](operator_assign.md) | assigns values to the container |
 | [assign](assign.md) | assigns values to the container |
+| [assign_range](assign_range.md) | assigns the elements of a range (C++23) |
 
 #### Element access
 
@@ -86,6 +100,7 @@ changes the vector in place instead of returning a new one. The view is [as_slic
 | [back](back.md) | access the last element |
 | [data](data.md) | the buffer as a plain pointer |
 | [as_slice, operator slice](as_slice.md) | the elements, or a part of them, as a slice that holds the buffer |
+| [as_span](as_span.md) | the bytes of a `vector<byte>` as a `span<const byte>`: the `as_span()` of `family::bytes` |
 
 #### Iterators
 
@@ -113,60 +128,48 @@ changes the vector in place instead of returning a new one. The view is [as_slic
 |---|---|
 | [clear](clear.md) | destroys every element, keeps the buffer |
 | [insert](insert.md) | inserts elements |
+| [insert_range](insert_range.md) | inserts the elements of a range (C++23) |
 | [emplace](emplace.md) | constructs an element in place |
 | [erase](erase.md) | erases elements |
 | [push_back](push_back.md) | appends an element |
 | [emplace_back](emplace_back.md) | constructs an element in place at the end |
+| [append_range](append_range.md) | appends the elements of a range (C++23) |
 | [pop_back](pop_back.md) | removes the last element |
 | [resize](resize.md) | changes the number of elements |
 | [swap](swap.md) | swaps the contents |
 
-#### From mixin::enumerable
+#### From mixin::container_ops
 
-The questions asked of the elements, carried by every container of the library
-([mixin::enumerable](../mixin/enumerable/README.md)).
-
-| Function | Description |
-|---|---|
-| [contains](../mixin/enumerable/contains.md) | checks whether an element is equal to a value |
-| `index_of` | the position of the first element equal to a value |
-| `last_index_of` | the position of the last element equal to a value |
-| `find_if` | a pointer to the first element the predicate accepts |
-| `find_index` | the position of the first element the predicate accepts |
-| `exists` | checks whether the predicate accepts some element |
-| `all` | checks whether the predicate accepts every element |
-| `count_of` | the number of elements the predicate accepts |
-| `min`, `max` | the smallest, the largest element |
-| `for_each` | calls a function with every element |
-
-#### From mixin::ordered
-
-The order of the elements ([mixin::ordered](../mixin/ordered/README.md)).
+The questions asked of the elements, the order of the whole range and the writes over every element, carried by
+every container of the library ([mixin::container_ops](../mixin/container_ops/README.md)).
 
 | Function | Description |
 |---|---|
-| `sort` | sorts the elements |
-| `sort_by` | sorts the elements by a projection |
-| `stable_sort` | sorts the elements, keeping the order of equal ones |
-| `is_sorted` | checks whether the elements are sorted |
-| `binary_search` | checks whether a sorted vector holds a value |
-| `lower_bound`, `upper_bound` | the first element not less than, greater than a value, in a sorted vector |
-| `sorted_index_of` | the position of a value in a sorted vector |
-
-#### From mixin::sequence
-
-The writes over every element ([mixin::sequence](../mixin/sequence/README.md)).
-
-| Function | Description |
-|---|---|
-| `fill` | assigns a value to every element |
-| `reverse` | reverses the order of the elements |
+| [contains](../mixin/container_ops/contains.md) | checks whether an element is equal to a value |
+| [index_of](../mixin/container_ops/index_of.md) | the position of the first element equal to a value |
+| [last_index_of](../mixin/container_ops/last_index_of.md) | the position of the last element equal to a value |
+| [find_if](../mixin/container_ops/find_if.md) | a pointer to the first element the predicate accepts |
+| [find_index](../mixin/container_ops/find_index.md) | the position of the first element the predicate accepts |
+| [exists](../mixin/container_ops/exists.md) | checks whether the predicate accepts some element |
+| [all](../mixin/container_ops/all.md) | checks whether the predicate accepts every element |
+| [count_of](../mixin/container_ops/count_of.md) | the number of elements the predicate accepts |
+| [min](../mixin/container_ops/min.md), [max](../mixin/container_ops/max.md) | the smallest, the largest element |
+| [for_each](../mixin/container_ops/for_each.md) | calls a function with every element |
+| [sort](../mixin/container_ops/sort.md) | sorts the elements |
+| [sort_by](../mixin/container_ops/sort_by.md) | sorts the elements by a projection |
+| [stable_sort](../mixin/container_ops/stable_sort.md) | sorts the elements, keeping the order of equal ones |
+| [is_sorted](../mixin/container_ops/is_sorted.md) | checks whether the elements are sorted |
+| [binary_search](../mixin/container_ops/binary_search.md) | checks whether a sorted vector holds a value |
+| [lower_bound](../mixin/container_ops/lower_bound.md), [upper_bound](../mixin/container_ops/upper_bound.md) | the first element not less than, greater than a value, in a sorted vector |
+| [sorted_index_of](../mixin/container_ops/sorted_index_of.md) | the position of a value in a sorted vector |
+| [fill](../mixin/container_ops/fill.md) | assigns a value to every element |
+| [reverse](../mixin/container_ops/reverse.md) | reverses the order of the elements |
 
 ## Non-member functions
 
 | Function | Description |
 |---|---|
-| [operator==, operator\<=\>](operator_cmp.md) | compare the elements lexicographically ([mixin::equatable](../mixin/equatable/README.md), [mixin::comparable](../mixin/comparable/README.md)) |
+| [operator==, operator\<=\>](operator_cmp.md) | compare the elements lexicographically ([mixin::comparable](../mixin/comparable/README.md)); `char` elements as `unsigned char` on every platform, unlike `std::vector<char>`, where `char` is the platform's |
 | [swap](swap2.md) | swaps the contents of two vectors |
 | [erase, erase_if](erase_if.md) | erase every element equal to a value, or satisfying a predicate |
 
@@ -175,6 +178,8 @@ The writes over every element ([mixin::sequence](../mixin/sequence/README.md)).
 ```cpp
 template<std::input_iterator InputIt>
 vector(InputIt, InputIt) -> vector<std::iter_value_t<InputIt>>;
+template<std::ranges::input_range R>
+vector(from_range_t, R&&) -> vector<std::ranges::range_value_t<R>>;
 ```
 
 ## Specializations
@@ -204,14 +209,16 @@ die when their `unique_ptr` does.
 | `resize` | if the vector reallocated, all; otherwise only `end()` and the erased elements |
 | `pop_back` | the erased element and `end()` |
 
-A slice from `as_slice` is never invalidated: it holds the buffer it was taken from, and after a reallocation it
-still reads the elements as they were.
+A slice from `as_slice` never points to freed memory: it holds the buffer it was taken from. After a reallocation
+it still reads the elements as they were when they are trivially copyable and hold no tracked word, or are
+tracked pointers; elements of any other type are moved-from and destroyed in the old buffer, and the slice may
+read them only while the vector keeps them ([as_slice](as_slice.md)).
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

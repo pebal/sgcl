@@ -29,16 +29,16 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     io::buffer archive;
     compress::zip::writer w(archive);
-    (void)(*w.create({.name = "latest", .symlink = true})).write("v2/readme.txt");
-    (void)w.close();
+    (*w.create({.name = "latest", .symlink = true})).write("v2/readme.txt");
+    if (auto done = w.close(); !done) println("{}", done.error().message());
 
     auto a = compress::zip::archive::from(archive.data());
     for (auto& e : a->entries()) {

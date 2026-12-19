@@ -11,14 +11,22 @@
 // and the edges of every member: the longest key, salt and
 // personalization and one byte past them, nothing hashed, the block's
 // edges, reset keeping the key, a copy branching, verify, the destructor
-// zeroing a keyed state, HMAC and HKDF over BLAKE2s.
-#include "digest_common.h"
+// zeroing a keyed state, HMAC and HKDF over BLAKE2s. The salt and the
+// personalization are slices with their owner (DESIGN 838 point 5): from a
+// string, a vector, a piece of a string, a class of the program that
+// declares family::bytes, one slice as both, kept past a collection.
+#include <tests/common/text_bytes.h>
+#include <tests/crypto/secret_of.h>
+#include <tests/crypto/digest_common.h>
+#include <tests/common/temp_dir.h>
+#include <sgcl/core/collector.h>
 
 #include <gtest/gtest.h>
 
 #include <cstdio>
 #include <new>
 #include <stdexcept>
+#include <type_traits>
 
 using namespace crypto_test;
 
@@ -129,7 +137,7 @@ namespace {
             size_t field = H::block_size == 128 ? 16 : 8;
             bytes_t key = r.bytes(kk), salt = r.bytes(r.below(field + 1)), personal = r.bytes(r.below(field + 1));
             bytes_t expected = ossl_blake2_mac<H>(key, salt, personal, msg);
-            H h({.key = view(key), .salt = view(salt), .personalization = view(personal)});
+            H h({.key = secret_of(view(key)), .salt = kept_bytes(view(salt)), .personalization = kept_bytes(view(personal))});
             for (size_t i = 0; i < n;) {
                 size_t take = std::min(n - i, 1 + r.below(300));
                 h.update(view(msg.data() + i, take));
@@ -137,7 +145,7 @@ namespace {
             }
             EXPECT_EQ(hex(got(h)), hex(expected)) << n;
             EXPECT_TRUE(h.verify(view(expected)));
-            auto once = H::of(view(msg), {.key = view(key), .salt = view(salt), .personalization = view(personal)});
+            auto once = H::of(view(msg), {.key = secret_of(view(key)), .salt = kept_bytes(view(salt)), .personalization = kept_bytes(view(personal))});
             EXPECT_EQ(hex(once), hex(expected));
         }
     }
@@ -193,16 +201,20 @@ TEST(Crypto_Blake2, KeyedAgainstOpenSsl) {
 
 TEST(Crypto_Blake2, SaltAndPersonalizationAgainstPython) {
     // hashlib.blake2b(b"abc", salt=..., person=...), unkeyed
-    EXPECT_EQ(hex(crypto::blake2b_512::of("abc", {.salt = "saltsaltsaltsalt", .personalization = "personal12345678"})),
+    EXPECT_EQ(hex(crypto::blake2b_512::of(text_bytes("abc"), {.salt = kept_bytes("saltsaltsaltsalt"), .personalization = kept_bytes("personal12345678")})),
               "68b96a6be7b05d012dc76690589e9e2f1b9f650e8d4faa5a93878513a7ad0c01"
               "ef1b2ca4004c0f0c0d35c9d03edeedef65f4b27ab406e0ffe2f0ca030c06b3c3");
     // shorter than the field: zero-padded, as hashlib pads
-    EXPECT_EQ(hex(crypto::blake2b_256::of("abc", {.salt = "salt", .personalization = "me"})),
+    EXPECT_EQ(hex(crypto::blake2b_256::of(text_bytes("abc"), {.salt = kept_bytes("salt"), .personalization = kept_bytes("me")})),
               "67eabcea5b99bc6678091443749327bd342afb727764c729745c40d498896f97");
-    EXPECT_EQ(hex(crypto::blake2s_256::of("abc", {.salt = "saltsalt", .personalization = "personal"})),
+    // the text forms of of() take the options too: a literal, a string
+    const crypto::blake2_options o{.salt = kept_bytes("salt"), .personalization = kept_bytes("me")};
+    EXPECT_EQ(hex(crypto::blake2b_256::of("abc", o)), "67eabcea5b99bc6678091443749327bd342afb727764c729745c40d498896f97");
+    EXPECT_EQ(hex(crypto::blake2b_256::of(sgcl::string("abc"), o)), "67eabcea5b99bc6678091443749327bd342afb727764c729745c40d498896f97");
+    EXPECT_EQ(hex(crypto::blake2s_256::of(text_bytes("abc"), {.salt = kept_bytes("saltsalt"), .personalization = kept_bytes("personal")})),
               "c53092d1e407e687ca47e8a6662ec0b00fa2c1179476bac8f0f147740ef20278");
     bytes_t k(32, 'k');
-    EXPECT_EQ(hex(crypto::blake2s_128::of("abc", {.key = view(k), .salt = "s", .personalization = "p"})),
+    EXPECT_EQ(hex(crypto::blake2s_128::of(text_bytes("abc"), {.key = secret_of(view(k)), .salt = kept_bytes("s"), .personalization = kept_bytes("p")})),
               "6f3636b1428ec2fef4fdaf6c7bf24729");
     EXPECT_EQ(hex(crypto::blake2b_384::of("")),
               "b32811423377f52d7862286ee1a72ee540524380fda1724a6f25d7978c6fd3244a6caf0498812673c5e05ef583825100");
@@ -214,31 +226,92 @@ TEST(Crypto_Blake2, SaltAndPersonalizationAgainstPython) {
     for (int i = 0; i < 64; ++i) {
         key64.push_back((unsigned char)i);
     }
-    EXPECT_EQ(hex(crypto::blake2b_384::of(view(msg), {.key = view(key64)})),
+    EXPECT_EQ(hex(crypto::blake2b_384::of(view(msg), {.key = secret_of(view(key64))})),
               "77a7cde74e3dc5cf07b5ebaa197c0e2614065f44e7deff5768b4109e394d952288adb938e955b955df4842b6ad7330dd");
 }
 
 TEST(Crypto_Blake2, LimitsOfTheOptions) {
     bytes_t b64(64, 1), b65(65, 1), b16(16, 2), b17(17, 2), b32(32, 3), b33(33, 3), b8(8, 4), b9(9, 4);
-    EXPECT_NO_THROW(crypto::blake2b_512({.key = view(b64), .salt = view(b16), .personalization = view(b16)}));
-    EXPECT_THROW(crypto::blake2b_512({.key = view(b65)}), std::invalid_argument);
-    EXPECT_THROW(crypto::blake2b_256({.salt = view(b17)}), std::invalid_argument);
-    EXPECT_THROW(crypto::blake2b_384({.personalization = view(b17)}), std::invalid_argument);
-    EXPECT_NO_THROW(crypto::blake2s_256({.key = view(b32), .salt = view(b8), .personalization = view(b8)}));
-    EXPECT_THROW(crypto::blake2s_256({.key = view(b33)}), std::invalid_argument);
-    EXPECT_THROW(crypto::blake2s_128({.salt = view(b9)}), std::invalid_argument);
-    EXPECT_THROW(crypto::blake2s_128({.personalization = view(b9)}), std::invalid_argument);
-    EXPECT_THROW(crypto::blake2s_128::of("x", {.key = view(b33)}), std::invalid_argument);
+    EXPECT_NO_THROW(crypto::blake2b_512({.key = secret_of(view(b64)), .salt = kept_bytes(view(b16)), .personalization = kept_bytes(view(b16))}));
+    EXPECT_THROW(crypto::blake2b_512({.key = secret_of(view(b65))}), std::invalid_argument);
+    EXPECT_THROW(crypto::blake2b_256({.salt = kept_bytes(view(b17))}), std::invalid_argument);
+    EXPECT_THROW(crypto::blake2b_384({.personalization = kept_bytes(view(b17))}), std::invalid_argument);
+    EXPECT_NO_THROW(crypto::blake2s_256({.key = secret_of(view(b32)), .salt = kept_bytes(view(b8)), .personalization = kept_bytes(view(b8))}));
+    EXPECT_THROW(crypto::blake2s_256({.key = secret_of(view(b33))}), std::invalid_argument);
+    EXPECT_THROW(crypto::blake2s_128({.salt = kept_bytes(view(b9))}), std::invalid_argument);
+    EXPECT_THROW(crypto::blake2s_128({.personalization = kept_bytes(view(b9))}), std::invalid_argument);
+    EXPECT_THROW(crypto::blake2s_128::of(text_bytes("x"), {.key = secret_of(view(b33))}), std::invalid_argument);
     // empty options: the plain hash
-    EXPECT_EQ(hex(crypto::blake2b_512::of("abc", {})), hex(crypto::blake2b_512::of("abc")));
-    crypto::blake2s_256 empty_key({.key = sgcl::slice<const byte>()});
+    EXPECT_EQ(hex(crypto::blake2b_512::of(text_bytes("abc"), {})), hex(crypto::blake2b_512::of("abc")));
+    crypto::blake2s_256 empty_key({.key = crypto::secret_bytes()});
     empty_key.update("abc");
     EXPECT_EQ(hex(got(empty_key)), hex(crypto::blake2s_256::of("abc")));
 }
 
+namespace {
+    // A class of the program that declares family::bytes and gives only the
+    // contract, as_span(): a salt or a personalization from it is a slice
+    // of a copy of its bytes (DESIGN 712)
+    struct ProgramBytes {
+        using families = sgcl::families<sgcl::family::bytes>;
+        byte data[17] = {byte{1}, byte{2}, byte{3}, byte{4}};
+        size_t size = 4;
+        sgcl::span<const byte> as_span() const noexcept { return sgcl::span<const byte>(data, size); }
+    };
+}
+
+TEST(Crypto_Blake2, SaltAndPersonalizationAreSlices) {
+    // public parameters (RFC 7693 §2.8; DESIGN 838 point 5): slices with
+    // their owner; the key alone a secret, which keeps the options move-only
+    static_assert(std::is_same_v<decltype(crypto::blake2_options::salt), sgcl::slice<const byte>>);
+    static_assert(std::is_same_v<decltype(crypto::blake2_options::personalization), sgcl::slice<const byte>>);
+    static_assert(std::is_same_v<decltype(crypto::blake2_options::key), crypto::secret_bytes>);
+    static_assert(!std::is_copy_constructible_v<crypto::blake2_options> && std::is_nothrow_move_constructible_v<crypto::blake2_options>);
+    static_assert(sgcl::req::declares<ProgramBytes, sgcl::family::bytes>);
+    // hashlib.blake2b(b"abc", digest_size=32, salt=b"salt", person=b"me")
+    const char* const salt_me = "67eabcea5b99bc6678091443749327bd342afb727764c729745c40d498896f97";
+    // a string and a vector, members of bytes, passed as they are
+    const sgcl::string salt("salt");
+    const sgcl::vector<byte> me{byte{'m'}, byte{'e'}};
+    EXPECT_EQ(hex(crypto::blake2b_256::of(text_bytes("abc"), {.salt = salt, .personalization = me})), salt_me);
+    // a piece of a string: the slice of the same owner, no copy
+    const sgcl::string around("xxsaltyy");
+    const crypto::blake2_options piece{.salt = sgcl::slice<const byte>(around.substr(2, 4)), .personalization = me};
+    EXPECT_EQ(static_cast<const void*>(piece.salt.data()), static_cast<const void*>(around.data() + 2));
+    EXPECT_EQ(hex(crypto::blake2b_256::of(text_bytes("abc"), piece)), salt_me);
+    // the program's own type; hashlib.blake2s(b"abc", salt=bytes([1, 2, 3, 4]))
+    // as_span() alone: the slice is a copy, spelled at the field (DESIGN 889)
+    const ProgramBytes mine;
+    EXPECT_EQ(hex(crypto::blake2s_256::of(text_bytes("abc"), {.salt = sgcl::slice<const byte>(mine)})),
+              "589af38d3d2d9867997ef0f915c1892576b43465858ef9aec142d1dee5b0c6a3");
+    // one slice as both fields; hashlib.blake2s(b"abc", salt=bytes([1, 2, 3, 4]), person=bytes([1, 2, 3, 4]))
+    const sgcl::slice<const byte> both(mine);
+    EXPECT_EQ(hex(crypto::blake2s_256::of(text_bytes("abc"), {.salt = both, .personalization = both})),
+              "758360fa2a8b7f2791e17485e0b0b8e50f96b54df825c3f9781ad1afa3a5e79d");
+    // hashlib.blake2b(b"abc", digest_size=32, salt=b"same", person=b"same")
+    const crypto::blake2_options same{.salt = kept_bytes("same"), .personalization = kept_bytes("same")};
+    EXPECT_EQ(hex(crypto::blake2b_256::of(text_bytes("abc"), same)), "17381a2cee653bafeafb6b091c668e18e0af36b5af78bd2bd962c9431a8a76e5");
+    // the options hold the owner: a salt from a temporary string read after a collection
+    const crypto::blake2_options kept{.salt = sgcl::slice<const byte>(sgcl::string("salt")), .personalization = kept_bytes("me")};
+    sgcl::collector::force_collect(true);
+    EXPECT_EQ(hex(crypto::blake2b_256::of(text_bytes("abc"), kept)), salt_me);
+    // one byte past the field from the program's type (its bytes copied, spelled): still invalid_argument
+    ProgramBytes long_salt;
+    long_salt.size = 17;
+    EXPECT_THROW(crypto::blake2b_512({.salt = sgcl::slice<const byte>(long_salt)}), std::invalid_argument);
+    EXPECT_THROW(crypto::blake2b_512({.personalization = sgcl::slice<const byte>(long_salt)}), std::invalid_argument);
+    long_salt.size = 9;
+    EXPECT_THROW(crypto::blake2s_256({.salt = sgcl::slice<const byte>(long_salt)}), std::invalid_argument);
+    long_salt.size = 16;
+    EXPECT_NO_THROW(crypto::blake2b_512({.salt = sgcl::slice<const byte>(long_salt), .personalization = sgcl::slice<const byte>(long_salt)}));
+    // an empty slice: no salt
+    EXPECT_EQ(hex(crypto::blake2b_256::of(text_bytes("abc"), {.salt = sgcl::slice<const byte>(), .personalization = me})),
+              hex(crypto::blake2b_256::of(text_bytes("abc"), {.personalization = me})));
+}
+
 TEST(Crypto_Blake2, ResetValueCopyAndVerify) {
     bytes_t key(32, 9);
-    crypto::blake2b_256 h({.key = view(key)});
+    crypto::blake2b_256 h({.key = secret_of(view(key))});
     auto empty = h.value();   // a keyed hash of nothing: the key's block alone, final
     EXPECT_EQ(hex(empty), hex(ossl_blake2_mac<crypto::blake2b_256>(key, {}, {}, {})));
     h.update("hello ");
@@ -275,7 +348,7 @@ TEST(Crypto_Blake2, ResetValueCopyAndVerify) {
 TEST(Crypto_Blake2, KeyedStateZeroedByTheDestructor) {
     alignas(crypto::blake2s_256) unsigned char storage[sizeof(crypto::blake2s_256)];
     bytes_t key(32, 0xa5);
-    auto* h = new (storage) crypto::blake2s_256({.key = view(key)});
+    auto* h = new (storage) crypto::blake2s_256({.key = secret_of(view(key))});
     h->update("some message");
     h->~blake2s_256();
     bool zero = true;
@@ -322,7 +395,7 @@ TEST(Crypto_Blake2, TextAndFileForms) {
     crypto::blake2b_512 h;
     h.update(c);
     EXPECT_EQ(hex(got(h)), hex(crypto::blake2b_512::of("abc")));
-    std::string path = testing::TempDir() + "blake2_file.bin";
+    std::string path = (sgcl_test::temp_root() / "blake2_file.bin").string();
     bytes_t data(100000, 0x5a);
     FILE* f = std::fopen(path.c_str(), "wb");
     ASSERT_NE(f, nullptr);

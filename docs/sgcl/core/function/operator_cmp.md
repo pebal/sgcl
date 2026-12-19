@@ -3,7 +3,7 @@
 # sgcl::operator== (sgcl::function)
 
 ```cpp
-#include "sgcl/core/function.h"   // or "sgcl/core.h"
+#include <sgcl/core/function.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     template<class R, class... Args>
@@ -35,8 +35,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

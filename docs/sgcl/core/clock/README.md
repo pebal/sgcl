@@ -3,7 +3,7 @@
 # sgcl::clock
 
 ```cpp
-#include "sgcl/core/clock.h"   // or "sgcl/core.h"
+#include <sgcl/core/clock.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     using time_point = std::chrono::steady_clock::time_point;
@@ -62,8 +62,8 @@ costs what `steady_clock::now()` does.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

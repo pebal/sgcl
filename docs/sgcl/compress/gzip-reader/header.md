@@ -3,8 +3,8 @@
 # sgcl::compress::gzip::reader::header, async_header
 
 ```cpp
-expected<gzip::header, error> header();                                // (1)
-async::task<expected<gzip::header, error>> async_header() noexcept;    // (2)
+expected<gzip::header, error> header() const;                       // (1)
+async::task<expected<gzip::header, error>> async_header() const;    // (2)
 ```
 
 Returns the [header](../gzip_header.md) of the member being read, reading it now if it was not read yet (the first
@@ -23,8 +23,9 @@ None.
 ## Return value
 
 The header, or the [error](../error/README.md) of reading it: not gzip (`errc::invalid_header`), a method other than
-deflate (`errc::unsupported`), a header CRC-16 that does not match (`errc::checksum`), a header past 1 MiB
-(`errc::too_large`), the stream cut short (`errc::unexpected_end`), a failure of `in` (`errc::io`).
+deflate (`errc::unsupported`), a header CRC-16 that does not match (`errc::checksum`), a name or a comment that ends
+past the header's first 1 MiB (`errc::too_large`, "gzip: header longer than 1 MiB"), the stream cut short
+(`errc::unexpected_end`), a failure of `in` (`errc::io`).
 
 ## Complexity
 
@@ -32,14 +33,16 @@ Linear in the size of the header.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the reader is an empty handle (default-constructed), at the call: (2) before its task
+  is made.
 - (1) What the `read` of `in` throws.
-- (2) None: the task carries what it throws.
+- (2) Nothing else: the task carries what it throws.
 
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

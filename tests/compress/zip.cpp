@@ -3,7 +3,8 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-#include "common.h"
+#include <tests/compress/common.h>
+#include <tests/common/temp_dir.h>
 
 #include <cstdio>
 #include <atomic>
@@ -110,7 +111,7 @@ TEST(Zip_Tests, GoTestArchivesReadAsGoReadsThem) {
     for (auto& [name, go] : listing) {
         auto data = archive_bytes(name);
         auto a = zip::archive::from(bytes(data));
-        ASSERT_EQ(bool(a), go.ok) << name << (a ? "" : ": " + std::string(a.error().message().view()));
+        ASSERT_EQ(bool(a), go.ok) << name << (a ? "" : ": " + std::string(a.error().message().as_string_view()));
         if (!a) {
             continue;
         }
@@ -119,12 +120,12 @@ TEST(Zip_Tests, GoTestArchivesReadAsGoReadsThem) {
         for (size_t i = 0; i < entries.size(); ++i) {
             auto& e = entries[i];
             auto& g = go.entries[i];
-            EXPECT_EQ(std::string(e.name.view()), g.name) << name;
+            EXPECT_EQ(std::string(e.name.as_string_view()), g.name) << name;
             EXPECT_EQ(e.size, g.size) << name << " " << g.name;
             EXPECT_EQ(e.compressed_size, g.csize) << name << " " << g.name;
             EXPECT_EQ(e.crc32, g.crc) << name << " " << g.name;
             EXPECT_EQ(int(e.method), g.method) << name << " " << g.name;
-            EXPECT_EQ(e.modified.unix(), g.modified) << name << " " << g.name;
+            EXPECT_EQ(e.modified.unix_seconds(), g.modified) << name << " " << g.name;
             auto r = a->reader(e);
             ASSERT_TRUE(r);
             std::string got;
@@ -174,7 +175,7 @@ TEST(Zip_Tests, WrittenArchivesReadBack) {
 
     auto a = zip::archive::from(bytes(data));
     ASSERT_TRUE(a) << a.error().message();
-    EXPECT_EQ(std::string(a->comment().view()), "archive comment");
+    EXPECT_EQ(std::string(a->comment().as_string_view()), "archive comment");
     ASSERT_EQ(a->entries().size(), corpus_.size() + 3);
     for (size_t i = 0; i < corpus_.size(); ++i) {
         auto got = a->read(a->entries()[i]);
@@ -184,8 +185,8 @@ TEST(Zip_Tests, WrittenArchivesReadBack) {
     auto s = a->find("stored.txt");
     ASSERT_TRUE(s);
     EXPECT_EQ(s->method, zip::method::store);
-    EXPECT_EQ(s->modified.unix(), 1600000000);
-    EXPECT_EQ(std::string(s->comment.view()), "a comment \xC3\xA9");
+    EXPECT_EQ(s->modified.unix_seconds(), 1600000000);
+    EXPECT_EQ(std::string(s->comment.as_string_view()), "a comment \xC3\xA9");
     EXPECT_EQ(text(value_of(a->read(*s))), "stored data");
     auto d = a->find("dir/");
     ASSERT_TRUE(d);
@@ -193,9 +194,9 @@ TEST(Zip_Tests, WrittenArchivesReadBack) {
     EXPECT_EQ(text(value_of(a->read("dir/\xC5\xBC\xC3\xB3\xC5\x82w.txt"))), "utf-8 name");
 
     // the system's unzip tests every entry's CRC
-    std::string path = std::string(std::getenv("TMPDIR") ? std::getenv("TMPDIR") : "/tmp/") + "/sgcl-zip-test.zip";
+    std::string path = (sgcl_test::temp_root() / "sgcl-zip-test.zip").string();
     { std::ofstream f(path, std::ios::binary); f << data; }
-    EXPECT_EQ(std::system(("unzip -tq '" + path + "' > /dev/null").c_str()), 0);
+    EXPECT_EQ(run_status("unzip -tq '" + path + "'", query_cap), 0);
     // and read from the file, sync and async
     auto file = zip::archive::open(sgcl::string(path));
     ASSERT_TRUE(file) << file.error().message();
@@ -229,10 +230,10 @@ TEST(Zip_Tests, ManyEntriesGoZip64) {
     auto a = zip::archive::from(bytes(data));
     ASSERT_TRUE(a) << a.error().message();
     EXPECT_EQ(a->entries().size(), 70000u);
-    EXPECT_EQ(std::string(a->entries()[69999].name.view()), "f69999");
-    std::string path = std::string(std::getenv("TMPDIR") ? std::getenv("TMPDIR") : "/tmp/") + "/sgcl-zip64-test.zip";
+    EXPECT_EQ(std::string(a->entries()[69999].name.as_string_view()), "f69999");
+    std::string path = (sgcl_test::temp_root() / "sgcl-zip64-test.zip").string();
     { std::ofstream f(path, std::ios::binary); f << data; }
-    EXPECT_EQ(std::system(("python3 -c \"import zipfile,sys; z=zipfile.ZipFile(sys.argv[1]); assert len(z.namelist())==70000; z.testzip()\" '" + path + "'").c_str()), 0);
+    EXPECT_EQ(run_status("python3 -c \"import zipfile,sys; z=zipfile.ZipFile(sys.argv[1]); assert len(z.namelist())==70000; z.testzip()\" '" + path + "'", query_cap), 0);
     std::remove(path.c_str());
 }
 
@@ -335,12 +336,12 @@ TEST(Zip_Tests, TheCodesOfABadEntry) {
     auto r = a->read(a->entries()[0]);
     ASSERT_FALSE(r);
     EXPECT_EQ(r.error().code(), compress::errc::checksum);
-    EXPECT_NE(std::string(r.error().message().view()).find("a.txt"), std::string::npos);
-    // a method the library does not read (12, bzip2), in both headers: unsupported
+    EXPECT_NE(std::string(r.error().message().as_string_view()).find("a.txt"), std::string::npos);
+    // a method the library does not read (98, PPMd), in both headers: unsupported
     auto m = data;
     for (auto sig : {std::string("PK\x03\x04", 4), std::string("PK\x01\x02", 4)}) {
         size_t at = m.find(sig);
-        m[at + (sig[2] == 3 ? 8 : 10)] = 12;
+        m[at + (sig[2] == 3 ? 8 : 10)] = 98;
     }
     auto b = zip::archive::from(bytes(m));
     ASSERT_TRUE(b);
@@ -405,7 +406,7 @@ TEST(Zip_Tests, AFailingSinkIsKeptToTheClose) {
         return e.code() == compress::errc::io && e.io_error() && is_eio(*e.io_error());
     };
     for (auto m : {zip::method::store, zip::method::deflate}) {
-        failing_after f(100);
+        sgcl::tracked_ptr<failing_after> f = make_tracked<failing_after>(100);
         zip::writer w(f);
         ASSERT_TRUE(w.add("notes.txt", bytes(std::string(30, 'n'))));   // 48 + 30 (or less) + 16 bytes
         EXPECT_FALSE(w.last_error());
@@ -414,8 +415,8 @@ TEST(Zip_Tests, AFailingSinkIsKeptToTheClose) {
         e.method = m;
         auto log = w.create(e);   // its header does not fit: out fails
         ASSERT_TRUE(log) << int(m);
-        EXPECT_EQ(f.failures, 1);
-        int calls = f.calls;
+        EXPECT_EQ(f->failures, 1);
+        int calls = f->calls;
         auto line = log->write(std::string("a line\n"));
         ASSERT_FALSE(line) << int(m);
         EXPECT_TRUE(is_eio(line.error())) << int(m);
@@ -428,13 +429,13 @@ TEST(Zip_Tests, AFailingSinkIsKeptToTheClose) {
         auto second = w.close();
         ASSERT_FALSE(second) << int(m);
         EXPECT_TRUE(io_eio(second.error())) << int(m);
-        EXPECT_EQ(f.calls, calls) << int(m);   // nothing tried after the failure
+        EXPECT_EQ(f->calls, calls) << int(m);   // nothing tried after the failure
         ASSERT_TRUE(w.last_error()) << int(m);
         EXPECT_TRUE(io_eio(*w.last_error())) << int(m);
     }
     // the task's forms
     auto t = sgcl::async::spawn([]() -> sgcl::async::task<std::string> {
-        failing_after f(100);
+        sgcl::tracked_ptr<failing_after> f = make_tracked<failing_after>(100);
         zip::writer w(f);
         if (!co_await w.async_add("notes.txt", bytes(std::string(30, 'n')))) co_return "add";
         zip::entry e;
@@ -442,13 +443,13 @@ TEST(Zip_Tests, AFailingSinkIsKeptToTheClose) {
         e.method = zip::method::store;   // its bytes go out as they are written
         auto log = co_await w.async_create(e);   // a task's: the header waits for the entry's first bytes
         if (!log) co_return "create";
-        if (f.failures != 0) co_return "header written alone";
+        if (f->failures != 0) co_return "header written alone";
         auto line = co_await log->async_write(std::string("a line\n"));   // the header and the line in one write: out fails
-        if (line || !is_eio(line.error()) || f.failures != 1) co_return "write";
-        int calls = f.calls;
+        if (line || !is_eio(line.error()) || f->failures != 1) co_return "write";
+        int calls = f->calls;
         auto closed = co_await w.async_close();
         if (closed || !closed.error().io_error() || !is_eio(*closed.error().io_error())) co_return "close";
-        co_return f.calls == calls ? "ok" : "written after";
+        co_return f->calls == calls ? "ok" : "written after";
     }());
     EXPECT_EQ(t.wait(), "ok");
     sgcl::async::scheduler::stop();
@@ -465,7 +466,7 @@ TEST(Zip_Tests, ACallersErrorIsKeptToTheClose) {
         size_t size = sink.size();
         auto added = w.add("ok.txt", bytes(std::string("ok")));
         ASSERT_FALSE(added);
-        EXPECT_TRUE(added.error() == first) << std::string(added.error().message().view());
+        EXPECT_TRUE(added.error() == first) << std::string(added.error().message().as_string_view());
         auto created = w.create("ok2.txt");   // an entry writer, whose writes give it
         ASSERT_TRUE(created);
         auto wrote = created->write(std::string("ok"));
@@ -480,7 +481,7 @@ TEST(Zip_Tests, ACallersErrorIsKeptToTheClose) {
         EXPECT_TRUE(comment.error() == first);
         auto closed = w.close();
         ASSERT_FALSE(closed);
-        EXPECT_TRUE(closed.error() == first) << std::string(closed.error().message().view());
+        EXPECT_TRUE(closed.error() == first) << std::string(closed.error().message().as_string_view());
         auto again = w.close();
         ASSERT_FALSE(again);
         EXPECT_TRUE(again.error() == first);
@@ -505,9 +506,9 @@ TEST(Zip_Tests, ACallersErrorIsKeptToTheClose) {
             sgcl::io::buffer sink;
             zip::writer w(sink);
             zip::entry e;
-            e.name = i == 0 ? sgcl::string(std::string(70000, 'n')) : sgcl::string("a.bz2");
+            e.name = i == 0 ? sgcl::string(std::string(70000, 'n')) : sgcl::string("a.ppmd");
             if (i == 1) {
-                e.method = zip::method(12);
+                e.method = zip::method(98);
             }
             auto refused = w.create(e);
             ASSERT_FALSE(refused) << i;
@@ -525,7 +526,9 @@ TEST(Zip_Tests, ACallersErrorIsKeptToTheClose) {
         size_t size = sink.size();
         auto late = w.create("late.txt");
         ASSERT_FALSE(late);
-        EXPECT_EQ(late.error().code(), compress::errc::invalid_argument);
+        EXPECT_EQ(late.error().code(), compress::errc::io);   // io::errc::closed, as 7z and tar (DESIGN 1023)
+        ASSERT_TRUE(late.error().io_error());
+        EXPECT_TRUE(late.error().io_error()->is_closed());
         auto closed = w.close();
         ASSERT_FALSE(closed);
         EXPECT_TRUE(closed.error() == late.error());

@@ -3,9 +3,9 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-#include "tests/types.h"
-#include "sgcl/math/math.h"
-#include "vectors.h"
+#include <tests/types.h>
+#include <sgcl/math/math.h>
+#include <tests/math/vectors.h>
 
 #include <atomic>
 #include <bit>
@@ -55,13 +55,6 @@ namespace {
 
     template<class T>
     concept shiftable = requires(big_integer a, T b) { a << b; a >> b; };
-
-    void settle() {
-        collector::clear_stack();
-        for (int i = 0; i < 3; ++i) {
-            collector::force_collect(true);
-        }
-    }
 }
 
 // A literal in the program is constructed, not parsed: the value parse
@@ -373,7 +366,7 @@ TEST(BigInt_Tests, FromDouble) {
 TEST(BigInt_Tests, Bytes) {
     byte raw[] = {byte{0}, byte{0}, byte{1}, byte{2}, byte{3}, byte{4},
                        byte{5}, byte{6}, byte{7}, byte{8}, byte{9}, byte{0xff}};
-    big_integer v = big_integer::from_bytes(slice<const byte>(raw, raw + sizeof raw));
+    big_integer v = big_integer::from_bytes(span<const byte>(raw, raw + sizeof raw));
     EXPECT_EQ(hx(v), "10203040506070809ff");
     auto bytes = v.to_bytes();
     ASSERT_EQ(bytes.size(), 10u);
@@ -389,18 +382,18 @@ TEST(BigInt_Tests, Bytes) {
     EXPECT_EQ((-v).to_bytes().size(), 10u);          // the magnitude
     EXPECT_EQ(big_integer(0).to_bytes().size(), 0u);
     EXPECT_EQ(big_integer(0).to_bytes(3).size(), 3u);
-    EXPECT_EQ(big_integer::from_bytes(slice<const byte>()), 0);
-    EXPECT_EQ(big_integer::from_bytes(slice<const byte>(raw, raw + 2)), 0);
+    EXPECT_EQ(big_integer::from_bytes(span<const byte>()), 0);
+    EXPECT_EQ(big_integer::from_bytes(span<const byte>(raw, raw + 2)), 0);
     EXPECT_EQ(big_integer(255).to_bytes().size(), 1u);
     EXPECT_EQ(big_integer(256).to_bytes().size(), 2u);
     byte eight[] = {byte{0x80}, byte{0}, byte{0}, byte{0}, byte{0}, byte{0}, byte{0}, byte{1}};
-    EXPECT_EQ(big_integer::from_bytes(slice<const byte>(eight, eight + 8)), big_integer((uint64_t(1) << 63) + 1));
-    EXPECT_EQ(big_integer::from_bytes(slice<const byte>(eight + 1, eight + 8)), 1);
+    EXPECT_EQ(big_integer::from_bytes(span<const byte>(eight, eight + 8)), big_integer((uint64_t(1) << 63) + 1));
+    EXPECT_EQ(big_integer::from_bytes(span<const byte>(eight + 1, eight + 8)), 1);
     std::mt19937_64 rng(3);
     for (int i = 0; i < 300; ++i) {
         big_integer x = random_value(rng, 9).abs();
         auto b = x.to_bytes();
-        ASSERT_EQ(big_integer::from_bytes(slice<const byte>(b.data(), b.data() + b.size())), x);
+        ASSERT_EQ(big_integer::from_bytes(span<const byte>(b.data(), b.data() + b.size())), x);
         ASSERT_EQ(b.size(), (x.bit_length() + 7) / 8);
     }
 }
@@ -983,7 +976,7 @@ TEST(BigInt_Tests, UnderTheCollector) {
         }
     };
     off_frame([&] { rounds(1); });
-    settle();
+    settle_heap();
     auto live0 = collector::get_statistics().live_bytes;
     std::atomic<bool> stop = false;
     std::thread collecting([&] {
@@ -994,7 +987,35 @@ TEST(BigInt_Tests, UnderTheCollector) {
     off_frame([&] { rounds(19); });
     stop = true;
     collecting.join();
-    settle();
+    settle_heap();
     auto live = collector::get_statistics().live_bytes;
     EXPECT_LT(live, live0 + (size_t(4) << 20)) << (double(live) - double(live0)) / 1048576.0 << " MB more left after the numbers died";
+}
+
+// A big_integer moved from is zero, as a default-constructed one, for every
+// value: one int64_t holds as well as one of limbs, by construction and by
+// assignment (big_integer.md (move), README Rules; RULES 4); a value moved
+// into itself keeps its value
+TEST(BigInt_Tests, AMoveLeavesZeroForEveryValue) {
+    const big_integer large = big_integer(1) << 200;
+    for (const big_integer& value : {big_integer(1234), big_integer(-1), big_integer(INT64_MIN), big_integer(0), large, -large}) {
+        big_integer from = value;
+        big_integer to = std::move(from);
+        EXPECT_EQ(to, value);
+        EXPECT_EQ(from, 0);
+        EXPECT_EQ(from.sign(), 0);
+        EXPECT_EQ(from.to_string(), "0");
+        big_integer source = value;
+        big_integer target(7);
+        target = std::move(source);
+        EXPECT_EQ(target, value);
+        EXPECT_EQ(source, 0);
+        source += 5;   // a moved-from value works as zero
+        EXPECT_EQ(source, 5);
+        big_integer self = value;
+        big_integer& alias = self;
+        self = std::move(alias);
+        EXPECT_EQ(self, value);
+    }
+    static_assert(std::is_nothrow_move_constructible_v<big_integer> && std::is_nothrow_move_assignable_v<big_integer>);
 }

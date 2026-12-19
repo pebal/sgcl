@@ -5,17 +5,34 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/function.h"
-#include "../core/root_ptr.h"
-#include "../core/string.h"
-#include "../core/variant.h"
-#include "../core/ordered_map.h"
-#include "../core/vector.h"
-#include "case.h"
-#include "format.h"
-#include "detail/lent.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API, SGCL_TYPE_VISIBLE
+#include <sgcl/core/detail/handle_word.h>   // the atomic protocol
 
-#include <algorithm>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/detail/value_ops.h>
+#include <sgcl/core/function.h>
+#include <sgcl/core/make_tracked.h>
+#include <sgcl/core/mapper.h>
+#include <sgcl/core/string.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/core/variant.h>
+#include <sgcl/core/ordered_map.h>
+#include <sgcl/core/vector.h>
+#include <sgcl/txt/format.h>
+#include <sgcl/txt/family.h>
+#include <sgcl/txt/mixin/renderer.h>
+#include <sgcl/core/family.h>
+
+#include <concepts>
+#include <cstddef>
+#include <cstdint>
+#include <initializer_list>
+#include <limits>
+#include <string_view>
+#include <type_traits>
+#include <utility>
 
 // A text written from a pattern that the program did not write: a page, a
 // letter, a report, whose shape lives in a file and is changed by whoever
@@ -56,7 +73,10 @@
 // happens — a file somebody edited — so it is an answer and not an
 // exception, as a pattern read where the program runs is in format.h:
 // parse gives back an expected, whose stencil_error says where and why
-// it stopped.
+// it stopped. The one exception is the program's own mistake: a value of
+// the program rendered through a view whose code (a getter, a text form,
+// a describe) changes what holds the element being read throws
+// logic_error (render, DESIGN 1514, 1522).
 //
 // Where the values come from. C++20 has no reflection, so this cannot
 // walk the fields of a struct of the caller's and does not pretend to:
@@ -77,10 +97,10 @@
 // steps read here. A stencil writes what its values hold: escape_html is a
 // function of the pipeline, asked for by name, and the safety of the HTML
 // is the caller's.
-namespace sgcl::txt {
+namespace sgcl::inline v1::txt {
     namespace detail {
-        struct value_list;
-        struct value_object;
+        struct ValueList;
+        struct ValueObject;
 
         // How the renderer walks what a value holds without any of it
         // becoming part of what a caller may reach for. A template needs
@@ -88,10 +108,20 @@ namespace sgcl::txt {
         // nobody else does, and a public way of asking would be a
         // promise about the shape of the thing rather than about what it
         // holds.
-        struct value_reach;
+        struct ValueReach;
 
         // Reads a source into the steps of a stencil (below the class)
         struct StencilParser;
+        struct StencilReader;
+        // What stencil_set and html_stencil reach of a stencil (src/txt/stencil_set.cpp)
+        struct StencilSetAccess;
+
+        // A text a value is made of other than a string: a text slice, or
+        // what a view of text is made of (a literal or another array of
+        // char, a pointer, a std::string, a std::string_view)
+        template<class T>
+        concept OtherText = !std::same_as<std::remove_cvref_t<T>, string>
+                         && (std::is_convertible_v<const T&, string_slice> || std::is_convertible_v<const T&, std::string_view>);
     }
 
     // What a value is. Scoped, so that `list` and `object` here and the
@@ -127,8 +157,12 @@ namespace sgcl::txt {
         SGCL_INLINE_HOT value(std::nullptr_t) noexcept {
         }
 
-        SGCL_INLINE_HOT value(bool v) noexcept
-        : _held(v) {
+        // A truth, and only a bool: a template, so that no pointer and no
+        // array (a literal) reaches it by a conversion to bool ahead of
+        // the text (a plain value(bool) took "abc" for true)
+        template<std::same_as<bool> B>
+        SGCL_INLINE_HOT value(B v) noexcept
+        : _held(bool(v)) {
         }
 
         // Every whole number arrives as the widest one; a char and a
@@ -154,6 +188,7 @@ namespace sgcl::txt {
         : _held(static_cast<double>(v)) {
         }
 
+        // A text, kept as the string it is
         SGCL_INLINE_HOT value(const string& v) noexcept
         : _held(v) {
         }
@@ -162,21 +197,19 @@ namespace sgcl::txt {
         : _held(std::move(v)) {
         }
 
-        // A C text: an array up to its first NUL or its end, a pointer up
-        // to its NUL (detail::c_text)
-        template<size_t N>
-        SGCL_INLINE_HOT value(const char (&v)[N])
-        : _held(detail::c_string(v)) {
-        }
-
-        template<class P>
-        requires std::same_as<P, const char*> || std::same_as<P, char*>
-        SGCL_INLINE_HOT value(P v)
-        : _held(detail::c_string(v)) {
-        }
-
-        SGCL_INLINE_HOT value(const slice<const char>& v)
-        : _held(string(v)) {
+        // Any other text, made a string: a piece of a string or another
+        // slice (copied, the whole of a string its own object), a literal
+        // or another array of char (up to its first NUL or its end), a
+        // pointer (up to its NUL, a null one the empty text), a
+        // std::string. One template for them, an exact match for each, so
+        // that a text converts to a value in one step where a value is
+        // copy-initialized ({"title", "Sets"} in an object) and none of
+        // them is ambiguous between the string and the slice it could
+        // also become
+        template<class T>
+        requires detail::OtherText<T>
+        SGCL_INLINE_HOT value(const T& v)
+        : _held(_other_text(v)) {
         }
 
         // A list written as braces holding values, so that one nested
@@ -188,13 +221,37 @@ namespace sgcl::txt {
         // everywhere else in C++.
         value(std::initializer_list<value> items) noexcept;
 
-        value(const vector<value>& items) noexcept;
+        // A list of the values of a container: a vector, a dynamic_array,
+        // a slice or a class of the program's that declares
+        // family::elements<value> (DESIGN 887, 1028), and beside it any
+        // other contiguous values (an array on the stack) as a span. Every
+        // form copies the values into the list, so the container may change
+        // afterwards
+        value(const req::declares<sgcl::family::elements<value>> auto& items) noexcept
+        : value(_values_of(items.as_slice())) {
+        }
+
+        // An expected of such an object, passed whole (value(read_items())),
+        // is taken as its value: copied as the container is; without a value,
+        // bad_expected_access<E> with the error's message, as value(*e) throws
+        // (DESIGN 1079)
+        // (Explicit, unlike the member form: an expected converts to a
+        // value through its own conversion of the value (DESIGN 220), and an
+        // implicit form beside it made `value v = e` ambiguous; DESIGN 1079)
+        template<class B, class E>
+        requires req::declares<B, sgcl::family::elements<value>>
+        explicit value(const expected<B, E>& items)
+        : value(items.value()) {
+        }
+
+        value(span<const value> items) noexcept;
 
         // A char is a byte of UTF-8 and not a small number here, so it is
         // refused rather than quietly written as 65: text is what a piece
-        // of text is. Refused by name, because left out of the numbers
-        // above it took the constructor of bool, and value('A') held
-        // true; a char32_t the same. "A" is the text, int('A') the number.
+        // of text is. No constructor above takes one (the numbers leave it
+        // out, the truth is a bool and nothing else); it is refused by name
+        // so that the refusal says a character is neither a number nor a
+        // truth. A char32_t the same. "A" is the text, int('A') the number.
         value(char) = delete;
         value(char32_t) = delete;
 
@@ -211,13 +268,13 @@ namespace sgcl::txt {
         // nothing, false, a number that is nought, text with no
         // characters and a list or a mapping with no elements are all
         // false, and everything else is true.
-        bool truthy() const noexcept;
+        SGCL_API bool truthy() const noexcept;
 
         // The value a name stands for inside this one, or null where
         // this is not a mapping or holds no such name. A pointer and not
         // an optional: what comes back lives in the mapping and is not
         // copied, and a template asks this once per field of every row.
-        const value* find(const string& name) const noexcept;
+        const value* find(string_view name) const noexcept;
 
         // The n-th element of a list, or null
         const value* at(size_t index) const noexcept;
@@ -238,16 +295,16 @@ namespace sgcl::txt {
         // that is total and still honours the column the template asked
         // for. Nothing here is a second implementation of anything:
         // every alternative goes to detail::write_one.
-        void write(format_sink& out, const format_spec& spec,
+        SGCL_API void write(format_sink& out, const format_spec& spec,
                    std::string_view nested = {}) const noexcept;
 
         // The same as a string, with no specification: what a pipeline
         // function is given when it wants characters (a conversion of
         // any value, hence to_string: json's as_string() is the string a
         // string node holds, and nothing for any other)
-        string to_string() const;
+        SGCL_API string to_string() const;
 
-        friend struct detail::value_reach;
+        friend struct detail::ValueReach;
 
     protected:
         // What the two classes below reach for. A mapping is built by
@@ -255,11 +312,30 @@ namespace sgcl::txt {
         // world's.
         void _become_object() noexcept;
 
-        detail::value_object* _as_object() noexcept;
+        detail::ValueObject* _as_object() noexcept;
 
     private:
+        // The span over a container's slice, which lives to the end of the
+        // delegating constructor's call that reads it
+        SGCL_INLINE_HOT static span<const value> _values_of(const slice<const value>& all) noexcept {
+            return span<const value>(all.data(), all.size());
+        }
+
+        // A text slice by string's constructor from it (the whole of a
+        // string the same object, a piece copied); any other text by the
+        // string constructor of its kind (an array up to its first NUL or
+        // its end, a pointer up to its NUL, a null one the empty text)
+        template<class T>
+        SGCL_INLINE_HOT static string _other_text(const T& v) {
+            if constexpr (std::is_convertible_v<const T&, string_slice>) {
+                return string(string_slice(v));
+            } else {
+                return string(v);
+            }
+        }
+
         variant<monostate, bool, long long, double, string,
-                tracked_ptr<detail::value_list>, tracked_ptr<detail::value_object>> _held;
+                tracked_ptr<detail::ValueList>, tracked_ptr<detail::ValueObject>> _held;
     };
 
     namespace detail {
@@ -268,17 +344,17 @@ namespace sgcl::txt {
         // the pages these are allocated from hold nothing else: a
         // template walking a list of rows touches them one after another
         // and they lie together.
-        struct value_list {
+        struct ValueList {
             vector<value> items;
 
-            value_list() = default;
+            ValueList() = default;
 
-            SGCL_INLINE_HOT explicit value_list(std::initializer_list<value> il) noexcept
+            SGCL_INLINE_HOT explicit ValueList(std::initializer_list<value> il) noexcept
             : items(il) {
             }
 
-            SGCL_INLINE_HOT explicit value_list(const vector<value>& v) noexcept
-            : items(v) {
+            SGCL_INLINE_HOT explicit ValueList(span<const value> v) noexcept
+            : items(v.begin(), v.end()) {
             }
         };
 
@@ -286,16 +362,12 @@ namespace sgcl::txt {
         // walks a mapping must write the same page twice running, and
         // the order the caller wrote is the only one anybody can
         // predict.
-        struct value_object {
+        struct ValueObject {
             ordered_map<string, value> fields;
 
-            value_object() = default;
+            ValueObject() = default;
 
-            explicit value_object(std::initializer_list<pair<string, value>> il) noexcept {
-                for (auto& f : il) {
-                    fields.insert_or_assign(f.first, f.second);
-                }
-            }
+            SGCL_API explicit ValueObject(std::initializer_list<pair<string, value>> il) noexcept;
         };
     }
 
@@ -316,16 +388,32 @@ namespace sgcl::txt {
         : value(items) {
         }
 
-        SGCL_INLINE_HOT explicit list(const vector<value>& items) noexcept
+        // The values of a container, copied (value's constructor of a
+        // container: the family form and the span)
+        explicit list(const req::declares<sgcl::family::elements<value>> auto& items) noexcept
+        : value(items) {
+        }
+
+        // An expected of such an object, passed whole (list(read_items())), is
+        // taken as its value: copied as the container is; without a value,
+        // bad_expected_access<E> with the error's message, as list(*e) throws
+        // (DESIGN 1079)
+        template<class B, class E>
+        requires req::declares<B, sgcl::family::elements<value>>
+        explicit list(const expected<B, E>& items)
+        : list(items.value()) {
+        }
+
+        SGCL_INLINE_HOT explicit list(span<const value> items) noexcept
         : value(items) {
         }
     };
 
     class object : public value {
     public:
-        object() noexcept;
+        SGCL_API object() noexcept;
 
-        object(std::initializer_list<pair<string, value>> fields) noexcept;
+        SGCL_API object(std::initializer_list<pair<string, value>> fields) noexcept;
 
         // Built a field at a time, for a mapping whose names are not
         // known where the program is written
@@ -337,13 +425,24 @@ namespace sgcl::txt {
     // A byte offset alone is no use to a person looking at a file, so the
     // line and the column come with it, both counted from one.
     //--------------------------------------------------------------------
-    class stencil_error {
+    class SGCL_TYPE_VISIBLE stencil_error {
     public:
+        using families = sgcl::families<sgcl::family::error>;
         SGCL_INLINE_HOT stencil_error(size_t offset, size_t line, size_t column, const char* reason) noexcept
         : _offset(offset)
         , _line(line)
         , _column(column)
         , _reason(reason) {
+        }
+
+        // The same in a file of a set (stencil_set): its name
+        SGCL_INLINE_HOT stencil_error(size_t offset, size_t line, size_t column, const char* reason,
+                                      const string& file) noexcept
+        : _offset(offset)
+        , _line(line)
+        , _column(column)
+        , _reason(reason)
+        , _file(file) {
         }
 
         // The byte the reading stopped on
@@ -364,11 +463,20 @@ namespace sgcl::txt {
             return string(_reason);
         }
 
+        // The name of the file of a set the place is in; empty for a
+        // template of its own and for a limit of a render
+        SGCL_INLINE_HOT const string& file() const noexcept {
+            return _file;
+        }
+
     private:
+        friend struct detail::StencilSetAccess;
+
         size_t _offset;
         size_t _line;
         size_t _column;
         const char* _reason;
+        string _file;
     };
 
     //--------------------------------------------------------------------
@@ -382,10 +490,10 @@ namespace sgcl::txt {
     // room it was given writes one step again, so a function may be
     // called twice for the same field; nothing else depends on it.
     //--------------------------------------------------------------------
-    using stencil_function = function<value(const value&, slice<const value>)>;
+    using stencil_function = function<value(const value&, span<const value>)>;
 
     namespace detail {
-        string escape_html_text(const string& text);
+        SGCL_API string escape_html_text(const string& text);
     }
 
     // The names a template may call. Built with the six that are always
@@ -395,7 +503,7 @@ namespace sgcl::txt {
     // where a word was wanted.
     class stencil_functions {
     public:
-        stencil_functions() noexcept;
+        SGCL_API stencil_functions() noexcept;
 
         // Replaces a name already there, which is how a caller overrides
         // one of the six.
@@ -415,14 +523,14 @@ namespace sgcl::txt {
             _named.insert_or_assign(name, std::move(fn));
         }
 
-        SGCL_INLINE_HOT const stencil_function* find(const string& name) const noexcept {
+        SGCL_INLINE_HOT const stencil_function* find(string_view name) const noexcept {
             auto i = _named.find(name);
             return i == _named.end() ? nullptr : &i->second;
         }
 
         // The six that are always there, shared by every template that
         // does not ask for a table of its own
-        static const stencil_functions& builtin() noexcept;
+        SGCL_API static const stencil_functions& builtin() noexcept;
 
     private:
         ordered_map<string, stencil_function> _named;
@@ -441,7 +549,7 @@ namespace sgcl::txt {
         // a step carries a target and the walk is a program counter
         // rather than a loop over parts.
         //----------------------------------------------------------------
-        enum class stencil_op : uint8_t {
+        enum class StencilOp : uint8_t {
             text,       // write the run of source at [a, a + b)
             write,      // work out expression a, write it
             branch,     // work out expression a; if it is false, go to b
@@ -452,10 +560,16 @@ namespace sgcl::txt {
             repeat,     // one element on; if there is one, go back to b
             escaped,    // work out expression a, write it through the escaper, b its context (html_stencil)
             extra,      // write the run of the stencil's own text at [a, a + b) (html_stencil's rewritten text)
+            call,       // run the template of call b with expression a as its dot (NoExpr: nothing)
+            ret,        // the end of a template: back to the step after its call
+            nonce,      // html_stencil: ` nonce="…"` where a render was given a nonce, nothing otherwise
         };
 
-        struct stencil_step {
-            stencil_op op = stencil_op::text;
+        // The expression of a call that was written none ({{ template "x" }})
+        inline constexpr uint32_t NoExpr = UINT32_MAX;
+
+        struct StencilStep {
+            StencilOp op = StencilOp::text;
             uint32_t a = 0;
             uint32_t b = 0;
         };
@@ -463,7 +577,7 @@ namespace sgcl::txt {
         // One thing a field asks for: a path, possibly from the root,
         // possibly a literal, then the functions it is piped through,
         // then how it is to be written.
-        struct stencil_expr {
+        struct StencilExpr {
             enum class origin : uint8_t { dot, root, literal };
 
             origin from = origin::dot;
@@ -489,7 +603,7 @@ namespace sgcl::txt {
         // on the stack and out of the allocator.
         inline constexpr size_t MaxArgs = 8;
 
-        struct stencil_stage {
+        struct StencilStage {
             uint32_t fn = 0;            // which of the resolved functions
             uint32_t args_at = 0;       // the first of its arguments
             uint32_t args_size = 0;
@@ -501,7 +615,7 @@ namespace sgcl::txt {
 
         // How an html_stencil writes a value where the HTML around it says:
         // the value, the field's specification and the context of the step
-        using stencil_escaper = void (*)(format_sink& out, const value& v, const format_spec& spec,
+        using StencilEscaper = void (*)(format_sink& out, const value& v, const format_spec& spec,
                                          std::string_view nested, uint32_t context);
 
         // One open loop: what it walks, where it has got to, and what
@@ -509,13 +623,63 @@ namespace sgcl::txt {
         // walk because the walk is now handed its room instead of
         // standing on it, and the two callers that hand it over have to
         // be able to name the type.
-        struct stencil_frame {
-            const value_list* items = nullptr;
-            const value_object* fields = nullptr;
-            decltype(std::declval<const value_object&>().fields.begin()) it {};
+        struct StencilFrame {
+            const ValueList* items = nullptr;
+            const ValueObject* fields = nullptr;
+            decltype(std::declval<const ValueObject&>().fields.begin()) it {};
             size_t index = 0;
             size_t mark = 0;
         };
+    }
+
+    //--------------------------------------------------------------------
+    // How much one render may make and do. A template the program wrote
+    // is code and is rendered with render(data), unbounded; one read from
+    // outside the program is rendered with these, because its words can
+    // ask for far more than its size: a range inside a range over the same
+    // list writes the list's size to the power of the nesting, and a field
+    // of width 65535 in a loop writes that much every turn. A render past
+    // either limit stops and answers a stencil_error, without making the
+    // rest of the page.
+    //--------------------------------------------------------------------
+    struct stencil_options {
+        size_t max_output = size_t(16) << 20;      // the bytes of the page: 16 MiB
+        uint64_t max_steps = uint64_t(1) << 24;    // the steps walked (a text, a field, a test, a turn of a loop, a call)
+        size_t max_depth = 256;                    // the templates called inside one another ({{ template }})
+    };
+
+    namespace detail {
+        // What a bounded render has left, and why it stopped
+        struct StencilBudget {
+            size_t max_output;
+            uint64_t max_steps;
+            const char* why = nullptr;
+            size_t max_depth = 256;
+            std::string_view nonce;   // html_stencil: written into its own <script> and <style> tags
+        };
+
+        // The bytes an escaper (html_stencil's) may still write in a
+        // bounded render, set by the walk around each escaped step: past
+        // them it stops making the value's text, which escaping makes
+        // longer still, and counts one byte more than it may, so the walk
+        // reports max_output. Unbounded (-1) everywhere else
+        SGCL_API extern thread_local constinit size_t stencil_escape_room;
+
+        struct StencilEscapeRoom {
+            explicit StencilEscapeRoom(size_t room) noexcept {
+                stencil_escape_room = room;
+            }
+            ~StencilEscapeRoom() {
+                stencil_escape_room = size_t(-1);
+            }
+            StencilEscapeRoom(const StencilEscapeRoom&) = delete;
+            StencilEscapeRoom& operator=(const StencilEscapeRoom&) = delete;
+        };
+    }
+
+    namespace detail {
+        // A stencil's program (stencil::_s)
+        struct StencilState;   // src/txt/stencil_state.h (the library's alone)
     }
 
     //--------------------------------------------------------------------
@@ -527,18 +691,25 @@ namespace sgcl::txt {
     // no characters, and every run of literal text in the page is then a
     // pair of offsets into it and is written out whole.
     //--------------------------------------------------------------------
-    class stencil {
+    class stencil
+    : public mixin::renderer<stencil> {
     public:
-        stencil() = default;
+        using families = sgcl::families<family::renderer>;
+
+        SGCL_API stencil() noexcept;
+
+        // A copy shares the program, which never changes once read; a move
+        // is a copy, so a stencil moved from renders as it did (DESIGN 408:
+        // still one to render), never a missing state
+        stencil(const stencil&) noexcept = default;
+        stencil& operator=(const stencil&) noexcept = default;
 
         // The common call, with the six built-in functions and nothing
         // else. What comes back where the source is not a template is the
         // error: where and why the reading stopped. (The built-in
         // functions are copied without a throw, so nothing here throws;
         // a table of the program's is copied with its callables'.)
-        SGCL_INLINE_HOT static expected<stencil, stencil_error> parse(const string& source) noexcept {
-            return parse(source, stencil_functions::builtin());
-        }
+        SGCL_API static expected<stencil, stencil_error> parse(const string& source) noexcept;
 
         // The whole of it. The template copies the functions of the
         // table it calls into a table of its own, so `functions` need
@@ -559,81 +730,86 @@ namespace sgcl::txt {
         : stencil(parse(source, functions).value()) {
         }
 
-        // Whether a source is a template at all, with nothing kept. For
-        // a program that reads a directory of them at startup and wants
-        // to say which one is broken before it needs any of them.
-        SGCL_INLINE_HOT static bool parses(const string& source) noexcept {
-            return parse(source).has_value();
-        }
+        // parses(source), whether a source is a template at all: from
+        // mixin::renderer
 
-        string render(const value& data) const;
+        SGCL_API string render(const value& data) const;
+
+        // A value of the program through a view of its type
+        // (mapper_view<T>() for its default view): a record a mapping of
+        // the view's readable entries, every value under it data of the
+        // template; made into a value, then rendered. logic_error when the
+        // program's code the walk runs changes what holds the element being
+        // read (a vector or a deque grown or shifted, an optional emptied, a
+        // variant's alternative, a hashed container's count). A getter's
+        // value that is not plain is walked where it lies when the getter
+        // made it, else from a copy the walk holds (the getter called once
+        // more), the place it gave looked at first; a record reached again
+        // on the way down (a pointer, a getter's reference) is the mapping
+        // made for it, the value put inside itself ("..."). What it does not
+        // catch: an entry erased by its own code, an erase and an
+        // insert that leave a vector's count and first element as they were,
+        // the program's own sequence type whose begin(), size() or iterator
+        // changes what holds it, and a getter returning a reference to an
+        // object that cannot be copied, below a holder the walk does not
+        // note (read across the program's code; core's mark lifts it)
+        template<class T>
+        string render(const T& data, const mapper_view<T>& view) const;
 
         // The same into room the caller lends: what fits is written and
         // the whole size comes back, whether or not it fitted, so a
         // caller may ask with an empty buffer and then size one. The
         // same contract format_to has.
-        size_t render_to(const slice<char>& buffer, const value& data) const;
+        SGCL_API size_t render_to(span<char> buffer, const value& data) const;
+
+        // The same within the options' limits: the page (or its size), or
+        // a stencil_error saying which limit the render reached. Its
+        // offset is 0 and its line and column 1: the limit is the whole
+        // render's and not a place in the source. Of render_to's buffer,
+        // the page up to and including the step that passed a limit has
+        // been written as far as the buffer holds, which may be more than
+        // max_output bytes
+        SGCL_API expected<string, stencil_error> render(const value& data, const stencil_options& options) const;
+
+        SGCL_API expected<size_t, stencil_error> render_to(span<char> buffer, const value& data,
+                                                  const stencil_options& options) const;
 
         // How many steps the source came to — nothing a program needs,
         // and what a test asks to know that a page of text is one step
         // and not four hundred
-        SGCL_INLINE_HOT size_t steps() const noexcept {
-            return _steps.size();
-        }
+        SGCL_API size_t steps() const noexcept;
 
-        SGCL_INLINE_HOT const string& source() const noexcept {
-            return _source;
-        }
+        SGCL_API const string& source() const noexcept;
 
     private:
-        friend struct detail::StencilParser;
+        friend struct detail::StencilReader;
         friend struct detail::HtmlStencilBuilder;
+        friend struct detail::StencilSetAccess;
 
-        // How deep the blocks may go before the walk's bookkeeping stops
-        // fitting on the stack of _run
-        static constexpr size_t InlineDepth = 4;
-
-        void _run(growing_sink& room, const value& data) const;
-
-        // The deep road, which is a call of its own and not a branch
-        // inside _run: three managed vectors declared where _run can see
-        // them are three objects built and unbuilt on the frame of every
-        // render, including the pages — nearly all of them — that never
-        // reach this at all.
-        SGCL_NOINLINE void _run_deep(growing_sink& room, const value& data) const;
-
-        // The walk itself, over room somebody else is standing on
-        void _walk(growing_sink& room, const value& data, const value** dots,
-                   detail::stencil_frame* frames, value* owned) const;
-
-        const value* _resolve(const detail::stencil_expr& e, const value* dot,
+        SGCL_API const value* _resolve(const detail::StencilExpr& e, const value* dot,
                               const value* root) const noexcept;
 
-        value _eval(const detail::stencil_expr& e, const value* dot, const value* root) const;
+        SGCL_API value _eval(const detail::StencilExpr& e, const value* dot, const value* root) const;
 
-        // The program is written once, at its size, from the scratch the
-        // parse builds it in (detail::StencilParser::scratch): growing these
-        // vectors a step at a time left a managed buffer behind at every
-        // doubling, seven of the thirteen objects a small template made
-        string _source;
-        vector<detail::stencil_step> _steps;
-        vector<detail::stencil_expr> _exprs;
-        vector<detail::stencil_stage> _stages;
-        vector<detail::stencil_expr> _args;
-        vector<string> _names;
-        vector<value> _literals;
-        vector<stencil_function> _functions;
-        // html_stencil's: the text it rewrote (comments dropped, a lone
-        // < escaped) and how it writes a value; empty and null for a
-        // stencil, whose walk never meets the two steps that read them
-        string _extra;
-        detail::stencil_escaper _escaper = nullptr;
-        // How deep the blocks go, worked out where the source is read.
-        // A render keeps one frame and one value per open block and
-        // reserves both to this before it starts, so nothing it holds a
-        // pointer into can move under it and no render allocates for its
-        // own bookkeeping at all.
-        uint32_t _depth = 0;
+        // The handle's word, for the atomics (core/detail/handle_word.h)
+        friend struct sgcl::detail::HandleWord;
+
+        SGCL_INLINE_HOT stencil(sgcl::detail::FromWord, const tracked_ptr<detail::StencilState>& w) noexcept
+        : _s(w) {
+        }
+
+        SGCL_INLINE_HOT tracked_ptr<detail::StencilState>& _handle_word() noexcept {
+            return _s;
+        }
+
+        SGCL_INLINE_HOT const tracked_ptr<detail::StencilState>& _handle_word() const noexcept {
+            return _s;
+        }
+
+        // The program read from the source, in the library (DESIGN 571:
+        // detail::StencilState, src/txt/stencil_state.h): one word, shared
+        // by the copies, as the template never changes once read
+        tracked_ptr<detail::StencilState> _s;
     };
 }
 
@@ -641,34 +817,42 @@ namespace sgcl::txt {
 // The value, whose compound halves could not be defined until the two
 // structs they point at were
 //------------------------------------------------------------------------------
-namespace sgcl::txt {
-    SGCL_INLINE_HOT value::value(std::initializer_list<value> items) noexcept
-    : _held(make_tracked<detail::value_list>(items)) {
+namespace sgcl::inline v1::txt {
+    namespace detail {
+        // A value of the program as a value of a template: numbers, texts
+        // and truths as they are, an enum by its entry's names, an optional
+        // or a pointer its value or nothing, a container a list, a map and
+        // a record a mapping (a record through the views in force, a record
+        // of one value its value form), a variant its alternative; json and
+        // what has no text nothing. Bounded by the depth, past which (a
+        // cycle) nothing
+        SGCL_API value viewed_value(const void* p, const sgcl::detail::ValueOps* ops, sgcl::detail::CallView call);
     }
 
-    SGCL_INLINE_HOT value::value(const vector<value>& items) noexcept
-    : _held(make_tracked<detail::value_list>(items)) {
+    template<class T>
+    string stencil::render(const T& data, const mapper_view<T>& view) const {
+        return render(detail::viewed_value(std::addressof(data), sgcl::detail::value_ops<T>(), sgcl::detail::MapperAccess::call(view)));
+    }
+
+    SGCL_INLINE_HOT value::value(std::initializer_list<value> items) noexcept
+    : _held(make_tracked<detail::ValueList>(items)) {
+    }
+
+    SGCL_INLINE_HOT value::value(span<const value> items) noexcept
+    : _held(make_tracked<detail::ValueList>(items)) {
     }
 
     SGCL_INLINE_HOT void value::_become_object() noexcept {
-        _held = make_tracked<detail::value_object>();
+        _held = make_tracked<detail::ValueObject>();
     }
 
-    SGCL_INLINE_HOT detail::value_object* value::_as_object() noexcept {
-        auto o = get_if<tracked_ptr<detail::value_object>>(&_held);
+    SGCL_INLINE_HOT detail::ValueObject* value::_as_object() noexcept {
+        auto o = get_if<tracked_ptr<detail::ValueObject>>(&_held);
         return o ? o->get() : nullptr;
     }
 
     SGCL_INLINE_HOT object::object() noexcept {
         _become_object();
-    }
-
-    inline object::object(std::initializer_list<pair<string, value>> fields) noexcept {
-        _become_object();
-        auto o = _as_object();
-        for (auto& f : fields) {
-            o->fields.insert_or_assign(f.first, f.second);
-        }
     }
 
     SGCL_INLINE_HOT void object::set(const string& name, const value& v) noexcept {
@@ -678,33 +862,17 @@ namespace sgcl::txt {
     }
 
     SGCL_INLINE_HOT size_t value::size() const noexcept {
-        if (auto l = get_if<tracked_ptr<detail::value_list>>(&_held)) {
+        if (auto l = get_if<tracked_ptr<detail::ValueList>>(&_held)) {
             return (*l) ? (*l)->items.size() : 0;
         }
-        if (auto o = get_if<tracked_ptr<detail::value_object>>(&_held)) {
+        if (auto o = get_if<tracked_ptr<detail::ValueObject>>(&_held)) {
             return (*o) ? (*o)->fields.size() : 0;
         }
         return 0;
     }
 
-    inline bool value::truthy() const noexcept {
-        switch (kind()) {
-            case value_kind::none:    return false;
-            case value_kind::boolean: return *get_if<bool>(&_held);
-            case value_kind::integer: return *get_if<long long>(&_held) != 0;
-            case value_kind::real: {
-                double d = *get_if<double>(&_held);
-                return d != 0.0;
-            }
-            case value_kind::text:    return !get_if<string>(&_held)->empty();
-            case value_kind::list:
-            case value_kind::object:  return size() != 0;
-        }
-        return false;
-    }
-
-    SGCL_INLINE_HOT const value* value::find(const string& name) const noexcept {
-        auto o = get_if<tracked_ptr<detail::value_object>>(&_held);
+    SGCL_INLINE_HOT const value* value::find(string_view name) const noexcept {
+        auto o = get_if<tracked_ptr<detail::ValueObject>>(&_held);
         if (!o || !*o) {
             return nullptr;
         }
@@ -713,7 +881,7 @@ namespace sgcl::txt {
     }
 
     SGCL_INLINE_HOT const value* value::at(size_t index) const noexcept {
-        auto l = get_if<tracked_ptr<detail::value_list>>(&_held);
+        auto l = get_if<tracked_ptr<detail::ValueList>>(&_held);
         if (!l || !*l || index >= (*l)->items.size()) {
             return nullptr;
         }
@@ -725,7 +893,7 @@ namespace sgcl::txt {
 // How a value is written, which is the whole of this header's claim to
 // live in txt: every road below ends in detail::write_one of format.h
 //------------------------------------------------------------------------------
-namespace sgcl::txt {
+namespace sgcl::inline v1::txt {
     namespace detail {
         // One alternative written with the specification the template
         // gave, or — where that type refuses it — with as much of it as
@@ -784,10 +952,13 @@ namespace sgcl::txt {
         //
         // So it counts, and past this it writes an ellipsis and returns,
         // which keeps a page total the way every other refusal here
-        // does. Sixty-four is past any data a template is written for
-        // and far short of what a stack holds: each level is four frames
-        // and a few hundred bytes, so the whole of it is under a tenth
-        // of the smallest stack this library runs on.
+        // does. Sixty-four is past any data a template is written for.
+        // It is not short of every stack: a level of text takes about
+        // 350 bytes optimized and 1.4 KB without optimisation, so the
+        // whole of it is 25 KB and 94 KB (of a thread's 128 KB). So a
+        // level below the outermost one also asks the stack the thread
+        // has left, and where it is under the library's reserve it is
+        // the ellipsis as one past sixty-four is (DESIGN 1625).
         //
         // Only the two compound alternatives count themselves. A number
         // or a name cannot hold anything, so nothing on the common road
@@ -800,22 +971,26 @@ namespace sgcl::txt {
         // one of its own ancestors, and if it is, it is the ellipsis: a
         // ring is cut where it closes, one level below the value that
         // begins it, whatever its breadth. The answer depends on the path
-        // alone and not on what was written before — a field with a width
-        // writes its body twice when it runs off its room, and the two
-        // must be one text. What the ordinary value pays is a word stored
+        // and on where the level's frame lies, never on what was written
+        // before: a field with a width that runs off its room writes its
+        // body again from the same frame, and the two are one text. A
+        // writer that writes a value again from a deeper frame (format and
+        // value::to_string write a long text twice, the second pass a call
+        // deeper: detail::write_counted) writes it once more where the
+        // second pass counts otherwise than the first, so its result is one
+        // pass's whole text. What the ordinary value pays is a word stored
         // and a comparison with each value above it, which for data a
         // template is written for is two or three.
         inline constexpr unsigned MaxValueDepth = 64;
 
-        inline thread_local unsigned value_depth = 0;
-        inline thread_local const void* value_path[MaxValueDepth + 1] = {};
+        SGCL_API extern thread_local constinit unsigned value_depth;
 
-        struct value_step {
-            SGCL_INLINE_HOT explicit value_step(const void* held) noexcept
+        struct ValueStep {
+            SGCL_INLINE_HOT explicit ValueStep(const void* held) noexcept
             : _ok(_enter(held)) {
             }
 
-            SGCL_INLINE_HOT ~value_step() {
+            SGCL_INLINE_HOT ~ValueStep() {
                 --value_depth;
             }
 
@@ -824,19 +999,7 @@ namespace sgcl::txt {
             }
 
         private:
-            static bool _enter(const void* held) noexcept {
-                unsigned depth = ++value_depth;
-                if (depth > MaxValueDepth) [[unlikely]] {
-                    return false;
-                }
-                for (unsigned k = 1; k < depth; ++k) {
-                    if (value_path[k] == held) [[unlikely]] {
-                        return false;                // its own ancestor: a ring
-                    }
-                }
-                value_path[depth] = held;
-                return true;
-            }
+            SGCL_API static bool _enter(const void* held) noexcept;
 
             bool _ok;
         };
@@ -883,114 +1046,6 @@ namespace sgcl::txt {
     struct formatter<object> : formatter<value> {
     };
 
-    inline void value::write(format_sink& out, const format_spec& spec,
-                             std::string_view nested) const noexcept {
-        switch (kind()) {
-            case value_kind::none:
-                // Nothing, and not the word "none": a template writing a
-                // name the data does not carry should leave a hole in
-                // the page and not a word the reader has to wonder at.
-                // The field is still filled, so a column stays a column.
-                detail::write_as(out, std::string_view{}, spec, nested);
-                return;
-            case value_kind::boolean:
-                detail::write_as(out, *get_if<bool>(&_held), spec, nested);
-                return;
-            case value_kind::integer: {
-                long long n = *get_if<long long>(&_held);
-                if (spec.type == 'c') {
-                    // A code point here and not a byte, which is the one
-                    // place a template parts company with a pattern and
-                    // has to. {:c} of format.h narrows to a char, and
-                    // over a number no char holds it throws — the value
-                    // being what is wrong, not the pattern, and a
-                    // pattern's caller is there to catch it. A template
-                    // has no such caller: the number comes from the data
-                    // and the letter from a file somebody edited, so the
-                    // page would be lost to a pair of inputs that never
-                    // met until it was rendered. And narrowing is wrong
-                    // here besides — this module's text is UTF-8 and
-                    // value(char) is refused for that very reason, so
-                    // {:c} of 233 must be é and not the byte 0xE9, which
-                    // is not a character at all.
-                    //
-                    // So the number is a code point, written as the
-                    // bytes it takes, and a number that is no code point
-                    // — negative, past U+10FFFF, or one of the surrogates
-                    // — drops the letter and keeps the field, which is
-                    // what every other specification a value will not
-                    // take already does above.
-                    if (n >= 0 && n <= 0x10FFFF && (n < 0xD800 || n > 0xDFFF)) {
-                        detail::write_as(out, char32_t(n), spec, nested);
-                        return;
-                    }
-                    format_spec plain = spec;
-                    plain.type = 0;
-                    detail::write_as(out, n, plain, nested);
-                    return;
-                }
-                detail::write_as(out, n, spec, nested);
-                return;
-            }
-            case value_kind::real:
-                detail::write_as(out, *get_if<double>(&_held), spec, nested);
-                return;
-            case value_kind::text:
-                detail::write_as(out, get_if<string>(&_held)->view(), spec, nested);
-                return;
-            case value_kind::list: {
-                auto l = get_if<tracked_ptr<detail::value_list>>(&_held);
-                if (*l) {
-                    // A value may be put inside itself, and then this
-                    // would not come back: the step counts the levels
-                    // and the ellipsis is what stands where the walk
-                    // was stopped
-                    detail::value_step step(l->get());
-                    if (!step) {
-                        detail::write_as(out, std::string_view("..."), spec, nested);
-                        return;
-                    }
-                    detail::write_as(out, (*l)->items, spec, nested);
-                }
-                return;
-            }
-            case value_kind::object: {
-                auto o = get_if<tracked_ptr<detail::value_object>>(&_held);
-                if (*o) {
-                    detail::value_step step(o->get());
-                    if (!step) {
-                        detail::write_as(out, std::string_view("..."), spec, nested);
-                        return;
-                    }
-                    detail::write_as(out, (*o)->fields, spec, nested);
-                }
-                return;
-            }
-        }
-    }
-
-    inline string value::to_string() const {
-        if (auto s = get_if<string>(&_held)) {
-            return *s;                          // the characters as they are, no quotes
-        }
-        if (is_none()) {
-            return string();
-        }
-        char room[256];
-        format_spec spec;
-        format_sink out(room, sizeof room);
-        write(out, spec);
-        if (out.size() <= sizeof room) {
-            return string(room, out.size());
-        }
-        const size_t n = out.size();
-        return sgcl::detail::StringAccess::bounded<string>(n, [&](char* chars) {   // the second pass in place
-            format_sink again(chars, n);
-            write(again, spec);
-            return std::min(again.size(), n);
-        });
-    }
-
     //--------------------------------------------------------------------
     // The functions every template has
     //--------------------------------------------------------------------
@@ -1004,87 +1059,7 @@ namespace sgcl::txt {
         // than a character at a time, which is the lesson the literal
         // runs of a format pattern already taught: most text has no
         // angle bracket in it at all and should cost a copy.
-        inline string escape_html_text(const string& text) {
-            auto v = text.view();
-            // The pass that asks also counts what the entities add (&amp;
-            // four, &lt; and &gt; three, &quot; five, &#39; four), and the
-            // text is written once into a string of that size
-            size_t added = 0;
-            for (char c : v) {
-                added += c == '&' ? 4 : c == '<' || c == '>' ? 3 : c == '"' ? 5 : c == '\'' ? 4 : 0;
-            }
-            if (!added) {
-                return text;
-            }
-            return sgcl::detail::StringAccess::filled<string>(v.size() + added, [&](char* out) {
-                size_t from = 0;
-                auto put = [&](const char* p, size_t n) {
-                    sgcl::detail::copy_bytes(out, p, n);
-                    out += n;
-                };
-                for (size_t i = 0; i < v.size(); ++i) {
-                    std::string_view entity;
-                    switch (v[i]) {
-                        case '&':  entity = "&amp;"; break;
-                        case '<':  entity = "&lt;"; break;
-                        case '>':  entity = "&gt;"; break;
-                        case '"':  entity = "&quot;"; break;
-                        case '\'': entity = "&#39;"; break;
-                        default:   break;
-                    }
-                    if (!entity.empty()) {
-                        put(v.data() + from, i - from);
-                        put(entity.data(), entity.size());
-                        from = i + 1;
-                    }
-                }
-                put(v.data() + from, v.size() - from);
-            });
-        }
-    }
-
-    inline stencil_functions::stencil_functions() noexcept {
-        // The case mappings are the full ones of case.h — "straße"
-        // upper-cases to "STRASSE", and a letter whose mapping depends
-        // on what stands around it is given what stands around it —
-        // because a template has no business knowing a cheaper rule than
-        // the module it lives in.
-        add("upper", [](const value& v, slice<const value>) {
-            return value(to_upper_full(v.to_string()));
-        });
-        add("lower", [](const value& v, slice<const value>) {
-            return value(to_lower_full(v.to_string()));
-        });
-        add("title", [](const value& v, slice<const value>) {
-            return value(to_title(v.to_string()));
-        });
-        add("trim", [](const value& v, slice<const value>) {
-            return value(v.to_string().trim());
-        });
-        add("escape_html", [](const value& v, slice<const value>) {
-            return value(detail::escape_html_text(v.to_string()));
-        });
-        // What to write where there is nothing to write. Empty and not
-        // merely absent, as it is in Go: a name holding nought or no
-        // characters at all takes the default too, which is what makes
-        // {{ count | default "none" }} read the way it looks.
-        add("default", [](const value& v, slice<const value> args) {
-            if (v.truthy() || args.empty()) {
-                return v;
-            }
-            return args[0];
-        });
-    }
-
-    inline const stencil_functions& stencil_functions::builtin() noexcept {
-        // Managed, and held by a root that may live in a global: the
-        // table holds tracked pointers — every function is one — and a
-        // tracked pointer must live on the stack or inside a managed
-        // object, which a function-local static is neither. root_ptr is
-        // what the library has for exactly this, and the table is made
-        // once for the whole program.
-        static root_ptr<stencil_functions> table = make_tracked<stencil_functions>();
-        return *table;
+        SGCL_API string escape_html_text(const string& text);
     }
 
     //--------------------------------------------------------------------
@@ -1099,655 +1074,23 @@ namespace sgcl::txt {
     // every specification, that every name of a function is one the
     // table knows, that every block is closed, that no jump goes
     // nowhere. What is left for the render is only what depends on the
-    // values, which do not exist yet.
+    // values, which do not exist yet. The reader is the library's
+    // (detail::StencilReader, src/txt/stencil_state.h).
     //--------------------------------------------------------------------
     namespace detail {
+        // stencil::parse over the source's bytes wherever they lie (a fuzz
+        // harness reads them from a buffer of exactly their size): bytes are
+        // the bytes of kept, and the steps keep offsets. The reader itself
+        // is the library's (detail::StencilReader, src/txt/stencil_state.h)
         struct StencilParser {
-            const string& src;
-            std::string_view text;
-            const stencil_functions& functions;
-            stencil out;
-            stencil_error why = stencil_error(0, 1, 1, "");
-
-            // The block being read, and the fixing up it is owed
-            struct open_block {
-                enum class kind : uint8_t { branch, loop, with };
-
-                kind what = kind::branch;
-                size_t at = 0;                  // where in the source it was opened
-                size_t cond = size_t(-1);       // the step to be told where to go when its arm ends
-                size_t body = 0;                // where the body of a loop starts
-                bool had_else = false;
-                size_t jumps_from = 0;          // its jumps waiting for the end: jumps[jumps_from...]
-            };
-
-            // What the parse builds the program in, and the blocks still
-            // open: plain memory lent by the thread (detail/lent.h), since
-            // none of it holds a pointer and none of it leaves the parse but
-            // by the one copy of the program at its size. The jumps waiting
-            // for the end of their block are one stack for all the blocks, as
-            // the blocks close in the order they opened backwards.
-            struct scratch {
-                detail::scratch_vector<detail::stencil_step> steps;
-                detail::scratch_vector<detail::stencil_expr> exprs;
-                detail::scratch_vector<detail::stencil_stage> stages;
-                detail::scratch_vector<detail::stencil_expr> args;
-                detail::scratch_vector<open_block> open;
-                detail::scratch_vector<size_t> jumps;
-
-                template<class F>
-                friend void lent_each(scratch& s, F& f) noexcept {
-                    f(s.steps);
-                    f(s.exprs);
-                    f(s.stages);
-                    f(s.args);
-                    f(s.open);
-                    f(s.jumps);
-                }
-            };
-
-            detail::lent<scratch> work{};   // braced, so that the aggregate below names four fields and not ten
-            detail::scratch_vector<detail::stencil_step>& steps = work->steps;
-            detail::scratch_vector<detail::stencil_expr>& exprs = work->exprs;
-            detail::scratch_vector<detail::stencil_stage>& stages = work->stages;
-            detail::scratch_vector<detail::stencil_expr>& args = work->args;
-            detail::scratch_vector<open_block>& open = work->open;
-            detail::scratch_vector<size_t>& jumps = work->jumps;
-            size_t depth = 0;
-
-            // The program, built, copied into the template at its size
-            SGCL_INLINE_HOT void finish() noexcept {
-                out._steps = vector<detail::stencil_step>(steps.begin(), steps.end());
-                out._exprs = vector<detail::stencil_expr>(exprs.begin(), exprs.end());
-                out._stages = vector<detail::stencil_stage>(stages.begin(), stages.end());
-                out._args = vector<detail::stencil_expr>(args.begin(), args.end());
-                out._depth = uint32_t(depth);
-            }
-
-            bool fail(size_t at, const char* reason) noexcept {
-                size_t line = 1;
-                size_t column = 1;
-                for (size_t i = 0; i < at && i < text.size(); ++i) {
-                    if (text[i] == '\n') {
-                        ++line;
-                        column = 1;
-                    } else {
-                        ++column;
-                    }
-                }
-                why = stencil_error(at, line, column, reason);
-                return false;
-            }
-
-            SGCL_INLINE_HOT static bool is_space(char c) noexcept {
-                return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\v' || c == '\f';
-            }
-
-            // A name of the template's own language: what may stand as one
-            // step of a path or as the name of a function. Deliberately
-            // narrow — letters, digits and an underscore — because a name
-            // that may hold anything cannot be told from the syntax around
-            // it, and a mapping whose keys are sentences is reached through
-            // the data and not through a path.
-            SGCL_INLINE_HOT static bool is_name_char(char c) noexcept {
-                return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-                    || (c >= '0' && c <= '9') || c == '_';
-            }
-
-            SGCL_INLINE_HOT void emit(detail::stencil_op op, uint32_t a, uint32_t b) noexcept {
-                detail::stencil_step s;
-                s.op = op;
-                s.a = a;
-                s.b = b;
-                steps.push_back(s);
-            }
-
-            SGCL_INLINE_HOT size_t here() const noexcept {
-                return steps.size();
-            }
-
-            //----------------------------------------------------------------
-            // The pieces of an expression
-            //----------------------------------------------------------------
-            // A run of text in quotes, with the escapes a person writing a
-            // template would expect. The characters are copied out, since
-            // an escape means the value is not a run of the source.
-            bool read_quoted(size_t& at, size_t end, string& made) noexcept {
-                char quote = text[at];
-                ++at;
-                std::string room;
-                while (at < end) {
-                    char c = text[at];
-                    if (c == quote) {
-                        ++at;
-                        made = string(room.data(), room.size());
-                        return true;
-                    }
-                    if (c == '\\' && at + 1 < end) {
-                        char e = text[at + 1];
-                        switch (e) {
-                            case 'n':  room.push_back('\n'); break;
-                            case 't':  room.push_back('\t'); break;
-                            case 'r':  room.push_back('\r'); break;
-                            case '\\': room.push_back('\\'); break;
-                            case '"':  room.push_back('"'); break;
-                            case '\'': room.push_back('\''); break;
-                            default:   return fail(at, "an escape nobody knows");
-                        }
-                        at += 2;
-                        continue;
-                    }
-                    room.push_back(c);
-                    ++at;
-                }
-                return fail(at, "the text is not closed");
-            }
-
-            // One operand: a literal, or a path from the dot or from the
-            // root. What is not one of those is refused here rather than
-            // read as a name and found missing at render, when whoever
-            // could fix it is no longer looking.
-            bool read_operand(size_t& at, size_t end, detail::stencil_expr& e) noexcept {
-                while (at < end && is_space(text[at])) {
-                    ++at;
-                }
-                if (at >= end) {
-                    return fail(at, "a value was expected");
-                }
-                char c = text[at];
-                if (c == '"' || c == '\'') {
-                    string made;
-                    if (!read_quoted(at, end, made)) {
-                        return false;
-                    }
-                    e.from = detail::stencil_expr::origin::literal;
-                    e.lit = uint32_t(out._literals.size());
-                    out._literals.push_back(value(made));
-                    return true;
-                }
-                if (c == '-' || (c >= '0' && c <= '9')) {
-                    size_t from = at;
-                    if (text[at] == '-') {
-                        ++at;
-                    }
-                    bool real = false;
-                    while (at < end && ((text[at] >= '0' && text[at] <= '9') || text[at] == '.'
-                                        || text[at] == 'e' || text[at] == 'E'
-                                        || ((text[at] == '-' || text[at] == '+') && at > from
-                                            && (text[at - 1] == 'e' || text[at - 1] == 'E')))) {
-                        real = real || text[at] == '.' || text[at] == 'e' || text[at] == 'E';
-                        ++at;
-                    }
-                    auto number = text.substr(from, at - from);
-                    value made;
-                    if (real) {
-                        double d = 0;
-                        auto r = std::from_chars(number.data(), number.data() + number.size(), d);
-                        if (r.ec != std::errc() || r.ptr != number.data() + number.size()) {
-                            return fail(from, "that is not a number");
-                        }
-                        made = value(d);
-                    } else {
-                        long long v = 0;
-                        auto r = std::from_chars(number.data(), number.data() + number.size(), v);
-                        if (r.ec != std::errc() || r.ptr != number.data() + number.size()) {
-                            return fail(from, "that is not a number");
-                        }
-                        made = value(v);
-                    }
-                    e.from = detail::stencil_expr::origin::literal;
-                    e.lit = uint32_t(out._literals.size());
-                    out._literals.push_back(made);
-                    return true;
-                }
-                // A path. `$` starts at the root of the data whatever block
-                // it stands in, which is the only way out of a range; a
-                // leading dot is the element being walked, and so is a name
-                // with no dot before it — the shorthand this has that Go
-                // does not, where a bare name is a function call.
-                if (c == '$') {
-                    e.from = detail::stencil_expr::origin::root;
-                    ++at;
-                } else {
-                    e.from = detail::stencil_expr::origin::dot;
-                    if (c == '.') {
-                        // `.` alone is the element itself
-                        if (at + 1 >= end || !is_name_char(text[at + 1])) {
-                            ++at;
-                            e.path_at = uint32_t(out._names.size());
-                            e.path_size = 0;
-                            return true;
-                        }
-                    }
-                }
-                e.path_at = uint32_t(out._names.size());
-                e.path_size = 0;
-                bool first = true;
-                while (at < end) {
-                    if (text[at] == '.') {
-                        ++at;
-                    } else if (!first) {
-                        break;
-                    }
-                    if (at >= end || !is_name_char(text[at])) {
-                        if (first && e.from == detail::stencil_expr::origin::root) {
-                            return true;            // `$` alone is the whole of the data
-                        }
-                        return fail(at, "a name was expected after the dot");
-                    }
-                    size_t from = at;
-                    while (at < end && is_name_char(text[at])) {
-                        ++at;
-                    }
-                    out._names.push_back(string(text.data() + from, at - from));
-                    ++e.path_size;
-                    first = false;
-                    if (at >= end || text[at] != '.') {
-                        break;
-                    }
-                }
-                if (!e.path_size && e.from == detail::stencil_expr::origin::dot) {
-                    return fail(at, "a value was expected");
-                }
-                return true;
-            }
-
-            // A whole field: an operand, the functions it is piped through,
-            // and — where one is allowed — the specification after the
-            // colon, which is read by format.h's own reader and by nothing
-            // written here.
-            bool read_expr(size_t from, size_t to, uint32_t& made, bool spec_allowed) {
-                detail::stencil_expr e;
-                size_t body_end = to;
-                if (spec_allowed) {
-                    // The first colon standing outside quotes ends the
-                    // expression: neither a path nor the name of a function
-                    // may hold one, and a literal that does is in quotes,
-                    // which this walks past.
-                    char quote = 0;
-                    for (size_t i = from; i < to; ++i) {
-                        char c = text[i];
-                        if (quote) {
-                            if (c == '\\') {
-                                ++i;
-                            } else if (c == quote) {
-                                quote = 0;
-                            }
-                            continue;
-                        }
-                        if (c == '"' || c == '\'') {
-                            quote = c;
-                            continue;
-                        }
-                        if (c == ':') {
-                            body_end = i;
-                            break;
-                        }
-                    }
-                }
-                size_t at = from;
-                if (!read_operand(at, body_end, e)) {
-                    return false;
-                }
-                e.pipe_at = uint32_t(stages.size());
-                e.pipe_size = 0;
-                for (;;) {
-                    while (at < body_end && is_space(text[at])) {
-                        ++at;
-                    }
-                    if (at >= body_end) {
-                        break;
-                    }
-                    if (text[at] != '|') {
-                        return fail(at, "a bar was expected between a value and a function");
-                    }
-                    ++at;
-                    while (at < body_end && is_space(text[at])) {
-                        ++at;
-                    }
-                    size_t name_from = at;
-                    while (at < body_end && is_name_char(text[at])) {
-                        ++at;
-                    }
-                    if (at == name_from) {
-                        return fail(at, "the name of a function was expected");
-                    }
-                    string name(text.data() + name_from, at - name_from);
-                    auto fn = functions.find(name);
-                    if (!fn) {
-                        // Found here and not at render, so that a template
-                        // calling a function nobody wrote is a thing the
-                        // program learns when it reads the file
-                        return fail(name_from, "no function of that name");
-                    }
-                    detail::stencil_stage stage;
-                    stage.fn = uint32_t(out._functions.size());
-                    stage.name_at = uint32_t(name_from);
-                    stage.name_size = uint32_t(at - name_from);
-                    out._functions.push_back(*fn);
-                    stage.args_at = uint32_t(args.size());
-                    stage.args_size = 0;
-                    for (;;) {
-                        while (at < body_end && is_space(text[at])) {
-                            ++at;
-                        }
-                        if (at >= body_end || text[at] == '|') {
-                            break;
-                        }
-                        if (stage.args_size == detail::MaxArgs) {
-                            return fail(at, "too many arguments to one function");
-                        }
-                        detail::stencil_expr arg;
-                        if (!read_operand(at, body_end, arg)) {
-                            return false;
-                        }
-                        args.push_back(arg);
-                        ++stage.args_size;
-                    }
-                    stages.push_back(stage);
-                    ++e.pipe_size;
-                }
-                if (body_end < to) {
-                    // Everything after the colon is format.h's to read, and
-                    // it is read by format.h: the same reader, the same
-                    // grammar, the same refusals. A nested specification is
-                    // opened only for a value that holds other values, and
-                    // a value here may hold them, so a second colon is
-                    // always offered.
-                    std::string_view body = text.substr(body_end + 1, to - body_end - 1);
-                    std::string_view nested;
-                    if (!detail::read_spec(body, e.spec, nested, true)) {
-                        return fail(body_end + 1, "that is not a specification");
-                    }
-                    if (nested.data()) {
-                        e.has_nested = true;
-                        e.nested_at = uint32_t(nested.data() - text.data());
-                        e.nested_size = uint32_t(nested.size());
-                    }
-                }
-                made = uint32_t(exprs.size());
-                exprs.push_back(e);
-                return true;
-            }
-
-            //----------------------------------------------------------------
-            // The actions
-            //----------------------------------------------------------------
-            // A keyword, and not merely a name that starts with its
-            // letters. The end of the action bounds it rather than the end
-            // of the source, which is the whole of the difference between
-            // {{end}} being read as the keyword and being read as a path
-            // called "end": what follows it is a brace, not a space, and
-            // only `to` knows that the action stops there.
-            SGCL_INLINE_HOT bool word_at(size_t at, size_t to, std::string_view word) const noexcept {
-                if (to - at < word.size()) {
-                    return false;
-                }
-                if (text.compare(at, word.size(), word) != 0) {
-                    return false;
-                }
-                size_t after = at + word.size();
-                return after == to || is_space(text[after]);
-            }
-
-            bool action(size_t from, size_t to) {
-                while (from < to && is_space(text[from])) {
-                    ++from;
-                }
-                while (to > from && is_space(text[to - 1])) {
-                    --to;
-                }
-                if (from == to) {
-                    return fail(from, "an empty action");
-                }
-                auto starts = [&](std::string_view word) {
-                    return word_at(from, to, word);
-                };
-                if (starts("if")) {
-                    uint32_t e = 0;
-                    if (!read_expr(from + 2, to, e, false)) {
-                        return false;
-                    }
-                    open_block b;
-                    b.jumps_from = jumps.size();
-                    b.what = open_block::kind::branch;
-                    b.at = from;
-                    emit(detail::stencil_op::branch, e, 0);
-                    b.cond = here() - 1;
-                    open.push_back(std::move(b));
-                    return true;
-                }
-                if (starts("range")) {
-                    uint32_t e = 0;
-                    if (!read_expr(from + 5, to, e, false)) {
-                        return false;
-                    }
-                    open_block b;
-                    b.jumps_from = jumps.size();
-                    b.what = open_block::kind::loop;
-                    b.at = from;
-                    emit(detail::stencil_op::loop, e, 0);
-                    b.cond = here() - 1;
-                    b.body = here();
-                    open.push_back(std::move(b));
-                    depth = std::max(depth, open.size());
-                    return true;
-                }
-                if (starts("with")) {
-                    uint32_t e = 0;
-                    if (!read_expr(from + 4, to, e, false)) {
-                        return false;
-                    }
-                    open_block b;
-                    b.jumps_from = jumps.size();
-                    b.what = open_block::kind::with;
-                    b.at = from;
-                    emit(detail::stencil_op::enter, e, 0);
-                    b.cond = here() - 1;
-                    open.push_back(std::move(b));
-                    depth = std::max(depth, open.size());
-                    return true;
-                }
-                if (starts("else")) {
-                    if (open.empty()) {
-                        return fail(from, "an else with nothing open");
-                    }
-                    auto& b = open.back();
-                    if (b.had_else && b.cond == size_t(-1)) {
-                        return fail(from, "a second else");
-                    }
-                    size_t rest = from + 4;
-                    while (rest < to && is_space(text[rest])) {
-                        ++rest;
-                    }
-                    bool chained = rest < to;
-                    if (chained && b.what != open_block::kind::branch) {
-                        return fail(rest, "only an if may be chained with else if");
-                    }
-                    if (chained && !word_at(rest, to, "if")) {
-                        return fail(rest, "an if was expected after else");
-                    }
-                    // The arm that just ended jumps over everything left,
-                    // and where the condition failed is here
-                    if (b.what == open_block::kind::loop) {
-                        emit(detail::stencil_op::repeat, 0, uint32_t(b.body));
-                    } else if (b.what == open_block::kind::with) {
-                        emit(detail::stencil_op::leave, 0, 0);
-                    }
-                    emit(detail::stencil_op::jump, 0, 0);
-                    jumps.push_back(here() - 1);
-                    if (b.cond != size_t(-1)) {
-                        steps[b.cond].b = uint32_t(here());
-                    }
-                    b.had_else = true;
-                    b.cond = size_t(-1);
-                    if (chained) {
-                        // An else if opens no block of its own: the one
-                        // end that closes the chain closes all of it, so
-                        // the condition of this arm simply becomes the one
-                        // the block is waiting to fix up
-                        uint32_t e = 0;
-                        if (!read_expr(rest + 2, to, e, false)) {
-                            return false;
-                        }
-                        emit(detail::stencil_op::branch, e, 0);
-                        b.cond = here() - 1;
-                    }
-                    return true;
-                }
-                if (starts("end")) {
-                    if (open.empty()) {
-                        return fail(from, "an end with nothing open");
-                    }
-                    auto b = std::move(open.back());
-                    open.pop_back();
-                    if (!b.had_else) {
-                        if (b.what == open_block::kind::loop) {
-                            emit(detail::stencil_op::repeat, 0, uint32_t(b.body));
-                        } else if (b.what == open_block::kind::with) {
-                            emit(detail::stencil_op::leave, 0, 0);
-                        }
-                    }
-                    if (b.cond != size_t(-1)) {
-                        steps[b.cond].b = uint32_t(here());
-                    }
-                    for (size_t k = b.jumps_from; k < jumps.size(); ++k) {
-                        steps[jumps[k]].b = uint32_t(here());
-                    }
-                    jumps.resize(b.jumps_from);
-                    return true;
-                }
-                uint32_t e = 0;
-                if (!read_expr(from, to, e, true)) {
-                    return false;
-                }
-                emit(detail::stencil_op::write, e, 0);
-                return true;
-            }
-
-            //----------------------------------------------------------------
-            // The whole source
-            //----------------------------------------------------------------
-            bool run() {
-                size_t n = text.size();
-                size_t i = 0;
-                bool trim_next = false;
-                while (i < n) {
-                    size_t open_at = text.find("{{", i);
-                    size_t run_from = i;
-                    size_t run_to = open_at == std::string_view::npos ? n : open_at;
-                    if (trim_next) {
-                        while (run_from < run_to && is_space(text[run_from])) {
-                            ++run_from;
-                        }
-                        trim_next = false;
-                    }
-                    // A space after the minus is required, as it is in Go,
-                    // and for the same reason: without it {{-5}} is a trim
-                    // and the number five, where every reader of it sees
-                    // minus five.
-                    bool trims_before = open_at != std::string_view::npos
-                                     && open_at + 3 < n && text[open_at + 2] == '-'
-                                     && is_space(text[open_at + 3]);
-                    if (trims_before) {
-                        while (run_to > run_from && is_space(text[run_to - 1])) {
-                            --run_to;
-                        }
-                    }
-                    if (run_to > run_from) {
-                        emit(detail::stencil_op::text, uint32_t(run_from), uint32_t(run_to - run_from));
-                    }
-                    if (open_at == std::string_view::npos) {
-                        break;
-                    }
-                    size_t body = open_at + 2 + (trims_before ? 1 : 0);
-                    // A comment is the whole of its action, so it is read
-                    // whole: nothing inside it is looked at and a closing
-                    // brace in it means nothing
-                    size_t lead = body;
-                    while (lead < n && is_space(text[lead])) {
-                        ++lead;
-                    }
-                    if (lead + 1 < n && text[lead] == '/' && text[lead + 1] == '*') {
-                        size_t shut = text.find("*/", lead + 2);
-                        if (shut == std::string_view::npos) {
-                            return fail(lead, "the comment is not closed");
-                        }
-                        size_t after = shut + 2;
-                        while (after < n && is_space(text[after])) {
-                            ++after;
-                        }
-                        if (after < n && text[after] == '-') {
-                            trim_next = true;
-                            ++after;
-                        }
-                        if (after + 1 >= n || text[after] != '}' || text[after + 1] != '}') {
-                            return fail(after, "the comment does not end the action");
-                        }
-                        i = after + 2;
-                        continue;
-                    }
-                    // The end of the action, with what stands in quotes
-                    // walked past so that a brace written inside a literal
-                    // does not close it
-                    size_t at = body;
-                    char quote = 0;
-                    size_t shut = std::string_view::npos;
-                    while (at + 1 < n) {
-                        char c = text[at];
-                        if (quote) {
-                            if (c == '\\') {
-                                ++at;
-                            } else if (c == quote) {
-                                quote = 0;
-                            }
-                            ++at;
-                            continue;
-                        }
-                        if (c == '"' || c == '\'') {
-                            quote = c;
-                            ++at;
-                            continue;
-                        }
-                        if (c == '}' && text[at + 1] == '}') {
-                            shut = at;
-                            break;
-                        }
-                        ++at;
-                    }
-                    if (shut == std::string_view::npos) {
-                        return fail(open_at, "the action is not closed");
-                    }
-                    size_t body_to = shut;
-                    if (body_to > body && text[body_to - 1] == '-'
-                        && body_to - 1 > body && is_space(text[body_to - 2])) {
-                        // A minus glued to what stands before it is a minus
-                        // sign; one with a space in front of it is the trim
-                        trim_next = true;
-                        --body_to;
-                    }
-                    if (!action(body, body_to)) {
-                        return false;
-                    }
-                    i = shut + 2;
-                }
-                if (!open.empty()) {
-                    return fail(open.back().at, "a block was left open");
-                }
-                return true;
-            }
+            SGCL_API static expected<stencil, stencil_error> parse(const string& kept, std::string_view bytes,
+                                                                   const stencil_functions& table);
         };
     }
 
     SGCL_INLINE_HOT expected<stencil, stencil_error> stencil::parse(const string& source,
                                                            const stencil_functions& functions) {
-        detail::StencilParser parser{source, source.view(), functions, stencil()};
-        parser.out._source = source;
-        if (!parser.run()) {
-            return unexpected(parser.why);
-        }
-        parser.finish();
-        return std::move(parser.out);
+        return detail::StencilParser::parse(source, source.as_string_view(), functions);
     }
 
     //--------------------------------------------------------------------
@@ -1762,20 +1105,32 @@ namespace sgcl::txt {
     // the pipeline makes.
     //--------------------------------------------------------------------
     namespace detail {
-        struct value_reach {
-            SGCL_INLINE_HOT static const value_list* list_of(const value& v) noexcept {
-                auto l = get_if<tracked_ptr<value_list>>(&v._held);
+        struct ValueReach {
+            SGCL_INLINE_HOT static const ValueList* list_of(const value& v) noexcept {
+                auto l = get_if<tracked_ptr<ValueList>>(&v._held);
                 return l ? l->get() : nullptr;
             }
 
-            SGCL_INLINE_HOT static const value_object* object_of(const value& v) noexcept {
-                auto o = get_if<tracked_ptr<value_object>>(&v._held);
+            SGCL_INLINE_HOT static const ValueObject* object_of(const value& v) noexcept {
+                auto o = get_if<tracked_ptr<ValueObject>>(&v._held);
                 return o ? o->get() : nullptr;
             }
 
-            SGCL_INLINE_HOT static value_object* object_of(value& v) noexcept {
-                auto o = get_if<tracked_ptr<value_object>>(&v._held);
+            SGCL_INLINE_HOT static ValueObject* object_of(value& v) noexcept {
+                auto o = get_if<tracked_ptr<ValueObject>>(&v._held);
                 return o ? o->get() : nullptr;
+            }
+
+            // value::find by a name the template keeps: its string's hash,
+            // computed once and kept in its object, not the view's for
+            // every row (the render's walk of a path)
+            SGCL_INLINE_HOT static const value* find(const value& v, const string& name) noexcept {
+                const ValueObject* o = object_of(v);
+                if (!o) {
+                    return nullptr;
+                }
+                auto i = o->fields.find(name);
+                return i == o->fields.end() ? nullptr : &i->second;
             }
 
             // the numbers a value holds, for message_format
@@ -1788,368 +1143,25 @@ namespace sgcl::txt {
             }
         };
     }
-
-    inline const value* stencil::_resolve(const detail::stencil_expr& e, const value* dot,
-                                                const value* root) const noexcept {
-        if (e.from == detail::stencil_expr::origin::literal) {
-            return &_literals[e.lit];
-        }
-        const value* v = e.from == detail::stencil_expr::origin::root ? root : dot;
-        for (uint32_t i = 0; i < e.path_size; ++i) {
-            if (!v) {
-                return nullptr;             // a name the data does not carry
-            }
-            v = v->find(_names[e.path_at + i]);
-        }
-        return v;
-    }
-
-    inline value stencil::_eval(const detail::stencil_expr& e, const value* dot,
-                                      const value* root) const {
-        const value* base = _resolve(e, dot, root);
-        value held = base ? *base : value();
-        for (uint32_t s = 0; s < e.pipe_size; ++s) {
-            const auto& stage = _stages[e.pipe_at + s];
-            // A stage that was written no arguments is given none, and
-            // the room below is never made. Five of the six functions
-            // every template has take none — upper, lower, title, trim,
-            // escape_html — so this is the road and not the corner.
-            //
-            // What it saves is not the loop, which runs nought times
-            // either way. It is that a value holds a variant with a
-            // string in it, so eight of them are eight constructions
-            // and eight destructions, and the compiler cannot take them
-            // out: the room goes by pointer into a call it knows
-            // nothing about, and after that call it cannot tell which
-            // alternative any of them holds. Measured over ten rows of
-            // {{ who | upper }}, both binaries in one directory under
-            // names of the same length and an empty environment, best
-            // of three alternated: 810.7 ns against 764.9, and with two
-            // stages 1188.2 against 1066.8 — about five and a half
-            // nanoseconds a stage. The same field with an argument,
-            // where the room is still made, did not move.
-            if (!stage.args_size) {
-                held = _functions[stage.fn](held, slice<const value>());
-                continue;
-            }
-            // On the stack and not in the allocator: a field is allowed
-            // MaxArgs of them and the parser refused the source that
-            // wrote more
-            value room[detail::MaxArgs];
-            for (uint32_t a = 0; a < stage.args_size; ++a) {
-                const value* av = _resolve(_args[stage.args_at + a], dot, root);
-                if (av) {
-                    room[a] = *av;
-                }
-            }
-            held = _functions[stage.fn](held, slice<const value>(room, size_t(stage.args_size)));
-        }
-        return held;
-    }
-
-    // Where the walk keeps what it is standing on. All three are sized
-    // before it starts — a loop keeps the thing it walks, and a walk over
-    // a mapping keeps the row it makes as well, so two for every block
-    // that can open one — and nothing they hold a pointer into can move
-    // after that.
-    //
-    // On the stack while the blocks are shallow, which they almost always
-    // are. Three vectors would be three managed allocations for the
-    // bookkeeping of a page that may have no block in it at all, and that
-    // was most of what a render cost: a page of literal text with no
-    // action in it read 74 ns, of which about fifty were these.
-    //
-    // And the deep road is a call of its own rather than a branch with
-    // the vectors declared beside the arrays. Merely naming them there
-    // builds and unbuilds three managed objects on the frame of every
-    // render, the shallow ones included, which is what the last round of
-    // this left behind: an empty page 17.6 ns against 13.8 and three
-    // fields 143.8 against 138.9, for a road nearly no page takes.
-    inline void stencil::_run(growing_sink& room, const value& data) const {
-        if (_depth > InlineDepth) [[unlikely]] {
-            _run_deep(room, data);
-            return;
-        }
-        const value* dots[InlineDepth + 2];
-        detail::stencil_frame frames[InlineDepth + 1];
-        value owned[2 * InlineDepth + 2];
-        _walk(room, data, dots, frames, owned);
-    }
-
-    // Past InlineDepth the vectors come back, because a template nested
-    // that deep is doing enough work that three allocations do not show
-    inline void stencil::_run_deep(growing_sink& room, const value& data) const {
-        vector<const value*> dots;
-        vector<detail::stencil_frame> frames;
-        vector<value> owned;
-        dots.resize(_depth + 2);
-        frames.resize(_depth + 1);
-        owned.resize(2 * _depth + 2);
-        _walk(room, data, dots.data(), frames.data(), owned.data());
-    }
-
-    inline void stencil::_walk(growing_sink& room, const value& data, const value** dots,
-                               detail::stencil_frame* frames, value* owned) const {
-        // Where the page goes. The reference holds over a growth — the
-        // sink is `room`'s own and is moved over the new characters
-        // rather than made afresh — so the walk below never has to think
-        // about it except where it writes.
-        format_sink& out = room.out();
-
-        // How much room there is, kept here and not asked of `room` at
-        // every step. A local the compiler can prove nobody else reaches
-        // sits in a register for the whole walk; a field of `room` has to
-        // be read back after every call a step makes, because the call
-        // might have written it. It is written back into only where the
-        // room is added to, which is the one place that changes it.
-        size_t cap = room.capacity();
-
-        using frame = detail::stencil_frame;
-
-        const value* root = &data;
-        const value nothing;
-
-        size_t n_dots = 0;
-        size_t n_frames = 0;
-        size_t n_owned = 0;
-        dots[n_dots++] = root;
-
-        // The row a walk over a mapping stands on: the name under `key`
-        // and what it holds under `value`, which is what lets a template
-        // read both without a syntax for naming variables. The two
-        // fields are written over for every row rather than made afresh,
-        // so the mapping is built once for the whole loop.
-        auto set_row = [](value& row, const string& key, const value& held) {
-            auto o = detail::value_reach::object_of(row);
-            o->fields.insert_or_assign(string("key"), value(key));
-            o->fields.insert_or_assign(string("value"), held);
-        };
-
-        size_t pc = 0;
-        while (pc < _steps.size()) {
-            const auto& s = _steps[pc];
-            switch (s.op) {
-                case detail::stencil_op::text:
-                    // Whole, as a literal run of a format pattern is:
-                    // most of a page is this step and a byte at a time
-                    // would be the whole of what a render costs.
-                    //
-                    // The asking comes after the writing, as it does for
-                    // a value, although this is the one step that knows
-                    // its length in advance and could have asked before.
-                    // Both were written and alternated and they read the
-                    // same, so what is here is the one that asks nothing
-                    // of format_sink: the size put has just written,
-                    // against a capacity that never leaves its register.
-                    //
-                    // The hint is not decoration. Without it the
-                    // compiler lays the growth out in line and jumps
-                    // over it, so the page that fits takes a branch at
-                    // every literal run of every row, and that — not the
-                    // compare, which the disassembly puts at two
-                    // instructions — was the fourteen per cent a page of
-                    // ten rows had been paying.
-                    out.put(_source.data() + s.a, s.b);
-                    if (out.size() > cap) [[unlikely]] {
-                        // Where this run began: size counts what did not
-                        // fit as well as what did, so subtracting the run
-                        // gives back the mark without having read one
-                        cap = room.take_room(out.size(), out.size() - s.b);
-                        break;      // more room now; this step goes again
-                    }
-                    ++pc;
-                    break;
-                case detail::stencil_op::write: {
-                    size_t mark = out.size();
-                    const auto& e = _exprs[s.a];
-                    std::string_view nested;
-                    if (e.has_nested) {
-                        nested = std::string_view(_source.data() + e.nested_at, e.nested_size);
-                    }
-                    if (!e.pipe_size) {
-                        // Nothing is made and nothing is copied: the
-                        // value is written where it lies
-                        const value* v = _resolve(e, dots[n_dots - 1], root);
-                        (v ? *v : nothing).write(out, e.spec, nested);
-                    } else {
-                        _eval(e, dots[n_dots - 1], root).write(out, e.spec, nested);
-                    }
-                    // How long a value is, is not a thing anybody has
-                    // until it is written, so this step finds out by
-                    // writing and asks afterwards. The one step that did
-                    // not fit is written again into room that now holds
-                    // it: a path resolved once more and a pipeline run
-                    // once more, which is why the contract on a
-                    // pipeline's functions is that they are pure. The
-                    // page before the mark stands where it was.
-                    if (out.size() > cap) [[unlikely]] {
-                        cap = room.take_room(out.size(), mark);
-                        break;
-                    }
-                    ++pc;
-                    break;
-                }
-                case detail::stencil_op::escaped: {
-                    size_t mark = out.size();
-                    const auto& e = _exprs[s.a];
-                    std::string_view nested;
-                    if (e.has_nested) {
-                        nested = std::string_view(_source.data() + e.nested_at, e.nested_size);
-                    }
-                    if (!e.pipe_size) {
-                        const value* v = _resolve(e, dots[n_dots - 1], root);
-                        _escaper(out, v ? *v : nothing, e.spec, nested, s.b);
-                    } else {
-                        _escaper(out, _eval(e, dots[n_dots - 1], root), e.spec, nested, s.b);
-                    }
-                    if (out.size() > cap) [[unlikely]] {
-                        cap = room.take_room(out.size(), mark);
-                        break;
-                    }
-                    ++pc;
-                    break;
-                }
-                case detail::stencil_op::extra:
-                    out.put(_extra.data() + s.a, s.b);
-                    if (out.size() > cap) [[unlikely]] {
-                        cap = room.take_room(out.size(), out.size() - s.b);
-                        break;
-                    }
-                    ++pc;
-                    break;
-                case detail::stencil_op::branch:
-                    pc = _eval(_exprs[s.a], dots[n_dots - 1], root).truthy() ? pc + 1 : s.b;
-                    break;
-                case detail::stencil_op::jump:
-                    pc = s.b;
-                    break;
-                case detail::stencil_op::enter: {
-                    value held = _eval(_exprs[s.a], dots[n_dots - 1], root);
-                    if (!held.truthy()) {
-                        pc = s.b;
-                        break;
-                    }
-                    owned[n_owned++] = std::move(held);
-                    dots[n_dots++] = &owned[n_owned - 1];
-                    ++pc;
-                    break;
-                }
-                case detail::stencil_op::leave:
-                    --n_dots;
-                    owned[--n_owned] = value();
-                    ++pc;
-                    break;
-                case detail::stencil_op::loop: {
-                    size_t mark = n_owned;
-                    // Kept, and not merely looked at: the elements are
-                    // reached by pointer for the whole of the loop, and
-                    // what holds them has to be alive that long
-                    owned[n_owned++] = _eval(_exprs[s.a], dots[n_dots - 1], root);
-                    const value& over = owned[n_owned - 1];
-                    if (!over.size()) {
-                        owned[--n_owned] = value();
-                        pc = s.b;
-                        break;
-                    }
-                    frame f;
-                    f.mark = mark;
-                    if (over.kind() == value_kind::list) {
-                        // Straight at the elements: a walk over a list
-                        // copies none of them
-                        f.items = detail::value_reach::list_of(over);
-                        f.index = 0;
-                        dots[n_dots++] = &f.items->items[0];
-                    } else {
-                        f.fields = detail::value_reach::object_of(over);
-                        f.it = f.fields->fields.begin();
-                        owned[n_owned++] = object();
-                        set_row(owned[n_owned - 1], f.it->first, f.it->second);
-                        dots[n_dots++] = &owned[n_owned - 1];
-                    }
-                    frames[n_frames++] = f;
-                    ++pc;
-                    break;
-                }
-                case detail::stencil_op::repeat: {
-                    frame& f = frames[n_frames - 1];
-                    bool more = false;
-                    if (f.items) {
-                        ++f.index;
-                        if (f.index < f.items->items.size()) {
-                            dots[n_dots - 1] = &f.items->items[f.index];
-                            more = true;
-                        }
-                    } else {
-                        ++f.it;
-                        if (f.it != f.fields->fields.end()) {
-                            set_row(owned[n_owned - 1], f.it->first, f.it->second);
-                            more = true;
-                        }
-                    }
-                    if (more) {
-                        pc = s.b;
-                        break;
-                    }
-                    --n_dots;
-                    while (n_owned > f.mark) {
-                        owned[--n_owned] = value();
-                    }
-                    --n_frames;
-                    ++pc;
-                    break;
-                }
-            }
-        }
-    }
-
-    SGCL_INLINE_HOT size_t stencil::render_to(const slice<char>& buffer, const value& data) const {
-        growing_sink out(growing_sink::lent, buffer.data(), buffer.size());
-        _run(out, data);
-        return out.size();
-    }
-
-    SGCL_INLINE_HOT string stencil::render(const value& data) const {
-        // The room a short page takes is on the stack, so a line of text
-        // with two values in it is written once and allocates only for
-        // the string it hands back.
-        //
-        // A longer one grows that room rather than being written twice,
-        // which is where a page parts company with a format pattern. A
-        // pattern's second pass is to_chars and memcpy and is cheaper
-        // than the copying a doubling buffer does, and format() still
-        // takes that road for exactly that reason. A page's second pass
-        // is the whole walk again: every branch tested again, every row
-        // of every loop again, every upper() and escape_html() again.
-        // So the walk asks growing_sink after each step whether that
-        // step ran off the end, and when it did it writes that one step
-        // over into room twice the size — never the page.
-        //
-        // Measured over benchmarks/txt/stencil.cpp, which keeps both
-        // roads so the comparison can be made again — its `sgcl` variant
-        // against its `twopass` one, best of three alternated runs, a
-        // page of rows with an if in each. A page of 1137 characters
-        // 2355 ns against 4559, of 9879 characters 19.9 us against 40.6,
-        // of 98709 characters 193.6 us against 401.9: half, at every
-        // size, because the second walk was the whole of the cost and
-        // the copying a doubling buffer does is next to none of it.
-        //
-        // The page that fits the stack room does ask, at every step that
-        // writes, and what that asking costs is a round of its own. It
-        // is not the compare, which is two instructions: it is that a
-        // test whose other side calls is laid out with the common case
-        // jumping over the call, so a page of ten rows took a branch at
-        // every literal run and paid fourteen per cent for it. With the
-        // test marked unlikely the page that fits falls straight
-        // through, and against the commit before the room could grow at
-        // all — two binaries alternated in one window, best of three —
-        // every row is level: empty 28.9 against 28.7, simple 51.2
-        // against 51.9, five 178.5 against 178.1, branch 57.1 against
-        // 55.9, rows 521.8 against 526.2, render_to 502.5 against 506.8.
-        // A hundred rows, where the page no longer fits, 5.1 us against
-        // 10.1: the half stands and the rest of the range costs nothing.
-        char room[1024];
-        growing_sink out(room, sizeof room);
-        _run(out, data);
-        return out.text();
-    }
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::txt::value) == 32);
+    static_assert(alignof(sgcl::txt::value) == 8);
+    static_assert(sizeof(sgcl::txt::list) == 32);
+    static_assert(alignof(sgcl::txt::list) == 8);
+    static_assert(sizeof(sgcl::txt::object) == 32);
+    static_assert(alignof(sgcl::txt::object) == 8);
+    static_assert(sizeof(sgcl::txt::stencil_error) == 40);
+    static_assert(alignof(sgcl::txt::stencil_error) == 8);
+    static_assert(sizeof(sgcl::txt::stencil_functions) == 56);
+    static_assert(alignof(sgcl::txt::stencil_functions) == 8);
+    static_assert(sizeof(sgcl::txt::stencil_options) == 24);
+    static_assert(alignof(sgcl::txt::stencil_options) == 8);
+    static_assert(sizeof(sgcl::txt::stencil) == 8);
+    static_assert(alignof(sgcl::txt::stencil) == 8);
+}
+#endif
+// ABI layout end

@@ -13,7 +13,12 @@
 // differences of YAML 1.1 and 1.2 that libyaml has passed over by name).
 // Built with libFuzzer (tests/fuzz/run.sh tests/encoding/fuzz/yaml_fuzz.cpp)
 // or replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/encoding/encoding.h"
+// The options byte's top bits ask for the check of the text bound and of
+// the stream form (tests/encoding/fuzz/stream_bound.h, DESIGN 1456).
+#include <tests/encoding/fuzz/document_invariants.h>
+#include <sgcl/encoding/encoding.h>
+#include <tests/fuzz/memory.h>
+#include <tests/encoding/fuzz/stream_bound.h>
 
 #include <cstdint>
 #include <cstdio>
@@ -114,7 +119,7 @@ namespace {
     }
 
     void graph(const yaml& y, std::string& out) {
-        std::string tag(y.tag().view());
+        std::string tag(y.tag().as_string_view());
         if (!tag.empty()) {
             out += "<" + tag + ">";
         }
@@ -133,22 +138,35 @@ namespace {
             out += "} ";
         } else {
             out += "nbifs"[int(y.type())];
-            out += "|" + std::string(y.text().view()) + "| ";
+            out += "|" + std::string(y.text().as_string_view()) + "| ";
         }
     }
 #endif
 }
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
-    if (size < 1 || size > 32768) {
+    if (size < 1 || size > (size_t(1) << 20)) {   // inputs up to 1 MiB (DESIGN 566 point 3: SGCL_FUZZ_MAX_LEN reaches them)
         return 0;
     }
     yaml::options o;
     o.max_depth = (data[0] & 1) ? 8 : 128;
     o.max_alias_nodes = (data[0] & 2) ? 100 : 100000;
     o.allow_duplicate_keys = data[0] & 4;
-    std::string text(reinterpret_cast<const char*>(data + 1), size - 1);
-    auto docs = yaml::parse_all(string(text), o);
+    // the input where libFuzzer lies it, a buffer of exactly its size: the
+    // parse reads the caller's characters as they are (RULES 7, DESIGN 969)
+    const std::string_view text(reinterpret_cast<const char*>(data + 1), size - 1);
+    // the text bound (DESIGN 1456): asked by the options byte's top bit
+    if (sgcl_fuzz_stream::asked(data[0])) {
+        sgcl_fuzz_stream::check_bound(
+            data[0], text,
+            [&]<class In>(const In& in, size_t max) {
+                yaml::options b = o;
+                b.max_size = max;
+                return yaml::parse(in, b);
+            },
+            [](const yaml& a, const yaml& b) { return a == b; }, check);
+    }
+    auto docs = yaml::parse_all(text, o);
     if (!docs) {
         check(docs.error().offset() <= text.size());
         return 0;
@@ -157,7 +175,14 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     lax.allow_duplicate_keys = o.allow_duplicate_keys;
     lax.max_alias_nodes = size_t(-1);
     for (const auto& d : *docs) {
+        sgcl_fuzz_documents::document_conversions(d, size + 16);   // DESIGN 785: the family's invariants on every node
         auto written = d.to_string();
+        // what the writer made, which the memory follows past the text
+        // (tests/fuzz/memory_bounds.txt): two spaces a level of every line,
+        // a shared node at every place (both bounded by the parse's
+        // max_depth and max_alias_nodes, through aliases too), then read
+        // back
+        sgcl_fuzz::output(written.size());
         if (written.size() > 1000000) {
             continue;   // shared nodes written out at every place
         }
@@ -193,7 +218,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         }
     }
     if (!o.allow_duplicate_keys && o.max_depth > 8 && !differs) {
-        std::string theirs = libyaml(text);
+        std::string theirs = libyaml(std::string(text));
         if (!theirs.empty() && theirs.size() < 100000) {
             std::string ours;
             for (const auto& d : *docs) {

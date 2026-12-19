@@ -3,15 +3,18 @@
 # sgcl::immutable::set\<Key, Hash, KeyEqual\>
 
 ```cpp
-#include "sgcl/immutable/set.h"   // or "sgcl/immutable.h"
+#include <sgcl/immutable/set.h>   // or <sgcl/immutable.h>
 
 namespace sgcl::immutable {
     template<class Key, class Hash = std::hash<Key>, class KeyEqual = std::equal_to<Key>>
-    class set;
+    class set {
+    public:
+        using families = sgcl::families<sgcl::family::immutable<Key>>;
+    };
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::immutable::set<Key, Hash, KeyEqual>` is the immutable hash set: the hash array mapped trie of
 [map](../map/README.md), which has the account of the structure, with the key as the element. Every `insert` and `erase`
@@ -90,6 +93,7 @@ Many changes at once go through a [builder](../set-builder/README.md).
 |---|---|
 | [empty](empty.md) | checks whether the set is empty |
 | [size](size.md) | the number of elements |
+| [max_size](max_size.md) | the largest number of elements |
 
 #### Lookup
 
@@ -106,6 +110,10 @@ Many changes at once go through a [builder](../set-builder/README.md).
 | [insert](insert.md) | the set with an element added, when it is absent |
 | [erase](erase.md) | the set without an element |
 | [thaw](thaw.md) | a builder over this set, for many changes at once |
+| [merge](merge.md) | the union with another set |
+| [intersect](intersect.md) | the keys another set has |
+| [subtract](subtract.md) | the keys another set has not |
+| [filter](filter.md) | the keys a predicate accepts |
 
 #### Observers
 
@@ -114,22 +122,25 @@ Many changes at once go through a [builder](../set-builder/README.md).
 | [hash_function](hash_function.md) | the hash of the elements |
 | [key_eq](key_eq.md) | the equality of the elements |
 
-#### From mixin::enumerable
+#### From mixin::container_ops
 
 The questions asked of the elements, carried by every container of the library
-([mixin::enumerable](../../core/mixin/enumerable/README.md)); `contains` is the set's own, by the key.
+([mixin::container_ops](../../core/mixin/container_ops/README.md)); `contains` is the set's own, by the key. The
+searches of a sorted range, [binary_search](../../core/mixin/container_ops/binary_search.md), [sorted_index_of](../../core/mixin/container_ops/sorted_index_of.md), [lower_bound](../../core/mixin/container_ops/lower_bound.md) and [upper_bound](../../core/mixin/container_ops/upper_bound.md), are not members: the walk is the trie's, by
+the hash, which no program orders, and a call does not compile; the keys in order are core's
+[sorted_set](../../core/sorted_set/README.md) and [flat_set](../../core/flat_set/README.md).
 
 | Function | Description |
 |---|---|
-| `index_of` | the position of the first element equal to a value |
-| `last_index_of` | the position of the last element equal to a value |
-| `find_if` | a pointer to the first element the predicate accepts |
-| `find_index` | the position of the first element the predicate accepts |
-| `exists` | checks whether the predicate accepts some element |
-| `all` | checks whether the predicate accepts every element |
-| `count_of` | the number of elements the predicate accepts |
-| `min`, `max` | the smallest, the largest element |
-| `for_each` | calls a function with every element |
+| [index_of](../../core/mixin/container_ops/index_of.md) | the position of the first element equal to a value |
+| [last_index_of](../../core/mixin/container_ops/last_index_of.md) | the position of the last element equal to a value |
+| [find_if](../../core/mixin/container_ops/find_if.md) | a pointer to the first element the predicate accepts |
+| [find_index](../../core/mixin/container_ops/find_index.md) | the position of the first element the predicate accepts |
+| [exists](../../core/mixin/container_ops/exists.md) | checks whether the predicate accepts some element |
+| [all](../../core/mixin/container_ops/all.md) | checks whether the predicate accepts every element |
+| [count_of](../../core/mixin/container_ops/count_of.md) | the number of elements the predicate accepts |
+| [min](../../core/mixin/container_ops/min.md), [max](../../core/mixin/container_ops/max.md) | the smallest, the largest element |
+| [for_each](../../core/mixin/container_ops/for_each.md) | calls a function with every element |
 
 ## Non-member functions
 
@@ -149,6 +160,12 @@ set(InputIt, InputIt, Hash = Hash(), KeyEqual = KeyEqual())
 template<class Key, class Hash = std::hash<Key>, class KeyEqual = std::equal_to<Key>>
 set(std::initializer_list<Key>, Hash = Hash(), KeyEqual = KeyEqual())
     -> set<Key, Hash, KeyEqual>;
+
+template<std::ranges::input_range R,
+         class Hash = std::hash<std::ranges::range_value_t<R>>,
+         class KeyEqual = std::equal_to<std::ranges::range_value_t<R>>>
+set(from_range_t, R&&, Hash = Hash(), KeyEqual = KeyEqual())
+    -> set<std::ranges::range_value_t<R>, Hash, KeyEqual>;
 ```
 
 ## Complexity
@@ -156,6 +173,8 @@ set(std::initializer_list<Key>, Hash = Hash(), KeyEqual = KeyEqual())
 - Lookup (`find`, `contains`, `count`): logarithmic in the size, base 32, and one comparison of keys; one per
   element of a chain when hashes collide to the last bit.
 - `insert`, `erase`: logarithmic in the size, base 32: the nodes on the path copied, up to 32 elements each.
+- `merge`, `intersect`, `subtract`: linear in the parts of the two tries that differ; a subtrie they share costs
+  one comparison. `filter`: linear in the size.
 - The constructor from a range: O(*n* log *n*), the sort of the hashes; every node made once.
 - Copy and assignment: constant, two words.
 
@@ -169,9 +188,9 @@ set(std::initializer_list<Key>, Hash = Hash(), KeyEqual = KeyEqual())
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/immutable.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/immutable.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

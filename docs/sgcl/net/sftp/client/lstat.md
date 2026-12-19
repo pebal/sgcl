@@ -3,8 +3,8 @@
 # sgcl::net::sftp::client::lstat, async_lstat
 
 ```cpp
-expected<file_info, io::error> lstat(const string& path) const;                                // (1)
-async::task<expected<file_info, io::error>> async_lstat(const string& path) const noexcept;    // (2)
+expected<file_info, io::error> lstat(const string& path) const;                       // (1)
+async::task<expected<file_info, io::error>> async_lstat(const string& path) const;    // (2)
 ```
 
 What the server says about `path` itself (`LSTAT`): a symlink is not followed, its own attributes come back.
@@ -28,28 +28,31 @@ One round trip.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task
+  is made.
 - (1) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- (2) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/sftp.h"
-#include "sgcl/net/ssh.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/sftp.h>
+#include <sgcl/net/ssh.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::mkdir_all("files");  // the directory the server serves
+    io::mkdir_all("files");  // the directory the server serves
     net::ssh::server srv;
     srv.host_keys = {net::ssh::private_key::generate()};
-    srv.check_password = [](const string& user, const string& password) { return password == "secret"; };
+    srv.check_password = [](const string& user, string_view password) {
+        return password == "secret";
+    };
     srv.handle([](net::ssh::server_session s) {
         if (s.subsystem() == "sftp") {
-            (void)net::sftp::serve(s, "files");
+            net::sftp::serve(s, "files");
         }
     });
     net::listener l = net::tcp::listen("127.0.0.1:0");

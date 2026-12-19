@@ -5,8 +5,16 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "detail/bytes.h"
-#include "mixin/hasher.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/array.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/family.h>
+#include <sgcl/hash/detail/bytes.h>
+#include <sgcl/hash/family.h>
+#include <sgcl/hash/mixin/hasher.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -16,17 +24,22 @@
 // the sum of every a along the way, and the checksum is b in the high half
 // and a in the low.
 //
-// The loop is written for the compiler to vectorize, which it does, and
-// nothing here is an intrinsic. The bytes go in blocks of 32: over a block
-// x0…x31, a grows by the sum of the bytes and b by 32 times the a it came
-// in with plus Σ (32 − i)·xi, and both sums inside a block are independent
-// of each other and of the running values. So the inner loop is two plain
-// reductions over 32 bytes, and the running values are touched once a
-// block. The modulo is taken once a run of 173 blocks (5536 bytes, the
-// largest multiple of 32 within zlib's bound of 5552), where the sums still
-// fit 32 bits: the static_assert below works out the worst case, every
-// byte 0xFF and a and b one below the modulus coming in.
-namespace sgcl::hash {
+// The bytes go in blocks of 32: over a block x0…x31, a grows by the sum of
+// the bytes and b by 32 times the a it came in with plus Σ (32 − i)·xi,
+// and both sums inside a block are independent of each other and of the
+// running values. The modulo is taken once a run of blocks (173 blocks,
+// 5536 bytes, the largest multiple of 32 within zlib's bound of 5552),
+// where the sums still fit 32 bits: the static_assert below works out the
+// worst case, every byte 0xFF and a and b one below the modulus coming in.
+// The blocks are summed in src/hash/adler32.cpp, once a buffer: NEON keeps
+// the 32 column sums of a run in 16-bit lanes (vaddw) beside the running
+// sum (vpadal) and the sum of the sums before each block, and weighs the
+// columns once a run (vmlal); SSE2 the same with psadbw and pmaddwd, runs
+// of 128 blocks so that a column fits a signed 16-bit lane; elsewhere two
+// plain reductions a block, which the compiler vectorizes. 2026-10-14, M2:
+// 1 KB 94 -> 24 ns, 1 MB 11 -> 38 GB/s (zlib's adler32 17 GB/s). Under 32
+// bytes the loop below, inline.
+namespace sgcl::inline v1::hash {
     namespace detail {
         inline constexpr uint32_t AdlerModulus = 65521;
         inline constexpr size_t AdlerBlock = 32;
@@ -44,28 +57,12 @@ namespace sgcl::hash {
         }
         static_assert(adler_run_fits(), "a run of Adler-32 blocks must fit 32 bits");
 
-        inline uint32_t adler_update(uint32_t a, uint32_t b, const unsigned char* p, size_t n) noexcept {
-            while (n >= AdlerBlock) {
-                size_t blocks = (n < AdlerRunBlocks * AdlerBlock ? n : AdlerRunBlocks * AdlerBlock) / AdlerBlock;
-                n -= blocks * AdlerBlock;
-                uint32_t sum = 0;        // the bytes of the run so far
-                uint32_t earlier = 0;    // Σ over its blocks of the bytes before each
-                uint32_t weighted = 0;   // Σ over its blocks of Σ (32 − i)·xi
-                for (size_t k = 0; k < blocks; ++k, p += AdlerBlock) {
-                    uint32_t block_sum = 0;
-                    uint32_t block_weighted = 0;
-                    for (size_t i = 0; i < AdlerBlock; ++i) {
-                        block_sum += p[i];
-                        block_weighted += uint32_t(AdlerBlock - i) * p[i];
-                    }
-                    earlier += sum;
-                    sum += block_sum;
-                    weighted += block_weighted;
-                }
-                b += uint32_t(AdlerBlock) * (a * uint32_t(blocks) + earlier) + weighted;
-                a += sum;
-                a %= AdlerModulus;
-                b %= AdlerModulus;
+        // The checksum after p[0, n), n >= 32 (src/hash/adler32.cpp)
+        SGCL_API uint32_t adler_blocks(uint32_t a, uint32_t b, const unsigned char* p, size_t n) noexcept;
+
+        SGCL_INLINE_HOT uint32_t adler_update(uint32_t a, uint32_t b, const unsigned char* p, size_t n) noexcept {
+            if (n >= AdlerBlock) {
+                return adler_blocks(a, b, p, n);
             }
             for (size_t i = 0; i < n; ++i) {
                 a += p[i];
@@ -79,6 +76,7 @@ namespace sgcl::hash {
 
     class adler32 : public mixin::hasher<adler32> {
     public:
+        using families = sgcl::families<hash::family::hasher>;
         using hasher::update;
 
         static constexpr size_t digest_size = 4;
@@ -94,7 +92,7 @@ namespace sgcl::hash {
             return h;
         }
 
-        SGCL_INLINE_HOT void update(const slice<const byte>& data) noexcept {
+        SGCL_INLINE_HOT void update(span<const byte> data) noexcept {
             _value = detail::adler_update(_value & 0xffff, _value >> 16, detail::bytes(data.data()), data.size());
         }
 
@@ -132,3 +130,12 @@ namespace sgcl::hash {
         uint32_t _value = 1;
     };
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::hash::adler32) == 4);
+    static_assert(alignof(sgcl::hash::adler32) == 4);
+}
+#endif
+// ABI layout end

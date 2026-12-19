@@ -3,7 +3,7 @@
 # sgcl::net::http::event
 
 ```cpp
-#include "sgcl/net/http/events.h"   // or "sgcl/net/http.h"
+#include <sgcl/net/http/events.h>   // or <sgcl/net/http.h>
 
 namespace sgcl::net::http {
     struct event {
@@ -15,7 +15,7 @@ namespace sgcl::net::http {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::http::event` is an event of a stream of Server-Sent Events (the WHATWG HTML Standard, §9.2): what a
 server's [event_stream](event_stream/README.md) sends, and what an [event_reader](event_reader/README.md) and an
@@ -33,9 +33,9 @@ server's [event_stream](event_stream/README.md) sends, and what an [event_reader
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

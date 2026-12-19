@@ -3,7 +3,7 @@
 # sgcl::net::mdns::responder::host_name
 
 ```cpp
-string host_name() const noexcept;
+string host_name() const;
 ```
 
 Returns the host's name as the responder holds it now, absolute: `"mymac.local."`, or `"mymac-2.local."` after a
@@ -23,13 +23,13 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

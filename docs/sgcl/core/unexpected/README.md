@@ -3,7 +3,7 @@
 # sgcl::unexpected\<E\>
 
 ```cpp
-#include "sgcl/core/expected.h"   // or "sgcl/core.h"
+#include <sgcl/core/expected.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     template<class E>
@@ -57,8 +57,8 @@ unexpected(E) -> unexpected<E>;
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

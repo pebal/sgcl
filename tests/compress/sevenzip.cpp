@@ -12,8 +12,10 @@
 // past ASCII), and what we read is compared with the tree. Without the
 // tools the tests are skipped. Files go in a directory of their own under
 // the system's temporary directory, removed when the test ends.
-#include "common.h"
-#include "tests/source_root.h"
+#include <tests/compress/common.h>
+#include <tests/common/linearity.h>
+#include <tests/common/memory_meter.h>
+#include <tests/source_root.h>
 
 #include <sys/stat.h>
 
@@ -99,7 +101,7 @@ namespace {
         }
         std::set<std::string> seen;
         for (auto& e : a.entries()) {
-            std::string name(e.name.view());
+            std::string name(e.name.as_string_view());
             if (name == "." || name == "./") {
                 continue;   // bsdtar's entry of the root
             }
@@ -135,7 +137,7 @@ namespace {
                 auto ft = fs::last_write_time(p);
                 auto sys = std::chrono::file_clock::to_sys(ft);
                 int64_t secs = std::chrono::duration_cast<std::chrono::seconds>(sys.time_since_epoch()).count();
-                EXPECT_LE(std::abs(e.modified->unix() - secs), 1) << what << " " << name;
+                EXPECT_LE(std::abs(e.modified->unix_seconds() - secs), 1) << what << " " << name;
             }
         }
         EXPECT_EQ(seen, expected) << what;
@@ -219,7 +221,7 @@ TEST(SevenZip_Tests, Bcj2AsLibarchiveReadsIt) {
         }
         auto d = a->read(e);
         ASSERT_TRUE(d);
-        EXPECT_EQ(text_of(*d), slurp(scratch.path() / "out" / std::string(e.name.view()))) << e.name;
+        EXPECT_EQ(text_of(*d), slurp(scratch.path() / "out" / std::string(e.name.as_string_view()))) << e.name;
     }
 }
 
@@ -241,7 +243,7 @@ TEST(SevenZip_Tests, APasswordNotGivenIsNamed) {
     auto d = a->read(*e);
     ASSERT_FALSE(d);
     EXPECT_EQ(d.error().code(), sgcl::compress::errc::password_required);
-    EXPECT_NE(std::string(d.error().message().view()).find("password required"), std::string::npos) << d.error().message();
+    EXPECT_NE(std::string(d.error().message().as_string_view()).find("password required"), std::string::npos) << d.error().message();
     auto dir = a->find("empty-dir");
     ASSERT_TRUE(dir);
     EXPECT_FALSE(dir->encrypted);
@@ -250,7 +252,7 @@ TEST(SevenZip_Tests, APasswordNotGivenIsNamed) {
     auto h = sevenzip::archive::open(sgcl::string(hidden.string()));
     ASSERT_FALSE(h);
     EXPECT_EQ(h.error().code(), sgcl::compress::errc::password_required);
-    EXPECT_NE(std::string(h.error().message().view()).find("password required"), std::string::npos) << h.error().message();
+    EXPECT_NE(std::string(h.error().message().as_string_view()).find("password required"), std::string::npos) << h.error().message();
 }
 
 // An update into a new archive of what changed (7-Zip's -u switches):
@@ -315,6 +317,82 @@ TEST(SevenZip_Tests, TheWalkGoesOnInOrder) {
     }
 }
 
+// A read of a walk's reader let go of while the walk goes on (DESIGN 677,
+// the audit coreaudit-data L3): the read runs on the blocking pool (an
+// archive in a file), and the walk's next step, on the pool too, replaced
+// the decoder the read was decoding with: on the old code this test ended
+// in a segmentation fault in 5 runs of 5 (sevenzip_folder::Node::read, the
+// decoder freed under it; the probe in the package's progress file). Now the
+// step waits for the read: each read let go of gives its entry's first bytes
+// or io::errc::closed (the walk went on before it began), whichever the
+// scheduling makes, and every entry after it reads right
+TEST(SevenZip_Tests, AReadLetGoOfWhileTheWalkGoesOn) {
+    scratch_dir scratch("sgcl-7z");
+    auto path = sgcl::string((scratch.path() / "letgo.7z").string());
+    constexpr size_t Entries = 64;
+    std::vector<std::string> data;
+    {
+        sevenzip::options o;
+        o.solid = false;   // a folder an entry: every step makes a new decoder
+        sevenzip::writer w(path, o);
+        for (size_t i = 0; i < Entries; ++i) {
+            std::string d;
+            uint64_t x = i + 1;
+            while (d.size() < (size_t(16) << 10)) {
+                x = x * 6364136223846793005ull + 1442695040888963407ull;
+                d += "word" + std::to_string((x >> 40) % 1000) + (x % 9 ? " " : "\n");
+            }
+            data.push_back(d);
+            w.add(sgcl::string("e" + std::to_string(i)), compress_test::bytes(data.back()));
+        }
+        ASSERT_TRUE(w.close());
+    }
+    auto a = sevenzip::archive::open(path);
+    ASSERT_TRUE(a);
+    struct Outcome {
+        size_t entries = 0, right = 0, closed = 0, wrong = 0, last_right = 0;
+    };
+    auto t = sgcl::async::spawn([](sevenzip::archive ar, const std::vector<std::string>* data) -> sgcl::async::task<Outcome> {
+        Outcome out;
+        sgcl::vector<sgcl::vector<std::byte>> bufs;
+        sgcl::vector<sgcl::async::task<sgcl::expected<size_t, sgcl::io::error>>> reads;
+        auto g = ar.async_walk();
+        while (auto v = co_await g.next()) {
+            auto [e, r] = *v;
+            bufs.push_back(sgcl::vector<std::byte>(e.size));
+            reads.push_back(sgcl::async::spawn(r.async_read(bufs.back().as_slice())));   // started and let go of: the walk goes on at once
+            ++out.entries;
+        }
+        for (size_t k = 0; k < reads.size(); ++k) {
+            auto n = co_await reads[k];
+            if (!n) {
+                n.error().code() == sgcl::error_code(sgcl::io::errc::closed) ? ++out.closed : ++out.wrong;
+            } else if (*n > 0 && std::memcmp(bufs[k].data(), (*data)[k].data(), *n) == 0) {
+                ++out.right;
+            } else {
+                ++out.wrong;
+            }
+        }
+        // the walk again, each reader read to its end before the next step
+        auto again = ar.async_walk();
+        size_t k = 0;
+        while (auto v = co_await again.next()) {
+            auto [e, r] = *v;
+            auto all = co_await r.async_read_all();
+            if (all && all->size() == (*data)[k].size() && std::memcmp(all->data(), (*data)[k].data(), all->size()) == 0) {
+                ++out.last_right;
+            }
+            ++k;
+        }
+        co_return out;
+    }(*a, &data));
+    auto out = t.wait();
+    EXPECT_EQ(out.entries, Entries);
+    EXPECT_EQ(out.wrong, 0u);
+    EXPECT_EQ(out.right + out.closed, Entries);
+    EXPECT_EQ(out.last_right, Entries);
+}
+
 TEST(SevenZip_Tests, TheAsyncForms) {
     SKIP_WITHOUT_7ZZ();
     scratch_dir scratch("sgcl-7z");
@@ -325,7 +403,7 @@ TEST(SevenZip_Tests, TheAsyncForms) {
     auto task = sgcl::async::spawn([](std::string path, std::string expect) -> sgcl::async::task<std::string> {
         auto a = co_await sevenzip::archive::async_open(sgcl::string(path));
         if (!a) {
-            co_return "open: " + std::string(a.error().message().view());
+            co_return "open: " + std::string(a.error().message().as_string_view());
         }
         auto e = a->find("text.txt");
         auto d = co_await a->async_read(*e);
@@ -343,7 +421,7 @@ TEST(SevenZip_Tests, TheAsyncForms) {
             auto [entry, rd] = *v;
             auto data = co_await rd.async_read_all();
             if (!data) {
-                co_return "walk " + std::string(entry.name.view());
+                co_return "walk " + std::string(entry.name.as_string_view());
             }
             bytes += data->size();
             ++n;
@@ -404,7 +482,7 @@ TEST(SevenZip_Tests, DamageIsFound) {
             for (auto& e : a->entries()) {
                 auto d = a->read(e);
                 any_error |= !d;
-                seen += std::string(e.name.view()) + "=" + (d ? text_of(*d) : std::string("?")) + ";";
+                seen += std::string(e.name.as_string_view()) + "=" + (d ? text_of(*d) : std::string("?")) + ";";
             }
             for (auto [e, r] : a->walk()) {
                 auto all = r.read_all();
@@ -451,23 +529,14 @@ TEST(SevenZip_Tests, DamageIsFound) {
     auto bad = sevenzip::archive::from(compress_test::bytes(arc));
     ASSERT_FALSE(bad);
     EXPECT_EQ(bad.error().code(), sgcl::compress::errc::corrupt) << bad.error().message();
-    EXPECT_NE(std::string(bad.error().message().view()).find("surrogate"), std::string::npos) << bad.error().message();
+    EXPECT_NE(std::string(bad.error().message().as_string_view()).find("surrogate"), std::string::npos) << bad.error().message();
 }
 
 namespace {
     // What a command prints, run in a directory
     std::string capture(const fs::path& dir, const std::string& command) {
-        std::string c = "cd '" + dir.string() + "' && " + command + " 2>&1";
-        std::string out;
-        if (FILE* f = ::popen(c.c_str(), "r")) {
-            char buf[4096];
-            size_t n;
-            while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) {
-                out.append(buf, n);
-            }
-            ::pclose(f);
-        }
-        return out;
+        capped_run r = run_capped(command, query_cap, {.dir = dir, .merge_err = true});
+        return dropped(r, command, query_cap) ? std::string() : std::move(r.out);
     }
 
     // The tree written by our writer: in the order of the paths, links as
@@ -490,7 +559,7 @@ namespace {
             }
             if (fs::is_symlink(st)) {
                 info.symlink = true;
-                w.add(sgcl::string(name), sgcl::string(fs::read_symlink(p).string()), info);
+                w.add(sgcl::string(name), sgcl::string(fs::read_symlink(p).string()).as_span(), info);
             } else if (fs::is_directory(st)) {
                 w.add_directory(sgcl::string(name), info);
             } else {
@@ -544,7 +613,7 @@ TEST(SevenZip_Tests, OurArchivesReadByTheOracles) {
         std::string name;
         sevenzip::options o;
     };
-    std::vector<Case> cases = {   // lint-handles: ok every options keeps its slice optional empty
+    std::vector<Case> cases = {
         {"lzma2", {}},
         {"lzma2-nonsolid", {.solid = false}},
         {"lzma2-0", {.level = 0}},
@@ -555,6 +624,11 @@ TEST(SevenZip_Tests, OurArchivesReadByTheOracles) {
         {"ppmd-8", {.method = sevenzip::method::ppmd, .level = 8}},
         {"deflate", {.method = sevenzip::method::deflate}},
         {"copy", {.method = sevenzip::method::copy}},
+        {"bzip2", {.method = sevenzip::method::bzip2}},
+        {"bzip2-0", {.method = sevenzip::method::bzip2, .level = 0}},
+        {"bzip2-9", {.method = sevenzip::method::bzip2, .level = 9}},
+        {"bzip2-nonsolid", {.method = sevenzip::method::bzip2, .solid = false}},
+        {"bzip2-nofilters", {.method = sevenzip::method::bzip2, .auto_filters = false}},
         {"blocks", {.solid_block = 50000}},
         {"nofilters", {.auto_filters = false}},
     };
@@ -643,7 +717,7 @@ TEST(SevenZip_Tests, ManyEntriesAndFolders) {
             if (i % 1000 == 0) {
                 w.add_directory(sgcl::string("d" + std::to_string(i / 1000)));
             }
-            w.add(sgcl::string("d" + std::to_string(i / 1000) + "/f" + std::to_string(i)), sgcl::string(std::string(i % 50, char('a' + i % 26))));
+            w.add(sgcl::string("d" + std::to_string(i / 1000) + "/f" + std::to_string(i)), sgcl::string(std::string(i % 50, char('a' + i % 26))).as_span());
         }
         ASSERT_TRUE(w.close());
     }
@@ -732,11 +806,11 @@ TEST(SevenZip_Tests, AWriterKeepsItsFirstError) {
     scratch_dir scratch("sgcl-7zw");
     {
         sevenzip::writer w(sgcl::string((scratch.path() / "a.7z").string()));
-        w.add("good.txt", "fine");
-        w.add(sgcl::string(std::string("bad\xFF", 4)), "never");
+        w.add("good.txt", compress_test::bytes("fine"));
+        w.add(sgcl::string(std::string("bad\xFF", 4)), compress_test::bytes("never"));
         ASSERT_TRUE(w.last_error());
         EXPECT_EQ(w.last_error()->code(), sgcl::compress::errc::invalid_argument);
-        w.add("after.txt", "refused");
+        w.add("after.txt", compress_test::bytes("refused"));
         auto r = w.close();
         ASSERT_FALSE(r);
         EXPECT_EQ(r.error().code(), sgcl::compress::errc::invalid_argument);
@@ -746,7 +820,7 @@ TEST(SevenZip_Tests, AWriterKeepsItsFirstError) {
         sevenzip::writer w(sgcl::string((scratch.path() / "b.7z").string()));
         sgcl::io::writer first = w.create("one.txt");
         ASSERT_TRUE(first.write("1"));
-        w.add("two.txt", "2");
+        w.add("two.txt", compress_test::bytes("2"));
         // the entry ended: the write fails by itself, the archive goes on
         auto late = first.write("late");
         ASSERT_FALSE(late);
@@ -779,7 +853,7 @@ TEST(SevenZip_Tests, AWriterKeepsItsFirstError) {
     }
     {
         sevenzip::writer w(sgcl::string((scratch.path() / "no/such/dir/c.7z").string()));
-        w.add("x.txt", "x");
+        w.add("x.txt", compress_test::bytes("x"));
         auto r = w.close();
         ASSERT_FALSE(r);
         EXPECT_EQ(r.error().code(), sgcl::compress::errc::io);
@@ -789,7 +863,7 @@ TEST(SevenZip_Tests, AWriterKeepsItsFirstError) {
         w.add_directory("dir");
         sgcl::io::writer data_for_dir = w.create("file");
         (void)data_for_dir.close();
-        w.add("x", "x");
+        w.add("x", compress_test::bytes("x"));
         ASSERT_TRUE(w.close());
         auto a = sevenzip::archive::open(sgcl::string((scratch.path() / "d.7z").string()));
         ASSERT_TRUE(a);
@@ -816,7 +890,7 @@ TEST(SevenZip_Tests, IntoABufferAndInATask) {
         }
         w.add_directory("d");
         auto r = co_await w.async_close();
-        co_return r ? std::string("ok") : std::string(r.error().message().view());
+        co_return r ? std::string("ok") : std::string(r.error().message().as_string_view());
     }(b, text));
     ASSERT_EQ(task.wait(), "ok");
     sgcl::async::scheduler::stop();
@@ -908,22 +982,15 @@ namespace {
     };
 
     Run run_7zz(const fs::path& dir, const std::string& args) {
-        std::string c = "cd '" + dir.string() + "' && " + seven_zip() + " " + args + " < /dev/null 2>&1";
-        Run r{0, {}};
-        if (FILE* f = ::popen(c.c_str(), "r")) {
-            char buf[4096];
-            size_t n;
-            while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) {
-                r.out.append(buf, n);
-            }
-            r.code = ::pclose(f);
-        }
-        return r;
+        const std::string c = seven_zip() + " " + args + " < /dev/null";
+        capped_run r = run_capped(c, query_cap, {.dir = dir, .merge_err = true});
+        dropped(r, c, query_cap);
+        return Run{r.status, std::move(r.out)};
     }
 
     sevenzip::options with_password(const std::string& p) {
         sevenzip::options o;
-        o.password = sgcl::string(p);
+        o.password = sgcl::crypto::secret_text(p);
         return o;
     }
 
@@ -1016,7 +1083,8 @@ TEST(SevenZipAes_Tests, TheKeyComputedApart) {
     EXPECT_EQ(back.salt_size, 0u);
     EXPECT_EQ(back.iv[7], 8);
     EXPECT_EQ(back.iv[8], 0);
-    EXPECT_FALSE(aes7::parse({0xC0 | 19, 0x07, 1, 2}, back));   // shorter than its sizes
+    const std::vector<uint8_t> short_props = {0xC0 | 19, 0x07, 1, 2};
+    EXPECT_FALSE(aes7::parse(short_props, back));   // shorter than its sizes
     EXPECT_FALSE(aes7::parse({}, back));
 }
 
@@ -1052,7 +1120,7 @@ TEST(SevenZipAes_Tests, SevenZipArchivesWithAPassword) {
                 EXPECT_EQ(none.error().code(), sgcl::compress::errc::password_required) << what;
                 ASSERT_FALSE(wrong) << what;
                 EXPECT_EQ(wrong.error().code(), sgcl::compress::errc::wrong_password) << what << ": " << wrong.error().message();
-                EXPECT_NE(std::string(wrong.error().message().view()).find("7z: wrong password"), std::string::npos) << wrong.error().message();
+                EXPECT_NE(std::string(wrong.error().message().as_string_view()).find("7z: wrong password"), std::string::npos) << wrong.error().message();
                 continue;
             }
             ASSERT_TRUE(none) << what;
@@ -1064,7 +1132,7 @@ TEST(SevenZipAes_Tests, SevenZipArchivesWithAPassword) {
                 auto w = wrong->read(n);
                 ASSERT_FALSE(w) << what << " " << n;
                 EXPECT_EQ(w.error().code(), sgcl::compress::errc::wrong_password) << what << " " << n << ": " << w.error().message();
-                EXPECT_NE(std::string(w.error().message().view()).find("7z: wrong password"), std::string::npos) << w.error().message();
+                EXPECT_NE(std::string(w.error().message().as_string_view()).find("7z: wrong password"), std::string::npos) << w.error().message();
             }
             size_t failed = 0;
             for (auto [e, r] : wrong->walk()) {
@@ -1093,7 +1161,7 @@ TEST(SevenZipAes_Tests, OurArchivesWithAPassword) {
     };
     std::vector<Case> cases = {
         {"lzma2", sevenzip::method::lzma2}, {"ppmd", sevenzip::method::ppmd}, {"copy", sevenzip::method::copy},
-        {"lzma", sevenzip::method::lzma}, {"deflate", sevenzip::method::deflate},
+        {"lzma", sevenzip::method::lzma}, {"deflate", sevenzip::method::deflate}, {"bzip2", sevenzip::method::bzip2},
     };
     for (auto& c : cases) {
         for (bool hidden : {true, false}) {
@@ -1212,19 +1280,19 @@ TEST(SevenZipAes_Tests, RoundTrips) {
             }
             auto r = co_await w.async_close();
             if (!r) {
-                co_return std::string(r.error().message().view());
+                co_return std::string(r.error().message().as_string_view());
             }
         }
         auto a = co_await sevenzip::archive::async_open(sgcl::string(path), with_password("Secret"));
         if (!a) {
-            co_return std::string(a.error().message().view());
+            co_return std::string(a.error().message().as_string_view());
         }
         auto d = co_await a->async_read(*a->find("text.txt"));
         if (!d || text_of(*d) != text) {
             co_return "read";
         }
         auto n = co_await sevenzip::archive::async_open(sgcl::string(path));
-        co_return n ? std::string("opened without a password") : std::string(n.error().message().view());
+        co_return n ? std::string("opened without a password") : std::string(n.error().message().as_string_view());
     }(path, text));
     auto said = task.wait();
     EXPECT_NE(said.find("7z: password required"), std::string::npos) << said;
@@ -1303,12 +1371,15 @@ TEST(SevenZipAes_Tests, NoHashingAndPastTheLimit) {
     auto past = make(25, data, "pw");
     auto b = sevenzip::archive::from(compress_test::bytes(past), with_password("pw"));
     ASSERT_TRUE(b);
-    auto start = std::chrono::steady_clock::now();
+    // refused before any round: its work and not its wall-clock time (a
+    // bound of 500 ms before, which a loaded machine stretches); 2^25
+    // rounds are about 0.8 s
     auto e = b->read("data.bin");
+    const double work = linearity::work_of([&] { (void)b->read("data.bin"); });   // the same refusal, measured
     ASSERT_FALSE(e);
     EXPECT_EQ(e.error().code(), sgcl::compress::errc::too_large);
-    EXPECT_NE(std::string(e.error().message().view()).find("2^25"), std::string::npos) << e.error().message();
-    EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::milliseconds(500));
+    EXPECT_NE(std::string(e.error().message().as_string_view()).find("2^25"), std::string::npos) << e.error().message();
+    EXPECT_LT(work, 0.1 * sanitizer::work_factor) << work * 1e3 << " ms of nominal work (instructions / 8e9)";
 }
 
 // The password's UTF-16 is laid out in one block reserved for the whole
@@ -1358,7 +1429,7 @@ TEST(SevenZip_Tests, APackedHeaderReadShortEndsWithAnError) {
         ASSERT_GT(total, 4u);
         size_t got = keep == size_t(-1) ? size_t(total) : std::min(keep, size_t(total));
         sgcl::compress::detail::Source m;
-        m.memory = sgcl::slice<const std::byte>(reinterpret_cast<const std::byte*>(bytes + first), got);
+        m.memory = data.subslice(size_t(first), got);
         m.size = got;
         decoded = o.decode(m, plain, first) && plain;
         if (!decoded) {
@@ -1372,4 +1443,508 @@ TEST(SevenZip_Tests, APackedHeaderReadShortEndsWithAnError) {
     EXPECT_TRUE(whole);
     EXPECT_FALSE(half);
     EXPECT_FALSE(none);
+}
+
+// BZip2 folders (DESIGN 619): coder 04 02 02 with no properties, as
+// 7-Zip lists it ("BZip2" in 7zz l -slt), one stream a folder whose header
+// "BZh" + digit names its block: 100 KB x max(1, level), so 0 and 1 are
+// both '1' and 9 is '9' (the folder's packed stream starts right after the
+// 32 bytes of the signature header when nothing is encrypted). The entries
+// at the edges of a block: empty, one byte, and the most a level-9 block
+// holds of bytes without runs (900 000 - 19, the first run-length pass
+// adding nothing) and one byte more, which starts a second block (two
+// block magics, 31 41 59 26 53 59, in the stream at any bit; a match
+// inside the compressed bits by chance is about 2^-48 a bit). A 10 MB input of noise next to text (pitfall
+// 13) comes back byte for byte through 7zz and through our reader.
+TEST(SevenZip_Tests, Bzip2Folders) {
+    SKIP_WITHOUT_7ZZ();
+    scratch_dir scratch("sgcl-7zbz");
+    sgcl::compress::sevenzip::entry_info info;
+    info.modified = sgcl::time::datetime::from_unix(1790000000, sgcl::time::zone::utc());
+    auto noise = [](size_t n, uint32_t seed) {
+        std::string s(n, '\0');
+        uint32_t x = seed;
+        char last = 0;
+        for (auto& c : s) {
+            x = x * 1664525u + 1013904223u;
+            c = char(x >> 24);
+            if (c == last) {
+                c = char(c + 1);   // no two equal bytes in a row: no run for the first pass
+            }
+            last = c;
+        }
+        return s;
+    };
+    for (int level = 0; level <= 9; ++level) {
+        sgcl::io::buffer b;
+        sevenzip::writer w(b, {.method = sevenzip::method::bzip2, .level = level, .auto_filters = false});
+        w.add("a.txt", compress_test::bytes(repo_text(5000)), info);
+        ASSERT_TRUE(w.close()) << level;
+        auto v = b.data();
+        ASSERT_GT(v.size(), 36u);
+        const auto* p = reinterpret_cast<const char*>(v.data());
+        EXPECT_EQ(std::string(p + 32, 3), "BZh") << level;
+        EXPECT_EQ(p[35], char('0' + std::max(1, level))) << level;
+        auto a = sevenzip::archive::from(b.data());
+        ASSERT_TRUE(a) << level;
+        auto d = a->read("a.txt");
+        ASSERT_TRUE(d) << level;
+        EXPECT_EQ(text_of(*d), repo_text(5000)) << level;
+    }
+    struct Case {
+        std::string name;
+        std::string data;
+        int blocks;
+    };
+    std::vector<Case> cases = {
+        {"empty", "", 0},
+        {"one", "x", 1},
+        {"block", noise(900000 - 19, 7), 1},
+        {"block-and-one", noise(900000 - 18, 7), 2},
+    };
+    std::string mixed = noise(5u << 20, 11) + repo_text(5u << 20);
+    mixed.resize(10u << 20, 'z');
+    cases.push_back({"mixed", mixed, -1});
+    for (auto& c : cases) {
+        auto archive = scratch.path() / (c.name + ".7z");
+        {
+            sevenzip::writer w(sgcl::string(archive.string()), {.method = sevenzip::method::bzip2, .level = 9, .auto_filters = false});
+            w.add(sgcl::string(c.name), compress_test::bytes(c.data), info);
+            auto r = w.close();
+            ASSERT_TRUE(r) << c.name << ": " << r.error().message();
+        }
+        auto l = run_7zz(scratch.path(), "l -slt '" + archive.string() + "'");
+        if (!c.data.empty()) {
+            EXPECT_NE(l.out.find("Method = BZip2"), std::string::npos) << c.name << ": " << l.out.substr(0, 2000);
+        }
+        auto out = scratch.path() / ("x-" + c.name);
+        fs::create_directories(out);
+        auto x = run_7zz(out, "x '" + archive.string() + "'");
+        ASSERT_EQ(x.code, 0) << c.name << ": " << x.out;
+        EXPECT_TRUE(slurp(out / c.name) == c.data) << c.name;
+        if (c.blocks >= 0) {
+            // a block's magic at any bit: only the first block is aligned to a byte
+            std::string packed = slurp(archive);
+            int magics = 0;
+            uint64_t window = 0;
+            for (size_t i = 0; i < packed.size() * 8; ++i) {
+                window = ((window << 1) | ((uint8_t(packed[i / 8]) >> (7 - i % 8)) & 1)) & 0xFFFFFFFFFFFFull;
+                magics += i >= 47 && window == 0x314159265359ull;
+            }
+            EXPECT_EQ(magics, c.blocks) << c.name;
+        }
+        auto a = sevenzip::archive::open(sgcl::string(archive.string()));
+        ASSERT_TRUE(a) << c.name;
+        auto d = a->read(sgcl::string(c.name));
+        ASSERT_TRUE(d) << c.name << ": " << d.error().message();
+        EXPECT_TRUE(text_of(*d) == c.data) << c.name;
+    }
+}
+
+// An entry whose data ends in exactly four equal bytes, written with BZip2:
+// the stream's last symbol is the run's count of 0, which makes no byte,
+// and the reader, asking the folder's decoder at the entry's size whether
+// its data ends there, got "more" and refused the archive 7-Zip reads
+// ("7z: a coder's data goes on past its size in the header"; the fuzz
+// input tests/compress/fuzz/seeds/sevenzip_writer/bzip2-run-of-four-at-the-end,
+// its 262 bytes here and in Bzip2_Tests.TheLastSymbolOfABlockMakingNothingInAnExactBuffer;
+// DESIGN 757). The same at the end of a solid folder of two entries, at every
+// level, and through 7zz where it is.
+TEST(SevenZip_Tests, AnEntryEndingInARunOfFourWithBzip2) {
+    std::string tail = std::string(256, 'i') + "\xBC\xBC\xBC\xBC";
+    std::string fuzz_body;
+    {
+        static const unsigned char body[] = {
+            0x00, 0x00, 0x00, 0x00, 0x6C, 0x72, 0x77, 0x65, 0x20, 0x6C, 0x6C, 0x64, 0x2C, 0x20, 0x28, 0x68,
+            0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC,
+            0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC,
+            0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xA1, 0x00, 0x05, 0x6E, 0x2E, 0x74, 0x78, 0x74,
+            0x11, 0x10, 0x23, 0x20, 0x53, 0x47, 0x43, 0x4C, 0x0A, 0x0A, 0x23, 0x23, 0x20, 0x57, 0x68, 0x61,
+            0x74, 0x20, 0x69, 0x74, 0x20, 0x69, 0x73, 0x0A, 0x53, 0x47, 0x43, 0x4C, 0x20, 0x69, 0x73, 0x20,
+            0x61, 0x20, 0x43, 0x2B, 0x2B, 0x32, 0x30, 0x20, 0x61, 0x70, 0x70, 0x61, 0x6D, 0x20, 0x77, 0x68,
+            0x41, 0x74, 0x20, 0x51, 0x74, 0x20, 0x67, 0x69, 0x76, 0x65, 0x73, 0x20, 0x69, 0x74, 0x20, 0x6E,
+            0x61, 0x65, 0x20, 0x6C, 0x28, 0x69, 0x62, 0x72, 0x61, 0x72, 0x79, 0x2C, 0x20, 0x68, 0x65, 0x61,
+            0x64, 0x65, 0x72, 0x2D, 0x6F, 0x6E, 0x6C, 0x79, 0x2C, 0x20, 0x77, 0x69, 0x74, 0x68, 0x20, 0x6E,
+            0x6F, 0x20, 0x64, 0x65, 0x70, 0x65, 0x6E, 0x64, 0x65, 0x6E, 0x63, 0x79, 0x20, 0x62, 0x65, 0x79,
+            0x6F, 0x6E, 0x64, 0x20, 0x74, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0x68, 0x65, 0x20,
+            0x73, 0x74, 0x61, 0x61, 0x20, 0x43, 0x2B, 0x2B, 0x20, 0x70, 0x72, 0x6F, 0x67, 0x72, 0x61, 0x6D,
+            0x20, 0x77, 0x68, 0x61, 0x74, 0x20, 0x51, 0x74, 0x20, 0x67, 0x69, 0x76, 0x65, 0x73, 0x20, 0x69,
+            0xBC, 0xBC, 0xBC, 0xBC, 0x74, 0x20, 0xED, 0xED, 0xED, 0xED, 0xED, 0xED, 0xED, 0xED, 0xED, 0xED,
+            0xED, 0xED, 0xED, 0xED, 0xED, 0xED, 0xED, 0x20, 0x51, 0x74, 0x20, 0x67, 0x69, 0x76, 0x65, 0x73,
+            0x20, 0x69, 0xBC, 0xBC, 0xBC, 0xBC,
+        };
+        fuzz_body.assign(reinterpret_cast<const char*>(body), sizeof body);
+        ASSERT_EQ(fuzz_body.size(), 262u);
+    }
+    // the fuzz input's settings: BZip2 at level 2, not solid, the automatic filters on (none fits)
+    {
+        sgcl::io::buffer b;
+        sevenzip::writer w(b, {.method = sevenzip::method::bzip2, .level = 2, .solid = false});
+        w.add("a.bin", compress_test::bytes(fuzz_body));
+        ASSERT_TRUE(w.close());
+        auto a = sevenzip::archive::from(b.data());
+        ASSERT_TRUE(a);
+        ASSERT_EQ(a->entries().size(), 1u);
+        auto d = a->read("a.bin");
+        ASSERT_TRUE(d) << d.error().message();
+        EXPECT_TRUE(text_of(*d) == fuzz_body);
+    }
+    // the run at the end of a solid folder of two entries, at every level
+    for (int level = 0; level <= 9; ++level) {
+        sgcl::io::buffer b;
+        sevenzip::writer w(b, {.method = sevenzip::method::bzip2, .level = level});
+        w.add("first.txt", compress_test::bytes(repo_text(3000)));
+        w.add("last.bin", compress_test::bytes(tail));
+        ASSERT_TRUE(w.close()) << level;
+        auto a = sevenzip::archive::from(b.data());
+        ASSERT_TRUE(a) << level;
+        ASSERT_EQ(a->entries().size(), 2u) << level;
+        auto d = a->read("last.bin");
+        ASSERT_TRUE(d) << level << ": " << d.error().message();
+        EXPECT_TRUE(text_of(*d) == tail) << level;
+        auto first = a->read("first.txt");
+        ASSERT_TRUE(first) << level;
+        EXPECT_EQ(text_of(*first), repo_text(3000)) << level;
+    }
+    if (seven_zip().empty()) {
+        return;
+    }
+    // 7-Zip reads what was written (the writer was right all along: the reader was not)
+    scratch_dir scratch("sgcl-7zrun4");
+    auto archive = scratch.path() / "run4.7z";
+    {
+        sevenzip::writer w(sgcl::string(archive.string()), {.method = sevenzip::method::bzip2, .level = 2, .solid = false});
+        w.add("a.bin", compress_test::bytes(fuzz_body));
+        w.add("last.bin", compress_test::bytes(tail));
+        ASSERT_TRUE(w.close());
+    }
+    auto t = run_7zz(scratch.path(), "t '" + archive.string() + "'");
+    EXPECT_EQ(t.code, 0) << t.out;
+    EXPECT_NE(t.out.find("Everything is Ok"), std::string::npos) << t.out;
+    auto out = scratch.path() / "x";
+    fs::create_directories(out);
+    auto x = run_7zz(out, "x '" + archive.string() + "'");
+    ASSERT_EQ(x.code, 0) << x.out;
+    EXPECT_TRUE(slurp(out / "a.bin") == fuzz_body);
+    EXPECT_TRUE(slurp(out / "last.bin") == tail);
+}
+
+namespace {
+    // Archives made by hand from 7zFormat.txt (the LZMA SDK's description of
+    // the format): a number is its short form below 0x80, else 0xFF and the
+    // eight bytes of the value, little-endian (the leading 1 bits of the
+    // first byte count the bytes after it)
+    std::string number7z(uint64_t v) {
+        if (v < 0x80) {
+            return std::string(1, char(v));
+        }
+        std::string s(1, char(0xFF));
+        for (int i = 0; i < 8; ++i) {
+            s += char(uint8_t(v >> (8 * i)));
+        }
+        return s;
+    }
+
+    std::string le7z(uint64_t v, int width) {
+        std::string s;
+        for (int i = 0; i < width; ++i) {
+            s += char(uint8_t(v >> (8 * i)));
+        }
+        return s;
+    }
+
+    // The signature header ("7z\xBC\xAF\x27\x1C", version 0.4, the start
+    // header's CRC-32, the next header's offset, size and CRC-32), the packed
+    // streams from byte 32, the next header after them
+    std::string archive7z(const std::string& streams, const std::string& next) {
+        std::string start = le7z(streams.size(), 8) + le7z(next.size(), 8) + le7z(sgcl::hash::crc32::of(compress_test::bytes(next)), 4);
+        return std::string("7z\xBC\xAF\x27\x1C\x00\x04", 8) + le7z(sgcl::hash::crc32::of(compress_test::bytes(start)), 4) + start + streams + next;
+    }
+
+    // The streams info of one packed stream of `packed` bytes at 0 and one
+    // folder of one coder (`coder`: its flags, ID and properties) over it,
+    // stating `unpacked` bytes, no CRC: kPackInfo (pack position, count,
+    // kSize, the size, kEnd), kUnpackInfo (kFolder, count, not external,
+    // the coders' count and the coder, kCodersUnpackSize, the size, kEnd)
+    std::string one_folder7z(size_t packed, const std::string& coder, uint64_t unpacked) {
+        return std::string("\x06", 1) + number7z(0) + number7z(1) + "\x09" + number7z(packed) + std::string("\x00", 1) +
+               "\x07\x0B" + number7z(1) + std::string("\x00", 1) + number7z(1) + coder + "\x0C" + number7z(unpacked) + std::string("\x00", 1);
+    }
+
+    // A packed header (kEncodedHeader, the streams info, kEnd) whose folder
+    // states `unpacked` bytes over `stream`
+    std::string packed_header7z(const std::string& stream, const std::string& coder, uint64_t unpacked) {
+        return archive7z(stream, "\x17" + one_folder7z(stream.size(), coder, unpacked) + std::string("\x00", 1));
+    }
+
+    const std::string Copy7z("\x01\x00", 2);           // flags: an ID of one byte; Copy (00)
+    const std::string Lzma2Coder7z("\x21\x21\x01\x18", 4);   // flags: an ID of one byte, properties; LZMA2 (21); one byte, a dictionary of 16 MiB
+    constexpr uint64_t MaxHeader7z = uint64_t(64) << 20;    // sevenzip.h: the most a packed header may decode to
+
+    // LZMA2 (the xz format's description of its chunks): 0x01, an
+    // uncompressed chunk that resets the dictionary, its size less one in
+    // two bytes, big-endian, the bytes; 0x00, the end
+    std::string lzma2_stored(const std::string& data) {
+        return std::string("\x01", 1) + char(uint8_t((data.size() - 1) >> 8)) + char(uint8_t(data.size() - 1)) + data + std::string("\x00", 1);
+    }
+
+    std::string message_of(const sgcl::compress::error& e) {
+        return std::string(e.message().as_string_view());
+    }
+}
+
+// A packed header whose folder states 64 MiB over a stream of five bytes
+// (Copy, LZMA2): the open fails where the stream ends, with the error it had,
+// having set aside no more than the first 64 KB block of the output, which
+// grows with what the decoder gives (it was made whole and zeroed, 64 MiB,
+// before the first byte was decoded); from memory, from a file, and the
+// task's open from the file
+TEST(SevenZip_Tests, APackedHeaderStatingMoreThanItsStreamHolds) {
+    scratch_dir scratch("sgcl-7zph");
+    const std::pair<const char*, std::string> cases[] = {
+        {"copy", packed_header7z("hello", Copy7z, MaxHeader7z)},
+        {"lzma2", packed_header7z(lzma2_stored("hello"), Lzma2Coder7z, MaxHeader7z)},
+    };
+    // the bound read twice: the header block's largest size (the hook's
+    // figure: its first 64 KB, 64 MiB on the old code) and the meter's peak
+    // of the rest the open allocates through operator new
+    for (auto& [name, arc] : cases) {
+        memory_meter m;
+        SevenzipHeaderBlocks hm;
+        auto a = sevenzip::archive::from(compress_test::bytes(arc));
+        m.stop();
+        ASSERT_FALSE(a) << name;
+        EXPECT_EQ(a.error().code(), sgcl::compress::errc::corrupt) << name;
+        EXPECT_EQ(message_of(a.error()), "offset 32: 7z: a coder's output ends before its size in the header") << name;   // at the folder's stream
+        EXPECT_GT(hm.peak(), size_t(0)) << name;   // the hook saw the output's block
+        EXPECT_LT(hm.peak(), size_t(1) << 20) << name;
+        if (memory_meter::unmanaged_counted()) {
+            EXPECT_LT(m.unmanaged().peak_bytes, size_t(1) << 20) << name;
+        }
+        auto path = scratch.path() / (std::string(name) + ".7z");
+        put(path, arc);
+        memory_meter f;
+        SevenzipHeaderBlocks hf;
+        auto b = sevenzip::archive::open(sgcl::string(path.string()));
+        f.stop();
+        ASSERT_FALSE(b) << name;
+        EXPECT_EQ(b.error().code(), sgcl::compress::errc::corrupt) << name;
+        EXPECT_EQ(message_of(b.error()), message_of(a.error())) << name;
+        EXPECT_GT(hf.peak(), size_t(0)) << name;
+        EXPECT_LT(hf.peak(), size_t(1) << 20) << name;
+        if (memory_meter::unmanaged_counted()) {
+            EXPECT_LT(f.unmanaged().peak_bytes, size_t(1) << 20) << name;
+        }
+        SevenzipHeaderBlocks ht;   // the task's output block (its reads are managed)
+        auto code = sgcl::async::spawn([](std::string p) -> sgcl::async::task<sgcl::error_code> {
+            auto r = co_await sevenzip::archive::async_open(sgcl::string(p));
+            co_return r ? sgcl::error_code() : r.error().code();
+        }(path.string())).wait();
+        EXPECT_EQ(code, sgcl::compress::errc::corrupt) << name;
+        EXPECT_GT(ht.peak(), size_t(0)) << name;
+        EXPECT_LT(ht.peak(), size_t(1) << 20) << name;
+    }
+    sgcl::async::scheduler::stop();
+}
+
+// Per byte the folder states beyond its stream, nothing: the output starts at
+// 64 KB whatever the statement (on the old code a statement of n bytes set n
+// aside). The bound read twice: the output's block by the hook
+// (SevenzipHeaderBlocks, plain memory the meter does not count), then the
+// meter's figure of the rest
+TEST(SevenZip_Tests, APackedHeaderMemoryPerStatedByte) {
+    auto gen = [](size_t n) { return packed_header7z("hello", Copy7z, n); };
+    auto open = [](const std::string& arc) { return sevenzip::archive::from(compress_test::bytes(arc)).has_value(); };
+    auto block = sevenzip_block_per_unit(gen, open, size_t(1) << 20);
+    EXPECT_EQ(block.peak_at_n, size_t(64) << 10);
+    EXPECT_LE(block.peak, 0.01);
+    EXPECT_LE(block.allocated, 0.01);
+    EXPECT_MEMORY_LINEAR(gen, open, memory_linearity::Options{.n = size_t(1) << 20, .peak_per_unit = 0.01, .allocated_per_unit = 0.01, .which = memory_linearity::memory::unmanaged});
+}
+
+// Per byte decoded, with the statement at its 64 MiB most: the output's block
+// doubles from 64 KB while the decoder fills it, so its last size B is below
+// 2D for D bytes decoded (the hook's peak, 2 a byte), and the sizes it took
+// sum to below 2 B <= 4D (the hook's allocated, 4 a byte); 1.3 and 2.6
+// measured. The meter's bounds (3 and 4) hold the rest the open allocates
+TEST(SevenZip_Tests, APackedHeaderMemoryPerDecodedByte) {
+    auto gen = [](size_t n) { return packed_header7z(std::string(n, 'd'), Copy7z, MaxHeader7z); };
+    auto open = [](const std::string& arc) { return sevenzip::archive::from(compress_test::bytes(arc)).has_value(); };
+    auto block = sevenzip_block_per_unit(gen, open, 200000);
+    EXPECT_GT(block.peak, 0.5);   // the block grew with the bytes decoded
+    EXPECT_LE(block.peak, 2.0);
+    EXPECT_LE(block.allocated, 4.0);
+    std::printf("7z packed header's block per decoded byte: peak %.2f, allocated %.2f\n", block.peak, block.allocated);
+    EXPECT_MEMORY_LINEAR(gen, open, memory_linearity::Options{.n = 200000, .peak_per_unit = 3, .allocated_per_unit = 4, .which = memory_linearity::memory::unmanaged});
+}
+
+// A packed header that decodes to its whole size through several growths of
+// the output: the library's writer packs the header (LZMA) of 20 000 entries
+// whose names make it past 1 MB; the archive opens from memory, from a file
+// and in a task with every entry as written, its data read back
+TEST(SevenZip_Tests, ALargePackedHeaderOpens) {
+    constexpr int Count = 20000;
+    auto name_of = [](int i) {
+        return "directory-of-entries-" + std::to_string(i / 100) + "/an-entry-with-a-long-name-" + std::to_string(i) + ".txt";
+    };
+    sgcl::io::buffer b;
+    {
+        sevenzip::writer w(b);
+        for (int i = 0; i < Count; ++i) {
+            w.add(sgcl::string(name_of(i)), compress_test::bytes(std::to_string(i)));
+        }
+        ASSERT_TRUE(w.close());
+    }
+    auto data = b.data();
+    auto raw = reinterpret_cast<const uint8_t*>(data.data());
+    {
+        // the header is packed, and what it states is past 1 MB: the output grows from 64 KB in five steps at least
+        sevenzip::detail::Opener o(data.size(), sgcl::compress::limits{});
+        ASSERT_TRUE(o.signature(raw, data.size()));
+        bool plain = true;
+        ASSERT_TRUE(o.header(raw + o.header_offset(), size_t(o.header_size()), plain));
+        ASSERT_FALSE(plain);
+        ASSERT_EQ(o.packed().folders.size(), 1u);
+        EXPECT_GT(o.packed().folders[0].size(), uint64_t(1) << 20);
+    }
+    auto check = [&](const sevenzip::archive& a) {
+        ASSERT_EQ(a.entries().size(), size_t(Count));
+        for (int i = 0; i < Count; ++i) {
+            ASSERT_EQ(std::string(a.entries()[size_t(i)].name.as_string_view()), name_of(i));
+        }
+        for (int i : {0, 1, Count / 2, Count - 1}) {
+            auto d = a.read(a.entries()[size_t(i)]);
+            ASSERT_TRUE(d);
+            EXPECT_EQ(text_of(*d), std::to_string(i));
+        }
+    };
+    auto a = sevenzip::archive::from(data);
+    ASSERT_TRUE(a) << message_of(a.error());
+    check(*a);
+    scratch_dir scratch("sgcl-7zlh");
+    auto path = scratch.path() / "large-header.7z";
+    put(path, std::string(reinterpret_cast<const char*>(raw), data.size()));
+    auto f = sevenzip::archive::open(sgcl::string(path.string()));
+    ASSERT_TRUE(f) << message_of(f.error());
+    check(*f);
+    (void)f->close();
+    auto n = sgcl::async::spawn([](std::string p) -> sgcl::async::task<size_t> {
+        auto r = co_await sevenzip::archive::async_open(sgcl::string(p));
+        co_return r ? r->entries().size() : 0;
+    }(path.string())).wait();
+    sgcl::async::scheduler::stop();
+    EXPECT_EQ(n, size_t(Count));
+    if (seven_zip().empty()) {
+        return;
+    }
+    auto t = run_7zz(scratch.path(), "t '" + path.string() + "'");   // the writer's archive, as 7-Zip reads it
+    EXPECT_NE(t.out.find("Everything is Ok"), std::string::npos) << t.out.substr(0, 2000);
+}
+
+namespace {
+    // A plain header (kHeader, kMainStreamsInfo) of one Copy folder of five
+    // bytes whose substreams info (kSubStreamsInfo, kNumUnpackStream) states
+    // `count` substreams, then kSize and three sizes of 0, and ends there
+    std::string substreams7z(uint64_t count) {
+        std::string next = "\x01\x04" + one_folder7z(5, Copy7z, 5) + "\x08\x0D" + number7z(count) + "\x09" + std::string(3, '\0');
+        return archive7z("hello", next);
+    }
+}
+
+// A count of substreams stated in a few bytes of the header, past what the
+// header holds: the open fails where the header ends, with the error it had,
+// and the table of the substreams' sizes grows with the sizes read (the count
+// alone set 13 bytes a substream aside, at the limit of 1 000 000 entries)
+TEST(SevenZip_Tests, SubstreamsStatedPastTheHeader) {
+    const std::string arc = substreams7z(sgcl::compress::limits{}.max_entries);
+    memory_meter m;
+    auto a = sevenzip::archive::from(compress_test::bytes(arc));
+    m.stop();
+    ASSERT_FALSE(a);
+    EXPECT_EQ(a.error().code(), sgcl::compress::errc::corrupt);
+    EXPECT_EQ(message_of(a.error()), "offset " + std::to_string(arc.size()) + ": 7z: the header ends early");   // the header's end: it lies last
+    if (memory_meter::unmanaged_counted()) {
+        EXPECT_LT(m.unmanaged().peak_bytes, size_t(1) << 20);
+    }
+    // a count the sizes back opens: two substreams of 2 and 3 bytes
+    std::string next = "\x01\x04" + one_folder7z(5, Copy7z, 5) + std::string("\x08\x0D\x02\x09\x02\x00", 6) + std::string("\x00\x05\x02", 3) +
+                       "\x11" + number7z(1 + 2 * 4) + std::string("\x00" "a\x00\x00\x00" "b\x00\x00\x00", 9) + std::string("\x00\x00", 2);
+    const std::string good = archive7z("hello", next);   // named: the archive reads it in place
+    auto ok = sevenzip::archive::from(compress_test::bytes(good));
+    ASSERT_TRUE(ok) << message_of(ok.error());
+    ASSERT_EQ(ok->entries().size(), 2u);
+    EXPECT_EQ(text_of(value_of(ok->read("a"))), "he");
+    EXPECT_EQ(text_of(value_of(ok->read("b"))), "llo");
+}
+
+// Per substream stated past the header, nothing (18 bytes on the old code:
+// the sizes, flags and CRCs, 13 bytes asked, in the blocks malloc gives)
+TEST(SevenZip_Tests, SubstreamsMemoryPerStatedCount) {
+    EXPECT_MEMORY_LINEAR([](size_t n) { return substreams7z(n); },
+                         [](const std::string& arc) { return sevenzip::archive::from(compress_test::bytes(arc)).has_value(); },
+                         memory_linearity::Options{.n = 200000, .peak_per_unit = 0.01, .allocated_per_unit = 0.01, .which = memory_linearity::memory::unmanaged});
+}
+
+// The same in managed memory (Debug), where the parsed header's sizes, flags
+// and CRCs lie since DESIGN 885 (sgcl::vector, as the archive's state that
+// keeps them): nothing per substream stated past the header
+TEST(SevenZip_Tests, SubstreamsManagedMemoryPerStatedCount) {
+    EXPECT_MEMORY_LINEAR([](size_t n) { return substreams7z(n); },
+                         [](const std::string& arc) { return sevenzip::archive::from(compress_test::bytes(arc)).has_value(); },
+                         memory_linearity::Options{.n = 200000, .peak_per_unit = 0.01, .allocated_per_unit = 0.01, .which = memory_linearity::memory::managed});
+}
+
+namespace {
+    std::string incompressible(size_t n) {
+        std::mt19937_64 rng(11);
+        std::string s(n, '\0');
+        for (char& c : s) {
+            c = char(rng() >> 56);
+        }
+        return s;
+    }
+
+    sgcl::span<const std::byte> bytes_of(const std::string& s) {
+        return {reinterpret_cast<const std::byte*>(s.data()), s.size()};
+    }
+}
+
+// A writer's plain output costs nothing per byte written (review D4). It is
+// written at FlushAt (256 KB) and its room kept up to KeepOut (512 KB, the
+// capacity the doubling gives it past FlushAt), so the cycle of writes and
+// flushes reuses one block: on 32736a3ec each flush gave the room back past
+// 64 KB and the output grew from nothing again: 2032 B allocated a KB
+// written in writes of 4 KB. A large write goes in portions, its coding
+// written at FlushAt between them: on 32736a3ec the whole write's coding was
+// held before its flush, 1024 B of peak a KB. The unit a KB of data, Copy
+// (the output the data); what stays is the header's and the entry's, the
+// same at every size: the bounds a byte a KB, against the 2032 and 1024 B a
+// KB the two defects cost
+TEST(SevenZip_Tests, AWritersPlainOutputPerByteWritten) {
+    auto gen = [](size_t n) { return incompressible(n << 10); };
+    auto small = [](const std::string& d) {
+        sgcl::io::buffer out;
+        sevenzip::writer w(out, sevenzip::options{.method = sevenzip::method::copy});
+        auto e = w.create("a");
+        if (!e) {
+            return false;
+        }
+        for (size_t at = 0; at < d.size(); at += 4096) {
+            (void)e->write(bytes_of(d).subspan(at, std::min<size_t>(4096, d.size() - at)));
+        }
+        return w.close().has_value();
+    };
+    auto large = [](const std::string& d) {
+        sgcl::io::buffer out;
+        sevenzip::writer w(out, sevenzip::options{.method = sevenzip::method::copy});
+        auto e = w.create("a");
+        if (!e) {
+            return false;
+        }
+        (void)e->write(bytes_of(d));
+        return w.close().has_value();
+    };
+    const memory_linearity::Options o{.n = 1024, .peak_per_unit = 1, .allocated_per_unit = 1, .which = memory_linearity::memory::unmanaged};
+    EXPECT_MEMORY_LINEAR(gen, small, o);
+    EXPECT_MEMORY_LINEAR(gen, large, o);
 }

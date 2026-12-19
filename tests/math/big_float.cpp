@@ -12,9 +12,10 @@
 // values (each operation is the exact result rounded once), the shortest
 // text read back, the modes Go has not (half_down, unnecessary), NaN-making
 // operations, the exponent's range, and the conversions to decimal.
-#include "tests/types.h"
-#include "sgcl/math/math.h"
-#include "float_vectors.h"
+#include <tests/types.h>
+#include <sgcl/math/math.h>
+#include <src/math/number_access.h>   // detail::BigFloatAccess::text (DESIGN 952)
+#include <tests/math/float_vectors.h>
 
 #include <cmath>
 #include <cstring>
@@ -283,11 +284,19 @@ TEST(BigFloat_Tests, Boundaries) {
     big_float x(1.5);
     EXPECT_FALSE((x - x).signbit());
     EXPECT_TRUE((big_float(1.5, 53, rounding::floor) - x).signbit());
-    // the exponent's range: past it an infinity, below it a zero
-    big_float huge = big_float::parse("0x1p2147483646").value();
+    // the exponent's range: past it an infinity, below it a zero (made by
+    // squaring: parse reads a binary exponent to 3400000 only)
+    big_float far(2);
+    for (int i : range(30)) {
+        (void)i;
+        far = far * far;   // 2^(2^30)
+    }
+    big_float huge = far * (far / 4);   // 2^(2^31 - 2)
+    EXPECT_EQ(huge.exponent(), 2147483647ll);
     EXPECT_FALSE(huge.is_infinite());
     EXPECT_TRUE((huge * 4).is_infinite());
-    big_float tiny = big_float::parse("0x1p-2147483649").value();
+    big_float near = big_float(1) / far;   // 2^-(2^30)
+    big_float tiny = near * near / 2;      // 2^-(2^31 + 1)
     EXPECT_EQ(tiny.exponent(), -2147483648ll);
     EXPECT_EQ((tiny / 4).sign(), 0);
     // half_down and unnecessary, which Go has not

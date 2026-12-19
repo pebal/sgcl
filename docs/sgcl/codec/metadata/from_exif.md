@@ -3,7 +3,7 @@
 # sgcl::codec::metadata::from_exif
 
 ```cpp
-static metadata from_exif(const slice<const byte>& exif, const string& xmp = {}) noexcept;
+static metadata from_exif(span<const byte> exif, const string& xmp = {}) noexcept;
 ```
 
 The metadata of an EXIF block and an XMP packet in hand: the block as [image::exif](../image/exif.md) keeps it (a
@@ -32,8 +32,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

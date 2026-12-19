@@ -13,9 +13,15 @@
 // (§6.8), REFUSED_STREAM (§8.7), flow control both ways with the client's
 // windows (a stream nobody reads stops at its window, the others go on),
 // the server's table size reaching the encoder, PING. What both roles
-// share is tested with the server's (h2_connection.cpp).
-#include "tests/types.h"
-#include "sgcl/net/http/detail/h2/client_connection.h"
+// share is tested with the server's (h2_connection.cpp). Then what an idle
+// connection holds, and a GOAWAY's streams left out told in order with no
+// scratch kept for them (DESIGN 564, P-D).
+#include <tests/types.h>
+#include <tests/common/memory_meter.h>
+#include <src/net/http/detail/h2/client_connection.h>
+
+#include <cstdio>
+#include <memory>
 
 #include <algorithm>
 #include <string>
@@ -49,13 +55,13 @@ namespace {
         ErrorCode verdict = ErrorCode::no_error;
 
         ErrorCode on_response(uint32_t id, Block&& b, bool end, bool informational) {
-            responses.push_back({id, std::string(b.fields.get(":status").view()), end, informational, b.truncated});
+            responses.push_back({id, std::string(b.fields.get(":status").as_string_view()), end, informational, b.truncated});
             return verdict;
         }
 
         void on_trailers(uint32_t id, Block&& b) {
             auto& f = HeadersAccess::fields(b.fields);
-            trailers.emplace_back(id, f.empty() ? std::string() : std::string(f[0].first.view()) + ": " + std::string(f[0].second.view()));
+            trailers.emplace_back(id, f.empty() ? std::string() : std::string(f[0].first.as_string_view()) + ": " + std::string(f[0].second.as_string_view()));
         }
 
         void on_data(uint32_t, const uint8_t* p, size_t n, bool end) {
@@ -118,7 +124,7 @@ namespace {
             }
         }
 
-        FrameWriter w() {
+        FrameWriter<std::string> w() {
             return FrameWriter(wire);
         }
 
@@ -199,7 +205,7 @@ namespace {
                     auto b = dec.decode(fr.payload, 1 << 20);
                     ASSERT_TRUE(b.has_value());
                     for (auto& f : HeadersAccess::fields(b->fields)) {
-                        x.fields.emplace_back(std::string(f.first.view()), std::string(f.second.view()));
+                        x.fields.emplace_back(std::string(f.first.as_string_view()), std::string(f.second.as_string_view()));
                     }
                 }
                 out.push_back(x);
@@ -755,4 +761,136 @@ TEST(H2ClientConnection_Tests, LateResponseAfterCancels_5_1) {
     EXPECT_EQ(r.last(FrameType::goaway), nullptr);
     EXPECT_TRUE(r.sink.responses.empty());
     EXPECT_NE(r.open("/next"), 0u);
+}
+
+// --- memory (DESIGN 564, P-D) ----------------------------------------------------------------
+
+namespace {
+    // An owner that keeps nothing: the machine's own memory alone is measured
+    struct Quiet {
+        ErrorCode on_response(uint32_t, Block&&, bool, bool) {
+            return ErrorCode::no_error;
+        }
+
+        void on_trailers(uint32_t, Block&&) {
+        }
+
+        void on_data(uint32_t, const uint8_t*, size_t, bool) {
+        }
+
+        void on_reset(uint32_t, ErrorCode) {
+        }
+
+        void on_unprocessed(uint32_t) {
+        }
+
+        void on_window(uint32_t) {
+        }
+
+        void on_goaway(uint32_t, ErrorCode) {
+        }
+
+        void on_ping_ack(const uint8_t*) {
+        }
+    };
+
+    // A server's bytes to a client that asked one GET: its SETTINGS (250
+    // streams, as Go's), the acknowledgement of the client's, the answer
+    // (200, its type, its length) with END_STREAM
+    const std::string& server_answer() {
+        static const std::string bytes = [] {
+            std::string w;
+            Setting s{uint16_t(SettingId::max_concurrent_streams), 250};
+            FrameWriter(w).settings(&s, 1);
+            FrameWriter(w).settings_ack();
+            Encoder e;
+            std::string b;
+            e.encode(b, ":status", "200");
+            e.encode(b, "content-type", "text/html; charset=utf-8");
+            e.encode(b, "content-length", "0");
+            FrameWriter(w).headers(1, reinterpret_cast<const uint8_t*>(b.data()), b.size(), true, true);
+            return w;
+        }();
+        return bytes;
+    }
+}
+
+// What an idle client connection holds (memory survey A1; the
+// mem-per-unit benchmark's h2_c): its table follows the streams open (the
+// client's max_concurrent_streams, 1000, is a limit, not a size), HPACK's
+// tables their entries, the scratch of a GOAWAY is made only for one. Per
+// connection: its table's first 16 places of 48
+// bytes (768), the encoder's table with the GET's entries (a block of 256,
+// 8 places of 12), the decoder's with the answer's two (the same), its
+// scratch and places for the answer's three fields (a string and a vector
+// at their first sizes, under 256 each), the output's string (the preface,
+// the SETTINGS, the request: about 120 bytes, its growth: 256); with the
+// allocator's rounding, 4 KB (the machine itself is a managed object, as
+// the transport's: not counted here).
+// Made at the limit: 2048 x 48 + 1000 x 4 + 2 x 9.7 KB (121 KB)
+TEST(H2ClientConnection_Tests, Memory_AnIdleConnectionHoldsLittle) {
+    if (!memory_meter::unmanaged_counted()) {
+        GTEST_SKIP() << "the unmanaged allocations are not counted in this program";
+    }
+    static Quiet quiet;
+    const double bound = 4096;
+    auto r = memory_linearity::measure(
+        [](size_t n) { return n; },
+        [](size_t n) {
+            vector<tracked_ptr<ClientConnection<Quiet>>> all;   // managed objects, as the transport's
+            all.reserve(n);
+            std::string block;
+            block.reserve(256);
+            const std::string& in = server_answer();
+            for (size_t i = 0; i < n; ++i) {
+                tracked_ptr<ClientConnection<Quiet>> m = make_tracked<ClientConnection<Quiet>>(quiet);
+                m->start(1);
+                block.clear();
+                m->encoder().begin_block(block);
+                m->encoder().encode(block, ":method", "GET");
+                m->encoder().encode(block, ":scheme", "https");
+                m->encoder().encode(block, ":authority", "www.example.com");
+                m->encoder().encode(block, ":path", "/index.html");
+                m->encoder().encode(block, "user-agent", "sgcl");
+                EXPECT_EQ(m->open_stream(reinterpret_cast<const uint8_t*>(block.data()), block.size(), true), 1u);
+                auto f = m->feed(reinterpret_cast<const uint8_t*>(in.data()), in.size(), 1);
+                EXPECT_TRUE(f.has_value() && *f == in.size());
+                m->written(m->output().size());
+                EXPECT_EQ(m->open_streams(), 0u);
+                all.push_back(m);
+            }
+            return all.size();
+        },
+        memory_linearity::Options{.n = 100, .peak_per_unit = bound, .allocated_per_unit = 4 * bound, .which = memory_linearity::memory::unmanaged});
+    std::printf("h2 client connection: %s\n", r.describe().c_str());
+    EXPECT_TRUE(r.ok || r.skipped) << r.describe();
+}
+
+// A GOAWAY that leaves out streams of ours past its last: each told as
+// unprocessed, in the order they were opened, whatever the table's order
+// (the scratch made for this GOAWAY alone); a table grown for 300 streams
+// (512 places) is given back when they are gone
+TEST(H2ClientConnection_Tests, GoawayAfterManyStreamsTellsThemInOrder) {
+    ClientSettings s;
+    Rig r(s, true, {{uint16_t(SettingId::max_concurrent_streams), 1000}});
+    ASSERT_TRUE(r.feed().has_value());
+    std::vector<uint32_t> ids;
+    for (int i = 0; i < 300; ++i) {
+        const uint32_t id = r.open("/s");
+        ASSERT_NE(id, 0u) << i;
+        ids.push_back(id);
+    }
+    r.drain();
+    EXPECT_GE(r.m.held_bytes(), 512u * 48);
+    r.w().goaway(ids[99], ErrorCode::no_error);   // the first 100 processed, 200 not
+    ASSERT_TRUE(r.feed().has_value());
+    ASSERT_EQ(r.sink.unprocessed.size(), 200u);
+    EXPECT_TRUE(std::equal(r.sink.unprocessed.begin(), r.sink.unprocessed.end(), ids.begin() + 100));
+    EXPECT_EQ(r.m.open_streams(), 100u);
+    for (size_t i = 0; i < 100; ++i) {
+        r.response(ids[i], "204", true);
+    }
+    ASSERT_TRUE(r.feed().has_value());
+    EXPECT_EQ(r.m.open_streams(), 0u);
+    EXPECT_LT(r.m.held_bytes(), 512u * 48);   // the table given back with its last stream
 }

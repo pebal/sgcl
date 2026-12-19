@@ -14,7 +14,8 @@ Erases an entry.
    on an entry, not be [end](end.md).
 
 The node is marked, with a compare-exchange that links a marker node after it, and then unlinked from the list by a
-search: by the hash the entry was placed with, which it carries, so an entry is erased from where it was put. The
+search from the place the entry's hash chose at the insertion: (1) hashes the object's address, (2) takes the hash
+the node's place keeps and computes none. The
 value is not destroyed: the collector destroys it with the node, once nothing holds the node.
 
 ## Parameters
@@ -31,8 +32,10 @@ value is not destroyed: the collector destroys it with the node, once nothing ho
 
 ## Complexity
 
-- (1) Constant on average: the walk of the object's bucket, an entry or two.
-- (2) Constant on average, plus the walk to the next live entry.
+- (1) Constant on average: the walk of the object's bucket, an entry or two, and the dead dummies it passes, which it
+  takes out. The erasure that finds the entries fewer than a quarter of the buckets in use also lowers them, one
+  word ([map: How it works](../map/README.md#how-it-works)).
+- (2) Constant on average, plus the walk to the next live entry, the dead dummies on the way taken out, and the lowering as (1).
 
 ## Exceptions
 
@@ -49,9 +52,9 @@ An entry whose object is gone needs no erasure: it is never found, and a [sweep]
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

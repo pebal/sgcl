@@ -6,7 +6,8 @@
 // The text of JSON (E2): numbers and strings both ways against Go, every
 // file of JSONTestSuite against Go's v2, the reader in pieces, the errors
 // and their places, the writer.
-#include "json_common.h"
+#include <tests/encoding/json_common.h>
+#include <tests/encoding/document_values.h>
 
 #include <bit>
 #include <charconv>
@@ -19,12 +20,12 @@ using sgcl::encoding::errc;
 
 namespace {
     std::string written(double d) {
-        return std::string(json(d).to_string().view());
+        return std::string(json(d).to_string().as_string_view());
     }
 
     std::string written_float(float f) {
         char buf[64];
-        size_t n = sgcl::encoding::detail::number_text(buf, f);
+        size_t n = sgcl::detail::number_text(buf, f);
         return std::string(buf, n);
     }
 }
@@ -44,7 +45,7 @@ TEST(JsonNumbers_Tests, DoublesWrittenAsGoWritesThem) {
             continue;
         }
         char buf[64];
-        size_t n = sgcl::encoding::detail::number_text(buf, d);
+        size_t n = sgcl::detail::number_text(buf, d);
         h.add(std::string_view(buf, n));
         h.add("\n");
         ++i;
@@ -89,7 +90,7 @@ TEST(JsonNumbers_Tests, AJsonOfAFloatHasTheFloatsDigits) {
             continue;
         }
         json j(f);
-        ASSERT_EQ(j.to_string().view(), written_float(f)) << std::hex << std::bit_cast<uint32_t>(f);
+        ASSERT_EQ(j.to_string().as_string_view(), written_float(f)) << std::hex << std::bit_cast<uint32_t>(f);
         ASSERT_EQ(std::bit_cast<uint32_t>(*j.as<float>()), std::bit_cast<uint32_t>(f)) << std::hex << std::bit_cast<uint32_t>(f);
         ++i;
     }
@@ -103,7 +104,7 @@ TEST(JsonNumbers_Tests, AJsonOfAFloatHasTheFloatsDigits) {
 // Each literal rounded once to a double and once to a float (never a
 // double rounded again), against strconv.ParseFloat with 64 and 32 bits
 TEST(JsonNumbers_Tests, LiteralsReadAsGoReadsThem) {
-    using sgcl::encoding::detail::floating_of;
+    using sgcl::detail::floating_of;
     auto bits64 = [](std::string_view lit) -> uint64_t {
         auto d = floating_of<double>(lit);
         return d ? std::bit_cast<uint64_t>(*d) : UINT64_MAX;
@@ -154,7 +155,7 @@ TEST(JsonNumbers_Tests, ShortLiteralsAsFromCharsReadsThem) {
         if (ec != std::errc() || end != lit.data() + lit.size()) {
             return;
         }
-        auto got = sgcl::encoding::detail::floating_of<double>(lit);
+        auto got = sgcl::detail::floating_of<double>(lit);
         ASSERT_TRUE(got.has_value()) << lit;
         ASSERT_EQ(std::bit_cast<uint64_t>(*got), std::bit_cast<uint64_t>(want)) << lit;
         ++checked;
@@ -180,7 +181,7 @@ TEST(JsonNumbers_Tests, ShortLiteralsAsFromCharsReadsThem) {
 }
 
 TEST(JsonNumbers_Tests, ExactIntegers) {
-    using sgcl::encoding::detail::exact_integer;
+    using sgcl::detail::exact_integer;
     struct Case { std::string_view lit; std::optional<int64_t> i; std::optional<uint64_t> u; };
     const Case cases[] = {
         {"0", 0, 0}, {"-0", 0, 0}, {"100", 100, 100}, {"1e2", 100, 100}, {"100.0", 100, 100}, {"1.00e2", 100, 100}, {"10000e-2", 100, 100},
@@ -208,21 +209,21 @@ TEST(JsonNumbers_Tests, ExactIntegers) {
 // else its text; -0 is the double -0; 1e400 is out of range
 TEST(JsonNumbers_Tests, NumbersInATree) {
     auto v = json::parse(text("[9223372036854775807, -9223372036854775808, 18446744073709551615, 18446744073709551616, -9223372036854775809, -0, 0, 1.5, 1e-400, -1e-400]")).value();
-    EXPECT_EQ(v[0].as_int(), INT64_MAX);
-    EXPECT_EQ(v[1].as_int(), INT64_MIN);
-    EXPECT_EQ(v[2].as_uint(), UINT64_MAX);
-    EXPECT_EQ(v[2].as_int(), std::nullopt);
+    EXPECT_EQ(exact_int(v[0]), INT64_MAX);
+    EXPECT_EQ(exact_int(v[1]), INT64_MIN);
+    EXPECT_EQ(exact_uint(v[2]), UINT64_MAX);
+    EXPECT_EQ(exact_int(v[2]), std::nullopt);
     EXPECT_EQ(v[3].number_text(), sgcl::string("18446744073709551616"));
-    EXPECT_EQ(v[3].as_uint(), std::nullopt);
-    EXPECT_EQ(v[3].as_double(), 18446744073709551616.0);
+    EXPECT_EQ(exact_uint(v[3]), std::nullopt);
+    EXPECT_EQ(exact_double(v[3]), 18446744073709551616.0);
     EXPECT_EQ(v[4].number_text(), sgcl::string("-9223372036854775809"));
-    EXPECT_TRUE(std::signbit(*v[5].as_double()));
-    EXPECT_EQ(v[5].as_int(), 0);
-    EXPECT_FALSE(std::signbit(*v[6].as_double()));
-    EXPECT_EQ(v[7].as_double(), 1.5);
-    EXPECT_EQ(v[7].as_int(), std::nullopt);
-    EXPECT_EQ(v[8].as_double(), 0.0);
-    EXPECT_TRUE(std::signbit(*v[9].as_double()));
+    EXPECT_TRUE(std::signbit(*exact_double(v[5])));
+    EXPECT_EQ(exact_int(v[5]), 0);
+    EXPECT_FALSE(std::signbit(*exact_double(v[6])));
+    EXPECT_EQ(exact_double(v[7]), 1.5);
+    EXPECT_EQ(exact_int(v[7]), std::nullopt);
+    EXPECT_EQ(exact_double(v[8]), 0.0);
+    EXPECT_TRUE(std::signbit(*exact_double(v[9])));
     EXPECT_EQ(v.to_string(), "[9223372036854775807,-9223372036854775808,18446744073709551615,18446744073709551616,-9223372036854775809,-0,0,1.5,0,-0]");
     auto big = json::parse(text("[1e400]"));
     ASSERT_FALSE(big);
@@ -233,9 +234,9 @@ TEST(JsonNumbers_Tests, NumbersInATree) {
     keep.keep_number_text = true;
     auto kept = json::parse(text("[1e400, 0.10000000000000000000001]"), keep).value();
     EXPECT_EQ(kept[0].number_text(), sgcl::string("1e400"));
-    EXPECT_EQ(kept[0].as_double(), std::nullopt);
+    EXPECT_EQ(exact_double(kept[0]), std::nullopt);
     EXPECT_EQ(kept[1].number_text(), sgcl::string("0.10000000000000000000001"));
-    EXPECT_EQ(kept[1].as_double(), 0.1);
+    EXPECT_EQ(exact_double(kept[1]), 0.1);
     EXPECT_EQ(kept.to_string(), "[1e400,0.10000000000000000000001]");
 }
 
@@ -267,7 +268,7 @@ TEST(JsonStrings_Tests, ShortStringsAsTheLoopWritesThem) {
                     std::string want;
                     sgcl::encoding::detail::write_string(want, raw, html);
                     auto got = json(sgcl::string(raw)).to_string({0, html});
-                    ASSERT_EQ(std::string(got.view()), want) << "length " << n << " byte " << b << " at " << at << (html ? " html" : "");
+                    ASSERT_EQ(std::string(got.as_string_view()), want) << "length " << n << " byte " << b << " at " << at << (html ? " html" : "");
                 }
             }
         }
@@ -276,12 +277,12 @@ TEST(JsonStrings_Tests, ShortStringsAsTheLoopWritesThem) {
 
 TEST(JsonStrings_Tests, EscapesDecoded) {
     auto v = json::parse(text(R"(["\"\\\/\b\f\n\r\t", "\u0041\u00e9\u20AC\ud83d\ude00", "\u0000", "a\u002fb"])")).value();
-    EXPECT_EQ(v[0].as_string(), sgcl::string("\"\\/\b\f\n\r\t"));
-    EXPECT_EQ(v[1].as_string(), sgcl::string("A\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80"));
-    EXPECT_EQ(v[2].as_string()->size(), 1u);
-    EXPECT_EQ(v[3].as_string(), sgcl::string("a/b"));
+    EXPECT_EQ(exact_string(v[0]), sgcl::string("\"\\/\b\f\n\r\t"));
+    EXPECT_EQ(exact_string(v[1]), sgcl::string("A\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80"));
+    EXPECT_EQ(exact_string(v[2])->size(), 1u);
+    EXPECT_EQ(exact_string(v[3]), sgcl::string("a/b"));
     // the raw DEL and every byte of UTF-8 are taken as they are
-    EXPECT_EQ(value_of(json::parse(text("\"\x7f\xc5\xbc\""))).as_string(), sgcl::string("\x7f\xc5\xbc"));
+    EXPECT_EQ(exact_string(value_of(json::parse(text("\"\x7f\xc5\xbc\"")))), sgcl::string("\x7f\xc5\xbc"));
 }
 
 // What a string may not hold, and where the error is; with
@@ -319,7 +320,7 @@ TEST(JsonStrings_Tests, InvalidStrings) {
             EXPECT_FALSE(l) << c.text;
         } else {
             ASSERT_TRUE(l) << c.text;
-            EXPECT_EQ(l->as_string(), sgcl::string(c.lenient)) << c.text;
+            EXPECT_EQ(exact_string(*l), sgcl::string(c.lenient)) << c.text;
         }
     }
 }
@@ -397,8 +398,8 @@ TEST(JsonSuite_Tests, EveryFileAsGoV2) {
         if (v.parses && f.parses) {
             auto value = json::parse(text(data)).value();
             auto compact = value.to_string();
-            EXPECT_EQ(hash_of(compact.view()), f.compact) << f.name << " " << compact;
-            EXPECT_EQ(hash_of(value.to_string(json::pretty).view()), f.pretty) << f.name;
+            EXPECT_EQ(hash_of(compact.as_string_view()), f.compact) << f.name << " " << compact;
+            EXPECT_EQ(hash_of(value.to_string(json::pretty).as_string_view()), f.pretty) << f.name;
             // read back, the same value and the same text
             auto again = json::parse(compact).value();
             EXPECT_EQ(again, value) << f.name;
@@ -512,10 +513,10 @@ TEST(JsonReader_Tests, ValuesReadWholeInPieces) {
         while (r->more()) {
             auto v = r->read();
             ASSERT_TRUE(v) << n << " " << i << " " << (r->last_error() ? r->last_error()->message().c_str() : "");
-            EXPECT_EQ((*v)["i"].as_int(), i);
-            EXPECT_EQ((*v)["s"].as_string()->size(), size_t(i * 37 % 200));
+            EXPECT_EQ(exact_int((*v)["i"]), i);
+            EXPECT_EQ(exact_string((*v)["s"])->size(), size_t(i * 37 % 200));
             EXPECT_EQ((*v)["a"][1][1]["b"].is_null(), true);
-            EXPECT_EQ((*v)["t"].as_string(), sgcl::string("}]\"{[\\"));
+            EXPECT_EQ(exact_string((*v)["t"]), sgcl::string("}]\"{[\\"));
             ++i;
         }
         EXPECT_EQ(i, 300);
@@ -536,7 +537,7 @@ TEST(JsonReader_Tests, ValuesReadWholeInPieces) {
         while (r->more()) {
             auto v = r->read();
             ASSERT_TRUE(v);
-            EXPECT_EQ((*v)["n"].as_int(), i++);
+            EXPECT_EQ(exact_int((*v)["n"]), i++);
         }
         EXPECT_EQ(i, 100);
         EXPECT_EQ(r->next()->type(), json::token::kind::end_array);
@@ -552,13 +553,13 @@ TEST(JsonReader_Tests, MembersKeysAndSkips) {
     EXPECT_EQ(r.next()->type(), json::token::kind::begin_object);
     auto k = r.next();
     EXPECT_EQ(k->type(), json::token::kind::key);
-    EXPECT_EQ(k->text().view(), "a");
+    EXPECT_EQ(k->text().as_string_view(), "a");
     EXPECT_TRUE(r.skip());
-    EXPECT_EQ(r.next()->text().view(), "b");
+    EXPECT_EQ(r.next()->text().as_string_view(), "b");
     EXPECT_EQ(r.read()->to_string(), "{\"c\":3}");
     EXPECT_TRUE(r.skip());   // "d": "e", key and value
-    EXPECT_EQ(r.read()->as_string(), sgcl::string("f"));   // a key read as a value is the key
-    EXPECT_EQ(r.read()->as_int(), 4);
+    EXPECT_EQ(exact_string(*r.read()), sgcl::string("f"));   // a key read as a value is the key
+    EXPECT_EQ(exact_int(*r.read()), 4);
     EXPECT_FALSE(r.more());
     EXPECT_EQ(r.next()->type(), json::token::kind::end_object);
     EXPECT_FALSE(r.skip());
@@ -570,7 +571,8 @@ TEST(JsonReader_Tests, MembersKeysAndSkips) {
     EXPECT_EQ(n.next()->as_int(), 12);
     EXPECT_EQ(n.next()->as_int(), 100);
     auto f = n.next();
-    EXPECT_EQ(f->as_int(), std::nullopt);
+    EXPECT_FALSE(f->is_int());       // 1.5 is no integer whole,
+    EXPECT_EQ(f->as_int(), 1);       // and converts to 1 (DESIGN 857)
     EXPECT_EQ(f->as_double(), 1.5);
     EXPECT_EQ(n.next()->as_bool(), true);
     EXPECT_EQ(n.next()->as_bool(), false);
@@ -679,7 +681,7 @@ TEST(JsonReader_Tests, EmptyAndTrailing) {
 }
 
 TEST(JsonReader_Tests, DuplicateKeys) {
-    EXPECT_EQ(value_of(json::parse(text(R"({"a": 1, "b": {"a": 2}, "c": 3})")))["b"]["a"].as_int(), 2);   // not the same object
+    EXPECT_EQ(exact_int(value_of(json::parse(text(R"({"a": 1, "b": {"a": 2}, "c": 3})")))["b"]["a"]), 2);   // not the same object
     auto e = json::parse(text(R"({"a": 1, "\u0061": 2})"));
     ASSERT_FALSE(e);
     EXPECT_EQ(e.error().code(), errc::duplicate_key);
@@ -688,7 +690,7 @@ TEST(JsonReader_Tests, DuplicateKeys) {
     allow.allow_duplicate_keys = true;
     auto v = json::parse(text(R"({"a": 1, "b": 2, "a": 3})"), allow).value();
     EXPECT_EQ(v.size(), 2u);
-    EXPECT_EQ(v["a"].as_int(), 3);
+    EXPECT_EQ(exact_int(v["a"]), 3);
     EXPECT_EQ(v.to_string(), R"({"b":2,"a":3})");
     // a large object: a key given twice among a thousand, found by hash
     std::string big = "{";
@@ -708,8 +710,66 @@ TEST(JsonReader_Tests, DuplicateKeys) {
     EXPECT_TRUE(all_tokens(ra));
     auto large = json::parse(text(dup), allow).value();
     EXPECT_EQ(large.size(), 1000u);
-    EXPECT_EQ(large["k500"].as_int(), 0);
-    EXPECT_EQ(large["k999"].as_int(), 999);
+    EXPECT_EQ(exact_int(large["k500"]), 0);
+    EXPECT_EQ(exact_int(large["k999"]), 999);
+}
+
+// Large objects inside a large object, each with its table of keys (the
+// tables of the objects open kept one after another, DESIGN 870): the
+// object around keeps its keys while the inner ones open and close, an inner
+// object's keys are its own (RFC 8259 section 4: the names within an
+// object), and a key given twice is found at every level, by the reader, by
+// skip() and by a typed read
+TEST(JsonReader_Tests, DuplicateKeysOfNestedLargeObjects) {
+    auto keys = [](const char* prefix, int from, int to) {
+        std::string t;
+        for (int i = from; i < to; ++i) {
+            t += "\"" + std::string(prefix) + std::to_string(i) + "\": " + std::to_string(i) + ", ";
+        }
+        return t;
+    };
+    // {"o0".."o29", "in": {"i0".."i39", "o5": 0}, "o30".."o59", <last>}
+    const std::string inner = "{" + keys("i", 0, 40) + "\"o5\": 0}";
+    const std::string head = "{" + keys("o", 0, 30) + "\"in\": " + inner + ", " + keys("o", 30, 60);
+    for (const char* last : {"\"i3\": 0}", "\"z\": [{}, {\"y\": 1}]}"}) {
+        const std::string ok = head + last;
+        EXPECT_TRUE(json::parse(text(ok))) << last;   // o5 inside "in" and i3 outside it: names of other objects
+        json::reader r(text(ok));
+        EXPECT_TRUE(all_tokens(r));
+        EXPECT_FALSE(r.last_error());
+        json::reader s(text(ok));
+        EXPECT_TRUE(s.skip());
+        EXPECT_FALSE(s.last_error());
+        auto m = json::parse<sgcl::sorted_map<string, json>>(text(ok));
+        ASSERT_TRUE(m);
+        EXPECT_EQ(m->size(), 62u);
+    }
+    // o7 again in the object around, after the inner one closed: found by
+    // the outer table
+    const std::string twice = head + "\"o7\": 0}";
+    auto e = json::parse(text(twice));
+    ASSERT_FALSE(e);
+    EXPECT_EQ(e.error().code(), errc::duplicate_key);
+    EXPECT_EQ(e.error().offset(), head.size());
+    json::reader r(text(twice));
+    EXPECT_FALSE(all_tokens(r));
+    ASSERT_TRUE(r.last_error());
+    EXPECT_EQ(r.last_error()->code(), errc::duplicate_key);
+    EXPECT_EQ(r.last_error()->offset(), head.size());
+    json::reader s(text(twice));
+    EXPECT_FALSE(s.skip());
+    ASSERT_TRUE(s.last_error());
+    EXPECT_EQ(s.last_error()->code(), errc::duplicate_key);
+    auto m = json::parse<sgcl::sorted_map<string, json>>(text(twice));
+    ASSERT_FALSE(m);
+    EXPECT_EQ(m.error().code(), errc::duplicate_key);
+    // i9 twice in the inner object, past its first 16 keys
+    const std::string inner_twice = "{" + keys("o", 0, 30) + "\"in\": {" + keys("i", 0, 40) + "\"i9\": 0}}";
+    json::reader ri(text(inner_twice));
+    EXPECT_FALSE(all_tokens(ri));
+    ASSERT_TRUE(ri.last_error());
+    EXPECT_EQ(ri.last_error()->code(), errc::duplicate_key);
+    EXPECT_EQ(ri.last_error()->offset(), inner_twice.size() - std::string("\"i9\": 0}}").size());
 }
 
 // A value parsed from a stream: the whole stream is one value
@@ -747,7 +807,7 @@ TEST(JsonReader_Tests, ATokenIsMadeByTheReader) {
 TEST(JsonReader_Tests, ParseOfAStreamFailsAsTheText) {
     struct item {
         int a = 0;
-        void describe(sgcl::encoding::field_list& f) {
+        void describe(sgcl::field_list& f) {
             f.add("a", a);
         }
     };
@@ -759,10 +819,10 @@ TEST(JsonReader_Tests, ParseOfAStreamFailsAsTheText) {
         for (size_t n : {1, 3, 1000}) {
             auto streamed = json::parse(sgcl::make_tracked<dribble>(t, n));
             ASSERT_FALSE(streamed) << t;
-            EXPECT_EQ(streamed.error(), whole.error()) << t << ": " << streamed.error().message().view() << " / " << whole.error().message().view();
+            EXPECT_EQ(streamed.error(), whole.error()) << t << ": " << streamed.error().message().as_string_view() << " / " << whole.error().message().as_string_view();
             auto streamed_typed = json::parse<item>(sgcl::make_tracked<dribble>(t, n));
             ASSERT_FALSE(streamed_typed) << t;
-            EXPECT_EQ(streamed_typed.error(), typed.error()) << t << ": " << streamed_typed.error().message().view() << " / " << typed.error().message().view();
+            EXPECT_EQ(streamed_typed.error(), typed.error()) << t << ": " << streamed_typed.error().message().as_string_view() << " / " << typed.error().message().as_string_view();
         }
     }
     EXPECT_EQ(error_of(json::parse(sgcl::make_tracked<dribble>(std::string("{\"a\": 1}\n  x"), 2))).message(),
@@ -787,7 +847,7 @@ TEST(JsonReader_Tests, AsyncForms) {
             co_return -3;
         }
         auto s = co_await r.async_next();
-        if (!s || s->text().view() != "xA") {
+        if (!s || s->text().as_string_view() != "xA") {
             co_return -4;
         }
         if (!(co_await r.async_skip()) || !(co_await r.async_skip())) {
@@ -798,7 +858,7 @@ TEST(JsonReader_Tests, AsyncForms) {
         }
         co_await r.async_next();
         auto b = co_await r.async_read();
-        if (!b || (*b)["b"].as_int() != 2) {
+        if (!b || exact_int((*b)["b"]) != 2) {
             co_return -7;
         }
         auto parsed = co_await json::async_parse(sgcl::make_tracked<dribble>(std::string("[1, 2, 3]"), 1));
@@ -841,7 +901,7 @@ TEST(JsonReader_Tests, SurvivesACollection) {
         }
         auto v = r.read();
         ASSERT_TRUE(v);
-        EXPECT_EQ((*v)["kA"].as_string(), sgcl::string("v" + std::to_string(i) + "\n"));
+        EXPECT_EQ(exact_string((*v)["kA"]), sgcl::string("v" + std::to_string(i) + "\n"));
         ++i;
     }
     EXPECT_EQ(i, 2000);

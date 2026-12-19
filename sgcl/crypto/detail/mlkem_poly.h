@@ -5,11 +5,14 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../../core/detail/os.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/detail/os.h>
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <type_traits>
 
 // The ring of ML-KEM (FIPS 203 §2.3, §4.3): polynomials of 256
 // coefficients in Z_q, q = 3329, modulo X^256 + 1, and their number-
@@ -23,11 +26,26 @@
 // depends on its operand on some processors: KyberSlash, 2024). The
 // constants ζ^BitRev7(i) and ζ^(2·BitRev7(i)+1) are computed here from ζ =
 // 17, not typed in (FIPS 203 Appendix A lists them; the tests compare).
-namespace sgcl::crypto::detail::mlkem {
+namespace sgcl::inline v1::crypto::detail::mlkem {
     inline constexpr uint16_t Q = 3329;
     inline constexpr size_t N = 256;
 
     using Poly = std::array<uint16_t, N>;
+
+    // A word the optimizer may not reason about, as the EC and 25519 code
+    // has it (ec_field.h's ct_barrier): the condition bit of every masked
+    // subtraction goes through it, so that the compiler cannot turn the
+    // mask back into a branch (clang did that to Kyber's reference
+    // poly_frommsg, "Clangover", 2024). Not at compile time: the tables are
+    // made there
+    SGCL_INLINE_HOT constexpr uint32_t barrier(uint32_t v) noexcept {
+#if defined(__GNUC__) || defined(__clang__)
+        if (!std::is_constant_evaluated()) {
+            __asm__("" : "+r"(v));
+        }
+#endif
+        return v;
+    }
 
     // a mod q for a < 2^24 (a product of two reduced values is below
     // 3329² < 2^24): Barrett with m = ⌊2^36 / q⌋, the quotient off by at
@@ -36,20 +54,20 @@ namespace sgcl::crypto::detail::mlkem {
         constexpr uint64_t M = (uint64_t(1) << 36) / Q;
         uint32_t t = uint32_t((uint64_t(a) * M) >> 36);
         uint32_t r = a - t * Q;                              // [0, 2q)
-        r -= Q & uint32_t(-int32_t((int32_t(Q - 1) - int32_t(r)) >> 31 & 1));   // r >= q: minus q
+        r -= Q & (0u - barrier(uint32_t((int32_t(Q - 1) - int32_t(r)) >> 31 & 1)));   // r >= q: minus q
         return uint16_t(r);
     }
 
     // a + b, a − b and a·b mod q, of reduced values
     SGCL_INLINE_HOT constexpr uint16_t add(uint16_t a, uint16_t b) noexcept {
         uint32_t r = uint32_t(a) + b;                        // [0, 2q)
-        r -= Q & uint32_t(-int32_t((int32_t(Q - 1) - int32_t(r)) >> 31 & 1));
+        r -= Q & (0u - barrier(uint32_t((int32_t(Q - 1) - int32_t(r)) >> 31 & 1)));
         return uint16_t(r);
     }
 
     SGCL_INLINE_HOT constexpr uint16_t sub(uint16_t a, uint16_t b) noexcept {
         uint32_t r = uint32_t(a) + Q - b;                    // [1, 2q)
-        r -= Q & uint32_t(-int32_t((int32_t(Q - 1) - int32_t(r)) >> 31 & 1));
+        r -= Q & (0u - barrier(uint32_t((int32_t(Q - 1) - int32_t(r)) >> 31 & 1)));
         return uint16_t(r);
     }
 
@@ -94,60 +112,24 @@ namespace sgcl::crypto::detail::mlkem {
     inline constexpr uint16_t InverseOf128 = 3303;
 
     // Algorithm 9: the transform in place
-    inline void ntt(Poly& f) noexcept {
-        unsigned i = 1;
-        for (unsigned len = 128; len >= 2; len /= 2) {
-            for (unsigned start = 0; start < N; start += 2 * len) {
-                uint16_t zeta = tables.zetas[i++];
-                for (unsigned j = start; j < start + len; ++j) {
-                    uint16_t t = mul(zeta, f[j + len]);
-                    f[j + len] = sub(f[j], t);
-                    f[j] = add(f[j], t);
-                }
-            }
-        }
-    }
+    SGCL_API void ntt(Poly& f) noexcept;
 
     // Algorithm 10: its inverse in place
-    inline void ntt_inverse(Poly& f) noexcept {
-        unsigned i = 127;
-        for (unsigned len = 2; len <= 128; len *= 2) {
-            for (unsigned start = 0; start < N; start += 2 * len) {
-                uint16_t zeta = tables.zetas[i--];
-                for (unsigned j = start; j < start + len; ++j) {
-                    uint16_t t = f[j];
-                    f[j] = add(t, f[j + len]);
-                    f[j + len] = mul(zeta, sub(f[j + len], t));
-                }
-            }
-        }
-        for (auto& c : f) {
-            c = mul(c, InverseOf128);
-        }
-    }
+    SGCL_API void ntt_inverse(Poly& f) noexcept;
 
     // Algorithms 11 and 12: the product of two transforms, a product of
     // 128 polynomials of degree one modulo X² − γ each
-    inline void multiply_ntts(Poly& h, const Poly& f, const Poly& g) noexcept {
-        for (unsigned i = 0; i < 128; ++i) {
-            uint16_t a0 = f[2 * i], a1 = f[2 * i + 1];
-            uint16_t b0 = g[2 * i], b1 = g[2 * i + 1];
-            uint16_t gamma = tables.gammas[i];
-            h[2 * i] = add(mul(a0, b0), mul(mul(a1, b1), gamma));
-            h[2 * i + 1] = add(mul(a0, b1), mul(a1, b0));
-        }
-    }
+    SGCL_API void multiply_ntts(Poly& h, const Poly& f, const Poly& g) noexcept;
 
     // h += the product of two transforms: the inner products of the vectors
-    inline void multiply_ntts_add(Poly& h, const Poly& f, const Poly& g) noexcept {
-        for (unsigned i = 0; i < 128; ++i) {
-            uint16_t a0 = f[2 * i], a1 = f[2 * i + 1];
-            uint16_t b0 = g[2 * i], b1 = g[2 * i + 1];
-            uint16_t gamma = tables.gammas[i];
-            h[2 * i] = add(h[2 * i], add(mul(a0, b0), mul(mul(a1, b1), gamma)));
-            h[2 * i + 1] = add(h[2 * i + 1], add(mul(a0, b1), mul(a1, b0)));
-        }
-    }
+    SGCL_API void multiply_ntts_add(Poly& h, const Poly& f, const Poly& g) noexcept;
+
+    // The same four in plain C++: the vector code's reference (the tests
+    // compare them on random polynomials)
+    SGCL_API void ntt_portable(Poly& f) noexcept;
+    SGCL_API void ntt_inverse_portable(Poly& f) noexcept;
+    SGCL_API void multiply_ntts_portable(Poly& h, const Poly& f, const Poly& g) noexcept;
+    SGCL_API void multiply_ntts_add_portable(Poly& h, const Poly& f, const Poly& g) noexcept;
 
     inline void poly_add(Poly& h, const Poly& f) noexcept {
         for (size_t i = 0; i < N; ++i) {
@@ -170,10 +152,10 @@ namespace sgcl::crypto::detail::mlkem {
         uint32_t dividend = uint32_t(x) << d;                // < 2^23
         uint32_t quotient = uint32_t((uint64_t(dividend) * M) >> 36);
         uint32_t r = dividend - quotient * Q;                // [0, 2q)
-        uint32_t over = uint32_t((int32_t(Q - 1) - int32_t(r)) >> 31) & 1;   // r >= q
+        uint32_t over = barrier(uint32_t((int32_t(Q - 1) - int32_t(r)) >> 31) & 1);   // r >= q
         quotient += over;
-        r -= Q & uint32_t(-int32_t(over));
-        quotient += uint32_t((int32_t(Q / 2) - int32_t(r)) >> 31) & 1;         // r > q/2 (q odd: r ≥ 1665): up
+        r -= Q & (0u - over);
+        quotient += barrier(uint32_t((int32_t(Q / 2) - int32_t(r)) >> 31) & 1);         // r > q/2 (q odd: r ≥ 1665): up
         return uint16_t(quotient & ((1u << d) - 1));
     }
 
@@ -185,40 +167,12 @@ namespace sgcl::crypto::detail::mlkem {
     // ByteEncode_d (Algorithm 5): 256 values of d bits, little-endian bit
     // after bit, into 32·d bytes. For d < 12 the values are below 2^d, for
     // d = 12 below q
-    inline void byte_encode(uint8_t* out, const Poly& f, unsigned d) noexcept {
-        uint64_t acc = 0;
-        unsigned bits = 0;
-        size_t o = 0;
-        for (size_t i = 0; i < N; ++i) {
-            acc |= uint64_t(f[i]) << bits;
-            bits += d;
-            while (bits >= 8) {
-                out[o++] = uint8_t(acc);
-                acc >>= 8;
-                bits -= 8;
-            }
-        }
-    }
+    SGCL_API void byte_encode(uint8_t* out, const Poly& f, unsigned d) noexcept;
 
     // ByteDecode_d (Algorithm 6): 32·d bytes into 256 values of d bits;
     // for d = 12 each value taken mod q (the encapsulation key's check,
     // §7.2, compares its encoding again with the bytes)
-    inline void byte_decode(Poly& f, const uint8_t* in, unsigned d) noexcept {
-        uint64_t acc = 0;
-        unsigned bits = 0;
-        size_t o = 0;
-        const uint32_t mask = (uint32_t(1) << d) - 1;
-        for (size_t i = 0; i < N; ++i) {
-            while (bits < d) {
-                acc |= uint64_t(in[o++]) << bits;
-                bits += 8;
-            }
-            uint32_t v = uint32_t(acc) & mask;
-            acc >>= d;
-            bits -= d;
-            f[i] = d == 12 ? reduce(v) : uint16_t(v);
-        }
-    }
+    SGCL_API void byte_decode(Poly& f, const uint8_t* in, unsigned d) noexcept;
 
     inline void poly_compress(Poly& f, unsigned d) noexcept {
         for (auto& c : f) {

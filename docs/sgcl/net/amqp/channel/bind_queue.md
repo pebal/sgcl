@@ -3,10 +3,11 @@
 # sgcl::net::amqp::channel::bind_queue, async_bind_queue
 
 ```cpp
-expected<void, io::error> bind_queue(const string& queue, const string& exchange, const string& routing_key,    // (1)
-                                     const table& arguments = {}) const;
-async::task<expected<void, io::error>> async_bind_queue(string queue, string exchange, string routing_key,      // (2)
-                                                        table arguments = {}) const noexcept;
+expected<void, io::error> bind_queue(const string& queue, const string& exchange,                      // (1)
+                                     const string& routing_key, const table& arguments = {}) const;
+async::task<expected<void, io::error>> async_bind_queue(string queue, string exchange,                 // (2)
+                                                        string routing_key,
+                                                        table arguments = {}) const;
 ```
 
 queue.bind: the exchange's messages of the routing key to the queue — a direct exchange's key itself, a topic
@@ -27,7 +28,7 @@ exchange's pattern ("*" a word, "#" any words), nothing for a fanout; a headers 
 
 ## Return value
 
-Nothing; `errc::not_found` for a queue or an exchange that is not there, `errc::access_refused` on the default exchange.
+Nothing; `errc::not_found` for a queue or an exchange that is not there, `errc::access_refused` on the default exchange; `errc::syntax_error` for a name or a table's field name past 255 bytes, `errc::frame_error` for an arguments table that would pass the connection's `frame_max`; both refused before anything is sent.
 
 ## Complexity
 
@@ -35,14 +36,15 @@ A round trip.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task
+  is made.
 - (1) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- (2) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/amqp.h"
+#include <sgcl/io.h>
+#include <sgcl/net/amqp.h>
 
 using namespace sgcl;
 
@@ -54,7 +56,7 @@ int main() {
     ch.bind_queue("eu", "orders", "eu.*").value();
     ch.publish("orders", "eu.paid", "order 1").value();
     ch.publish("orders", "us.paid", "order 2").value();
-    println("{}", ch.get("eu", true).value()->body);
+    println("{}", ch.get("eu", true).value()->text());
     println("{}", bool(ch.get("eu", true).value()));
 }
 ```

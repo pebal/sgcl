@@ -9,8 +9,9 @@
 // The work for the depths 4, 6, ..., max is split over the threads. Prints
 // wall time and process CPU time: for SGCL the destruction moves to the
 // collector's thread and shows up in the CPU time, not the wall time.
-#include "benchmarks/common.h"
-#include "sgcl/sgcl.h"
+#include <benchmarks/common.h>
+#include <benchmarks/gc_line.h>
+#include <sgcl/core.h>
 
 #include <atomic>
 #include <memory>
@@ -151,8 +152,11 @@ int main(int argc, char** argv) {
     }
     int max_depth = argc > 2 ? std::atoi(argv[2]) : 21;
     int threads = argc > 3 ? std::atoi(argv[3]) : 1;
-    if (!std::strcmp(variant, "sgcl")) run<Sgcl>(max_depth, threads);
-    else if (!std::strcmp(variant, "shared")) run<Shared>(max_depth, threads);
+    if (!std::strcmp(variant, "sgcl")) {
+        bench::GcLine gc;   // SGCL_BENCH_GC=1: the collector's counters over the run, its CPU among them
+        run<Sgcl>(max_depth, threads);
+        gc.print("binary_trees", 1);
+    } else if (!std::strcmp(variant, "shared")) run<Shared>(max_depth, threads);
     else if (!std::strcmp(variant, "unique")) run<Unique>(max_depth, threads);
     else run<Raw>(max_depth, threads);
 }

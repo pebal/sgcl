@@ -3,7 +3,7 @@
 # sgcl::codec::gif::options
 
 ```cpp
-#include "sgcl/codec/gif.h"   // or "sgcl/codec.h"
+#include <sgcl/codec/gif.h>   // or <sgcl/codec.h>
 
 namespace sgcl::codec {
     class gif {
@@ -35,9 +35,9 @@ a still image has no loop count.
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

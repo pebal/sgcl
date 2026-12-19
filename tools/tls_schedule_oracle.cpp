@@ -257,6 +257,11 @@ namespace {
 }
 
 int main(int, char**) {
+    std::printf("//------------------------------------------------------------------------------\n");
+    std::printf("// SGCL: a C++20 application platform\n");
+    std::printf("// Copyright (c) 2022-2026 Sebastian Nibisz\n");
+    std::printf("// SPDX-License-Identifier: Apache-2.0\n");
+    std::printf("//------------------------------------------------------------------------------\n");
     std::printf("// Made by tools/tls_schedule_oracle.cpp (OpenSSL %s): do not edit.\n", OpenSSL_version(OPENSSL_VERSION_STRING));
     std::printf("#pragma once\n\n#include <vector>\n\nnamespace tls_vectors {\n");
     std::printf("    // The chain of RFC 8446 §7.1 on random inputs (OpenSSL's TLS13-KDF and HMAC)\n");

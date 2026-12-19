@@ -6,9 +6,10 @@
 static duration worker_spin() noexcept;
 ```
 
-Returns how long a worker with nothing to run looks for work before it sleeps in the kernel: the time
-[set_worker_spin](set_worker_spin.md) set, else `SGCL_WORKER_SPIN_US` from the environment once the scheduler has
-started (it is read at the first start), else `config::worker_spin_microseconds`.
+Returns how long a worker with nothing to run looks for work before it sleeps in the kernel, the window the other
+spins of the runtime take too: the time [set_worker_spin](set_worker_spin.md) set, else `SGCL_WORKER_SPIN_US` from
+the environment once the scheduler has started or the [blocking pool](../blocking_pool/README.md) has been
+used (a job, a setting or a count of it; it is read once in the process, at the first of the two), else `config::worker_spin_microseconds`.
 
 ## Parameters
 
@@ -29,8 +30,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;

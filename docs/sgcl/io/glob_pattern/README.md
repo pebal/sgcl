@@ -3,14 +3,14 @@
 # sgcl::io::glob_pattern
 
 ```cpp
-#include "sgcl/io/glob.h"   // or "sgcl/io.h"
+#include <sgcl/io/glob.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
     class glob_pattern;
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::io::glob_pattern` is a glob pattern of the shell and Python, with `**`, braces and hidden names, where
 [path::match](../path/match.md) matches Go's `filepath.Match` patterns without them; compiled: its braces expanded, its components checked, ready to
@@ -22,7 +22,8 @@ apart from any walk, which [io::glob](../glob.md) does with it. The syntax is th
   with ranges (`[a-z]`, `[α-ω]`) and a leading `!` or `^` negating it, `\` the next character as it is;
 - `**` as a whole component: zero or more components (`a**b` is `a*b`);
 - `{a,b}`: either alternative, nested (`{a,b{c,d}}`), expanded when the pattern is compiled (at most 1024
-  alternatives); a brace with no comma at its level, or one that does not close, is the character;
+  alternatives, and 16 MB of them together); a brace with no comma at its level, or one that does not close, is the
+  character;
 - a trailing `/`: directories only;
 - the hidden rule: no wildcard matches a name beginning with `.` unless the pattern's component begins with one, or
   [glob_options](../glob_options.md)`::hidden` is set; `.` and `..` never match a wildcard.
@@ -32,7 +33,8 @@ the pattern compiled once. Against Python's `fnmatch`: `^` negates a class as `!
 
 ## Rules
 
-- A handle of one word, immutable: copies are the same pattern.
+- A handle of one word, immutable: copies are the same pattern. What it compiled — the alternatives of its braces,
+  their components and classes — is managed memory, so a pattern let go of is counted by the collector's trigger.
 - Compiled by the constructor, for a pattern the program writes (a malformed one throws
   `bad_expected_access<io::error>`, [parse](parse.md)'s error inside), or by [parse](parse.md), which returns the
   error, for a pattern from outside.
@@ -60,7 +62,7 @@ the pattern compiled once. Against Python's `fnmatch`: `^` negates a class as `!
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

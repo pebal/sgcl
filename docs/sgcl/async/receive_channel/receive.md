@@ -34,18 +34,23 @@ element it moved in. A receive that waits allocates its waiter, one managed obje
 ## Exceptions
 
 - The call: none.
-- Carried out: `std::system_error` when the receive wakes a waiting sender's task and the wake starts the
-  scheduler's workers, one of which cannot be started; what the move constructor of `T` throws.
+- Carried out: (1) what the move constructor of `T` throws, none when it is noexcept; (2) none.
 
 A move of `T` that throws loses the element being moved and leaves the channel otherwise as it was: its slot
 of the buffer is free for the sends after it. A receive that waits throws what the move of its element into it
 threw, made by the send that served it.
 
+## Notes
+
+A waiting sender the receive releases (whose element it took, or moved into the buffer behind it) is woken without
+throwing: when its wake cannot start the scheduler's workers, its task runs at their next start, and the receive
+returns the element it took.
+
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

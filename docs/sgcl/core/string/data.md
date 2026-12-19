@@ -39,8 +39,8 @@ number of characters.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <cstring>
 
 using namespace sgcl;

@@ -1,30 +1,33 @@
 [sgcl](../../../README.md) › [io](../../README.md) › [mixin](../README.md) › [writer](README.md)
 
-# sgcl::io::mixin::writer\<Derived\>::copy_from, async_copy_from
+# sgcl::io::mixin::writer\<D\>::copy_from, async_copy_from
 
 ```cpp
-template<req::reader R>
-expected<size_t, error> copy_from(R&& r)                                                 // (1)
-    noexcept(noexcept(io::copy(std::declval<Derived&>(), std::forward<R>(r))));
-template<req::async_reader R>
-async::task<expected<size_t, error>> async_copy_from(R&& r) noexcept(/* see below */)    // (2)
-    requires req::async_writer<Derived&>;
+expected<size_t, error> copy_from(const io::reader& r) const;                                          // (1)
+expected<size_t, error> copy_from(const io::reader& r);                                                // (2)
+async::task<expected<size_t, error>> async_copy_from(io::reader r) const noexcept(/* see below */);    // (3)
+async::task<expected<size_t, error>> async_copy_from(io::reader r) noexcept(/* see below */);          // (4)
 ```
 
 Writes everything the stream `r` gives, from its position to its end, to this stream. It is
-[io::copy(w, r)](../../copy.md) over this stream, through one block of 32 KB or in one call where one of the two
-has a way of its own.
+[io::copy(w, r)](../../copy.md) over a value of this stream, through one block of 32 KB or in one call where one of
+the two has a way of its own.
 
-1. Copies on the calling thread.
-2. The same for a task, with `r`'s `async_read` and `Derived`'s `async_write`; takes part only when `Derived` has
-   `async_write`. This stream is held by reference while the task runs, and so is `r` when it is given by reference:
-   the caller keeps them alive until the task is done. An `r` given as a temporary is moved into the task's frame.
+- (1–2) Copy on the calling thread: (1) on a handle, or on a class whose `write` is `const`; (2) on a mutable
+  object of any class.
+- (3–4) The same for a task, with `r`'s `async_read` and `D`'s `async_write`; they take part only when `D` has
+  `async_write`. The task holds the value of `r`, whose owner keeps the reader; a plain class is held by reference
+  while the task runs, the caller keeps it alive until the task is done.
+- (1–4) On an empty handle of the library (the list is on
+  [mixin::writer](README.md)): `std::logic_error` at the call, before a value or a task is made, as the class's own
+  operations throw it; (3–4) are declared noexcept for every other `D`. A [serial_port](../../serial_port/README.md)
+  of nothing fails as a closed port, `errc::closed`.
 
 ## Parameters
 
 | Parameter | Description |
 |---|---|
-| `r` | the stream to read, to its end: any [reader](../../req/reader.md) (2: async reader) |
+| `r` | the stream to read, to its end, as a value: a handle, a `tracked_ptr`, a temporary, a callable |
 
 ## Return value
 
@@ -37,15 +40,16 @@ Linear in the number of bytes copied.
 
 ## Exceptions
 
-- (1) What `r`'s `read` and `Derived`'s `write` throw; none when they are noexcept.
-- (2) What the move of an `r` given as a temporary into the task's frame throws; none for one given by reference.
-  What a read or a write throws is the task's: its `co_await` rethrows it.
+- (1–4) `std::logic_error` when `D` is an empty handle of the library
+  ([mixin::writer](README.md)), at the call.
+- (1–2) What `r`'s `read` and `D`'s `write` throw.
+- (3–4) Nothing else: what a read or a write throws is the task's, and its `co_await` rethrows it.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -68,4 +72,4 @@ Output:
 
 - [io::copy](../../copy.md): the same over any two streams, and the ways of their own
 - [mixin::reader::copy_to](../reader/copy_to.md): the same from the reader's side
-- [sgcl::io::mixin::writer\<Derived\>](README.md)
+- [sgcl::io::mixin::writer\<D\>](README.md)

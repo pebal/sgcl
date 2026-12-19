@@ -3,7 +3,7 @@
 # sgcl::txt::skeleton
 
 ```cpp
-#include "sgcl/txt/identifier.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/identifier.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     string skeleton(const string& text);
@@ -49,9 +49,9 @@ Linear in the length of the text.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

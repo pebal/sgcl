@@ -41,7 +41,9 @@ holds already, which the module never takes twice.
 
 ## Notes
 
-The advance is called from a thread that is not a worker (the test's), since it waits for the workers to be idle.
+The advance is called from a thread that is not a worker (the test's), since it waits for the workers to be idle: a
+build with assertions says so at a call from a worker (`advance() blocks the worker, which it waits for: move the
+clock from a thread that is no worker`).
 A task that waits by spinning, or that holds a worker in a blocking call, holds the advance until it stops; a task
 waiting on a channel, a timer, another task or a stop token holds nothing.
 
@@ -53,9 +55,9 @@ would.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;

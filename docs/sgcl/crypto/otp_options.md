@@ -3,7 +3,7 @@
 # sgcl::crypto::otp_options
 
 ```cpp
-#include "sgcl/crypto/otp.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/otp.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto {
     struct otp_options {
@@ -32,15 +32,17 @@ every authenticator app: HMAC-SHA-1, six digits, thirty seconds. An option out o
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     // RFC 6238 Appendix B: SHA-256, eight digits, at 59 seconds past the epoch
     crypto::otp_options o{.algorithm = crypto::hash_id::sha256, .digits = 8};
-    println("{}", crypto::totp::generate("12345678901234567890123456789012", time::datetime::from_unix(59), o));
+    println("{}", crypto::totp::generate(crypto::secret_text("12345678901234567890123456789012")
+                                             .as_span(),
+                                         time::datetime::from_unix(59), o));
 }
 ```
 

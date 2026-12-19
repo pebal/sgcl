@@ -3,7 +3,7 @@
 # sgcl::net::oauth2::client_auth
 
 ```cpp
-#include "sgcl/net/oauth2/oauth2.h"   // or "sgcl/net/oauth2.h"
+#include <sgcl/net/oauth2/oauth2.h>   // or <sgcl/net/oauth2.h>
 
 namespace sgcl::net::oauth2 {
     enum class client_auth : uint8_t {
@@ -26,11 +26,11 @@ names of RFC 8414's `token_endpoint_auth_methods_supported` without their prefix
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net/oauth2.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net/oauth2.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -39,15 +39,15 @@ int main() {
     as.route("POST /token", [](net::http::request req, net::http::response_writer w) {
         w.write(R"({"access_token":"at-1"})");
     });
-    net::listener listener = net::tcp::listen("127.0.0.1:0");
-    auto serving = async::spawn(as.async_serve(listener));
-    string base = "http://127.0.0.1:" + to_string(listener.local_endpoint().port());
+    net::listener l = net::tcp::listen("127.0.0.1:0");
+    auto serving = async::spawn(as.async_serve(l));
+    string base = "http://127.0.0.1:" + to_string(l.local_endpoint().port());
     net::oauth2::config cfg;
     cfg.client_id = "spa";
     cfg.auth = net::oauth2::client_auth::none;
     cfg.endpoints.token = base + "/token";
     auto t = cfg.client_credentials();
-    println("{}", t->access_token);
+    println("{}", t->access_token.as_string_view());
     as.close();
 }
 ```

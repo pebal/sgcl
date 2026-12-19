@@ -3,12 +3,12 @@
 # sgcl::txt::mirrored
 
 ```cpp
-#include "sgcl/txt/bidi.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/bidi.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
-    string mirrored(const string& text,                                             // (1)
+    string mirrored(const string& text,                                          // (1)
                     direction paragraph = direction::automatic) noexcept;
-    string mirrored(const string& text, const vector<uint8_t>& levels) noexcept;    // (2)
+    string mirrored(const string& text, span<const uint8_t> levels) noexcept;    // (2)
 }
 ```
 
@@ -31,8 +31,9 @@ to turn round, this says which glyphs to change, and neither is any use without 
    (rule P1) and every paragraph resolved on its own.
 2. Takes the levels the caller has in hand: whoever draws the text has worked them out already, since
    [bidi_runs](bidi_runs/README.md) and [levels](levels.md) both run the whole algorithm. It is the rule and nothing else.
-   The levels are one to a code point, as `levels` gives them; a code point the vector does not reach is left where
-   it stands, and levels of the caller's own making are obeyed as given.
+   The levels are one to a code point, as `levels` gives them; a code point they do not reach is left where it
+   stands, and levels of the caller's own making are obeyed as given. They are only read: any contiguous bytes, the
+   vector `levels` gives, a slice, an array, a `std::vector`.
 
 - (1–2) A text with nothing to mirror comes back as **the same object**, which is most texts: the first pass over it
   only asks. A mirrored code point takes as many bytes as its original, so the text keeps its length.
@@ -43,7 +44,7 @@ to turn round, this says which glyphs to change, and neither is any use without 
 |---|---|
 | `text` | the text, UTF-8 |
 | `paragraph` | the direction of every paragraph, or `direction::automatic` for each to decide |
-| `levels` | the level of every code point, as [levels](levels.md) gives them |
+| `levels` | the level of every code point, as [levels](levels.md) gives them; only read |
 
 ## Return value
 
@@ -69,8 +70,8 @@ What (2) saves against (1) is on [Benchmarks: Bidirectional text](benchmarks.md#
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

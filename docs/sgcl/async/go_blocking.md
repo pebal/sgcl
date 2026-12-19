@@ -3,7 +3,7 @@
 # sgcl::async::go_blocking
 
 ```cpp
-#include "sgcl/async/blocking.h"   // or "sgcl/async.h"
+#include <sgcl/async/blocking.h>   // or <sgcl/async.h>
 
 namespace sgcl::async {
     template<class F>
@@ -19,8 +19,22 @@ throws goes to [on_unhandled](on_unhandled.md)'s handler, as what a task started
 is lost unseen.
 
 `f` is moved into a job, the managed object of `spawn_blocking`, and takes the same road through the pool: the
-closure may capture `tracked_ptr`s by value, traced through the job. Since nobody waits for the job, what it captures
-by reference must outlive it on its own: a local of a function that returns before the job runs is gone under it.
+closure may capture `tracked_ptr`s by value, traced through the job while `f` runs. The closure ends when the run
+ends, on the pool's thread, before what `f` threw reaches the handler, and before
+[wait_idle](blocking_pool/wait_idle.md) counts the job done: what it captured lives no longer than the run. Since
+nobody waits for the job, what it captures by reference must outlive it on its own: a local of a function that returns
+before the job runs is gone under it.
+
+## How it works
+
+The job is pushed on the pool's queue as one of `spawn_blocking` is: a thread of the pool that is looking for work
+takes it with no wake through the kernel, and with none looking an idle thread is woken through the kernel, or a
+thread started ([blocking_pool](blocking_pool/README.md#how-it-works)). One thread of the pool at a time spins for
+the next job for the runtime's window after its own ([scheduler::set_worker_spin](scheduler/set_worker_spin.md),
+20 µs by default), looking again after at most four pauses of the processor; past the window a job costs the wake of
+a parked thread, 11 to 46 µs measured on an Apple M2 Ultra under a load of 18. The job holds the closure and no
+promise: one managed object of a few words beside what `f` captures. Its end wakes nobody of its own; a
+[wait_idle](blocking_pool/wait_idle.md) is told when the last job of the pool ends.
 
 ## Parameters
 
@@ -34,8 +48,8 @@ None.
 
 ## Complexity
 
-Constant: the job made, a push on the pool's lock-free queue, and the pool's lock taken once to wake an idle thread
-or start one, as for [spawn_blocking](spawn_blocking.md).
+Constant: the job made and pushed on the pool's queue and, with no thread of the pool looking for work, the pool's
+lock taken once to wake an idle thread or start one, as for [spawn_blocking](spawn_blocking.md).
 
 ## Exceptions
 
@@ -60,9 +74,9 @@ the jobs queued to their end, as they do those of `spawn_blocking`.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <atomic>
 #include <stdexcept>
 

@@ -9,7 +9,7 @@
 // against Python's unicodedata by the generator; what is checked here is
 // the interface over them, the ASCII paths that answer without a table,
 // and the agreement of the two.
-#include "tests/types.h"
+#include <tests/types.h>
 
 #include <string>
 
@@ -146,8 +146,8 @@ TEST(Properties_Tests, ACodePointAndNothingElse) {
     static_assert(Columns<char32_t> && !Columns<char> && !Columns<int>);
 
     // columns takes a text as well, which the predicates do not
-    static_assert(Columns<string> && Columns<slice<const char>> && Columns<const char*>);
-    static_assert(!Columns<std::string_view>);                   // refused, not left ambiguous
+    static_assert(Columns<string> && Columns<string_slice> && Columns<const char*>);
+    static_assert(Columns<std::string> && Columns<std::string_view>);   // as a slice takes them: one text form
     static_assert(!Alphas<string> && !Alphas<std::string_view>);
 
     // And every predicate is passable by name
@@ -201,7 +201,7 @@ TEST(Properties_Tests, TheEdgesOfTheCodeSpace) {
 TEST(Properties_Tests, TheColumnsOfAnEmptyOddOrBrokenText) {
     // Empty: a string, a slice, a literal, an array of zeros, a null pointer
     EXPECT_EQ(txt::columns(string()), 0u);
-    EXPECT_EQ(txt::columns(slice<const char>()), 0u);
+    EXPECT_EQ(txt::columns(string_slice()), 0u);
     static_assert(txt::columns("") == 0);
     const char zeros[4] = {};
     EXPECT_EQ(txt::columns(zeros), 0u);
@@ -226,8 +226,8 @@ TEST(Properties_Tests, TheColumnsOfAnEmptyOddOrBrokenText) {
         for (char32_t c : s.runes()) {
             sum += txt::columns(c);
         }
-        EXPECT_EQ(txt::columns(s), sum) << s.view();
-        EXPECT_GT(txt::columns(s), 0u) << s.view();
+        EXPECT_EQ(txt::columns(s), sum) << s.as_string_view();
+        EXPECT_GT(txt::columns(s), 0u) << s.as_string_view();
     }
     EXPECT_EQ(txt::columns(string("a\xE2\x82")), 3u);           // a and a replacement for each byte of the cut sequence
 }

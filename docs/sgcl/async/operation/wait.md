@@ -14,7 +14,9 @@ Carry the operation out, in one of its two ways.
 
 1. The thread's way: blocks the calling thread until the operation is done and returns its result. It is called on
    an rvalue, `ch.receive().wait()` or `std::move(op).wait()`, and goes to the operation's own blocking code, never
-   through the scheduler. Not from a task on a worker, whose wait would hold the worker.
+   through the scheduler. Not from a task on a worker, whose wait would hold the worker: a build with assertions says
+   so at the call, whether or not the operation would wait (`wait() blocks the worker: co_await the operation from a
+   task`).
 2. The coroutine's way, which `co_await op` calls: makes the awaitable of the operation in place, in the operation
    object, and asks it whether the operation is done already (a value waiting in a channel, a mutex free), in which
    case the task goes on without suspending.
@@ -55,8 +57,8 @@ none where the signature is noexcept for that operation.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -71,7 +73,7 @@ int main() {
     async::channel<int> in, out;
     auto t = async::spawn(doubler(in, out));
     for (int v : {1, 2, 3}) {
-        (void)in.send(v).wait();  // the thread's way
+        in.send(v).wait();  // the thread's way
         println("{}", *out.receive().wait());
     }
     in.close();

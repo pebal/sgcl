@@ -7,9 +7,11 @@ static statistics get_statistics() noexcept;
 ```
 
 The counters of the collector's work ([statistics](../collector-statistics.md)), read without stopping it and
-without waiting for anything: every field is a relaxed load of a counter the collector thread stores at the end of
-a cycle. The values describe the last cycle that completed, except `committed_bytes` and `live_bytes`, which are
-read now. Before the first cycle every counter is zero.
+without waiting for anything: every field is a relaxed load of a counter of its own, which the collector's thread
+stores at the end of a cycle, but for `limit_waits` and `limit_wait_ms`, which an allocation that waited at the
+memory ceiling adds to. `committed_bytes`, `live_bytes` and `plain_bytes` are read now; the other values describe
+the last cycle that completed, but for `cpu_seconds`, `returned_bytes`, `limit_waits` and `limit_wait_ms`, which add
+up since the start. Before the first cycle every counter is zero.
 
 ## Parameters
 
@@ -21,7 +23,7 @@ The counters, a [statistics](../collector-statistics.md) by value.
 
 ## Complexity
 
-Constant: a few atomic reads.
+Constant: a relaxed atomic read per field and a copy of the struct, no lock, no wait, no clock.
 
 ## Exceptions
 
@@ -32,11 +34,17 @@ None.
 It never waits for the collector, so it may be called anywhere: from a destructor, between the gates of a
 [stepper](../collector-stepper/README.md), in a loop that watches the collector.
 
+The call is compiled into the program: it gives the library the size of `statistics` the program's header declares,
+and the library writes no more than that. Fields are only ever added at the end of the struct, so a program built
+against this header or a later one, whose `statistics` ends sooner than the library's, gets the fields it knows, read
+as before, and nothing is written past them; it needs no rebuild when the library gains fields. A program built
+against a header older than this form of the call does not link with the library and is built again.
+
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

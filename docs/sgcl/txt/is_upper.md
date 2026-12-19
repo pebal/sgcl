@@ -3,7 +3,7 @@
 # sgcl::txt::is_upper
 
 ```cpp
-#include "sgcl/txt/properties.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/properties.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     inline constexpr auto is_upper = unicode::is_upper;   // called as is_upper(c)
@@ -33,8 +33,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

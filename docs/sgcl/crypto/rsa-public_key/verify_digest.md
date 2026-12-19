@@ -3,8 +3,8 @@
 # sgcl::crypto::rsa::public_key::verify_digest
 
 ```cpp
-[[nodiscard]] bool verify_digest(hash_id id, const slice<const byte>& digest,
-                                 const slice<const byte>& signature) const;
+[[nodiscard]] bool verify_digest(hash_id id, span<const byte> digest,
+                                 span<const byte> signature) const;
 ```
 
 Checks that `signature` is the PKCS #1 v1.5 signature (RFC 8017 §8.2, JWS's RS256) of `digest`, made by the hash `id`
@@ -41,8 +41,8 @@ Linear in the bits of the modulus times the bits of e: one exponentiation by e, 
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

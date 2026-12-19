@@ -3,7 +3,7 @@
 # sgcl::net::imap::update::kind
 
 ```cpp
-#include "sgcl/net/imap/types.h"   // or "sgcl/net/imap.h"
+#include <sgcl/net/imap/types.h>   // or <sgcl/net/imap.h>
 
 namespace sgcl::net::imap {
     struct update {
@@ -29,10 +29,10 @@ What an [update](update.md) is: which of the server's untagged responses about t
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/imap.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/imap.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -41,14 +41,14 @@ int main() {
     mail.add_user("alice", "secret");
     net::imap::server srv;
     srv.backend = mail;
-    net::listener listener = net::tcp::listen("127.0.0.1:0");
-    auto serving = async::spawn(srv.async_serve(listener));
+    net::listener l = net::tcp::listen("127.0.0.1:0");
+    auto serving = async::spawn(srv.async_serve(l));
 
     net::imap::client::options o;
     o.user = "alice";
     o.password = "secret";
     o.security = net::imap::security::none;   // the loopback, no TLS
-    string address = "127.0.0.1:" + to_string(listener.local_endpoint().port());
+    string address = "127.0.0.1:" + to_string(l.local_endpoint().port());
     net::imap::client session = net::imap::client::connect(address, o);
     session.select("INBOX");
     mail.append("alice", "INBOX", "Subject: new\r\n\r\nx\r\n");   // a delivery of the program's

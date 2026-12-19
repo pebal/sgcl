@@ -3,9 +3,9 @@
 # sgcl::crypto::aes_kw::aes_kw
 
 ```cpp
-explicit aes_kw(const slice<const byte>& kek);    // (1)
-aes_kw(aes_kw&& other) noexcept;                  // (2)
-aes_kw(const aes_kw&) = delete;                   // (3)
+explicit aes_kw(span<const byte> kek);    // (1)
+aes_kw(aes_kw&& other) noexcept;          // (2)
+aes_kw(const aes_kw&) = delete;           // (3)
 ```
 
 1. Sets up the key schedules of the key-encryption key `kek`, for wrapping and for unwrapping.
@@ -31,8 +31,8 @@ Constant.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

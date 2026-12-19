@@ -5,14 +5,16 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/clock.h"
-#include "../core/duration.h"
+#include <sgcl/core/clock.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/duration.h>
 
 #include <concepts>
 #include <functional>
 #include <type_traits>
 
-namespace sgcl::time {
+namespace sgcl::inline v1::time {
     // The time elapsed since a start, on the monotonic clock of the
     // library (sgcl::clock): a change of the system's wall clock does not
     // move it, and a test's manual_clock does, so that code measuring
@@ -53,3 +55,12 @@ namespace sgcl::time {
         time_point _start;
     };
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::time::stopwatch) == 8);
+    static_assert(alignof(sgcl::time::stopwatch) == 8);
+}
+#endif
+// ABI layout end

@@ -38,9 +38,9 @@ Linear in the sizes of the fields.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/time.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 

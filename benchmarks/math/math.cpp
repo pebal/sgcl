@@ -27,6 +27,12 @@
 //   gcd       a.gcd(b), both n limbs
 //   modinv    a.mod_inverse(m), both n limbs, m odd
 //   sqrt      a.sqrt() of a number of n limbs
+//   shl       a << (64n + 5), a of n limbs: the zero fill of the n
+//             limbs shifted in
+//   and       (-a) & b, a of n limbs and b of n/2 + 1: the two's
+//             complements of both, b's zero-filled to a's length
+//   frombytes from_bytes() of 8n bytes
+//   parsehex  parse() of 16n hexadecimal digits
 //   prime     is_probable_prime() of a prime of n bits (20 rounds)
 //   pi        n decimal digits of π: Chudnovsky's series by binary
 //             splitting, a square root and the digits written
@@ -40,7 +46,7 @@
 //             burnikel_ziegler, to_string, parse) at n + 1, so that the
 //             top level takes the road below, and at n, so that it takes
 //             the road above; prints both and their ratio (A/B for
-//             setting the thresholds of sgcl/math/detail/mul.h)
+//             setting the thresholds of src/math/detail/mul.h)
 //
 // decimal (sgcl only; n is the number of digits of the operands, which
 // have two of them after the point; the same cases as benchmarks/math/
@@ -55,12 +61,36 @@
 //   dparse    parse() of the text of a
 //   dformat   to_string() of a
 //   dsum      sum += x over a thousand values of n digits, per term
+//   dprec     precision() of a: its digit count (past 38 digits the estimate
+//             from the bit length raised by tens; no reference: Go's big.Int
+//             and Python's int have no digit count but through their text)
+//
+// money (sgcl; n is the number of digits of the amount, two after the
+// point, in PLN; the reference is Go's nearest, benchmarks/go/math: an
+// amount of int64 minor units written by fmt, and big.Rat for convert):
+//   mconvert  convert() into EUR at a rate of four digits, half-even
+//   mmove     a move of a money, constructed and assigned in turn, per move
+//   mgrow     push_back of 1000 moneys into a vector growing from empty, its
+//             growth moving them, per element
+//   msum      total += part over 1000 moneys, per term (the arithmetic's
+//             temporaries moved into the total)
+//   mtostr    to_string()
+//   mformat   txt::format("{}"): the text through format_value, a string
+//   mformatw  txt::format("{:>24}"): the same in a field of 24
+//   mformatto txt::format_to of "{}" into a buffer of the caller's
 //
 // algebra (sgcl, or plain: the same arithmetic as the plain loops the
 // compiler vectorizes as it likes, against the NEON / SSE2 paths):
 //   mat4mul   a * b of two 4×4 matrices
 //   mat4apply apply() of a 4×4 matrix to n vectors, per vector
 //   affine    the composition of two affine transforms and a point through it
+//   vecnorm   normalized() of a vec3, over a stream of 1024 vectors, per vector
+//   vecdist   distance() and length() of vec4s, per vector
+//   veclerp   lerp() of two vec4s at a fraction that changes each time
+//   veceq     == of two vec3s over a stream of 1024 vectors, a quarter of the
+//             pairs equal, per pair
+//   rectops   intersects() and contains() of two rects and of two int_rects,
+//             per pair
 //
 // curves (sgcl; no reference: Go has none, and these are measured as they are):
 //   ease      easing::ease (CSS's cubic-bezier, solved for the progress) at
@@ -80,6 +110,8 @@
 //
 // big_float (sgcl; n is the precision in bits, Go's big.Float the same):
 //   fadd      a + b
+//   faddfar   a + b with b's exponent n bits below a's: a shifted by n
+//             bits to meet it
 //   fmul      a * b
 //   fdiv      a / b
 //   fsqrt     a.sqrt()
@@ -110,11 +142,25 @@
 //             default generator in a loop (std: random_device and
 //             mt19937_64 seeded from it)
 //
+// graph (sgcl; no reference: Go's standard library has no graph):
+//   gorder       order() of a random DAG of 100 000 nodes
+//   gcomponents  components() of the same
+//   gadd         add of 1000 nodes, 4 predecessors each, per add
+//   ghub         add of n nodes (20 000 by default) under one predecessor
+//                "hub", twice: the hub's successors grow to n, per add
+//   gsort        topological_sorter over the DAG of gorder driven to its
+//                end (ready(), then done() of each node handed out), per run
+//   gsortletgo   topological_sorter::of a graph of 4000 nodes of no
+//                predecessor, let go of with all 4000 ready (DESIGN 1419),
+//                per sorter
+//
 // Each op is repeated, doubling the count, until a run takes half a
 // second; prints nanoseconds per operation.
-#include "benchmarks/common.h"
-#include "sgcl/sgcl.h"
-#include "sgcl/math/math.h"
+#include <benchmarks/common.h>
+#include <sgcl/core.h>
+#include <sgcl/math.h>
+#include <sgcl/math/math.h>
+#include <src/math/detail/mul.h>   // the multiplication thresholds the benchmark sets (the library's)
 
 #include <algorithm>
 #include <bit>
@@ -236,6 +282,11 @@ namespace {
         if (!std::strcmp(op, "fadd")) {
             return run([&] { return a + b; });
         }
+        if (!std::strcmp(op, "faddfar")) {
+            big_integer m = random_big(rng, limbs) >> (uint64_t(limbs) * 64 - bits);
+            big_float far(math::rational(m, big_integer(1) << (bits / 2 + bits)), bits);
+            return run([&] { return a + far; });
+        }
         if (!std::strcmp(op, "fmul")) {
             return run([&] { return a * b; });
         }
@@ -335,6 +386,13 @@ namespace {
                 }
             });
         }
+        if (!std::strcmp(op, "dprec")) {
+            return measure([&](long count) {
+                for (long i = 0; i < count; ++i) {
+                    use(uint64_t(a.precision()));
+                }
+            });
+        }
         if (!std::strcmp(op, "dsum")) {
             sgcl::vector<decimal> values;
             for (int i = 0; i < 1000; ++i) {
@@ -350,6 +408,104 @@ namespace {
                 }
             }) / 1000.0;
         }
+        return -1;
+    }
+
+    // The {} cases, compiled where money has its format_value (side A of an
+    // A/B, the tree before it, answers -1 for them: no such op)
+    template<class M>
+    double money_format_op(const char* op, const M& m) {
+        if constexpr (requires(txt::format_sink& out, const M& v, const txt::format_spec& s) { format_value(out, v, s); }) {
+            if (!std::strcmp(op, "mformat")) {
+                return measure([&](long count) {
+                    for (long i = 0; i < count; ++i) {
+                        use(txt::format("{}", m).size());
+                    }
+                });
+            }
+            if (!std::strcmp(op, "mformatw")) {
+                return measure([&](long count) {
+                    for (long i = 0; i < count; ++i) {
+                        use(txt::format("{:>24}", m).size());
+                    }
+                });
+            }
+            if (!std::strcmp(op, "mformatto")) {
+                char room[64];
+                return measure([&](long count) {
+                    for (long i = 0; i < count; ++i) {
+                        use(txt::format_to(span<char>(room, sizeof room), "{}", m) + uint64_t(room[0]));
+                    }
+                });
+            }
+        }
+        return -1;
+    }
+
+    double money_op(const char* op, long n) {
+        using math::decimal;
+        using math::money;
+        if (op[0] != 'm' || std::strncmp(op, "mat4", 4) == 0 || !std::strcmp(op, "mul") || !std::strcmp(op, "modpow")
+            || !std::strcmp(op, "modinv") || !std::strcmp(op, "make")) {
+            return -1;
+        }
+        std::mt19937_64 rng(1);
+        money m(decimal(string(decimal_text(rng, n ? n : 10).c_str())), txt::currency("PLN"));
+        if (!std::strcmp(op, "mconvert")) {
+            const txt::currency eur("EUR");
+            const decimal rate("0.2349");
+            return measure([&](long count) {
+                for (long i = 0; i < count; ++i) {
+                    money c = math::convert(m, eur, rate);
+                    use(uint64_t(c.negative()));
+                }
+            });
+        }
+        if (!std::strcmp(op, "mmove")) {
+            money other;
+            return measure([&](long count) {
+                for (long i = 0; i < count; ++i) {
+                    money t = std::move(m);
+                    other = std::move(t);
+                    m = std::move(other);
+                    use(uint64_t(m.zero()));
+                }
+            }) / 3.0;
+        }
+        if (!std::strcmp(op, "mgrow") || !std::strcmp(op, "msum")) {
+            vector<money> parts;
+            for (int i = 0; i < 1000; ++i) {
+                parts.push_back(money(decimal(string(decimal_text(rng, n ? n : 10).c_str())), txt::currency("PLN")));
+            }
+            if (op[1] == 's') {
+                return measure([&](long count) {
+                    for (long i = 0; i < count; ++i) {
+                        money total;
+                        for (const auto& p : parts) {
+                            total += p;
+                        }
+                        use(uint64_t(total.negative()));
+                    }
+                }) / 1000.0;
+            }
+            return measure([&](long count) {
+                for (long i = 0; i < count; ++i) {
+                    vector<money> grown;
+                    for (const auto& p : parts) {
+                        grown.push_back(p);
+                    }
+                    use(grown.size());
+                }
+            }) / 1000.0;
+        }
+        if (!std::strcmp(op, "mtostr")) {
+            return measure([&](long count) {
+                for (long i = 0; i < count; ++i) {
+                    use(m.to_string().size());
+                }
+            });
+        }
+        return money_format_op(op, m);
         return -1;
     }
 
@@ -548,6 +704,120 @@ namespace {
                 }
             }) / double(count);
         }
+        if (!std::strcmp(op, "veceq")) {
+            // == of two vec3s over a stream of 1024 vectors, a quarter of the
+            // pairs equal (each fourth vector a copy of the one before);
+            // per pair
+            std::vector<math::vec3> v3(1024);
+            for (size_t i = 0; i < v3.size(); ++i) {
+                v3[i] = i % 4 == 3 ? v3[i - 1] : math::vec3(d(rng), d(rng), d(rng));
+            }
+            size_t mask = v3.size() - 1;
+            return measure([&](long count) {
+                uint64_t equal = 0;
+                for (long i = 0; i < count; ++i) {
+                    const math::vec3& a = v3[size_t(i) & mask];
+                    const math::vec3& b = v3[size_t(i + 1) & mask];
+                    if (plain) {
+                        equal += a.x == b.x && a.y == b.y && a.z == b.z;
+                    } else {
+                        equal += a == b;
+                    }
+                }
+                use(equal);
+            });
+        }
+        if (!std::strcmp(op, "vecnorm") || !std::strcmp(op, "vecdist") || !std::strcmp(op, "veclerp")) {
+            // a stream of different vectors, so that nothing is hoisted out
+            // of the loop; per vector
+            std::vector<math::vec3> v3(1024);
+            std::vector<math::vec4> v4(1024);
+            for (size_t i = 0; i < v3.size(); ++i) {
+                v3[i] = math::vec3(d(rng), d(rng), d(rng));
+                v4[i] = math::vec4(d(rng), d(rng), d(rng), d(rng));
+            }
+            size_t mask = v3.size() - 1;
+            if (op[3] == 'n') {
+                return measure([&](long count) {
+                    float sum = 0;
+                    for (long i = 0; i < count; ++i) {
+                        const math::vec3& a = v3[size_t(i) & mask];
+                        if (plain) {
+                            float l = std::sqrt(a.x * a.x + a.y * a.y + a.z * a.z);
+                            sum += l > 0 ? a.x / l : a.x;
+                        } else {
+                            sum += a.normalized().x;
+                        }
+                    }
+                    use(uint64_t(sum != 0));
+                });
+            }
+            if (op[3] == 'd') {
+                return measure([&](long count) {
+                    float sum = 0;
+                    for (long i = 0; i < count; ++i) {
+                        const math::vec4& a = v4[size_t(i) & mask];
+                        const math::vec4& b = v4[size_t(i + 1) & mask];
+                        if (plain) {
+                            float x = a.x - b.x, y = a.y - b.y, z = a.z - b.z, w = a.w - b.w;
+                            sum += std::sqrt(x * x + y * y + z * z + w * w) + std::sqrt(a.x * a.x + a.y * a.y + a.z * a.z + a.w * a.w);
+                        } else {
+                            sum += a.distance(b) + a.length();
+                        }
+                    }
+                    use(uint64_t(sum != 0));
+                });
+            }
+            return measure([&](long count) {
+                float sum = 0;
+                float t = 0;
+                for (long i = 0; i < count; ++i) {
+                    const math::vec4& a = v4[size_t(i) & mask];
+                    const math::vec4& b = v4[size_t(i + 7) & mask];
+                    if (plain) {
+                        sum += std::lerp(a.x, b.x, t) + std::lerp(a.y, b.y, t) + std::lerp(a.z, b.z, t) + std::lerp(a.w, b.w, t);
+                    } else {
+                        math::vec4 r = math::lerp(a, b, t);
+                        sum += r.x + r.y + r.z + r.w;
+                    }
+                    t = t > 1 ? 0 : t + 0.000123f;
+                }
+                use(uint64_t(sum != 0));
+            });
+        }
+        if (!std::strcmp(op, "rectops")) {
+            // the questions two rectangles are asked of each other, of floats
+            // and of whole pixels, over pairs that meet and pairs that do not;
+            // per pair
+            std::vector<math::rect> fr(1024);
+            std::vector<math::int_rect> ir(1024);
+            for (size_t i = 0; i < fr.size(); ++i) {
+                fr[i] = math::rect(d(rng) * 100, d(rng) * 100, d(rng) * 50 + 40, d(rng) * 50 + 40);
+                ir[i] = math::int_rect(int32_t(d(rng) * 100), int32_t(d(rng) * 100), int32_t(d(rng) * 50 + 40), int32_t(d(rng) * 50 + 40));
+            }
+            size_t mask = fr.size() - 1;
+            auto meet = [](const auto& a, const auto& b) {
+                return !(a.width > 0 && a.height > 0) || !(b.width > 0 && b.height > 0) ? false
+                       : b.x < a.x + a.width && a.x < b.x + b.width && b.y < a.y + a.height && a.y < b.y + b.height;
+            };
+            auto inside = [](const auto& a, const auto& b) {
+                return a.width > 0 && a.height > 0 && b.width > 0 && b.height > 0 && b.x >= a.x && b.y >= a.y
+                       && b.x + b.width <= a.x + a.width && b.y + b.height <= a.y + a.height;
+            };
+            return measure([&](long count) {
+                uint64_t hits = 0;
+                for (long i = 0; i < count; ++i) {
+                    size_t j = size_t(i) & mask;
+                    size_t k = size_t(i * 7 + 3) & mask;
+                    if (plain) {
+                        hits += meet(fr[j], fr[k]) + inside(fr[j], fr[k]) + meet(ir[j], ir[k]) + inside(ir[j], ir[k]);
+                    } else {
+                        hits += fr[j].intersects(fr[k]) + fr[j].contains(fr[k]) + ir[j].intersects(ir[k]) + ir[j].contains(ir[k]);
+                    }
+                }
+                use(hits);
+            });
+        }
         if (!std::strcmp(op, "affine")) {
             math::affine a = math::affine::rotation(0.3f) * math::affine::translation(1, 2);
             math::affine b = math::affine::scaling(1.0001f, 0.9999f);
@@ -674,6 +944,49 @@ namespace {
             return measure([&](long count) {
                 for (long i = 0; i < count; ++i) {
                     use(inverse ? a.mod_inverse(b).value_or(0).bit_length() : a.gcd(b).bit_length());
+                }
+            });
+        }
+        if (!std::strcmp(op, "shl")) {
+            big_integer a = random_big(rng, n);
+            uint64_t bits = uint64_t(n) * 64 + 5;
+            return measure([&](long count) {
+                for (long i = 0; i < count; ++i) {
+                    use((a << bits).bit_length());
+                }
+            });
+        }
+        if (!std::strcmp(op, "and")) {
+            big_integer a = -random_big(rng, n);
+            big_integer b = random_big(rng, n / 2 + 1);
+            return measure([&](long count) {
+                for (long i = 0; i < count; ++i) {
+                    use((a & b).bit_length());
+                }
+            });
+        }
+        if (!std::strcmp(op, "frombytes")) {
+            std::vector<unsigned char> bytes(size_t(n) * 8);
+            for (auto& c : bytes) {
+                c = (unsigned char)rng();
+            }
+            bytes[0] |= 0x80;
+            return measure([&](long count) {
+                for (long i = 0; i < count; ++i) {
+                    use(big_integer::from_bytes(span<const byte>(reinterpret_cast<const byte*>(bytes.data()), bytes.size())).bit_length());
+                }
+            });
+        }
+        if (!std::strcmp(op, "parsehex")) {
+            std::string digits(size_t(n) * 16, '0');
+            for (auto& c : digits) {
+                c = "0123456789abcdef"[rng() % 16];
+            }
+            digits[0] = 'f';
+            string text(digits);
+            return measure([&](long count) {
+                for (long i = 0; i < count; ++i) {
+                    use(big_integer::parse(text, 16)->bit_length());
                 }
             });
         }
@@ -809,7 +1122,7 @@ namespace {
         return 0;
     }
 
-    double random_op(bool std_side, const char* op) {
+    double random_op(bool std_side, const char* op, long n = 0) {
         math::random r(1);
         std::mt19937_64 m(1);
         if (!std::strcmp(op, "uint64")) {
@@ -843,6 +1156,142 @@ namespace {
             return (std_side ? measure([&](long count) { for (long i = 0; i < count; ++i) std::shuffle(v.begin(), v.end(), m); })
                              : measure([&](long count) { for (long i = 0; i < count; ++i) r.shuffle(v); })) / double(v.size());
         }
+        // phase 1b's distributions, against the standard library's (libc++'s) of the same distributions
+        if (!std::strcmp(op, "rpoisson4") || !std::strcmp(op, "rpoisson100") || !std::strcmp(op, "rpoisson1e6")) {
+            const double mean = op[8] == '4' ? 4 : (op[9] == 'e' ? 1e6 : 100);
+            std::poisson_distribution<uint64_t> d(mean);
+            return std_side ? measure([&](long count) { for (long i = 0; i < count; ++i) use(d(m)); })
+                            : measure([&](long count) { for (long i = 0; i < count; ++i) use(r.next_poisson(mean)); });
+        }
+        if (!std::strcmp(op, "rbinom20") || !std::strcmp(op, "rbinom1000")) {
+            const uint64_t trials = op[6] == '2' ? 20 : 1000;
+            std::binomial_distribution<uint64_t> d(trials, 0.3);
+            return std_side ? measure([&](long count) { for (long i = 0; i < count; ++i) use(d(m)); })
+                            : measure([&](long count) { for (long i = 0; i < count; ++i) use(r.next_binomial(trials, 0.3)); });
+        }
+        if (!std::strcmp(op, "rweighted") || !std::strcmp(op, "rwalk")) {
+            sgcl::vector<double> w;
+            for (int i = 0; i < 16; ++i) {
+                w.push_back(double(1 + (i * 7) % 5));
+            }
+            std::discrete_distribution<size_t> d(w.begin(), w.end());
+            math::weighted_index table(w);
+            if (std_side) {
+                // rweighted: a table made once, as weighted_index; rwalk: the weights given at the draw, the
+                // table made for it, as next_weighted(weights) takes them
+                return op[1] == 'w' && op[2] == 'e' ? measure([&](long count) { for (long i = 0; i < count; ++i) use(d(m)); })
+                                                    : measure([&](long count) {
+                                                          for (long i = 0; i < count; ++i) {
+                                                              std::discrete_distribution<size_t> once(w.begin(), w.end());
+                                                              use(once(m));
+                                                          }
+                                                      });
+            }
+            return op[1] == 'w' && op[2] == 'e' ? measure([&](long count) { for (long i = 0; i < count; ++i) use(r.next_weighted(table)); })
+                                                : measure([&](long count) { for (long i = 0; i < count; ++i) use(r.next_weighted(w)); });
+        }
+        if (!std::strcmp(op, "rzipf")) {
+            if (std_side) {
+                return -1;
+            }
+            math::zipf z(1.1, 1, 999999);
+            return measure([&](long count) { for (long i = 0; i < count; ++i) use(r.next_zipf(z)); });
+        }
+        if (!std::strcmp(op, "rsample")) {
+            std::vector<size_t> all(1000000);
+            for (size_t i = 0; i < all.size(); ++i) {
+                all[i] = i;
+            }
+            std::vector<size_t> out(5);
+            return std_side ? measure([&](long count) { for (long i = 0; i < count; ++i) { std::ranges::sample(all, out.begin(), 5, m); use(out[0]); } })
+                            : measure([&](long count) { for (long i = 0; i < count; ++i) use(r.sample(1000000, 5)[0]); });
+        }
+        if (!std::strcmp(op, "gsortletgo")) {
+            if (std_side) {
+                return -1;
+            }
+            math::graph g;
+            for (int i = 0; i < 4000; ++i) {
+                g.add(sgcl::string("n" + std::to_string(i)));
+            }
+            return measure([&](long count) {
+                for (long i = 0; i < count; ++i) {
+                    use(math::topological_sorter::of(g)->remaining());
+                }
+            });
+        }
+        if (!std::strcmp(op, "gorder") || !std::strcmp(op, "gcomponents") || !std::strcmp(op, "gsort")) {
+            if (std_side) {
+                return -1;
+            }
+            // a random DAG of 100 000 nodes "n<i>", 4 predecessors each among the 1000 before it
+            math::graph g;
+            math::random gr(9);
+            for (int i = 0; i < 100000; ++i) {
+                sgcl::vector<sgcl::string> preds;
+                for (int k = 0; k < 4 && i > 0; ++k) {
+                    preds.push_back(sgcl::string("n" + std::to_string(i - 1 - int(gr.next_int(std::min(i, 1000))))));
+                }
+                g.add(sgcl::string("n" + std::to_string(i)), preds);
+            }
+            if (!std::strcmp(op, "gsort")) {
+                return measure([&](long count) {
+                    for (long i = 0; i < count; ++i) {
+                        auto sorter = math::topological_sorter::of(g).value();
+                        size_t handed = 0;
+                        while (sorter.active()) {
+                            for (auto& v : sorter.ready()) {
+                                sorter.done(v.as_string_view());
+                                ++handed;
+                            }
+                        }
+                        use(handed);
+                    }
+                });
+            }
+            return op[1] == 'o' ? measure([&](long count) { for (long i = 0; i < count; ++i) use(g.order()->size()); })
+                                : measure([&](long count) { for (long i = 0; i < count; ++i) use(g.components().size()); });
+        }
+        if (!std::strcmp(op, "gadd") || !std::strcmp(op, "ghub")) {
+            if (std_side) {
+                return -1;
+            }
+            // gadd: the graph of gorder made, 1000 nodes a call, 4 predecessors
+            // each among the 1000 before it; ghub: a node "hub" named as the
+            // predecessor of each of `n` nodes (default 20 000), then all of
+            // them again: the hub's successors grow to n. ns per add
+            sgcl::vector<sgcl::string> names;
+            const long count_nodes = op[1] == 'h' ? (n > 0 ? n : 20000) : 1000;
+            for (long i = 0; i < count_nodes; ++i) {
+                names.push_back(sgcl::string("n" + std::to_string(i)));
+            }
+            sgcl::vector<sgcl::vector<sgcl::string>> lists;
+            math::random gr(9);
+            for (long i = 0; i < count_nodes; ++i) {
+                sgcl::vector<sgcl::string> preds;
+                if (op[1] == 'h') {
+                    preds.push_back(sgcl::string("hub"));
+                } else {
+                    for (int k = 0; k < 4 && i > 0; ++k) {
+                        preds.push_back(names[size_t(i - 1 - long(gr.next_int(std::min(i, 1000L))))]);
+                    }
+                }
+                lists.push_back(preds);
+            }
+            // a unit is one add: a graph of count_nodes × rounds adds, and a
+            // new graph once it is full
+            const long per_graph = count_nodes * (op[1] == 'h' ? 2 : 1);
+            return measure([&](long count) {
+                for (long done = 0; done < count;) {
+                    math::graph g;
+                    for (long j = 0; j < per_graph && done < count; ++j, ++done) {
+                        const size_t i = size_t(j % count_nodes);
+                        g.add(names[i], lists[i]);
+                    }
+                    use(g.size());
+                }
+            });
+        }
         if (!std::strcmp(op, "make")) {
             return std_side ? measure([&](long count) {
                                   for (long i = 0; i < count; ++i) {
@@ -868,12 +1317,14 @@ int main(int argc, char** argv) {
                              "  big_integer (sgcl): add mul sqr div tostr parse sum fact small pow modpow gcd modinv sqrt prime pi\n"
                              "    factorial binomial fib harmonic, cross <n> <threshold>\n"
                              "  decimal (sgcl): dadd daddmix dmul dmoney ddiv dsqrt dparse dformat dsum\n"
-                             "  algebra (sgcl, plain): mat4mul mat4apply affine\n"
+                             "  money (sgcl): mconvert mmove mgrow msum mtostr mformat mformatw mformatto\n"
+                             "  algebra (sgcl, plain): mat4mul mat4apply affine vecnorm vecdist veclerp veceq rectops\n"
                              "  curves (sgcl): ease bounce flatten curvelen\n"
                              "  fft (sgcl): fft fftf rfftf dftf\n"
                              "  big_float (sgcl): fadd fmul fdiv fsqrt ftext fparse\n"
                              "  statistics (sgcl): ssummary sdigest squantile shist smean smedian spct\n"
-                             "  random: uint64 intn double normal exp shuffle make\n");
+                             "  random: uint64 intn double normal exp shuffle make rpoisson4 rpoisson100 rpoisson1e6 rbinom20 rbinom1000 rweighted rwalk rzipf rsample\n"
+                             "  graph (sgcl): gorder gcomponents gadd ghub gsort gsortletgo [n]\n");
         return 1;
     }
     const char* variant = argv[1];
@@ -887,7 +1338,11 @@ int main(int argc, char** argv) {
         std::printf("%s op=%s n=%ld ns/op=%.2f\n", variant, op, n, ns);
         return 0;
     }
-    double ns = random_op(std_side, op);
+    if (double ns = std_side ? -1 : money_op(op, n); ns >= 0) {
+        std::printf("%s op=%s n=%ld ns/op=%.2f\n", variant, op, n ? n : 10, ns);
+        return 0;
+    }
+    double ns = random_op(std_side, op, n);
     if (ns < 0) {
         if (std_side) {
             std::fprintf(stderr, "math: %s has no std variant\n", op);
@@ -901,6 +1356,7 @@ int main(int argc, char** argv) {
         }
         ns = op[0] == 'd' && std::strcmp(op, "div") && std::strcmp(op, "double") ? decimal_op(op, n)
              : op[0] == 'f' && std::strcmp(op, "fact") && std::strcmp(op, "factorial") && std::strcmp(op, "fib")
+                       && std::strcmp(op, "frombytes")
                  ? float_op(op, n)
                  : big_op(op, n);
     }

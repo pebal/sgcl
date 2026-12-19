@@ -3,8 +3,9 @@
 # sgcl::net::amqp::channel::delete_exchange, async_delete_exchange
 
 ```cpp
-expected<void, io::error> delete_exchange(const string& name, bool if_unused = false) const;                         // (1)
-async::task<expected<void, io::error>> async_delete_exchange(string name, bool if_unused = false) const noexcept;    // (2)
+expected<void, io::error> delete_exchange(const string& name, bool if_unused = false) const;    // (1)
+async::task<expected<void, io::error>> async_delete_exchange(string name,                       // (2)
+                                                             bool if_unused = false) const;
 ```
 
 exchange.delete: the exchange and its bindings removed; with `if_unused`, only when no queue is bound to it.
@@ -21,7 +22,7 @@ exchange.delete: the exchange and its bindings removed; with `if_unused`, only w
 
 ## Return value
 
-Nothing; `errc::not_found`, `errc::precondition_failed`; the channel closes with them.
+Nothing; `errc::not_found`, `errc::precondition_failed`; the channel closes with them; `errc::syntax_error` for a name past 255 bytes, refused before anything is sent.
 
 ## Complexity
 
@@ -29,14 +30,15 @@ A round trip.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task
+  is made.
 - (1) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- (2) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/amqp.h"
+#include <sgcl/io.h>
+#include <sgcl/net/amqp.h>
 
 using namespace sgcl;
 

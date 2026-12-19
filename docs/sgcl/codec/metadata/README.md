@@ -3,14 +3,14 @@
 # sgcl::codec::metadata
 
 ```cpp
-#include "sgcl/codec/metadata.h"   // or "sgcl/codec.h"
+#include <sgcl/codec/metadata.h>   // or <sgcl/codec.h>
 
 namespace sgcl::codec {
     class metadata;
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::codec::metadata` is what a file says about its picture, typed: the camera and the lens, when it was taken,
 the exposure, where, and how it stands. It reads EXIF (CIPA DC-008: IFD0, the Exif IFD and the GPS IFD) and XMP
@@ -29,10 +29,19 @@ offset, and the raw blocks stay at hand for the tags the type has no field for.
 - **Lenient inside the blocks**, as exiftool and ImageIO are: a field of a wrong type, a value past its block, a
   rational of denominator 0, an impossible date or a pointer out of the block leaves that field absent, and the rest
   is read. Pointers to IFDs are followed once; nothing loops.
+- **XMP at any depth**: every `rdf:Description` of a packet is read, at every level
+  [encoding::xml](../../encoding/xml/README.md) parses (512 by [default](../../encoding/xml-options.md)), walked by a
+  loop over the elements open, not a call a level, so a deep packet needs no more of a thread's stack than a flat
+  one; the first value of a field in the packet's order (a `Description`'s attributes, then its elements, depth first)
+  is the one kept. A packet nested deeper does not parse, and none of its fields is read.
 - **Errors are values**: [read](read.md) and [load](load.md) return an [expected](../../core/expected/README.md) with
   an [error](../error/README.md), for bytes of no format the module reads, a block past the
   [limits](../limits.md) and a file or a stream that fails. A file without metadata is metadata of nothing.
 - **A copy shares** the fields, which never change once read; it is a handle of one tracked word.
+- **Text by reference.** The eight text fields of the camera and the picture give a `const optional<string>&` and
+  [xmp](xmp.md) a `const string&`: a reference to the text the metadata keeps, made once when the file is read, with
+  no copy at the call. It is valid while the metadata or a copy of it lives; a program that keeps the text past that
+  copies the result into a `string` or an `optional<string>`, which shares the text, not its bytes.
 
 ## Member functions
 
@@ -102,9 +111,9 @@ offset, and the raw blocks stay at hand for the tags the type has no field for.
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/io.h"
-#include "sgcl/time.h"
+#include <sgcl/codec.h>
+#include <sgcl/io.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 

@@ -5,7 +5,7 @@
 //------------------------------------------------------------------------------
 // root_ptr: a root that lives anywhere, a cell of a managed block under
 // it, the object reachable while the root_ptr exists.
-#include "tests/types.h"
+#include <tests/types.h>
 
 #include <functional>
 #include <map>
@@ -26,13 +26,6 @@ namespace {
     struct Derived : Node {
         explicit Derived(int v) : Node(v) {}
     };
-
-    SGCL_ALWAYS_INLINE void settle() {
-        collector::clear_stack();
-        for (int i = 0; i < 3; ++i) {
-            collector::force_collect(true);
-        }
-    }
 
     // Inlined into the test: clear_stack clears the stack below its caller,
     // and a frame of its own between the test and the cleared region would
@@ -60,7 +53,7 @@ namespace {
 }
 
 TEST(RootPtr_Tests, ARootAnywhereKeepsItsObject) {
-    settle();
+    settle_heap();
     const int before = Node::alive.load();
     registry = new std::vector<root_ptr<Node>>();
     auto* held = new root_ptr<Node>();                             // a root on the heap, as a global would be
@@ -73,7 +66,7 @@ TEST(RootPtr_Tests, ARootAnywhereKeepsItsObject) {
         registry->push_back(r);                                    // a copy: a cell of its own
         registry->push_back(root_ptr<Node>(make_tracked<Derived>(4)));   // a derived object
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), before + 4);
     off_frame([&] {                                                // the reads in a frame of their own: what they spill is cleared
         EXPECT_EQ((*registry)[0]->value, 1);
@@ -85,15 +78,15 @@ TEST(RootPtr_Tests, ARootAnywhereKeepsItsObject) {
         EXPECT_NE(*held, (*registry)[0]);
         delete registry;                                           // the cells given back now, the objects unreferenced
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), before + 1);                     // held still
     delete held;
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), before);
 }
 
 TEST(RootPtr_Tests, CopiesHaveCellsOfTheirOwnMovesLeaveNull) {
-    settle();
+    settle_heap();
     const int before = Node::alive.load();
     root_ptr<Node> a;
     EXPECT_FALSE(a);
@@ -111,17 +104,17 @@ TEST(RootPtr_Tests, CopiesHaveCellsOfTheirOwnMovesLeaveNull) {
     EXPECT_FALSE(moved);
     EXPECT_EQ(copy, a);
     a = nullptr;
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), before + 1);                     // copy holds it
     swap(a, copy);
     EXPECT_TRUE(a && !copy);
     a.reset();
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), before);
 }
 
 TEST(RootPtr_Tests, ConvertsToATrackedPtrAndBack) {
-    settle();
+    settle_heap();
     const int before = Node::alive.load();
     root_ptr<Node> root;
     off_frame([&] {
@@ -143,15 +136,15 @@ TEST(RootPtr_Tests, ConvertsToATrackedPtrAndBack) {
         EXPECT_EQ(root.as<Derived>(), nullptr);
         root = t;
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), before + 2);
     root = nullptr;
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), before);
 }
 
 TEST(RootPtr_Tests, InStdContainers) {
-    settle();
+    settle_heap();
     const int before = Node::alive.load();
     auto* by_key = new std::map<root_ptr<Node>, int>();
     auto* hashed = new std::unordered_map<root_ptr<Node>, int>();
@@ -162,16 +155,18 @@ TEST(RootPtr_Tests, InStdContainers) {
             (*hashed)[r] = i;
         }
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), before + 10);
     EXPECT_EQ(by_key->size(), 10u);
-    for (auto& [root, i] : *by_key) {
-        EXPECT_EQ(root->value, i);
-        EXPECT_EQ((*hashed)[root], i);
-    }
+    off_frame([&] {                                              // the nodes the reads reach: off this frame
+        for (auto& [root, i] : *by_key) {
+            EXPECT_EQ(root->value, i);
+            EXPECT_EQ((*hashed)[root], i);
+        }
+    });
     delete by_key;
     delete hashed;
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), before);
 }
 
@@ -302,13 +297,15 @@ TEST(RootPtr_Tests, SharedBetweenThreadsAndUnderAnAtomicRef) {
         sgcl::atomic<int> hits = {0};
     };
     auto live0 = live_after_collect();
-    auto shared = std::make_shared<root_ptr<Hits>>();
+    // the root in `new` memory, the test its one owner; the threads read it
+    // through a plain pointer and are joined before it goes
+    auto shared = std::make_unique<root_ptr<Hits>>();
     off_frame([&] {
         *shared = make_tracked<Hits>();
     });
     std::vector<std::thread> threads;
     for (int t = 0; t < 4; ++t) {
-        threads.emplace_back([shared] {                          // the root_ptr read, never written, by the threads
+        threads.emplace_back([shared = shared.get()] {           // the root_ptr read, never written, by the threads
             for (int i = 0; i < 1000; ++i) {
                 ++(*shared)->hits;
                 tracked_ptr<Hits> local = *shared;               // a copy onto another thread's stack
@@ -322,16 +319,18 @@ TEST(RootPtr_Tests, SharedBetweenThreadsAndUnderAnAtomicRef) {
     for (auto& t : threads) {
         t.join();
     }
-    EXPECT_EQ((*shared)->hits.load(), 4000);
+    off_frame([&] {                                              // the object the read reaches: off this frame
+        EXPECT_EQ((*shared)->hits.load(), 4000);
+    });
     shared.reset();
     EXPECT_EQ(live_after_collect(), live0);
     threads.clear();
     // A root replaced under its readers: an atomic_ref over the cell's
     // word, the atomic of a root that lives anywhere
     struct Counter { sgcl::atomic<int> hits = {0}; };
-    auto root = std::make_shared<root_ptr<Counter>>();
+    auto root = std::make_unique<root_ptr<Counter>>();          // in `new` memory, as the first
     for (int t = 0; t < 4; ++t) {
-        threads.emplace_back([root] {
+        threads.emplace_back([root = root.get()] {
             atomic_ref a(*root);                                 // deduced: atomic_ref<tracked_ptr<Counter>>
             for (int i = 0; i < 1000; ++i) {
                 tracked_ptr<Counter> c = a.load();               // held on this thread's stack

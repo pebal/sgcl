@@ -3,8 +3,10 @@
 # sgcl::net::nats::client::subscribe, async_subscribe
 
 ```cpp
-expected<subscription, io::error> subscribe(const string& subject, const string& queue_group = {}) const;                  // (1)
-async::task<expected<subscription, io::error>> async_subscribe(string subject, string queue_group = {}) const noexcept;    // (2)
+expected<subscription, io::error> subscribe(const string& subject,                                // (1)
+                                            const string& queue_group = {}) const;
+async::task<expected<subscription, io::error>> async_subscribe(string subject,                    // (2)
+                                                               string queue_group = {}) const;
 ```
 
 SUB: the messages of the subject, "*" matching a token and ">" the rest, to a
@@ -31,14 +33,15 @@ Constant.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task
+  is made.
 - (1) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- (2) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/nats.h"
+#include <sgcl/io.h>
+#include <sgcl/net/nats.h>
 
 using namespace sgcl;
 

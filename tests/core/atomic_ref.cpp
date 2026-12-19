@@ -3,7 +3,7 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-#include "tests/types.h"
+#include <tests/types.h>
 
 TEST(AtomicRef_Test, LoadStore) {
     sgcl::tracked_ptr<int> atomicPtr;

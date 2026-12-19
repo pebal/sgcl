@@ -3,11 +3,13 @@
 # sgcl::async::shared_mutex
 
 ```cpp
-#include "sgcl/async/shared_mutex.h"   // or "sgcl/async.h"
+#include <sgcl/async/shared_mutex.h>   // or <sgcl/async.h>
 
 namespace sgcl::async {
     class shared_mutex {
     public:
+        using families = sgcl::families<family::lockable>;
+
         class shared_guard;
         class guard;
 
@@ -17,7 +19,7 @@ namespace sgcl::async {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::async::shared_mutex` lets any number of readers in at once, or one writer, for tasks and threads alike: Go's
 `sync.RWMutex`, Java's `ReentrantReadWriteLock`, `std::shared_mutex` with a wait that holds no thread. It is not a
@@ -39,7 +41,9 @@ waits for them, so that a stream of writers cannot starve them.
 ## Rules
 
 - A shared mutex is an object, not a handle: it is neither copied nor moved. Tasks reach it through the object that
-  holds it.
+  holds it. Its operations and its guards keep its address: the shared mutex outlives a
+  [scoped_lock](scoped_lock.md) or a [scoped_lock_shared](scoped_lock_shared.md) while it waits, and every
+  [guard](../shared_mutex-guard/README.md) and [shared_guard](../shared_mutex-shared_guard/README.md) it gave.
 - Not recursive either way: a reader that takes the lock again while a writer waits waits for ever (the writer
   blocks new readers, Go's rule), and a writer that takes it again waits for itself.
 - A thread locks with the standard's Lockable members, through `std::shared_lock<sgcl::async::shared_mutex>` for a
@@ -91,9 +95,9 @@ receive, and per round of readers held back by a writer one channel of signals i
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -154,3 +158,4 @@ Output:
 - [condition_variable](../condition_variable/README.md): a wait under a mutex
 - [copy_on_write](../../concurrent/copy_on_write/README.md): a value read by many and replaced whole, without a lock
 - [channel](../channel/README.md): the waits
+- [family::lockable](../family/lockable.md): the family it declares

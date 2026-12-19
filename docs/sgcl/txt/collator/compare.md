@@ -3,7 +3,7 @@
 # sgcl::txt::collator::compare
 
 ```cpp
-int compare(const string& a, const string& b) const noexcept;
+int compare(string_view a, string_view b) const noexcept;
 ```
 
 Compares two texts in the order of the collator: the letters first, then the accents, then the case, down to the
@@ -36,8 +36,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

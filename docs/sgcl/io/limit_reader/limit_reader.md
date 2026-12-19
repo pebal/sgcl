@@ -3,7 +3,7 @@
 # sgcl::io::limit_reader::limit_reader
 
 ```cpp
-limit_reader(const io::reader& r, uint64_t n) noexcept;
+limit_reader(const io::reader& r, uint64_t n);
 ```
 
 Constructs a reader of the first `n` bytes of `r`. The source is held as an [io::reader](../reader/README.md): any stream
@@ -23,12 +23,13 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::invalid_argument` when `r` is an empty reader (default-constructed, or made of an empty stream or a null
+pointer); nothing is made.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

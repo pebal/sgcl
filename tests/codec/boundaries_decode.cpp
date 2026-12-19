@@ -13,8 +13,9 @@
 // fails (CodecPng_Tests.AStreamThatFails), 1 × 1 PNGs of every type
 // (CodecPng_Tests.ImagesMadeHere), a canvas of zero pixels and one past
 // max_pixels (CodecGif_Tests.Negatives, CodecWebp_Tests.Negatives).
-#include "png_builder.h"
-#include "webp_builder.h"
+#include <tests/codec/png_builder.h>
+#include <tests/codec/webp_builder.h>
+#include <sgcl/compress/lzw.h>
 
 #include <cstring>
 #include <limits>
@@ -39,11 +40,13 @@ namespace {
 
     // A stream handing out at most `step` bytes a read
     struct pieces {
+        using families = sgcl::families<io::family::reader>;
+
         const std::string* data;
         size_t step;
         size_t at = 0;
 
-        expected<size_t, io::error> read(const slice<std::byte>& b) {
+        expected<size_t, io::error> read(span<std::byte> b) {
             size_t n = std::min({step, b.size(), data->size() - at});
             std::memcpy(b.data(), data->data() + at, n);
             at += n;
@@ -54,12 +57,14 @@ namespace {
     // A stream whose read throws once when it reaches byte `at`, and reads
     // on after it
     struct throws_once {
+        using families = sgcl::families<io::family::reader>;
+
         const std::string* data;
         size_t at;
         size_t pos = 0;
         bool thrown = false;
 
-        expected<size_t, io::error> read(const slice<std::byte>& b) {
+        expected<size_t, io::error> read(span<std::byte> b) {
             if (!thrown && pos >= at) {
                 thrown = true;
                 throw std::runtime_error("the stream's own failure");
@@ -82,7 +87,7 @@ namespace {
 
     std::string gif_image(uint16_t left, uint16_t top, uint16_t w, uint16_t h, int delay = 0) {
         std::vector<std::byte> raw(size_t(w) * h, std::byte{1});
-        auto z = compress::lzw::compress(slice<const std::byte>(raw.data(), raw.size()), compress::lzw::order::lsb, 2);
+        auto z = compress::lzw::compress(span<const std::byte>(raw.data(), raw.size()), compress::lzw::order::lsb, 2);
         std::string out = std::string("\x21\xF9\x04\x00", 4) + le16(unsigned(delay)) + std::string("\x00\x00", 2);
         out += char(0x2C) + le16(left) + le16(top) + le16(w) + le16(h) + char(0) + char(2);
         for (size_t i = 0; i < z.size(); i += 255) {
@@ -166,7 +171,7 @@ TEST(CodecDecodeBounds_Tests, PngSidesAtTheFormatsLimit) {
     for (int depth : {1, 2, 4, 8, 16}) {
         const auto file = png_file(1, 300, depth, 0, random_rows(300, depth == 16 ? 2 : 1, 4));
         auto r = codec::png::decode(bytes(file));
-        ASSERT_TRUE(r) << depth << ": " << r.error().message().view();
+        ASSERT_TRUE(r) << depth << ": " << r.error().message().as_string_view();
         EXPECT_EQ(r->height(), 300u);
     }
 }
@@ -178,10 +183,12 @@ TEST(CodecDecodeBounds_Tests, JpegSidesAtTheFormatsLimit) {
     EXPECT_EQ(code_of(codec::jpeg::decode(bytes(jpeg_with_sides(0, 8)))), codec::errc::unsupported);
     EXPECT_EQ(code_of(codec::jpeg::decode(bytes(jpeg_with_sides(8, 0)))), codec::errc::corrupt);
     EXPECT_EQ(code_of(codec::jpeg::decode(bytes(jpeg_with_sides(65535, 65535)))), codec::errc::too_large);
-    // 65 535 × 1 and 1 × 65 535: the scan has the data of 8 × 8 only, so
-    // EOI comes in the middle of the scan, but the size is taken
-    EXPECT_EQ(code_of(codec::jpeg::decode(bytes(jpeg_with_sides(1, 65535)))), codec::errc::corrupt);
-    EXPECT_EQ(code_of(codec::jpeg::decode(bytes(jpeg_with_sides(65535, 1)))), codec::errc::corrupt);
+    // 65 535 × 1 and 1 × 65 535: the size is taken, but the scan has the
+    // data of 8 × 8 only, fewer bytes than 8 192 blocks take at two bits
+    // each: refused before the image is made (DESIGN 560), as a file cut
+    // short
+    EXPECT_EQ(code_of(codec::jpeg::decode(bytes(jpeg_with_sides(1, 65535)))), codec::errc::unexpected_end);
+    EXPECT_EQ(code_of(codec::jpeg::decode(bytes(jpeg_with_sides(65535, 1)))), codec::errc::unexpected_end);
     // whole files of a side of 65 535 and one of 1
     for (auto [w, h] : {std::pair{65535u, 1u}, std::pair{1u, 65535u}}) {
         const codec::image long_one(w, h, pixel_format::rgb8);
@@ -196,7 +203,7 @@ TEST(CodecDecodeBounds_Tests, GifSidesAtTheFormatsLimit) {
     // a canvas of 65 535 × 1 and 1 × 65 535; 65 535 × 65 535 past the limits
     for (auto [w, h] : {std::pair{65535, 1}, std::pair{1, 65535}}) {
         auto r = codec::gif::decode(bytes(gif(uint16_t(w), uint16_t(h), 1)));
-        ASSERT_TRUE(r) << w << "x" << h << ": " << r.error().message().view();
+        ASSERT_TRUE(r) << w << "x" << h << ": " << r.error().message().as_string_view();
         EXPECT_EQ(r->width(), uint32_t(w));
         EXPECT_EQ(r->height(), uint32_t(h));
         EXPECT_EQ(uint8_t(r->pixels()[r->pixels().size() - 3]), 0xFFu);   // the last pixel is green, index 1
@@ -206,7 +213,7 @@ TEST(CodecDecodeBounds_Tests, GifSidesAtTheFormatsLimit) {
     // largest offset: taken, nothing drawn
     std::string odd = gif_head(4, 4) + gif_image(0, 0, 4, 4) + gif_image(0, 0, 0, 0) + gif_image(4, 0, 2, 2) + gif_image(65535, 65535, 1, 1) + ";";
     auto all = count(codec::gif::frames(bytes(odd)));
-    ASSERT_TRUE(all) << all.error().message().view();
+    ASSERT_TRUE(all) << all.error().message().as_string_view();
     EXPECT_EQ(*all, 4);
     codec::frames clip = *codec::gif::frames(bytes(odd));
     codec::image first = (*clip.next())->picture;
@@ -220,7 +227,7 @@ TEST(CodecDecodeBounds_Tests, WebpSidesAtTheFormatsLimit) {
     // VP8L's 14 bits: 16 384 each way
     for (auto [w, h] : {std::pair{16384u, 1u}, std::pair{1u, 16384u}}) {
         auto r = codec::webp::decode(bytes(webp_still(w, h)));
-        ASSERT_TRUE(r) << w << "x" << h << ": " << r.error().message().view();
+        ASSERT_TRUE(r) << w << "x" << h << ": " << r.error().message().as_string_view();
         EXPECT_EQ(r->width(), w);
         EXPECT_EQ(r->height(), h);
     }
@@ -252,9 +259,9 @@ TEST(CodecDecodeBounds_Tests, MaxPixelsAtTheBoundAndOnePast) {
         EXPECT_TRUE(codec::decode(bytes(file), {.limits = {.max_pixels = 35}})) << file.substr(0, 4);
         EXPECT_EQ(code_of(codec::decode(bytes(file), {.limits = {.max_pixels = 34}})), codec::errc::too_large) << file.substr(0, 4);
         EXPECT_EQ(code_of(codec::decode(bytes(file), {.limits = {.max_pixels = 0}})), codec::errc::too_large) << file.substr(0, 4);
-        pieces p{&file, 3};
+        tracked_ptr<pieces> p = make_tracked<pieces>(&file, 3);
         EXPECT_TRUE(codec::decode(io::reader(p), {.limits = {.max_pixels = 35}})) << file.substr(0, 4);
-        pieces q{&file, 3};
+        tracked_ptr<pieces> q = make_tracked<pieces>(&file, 3);
         EXPECT_EQ(code_of(codec::decode(io::reader(q), {.limits = {.max_pixels = 34}})), codec::errc::too_large) << file.substr(0, 4);
     }
     for (const std::string* file : {&files[2], &files[4]}) {
@@ -279,14 +286,14 @@ TEST(CodecDecodeBounds_Tests, MaxMetadataAtTheBoundAndOnePast) {
     }
     auto check = [&](const std::string& file, size_t size, const char* what) {
         auto at = codec::decode(bytes(file), {.limits = {.max_metadata = size}});
-        ASSERT_TRUE(at) << what << ": " << at.error().message().view();
+        ASSERT_TRUE(at) << what << ": " << at.error().message().as_string_view();
         EXPECT_TRUE(at->exif().size() == size || at->icc().size() == size) << what;
         EXPECT_EQ(code_of(codec::decode(bytes(file), {.limits = {.max_metadata = size - 1}})), codec::errc::too_large) << what;
         auto bare = codec::decode(bytes(file), {.limits = {.max_metadata = 0}, .metadata = false});
         ASSERT_TRUE(bare) << what;
         EXPECT_TRUE(bare->exif().empty() && bare->icc().empty()) << what;
         EXPECT_EQ(bare->orientation(), 1u) << what;
-        pieces p{&file, 5};
+        tracked_ptr<pieces> p = make_tracked<pieces>(&file, 5);
         EXPECT_TRUE(codec::decode(io::reader(p), {.limits = {.max_metadata = size}})) << what;
     };
     const std::string rows = random_rows(2, 6, 1);
@@ -296,10 +303,10 @@ TEST(CodecDecodeBounds_Tests, MaxMetadataAtTheBoundAndOnePast) {
     std::vector<std::byte> e(exif.size()), c(icc.size());
     std::memcpy(e.data(), exif.data(), exif.size());
     std::memcpy(c.data(), icc.data(), icc.size());
-    picture.set_exif(slice<const byte>(e.data(), e.size()));
+    picture.set_exif(span<const byte>(e.data(), e.size()));
     check(text(*codec::jpeg::encode(picture)), exif.size(), "jpeg EXIF");
     picture.set_exif({});
-    picture.set_icc(slice<const byte>(c.data(), c.size()));
+    picture.set_icc(span<const byte>(c.data(), c.size()));
     check(text(*codec::jpeg::encode(picture)), icc.size(), "jpeg ICC");
     const std::string image = wb::chunk("VP8L", wb::vp8l(2, 2, wb::pattern(2, 2, 1, true)));
     check(wb::riff(wb::vp8x(0x10 | 0x08, 2, 2) + image + wb::chunk("EXIF", exif)), exif.size(), "webp EXIF");
@@ -335,7 +342,7 @@ TEST(CodecDecodeBounds_Tests, AnimationsOfNoFrameAndOfOne) {
         auto again = clip->next();
         ASSERT_FALSE(again);
         EXPECT_EQ(again.error(), first.error());
-        pieces p{&file, 2};
+        tracked_ptr<pieces> p = make_tracked<pieces>(&file, 2);
         auto streamed = count(codec::decode_frames(io::reader(p)));
         ASSERT_FALSE(streamed);
         EXPECT_EQ(streamed.error(), first.error());
@@ -352,7 +359,7 @@ TEST(CodecDecodeBounds_Tests, EveryCutOfAnAnimationThroughItsFrames) {
         for (size_t n = 0; n < file.size(); ++n) {
             const std::string cut = file.substr(0, n);
             auto from_memory = count(codec::decode_frames(bytes(cut)));
-            pieces p{&cut, 3};
+            tracked_ptr<pieces> p = make_tracked<pieces>(&cut, 3);
             auto from_stream = count(codec::decode_frames(io::reader(p)));
             ASSERT_EQ(bool(from_memory), bool(from_stream)) << n;
             if (n + 1 < file.size()) {
@@ -371,7 +378,7 @@ TEST(CodecDecodeBounds_Tests, FramesWhoseStreamThrowsHalfWay) {
     // error of errc::io, never a frame of a reading cut in two
     for (const std::string& file : {gif(9, 7, 4), webp_animation(8, 6, 4)}) {
         for (size_t at : {file.size() / 3, file.size() / 2, file.size() - 5}) {
-            throws_once s{&file, at};
+            tracked_ptr<throws_once> s = make_tracked<throws_once>(&file, at);
             auto clip = codec::decode_frames(io::reader(s));
             ASSERT_TRUE(clip);
             bool threw = false;
@@ -397,7 +404,7 @@ TEST(CodecDecodeBounds_Tests, FramesWhoseStreamThrowsHalfWay) {
             EXPECT_LT(frames, 4);
         }
         // decode of a stream that throws: the exception, nothing kept
-        throws_once s{&file, 20};
+        tracked_ptr<throws_once> s = make_tracked<throws_once>(&file, 20);
         EXPECT_THROW((void)codec::decode(io::reader(s)), std::runtime_error);
     }
 }
@@ -426,14 +433,14 @@ TEST(CodecDecodeBounds_Tests, MovedFromFramesAreTheReading) {
 TEST(CodecDecodeBounds_Tests, EmptyAndTheSignatureAlone) {
     // nothing, and each format's signature and nothing after it: unsupported
     // for what tells no format, unexpected_end for a format told
-    EXPECT_EQ(code_of(codec::decode(slice<const byte>())), codec::errc::unsupported);
+    EXPECT_EQ(code_of(codec::decode(span<const byte>())), codec::errc::unsupported);
     EXPECT_EQ(code_of(codec::decode_frames(slice<const byte>())), codec::errc::unsupported);
     for (auto [head, code] : {std::pair{std::string("\x89PNG\r\n\x1a\n", 8), codec::errc::unexpected_end},
                               std::pair{std::string("\xFF\xD8\xFF", 3), codec::errc::unexpected_end},
                               std::pair{std::string("GIF89a"), codec::errc::unexpected_end},
                               std::pair{std::string("RIFF\x04\0\0\0WEBP", 12), codec::errc::corrupt}}) {
         EXPECT_EQ(code_of(codec::decode(bytes(head))), code) << head.substr(0, 4);
-        pieces p{&head, 1};
+        tracked_ptr<pieces> p = make_tracked<pieces>(&head, 1);
         EXPECT_EQ(code_of(codec::decode(io::reader(p))), code) << head.substr(0, 4);
     }
     // small files of each format through a stream of one byte a read; a GIF
@@ -442,10 +449,21 @@ TEST(CodecDecodeBounds_Tests, EmptyAndTheSignatureAlone) {
                                 text(*codec::jpeg::encode(codec::image(1, 1, pixel_format::gray8)))};
     ASSERT_LT(tiny[0].size(), codec::detail::SniffBytes);
     for (const auto& file : tiny) {
-        pieces p{&file, 1};
+        tracked_ptr<pieces> p = make_tracked<pieces>(&file, 1);
         auto r = codec::decode(io::reader(p));
         ASSERT_TRUE(r) << file.substr(0, 4);
         EXPECT_EQ(r->width(), 1u);
+    }
+}
+
+// An empty reader is refused at the call with the function's own message
+// (DESIGN 782; on 3877f085c the empty value's logic_error at the first read)
+TEST(CodecDecodeBounds_Tests, DecodeFramesOfAnEmptyReaderIsRefusedAtTheCall) {
+    try {
+        (void)codec::decode_frames(io::reader{});
+        ADD_FAILURE() << "nothing thrown";
+    } catch (const std::invalid_argument& e) {
+        EXPECT_STREQ(e.what(), "sgcl::codec::decode_frames: an empty reader");
     }
 }
 
@@ -454,7 +472,9 @@ TEST(CodecDecodeBounds_Tests, EachFormatsOwnDecodeOfNothingAndOfAStreamThatFails
     // the program); a stream failing at its first read: errc::io with the
     // stream's error at offset 0; a want outside the list before any read
     struct broken {
-        expected<size_t, io::error> read(const slice<std::byte>&) {
+        using families = sgcl::families<io::family::reader>;
+
+        expected<size_t, io::error> read(span<std::byte>) {
             return unexpected(io::error(std::make_error_code(std::errc::io_error), "read", "test"));
         }
     };
@@ -465,9 +485,12 @@ TEST(CodecDecodeBounds_Tests, EachFormatsOwnDecodeOfNothingAndOfAStreamThatFails
     EXPECT_EQ(code_of(codec::webp::decode(none)), codec::errc::unexpected_end);
     EXPECT_EQ(code_of(codec::gif::frames(none)), codec::errc::unexpected_end);
     EXPECT_EQ(code_of(codec::webp::frames(none)), codec::errc::unexpected_end);
+    EXPECT_EQ(code_of(codec::png::frames(none)), codec::errc::unexpected_end);
+    const byte part[3] = {byte(0x89), byte('P'), byte('N')};
+    EXPECT_EQ(code_of(codec::png::frames(vector<byte>(from_range, span<const byte>(part, 3)))), codec::errc::unexpected_end);
     EXPECT_NE(code_of(codec::heif::decode(none)), codec::errc{});
     auto io_at_zero = [](const auto& r) { return !r && r.error().code() == codec::errc::io && r.error().io_error() && r.error().offset() == 0; };
-    broken b;
+    tracked_ptr<broken> b = make_tracked<broken>();
     EXPECT_TRUE(io_at_zero(codec::png::decode(io::reader(b))));
     EXPECT_TRUE(io_at_zero(codec::jpeg::decode(io::reader(b))));
     EXPECT_TRUE(io_at_zero(codec::gif::decode(io::reader(b))));
@@ -479,7 +502,7 @@ TEST(CodecDecodeBounds_Tests, EachFormatsOwnDecodeOfNothingAndOfAStreamThatFails
 #if defined(__APPLE__)
     EXPECT_TRUE(io_at_zero(codec::heif::decode(io::reader(b))));
 #endif
-    const codec::decode_options odd{.want = static_cast<pixel_format>(9)};
+    const codec::decode_options odd{.want = static_cast<pixel_format>(13)};
     const std::string png = text(*codec::png::encode(codec::image(1, 1, pixel_format::gray8)));
     const std::string jpg = text(*codec::jpeg::encode(codec::image(1, 1, pixel_format::gray8)));
     EXPECT_EQ(code_of(codec::png::decode(bytes(png), odd)), codec::errc::invalid_argument);

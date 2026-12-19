@@ -3,7 +3,7 @@
 # sgcl::net::ssh::public_key::verify
 
 ```cpp
-[[nodiscard]] bool verify(const slice<const byte>& data, const slice<const byte>& signature) const noexcept;
+[[nodiscard]] bool verify(span<const byte> data, span<const byte> signature) const noexcept;
 ```
 
 Whether `signature`, a signature blob (its algorithm's name and its bytes: what [private_key::sign](../private_key/sign.md)
@@ -33,15 +33,18 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/ssh.h"
+#include <sgcl/io.h>
+#include <sgcl/net/ssh.h>
 
 using namespace sgcl;
 
 int main() {
     net::ssh::private_key key = net::ssh::private_key::load("tests/net/ssh/testdata/rsa");
-    vector<byte> sig = key.sign("data");
-    println("{} {}", key.public_key().verify("data", sig), key.public_key().verify("data!", sig));
+    string data = "data";
+    string changed = "data!";
+    vector<byte> sig = key.sign(data.as_span());
+    println("{} {}", key.public_key().verify(data.as_span(), sig),
+            key.public_key().verify(changed.as_span(), sig));
 }
 ```
 

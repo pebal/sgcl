@@ -15,6 +15,9 @@ is done already returns at once.
 A stop before `t` ends returns with `t` still running; the next `run_until(t)` of the same task takes the wait up
 again.
 
+The loop runs on a thread that is no worker: a build with assertions says so at a call from a worker, `t` done or not
+(`run_until(t) blocks the worker: co_await t from a task`).
+
 ## Parameters
 
 | Parameter | Description |
@@ -36,8 +39,8 @@ None: what `t` throws stays in it, for `t.result()`.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

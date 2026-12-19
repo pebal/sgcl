@@ -3,7 +3,7 @@
 # sgcl::net::imap::criteria::from
 
 ```cpp
-static criteria from(const string& s) noexcept;
+static criteria from(string_view s) noexcept;
 ```
 
 Returns the search key of the messages whose From: holds `s` (the address or the name, encoded words decoded): IMAP's
@@ -31,8 +31,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/imap.h"
+#include <sgcl/io.h>
+#include <sgcl/net/imap.h>
 
 using namespace sgcl;
 

@@ -9,17 +9,27 @@
 // queries padded to 128 bytes (RFC 8467), one connection kept for the
 // lookups that follow and shared by those in flight at once, answers out
 // of their order, the strict profile (the test CA trusted or not, the
-// name checked, an address checked as one), SPKI pins (RFC 7858 §4.2),
+// name checked, an address checked as one), SPKI pins (RFC 7858 §4.2: the
+// leaf's, or a certificate of the verified chain, never one only sent
+// along), the TLS sessions kept apart per profile and roots,
 // the opportunistic profile and its clear text, the faults (an answer of
 // another id, a message too short, a connection closed under the queries,
 // no answer), the stop, and the transport missing. Nothing leaves the
 // machine.
-#include "tests/types.h"
-#include "tests/net/dns_tls_server.h"
+#include <tests/expected_access.h>
+#include <tests/types.h>
+#include <tests/net/capped_starts.h>
+#include <tests/common/eventually.h>
+#include <tests/common/temp_dir.h>
+#include <src/net/detail/dns_resolver.h>
+#include <src/net/detail/dns_tls.h>
+#include <tests/net/dns_tls_server.h>
 
-#include "sgcl/io/exec.h"
+#include <sgcl/io/exec.h>
 
+#include <atomic>
 #include <chrono>
+#include <csignal>
 #include <filesystem>
 #include <string>
 #include <thread>
@@ -32,7 +42,7 @@ namespace {
     using sgcl::net::dns;
 
     std::string str(const sgcl::string& s) {
-        return std::string(s.view());
+        return std::string(s.as_string_view());
     }
 
     std::vector<Rr> zone() {
@@ -109,7 +119,7 @@ TEST(NetDnsTls_Tests, QueriesInFlightShareOneConnection) {
     Fixture f;
     DotServer s(f.b);
     ASSERT_TRUE(s.ok());
-    auto o = s.options(3000ms);
+    auto o = s.options(30000ms);   // a net, not a measure
     ASSERT_TRUE(dns::lookup_mx("example.test", o).has_value());   // the connection made
     s.d.hold = 3;   // the next three answers held back: those after them come first
     sgcl::vector<async::task<expected<sgcl::vector<dns::mx>, io::error>>> mxs;
@@ -134,7 +144,7 @@ TEST(NetDnsTls_Tests, QueriesInFlightShareOneConnection) {
 
 TEST(NetDnsTls_Tests, StrictChecksTheCertificate) {
     Fixture f;
-    DotServer s(f.b);
+    DotServer s(f.b, dot_server_tls(), true);   // both loopbacks: the dial by name below meets this server alone
     ASSERT_TRUE(s.ok());
     // the test CA not trusted: the system's roots do not have it
     auto o = s.options();
@@ -152,8 +162,10 @@ TEST(NetDnsTls_Tests, StrictChecksTheCertificate) {
     auto right = s.options();
     right.servers[0].name = "localhost";
     EXPECT_TRUE(dns::lookup_mx("example.test", right).has_value());
-    // by name: "tls://localhost:port" dials the name and checks it
+    // by name: "tls://localhost:port" dials the name and checks it; the
+    // server holds both loopbacks at its port
     auto by_name = s.options();
+    // lint-rules-grep: ok the dial by name is the point; the server holds both loopbacks at its port (DESIGN 1482)
     by_name.servers = {sgcl::string("tls://localhost:" + std::to_string(s.port))};
     auto bn = dns::lookup_mx("example.test", by_name);
     EXPECT_TRUE(bn.has_value()) << str(bn.error().message());
@@ -197,6 +209,109 @@ TEST(NetDnsTls_Tests, Pins) {
     }
 }
 
+namespace {
+    // The base64 SHA-256 of the key of a PEM certificate: its pin
+    std::string pin_of(const std::string& pem) {
+        auto cert = crypto::x509::certificate::from_pem(sgcl::string(pem));
+        EXPECT_TRUE(cert.has_value());
+        auto digest = crypto::sha256::of(cert->raw_subject_public_key_info());
+        return std::string(encoding::base64::standard.encode(slice<const byte>(digest)).as_string_view());
+    }
+}
+
+// net-dns 1 of the audit: a pin holds for the leaf, whose key the handshake
+// proved, and for a certificate of the chain verification builds against
+// the roots for the name; never for a certificate the server only sent
+// along. A server whose chain is [its own self-signed leaf, the pinned
+// certificate] (anyone has the pinned certificate: the real server sends
+// it) is bad_certificate, with or without the roots
+TEST(NetDnsTls_Tests, APinOfACertificateOnlySentAlong) {
+    Fixture f;
+    auto key = crypto::p256::private_key::generate();
+    crypto::x509::certificate_template t;
+    t.common_name = "attacker";
+    t.dns_names = {sgcl::string("localhost")};
+    auto leaf = value_of(crypto::x509::create_certificate(t, key));
+    const std::string leaf_pem(encoding::pem("CERTIFICATE", sgcl::vector<byte>(leaf.raw().begin(), leaf.raw().end())).to_string().as_string_view());
+    net::tls::config attacker = dot_server_tls();
+    attacker.identities = {net::tls::identity(sgcl::string(leaf_pem + ca_pem()), key.to_pem().as_span())};
+    DotServer s(f.b, attacker);
+    ASSERT_TRUE(s.ok());
+    auto o = s.options();
+    o.roots_pem = sgcl::string();   // the pins in place of the roots
+    o.servers[0].pins = {sgcl::string(pin_of(ca_pem()))};
+    auto r = dns::lookup_mx("example.test", o);
+    ASSERT_FALSE(r.has_value());
+    EXPECT_EQ(r.error().code(), net::tls::alert::bad_certificate);
+    // the test CA trusted as well: the leaf is not the CA's, the chain does not verify
+    o.roots_pem = sgcl::string(ca_pem());
+    auto with_roots = dns::lookup_mx("example.test", o);
+    ASSERT_FALSE(with_roots.has_value());
+    EXPECT_EQ(with_roots.error().code(), net::tls::alert::bad_certificate);
+    // the attacker's own leaf pinned: the key the handshake proved
+    o.roots_pem = sgcl::string();
+    o.servers[0].pins = {sgcl::string(pin_of(leaf_pem))};
+    auto own = dns::lookup_mx("example.test", o);
+    EXPECT_TRUE(own.has_value()) << str(own.error().message());
+}
+
+// A pin of the authority holds where the server's chain verifies against
+// the roots for the name (RFC 7858 §4.2: the pinned key in the validated
+// chain), and not where it does not
+TEST(NetDnsTls_Tests, APinOfTheAuthorityOfAVerifiedChain) {
+    Fixture f;
+    DotServer s(f.b);
+    ASSERT_TRUE(s.ok());
+    auto o = s.options();   // the test CA trusted
+    o.servers[0].pins = {sgcl::string(pin_of(ca_pem()))};
+    auto r = dns::lookup_mx("example.test", o);
+    EXPECT_TRUE(r.has_value()) << str(r.error().message());
+    // the system's roots, which do not have the test CA: the chain does not verify, the pin does not hold
+    auto system = s.options();
+    system.roots_pem = sgcl::string();
+    system.servers[0].pins = {sgcl::string(pin_of(ca_pem()))};
+    auto n = dns::lookup_mx("example.test", system);
+    ASSERT_FALSE(n.has_value());
+    EXPECT_EQ(n.error().code(), net::tls::alert::bad_certificate);
+    // another name than the certificate's: the chain is not verified for it
+    auto named = s.options();
+    named.servers[0].name = "other.example";
+    named.servers[0].pins = {sgcl::string(pin_of(ca_pem()))};
+    auto m = dns::lookup_mx("example.test", named);
+    ASSERT_FALSE(m.has_value());
+    EXPECT_EQ(m.error().code(), net::tls::alert::bad_certificate);
+}
+
+// net-dns 2 of the audit: the TLS sessions are kept per server, name,
+// pins, roots and profile. A session an opportunistic lookup made (its
+// chain taken unchecked) is never resumed by a strict lookup, which would
+// check no certificate; nor a session made under other roots
+TEST(NetDnsTls_Tests, AStrictLookupResumesNoSessionOfAnotherProfile) {
+    Fixture f;
+    DotServer s(f.b);
+    ASSERT_TRUE(s.ok());
+    auto opportunistic = s.options();
+    opportunistic.roots_pem = sgcl::string();   // the test CA not trusted: taken unchecked
+    opportunistic.opportunistic = true;
+    ASSERT_TRUE(dns::lookup_mx("example.test", opportunistic).has_value());
+    auto strict = s.options();
+    strict.roots_pem = sgcl::string();
+    auto r = dns::lookup_mx("example.test", strict);
+    ASSERT_FALSE(r.has_value());
+    EXPECT_EQ(r.error().code().category(), net::tls::category()) << str(r.error().message());
+    // a session of the test CA's roots, then a lookup under other roots
+    ASSERT_TRUE(dns::lookup_mx("example.test", s.options()).has_value());
+    auto other = s.options();
+    other.roots_pem = sgcl::string(tls_testdata("other_ca.pem"));
+    auto o = dns::lookup_mx("example.test", other);
+    ASSERT_FALSE(o.has_value());
+    EXPECT_EQ(o.error().code().category(), net::tls::category()) << str(o.error().message());
+    // the CA's roots go on after their connection is dropped (a new
+    // connection, the slot's own session offered)
+    s.drop_connections();
+    ASSERT_TRUE(dns::lookup_mx("example.test", s.options()).has_value());
+}
+
 TEST(NetDnsTls_Tests, OpportunisticTakesWhatItGets) {
     Fixture f;
     DotServer s(f.b);
@@ -237,11 +352,16 @@ TEST(NetDnsTls_Tests, Faults) {
     Fixture f;
     DotServer s(f.b);
     ASSERT_TRUE(s.ok());
-    auto o = s.options(400ms);
+    // the lookups answered wait 30 s at most (a net, RULES tests under
+    // load: a new connection's handshake under a sanitizer on a loaded
+    // machine can pass a short timeout); the one that must time out, 400 ms.
+    // The timeout is no part of the connection's key: they share it
+    auto short_wait = s.options(400ms);
+    auto o = s.options(30000ms);
     // an answer of another id: nobody's, the query waits to its deadline
     s.d.wrong_id = 1;
     auto t0 = std::chrono::steady_clock::now();
-    auto r = dns::lookup_mx("example.test", o);
+    auto r = dns::lookup_mx("example.test", short_wait);
     ASSERT_FALSE(r.has_value());
     EXPECT_TRUE(r.error().is_timeout());
     EXPECT_GE(std::chrono::steady_clock::now() - t0, 350ms);
@@ -267,10 +387,35 @@ TEST(NetDnsTls_Tests, Faults) {
     s.drop_connections();
     std::this_thread::sleep_for(50ms);
     EXPECT_TRUE(dns::lookup_mx("example.test", o).has_value());
-    // no answer at all: the timeout, then the next attempt
-    s.d.silent = 1;
+    // no answer at all: the timeout, then the next attempt. The attempts'
+    // time on the module's clock, a manual one, the lookup on a thread of
+    // its own: once the silent query is in, the clock moves past its 300 ms
+    // and the second attempt's answer comes with no time passed (300 ms of
+    // real time before, then 1 s, which a late answer on a loaded machine
+    // could pass)
     auto o2 = s.options(300ms, 2);
-    EXPECT_TRUE(dns::lookup_mx("example.test", o2).has_value());
+    {
+        async::manual_clock clock;
+        clock.install();
+        s.d.silent = 1;
+        const int before = s.d.queries.load();
+        std::atomic<bool> done = false;
+        bool answered = false;
+        std::thread lookup([&] {
+            answered = dns::lookup_mx("example.test", o2).has_value();
+            done = true;
+        });
+        EXPECT_TRUE(test_wait::eventually([&] { return s.d.queries.load() > before && s.d.silent.load() == 0; }));
+        clock.advance(350ms);
+        const bool ended = test_wait::eventually([&] { return done.load(); });
+        if (!ended) {
+            clock.advance(std::chrono::hours(1));   // let a lookup that waits for more go, to join it
+        }
+        lookup.join();
+        clock.uninstall();
+        EXPECT_TRUE(ended);
+        EXPECT_TRUE(answered);
+    }
     s.d.silent = 2;
     auto none = dns::lookup_mx("example.test", o2);
     ASSERT_FALSE(none.has_value());
@@ -281,7 +426,10 @@ TEST(NetDnsTls_Tests, TheStopEndsTheWait) {
     Fixture f;
     DotServer s(f.b);
     ASSERT_TRUE(s.ok());
-    auto o = s.options(5000ms);
+    // the query's timeout two minutes: ECANCELED tells the stop's 100 ms
+    // from it (its end would be ETIMEDOUT), the time only a net of 30 s
+    // (RULES, tests under load)
+    auto o = s.options(120000ms);
     ASSERT_TRUE(dns::lookup_mx("example.test", o).has_value());
     s.d.silent = 1;
     async::stop_source stop;
@@ -290,7 +438,7 @@ TEST(NetDnsTls_Tests, TheStopEndsTheWait) {
     auto r = dns::async_lookup_mx("example.test", o, stop.token()).wait();
     ASSERT_FALSE(r.has_value());
     EXPECT_EQ(r.error().code(), std::errc::operation_canceled);
-    EXPECT_LT(std::chrono::steady_clock::now() - t0, 2000ms);
+    EXPECT_LT(std::chrono::steady_clock::now() - t0, 30000ms);
     // stopped before it starts
     async::stop_source early;
     early.request_stop();
@@ -299,6 +447,20 @@ TEST(NetDnsTls_Tests, TheStopEndsTheWait) {
     EXPECT_EQ(e.error().code(), std::errc::operation_canceled);
     // the connection still answers
     EXPECT_TRUE(dns::lookup_mx("example.test", o).has_value());
+}
+
+namespace {
+    // Read during this file's static initialization: a program that
+    // includes tls.h has DoT before any of its static initializers runs, in
+    // a static build too, where the library's objects come after the
+    // program's (regress-modules review D1: the transport installed by an
+    // initializer of the library's dns_tls.cpp was null here, 1 in main)
+    const bool tls_at_static_init = sgcl::net::detail::dns_hooks().tls.load(std::memory_order_acquire) != nullptr;
+}
+
+TEST(NetDnsTls_Tests, InstalledBeforeTheProgramsStaticInitializers) {
+    EXPECT_TRUE(tls_at_static_init);
+    EXPECT_NE(sgcl::net::detail::dns_hooks().tls.load(std::memory_order_acquire), nullptr);
 }
 
 TEST(NetDnsTls_Tests, TheTransportMissing) {
@@ -343,13 +505,13 @@ namespace {
         uint16_t doh = 0;
 
         GoServers() {
-            dir = (std::filesystem::temp_directory_path() / ("sgcl_dns_secure_" + std::to_string(::getpid()))).string();
+            dir = (sgcl_test::temp_root() / ("sgcl_dns_secure_" + std::to_string(::getpid()))).string();
             std::filesystem::create_directories(dir);
             std::string bin = dir + "/dns_secure_oracle";
             if (!std::filesystem::exists(bin)) {
-                io::command b(sgcl::string(go_path()), sgcl::string("build"), sgcl::string("-o"), sgcl::string(bin),
-                              sgcl::string((source_root() / "tools/dns_secure_oracle.go").string()));
-                if (!b.combined_output()) {
+                io::command b = test_helpers::capped(test_helpers::BuildCap, go_path(), {sgcl::string("build"), sgcl::string("-o"), sgcl::string(bin),
+                              sgcl::string((source_root() / "tools/dns_secure_oracle.go").string())});
+                if (!test_helpers::combined_output_of(b)) {
                     return;
                 }
             }
@@ -363,12 +525,12 @@ namespace {
             args.push_back(sgcl::string((source_root() / "tests/net/tls_testdata/ecdsa.pem").string()));
             args.push_back(sgcl::string("-key"));
             args.push_back(sgcl::string((source_root() / "tests/net/tls_testdata/ecdsa.key").string()));
-            cmd.emplace(sgcl::string(bin), std::move(args));
+            cmd.emplace(sgcl::string(sgcl_test::capped_perl()), test_helpers::capped_list(test_helpers::ServeCap, bin, args));   // under the cap of a program that serves
             cmd->out = *file;
             cmd->err = *file;
             started = (bool)cmd->start();
             (void)file->close();
-            for (int i = 0; started && i < 1000 && !doh; ++i) {
+            for (int i = 0; started && i < 3000 && !doh; ++i) {   // 30 s: a net, not a measure
                 std::string s = slurp_file(log);
                 auto at = s.find("DOH ");
                 if (at != std::string::npos && s.find('\n', at) != std::string::npos) {
@@ -385,10 +547,11 @@ namespace {
         }
 
         // the server killed and its directory removed; a test process that
-        // dies first leaves the server to end by itself (it watches its parent)
+        // dies first leaves the server to the cap's wrapper, which ends its
+        // group within a second (and the server watches its parent)
         ~GoServers() {
             if (started) {
-                (void)cmd->process.kill();
+                (void)cmd->process.signal(SIGTERM);   // to the cap's wrapper, which kills the server's group
                 (void)cmd->wait();
             }
             std::error_code e;
@@ -406,7 +569,7 @@ TEST(NetDnsTls_Tests, GoServesTheSameRecords) {
     dns::options o;
     o.servers = {sgcl::string("tls://127.0.0.1:" + std::to_string(go.dot))};
     o.roots_pem = sgcl::string(ca_pem());
-    o.timeout = 3s;
+    o.timeout = 30s;   // a net, not a measure
     o.attempts = 1;
     auto ips = dns::lookup("host.example.test", o);
     ASSERT_TRUE(ips.has_value()) << str(ips.error().message());

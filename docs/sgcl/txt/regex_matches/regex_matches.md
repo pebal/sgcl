@@ -3,21 +3,24 @@
 # sgcl::txt::regex_matches::regex_matches
 
 ```cpp
-regex_matches() noexcept = default;                                                  // (1)
-regex_matches(const regex& re, const slice<const char>& text) noexcept;              // (2)
-template<size_t N> regex_matches(const regex& re, const char (&text)[N]);            // (3)
-template<class P> requires std::same_as<P, const char*> || std::same_as<P, char*>
-regex_matches(const regex& re, P text);                                              // (4)
+regex_matches() noexcept = default;                          // (1)
+regex_matches(const regex& re, const string& text);          // (2)
+regex_matches(const regex& re, const string_slice& text);    // (3)
 ```
 
 Constructs the range of the matches of a pattern in a text. [regex::all](../regex/all.md) is the usual way to
 make one, and makes it the same way.
 
 1. An empty range, of no pattern and no text.
-2. The matches of `re` in the slice `text`; the range holds the slice and shares the compiled pattern.
-3. An array of `char` up to its first NUL or its end, copied into a string the range holds: the slice of a
-   literal's array would count its terminating zero.
-4. The characters at a pointer up to their NUL, copied into a string the range holds.
+2. The matches of `re` in a text that is a [string](../../core/string/README.md), taken whole as a slice of itself
+   and held as (3) holds it: the same object, nothing copied. A literal, a pointer up to its NUL, a `std::string` or
+   a text with only an `as_string()` comes here as a string made once at the call, which the range holds; a
+   `std::string_view` comes as the copy the call spells, `string(view)`.
+3. The matches of `re` in `text`; the range shares the compiled pattern and holds the text, a slice of a string or a
+   piece of one with its object, nothing copied.
+
+- (2–3) A text of [family::text](../../core/family/text.md) with an `as_slice()` of its own converts to both and
+  makes the call ambiguous: it is written `txt::regex_matches(re, x.as_slice())`.
 
 ## Parameters
 
@@ -28,20 +31,20 @@ make one, and makes it the same way.
 
 ## Complexity
 
-- (1–2) Constant: nothing is searched until the range is walked.
-- (3–4) Linear in the length of the text, which is copied.
+- (1) Constant.
+- (2–3) Constant: nothing is searched until the range is walked.
 
 ## Exceptions
 
-- (1–2) None.
-- (3–4) `length_error` when the text is longer than 4294967295 bytes, the most a [string](../../core/string/README.md)
-  holds.
+- (2–3) `std::invalid_argument` ("sgcl::txt::regex_matches: an empty regex") when `re` is an empty regex
+  (default-constructed); nothing is made.
+- (1) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

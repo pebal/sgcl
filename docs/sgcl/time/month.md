@@ -3,7 +3,7 @@
 # sgcl::time::month
 
 ```cpp
-#include "sgcl/time/date.h"   // or "sgcl/time.h"
+#include <sgcl/time/date.h>   // or <sgcl/time.h>
 
 namespace sgcl::time {
     enum class month : uint8_t {
@@ -50,8 +50,8 @@ to 12 is written `"%!Month(13)"`, in whatever pattern, as Go writes it.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/time.h"
+#include <sgcl/io.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 

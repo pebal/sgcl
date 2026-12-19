@@ -10,13 +10,16 @@
 // 103 Early Hints, WebSocket and a raw Upgrade, HTTP/2 in front and behind,
 // TLS behind, a client gone (the backend's request cancelled), a backend
 // down or slow (502, 504), the hooks, the boundaries.
-#include "tests/types.h"
-#include "sgcl/net/http/http.h"
+#include <tests/types.h>
+#include <tests/common/eventually.h>
+#include <sgcl/net/http/http.h>
 
 #include <atomic>
+#include <cctype>
 #include <future>
 #include <string>
 #include <thread>
+#include <vector>
 
 using namespace sgcl;
 using namespace std::chrono_literals;
@@ -44,15 +47,21 @@ namespace {
         return s;
     }
 
-    // Bytes sent over a new connection, read back to the close or `until`
-    std::string talk(const net::endpoint& at, const std::string& bytes, const std::string& until = std::string(), duration wait = 5s) {
-        auto c = *net::tcp::connect(at);
+    // Bytes sent over a new connection, read back to the close or `until`;
+    // `wait` a net for an answer that comes (RULES, tests under
+    // load), not a measure
+    std::string talk(const net::endpoint& at, const std::string& bytes, const std::string& until = std::string(), duration wait = 30s) {
+        auto connected = net::tcp::connect(at);
+        if (!connected) {   // what the assertions on the answer then show
+            return "no connection: " + text(connected.error().message());
+        }
+        auto c = *connected;
         c.set_deadline(sgcl::clock::now() + wait);
         (void)c.write(sgcl::string(bytes));
         std::string out;
         char buf[4096];
         for (;;) {
-            auto n = c.read(slice<byte>(reinterpret_cast<byte*>(buf), sizeof buf));
+            auto n = c.read(span<byte>(reinterpret_cast<byte*>(buf), sizeof buf));
             if (!n || *n == 0) {
                 break;
             }
@@ -68,29 +77,31 @@ namespace {
     // A backend that answers every connection with the same bytes after
     // reading its head, the heads kept; run on a thread of its own
     struct RawBackend {
+    public:
+        using families = sgcl::families<io::family::reader>;
+
         std::string answer;
+        net::listener l = *net::tcp::listen("127.0.0.1:0");
         std::thread t;
         std::atomic<bool> stop = false;
-        std::promise<uint16_t> port_promise;
         uint16_t port = 0;
         std::mutex lock;
         std::vector<std::string> heads;
 
         explicit RawBackend(std::string a)
         : answer(std::move(a)) {
+            port = l.local_endpoint().port();
             t = std::thread([this] {
-                auto l = *net::tcp::listen("127.0.0.1:0");
-                port_promise.set_value(l.local_endpoint().port());
                 while (!stop) {
                     auto c = l.accept();
                     if (!c || stop) {
                         break;
                     }
-                    c->set_deadline(sgcl::clock::now() + 5s);
+                    c->set_deadline(sgcl::clock::now() + 30s);   // a net (RULES, tests under load), not a measure
                     std::string head;
                     char buf[4096];
                     while (head.find("\r\n\r\n") == std::string::npos) {
-                        auto n = c->read(slice<byte>(reinterpret_cast<byte*>(buf), sizeof buf));
+                        auto n = c->read(span<byte>(reinterpret_cast<byte*>(buf), sizeof buf));
                         if (!n || *n == 0) {
                             break;
                         }
@@ -103,14 +114,15 @@ namespace {
                     (void)c->write(sgcl::string(answer));
                     (void)c->close();
                 }
-                (void)l.close();
             });
-            port = port_promise.get_future().get();
         }
 
+        // The listener closed from here ends the accept in progress (a
+        // connection made to wake it was refused when connects failed, and
+        // the join never ended: fix-load-net)
         ~RawBackend() {
             stop = true;
-            (void)net::tcp::connect(net::endpoint(*net::ip_address::parse("127.0.0.1"), port));
+            (void)l.close();
             t.join();
         }
 
@@ -251,7 +263,7 @@ TEST(HttpReverseProxy_Tests, StreamsTheResponse) {
     auto res = proxy.client().get(proxy.url());
     ASSERT_TRUE(res);
     char buf[64];
-    auto n = res->body().read(slice<byte>(reinterpret_cast<byte*>(buf), sizeof buf));
+    auto n = res->body().read(span<byte>(reinterpret_cast<byte*>(buf), sizeof buf));
     ASSERT_TRUE(n);
     EXPECT_EQ(std::string(buf, *n), "first;");
     go_on.set();
@@ -298,7 +310,7 @@ TEST(HttpReverseProxy_Tests, FlushIntervalSendsWhatIsPending) {
     ASSERT_TRUE(res);
     EXPECT_EQ(res->content_length(), optional<uint64_t>(8));
     char buf[16];
-    auto n = res->body().read(slice<byte>(reinterpret_cast<byte*>(buf), sizeof buf));
+    auto n = res->body().read(span<byte>(reinterpret_cast<byte*>(buf), sizeof buf));
     ASSERT_TRUE(n);
     EXPECT_EQ(std::string(buf, *n), "abcd");
     go_on.set();
@@ -413,7 +425,7 @@ TEST(HttpReverseProxy_Tests, WebSocketThroughTheProxy) {
     net::http::reverse_proxy::options o;
     o.via = "p";
     net::http::test_server proxy(front(net::http::reverse_proxy(backend.url(), o)));
-    auto url = string::concat("ws", proxy.url().view().substr(4), "/socket");
+    auto url = string::concat("ws", proxy.url().as_string_view().substr(4), "/socket");
     auto ws = proxy.client().websocket(url);
     ASSERT_TRUE(ws) << text(ws.error().message());
     for (int i : range(3)) {
@@ -444,12 +456,12 @@ TEST(HttpReverseProxy_Tests, RawUpgradeIsAPipe) {
         auto c = taken->first;
         (void)co_await c.async_write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: shout\r\nConnection: Upgrade\r\n\r\nready\n");
         for (;;) {
-            char buf[256];
-            auto n = co_await taken->second.async_read(slice<byte>(reinterpret_cast<byte*>(buf), sizeof buf));
+            sgcl::vector<byte> buf(256);   // an async read keeps its buffer: a managed one
+            auto n = co_await taken->second.async_read(buf.as_slice());
             if (!n || *n == 0) {
                 break;
             }
-            std::string s(buf, *n);
+            std::string s(reinterpret_cast<const char*>(buf.data()), *n);
             for (auto& ch : s) {
                 ch = char(std::toupper(uint8_t(ch)));
             }
@@ -459,12 +471,12 @@ TEST(HttpReverseProxy_Tests, RawUpgradeIsAPipe) {
     });
     net::http::test_server proxy(front(net::http::reverse_proxy(backend.url())));
     auto c = *net::tcp::connect(proxy.endpoint());
-    c.set_deadline(sgcl::clock::now() + 5s);
+    c.set_deadline(sgcl::clock::now() + 30s);   // a net (RULES, tests under load), not a measure
     (void)c.write("GET /u HTTP/1.1\r\nHost: x\r\nUpgrade: shout\r\nConnection: Upgrade\r\n\r\nhello\n");
     std::string got;
     char buf[1024];
     while (got.find("HELLO\n") == std::string::npos) {
-        auto n = c.read(slice<byte>(reinterpret_cast<byte*>(buf), sizeof buf));
+        auto n = c.read(span<byte>(reinterpret_cast<byte*>(buf), sizeof buf));
         if (!n || *n == 0) {
             break;
         }
@@ -477,7 +489,7 @@ TEST(HttpReverseProxy_Tests, RawUpgradeIsAPipe) {
     (void)c.write("again\n");
     std::string more;
     while (more.find("AGAIN\n") == std::string::npos) {
-        auto n = c.read(slice<byte>(reinterpret_cast<byte*>(buf), sizeof buf));
+        auto n = c.read(span<byte>(reinterpret_cast<byte*>(buf), sizeof buf));
         if (!n || *n == 0) {
             break;
         }
@@ -544,12 +556,24 @@ TEST(HttpReverseProxy_Tests, BackendDownAndSlow) {
     auto r = down.client().get(down.url());
     ASSERT_TRUE(r);
     EXPECT_EQ(r->status(), 502);
-    net::http::test_server slow_backend([](net::http::request r, net::http::response_writer w) -> async::task<> {
-        co_await async::sleep(r.url().path() == "/slow" ? 2s : 0s);
+    // /slow held until the test ends (it slept 2 s against a timeout of
+    // 200 ms), and the timeout 2 s, the margin /fast's head has on a loaded
+    // machine (it had 200 ms): RULES, tests under load
+    async::event let_slow_go;
+    net::http::test_server slow_backend([let_slow_go](net::http::request r, net::http::response_writer w) -> async::task<> {
+        if (r.url().path() == "/slow") {
+            co_await let_slow_go;
+        }
         w.write("late");
     });
+    struct LetGo {   // at the scope's end, an early return included (pitfall 19)
+        async::event e;
+        ~LetGo() {
+            e.set();
+        }
+    } slow_ends{let_slow_go};
     net::http::reverse_proxy::options o;
-    o.client.response_header_timeout = 200ms;
+    o.client.response_header_timeout = 2s;
     net::http::test_server slow(front(net::http::reverse_proxy(slow_backend.url(), o)));
     auto t = slow.client().get(slow.url() + "/slow");
     ASSERT_TRUE(t);
@@ -583,8 +607,10 @@ TEST(HttpReverseProxy_Tests, ClientGoneCancelsTheBackend) {
     // HTTP/2 in front: the client's connection lost while the backend
     // thinks; the backend's request ended by the proxy at once
     std::atomic<bool> backend_saw_end = false;
+    // a dot every 20 ms for up to a minute (it was 4 s, which a loaded
+    // machine could pass before the cancel came)
     net::http::test_server backend([&](net::http::request, net::http::response_writer w) -> async::task<> {
-        for (int i : range(200)) {
+        for (int i : range(3000)) {
             (void)i;
             co_await async::sleep(20ms);
             w.write(".");
@@ -601,22 +627,26 @@ TEST(HttpReverseProxy_Tests, ClientGoneCancelsTheBackend) {
         auto res = proxy.client().get(proxy.url());
         ASSERT_TRUE(res);
         char buf[8];
-        ASSERT_TRUE(res->body().read(slice<byte>(reinterpret_cast<byte*>(buf), 1)));
+        ASSERT_TRUE(res->body().read(span<byte>(reinterpret_cast<byte*>(buf), 1)));
         proxy.close_client_connections();
-        for (int i : range(200)) {
-            (void)i;
-            if (backend_saw_end) {
-                break;
-            }
-            std::this_thread::sleep_for(10ms);
-        }
-        EXPECT_TRUE(backend_saw_end.load()) << h2;
+        EXPECT_TRUE(test_wait::eventually([&] { return backend_saw_end.load(); })) << h2;   // 30 s a net, not a measure
     }
-    // waiting for the head: over HTTP/2 the request's stop cancels it
-    net::http::test_server thinking([](net::http::request, net::http::response_writer w) -> async::task<> {
-        co_await async::sleep(3s);
+    // waiting for the head: over HTTP/2 the request's stop cancels it. The
+    // backend answers only when the test lets it (it slept 3 s, and the
+    // cancel was told from the answer by an elapsed time under 1 s): a
+    // backend request that ends here was cancelled (RULES, tests
+    // under load)
+    async::event let_thinking_go;
+    net::http::test_server thinking([let_thinking_go](net::http::request, net::http::response_writer w) -> async::task<> {
+        co_await let_thinking_go;
         w.write("late");
     });
+    struct LetThinkingGo {   // at the scope's end, an early return included (pitfall 19)
+        async::event e;
+        ~LetThinkingGo() {
+            e.set();
+        }
+    } thinking_ends{let_thinking_go};
     net::http::reverse_proxy q(thinking.url());
     net::http::test_server proxy(front(q), {.http2 = true});
     std::thread t([url = text(proxy.url()), c = 0]() mutable {
@@ -626,21 +656,11 @@ TEST(HttpReverseProxy_Tests, ClientGoneCancelsTheBackend) {
         client.h2c = true;
         (void)client.post(sgcl::string(url), "text/plain", "x");   // a POST: not sent again when its connection is lost
     });
-    for (int i : range(100)) {
-        (void)i;
-        if (q.backends()[0].active == 1) {
-            break;
-        }
-        std::this_thread::sleep_for(10ms);
-    }
+    (void)test_wait::eventually([&] { return q.backends()[0].active == 1; });   // 30 s a net, not a measure
     ASSERT_EQ(q.backends()[0].active, 1);
-    auto start = sgcl::clock::now();
     proxy.close_client_connections();
-    while (q.backends()[0].active != 0 && sgcl::clock::now() - start < 2s) {
-        std::this_thread::sleep_for(5ms);
-    }
+    (void)test_wait::eventually([&] { return q.backends()[0].active == 0; });   // 30 s a net, not a measure
     EXPECT_EQ(q.backends()[0].active, 0);
-    EXPECT_LT(sgcl::clock::now() - start, 1s);
     t.join();
 }
 
@@ -751,4 +771,107 @@ TEST(HttpReverseProxy_Tests, Boundaries) {
     ASSERT_TRUE(r3);
     EXPECT_EQ(r3->status(), 500);
     EXPECT_EQ(reported.load(), 1);
+}
+
+// RFC 9113 §8.2.3: cookie crumbs (one field a cookie, as browsers send
+// them over HTTP/2) go on to an HTTP/1.1 backend as one Cookie field joined
+// by "; " (a backend may read only the first, RFC 6265 §5.4); several
+// Cookie lines of an HTTP/1.1 request the same way
+TEST(HttpReverseProxy_Tests, CookieFieldsJoinedIntoOne) {
+    net::http::test_server backend(echo_head);
+    for (bool h2 : {false, true}) {
+        SCOPED_TRACE(h2 ? "h2" : "HTTP/1.1");
+        net::http::test_server proxy(front(net::http::reverse_proxy(backend.url())), {.http2 = h2});
+        net::http::request r("GET", proxy.url() + "/c");
+        r.headers().add("Cookie", "a=1");
+        r.headers().add("Cookie", "b=2");
+        r.headers().add("Cookie", "c=3;");   // a crumb's own separator is not doubled
+        r.headers().add("Cookie", "");       // nor an empty one kept
+        auto res = proxy.client().send(r);
+        ASSERT_TRUE(res) << text(res.error().message());
+        EXPECT_EQ(res->proto(), h2 ? "HTTP/2.0" : "HTTP/1.1");
+        auto body = res->text();
+        ASSERT_TRUE(body);
+        std::vector<std::string> cookies;
+        const std::string all = text(*body);
+        for (size_t at = 0; at < all.size();) {
+            size_t end = all.find('\n', at);
+            if (end == std::string::npos) {
+                end = all.size();
+            }
+            std::string line = all.substr(at, end - at);
+            std::string lower = line;
+            for (auto& ch : lower) {
+                ch = char(std::tolower(static_cast<unsigned char>(ch)));
+            }
+            if (lower.rfind("cookie: ", 0) == 0) {
+                cookies.push_back(line.substr(8));
+            }
+            at = end + 1;
+        }
+        EXPECT_EQ(cookies, std::vector<std::string>{"a=1; b=2; c=3"}) << all;
+    }
+}
+
+// The rewrite's credential reaches the backend on both paths (DESIGN 1033,
+// review round 1, D2): a rewrite setting both a field and the request's
+// secret (set_basic_auth) sends the secret alone (the secret wins, the
+// field is not sent; RFC 9110 §11.6.2 one Authorization), over the
+// client's request and over the upgrade's own head alike. On 788b07b44 the
+// upgrade's head took the rewritten fields alone: the backend of an
+// upgrade saw the field, never the credential
+TEST(HttpReverseProxy_Tests, TheRewritesCredentialReachesTheBackend) {
+    net::http::reverse_proxy::options o;
+    o.rewrite = [](net::http::request& out, const net::http::request&) {
+        out.set_header("Authorization", "Plain field");
+        out.set_basic_auth("ann", "pw");
+    };
+    net::http::test_server backend(echo_head);
+    net::http::test_server proxy(front(net::http::reverse_proxy(backend.url(), o)));
+    auto plain = talk(proxy.endpoint(), "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+    EXPECT_NE(plain.find("\nAuthorization: Basic YW5uOnB3\n"), std::string::npos) << plain;   // base64 of "ann:pw" (RFC 4648 §4)
+    EXPECT_EQ(plain.find("Plain field"), std::string::npos) << plain;
+    RawBackend upgraded("HTTP/1.1 101 Switching Protocols\r\nUpgrade: shout\r\nConnection: Upgrade\r\n\r\n");
+    net::http::test_server up(front(net::http::reverse_proxy(upgraded.url(), o)));
+    auto switched = talk(up.endpoint(), "GET /u HTTP/1.1\r\nHost: x\r\nUpgrade: shout\r\nConnection: Upgrade\r\n\r\n", "\r\n\r\n");
+    EXPECT_TRUE(switched.starts_with("HTTP/1.1 101 Switching Protocols\r\n")) << switched;
+    const std::string head = upgraded.head(0);
+    EXPECT_NE(head.find("\r\nAuthorization: Basic YW5uOnB3\r\n"), std::string::npos) << head;
+    EXPECT_EQ(head.find("Plain field"), std::string::npos) << head;
+    EXPECT_TRUE(head.ends_with("\r\n\r\n")) << head;
+    up.close();
+    proxy.close();
+}
+
+// A Proxy-Authorization the rewrite sets, as a field or as a secret field,
+// never reaches the backend: the plain path sends through the proxy's client,
+// which writes it only to a proxy that forwards (none here: straight), and
+// an upgrade's own head, straight or tunnelled, leaves it out (DESIGN 1347,
+// fix round 1: the table of the writers of a request's head, one case each)
+TEST(HttpReverseProxy_Tests, TheRewritesProxyAuthorizationNeverReachesTheBackend) {
+    for (bool secret : {false, true}) {
+        const char* form = secret ? "secret" : "plain";
+        net::http::reverse_proxy::options o;
+        o.rewrite = [secret](net::http::request& out, const net::http::request&) {
+            if (secret) {
+                out.set_secret_header("Proxy-Authorization", "Basic bWluZTpwcm94eQ==");
+            } else {
+                out.set_header("Proxy-Authorization", "Basic bWluZTpwcm94eQ==");
+            }
+        };
+        net::http::test_server backend(echo_head);
+        net::http::test_server proxy(front(net::http::reverse_proxy(backend.url(), o)));
+        auto plain = talk(proxy.endpoint(), "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+        EXPECT_NE(plain.find("GET /\n"), std::string::npos) << form << "\n" << plain;   // the backend's echo came
+        EXPECT_EQ(plain.find("Proxy-Authorization"), std::string::npos) << form << ", the plain path\n" << plain;
+        RawBackend upgraded("HTTP/1.1 101 Switching Protocols\r\nUpgrade: shout\r\nConnection: Upgrade\r\n\r\n");
+        net::http::test_server up(front(net::http::reverse_proxy(upgraded.url(), o)));
+        auto switched = talk(up.endpoint(), "GET /u HTTP/1.1\r\nHost: x\r\nUpgrade: shout\r\nConnection: Upgrade\r\n\r\n", "\r\n\r\n");
+        EXPECT_TRUE(switched.starts_with("HTTP/1.1 101 Switching Protocols\r\n")) << form << "\n" << switched;
+        const std::string head = upgraded.head(0);
+        EXPECT_TRUE(head.starts_with("GET /u HTTP/1.1\r\n")) << form << "\n" << head;
+        EXPECT_EQ(head.find("Proxy-Authorization"), std::string::npos) << form << ", the upgrade's head\n" << head;
+        up.close();
+        proxy.close();
+    }
 }

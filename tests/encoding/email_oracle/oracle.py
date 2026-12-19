@@ -6,6 +6,11 @@
 #                               attachments with their sizes and hashes)
 #   oracle.py build DIR         messages built by Python in DIR (NN.eml), and
 #                               DIR/summary.jsonl with their summaries
+#   oracle.py cut FILE...       one JSON line per message: whether it is a
+#                               multipart, the names of the defects the parser
+#                               found (each part's too), the subject and the
+#                               text body (a writer's prefix, read as the
+#                               format has it)
 #
 # The hash is FNV-1a 64 of the bytes, in hexadecimal, as the tests compute it.
 import email
@@ -145,3 +150,15 @@ if __name__ == "__main__":
             print(json.dumps(summary(m), ensure_ascii=False))
     elif sys.argv[1] == "build":
         build(sys.argv[2])
+    elif sys.argv[1] == "cut":
+        for path in sys.argv[2:]:
+            with open(path, "rb") as f:
+                m = email.message_from_bytes(f.read(), policy=policy.default)
+            defects = sorted({type(d).__name__ for part in m.walk() for d in part.defects})
+            body = m.get_body(preferencelist=("plain",))
+            try:
+                text = body.get_content() if body is not None else ""
+            except Exception as e:
+                text = "<error %s>" % type(e).__name__
+            print(json.dumps({"multipart": m.is_multipart(), "defects": defects, "subject": str(m.get("Subject", "")),
+                              "text": text}, ensure_ascii=False))

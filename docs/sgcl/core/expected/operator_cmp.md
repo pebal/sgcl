@@ -19,11 +19,14 @@ friend bool operator==(const expected& x, const unexpected<E2>& e)              
 Compares an `expected` with another, with a value or with an error. Hidden friends: found by the argument's type
 alone. `!=` is the negation of each, rewritten by the compiler.
 
-1. `true` when both hold a value and the values are equal, or both hold an error and the errors are equal.
+1. `true` when both hold a value and the values are equal, or both hold an error and the errors are equal. Takes
+   part only when the values compare with `==` and the errors do.
 2. `true` when `x` holds a value equal to `v`. Takes part only when `T2` is not an `expected` or an `unexpected`.
-3. `true` when `x` holds an error equal to `e.error()`.
+3. `true` when `x` holds an error equal to `e.error()`. Takes part only when the errors compare with `==`.
 
-`expected<void, E>` has (1) against another `expected<void, E2>`, where two successes are equal, and (3).
+`expected<void, E>` has (1) against another `expected<void, E2>`, where two successes are equal and only the errors
+must compare, and (3). Where (1) or (3) does not take part, a `requires`-expression asking for the comparison is
+`false`.
 
 ## Parameters
 
@@ -48,8 +51,8 @@ What the comparison of the values or the errors throws; none when it is noexcept
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

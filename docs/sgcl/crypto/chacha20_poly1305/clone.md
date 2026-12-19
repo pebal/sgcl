@@ -33,8 +33,8 @@ threads; it is for a second owner, an object that outlives this one.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -43,7 +43,7 @@ int main() {
     crypto::chacha20_poly1305 copy = aead.clone();
     vector<byte> nonce(12);
     string text = "the same key";
-    auto sealed = aead.seal(nonce, text);
+    auto sealed = aead.seal(nonce, text.as_span());
     println("{}", string(copy.open(nonce, sealed)));
 }
 ```

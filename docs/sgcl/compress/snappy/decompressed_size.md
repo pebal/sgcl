@@ -3,7 +3,7 @@
 # sgcl::compress::snappy::decompressed_size
 
 ```cpp
-static expected<uint64_t, error> decompressed_size(const slice<const byte>& block) noexcept;
+static expected<uint64_t, error> decompressed_size(span<const byte> block) noexcept;
 ```
 
 Reads the length a block of Snappy's block format decompresses to, from the varint at its head, without decompressing
@@ -31,8 +31,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

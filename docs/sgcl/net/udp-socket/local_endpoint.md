@@ -3,7 +3,7 @@
 # sgcl::net::udp::socket::local_endpoint
 
 ```cpp
-endpoint local_endpoint() const noexcept;
+endpoint local_endpoint() const;
 ```
 
 Returns the address and port the socket is bound to: Go's `LocalAddr`. A port 0 given to
@@ -24,13 +24,13 @@ Constant: the address is kept when the socket is made.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

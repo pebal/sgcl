@@ -3,10 +3,13 @@
 # sgcl::math::paired_summary
 
 ```cpp
-#include "sgcl/math/statistics.h"   // or "sgcl/math.h"
+#include <sgcl/math/statistics.h>   // or <sgcl/math.h>
 
 namespace sgcl::math {
-    class paired_summary;
+    class paired_summary {
+    public:
+        using families = sgcl::families<family::accumulator>;
+    };
 }
 ```
 
@@ -32,8 +35,8 @@ A statistic undefined for what it holds (a correlation with a constant side, any
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 using namespace sgcl;
 
@@ -55,4 +58,5 @@ Output:
 ## See also
 
 - [summary](summary.md): the moments of one sequence
+- [family::accumulator](family/accumulator.md): the family of the streaming statistics, and a function over any of them
 - [README: math](README.md)

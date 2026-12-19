@@ -3,7 +3,7 @@
 # sgcl::io::buffered_reader::last_error
 
 ```cpp
-const optional<error>& last_error() const noexcept;
+const optional<error>& last_error() const;
 ```
 
 Returns the error the [lines](lines.md) (or `async_lines`) of this reader ended on, if any, as Go's `Scanner.Err()`:
@@ -25,12 +25,12 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

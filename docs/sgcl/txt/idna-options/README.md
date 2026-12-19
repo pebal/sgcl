@@ -3,7 +3,7 @@
 # sgcl::txt::idna::options
 
 ```cpp
-#include "sgcl/txt/idna.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/idna.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt::idna {
     struct options {
@@ -45,7 +45,7 @@ keep working, while the bidirectional and joiner rules are still checked.
 | `check_hyphens` | refuses `--` in the third and fourth places of a label and a hyphen at either end; `true` by default |
 | `check_bidi` | holds a name with anything right to left in it to the six conditions of RFC 5893; `true` by default |
 | `check_joiners` | holds the zero width joiners to the ContextJ rules of RFC 5892; `true` by default |
-| `verify_dns_length` | refuses an empty label, unless it is the last one and something came before it (`example.com.`); `to_ascii` also holds every label to 1 to 63 bytes, the trailing empty one included, and the name to 253, the root label and its dot not counted. Without it an empty label is no error, as UTS #46 has it since Unicode 15.1 and as the WHATWG URL Standard needs (`x..ß` is the host `x..xn--zca`); `true` by default |
+| `verify_dns_length` | refuses an empty label, unless it is the last one and something came before it (`example.com.`); `to_ascii` also holds every label to 1 to 63 bytes, the trailing empty one included, and the name to 253, the root label and its dot not counted. Without it an empty label is no error, as UTS #46 has it since Unicode 15.1 and as the WHATWG URL Standard needs (`x..ß` is the host `x..xn--zca`). With it a label of more than 59 code points, any of them above ASCII, is refused, since its punycode cannot fit; with it or without it one past 1024 is refused before it is encoded, a ceiling no name in use comes near (`label_too_long`); `true` by default |
 | `ignore_invalid_punycode` | leaves a label that says `xn--` and is not punycode as it stands rather than refusing it, for a parser that must not lose a name it cannot read; `false` by default |
 
 ## Member functions
@@ -58,8 +58,8 @@ keep working, while the bidirectional and joiner rules are still checked.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

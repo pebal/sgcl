@@ -3,10 +3,10 @@
 # sgcl::io::mkdir, async_mkdir
 
 ```cpp
-#include "sgcl/io/fs.h"   // or "sgcl/io.h"
+#include <sgcl/io/fs.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
-    expected<void, error> mkdir(const string& path,                                    // (1)
+    expected<void, error> mkdir(string_view path,                                      // (1)
                                 permissions p = permissions(0777)) noexcept;
     async::task<expected<void, error>> async_mkdir(const string& path,                 // (2)
                                                  permissions p = permissions(0777))
@@ -43,7 +43,7 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

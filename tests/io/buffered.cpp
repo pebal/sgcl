@@ -3,12 +3,16 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-#include "tests/types.h"
+#include <tests/types.h>
+#include <tests/common/let_go_plain.h>
+#include <tests/common/memory_meter.h>
 
+#include <random>
 #include <ranges>
 
 using namespace sgcl::async;
 
+#include <cstdio>
 #include <string>
 #include <string_view>
 
@@ -19,9 +23,12 @@ namespace {
     // A reader that hands out its text in pieces of at most n bytes
     class dribble final : public io::mixin::reader<dribble> {
     public:
+        using families = sgcl::families<io::family::reader>;
+
+    public:
         dribble(std::string s, size_t n) : _s(std::move(s)), _n(n) {}
 
-        expected<size_t, io::error> read(slice<byte> out) {
+        expected<size_t, io::error> read(span<byte> out) {
             size_t k = std::min({out.size(), _n, _s.size() - _pos});
             std::memcpy(out.data(), _s.data() + _pos, k);
             _pos += k;
@@ -44,10 +51,13 @@ namespace {
     // A writer that counts its calls
     class counting final : public io::mixin::writer<counting> {
     public:
+        using families = sgcl::families<io::family::writer>;
+
+    public:
         using io::mixin::writer<counting>::write;
         using io::mixin::writer<counting>::async_write;
 
-        expected<size_t, io::error> write(slice<const byte> data) {
+        expected<size_t, io::error> write(span<const byte> data) {
             text.append(reinterpret_cast<const char*>(data.data()), data.size());
             ++writes;
             return data.size();
@@ -66,12 +76,15 @@ namespace {
     // new one; `calls` counts the writes tried, `closes` the closes
     class failing_after final : public io::mixin::writer<failing_after> {
     public:
+        using families = sgcl::families<io::family::closer, io::family::writer>;
+
+    public:
         using io::mixin::writer<failing_after>::write;
         using io::mixin::writer<failing_after>::async_write;
 
         explicit failing_after(size_t room) : _room(room) {}
 
-        expected<size_t, io::error> write(slice<const byte> data) {
+        expected<size_t, io::error> write(span<const byte> data) {
             ++calls;
             if (failures || text.size() + data.size() > _room) {
                 ++failures;
@@ -212,7 +225,7 @@ TEST(IoBuffered_Tests, MaxLineBounds) {
 // next read starts after it; before, a line whose end was not buffered
 // gave line_too_long again at every read
 TEST(IoBuffered_Tests, ALineTooLongIsSkipped) {
-    auto too_long = [](const expected<optional<slice<const char>>, io::error>& l) {
+    auto too_long = [](const expected<optional<string_slice>, io::error>& l) {
         return !l && l.error().code() == make_error_code(errc::line_too_long);
     };
     std::string text = "ok\n" + std::string(100, 'x') + "\nnext\n" + std::string(100, 'y');
@@ -387,6 +400,56 @@ TEST(IoBuffered_Tests, AWriteAfterCloseIsKept) {
     EXPECT_EQ(sink->closes, 1);
 }
 
+// A writer let go of unclosed, a few bytes in its block: the block
+// (config::io_buffer_size, 8 KB) waits for the writer's sweep in counted
+// plain memory (DESIGN 1419), so that a loop of such writers brings the
+// collector's cycle by its own growth. Counted: the block a writer, to the
+// byte; held: at most what the block takes of the heap and the engine's
+// slack (tests/common/let_go_plain.h: counted_block). 8 KB is a class of
+// its own: 8 192 B held a writer in a library without assertions, 10 240 B
+// in one with them, where the counted allocator's head of 16 bytes takes
+// the block over that class. Before DESIGN 1419 the block was on the
+// ordinary allocator (DESIGN 886): 0 counted bytes a writer
+TEST(IoBuffered_Tests, WritersLetGoOfUnclosedAreCounted) {
+    auto one = [](size_t) {
+        buffered_writer w(io::discard);
+        ASSERT_TRUE(w.write("abc"));
+    };
+    for (size_t n : {size_t(200), size_t(800)}) {
+        LetGoPlain r = let_go_plain("buffered_writer_unclosed", n, one);
+        EXPECT_NEAR(r.counted, double(sgcl::config::io_buffer_size), 1.0) << "n=" << n;
+        EXPECT_LE(r.held, allocated({sgcl::config::io_buffer_size}) + engine_slack(r)) << "n=" << n << " slack " << engine_slack(r);
+    }
+}
+
+// The work's ends give the block back at once: close(), and the first
+// failure (a flush of w that fails), after which no operation reads the
+// block again. A loop of such writers let go of holds next to nothing for
+// their sweep. Before DESIGN 1419 each kept its 8 KB block to the sweep
+TEST(IoBuffered_Tests, AClosedOrFailedWriterHoldsNoBlock) {
+    auto closed = [](size_t) {
+        buffered_writer w(io::discard);
+        ASSERT_TRUE(w.write("abc"));
+        ASSERT_TRUE(w.close());
+    };
+    auto failed = [](size_t) {
+        sgcl::tracked_ptr sink = make_tracked<failing_after>(4);
+        buffered_writer w(sink);
+        ASSERT_TRUE(w.write("0123456789"));
+        ASSERT_FALSE(w.flush());
+        EXPECT_EQ(w.buffered(), 10u);   // the bytes not written, counted still
+        ASSERT_FALSE(w.write("x"));
+    };
+    for (size_t n : {size_t(200), size_t(800)}) {
+        LetGoPlain c = let_go_plain("buffered_writer_closed", n, closed);
+        EXPECT_LT(c.held, 1024.0) << "n=" << n;
+        EXPECT_LT(c.counted, 64.0) << "n=" << n;
+        LetGoPlain f = let_go_plain("buffered_writer_failed", n, failed);
+        EXPECT_LT(f.held, 1024.0) << "n=" << n;
+        EXPECT_LT(f.counted, 64.0) << "n=" << n;
+    }
+}
+
 TEST(IoBuffered_Tests, AsyncLines) {
     auto t = sgcl::async::spawn([]() -> task<int> {
         std::string text;
@@ -418,6 +481,166 @@ TEST(IoBuffered_Tests, AsyncLines) {
     sgcl::async::scheduler::stop();
 }
 
+// The line mask kept between read_line calls (64 bytes of '\n' bits, from
+// the block's bytes as they are): random texts of lines of every length
+// around the mask's 64 bytes and past the 8 KB block (the block refilled
+// mid-line, its bytes moved to the front, a line spilled into the long
+// buffer), LF and CRLF ends (a CR and its LF split by a refill), read in
+// pieces of every size; read_line mixed with read, read_byte, peek,
+// discard and read_until(','), each answer checked against the text at
+// the position the reads before it reached
+namespace {
+    std::string mask_test_text(std::mt19937& rng) {
+        std::string text;
+        const size_t lines = 1 + rng() % 120;
+        for (size_t k = 0; k < lines; ++k) {
+            size_t len;
+            switch (rng() % 6) {
+                case 0: len = 62 + rng() % 4; break;           // around the mask's width
+                case 1: len = rng() % 3; break;                  // empty and tiny lines
+                case 2: len = 8180 + rng() % 30; break;          // around the block
+                case 3: len = rng() % 20000 < 200 ? 20000 + rng() % 3000 : rng() % 200; break;   // past the block now and then
+                default: len = rng() % 150; break;
+            }
+            for (size_t i = 0; i < len; ++i) {
+                text += char(rng() % 7 == 0 ? ',' : 'a' + rng() % 26);
+            }
+            text += rng() % 3 ? "\n" : "\r\n";
+        }
+        if (rng() % 2) {
+            text += "last line without its end";
+        }
+        return text;
+    }
+}
+
+TEST(IoBuffered_Tests, TheLineMaskAtEveryBoundary) {
+    std::mt19937 rng(20261015);
+    const size_t pieces[] = {1, 7, 63, 64, 65, 100, 4095, 8192, 1 << 20};
+    for (int round = 0; round < 400; ++round) {
+        const std::string text = mask_test_text(rng);
+        const size_t piece = pieces[rng() % std::size(pieces)];
+        buffered_reader r(make_tracked<dribble>(text, piece));
+        size_t pos = 0;   // what the reads so far have consumed
+        const bool mixed = round % 2;
+        for (int step = 0; step < 100000; ++step) {
+            const unsigned op = mixed ? rng() % 10 : 0;
+            if (op <= 4) {
+                auto l = r.read_line();
+                ASSERT_TRUE(l) << round;
+                if (pos == text.size()) {
+                    ASSERT_FALSE(*l) << round;
+                    break;
+                }
+                ASSERT_TRUE(*l) << round << " at " << pos;
+                size_t lf = text.find('\n', pos);
+                std::string expected = text.substr(pos, (lf == std::string::npos ? text.size() : lf) - pos);
+                if (lf != std::string::npos && !expected.empty() && expected.back() == '\r') {
+                    expected.pop_back();
+                }
+                ASSERT_EQ(std::string_view(**l), expected) << round << " at " << pos << " piece " << piece;
+                pos = lf == std::string::npos ? text.size() : lf + 1;
+            } else if (op == 5) {
+                vector<byte> out(90);   // managed: a read into a slice needs its owner (DESIGN 825)
+                const size_t want = 1 + rng() % 90;
+                auto n = r.read(out.as_slice(0, want));
+                ASSERT_TRUE(n);
+                ASSERT_LE(*n, std::min(want, text.size() - pos));
+                ASSERT_EQ(std::string_view(reinterpret_cast<const char*>(out.data()), *n), std::string_view(text).substr(pos, *n)) << round;
+                pos += *n;
+            } else if (op == 6) {
+                auto b = r.read_byte();
+                ASSERT_TRUE(b);
+                if (pos == text.size()) {
+                    ASSERT_FALSE(*b);
+                } else {
+                    ASSERT_TRUE(*b);
+                    ASSERT_EQ(char(**b), text[pos]) << round;
+                    ++pos;
+                }
+            } else if (op == 7) {
+                const size_t want = 1 + rng() % 200;
+                auto p = r.peek(want);
+                ASSERT_TRUE(p);
+                ASSERT_EQ(p->size(), std::min(want, text.size() - pos)) << round;
+                ASSERT_EQ(std::string_view(reinterpret_cast<const char*>(p->data()), p->size()), std::string_view(text).substr(pos, p->size())) << round;
+            } else if (op == 8) {
+                const size_t want = rng() % 100;
+                auto n = r.discard(want);
+                ASSERT_TRUE(n);
+                ASSERT_EQ(*n, std::min(want, text.size() - pos)) << round;
+                pos += *n;
+            } else {
+                auto t = r.read_until(',');
+                ASSERT_TRUE(t);
+                if (pos == text.size()) {
+                    ASSERT_FALSE(*t);
+                } else {
+                    ASSERT_TRUE(*t);
+                    const size_t comma = text.find(',', pos);
+                    const size_t end = comma == std::string::npos ? text.size() : comma + 1;
+                    ASSERT_EQ(std::string_view(**t), std::string_view(text).substr(pos, end - pos)) << round;
+                    pos = end;
+                }
+            }
+        }
+        ASSERT_EQ(pos, text.size()) << round;
+    }
+}
+
+// The same over the task's reads (the refill there is its own code):
+// async_read_line mixed with async_read
+TEST(IoBuffered_Tests, TheLineMaskOverAsyncReads) {
+    auto t = sgcl::async::spawn([]() -> task<int> {
+        std::mt19937 rng(20261016);
+        const size_t pieces[] = {1, 63, 64, 65, 4095, 8192, 1 << 20};
+        for (int round = 0; round < 100; ++round) {
+            const std::string text = mask_test_text(rng);
+            buffered_reader r(make_tracked<dribble>(text, pieces[rng() % std::size(pieces)]));
+            size_t pos = 0;
+            for (;;) {
+                if (rng() % 3 == 0) {
+                    // a read of a few bytes: when the block is empty, its refill
+                    // from the front (the line mask of the bytes before must go)
+                    vector<byte> out(40);   // managed: a read into a slice needs its owner (DESIGN 825)
+                    const size_t want = 1 + rng() % 40;
+                    auto n = co_await r.async_read(out.as_slice(0, want));
+                    if (!n || std::string_view(reinterpret_cast<const char*>(out.data()), *n) != std::string_view(text).substr(pos, *n)) {
+                        co_return -3000 - round;
+                    }
+                    pos += *n;
+                    if (pos == text.size()) {
+                        break;
+                    }
+                    continue;
+                }
+                auto l = co_await r.async_read_line();
+                if (!l) {
+                    co_return -1;
+                }
+                if (!*l) {
+                    break;
+                }
+                size_t lf = text.find('\n', pos);
+                std::string expected = text.substr(pos, (lf == std::string::npos ? text.size() : lf) - pos);
+                if (lf != std::string::npos && !expected.empty() && expected.back() == '\r') {
+                    expected.pop_back();
+                }
+                if (std::string_view(**l) != expected) {
+                    co_return -2 - round;
+                }
+                pos = lf == std::string::npos ? text.size() : lf + 1;
+            }
+            if (pos != text.size()) {
+                co_return -1000 - round;
+            }
+        }
+        co_return 1;
+    }());
+    EXPECT_EQ(t.wait(), 1);
+    sgcl::async::scheduler::stop();
+}
+
 TEST(IoBuffered_Tests, ALineIsASliceThatHoldsTheBlock) {
     // A line is a slice of the reader's block: kept past the next reads
     // it still points into that block, alive as long as the slice is —
@@ -429,8 +652,8 @@ TEST(IoBuffered_Tests, ALineIsASliceThatHoldsTheBlock) {
     buffered_reader r(make_tracked<dribble>(text, 1 << 20));
     auto first = r.read_line();
     ASSERT_TRUE(first && *first);
-    slice<const char> kept = **first;
-    EXPECT_TRUE(kept.owned());
+    string_slice kept = **first;
+    EXPECT_TRUE(kept.owner());
     EXPECT_EQ(kept, "line 0");
     for (int i = 1; i < 3000; ++i) {                             // the block refilled many times over
         auto l = r.read_line();
@@ -446,7 +669,7 @@ TEST(IoBuffered_Tests, ALineIsASliceThatHoldsTheBlock) {
     auto s0 = r2.read_line();
     auto s1 = r2.read_line();                                  // the long line: a slice of the reader's vector
     ASSERT_TRUE(s1 && *s1);
-    EXPECT_TRUE((*s1)->owned());
+    EXPECT_TRUE((*s1)->owner());
     ASSERT_TRUE(s0 && *s0);
     EXPECT_NE((*s1)->owner(), (*s0)->owner());                  // another object than the block
     EXPECT_EQ((*s1)->size(), 3u * sgcl::config::io_buffer_size);
@@ -489,3 +712,62 @@ TEST(IoBuffered_Tests, TheBufferedStreamsAreHandles) {
     EXPECT_FALSE(io::writer(buffered_writer()));
 }
 
+
+namespace {
+    // n lines of 64 bytes, the new line counted, in an io::buffer
+    io::buffer buffer_of_lines(size_t n) {
+        std::string line(63, 'l');
+        line += '\n';
+        io::buffer b;
+        for (size_t i = 0; i < n; ++i) {
+            (void)b.write(line);
+        }
+        return b;
+    }
+
+    // The managed bytes of the frame a call `r.async_read_line()` makes, on
+    // this thread, before its task starts (one never started reads nothing)
+    size_t async_line_frame_bytes() {
+        buffered_reader r(io::reader(buffer_of_lines(1)));
+        memory_meter m;
+        {
+            auto t = r.async_read_line();
+        }
+        m.stop();
+        return m.managed().allocated_bytes;
+    }
+}
+
+// The managed memory of the lines async_read_line gives, n and 4n lines of
+// 64 bytes of an io::buffer, counted over every thread (the task runs on a
+// worker; managed memory is counted in Debug only): a line in the block is
+// the frame of its one task (the line a slice of the block, nothing
+// copied), a refill (8 KB, 128 lines) a few frames more, a share of 32
+// bytes a line (Debug: a frame of 512 B, 525.5 B a line measured). On
+// f923d6e62 a line made two frames (read_line's and read_until's): 1541.5
+// B a line against the same bound of 544
+TEST(IoBuffered_Tests, AnAsyncLineInTheBlockCostsTheFrameOfItsTask) {
+    if (!memory_meter::managed_counted) {
+        GTEST_SKIP() << "managed allocations are counted in Debug builds only";
+    }
+    const double frame = double(async_line_frame_bytes());
+    ASSERT_GT(frame, 0);
+    const double bound = frame + 32;
+    auto f = [](const io::buffer& text) {
+        return sgcl::async::spawn([](io::buffer text) -> task<size_t> {
+            buffered_reader r{io::reader(text)};
+            size_t n = 0;
+            for (;;) {
+                auto l = co_await r.async_read_line();
+                if (!l || !*l) {
+                    co_return n;
+                }
+                n += (**l).size() == 63;
+            }
+        }(text)).wait();
+    };
+    const auto r = memory_linearity::measure(buffer_of_lines, f, memory_linearity::Options{.n = 4096, .peak_per_unit = bound, .allocated_per_unit = bound, .process_wide = true});
+    std::printf("a task's frame %.0f B; %s\n", frame, r.describe().c_str());
+    EXPECT_TRUE(r.ok) << r.describe();
+    sgcl::async::scheduler::stop();
+}

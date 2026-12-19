@@ -3,12 +3,12 @@
 # sgcl::async::shared_mutex::guard
 
 ```cpp
-#include "sgcl/async/shared_mutex.h"   // or "sgcl/async.h"
+#include <sgcl/async/shared_mutex.h>   // or <sgcl/async.h>
 
 namespace sgcl::async {
     class shared_mutex {
     public:
-        class guard;
+        class guard;   // using families = sgcl::families<family::lock_guard>;
     };
 }
 ```
@@ -57,9 +57,9 @@ The guard is one word, the address of the shared mutex: the mutex must outlive i
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -101,4 +101,5 @@ Output:
 - [scoped_lock](../shared_mutex/scoped_lock.md): what makes a guard
 - [shared_mutex::shared_guard](../shared_mutex-shared_guard/README.md): a reader's guard
 - [mutex::guard](../mutex-guard/README.md): the guard of a mutex
+- [family::lock_guard](../family/lock_guard.md): the family it declares
 - [sgcl::async::shared_mutex](../shared_mutex/README.md)

@@ -12,9 +12,9 @@
 // the edges no oracle needs: half-open rectangles, empty ones, the limits of
 // int32_t, singular matrices, zero vectors, NaN, and the NEON (or SSE2)
 // products against the plain ones.
-#include "tests/types.h"
-#include "sgcl/math/math.h"
-#include "algebra_vectors.h"
+#include <tests/types.h>
+#include <sgcl/math/math.h>
+#include <tests/math/algebra_vectors.h>
 
 #include <cmath>
 #include <limits>

@@ -3,7 +3,7 @@
 # sgcl::net::amqp::client::blocked
 
 ```cpp
-bool blocked() const noexcept;
+bool blocked() const;
 ```
 
 Whether the broker said it stops reading publications (RabbitMQ's connection.blocked, sent when it runs low on
@@ -23,13 +23,13 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/amqp.h"
+#include <sgcl/io.h>
+#include <sgcl/net/amqp.h>
 
 using namespace sgcl;
 

@@ -3,7 +3,7 @@
 # sgcl::crypto::hpke::sender::enc
 
 ```cpp
-slice<const byte> enc() const noexcept;
+span<const byte> enc() const noexcept;
 ```
 
 The encapsulated key (SerializePublicKey of the ephemeral key): what the recipient's
@@ -16,7 +16,7 @@ None.
 
 ## Return value
 
-The bytes: 32 of X25519, 65 of P-256, 97 of P-384, 133 of P-521.
+The bytes: 32 of X25519, 56 of X448, 65 of P-256, 97 of P-384, 133 of P-521.
 
 ## Complexity
 
@@ -29,15 +29,15 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     auto key = crypto::hpke::private_key::generate(crypto::hpke::kem::dhkem_x25519);
-    auto s = crypto::hpke::sender::setup(key.public_key(), {}, "app");
-    auto r = crypto::hpke::recipient::setup(s->enc(), key, {}, "app");
+    auto s = crypto::hpke::sender::setup(key.public_key(), {}, string("app").as_span());
+    auto r = crypto::hpke::recipient::setup(s->enc(), key, {}, string("app").as_span());
     println("{}", s->enc().size());
 }
 ```

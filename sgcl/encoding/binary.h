@@ -5,19 +5,24 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "error.h"
-#include "../core/vector.h"
-#include "../core/aliases.h"
-#include "../core/expected.h"
-#include "../core/slice.h"
-#include "../io/buffered.h"
-#include "../io/error.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/async/coroutine.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/encoding/error.h>
+#include <sgcl/core/vector.h>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/io/buffered.h>
+#include <sgcl/io/detail/bind.h>
+#include <sgcl/io/error.h>
 
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 
-namespace sgcl::encoding {
+namespace sgcl::inline v1::encoding {
     namespace detail { using namespace sgcl::detail; }
     namespace detail {
         // A number of N bytes read from and written to bytes in one order.
@@ -29,28 +34,28 @@ namespace sgcl::encoding {
         public:
             // The number at the front of the bytes, which hold at least its
             // size (a precondition, as for operator[]: checked by assert)
-            SGCL_INLINE_HOT static uint16_t read_u16(const slice<const byte>& at) noexcept {
+            SGCL_INLINE_HOT static uint16_t read_u16(span<const byte> at) noexcept {
                 return uint16_t(_read(at, 2));
             }
 
-            SGCL_INLINE_HOT static uint32_t read_u32(const slice<const byte>& at) noexcept {
+            SGCL_INLINE_HOT static uint32_t read_u32(span<const byte> at) noexcept {
                 return uint32_t(_read(at, 4));
             }
 
-            SGCL_INLINE_HOT static uint64_t read_u64(const slice<const byte>& at) noexcept {
+            SGCL_INLINE_HOT static uint64_t read_u64(span<const byte> at) noexcept {
                 return _read(at, 8);
             }
 
             // The number into the front of the bytes, which hold its size
-            SGCL_INLINE_HOT static void write_u16(const slice<byte>& at, uint16_t v) noexcept {
+            SGCL_INLINE_HOT static void write_u16(span<byte> at, uint16_t v) noexcept {
                 _write(at, v, 2);
             }
 
-            SGCL_INLINE_HOT static void write_u32(const slice<byte>& at, uint32_t v) noexcept {
+            SGCL_INLINE_HOT static void write_u32(span<byte> at, uint32_t v) noexcept {
                 _write(at, v, 4);
             }
 
-            SGCL_INLINE_HOT static void write_u64(const slice<byte>& at, uint64_t v) noexcept {
+            SGCL_INLINE_HOT static void write_u64(span<byte> at, uint64_t v) noexcept {
                 _write(at, v, 8);
             }
 
@@ -71,7 +76,7 @@ namespace sgcl::encoding {
             ByteOrder() noexcept = default;
 
         private:
-            static uint64_t _read(const slice<const byte>& at, size_t n) noexcept {
+            static uint64_t _read(span<const byte> at, size_t n) noexcept {
                 assert(at.size() >= n);
                 auto p = reinterpret_cast<const uint8_t*>(at.data());
                 uint64_t v = 0;
@@ -87,7 +92,7 @@ namespace sgcl::encoding {
                 }
             }
 
-            SGCL_INLINE_HOT static void _write(const slice<byte>& at, uint64_t v, size_t n) noexcept {
+            SGCL_INLINE_HOT static void _write(span<byte> at, uint64_t v, size_t n) noexcept {
                 assert(at.size() >= n);
                 _put(reinterpret_cast<uint8_t*>(at.data()), v, n);
             }
@@ -146,40 +151,16 @@ namespace sgcl::encoding {
 
         // Into the front of the bytes, which hold the number (max_size
         // always does): the bytes written
-        static size_t write(const slice<byte>& at, uint64_t v) noexcept {
-            uint8_t b[max_size];
-            size_t n = _put(b, v);
-            assert(at.size() >= n);
-            auto p = reinterpret_cast<uint8_t*>(at.data());
-            for (size_t i = 0; i < n; ++i) {
-                p[i] = b[i];
-            }
-            return n;
-        }
+        SGCL_API static size_t write(span<byte> at, uint64_t v) noexcept;
 
-        SGCL_INLINE_HOT static size_t write_signed(const slice<byte>& at, int64_t v) noexcept {
+        SGCL_INLINE_HOT static size_t write_signed(span<byte> at, int64_t v) noexcept {
             return write(at, _zigzag(v));
         }
 
         // The number at the front of the bytes and the bytes it took
-        static expected<pair<uint64_t, size_t>, error> read(const slice<const byte>& at) noexcept {
-            auto p = reinterpret_cast<const uint8_t*>(at.data());
-            size_t n = at.size() < max_size ? at.size() : max_size;
-            uint64_t v = 0;
-            for (size_t i = 0; i < n; ++i) {
-                uint8_t b = p[i];
-                if (i == max_size - 1 && b > 1) {
-                    return unexpected<error>(error(errc::out_of_range, i, string("a varint past 64 bits")));
-                }
-                v |= uint64_t(b & 0x7F) << (7 * i);
-                if (b < 0x80) {
-                    return pair<uint64_t, size_t>(v, i + 1);
-                }
-            }
-            return unexpected<error>(error(errc::unexpected_end, at.size(), string("the bytes end inside a varint")));
-        }
+        SGCL_API static expected<pair<uint64_t, size_t>, error> read(span<const byte> at) noexcept;
 
-        SGCL_INLINE_HOT static expected<pair<int64_t, size_t>, error> read_signed(const slice<const byte>& at) noexcept {
+        SGCL_INLINE_HOT static expected<pair<int64_t, size_t>, error> read_signed(span<const byte> at) noexcept {
             auto r = read(at);
             if (!r) {
                 return unexpected<error>(std::move(r.error()));
@@ -198,7 +179,8 @@ namespace sgcl::encoding {
 
         // The reader by value: a handle, the copy the same reader (one
         // position), held by the task for as long as it runs
-        SGCL_INLINE_HOT static async::task<expected<optional<uint64_t>, io::error>> async_read(const io::buffered_reader& in) noexcept {
+        SGCL_INLINE_HOT static async::task<expected<optional<uint64_t>, io::error>> async_read(const io::buffered_reader& in) {
+            io::detail::check_empty(in);   // an empty reader: logic_error at the call, before the task
             return _co_read(in);
         }
 
@@ -207,7 +189,8 @@ namespace sgcl::encoding {
             return _block_read_signed(in);
         }
 
-        SGCL_INLINE_HOT static async::task<expected<optional<int64_t>, io::error>> async_read_signed(const io::buffered_reader& in) noexcept {
+        SGCL_INLINE_HOT static async::task<expected<optional<int64_t>, io::error>> async_read_signed(const io::buffered_reader& in) {
+            io::detail::check_empty(in);
             return _co_read_signed(in);
         }
 
@@ -220,15 +203,7 @@ namespace sgcl::encoding {
             return int64_t(u >> 1 ^ (0 - (u & 1)));
         }
 
-        static size_t _put(uint8_t* b, uint64_t v) noexcept {
-            size_t n = 0;
-            while (v >= 0x80) {
-                b[n++] = uint8_t(v) | 0x80;
-                v >>= 7;
-            }
-            b[n++] = uint8_t(v);
-            return n;
-        }
+        SGCL_API static size_t _put(uint8_t* b, uint64_t v) noexcept;
 
         // One step of a read from a stream, the same for both forms: the
         // read of the byte i and the byte, and then the number when it ends
@@ -236,27 +211,7 @@ namespace sgcl::encoding {
         // on. The end of the stream is the end of the numbers before the
         // first byte (nullopt) and unexpected_eof inside one; the tenth
         // byte ends the number or fails, so the loop is bounded.
-        static optional<expected<optional<uint64_t>, io::error>> _step(uint64_t& v, size_t i, const expected<size_t, io::error>& r, byte byte) noexcept {
-            using out = expected<optional<uint64_t>, io::error>;
-            if (!r) {
-                return out(io::detail::fail(r));
-            }
-            if (*r == 0) {
-                if (i == 0) {
-                    return out(optional<uint64_t>());
-                }
-                return out(io::detail::fail(io::error(io::errc::unexpected_eof, "read", "varint")));
-            }
-            auto b = uint8_t(byte);
-            if (i == max_size - 1 && b > 1) {
-                return out(io::detail::fail(io::error(make_error_code(errc::out_of_range), "read", "varint")));
-            }
-            v |= uint64_t(b & 0x7F) << (7 * i);
-            if (b < 0x80) {
-                return out(optional<uint64_t>(v));
-            }
-            return nullopt;
-        }
+        SGCL_API static optional<expected<optional<uint64_t>, io::error>> _step(uint64_t& v, size_t i, const expected<size_t, io::error>& r, byte byte) noexcept;
 
         SGCL_INLINE_HOT static expected<optional<int64_t>, io::error> _signed(const expected<optional<uint64_t>, io::error>& r) noexcept {
             if (!r) {
@@ -269,29 +224,13 @@ namespace sgcl::encoding {
         }
 
         // the two halves of the operations above: a thread's and a task's
-        static expected<optional<uint64_t>, io::error> _block_read(const io::buffered_reader& in) {
-            uint64_t v = 0;
-            for (size_t i = 0;; ++i) {
-                byte b {};
-                if (auto r = _step(v, i, in.read(slice<byte>(&b, 1)), b)) {
-                    return std::move(*r);
-                }
-            }
-        }
+        SGCL_API static expected<optional<uint64_t>, io::error> _block_read(const io::buffered_reader& in);
 
         SGCL_INLINE_HOT static expected<optional<int64_t>, io::error> _block_read_signed(const io::buffered_reader& in) {
             return _signed(_block_read(in));
         }
 
-        static async::task<expected<optional<uint64_t>, io::error>> _co_read(io::buffered_reader in) noexcept {   // by value: the task holds the reader
-            uint64_t v = 0;
-            for (size_t i = 0;; ++i) {
-                byte b {};
-                if (auto r = _step(v, i, co_await in.async_read(slice<byte>(&b, 1)), b)) {
-                    co_return std::move(*r);
-                }
-            }
-        }
+        SGCL_API static async::task<expected<optional<uint64_t>, io::error>> _co_read(io::buffered_reader in) noexcept;
 
         static async::task<expected<optional<int64_t>, io::error>> _co_read_signed(io::buffered_reader in) noexcept {
             co_return _signed(co_await _co_read(in));

@@ -3,15 +3,19 @@
 # sgcl::crypto::p256::public_key
 
 ```cpp
-#include "sgcl/crypto/p256.h"   // or "sgcl/crypto.h"
-#include "sgcl/crypto/p384.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/p256.h>   // or <sgcl/crypto.h>
+#include <sgcl/crypto/p384.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::p256 {
     using public_key = /* unspecified */;
+    // a class, with
+    // using families = sgcl::families<family::public_key, family::verifier>;
 }
 
 namespace sgcl::crypto::p384 {
     using public_key = /* unspecified */;
+    // a class, with
+    // using families = sgcl::families<family::public_key, family::verifier>;
 }
 ```
 
@@ -59,6 +63,7 @@ compressed, and signatures r ‖ s of 96 bytes ([p384](../p384.md)). The two are
 
 | Function | Description |
 |---|---|
+| [verify](verify.md) | checks a DER signature of a message by the curve's hash |
 | [verify_digest](verify_digest.md) | checks a DER signature of a digest |
 | [verify_digest_raw](verify_digest_raw.md) | checks a signature r ‖ s of a digest |
 
@@ -79,9 +84,9 @@ compressed, and signatures r ‖ s of 96 bytes ([p384](../p384.md)). The two are
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -113,4 +118,6 @@ false
 - [p256::private_key](../p256-private_key/README.md): the key that signs
 - [p256::ecdh_key](../p256-ecdh_key/README.md): the key that agrees with this one
 - [ECDSA](../ecdsa.md): how signatures are made and checked
+- [family::public_key](../family/public_key.md): the public keys, and a function over any of them
+- [family::verifier](../family/verifier.md): the keys that verify, and a function over any of them
 - [p256](../p256.md), [p384](../p384.md): the curves and their rules

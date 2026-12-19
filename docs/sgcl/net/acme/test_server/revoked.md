@@ -16,7 +16,7 @@ Whether the server's CA revoked the certificate.
 
 ## Return value
 
-`true` for a certificate it issued and revoked.
+`true` for a certificate it issued and revoked; `false` on a moved-from server.
 
 ## Complexity
 
@@ -29,8 +29,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/acme.h"
+#include <sgcl/io.h>
+#include <sgcl/net/acme.h>
 
 using namespace sgcl;
 

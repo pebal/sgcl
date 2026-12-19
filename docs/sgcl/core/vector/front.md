@@ -33,8 +33,8 @@ buffer alive: it is valid until the element is removed, the vector reallocates o
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

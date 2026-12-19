@@ -3,8 +3,8 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-#include "tests/types.h"
-#include "tests/concurrent/together.h"
+#include <tests/types.h>
+#include <tests/concurrent/together.h>
 
 #include <algorithm>
 #include <atomic>
@@ -281,12 +281,14 @@ TEST(ConcurrentSortedMap_Test, NodesAndObjectsReclaimed) {
     EXPECT_EQ(collector::get_live_object_count(), before + 1u);   // the nodes and their markers unlinked
     off_frame([&] {
         tracked_ptr<Baz> kept;
-        m.try_emplace(1, make_tracked<Baz>(1));
-        auto it = m.find(1);
-        kept = it->second;
-        m.erase(1);
-        EXPECT_EQ(it->second->value, 1);   // held by the iterator
-        it = m.end();
+        off_frame([&] {   // the iterator's node and the pointers its reads leave behind off the frame of the count
+            m.try_emplace(1, make_tracked<Baz>(1));
+            auto it = m.find(1);
+            kept = it->second;
+            m.erase(1);
+            EXPECT_EQ(it->second->value, 1);   // held by the iterator
+            it = m.end();
+        });
         EXPECT_EQ(collector::get_live_object_count(), before + 2u);   // the head and the Baz in kept
     });
     EXPECT_EQ(collector::get_live_object_count(), before + 1u);

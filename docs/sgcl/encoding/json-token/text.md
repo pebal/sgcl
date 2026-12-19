@@ -3,7 +3,7 @@
 # sgcl::encoding::json::token::text
 
 ```cpp
-const slice<const char>& text() const noexcept;
+const string_slice& text() const noexcept;
 ```
 
 The text of the token: of a key or a string, its characters with the escapes decoded (`"a\nb"` is three
@@ -33,8 +33,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -60,6 +60,7 @@ two"2
 ## See also
 
 - [type](type.md): the kind of the token
-- [as_int](as_int.md), [as_double](as_double.md): a number's value
+- [as_string](as_string.md): the text copied, and the conversions of
+  [mixin::document_ops](../mixin/document_ops/README.md)
 - [slice](../../core/slice/README.md)
 - [sgcl::encoding::json::token](README.md)

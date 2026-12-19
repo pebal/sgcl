@@ -8,8 +8,10 @@
 // handlers wrote is read back by a reader of the formats written here.
 // RFC 5424: the header's fields where the ABNF puts them, the SD-ELEMENT
 // read param by param (an SD-NAME of printable ASCII but = space ] ", a
-// value whose " \ ] are escaped), every value back as the value's text,
-// the message after it as given. The journal: the datagram read field by
+// value whose " \ ] are escaped), every value back as the value's text
+// with its controls as \xHH (escape_controls), the message after it the
+// same, no control byte anywhere in the message (audit io-slog 16: a line
+// end in the message forged a record). The journal: the datagram read field by
 // field (KEY=value, or the binary form for a value with a newline), every
 // name upper-case letters, digits and _, not starting with _ or a digit,
 // the message and every value back byte for byte. And octet counting: the
@@ -20,9 +22,10 @@
 //
 // Built with libFuzzer (tests/fuzz/run.sh tests/slog/fuzz/syslog_fuzz.cpp)
 // or replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/io.h"
-#include "sgcl/slog.h"
-#include "sgcl/slog/syslog.h"
+#include <sgcl/io.h>
+#include <sgcl/slog.h>
+#include <sgcl/slog/syslog.h>
+#include <sgcl/core/detail/text_checks.h>
 
 #include <cstdint>
 #include <cstdio>
@@ -124,9 +127,6 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     slog::memory kept;
     slog::logger keeper(kept);
     auto log_it = [&](auto... a) { keeper.info(slog::message(string(message.c_str(), message.size())), a...); };
-    std::vector<string> keys, values;   // the strings outlive the call
-    (void)keys;
-    (void)values;
     switch (kv.size()) {
     case 0: log_it(); break;
     case 1: log_it("k0", string(kv[0].second.data(), kv[0].second.size())); break;
@@ -155,12 +155,15 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     std::vector<std::pair<std::string, std::string>> params;
     size_t after = read_sd(m, sd_at + 1, params);
     check(m[after] == ' ');
-    check(m.substr(after + 1) == message);
+    check(m.substr(after + 1) == sgcl::detail::escape_controls(message));
+    for (char c : m) {
+        check(static_cast<unsigned char>(c) >= 0x20 && c != 0x7F);
+    }
     size_t want = kv.size() >= 2 ? 2 : kv.size();
     check(params.size() == want);
     for (size_t i = 0; i < want; ++i) {
         check(params[i].first == "k" + std::to_string(i));
-        check(params[i].second == kv[i].second);
+        check(params[i].second == sgcl::detail::escape_controls(kv[i].second));
     }
     // the journal, through a socket pair standing in for journald
     int fds[2];

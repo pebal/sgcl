@@ -1,0 +1,1 @@
+p<p>{{ template "_v" .a }}</p><a title="{{ template "_v" .a }}" href="/q?x={{ template "_v" .a }}">x</a><script>var v = {{ template "_v" .n }};</script>_v{{ . }}

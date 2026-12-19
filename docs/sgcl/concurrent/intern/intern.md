@@ -32,9 +32,9 @@ live on where they are held.
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <type_traits>
 
 using namespace sgcl;

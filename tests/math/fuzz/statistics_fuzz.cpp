@@ -18,7 +18,7 @@
 //     values' range, NaN refused.
 // Built with libFuzzer (tests/fuzz/run.sh tests/math/fuzz/statistics_fuzz.cpp)
 // or replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/math/math.h"
+#include <sgcl/math/math.h>
 
 #include <cmath>
 #include <cstdint>

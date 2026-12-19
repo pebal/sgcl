@@ -19,7 +19,9 @@ The number of matches; 0 for a range made by the default constructor.
 
 ## Complexity
 
-Linear in the length of the text times the length of the pattern.
+A search a match, each from where the last one ended: linear in the length of the text times the length of the
+pattern when each search stops at its match, quadratic in the length of the text at worst
+([regex](../regex/README.md#complexity)).
 
 ## Exceptions
 
@@ -28,8 +30,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

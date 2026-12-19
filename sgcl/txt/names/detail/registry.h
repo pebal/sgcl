@@ -5,7 +5,9 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../../detail/cldr.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/txt/detail/cldr.h>
 
 #include <atomic>
 #include <cstdint>
@@ -17,7 +19,7 @@
 // include the header. No managed object and no call of the program's: a
 // locale whose header is not included is simply not found, and the names fall
 // back on the codes.
-namespace sgcl::txt::detail::names {
+namespace sgcl::inline v1::txt::detail::names {
     using cldr::Packed;
     using cldr::Text;
 
@@ -69,54 +71,22 @@ namespace sgcl::txt::detail::names {
         Node* next;
     };
 
-    inline std::atomic<Node*>& head() noexcept {
-        static std::atomic<Node*> list{nullptr};
-        return list;
-    }
+    SGCL_API std::atomic<Node*>& head() noexcept;
 
     struct Registration {
         Node node;
 
-        explicit Registration(const Table* table) noexcept
-        : node{table, nullptr} {
-            auto& h = head();
-            Node* first = h.load(std::memory_order_relaxed);
-            do {
-                node.next = first;
-            } while (!h.compare_exchange_weak(first, &node, std::memory_order_release, std::memory_order_relaxed));
-        }
+        SGCL_API explicit Registration(const Table* table) noexcept;
 
         Registration(const Registration&) = delete;
         Registration& operator=(const Registration&) = delete;
     };
 
     // The table of a locale's key, or none
-    inline const Table* table_of(uint64_t key) noexcept {
-        for (Node* n = head().load(std::memory_order_acquire); n; n = n->next) {
-            if (n->table->locale == key) {
-                return n->table;
-            }
-        }
-        return nullptr;
-    }
+    SGCL_API const Table* table_of(uint64_t key) noexcept;
 
     // The index of key in n sorted packed keys, or n
-    inline uint32_t find_key(const Packed& keys, uint32_t n, uint32_t key) noexcept {
-        uint32_t lo = 0, count = n;
-        while (count > 0) {
-            uint32_t half = count / 2;
-            if (keys[lo + half] < key) {
-                lo += half + 1;
-                count -= half + 1;
-            } else {
-                count = half;
-            }
-        }
-        return lo < n && keys[lo] == key ? lo : n;
-    }
+    SGCL_API uint32_t find_key(const Packed& keys, uint32_t n, uint32_t key) noexcept;
 
-    inline uint32_t find_key(const uint64_t* keys, uint32_t n, uint64_t key) noexcept {
-        size_t i = n ? cldr::lower_bound(keys, n, key) : 0;
-        return i < n && keys[i] == key ? uint32_t(i) : n;
-    }
+    SGCL_API uint32_t find_key(const uint64_t* keys, uint32_t n, uint64_t key) noexcept;
 }

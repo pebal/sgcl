@@ -34,9 +34,9 @@ A connection on a unix socket.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/ssh.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/ssh.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;
@@ -50,7 +50,7 @@ int main() {
     net::ssh::agent a = net::ssh::agent::connect("agent.sock");
     println("{}", a.list().has_value());
     println("{}", net::ssh::agent::connect("no-agent.sock").error().is_not_found());
-    a.close();
+    if (auto done = a.close(); !done) println("{}", done.error().message());
     agent.process.kill();
     agent.wait();
 }

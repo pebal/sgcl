@@ -34,17 +34,16 @@ Constant when every child has finished. Otherwise a waiter on the group's count 
 
 ## Exceptions
 
-- (1) The first exception a child threw. The wait itself is a receive of a channel, not `noexcept` as a receive is
-  not: a receive may wake a waiting sender, and the wake may start the scheduler's workers (`std::system_error`
-  when a thread cannot be started); nobody sends on the channel of the group's count.
+- (1) The first exception a child threw. The wait itself, a receive of a channel of signals, throws nothing (a
+  sender it releases is woken without throwing, and nobody sends on the channel of the group's count).
 - (2) None from the call; the `co_await` rethrows the first exception a child threw, after the same receive.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <string>
 
 using namespace sgcl;

@@ -1,0 +1,76 @@
+# The compress module (tools/header_budget.py; DESIGN 571 addendum, 572)
+check sgcl/compress.h sgcl/compress/**.h
+
+# The inline rule: the kernels per symbol and per position stay in the headers (move_bodies.d/compress.py, KEEP:
+# called per symbol from the coders the library compiles in other sources; a call there would be one per bit)
+hot SGCL_LZMA_INLINE                                          # always_inline (detail/range_coder.h): the range coders' and LZMA's per-bit and per-symbol functions, marked for it
+inline sgcl/compress/detail/range_coder.h prices              # the price table of a bit, per symbol priced (one table per process, SGCL_VISIBLE)
+inline sgcl/compress/detail/range_coder.h encode              # the range encoder's symbol of a frequency: per symbol of PPMd
+inline sgcl/compress/detail/range_coder.h encode_bit          # the range encoder's binary symbol: per bit of PPMd and BCJ2
+inline sgcl/compress/detail/ppmd7.h decode                    # PPMd var.H's symbol decode: per byte of a 7z PPMd folder
+inline sgcl/compress/detail/ppmd7.h encode                    # PPMd var.H's symbol encode: per byte
+inline sgcl/compress/detail/brotli_encode.h hash              # the match finder's hash of the bytes at a position: per position
+inline sgcl/compress/detail/zstd_opt.h update                 # the binary tree's insertion of every position before ip: per position of the optimal parser
+inline sgcl/compress/detail/zstd_opt.h find                   # the binary tree's matches at a position: per position of the optimal parser
+inline sgcl/compress/detail/zstd_entropy.h fse_log2_256       # the fractional log2 of a count: per symbol of the entropy cost estimate
+
+# Budget rows (Apple clang 21, libc++, arm64; -std=c++20): the most preprocessed lines (measured + 5%), 2026-10-13
+# after the include diet of package C, io's headers not dieted yet (io/path.h brings <filesystem>); the
+# parse milliseconds are left to the measurement of the final state (the owner: no interim compile-time
+# measurements). A row is raised only with the reason in the commit.
+sgcl/compress.h                                   136300      -
+sgcl/compress/brotli.h                            125100      -
+sgcl/compress/bzip2.h                             123400      -
+sgcl/compress/compress.h                          136300      -
+sgcl/compress/detail/bcj.h                         61800      -
+sgcl/compress/detail/bcj2.h                        91300      -
+sgcl/compress/detail/block.h                       92300      -
+sgcl/compress/detail/brotli_decode.h              123000      -
+sgcl/compress/detail/brotli_dictionary.h             200      -
+sgcl/compress/detail/brotli_encode.h              125000      -
+sgcl/compress/detail/bzip2.h                       91200      -
+sgcl/compress/detail/bzip2_encode.h               122800      -
+sgcl/compress/detail/codec_stream.h               122400      -
+sgcl/compress/detail/deflate.h                     94100      -
+sgcl/compress/detail/files.h                      118900      -
+sgcl/compress/detail/inflate.h                     91700      -
+sgcl/compress/detail/lz4_block.h                   62100      -
+sgcl/compress/detail/lz4_frame.h                  123500      -
+sgcl/compress/detail/lzma2.h                       92800      -
+sgcl/compress/detail/lzma_decoder.h                91800      -
+sgcl/compress/detail/lzma_encoder.h                92600      -
+sgcl/compress/detail/ppmd7.h                       92300      -
+sgcl/compress/detail/range_coder.h                 47000      -
+sgcl/compress/detail/sevenzip_aes.h               118700      -
+sgcl/compress/detail/sevenzip_folder.h            126900      -
+sgcl/compress/detail/sevenzip_header.h            122100      -
+sgcl/compress/detail/sevenzip_writer.h            126500      -
+sgcl/compress/detail/snappy.h                     123100      -
+sgcl/compress/detail/source.h                     122000      -
+sgcl/compress/detail/stream.h                     121900      -
+sgcl/compress/detail/xz_format.h                  124300      -
+sgcl/compress/detail/zip_crypt.h                  119000      -
+sgcl/compress/detail/zstd_block_encode.h          124000      -
+sgcl/compress/detail/zstd_decode.h                123800      -
+sgcl/compress/detail/zstd_encode.h                124700      -
+sgcl/compress/detail/zstd_entropy.h                62000      -
+sgcl/compress/detail/zstd_match.h                 124300      -
+sgcl/compress/detail/zstd_opt.h                   124100      -
+sgcl/compress/detail/zstd_params.h                 46900      -
+sgcl/compress/detail/zstd_train.h                 125400      -
+sgcl/compress/error.h                              91100      -
+sgcl/compress/family.h                             82900      -   # DESIGN 790 (families-compress-codec): the five tags of compress; io/family.h for the io tags the stream tags imply (78871 lines measured 2026-10-28, + 5%)
+sgcl/compress/flate.h                             122000      -
+sgcl/compress/gzip.h                              122200      -
+sgcl/compress/level.h                              46900      -
+sgcl/compress/limits.h                               350      -    # 333 since DESIGN 1097: core/detail/settings.h, whose SGCL_ABI_LAYOUT its layout asserts test (they dropped out where limits.h came first)
+sgcl/compress/lz4.h                               123700      -
+sgcl/compress/lzma.h                              123700      -
+sgcl/compress/lzw.h                               122200      -
+sgcl/compress/sevenzip.h                          127600      -
+sgcl/compress/snappy.h                            123200      -
+sgcl/compress/tar.h                               130300      -
+sgcl/compress/xz.h                                124600      -
+sgcl/compress/zip.h                               131000      -
+sgcl/compress/zlib.h                              122000      -
+sgcl/compress/zstd.h                              125500      -

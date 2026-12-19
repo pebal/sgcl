@@ -3,10 +3,10 @@
 # sgcl::net::acme::client::finalize, async_finalize
 
 ```cpp
-expected<acme::order, io::error> finalize(const acme::order& o,                                   // (1)
+expected<acme::order, io::error> finalize(const acme::order& o,                                                        // (1)
                                           const crypto::x509::certificate_request& csr) const;
-async::task<expected<acme::order, io::error>>                                                     // (2)
-    async_finalize(acme::order o, crypto::x509::certificate_request csr) const noexcept;
+async::task<expected<acme::order, io::error>> async_finalize(acme::order o,                                            // (2)
+                                                             crypto::x509::certificate_request csr) const noexcept;
 ```
 
 The order finalized with the CSR (RFC 8555 §7.4): the request sent to its finalize URL, the order polled until it is
@@ -41,8 +41,8 @@ The request, then a request per poll.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/acme.h"
+#include <sgcl/io.h>
+#include <sgcl/net/acme.h>
 
 using namespace sgcl;
 
@@ -56,10 +56,11 @@ int main() {
     auto key = crypto::p256::private_key::generate();
     crypto::x509::certificate_request_template t;
     t.dns_names = {"example.org"};
-    auto refused = acme.finalize(ready, crypto::x509::create_certificate_request(t, key));
+    auto refused = acme.finalize(ready, crypto::x509::create_certificate_request(t, key).value());
     println("{}", refused.error().code() == net::acme::errc::bad_csr);
     t.dns_names = {"example.com"};
-    net::acme::order done = acme.finalize(ready, crypto::x509::create_certificate_request(t, key));
+    net::acme::order done = acme.finalize(ready,
+                                          crypto::x509::create_certificate_request(t, key).value());
     println("{} {}", net::acme::to_string(done.status), done.certificate.empty());
 }
 ```

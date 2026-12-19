@@ -39,8 +39,8 @@ Linear in the entries of the EXIF block's first directory, found before the tag;
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

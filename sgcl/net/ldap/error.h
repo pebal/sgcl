@@ -5,21 +5,24 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../../core/aliases.h"
-#include "../../core/string.h"
-#include "../../core/vector.h"
-#include "../../io/error.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API, SGCL_TYPE_VISIBLE
+
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/string.h>
+#include <sgcl/core/vector.h>
+#include <sgcl/io/error.h>
 
 #include <string>
-#include <string_view>
 #include <system_error>
+#include <type_traits>
 
-namespace sgcl::net::ldap {
+namespace sgcl::inline v1::net::ldap {
     // The result codes of LDAP (RFC 4511 §4.1.9, Appendix A), the same
     // numbers, for a result that is not success; and two of the client's
     // own: a message that breaks RFC 4511, a filter's text that breaks
-    // RFC 4515
-    enum class errc {
+    // RFC 4515, a server's answer past what the client takes
+    enum class SGCL_TYPE_VISIBLE errc {
         operations_error = 1,
         protocol_error = 2,
         time_limit_exceeded = 3,
@@ -57,53 +60,13 @@ namespace sgcl::net::ldap {
         affects_multiple_dsas = 71,
         other = 80,
         malformed = 1000,      // a message that breaks RFC 4511
-        invalid_filter         // a filter's text that breaks RFC 4515
+        invalid_filter,        // a filter's text that breaks RFC 4515
+        limit_exceeded         // more of a server's answer than the client takes (an extended operation's
+                               // intermediate responses past 100 000 or 256 MiB)
     };
 
     namespace detail {
-        inline const char* ldap_code_text(int c) noexcept {
-            switch (c) {
-                case 1: return "operations error";
-                case 2: return "protocol error";
-                case 3: return "time limit exceeded";
-                case 4: return "size limit exceeded";
-                case 7: return "authentication method not supported";
-                case 8: return "stronger authentication required";
-                case 10: return "referral";
-                case 11: return "administrative limit exceeded";
-                case 12: return "unavailable critical extension";
-                case 13: return "confidentiality required";
-                case 14: return "SASL bind in progress";
-                case 16: return "no such attribute";
-                case 17: return "undefined attribute type";
-                case 18: return "inappropriate matching";
-                case 19: return "constraint violation";
-                case 20: return "attribute or value exists";
-                case 21: return "invalid attribute syntax";
-                case 32: return "no such object";
-                case 33: return "alias problem";
-                case 34: return "invalid DN syntax";
-                case 36: return "alias dereferencing problem";
-                case 48: return "inappropriate authentication";
-                case 49: return "invalid credentials";
-                case 50: return "insufficient access rights";
-                case 51: return "busy";
-                case 52: return "unavailable";
-                case 53: return "unwilling to perform";
-                case 54: return "loop detected";
-                case 64: return "naming violation";
-                case 65: return "object class violation";
-                case 66: return "not allowed on non-leaf";
-                case 67: return "not allowed on RDN";
-                case 68: return "entry already exists";
-                case 69: return "object class modifications prohibited";
-                case 71: return "affects multiple DSAs";
-                case 80: return "other";
-                case 1000: return "malformed LDAP message";
-                case 1001: return "invalid LDAP filter";
-            }
-            return "unknown LDAP result";
-        }
+        SGCL_API const char* ldap_code_text(int c) noexcept;
 
         class LdapCategory
         : public std::error_category {
@@ -119,10 +82,7 @@ namespace sgcl::net::ldap {
     }
 
     // The category of errc, named "ldap"
-    inline const std::error_category& category() noexcept {
-        static const detail::LdapCategory instance;
-        return instance;
-    }
+    SGCL_API const std::error_category& category() noexcept;
 
     inline error_code make_error_code(errc e) noexcept {
         return error_code(static_cast<int>(e), category());
@@ -144,22 +104,11 @@ namespace sgcl::net::ldap {
 template<>
 struct std::is_error_code_enum<sgcl::net::ldap::errc> : std::true_type {};
 
-namespace sgcl::net::ldap {
+namespace sgcl::inline v1::net::ldap {
     namespace detail {
         // A result as an error: its code in the category, the message in the
         // path, then the matched DN and each referral on lines of their own
-        inline io::error ldap_error(const result& r, const string& op) noexcept {
-            std::string p(r.message.view());
-            if (!r.matched_dn.empty()) {
-                p += "\nmatched-dn: ";
-                p += r.matched_dn.view();
-            }
-            for (auto& u : r.referrals) {
-                p += "\nreferral: ";
-                p += u.view();
-            }
-            return io::error(error_code(r.code, category()), op, string(p));
-        }
+        SGCL_API io::error ldap_error(const result& r, const string& op) noexcept;
 
         inline io::error ldap_error(errc e, const string& op, const string& what = {}) noexcept {
             return io::error(make_error_code(e), op, what);
@@ -168,25 +117,14 @@ namespace sgcl::net::ldap {
 
     // The server's result an error carries (an error of the category
     // "ldap" from a result); nullopt for any other error
-    inline optional<result> result_of(const io::error& e) noexcept {
-        if (e.code().category() != category() || e.code().value() >= 1000) {
-            return nullopt;
-        }
-        result r;
-        r.code = e.code().value();
-        std::string_view p = e.path().view();
-        size_t nl = p.find('\n');
-        r.message = string(p.substr(0, nl));
-        while (nl != std::string_view::npos) {
-            size_t next = p.find('\n', nl + 1);
-            std::string_view line = p.substr(nl + 1, next == std::string_view::npos ? std::string_view::npos : next - nl - 1);
-            if (line.substr(0, 12) == "matched-dn: ") {
-                r.matched_dn = string(line.substr(12));
-            } else if (line.substr(0, 10) == "referral: ") {
-                r.referrals.push_back(string(line.substr(10)));
-            }
-            nl = next;
-        }
-        return r;
-    }
+    SGCL_API optional<result> result_of(const io::error& e) noexcept;
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::net::ldap::result) == 48);
+    static_assert(alignof(sgcl::net::ldap::result) == 8);
+}
+#endif
+// ABI layout end

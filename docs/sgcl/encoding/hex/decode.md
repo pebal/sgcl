@@ -3,7 +3,7 @@
 # sgcl::encoding::hex::decode
 
 ```cpp
-static expected<vector<byte>, error> decode(const string& text) noexcept;
+static expected<vector<byte>, error> decode(string_view text) noexcept;
 ```
 
 The bytes of hexadecimal digits of either case, two a byte: Go's `hex.DecodeString`. The first character that is
@@ -32,8 +32,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

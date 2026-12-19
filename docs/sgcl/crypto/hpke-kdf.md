@@ -3,7 +3,7 @@
 # sgcl::crypto::hpke::kdf
 
 ```cpp
-#include "sgcl/crypto/hpke.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/hpke.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::hpke {
     enum class kdf : uint16_t {
@@ -26,8 +26,8 @@ AEAD's key, its base nonce and the exporter secret with. An export is at most 25
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -35,7 +35,7 @@ int main() {
     auto key = crypto::hpke::private_key::generate(crypto::hpke::kem::dhkem_x25519);
     crypto::hpke::suite s{.kdf = crypto::hpke::kdf::hkdf_sha512};
     auto ctx = crypto::hpke::sender::setup(key.public_key(), s);
-    println("{}", ctx->export_secret("label", 64).size());
+    println("{}", ctx->export_secret(string("label").as_span(), 64).size());
 }
 ```
 

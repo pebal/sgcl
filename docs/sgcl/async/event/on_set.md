@@ -32,11 +32,17 @@ Constant to make; served, a look at the channel.
 What the move constructor of `F` throws; none when it is noexcept. When the case is served, what `f` throws comes
 out of the select.
 
+## Notes
+
+In a destructor the collector runs (a member of garbage, a local of an abandoned task), on a event that dies in the
+same sweep, a select serves the case at once, as a set event's: nothing of its state is read ([the rules of
+core](../../core/README.md#the-rules), rule 5).
+
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

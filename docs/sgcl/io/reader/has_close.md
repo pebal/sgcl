@@ -3,11 +3,11 @@
 # sgcl::io::reader::has_close
 
 ```cpp
-bool has_close() const noexcept;
+bool has_close() const;
 ```
 
-Checks whether the stream has a close of its own, `close` or `async_close` ([req::closer](../req/closer.md),
-[req::async_closer](../req/closer.md)): whether [close](close.md) through the reader closes anything.
+Checks whether the stream has a close of its own, `close` or `async_close` ([family::closer](../family/closer.md)):
+whether [close](close.md) through the reader closes anything.
 
 ## Parameters
 
@@ -15,7 +15,7 @@ None.
 
 ## Return value
 
-`true` when the stream has `close` or `async_close`; `false` when it has neither, and for an empty reader.
+`true` when the stream has `close` or `async_close`; `false` when it has neither.
 
 ## Complexity
 
@@ -23,17 +23,19 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the reader is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 struct Source {
-    expected<size_t, io::error> read(const slice<byte>&) {
+    using families = sgcl::families<io::family::reader, io::family::closer>;
+
+    expected<size_t, io::error> read(span<byte>) {
         return 0;
     }
 
@@ -43,17 +45,16 @@ struct Source {
 };
 
 int main() {
-    Source source;
-    io::reader closable = source;
+    io::reader closable = make_tracked<Source>();
     io::reader memory = io::buffer("nothing to close");
-    println("{} {} {}", closable.has_close(), memory.has_close(), io::reader().has_close());
+    println("{} {}", closable.has_close(), memory.has_close());
 }
 ```
 
 Output:
 
 ```text
-true false false
+true false
 ```
 
 ## See also

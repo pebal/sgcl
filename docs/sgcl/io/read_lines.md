@@ -3,10 +3,10 @@
 # sgcl::io::read_lines, async_read_lines
 
 ```cpp
-#include "sgcl/io/file.h"   // or "sgcl/io.h"
+#include <sgcl/io/file.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
-    expected<vector<string>, error> read_lines(const string& path);                                // (1)
+    expected<vector<string>, error> read_lines(string_view path);                                  // (1)
     async::task<expected<vector<string>, error>> async_read_lines(const string& path) noexcept;    // (2)
 }
 ```
@@ -43,14 +43,14 @@ Linear in the size of the file.
 ## Exceptions
 
 - (1) `length_error` when a line is longer than a string holds (4 GiB). `std::system_error` when the path names a
-  FIFO or a device, which the file reads on the [reactor](../async/readable.md), the read has to wait, and the thread
-  of the reactor, which its first use starts, cannot be made.
+  device, or a FIFO on a system other than macOS, which the file reads on the [reactor](../async/readable.md), the read
+  has to wait, and the thread of the reactor, which its first use starts, cannot be made.
 - (2) None: the task's own exceptions are the task's.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -79,8 +79,8 @@ false true
 A task reads the lines without holding a worker:
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

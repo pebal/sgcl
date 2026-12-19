@@ -27,7 +27,7 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 #include <csignal>
 
 using namespace sgcl;
@@ -35,8 +35,8 @@ using namespace sgcl;
 int main() {
     io::command terminated("sh", "-c", "kill -TERM $$");
     io::command done("true");
-    (void)terminated.run();
-    (void)done.run();
+    terminated.run();
+    done.run();
     println("{} {}", terminated.state->signal() == SIGTERM, done.state->signal());
 }
 ```

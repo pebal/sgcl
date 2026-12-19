@@ -1,0 +1,3 @@
+X-Forwarded-For: 198.51.100.1, 203.0.113.5, 10.1.1.1
+Forwarded: for="[2001:db8:cafe::17]:4711";proto=https, for=unknown
+Authorization: Bearer eyJhbGciOiJFUzI1NiIsInR5cCI6ImF0K2p3dCJ9.eyJzdWIiOiJhIn0.AAAA

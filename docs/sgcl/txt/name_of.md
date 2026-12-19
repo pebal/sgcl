@@ -3,7 +3,7 @@
 # sgcl::txt::name_of
 
 ```cpp
-#include "sgcl/txt/encoding.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/encoding.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     constexpr const char* name_of(encoding e) noexcept;
@@ -33,8 +33,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 
@@ -52,6 +52,7 @@ utf-8 koi8-r x-mac-cyrillic
 
 ## See also
 
-- [encoding_from_name](encoding_from_name.md): the way back
+- [encoding_from_name](encoding_from_name.md): the way back, but for `latin1` and `ascii`, whose names it reads as
+  windows-1252
 - [encoding](encoding.md)
 - [sgcl::txt](README.md)

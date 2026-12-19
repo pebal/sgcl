@@ -36,11 +36,15 @@ A task that waits for the stop alone lives until the stop comes: the channel's l
 To wait for the stop or something else, whichever comes first, [on_stop](on_stop.md) is a case of a
 [select](../select.md).
 
+In a destructor the collector runs (a member of garbage, a local of an abandoned task), on a source that dies in the
+same sweep, `stopped().wait()` returns at once, as after the stop: nothing of its state is read ([the rules of
+core](../../core/README.md#the-rules), rule 5).
+
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

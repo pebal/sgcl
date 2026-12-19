@@ -19,9 +19,10 @@
 //
 // Built with libFuzzer (tests/fuzz/run.sh tests/concurrent/fuzz/sketches_fuzz.cpp)
 // or replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/concurrent/bloom_filter.h"
-#include "sgcl/concurrent/count_min_sketch.h"
-#include "sgcl/concurrent/hyperloglog.h"
+#include <sgcl/concurrent/bloom_filter.h>
+#include <tests/fuzz/input.h>
+#include <sgcl/concurrent/count_min_sketch.h>
+#include <sgcl/concurrent/hyperloglog.h>
 
 #include <cstdint>
 #include <cstdio>
@@ -66,7 +67,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     if (size < 1) {
         return 0;
     }
-    slice<const byte> rest(reinterpret_cast<const byte*>(data + 1), size - 1);
+    const sgcl_fuzz::exact input(data + 1, size - 1);   // the owner the kept slice holds (DESIGN 825, 832)
+    const slice<const byte> rest = input.bytes();
     switch (data[0] % 4) {
     case 0:
         read_back<concurrent::bloom_filter>(rest);

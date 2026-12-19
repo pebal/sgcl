@@ -3,10 +3,12 @@
 # sgcl::math::mat3
 
 ```cpp
-#include "sgcl/math/algebra.h"   // or "sgcl/math.h"
+#include <sgcl/math/algebra.h>   // or <sgcl/math.h>
 
 namespace sgcl::math {
-    struct mat3;
+    struct mat3 : public mixin::mat<mat3> {
+        using families = sgcl::families<family::mat>;
+    };
 }
 ```
 
@@ -27,13 +29,20 @@ takes them.
 | Function | Description |
 |---|---|
 | `(constructor)` | the identity; `mat3(const vec3& c0, const vec3& c1, const vec3& c2)`, the columns; `explicit mat3(const affine& t)`, the transform with the row 0 0 1 below |
-| `identity` | `static mat3 identity()` |
 | `operator()` | `float operator()(int row, int column) const`: one number |
 | `operator*=` | `mat3& operator*=(const mat3& b)`: `*this = *this * b` |
 | `transposed` | rows and columns exchanged |
 | `determinant` | `float determinant() const`: the triple product of the columns |
 | `inverse` | `optional<mat3> inverse() const`: from the cofactors; nothing for a determinant of zero or one that is not finite |
-| `data` | `const float* data() const`: the nine floats, column after column |
+
+#### From math::mixin::mat
+
+What both small matrices share ([mixin::mat](mixin/mat/README.md)).
+
+| Function | Description |
+|---|---|
+| [identity](mixin/mat/identity.md) | `static mat3 identity()`: the identity, as the default constructor makes it |
+| [data](mixin/mat/data.md) | `const float* data() const`: the nine floats, column after column |
 
 ## Non-member functions
 
@@ -45,8 +54,8 @@ takes them.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 using namespace sgcl;
 
@@ -71,4 +80,5 @@ Output:
 - [mat4](mat4.md): the 4×4 matrix of 3D space
 - [affine](affine.md): the transform of the plane in six numbers
 - [quaternion](quaternion.md): to_mat3() of a rotation
+- [family::mat](family/mat.md), [mixin::mat](mixin/mat/README.md): the family of the small matrices and its provider
 - [README: math](README.md)

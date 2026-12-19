@@ -3,7 +3,7 @@
 # sgcl::codec::flip
 
 ```cpp
-#include "sgcl/codec/image.h"   // or "sgcl/codec.h"
+#include <sgcl/codec/image.h>   // or <sgcl/codec.h>
 
 namespace sgcl::codec {
     enum class flip : uint8_t {
@@ -23,9 +23,9 @@ Which way [image::flipped](image/flipped.md) mirrors an image.
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

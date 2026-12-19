@@ -14,7 +14,9 @@
 // most a year; every link found is a non-empty URL.
 // Built with libFuzzer (tests/fuzz/run.sh tests/net/acme/fuzz/acme_problem_fuzz.cpp)
 // or replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/net/acme/client.h"
+#include <sgcl/net/acme/client.h>
+#include <src/net/acme/client_state.h>
+#include <src/net/acme/detail/parse.h>
 
 #include <cstdint>
 #include <string_view>
@@ -47,7 +49,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
             check(&e.code().category() == &net::acme::category());
             check(e.code().value() == int(p->code()));
             auto text = e.message();
-            check(text.view().find("retry after 3 s") != std::string_view::npos);
+            check(text.as_string_view().find("retry after 3 s") != std::string_view::npos);
         }
     }
     net::http::headers h;

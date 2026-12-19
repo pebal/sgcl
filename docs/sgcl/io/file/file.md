@@ -8,10 +8,10 @@ file(const file& other) noexcept;    // (2), implicitly declared
 file(file&& other) noexcept;         // (3), implicitly declared
 ```
 
-1. A handle that holds no file: `!f`. An operation on it is a contract violation (debug builds assert); it is given
-   a file by an assignment.
+1. A handle that holds no file: `!f`. `operator bool` and `==` work on it, and every other operation throws
+   `std::logic_error`; it is given a file by an assignment.
 2. A handle of the same file as `other`: one descriptor, one position, shared.
-3. The same, `other` left holding no file.
+3. The same; `other` keeps holding it, a move of the word being a copy.
 
 A file with a descriptor is made by [open](../open.md), [create](../create.md), [temp_file](../temp_file.md),
 [from_fd](../from_fd.md) and [pipe](../pipe.md).
@@ -33,7 +33,7 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -44,7 +44,7 @@ int main() {
     io::file f = io::create("log.txt");
     io::file same = f;
     same.write("written through the copy");
-    f.close();
+    if (auto done = f.close(); !done) println("{}", done.error().message());
     println("{} {}", same.is_closed(), same == f);
     println("{}", *io::read_text("log.txt"));
 }

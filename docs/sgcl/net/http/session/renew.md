@@ -8,8 +8,11 @@ void renew() noexcept;
 
 A new identity for the same values, after a login: an id an attacker planted in a victim's browser before the login is
 worth nothing after it (session fixation). In an [in_memory](../sessions/in_memory.md) store the values move to a new id
-and the old one is dropped; a cookie of [in_cookie](../sessions/in_cookie.md) is sealed anew. Undoes a
-[destroy](destroy.md) of the same request.
+and the old one is dropped, the session's copy of it zeroed at once; a cookie of [in_cookie](../sessions/in_cookie.md)
+is sealed anew. Undoes a [destroy](destroy.md) of the same request. In an in_memory store the save moves the values
+only while the old id is still there: when another request of the session ended or renewed it meanwhile, this renew
+saves nothing and sets no cookie. A [destroy](destroy.md) in a request that loaded the session before this renew ends
+the renewed session too.
 
 ## Parameters
 
@@ -30,8 +33,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 

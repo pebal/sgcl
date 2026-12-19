@@ -3,7 +3,7 @@
 # sgcl::txt::restriction_level
 
 ```cpp
-#include "sgcl/txt/identifier.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/identifier.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     enum class restriction_level : uint8_t {
@@ -26,7 +26,7 @@ above it; the specification suggests `moderately_restrictive` for a registry ope
 | Value | Description |
 |---|---|
 | `ascii_only` | every code point is ASCII |
-| `single_script` | one script, `Common` and `Inherited` aside |
+| `single_script` | one script, `Common` and `Inherited` aside, the scripts resolved through the augmented sets of §5.1: any of Han, Hiragana and Katakana together (Japanese), Han with Hangul (Korean) and Han with Bopomofo are one |
 | `highly_restrictive` | the scripts of one of the three writing systems that are more than one script, with Latin beside them: Latin, Han, Hiragana and Katakana (Japanese); Latin, Han and Bopomofo (Chinese); Latin, Han and Hangul (Korean) |
 | `moderately_restrictive` | Latin and one other recommended script that is not Cyrillic, Greek or Cherokee, whose letters are the ones Latin is mistaken for |
 | `minimally_restrictive` | every code point allowed, the scripts mixed freely |
@@ -35,8 +35,8 @@ above it; the specification suggests `moderately_restrictive` for a registry ope
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

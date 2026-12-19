@@ -3,7 +3,7 @@
 # sgcl::net::mqtt::subscription
 
 ```cpp
-#include "sgcl/net/mqtt/types.h"   // or "sgcl/net/mqtt.h"
+#include <sgcl/net/mqtt/types.h>   // or <sgcl/net/mqtt.h>
 
 namespace sgcl::net::mqtt {
     struct subscription {
@@ -17,7 +17,7 @@ namespace sgcl::net::mqtt {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::mqtt::subscription` is a topic filter and how its messages come (MQTT 5 §3.8.3.1), the element of
 [subscribe](client/subscribe.md)'s list. Compared member by member (`==`).
@@ -36,16 +36,17 @@ namespace sgcl::net::mqtt {
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net/mqtt.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net/mqtt.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
 int main() {
     net::mqtt::broker b;
+    b.allow_anonymous = true;  // every client: this program's own, on the loopback
     net::listener l = net::tcp::listen("127.0.0.1:0");
     auto serving = async::spawn(b.async_serve(l));
     string url = string::concat("mqtt://", l.local_endpoint().to_string());

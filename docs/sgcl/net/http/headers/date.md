@@ -3,14 +3,15 @@
 # sgcl::net::http::headers::date
 
 ```cpp
-optional<time::datetime> date(const string& name) const noexcept;
+optional<time::datetime> date(string_view name) const noexcept;
 ```
 
 Reads the first field named `name` as a date of HTTP (RFC 9110 §5.6.7), Go's `http.ParseTime`: the IMF-fixdate
 (`Sun, 06 Nov 1994 08:49:37 GMT`) and the two obsolete forms a recipient must take, RFC 850
 (`Sunday, 06-Nov-94 08:49:37 GMT`) and asctime (`Sun Nov  6 08:49:37 1994`), as a
 [time::datetime](../../../time/README.md) in UTC. The fields that carry one are `Date`, `Last-Modified`,
-`If-Modified-Since` and `Expires`. The format is the `time` module's `time::http`.
+`If-Modified-Since` and `Expires`. The format is the `time` module's `time::http`. The value is parsed where it lies
+in the list, with no string made of it.
 
 ## Parameters
 
@@ -33,9 +34,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/time.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 

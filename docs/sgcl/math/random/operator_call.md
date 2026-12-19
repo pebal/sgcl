@@ -30,9 +30,10 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/core.h>
+#include <sgcl/core/ranges.h>
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 #include <algorithm>
 #include <random>
 
@@ -51,8 +52,8 @@ int main() {
 
     vector letters = {'a', 'b', 'c', 'd', 'e', 'f'};
     vector<char> chosen(3);
-    std::ranges::sample(letters, chosen.begin(), 3, r);
-    println("{} in order: {}", chosen.size(), std::ranges::is_sorted(chosen));
+    ranges::sample(letters, chosen.begin(), 3, r);
+    println("{} in order: {}", chosen.size(), ranges::is_sorted(chosen));
 }
 ```
 

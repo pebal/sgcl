@@ -3,8 +3,8 @@
 # sgcl::runes::runes
 
 ```cpp
-runes() noexcept = default;                                // (1)
-explicit runes(const slice<const char>& text) noexcept;    // (2)
+runes() noexcept = default;                           // (1)
+explicit runes(const string_slice& text) noexcept;    // (2)
 ```
 
 Constructs the range of the code points of a text.
@@ -33,8 +33,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

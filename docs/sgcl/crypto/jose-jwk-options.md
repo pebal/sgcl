@@ -3,7 +3,7 @@
 # sgcl::crypto::jose::jwk::options
 
 ```cpp
-#include "sgcl/crypto/jose.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/jose.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::jose {
     class jwk {
@@ -17,7 +17,7 @@ namespace sgcl::crypto::jose {
 }
 ```
 
-**Requires [rooted](../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::crypto::jose::jwk::options` are the members a key made by the program carries
 ([constructor](jose-jwk/jose-jwk.md), [symmetric](jose-jwk/symmetric.md), [generate](jose-jwk/generate.md)): written
@@ -35,15 +35,16 @@ JSON, and they rule what the key may do.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     crypto::jose::jwk key(crypto::ed25519::private_key::generate(),
-                          {.kid = "signing-2026", .alg = crypto::jose::algorithm::eddsa, .use = "sig"});
-    println("{} {} {}", key.kid(), key.parameters()["alg"].as_string("?"), key.use());
+                          {.kid = "signing-2026", .alg = crypto::jose::algorithm::eddsa,
+                           .use = "sig"});
+    println("{} {} {}", key.kid(), key.parameters()["alg"].as_string(), key.use());
 }
 ```
 

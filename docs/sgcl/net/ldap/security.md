@@ -3,7 +3,7 @@
 # sgcl::net::ldap::security
 
 ```cpp
-#include "sgcl/net/ldap/types.h"   // or "sgcl/net/ldap.h"
+#include <sgcl/net/ldap/types.h>   // or <sgcl/net/ldap.h>
 
 namespace sgcl::net::ldap {
     enum class security : uint8_t { automatic, tls, starttls, none };
@@ -22,8 +22,8 @@ How a [client](client/README.md) protects its connection, a field of its [option
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/ldap.h"
+#include <sgcl/io.h>
+#include <sgcl/net/ldap.h>
 
 using namespace sgcl;
 

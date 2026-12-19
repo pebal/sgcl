@@ -16,9 +16,11 @@
 // flag in a cookie's identity, Go does not). Domains, default and given
 // paths, path matching, the order, replacement, Max-Age, Expires, deletion,
 // Secure over https, addresses.
-#include "tests/types.h"
-#include "tests/source_root.h"
-#include "sgcl/net/http/http.h"
+#include <tests/types.h>
+#include <tests/net/helper_process.h>
+#include <tests/common/temp_dir.h>
+#include <tests/source_root.h>
+#include <sgcl/net/http/http.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -37,16 +39,10 @@ namespace {
 
     const std::string& oracle() {
         static std::string path = [] {
-            if (std::system("command -v go > /dev/null 2>&1") != 0) {
+            if (!test_helpers::have_tool("go")) {
                 return std::string();
             }
-            auto src = source_root() / "tests/net/http/go_cookiejar/main.go";
-            auto out = std::filesystem::temp_directory_path() / "sgcl_http_go_cookiejar";
-            std::string cmd = "go build -o '" + out.string() + "' '" + src.string() + "' 2>&1";
-            if (std::system(cmd.c_str()) != 0) {
-                return std::string();
-            }
-            return out.string();
+            return test_helpers::go_helper("tests/net/http/go_cookiejar/main.go", "sgcl_http_go_cookiejar");
         }();
         return path;
     }
@@ -110,18 +106,7 @@ namespace {
     }
 
     std::string run(const std::string& cmd) {
-        std::string out;
-        FILE* p = popen(cmd.c_str(), "r");
-        if (!p) {
-            return out;
-        }
-        char buf[4096];
-        size_t n;
-        while ((n = fread(buf, 1, sizeof(buf), p)) > 0) {
-            out.append(buf, n);
-        }
-        pclose(p);
-        return out;
+        return test_helpers::output_of(cmd);
     }
 }
 
@@ -132,7 +117,7 @@ TEST(HttpCookieJarGo_Tests, TheSameScriptGivesTheSameCookies) {
     size_t compared = 0, nonempty = 0;
     for (unsigned seed : {1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u}) {
         auto ops = script(seed, 1500);
-        auto path = std::filesystem::temp_directory_path() / ("sgcl_cookie_jar_go_" + std::to_string(::getpid()) + ".txt");
+        auto path = sgcl_test::temp_root() / ("sgcl_cookie_jar_go_" + std::to_string(::getpid()) + ".txt");
         {
             std::ofstream f(path);
             for (auto& op : ops) {

@@ -5,9 +5,8 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../../core/aliases.h"
-#include "../../core/slice.h"
-#include "../../hash/mixin/hasher.h"
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/os.h>
 
 #include <bit>
 #include <concepts>
@@ -15,7 +14,7 @@
 #include <cstdint>
 #include <cstring>
 
-namespace sgcl::crypto::detail {
+namespace sgcl::inline v1::crypto::detail {
     using namespace sgcl::detail;
 
     // Words of the digests: SHA-1 and SHA-2 are big-endian, Keccak,
@@ -101,7 +100,56 @@ namespace sgcl::crypto::detail {
         SGCL_INLINE_HOT static void finish(H& h, unsigned char* out) noexcept {
             h._finish(out);
         }
+
+        // Whether hmac.h clears the stack under H's compressions (DESIGN
+        // 588; md.h, MdStream::stack_cleared_fixed): 0 never, 1 always, -1
+        // as stack_cleared<H>() says on this processor. Never for a digest
+        // that does not say: SHA-3 and BLAKE2, whose roads here are their
+        // main roads (what they leave is on the hmac page)
+        template<class H>
+        static constexpr int stack_cleared_fixed() noexcept {
+            if constexpr (requires { decltype(H::_state)::stack_cleared_fixed(); }) {
+                return decltype(H::_state)::stack_cleared_fixed();
+            } else {
+                return 0;
+            }
+        }
+
+        template<class H>
+        SGCL_INLINE_HOT static bool stack_cleared() noexcept {
+            if constexpr (requires { decltype(H::_state)::stack_cleared(); }) {
+                return decltype(H::_state)::stack_cleared();
+            } else {
+                return false;
+            }
+        }
+
+        // The stack H's permutation leaves lanes of its state in on every
+        // road (a Keccak digest: keccak.h, keccak_frames), 0 for the
+        // others: what a digest of a secret clears (secret_digest.h)
+        template<class H>
+        static constexpr size_t permutation_stack() noexcept {
+            if constexpr (requires { decltype(H::_state)::permutation_stack; }) {
+                return decltype(H::_state)::permutation_stack;
+            } else {
+                return 0;
+            }
+        }
     };
+
+    // The stack under an HMAC's caller that holds what its compressions
+    // left (hmac.h: after the key's blocks, after a one-shot's message and
+    // its tag): more than the deepest compression's frame below it, a
+    // digest's stream (MdStream::update or finish) and its compression.
+    // arm64 (Apple clang 21): the portable compressions' frames 112 (MD5) to
+    // 240 bytes (SHA-512), Keccak's under 100; x86-64's wide SHA-512 holds
+    // wk[80], 640 bytes, beside its saved registers (Windows saves xmm6-15
+    // too). The test Crypto_HmacKeyBlocks finds what a short one leaves
+#if defined(__aarch64__) || defined(_M_ARM64)
+    inline constexpr size_t compression_stack = 512;
+#else
+    inline constexpr size_t compression_stack = 1024;
+#endif
 
     // A digest the module's hmac, hkdf and pbkdf2 are made over: one of
     // the module's own (it says so with crypto_digest), copyable and of

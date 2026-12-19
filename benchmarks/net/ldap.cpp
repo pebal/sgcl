@@ -14,17 +14,24 @@
 //     ldap_bind               a simple bind and its answer: per bind
 //     ldap_search             a search of 100 entries, each read into an entry: per entry
 //     ldap_filter             RFC 4515's filter of 5 terms read into its BER (no network): per filter
+//     ldap_get                entry::get of the last of an entry's 8 attributes, its name a literal in
+//                             another case ("Description"; no network): per lookup
+//     ldap_get_kept           the same, the name a string kept by the program: per lookup
 //     ldap_rawbind            diagnostic: ldap_bind's bytes written and its answer read by hand over a raw
 //                             connection, no client of the module's (what a round trip costs the scheduler,
 //                             the socket and this server alone)
-#include "benchmarks/common.h"
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/net.h"
-#include "sgcl/net/ldap.h"
+#include <benchmarks/common.h>
+#include <benchmarks/gc_line.h>
+#include <src/net/ldap/detail/filter.h>
+#include <src/net/ldap/detail/protocol.h>
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/net.h>
+#include <sgcl/net/ldap.h>
 
 #include <cstdio>
 #include <cstdlib>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -34,13 +41,25 @@ namespace {
     namespace ld = sgcl::net::ldap::detail;
     namespace ldap = sgcl::net::ldap;
 
+    // The collector's counters over the timed part (bench::GcLine, printed
+    // after the case's line when SGCL_BENCH_GC=1 is set)
+    std::optional<bench::GcLine> timed_gc;
+
+    bench::Clock::time_point timed_start() {
+        timed_gc.emplace();
+        return bench::Clock::now();
+    }
+
     void report(const char* what, double wall, double ops) {
         std::printf("ldap %s ns/op=%.1f ops/s=%.0f wall=%.2fs cpu=%.2fs\n", what, wall * 1e9 / ops, ops / wall, wall, bench::cpu_seconds());
+        if (timed_gc) {
+            timed_gc->print(what, ops);
+        }
     }
 
     async::task<> serve(net::connection c) {
         std::string buf;
-        std::vector<char> block(65536);
+        sgcl::vector<byte> block(65536);   // managed: an async read keeps its buffer (DESIGN 825)
         for (;;) {
             size_t total = 0;
             int f = ld::ldap_frame(buf, total);
@@ -48,11 +67,11 @@ namespace {
                 break;
             }
             if (f == 0 || buf.size() < total) {
-                auto r = co_await c.async_read(slice<byte>(reinterpret_cast<byte*>(block.data()), block.size()));
+                auto r = co_await c.async_read(block.as_slice());
                 if (!r || *r == 0) {
                     break;
                 }
-                buf.append(block.data(), *r);
+                buf.append(reinterpret_cast<const char*>(block.data()), *r);
                 continue;
             }
             vector<byte> bytes(reinterpret_cast<const byte*>(buf.data()), reinterpret_cast<const byte*>(buf.data()) + total);
@@ -87,7 +106,7 @@ namespace {
             } else {
                 done(ld::op::extended_response);
             }
-            if (!co_await c.async_write(slice<const byte>(reinterpret_cast<const byte*>(out.data()), out.size()))) {
+            if (!co_await c.async_write(out)) {
                 break;
             }
         }
@@ -97,7 +116,7 @@ namespace {
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::fprintf(stderr, "usage: ldap server | ldap <ldap_bind|ldap_search|ldap_filter> sgcl [ADDR] [n]\n");
+        std::fprintf(stderr, "usage: ldap server | ldap <ldap_bind|ldap_search|ldap_filter|ldap_get|ldap_get_kept> sgcl [ADDR] [n]\n");
         return 2;
     }
     const std::string what = argv[1];
@@ -116,15 +135,43 @@ int main(int argc, char** argv) {
         }(l)).wait();
         return 0;
     }
+    bench::Deadline deadline(what);   // a case that waits for an event ends with a FAILED line past its deadline (DESIGN 808)
     if (what == "ldap_filter") {
         long n = argc > 3 ? std::atol(argv[3]) : 500000;
         size_t total = 0;
-        auto t0 = bench::Clock::now();
+        auto t0 = timed_start();
         for (long i = 0; i < n; ++i) {
             total += ld::ldap_filter("(&(objectClass=person)(|(sn=Smith)(cn=Jo*n*))(!(mail=*@spam.example))(age>=30))").bytes().size();
         }
         report("ldap_filter", bench::seconds_since(t0), double(n));
         return total ? 0 : 1;
+    }
+    if (what == "ldap_get" || what == "ldap_get_kept") {
+        long n = argc > 3 ? std::atol(argv[3]) : 5000000;
+        ldap::entry e;
+        e.dn = "uid=user7,ou=people,dc=example,dc=com";
+        e.attributes = {{"objectClass", {"person", "inetOrgPerson"}}, {"uid", {"user7"}}, {"cn", {"User Number 7"}}, {"sn", {"Number"}},
+                        {"givenName", {"User"}}, {"mail", {"user7@example.com"}}, {"telephoneNumber", {"+48 555 07"}},
+                        {"description", {"A user of the benchmark, the entry number 7 of a hundred."}}};
+        const string kept("Description");
+        const bool literal = what == "ldap_get";
+        size_t total = 0;
+        auto pass = [&](long count) {
+            if (literal) {
+                for (long i = 0; i < count; ++i) {
+                    total += e.get("Description").size();
+                }
+            } else {
+                for (long i = 0; i < count; ++i) {
+                    total += e.get(kept).size();
+                }
+            }
+        };
+        pass(n / 10);   // warm-up
+        auto t0 = timed_start();
+        pass(n);
+        report(what.c_str(), bench::seconds_since(t0), double(n));
+        return total == size_t(n + n / 10) * 57 ? 0 : 1;
     }
     if (argc < 4) {
         return 2;
@@ -137,13 +184,14 @@ int main(int argc, char** argv) {
         auto bytes = ld::ldap_message(1, ld::ldap_app(ld::op::bind_request, vector<asn1>{asn1::integer(3), ld::ldap_str("cn=admin,dc=example,dc=com"),
                                                                                            ld::ldap_prim(asn1::tag_class::context_specific, 0, "secret")}));
         auto t = [&]() -> async::task<bool> {
-            char buf[512];
-            auto t0 = bench::Clock::now();
+            sgcl::vector<byte> buf(512);   // managed: an async read keeps its buffer (DESIGN 825)
+            const slice<const byte> request = bytes;
+            auto t0 = timed_start();
             for (long i = 0; i < n; ++i) {
-                (void)co_await raw.async_write(slice<const byte>(bytes.data(), bytes.size()));
+                (void)co_await raw.async_write(request);
                 size_t got = 0, total = 0;
-                while (got < 2 || ld::ldap_frame(std::string_view(buf, got), total) != 1 || got < total) {
-                    auto r = co_await raw.async_read(slice<byte>(reinterpret_cast<byte*>(buf) + got, sizeof buf - got));
+                while (got < 2 || ld::ldap_frame(std::string_view(reinterpret_cast<const char*>(buf.data()), got), total) != 1 || got < total) {
+                    auto r = co_await raw.async_read(buf.as_slice(got, buf.size() - got));
                     if (!r || *r == 0) {
                         co_return false;
                     }
@@ -164,7 +212,7 @@ int main(int argc, char** argv) {
     auto run = [&]() -> async::task<> {
         if (what == "ldap_bind") {
             n = n ? n : 50000;
-            auto t0 = bench::Clock::now();
+            auto t0 = timed_start();
             for (long i = 0; i < n; ++i) {
                 ok &= bool(co_await c.async_bind("cn=admin,dc=example,dc=com", "secret"));
             }
@@ -172,7 +220,7 @@ int main(int argc, char** argv) {
         } else if (what == "ldap_search") {
             n = n ? n : 2000;
             size_t entries = 0;
-            auto t0 = bench::Clock::now();
+            auto t0 = timed_start();
             for (long i = 0; i < n; ++i) {
                 auto r = co_await c.async_search("ou=people,dc=example,dc=com", "(objectClass=person)");
                 ok &= r && r->entries.size() == 100;

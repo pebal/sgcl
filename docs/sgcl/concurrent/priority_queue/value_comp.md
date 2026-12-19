@@ -31,9 +31,9 @@ The comparator never changes after the construction, so the copy is taken withou
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <functional>
 
 using namespace sgcl;

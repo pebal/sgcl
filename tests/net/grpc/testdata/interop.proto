@@ -1,0 +1,49 @@
+// The service of the interop tests between net::grpc and grpc-go
+// (grpc_interop.cpp, go_interop/main.go): a small TestService in the spirit of
+// gRPC's own interop suite, each kind of call once, a status asked for, a
+// sleep against a deadline, metadata echoed.
+syntax = "proto3";
+
+package interop;
+
+option go_package = "sgcl.test/interop/pb";
+
+message Payload {
+    bytes body = 1;
+}
+
+message SimpleRequest {
+    int32 response_size = 1;
+    Payload payload = 2;
+    int32 status_code = 3;
+    string status_message = 4;
+    int32 sleep_ms = 5;
+}
+
+message SimpleResponse {
+    Payload payload = 1;
+    string peer_metadata = 2;
+}
+
+message StreamingOutputCallRequest {
+    repeated int32 response_sizes = 1;
+}
+
+message StreamingOutputCallResponse {
+    Payload payload = 1;
+}
+
+message StreamingInputCallRequest {
+    Payload payload = 1;
+}
+
+message StreamingInputCallResponse {
+    int32 aggregated_payload_size = 1;
+}
+
+service TestService {
+    rpc UnaryCall(SimpleRequest) returns (SimpleResponse);
+    rpc StreamingOutputCall(StreamingOutputCallRequest) returns (stream StreamingOutputCallResponse);
+    rpc StreamingInputCall(stream StreamingInputCallRequest) returns (StreamingInputCallResponse);
+    rpc FullDuplexCall(stream StreamingOutputCallRequest) returns (stream StreamingOutputCallResponse);
+}

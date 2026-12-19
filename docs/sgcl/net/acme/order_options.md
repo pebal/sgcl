@@ -3,7 +3,7 @@
 # sgcl::net::acme::order_options
 
 ```cpp
-#include "sgcl/net/acme/types.h"   // or "sgcl/net/acme.h"
+#include <sgcl/net/acme/types.h>   // or <sgcl/net/acme.h>
 
 namespace sgcl::net::acme {
     struct order_options {
@@ -15,7 +15,7 @@ namespace sgcl::net::acme {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 What a new order asks for besides its names (RFC 8555 §7.4, RFC 9773 §5, the profiles extension), what
 [new_order](client/new_order.md) sends; Go's `acme.OrderOption`s as fields.
@@ -31,8 +31,8 @@ What a new order asks for besides its names (RFC 8555 §7.4, RFC 9773 §5, the p
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/acme.h"
+#include <sgcl/io.h>
+#include <sgcl/net/acme.h>
 
 using namespace sgcl;
 

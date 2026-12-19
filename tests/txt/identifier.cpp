@@ -10,9 +10,9 @@
 // mapping of DerivedNormalizationProps.txt entry by entry, and the
 // confusables, Identifier_Status and Identifier_Type of UTS #39 whole.
 // The fourth is by hand: the attacks people actually write.
-#include "sgcl/txt/identifier.h"
-#include "tests/types.h"
-#include "tests/txt/identifier_tests.h"
+#include <sgcl/txt/identifier.h>
+#include <tests/types.h>
+#include <tests/txt/identifier_tests.h>
 
 #include <random>
 #include <string>
@@ -390,8 +390,11 @@ TEST(Identifier_Tests, MixedScriptsAndTheRestrictionLevels) {
     EXPECT_EQ(txt::restriction_level_of(string("name2_x")), ascii_only);
     // the digits and the punctuation are Common and make no second script
     EXPECT_EQ(txt::restriction_level_of(string("ważne2")), single_script);
-    // Japanese: Han, Hiragana, Katakana and Latin are one writing system
-    EXPECT_EQ(txt::restriction_level_of(string("変数のカタカナ")), highly_restrictive);
+    // Japanese: Han, Hiragana and Katakana resolve to one script through
+    // the augmented sets of §5.1, and with Latin beside them they are one
+    // writing system of Table 2
+    EXPECT_EQ(txt::restriction_level_of(string("変数のカタカナ")), single_script);
+    EXPECT_EQ(txt::restriction_level_of(string("変数のカタカナx")), highly_restrictive);
     EXPECT_EQ(txt::restriction_level_of(string("한글x")), highly_restrictive);
     // Latin beside one other recommended script, and not one of the three
     EXPECT_EQ(txt::restriction_level_of(string("xم")), moderately_restrictive);
@@ -460,6 +463,171 @@ TEST(Identifier_Tests, MoreScriptsThanTheStackHolds) {
     string long_two(many.data(), many.size());
     EXPECT_FALSE(txt::is_single_script(long_two));
     EXPECT_EQ(txt::restriction_level_of(long_two), minimally_restrictive);
+}
+
+// The inline paths (regress-txt2): an ASCII text answered without a walk,
+// an ASCII head before the first byte over 127 read as Latin when it has a
+// letter. Against the whole walk of the definition (scripts_of_text over
+// the text, one_writing_system; the status of every decoded code point)
+TEST(Identifier_Tests, TheAsciiHeadAnswersAsTheWholeWalk) {
+    EXPECT_TRUE(txt::is_single_script(string("")));
+    EXPECT_TRUE(txt::is_single_script(string("user_name-2")));
+    EXPECT_FALSE(txt::is_single_script(string("pаypal")));      // Latin p, then a Cyrillic а
+    EXPECT_TRUE(txt::is_single_script(string("12東京")));       // a head of digits: Common, no Latin
+    EXPECT_FALSE(txt::is_single_script(string("x東京")));       // Latin and Han
+    EXPECT_TRUE(txt::is_single_script(string("café")));
+    EXPECT_FALSE(txt::is_single_script(string("aаαאمաაกअ")));   // the head's Latin the ninth script
+    EXPECT_TRUE(txt::is_allowed_identifier(string("abc")));
+    EXPECT_FALSE(txt::is_allowed_identifier(string("ab c")));
+    EXPECT_FALSE(txt::is_allowed_identifier(string("ab c€")));   // refused in the head, before the byte over 127
+    EXPECT_FALSE(txt::is_allowed_identifier(string("ab€")));
+    EXPECT_TRUE(txt::is_allowed_identifier(string("abż")));
+    const char* pieces[] = {"a", "Z", "_", "-", "1", " ", ".", "ż", "а", "α", "東", "あ", "한", "€", "\x80", "é"};
+    std::mt19937 rng(17);
+    for (int round = 0; round < 20000; ++round) {
+        std::string t;
+        for (int k = 0, n = int(rng() % 7); k < n; ++k) {
+            t += pieces[rng() % 16];
+        }
+        string text(t.data(), t.size());
+        txt::script scripts[txt::detail::scripts_held];
+        bool more = false;
+        size_t count = txt::detail::scripts_of_text(t, scripts, txt::detail::scripts_held, more);
+        ASSERT_EQ(txt::is_single_script(text), !more && txt::detail::one_writing_system(scripts, count)) << t;
+        bool allowed = !t.empty();
+        for (size_t i = 0; i < t.size();) {
+            auto [c, n] = utf8::decode(t, i);
+            i += n;
+            allowed = allowed && txt::identifier_status_of(c) == txt::identifier_status::allowed;
+        }
+        ASSERT_EQ(txt::is_allowed_identifier(text), allowed) << t;
+    }
+}
+
+// restriction_level_of reads an ASCII head from the 128 bits of the allowed
+// set and walks the scripts from the first byte over 127, the head's
+// letters Latin (perf-txt 2026-10-18): the rung is the one the whole walk
+// gives, the ladder of UTS #39 §5.2 over every code point decoded and
+// scripts_of_text over the whole text
+TEST(Identifier_Tests, TheLevelPastAnAsciiHeadIsTheWholeWalks) {
+    auto whole = [](const std::string& t) {
+        bool ascii = true;
+        for (size_t i = 0; i < t.size();) {
+            auto [c, n] = utf8::decode(t, i);
+            i += n;
+            if (txt::identifier_status_of(c) != txt::identifier_status::allowed) {
+                return txt::restriction_level::unrestricted;
+            }
+            ascii = ascii && c < 0x80;
+        }
+        if (t.empty()) {
+            return txt::restriction_level::unrestricted;
+        }
+        if (ascii) {
+            return txt::restriction_level::ascii_only;
+        }
+        txt::script scripts[txt::detail::scripts_held];
+        bool more = false;
+        size_t count = txt::detail::scripts_of_text(t, scripts, txt::detail::scripts_held, more);
+        if (more) {
+            return txt::restriction_level::minimally_restrictive;
+        }
+        if (txt::detail::one_writing_system(scripts, count)) {
+            return txt::restriction_level::single_script;
+        }
+        if (txt::detail::covered_by_a_writing_system(scripts, count)) {
+            return txt::restriction_level::highly_restrictive;
+        }
+        if (count == 2) {
+            bool latin = scripts[0] == txt::script::latin || scripts[1] == txt::script::latin;
+            auto other = scripts[0] == txt::script::latin ? scripts[1] : scripts[0];
+            if (latin && other != txt::script::latin && other != txt::script::cyrillic
+                && other != txt::script::greek && other != txt::script::cherokee) {
+                return txt::restriction_level::moderately_restrictive;
+            }
+        }
+        return txt::restriction_level::minimally_restrictive;
+    };
+    EXPECT_EQ(txt::restriction_level_of(string("")), txt::restriction_level::unrestricted);
+    EXPECT_EQ(txt::restriction_level_of(string("user_name2")), txt::restriction_level::ascii_only);
+    EXPECT_EQ(txt::restriction_level_of(string("ab c")), txt::restriction_level::unrestricted);    // refused in the head
+    EXPECT_EQ(txt::restriction_level_of(string("ab\x80")), txt::restriction_level::unrestricted);  // U+FFFD past it
+    EXPECT_EQ(txt::restriction_level_of(string("café")), txt::restriction_level::single_script);
+    EXPECT_EQ(txt::restriction_level_of(string("12東京")), txt::restriction_level::single_script);   // digits: Common
+    EXPECT_EQ(txt::restriction_level_of(string("x東京")), txt::restriction_level::highly_restrictive);
+    EXPECT_EQ(txt::restriction_level_of(string("pаypal")), txt::restriction_level::minimally_restrictive);
+    EXPECT_EQ(txt::restriction_level_of(string("aаαאمաაกअ")), txt::restriction_level::minimally_restrictive);   // the head's Latin the ninth
+    const char* pieces[] = {"a", "Z", "_", "-", "1", " ", "ż", "а", "α", "東", "あ", "한", "€", "\x80", "é",
+                            "א", "م", "ա", "ა", "ก", "अ", "Ꮳ"};
+    std::mt19937 rng(18);
+    for (int round = 0; round < 40000; ++round) {
+        std::string t;
+        for (int k = 0, n = int(rng() % 11); k < n; ++k) {
+            t += pieces[rng() % std::size(pieces)];
+        }
+        ASSERT_EQ(txt::restriction_level_of(string(t.data(), t.size())), whole(t)) << t;
+    }
+}
+
+// The ASCII head in blocks of sixteen, of a first and a last eight, and
+// byte by byte under eight or past a byte over 127 among the first eight
+// (detail::allowed_ascii_head, perf-txt 2026-10-18, DESIGN 813): every
+// byte value at every place of a text of 1 to 70
+// allowed bytes, then long random texts of every byte value and of
+// mixed pieces, each against the definition — the first byte that is
+// over 127 or whose Identifier_Status is not allowed — and the two
+// questions built on it against theirs
+TEST(Identifier_Tests, TheAsciiHeadInBlocksIsTheByteByByteOne) {
+    auto head_of = [](const std::string& t) {
+        size_t i = 0;
+        while (i < t.size() && uint8_t(t[i]) < 0x80
+               && txt::identifier_status_of(char32_t(uint8_t(t[i]))) == txt::identifier_status::allowed) {
+            ++i;
+        }
+        return i;
+    };
+    auto allowed_of = [](const std::string& t) {
+        bool allowed = !t.empty();
+        for (size_t i = 0; i < t.size();) {
+            auto [c, n] = utf8::decode(t, i);
+            i += n;
+            allowed = allowed && txt::identifier_status_of(c) == txt::identifier_status::allowed;
+        }
+        return allowed;
+    };
+    for (unsigned c = 0; c < 256; ++c) {
+        for (size_t length = 1; length <= 70; ++length) {
+            for (size_t at = 0; at < length; ++at) {
+                std::string t(length, 'k');
+                t[at] = char(c);
+                string text(t.data(), t.size());
+                ASSERT_EQ(txt::detail::allowed_ascii_head(t), head_of(t)) << c << " " << length << " " << at;
+                // one byte over 127 alone is a broken sequence, U+FFFD, refused
+                bool all = head_of(t) == length;
+                ASSERT_EQ(txt::is_allowed_identifier(text), all) << c << " " << length << " " << at;
+                ASSERT_EQ(txt::restriction_level_of(text),
+                          all ? txt::restriction_level::ascii_only : txt::restriction_level::unrestricted)
+                    << c << " " << length << " " << at;
+            }
+        }
+    }
+    const char* pieces[] = {"a", "Z", "0", "_", "-", ".", ":", "'", "user_name", "someVariable", "/", " ", "@",
+                            "\x7f", "ż", "а", "東", "€", "\x80", "\xff", "\xc3"};
+    std::mt19937 rng(19);
+    for (int round = 0; round < 40000; ++round) {
+        std::string t;
+        bool bytes = round % 2 == 0;
+        for (int k = 0, n = int(rng() % 90); k < n; ++k) {
+            if (bytes) {
+                t += char(rng());
+            } else {
+                // mostly allowed ASCII, so the head reaches the later blocks
+                t += pieces[rng() % 4 == 0 ? rng() % std::size(pieces) : rng() % 10];
+            }
+        }
+        ASSERT_EQ(txt::detail::allowed_ascii_head(t), head_of(t)) << t;
+        ASSERT_EQ(txt::is_allowed_identifier(string(t.data(), t.size())), allowed_of(t)) << t;
+    }
 }
 
 //------------------------------------------------------------------------------
@@ -583,4 +751,27 @@ TEST(Identifier_Tests, TheEdges) {
     EXPECT_EQ(txt::nfkc_casefold(string("A\xFF")), string("a�"));
     EXPECT_EQ(txt::skeleton(string("\xFF")), string("�"));
     EXPECT_FALSE(txt::is_allowed_identifier(string("a\xFF")));
+}
+
+// The audit of 2026-10-09, txt-unicode 15: UTS #39 §5.1 resolves a text
+// through augmented script sets — Han stands for Japanese, Korean and Han
+// with Bopomofo as well, Hiragana and Katakana for Japanese, Hangul for
+// Korean, Bopomofo for Han with Bopomofo — so Japanese, Korean with Han and
+// Chinese with Bopomofo are single script, which they were not here
+TEST(Identifier_Tests, AugmentedScriptSets) {
+    using enum txt::restriction_level;
+    EXPECT_TRUE(txt::is_single_script(string("日本語のテキスト")));          // Han, Hiragana, Katakana
+    EXPECT_TRUE(txt::is_single_script(string("ひらがなカタカナ")));          // Hiragana, Katakana
+    EXPECT_TRUE(txt::is_single_script(string("한국어漢字")));                // Hangul, Han
+    EXPECT_TRUE(txt::is_single_script(string("中文ㄅㄆㄇ")));                // Han, Bopomofo
+    EXPECT_EQ(txt::restriction_level_of(string("日本語のテキスト")), single_script);
+    EXPECT_EQ(txt::restriction_level_of(string("한국어漢字")), single_script);
+    EXPECT_EQ(txt::restriction_level_of(string("中文ㄅㄆㄇ")), single_script);
+    // sets that do not meet stay two scripts
+    EXPECT_FALSE(txt::is_single_script(string("ひらがな한국어")));          // Hiragana and Hangul: Japanese ∩ Korean
+    EXPECT_FALSE(txt::is_single_script(string("ㄅㄆㄇカタカナ")));          // Bopomofo and Katakana
+    EXPECT_FALSE(txt::is_single_script(string("中文ㄅ한")));                // Han, Bopomofo, Hangul
+    EXPECT_FALSE(txt::is_single_script(string("漢字x")));                   // Latin is in none of the sets
+    EXPECT_EQ(txt::restriction_level_of(string("漢字x")), highly_restrictive);
+    EXPECT_EQ(txt::restriction_level_of(string("ひらがな한국어")), minimally_restrictive);
 }

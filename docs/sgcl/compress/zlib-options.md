@@ -3,7 +3,7 @@
 # sgcl::compress::zlib::options
 
 ```cpp
-#include "sgcl/compress/zlib.h"   // or "sgcl/compress.h"
+#include <sgcl/compress/zlib.h>   // or <sgcl/compress.h>
 
 namespace sgcl::compress {
     class zlib {
@@ -16,7 +16,7 @@ namespace sgcl::compress {
 }
 ```
 
-**Requires [rooted](../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::compress::zlib::options` is how a zlib stream is made and read: the [level](level/README.md) of the encoder and a
 preset dictionary, data both sides agree on in advance, which the first matches may refer to.
@@ -46,8 +46,8 @@ the level.
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

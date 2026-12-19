@@ -31,9 +31,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -46,7 +46,7 @@ int main() {
     crypto::chacha20_poly1305 aead(vector<byte>(32));
     crypto::chacha20_poly1305 next(key);
     aead = std::move(next);  // the zero key is overwritten
-    auto sealed = aead.seal(nonce, text);
+    auto sealed = aead.seal(nonce, text.as_span());
     println("{}", string(crypto::chacha20_poly1305(key).open(nonce, sealed)));
     try {
         auto again = next.clone();

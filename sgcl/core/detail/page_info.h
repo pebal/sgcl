@@ -5,11 +5,22 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "array_metadata.h"
-#include "page.h"
-#include "types.h"
+#include <sgcl/core/detail/array_metadata.h>
+#include <sgcl/core/detail/header_slab.h>
+#include <sgcl/core/detail/metadata.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/page.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/detail/types.h>
 
-namespace sgcl::detail {
+#include <algorithm>   // std::max (constexpr)
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <memory>      // std::destroy_at
+#include <type_traits>
+
+namespace sgcl::inline v1::detail {
     // The whole page holds objects: the header is outside (heap.h).
     static constexpr size_t PageDataSize = config::page_size;
 
@@ -68,8 +79,8 @@ namespace sgcl::detail {
         // initialization), so a global whose initializer creates the first
         // object of this type in any translation unit finds it whole (the
         // map once was an inline static vector, unordered with the globals
-        // of other translation units: pull request #13).
-        inline static constinit TypeRecord record = {.constants = Metadata::constants_of<Type>(),
+        // of other translation units, a defect reported from outside).
+        inline static constinit TypeRecord record SGCL_VISIBLE = {.constants = Metadata::constants_of<Type>(),
                                                      .may_contain_tracked = MayContainTracked<Type>::value,
                                                      .conservative = Conservative<Type>::value};
 
@@ -83,7 +94,7 @@ namespace sgcl::detail {
 
         // The ArrayMetadata of buffers of this element type
         // (array_metadata.h)
-        inline static auto& array_metadata() {
+        SGCL_VISIBLE inline static auto& array_metadata() {
             static auto metadata = new ArrayMetadata((std::remove_extent_t<std::conditional_t<std::is_void_v<Type>, char, Type>>*)0);
             return *metadata;
         }

@@ -6,7 +6,7 @@
 #   python3 tools/gen_public_suffix.py [list] [--date YYYY-MM-DD] [--out header]
 #
 # list defaults to tools/public_suffix_list.dat (the copy in the tree) and
-# out to sgcl/net/http/detail/public_suffix_table.h. A newer list is given
+# out to src/net/http/detail/public_suffix_table.h. A newer list is given
 # on the command line, with the date it was taken (the list carries none).
 # The list is MPL-2.0: its notice goes into the header, which is a form of
 # it; the tree's NOTICE names it.
@@ -34,10 +34,10 @@ import unicodedata
 
 parser = argparse.ArgumentParser(description='Compile the Public Suffix List into a C++ table')
 parser.add_argument('list', nargs='?', default='tools/public_suffix_list.dat')
-parser.add_argument('--date', default='2024-01-07', help='the date of the list (it carries none)')
-parser.add_argument('--source', default='the copy in the Ruby gem domain_name 0.6.20240107',
+parser.add_argument('--date', default='2026-10-07', help='the date of the list (it carries none)')
+parser.add_argument('--source', default='publicsuffix.org, commit 3929462652',
                     help='where the list was taken from, written into the header')
-parser.add_argument('--out', default='sgcl/net/http/detail/public_suffix_table.h')
+parser.add_argument('--out', default='src/net/http/detail/public_suffix_table.h')
 args = parser.parse_args()
 
 RULE, WILD, EXC = 1, 2, 4
@@ -158,6 +158,7 @@ lines.append('''//--------------------------------------------------------------
 // SGCL: a C++20 application platform
 // The Public Suffix List, compiled: a form of the list, under its own license
 // SPDX-License-Identifier: MPL-2.0
+// Data: the Public Suffix List of %s (%s); MPL-2.0, see NOTICE
 //------------------------------------------------------------------------------
 #pragma once
 
@@ -173,7 +174,7 @@ lines.append('''//--------------------------------------------------------------
 
 #include <cstdint>
 
-namespace sgcl::net::http::detail {
+namespace sgcl::inline v1::net::http::detail {
     // What a key's six bits say: a rule names it, "*." under it is a rule,
     // it is an exception ("!"); the same three of the private section
     inline constexpr uint32_t PslRule = 1;
@@ -185,7 +186,7 @@ namespace sgcl::net::http::detail {
 
     // The names, in pieces of string literals; a slot's chunk picks one
     inline constexpr const char* PslNames[] = {''' % (
-    args.date, args.source, rules, len(flags), size, longest_probe,
+    args.date, args.source, args.date, args.source, rules, len(flags), size, longest_probe,
     '\n'.join('//   ' + l[3:] if l.startswith('// ') else '//' for l in notice),
     args.date, size))
 for i, c in enumerate(names):

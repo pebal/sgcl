@@ -30,15 +30,16 @@ What the copy of a function throws.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 
 int main() {
-    net::http::digest_auth files("files", [](const string& u) -> optional<string> {
+    net::http::digest_auth files("files", [](const string& u) -> optional<crypto::secret_text> {
         if (u == "ann") {
-            return string("secret");
+            return crypto::secret_text("secret");
         }
         return nullopt;
     });

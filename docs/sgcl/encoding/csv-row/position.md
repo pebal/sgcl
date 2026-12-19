@@ -23,7 +23,7 @@ The line and the column, from 1; `{0, 0}` when `index` is not below [size()](siz
 
 ## Complexity
 
-Constant.
+Constant: a row whose fields hold line breaks keeps the count of them before each field.
 
 ## Exceptions
 
@@ -32,9 +32,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

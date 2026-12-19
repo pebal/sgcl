@@ -1,3 +1,8 @@
+//------------------------------------------------------------------------------
+// SGCL: a C++20 application platform
+// Copyright (c) 2022-2026 Sebastian Nibisz
+// SPDX-License-Identifier: Apache-2.0
+//------------------------------------------------------------------------------
 // Made by tools/tls_client_identities.sh (OpenSSL 3): do not edit.
 #pragma once
 

@@ -3,7 +3,7 @@
 # sgcl::crypto::x509::certificate::from_pem
 
 ```cpp
-[[nodiscard]] static expected<certificate, error> from_pem(const string& text) noexcept;
+[[nodiscard]] static expected<certificate, error> from_pem(string_view text) noexcept;
 ```
 
 Reads the first `CERTIFICATE` block of a PEM text (RFC 7468) that reads, whatever is around it: the blocks are read one
@@ -34,8 +34,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

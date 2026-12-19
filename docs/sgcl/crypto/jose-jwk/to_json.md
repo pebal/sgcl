@@ -23,13 +23,14 @@ Linear in the size of the key.
 
 ## Exceptions
 
-`std::logic_error` for an oct key, which has no public form ([to_private_json](to_private_json.md) writes it).
+`std::logic_error` for an oct key, which has no public form ([to_private_json](to_private_json.md) writes it), and for
+a key after [close](close.md).
 
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

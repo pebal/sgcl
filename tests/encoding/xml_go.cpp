@@ -9,8 +9,9 @@
 // Compared only where both read a document to its end: whether a document
 // is well formed is the W3C suite's question (xml_conformance.cpp), and Go
 // reads much that XML refuses.
-#include "xml_common.h"
-#include "xml_go_tests.h"
+#include <tests/encoding/xml_common.h>
+#include <tests/encoding/xml_go_tests.h>
+#include <tests/common/watchdog.h>
 
 #include <fstream>
 #include <map>
@@ -22,7 +23,7 @@ TEST(XmlGo_Tests, NamedDocuments) {
     for (auto& g : GoNamed) {
         auto d = dump(g.doc);
         EXPECT_TRUE(g.ok) << shown(g.doc);
-        EXPECT_TRUE(d.ok) << shown(g.doc) << ": " << (d.error ? std::string(d.error->message().view()) : "");
+        EXPECT_TRUE(d.ok) << shown(g.doc) << ": " << (d.error ? std::string(d.error->message().as_string_view()) : "");
         EXPECT_EQ(d.tokens, g.tokens) << shown(g.doc);
     }
 }
@@ -75,6 +76,7 @@ TEST(XmlGo_Tests, Fuzz) {
     if (!path) {
         GTEST_SKIP() << "SGCL_XML_FUZZ names no file of tools/xml_oracle.go -fuzz";
     }
+    test_watchdog::long_mode("SGCL_XML_FUZZ");
     std::ifstream in(path);
     std::string row;
     size_t both = 0, go_only = 0, mine_only = 0, neither = 0, shown_go = 0, shown_mine = 0, instruction_in_subset = 0;
@@ -100,7 +102,7 @@ TEST(XmlGo_Tests, Fuzz) {
             auto t = xml::parse(string(doc));
             ASSERT_TRUE(t.has_value()) << shown(doc);
             auto again = xml::parse(t->to_string());
-            ASSERT_TRUE(again.has_value()) << shown(doc) << " written " << t->to_string().view();
+            ASSERT_TRUE(again.has_value()) << shown(doc) << " written " << t->to_string().as_string_view();
             ASSERT_EQ(*again, *t) << shown(doc);
         }
         // Go ends a DOCTYPE at a '>' inside an instruction of its internal
@@ -118,7 +120,7 @@ TEST(XmlGo_Tests, Fuzz) {
             ++go_only_why[std::string(sgcl::encoding::encoding_category().message(int(d.error->code())))];
             auto show = std::getenv("SGCL_XML_FUZZ_SHOW");
             if (show && (std::string(show) == "all" || shown_go++ < 5)) {
-                std::cout << "[ fuzz     ] Go alone: " << shown(doc) << ": " << d.error->message().view() << "\n";
+                std::cout << "[ fuzz     ] Go alone: " << shown(doc) << ": " << d.error->message().as_string_view() << "\n";
             }
         } else if (d.ok) {
             ++mine_only;

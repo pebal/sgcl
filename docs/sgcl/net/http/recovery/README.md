@@ -3,21 +3,22 @@
 # sgcl::net::http::recovery
 
 ```cpp
-#include "sgcl/net/http/middleware.h"   // or "sgcl/net/http.h"
+#include <sgcl/net/http/middleware.h>   // or <sgcl/net/http.h>
 
 namespace sgcl::net::http {
     class recovery;
 }
 ```
 
-**Requires [rooted](../../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../../core/box/README.md) outside a stack or a managed object.**
 
 A handler's exception caught, a [middleware](../middleware.md): logged through [slog](../../../slog/README.md) at error,
 with the method, the path and what was thrown, and answered — a 500 of the server's own fields by default, or what the
 program's answer writes — when nothing of the response has gone yet. A response whose head has gone (a handler that
 flushed, then threw) is broken off instead: a chunked body without its last chunk, an HTTP/2 stream reset, so that no
-client takes what went for a whole response. The server catches a handler's exception by itself too (a 500, and
-`on_error`); this middleware adds the record through slog and the answer of the program's, and catches what a
+client takes what went for a whole response. The server catches a handler's exception by itself too, with the same
+ends (a 500 before the head, the response broken off after it) and `on_error`
+([server](../server/README.md#rules)); this middleware adds the record through slog and the answer of the program's, and catches what a
 middleware inside it throws as well.
 
 ## Rules
@@ -25,7 +26,9 @@ middleware inside it throws as well.
 - A plain handler's throw is caught where it is called; a task handler's where the task is awaited, the middleware's
   own frame made only then.
 - The connection ends after the response, as after any handler's exception.
-- A handle of one word: copies share the settings.
+- A handle of one word: copies share the settings, and so does the recovery moved from (a move copies the word).
+  None is empty: the default constructor makes a working one, whose records go to slog's default logger as it is at
+  each throw.
 
 ## Member types
 
@@ -43,8 +46,8 @@ middleware inside it throws as well.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 

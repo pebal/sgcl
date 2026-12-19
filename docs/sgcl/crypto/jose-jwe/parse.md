@@ -3,7 +3,7 @@
 # sgcl::crypto::jose::jwe::parse
 
 ```cpp
-static expected<jwe, error> parse(const string& compact) noexcept;
+static expected<jwe, error> parse(string_view compact) noexcept;
 ```
 
 A JWE read in the compact serialization: five parts of strict base64url, the first a JSON object with `alg` and
@@ -31,8 +31,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -33,16 +33,17 @@ Linear in the number of pixels.
 
 ## Notes
 
-On arm64 the quarter turns go by blocks of 8 × 8 pixels transposed in NEON registers (4 × 4 for pixels of 4 bytes,
-2 × 2 for 8), in tiles that stay in the cache, and the half turn reverses rows in registers; elsewhere, and under
-`SGCL_CODEC_PORTABLE`, pixel by pixel. Both give the same bytes.
+The quarter turns go by blocks of 8 × 8 pixels transposed in vector registers (4 × 4 for pixels of 4 bytes, 2 × 2
+for 8), in tiles that stay in the cache, and the half turn reverses rows in registers: NEON on arm64 (pixels of 1, 2,
+3, 4 and 8 bytes), SSE2 on x86-64 (1, 2, 4 and 8 bytes). Other pixels, other processors and `SGCL_CODEC_PORTABLE`
+go pixel by pixel. Both give the same bytes.
 
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

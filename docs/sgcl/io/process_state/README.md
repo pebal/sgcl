@@ -3,7 +3,7 @@
 # sgcl::io::process_state
 
 ```cpp
-#include "sgcl/io/exec.h"   // or "sgcl/io.h"
+#include <sgcl/io/exec.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
     class process_state;
@@ -39,13 +39,13 @@ word for a pointer.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     io::command cmd("sh", "-c", "exit 4");
-    (void)cmd.run();
+    cmd.run();
     if (cmd.state) {
         const io::process_state& st = *cmd.state;
         println("{} {} {} {}", st.exited(), st.exit_code(), st.success(), st.signaled());

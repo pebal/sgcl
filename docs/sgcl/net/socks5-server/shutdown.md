@@ -3,13 +3,19 @@
 # sgcl::net::socks5::server::shutdown, async_shutdown
 
 ```cpp
-void shutdown() const;                            // (1)
+void shutdown() const;                            // (1), from net::mixin::server
 async::task<> async_shutdown() const noexcept;    // (2)
 ```
 
-Gracefully: the listeners closed, the relays in progress left to end by themselves; returns when they have.
+Gracefully: the listeners closed, the clients in progress left to end by themselves; returns when they have. A
+CONNECT whose dial ends, or a BIND whose peer comes, after `shutdown` began gets its reply and its relay. A relay
+whose client is done (a half close, or its connection gone) waits on its target, which may answer still: with a target
+that says nothing it ends at `idle_timeout`, 10 min by default, and `shutdown` waits as long. A [close](close.md)
+meanwhile, from another thread or a task, ends every relay at once and lets the wait return.
 
 `shutdown` waits on the calling thread; a task awaits `async_shutdown`.
+
+(1) comes from [net::mixin::server](../mixin/server/shutdown.md), the form for a thread: (2) waited for.
 
 ## Parameters
 
@@ -31,9 +37,9 @@ Linear in the connections.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

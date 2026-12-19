@@ -5,28 +5,43 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../aliases.h"
-#include "../tracked_ptr.h"
-#include "../unique_ptr.h"
-#include "anchor.h"
-#include "maker.h"
-#include "nothrow_function.h"
-#include "slot.h"
-#include "transparent.h"
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/array.h>
+#include <sgcl/core/detail/held_access.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/page_info.h>
+#include <sgcl/core/detail/thread.h>
+#include <sgcl/core/detail/unique_ptr.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/core/types.h>
+#include <sgcl/core/unique_ptr.h>
+#include <sgcl/core/detail/anchor.h>
+#include <sgcl/core/detail/from_range.h>
+#include <sgcl/core/detail/maker.h>
+#include <sgcl/core/detail/nested_destroy.h>
+#include <sgcl/core/detail/nothrow_function.h>
+#include <sgcl/core/detail/slot.h>
+#include <sgcl/core/detail/transparent.h>
 
 #include <algorithm>
 #include <bit>
 #include <cmath>
-#include <functional>
+#include <cstddef>
 #include <initializer_list>
 #include <iterator>
 #include <limits>
 #include <memory>
-#include <stdexcept>
 #include <tuple>
+#include <type_traits>
 #include <utility>
 
-namespace sgcl::detail {
+namespace sgcl::inline v1::detail {
+    // A reserve or a rehash past max_bucket_count(): a mistake of the
+    // calling program, length_error as vector's past max_size()
+    [[noreturn]] SGCL_NOINLINE inline void throw_hash_too_many_buckets() {
+        throw length_error("sgcl: a hash container's reserve or rehash past max_bucket_count()");
+    }
+
     // The bucket of a hash in a table of mask + 1 buckets (a power of
     // two): the hash, xored with a product of its bits above the mask. A
     // key below the bucket count is its own bucket (the product of 0 is
@@ -36,7 +51,16 @@ namespace sgcl::detail {
     // the mask alone put into one bucket (a find of 43 ns became 18 us),
     // are spread by the product, whose both halves carry every bit of the
     // part. One shift and one multiplication, no loop: it runs for every
-    // node a walk passes
+    // node a walk passes. It mixes in no secret: the keys whose hashes are
+    // themselves unkeyed (std::hash of an integer or an enumeration: the
+    // identity in libc++; of a pointer: an unkeyed hash of its bytes) fall
+    // into buckets anyone can work out, so a table of keys a peer
+    // chooses takes a keyed Hash (the map and set pages say so); a
+    // string's hash is keyed (hash_bytes.h).
+    // A key mixed in here would cost a load on every walk and make the
+    // order of every table per process (audit core-cont 4, owner's
+    // decision 12: the pages now, a key only after an A/B of the
+    // containers)
     SGCL_INLINE_HOT size_t hash_bucket(size_t hash, size_t mask) noexcept {
         const unsigned width = std::countr_one(mask);   // below 64: the mask of one bucket is 0
         const __uint128_t high = (__uint128_t)(hash >> width) * 0x9E3779B97F4A7C15ull;
@@ -44,12 +68,14 @@ namespace sgcl::detail {
     }
 
     // The link part of a node of a hash container. The nodes of one table
-    // form a single chain; a bucket points to the node that precedes the
-    // bucket's first node (libstdc++ layout), so the chain starts at a
-    // sentinel node and an iterator is one node pointer. The sentinel is a
-    // bare HashNodeBase: it carries no element, so no destructor could run
-    // on one that was never constructed. The hash is cached: rehashing
-    // never hashes a key again and a lookup compares hashes before keys.
+    // form one singly linked chain, each bucket's nodes in a row; a bucket
+    // holds the node just before its own first node (the last node of the
+    // bucket ahead of it in the chain, or the sentinel at the chain's head),
+    // so that a node of the bucket is unlinked through the link before it,
+    // and an iterator is one node pointer. The sentinel is a
+    // bare link node (HashSentinel): it carries no element. The hash is
+    // cached: rehashing never hashes a key again and a lookup compares
+    // hashes before keys.
     struct HashNodeBase {
         tracked_ptr<HashNodeBase> next;
         size_t hash;
@@ -58,12 +84,18 @@ namespace sgcl::detail {
     // One element of a hash container. Every node reached from a link
     // other than the sentinel is one of these, so element access is a
     // static downcast. The element is constructed as soon as the node is
-    // made and destroyed by the container at erase time.
+    // made and destroyed by the container at erase time, clear and its
+    // end. No destructor, for a node and for the sentinel: the collector
+    // frees them and runs nothing, in any order; the table destroys the
+    // element and nulls the links before it lets a node or the sentinel
+    // go (slot.h).
     template<class V>
     struct HashNode : HashNodeBase {
         using value_type = V;
 
         Slot<V> slot;
+
+        ~HashNode() = delete;
     };
 
     // The node of an ordered hash container (ordered_map, ordered_set):
@@ -82,6 +114,15 @@ namespace sgcl::detail {
         using value_type = V;
 
         Slot<V> slot;
+
+        ~OrderedHashNode() = delete;
+    };
+
+    // The sentinel of a table: a link node of the table's kind, without a
+    // destructor (HashNode)
+    template<class Base>
+    struct HashSentinel : Base {
+        ~HashSentinel() = delete;
     };
 
     // One raw node pointer, trivially copyable: the container roots every
@@ -257,13 +298,15 @@ namespace sgcl::detail {
         : _node(node) {
         }
 
-        // The element destroyed with the handle. A handle dying in a sweep,
-        // inside a managed object nobody refers to any more, holds a node
-        // that is garbage of the same sweep: that node destroys its
-        // element when the sweep reaches it, so it is left alone here
-        // (if_alive: the rule of a destructor's tracked_ptr members).
+        // The element destroyed with the handle, its owner. Also when the
+        // handle dies in a sweep, inside a managed object nobody refers to
+        // any more: its node is then garbage of the same sweep, but it has
+        // no destroy function and its memory stays until the sweep's end
+        // (slot.h), so nothing else destroys the element and nothing
+        // touches the node meanwhile.
         SGCL_INLINE_HOT void _release() noexcept {
-            if (auto node = _node.if_alive()) {
+            if (auto node = _node.get()) {
+                acquire_dying(node);
                 node->slot.destroy();
             }
             _node = nullptr;
@@ -430,23 +473,12 @@ namespace sgcl::detail {
             }
         }
 
-        template<std::input_iterator InputIt>
-        HashTable(InputIt first, InputIt last, size_type bucket_count = 0, const hasher& hash = hasher(), const key_equal& equal = key_equal())
-        : HashTable(bucket_count, hash, equal) {
-            try {
-                if constexpr(std::forward_iterator<InputIt>) {
-                    auto needed = _buckets_for(std::distance(first, last));
-                    if (needed > _bucket_count) {
-                        rehash(needed);
-                    }
-                }
-                insert(first, last);
-            }
-            catch (...) {
-                clear();
-                throw;
-            }
-        }
+        template<std::input_iterator InputIt> SGCL_INLINE_HOT HashTable(InputIt first, InputIt last, size_type bucket_count = 0, const hasher& hash = hasher(), const key_equal& equal = key_equal()) : HashTable(bucket_count, hash, equal) { _construct_range(std::move(first), std::move(last)); }
+
+        // From a range of the elements or of what they are made of (pairs
+        // of other types, tuples of two for a map: views::zip), as C++23's
+        // from_range, its one form (DESIGN 1021); the end may be a sentinel
+        template<ElementRange<value_type> R> SGCL_INLINE_HOT HashTable(from_range_t, R&& r, size_type bucket_count = 0, const hasher& hash = hasher(), const key_equal& equal = key_equal()) : HashTable(bucket_count, hash, equal) { _construct_range(std::ranges::begin(r), std::ranges::end(r)); }
 
         SGCL_INLINE_HOT HashTable(std::initializer_list<value_type> ilist, size_type bucket_count = 0, const hasher& hash = hasher(), const key_equal& equal = key_equal())
         : HashTable(ilist.begin(), ilist.end(), bucket_count, hash, equal) {
@@ -460,14 +492,14 @@ namespace sgcl::detail {
                 _copy_nodes(other);
             }
             catch (...) {
-                clear();
+                _release_all();   // no destructor runs: the sentinel let go of with null links (an ordered one's clear() relinks it to itself)
                 throw;
             }
         }
 
         SGCL_INLINE_HOT HashTable(HashTable&& other) noexcept(std::is_nothrow_move_constructible_v<hasher> && std::is_nothrow_move_constructible_v<key_equal>)
         : _buckets(other._buckets)
-        , _before_begin(other._before_begin)
+        , _chain_head(other._chain_head)
         , _bucket_count(other._bucket_count)
         , _mask(other._mask)
         , _size(other._size)
@@ -478,10 +510,16 @@ namespace sgcl::detail {
             other._reset();
         }
 
+        // The elements die here, wherever the table dies: on a stack, or in
+        // a sweep inside a managed object. Then its nodes, its sentinel and
+        // its buckets may be garbage of the same sweep: none has a destroy
+        // function, so the sweep runs nothing on them, and their memory
+        // stays as it is until the sweep's end (no slot is issued again
+        // before: collector.cpp, the bitmaps rebuilt after the sweep); the
+        // walk stores no barrier there (_destroy_elements)
         SGCL_INLINE_HOT ~HashTable() {
-            if (!sweeping) {
-                clear();
-            }
+            static_assert(NoDestroyFunction<Node> && NoDestroyFunction<HashSentinel<Sentinel>>, "a node and the sentinel of a hash table have no destructor (slot.h)");
+            _release_all();
         }
 
         SGCL_INLINE_HOT HashTable& operator=(const HashTable& other) {
@@ -499,9 +537,9 @@ namespace sgcl::detail {
             if (this != &other) {
                 hasher hash(std::move(other._hash));
                 key_equal equal(std::move(other._equal));
-                clear();
+                _release_all();
                 _buckets = other._buckets;
-                _before_begin = other._before_begin;
+                _chain_head = other._chain_head;
                 _bucket_count = other._bucket_count;
                 _mask = other._mask;
                 _size = other._size;
@@ -564,34 +602,27 @@ namespace sgcl::detail {
         // modifiers
 
         // Keeps the buckets, the hasher, the comparator and max_load_factor.
+        // In a sweep (a clear in the destructor of a dying object) the
+        // sentinel and the buckets may be dying too: they are let go of,
+        // not relinked
         void clear() noexcept {
-            auto sentinel = _before_begin.get();
+            auto sentinel = _chain_head.get();
             if (!sentinel) {
                 return;
             }
-            LinkPtr p = sentinel->next;
-            sentinel->next = nullptr;
-            auto buckets = _buckets.get();
-            for (size_type i = 0; i < _bucket_count; ++i) {
-                buckets[i] = nullptr;
-            }
-            LinkPtr next;   // one stack root for the loop, assigned per node
-            while (p) {
-                auto node = p.get();
-                next = node->next;
-                node->next = nullptr;
-                if constexpr(ordered) {
-                    _order(node)->before = nullptr;
-                    _order(node)->after = nullptr;
-                }
-                _node(node)->slot.destroy();   // the last store to the node: Destroyed replaces the state the barrier set, and the sweep may free it from here on
-                p = next;
+            _destroy_elements();
+            if (sweeping) [[unlikely]] {
+                _drop_sentinel();
+                _buckets = nullptr;
+                _bucket_count = 0;
+                _mask = 0;
+                _next_resize = 0;
+                return;
             }
             if constexpr(ordered) {
                 sentinel->before.reset(sentinel);
                 sentinel->after.reset(sentinel);
             }
-            _size = 0;
         }
 
         SGCL_INLINE_HOT auto insert(const value_type& value) noexcept(std::is_nothrow_copy_constructible_v<value_type>) {
@@ -620,12 +651,9 @@ namespace sgcl::detail {
             return _position(emplace(std::forward<P>(value)));
         }
 
-        template<std::input_iterator InputIt>
-        void insert(InputIt first, InputIt last) {
-            for (; first != last; ++first) {
-                _insert(*first);
-            }
-        }
+        template<std::input_iterator InputIt> SGCL_INLINE_HOT void insert(InputIt first, InputIt last) { _insert_range(std::move(first), std::move(last)); }
+
+        template<ElementRange<value_type> R> SGCL_INLINE_HOT void insert_range(R&& r) { _insert_range(std::ranges::begin(r), std::ranges::end(r)); }
 
         SGCL_INLINE_HOT void insert(std::initializer_list<value_type> ilist) {
             insert(ilist.begin(), ilist.end());
@@ -717,7 +745,7 @@ namespace sgcl::detail {
 
         void swap(HashTable& other) noexcept(std::is_nothrow_swappable_v<hasher> && std::is_nothrow_swappable_v<key_equal>) {
             _buckets.swap(other._buckets);
-            _before_begin.swap(other._before_begin);
+            _chain_head.swap(other._chain_head);
             std::swap(_bucket_count, other._bucket_count);
             std::swap(_mask, other._mask);
             std::swap(_size, other._size);
@@ -853,8 +881,11 @@ namespace sgcl::detail {
             return _bucket_count;
         }
 
+        // The most buckets the table makes: the largest power of two whose
+        // array of links fits in PTRDIFF_MAX bytes, 2^59 with 8-byte links
+        // (DESIGN 1025; max_size(), PTRDIFF_MAX, before)
         SGCL_INLINE_HOT size_type max_bucket_count() const noexcept {
-            return max_size();
+            return MaxBuckets;
         }
 
         size_type bucket_size(size_type n) const noexcept {
@@ -918,20 +949,30 @@ namespace sgcl::detail {
         }
 
         // Rounds up to a power of two; never below what the elements need.
-        // Only relinks the nodes: running out of memory ends the program
-        // (a count past MaxBuckets is taken as it, an array the heap refuses).
-        SGCL_INLINE_HOT void rehash(size_type count) noexcept {
-            auto needed = std::max(count, _buckets_for(_size));
-            if (needed) {
-                needed = std::bit_ceil(std::min(needed, MaxBuckets));
-                if (needed != _bucket_count) {
-                    _rehash(needed);
-                }
+        // A count past max_bucket_count() throws length_error, checked once
+        // on entry with the table unchanged (RULES 5, Exceptions: as
+        // vector::reserve past max_size(), DESIGN 1025); within it only the
+        // nodes are relinked, and an array the heap refuses ends the program
+        // as every refused managed allocation does
+        SGCL_INLINE_HOT void rehash(size_type count) {
+            if (count > MaxBuckets) [[unlikely]] {
+                throw_hash_too_many_buckets();
             }
+            _rehash_within(count);
         }
 
-        SGCL_INLINE_HOT void reserve(size_type count) noexcept {
-            rehash(_buckets_for(count));
+        // The buckets for count elements at max_load_factor(): length_error
+        // when they pass max_bucket_count(), decided in integers: count /
+        // max_load_factor() > MaxBuckets exactly when count > MaxBuckets *
+        // max_load_factor(), a product a double holds exactly (a power of
+        // two times a float), where the quotient in doubles rounds a count
+        // of MaxBuckets + 1 down to MaxBuckets
+        SGCL_INLINE_HOT void reserve(size_type count) {
+            const double most = (double)MaxBuckets * (double)_max_load_factor;
+            if (most < 0x1p64 && count > (size_type)most) [[unlikely]] {
+                throw_hash_too_many_buckets();
+            }
+            _rehash_within(_buckets_for(count));
         }
 
         // observers
@@ -987,8 +1028,116 @@ namespace sgcl::detail {
             }
         }
 
+        // Every element destroyed and every node let go of, the chain off
+        // the sentinel and the buckets (clear, the destructor, a move
+        // assignment). An element that holds a container destroys it
+        // inside this call: past the nesting depth the chain goes to the
+        // thread's work list (nested_destroy.h); on a sweeping thread too,
+        // the chain moved without the barrier, which would store a state on
+        // a dying slot
+        void _destroy_elements() noexcept {
+            auto sentinel = _chain_head.get();
+            if (!sentinel) {
+                return;
+            }
+            auto buckets = _buckets.get();
+            for (size_type i = 0; i < _bucket_count; ++i) {
+                buckets[i] = nullptr;
+            }
+            _size = 0;
+            if (sweeping) [[unlikely]] {
+                HashNodeBase* first = sentinel->next.get();
+                if constexpr(DestroysNested<value_type>) {
+                    if (first) {
+                        destroy_nested<LinkPtr, &HashTable::_destroy_chain>(
+                            [&]() noexcept { _destroy_chain_in_sweep(first); },
+                            [&](LinkPtr& to) noexcept { to.store(sentinel->next, barrier::off); },
+                            [&](LinkPtr& to) noexcept { to.store(sentinel->next, barrier::off); });
+                    }
+                } else {
+                    _destroy_chain_in_sweep(first);
+                }
+                sentinel->next = nullptr;
+                return;
+            }
+            LinkPtr p = sentinel->next;
+            sentinel->next = nullptr;
+            if constexpr(DestroysNested<value_type>) {
+                if (p) {
+                    destroy_nested<LinkPtr, &HashTable::_destroy_chain>(
+                        [&]() noexcept { _destroy_chain(p); },
+                        [&](LinkPtr& to) noexcept { to = p; });
+                }
+            } else {
+                _destroy_chain(p);
+            }
+        }
+
+        // The elements destroyed and the sentinel let go of, its links
+        // nulled first: it has no destructor to null them, and the next
+        // object of its type is made on its slot without zeroing (maker.h:
+        // _init). The buckets go with the table (a buffer: zeroed when it
+        // is made)
+        void _release_all() noexcept {
+            if (_chain_head) {
+                _destroy_elements();
+                _drop_sentinel();
+            }
+        }
+
+        void _drop_sentinel() noexcept {
+            auto sentinel = _chain_head.get();
+            sentinel->next = nullptr;
+            if constexpr(ordered) {
+                sentinel->before = nullptr;
+                sentinel->after = nullptr;
+            }
+            _chain_head = nullptr;
+        }
+
         // The element node behind a link: every linked node but the
         // sentinel is one, and the sentinel is never reached this way.
+        // The elements of the chain from p destroyed, the nodes let go of
+        // (clear), each held by a stack root until its links are nulled and
+        // its element destroyed; on a sweeping thread by raw pointers
+        // (_destroy_chain_in_sweep).
+        static void _destroy_chain(LinkPtr& p) noexcept {
+            if (sweeping) [[unlikely]] {   // the work list's record of a chain handed over in a sweep
+                _destroy_chain_in_sweep(p.get());
+                return;
+            }
+            LinkPtr next;   // one stack root for the loop, assigned per node
+            while (p) {
+                auto node = p.get();
+                next = node->next;
+                node->next = nullptr;
+                if constexpr(ordered) {
+                    _order(node)->before = nullptr;
+                    _order(node)->after = nullptr;
+                }
+                _node(node)->slot.destroy();
+                p = next;
+            }
+        }
+
+        // The same on a sweeping thread: the nodes may be garbage of this
+        // sweep, so no stack root (its barrier would store a state on a
+        // dying slot); nothing runs concurrently on a node (it has no
+        // destroy function), and its memory stays until the sweep's end
+        static void _destroy_chain_in_sweep(HashNodeBase* node) noexcept {
+            while (node) {
+                acquire_dying(node);
+                auto next = node->next.get();
+                node->next = nullptr;
+                if constexpr(ordered) {
+                    _order(node)->before = nullptr;
+                    _order(node)->after = nullptr;
+                }
+                _node(node)->slot.destroy();
+                node = next;
+            }
+        }
+
         SGCL_INLINE_HOT static Node* _node(HashNodeBase* p) noexcept {
             return static_cast<Node*>(p);
         }
@@ -1009,11 +1158,11 @@ namespace sgcl::detail {
             return it._node;
         }
 
-        // The first node of the chain every element is on (the buckets
-        // point before their first node, the sentinel before the first of
-        // all: libstdc++'s layout)
+        // The first node of the chain every element is on (each bucket
+        // holds the node before its first, and the sentinel at the chain's
+        // head stands before the first node of all)
         SGCL_INLINE_HOT HashNodeBase* _chain_first() const noexcept {
-            auto sentinel = _before_begin.get();
+            auto sentinel = _chain_head.get();
             return sentinel ? sentinel->next.get() : nullptr;
         }
 
@@ -1022,7 +1171,7 @@ namespace sgcl::detail {
         // none), of the chain otherwise
         SGCL_INLINE_HOT HashNodeBase* _first() const noexcept {
             if constexpr(ordered) {
-                auto sentinel = _before_begin.get();
+                auto sentinel = _chain_head.get();
                 return sentinel ? sentinel->after.get() : nullptr;
             } else {
                 return _chain_first();
@@ -1034,7 +1183,7 @@ namespace sgcl::detail {
         // that has no sentinel yet is empty, and its begin is null too
         SGCL_INLINE_HOT HashNodeBase* _end_node() const noexcept {
             if constexpr(ordered) {
-                return _before_begin.get();
+                return _chain_head.get();
             } else {
                 return nullptr;
             }
@@ -1064,19 +1213,19 @@ namespace sgcl::detail {
         // newest element again (most hits, in one with an eviction order)
         // pays a load, not the eight stores of a relink
         SGCL_INLINE_HOT void _to_back(HashNodeBase* node) noexcept requires ordered {
-            if (_order(node)->after.get() == _before_begin.get()) {
+            if (_order(node)->after.get() == _chain_head.get()) {
                 return;
             }
             _order_unlink(node);
-            _order_link(node, _before_begin.get());
+            _order_link(node, _chain_head.get());
         }
 
         SGCL_INLINE_HOT void _to_front(HashNodeBase* node) noexcept requires ordered {
-            if (_order(node)->before.get() == _before_begin.get()) {
+            if (_order(node)->before.get() == _chain_head.get()) {
                 return;
             }
             _order_unlink(node);
-            _order_link(node, _before_begin->after.get());
+            _order_link(node, _chain_head->after.get());
         }
 
         // The lookups: the node with the key (the first with it, in a multi
@@ -1152,7 +1301,7 @@ namespace sgcl::detail {
                 return;
             }
             auto buckets = _buckets.get();
-            LinkPtr tail = _before_begin;
+            LinkPtr tail = _chain_head;
             for (auto p = other._chain_first(); p; p = p->next.get()) {
                 NodePtr node = _make_node(_node(p)->slot.value);
                 node->hash = p->hash;
@@ -1226,14 +1375,16 @@ namespace sgcl::detail {
         static constexpr size_type MinBucketCount = 8;
 
         // The most buckets an array is made of: the largest power of two
-        // of entries within the bytes of an address space. A count past it
-        // is taken as it, an array the heap refuses, so that the program
-        // ends as at any refused managed allocation (DESIGN 356): rounded
-        // up as it is, its power of two would be undefined
+        // of entries within the bytes of an address space. The bucket-count
+        // constructor and _buckets_for take a count past it as it, an array
+        // the heap refuses, so that the program ends as at any refused
+        // managed allocation (DESIGN 356): rounded up as it is, its power of
+        // two would be undefined; rehash and reserve past it throw
+        // length_error (DESIGN 1025)
         static constexpr size_type MaxBuckets = std::bit_floor(size_type(std::numeric_limits<difference_type>::max()) / sizeof(LinkPtr));
 
         tracked_ptr<LinkPtr> _buckets;        // managed array: each entry the node before its bucket's first
-        tracked_ptr<Sentinel> _before_begin;   // sentinel: its next is the first node of the chain; in an ordered table, its after the first of the order and its before the last
+        tracked_ptr<Sentinel> _chain_head;     // sentinel: its next is the first node of the chain; in an ordered table, its after the first of the order and its before the last
         size_type _bucket_count = 0;
         size_type _mask = 0;
         size_type _size = 0;
@@ -1245,12 +1396,59 @@ namespace sgcl::detail {
         // Empty, with no array: the state of a moved-from table
         void _reset() noexcept {
             _buckets = nullptr;
-            _before_begin = nullptr;
+            _chain_head = nullptr;
             _bucket_count = 0;
             _mask = 0;
             _size = 0;
             _next_resize = 0;
         }
+
+        // For a walk that keeps an element across the program's code
+        // (HeldAccess, DESIGN 1511): each element with a word of its node,
+        // in the table's order, in one iteration that runs no code of the
+        // program; and whether a node held so is linked. An erase nulls a
+        // node's links before it destroys the element (_unlink_after,
+        // _destroy_chain). An ordered node is linked iff its order links are
+        // set (a ring through the sentinel); a plain node with a successor is
+        // linked, and the chain's last one has none either, so a node without
+        // one is looked for in its bucket by its cached hash, which an erased
+        // node keeps (the walk of a find, without the keys' compare)
+        template<class F>
+        bool _sgcl_for_each_held(F&& f) const {
+            for (auto it = begin(); it != end(); ++it) {
+                if (!f(static_cast<const void*>(std::addressof(*it)), tracked_ptr<const void>(static_cast<const void*>(it._node)))) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        SGCL_INLINE_HOT static bool _sgcl_held_in(const HashTable& t, const void* node) noexcept {
+            auto n = static_cast<const HashNodeBase*>(node);
+            if constexpr(ordered) {
+                return static_cast<const OrderedHashNodeBase*>(n)->before.get() != nullptr;
+            } else {
+                if (n->next.get()) [[likely]] {
+                    return true;
+                }
+                return _sgcl_in_bucket(t, n);
+            }
+        }
+
+        SGCL_NOINLINE static bool _sgcl_in_bucket(const HashTable& t, const HashNodeBase* n) noexcept {
+            if (!t._bucket_count) {
+                return false;
+            }
+            const size_type b = hash_bucket(n->hash, t._mask);
+            for (auto p = t._bucket_first(b); p && hash_bucket(p->hash, t._mask) == b; p = p->next.get()) {
+                if (p == n) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        friend struct HeldAccess;
 
         // The first node of bucket n, null for an empty one
         SGCL_INLINE_HOT HashNodeBase* _bucket_first(size_type n) const noexcept {
@@ -1272,7 +1470,8 @@ namespace sgcl::detail {
         }
 
         // A node with its element constructed. If the constructor throws,
-        // the slot marks the node Destroyed and the holder just drops it.
+        // the holder just drops the node: no element was made, and the node
+        // has no destroy function.
         template<class... A>
         SGCL_INLINE_HOT NodePtr _make_node(A&&... a) noexcept(std::is_nothrow_constructible_v<value_type, A...>) {
             static_assert(sizeof(Array<sizeof(Node)>) <= PageDataSize, "Element is too large");
@@ -1384,6 +1583,35 @@ namespace sgcl::detail {
             }
         }
 
+        // The elements of a range inserted one by one (insert, insert_range);
+        // the end may be a sentinel
+        template<class It, class S>
+        void _insert_range(It first, S last) {
+            for (; first != last; ++first) {
+                _insert(*first);
+            }
+        }
+
+        // The elements of a range, into a table being constructed: the
+        // buckets for a forward range's count made first, the table
+        // cleared if an insertion throws
+        template<class It, class S>
+        void _construct_range(It first, S last) {
+            try {
+                if constexpr(std::forward_iterator<It>) {
+                    auto needed = _buckets_for(size_type(std::ranges::distance(first, last)));
+                    if (needed > _bucket_count) {
+                        _rehash_within(needed);
+                    }
+                }
+                _insert_range(std::move(first), std::move(last));
+            }
+            catch (...) {
+                clear();
+                throw;
+            }
+        }
+
         // Whether the key of what an insertion was given is read in place:
         // of a value_type by the traits, of a pair with the key type first
         // (the std::pair<Key, T> of a range) its first. Anything else is
@@ -1410,7 +1638,7 @@ namespace sgcl::detail {
         // and looked up where it is and copied once, into the node.
         auto _insert(V&& value) noexcept(_nothrow_emplace<V&&>()) {
             if constexpr(!_keyed<V>) {
-                return _insert(value_type(std::forward<V>(value)));
+                return _insert(make_element<value_type>(std::forward<V>(value)));
             } else {
                 const key_type& key = _key_of(value);
                 auto hash = _hash(key);
@@ -1468,7 +1696,7 @@ namespace sgcl::detail {
                 _link_front(hash_bucket(hash, _mask), node);
             }
             if constexpr(ordered) {
-                _order_link(node.get(), _before_begin.get());
+                _order_link(node.get(), _chain_head.get());
             }
             ++_size;
         }
@@ -1501,12 +1729,12 @@ namespace sgcl::detail {
                 node->next = before->next;
                 before->next = node;
             } else {
-                node->next = _before_begin->next;
-                _before_begin->next = node;
+                node->next = _chain_head->next;
+                _chain_head->next = node;
                 if (node->next) {
                     buckets[hash_bucket(node->next->hash, _mask)] = node;
                 }
-                buckets[bucket] = _before_begin;
+                buckets[bucket] = _chain_head;
             }
         }
 
@@ -1608,6 +1836,19 @@ namespace sgcl::detail {
             return nh;
         }
 
+        // rehash of a count within MaxBuckets (checked by the caller, or
+        // _buckets_for's, which never passes it): never below what the
+        // elements need, rounded up to a power of two
+        SGCL_INLINE_HOT void _rehash_within(size_type count) noexcept {
+            auto needed = std::max(count, _buckets_for(_size));
+            if (needed) {
+                needed = std::bit_ceil(std::min(needed, MaxBuckets));
+                if (needed != _bucket_count) {
+                    _rehash(needed);
+                }
+            }
+        }
+
         // The load factor's arithmetic: the buckets `count` elements need,
         // the elements `bucket_count` buckets hold, the growth (to a power
         // of two, at least double). The buckets past MaxBuckets are
@@ -1639,19 +1880,19 @@ namespace sgcl::detail {
         // are relinked in chain order, so equal keys stay adjacent and in
         // order. The rest of the old chain is rooted from the stack while
         // its head is moved. The sentinel, made on the first call, is a
-        // bare HashNodeBase: it never carries an element.
+        // bare link node (HashSentinel): it never carries an element.
         void _rehash(size_type count) noexcept {
             auto buckets = unique_ptr<LinkPtr>(Maker<LinkPtr[]>::make_tracked_data(count));
-            if (!_before_begin) {
-                _before_begin = unique_ptr<Sentinel>(Maker<Sentinel>::make_tracked());
+            if (!_chain_head) {
+                _chain_head = unique_ptr<Sentinel>(Maker<HashSentinel<Sentinel>>::make_tracked());
                 if constexpr(ordered) {   // the order list, empty: closed on the sentinel
-                    auto sentinel = _before_begin.get();
+                    auto sentinel = _chain_head.get();
                     sentinel->before.reset(sentinel);
                     sentinel->after.reset(sentinel);
                 }
             }
-            LinkPtr p = _before_begin->next;
-            _before_begin->next = nullptr;
+            LinkPtr p = _chain_head->next;
+            _chain_head->next = nullptr;
             _buckets = std::move(buckets);
             _bucket_count = count;
             _mask = count - 1;
@@ -1673,12 +1914,12 @@ namespace sgcl::detail {
                     p->next = b[bucket]->next;
                     b[bucket]->next = p;
                 } else {
-                    p->next = _before_begin->next;
-                    _before_begin->next = p;
+                    p->next = _chain_head->next;
+                    _chain_head->next = p;
                     if (p->next) {
                         b[hash_bucket(p->next->hash, _mask)] = p;
                     }
-                    b[bucket] = _before_begin;
+                    b[bucket] = _chain_head;
                 }
                 prev = p.get();
                 prev_bucket = bucket;

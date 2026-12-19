@@ -3,7 +3,7 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-#include "tests/core/static_init.h"
+#include <tests/core/static_init.h>
 
 // A translation unit of its own, linked after static_init.cpp (tests/
 // CMakeLists.txt): the global that calls this is initialized first, so the

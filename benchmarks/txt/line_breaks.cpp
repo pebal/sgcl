@@ -11,8 +11,9 @@
 // prints nanoseconds per byte and the number of breaks. (The numbers of
 // 2026-09-23 in DESIGN 149 and 150 had no program in the repository; this
 // one came later and is not their measure.)
-#include "benchmarks/common.h"
-#include "sgcl/sgcl.h"
+#include <benchmarks/common.h>
+#include <sgcl/core.h>
+#include <sgcl/txt.h>
 
 #include <cstdio>
 #include <cstdlib>

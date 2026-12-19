@@ -10,7 +10,8 @@ ticket_keys& operator=(ticket_keys&& other) noexcept;         // (2), implicitly
 Makes this handle one of the keys `other` holds: a ticket either seals, either opens. The move is the copy: `other`
 keeps the keys.
 
-The keys this handle held before are left to the collector when nothing else holds them, and zeroed then; the
+The keys this handle held before are left to the collector when nothing else holds them, and zeroed by their
+[close](close.md) or when the collector takes them; the
 tickets sealed under them no longer resume where this handle is used.
 
 ## Parameters
@@ -34,9 +35,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
-#include "sgcl/net/tls.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
+#include <sgcl/net/tls.h>
 
 using namespace sgcl;
 

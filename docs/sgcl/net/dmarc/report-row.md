@@ -3,7 +3,7 @@
 # sgcl::net::dmarc::report::row
 
 ```cpp
-#include "sgcl/net/dmarc.h"   // or "sgcl/net/smtp.h"
+#include <sgcl/net/dmarc.h>   // or <sgcl/net/smtp.h>
 
 namespace sgcl::net::dmarc {
     struct report {
@@ -24,7 +24,7 @@ namespace sgcl::net::dmarc {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::dmarc::report::row` is one record of an aggregate [report](report/README.md): a source address, how many
 messages came from it with the same identifiers, what the receiver did with them and the DMARC results it evaluated,
@@ -46,9 +46,9 @@ and the SPF and DKIM results under them.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net/smtp.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net/smtp.h>
 
 using namespace sgcl;
 

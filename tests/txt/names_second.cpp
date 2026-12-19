@@ -7,11 +7,11 @@
 // finds its table registered once. And the headers of tags whose script is
 // their language's default (zh-Hans, sr-Cyrl): one key with their parent's,
 // so no table of their own to shadow the parent's.
-#include "tests/types.h"
-#include "sgcl/time.h"
-#include "sgcl/txt/names/pl.h"
-#include "sgcl/txt/names/sr-Cyrl.h"
-#include "sgcl/txt/names/zh-Hans.h"
+#include <tests/types.h>
+#include <sgcl/time.h>
+#include <sgcl/txt/names/pl.h>
+#include <sgcl/txt/names/sr-Cyrl.h>
+#include <sgcl/txt/names/zh-Hans.h>
 
 TEST(Names_Tests, SecondUnit) {
     EXPECT_EQ(txt::region(string("PL")).display_name(txt::locale(string("pl"))), string("Polska"));

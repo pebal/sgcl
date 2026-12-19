@@ -6,9 +6,9 @@
 secret_bytes bytes() const;
 ```
 
-The key's bytes (SerializePrivateKey), in plain memory: the scalar of P-256, P-384 or P-521, big-endian; X25519's 32 bytes
-clamped (RFC 9180 §7.1.2), so that they may differ from what [from_bytes](from_bytes.md) read and still be the same
-key.
+The key's bytes (SerializePrivateKey), in plain memory: the scalar of P-256, P-384 or P-521, big-endian; X25519's 32
+bytes and X448's 56 clamped (RFC 9180 §7.1.2), so that they may differ from what [from_bytes](from_bytes.md) read and
+still be the same key.
 
 ## Parameters
 
@@ -29,8 +29,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

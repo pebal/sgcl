@@ -23,8 +23,10 @@
 // back is packed again to the same bytes. Built with libFuzzer
 // (tests/fuzz/run.sh tests/net/http/fuzz/middleware_fuzz.cpp) or the
 // library's own driver.
-#include "sgcl/net/http/http.h"
-#include "sgcl/slog/memory.h"
+#include <sgcl/net/http/http.h>
+#include <sgcl/slog/memory.h>
+// the library's own states the test reads (DESIGN 571 point 2: src/, never installed)
+#include <src/net/http/session_state.h>
 
 #include <atomic>
 #include <algorithm>

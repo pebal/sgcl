@@ -3,7 +3,7 @@
 # sgcl::crypto::shake256::read_to
 
 ```cpp
-void read_to(const slice<byte>& out) noexcept;
+void read_to(span<byte> out) noexcept;
 ```
 
 Writes the next `out.size()` bytes of the output into `out`, with no allocation: [read](read.md) into a buffer of the
@@ -32,15 +32,15 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     crypto::shake256 x;
-    x.update("abc");
+    x.update(string("abc").as_span());
     byte key[32];
     byte iv[32];
     x.read_to(key);

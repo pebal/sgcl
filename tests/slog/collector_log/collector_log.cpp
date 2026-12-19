@@ -4,18 +4,26 @@
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
 // The collector's lines through slog (DESIGN 283, Q7): a program of its own,
-// built with SGCL_LOG_PRINT_LEVEL=3 (the macro is the whole program's). The
-// first case runs before the sink is installed and reads std::cout as it
-// always read (the lines of benchmarks/heap/heap_parse.py); then
+// built with SGCL_LOG_PRINT_LEVEL=3 (the macro is the whole program's).
 // collector_log(memory) and force_collect give records, a cycle's line as
-// its numbers; then threads that log and collect at once (TSan); then the
-// program of the docs run as a child, 200 times, for the lines of its exit.
-#include "tests/types.h"
+// its numbers; threads log and collect at once (TSan); a target throws; the
+// program of the docs runs as a child, 200 times, for the lines of its exit.
+// The lines on std::cout of a program that never installed the sink (the
+// lines of benchmarks/heap/heap_parse.py) are read in a child of their own:
+// the sink is the process's and has no way back, so the cases installing it,
+// run earlier in another order or an earlier repetition, would have taken
+// them (DESIGN 927).
+#include <sgcl/io/os.h>
+#include <sgcl/slog.h>
+#include <tests/types.h>
+#include <tests/helper_path.h>
 
 #include <atomic>
 #include <chrono>
 #include <csignal>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <fcntl.h>
 #include <poll.h>
 #include <regex>
@@ -70,16 +78,6 @@ namespace {
     }
 }
 
-// Before the sink: the lines on std::cout, as they always were, in the form
-// heap_parse.py reads
-TEST(SlogCollectorLog_Tests, WithoutTheSinkTheLinesGoToStdout) {
-    const std::string out = stdout_of([] {
-        collector::force_collect(true);
-    });
-    EXPECT_NE(out.find("[sgcl] force collect and wait from id: "), std::string::npos) << out;
-    std::regex cycle(R"(\[sgcl\] mem allocs:\s*(\d+),.*objects created:\s*(\d+))");
-    EXPECT_TRUE(std::regex_search(out, cycle)) << out;
-}
 
 TEST(SlogCollectorLog_Tests, WithTheSinkTheLinesAreRecords) {
     slog::memory kept;
@@ -155,6 +153,7 @@ TEST(SlogCollectorLog_Tests, ThreadsThatLogAndCollect) {
 // come; the target moved from is the same target
 TEST(SlogCollectorLog_Tests, ATargetThatThrows) {
     struct Throws {
+        using families = sgcl::families<slog::family::handler>;   // DESIGN 783: a handler of the program's declares the family
         std::atomic<int>* calls;
         std::atomic<bool>* fail;
 
@@ -186,15 +185,33 @@ TEST(SlogCollectorLog_Tests, ATargetThatThrows) {
 }
 
 namespace {
-    // One run of exit_program: its stderr, and whether it ended by itself
-    // with 0 (a child that hangs is killed after 30 s and counts as failed)
+    // One run of a child: what it wrote to the descriptor read (stderr, or
+    // stdout), and whether it ended by itself with 0 (a child that hangs is
+    // killed after 30 s and counts as failed)
     struct ExitRun {
         bool clean = false;
-        std::string err;
+        std::string out;
         std::string how;
     };
 
-    ExitRun run_child(const char* program, const char* argument) {
+    // The child's environment: this process's without gtest's variables (an
+    // output file of the parent's, a shuffle, a repeat), and one more
+    std::vector<std::string> child_environment(const char* extra) {
+        std::vector<std::string> env;
+        for (char** e = environ; *e; ++e) {
+            if (std::strncmp(*e, "GTEST_", 6) != 0) {
+                env.emplace_back(*e);
+            }
+        }
+        if (extra) {
+            env.emplace_back(extra);
+        }
+        return env;
+    }
+
+    // fd: the descriptor read through the pipe, 2 (stdout to /dev/null:
+    // the collector's start, said before the sink) or 1 (stderr kept)
+    ExitRun run_child(const char* program, const char* argument, int fd = 2, const char* extra_env = nullptr) {
         ExitRun run;
         int pipe_fd[2];
         if (::pipe(pipe_fd) != 0) {
@@ -203,15 +220,23 @@ namespace {
         }
         posix_spawn_file_actions_t actions;
         posix_spawn_file_actions_init(&actions);
-        posix_spawn_file_actions_addopen(&actions, 1, "/dev/null", O_WRONLY, 0);   // the collector's start, said before the sink
-        posix_spawn_file_actions_adddup2(&actions, pipe_fd[1], 2);
+        if (fd == 2) {
+            posix_spawn_file_actions_addopen(&actions, 1, "/dev/null", O_WRONLY, 0);
+        }
+        posix_spawn_file_actions_adddup2(&actions, pipe_fd[1], fd);
         posix_spawn_file_actions_addclose(&actions, pipe_fd[0]);
         posix_spawn_file_actions_addclose(&actions, pipe_fd[1]);
         std::string path(program);
         std::string arg(argument ? argument : "");
         char* argv[] = {path.data(), argument ? arg.data() : nullptr, nullptr};
         pid_t pid = 0;
-        const int spawned = ::posix_spawn(&pid, path.c_str(), &actions, nullptr, argv, environ);
+        std::vector<std::string> env = child_environment(extra_env);
+        std::vector<char*> envp;
+        for (auto& e : env) {
+            envp.push_back(e.data());
+        }
+        envp.push_back(nullptr);
+        const int spawned = ::posix_spawn(&pid, path.c_str(), &actions, nullptr, argv, envp.data());
         posix_spawn_file_actions_destroy(&actions);
         ::close(pipe_fd[1]);
         if (spawned != 0) {
@@ -229,7 +254,7 @@ namespace {
                 if (n <= 0) {
                     break;
                 }
-                run.err.append(buf, size_t(n));
+                run.out.append(buf, size_t(n));
             } else if (std::chrono::steady_clock::now() > deadline) {
                 ::kill(pid, SIGKILL);
                 killed = true;
@@ -252,6 +277,27 @@ namespace {
     }
 }
 
+// Before the sink: the lines on std::cout, as they always were, in the form
+// heap_parse.py reads. The program itself as the child, this case alone,
+// told by SGCL_SLOG_STDOUT_CHILD to collect and end: a process in which
+// collector_log was never called, whichever cases the parent ran before
+TEST(SlogCollectorLog_Tests, WithoutTheSinkTheLinesGoToStdout) {
+    if (std::getenv("SGCL_SLOG_STDOUT_CHILD")) {
+        collector::force_collect(true);
+        return;
+    }
+    auto self = io::executable();
+    ASSERT_TRUE(self);
+    const std::string path(self->as_string_view());
+    const ExitRun run = run_child(path.c_str(), "--gtest_filter=SlogCollectorLog_Tests.WithoutTheSinkTheLinesGoToStdout", 1,
+                                  "SGCL_SLOG_STDOUT_CHILD=1");
+    const std::string& out = run.out;
+    EXPECT_TRUE(run.clean) << run.how << "\n" << out;
+    EXPECT_NE(out.find("[sgcl] force collect and wait from id: "), std::string::npos) << out;
+    std::regex cycle(R"(\[sgcl\] mem allocs:\s*(\d+),.*objects created:\s*(\d+))");
+    EXPECT_TRUE(std::regex_search(out, cycle)) << out;
+}
+
 // The docs' program (exit_program.cpp) as a child, 200 times: the
 // collector's last lines come when main's thread_locals are already
 // destroyed (core/detail/thread.h: the main thread's Holder stops the
@@ -265,17 +311,17 @@ TEST(SlogCollectorLog_Tests, TheExitWritesTheLastLines) {
     int failed = 0;
     std::string first;
     for (int i = 0; i < Runs; ++i) {
-        const ExitRun run = run_child(SGCL_SLOG_EXIT_PROGRAM, nullptr);
+        const ExitRun run = run_child(helper_path(SGCL_SLOG_EXIT_PROGRAM), nullptr);
         bool ok = run.clean;
         bool done = false, terminate = false, stop = false;
         size_t at = 0;
-        while (ok && at < run.err.size()) {
-            const size_t end = run.err.find('\n', at);
+        while (ok && at < run.out.size()) {
+            const size_t end = run.out.find('\n', at);
             if (end == std::string::npos) {
                 ok = false;   // a line cut short
                 break;
             }
-            const std::string line = run.err.substr(at, end - at);
+            const std::string line = run.out.substr(at, end - at);
             at = end + 1;
             ok = std::regex_match(line, record);
             done |= line.find("msg=done") != std::string::npos;
@@ -285,7 +331,7 @@ TEST(SlogCollectorLog_Tests, TheExitWritesTheLastLines) {
         if (!(ok && done && terminate && stop)) {
             ++failed;
             if (first.empty()) {
-                first = "run " + std::to_string(i) + " (" + (run.how.empty() ? "clean exit" : run.how) + "):\n" + run.err;
+                first = "run " + std::to_string(i) + " (" + (run.how.empty() ? "clean exit" : run.how) + "):\n" + run.out;
             }
         }
     }
@@ -304,18 +350,18 @@ TEST(SlogCollectorLog_Tests, TheEndOfAProgram) {
     std::string first;
     for (const char* which : {"static", "buffered"}) {
         for (int i = 0; i < Runs; ++i) {
-            const ExitRun run = run_child(SGCL_SLOG_EXIT_CASES, which);
+            const ExitRun run = run_child(helper_path(SGCL_SLOG_EXIT_CASES), which);
             bool ok = run.clean;
             if (std::string(which) == "static") {
-                ok = ok && run.err.find("level=INFO msg=main\n") != std::string::npos && run.err.find("level=INFO msg=late\n") != std::string::npos;
+                ok = ok && run.out.find("level=INFO msg=main\n") != std::string::npos && run.out.find("level=INFO msg=late\n") != std::string::npos;
             } else {
-                ok = ok && run.err.find("msg=done\n") != std::string::npos && run.err.find("line=\"terminate collector from id: ") != std::string::npos
-                     && run.err.find("line=\"stop collector id: ") != std::string::npos;
+                ok = ok && run.out.find("msg=done\n") != std::string::npos && run.out.find("line=\"terminate collector from id: ") != std::string::npos
+                     && run.out.find("line=\"stop collector id: ") != std::string::npos;
             }
             if (!ok) {
                 ++failed;
                 if (first.empty()) {
-                    first = std::string(which) + " run " + std::to_string(i) + " (" + (run.how.empty() ? "clean exit" : run.how) + "):\n" + run.err;
+                    first = std::string(which) + " run " + std::to_string(i) + " (" + (run.how.empty() ? "clean exit" : run.how) + "):\n" + run.out;
                 }
             }
         }

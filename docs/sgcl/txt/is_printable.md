@@ -3,7 +3,7 @@
 # sgcl::txt::is_printable
 
 ```cpp
-#include "sgcl/txt/properties.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/properties.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     inline constexpr /* unspecified */ is_printable {};   // called as is_printable(c)
@@ -45,8 +45,8 @@ The text lines of [slog](../slog/README.md) quote a value that holds a code poin
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

@@ -21,10 +21,10 @@
 //     a chain is now required;
 //   - the settings at their edges: the lifetime's bounds, a cache of 0, a
 //     moved-from cache and keys.
-#include "tests/types.h"
-#include "tests/source_root.h"
+#include <tests/types.h>
+#include <tests/source_root.h>
 
-#include "sgcl/net/tls.h"
+#include <sgcl/net/tls.h>
 
 #include <algorithm>
 #include <atomic>
@@ -49,7 +49,7 @@ namespace {
     }
 
     tls::identity identity_of(const std::string& name) {
-        return tls::identity(sgcl::string(slurp(testdata(name + ".pem"))), sgcl::string(slurp(testdata(name + ".key"))));
+        return tls::identity(sgcl::string(slurp(testdata(name + ".pem"))), sgcl::string(slurp(testdata(name + ".key"))).as_span());
     }
 
     crypto::x509::certificate_pool pool_of(const std::string& name) {
@@ -99,18 +99,18 @@ namespace {
                 }
                 auto s = tls::server(*a, cfg);
                 if (!s) {
-                    served.error = std::string(s.error().message().view());
+                    served.error = std::string(s.error().message().as_string_view());
                     return;
                 }
                 auto st = tls::state_of(*s);
                 served.ok = true;
                 served.resumed = st->resumed;
                 for (const auto& c : st->peer_certificates) {
-                    served.peers.emplace_back(c.subject().common_name().view());
+                    served.peers.emplace_back(c.subject().common_name().as_string_view());
                 }
                 auto line = s->read_line();
                 if (line && *line) {
-                    served.line = std::string((*line)->view());
+                    served.line = std::string((*line)->as_string_view());
                 }
                 (void)s->write(sgcl::string("reply\n"));
                 byte buf[256];
@@ -151,16 +151,16 @@ namespace {
         Talked t;
         auto c = tls::connect(sgcl::string(address), cfg);
         if (!c) {
-            t.error = std::string(c.error().message().view());
+            t.error = std::string(c.error().message().as_string_view());
             return t;
         }
         t.state = tls::state_of(*c);
         (void)c->write(sgcl::string("hello\n"));
         auto r = c->read_line();
         if (!r) {
-            t.error = std::string(r.error().message().view());
+            t.error = std::string(r.error().message().as_string_view());
         } else if (*r) {
-            t.reply = std::string((*r)->view());
+            t.reply = std::string((*r)->as_string_view());
         }
         (void)c->close();
         return t;
@@ -382,6 +382,106 @@ TEST(TlsResumption, TheKeyOfASession) {
     EXPECT_FALSE(y.state->resumed);
 }
 
+// net-tls 1 of the audit: copies of a config share their cache, and a
+// session made without checking the server's chain (insecure_skip_verify)
+// is never resumed by a copy that checks it: a resumed handshake checks no
+// certificate, so the copy would take whatever server made the session.
+// The copy makes a full handshake, and its chain is refused
+TEST(TlsResumption, AnUncheckedSessionIsNotResumedByACopyThatChecks) {
+    Port port;
+    tls::config server = server_config();
+    tls::config insecure;
+    insecure.server_name = sgcl::string("localhost");
+    insecure.insecure_skip_verify = true;
+    insecure.session_cache = tls::session_cache();
+    auto [a, as] = exchange(port, server, insecure);
+    ASSERT_TRUE(a.state) << a.error;
+    EXPECT_FALSE(a.state->resumed);
+    EXPECT_EQ(insecure.session_cache->size(), 1u);
+    // the insecure config resumes its own
+    auto [b, bs] = exchange(port, server, insecure);
+    ASSERT_TRUE(b.state) << b.error;
+    EXPECT_TRUE(b.state->resumed);
+    // a copy that checks, against roots without the server's authority
+    tls::config strict = insecure;
+    strict.insecure_skip_verify = false;
+    strict.roots = crypto::x509::certificate_pool();
+    auto [c, cs] = exchange(port, server, strict);
+    EXPECT_FALSE(c.state);
+    EXPECT_FALSE(cs.ok);
+    EXPECT_TRUE(contains(cs.error, "unknown certificate authority")) << cs.error;
+    EXPECT_EQ(insecure.session_cache->size(), 1u);   // the insecure config's session left as it was
+    // a copy that checks against the right roots: a full handshake, then its own sessions
+    strict.roots = pool_of("ca");
+    auto [d, ds] = exchange(port, server, strict);
+    ASSERT_TRUE(d.state) << d.error;
+    EXPECT_FALSE(d.state->resumed);
+    auto [e, es] = exchange(port, server, strict);
+    ASSERT_TRUE(e.state) << e.error;
+    EXPECT_TRUE(e.state->resumed);
+    EXPECT_EQ(insecure.session_cache->size(), 2u);   // one of each trust
+    // and the insecure config still resumes its own, never the verified one
+    auto [f, fs] = exchange(port, server, insecure);
+    ASSERT_TRUE(f.state) << f.error;
+    EXPECT_TRUE(f.state->resumed);
+    EXPECT_EQ(insecure.session_cache->size(), 2u);
+}
+
+// The trust a session was made under is part of its key: other roots (the
+// system's in place of the program's), the same certificates in another
+// pool object, another identity of the client's
+TEST(TlsResumption, TheTrustOfASession) {
+    Port port;
+    tls::config server = server_config();
+    tls::config client = client_config();
+    client.session_cache = tls::session_cache();
+    auto [a, as] = exchange(port, server, client);
+    ASSERT_TRUE(a.state) << a.error;
+    // the system's roots, which do not hold the test CA: a full handshake, refused
+    tls::config system = client;
+    system.roots.reset();
+    auto [b, bs] = exchange(port, server, system);
+    EXPECT_FALSE(b.state);
+    EXPECT_TRUE(contains(bs.error, "unknown certificate authority")) << bs.error;
+    // the same certificates in a pool made again, added in another order: the same trust, resumed
+    tls::config again = client;
+    auto both = pool_of("other_ca");
+    both.append_pem(sgcl::string(slurp(testdata("ca.pem"))));
+    again.roots = both;
+    auto [x, xs] = exchange(port, server, again);   // made with both: a session of that trust
+    ASSERT_TRUE(x.state) << x.error;
+    EXPECT_FALSE(x.state->resumed);   // not the first config's session: another trust
+    auto reversed = pool_of("ca");
+    reversed.append_pem(sgcl::string(slurp(testdata("other_ca.pem"))));
+    again.roots = reversed;
+    auto [c, cs] = exchange(port, server, again);
+    ASSERT_TRUE(c.state) << c.error;
+    EXPECT_TRUE(c.state->resumed);
+    // the first config's roots: its own session
+    tls::config only_ca = client;
+    only_ca.roots = pool_of("ca");
+    auto [d, ds] = exchange(port, server, only_ca);   // the first config's own trust: its session
+    ASSERT_TRUE(d.state) << d.error;
+    EXPECT_TRUE(d.state->resumed);
+    // an identity of the client's: another trust (a server resumes the
+    // client's chain of the handshake that made the session)
+    tls::config with_identity = client;
+    with_identity.identities = {identity_of("client_ecdsa")};
+    auto [e, es] = exchange(port, server, with_identity);
+    ASSERT_TRUE(e.state) << e.error;
+    EXPECT_FALSE(e.state->resumed);
+    // another revocation mode: another trust (a resumed handshake checks no
+    // revocation); staple_only takes the test server's chain without a staple
+    tls::config checking = client;
+    checking.revocation = tls::revocation_mode::staple_only;
+    auto [f, fs] = exchange(port, server, checking);
+    ASSERT_TRUE(f.state) << f.error;
+    EXPECT_FALSE(f.state->resumed);
+    auto [g, gs] = exchange(port, server, checking);   // then its own session
+    ASSERT_TRUE(g.state) << g.error;
+    EXPECT_TRUE(g.state->resumed);
+}
+
 TEST(TlsResumption, TheCachesBounds) {
     Port port;
     tls::session_cache none(0);
@@ -472,6 +572,31 @@ TEST(TlsClientAuth, RequiredAndGivenEveryKind) {
         ASSERT_TRUE(s.ok) << s.error;
         ASSERT_EQ(s.peers.size(), 1u);
         EXPECT_EQ(s.peers[0], std::string("sgcl test client ") + (kind + 7));
+    }
+}
+
+// A client certificate of P-521 (the README: "certificates of Ed25519, Ed448,
+// ECDSA P-256, P-384 and P-521 ... the server's and the client's"): the
+// server's CertificateRequest names ecdsa_secp521r1_sha512 (RFC 8446 §4.2.3;
+// RFC 5246 §7.4.4's supported_signature_algorithms in 1.2), so the client
+// signs with it and the server verifies it, in 1.3 and 1.2
+TEST(TlsClientAuth, AClientCertificateOfP521) {
+    Port port;
+    for (auto version : {tls::version::tls13, tls::version::tls12}) {
+        SCOPED_TRACE(int(version));
+        tls::config server = server_config();
+        server.client_auth = tls::client_auth::require;
+        server.client_roots = pool_of("ca");
+        tls::config client = client_config();
+        client.max_version = version;
+        client.identities = {identity_of("client_p521")};
+        auto [t, s] = exchange(port, server, client);
+        ASSERT_TRUE(t.state) << t.error;
+        EXPECT_EQ(t.state->version, version);
+        EXPECT_EQ(t.reply, "reply") << t.error;
+        ASSERT_TRUE(s.ok) << s.error;
+        ASSERT_EQ(s.peers.size(), 1u);
+        EXPECT_EQ(s.peers[0], "sgcl test client p521");
     }
 }
 
@@ -591,6 +716,67 @@ TEST(TlsClientAuth, AResumedSessionKeepsTheClientsChain) {
     EXPECT_EQ(v.peers[0], "sgcl test client ecdsa");
 }
 
+// A copy of a server's config shares its ticket keys, and resumes a ticket
+// only under the trust of the clients it was made under (a resumed
+// handshake checks no client certificate): a client authenticated by the
+// test CA is not resumed by a copy that trusts only another CA — a full
+// handshake, in which its certificate is of no authority named, refused
+TEST(TlsClientAuth, ATicketOfOtherClientRootsIsAFullHandshake) {
+    Port port;
+    tls::config server = server_config();
+    server.client_auth = tls::client_auth::require;
+    server.client_roots = pool_of("ca");
+    tls::config client = client_config();
+    client.identities = {identity_of("client_ecdsa")};
+    client.session_cache = tls::session_cache();
+    auto [t, s] = exchange(port, server, client);
+    ASSERT_TRUE(s.ok) << s.error;
+    ASSERT_EQ(client.session_cache->size(), 1u);
+    tls::config other = server;   // the same ticket keys
+    other.client_roots = pool_of("other_ca");
+    auto [u, v] = exchange(port, other, client);
+    EXPECT_FALSE(v.ok);
+    EXPECT_FALSE(v.resumed);
+    // the original still resumes a ticket of its own
+    auto [w, x] = exchange(port, server, client);
+    ASSERT_TRUE(x.ok) << x.error;
+    EXPECT_FALSE(x.resumed);   // the ticket was offered once, to the copy: a full handshake
+    auto [y, z] = exchange(port, server, client);
+    ASSERT_TRUE(z.ok) << z.error;
+    EXPECT_TRUE(z.resumed);
+}
+
+// The same for the check of revocation: a ticket made with revocation off
+// is not resumed by a copy that checks (a resumed handshake checks no
+// revocation): staple_only, a full handshake that takes the chain without
+// a staple; hard_fail, a full handshake that refuses it (the test client's
+// certificate names no responder and no CRL)
+TEST(TlsClientAuth, ATicketOfAnotherRevocationModeIsAFullHandshake) {
+    Port port;
+    tls::config server = server_config();
+    server.client_auth = tls::client_auth::require;
+    server.client_roots = pool_of("ca");
+    tls::config client = client_config();
+    client.identities = {identity_of("client_ecdsa")};
+    client.session_cache = tls::session_cache();
+    auto [t, s] = exchange(port, server, client);
+    ASSERT_TRUE(s.ok) << s.error;
+    tls::config stapled = server;   // the same ticket keys
+    stapled.revocation = tls::revocation_mode::staple_only;
+    auto [u, v] = exchange(port, stapled, client);
+    ASSERT_TRUE(v.ok) << v.error;
+    EXPECT_FALSE(v.resumed);
+    tls::config hard = server;
+    hard.revocation = tls::revocation_mode::hard_fail;
+    auto [w, x] = exchange(port, hard, client);   // the ticket of the staple_only copy's handshake
+    EXPECT_FALSE(x.ok);
+    EXPECT_FALSE(x.resumed);
+    (void)exchange(port, server, client);   // a full handshake: a ticket of revocation off again
+    auto [y, z] = exchange(port, hard, client);
+    EXPECT_FALSE(z.ok);
+    EXPECT_FALSE(z.resumed);
+}
+
 // A session made without a client certificate is not resumed where one is
 // now required: a full handshake, which asks for it
 TEST(TlsClientAuth, ASessionWithoutAChainWhereOneIsRequired) {
@@ -625,7 +811,7 @@ TEST(TlsClientAuth, TheListenersHandshakeDropsAClientWithout) {
         auto c = l->accept();
         if (c) {
             auto st = tls::state_of(*c);
-            seen = st && !st->peer_certificates.empty() ? std::string(st->peer_certificates[0].subject().common_name().view()) : "none";
+            seen = st && !st->peer_certificates.empty() ? std::string(st->peer_certificates[0].subject().common_name().as_string_view()) : "none";
             (void)c->write(sgcl::string("reply\n"));
             byte buf[64];
             (void)c->read(buf);

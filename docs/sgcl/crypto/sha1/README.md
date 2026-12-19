@@ -3,10 +3,14 @@
 # sgcl::crypto::sha1
 
 ```cpp
-#include "sgcl/crypto/sha1.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/sha1.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto {
-    class sha1;
+    class sha1
+    : public hash::mixin::hasher<sha1> {
+    public:
+        using families = sgcl::families<hash::family::hasher>;
+    };
 }
 ```
 
@@ -25,9 +29,12 @@ takes bytes and text, `value()` is the digest as an `array<byte, 20>` and the ha
 ## Rules
 
 - **The shape of a hasher** of the [hash module](../../hash/README.md), as [sha256](../sha256/README.md) has it: a
-  `crypto::sha1` goes wherever a `hash::req::hasher` is asked for.
+  `crypto::sha1` declares [hash::family::hasher](../../hash/family/hasher.md) and goes wherever a function over any hasher takes one.
 - **A copy is a branch.** A hasher is the five chaining words, a block's buffer and the length, about 100 bytes,
   trivially copyable and nothing for the collector, so it lives anywhere a plain struct does.
+- **A secret hashed here is left behind**, as [sha256](../sha256/README.md) says: neither the state nor the copy
+  `value()` finishes on the stack is zeroed, and [secure_zero](../secure_zero.md) reaches only the first; the forms made
+  for a secret are [hmac](../hmac/README.md), [hkdf](../hkdf/README.md) and [pbkdf2](../pbkdf2/README.md).
 - **HMAC-SHA-1 is not broken** by SHA-1's collisions: an HMAC needs the digest to be a pseudorandom function, which is
   another property. What cannot be trusted is a digest standing alone for its data where someone could have prepared
   two.
@@ -57,32 +64,33 @@ takes bytes and text, `value()` is the digest as an `array<byte, 20>` and the ha
 | [digest](digest.md) | the same bytes, under the name every hasher has |
 | [reset](reset.md) | as new |
 
-#### From mixin::hasher
+#### From hash::mixin::hasher
 
 The forms every hasher has ([hash::mixin::hasher](../../hash/mixin/hasher/README.md)).
 
 | Function | Description |
 |---|---|
-| `update` | text (a `string`, a text slice, a literal, a C string, a `std::string_view`), a digest, a `std::span` of bytes |
-| `of` | the digest of data in one call (static) |
-| `copy_from`, `async_copy_from` | a stream read to its end into the hasher |
-| `of_file`, `async_of_file` | the digest of a whole file, or the file's error (static) |
+| [update](../../hash/mixin/hasher/update.md) | text (a `string`, a text slice, a literal, a C string, a `std::string_view`), a digest, a `span<byte>` |
+| [of](../../hash/mixin/hasher/of.md) | the digest of data in one call (static) |
+| [copy_from, async_copy_from](../../hash/mixin/hasher/copy_from.md) | a stream read to its end into the hasher |
+| [of_file, async_of_file](../../hash/mixin/hasher/of_file.md) | the digest of a whole file, or the file's error (static) |
 
 ## Complexity
 
 Linear in the bytes hashed, one compression a block of 64. On arm64 the blocks go through the SHA-1 instructions of
 ARMv8 (`SHA1C`, `SHA1P`, `SHA1M`, `SHA1H`, `SHA1SU0`, `SHA1SU1`), chosen as for [sha256](../sha256/README.md#complexity)
-(`FEAT_SHA1`, `HWCAP_SHA1`); plain C++ elsewhere and with `SGCL_CRYPTO_PORTABLE`.
+(`FEAT_SHA1`, `HWCAP_SHA1`); on x86-64 SHA-NI, or the message schedule four words a vector where the processor has
+AVX2 but not SHA-NI; plain C++ elsewhere and with `SGCL_CRYPTO_PORTABLE`.
 
 ## Example
 
 The program prints what `git hash-object` prints for a file holding `hello`.
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 #include <array>
 
@@ -110,4 +118,5 @@ ce013625030ba8dba906f756967f9e9ca394464a
 - [sha256](../sha256/README.md), [sha512](../sha512/README.md), [sha3_256](../sha3_256/README.md): the digests a new design takes
 - [hmac](../hmac/README.md), [pbkdf2](../pbkdf2/README.md): where SHA-1 is still named
 - [hash::mixin::hasher](../../hash/mixin/hasher/README.md): the shape every hasher shares
+- [hash::family::hasher](../../hash/family/hasher.md): the family it declares
 - [The module](../README.md)

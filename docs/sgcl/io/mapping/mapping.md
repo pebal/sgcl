@@ -6,8 +6,9 @@
 mapping() noexcept = default;
 ```
 
-Makes an empty handle, which holds no mapping (`!m`). The handle of a mapped file is made by [map](../map.md); the
-copy and the assignment are the implicit ones, which copy the word, and the copies are the same mapping.
+Makes an empty handle, which holds no mapping (`!m`): `operator bool` and `==` work on it, and every other operation
+throws `std::logic_error`. The handle of a mapped file is made by [map](../map.md); the copy and the assignment are
+the implicit ones, which copy the word, and the copies are the same mapping.
 
 ## Parameters
 
@@ -24,13 +25,13 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     io::mapping none;
-    (void)io::write_file("data.txt", string("data"));
+    io::write_file("data.txt", string("data"));
     io::mapping m = io::map("data.txt");
     io::mapping copy = m;
     println("{} {} {}", bool(none), bool(m), copy == m);

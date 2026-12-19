@@ -9,7 +9,8 @@ async::task<expected<string, error>> async_output() noexcept;    // (2)
 
 Runs the child with its standard output captured and returns what it wrote, Go's `Cmd.Output`. When `err` is empty,
 the standard error is captured too, into `captured_err`, for the message of a failure (Go's `ExitError.Stderr`).
-`out` must be empty, and the command not started.
+`out` must be empty, and the command not started. After the call `out` (and `err` when it was empty) is empty
+again: the command keeps only the string returned and `captured_err`, not the buffer the output was gathered in.
 
 1. Waits on the calling thread.
 2. The same as a task, the end of the child waited for on the [reactor](../../async/exited.md): twenty children
@@ -38,7 +39,7 @@ The time of the child, plus linear in what it writes.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -68,8 +69,8 @@ cat: no-such-file: No such file or directory
 Several children at once, from a task.
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

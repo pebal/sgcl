@@ -3,7 +3,7 @@
 # sgcl::net::http::csrf::tokens
 
 ```cpp
-#include "sgcl/net/http/csrf.h"   // or "sgcl/net/http.h"
+#include <sgcl/net/http/csrf.h>   // or <sgcl/net/http.h>
 
 namespace sgcl::net::http {
     class csrf {
@@ -30,8 +30,8 @@ mode. A token is what [csrf::token](csrf/token.md) gave the page the request cam
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 

@@ -40,13 +40,13 @@ are, the move noexcept for `vector` and `deque` with the function objects of `st
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    priority_queue<int> a(std::less<int>(), vector{3, 8, 5});
+    priority_queue<int> a(less<int>(), vector{3, 8, 5});
     priority_queue<int> b;
     b = a;
     b.pop();

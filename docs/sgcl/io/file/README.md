@@ -3,24 +3,30 @@
 # sgcl::io::file
 
 ```cpp
-#include "sgcl/io/file.h"   // or "sgcl/io.h"
+#include <sgcl/io/file.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
-    class file final : public mixin::reader<file>, public mixin::writer<file>,
-                       public mixin::seeker<file>;
+    class file final
+    : public mixin::reader<file>
+    , public mixin::seeker<file>
+    , public mixin::writer<file> {
+    public:
+        using families = sgcl::families<family::closer, family::reader, family::reader_at,
+                                        family::seeker, family::writer, family::writer_at>;
+    };
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
-`sgcl::io::file` is one class for every descriptor — a regular file, a pipe, a terminal, later a socket — a stream
-with a position. A read or a write is the system call on the descriptor. The asynchronous form of an operation goes
-one of two ways, chosen when the file is made: a regular file's (and a terminal's) runs the call on the
-[blocking pool](../../async/spawn_blocking.md), a disk having no readiness to wait for; a non-blocking descriptor's (a pipe
-from [pipe](../pipe.md), a socket) waits for readiness on the [reactor](../../async/readable.md) and makes the call when it
-will not block, and the synchronous form on such a descriptor polls instead. [read_at](read_at.md) and
-[write_at](write_at.md) are `pread` and `pwrite`: the position given, the file's own untouched, so that tasks
-share a file without a seek between them.
+`sgcl::io::file` is one class for every descriptor — a regular file, a pipe, a terminal, later a socket — a stream with
+a position. A read or a write is the system call on the descriptor. The asynchronous form of an operation goes one of
+two ways, chosen when the file is made: a regular file's (and a terminal's, and on macOS a FIFO's) runs the call on the
+[blocking pool](../../async/spawn_blocking.md), a disk having no readiness to wait for; a non-blocking descriptor's (a
+pipe from [pipe](../pipe.md), a socket) waits for readiness on the [reactor](../../async/readable.md) and makes the call
+when it will not block, and the synchronous form on such a descriptor polls instead. [read_at](read_at.md) and
+[write_at](write_at.md) are `pread` and `pwrite`: the position given, the file's own untouched, so that tasks share a
+file without a seek between them.
 
 A `file` is a handle of one word, a `tracked_ptr` to the object inside, as a [string](../../core/string/README.md) is: a copy
 is the same file (one descriptor, one position), and passed by value into a task it keeps the file alive for as
@@ -41,25 +47,44 @@ pool for a regular file and by the reactor for a pipe or a socket.
 ## Rules
 
 - Made by [open](../open.md), [create](../create.md), [temp_file](../temp_file.md), [from_fd](../from_fd.md),
-  [pipe](../pipe.md) and their `async_` forms: a handle, which every function of io takes as a reader, a writer, a
-  closer and a seeker ([req::reader](../req/reader.md), [req::writer](../req/writer.md), [req::closer](../req/closer.md),
-  [req::seeker](../req/seeker.md)). A `file` made by its default constructor holds none (`!f`); an operation on it is
-  a contract violation.
-- A stream made of a file (`io::reader in = f;`, [reader](../reader/README.md), [writer](../writer/README.md)) holds the file itself,
-  not the handle: the handle may go first.
-- [close](close.md) from any thread or task ends the file: no operation starts after it, and an operation
-  waiting in `read` or `write` wakes to `errc::closed`. The descriptor is released by `close()` or, failing that,
-  by the destructor on the collector's thread after the sweep that finds the file dead — later than the last use.
-  A file that is done is closed; `close()` reports what the deferred one could not.
+  [pipe](../pipe.md) and their `async_` forms: a handle, which declares every family of a file
+  ([the families of io](../family/README.md): a reader, a writer, a closer, a seeker, read and written at positions)
+  and which every function of io takes as any of them. A `file` made by its default constructor holds none (`!f`),
+  nor does a copy of one: `operator bool` and `==` work on it, and every other operation throws `std::logic_error`
+  at the call, an async form before its task is made.
+- A value made of a file (`io::reader in = f;`, [reader](../reader/README.md), [writer](../writer/README.md),
+  [stream](../stream/README.md), [random_source](../random_source/README.md)) binds the file's state, not the
+  handle: the handle may go first.
+- [close](close.md) from any thread or task ends the file: no operation starts after it, and an operation waiting for
+  readiness on the reactor in `read` or `write` wakes to `errc::closed`; one waiting in its system call (a terminal, on
+  macOS a FIFO from [open](../open.md)) is not interrupted and ends when data, the end of file or the other end's close
+  comes; one of a FIFO or pipe given non-blocking to `from_fd` on macOS, which waits at most 100 ms between tries, ends
+  with `errc::closed` within 100 ms, until it is given to a child process ([command](../command/README.md)), which
+  puts it in blocking mode. The descriptor is released by `close()` or, failing that, by the destructor on the
+  collector's thread after the sweep that finds the file dead — later than the last use. A file that is done is closed;
+  `close()` reports what the deferred one could not.
 - [from_fd](../from_fd.md) leaves the descriptor's flags as they are: one that is non-blocking already is served by the
-  reactor, any other by the pool. [open](../open.md) makes a FIFO or a device non-blocking; [pipe](../pipe.md) makes both
-  ends so.
-- An async read or write that runs on the blocking pool (a regular file, `read_at`, `write_at`) and is given a
-  slice without an owner goes through a managed block: the data to write is copied into it before the operation
-  starts, the bytes read are copied back from it when the task resumes. The pool's thread may go on after the frame
-  of a task let go of, and it never touches plain memory that died with that frame. A slice with an owner (a
-  `string`, a `vector`, a [buffer](../buffer/README.md), any type of the library) is used as it is, with no copy: give one.
+  reactor, any other by the pool; on macOS a non-blocking FIFO or pipe by the pool, its calls waiting in the call
+  (macOS does not report a FIFO's readiness in full). [open](../open.md) makes a device non-blocking, and a FIFO on a
+  system other than macOS; [pipe](../pipe.md) makes both ends so.
+- An async read or write that runs on the blocking pool (a regular file, `read_at`, `write_at`) uses the slice
+  where it lies, with no copy. The pool's thread may go on after the frame of a task let go of, and the slice holds
+  its owner (a `string`, a `vector`, a [buffer](../buffer/README.md), any type of the library), so the memory lives
+  as long.
 - One task or thread at a time on the position; `read_at` and `write_at` from any number.
+
+## How it works
+
+Every operation reaches the state through the handle's one word, and its test for an empty handle is one comparison of
+that word with null, on the word the call loads anyway. The throw is a call out of line, which an operation on a
+handle that holds a file never makes: measured on [read](read.md) and [write](write.md) of
+4 KB, neither is slower for the test.
+
+A read or a write gives one system call at most `INT_MAX` bytes (0x7ffff000 on Linux), which macOS refuses past with
+`EINVAL` and Linux cuts to: [read](read.md) and [read_at](read_at.md) of a file the system reads return at most that
+many, as a read that returns fewer than asked (a file on a [simulated disk](../simulated_disk/README.md) has no such
+cap); [write](write.md), [write_at](write_at.md) and [read_full](../mixin/reader/read_full.md) make as many calls as
+they need. The cap is one comparison a call.
 
 ## Member functions
 
@@ -83,6 +108,7 @@ pool for a regular file and by the reactor for a pipe or a socket.
 | Function | Description |
 |---|---|
 | [seek](seek.md) | moves the position (`lseek`) |
+| [stream_size, size](stream_size.md) | the size of the file (`fstat`), the position kept |
 
 #### File operations
 
@@ -90,7 +116,10 @@ pool for a regular file and by the reactor for a pipe or a socket.
 |---|---|
 | [close](close.md) | ends the file and gives the descriptor back |
 | [is_closed](is_closed.md) | checks whether the file was closed |
-| [sync, async_sync](sync.md) | waits until what was written reaches the disk (`fsync`) |
+| [sync, async_sync](sync.md) | waits until what was written is on the medium (`F_FULLFSYNC` on macOS, `fsync`) |
+| [sync_data, async_sync_data](sync_data.md) | waits until the data is on the medium (`fdatasync`, `F_FULLFSYNC` on macOS) |
+| [barrier, async_barrier](barrier.md) | orders the writes: those before it reach the medium first, with no wait (`F_BARRIERFSYNC`) |
+| [allocate, async_allocate](allocate.md) | reserves the blocks of a size, the file made at least that long |
 | [truncate, async_truncate](truncate.md) | changes the size of the file (`ftruncate`) |
 | [stat](stat.md) | what is known of the file (`fstat`) |
 | [chmod, async_chmod](chmod.md) | changes the permissions of the file (`fchmod`) |
@@ -105,9 +134,10 @@ pool for a regular file and by the reactor for a pipe or a socket.
 | [is_nonblocking](is_nonblocking.md) | checks whether the async operations wait on the reactor |
 | [operator bool](operator_bool.md) | checks whether the handle holds a file |
 
-#### From mixin::reader
+#### From io::mixin::reader
 
-[mixin::reader](../mixin/reader/README.md): the algorithms of io over this file, each with its `async_` form.
+[mixin::reader](../mixin/reader/README.md): the algorithms of io over this file, each with its `async_` form, over
+a value of the file's state.
 
 | Function | Description |
 |---|---|
@@ -116,7 +146,17 @@ pool for a regular file and by the reactor for a pipe or a socket.
 | [read_all_text, async_read_all_text](../mixin/reader/read_all_text.md) | reads to the end, into a `string` |
 | [copy_to, async_copy_to](../mixin/reader/copy_to.md) | copies everything to the end into a writer |
 
-#### From mixin::writer
+#### From io::mixin::seeker
+
+[mixin::seeker](../mixin/seeker/README.md), over [seek](seek.md); its `stream_size` is hidden by the file's own,
+by `fstat`.
+
+| Function | Description |
+|---|---|
+| [tell](../mixin/seeker/tell.md) | the position |
+| [rewind](../mixin/seeker/rewind.md) | moves the position to the beginning |
+
+#### From io::mixin::writer
 
 [mixin::writer](../mixin/writer/README.md): the overloads of `write` and `async_write` beside the file's own.
 
@@ -124,16 +164,6 @@ pool for a regular file and by the reactor for a pipe or a socket.
 |---|---|
 | [write, async_write](../mixin/writer/write.md) | writes a text (a `string`, a slice of one, a literal, a `std::string_view`) or one byte |
 | [copy_from, async_copy_from](../mixin/writer/copy_from.md) | copies everything from a reader to its end into the file |
-
-#### From mixin::seeker
-
-[mixin::seeker](../mixin/seeker/README.md), over [seek](seek.md).
-
-| Function | Description |
-|---|---|
-| [tell](../mixin/seeker/tell.md) | the position |
-| [size](../mixin/seeker/size.md) | the size, the position kept |
-| [rewind](../mixin/seeker/rewind.md) | moves the position to the beginning |
 
 ## Non-member functions
 
@@ -144,8 +174,8 @@ pool for a regular file and by the reactor for a pipe or a socket.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -158,14 +188,16 @@ async::task<expected<size_t, io::error>> roundtrip(string src, string dst) {
     if (!out) co_return unexpected(out.error());
     auto n = co_await in->async_copy_to(*out);  // reads and writes on the blocking pool
     if (!n) co_return n;
-    out->close();  // a file's close never waits
+    // a file's close never waits
+    if (auto done = out->close(); !done) println("{}", done.error().message());
 
     auto ends = io::pipe();  // a pipe: both ends on the reactor
     if (!ends) co_return unexpected(ends.error());
     async::go([sending = ends->write, dst]() -> async::task<> {
         auto data = co_await io::async_read_file(dst);
         if (data) co_await sending.async_write(data);
-        sending.close();  // the reader sees the end
+        // the reader sees the end
+        if (auto done = sending.close(); !done) println("{}", done.error().message());
     });
     auto back = co_await ends->read.async_read_all();  // suspended until the writer is done
     if (!back) co_return unexpected(back.error());
@@ -202,8 +234,8 @@ open missing.txt: No such file or directory
   file system's side
 - [map](../map.md): a file mapped into memory
 - [spawn_blocking](../../async/spawn_blocking.md), [reactor](../../async/readable.md): where the async forms wait
-- `tests/io/rooted.cpp`: `rooted<io::file>` from `open` and from a handle (a copy of it, the same state), from an
-  `expected` holding an error (the exception), `rooted<io::buffered_reader>` made in place, `rooted<io::buffer>` in
+- `tests/io/box.cpp`: `box<io::file>` from `open` and from a handle (a copy of it, the same state), from an
+  `expected` holding an error (the exception), `box<io::buffered_reader>` made in place, `box<io::buffer>` in
   a `std::vector` and in a global through collections.
 - `tests/io/file.cpp`: create/write/read, the flags, `seek`/`read_at`/`truncate`/`stat`, a buffered file,
   `temp_file`, a pipe read by polling, the pool and the reactor from a task, a writer blocked by a full pipe, a file

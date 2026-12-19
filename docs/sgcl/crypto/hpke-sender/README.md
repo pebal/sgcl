@@ -3,7 +3,7 @@
 # sgcl::crypto::hpke::sender
 
 ```cpp
-#include "sgcl/crypto/hpke.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/hpke.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::hpke {
     class sender;
@@ -36,17 +36,17 @@ can export too. Go's `hpke.Sender`.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     auto key = crypto::hpke::private_key::generate(crypto::hpke::kem::dhkem_x25519);
-    auto s = crypto::hpke::sender::setup(key.public_key(), {}, "chat");
-    auto first = s->seal("hello");
-    auto second = s->seal("again");
-    auto r = crypto::hpke::recipient::setup(s->enc(), key, {}, "chat");
+    auto s = crypto::hpke::sender::setup(key.public_key(), {}, string("chat").as_span());
+    auto first = s->seal(string("hello").as_span());
+    auto second = s->seal(string("again").as_span());
+    auto r = crypto::hpke::recipient::setup(s->enc(), key, {}, string("chat").as_span());
     println("{}", string(r->open(first).value()));
     println("{}", string(r->open(second).value()));
 }

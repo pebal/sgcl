@@ -3,13 +3,16 @@
 # sgcl::net::pop3::server::serve_tls, async_serve_tls
 
 ```cpp
-expected<void, io::error> serve_tls(const string& address, const net::tls::config& c) const;
-async::task<expected<void, io::error>> async_serve_tls(const string& address, const net::tls::config& c) const noexcept;
+expected<void, io::error> serve_tls(const string& address, const net::tls::config& c) const;    // (1), from net::mixin::server
+async::task<expected<void, io::error>> async_serve_tls(const string& address,                   // (2)
+                                                       const net::tls::config& c) const;
 ```
 
 Listens with TLS from the first byte (pop3s, port 995, RFC 8314) with the config, and serves as [serve](serve.md) does.
 
 `serve_tls` blocks the calling thread; a task awaits `async_serve_tls`.
+
+(1) comes from [net::mixin::server](../../mixin/server/serve_tls.md), the form for a thread: (2) waited for.
 
 ## Parameters
 
@@ -28,18 +31,19 @@ Each connection a task, a TLS handshake each.
 
 ## Exceptions
 
-- `serve_tls`: `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- `async_serve_tls`: none.
+- (1) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
+- `std::invalid_argument`, with the message `sgcl::net::pop3::server: an empty backend`, when the field `backend` is
+  empty (made of a null pointer): at the call, before a task is made or an address listened on.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
-#include "sgcl/net/imap.h"
-#include "sgcl/net/pop3.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
+#include <sgcl/net/imap.h>
+#include <sgcl/net/pop3.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

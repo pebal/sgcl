@@ -3,7 +3,7 @@
 # sgcl::net::dns::svc_param
 
 ```cpp
-#include "sgcl/net/dns.h"   // or "sgcl/net.h"
+#include <sgcl/net/dns.h>   // or <sgcl/net.h>
 
 namespace sgcl::net {
     struct dns {
@@ -17,7 +17,7 @@ namespace sgcl::net {
 }
 ```
 
-**Requires [rooted](../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::dns::svc_param` is a SvcParam of an HTTPS or SVCB record (RFC 9460) of a key [svcb](dns-svcb.md) has no
 field for: its key and its value's bytes as the record holds them. The keys with fields (0 to 7) never come here;
@@ -34,8 +34,8 @@ so a program can read a key the library does not know yet. A plain struct, compa
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

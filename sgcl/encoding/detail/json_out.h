@@ -5,12 +5,14 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "json_number.h"
-#include "json_text.h"
-#include "../error.h"
-#include "../../core/aliases.h"
-#include "../../core/detail/bytes.h"
-#include "../../core/detail/os.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/detail/json_number.h>
+#include <sgcl/encoding/detail/json_text.h>
+#include <sgcl/encoding/detail/element_block.h>
+#include <sgcl/encoding/detail/text_block.h>
+#include <sgcl/encoding/error.h>
+#include <sgcl/core/detail/os.h>
 
 #include <cmath>
 #include <cstdint>
@@ -18,207 +20,23 @@
 #include <memory>
 #include <string>
 #include <string_view>
-#include <vector>
+#include <utility>
 
-namespace sgcl::detail {}
+namespace sgcl::inline v1::detail {}
 
-namespace sgcl::encoding::detail {
+namespace sgcl::inline v1::encoding::detail {
     using namespace sgcl::detail;
-    // The characters JsonOut writes: a block that doubles, every append
-    // one comparison and a copy the compiler writes in place. A
-    // std::string took a call into the library for each of the few
-    // characters a value is made of (a quote, a comma, a colon) and
-    // zeroed what it grew by; stringify of ten thousand records spent a
-    // fifth of its time there.
-    //
-    // A limit on the length (json::to_string and stringify: a string's)
-    // is weighed where the block grows, the only place the text can pass
-    // it: a growth past it lets the text go and stops the writing
-    // (stopped(), over()), so the appends themselves weigh nothing. The
-    // writing's own mistakes stop it through the same flag (JsonOut::fail).
-    class JsonText {
-    public:
-        SGCL_INLINE_HOT const char* data() const noexcept {
-            return _data.get();
-        }
-
-        SGCL_INLINE_HOT size_t size() const noexcept {
-            return _size;
-        }
-
-        SGCL_INLINE_HOT bool empty() const noexcept {
-            return !_size;
-        }
-
-        SGCL_INLINE_HOT void clear() noexcept {
-            _size = 0;
-        }
-
-        // Back to the first n characters (n <= size())
-        SGCL_INLINE_HOT void truncate(size_t n) noexcept {
-            _size = n;
-        }
-
-        SGCL_INLINE_HOT std::string_view view() const noexcept {
-            return std::string_view(_data.get(), _size);
-        }
-
-        SGCL_INLINE_HOT void push_back(char c) noexcept {
-            if (_size == _capacity) [[unlikely]] {
-                _grow(1);
-            }
-            _data[_size++] = c;
-        }
-
-        // A few bytes (a number, a key, a word of a string) copied by words
-        // that overlap (copy_bytes), not by a call of memcpy
-        SGCL_INLINE_HOT void append(const char* p, size_t n) noexcept {
-            if (n > _capacity - _size) [[unlikely]] {
-                _grow(n);
-            }
-            copy_bytes(_data.get() + _size, p, n);
-            _size += n;
-        }
-
-        // A string of up to 64 bytes quoted in one pass when none of its
-        // bytes is to be escaped (nor, with escape_html, is < > or &):
-        // copied and tested together, with no branch per byte; false, and
-        // nothing written, otherwise — write_string's loop takes it then.
-        // The keys and most values of a record are such strings.
-        bool quoted_plain(std::string_view s, bool escape_html) noexcept {
-            const size_t n = s.size();
-            if (n > 64) {
-                return false;
-            }
-            if (n + 2 > _capacity - _size) [[unlikely]] {
-                _grow(n + 2);
-            }
-            char* d = _data.get() + _size;
-            const auto* p = reinterpret_cast<const unsigned char*>(s.data());
-            uint8_t odd = 0;   // a byte and not a bool: a bool's | keeps the loop from being vectorized
-            if (escape_html) {
-                for (size_t i = 0; i < n; ++i) {
-                    unsigned char c = p[i];
-                    d[i + 1] = char(c);
-                    odd |= uint8_t(c == '"') | uint8_t(c == '\\') | uint8_t(c < 0x20) | uint8_t(c >> 7) | uint8_t(c == '<')
-                        | uint8_t(c == '>') | uint8_t(c == '&');
-                }
-            } else {
-                for (size_t i = 0; i < n; ++i) {
-                    unsigned char c = p[i];
-                    d[i + 1] = char(c);
-                    odd |= uint8_t(c == '"') | uint8_t(c == '\\') | uint8_t(c < 0x20) | uint8_t(c >> 7);
-                }
-            }
-            if (odd) {
-                return false;
-            }
-            d[0] = '"';
-            d[n + 1] = '"';
-            _size += n + 2;
-            return true;
-        }
-
-        SGCL_INLINE_HOT void append(std::string_view s) noexcept {
-            append(s.data(), s.size());
-        }
-
-        SGCL_INLINE_HOT void append(size_t n, char c) noexcept {
-            if (n > _capacity - _size) [[unlikely]] {
-                _grow(n);
-            }
-            // memset, not fill_bytes (notes 384, 393): through fill_bytes
-            // json::pretty wrote the three nativejson corpora 1.7-12.6%
-            // faster, but an indentation of 128-256 bytes 4-7% slower with
-            // every block aligned alike: fill_bytes's own path lost to libc there
-            // (before 444; the remaining memsets wait for DESIGN 442)
-            std::memset(_data.get() + _size, c, n);
-            _size += n;
-        }
-
-        SGCL_INLINE_HOT JsonText& operator+=(char c) noexcept {
-            push_back(c);
-            return *this;
-        }
-
-        // A block lent to the text (JsonLent), empty; and the block given
-        // back out of it, with its capacity
-        SGCL_INLINE_HOT void lend(std::unique_ptr<char[]> block, size_t capacity) noexcept {
-            _data = std::move(block);
-            _capacity = capacity;
-            _size = 0;
-        }
-
-        SGCL_INLINE_HOT std::unique_ptr<char[]> give_back(size_t& capacity) noexcept {
-            capacity = _capacity;
-            _capacity = 0;
-            _size = 0;
-            return std::move(_data);
-        }
-
-        // The longest the text may grow; past it the text is let go and
-        // the writing stops
-        SGCL_INLINE_HOT void limit(size_t n) noexcept {
-            _limit = n;
-        }
-
-        // Whether the writing stopped: at a mistake of its own (stop()) or
-        // at a growth past the limit (then over() too)
-        SGCL_INLINE_HOT bool stopped() const noexcept {
-            return _stopped;
-        }
-
-        SGCL_INLINE_HOT void stop() noexcept {
-            _stopped = true;
-        }
-
-        SGCL_INLINE_HOT bool over() const noexcept {
-            return _over;
-        }
-
-        SGCL_INLINE_HOT JsonText& operator+=(std::string_view s) noexcept {
-            append(s);
-            return *this;
-        }
-
-    private:
-        void _grow(size_t n) noexcept {
-            if (n > _limit - _size) [[unlikely]] {
-                if (_past_limit(n)) {
-                    return;
-                }
-            }
-            // never past the limit, so that no append within the block
-            // passes it unweighed
-            size_t capacity = std::max(std::min(std::max(_capacity * 2, size_t(256)), _limit), _size + n);
-            auto more = std::make_unique_for_overwrite<char[]>(capacity);
-            if (_size) {
-                // memcpy, not copy_bytes (note 313): a growth, once per
-                // doubling, and copy_bytes inlined here grew _grow by 148
-                // bytes, which moved the writer's hot functions after it
-                // and cost stringify 0.6%
-                std::memcpy(more.get(), _data.get(), _size);
-            }
-            _data = std::move(more);
-            _capacity = capacity;
-        }
-
-        // A write of n past the limit: the text is let go and the writing
-        // stops; true when the block holds the write in hand from its start
-        SGCL_COLD bool _past_limit(size_t n) noexcept {
-            _over = true;
-            _stopped = true;
-            _size = 0;
-            return n <= _capacity;
-        }
-
-        std::unique_ptr<char[]> _data;
-        size_t _size = 0;
-        size_t _capacity = 0;
-        size_t _limit = SIZE_MAX;
-        bool _stopped = false;
-        bool _over = false;
-    };
+    // A compact text of one value, as JsonOut writes it with no indent and
+    // no escape_html, laid out as JsonOut writes it with `indent` and
+    // `escape_html`, its lines inside indented as at `base` levels: a
+    // value written once, compact, and put into a text of another layout
+    // (a hashed set's element, sorted by its compact text). Linear in the
+    // text: written twice instead, an element holding such a set wrote it
+    // twice at every level of the nesting (2^depth). Into the text itself,
+    // whose growth weighs its limit: an indented element grows with the
+    // square of its depth, and laid out aside it passed the limit unweighed
+    // (gigabytes before the length_error); the layout stops with the text.
+    SGCL_API void json_relayout(TextBlock& out, std::string_view t, size_t base, uint8_t indent, bool escape_html) noexcept;
 
     // The text of JSON as it is written, piece by piece: the punctuation,
     // the indentation and the commas follow from the structure, which is
@@ -226,7 +44,8 @@ namespace sgcl::encoding::detail {
     // object, a value where a key belongs). A text with nothing to write
     // into but itself: json::to_string, stringify and json::writer (which
     // hands the text to its stream) are all this. The first mistake is
-    // kept and the rest of the calls do nothing.
+    // kept and the rest of the calls write nothing (the first of them gives
+    // the levels back).
     //
     // The layout is Go's MarshalIndent with an empty prefix: compact has
     // no space at all; with an indent, every element and member on a line
@@ -240,12 +59,30 @@ namespace sgcl::encoding::detail {
         : _indent(indent), _escape_html(escape_html), _newline_after_top(newline_after_top) {
         }
 
-        SGCL_INLINE_HOT JsonText& text() noexcept {
+        SGCL_INLINE_HOT TextBlock& text() noexcept {
             return _text;
         }
 
+        // The text and the levels in counted plain memory (TextBlock,
+        // ElementBlock; DESIGN 1418): a json::writer's state, which the
+        // collector destroys, before anything is written
+        SGCL_INLINE_HOT void make_counted() noexcept {
+            _text.make_counted();
+            _stack.make_counted();
+        }
+
+        // The two blocks into a report (counted: 2 in a writer's state, 0
+        // in one call's writing)
+        SGCL_API void report(BlockReport& r) const noexcept;
+
         SGCL_INLINE_HOT bool failed() const noexcept {
             return _text.stopped();
+        }
+
+        // The levels' room past `keep` bytes given back, the levels open
+        // kept (a writer's flush, as the text gives its room back)
+        SGCL_INLINE_HOT void shrink_keeping(size_t keep) noexcept {
+            _stack.shrink_keeping(keep);
         }
 
         SGCL_INLINE_HOT errc code() const noexcept {
@@ -260,18 +97,32 @@ namespace sgcl::encoding::detail {
             return _stack.size();
         }
 
+        // The levels given back: the writing stopped for good, its work
+        // ended (RULES 3.6 e). Called where nothing holds a level: a
+        // writer's stream failed, a writer's flush found a mistake, and the
+        // entry of every operation that finds the writing stopped (the
+        // first call after a mistake). Never inside fail(), whose callers
+        // may still hold one (DESIGN 1418, round 3)
+        SGCL_INLINE_HOT void let_go_levels() noexcept {
+            _stack.clear_keeping(0);
+        }
+
+        // The layout: the spaces of a level (0 compact), and whether '<',
+        // '>' and '&' are escaped
+        SGCL_INLINE_HOT uint8_t indent() const noexcept {
+            return _indent;
+        }
+
+        SGCL_INLINE_HOT bool escape_html() const noexcept {
+            return _escape_html;
+        }
+
         // Whether a whole value was written and nothing is open
         SGCL_INLINE_HOT bool complete() const noexcept {
             return _stack.empty() && _values > 0;
         }
 
-        void fail(errc code, std::string detail) noexcept {
-            if (!_text.stopped()) {
-                _text.stop();
-                _code = code;
-                _detail = std::move(detail);
-            }
-        }
+        SGCL_API void fail(errc code, std::string detail) noexcept;
 
         SGCL_INLINE_HOT void set_detail(std::string detail) noexcept {
             _detail = std::move(detail);
@@ -282,7 +133,7 @@ namespace sgcl::encoding::detail {
         // square of the depth (a value 100000 deep indented by 255 is
         // 1.3e12 characters), so the writing stops once the text would
         // grow past it, as at a mistake (weighed where the block grows,
-        // JsonText); too_long() then, with failed() and no code of its own
+        // TextBlock); too_long() then, with failed() and no code of its own
         SGCL_INLINE_HOT void limit(size_t n) noexcept {
             _text.limit(n);
         }
@@ -300,8 +151,8 @@ namespace sgcl::encoding::detail {
         }
 
         void end(bool object) noexcept {
-            if (_text.stopped()) {
-                return;
+            if (_text.stopped()) [[unlikely]] {
+                return let_go_levels();
             }
             if (_stack.empty() || _stack.back().object != object) {
                 fail(errc::syntax, object ? "end_object without an open object" : "end_array without an open array");
@@ -321,8 +172,8 @@ namespace sgcl::encoding::detail {
         }
 
         void key(std::string_view name) noexcept {
-            if (_text.stopped()) {
-                return;
+            if (_text.stopped()) [[unlikely]] {
+                return let_go_levels();
             }
             if (_stack.empty() || !_stack.back().object || _stack.back().after_key) {
                 fail(errc::syntax, _stack.empty() || !_stack.back().object ? "a key outside an object" : "two keys in a row");
@@ -374,6 +225,9 @@ namespace sgcl::encoding::detail {
         template<class F>
         SGCL_INLINE_HOT void floating(F v) noexcept {
             if (!std::isfinite(v)) {
+                if (_text.stopped()) {
+                    return let_go_levels();   // stopped before: as _before_value's entry
+                }
                 fail(errc::unsupported_value, std::isnan(v) ? "NaN is not a JSON number" : "an infinity is not a JSON number");
                 return;
             }
@@ -393,6 +247,10 @@ namespace sgcl::encoding::detail {
             }
         }
 
+        // A value given as its compact text (as this class writes it with
+        // no indent and no escape_html), written in this text's layout
+        SGCL_API void laid_out(std::string_view compact) noexcept;
+
         SGCL_INLINE_HOT void quoted(std::string_view s) noexcept {
             if (_before_value()) {
                 if (!_text.quoted_plain(s, _escape_html)) {
@@ -409,13 +267,19 @@ namespace sgcl::encoding::detail {
             bool after_key;
         };
 
+        // The levels kept in the object itself, before a block is made (96
+        // bytes): a value of a few levels, a writer made per record, makes
+        // none
+        static constexpr size_t InlineLevels = 32;
+
         SGCL_INLINE_HOT void _newline() noexcept {
             _text += '\n';
             _text.append(_stack.size() * _indent, ' ');
         }
 
         bool _before_value() noexcept {
-            if (_text.stopped()) {
+            if (_text.stopped()) [[unlikely]] {
+                let_go_levels();
                 return false;
             }
             if (_stack.empty()) {
@@ -455,9 +319,31 @@ namespace sgcl::encoding::detail {
             }
         }
 
-        JsonText _text;
-        std::vector<Level> _stack;
+        // The text written and not flushed: lent by the thread to to_string
+        // and stringify (plain, the call's own), counted in a json::writer's
+        // state (make_counted); what the program wrote since the last flush,
+        // a flush giving back its room past an io block (8 KiB), a failed
+        // write all of it (EncodingCountedHolders.AJsonWritersTextIsCounted,
+        // AJsonWriterLetGoOfFlushedKeepsAnIoBlock)
+        TextBlock _text;
+        // The levels open, 3 bytes each, the first 32 inline, held as the
+        // text is (ElementBlock):
+        // plain where the thread lends them with the text to to_string and
+        // stringify (JsonLent), counted in a json::writer's state. A writer
+        // that flushes as it writes keeps its text within one block of 8 KiB
+        // while the levels grow with the depth: plain and uncounted, 400
+        // json::writers 100 000 levels deep, flushed every 1 000 levels and
+        // let go of, peaked at 102.2 MB (7.0 managed, before the handles);
+        // counted plain memory, which the collector's trigger sees,
+        // 10 to 14 MB (DESIGN 1418; RULES 3.6 e, pitfall 34; bench_json
+        // letgo jsondeep; EncodingCountedHolders.AJsonWritersLevelsAreCounted)
+        ElementBlock<Level, InlineLevels> _stack;
         size_t _values = 0;
+        // plain: the words of the first mistake, set once when the writing
+        // fails and never grown by what is written — measured 23-40 B (the
+        // writer's mistakes, "/inner/v: NaN is not a JSON number" for a
+        // value two fields deep: a path as deep as the program's type)
+        // (DESIGN 873, 879)
         std::string _detail;
         uint8_t _indent;
         bool _escape_html;
@@ -477,32 +363,12 @@ namespace sgcl::encoding::detail {
     // word.
     class JsonLent {
     public:
-        explicit JsonLent(JsonOut& out) noexcept
-        : _out(out) {
-            auto& pool = _pool();
-            if (pool.count) {
-                auto& kept = pool.slots[--pool.count];
-                _out._text.lend(std::move(kept.block), kept.capacity);
-                _out._stack = std::move(kept.stack);
-                kept.capacity = 0;
-            }
-        }
+        SGCL_API explicit JsonLent(JsonOut& out) noexcept;
 
         JsonLent(const JsonLent&) = delete;
         JsonLent& operator=(const JsonLent&) = delete;
 
-        ~JsonLent() {
-            auto& pool = _pool();
-            size_t capacity = 0;
-            auto block = _out._text.give_back(capacity);
-            if (block && capacity <= KeepBytes && pool.count < KeepSlots) {
-                auto& kept = pool.slots[pool.count++];
-                kept.block = std::move(block);
-                kept.capacity = capacity;
-                _out._stack.clear();
-                kept.stack = std::move(_out._stack);
-            }
-        }
+        SGCL_API ~JsonLent();
 
     private:
         static constexpr size_t KeepBytes = size_t(64) << 10;
@@ -511,7 +377,8 @@ namespace sgcl::encoding::detail {
         struct Kept {
             std::unique_ptr<char[]> block;
             size_t capacity = 0;
-            std::vector<JsonOut::Level> stack;
+            std::unique_ptr<JsonOut::Level[]> stack;
+            size_t stack_capacity = 0;
         };
 
         struct Pool {
@@ -519,10 +386,7 @@ namespace sgcl::encoding::detail {
             size_t count = 0;
         };
 
-        static Pool& _pool() noexcept {
-            thread_local Pool pool;
-            return pool;
-        }
+        SGCL_API static Pool& _pool() noexcept;
 
         JsonOut& _out;
     };

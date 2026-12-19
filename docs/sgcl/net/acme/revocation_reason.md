@@ -3,7 +3,7 @@
 # sgcl::net::acme::revocation_reason
 
 ```cpp
-#include "sgcl/net/acme/types.h"   // or "sgcl/net/acme.h"
+#include <sgcl/net/acme/types.h>   // or <sgcl/net/acme.h>
 
 namespace sgcl::net::acme {
     enum class revocation_reason : uint8_t {
@@ -41,8 +41,8 @@ with `errc::bad_revocation_reason`. Go's `acme.CRLReasonCode`.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/acme.h"
+#include <sgcl/io.h>
+#include <sgcl/net/acme.h>
 
 using namespace sgcl;
 

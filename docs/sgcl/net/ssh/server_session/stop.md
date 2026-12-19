@@ -3,7 +3,7 @@
 # sgcl::net::ssh::server_session::stop
 
 ```cpp
-async::stop_token stop() const noexcept;
+async::stop_token stop() const;
 ```
 
 A stop token stopped when the client closes the session or the connection ends (or the server is closed): a handler that runs long, or waits on something else, watches it ([async::stop_token](../../../async/stop_token/README.md)).
@@ -22,15 +22,15 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/ssh.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/ssh.h>
+#include <sgcl/net.h>
 #include <string>
 
 using namespace sgcl;
@@ -39,7 +39,9 @@ using namespace std::chrono_literals;
 int main() {
     net::ssh::server srv;
     srv.host_keys = {net::ssh::private_key::generate()};
-    srv.check_password = [](const string& user, const string& password) { return password == "secret"; };
+    srv.check_password = [](const string& user, string_view password) {
+        return password == "secret";
+    };
     srv.handle([](net::ssh::server_session s) -> async::task<> {
         co_await s.stop().stopped();
         println("the client left");
@@ -54,7 +56,7 @@ int main() {
     net::ssh::client c = net::ssh::client::connect(l.local_endpoint().to_string(), o);
     net::ssh::session s = c.open_session();
     s.exec("wait");
-    s.close();
+    if (auto done = s.close(); !done) println("{}", done.error().message());
     async::sleep(100ms).wait();
     srv.close();
 }

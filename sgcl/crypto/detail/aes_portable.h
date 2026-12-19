@@ -5,8 +5,10 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../constant_time.h"
-#include "words.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+#include <sgcl/core/detail/os.h>
+#include <sgcl/crypto/detail/bytes.h>
+#include <sgcl/crypto/secure_zero.h>
 
 #include <array>
 #include <cstddef>
@@ -34,7 +36,7 @@
 // The key schedule uses the same S-box one byte at a time, computed with
 // masks rather than branches, and stores each round key bitsliced once,
 // repeated for the four blocks.
-namespace sgcl::crypto::detail {
+namespace sgcl::inline v1::crypto::detail {
     // --- GF(2^8) one byte at a time, for the key schedule and the tests ---
 
     // a·b modulo x^8 + x^4 + x^3 + x + 1, with masks in place of the
@@ -94,7 +96,10 @@ namespace sgcl::crypto::detail {
     }
 
     // An 8x8 matrix of bytes transposed, word k the row k: byte b of word
-    // k becomes byte k of word b
+    // k becomes byte k of word b. No wipe of its words here: on the data
+    // path they are the blocks (every call would pay for it); the key setup,
+    // which passes the round keys through it, clears the stack under it once
+    // (aes_portable_load_round_keys)
     inline void transpose_bytes8(uint64_t (&w)[8]) noexcept {
         uint64_t r[8];
         for (int b = 0; b < 8; ++b) {
@@ -111,7 +116,8 @@ namespace sgcl::crypto::detail {
 
     // 64 bytes into planes: word k (bytes 8k..8k+7) transposed as bits
     // gives, in its byte b, bit b of those eight bytes; the bytes b of the
-    // eight words are plane b
+    // eight words are plane b. Its words are not wiped either
+    // (transpose_bytes8)
     inline void bitslice(const unsigned char* in, Planes& s) noexcept {
         uint64_t w[8];
         for (int k = 0; k < 8; ++k) {
@@ -321,17 +327,7 @@ namespace sgcl::crypto::detail {
         unsigned rounds;
     };
 
-    inline void aes_portable_load_round_keys(AesPortableKey& k, const unsigned char* round_keys, unsigned rounds) noexcept {
-        k.rounds = rounds;
-        unsigned char four[64];
-        for (unsigned r = 0; r <= rounds; ++r) {
-            for (int b = 0; b < 4; ++b) {
-                std::memcpy(four + 16 * b, round_keys + 16 * r, 16);
-            }
-            bitslice(four, k.rk[r]);
-        }
-        secure_zero(four, sizeof four);
-    }
+    SGCL_API void aes_portable_load_round_keys(AesPortableKey& k, const unsigned char* round_keys, unsigned rounds) noexcept;
 
     // FIPS 197 §5.1, four blocks
     inline void aes_portable_encrypt4(const AesPortableKey& k, const unsigned char* in, unsigned char* out) noexcept {

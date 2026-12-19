@@ -5,12 +5,16 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/aliases.h"
-#include "../core/slice.h"
-#include "../core/vector.h"
-#include "detail/chacha8.h"
-#include "detail/limb.h"
-#include "detail/ziggurat.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/core/vector.h>
+#include <sgcl/math/detail/chacha8.h>
+#include <sgcl/math/detail/limb.h>
+#include <sgcl/math/detail/ziggurat.h>
 
 #include <atomic>
 #include <cmath>
@@ -18,14 +22,7 @@
 #include <cstdint>
 #include <iterator>
 #include <limits>
-#include <random>
 #include <ranges>
-#include <stdexcept>
-#include <utility>
-
-#if !defined(_WIN32)
-#include <pthread.h>
-#endif
 
 // Random numbers: what Go's math/rand/v2 is, as one type. A random is a
 // generator and its methods are the questions a program asks of one —
@@ -39,9 +36,11 @@
 // seed's eight bytes, little-endian, and 24 zeros, so Go's
 // rand.NewChaCha8 of that key draws the same Uint64s, and the same
 // Int64N, Float64, Shuffle and Perm, which are computed from them the
-// same way. The distributions are this library's own: next_normal and
-// next_exponential are ziggurats (detail/ziggurat.h) and give neither
-// Go's numbers nor the standard library's. Their tables are literals,
+// same way. The distributions are this library's own implementations:
+// next_normal and next_exponential are Marsaglia and Tsang's ziggurats
+// (detail/ziggurat.h, the tables computed from the method's equations
+// by tools/gen_ziggurat.py) and give neither Go's numbers nor the
+// standard library's. Their tables are literals,
 // so one seed gives the same numbers on every platform — which the
 // distributions of <random> do not promise — but for the rare draw
 // that falls outside the ziggurat's rectangles and goes through
@@ -54,58 +53,98 @@
 // never repeat each other, in two threads or across a fork. random(seed)
 // is the one to write down when a run has to be replayed.
 //
-// A random is a value of about 300 bytes with no pointer in it, so it
+// A random is a value of 592 bytes with no pointer in it, so it
 // goes anywhere, and is not for sharing between threads: one to a thread
 // or a task. A copy copies the stream (both draw the same numbers after).
 // It is strong as a stream, but it is not the source of keys and secrets
 // — a seed is a number and a copy repeats — that is crypto's.
-namespace sgcl::math {
+namespace sgcl::inline v1::math {
     class big_integer;
     class random;
 
     namespace detail {
-        // Bumped in the child of every fork(): a thread's generator seeded
-        // under another number seeds itself again
-        inline std::atomic<uint64_t> fork_generation{0};
-
-        inline void count_forks() noexcept {
-#if !defined(_WIN32)
-            static const bool registered = [] {
-                ::pthread_atfork(nullptr, nullptr, +[] {
-                    fork_generation.fetch_add(1, std::memory_order_relaxed);
-                });
-                return true;
-            }();
-            (void)registered;
+        // ln |Γ(x)| without the global: POSIX's lgamma writes the sign of
+        // Γ(x) to signgam, a variable of the whole process, so two threads
+        // drawing a Poisson or a binomial variate from their own randoms
+        // would race on it. The reentrant lgamma_r (Apple's libm and glibc,
+        // which declare it only under _REENTRANT or _DEFAULT_SOURCE) gives
+        // the sign through a pointer and the same value (asm-labelled;
+        // tests/math/lgamma_platform.cpp holds it against <math.h>, macOS 26.5
+        // SDK). The fallback,
+        // std::lgamma, is race-free only on MSVC's runtime, whose lgamma
+        // sets no global; MinGW-w64's libm and the BSDs write signgam
+        // there, left to the platform matrix (P30).
+#if defined(__APPLE__) || defined(__linux__)
+        extern "C" {
+#if defined(__APPLE__)
+            double sgcl_lgamma_r(double x, int* sign) noexcept __asm__("_lgamma_r");
+#else
+            double sgcl_lgamma_r(double x, int* sign) noexcept __asm__("lgamma_r");
 #endif
         }
 
+        SGCL_INLINE_HOT double log_gamma(double x) noexcept {
+            int sign;
+            return sgcl_lgamma_r(x, &sign);
+        }
+#else
+        SGCL_INLINE_HOT double log_gamma(double x) noexcept {
+            return std::lgamma(x);
+        }
+#endif
+    }
+
+    namespace detail {
+        // Bumped in the child of every fork(): a thread's generator seeded
+        // under another number seeds itself again
+        SGCL_API extern constinit std::atomic<uint64_t> fork_generation;
+
+        SGCL_API void count_forks() noexcept;
+
         // A key for a new default random: four words of the thread's own
         // ChaCha8Rand, which was keyed from the system
-        inline void fresh_key(uint64_t (&key)[4]) {
-            thread_local ChaCha8 source;
-            thread_local uint64_t seeded_in = ~uint64_t(0);
-            count_forks();
-            uint64_t generation = fork_generation.load(std::memory_order_relaxed);
-            if (seeded_in != generation) {
-                std::random_device device;
-                unsigned char bytes[32];
-                for (int i = 0; i < 32; i += 4) {
-                    auto w = uint32_t(device());
-                    for (int b = 0; b < 4; ++b) {
-                        bytes[i + b] = (unsigned char)(w >> (8 * b));
-                    }
-                }
-                source.init(bytes);
-                seeded_in = generation;
-            }
-            for (auto& w : key) {
-                w = source.take();
-            }
-        }
+        SGCL_API void fresh_key(uint64_t (&key)[4]);
 
         struct RandomAccess;
+
+        // next_poisson's constants of a mean: e^-mean for Knuth's method
+        // below 10; from 10 up, those of Hörmann's transformed rejection
+        // (PTRS, his Table 1 of 1992): the slope b and the bend a of the
+        // transformation, the bound 1/α of the density it draws, the
+        // squeeze's height vr, and ln mean. A mean of -1 is none yet
+        struct PoissonConstants {
+            // Table 1's c - mean; the squeeze keeps where 1/2 - |u| is at
+            // least SqueezeUs (|u| <= 0.43), the outer test refuses where
+            // it is below RefuseUs (|u| > 0.487); constants of the type, no
+            // storage (read by the test of the method's conditions)
+            static constexpr double Shift = 0.445;
+            static constexpr double SqueezeUs = 0.07;
+            static constexpr double RefuseUs = 0.013;
+
+            double mean = -1;
+            double limit = 0;
+            double b = 0, a = 0, bound = 0, vr = 0, log_mean = 0;
+
+            SGCL_API void set(double m) noexcept;
+        };
+
+        // next_binomial's constants of n trials of p <= 0.5: inversion's
+        // while n·p is below 10, BTRS's from there; p of -1 is none yet
+        struct BinomialConstants {
+            uint64_t n = 0;
+            double p = -1;
+            bool inversion = true;
+            double r0 = 0, s = 0;            // inversion: q^n, p/q
+            double factor[16] = {};          // inversion: P(x) / P(x - 1) for x of 1 … 15
+            double a = 0;                    // inversion: (n + 1)·p/q; BTRS: its a
+            double b = 0, c = 0, vr = 0, alpha = 0, lpq = 0, m = 0, h = 0;
+
+            SGCL_API void set(uint64_t trials, double prob) noexcept;
+        };
     }
+
+    class weighted_index;
+    class zipf;
 
     class random {
     public:
@@ -151,7 +190,7 @@ namespace sgcl::math {
         // it, which takes fewer than two draws on the average. A bound
         // within int64_t is next_int(int64_t)'s, so the same stream gives
         // the same numbers either way; zero or below is domain_error.
-        big_integer next_int(const big_integer& bound);
+        SGCL_API big_integer next_int(const big_integer& bound);
 
         // All 64 bits
         SGCL_INLINE_HOT uint64_t next_uint64() noexcept {
@@ -189,22 +228,7 @@ namespace sgcl::math {
         // The bytes filled from the stream, eight to a draw, little-endian;
         // the bytes of a last draw not wanted are dropped, so every call
         // starts on a new draw
-        void next_bytes(const slice<byte>& out) noexcept {
-            byte* p = out.data();
-            size_t n = out.size();
-            for (; n >= 8; n -= 8, p += 8) {
-                uint64_t w = _state.take();
-                for (int b = 0; b < 8; ++b) {
-                    p[b] = byte(w >> (8 * b));
-                }
-            }
-            if (n) {
-                uint64_t w = _state.take();
-                for (size_t b = 0; b < n; ++b) {
-                    p[b] = byte(w >> (8 * b));
-                }
-            }
-        }
+        SGCL_API void next_bytes(span<byte> out) noexcept;
 
         // The elements in a random order, every order as likely: Fisher
         // and Yates from the back, as Go's Shuffle, so with Go's stream
@@ -239,14 +263,57 @@ namespace sgcl::math {
         void pick(const R&&) = delete;
 
         // 0 … n - 1 in a random order, as Go's Perm
-        vector<size_t> permutation(size_t n) {
-            vector<size_t> p;
-            p.reserve(n);
-            for (size_t i = 0; i < n; ++i) {
-                p.push_back(i);
+        SGCL_API vector<size_t> permutation(size_t n);
+
+        // A Poisson variate of the mean: the number of events of a process
+        // of that rate in a unit of time. Knuth's multiplication of uniform
+        // variates below a mean of 10, Hörmann's transformed rejection with
+        // squeeze (PTRS, 1992) from 10 up, a constant number of draws on
+        // the average whatever the mean. A negative or NaN mean, or one past
+        // 2^62, is domain_error
+        SGCL_API uint64_t next_poisson(double mean);
+
+        // A binomial variate: the successes of n trials of probability p
+        // each. Inversion (a walk up the distribution from 0) while
+        // n·min(p, 1 - p) is below 10, Hörmann's transformed rejection
+        // (BTRS, 1993) from there; a constant number of draws on the
+        // average. p outside [0, 1] or NaN is domain_error
+        SGCL_API uint64_t next_binomial(uint64_t n, double p);
+
+        // An index of 0 … weights.size() - 1, each in proportion to its
+        // weight, Python's random.choices: a walk over the weights' sum, for
+        // a draw now and then; many draws from the same weights take a
+        // weighted_index (the alias method, constant time a draw). No
+        // weights, a negative, infinite or NaN one, or all of them 0 is
+        // domain_error
+        SGCL_API size_t next_weighted(span<const double> weights);
+
+        // An index drawn from the weights of the table, in constant time
+        size_t next_weighted(const weighted_index& table) noexcept;
+
+        // A Zipf variate of the distribution
+        SGCL_API uint64_t next_zipf(const zipf& z) noexcept;
+
+        // k distinct indexes of 0 … n - 1, each set as likely and in a
+        // random order, Python's random.sample(range(n), k): a partial
+        // Fisher-Yates over a permutation when k is a large part of n,
+        // Floyd's algorithm (k draws, a set of the taken) when it is not.
+        // k past n is domain_error
+        SGCL_API vector<size_t> sample(size_t n, size_t k);
+
+        // k distinct elements of the range, as Python's random.sample:
+        // copies, in a random order; k past its size is domain_error
+        template<std::ranges::random_access_range R>
+        vector<std::ranges::range_value_t<R>> sample(const R& range, size_t k) {
+            auto first = std::ranges::begin(range);
+            const size_t n = size_t(std::ranges::distance(range));
+            auto picked = sample(n, k);
+            vector<std::ranges::range_value_t<R>> out;
+            out.reserve(k);
+            for (size_t i : picked) {
+                out.push_back(*(first + std::ptrdiff_t(i)));
             }
-            shuffle(p);
-            return p;
+            return out;
         }
 
         // A uniform random bit generator of the standard library's, so
@@ -282,6 +349,9 @@ namespace sgcl::math {
             }
             return hi;
         }
+
+        // n trials of p <= 0.5
+        SGCL_API uint64_t _binomial(uint64_t n, double p) noexcept;
 
         // (0, 1), never zero, for the logarithms of the slow paths
         SGCL_INLINE_HOT double _open_unit() noexcept {
@@ -344,9 +414,104 @@ namespace sgcl::math {
         }
 
         detail::ChaCha8 _state;
+        // the constants of the last mean and of the last n and p, made
+        // when they change (as NumPy keeps its binomial's): draws of the
+        // same distribution one after another pay for the logarithms,
+        // the power and the gamma functions once
+        detail::PoissonConstants _poisson_constants;
+        detail::BinomialConstants _binomial_constants;
 
         friend struct detail::RandomAccess;
     };
+
+    // Weights made once into Walker's alias table (Vose's construction,
+    // exact in floating point to the last rounding): a draw is one index
+    // and one coin, constant time whatever the number of weights, for the
+    // many draws of a load balancer, a simulation or a test's traffic. A
+    // handle: copies share the table, which nothing changes
+    class weighted_index {
+        friend class random;
+
+    public:
+        // No weights, a negative, infinite or NaN one, or all of them 0 is
+        // domain_error
+        SGCL_API explicit weighted_index(span<const double> weights);
+
+        SGCL_INLINE_HOT size_t size() const noexcept {
+            return _s->weights.size();
+        }
+
+        // The probability of index i: its weight over their sum
+        SGCL_INLINE_HOT double probability(size_t i) const {
+            if (i >= _s->weights.size()) {
+                throw out_of_range("sgcl::math::weighted_index::probability: an index past the weights");
+            }
+            return _s->weights[i];
+        }
+
+    private:
+        // A column's probability of its own index as a fraction of 2^64
+        static uint64_t _threshold(double probability) noexcept {
+            return probability < 1 ? uint64_t(std::ldexp(probability, 64)) : UINT64_MAX;
+        }
+
+        struct State {
+            vector<double> weights;       // normalized
+            vector<uint64_t> threshold;   // of the column's own index, of 2^64
+            vector<uint32_t> alias;       // the column's other index
+        };
+
+        tracked_ptr<State> _s;
+    };
+
+    // The Zipf distribution of Go's rand.Zipf: P(k) proportional to
+    // (v + k)^-s for k of 0 … imax, s > 1 and v >= 1, sampled by Hörmann and
+    // Derflinger's rejection-inversion ("Rejection-inversion to generate
+    // variates from monotone discrete distributions", 1996): one uniform
+    // variate and one power a draw on the average, no table. The ranks of
+    // words, of web pages, of keys in a cache: a value, its constants made
+    // once
+    class zipf {
+        friend class random;
+
+    public:
+        // s <= 1, v < 1 or NaN is domain_error; parameters past double
+        // precision (more than 2^-20 of the draws could land off their
+        // rank: v too large or s too near 1 for imax) invalid_argument
+        SGCL_API zipf(double s, double v, uint64_t imax);
+
+        SGCL_INLINE_HOT double s() const noexcept {
+            return _q;
+        }
+
+        SGCL_INLINE_HOT double v() const noexcept {
+            return _v;
+        }
+
+        SGCL_INLINE_HOT uint64_t imax() const noexcept {
+            return uint64_t(_imax);
+        }
+
+    private:
+        // The hat of the rejection-inversion: h(x) = (v + x)^-q and its
+        // integral H(x) = (v + x)^e / e with e = 1 - q (negative, so H
+        // rises towards 0); a draw is uniform over H from _area_end =
+        // H(imax + 1/2) down by _area_width to H(1/2) - h(0), its inverse
+        // rounded to k, accepted at once when k - x <= _squeeze
+        double _q = 2, _v = 1, _imax = 0;
+        double _e = -1, _e_inv = -1;
+        double _area_end = 0, _area_width = 0, _squeeze = 0;
+    };
+
+    SGCL_INLINE_HOT size_t random::next_weighted(const weighted_index& table) noexcept {
+        // one draw: its product with the columns, the column in the high
+        // word, the low word uniform over the column (to n / 2^64) and
+        // compared with the column's threshold
+        const auto& s = *table._s;
+        uint64_t lo;
+        const size_t i = size_t(detail::mul_wide(_state.take(), uint64_t(s.alias.size()), lo));
+        return lo < s.threshold[i] ? i : s.alias[i];
+    }
 
     namespace detail {
         // A random over a key of 32 bytes, for the tests that check the
@@ -360,3 +525,18 @@ namespace sgcl::math {
         };
     }
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::math::random) == 592);
+    static_assert(alignof(sgcl::math::random) == 8);
+    static_assert(sizeof(sgcl::math::weighted_index) == 8);
+    static_assert(alignof(sgcl::math::weighted_index) == 8);
+    static_assert(sizeof(sgcl::math::zipf) == 64);
+    static_assert(alignof(sgcl::math::zipf) == 8);
+    static_assert(sizeof(sgcl::math::detail::ChaCha8) == 304);
+    static_assert(alignof(sgcl::math::detail::ChaCha8) == 8);
+}
+#endif
+// ABI layout end

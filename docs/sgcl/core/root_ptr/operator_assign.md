@@ -52,8 +52,8 @@ No store allocates, so two threads storing into the same `root_ptr` race on one 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

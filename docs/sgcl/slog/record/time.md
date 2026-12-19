@@ -28,9 +28,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/slog.h"
-#include "sgcl/time.h"
+#include <sgcl/io.h>
+#include <sgcl/slog.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 

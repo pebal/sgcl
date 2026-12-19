@@ -13,8 +13,8 @@
 //   parse      uuid::parse of the canonical text (Go: Parse)
 //
 // Prints nanoseconds per operation.
-#include "benchmarks/common.h"
-#include "sgcl/encoding/uuid.h"
+#include <benchmarks/common.h>
+#include <sgcl/encoding/uuid.h>
 
 #include <cstdlib>
 #include <cstring>

@@ -32,8 +32,8 @@ Calling an empty `move_only_function` is undefined: a call that may find one emp
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <utility>
 
 using namespace sgcl;

@@ -20,7 +20,8 @@ The lines held, aligned; empty when nothing was.
 
 ## Complexity
 
-Linear in the length of the text held.
+Linear in the length of the text held and of the lines it gives back, which are their columns' widths on every
+line of the block (see [align_tabs](../align_tabs.md)).
 
 ## Exceptions
 
@@ -29,8 +30,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

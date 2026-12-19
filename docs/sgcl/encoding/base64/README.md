@@ -3,43 +3,52 @@
 # sgcl::encoding::base64
 
 ```cpp
-#include "sgcl/encoding/base64.h"   // or "sgcl/encoding.h"
+#include <sgcl/encoding/base64.h>   // or <sgcl/encoding.h>
 
 namespace sgcl::encoding {
-    class base64;
+    class base64
+    : public mixin::binary_text<base64> {
+    public:
+        using families = sgcl::families<encoding::family::binary_text>;
+    };
 }
 ```
 
-`sgcl::encoding::base64` is the Base64 of [RFC 4648](https://www.rfc-editor.org/rfc/rfc4648) sections 4 and 5:
-three bytes as four characters of an alphabet of 64. A codec is a value — the alphabet, the padding or none,
-strict or lenient — with [encode](encode.md) and [decode](decode.md) as its methods. The four
-alphabets Go names are constants of the class, [standard](#member-objects), `url`, `raw_standard` and `raw_url`,
-and an alphabet of one's own is a [constructor](base64.md); `encoding::base64::standard.encode(b)` reads
+`sgcl::encoding::base64` is the Base64 of [RFC 4648](https://www.rfc-editor.org/rfc/rfc4648) sections 4 and 5: three
+bytes as four characters of an alphabet of 64. A codec is a value — the alphabet, the padding or none, strict or
+lenient — with [encode](../mixin/binary_text/encode.md) and [decode](../mixin/binary_text/decode.md) as its methods.
+The four alphabets Go names are constants of the class, [standard](#member-objects), `url`, `raw_standard` and
+`raw_url`, and an alphabet of one's own is a [constructor](base64.md); `encoding::base64::standard.encode(b)` reads
 as Go's `base64.StdEncoding.EncodeToString(b)`. `std` has no Base64.
 
-The text and the bytes come and go whole ([encode](encode.md), [decode](decode.md)), through the
-caller's buffer ([encode_to](encode_to.md), [decode_to](decode_to.md)), or as a stream:
-[encoder_to](encoder_to.md) makes a writer that writes the encoding of what it is given to another
-writer, [decoder_from](decoder_from.md) a reader of the bytes another reader's text decodes to.
+The text and the bytes come and go whole ([encode](../mixin/binary_text/encode.md),
+[decode](../mixin/binary_text/decode.md)), through the caller's buffer
+([encode_to](../mixin/binary_text/encode_to.md), [decode_to](../mixin/binary_text/decode_to.md)), or as a stream:
+[encoder_to](../mixin/binary_text/encoder_to.md) makes a writer that writes the encoding of what it is given to
+another writer, [decoder_from](../mixin/binary_text/decoder_from.md) a reader of the bytes another reader's text
+decodes to. These forms are the radix codec's, [mixin::binary_text](../mixin/binary_text/README.md)'s, the same in
+[base32](../base32/README.md).
 
-Where it differs from Go is what a decoding accepts: Go's default takes line endings and the bits past the data
-in the last character, which let two texts decode to the same bytes; here a decoding is strict unless asked to
-be [lenient](lenient.md), and a text it refuses is an [error](../error/README.md) with the offset of the character
-where the text stopped being valid.
+Where it differs from Go is what a decoding accepts: Go's default takes line endings and the bits past the data in
+the last character, which let two texts decode to the same bytes; here a decoding is strict unless asked to be
+[lenient](../mixin/binary_text/lenient.md), and a text it refuses is an [error](../error/README.md) with the offset
+of the character where the text stopped being valid.
 
 ## Rules
 
 - A codec is plain data, the characters of its alphabet and a table back, and holds no tracked pointer: the
   constants are constants, and a codec lives anywhere, a global and a `std` container included.
 - What a codec returns is the library's: a [string](../../core/string/README.md) for text, a
-  [vector\<byte\>](../../core/vector/README.md) for bytes. The bytes it takes are a `slice<const byte>` (a vector, an array,
-  a string's bytes, a raw buffer), and a text a `const string&` or a literal. `encode_to` and `decode_to` write
-  into the caller's buffer and allocate nothing.
-- **Strict by default.** A character outside the alphabet is an error, a line ending included (section 3.3),
-  and so are bits past the data in the last character (section 3.5): `QR==` is not `QQ==` written another way,
-  it is refused, since two texts that decode to the same bytes are what a signature, a key or a token must not
-  allow. [lenient()](lenient.md) skips `'\r'` and `'\n'` anywhere and takes the bits — MIME, PEM files of
-  old encoders — and is what Go reads by default: a text Go reads, `lenient()` reads.
+  [vector\<byte\>](../../core/vector/README.md) for bytes. The bytes it takes are a `span<const byte>` (a vector, an
+  array, a slice of either, a raw buffer), and a text a `string_view` read where it lies (`encode`, `decode`,
+  `decode_to`), which every text converts to: a string or a piece of one, a `std::string`, a literal, a `char*` or a
+  `const char*` up to its NUL. `encode_to` and `decode_to` write into the caller's buffer, a `span<char>` and a
+  `span<byte>`, and allocate nothing.
+- **Strict by default.** A character outside the alphabet is an error, a line ending included (section 3.3), and so
+  are bits past the data in the last character (section 3.5): `QR==` is not `QQ==` written another way, it is
+  refused, since two texts that decode to the same bytes are what a signature, a key or a token must not allow.
+  [lenient()](../mixin/binary_text/lenient.md) skips `'\r'` and `'\n'` anywhere and takes the bits — MIME, PEM files
+  of old encoders — and is what Go reads by default: a text Go reads, `lenient()` reads.
 - **A padded codec wants its padding, a codec without padding refuses it.** `standard` reads `Zg==` and refuses
   `Zg`; `raw_standard` reads `Zg` and refuses `Zg==`.
 - **Where an error is.** The offset is where the text stops being the start of valid base64: the character
@@ -51,8 +60,8 @@ where the text stopped being valid.
   mistake in the program: an alphabet that is not one (`invalid_argument`, an error at compile time in a
   constant), a caller's buffer smaller than the size the codec asked for, an encoding longer than a string
   holds (`length_error`).
-- **Sizes never wrap.** [encoded_size](encoded_size.md) of an `n` whose characters no `size_t` can hold
-  is `SIZE_MAX`, the size no buffer has.
+- **Sizes never wrap.** [encoded_size](../mixin/binary_text/encoded_size.md) of an `n` whose characters no `size_t`
+  can hold is `SIZE_MAX`, the size no buffer has.
 - **The streams are handles**, [base64::encoder](../base64-encoder/README.md) and [base64::decoder](../base64-decoder/README.md):
   one tracked word to a managed object that holds its block, 8 KB of `array<byte, N>` as io's buffers are, and
   the stream under it.
@@ -95,51 +104,42 @@ The four are constant expressions: a codec made from one in a `constexpr` is che
 |---|---|
 | [(constructor)](base64.md) | a codec of an alphabet of one's own |
 
-#### Variants
+#### From encoding::mixin::binary_text
+
+The forms of a radix codec, the same in base64 and base32 ([mixin::binary_text](../mixin/binary_text/README.md),
+the provider of the radix codecs); a function over [family::binary_text](../family/binary_text.md) takes the class.
 
 | Function | Description |
 |---|---|
-| [without_padding](without_padding.md) | the same codec without padding |
-| [lenient](lenient.md) | the same codec, its decoding lenient |
-
-#### Observers
-
-| Function | Description |
-|---|---|
-| [padded](padded.md) | whether the codec pads its last group |
-| [is_lenient](is_lenient.md) | whether its decoding is lenient |
-
-#### Encoding and decoding
-
-| Function | Description |
-|---|---|
-| [encode](encode.md) | the text of bytes |
-| [decode](decode.md) | the bytes of a text |
-| [encoded_size](encoded_size.md) | the characters a number of bytes takes |
-| [max_decoded_size](max_decoded_size.md) | the most bytes a number of characters decodes to |
-| [encode_to](encode_to.md) | the text of bytes, into the caller's buffer |
-| [decode_to](decode_to.md) | the bytes of a text, into the caller's buffer |
-
-#### Streams
-
-| Function | Description |
-|---|---|
-| [encoder_to](encoder_to.md) | a writer that writes the encoding of what it is given to another writer |
-| [decoder_from](decoder_from.md) | a reader of the bytes another reader's text decodes to |
+| [without_padding](../mixin/binary_text/without_padding.md) | the same codec without padding |
+| [lenient](../mixin/binary_text/lenient.md) | the same codec, its decoding lenient |
+| [padded](../mixin/binary_text/padded.md) | whether the codec pads its last group |
+| [is_lenient](../mixin/binary_text/is_lenient.md) | whether its decoding is lenient |
+| [encode](../mixin/binary_text/encode.md) | the text of bytes |
+| [decode](../mixin/binary_text/decode.md) | the bytes of a text |
+| [encoded_size](../mixin/binary_text/encoded_size.md) | the characters a number of bytes takes |
+| [max_decoded_size](../mixin/binary_text/max_decoded_size.md) | the most bytes a number of characters decodes to |
+| [encode_to](../mixin/binary_text/encode_to.md) | the text of bytes, into the caller's buffer |
+| [decode_to](../mixin/binary_text/decode_to.md) | the bytes of a text, into the caller's buffer |
+| [encoder_to](../mixin/binary_text/encoder_to.md) | a writer that writes the encoding of what it is given to another writer |
+| [decoder_from](../mixin/binary_text/decoder_from.md) | a reader of the bytes another reader's text decodes to |
 
 ## Complexity
 
-Linear in the size of the input. Encoding reads a group of three bytes into a word and writes four characters
-from a table of 64; decoding reads four characters through a table of 256 into a word and writes three bytes,
-and leaves the loop only when a group holds a byte outside the alphabet — a line ending, the padding or an
-error — which the rest of the decoder then takes a character at a time. There is no branch in either loop but
-that one, and no intrinsic: the loops are scalar, as Go's are, and the compiler is left to them.
+Linear in the size of the input. Where the processor has NEON (every arm64), encoding takes sixteen groups of
+three bytes a step, each character looked up in the alphabet's table of 64 sixteen at a time, and decoding takes
+sixty-four characters a step through its table of values as long as they are all of the alphabet; any alphabet
+goes this way, the tables being the codec's own. What is left over, and all of it elsewhere, goes a group at a
+time: encoding reads three bytes into a word and writes four characters from the table of 64; decoding reads
+four characters through a table of 256 into a word and writes three bytes, and leaves the loop only when a
+group holds a byte outside the alphabet — a line ending, the padding or an error — which the rest of the
+decoder then takes a character at a time. Neither way allocates.
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -179,4 +179,5 @@ offset 4: invalid character 0x0A
 - [pem](../pem/README.md): base64 between two lines
 - [error](../error/README.md), [errc](../errc.md): why a text is not base64, and where
 - [io streams](../../io/README.md)
+- [family::binary_text](../family/binary_text.md): the family it declares
 - [sgcl::encoding](../README.md)

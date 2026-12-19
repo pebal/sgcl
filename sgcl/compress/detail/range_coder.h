@@ -5,9 +5,10 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../../core/detail/os.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
 
-#include <cmath>
+#include <sgcl/core/detail/os.h>
+
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -25,7 +26,7 @@
 #define SGCL_LZMA_UNLIKELY(x) (x)
 #endif
 
-namespace sgcl::compress::detail {
+namespace sgcl::inline v1::compress::detail {
     // The range coder of LZMA, as lzma-specification.txt of the LZMA SDK
     // describes it: a probability is 11 bits (of 2048) in a uint16_t,
     // moved a 32nd of the way towards the bit coded; the range is 32 bits
@@ -47,16 +48,10 @@ namespace sgcl::compress::detail {
         struct PriceTable {
             uint32_t v[ProbOne >> PriceShift];
 
-            PriceTable() noexcept {
-                for (uint32_t i = 0; i < (ProbOne >> PriceShift); ++i) {
-                    // the middle of the 16 probabilities the entry stands for
-                    double p = (double(i << PriceShift) + double(1 << (PriceShift - 1))) / double(ProbOne);
-                    v[i] = uint32_t(std::lround(-std::log2(p) * double(1 << PriceShift)));
-                }
-            }
+            SGCL_API PriceTable() noexcept;
         };
 
-        inline const PriceTable& prices() noexcept {
+        SGCL_VISIBLE inline const PriceTable& prices() noexcept {   // one table per process (os.h: SGCL_VISIBLE)
             static const PriceTable table;
             return table;
         }
@@ -75,7 +70,9 @@ namespace sgcl::compress::detail {
 
         // The price of `bits` bits of `symbol` through a tree of probabilities
         // from the top bit down, and from the bottom bit up (the reverse tree)
-        inline uint32_t tree_price(const uint32_t* t, const uint16_t* probs, uint32_t bits, uint32_t symbol) noexcept {
+        // (inline: per price of a literal, a length, a distance in the
+        // encoder's parse; out of line a call each, regress-modules 2)
+        SGCL_LZMA_INLINE uint32_t tree_price(const uint32_t* t, const uint16_t* probs, uint32_t bits, uint32_t symbol) noexcept {
             uint32_t price = 0;
             symbol |= uint32_t(1) << bits;
             while (symbol > 1) {
@@ -86,7 +83,7 @@ namespace sgcl::compress::detail {
             return price;
         }
 
-        inline uint32_t reverse_tree_price(const uint32_t* t, const uint16_t* probs, uint32_t bits, uint32_t symbol) noexcept {
+        SGCL_LZMA_INLINE uint32_t reverse_tree_price(const uint32_t* t, const uint16_t* probs, uint32_t bits, uint32_t symbol) noexcept {
             uint32_t price = 0;
             uint32_t m = 1;
             for (uint32_t i = 0; i < bits; ++i) {
@@ -161,42 +158,14 @@ namespace sgcl::compress::detail {
         }
 
         // Bits at a probability of one half, top bit first
-        void direct(uint32_t value, uint32_t bits) noexcept {
-            while (bits--) {
-                _range >>= 1;
-                _low += _range & (0 - ((value >> bits) & 1));
-                while (_range < rc::Top) {
-                    _range <<= 8;
-                    _shift();
-                }
-            }
-        }
+        SGCL_API void direct(uint32_t value, uint32_t bits) noexcept;
 
-        void tree(uint16_t* probs, uint32_t bits, uint32_t symbol) noexcept {
-            uint32_t m = 1;
-            while (bits--) {
-                uint32_t b = (symbol >> bits) & 1;
-                bit(probs[m], b);
-                m = (m << 1) | b;
-            }
-        }
+        SGCL_API void tree(uint16_t* probs, uint32_t bits, uint32_t symbol) noexcept;
 
-        void reverse_tree(uint16_t* probs, uint32_t bits, uint32_t symbol) noexcept {
-            uint32_t m = 1;
-            while (bits--) {
-                uint32_t b = symbol & 1;
-                symbol >>= 1;
-                bit(probs[m], b);
-                m = (m << 1) | b;
-            }
-        }
+        SGCL_API void reverse_tree(uint16_t* probs, uint32_t bits, uint32_t symbol) noexcept;
 
         // The last bytes: every bit of low out
-        void finish() noexcept {
-            for (int i = 0; i < 5; ++i) {
-                _shift();
-            }
-        }
+        SGCL_API void finish() noexcept;
 
         // What finish() would still write
         SGCL_INLINE_HOT uint64_t pending() const noexcept {

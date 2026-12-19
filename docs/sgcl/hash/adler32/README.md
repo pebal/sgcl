@@ -3,10 +3,15 @@
 # sgcl::hash::adler32
 
 ```cpp
-#include "sgcl/hash/adler32.h"   // or "sgcl/hash.h"
+#include <sgcl/hash/adler32.h>   // or <sgcl/hash.h>
 
 namespace sgcl::hash {
-    class adler32;  // RFC 1950
+    // RFC 1950
+    class adler32
+    : public mixin::hasher<adler32> {
+    public:
+        using families = sgcl::families<hash::family::hasher>;
+    };
 }
 ```
 
@@ -80,7 +85,7 @@ a large buffer is hashed on several threads.
 |---|---|
 | [combine](combine.md) | the checksum of two pieces from their checksums (static) |
 
-#### From mixin::hasher
+#### From hash::mixin::hasher
 
 The rest of the shape every hasher shares ([mixin::hasher](../mixin/hasher/README.md)).
 
@@ -94,8 +99,8 @@ The rest of the shape every hasher shares ([mixin::hasher](../mixin/hasher/READM
 ## Example
 
 ```cpp
-#include "sgcl/hash.h"
-#include "sgcl/io.h"
+#include <sgcl/hash.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -129,4 +134,5 @@ true true
 
 - [crc32](../crc32/README.md): gzip's checksum where Adler-32 is zlib's
 - [mixin::hasher](../mixin/hasher/README.md): the shape every hasher shares
+- [family::hasher](../family/hasher.md): the family it declares
 - [sgcl::hash](../README.md)

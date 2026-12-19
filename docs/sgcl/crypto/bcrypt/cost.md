@@ -3,7 +3,7 @@
 # sgcl::crypto::bcrypt::cost
 
 ```cpp
-static expected<int, error> cost(const string& hash) noexcept;
+static expected<int, error> cost(string_view hash) noexcept;
 ```
 
 The cost `hash` was made with, Go's `bcrypt.Cost`: what tells a program that a stored hash is of a cost below the one
@@ -31,15 +31,16 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     string stored = "$2a$05$CCCCCCCCCCCCCCCCCCCCC.E5YPO9kmyuRGyh0XouQYb4YMJKvyOeW";
-    if (crypto::bcrypt::verify("U*U", stored) && crypto::bcrypt::cost(stored).value() < 12) {
-        stored = string(crypto::bcrypt::generate("U*U", 12));
+    if (crypto::bcrypt::verify(crypto::secret_text("U*U").as_span(), stored) &&
+        crypto::bcrypt::cost(stored).value() < 12) {
+        stored = string(crypto::bcrypt::generate(crypto::secret_text("U*U").as_span(), 12));
     }
     println("{}", crypto::bcrypt::cost(stored).value());
 }

@@ -5,46 +5,65 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "error.h"
-#include "detail/xml_names.h"
-#include "detail/xml_scanner.h"
-#include "../async/coroutine.h"
-#include "../core/aliases.h"
-#include "../core/detail/os.h"
-#include "../core/dynamic_array.h"
-#include "../core/expected.h"
-#include "../core/generator.h"
-#include "../core/make_tracked.h"
-#include "../core/slice.h"
-#include "../core/string.h"
-#include "../core/tracked_ptr.h"
-#include "../core/utf8.h"
-#include "../core/vector.h"
-#include "../io/error.h"
-#include "../io/stream.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/detail/handle_word.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/family.h>
+#include <sgcl/encoding/error.h>
+#include <sgcl/encoding/detail/task_value.h>
+#include <sgcl/encoding/detail/element_block.h>
+#include <sgcl/encoding/detail/text_block.h>
+#include <sgcl/encoding/detail/xml_names.h>
+#include <sgcl/encoding/detail/xml_scanner.h>
+#include <sgcl/encoding/family.h>
+#include <sgcl/encoding/mixin/file_format.h>
+#include <sgcl/async/coroutine.h>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/collected_array.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/core/generator.h>
+#include <sgcl/core/make_tracked.h>
+#include <sgcl/core/map.h>
+#include <sgcl/core/mapper.h>
+#include <sgcl/core/slice.h>
+#include <sgcl/core/string.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/core/vector.h>
+#include <sgcl/io/detail/bind.h>
+#include <sgcl/io/error.h>
 
 #include <algorithm>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
-#include <initializer_list>
-#include <stdexcept>
+#include <memory>
 #include <string>
 #include <string_view>
-#include <unordered_set>
-#include <vector>
+#include <utility>
 
-namespace sgcl::encoding {
+namespace sgcl::inline v1::encoding {
     namespace detail {
         using namespace sgcl::detail;
 
         // What every node of a tree starts with: which of the four it is
         struct XmlNode {
             uint8_t kind = 0;
+            // a text of white space alone that held a CDATA section, which
+            // a read keeps where white space between elements is left out:
+            // written as a CDATA section again, so that it reads back
+            uint8_t cdata = 0;
         };
 
         template<class Xml> class XmlTreeBuilder;
         class XmlOut;
         class XmlMapper;
+        struct XmlIdentity;
+        struct XmlNodeText;
+        class XmlReaderState;
+        struct XmlReaderAccess;
+        struct XmlWriterCore;
     }
 
     // XML 1.0 (fifth edition) with Namespaces in XML 1.0: a reader of
@@ -76,8 +95,10 @@ namespace sgcl::encoding {
     // which only a DTD gives. A name is matched as the document writes
     // it ("svg:rect"), or by its namespace and local name written
     // "{http://www.w3.org/2000/svg}rect".
-    class xml {
+    class xml
+    : public mixin::file_format<xml> {
     public:
+        using families = sgcl::families<encoding::family::file_format>;
         using error = encoding::error;
 
         enum class kind : uint8_t {
@@ -106,7 +127,8 @@ namespace sgcl::encoding {
             uint32_t max_depth = 512;                  // elements nested deeper: errc::depth_limit
             size_t max_token_size = size_t(16) << 20;  // a tag, text or comment of a stream held longer: errc::out_of_range
             bool keep_comments = false;                // in a tree and in reader::read(); next() gives them always
-            bool keep_whitespace = false;              // text of white space alone between elements, the same
+            bool keep_whitespace = false;              // text of white space alone between elements, the same; an
+                                                       // element's whole content and a CDATA section are kept always
         };
 
         // How a node is written: compact, or indented by `indent` spaces a
@@ -128,39 +150,41 @@ namespace sgcl::encoding {
 
         // --- making ---
 
-        xml() noexcept = default;
+        SGCL_API xml() noexcept = default;
 
         // An empty element; a name that is not a qualified name
         // (Namespaces in XML) is invalid_argument
-        explicit xml(const string& name);
+        SGCL_API explicit xml(const string& name);
 
         // <name>text</name>
-        xml(const string& name, const string& text);
+        SGCL_API xml(const string& name, const string& text);
 
         static xml text_node(const string& text) noexcept;
 
         // A comment; text holding "--" or ending with '-', which a comment
-        // cannot, is invalid_argument
-        static xml comment(const string& text);
+        // cannot, or a carriage return, which a read makes a line feed (no
+        // character reference keeps one there), is invalid_argument
+        SGCL_API static xml comment(const string& text);
 
         // <?target data?>; a target that is not a name, or is "xml", or
-        // data holding "?>" is invalid_argument
-        static xml instruction(const string& target, const string& data = {});
+        // data holding "?>" or a carriage return (as a comment's) is
+        // invalid_argument
+        SGCL_API static xml instruction(const string& target, const string& data = {});
 
         // --- reading ---
 
         // The root element of a document; the prolog and what follows the
         // root are read and checked, and left out
-        static expected<xml, error> parse(const string& text);
-        static expected<xml, error> parse(const string& text, const options& o);
+        SGCL_API static expected<xml, error> parse(string_view text);
+        SGCL_API static expected<xml, error> parse(string_view text, const options& o);
 
         // The same from a stream, read to its end
-        static expected<xml, error> parse(const io::reader& in);
-        static expected<xml, error> parse(const io::reader& in, const options& o);
+        SGCL_API static expected<xml, error> parse(const io::reader& in);
+        SGCL_API static expected<xml, error> parse(const io::reader& in, const options& o);
 
         // The same in a task: `co_await xml::async_parse(in)`
-        static async::task<expected<xml, error>> async_parse(const io::reader& in) noexcept;
-        static async::task<expected<xml, error>> async_parse(io::reader in, options o) noexcept;   // o by value: a task is lazy (json the same)
+        SGCL_API static async::task<expected<xml, error>> async_parse(const io::reader& in) noexcept;
+        SGCL_API static async::task<expected<xml, error>> async_parse(io::reader in, options o) noexcept;   // o by value: a task is lazy (json the same)
 
         // --- a program's own types (describe(field_list&), detail/xml_fields.h) ---
 
@@ -168,9 +192,9 @@ namespace sgcl::encoding {
         // its name, one marked attribute() an attribute, one marked text()
         // the element's text; a sequence is the element repeated
         template<class T>
-        static expected<T, error> parse(const string& text);
+        static expected<T, error> parse(string_view text);
         template<class T>
-        static expected<T, error> parse(const string& text, const options& o);
+        static expected<T, error> parse(string_view text, const options& o);
         template<class T>
         static expected<T, error> parse(const io::reader& in);
         template<class T>
@@ -180,37 +204,84 @@ namespace sgcl::encoding {
         template<class T>
         static async::task<expected<T, error>> async_parse(io::reader in, options o) noexcept;
 
+        // The root element read through a mapper of T: a T, or a V holding
+        // Ts, every T by the mapper
+        template<class T>
+        static expected<T, error> parse(string_view text, const mapper<T>& m);
+        template<class T>
+        static expected<T, error> parse(string_view text, const mapper<T>& m, const options& o);
+        template<class V, class T>
+        requires (!std::is_same_v<V, T>)
+        static expected<V, error> parse(string_view text, const mapper<T>& m);
+        template<class V, class T>
+        requires (!std::is_same_v<V, T>)
+        static expected<V, error> parse(string_view text, const mapper<T>& m, const options& o);
+        template<class T>
+        static expected<T, error> parse(const io::reader& in, const mapper<T>& m);
+        template<class T>
+        static async::task<expected<T, error>> async_parse(io::reader in, mapper<T> m) noexcept;
+
         // This element as a value of T
         template<class T>
         expected<T, error> as() const;
 
+        // This element read through a mapper of T: a T, or a V holding Ts
+        template<class T>
+        expected<T, error> as(const mapper<T>& m) const;
+        template<class V, class T>
+        requires (!std::is_same_v<V, T>)
+        expected<V, error> as(const mapper<T>& m) const;
+
         // The element `name` made of a value, and written
         template<class T>
-        static expected<xml, error> from(const string& name, const T& value);
+        static expected<xml, error> from(string_view name, const T& value);
 
         template<class T>
-        static expected<string, error> stringify(const string& name, const T& value, const style& s = compact);
+        static expected<string, error> stringify(string_view name, const T& value, const style& s = compact);
+
+        // The same through a view of T (the value a T, or one holding Ts)
+        template<class V, class T>
+        static expected<xml, error> from(string_view name, const V& value, const mapper_view<T>& view);
+
+        template<class V, class T>
+        static expected<string, error> stringify(string_view name, const V& value, const mapper_view<T>& view, const style& s = compact);
 
         // --- files: one line each (DESIGN 285) ---
 
-        // The root element of a file, read as it comes: xml::load("feed.xml"),
-        // xml::load<feed>("feed.xml"); a file that does not open is errc::io
-        static expected<xml, error> load(const string& path);
+        // The root element of a file, read as it comes: xml::load("feed.xml")
+        // (mixin::file_format's), xml::load<feed>("feed.xml"); a file that
+        // does not open is errc::io
+        using file_format::load;
+        using file_format::async_load;
         template<class T>
         static expected<T, error> load(const string& path);
-        static async::task<expected<xml, error>> async_load(string path) noexcept;
         template<class T>
         static async::task<expected<T, error>> async_load(string path) noexcept;
+        template<class T>
+        static expected<T, error> load(const string& path, const mapper<T>& m);
+        template<class T>
+        static async::task<expected<T, error>> async_load(string path, mapper<T> m) noexcept;
 
         // The element `name` of a value into a file, made or written over,
         // a new line after it: xml::save("feed.xml", "feed", f); the
-        // element's own save(path)
+        // element's own save(path) (its async_save is mixin::file_format's,
+        // over this save). A task's value is moved into its job on the
+        // blocking pool, made owned first as json's is (DESIGN 677)
         template<class T>
-        static expected<void, error> save(const string& path, const string& name, const T& value);
+        static expected<void, error> save(string_view path, string_view name, const T& value);
         template<class T>
-        static async::task<expected<void, error>> async_save(string path, string name, T value) noexcept(std::is_nothrow_move_constructible_v<T>);
-        expected<void, error> save(const string& path) const;
-        async::task<expected<void, error>> async_save(string path) const noexcept;
+        static async::task<expected<void, error>> async_save(string path, string name, T value) noexcept(detail::nothrow_task_value<T>());
+        // A char array: copied at the call to its first NUL or its end, as
+        // save reads it (by value it would be a pointer, read to a NUL past
+        // an array that has none)
+        template<size_t N>
+        static async::task<expected<void, error>> async_save(string path, string name, const char (&value)[N]) noexcept;
+        template<class V, class T>
+        static expected<void, error> save(string_view path, string_view name, const V& value, const mapper_view<T>& view);
+        template<class V, class T>
+        static async::task<expected<void, error>> async_save(string path, string name, V value, mapper_view<T> view) noexcept(detail::nothrow_task_value<V>());
+        SGCL_API expected<void, error> save(string_view path) const;
+        using file_format::async_save;
 
         // --- what it is ---
 
@@ -247,13 +318,18 @@ namespace sgcl::encoding {
 
         // The value of the attribute of this name ("id", "xlink:href",
         // "{http://www.w3.org/1999/xlink}href"); nullopt when there is none
-        optional<string> attribute(const string& name) const noexcept;
+        SGCL_API optional<string> attribute(string_view name) const noexcept;
+        // No key of a null pointer: a view takes one (C++20) and reads address 0;
+        // each lookup by a text below refuses it beside its view form
+        optional<string> attribute(std::same_as<std::nullptr_t> auto) const = delete;
 
         // The same with a value for when there is none: e.attribute("lang", "en")
-        SGCL_INLINE_HOT string attribute(const string& name, const string& fallback) const noexcept {
+        // (the fallback itself when there is none)
+        SGCL_INLINE_HOT string attribute(string_view name, const string& fallback) const noexcept {
             auto a = attribute(name);
             return a ? *a : fallback;
         }
+        string attribute(std::same_as<std::nullptr_t> auto, const string&) const = delete;
 
         // In the order of the document; empty for a node that is not an element
         slice<const attr> attributes() const noexcept;
@@ -263,7 +339,8 @@ namespace sgcl::encoding {
         slice<const xml> children() const noexcept;
 
         // The first element of this name inside, or xml() when there is none
-        xml child(const string& name) const noexcept;
+        SGCL_API xml child(string_view name) const noexcept;
+        xml child(std::same_as<std::nullptr_t> auto) const = delete;
 
         // The elements of this name inside, in order
         generator<xml> children(const string& name) const noexcept;
@@ -271,23 +348,65 @@ namespace sgcl::encoding {
         // The text: of a text node, a comment and an instruction their
         // own; of an element, every text inside it and its descendants,
         // joined
-        string text() const;
+        SGCL_API string text() const;
+
+        // The tree nodes an XPath 1.0 expression selects from this node as
+        // its document (xpath.h: an expression compiled once, attributes,
+        // values of the other types); the prefixes of its names bound to
+        // namespaces
+        SGCL_API expected<vector<xml>, error> select(const string& path) const noexcept;
+        SGCL_API expected<vector<xml>, error> select(const string& path, const map<string, string>& namespaces) const noexcept;
 
         // --- new versions (the node itself never changes) ---
 
         // This element with the attribute set, replacing one of the same
         // name or added at the end
-        xml set(const string& name, const string& value) const;
+        SGCL_API xml set(const string& name, const string& value) const;
 
         // This element without the attribute of that name
-        xml erase(const string& name) const;
+        SGCL_API xml erase(string_view name) const;
+        xml erase(std::same_as<std::nullptr_t> auto) const = delete;
 
         // This element with the node added as its last child
-        xml push_back(const xml& child) const;
+        SGCL_API xml push_back(const xml& child) const;
 
         // --- writing ---
 
-        string to_string(const style& s = compact) const;
+        SGCL_API string to_string(const style& s = compact) const;
+
+        // --- canonical XML ---
+
+        // The canonicalizations of XML: Canonical XML 1.0 (W3C, 2001) and 1.1
+        // (2008), Exclusive XML Canonicalization 1.0 (2002)
+        enum class canonical_method : uint8_t {
+            c14n_1_0,
+            c14n_1_1,
+            exclusive
+        };
+
+        // What a canonicalization takes (below the class: it holds nodes)
+        struct canonical_options;
+
+        // The canonical form of this node as the element of a document, or of
+        // the subtree the options name: UTF-8, every start and end tag
+        // written, attributes and namespace declarations sorted, the
+        // superfluous declarations left out, the escapes of the
+        // canonicalization. invalid_argument for a subtree or an exclusion
+        // that is no node of this tree. A tree read with the default options
+        // has no white space between elements: canonicalize reads the text
+        // as a canonicalization has to
+        string canonical() const;
+        SGCL_API string canonical(const canonical_options& o) const;
+
+        // A document's text canonicalized: read with its white space and,
+        // for the #WithComments forms, its comments, then canonical(o)
+        static expected<string, error> canonicalize(const string& document);
+        SGCL_API static expected<string, error> canonicalize(const string& document, const canonical_options& o);
+
+        // The options of an algorithm's URI in XML Signature
+        // (http://www.w3.org/2001/10/xml-exc-c14n#WithComments...), nullopt
+        // for another
+        SGCL_API static optional<canonical_options> canonical_algorithm(string_view uri) noexcept;
 
         // The same node: kinds, names, namespaces, values, children in
         // order; attributes in any order, as XML has them
@@ -301,29 +420,63 @@ namespace sgcl::encoding {
         friend class detail::XmlOut;
         friend class detail::XmlMapper;
         friend class builder;
+        friend struct detail::XmlIdentity;
+        friend struct detail::XmlNodeText;
+        friend class detail::XmlReaderState;   // the reader's state, which a nested class was
 
         // nodes the reader makes, of text it has checked
         static xml comment_of(const string& text) noexcept;
+        static xml text_of(const string& text, bool cdata) noexcept;
         static xml instruction_of(const string& target, const string& data) noexcept;
 
-        static expected<xml, error> _parse_with(reader& r);
+        // The root of a document a reader's state reads to its end, and
+        // in `at` where the root began, for a mapping's error
+        SGCL_API static expected<xml, error> _parse_with(detail::XmlReaderState& r, uint64_t& at);
+
+        // The parses of the typed forms: a state on the stack, or in the
+        // task's frame, no handle made; `at` where the root began (in the
+        // frame of the task that awaits)
+        SGCL_API static expected<xml, error> _parse_root(string_view text, const options& o, uint64_t& at);
+        SGCL_API static expected<xml, error> _parse_root(const io::reader& in, const options& o, uint64_t& at);
+        SGCL_API static async::task<expected<xml, error>> _async_parse_root(io::reader in, options o, uint64_t& at) noexcept;
 
         template<class T>
-        expected<T, error> _as(uint64_t offset) const;
+        expected<T, error> _as(uint64_t offset, detail::CallView view = {}) const;
 
         template<class T>
-        static expected<T, error> _typed(reader& r);
-        static generator<xml> _children(xml self, string wanted) noexcept;
+        static expected<T, error> _typed(expected<xml, error>&& tree, uint64_t at, detail::CallView view = {});
+
+        template<class T>
+        static expected<T, error> _parse_text(string_view text, const options& o, detail::CallView view);
+
+        template<class T>
+        static expected<xml, error> _from(string_view name, const T& value, detail::CallView view);
+        SGCL_API static generator<xml> _children(xml self, string wanted) noexcept;
 
         SGCL_INLINE_HOT explicit xml(const tracked_ptr<const detail::XmlNode>& node) noexcept
         : _node(node) {
         }
 
-        static bool _equal(const xml& a, const xml& b) noexcept;
-        static bool _matches(std::string_view qname, const string& local, const string& uri, std::string_view wanted) noexcept;
+        SGCL_API static bool _equal(const xml& a, const xml& b) noexcept;
+        static bool _matches(std::string_view qname, std::string_view local, std::string_view uri, std::string_view wanted) noexcept;
 
         tracked_ptr<const detail::XmlNode> _node;
 
+    };
+
+    // What a canonicalization takes: the method; the comments kept (the
+    // #WithComments forms); for the exclusive one, the prefixes of
+    // InclusiveNamespaces' PrefixList ("#default" the default namespace); a
+    // node of the tree whose subtree alone is canonicalized, with the
+    // namespaces and the xml: attributes its ancestors give it (XML
+    // Signature's URI="#id"); a node of the tree whose subtree is left out
+    // (the enveloped signature). xml() for neither
+    struct xml::canonical_options {
+        canonical_method method = canonical_method::c14n_1_1;
+        bool comments = false;
+        vector<string> inclusive_prefixes;
+        xml subtree;
+        xml exclude;
     };
 
     inline constexpr xml::style xml::compact {};
@@ -343,8 +496,24 @@ namespace sgcl::encoding {
             string name;
             string local;
             string uri;
-            dynamic_array<xml::attr> attributes;
-            dynamic_array<xml> children;
+            // made once, the elements dying with their buffers: a slice
+            // attributes() or children() gave outlives the element
+            // (detail::CollectedArray, DESIGN 1069); a new version shares
+            // what it does not change
+            sgcl::detail::CollectedArray<xml::attr> attributes;
+            sgcl::detail::CollectedArray<xml> children;
+        };
+
+        // The text of a text or a comment node, the data of an instruction
+        // (n is one of them): by reference, no copy (XPath's string value
+        // of a node)
+        struct XmlNodeText {
+            SGCL_INLINE_HOT static const string& of(const xml& n) noexcept {
+                if (n._node->kind == uint8_t(xml::kind::instruction)) {
+                    return static_cast<const XmlInstructionNode*>(n._node.get())->data;
+                }
+                return static_cast<const XmlTextNode*>(n._node.get())->text;
+            }
         };
 
         SGCL_INLINE_HOT const XmlElementNode* xml_element(const tracked_ptr<const XmlNode>& n) noexcept {
@@ -396,24 +565,20 @@ namespace sgcl::encoding {
 
         // Of a start: in the order of the tag
         SGCL_INLINE_HOT slice<const xml::attr> attributes() const noexcept {
-            return _attributes;
+            return _attributes.as_slice();   // the buffer's: the attributes live as long as the slice
         }
 
         // The same with a value for when there is none
-        SGCL_INLINE_HOT string attribute(const string& name, const string& fallback) const noexcept {
+        SGCL_INLINE_HOT string attribute(string_view name, const string& fallback) const noexcept {
             auto a = attribute(name);
             return a ? *a : fallback;
         }
+        // No key of a null pointer, as in the lookups above
+        string attribute(std::same_as<std::nullptr_t> auto, const string&) const = delete;
 
         // By name as written or {namespace}local; nullopt when absent
-        optional<string> attribute(const string& name) const noexcept {
-            for (auto& a : _attributes) {
-                if (xml::_matches(a.name.view(), string(detail::xml_local(a.name.view())), a.namespace_uri, name.view())) {
-                    return a.value;
-                }
-            }
-            return nullopt;
-        }
+        SGCL_API optional<string> attribute(string_view name) const noexcept;
+        optional<string> attribute(std::same_as<std::nullptr_t> auto) const = delete;
 
         // The text, the comment, the instruction's data (the declaration's
         // is `version="1.0" encoding="UTF-8"`), or the DOCTYPE declaration
@@ -422,24 +587,31 @@ namespace sgcl::encoding {
             return _text;
         }
 
-        SGCL_INLINE_HOT bool is_start(const string& name) const noexcept {
-            return _kind == kind::start_element && xml::_matches(_name.view(), _local, _uri, name.view());
+        SGCL_INLINE_HOT bool is_start(string_view name) const noexcept {
+            return _kind == kind::start_element && xml::_matches(_name.as_string_view(), _local.as_string_view(), _uri.as_string_view(), name);
         }
+        bool is_start(std::same_as<std::nullptr_t> auto) const = delete;
 
-        SGCL_INLINE_HOT bool is_end(const string& name) const noexcept {
-            return _kind == kind::end_element && xml::_matches(_name.view(), _local, _uri, name.view());
+        SGCL_INLINE_HOT bool is_end(string_view name) const noexcept {
+            return _kind == kind::end_element && xml::_matches(_name.as_string_view(), _local.as_string_view(), _uri.as_string_view(), name);
         }
+        bool is_end(std::same_as<std::nullptr_t> auto) const = delete;
 
     private:
         friend class detail::XmlScanner<xml>;
         template<class> friend class detail::XmlTreeBuilder;
+        friend class detail::XmlReaderState;
 
         kind _kind = kind::text;
+        bool _cdata = false;     // a text from a CDATA section: kept when it is white space alone
         string _name;
         string _local;
         string _uri;
         string _text;
-        dynamic_array<xml::attr> _attributes;
+        // made once, the elements dying with their buffer: a slice
+        // attributes() gave outlives the token, and the element node made
+        // of it shares them (detail::CollectedArray, DESIGN 1069)
+        sgcl::detail::CollectedArray<xml::attr> _attributes;
     };
 
     namespace detail {
@@ -460,12 +632,21 @@ namespace sgcl::encoding {
                 return !_frames.empty();
             }
 
+            // The pieces of a text joined in counted plain memory from here
+            // on: a builder a task's frame holds across its suspensions
+            // (XmlReaderState::co_read; RULES 3.6 e, DESIGN 1418). A builder
+            // on the stack of a call that never suspends (xml::reader::read)
+            // keeps them on the ordinary allocator (RULES 3.6 d)
+            SGCL_INLINE_HOT void make_counted() noexcept {
+                _text.make_counted();
+            }
+
             // A token inside an element being built, or the first of one;
             // the element once its end came
             optional<Xml> feed(token&& t) {
                 switch (t._kind) {
                     case kind::start_element: {
-                        _flush_text();
+                        _flush_text(false);
                         Frame f;
                         f.name = std::move(t._name);
                         f.local = std::move(t._local);
@@ -476,7 +657,9 @@ namespace sgcl::encoding {
                         return nullopt;
                     }
                     case kind::end_element: {
-                        _flush_text();
+                        // a text with nothing beside it is the element's
+                        // whole content
+                        _flush_text(_children.size() == _frames.back().first);
                         auto& f = _frames.back();
                         auto e = make_tracked<XmlElementNode>();
                         e->kind = uint8_t(Xml::kind::element);
@@ -486,7 +669,7 @@ namespace sgcl::encoding {
                         e->attributes = std::move(f.attributes);
                         size_t first = f.first;
                         if (_children.size() > first) {
-                            e->children = dynamic_array<Xml>(_children.begin() + ptrdiff_t(first), _children.end());
+                            e->children = sgcl::detail::CollectedArray<Xml>::moved(_children.data() + first, _children.size() - first);
                             _children.resize(first);
                         }
                         _frames.pop_back();
@@ -498,11 +681,13 @@ namespace sgcl::encoding {
                         return nullopt;
                     }
                     case kind::text:
+                        _cdata = _cdata || t._cdata;
                         if (_pieces == 0) {
                             _first_piece = std::move(t._text);
                         } else {
                             if (_pieces == 1) {
-                                _text.assign(_first_piece.data(), _first_piece.size());
+                                _text.clear();
+                                _text.append(_first_piece.data(), _first_piece.size());
                             }
                             _text.append(t._text.data(), t._text.size());
                         }
@@ -510,12 +695,12 @@ namespace sgcl::encoding {
                         return nullopt;
                     case kind::comment:
                         if (_keep_comments) {
-                            _flush_text();
+                            _flush_text(false);
                             _children.push_back(Xml::comment_of(std::move(t._text)));
                         }
                         return nullopt;
                     case kind::instruction:
-                        _flush_text();
+                        _flush_text(false);
                         _children.push_back(Xml::instruction_of(std::move(t._name), std::move(t._text)));
                         return nullopt;
                     case kind::doctype:
@@ -526,16 +711,19 @@ namespace sgcl::encoding {
 
             // The text gathered outside any element: a text node, or
             // nullopt when there is none or it is white space the options
-            // leave out
-            SGCL_INLINE_HOT optional<Xml> take_text() {
+            // leave out; `whole`: the text is all the content of the
+            // element around it (its start tag before, its end tag after)
+            SGCL_INLINE_HOT optional<Xml> take_text(bool whole) {
                 if (!_pieces) {
                     return nullopt;
                 }
+                bool cdata = _cdata;
                 string t = _joined();
-                if (!_keep_whitespace && _blank(t)) {
+                bool blank = _blank(t);
+                if (blank && !_kept(t, whole, cdata)) {
                     return nullopt;
                 }
-                return Xml::text_node(t);
+                return Xml::text_of(t, cdata && blank);
             }
 
             SGCL_INLINE_HOT bool has_text() const noexcept {
@@ -547,7 +735,7 @@ namespace sgcl::encoding {
                 string name;
                 string local;
                 string uri;
-                dynamic_array<typename Xml::attr> attributes;
+                sgcl::detail::CollectedArray<typename Xml::attr> attributes;
                 size_t first = 0;
             };
 
@@ -556,31 +744,73 @@ namespace sgcl::encoding {
             }
 
             SGCL_INLINE_HOT string _joined() {
-                string t = _pieces == 1 ? std::move(_first_piece) : string(_text);
+                string t = _pieces == 1 ? std::move(_first_piece) : string(std::string_view(_text.data(), _text.size()));
                 _pieces = 0;
+                _cdata = false;
                 _first_piece = string();
                 _text.clear();
                 return t;
             }
 
-            SGCL_INLINE_HOT void _flush_text() {
+            // Whether a text of white space alone stays: the options keep
+            // it, or it is the element's whole content, or a CDATA section
+            // is in it (only the white space between elements is left out);
+            // an empty one (an empty CDATA section) only when the options
+            // keep white space, as before
+            SGCL_INLINE_HOT bool _kept(const string& t, bool whole, bool cdata) const noexcept {
+                return _keep_whitespace || ((whole || cdata) && !t.empty());
+            }
+
+            SGCL_INLINE_HOT void _flush_text(bool whole) {
                 if (!_pieces) {
                     return;
                 }
+                bool cdata = _cdata;
                 string t = _joined();
-                if (!_keep_whitespace && _blank(t)) {
+                bool blank = _blank(t);
+                if (blank && !_kept(t, whole, cdata)) {
                     return;
                 }
-                _children.push_back(Xml::text_node(t));
+                _children.push_back(Xml::text_of(t, cdata && blank));
             }
 
             bool _keep_comments;
             bool _keep_whitespace;
+            bool _cdata = false;      // a piece of the text gathered came from a CDATA section
             vector<Frame> _frames;
             vector<Xml> _children;
             string _first_piece;
-            std::string _text;
+            // the pieces of a text past the first, joined: plain, in the
+            // builder's mode (make_counted), its room kept from text to text
+            // and given back with the builder; at most the element's text
+            // (EncodingCountedHolders.AnXmlParseOfAStreamLeavesTheCountWhereItWas)
+            ElementBlock<char> _text;
             size_t _pieces = 0;
+        };
+    }
+
+    namespace detail {
+        // What the typed reads of xml::reader (templates, detail/xml_fields.h)
+        // ask of its state (src/encoding/xml_state.h), which they cannot
+        // see: the node read whole, where it began, and the place for the
+        // error of a node that is not the T asked for
+        struct XmlReaderAccess {
+            // The scanner's working blocks into a report: 2 counted (the
+            // scratch and the attribute places) in a handle's state, 0 on a
+            // synchronous parse's stack
+            SGCL_API static void report(const XmlReaderState& s, BlockReport& r) noexcept;
+
+            SGCL_API static const optional<xml::error>& last_error(const XmlReaderState& s) noexcept;
+
+            SGCL_API static optional<xml> read(XmlReaderState& s);
+
+            SGCL_API static async::task<optional<xml>> async_read(const tracked_ptr<XmlReaderState>& s);
+
+            // Where the node read() gave last began
+            SGCL_API static uint64_t node_offset(const XmlReaderState& s) noexcept;
+
+            // A node that was not the T asked for: the reader stops with it
+            SGCL_API static void fail(XmlReaderState& s, xml::error e) noexcept;
         };
     }
 
@@ -614,381 +844,216 @@ namespace sgcl::encoding {
     //
     // Nothing of the document is held past the token being read: a tag,
     // a text or a comment at a time, up to options::max_token_size.
+    //
+    // A handle of one word (DESIGN 866, 870): the scanner, the token peeked
+    // and the error are a state in managed memory, and a copy is the same
+    // reader (a read through one advances every copy); a reader moved from
+    // is the same reader too. A task's form writes the state, never the
+    // handle, so `r.async_next().wait()` is right wherever r lies. A reader
+    // made by its default constructor is empty: operator bool is false, ==
+    // compares, every other operation throws std::logic_error.
     class xml::reader {
     public:
-        SGCL_INLINE_HOT explicit reader(const string& text) noexcept
-        : reader(text, options()) {
-        }
+        using families = sgcl::families<encoding::family::token_reader>;
 
-        SGCL_INLINE_HOT reader(const string& text, const options& o) noexcept
-        : _scanner(text, o), _options(o) {
-        }
+        reader() noexcept = default;
 
-        SGCL_INLINE_HOT explicit reader(const io::reader& in) noexcept
-        : reader(in, options()) {
-        }
+        SGCL_API explicit reader(const string& text) noexcept;
 
-        SGCL_INLINE_HOT reader(const io::reader& in, const options& o) noexcept
-        : _scanner(o), _in(in), _options(o) {
-        }
+        SGCL_API reader(const string& text, const options& o) noexcept;
 
-        reader(const reader&) = delete;
-        reader& operator=(const reader&) = delete;
-        reader(reader&&) = default;
-        reader& operator=(reader&&) = default;
+        // std::invalid_argument for an empty in
+        SGCL_API explicit reader(const io::reader& in);
+
+        SGCL_API reader(const io::reader& in, const options& o);
 
         // What went wrong, with its offset, line, column and the path of
         // the elements open ("/catalog/book"); nullopt while nothing has
-        SGCL_INLINE_HOT const optional<error>& last_error() const noexcept {
-            return _typed_error ? _typed_error : _scanner.last_error();
-        }
+        SGCL_API const optional<error>& last_error() const;
 
         // The byte of the input where the next token starts
-        SGCL_INLINE_HOT uint64_t offset() const noexcept {
-            return _peeked ? _peeked_offset : _scanner.offset();
-        }
+        SGCL_API uint64_t offset() const;
 
         // The elements open around the next token
-        SGCL_INLINE_HOT uint32_t depth() const noexcept {
-            return _peeked ? _peeked_depth : _scanner.depth();
-        }
+        SGCL_API uint32_t depth() const;
 
-    private:
-        friend class xml;
-        using Scanner = detail::XmlScanner<xml>;
-        using Step = typename Scanner::Step;
-
-        // A step of the scanner that needs no input: the token, or what
-        // stopped it
-        SGCL_INLINE_HOT Step _step(token& t) {
-            return _scanner.step(t);
-        }
-
-        bool _ignorable(const token& t) const noexcept {
-            switch (t.type()) {
-                case token::kind::comment:
-                    return !_options.keep_comments;
-                case token::kind::doctype:
-                    return true;
-                case token::kind::instruction:
-                    return t.name().view() == "xml";
-                default:
-                    return false;
-            }
-        }
-
-        // More of the stream into the scanner
-        SGCL_INLINE_HOT void _fill() {
-            if (!_in) {
-                _scanner.received(expected<size_t, io::error>(size_t(0)));
-                return;
-            }
-            _scanner.received(_in.read(_scanner.room()));
-        }
-
-        async::task<void> _async_fill() noexcept {
-            if (!_in) {
-                _scanner.received(expected<size_t, io::error>(size_t(0)));
-                co_return;
-            }
-            _scanner.received(co_await _in.async_read(_scanner.room()));
-        }
-
-        // The token in front, into _peeked; false at the end or on an error
-        bool _front() {
-            if (_typed_error) {
-                return false;
-            }
-            if (_peeked) {
-                return true;
-            }
-            uint64_t at = _scanner.offset();
-            uint32_t depth = _scanner.depth();
-            token t;
-            for (;;) {
-                auto s = _step(t);
-                if (s == Step::token) {
-                    break;
-                }
-                if (s != Step::more) {
-                    return false;
-                }
-                _fill();
-                at = _scanner.offset();
-            }
-            _peeked = std::move(t);
-            _peeked_offset = at;
-            _peeked_depth = depth;
-            return true;
-        }
-
-        async::task<bool> _async_front() noexcept {
-            if (_typed_error) {
-                co_return false;
-            }
-            if (_peeked) {
-                co_return true;
-            }
-            uint64_t at = _scanner.offset();
-            uint32_t depth = _scanner.depth();
-            token t;
-            for (;;) {
-                auto s = _step(t);
-                if (s == Step::token) {
-                    break;
-                }
-                if (s != Step::more) {
-                    co_return false;
-                }
-                co_await _async_fill();
-                at = _scanner.offset();
-            }
-            _peeked = std::move(t);
-            _peeked_offset = at;
-            _peeked_depth = depth;
-            co_return true;
-        }
-
-        SGCL_INLINE_HOT token _take() noexcept {
-            token t = std::move(*_peeked);
-            _peeked.reset();
-            return t;
-        }
-
-    public:
         // The next token; nullopt at the end or on an error
-        optional<token> next() {
-            if (_typed_error) {
-                return nullopt;
-            }
-            if (_peeked) {
-                return _take();
-            }
-            // nothing peeked: the token made where it is returned, without
-            // the moves through _peeked
-            optional<token> t(std::in_place);
-            for (;;) {
-                auto s = _step(*t);
-                if (s == Step::token) {
-                    return t;
-                }
-                if (s != Step::more) {
-                    return nullopt;
-                }
-                _fill();
-            }
-        }
+        SGCL_API optional<token> next() const;
 
         // The same in a task: `co_await r.async_next()`
-        async::task<optional<token>> async_next() noexcept {
-            if (!co_await _async_front()) {
-                co_return nullopt;
-            }
-            co_return _take();
-        }
+        SGCL_API async::task<optional<token>> async_next() const;
 
         // The token next() gives next, left where it is
-        SGCL_INLINE_HOT optional<token> peek() {
-            if (!_front()) {
-                return nullopt;
-            }
-            return *_peeked;
-        }
+        SGCL_API optional<token> peek() const;
 
-        async::task<optional<token>> async_peek() noexcept {
-            if (!co_await _async_front()) {
-                co_return nullopt;
-            }
-            co_return *_peeked;
-        }
+        SGCL_API async::task<optional<token>> async_peek() const;
 
-    private:
-        // One turn of read(): the token in front given to the builder, or
-        // a node complete. `done` is set when read() gives what it has.
-        optional<xml> _read_turn(detail::XmlTreeBuilder<xml>& b, bool front, bool& done) {
-            if (!front) {
-                done = true;
-                if (last_error()) {
-                    return nullopt;
-                }
-                return b.open() ? nullopt : b.take_text();
-            }
-            auto& t = *_peeked;
-            if (!b.open()) {
-                _node_offset = _peeked_offset;
-                if (t.type() == token::kind::end_element) {
-                    done = true;
-                    return b.take_text();
-                }
-                if (t.type() == token::kind::text) {
-                    b.feed(_take());
-                    return nullopt;
-                }
-                if (b.has_text()) {
-                    if (auto n = b.take_text()) {
-                        done = true;
-                        return n;
-                    }
-                }
-                if (_ignorable(t)) {
-                    _take();
-                    return nullopt;
-                }
-                if (t.type() == token::kind::comment) {
-                    done = true;
-                    return xml::comment_of(_take().text());
-                }
-                if (t.type() == token::kind::instruction) {
-                    done = true;
-                    auto i = _take();
-                    return xml::instruction_of(i.name(), i.text());
-                }
-            }
-            auto n = b.feed(_take());
-            if (n) {
-                done = true;
-            }
-            return n;
-        }
-
-    public:
         // The next node whole: an element with its subtree, a text (the
         // pieces of one text joined), a comment or an instruction as the
         // options keep them; nullopt at the end tag of the element around
         // it, at the end of the document, on an error
-        optional<xml> read() {
-            detail::XmlTreeBuilder<xml> b(_options);
-            for (;;) {
-                bool done = false;
-                auto n = _read_turn(b, _front(), done);
-                if (done) {
-                    return n;
-                }
-            }
-        }
+        SGCL_API optional<xml> read() const;
 
         // The next element as a value of T (detail/xml_fields.h); nullopt
         // at the end tag of the element around it, at the end, and when
         // the element is not a T, which last_error() then says, with the
         // path inside it ("/book/price") and the offset of its start
         template<class T>
-        optional<T> read();
+        optional<T> read() const;
 
         template<class T>
-        async::task<optional<T>> async_read() noexcept;
+        async::task<optional<T>> async_read() const;
 
-        async::task<optional<xml>> async_read() noexcept {
-            detail::XmlTreeBuilder<xml> b(_options);
-            for (;;) {
-                bool done = false;
-                bool front = co_await _async_front();
-                auto n = _read_turn(b, front, done);
-                if (done) {
-                    co_return n;
-                }
-            }
-        }
+        // The next element read through a mapper of T
+        template<class T>
+        optional<T> read(const mapper<T>& m) const;
 
-    private:
-        // One turn of skip(): as read(), with the depth counted in place
-        // of a tree built
-        bool _skip_turn(bool front, uint32_t& depth, bool& text, bool& done) noexcept {
-            if (!front) {
-                done = true;
-                return !last_error() && depth == 0 && text;
-            }
-            auto& t = *_peeked;
-            if (depth == 0) {
-                if (t.type() == token::kind::end_element) {
-                    done = true;
-                    return text;
-                }
-                if (t.type() == token::kind::text) {
-                    text = text || _options.keep_whitespace || !std::all_of(t.text().begin(), t.text().end(), [](char c) { return detail::xml_space(c); });
-                    _take();
-                    return false;
-                }
-                if (text) {
-                    done = true;
-                    return true;
-                }
-                if (_ignorable(t)) {
-                    _take();
-                    return false;
-                }
-            }
-            auto k = _take().type();
-            if (k == token::kind::start_element) {
-                ++depth;
-                return false;
-            }
-            if (k == token::kind::end_element) {
-                --depth;
-            }
-            if (depth == 0) {
-                done = true;
-                return true;
-            }
-            return false;
-        }
+        template<class T>
+        async::task<optional<T>> async_read(mapper<T> m) const;
 
-    public:
+        SGCL_API async::task<optional<xml>> async_read() const;
+
         // Passes over the node read() would give: true, or false where
         // read() gives nullopt
-        bool skip() {
-            uint32_t depth = 0;
-            bool text = false;
-            for (;;) {
-                bool done = false;
-                bool r = _skip_turn(_front(), depth, text, done);
-                if (done) {
-                    return r;
-                }
-            }
+        SGCL_API bool skip() const;
+
+        SGCL_API async::task<bool> async_skip() const;
+
+        SGCL_INLINE_HOT explicit operator bool() const noexcept {
+            return bool(_s);
         }
 
-        async::task<bool> async_skip() noexcept {
-            uint32_t depth = 0;
-            bool text = false;
-            for (;;) {
-                bool done = false;
-                bool front = co_await _async_front();
-                bool r = _skip_turn(front, depth, text, done);
-                if (done) {
-                    co_return r;
-                }
-            }
+        SGCL_INLINE_HOT friend bool operator==(const reader& a, const reader& b) noexcept {
+            return a._s == b._s;
         }
 
     private:
-        template<class T>
-        optional<T> _typed_node(optional<xml> node);
+        friend struct sgcl::detail::HandleWord;
 
-        Scanner _scanner;
-        io::reader _in;
-        options _options;
-        optional<token> _peeked;
-        uint64_t _peeked_offset = 0;
-        uint32_t _peeked_depth = 0;
-        uint64_t _node_offset = 0;           // where the node read() gave last began
-        optional<error> _typed_error;        // a node that was not the T asked for
+        SGCL_INLINE_HOT reader(sgcl::detail::FromWord, const tracked_ptr<detail::XmlReaderState>& w) noexcept
+        : _s(w) {
+        }
+
+        SGCL_INLINE_HOT tracked_ptr<detail::XmlReaderState>& _handle_word() noexcept {
+            return _s;
+        }
+
+        SGCL_INLINE_HOT const tracked_ptr<detail::XmlReaderState>& _handle_word() const noexcept {
+            return _s;
+        }
+
+        // The state, or std::logic_error for an empty reader
+        SGCL_INLINE_HOT const tracked_ptr<detail::XmlReaderState>& _held() const {
+            return io::detail::held(_s, "encoding::xml::reader");
+        }
+
+        // The node read as a T: its error kept by the reader
+        template<class T>
+        static optional<T> _typed_node(detail::XmlReaderState& s, optional<xml> node, detail::CallView view = {});
+
+        // The task of a typed read: over the state's word, never the
+        // handle, which may be gone before the task ends; m the mapper the
+        // task keeps, or nullptr
+        template<class T, class M>
+        static async::task<optional<T>> _co_read(tracked_ptr<detail::XmlReaderState> s, M m);
+
+        tracked_ptr<detail::XmlReaderState> _s;
     };
 
     namespace detail {
         // The writing both xml::writer and to_string do: into a
-        // std::string, the tag of an element left open for its attributes
+        // TextBlock, the tag of an element left open for its attributes
         // until something comes after them, names checked, text escaped,
         // and the first mistake kept
         class XmlOut {
+            // ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+            static void _abi_layout() noexcept {
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Winvalid-offsetof"
+                static_assert(sizeof(XmlOut) == 1080);
+                static_assert(alignof(XmlOut) == 8);
+                static_assert(offsetof(XmlOut, out) == 0);
+                static_assert(offsetof(XmlOut, failure) == 56);
+                static_assert(offsetof(XmlOut, _indent) == 144);
+                static_assert(offsetof(XmlOut, _tag_open) == 145);
+                static_assert(offsetof(XmlOut, _any) == 146);
+                static_assert(offsetof(XmlOut, _stopped) == 147);
+                static_assert(offsetof(XmlOut, _open) == 152);
+                static_assert(offsetof(XmlOut, _names) == 456);
+                static_assert(offsetof(XmlOut, _attributes_at) == 568);
+                static_assert(offsetof(XmlOut, _attributes) == 576);
+                static_assert(offsetof(XmlOut, _attribute_count) == 960);
+                static_assert(offsetof(XmlOut, _more_attributes) == 968);
+                static_assert(offsetof(XmlOut, _attribute_index) == 1016);
+                static_assert(offsetof(XmlOut, limit) == 1064);
+                static_assert(offsetof(XmlOut, too_long) == 1072);
+#pragma GCC diagnostic pop
+            }
+#endif
+            // ABI layout end
         public:
             SGCL_INLINE_HOT explicit XmlOut(uint8_t indent) noexcept
             : _indent(indent) {
             }
 
-            std::string out;
-            optional<error> failure;
+            XmlOut(const XmlOut&) = delete;
+            XmlOut& operator=(const XmlOut&) = delete;
+
+            // The addresses the inline attributes keep of names a tree
+            // holds, zeroed with volatile stores (RULES 3.5): to_string's
+            // dead frame keeps none (the inline levels zero theirs,
+            // ElementBlock)
+            SGCL_API ~XmlOut();
+
+            // The room past `keep` bytes given back (a writer's flush, as
+            // the text gives its room back, DESIGN 561 (2), 879): the open
+            // elements and their names kept; a closed tag's attributes and
+            // their index, needed no more, let go of
+            SGCL_API void shrink_keeping(size_t keep) noexcept;
+
+            // the text written and not flushed: plain blocks lent by the
+            // thread (to_string), or a writer's counted ones, a flush giving
+            // back the room past an io block (8 KiB), a failed write all of
+            // it (EncodingCountedHolders.AnXmlWritersTextIsCounted,
+            // AnXmlWriterLetGoOfFlushedKeepsAnIoBlock)
+            TextBlock out;
+            optional<error> failure;   // the first mistake
+
+            // The text, the open elements, their names and the open tag's
+            // attributes in counted plain memory (TextBlock, ElementBlock;
+            // DESIGN 1418): an xml::writer's state, which the collector
+            // destroys, before anything is written
+            SGCL_API void make_counted() noexcept;
+
+            // The writing has stopped: a mistake was made (failure), or
+            // stop() was called; nothing more is written
+            SGCL_INLINE_HOT bool stopped() const noexcept {
+                return _stopped;
+            }
+
+            // The writing stops without a mistake (a writer's stream failed
+            // for good): failure stays as it is
+            SGCL_INLINE_HOT void stop() noexcept {
+                _stopped = true;
+            }
+
+            // The open elements, their names and the open tag's attributes
+            // given back, depth() 0: a stopped writer's work ended (RULES 3.6 e)
+            SGCL_API void let_go_levels() noexcept;
+
+            // The five blocks into a report (counted: 5 in a writer's state,
+            // 0 in one call's writing)
+            SGCL_API void report(BlockReport& r) const noexcept;
+
+            // A mistake found outside the core (a value with no form in
+            // XML): kept unless one came first, and the writing stops
+            SGCL_API void fail(error e) noexcept;
 
             SGCL_INLINE_HOT void declaration() noexcept {
+                if (_stopped) {
+                    return;
+                }
                 if (_any) {
                     return _fail(errc::syntax, "the XML declaration after something was written");
                 }
@@ -1005,91 +1070,15 @@ namespace sgcl::encoding {
             // test of its own on the usual path): a tree's names were
             // weighed once, when the tree was made (xml(name), the builder,
             // the reader)
-            void start(std::string_view name, bool held = false) noexcept {
-                if (failure) {
-                    return;
-                }
-                uint8_t kind = xml_qname_kind(name);
-                if (!(kind & XmlNamePlain)) [[unlikely]] {
-                    if (!kind) {
-                        return _fail_qname(name);
-                    }
-                    if (!held && xml_xmlns_element(name)) {
-                        return _fail_xmlns(name, std::string_view(), nullptr);
-                    }
-                }
-                _close_tag();
-                _break(_open.size());
-                out += '<';
-                out += name;
-                if (held) {
-                    _open.push_back(Level{name.data(), 0, name.size()});
-                } else {
-                    _open.push_back(Level{nullptr, _names.size(), name.size()});
-                    _names += name;
-                }
-                _tag_open = true;
-                _attribute_count = 0;
-                _attribute_chars.clear();
-                _any = true;
-            }
+            SGCL_API void start(std::string_view name, bool held = false) noexcept;
 
             // A namespace declaration (section 3) is weighed as start
             // weighs the prefix xmlns: a writer's attribute alone, found by
             // the check of the name (set and the builder weighed a tree's)
-            void attribute(std::string_view name, std::string_view value, bool held = false) noexcept {
-                if (failure) {
-                    return;
-                }
-                if (!_tag_open) {
-                    return _fail(errc::syntax, "an attribute with no start tag open to hold it");
-                }
-                uint8_t kind = xml_qname_kind(name);
-                if (!(kind & XmlNamePlain)) [[unlikely]] {
-                    if (!kind) {
-                        return _fail_qname(name);
-                    }
-                    if (!held) {
-                        if (const char* wrong = xml_declaration_wrong(name, value)) {
-                            return _fail_xmlns(name, value, wrong);
-                        }
-                    }
-                }
-                // pairwise for a few, through a set for many: a tag of a
-                // hundred thousand attributes read from somewhere is not
-                // 10^10 comparisons when it is written back
-                bool twice = false;
-                if (_attribute_count < AttributesInline) {
-                    for (size_t i = 0; i < _attribute_count; ++i) {
-                        twice = twice || _attribute(i) == name;
-                    }
-                    if (held) {
-                        _attributes[_attribute_count++] = Span{name.data(), 0, name.size()};
-                    } else {
-                        _attributes[_attribute_count++] = Span{nullptr, _attribute_chars.size(), name.size()};
-                        _attribute_chars += name;
-                    }
-                    if (_attribute_count == AttributesInline) {
-                        _tag_set.clear();
-                        for (size_t i = 0; i < _attribute_count; ++i) {
-                            _tag_set.emplace(_attribute(i));
-                        }
-                    }
-                } else {
-                    twice = !_tag_set.emplace(name).second;
-                }
-                if (twice) {
-                    return _fail(errc::duplicate_key, "the attribute " + std::string(name) + " twice in one tag");
-                }
-                out += ' ';
-                out += name;
-                out += "=\"";
-                _escape(value, true);
-                out += '"';
-            }
+            SGCL_API void attribute(std::string_view name, std::string_view value, bool held = false) noexcept;
 
             SGCL_INLINE_HOT void text(std::string_view t) noexcept {
-                if (failure || t.empty()) {
+                if (_stopped || t.empty()) {
                     return;
                 }
                 _close_tag();
@@ -1100,97 +1089,22 @@ namespace sgcl::encoding {
                 _any = true;
             }
 
-            void cdata(std::string_view t) noexcept {
-                if (failure) {
-                    return;
-                }
-                _close_tag();
-                if (!_open.empty()) {
-                    _open.back().mixed = true;
-                }
-                out += "<![CDATA[";
-                size_t from = 0;
-                for (;;) {
-                    auto at = t.find("]]>", from);
-                    if (at == std::string_view::npos) {
-                        _clean(t.substr(from));
-                        break;
-                    }
-                    _clean(t.substr(from, at + 2 - from));
-                    out += "]]><![CDATA[";
-                    from = at + 2;
-                }
-                out += "]]>";
-                _any = true;
-            }
+            // White space alone that a read took from a CDATA section, written
+            // as one (cdata) so that a read keeps it again
+            SGCL_API void blank_cdata(std::string_view t) noexcept;
 
-            void comment(std::string_view t) noexcept {
-                if (failure) {
-                    return;
-                }
-                if (t.find("--") != std::string_view::npos || (!t.empty() && t.back() == '-')) {
-                    return _fail(errc::syntax, "a comment cannot hold \"--\" or end with '-'");
-                }
-                _close_tag();
-                _break(_open.size());
-                out += "<!--";
-                _clean(t);
-                out += "-->";
-                _content();
-            }
+            // A CDATA section, "]]>" split across two; a carriage return (a
+            // character reference: a read makes one in a CDATA section a
+            // line feed) between the sections as &#xD;
+            SGCL_API void cdata(std::string_view t) noexcept;
 
-            void instruction(std::string_view target, std::string_view data) noexcept {
-                if (failure) {
-                    return;
-                }
-                if (!xml_ncname(target) || (target.size() == 3 && (target[0] | 0x20) == 'x' && (target[1] | 0x20) == 'm' && (target[2] | 0x20) == 'l')) {
-                    return _fail(errc::syntax, "'" + std::string(target) + "' cannot be the target of an instruction");
-                }
-                if (data.find("?>") != std::string_view::npos) {
-                    return _fail(errc::syntax, "an instruction's data cannot hold \"?>\"");
-                }
-                if (!data.empty() && xml_space(data[0])) {
-                    return _fail(errc::syntax, "an instruction's data cannot start with white space");
-                }
-                _close_tag();
-                _break(_open.size());
-                out += "<?";
-                out += target;
-                if (!data.empty()) {
-                    out += ' ';
-                    _clean(data);
-                }
-                out += "?>";
-                _content();
-            }
+            SGCL_API void comment(std::string_view t) noexcept;
 
-            void end() noexcept {
-                if (failure) {
-                    return;
-                }
-                if (_open.empty()) {
-                    return _fail(errc::mismatched_tag, "an end with no element open");
-                }
-                if (_tag_open) {
-                    out += "/>";
-                    _tag_open = false;
-                } else {
-                    auto& top = _open.back();
-                    if (top.content && !top.mixed) {
-                        _break(_open.size() - 1);
-                    }
-                    out += "</";
-                    out += _name(top);
-                    out += '>';
-                }
-                if (!_open.back().held) {
-                    _names.resize(_open.back().name_at);
-                }
-                _open.pop_back();
-                _content();
-            }
+            SGCL_API void instruction(std::string_view target, std::string_view data) noexcept;
 
-            void node(const xml& n) noexcept;
+            SGCL_API void end() noexcept;
+
+            SGCL_API void node(const xml& n) noexcept;
 
             SGCL_INLINE_HOT size_t depth() const noexcept {
                 return _open.size();
@@ -1210,31 +1124,44 @@ namespace sgcl::encoding {
             };
 
             // An attribute name of the open tag: held by its tree, or in
-            // _attribute_chars
+            // _names at `at`
             struct Span {
                 const char* held;
                 size_t at;
                 size_t size;
             };
 
+            // The attributes of a tag compared pairwise up to here, through
+            // an index past it
             static constexpr size_t AttributesInline = 16;
+
+            // The open elements kept in the object itself, before a block is
+            // made (256 bytes): a document of a few levels, a writer made per
+            // record, makes none
+            static constexpr size_t InlineLevels = 8;
+            static constexpr size_t InlineNames = 64;   // and the characters of their names
 
             SGCL_INLINE_HOT std::string_view _name(const Level& l) const noexcept {
                 return l.held ? std::string_view(l.held, l.name_size) : std::string_view(_names.data() + l.name_at, l.name_size);
             }
 
             SGCL_INLINE_HOT std::string_view _attribute(size_t i) const noexcept {
-                auto& a = _attributes[i];
-                return a.held ? std::string_view(a.held, a.size) : std::string_view(_attribute_chars.data() + a.at, a.size);
+                const Span& a = i < AttributesInline ? _attributes[i] : _more_attributes[i - AttributesInline];
+                return a.held ? std::string_view(a.held, a.size) : std::string_view(_names.data() + a.at, a.size);
             }
 
             // A mistake of the calls, not of an input text: no place
-            void _fail(errc code, const std::string& what) noexcept {
-                if (!failure) {
-                    failure = error(code, 0, string(what));
-                    ErrorAccess::without_place(*failure);
-                }
-            }
+            SGCL_API void _fail(errc code, const std::string& what) noexcept;
+
+            // Whether the open tag, past AttributesInline attributes, has
+            // `name` already: its index probed
+            SGCL_API bool _indexed(std::string_view name) const noexcept;
+
+            // The index of the open tag's attributes made again at `slots`
+            // (a power of two, at least twice the attributes), or the last
+            // attribute put in it
+            SGCL_API void _index(size_t slots) noexcept;
+            SGCL_API void _index_last() noexcept;
 
             // A name of start or attribute that is no QName; its text made
             // out of their line (no copy of the name's view kept on their
@@ -1246,24 +1173,16 @@ namespace sgcl::encoding {
             // A mistake of section 3: an element of the prefix xmlns (no
             // `wrong`) or a declaration it forbids; its text made out of
             // the line of start and attribute
-            SGCL_COLD void _fail_xmlns(std::string_view name, std::string_view value, const char* wrong) noexcept {
-                if (!wrong) {
-                    return _fail(errc::syntax, "'" + std::string(name) + "': an element with the prefix xmlns");
-                }
-                _fail(errc::syntax, std::string(name) + "=\"" + std::string(value) + "\": " + wrong);
-            }
+            SGCL_API SGCL_COLD void _fail_xmlns(std::string_view name, std::string_view value, const char* wrong) noexcept;
 
             // The text passed the limit: let go, and the writing stops
-            SGCL_COLD void _stop_too_long() noexcept {
-                _fail(errc::out_of_range, "a text longer than a string holds");
-                too_long = true;
-                out.clear();
-            }
+            SGCL_API SGCL_COLD void _stop_too_long() noexcept;
 
             SGCL_INLINE_HOT void _close_tag() noexcept {
                 if (_tag_open) {
                     out += '>';
                     _tag_open = false;
+                    _names.truncate(_attributes_at);   // the tag's attribute names, needed no more
                 }
             }
 
@@ -1277,28 +1196,7 @@ namespace sgcl::encoding {
             // A new line and the indentation of `level`, where one goes: in
             // an element without text of its own, or between the nodes
             // outside every element
-            void _break(size_t level) noexcept {
-                if (!_indent) {
-                    return;
-                }
-                if (out.size() > limit) [[unlikely]] {
-                    return _stop_too_long();
-                }
-                if (_open.empty() || level == 0) {
-                    if (_any) {
-                        out += '\n';
-                    }
-                    return;
-                }
-                if (_open.back().mixed) {
-                    return;
-                }
-                if (level == _open.size()) {
-                    _open.back().content = true;
-                }
-                out += '\n';
-                out.append(size_t(_indent) * level, ' ');
-            }
+            SGCL_API void _break(size_t level) noexcept;
 
             // Text as character data or as an attribute's value: the five
             // characters XML writes as references where they would be read
@@ -1306,80 +1204,50 @@ namespace sgcl::encoding {
             // normalization as character references, and a character XML
             // cannot hold at all (a control, an invalid byte of UTF-8) as
             // U+FFFD, as Go writes it
-            void _escape(std::string_view t, bool attribute) noexcept {
-                const char* p = t.data();
-                const char* e = p + t.size();
-                uint8_t plain = attribute ? XmlValue : XmlText;
-                while (p < e) {
-                    const char* run = p;
-                    while (run < e && (XmlBytes[uint8_t(*run)] & plain) && *run != '>') {
-                        ++run;
-                    }
-                    out.append(p, size_t(run - p));
-                    p = run;
-                    if (p >= e) {
-                        break;
-                    }
-                    char c = *p;
-                    switch (c) {
-                        case '<': out += "&lt;"; ++p; continue;
-                        case '>': out += "&gt;"; ++p; continue;
-                        case '&': out += "&amp;"; ++p; continue;
-                        case '"': out += attribute ? "&quot;" : "\""; ++p; continue;
-                        case '\'': out += '\''; ++p; continue;
-                        case ']': out += ']'; ++p; continue;
-                        case '\r': out += "&#xD;"; ++p; continue;
-                        case '\n': out += attribute ? "&#xA;" : "\n"; ++p; continue;
-                        case '\t': out += attribute ? "&#x9;" : "\t"; ++p; continue;
-                        default: break;
-                    }
-                    p += _character(p, e);
-                }
-            }
+            SGCL_API void _escape(std::string_view t, bool attribute) noexcept;
 
             // Text written as it is (a comment, an instruction, CDATA), with
             // what XML cannot hold as U+FFFD
-            void _clean(std::string_view t) noexcept {
-                const char* p = t.data();
-                const char* e = p + t.size();
-                while (p < e) {
-                    const char* run = p;
-                    while (run < e && uint8_t(*run) < 0x80 && (uint8_t(*run) >= 0x20 || *run == '\t' || *run == '\n' || *run == '\r')) {
-                        ++run;
-                    }
-                    out.append(p, size_t(run - p));
-                    p = run;
-                    if (p < e) {
-                        p += _character(p, e);
-                    }
-                }
-            }
+            SGCL_API void _clean(std::string_view t) noexcept;
 
             // One character that is a control or not ASCII: as it is when
             // XML holds it, U+FFFD otherwise; the bytes it took
-            size_t _character(const char* p, const char* e) noexcept {
-                if (uint8_t(*p) < 0x80) {
-                    out += "\xEF\xBF\xBD";
-                    return 1;
-                }
-                auto r = xml_rune(p, e);
-                if (!r.width || !xml_char(r.c)) {
-                    out += "\xEF\xBF\xBD";
-                    return r.width ? r.width : 1;
-                }
-                out.append(p, r.width);
-                return r.width;
-            }
+            SGCL_API size_t _character(const char* p, const char* e) noexcept;
 
             uint8_t _indent;
             bool _tag_open = false;
             bool _any = false;
-            std::vector<Level> _open;
-            std::string _names;
-            std::string _attribute_chars;               // the names of the open tag's first attributes
-            Span _attributes[AttributesInline];
+            bool _stopped = false;   // in the padding before _open: the layout stays
+            // The open elements, their names, and the open tag's attributes
+            // past AttributesInline with their index (positions + 1 under
+            // the keyed hash: the names may be a document's from outside),
+            // held as the text is (ElementBlock): plain where the
+            // thread lends the levels and the names with the text to
+            // to_string (XmlLent; the attributes past the first, needed by a
+            // tag of many attributes alone, are the writing's own), counted
+            // in an xml::writer's state. A writer
+            // that flushes as it writes keeps its text within one block of
+            // 8 KiB while these grow with the depth, the names and the
+            // attributes it writes: plain and uncounted, 400 xml::writers of
+            // 1 000 elements with names of 4 000 characters, flushed at every
+            // element and let go of, peaked at 397.4 MB, and 400 of one tag
+            // of 10 000 attributes flushed every 100 at 221.0 MB (24.4 and
+            // 8.6 managed, before the handles); counted plain memory, which
+            // the collector's trigger sees, 21 to 23 and 16
+            // to 17 MB (DESIGN 1418; RULES 3.6 e, pitfall 34; bench_json letgo
+            // xmldeep and xmlattrs; EncodingCountedHolders.
+            // AnXmlWritersNamesAreCounted and AnXmlWritersAttributesAreCounted)
+            ElementBlock<Level, InlineLevels> _open;
+            // The names of the open elements a tree does not hold, one after
+            // another, and after them, from _attributes_at, the names of the
+            // open tag's attributes (cut off when the tag closes; the room stays
+            // with the writer for the tags that follow)
+            ElementBlock<char, InlineNames> _names;
+            size_t _attributes_at = 0;
+            Span _attributes[AttributesInline];   // the first attributes of the open tag
             size_t _attribute_count = 0;
-            std::unordered_set<std::string> _tag_set;   // past AttributesInline: a tag of many attributes
+            ElementBlock<Span> _more_attributes;  // past them
+            ElementBlock<uint32_t> _attribute_index;
             friend class XmlLent;
 
         public:
@@ -1400,45 +1268,28 @@ namespace sgcl::encoding {
         // the string they return. A few of each kept, none past KeepBytes.
         class XmlLent {
         public:
-            explicit XmlLent(XmlOut& out) noexcept
-            : _out(out) {
-                auto& pool = _pool();
-                if (pool.count) {
-                    auto& kept = pool.slots[--pool.count];
-                    _out.out.swap(kept.out);
-                    _out._names.swap(kept.names);
-                    _out._attribute_chars.swap(kept.attributes);
-                    _out._open.swap(kept.open);
-                }
-            }
+            SGCL_API explicit XmlLent(XmlOut& out) noexcept;
 
             XmlLent(const XmlLent&) = delete;
             XmlLent& operator=(const XmlLent&) = delete;
 
-            ~XmlLent() {
-                auto& pool = _pool();
-                if (pool.count < KeepSlots && _out.out.capacity() <= KeepBytes && _out._names.capacity() <= KeepBytes) {
-                    auto& kept = pool.slots[pool.count++];
-                    _out.out.clear();
-                    _out._names.clear();
-                    _out._attribute_chars.clear();
-                    _out._open.clear();
-                    kept.out.swap(_out.out);
-                    kept.names.swap(_out._names);
-                    kept.attributes.swap(_out._attribute_chars);
-                    kept.open.swap(_out._open);
-                }
-            }
+            SGCL_API ~XmlLent();
 
         private:
             static constexpr size_t KeepBytes = size_t(64) << 10;
             static constexpr size_t KeepSlots = 4;
 
+            // A block and its room; a lent one past KeepBytes is let go of
+            template<class T>
+            struct Block {
+                std::unique_ptr<T[]> block;
+                size_t capacity = 0;
+            };
+
             struct Kept {
-                std::string out;
-                std::string names;
-                std::string attributes;
-                std::vector<XmlOut::Level> open;
+                Block<char> out;
+                Block<char> names;
+                Block<XmlOut::Level> open;
             };
 
             struct Pool {
@@ -1446,10 +1297,7 @@ namespace sgcl::encoding {
                 size_t count = 0;
             };
 
-            static Pool& _pool() noexcept {
-                thread_local Pool pool;
-                return pool;
-            }
+            SGCL_API static Pool& _pool() noexcept;
 
             XmlOut& _out;
         };
@@ -1457,81 +1305,29 @@ namespace sgcl::encoding {
         // A node and everything inside it, walked with a stack of its own
         // rather than recursion: a tree a program built may be deeper than
         // a thread's stack would take
-        inline void XmlOut::node(const xml& root) noexcept {
-            struct Item {
-                const XmlElementNode* element;
-                size_t next;
-            };
-            // the open elements: 32 levels on this frame, a deeper tree's
-            // in a vector (a document of a few levels allocates nothing)
-            struct Items {
-                Item inline_items[32];
-                size_t count = 0;
-                std::vector<Item> deeper;
 
-                bool empty() const noexcept {
-                    return count == 0;
-                }
-
-                Item& back() noexcept {
-                    return count <= 32 ? inline_items[count - 1] : deeper[count - 33];
-                }
-
-                void push_back(const Item& i) noexcept {
-                    if (count < 32) {
-                        inline_items[count] = i;
-                    } else {
-                        deeper.push_back(i);
-                    }
-                    ++count;
-                }
-
-                void pop_back() noexcept {
-                    if (count > 32) {
-                        deeper.pop_back();
-                    }
-                    --count;
-                }
-            } stack;
-            auto visit = [&](const xml& n) {
-                switch (n.type()) {
-                    case xml::kind::none:
-                        return;
-                    case xml::kind::text:
-                        text(static_cast<const XmlTextNode*>(n._node.get())->text.view());
-                        return;
-                    case xml::kind::comment:
-                        comment(static_cast<const XmlTextNode*>(n._node.get())->text.view());
-                        return;
-                    case xml::kind::instruction: {
-                        auto i = static_cast<const XmlInstructionNode*>(n._node.get());
-                        instruction(i->target.view(), i->data.view());
-                        return;
-                    }
-                    case xml::kind::element: {
-                        auto e = static_cast<const XmlElementNode*>(n._node.get());
-                        start(e->name.view(), true);   // the tree holds its names through the walk
-                        for (auto& a : e->attributes) {
-                            attribute(a.name.view(), a.value.view(), true);
-                        }
-                        stack.push_back(Item{e, 0});
-                        return;
-                    }
-                }
-            };
-            visit(root);
-            while (!stack.empty() && !failure) {
-                auto& top = stack.back();
-                if (top.next == top.element->children.size()) {
-                    stack.pop_back();
-                    end();
-                    continue;
-                }
-                const xml& child = top.element->children[top.next++];
-                visit(child);
-            }
-        }
     }
+
+    namespace detail {
+        // What xml::writer's inline writes touch, and only that: the
+        // writing into the text. The base of the writer's state, whose rest
+        // — the stream, the stage of a task's write, the stream's error —
+        // is the library's (src/encoding/xml.cpp); the handle's word holds
+        // the state at this base
+        struct XmlWriterCore {
+            // The text, the open elements, their names and the open tag's
+            // attributes in counted plain memory (XmlOut::make_counted,
+            // called by the state's constructor in the library), counted by
+            // the collector's trigger (RULES 3.6 e, DESIGN 1418); a flush
+            // gives the text's room past an io block (8 KiB) back.
+            XmlOut out;
+
+            SGCL_INLINE_HOT explicit XmlWriterCore(uint8_t indent) noexcept
+            : out(indent) {
+            }
+        };
+    }
+
 
     // A writer of XML onto a stream: calls that make the document in
     // order, each returning the writer so that they chain, gathered in
@@ -1548,62 +1344,63 @@ namespace sgcl::encoding {
     // hold is written as U+FFFD, as Go writes it. An element without
     // content is written <empty/>. The writer makes no namespace
     // declarations of its own: an xmlns attribute is an attribute.
+    //
+    // A handle of one word (DESIGN 866, 870): the text, the stream and the
+    // error are a state in managed memory, a copy is the same writer (what
+    // one writes, every copy flushes), a writer moved from is the same
+    // writer, and `w.async_flush().wait()` is right wherever w lies. A
+    // writer made by its default constructor is empty: operator bool is
+    // false, == compares, every other operation throws std::logic_error.
     class xml::writer {
     public:
-        SGCL_INLINE_HOT explicit writer(const io::writer& out, const style& s = compact) noexcept
-        : _out(out), _core(s.indent) {
-            if (s.declaration) {
-                _core.declaration();
-            }
-        }
+        using families = sgcl::families<encoding::family::token_writer>;
 
-        // One writer for its text, as one reader for its document: a copy
-        // would hold the same pending text and write it twice
-        writer(const writer&) = delete;
-        writer& operator=(const writer&) = delete;
-        writer(writer&&) noexcept = default;
-        writer& operator=(writer&&) noexcept = default;
+        writer() noexcept = default;
+
+        // std::invalid_argument for an empty out
+        SGCL_API explicit writer(const io::writer& out, const style& s = compact);
 
         // <?xml version="1.0" encoding="UTF-8"?>: only first
-        SGCL_INLINE_HOT writer& declaration() noexcept {
-            _core.declaration();
+        SGCL_INLINE_HOT const writer& declaration() const {
+            _core().out.declaration();
             return *this;
         }
 
-        SGCL_INLINE_HOT writer& start(const string& name) noexcept {
-            _core.start(name.view());
+        SGCL_INLINE_HOT const writer& start(string_view name) const {
+            _core().out.start(name);
             return *this;
         }
 
-        SGCL_INLINE_HOT writer& attribute(const string& name, const string& value) noexcept {
-            _core.attribute(name.view(), value.view());
+        SGCL_INLINE_HOT const writer& attribute(string_view name, string_view value) const {
+            _core().out.attribute(name, value);
             return *this;
         }
 
-        SGCL_INLINE_HOT writer& text(const string& t) noexcept {
-            _core.text(t.view());
+        SGCL_INLINE_HOT const writer& text(string_view t) const {
+            _core().out.text(t);
             return *this;
         }
 
-        // A CDATA section; one holding "]]>" is written as two
-        SGCL_INLINE_HOT writer& cdata(const string& t) noexcept {
-            _core.cdata(t.view());
+        // A CDATA section; one holding "]]>" is written as two, a carriage
+        // return between two as &#xD;
+        SGCL_INLINE_HOT const writer& cdata(string_view t) const {
+            _core().out.cdata(t);
             return *this;
         }
 
-        SGCL_INLINE_HOT writer& comment(const string& t) noexcept {
-            _core.comment(t.view());
+        SGCL_INLINE_HOT const writer& comment(string_view t) const {
+            _core().out.comment(t);
             return *this;
         }
 
-        SGCL_INLINE_HOT writer& instruction(const string& target, const string& data = {}) noexcept {
-            _core.instruction(target.view(), data.view());
+        SGCL_INLINE_HOT const writer& instruction(string_view target, string_view data = {}) const {
+            _core().out.instruction(target, data);
             return *this;
         }
 
         // The end of the element started last
-        SGCL_INLINE_HOT writer& end() noexcept {
-            _core.end();
+        SGCL_INLINE_HOT const writer& end() const {
+            _core().out.end();
             return *this;
         }
 
@@ -1611,98 +1408,69 @@ namespace sgcl::encoding {
         // (detail/xml_fields.h); a value with no form in XML is a mistake
         // kept as the others are
         template<class T>
-        writer& value(const string& name, const T& v);
+        const writer& value(string_view name, const T& v) const;
+
+        // A value through a view of T (the value a T, or one holding Ts)
+        template<class V, class T>
+        const writer& value(string_view name, const V& v, const mapper_view<T>& view) const;
 
         // A node of a tree, whole
-        SGCL_INLINE_HOT writer& node(const xml& n) noexcept {
-            _core.node(n);
+        SGCL_INLINE_HOT const writer& node(const xml& n) const {
+            _core().out.node(n);
             return *this;
         }
 
-        const optional<error>& last_error() const noexcept {
-            // a stream that failed stops the writing through the core's
-            // failure, but is no mistake of the document's: a flush can
-            // fail only when no mistake was made before it
-            static const optional<error> none;   // lint-handles: ok always empty: no word is ever made in it
-            return _failed ? none : _core.failure;
-        }
+        SGCL_API const optional<error>& last_error() const;
 
         // The elements open
-        SGCL_INLINE_HOT size_t depth() const noexcept {
-            return _core.depth();
+        SGCL_INLINE_HOT size_t depth() const {
+            return _core().out.depth();
         }
 
-    private:
-        SGCL_INLINE_HOT optional<expected<void, io::error>> _before_flush() noexcept {
-            if (_core.failure) {
-                auto& e = *_core.failure;
-                return expected<void, io::error>(io::detail::fail(e.io_error() ? *e.io_error() : io::error(make_error_code(e.code()), "encode", "xml")));
-            }
-            if (_failed) {
-                return expected<void, io::error>(io::detail::fail(*_failed));
-            }
-            if (_core.out.empty()) {
-                return expected<void, io::error>();
-            }
-            return nullopt;
-        }
-
-        SGCL_INLINE_HOT slice<const byte> _pending() const noexcept {
-            return slice<const byte>(reinterpret_cast<const byte*>(_core.out.data()), _core.out.size());
-        }
-
-        // The stream failed for good: the writing stops as at a mistake
-        // (the core's failure, which last_error() does not show), and what
-        // was gathered is let go, so that nothing more is gathered for a
-        // flush that would never write it
-        SGCL_INLINE_HOT void _stop(const io::error& e) noexcept {
-            _failed = e;
-            if (!_core.failure) {
-                _core.failure = error(e, 0);
-                detail::ErrorAccess::without_place(*_core.failure);
-            }
-            std::string().swap(_core.out);
-        }
-
-    public:
         // Writes what was gathered: the error of the stream, or the first
         // mistake made (errc of the encoding category inside the io::error;
         // last_error() has it whole)
-        expected<void, io::error> flush() {
-            if (auto r = _before_flush()) {
-                return std::move(*r);
-            }
-            auto w = _out.write(_pending());
-            _core.out.clear();
-            if (!w) {
-                _stop(w.error());
-                return io::detail::fail(w);
-            }
-            return {};
-        }
+        SGCL_API expected<void, io::error> flush() const;
 
         // The same in a task: `co_await w.async_flush()`
-        async::task<expected<void, io::error>> async_flush() noexcept {
-            if (auto r = _before_flush()) {
-                co_return std::move(*r);
-            }
-            // a copy the write's slice holds: the stream may write on the
-            // pool, past the frame of a task let go of (io::detail::AsyncStage)
-            auto w = co_await _out.async_write(_stage.stage(_pending()));
-            _stage.done();
-            _core.out.clear();
-            if (!w) {
-                _stop(w.error());
-                co_return io::detail::fail(w);
-            }
-            co_return expected<void, io::error>();
+        SGCL_API async::task<expected<void, io::error>> async_flush() const;
+
+        SGCL_INLINE_HOT explicit operator bool() const noexcept {
+            return bool(_s);
+        }
+
+        SGCL_INLINE_HOT friend bool operator==(const writer& a, const writer& b) noexcept {
+            return a._s == b._s;
         }
 
     private:
-        io::writer _out;
-        io::detail::AsyncStage _stage;   // the text a task's write is given
-        detail::XmlOut _core;
-        optional<io::error> _failed;
+        friend struct sgcl::detail::HandleWord;
+
+        SGCL_INLINE_HOT writer(sgcl::detail::FromWord, const tracked_ptr<detail::XmlWriterCore>& w) noexcept
+        : _s(w) {
+        }
+
+        SGCL_INLINE_HOT tracked_ptr<detail::XmlWriterCore>& _handle_word() noexcept {
+            return _s;
+        }
+
+        SGCL_INLINE_HOT const tracked_ptr<detail::XmlWriterCore>& _handle_word() const noexcept {
+            return _s;
+        }
+
+        // The state, or std::logic_error for an empty writer: one plain
+        // load of the handle's own word and its test, all a write pays for
+        // the handle (held() and the dereference were two atomic loads of
+        // the word, which the compiler keeps apart; DESIGN 870)
+        SGCL_INLINE_HOT detail::XmlWriterCore& _core() const {
+            auto* core = sgcl::detail::load_plain(_s);
+            if (!core) [[unlikely]] {
+                io::detail::used_empty("encoding::xml::writer");
+            }
+            return *core;
+        }
+
+        tracked_ptr<detail::XmlWriterCore> _s;
     };
 
     // An element made a child and an attribute at a time, without the copy
@@ -1716,13 +1484,14 @@ namespace sgcl::encoding {
     //     xml done = list.build();
     class xml::builder {
     public:
+        using families = sgcl::families<encoding::family::builder>;
         explicit builder(const string& name);
 
-        builder& set(const string& name, const string& value);
-        builder& push_back(const xml& child);
+        SGCL_API builder& set(const string& name, const string& value);
+        SGCL_API builder& push_back(const xml& child);
 
         // The element; the builder is left empty, with the same name
-        xml build() noexcept;
+        SGCL_API xml build() noexcept;
 
     private:
         string _name;
@@ -1733,19 +1502,19 @@ namespace sgcl::encoding {
 
 // --- definitions -------------------------------------------------------------
 
-namespace sgcl::encoding {
+namespace sgcl::inline v1::encoding {
     namespace detail {
         SGCL_INLINE_HOT void xml_check_name(const string& name) {
-            if (!xml_qname(name.view())) {
-                throw invalid_argument("sgcl::encoding::xml: '" + std::string(name.view()) + "' is not a qualified name");
+            if (!xml_qname(name.as_string_view())) {
+                throw invalid_argument("sgcl::encoding::xml: '" + std::string(name.as_string_view()) + "' is not a qualified name");
             }
         }
 
         // An element's name: a qualified name, not of the prefix xmlns
         SGCL_INLINE_HOT void xml_check_element(const string& name) {
             xml_check_name(name);
-            if (xml_xmlns_element(name.view())) {
-                throw invalid_argument("sgcl::encoding::xml: '" + std::string(name.view()) + "': an element with the prefix xmlns");
+            if (xml_xmlns_element(name.as_string_view())) {
+                throw invalid_argument("sgcl::encoding::xml: '" + std::string(name.as_string_view()) + "': an element with the prefix xmlns");
             }
         }
 
@@ -1753,38 +1522,14 @@ namespace sgcl::encoding {
         // section 3 of Namespaces in XML lets a document hold
         SGCL_INLINE_HOT void xml_check_attribute(const string& name, const string& value) {
             xml_check_name(name);
-            if (const char* wrong = xml_declaration_wrong(name.view(), value.view())) {
-                throw invalid_argument("sgcl::encoding::xml: " + std::string(name.view()) + "=\"" + std::string(value.view()) + "\": " + wrong);
+            if (const char* wrong = xml_declaration_wrong(name.as_string_view(), value.as_string_view())) {
+                throw invalid_argument("sgcl::encoding::xml: " + std::string(name.as_string_view()) + "=\"" + std::string(value.as_string_view()) + "\": " + wrong);
             }
         }
 
         // The namespace a new attribute's prefix stands for, as far as the
         // element itself tells: its own declarations and its own prefix
-        inline string xml_attribute_namespace(std::string_view name, const XmlElementNode* e) noexcept {
-            if (name == "xmlns" || name.starts_with("xmlns:")) {
-                return string(XmlnsNamespace);
-            }
-            auto c = name.find(':');
-            if (c == std::string_view::npos) {
-                return string();
-            }
-            auto prefix = name.substr(0, c);
-            if (prefix == "xml") {
-                return string(XmlNamespace);
-            }
-            if (e) {
-                for (auto& a : e->attributes) {
-                    if (a.name.view().starts_with("xmlns:") && a.name.view().substr(6) == prefix) {
-                        return a.value;
-                    }
-                }
-                auto ec = e->name.view().find(':');
-                if (ec != std::string_view::npos && e->name.view().substr(0, ec) == prefix) {
-                    return e->uri;
-                }
-            }
-            return string();
-        }
+        SGCL_API string xml_attribute_namespace(std::string_view name, const XmlElementNode* e) noexcept;
 
         // A namespace declaration: xmlns, xmlns:p
         SGCL_INLINE_HOT bool xml_declaration(std::string_view name) noexcept {
@@ -1796,56 +1541,16 @@ namespace sgcl::encoding {
         // the element when its name has that prefix (or none, for xmlns)
         // and on its attributes of that prefix: what a parse gives an
         // element that declares it, as far as the element tells
-        inline void xml_bind(XmlElementNode& e, std::string_view declaration) noexcept {
-            std::string_view prefix = declaration.size() > 6 ? declaration.substr(6) : std::string_view();
-            string uri;
-            for (auto& a : e.attributes) {
-                if (a.name.view() == declaration) {
-                    uri = a.value;
-                    break;
-                }
-            }
-            auto c = e.name.view().find(':');
-            if ((c == std::string_view::npos ? std::string_view() : e.name.view().substr(0, c)) == prefix) {
-                e.uri = uri;
-            }
-            if (!prefix.empty()) {
-                for (auto& a : e.attributes) {
-                    auto ac = a.name.view().find(':');
-                    if (ac != std::string_view::npos && a.name.view().substr(0, ac) == prefix) {
-                        a.namespace_uri = uri;
-                    }
-                }
-            }
-        }
+        SGCL_API void xml_bind(XmlElementNode& e, std::string_view declaration) noexcept;
 
-        inline tracked_ptr<XmlElementNode> xml_element_copy(const XmlElementNode& from) noexcept {
-            auto e = make_tracked<XmlElementNode>();
-            e->kind = uint8_t(xml::kind::element);
-            e->name = from.name;
-            e->local = from.local;
-            e->uri = from.uri;
-            return e;
-        }
-    }
-
-    inline xml::xml(const string& name) {
-        detail::xml_check_element(name);
-        auto e = make_tracked<detail::XmlElementNode>();
-        e->kind = uint8_t(kind::element);
-        e->name = name;
-        e->local = string(detail::xml_local(name.view()));
-        if (name.view().starts_with("xml:")) {
-            e->uri = string(detail::XmlNamespace);
-        }
-        _node = std::move(e);
+        SGCL_API tracked_ptr<XmlElementNode> xml_element_copy(const XmlElementNode& from) noexcept;
     }
 
     SGCL_INLINE_HOT xml::xml(const string& name, const string& text)
     : xml(name) {
         if (!text.empty()) {
             auto e = static_pointer_cast<detail::XmlElementNode>(const_pointer_cast<detail::XmlNode>(_node));
-            e->children = dynamic_array<xml>{text_node(text)};
+            e->children = detail::CollectedArray<xml>::made(1, [&](size_t) { return text_node(text); });
         }
     }
 
@@ -1871,32 +1576,11 @@ namespace sgcl::encoding {
         return xml(tracked_ptr<const detail::XmlNode>(std::move(n)));
     }
 
-    inline xml xml::comment(const string& text) {
-        auto v = text.view();
-        if (v.find("--") != std::string_view::npos || (!v.empty() && v.back() == '-')) {
-            throw invalid_argument("sgcl::encoding::xml: a comment cannot hold \"--\" or end with '-'");
-        }
+    SGCL_INLINE_HOT xml xml::text_of(const string& text, bool cdata) noexcept {
         auto n = make_tracked<detail::XmlTextNode>();
-        n->kind = uint8_t(kind::comment);
+        n->kind = uint8_t(kind::text);
+        n->cdata = uint8_t(cdata);
         n->text = text;
-        return xml(tracked_ptr<const detail::XmlNode>(std::move(n)));
-    }
-
-    inline xml xml::instruction(const string& target, const string& data) {
-        auto t = target.view();
-        if (!detail::xml_ncname(t) || (t.size() == 3 && (t[0] | 0x20) == 'x' && (t[1] | 0x20) == 'm' && (t[2] | 0x20) == 'l')) {
-            throw invalid_argument("sgcl::encoding::xml: '" + std::string(t) + "' cannot be the target of an instruction");
-        }
-        if (data.view().find("?>") != std::string_view::npos) {
-            throw invalid_argument("sgcl::encoding::xml: an instruction's data cannot hold \"?>\"");
-        }
-        if (!data.empty() && detail::xml_space(data.view()[0])) {
-            throw invalid_argument("sgcl::encoding::xml: an instruction's data cannot start with white space");
-        }
-        auto n = make_tracked<detail::XmlInstructionNode>();
-        n->kind = uint8_t(kind::instruction);
-        n->target = target;
-        n->data = data;
         return xml(tracked_ptr<const detail::XmlNode>(std::move(n)));
     }
 
@@ -1927,27 +1611,12 @@ namespace sgcl::encoding {
         return e ? e->uri : string();
     }
 
-    SGCL_INLINE_HOT bool xml::_matches(std::string_view qname, const string& local, const string& uri, std::string_view wanted) noexcept {
+    SGCL_INLINE_HOT bool xml::_matches(std::string_view qname, std::string_view local, std::string_view uri, std::string_view wanted) noexcept {
         if (!wanted.empty() && wanted[0] == '{') {
             auto close = wanted.find('}');
-            return close != std::string_view::npos && uri.view() == wanted.substr(1, close - 1) && local.view() == wanted.substr(close + 1);
+            return close != std::string_view::npos && uri == wanted.substr(1, close - 1) && local == wanted.substr(close + 1);
         }
         return qname == wanted;
-    }
-
-    inline optional<string> xml::attribute(const string& name) const noexcept {
-        auto e = detail::xml_element(_node);
-        if (!e) {
-            return nullopt;
-        }
-        auto w = name.view();
-        bool expanded = !w.empty() && w[0] == '{';
-        for (auto& a : e->attributes) {
-            if (expanded ? _matches(a.name.view(), string(detail::xml_local(a.name.view())), a.namespace_uri, w) : a.name.view() == w) {
-                return a.value;
-            }
-        }
-        return nullopt;
     }
 
     SGCL_INLINE_HOT slice<const xml::attr> xml::attributes() const noexcept {
@@ -1960,324 +1629,15 @@ namespace sgcl::encoding {
         return e ? e->children.as_slice() : slice<const xml>();
     }
 
-    inline xml xml::child(const string& name) const noexcept {
-        auto e = detail::xml_element(_node);
-        if (!e) {
-            return xml();
-        }
-        for (auto& c : e->children) {
-            auto ce = detail::xml_element(c._node);
-            if (ce && _matches(ce->name.view(), ce->local, ce->uri, name.view())) {
-                return c;
-            }
-        }
-        return xml();
-    }
-
     SGCL_INLINE_HOT generator<xml> xml::children(const string& name) const noexcept {
         // the node and the name by value, into the frame: the body runs
         // later, when the caller's temporaries are gone
         return _children(*this, name);
     }
 
-    inline generator<xml> xml::_children(xml self, string wanted) noexcept {
-        auto e = detail::xml_element(self._node);
-        if (!e) {
-            co_return;
-        }
-        for (auto& c : e->children) {
-            auto ce = detail::xml_element(c._node);
-            if (ce && _matches(ce->name.view(), ce->local, ce->uri, wanted.view())) {
-                co_yield c;
-            }
-        }
-    }
-
-    inline string xml::text() const {
-        switch (type()) {
-            case kind::none:
-                return string();
-            case kind::text:
-            case kind::comment:
-                return static_cast<const detail::XmlTextNode*>(_node.get())->text;
-            case kind::instruction:
-                return static_cast<const detail::XmlInstructionNode*>(_node.get())->data;
-            case kind::element:
-                break;
-        }
-        // The texts of the subtree in order, with a stack of its own
-        std::string out;
-        string single;
-        size_t pieces = 0;
-        struct Item {
-            const detail::XmlElementNode* element;
-            size_t next;
-        };
-        std::vector<Item> stack{Item{static_cast<const detail::XmlElementNode*>(_node.get()), 0}};
-        while (!stack.empty()) {
-            auto& top = stack.back();
-            if (top.next == top.element->children.size()) {
-                stack.pop_back();
-                continue;
-            }
-            const xml& c = top.element->children[top.next++];
-            if (c.type() == kind::text) {
-                auto& t = static_cast<const detail::XmlTextNode*>(c._node.get())->text;
-                if (pieces++ == 0) {
-                    single = t;
-                } else {
-                    if (pieces == 2) {
-                        out.assign(single.data(), single.size());
-                    }
-                    out.append(t.data(), t.size());
-                }
-            } else if (auto ce = detail::xml_element(c._node)) {
-                stack.push_back(Item{ce, 0});
-            }
-        }
-        return pieces <= 1 ? single : string(out);
-    }
-
-    inline xml xml::set(const string& name, const string& value) const {
-        auto e = detail::xml_element(_node);
-        if (!e) {
-            throw invalid_argument("sgcl::encoding::xml::set: not an element");
-        }
-        detail::xml_check_attribute(name, value);
-        auto n = detail::xml_element_copy(*e);
-        size_t count = e->attributes.size();
-        size_t at = count;
-        for (size_t k = 0; k < count; ++k) {
-            if (e->attributes[k].name == name) {
-                at = k;
-                break;
-            }
-        }
-        n->attributes = dynamic_array<attr>(at == count ? count + 1 : count);
-        for (size_t k = 0; k < count; ++k) {
-            n->attributes[k] = e->attributes[k];
-        }
-        if (at == count) {
-            n->attributes[at] = {name, value, detail::xml_attribute_namespace(name.view(), e)};
-        } else {
-            n->attributes[at].value = value;
-        }
-        if (detail::xml_declaration(name.view())) {
-            detail::xml_bind(*n, name.view());
-        }
-        n->children = e->children;
-        return xml(tracked_ptr<const detail::XmlNode>(std::move(n)));
-    }
-
-    inline xml xml::erase(const string& name) const {
-        auto e = detail::xml_element(_node);
-        if (!e) {
-            throw invalid_argument("sgcl::encoding::xml::erase: not an element");
-        }
-        size_t count = e->attributes.size();
-        size_t at = count;
-        for (size_t k = 0; k < count; ++k) {
-            if (e->attributes[k].name == name) {
-                at = k;
-                break;
-            }
-        }
-        if (at == count) {
-            return *this;
-        }
-        auto n = detail::xml_element_copy(*e);
-        if (count > 1) {
-            n->attributes = dynamic_array<attr>(count - 1);
-            for (size_t k = 0, o = 0; k < count; ++k) {
-                if (k != at) {
-                    n->attributes[o++] = e->attributes[k];
-                }
-            }
-        }
-        if (detail::xml_declaration(name.view())) {
-            detail::xml_bind(*n, name.view());
-        }
-        n->children = e->children;
-        return xml(tracked_ptr<const detail::XmlNode>(std::move(n)));
-    }
-
-    inline xml xml::push_back(const xml& child) const {
-        auto e = detail::xml_element(_node);
-        if (!e) {
-            throw invalid_argument("sgcl::encoding::xml::push_back: not an element");
-        }
-        if (!child.exists()) {
-            throw invalid_argument("sgcl::encoding::xml::push_back: xml() is no node");
-        }
-        auto n = detail::xml_element_copy(*e);
-        n->attributes = e->attributes;
-        size_t count = e->children.size();
-        n->children = dynamic_array<xml>(count + 1);
-        for (size_t k = 0; k < count; ++k) {
-            n->children[k] = e->children[k];
-        }
-        n->children[count] = child;
-        return xml(tracked_ptr<const detail::XmlNode>(std::move(n)));
-    }
-
-    inline string xml::to_string(const style& s) const {
-        detail::XmlOut o(s.indent);
-        detail::XmlLent lent(o);   // the thread's buffers: nothing allocated but the string
-        o.limit = string::max_size();
-        if (s.declaration) {
-            o.declaration();
-        }
-        o.node(*this);
-        if (o.too_long) {
-            throw length_error("sgcl::encoding::xml: a text longer than a string can hold");
-        }
-        return string(std::string_view(o.out));
-    }
-
-    inline bool xml::_equal(const xml& a, const xml& b) noexcept {
-        std::vector<std::pair<const xml*, const xml*>> work{{&a, &b}};
-        while (!work.empty()) {
-            auto [x, y] = work.back();
-            work.pop_back();
-            if (x->_node == y->_node) {
-                continue;
-            }
-            if (x->type() != y->type()) {
-                return false;
-            }
-            switch (x->type()) {
-                case kind::none:
-                    break;
-                case kind::text:
-                case kind::comment:
-                    if (static_cast<const detail::XmlTextNode*>(x->_node.get())->text != static_cast<const detail::XmlTextNode*>(y->_node.get())->text) {
-                        return false;
-                    }
-                    break;
-                case kind::instruction: {
-                    auto p = static_cast<const detail::XmlInstructionNode*>(x->_node.get());
-                    auto q = static_cast<const detail::XmlInstructionNode*>(y->_node.get());
-                    if (p->target != q->target || p->data != q->data) {
-                        return false;
-                    }
-                    break;
-                }
-                case kind::element: {
-                    auto p = static_cast<const detail::XmlElementNode*>(x->_node.get());
-                    auto q = static_cast<const detail::XmlElementNode*>(y->_node.get());
-                    if (p->name != q->name || p->uri != q->uri || p->attributes.size() != q->attributes.size()
-                        || p->children.size() != q->children.size()) {
-                        return false;
-                    }
-                    // attributes in any order: sorted by name, when there are many
-                    size_t n = p->attributes.size();
-                    if (n <= 16) {
-                        for (auto& pa : p->attributes) {
-                            bool found = false;
-                            for (auto& qa : q->attributes) {
-                                if (pa.name == qa.name) {
-                                    found = pa == qa;
-                                    break;
-                                }
-                            }
-                            if (!found) {
-                                return false;
-                            }
-                        }
-                    } else {
-                        std::vector<const attr*> pa, qa;
-                        for (auto& t : p->attributes) {
-                            pa.push_back(&t);
-                        }
-                        for (auto& t : q->attributes) {
-                            qa.push_back(&t);
-                        }
-                        auto by_name = [](const attr* l, const attr* r) { return l->name.view() < r->name.view(); };
-                        std::sort(pa.begin(), pa.end(), by_name);
-                        std::sort(qa.begin(), qa.end(), by_name);
-                        for (size_t k = 0; k < n; ++k) {
-                            if (!(*pa[k] == *qa[k])) {
-                                return false;
-                            }
-                        }
-                    }
-                    for (size_t k = 0; k < p->children.size(); ++k) {
-                        work.emplace_back(&p->children[k], &q->children[k]);
-                    }
-                    break;
-                }
-            }
-        }
-        return true;
-    }
-
-    inline expected<xml, xml::error> xml::_parse_with(reader& r) {
-        xml root;
-        uint64_t at = 0;
-        while (auto n = r.read()) {
-            if (n->is_element()) {
-                root = std::move(*n);
-                at = r._node_offset;
-            }
-        }
-        r._node_offset = at;   // the root's, for a mapping's error
-        if (r.last_error()) {
-            return unexpected<error>(*r.last_error());
-        }
-        return root;
-    }
-
-    SGCL_INLINE_HOT expected<xml, xml::error> xml::parse(const string& text) {
-        return parse(text, options());
-    }
-
-    SGCL_INLINE_HOT expected<xml, xml::error> xml::parse(const io::reader& in) {
-        return parse(in, options());
-    }
-
-    SGCL_INLINE_HOT async::task<expected<xml, xml::error>> xml::async_parse(const io::reader& in) noexcept {
-        return async_parse(in, options());
-    }
-
-    SGCL_INLINE_HOT expected<xml, xml::error> xml::parse(const string& text, const options& o) {
-        reader r(text, o);
-        return _parse_with(r);
-    }
-
-    SGCL_INLINE_HOT expected<xml, xml::error> xml::parse(const io::reader& in, const options& o) {
-        reader r(in, o);
-        return _parse_with(r);
-    }
-
-    inline async::task<expected<xml, xml::error>> xml::async_parse(io::reader in, options o) noexcept {
-        reader r(std::move(in), o);
-        xml root;
-        while (auto n = co_await r.async_read()) {
-            if (n->is_element()) {
-                root = std::move(*n);
-            }
-        }
-        if (r.last_error()) {
-            co_return unexpected<error>(*r.last_error());
-        }
-        co_return root;
-    }
-
     SGCL_INLINE_HOT xml::builder::builder(const string& name)
     : _name(name) {
         detail::xml_check_element(name);
-    }
-
-    inline xml::builder& xml::builder::set(const string& name, const string& value) {
-        detail::xml_check_attribute(name, value);
-        for (auto& a : _attributes) {
-            if (a.name == name) {
-                a.value = value;
-                return *this;
-            }
-        }
-        _attributes.push_back({name, value, string()});
-        return *this;
     }
 
     SGCL_INLINE_HOT xml::builder& xml::builder::push_back(const xml& child) {
@@ -2288,52 +1648,17 @@ namespace sgcl::encoding {
         return *this;
     }
 
-    inline xml xml::builder::build() noexcept {
-        xml base(_name);
-        auto e = static_pointer_cast<detail::XmlElementNode>(const_pointer_cast<detail::XmlNode>(base._node));
-        if (!_attributes.empty()) {
-            e->attributes = dynamic_array<xml::attr>(_attributes.begin(), _attributes.end());
-            for (auto& a : e->attributes) {
-                a.namespace_uri = detail::xml_attribute_namespace(a.name.view(), e.get());
-            }
-            for (auto& a : _attributes) {
-                if (detail::xml_declaration(a.name.view())) {
-                    detail::xml_bind(*e, a.name.view());
-                }
-            }
-        }
-        if (!_children.empty()) {
-            e->children = dynamic_array<xml>(_children.begin(), _children.end());
-        }
-        _attributes.clear();
-        _children.clear();
-        return base;
-    }
 }
 
-#include "detail/xml_fields.h"
+#include <sgcl/encoding/detail/xml_fields.h>
 
 // The files of xml: io's open and write_file under parse and stringify
-#include "detail/files.h"
+#include <sgcl/encoding/detail/files.h>
 
-namespace sgcl::encoding {
-    namespace detail {
-        inline async::task<expected<void, xml::error>> xml_save_task(string path, xml value) noexcept {
-            co_return co_await async::spawn_blocking([path, value] { return value.save(path); });
-        }
-    }
-
-    SGCL_INLINE_HOT expected<xml, xml::error> xml::load(const string& path) {
-        return detail::with_file(path, [](const io::reader& in) { return xml::parse(in); });
-    }
-
+namespace sgcl::inline v1::encoding {
     template<class T>
     SGCL_INLINE_HOT expected<T, xml::error> xml::load(const string& path) {
         return detail::with_file(path, [](const io::reader& in) { return xml::parse<T>(in); });
-    }
-
-    inline async::task<expected<xml, xml::error>> xml::async_load(string path) noexcept {
-        co_return co_await async::spawn_blocking([path] { return xml::load(path); });
     }
 
     template<class T>
@@ -2342,7 +1667,7 @@ namespace sgcl::encoding {
     }
 
     template<class T>
-    SGCL_INLINE_HOT expected<void, xml::error> xml::save(const string& path, const string& name, const T& value) {
+    SGCL_INLINE_HOT expected<void, xml::error> xml::save(string_view path, string_view name, const T& value) {
         auto text = stringify(name, value);
         if (!text) {
             return unexpected(text.error());
@@ -2350,16 +1675,81 @@ namespace sgcl::encoding {
         return detail::save_text(path, *text);
     }
 
+    namespace detail {
+        // The save on the pool, of a value owned already (task_value.h)
+        template<class T>
+        async::task<expected<void, xml::error>> xml_save_task(string path, string name, T value) noexcept(std::is_nothrow_move_constructible_v<T>) {
+            co_return co_await async::spawn_blocking([path = std::move(path), name = std::move(name), value = std::move(value)] { return xml::save(path, name, value); });
+        }
+
+        template<class V, class T>
+        async::task<expected<void, xml::error>> xml_save_task(string path, string name, V value, mapper_view<T> view) noexcept(std::is_nothrow_move_constructible_v<V>) {
+            co_return co_await async::spawn_blocking([path = std::move(path), name = std::move(name), value = std::move(value), view = std::move(view)] { return xml::save(path, name, value, view); });
+        }
+    }
+
+    // The value made owned before the task starts (DESIGN 677)
     template<class T>
-    async::task<expected<void, xml::error>> xml::async_save(string path, string name, T value) noexcept(std::is_nothrow_move_constructible_v<T>) {
-        co_return co_await async::spawn_blocking([path, name, value] { return xml::save(path, name, value); });
+    async::task<expected<void, xml::error>> xml::async_save(string path, string name, T value) noexcept(detail::nothrow_task_value<T>()) {
+        return detail::xml_save_task(std::move(path), std::move(name), detail::task_value(value));
     }
 
-    SGCL_INLINE_HOT expected<void, xml::error> xml::save(const string& path) const {
-        return detail::save_text(path, to_string());
+    template<size_t N>
+    async::task<expected<void, xml::error>> xml::async_save(string path, string name, const char (&value)[N]) noexcept {
+        return detail::xml_save_task(std::move(path), std::move(name), string(value));
     }
 
-    SGCL_INLINE_HOT async::task<expected<void, xml::error>> xml::async_save(string path) const noexcept {
-        return detail::xml_save_task(std::move(path), *this);
+    template<class T>
+    SGCL_INLINE_HOT expected<T, xml::error> xml::load(const string& path, const mapper<T>& m) {
+        return detail::with_file(path, [&m](const io::reader& in) { return xml::parse(in, m); });
+    }
+
+    template<class T>
+    async::task<expected<T, xml::error>> xml::async_load(string path, mapper<T> m) noexcept {
+        co_return co_await async::spawn_blocking([path, m] { return xml::load(path, m); });
+    }
+
+    template<class V, class T>
+    SGCL_INLINE_HOT expected<void, xml::error> xml::save(string_view path, string_view name, const V& value, const mapper_view<T>& view) {
+        auto text = stringify(name, value, view);
+        if (!text) {
+            return unexpected(text.error());
+        }
+        return detail::save_text(path, *text);
+    }
+
+    template<class V, class T>
+    async::task<expected<void, xml::error>> xml::async_save(string path, string name, V value, mapper_view<T> view) noexcept(detail::nothrow_task_value<V>()) {
+        return detail::xml_save_task(std::move(path), std::move(name), detail::task_value(value), std::move(view));
     }
 }
+
+// Canonical XML: xml::canonical
+#include <sgcl/encoding/detail/xml_c14n.h>
+
+// XPath 1.0: xml::select and xpath
+#include <sgcl/encoding/xpath.h>   // IWYU pragma: export (XPath 1.0, xml::select: one API)
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+#include <cstddef>
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Winvalid-offsetof"
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::encoding::xml) == 8);
+    static_assert(alignof(sgcl::encoding::xml) == 8);
+    static_assert(sizeof(sgcl::encoding::xml::builder) == 56);
+    static_assert(alignof(sgcl::encoding::xml::builder) == 8);
+    static_assert(sizeof(sgcl::encoding::xml::reader) == 8);
+    static_assert(alignof(sgcl::encoding::xml::reader) == 8);
+    static_assert(sizeof(sgcl::encoding::xml::token) == 56);
+    static_assert(alignof(sgcl::encoding::xml::token) == 8);
+    static_assert(sizeof(sgcl::encoding::xml::writer) == 8);
+    static_assert(alignof(sgcl::encoding::xml::writer) == 8);
+    static_assert(sizeof(sgcl::encoding::detail::XmlWriterCore) == 1080);
+    static_assert(alignof(sgcl::encoding::detail::XmlWriterCore) == 8);
+    static_assert(offsetof(sgcl::encoding::detail::XmlWriterCore, out) == 0);
+}
+#pragma GCC diagnostic pop
+#endif
+// ABI layout end

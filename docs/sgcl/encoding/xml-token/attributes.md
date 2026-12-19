@@ -8,7 +8,7 @@ slice<const xml::attr> attributes() const noexcept;
 
 The attributes of a start, in the order of the tag ([xml::attr](../xml-attr.md): the name as written,
 the value with its references replaced and its white space normalized, the namespace), the `xmlns` declarations
-among them. Empty for the other tokens. The slice holds the array of the token.
+among them. Empty for the other tokens.
 
 ## Parameters
 
@@ -16,7 +16,8 @@ None.
 
 ## Return value
 
-The attributes, or an empty slice.
+The attributes, a [slice](../../core/slice/README.md) of the buffer they lie in, nothing copied: they live as long as any
+slice of them, after the token and its copies are gone; an empty slice for the other tokens.
 
 ## Complexity
 
@@ -29,8 +30,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

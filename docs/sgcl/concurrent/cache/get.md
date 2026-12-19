@@ -40,17 +40,24 @@ hit.
 
 ## Notes
 
-A `get` that finds the entry fresh, or no entry, is wait-free and writes nothing shared but the stamp, one relaxed
-store, and the count of the hit or the miss on the thread's own stripe. A `get` that finds the entry stale erases
-it, the map's lock-free erasure, and counts a miss. The value is copied out because another thread may evict the
-entry the moment after: the copy is the caller's, whatever happens to the entry.
+A `get` that finds the entry fresh, or no entry, is lock-free, not wait-free: the map's search, then the entry's
+value by an atomic load, read again while a `put` replaces it between the load's two reads. It writes nothing shared
+but the stamp, one relaxed store when the cache's tick has moved since the entry's stamp, and the count of the hit or
+the miss on the thread's own stripe, besides what the map's lookup writes ([map::find](../map/find.md)): the dummy of
+a bucket without one, and, after the map's buckets in use fell (in a cache with a weight function whose entries
+went), the dead dummies passed, taken out lock-free after the answer by a lookup that has passed a small, fixed
+number of them. A `get` that finds the entry stale erases it and counts a miss: without a weight function by the
+map's lock-free erasure; with one the erasure takes the entry's lock, which a `put` replacing that entry's value
+holds for a few stores (a short spin, then a park until the unlock: [Rules](README.md#rules)). The value is copied
+out because another thread may evict the entry the moment after: the copy is the caller's, whatever happens to the
+entry.
 
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <string_view>
 
 using namespace sgcl;

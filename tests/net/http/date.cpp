@@ -10,8 +10,10 @@
 // two seconds' words. The time is time::now()'s, so the manual clock drives
 // the seconds; a run on the real clock across one boundary as well. Run
 // under the thread sanitizer too.
-#include "tests/types.h"
-#include "sgcl/net/http/http.h"
+#include <tests/types.h>
+#include <tests/common/eventually.h>
+#include <src/net/http/detail/server_state.h>
+#include <sgcl/net/http/http.h>
 
 #include <atomic>
 #include <chrono>
@@ -30,7 +32,7 @@ namespace {
             return INT64_MIN;
         }
         auto t = time::detail::parse_http(std::string_view(line).substr(6, line.size() - 8));
-        return t ? t->unix() : INT64_MIN;
+        return t ? t->unix_seconds() : INT64_MIN;
     }
 
     // Readers on n threads until stop, each line checked against the seconds
@@ -75,10 +77,15 @@ TEST(HttpDate_Tests, EveryLineIsOneSecondsWholeAcrossTheChanges) {
     async::manual_clock clock;
     clock.install();
     net::http::detail::date_line_test_hook.store([] { std::this_thread::sleep_for(50us); });
-    int64_t first = time::now().unix();
+    int64_t first = time::now().unix_seconds();
     Readers readers(8, first, first + 100);
+    // each second read at least ten times before the clock moves on, seen
+    // directly (it was a sleep of 200 us, in which a loaded machine could
+    // run no reader: the count of lines below then failed; RULES,
+    // tests under load)
     for (int i = 0; i < 100; ++i) {
-        std::this_thread::sleep_for(200us);
+        const long read = readers.lines.load();
+        (void)test_wait::eventually([&] { return readers.lines.load() >= read + 11; });
         clock.advance(1s);
     }
     std::this_thread::sleep_for(1ms);
@@ -93,14 +100,17 @@ TEST(HttpDate_Tests, EveryLineIsOneSecondsWholeAcrossTheChanges) {
 
 // The real clock across one boundary: the lines of the two seconds only
 TEST(HttpDate_Tests, TheRealClockAcrossASecond) {
-    int64_t first = time::now().unix();
-    while (time::now().unix() == first) {                        // to the start of the next second
+    int64_t first = time::now().unix_seconds();
+    while (time::now().unix_seconds() == first) {                        // to the start of the next second
         std::this_thread::sleep_for(1ms);
     }
-    first = time::now().unix();
+    first = time::now().unix_seconds();
     auto until = std::chrono::steady_clock::now() + 1100ms;      // across the next boundary
+    // and on, short of the second after it, while fewer than the lines
+    // asked for below were read (a loaded machine runs the readers late)
+    auto cap = std::chrono::steady_clock::now() + 1900ms;
     Readers readers(4, first, first + 2);
-    while (std::chrono::steady_clock::now() < until) {
+    while (std::chrono::steady_clock::now() < until || (readers.lines.load() <= 1000 && std::chrono::steady_clock::now() < cap)) {
         std::this_thread::sleep_for(5ms);
     }
     readers.join();

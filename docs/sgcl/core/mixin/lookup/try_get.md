@@ -1,12 +1,12 @@
 [sgcl](../../../README.md) › [core](../../README.md) › [mixin](../README.md) › [lookup](README.md)
 
-# sgcl::mixin::lookup\<Derived\>::try_get
+# sgcl::mixin::lookup\<D\>::try_get
 
 ```cpp
 template<class K>
-auto try_get(const K& key) noexcept(/* see below */);          // (1)
+mapped_type* try_get(const K& key) noexcept(/* see below */);                // (1)
 template<class K>
-auto try_get(const K& key) const noexcept(/* see below */);    // (2)
+const mapped_type* try_get(const K& key) const noexcept(/* see below */);    // (2)
 ```
 
 Returns a pointer to the value under `key`, in the map, or a null pointer when the map has none: one search, by
@@ -45,9 +45,9 @@ the element alive.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/immutable.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/immutable.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -75,4 +75,4 @@ Output:
 
 - [get](get.md): a copy of the value in an optional
 - [contains_key](contains_key.md): checks whether the map has a value under a key
-- [sgcl::mixin::lookup\<Derived\>](README.md)
+- [sgcl::mixin::lookup\<D\>](README.md)

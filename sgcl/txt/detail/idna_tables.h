@@ -2,6 +2,7 @@
 // SGCL: a C++20 application platform
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
+// Data: the Unicode Character Database 16.0.0, Copyright Unicode, Inc.; Unicode-3.0, see NOTICE
 //------------------------------------------------------------------------------
 #pragma once
 
@@ -16,14 +17,14 @@
 // generator asserts that against IdnaMappingTable.txt before it writes
 // this file.
 
-#include "tables.h"
+#include <sgcl/txt/detail/tables.h>
 
-namespace sgcl::txt::detail {
+namespace sgcl::inline v1::txt::detail {
     // The five statuses of the mapping table. Unicode 16.0 dropped
     // disallowed_STD3_valid and disallowed_STD3_mapped: UseSTD3ASCIIRules
     // is a question the validity criteria ask about ASCII, not a status
     // of its own (UTS #46 section 4.1.1).
-    enum class idna_status : uint8_t {
+    enum class IdnaStatus : uint8_t {
         valid,
         mapped,
         ignored,
@@ -33,7 +34,7 @@ namespace sgcl::txt::detail {
 
     // Joining_Type: non-joining, transparent, dual, left, right and
     // join-causing, in the order the rule reads them
-    enum class joining : uint8_t {
+    enum class Joining : uint8_t {
         u,
         t,
         d,

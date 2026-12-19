@@ -14,10 +14,13 @@
 // twice, the second resuming the first's session (a cache on the client),
 // and the secrets of resumption (the derived hook: the resumption master
 // secrets, the tickets' PSKs, the ticket key) are searched for too.
-#include "tests/types.h"
-#include "tests/source_root.h"
+#include <tests/types.h>
+#include <src/net/tls/detail/record.h>
+#include <src/net/tls/detail/schedule.h>
+#include <src/net/tls/detail/types.h>
+#include <tests/source_root.h>
 
-#include "sgcl/net/tls.h"
+#include <sgcl/net/tls.h>
 
 #include <algorithm>
 #include <chrono>
@@ -109,7 +112,7 @@ namespace {
             // than the reader's buffer: the plaintext block), then the end
             auto line = s->read_line();
             if (line && *line) {
-                served = std::string((*line)->view());
+                served = std::string((*line)->as_string_view());
             }
             (void)s->write(sgcl::string("reply\n"));
             byte buf[100];
@@ -139,16 +142,19 @@ namespace {
         EXPECT_EQ(served, "hello");
     }
 
-    // Two exchanges, the second resumed
-    SGCL_NOINLINE void exchanges() {
+    // Two exchanges, the second resumed (TLS 1.2 when the client is kept to it)
+    SGCL_NOINLINE void exchanges(bool tls12) {
         auto l = net::tcp::listen("127.0.0.1:0");
         ASSERT_TRUE(l.has_value());
         tls::config scfg;
-        scfg.identities = {tls::identity(sgcl::string(slurp(testdata("ecdsa.pem"))), sgcl::string(slurp(testdata("ecdsa.key"))))};
+        scfg.identities = {tls::identity(sgcl::string(slurp(testdata("ecdsa.pem"))), sgcl::string(slurp(testdata("ecdsa.key"))).as_span())};
         tls::config ccfg;
         ccfg.roots = crypto::x509::certificate_pool::from_pem(sgcl::string(slurp(testdata("ca.pem"))));
         ccfg.server_name = sgcl::string("localhost");
         ccfg.session_cache = tls::session_cache();
+        if (tls12) {
+            ccfg.max_version = tls::version::tls12;
+        }
         exchange(*l, scfg, ccfg);
         exchange(*l, scfg, ccfg);
         (void)l->close();
@@ -187,14 +193,16 @@ TEST(TlsZeroing, NoSecretLeftInTheBlocksAConnectionLetsGo) {
     tls::detail::ZeroingProbe::installed.store(&on_install);
     tls::detail::ZeroingProbe::released.store(&on_release);
     tls::detail::ZeroingProbe::derived.store(&on_derived);
-    std::thread([] { exchanges(); }).join();   // its stack gone with it
-    // the connections collected: their blocks of secrets released
-    for (int i = 0; i < 200; ++i) {
+    std::thread([] { exchanges(false); }).join();   // its stack gone with it
+    // the connections collected: their blocks of secrets released (a
+    // collection each 20 ms until the blocks the checks below want are in;
+    // 1500 rounds, 30 s, a net, not a measure)
+    for (int i = 0; i < 1500; ++i) {
         collector::clear_stack();
         collector::force_collect(true);
         {
             std::lock_guard<std::mutex> g(z.lock);
-            if (z.connection_blocks >= 4) {
+            if (z.connection_blocks >= 4 && z.blocks >= 8) {
                 break;
             }
         }
@@ -211,4 +219,59 @@ TEST(TlsZeroing, NoSecretLeftInTheBlocksAConnectionLetsGo) {
     EXPECT_GE(z.connection_blocks, 4u);   // the clients' and the servers', after their collection
     EXPECT_GE(z.blocks, 8u);
     EXPECT_EQ(z.found, 0u) << "a secret, a key or an IV left in a block a connection let go of";
+}
+
+// The same of TLS 1.2 at both ends (the server's 1.2, the client's): the
+// ECDHE pre-master secret, the master secret (of the full handshake and of
+// the ticket resumed), each direction's key and IV (install12), the
+// client's session and the ticket key are searched for in every block the
+// connections let go of
+TEST(TlsZeroing, NoSecretOf12LeftInTheBlocksAConnectionLetsGo) {
+    auto& z = seen();
+    tls::detail::ZeroingProbe::released.store(&on_release);
+    size_t before = 0;
+    for (int i = 0; i < 100; ++i) {   // the connections of the tests before collected first
+        collector::clear_stack();
+        collector::force_collect(true);
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        std::lock_guard<std::mutex> g(z.lock);
+        if (i >= 5 && z.connection_blocks == before) {
+            break;
+        }
+        before = z.connection_blocks;
+    }
+    {
+        std::lock_guard<std::mutex> g(z.lock);
+        z.secrets.clear();
+        z.installs = z.blocks = z.connection_blocks = z.found = z.derived = 0;
+    }
+    tls::detail::ZeroingProbe::installed.store(&on_install);
+    tls::detail::ZeroingProbe::released.store(&on_release);
+    tls::detail::ZeroingProbe::derived.store(&on_derived);
+    std::thread([] { exchanges(true); }).join();
+    for (int i = 0; i < 1500; ++i) {   // 30 s, a net
+        collector::clear_stack();
+        collector::force_collect(true);
+        {
+            std::lock_guard<std::mutex> g(z.lock);
+            if (z.connection_blocks >= 4 && z.blocks >= 8) {
+                break;
+            }
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    tls::detail::ZeroingProbe::installed.store(nullptr);
+    tls::detail::ZeroingProbe::released.store(nullptr);
+    tls::detail::ZeroingProbe::derived.store(nullptr);
+    std::lock_guard<std::mutex> g(z.lock);
+    // the full handshake: the server's pre-master and master, two keys a
+    // side, the client's session, the ticket key (8); the resumed one: the
+    // server's master of the ticket, two keys a side, the client's session
+    // kept again (6)
+    EXPECT_GE(z.derived, 14u);
+    EXPECT_EQ(z.installs, 0u);   // no 1.3 traffic secret
+    EXPECT_GE(z.connection_blocks, 4u);
+    EXPECT_GE(z.blocks, 8u);
+    EXPECT_EQ(z.found, 0u) << "a secret, a key or an IV of 1.2 left in a block a connection let go of";
 }

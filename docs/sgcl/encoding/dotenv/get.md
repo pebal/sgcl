@@ -3,14 +3,18 @@
 # sgcl::encoding::dotenv::get
 
 ```cpp
-optional<string> get(const string& key) const noexcept;                  // (1)
-string get(const string& key, const string& fallback) const noexcept;    // (2)
+optional<string> get(string_view key) const noexcept;                           // (1)
+string get(string_view key, const string& fallback) const noexcept;             // (2)
+optional<string> get(std::same_as<std::nullptr_t> auto) const = delete;         // (3)
+string get(std::same_as<std::nullptr_t> auto, const string&) const = delete;    // (4)
 ```
 
 The value of the key, shared, not copied.
 
 1. The value, or `nullopt` when there is no such key.
 2. The value, or `fallback` when there is none: `env.get("HOST", "localhost")`.
+- (3–4) Deleted: `nullptr` does not compile, which would otherwise reach the key's view: the keys are text, and a null
+  pointer is none.
 
 ## Parameters
 
@@ -21,7 +25,8 @@ The value of the key, shared, not copied.
 
 ## Return value
 
-(1) The value, or `nullopt`; (2) the value, or `fallback`.
+- (1) The value, or `nullopt`.
+- (2) The value, or `fallback`.
 
 ## Complexity
 
@@ -34,8 +39,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

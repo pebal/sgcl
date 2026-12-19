@@ -27,17 +27,17 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     io::buffer archive;
     compress::zip::writer w(archive);
-    (void)w.create("logs/");
-    (void)w.add("logs/app.log", "one\n");
-    (void)w.close();
+    w.create("logs/");
+    w.add("logs/app.log", string("one\n").as_span());
+    if (auto done = w.close(); !done) println("{}", done.error().message());
 
     for (auto& e : compress::zip::archive::from(archive.data())->entries()) {
         println("{}: {}", e.name, e.is_directory());

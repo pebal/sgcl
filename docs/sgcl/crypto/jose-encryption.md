@@ -3,7 +3,7 @@
 # sgcl::crypto::jose::encryption
 
 ```cpp
-#include "sgcl/crypto/jose.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/jose.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::jose {
     enum class encryption : uint8_t {
@@ -33,16 +33,16 @@ alone.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     auto key = crypto::jose::jwk::generate(crypto::jose::algorithm::a128gcmkw);
-    auto token = crypto::jose::jwe::encrypt("payload", key,
+    auto token = crypto::jose::jwe::encrypt(string("payload").as_span(), key,
                                             {.enc = crypto::jose::encryption::a128cbc_hs256});
-    println("{}", crypto::jose::jwe::parse(token)->header()["enc"].as_string("?"));
+    println("{}", crypto::jose::jwe::parse(token)->header()["enc"].as_string());
 }
 ```
 

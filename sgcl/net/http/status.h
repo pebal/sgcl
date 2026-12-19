@@ -5,7 +5,7 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-namespace sgcl::net::http {
+namespace sgcl::inline v1::net::http {
     // The status codes of the IANA registry (RFC 9110 §15 and the RFCs
     // it lists), as Go's http.StatusOK...: plain ints, since a status is
     // a number on the wire and a program compares it with one

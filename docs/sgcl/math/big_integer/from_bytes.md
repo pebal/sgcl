@@ -3,7 +3,7 @@
 # sgcl::math::big_integer::from_bytes
 
 ```cpp
-static big_integer from_bytes(const slice<const byte>& big_endian) noexcept;
+static big_integer from_bytes(span<const byte> big_endian) noexcept;
 ```
 
 The unsigned number the bytes write, most significant first, as Go's `SetBytes`: leading zero bytes add nothing,
@@ -14,7 +14,7 @@ business of `encoding`. [to_bytes](to_bytes.md) writes the bytes back.
 
 | Parameter | Description |
 |---|---|
-| `big_endian` | the bytes, most significant first: a `vector<byte>`, an array of bytes, a slice of either |
+| `big_endian` | the bytes, most significant first: a `vector<byte>`, a `std::vector<byte>`, an array of bytes, a slice of one, read without a copy |
 
 ## Return value
 
@@ -31,9 +31,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 using namespace sgcl;
 

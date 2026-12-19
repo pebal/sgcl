@@ -8,6 +8,8 @@
 //	ldap_search ADDR [n]   a search of 100 entries, each read into a DN and attributes: per entry
 //	ldap_filter [n]        the same filter of 5 terms written as BER: per filter (by hand, no parser: the
 //	                       lower bound of what a parser does)
+//	ldap_get [n]           the first value of the last of an entry's 8 attributes, its name compared
+//	                       without case (strings.EqualFold, as go-ldap's GetAttributeValue): per lookup
 package main
 
 import (
@@ -18,6 +20,7 @@ import (
 	"net"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -134,6 +137,37 @@ func main() {
 		}
 		report("ldap_filter", time.Since(start), n)
 		if total == 0 {
+			os.Exit(1)
+		}
+		return
+	}
+	if os.Args[1] == "ldap_get" {
+		n := count(2, 5000000)
+		type attr struct {
+			name   string
+			values []string
+		}
+		attrs := []attr{{"objectClass", []string{"person", "inetOrgPerson"}}, {"uid", []string{"user7"}}, {"cn", []string{"User Number 7"}}, {"sn", []string{"Number"}},
+			{"givenName", []string{"User"}}, {"mail", []string{"user7@example.com"}}, {"telephoneNumber", []string{"+48 555 07"}},
+			{"description", []string{"A user of the benchmark, the entry number 7 of a hundred."}}}
+		get := func(name string) string {
+			for i := range attrs {
+				if strings.EqualFold(attrs[i].name, name) && len(attrs[i].values) > 0 {
+					return attrs[i].values[0]
+				}
+			}
+			return ""
+		}
+		total := 0
+		for i := 0; i < n/10; i++ {
+			total += len(get("Description"))
+		}
+		start := time.Now()
+		for i := 0; i < n; i++ {
+			total += len(get("Description"))
+		}
+		report("ldap_get", time.Since(start), n)
+		if total != (n+n/10)*57 {
 			os.Exit(1)
 		}
 		return

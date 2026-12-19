@@ -3,18 +3,21 @@
 # sgcl::list\<T\>
 
 ```cpp
-#include "sgcl/core/list.h"   // or "sgcl/core.h"
+#include <sgcl/core/list.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     template<class T>
-    class list;
+    class list {
+    public:
+        using families = sgcl::families<family::bidirectional<T>, family::sequence<T>, family::ordered<T>>;
+    };
 
     template<class T>
     class list<unique_ptr<T>>;
 }
 ```
 
-**Requires [rooted](../rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../box/README.md) outside a stack or a managed object.**
 
 `sgcl::list<T>` is `std::list` over managed nodes: a circular doubly linked list around a managed sentinel. The
 interface is the one of `std::list` (constructors, `assign`, `front` and `back`, bidirectional iterators, modifiers
@@ -38,9 +41,12 @@ the writes of the [mixins](../mixin/README.md) every sequence of the library has
 ## Rules
 
 - The list destroys an element the moment it is erased, popped, cleared, assigned over or the list is destroyed,
-  exactly like `std::list`. The one exception is a list dying in a sweep, inside a managed object nobody refers to
-  any more: its nodes are garbage of the same sweep, and each destroys its element when the sweep reaches it
-  ([Containers](../README.md#containers)).
+  exactly like `std::list`. A list dying in a sweep, inside a managed object nobody refers to any more, is no
+  exception: its destructor destroys the elements there, on a collector thread
+  ([Containers](../README.md#containers)); a destructor the collector runs may clear a member list or leave it to
+  die, but never erase from it, pop it, splice or merge it ([The rules](../README.md#the-rules), 5). The nodes are
+  the collector's: it frees them running nothing, and an erased node's memory stays until the next cycle, one cycle
+  longer when the node is erased while a cycle runs.
 - An iterator to an erased element is invalid as in `std`: it keeps the node's memory mapped but not the element.
   A `tracked_ptr` may not address an element of a list ([The rules](../README.md#the-rules), 4): elements are reached
   through the list, its iterators, references and raw pointers.
@@ -78,9 +84,10 @@ the writes of the [mixins](../mixin/README.md) every sequence of the library has
 | Function | Description |
 |---|---|
 | [(constructor)](list.md) | constructs the list |
-| `(destructor)` | destroys the elements, unless the list dies in a sweep; the nodes and the sentinel are left to the collector |
+| `(destructor)` | destroys the elements, wherever the list dies, a sweep included; the nodes and the sentinel are left to the collector |
 | [operator=](operator_assign.md) | assigns values to the container |
 | [assign](assign.md) | assigns values to the container, in the nodes it has |
+| [assign_range](assign_range.md) | assigns the elements of a range (C++23) |
 
 #### Element access
 
@@ -112,13 +119,16 @@ the writes of the [mixins](../mixin/README.md) every sequence of the library has
 |---|---|
 | [clear](clear.md) | destroys every element, keeps the sentinel |
 | [insert](insert.md) | inserts elements |
+| [insert_range](insert_range.md) | inserts the elements of a range (C++23) |
 | [emplace](emplace.md) | constructs an element in place |
 | [erase](erase.md) | erases elements |
 | [push_back](push_back.md) | appends an element at the end |
 | [emplace_back](emplace_back.md) | constructs an element in place at the end |
+| [append_range](append_range.md) | appends the elements of a range (C++23) |
 | [pop_back](pop_back.md) | removes the last element |
 | [push_front](push_front.md) | inserts an element at the beginning |
 | [emplace_front](emplace_front.md) | constructs an element in place at the beginning |
+| [prepend_range](prepend_range.md) | inserts the elements of a range at the beginning (C++23) |
 | [pop_front](pop_front.md) | removes the first element |
 | [resize](resize.md) | changes the number of elements |
 | [swap](swap.md) | swaps the contents |
@@ -134,44 +144,31 @@ the writes of the [mixins](../mixin/README.md) every sequence of the library has
 | [unique](unique.md) | erases consecutive equal elements |
 | [sort](sort.md) | sorts the nodes, stable |
 
-#### From mixin::enumerable
+#### From mixin::container_ops
 
-The questions asked of the elements, carried by every container of the library
-([mixin::enumerable](../mixin/enumerable/README.md)). A question that compares elements exists only for elements that
-compare.
-
-| Function | Description |
-|---|---|
-| [contains](../mixin/enumerable/contains.md) | checks whether an element is equal to a value |
-| `index_of` | the position of the first element equal to a value, `npos` when none |
-| `last_index_of` | the position of the last element equal to a value, `npos` when none |
-| `find_if` | a pointer to the first element the predicate accepts, null when none |
-| `find_index` | the position of the first element the predicate accepts, `npos` when none |
-| `exists` | checks whether the predicate accepts some element |
-| `all` | checks whether the predicate accepts every element |
-| `count_of` | the number of elements the predicate accepts |
-| `min`, `max` | the smallest, the largest element |
-| `for_each` | calls a function with every element |
-
-#### From mixin::ordered
-
-The order of the elements ([mixin::ordered](../mixin/ordered/README.md)). The mixin's sorts are not a list's: `sort` is the
-list's own, on the nodes, and `sort_by` and `stable_sort` need random access.
+The questions asked of the elements, the order of the whole range and the writes over every element, carried by
+every container of the library ([mixin::container_ops](../mixin/container_ops/README.md)). A question that compares elements
+exists only for elements that compare. The provider's sorts are not a list's: `sort` is the list's own, on the
+nodes, and `sort_by` and `stable_sort` need a random-access iterator; `reverse` is the list's own too, on the nodes.
+`last_index_of` walks from the back, the iterator being bidirectional.
 
 | Function | Description |
 |---|---|
-| `is_sorted` | checks whether the elements are sorted |
-| `binary_search` | checks whether a sorted list holds a value |
-| `lower_bound`, `upper_bound` | the first element not less than, greater than a value, in a sorted list |
-| `sorted_index_of` | the position of a value in a sorted list |
-
-#### From mixin::sequence
-
-The writes over every element ([mixin::sequence](../mixin/sequence/README.md)); `reverse` is the list's own, on the nodes.
-
-| Function | Description |
-|---|---|
-| `fill` | assigns a value to every element |
+| [contains](../mixin/container_ops/contains.md) | checks whether an element is equal to a value |
+| [index_of](../mixin/container_ops/index_of.md) | the position of the first element equal to a value, `npos` when none |
+| [last_index_of](../mixin/container_ops/last_index_of.md) | the position of the last element equal to a value, `npos` when none |
+| [find_if](../mixin/container_ops/find_if.md) | a pointer to the first element the predicate accepts, null when none |
+| [find_index](../mixin/container_ops/find_index.md) | the position of the first element the predicate accepts, `npos` when none |
+| [exists](../mixin/container_ops/exists.md) | checks whether the predicate accepts some element |
+| [all](../mixin/container_ops/all.md) | checks whether the predicate accepts every element |
+| [count_of](../mixin/container_ops/count_of.md) | the number of elements the predicate accepts |
+| [min](../mixin/container_ops/min.md), [max](../mixin/container_ops/max.md) | the smallest, the largest element |
+| [for_each](../mixin/container_ops/for_each.md) | calls a function with every element |
+| [is_sorted](../mixin/container_ops/is_sorted.md) | checks whether the elements are sorted |
+| [binary_search](../mixin/container_ops/binary_search.md) | checks whether a sorted list holds a value |
+| [lower_bound](../mixin/container_ops/lower_bound.md), [upper_bound](../mixin/container_ops/upper_bound.md) | the first element not less than, greater than a value, in a sorted list |
+| [sorted_index_of](../mixin/container_ops/sorted_index_of.md) | the position of a value in a sorted list |
+| [fill](../mixin/container_ops/fill.md) | assigns a value to every element |
 
 ## Non-member functions
 
@@ -181,11 +178,21 @@ The writes over every element ([mixin::sequence](../mixin/sequence/README.md)); 
 | [swap](swap2.md) | swaps the contents of two lists |
 | [erase, erase_if](erase_if.md) | erase every element equal to a value, or satisfying a predicate |
 
+## Deduction guides
+
+```cpp
+template<std::input_iterator InputIt>
+list(InputIt, InputIt) -> list<std::iter_value_t<InputIt>>;
+template<std::ranges::input_range R>
+list(from_range_t, R&&) -> list<std::ranges::range_value_t<R>>;
+```
+
 ## Specializations
 
 `list<unique_ptr<T>>` is a `std::list<unique_ptr<T>>` with the constructors of the base. A `unique_ptr` owns its
 object and needs no tracing, so a list of them may live anywhere a `std::list` may, and the objects die when their
 `unique_ptr` does, at the `pop_front` or the `erase` that removes it.
+
 
 ## Complexity
 
@@ -212,8 +219,8 @@ is a null iterator, and the first operation that makes the sentinel invalidates 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

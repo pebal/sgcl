@@ -23,9 +23,9 @@
 // bench_curve25519 links libcrypto only when benchmarks/CMakeLists.txt
 // finds OpenSSL; without it the openssl side is absent. Each run goes for
 // about two seconds after a quarter of a second thrown away.
-#include "benchmarks/common.h"
-#include "sgcl/crypto/ed25519.h"
-#include "sgcl/crypto/x25519.h"
+#include <benchmarks/common.h>
+#include <sgcl/crypto/ed25519.h>
+#include <sgcl/crypto/x25519.h>
 
 #if defined(SGCL_BENCH_OPENSSL)
 #include <openssl/evp.h>
@@ -57,8 +57,8 @@ namespace {
         return {calls, wall};
     }
 
-    sgcl::slice<const sgcl::byte> as_slice(const unsigned char* p, size_t n) {
-        return sgcl::slice<const sgcl::byte>(reinterpret_cast<const sgcl::byte*>(p), n);
+    sgcl::span<const sgcl::byte> as_span(const unsigned char* p, size_t n) {
+        return sgcl::span<const sgcl::byte>(reinterpret_cast<const sgcl::byte*>(p), n);
     }
 
     unsigned char seed_a[32], seed_b[32], message[64];
@@ -90,21 +90,21 @@ int main(int argc, char** argv) {
     };
     using namespace sgcl;
     if (side == "sgcl") {
-        auto peer = crypto::x25519::private_key::from_bytes(as_slice(seed_b, 32))->public_key();
-        auto xk = std::move(*crypto::x25519::private_key::from_bytes(as_slice(seed_a, 32)));
-        auto ek = std::move(*crypto::ed25519::private_key::from_seed(as_slice(seed_a, 32)));
-        auto sig = ek.sign(as_slice(message, 64));
+        auto peer = crypto::x25519::private_key::from_bytes(as_span(seed_b, 32))->public_key();
+        auto xk = std::move(*crypto::x25519::private_key::from_bytes(as_span(seed_a, 32)));
+        auto ek = std::move(*crypto::ed25519::private_key::from_seed(as_span(seed_a, 32)));
+        auto sig = ek.sign(as_span(message, 64));
         auto pub = ek.public_key();
         if (what == "x25519-keygen") {
-            report([&] { return uint64_t(crypto::x25519::private_key::from_bytes(as_slice(seed_a, 32))->public_key().bytes()[0]); });
+            report([&] { return uint64_t(crypto::x25519::private_key::from_bytes(as_span(seed_a, 32))->public_key().bytes()[0]); });
         } else if (what == "x25519") {
             report([&] { return uint64_t(xk.shared_secret(peer)->bytes()[0]); });
         } else if (what == "ed25519-keygen") {
-            report([&] { return uint64_t(crypto::ed25519::private_key::from_seed(as_slice(seed_a, 32))->public_key().bytes()[0]); });
+            report([&] { return uint64_t(crypto::ed25519::private_key::from_seed(as_span(seed_a, 32))->public_key().bytes()[0]); });
         } else if (what == "ed25519-sign") {
-            report([&] { return uint64_t(ek.sign(as_slice(message, 64))[0]); });
+            report([&] { return uint64_t(ek.sign(as_span(message, 64))[0]); });
         } else if (what == "ed25519-verify") {
-            report([&] { return uint64_t(pub.verify(as_slice(message, 64), sig)); });
+            report([&] { return uint64_t(pub.verify(as_span(message, 64), sig)); });
         } else {
             std::fprintf(stderr, "unknown case %s\n", what.c_str());
             return 2;

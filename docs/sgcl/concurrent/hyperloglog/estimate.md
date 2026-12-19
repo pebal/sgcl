@@ -29,8 +29,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/io.h>
 #include <cmath>
 
 using namespace sgcl;

@@ -3,7 +3,7 @@
 # sgcl::net::connection::max_line
 
 ```cpp
-size_t max_line() const noexcept;
+size_t max_line() const;
 ```
 
 Returns the longest line [read_line](read_line.md) accepts, in bytes: 64 KB unless [set_max_line](set_max_line.md)
@@ -23,13 +23,13 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

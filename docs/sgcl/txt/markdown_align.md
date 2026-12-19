@@ -3,7 +3,7 @@
 # sgcl::txt::markdown_align
 
 ```cpp
-#include "sgcl/txt/markdown.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/markdown.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     enum class markdown_align : uint8_t {
@@ -27,8 +27,8 @@ How a column of a table is aligned, as its delimiter row says: `---`, `:--`, `:-
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

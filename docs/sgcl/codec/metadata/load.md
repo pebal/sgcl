@@ -3,7 +3,7 @@
 # sgcl::codec::metadata::load
 
 ```cpp
-static expected<metadata, error> load(const string& path, const limits& l = {});
+static expected<metadata, error> load(string_view path, const limits& l = {});
 ```
 
 Reads the metadata of the file at `path`: the file read whole, then [read](read.md) of its bytes.
@@ -31,9 +31,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/io.h"
-#include "sgcl/time.h"
+#include <sgcl/codec.h>
+#include <sgcl/io.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 

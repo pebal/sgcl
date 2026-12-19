@@ -37,8 +37,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -49,7 +49,7 @@ int main() {
     }
     println("");
 
-    vector<string_slice> words(line.fields());
+    vector<string_slice> words(from_range, line.fields());
     println("{} {}", words.size(), words[1].owner().get() == line.object());
     println("{}", string(" \t\n").fields().empty());
 }

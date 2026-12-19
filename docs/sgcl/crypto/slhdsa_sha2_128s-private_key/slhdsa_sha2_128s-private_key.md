@@ -31,15 +31,15 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     auto key = crypto::slhdsa_sha2_128s::private_key::generate();
     auto moved = std::move(key);
-    println("{}", moved.sign("x").size());
+    println("{}", moved.sign(string("x").as_span()).size());
 }
 ```
 

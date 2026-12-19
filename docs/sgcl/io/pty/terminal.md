@@ -3,7 +3,7 @@
 # sgcl::io::pty::terminal
 
 ```cpp
-io::file terminal() const noexcept;
+io::file terminal() const;
 ```
 
 The terminal end, the program's own copy of it, opened by [open_pty](../open_pty.md): a [file](../file/README.md)
@@ -25,12 +25,12 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -41,7 +41,7 @@ int main() {
     end.write("from the terminal end\n");
     byte chunk[64];
     size_t n = term.read(chunk).value();
-    print("{}", string(slice<const byte>(chunk, n)).replace("\r\n", "\n"));
+    print("{}", string(span<const byte>(chunk, n)).replace("\r\n", "\n"));
 }
 ```
 

@@ -44,8 +44,8 @@ addresses), which the mask alone would put into one bucket, are spread by the pr
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

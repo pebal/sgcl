@@ -3,7 +3,7 @@
 # sgcl::req::handle
 
 ```cpp
-#include "sgcl/core/atomic.h"   // or "sgcl/core.h"
+#include <sgcl/core/atomic.h>   // or <sgcl/core.h>
 
 namespace sgcl::req {
     template<class H>
@@ -25,8 +25,8 @@ Not by `tracked_ptr` (which has atomics of its own), `slice` (two more words), o
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -53,5 +53,5 @@ true false false
 ## See also
 
 - [atomic](../atomic.md), [atomic_ref](../atomic_ref.md): the atomics over the word of a handle
-- [rooted](../rooted/README.md): a handle kept where a tracked word may not live
+- [box](../box/README.md): a handle kept where a tracked word may not live
 - [sgcl::req](README.md)

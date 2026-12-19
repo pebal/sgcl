@@ -3,18 +3,24 @@
 # sgcl::string::replace
 
 ```cpp
-basic_string replace(view_type from, view_type to, size_type count = 0) const;            // (1)
+basic_string replace(view_type from, view_type to, size_type count = 0) const;                         // (1)
 template<size_t N, size_t M>
-basic_string replace(const CharT (&from)[N], const CharT (&to)[M],                        // (2)
+basic_string replace(const CharT (&from)[N], const CharT (&to)[M],                                     // (2)
                      size_type count = 0) const;
 template<size_t N>
-basic_string replace(const CharT (&from)[N], view_type to, size_type count = 0) const;    // (3)
+basic_string replace(const CharT (&from)[N], view_type to, size_type count = 0) const;                 // (3)
 template<size_t M>
-basic_string replace(view_type from, const CharT (&to)[M], size_type count = 0) const;    // (4)
-basic_string replace(CharT from, CharT to, size_type count = 0) const;                    // (5)
-basic_string replace(char32_t from, char32_t to, size_type count = 0) const               // (6)
+basic_string replace(view_type from, const CharT (&to)[M], size_type count = 0) const;                 // (4)
+basic_string replace(CharT from, CharT to, size_type count = 0) const;                                 // (5)
+basic_string replace(char32_t from, char32_t to, size_type count = 0) const                            // (6)
     requires (!std::same_as<CharT, char32_t>);
-basic_string replace(int, int, size_type = 0) const = delete;                             // (7)
+basic_string replace(int, int, size_type = 0) const = delete;                                          // (7)
+basic_string replace(std::same_as<std::nullptr_t> auto, const auto&, size_type = 0) const = delete;    // (8)
+basic_string replace(const auto&, std::same_as<std::nullptr_t> auto, size_type = 0) const = delete;    // (9)
+template<class T> requires (!std::integral<T>)
+basic_string replace(std::integral auto, const T&, size_type = 0) const = delete;                      // (10)
+template<class F> requires (!std::integral<F>)
+basic_string replace(const F&, std::integral auto, size_type = 0) const = delete;                      // (11)
 ```
 
 Returns the string with the occurrences of `from` replaced by `to`: every one, or the first `count` of them.
@@ -32,6 +38,12 @@ Returns the string with the occurrences of `from` replaced by `to`: every one, o
    `utf8::encode` writes it. For every string but a `u32string`, whose (5) takes code points.
 7. Deleted. `'ż'` in a UTF-8 source is, where a compiler takes it, a multi-character literal of type `int`, two bytes in
    one value, so `replace('ż', 'z')` does not compile; `replace(U'ż', U'z')` is (6).
+8. Deleted: `replace(nullptr, to)` does not compile, which would otherwise reach (1) or (4) through a null
+   `const CharT*` and be read as a C string.
+9. Deleted: `replace(from, nullptr)`, as (8).
+10. Deleted: `replace(0, to)`, `replace(NULL, to)` and every other integer beside a text, as (8); two characters keep
+    (5) and (6).
+11. Deleted: `replace(from, 0)` and every other integer after a text, as (10).
 
 - (2–4) An array is read up to its first NUL or its end, whichever comes first.
 - (1–6) The occurrences are found left to right without overlapping, and what was put in is never searched again:
@@ -64,8 +76,8 @@ many occurrences is refused rather than wrapped past 64 bits.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

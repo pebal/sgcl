@@ -27,8 +27,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/ldap.h"
+#include <sgcl/io.h>
+#include <sgcl/net/ldap.h>
 
 using namespace sgcl;
 

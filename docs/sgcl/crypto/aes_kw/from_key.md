@@ -3,7 +3,7 @@
 # sgcl::crypto::aes_kw::from_key
 
 ```cpp
-static expected<aes_kw, error> from_key(const slice<const byte>& kek) noexcept;
+static expected<aes_kw, error> from_key(span<const byte> kek) noexcept;
 ```
 
 Sets up a key-encryption key that came with data, whose length the program cannot vouch for: a key of the wrong
@@ -30,8 +30,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

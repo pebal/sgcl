@@ -3,7 +3,7 @@
 # sgcl::net::socks5
 
 ```cpp
-#include "sgcl/net/socks5.h"   // or "sgcl/net.h"
+#include <sgcl/net/socks5.h>   // or <sgcl/net.h>
 
 namespace sgcl::net {
     struct socks5 {
@@ -32,6 +32,12 @@ IPv6 address in brackets are sent as their bytes.
 - The handshake offers no authentication, and username/password as well when [options](../socks5-options.md) has a
   username; the proxy chooses. Credentials are refused before anything is dialed when the username or the password
   is longer than 255 bytes, or there is a password without a username.
+- The handshake holds the password in a copy of its own, a [crypto::secret_text](../../crypto/secret_text/README.md)
+  moved from frame to frame, zeroed when the handshake ends. The request of RFC 1929 that carries it (VER ULEN UNAME
+  PLEN PASSWD) is built in a [crypto::secret_bytes](../../crypto/secret_bytes/README.md) of the handshake, written to
+  the connection from there, the handshake waiting for the write to end, and zeroed once written, whether the write
+  succeeded or not: the client makes no managed copy of it. Each write is lent from the handshake's own memory and
+  awaited to its end.
 - The reply is read to its last byte and no further, so the target's first bytes, sent behind the reply, are the
   program's to read.
 - `options::timeout` bounds the dial of the proxy and the handshake together, 30 s by default; a stop token ends
@@ -61,16 +67,16 @@ IPv6 address in brackets are sent as their bytes.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
 async::task<> greet(net::listener l) {
     net::connection c = co_await l.async_accept();
     co_await c.async_write("hello through the proxy");
-    co_await c.async_close();
+    if (auto done = co_await c.async_close(); !done) println("{}", done.error().message());
 }
 
 int main() {
@@ -79,9 +85,9 @@ int main() {
     // the proxy at 127.0.0.1:1080 asked for the listener's address
     net::connection c = net::socks5::connect("127.0.0.1:1080", l.local_endpoint().to_string());
     println("{}", c.read_all_text().value());
-    c.close();
+    if (auto done = c.close(); !done) println("{}", done.error().message());
     server.wait();
-    l.close();
+    if (auto done = l.close(); !done) println("{}", done.error().message());
 }
 ```
 

@@ -1,0 +1,24 @@
+# The slog module's headers (tools/header_budget.py; DESIGN 571 addendum, 572)
+check sgcl/slog.h sgcl/slog/**.h
+
+# Budget rows (Apple clang 21, libc++, arm64; -std=c++20, nothing defined): tools/header_budget.py --rows after the include
+# diet of the module, 2026-10-13 (the most preprocessed lines: measured + 5%; the most CPU milliseconds of a parse:
+# measured x1.5, the least of three runs, on a loaded machine). A row is raised only with the reason in the commit
+sgcl/slog.h                                       139800   2250
+sgcl/slog/audit.h                                 116700   1850   # DESIGN 763 (families-io): the audit file a stream handle (io/detail/bind.h, writer.h through io/mixin/writer.h); 116700 lines measured 2026-10-26 under load 10-12
+sgcl/slog/collector_log.h                         134800   1950
+sgcl/slog/detail/output.h                         134400   1900
+sgcl/slog/detail/owned.h                          124100   1350
+sgcl/slog/detail/render.h                         124000   1350
+sgcl/slog/detail/text.h                            82400    750
+sgcl/slog/detail/value.h                          123800   1350
+sgcl/slog/family.h                                 82900    900   # DESIGN 783 (net-slog-families): the handler tag and the callable's family_traits; io/family.h for io's callables, kept apart (79k lines measured 2026-10-27)
+sgcl/slog/handler.h                               129800   1600
+sgcl/slog/level.h                                  65900    650
+sgcl/slog/logger.h                                134800   1900
+sgcl/slog/memory.h                                129800   1600
+sgcl/slog/os_log.h                                129900   1600
+sgcl/slog/record.h                                124500   1350
+sgcl/slog/rotating_file.h                         117500   1950
+sgcl/slog/slog.h                                  139800   2200
+sgcl/slog/syslog.h                                130300   1600

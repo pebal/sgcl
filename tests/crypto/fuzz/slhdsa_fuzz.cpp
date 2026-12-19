@@ -17,7 +17,7 @@
 //     private key's bytes read back to the same key.
 //
 //   tests/fuzz/run.sh tests/crypto/fuzz/slhdsa_fuzz.cpp 300
-#include "sgcl/crypto/slhdsa.h"
+#include <sgcl/crypto/slhdsa.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -37,7 +37,7 @@ namespace {
         using P = typename Private::params;
         using Public = decltype(std::declval<const Private&>().public_key());
         const auto bytes = [&](size_t at, size_t n) {
-            return slice<const byte>(reinterpret_cast<const byte*>(data + at), n);
+            return span<const byte>(reinterpret_cast<const byte*>(data + at), n);
         };
         if (!sign) {
             static const uint8_t fixed_seeds[96] = {1, 2, 3};

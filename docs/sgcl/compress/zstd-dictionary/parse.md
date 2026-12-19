@@ -3,7 +3,7 @@
 # sgcl::compress::zstd::dictionary::parse
 
 ```cpp
-static expected<dictionary, error> parse(const slice<const byte>& bytes) noexcept;
+static expected<dictionary, error> parse(span<const byte> bytes) noexcept;
 ```
 
 Reads a dictionary from `bytes`, which are copied: zstd's format when they begin with its magic (0xEC30A437 in little
@@ -33,8 +33,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

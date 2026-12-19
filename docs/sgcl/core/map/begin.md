@@ -48,8 +48,8 @@ grows the table, invalidates it.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <vector>
 
 using namespace sgcl;

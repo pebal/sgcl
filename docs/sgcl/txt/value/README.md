@@ -3,14 +3,14 @@
 # sgcl::txt::value
 
 ```cpp
-#include "sgcl/txt/stencil.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/stencil.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     class value;
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 One value handed to a [stencil](../stencil/README.md): text, a whole number, a real one, a truth, nothing, a list, or a mapping
 of names to more of the same. C++20 has no reflection, so a template cannot walk the fields of a struct of the
@@ -33,6 +33,10 @@ page.
   piece of text**, where `value v("one")` is the text. The initializer list wins in copy-list-initialization, as it
   does everywhere else in C++.
 - A `char` and a `char32_t` are not a number and not text here: a character goes in as text, `"A"`.
+- Text goes in as any text: a [string](../../core/string/README.md) kept as the string it is, and any other text a
+  [slice](../../core/slice/README.md) is made of — a piece of a string, a literal, a pointer (a null one the empty
+  text), a `std::string_view`, a `std::string` — made a string. Only a `bool` is a truth: neither a literal nor a
+  pointer becomes `true` by a conversion.
 - [format](../format.md) writes a whole value — `txt::format("{}", data)` — a list in brackets and a mapping in braces,
   as a template's field does. A [list](../list/README.md) or an [object](../object/README.md) is handed to it as a `value`.
 
@@ -54,8 +58,8 @@ page.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

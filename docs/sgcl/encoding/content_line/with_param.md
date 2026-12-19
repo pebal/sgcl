@@ -3,8 +3,8 @@
 # sgcl::encoding::content_line::with_param, with_group
 
 ```cpp
-content_line with_param(const string& name, const string& value) const noexcept;    // (1)
-content_line with_group(const string& group) const noexcept;                        // (2)
+content_line with_param(string_view name, const string& value) const noexcept;    // (1)
+content_line with_group(const string& group) const noexcept;                      // (2)
 ```
 
 New lines; the line itself never changes.
@@ -26,7 +26,8 @@ The new line.
 
 ## Complexity
 
-Linear in the parameters.
+- (1) Linear in the parameters.
+- (2) Constant: the new line shares the parameters.
 
 ## Exceptions
 
@@ -35,8 +36,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

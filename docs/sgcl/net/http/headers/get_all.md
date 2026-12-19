@@ -3,7 +3,7 @@
 # sgcl::net::http::headers::get_all
 
 ```cpp
-vector<string> get_all(const string& name) const noexcept;
+vector<string> get_all(string_view name) const noexcept;
 ```
 
 Returns the value of every field named `name`, found in any ASCII case, in the order of the list, Go's
@@ -31,8 +31,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 

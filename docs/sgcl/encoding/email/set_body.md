@@ -22,23 +22,24 @@ invitation (text/calendar beside the text), a report.
 
 ## Complexity
 
-Linear in the number of fields.
+Linear in the number of fields and in the parts inside `p` (each counted once).
 
 ## Exceptions
 
-None.
+`invalid_argument` when `p` holds the message's own body (`body()`) at any depth, which would make the body hold
+itself; the message is left unchanged.
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 
 int main() {
-    encoding::email m("a@example.com", "b@example.com", "Meeting", "unused");
+    encoding::email m("a@example.com", {"b@example.com"}, "Meeting", "unused");
     encoding::email::part alt("multipart/alternative");
     alt.add(encoding::email::part("text/plain", "You are invited."));
     encoding::email::part invite("text/calendar; method=REQUEST", "BEGIN:VCALENDAR\nEND:VCALENDAR");

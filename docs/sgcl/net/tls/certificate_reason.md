@@ -3,7 +3,7 @@
 # sgcl::net::tls::certificate_reason
 
 ```cpp
-#include "sgcl/net/tls/error.h"   // or "sgcl/net/tls.h"
+#include <sgcl/net/tls/error.h>   // or <sgcl/net/tls.h>
 
 namespace sgcl::net::tls {
     optional<crypto::x509::reason> certificate_reason(const io::error& e) noexcept;
@@ -55,10 +55,10 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
-#include "sgcl/net/tls.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
+#include <sgcl/net/tls.h>
 
 using namespace sgcl;
 
@@ -68,7 +68,7 @@ int main() {
         net::tls::identity(io::read_text("tests/net/tls_testdata/ecdsa.pem"),
                            crypto::read_secret("tests/net/tls_testdata/ecdsa.key"))};
     net::listener incoming = net::tls::listen("127.0.0.1:0", server_cfg);
-    string address = "localhost:" + to_string(incoming.local_endpoint().port());
+    string address = incoming.local_endpoint().to_string();
 
     auto untrusted = net::tls::connect(address);  // the system's roots
     auto reason = net::tls::certificate_reason(untrusted.error());
@@ -82,7 +82,7 @@ int main() {
     reason = net::tls::certificate_reason(misnamed.error());
     println("{}", reason == crypto::x509::reason::hostname_mismatch);
     println("{}", misnamed.error().code().message());
-    incoming.close();
+    if (auto done = incoming.close(); !done) println("{}", done.error().message());
 }
 ```
 

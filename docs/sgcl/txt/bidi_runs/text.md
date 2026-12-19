@@ -3,7 +3,7 @@
 # sgcl::txt::bidi_runs::text
 
 ```cpp
-const slice<const char>& text() const noexcept;
+const string_slice& text() const noexcept;
 ```
 
 Returns the slice of the text the pieces are cut from: its bytes, and the object they lie in, which the slice holds.
@@ -28,8 +28,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

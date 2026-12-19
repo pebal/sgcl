@@ -5,25 +5,35 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "block.h"
-#include "copy.h"
-#include "deflate.h"
-#include "inflate.h"
-#include "../error.h"
-#include "../level.h"
-#include "../limits.h"
-#include "../../async/scheduler.h"
-#include "../../core/aliases.h"
-#include "../../core/expected.h"
-#include "../../core/slice.h"
-#include "../../core/string.h"
-#include "../../core/utf8.h"
-#include "../../core/vector.h"
-#include "../../hash/adler32.h"
-#include "../../hash/crc32.h"
-#include "../../io/stream.h"
-#include "../../time/datetime.h"
-#include "../../core/detail/bytes.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/async/coroutine.h>
+#include <sgcl/compress/detail/block.h>
+#include <sgcl/compress/detail/deflate.h>
+#include <sgcl/compress/detail/inflate.h>
+#include <sgcl/compress/error.h>
+#include <sgcl/compress/level.h>
+#include <sgcl/compress/limits.h>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/handle_word.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/core/family.h>
+#include <sgcl/core/slice.h>
+#include <sgcl/core/string.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/core/utf8.h>
+#include <sgcl/core/vector.h>
+#include <sgcl/hash/adler32.h>
+#include <sgcl/core/detail/bytes.h>
+#include <sgcl/io/detail/bind.h>
+#include <sgcl/io/detail/tables.h>
+#include <sgcl/io/error.h>
+#include <sgcl/io/family.h>
+#include <sgcl/io/mixin/reader.h>
+#include <sgcl/io/mixin/writer.h>
+#include <sgcl/io/reader.h>
+#include <sgcl/io/writer.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -31,18 +41,43 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
-namespace sgcl::compress::detail {
+namespace sgcl::inline v1::compress::detail {
     using namespace sgcl::detail;
 
-    SGCL_INLINE_HOT const uint8_t* bytes(const slice<const byte>& s) noexcept {
+    SGCL_INLINE_HOT const uint8_t* bytes(span<const byte> s) noexcept {
         return reinterpret_cast<const uint8_t*>(s.data());
     }
 
-    SGCL_INLINE_HOT slice<const byte> view(const std::vector<uint8_t>& v) noexcept {
-        return slice<const byte>(reinterpret_cast<const byte*>(v.data()), v.size());
+    // The bytes of plain memory, for a thread's write that keeps nothing
+    // of them (a task's goes through a managed block: OutputStage)
+    SGCL_INLINE_HOT span<const byte> view(const std::vector<uint8_t>& v) noexcept {
+        return span<const byte>(reinterpret_cast<const byte*>(v.data()), v.size());
     }
+
+    // Whether a reader of the module that fills an input of its own reads
+    // its source through io's bounce (a class with async_read alone, or a
+    // wrapper over one: io::detail::reads_through_async): a read of such a
+    // source on this thread would be given a managed block of the room's
+    // size a call and copy out of it. The reader gives the source's
+    // async_read its own managed input instead and waits for the task here
+    // (read_waited), as io::buffered_reader refills its block; asked once
+    // a refill, before it, with the room's size. `in` is not empty. So no
+    // reader of the module reads through the bounce, and none answers io's
+    // bounce question (io::detail::SourceBounce): its derived reads loop
+    // over read on the calling thread, where a yes would run the reader's
+    // async form on a scheduler thread, writing its state into an object
+    // that may lie on the caller's stack (RULES 3.1; DESIGN 835)
+    SGCL_INLINE_HOT bool source_bounces(const io::reader& in, size_t room) noexcept {
+        return io::detail::reads_through_async(in, room);
+    }
+
+    // The source's async_read on the reader's managed room, spawned and
+    // waited for on this thread; the slice holds the room while the task runs
+    SGCL_API expected<size_t, io::error> read_waited(const io::reader& in, const slice<byte>& room);
 
     // The plain memory a whole compress gathers its output in (the coders
     // write into a std::vector), lent by the thread: a vector kept from one
@@ -53,18 +88,7 @@ namespace sgcl::compress::detail {
     // let go at the end of its call.
     class LentOutput {
     public:
-        LentOutput() noexcept {
-            auto& k = _kept();
-            for (auto& slot : k.slots) {
-                if (!slot.lent) {
-                    slot.lent = true;
-                    _slot = &slot;
-                    _out.swap(slot.room);
-                    break;
-                }
-            }
-            _out.clear();
-        }
+        SGCL_API LentOutput() noexcept;
 
         LentOutput(const LentOutput&) = delete;
         LentOutput& operator=(const LentOutput&) = delete;
@@ -95,10 +119,7 @@ namespace sgcl::compress::detail {
             Slot slots[2];
         };
 
-        static Kept& _kept() noexcept {
-            thread_local Kept kept;
-            return kept;
-        }
+        SGCL_API static Kept& _kept() noexcept;
 
         std::vector<uint8_t> _out;
         Slot* _slot = nullptr;
@@ -114,22 +135,7 @@ namespace sgcl::compress::detail {
     // may live across a suspension or move to another thread.
     class LentDeflater {
     public:
-        LentDeflater(int level, const uint8_t* dictionary, size_t dictionary_size, size_t input_size) noexcept {
-            auto& k = _kept();
-            if (k.lent) {
-                _own = std::make_unique<Deflater>(level, dictionary, dictionary_size);
-                _deflater = _own.get();
-                return;
-            }
-            if (k.deflater) {
-                k.deflater->reset(level, dictionary, dictionary_size, input_size);
-            } else {
-                k.deflater = std::make_unique<Deflater>(level, dictionary, dictionary_size);
-            }
-            k.lent = true;
-            _kept_by = &k;
-            _deflater = k.deflater.get();
-        }
+        SGCL_API LentDeflater(int level, const uint8_t* dictionary, size_t dictionary_size, size_t input_size) noexcept;
 
         LentDeflater(const LentDeflater&) = delete;
         LentDeflater& operator=(const LentDeflater&) = delete;
@@ -154,40 +160,30 @@ namespace sgcl::compress::detail {
         }
 
     private:
-        struct Kept {
+        struct Kept : AfterRegistration {   // block.h: destroyed before the thread's registration
             std::unique_ptr<Deflater> deflater;
             bool lent = false;
         };
 
-        static Kept& _kept() noexcept {
-            thread_local Kept kept;
-            return kept;
-        }
+        SGCL_API static Kept& _kept() noexcept;
 
         Deflater* _deflater = nullptr;
         std::unique_ptr<Deflater> _own;
         Kept* _kept_by = nullptr;
     };
 
-    // The move assignment of a reader or a writer of the module: the
-    // object made anew from the other by its move constructor, which
-    // leaves the other closed; a move onto itself changes nothing
-    template<class T>
-    SGCL_INLINE_HOT T& move_into(T& to, T&& from) noexcept {
-        static_assert(std::is_final_v<T> && std::is_nothrow_move_constructible_v<T>);
-        if (&to != &from) {
-            to.~T();
-            ::new (static_cast<void*>(std::addressof(to))) T(std::move(from));
-        }
-        return to;
-    }
-
-    // What a reader moved from says to every read: it has no stream (its
-    // stream went with the move), as a closed one; no place in any data
-    inline error moved_from_error(const char* format) noexcept {
-        error e(io::error(io::errc::closed, "read", format), 0);
-        return std::move(ErrorAccess::without_place(e));
-    }
+    // A stream's Deflater (DeflateWriter's), kept by the thread from one
+    // stream to the next: given back at the stream's close, so that its
+    // window and tables (some 0.9 MB at level 6) are neither made again for
+    // the next stream nor left to wait for the collector with the writer
+    // that held them. take: the kept one when it is of the level, started
+    // afresh with the dictionary (reset: the tables kept, as a stream made
+    // anew would make them); else a new one. give: kept when the thread
+    // keeps none or one of another level (the level last closed is kept, so
+    // that a first stream of another level does not hold the place for
+    // good), else freed. One per thread, as LentDeflater's.
+    SGCL_API std::unique_ptr<Deflater> take_stream_deflater(int level, const uint8_t* dictionary, size_t dictionary_size);
+    SGCL_API void give_stream_deflater(std::unique_ptr<Deflater> d, int level) noexcept;
 
     // The bytes as a new vector: its room made with no element constructed
     // and filled by one copy (vector's constructor from a range constructs
@@ -196,47 +192,17 @@ namespace sgcl::compress::detail {
     SGCL_INLINE_HOT vector<byte> to_vector(const uint8_t* p, size_t n) noexcept {
         vector<byte> v;
         VectorOverwrite::resize(v, n);   // every byte written below
-        copy_out(v.data(), p, n);
+        sgcl::detail::copy_bytes(v.data(), p, n);
         return v;
     }
 
     // ISO 8859-1 to UTF-8, and back (nullopt for a character past U+00FF
-    // or text that is not UTF-8). The first may throw: more than 2 GiB of
-    // ISO 8859-1 is a text past string's 4 GiB (length_error)
-    inline string latin1_to_utf8(const uint8_t* p, size_t n) {
-        std::string s;
-        s.reserve(n);
-        for (size_t i = 0; i < n; ++i) {
-            if (p[i] < 0x80) {
-                s += char(p[i]);
-            } else {
-                s += char(0xC0 | (p[i] >> 6));
-                s += char(0x80 | (p[i] & 0x3F));
-            }
-        }
-        return string(s);
-    }
+    // or text that is not UTF-8). The first takes a gzip header's text,
+    // under its MaxHeader (1 MiB): at most twice that made, far under a
+    // string's bound, so nothing is thrown
+    SGCL_API string latin1_to_utf8(const uint8_t* p, size_t n) noexcept;
 
-    inline optional<std::string> utf8_to_latin1(const string& text) noexcept {
-        std::string s;
-        auto v = text.view();
-        for (size_t i = 0; i < v.size(); ++i) {
-            uint8_t c = uint8_t(v[i]);
-            if (c < 0x80) {
-                s += char(c);
-            } else if ((c & 0xE0) == 0xC0 && c >= 0xC2 && i + 1 < v.size() && (uint8_t(v[i + 1]) & 0xC0) == 0x80) {
-                uint32_t cp = (uint32_t(c & 0x1F) << 6) | (uint8_t(v[i + 1]) & 0x3F);
-                if (cp > 0xFF) {
-                    return nullopt;
-                }
-                s += char(cp);
-                ++i;
-            } else {
-                return nullopt;
-            }
-        }
-        return s;
-    }
+    SGCL_API optional<std::string> utf8_to_latin1(const string& text) noexcept;
 
     // A name or a comment of gzip's header as written: ISO 8859-1, as the
     // format has it (RFC 1952, 2.3.1), where every character fits and the
@@ -251,11 +217,12 @@ namespace sgcl::compress::detail {
         if (latin1 && !utf8::valid(*latin1)) {
             return std::move(*latin1);
         }
-        return std::string(text.view());   // ASCII, or the UTF-8 (or other) bytes
+        return std::string(text.as_string_view());   // ASCII, or the UTF-8 (or other) bytes
     }
 
-    // May throw as latin1_to_utf8 does
-    SGCL_INLINE_HOT string gzip_text(const uint8_t* p, size_t n) {
+    // A header's text, under the header's MaxHeader (GzipFormat::header
+    // refuses a longer one before it gets here)
+    SGCL_INLINE_HOT string gzip_text(const uint8_t* p, size_t n) noexcept {
         std::string_view v(reinterpret_cast<const char*>(p), n);
         if (utf8::valid(v)) {
             return string(v);
@@ -368,7 +335,7 @@ namespace sgcl::compress::detail {
         }
 
         SGCL_INLINE_HOT void update(const uint8_t* p, size_t n) noexcept {
-            sum.update(slice<const byte>(reinterpret_cast<const byte*>(p), n));
+            sum.update(span<const byte>(reinterpret_cast<const byte*>(p), n));
         }
 
         template<class Out>
@@ -376,27 +343,7 @@ namespace sgcl::compress::detail {
             put_be32(out, sum.value());
         }
 
-        Parsed header(const uint8_t* p, size_t n) noexcept {
-            if (n < 2) {
-                return Parsed::need();
-            }
-            uint8_t cmf = p[0], flg = p[1];
-            if ((cmf & 15) != 8 || (cmf >> 4) > 7) {
-                return Parsed::fail(errc::invalid_header, "zlib: not a deflate stream with a window of 32 KB or less");
-            }
-            if ((cmf * 256u + flg) % 31) {
-                return Parsed::fail(errc::invalid_header, "zlib: header check bits do not match");
-            }
-            if (flg & 0x20) {
-                if (n < 6) {
-                    return Parsed::need();
-                }
-                dictionary_id = be32(p + 2);
-                return Parsed::done(6);
-            }
-            dictionary_id = nullopt;
-            return Parsed::done(2);
-        }
+        SGCL_API Parsed header(const uint8_t* p, size_t n) noexcept;
 
         SGCL_INLINE_HOT Parsed trailer(const uint8_t* p, size_t n) noexcept {
             if (n < 4) {
@@ -413,680 +360,187 @@ namespace sgcl::compress::detail {
         }
     };
 
-    // The compressing half of a stream: what is written is compressed,
-    // in pieces of 64 KB of input, and what the pieces make is written to
-    // out as it comes. The task's forms yield between the pieces, so that
-    // a large write keeps its worker without starving the others.
-    // flush() makes everything so far decodable at once (a sync flush);
-    // close() writes the last block and the trailer and leaves out open.
-    // Every error given is kept for good (a failure of out, and a write or
-    // a flush after close); the close gives it too.
+    // The states of the streams below, the objects their handles share
+    // (src/compress/detail/stream_state.h, the library's alone)
     template<class Format>
+    struct DeflateWriterState;
+
+    template<class Format>
+    struct InflateReaderState;
+
+    // The compressing half of a stream, a handle of one word (DESIGN 872):
+    // what is written is compressed, in pieces of 64 KB of input, and what
+    // the pieces make is written to out as it comes. The task's forms yield
+    // between the pieces, so that a large write keeps its worker without
+    // starving the others. flush() makes everything so far decodable at
+    // once (a sync flush); close() writes the last block and the trailer
+    // and leaves out open. Every error given is kept for good (a failure of
+    // out, and a write or a flush after close); the close gives it too. A
+    // copy is the same stream (one encoder, one error); a moved-from writer
+    // is the same writer. A default-constructed writer is empty: every
+    // operation but operator bool and == throws std::logic_error at the
+    // call, an async form before a task is made. The operations' bodies are
+    // the library's, instantiated for each format (Derived the public class)
+    template<class Derived, class Format>
     class DeflateWriter
-    : public io::mixin::writer<DeflateWriter<Format>> {
+    : public io::mixin::writer<Derived> {
     public:
-        using io::mixin::writer<DeflateWriter<Format>>::write;
-        using io::mixin::writer<DeflateWriter<Format>>::async_write;
-    private:
-        static constexpr size_t Piece = size_t(64) << 10;
+        using families = sgcl::families<io::family::writer>;
 
-    public:
+        using io::mixin::writer<Derived>::write;
+        using io::mixin::writer<Derived>::async_write;
 
-        SGCL_INLINE_HOT DeflateWriter(const io::writer& out, int level, const Format& format, const slice<const byte>& dictionary) noexcept
-        : _out(out)
-        , _format(format)
-        , _level(level)
-        , _dictionary(bytes(dictionary), bytes(dictionary) + dictionary.size())
-        , _deflater(std::make_unique<Deflater>(level, bytes(dictionary), dictionary.size())) {
-        }
+        DeflateWriter() noexcept = default;
 
-        DeflateWriter(const DeflateWriter&) = delete;
-        DeflateWriter& operator=(const DeflateWriter&) = delete;
+        SGCL_API expected<size_t, io::error> write(span<const byte> data) const;
 
-        // The other left closed, its stream and its encoder gone with the
-        // move (its settings kept: the format, the level, the dictionary):
-        // its writes give io::errc::closed, its close does nothing, and a
-        // reset gives it a new stream. The derived class assigns through
-        // move_into.
-        SGCL_INLINE_HOT DeflateWriter(DeflateWriter&& o) noexcept
-        : _out(std::move(o._out))
-        , _format(o._format)
-        , _level(o._level)
-        , _dictionary(o._dictionary)
-        , _deflater(std::move(o._deflater))
-        , _pending(std::move(o._pending))
-        , _error(std::move(o._error))
-        , _started(o._started)
-        , _closed(o._closed) {
-            o._out = io::writer();
-            o._pending = ManagedOutput();
-            o._error = nullopt;
-            o._started = true;
-            o._closed = true;
-        }
+        SGCL_API async::task<expected<size_t, io::error>> async_write(slice<const byte> data) const;
 
-        DeflateWriter& operator=(DeflateWriter&&) = delete;
+        SGCL_API expected<void, io::error> flush() const;
 
-        expected<size_t, io::error> write(const slice<const byte>& data) {
-            if (auto e = _check("write")) {
-                return io::detail::fail(*e);
-            }
-            auto p = bytes(data);
-            size_t n = data.size();
-            while (n) {
-                size_t k = std::min(n, Piece);
-                _format.update(p, k);
-                _deflater->write(p, k, _pending);
-                p += k;
-                n -= k;
-                if (auto e = _drain()) {
-                    return io::detail::fail(*e);
-                }
-            }
-            return data.size();
-        }
+        SGCL_API async::task<expected<void, io::error>> async_flush() const;
 
-        async::task<expected<size_t, io::error>> async_write(slice<const byte> data) noexcept {
-            if (auto e = _check("write")) {
-                co_return io::detail::fail(*e);
-            }
-            auto p = bytes(data);
-            size_t n = data.size();
-            while (n) {
-                size_t k = std::min(n, Piece);
-                _format.update(p, k);
-                _deflater->write(p, k, _pending);
-                p += k;
-                n -= k;
-                if (auto e = co_await _async_drain()) {
-                    co_return io::detail::fail(*e);
-                }
-                if (n) {
-                    co_await async::yield();
-                }
-            }
-            co_return data.size();
-        }
+        // The last block and the trailer; out stays open. A second close
+        // does nothing. The encoder's memory goes back to the thread here
+        // (or at the first error)
+        SGCL_API expected<void, io::error> close() const;
 
-        SGCL_INLINE_HOT expected<void, io::error> flush() {
-            if (auto e = _check("flush")) {
-                return io::detail::fail(*e);
-            }
-            _deflater->flush(_pending);
-            if (auto e = _drain()) {
-                return io::detail::fail(*e);
-            }
-            return {};
-        }
+        SGCL_API async::task<expected<void, io::error>> async_close() const;
 
-        async::task<expected<void, io::error>> async_flush() noexcept {
-            if (auto e = _check("flush")) {
-                co_return io::detail::fail(*e);
-            }
-            _deflater->flush(_pending);
-            if (auto e = co_await _async_drain()) {
-                co_return io::detail::fail(*e);
-            }
-            co_return expected<void, io::error>();
-        }
-
-        // The last block and the trailer; out stays open. A second close does nothing.
-        expected<void, io::error> close() {
-            if (_closed && !_error) {
-                return {};
-            }
-            if (auto e = _check("close")) {
-                return io::detail::fail(*e);
-            }
-            _closed = true;
-            _deflater->finish(_pending);
-            _format.finish(_pending);
-            if (auto e = _drain()) {
-                return io::detail::fail(*e);
-            }
-            return {};
-        }
-
-        async::task<expected<void, io::error>> async_close() noexcept {
-            if (_closed && !_error) {
-                co_return expected<void, io::error>();
-            }
-            if (auto e = _check("close")) {
-                co_return io::detail::fail(*e);
-            }
-            _closed = true;
-            _deflater->finish(_pending);
-            _format.finish(_pending);
-            if (auto e = co_await _async_drain()) {
-                co_return io::detail::fail(*e);
-            }
-            co_return expected<void, io::error>();
-        }
-
-        SGCL_INLINE_HOT bool is_closed() const noexcept {
-            return _closed;
-        }
+        SGCL_API bool is_closed() const;
 
         // The first error given (a failure of out, a header the format
         // cannot write, a write or a flush after close), kept: every write,
         // flush and close after it gives it at once and writes nothing, so
         // a stream may be written freely and checked once, at the close
         // (as buffered_writer, tar::writer and zip::writer)
-        SGCL_INLINE_HOT const optional<io::error>& last_error() const noexcept {
-            return _error;
-        }
+        SGCL_API const optional<io::error>& last_error() const;
 
         // A new stream into out with the same settings: the encoder's
-        // memory kept, nothing of the old stream carried over
-        void reset(const io::writer& out) noexcept {
-            _out = out;
-            if (_deflater) {
-                _deflater->reset(_dictionary.data(), _dictionary.size());
-            } else {
-                _deflater = std::make_unique<Deflater>(_level, _dictionary.data(), _dictionary.size());   // moved from: its encoder went with the move
-            }
-            _format.reset();
-            _pending.clear();
-            _started = false;
-            _closed = false;
-            _error = nullopt;
+        // memory kept (taken again after a close), nothing of the old
+        // stream carried over
+        SGCL_API void reset(const io::writer& out) const;
+
+        // Whether this handle holds a writer
+        SGCL_INLINE_HOT explicit operator bool() const noexcept {
+            return bool(_s);
+        }
+
+        // The same writer: the same state
+        SGCL_INLINE_HOT friend bool operator==(const Derived& a, const Derived& b) noexcept {
+            return a._s == b._s;
         }
 
     protected:
-        SGCL_INLINE_HOT Format& _format_ref() noexcept {
-            return _format;
-        }
+        // The public class's constructors: an empty out is refused at the
+        // call (std::invalid_argument "sgcl::compress::<format>::writer: an
+        // empty writer", DESIGN 782), in the constructor and in reset
+        SGCL_API DeflateWriter(const io::writer& out, int level, const Format& format, span<const byte> dictionary);
 
     private:
-        // the header before the first bytes, and the errors that stop everything
-        optional<io::error> _check(const char* op) noexcept {
-            if (_error) {
-                return _error;
-            }
-            if (_closed) {
-                _error = io::error(io::errc::closed, op, Format::name);   // kept as every error
-                return _error;
-            }
-            if (!_started) {
-                _started = true;
-                if (auto wrong = _format.start(_pending, _level)) {
-                    // what is wrong with the header in the place of the format's name:
-                    // "write gzip: a name with a NUL: invalid argument"
-                    _error = io::error(make_error_code(errc::invalid_argument), op, string(wrong));
-                    return _error;
-                }
-            }
-            return nullopt;
+        friend struct io::detail::HandleAccess;
+        friend struct sgcl::detail::HandleWord;
+
+        // The handle's word, for the atomics (core/detail/handle_word.h)
+        SGCL_INLINE_HOT DeflateWriter(sgcl::detail::FromWord, const tracked_ptr<DeflateWriterState<Format>>& w) noexcept
+        : _s(w) {
         }
 
-        optional<io::error> _drain() {
-            if (_pending.empty()) {
-                return nullopt;
-            }
-            auto w = _out.write(_pending.bytes());
-            _pending.clear();
-            if (!w) {
-                _error = w.error();
-                return _error;
-            }
-            return nullopt;
+        SGCL_INLINE_HOT tracked_ptr<DeflateWriterState<Format>>& _handle_word() noexcept {
+            return _s;
         }
 
-        async::task<optional<io::error>> _async_drain() noexcept {
-            if (_pending.empty()) {
-                co_return nullopt;
-            }
-            auto w = co_await _out.async_write(_pending.bytes());   // a task's write may run on the pool: the bytes it is given are managed, the block's own
-            _pending.clear();
-            if (!w) {
-                _error = w.error();
-                co_return _error;
-            }
-            co_return nullopt;
+        SGCL_INLINE_HOT const tracked_ptr<DeflateWriterState<Format>>& _handle_word() const noexcept {
+            return _s;
         }
 
-        io::writer _out;
-        Format _format;
-        int _level;
-        std::vector<uint8_t> _dictionary;
-        std::unique_ptr<Deflater> _deflater;
-        ManagedOutput _pending;   // what the encoder made, in managed memory: given to the writes as it is (block.h)
-        optional<io::error> _error;
-        bool _started = false;
-        bool _closed = false;
+        SGCL_INLINE_HOT const tracked_ptr<DeflateWriterState<Format>>& _stream_state() const noexcept {
+            return _s;
+        }
+
+        tracked_ptr<DeflateWriterState<Format>> _s;
     };
 
-    // The decompressing half: a reader of what the data read from in
-    // decompresses to. The data is read into an input buffer and decoded
-    // into a window of 64 KB whose first half is the history the back
-    // references reach; the decoded bytes go from the window to the
-    // caller. The checksum is checked at the trailer, and a gzip stream
-    // goes on into the members that follow unless it is told to stop at
-    // the first. A failure is the error of the read that reaches it and
-    // of every read after, last_error() the whole of it.
-    template<class Format>
+    // The decompressing half, a handle of one word (DESIGN 872): a reader
+    // of what the data read from in decompresses to. The data is read into
+    // an input buffer and decoded into a window of 1 KB at first, doubling
+    // as the stream decodes up to twice the history the back references
+    // reach (64 KB, 128 KB for Deflate64) and a slack, its first half that
+    // history; the decoded bytes go from the window to the caller (README
+    // rule 4). The checksum is checked at the trailer,
+    // and a gzip stream goes on into the members that follow unless it is
+    // told to stop at the first. A failure is the error of the read that
+    // reaches it and of every read after, last_error() the whole of it. The
+    // decoder and the buffers are let go of when the stream's work ends:
+    // the end of the data, the first error, the close. A copy is the same
+    // stream (one position, one error); a moved-from reader is the same
+    // reader; a default-constructed one is empty, as the writer's
+    template<class Derived, class Format>
     class InflateReader
-    : public io::mixin::reader<InflateReader<Format>> {
+    : public io::mixin::reader<Derived> {
     public:
-    private:
-        static constexpr size_t InputBytes = size_t(16) << 10;
+        using families = sgcl::families<io::family::reader>;
 
-    public:
+        InflateReader() noexcept = default;
 
-        SGCL_INLINE_HOT InflateReader(const io::reader& in, const slice<const byte>& dictionary, bool single_member = false) noexcept
-        : _in(in)
-        , _dictionary(bytes(dictionary), bytes(dictionary) + dictionary.size())
-        , _state(std::make_unique<InflateState>())
-        , _window(2 * WindowSize + MaxMatch + 8)
-        , _input(InputBytes)
-        , _single(single_member) {
-            _state->reset();
+        SGCL_API expected<size_t, io::error> read(span<byte> out) const;
+
+        SGCL_API async::task<expected<size_t, io::error>> async_read(slice<byte> out) const;
+
+        // Closes in, as buffered_reader's close does; the decoder and the
+        // buffers let go of, every later read io::errc::closed
+        SGCL_API expected<void, io::error> close() const;
+
+        SGCL_API async::task<expected<void, io::error>> async_close() const;
+
+        SGCL_API const optional<error>& last_error() const;
+
+        // A new stream from in: the decoder's memory kept (made again after
+        // the end of the last stream)
+        SGCL_API void reset(const io::reader& in) const;
+
+        // Whether this handle holds a reader
+        SGCL_INLINE_HOT explicit operator bool() const noexcept {
+            return bool(_s);
         }
 
-        InflateReader(const InflateReader&) = delete;
-        InflateReader& operator=(const InflateReader&) = delete;
-
-        // The other left without a stream, its decoder and its buffers gone
-        // with the move (its dictionary kept): its reads give
-        // io::errc::closed, its close closes nothing, and a reset gives it a
-        // new stream. The derived class assigns through move_into.
-        InflateReader(InflateReader&& o) noexcept
-        : _in(std::move(o._in))
-        , _format(std::move(o._format))
-        , _dictionary(o._dictionary)
-        , _state(std::move(o._state))
-        , _window(std::move(o._window))
-        , _history(o._history)
-        , _wide(o._wide)
-        , _input(std::move(o._input))
-        , _pos(o._pos)
-        , _from(o._from)
-        , _in_begin(o._in_begin)
-        , _in_end(o._in_end)
-        , _consumed(o._consumed)
-        , _single(o._single)
-        , _source_ended(o._source_ended)
-        , _ended(o._ended)
-        , _phase(o._phase)
-        , _error(std::move(o._error))
-        , _since_yield(o._since_yield) {
-            o._in = io::reader();
-            o._input = InputBuffer<InputBytes>(InputBytes);
-            o._window = std::vector<uint8_t>();
-            o._pos = o._from = o._in_begin = o._in_end = 0;
-            o._ended = true;
-            o._error = moved_from_error(Format::name);
-        }
-
-        InflateReader& operator=(InflateReader&&) = delete;
-
-        expected<size_t, io::error> read(const slice<byte>& out) {
-            for (;;) {
-                if (size_t n = _hand_out(out)) {
-                    return n;
-                }
-                if (_error) {
-                    return io::detail::fail(to_io_error(*_error, Format::name));
-                }
-                if (_ended || out.empty()) {
-                    return 0;
-                }
-                if (_advance()) {
-                    if (auto e = _fill()) {
-                        return io::detail::fail(*e);
-                    }
-                }
-            }
-        }
-
-        async::task<expected<size_t, io::error>> async_read(slice<byte> out) noexcept {
-            for (;;) {
-                if (size_t n = _hand_out(out)) {
-                    // decoding is work, not a wait: every 64 KB handed out
-                    // the task lets the worker go, so that a read of it all
-                    // does not starve the other tasks
-                    _since_yield += n;
-                    if (_since_yield >= YieldEvery) {
-                        _since_yield = 0;
-                        co_await async::yield();
-                    }
-                    co_return n;
-                }
-                if (_error) {
-                    co_return io::detail::fail(to_io_error(*_error, Format::name));
-                }
-                if (_ended || out.empty()) {
-                    co_return 0;
-                }
-                if (_advance()) {
-                    if (auto e = co_await _async_fill()) {
-                        co_return io::detail::fail(*e);
-                    }
-                }
-            }
-        }
-
-        // Closes in, as buffered_reader's close does
-        SGCL_INLINE_HOT expected<void, io::error> close() {
-            return _in.close();
-        }
-
-        SGCL_INLINE_HOT async::task<expected<void, io::error>> async_close() noexcept {
-            return _in.async_close();
-        }
-
-        SGCL_INLINE_HOT const optional<error>& last_error() const noexcept {
-            return _error;
-        }
-
-        // A new stream from in: the decoder's memory kept
-        void reset(const io::reader& in) noexcept {
-            _in = in;
-            if (!_state) {
-                // moved from: the decoder and the window went with the move
-                _state = std::make_unique<InflateState>();
-                _window.assign(2 * _history + MaxMatch + 8, 0);
-            }
-            _state->reset();
-            _format.reset();
-            _pos = _from = 0;
-            _in_begin = _in_end = 0;
-            _consumed = 0;
-            _source_ended = false;
-            _ended = false;
-            _phase = Phase::header;
-            _error = nullopt;
+        // The same reader: the same state
+        SGCL_INLINE_HOT friend bool operator==(const Derived& a, const Derived& b) noexcept {
+            return a._s == b._s;
         }
 
     protected:
-        // The header of the current member, reading as far as it takes
-        expected<Format*, error> _header_now() {
-            while (_phase == Phase::header && !_error) {
-                if (_advance()) {
-                    if (auto e = _fill()) {
-                        return unexpected<error>(_error ? *_error : error(*e, _offset()));
-                    }
-                }
-            }
-            if (_error) {
-                return unexpected<error>(*_error);
-            }
-            return &_format;
-        }
-
-        async::task<expected<Format*, error>> _async_header_now() noexcept {
-            while (_phase == Phase::header && !_error) {
-                if (_advance()) {
-                    if (auto e = co_await _async_fill()) {
-                        co_return unexpected<error>(_error ? *_error : error(*e, _offset()));
-                    }
-                }
-            }
-            if (_error) {
-                co_return unexpected<error>(*_error);
-            }
-            co_return &_format;
-        }
-
-        SGCL_INLINE_HOT Format& _format_ref() noexcept {
-            return _format;
-        }
-
-        SGCL_INLINE_HOT const Format& _format_ref() const noexcept {
-            return _format;
-        }
+        // The public class's constructors: an empty in is refused at the
+        // call, in the constructor and in reset (DESIGN 782)
+        SGCL_API InflateReader(const io::reader& in, span<const byte> dictionary, bool single_member = false);
 
     private:
-        enum class Phase : uint8_t {
-            header,
-            data,
-            trailer,
-            between   // after a member's trailer: another, or the end
-        };
+        friend struct io::detail::HandleAccess;
+        friend struct sgcl::detail::HandleWord;
 
-        SGCL_INLINE_HOT uint64_t _offset() const noexcept {
-            return _consumed + _in_begin;
+        SGCL_INLINE_HOT InflateReader(sgcl::detail::FromWord, const tracked_ptr<InflateReaderState<Format>>& w) noexcept
+        : _s(w) {
         }
 
-        void _fail(errc code, const char* text) noexcept {
-            _error = error(code, _offset(), text ? string(text) : string());
+        SGCL_INLINE_HOT tracked_ptr<InflateReaderState<Format>>& _handle_word() noexcept {
+            return _s;
         }
 
-        // The decoded bytes not yet handed out, into out
-        SGCL_INLINE_HOT size_t _hand_out(const slice<byte>& out) noexcept {
-            size_t n = std::min(out.size(), _pos - _from);
-            if (n) {
-                copy_out(out.data(), _window.data() + _from, n);
-                _from += n;
-            }
-            return n;
+        SGCL_INLINE_HOT const tracked_ptr<InflateReaderState<Format>>& _handle_word() const noexcept {
+            return _s;
         }
 
-        // Works on the input held; true when it needs more of it
-        bool _advance() noexcept {
-            const uint8_t* base = _input.data();
-            for (;;) {
-                switch (_phase) {
-                    case Phase::header: {
-                        auto r = _format.header(base + _in_begin, _in_end - _in_begin);
-                        if (r.status == Parsed::failed) {
-                            _fail(r.code, r.text);
-                            return false;
-                        }
-                        if (r.status == Parsed::more) {
-                            if (_source_ended) {
-                                _fail(errc::unexpected_end, "unexpected end in the header");
-                                return false;
-                            }
-                            return true;
-                        }
-                        _in_begin += r.size;
-                        if (!_start_data()) {
-                            return false;
-                        }
-                        _phase = Phase::data;
-                        break;
-                    }
-                    case Phase::data: {
-                        if (_pos != _from) {
-                            return false;   // hand out first
-                        }
-                        const size_t window_bytes = 2 * _history;
-                        if (_pos + MaxMatch + 8 > window_bytes) {
-                            // everything handed out: the last 32 KB (Deflate64's 64 KB) stay as the history
-                            size_t keep = std::min<size_t>(_pos, _history);
-                            sgcl::detail::move_bytes(_window.data(), _window.data() + _pos - keep, keep);
-                            _pos = _from = keep;
-                        }
-                        const uint8_t* in = base + _in_begin;
-                        size_t before = _pos;
-                        auto st = _wide ? inflate64(*_state, in, base + _in_end, _window.data(), _pos, window_bytes)
-                                        : inflate(*_state, in, base + _in_end, _window.data(), _pos, window_bytes);
-                        _in_begin = size_t(in - base);
-                        _format.update(_window.data() + before, _pos - before);
-                        if (st == InflateStatus::failed) {
-                            _fail(_state->error, _state->error_text);
-                            return false;
-                        }
-                        if (st == InflateStatus::done) {
-                            _phase = Phase::trailer;
-                            break;
-                        }
-                        if (st == InflateStatus::need_input && _pos == before) {
-                            if (_source_ended) {
-                                _fail(errc::unexpected_end, "unexpected end of the compressed data");
-                                return false;
-                            }
-                            return true;
-                        }
-                        break;
-                    }
-                    case Phase::trailer: {
-                        auto r = _format.trailer(base + _in_begin, _in_end - _in_begin);
-                        if (r.status == Parsed::failed) {
-                            _fail(r.code, r.text);
-                            return false;
-                        }
-                        if (r.status == Parsed::more) {
-                            if (_source_ended) {
-                                _fail(errc::unexpected_end, "unexpected end in the trailer");
-                                return false;
-                            }
-                            return true;
-                        }
-                        _in_begin += r.size;
-                        _phase = Phase::between;
-                        break;
-                    }
-                    case Phase::between: {
-                        if (!Format::members || _single) {
-                            _ended = true;
-                            return false;
-                        }
-                        if (_in_begin == _in_end) {
-                            if (_source_ended) {
-                                _ended = true;
-                                return false;
-                            }
-                            return true;
-                        }
-                        // another member: the last one's bytes handed out
-                        // first (its window starts over), then its decoder
-                        // afresh
-                        if (_pos != _from) {
-                            return false;
-                        }
-                        _state->reset();
-                        _format.reset();
-                        _phase = Phase::header;
-                        break;
-                    }
-                }
-            }
+        SGCL_INLINE_HOT const tracked_ptr<InflateReaderState<Format>>& _stream_state() const noexcept {
+            return _s;
         }
 
-        // The data of a member starts: a zlib stream that asks for a
-        // dictionary gets the one given, when it is that one
-        bool _start_data() noexcept {
-            // a member's history is its own: none carried from the one before
-            // (whose bytes were all handed out before its trailer led here)
-            _pos = _from = 0;
-            if constexpr (requires { _format.dictionary_id; }) {
-                if (_format.dictionary_id) {
-                    if (_dictionary.empty()) {
-                        _fail(errc::dictionary_required, "zlib: the stream needs a preset dictionary");
-                        return false;
-                    }
-                    hash::adler32 a;
-                    a.update(slice<const byte>(reinterpret_cast<const byte*>(_dictionary.data()), _dictionary.size()));
-                    if (a.value() != *_format.dictionary_id) {
-                        _fail(errc::dictionary_required, "zlib: the dictionary given is not the one the stream needs");
-                        return false;
-                    }
-                    _preload();
-                }
-            } else {
-                if (!_dictionary.empty()) {
-                    _preload();
-                }
-            }
-            return true;
-        }
-
-        SGCL_INLINE_HOT void _preload() noexcept {
-            size_t n = std::min<size_t>(_dictionary.size(), WindowSize);
-            sgcl::detail::copy_bytes(_window.data(), _dictionary.data() + _dictionary.size() - n, n);
-            _pos = _from = n;
-        }
-
-        // room for more input: what is left moved to the front, the buffer
-        // grown when a header needs more than it holds
-        size_t _make_room() noexcept {
-            if (_in_begin) {
-                sgcl::detail::move_bytes(_input.data(), _input.data() + _in_begin, _in_end - _in_begin);
-                _consumed += _in_begin;
-                _in_end -= _in_begin;
-                _in_begin = 0;
-            }
-            if (_in_end == _input.size()) {
-                _input.resize(_input.size() * 2, _in_end);
-            }
-            return _input.size() - _in_end;
-        }
-
-        SGCL_INLINE_HOT optional<io::error> _fill() {
-            size_t room = _make_room();
-            auto r = _in.read(_input.room(_in_end, room));
-            return _took(r);
-        }
-
-        async::task<optional<io::error>> _async_fill() noexcept {
-            _input.to_managed(_in_end);   // the read may run on the pool: into managed memory, which the slice holds
-            size_t room = _make_room();
-            auto r = co_await _in.async_read(_input.room(_in_end, room));
-            co_return _took(r);
-        }
-
-        SGCL_INLINE_HOT optional<io::error> _took(const expected<size_t, io::error>& r) noexcept {
-            if (!r) {
-                _error = error(r.error(), _offset());
-                return r.error();
-            }
-            if (*r == 0) {
-                _source_ended = true;
-            }
-            _in_end += *r;
-            return nullopt;
-        }
-
-        io::reader _in;
-        Format _format;
-        std::vector<uint8_t> _dictionary;
-        std::unique_ptr<InflateState> _state;
-        std::vector<uint8_t> _window;
-        size_t _history = WindowSize;   // how far back a match reaches
-        bool _wide = false;             // Deflate64 (zip method 9)
-        InputBuffer<InputBytes> _input;   // plain until a task's first read, managed from then on (block.h)
-        size_t _pos = 0;          // the end of the decoded bytes in the window
-        size_t _from = 0;         // the first not yet handed out
-        size_t _in_begin = 0;     // the input not yet decoded: [_in_begin, _in_end)
-        size_t _in_end = 0;
-        uint64_t _consumed = 0;   // the input bytes before the buffer's start
-        bool _single = false;
-        bool _source_ended = false;
-        bool _ended = false;
-        Phase _phase = Phase::header;
-        optional<error> _error;
-        static constexpr size_t YieldEvery = size_t(64) << 10;
-        size_t _since_yield = 0;   // bytes handed out by the task's reads since it last let the worker go
-
-        template<class F>
-        friend void size_input(InflateReader<F>& r, size_t n) noexcept;
-        template<class F>
-        friend void use_deflate64(InflateReader<F>& r) noexcept;
+        tracked_ptr<InflateReaderState<Format>> _s;
     };
-
-    // Before the first read: the data is Deflate64 (a zip entry of method
-    // 9), its window twice 64 KB
-    template<class F>
-    SGCL_INLINE_HOT void use_deflate64(InflateReader<F>& r) noexcept {
-        r._wide = true;
-        r._history = Window64Size;
-        r._window.assign(2 * Window64Size + MaxMatch + 8, 0);
-    }
-
-    // Before the first read: the reader's input n bytes (a zip entry's
-    // compressed size in the block that holds it, when less than 16 KB), so
-    // that a small entry's reader makes no more (block.h: managed_bytes)
-    template<class F>
-    SGCL_INLINE_HOT void size_input(InflateReader<F>& r, size_t n) noexcept {
-        r._input.resize(n, 0);
-    }
 
     // The whole of data compressed, in memory; only a gzip header can be
     // refused (std::invalid_argument)
     template<class Format>
-    vector<byte> compress_all(const uint8_t* p, size_t n, int level, Format format, const slice<const byte>& dictionary) noexcept(!Format::refuses) {
+    vector<byte> compress_all(const uint8_t* p, size_t n, int level, Format format, span<const byte> dictionary) noexcept(!Format::refuses) {
         LentOutput lent;   // the thread's room, kept from call to call
         std::vector<uint8_t>& out = lent.out();
         out.reserve(n / 2 + 64);
@@ -1111,26 +565,30 @@ namespace sgcl::compress::detail {
     // stream one after another, straight into the vector returned; the
     // limit checked as the output grows
     template<class Format>
-    expected<vector<byte>, error> decompress_all(const uint8_t* p, size_t n, const limits& l, Format format, const slice<const byte>& dictionary, size_t size_hint = 0) noexcept(noexcept(format.header(p, n))) {
+    expected<vector<byte>, error> decompress_all(const uint8_t* p, size_t n, const limits& l, Format format, span<const byte> dictionary, size_t size_hint = 0) noexcept(noexcept(format.header(p, n))) {
         // a dictionary lies in front of the output as its history: room for
         // it past what the limit counts
         const size_t history_room = std::min<size_t>(dictionary.size(), WindowSize);
         const size_t slack = MaxMatch + 16 + history_room;
         // the room the limit allows past its size, saturated: limits{UINT64_MAX} is no limit
         const uint64_t ceiling = l.max_size > UINT64_MAX - slack ? UINT64_MAX : l.max_size + slack;
-        // a hint from the data (gzip's length) is believed only as far as
-        // DEFLATE can expand the input (1032 to 1); doubling does the rest
-        uint64_t guess = size_hint ? std::min<uint64_t>(size_hint, uint64_t(n) * 1032 + 64) : uint64_t(n) * 4;
+        // a hint from the data (gzip's length) is believed at once only as
+        // far as 16 times the input and 64 KB (the ratios of ordinary data:
+        // their output gets its exact size); doubling does the rest, so that
+        // a trailer that lies costs no more than that, not the 1032 to 1
+        // DEFLATE can reach
+        uint64_t guess = size_hint ? std::min<uint64_t>(size_hint, uint64_t(n) * 16 + (uint64_t(64) << 10)) : uint64_t(n) * 4;
         guess = std::min<uint64_t>(guess, uint64_t(64) << 20);
         size_t capacity = size_t(std::min<uint64_t>(std::max<uint64_t>(guess, 1024) + slack, ceiling));
+        // the room and the decoder's tables are made after the first
+        // header: bytes that are no stream are refused with nothing set aside
         vector<byte> result;
-        result.resize(capacity);
         auto out = [&]() noexcept {
             return reinterpret_cast<uint8_t*>(result.data());
         };
         size_t total = 0;
         size_t at = 0;
-        auto state = std::make_unique<InflateState>();
+        std::unique_ptr<InflateState> state;
         bool first = true;
         for (;;) {
             if (!first && (!Format::members || at == n)) {
@@ -1142,6 +600,10 @@ namespace sgcl::compress::detail {
                 return unexpected<error>(error(h.status == Parsed::more ? errc::unexpected_end : h.code, at, h.text ? string(h.text) : string()));
             }
             at += h.size;
+            if (!state) {
+                result.resize(capacity);
+                state = std::make_unique<InflateState>();
+            }
             size_t member_start = total;
             size_t history = 0;
             if constexpr (requires { format.dictionary_id; }) {
@@ -1168,7 +630,13 @@ namespace sgcl::compress::detail {
             const uint8_t* in = p + at;
             for (;;) {
                 size_t before = total;
-                auto st = inflate(*state, in, p + n, out(), total, capacity);
+                // the member's own window: a member is a DEFLATE stream of
+                // its own (RFC 1952, 2.2), so no match reaches into the one
+                // before it, as the stream reader and zlib hold it (audit
+                // compress-a 7); the dictionary laid at its start is its history
+                size_t pos = total - member_start;
+                auto st = inflate(*state, in, p + n, out() + member_start, pos, capacity - member_start);
+                total = member_start + pos;
                 format.update(out() + before, total - before);
                 if (st == InflateStatus::done) {
                     break;
@@ -1202,6 +670,7 @@ namespace sgcl::compress::detail {
             format.reset();
         }
         result.resize(total);
+        give_back_room(result, n);   // a room past twice the result and 8 times the input given back (DESIGN 1016)
         return result;
     }
 }

@@ -3,7 +3,7 @@
 # sgcl::net::http::cookie::parse
 
 ```cpp
-static expected<cookie, io::error> parse(const string& field) noexcept;
+static expected<cookie, io::error> parse(string_view field) noexcept;
 ```
 
 Reads the value of a `Set-Cookie` field as a browser reads it (RFC 6265 §5.2), Go's `http.ParseSetCookie`: the first
@@ -13,6 +13,10 @@ number (an optional `-` and digits), a `Path` that does not begin with `/`, a `S
 `Strict`, `Lax` or `None` (written back in that case), an `Expires` that is no date. A leading `.` of a `Domain` is
 dropped and the domain lowercased. A `Max-Age` of zero or less is read as zero; one of any length is a number,
 leading zeros among it, and one past the range of `duration` (292 years) is read as `duration::max()`.
+
+The field is read where it lies and not kept: it is taken as a [string_view](../../../core/aliases.md), which every
+text converts to, so a literal or a `std::string` is not made a `string` at the call. The cookie's name, value and
+attributes are strings of their own; the text of a field that holds no cookie is copied into the error.
 
 `Expires` is read by the cookie-date algorithm of RFC 6265 §5.1.1, which takes what browsers take
 (`Wed, 09 Jun 2021 10:18:14 GMT`, Netscape's `Wed, 09-Jun-2021 10:18:14 GMT`, RFC 850's
@@ -43,9 +47,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/time.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 

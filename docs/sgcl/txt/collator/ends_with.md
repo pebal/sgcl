@@ -3,7 +3,7 @@
 # sgcl::txt::collator::ends_with
 
 ```cpp
-bool ends_with(const string& text, const string& pattern) const noexcept;
+bool ends_with(string_view text, string_view pattern) const noexcept;
 ```
 
 Checks whether the text ends with the pattern, by the same equality and the same boundaries as [find](find.md),
@@ -34,8 +34,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

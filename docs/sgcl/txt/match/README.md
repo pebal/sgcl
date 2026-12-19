@@ -3,14 +3,14 @@
 # sgcl::txt::match
 
 ```cpp
-#include "sgcl/txt/regex.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/regex.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     class match;
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::txt::match` is one match of a [regex](../regex/README.md): the whole of it and each group, as
 [slices](../../core/slice/README.md) of the text it was found in, with their byte positions. It is what
@@ -59,8 +59,8 @@ in the match is nothing, which an empty group is not: in `(a)|(b)` over `"b"` gr
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

@@ -13,11 +13,17 @@
 // the code and the reach (GOAWAY or RST_STREAM) the RFC names. Then one
 // test per attack the machine limits: rapid reset (CVE-2023-44487), the
 // CONTINUATION flood (CVE-2023-45288), the HPACK bomb (431), control-frame
-// and empty-frame floods, a window held at zero.
-#include "tests/types.h"
-#include "sgcl/net/http/detail/h2/connection.h"
+// and empty-frame floods, a window held at zero. Then what a connection
+// holds: its tables grow with its streams and entries, not with the limits
+// it announces, and a burst's room is given back (DESIGN 564, P-D).
+#include <tests/types.h>
+#include <tests/common/memory_meter.h>
+#include <src/net/http/detail/h2/connection.h>
+#include <tests/common/text_bytes.h>
 
 #include <algorithm>
+#include <cstdio>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -46,7 +52,7 @@ namespace {
         ErrorCode verdict = ErrorCode::no_error;
 
         ErrorCode on_request(uint32_t id, Block&& b, bool end, bool start) {
-            requests.push_back({id, std::string(b.fields.get(":path").view()), end, start});
+            requests.push_back({id, std::string(b.fields.get(":path").as_string_view()), end, start});
             return verdict;
         }
 
@@ -112,7 +118,7 @@ namespace {
             }
         }
 
-        FrameWriter w() {
+        FrameWriter<std::string> w() {
             return FrameWriter(wire);
         }
 
@@ -562,7 +568,7 @@ TEST(H2Connection_Tests, DataInPlaceHoldsItsBlock) {
     r.request(3, "/", true);
     ASSERT_TRUE(r.feed().has_value());
     EXPECT_EQ(r.m.send_data_in_place(1, owned, false), 32000u);   // two frames of the peer's 16384
-    std::string head;
+    Bytes head;
     sgcl::vector<Machine::OutPiece> pieces;
     r.m.take_output(head, pieces);
     ASSERT_EQ(pieces.size(), 2u);
@@ -574,12 +580,13 @@ TEST(H2Connection_Tests, DataInPlaceHoldsItsBlock) {
     }
     EXPECT_EQ(at, owned.size());
     EXPECT_EQ(pieces[0].piece.size(), 16384u);
-    // unmanaged memory: pieces with no owner
-    const std::string text = bytes(1000);
-    EXPECT_EQ(r.m.send_data_in_place(3, slice<const byte>(reinterpret_cast<const byte*>(text.data()), text.size()), false), 1000u);
+    // a string's bytes: the piece holds the string (a slice holds its owner, DESIGN 682)
+    const sgcl::string text(bytes(1000));
+    EXPECT_EQ(r.m.send_data_in_place(3, slice<const byte>(text), false), 1000u);
     r.m.take_output(head, pieces);
     ASSERT_EQ(pieces.size(), 1u);
-    EXPECT_FALSE(pieces[0].piece.owned());
+    EXPECT_TRUE(pieces[0].piece.owner());
+    EXPECT_EQ(pieces[0].piece.data(), text.as_span().data());
     EXPECT_EQ(pieces[0].piece.size(), 1000u);
     // empty with END_STREAM: the frame and no piece; a closed stream: nothing
     EXPECT_EQ(r.m.send_data_in_place(3, slice<const byte>(), true), 0u);
@@ -598,7 +605,7 @@ TEST(H2Connection_Tests, DataInPlaceHoldsItsBlock) {
 // the peer's frame size, frames of control between and END_STREAM
 TEST(H2Connection_Tests, DataInPlaceIsDataCopied) {
     auto taken = [](Machine& m) {
-        std::string bytes;
+        Bytes bytes;
         sgcl::vector<Machine::OutPiece> pieces;
         m.take_output(bytes, pieces);
         std::string whole;
@@ -620,8 +627,9 @@ TEST(H2Connection_Tests, DataInPlaceIsDataCopied) {
     };
     const std::string body = bytes(70000);
     const uint8_t* p = reinterpret_cast<const uint8_t*>(body.data());
+    const slice<const byte> owned_body = kept_bytes(body);   // the body in place holds its owner
     auto in = [&](size_t at, size_t n) {
-        return slice<const byte>(reinterpret_cast<const byte*>(body.data()) + at, n);
+        return owned_body.subslice(at, n);
     };
     Rig a;
     Rig b;
@@ -873,6 +881,38 @@ TEST(H2Connection_Tests, Attack_HpackBomb_431) {
     EXPECT_EQ(r.count(FrameType::rst_stream), 1u);
 }
 
+// The 431 the machine answers by itself counts as a control frame: requests
+// of lists past max_header_list_size, their answers never read, end the
+// connection past the 10 000 control frames waiting (DESIGN 540; before:
+// the 431s gathered without bound, a HEADERS for each block of a few bytes)
+TEST(H2Connection_Tests, Attack_431sCountAsControlFrames) {
+    ServerSettings s;
+    s.max_header_list_size = 1024;
+    Rig r(s);
+    ASSERT_TRUE(r.feed().has_value());
+    std::string flood;
+    uint32_t id = 1;
+    for (int i = 0; i < 10001; ++i, id += 2) {
+        const std::string b = r.block("/bomb", {{"x-big", bytes(1100)}});   // indexed after the first: a few bytes each
+        FrameWriter(flood).headers(id, reinterpret_cast<const uint8_t*>(b.data()), b.size(), true, true);
+    }
+    auto h = r.m.feed(reinterpret_cast<const uint8_t*>(flood.data()), flood.size(), r.now);
+    ASSERT_FALSE(h.has_value());
+    EXPECT_EQ(h.error().code, ErrorCode::enhance_your_calm);
+    EXPECT_TRUE(r.sink.requests.empty());
+    // read as they come, they never pile up: the connection lives
+    Rig ok(s);
+    ASSERT_TRUE(ok.feed().has_value());
+    for (int round = 0; round < 3; ++round) {
+        for (int i = 0; i < 5000; ++i) {
+            const std::string b = ok.block("/bomb", {{"x-big", bytes(1100)}});
+            ok.w().headers(uint32_t(1 + 2 * (round * 5000 + i)), reinterpret_cast<const uint8_t*>(b.data()), b.size(), true, true);
+        }
+        ASSERT_TRUE(ok.feed().has_value()) << round;
+    }
+    EXPECT_EQ(ok.count(FrameType::headers), 15000u);
+}
+
 TEST(H2Connection_Tests, Attack_ContinuationFlood) {
     // CONTINUATIONs without end: past max(2 × list, 64 KB) the connection
     // ends before anything is decoded
@@ -1104,9 +1144,272 @@ TEST(H2Connection_Tests, PeerTableSizeZero_6_5_2) {
     r.m.encoder().encode(b, "x-one", "1");
     EXPECT_EQ(r.m.encoder().table().count(), 0u);
     Decoder d(4096);
-    auto back = d.decode(slice<const byte>(reinterpret_cast<const byte*>(b.data()), b.size()), 1 << 20);
+    auto back = d.decode(span<const byte>(reinterpret_cast<const byte*>(b.data()), b.size()), 1 << 20);
     ASSERT_TRUE(back.has_value());
     EXPECT_EQ(back->fields.get_all("x-one").size(), 2u);
     EXPECT_EQ(d.table().count(), 0u);
     EXPECT_EQ(d.table().limit(), 0u);
+}
+
+// RFC 7541 §4.2: the peer lowered its header table to 0; the 431 the
+// machine answers by itself is the first block after it and starts with
+// the Dynamic Table Size Update the encoder owes (a strict decoder fails
+// the connection without it)
+TEST(H2Connection_Tests, Attack_HpackBomb_431AfterTheTableLowered) {
+    ServerSettings s;
+    s.max_header_list_size = 1024;
+    Rig r(s);
+    r.settings({{uint16_t(SettingId::header_table_size), 0}});
+    const std::string b = r.block("/bomb", {{"x-big", bytes(2000)}});
+    r.w().headers(1, reinterpret_cast<const uint8_t*>(b.data()), b.size(), true, true);
+    ASSERT_TRUE(r.feed().has_value());
+    const Out* h = r.last(FrameType::headers);
+    ASSERT_NE(h, nullptr);
+    EXPECT_EQ(h->payload, std::string("\x20\x08\x03" "431", 6));
+    Decoder strict(4096);
+    strict.set_max_table_size(0);   // the update must start the block
+    auto back = strict.decode(span<const byte>(reinterpret_cast<const byte*>(h->payload.data()), h->payload.size()), 1 << 16);
+    ASSERT_TRUE(back.has_value());
+    EXPECT_EQ(back->fields.get(":status"), "431");
+}
+
+// RFC 9113 §6.5.3: until the peer acknowledges our SETTINGS its encoder
+// keeps the table of 4096 bytes. Ours of 1024: the decoder holds 4096 until
+// the acknowledgement, so the peer's second request, which names the first
+// of two entries of 935 bytes by index, is served (a table of 1024 had
+// evicted it: COMPRESSION_ERROR); after the acknowledgement the peer's
+// block starts with the update to 1024 the lower table requires
+TEST(H2Connection_Tests, DecoderAt4096UntilOurSettingsAreAcknowledged_6_5_3) {
+    ServerSettings s;
+    s.header_table_size = 1024;
+    Rig r(s);
+    const std::string a = r.block("/one", {{"x-a", bytes(900, 'a')}, {"x-b", bytes(900, 'b')}});
+    r.w().headers(1, reinterpret_cast<const uint8_t*>(a.data()), a.size(), true, true);
+    ASSERT_TRUE(r.feed().has_value());
+    const std::string again = r.block("/two", {{"x-a", bytes(900, 'a')}});
+    ASSERT_LT(again.size(), 100u);   // x-a by its index, not written out
+    r.w().headers(3, reinterpret_cast<const uint8_t*>(again.data()), again.size(), true, true);
+    auto fed = r.feed();
+    ASSERT_TRUE(fed.has_value()) << fed.error().what;
+    ASSERT_EQ(r.sink.requests.size(), 2u);
+    EXPECT_EQ(r.sink.requests[1].path, "/two");
+    EXPECT_EQ(r.last(FrameType::goaway), nullptr);
+    // our SETTINGS acknowledged: the table of 1024, met by the peer's update
+    r.w().settings_ack();
+    ASSERT_TRUE(r.feed().has_value());
+    r.enc.set_peer_max_table_size(1024);
+    r.request(5, "/three");
+    auto third = r.feed();
+    ASSERT_TRUE(third.has_value()) << third.error().what;
+    ASSERT_EQ(r.sink.requests.size(), 3u);
+    EXPECT_EQ(r.sink.requests[2].path, "/three");
+}
+
+// --- memory (DESIGN 564, P-D) ----------------------------------------------------------------
+
+namespace {
+    // An owner that keeps nothing: the machine's own memory alone is measured
+    struct Quiet {
+        ErrorCode on_request(uint32_t, Block&&, bool, bool) {
+            return ErrorCode::no_error;
+        }
+
+        void on_start(uint32_t) {
+        }
+
+        void on_trailers(uint32_t, Block&&) {
+        }
+
+        void on_data(uint32_t, const uint8_t*, size_t, bool) {
+        }
+
+        void on_reset(uint32_t, ErrorCode) {
+        }
+
+        void on_window(uint32_t) {
+        }
+
+        void on_goaway(uint32_t, ErrorCode) {
+        }
+
+        void on_ping_ack(const uint8_t*) {
+        }
+    };
+
+    // A client's first bytes, as a browser's: the preface, its SETTINGS,
+    // the acknowledgement of ours, one GET with the fields it sends (each
+    // indexed into the server's table)
+    const std::string& browser_get() {
+        static const std::string bytes = [] {
+            std::string w(Preface, PrefaceSize);
+            FrameWriter(w).settings(nullptr, 0);
+            FrameWriter(w).settings_ack();
+            Encoder e;
+            std::string b;
+            e.encode(b, ":method", "GET");
+            e.encode(b, ":scheme", "https");
+            e.encode(b, ":authority", "www.example.com");
+            e.encode(b, ":path", "/index.html");
+            e.encode(b, "user-agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15");
+            e.encode(b, "accept", "text/html,application/xhtml+xml");
+            e.encode(b, "accept-language", "en-GB,en;q=0.9");
+            e.encode(b, "accept-encoding", "gzip, deflate, br");
+            FrameWriter(w).headers(1, reinterpret_cast<const uint8_t*>(b.data()), b.size(), true, true);
+            return w;
+        }();
+        return bytes;
+    }
+
+    // n server connections, each after one GET answered (200, text/html,
+    // its length): idle, as a browser leaves it. Managed objects, as the
+    // transport's (the machine holds a vector of the library's)
+    vector<tracked_ptr<ServerConnection<Quiet>>> idle_servers(size_t n, const ServerSettings& s) {
+        static Quiet quiet;
+        vector<tracked_ptr<ServerConnection<Quiet>>> all;
+        all.reserve(n);
+        std::string block;
+        block.reserve(256);
+        const std::string& in = browser_get();
+        for (size_t i = 0; i < n; ++i) {
+            tracked_ptr<ServerConnection<Quiet>> m = make_tracked<ServerConnection<Quiet>>(quiet, s);
+            m->start(1);
+            auto r = m->feed(reinterpret_cast<const uint8_t*>(in.data()), in.size(), 1);
+            EXPECT_TRUE(r.has_value() && *r == in.size());
+            block.clear();
+            m->encoder().begin_block(block);
+            m->encoder().encode(block, ":status", "200");
+            m->encoder().encode(block, "content-type", "text/html; charset=utf-8");
+            m->encoder().encode(block, "content-length", "1024");
+            EXPECT_TRUE(m->send_headers(1, reinterpret_cast<const uint8_t*>(block.data()), block.size(), true));
+            m->release(1);
+            m->written(m->output().size());
+            EXPECT_EQ(m->open_streams(), 0u);
+            all.push_back(m);
+        }
+        return all;
+    }
+}
+
+// What an idle server connection holds (memory survey A1; the mem-per-unit
+// benchmark's h2_idle): its stream table follows the streams open, its
+// HPACK tables their entries, the queue of waiting requests is made with
+// the first. Per connection: its table's first 16
+// places of 48 bytes (768, kept once made), the decoder's table with the
+// GET's five entries (a block of 256 then 512 bytes, the old one beside the
+// new while it is copied, and 8 places of 12: about 870), the encoder's
+// with the answer's two (256 + 96), the decoder's scratch for the block's
+// names and values (about 200, a string's growth: 256) and their places (9
+// of 24, a vector's growth: 384), the output's own string (the SETTINGS
+// and answers, about 100 bytes, its growth: 128); with the allocator's
+// rounding, 4 KB (the machine itself is a managed object, as the
+// transport's: not counted here). The tables made at the limits took
+// 512 x 48 + 1002 x 4 +
+// 2 x 9.7 KB (48 KB) at the default 250 streams, 32768 x 48 + 40002 x 4
+// (1.7 MB) at 10 000
+TEST(H2Connection_Tests, Memory_AnIdleConnectionHoldsLittle) {
+    if (!memory_meter::unmanaged_counted()) {
+        GTEST_SKIP() << "the unmanaged allocations are not counted in this program";
+    }
+    const double bound = 4096;
+    for (uint32_t streams : {250u, 10000u}) {
+        ServerSettings s;
+        s.max_concurrent_streams = streams;
+        auto r = memory_linearity::measure([](size_t n) { return n; },
+                                           [&](size_t n) {
+                                               auto all = idle_servers(n, s);
+                                               return all.size();
+                                           },
+                                           memory_linearity::Options{.n = 100, .peak_per_unit = bound, .allocated_per_unit = 4 * bound,
+                                                                     .which = memory_linearity::memory::unmanaged});
+        std::printf("h2 server connection, %u streams: %s\n", streams, r.describe().c_str());
+        EXPECT_TRUE(r.ok || r.skipped) << r.describe();
+    }
+}
+
+// A burst leaves nothing behind (memory survey A1, A2): 100 handlers whose
+// streams the client reset, three waves of 100 more waiting for them (300
+// in the queue: it grew to 512 places), all served; 300 fields of 1000
+// bytes in one field block across CONTINUATIONs (about 190 KB Huffman
+// coded, gathered; 300 KB of names and values in the decoder's scratch:
+// both past KeepRoom); 5000 PINGs answered in one output (85 KB). After it the
+// machine holds no more than an idle connection that used its HPACK tables
+// to their size: the decoder's at 4096 (twice 4096 + 1 bytes and 129
+// entries of 12: 9.7 KB), the encoder's the same, and the first blocks of
+// the rest (the table's 16 places, a field block's and the output's
+// strings, the scratch below KeepRoom: 4 KB). The machine kept the
+// largest of each: the gathered block, the scratch and the output's 85 KB
+TEST(H2Connection_Tests, Memory_ABurstLeavesNothingBehind) {
+    ServerSettings s;
+    s.max_concurrent_streams = 100;
+    s.max_header_list_size = 1u << 20;   // a block of 300 KB is a list within the limit (its bytes within 2 MB)
+    Rig r(s);
+    ASSERT_TRUE(r.feed().has_value());
+    auto answer = [&](uint32_t id) {
+        std::string b;
+        r.m.encoder().begin_block(b);
+        r.m.encoder().encode(b, ":status", "200");
+        ASSERT_TRUE(r.m.send_headers(id, reinterpret_cast<const uint8_t*>(b.data()), b.size(), true));
+        r.m.release(id);
+    };
+    uint32_t id = 1;
+    std::vector<uint32_t> running;
+    for (int i = 0; i < 100; ++i, id += 2) {
+        r.request(id, "/run");
+        running.push_back(id);
+    }
+    ASSERT_TRUE(r.feed().has_value());
+    ASSERT_EQ(r.m.handlers(), 100u);
+    std::vector<uint32_t> last;
+    for (int wave = 0; wave < 3; ++wave) {
+        for (uint32_t x = (wave == 0 ? 1 : id - 200); x < id; x += 2) {
+            r.w().rst_stream(x, ErrorCode::cancel);   // the client resets what it opened: the places free, the handlers run
+        }
+        last.clear();
+        for (int i = 0; i < 100; ++i, id += 2) {
+            r.request(id, "/wait");
+            last.push_back(id);
+        }
+        auto fed = r.feed();
+        ASSERT_TRUE(fed.has_value()) << fed.error().what;
+    }
+    ASSERT_EQ(r.sink.requests.size(), 400u);
+    EXPECT_GT(r.m.held_bytes(), 300u * 4);   // the queue of 300 identifiers
+    for (uint32_t x : running) {
+        r.m.release(x);   // the handlers end: the last wave starts, the reset ones are skipped
+    }
+    ASSERT_EQ(r.sink.started.size(), 100u);
+    for (uint32_t x : last) {
+        answer(x);
+    }
+    r.drain();
+    EXPECT_EQ(r.m.open_streams(), 0u);
+    // 300 KB of fields in one block across CONTINUATIONs, then its stream answered
+    std::vector<std::pair<std::string, std::string>> fields;
+    for (int i = 0; i < 300; ++i) {
+        fields.emplace_back("x-field-" + std::to_string(i), bytes(1000, char('a' + i % 26)));
+    }
+    const std::string big = r.block("/big", fields);
+    ASSERT_GT(big.size(), size_t(KeepRoom));
+    size_t at = std::min<size_t>(big.size(), DefaultMaxFrameSize);
+    r.w().headers(id, reinterpret_cast<const uint8_t*>(big.data()), at, true, false);
+    while (at < big.size()) {
+        const size_t k = std::min<size_t>(big.size() - at, DefaultMaxFrameSize);
+        r.w().continuation(id, reinterpret_cast<const uint8_t*>(big.data()) + at, k, at + k == big.size());
+        at += k;
+    }
+    auto fed = r.feed();
+    ASSERT_TRUE(fed.has_value()) << fed.error().what;
+    ASSERT_EQ(r.sink.requests.back().path, "/big");
+    answer(id);
+    // 5000 PINGs in one feed: their answers in one output, then written
+    const uint8_t opaque[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+    for (int i = 0; i < 5000; ++i) {
+        r.w().ping(opaque, false);
+    }
+    ASSERT_TRUE(r.feed().has_value());
+    EXPECT_EQ(r.count(FrameType::ping), 5000u);
+    EXPECT_EQ(r.m.open_streams(), 0u);
+    const size_t held = r.m.held_bytes();
+    std::printf("h2 server connection after the burst: %zu bytes held\n", held);
+    EXPECT_LE(held, 2 * (2 * 4096 + 1 + 129 * 12) + 4096u);
 }

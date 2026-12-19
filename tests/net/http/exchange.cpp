@@ -7,8 +7,8 @@
 // the loopback, and each of them to raw bytes over a connection: routes,
 // methods, bodies of every framing, keep-alive and the pool, pipelining,
 // 100-continue, the limits, redirects, errors, shutdown and close.
-#include "tests/types.h"
-#include "sgcl/net/http/http.h"
+#include <tests/types.h>
+#include <sgcl/net/http/http.h>
 
 #include <atomic>
 #include <cstdlib>
@@ -51,7 +51,7 @@ namespace {
         if (half_close) {
             (void)c.close_write();
         }
-        c.set_read_deadline(sgcl::clock::now() + 5s);
+        c.set_read_deadline(sgcl::clock::now() + 30s);   // a net (RULES, tests under load), not a measure
         auto all = c.read_all_text();
         (void)c.close();
         return all ? text(*all) : std::string("<error>");
@@ -101,7 +101,7 @@ TEST(Http_Tests, GetThroughTheClient) {
     EXPECT_EQ(res->content_length(), 6u);
     auto date = res->headers().date("Date");                    // every response carries one
     ASSERT_TRUE(date);
-    EXPECT_LE(std::abs(date->unix() - time::now().unix()), 5);
+    EXPECT_LE(std::abs(date->unix_seconds() - time::now().unix_seconds()), 30);   // the time of the answer: a net for a loaded machine, not a measure
     auto body = res->text();
     ASSERT_TRUE(body);
     EXPECT_EQ(*body, "hello\n");

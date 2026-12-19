@@ -3,8 +3,8 @@
 # sgcl::net::pop3::client::top, async_top
 
 ```cpp
-expected<string, io::error> top(uint32_t number, size_t lines = 0) const;
-async::task<expected<string, io::error>> async_top(uint32_t number, size_t lines = 0) const noexcept;
+expected<string, io::error> top(uint32_t number, size_t lines = 0) const;                       // (1)
+async::task<expected<string, io::error>> async_top(uint32_t number, size_t lines = 0) const;    // (2)
 ```
 
 TOP (RFC 1939 §7): the head of the message, the empty line after it, and the first lines of its body — what a client shows before it downloads a message whole.
@@ -28,17 +28,18 @@ One round trip; linear in what comes.
 
 ## Exceptions
 
-- `top`: `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- `async_top`: none.
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task is
+  made.
+- (1) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/imap.h"
-#include "sgcl/net/pop3.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/imap.h>
+#include <sgcl/net/pop3.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -46,7 +47,8 @@ int main() {
     net::imap::memory_backend mail;
     mail.add_user("alice", "secret");
     mail.append("alice", "INBOX", "From: bob@example.com\r\nSubject: Lunch\r\n\r\nNoon?\r\n");
-    mail.append("alice", "INBOX", "From: carol@example.com\r\nSubject: Report\r\n\r\nLine 1\r\nLine 2\r\n");
+    mail.append("alice", "INBOX",
+                "From: carol@example.com\r\nSubject: Report\r\n\r\nLine 1\r\nLine 2\r\n");
     net::pop3::server srv;
     srv.backend = mail;
     net::listener l = net::tcp::listen("127.0.0.1:0");

@@ -34,9 +34,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -65,6 +65,6 @@ SEQUENCE
 
 ## See also
 
-- [set](set.md): in DER's order
+- [set](set.md), [set_of](set_of.md): in DER's order
 - [operator\[\]](operator_at.md): an element inside
 - [sgcl::encoding::asn1](README.md)

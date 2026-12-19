@@ -45,7 +45,9 @@ rule:
 - `syntax`: a header DER does not allow (a length not in its shortest form, the indefinite length), a primitive
   SEQUENCE, a constructed INTEGER, a string in pieces in DER, the tag 0 where no end-of-contents may be, bytes after
   the element, a content its type does not allow (a BOOLEAN of `01`, an INTEGER not in its shortest form, a BIT
-  STRING whose unused bits are set, a time not in DER's form);
+  STRING whose unused bits are set, a time not in DER's form). A SET's elements are not checked for DER's order:
+  they are taken in any order and kept as encoded, as Go and OpenSSL read them; the schema, which knows a SET from
+  a SET OF, checks the order with [as_set](as_set.md) or [as_set_of](as_set_of.md);
 - `invalid_utf8`, `invalid_character`: a string outside its character set, at the byte;
 - `out_of_range`: a tag number past 2^28, a length of more than eight bytes;
 - `depth_limit`: elements nested deeper than `max_depth`;
@@ -64,8 +66,8 @@ Linear in the size of the input.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -89,8 +91,8 @@ SEQUENCE
 ```
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -115,8 +117,32 @@ SEQUENCE
 ```
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
+
+using namespace sgcl;
+
+int main() {
+    // a SET OF {2, 1}: not in DER's order, read as it is encoded
+    vector<byte> wire = encoding::hex::decode("3106020102020101").value();
+    encoding::asn1 element = encoding::asn1::parse(wire).value();
+    print(element.to_string());
+    println("{}", element.as_set_of().has_value());
+}
+```
+
+Output:
+
+```text
+SET
+  INTEGER 2
+  INTEGER 1
+false
+```
+
+```cpp
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

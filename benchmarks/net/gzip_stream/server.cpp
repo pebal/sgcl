@@ -12,11 +12,11 @@
 // net.Conn or a tls.Conn, the same text) and the load for both.
 //
 //   SGCL_WORKERS=N bench_gzip_stream [address=:18200 [certificate.pem key.pem]]
-#include "sgcl/compress/gzip.h"
-#include "sgcl/io/file.h"
-#include "sgcl/io/print.h"
-#include "sgcl/net/net.h"
-#include "sgcl/net/tls.h"
+#include <sgcl/compress/gzip.h>
+#include <sgcl/io/file.h>
+#include <sgcl/io/print.h>
+#include <sgcl/net/net.h>
+#include <sgcl/net/tls.h>
 
 #include <cstdint>
 #include <string>
@@ -46,8 +46,8 @@ namespace {
     }
 
     async::task<> serve(net::connection c) {
-        const std::string& t = text();
-        const slice<const byte> data(reinterpret_cast<const byte*>(t.data()), t.size());
+        const string body(text());           // the async write keeps its bytes: a slice with its owner (DESIGN 825)
+        const slice<const byte> data = body;
         tracked_ptr ask = make_tracked<array<byte, 64>>();
         compress::gzip::writer gz{io::writer(c)};
         for (;;) {
@@ -82,7 +82,8 @@ int main(int argc, char** argv) {
     expected<net::listener, io::error> l;
     if (argc > 3) {
         net::tls::config tls;
-        tls.identities = {net::tls::identity(io::read_text(argv[2]), io::read_text(argv[3]))};
+        tls.identities = {net::tls::identity(io::read_text(argv[2]), string(io::read_text(argv[3])).as_span())};
+        tls.max_handshakes_per_address = 0;   // 100 by default, and the load's connections, dialed at once, come from one address
         l = net::tls::listen(address, tls);
     } else {
         l = net::tcp::listen(address);

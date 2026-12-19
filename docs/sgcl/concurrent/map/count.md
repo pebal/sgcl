@@ -34,15 +34,15 @@ None.
 
 ## Notes
 
-Wait-free once the key's bucket has its dummy node, as `find`; [contains](contains.md) is the same question with
+Lock-free, as [find](find.md) is, and it writes what `find` writes; [contains](contains.md) is the same question with
 a `bool` for the answer.
 
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

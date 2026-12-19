@@ -10,7 +10,7 @@
 // moved-from image (AMovedFromImageIsStillTheImage), an orientation outside
 // 1..8 (AnOrientationOutsideOneToEightIsOne), the default error
 // (DefaultAndCopies).
-#include "common.h"
+#include <tests/codec/common.h>
 
 #include <cstring>
 #include <limits>
@@ -137,7 +137,7 @@ TEST(CodecImageBounds_Tests, SettersGivenTheImagesOwnBytes) {
     // a part, or of the other block: a copy is made before the old block goes
     codec::image picture(2, 2, pixel_format::rgb8);
     const auto exif = block_of(exif_be(8, 1));
-    picture.set_exif(slice<const byte>(exif.data(), exif.size()));
+    picture.set_exif(span<const byte>(exif.data(), exif.size()));
     ASSERT_EQ(picture.orientation(), 6u);
     picture.set_exif(picture.exif());
     ASSERT_EQ(picture.exif().size(), exif.size());
@@ -152,7 +152,7 @@ TEST(CodecImageBounds_Tests, SettersGivenTheImagesOwnBytes) {
     for (size_t i = 0; i < profile.size(); ++i) {
         profile[i] = std::byte(i);
     }
-    picture.set_icc(slice<const byte>(profile.data(), profile.size()));
+    picture.set_icc(span<const byte>(profile.data(), profile.size()));
     picture.set_icc(picture.icc());
     ASSERT_EQ(picture.icc().size(), 100u);
     EXPECT_EQ(std::memcmp(picture.icc().data(), profile.data(), 100), 0);
@@ -181,7 +181,7 @@ TEST(CodecImageBounds_Tests, AnExifBlockAtItsEdges) {
         codec::image im(1, 1, pixel_format::gray8);
         im.set_orientation(2);
         const auto b = block_of(s);
-        im.set_exif(slice<const byte>(b.data(), b.size()));
+        im.set_exif(span<const byte>(b.data(), b.size()));
         return unsigned(im.orientation());
     };
     const std::string whole = exif_be(8, 1);
@@ -215,7 +215,7 @@ TEST(CodecImageBounds_Tests, AnExifBlockAtItsEdges) {
     // a block whose tag is outside 1..8: 1, and set_orientation writes it
     codec::image im(1, 1, pixel_format::gray8);
     const auto nine = block_of(exif_be(8, 1, 0x0112, 3, 1, 9));
-    im.set_exif(slice<const byte>(nine.data(), nine.size()));
+    im.set_exif(span<const byte>(nine.data(), nine.size()));
     EXPECT_EQ(im.orientation(), 1u);
     im.set_orientation(8);
     EXPECT_EQ(uint8_t(im.exif()[19]), 8u);
@@ -295,10 +295,11 @@ TEST(CodecErrorBounds_Tests, CodesOffsetsAndWordsAtTheirEnds) {
     codec::error odd(static_cast<codec::errc>(200), std::numeric_limits<uint64_t>::max());
     EXPECT_EQ(odd.message(), "offset 18446744073709551615: unknown codec error");
     EXPECT_EQ(codec::codec_category().message(0), "unknown codec error");
-    EXPECT_EQ(codec::codec_category().message(8), "unknown codec error");
+    EXPECT_EQ(codec::codec_category().message(8), "no symbol found");   // errc::not_found, the last
+    EXPECT_EQ(codec::codec_category().message(9), "unknown codec error");
     EXPECT_EQ(codec::codec_category().message(-1), "unknown codec error");
     EXPECT_EQ(&codec::codec_category(), &codec::codec_category());
-    for (int c = 1; c <= 7; ++c) {
+    for (int c = 1; c <= 8; ++c) {
         const error_code ec = codec::make_error_code(static_cast<codec::errc>(c));
         EXPECT_EQ(ec.value(), c);
         EXPECT_EQ(&ec.category(), &codec::codec_category());

@@ -3,7 +3,7 @@
 # sgcl::txt::format_part
 
 ```cpp
-#include "sgcl/txt/format.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/format.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     struct format_part {
@@ -61,9 +61,9 @@ holds (after a second colon) is kept as where it stands in the pattern, not as c
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

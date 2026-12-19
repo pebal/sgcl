@@ -3,9 +3,8 @@
 # sgcl::codec::webp::decode
 
 ```cpp
-static expected<image, error> decode(const slice<const byte>& data,                          // (1)
-                                     const decode_options& o = {}) noexcept;
-static expected<image, error> decode(const io::reader& in, const decode_options& o = {});    // (2)
+static expected<image, error> decode(span<const byte> data, const decode_options& o = {}) noexcept;    // (1)
+static expected<image, error> decode(const io::reader& in, const decode_options& o = {});              // (2)
 ```
 
 Decodes a still WebP image, or an animation's first frame on its canvas.
@@ -52,11 +51,22 @@ The metadata is the extended format's first ICCP and EXIF chunks: [icc](../image
 [exif](../image/exif.md) the EXIF block without the `Exif\0\0` some writers put before its TIFF header, and
 [orientation](../image/orientation.md) the EXIF's. `o.metadata = false` leaves them empty and the orientation 1.
 
+A size the file declares is believed only as far as its bytes hold it. From memory a chunk past the end of the data
+fails before anything is set aside; from a stream a chunk's buffer starts at 64 KB and doubles as its bytes come, never
+past its size, so a chunk that claims gigabytes costs what the stream held. A lossy frame's planes are made only when its
+first partition can hold a mode for each macroblock (more than a bit each), so a frame header of a few bytes cannot ask
+for the planes of 16383 × 16383 pixels.
+
+(2) asks a stream with only `async_read` at most 32 KB a read, since each read of it takes a managed block of the
+request's size ([bounce](../../io/reader/read.md#how-it-works)): a block of 32 KB at most for each piece the stream
+gives, about 8 bytes of block a byte of a stream that gives 4 KB a read, so the blocks grow with the file and not with
+the file times what is read ahead.
+
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

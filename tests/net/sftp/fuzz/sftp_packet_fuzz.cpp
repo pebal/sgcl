@@ -12,7 +12,11 @@
 //   - a STATUS's error is one of the codes the module documents.
 // Built with libFuzzer (tests/fuzz/run.sh tests/net/sftp/fuzz/sftp_packet_fuzz.cpp)
 // or replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/net/sftp.h"
+#include <sgcl/net/sftp.h>
+#include <src/net/sftp/client_state.h>
+#include <src/net/ssh/detail/wire.h>
+#include <src/net/sftp/detail/protocol.h>
+#include <src/net/imap/detail/io.h>
 
 #include <cstdint>
 

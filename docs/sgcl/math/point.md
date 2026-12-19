@@ -3,7 +3,7 @@
 # sgcl::math::point
 
 ```cpp
-#include "sgcl/math/geometry.h"   // or "sgcl/math.h"
+#include <sgcl/math/geometry.h>   // or <sgcl/math.h>
 
 namespace sgcl::math {
     struct point;
@@ -43,8 +43,8 @@ copied as two floats, with the arithmetic of a vector.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 using namespace sgcl;
 

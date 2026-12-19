@@ -3,10 +3,10 @@
 # sgcl::net::http::websocket::close, async_close
 
 ```cpp
-expected<void, io::error> close() const;                                                                   // (1)
-expected<void, io::error> close(uint16_t code, const string& reason) const;                                // (2)
-async::task<expected<void, io::error>> async_close() const noexcept;                                       // (3)
-async::task<expected<void, io::error>> async_close(uint16_t code, const string& reason) const noexcept;    // (4)
+expected<void, io::error> close() const;                                                          // (1)
+expected<void, io::error> close(uint16_t code, const string& reason) const;                       // (2)
+async::task<expected<void, io::error>> async_close() const;                                       // (3)
+async::task<expected<void, io::error>> async_close(uint16_t code, const string& reason) const;    // (4)
 ```
 
 The close handshake of this side (RFC 6455 §7.1.2): a close frame of the code and the reason, the peer's close
@@ -37,16 +37,17 @@ One round trip, the peer's answer.
 
 ## Exceptions
 
+- (1–4) `std::logic_error` when the handle is empty (default-constructed); (3–4) throw it at the call, before a task
+  is made.
 - (1–2) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- (3–4) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -56,9 +57,9 @@ int main() {
         net::http::websocket ws = (co_await net::http::websocket::async_accept(req, w)).value();
         co_await ws.async_receive();  // until the client's close
     });
-    net::listener listener = net::tcp::listen("127.0.0.1:0");
-    auto serving = async::spawn(srv.async_serve(listener));
-    string url = "ws://127.0.0.1:" + to_string(listener.local_endpoint().port()) + "/ws";
+    net::listener l = net::tcp::listen("127.0.0.1:0");
+    auto serving = async::spawn(srv.async_serve(l));
+    string url = "ws://127.0.0.1:" + to_string(l.local_endpoint().port()) + "/ws";
 
     net::http::websocket ws = net::http::websocket::connect(url).value();
     println("{}", ws.close(999, "no such code").error().code() == std::errc::invalid_argument);

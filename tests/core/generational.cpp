@@ -3,7 +3,8 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-#include "tests/types.h"
+#include <tests/types.h>
+#include <src/core/detail/collector.h>   // the engine's collector, the library's own header
 
 #include <atomic>
 
@@ -261,6 +262,78 @@ TEST(Generational_Tests, YoungStoresFromManyThreads) {
     table.clear();
     table.shrink_to_fit();
     collector::clear_stack(SIZE_MAX);
+    full_cycle();
+    EXPECT_EQ(Payload::alive.load(), 0);
+}
+
+// Stores made in a coroutine's body (study-g7-crash, 2026-10-18). The
+// barrier skips the card of a location within a chunk of the stack pointer.
+// It took the stack pointer as the address of a local of the inlined
+// barrier, and in a coroutine whose loop suspends between two stores clang
+// keeps that local in the frame, a managed object: every slot within a
+// chunk of the frame, the frame's own locals and the objects allocated next
+// to it, lost its card, and a young object stored into an old one there was
+// swept by the next young cycle.
+namespace {
+    // A frame local of an old frame given a young object after a suspension
+    generator<int> young_into_frame_local(tracked_ptr<Holder> h) {
+        tracked_ptr<Payload> local;
+        while (h->tag >= 0) {
+            co_yield local ? local->v : 0;
+            local = make_tracked<Payload>(21);
+        }
+    }
+
+    // An old object next to the frame given a young object, as above
+    generator<int> young_into_old_holder(tracked_ptr<Holder> h) {
+        while (h->tag >= 0) {
+            co_yield h->tag;
+            h->child = make_tracked<Payload>(22);
+            h->tag = 1;
+        }
+    }
+}
+
+TEST(Generational_Tests, YoungChildStoredInAnOldFramesLocalSurvives) {
+    Payload::alive = 0;
+    off_frame([&] {
+        tracked_ptr<Holder> h = make_tracked<Holder>();
+        auto g = young_into_frame_local(h);
+        auto it = g.begin();
+        EXPECT_EQ(*it, 0);
+        full_cycle();   // the frame old
+        ++it;           // the store
+        EXPECT_EQ(*it, 21);
+        for (int i = 0; i < 3; ++i) {
+            young_cycles();
+        }
+        EXPECT_EQ(Payload::alive.load(), 1);
+    });
+    full_cycle();
+    EXPECT_EQ(Payload::alive.load(), 0);
+}
+
+TEST(Generational_Tests, YoungChildStoredFromACoroutineIntoAnOldObjectSurvives) {
+    Payload::alive = 0;
+    tracked_ptr<Holder> h;
+    off_frame([&] {
+        h = make_tracked<Holder>();
+        auto g = young_into_old_holder(h);
+        auto it = g.begin();
+        EXPECT_EQ(*it, 0);
+        full_cycle();   // the frame and the holder old
+        ++it;           // the store
+        EXPECT_EQ(*it, 1);
+    });
+    for (int i = 0; i < 3; ++i) {
+        young_cycles();
+    }
+    EXPECT_EQ(Payload::alive.load(), 1);
+    off_frame([&] {
+        ASSERT_NE(h->child, nullptr);
+        EXPECT_EQ(h->child->v, 22);
+    });
+    h = nullptr;
     full_cycle();
     EXPECT_EQ(Payload::alive.load(), 0);
 }

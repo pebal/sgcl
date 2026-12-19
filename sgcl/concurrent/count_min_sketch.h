@@ -5,24 +5,28 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/aliases.h"
-#include "../core/dynamic_array.h"
-#include "../core/expected.h"
-#include "../core/make_tracked.h"
-#include "../core/slice.h"
-#include "../core/tracked_ptr.h"
-#include "../core/vector.h"
-#include "detail/sketch.h"
-#include "error.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+#include <sgcl/core/detail/handle_word.h>   // the atomic protocol
+
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/dynamic_array.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/core/family.h>
+#include <sgcl/core/slice.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/core/vector.h>
+#include <sgcl/concurrent/detail/sketch.h>
+#include <sgcl/concurrent/error.h>
+#include <sgcl/concurrent/family.h>
 
 #include <atomic>
-#include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
-#include <stdexcept>
-#include <string_view>
 
-namespace sgcl::concurrent {
+namespace sgcl::inline v1::concurrent {
     // The count-min sketch (Cormode and Muthukrishnan 2005): how often a
     // key was added, from depth rows of width counters, a key adding to
     // one counter of each row and its count read as the least of them. An
@@ -38,8 +42,36 @@ namespace sgcl::concurrent {
     // and a lock across the rows would cost every add its freedom from
     // locks. A handle: one tracked word to the counters, copies sharing
     // them, clone() copying them.
+    //
+    // A limit for keys an adversary chooses: the hash is XXH3 with seed 0,
+    // the same in every process, so that a sketch written by to_bytes reads
+    // back anywhere. Whoever knows that may compute keys offline whose
+    // counters are a chosen key's in every row, and add those to raise the
+    // chosen key's estimate as far as they like (an estimate is never
+    // below the truth; nothing bounds it above under chosen keys). The
+    // sketch does not catch it. The decision holds while the keys come from
+    // the program or a raised estimate gives an outsider nothing; for keys
+    // from outside where it does (rate limits, heavy hitters), the program
+    // hashes each key with a keyed function of its own first and adds
+    // that. Lifting it here would take a keyed seed per sketch, which
+    // breaks the pinned format of to_bytes and the test that pins the hash.
     namespace detail {
         struct CmsState {
+            // ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+            static void _abi_layout() noexcept {
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Winvalid-offsetof"
+                static_assert(sizeof(CmsState) == 40);
+                static_assert(alignof(CmsState) == 8);
+                static_assert(offsetof(CmsState, width) == 0);
+                static_assert(offsetof(CmsState, depth) == 8);
+                static_assert(offsetof(CmsState, total) == 16);
+                static_assert(offsetof(CmsState, counters) == 24);
+#pragma GCC diagnostic pop
+            }
+#endif
+            // ABI layout end
             uint64_t width = 1;
             uint64_t depth = 1;
             uint64_t total = 0;
@@ -49,35 +81,29 @@ namespace sgcl::concurrent {
 
     class count_min_sketch {
     public:
+        using families = sgcl::families<family::sketch>;
+
         // A sketch whose estimate is within ε·N of the true count with a
         // probability of 1 - δ: width ceil(e/ε), depth ceil(ln(1/δ));
-        // invalid_argument for ε or δ outside (0, 1)
-        explicit count_min_sketch(double epsilon = 0.001, double delta = 0.01)
-        : _s(make_tracked<detail::CmsState>()) {
-            if (!(epsilon > 0 && epsilon < 1) || !(delta > 0 && delta < 1)) {
-                throw std::invalid_argument("sgcl::concurrent::count_min_sketch: epsilon and delta in (0, 1)");
-            }
-            _shape(uint64_t(std::ceil(2.718281828459045 / epsilon)), uint64_t(std::ceil(std::log(1 / delta))));
-        }
+        // invalid_argument for ε or δ outside (0, 1), and for a shape past
+        // what with_size takes (a depth over 64, more than 2^40 counters):
+        // the width and the depth computed in double and checked before
+        // either is converted
+        SGCL_API explicit count_min_sketch(double epsilon = 0.001, double delta = 0.01);
 
         // A sketch of depth rows of width counters: width at least one,
         // depth from 1 to 64 (invalid_argument otherwise)
-        static count_min_sketch with_size(size_t width, size_t depth) {
-            if (width < 1 || depth < 1 || depth > 64 || width > (size_t(1) << 40) / depth) {
-                throw std::invalid_argument("sgcl::concurrent::count_min_sketch: a width of at least 1, a depth from 1 to 64");
-            }
-            return count_min_sketch(width, depth, Shape{});
-        }
+        SGCL_API static count_min_sketch with_size(size_t width, size_t depth);
 
         // count more of the key
-        SGCL_INLINE_HOT void add(std::string_view key, uint64_t count = 1) noexcept {
+        SGCL_INLINE_HOT void add(string_view key, uint64_t count = 1) noexcept {
             _add(detail::sketch_hash128(key.data(), key.size()), count);
         }
 
-        template<class Bytes>
-        requires detail::SketchBytes<Bytes>
-        SGCL_INLINE_HOT void add(const Bytes& bytes, uint64_t count = 1) noexcept {
-            const slice<const byte>& key = bytes;
+        // The key's bytes, contiguous bytes (sgcl::byte): a slice of
+        // bytes, a vector<byte>, a std::vector or std::array of bytes, an
+        // array of bytes; a text gives its bytes by as_span()
+        SGCL_INLINE_HOT void add(span<const byte> key, uint64_t count = 1) noexcept {
             _add(detail::sketch_hash128(key.data(), key.size()), count);
         }
 
@@ -88,14 +114,11 @@ namespace sgcl::concurrent {
         }
 
         // How often the key was added, never less than the truth
-        SGCL_INLINE_HOT uint64_t estimate(std::string_view key) const noexcept {
+        SGCL_INLINE_HOT uint64_t estimate(string_view key) const noexcept {
             return _estimate(detail::sketch_hash128(key.data(), key.size()));
         }
 
-        template<class Bytes>
-        requires detail::SketchBytes<Bytes>
-        SGCL_INLINE_HOT uint64_t estimate(const Bytes& bytes) const noexcept {
-            const slice<const byte>& key = bytes;
+        SGCL_INLINE_HOT uint64_t estimate(span<const byte> key) const noexcept {
             return _estimate(detail::sketch_hash128(key.data(), key.size()));
         }
 
@@ -121,89 +144,22 @@ namespace sgcl::concurrent {
         // The other's counts added to these, as if every count added there
         // had been added here. invalid_argument for a sketch of another
         // shape; a sketch merged into itself counts everything twice
-        void merge(const count_min_sketch& other) {
-            if (other._s->width != _s->width || other._s->depth != _s->depth) {
-                throw std::invalid_argument("sgcl::concurrent::count_min_sketch::merge: a sketch of another shape");
-            }
-            uint64_t* mine = _s->counters.data();
-            const uint64_t* theirs = other._s->counters.data();
-            for (size_t i = 0, n = _s->counters.size(); i < n; ++i) {
-                if (uint64_t t = detail::sketch_load(theirs[i])) {
-                    std::atomic_ref<uint64_t>(mine[i]).fetch_add(t, std::memory_order_relaxed);
-                }
-            }
-            std::atomic_ref<uint64_t>(_s->total).fetch_add(detail::sketch_load(other._s->total), std::memory_order_relaxed);
-        }
+        SGCL_API void merge(const count_min_sketch& other);
 
         // Every counter zero
-        void clear() noexcept {
-            uint64_t* c = _s->counters.data();
-            for (size_t i = 0, n = _s->counters.size(); i < n; ++i) {
-                std::atomic_ref<uint64_t>(c[i]).store(0, std::memory_order_relaxed);
-            }
-            std::atomic_ref<uint64_t>(_s->total).store(0, std::memory_order_relaxed);
-        }
+        SGCL_API void clear() noexcept;
 
         // A sketch of its own with the same counters
-        count_min_sketch clone() const {
-            count_min_sketch c(size_t(_s->width), size_t(_s->depth), Shape{});
-            c.merge(*this);
-            return c;
-        }
+        SGCL_API count_min_sketch clone() const;
 
         // The sketch as bytes: "SGCM", the version 1, three zero bytes,
         // the width, the depth and the total in 8 bytes each, then the
         // counters row by row, little-endian
-        vector<byte> to_bytes() const {
-            size_t n = _s->counters.size();
-            vector<byte> out(32 + 8 * n);
-            unsigned char* p = reinterpret_cast<unsigned char*>(out.data());
-            p[0] = 'S';
-            p[1] = 'G';
-            p[2] = 'C';
-            p[3] = 'M';
-            p[4] = detail::SketchVersion;
-            detail::sketch_le64(_s->width, p + 8);
-            detail::sketch_le64(_s->depth, p + 16);
-            detail::sketch_le64(detail::sketch_load(_s->total), p + 24);
-            const uint64_t* c = _s->counters.data();
-            for (size_t i = 0; i < n; ++i) {
-                detail::sketch_le64(detail::sketch_load(c[i]), p + 32 + 8 * i);
-            }
-            return out;
-        }
+        SGCL_API vector<byte> to_bytes() const;
 
         // A sketch from to_bytes' bytes: the shape and the size checked
         // before the counters are allocated
-        static expected<count_min_sketch, error> from_bytes(const slice<const byte>& bytes) noexcept {
-            if (auto e = detail::sketch_check_header(bytes, "SGCM", 32)) {
-                return unexpected(*e);
-            }
-            const unsigned char* p = reinterpret_cast<const unsigned char*>(bytes.data());
-            for (size_t i = 5; i < 8; ++i) {
-                if (p[i] != 0) {
-                    return unexpected(error("a reserved byte of a count-min sketch not zero", i));
-                }
-            }
-            uint64_t width = detail::sketch_read64(p + 8);
-            uint64_t depth = detail::sketch_read64(p + 16);
-            if (width < 1 || width > (uint64_t(1) << 40)) {
-                return unexpected(error("a count-min sketch's width from 1 to 2^40", 8));
-            }
-            if (depth < 1 || depth > 64) {
-                return unexpected(error("a count-min sketch's depth from 1 to 64", 16));
-            }
-            if ((bytes.size() - 32) % 8 != 0 || (bytes.size() - 32) / 8 != width * depth) {
-                return unexpected(error("a count-min sketch's size does not match its shape", bytes.size()));
-            }
-            count_min_sketch s(size_t(width), size_t(depth), Shape{});
-            s._s->total = detail::sketch_read64(p + 24);
-            uint64_t* c = s._s->counters.data();
-            for (size_t i = 0, n = s._s->counters.size(); i < n; ++i) {
-                c[i] = detail::sketch_read64(p + 32 + 8 * i);
-            }
-            return s;
-        }
+        SGCL_API static expected<count_min_sketch, error> from_bytes(const slice<const byte>& bytes) noexcept;
 
         SGCL_INLINE_HOT friend bool operator==(const count_min_sketch& a, const count_min_sketch& b) noexcept {
             return a._s == b._s;
@@ -212,16 +168,9 @@ namespace sgcl::concurrent {
     private:
         struct Shape {};
 
-        count_min_sketch(size_t width, size_t depth, Shape)
-        : _s(make_tracked<detail::CmsState>()) {
-            _shape(width, depth);
-        }
+        SGCL_API count_min_sketch(size_t width, size_t depth, Shape);
 
-        void _shape(uint64_t width, uint64_t depth) {
-            _s->width = width < 1 ? 1 : width;
-            _s->depth = depth < 1 ? 1 : depth > 64 ? 64 : depth;
-            _s->counters = dynamic_array<uint64_t>(size_t(_s->width * _s->depth));
-        }
+        SGCL_API void _shape(uint64_t width, uint64_t depth);
 
         SGCL_INLINE_HOT void _add(detail::SketchHash h, uint64_t count) noexcept {
             uint64_t* c = _s->counters.data();
@@ -245,6 +194,30 @@ namespace sgcl::concurrent {
             return least;
         }
 
+        // The handle's word, for the atomics (core/detail/handle_word.h)
+        friend struct sgcl::detail::HandleWord;
+
+        SGCL_INLINE_HOT count_min_sketch(sgcl::detail::FromWord, const tracked_ptr<detail::CmsState>& w) noexcept
+        : _s(w) {
+        }
+
+        SGCL_INLINE_HOT tracked_ptr<detail::CmsState>& _handle_word() noexcept {
+            return _s;
+        }
+
+        SGCL_INLINE_HOT const tracked_ptr<detail::CmsState>& _handle_word() const noexcept {
+            return _s;
+        }
+
         tracked_ptr<detail::CmsState> _s;
     };
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::concurrent::count_min_sketch) == 8);
+    static_assert(alignof(sgcl::concurrent::count_min_sketch) == 8);
+}
+#endif
+// ABI layout end

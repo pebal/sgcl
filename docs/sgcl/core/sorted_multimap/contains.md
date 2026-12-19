@@ -8,7 +8,7 @@ template<class K> bool contains(const K& key) const noexcept(/* see below */);  
 ```
 
 Checks whether the multimap holds an element under `key`. It hides
-[mixin::enumerable](../mixin/enumerable/README.md)'s [contains](../mixin/enumerable/contains.md), a walk comparing the
+[mixin::container_ops](../mixin/container_ops/README.md)'s [contains](../mixin/container_ops/contains.md), a walk comparing the
 elements: a multimap is asked by the key.
 
 - (2) Takes part only when `Compare` declares `is_transparent`: the key is of any type the comparison takes, and
@@ -37,8 +37,8 @@ Logarithmic in the size of the multimap.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

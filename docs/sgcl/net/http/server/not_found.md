@@ -9,9 +9,10 @@ server& not_found(Handler handler);
 
 Registers the handler of a request no pattern matches, Go's handler of a mux's `"/"` that writes its own 404. Without
 one, such a request gets the server's 404: `Not Found` as `text/plain`, as
-[response_writer::error](../response_writer/error.md) writes it. A path some pattern matches for another method is
-still 405 with `Allow`, and the redirects of [route](route.md) (an empty segment, a subtree without its slash) still
-go first. Registered before [serve](serve.md); a second call replaces the first.
+[response_writer::error](../response_writer/error.md) writes it. A path some pattern matches for another method is still
+405 with `Allow`, and the redirects of [route](route.md) (an empty segment, a subtree without its slash) still go first.
+Registered before the first [serve](serve.md) of the server or of a copy; after it, `not_found` throws. A second call
+before it replaces the first.
 
 ## Parameters
 
@@ -29,15 +30,19 @@ Constant.
 
 ## Exceptions
 
-What the move of `handler` throws; the handler before it is kept then.
+- `std::logic_error` when a serve of the server or of a copy began, one that then failed included: the handler
+  would reach no request.
+- What the move of `handler` throws.
+
+The handler before it is kept.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

@@ -3,15 +3,16 @@
 # sgcl::encoding::xml::reader::peek, async_peek
 
 ```cpp
-optional<token> peek();                                // (1)
-async::task<optional<token>> async_peek() noexcept;    // (2)
+optional<token> peek() const;                       // (1)
+async::task<optional<token>> async_peek() const;    // (2)
 ```
 
 The token [next](next.md) gives next, left where it is: a copy of it, the reader keeping its own. The loop that
 reads the elements wanted whole and steps over the rest peeks at each token first.
 
 1. Reads the stream on the thread that calls it, when the token is not in the buffer yet.
-2. The same in a task: `co_await r.async_peek()` gives the worker back while the stream waits.
+2. The same in a task: `co_await r.async_peek()` gives the worker back while the stream waits; on a thread,
+   `r.async_peek().wait()`. The task holds the reader's state, not the handle.
 
 `nullopt` at the end of the document and on an error, as `next()` gives it.
 
@@ -29,14 +30,16 @@ As [next](next.md) the first time; constant after, until the token is taken.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a
+  task is made.
 - (1) What [next](next.md) throws.
-- (2) None: what (1) throws, the task's `co_await` or `wait()` throws again.
+- (2) What (1) throws, the task's `co_await` or `wait()` throws again.
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

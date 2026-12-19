@@ -5,28 +5,29 @@
 ```cpp
 template<class C>
 requires std::same_as<C, const char*> || std::same_as<C, char*>
-message(C text,                                                                    // (1)
-        std::source_location where = std::source_location::current()) noexcept;
+message(C text,                                                                           // (1)
+        source_location where = source_location::current()) noexcept;
 template<size_t N>
-message(const char (&text)[N],                                                     // (2)
-        std::source_location where = std::source_location::current()) noexcept;
-message(const string& text,                                                        // (3)
-        std::source_location where = std::source_location::current()) noexcept;
-message(const std::string& text,                                                   // (4)
-        std::source_location where = std::source_location::current()) noexcept;
-message(const slice<const char>& text,                                             // (5)
-        std::source_location where = std::source_location::current()) noexcept;
+message(const char (&text)[N],                                                            // (2)
+        source_location where = source_location::current()) noexcept;
+template<class T>
+requires std::is_convertible_v<const T&, string_view>
+      && (!std::is_pointer_v<T>) && (!std::is_array_v<T>)
+      && (!std::is_same_v<T, std::nullptr_t>)
+message(const T& text,                                                                    // (3)
+        source_location where = source_location::current()) noexcept(/* see below */);
 ```
 
 Constructs a message that refers to `text`, at the place `where`. Not explicit: a verb's first argument converts.
 
 1. A C string, to its first NUL; a null pointer is the empty text.
 2. A literal or a character array, to its first NUL and never past its end.
-3. A [string](../../core/string/README.md).
-4. A `std::string`.
-5. A text slice.
+3. Any other text that converts to a [string_view](../../core/aliases.md), read where it lies through that view: a
+   [string](../../core/string/README.md) or a text slice, a `std::string`, a `std::string_view`. A text built per
+   call, a document's node, gives its `.as_string()` at the call. `noexcept` when the conversion of `T` to a view
+   does not throw, as for every text of the library.
 
-- (1–5) `where` is, by default, the place the message is made: the call of the verb that takes it.
+- (1–3) `where` is, by default, the place the message is made: the call of the verb that takes it.
 
 ## Parameters
 
@@ -39,17 +40,19 @@ Constructs a message that refers to `text`, at the place `where`. Not explicit: 
 
 - (1) Linear in the length of the text.
 - (2) Linear in `N`.
-- (3–5) Constant.
+- (3) Constant.
 
 ## Exceptions
 
-None.
+- (1–2) None.
+- (3) What the conversion of `text` to a `string_view` throws; none for the texts of the library, whose conversions
+  do not throw.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/slog.h"
+#include <sgcl/io.h>
+#include <sgcl/slog.h>
 
 #include <string>
 

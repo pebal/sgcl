@@ -5,14 +5,19 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "constant_time.h"
-#include "detail/blake2.h"
-#include "detail/bytes.h"
-#include "secure_zero.h"
-#include "../core/aliases.h"
-#include "../core/array.h"
-#include "../core/slice.h"
-#include "../hash/mixin/hasher.h"
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/family.h>
+#include <sgcl/crypto/constant_time.h>
+#include <sgcl/crypto/detail/blake2.h>
+#include <sgcl/crypto/detail/bytes.h>
+#include <sgcl/crypto/secret.h>
+#include <sgcl/crypto/secure_zero.h>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/array.h>
+#include <sgcl/core/slice.h>
+#include <sgcl/hash/family.h>
+#include <sgcl/hash/mixin/hasher.h>
 
 #include <cstddef>
 
@@ -30,13 +35,24 @@
 // branches, as a digest's does. A hasher made with a key holds its
 // equivalent, so its destructor zeroes it; an unkeyed one is left as
 // sha256 leaves its state.
-namespace sgcl::crypto {
+namespace sgcl::inline v1::crypto {
     // What a BLAKE2 hasher is made with beyond its length (RFC 7693 §2.5,
     // §2.8): a key, which makes the hash a MAC, up to 64 bytes (BLAKE2s: 32);
     // a salt and a personalization, up to 16 bytes each (BLAKE2s: 8),
-    // zero-padded to their fields. All empty: the plain hash
+    // zero-padded to their fields. All empty: the plain hash. The key is a
+    // secret of the options' own, set by name (.key = key.clone(),
+    // secret_bytes(s) of a secret<N>) and zeroed when the options go, which
+    // makes the options move-only; the salt and the personalization are
+    // public parameters that tell instances apart (RFC 7693 §2.8), not
+    // secrets: slices with their owner, implicitly from a member of
+    // family::bytes with an as_slice() of its own (a string, a vector, a
+    // class of the program with one), from a member without one (an
+    // array<byte, N>, an inplace_vector<byte, N>, a class with as_span()
+    // alone) through the copy spelled at the call, slice<const byte>(a); a
+    // literal or a std buffer copied into a vector first (DESIGN 838 points
+    // 2 and 5, 853, 889)
     struct blake2_options {
-        slice<const byte> key;
+        secret_bytes key;
         slice<const byte> salt;
         slice<const byte> personalization;
     };
@@ -48,6 +64,7 @@ namespace sgcl::crypto {
             friend class hash::mixin::hasher<Derived>;
 
         public:
+            using families = sgcl::families<hash::family::hasher>;
             using hash::mixin::hasher<Derived>::update;
 
             static constexpr size_t digest_size = Size;
@@ -77,7 +94,7 @@ namespace sgcl::crypto {
                 }
             }
 
-            SGCL_INLINE_HOT void update(const slice<const byte>& data) noexcept {
+            SGCL_INLINE_HOT void update(span<const byte> data) noexcept {
                 _state.update(bytes(data.data()), data.size());
             }
 
@@ -103,7 +120,7 @@ namespace sgcl::crypto {
             // so far, compared in constant time; a tag of another length is
             // false. [[nodiscard]]: a check whose result is dropped was
             // never made
-            [[nodiscard]] SGCL_INLINE_HOT bool verify(const slice<const byte>& tag) const noexcept {
+            [[nodiscard]] SGCL_INLINE_HOT bool verify(span<const byte> tag) const noexcept {
                 array<byte, Size> mine = value();
                 bool ok = constant_time::equal(mine, tag);
                 secure_zero(mine.data(), mine.size());
@@ -113,7 +130,13 @@ namespace sgcl::crypto {
             // The one-shot form with options: data first, as every keyed
             // hasher has it (hmac::of(data, key)); the state on the stack
             // zeroed before the return when keyed
-            static array<byte, Size> of(const slice<const byte>& data, const blake2_options& o) {
+            static array<byte, Size> of(span<const byte> data, const blake2_options& o) {
+                return _of(data, o);
+            }
+
+            // The same, as the provider's of() reaches it for every form of
+            // data it takes (a text, a string): of("abc", o)
+            static array<byte, Size> _of(span<const byte> data, const blake2_options& o) {
                 Derived h(o);
                 h.update(data);
                 array<byte, Size> out;
@@ -144,7 +167,7 @@ namespace sgcl::crypto {
             }
 
             SGCL_INLINE_HOT void _init(const blake2_options& o) noexcept {
-                _state.init(Size, bytes(o.key.data()), o.key.size(), bytes(o.salt.data()), o.salt.size(),
+                _state.init(Size, bytes(o.key.as_span().data()), o.key.size(), bytes(o.salt.data()), o.salt.size(),
                             bytes(o.personalization.data()), o.personalization.size());
             }
         };
@@ -199,3 +222,22 @@ namespace sgcl::crypto {
         inline constexpr bool crypto_digest<blake2s_128> = true;
     }
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::crypto::blake2_options) == 136);
+    static_assert(alignof(sgcl::crypto::blake2_options) == 8);
+    static_assert(sizeof(sgcl::crypto::blake2b_512) == 344);
+    static_assert(alignof(sgcl::crypto::blake2b_512) == 8);
+    static_assert(sizeof(sgcl::crypto::blake2b_384) == 344);
+    static_assert(alignof(sgcl::crypto::blake2b_384) == 8);
+    static_assert(sizeof(sgcl::crypto::blake2b_256) == 344);
+    static_assert(alignof(sgcl::crypto::blake2b_256) == 8);
+    static_assert(sizeof(sgcl::crypto::blake2s_256) == 176);
+    static_assert(alignof(sgcl::crypto::blake2s_256) == 4);
+    static_assert(sizeof(sgcl::crypto::blake2s_128) == 176);
+    static_assert(alignof(sgcl::crypto::blake2s_128) == 4);
+}
+#endif
+// ABI layout end

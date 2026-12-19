@@ -5,25 +5,29 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "detail/bytes.h"
-#include "detail/der25519.h"
-#include "detail/edwards25519.h"
-#include "detail/key_pem.h"
-#include "detail/keys.h"
-#include "constant_time.h"
-#include "error.h"
-#include "random.h"
-#include "secret.h"
-#include "secure_zero.h"
-#include "sha512.h"
-#include "../core/aliases.h"
-#include "../core/array.h"
-#include "../core/expected.h"
-#include "../core/slice.h"
-#include "../core/vector.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/family.h>
+#include <sgcl/core/string.h>
+#include <sgcl/crypto/detail/bytes.h>
+#include <sgcl/crypto/detail/der25519.h>
+#include <sgcl/crypto/detail/edwards25519.h>
+#include <sgcl/crypto/constant_time.h>
+#include <sgcl/crypto/detail/key_pem.h>   // IWYU pragma: keep (the bodies of mixin::private_key's PEM forms, which name detail::KeyPemForms through the key's type: a key with PKCS #8 includes it (mixin/private_key.h))
+#include <sgcl/crypto/error.h>
+#include <sgcl/crypto/family.h>
+#include <sgcl/crypto/mixin/private_key.h>
+#include <sgcl/crypto/random.h>
+#include <sgcl/crypto/secret.h>
+#include <sgcl/crypto/secure_zero.h>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/array.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/core/vector.h>
 
 #include <cstddef>
-#include <cstdint>
 #include <cstring>
 
 // Ed25519 (RFC 8032 §5.1), Go's crypto/ed25519: signatures of 64 bytes
@@ -58,7 +62,7 @@
 // clone() for a second one, zeroed on destruction and in an object moved
 // from. seed() and bytes() are secret<32> and secret<64>, which zero
 // themselves in turn.
-namespace sgcl::crypto::ed25519 {
+namespace sgcl::inline v1::crypto::ed25519 {
     inline constexpr size_t public_key_size = 32;
     inline constexpr size_t private_key_size = 64;   // the seed and the public key, as Go's PrivateKey
     inline constexpr size_t seed_size = 32;
@@ -75,30 +79,20 @@ namespace sgcl::crypto::ed25519 {
     // freely
     class public_key {
     public:
+        using families = sgcl::families<family::public_key, family::verifier>;
+
         // The key of 32 bytes: a canonical encoding of a point on the curve
         // (RFC 8032 §5.1.3), anything else invalid_key
-        static expected<public_key, error> from_bytes(const slice<const byte>& bytes) noexcept {
-            if (bytes.size() != public_key_size) {
-                return unexpected<error>(error(errc::invalid_key, string("an Ed25519 public key is 32 bytes")));
-            }
-            public_key k;
-            std::memcpy(k._bytes.data(), bytes.data(), public_key_size);
-            detail::GeP3 a;
-            if (!detail::ge_decode(a, detail::bytes(k._bytes.data()))) {
-                return unexpected<error>(error(errc::invalid_key, string("not the encoding of a point of Ed25519")));
-            }
-            k._minus_a = detail::ge_neg(a);
-            return k;
-        }
+        SGCL_API static expected<public_key, error> from_bytes(span<const byte> bytes) noexcept;
 
         // The key from a SubjectPublicKeyInfo (RFC 8410, OID 1.3.101.112)
-        SGCL_INLINE_HOT static expected<public_key, error> from_pkix_der(const slice<const byte>& der) noexcept {
+        SGCL_INLINE_HOT static expected<public_key, error> from_pkix_der(span<const byte> der) noexcept {
             unsigned char key[32];
             auto r = detail::der_read_pkix(der, detail::oid_ed25519, key);
             if (!r) {
                 return unexpected<error>(r.error());
             }
-            return from_bytes(slice<const byte>(reinterpret_cast<const byte*>(key), 32));
+            return from_bytes(span<const byte>(reinterpret_cast<const byte*>(key), 32));
         }
 
         SGCL_INLINE_HOT const array<byte, 32>& bytes() const noexcept {
@@ -106,14 +100,12 @@ namespace sgcl::crypto::ed25519 {
         }
 
         // The SubjectPublicKeyInfo, 44 bytes
-        SGCL_INLINE_HOT vector<byte> to_pkix_der() const noexcept {
-            return detail::der_pkix(detail::oid_ed25519, detail::bytes(_bytes.data()));
-        }
+        SGCL_API vector<byte> to_pkix_der() const noexcept;
 
         // Whether signature is this key's signature of message (bytes or
         // text). A signature of another length is false. [[nodiscard]]: a
         // check whose result is dropped was never made
-        [[nodiscard]] SGCL_INLINE_HOT bool verify(const slice<const byte>& message, const slice<const byte>& signature) const noexcept {
+        [[nodiscard]] SGCL_INLINE_HOT bool verify(span<const byte> message, span<const byte> signature) const noexcept {
             return _verify(message, signature);
         }
 
@@ -129,38 +121,24 @@ namespace sgcl::crypto::ed25519 {
 
         public_key() noexcept = default;
 
-        bool _verify(const slice<const byte>& message, const slice<const byte>& signature) const noexcept {
-            if (signature.size() != signature_size) {
-                return false;
-            }
-            const unsigned char* sig = detail::bytes(signature.data());
-            if (!detail::sc_is_canonical(sig + 32)) {
-                return false;   // S >= L
-            }
-            // k = SHA-512(R || A || M) mod L
-            unsigned char h[64], k[32];
-            sha512 hash;
-            hash.update(slice<const byte>(signature.data(), 32));
-            hash.update(_bytes);
-            hash.update(message);
-            detail::HashAccess::finish(hash, h);
-            detail::sc_reduce(k, h);
-            // R' = S·B - k·A, its encoding compared with R
-            detail::GeP2 r = detail::ge_double_scalarmult_vartime(k, _minus_a, sig + 32);
-            unsigned char encoded[32];
-            detail::ge_encode(encoded, r);
-            return std::memcmp(encoded, sig, 32) == 0;
-        }
+        SGCL_API bool _verify(span<const byte> message, span<const byte> signature) const noexcept;
     };
 
     // A private key: the seed, the scalar and the prefix it gives, and the
-    // public key, all made once when the key is made
-    class private_key {
+    // public key, all made once when the key is made. The PEM and the
+    // encrypted forms are mixin::private_key's, over to_pkcs8_der and
+    // from_pkcs8_der
+    class private_key
+    : public mixin::private_key<private_key> {
     public:
+        using families = sgcl::families<family::private_key, family::signer>;
+        using mixin::private_key<private_key>::from_pkcs8_der;
+        using mixin::private_key<private_key>::to_pkcs8_der;
+
         // A seed of 32 bytes from crypto::random
         SGCL_INLINE_HOT static private_key generate() noexcept {
             unsigned char seed[32];
-            random::fill(slice<byte>(reinterpret_cast<byte*>(seed), 32));
+            random::fill(span<byte>(reinterpret_cast<byte*>(seed), 32));
             private_key k(seed);
             detail::secure_zero(seed, sizeof seed);
             return k;
@@ -168,7 +146,7 @@ namespace sgcl::crypto::ed25519 {
 
         // The key of a seed of 32 bytes (RFC 8032's private key); another
         // length is invalid_key
-        SGCL_INLINE_HOT static expected<private_key, error> from_seed(const slice<const byte>& seed) noexcept {
+        SGCL_INLINE_HOT static expected<private_key, error> from_seed(span<const byte> seed) noexcept {
             if (seed.size() != seed_size) {
                 return unexpected<error>(error(errc::invalid_key, string("an Ed25519 seed is 32 bytes")));
             }
@@ -179,7 +157,7 @@ namespace sgcl::crypto::ed25519 {
         // PrivateKey and bytes() hold them; a public half that is not the
         // one the seed gives is invalid_key (signing under a mismatched
         // pair would give away the key)
-        SGCL_INLINE_HOT static expected<private_key, error> from_private_bytes(const slice<const byte>& bytes) noexcept {
+        SGCL_INLINE_HOT static expected<private_key, error> from_private_bytes(span<const byte> bytes) noexcept {
             if (bytes.size() != private_key_size) {
                 return unexpected<error>(error(errc::invalid_key, string("an Ed25519 private key is 64 bytes")));
             }
@@ -193,20 +171,7 @@ namespace sgcl::crypto::ed25519 {
         // The key from a PKCS #8 PrivateKeyInfo (RFC 8410, OID
         // 1.3.101.112): the seed; a version 1 key whose public key is not
         // the seed's is invalid_key
-        static expected<private_key, error> from_pkcs8_der(const slice<const byte>& der) noexcept {
-            unsigned char seed[32], given[32];
-            bool has_public = false;
-            auto r = detail::der_read_pkcs8(der, detail::oid_ed25519, seed, has_public, given);
-            if (!r) {
-                return unexpected<error>(r.error());
-            }
-            private_key k(seed);
-            detail::secure_zero(seed, sizeof seed);
-            if (has_public && std::memcmp(given, k._public._bytes.data(), 32) != 0) {
-                return unexpected<error>(error(errc::invalid_key, string("the public key is not the private key's")));
-            }
-            return k;
-        }
+        SGCL_API static expected<private_key, error> from_pkcs8_der(span<const byte> der) noexcept;
 
         private_key(const private_key&) = delete;
         private_key& operator=(const private_key&) = delete;
@@ -218,31 +183,14 @@ namespace sgcl::crypto::ed25519 {
             other._wipe();
         }
 
-        private_key& operator=(private_key&& other) noexcept {
-            if (this != &other) {
-                _seed = other._seed;
-                _scalar = other._scalar;
-                _prefix = other._prefix;
-                _public = other._public;
-                other._wipe();
-            }
-            return *this;
-        }
+        SGCL_API private_key& operator=(private_key&& other) noexcept;
 
         SGCL_INLINE_HOT ~private_key() {
             _wipe();
         }
 
         // A second key of the same seed
-        private_key clone() const {
-            _check();
-            private_key k;
-            k._seed = _seed;
-            k._scalar = _scalar;
-            k._prefix = _prefix;
-            k._public = _public;
-            return k;
-        }
+        SGCL_API private_key clone() const;
 
         SGCL_INLINE_HOT ed25519::public_key public_key() const {
             _check();
@@ -270,7 +218,7 @@ namespace sgcl::crypto::ed25519 {
         // The signature of message (bytes or text), RFC 8032 §5.1.6:
         // r = SHA-512(prefix || M) mod L, R = r·B, k = SHA-512(R || A || M)
         // mod L, S = r + k·s mod L; R || S
-        SGCL_INLINE_HOT array<byte, 64> sign(const slice<const byte>& message) const {
+        SGCL_INLINE_HOT array<byte, 64> sign(span<const byte> message) const {
             _check();
             array<byte, 64> out;
             _sign(detail::bytes(out.data()), message);
@@ -284,30 +232,6 @@ namespace sgcl::crypto::ed25519 {
             _check();
             return detail::der_pkcs8(detail::oid_ed25519, detail::bytes(_seed.data()));
         }
-
-        // The key from PEM text (a file's bytes, read_secret's or the
-        // program's): the first private key block, "PRIVATE KEY",
-        // its base64 decoded straight into a secret_bytes (encoding::pem
-        // would put the DER in managed memory). Text around the block is
-        // passed over; an encrypted key is errc::unsupported
-        SGCL_INLINE_HOT static expected<private_key, error> from_pem(const slice<const byte>& text) noexcept {
-            auto p = detail::read_key_pem(text);
-            if (!p) {
-                return unexpected<error>(p.error());
-            }
-            if (p->label == "PRIVATE KEY") {
-                return from_pkcs8_der(p->der);
-            }
-            return unexpected<error>(error(errc::malformed, string("PEM: a block of another key's type")));
-        }
-
-        // The key as PEM, "PRIVATE KEY" over its PKCS #8, as Go's
-        // pem.Encode of x509.MarshalPKCS8PrivateKey and OpenSSL's genpkey
-        // write it: a secret_bytes, never managed memory
-        SGCL_INLINE_HOT secret_bytes to_pem() const {
-            return detail::write_key_pem("PRIVATE KEY", to_pkcs8_der());
-        }
-
 
         // The same key, compared in constant time; a key moved from is
         // std::logic_error, as everywhere
@@ -326,59 +250,14 @@ namespace sgcl::crypto::ed25519 {
         private_key() noexcept = default;
 
         // The key of a seed of 32 bytes (RFC 8032 §5.1.5)
-        explicit private_key(const unsigned char* seed) noexcept {
-            std::memcpy(_seed.data(), seed, 32);
-            unsigned char h[64];
-            sha512 hash;
-            hash.update(slice<const byte>(reinterpret_cast<const byte*>(seed), 32));
-            detail::HashAccess::finish(hash, h);
-            detail::secure_zero_object(hash);
-            h[0] &= 248;
-            h[31] &= 127;
-            h[31] |= 64;
-            std::memcpy(_scalar.data(), h, 32);
-            std::memcpy(_prefix.data(), h + 32, 32);
-            detail::secure_zero(h, sizeof h);
-            detail::GeP3 a = detail::ge_scalarmult_base(detail::bytes(_scalar.data()));
-            detail::ge_encode(detail::bytes(_public._bytes.data()), a);
-            _public._minus_a = detail::ge_neg(a);
-        }
+        SGCL_API explicit private_key(const unsigned char* seed) noexcept;
 
-        void _sign(unsigned char* out, const slice<const byte>& message) const noexcept {
-            unsigned char h[64], r[32], k[32];
-            // r = SHA-512(prefix || M) mod L: the secret nonce
-            sha512 hash;
-            hash.update(_prefix);
-            hash.update(message);
-            detail::HashAccess::finish(hash, h);
-            detail::sc_reduce(r, h);
-            // R = r·B, in constant time
-            detail::GeP3 big_r = detail::ge_scalarmult_base(r);
-            detail::ge_encode(out, big_r);
-            // k = SHA-512(R || A || M) mod L: public
-            hash.reset();
-            hash.update(slice<const byte>(reinterpret_cast<const byte*>(out), 32));
-            hash.update(_public._bytes);
-            hash.update(message);
-            detail::HashAccess::finish(hash, h);
-            detail::sc_reduce(k, h);
-            // S = r + k·s mod L, in constant time
-            detail::sc_muladd(out + 32, k, detail::bytes(_scalar.data()), r);
-            detail::secure_zero(h, sizeof h);
-            detail::secure_zero(r, sizeof r);
-            detail::secure_zero_object(big_r);
-            detail::secure_zero_object(hash);
-        }
+        SGCL_API void _sign(unsigned char* out, span<const byte> message) const noexcept;
 
         // A key moved from: its public key, which no private key has, is
         // all zeros (wiped); every operation on it is std::logic_error, as
         // on every key of the module
-        void _check() const {
-            static constexpr array<byte, 32> none{};
-            if (_public._bytes == none) {
-                detail::moved_from("sgcl::crypto::ed25519::private_key");
-            }
-        }
+        SGCL_API void _check() const;
 
         SGCL_INLINE_HOT void _wipe() noexcept {
             detail::secure_zero_object(_seed);
@@ -388,3 +267,14 @@ namespace sgcl::crypto::ed25519 {
         }
     };
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::crypto::ed25519::public_key) == 192);
+    static_assert(alignof(sgcl::crypto::ed25519::public_key) == 8);
+    static_assert(sizeof(sgcl::crypto::ed25519::private_key) == 288);
+    static_assert(alignof(sgcl::crypto::ed25519::private_key) == 8);
+}
+#endif
+// ABI layout end

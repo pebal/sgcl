@@ -5,25 +5,29 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/aliases.h"
-#include "../core/clock.h"
-#include "../core/expected.h"
-#include "coroutine.h"
-#include "operation.h"
-#include "select.h"
-#include "stop_token.h"
-#include "timer.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
 
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/clock.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/duration.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/async/coroutine.h>
+#include <sgcl/async/select.h>
+#include <sgcl/async/stop_token.h>
+#include <sgcl/async/timer.h>
+
+#include <cassert>
 #include <chrono>
-#include <cmath>
 #include <concepts>
+#include <coroutine>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
-#include <new>
 #include <type_traits>
 #include <utility>
 
-namespace sgcl::async {
+namespace sgcl::inline v1::async {
     namespace detail { using namespace sgcl::detail; }
     // An operation retried with exponential backoff and jitter: f is
     // called until it gives a value, the policy gives up, or a stop
@@ -70,45 +74,11 @@ namespace sgcl::async {
 
         // The n-th wait of the policy (n from 1), given the previous one
         // (decorrelated jitter's), drawn with u uniform in [0, 1)
-        inline duration retry_delay(const retry_policy& p, size_t n, duration previous, double u) noexcept {
-            double cap = (double)p.max_delay.nanoseconds();
-            double first = (double)p.initial.nanoseconds();
-            if (cap < 0) {
-                cap = 0;
-            }
-            if (first < 0) {
-                first = 0;
-            }
-            double ns;
-            if (p.jitter == async::jitter::decorrelated) {
-                double hi = 3 * (double)previous.nanoseconds();
-                ns = hi > first ? first + u * (hi - first) : first;
-            } else {
-                double m = p.multiplier > 1 ? p.multiplier : 1;
-                double v = first > 0 ? first * std::pow(m, (double)(n - 1)) : 0;   // inf past the double's range: capped below (0 * inf would be NaN)
-                if (!(v < cap)) {
-                    v = cap;
-                }
-                switch (p.jitter) {
-                    case async::jitter::none: ns = v; break;
-                    case async::jitter::full: ns = u * v; break;
-                    case async::jitter::equal: ns = v / 2 + u * (v / 2); break;
-                    default: ns = v; break;
-                }
-            }
-            return retry_capped(p, ns, cap);
-        }
+        SGCL_API duration retry_delay(const retry_policy& p, size_t n, duration previous, double u) noexcept;
 
         // The draws of the jitter: a per-thread splitmix64 seeded from its
         // own address and the clock (spread, not secrecy, as select's)
-        inline double retry_uniform() noexcept {
-            static thread_local uint64_t x = (uint64_t)(uintptr_t)&x ^ (uint64_t)std::chrono::steady_clock::now().time_since_epoch().count();
-            uint64_t z = (x += 0x9e3779b97f4a7c15ull);
-            z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull;
-            z = (z ^ (z >> 27)) * 0x94d049bb133111ebull;
-            z ^= z >> 31;
-            return (double)(z >> 11) * 0x1.0p-53;
-        }
+        SGCL_API double retry_uniform() noexcept;
 
         // What f gives: the value of its call, or of its task's
         template<class F>
@@ -175,38 +145,7 @@ namespace sgcl::async {
             // After failed attempt n (this->n): the wait before the next,
             // or nothing when the policy gives up (the attempts, the time,
             // the predicate)
-            SGCL_INLINE_HOT optional<duration> next(const retry_policy& p) {
-                if (p.attempts != 0 && n >= p.attempts) {
-                    return nullopt;
-                }
-                if (v < 0) {
-                    v = p.initial.nanoseconds() > 0 ? (double)p.initial.nanoseconds() : 0;
-                    previous = p.initial;
-                }
-                double cap = p.max_delay.nanoseconds() > 0 ? (double)p.max_delay.nanoseconds() : 0;
-                double ns;
-                if (p.jitter == async::jitter::decorrelated) {
-                    double first = p.initial.nanoseconds() > 0 ? (double)p.initial.nanoseconds() : 0;
-                    double hi = 3 * (double)previous.nanoseconds();
-                    ns = hi > first ? first + retry_uniform() * (hi - first) : first;
-                } else {
-                    double e = v < cap ? v : cap;
-                    switch (p.jitter) {
-                        case async::jitter::full: ns = e > 0 ? retry_uniform() * e : 0; break;
-                        case async::jitter::equal: ns = e > 0 ? e / 2 + retry_uniform() * (e / 2) : 0; break;
-                        default: ns = e; break;
-                    }
-                    if (v < cap) {
-                        v *= p.multiplier > 1 ? p.multiplier : 1;
-                    }
-                }
-                duration d = retry_capped(p, ns, cap);
-                previous = d;
-                if (p.max_elapsed > duration::zero() && duration(clock::now() - start) + d > p.max_elapsed) {
-                    return nullopt;
-                }
-                return d;
-            }
+            SGCL_API optional<duration> next(const retry_policy& p);
         };
 
         // The attempts of a task: from the state, after the wait d when
@@ -316,6 +255,7 @@ namespace sgcl::async {
 
             // The thread's way: the attempts and the waits on this thread
             SGCL_INLINE_HOT R wait() && {
+                assert(!detail::on_worker() && "wait() blocks the worker: co_await retry(...) from a task");
                 return retry_block<R>(_f, _p, _retry_if, _stop);
             }
 
@@ -340,7 +280,7 @@ namespace sgcl::async {
             }
 
             template<class H>
-            SGCL_INLINE_HOT bool await_suspend(H h) {
+            SGCL_INLINE_HOT std::coroutine_handle<> await_suspend(H h) {   // the task's own: it may start by a transfer (coroutine.h: task::awaiter)
                 return _rest()->operator co_await().await_suspend(h);
             }
 
@@ -362,19 +302,23 @@ namespace sgcl::async {
             P _retry_if;
             [[no_unique_address]] S _stop;
             optional<R> _first;
-            // The task of the waits, in storage of its own and destroyed by
-            // hand: an optional<task<R>>'s destructor was a call on every
+            // The task of the waits, a member of a union made and destroyed
+            // by hand: an optional<task<R>>'s destructor was a call on every
             // retry that succeeded at once, an empty task's a cell (1 and 4
-            // ns of a 4 ns retry)
+            // ns of a 4 ns retry). A union member, not raw bytes used as its
+            // storage: the task's word is a word of an object built as itself
+            // wherever the run lies (DESIGN 600, 676)
             bool _slow = false;
-            alignas(task<R>) unsigned char _rest_bytes[sizeof(task<R>)];
+            union {
+                task<R> _rest_task;
+            };
 
             SGCL_INLINE_HOT task<R>* _rest() noexcept {
-                return std::launder(reinterpret_cast<task<R>*>(_rest_bytes));
+                return &_rest_task;
             }
 
             SGCL_INLINE_HOT void _start(task<R> t) noexcept {
-                ::new (static_cast<void*>(_rest_bytes)) task<R>(std::move(t));
+                std::construct_at(&_rest_task, std::move(t));
                 _slow = true;
             }
         };

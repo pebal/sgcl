@@ -3,7 +3,7 @@
 # sgcl::txt::sign_display
 
 ```cpp
-#include "sgcl/txt/number.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/number.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     enum class sign_display : uint8_t {
@@ -31,8 +31,8 @@ in front.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

@@ -3,7 +3,8 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-#include "tests/types.h"
+#include <tests/types.h>
+#include <src/core/detail/collector.h>   // the engine's collector, the library's own header
 
 #include <atomic>
 #include <random>
@@ -188,7 +189,7 @@ TEST(Stack_Tests, ThreadExitDuringScan) {
 // The placement rule is checked in debug builds: a tracked_ptr on the
 // unmanaged heap is a bug, not a slow path.
 TEST(Stack_Tests, UnmanagedHeapIsRejectedInDebug) {
-    EXPECT_DEATH({
+    EXPECT_DEATH({   // rules-lint: ok the death test of this very rule (C3, reported where the macro expands: the new below)
         auto p = new tracked_ptr<Payload>();   // lint-handles: ok the death test of this very rule
         (void)p;
     }, "stack or inside a managed object");
@@ -341,11 +342,16 @@ TEST(Stack_Tests, RootAboveTheRecordedPointerSurvivesWhileTheThreadAllocates) {
 // sixteenth cycle's, scanned only above the shallow pointer and freed the
 // object under the deep frame.
 namespace {
+    // gone[round] holds the run of the last object of that round destroyed:
+    // a run of the test (--gtest_repeat) looks for its own number only, so
+    // an object of an earlier run, swept during this one, says nothing
     struct Watched {
         int round;
-        Watched(int r) : round(r) {}
-        ~Watched() { gone[round].store(true); }
-        inline static std::atomic<bool> gone[3] = {};
+        unsigned run;
+        Watched(int r) : round(r), run(current_run.load()) {}
+        ~Watched() { gone[round].store(run); }
+        inline static std::atomic<unsigned> current_run = {0};
+        inline static std::atomic<unsigned> gone[3] = {};
     };
 
     struct WatchedHolder {
@@ -370,6 +376,7 @@ namespace {
 }
 
 TEST(Stack_Tests, IdleThreadDeepInItsStackKeepsItsRoots) {
+    const unsigned run = Watched::current_run.fetch_add(1) + 1;
     for (int round = 0; round < 3; ++round) {
         tracked_ptr<WatchedHolder> holder = make_tracked<WatchedHolder>();
         holder->ptr = make_tracked<Watched>(round);
@@ -387,7 +394,7 @@ TEST(Stack_Tests, IdleThreadDeepInItsStackKeepsItsRoots) {
         for (int i = 0; i < 40; ++i) {       // more than sixteen cycles, the thread waiting
             collector::force_collect(true);
         }
-        EXPECT_FALSE(Watched::gone[round].load()) << "round " << round;
+        EXPECT_NE(Watched::gone[round].load(), run) << "round " << round;
         phase.store(3);
         worker.join();
         EXPECT_EQ(seen, round) << "round " << round;

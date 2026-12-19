@@ -30,8 +30,11 @@ its interface's zone) and the interface it answered on. Records the cache holds 
 
 The service. Or the [io::error](../../io/error/README.md), its operation `resolve` and its path the name and type:
 `net::errc::host_not_found` when no SRV came within the wait, `EINVAL` for a name empty or past 63 bytes or a type
-that is none, `ECANCELED` for the stop (2). An instance whose host did not answer for its addresses within half a
-second more has none.
+that is none, `ECANCELED` for the stop (2); for (2) awaited by a task on an
+[executor](../../async/executor/README.md), `std::errc::resource_unavailable_try_again` when the engine it starts
+cannot start its tasks ([mdns](../mdns/README.md#rules)): (1) runs its task on the scheduler, whose refused start is
+the `std::system_error` of the Exceptions. An instance whose host did not answer for its addresses
+within half a second more has none.
 
 ## Complexity
 
@@ -45,8 +48,8 @@ Two one-shot queries at most, each sent at most three times.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;

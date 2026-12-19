@@ -3,14 +3,17 @@
 # sgcl::net::ssh::public_key
 
 ```cpp
-#include "sgcl/net/ssh/keys.h"   // or "sgcl/net/ssh.h"
+#include <sgcl/net/ssh/keys.h>   // or <sgcl/net/ssh.h>
 
 namespace sgcl::net::ssh {
-    class public_key;
+    class public_key {
+    public:
+        using families = sgcl::families<crypto::family::verifier>;
+    };
 }
 ```
 
-**Requires [rooted](../../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../../core/box/README.md) outside a stack or a managed object.**
 
 `net::ssh::public_key` is a public key of SSH, or an OpenSSH certificate over one: its blob, the wire form of RFC 4253
 §6.6 ([bytes](bytes.md)), and the comment its text had. It is read from the text of an authorized_keys or .pub line,
@@ -38,6 +41,7 @@ A value: copied freely, compared by its blob (the comment aside).
 | [to_string](to_string.md) | the key's line |
 | [is_certificate](is_certificate.md) | whether it is a certificate |
 | [certificate](certificate.md) | a certificate's fields |
+| [certified_for](certified_for.md) | whether it is a user certificate an authority signed for a user |
 | [verify](verify.md) | whether a signature signs data under the key |
 | [operator bool](operator_bool.md) | whether there is a key |
 
@@ -50,8 +54,8 @@ A value: copied freely, compared by its blob (the comment aside).
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/ssh.h"
+#include <sgcl/io.h>
+#include <sgcl/net/ssh.h>
 
 using namespace sgcl;
 
@@ -74,4 +78,5 @@ true localhost
 
 - [private_key](../private_key/README.md), [certificate](../certificate.md)
 - [known_hosts](../known_hosts/README.md), [authorized_keys](../authorized_keys/README.md)
+- [family::verifier](../../../crypto/family/verifier.md): the keys that verify, and a function over any of them
 - [net::ssh](../README.md)

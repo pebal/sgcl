@@ -14,7 +14,9 @@
 // every method 7-Zip and libarchive write.
 //
 //   tests/fuzz/run.sh tests/compress/fuzz/sevenzip_fuzz.cpp 300
-#include "sgcl/compress/sevenzip.h"
+#include <sgcl/compress/sevenzip.h>
+#include <tests/fuzz/memory.h>
+#include <tests/fuzz/input.h>
 
 #include <string>
 #include <vector>
@@ -24,7 +26,8 @@ namespace {
 
     void read_everything(const uint8_t* data, size_t size) {
         compress::limits l{uint64_t(1) << 24, uint64_t(64) << 20, 10000};
-        auto a = compress::sevenzip::archive::from(slice<const std::byte>(reinterpret_cast<const std::byte*>(data), size), l);
+        const sgcl_fuzz::exact input(data, size);   // the owner the kept slice holds (DESIGN 825, 832)
+        auto a = compress::sevenzip::archive::from(input.bytes(), l);
         if (!a) {
             return;
         }
@@ -33,12 +36,14 @@ namespace {
             (void)e.is_local();
             (void)e.is_symlink();
             auto d = a->read(e, l);
+            sgcl_fuzz::output(d ? d->size() : 0);   // what the library produced (tests/fuzz/memory.h)
             whole.push_back(d ? std::string(reinterpret_cast<const char*>(d->data()), d->size()) : std::string("\x01?failed"));
         }
         size_t i = 0;
         for (auto [e, r] : a->walk(l)) {
             if (e.size <= l.max_size) {
                 auto all = r.read_all();
+                sgcl_fuzz::output(all ? all->size() : 0);
                 if (all && whole[i] != "\x01?failed" && whole[i] != std::string(reinterpret_cast<const char*>(all->data()), all->size())) {
                     __builtin_trap();
                 }
@@ -51,7 +56,7 @@ namespace {
     }
 
     uint32_t crc(const uint8_t* p, size_t n) {
-        return hash::crc32::of(slice<const byte>(reinterpret_cast<const byte*>(p), n));
+        return hash::crc32::of(span<const byte>(reinterpret_cast<const byte*>(p), n));
     }
 
     void put32(uint8_t* p, uint32_t v) {

@@ -4,11 +4,11 @@
 
 ```cpp
 static expected<vector<byte>, error> encode(const image& im, const options& o = {}) noexcept;    // (1)
-static expected<vector<byte>, error> encode(const slice<const image>& images,                    // (2)
+static expected<vector<byte>, error> encode(span<const image> images,                            // (2)
                                             const options& o = {}) noexcept;
 static expected<void, error> encode(const image& im, const io::writer& out,                      // (3)
                                     const options& o = {});
-static expected<void, error> encode(const slice<const image>& images, const io::writer& out,     // (4)
+static expected<void, error> encode(span<const image> images, const io::writer& out,             // (4)
                                     const options& o = {});
 ```
 
@@ -37,7 +37,8 @@ hotspot of `o`.
 ## Return value
 
 - (1–2) The bytes of the file, or the [error](../error/README.md) `errc::invalid_argument` for an image of a side
-  past 256, no image, or more than the 65535 entries a directory holds.
+  past 256, no image, more than the 65535 entries a directory holds, or a file past 4 GB (the directory's offsets are
+  32 bits).
 - (3–4) Nothing, or the error: `errc::invalid_argument` as (1–2), before anything is written; `errc::io` when the
   stream fails, at the offset of the bytes written before, the stream's own error in
   [io_error](../error/io_error.md).
@@ -58,9 +59,9 @@ The entries are made in memory first, since the directory in front gives their s
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -6,9 +6,11 @@
 static expected<shared_memory, error> open(const string& name) noexcept;
 ```
 
-Maps the object of the name for reading and writing: one a [create](create.md) made, in this process or another.
-Every open is a region of its own over the same object, so two opens of one name are two handles that differ, and
-what is written through one is read through the other.
+Maps the object of the name for reading and writing: one a [create](create.md) made, in this process or another of
+the same user. Every open is a region of its own over the same object, so two opens of one name are two handles that
+differ, and what is written through one is read through the other. An object another user made under the name is
+refused, whatever its mode: its owner could feed the data or shrink the object under the mapping (a `SIGBUS` at the
+next access); `create` makes one readable by its owner alone.
 
 Its [size](size.md) is the object's as the system keeps it: the size given to `create` on Linux, rounded up to a
 page on macOS (16 KB on Apple silicon) and on Windows. A protocol between the processes that needs the exact length
@@ -26,6 +28,7 @@ The handle of the mapped region, or an [error](../error/README.md) with the oper
 
 - `is_not_found()` when there is no object of the name;
 - `errc::invalid_path` for a bad name (empty, or with `/` or `\`);
+- `EACCES` for an object of another user (POSIX);
 - the error of `shm_open` or `mmap` otherwise (the operation `mmap` for the last).
 
 ## Complexity
@@ -39,17 +42,17 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::shared_memory::remove("sgcl-example-open");
+    io::shared_memory::remove("sgcl-example-open");
     io::shared_memory made = io::shared_memory::create("sgcl-example-open", 100);
     io::shared_memory opened = io::shared_memory::open("sgcl-example-open");
     made.data()[5] = byte(42);
     println("{} {} {}", int(opened.data()[5]), opened.size() >= 100, opened == made);
-    (void)io::shared_memory::remove("sgcl-example-open");
+    io::shared_memory::remove("sgcl-example-open");
     println("{}", io::shared_memory::open("sgcl-example-open").error().message());
 }
 ```

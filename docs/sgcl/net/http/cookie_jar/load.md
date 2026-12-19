@@ -3,7 +3,7 @@
 # sgcl::net::http::cookie_jar::load, async_load
 
 ```cpp
-expected<void, io::error> load(const string& path) const;                         // (1)
+expected<void, io::error> load(string_view path) const;                           // (1)
 async::task<expected<void, io::error>> async_load(string path) const noexcept;    // (2)
 ```
 
@@ -11,8 +11,9 @@ The cookies of the file at `path`, which [save](save.md) wrote, put in the jar a
 them: beside the ones there, each replacing a cookie of its identity, the expired left out, the limits held, the file
 taken whole or not at all.
 
-1. On the calling thread.
-2. The same in a task, the file read on the blocking pool.
+1. On the calling thread. The path is only read, so it is taken as a [string_view](../../../core/aliases.md), which
+   every text converts to.
+2. The same in a task, the file read on the blocking pool; the task holds the path, a string.
 
 ## Parameters
 
@@ -36,9 +37,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

@@ -8,8 +8,8 @@ friend constexpr auto operator<=>(const forward_list& a, const forward_list& b);
 ```
 
 Compare two lists by their elements, as `std::forward_list`'s operators do, in one walk of both lists. Both are
-hidden friends of [mixin::equatable](../mixin/equatable/README.md) and [mixin::comparable](../mixin/comparable/README.md), found
-through the list's type.
+hidden friends of [mixin::comparable](../mixin/comparable/README.md), templates of the list's own type found through it; a
+class derived from `forward_list` compares through neither.
 
 1. `true` when `a` and `b` have equal elements in the same order. The walk stops at the first difference or the end
    of either list. Takes part only when `T` is [req::equatable](../req/equatable.md).
@@ -29,7 +29,8 @@ through the list's type.
 - (1) `true` when the lists are equal, `false` otherwise.
 - (2) The order of the first pair of elements that differ, or of the lengths when one list is a prefix of the
   other: `std::strong_ordering` for a `forward_list<int>`, `std::partial_ordering` for a
-  `forward_list<double>`.
+  `forward_list<double>`, `std::weak_ordering` for a `T` with `<` alone, `std::strong_ordering` for a
+  `forward_list<char>`, two `char`s compared as `unsigned char` on every platform ([the table](../mixin/comparable/README.md#rules)).
 
 ## Complexity
 
@@ -42,8 +43,8 @@ What the comparison of the elements throws.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -71,5 +72,5 @@ true false
 
 ## See also
 
-- [mixin::equatable](../mixin/equatable/README.md), [mixin::comparable](../mixin/comparable/README.md)
+- [mixin::comparable](../mixin/comparable/README.md)
 - [sgcl::forward_list\<T\>](README.md)

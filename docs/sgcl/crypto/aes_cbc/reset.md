@@ -3,7 +3,7 @@
 # sgcl::crypto::aes_cbc::reset
 
 ```cpp
-void reset(const slice<const byte>& iv);
+void reset(span<const byte> iv);
 ```
 
 Sets the chain to `iv`: the start of the next message under the same key, its IV fresh and unpredictable, without
@@ -30,17 +30,17 @@ Constant.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     vector<byte> key(16), iv(16);
     crypto::aes_cbc cbc(key, iv);
-    vector<byte> first = cbc.encrypt("the same message");
+    vector<byte> first = cbc.encrypt(string("the same message").as_span());
     cbc.reset(iv);
-    vector<byte> again = cbc.encrypt("the same message");
+    vector<byte> again = cbc.encrypt(string("the same message").as_span());
     println("{}", first == again);
 }
 ```

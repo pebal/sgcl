@@ -3,19 +3,25 @@
 # sgcl::math::quadratic_bezier
 
 ```cpp
-#include "sgcl/math/bezier.h"   // or "sgcl/math.h"
+#include <sgcl/math/bezier.h>   // or <sgcl/math.h>
 
 namespace sgcl::math {
-    struct quadratic_bezier;
+    struct quadratic_bezier {
+        using families = sgcl::families<family::bezier>;
+    };
 }
 ```
 
 `sgcl::math::quadratic_bezier` is a quadratic Bézier curve of the plane: from `p0` towards `p1` and on to `p2`, the
 `Q` of an SVG path and the curve of a TrueType glyph. It has the members of [cubic_bezier](cubic_bezier.md), whose
 page says how they work — a point and the tangent at a parameter, a split, the tight bounding box, a polyline within a
-tolerance and the length — and one more, `to_cubic`, the same curve as a cubic. A value of three [point](point.md)s.
+tolerance and the length — and one more, `to_cubic`, the same curve as a cubic. A value of three [point](point.md)s,
+24 bytes, trivially copyable.
 
 ## Member objects
+
+An aggregate of its control points: `{p0, p1, p2}`, `quadratic_bezier(p0, p1, p2)` or designated,
+`{.p0 = …, .p2 = …}`; a point not given is at the origin.
 
 | Member | Description |
 |---|---|
@@ -45,8 +51,8 @@ tolerance and the length — and one more, `to_cubic`, the same curve as a cubic
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 using namespace sgcl;
 
@@ -58,6 +64,8 @@ int main() {
     println("{:.3f} {}", arch.length(), arch.flatten(0.5f).size());
     math::cubic_bezier same = arch.to_cubic();
     println("{:.3f} {:.3f}", same.at(0.5f).y, same.p1.y);
+    math::quadratic_bezier flat{.p0 = {0, 0}, .p2 = {100, 0}};
+    println("{} {}", flat.at(0.5f).x, flat.p1.x);
 }
 ```
 
@@ -67,10 +75,12 @@ Output:
 50 50 100 50
 147.894 11
 50.000 66.667
+25 0
 ```
 
 ## See also
 
 - [cubic_bezier](cubic_bezier.md): the cubic, and how flattening and lengths work
 - [point](point.md), [rect](rect.md): what the curve is made of and its bounds
+- [family::bezier](family/bezier.md): the family of the curves, and a function over any of them
 - [README: math](README.md)

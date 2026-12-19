@@ -9,9 +9,23 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"time"
 )
 
+// exitWithParent ends this helper when the test program that started it is
+// gone (killed by an alarm, crashed), which no destructor of the test sees:
+// its parent is the time cap's wrapper the test execs, which ends with the
+// test (tests/net/helper_process.h)
+func exitWithParent() {
+	p := os.Getppid()
+	for os.Getppid() == p {
+		time.Sleep(200 * time.Millisecond)
+	}
+	os.Exit(0)
+}
+
 func main() {
+	go exitWithParent()
 	p := http.NewCrossOriginProtection()
 	if err := p.AddTrustedOrigin("https://trusted.example"); err != nil {
 		fmt.Fprintln(os.Stderr, err)

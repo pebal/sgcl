@@ -34,8 +34,8 @@ The safe form of [dynamic_pointer_cast](pointer_cast.md) for an owner: a failed 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

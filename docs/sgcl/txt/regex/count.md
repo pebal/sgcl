@@ -3,18 +3,17 @@
 # sgcl::txt::regex::count
 
 ```cpp
-size_t count(const slice<const char>& text) const noexcept;                          // (1)
-size_t count(const string& text) const noexcept;                                     // (2)
-template<size_t N> size_t count(const char (&text)[N]) const noexcept;               // (3)
-template<class P> requires std::same_as<P, const char*> || std::same_as<P, char*>
-size_t count(P text) const noexcept;                                                 // (4)
+size_t count(string_view text) const;
 ```
 
 Counts the matches of the pattern in the text, never overlapping: the matches [all](all.md) walks, walked and
 counted, not stored. A match of no width counts, and moves the search on by one code point.
 
-- (1–4) The text as a slice, a string, an array of `char` up to its first NUL or its end, or the characters at a
-  pointer up to their NUL.
+The text is only read, so it is taken as a [string_view](../../core/aliases.md), the standard's view, and read where
+it lies: a string or a piece of one, a `std::string`, a literal, a `char*` or a `const char*`, each up to its NUL. A
+null pointer and an array without a NUL are not texts here, as for `std::string_view`. Counted where it lies:
+nothing is copied and no match is kept. A string or a slice passed costs no barrier at the call: its data and size
+are read.
 
 ## Parameters
 
@@ -28,17 +27,19 @@ The number of matches.
 
 ## Complexity
 
-Linear in the length of the text times the length of the pattern.
+A search a match, as [all](all.md) walks them: linear in the length of the text times the length of the pattern
+when each search stops at its match, quadratic in the length of the text at worst
+([Complexity](README.md#complexity)).
 
 ## Exceptions
 
-None.
+`std::logic_error` on an empty regex (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

@@ -3,7 +3,7 @@
 # sgcl::async::retry
 
 ```cpp
-#include "sgcl/async/retry.h"   // or "sgcl/async.h"
+#include <sgcl/async/retry.h>   // or <sgcl/async.h>
 
 namespace sgcl::async {
     template<class F>
@@ -25,7 +25,8 @@ type, nodiscard as an [operation](operation/README.md) is and carried out the sa
 ([README: Waiting operations](README.md#waiting-operations)):
 
 - `co_await async::retry(f)` in a task: the task suspends for the waits, holding no thread.
-- `async::retry(f).wait()` on a thread: the thread sleeps them.
+- `async::retry(f).wait()` on a thread: the thread sleeps them. Not from a task on a worker: a build with assertions
+  says so at the call, before the first attempt (`wait() blocks the worker: co_await retry(...) from a task`).
 
 The waits are those of the policy's [jitter](jitter.md), full by default: the *n*-th drawn below
 min(`max_delay`, `initial` × `multiplier`^(*n* − 1)), which spreads the callers that one failure made synchronous.
@@ -70,8 +71,8 @@ started.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;

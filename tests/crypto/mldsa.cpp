@@ -12,13 +12,16 @@
 // and lengths); against Go's crypto/mldsa both ways (the same public keys
 // and deterministic signatures, each verifying the other's hedged ones);
 // and the public types' contract at their boundaries.
-#include "curve25519_common.h"
+#include <tests/common/text_bytes.h>
+#include <tests/crypto/curve25519_common.h>
+#include <tests/common/temp_dir.h>
 
-#include "tests/source_root.h"
+#include <tests/source_root.h>
+#include <tests/encoding/document_values.h>
 
-#include "sgcl/core/thread.h"
-#include "sgcl/crypto/mldsa.h"
-#include "sgcl/encoding/json.h"
+#include <sgcl/core/thread.h>
+#include <sgcl/crypto/mldsa.h>
+#include <sgcl/encoding/json.h>
 
 #include <atomic>
 #include <filesystem>
@@ -77,12 +80,12 @@ namespace {
         size_t n = 0;
         for (auto& group : (*doc)["testGroups"].elements()) {
             auto gfield = [&](const char* key) {
-                auto s = group[sgcl::string(key)].as_string();
+                auto s = exact_string(group[sgcl::string(key)]);
                 return s ? std::string(s->data(), s->size()) : std::string();
             };
             for (auto& t : group["tests"].elements()) {
                 auto field = [&](const char* key) {
-                    auto s = t[sgcl::string(key)].as_string();
+                    auto s = exact_string(t[sgcl::string(key)]);
                     return s ? std::string(s->data(), s->size()) : std::string();
                 };
                 auto has = [&](const char* key) { return t.contains(sgcl::string(key)); };
@@ -93,7 +96,7 @@ namespace {
         return n;
     }
 
-    sgcl::slice<const byte> view(const curve_test::bytes_t& v) {
+    sgcl::span<const byte> view(const curve_test::bytes_t& v) {
         return curve_test::view(v);
     }
 
@@ -126,11 +129,11 @@ namespace {
             std::string sig;
             if (has("msg") && rnd == curve_test::bytes_t(32, 0)) {
                 if (ctx.size() > 255) {
-                    EXPECT_THROW((void)key->sign(view(curve_test::unhex(field("msg"))), {.context = view(ctx), .deterministic = true}), std::invalid_argument);
+                    EXPECT_THROW((void)key->sign(view(curve_test::unhex(field("msg"))), {.context = kept_bytes(view(ctx)), .deterministic = true}), std::invalid_argument);
                     EXPECT_FALSE(valid) << file << " " << id;
                     return;
                 }
-                sig = curve_test::hex(key->sign(view(curve_test::unhex(field("msg"))), {.context = view(ctx), .deterministic = true}));
+                sig = curve_test::hex(key->sign(view(curve_test::unhex(field("msg"))), {.context = kept_bytes(view(ctx)), .deterministic = true}));
             } else {
                 auto mu = curve_test::unhex(field("mu"));
                 ASSERT_EQ(mu.size(), 64u) << file << " " << id;
@@ -139,7 +142,7 @@ namespace {
             if (valid) {
                 EXPECT_EQ(sig, field("sig")) << file << " " << id;
                 if (has("msg")) {
-                    EXPECT_TRUE(key->public_key().verify(view(curve_test::unhex(field("msg"))), view(curve_test::unhex(sig)), {.context = view(ctx)}))
+                    EXPECT_TRUE(key->public_key().verify(view(curve_test::unhex(field("msg"))), view(curve_test::unhex(sig)), {.context = kept_bytes(view(ctx))}))
                         << file << " " << id;
                 }
                 ++checked;
@@ -163,7 +166,7 @@ namespace {
                 return;
             }
             auto ctx = curve_test::unhex(field("ctx"));
-            const bool ok = pub->verify(view(curve_test::unhex(field("msg"))), view(curve_test::unhex(field("sig"))), {.context = view(ctx)});
+            const bool ok = pub->verify(view(curve_test::unhex(field("msg"))), view(curve_test::unhex(field("sig"))), {.context = kept_bytes(view(ctx))});
             EXPECT_EQ(ok, valid) << file << " " << id << " " << field("comment");
         });
         if (n == 0) {
@@ -238,6 +241,61 @@ TEST(MlDsa_Ring, BothPathsOfTheTransform) {
     }
 }
 
+// The pointwise product and the inner product of this build's path
+// against the plain loops, over their whole input ranges (|a| < q, |b| <
+// 9q) and the extremes
+TEST(MlDsa_Ring, BothPathsOfTheProducts) {
+    std::mt19937 rng(6);
+    for (int round = 0; round < 2000; ++round) {
+        const bool edge = round % 10 == 0;
+        Poly a = random_poly(rng, Q - 1), b = random_poly(rng, 9 * Q - 1);
+        if (edge) {
+            a.fill(round % 20 ? Q - 1 : -(Q - 1));
+            b.fill(round % 20 ? 9 * Q - 1 : -(9 * Q - 1));
+        }
+        Poly x, y;
+        dsa::pointwise(x, a, b);
+        dsa::pointwise_portable(y, a, b);
+        ASSERT_EQ(x, y) << round;
+        Poly as[7];
+        std::array<Poly, 7> bs;
+        for (size_t i = 0; i < 7; ++i) {
+            as[i] = edge ? a : random_poly(rng, Q - 1);
+            bs[i] = edge ? b : random_poly(rng, 9 * Q - 1);
+        }
+        dsa::dot<7>(x, as, bs);
+        dsa::dot_portable<7>(y, as, bs);
+        ASSERT_EQ(x, y) << round;
+    }
+}
+
+// RejNTTPoly one to four at a time (their sponges side by side) against
+// one at a time, every (s, r) of ML-DSA-87's matrix and random ρ
+TEST(MlDsa_Ring, SamplesSideBySideAgreeWithOneAtATime) {
+    std::mt19937 rng(204);
+    for (int trial = 0; trial < 4; ++trial) {
+        uint8_t rho[32];
+        for (auto& b : rho) {
+            b = uint8_t(rng());
+        }
+        for (size_t count = 1; count <= 4; ++count) {
+            for (unsigned e = 0; e + count <= 56; ++e) {
+                Poly got[4], want;
+                uint8_t s[4], r[4];
+                for (size_t k = 0; k < count; ++k) {
+                    s[k] = uint8_t((e + k) % 7);
+                    r[k] = uint8_t((e + k) / 7);
+                }
+                dsa::rej_ntt_poly_many(got, s, r, count, rho);
+                for (size_t k = 0; k < count; ++k) {
+                    dsa::rej_ntt_poly(want, rho, s[k], r[k]);
+                    ASSERT_EQ(got[k], want) << count << " " << e << " " << k;
+                }
+            }
+        }
+    }
+}
+
 TEST(MlDsa_Ring, TheReductionsAndTheRounding) {
     std::mt19937 rng(3);
     for (int i = 0; i < 1000000; ++i) {
@@ -308,28 +366,28 @@ namespace {
                 }
             }
             auto key = Private::from_seed(view(seed)).value();
-            auto hedged = key.sign(view(msg), {.context = view(ctx)});
+            auto hedged = key.sign(view(msg), {.context = kept_bytes(view(ctx))});
             std::istringstream out(run(tool + " " + set + " " + curve_test::hex(seed) + " " + (msg.empty() ? "-" : curve_test::hex(msg)) + " " +
                                        (ctx.empty() ? "-" : curve_test::hex(ctx)) + " " + curve_test::hex(hedged)));
             std::string pk, sig, verified;
             out >> pk >> sig >> verified;
             ASSERT_FALSE(verified.empty()) << "the Go oracle did not answer";
             EXPECT_EQ(curve_test::hex(key.public_key().bytes()), pk) << set;
-            EXPECT_EQ(curve_test::hex(key.sign(view(msg), {.context = view(ctx), .deterministic = true})), sig) << set;
+            EXPECT_EQ(curve_test::hex(key.sign(view(msg), {.context = kept_bytes(view(ctx)), .deterministic = true})), sig) << set;
             EXPECT_EQ(verified, "true") << set << ": Go does not verify our hedged signature";
             // Go's deterministic signature verifies here, and not under another context
             auto pub = Public::from_bytes(view(curve_test::unhex(pk))).value();
-            EXPECT_TRUE(pub.verify(view(msg), view(curve_test::unhex(sig)), {.context = view(ctx)}));
+            EXPECT_TRUE(pub.verify(view(msg), view(curve_test::unhex(sig)), {.context = kept_bytes(view(ctx))}));
             curve_test::bytes_t other = ctx;
             other.push_back(1);
-            EXPECT_FALSE(pub.verify(view(msg), view(curve_test::unhex(sig)), {.context = view(other)}));
+            EXPECT_FALSE(pub.verify(view(msg), view(curve_test::unhex(sig)), {.context = kept_bytes(view(other))}));
         }
     }
 }
 
 TEST(MlDsa_Go, BothWays) {
     // built in a directory of its own, a module of the standard library alone (nothing downloaded)
-    auto dir = std::filesystem::temp_directory_path() / ("sgcl_mldsa_go_" + std::to_string(getpid()));
+    auto dir = sgcl_test::temp_root() / ("sgcl_mldsa_go_" + std::to_string(getpid()));
     std::filesystem::create_directories(dir);
     std::filesystem::copy_file(source_root() / "tests/crypto/go_mldsa/main.go", dir / "main.go", std::filesystem::copy_options::overwrite_existing);
     std::ofstream(dir / "go.mod") << "module mldsaoracle\n\ngo 1.27\n";
@@ -351,32 +409,32 @@ TEST(MlDsa, Boundaries) {
     // the empty message, a megabyte, a context of 255 bytes; a context of 256 refused on both sides
     for (size_t n : {size_t(0), size_t(1), size_t(1) << 20}) {
         sgcl::string m(std::string(n, 'm'));
-        auto sig = key.sign(m);
+        auto sig = key.sign(m.as_span());
         EXPECT_EQ(sig.size(), mldsa65::signature_size);
-        EXPECT_TRUE(pub.verify(m, sig));
-        EXPECT_FALSE(pub.verify(m + sgcl::string("x"), sig));
+        EXPECT_TRUE(pub.verify(m.as_span(), sig));
+        EXPECT_FALSE(pub.verify((m + sgcl::string("x")).as_span(), sig));
     }
     sgcl::string c255(std::string(255, 'c')), c256(std::string(256, 'c'));
-    auto sc = key.sign("m", {.context = c255});
-    EXPECT_TRUE(pub.verify("m", sc, {.context = c255}));
-    EXPECT_FALSE(pub.verify("m", sc));
-    EXPECT_THROW((void)key.sign("m", {.context = c256}), std::invalid_argument);
-    EXPECT_FALSE(pub.verify("m", sc, {.context = c256}));
+    auto sc = key.sign(text_bytes("m"), {.context = c255});
+    EXPECT_TRUE(pub.verify(text_bytes("m"), sc, {.context = c255}));
+    EXPECT_FALSE(pub.verify(text_bytes("m"), sc));
+    EXPECT_THROW((void)key.sign(text_bytes("m"), {.context = c256}), std::invalid_argument);
+    EXPECT_FALSE(pub.verify(text_bytes("m"), sc, {.context = c256}));
     // hedged signatures differ, deterministic ones do not; both verify
-    EXPECT_FALSE(key.sign("m") == key.sign("m"));
-    EXPECT_TRUE(key.sign("m", {.deterministic = true}) == key.sign("m", {.deterministic = true}));
+    EXPECT_FALSE(key.sign(text_bytes("m")) == key.sign(text_bytes("m")));
+    EXPECT_TRUE(key.sign(text_bytes("m"), {.deterministic = true}) == key.sign(text_bytes("m"), {.deterministic = true}));
     // every flipped bit of a signature, a short or a long one, refused
-    auto sig = key.sign("m");
+    auto sig = key.sign(text_bytes("m"));
     for (size_t i = 0; i < sig.size(); i += 7) {
         auto bad = sig;
         bad[i] = byte(uint8_t(bad[i]) ^ (1 << (i % 8)));
-        EXPECT_FALSE(pub.verify("m", bad)) << i;
+        EXPECT_FALSE(pub.verify(text_bytes("m"), bad)) << i;
     }
-    EXPECT_FALSE(pub.verify("m", slice<const byte>(sig.data(), sig.size() - 1)));
+    EXPECT_FALSE(pub.verify(text_bytes("m"), span<const byte>(sig.data(), sig.size() - 1)));
     auto longer = sig;
     longer.push_back(byte(0));
-    EXPECT_FALSE(pub.verify("m", longer));
-    EXPECT_FALSE(pub.verify("m", slice<const byte>()));
+    EXPECT_FALSE(pub.verify(text_bytes("m"), longer));
+    EXPECT_FALSE(pub.verify(text_bytes("m"), slice<const byte>()));
     // keys: from_seed and seed() round trip, clone, equality, the public key's bytes
     auto again = mldsa65::private_key::from_seed(key.seed().bytes()).value();
     EXPECT_TRUE(again == key);
@@ -384,19 +442,19 @@ TEST(MlDsa, Boundaries) {
     auto copy = key.clone();
     EXPECT_TRUE(copy == key);
     EXPECT_FALSE(mldsa65::private_key::generate() == key);
-    EXPECT_FALSE(mldsa65::private_key::from_seed(slice<const byte>(sig.data(), 31)));
-    EXPECT_FALSE(mldsa65::private_key::from_seed(slice<const byte>(sig.data(), 33)));
-    EXPECT_FALSE(mldsa65::public_key::from_bytes(slice<const byte>(sig.data(), mldsa65::public_key_size - 1)));
+    EXPECT_FALSE(mldsa65::private_key::from_seed(span<const byte>(sig.data(), 31)));
+    EXPECT_FALSE(mldsa65::private_key::from_seed(span<const byte>(sig.data(), 33)));
+    EXPECT_FALSE(mldsa65::public_key::from_bytes(span<const byte>(sig.data(), mldsa65::public_key_size - 1)));
     EXPECT_FALSE(mldsa65::public_key::from_bytes(slice<const byte>()));
     auto pb = pub.bytes();
     EXPECT_EQ(pb.size(), mldsa65::public_key_size);
     EXPECT_TRUE(mldsa65::public_key::from_bytes(pb).value() == pub);
     // another parameter set's signature does not verify
     auto k44 = mldsa44::private_key::generate();
-    EXPECT_FALSE(pub.verify("m", k44.sign("m")));
+    EXPECT_FALSE(pub.verify(text_bytes("m"), k44.sign(text_bytes("m"))));
     // a key moved from: std::logic_error; equal only to another one moved from
     auto moved = std::move(copy);
-    EXPECT_THROW((void)copy.sign("m"), std::logic_error);
+    EXPECT_THROW((void)copy.sign(text_bytes("m")), std::logic_error);
     EXPECT_THROW((void)copy.public_key(), std::logic_error);
     EXPECT_THROW((void)copy.seed(), std::logic_error);
     EXPECT_THROW((void)copy.clone(), std::logic_error);
@@ -406,7 +464,7 @@ TEST(MlDsa, Boundaries) {
     // a public key copied is the same handle
     auto pub2 = pub;
     EXPECT_TRUE(pub2 == pub);
-    EXPECT_TRUE(pub2.verify("m", sig));
+    EXPECT_TRUE(pub2.verify(text_bytes("m"), sig));
 }
 
 TEST(MlDsa, ThreadsSignAndVerifyWithOneKey) {
@@ -417,8 +475,8 @@ TEST(MlDsa, ThreadsSignAndVerifyWithOneKey) {
     auto work = [&](int t) {
         for (int i = 0; i < 20; ++i) {
             sgcl::string m(std::to_string(t) + ":" + std::to_string(i));
-            auto s = key.sign(m);
-            good += pub.verify(m, s);
+            auto s = key.sign(m.as_span());
+            good += pub.verify(m.as_span(), s);
         }
     };
     sgcl::thread a(work, 0), b(work, 1), c(work, 2), d(work, 3);

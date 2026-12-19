@@ -13,10 +13,13 @@ Encodes an image as a Netpbm file of the [kind](../pnm-kind.md) `o.kind` names.
 1. Returns the file as bytes.
 2. Writes the file into a stream.
 
-`kind::automatic` writes PGM for a gray image, PAM for one with alpha and PPM for any other. The samples are
-written at the image's depth, maxval 255 for 8 bits and 65535 for 16 (big-endian), converted to the kind's
-channels by [convert](../image/convert.md)'s rules: PGM and PPM drop alpha, PAM keeps the image's own channels
-(`GRAYSCALE`, `GRAYSCALE_ALPHA`, `RGB` or `RGB_ALPHA`, `cmyk8` as RGB). PBM is a pixel black where its gray is
+`kind::automatic` writes PFM for a float image, PGM for a gray image, PAM for one with alpha and PPM for any other.
+The samples are written at the image's depth, maxval 255 for 8 bits and 65535 for 16 (big-endian; a float image at
+16 bits through the sRGB curve), converted to the kind's channels by [convert](../image/convert.md)'s rules: PGM
+and PPM drop alpha, PAM keeps the image's own channels (`GRAYSCALE`, `GRAYSCALE_ALPHA`, `RGB` or `RGB_ALPHA`,
+`cmyk8` as RGB). PFM writes `Pf` for an image of a gray format and `PF` for any other, alpha left out, the scale
+-1.0 (little-endian floats), the rows from the bottom as the format has them; each pixel's light, an integer image's
+through the sRGB curve. PBM is a pixel black where its gray is
 below 128 of 255, with no dithering. With `o.plain` PBM, PGM and PPM are written as numbers in text (P1, P2, P3),
 70 characters a line at most, as Netpbm's own tools write them.
 
@@ -30,8 +33,8 @@ below 128 of 255, with no dithering. With `o.plain` PBM, PGM and PPM are written
 
 ## Return value
 
-1. The bytes of the file, or the [error](../error/README.md) `errc::invalid_argument` for a PAM asked plain, which
-   PAM has no form of, or a kind outside the list.
+1. The bytes of the file, or the [error](../error/README.md) `errc::invalid_argument` for a PAM or PFM asked plain,
+   which neither has a form of, or a kind outside the list.
 2. Nothing, or the error: `errc::invalid_argument` as (1), before anything is written; `errc::io` when the stream
    fails, at the offset of the bytes written before, the stream's own error in [io_error](../error/io_error.md).
 
@@ -51,8 +54,8 @@ The memory is a row converted and a row of output, made once; (1) adds the file,
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

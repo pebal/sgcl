@@ -2,49 +2,781 @@ SGCL: a C++20 application platform
 Copyright (c) 2022-2026 Sebastian Nibisz
 Licensed under the Apache License, Version 2.0 (LICENSE).
 
-This product includes third-party data under its own license:
+This product includes third-party data under its own licenses, listed
+below with the files that hold it. Where a file of sgcl/ or src/ holds SGCL's
+own code as well (the generated headers and their sources), the data in it is
+covered by the license named here and the code by the Apache License; each
+such file names its data in a "// Data:" line under its SPDX line. License
+texts not printed here are in licenses/, installed with the library; those of
+section 7 are in licenses/tests/, in the source tree only.
+
+  1. The Public Suffix List                          MPL-2.0
+  2. RFC 7932 (Brotli): dictionary, transforms, the
+     context lookup tables                            IETF Trust; BSD-3-Clause
+  3. The WHATWG Encoding and HTML Standards           BSD-3-Clause
+  4. The Unicode Character Database, CLDR, ICU's
+     word lists and calendars                         Unicode-3.0 and others
+  5. The tz database                                  public domain
+  6. RFC 7541 (HPACK) and RFC 6386 (VP8)              IETF Trust; BSD-3-Clause
+  7. Test data in tests/ (PngSuite, libwebp, giflib, Go, the YAML and TOML
+     specifications, html5lib-tests, web-platform-tests, RFCs, Microsoft's
+     Open Specifications)
+  8. GS1 DataBar's tables (libzint 2.16.0)            BSD-3-Clause
+  9. The GS1 General Specifications' tables           GS1's terms
+ 10. Values recovered from oracle runs (QR's Kanji,
+     PDF417's symbol characters)                      no license
+
+----------------------------------------------------------------------
+1. The Public Suffix List
 
 The Public Suffix List (https://publicsuffix.org), Mozilla Public License 2.0
-(https://mozilla.org/MPL/2.0/).
-  tools/public_suffix_list.dat                the list as published (2024-01-07)
-  sgcl/net/http/detail/public_suffix_table.h  the list compiled by tools/gen_public_suffix.py
+(https://mozilla.org/MPL/2.0/; licenses/MPL-2.0).
+  tools/public_suffix_list.dat                the list as published (2026-10-07)
+  src/net/http/detail/public_suffix_table.h   the list compiled by tools/gen_public_suffix.py
 Both files are covered by the MPL 2.0, not by the Apache License; their source
 is the list above, and they keep the list's notice.
 
-Brotli's static dictionary and transforms (RFC 7932, Appendices A and B) and
-the lookup tables of its literal contexts (section 7.1), MIT License,
-Copyright 2013 Google Inc. (https://opensource.org/licenses/MIT).
-  sgcl/compress/detail/brotli_dictionary.h    the data, written by tools/gen_brotli_dictionary.c
-                                              from libbrotli 1.2.0's tables
-The file is covered by the MIT License, not by the Apache License, and keeps
-the data's notice.
+----------------------------------------------------------------------
+2. RFC 7932 (Brotli)
 
-This product contains code derived from the following third-party sources.
-Each is being rewritten from the published specifications; until then the
-derived code is distributed under the terms of its source, whose notices
-are kept in licenses/:
+Brotli's static dictionary (RFC 7932, Appendix A), its word transforms
+(Appendix B) and the lookup tables of the literals' context modes (section
+7.1), Copyright (c) 2016 IETF Trust and the persons identified as the
+document authors. All rights reserved.
+  sgcl/compress/detail/brotli_dictionary.h    the small tables and the declarations
+  src/compress/detail/brotli_dictionary.cpp   the data
+both written by tools/gen_brotli_dictionary.py from the RFC's text. The tables
+are Code Components of an IETF Document (the IETF Trust's Legal Provisions
+Relating to IETF Documents, section 4.a and the list of Code Components it
+points to: "tables of values"):
+Redistribution and use in source and binary forms, with or without
+modification, is permitted pursuant to, and subject to the license terms
+contained in, the Revised BSD License set forth in Section 4.c of the IETF
+Trust's Legal Provisions Relating to IETF Documents
+(https://trustee.ietf.org/license-info).
+The text of that license: licenses/IETF-Trust-BSD.
 
-The Go standard library, Copyright 2009 The Go Authors, BSD 3-Clause License
-(licenses/Go-LICENSE).
-  sgcl/io/detail/go_text.h       integer and special-value parsing, from Go's
-                                 strconv (ParseUint, ParseInt, underscoreOK, special),
-                                 translated to C++
+----------------------------------------------------------------------
+3. The WHATWG Encoding and HTML Standards
 
-The Independent JPEG Group's software, Copyright (C) 1991-2020 Thomas G. Lane,
-Guido Vollbeding (licenses/IJG-README). This software is based in part on the
-work of the Independent JPEG Group.
-  sgcl/codec/detail/jpeg_idct.h  the accurate integer IDCT, from jidctint.c, translated to C++
-  sgcl/codec/detail/jpeg_fdct.h  the accurate integer FDCT, from jfdctint.c, translated to C++
-  sgcl/codec/detail/jpeg_color.h the YCbCr to RGB tables, from jdcolor.c, translated to C++
+The indexes and the labels of the WHATWG Encoding Standard
+(https://encoding.spec.whatwg.org/) and the named character references of the
+WHATWG HTML Standard (https://html.spec.whatwg.org/), Copyright WHATWG (Apple,
+Google, Mozilla, Microsoft); the standards are licensed under CC BY 4.0, the
+portions incorporated into source code under the BSD 3-Clause License.
+  sgcl/txt/encodings/japanese.h, simplified_chinese.h, traditional_chinese.h,
+  korean.h and src/txt/encodings/japanese.cpp, simplified_chinese.cpp,
+  traditional_chinese.cpp, korean.cpp         the indexes, written by
+                                              tools/unicode_tables.py from the
+                                              index files (identifier and date
+                                              in each header)
+  sgcl/txt/encoding.h (its enum block),
+  sgcl/txt/detail/encoding_tables.h,
+  src/txt/detail/encoding_tables.cpp          the encodings' labels (the names
+                                              and aliases) and the indexes of
+                                              the 27 single byte encodings
+                                              (identifier and date of each
+                                              above its table), written by
+                                              tools/unicode_tables.py from the
+                                              index files
+  src/txt/detail/html_entities.h,
+  src/txt/detail/html_entities.cpp            the 2231 named character
+                                              references, written by
+                                              tools/html_entities.py
+The data in these files is covered by the BSD 3-Clause License, not by the
+Apache License:
 
-musl libc, Copyright (c) 2005-2020 Rich Felker, et al., MIT License
-(licenses/musl-COPYRIGHT).
-  sgcl/net/imap/detail/search.h  the Two-Way substring search, from musl's memmem,
-                                 rewritten in C++
+  Redistribution and use in source and binary forms, with or without
+  modification, are permitted provided that the following conditions are met:
+  1. Redistributions of source code must retain the above copyright notice,
+     this list of conditions and the following disclaimer.
+  2. Redistributions in binary form must reproduce the above copyright
+     notice, this list of conditions and the following disclaimer in the
+     documentation and/or other materials provided with the distribution.
+  3. Neither the name of the copyright holder nor the names of its
+     contributors may be used to endorse or promote products derived from this
+     software without specific prior written permission.
+  THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+  AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+  IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+  ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+  LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+  CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+  SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+  INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+  CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+  ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+  POSSIBILITY OF SUCH DAMAGE.
 
-The red-black tree rebalancing of the SGI/HP Standard Template Library,
-Copyright (c) 1994 Hewlett-Packard Company, Copyright (c) 1996,1997 Silicon
-Graphics Computer Systems, Inc. (licenses/SGI-HP-STL-NOTICE).
-  sgcl/core/detail/rb_tree.h     rotations, insert and erase rebalancing
+----------------------------------------------------------------------
+4. The data of the Unicode Consortium and of ICU
 
-The Brotli data's license: licenses/Brotli-LICENSE.
+The Unicode Character Database 16.0.0 (https://www.unicode.org/Public/16.0.0/,
+the UCD with the IDNA data of UTS #46 and the security data of UTS #39;
+Copyright Unicode, Inc.), written by tools/unicode_tables.py:
+  sgcl/core/detail/unicode_tables.h           the simple case mappings
+  sgcl/txt/properties.h, bidi.h and
+  identifier.h (their enum blocks),
+  sgcl/txt/detail/property_tables.h,
+  regex_tables.h,
+  segment_tables.h, normalize_tables.h,
+  case_tables.h, bidi_tables.h,
+  idna_tables.h, identifier_tables.h, and
+  their sources of the same names in
+  src/txt/detail/                             the properties, the break
+                                              properties, normalization, case,
+                                              bidi, IDNA and identifiers
+  tests/core/case_folding_tests.h,
+  tests/txt/break_tests.h,
+  normalization_tests.h, case_tests.h,
+  bidi_tests.h, idna_tests.h,
+  identifier_tests.h                          the UCD's test files and the
+                                              properties the tests check
+
+The Unicode Common Locale Data Repository (CLDR) 46.0 (cldr-common-46.0.zip;
+Copyright Unicode, Inc.), written by tools/cldr_tables.py, tools/tz_tables.py
+and tools/unicode_tables.py:
+  src/txt/detail/cldr_locales.h,
+  cldr_plurals.h, cldr_currencies.h,
+  cldr_lists.h, cldr_relative.h,
+  cldr_units.h, cldr_likely.h,
+  cldr_autonyms.h,
+  sgcl/txt/detail/cldr_numbers.h, and
+  their sources in src/txt/detail/            the locales, plural rules,
+                                              numbers, currencies, lists,
+                                              relative times, units, likely
+                                              subtags and autonyms
+  sgcl/txt/names/*.h,
+  src/txt/names/detail/zones.h, zones.cpp     the display names and the zones
+                                              they speak of
+  sgcl/txt/spell/*.h                          the rules of spelling numbers
+                                              out (common/rbnf/)
+  src/time/detail/cldr_dates.h,
+  cldr_dates.cpp,
+  sgcl/time/detail/cldr_calendars.h,
+  src/time/detail/cldr_calendars.cpp          the names and patterns of dates
+                                              and of the other calendars
+  src/time/detail/windows_zones.h,
+  windows_zones.cpp                           windowsZones.xml
+  sgcl/txt/detail/collate_tables.h,
+  src/txt/detail/collate_tables.cpp           the root collation
+                                              (common/uca/allkeys_CLDR.txt,
+                                              FractionalUCA.txt) and the
+                                              tailorings of 105 locales
+                                              (common/collation/*.xml)
+  sgcl/txt/collation/*.h but all.h,
+  src/txt/collation/*.cpp                     the orders of Chinese, Japanese
+                                              and Korean
+  src/txt/detail/cldr_transforms.h,
+  cldr_transforms.cpp                         the transform rules of 64
+                                              transforms (common/transforms/,
+                                              written by tools/cldr_transforms.py
+                                              with the binary properties of the
+                                              UCD's PropList.txt)
+  tests/txt/collate_tests.h,
+  tests/txt/cldr_plural_samples.h             CollationTest_CLDR, the samples
+                                              of the plural rules
+  tests/txt/cldr_vectors.h,
+  cldr_names_vectors.h, message_vectors.h,
+  spell_cases.h, units_cases.h,
+  collate_locale_tests.h,
+  collate_option_tests.h,
+  collate_icu_tests.h,
+  tests/time/cldr_date_vectors.h,
+  tests/txt_dictionaries/segment_icu_tests.h,
+  tests/txt/translit_tests.h                  test vectors: CLDR's texts and
+                                              what ICU answers from CLDR's
+                                              data
+
+The word lists of ICU's dictionaries of word segmentation, taken out of ICU
+78's data by tools/dictionary_extract.cpp and written by
+tools/dictionary_tables.py:
+  sgcl/txt/dictionaries/thai.h, khmer.h       ICU's own data, Unicode License V3
+  sgcl/txt/dictionaries/lao.h                 laodict.txt, the licence below
+  sgcl/txt/dictionaries/burmese.h             burmesedict.txt, the licence below
+  sgcl/txt/dictionaries/chinese_japanese.h    cjdict.txt, the licences below
+  (each header's words in src/txt/dictionaries/ under the same name, .cpp)
+The lists in these files are covered by the licences below, copied from ICU's
+LICENSE file, not by the Apache License.
+
+The month lengths of the Umm al-Qura calendar (the years 1300 to 1600 AH, the
+lengths KACST publishes as ICU carries them) and the years whose leap day
+ICU's Persian calendar moves, read out of ICU 78 by a run of
+tools/calendar_oracle.cpp (ICU's own data, Unicode License V3):
+  sgcl/time/detail/umalqura.h                 the month lengths
+  sgcl/time/detail/persian.h                  the moved leap years
+
+The data of the UCD and CLDR above is covered by the
+Unicode License V3 below, not by the Apache License.
+
+UNICODE LICENSE V3 (the UCD and CLDR above, and ICU's
+own word lists and calendars)
+
+COPYRIGHT AND PERMISSION NOTICE
+
+Copyright © 1991-2024 Unicode, Inc. (the UCD 16.0.0 and CLDR 46.0)
+Copyright © 2016-2025 Unicode, Inc. (ICU 78's data)
+
+NOTICE TO USER: Carefully read the following legal agreement. BY
+DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR
+SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE
+TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT
+DOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of data files and any associated documentation (the "Data Files") or
+software and any associated documentation (the "Software") to deal in the
+Data Files or Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, and/or sell
+copies of the Data Files or Software, and to permit persons to whom the
+Data Files or Software are furnished to do so, provided that either (a)
+this copyright and permission notice appear with all copies of the Data
+Files or Software, or (b) this copyright and permission notice appear in
+associated Documentation.
+
+THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF
+THIRD PARTY RIGHTS.
+
+IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE
+BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES,
+OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
+WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
+ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA
+FILES OR SOFTWARE.
+
+Except as contained in this notice, the name of a copyright holder shall
+not be used in advertising or otherwise to promote the sale, use or other
+dealings in these Data Files or Software without prior written
+authorization of the copyright holder.
+
+SPDX-License-Identifier: Unicode-3.0
+
+----------------------------------------------------------------------
+
+Chinese/Japanese Word Break Dictionary Data (cjdict.txt)
+
+ #     The Google Chrome software developed by Google is licensed under
+ # the BSD license. Other software included in this distribution is
+ # provided under other licenses, as set forth below.
+ #
+ #  The BSD License
+ #  http://opensource.org/licenses/bsd-license.php
+ #  Copyright (C) 2006-2008, Google Inc.
+ #
+ #  All rights reserved.
+ #
+ #  Redistribution and use in source and binary forms, with or without
+ # modification, are permitted provided that the following conditions are met:
+ #
+ #  Redistributions of source code must retain the above copyright notice,
+ # this list of conditions and the following disclaimer.
+ #  Redistributions in binary form must reproduce the above
+ # copyright notice, this list of conditions and the following
+ # disclaimer in the documentation and/or other materials provided with
+ # the distribution.
+ #  Neither the name of  Google Inc. nor the names of its
+ # contributors may be used to endorse or promote products derived from
+ # this software without specific prior written permission.
+ #
+ #
+ #  THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND
+ # CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES,
+ # INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF
+ # MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+ # DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE
+ # LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ # CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ # SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR
+ # BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+ # LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+ # NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+ # SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ #
+ #
+ #  The word list in cjdict.txt are generated by combining three word lists
+ # listed below with further processing for compound word breaking. The
+ # frequency is generated with an iterative training against Google web
+ # corpora.
+ #
+ #  * Libtabe (Chinese)
+ #    - https://sourceforge.net/project/?group_id=1519
+ #    - Its license terms and conditions are shown below.
+ #
+ #  * IPADIC (Japanese)
+ #    - http://chasen.aist-nara.ac.jp/chasen/distribution.html
+ #    - Its license terms and conditions are shown below.
+ #
+ #  ---------COPYING.libtabe ---- BEGIN--------------------
+ #
+ #  /*
+ #   * Copyright (c) 1999 TaBE Project.
+ #   * Copyright (c) 1999 Pai-Hsiang Hsiao.
+ #   * All rights reserved.
+ #   *
+ #   * Redistribution and use in source and binary forms, with or without
+ #   * modification, are permitted provided that the following conditions
+ #   * are met:
+ #   *
+ #   * . Redistributions of source code must retain the above copyright
+ #   *   notice, this list of conditions and the following disclaimer.
+ #   * . Redistributions in binary form must reproduce the above copyright
+ #   *   notice, this list of conditions and the following disclaimer in
+ #   *   the documentation and/or other materials provided with the
+ #   *   distribution.
+ #   * . Neither the name of the TaBE Project nor the names of its
+ #   *   contributors may be used to endorse or promote products derived
+ #   *   from this software without specific prior written permission.
+ #   *
+ #   * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+ #   * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+ #   * LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
+ #   * FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
+ #   * REGENTS OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
+ #   * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+ #   * (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+ #   * SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+ #   * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT,
+ #   * STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ #   * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED
+ #   * OF THE POSSIBILITY OF SUCH DAMAGE.
+ #   */
+ #
+ #  /*
+ #   * Copyright (c) 1999 Computer Systems and Communication Lab,
+ #   *                    Institute of Information Science, Academia
+ #       *                    Sinica. All rights reserved.
+ #   *
+ #   * Redistribution and use in source and binary forms, with or without
+ #   * modification, are permitted provided that the following conditions
+ #   * are met:
+ #   *
+ #   * . Redistributions of source code must retain the above copyright
+ #   *   notice, this list of conditions and the following disclaimer.
+ #   * . Redistributions in binary form must reproduce the above copyright
+ #   *   notice, this list of conditions and the following disclaimer in
+ #   *   the documentation and/or other materials provided with the
+ #   *   distribution.
+ #   * . Neither the name of the Computer Systems and Communication Lab
+ #   *   nor the names of its contributors may be used to endorse or
+ #   *   promote products derived from this software without specific
+ #   *   prior written permission.
+ #   *
+ #   * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+ #   * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+ #   * LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
+ #   * FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
+ #   * REGENTS OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
+ #   * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+ #   * (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+ #   * SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+ #   * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT,
+ #   * STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ #   * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED
+ #   * OF THE POSSIBILITY OF SUCH DAMAGE.
+ #   */
+ #
+ #  Copyright 1996 Chih-Hao Tsai @ Beckman Institute,
+ #      University of Illinois
+ #  c-tsai4@uiuc.edu  http://casper.beckman.uiuc.edu/~c-tsai4
+ #
+ #  ---------------COPYING.libtabe-----END--------------------------------
+ #
+ #
+ #  ---------------COPYING.ipadic-----BEGIN-------------------------------
+ #
+ #  Copyright 2000, 2001, 2002, 2003 Nara Institute of Science
+ #  and Technology.  All Rights Reserved.
+ #
+ #  Use, reproduction, and distribution of this software is permitted.
+ #  Any copy of this software, whether in its original form or modified,
+ #  must include both the above copyright notice and the following
+ #  paragraphs.
+ #
+ #  Nara Institute of Science and Technology (NAIST),
+ #  the copyright holders, disclaims all warranties with regard to this
+ #  software, including all implied warranties of merchantability and
+ #  fitness, in no event shall NAIST be liable for
+ #  any special, indirect or consequential damages or any damages
+ #  whatsoever resulting from loss of use, data or profits, whether in an
+ #  action of contract, negligence or other tortuous action, arising out
+ #  of or in connection with the use or performance of this software.
+ #
+ #  A large portion of the dictionary entries
+ #  originate from ICOT Free Software.  The following conditions for ICOT
+ #  Free Software applies to the current dictionary as well.
+ #
+ #  Each User may also freely distribute the Program, whether in its
+ #  original form or modified, to any third party or parties, PROVIDED
+ #  that the provisions of Section 3 ("NO WARRANTY") will ALWAYS appear
+ #  on, or be attached to, the Program, which is distributed substantially
+ #  in the same form as set out herein and that such intended
+ #  distribution, if actually made, will neither violate or otherwise
+ #  contravene any of the laws and regulations of the countries having
+ #  jurisdiction over the User or the intended distribution itself.
+ #
+ #  NO WARRANTY
+ #
+ #  The program was produced on an experimental basis in the course of the
+ #  research and development conducted during the project and is provided
+ #  to users as so produced on an experimental basis.  Accordingly, the
+ #  program is provided without any warranty whatsoever, whether express,
+ #  implied, statutory or otherwise.  The term "warranty" used herein
+ #  includes, but is not limited to, any warranty of the quality,
+ #  performance, merchantability and fitness for a particular purpose of
+ #  the program and the nonexistence of any infringement or violation of
+ #  any right of any third party.
+ #
+ #  Each user of the program will agree and understand, and be deemed to
+ #  have agreed and understood, that there is no warranty whatsoever for
+ #  the program and, accordingly, the entire risk arising from or
+ #  otherwise connected with the program is assumed by the user.
+ #
+ #  Therefore, neither ICOT, the copyright holder, or any other
+ #  organization that participated in or was otherwise related to the
+ #  development of the program and their respective officials, directors,
+ #  officers and other employees shall be held liable for any and all
+ #  damages, including, without limitation, general, special, incidental
+ #  and consequential damages, arising out of or otherwise in connection
+ #  with the use or inability to use the program or any product, material
+ #  or result produced or otherwise obtained by using the program,
+ #  regardless of whether they have been advised of, or otherwise had
+ #  knowledge of, the possibility of such damages at any time during the
+ #  project or thereafter.  Each user will be deemed to have agreed to the
+ #  foregoing by his or her commencement of use of the program.  The term
+ #  "use" as used herein includes, but is not limited to, the use,
+ #  modification, copying and distribution of the program and the
+ #  production of secondary products from the program.
+ #
+ #  In the case where the program, whether in its original form or
+ #  modified, was distributed or delivered to or received by a user from
+ #  any person, organization or entity other than ICOT, unless it makes or
+ #  grants independently of ICOT any specific warranty to the user in
+ #  writing, such person, organization or entity, will also be exempted
+ #  from and not be held liable to the user for any such damages as noted
+ #  above as far as the program is concerned.
+ #
+ #  ---------------COPYING.ipadic-----END----------------------------------
+
+----------------------------------------------------------------------
+
+Lao Word Break Dictionary Data (laodict.txt)
+
+ # Copyright (C) 2016 and later: Unicode, Inc. and others.
+ # License & terms of use: http://www.unicode.org/copyright.html
+ # Copyright (c) 2015 International Business Machines Corporation
+ # and others. All Rights Reserved.
+ #
+ # Project: https://github.com/rober42539/lao-dictionary
+ # Dictionary: https://github.com/rober42539/lao-dictionary/laodict.txt
+ # License: https://github.com/rober42539/lao-dictionary/LICENSE.txt
+ #          (copied below)
+ #
+ #	This file is derived from the above dictionary version of Nov 22, 2020
+ #  ----------------------------------------------------------------------
+ #  Copyright (C) 2013 Brian Eugene Wilson, Robert Martin Campbell.
+ #  All rights reserved.
+ #
+ #  Redistribution and use in source and binary forms, with or without
+ #  modification, are permitted provided that the following conditions are met:
+ #
+ #  Redistributions of source code must retain the above copyright notice, this
+ #  list of conditions and the following disclaimer. Redistributions in binary
+ #  form must reproduce the above copyright notice, this list of conditions and
+ #  the following disclaimer in the documentation and/or other materials
+ #  provided with the distribution.
+ #
+ # THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+ # "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+ # LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
+ # FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
+ # COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT,
+ # INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+ # (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+ # SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+ # HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT,
+ # STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED
+ # OF THE POSSIBILITY OF SUCH DAMAGE.
+ #  --------------------------------------------------------------------------
+
+----------------------------------------------------------------------
+
+Burmese Word Break Dictionary Data (burmesedict.txt)
+
+ #  Copyright (c) 2014 International Business Machines Corporation
+ #  and others. All Rights Reserved.
+ #
+ #  This list is part of a project hosted at:
+ #    github.com/kanyawtech/myanmar-karen-word-lists
+ #
+ #  --------------------------------------------------------------------------
+ #  Copyright (c) 2013, LeRoy Benjamin Sharon
+ #  All rights reserved.
+ #
+ #  Redistribution and use in source and binary forms, with or without
+ #  modification, are permitted provided that the following conditions
+ #  are met: Redistributions of source code must retain the above
+ #  copyright notice, this list of conditions and the following
+ #  disclaimer.  Redistributions in binary form must reproduce the
+ #  above copyright notice, this list of conditions and the following
+ #  disclaimer in the documentation and/or other materials provided
+ #  with the distribution.
+ #
+ #    Neither the name Myanmar Karen Word Lists, nor the names of its
+ #    contributors may be used to endorse or promote products derived
+ #    from this software without specific prior written permission.
+ #
+ #  THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND
+ #  CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES,
+ #  INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF
+ #  MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+ #  DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS
+ #  BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+ #  EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED
+ #  TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+ #  DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
+ #  ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR
+ #  TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF
+ #  THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+ #  SUCH DAMAGE.
+ #  --------------------------------------------------------------------------
+
+----------------------------------------------------------------------
+5. The tz database
+
+The tz database 2026f (https://www.iana.org/time-zones), read from the
+system's copy of it (/usr/share/zoneinfo) by tools/tz_tables.py, is in the
+public domain; it is named here for its origin, not for a license:
+  sgcl/time/detail/tzdata_tables.h,
+  src/time/detail/tzdata_tables.cpp           every zone of the database
+
+----------------------------------------------------------------------
+6. RFC 7541 (HPACK) and RFC 6386 (VP8)
+
+The static table and the Huffman code of HPACK (RFC 7541, Appendices A and B),
+Copyright (c) 2015 IETF Trust and the persons identified as the document
+authors. All rights reserved.
+  src/net/http/detail/h2/hpack_tables.h       written by tools/hpack_tables.py
+Redistribution and use in source and binary forms, with or without
+modification, is permitted pursuant to, and subject to the license terms
+contained in, the Simplified BSD License set forth in Section 4.c of the IETF
+Trust's Legal Provisions Relating to IETF Documents
+(http://trustee.ietf.org/license-info).
+The text of that license, which the Legal Provisions call the Revised BSD
+License since 2021: licenses/IETF-Trust-BSD.
+
+The constant tables of VP8 as RFC 6386 prints them (the RFC Copyright (c) 2011
+IETF Trust and the persons identified as the document authors; its tables and
+reference decoder Copyright (c) 2010, 2011, Google Inc., under the BSD 3-Clause
+License of the RFC's section 20.26, licenses/VP8-LICENSE):
+  src/codec/detail/vp8_tables.h,
+  src/codec/detail/vp8_tables.cpp             the probabilities, trees and
+                                              quantizer tables
+The data in these files is covered by that license, not by the Apache License.
+
+----------------------------------------------------------------------
+7. Test data in tests/ (not part of the library, never installed)
+
+The license texts this section names are in licenses/tests/ of the source
+tree only: neither the data nor its texts are installed with the library.
+
+PngSuite (http://www.schaik.com/pngsuite/), (c) Willem van Schaik, 1996, 2011,
+"Permission to use, copy, modify and distribute these images for any purpose
+and without fee is hereby granted." (licenses/tests/PngSuite-LICENSE):
+  tests/codec/fuzz/seeds/png_decode/          47 of its images under their
+                                              own names (basi*, basn*, ch*,
+                                              cten*, exif*, f0*, f99*, oi*,
+                                              s0*, s33*, tb*, tm*, tp*, x*, z*)
+  tests/codec/fuzz/seeds/apng_frames/still_seed   basi0g01.png
+  tests/codec/fuzz/seeds/heif_decode/basn*, tbrn2c08.heic and
+  tests/codec/fuzz/seeds/jxl_decode/basn*     its images converted
+
+libwebp's test data (https://chromium.googlesource.com/webm/libwebp-test-data),
+Copyright (c) 2010, Google Inc., BSD 3-Clause License
+(licenses/tests/libwebp-LICENSE):
+  tests/codec/fuzz/seeds/webp_decode/         alpha_filter_1.webp,
+                                              alpha_no_compression.webp,
+                                              bad_palette_index.webp, bug3.webp,
+                                              color_cache_bits_11.webp,
+                                              dual_transform.webp,
+                                              lossless4.webp,
+                                              lossless_vec_1_0.webp to
+                                              lossless_vec_1_15.webp,
+                                              lossless_vec_2_13.webp,
+                                              lossy_alpha4.webp,
+                                              one_color_no_palette.webp,
+                                              regress_predictor_left_index,
+                                              small_13x1.webp, small_1x1.webp,
+                                              small_1x13.webp, small_31x13.webp,
+                                              test.webp, very_short.webp,
+                                              vp80-00-comprehensive-001.webp
+
+giflib's pictures (giflib 6.1.3, https://giflib.sourceforge.net), MIT License
+(licenses/tests/giflib-LICENSE):
+  tests/codec/fuzz/seeds/gif_decode/          fire.gif, porsche.gif, solid2.gif,
+                                              treescap.gif,
+                                              treescap-interlaced.gif,
+                                              welcome2.gif, x-trans.gif (pic/),
+                                              gifgrid.gif (doc/whatsinagif/
+                                              sample_1_enlarged.gif)
+
+The Go programming language's test data and test tables (Go 1.27.1,
+https://go.dev), Copyright 2009 The Go Authors, BSD 3-Clause License
+(licenses/tests/Go-LICENSE):
+  tests/codec/fuzz/seeds/gif_decode/          triangle-001.gif, video-001.gif,
+                                              video-001.5bpp.gif,
+                                              video-001.interlaced.gif,
+                                              video-005.gray.gif
+                                              (src/image/testdata)
+  tests/crypto/data/x509/go_verify.txt,
+  go_name_constraints.txt, go_certs.txt       the cases and certificates of
+                                              crypto/x509's verify_test.go and
+                                              name_constraints_test.go, with
+                                              what Go answers
+  tests/compress/bzip2.cpp (GoVectors)        the vectors of
+                                              compress/bzip2/bzip2_test.go
+
+The examples of the YAML 1.2.2 specification (https://yaml.org/spec/1.2.2/),
+Copyright 2001-2009 Oren Ben-Kiki, Clark Evans, Ingy döt Net, and presently the
+YAML Language Development Team; the specification "may be freely copied,
+provided it is not modified" (the examples are kept verbatim):
+  tests/encoding/yaml/corpus.yaml-list        the cases named "spec N.N",
+                                              and what is made of them
+                                              (tests/encoding/yaml_tests.h,
+                                              tests/encoding/fuzz/seeds/yaml/
+                                              spec_*)
+
+The example document of the TOML specification (https://toml.io), Copyright
+(c) Tom Preston-Werner, MIT License (licenses/tests/TOML-LICENSE):
+  tests/encoding/toml/corpus.toml-list        the case "spec example", and what
+                                              is made of it
+                                              (tests/encoding/toml_tests.h)
+
+The inputs of html5lib-tests' tree construction tests
+(https://github.com/html5lib/html5lib-tests), Copyright (c) 2006-2013 James
+Graham, Geoffrey Sneddon, and other contributors, MIT License
+(licenses/tests/html5lib-tests-LICENSE):
+  tools/html_vectors.py (HAND)                a part of its hand-written
+                                              documents, and so of
+                                              tests/txt/html_vectors.h
+
+The URL test data of web-platform-tests (https://github.com/web-platform-tests/wpt,
+url/resources: urltestdata.json, setters_tests.json, toascii.json), Copyright
+web-platform-tests contributors, 3-Clause BSD License (licenses/tests/wpt-LICENSE):
+  tests/net/url_oracle.h                      the three files as C++ literals,
+                                              made by tools/url_oracle.go
+  tests/net/fuzz/seeds/url/s*                 the 142 seeds s0000..s1692:
+                                              cases of urltestdata.json (an
+                                              input and its base)
+
+The test vectors, examples and appendices the tests copy from RFCs (hashes,
+MACs, ciphers, signatures, key derivations, certificates and keys, and the
+examples of the protocols' and formats' messages: values a conforming
+implementation must produce), Copyright IETF Trust and the persons identified
+as the document authors:
+  tests/crypto/, tests/encoding/, tests/hash/,
+  tests/net/, tests/time/, tests/txt/
+  and the directories under them              the test files that copy them,
+                                              each naming its RFC and section
+The IETF Trust's Legal Provisions Relating to IETF Documents (version 5) tell
+three kinds of these RFCs apart, and a license is claimed here for the first
+alone:
+  1. An RFC of the IETF stream published under the Legal Provisions (on or
+     after their effective date, March 25, 2015): those of its values that are
+     Code Components (section 4.a and the Trust's list of Code Components:
+     tables of values, ABNF, ASN.1, JSON, CBOR, classical programming code,
+     among others) are licensed under the Revised BSD License of section 4.c
+     (licenses/IETF-Trust-BSD, which is installed with the library for
+     sections 2 and 6).
+  2. An IETF document published before that date: section 2.c says that such
+     documents "remain subject to the licensing provisions of the IETF
+     copyright policy document in effect at the time of their contribution or
+     publication, as applicable"; no license is claimed here for its vectors.
+  3. An RFC of the IAB, the IRTF or the Independent Submission stream: section
+     4 does not apply to it (sections 8.e, 8.f and 8.g), and no license of its
+     code components is claimed here. The tests copy the vectors of these:
+       IRTF: RFC 7253 (OCB), RFC 7748 (X25519 and X448), RFC 8032 (EdDSA),
+             RFC 8439 (ChaCha20 and Poly1305), RFC 8452 (AES-GCM-SIV),
+             RFC 9106 (Argon2), RFC 9180 (HPKE), RFC 9861 (KangarooTwelve
+             and TurboSHAKE)
+       Independent Submission: RFC 6979 (deterministic DSA and ECDSA),
+             RFC 7489 (DMARC), RFC 7693 (BLAKE2)
+
+The example dumps of Microsoft's Open Specifications: [MS-OFFCRYPTO]
+(v20260217), sections 3.8 and 3.11, the EncryptionInfo streams of standard and
+of agile encryption, and [MS-CFB] (v20240423), section 3, the example compound
+file, Copyright Microsoft Corporation, copied byte for byte:
+  tests/office/encryption.cpp (SpecDescriptors)
+  tests/encoding/compound_file.cpp (spec_example and the tests reading it)
+The documents' notice ("Intellectual Property Rights Notice for Open
+Specifications Documentation") says: "you can make copies of it in order to
+develop implementations of the technologies that are described in this
+documentation and can distribute portions of it in your implementations that
+use these technologies or in your documentation as necessary to properly
+document the implementation." It grants no license under Microsoft's patents
+and reserves every other right.
+
+----------------------------------------------------------------------
+8. GS1 DataBar's tables
+
+GS1 DataBar's tables (ISO/IEC 24724: Table 5, Table 16 and its weight rows),
+read as data out of libzint 2.16.0's backend/rss.h, BSD-3-Clause, Copyright (C)
+2007-2025 Robin Stuart (licenses/libzint-LICENSE):
+  src/codec/detail/databar_tables.h           the data, written by tools/gen_databar_tables.py
+The file's data is covered by the BSD-3-Clause license, not by the Apache
+License, and keeps the data's notice.
+
+----------------------------------------------------------------------
+9. The GS1 General Specifications' tables
+
+The GS1 Application Identifiers with the formats of their data (Table 3-1,
+section 3.2), the element strings of a predefined length (Table 7-6, section
+7.8.5) and the character sets 82, 39 and 64 (Tables 7-20, 7-21 and 7-22,
+section 7.11) of the GS1 General Specifications Standard, Release 26.0
+(Ratified, Jan 26), (c) 2026 GS1 AISBL (https://ref.gs1.org):
+  src/codec/detail/gs1_ais.h                  the tables, written by
+                                              tools/gen_gs1_ais.py from the
+                                              document's PDF
+The document states no license of its copyright. Its Disclaimer (page 3)
+begins: "GS1 seeks to minimise barriers to the adoption of its standards and
+guidelines by making the intellectual property required to implement them
+available, to the greatest extent possible, on a royalty-free basis, or when
+necessary, under a RAND licence. Such royalty-free and RAND licences are
+provided pursuant to the GS1 IP Policy (available here:
+https://www.gs1.org/standards/ip), which governs the work of work group
+participants who contribute to drafting standards and guidelines, including
+this document. In addition to licences, the GS1 IP Policy provides various
+benefits and obligations that apply to all implementers of GS1 standards and
+guidelines, and all implementations of GS1 standards are subject to those
+terms."
+GS1's page of the IP Policy (https://www.gs1.org/standards/ip, read on
+2026-11-19) says: "After a GS1 standards development work group completes its
+task and the resulting standard is ratified by GS1, everyone in the world is
+permitted to implement that GS1 standard and take the benefit of the
+corresponding IP licenses." The same page's answers to frequent questions say
+that the licenses the IP Policy grants are licenses of patent rights, limited
+to GS1 members and the participants of the work group that developed the
+standard. Neither text grants a license of the document's copyright, and none
+is claimed here: the tables are named for their origin and for the terms GS1
+states for implementing its standards.
+
+----------------------------------------------------------------------
+10. Values recovered from oracle runs
+
+Two tables hold the values of a standard this tree does not have, recovered
+from what a program on the machine answers (an oracle run: the program is
+run, its code never read), with no license of their own:
+  src/codec/detail/qr_kanji.h,
+  qr_kanji.cpp                                the characters of JIS X 0208 by
+                                              their Shift JIS codes, as Python
+                                              3's shift_jis codec maps them,
+                                              written by tools/gen_qr_kanji.py
+  src/codec/detail/pdf417_patterns.h,
+  pdf417_patterns.cpp                         the symbol characters of
+                                              ISO/IEC 15438, read off the
+                                              symbols Core Image (macOS) draws,
+                                              written by
+                                              tools/gen_pdf417_patterns.py
+They are named here for their origin, not for a license.

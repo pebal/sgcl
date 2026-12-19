@@ -6,8 +6,8 @@
 // answers in the same form, for tools/html_stencil_vectors.py:
 //
 //	clang++ -std=c++20 -O1 -I. tools/html_stencil_driver.cpp -o /tmp/html_stencil_driver
-#include "sgcl/txt.h"
-#include "tests/txt/html_stencil_data.h"
+#include <sgcl/txt.h>
+#include <tests/txt/html_stencil_data.h>
 
 #include <cstdio>
 #include <iostream>
@@ -27,7 +27,7 @@ int main() {
             continue;
         }
         sgcl::string page = t->render(html_stencil_data::parse(f[1]));
-        for (char c : page.view()) {
+        for (char c : page.as_string_view()) {
             if (c == '\\') std::fputs("\\\\", stdout);
             else if (c == '\t') std::fputs("\\t", stdout);
             else if (c == '\n') std::fputs("\\n", stdout);

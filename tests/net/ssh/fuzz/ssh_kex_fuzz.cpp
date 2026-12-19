@@ -13,7 +13,7 @@
 //   - a reply or an init is refused with a message or taken; taken, K and H
 //     are made, H of its hash's size, and the host key and signature views
 //     lie inside the message.
-#include "sgcl/net/ssh/detail/kex.h"
+#include <src/net/ssh/detail/kex.h>
 
 #include <cstdint>
 

@@ -33,9 +33,9 @@ This list is never changed, so an exception leaves it as it was; no new list is 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/immutable.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/immutable.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

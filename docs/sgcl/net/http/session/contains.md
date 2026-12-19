@@ -3,7 +3,7 @@
 # sgcl::net::http::session::contains
 
 ```cpp
-bool contains(const string& key) const noexcept;
+bool contains(string_view key) const noexcept;
 ```
 
 Whether the session has a value of `key`, an empty one included.
@@ -29,8 +29,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 

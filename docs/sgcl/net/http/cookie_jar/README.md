@@ -3,14 +3,14 @@
 # sgcl::net::http::cookie_jar
 
 ```cpp
-#include "sgcl/net/http/cookie_jar.h"   // or "sgcl/net/http.h"
+#include <sgcl/net/http/cookie_jar.h>   // or <sgcl/net/http.h>
 
 namespace sgcl::net::http {
     class cookie_jar;
 }
 ```
 
-**Requires [rooted](../../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::http::cookie_jar` keeps the cookies the responses to a client set and gives each request the ones that
 belong to it: Go's `net/http/cookiejar` with `x/net/publicsuffix` in one. A [client](../client/README.md) takes one in
@@ -110,10 +110,10 @@ many threads at once, so one jar serves a client's concurrent requests, and seve
 A server that sets a cookie on a redirect and reads it after, and a client with a jar:
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -126,9 +126,9 @@ int main() {
     srv.route("GET /home", [](net::http::request req, net::http::response_writer w) {
         w.write("session " + req.cookie("session") + "\n");
     });
-    net::listener listener = net::tcp::listen("127.0.0.1:0");
-    auto serving = async::spawn(srv.async_serve(listener));
-    string base = "http://127.0.0.1:" + to_string(listener.local_endpoint().port());
+    net::listener l = net::tcp::listen("127.0.0.1:0");
+    auto serving = async::spawn(srv.async_serve(l));
+    string base = "http://127.0.0.1:" + to_string(l.local_endpoint().port());
 
     net::http::client web;
     web.jar = net::http::cookie_jar();

@@ -3,7 +3,7 @@
 # sgcl::txt::catalog::parse_po
 
 ```cpp
-static expected<catalog, catalog_error> parse_po(const string& text) noexcept;
+static expected<catalog, catalog_error> parse_po(string_view text) noexcept;
 ```
 
 Reads a .po file, as GNU gettext writes it: its messages (with msgctxt, msgid_plural and msgstr[n]), the header
@@ -24,7 +24,7 @@ The catalog, or a [catalog_error](../catalog_error/README.md) where msgfmt refus
 that is not one (a NUL among them), a keyword out of place, a message defined twice (translated or not), a plural
 without its forms or with them out of order, a translation whose line feeds at either end are not its id's, a byte 4
 in an id or a context (a .mo keeps it for the context), and, as `msgfmt --check` refuses it, a Plural-Forms that
-does not parse.
+does not parse; a rule more than 100 levels deep (deeper than libintl evaluates) is refused alike.
 
 ## Complexity
 
@@ -37,8 +37,8 @@ None that the program can cause; running out of memory ends it.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

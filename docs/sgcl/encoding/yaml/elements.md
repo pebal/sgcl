@@ -27,8 +27,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -41,7 +41,7 @@ server:
 paths: [/a, /b]
 )").value();
     for (const auto& p : config["paths"].elements()) {
-        println(p.as_string("?"));
+        println(p.as_string());
     }
 }
 ```

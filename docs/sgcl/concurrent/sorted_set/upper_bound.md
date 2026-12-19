@@ -35,15 +35,16 @@ None.
 
 ## Notes
 
-Wait-free, and the search writes nothing; a walk from the iterator is weakly consistent. Java's
-`ConcurrentSkipListSet` asks the same with `higher`.
+Lock-free, not wait-free: a read of a link is made again while another thread changes that very link
+([How it works](README.md#how-it-works)). The search writes nothing of the set; a walk from the iterator is weakly
+consistent. Java's `ConcurrentSkipListSet` asks the same with `higher`.
 
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

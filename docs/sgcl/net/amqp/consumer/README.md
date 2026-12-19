@@ -3,14 +3,14 @@
 # sgcl::net::amqp::consumer
 
 ```cpp
-#include "sgcl/net/amqp/client.h"   // or "sgcl/net/amqp.h"
+#include <sgcl/net/amqp/client.h>   // or <sgcl/net/amqp.h>
 
 namespace sgcl::net::amqp {
     class consumer;
 }
 ```
 
-**Requires [rooted](../../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::amqp::consumer` is a consumer of a queue ([consume](../channel/consume.md)): its
 [deliveries](../delivery.md) in the order the broker sent them, kept until they are received. The `<-chan Delivery`
@@ -18,7 +18,11 @@ of Go's amqp091-go, read by [receive](receive.md).
 
 ## Rules
 
-- A handle of one word: a copy is the same consumer.
+- A handle of two words, the consumer's state and its channel's: a copy shares both, the same consumer, and `==`
+  compares which consumer two handles hold.
+- A consumer made by the default constructor holds none (`!in`), nor does a copy of one, nor one moved from it (a
+  move copies the words): `operator bool` and `==` work on it, and every other operation throws `std::logic_error` at
+  the call, an async form before its task is made.
 - `client::options::queue` deliveries are kept; past it the connection's reader waits for the program, so a
   consumer that stops receiving stops the connection. [qos](../channel/qos.md) keeps the broker from sending more
   than are acknowledged.
@@ -42,9 +46,9 @@ of Go's amqp091-go, read by [receive](receive.md).
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net/amqp.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net/amqp.h>
 
 using namespace sgcl;
 
@@ -59,7 +63,7 @@ int main() {
     }
     for (int i : range(3)) {
         auto d = in.receive().value();
-        println("{}", d.body);
+        println("{}", d.text());
         ch.ack(d.delivery_tag);
     }
 }

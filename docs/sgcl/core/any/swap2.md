@@ -3,7 +3,7 @@
 # sgcl::swap (sgcl::any)
 
 ```cpp
-#include "sgcl/core/any.h"   // or "sgcl/core.h"
+#include <sgcl/core/any.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     void swap(any& l, any& r) noexcept;
@@ -38,8 +38,8 @@ generic code, call it.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

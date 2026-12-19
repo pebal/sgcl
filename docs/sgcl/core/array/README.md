@@ -3,14 +3,22 @@
 # sgcl::array\<T, N\>
 
 ```cpp
-#include "sgcl/core/array.h"   // or "sgcl/core.h"
+#include <sgcl/core/array.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     template<class T, size_t N>
-    class array;
+    class array {
+    public:
+        // family::bytes besides, for elements of byte
+        using families = sgcl::families<family::contiguous<T>, family::sequence<T>, family::ordered<T>>;
+    };
 
     template<class T>
-    class array<T, 0>;
+    class array<T, 0> {
+    public:
+        // family::bytes besides, for elements of byte
+        using families = sgcl::families<family::contiguous<T>, family::sequence<T>, family::ordered<T>>;
+    };
 }
 ```
 
@@ -32,7 +40,15 @@ the rest of what an aggregate gives: a trivial default constructor, trivial copi
 - `array<T, N>` lives wherever its elements may: when `T` is or contains a `tracked_ptr`, on a stack or inside a
   managed object only ([The rules](../README.md#the-rules), 1).
 - Iterators are raw pointers in a thin class (`std::contiguous_iterator`), cheap to copy, at home in any
-  container; the array carries the contiguous category ([req::contiguous](../req/contiguous.md)).
+  container; the array declares the families [contiguous](../family/contiguous.md)`<T>`, `sequence<T>` and
+  `ordered<T>`, and [bytes](../family/bytes.md) when `T` is `byte` ([the families](../family/README.md)).
+- The elements lie inside the value, on a stack, in a static or inside an object, where no owner is known, so an
+  array gives no slice and is no member of [elements](../family/elements.md)`<T>`: [as_span](as_span.md) gives its
+  elements as a `span`, valid while the array is. A slice of an array's elements is made of an array in an object
+  of its own, `tracked_ptr p = make_tracked<array<T, N>>()`, with that object as the owner:
+  `slice<T>(p, p->data(), N)`. A `slice<const byte>` made of an `array<byte, N>` copies its bytes into a buffer of
+  their own, and the construction is explicit, `slice<const byte>(a)`, so the copy stands at the call
+  ([slice](../slice/slice.md)).
 - Thread safety is that of a `std::array`: concurrent readers, or one writer, with the program's own
   synchronization.
 
@@ -76,7 +92,7 @@ the rest of what an aggregate gives: a trivial default constructor, trivial copi
 | [front](front.md) | access the first element |
 | [back](back.md) | access the last element |
 | [data](data.md) | the elements as a plain pointer |
-| [as_slice, operator slice](as_slice.md) | the elements, or a part of them, as a slice |
+| [as_span](as_span.md) | the elements as a `span`; for an `array<byte, N>` the `as_span()` of `family::bytes` |
 
 #### Iterators
 
@@ -102,47 +118,32 @@ the rest of what an aggregate gives: a trivial default constructor, trivial copi
 | [fill](fill.md) | assigns a value to every element |
 | [swap](swap.md) | swaps the elements with another array's |
 
-#### From mixin::enumerable
+#### From mixin::container_ops
 
-The questions asked of the elements, carried by every container of the library
-([mixin::enumerable](../mixin/enumerable/README.md)). They are `constexpr`, so a table built at compile time can be searched
-at compile time.
-
-| Function | Description |
-|---|---|
-| [contains](../mixin/enumerable/contains.md) | checks whether an element is equal to a value |
-| `index_of` | the position of the first element equal to a value |
-| `last_index_of` | the position of the last element equal to a value |
-| `find_if` | a pointer to the first element the predicate accepts |
-| `find_index` | the position of the first element the predicate accepts |
-| `exists` | checks whether the predicate accepts some element |
-| `all` | checks whether the predicate accepts every element |
-| `count_of` | the number of elements the predicate accepts |
-| `min`, `max` | the smallest, the largest element |
-| `for_each` | calls a function with every element |
-
-#### From mixin::ordered
-
-The order of the elements ([mixin::ordered](../mixin/ordered/README.md)).
+The questions asked of the elements, the order of the whole range and the writes over every element, carried by
+every container of the library ([mixin::container_ops](../mixin/container_ops/README.md)). They are `constexpr`, so a table
+built at compile time can be searched at compile time; the array's own [fill](fill.md) hides the provider's.
 
 | Function | Description |
 |---|---|
-| `sort` | sorts the elements |
-| `sort_by` | sorts the elements by a projection |
-| `stable_sort` | sorts the elements, keeping the order of equal ones |
-| `is_sorted` | checks whether the elements are sorted |
-| `binary_search` | checks whether a sorted array holds a value |
-| `lower_bound`, `upper_bound` | the first element not less than, greater than a value, in a sorted array |
-| `sorted_index_of` | the position of a value in a sorted array |
-
-#### From mixin::sequence
-
-The writes over every element ([mixin::sequence](../mixin/sequence/README.md)); the array's own [fill](fill.md)
-hides the mixin's.
-
-| Function | Description |
-|---|---|
-| `reverse` | reverses the order of the elements |
+| [contains](../mixin/container_ops/contains.md) | checks whether an element is equal to a value |
+| [index_of](../mixin/container_ops/index_of.md) | the position of the first element equal to a value |
+| [last_index_of](../mixin/container_ops/last_index_of.md) | the position of the last element equal to a value |
+| [find_if](../mixin/container_ops/find_if.md) | a pointer to the first element the predicate accepts |
+| [find_index](../mixin/container_ops/find_index.md) | the position of the first element the predicate accepts |
+| [exists](../mixin/container_ops/exists.md) | checks whether the predicate accepts some element |
+| [all](../mixin/container_ops/all.md) | checks whether the predicate accepts every element |
+| [count_of](../mixin/container_ops/count_of.md) | the number of elements the predicate accepts |
+| [min](../mixin/container_ops/min.md), [max](../mixin/container_ops/max.md) | the smallest, the largest element |
+| [for_each](../mixin/container_ops/for_each.md) | calls a function with every element |
+| [sort](../mixin/container_ops/sort.md) | sorts the elements |
+| [sort_by](../mixin/container_ops/sort_by.md) | sorts the elements by a projection |
+| [stable_sort](../mixin/container_ops/stable_sort.md) | sorts the elements, keeping the order of equal ones |
+| [is_sorted](../mixin/container_ops/is_sorted.md) | checks whether the elements are sorted |
+| [binary_search](../mixin/container_ops/binary_search.md) | checks whether a sorted array holds a value |
+| [lower_bound](../mixin/container_ops/lower_bound.md), [upper_bound](../mixin/container_ops/upper_bound.md) | the first element not less than, greater than a value, in a sorted array |
+| [sorted_index_of](../mixin/container_ops/sorted_index_of.md) | the position of a value in a sorted array |
+| [reverse](../mixin/container_ops/reverse.md) | reverses the order of the elements |
 
 ## Non-member functions
 
@@ -157,18 +158,10 @@ hides the mixin's.
 ```cpp
 template<class T, class... U>
 array(T, U...) -> array<std::enable_if_t<(std::is_same_v<T, U> && ...), T>, 1 + sizeof...(U)>;
-
-template<class T, size_t N>
-slice(array<T, N>&) -> slice<T>;
-
-template<class T, size_t N>
-slice(const array<T, N>&) -> slice<const T>;
 ```
 
-The first deduces an array from its elements, all of one type: `array fixed = {1.5, 2.5}` is an
-`array<double, 2>`, and `array mixed = {1, 2.5}` is an error. The two others, declared with the array, let a
-[slice](../slice/README.md) deduce its type from an array: `slice s(a)` is a `slice<T>`, or a `slice<const T>` from a const
-array.
+It deduces an array from its elements, all of one type: `array fixed = {1.5, 2.5}` is an `array<double, 2>`, and
+`array mixed = {1, 2.5}` is an error.
 
 ## Specializations
 
@@ -199,8 +192,8 @@ an element. After `swap` an iterator still points into its own array, at the val
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

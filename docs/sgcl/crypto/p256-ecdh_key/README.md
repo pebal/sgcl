@@ -3,15 +3,19 @@
 # sgcl::crypto::p256::ecdh_key
 
 ```cpp
-#include "sgcl/crypto/p256.h"   // or "sgcl/crypto.h"
-#include "sgcl/crypto/p384.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/p256.h>   // or <sgcl/crypto.h>
+#include <sgcl/crypto/p384.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::p256 {
     using ecdh_key = /* unspecified */;
+    // a class: public mixin::private_key<ecdh_key>, with
+    // using families = sgcl::families<family::key_agreement, family::private_key>;
 }
 
 namespace sgcl::crypto::p384 {
     using ecdh_key = /* unspecified */;
+    // a class: public mixin::private_key<ecdh_key>, with
+    // using families = sgcl::families<family::key_agreement, family::private_key>;
 }
 ```
 
@@ -64,7 +68,6 @@ P-384: a scalar and a shared secret of 48 bytes ([p384](../p384.md)).
 | [generate](generate.md) | a new key from crypto::random (static) |
 | [from_bytes](from_bytes.md) | the key of its scalar (static) |
 | [from_pkcs8_der](from_pkcs8_der.md) | reads a PKCS #8 PrivateKeyInfo (static) |
-| [from_pem](from_pem.md) | reads the first `PRIVATE KEY` block of PEM text (static) |
 
 #### Key agreement
 
@@ -84,13 +87,25 @@ P-384: a scalar and a shared secret of 48 bytes ([p384](../p384.md)).
 |---|---|
 | [bytes](bytes.md) | the scalar, as a secret |
 | [to_pkcs8_der](to_pkcs8_der.md) | the PKCS #8 PrivateKeyInfo, as a secret |
-| [to_pem](to_pem.md) | the PKCS #8 as a `PRIVATE KEY` block of PEM, as a secret |
+
+#### From crypto::mixin::private_key
+
+The PEM and sealed forms every private key with a PKCS #8 shares ([mixin::private_key](../mixin/private_key/README.md)), over the
+class's own [to_pkcs8_der](to_pkcs8_der.md) and [from_pkcs8_der](from_pkcs8_der.md); a function over any member of
+[family::private_key](../family/private_key.md) takes the key.
+
+| Function | Description |
+|---|---|
+| [from_pem](../mixin/private_key/from_pem.md) | the key of PEM text, `PRIVATE KEY`, or encrypted under a password (static) |
+| [from_pkcs8_der](../mixin/private_key/from_pkcs8_der.md) | the key of an EncryptedPrivateKeyInfo under its password (static) |
+| [to_pem](../mixin/private_key/to_pem.md) | the `PRIVATE KEY` block of PEM in a `secret_text`, or the key sealed under a password |
+| [to_pkcs8_der](../mixin/private_key/to_pkcs8_der.md) | the EncryptedPrivateKeyInfo of the key under a password |
 
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -108,7 +123,8 @@ int main() {
     println("{}", alice_secret == bob_secret);
 
     // a key for a cipher is derived from the secret, never the secret itself
-    auto key = crypto::hkdf_sha256::derive("salt", alice_secret, "chat v1 key", 32);
+    auto key = crypto::hkdf_sha256::derive(string("salt").as_span(), alice_secret,
+                                           string("chat v1 key").as_span(), 32);
     println("{} bytes", key.size());
 }
 ```
@@ -126,4 +142,6 @@ true
 - [p256::private_key](../p256-private_key/README.md): the key that signs
 - [hkdf](../hkdf/README.md): the key derived from the shared secret
 - [p256](../p256.md), [p384](../p384.md): the curves and their rules
+- [family::key_agreement](../family/key_agreement.md): the keys of a key agreement, and a function over any of them
+- [family::private_key](../family/private_key.md): the private keys, and a function over any of them
 - [x25519::private_key](../x25519-private_key/README.md): agreement on Curve25519

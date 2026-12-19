@@ -28,11 +28,8 @@ Constant. A look at an element costs a receive: constant when the element is the
 
 ## Exceptions
 
-None. A look at an element (`*it`, `it->`, the comparison with the end) throws what a receive throws:
-
-- `std::system_error` when the receive wakes a waiting sender's task and the wake starts the scheduler's workers,
-  one of which cannot be started.
-- What the move constructor of `T` throws.
+None. A look at an element (`*it`, `it->`, the comparison with the end) throws what the move constructor of `T` throws
+(the receive, and the element kept in the iterator); none when it is noexcept.
 
 A move of `T` that throws loses the element being moved and leaves the channel otherwise as it was: its slot
 of the buffer is free for the sends after it. A receive that waits throws what the move of its element into it
@@ -46,8 +43,8 @@ The range-for blocks the calling thread at every element: it is a thread's loop,
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -79,4 +76,6 @@ Output:
 
 - [end](end.md): the end of a range-for
 - [receive](receive.md): one receive
+- [views](../../core/views/README.md): the views a channel goes through, and what each step receives (`zip` asks
+  every range at each step: `take` the channel first)
 - [sgcl::async::receive_channel\<T\>](README.md)

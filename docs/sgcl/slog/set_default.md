@@ -3,7 +3,7 @@
 # sgcl::slog::set_default
 
 ```cpp
-#include "sgcl/slog/logger.h"   // or "sgcl/slog.h"
+#include <sgcl/slog/logger.h>   // or <sgcl/slog.h>
 
 namespace sgcl::slog {
     void set_default(const logger& l) noexcept;
@@ -35,8 +35,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/slog.h"
+#include <sgcl/io.h>
+#include <sgcl/slog.h>
 
 using namespace sgcl;
 

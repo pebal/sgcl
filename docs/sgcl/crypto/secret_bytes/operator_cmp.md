@@ -31,9 +31,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -42,7 +42,7 @@ int main() {
     auto key = crypto::ed25519::private_key::from_seed(
         encoding::hex::decode("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"));
     println("{}", key->to_pkcs8_der() == key->to_pkcs8_der());
-    println("{}", key->to_pkcs8_der() == key->to_pem());
+    println("{}", key->to_pkcs8_der() == key->to_pem().into_bytes());
 }
 ```
 

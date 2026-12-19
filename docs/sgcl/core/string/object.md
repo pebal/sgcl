@@ -10,10 +10,11 @@ Returns the address of the string's object: its identity, where `==` compares th
 the same object; two strings made of the same characters are two objects, equal and not identical; the empty string
 has no object, and its address is null.
 
-The operations that return a string return the same object when there is nothing to change: `trim` of a string
-without white space at its ends, `replace` of a text that does not occur, `to_lower` of a string with no upper-case
-letter, `substr` and `repeat(1)` of the whole, a string made of a slice that is the whole of a string. A result may
-therefore be compared by `object()`, a comparison of two words, as by `==`.
+The operations that return a string return the same object when there is nothing to change: `replace` of a text that
+does not occur, `to_lower` of a string with no upper-case letter, `repeat(1)`, a string made of a slice that is the
+whole of a string, at any length, so also of what `substr` of the whole and `trim` of a string without
+white space at its ends return, slices of the whole object. A result may therefore be compared by `object()`, a
+comparison of two words, as by `==`.
 
 ## Parameters
 
@@ -40,8 +41,8 @@ for comparing and is not printed, as it differs from run to run.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

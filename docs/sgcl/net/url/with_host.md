@@ -3,7 +3,7 @@
 # sgcl::net::url::with_host
 
 ```cpp
-expected<url, io::error> with_host(const string& host) const noexcept;
+expected<url, io::error> with_host(string_view host) const noexcept;
 ```
 
 The URL with the host given, by the standard's host setter, the pair of [host](host.md): a value with a port
@@ -36,8 +36,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

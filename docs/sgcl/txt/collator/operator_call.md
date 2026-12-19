@@ -3,7 +3,7 @@
 # sgcl::txt::collator::operator()
 
 ```cpp
-bool operator()(const string& a, const string& b) const noexcept;
+bool operator()(string_view a, string_view b) const noexcept;
 ```
 
 Checks whether `a` comes before `b`, `compare(a, b) < 0`: so that a collator may stand wherever a comparator is asked
@@ -31,9 +31,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

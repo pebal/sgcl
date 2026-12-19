@@ -3,12 +3,14 @@
 # sgcl::crypto::random::fill
 
 ```cpp
-void fill(const slice<byte>& out) noexcept;
+void fill(span<byte> out) noexcept;
 ```
 
 Fills `out` with random bytes from the thread's generator, with no allocation: a stack array, a key's own storage, a
-slice of a vector, the bytes of a [secret_bytes](../secret_bytes/README.md). Up to 1 KiB comes from the generator's buffer;
-a larger request runs ChaCha20 under a one-time key of its own, straight into `out`.
+slice of a vector, the bytes of a [secret_bytes](../secret_bytes/README.md). Up to 1 KiB comes from the generator's buffer,
+which ChaCha20 refills; a larger request runs straight into `out` under one-time keys of its own, on AES-256-CTR
+where the processor has AES instructions (a key for every 64 KiB) and on ChaCha20 where it has not
+([How it works](README.md#how-it-works)).
 
 ## Parameters
 
@@ -36,9 +38,9 @@ A buffer of the program's own that holds a key is the program's to clear when th
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 #include <array>
 

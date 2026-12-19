@@ -3,7 +3,7 @@
 # sgcl::txt::html_parse_error
 
 ```cpp
-#include "sgcl/txt/html.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/html.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     struct html_parse_error {
@@ -13,7 +13,7 @@ namespace sgcl::txt {
 }
 ```
 
-**Requires [rooted](../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::txt::html_parse_error` is an error a parse recovered from, kept when [html_options](html_options.md) asks.
 
@@ -27,8 +27,8 @@ namespace sgcl::txt {
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

@@ -3,7 +3,7 @@
 # sgcl::compress::zip::writer::last_error
 
 ```cpp
-const optional<error>& last_error() const noexcept;
+const optional<error>& last_error() const;
 ```
 
 Returns the first error the writer gave — a failure of `out`, or the caller's: data for a directory, an entry
@@ -25,13 +25,13 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the writer is an empty handle (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -39,9 +39,9 @@ int main() {
     io::buffer archive;
     compress::zip::writer w(archive);
     io::writer logs = *w.create("logs/");
-    (void)logs.write("data");  // a directory has none
+    logs.write("data");  // a directory has none
     println("{}", w.last_error()->message());
-    println("{}", w.add("c.txt", "c").has_value());
+    println("{}", w.add("c.txt", string("c").as_span()).has_value());
 }
 ```
 

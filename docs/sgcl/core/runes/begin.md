@@ -33,8 +33,8 @@ The iterator holds a view of the text, not the range: it is valid while the text
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

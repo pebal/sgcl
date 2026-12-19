@@ -3,7 +3,7 @@
 # sgcl::crypto::ed25519::private_key::from_private_bytes
 
 ```cpp
-static expected<private_key, error> from_private_bytes(const slice<const byte>& bytes) noexcept;
+static expected<private_key, error> from_private_bytes(span<const byte> bytes) noexcept;
 ```
 
 Makes the key of 64 bytes, the seed and the public key, as Go's `ed25519.PrivateKey` and [bytes](bytes.md) hold
@@ -33,9 +33,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

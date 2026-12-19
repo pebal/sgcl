@@ -12,7 +12,8 @@ decapsulation_key(const decapsulation_key&) = delete;     // (2)
    is assigned to it.
 2. There is no copy: a second key of the same seed is made by name, [clone](clone.md).
 
-A key is made by [generate](generate.md) or [from_seed](from_seed.md); there is no other public constructor.
+A key is made by [generate](generate.md) or [from_seed](from_seed.md); there is no other public constructor. The
+move is the same for every set's key.
 
 ## Parameters
 
@@ -32,8 +33,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -3,8 +3,8 @@
 # sgcl::net::ldap::client::modify, async_modify
 
 ```cpp
-expected<void, io::error> modify(const string& dn, const vector<modification>& changes) const;                  // (1)
-async::task<expected<void, io::error>> async_modify(string dn, vector<modification> changes) const noexcept;    // (2)
+expected<void, io::error> modify(const string& dn, const vector<modification>& changes) const;         // (1)
+async::task<expected<void, io::error>> async_modify(string dn, vector<modification> changes) const;    // (2)
 ```
 
 ModifyRequest (RFC 4511 §4.6): the changes made to the entry in their order, all of them or none: values added,
@@ -19,10 +19,12 @@ removed (all of them when none are named), replaced, an integer incremented (RFC
 | `dn` | the entry |
 | `changes` | the [modifications](../modification.md), in their order |
 
-
 ## Return value
 
-Nothing; `errc::no_such_attribute`, `errc::attribute_or_value_exists`, `errc::no_such_object`, the server's other results.
+Nothing; `errc::no_such_attribute`, `errc::attribute_or_value_exists`, `errc::no_such_object`, the server's other
+results. `errc::malformed` where the server sends an entry, a reference or an intermediate response under the
+operation's id (RFC 4511 answers it by one message alone): that ends the session, nothing of it kept, and the
+client's later calls answer the same error.
 
 ## Complexity
 
@@ -30,14 +32,15 @@ A round trip.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task
+  is made.
 - (1) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- (2) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/ldap.h"
+#include <sgcl/io.h>
+#include <sgcl/net/ldap.h>
 
 using namespace sgcl;
 

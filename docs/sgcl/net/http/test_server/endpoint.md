@@ -28,9 +28,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -41,7 +41,7 @@ int main() {
     net::connection c = net::tcp::connect(ts.endpoint());
     c.write("GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
     string answer = c.read_all_text();
-    println("{} | {}", answer.view().substr(0, 15), answer.view().substr(answer.size() - 4, 3));
+    println("{} | {}", answer.as_string_view().substr(0, 15), answer.as_string_view().substr(answer.size() - 4, 3));
     println("{}", ts.endpoint().address().to_string());
 }
 ```

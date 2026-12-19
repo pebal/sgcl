@@ -3,7 +3,7 @@
 # sgcl::encoding::quoted_printable::encoder::is_closed
 
 ```cpp
-bool is_closed() const noexcept;
+bool is_closed() const;
 ```
 
 Whether [close](close.md) was called.
@@ -22,13 +22,13 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -37,7 +37,7 @@ int main() {
     io::buffer out;
     auto enc = encoding::quoted_printable::standard.encoder_to(out);
     println("{}", enc.is_closed());
-    enc.close();
+    if (auto done = enc.close(); !done) println("{}", done.error().message());
     println("{}", enc.is_closed());
 }
 ```

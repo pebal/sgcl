@@ -10,7 +10,9 @@ static expected<cache, io::error> on_disk(const string& directory, const options
 A cache in a directory, made with its parents when it is missing: each response two files, its head and its body,
 named after the URL and its `Vary` values, written whole and renamed into place. The entries a cache of the directory
 kept before are taken at once; a file that does not read back — a write the program's end broke off, a stranger — is
-removed. One cache of a directory at a time: two programs writing to one directory do not see each other's entries
+removed. An entry that varies on `Authorization` holds no credential, only a keyed digest of it whose key dies with the
+cache: opened again, the directory's such entries miss and are stored anew
+([how](README.md#how-it-works)). One cache of a directory at a time: two programs writing to one directory do not see each other's entries
 until they open it again.
 
 1. With the default limits.
@@ -38,11 +40,11 @@ None: a failure is in the returned error.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net.h>
 
 #include <atomic>
 
@@ -56,9 +58,9 @@ int main() {
         w.set_header("Cache-Control", "max-age=60");
         w.write("news " + to_string(asked.load()));
     });
-    net::listener listener = net::tcp::listen("127.0.0.1:0");
-    auto serving = async::spawn(srv.async_serve(listener));
-    string url = "http://127.0.0.1:" + to_string(listener.local_endpoint().port()) + "/news";
+    net::listener l = net::tcp::listen("127.0.0.1:0");
+    auto serving = async::spawn(srv.async_serve(l));
+    string url = "http://127.0.0.1:" + to_string(l.local_endpoint().port()) + "/news";
 
     {
         net::http::client web;

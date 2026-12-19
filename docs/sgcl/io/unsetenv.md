@@ -3,10 +3,10 @@
 # sgcl::io::unsetenv
 
 ```cpp
-#include "sgcl/io/os.h"   // or "sgcl/io.h"
+#include <sgcl/io/os.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
-    expected<void, error> unsetenv(const string& name) noexcept;
+    expected<void, error> unsetenv(string_view name) noexcept;
 }
 ```
 
@@ -17,12 +17,13 @@ is no error.
 
 | Parameter | Description |
 |---|---|
-| `name` | the name of the variable: not empty, without `=` |
+| `name` | the name of the variable: not empty, without `=` and NUL |
 
 ## Return value
 
 Nothing, or the [error](error/README.md) of the call: `std::errc::invalid_argument` for a name that is empty or holds
-`=`. The operation is `unsetenv` and the path the name.
+`=` or a NUL byte, refused before the system is asked, which would remove the variable of the name cut at the NUL;
+nothing is removed, and a simulated run answers the same. The operation is `unsetenv` and the path the name.
 
 ## Complexity
 
@@ -40,14 +41,14 @@ every platform, as in C.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::setenv("APP_TOKEN", "secret");
+    io::setenv("APP_TOKEN", "secret");
     println("{}", io::getenv("APP_TOKEN").has_value());
-    (void)io::unsetenv("APP_TOKEN");
+    io::unsetenv("APP_TOKEN");
     println("{}", io::getenv("APP_TOKEN").has_value());
     println("{}", io::unsetenv("APP_TOKEN").has_value());
 }

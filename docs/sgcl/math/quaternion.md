@@ -3,7 +3,7 @@
 # sgcl::math::quaternion
 
 ```cpp
-#include "sgcl/math/algebra.h"   // or "sgcl/math.h"
+#include <sgcl/math/algebra.h>   // or <sgcl/math.h>
 
 namespace sgcl::math {
     struct quaternion;
@@ -58,8 +58,8 @@ even pace. The identity by default.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 using namespace sgcl;
 

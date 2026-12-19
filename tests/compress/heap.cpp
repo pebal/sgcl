@@ -11,8 +11,11 @@
 // async operation of its own, a file read at an offset), so it is managed
 // and the slice holds it; a thread's calls keep plain memory. PoolReader
 // and PoolWriter have no async operation of their own, so a task's
-// operation on them runs on the pool, and they see the slice it was given.
-#include "common.h"
+// operation on them runs on the pool, and they see the span the job made
+// of the slice it was given: whether its bytes lie in the managed heap.
+#include <tests/compress/common.h>
+#include <sgcl/core/detail/heap.h>
+#include <tests/common/temp_dir.h>
 
 #include <bzlib.h>
 
@@ -39,17 +42,27 @@ namespace {
         return n;
     }
 
+    // Whether the bytes lie in the managed heap: a slice the pool's job
+    // holds was converted to the span (white-box: the heap's page table)
+    bool in_managed_heap(const void* p) noexcept {
+        return sgcl::detail::Heap::page_of_checked_acquire(p) != nullptr;
+    }
+
     // The bytes of `data`, read with no async_read of its own: a task's
-    // read runs on the pool. Whether each slice it was given held an owner.
+    // read runs on the pool. Whether each span it was given lay in managed
+    // memory (the block of a slice with its owner).
     struct PoolReader {
+    public:
+        using families = sgcl::families<io::family::reader>;
+
         std::string data;
         size_t at = 0;
         std::atomic<bool> owned = true;
         std::atomic<size_t> reads = 0;
 
-        expected<size_t, io::error> read(const slice<byte>& out) {
+        expected<size_t, io::error> read(span<byte> out) {
             ++reads;
-            if (!out.owner()) {
+            if (!out.empty() && !in_managed_heap(out.data())) {
                 owned = false;
             }
             size_t k = std::min(out.size(), data.size() - at);
@@ -61,13 +74,16 @@ namespace {
 
     // A writer likewise, keeping what it is given
     struct PoolWriter {
+    public:
+        using families = sgcl::families<io::family::writer>;
+
         std::string data;
         std::atomic<bool> owned = true;
         std::atomic<size_t> writes = 0;
 
-        expected<size_t, io::error> write(const slice<const byte>& d) {
+        expected<size_t, io::error> write(span<const byte> d) {
             ++writes;
-            if (!d.owner()) {
+            if (!d.empty() && !in_managed_heap(d.data())) {
                 owned = false;
             }
             data.append(reinterpret_cast<const char*>(d.data()), d.size());
@@ -106,7 +122,7 @@ namespace {
         for (;;) {
             auto n = co_await r.async_read(buf.as_slice());
             if (!n) {
-                co_return "error: " + std::string(n.error().message().view());
+                co_return "error: " + std::string(n.error().message().as_string_view());
             }
             if (*n == 0) {
                 break;
@@ -125,7 +141,7 @@ namespace {
     }
 
     std::string temp_path(const char* name) {
-        return std::string(std::getenv("TMPDIR") ? std::getenv("TMPDIR") : "/tmp/") + "/" + name;
+        return (sgcl_test::temp_root() / name).string();
     }
 }
 
@@ -142,7 +158,7 @@ TEST(ZipHeap_Tests, AnEntryIsReadWithoutARangeObject) {
     auto r = a->reader(a->entries()[0]);
     ASSERT_TRUE(r);
     std::byte first[16];
-    auto n = r->read(sgcl::slice<std::byte>(first, sizeof(first)));   // the entry opened, its inflating reader made
+    auto n = r->read(sgcl::span<std::byte>(first, sizeof(first)));   // the entry opened, its inflating reader made
     ASSERT_TRUE(n);
     ASSERT_GT(*n, 0u);
     EXPECT_EQ(live_named("RangeReader"), 0u);
@@ -172,10 +188,10 @@ TEST(ZipHeap_Tests, AnEntryIsWrittenWithoutASinkObject) {
 TEST(CompressHeap_Tests, InflatingReadersHandThePoolAnOwnedBlock) {
     std::string data = words(300000);
     for (int format = 0; format < 3; ++format) {
-        PoolReader in;
+        sgcl::tracked_ptr<PoolReader> in = make_tracked<PoolReader>();
         auto packed = format == 0 ? compress::flate::compress(bytes(data)) : format == 1 ? compress::zlib::compress(bytes(data)) : compress::gzip::compress(bytes(data));
-        in.data = text(packed);
-        auto got = spawn([](PoolReader& in, int format) -> task<std::string> {
+        in->data = text(packed);
+        auto got = spawn([](sgcl::tracked_ptr<PoolReader> in, int format) -> task<std::string> {
             if (format == 0) {
                 compress::flate::reader r{io::reader(in)};
                 co_return co_await read_all(r);
@@ -188,32 +204,42 @@ TEST(CompressHeap_Tests, InflatingReadersHandThePoolAnOwnedBlock) {
             co_return co_await read_all(r);
         }(in, format)).wait();
         EXPECT_EQ(got, data) << format;
-        EXPECT_GT(in.reads.load(), 3u) << format;
-        EXPECT_TRUE(in.owned) << format;
+        EXPECT_GT(in->reads.load(), 3u) << format;
+        EXPECT_TRUE(in->owned) << format;
     }
 }
 
-// A thread's reads keep the input in plain memory: no managed block
-TEST(CompressHeap_Tests, AThreadsInflatingReaderMakesNoManagedBlock) {
+// A thread's reads fill the reader's one managed input block, the same
+// block a task's reads fill (DESIGN 872: the input lives as long as the
+// stream's work, counted by the collector), never a block a read
+TEST(CompressHeap_Tests, AThreadsInflatingReaderMakesOneManagedBlock) {
     std::string data = words(100000);
-    PoolReader in;
-    in.data = text(compress::gzip::compress(bytes(data)));
+    sgcl::tracked_ptr<PoolReader> in = make_tracked<PoolReader>();
+    in->data = text(compress::gzip::compress(bytes(data)));
     size_t before = live_named("ByteBlock");
     compress::gzip::reader r{io::reader(in)};
     std::byte buf[100];
-    ASSERT_TRUE(r.read(sgcl::slice<std::byte>(buf, sizeof(buf))));
-    EXPECT_LE(live_named("ByteBlock"), before);   // LE: a block of an earlier test may die meanwhile
+    auto first = r.read(sgcl::span<std::byte>(buf, sizeof(buf)));
+    ASSERT_TRUE(first);
+    size_t got = *first;
+    EXPECT_LE(live_named("ByteBlock"), before + 1);   // LE: a block of an earlier test may die meanwhile
+    for (int i = 0; i < 20; ++i) {
+        auto n = r.read(sgcl::span<std::byte>(buf, sizeof(buf)));   // up to 100 bytes: fewer where the window's decoded bytes end
+        ASSERT_TRUE(n);
+        got += *n;
+    }
+    EXPECT_LE(live_named("ByteBlock"), before + 1);
     auto rest = r.read_all();
     ASSERT_TRUE(rest);
-    EXPECT_EQ(rest->size(), data.size() - sizeof(buf));
+    EXPECT_EQ(rest->size(), data.size() - got);
 }
 
 TEST(CompressHeap_Tests, DeflatingWritersHandThePoolAnOwnedBlock) {
     std::string data = words(300000);
     auto input = owned_bytes(data);
     for (int format = 0; format < 3; ++format) {
-        PoolWriter out;
-        bool ok = spawn([](PoolWriter& out, int format, const sgcl::vector<std::byte>& input) -> task<bool> {
+        sgcl::tracked_ptr<PoolWriter> out = make_tracked<PoolWriter>();
+        bool ok = spawn([](sgcl::tracked_ptr<PoolWriter> out, int format, const sgcl::vector<std::byte>& input) -> task<bool> {
             auto run = [&](auto& w) -> task<bool> {
                 // in two writes, a flush between them
                 bool ok = (bool)co_await w.async_write(input.as_slice(0, 100000));
@@ -234,55 +260,55 @@ TEST(CompressHeap_Tests, DeflatingWritersHandThePoolAnOwnedBlock) {
             co_return co_await run(w);
         }(out, format, input)).wait();
         ASSERT_TRUE(ok) << format;
-        auto back = format == 0 ? compress::flate::decompress(bytes(out.data)) : format == 1 ? compress::zlib::decompress(bytes(out.data)) : compress::gzip::decompress(bytes(out.data));
+        auto back = format == 0 ? compress::flate::decompress(bytes(out->data)) : format == 1 ? compress::zlib::decompress(bytes(out->data)) : compress::gzip::decompress(bytes(out->data));
         ASSERT_TRUE(back) << format;
         EXPECT_EQ(text(*back), data) << format;
-        EXPECT_GT(out.writes.load(), 2u) << format;
-        EXPECT_TRUE(out.owned) << format;
+        EXPECT_GT(out->writes.load(), 2u) << format;
+        EXPECT_TRUE(out->owned) << format;
     }
 }
 
 TEST(CompressHeap_Tests, Bzip2ReaderHandsThePoolAnOwnedBlock) {
     std::string data = words(300000);
-    PoolReader in;
-    in.data = bz_compress(data);
-    auto got = spawn([](PoolReader& in) -> task<std::string> {
+    sgcl::tracked_ptr<PoolReader> in = make_tracked<PoolReader>();
+    in->data = bz_compress(data);
+    auto got = spawn([](sgcl::tracked_ptr<PoolReader> in) -> task<std::string> {
         compress::bzip2::reader r{io::reader(in)};
         co_return co_await read_all(r);
     }(in)).wait();
     EXPECT_EQ(got, data);
-    EXPECT_GT(in.reads.load(), 1u);
-    EXPECT_TRUE(in.owned);
+    EXPECT_GT(in->reads.load(), 1u);
+    EXPECT_TRUE(in->owned);
 }
 
 TEST(CompressHeap_Tests, LzwReaderAndWriterHandThePoolAnOwnedBlock) {
     std::string data = words(300000);
     auto input = owned_bytes(data);
-    PoolWriter out;
-    bool ok = spawn([](PoolWriter& out, const sgcl::vector<std::byte>& input) -> task<bool> {
+    sgcl::tracked_ptr<PoolWriter> out = make_tracked<PoolWriter>();
+    bool ok = spawn([](sgcl::tracked_ptr<PoolWriter> out, const sgcl::vector<std::byte>& input) -> task<bool> {
         compress::lzw::writer w(io::writer(out), compress::lzw::order::msb, 8);
         bool ok = (bool)co_await w.async_write(input.as_slice());
         co_return ok && (bool)co_await w.async_close();
     }(out, input)).wait();
     ASSERT_TRUE(ok);
-    EXPECT_TRUE(out.owned);
-    PoolReader in;
-    in.data = out.data;
-    auto got = spawn([](PoolReader& in) -> task<std::string> {
+    EXPECT_TRUE(out->owned);
+    sgcl::tracked_ptr<PoolReader> in = make_tracked<PoolReader>();
+    in->data = out->data;
+    auto got = spawn([](sgcl::tracked_ptr<PoolReader> in) -> task<std::string> {
         compress::lzw::reader r(io::reader(in), compress::lzw::order::msb, 8);
         co_return co_await read_all(r);
     }(in)).wait();
     EXPECT_EQ(got, data);
-    EXPECT_GT(in.reads.load(), 3u);
-    EXPECT_TRUE(in.owned);
+    EXPECT_GT(in->reads.load(), 3u);
+    EXPECT_TRUE(in->owned);
 }
 
 TEST(CompressHeap_Tests, TarReaderAndWriterHandThePoolAnOwnedBlock) {
     std::string a = words(100000), b = words(3000);
     auto da = owned_bytes(a), db = owned_bytes(b);
     std::string long_name = "dir/" + std::string(200, 'n') + ".txt";   // a pax record ahead of its header
-    PoolWriter out;
-    bool ok = spawn([](PoolWriter& out, const sgcl::vector<std::byte>& da, const sgcl::vector<std::byte>& db, std::string long_name) -> task<bool> {
+    sgcl::tracked_ptr<PoolWriter> out = make_tracked<PoolWriter>();
+    bool ok = spawn([](sgcl::tracked_ptr<PoolWriter> out, const sgcl::vector<std::byte>& da, const sgcl::vector<std::byte>& db, std::string long_name) -> task<bool> {
         tar::writer w{io::writer(out)};
         tar::entry e;
         e.name = "a.txt";
@@ -297,10 +323,10 @@ TEST(CompressHeap_Tests, TarReaderAndWriterHandThePoolAnOwnedBlock) {
         co_return ok && (bool)co_await w.async_close();
     }(out, da, db, long_name)).wait();
     ASSERT_TRUE(ok);
-    EXPECT_TRUE(out.owned);
-    PoolReader in;
-    in.data = out.data;
-    auto got = spawn([](PoolReader& in) -> task<std::string> {
+    EXPECT_TRUE(out->owned);
+    sgcl::tracked_ptr<PoolReader> in = make_tracked<PoolReader>();
+    in->data = out->data;
+    auto got = spawn([](sgcl::tracked_ptr<PoolReader> in) -> task<std::string> {
         tar::reader r{io::reader(in)};
         std::string all;
         for (;;) {
@@ -311,12 +337,12 @@ TEST(CompressHeap_Tests, TarReaderAndWriterHandThePoolAnOwnedBlock) {
             if (!*e) {
                 break;
             }
-            all += std::string((*e)->name.view()) + ":" + co_await read_all(r) + "|";
+            all += std::string((*e)->name.as_string_view()) + ":" + co_await read_all(r) + "|";
         }
         co_return all;
     }(in)).wait();
     EXPECT_EQ(got, "a.txt:" + a + "|" + long_name + ":" + b + "|");
-    EXPECT_TRUE(in.owned);
+    EXPECT_TRUE(in->owned);
 }
 
 // A zip written by a task: the local headers, the data (deflated, or a
@@ -325,8 +351,8 @@ TEST(CompressHeap_Tests, TarReaderAndWriterHandThePoolAnOwnedBlock) {
 TEST(ZipHeap_Tests, WriterHandsThePoolAnOwnedBlock) {
     std::string a = words(200000), b = words(5000), c = words(700);
     auto da = owned_bytes(a), db = owned_bytes(b), dc = owned_bytes(c);
-    PoolWriter out;
-    bool ok = spawn([](PoolWriter& out, const sgcl::vector<std::byte>& da, const sgcl::vector<std::byte>& db, const sgcl::vector<std::byte>& dc) -> task<bool> {
+    sgcl::tracked_ptr<PoolWriter> out = make_tracked<PoolWriter>();
+    bool ok = spawn([](sgcl::tracked_ptr<PoolWriter> out, const sgcl::vector<std::byte>& da, const sgcl::vector<std::byte>& db, const sgcl::vector<std::byte>& dc) -> task<bool> {
         zip::writer w{io::writer(out)};
         zip::entry e;
         e.name = "a.txt";
@@ -352,8 +378,8 @@ TEST(ZipHeap_Tests, WriterHandsThePoolAnOwnedBlock) {
         co_return (bool)co_await w.async_close();
     }(out, da, db, dc)).wait();
     ASSERT_TRUE(ok);
-    EXPECT_TRUE(out.owned);
-    auto archive = zip::archive::from(bytes(out.data));
+    EXPECT_TRUE(out->owned);
+    auto archive = zip::archive::from(bytes(out->data));
     ASSERT_TRUE(archive);
     ASSERT_EQ(archive->entries().size(), 4u);
     EXPECT_EQ(text(value_of(archive->read("a.txt"))), a);
@@ -364,7 +390,8 @@ TEST(ZipHeap_Tests, WriterHandsThePoolAnOwnedBlock) {
 // An archive in a file: a task's reads of it run on the pool. An entry's
 // reader reads the local header and the name into a block of its own, a
 // deflated entry's compressed bytes into its inflater's input, both
-// managed and made once for the reader; a thread's reads make neither.
+// managed and made once for the reader; a thread's reads make no header
+// block, and a deflated entry's inflater its one input block (DESIGN 872).
 TEST(ZipHeap_Tests, AFileEntryIsReadIntoManagedBlocksOfItsReader) {
     std::string a = words(100000), c = words(3000);
     std::string path = temp_path("sgcl-zip-heap.zip");
@@ -398,11 +425,11 @@ TEST(ZipHeap_Tests, AFileEntryIsReadIntoManagedBlocksOfItsReader) {
                 auto r = archive->reader(sgcl::string(name));
                 ASSERT_TRUE(r);
                 std::byte first[16];
-                ASSERT_TRUE(r->read(sgcl::slice<std::byte>(first, sizeof(first))));
+                ASSERT_TRUE(r->read(sgcl::span<std::byte>(first, sizeof(first))));
                 readers.push_back(*r);
             }
         }
-        EXPECT_LE(live_named("ByteBlock"), blocks);
+        EXPECT_LE(live_named("ByteBlock"), blocks + N);   // the inflaters' inputs of a.txt's readers
     }
     // a task's
     size_t blocks = live_named("ByteBlock");

@@ -1,0 +1,76 @@
+# The tie of money's proof (DESIGN 1297, 1298, 1337, part 3), read by tools/proof_tie.py: every public member and
+# free function of the header with its contract (tests/math/money_contracts.h), each row the stamps of the member's
+# body (in the header and in src/math/money.cpp, where most are defined), its contract and its page as they were when
+# the proof was last read against them; the declarations the source keeps to itself (its unnamed namespace) and the
+# detail ones the class uses, each a `uses` row. A changed stamp fails the ctest money_proof_tie until the member is
+# read against its contract and page again and `python3 -I tools/proof_tie.py tests/math/proof/money.tie --write`
+# renews it.
+header sgcl/math/money.h
+class money
+source src/math/money.cpp
+free convert
+contracts tests/math/money_contracts.h money_contract checked
+pages docs/sgcl/math/money
+page-of SELF money.md
+page-of operator- operator_arith.md
+page-of friend operator+ operator_arith.md
+page-of friend operator- operator_arith.md
+page-of friend operator* operator_arith.md
+page-of operator+= operator_arith.md
+page-of operator-= operator_arith.md
+page-of friend operator== operator_cmp.md
+page-of friend operator<=> operator_cmp.md
+page-of friend convert convert.md
+page-of operator= operator_assign.md
+checks check( reached( invariant( allocate_as( sum_as( compound(
+shared b55baeeed051
+rest 7087b9bf22eb
+SELF() = default | body c66bb8b7dd6d | contract 78746a1addb5 | page money.md ece304a326e5
+SELF(const SELF &) = default | body ba54abbe5180 | contract 092a03c1a55c | page money.md ece304a326e5
+operator=(const SELF &) = default | body 7eb0a3a2aa68 | contract 22e677afa6f1 | page operator_assign.md 5f285801028f
+SELF(SELF &&) | body dc6a0f96c9f2 | contract 09c3167ff471 | page money.md ece304a326e5
+operator=(SELF &&) | body f56d69c57391 | contract aea558d2b34a | page operator_assign.md 5f285801028f
+SELF(const decimal &, const txt::currency &) | body dabb6b2eb3f9 | contract 47b26c4f694d | page money.md ece304a326e5
+SELF(int64_t, const txt::currency &, std::in_place_t) | body 0ffbb0482b75 | contract adef71c55f1c | page money.md ece304a326e5
+SELF(string_view) | body a14b8e3ee259 | contract 853810af1be0 | page money.md ece304a326e5
+SELF(std::nullptr_t) | body ce8bf565a418 | contract 6ad5aceb4a29 | page money.md ece304a326e5
+parse(string_view) | body b3e525cd8ec6 | contract d41e9909e9fb | page parse.md 47450ed0683b
+amount() const | body 75f99bdb3052 | contract b31a1ce85179 | page amount.md 94731800e2fd
+currency() const | body 1025a826bf74 | contract 3bfd9d064fe8 | page currency.md 8dab4bdc55e3
+minor_units() const | body 8590e6960cec | contract 91867633037a | page minor_units.md 62e4c7693082
+round(rounding) const | body 9ef8479b5ebe | contract ced848bb5dd5 | page round.md 017859e9a1f5
+round_cash(rounding) const | body 785cf4215206 | contract 69e29a3bd493 | page round_cash.md 11b4f8702c9c
+allocate(span<const decimal>) const | body a56b2633d864 | contract 5045572559d9 | page allocate.md 68ae5d9bf887
+allocate(std::initializer_list<decimal>) const | body 828cd36a575d | contract 63d25b4a581e | page allocate.md 68ae5d9bf887
+split(size_t) const | body cdd265f1ca1a | contract 6870f5979905 | page split.md ca0ed205bf6a
+friend operator+(const SELF &, const SELF &) | body 90008fcff880 | contract d66e2212486b | page operator_arith.md 178ef46f8ac6
+friend operator-(const SELF &, const SELF &) | body 084241694908 | contract 876822766766 | page operator_arith.md 178ef46f8ac6
+friend operator*(const SELF &, const decimal &) | body 8ffd5dab1152 | contract afecb55232d3 | page operator_arith.md 178ef46f8ac6
+div(const decimal &, rounding) const | body 4892dbfdf093 | contract 5fc5126f21b7 | page div.md 301c9ffb06aa
+operator-() const | body a394bd1c1cbd | contract 87825ee4a77b | page operator_arith.md 178ef46f8ac6
+operator+=(const SELF &) | body 8f40d9072ea1 | contract 6d4b9c4effe7 | page operator_arith.md 178ef46f8ac6
+operator-=(const SELF &) | body 7c68e0206759 | contract 1cc7650d67af | page operator_arith.md 178ef46f8ac6
+friend operator==(const SELF &, const SELF &) | body b28b4ef2ccd6 | contract 3fbdc7c9eb76 | page operator_cmp.md d9e9b98095c8
+friend operator<=>(const SELF &, const SELF &) | body f314814c69dc | contract 77f1c5893e35 | page operator_cmp.md d9e9b98095c8
+zero() const | body 84f203c2173b | contract 3136797da3a7 | page zero.md 5c4b4790c811
+negative() const | body fd781357166b | contract 41dd4b17f1a9 | page negative.md 67f70a72bf3b
+to_string() const | body fcc6e9ab25d6 | contract 4d8824c2292c | page to_string.md 47f0b57e00da
+format(const txt::locale &, txt::currency_display) const | body b2f4eee5ac42 | contract c8d893228083 | page format.md 9787d3030f8c
+to_text() const | body 23fcf3d48d6d | contract 0dfd92f2863e | page to_text.md e70687223525
+from_text(string_view) | body 2847b73d0077 | contract c842070f4e18 | page from_text.md 945b3f1363cf
+friend format_value(txt::format_sink &, const SELF &, const txt::format_spec &) | body 37699ce4b8e6 | contract 010c336257a4 | page format_value.md e19ab2c6ffe4
+friend convert(const SELF &, const txt::currency &, const decimal &, rounding) | body 21b9986aa265 | contract efca55dbcf2d | page convert.md 9860d9e2a69c
+private _moved_from() | body 0e5ab48349fe
+private _parse(string_view) | body 2c5e7ee44d62
+uses MoneyAccess | text 9cbebf5d9240
+uses cldr::CurrencyAccess | text 0e7b4854bed8
+uses DecimalAccess | text 49cb7ca37428
+uses max_text | text ed07ed765ca3
+uses units_of | text 48cd71853282
+uses max_parts | text 75fc359c1739
+uses common | text 14fb08efed5c
+uses decimal_text | text 7209c4d884c0
+uses pad_with | text f1d341932509
+uses mismatch | text 97c82e91c227
+uses code_of | text 319f9f3338ba
+uses of | text 45afff72ced6

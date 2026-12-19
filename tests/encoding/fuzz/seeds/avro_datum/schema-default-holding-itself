@@ -1,0 +1,1 @@
+1{"type":"record","name":"R","fields":[{"name":"x","type":["R","null"],"default":{}},{"name":"y","type":"int","default":1}]}

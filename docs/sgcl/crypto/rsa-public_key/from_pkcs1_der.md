@@ -3,7 +3,7 @@
 # sgcl::crypto::rsa::public_key::from_pkcs1_der
 
 ```cpp
-static expected<public_key, error> from_pkcs1_der(const slice<const byte>& der) noexcept;
+static expected<public_key, error> from_pkcs1_der(span<const byte> der) noexcept;
 ```
 
 Reads an RSAPublicKey of PKCS #1 (RFC 8017 §A.1.1, `RSA PUBLIC KEY` in PEM): `SEQUENCE { modulus, publicExponent }`,
@@ -32,8 +32,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

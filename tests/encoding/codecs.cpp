@@ -8,8 +8,8 @@
 // position of a valid text against Go, the offsets of the errors, the
 // sizes at the edge of size_t, the caller's buffers. The streams are in
 // streams.cpp.
-#include "common.h"
-#include "encoding_tests.h"
+#include <tests/encoding/common.h>
+#include <tests/encoding/encoding_tests.h>
 
 using namespace sgcl::encoding;
 
@@ -84,8 +84,8 @@ TEST(Codecs_Tests, EveryLengthAgainstGo) {
         auto codec = codec_named(oracle::EncodeCodecs[c], false);
         for (size_t n = 0; n <= 300; ++n) {
             auto in = input(n);
-            auto text = codec.encode(as_slice(in));
-            ASSERT_EQ(fnv(text.view()), oracle::EncodeHashes[n][c]) << oracle::EncodeCodecs[c] << " length " << n;
+            auto text = codec.encode(as_span(in));
+            ASSERT_EQ(fnv(text.as_string_view()), oracle::EncodeHashes[n][c]) << oracle::EncodeCodecs[c] << " length " << n;
             auto back = codec.decode(text);
             ASSERT_TRUE(back.has_value()) << oracle::EncodeCodecs[c] << " length " << n << ": " << back.error().message();
             ASSERT_EQ(bytes_of(*back), in) << oracle::EncodeCodecs[c] << " length " << n;
@@ -93,14 +93,14 @@ TEST(Codecs_Tests, EveryLengthAgainstGo) {
     }
     for (auto& t : oracle::EncodeTexts) {
         auto codec = codec_named(t.codec, false);
-        EXPECT_EQ(codec.encode(as_slice(input(t.length))), t.text) << t.codec << " " << t.length;
+        EXPECT_EQ(codec.encode(as_span(input(t.length))), t.text) << t.codec << " " << t.length;
     }
 }
 
 TEST(Codecs_Tests, Ascii85ZeroGroupsAgainstGo) {
     for (auto& c : oracle::Ascii85Zeros) {
         auto in = from_hex(c.hex);
-        EXPECT_EQ(ascii85::encode(as_slice(in)), c.text) << c.hex;
+        EXPECT_EQ(ascii85::encode(as_span(in)), c.text) << c.hex;
         auto back = ascii85::decode(c.text);
         ASSERT_TRUE(back.has_value()) << c.hex;
         EXPECT_EQ(bytes_of(*back), in) << c.hex;
@@ -362,7 +362,7 @@ TEST(Codecs_Tests, CustomAlphabets) {
     base64 crypt("./ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789", nullopt);
     EXPECT_FALSE(crypt.padded());
     auto in = input(40);
-    auto text = crypt.encode(as_slice(in));
+    auto text = crypt.encode(as_span(in));
     EXPECT_EQ(text.size(), 54u);
     EXPECT_EQ(bytes_of(value_of(crypt.decode(text))), in);
     // a padding of one's own
@@ -404,8 +404,8 @@ TEST(Codecs_Tests, SizesAtTheEdgeOfSizeT) {
     using u128 = unsigned __int128;
     auto check = [](auto codec, size_t group_bytes, size_t group_chars, size_t bits) {
         for (size_t n : {size_t(0), size_t(1), size_t(2), size_t(3), size_t(4), size_t(5), size_t(1000)}) {
-            EXPECT_EQ(codec.encoded_size(n), codec.encode(as_slice(input(n))).size());
-            EXPECT_EQ(codec.without_padding().encoded_size(n), codec.without_padding().encode(as_slice(input(n))).size());
+            EXPECT_EQ(codec.encoded_size(n), codec.encode(as_span(input(n))).size());
+            EXPECT_EQ(codec.without_padding().encoded_size(n), codec.without_padding().encode(as_span(input(n))).size());
         }
         for (size_t d = 0; d < 200; ++d) {
             for (size_t n : {SIZE_MAX - d, SIZE_MAX / 2 - d, SIZE_MAX / group_chars * group_bytes - d, SIZE_MAX / group_chars * group_bytes + d}) {
@@ -428,7 +428,7 @@ TEST(Codecs_Tests, SizesAtTheEdgeOfSizeT) {
     check(base64::standard, 3, 4, 6);
     check(base32::standard, 5, 8, 5);
     // a text longer than a string holds is refused before anything is written
-    auto huge = slice<const byte>(reinterpret_cast<const byte*>(uintptr_t(0x1000)), size_t(UINT32_MAX));
+    auto huge = span<const byte>(reinterpret_cast<const byte*>(uintptr_t(0x1000)), size_t(UINT32_MAX));
     EXPECT_THROW(base64::standard.encode(huge), std::length_error);
 }
 
@@ -438,43 +438,43 @@ TEST(Codecs_Tests, CallersBuffers) {
         auto in = input(n);
         for (auto& codec : {base64::standard, base64::raw_url}) {
             std::string out(codec.encoded_size(n), '\0');
-            size_t k = codec.encode_to(slice<char>(out.data(), out.size()), as_slice(in));
+            size_t k = codec.encode_to(span<char>(out.data(), out.size()), as_span(in));
             EXPECT_EQ(k, out.size());
-            EXPECT_EQ(string(out), codec.encode(as_slice(in)));
+            EXPECT_EQ(string(out), codec.encode(as_span(in)));
             std::vector<byte> back(codec.max_decoded_size(out.size()));
-            auto r = codec.decode_to(slice<byte>(back.data(), back.size()), string(out));
+            auto r = codec.decode_to(span<byte>(back.data(), back.size()), string(out));
             ASSERT_TRUE(r.has_value());
             back.resize(*r);
             EXPECT_EQ(back, in);
         }
         std::string out32(base32::hex.encoded_size(n), '\0');
-        base32::hex.encode_to(slice<char>(out32.data(), out32.size()), as_slice(in));
-        EXPECT_EQ(string(out32), base32::hex.encode(as_slice(in)));
+        base32::hex.encode_to(span<char>(out32.data(), out32.size()), as_span(in));
+        EXPECT_EQ(string(out32), base32::hex.encode(as_span(in)));
     }
     char small[3];
     auto in = input(3);
-    EXPECT_THROW(base64::standard.encode_to(slice<char>(small, 3), as_slice(in)), std::length_error);
+    EXPECT_THROW(base64::standard.encode_to(span<char>(small, 3), as_span(in)), std::length_error);
     byte two[2];
-    EXPECT_THROW(base64::standard.decode_to(slice<byte>(two, 2), "QUJD"), std::length_error);
+    EXPECT_THROW(base64::standard.decode_to(span<byte>(two, 2), "QUJD"), std::length_error);
     // an error into a buffer is the error, the buffer's bytes unspecified
     byte three[3];
-    EXPECT_EQ(error_of(base64::standard.decode_to(slice<byte>(three, 3), "QU*D")).offset(), 2u);
+    EXPECT_EQ(error_of(base64::standard.decode_to(span<byte>(three, 3), "QU*D")).offset(), 2u);
 }
 
 TEST(Codecs_Tests, HexDumpAgainstGo) {
     for (size_t n = 0; n <= 70; ++n) {
-        auto d = hex::dump(as_slice(input(n)));
-        EXPECT_EQ(fnv(d.view()), oracle::DumpHashes[n]) << n << "\n" << d.view();
+        auto d = hex::dump(as_span(input(n)));
+        EXPECT_EQ(fnv(d.as_string_view()), oracle::DumpHashes[n]) << n << "\n" << d.as_string_view();
     }
-    EXPECT_EQ(hex::dump(as_slice(input(40))), oracle::Dump40);
-    EXPECT_EQ(hex::dump(as_slice(bytes_of("Hello, World!\n"))),
+    EXPECT_EQ(hex::dump(as_span(input(40))), oracle::Dump40);
+    EXPECT_EQ(hex::dump(as_span(bytes_of("Hello, World!\n"))),
               "00000000  48 65 6c 6c 6f 2c 20 57  6f 72 6c 64 21 0a        |Hello, World!.|\n");
 }
 
 TEST(Codecs_Tests, EncodeTakesTextAndBytes) {
     // the bytes of a text and the same bytes as bytes encode the same
     auto bytes = bytes_of("ala:sekret");
-    EXPECT_EQ(base64::standard.encode("ala:sekret"), base64::standard.encode(as_slice(bytes)));
+    EXPECT_EQ(base64::standard.encode("ala:sekret"), base64::standard.encode(as_span(bytes)));
     EXPECT_EQ(base64::standard.encode("ala:sekret"), "YWxhOnNla3JldA==");
     EXPECT_EQ(hex::encode("\x01\xAB"), "01ab");
     EXPECT_EQ(hex::encode_upper("\x01\xAB"), "01AB");
@@ -488,9 +488,9 @@ TEST(Codecs_Tests, EncodeTakesTextAndBytes) {
 TEST(Codecs_Tests, Base64DecodeToFromASlice) {
     const std::string lines = "QUJD\r\nREVG\nR0g=";   // "ABCDEFGH" in lines
     std::byte out[12];   // the bound of 14 characters (the line endings count)
-    auto strict = base64::standard.decode_to(slice<byte>(out, sizeof out), slice<const char>(lines.data(), lines.size()));
+    auto strict = base64::standard.decode_to(span<byte>(out, sizeof out), string_view(lines.data(), lines.size()));
     EXPECT_FALSE(strict);   // a line ending is not base64 in the strict codec
-    auto lenient = base64::standard.lenient().decode_to(slice<byte>(out, sizeof out), slice<const char>(lines.data(), lines.size()));
+    auto lenient = base64::standard.lenient().decode_to(span<byte>(out, sizeof out), string_view(lines.data(), lines.size()));
     ASSERT_TRUE(lenient);
     ASSERT_EQ(*lenient, 8u);
     EXPECT_EQ(std::string(reinterpret_cast<const char*>(out), 8), "ABCDEFGH");
@@ -500,10 +500,10 @@ TEST(Codecs_Tests, Base64DecodeToFromASlice) {
         for (size_t i = 0; i < n; ++i) {
             data[i] = char(i * 37 + 11);
         }
-        string text = base64::standard.encode(slice<const byte>(reinterpret_cast<const byte*>(data.data()), n));
+        string text = base64::standard.encode(span<const byte>(reinterpret_cast<const byte*>(data.data()), n));
         std::byte a[64], b[64];
-        auto x = base64::standard.decode_to(slice<byte>(a, 64), text);
-        auto y = base64::standard.decode_to(slice<byte>(b, 64), slice<const char>(text.data(), text.size()));
+        auto x = base64::standard.decode_to(span<byte>(a, 64), text);
+        auto y = base64::standard.decode_to(span<byte>(b, 64), string_view(text.data(), text.size()));
         ASSERT_TRUE(x && y) << n;
         ASSERT_EQ(*x, n);
         ASSERT_EQ(*y, n);
@@ -511,20 +511,21 @@ TEST(Codecs_Tests, Base64DecodeToFromASlice) {
     }
     // a literal still goes to one overload
     std::byte three[3];
-    auto r = base64::standard.decode_to(slice<byte>(three, 3), "QUJD");
+    auto r = base64::standard.decode_to(span<byte>(three, 3), "QUJD");
     ASSERT_TRUE(r);
     EXPECT_EQ(*r, 3u);
-    EXPECT_EQ(error_of(base64::standard.decode_to(slice<byte>(three, 3), slice<const char>("QU*D", 4))).offset(), 2u);
+    EXPECT_EQ(error_of(base64::standard.decode_to(span<byte>(three, 3), string_view("QU*D", 4))).offset(), 2u);
 }
 
 namespace {
-    // decode_to of characters that lie where they are: an overload of its
-    // own (not the string's, through a conversion)
+    // decode_to reads the characters where they lie: one form, the caller's
+    // buffer as span<byte> and the text as string_view (RULES 4 "Text in",
+    // DESIGN 829), which a string, a slice and a literal all reach
     template<class C>
-    constexpr bool decodes_in_place = requires { static_cast<expected<size_t, error> (C::*)(const slice<byte>&, const slice<const char>&) const>(&C::decode_to); };
+    constexpr bool decodes_in_place = requires { static_cast<expected<size_t, error> (C::*)(span<byte>, string_view) const>(&C::decode_to); };
 
     template<class C>
-    constexpr bool decodes_in_place_static = requires { static_cast<expected<size_t, error> (*)(const slice<byte>&, const slice<const char>&)>(&C::decode_to); };
+    constexpr bool decodes_in_place_static = requires { static_cast<expected<size_t, error> (*)(span<byte>, string_view)>(&C::decode_to); };
 
     // The slice's, the string_view's and the literal's overloads give the
     // bytes and the errors of the string's
@@ -535,11 +536,11 @@ namespace {
             for (size_t i = 0; i < n; ++i) {
                 data[i] = char(i * 37 + 11);
             }
-            string text = encode(slice<const byte>(reinterpret_cast<const byte*>(data.data()), n));
+            string text = encode(span<const byte>(reinterpret_cast<const byte*>(data.data()), n));
             std::byte a[128], b[128], c[128];   // the bound of the text, past the bytes
-            auto x = decode_to(slice<byte>(a, 128), text);
-            auto y = decode_to(slice<byte>(b, 128), slice<const char>(text.data(), text.size()));
-            auto z = decode_to(slice<byte>(c, 128), std::string_view(text.data(), text.size()));
+            auto x = decode_to(span<byte>(a, 128), text);
+            auto y = decode_to(span<byte>(b, 128), text.as_slice());
+            auto z = decode_to(span<byte>(c, 128), std::string_view(text.data(), text.size()));
             ASSERT_TRUE(x && y && z) << n;
             ASSERT_EQ(*x, n);
             ASSERT_EQ(*y, n);
@@ -548,26 +549,26 @@ namespace {
             EXPECT_EQ(std::memcmp(a, c, n), 0) << n;
         }
         std::byte out[16];
-        EXPECT_EQ(error_of(decode_to(slice<byte>(out, 16), slice<const char>(bad, std::strlen(bad)))).offset(), bad_offset);
-        EXPECT_EQ(error_of(decode_to(slice<byte>(out, 16), bad)).offset(), bad_offset);
+        EXPECT_EQ(error_of(decode_to(span<byte>(out, 16), string_view(bad, std::strlen(bad)))).offset(), bad_offset);
+        EXPECT_EQ(error_of(decode_to(span<byte>(out, 16), bad)).offset(), bad_offset);
     }
 }
 
-// decode_to has the same three forms in every codec: a string, characters
-// read where they lie (a slice), and a literal or a std::string_view
+// decode_to has one form in every codec, which a string, characters
+// read where they lie (a slice), a literal and a std::string_view reach
 TEST(Codecs_Tests, DecodeToFromASliceInEveryCodec) {
     EXPECT_TRUE(decodes_in_place<base64>);
     EXPECT_TRUE(decodes_in_place<base32>);
     EXPECT_TRUE(decodes_in_place_static<hex>);
     EXPECT_TRUE(decodes_in_place_static<ascii85>);
-    same_as_the_string([](const slice<const byte>& d) { return base32::standard.encode(d); },
-                       [](const slice<byte>& out, const auto& t) { return base32::standard.decode_to(out, t); }, "MZ*G", 2);
-    same_as_the_string([](const slice<const byte>& d) { return hex::encode(d); },
-                       [](const slice<byte>& out, const auto& t) { return hex::decode_to(out, t); }, "0aZ1", 2);
-    same_as_the_string([](const slice<const byte>& d) { return ascii85::encode(d); },
-                       [](const slice<byte>& out, const auto& t) { return ascii85::decode_to(out, t); }, "87c~D", 3);
+    same_as_the_string([](span<const byte> d) { return base32::standard.encode(d); },
+                       [](span<byte> out, const auto& t) { return base32::standard.decode_to(out, t); }, "MZ*G", 2);
+    same_as_the_string([](span<const byte> d) { return hex::encode(d); },
+                       [](span<byte> out, const auto& t) { return hex::decode_to(out, t); }, "0aZ1", 2);
+    same_as_the_string([](span<const byte> d) { return ascii85::encode(d); },
+                       [](span<byte> out, const auto& t) { return ascii85::decode_to(out, t); }, "87c~D", 3);
     std::byte two[2];
-    auto r = hex::decode_to(slice<byte>(two, 2), "4142");
+    auto r = hex::decode_to(span<byte>(two, 2), "4142");
     ASSERT_TRUE(r);
     EXPECT_EQ(*r, 2u);
 }

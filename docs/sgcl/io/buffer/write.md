@@ -3,7 +3,7 @@
 # sgcl::io::buffer::write, async_write
 
 ```cpp
-expected<size_t, error> write(const slice<const byte>& in) const;                // (1)
+expected<size_t, error> write(span<const byte> in) const;                        // (1)
 async::task<expected<size_t, error>> async_write(const slice<const byte>& in)    // (2)
     const noexcept;
 ```
@@ -20,11 +20,24 @@ what is written is those bytes as they were before the write, as `pwrite` writes
 The class brings in the overloads of [mixin::writer](../mixin/writer/write.md) as well, which write a text (a
 string, a text slice, a literal, a C string, a `std::string_view`) or one byte through these.
 
+## How it works
+
+- (1) A write at the end that fits the room the vector has is a copy of the bytes into its tail, with no allocation
+  and no byte held moved; one byte is a store. A write at the end that does not fit grows the vector by doubling, or,
+  when reads have consumed its front, moves the bytes still held and the new ones into a new vector, the consumed
+  front left behind ([buffer](README.md#how-it-works)). A write elsewhere overwrites in place and grows the vector
+  only for what runs past the end and for the zeros of a gap; bytes of the buffer's own block given to it (what it
+  holds, or what a slice taken before a `clear()` or before reads consumed some or all of the front still views)
+  arrive as they were at the call: at the end within the room they are moved (an overlap-safe move, no allocation; a
+  source outside the buffer keeps the plain copy), elsewhere they are copied aside first (one allocation of their
+  size).
+- (2) The same, at the task's first step.
+
 ## Parameters
 
 | Parameter | Description |
 |---|---|
-| `in` | the bytes to write |
+| `in` | the bytes to write: (1) the caller's memory, any contiguous bytes (an array on the stack, a `vector<byte>`, a `std::vector`, a slice), nothing of it kept once the call returns; (2) a slice, which the task holds, and its owner with it, until it ends |
 
 ## Return value
 
@@ -43,7 +56,7 @@ Linear in the bytes written, amortized at the end: the vector grows by doubling.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

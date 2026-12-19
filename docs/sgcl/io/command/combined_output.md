@@ -8,7 +8,8 @@ async::task<expected<string, error>> async_combined_output() noexcept;    // (2)
 ```
 
 Runs the child with its standard output and its standard error captured together, in one pipe, in the order it
-wrote them, Go's `Cmd.CombinedOutput`. `out` and `err` must be empty, and the command not started.
+wrote them, Go's `Cmd.CombinedOutput`. `out` and `err` must be empty, and the command not started; after the call
+both are empty again, the command keeping only the string returned.
 
 1. Waits on the calling thread.
 2. The same as a task, the end of the child waited for on the [reactor](../../async/exited.md).
@@ -35,7 +36,7 @@ The time of the child, plus linear in what it writes.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

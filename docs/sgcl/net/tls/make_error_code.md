@@ -3,7 +3,7 @@
 # sgcl::net::tls::make_error_code
 
 ```cpp
-#include "sgcl/net/tls/error.h"   // or "sgcl/net/tls.h"
+#include <sgcl/net/tls/error.h>   // or <sgcl/net/tls.h>
 
 namespace sgcl::net::tls {
     error_code make_error_code(alert a) noexcept;
@@ -36,8 +36,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/tls.h"
+#include <sgcl/io.h>
+#include <sgcl/net/tls.h>
 
 using namespace sgcl;
 

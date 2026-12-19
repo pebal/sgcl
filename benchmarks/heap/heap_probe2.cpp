@@ -8,7 +8,10 @@
 // prepared searches; and the cases of the changes that followed it (bidi,
 // collated text, the typed json, big_integer's formatting). Built and read
 // as heap_probe.cpp is.
-#include "sgcl/sgcl.h"
+#include <sgcl/core.h>
+#include <sgcl/encoding.h>
+#include <sgcl/math.h>
+#include <sgcl/txt.h>
 
 #include <cstdio>
 #include <iostream>

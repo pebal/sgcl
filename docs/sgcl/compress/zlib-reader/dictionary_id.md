@@ -3,7 +3,7 @@
 # sgcl::compress::zlib::reader::dictionary_id
 
 ```cpp
-optional<uint32_t> dictionary_id() const noexcept;
+optional<uint32_t> dictionary_id() const;
 ```
 
 Returns the name of the preset dictionary the stream asks for, the Adler-32 in its header, once the reader has read
@@ -24,14 +24,14 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the reader is an empty handle (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/hash.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/hash.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

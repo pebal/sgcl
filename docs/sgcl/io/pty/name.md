@@ -3,7 +3,7 @@
 # sgcl::io::pty::name
 
 ```cpp
-const string& name() const noexcept;
+const string& name() const;
 ```
 
 The path of the terminal end: `/dev/ttys003` on macOS, `/dev/pts/4` on Linux. A program on the terminal sees it
@@ -24,12 +24,12 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

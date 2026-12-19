@@ -3,7 +3,7 @@
 # sgcl::net::url::with_query
 
 ```cpp
-expected<url, io::error> with_query(const string& query) const noexcept;                // (1)
+expected<url, io::error> with_query(string_view query) const noexcept;                  // (1)
 expected<url, io::error> with_query(const net::query_params& params) const noexcept;    // (2)
 ```
 
@@ -42,8 +42,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

@@ -3,7 +3,7 @@
 # sgcl::net::http::test_server::options
 
 ```cpp
-#include "sgcl/net/http/test.h"   // or "sgcl/net/http.h"
+#include <sgcl/net/http/test.h>   // or <sgcl/net/http.h>
 
 namespace sgcl::net::http {
     class test_server {
@@ -31,8 +31,8 @@ fields set by name (`{.tls = true}`); the constructors without it take its defau
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 
@@ -45,7 +45,7 @@ int main() {
     net::http::test_server h2(proto, {.tls = true, .http2 = true});
     for (auto* ts : {&plain, &h2c, &h2}) {
         string answer = ts->client().get(ts->url())->text().value();
-        println("{} {}", ts->url().view().substr(0, 5), answer);
+        println("{} {}", ts->url().as_string_view().substr(0, 5), answer);
     }
 }
 ```

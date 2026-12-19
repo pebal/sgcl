@@ -6,8 +6,8 @@
 slice first(size_type n) const noexcept;
 ```
 
-The first `n` elements as a slice of the same owner, as `std::span::first`. Precondition: `n <= size()`; a debug
-build asserts it.
+The first `n` elements as a slice of the same owner, as `std::span::first`; `first(0)` is the empty slice, without
+an owner, which keeps nothing alive. Precondition: `n <= size()`; a debug build asserts it.
 
 ## Parameters
 
@@ -17,7 +17,7 @@ build asserts it.
 
 ## Return value
 
-A slice of the first `n` elements, with the same owner.
+A slice of the first `n` elements, with the same owner; the empty slice, without one, when `n` is 0.
 
 ## Complexity
 
@@ -30,8 +30,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -40,7 +40,7 @@ int main() {
     slice<byte> room = buffer;
     size_t n = 5;  // what a read put in the buffer
     slice<byte> data = room.first(n);
-    println("{} {}", data.size(), data.owned());
+    println("{} {}", data.size(), data.owner() == room.owner());
 }
 ```
 

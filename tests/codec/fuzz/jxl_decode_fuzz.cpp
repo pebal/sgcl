@@ -24,7 +24,8 @@
 // Seeds: seeds/jxl_decode/ (PngSuite images and an animated GIF made JPEG
 // XL by cjxl, lossless and lossy, bare and in the container, a JPEG
 // recompressed with its EXIF in a brob box).
-#include "sgcl/codec/codec.h"
+#include <sgcl/codec/codec.h>
+#include <tests/fuzz/memory.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -44,12 +45,14 @@ namespace {
     }
 
     struct pieces {
+        using families = sgcl::families<io::family::reader>;
+
         const uint8_t* data;
         size_t size;
         size_t step;
         size_t at = 0;
 
-        expected<size_t, io::error> read(const slice<std::byte>& b) {
+        expected<size_t, io::error> read(span<std::byte> b) {
             size_t n = std::min({step, b.size(), size - at});
             std::memcpy(b.data(), data + at, n);
             at += n;
@@ -65,11 +68,11 @@ namespace {
 }
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
-    const slice<const byte> bytes(reinterpret_cast<const byte*>(data), size);
+    const span<const byte> bytes(reinterpret_cast<const byte*>(data), size);
     // sniff: a longer head never unsays what a shorter one said
     optional<codec::format> said;
     for (size_t n = 0; n <= std::min<size_t>(size, codec::detail::SniffBytes); ++n) {
-        auto f = codec::sniff(slice<const byte>(bytes.data(), n));
+        auto f = codec::sniff(span<const byte>(bytes.data(), n));
         if (said) {
             check(f && *f == *said, "sniff unsays a format on a longer head");
         }
@@ -85,10 +88,11 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     const codec::decode_options d{.limits = {.max_pixels = MaxPixels}};
     auto ours = codec::decode(bytes, d);
     // the stream: the same answer, the same image
-    pieces p{data, size, size ? size_t(data[size - 1]) % 61 + 1 : 1};
+    tracked_ptr<pieces> p = make_tracked<pieces>(data, size, size ? size_t(data[size - 1]) % 61 + 1 : 1);
     auto streamed = codec::decode(io::reader(p), d);
     check(bool(ours) == bool(streamed), "a stream answers otherwise than memory");
     if (ours) {
+        sgcl_fuzz::output(ours->pixels().size() + streamed->pixels().size());   // what the library produced (tests/fuzz/memory.h)
         check(same_pixels(*ours, *streamed), "a stream's image is not memory's");
     } else {
         check(ours.error().code() == streamed.error().code(), "a stream's error is not memory's");
@@ -104,6 +108,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         as.want = f;
         auto asked = codec::decode(bytes, as);
         check(bool(asked), "a format asked for refuses what the native one takes");
+        sgcl_fuzz::output(2 * asked->pixels().size());   // and convert()'s image of the same size
         check(same_pixels(*asked, ours->convert(f)), "a format asked for is not the native image converted");
     }
     // a limit of metadata below the profile

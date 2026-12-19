@@ -3,22 +3,22 @@
 # sgcl::net::ldap::entry
 
 ```cpp
-#include "sgcl/net/ldap/types.h"   // or "sgcl/net/ldap.h"
+#include <sgcl/net/ldap/types.h>   // or <sgcl/net/ldap.h>
 
 namespace sgcl::net::ldap {
     struct entry {
         string dn;
         vector<attribute> attributes;
 
-        string get(const string& name) const;
-        vector<string> get_all(const string& name) const;
+        string get(string_view name) const;
+        vector<string> get_all(string_view name) const;
 
         friend bool operator==(const entry&, const entry&) noexcept = default;
     };
 }
 ```
 
-**Requires [rooted](../../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::ldap::entry` is an entry of a directory: its distinguished name and its [attributes](../attribute.md),
 as a [search](../client/search.md) gives it and [add](../client/add.md) takes it. A plain value; `get` and
@@ -41,8 +41,8 @@ as a [search](../client/search.md) gives it and [add](../client/add.md) takes it
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/ldap.h"
+#include <sgcl/io.h>
+#include <sgcl/net/ldap.h>
 
 using namespace sgcl;
 

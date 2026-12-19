@@ -3,15 +3,18 @@
 # sgcl::crypto::smime
 
 ```cpp
-#include "sgcl/crypto/smime.h"
+#include <sgcl/crypto/smime.h>
 
 namespace sgcl::crypto::smime {
-    vector<byte> sign(const slice<const byte>& entity, const x509::certificate& signer,
-                      const x509::signing_key& key, const cms::sign_options& o = {});
-    expected<cms::verified, error> verify(const slice<const byte>& message, const cms::verify_options& o) noexcept;
-    vector<byte> encrypt(const slice<const byte>& entity, const x509::chain& recipients,
+    expected<vector<byte>, error> sign(span<const byte> entity, const x509::certificate& signer,
+                                       const x509::signing_key& key,
+                                       const cms::sign_options& o = {});
+    expected<cms::verified, error> verify(span<const byte> message,
+                                          const cms::verify_options& o) noexcept;
+    vector<byte> encrypt(span<const byte> entity, const x509::chain& recipients,
                          const cms::encrypt_options& o = {});
-    expected<vector<byte>, error> decrypt(const slice<const byte>& message, const x509::certificate& recipient,
+    expected<vector<byte>, error> decrypt(span<const byte> message,
+                                          const x509::certificate& recipient,
                                           const x509::signing_key& key) noexcept;
 }
 ```
@@ -45,9 +48,9 @@ and [verified](smime-verify.md) and [decrypted](smime-decrypt.md) back. What Thu
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/crypto/smime.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/crypto/smime.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -57,13 +60,14 @@ int main() {
     crypto::x509::certificate_template ct;
     ct.common_name = "Example CA";
     ct.is_ca = true;
-    auto ca = crypto::x509::create_certificate(ct, ca_key);
+    auto ca = crypto::x509::create_certificate(ct, ca_key).value();
     auto key = crypto::p256::private_key::generate();
     crypto::x509::certificate_template lt;
     lt.common_name = "alice";
     lt.email_addresses = {"alice@example.test"};
     lt.ext_key_usages = {crypto::x509::ext_key_usage::email_protection};
-    auto alice = crypto::x509::create_certificate(lt, key.public_key().to_pkix_der(), ca, ca_key);
+    auto alice = crypto::x509::create_certificate(lt, key.public_key().to_pkix_der(), ca,
+                                                  ca_key).value();
     crypto::cms::verify_options trust;
     trust.chain.roots = crypto::x509::certificate_pool();
     trust.chain.roots->add(ca);
@@ -73,7 +77,8 @@ int main() {
     to.push_back(alice);
 
     // signed, then sealed; opened, then verified
-    auto mail = crypto::smime::encrypt(crypto::smime::sign(entity, alice, key), to);
+    auto signed_mail = crypto::smime::sign(entity.as_span(), alice, key).value();
+    auto mail = crypto::smime::encrypt(signed_mail, to);
     auto opened = crypto::smime::decrypt(mail, alice, key).value();
     auto v = crypto::smime::verify(opened, trust).value();
     println("{}", string(v.content) == entity);

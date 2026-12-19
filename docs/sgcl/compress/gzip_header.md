@@ -3,7 +3,7 @@
 # sgcl::compress::gzip_header
 
 ```cpp
-#include "sgcl/compress/gzip.h"   // or "sgcl/compress.h"
+#include <sgcl/compress/gzip.h>   // or <sgcl/compress.h>
 
 namespace sgcl::compress {
     struct gzip_header {
@@ -21,7 +21,7 @@ namespace sgcl::compress {
 }
 ```
 
-**Requires [rooted](../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::compress::gzip_header` is the header of a gzip member (RFC 1952, 2.3): every field optional. The
 [writer](gzip-writer/README.md) and [compress](gzip/compress.md) write the one of their [options](gzip-options.md) before the
@@ -42,8 +42,10 @@ data; the [reader](gzip-reader/README.md) reads each member's ([header](gzip-rea
   `errc::invalid_argument`, as Go does; the message of either says which field and what is wrong.
 - `modified` is written as Unix seconds: one before 1970 or past 2106 is written as 0, which the format reads as "not
   known", and a header read with 0 there has `nullopt`. Read, it is a time in UTC.
-- A header of a stream read is at most 1 MiB with its name, comment and extra field: more is `errc::too_large`. A
-  header CRC-16, when the stream has one, is checked (`errc::checksum`); the writer writes none.
+- A header read, by a [reader](gzip-reader/README.md) or by [decompress](gzip/decompress.md), is at most 1 MiB with
+  its name, comment and extra field: a name or a comment that ends past it is `errc::too_large` ("gzip: header
+  longer than 1 MiB"), the search for its end stopping there. A header CRC-16, when the stream has one, is checked
+  (`errc::checksum`); the writer writes none.
 - The byte of the extra flags is the level's hint, written from the level of the options (2 for 9, 4 for 1), not a
   field of the header.
 
@@ -60,9 +62,9 @@ data; the [reader](gzip-reader/README.md) reads each member's ([header](gzip-rea
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
-#include "sgcl/time.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 

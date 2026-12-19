@@ -5,23 +5,30 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/aliases.h"
-#include "../core/expected.h"
-#include "../core/string.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API, SGCL_TYPE_VISIBLE
+
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/core/string.h>
+#include <sgcl/core/family.h>
 
 #include <cerrno>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <system_error>
+#include <type_traits>
+#include <utility>
 
-namespace sgcl::io {
+namespace sgcl::inline v1::io {
     // The failures of io that no errno names: the end of a stream part way
     // through what was required (read_full), a stream closed by the program
     // (a read after close()), an invalid path or pattern, a line past
     // the bound a buffered reader was given. They form the io category
     // beside the system one; every error of the module is a
     // std::error_code of either category.
-    enum class errc {
+    enum class SGCL_TYPE_VISIBLE errc {
         unexpected_eof = 1,
         closed,
         invalid_path,
@@ -35,7 +42,10 @@ namespace sgcl::io {
         insecure_path,    // a name that would leave its directory once joined to it (path::under), as Go's ErrInsecurePath
         invalid_argument, // flags: a command line the flags do not take (the text as Go's flag package writes it, in the path)
         help_requested,   // flags: -h or -help asked for the usage (Go's flag.ErrHelp)
-        library           // open_library, library::symbol: the dynamic loader refused (its text in the error's path)
+        library,          // open_library, library::symbol: the dynamic loader refused (its text in the error's path)
+        unknown_user,     // lookup_user, current_user: no account of the name or the id (Go's UnknownUserError)
+        unknown_group,    // lookup_group: no group of the name or the id (Go's UnknownGroupError)
+        limit_exceeded    // a limit the program set or the library keeps passed (read_text_files' max_files, max_bytes; DESIGN 1034)
     };
 
     namespace detail {
@@ -46,32 +56,11 @@ namespace sgcl::io {
                 return "io";
             }
 
-            std::string message(int c) const noexcept override {
-                switch (static_cast<errc>(c)) {
-                    case errc::unexpected_eof: return "unexpected end of stream";
-                    case errc::closed: return "stream closed";
-                    case errc::invalid_path: return "invalid path";
-                    case errc::invalid_pattern: return "invalid pattern";
-                    case errc::line_too_long: return "line too long";
-                    case errc::not_found: return "executable file not found in PATH";
-                    case errc::exit_status: return "the process ended with a failure status";
-                    case errc::process_done: return "process already finished";
-                    case errc::wait_delay: return "wait delay expired";
-                    case errc::unsupported: return "descriptor number past the reactor's table";
-                    case errc::insecure_path: return "insecure path";
-                    case errc::invalid_argument: return "invalid command line";
-                    case errc::help_requested: return "help requested";
-                    case errc::library: return "dynamic library error";
-                }
-                return "unknown io error";
-            }
+            SGCL_API std::string message(int c) const noexcept override;
         };
     }
 
-    inline const std::error_category& category() noexcept {
-        static const detail::IoCategory instance;
-        return instance;
-    }
+    SGCL_API const std::error_category& category() noexcept;
 
     inline error_code make_error_code(errc e) noexcept {
         return error_code(static_cast<int>(e), category());
@@ -81,7 +70,7 @@ namespace sgcl::io {
 template<>
 struct std::is_error_code_enum<sgcl::io::errc> : std::true_type {};
 
-namespace sgcl::io {
+namespace sgcl::inline v1::io {
     // What an operation of io reports when it fails: the code (errno or
     // errc, in its category), the operation ("open", "read", "mkdir") and
     // the path or the description of the stream it was on, so that
@@ -101,17 +90,12 @@ namespace sgcl::io {
     // so that an expected<T, error> on the paths of every read and write
     // grew by nothing (a fifth word added a store to read_byte's return). A
     // count past 32 bits is held as UINT32_MAX.
-    class error {
+    class SGCL_TYPE_VISIBLE error {
     public:
+        using families = sgcl::families<sgcl::family::error>;
         error() noexcept = default;
 
-        SGCL_INLINE_HOT error(error_code code, const string& op, const string& path = {}, size_t count = 0) noexcept
-        : _value(code.value())
-        , _count(count < UINT32_MAX ? static_cast<uint32_t>(count) : UINT32_MAX)
-        , _category(&code.category())
-        , _op(op)
-        , _path(path) {
-        }
+        SGCL_API error(error_code code, const string& op, const string& path = {}, size_t count = 0) noexcept;
 
         SGCL_INLINE_HOT error(errc e, const string& op, const string& path = {}, size_t count = 0) noexcept
         : error(make_error_code(e), op, path, count) {
@@ -133,20 +117,7 @@ namespace sgcl::io {
             return _count;
         }
 
-        string message() const noexcept {
-            std::string m(_op.data(), _op.size());
-            if (!_path.empty()) {
-                if (!m.empty()) {
-                    m += ' ';
-                }
-                m.append(_path.data(), _path.size());
-            }
-            if (!m.empty()) {
-                m += ": ";
-            }
-            m += _category->message(_value);
-            return string(m);
-        }
+        SGCL_API string message() const noexcept;
 
         SGCL_INLINE_HOT bool is_not_found() const noexcept {
             return _is(std::errc::no_such_file_or_directory) || code() == errc::not_found;

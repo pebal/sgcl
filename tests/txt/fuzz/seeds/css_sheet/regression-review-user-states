@@ -1,0 +1,1 @@
+input:invalid{color:red}.a:not(:invalid){border:0}p:placeholder-shown,p{x:y}

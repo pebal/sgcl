@@ -3,7 +3,7 @@
 # sgcl::net::acme::subproblem
 
 ```cpp
-#include "sgcl/net/acme/types.h"   // or "sgcl/net/acme.h"
+#include <sgcl/net/acme/types.h>   // or <sgcl/net/acme.h>
 
 namespace sgcl::net::acme {
     struct subproblem {
@@ -14,7 +14,7 @@ namespace sgcl::net::acme {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 One error of a compound problem (RFC 8555 §6.7.1): what failed for one identifier of an order of several. The client
 puts every subproblem's detail, with its identifier, into the text of the error it makes of a problem.
@@ -30,8 +30,8 @@ puts every subproblem's detail, with its identifier, into the text of the error 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/acme.h"
+#include <sgcl/io.h>
+#include <sgcl/net/acme.h>
 
 using namespace sgcl;
 

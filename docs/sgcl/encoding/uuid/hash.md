@@ -7,7 +7,8 @@ size_t hash() const noexcept;
 ```
 
 A hash of the sixteen bytes, what `std::hash<encoding::uuid>` gives: a `uuid` is a key of a
-[map](../../core/map/README.md) or a [set](../../core/set/README.md).
+[map](../../core/map/README.md) or a [set](../../core/set/README.md). The hash is not keyed: for uuids a peer chooses,
+give the map a keyed hash, so that colliding keys cannot be crafted.
 
 ## Parameters
 
@@ -28,9 +29,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

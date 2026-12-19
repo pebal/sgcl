@@ -3,7 +3,7 @@
 # sgcl::math::mean
 
 ```cpp
-double mean(const slice<const double>& values);
+double mean(span<const double> values);
 ```
 
 The arithmetic mean of the values, from a sum with Neumaier's compensation divided by the count: within a unit or two of the last place of the exact mean, as Python's `statistics.fmean`, where a plain sum of a million values may lose several digits. A NaN among the values makes NaN. The header is `sgcl/math/statistics.h`; a [summary](summary.md) gives the mean with the other moments, one value at a time.
@@ -29,9 +29,9 @@ Linear.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 using namespace sgcl;
 

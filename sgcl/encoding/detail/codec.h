@@ -5,27 +5,37 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../error.h"
-#include "../../core/array.h"
-#include "../../core/vector.h"
-#include "../../core/aliases.h"
-#include "../../core/config.h"
-#include "../../core/detail/bytes.h"
-#include "../../core/detail/handle_word.h"
-#include "../../core/expected.h"
-#include "../../core/make_tracked.h"
-#include "../../core/slice.h"
-#include "../../core/string.h"
-#include "../../io/stream.h"
+#include <sgcl/async/coroutine.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/family.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/encoding/error.h>
+#include <sgcl/core/array.h>
+#include <sgcl/core/vector.h>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/bytes.h>
+#include <sgcl/core/detail/handle_word.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/core/make_tracked.h>
+#include <sgcl/core/slice.h>
+#include <sgcl/core/string.h>
+#include <sgcl/io/detail/bind.h>
+#include <sgcl/io/error.h>
+#include <sgcl/io/family.h>
+#include <sgcl/encoding/detail/refill.h>
+#include <sgcl/io/mixin/reader.h>
+#include <sgcl/io/mixin/writer.h>
+#include <sgcl/io/reader.h>
+#include <sgcl/io/writer.h>
 
 #include <algorithm>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
-#include <stdexcept>
-#include <string>
+#include <utility>
 
-namespace sgcl::encoding::detail {
+namespace sgcl::inline v1::encoding::detail {
     using namespace sgcl::detail;
     // What the byte codecs (base64, base32, hex, ascii85) share: the whole
     // text in and out, a caller's buffer in and out, and a stream each
@@ -79,7 +89,7 @@ namespace sgcl::encoding::detail {
     // Into a caller's buffer, which holds encode_bound(n): the characters
     // written
     template<class Codec>
-    size_t encode_into(const Codec& c, const slice<char>& out, const uint8_t* p, size_t n) {
+    size_t encode_into(const Codec& c, span<char> out, const uint8_t* p, size_t n) {
         size_t bound = c.encode_bound(n);
         if (out.size() < bound) {
             throw length_error("sgcl: the buffer is smaller than the encoding");
@@ -116,7 +126,7 @@ namespace sgcl::encoding::detail {
     }
 
     template<class Codec>
-    expected<vector<byte>, error> decode_text(const Codec& c, const string& text) noexcept {
+    expected<vector<byte>, error> decode_text(const Codec& c, string_view text) noexcept {
         vector<byte> out;
         out.resize(c.decode_bound(text.data(), text.size()));
         auto r = decode_into(c, text.data(), text.size(), reinterpret_cast<uint8_t*>(out.data()), out.size());
@@ -128,7 +138,7 @@ namespace sgcl::encoding::detail {
     }
 
     template<class Codec>
-    SGCL_INLINE_HOT expected<size_t, error> decode_to(const Codec& c, const slice<byte>& out, const char* p, size_t n) {
+    SGCL_INLINE_HOT expected<size_t, error> decode_to(const Codec& c, span<byte> out, const char* p, size_t n) {
         if (out.size() < c.decode_bound(p, n)) {
             throw length_error("sgcl: the buffer is smaller than the most the text decodes to");
         }
@@ -136,7 +146,7 @@ namespace sgcl::encoding::detail {
     }
 
     template<class Codec>
-    SGCL_INLINE_HOT expected<size_t, error> decode_to(const Codec& c, const slice<byte>& out, const string& text) {
+    SGCL_INLINE_HOT expected<size_t, error> decode_to(const Codec& c, span<byte> out, const string& text) {
         return decode_to(c, out, text.data(), text.size());
     }
 
@@ -154,6 +164,8 @@ namespace sgcl::encoding::detail {
     class CodecWriter
     : public io::mixin::writer<CodecWriter<Codec>> {
     public:
+        using families = sgcl::families<io::family::writer>;
+
         using io::mixin::writer<CodecWriter<Codec>>::write;
         using io::mixin::writer<CodecWriter<Codec>>::async_write;
 
@@ -161,7 +173,7 @@ namespace sgcl::encoding::detail {
         : _codec(codec), _out(out), _block(make_tracked<CodecBlock>()) {
         }
 
-        expected<size_t, io::error> write(const slice<const byte>& data) {
+        expected<size_t, io::error> write(span<const byte> data) {
             if (_error) {
                 return io::detail::fail(*_error);
             }
@@ -175,7 +187,7 @@ namespace sgcl::encoding::detail {
                 if (n == 0) {
                     return data.size();
                 }
-                auto w = _out.write(_chunk(n));
+                auto w = _out.write(_span(n));
                 if (!w) {
                     _error = w.error();
                     return io::detail::fail(w);
@@ -214,7 +226,7 @@ namespace sgcl::encoding::detail {
             _closed = true;
             size_t n = _final();
             if (n) {
-                auto w = _out.write(_chunk(n));
+                auto w = _out.write(_span(n));
                 if (!w) {
                     _error = w.error();
                     return io::detail::fail(w);
@@ -251,6 +263,11 @@ namespace sgcl::encoding::detail {
 
         SGCL_INLINE_HOT slice<const byte> _chunk(size_t n) const noexcept {
             return slice<const byte>(_block, _block->data(), n);
+        }
+
+        // The same for a synchronous write, which keeps nothing of it
+        SGCL_INLINE_HOT span<const byte> _span(size_t n) const noexcept {
+            return span<const byte>(_block->data(), n);
         }
 
         // The characters of the carry and of the input from p that fit the
@@ -308,11 +325,13 @@ namespace sgcl::encoding::detail {
     class CodecReader
     : public io::mixin::reader<CodecReader<Codec>> {
     public:
+        using families = sgcl::families<io::family::reader>;
+
         SGCL_INLINE_HOT CodecReader(const Codec& codec, const io::reader& in) noexcept
         : _codec(codec), _in(in), _block(make_tracked<CodecBlock>()) {
         }
 
-        expected<size_t, io::error> read(const slice<byte>& buffer) {
+        expected<size_t, io::error> read(span<byte> buffer) {
             if (buffer.empty()) {
                 return 0;
             }
@@ -320,7 +339,7 @@ namespace sgcl::encoding::detail {
                 if (auto r = _step(buffer)) {
                     return std::move(*r);
                 }
-                _received(_in.read(_room()));
+                _received(refill(_in, _room()));   // over a bouncing source, its async_read on the block itself
             }
         }
 
@@ -354,7 +373,7 @@ namespace sgcl::encoding::detail {
             return io::detail::fail(to_io_error(*_error, _codec.name()));
         }
 
-        SGCL_INLINE_HOT size_t _hand_out(const slice<byte>& buffer) noexcept {
+        SGCL_INLINE_HOT size_t _hand_out(span<byte> buffer) noexcept {
             size_t n = std::min(buffer.size(), size_t(_pending_end - _pending_begin));
             copy_bytes(buffer.data(), _pending + _pending_begin, n);
             _pending_begin += uint8_t(n);
@@ -363,7 +382,7 @@ namespace sgcl::encoding::detail {
 
         // One step: the bytes the block holds decoded into the buffer, or
         // nullopt when more text is needed
-        optional<expected<size_t, io::error>> _step(const slice<byte>& buffer) noexcept {
+        optional<expected<size_t, io::error>> _step(span<byte> buffer) noexcept {
             if (_pending_begin < _pending_end) {
                 return expected<size_t, io::error>(_hand_out(buffer));
             }
@@ -456,8 +475,11 @@ namespace sgcl::encoding::detail {
     // dumper): one tracked word to the state (CodecWriter, CodecReader,
     // HexDumperState), copied and passed by value, the copies sharing one
     // stream. Made by the library alone, the state with the handle; a
-    // default-constructed handle holds none (`!h`), and an operation on it
-    // is a contract violation. A stream made of one (io::writer(h),
+    // default-constructed handle holds none (`!h`): every operation on it
+    // but operator bool and == throws std::logic_error at the call, an
+    // async form before a task is made, through the one test of the word
+    // in _get() (io::detail::EmptyHandle names each type; DESIGN 782). A
+    // stream made of one (io::writer(h),
     // io::copy) binds the state, not the handle (io/stream.h: IsStreamHandle).
     // Each public type derives from one of these two and adds nothing,
     // so that its layout is the word's (req::handle).
@@ -465,16 +487,18 @@ namespace sgcl::encoding::detail {
     class WriterHandle
     : public io::mixin::writer<Derived> {
     public:
+        using families = sgcl::families<io::family::closer, io::family::writer>;
+
         using io::mixin::writer<Derived>::write;
         using io::mixin::writer<Derived>::async_write;
 
         WriterHandle() noexcept = default;
 
-        SGCL_INLINE_HOT expected<size_t, io::error> write(const slice<const byte>& data) const {
+        SGCL_INLINE_HOT expected<size_t, io::error> write(span<const byte> data) const {
             return _get().write(data);
         }
 
-        SGCL_INLINE_HOT async::task<expected<size_t, io::error>> async_write(const slice<const byte>& data) const noexcept {
+        SGCL_INLINE_HOT async::task<expected<size_t, io::error>> async_write(const slice<const byte>& data) const {
             return _get().async_write(data);
         }
 
@@ -484,11 +508,11 @@ namespace sgcl::encoding::detail {
             return _get().close();
         }
 
-        SGCL_INLINE_HOT async::task<expected<void, io::error>> async_close() const noexcept {
+        SGCL_INLINE_HOT async::task<expected<void, io::error>> async_close() const {
             return _get().async_close();
         }
 
-        SGCL_INLINE_HOT bool is_closed() const noexcept {
+        SGCL_INLINE_HOT bool is_closed() const {
             return _get().is_closed();
         }
 
@@ -524,9 +548,8 @@ namespace sgcl::encoding::detail {
             return _s;
         }
 
-        SGCL_INLINE_HOT State& _get() const noexcept {
-            assert(_s && "an empty encoding stream: made by encoder_to or dumper_to");
-            return *_s;
+        SGCL_INLINE_HOT State& _get() const {
+            return *io::detail::held(_s, io::detail::EmptyHandle<Derived>::name);
         }
 
         SGCL_INLINE_HOT const tracked_ptr<State>& _stream_state() const noexcept {
@@ -540,18 +563,20 @@ namespace sgcl::encoding::detail {
     class ReaderHandle
     : public io::mixin::reader<Derived> {
     public:
+        using families = sgcl::families<io::family::reader>;
+
         ReaderHandle() noexcept = default;
 
-        SGCL_INLINE_HOT expected<size_t, io::error> read(const slice<byte>& buffer) const {
+        SGCL_INLINE_HOT expected<size_t, io::error> read(span<byte> buffer) const {
             return _get().read(buffer);
         }
 
-        SGCL_INLINE_HOT async::task<expected<size_t, io::error>> async_read(const slice<byte>& buffer) const noexcept {
+        SGCL_INLINE_HOT async::task<expected<size_t, io::error>> async_read(const slice<byte>& buffer) const {
             return _get().async_read(buffer);
         }
 
         // Where the text went wrong, or why the reader under it failed
-        SGCL_INLINE_HOT const optional<error>& last_error() const noexcept {
+        SGCL_INLINE_HOT const optional<error>& last_error() const {
             return _get().last_error();
         }
 
@@ -584,9 +609,8 @@ namespace sgcl::encoding::detail {
             return _s;
         }
 
-        SGCL_INLINE_HOT State& _get() const noexcept {
-            assert(_s && "an empty encoding stream: made by decoder_from");
-            return *_s;
+        SGCL_INLINE_HOT State& _get() const {
+            return *io::detail::held(_s, io::detail::EmptyHandle<Derived>::name);
         }
 
         SGCL_INLINE_HOT const tracked_ptr<State>& _stream_state() const noexcept {

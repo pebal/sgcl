@@ -3,10 +3,10 @@
 # sgcl::net::http::test_request
 
 ```cpp
-#include "sgcl/net/http/test.h"   // or "sgcl/net/http.h"
+#include <sgcl/net/http/test.h>   // or <sgcl/net/http.h>
 
 namespace sgcl::net::http {
-    request test_request(const string& method, const string& target, const string& body = string());
+    request test_request(const string& method, const string& target, string_view body = {});
 }
 ```
 
@@ -18,7 +18,8 @@ from `192.0.2.1:1234` (TEST-NET-1, as Go's), with a `Host` field; its body is re
 [text](request/text.md), [bytes](request/bytes.md) and [body](request/body.md) as a received one is, once, with
 its Content-Length (and a `Content-Length` field) when it is not empty. Its [stop](request/stop.md) is a token
 never stopped; [tls](request/tls.md) is `nullopt`, whatever the scheme of the target. Fields are added to it with
-[set_header](request/set_header.md).
+[set_header](request/set_header.md). The body is only read, a [string_view](../../core/aliases.md), which every text
+converts to, and copied into the request as it is made; the method and the target are kept, as `const string&`.
 
 ## Parameters
 
@@ -43,8 +44,8 @@ Linear in the lengths of the target and the body.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 

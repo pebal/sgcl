@@ -3,7 +3,7 @@
 # sgcl::io::path::dir
 
 ```cpp
-string dir(const string& path) noexcept;
+string dir(string_view path) noexcept;
 ```
 
 Returns everything but the last element of `path`, [cleaned](clean.md), Go's `filepath.Dir`: the text up to the last
@@ -31,7 +31,7 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -3,17 +3,19 @@
 # sgcl::async::wait_group
 
 ```cpp
-#include "sgcl/async/wait_group.h"   // or "sgcl/async.h"
+#include <sgcl/async/wait_group.h>   // or <sgcl/async.h>
 
 namespace sgcl::async {
     class wait_group {
     public:
+        using families = sgcl::families<family::completion>;
+
         friend bool operator==(const wait_group& a, const wait_group& b) noexcept;
     };
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::async::wait_group` counts work down to zero: [add](add.md) counts the work, [done](done.md)
 counts it off, and the wait waits for the count to reach zero; Go's `sync.WaitGroup`, Java's `CountDownLatch` that
@@ -36,6 +38,10 @@ it starts, with their exceptions and their cancellation.
   racing with a wait is a misuse. So is a `done` without its `add`, which nothing detects.
 - `add(-n)` takes *n* off, as `done()` takes one: a count brought to zero releases the waiters, Go's `Add(-n)`.
 - `wait()` is a thread's: a task on a worker writes `co_await g` ([README: The rules](../README.md#the-rules), 1).
+- In a destructor the collector runs (a member of garbage, a local of an abandoned task), on a group that dies in the
+  same sweep, every operation touches nothing of its state and wakes no one: `add` and `done()` do nothing, `count()`
+  gives 0, and `wait()` and a select's case are over at once, as for a group done ([the rules of
+  core](../../core/README.md#the-rules), rule 5).
 
 ## Member functions
 
@@ -79,9 +85,9 @@ it starts, with their exceptions and their cancellation.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -136,3 +142,4 @@ Output:
 - [mutex](../mutex/README.md), [semaphore](../semaphore/README.md), [once](../once/README.md): the rest of the family
 - [channel](../channel/README.md): what it is made of; [select](../select.md): its case
 - [README: Handles](../README.md#handles)
+- [family::completion](../family/completion.md): the family it declares

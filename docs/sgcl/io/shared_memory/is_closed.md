@@ -3,7 +3,7 @@
 # sgcl::io::shared_memory::is_closed
 
 ```cpp
-bool is_closed() const noexcept;
+bool is_closed() const;
 ```
 
 Checks whether the region was [closed](close.md), through this handle or any copy of it: the copies are one region.
@@ -23,23 +23,23 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::shared_memory::remove("sgcl-example-closed");
+    io::shared_memory::remove("sgcl-example-closed");
     io::shared_memory made = io::shared_memory::create("sgcl-example-closed", 64);
     io::shared_memory copy = made;
     io::shared_memory opened = io::shared_memory::open("sgcl-example-closed");
-    (void)copy.close();
+    if (auto done = copy.close(); !done) println("{}", done.error().message());
     println("{} {}", made.is_closed(), opened.is_closed());
-    (void)io::shared_memory::remove("sgcl-example-closed");
+    io::shared_memory::remove("sgcl-example-closed");
 }
 ```
 

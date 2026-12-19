@@ -7,7 +7,7 @@
 // routing, the first the outermost; a filter, an around of the program's, a
 // middleware of the library), wrap() of one route, handler; cors by the
 // Fetch standard; recovery (a plain and a task handler's exception, the
-// program's answer, a response broken off after its head); request_log;
+// program's answer, a response broken off after its head); request_log (none for a hijacked exchange);
 // body_limit (a Content-Length and a chunked body past it); sessions in a
 // sealed cookie and in memory (values, renew, destroy, expiry, a key
 // rotated, a cookie tampered with, the head of a flushed response); csrf
@@ -15,9 +15,18 @@
 // case, synchronizer and double-submit tokens in a field and in a form).
 // Through a server on the loopback (HTTP/1.1 and h2c) and through a
 // response recorder.
-#include "tests/types.h"
-#include "tests/source_root.h"
-#include "sgcl/net/http/http.h"
+#include <tests/types.h>
+#include <tests/common/memory_meter.h>
+#include <tests/common/eventually.h>
+#include <tests/net/helper_process.h>
+#include <tests/common/temp_dir.h>
+#include <tests/source_root.h>
+#include <sgcl/net/http/http.h>
+#include <sgcl/slog.h>
+// the library's own states the test reads (DESIGN 571 point 2: src/, never installed)
+#include <src/net/http/request_state.h>
+#include <src/net/http/session_state.h>
+#include <src/net/http/detail/server_state.h>
 
 #include <atomic>
 #include <cstdio>
@@ -25,6 +34,7 @@
 #include <filesystem>
 #include <map>
 #include <mutex>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -107,10 +117,9 @@ namespace {
         return "<none>";
     }
 
+    // (30 s a net: eventually.h, RULES, tests under load)
     void wait_for(const slog::memory& kept, size_t n) {
-        for (int i = 0; i < 2000 && kept.size() < n; ++i) {
-            std::this_thread::sleep_for(1ms);
-        }
+        (void)test_wait::eventually([&] { return kept.size() >= n; });
     }
 
     // The value of a Set-Cookie of the name, "" when none; its attributes in `attrs`
@@ -254,6 +263,215 @@ TEST(HttpMiddleware_Tests, OverH2cAndThroughARecorder) {
     EXPECT_EQ(text(rec.fields.get("X-Mw")), "yes");
 }
 
+// --- a rewrite: set_url in a middleware of use() reroutes --------------------------------------
+
+TEST(HttpMiddleware_Tests, ARewriteReroutes) {
+    http::server s;
+    s.use([](http::request& r, http::response_writer&) {
+        const std::string path = text(r.url().path());
+        if (path.rfind("/old/", 0) == 0) {
+            r.set_url(r.url().with_path(sgcl::string("/new/" + path.substr(5)))->to_string());
+        }
+        return true;
+    });
+    s.route("GET /old/{name}", [](http::request r, http::response_writer w) { w.write("old " + r.path_value("name")); });
+    s.route("GET /new/{name}", [](http::request r, http::response_writer w) { w.write("new " + r.path_value("name")); });
+    Running run(s);
+    http::client c;
+    auto res = c.get(run.url("/old/x"));
+    ASSERT_TRUE(res);
+    EXPECT_EQ(res->status(), 200);
+    EXPECT_EQ(*res->text(), "new x");
+}
+
+namespace {
+    // A server whose first use() rewrites the paths of a table, the second
+    // counts the requests; request_log outermost, into `kept`
+    http::server rewriting(const slog::memory& kept, tracked_ptr<std::atomic<int>> runs) {
+        http::server s;
+        s.use(http::request_log(slog::logger(kept)));
+        s.use([runs](http::request& r, http::response_writer&) {
+            runs->fetch_add(1);
+            const std::string path = text(r.url().path());
+            static const std::pair<const char*, const char*> table[] = {
+                {"/to-missing", "/missing"}, {"/to-post", "/post-only"}, {"/same", "/same"}, {"/to-dir", "/dir"},
+            };
+            if (path.rfind("/old/", 0) == 0) {
+                r.set_url(r.url().with_path(sgcl::string("/new/" + path.substr(5)))->to_string());
+            } else if (path == "/to-host") {
+                r.set_url("http://a.example/hosted");
+            } else if (path == "/bad") {
+                r.set_url("not a url");
+            } else {
+                for (auto& [from, to] : table) {
+                    if (path == from) {
+                        r.set_url(r.url().with_path(to)->to_string());
+                    }
+                }
+            }
+            return true;
+        });
+        s.route("GET /old/{name}", [](http::request r, http::response_writer w) { w.write("old " + r.path_value("name")); });
+        s.route("GET /new/{name}", [](http::request r, http::response_writer w) {
+            w.write("new " + r.path_value("name") + " " + r.url().request_target());
+        });
+        s.route("GET /to-missing", [](http::request, http::response_writer w) { w.write("not rerouted"); });
+        s.route("POST /post-only", [](http::request, http::response_writer w) { w.write("posted"); });
+        s.route("GET /same", [](http::request r, http::response_writer w) { w.write("same " + r.url().path()); });
+        s.route("GET /dir/", [](http::request, http::response_writer w) { w.write("dir"); });
+        s.route("GET a.example/hosted", [](http::request r, http::response_writer w) { w.write("hosted " + r.url().host()); });
+        s.route("GET /plain", [](http::request, http::response_writer w) { w.write("plain"); });
+        return s;
+    }
+}
+
+TEST(HttpMiddleware_Tests, ARewriteReroutesOverHttp1H2AndARecorder) {
+    for (bool h2 : {false, true}) {
+        SCOPED_TRACE(h2 ? "h2c" : "HTTP/1.1");
+        slog::memory kept;
+        tracked_ptr runs = make_tracked<std::atomic<int>>(0);
+        http::server s = rewriting(kept, runs);
+        s.h2c = h2;
+        Running run(s);
+        http::client c;
+        c.h2c = h2;
+        // the new route's handler, its path values and the query kept
+        auto moved = c.get(run.url("/old/x?q=1"));
+        ASSERT_TRUE(moved);
+        EXPECT_EQ(moved->proto(), h2 ? "HTTP/2.0" : "HTTP/1.1");
+        EXPECT_EQ(*moved->text(), "new x /new/x?q=1");
+        // HEAD falls back to the new path's GET route
+        auto head = send(c, "HEAD", run.url("/old/y"));
+        ASSERT_TRUE(head);
+        EXPECT_EQ(head->status(), 200);
+        EXPECT_EQ(*head->text(), "");
+        // 404 and 405 of the rewritten path, not of the one sent
+        auto missing = c.get(run.url("/to-missing"));
+        ASSERT_TRUE(missing);
+        EXPECT_EQ(missing->status(), 404);
+        (void)missing->text();
+        auto wrong = c.get(run.url("/to-post"));
+        ASSERT_TRUE(wrong);
+        EXPECT_EQ(wrong->status(), 405);
+        EXPECT_EQ(wrong->header("Allow"), "POST");
+        (void)wrong->text();
+        auto posted = send(c, "POST", run.url("/to-post"), {}, "b");
+        ASSERT_TRUE(posted);
+        EXPECT_EQ(*posted->text(), "posted");
+        // the router's redirect of the rewritten path, the query kept
+        http::client once;
+        once.h2c = h2;
+        once.follow_redirects = false;
+        auto dir = once.get(run.url("/to-dir?q=2"));
+        ASSERT_TRUE(dir);
+        EXPECT_EQ(dir->status(), 307);
+        EXPECT_EQ(dir->header("Location"), "/dir/?q=2");
+        (void)dir->text();
+        // a rewrite to itself: routed once, the middlewares run once
+        const int before = runs->load();
+        auto same = c.get(run.url("/same"));
+        ASSERT_TRUE(same);
+        EXPECT_EQ(*same->text(), "same /same");
+        EXPECT_EQ(runs->load(), before + 1);
+        // a rewrite to another host: the host's routes
+        auto hosted = c.get(run.url("/to-host"));
+        ASSERT_TRUE(hosted);
+        EXPECT_EQ(*hosted->text(), "hosted a.example");
+        // a URL that does not parse: 500, never another route
+        auto bad = c.get(run.url("/bad"));
+        ASSERT_TRUE(bad);
+        EXPECT_EQ(bad->status(), 500);
+        (void)bad->text();
+        // no rewrite: the head's route as before
+        auto plain = c.get(run.url("/plain"));
+        ASSERT_TRUE(plain);
+        EXPECT_EQ(*plain->text(), "plain");
+        // request_log records the path the client sent
+        wait_for(kept, 10);
+        auto records = kept.records();
+        ASSERT_EQ(records.size(), 10u);
+        auto status_of = [&](const std::string& path) {
+            for (auto& r : records) {
+                if (text_of(r, "path") == path) {
+                    return text_of(r, "status");
+                }
+            }
+            return std::string("<no record>");
+        };
+        EXPECT_EQ(status_of("/old/x"), "200");
+        EXPECT_EQ(status_of("/to-missing"), "404");
+        EXPECT_EQ(status_of("/bad"), "500");
+        EXPECT_EQ(status_of("/new/x"), "<no record>");
+    }
+    // the recorder runs the chain as the server does
+    slog::memory kept;
+    http::server s = rewriting(kept, make_tracked<std::atomic<int>>(0));
+    auto moved = record(s, "GET", "/old/z?q=3");
+    EXPECT_EQ(moved.status, 200);
+    EXPECT_EQ(moved.body, "new z /new/z?q=3");
+    EXPECT_EQ(record(s, "GET", "/to-missing").status, 404);
+    EXPECT_EQ(record(s, "GET", "/to-post").status, 405);
+    EXPECT_EQ(record(s, "GET", "/bad").status, 500);
+    EXPECT_EQ(record(s, "GET", "/plain").body, "plain");
+}
+
+TEST(HttpMiddleware_Tests, ARewriteAfterTheRoutingDoesNotReroute) {
+    // in a route's handler the route is chosen already: what it calls sees the new URL
+    http::server s;
+    http::handler inner = [](http::request r, http::response_writer w) { w.write("w " + r.url().path()); };
+    s.route("GET /w", [inner](http::request r, http::response_writer w) -> async::task<> {
+        r.set_url(r.url().with_path("/elsewhere")->to_string());
+        co_await inner(r, w);
+    });
+    s.route("GET /elsewhere", [](http::request, http::response_writer w) { w.write("elsewhere"); });
+    EXPECT_EQ(record(s, "GET", "/w").body, "w /elsewhere");
+}
+
+TEST(HttpMiddleware_Tests, ARewriteBeforeAFileServerAndAProxy) {
+    const auto root = sgcl_test::temp_root() / ("sgcl_rewrite_" + std::to_string(::getpid()));
+    std::filesystem::remove_all(root);
+    std::filesystem::create_directories(root / "v2");
+    std::FILE* f = std::fopen((root / "v2/a.txt").string().c_str(), "wb");
+    ASSERT_NE(f, nullptr);
+    std::fputs("version two\n", f);
+    std::fclose(f);
+
+    http::server backend;
+    backend.route("/", [](http::request r, http::response_writer w) { w.write("backend " + r.url().request_target()); });
+    Running back(backend);
+
+    http::server s;
+    s.use([](http::request& r, http::response_writer&) {
+        const std::string path = text(r.url().path());
+        if (path.rfind("/static/", 0) == 0) {
+            r.set_url(r.url().with_path(sgcl::string("/files/v2/" + path.substr(8)))->to_string());
+        } else if (path.rfind("/api/v1/", 0) == 0) {
+            r.set_url(r.url().with_path(sgcl::string("/proxy/v2/" + path.substr(8)))->to_string());
+        }
+        return true;
+    });
+    s.route("GET /files/{path...}", http::file_server(sgcl::string(root.string())));
+    s.route("/proxy/", http::reverse_proxy(back.url("")));
+    Running run(s);
+    http::client c;
+    auto file = c.get(run.url("/static/a.txt"));
+    ASSERT_TRUE(file);
+    EXPECT_EQ(file->status(), 200);
+    EXPECT_EQ(*file->text(), "version two\n");
+    auto none = c.get(run.url("/static/b.txt"));
+    ASSERT_TRUE(none);
+    EXPECT_EQ(none->status(), 404);
+    (void)none->text();
+    // the proxy forwards the rewritten path and the query
+    auto proxied = c.get(run.url("/api/v1/items?q=1"));
+    ASSERT_TRUE(proxied);
+    EXPECT_EQ(*proxied->text(), "backend /proxy/v2/items?q=1");
+    auto direct = c.get(run.url("/proxy/x"));
+    ASSERT_TRUE(direct);
+    EXPECT_EQ(*direct->text(), "backend /proxy/x");
+    std::filesystem::remove_all(root);
+}
+
 // --- cors ------------------------------------------------------------------------------------
 
 TEST(HttpCors_Tests, ActualRequests) {
@@ -287,14 +505,22 @@ TEST(HttpCors_Tests, ActualRequests) {
     auto null_any = record(any, "GET", "/r", {{"Origin", "null"}});
     EXPECT_FALSE(null_any.fields.contains("Access-Control-Allow-Origin"));   // * is every origin but the opaque one
 
+    // credentials with "*": every site would read the answers made with the
+    // user's cookies; refused. Named origins or a
+    // predicate are taken, and the origin is echoed, never *
+    EXPECT_THROW(http::cors({.credentials = true}), std::invalid_argument);
+    EXPECT_THROW(http::cors({.origins = {sgcl::string("https://a.example"), sgcl::string("*")}, .credentials = true}), std::invalid_argument);
     http::server creds;
-    creds.use(http::cors({.credentials = true}));
+    creds.use(http::cors({.allow_origin = [](const sgcl::string& o) { return o.as_string_view().ends_with(".x.example"); }, .credentials = true}));
     creds.route("/r", [](http::request, http::response_writer w) { w.write("r"); });
-    auto echoed = record(creds, "GET", "/r", {{"Origin", "https://x.example"}});
-    EXPECT_EQ(text(echoed.fields.get("Access-Control-Allow-Origin")), "https://x.example");   // never * with credentials
+    auto echoed = record(creds, "GET", "/r", {{"Origin", "https://app.x.example"}});
+    EXPECT_EQ(text(echoed.fields.get("Access-Control-Allow-Origin")), "https://app.x.example");   // never * with credentials
+    EXPECT_EQ(text(echoed.fields.get("Access-Control-Allow-Credentials")), "true");
+    auto evil = record(creds, "GET", "/r", {{"Origin", "https://evil.example"}});
+    EXPECT_FALSE(evil.fields.contains("Access-Control-Allow-Origin"));
 
     http::server pred;
-    pred.use(http::cors({.allow_origin = [](const sgcl::string& o) { return o.view().ends_with(".corp.example"); }}));
+    pred.use(http::cors({.allow_origin = [](const sgcl::string& o) { return o.as_string_view().ends_with(".corp.example"); }}));
     pred.route("/r", [](http::request, http::response_writer w) { w.write("r"); });
     EXPECT_EQ(text(record(pred, "GET", "/r", {{"Origin", "https://app.corp.example"}}).fields.get("Access-Control-Allow-Origin")),
               "https://app.corp.example");
@@ -420,6 +646,38 @@ TEST(HttpRecovery_Tests, ThrownAndAnswered) {
     auto answered = record(own, "GET", "/x");
     EXPECT_EQ(answered.status, 503);
     EXPECT_EQ(answered.body, "sorry: boom");
+}
+
+TEST(HttpRecovery_Tests, ADefaultConstructedRecoveryLogsToTheDefaultLogger) {
+    // constructor (1): slog's default logger, read at each throw, and a 500;
+    // a recovery moved from is the same recovery (package 1274)
+    slog::memory kept;
+    const slog::logger before = slog::default_logger();
+    slog::set_default(slog::logger(kept));
+    http::recovery r;
+    http::recovery moved(std::move(r));
+    http::server s;
+    s.use(r);
+    s.route("GET /x", [](http::request, http::response_writer) { throw std::runtime_error("used"); });
+    auto used = record(s, "GET", "/x");
+    http::server t;
+    t.route("GET /y", r.wrap([](http::request, http::response_writer) { throw std::runtime_error("wrapped"); }));
+    t.route("GET /z", moved.wrap([](http::request, http::response_writer) { throw std::runtime_error("moved"); }));
+    auto wrapped = record(t, "GET", "/y");
+    auto by_moved = record(t, "GET", "/z");
+    wait_for(kept, 3);
+    slog::set_default(before);
+    EXPECT_EQ(used.status, 500);
+    EXPECT_EQ(used.body, "Internal Server Error\n");
+    EXPECT_EQ(wrapped.status, 500);
+    EXPECT_EQ(by_moved.status, 500);
+    auto records = kept.records();
+    ASSERT_EQ(records.size(), 3u);
+    EXPECT_EQ(records[0].level(), slog::level::error);
+    EXPECT_EQ(text_of(records[0], "path"), "/x");
+    EXPECT_EQ(text_of(records[0], "error"), "used");
+    EXPECT_EQ(text_of(records[1], "error"), "wrapped");
+    EXPECT_EQ(text_of(records[2], "error"), "moved");
 }
 
 // --- request_log -----------------------------------------------------------------------------
@@ -615,6 +873,260 @@ TEST(HttpSessions_Tests, InMemory) {
     EXPECT_EQ(record(s, "GET", "/me", {{"Cookie", "__Host-session=" + id2}}).body, " new");
 }
 
+namespace {
+    // A session's state seen from its handler, and where its id's bytes lay
+    struct SeenId {
+        tracked_ptr<http::detail::SessionState> state;
+        const char* at = nullptr;
+        size_t n = 0;
+        bool cleared = false;   // the id gone right after the call that ends its use
+    };
+
+    void look(SeenId& seen, const http::request& r) {
+        seen.state = http::detail::session_of(r);
+        const std::string_view v = seen.state->id.as_string_view();
+        seen.at = v.data();
+        seen.n = v.size();
+    }
+
+    // Whether the n bytes at p, where an id lay inside a state still held, are all zero
+    bool zeroed(const char* p, size_t n) {
+        const volatile char* v = p;
+        for (size_t i = 0; i < n; ++i) {
+            if (v[i] != 0) {
+                return false;
+            }
+        }
+        return true;
+    }
+}
+
+// The memory store's id is a bearer secret (RULES 3.17, DESIGN 973): the
+// session's copy is zeroed when its request has ended, when the session is
+// renewed and when it is destroyed, its bytes gone where they lay (22
+// characters: inside the state, which the test holds). On ba5e1bd5f the id
+// was a string that stayed until the collector took the state
+TEST(HttpSessions_Tests, TheIdIsZeroedWhenItsUseEnds) {
+    SeenId me, renewed, destroyed;
+    auto store = http::sessions::in_memory();
+    http::server s;
+    s.use(store);
+    s.route("POST /login", [](http::request r, http::response_writer w) {
+        http::session(r).set("user", "bob");
+        w.write("in");
+    });
+    s.route("GET /me", [&](http::request r, http::response_writer w) {
+        look(me, r);
+        w.write(http::session(r).get("user"));
+    });
+    s.route("POST /again", [&](http::request r, http::response_writer w) {
+        look(renewed, r);
+        http::session(r).renew();
+        renewed.cleared = renewed.state->id.empty();
+        w.write("again");
+    });
+    s.route("POST /logout", [&](http::request r, http::response_writer w) {
+        look(destroyed, r);
+        http::session(r).destroy();
+        destroyed.cleared = destroyed.state->id.empty();
+        w.write("out");
+    });
+    const std::string id = set_cookie(record(s, "POST", "/login").fields, "__Host-session");
+    ASSERT_EQ(id.size(), 22u);
+    // the request has ended: its session's copy zeroed
+    EXPECT_EQ(record(s, "GET", "/me", {{"Cookie", "__Host-session=" + id}}).body, "bob");
+    ASSERT_TRUE(me.state);
+    ASSERT_EQ(me.n, 22u);
+    EXPECT_TRUE(me.state->id.empty());
+    EXPECT_TRUE(zeroed(me.at, me.n));
+    // renewed: the old id zeroed by renew() itself, a new one sent
+    auto again = record(s, "POST", "/again", {{"Cookie", "__Host-session=" + id}});
+    ASSERT_EQ(renewed.n, 22u);
+    EXPECT_TRUE(renewed.cleared);
+    EXPECT_TRUE(zeroed(renewed.at, renewed.n));
+    const std::string id2 = set_cookie(again.fields, "__Host-session");
+    ASSERT_EQ(id2.size(), 22u);
+    EXPECT_NE(id2, id);
+    EXPECT_TRUE(renewed.state->id.empty());   // the new id's copy too, as the request ended
+    EXPECT_EQ(record(s, "GET", "/me", {{"Cookie", "__Host-session=" + id}}).body, "");   // the old id worth nothing
+    EXPECT_EQ(record(s, "GET", "/me", {{"Cookie", "__Host-session=" + id2}}).body, "bob");
+    // destroyed: zeroed by destroy(), the store's entry gone
+    EXPECT_EQ(record(s, "POST", "/logout", {{"Cookie", "__Host-session=" + id2}}).body, "out");
+    ASSERT_EQ(destroyed.n, 22u);
+    EXPECT_TRUE(destroyed.cleared);
+    EXPECT_TRUE(zeroed(destroyed.at, destroyed.n));
+    EXPECT_EQ(store.size(), 0u);
+}
+
+// A handler that throws, served through the recorder: the throw comes out of serve() after the middlewares' end hook,
+// so the session's id is zeroed there too. On 612743018 the recorder let the throw out before the hook
+TEST(HttpSessions_Tests, TheIdIsZeroedWhenTheRecordedHandlerThrows) {
+    SeenId seen;
+    http::server s;
+    s.use(http::sessions::in_memory());
+    s.route("POST /login", [](http::request r, http::response_writer w) {
+        http::session(r).set("user", "bob");
+        w.write("in");
+    });
+    s.route("GET /boom", [&](http::request r, http::response_writer) {
+        look(seen, r);
+        throw std::runtime_error("boom");
+    });
+    const std::string id = set_cookie(record(s, "POST", "/login").fields, "__Host-session");
+    ASSERT_EQ(id.size(), 22u);
+    auto req = http::test_request("GET", "/boom");
+    req.headers().add("Cookie", sgcl::string("__Host-session=" + id));
+    http::response_recorder rec;
+    EXPECT_THROW(rec.serve(s, req), std::runtime_error);
+    ASSERT_TRUE(seen.state);
+    ASSERT_EQ(seen.n, 22u);
+    EXPECT_TRUE(seen.state->id.empty());
+    EXPECT_TRUE(zeroed(seen.at, seen.n));
+}
+
+namespace {
+    // What a handler on the server's thread saw, in managed memory (never the test's stack, RULES pitfall 11);
+    // ended is set by an after_end hook the handler adds after the session's own, so it runs after the clear
+    struct SeenOnServer {
+        tracked_ptr<http::detail::SessionState> state;
+        uintptr_t at = 0;
+        size_t n = 0;
+        uint64_t bytes = ~uint64_t(0);   // what the end hook was given
+        std::atomic<bool> ended{false};
+    };
+}
+
+// The same over a running server, HTTP/1.1 and h2c: each server path runs the session's after_end hook
+// (src/net/http/server.cpp:233, src/net/http/detail/h2/serve.cpp:565), not only the recorder; the state read
+// once the handler's own later hook has set `ended` (release, acquire: the clear happened before)
+TEST(HttpSessions_Tests, TheIdIsZeroedOverHttp1AndH2) {
+    for (bool h2 : {false, true}) {
+        SCOPED_TRACE(h2 ? "h2c" : "HTTP/1.1");
+        tracked_ptr seen = make_tracked<SeenOnServer>();
+        http::server s;
+        s.use(http::sessions::in_memory());
+        s.h2c = h2;
+        s.route("POST /login", [](http::request r, http::response_writer w) {
+            http::session(r).set("user", "bob");
+            w.write("in");
+        });
+        s.route("GET /me", [seen](http::request r, http::response_writer w) {
+            seen->state = http::detail::session_of(r);
+            const std::string_view v = seen->state->id.as_string_view();
+            seen->at = reinterpret_cast<uintptr_t>(v.data());
+            seen->n = v.size();
+            http::detail::add_after_end(*http::detail::WriterAccess::impl(w), [seen](const http::detail::WriterImpl&, uint64_t) {
+                seen->ended.store(true, std::memory_order_release);
+            });
+            w.write(http::session(r).get("user"));
+        });
+        Running run(s);
+        http::client c;
+        c.h2c = h2;
+        auto login = send(c, "POST", run.url("/login"));
+        ASSERT_TRUE(login);
+        EXPECT_EQ(login->proto(), h2 ? "HTTP/2.0" : "HTTP/1.1");
+        (void)login->text();
+        const std::string id = set_cookie(login->headers(), "__Host-session");
+        ASSERT_EQ(id.size(), 22u);
+        auto me = send(c, "GET", run.url("/me"), {{"Cookie", "__Host-session=" + id}});
+        ASSERT_TRUE(me);
+        EXPECT_EQ(*me->text(), "bob");
+        ASSERT_TRUE(test_wait::eventually([&] { return seen->ended.load(std::memory_order_acquire); }));
+        ASSERT_TRUE(seen->state);
+        ASSERT_EQ(seen->n, 22u);
+        EXPECT_TRUE(seen->state->id.empty());
+        EXPECT_TRUE(zeroed(reinterpret_cast<const char*>(seen->at), seen->n));
+    }
+}
+
+namespace {
+    // A hijacked request's answer, written raw over the connection taken over, the connection then closed
+    async::task<> raw_answer(http::response_writer w) {
+        auto taken = w.hijack();
+        if (taken) {
+            (void)co_await taken->first.async_write(sgcl::string("HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nraw"));
+            (void)taken->first.close();
+        }
+    }
+}
+
+// A hijacked request (hijack(), as every WebSocket's accept does) behind the memory store: the server runs the end
+// hook once the handler's task has ended (server.cpp's hijacked branch, 0 bytes of body), so the session's id is
+// zeroed there too. On 612743018 that branch returned before the hook: the id stayed in the state until the sweep
+TEST(HttpSessions_Tests, TheIdIsZeroedWhenTheRequestIsHijacked) {
+    tracked_ptr seen = make_tracked<SeenOnServer>();
+    http::server s;
+    s.use(http::sessions::in_memory());
+    s.route("POST /login", [](http::request r, http::response_writer w) {
+        http::session(r).set("user", "bob");
+        w.write("in");
+    });
+    s.route("GET /raw", [seen](http::request r, http::response_writer w) {
+        seen->state = http::detail::session_of(r);
+        const std::string_view v = seen->state->id.as_string_view();
+        seen->at = reinterpret_cast<uintptr_t>(v.data());
+        seen->n = v.size();
+        http::detail::add_after_end(*http::detail::WriterAccess::impl(w), [seen](const http::detail::WriterImpl&, uint64_t bytes) {
+            seen->bytes = bytes;
+            seen->ended.store(true, std::memory_order_release);
+        });
+        return raw_answer(w);
+    });
+    Running run(s);
+    http::client c;
+    auto login = send(c, "POST", run.url("/login"));
+    ASSERT_TRUE(login);
+    (void)login->text();
+    const std::string id = set_cookie(login->headers(), "__Host-session");
+    ASSERT_EQ(id.size(), 22u);
+    auto raw = send(c, "GET", run.url("/raw"), {{"Cookie", "__Host-session=" + id}});
+    ASSERT_TRUE(raw);
+    EXPECT_EQ(*raw->text(), "raw");
+    // the condition: the end hook ran (a later hook than the session's); 10 s a net (RULES 7, under load). Without
+    // it the checks below still run, on a state no thread writes any more (the handler has answered and ended)
+    EXPECT_TRUE(test_wait::eventually([&] { return seen->ended.load(std::memory_order_acquire); }, std::chrono::seconds(10)))
+        << "the end hook never ran for the hijacked request";
+    EXPECT_EQ(seen->bytes, 0u);   // no body sent by the server
+    ASSERT_TRUE(seen->state);
+    ASSERT_EQ(seen->n, 22u);
+    EXPECT_TRUE(seen->state->id.empty());
+    EXPECT_TRUE(zeroed(reinterpret_cast<const char*>(seen->at), seen->n));
+}
+
+// A hijacked exchange (hijack(), as every WebSocket's accept) behind request_log writes no record, as the server's
+// access_log writes none: the end hook runs on the hijacked path (the session's id is zeroed there), but what the
+// program wrote over the connection it took is not the writer's status. On 8f65cbb78 the hook logged it as a
+// `request` of status 200 and 0 bytes
+TEST(HttpRequestLog_Tests, AHijackedExchangeWritesNoRecord) {
+    slog::memory kept;
+    tracked_ptr ended = make_tracked<std::atomic<bool>>(false);
+    http::server s;
+    s.use(http::request_log(slog::logger(kept)));
+    s.route("GET /raw", [ended](http::request, http::response_writer w) {
+        // added after request_log's hook: it runs after it
+        http::detail::add_after_end(*http::detail::WriterAccess::impl(w), [ended](const http::detail::WriterImpl&, uint64_t) {
+            ended->store(true, std::memory_order_release);
+        });
+        return raw_answer(w);
+    });
+    s.route("GET /plain", [](http::request, http::response_writer w) { w.write("p"); });
+    Running run(s);
+    http::client c;
+    auto raw = send(c, "GET", run.url("/raw"));
+    ASSERT_TRUE(raw);
+    EXPECT_EQ(*raw->text(), "raw");
+    // the condition: the hijacked exchange's end hooks ran; 10 s a net (RULES 7, under load)
+    ASSERT_TRUE(test_wait::eventually([&] { return ended->load(std::memory_order_acquire); }, std::chrono::seconds(10)));
+    auto plain = send(c, "GET", run.url("/plain"));
+    ASSERT_TRUE(plain);
+    EXPECT_EQ(*plain->text(), "p");
+    wait_for(kept, 1);
+    auto records = kept.records();
+    ASSERT_EQ(records.size(), 1u);   // the plain exchange's alone
+    EXPECT_EQ(text_of(records[0], "path"), "/plain");
+}
+
 TEST(HttpSessions_Tests, TheirTime) {
     async::manual_clock clock;
     clock.install();
@@ -739,21 +1251,239 @@ TEST(HttpSessions_Tests, Boundaries) {
     EXPECT_EQ(attrs.find("Max-Age"), std::string::npos) << attrs;   // max_age zero: the browser's session
 }
 
+namespace {
+    // A request of the session that loads it, then waits until `go` is set
+    // before it changes and saves it: a slower request of the same client
+    // (DESIGN 1002, the module review's probe p1)
+    struct SlowRequest {
+        async::event loaded;
+        async::event go;
+    };
+
+    void add_slow_route(http::server& s, const tracked_ptr<SlowRequest>& slow) {
+        s.route("GET /slow", [slow](http::request r, http::response_writer w) -> async::task<> {
+            slow->loaded.set();
+            co_await slow->go;   // loaded before the other request, saved after it
+            http::session(r).set("seen", "1");
+            w.write("slow");
+        });
+    }
+
+    async::task<> serve_slow(http::server s, std::string cookie) {
+        http::response_recorder rec;
+        auto req = http::test_request("GET", "/slow");
+        req.headers().add("Cookie", sgcl::string(cookie));
+        co_await rec.async_serve(s, req);
+    }
+}
+
+// A logout (destroy) ran while a slower request of the same session was
+// under way: that request's save wrote the session back, so the cookie the
+// logout ended was a live login again (on 00ffad52c: size 1 after the slow
+// save, the old cookie "ann old"). The save now writes only a session the
+// store still holds
+TEST(HttpSessions_Tests, ALogoutIsNotUndoneByASlowerRequest) {
+    auto store = http::sessions::in_memory();
+    auto s = session_routes(store);
+    auto slow = make_tracked<SlowRequest>();
+    tracked_ptr<SlowRequest> held = std::move(slow);
+    add_slow_route(s, held);
+    const std::string id = set_cookie(record(s, "POST", "/login?name=ann").fields, "__Host-session");
+    ASSERT_EQ(store.size(), 1u);
+    const std::string cookie = "__Host-session=" + id;
+    async::task<> b = async::spawn(serve_slow(s, cookie));
+    held->loaded.wait();
+    EXPECT_EQ(record(s, "POST", "/logout", {{"Cookie", cookie}}).body, "out");
+    EXPECT_EQ(store.size(), 0u);
+    held->go.set();
+    b.wait();
+    EXPECT_EQ(store.size(), 0u);
+    EXPECT_EQ(record(s, "GET", "/me", {{"Cookie", cookie}}).body, " new");
+}
+
+// The same with a renew (a login again) in between: the slower request
+// brought the old id back beside the new one (on 00ffad52c: size 2, the old
+// cookie "ann old"); now the old id stays worth nothing and the renewed
+// session is the one kept
+TEST(HttpSessions_Tests, ARenewIsNotUndoneByASlowerRequest) {
+    auto store = http::sessions::in_memory();
+    auto s = session_routes(store);
+    tracked_ptr<SlowRequest> held = make_tracked<SlowRequest>();
+    add_slow_route(s, held);
+    const std::string id = set_cookie(record(s, "POST", "/login?name=ann").fields, "__Host-session");
+    const std::string cookie = "__Host-session=" + id;
+    async::task<> b = async::spawn(serve_slow(s, cookie));
+    held->loaded.wait();
+    const std::string id2 = set_cookie(record(s, "POST", "/login?name=bea", {{"Cookie", cookie}}).fields, "__Host-session");
+    ASSERT_FALSE(id2.empty());
+    held->go.set();
+    b.wait();
+    EXPECT_EQ(store.size(), 1u);
+    EXPECT_EQ(record(s, "GET", "/me", {{"Cookie", cookie}}).body, " new");
+    EXPECT_EQ(record(s, "GET", "/me", {{"Cookie", "__Host-session=" + id2}}).body, "bea old");
+}
+
+// A logout by a slower request after another request of the same session
+// renewed it: the destroy looked the entry up by the key it loaded, found
+// nothing (the renew had moved the entry to its new key) and dropped
+// nothing, so the renewed session lived on (on 2e7b1df08: size 1, the new
+// cookie "bea old"; the review's R3). The destroy now drops the entry the
+// request loaded, under the key it has now
+TEST(HttpSessions_Tests, ALogoutAfterARenewByAnotherRequestEndsTheRenewedSession) {
+    auto store = http::sessions::in_memory();
+    auto s = session_routes(store);
+    tracked_ptr<SlowRequest> held = make_tracked<SlowRequest>();
+    s.route("POST /slow-logout", [held](http::request r, http::response_writer w) -> async::task<> {
+        held->loaded.set();
+        co_await held->go;   // loaded before the renew, destroyed after it
+        http::session(r).destroy();
+        w.write("out");
+    });
+    const std::string id = set_cookie(record(s, "POST", "/login?name=ann").fields, "__Host-session");
+    const std::string cookie = "__Host-session=" + id;
+    async::task<> a = async::spawn([](http::server srv, std::string c) -> async::task<> {
+        http::response_recorder rec;
+        auto req = http::test_request("POST", "/slow-logout");
+        req.headers().add("Cookie", sgcl::string(c));
+        co_await rec.async_serve(srv, req);
+    }(s, cookie));
+    held->loaded.wait();
+    const std::string id2 = set_cookie(record(s, "POST", "/login?name=bea", {{"Cookie", cookie}}).fields, "__Host-session");
+    ASSERT_FALSE(id2.empty());
+    EXPECT_EQ(store.size(), 1u);
+    held->go.set();
+    a.wait();
+    EXPECT_EQ(store.size(), 0u);
+    EXPECT_EQ(record(s, "GET", "/me", {{"Cookie", "__Host-session=" + id2}}).body, " new");
+    EXPECT_EQ(record(s, "GET", "/me", {{"Cookie", cookie}}).body, " new");
+}
+
+// Two renews of one session at once: the second finds the old id gone and
+// saves nothing (no cookie, no second entry)
+TEST(HttpSessions_Tests, ARenewOfASessionRenewedMeanwhileSavesNothing) {
+    auto store = http::sessions::in_memory();
+    auto s = session_routes(store);
+    tracked_ptr<SlowRequest> held = make_tracked<SlowRequest>();
+    s.route("POST /slow-login", [held](http::request r, http::response_writer w) -> async::task<> {
+        held->loaded.set();
+        co_await held->go;
+        http::session ses(r);
+        ses.renew();
+        ses.set("user", "late");
+        w.write("in");
+    });
+    const std::string id = set_cookie(record(s, "POST", "/login?name=ann").fields, "__Host-session");
+    const std::string cookie = "__Host-session=" + id;
+    http::response_recorder late;
+    auto req = http::test_request("POST", "/slow-login");
+    req.headers().add("Cookie", sgcl::string(cookie));
+    async::task<> b = async::spawn(late.async_serve(s, req));
+    held->loaded.wait();
+    const std::string id2 = set_cookie(record(s, "POST", "/login?name=bea", {{"Cookie", cookie}}).fields, "__Host-session");
+    held->go.set();
+    b.wait();
+    EXPECT_TRUE(set_cookie(late.headers(), "__Host-session").empty());
+    EXPECT_EQ(store.size(), 1u);
+    EXPECT_EQ(record(s, "GET", "/me", {{"Cookie", "__Host-session=" + id2}}).body, "bea old");
+}
+
+// The memory store held a session per cookieless request that set a value,
+// with no bound (the module review's probe p2: 200000 in 1.07 s, 88 MB, on
+// 00ffad52c size() 2 x max). Now at most max_sessions: past it the least
+// recently used ends; a session used since stays, the newest are alive
+TEST(HttpSessions_Tests, TheStoreKeepsMaxSessionsTheLeastRecentlyUsedEnded) {
+    const size_t max = 100;
+    auto store = http::sessions::in_memory({.max_sessions = max});
+    auto s = session_routes(store);
+    std::vector<std::string> ids;
+    for (size_t i = 0; i < 2 * max; ++i) {
+        ids.push_back(set_cookie(record(s, "POST", "/login?name=u").fields, "__Host-session"));
+        ASSERT_EQ(ids.back().size(), 22u);
+        if (i == max + 10) {
+            // the 111th: 11 ended, the first one not among them (used at the
+            // 51st, after the 50 that ended before it)
+            EXPECT_EQ(record(s, "GET", "/me", {{"Cookie", "__Host-session=" + ids.front()}}).body, "u old");
+            EXPECT_EQ(record(s, "GET", "/me", {{"Cookie", "__Host-session=" + ids[1]}}).body, " new");
+        } else if (i == max / 2) {
+            // the first one used again: the most recently used now
+            EXPECT_EQ(record(s, "GET", "/me", {{"Cookie", "__Host-session=" + ids.front()}}).body, "u old");
+        }
+        EXPECT_LE(store.size(), max);
+    }
+    EXPECT_EQ(store.size(), max);
+    // in the order of use: ids[101..110], the first one (used at the 111th),
+    // ids[111..199]; the rest ended
+    EXPECT_EQ(record(s, "GET", "/me", {{"Cookie", "__Host-session=" + ids.back()}}).body, "u old");
+    EXPECT_EQ(record(s, "GET", "/me", {{"Cookie", "__Host-session=" + ids.front()}}).body, "u old");
+    EXPECT_EQ(record(s, "GET", "/me", {{"Cookie", "__Host-session=" + ids[max + 1]}}).body, "u old");
+    EXPECT_EQ(record(s, "GET", "/me", {{"Cookie", "__Host-session=" + ids[max]}}).body, " new");
+    EXPECT_EQ(record(s, "GET", "/me", {{"Cookie", "__Host-session=" + ids[max - 1]}}).body, " new");
+    EXPECT_EQ(store.size(), max);
+
+    // a bound of 0 is 1: the newest session alone
+    auto one = http::sessions::in_memory({.max_sessions = 0});
+    auto o = session_routes(one);
+    const std::string a = set_cookie(record(o, "POST", "/login?name=a").fields, "__Host-session");
+    const std::string b = set_cookie(record(o, "POST", "/login?name=b").fields, "__Host-session");
+    EXPECT_EQ(one.size(), 1u);
+    EXPECT_EQ(record(o, "GET", "/me", {{"Cookie", "__Host-session=" + a}}).body, " new");
+    EXPECT_EQ(record(o, "GET", "/me", {{"Cookie", "__Host-session=" + b}}).body, "b old");
+}
+
+// The expired sessions at the least recently used end leave as a save looks
+// there: with an idle_timeout the whole store of idle ones goes at the next
+// save, without a walk of the live ones
+TEST(HttpSessions_Tests, IdleSessionsLeaveAtTheNextSave) {
+    async::manual_clock clock;
+    clock.install();
+    auto store = http::sessions::in_memory({.idle_timeout = 10min});
+    auto s = session_routes(store);
+    for (int i : range(50)) {
+        (void)i;
+        (void)record(s, "POST", "/login?name=u");
+    }
+    EXPECT_EQ(store.size(), 50u);
+    clock.advance(11min);
+    (void)record(s, "POST", "/login?name=v");
+    EXPECT_EQ(store.size(), 1u);
+    clock.uninstall();
+}
+
+// What a kept session costs, up to the bound: n cookieless requests that set
+// a value, each a session. The managed meter counts what was allocated (no
+// collection between): per session the request's own objects (the request,
+// its fields, the writer, the recorder: garbage the collector has not taken
+// yet) and what the store keeps (the entry with its key and links, its
+// values, the map's node). Measured in Debug once: 3197 B a session in
+// all; bound 4096
+TEST(HttpSessions_Tests, MemoryPerSessionMemoryLinear) {
+    if (!memory_meter::managed_counted) {
+        GTEST_SKIP() << "managed memory is counted in Debug builds only";
+    }
+    auto gen = [](size_t n) {
+        return n;
+    };
+    EXPECT_MEMORY_LINEAR(gen,
+                         [](size_t n) {
+                             auto store = http::sessions::in_memory();
+                             auto s = session_routes(store);
+                             for (size_t i = 0; i < n; ++i) {
+                                 (void)record(s, "POST", "/login?name=u");
+                             }
+                             return store.size();
+                         },
+                         memory_linearity::Options{.n = 200, .peak_per_unit = 4096, .allocated_per_unit = 4096});
+}
+
 // --- csrf ------------------------------------------------------------------------------------
 
 namespace {
     const std::string& go_csrf_peer() {
         static std::string path = [] {
-            if (std::system("command -v go > /dev/null 2>&1") != 0) {
+            if (!test_helpers::have_tool("go")) {
                 return std::string();
             }
-            auto src = source_root() / "tests/net/http/go_csrf/main.go";
-            auto out = std::filesystem::temp_directory_path() / "sgcl_http_go_csrf";
-            std::string cmd = "go build -o '" + out.string() + "' '" + src.string() + "' 2>&1";
-            if (std::system(cmd.c_str()) != 0) {
-                return std::string();
-            }
-            return out.string();
+            return test_helpers::go_helper("tests/net/http/go_csrf/main.go", "sgcl_http_go_csrf");
         }();
         return path;
     }
@@ -763,12 +1493,10 @@ TEST(HttpCsrf_Tests, TheOriginCheckAsGo) {
     if (go_csrf_peer().empty()) {
         GTEST_SKIP() << "no go to build the peer with";
     }
-    FILE* p = popen(("'" + go_csrf_peer() + "'").c_str(), "r");
+    test_helpers::helper_process p("'" + go_csrf_peer() + "'", test_helpers::ServeCap);   // stopped on every way out
     ASSERT_TRUE(p);
-    char line[64] = {};
-    ASSERT_TRUE(fgets(line, sizeof(line), p));
-    const int port = std::atoi(line + 5);
-    ASSERT_GT(port, 0);
+    const int port = p.read_port();
+    ASSERT_GT(port, 0) << p.note();
     const std::string go = "http://127.0.0.1:" + std::to_string(port);
     http::server s;
     s.use(http::csrf({.trusted_origins = {sgcl::string("https://trusted.example")}}));
@@ -790,6 +1518,9 @@ TEST(HttpCsrf_Tests, TheOriginCheckAsGo) {
         {"POST", {{"Sec-Fetch-Site", "cross-site"}, {"Origin", "https://trusted.example"}}},
         {"POST", {{"Sec-Fetch-Site", "cross-site"}, {"Origin", "https://evil.example"}}},
         {"POST", {{"Sec-Fetch-Site", "same-origin"}, {"Origin", "https://evil.example"}}},
+        {"POST", {{"Sec-Fetch-Site", ""}}},
+        {"POST", {{"Sec-Fetch-Site", ""}, {"Origin", "http://{host}"}}},
+        {"POST", {{"Sec-Fetch-Site", ""}, {"Origin", "https://evil.example"}}},
         {"POST", {{"Origin", "https://evil.example"}}},
         {"POST", {{"Origin", "https://trusted.example"}}},
         {"POST", {{"Origin", "http://{host}"}}},
@@ -828,7 +1559,19 @@ TEST(HttpCsrf_Tests, TheOriginCheckAsGo) {
         EXPECT_EQ(mine, theirs) << what;
     }
     (void)c.get(sgcl::string(go + "/quit"));
-    pclose(p);
+}
+
+// An empty Sec-Fetch-Site is taken as none sent, as Go's Header.Get gives
+// "" for both: the Origin check decides (a proxy that blanks the field
+// does not turn a same-origin request away)
+TEST(HttpCsrf_Tests, AnEmptySecFetchSiteIsNoneSent) {
+    http::server s;
+    s.use(http::csrf());
+    s.route("/", [](http::request, http::response_writer w) { w.write("ok"); });
+    EXPECT_EQ(record(s, "POST", "/", {{"Sec-Fetch-Site", ""}}).status, 200);
+    EXPECT_EQ(record(s, "POST", "/", {{"Sec-Fetch-Site", " "}, {"Origin", "http://example.com"}}).status, 200);
+    EXPECT_EQ(record(s, "POST", "/", {{"Sec-Fetch-Site", ""}, {"Origin", "https://evil.example"}}).status, 403);
+    EXPECT_EQ(record(s, "POST", "/", {{"Sec-Fetch-Site", "cross-site"}, {"Origin", "http://example.com"}}).status, 403);
 }
 
 TEST(HttpCsrf_Tests, SynchronizerTokens) {
@@ -916,6 +1659,66 @@ TEST(HttpCsrf_Tests, DoubleSubmitTokens) {
     EXPECT_EQ(http::csrf::token(http::test_request("GET", "/")), "");   // no middleware ran
 }
 
+// close() (DESIGN 1101, RULES 3.17): the key zeroed for the handle and every
+// copy (the server's included); then the middleware fails closed, whatever
+// its kind of tokens: an unsafe request refused as a failed check is (the
+// deny option, or 403), even with a cookie and token that held before; a
+// safe one passes, token() "" and no cookie set. A second close() does
+// nothing. On 347bf2d48 csrf has no close(): the test does not compile
+TEST(HttpCsrf_Tests, CloseFailsClosed) {
+    auto key = crypto::random::secret(32);
+    http::csrf guard(key, {.kind = http::csrf::tokens::double_submit, .deny = [](const http::request&, http::response_writer& w) {
+                               w.set_status(400);
+                               w.write("refused");
+                           }});
+    http::server s;
+    s.use(guard);
+    s.route("GET /form", [](http::request r, http::response_writer w) { w.write("[" + http::csrf::token(r) + "]"); });
+    s.route("POST /act", [](http::request, http::response_writer w) { w.write("done"); });
+    auto page = record(s, "GET", "/form");
+    ASSERT_GT(page.body.size(), 2u);
+    const std::string token = page.body.substr(1, page.body.size() - 2);
+    ASSERT_NE(token.find('.'), std::string::npos);   // random "." HMAC
+    const std::string cookie = "__Host-csrf=" + token;
+    EXPECT_EQ(record(s, "POST", "/act", {{"Cookie", cookie}, {"X-CSRF-Token", token}}).body, "done");
+    http::csrf copy = guard;
+    copy.close();
+    copy.close();   // a second: nothing
+    auto refused = record(s, "POST", "/act", {{"Cookie", cookie}, {"X-CSRF-Token", token}});
+    EXPECT_EQ(refused.status, 400);
+    EXPECT_EQ(refused.body, "refused");
+    auto again = record(s, "GET", "/form");
+    EXPECT_EQ(again.status, 200);
+    EXPECT_EQ(again.body, "[]");
+    EXPECT_FALSE(again.fields.contains("Set-Cookie"));
+    guard.close();   // the original after its copy: nothing
+    EXPECT_EQ(record(s, "POST", "/act", {{"Cookie", cookie}, {"X-CSRF-Token", token}}).status, 400);
+    // the origin check alone and the synchronizer: closed, an unsafe request
+    // that passed before is refused, 403, a safe one passes
+    http::csrf origin;
+    http::server o;
+    o.use(origin);
+    o.route("/", [](http::request, http::response_writer w) { w.write("ok"); });
+    EXPECT_EQ(record(o, "POST", "/", {{"Sec-Fetch-Site", "same-origin"}}).status, 200);
+    origin.close();
+    EXPECT_EQ(record(o, "POST", "/", {{"Sec-Fetch-Site", "same-origin"}}).status, 403);
+    EXPECT_EQ(record(o, "GET", "/").body, "ok");
+    http::csrf sync({.kind = http::csrf::tokens::synchronizer});
+    http::server y;
+    y.use(http::sessions::in_memory());
+    y.use(sync);
+    y.route("GET /form", [](http::request r, http::response_writer w) { w.write("[" + http::csrf::token(r) + "]"); });
+    y.route("POST /act", [](http::request, http::response_writer w) { w.write("done"); });
+    auto form = record(y, "GET", "/form");
+    const std::string sync_token = form.body.substr(1, form.body.size() - 2);
+    ASSERT_EQ(sync_token.size(), 43u);
+    const std::string session = "__Host-session=" + set_cookie(form.fields, "__Host-session");
+    EXPECT_EQ(record(y, "POST", "/act", {{"Cookie", session}, {"X-CSRF-Token", sync_token}}).body, "done");
+    sync.close();
+    EXPECT_EQ(record(y, "POST", "/act", {{"Cookie", session}, {"X-CSRF-Token", sync_token}}).status, 403);
+    EXPECT_EQ(record(y, "GET", "/form", {{"Cookie", session}}).body, "[]");
+}
+
 // --- rate_limit ------------------------------------------------------------------------------
 
 TEST(HttpRateLimit_Tests, PerKey) {
@@ -947,6 +1750,42 @@ TEST(HttpRateLimit_Tests, PerKey) {
     EXPECT_EQ(from("10.0.0.3").status(), 200);
     EXPECT_EQ(limit.keys(), 1u);
     clock.uninstall();
+}
+
+// The default key (DESIGN 1248): an IPv6 address counts by its /64, an
+// IPv4-mapped one as its IPv4 address. One client with 100 000 addresses of
+// one /64 is one bucket, so it never pushes another client's bucket out of
+// the table (at the default max_keys of 100 000, it did: the other's bucket
+// dropped, its limit full again)
+TEST(HttpRateLimit_Tests, AnIpv6AddressCountsByItsSlash64) {
+    auto limit = http::rate_limit(0, 1);   // rate 0: the burst once, never again
+    http::server s;
+    s.use(limit);
+    s.route("/x", [](http::request, http::response_writer w) { w.write("ok"); });
+    auto from = [&](const std::string& ep) {
+        auto req = http::test_request("GET", "/x");
+        http::detail::RequestAccess::impl(req)->remote = net::endpoint::parse(sgcl::string(ep)).value();
+        http::response_recorder rec;
+        rec.serve(s, req);
+        return rec.status();
+    };
+    EXPECT_EQ(from("10.0.0.9:1000"), 200);   // the other client's bucket, its token used
+    EXPECT_EQ(from("10.0.0.9:1000"), 429);
+    EXPECT_EQ(from("[2001:db8:1:2::1]:1000"), 200);
+    char hex[64];
+    size_t refused = 0;
+    for (uint32_t i = 0; i < 100000; ++i) {
+        std::snprintf(hex, sizeof hex, "[2001:db8:1:2:%x:%x:%x:%x]:1000", 0xa000 + (i & 7), i >> 16, (i >> 8) & 0xff, i & 0xff);
+        refused += from(hex) == 429;
+    }
+    EXPECT_EQ(refused, 100000u);   // every address of the /64: its one bucket
+    EXPECT_EQ(limit.keys(), 2u);
+    EXPECT_EQ(from("10.0.0.9:1000"), 429);   // the other's bucket kept
+    EXPECT_EQ(from("[::ffff:10.0.0.9]:1000"), 429);   // its IPv4-mapped address: the same client
+    EXPECT_EQ(from("[2001:db8:1:3::1]:1000"), 200);   // another /64, another client
+    EXPECT_EQ(from("[::ffff:10.0.0.10]:1000"), 200);
+    EXPECT_EQ(from("10.0.0.10:1000"), 429);
+    EXPECT_EQ(limit.keys(), 4u);
 }
 
 TEST(HttpRateLimit_Tests, KeysOfAFieldOrTheProgram) {

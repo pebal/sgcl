@@ -3,10 +3,14 @@
 # sgcl::encoding::dotenv::erase
 
 ```cpp
-dotenv erase(const string& key) const noexcept;
+dotenv erase(string_view key) const noexcept;                      // (1)
+dotenv erase(std::same_as<std::nullptr_t> auto) const = delete;    // (2)
 ```
 
 New entries without the key; the entries as they are when there is none.
+
+2. Deleted: `nullptr` does not compile, which would otherwise reach the key's view: the keys are text, and a null
+   pointer is none.
 
 ## Parameters
 
@@ -29,8 +33,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

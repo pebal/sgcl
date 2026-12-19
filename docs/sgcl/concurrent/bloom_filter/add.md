@@ -3,9 +3,8 @@
 # sgcl::concurrent::bloom_filter::add
 
 ```cpp
-bool add(std::string_view key) noexcept;    // (1)
-template<class Bytes>
-bool add(const Bytes& key) noexcept;        // (2)
+bool add(string_view key) noexcept;         // (1)
+bool add(span<const byte> key) noexcept;    // (2)
 bool add(uint64_t key) noexcept;            // (3)
 ```
 
@@ -14,8 +13,9 @@ added before (nor any key with the same bits); `false` says it may have been. A 
 word after a look that finds it unset, so threads add at once without a lock.
 
 1. Text: a literal, a `std::string`, a [string](../../core/string/README.md).
-2. Bytes: a slice of bytes or what converts to one, a `vector<byte>`; text goes to (1). Takes part only for a key
-   that converts to `slice<const byte>` and not to `std::string_view`.
+2. Bytes: a `span<const byte>`, and what converts to one: a slice of bytes, a `vector<byte>`, a `std::vector` or
+   a `std::array` of bytes, an array of bytes; a member of [family::bytes](../../core/family/bytes.md) passes its
+   `as_span()`; text goes to (1). The span is read during the call and not kept.
 3. A number, hashed as its eight bytes, little-endian.
 
 ## Parameters
@@ -36,11 +36,17 @@ Constant: one hash, *k* words looked at.
 
 None.
 
+## Notes
+
+The hash is XXH3 with the seed 0, the same in every process: keys an adversary chooses can be computed to land on
+bits already set, or to set chosen bits, and the filter does not catch it ([README: Rules](README.md#rules), the
+limit, when it holds and what lifting it takes).
+
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

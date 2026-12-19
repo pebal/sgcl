@@ -3,7 +3,7 @@
 # sgcl::crypto::aes_kw::unwrap
 
 ```cpp
-[[nodiscard]] expected<secret_bytes, error> unwrap(const slice<const byte>& wrapped) const;
+[[nodiscard]] expected<secret_bytes, error> unwrap(span<const byte> wrapped) const;
 ```
 
 Unwraps a key [wrap](wrap.md) wrapped: the six passes run back, and the register compared in constant time with the
@@ -32,16 +32,16 @@ Linear in `wrapped.size()`: 6 n AES decryptions.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     crypto::aes_kw wrapper(encoding::hex::decode("000102030405060708090a0b0c0d0e0f"));
     vector<byte> wrapped = encoding::hex::decode("1fa68b0a8112b447aef34bd8fb5a7b829d3e862371d2cfe5");
-    println(encoding::hex::encode(wrapper.unwrap(wrapped).value()));
+    println(encoding::hex::encode(wrapper.unwrap(wrapped).value().as_span()));
 
     wrapped[10] ^= byte(1);
     println("{}", wrapper.unwrap(wrapped).error().message());

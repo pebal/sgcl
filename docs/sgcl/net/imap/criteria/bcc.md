@@ -3,7 +3,7 @@
 # sgcl::net::imap::criteria::bcc
 
 ```cpp
-static criteria bcc(const string& s) noexcept;
+static criteria bcc(string_view s) noexcept;
 ```
 
 Returns the search key of the messages whose Bcc: holds `s`: IMAP's `BCC`. The server matches a substring without
@@ -30,8 +30,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/imap.h"
+#include <sgcl/io.h>
+#include <sgcl/net/imap.h>
 
 using namespace sgcl;
 

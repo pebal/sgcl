@@ -3,8 +3,8 @@
 # sgcl::net::nats::client::flush, async_flush
 
 ```cpp
-expected<void, io::error> flush() const;                                // (1)
-async::task<expected<void, io::error>> async_flush() const noexcept;    // (2)
+expected<void, io::error> flush() const;                       // (1)
+async::task<expected<void, io::error>> async_flush() const;    // (2)
 ```
 
 PING, and its PONG waited for: everything written before it, the buffered publications too, was read by the
@@ -26,14 +26,15 @@ A round trip.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task
+  is made.
 - (1) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- (2) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/nats.h"
+#include <sgcl/io.h>
+#include <sgcl/net/nats.h>
 
 using namespace sgcl;
 

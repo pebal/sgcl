@@ -3,7 +3,7 @@
 # sgcl::net::ping_reply
 
 ```cpp
-#include "sgcl/net/ping.h"
+#include <sgcl/net/ping.h>
 
 namespace sgcl::net {
     struct ping_reply {
@@ -31,8 +31,8 @@ namespace sgcl::net {
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/ping.h"
+#include <sgcl/io.h>
+#include <sgcl/net/ping.h>
 
 using namespace sgcl;
 

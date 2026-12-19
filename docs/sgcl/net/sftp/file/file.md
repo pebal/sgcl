@@ -6,7 +6,9 @@
 file() noexcept;
 ```
 
-No file: `false` as a bool. A file is opened by [client::open](../client/open.md) or [client::create](../client/create.md); this one is only a place to assign one to.
+No file: `false` as a bool. `operator bool` works on it, and every other operation throws `std::logic_error` at the
+call, an async form before its task is made. A file is opened by [client::open](../client/open.md) or
+[client::create](../client/create.md); this one is only a place to assign one to.
 
 ## Parameters
 
@@ -23,8 +25,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/sftp.h"
+#include <sgcl/io.h>
+#include <sgcl/net/sftp.h>
 
 using namespace sgcl;
 

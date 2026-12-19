@@ -30,14 +30,14 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/acme.h"
+#include <sgcl/io.h>
+#include <sgcl/net/acme.h>
 
 using namespace sgcl;
 
 int main() {
     net::acme::account_key a;
-    auto again = net::acme::account_key::from_pem(a.to_pem());
+    auto again = net::acme::account_key::from_pem(a.to_pem().as_span());
     println("{} {}", a == *again, a != net::acme::account_key());
 }
 ```

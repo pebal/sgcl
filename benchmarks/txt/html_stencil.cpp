@@ -11,8 +11,8 @@
 // attribute, a URL and text in each), script (an object and a string in a
 // script), parse (the rows template read, its page written once, as Go's
 // first execution escapes). Prints nanoseconds per operation.
-#include "benchmarks/common.h"
-#include "sgcl/txt.h"
+#include <benchmarks/common.h>
+#include <sgcl/txt.h>
 
 #include <cstdio>
 #include <cstdlib>

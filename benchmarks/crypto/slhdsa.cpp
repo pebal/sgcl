@@ -17,8 +17,8 @@
 // <set>: sha2_128s, sha2_128f, sha2_192f, sha2_256f, shake_128s, shake_128f.
 // About two seconds a run after a quarter of a second thrown away (at least
 // four calls: a signature of an s set takes a tenth of a second).
-#include "benchmarks/common.h"
-#include "sgcl/crypto/slhdsa.h"
+#include <benchmarks/common.h>
+#include <sgcl/crypto/slhdsa.h>
 
 #include <cstdint>
 #include <cstdio>
@@ -56,7 +56,7 @@ namespace {
             seeds[i] = uint8_t(i * 7 + 1);
         }
         const std::string data(64, 'm');
-        const slice<const byte> msg(reinterpret_cast<const byte*>(data.data()), data.size());
+        const span<const byte> msg(reinterpret_cast<const byte*>(data.data()), data.size());
         auto key = crypto::detail::slhdsa::Access::from_seeds<Private>(seeds);
         if (kind == "keygen") {
             measure(what.c_str(), [&] { return crypto::detail::slhdsa::Access::from_seeds<Private>(seeds).public_key().bytes().size(); });

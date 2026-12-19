@@ -3,11 +3,11 @@
 # sgcl::io::rename, async_rename
 
 ```cpp
-#include "sgcl/io/fs.h"   // or "sgcl/io.h"
+#include <sgcl/io/fs.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
-    expected<void, error> rename(const string& from, const string& to) noexcept;    // (1)
-    async::task<expected<void, error>> async_rename(const string& from,             // (2)
+    expected<void, error> rename(string_view from, string_view to) noexcept;     // (1)
+    async::task<expected<void, error>> async_rename(const string& from,          // (2)
                                                   const string& to) noexcept;
 }
 ```
@@ -43,13 +43,13 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::write_file("index", "version 1");
-    (void)io::write_file("index.tmp", "version 2");
+    io::write_file("index", "version 1");
+    io::write_file("index.tmp", "version 2");
     println("{}", io::rename("index.tmp", "index").has_value());  // an atomic replace
     println("{} {}", io::read_text("index").value_or(""), io::exists("index.tmp"));
     println("{}", io::rename("nothing", "x").error().message());

@@ -16,12 +16,18 @@
 //                    factor beside it
 //   decode-<n>       that stream made by libbz2 decompressed whole into a
 //                    buffer made by the call, for both
+//   7z-<n>           the data as the one entry of a 7z archive written
+//                    with BZip2 at level n (compress::sevenzip, method::bzip2;
+//                    the reference is 7-Zip's 7zz, -m0=BZip2 -mx=<n> -mmt=1,
+//                    on the file `dump <path>` writes)
+//   dump <path>      the data into a file
 //
 // Each case runs for about two seconds after a quarter of a second thrown
 // away.
-#include "benchmarks/common.h"
-#include "sgcl/compress/bzip2.h"
-#include "sgcl/io/io.h"
+#include <benchmarks/common.h>
+#include <sgcl/compress/bzip2.h>
+#include <sgcl/compress/sevenzip.h>
+#include <sgcl/io/io.h>
 
 #include <bzlib.h>
 
@@ -60,8 +66,8 @@ namespace {
         return all.substr(0, size_t(8) << 20);
     }
 
-    sgcl::slice<const std::byte> view(const std::string& s) {
-        return sgcl::slice<const std::byte>(reinterpret_cast<const std::byte*>(s.data()), s.size());
+    sgcl::span<const std::byte> view(const std::string& s) {
+        return sgcl::span<const std::byte>(reinterpret_cast<const std::byte*>(s.data()), s.size());
     }
 
     template<class F>
@@ -124,6 +130,28 @@ int main(int argc, char** argv) {
             } else {
                 out_size = theirs_encode(data, level).size();
             }
+        };
+        mb_per_s(f, data.size(), 0.25);
+        report(mb_per_s(f, data.size(), 2.0), out_size);
+        return 0;
+    }
+    if (what == "dump") {
+        std::ofstream(variant, std::ios::binary) << data;
+        return 0;
+    }
+    if (what.rfind("7z-", 0) == 0) {
+        const int level = std::atoi(what.c_str() + 3);
+        size_t out_size = 0;
+        auto f = [&] {
+            sgcl::io::buffer out;
+            compress::sevenzip::options o;
+            o.method = compress::sevenzip::method::bzip2;
+            o.level = compress::level(level);
+            o.auto_filters = false;
+            compress::sevenzip::writer w(out, o);
+            w.add("data", view(data));
+            (void)w.close();
+            out_size = out.data().size();
         };
         mb_per_s(f, data.size(), 0.25);
         report(mb_per_s(f, data.size(), 2.0), out_size);

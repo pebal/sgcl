@@ -3,7 +3,7 @@
 # sgcl::net::mqtt::version
 
 ```cpp
-#include "sgcl/net/mqtt/types.h"   // or "sgcl/net/mqtt.h"
+#include <sgcl/net/mqtt/types.h>   // or <sgcl/net/mqtt.h>
 
 namespace sgcl::net::mqtt {
     enum class version : uint8_t { v3_1_1 = 4, v5 = 5 };
@@ -20,11 +20,11 @@ The protocol's version a [client](client/README.md) speaks; the [broker](broker/
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net/mqtt.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net/mqtt.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

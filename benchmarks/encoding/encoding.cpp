@@ -16,13 +16,17 @@
 //   b32enc, b32dec   base32::standard (Go: base32.StdEncoding)
 //   hexenc, hexdec   hex::encode, hex::decode (Go: hex.EncodeToString,
 //                    hex.DecodeString)
+//   hexenctext       hex::encode of the input's bytes as a std::string, a
+//                    text (Go: EncodeToString of []byte of a string)
+//   hexdecctext      hex::decode of the input's digits given as a const
+//                    char* (Go: DecodeString, a Go text is a string either way)
 //
 // The input is `size` bytes from a generator, the same on both sides; the
 // text decoded is its encoding. A run takes about two seconds by default
 // (the count is 2 GB over the size). Prints nanoseconds per call and
 // megabytes of input per second.
-#include "benchmarks/common.h"
-#include "sgcl/encoding/encoding.h"
+#include <benchmarks/common.h>
+#include <sgcl/encoding/encoding.h>
 
 using namespace sgcl::encoding;
 
@@ -77,7 +81,7 @@ namespace {
     double run_sgcl(const char* op, size_t size, long count) {
         using namespace sgcl;
         auto bytes = input(size);
-        auto data = slice<const byte>(bytes.data(), bytes.size());
+        auto data = span<const byte>(bytes.data(), bytes.size());
         if (!std::strcmp(op, "b64enc")) {
             return timed(count, [&] { sink += base64::standard.encode(data).size(); });
         }
@@ -87,13 +91,13 @@ namespace {
         }
         if (!std::strcmp(op, "b64to")) {
             std::vector<char> out(base64::standard.encoded_size(size));
-            auto room = slice<char>(out.data(), out.size());
+            auto room = span<char>(out.data(), out.size());
             return timed(count, [&] { sink += base64::standard.encode_to(room, data); });
         }
         if (!std::strcmp(op, "b64decto")) {
             string text = base64::standard.encode(data);
             std::vector<byte> out(base64::standard.max_decoded_size(text.size()));
-            auto room = slice<byte>(out.data(), out.size());
+            auto room = span<byte>(out.data(), out.size());
             return timed(count, [&] { sink += *base64::standard.decode_to(room, text); });
         }
         if (!std::strcmp(op, "b32enc")) {
@@ -115,7 +119,7 @@ namespace {
                 auto armor = base64::standard.encoder_to(out);
                 auto& w = object_of(armor);
                 for (size_t at = 0; at < size; at += 4096) {
-                    (void)w.write(data.subslice(at, std::min<size_t>(4096, size - at)));
+                    (void)w.write(data.subspan(at, std::min<size_t>(4096, size - at)));
                 }
                 (void)w.close();
                 sink += out.size();
@@ -125,8 +129,8 @@ namespace {
         if (!std::strcmp(op, "b64dstream")) {
             // the decoder as a stream: made over the text, read in pieces of 4 KB
             string text = base64::standard.encode(data);
-            std::vector<byte> room(4096);
-            auto piece = slice<byte>(room.data(), room.size());
+            sgcl::vector<byte> room(4096);
+            auto piece = room.as_slice();
             return timed(count, [&] {
                 auto plain = base64::standard.decoder_from(io::buffer(text));
                 auto& r = object_of(plain);
@@ -139,7 +143,16 @@ namespace {
                 }
             });
         }
+        if (!std::strcmp(op, "hexenctext")) {
+            const std::string text(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+            return timed(count, [&] { sink += hex::encode(text).size(); });
+        }
         string text = hex::encode(data);
+        if (!std::strcmp(op, "hexdecctext")) {
+            const std::string digits(text.as_string_view());
+            const char* c = digits.c_str();
+            return timed(count, [&] { sink += hex::decode(c)->size(); });
+        }
         return timed(count, [&] { sink += hex::decode(text)->size(); });
     }
 }
@@ -147,11 +160,11 @@ namespace {
 int main(int argc, char** argv) {
     const char* variant = argc > 1 ? argv[1] : "sgcl";
     if (!bench::has_variant(variant, {"sgcl"})) {
-        std::fprintf(stderr, "usage: encoding sgcl [b64enc|b64dec|b64to|b64decto|b64stream|b64dstream|b32enc|b32dec|hexenc|hexdec] [size] [count]\n");
+        std::fprintf(stderr, "usage: encoding sgcl [b64enc|b64dec|b64to|b64decto|b64stream|b64dstream|b32enc|b32dec|hexenc|hexdec|hexenctext|hexdecctext] [size] [count]\n");
         return 2;
     }
     const char* op = argc > 2 ? argv[2] : "b64enc";
-    if (!bench::has_variant(op, {"b64enc", "b64dec", "b64to", "b64decto", "b64stream", "b64dstream", "b32enc", "b32dec", "hexenc", "hexdec"})) {
+    if (!bench::has_variant(op, {"b64enc", "b64dec", "b64to", "b64decto", "b64stream", "b64dstream", "b32enc", "b32dec", "hexenc", "hexdec", "hexenctext", "hexdecctext"})) {
         std::fprintf(stderr, "encoding: no op called %s\n", op);
         return 2;
     }

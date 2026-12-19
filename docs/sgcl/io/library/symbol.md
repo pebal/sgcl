@@ -4,7 +4,7 @@
 
 ```cpp
 template<class F>
-expected<F*, error> symbol(const string& name) const noexcept;
+expected<F*, error> symbol(string_view name) const;
 ```
 
 A function of the library by its name (`dlsym`), as a pointer of the function type `F` the caller names:
@@ -20,7 +20,9 @@ and a call through a wrong one is undefined. Takes part only when `F` is a funct
 ## Return value
 
 The pointer, or the [error](../error/README.md), its operation `symbol`: `errc::library` with the dynamic loader's text
-as the error's path for a name the library does not have; `errc::closed` after [close](close.md).
+as the error's path for a name the library does not have; the same, the text `<name>: symbol not found`, for a name
+with a NUL byte inside, which names no symbol and is answered before the loader is asked (it would look up the name
+cut at the NUL); `errc::closed` after [close](close.md).
 
 ## Complexity
 
@@ -28,12 +30,12 @@ The loader's lookup, a hash of the name.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

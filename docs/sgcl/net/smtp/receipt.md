@@ -1,9 +1,9 @@
-[sgcl](../../README.md) › [net](../README.md) › [smtp](README.md) › receipt
+[sgcl](../../README.md) › [net](../README.md) › [smtp](README.md)
 
 # sgcl::net::smtp::receipt
 
 ```cpp
-#include "sgcl/net/smtp/envelope.h"   // or "sgcl/net/smtp.h"
+#include <sgcl/net/smtp/envelope.h>   // or <sgcl/net/smtp.h>
 
 namespace sgcl::net::smtp {
     struct receipt {
@@ -13,7 +13,7 @@ namespace sgcl::net::smtp {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::smtp::receipt` is what a message's sending gives: the server's reply to its end
 (`250 2.0.0 Ok: queued as 4ZCq1x`, the queue id in its text), and the recipients it refused while it took the
@@ -29,18 +29,18 @@ others (a sending all of whose recipients were refused is the error instead).
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
-#include "sgcl/net/smtp.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
+#include <sgcl/net/smtp.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
 int main() {
     net::smtp::server srv;
     srv.on_recipient = [](const net::smtp::envelope&, const string& to) {
-        if (to.view().starts_with("bad")) {
+        if (to.as_string_view().starts_with("bad")) {
             return net::smtp::reply{550, "5.1.1", "No such user"};
         }
         return net::smtp::reply();
@@ -49,7 +49,7 @@ int main() {
     auto serving = async::spawn(srv.async_serve(l));
     string url = string::concat("smtp://", l.local_endpoint().to_string());
 
-    encoding::email m("a@example.com", "good@example.org, bad@example.org", "Hi", "Hello.");
+    encoding::email m("a@example.com", {"good@example.org", "bad@example.org"}, "Hi", "Hello.");
     net::smtp::receipt r = net::smtp::send(url, m).value();
     println("{}", r.reply.to_string());
     for (auto& x : r.rejected) {

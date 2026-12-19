@@ -3,7 +3,7 @@
 # sgcl::crypto::rsa::private_key::sign_pss
 
 ```cpp
-vector<byte> sign_pss(hash_id id, const slice<const byte>& message) const;
+vector<byte> sign_pss(hash_id id, span<const byte> message) const;
 ```
 
 Returns a PSS signature (RFC 8017 §8.1.1) of `message`, hashed here by the hash `id` names:
@@ -37,8 +37,8 @@ of the modulus.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -48,9 +48,9 @@ int main() {
     crypto::rsa::public_key pub = key.public_key();
 
     string token = "{\"sub\":\"1234567890\"}";
-    auto sig = key.sign_pss(crypto::hash_id::sha256, token);
-    println("{} {}", sig.size(), sig == key.sign_pss(crypto::hash_id::sha256, token));
-    println("{}", pub.verify_pss(crypto::hash_id::sha256, token, sig));
+    auto sig = key.sign_pss(crypto::hash_id::sha256, token.as_span());
+    println("{} {}", sig.size(), sig == key.sign_pss(crypto::hash_id::sha256, token.as_span()));
+    println("{}", pub.verify_pss(crypto::hash_id::sha256, token.as_span(), sig));
 }
 ```
 

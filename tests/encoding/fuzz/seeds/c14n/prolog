@@ -1,0 +1,5 @@
+U<?pi x?>
+<!--before-->
+<r xmlns:p="u" xml:base="a/b/../c/"><p:a xml:base="./d/../e">t</p:a></r>
+<?after data?>
+<!--after-->

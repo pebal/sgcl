@@ -3,16 +3,16 @@
 # sgcl::crypto::sha3_256::update
 
 ```cpp
-void update(const slice<const byte>& data) noexcept;
+void update(span<const byte> data) noexcept;
 ```
 
 Absorbs the bytes of `data` into the sponge, after everything absorbed before: a message fed in pieces of any length
-has the digest of the whole. The slice takes what bytes come in: a `vector<byte>`, an `array<byte, N>`, a
+has the digest of the whole. The span takes what bytes come in: a `vector<byte>`, an `array<byte, N>`, a
 `secret_bytes`, a slice of them. The bytes are XORed into the state, and every time a block of the rate is full the
 state is permuted.
 
-The text forms — a `string`, a text slice, a literal, a C string, a `std::string_view` — and a `std::span` of bytes
-are the mixin's ([hash::mixin::hasher](../../hash/mixin/hasher/README.md)), each hashing the UTF-8 bytes where they lie.
+The text forms — a `string`, a text slice, a literal, a C string, a `std::string_view` — and a `span<byte>` are the
+mixin's ([hash::mixin::hasher](../../hash/mixin/hasher/README.md)), each hashing the UTF-8 bytes where they lie.
 
 ## Parameters
 
@@ -35,9 +35,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

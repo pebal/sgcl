@@ -9,9 +9,11 @@
 // to the base loop and to libc (and, for zero fills on arm64, to dc zva
 // and back), at unaligned addresses; each run checked byte for byte and the
 // guard bytes around it checked untouched. move_bytes over overlapping runs
-// in both directions, against std::memmove on a copy.
-#include "tests/types.h"
-#include "sgcl/core/detail/bytes.h"
+// in both directions, against std::memmove on a copy. fill_long called
+// directly at every length of its own blocks, constant lengths on both sides
+// of FillBlocksUpTo and FillOwnUpTo, and fill_bytes_read_back.
+#include <tests/types.h>
+#include <sgcl/core/detail/bytes.h>
 
 #include <cstdint>
 #include <cstring>
@@ -19,6 +21,7 @@
 
 using sgcl::detail::copy_bytes;
 using sgcl::detail::fill_bytes;
+using sgcl::detail::fill_bytes_read_back;
 using sgcl::detail::move_bytes;
 
 namespace {
@@ -112,6 +115,81 @@ TEST(Bytes_Tests, FillEveryLengthAndAlignment) {
                 ASSERT_TRUE(all_of(dst.data(), Guard + o, guard)) << "before, n=" << n << " offset=" << o;
                 ASSERT_TRUE(all_of(d + n, Guard, guard)) << "after, n=" << n << " offset=" << o;
             }
+        }
+    }
+}
+
+// The fill out of line called directly, so that it runs unoptimized as
+// well: every length of its own blocks (two of 32, of 64, of 128, to
+// FillOwnUpTo) at every alignment in a 64-byte block, and libc past it
+TEST(Bytes_Tests, FillLongEveryLength) {
+    std::vector<unsigned char> dst(4096 + 2 * Guard + 64);
+    for (size_t n = 32; n <= sgcl::detail::FillOwnUpTo + 70; ++n) {
+        for (size_t o = 0; o < 64; ++o) {
+            std::memset(dst.data(), 0x5A, n + 2 * Guard + 64);
+            unsigned char* d = dst.data() + Guard + o;
+            sgcl::detail::fill_long(d, 0xE1, n);
+            ASSERT_TRUE(all_of(d, n, 0xE1)) << "n=" << n << " offset=" << o;
+            ASSERT_TRUE(all_of(dst.data(), Guard + o, 0x5A)) << "before, n=" << n << " offset=" << o;
+            ASSERT_TRUE(all_of(d + n, Guard, 0x5A)) << "after, n=" << n << " offset=" << o;
+        }
+    }
+}
+
+namespace {
+    // A length the compiler knows: libc's memset with the constant above
+    // FillBlocksUpTo, fill_long below it
+    template<size_t N>
+    void fill_constant(std::vector<unsigned char>& dst) {
+        for (size_t o = 0; o < 64; ++o) {
+            for (unsigned char value : {(unsigned char)0, (unsigned char)0x3C}) {
+                std::memset(dst.data(), 0x5A, N + 2 * Guard + 64);
+                unsigned char* d = dst.data() + Guard + o;
+                if (value == 0) {
+                    fill_bytes(d, 0, N);
+                } else {
+                    fill_bytes(d, value, N);
+                }
+                ASSERT_TRUE(all_of(d, N, value)) << "n=" << N << " offset=" << o;
+                ASSERT_TRUE(all_of(dst.data(), Guard + o, 0x5A)) << "before, n=" << N << " offset=" << o;
+                ASSERT_TRUE(all_of(d + N, Guard, 0x5A)) << "after, n=" << N << " offset=" << o;
+            }
+        }
+    }
+}
+
+TEST(Bytes_Tests, FillConstantLengths) {
+    std::vector<unsigned char> dst(sgcl::detail::ZeroLinesFrom + 4096 + 2 * Guard + 64);
+    fill_constant<31>(dst);
+    fill_constant<32>(dst);
+    fill_constant<sgcl::detail::FillBlocksUpTo>(dst);
+    fill_constant<sgcl::detail::FillBlocksUpTo + 1>(dst);
+    fill_constant<128>(dst);
+    fill_constant<129>(dst);
+    fill_constant<sgcl::detail::FillOwnUpTo>(dst);
+    fill_constant<sgcl::detail::FillOwnUpTo + 1>(dst);
+    fill_constant<sgcl::detail::ZeroLinesFrom + 65>(dst);
+}
+
+// The fill for a run read back at once: every length to 600 at every
+// alignment, a few long ones
+TEST(Bytes_Tests, FillReadBackEveryLength) {
+    std::vector<unsigned char> dst(70000 + 2 * Guard + 64);
+    std::vector<size_t> ns;
+    for (size_t n = 0; n <= 600; ++n) {
+        ns.push_back(n);
+    }
+    for (size_t n : {size_t(4095), size_t(16384), size_t(65536)}) {
+        ns.push_back(n);
+    }
+    for (size_t n : ns) {
+        for (size_t o = 0; o < 64; ++o) {
+            std::memset(dst.data(), 0x5A, n + 2 * Guard + 64);
+            unsigned char* d = dst.data() + Guard + o;
+            fill_bytes_read_back(d, (unsigned char)(o & 1 ? 0 : 0x81), n);
+            ASSERT_TRUE(all_of(d, n, (unsigned char)(o & 1 ? 0 : 0x81))) << "n=" << n << " offset=" << o;
+            ASSERT_TRUE(all_of(dst.data(), Guard + o, 0x5A)) << "before, n=" << n << " offset=" << o;
+            ASSERT_TRUE(all_of(d + n, Guard, 0x5A)) << "after, n=" << n << " offset=" << o;
         }
     }
 }

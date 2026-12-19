@@ -3,7 +3,7 @@
 # sgcl::crypto::otp_key::verify
 
 ```cpp
-[[nodiscard]] optional<uint64_t> verify(const string& code) const;
+[[nodiscard]] optional<uint64_t> verify(string_view code) const;
 ```
 
 Whether `code` is a code of the key: [totp::verify](../totp/verify.md) at now for a TOTP key, the time step that
@@ -32,8 +32,8 @@ Linear in `options.skew`.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -3,7 +3,7 @@
 # sgcl::collector::stepper::phase
 
 ```cpp
-#include "sgcl/core/collector.h"   // or "sgcl/core.h"
+#include <sgcl/core/collector.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     class collector {
@@ -26,15 +26,15 @@ every cycle.
 | `flipped` | the epoch flipped, nothing registered yet: an object made now stays unregistered for this cycle |
 | `registered` | the pages, objects and threads of before the flip registered, the blocks of cells released |
 | `roots` | the stacks scanned, the dirty pages of a young cycle traced |
-| `marked` | the marking converged, the weak cells cleared |
+| `marked` | the marking converged, the weak cells settled: those of the dead expired, none blocked |
 | `swept` | the garbage destroyed and freed |
 | `released` | the empty pages back in the heap and the cycle in the [statistics](collector-statistics.md): the cycle is over |
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

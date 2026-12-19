@@ -3,7 +3,7 @@
 # sgcl::io::make_raw
 
 ```cpp
-#include "sgcl/io/terminal.h"   // or "sgcl/io.h"
+#include <sgcl/io/terminal.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
     expected<terminal_mode, error> make_raw(int fd = 0) noexcept;
@@ -39,7 +39,7 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -48,9 +48,9 @@ int main() {
     io::file keyboard = term.terminal();
     io::terminal_mode raw = io::make_raw(keyboard.fd()).value();
     term.write("\x03");  // ^C: a byte now, no signal
-    byte key;
-    keyboard.read(slice<byte>(&key, 1)).value();
-    println("byte {}", int(key));
+    byte key[1];
+    keyboard.read(key).value();
+    println("byte {}", int(key[0]));
     println("{}", io::make_raw(-1).error().message());
 }
 ```
@@ -66,5 +66,5 @@ make_raw: Bad file descriptor
 
 - [terminal_mode](terminal_mode/README.md): the guard
 - [disable_echo](disable_echo.md): the echo off, by lines
-- [crypto::read_password](../crypto/read_password.md): a password, read into secret bytes
+- [crypto::read_password](../crypto/read_password.md): a password, read into a `crypto::secret_text`
 - [is_terminal](is_terminal.md): whether a descriptor is a terminal

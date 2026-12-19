@@ -1,0 +1,10 @@
+web1 root@db other
+Port 2000
+Host web? !web9 db
+  HostName %h.internal
+  User alice
+  IdentityFile ~/.ssh/k_%r
+  ProxyJump bob@bastion:2200,ssh://j2,[::1]:22
+Host *
+  ProxyCommand nc %h %p
+  User nobody

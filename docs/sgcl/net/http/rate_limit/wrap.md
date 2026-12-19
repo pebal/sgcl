@@ -30,9 +30,9 @@ What the copy of a function throws.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 

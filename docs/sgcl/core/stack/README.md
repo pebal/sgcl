@@ -3,15 +3,18 @@
 # sgcl::stack\<T, Container\>
 
 ```cpp
-#include "sgcl/core/stack.h"   // or "sgcl/core.h"
+#include <sgcl/core/stack.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     template<class T, class Container = deque<T>>
-    class stack;
+    class stack {
+    public:
+        using families = sgcl::families<family::container_adapter<value_type>>;
+    };
 }
 ```
 
-**Requires [rooted](../rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../box/README.md) outside a stack or a managed object.**
 
 `sgcl::stack<T, Container>` is `std::stack` over a managed container: a LIFO adapter with `top`, `push`,
 `emplace`, `pop`, `empty`, `size`, `swap` and the comparisons of the container. The container is
@@ -62,21 +65,24 @@ everything about where the elements live, when they are destroyed and what a pus
 |---|---|
 | [top](top.md) | access the top element |
 
-#### Capacity
-
-| Function | Description |
-|---|---|
-| [empty](empty.md) | checks whether the stack is empty |
-| [size](size.md) | the number of elements |
-
 #### Modifiers
 
 | Function | Description |
 |---|---|
 | [push](push.md) | inserts an element at the top |
+| [push_range](push_range.md) | pushes the elements of a range (C++23) |
 | [emplace](emplace.md) | constructs an element in place at the top |
 | [pop](pop.md) | removes the top element |
 | [swap](swap.md) | swaps the contents |
+
+#### From mixin::container_adapter
+
+What every adapter writes the same over its container ([mixin::container_adapter](../mixin/container_adapter/README.md)).
+
+| Function | Description |
+|---|---|
+| [empty](../mixin/container_adapter/empty.md) | checks whether the stack is empty |
+| [size](../mixin/container_adapter/size.md) | the number of elements |
 
 ## Non-member functions
 
@@ -92,6 +98,8 @@ template<class Container>
 stack(Container) -> stack<typename Container::value_type, Container>;
 template<class InputIt>
 stack(InputIt, InputIt) -> stack<std::iter_value_t<InputIt>>;
+template<std::ranges::input_range R>
+stack(from_range_t, R&&) -> stack<std::ranges::range_value_t<R>>;
 ```
 
 As for `std::stack`: `stack(v)` of a `vector<int>` is a `stack<int, vector<int>>`, and a stack from a range of
@@ -105,8 +113,8 @@ Every operation is one call of the container's: `push` and `emplace` are a `push
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -154,7 +162,8 @@ int main() {
     // to show the result at once
     collector::force_collect(true);
     auto live = collector::get_live_object_count() - base;
-    println("{} nodes visited, last value {}, {} live objects", visited.size(), visited.top(), live);
+    println("{} nodes visited, last value {}, {} live objects", visited.size(), visited.top(),
+            live);
 }
 ```
 
@@ -172,3 +181,4 @@ a tree walked depth first
 - [concurrent::stack](../../concurrent/stack/README.md): a lock-free stack shared between threads
 - [tracked_ptr](../tracked_ptr/README.md), [atomic](../atomic.md)
 - [README: Containers](../README.md#containers), [README: The rules](../README.md#the-rules)
+- [family::container_adapter](../family/container_adapter.md), [mixin::container_adapter](../mixin/container_adapter/README.md): the family of the adapters and its provider

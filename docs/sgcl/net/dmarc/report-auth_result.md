@@ -3,7 +3,7 @@
 # sgcl::net::dmarc::report::auth_result
 
 ```cpp
-#include "sgcl/net/dmarc.h"   // or "sgcl/net/smtp.h"
+#include <sgcl/net/dmarc.h>   // or <sgcl/net/smtp.h>
 
 namespace sgcl::net::dmarc {
     struct report {
@@ -17,7 +17,7 @@ namespace sgcl::net::dmarc {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::dmarc::report::auth_result` is one result of SPF or DKIM in a report's [row](report-row.md), as the
 receiver saw it before DMARC's alignment.
@@ -34,9 +34,9 @@ receiver saw it before DMARC's alignment.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net/smtp.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net/smtp.h>
 
 using namespace sgcl;
 

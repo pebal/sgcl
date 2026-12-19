@@ -3,10 +3,10 @@
 # sgcl::txt::is_allowed_identifier
 
 ```cpp
-#include "sgcl/txt/identifier.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/identifier.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
-    bool is_allowed_identifier(const string& text) noexcept;
+    bool is_allowed_identifier(string_view text) noexcept;
 }
 ```
 
@@ -41,8 +41,8 @@ refuses the overrides because UTS #39 does, not because it reasons about them.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

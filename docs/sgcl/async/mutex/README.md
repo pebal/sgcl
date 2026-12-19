@@ -3,11 +3,13 @@
 # sgcl::async::mutex
 
 ```cpp
-#include "sgcl/async/mutex.h"   // or "sgcl/async.h"
+#include <sgcl/async/mutex.h>   // or <sgcl/async.h>
 
 namespace sgcl::async {
     class mutex {
     public:
+        using families = sgcl::families<family::lockable>;
+
         class guard;
         class scoped_lock_op;
 
@@ -16,7 +18,7 @@ namespace sgcl::async {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::async::mutex` lets one holder at a time through, for tasks and threads alike: [lock](lock.md) is a
 receive on a channel holding one signal and [unlock](unlock.md) a send, Go's idiom for a mutex. It is the first
@@ -30,7 +32,7 @@ a [shared_mutex](../shared_mutex/README.md), readers and a writer over a word wi
 A `std::mutex` taken on a worker parks the worker, and with it every task that worker would run; this mutex parks
 nothing: a task that waits for it is a frame on the managed heap and a word on a list, as a task waiting on a
 channel is, and a worker runs it when its turn comes. The price is the channel's ring and its lists of waiters, a few
-hundred bytes; what it buys is one implementation, lock-free, that threads and tasks share, and a waiter the
+hundred bytes; what it buys is one implementation without a lock, which threads and tasks share, and a waiter the
 collector reclaims. Where `std::mutex` has an owner, this one has none: whoever holds the signal holds the lock, as
 with Go's `sync.Mutex`.
 
@@ -46,8 +48,8 @@ with Go's `sync.Mutex`.
 - A thread locks with [lock](lock.md), or with `std::lock_guard<sgcl::async::mutex>` and `std::unique_lock`
   over it (the mutex is the standard's Lockable); a task locks with `co_await m.scoped_lock()` and holds no thread
   while it waits ([README: Waiting operations](../README.md#waiting-operations)).
-- A [guard](../mutex-guard/README.md) is an object of its scope: on a stack or in a task's frame, never in a managed object or
-  a container.
+- A [guard](../mutex-guard/README.md) is an object of its scope that holds the mutex's state by a tracked word, as a handle
+  does: the state lives as long as the guard, and the guard lives where a `tracked_ptr` may.
 
 ## Member types
 
@@ -89,9 +91,9 @@ wakes it.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <mutex>
 
 using namespace sgcl;
@@ -137,3 +139,4 @@ Output:
 - [channel](../channel/README.md): what it is made of; [select](../select.md): its case
 - [strand](../strand/README.md): serial access to a resource without a lock
 - [README: Handles](../README.md#handles)
+- [family::lockable](../family/lockable.md): the family it declares

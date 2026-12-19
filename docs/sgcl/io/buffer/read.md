@@ -3,7 +3,7 @@
 # sgcl::io::buffer::read, async_read
 
 ```cpp
-expected<size_t, error> read(const slice<byte>& out) const noexcept;                       // (1)
+expected<size_t, error> read(span<byte> out) const noexcept;                               // (1)
 async::task<expected<size_t, error>> async_read(const slice<byte>& out) const noexcept;    // (2)
 ```
 
@@ -19,7 +19,7 @@ the writes to come.
 
 | Parameter | Description |
 |---|---|
-| `out` | where the bytes go |
+| `out` | where the bytes go: (1) the caller's memory, any contiguous bytes (an array on the stack, a `vector<byte>`, a `std::vector`, a slice), nothing of it kept once the call returns; (2) a slice, which the task holds, and its owner with it, until it ends |
 
 ## Return value
 
@@ -36,7 +36,7 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -3,86 +3,108 @@
 # sgcl::io::mixin
 
 ```cpp
-#include "sgcl/io/mixin/reader.h"   // namespace sgcl::io::mixin; or "sgcl/io.h"
-#include "sgcl/io/mixin/seeker.h"   // namespace sgcl::io::mixin; or "sgcl/io.h"
-#include "sgcl/io/mixin/writer.h"   // namespace sgcl::io::mixin; or "sgcl/io.h"
+#include <sgcl/io/mixin/file_status.h>   // namespace sgcl::io::mixin; or <sgcl/io.h>
+#include <sgcl/io/mixin/reader.h>        // namespace sgcl::io::mixin; or <sgcl/io.h>
+#include <sgcl/io/mixin/seeker.h>        // namespace sgcl::io::mixin; or <sgcl/io.h>
+#include <sgcl/io/mixin/writer.h>        // namespace sgcl::io::mixin; or <sgcl/io.h>
 ```
 
-A stream has one primitive, `read`, `write` or `seek` ([req](../req/README.md)); everything else a stream does is built on
-it once, as the functions of io ([read_full](../read_full.md), [read_all](../read_all.md),
-[read_all_text](../read_all_text.md), [write](../write.md), [copy](../copy.md)) over any stream. A **mixin** of io
-gives the same as members of a class: a base class the stream names itself as the argument of
-(`class file : public mixin::reader<file>, public mixin::writer<file>, public mixin::seeker<file>`), each member the
-function of io over this stream, so that `f.read_all()` is `io::read_all(f)` and `out.write("text")` is
-`io::write(out, "text")`. It is the pattern of the [mixins of core](../../core/mixin/README.md), where
-`mixin::enumerable` is a mixin over `begin()` and `end()`: a static interface, no virtual method, no state, its
-constructor and destructor protected so that it exists only as such a base.
+A stream has one primitive, `read`, `write` or `seek` ([the families of io](../family/README.md)); everything else
+a stream does is built on it once, as the functions of io ([read_full](../read_full.md), [read_all](../read_all.md),
+[read_all_text](../read_all_text.md), [write](../write.md), [copy](../copy.md)) over any stream held as a value. A
+**mixin** of io is a **provider**: a base class the stream names itself as the argument of
+(`class file : public mixin::reader<file>, public mixin::seeker<file>, public mixin::writer<file>`), which gives
+the same as members of the class, so that `f.read_all()` is `io::read_all(f)` and `out.write("text")` is
+`io::write(out, "text")`. It is the pattern of the [mixins of core](../../core/mixin/README.md): a flat CRTP base,
+no virtual method, no state, its default constructor public and its copy constructor and assignment protected so
+that nothing takes it by value.
 
-Unlike core's, io's mixins declare nothing: the requirements of io are structural, `req::reader<T>` asks whether `T`
-has `read`, not whether it carries `mixin::reader`, so a class of the program's is a stream without them and every
-function of io takes it. A mixin is for the class that wants the members: every stream of the library carries the
-ones of its primitives, and a class of your own gets them by deriving from the mixin, with no virtual anywhere.
+A provider declares nothing: the class lists its families in its own line,
+`using families = sgcl::families<io::family::reader, io::family::closer>;`, and that line, with the contract, is
+what a function asks for ([req::declares](../../core/req/declares.md)). A class of the program that declares the family is a
+stream without any provider, and every function and value of io takes it; the provider is for the class that wants
+the members by name. The families whose members share the shape of a call and not a body —
+[closer](../family/closer.md), [reader_at](../family/reader_at.md), [writer_at](../family/writer_at.md),
+[file_system](../family/file_system.md) — have no provider: membership is the line alone.
+
+[reader](reader/README.md) and [writer](writer/README.md) are thin: each member is a forward to the body compiled once
+in the library over a value of the class — an [io::reader](../reader/README.md) or an [io::writer](../writer/README.md)
+made of it for the call. For a handle of the library (`io::file`, `net::connection`) that is the public binding,
+its state bound; for a plain class (`limit_reader`, a decoder of encoding, a class of the program's) the object is
+bound for the duration of its own member's call through a private path of the value, never a public one, since the
+caller of a member function keeps the object alive for that call. The `async_` forms of a plain class hold the
+object by reference in the task's frame, as any member coroutine of a plain object does: the caller keeps it alive
+until the task is done, which a `co_await` in the same statement does by itself. [seeker](seeker/README.md) works
+over the class's `seek` alone, and [file_status](file_status/README.md) over the field `type` of a struct of a
+stat.
 
 ## The rules
 
-- A mixin is a base of the class it names, `Derived`, and calls `Derived`'s primitive: `read(slice<byte>)` for
-  [reader](reader/README.md), `write(slice<const byte>)` for [writer](writer/README.md), `seek(int64_t, seek_from)` for
-  [seeker](seeker/README.md). The async forms of a member exist where `Derived` has `async_read` (`async_write`), and are
-  instantiated only where they are called.
-- A class that defines `write` hides the mixin's overloads of the name, as C++ hides a base's name, and brings them
-  back with using-declarations, as every writer of the library does:
-  `using mixin::writer<Derived>::write;` and `using mixin::writer<Derived>::async_write;`. A class of your own that
-  does not derive from the mixin writes text through [io::write(w, text)](../write.md).
-- A class whose own answer is better hides the mixin's with a member of the same name: `io::buffer`'s `size()` is
-  the number of bytes it holds, and hides `mixin::seeker`'s.
-- A member is noexcept as far as the primitive it calls is: `buffer.read_all()` cannot throw, since the buffer's
-  `read` cannot. `read_all_text` may throw whatever the stream, a string past 4 GiB being `length_error`. An
-  `async_` form throws, when it is made, at most what the move of a temporary argument into its frame throws; its
-  body's exceptions are the task's, rethrown by its `co_await`.
+- A provider is a base of the class it names, `D`, and calls `D`'s primitive by name: `read(span<byte>)` or
+  `async_read(slice<byte>)` for [reader](reader/README.md), `write(span<const byte>)` for [writer](writer/README.md)
+  (its `async_` forms over `async_write(slice<const byte>)` too), `seek(int64_t, seek_from)` for
+  [seeker](seeker/README.md). The class declares the family itself; the provider adds no line, no subobject and no
+  state.
+- Each member of [reader](reader/README.md), [writer](writer/README.md) and [seeker](seeker/README.md) comes in
+  two forms, and takes the constness of the class's primitive: the `const` form exists on a handle (its primitives
+  are `const`: they move the state, not the handle) and on a class whose `read` (`write`, `seek`) is `const`; the
+  non-`const` form on every mutable object. So a `const` handle (`const io::file&`, `const net::connection&`) has every form, a `const`
+  plain stream whose `read` is not `const` (a `const limit_reader`, a `const standard_stream`) has none, and a
+  class whose own `write` is not `const` never ties with the provider's `const` form on a mutable object. The
+  `async_` forms follow the same rule, over `async_read` (`async_write`).
+- A class that defines `write` hides the provider's overloads of the name, as C++ hides a base's name, and brings
+  them back with using-declarations, as every writer of the library does:
+  `using mixin::writer<D>::write;` and `using mixin::writer<D>::async_write;`. A class of your own that does not
+  derive the provider writes text through [io::write(w, text)](../write.md).
+- A class whose own answer is better hides the provider's with a member of the same name, and the value's table
+  calls the class's own too: `io::file`'s `stream_size()` by `fstat` hides `mixin::seeker`'s three seeks, a
+  `net::connection`'s `read_all` serves its line buffer first. A member the class declares itself — an overload
+  set or a template in it counts — is its own; the provider's inherited forwarder is not.
+- A member of `reader` and `writer` is not declared noexcept, as the function of io it forwards to is not (the
+  class behind a value may throw); the `async_` forms are noexcept coroutines, whose body's exceptions are the
+  task's, rethrown by its `co_await`. A member of `seeker` is noexcept when `D`'s `seek` is.
 
 ## Mixins
 
 | Mixin | Header | Description |
 |---|---|---|
-| [reader](reader/README.md) | `sgcl/io/mixin/reader.h` | the rest of a reader over `read`: `read_full`, `read_all`, `read_all_text`, `copy_to`, each with its `async_` form |
-| [seeker](seeker/README.md) | `sgcl/io/mixin/seeker.h` | the rest of a seeker over `seek`: `tell`, `size`, `rewind` |
-| [writer](writer/README.md) | `sgcl/io/mixin/writer.h` | the rest of a writer over `write`: `write` of text or a byte, `copy_from`, each with its `async_` form |
+| [file_status](file_status/README.md) | `sgcl/io/mixin/file_status.h` | the questions of a stat's type over the field `type`: `is_regular`, `is_directory`, `is_symlink`; the provider of `family::file_status` |
+| [reader](reader/README.md) | `sgcl/io/mixin/reader.h` | the rest of a reader by name: `read_full`, `read_all`, `read_all_text`, `copy_to`, each with its `async_` form, over a value of the class; the provider of [family::reader](../family/reader.md) |
+| [seeker](seeker/README.md) | `sgcl/io/mixin/seeker.h` | the rest of a seeker over `seek`: `tell`, `stream_size`, `rewind`; the provider of [family::seeker](../family/seeker.md) |
+| [writer](writer/README.md) | `sgcl/io/mixin/writer.h` | the rest of a writer by name: `write` of text or a byte, `copy_from`, each with its `async_` form; the provider of [family::writer](../family/writer.md) |
 
-## Requirements
+## Who derives what
 
-The page of the requirements: [req](../req/README.md).
-
-| Requirement | Header | Description |
+| Class | Mixin | What it gives the class |
 |---|---|---|
-| [closer, async_closer](../req/closer.md) | `sgcl/io/req.h` | `close()`; `async_close()`, a task |
-| [reader, async_reader](../req/reader.md) | `sgcl/io/req.h` | `read(slice<byte>)`; `async_read`, a task; or a callable of that shape |
-| [seeker](../req/seeker.md) | `sgcl/io/req.h` | `seek(int64_t, seek_from)` |
-| [writer, async_writer](../req/writer.md) | `sgcl/io/req.h` | `write(slice<const byte>)`; `async_write`, a task; or a callable of that shape |
+| [buffer](../buffer/README.md) | [reader](reader/README.md), [writer](writer/README.md), [seeker](seeker/README.md) | `read_full`, `read_all`, `read_all_text`, `copy_to`; `write` of text or a byte, `copy_from` (each with its `async_` form); `tell`, `stream_size`, `rewind` |
+| [buffered_reader](../buffered_reader/README.md) | [reader](reader/README.md) | `read_all`, `read_all_text`, `copy_to`, each with its `async_` form, and `async_read_full` (`read_full` its own) |
+| [buffered_writer](../buffered_writer/README.md) | [writer](writer/README.md) | `write` of text or a byte, `copy_from`, each with its `async_` form |
+| [discard_writer](../discard_writer/README.md) | [writer](writer/README.md) | `write` of text or a byte, `copy_from`, each with its `async_` form |
+| [file](../file/README.md) | [reader](reader/README.md), [writer](writer/README.md), [seeker](seeker/README.md) | `read_full`, `read_all`, `read_all_text`, `copy_to`; `write` of text or a byte, `copy_from` (each with its `async_` form); `tell`, `stream_size`, `rewind` (`stream_size` its own) |
+| [follower](../follower/README.md) | [reader](reader/README.md) | `read_full`, `read_all`, `read_all_text`, `copy_to`, each with its `async_` form |
+| [limit_reader](../limit_reader/README.md) | [reader](reader/README.md) | `read_full`, `read_all`, `read_all_text`, `copy_to`, each with its `async_` form |
+| [multi_reader](../multi_reader/README.md) | [reader](reader/README.md) | `read_full`, `read_all`, `read_all_text`, `copy_to`, each with its `async_` form |
+| [multi_writer](../multi_writer/README.md) | [writer](writer/README.md) | `write` of text or a byte, `copy_from`, each with its `async_` form |
+| [pty](../pty/README.md) | [reader](reader/README.md), [writer](writer/README.md) | `read_full`, `read_all`, `read_all_text`, `copy_to`; `write` of text or a byte, `copy_from`, each with its `async_` form |
+| [serial_port](../serial_port/README.md) | [reader](reader/README.md), [writer](writer/README.md) | `read_full`, `read_all`, `read_all_text`, `copy_to`; `write` of text or a byte, `copy_from`, each with its `async_` form |
+| [standard_stream](../standard_stream/README.md) | [reader](reader/README.md), [writer](writer/README.md) | `read_full`, `read_all`, `read_all_text`, `copy_to`; `write` of text or a byte, `copy_from`, each with its `async_` form |
+| [tee_reader](../tee_reader/README.md) | [reader](reader/README.md) | `read_full`, `read_all`, `read_all_text`, `copy_to`, each with its `async_` form |
+| [transform_reader](../transform_reader/README.md) | [reader](reader/README.md) | `read_full`, `read_all`, `read_all_text`, `copy_to`, each with its `async_` form |
 
-## Who carries what
-
-| Class | Reader | Writer | Seeker |
-|---|---|---|---|
-| [buffer](../buffer/README.md) | ✓ | ✓ | ✓ (`size` its own) |
-| [buffered_reader](../buffered_reader/README.md) | ✓ | | |
-| [buffered_writer](../buffered_writer/README.md) | | ✓ | |
-| [discard_writer](../discard_writer/README.md) | | ✓ | |
-| [file](../file/README.md) | ✓ | ✓ | ✓ |
-| [limit_reader](../limit_reader/README.md) | ✓ | | |
-| [multi_reader](../multi_reader/README.md) | ✓ | | |
-| [multi_writer](../multi_writer/README.md) | | ✓ | |
-| [reader](../reader/README.md) | ✓ | | |
-| [standard_stream](../standard_stream/README.md) | ✓ | ✓ | |
-| [tee_reader](../tee_reader/README.md) | ✓ | | |
-| [transform_reader](../transform_reader/README.md) | ✓ | | |
-| [writer](../writer/README.md) | | ✓ | |
-
-Outside io, the readers and writers of `compress` and the encoders and decoders of `encoding` carry them, and
-[net::connection](../../net/connection/README.md) has the same members, forwarded to the object inside it.
+[fs_file](../fs_file/README.md) derives none: it declares `closer`, `reader_at` and `writer_at`, whose operations
+are its own. The values [reader](../reader/README.md), [writer](../writer/README.md), [stream](../stream/README.md)
+and [random_source](../random_source/README.md) derive no provider: the same operations are their own members,
+compiled once in the library. Outside io, the readers and writers of `compress` and the encoders and decoders of
+`encoding` derive reader and writer; [net::connection](../../net/connection/README.md) derives reader and writer
+(its own `read_full`, `read_all`, `read_all_text`, `copy_to` and `write` hide the providers', `copy_from` is the
+provider's), [net::http::response_writer](../../net/http/response_writer/README.md) writer (its own `write`, the
+provider's `copy_from`), [net::sftp::file](../../net/sftp/file/README.md) reader, seeker and writer, and slog's
+[rotating_file](../../slog/rotating_file/README.md) and [audit_file](../../slog/audit_file/README.md) writer.
 
 ## See also
 
-- [req](../req/README.md): the requirements of io, what a stream is
+- [the families of io](../family/README.md): the declarations and the contracts
 - [the mixins of core](../../core/mixin/README.md): the same pattern for containers
 - [io](../README.md)
-- `tests/io/stream.cpp`: the requirements, the mixins and the functions over the streams, checked
+- `tests/io/families.cpp`, `tests/io/families_values.cpp`: the families, the providers and the values, checked

@@ -3,7 +3,7 @@
 # sgcl::io::hostname
 
 ```cpp
-#include "sgcl/io/os.h"   // or "sgcl/io.h"
+#include <sgcl/io/os.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
     expected<string, error> hostname() noexcept;
@@ -31,7 +31,7 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

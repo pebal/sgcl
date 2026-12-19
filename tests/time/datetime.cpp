@@ -8,9 +8,10 @@
 // arithmetic, truncate and round, the zone's members made of datetimes.
 // Against Go (tools/time_oracle.go datetimes) and by hand where Go's
 // answer is "not guaranteed" or differs by design.
-#include "sgcl/time/time.h"
-#include "tests/time/datetime_cases.h"
-#include "tests/types.h"
+#include <sgcl/io.h>
+#include <sgcl/time/time.h>
+#include <tests/time/datetime_cases.h>
+#include <tests/types.h>
 
 #include <chrono>
 #include <climits>
@@ -69,7 +70,7 @@ TEST(Datetime_Tests, TheFieldsAsGoReadsThem) {
         ASSERT_EQ(text(t.to_string()), c.rfc3339) << where;
         ASSERT_EQ(t.date(), date(c.year, c.month, c.day)) << where;
         ASSERT_EQ(t.unix_nano(), c.ns);
-        ASSERT_EQ(t.unix(), time::detail::floor_div(c.ns, 1000000000)) << where;
+        ASSERT_EQ(t.unix_seconds(), time::detail::floor_div(c.ns, 1000000000)) << where;
         ASSERT_EQ(t.unix_milli(), time::detail::floor_div(c.ns, 1000000)) << where;
     }
 }
@@ -93,8 +94,8 @@ TEST(Datetime_Tests, ATimeOfTheClockAsGoAndByTheRule) {
         ASSERT_EQ(compatible.zone(), z);
         if (c.count == 1) {
             ++once;
-            ASSERT_EQ(compatible.unix(), c.first) << where;
-            ASSERT_EQ(compatible.unix(), c.go) << where;
+            ASSERT_EQ(compatible.unix_seconds(), c.first) << where;
+            ASSERT_EQ(compatible.unix_seconds(), c.go) << where;
             ASSERT_EQ(first, compatible) << where;
             ASSERT_EQ(last, compatible) << where;
             ASSERT_EQ(exact, optional<datetime>(compatible)) << where;
@@ -102,9 +103,9 @@ TEST(Datetime_Tests, ATimeOfTheClockAsGoAndByTheRule) {
             // Shown twice: the first by default and by earlier, the
             // second by later; Go takes one of the two
             ++twice;
-            ASSERT_EQ(compatible.unix(), c.first) << where;
-            ASSERT_EQ(first.unix(), c.first) << where;
-            ASSERT_EQ(last.unix(), c.last) << where;
+            ASSERT_EQ(compatible.unix_seconds(), c.first) << where;
+            ASSERT_EQ(first.unix_seconds(), c.first) << where;
+            ASSERT_EQ(last.unix_seconds(), c.last) << where;
             ASSERT_FALSE(exact) << where;
             ASSERT_TRUE(c.go == c.first || c.go == c.last) << where;
             go_later += c.go == c.last;
@@ -122,12 +123,12 @@ TEST(Datetime_Tests, ATimeOfTheClockAsGoAndByTheRule) {
             // Moved on by the skip: the time of the clock read at the
             // offset before the change
             ASSERT_GT(first.offset(), (first - 1s).offset()) << where;
-            ASSERT_EQ(time::detail::wall_seconds(d, c.hour, c.minute, c.second) - (first - 1s).offset().nanoseconds() / 1000000000, compatible.unix()) << where;
+            ASSERT_EQ(time::detail::wall_seconds(d, c.hour, c.minute, c.second) - (first - 1s).offset().nanoseconds() / 1000000000, compatible.unix_seconds()) << where;
             // Go moves it on or back by the skip, by where the time falls
             // against the change read as UTC
             int64_t back = time::detail::wall_seconds(d, c.hour, c.minute, c.second) - first.offset().nanoseconds() / 1000000000;
-            ASSERT_TRUE(c.go == compatible.unix() || c.go == back) << where;
-            go_forward += c.go == compatible.unix();
+            ASSERT_TRUE(c.go == compatible.unix_seconds() || c.go == back) << where;
+            go_forward += c.go == compatible.unix_seconds();
         }
     }
     EXPECT_GT(once, 5000u);
@@ -306,7 +307,7 @@ TEST(Datetime_Tests, TheInstant) {
     // Before 1970 the division goes down
     auto half = datetime::from_unix_nano(-500000000, zone::utc());
     EXPECT_EQ(text(half.to_string()), "1969-12-31T23:59:59.5Z");
-    EXPECT_EQ(half.unix(), -1);
+    EXPECT_EQ(half.unix_seconds(), -1);
     EXPECT_EQ(half.unix_milli(), -500);
     EXPECT_EQ(half.second(), 59);
     EXPECT_EQ(half.nanosecond(), 500000000);
@@ -323,7 +324,7 @@ TEST(Datetime_Tests, TheInstant) {
     io::file_time ft = sys;
     EXPECT_EQ(datetime(ft, w).unix_nano(), 1790000000123456789);
     datetime from_seconds(std::chrono::sys_seconds(1790000000s), w);
-    EXPECT_EQ(from_seconds.unix(), 1790000000);
+    EXPECT_EQ(from_seconds.unix_seconds(), 1790000000);
     static_assert(sizeof(datetime) == 16);
     // not trivially copyable: it holds its zone's tracked_ptr (DESIGN 219)
 }

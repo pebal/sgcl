@@ -3,7 +3,7 @@
 # sgcl::net::query_params::get_all
 
 ```cpp
-vector<string> get_all(const string& name) const noexcept;
+vector<string> get_all(string_view name) const noexcept;
 ```
 
 Every value of the name, in the order of their pairs; Go's `Values[name]`.
@@ -29,8 +29,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

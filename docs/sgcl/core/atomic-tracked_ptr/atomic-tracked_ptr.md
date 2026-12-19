@@ -3,20 +3,22 @@
 # sgcl::atomic\<tracked_ptr\<T\>\>::atomic
 
 ```cpp
-atomic() noexcept;                     // (1)
-atomic(std::nullptr_t) noexcept;       // (2)
-atomic(unique_ptr<T>&& p) noexcept;    // (3)
-atomic(value_type p) noexcept;         // (4)
-atomic(const atomic&) = delete;        // (5)
+atomic() noexcept;                       // (1)
+atomic(std::nullptr_t) noexcept;         // (2)
+atomic(unique_ptr<T>&& p) noexcept;      // (3)
+atomic(const value_type& p) noexcept;    // (4)
+atomic(const atomic&) = delete;          // (5)
 ```
 
 Constructs the atomic, as the constructors of `std::atomic` do.
 
 1. Null.
 2. Null.
-3. The object of `p`, which leaves the unique state on the way in and is the collector's from here on; `p` is null
-   after.
-4. A copy of `p`.
+3. The object of `p`, which leaves the unique state on the atomic's own word, before another thread can reach it, and
+   is the collector's from here on; `p` is null after.
+4. A copy of `p`, read once at the call: `p` is the caller's own (a local, a parameter, a temporary, a member of an
+   object the caller holds, a value loaded from an atomic), never a pointer another thread may write meanwhile,
+   which is loaded first.
 5. An atomic is neither copyable nor movable.
 
 The initialization is not an atomic operation, as with `std::atomic`.
@@ -38,8 +40,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

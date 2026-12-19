@@ -1,13 +1,15 @@
 [sgcl](../../../README.md) › [io](../../README.md) › [mixin](../README.md) › [seeker](README.md)
 
-# sgcl::io::mixin::seeker\<Derived\>::tell
+# sgcl::io::mixin::seeker\<D\>::tell
 
 ```cpp
-expected<uint64_t, error> tell() noexcept(/* see below */);
+expected<uint64_t, error> tell() const noexcept(/* see below */);    // (1) D's seek is const
+expected<uint64_t, error> tell() noexcept(/* see below */);          // (2)
 ```
 
 Returns the position of this stream, counted from its first byte: `seek(0, seek_from::current)`, which moves nothing.
-It is Go's `Seek(0, io.SeekCurrent)` and `std::istream::tellg`. Declared noexcept when `Derived`'s `seek` is.
+It is Go's `Seek(0, io.SeekCurrent)` and `std::istream::tellg`. (1) exists where `D`'s `seek` is `const` (a handle's
+is), (2) on a mutable object; each is declared noexcept when `D`'s `seek` is.
 
 ## Parameters
 
@@ -23,12 +25,14 @@ One seek.
 
 ## Exceptions
 
-What `Derived`'s `seek` throws; none when it is noexcept, as a file's and a buffer's are.
+What `D`'s `seek` throws; none when it is noexcept, as a buffer's is. A [file](../../file/README.md)'s and a
+[net::sftp::file](../../../net/sftp/file/README.md)'s throw `std::logic_error` when the file is empty
+(default-constructed), and so do these.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -41,7 +45,7 @@ int main() {
     digits.read_full(four);
     println("{}", *digits.tell());
 
-    digits.close();
+    if (auto done = digits.close(); !done) println("{}", done.error().message());
     println("{}", digits.tell().error().message());
 }
 ```
@@ -56,6 +60,6 @@ seek tell.txt: stream closed
 
 ## See also
 
-- [size](size.md): the size, the position kept
+- [stream_size](stream_size.md): the size, the position kept
 - [rewind](rewind.md): back to the first byte
-- [sgcl::io::mixin::seeker\<Derived\>](README.md)
+- [sgcl::io::mixin::seeker\<D\>](README.md)

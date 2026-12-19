@@ -3,7 +3,7 @@
 # sgcl::crypto::blake3::for_derive_key
 
 ```cpp
-static blake3 for_derive_key(const slice<const byte>& context) noexcept;
+static blake3 for_derive_key(span<const byte> context) noexcept;
 ```
 
 A hasher in the derive_key mode under `context`: every `update` is key material, and the output — [value](value.md),
@@ -14,7 +14,7 @@ holds the context's key, and zeroes it in its destructor.
 
 | Parameter | Description |
 |---|---|
-| `context` | the context string, bytes or text: fixed in the program, unique to the application and the purpose |
+| `context` | the context string, bytes (a text through `as_span()`): fixed in the program, unique to the application and the purpose |
 
 ## Return value
 
@@ -31,14 +31,15 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    crypto::blake3 kdf = crypto::blake3::for_derive_key("example.com 2026-10-05 session tokens v1");
+    crypto::blake3 kdf = crypto::blake3::for_derive_key(
+        string("example.com 2026-10-05 session tokens v1").as_span());
     kdf.update("input key ");
     kdf.update("material");
     crypto::secret_bytes key(16);

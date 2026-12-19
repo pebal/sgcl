@@ -3,7 +3,7 @@
 # sgcl::crypto::rsa::public_key::from_modulus
 
 ```cpp
-static expected<public_key, error> from_modulus(const slice<const byte>& n, uint64_t e) noexcept;
+static expected<public_key, error> from_modulus(span<const byte> n, uint64_t e) noexcept;
 ```
 
 Makes a key of the modulus `n`, big-endian bytes with leading zeros allowed, and the public exponent `e`: the form a
@@ -35,8 +35,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

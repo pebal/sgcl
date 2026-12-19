@@ -3,7 +3,7 @@
 # sgcl::net::spf::status
 
 ```cpp
-#include "sgcl/net/spf.h"   // or "sgcl/net/smtp.h"
+#include <sgcl/net/spf.h>   // or <sgcl/net/smtp.h>
 
 namespace sgcl::net::spf {
     enum class status : uint8_t { none, neutral, pass, fail, softfail, temperror, permerror };
@@ -27,15 +27,16 @@ mean, not what to do.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net/smtp.h"
-#include "sgcl/net.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net/smtp.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
 int main() {
-    auto r = net::spf::check(net::ip_address("192.0.2.25"), "a@bad..example", "h");
+    auto r = net::spf::check({.client = net::ip_address("192.0.2.25"), .sender = "a@bad..example",
+                              .helo = "h"});
     println("{}", r.status == net::spf::status::none);
 }
 ```

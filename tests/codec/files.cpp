@@ -8,14 +8,22 @@
 // byte for byte) and loads back; the extension names the format in either
 // case; .avif and any other extension are errc::unsupported
 // with nothing written; a failure (a stream's, an encoder's exception)
-// leaves no .part and the path as it was; a file that does not open is
-// errc::io with io's error inside.
-#include "common.h"
+// leaves no temporary and the path as it was; a file that does not open is
+// errc::io with io's error inside. The temporary is a name of its own made
+// with O_EXCL beside the path: a link or a FIFO somebody put at the old
+// path + ".part" is never opened (audit codec-enc 1).
+#include <tests/codec/common.h>
+#include <tests/common/temp_dir.h>
+#include <sgcl/io/file.h>
 
 #include <atomic>
+#include <chrono>
+#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <sys/stat.h>
+#include <thread>
 #include <unistd.h>
 
 namespace {
@@ -27,7 +35,7 @@ namespace {
 
         Scratch() {
             static std::atomic<int> n{0};
-            dir = (std::filesystem::temp_directory_path() / ("sgcl_codec_files_" + std::to_string(::getpid()) + "_" + std::to_string(n++))).string();
+            dir = (sgcl_test::temp_root() / ("sgcl_codec_files_" + std::to_string(::getpid()) + "_" + std::to_string(n++))).string();
             std::filesystem::create_directories(dir);
         }
 
@@ -41,14 +49,14 @@ namespace {
     };
 
     std::string bytes_of(const string& path) {
-        std::ifstream in(std::string(path.view()), std::ios::binary);
+        std::ifstream in(std::string(path.as_string_view()), std::ios::binary);
         std::stringstream ss;
         ss << in.rdbuf();
         return ss.str();
     }
 
     bool exists(const string& path) {
-        return std::filesystem::exists(std::string(path.view()));
+        return std::filesystem::exists(std::string(path.as_string_view()));
     }
 
     // A picture with gradients and edges, of the format asked for
@@ -121,12 +129,12 @@ TEST(CodecFiles_Tests, HeicRoundTrip) {
     const codec::image im = picture(pixel_format::rgb8, 64, 48);
     auto saved = im.save(s / "a.heic");
     if (!saved && saved.error().code() == codec::errc::unsupported) {
-        GTEST_SKIP() << "the system writes no HEIC here: " << saved.error().message().view();
+        GTEST_SKIP() << "the system writes no HEIC here: " << saved.error().message().as_string_view();
     }
-    ASSERT_TRUE(saved) << saved.error().message().view();
+    ASSERT_TRUE(saved) << saved.error().message().as_string_view();
     EXPECT_FALSE(exists(s / "a.heic.part"));
     auto back = codec::load(s / "a.heic");
-    ASSERT_TRUE(back) << back.error().message().view();
+    ASSERT_TRUE(back) << back.error().message().as_string_view();
     EXPECT_EQ(back->width(), im.width());
     EXPECT_EQ(back->height(), im.height());
 #else
@@ -153,6 +161,36 @@ TEST(CodecFiles_Tests, ExtensionsNotWritten) {
     EXPECT_EQ(im.save(s / "noextension").error().message(), "offset 0: codec: a path with no extension (.png, .jpg, .jpeg, .gif, .webp, .heic, .heif, .bmp, .tiff, .ico, .qoi, .pnm...)");
 }
 
+// The extension is the program's path's: it goes into the message through
+// escape_controls (RULES 4 "Errors", DESIGN 1050): what a terminal or a log
+// would act on and the bytes that are not UTF-8 as \xHH, valid text kept
+TEST(CodecFiles_Tests, AnExtensionInTheMessageIsEscaped) {
+    Scratch s;
+    const codec::image im = picture(pixel_format::rgb8);
+    struct Case {
+        std::string name, shown;
+    };
+    const Case cases[] = {
+        {"a.p\x1B[2Jng", ".p\\x1B[2jng is no format"},               // ESC: a terminal's sequence (the extension lowered)
+        {"a.x\x0Ay", ".x\\x0Ay is no format"},                       // LF: a forged line of a log
+        {"a.p\xFFng", ".p\\xFFng is no format"},                     // a byte that is not UTF-8
+        {"a.\xE2\x80\xAEgnp", ".\\xE2\\x80\\xAEgnp is no format"},  // U+202E, which shows "png" backwards
+        {"a.\xC5\xBC\xC3\xB3\xC5\x82w", ".\xC5\xBC\xC3\xB3\xC5\x82w is no format"},   // valid UTF-8 ("zolw" with its marks) kept
+        {"a.avif\x07", ".avif\\x07 is no format"},
+    };
+    for (const Case& c : cases) {
+        auto r = im.save(s / c.name);
+        ASSERT_FALSE(r);
+        EXPECT_EQ(r.error().code(), codec::errc::unsupported);
+        const std::string m(r.error().message().as_string_view());
+        EXPECT_NE(m.find("codec: " + c.shown), std::string::npos) << m;
+        EXPECT_EQ(m.find('\x1B'), std::string::npos);
+        EXPECT_EQ(m.find('\n'), std::string::npos);
+    }
+    // an extension read but not written (avif, jxl: their names alone) as before
+    EXPECT_EQ(im.save(s / "a.JXL").error().message(), "offset 0: codec: .jxl is read, not written (no encoder)");
+}
+
 TEST(CodecFiles_Tests, FailureLeavesNoPart) {
     Scratch s;
     const codec::image im = picture(pixel_format::rgb8);
@@ -163,14 +201,14 @@ TEST(CodecFiles_Tests, FailureLeavesNoPart) {
     EXPECT_FALSE(exists(s / "q.jpg.part"));
     // the rename fails (path is a directory with a file in it): errc::io,
     // the part removed, the directory as it was
-    std::filesystem::create_directories(std::string((s / "taken.png").view()));
-    std::ofstream(std::string((s / "taken.png/inside").view())) << "x";
+    std::filesystem::create_directories(std::string((s / "taken.png").as_string_view()));
+    std::ofstream(std::string((s / "taken.png/inside").as_string_view())) << "x";
     auto r = im.save(s / "taken.png");
     ASSERT_FALSE(r);
     EXPECT_EQ(r.error().code(), codec::errc::io);
     ASSERT_TRUE(r.error().io_error().has_value());
     EXPECT_FALSE(exists(s / "taken.png.part"));
-    EXPECT_TRUE(std::filesystem::is_directory(std::string((s / "taken.png").view())));
+    EXPECT_TRUE(std::filesystem::is_directory(std::string((s / "taken.png").as_string_view())));
     EXPECT_EQ(bytes_of(s / "taken.png/inside"), "x");
     // the part cannot be made (no such directory): errc::io, nothing written
     auto m = im.save(s / "missing/a.png");
@@ -191,13 +229,13 @@ TEST(CodecFiles_Tests, LoadErrors) {
     ASSERT_TRUE(missing.error().io_error().has_value());
     EXPECT_TRUE(missing.error().io_error()->is_not_found());
     // a file of no image format: decode's error
-    std::ofstream(std::string((s / "text.png").view())) << "not an image at all";
+    std::ofstream(std::string((s / "text.png").as_string_view())) << "not an image at all";
     auto text = codec::load(s / "text.png");
     ASSERT_FALSE(text);
     EXPECT_EQ(text.error().code(), codec::errc::unsupported);
     // the format by the signature, not the name
     ASSERT_TRUE(picture(pixel_format::rgb8).save(s / "real.png"));
-    std::filesystem::rename(std::string((s / "real.png").view()), std::string((s / "named.jpg").view()));
+    std::filesystem::rename(std::string((s / "real.png").as_string_view()), std::string((s / "named.jpg").as_string_view()));
     auto sniffed = codec::load(s / "named.jpg");
     ASSERT_TRUE(sniffed);
     EXPECT_EQ(pixels_of(*sniffed), pixels_of(picture(pixel_format::rgb8)));
@@ -292,4 +330,93 @@ TEST(CodecFiles_Tests, Tasks) {
     }(string(s.dir));
     EXPECT_TRUE(t.wait());
     EXPECT_EQ(bytes_of(s / "b.jpg"), bytes_of(s / "c.jpg"));
+}
+
+// The names in the scratch directory that hold ".tmp-": temporaries left
+static int temporaries_in(const std::string& dir) {
+    int n = 0;
+    for (const auto& e : std::filesystem::directory_iterator(dir)) {
+        n += e.path().filename().string().find(".tmp-") != std::string::npos;
+    }
+    return n;
+}
+
+// The audit's case (codec-enc 1): path + ".part" was opened with
+// O_CREAT|O_TRUNC, so a link planted under that name had its target
+// truncated and written with the image. Fails before: the sentinel holds
+// the PNG
+TEST(CodecFiles_Tests, ALinkPlantedAtThePartsName) {
+    Scratch s;
+    const codec::image im = picture(pixel_format::rgb8);
+    std::ofstream(std::string((s / "sentinel").as_string_view())) << "sentinel";
+    ASSERT_EQ(::symlink(std::string((s / "sentinel").as_string_view()).c_str(), std::string((s / "x.png.part").as_string_view()).c_str()), 0);
+    ASSERT_TRUE(im.save(s / "x.png"));
+    EXPECT_EQ(bytes_of(s / "sentinel"), "sentinel");
+    EXPECT_EQ(bytes_of(s / "x.png"), encoded(codec::png::encode(im)));
+    EXPECT_TRUE(std::filesystem::is_symlink(std::string((s / "x.png.part").as_string_view())));   // not ours: left as it was
+    // a link at the path itself: replaced by the rename, its target untouched
+    ASSERT_EQ(::symlink(std::string((s / "sentinel").as_string_view()).c_str(), std::string((s / "y.png").as_string_view()).c_str()), 0);
+    ASSERT_TRUE(im.save(s / "y.png"));
+    EXPECT_EQ(bytes_of(s / "sentinel"), "sentinel");
+    EXPECT_FALSE(std::filesystem::is_symlink(std::string((s / "y.png").as_string_view())));
+    EXPECT_EQ(temporaries_in(s.dir), 0);
+}
+
+// The audit's case: a FIFO at path + ".part" made the save's open wait for
+// a reader for ever. A helper opens the FIFO for reading after 3 s, should
+// the save still wait then, so that the test ends either way. Fails before:
+// the save takes the 3 s (and then fails)
+TEST(CodecFiles_Tests, AFifoPlantedAtThePartsName) {
+    Scratch s;
+    const codec::image im = picture(pixel_format::rgb8);
+    const std::string fifo = std::string((s / "z.png.part").as_string_view());
+    ASSERT_EQ(::mkfifo(fifo.c_str(), 0600), 0);
+    std::atomic<bool> done{false};
+    std::atomic<bool> unblocked{false};   // the helper had to open the FIFO: the save waited for a reader
+    std::thread unblock([fifo, &done, &unblocked] {   // plain strings and atomics: no handle in the thread's closure
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        while (!done.load() && std::chrono::steady_clock::now() < until) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        if (!done.load()) {
+            unblocked = true;
+            const int fd = ::open(fifo.c_str(), O_RDONLY | O_NONBLOCK);
+            if (fd >= 0) {
+                ::close(fd);
+            }
+        }
+    });
+    const bool saved = bool(im.save(s / "z.png"));
+    done.store(true);
+    unblock.join();
+    EXPECT_TRUE(saved);
+    // no wait for a reader, seen directly, not against the clock
+    // (RULES, tests under load; the bound was 2 s, the helper's 3 s)
+    EXPECT_FALSE(unblocked.load());
+    EXPECT_EQ(bytes_of(s / "z.png"), encoded(codec::png::encode(im)));
+    struct ::stat st;
+    ASSERT_EQ(::lstat(fifo.c_str(), &st), 0);
+    EXPECT_TRUE(S_ISFIFO(st.st_mode));   // not ours: left as it was
+    EXPECT_EQ(temporaries_in(s.dir), 0);
+}
+
+// Two saves of one path at once (an autosave beside a save) shared one
+// .part: each truncated and wrote it, and the file renamed could hold the
+// bytes of both. Each has a temporary of its own now: the path ends as
+// one of the two images whole
+TEST(CodecFiles_Tests, TwoSavesOfOnePathAtOnce) {
+    Scratch s;
+    const codec::image a = picture(pixel_format::rgb8, 300, 200);
+    const codec::image b = picture(pixel_format::gray8, 301, 199);
+    const std::string as_a = encoded(codec::png::encode(a));
+    const std::string as_b = encoded(codec::png::encode(b));
+    for (int round = 0; round < 20; ++round) {
+        auto first = async::spawn(a.async_save(s / "both.png"));
+        auto second = async::spawn(b.async_save(s / "both.png"));
+        EXPECT_TRUE(first.wait()) << round;
+        EXPECT_TRUE(second.wait()) << round;
+        const std::string now = bytes_of(s / "both.png");
+        EXPECT_TRUE(now == as_a || now == as_b) << round;
+    }
+    EXPECT_EQ(temporaries_in(s.dir), 0);
 }

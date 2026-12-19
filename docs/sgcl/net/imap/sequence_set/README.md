@@ -3,7 +3,7 @@
 # sgcl::net::imap::sequence_set
 
 ```cpp
-#include "sgcl/net/imap/types.h"   // or "sgcl/net/imap.h"
+#include <sgcl/net/imap/types.h>   // or <sgcl/net/imap.h>
 
 namespace sgcl::net::imap {
     class sequence_set;
@@ -11,7 +11,7 @@ namespace sgcl::net::imap {
 }
 ```
 
-**Requires [rooted](../../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../../core/box/README.md) outside a stack or a managed object.**
 
 A set of message numbers or UIDs, IMAP's sequence-set (RFC 9051 §9): ranges written `1:4,7,10:*`, kept in the order
 given, `*` (`net::imap::last`) the largest number in use — the last message, the highest UID. The client's methods on
@@ -38,8 +38,8 @@ messages take one as UIDs, made from a number (`session.fetch(7)`), a range, the
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/imap.h"
+#include <sgcl/io.h>
+#include <sgcl/net/imap.h>
 
 using namespace sgcl;
 

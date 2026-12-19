@@ -3,7 +3,7 @@
 # sgcl::io::process::signal
 
 ```cpp
-expected<void, error> signal(int sig) const noexcept;
+expected<void, error> signal(int sig) const;
 ```
 
 Sends the signal `sig` to the process, Go's `Process.Signal`, the system's `kill(pid, sig)`. A signal while a wait is
@@ -27,20 +27,20 @@ Constant: one call to the system.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 #include <csignal>
 
 using namespace sgcl;
 
 int main() {
     io::command sleeper("sleep", "10");
-    (void)sleeper.start();
-    (void)sleeper.process.signal(SIGTERM);
+    sleeper.start();
+    sleeper.process.signal(SIGTERM);
     auto ended = sleeper.process.wait();
     println("{} {}", ended->signaled(), ended->signal() == SIGTERM);
     println("{}", sleeper.process.signal(SIGTERM).error().message());

@@ -8,7 +8,8 @@
 // in a process of their own (gtest's death test): before, the signal
 // ended it. A file of its own: the death test names the C stream stderr,
 // which `using namespace sgcl::io` of the other files makes ambiguous
-#include "tests/types.h"
+#include <tests/types.h>
+#include <tests/common/temp_dir.h>
 
 #include <cstdlib>
 #include <fcntl.h>
@@ -35,7 +36,7 @@ namespace {
         if (!broken(sgcl::async::spawn(p->write.async_write(std::string("x"))).wait())) {
             return 4;
         }
-        auto dir = io::make_temp_dir({}, "sgcl-sigpipe-*");
+        auto dir = io::make_temp_dir(sgcl_test::temp_root_str(), "sgcl-sigpipe-*");
         if (!dir) {
             return 5;
         }

@@ -3,14 +3,19 @@
 # sgcl::encoding::ini::erase
 
 ```cpp
-ini erase(const string& section, const string& key) const noexcept;    // (1)
-ini erase(const string& section) const noexcept;                       // (2)
+ini erase(string_view section, string_view key) const noexcept;              // (1)
+ini erase(string_view section) const noexcept;                               // (2)
+ini erase(std::same_as<std::nullptr_t> auto, string_view) const = delete;    // (3)
+ini erase(string_view, std::same_as<std::nullptr_t> auto) const = delete;    // (4)
+ini erase(std::same_as<std::nullptr_t> auto) const = delete;                 // (5)
 ```
 
 New sections; the value as it is when there is nothing to take out.
 
 1. Without the key in the section (the section stays, empty or not).
 2. Without the section and its entries.
+- (3–5) Deleted: `nullptr` does not compile, which would otherwise reach the key's view: the keys are text, and a null
+  pointer is none.
 
 ## Parameters
 
@@ -34,8 +39,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -53,7 +58,8 @@ motd = Welcome!
 [paths]
 data = /var/lib/app
 )").value();
-    println("{} {} {}", config.erase("paths").size(), config.erase("paths", "data").size(), config.erase("none").size());
+    println("{} {} {}", config.erase("paths").size(), config.erase("paths", "data").size(),
+            config.erase("none").size());
 }
 ```
 

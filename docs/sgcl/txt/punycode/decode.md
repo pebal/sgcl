@@ -3,7 +3,7 @@
 # sgcl::txt::punycode::decode
 
 ```cpp
-optional<string> decode(const string& label);
+optional<string> decode(string_view label);
 ```
 
 Returns one label read back from punycode, by [RFC 3492](https://www.rfc-editor.org/rfc/rfc3492), the `xn--` prefix
@@ -35,8 +35,8 @@ outside costs no quadratic time.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

@@ -5,6 +5,8 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "client.h"
-#include "server.h"
-#include "types.h"
+// IWYU pragma: begin_exports (the module's umbrella: every header it includes is its API)
+#include <sgcl/net/sftp/client.h>
+#include <sgcl/net/sftp/server.h>
+#include <sgcl/net/sftp/types.h>
+// IWYU pragma: end_exports

@@ -3,7 +3,7 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-#include "tests/types.h"
+#include <tests/types.h>
 
 #include <algorithm>
 #include <atomic>
@@ -145,4 +145,43 @@ TEST(Races, SpilledPageBitsWithEightMarkers) {
     s.finish_cycle();
     collector::clear_stack(SIZE_MAX);
     s.finish_cycle();
+}
+
+// The thread sanitizer's view of a destructor the collector runs (detail/
+// types.h: SGCL_TSAN_DROP, collector.h: _acquire_dropped). A thread writes
+// an object, drops its only pointer to it and allocates nothing after;
+// another thread, started before the write and never told of it, asks for
+// cycles until one destroys the object; the destructor writes the same
+// field on the collector's thread. The order is real (the scan reads the
+// dropped word after the drop, the sweep comes after the scan), but the
+// reads are hidden from the sanitizer: before the annotations a TSan build
+// reported the destructor's write racing with the thread's (codec's
+// ImageState, compress's 7z WriterState, 2026-10-12). In every build the
+// object is destroyed.
+namespace {
+    struct Written {
+        int field = 0;
+        ~Written() {
+            field = -1;
+            destroyed.store(true, std::memory_order_release);
+        }
+        static inline std::atomic<bool> destroyed = false;
+    };
+}
+
+TEST(Races, ADestructorOnTheCollectorComesAfterTheWritesOfTheThreadThatDroppedIt) {
+    Written::destroyed.store(false);
+    std::thread asker([] {
+        for (int i = 0; i < 2000 && !Written::destroyed.load(std::memory_order_acquire); ++i) {
+            collector::force_collect(true);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    });
+    off_frame([] {
+        tracked_ptr<Written> w = make_tracked<Written>();
+        w->field = 1;   // the last write; the pointer is dropped at the lambda's end
+    });
+    collector::clear_stack();
+    asker.join();
+    EXPECT_TRUE(Written::destroyed.load());
 }

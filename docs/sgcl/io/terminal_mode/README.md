@@ -3,7 +3,7 @@
 # sgcl::io::terminal_mode
 
 ```cpp
-#include "sgcl/io/terminal.h"   // or "sgcl/io.h"
+#include <sgcl/io/terminal.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
     class terminal_mode;
@@ -48,7 +48,7 @@ as one object, the way `std::lock_guard` is a lock and its release.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -58,9 +58,9 @@ int main() {
     {
         io::terminal_mode raw = io::make_raw(keyboard.fd()).value();
         term.write("q");  // a key, no Enter after it
-        byte key;
-        keyboard.read(slice<byte>(&key, 1)).value();
-        println("key {}", char(key));
+        byte key[1];
+        keyboard.read(key).value();
+        println("key {}", char(key[0]));
     }  // the terminal as it was
     term.write("a line\n");
     byte line[16];

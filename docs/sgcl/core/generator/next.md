@@ -28,8 +28,8 @@ What the coroutine throws, rethrown here; the generator is finished after it, an
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

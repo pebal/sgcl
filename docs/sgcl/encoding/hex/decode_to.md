@@ -3,21 +3,16 @@
 # sgcl::encoding::hex::decode_to
 
 ```cpp
-static expected<size_t, error> decode_to(const slice<byte>& out, const string& text);    // (1)
-static expected<size_t, error> decode_to(const slice<byte>& out,                         // (2)
-                                         const slice<const char>& text);
-template<class T>
-static expected<size_t, error> decode_to(const slice<byte>& out, const T& text);         // (3)
+static expected<size_t, error> decode_to(span<byte> out, string_view text);
 ```
 
 The bytes of digits written into the caller's buffer, nothing allocated: Go's `hex.Decode`. The digits are read
 as [decode](decode.md) reads them. `out` holds at least [max_decoded_size](max_decoded_size.md)`(text.size())`
 bytes; a smaller one is a mistake in the program, refused before anything is read.
 
-1. The digits of a string.
-2. Characters read where they lie, no string made: a file's bytes, a secret's.
-3. A literal, a character array or a `std::string_view`, read where it lies, a literal to its first `'\0'`; it
-   takes part only for those.
+`text` holds the digits as a `string_view`, read where it lies with no string made: a
+[string](../../core/string/README.md), a text slice, a `std::string`, a literal and a pointer (up to its NUL) convert
+to it. So a file's characters and a secret's are decoded where they lie.
 
 Digits found wrong have had the bytes before the error written into `out`. `out` does not overlap the text.
 
@@ -43,8 +38,8 @@ Linear in the size of `text`.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

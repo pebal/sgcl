@@ -5,7 +5,7 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "bytes.h"
+#include <sgcl/hash/detail/bytes.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -30,7 +30,7 @@
 // are a table too, so a combine is one multiplication per set bit of n.
 // And the powers x^e mod P themselves, which arm64.h builds its folding
 // constants from.
-namespace sgcl::hash::detail {
+namespace sgcl::inline v1::hash::detail {
     template<class T>
     inline constexpr int RegisterBits = int(sizeof(T) * 8);
 

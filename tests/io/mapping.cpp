@@ -5,9 +5,10 @@
 //------------------------------------------------------------------------------
 // io::mapping and io::shared_memory (DESIGN 289): one managed region under
 // both handles, a slice of it holding the region as its owner; the region
-// held by rooted where a tracked word may not lie; two processes sharing a
+// held by box where a tracked word may not lie; two processes sharing a
 // named object through io::command (this program run again, one test).
-#include "tests/types.h"
+#include <tests/types.h>
+#include <tests/common/temp_dir.h>
 
 #include <cstdlib>
 #include <optional>
@@ -61,7 +62,7 @@ namespace {
         std::string _dir;   // a std::string: the fixture lies in memory gtest allocates (The rules, 1)
 
         void SetUp() override {
-            auto d = io::make_temp_dir({}, "sgcl-map-*");
+            auto d = io::make_temp_dir(sgcl_test::temp_root_str(), "sgcl-map-*");
             ASSERT_TRUE(d) << d.error().message();
             _dir = d->str();
         }
@@ -81,20 +82,13 @@ namespace {
                 b[i] = byte(i % 251);
             }
             string p = at(name);
-            EXPECT_TRUE(io::write_file(p, slice<const byte>(b.data(), b.size())));
+            EXPECT_TRUE(io::write_file(p, span<const byte>(b.data(), b.size())));
             return p;
         }
     };
 
     std::string text_of(const slice<const byte>& s) {
         return std::string(reinterpret_cast<const char*>(s.data()), s.size());
-    }
-
-    SGCL_ALWAYS_INLINE void settle() {
-        collector::clear_stack();
-        for (int i = 0; i < 3; ++i) {
-            collector::force_collect(true);
-        }
     }
 
     size_t regions() {
@@ -222,18 +216,20 @@ TEST_F(IoMapping_Tests, CloseLeavesNoHole) {
 TEST_F(IoMapping_Tests, ASliceOutlivesTheHandle) {
     string p = at("s.txt");
     ASSERT_TRUE(io::write_file(p, string("kept by the slice")));
-    settle();
+    settle_heap();
     size_t before = regions();
-    std::optional<rooted<slice<const byte>>> kept;
+    std::optional<box<slice<const byte>>> kept;
     off_frame([&] {
         io::mapping m = io::map(p);
         kept.emplace(m.data().subslice(8));
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(regions(), before + 1);
-    EXPECT_EQ(text_of(**kept), "the slice");
+    off_frame([&] {                                            // the region's pointers the read leaves behind off this frame
+        EXPECT_EQ(text_of(**kept), "the slice");
+    });
     kept.reset();
-    settle();
+    settle_heap();
     EXPECT_EQ(regions(), before);
 }
 
@@ -359,42 +355,42 @@ TEST(IoSharedMemory_Tests, TwoProcesses) {
 }
 
 // The handles and a slice of the region held where a tracked word may not
-// lie, as rooted<io::file> is (rooted.cpp)
+// lie, as box<io::file> is (box.cpp)
 namespace {
-    std::optional<rooted<io::mapping>> global_mapping;
+    std::optional<box<io::mapping>> global_mapping;
 }
 
-TEST_F(IoMapping_Tests, RootedHandlesAndSlices) {
+TEST_F(IoMapping_Tests, BoxedHandlesAndSlices) {
     string p = at("r.txt");
     ASSERT_TRUE(io::write_file(p, string("rooted region")));
     string name = shared_name("root");
     (void)io::shared_memory::remove(name);
-    settle();
+    settle_heap();
     size_t before = regions();
 
-    // a global root, a std container of roots
-    std::vector<rooted<io::shared_memory>> shared;
+    // a global box, a std container of boxes
+    std::vector<box<io::shared_memory>> shared;
     off_frame([&] {
         global_mapping.emplace(io::map(p));
         shared.emplace_back(io::shared_memory::create(name, 64));
         shared.emplace_back(io::shared_memory::open(name));
         (*shared[0]).data()[0] = byte('s');
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(regions(), before + 3);
     off_frame([&] {
         EXPECT_EQ(text_of((*global_mapping)->data()), "rooted region");
         EXPECT_EQ(shared[1]->data()[0], byte('s'));
     });
 
-    // a slice of the region held by a root alone
-    std::optional<rooted<slice<byte>>> kept;
+    // a slice of the region held by a box alone
+    std::optional<box<slice<byte>>> kept;
     off_frame([&] {
         kept.emplace((*shared[0]).data());
     });
     shared.clear();
     global_mapping.reset();
-    settle();
+    settle_heap();
     EXPECT_EQ(regions(), before + 1);                          // the first shared region, through the slice
     off_frame([&] {
         EXPECT_EQ((**kept)[0], byte('s'));
@@ -403,7 +399,7 @@ TEST_F(IoMapping_Tests, RootedHandlesAndSlices) {
 
     // released: the region too
     kept.reset();
-    settle();
+    settle_heap();
     EXPECT_EQ(regions(), before);
     ASSERT_TRUE(io::shared_memory::remove(name));
 }

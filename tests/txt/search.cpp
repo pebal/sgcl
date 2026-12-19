@@ -8,7 +8,7 @@
 // std::string_view::find over thousands of random patterns and texts; the
 // other two are checked against what they are defined to do — the folding
 // and the decomposition of the headers beside this one.
-#include "tests/types.h"
+#include <tests/types.h>
 
 #include <random>
 #include <string>
@@ -52,6 +52,45 @@ TEST(Search_Tests, ThePreparedPatternAgainstStdFind) {
         ++cases;
     }
     EXPECT_EQ(cases, 4000u);
+}
+
+TEST(Search_Tests, LongTextsAgainstStdFindAcrossTheBlocks) {
+    // The search goes sixteen starting positions at a time for patterns
+    // up to 64 bytes and leaves the tail to the skip table: texts long
+    // enough for many blocks, matches across their edges and in the
+    // tail, patterns on both sides of 64 bytes, bytes above 0x7F, and
+    // every starting point, against std::string_view::find
+    std::mt19937 rng(2);
+    const char alphabet[] = {'a', 'a', 'b', 'c', char(0xC5), char(0x82)};
+    size_t found = 0;
+    for (int round = 0; round < 600; ++round) {
+        std::string text;
+        for (size_t i = 0, n = rng() % 300; i < n; ++i) {
+            text += alphabet[rng() % 6];
+        }
+        std::string pattern;
+        size_t m = 2 + rng() % 70;
+        if (text.size() >= m && rng() % 4) {
+            pattern = text.substr(rng() % (text.size() - m + 1), m);
+        } else {
+            for (size_t i = 0; i < m; ++i) {
+                pattern += alphabet[rng() % 6];
+            }
+        }
+        txt::searcher s(of(pattern));
+        std::string_view t(text);
+        for (size_t from = 0; from <= text.size() + 1; ++from) {
+            size_t want = t.find(pattern, from);
+            ASSERT_EQ(s.find(of(text), from), want) << round << " " << from;
+            found += want != npos;
+        }
+        size_t count = 0;
+        for (size_t at = t.find(pattern); at != npos; at = t.find(pattern, at + pattern.size())) {
+            ++count;
+        }
+        ASSERT_EQ(s.count(of(text)), count) << round;
+    }
+    EXPECT_GT(found, 1000u);
 }
 
 TEST(Search_Tests, WhatThePreparedPatternAnswers) {
@@ -239,8 +278,8 @@ TEST(Search_Tests, EveryOccurrenceWithTheTextBuiltOnce) {
     EXPECT_EQ(at, (std::vector<size_t>{0, 5, 10, 16}));
     EXPECT_EQ(txt::fold_matches(text, string("kot")).count(), 4u);
     EXPECT_FALSE(txt::fold_matches(text, string("kot")).empty());
-    static_assert(req::enumerable<txt::fold_matches>);
-    static_assert(req::enumerable<txt::normalized_matches>);
+    static_assert(req::declares<txt::fold_matches, family::enumerable<>>);
+    static_assert(req::declares<txt::normalized_matches, family::enumerable<>>);
 
     // The iterator says where the match is and how long it is, and that
     // is its length in the text and not in the folded copy: the six
@@ -284,17 +323,17 @@ TEST(Search_Tests, AnIteratorOutlivesTheRangeItCameFrom) {
     string text = "Kot, KOT, kot i Kotek";
     auto it = txt::fold_matches(text, string("kot")).begin();
     auto stop = txt::fold_matches(text, string("kot")).end();
-    collector::force_collect();
+    collector::force_collect(true);
     std::vector<size_t> at;
     for (; it != stop; ++it) {
         at.push_back(it.pos());
-        collector::force_collect();
+        collector::force_collect(true);
     }
     EXPECT_EQ(at, (std::vector<size_t>{0, 5, 10, 16}));
 
     // and so must the slice it gives out, which owns the text
     auto first = *txt::fold_matches(text, string("kotek")).begin();
-    collector::force_collect();
+    collector::force_collect(true);
     EXPECT_EQ(std::string(first.data(), first.size()), "Kotek");
 }
 
@@ -501,7 +540,7 @@ TEST(Search_Tests, TwoSpellingsOfOneTextAnswerTheSame) {
     EXPECT_EQ(txt::normalized_matches(apart, pattern).count(), 1u);
     size_t at = npos;
     for (auto m : txt::normalized_matches(apart, pattern)) {
-        at = size_t(m.data() - apart.view().data());
+        at = size_t(m.data() - apart.as_string_view().data());
     }
     EXPECT_EQ(at, 7u);
 
@@ -753,7 +792,7 @@ TEST(Search_Tests, PartOfADecompositionTheOrderingPullsApart) {
         EXPECT_EQ(txt::find_normalized(word, whole + string("b"))->pos, 2u) << s;
         size_t seen = 0;
         for (auto m : txt::normalized_matches(word, txt::normalized_searcher(string("a") + whole + string("b")))) {
-            EXPECT_EQ(std::string(m.data(), m.size()), std::string(word.view().substr(1))) << s;
+            EXPECT_EQ(std::string(m.data(), m.size()), std::string(word.as_string_view().substr(1))) << s;
             ++seen;
         }
         EXPECT_EQ(seen, 1u) << s;
@@ -810,7 +849,7 @@ TEST(Search_Tests, AMatchIsTheCharactersItCovers) {
         for (auto it = every.begin(); it != every.end(); ++it) {
             EXPECT_EQ(it.pos(), 0u);
             EXPECT_EQ(it.size(), 4u);                        // both marks, not the second alone
-            EXPECT_EQ(std::string((*it).data(), (*it).size()), std::string(text.view().substr(0, 4)));
+            EXPECT_EQ(std::string((*it).data(), (*it).size()), std::string(text.as_string_view().substr(0, 4)));
             ++seen;
         }
         EXPECT_EQ(seen, 1u);
@@ -891,16 +930,16 @@ TEST(Search_Tests, ADefaultObjectIsAnEmptyOne) {
     // The range read a null state for its text and its pattern, and the
     // text read the last position of a mapping it never had.
     txt::folded_text ft;
-    EXPECT_EQ(ft.find(""), txt::folded_text("").find(""));
-    EXPECT_EQ(ft.find("", 1), txt::folded_text("").find("", 1));
-    EXPECT_EQ(ft.find("a"), txt::folded_text("").find("a"));
+    EXPECT_EQ(ft.find(""), txt::folded_text(string()).find(""));
+    EXPECT_EQ(ft.find("", 1), txt::folded_text(string()).find("", 1));
+    EXPECT_EQ(ft.find("a"), txt::folded_text(string()).find("a"));
     EXPECT_EQ(ft.count("a"), 0u);
     EXPECT_FALSE(ft.contains("a"));
     EXPECT_TRUE(ft.contains(""));
     EXPECT_TRUE(ft.empty());
     EXPECT_EQ(ft.text().size(), 0u);
     txt::normalized_text nt;
-    EXPECT_EQ(nt.find(""), txt::normalized_text("").find(""));
+    EXPECT_EQ(nt.find(""), txt::normalized_text(string()).find(""));
     EXPECT_TRUE(nt.contains(""));
 
     txt::fold_matches fm;

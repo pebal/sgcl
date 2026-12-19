@@ -6,7 +6,7 @@
 // in the corpus form ("#%%% written N" before each) that tools/toml_oracle.py
 // reads (its header says how the two are run): so that tomllib reads what the
 // writer writes as the value written.
-#include "sgcl/encoding/toml.h"
+#include <sgcl/encoding/toml.h>
 
 #include <cstdio>
 #include <random>
@@ -76,7 +76,7 @@ int main() {
     std::mt19937_64 r(20261006);
     for (int i = 0; i < 400; ++i) {
         toml v = random_value(r, 0, true);
-        std::printf("#%%%%%% written %d\n%s", i, std::string(v.to_string().view()).c_str());
+        std::printf("#%%%%%% written %d\n%s", i, std::string(v.to_string().as_string_view()).c_str());
     }
     std::printf("#%%%%%% end\n");
 }

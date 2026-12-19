@@ -3,7 +3,7 @@
 # sgcl::compress::compress_category
 
 ```cpp
-#include "sgcl/compress/error.h"   // or "sgcl/compress.h"
+#include <sgcl/compress/error.h>   // or <sgcl/compress.h>
 
 namespace sgcl::compress {
     const std::error_category& compress_category() noexcept;
@@ -34,8 +34,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

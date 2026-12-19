@@ -5,17 +5,24 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../config.h"
-#include "os.h"
-#include "types.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/types.h>
 
 #include <atomic>
-#include <bit>
+#include <cstddef>
+#include <cstdint>
 #include <typeinfo>
-#include <vector>
+#include <vector>   // ChildPointers::map (member)
 
-namespace sgcl::detail {
+namespace sgcl::inline v1::detail {
     struct TypeRecord;   // metadata.h
+    // The offsets the collector removed, which the diagnostic build of the
+    // library reads back (src/core/detail/child_pointers_debug.h, DESIGN
+    // 670): never a field that NDEBUG or a setting decides (DESIGN 571)
+    struct ChildPointersDebug;
 
     // Where the pointers are in an object of one type: one bit per word of
     // the object, built by the collector by elimination. The map starts full
@@ -30,54 +37,45 @@ namespace sgcl::detail {
     // one more zero read). A conservative type (type_info.h: Conservative)
     // keeps its map full for good: the collector does not remove offsets.
     struct ChildPointers {
-        ChildPointers(bool may_contain, size_t object_size, const std::type_info& type, bool conservative = false) noexcept
-        : type(type)
-        , conservative(conservative)
-        , map(may_contain ? (object_size / sizeof(RawPointer) + 63) / 64 : 0)
-#if !defined(NDEBUG)
-        , removed(map.size())
-#endif
-        {
-            auto count = may_contain ? object_size / sizeof(RawPointer) : 0;
-            for (size_t i = 0; i < count; ++i) {
-                map[i / 64].fetch_or(uint64_t(1) << (i % 64), std::memory_order_relaxed);
-            }
-            any.store(count != 0, std::memory_order_relaxed);
+        // ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+        static void _abi_layout() noexcept {
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Winvalid-offsetof"
+            static_assert(sizeof(ChildPointers) == 56);
+            static_assert(alignof(ChildPointers) == 8);
+            static_assert(offsetof(ChildPointers, type) == 0);
+            static_assert(offsetof(ChildPointers, conservative) == 8);
+            static_assert(offsetof(ChildPointers, map) == 16);
+            static_assert(offsetof(ChildPointers, any) == 40);
+            static_assert(offsetof(ChildPointers, debug) == 48);
+#pragma GCC diagnostic pop
         }
+#endif
+        // ABI layout end
+        SGCL_API ChildPointers(bool may_contain, size_t object_size, const std::type_info& type, bool conservative = false) noexcept;
 
         // The map of a type or of a pool, on the heap and never freed (the
         // Metadata that names it is not): one function for all of them
-        SGCL_NOINLINE static ChildPointers* make(bool may_contain, size_t object_size, const std::type_info& type, bool conservative) {
-            return new ChildPointers(may_contain, object_size, type, conservative);
-        }
+        SGCL_API SGCL_NOINLINE static ChildPointers* make(bool may_contain, size_t object_size, const std::type_info& type, bool conservative);
 
         // The map of a type, from its record, made on the type's first use
-        // (defined in metadata.h, after the record)
-        SGCL_NOINLINE static ChildPointers& of_type(TypeRecord& r);
+        // and published in the record by a CAS from null like the Metadata
+        // (Metadata::of_type, which names it, and the ArrayMetadata of the
+        // type's buffers, array_metadata.h): a loser deletes its own map,
+        // which nothing has seen (metadata.cpp)
+        SGCL_API SGCL_NOINLINE static ChildPointers& of_type(TypeRecord& r);
 
         SGCL_INLINE_HOT uint64_t word(size_t w) const noexcept {
             return map[w].load(std::memory_order_relaxed);
         }
 
-        void remove(size_t offset) noexcept {
-            map[offset / 64].fetch_and(~(uint64_t(1) << (offset % 64)), std::memory_order_relaxed);
-            bool left = false;
-            for (auto& w : map) {
-                left |= w.load(std::memory_order_relaxed) != 0;
-            }
-            any.store(left, std::memory_order_relaxed);
-#if !defined(NDEBUG)
-            removed[offset / 64].fetch_or(uint64_t(1) << (offset % 64), std::memory_order_relaxed);
-#endif
-        }
+        SGCL_API void remove(size_t offset) noexcept;
 
         const std::type_info& type;
         const bool conservative;                  // never an offset removed
         std::vector<std::atomic<uint64_t>> map;   // bit set: the word at that offset may hold a pointer
         std::atomic<bool> any = {false};          // some bit is still set
-#if !defined(NDEBUG)
-        std::vector<std::atomic<uint64_t>> removed;
-        std::atomic<bool> warned = {false};
-#endif
+        ChildPointersDebug* debug = nullptr;      // the diagnostic build's (made with the map, never freed); null otherwise
     };
 }

@@ -5,30 +5,38 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "detail/bytes.h"
-#include "detail/der.h"
-#include "detail/keys.h"
-#include "detail/key_pem.h"
-#include "detail/rsa_keygen.h"
-#include "detail/rsa_math.h"
-#include "detail/rsa_padding.h"
-#include "error.h"
-#include "hash_id.h"
-#include "random.h"
-#include "secret.h"
-#include "secure_zero.h"
-#include "../core/aliases.h"
-#include "../core/detail/bytes.h"
-#include "../core/expected.h"
-#include "../core/slice.h"
-#include "../core/string.h"
-#include "../core/vector.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/family.h>
+#include <sgcl/crypto/detail/bytes.h>
+#include <sgcl/crypto/detail/der.h>
+#include <sgcl/crypto/detail/ec_field.h>
+#include <sgcl/crypto/detail/keys.h>
+#include <sgcl/crypto/detail/key_pem.h>
+#include <sgcl/crypto/detail/rsa_keygen.h>
+#include <sgcl/crypto/detail/rsa_math.h>
+#include <sgcl/crypto/detail/rsa_padding.h>
+#include <sgcl/crypto/error.h>
+#include <sgcl/crypto/hash_id.h>
+#include <sgcl/crypto/family.h>
+#include <sgcl/crypto/mixin/private_key.h>
+#include <sgcl/crypto/random.h>
+#include <sgcl/crypto/secret.h>
+#include <sgcl/crypto/secure_zero.h>
+#include <sgcl/crypto/sha256.h>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/bytes.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/core/string.h>
+#include <sgcl/core/vector.h>
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -57,7 +65,7 @@
 // DeMillo and Lipton, 1997). A public key, a signature, a digest, a
 // ciphertext and the parse of any encoding are not secret. The
 // implementation has not been through an independent cryptographic audit.
-namespace sgcl::crypto::detail {
+namespace sgcl::inline v1::crypto::detail {
     // rsaEncryption, 1.2.840.113549.1.1.1 (RFC 8017 §A.1), and
     // id-RSASSA-PSS, 1.2.840.113549.1.1.10 (a key only for PSS, which is
     // not read)
@@ -113,24 +121,14 @@ namespace sgcl::crypto::detail {
         // The AlgorithmIdentifier of an RSA key: rsaEncryption with NULL
         // parameters, as Go reads it (an RSASSA-PSS key, or another
         // algorithm, is unsupported; parameters other than NULL malformed)
-        static expected<void, error> read_algorithm(DerReader& in) noexcept {
-            DerReader alg;
-            size_t at = in.offset();
-            if (!in.read(der::sequence, alg)) {
-                return unexpected<error>(der_error(errc::malformed, at, "DER: an AlgorithmIdentifier is a SEQUENCE"));
-            }
-            if (alg.read_exact(der::object_identifier, oid_rsassa_pss, sizeof oid_rsassa_pss)) {
-                return unexpected<error>(der_error(errc::unsupported, at, "an RSASSA-PSS key (only rsaEncryption keys are read)"));
-            }
-            if (!alg.read_exact(der::object_identifier, oid_rsa_encryption, sizeof oid_rsa_encryption)) {
-                return unexpected<error>(der_error(errc::unsupported, alg.offset(), "not an RSA key"));
-            }
-            static constexpr unsigned char nothing[1] = {};
-            if (!alg.read_exact(der::null, nothing, 0) || !alg.empty()) {
-                return unexpected<error>(der_error(errc::malformed, alg.offset(), "DER: an RSA key's parameters are NULL"));
-            }
-            return {};
-        }
+        SGCL_API static expected<void, error> read_algorithm(DerReader& in) noexcept;
+
+        // Whether d (words little-endian words) is above 2^(bits/2), FIPS
+        // 186-5 A.1.1's lower bound on a private exponent: a bit above
+        // bits/2, or the bit at bits/2 and one below it. Every word read
+        // and ORed, one answer: d is a secret, the answer a rejection of a
+        // key never given out (about one key in 2^(bits/2))
+        SGCL_API static bool d_above_half(const uint64_t* d, size_t words, size_t bits) noexcept;
     };
 
     template<class Release>
@@ -143,21 +141,21 @@ namespace sgcl::crypto::detail {
     class RsaPublicKey {
         template<class> friend class RsaPrivateKey;
         friend struct RsaAccess;
-        using word = bn::word;
+        using Word = bn::Word;
 
     public:
+        using families = sgcl::families<family::public_key, family::verifier>;
+
         // A key from its modulus (big-endian bytes, leading zeros allowed)
         // and exponent, as a JWK or a program's own format gives them.
         // errc::invalid_key for an even modulus or an exponent that is
         // even or below 3; errc::unsupported for a modulus of fewer than
         // 1024 bits or more than 16384, an exponent above 2^31 - 1
-        SGCL_INLINE_HOT static expected<RsaPublicKey, error> from_modulus(const slice<const byte>& n, uint64_t e) noexcept {
-            return _make(detail::bytes(n.data()), n.size(), e, 0);
-        }
+        SGCL_API static expected<RsaPublicKey, error> from_modulus(span<const byte> n, uint64_t e) noexcept;
 
         // An RSAPublicKey of PKCS #1 (RFC 8017 §A.1.1, "RSA PUBLIC KEY" in
         // PEM): SEQUENCE { modulus, publicExponent }
-        SGCL_INLINE_HOT static expected<RsaPublicKey, error> from_pkcs1_der(const slice<const byte>& der) noexcept {
+        SGCL_INLINE_HOT static expected<RsaPublicKey, error> from_pkcs1_der(span<const byte> der) noexcept {
             DerReader in(detail::bytes(der.data()), der.size());
             auto k = _read_pkcs1(in);
             if (k && !in.empty()) {
@@ -168,27 +166,7 @@ namespace sgcl::crypto::detail {
 
         // A SubjectPublicKeyInfo (RFC 5280 §4.1.2.7, RFC 3279 §2.3.1,
         // "PUBLIC KEY" in PEM) of an rsaEncryption key
-        static expected<RsaPublicKey, error> from_pkix_der(const slice<const byte>& der) noexcept {
-            DerReader in(detail::bytes(der.data()), der.size());
-            DerReader seq;
-            if (!in.read(der::sequence, seq) || !in.empty()) {
-                return unexpected<error>(Rsa::der_error(errc::malformed, in.offset(), "DER: a SubjectPublicKeyInfo is one SEQUENCE"));
-            }
-            if (auto a = Rsa::read_algorithm(seq); !a) {
-                return unexpected<error>(a.error());
-            }
-            DerReader bits;
-            size_t at = seq.offset();
-            if (!seq.read(der::bit_string, bits) || !seq.empty() || bits.size() < 1 || bits.data()[0] != 0) {
-                return unexpected<error>(Rsa::der_error(errc::malformed, at, "DER: the key is a BIT STRING of whole bytes"));
-            }
-            DerReader body(bits.data() + 1, bits.size() - 1, bits.offset() + 1);
-            auto k = _read_pkcs1(body);
-            if (k && !body.empty()) {
-                return unexpected<error>(Rsa::der_error(errc::malformed, body.offset(), "DER: data after the RSAPublicKey"));
-            }
-            return k;
-        }
+        SGCL_API static expected<RsaPublicKey, error> from_pkix_der(span<const byte> der) noexcept;
 
         // A copy holds the modulus and its constant of its own: an
         // allocation, nothing that fails otherwise
@@ -197,16 +175,7 @@ namespace sgcl::crypto::detail {
         RsaPublicKey(RsaPublicKey&&) noexcept = default;
         // Onto itself it stays the key it was (the default would hand the
         // vectors to themselves, which a std::vector may leave empty)
-        RsaPublicKey& operator=(RsaPublicKey&& other) noexcept {
-            if (this != &other) {
-                _n = std::move(other._n);
-                _rr = std::move(other._rr);
-                _m0inv = other._m0inv;
-                _e = other._e;
-                _bits = other._bits;
-            }
-            return *this;
-        }
+        SGCL_API RsaPublicKey& operator=(RsaPublicKey&& other) noexcept;
 
         // The modulus's bits: 2048 for a 2048-bit key
         SGCL_INLINE_HOT size_t bits() const {
@@ -245,16 +214,7 @@ namespace sgcl::crypto::detail {
 
         // The SubjectPublicKeyInfo, as Go's x509.MarshalPKIXPublicKey
         // writes it
-        vector<byte> to_pkix_der() const {
-            _check();
-            auto w = std::make_unique<DerWriter<Rsa::der_capacity>>();
-            _write_pkcs1(*w);
-            w->put(0x00);
-            w->wrap(der::bit_string, 0);
-            Rsa::put_algorithm(*w);
-            w->wrap(der::sequence, 0);
-            return Rsa::take(*w);
-        }
+        SGCL_API vector<byte> to_pkix_der() const;
 
         // Whether signature is the PKCS #1 v1.5 signature (RFC 8017 §8.2)
         // of digest, made by the hash id names, under this key: the
@@ -267,22 +227,7 @@ namespace sgcl::crypto::detail {
         // the data (the signature's AlgorithmIdentifier), and an exception
         // there would be a certificate's way to stop a program.
         // [[nodiscard]]: a check whose result is dropped was never made
-        [[nodiscard]] bool verify_digest(hash_id id, const slice<const byte>& digest, const slice<const byte>& signature) const {
-            _check();
-            if (digest.size() != digest_size(id)) {
-                return false;
-            }
-            size_t k = _size();
-            std::vector<unsigned char> em(k);
-            if (!_open(signature, em.data())) {
-                return false;
-            }
-            std::vector<unsigned char> want(k);
-            if (!rsa_pad::pkcs1_encode(id, detail::bytes(digest.data()), digest.size(), want.data(), k)) {
-                return false;
-            }
-            return equal_bytes(em.data(), want.data(), k);
-        }
+        [[nodiscard]] SGCL_API bool verify_digest(hash_id id, span<const byte> digest, span<const byte> signature) const;
 
         // Whether signature is a PSS signature (RFC 8017 §8.1) of digest
         // under this key, MGF1 over the same hash as the digest, the salt
@@ -290,7 +235,7 @@ namespace sgcl::crypto::detail {
         // makes, a salt as long as the digest, and every other length
         // verify). A digest of another length than id's is false, as for
         // verify_digest
-        [[nodiscard]] SGCL_INLINE_HOT bool verify_digest_pss(hash_id id, const slice<const byte>& digest, const slice<const byte>& signature) const {
+        [[nodiscard]] SGCL_INLINE_HOT bool verify_digest_pss(hash_id id, span<const byte> digest, span<const byte> signature) const {
             return _verify_pss(id, digest, signature, nullptr);
         }
 
@@ -299,7 +244,7 @@ namespace sgcl::crypto::detail {
         // digest's): a signature with a salt of any other length is false,
         // as is a length the key has no room for. What a certificate's
         // RSASSA-PSS-params ask
-        [[nodiscard]] SGCL_INLINE_HOT bool verify_digest_pss(hash_id id, const slice<const byte>& digest, const slice<const byte>& signature, size_t salt_length) const {
+        [[nodiscard]] SGCL_INLINE_HOT bool verify_digest_pss(hash_id id, span<const byte> digest, span<const byte> signature, size_t salt_length) const {
             return _verify_pss(id, digest, signature, &salt_length);
         }
 
@@ -307,24 +252,32 @@ namespace sgcl::crypto::detail {
         // and verify_digest_pss of its digest (the digest on the stack).
         // An id that is none of hash_id's is std::invalid_argument, as
         // digest_size(id) is
-        [[nodiscard]] SGCL_INLINE_HOT bool verify(hash_id id, const slice<const byte>& message, const slice<const byte>& signature) const {
+        [[nodiscard]] SGCL_INLINE_HOT bool verify(hash_id id, span<const byte> message, span<const byte> signature) const {
             return visit_hash(id, [&](auto t) {
                 auto d = decltype(t)::type::of(message);
-                return verify_digest(id, slice<const byte>(d.data(), d.size()), signature);
+                return verify_digest(id, span<const byte>(d.data(), d.size()), signature);
             });
         }
 
-        [[nodiscard]] SGCL_INLINE_HOT bool verify_pss(hash_id id, const slice<const byte>& message, const slice<const byte>& signature) const {
+        // The form of family::verifier: verify(hash_id::sha256, message,
+        // signature), the PKCS #1 v1.5 signature with SHA-256 that
+        // sign(message) gives (RS256)
+        [[nodiscard]] SGCL_INLINE_HOT bool verify(span<const byte> message, span<const byte> signature) const {
+            const auto d = sha256::of(message);
+            return verify_digest(hash_id::sha256, span<const byte>(d.data(), d.size()), signature);
+        }
+
+        [[nodiscard]] SGCL_INLINE_HOT bool verify_pss(hash_id id, span<const byte> message, span<const byte> signature) const {
             return visit_hash(id, [&](auto t) {
                 auto d = decltype(t)::type::of(message);
-                return _verify_pss(id, slice<const byte>(d.data(), d.size()), signature, nullptr);
+                return _verify_pss(id, span<const byte>(d.data(), d.size()), signature, nullptr);
             });
         }
 
-        [[nodiscard]] SGCL_INLINE_HOT bool verify_pss(hash_id id, const slice<const byte>& message, const slice<const byte>& signature, size_t salt_length) const {
+        [[nodiscard]] SGCL_INLINE_HOT bool verify_pss(hash_id id, span<const byte> message, span<const byte> signature, size_t salt_length) const {
             return visit_hash(id, [&](auto t) {
                 auto d = decltype(t)::type::of(message);
-                return _verify_pss(id, slice<const byte>(d.data(), d.size()), signature, &salt_length);
+                return _verify_pss(id, span<const byte>(d.data(), d.size()), signature, &salt_length);
             });
         }
 
@@ -334,20 +287,14 @@ namespace sgcl::crypto::detail {
         // bytes (size() - 2 hLen - 2: 190 for a 2048-bit key and SHA-256);
         // a longer one is std::invalid_argument. The message and the label
         // are bytes or text, which a slice of bytes takes both
-        SGCL_INLINE_HOT vector<byte> encrypt_oaep(hash_id id, const slice<const byte>& message) const {
-            return _encrypt(id, id, message, slice<const byte>());
-        }
+        SGCL_API vector<byte> encrypt_oaep(hash_id id, span<const byte> message) const;
 
         // The same with a label, which the decryption must be given
-        SGCL_INLINE_HOT vector<byte> encrypt_oaep(hash_id id, const slice<const byte>& message, const slice<const byte>& label) const {
-            return _encrypt(id, id, message, label);
-        }
+        SGCL_API vector<byte> encrypt_oaep(hash_id id, span<const byte> message, span<const byte> label) const;
 
         // The same with MGF1 over another hash than the label's (Java's
         // "OAEPWithSHA-256AndMGF1Padding" is SHA-256 with MGF1 over SHA-1)
-        SGCL_INLINE_HOT vector<byte> encrypt_oaep(hash_id id, hash_id mgf1, const slice<const byte>& message, const slice<const byte>& label) const {
-            return _encrypt(id, mgf1, message, label);
-        }
+        SGCL_API vector<byte> encrypt_oaep(hash_id id, hash_id mgf1, span<const byte> message, span<const byte> label) const;
 
         // The longest message encrypt_oaep takes under id: size() - 2 hLen
         // - 2, or 0 when the key is too small for the hash at all
@@ -365,9 +312,9 @@ namespace sgcl::crypto::detail {
         }
 
     private:
-        std::vector<word> _n;    // kn words
-        std::vector<word> _rr;   // R^2 mod n
-        word _m0inv = 0;
+        std::vector<Word> _n;    // kn words
+        std::vector<Word> _rr;   // R^2 mod n
+        Word _m0inv = 0;
         uint64_t _e = 0;
         size_t _bits = 0;
 
@@ -394,82 +341,17 @@ namespace sgcl::crypto::detail {
             return bn::Modulus{_n.data(), _rr.data(), nullptr, _m0inv, _n.size()};
         }
 
-        SGCL_INLINE_HOT void _check_digest(hash_id id, const slice<const byte>& digest) const {
+        SGCL_INLINE_HOT void _check_digest(hash_id id, span<const byte> digest) const {
             _check();
             if (digest.size() != digest_size(id)) {
                 throw invalid_argument("sgcl::crypto::rsa: the digest is not of the hash's length");
             }
         }
 
-        static expected<RsaPublicKey, error> _make(const unsigned char* n, size_t len, uint64_t e, size_t offset) noexcept {
-            while (len != 0 && *n == 0) {
-                ++n;
-                --len;
-            }
-            if (len > Rsa::max_bits / 8) {
-                return unexpected<error>(Rsa::der_error(errc::unsupported, offset, "a modulus of more than 16384 bits"));
-            }
-            size_t kn = bn::words_for_bytes(len);
-            RsaPublicKey k;
-            k._n.assign(kn, 0);
-            if (kn != 0) {
-                bn::from_be(k._n.data(), kn, n, len);
-            }
-            k._bits = bn::bit_length(k._n.data(), kn);
-            if (k._bits < Rsa::min_bits) {
-                return unexpected<error>(Rsa::der_error(errc::unsupported, offset, "a modulus of fewer than 1024 bits"));
-            }
-            if (k._bits > Rsa::max_bits) {
-                return unexpected<error>(Rsa::der_error(errc::unsupported, offset, "a modulus of more than 16384 bits"));
-            }
-            if ((k._n[0] & 1) == 0) {
-                return unexpected<error>(Rsa::der_error(errc::invalid_key, offset, "the modulus is even"));
-            }
-            if (e < 3 || (e & 1) == 0) {
-                return unexpected<error>(Rsa::der_error(errc::invalid_key, offset, "the public exponent is not an odd number of at least 3"));
-            }
-            if (e > Rsa::max_exponent) {
-                return unexpected<error>(Rsa::der_error(errc::unsupported, offset, "a public exponent above 2^31 - 1"));
-            }
-            k._e = e;
-            k._m0inv = bn::mont_m0inv(k._n[0]);
-            k._rr.assign(kn, 0);
-            std::vector<word> scratch(bn::mul_scratch(kn) + kn);
-            bn::mont_constants(k._rr.data(), nullptr, k._n.data(), kn, k._m0inv, scratch.data());
-            return k;
-        }
+        SGCL_API static expected<RsaPublicKey, error> _make(const unsigned char* n, size_t len, uint64_t e, size_t offset) noexcept;
 
         // SEQUENCE { INTEGER n, INTEGER e } at the reader
-        static expected<RsaPublicKey, error> _read_pkcs1(DerReader& in) noexcept {
-            DerReader seq;
-            size_t at = in.offset();
-            if (!in.read(der::sequence, seq)) {
-                return unexpected<error>(Rsa::der_error(errc::malformed, at, "DER: an RSAPublicKey is a SEQUENCE"));
-            }
-            const unsigned char* n;
-            size_t nlen;
-            const unsigned char* e;
-            size_t elen;
-            size_t nat = seq.offset();
-            if (!seq.read_unsigned_bytes(n, nlen)) {
-                return unexpected<error>(Rsa::der_error(errc::malformed, nat, "DER: the modulus is a non-negative INTEGER"));
-            }
-            size_t eat = seq.offset();
-            if (!seq.read_unsigned_bytes(e, elen)) {
-                return unexpected<error>(Rsa::der_error(errc::malformed, eat, "DER: the public exponent is a non-negative INTEGER"));
-            }
-            if (!seq.empty()) {
-                return unexpected<error>(Rsa::der_error(errc::malformed, seq.offset(), "DER: data after an RSAPublicKey's fields"));
-            }
-            if (elen > 8) {
-                return unexpected<error>(Rsa::der_error(errc::unsupported, eat, "a public exponent above 2^31 - 1"));
-            }
-            uint64_t ev = 0;
-            for (size_t i = 0; i < elen; ++i) {
-                ev = ev << 8 | e[i];
-            }
-            return _make(n, nlen, ev, nat);
-        }
+        SGCL_API static expected<RsaPublicKey, error> _read_pkcs1(DerReader& in) noexcept;
 
         // INTEGER n, INTEGER e, as the writer takes them (last first)
         template<class W>
@@ -493,86 +375,27 @@ namespace sgcl::crypto::detail {
         // s^e mod n for s below n, into out (kn words). The words it works
         // in are zeroed when freed: under encrypt_oaep, s is the encoded
         // message, and m·R mod n would give it back from freed memory
-        void _power(word* out, const word* s) const noexcept {
-            size_t kn = _n.size();
-            bn::Modulus mod = _mod();
-            bn::SecretWords<> m(kn), scratch(bn::mul_scratch(kn) + 2 * kn);
-            bn::to_mont(m.data(), s, mod, scratch.data());
-            bn::mont_pow_public(m.data(), m.data(), _e, mod, scratch.data());
-            bn::from_mont(out, m.data(), mod, scratch.data());
-        }
+        SGCL_API void _power(Word* out, const Word* s) const noexcept;
 
         // The signature (size() bytes, below n) raised to e, as size()
         // bytes into em; false for a signature of another length or not
         // below n (RFC 8017 §8.2.2 step 1, §5.2.2 step 1)
-        bool _open(const slice<const byte>& signature, unsigned char* em) const noexcept {
-            size_t k = _size();
-            size_t kn = _n.size();
-            if (signature.size() != k) {
-                return false;
-            }
-            std::vector<word> s(kn), m(kn);
-            bn::from_be(s.data(), kn, detail::bytes(signature.data()), k);
-            if (bn::less_mask(s.data(), _n.data(), kn) == 0) {
-                return false;
-            }
-            _power(m.data(), s.data());
-            bn::to_be(em, k, m.data(), kn);
-            return true;
-        }
+        SGCL_API bool _open(span<const byte> signature, unsigned char* em) const noexcept;
 
         // verify_digest_pss: the salt's length read from the signature
         // (salt_length null) or the one given
-        bool _verify_pss(hash_id id, const slice<const byte>& digest, const slice<const byte>& signature, const size_t* salt_length) const {
-            _check();
-            if (digest.size() != digest_size(id)) {
-                return false;
-            }
-            size_t k = _size();
-            std::vector<unsigned char> em(k);
-            if (!_open(signature, em.data())) {
-                return false;
-            }
-            size_t em_bits = _bits - 1;
-            size_t em_len = (em_bits + 7) / 8;
-            // em_len is k or k - 1; in the second case the top byte is 0
-            if (em_len < k && em[0] != 0) {
-                return false;
-            }
-            const unsigned char* d = detail::bytes(digest.data());
-            unsigned char* e = em.data() + (k - em_len);
-            return salt_length ? rsa_pad::pss_verify(id, d, digest.size(), e, em_bits, *salt_length) : rsa_pad::pss_verify(id, d, digest.size(), e, em_bits);
-        }
+        SGCL_API bool _verify_pss(hash_id id, span<const byte> digest, span<const byte> signature, const size_t* salt_length) const;
 
-        SGCL_INLINE_HOT vector<byte> _encrypt(hash_id id, hash_id mgf, const slice<const byte>& message, const slice<const byte>& label) const {
+        SGCL_INLINE_HOT vector<byte> _encrypt(hash_id id, hash_id mgf, span<const byte> message, span<const byte> label) const {
             unsigned char seed[64];
-            random::fill(slice<byte>(reinterpret_cast<byte*>(seed), digest_size(id)));
+            random::fill(span<byte>(reinterpret_cast<byte*>(seed), digest_size(id)));
             vector<byte> out = _encrypt(id, mgf, message, label, seed);
             secure_zero(seed, sizeof seed);
             return out;
         }
 
         // with the seed given (hLen bytes): the tests' known answers
-        vector<byte> _encrypt(hash_id id, hash_id mgf, const slice<const byte>& message, const slice<const byte>& label, const unsigned char* seed) const {
-            _check();
-            size_t k = _size();
-            size_t h = digest_size(id);
-            (void)digest_size(mgf);   // an unknown id is std::invalid_argument before anything else
-            if (k < 2 * h + 2 || message.size() > k - 2 * h - 2) {
-                throw invalid_argument("sgcl::crypto::rsa: a message too long for OAEP under this key and hash");
-            }
-            size_t kn = _n.size();
-            bn::SecretWords<> buf(bn::words_for_bytes(k) + kn);
-            unsigned char* em = reinterpret_cast<unsigned char*>(buf.data());
-            word* m = buf.data() + bn::words_for_bytes(k);
-            rsa_pad::oaep_encode(id, mgf, detail::bytes(message.data()), message.size(), detail::bytes(label.data()), label.size(), seed, em, k);
-            bn::from_be(m, kn, em, k);   // below n: its top byte is 0
-            std::vector<word> c(kn);
-            _power(c.data(), m);
-            vector<byte> out(k);
-            bn::to_be(detail::bytes(out.data()), k, c.data(), kn);
-            return out;
-        }
+        SGCL_API vector<byte> _encrypt(hash_id id, hash_id mgf, span<const byte> message, span<const byte> label, const unsigned char* seed) const;
     };
 
     // An RSA private key: the public key and d, p, q, dP, dQ, qInv, with
@@ -582,11 +405,21 @@ namespace sgcl::crypto::detail {
     // the zeroed words go back (a test's probe; the key of the API is
     // RsaPrivateKey<bn::OperatorDelete>)
     template<class Release>
-    class RsaPrivateKey {
-        using word = bn::word;
+    class RsaPrivateKey
+    : public mixin::private_key<RsaPrivateKey<Release>> {
+        using Word = bn::Word;
         using Words = bn::SecretWords<Release>;
+        friend struct KeyPemForms<RsaPrivateKey>;
 
     public:
+        using families = sgcl::families<family::private_key, family::signer>;
+
+        // The PEM and the encrypted forms are mixin::private_key's, over
+        // to_pkcs8_der and from_pkcs8_der, with "RSA PRIVATE KEY" (PKCS #1,
+        // from_pkcs1_der) beside PRIVATE KEY
+        using mixin::private_key<RsaPrivateKey>::from_pkcs8_der;
+        using mixin::private_key<RsaPrivateKey>::to_pkcs8_der;
+
         // A new key of bits bits (2048 to 16384; another number is
         // std::invalid_argument), e = 65537, from crypto::random. Two
         // primes of half the bits each; d = e^-1 mod (p - 1)(q - 1)
@@ -607,7 +440,7 @@ namespace sgcl::crypto::detail {
         // unsupported). The key is checked whole: n = p q, qInv q = 1 mod
         // p, dP = d mod (p - 1) and e dP = 1 mod (p - 1), and the same for
         // q; a key that fails is errc::invalid_key
-        SGCL_INLINE_HOT static expected<RsaPrivateKey, error> from_pkcs1_der(const slice<const byte>& der) noexcept {
+        SGCL_INLINE_HOT static expected<RsaPrivateKey, error> from_pkcs1_der(span<const byte> der) noexcept {
             DerReader in(detail::bytes(der.data()), der.size());
             auto k = _read_pkcs1(in);
             if (k && !in.empty()) {
@@ -618,8 +451,10 @@ namespace sgcl::crypto::detail {
 
         // A PKCS #8 PrivateKeyInfo ("PRIVATE KEY" in PEM) of an
         // rsaEncryption key, or its version 2 (RFC 5958) with the public
-        // key after it, which is skipped
-        static expected<RsaPrivateKey, error> from_pkcs8_der(const slice<const byte>& der) noexcept {
+        // key after it, which is skipped (the private key holds n and e
+        // and is checked whole). A public key in a version 1 (v1, 0)
+        // structure is malformed (RFC 5958 §2: v2 alone has it)
+        static expected<RsaPrivateKey, error> from_pkcs8_der(span<const byte> der) noexcept {
             DerReader in(detail::bytes(der.data()), der.size());
             DerReader seq;
             if (!in.read(der::sequence, seq) || !in.empty()) {
@@ -627,7 +462,10 @@ namespace sgcl::crypto::detail {
             }
             static constexpr unsigned char v0[] = {0x00};
             static constexpr unsigned char v1[] = {0x01};
-            if (!seq.read_exact(der::integer, v0, 1) && !seq.read_exact(der::integer, v1, 1)) {
+            bool version2 = false;
+            if (seq.read_exact(der::integer, v1, 1)) {
+                version2 = true;
+            } else if (!seq.read_exact(der::integer, v0, 1)) {
                 return unexpected<error>(Rsa::der_error(errc::malformed, seq.offset(), "DER: a PKCS#8 version is 0 or 1"));
             }
             if (auto a = Rsa::read_algorithm(seq); !a) {
@@ -647,10 +485,19 @@ namespace sgcl::crypto::detail {
             }
             DerReader skip;
             if (seq.peek(der::context0)) {
-                seq.read(der::context0, skip);
+                size_t element = seq.offset();
+                if (!seq.read(der::context0, skip)) {
+                    return unexpected<error>(Rsa::der_error(errc::malformed, element, "DER: a PKCS#8 key's attributes cannot be read"));
+                }
             }
             if (seq.peek(der::implicit1)) {
-                seq.read(der::implicit1, skip);
+                size_t element = seq.offset();
+                if (!version2) {
+                    return unexpected<error>(Rsa::der_error(errc::malformed, element, "DER: a PKCS#8 key of version 0 has no publicKey"));
+                }
+                if (!seq.read(der::implicit1, skip)) {
+                    return unexpected<error>(Rsa::der_error(errc::malformed, element, "DER: a PKCS#8 key's publicKey cannot be read"));
+                }
             }
             if (!seq.empty()) {
                 return unexpected<error>(Rsa::der_error(errc::malformed, seq.offset(), "DER: data after a PKCS#8 key's fields"));
@@ -692,7 +539,7 @@ namespace sgcl::crypto::detail {
         // scheme is. A digest of another length than id's is
         // std::invalid_argument, and so is a key too small for the hash's
         // encoding (never at 1024 bits and more)
-        vector<byte> sign_digest(hash_id id, const slice<const byte>& digest) const {
+        vector<byte> sign_digest(hash_id id, span<const byte> digest) const {
             _check();
             _pub._check_digest(id, digest);
             size_t k = _pub._size();
@@ -709,12 +556,12 @@ namespace sgcl::crypto::detail {
         // new signature every time. A digest of another length than id's
         // is std::invalid_argument, and so is a key too small for the
         // hash and the salt (a 1024-bit key with SHA-512)
-        vector<byte> sign_digest_pss(hash_id id, const slice<const byte>& digest) const {
+        vector<byte> sign_digest_pss(hash_id id, span<const byte> digest) const {
             _check();
             _pub._check_digest(id, digest);
             size_t h = digest.size();
             unsigned char salt[64];
-            random::fill(slice<byte>(reinterpret_cast<byte*>(salt), h));
+            random::fill(span<byte>(reinterpret_cast<byte*>(salt), h));
             vector<byte> sig = _sign_pss(id, digest, salt, h);
             return sig;
         }
@@ -725,18 +572,30 @@ namespace sgcl::crypto::detail {
         // m) is JWT's RS256, sign_pss(hash_id::sha256, m) its PS256. An id
         // that is none of hash_id's is std::invalid_argument, and so is a
         // key too small for the hash, as for the digest's forms
-        SGCL_INLINE_HOT vector<byte> sign(hash_id id, const slice<const byte>& message) const {
+        SGCL_INLINE_HOT vector<byte> sign(hash_id id, span<const byte> message) const {
             return visit_hash(id, [&](auto t) {
                 auto d = decltype(t)::type::of(message);
-                return sign_digest(id, slice<const byte>(d.data(), d.size()));
+                return sign_digest(id, span<const byte>(d.data(), d.size()));
             });
         }
 
-        SGCL_INLINE_HOT vector<byte> sign_pss(hash_id id, const slice<const byte>& message) const {
+        SGCL_INLINE_HOT vector<byte> sign_pss(hash_id id, span<const byte> message) const {
             return visit_hash(id, [&](auto t) {
                 auto d = decltype(t)::type::of(message);
-                return sign_digest_pss(id, slice<const byte>(d.data(), d.size()));
+                return sign_digest_pss(id, span<const byte>(d.data(), d.size()));
             });
+        }
+
+        // The form of family::signer: sign(hash_id::sha256, message), PKCS #1
+        // v1.5 with SHA-256 (RS256), what public_key().verify(message,
+        // signature) checks. The one-argument form is the two-argument one
+        // with its default: deterministic as Ed25519's, the scheme of
+        // X.509's sha256WithRSAEncryption, JWT's RS256, DKIM's rsa-sha256 and
+        // ACME's RS256; PSS (sign_pss) is the form for
+        // TLS 1.3 and a new protocol that asks for it
+        SGCL_INLINE_HOT vector<byte> sign(span<const byte> message) const {
+            const auto d = sha256::of(message);
+            return sign_digest(hash_id::sha256, span<const byte>(d.data(), d.size()));
         }
 
         // The message of an OAEP ciphertext (RFC 8017 §7.1.2), the label's
@@ -748,17 +607,17 @@ namespace sgcl::crypto::detail {
         // needs (Manger, CRYPTO 2001). The message is the user's data, a
         // vector<byte> (decrypt_oaep_to, into the caller's buffer, for a key
         // unwrapped)
-        [[nodiscard]] SGCL_INLINE_HOT expected<vector<byte>, error> decrypt_oaep(hash_id id, const slice<const byte>& ciphertext) const {
-            return _decrypt(id, id, ciphertext, slice<const byte>());
+        [[nodiscard]] SGCL_INLINE_HOT expected<vector<byte>, error> decrypt_oaep(hash_id id, span<const byte> ciphertext) const {
+            return _decrypt(id, id, ciphertext, span<const byte>());
         }
 
         // The same with the label (bytes or text) the encryption was given
-        [[nodiscard]] SGCL_INLINE_HOT expected<vector<byte>, error> decrypt_oaep(hash_id id, const slice<const byte>& ciphertext, const slice<const byte>& label) const {
+        [[nodiscard]] SGCL_INLINE_HOT expected<vector<byte>, error> decrypt_oaep(hash_id id, span<const byte> ciphertext, span<const byte> label) const {
             return _decrypt(id, id, ciphertext, label);
         }
 
         // The same with MGF1 over another hash than the label's
-        [[nodiscard]] SGCL_INLINE_HOT expected<vector<byte>, error> decrypt_oaep(hash_id id, hash_id mgf1, const slice<const byte>& ciphertext, const slice<const byte>& label) const {
+        [[nodiscard]] SGCL_INLINE_HOT expected<vector<byte>, error> decrypt_oaep(hash_id id, hash_id mgf1, span<const byte> ciphertext, span<const byte> label) const {
             return _decrypt(id, mgf1, ciphertext, label);
         }
 
@@ -769,15 +628,15 @@ namespace sgcl::crypto::detail {
         // which case out is not touched. out holds at least
         // max_oaep_message_size(id) bytes, else std::length_error, decided
         // before the decryption from the key and the hash alone
-        [[nodiscard]] SGCL_INLINE_HOT expected<size_t, error> decrypt_oaep_to(const slice<byte>& out, hash_id id, const slice<const byte>& ciphertext) const {
-            return _decrypt_to(out, id, id, ciphertext, slice<const byte>());
+        [[nodiscard]] SGCL_INLINE_HOT expected<size_t, error> decrypt_oaep_to(span<byte> out, hash_id id, span<const byte> ciphertext) const {
+            return _decrypt_to(out, id, id, ciphertext, span<const byte>());
         }
 
-        [[nodiscard]] SGCL_INLINE_HOT expected<size_t, error> decrypt_oaep_to(const slice<byte>& out, hash_id id, const slice<const byte>& ciphertext, const slice<const byte>& label) const {
+        [[nodiscard]] SGCL_INLINE_HOT expected<size_t, error> decrypt_oaep_to(span<byte> out, hash_id id, span<const byte> ciphertext, span<const byte> label) const {
             return _decrypt_to(out, id, id, ciphertext, label);
         }
 
-        [[nodiscard]] SGCL_INLINE_HOT expected<size_t, error> decrypt_oaep_to(const slice<byte>& out, hash_id id, hash_id mgf1, const slice<const byte>& ciphertext, const slice<const byte>& label) const {
+        [[nodiscard]] SGCL_INLINE_HOT expected<size_t, error> decrypt_oaep_to(span<byte> out, hash_id id, hash_id mgf1, span<const byte> ciphertext, span<const byte> label) const {
             return _decrypt_to(out, id, mgf1, ciphertext, label);
         }
 
@@ -805,32 +664,6 @@ namespace sgcl::crypto::detail {
             return detail::take_secret(*w);
         }
 
-        // The key from PEM text (a file's bytes, read_secret's or the
-        // program's): the first private key block, "PRIVATE KEY" or "RSA PRIVATE KEY",
-        // its base64 decoded straight into a secret_bytes (encoding::pem
-        // would put the DER in managed memory). Text around the block is
-        // passed over; an encrypted key is errc::unsupported
-        SGCL_INLINE_HOT static expected<RsaPrivateKey, error> from_pem(const slice<const byte>& text) noexcept {
-            auto p = detail::read_key_pem(text, "sgcl::crypto::rsa: ");
-            if (!p) {
-                return unexpected<error>(p.error());
-            }
-            if (p->label == "PRIVATE KEY") {
-                return from_pkcs8_der(p->der);
-            }
-            if (p->label == "RSA PRIVATE KEY") {
-                return from_pkcs1_der(p->der);
-            }
-            return unexpected<error>(Rsa::key_error(errc::malformed, "PEM: a block of another key's type"));
-        }
-
-        // The key as PEM, "PRIVATE KEY" over its PKCS #8, as Go's
-        // pem.Encode of x509.MarshalPKCS8PrivateKey and OpenSSL's genpkey
-        // write it: a secret_bytes, never managed memory
-        SGCL_INLINE_HOT secret_bytes to_pem() const {
-            return detail::write_key_pem("PRIVATE KEY", to_pkcs8_der());
-        }
-
 
     private:
         friend struct RsaAccess;
@@ -838,6 +671,18 @@ namespace sgcl::crypto::detail {
         RsaPublicKey _pub;
         Words _s;        // d (kn), p, q, dP, dQ, qInv, p's R^2, R^3, q's R^2, R^3 (k each), p's and q's m0inv
         size_t _k = 0;   // words of p and of q: the larger's
+
+        // What mixin::private_key's bodies (KeyPemForms) ask: the prefix of
+        // the messages, the second PEM label and its reader
+        static constexpr std::string_view _legacy_pem_label = "RSA PRIVATE KEY";
+
+        SGCL_INLINE_HOT static std::string_view _key_prefix() noexcept {
+            return "sgcl::crypto::rsa: ";
+        }
+
+        SGCL_INLINE_HOT static expected<RsaPrivateKey, error> _from_legacy_der(span<const byte> der) noexcept {
+            return from_pkcs1_der(der);
+        }
 
         SGCL_INLINE_HOT RsaPrivateKey(RsaPublicKey&& pub, Words&& s, size_t k) noexcept
         : _pub(std::move(pub)), _s(std::move(s)), _k(k) {
@@ -848,17 +693,17 @@ namespace sgcl::crypto::detail {
         }
 
         // the parts of the block
-        SGCL_INLINE_HOT word* _d() const noexcept { return const_cast<word*>(_s.data()); }
-        SGCL_INLINE_HOT word* _p() const noexcept { return _d() + _pub._n.size(); }
-        SGCL_INLINE_HOT word* _q() const noexcept { return _p() + _k; }
-        SGCL_INLINE_HOT word* _dp() const noexcept { return _p() + 2 * _k; }
-        SGCL_INLINE_HOT word* _dq() const noexcept { return _p() + 3 * _k; }
-        SGCL_INLINE_HOT word* _qinv() const noexcept { return _p() + 4 * _k; }
-        SGCL_INLINE_HOT word* _p_rr() const noexcept { return _p() + 5 * _k; }
-        SGCL_INLINE_HOT word* _p_rrr() const noexcept { return _p() + 6 * _k; }
-        SGCL_INLINE_HOT word* _q_rr() const noexcept { return _p() + 7 * _k; }
-        SGCL_INLINE_HOT word* _q_rrr() const noexcept { return _p() + 8 * _k; }
-        SGCL_INLINE_HOT word* _m0() const noexcept { return _p() + 9 * _k; }
+        SGCL_INLINE_HOT Word* _d() const noexcept { return const_cast<Word*>(_s.data()); }
+        SGCL_INLINE_HOT Word* _p() const noexcept { return _d() + _pub._n.size(); }
+        SGCL_INLINE_HOT Word* _q() const noexcept { return _p() + _k; }
+        SGCL_INLINE_HOT Word* _dp() const noexcept { return _p() + 2 * _k; }
+        SGCL_INLINE_HOT Word* _dq() const noexcept { return _p() + 3 * _k; }
+        SGCL_INLINE_HOT Word* _qinv() const noexcept { return _p() + 4 * _k; }
+        SGCL_INLINE_HOT Word* _p_rr() const noexcept { return _p() + 5 * _k; }
+        SGCL_INLINE_HOT Word* _p_rrr() const noexcept { return _p() + 6 * _k; }
+        SGCL_INLINE_HOT Word* _q_rr() const noexcept { return _p() + 7 * _k; }
+        SGCL_INLINE_HOT Word* _q_rrr() const noexcept { return _p() + 8 * _k; }
+        SGCL_INLINE_HOT Word* _m0() const noexcept { return _p() + 9 * _k; }
 
         SGCL_INLINE_HOT bn::Modulus _pmod() const noexcept {
             return bn::Modulus{_p(), _p_rr(), _p_rrr(), _m0()[0], _k};
@@ -891,12 +736,12 @@ namespace sgcl::crypto::detail {
             size_t k = _k;
             size_t kn = _pub._n.size();
             Words s(8 * k + 2 + kn + bn::reduce_scratch(k));
-            word* pq = s.data();         // 2k
-            word* r = pq + 2 * k;        // k
-            word* m = r + k;             // k
-            word* t = m + k;             // k + 1
-            word* u = t + k + 1;         // k + 1
-            word* extra = u + k + 1;     // kn + reduce_scratch
+            Word* pq = s.data();         // 2k
+            Word* r = pq + 2 * k;        // k
+            Word* m = r + k;             // k
+            Word* t = m + k;             // k + 1
+            Word* u = t + k + 1;         // k + 1
+            Word* extra = u + k + 1;     // kn + reduce_scratch
             uint64_t ok = ~uint64_t(0);
             // n = p q
             bn::mul(pq, _p(), k, _q(), k);
@@ -912,8 +757,8 @@ namespace sgcl::crypto::detail {
             ok &= bn::one_mask(r, k);
             // dP = d mod (p - 1), e dP = 1 mod (p - 1); the same for q
             for (int i = 0; i < 2; ++i) {
-                const word* prime = i == 0 ? _p() : _q();
-                const word* dx = i == 0 ? _dp() : _dq();
+                const Word* prime = i == 0 ? _p() : _q();
+                const Word* dx = i == 0 ? _dp() : _dq();
                 bn::copy(m, prime, k);
                 m[0] ^= 1;
                 bn::reduce(r, _d(), kn, m, k, u);
@@ -963,8 +808,8 @@ namespace sgcl::crypto::detail {
             bn::from_be(key._qinv(), k, parts.p[7], parts.n[7]);
             // p and q odd and above 1 before any Montgomery constant; the
             // answer is public
-            auto odd_above_one = [&](const word* x) {
-                word high = x[0] >> 1;
+            auto odd_above_one = [&](const Word* x) {
+                Word high = x[0] >> 1;
                 for (size_t i = 1; i < k; ++i) {
                     high |= x[i];
                 }
@@ -1040,32 +885,32 @@ namespace sgcl::crypto::detail {
 
         // out = c^d mod n for c below n (kn words each): blinded, CRT,
         // checked with e. False when the check fails (a fault)
-        bool _private(word* out, const word* c) const noexcept {
+        bool _private(Word* out, const Word* c) const noexcept {
             const size_t k = _k;
             const size_t kn = _pub._n.size();
-            const word* n = _pub._n.data();
+            const Word* n = _pub._n.data();
             bn::Modulus nm = _pub._mod();
             bn::Modulus pm = _pmod();
             bn::Modulus qm = _qmod();
             // kn <= 2k: n = p q
             size_t scratch = std::max({bn::pow_scratch(k), bn::reduce_scratch(k), bn::inverse_scratch(kn), bn::mul_scratch(kn) + kn});
             Words s(10 * kn + 6 * k + scratch);
-            word* r = s.data();
-            word* b = r + kn;
-            word* a = b + kn;
-            word* ainv = a + kn;
-            word* rinv = ainv + kn;       // r^-1 R mod n
-            word* re = rinv + kn;         // r^e R mod n
-            word* cb = re + kn;           // c r^e mod n
-            word* mb = cb + kn;           // (c r^e)^d = m r mod n
-            word* v = mb + kn;
-            word* bm = v + kn;
-            word* cp = bm + kn;           // k: c mod p, then m1
-            word* cq = cp + k;            // k: c mod q, then m2
-            word* m2 = cq + k;            // k
-            word* h = m2 + k;             // k
-            word* hq = h + k;             // 2k
-            word* t = hq + 2 * k;
+            Word* r = s.data();
+            Word* b = r + kn;
+            Word* a = b + kn;
+            Word* ainv = a + kn;
+            Word* rinv = ainv + kn;       // r^-1 R mod n
+            Word* re = rinv + kn;         // r^e R mod n
+            Word* cb = re + kn;           // c r^e mod n
+            Word* mb = cb + kn;           // (c r^e)^d = m r mod n
+            Word* v = mb + kn;
+            Word* bm = v + kn;
+            Word* cp = bm + kn;           // k: c mod p, then m1
+            Word* cq = cp + k;            // k: c mod q, then m2
+            Word* m2 = cq + k;            // k
+            Word* h = m2 + k;             // k
+            Word* hq = h + k;             // 2k
+            Word* t = hq + 2 * k;
             // the blinding factor r and its inverse, through the product
             // with a second random b: only r b is inverted in variable time
             for (;;) {
@@ -1097,11 +942,11 @@ namespace sgcl::crypto::detail {
             bn::mont_mul(h, h, _qinv(), pm, t);         // plain
             // mb = m2 + h q
             bn::mul(hq, h, k, _q(), k);
-            word carry = bn::add(hq, hq, m2, k);
+            Word carry = bn::add(hq, hq, m2, k);
             for (size_t i = k; i < 2 * k; ++i) {
-                bn::wide x = bn::wide(hq[i]) + carry;
-                hq[i] = word(x);
-                carry = word(x >> 64);
+                bn::WideWord x = bn::WideWord(hq[i]) + carry;
+                hq[i] = Word(x);
+                carry = Word(x >> 64);
             }
             bn::copy(mb, hq, kn);
             // unblind: m = mb r^-1
@@ -1115,13 +960,13 @@ namespace sgcl::crypto::detail {
 
         // A random number in [0, n) into r (kn words); 0 is refused by the
         // caller through the product
-        void _random_below_n(word* r) const noexcept {
+        void _random_below_n(Word* r) const noexcept {
             size_t kn = _pub._n.size();
             size_t bits = _pub._bits;
             for (;;) {
-                random::fill(slice<byte>(reinterpret_cast<byte*>(r), kn * sizeof(word)));
+                random::fill(span<byte>(reinterpret_cast<byte*>(r), kn * sizeof(Word)));
                 if (bits % 64 != 0) {
-                    r[kn - 1] &= (word(1) << (bits % 64)) - 1;
+                    r[kn - 1] &= (Word(1) << (bits % 64)) - 1;
                 }
                 if (bn::less_mask(r, _pub._n.data(), kn) != 0) {
                     return;
@@ -1143,7 +988,7 @@ namespace sgcl::crypto::detail {
             return out;
         }
 
-        SGCL_INLINE_HOT vector<byte> _sign_pss(hash_id id, const slice<const byte>& digest, const unsigned char* salt, size_t slen) const {
+        SGCL_INLINE_HOT vector<byte> _sign_pss(hash_id id, span<const byte> digest, const unsigned char* salt, size_t slen) const {
             size_t em_bits = _pub._bits - 1;
             size_t em_len = (em_bits + 7) / 8;
             std::vector<unsigned char> em(em_len);
@@ -1153,7 +998,7 @@ namespace sgcl::crypto::detail {
             return _sign(em.data(), em_len);
         }
 
-        expected<vector<byte>, error> _decrypt(hash_id id, hash_id mgf, const slice<const byte>& ciphertext, const slice<const byte>& label) const {
+        expected<vector<byte>, error> _decrypt(hash_id id, hash_id mgf, span<const byte> ciphertext, span<const byte> label) const {
             Words w;
             auto offset = _decode(w, id, mgf, ciphertext, label);
             if (!offset) {
@@ -1165,7 +1010,7 @@ namespace sgcl::crypto::detail {
             return out;
         }
 
-        expected<size_t, error> _decrypt_to(const slice<byte>& out, hash_id id, hash_id mgf, const slice<const byte>& ciphertext, const slice<const byte>& label) const {
+        expected<size_t, error> _decrypt_to(span<byte> out, hash_id id, hash_id mgf, span<const byte> ciphertext, span<const byte> label) const {
             _check();
             if (out.size() < _pub._max_oaep(id)) {
                 throw length_error("sgcl::crypto::rsa::decrypt_oaep_to: the output holds fewer bytes than max_oaep_message_size");
@@ -1184,7 +1029,7 @@ namespace sgcl::crypto::detail {
         // The decryption and the OAEP decoding into w (c, m, then the
         // encoded message): the offset of the message in the encoded
         // message, or the one decryption error
-        expected<size_t, error> _decode(Words& w, hash_id id, hash_id mgf, const slice<const byte>& ciphertext, const slice<const byte>& label) const {
+        expected<size_t, error> _decode(Words& w, hash_id id, hash_id mgf, span<const byte> ciphertext, span<const byte> label) const {
             _check();
             size_t k = _pub._size();
             size_t h = digest_size(id);
@@ -1194,8 +1039,8 @@ namespace sgcl::crypto::detail {
                 return unexpected<error>(Rsa::decryption_error());
             }
             w = Words(2 * kn + bn::words_for_bytes(k));
-            word* c = w.data();
-            word* m = c + kn;
+            Word* c = w.data();
+            Word* m = c + kn;
             unsigned char* em = reinterpret_cast<unsigned char*>(m + kn);
             bn::from_be(c, kn, detail::bytes(ciphertext.data()), k);
             if (bn::less_mask(c, _pub._n.data(), kn) == 0) {
@@ -1222,9 +1067,9 @@ namespace sgcl::crypto::detail {
             size_t kn = (bits + 63) / 64;
             rsa_keygen::Sieve sieve(k, e);
             Words s(6 * k + 2);
-            word* p = s.data();
-            word* q = p + k;
-            word* scratch = q + k;
+            Word* p = s.data();
+            Word* q = p + k;
+            Word* scratch = q + k;
             uint64_t pe = 0, qe = 0;
             rsa_keygen::random_prime<Release>(p, pbits, sieve, &pe);
             rsa_keygen::random_prime<Release>(q, qbits, sieve, &qe);
@@ -1232,13 +1077,13 @@ namespace sgcl::crypto::detail {
             // answer that is public: a new pair
             {
                 Words d(2 * k);
-                word borrow = sub(d.data(), p, q, k);
+                Word borrow = sub(d.data(), p, q, k);
                 sub(d.data() + k, q, p, k);
                 select(d.data(), ct_bit_mask(borrow), d.data() + k, d.data(), k);
                 size_t floor_bit = qbits - 100;
-                word high = 0;
+                Word high = 0;
                 for (size_t i = 0; i < k; ++i) {
-                    word mask = 64 * i >= floor_bit ? ~word(0) : 64 * (i + 1) <= floor_bit ? 0 : ~word(0) << (floor_bit - 64 * i);
+                    Word mask = 64 * i >= floor_bit ? ~Word(0) : 64 * (i + 1) <= floor_bit ? 0 : ~Word(0) << (floor_bit - 64 * i);
                     high |= d.data()[i] & mask;
                 }
                 if (ct_zero_mask(high) != 0) {
@@ -1246,7 +1091,7 @@ namespace sgcl::crypto::detail {
                 }
             }
             // n = p q, of exactly bits bits (the top two bits of each)
-            std::vector<word> n(2 * k);
+            std::vector<Word> n(2 * k);
             mul(n.data(), p, k, q, k);
             RsaPublicKey pub;
             {
@@ -1267,9 +1112,9 @@ namespace sgcl::crypto::detail {
             uint64_t rp = pe - 1;   // (p - 1) mod e, not 0
             uint64_t rq = qe - 1;
             // dP, dQ
-            word* m = scratch;          // 2k: p - 1, q - 1, then (p - 1)(q - 1)
-            word* m2 = m + k;
-            word* t = m2 + k;           // 2k + 2
+            Word* m = scratch;          // 2k: p - 1, q - 1, then (p - 1)(q - 1)
+            Word* m2 = m + k;
+            Word* t = m2 + k;           // 2k + 2
             copy(m, p, k);
             m[0] ^= 1;
             rsa_keygen::inverse_of_e(key._dp(), m, k, rp, em, t);
@@ -1288,6 +1133,10 @@ namespace sgcl::crypto::detail {
                 rsa_keygen::div_consttime(lambda.data(), phi.data(), 2 * k, g.data(), k, tt.data());
                 uint64_t rl = rsa_keygen::mod_small(lambda.data(), 2 * k, em);
                 rsa_keygen::inverse_of_e(d.data(), lambda.data(), 2 * k, rl, em, tt.data());
+                // FIPS 186-5 A.1.1: 2^(bits/2) < d, or new primes
+                if (!Rsa::d_above_half(d.data(), 2 * k, bits)) {
+                    return nullopt;
+                }
                 copy(key._d(), d.data(), kn);
             }
             // qInv = q^(p - 2) mod p
@@ -1311,28 +1160,43 @@ namespace sgcl::crypto::detail {
 
     // The tests' way in: the known answers of PSS and OAEP (a salt and a
     // seed given, not drawn), the private operation alone, and a key's
-    // words changed after its checks (a fault)
+    // words changed after its checks (a fault); and OpenPGP's (a key from
+    // its numbers, the private operation of a PKESK)
     struct RsaAccess {
         template<class R>
-        SGCL_INLINE_HOT static vector<byte> sign_pss(const RsaPrivateKey<R>& key, hash_id id, const slice<const byte>& digest, const slice<const byte>& salt) {
+        SGCL_INLINE_HOT static vector<byte> sign_pss(const RsaPrivateKey<R>& key, hash_id id, span<const byte> digest, span<const byte> salt) {
             key._check();
             return key._sign_pss(id, digest, detail::bytes(salt.data()), salt.size());
         }
 
-        SGCL_INLINE_HOT static vector<byte> encrypt_oaep(const RsaPublicKey& key, hash_id id, hash_id mgf, const slice<const byte>& message, const slice<const byte>& label, const slice<const byte>& seed) {
+        SGCL_INLINE_HOT static vector<byte> encrypt_oaep(const RsaPublicKey& key, hash_id id, hash_id mgf, span<const byte> message, span<const byte> label, span<const byte> seed) {
             return key._encrypt(id, mgf, message, label, detail::bytes(seed.data()));
         }
 
-        // out = c^d mod n, both size() bytes big-endian; false on a fault
+        // out = c^d mod n, both size() bytes big-endian, c below n; false
+        // on a fault. The words zeroed when they go (out is the caller's)
         template<class R>
         static bool private_op(const RsaPrivateKey<R>& key, unsigned char* out, const unsigned char* c) noexcept {
             size_t kn = key._pub._n.size();
             size_t k = key._pub._size();
-            std::vector<uint64_t> w(2 * kn);
+            bn::SecretWords<R> w(2 * kn);
             bn::from_be(w.data(), kn, c, k);
             bool ok = key._private(w.data() + kn, w.data());
             bn::to_be(out, k, w.data() + kn, kn);
             return ok;
+        }
+
+        // A key from its numbers' big-endian bytes in PKCS #1's order (n,
+        // e, d, p, q, dP, dQ, qInv), checked whole as from_pkcs1_der checks
+        // one: OpenPGP's secret keys (src/crypto/openpgp/pgp_rsa.cpp)
+        template<class R>
+        static expected<RsaPrivateKey<R>, error> from_parts(const unsigned char* const (&p)[8], const size_t (&n)[8]) noexcept {
+            typename RsaPrivateKey<R>::Parts parts{};
+            for (int i = 0; i < 8; ++i) {
+                parts.p[i] = p[i];
+                parts.n[i] = n[i];
+            }
+            return RsaPrivateKey<R>::_from_parts(parts);
         }
 
         // The bit of dP flipped
@@ -1343,7 +1207,7 @@ namespace sgcl::crypto::detail {
     };
 }
 
-namespace sgcl::crypto::rsa {
+namespace sgcl::inline v1::crypto::rsa {
     using public_key = detail::RsaPublicKey;
     using private_key = detail::RsaPrivateKey<detail::bn::OperatorDelete>;
 }

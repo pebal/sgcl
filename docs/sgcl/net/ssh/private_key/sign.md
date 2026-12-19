@@ -3,7 +3,7 @@
 # sgcl::net::ssh::private_key::sign
 
 ```cpp
-vector<byte> sign(const slice<const byte>& data) const noexcept;
+vector<byte> sign(span<const byte> data) const;
 ```
 
 The signature blob of data by the key's algorithm (RFC 4253 §6.6): the algorithm's name and the signature, as SSH
@@ -14,7 +14,7 @@ carries it — ssh-ed25519, ecdsa-sha2-nistp256, -nistp384 or -nistp521 (a hedge
 
 | Parameter | Description |
 |---|---|
-| `data` | the data signed |
+| `data` | the data signed, any contiguous memory, read during the call |
 
 ## Return value
 
@@ -26,20 +26,33 @@ One signature.
 
 ## Exceptions
 
-None.
+- `std::logic_error` when the handle is empty (default-constructed), and after [close](close.md).
+- `std::runtime_error` when the key is RSA and its signature does not verify with its public key: a fault in the
+  computation, which would give the key's factors away, so no signature is given out.
+
+The key is left as it was. An open Ed25519 or ECDSA key throws nothing.
+
+## Notes
+
+The library's own signing does not let the exception out: a client's publickey authentication ends with
+`net::errc::ssh_auth_failed` ([client::connect](../client/connect.md)), a server's host key ends that connection's
+key exchange ([server](../server/README.md)).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/ssh.h"
+#include <sgcl/io.h>
+#include <sgcl/net/ssh.h>
 
 using namespace sgcl;
 
 int main() {
     net::ssh::private_key key = net::ssh::private_key::generate();
-    vector<byte> sig = key.sign("message");
-    println("{} {}", key.public_key().verify("message", sig), key.public_key().verify("other", sig));
+    string message = "message";
+    string other = "other";
+    vector<byte> sig = key.sign(message.as_span());
+    println("{} {}", key.public_key().verify(message.as_span(), sig),
+            key.public_key().verify(other.as_span(), sig));
 }
 ```
 

@@ -3,14 +3,14 @@
 # sgcl::crypto::x509::name
 
 ```cpp
-#include "sgcl/crypto/x509.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/x509.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::x509 {
     class name;
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::crypto::x509::name` is a distinguished name (RFC 5280 §4.1.2.4, X.501): the issuer or the subject of a
 [certificate](../x509-certificate/README.md). It is its attributes in the order of the encoding, each a type (an OID) and a
@@ -73,8 +73,8 @@ and its hex, as RFC 4514 §2.4 has it.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

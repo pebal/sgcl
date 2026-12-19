@@ -3,10 +3,10 @@
 # sgcl::txt::from_utf16
 
 ```cpp
-#include "sgcl/txt/encoding.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/encoding.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
-    string from_utf16(const slice<const char16_t>& units);
+    string from_utf16(span<const char16_t> units);
 }
 ```
 
@@ -33,8 +33,8 @@ Linear in the number of units.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

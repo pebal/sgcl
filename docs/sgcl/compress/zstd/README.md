@@ -3,10 +3,14 @@
 # sgcl::compress::zstd
 
 ```cpp
-#include "sgcl/compress/zstd.h"   // or "sgcl/compress.h"
+#include <sgcl/compress/zstd.h>   // or <sgcl/compress.h>
 
 namespace sgcl::compress {
-    class zstd;
+    class zstd
+    : public mixin::compressor<zstd> {
+    public:
+        using families = sgcl::families<family::compressor>;
+    };
 }
 ```
 
@@ -33,15 +37,19 @@ as `--ultra`, a negative level as `--fast=N`. Every level makes the same format,
   are passed over. Anything else after a frame is `errc::invalid_header`.
 - **Checks.** The content's checksum, when a frame carries it, is compared (`errc::checksum`); a content size in the
   header must be the size decoded. A table that is not valid, a block larger than 128 KB or than the window, a match
-  before the data, a bitstream that does not end where it should are `errc::corrupt`; reserved bits set are
+  before the data or farther back than the window before its block (once the frame is as long as its window; libzstd
+  takes such a match where it still holds the bytes, which a stream cannot promise, and no encoder makes one), a
+  bitstream that does not end where it should are `errc::corrupt`; reserved bits set are
   `errc::invalid_header`.
 - **A dictionary** ([dictionary](../zstd-dictionary/README.md)) is made once and given to any number of calls and
   streams: zstd's format (from `zstd --train`: an id, entropy tables, three offsets and content) or any other bytes
   as raw content. A frame made with one names its id in the header, and reading it without that dictionary is
   `errc::dictionary_required`.
-- **Memory.** A frame's window is held against the [limits](../limits.md)' `max_memory` before anything is taken (1
-  GiB by default; the `zstd` command's own bound is 128 MB); `decompress` has `max_size` as well, and a content size in
-  the header past it fails before any work.
+- **Memory.** A stream's frame window is held against the [limits](../limits.md)' `max_memory` before anything is
+  taken, as the stream holds it: the dictionary, twice the window and a block (1 GiB by default, so windows to about
+  512 MB; the `zstd` command's own bound is 128 MB). `decompress` without a dictionary makes no window (the result is
+  the history), so it takes any window, as libzstd's one-shot decoding does; its bound is `max_size`, and a content
+  size in the header past it fails before any work. With a dictionary it decodes as a stream, window held.
 - Options out of range (a `window_log` outside 10 to 31) are the program's mistake: `compress` throws
   `std::invalid_argument`, and a writer's first write reports `errc::invalid_argument`. A level out of range is refused
   by [level](../zstd-level/README.md) itself.
@@ -52,7 +60,7 @@ as `--ultra`, a negative level as `--fast=N`. Every level makes the same format,
 |---|---|
 | `error` | [compress::error](../error/README.md) |
 | [level](../zstd-level/README.md) | how hard the compressor works: 1 to 22, or a negative level for `--fast` |
-| [dictionary](../zstd-dictionary/README.md) | a dictionary of zstd's format or raw content, parsed once and shared |
+| [dictionary](../zstd-dictionary/README.md) | a dictionary of zstd's format or raw content, parsed once and shared; trained from samples |
 | [options](../zstd-options.md) | the level, the checksum, the content's size, the window, a dictionary |
 | [writer](../zstd-writer/README.md) | an io writer: what is written, compressed into another writer |
 | [reader](../zstd-reader/README.md) | an io reader: what the data read from another reader decompresses to |
@@ -73,11 +81,21 @@ as `--ultra`, a negative level as `--fast=N`. Every level makes the same format,
 | [content_size](content_size.md) | the content's size a frame's header gives, if it gives one (static) |
 | [dictionary_id](dictionary_id.md) | the id of the dictionary a frame's header names (static) |
 
+#### From compress::mixin::compressor
+
+The form of compress for any text, the same in every compressor of the module
+([mixin::compressor](../mixin/compressor/README.md)), the provider of the family the class declares,
+[family::compressor](../family/compressor.md).
+
+| Function | Description |
+|---|---|
+| [compress](../mixin/compressor/compress.md) | a text compressed, taken as a `string_view` (a string or a piece of one, a `std::string`, a literal), with the options or without (static) |
+
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -99,15 +117,17 @@ int main() {
 Output:
 
 ```text
-5400 bytes into 53 or 50
+5400 bytes into 52 or 50
 5400
 ```
 
 ## See also
 
 - [zstd::writer](../zstd-writer/README.md), [zstd::reader](../zstd-reader/README.md): the streams
+- [tar](../tar.md): `.tar.zst` archives, [create](../tar-create.md) and [extract](../tar-extract.md)
 - [hash::xxh64](../../hash/xxh64/README.md): the checksum of the frame
 - [benchmarks](../benchmarks.md): against libzstd
 - `tests/compress/zstd.cpp`: libzstd as the oracle both ways, its trained dictionaries, frames written by hand from
   RFC 8878; `tests/compress/fuzz/zstd_fuzz.cpp`
+- [family::compressor](../family/compressor.md): the family it declares
 - [sgcl::compress](../README.md)

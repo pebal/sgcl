@@ -3,10 +3,14 @@
 # sgcl::compress::gzip
 
 ```cpp
-#include "sgcl/compress/gzip.h"   // or "sgcl/compress.h"
+#include <sgcl/compress/gzip.h>   // or <sgcl/compress.h>
 
 namespace sgcl::compress {
-    class gzip;
+    class gzip
+    : public mixin::compressor<gzip> {
+    public:
+        using families = sgcl::families<family::compressor>;
+    };
 }
 ```
 
@@ -24,8 +28,9 @@ what gzip(1) and gunzip do to a file ([compress_file](compress_file.md),
 - **Several members are one stream.** `cat a.gz b.gz > c.gz` is valid gzip, and gunzip gives both parts one after
   another: so do [decompress](decompress.md) and the [reader](../gzip-reader/README.md). What follows a member is taken as
   the next member, as Go does: bytes after the last member that are not another one are `errc::invalid_header`
-  (fewer than a header's ten bytes, `errc::unexpected_end`). A reader made with `gzip::single_member` stops after
-  the first member.
+  (fewer than a header's ten bytes, `errc::unexpected_end`). Each member is a DEFLATE stream of its own (2.2): a
+  match that reaches back into the member before is `errc::corrupt`, in memory as in the reader and zlib. A reader
+  made with `gzip::single_member` stops after the first member.
 - **The header's strings are ISO 8859-1** in the format (2.3.1): the writer converts the program's UTF-8 where ISO
   8859-1 holds it, and writes a name or a comment past U+00FF as its UTF-8 bytes, as gzip(1) writes a file's name;
   the reader takes bytes that are UTF-8 as they are and converts the others, so a string reads back as it was
@@ -64,23 +69,33 @@ what gzip(1) and gunzip do to a file ([compress_file](compress_file.md),
 | [compress_file, async_compress_file](compress_file.md) | a file compressed beside itself, as gzip(1) (static) |
 | [decompress_file, async_decompress_file](decompress_file.md) | a `.gz` file decompressed beside itself, as gunzip (static) |
 
+#### From compress::mixin::compressor
+
+The form of compress for any text, the same in every compressor of the module
+([mixin::compressor](../mixin/compressor/README.md)), the provider of the family the class declares,
+[family::compressor](../family/compressor.md).
+
+| Function | Description |
+|---|---|
+| [compress](../mixin/compressor/compress.md) | a text compressed, taken as a `string_view` (a string or a piece of one, a `std::string`, a literal), with the options or without (static) |
+
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::write_file("log.txt", "one line\nanother line\n");
-    (void)compress::gzip::compress_file("log.txt", {.level = 9});  // log.txt.gz beside it
-    (void)io::remove("log.txt");
+    io::write_file("log.txt", "one line\nanother line\n");
+    compress::gzip::compress_file("log.txt", {.level = 9});  // log.txt.gz beside it
+    io::remove("log.txt");
 
-    (void)compress::gzip::decompress_file("log.txt.gz");
+    compress::gzip::decompress_file("log.txt.gz");
     print("{}", io::read_text("log.txt").value_or(string("?")));
-    (void)io::remove("log.txt");
-    (void)io::remove("log.txt.gz");
+    io::remove("log.txt");
+    io::remove("log.txt.gz");
 }
 ```
 
@@ -97,4 +112,5 @@ another line
 - [tar](../tar.md): `.tar.gz`
 - [benchmarks](../benchmarks.md): a gzip stream read against zlib and Go
 - `tests/compress/files.cpp`: the files tested both ways against gzip(1)
+- [family::compressor](../family/compressor.md): the family it declares
 - [sgcl::compress](../README.md)

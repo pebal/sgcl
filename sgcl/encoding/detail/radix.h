@@ -5,18 +5,32 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "codec.h"
-#include "../error.h"
-#include "../../core/aliases.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/string.h>
+#include <sgcl/encoding/detail/codec.h>
+#include <sgcl/encoding/error.h>
+#include <sgcl/core/aliases.h>
 
 #include <cstddef>
 #include <cstdint>
 #include <numeric>
-#include <stdexcept>
 #include <string>
 
-namespace sgcl::encoding::detail {
+namespace sgcl::inline v1::encoding::detail {
     using namespace sgcl::detail;
+    // Whole blocks of base64 (48 bytes, 64 characters) and hex (16 bytes,
+    // 32 characters) with the alphabet's tables, sixteen groups a step
+    // (src/encoding/detail/radix_simd.cpp: NEON; elsewhere they take no
+    // block). Each returns the blocks it took: all of them, or for a
+    // decoding those before the first that holds a character outside the
+    // alphabet.
+    SGCL_API size_t base64_encode_blocks(const char* symbols, const uint8_t* in, size_t blocks, char* out) noexcept;
+    SGCL_API size_t base64_decode_blocks(const uint8_t* values, const char* in, size_t blocks, uint8_t* out) noexcept;
+    SGCL_API size_t hex_encode_blocks(const char* symbols, const uint8_t* in, size_t blocks, char* out) noexcept;
+    SGCL_API size_t hex_decode_blocks(const uint8_t* values, const char* in, size_t blocks, uint8_t* out) noexcept;
+
     // The codecs of RFC 4648 are one algorithm with three widths: every
     // character carries Bits bits (6 in base64, 5 in base32, 4 in hex), a
     // group of characters carries a whole number of bytes (4 characters
@@ -149,6 +163,19 @@ namespace sgcl::encoding::detail {
         void encode_groups(const uint8_t*& in, const uint8_t* in_end, char*& out, char* out_end) const noexcept {
             auto p = in;
             auto o = out;
+            if constexpr (Bits == 6 || Bits == 4) {
+                // the blocks of sixteen groups first
+                constexpr size_t BlockBytes = GroupBytes * 16, BlockChars = GroupChars * 16;
+                size_t blocks = size_t(in_end - p) / BlockBytes;
+                if (size_t room = size_t(out_end - o) / BlockChars; room < blocks) {
+                    blocks = room;
+                }
+                if (blocks) {
+                    size_t taken = Bits == 6 ? base64_encode_blocks(_symbols, p, blocks, o) : hex_encode_blocks(_symbols, p, blocks, o);
+                    p += taken * BlockBytes;
+                    o += taken * BlockChars;
+                }
+            }
             while (size_t(in_end - p) >= GroupBytes && size_t(out_end - o) >= GroupChars) {
                 uint64_t v = 0;
                 for (size_t i = 0; i < GroupBytes; ++i) {
@@ -225,6 +252,20 @@ namespace sgcl::encoding::detail {
             for (;;) {
                 if (d.count == 0 && d.pads == 0 && !d.done) {
                     auto from = p;
+                    if constexpr (Bits == 6 || Bits == 4) {
+                        // the blocks of sixteen groups first, while they hold
+                        // only characters of the alphabet
+                        constexpr size_t BlockBytes = GroupBytes * 16, BlockChars = GroupChars * 16;
+                        size_t blocks = size_t(in_end - p) / BlockChars;
+                        if (size_t room = size_t(out_end - o) / BlockBytes; room < blocks) {
+                            blocks = room;
+                        }
+                        if (blocks) {
+                            size_t taken = Bits == 6 ? base64_decode_blocks(_values, p, blocks, o) : hex_decode_blocks(_values, p, blocks, o);
+                            p += taken * BlockChars;
+                            o += taken * BlockBytes;
+                        }
+                    }
                     while (size_t(in_end - p) >= GroupChars && size_t(out_end - o) >= GroupBytes) {
                         uint64_t v = 0;
                         unsigned bad = 0;

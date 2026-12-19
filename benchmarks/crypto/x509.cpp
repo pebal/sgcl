@@ -9,7 +9,9 @@
 //   x509 <case>-<chain> <sgcl|openssl>
 //
 //   parse     the leaf's DER read: certificate::parse against d2i_X509
-//             (and X509_free)
+//             (and X509_free); the DER a span, copied once by the parse
+//   parseowned  the same of a vector the certificate keeps a slice of
+//             (DESIGN 826); d2i_X509 again on the other side
 //   verify    the chain root -> intermediate -> leaf verified with a host
 //             name, the pools made once: certificate::verify against
 //             X509_verify_cert (a store made once, a context each time)
@@ -20,8 +22,8 @@
 // The chains are made by OpenSSL at the start; bench_x509 links libcrypto
 // only when benchmarks/CMakeLists.txt finds OpenSSL, and without it has no
 // case. About two seconds a run after a quarter of a second thrown away.
-#include "benchmarks/common.h"
-#include "sgcl/crypto/crypto.h"
+#include <benchmarks/common.h>
+#include <sgcl/crypto/crypto.h>
 
 #if defined(SGCL_BENCH_OPENSSL)
 #include <openssl/evp.h>
@@ -104,8 +106,8 @@ namespace {
         return m;
     }
 
-    sgcl::slice<const sgcl::byte> as_slice(const std::vector<unsigned char>& v) {
-        return sgcl::slice<const sgcl::byte>(reinterpret_cast<const sgcl::byte*>(v.data()), v.size());
+    sgcl::span<const sgcl::byte> as_span(const std::vector<unsigned char>& v) {
+        return sgcl::span<const sgcl::byte>(reinterpret_cast<const sgcl::byte*>(v.data()), v.size());
     }
 #endif
 }
@@ -127,7 +129,7 @@ int main(int argc, char** argv) {
         std::printf("x509 %s %s us/op=%.2f op/s=%.0f wall=%.2fs\n", what.c_str(), side.c_str(), us, double(calls) / wall, wall);
     };
 #if defined(SGCL_BENCH_OPENSSL)
-    if ((chain != "ecdsa" && chain != "rsa") || (op != "parse" && op != "verify")) {
+    if ((chain != "ecdsa" && chain != "rsa") || (op != "parse" && op != "parseowned" && op != "verify")) {
         std::fprintf(stderr, "unknown case %s\n", what.c_str());
         return 2;
     }
@@ -137,16 +139,21 @@ int main(int argc, char** argv) {
     made leaf = make(rsa, "www.example.com", false, &inter);
     if (side == "sgcl") {
         if (op == "parse") {
-            measure([&] { return uint64_t(x509::certificate::parse(as_slice(leaf.der))->version()); });
+            // bytes without an owner: the span form copies them once first
+            measure([&] { return uint64_t(x509::certificate::parse(as_span(leaf.der))->version()); });
+        } else if (op == "parseowned") {
+            // bytes with an owner: the certificate keeps a slice of them
+            const sgcl::vector<sgcl::byte> owned(as_span(leaf.der).begin(), as_span(leaf.der).end());
+            measure([&] { return uint64_t(x509::certificate::parse(owned)->version()); });
         } else {
             x509::verify_options o;
             x509::certificate_pool roots;
-            roots.add(*x509::certificate::parse(as_slice(root.der)));
+            roots.add(*x509::certificate::parse(as_span(root.der)));
             o.roots = roots;
-            o.intermediates.add(*x509::certificate::parse(as_slice(inter.der)));
+            o.intermediates.add(*x509::certificate::parse(as_span(inter.der)));
             o.dns_name = "www.example.com";
             o.time = sgcl::time::datetime::from_unix(now, sgcl::time::zone::utc());
-            auto c = *x509::certificate::parse(as_slice(leaf.der));
+            auto c = *x509::certificate::parse(as_span(leaf.der));
             if (!c.verify(o)) {
                 std::fprintf(stderr, "the chain does not verify\n");
                 return 1;
@@ -154,7 +161,7 @@ int main(int argc, char** argv) {
             measure([&] { return uint64_t(c.verify(o)->size()); });
         }
     } else {
-        if (op == "parse") {
+        if (op == "parse" || op == "parseowned") {
             measure([&] {
                 const unsigned char* p = leaf.der.data();
                 X509* x = d2i_X509(nullptr, &p, long(leaf.der.size()));

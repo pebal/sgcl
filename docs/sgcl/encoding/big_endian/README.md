@@ -3,7 +3,7 @@
 # sgcl::encoding::big_endian
 
 ```cpp
-#include "sgcl/encoding/binary.h"   // or "sgcl/encoding.h"
+#include <sgcl/encoding/binary.h>   // or <sgcl/encoding.h>
 
 namespace sgcl::encoding {
     class big_endian;
@@ -67,18 +67,18 @@ Constant.
 A header of eight bytes, a magic number and a size, in network order:
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     array<byte, 8> header = {};
     encoding::big_endian::write_u32(header, 0xCAFEBABE);
-    encoding::big_endian::write_u32(header.as_slice(4), 1234);
+    encoding::big_endian::write_u32(header.as_span().subspan(4), 1234);
     println(encoding::hex::encode(header));
     println("{:x} {}", encoding::big_endian::read_u32(header),
-            encoding::big_endian::read_u32(header.as_slice(4)));
+            encoding::big_endian::read_u32(header.as_span().subspan(4)));
 }
 ```
 

@@ -3,7 +3,7 @@
 # sgcl::async::generator\<T\>
 
 ```cpp
-#include "sgcl/async/generator.h"   // or "sgcl/async.h"
+#include <sgcl/async/generator.h>   // or <sgcl/async.h>
 
 namespace sgcl::async {
     template<class T>
@@ -17,30 +17,52 @@ between them (a [channel](../channel/README.md), a [sleep](../sleep.md), a [task
 core's [generator](../../core/generator/README.md); this one is consumed only by a coroutine, since its values may take a wait
 to come. The value type is always spelled, `async::generator<int>`.
 
-The consumer and the generator hand control to each other directly, without the scheduler's queue: `next()` resumes
-the generator on the consumer's worker, a `co_yield` resumes the consumer where the generator is, and while the
-generator waits for something the consumer waits with it, no thread held by either. The two take turns and never run
-at the same time, so the generator makes its next value only when `next()` asks. A producer that is to work ahead of
-its consumer is a task of its own with a channel between the two, whose capacity is how far ahead it may get (the
-second example).
-
-The generator runs as part of its consumer: at every `next()` its frame takes the consumer's executor and
-task-locals, so a wait of its own resumes it where the consumer runs (an [executor](../executor/README.md), a
-[strand](../strand/README.md)), and the functions under it, and the consumer resumed by the yield, see the consumer's
-[task-locals](../task_local/README.md); a local the generator sets itself lasts until its next yield.
-
 ## Rules
 
 - Both frames are on the managed heap: the generator's held by the `generator` object, the consumer's by the
   generator's promise while it waits; the parameters, locals and temporaries of both are roots meanwhile. A value
   yielded is held by the promise until the consumer takes it.
-- The generator object is one [frame_ptr](../../core/frame_ptr/README.md): it holds the frame by a root and lives anywhere.
+- The generator object is one [frame_ptr](../../core/frame_ptr/README.md): it lives anywhere, and holds the frame as a
+  `tracked_ptr` does in managed memory and a task's frame, by a root in unmanaged memory.
   The consumer is a coroutine with a managed frame, a task; a thread has no form of `next()`.
 - The coroutine is lazy: nothing runs until the first `next()`. It is consumed by one coroutine at a time.
 - Single pass: every `next()` advances the coroutine, and a `next()` past the end gives nothing again.
 - An exception the generator throws comes out of the `next()` that ran into it; the generator is finished after it.
 - Move-only: a move hands the frame over and leaves the source empty. Destroying a generator, or a move assignment
   over one, destroys the coroutine at once, wherever it was suspended.
+- A generator that waits on what was dropped with it, its consumer waiting for its value, is abandoned with its
+  consumer: the two frames hold each other and nothing else holds them, and the collector destroys both coroutines,
+  the destructors of their locals run once on a collector's thread
+  ([task](../task/README.md#rules)).
+- A generator's body that, after a `co_await` or a `co_yield`, makes a string through an inline helper from a buffer
+  on the helper's stack can be built wrong by clang at `-O2` and `-O3` with libc++ on AArch64
+  (LLVM issue 236815): put the helper out of line
+  ([a defect of clang in coroutines](../README.md#a-defect-of-clang-in-coroutines)).
+
+## How it works
+
+The consumer and the generator take turns on one thread and hand it to each other directly, without the scheduler's
+queue: `co_await g.next()` suspends the consumer and resumes the generator on the consumer's worker, and a
+`co_yield`, or the end of the coroutine, suspends the generator and resumes the consumer there. The two never run at
+the same time, so the generator makes its next value only when `next()` asks. A producer that is to work ahead of
+its consumer is a task of its own with a channel between the two, whose capacity is how far ahead it may get (the
+second example).
+
+While the generator waits for something between two values (a channel, a sleep, a task), the consumer waits with
+it: neither holds a thread, and the consumer's frame is held by the generator's promise. When what it awaits is
+ready, the generator is resumed where the consumer runs, and its `co_yield` hands that thread to the consumer.
+
+The generator runs as part of its consumer: at every `next()` its frame takes the consumer's executor and
+task-locals, so a wait of its own resumes it where the consumer runs (an [executor](../executor/README.md), a
+[strand](../strand/README.md)), and the functions under it, and the consumer resumed by the yield, see the consumer's
+[task-locals](../task_local/README.md); a local the generator sets itself lasts until its next yield.
+
+The frame is allocated once, as a managed buffer, when the coroutine function is called. A value costs no
+allocation, no system call and no queue of the scheduler: it is moved into the promise and out of it, between two
+transfers of the thread. A generator that never waits pays all the same for the waiting it could do (the consumer's
+suspension and the hand-over of its executor and task-locals at every value); the core's
+[generator](../../core/generator/README.md), consumed by a range-for in the task, resumes its coroutine by a plain
+call and is the choice for one that does not wait.
 
 ## Template parameters
 
@@ -77,9 +99,7 @@ task-locals, so a wait of its own resumes it where the consumer runs (an [execut
 
 ## Complexity
 
-`next()` is a transfer to the generator's coroutine and one back, on the consumer's thread, with no queue of the
-scheduler between; a wait of the generator is the wait of what it awaits. The frame is allocated once, as a managed
-buffer, when the coroutine function is called.
+`next()` is constant, plus what the coroutine runs and waits for until its next `co_yield`.
 
 ## Examples
 
@@ -87,9 +107,9 @@ A generator that waits before every value, and hands over values the consumer ta
 `std::unique_ptr` comes out of `next()` by move.
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <chrono>
 #include <memory>
 
@@ -139,9 +159,9 @@ way while the consumer handles the current one. Ten milliseconds to make an orde
 40 ms for three orders this way; through a generator, which takes turns with its consumer, they take about 60.
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <chrono>
 #include <memory>
 

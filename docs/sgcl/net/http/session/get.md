@@ -3,7 +3,7 @@
 # sgcl::net::http::session::get
 
 ```cpp
-string get(const string& key) const noexcept;
+string get(string_view key) const noexcept;
 ```
 
 The value of `key`, or `""` when there is none ([contains](contains.md) tells the two apart).
@@ -29,8 +29,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 

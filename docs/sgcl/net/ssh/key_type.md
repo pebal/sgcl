@@ -3,7 +3,7 @@
 # sgcl::net::ssh::key_type
 
 ```cpp
-#include "sgcl/net/ssh/keys.h"   // or "sgcl/net/ssh.h"
+#include <sgcl/net/ssh/keys.h>   // or <sgcl/net/ssh.h>
 
 namespace sgcl::net::ssh {
     enum class key_type : uint8_t {
@@ -30,8 +30,8 @@ DSA and the security keys (sk-*) are not read.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/ssh.h"
+#include <sgcl/io.h>
+#include <sgcl/net/ssh.h>
 
 using namespace sgcl;
 

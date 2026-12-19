@@ -3,10 +3,10 @@
 # sgcl::net::http::public_suffix
 
 ```cpp
-#include "sgcl/net/http/public_suffix.h"   // or "sgcl/net/http.h"
+#include <sgcl/net/http/public_suffix.h>   // or <sgcl/net/http.h>
 
 namespace sgcl::net::http {
-    string public_suffix(const string& host, suffix_rules rules = suffix_rules::all) noexcept;
+    string public_suffix(string_view host, suffix_rules rules = suffix_rules::all) noexcept;
 }
 ```
 
@@ -15,7 +15,7 @@ The public suffix of `host`, the part under which anyone may register a name of 
 [cookie_jar](cookie_jar/README.md) refuses a cookie set for one; a program groups hosts by the site they belong to
 with [registrable_domain](registrable_domain.md).
 
-The list is the [Public Suffix List](https://publicsuffix.org) of 2024-01-07, embedded in the library (generated
+The list is the [Public Suffix List](https://publicsuffix.org) of 2026-10-07, embedded in the library (generated
 by `tools/gen_public_suffix.py` from `tools/public_suffix_list.dat`; Mozilla Public License 2.0, see `NOTICE`), its
 rules with `*` wildcards and `!` exceptions, of both its sections by default: the ICANN one, and the private one,
 domains whose owners ask that their subdomains be kept apart (`github.io`, `blogspot.com`), which browsers use too.
@@ -49,8 +49,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 

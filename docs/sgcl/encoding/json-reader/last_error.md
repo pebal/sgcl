@@ -3,7 +3,7 @@
 # sgcl::encoding::json::reader::last_error
 
 ```cpp
-const optional<error>& last_error() const noexcept;
+const optional<error>& last_error() const;
 ```
 
 The error the reader stopped at: what tells an error from the end of the input, when a method returned `nullopt`
@@ -26,13 +26,13 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -49,7 +49,7 @@ int main() {
     }
     println("{}", done.last_error().has_value());
 
-    encoding::json::reader broken(io::reader([](slice<byte> b) -> expected<size_t, io::error> {
+    encoding::json::reader broken(io::reader([](span<byte>) -> expected<size_t, io::error> {
         return unexpected(io::error(std::make_error_code(std::errc::connection_reset), "read"));
     }));
     println("{}", broken.next().has_value());

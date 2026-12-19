@@ -3,7 +3,7 @@
 # sgcl::io::size_changes
 
 ```cpp
-#include "sgcl/io/terminal.h"   // or "sgcl/io.h"
+#include <sgcl/io/terminal.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
     async::channel<terminal_size> size_changes(int fd = 1, async::stop_token stop = {});
@@ -42,8 +42,8 @@ Constant; a task and a registration of `SIGWINCH` for as long as it runs.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 #include <csignal>
 #include <unistd.h>
 

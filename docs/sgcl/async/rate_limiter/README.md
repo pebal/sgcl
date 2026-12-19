@@ -3,7 +3,7 @@
 # sgcl::async::rate_limiter
 
 ```cpp
-#include "sgcl/async/rate_limiter.h"   // or "sgcl/async.h"
+#include <sgcl/async/rate_limiter.h>   // or <sgcl/async.h>
 
 namespace sgcl::async {
     class rate_limiter {
@@ -17,7 +17,7 @@ namespace sgcl::async {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::async::rate_limiter` is a token bucket, Go's `golang.org/x/time/rate.Limiter`: a bucket of `burst` tokens,
 full at the start, refilled at a limit of so many a second, and an event that takes one token, or *n*. Three calls
@@ -106,9 +106,9 @@ clock.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;

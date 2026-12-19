@@ -27,14 +27,18 @@ glob_pattern(const glob_pattern& other) noexcept;                               
 ## Exceptions
 
 - (1) `bad_expected_access<io::error>` for a malformed pattern (a class that does not close or holds a range
-  backwards, a `\` at the end, braces of more than 1024 alternatives); its `error()` is [parse](parse.md)'s,
-  `errc::invalid_pattern`. A pattern the program writes is constructed; one from outside is parsed.
+  backwards, a `\` at the end, more than 64 `?` and classes in a part of a component between two `*`, more than 64
+  components with a wildcard in a run between two `**`, braces of more than 1024 alternatives, of more than 16 MB
+  of them together or of more than 64 Ki components in all of them, counted as their separators and one more for
+  each alternative); its
+  `error()` is [parse](parse.md)'s, `errc::invalid_pattern`. A pattern the program writes is constructed; one from
+  outside is parsed.
 - (2) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

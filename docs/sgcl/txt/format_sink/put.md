@@ -41,8 +41,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 
@@ -51,7 +51,7 @@ int main() {
     txt::format_sink out(room, sizeof room);
     string name = "Ada";
     out.put('<');
-    out.put(name.view());
+    out.put(name.as_string_view());
     out.put("/>", 2);
     println("{}", std::string_view(room, out.size()));
     return 0;

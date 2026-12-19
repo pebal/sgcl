@@ -3,17 +3,21 @@
 # sgcl::io::discard_writer
 
 ```cpp
-#include "sgcl/io/stream.h"   // or "sgcl/io.h"
+#include <sgcl/io/stream.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
-    class discard_writer;   // : public mixin::writer<discard_writer>
+    class discard_writer final : public mixin::writer<discard_writer> {
+    public:
+        using families = sgcl::families<family::writer>;
+    };
 
     inline discard_writer discard;
 }
 ```
 
 `sgcl::io::discard_writer` is the writer that drops everything and reports it written. Its one object is
-`io::discard`, a global as `io::stdout` is, written to by reference: `io::copy(io::discard, r)` reads a stream to its
+`io::discard`, an object the library keeps for the life of the process as `io::stdout` is, bound by a value as the
+process's stream, written to as it stands: `io::copy(io::discard, r)` reads a stream to its
 end and counts it, a writer that must be given where nothing is wanted takes it. It is Go's `io.Discard`, and what a
 `std::ostream` with no buffer is in the standard library. A write never fails and never waits, in both forms.
 
@@ -29,7 +33,7 @@ end and counts it, a writer that must be given where nothing is wanted takes it.
 |---|---|
 | [write, async_write](write.md) | takes bytes and drops them |
 
-#### From mixin::writer
+#### From io::mixin::writer
 
 The rest of what a writer does, each an algorithm of io over this stream ([mixin::writer](../mixin/writer/README.md)).
 
@@ -41,7 +45,7 @@ The rest of what a writer does, each an algorithm of io over this stream ([mixin
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

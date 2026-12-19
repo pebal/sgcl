@@ -3,7 +3,7 @@
 # sgcl::net::dkim::status
 
 ```cpp
-#include "sgcl/net/dkim.h"   // or "sgcl/net/smtp.h"
+#include <sgcl/net/dkim.h>   // or <sgcl/net/smtp.h>
 
 namespace sgcl::net::dkim {
     enum class status : uint8_t { none, pass, fail, policy, neutral, temperror, permerror };
@@ -27,9 +27,9 @@ is what a message without a signature reports, `policy` and `neutral` are a rece
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net/smtp.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net/smtp.h>
 
 using namespace sgcl;
 

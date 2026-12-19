@@ -1,7 +1,13 @@
 // Same shape as benchmarks/txt/stencil.cpp: a template read once and
 // written many times, over a stream of a thousand different values.
 //   stencil [op=simple] [count]
-// ops: empty simple five spec branch pipe deep miss rows rows100 to
+// ops: empty simple five spec branch pipe deep miss rows rows100 to tree calls
+// typed typed_ints typed_rows typed_map typed_map_nested typed_map_nested1k
+// typed_getter typed_recgetter (the data
+// Go structs, as the other side's are described types of the program's;
+// typed_getter's rows and typed_recgetter's record a method's result)
+// (tree: a template calling itself over a binary tree of seven levels, 127
+// calls a page; calls: a define called once a row over 200 rows)
 // `to` writes into a buffer the caller keeps (bytes.Buffer, Reset each
 // turn); every other op builds a fresh string, which is what render()
 // does on the other side.
@@ -38,9 +44,36 @@ func sourceFor(op string) string {
 		return "{{ .a.b.c.d }}"
 	case "miss":
 		return "{{ .nosuchname }}"
+	case "tree":
+		return `{{ define "node" }}<li>{{ .n }}{{ range .kids }}{{ template "node" . }}` +
+			`{{ end }}</li>{{ end }}<ul>{{ template "node" . }}</ul>`
+	case "calls":
+		return `{{ define "item" }}<li>{{ .who }}: {{ if .on }}on{{ else }}off{{ end }}</li>{{ end }}` +
+			`<ul>{{ range .rows }}{{ template "item" . }}{{ end }}</ul>`
+	case "rows", "rows100", "to":
+		return "<ul>{{ range .rows }}<li>{{ .who }}: " +
+			"{{ if .on }}on{{ else }}off{{ end }}</li>{{ end }}</ul>"
+	case "typed":
+		return "{{ .Id }} {{ .Name }} {{ .Score }} {{ .On }}"
+	case "typed_ints":
+		return "{{ range .Nums }}{{ . }},{{ end }}"
+	case "typed_rows":
+		return "<ul>{{ range .Rows }}<li>{{ .Who }}: " +
+			"{{ if .On }}on{{ else }}off{{ end }}</li>{{ end }}</ul>"
+	case "typed_map":
+		return "<ul>{{ range $k, $v := .Rows }}<li>{{ $k }}</li>{{ end }}</ul>"
+	case "typed_map_nested", "typed_map_nested1k":
+		return "<ul>{{ range $k, $v := .Rows }}<li>{{ $k }}:{{ range $v.Nums }} {{ . }}{{ end }}</li>{{ end }}</ul>"
+	case "typed_getter":
+		return "<ul>{{ range .Items }}<li>{{ .Who }}: " +
+			"{{ if .On }}on{{ else }}off{{ end }}</li>{{ end }}</ul>"
+	case "typed_recgetter":
+		return "{{ .F.Id }} {{ .F.Name }} {{ .F.Score }} {{ .F.On }}"
 	}
-	return "<ul>{{ range .rows }}<li>{{ .who }}: " +
-		"{{ if .on }}on{{ else }}off{{ end }}</li>{{ end }}</ul>"
+	// an op this side does not know is refused, never run as another
+	fmt.Fprintln(os.Stderr, "usage: stencil [parse] <empty|simple|five|spec|branch|rows|rows100|pipe|deep|miss|to|tree|calls|typed|typed_ints|typed_rows|typed_map|typed_map_nested|typed_map_nested1k|typed_getter|typed_recgetter> [count]")
+	os.Exit(2)
+	return ""
 }
 
 func countFor(op string, given int) int {
@@ -54,18 +87,47 @@ func countFor(op string, given int) int {
 		return 200000
 	case "pipe":
 		return 500000
+	case "tree", "calls":
+		return 30000
+	case "typed_rows", "typed_map", "typed_getter":
+		return 200000
+	case "typed_map_nested":
+		return 100000
+	case "typed_map_nested1k":
+		return 1000
+	case "typed", "typed_ints", "typed_recgetter":
+		return 500000
 	}
 	return 1000000
 }
 
+// A node of the tree op: its number and two children, seven levels
+func treeNode(n, level int) any {
+	kids := []any{}
+	if level < 6 {
+		kids = []any{treeNode(2*n+1, level+1), treeNode(2*n+2, level+1)}
+	}
+	return map[string]any{"n": n, "kids": kids}
+}
+
+// how many pages of data an op cycles through (a power of two)
+func valuesFor(op string) int {
+	if op == "tree" {
+		return 64
+	}
+	return values
+}
+
 func stream(op string, rows int) []any {
 	rng := rand.New(rand.NewSource(1))
-	out := make([]any, values)
+	out := make([]any, valuesFor(op))
 	for i := range out {
 		n := rng.Intn(1000000)
 		d := float64(rng.Intn(100000)) + 0.5
 		switch op {
-		case "rows", "rows100", "to":
+		case "tree":
+			out[i] = treeNode(n, 0)
+		case "rows", "rows100", "to", "calls":
 			made := make([]any, rows)
 			for r := 0; r < rows; r++ {
 				made[r] = map[string]any{
@@ -85,6 +147,95 @@ func stream(op string, rows int) []any {
 			out[i] = map[string]any{"on": n&1 != 0}
 		default:
 			out[i] = map[string]any{"n": n, "d": d, "on": n&1 != 0}
+		}
+	}
+	return out
+}
+
+// The typed ops' values
+type flat struct {
+	Id    int64
+	Name  string
+	Score float64
+	On    bool
+}
+
+type row struct {
+	Who string
+	On  bool
+}
+
+type ints struct{ Nums []int64 }
+
+type rowList struct{ Rows []row }
+
+type rowMap struct{ Rows map[string]row }
+
+type nestedRow struct {
+	Who  string
+	Nums []int64
+}
+
+type nestedMap struct{ Rows map[string]nestedRow }
+
+type rowGetter struct{ rows []row }
+
+// Items hands out the rows, as typed_getter's getter does on the other side
+func (x rowGetter) Items() []row { return x.rows }
+
+type flatGetter struct{ f flat }
+
+// F hands out the record, as typed_recgetter's getter does on the other side
+func (x flatGetter) F() flat { return x.f }
+
+func typedStream(op string) []any {
+	rng := rand.New(rand.NewSource(1))
+	out := make([]any, values)
+	for i := range out {
+		n := rng.Intn(1000000)
+		switch op {
+		case "typed":
+			out[i] = flat{int64(n), fmt.Sprintf("user%d", n), float64(n%1000) + 0.5, n&1 != 0}
+		case "typed_recgetter":
+			out[i] = flatGetter{flat{int64(n), fmt.Sprintf("user%d", n), float64(n%1000) + 0.5, n&1 != 0}}
+		case "typed_ints":
+			x := ints{make([]int64, 10)}
+			for r := range x.Nums {
+				x.Nums[r] = int64(n)*7 + int64(r)
+			}
+			out[i] = x
+		case "typed_rows":
+			x := rowList{make([]row, 10)}
+			for r := range x.Rows {
+				x.Rows[r] = row{fmt.Sprintf("user%d", n+r), (n+r)&1 != 0}
+			}
+			out[i] = x
+		case "typed_getter":
+			x := rowGetter{make([]row, 10)}
+			for r := range x.rows {
+				x.rows[r] = row{fmt.Sprintf("user%d", n+r), (n+r)&1 != 0}
+			}
+			out[i] = x
+		case "typed_map_nested", "typed_map_nested1k":
+			entries := 10
+			if op == "typed_map_nested1k" {
+				entries = 1000
+			}
+			x := nestedMap{map[string]nestedRow{}}
+			for r := 0; r < entries; r++ {
+				nums := make([]int64, 4)
+				for k := range nums {
+					nums[k] = int64(n+r)*4 + int64(k)
+				}
+				x.Rows[fmt.Sprintf("user%d", n+r)] = nestedRow{fmt.Sprintf("user%d", n+r), nums}
+			}
+			out[i] = x
+		default:
+			x := rowMap{map[string]row{}}
+			for r := 0; r < 10; r++ {
+				x.Rows[fmt.Sprintf("user%d", n+r)] = row{fmt.Sprintf("user%d", n+r), (n+r)&1 != 0}
+			}
+			out[i] = x
 		}
 	}
 	return out
@@ -113,6 +264,9 @@ func main() {
 	if op == "rows100" {
 		rows = 100
 	}
+	if op == "calls" {
+		rows = 200
+	}
 	funcs := template.FuncMap{
 		"upper": strings.ToUpper,
 		"lower": strings.ToLower,
@@ -124,11 +278,15 @@ func main() {
 		os.Exit(2)
 	}
 	data := stream(op, rows)
+	if strings.HasPrefix(op, "typed") {
+		data = typedStream(op)
+	}
+	mask := len(data) - 1
 
 	// a warm-up pass, as the other side does
 	for i := 0; i < 1000; i++ {
 		var b strings.Builder
-		t.Execute(&b, data[i&(values-1)])
+		t.Execute(&b, data[i&mask])
 		sink += b.Len()
 	}
 
@@ -149,13 +307,13 @@ func main() {
 		var b strings.Builder
 		for i := 0; i < count; i++ {
 			b.Reset()
-			t.Execute(&b, data[i&(values-1)])
+			t.Execute(&b, data[i&mask])
 			sink += b.Len()
 		}
 	} else {
 		for i := 0; i < count; i++ {
 			var b strings.Builder
-			t.Execute(&b, data[i&(values-1)])
+			t.Execute(&b, data[i&mask])
 			sink += len(b.String())
 		}
 	}

@@ -43,9 +43,9 @@ returns.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -64,7 +64,8 @@ int main() {
     println("{}", crypto::constant_time::equal(shared->bytes(), expected_secret));
 
     // a key for a cipher, derived from the secret
-    auto session = crypto::hkdf_sha256::derive("salt", shared, "session key", 32);
+    auto session = crypto::hkdf_sha256::derive(string("salt").as_span(), shared,
+                                               string("session key").as_span(), 32);
     println("{} bytes", session.size());
 }
 ```

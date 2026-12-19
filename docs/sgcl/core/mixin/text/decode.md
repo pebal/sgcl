@@ -1,9 +1,10 @@
 [sgcl](../../../README.md) › [core](../../README.md) › [mixin](../README.md) › [text](README.md)
 
-# sgcl::mixin::text\<Derived, CharT, Traits\>::decode
+# sgcl::mixin::text\<D, CharT, Traits\>::decode
 
 ```cpp
-pair<char32_t, size_type> decode(size_type pos) const noexcept requires (sizeof(CharT) == 1);
+pair<char32_t, size_type> decode(size_type pos) const noexcept(/* see below */)
+    requires (sizeof(CharT) == 1);
 ```
 
 Decodes the code point at the byte position `pos` of a UTF-8 text: `utf8::decode` of the text's bytes, Go's
@@ -30,13 +31,15 @@ Constant.
 
 ## Exceptions
 
-None.
+None for a string, a text slice and a class with `as_string_view()` or an own `as_slice()`, where the member is
+`noexcept`; what the class's `as_string()` throws for a text built on each call, the member `noexcept` when that
+`as_string()` is.
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -68,4 +71,4 @@ fffd 1, fffd 0
 - [runes](runes.md): the code points, walked one by one
 - [at](at.md): the byte at a position
 - [utf8, unicode, runes](../../utf8/README.md): `utf8::decode`, `utf8::decode_last`
-- [sgcl::mixin::text\<Derived, CharT, Traits\>](README.md)
+- [sgcl::mixin::text\<D, CharT, Traits\>](README.md)

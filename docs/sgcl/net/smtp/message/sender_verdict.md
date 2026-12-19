@@ -3,7 +3,7 @@
 # sgcl::net::smtp::message::sender_verdict
 
 ```cpp
-const optional<smtp::sender_verdict>& sender_verdict() const noexcept;
+const optional<smtp::sender_verdict>& sender_verdict() const;
 ```
 
 What the server's checks found for the message: [SPF](../../spf/result.md), [DKIM](../../dkim/result.md) and
@@ -24,17 +24,17 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
-#include "sgcl/net/smtp.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
+#include <sgcl/net/smtp.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -46,7 +46,7 @@ int main() {
     net::listener l = net::tcp::listen("127.0.0.1:0");
     auto serving = async::spawn(srv.async_serve(l));
     net::smtp::send(string::concat("smtp://", l.local_endpoint().to_string()),
-                    encoding::email("a@example.com", "b@example.org", "Hi", "Hello."));
+                    encoding::email("a@example.com", {"b@example.org"}, "Hi", "Hello."));
     srv.close();
     serving.wait();
 }

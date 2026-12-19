@@ -3,14 +3,18 @@
 # sgcl::encoding::xml::attribute
 
 ```cpp
-optional<string> attribute(const string& name) const noexcept;                  // (1)
-string attribute(const string& name, const string& fallback) const noexcept;    // (2)
+optional<string> attribute(string_view name) const noexcept;                          // (1)
+string attribute(string_view name, const string& fallback) const noexcept;            // (2)
+optional<string> attribute(std::same_as<std::nullptr_t> auto) const = delete;         // (3)
+string attribute(std::same_as<std::nullptr_t> auto, const string&) const = delete;    // (4)
 ```
 
 The value of an attribute of the element, its references replaced and its white space normalized.
 
 1. The value, or `nullopt` when the element has no such attribute, or the node is not an element.
 2. The same with a value for when there is none: `e.attribute("lang", "en")`.
+- (3–4) Deleted: `nullptr` does not compile, which would otherwise reach the key's view: the keys are text, and a null
+  pointer is none.
 
 The name is matched as written, prefix included (`id`, `xlink:href`), or by namespace and local name when it is
 written `{namespace}local` (`{http://www.w3.org/1999/xlink}href`); an attribute with no prefix is in no namespace,
@@ -39,8 +43,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -3,10 +3,11 @@
 # sgcl::net::ssh::private_key::with_comment
 
 ```cpp
-private_key with_comment(const string& comment) const;
+private_key with_comment(string_view comment) const;
 ```
 
-The same key with another comment: a new handle, the key's bytes copied into its own unmanaged block (zeroed when it goes).
+The same key with another comment: a new handle, the key's bytes copied into its own unmanaged block, zeroed by the
+new handle's [close](close.md): closing one of the two keys leaves the other open.
 
 ## Parameters
 
@@ -24,13 +25,13 @@ Constant (an RSA key's words copied: linear in its size).
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed), and after [close](close.md).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/ssh.h"
+#include <sgcl/io.h>
+#include <sgcl/net/ssh.h>
 
 using namespace sgcl;
 

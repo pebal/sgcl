@@ -3,14 +3,14 @@
 # sgcl::net::sftp::client
 
 ```cpp
-#include "sgcl/net/sftp/client.h"   // or "sgcl/net/sftp.h"
+#include <sgcl/net/sftp/client.h>   // or <sgcl/net/sftp.h>
 
 namespace sgcl::net::sftp {
     class client;
 }
 ```
 
-**Requires [rooted](../../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../../core/box/README.md) outside a stack or a managed object.**
 
 `net::sftp::client` is an SFTP session with a server, `sftp`'s and Go's `sftp.Client`: [connect](connect.md) opens the
 `sftp` subsystem on an SSH connection and agrees the protocol's version 3. Over it, the server's files are worked on as
@@ -31,6 +31,15 @@ the whole-file calls keep the server's reads and writes in flight together by th
   end or the connection's does the same, with its error.
 - The blocking forms run the work on the scheduler and wait for it, so they are for a thread, as
   [task::wait](../../../async/task/wait.md) is; a task awaits the `async_` forms.
+- A client made by the [default constructor](client.md) holds no session (`!fs`), nor does a copy or a move of one:
+  `operator bool` works on it, and every other operation throws `std::logic_error` at the call, an async form before
+  its task is made.
+
+## How it works
+
+Every operation reaches the session through the handle's one word, and its test for an empty handle is one comparison
+of that word with null, on the word the call loads anyway. The throw is a call out of line, which an operation on a
+handle that holds a session never makes.
 
 ## Member functions
 
@@ -48,7 +57,7 @@ the whole-file calls keep the server's reads and writes in flight together by th
 | [create, async_create](create.md) | a remote file made empty for writing |
 | [read_file, async_read_file](read_file.md) | a whole remote file |
 | [read_text, async_read_text](read_text.md) | a whole remote file as text |
-| [write_file, async_write_file](write_file.md) | a remote file made with the given bytes |
+| [write_file, async_write_file](write_file.md) | a remote file made with the given bytes or text |
 | [upload, async_upload](upload.md) | a local file sent to the server |
 | [download, async_download](download.md) | a remote file fetched to a local path |
 
@@ -98,22 +107,24 @@ the whole-file calls keep the server's reads and writes in flight together by th
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/sftp.h"
-#include "sgcl/net/ssh.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/sftp.h>
+#include <sgcl/net/ssh.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::mkdir_all("files");  // the directory the server serves
+    io::mkdir_all("files");  // the directory the server serves
     net::ssh::server srv;
     srv.host_keys = {net::ssh::private_key::generate()};
-    srv.check_password = [](const string& user, const string& password) { return password == "secret"; };
+    srv.check_password = [](const string& user, string_view password) {
+        return password == "secret";
+    };
     srv.handle([](net::ssh::server_session s) {
         if (s.subsystem() == "sftp") {
-            (void)net::sftp::serve(s, "files");
+            net::sftp::serve(s, "files");
         }
     });
     net::listener l = net::tcp::listen("127.0.0.1:0");
@@ -128,7 +139,7 @@ int main() {
     fs.write_file("/docs/readme.txt", "SFTP in one line");
     println("{}", fs.read_text("/docs/readme.txt").value());
     println("{}", fs.stat("/docs/readme.txt")->size);
-    fs.close();
+    if (auto done = fs.close(); !done) println("{}", done.error().message());
     srv.close();
 }
 ```

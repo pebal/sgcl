@@ -3,13 +3,13 @@
 # sgcl::net::tls::client, async_client
 
 ```cpp
-#include "sgcl/net/tls.h"
+#include <sgcl/net/tls.h>
 
 namespace sgcl::net::tls {
     expected<net::connection, io::error> client(const net::connection& transport,    // (1)
                                                 const config& c);
     async::task<expected<net::connection, io::error>> async_client(                  // (2)
-        net::connection transport, config c) noexcept;
+        net::connection transport, config c);
 }
 ```
 
@@ -53,9 +53,10 @@ verification of the chain.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when `transport` is empty (default-constructed); (2) throws it at the call, before a task
+  is made.
 - (1) `std::system_error` when the handshake has to wait and the thread of the reactor, or of the timers, which its
   first use starts, cannot be made.
-- (2) None.
 
 ## Example
 
@@ -63,11 +64,11 @@ A protocol that starts in the clear: the client asks for TLS with a line of text
 TLS of the TCP connection they have.
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
-#include "sgcl/net/tls.h"
+#include <sgcl/async.h>
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
+#include <sgcl/net/tls.h>
 
 using namespace sgcl;
 
@@ -81,7 +82,7 @@ async::task<> serve(net::listener incoming, net::tls::config cfg) {
     auto c = co_await net::tls::async_server(*plain, cfg);
     if (c) {
         co_await c->async_write(string("now over tls\n"));
-        co_await c->async_close();
+        if (auto done = co_await c->async_close(); !done) println("{}", done.error().message());
     }
 }
 
@@ -107,9 +108,9 @@ int main() {
         return 1;
     }
     println("{}", **c->read_line());
-    c->close();
+    if (auto done = c->close(); !done) println("{}", done.error().message());
     serving.wait();
-    incoming.close();
+    if (auto done = incoming.close(); !done) println("{}", done.error().message());
 }
 ```
 
@@ -123,11 +124,11 @@ now over tls
 A task makes TLS of one end of a pair in memory, the server the other end:
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
-#include "sgcl/net/tls.h"
+#include <sgcl/async.h>
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
+#include <sgcl/net/tls.h>
 
 using namespace sgcl;
 
@@ -135,7 +136,7 @@ async::task<> serve(net::connection transport, net::tls::config cfg) {
     auto c = co_await net::tls::async_server(transport, cfg);
     if (c) {
         co_await c->async_write(string("hello through memory\n"));
-        co_await c->async_close();
+        if (auto done = co_await c->async_close(); !done) println("{}", done.error().message());
     }
 }
 
@@ -145,7 +146,7 @@ async::task<string> fetch(net::connection transport, net::tls::config cfg) {
         co_return c.error().message();
     }
     auto line = co_await c->async_read_line();
-    co_await c->async_close();
+    if (auto done = co_await c->async_close(); !done) println("{}", done.error().message());
     co_return **line;
 }
 

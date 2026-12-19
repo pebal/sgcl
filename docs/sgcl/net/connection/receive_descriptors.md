@@ -3,9 +3,9 @@
 # sgcl::net::connection::receive_descriptors, async_receive_descriptors
 
 ```cpp
-expected<received, io::error> receive_descriptors(const slice<byte>& buffer, size_t max = 16) const;     // (1)
-async::task<expected<received, io::error>> async_receive_descriptors(const slice<byte>& buffer,          // (2)
-                                                                     size_t max = 16) const noexcept;
+expected<received, io::error> receive_descriptors(span<byte> buffer, size_t max = 16) const;       // (1)
+async::task<expected<received, io::error>> async_receive_descriptors(const slice<byte>& buffer,    // (2)
+                                                                     size_t max = 16) const;
 ```
 
 Reads the bytes that came on a unix-domain connection, at most the size of `buffer`, and the descriptors that came
@@ -15,8 +15,12 @@ program owns from now on, close-on-exec, which closes it ([close](../../io/file/
 connection's read is taken as a [read](read.md) takes it, its read deadline holds; the read is beside
 [read_line](read_line.md)'s buffer, so a buffer holding bytes refuses it rather than skip them.
 
-1. On the calling thread, which waits until something comes.
-2. The same for a task, waiting on the [reactor](../../async/readable.md).
+1. On the calling thread, which waits until something comes; `buffer` is any contiguous memory, written in place. Not
+   for a task on a worker, which awaits (2): where the call waits for the socket, a build with assertions says so
+   ([The rules of net](../README.md#the-rules), 2); a call that finds the socket ready waits for nothing and is not
+   asserted.
+2. The same for a task, waiting on the [reactor](../../async/readable.md); it holds `buffer`, a slice that keeps its
+   owner, until it ends.
 
 ## Parameters
 
@@ -38,15 +42,17 @@ One `recvmsg`, linear in the bytes.
 
 ## Exceptions
 
-- (1) None but what a blocking wait of the reactor throws (`std::system_error` when its thread cannot be made).
-- (2) None: the task's own exceptions are the task's.
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task
+  is made.
+- (1) `std::system_error` when a blocking wait of the reactor has to make its thread and cannot.
+- (2) The task's own exceptions are the task's.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -55,7 +61,7 @@ async::task<> receive(net::connection c) {
     auto got = co_await c.async_receive_descriptors(buffer);
     io::file end = got->files[0];
     co_await end.async_write("through a passed pipe");
-    end.close();
+    if (auto done = end.close(); !done) println("{}", done.error().message());
 }
 
 int main() {
@@ -64,11 +70,12 @@ int main() {
     net::connection b = l.accept();
     io::pipe_ends p = io::pipe().value();
     int fds[] = {p.write.fd()};
-    a.send_descriptors("pipe", fds).value();
-    p.write.close();  // the receiver holds its own copy
+    a.send_descriptors(string("pipe").as_span(), fds).value();
+    // the receiver holds its own copy
+    if (auto done = p.write.close(); !done) println("{}", done.error().message());
     async::run(receive(b));
     println("{}", p.read.read_all_text().value());
-    l.close();
+    if (auto done = l.close(); !done) println("{}", done.error().message());
 }
 ```
 

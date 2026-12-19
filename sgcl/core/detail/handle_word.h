@@ -5,12 +5,13 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../tracked_ptr.h"
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/tracked_ptr.h>
 
 #include <concepts>
 #include <type_traits>
 
-namespace sgcl {
+namespace sgcl::inline v1 {
     namespace detail {
         // The tag of a handle's constructor from its word (HandleWord::make)
         struct FromWord {

@@ -16,8 +16,9 @@
 //   mirror-levels: rule L4 alone, the levels handed in
 //   mirrored-of:   is_mirrored over every code point, nothing else
 // Prints nanoseconds per pass over the whole text.
-#include "benchmarks/common.h"
-#include "sgcl/sgcl.h"
+#include <benchmarks/common.h>
+#include <sgcl/core.h>
+#include <sgcl/txt.h>
 
 #include <string>
 

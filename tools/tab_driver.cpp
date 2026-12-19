@@ -10,7 +10,7 @@
 // AlignRight 4, DiscardEmptyColumns 8, TabIndent 16, Debug 32.
 //
 //   clang++ -std=c++20 -O1 -I. tools/tab_driver.cpp -o tab_driver
-#include "sgcl/txt/tab_writer.h"
+#include <sgcl/txt/tab_writer.h>
 
 #include <cstdio>
 #include <iostream>
@@ -62,16 +62,16 @@ int main() {
             std::string k;
             while (std::getline(ps, k, ',')) {
                 size_t n = std::stoul(k);
-                streamed += std::string(w.write(string(std::string_view(text).substr(at, n))).view());
+                streamed += std::string(w.write(string(std::string_view(text).substr(at, n))).as_string_view());
                 at += n;
             }
         }
-        streamed += std::string(w.write(string(std::string_view(text).substr(at))).view());
-        streamed += std::string(w.flush().view());
-        if (streamed != std::string(whole.view())) {
+        streamed += std::string(w.write(string(std::string_view(text).substr(at))).as_string_view());
+        streamed += std::string(w.flush().as_string_view());
+        if (streamed != std::string(whole.as_string_view())) {
             std::printf("MISMATCH\n");
         } else {
-            std::printf("%s\n", hex(whole.view()).c_str());
+            std::printf("%s\n", hex(whole.as_string_view()).c_str());
         }
     }
 }

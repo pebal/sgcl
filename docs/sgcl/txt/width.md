@@ -3,7 +3,7 @@
 # sgcl::txt::width
 
 ```cpp
-#include "sgcl/txt/locale.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/locale.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     enum class width : uint8_t {
@@ -28,8 +28,8 @@ narrow for relative time: the three are one choice.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

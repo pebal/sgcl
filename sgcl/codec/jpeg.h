@@ -5,19 +5,25 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "error.h"
-#include "image.h"
-#include "options.h"
-#include "detail/input.h"
-#include "detail/jpeg_decoder.h"
-#include "detail/jpeg_encoder.h"
-#include "../core/aliases.h"
-#include "../core/expected.h"
-#include "../core/slice.h"
-#include "../core/vector.h"
-#include "../io/stream.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
 
-namespace sgcl::codec {
+#include <sgcl/codec/error.h>
+#include <sgcl/codec/family.h>
+#include <sgcl/codec/image.h>
+#include <sgcl/codec/options.h>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/core/family.h>
+#include <sgcl/core/vector.h>
+#include <sgcl/io/writer.h>
+
+#include <cstdint>
+
+namespace sgcl::inline v1::codec {
+    namespace detail {
+        struct JpegEncodeSettings;   // src/codec/detail/jpeg_encoder.h (the library's)
+    }
+
     // JPEG: the DCT modes with Huffman coding of 8-bit samples (baseline,
     // extended and progressive, successive approximation included), every
     // sampling factor, restart intervals, gray, YCbCr, RGB, CMYK and YCCK;
@@ -30,13 +36,15 @@ namespace sgcl::codec {
     //
     // Encoding: baseline JPEG, byte for byte what libjpeg-turbo's cjpeg
     // writes with `-dct int -baseline` and the same quality, sampling and
-    // -optimize: the tables of Annex K scaled by the IJG's quality, its
+    // -optimize, or progressive (options.progressive, cjpeg's -progressive): the tables of Annex K scaled by the IJG's quality, its
     // integer FDCT, JFIF; the image's EXIF and ICC profile as APP1 and
     // APP2. A gray image (gray8, gray16, gray with alpha) becomes a gray
     // JPEG, any other YCbCr (alpha dropped, 16 bits to 8, CMYK through
     // RGB).
     class jpeg {
     public:
+        using families = sgcl::families<family::image_format>;
+
         // The resolution of the chrominance: whole (4:4:4), half across
         // (4:2:2), half both ways (4:2:0)
         enum class subsampling : uint8_t {
@@ -49,21 +57,19 @@ namespace sgcl::codec {
             int quality = 85;                                            // 1..100, the IJG's scale
             jpeg::subsampling subsampling = jpeg::subsampling::s420;
             bool optimize = false;                                       // Huffman tables made for the image: smaller, two passes
+            bool progressive = false;                                    // SOF2, libjpeg's scans, tables made for each scan (optimize implied)
         };
 
-        // The file in memory, read in place
-        SGCL_INLINE_HOT static expected<image, error> decode(const slice<const byte>& data, const decode_options& o = {}) noexcept {
-            detail::MemoryInput in(data);
-            return detail::JpegDecoder<detail::MemoryInput>(in, o).run();
-        }
+        // The file in memory, read in place. With decode_options.max_size,
+        // the thumbnail of its EXIF when that is no smaller and of the
+        // image's shape (the image's metadata with it), else the image
+        // scaled by 1/2, 1/4 or 1/8 in its IDCT
+        SGCL_API static expected<image, error> decode(span<const byte> data, const decode_options& o = {}) noexcept;
 
         // The file from a stream, read as it comes: memory is the image and
         // three rows of MCUs (a file of one scan per component: the
         // components whole), not the file
-        SGCL_INLINE_HOT static expected<image, error> decode(const io::reader& in, const decode_options& o = {}) {
-            detail::ReaderInput source(in);
-            return detail::JpegDecoder<detail::ReaderInput>(source, o).run();
-        }
+        SGCL_API static expected<image, error> decode(const io::reader& in, const decode_options& o = {});
 
         // The file as bytes: errc::invalid_argument for a side past 65 535
         // pixels, which SOF cannot hold (any other image encodes); a
@@ -72,52 +78,22 @@ namespace sgcl::codec {
         // (The overloads without options stand for a default argument,
         // which a nested struct with member initializers cannot be inside
         // its class.)
-        SGCL_INLINE_HOT static expected<vector<byte>, error> encode(const image& im) noexcept {
-            return _encode(im, _settings(options{}));
-        }
+        SGCL_API static expected<vector<byte>, error> encode(const image& im) noexcept;
 
-        SGCL_INLINE_HOT static expected<vector<byte>, error> encode(const image& im, const options& o) {
-            return _encode(im, _settings(o));
-        }
+        SGCL_API static expected<vector<byte>, error> encode(const image& im, const options& o);
 
         // The file into a stream: errc::invalid_argument for a side past
         // 65 535 pixels, nothing written; errc::io when the stream fails, at
         // the offset of the bytes written before
-        SGCL_INLINE_HOT static expected<void, error> encode(const image& im, const io::writer& out) {
-            return encode(im, out, options{});
-        }
+        SGCL_API static expected<void, error> encode(const image& im, const io::writer& out);
 
-        SGCL_INLINE_HOT static expected<void, error> encode(const image& im, const io::writer& out, const options& o) {
-            detail::WriterSink sink{out, 0, nullopt};
-            if (!detail::JpegEncoder<detail::WriterSink>(im, _settings(o), sink).run()) {
-                return unexpected(*sink.failure);
-            }
-            return {};
-        }
+        SGCL_API static expected<void, error> encode(const image& im, const io::writer& out, const options& o);
 
     private:
-        SGCL_INLINE_HOT static expected<vector<byte>, error> _encode(const image& im, const detail::JpegEncodeSettings& s) noexcept {
-            vector<byte> out;
-            detail::VectorSink sink{out, nullopt};
-            if (!detail::JpegEncoder<detail::VectorSink>(im, s, sink).run()) {
-                return unexpected(*sink.failure);
-            }
-            return out;
-        }
+        SGCL_API static optional<image> _thumbnail(span<const byte> data, const decode_options& o) noexcept;
 
-        static detail::JpegEncodeSettings _settings(const options& o) {
-            if (o.quality < 1 || o.quality > 100) {
-                throw invalid_argument("sgcl::codec::jpeg::encode: quality outside 1..100");
-            }
-            if (o.subsampling != subsampling::s444 && o.subsampling != subsampling::s422 && o.subsampling != subsampling::s420) {
-                throw invalid_argument("sgcl::codec::jpeg::encode: subsampling outside the list");
-            }
-            detail::JpegEncodeSettings s;
-            s.quality = o.quality;
-            s.h = o.subsampling == subsampling::s444 ? 1 : 2;
-            s.v = o.subsampling == subsampling::s420 ? 2 : 1;
-            s.optimize = o.optimize;
-            return s;
-        }
+        SGCL_API static expected<vector<byte>, error> _encode(const image& im, const detail::JpegEncodeSettings& s) noexcept;
+
+        SGCL_API static detail::JpegEncodeSettings _settings(const options& o);
     };
 }

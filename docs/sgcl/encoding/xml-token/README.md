@@ -3,7 +3,7 @@
 # sgcl::encoding::xml::token
 
 ```cpp
-#include "sgcl/encoding/xml.h"   // or "sgcl/encoding.h"
+#include <sgcl/encoding/xml.h>   // or <sgcl/encoding.h>
 
 namespace sgcl::encoding {
     class xml {
@@ -13,17 +13,17 @@ namespace sgcl::encoding {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::encoding::xml::token` is one token of a document, as [reader](../xml-reader/README.md)'s
 [next](../xml-reader/next.md) and [peek](../xml-reader/peek.md) give it: the start of an element with its name, its
 namespace and its attributes, its end, a run of text, a comment, a processing instruction, or the DOCTYPE
 declaration, whole and uninterpreted ([token::kind](../xml-token-kind.md)).
 
-A token is a value: its names, attributes and text are strings of its own, kept as long as the token is — after
-the reader has moved on, in a container, in another thread — where Go's `CharData` is valid until the next call to
-`Token`. The short strings (names, the white space between elements, short values) are shared across the
-document: a thousand `<book>` elements hold one `"book"`.
+A token is a value: its names, attributes and text are strings of its own, kept as long as the token is (its
+attributes as long as the token or a slice of them) — after the reader has moved on, in a container, in another
+thread — where Go's `CharData` is valid until the next call to `Token`. The short strings (names, the white space
+between elements, short values) are shared across the document: a thousand `<book>` elements hold one `"book"`.
 
 ## Rules
 
@@ -35,7 +35,8 @@ document: a thousand `<book>` elements hold one `"book"`.
 - The DOCTYPE declaration's name is the root's name it gives, its text all of it after its keyword
   (`html PUBLIC ...`).
 - A token is made by the reader; a token constructed by the program is an empty text.
-- A token is copied, as a value.
+- A token is copied, as a value; a copy shares the attributes, which never change. A move is a copy: a moved-from
+  token is the same token, its name, text and attributes still readable.
 
 ### From code written for Go
 
@@ -74,8 +75,8 @@ document: a thousand `<book>` elements hold one `"book"`.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -3,10 +3,15 @@
 # sgcl::hash::xxh64
 
 ```cpp
-#include "sgcl/hash/xxhash.h"   // or "sgcl/hash.h"
+#include <sgcl/hash/xxhash.h>   // or <sgcl/hash.h>
 
 namespace sgcl::hash {
-    class xxh64;  // XXH64, with a seed
+    // XXH64, with a seed
+    class xxh64
+    : public mixin::hasher<xxh64> {
+    public:
+        using families = sgcl::families<hash::family::hasher>;
+    };
 }
 ```
 
@@ -60,7 +65,7 @@ Like XXH3, it is not a defence against keys chosen by an adversary: a table keye
 | [value](value.md) | the hash of the bytes so far |
 | [digest](digest.md) | the hash as bytes, the most significant first |
 
-#### From mixin::hasher
+#### From hash::mixin::hasher
 
 The rest of the shape every hasher shares ([mixin::hasher](../mixin/hasher/README.md)).
 
@@ -74,8 +79,8 @@ The rest of the shape every hasher shares ([mixin::hasher](../mixin/hasher/READM
 ## Example
 
 ```cpp
-#include "sgcl/hash.h"
-#include "sgcl/io.h"
+#include <sgcl/hash.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -106,4 +111,5 @@ c3629e6318d53932
 - [xxh32](../xxh32/README.md): the other width of the family
 - [xxh3_64](../xxh3_64/README.md): the newer hash of xxHash
 - [mixin::hasher](../mixin/hasher/README.md): the shape every hasher shares
+- [family::hasher](../family/hasher.md): the family it declares
 - [sgcl::hash](../README.md)

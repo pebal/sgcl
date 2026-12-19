@@ -6,7 +6,9 @@
 vector<pair<string, string>> headers() const;
 ```
 
-Every field of the part's head in its order, the values as [header](header.md) gives them.
+Every field of the part's head in its order, the values as [header](header.md) gives them: a plain one-line value read
+from the wire as its own kept string, the same object, a string made for any other
+([How it works](header.md#how-it-works)).
 
 ## Parameters
 
@@ -27,8 +29,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

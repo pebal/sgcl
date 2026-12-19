@@ -5,10 +5,13 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../secret.h"
-#include "../secure_zero.h"
-#include "../../core/detail/bytes.h"
-#include "../../encoding/detail/asn1_core.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/detail/os.h>
+#include <sgcl/crypto/secret.h>
+#include <sgcl/crypto/secure_zero.h>
+#include <sgcl/core/detail/bytes.h>
+#include <sgcl/encoding/detail/asn1_core.h>
 
 #include <cassert>
 #include <cstddef>
@@ -32,7 +35,7 @@
 // shares with encoding::asn1 (a header, an arc, the times) are
 // encoding/detail/asn1_core.h's; the narrower ones of a certificate are
 // here.
-namespace sgcl::crypto::detail {
+namespace sgcl::inline v1::crypto::detail {
     namespace der {
         inline constexpr unsigned char boolean = 0x01;
         inline constexpr unsigned char integer = 0x02;
@@ -169,16 +172,7 @@ namespace sgcl::crypto::detail {
         }
 
         // A BOOLEAN: one byte, 00 or FF
-        bool read_bool(bool& value) noexcept {
-            DerReader c;
-            size_t pos = _pos;
-            if (!read(der::boolean, c) || c._n != 1 || (c._p[0] != 0x00 && c._p[0] != 0xff)) {
-                _pos = pos;
-                return false;
-            }
-            value = c._p[0] != 0;
-            return true;
-        }
+        SGCL_API bool read_bool(bool& value) noexcept;
 
         // An OBJECT IDENTIFIER, its content in content: at least one byte,
         // every arc in its shortest form (no leading 80), the last byte
@@ -200,56 +194,17 @@ namespace sgcl::crypto::detail {
         // A BIT STRING of DER: the count of unused bits first (0 to 7, 0
         // for an empty string) and those bits zero. The bytes after the
         // count in p and n, the count in unused
-        bool read_bit_string(const unsigned char*& p, size_t& n, unsigned& unused) noexcept {
-            DerReader c;
-            size_t pos = _pos;
-            if (!read(der::bit_string, c) || c._n == 0) {
-                _pos = pos;
-                return false;
-            }
-            unsigned u = c._p[0];
-            if (u > 7 || (c._n == 1 && u != 0) || (c._n > 1 && (c._p[c._n - 1] & ((1u << u) - 1)) != 0)) {
-                _pos = pos;
-                return false;
-            }
-            p = c._p + 1;
-            n = c._n - 1;
-            unused = u;
-            return true;
-        }
+        SGCL_API bool read_bit_string(const unsigned char*& p, size_t& n, unsigned& unused) noexcept;
 
         // A non-negative INTEGER of at most 63 bits, in its shortest form
-        bool read_small_unsigned(uint64_t& value) noexcept {
-            const unsigned char* p;
-            size_t n;
-            size_t pos = _pos;
-            if (!read_unsigned_bytes(p, n) || n > 8 || (n == 8 && (p[0] & 0x80) != 0)) {
-                _pos = pos;
-                return false;
-            }
-            uint64_t v = 0;
-            for (size_t i = 0; i < n; ++i) {
-                v = v << 8 | p[i];
-            }
-            value = v;
-            return true;
-        }
+        SGCL_API bool read_small_unsigned(uint64_t& value) noexcept;
 
         // A time of RFC 5280 §4.1.2.5 in the seconds since 1970: a
         // UTCTime YYMMDDHHMMSSZ (the years 1950 to 2049) or a
         // GeneralizedTime YYYYMMDDHHMMSSZ, nothing else — no fraction, no
         // offset, no time without its seconds, every field in its range (a
         // day the month has, no second 60)
-        bool read_time(int64_t& seconds) noexcept {
-            DerReader c;
-            size_t pos = _pos;
-            unsigned char tag = peek(der::utc_time) ? der::utc_time : der::generalized_time;
-            if (!read(tag, c) || !time_of(tag, c._p, c._n, seconds)) {
-                _pos = pos;
-                return false;
-            }
-            return true;
-        }
+        SGCL_API bool read_time(int64_t& seconds) noexcept;
 
         // The seconds of a UTCTime or GeneralizedTime's content in the one
         // form read_time takes; false for any other
@@ -307,26 +262,7 @@ namespace sgcl::crypto::detail {
         // that is set (a zero is the one byte 00); false for a negative
         // number or a padded one. The bytes are the input's, not copied:
         // RSA's numbers, as long as the input allows
-        bool read_unsigned_bytes(const unsigned char*& p, size_t& n) noexcept {
-            DerReader c;
-            size_t pos = _pos;
-            if (!read(der::integer, c)) {
-                return false;
-            }
-            const unsigned char* q = c.data();
-            size_t m = c.size();
-            if (m == 0 || (q[0] & 0x80) != 0 || (m > 1 && q[0] == 0 && (q[1] & 0x80) == 0)) {
-                _pos = pos;
-                return false;
-            }
-            if (q[0] == 0 && m > 1) {
-                ++q;
-                --m;
-            }
-            p = q;
-            n = m;
-            return true;
-        }
+        SGCL_API bool read_unsigned_bytes(const unsigned char*& p, size_t& n) noexcept;
 
     private:
         const unsigned char* _p = nullptr;
@@ -370,7 +306,10 @@ namespace sgcl::crypto::detail {
     // known when its header is written: the content first, then wrap()
     // puts the tag and the length of everything written since a mark in
     // front of it. A fixed buffer on the stack, never reallocated (a key's
-    // bytes pass through it), zeroed when the writer goes
+    // bytes pass through it), zeroed when the writer goes. A write past
+    // the capacity writes nothing and leaves the writer full and failed():
+    // a writer whose content is sized by input (a certificate's serial)
+    // checks failed() before it uses what it wrote
     template<size_t Capacity>
     class DerWriter {
     public:
@@ -382,28 +321,47 @@ namespace sgcl::crypto::detail {
             secure_zero(_buf, Capacity);
         }
 
+        // What was written, and its size: a failed writer's is empty, so
+        // that a caller that did not check failed() takes nothing of the
+        // buffer rather than bytes never written (and the bug is found by
+        // the assert in Debug); a writer sized for its content never fails
         SGCL_INLINE_HOT size_t size() const noexcept {
-            return Capacity - _pos;
+            return _failed ? 0 : Capacity - _pos;
         }
 
         SGCL_INLINE_HOT const unsigned char* data() const noexcept {
-            return _buf + _pos;
+            assert(!_failed && "DerWriter: past its capacity, failed() not checked");
+            return _failed ? _buf + Capacity : _buf + _pos;
+        }
+
+        // Whether a write went past the capacity: nothing of it was
+        // written, and nothing after it is (the writer stays full)
+        SGCL_INLINE_HOT bool failed() const noexcept {
+            return _failed;
         }
 
         SGCL_INLINE_HOT void put(const unsigned char* p, size_t n) noexcept {
-            assert(_pos >= n && "DerWriter: past its capacity");
+            if (n > _pos) [[unlikely]] {
+                _overflow();
+                return;
+            }
             _pos -= n;
             sgcl::detail::copy_bytes(_buf + _pos, p, n);
         }
 
         SGCL_INLINE_HOT void put(unsigned char b) noexcept {
-            assert(_pos >= 1 && "DerWriter: past its capacity");
+            if (_pos == 0) [[unlikely]] {
+                _overflow();
+                return;
+            }
             _buf[--_pos] = b;
         }
 
-        // The tag and the length of what was written since mark (a size())
+        // The tag and the length of what was written since mark (a size()).
+        // On the position, not on size(): a mark taken before a failure is
+        // at most it (the failed writer is full), never above it
         void wrap(unsigned char tag, size_t mark) noexcept {
-            size_t len = size() - mark;
+            size_t len = (Capacity - _pos) - mark;
             if (len < 0x80) {
                 put(static_cast<unsigned char>(len));
             } else {
@@ -435,6 +393,14 @@ namespace sgcl::crypto::detail {
     private:
         unsigned char _buf[Capacity];
         size_t _pos = Capacity;
+        bool _failed = false;
+
+        // Full, so that every later write fails too: no part of the DER
+        // after the one that did not fit is written in its place
+        void _overflow() noexcept {
+            _failed = true;
+            _pos = 0;
+        }
     };
 
     // What a DerWriter wrote, when it holds a secret (a private key): into
@@ -443,7 +409,7 @@ namespace sgcl::crypto::detail {
     template<class W>
     SGCL_INLINE_HOT secret_bytes take_secret(const W& w) noexcept {
         secret_bytes out(w.size());
-        sgcl::detail::copy_bytes(out.as_slice().data(), w.data(), w.size());
+        sgcl::detail::copy_bytes(out.as_span().data(), w.data(), w.size());
         return out;
     }
 }

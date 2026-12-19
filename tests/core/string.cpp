@@ -5,7 +5,8 @@
 //------------------------------------------------------------------------------
 // string: an immutable string on the managed heap, one word, shared by
 // copying, compared and hashed by its contents, no destructor.
-#include "tests/types.h"
+#include <tests/types.h>
+#include <tests/common/type_name.h>
 
 #include <algorithm>
 #include <list>
@@ -35,17 +36,10 @@ static_assert(!noexcept(std::declval<const sgcl::string&>().substr(1)));   // ou
 static_assert(!noexcept(sgcl::string(std::string_view("a"))));
 
 namespace {
-    SGCL_ALWAYS_INLINE void settle() {
-        collector::clear_stack();
-        for (int i = 0; i < 3; ++i) {
-            collector::force_collect(true);
-        }
-    }
-
     size_t live_string_objects() {
         size_t n = 0;
         for (auto& s : collector::get_type_statistics()) {
-            if (std::string(s.type->name()).find("StringSlot") != std::string::npos || (s.buffers && *s.type == typeid(detail::StringByte[]))) {   // a long string's buffer has a byte type of its own
+            if (std::string(s.type->name()).find("StringSlot") != std::string::npos || (s.buffers && is_type(s.type, typeid(detail::StringByte[])))) {   // a long string's buffer has a byte type of its own; by name (type_name.h)
                 n += s.live_objects;
             }
         }
@@ -63,7 +57,7 @@ TEST(String_Tests, OneWordMadeFromWhatAStdStringIsMadeOf) {
     EXPECT_EQ(empty, "");
     string literal = "hello";
     string counted("hello, world", 5);
-    string from_view = std::string_view("hello");
+    string from_view(std::string_view("hello"));   // explicit: the copy of a view spelled (DESIGN 985)
     std::string std_s = "hello";
     string from_std(std_s);
     string repeated(3, 'x');
@@ -105,8 +99,8 @@ TEST(String_Tests, ACopyIsTheSameObject) {
     string d = "shared text";                   // made again: another object, equal contents
     EXPECT_NE(a.object(), d.object());
     EXPECT_EQ(a, d);
-    EXPECT_EQ(a.substr(0), a);                  // the whole string: the same object
-    EXPECT_EQ(a.substr(0).object(), a.object());
+    EXPECT_EQ(a.substr(0), a);                  // the whole string: a slice that makes the same object again
+    EXPECT_EQ(string(a.substr(0)).object(), a.object());
     EXPECT_EQ(a.substr(7), "text");
     EXPECT_EQ(a.substr(0, 6), "shared");
     EXPECT_THROW(a.substr(12), std::out_of_range);
@@ -184,7 +178,7 @@ TEST(String_Tests, AMapKeyedByStringsIsSearchedWithAViewAndNoStringIsMade) {
     EXPECT_EQ(sorted.erase(std::string_view("bob")), 1u);
     EXPECT_EQ(ages.size(), 1u);
     EXPECT_EQ(sorted.size(), 1u);
-    settle();
+    settle_heap();
     auto before = collector::get_statistics().live_bytes;   // managed memory in use: a temporary string would add to it
     int sum = 0;
     for (int i = 0; i < 10000; ++i) {
@@ -236,7 +230,7 @@ TEST(String_Tests, ASliceOfAStringHoldsTheObject) {
     narrowed.remove_suffix(1);
     EXPECT_EQ(narrowed, "orl");
     string_slice empty;
-    EXPECT_TRUE(empty.empty() && empty == "" && !empty.owned() && string(empty).empty());
+    EXPECT_TRUE(empty.empty() && empty == "" && empty.owner() == nullptr && string(empty).empty());
     EXPECT_TRUE(whole == s && s == whole && whole != world && whole < string("z") && (whole <=> "hello, world") == 0 && "hello, world" == whole);
     EXPECT_EQ(std::hash<string_slice>()(world), string("world").hash());   // the hash a string of the characters has
     EXPECT_EQ(std::hash<string_slice>()(whole), s.hash());
@@ -248,20 +242,20 @@ TEST(String_Tests, ASliceOfAStringHoldsTheObject) {
     set<string_slice> views;                          // and keys a container of slices
     views.insert(world);
     EXPECT_TRUE(views.contains(world) && views.contains(std::string_view("world")) && views.contains("world"));
-    settle();
+    settle_heap();
     auto base = live_string_objects();
     string_slice kept;
     off_frame([&] {
         string temporary = "a,b";
         kept = *temporary.split(',').begin();                   // the piece holds the object
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(kept, "a");                                       // alive: the slice is a root
     EXPECT_EQ(live_string_objects(), base + 1);
     off_frame([&] {
         kept = string_slice();
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(live_string_objects(), base);                     // and gone once no slice holds it
 }
 
@@ -270,7 +264,7 @@ TEST(String_Tests, ASliceIsTheOnlyHolderOfAStringOfAnySize) {
     // page, a buffer of many pages) held by nothing but a slice of a piece
     // in its middle, across full collections: the slice's owner is the
     // object's own address, so the collector sees the object whole
-    settle();
+    settle_heap();
     auto base = live_string_objects();
     sgcl::vector<string_slice> views;
     sgcl::vector<size_t> sizes = {5, 40, 300, 5000, 70000, 300000};
@@ -282,7 +276,7 @@ TEST(String_Tests, ASliceIsTheOnlyHolderOfAStringOfAnySize) {
             views.push_back(s.as_slice(n / 2 - 1, 3));          // "xMx", the string held by the slice alone
         }
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(live_string_objects(), base + sizes.size());
     off_frame([&] {                                             // the reads in a frame of their own: a slice copied here would root its string
         for (auto& v : views) {
@@ -293,7 +287,7 @@ TEST(String_Tests, ASliceIsTheOnlyHolderOfAStringOfAnySize) {
         EXPECT_TRUE(whole.empty());
         views.clear();
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(live_string_objects(), base);
 }
 
@@ -302,12 +296,107 @@ TEST(String_Tests, ASliceIsTheOnlyHolderOfAStringOfAnySize) {
 // nothing, whatever overload the separator comes through (a string made
 // of the view each call before); a longer one is still copied, and a
 // temporary separator never dangles
-TEST(String_Tests, SplitByAViewKeepsAShortSeparatorInside) {
+// A string past the size classes of the strings lies in a buffer of
+// StringByte (string_data.h): a class of a page of the buffers (Array<65520>,
+// the strings of 49 952 to 65 511 characters) or a range of pages (Array<>,
+// longer). The string flag is the buffer's own (ArrayMetadata::is_string,
+// DESIGN 679), so a string made of the whole of such a string, of its slice
+// or of a piece that is the whole, is the same object, as for a string in a
+// size class; a piece is a copy. Made by the program's inline code
+// (make_buffer) and by the library's (string(n, c): _unfilled_large), for
+// every character type. On the code before DESIGN 679 every buffer string
+// was copied: the identities fail from 49 952 characters on.
+namespace {
+    template<class CharT>
+    void whole_of_a_long_string_is_the_same_object(size_t n, bool by_library) {
+        using S = basic_string<CharT>;
+        std::basic_string<CharT> text(n, CharT('x'));
+        text[n / 2] = CharT('M');
+        S s = by_library ? S(n, CharT('x')) : S(std::basic_string_view<CharT>(text));
+        if (by_library) {
+            text = std::basic_string<CharT>(n, CharT('x'));
+        }
+        ASSERT_EQ(s.size(), n);
+        auto& m = detail::Page::metadata_of(s.object());
+        ASSERT_TRUE(m.is_array && !m.is_string) << n << ": not a buffer past the size classes, the case is not reached";
+        typename S::slice_type whole = s.as_slice();
+        EXPECT_EQ(whole.owner().get(), s.object());
+        EXPECT_EQ(S(whole).object(), s.object()) << n;                       // the slice of the whole: the same object
+        EXPECT_EQ(S(s.substr(0)).object(), s.object()) << n;                 // a piece that is the whole
+        EXPECT_EQ(S(s.trim()).object(), s.object()) << n;                    // nothing to trim
+        const CharT y = CharT('y');
+        EXPECT_EQ(S(s.trim_prefix(std::basic_string_view<CharT>(&y, 1))).object(), s.object()) << n;   // not a prefix
+        S assigned;
+        assigned = whole;
+        EXPECT_EQ(assigned.object(), s.object()) << n;
+        S piece(s.substr(1));                                                 // a piece: a copy of its own
+        EXPECT_NE(piece.object(), s.object());
+        EXPECT_EQ(piece.size(), n - 1);
+        EXPECT_TRUE(piece.as_string_view() == std::basic_string_view<CharT>(text).substr(1));
+        S shorter(s.as_slice(0, n - 1));
+        EXPECT_NE(shorter.object(), s.object());
+        EXPECT_TRUE(shorter.as_string_view() == std::basic_string_view<CharT>(text).substr(0, n - 1));
+    }
+}
+
+TEST(String_Tests, TheWholeOfAStringPastTheSizeClassesIsTheSameObject) {
+    // 49 951 characters: the largest class (49 960 bytes); 49 952: the first
+    // buffer, of a page's class; 65 511: that class's last (65 520 bytes);
+    // 65 512: the first range of pages
+    for (size_t n : {49952, 65511, 65512, 70000, 1000000}) {
+        whole_of_a_long_string_is_the_same_object<char>(n, false);
+        whole_of_a_long_string_is_the_same_object<char>(n, true);
+    }
+    whole_of_a_long_string_is_the_same_object<char16_t>(40000, false);
+    whole_of_a_long_string_is_the_same_object<char32_t>(20000, true);
+    string outside(std::string(70000, 'o'));                             // the whole of a long string as a slice:
+    string_slice owned = outside.as_slice();                             // a string's object, which a string of it is again
+    EXPECT_EQ(string(owned).object(), owned.owner().get());
+    string last_class(std::string(49951, 'x'));                          // a size class, as before
+    ASSERT_TRUE(detail::Page::metadata_of(last_class.object()).is_string);
+    EXPECT_EQ(string(last_class.as_slice()).object(), last_class.object());
+}
+
+// Only a buffer of StringByte is a string's: a buffer of plain characters
+// whose first bytes read as a string's header (the length, then the
+// characters at its ninth byte) is copied, in a buffer class and in a range
+TEST(String_Tests, ABufferOfCharactersThatLooksLikeAStringIsCopied) {
+    for (uint32_t n : {100u, 70000u}) {
+        sgcl::vector<char> v(sizeof(detail::StringHeader) + n + 1, 'q');
+        std::memcpy(v.data(), &n, sizeof(n));   // the length where a string's header has it
+        string_slice looks = v.as_slice(sizeof(detail::StringHeader), n);
+        ASSERT_EQ(looks.owner().get(), v.data());
+        ASSERT_TRUE(detail::Page::metadata_of(v.data()).is_array);
+        string copy(looks);
+        EXPECT_NE(copy.object(), static_cast<const void*>(v.data())) << n;
+        EXPECT_EQ(copy.size(), n);
+        EXPECT_EQ(copy.as_string_view(), std::string(n, 'q'));
+    }
+}
+
+// The statistics count a long string and the string made of its whole slice
+// as one buffer of StringByte (before DESIGN 679: two, the second a copy)
+TEST(String_Tests, AStringOfTheWholeOfALongStringIsOneObjectInTheStatistics) {
+    for (size_t n : {60000, 70000, 1000000}) {
+        settle_heap();
+        auto base = live_string_objects();
+        string s(std::string(n, 'w'));
+        string t(s.as_slice());
+        settle_heap();
+        EXPECT_EQ(live_string_objects(), base + 1) << n;
+        EXPECT_EQ(t.object(), s.object());
+    }
+}
+
+// The separator is kept text (const string&, DESIGN 1025): a string's
+// object shared, nothing allocated per split; a literal or a character
+// kept inside the pieces
+TEST(String_Tests, SplitByAStringOrACharacterAllocatesNothing) {
     string csv("alpha, beta, gamma, delta");
-    std::string sep(", ");
+    const string sep(", ");
     size_t total = 0;
     EXPECT_EQ(managed_bytes_of(100000, [&] {
-        for (std::string_view piece : csv.split(std::string_view(sep))) {
+        for (std::string_view piece : csv.split(sep)) {
             total += piece.size();
         }
         for (std::string_view piece : csv.split(U'ß')) {   // a character of two bytes, as its encoding
@@ -322,10 +411,10 @@ TEST(String_Tests, SplitByAViewKeepsAShortSeparatorInside) {
     EXPECT_EQ(string::join(copy, "|"), "alpha|beta|gamma|delta");
     string text("a<-- sixteen+ bytes -->b<-- sixteen+ bytes -->c");
     EXPECT_EQ(string::join(text.split(std::string("<-- sixteen+ bytes -->")), ","), "a,b,c");
-    EXPECT_EQ(string::join(text.split(std::string_view("<-- sixteen+ bytes -->"), 2), ","), "a,b<-- sixteen+ bytes -->c");
+    EXPECT_EQ(string::join(text.split(string(std::string_view("<-- sixteen+ bytes -->")), 2), ","), "a,b<-- sixteen+ bytes -->c");
     EXPECT_EQ(string::join(string("x0123456789abcdefy").split("0123456789abcdef"), ","), "x,y");   // 16 bytes: inside
     wstring w = L"a::b";
-    EXPECT_EQ(wstring::join(w.split(std::wstring_view(L"::")), L"-"), L"a-b");
+    EXPECT_EQ(wstring::join(w.split(wstring(std::wstring_view(L"::"))), L"-"), L"a-b");
 }
 
 // How the pieces are found is the function's that made the range (split by
@@ -355,7 +444,7 @@ TEST(String_Tests, SplitAndFieldsAreARangeOfViewsJoinTakesAnyRange) {
     };
     EXPECT_EQ(collect(csv.split(',')), "[a][b][][c]");
     EXPECT_EQ(collect(csv.split(",")), "[a][b][][c]");
-    EXPECT_EQ(collect(csv.split(std::string_view(","))), "[a][b][][c]");
+    EXPECT_EQ(collect(csv.split(string(std::string_view(",")))), "[a][b][][c]");   // a view only spelled as a string
     EXPECT_EQ(collect(csv.split(string(","))), "[a][b][][c]");
     EXPECT_EQ(collect(csv.split(",", 2)), "[a][b,,c]");          // the last piece holds the rest
     EXPECT_EQ(collect(csv.split(',', 1)), "[a,b,,c]");
@@ -388,7 +477,7 @@ TEST(String_Tests, SplitAndFieldsAreARangeOfViewsJoinTakesAnyRange) {
     for (string_slice piece : csv.split(',')) {                  // a string of a piece: explicit, as std's from a view
         EXPECT_LE(string(piece).size(), 1u);
     }
-    vector<string> strings(csv.split(','));                      // or a container of them: each constructed from its view
+    vector<string> strings(from_range, csv.split(','));         // or a container of them: each constructed from its view
     EXPECT_EQ(strings.size(), 4u);
     EXPECT_EQ(strings[3], "c");
     EXPECT_EQ(string::join(csv.split(','), "-"), "a-b--c");     // join takes the range as it is
@@ -412,13 +501,13 @@ TEST(String_Tests, TrimReplaceRepeatAndCase) {
     EXPECT_EQ(string("xxhixx").trim_right("x"), "xxhi");
     EXPECT_TRUE(string("   ").trim().empty() && string("   ").trim_left().empty() && string("   ").trim_right().empty());
     string plain = "hello";
-    EXPECT_EQ(plain.trim().object(), plain.object());          // nothing to trim: the same object
-    EXPECT_EQ(plain.trim_left().object(), plain.object());
-    EXPECT_EQ(plain.trim_right().object(), plain.object());
+    EXPECT_EQ(string(plain.trim()).object(), plain.object());  // nothing to trim: the whole, the same object again
+    EXPECT_EQ(string(plain.trim_left()).object(), plain.object());
+    EXPECT_EQ(string(plain.trim_right()).object(), plain.object());
     EXPECT_EQ(plain.trim_prefix("he"), "llo");
     EXPECT_EQ(plain.trim_suffix("lo"), "hel");
-    EXPECT_EQ(plain.trim_prefix("lo").object(), plain.object());   // not a prefix: the same object
-    EXPECT_EQ(plain.trim_suffix("he").object(), plain.object());
+    EXPECT_EQ(string(plain.trim_prefix("lo")).object(), plain.object());   // not a prefix: the same object again
+    EXPECT_EQ(string(plain.trim_suffix("he")).object(), plain.object());
     string text = "one two two three";
     EXPECT_EQ(text.replace("two", "2"), "one 2 2 three");
     EXPECT_EQ(text.replace("two", "2", 1), "one 2 two three");
@@ -440,7 +529,7 @@ TEST(String_Tests, TrimReplaceRepeatAndCase) {
     u8string u8 = u8"MiXed";                                     // the other character types
     EXPECT_TRUE(u8.to_lower() == u8"mixed" && u8.to_upper() == u8"MIXED");
     wstring w = L" a b ";
-    EXPECT_EQ(wstring::join(w.trim().split(L' '), L"-"), L"a-b");
+    EXPECT_EQ(wstring::join(wstring(w.trim()).split(L' '), L"-"), L"a-b");
     EXPECT_EQ(text, "one two two three");                        // every operation left its string as it was
 }
 
@@ -477,7 +566,7 @@ TEST(String_Tests, EverySizeClassAndPastThem) {
     // one object of exactly the class: 8 bytes of header, the characters,
     // a terminator, rounded up to 4 up to 256 bytes; by half again to a
     // page; a buffer past it
-    settle();
+    settle_heap();
     const auto before = live_string_objects();
     vector<string> kept;
     for (size_t len : {0, 1, 7, 8, 15, 16, 23, 100, 247, 248, 255, 256, 300, 1000, 5000, 40000, 70000, 200000}) {
@@ -488,7 +577,7 @@ TEST(String_Tests, EverySizeClassAndPastThem) {
         EXPECT_EQ(s.data()[len], '\0');
         kept.push_back(s);
     }
-    settle();
+    settle_heap();
     EXPECT_EQ(live_string_objects(), before + 17);   // the empty one has no object
     size_t total = 0;
     for (auto& s : collector::get_type_statistics()) {
@@ -499,7 +588,7 @@ TEST(String_Tests, EverySizeClassAndPastThem) {
     }
     EXPECT_GT(total, 0u);
     kept.clear();
-    settle();
+    settle_heap();
     EXPECT_EQ(live_string_objects(), before);         // gone with the last word, no destructor to run
 }
 
@@ -525,7 +614,7 @@ namespace {
 }
 
 TEST(String_Tests, StringsInManagedObjectsAreSharedAndCollected) {
-    settle();
+    settle_heap();
     const auto before = live_string_objects();
     tracked_ptr<Node> list;
     off_frame([&] {
@@ -537,7 +626,7 @@ TEST(String_Tests, StringsInManagedObjectsAreSharedAndCollected) {
             list = node;
         }
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(live_string_objects(), before + 501);   // one shared, five hundred own
     int shared_count = 0;
     off_frame([&] {
@@ -549,7 +638,7 @@ TEST(String_Tests, StringsInManagedObjectsAreSharedAndCollected) {
     });
     EXPECT_EQ(shared_count, 500);
     list = nullptr;
-    settle();
+    settle_heap();
     EXPECT_EQ(live_string_objects(), before);
 }
 
@@ -686,7 +775,7 @@ TEST(String_Tests, AStringWrittenInPlace) {
             }
         });
         EXPECT_EQ(s.size(), n);
-        EXPECT_EQ(s.view(), expect);
+        EXPECT_EQ(s.as_string_view(), expect);
         EXPECT_EQ(s.c_str()[n], '\0');
         EXPECT_EQ(object_size_of(s), object_size_of(string(expect))) << n;   // the class the same string made from a view takes
         EXPECT_EQ(s, string(expect));
@@ -700,7 +789,7 @@ TEST(String_Tests, AStringWrittenInPlace) {
             return used;
         });
         EXPECT_EQ(s.size(), used);
-        EXPECT_EQ(s.view(), std::string(used, 'x'));
+        EXPECT_EQ(s.as_string_view(), std::string(used, 'x'));
         EXPECT_EQ(s.c_str()[used], '\0');
         EXPECT_EQ(object_size_of(s), object_size_of(string(std::string(bound, 'y')))) << bound << " " << used;
         EXPECT_GT(object_size_of(s), object_size_of(string(std::string(used, 'y')))) << bound << " " << used;
@@ -713,7 +802,7 @@ TEST(String_Tests, AStringWrittenInPlace) {
             return used;
         });
         EXPECT_EQ(s.size(), used);
-        EXPECT_EQ(s.view(), std::string(used, 'x'));
+        EXPECT_EQ(s.as_string_view(), std::string(used, 'x'));
         EXPECT_EQ(s.c_str()[used], '\0');
         EXPECT_EQ(object_size_of(s), object_size_of(string(std::string(used, 'y')))) << bound << " " << used;
     }
@@ -759,6 +848,65 @@ TEST(String_Tests, BuildersWriteInPlace) {
     EXPECT_EQ(basic_string<wchar_t>(L"Wide").to_upper(), basic_string<wchar_t>(L"WIDE"));
 }
 
+// join walks a forward range twice: the lengths, then the text. A range
+// whose second walk gives other parts than the first (an impure
+// views::transform, against the equality a range promises) wrote past
+// the string's object when longer (a heap overflow, seen by ASan) and
+// left characters unwritten in it when shorter (audit core-cont 3). The
+// second walk is now bounded by the first's count: longer is cut at it,
+// shorter is the string it gave
+TEST(String_Tests, JoinOfARangeWhoseSecondWalkDiffers) {
+    std::vector<int> three = {1, 2, 3};
+    int calls = 0;
+    auto longer = three | std::views::transform([&calls](int) {
+        return ++calls <= 3 ? std::string("ab") : std::string(1000, 'x');
+    });
+    string cut = string::join(longer, ",");   // 8 counted: "ab,ab,ab"
+    EXPECT_EQ(cut.size(), 8u);
+    EXPECT_EQ(cut.as_string_view(), "xxxxxxxx");
+    EXPECT_EQ(cut.c_str()[8], '\0');
+    calls = 0;
+    auto shorter = three | std::views::transform([&calls](int) {
+        return ++calls <= 3 ? std::string("abcd") : std::string("a");
+    });
+    string fewer = string::join(shorter, ", ");   // 16 counted, 7 written
+    EXPECT_EQ(fewer.size(), 7u);
+    EXPECT_EQ(fewer.as_string_view(), "a, a, a");
+    EXPECT_EQ(fewer.c_str()[7], '\0');
+    calls = 0;
+    auto separators_only = three | std::views::transform([&calls](int) {   // the parts gone: the separators fit
+        return ++calls <= 3 ? std::string("abc") : std::string();
+    });
+    EXPECT_EQ(string::join(separators_only, "--").as_string_view(), "----");
+    calls = 0;
+    auto none = three | std::views::transform([&calls](int) {   // nothing counted: no walk writes
+        return ++calls <= 3 ? std::string() : std::string(50, 'y');
+    });
+    EXPECT_TRUE(string::join(none, "").empty());
+    EXPECT_EQ(calls, 3);
+}
+
+// A builder's fill that says it wrote more than its bound ends the program
+// with one line: before, a Release build wrote the terminator and the
+// length past the object (an assert only; audit core-cont 3)
+TEST(String_Tests, AFillPastItsBoundTerminates) {
+    GTEST_FLAG_SET(death_test_style, "threadsafe");   // a forked child may not allocate managed memory (os.h)
+    EXPECT_DEATH((void)detail::StringAccess::bounded<string>(4, [](char* chars) {
+        std::fill_n(chars, 4, 'x');
+        return size_t(5);
+    }), "a string's fill wrote 5 characters into room for 4");
+    EXPECT_DEATH({
+        auto room = detail::StringAccess::unfilled<string>(300);
+        (void)detail::StringAccess::finish<string>(std::move(room), 301);
+    }, "a string's fill wrote 301 characters into room for 300");
+    // the bound itself is a string of the bound
+    string full = detail::StringAccess::bounded<string>(4, [](char* chars) {
+        std::fill_n(chars, 4, 'x');
+        return size_t(4);
+    });
+    EXPECT_EQ(full.as_string_view(), "xxxx");
+}
+
 // join and replace, counted and written once: the same text as the
 // appending they replaced, over many cases against a reference built with
 // std::string (a forward range, an input range, empty parts and
@@ -800,15 +948,15 @@ TEST(String_Tests, JoinAndReplaceAgainstAppending) {
         for (auto& p : parts) {
             managed.push_back(string(p));
         }
-        EXPECT_EQ(string::join(managed, sep).view(), join_ref(parts, sep));
-        EXPECT_EQ(string::join(parts, sep).view(), join_ref(parts, sep));
+        EXPECT_EQ(string::join(managed, sep).as_string_view(), join_ref(parts, sep));
+        EXPECT_EQ(string::join(parts, sep).as_string_view(), join_ref(parts, sep));
         std::istringstream words("x yy zzz");
-        EXPECT_EQ(string::join(std::ranges::istream_view<std::string>(words), sep).view(), join_ref({"x", "yy", "zzz"}, sep));   // an input range
+        EXPECT_EQ(string::join(std::ranges::istream_view<std::string>(words), sep).as_string_view(), join_ref({"x", "yy", "zzz"}, sep));   // an input range
         std::string text = join_ref(parts, sep);
         std::string from = std::string(1 + rng() % 2, char('a' + rng() % 3));
         std::string to = std::string(rng() % 4, 'X');
         size_t count = rng() % 3;
-        EXPECT_EQ(string(text).replace(from, to, count).view(), replace_ref(text, from, to, count)) << text << " " << from << " " << to << " " << count;
+        EXPECT_EQ(string(text).replace(from, to, count).as_string_view(), replace_ref(text, from, to, count)) << text << " " << from << " " << to << " " << count;
     }
     string same = "nothing to find here";
     EXPECT_EQ(same.replace("zz", "y").data(), same.data());   // none found: the same object
@@ -843,7 +991,7 @@ TEST(String_Tests, AnArrayIsReadToItsEndAndNoFurther) {
     EXPECT_EQ(s, "abcd");
     s = "zz";
     s = b.text;
-    EXPECT_EQ(s.view(), "abcd");
+    EXPECT_EQ(s.as_string_view(), "abcd");
 
     string l = "abc";                                           // a literal: no zero at the end
     EXPECT_EQ(l.size(), 3u);
@@ -913,7 +1061,7 @@ namespace {
         using S = basic_string<CharT>;
         auto check = [](const S& s, const std::basic_string<CharT>& expect, size_t bytes) {
             ASSERT_EQ(s.size(), expect.size());
-            ASSERT_TRUE(s.view() == std::basic_string_view<CharT>(expect));
+            ASSERT_TRUE(s.as_string_view() == std::basic_string_view<CharT>(expect));
             ASSERT_EQ(s.c_str()[expect.size()], CharT());
             auto& m = detail::Page::metadata_of(reinterpret_cast<const unsigned char*>(s.data()) - sizeof(detail::StringHeader));
             if (bytes) {

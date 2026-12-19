@@ -3,7 +3,7 @@
 # sgcl::txt::collator::equal
 
 ```cpp
-bool equal(const string& a, const string& b) const noexcept;
+bool equal(string_view a, string_view b) const noexcept;
 ```
 
 Checks whether two texts are one and the same to this collator, `compare(a, b) == 0`: at primary strength
@@ -30,8 +30,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

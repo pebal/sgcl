@@ -6,6 +6,7 @@
 //
 //	ntp_query ADDR [n]       a query and its answer, the offset computed: per query
 //	udp_roundtrip ADDR [n]   a datagram of 48 bytes and its answer over one socket: per round trip
+//	server                   a minimal SNTP server by hand on 127.0.0.1: prints "port N", serves until killed
 package main
 
 import (
@@ -67,7 +68,45 @@ func query(addr string) (time.Duration, error) {
 	return (t2.Sub(t1) + t3.Sub(t4)) / 2, nil
 }
 
+// A minimal SNTP server by hand (RFC 4330 §5): the request's version
+// echoed, mode 4, stratum 2, the reference 192.0.2.1, originate the
+// request's transmit, receive and transmit from the clock
+func serve() {
+	c, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		panic(err)
+	}
+	fmt.Printf("port %d\n", c.LocalAddr().(*net.UDPAddr).Port)
+	os.Stdout.Sync()
+	var in [512]byte
+	for {
+		n, from, err := c.ReadFrom(in[:])
+		if err != nil {
+			return
+		}
+		t2 := time.Now()
+		if n < 48 || in[0]&7 != 3 {
+			continue
+		}
+		var out [48]byte
+		out[0] = in[0]&0x38 | 4
+		out[1] = 2
+		out[2] = in[2]
+		out[3] = 0xEC
+		copy(out[12:16], []byte{192, 0, 2, 1})
+		binary.BigEndian.PutUint64(out[16:], toNtp(t2.Truncate(time.Second)))
+		copy(out[24:32], in[40:48])
+		binary.BigEndian.PutUint64(out[32:], toNtp(t2))
+		binary.BigEndian.PutUint64(out[40:], toNtp(time.Now()))
+		c.WriteTo(out[:], from)
+	}
+}
+
 func main() {
+	if os.Args[1] == "server" {
+		serve()
+		return
+	}
 	what, addr := os.Args[1], os.Args[2]
 	n := count(3, 30000)
 	switch what {

@@ -8,9 +8,11 @@
 // Python's uuid module (the version, the variant, the text, v7's
 // millisecond), and v7 kept in order across threads; the forms parse takes
 // and where it refuses; the boundaries of every member.
-#include "common.h"
+#include <tests/encoding/common.h>
+#include <tests/common/temp_dir.h>
 
 #include <cstdio>
+#include <filesystem>
 #include <set>
 #include <string>
 #include <thread>
@@ -21,11 +23,11 @@ using namespace enc_test;
 
 namespace {
     std::string str(const uuid& u) {
-        return std::string(u.to_string().view());
+        return std::string(u.to_string().as_string_view());
     }
 
     std::string run(const std::string& command, const std::string& input) {
-        auto dir = std::filesystem::temp_directory_path() / ("sgcl_uuid_" + std::to_string(::getpid()) + ".txt");
+        auto dir = sgcl_test::temp_root() / ("sgcl_uuid_" + std::to_string(::getpid()) + ".txt");
         {
             FILE* f = std::fopen(dir.c_str(), "w");
             std::fwrite(input.data(), 1, input.size(), f);
@@ -88,8 +90,8 @@ TEST(Uuid_Tests, TheRfcsVectors) {
     // a v1 before 1970 (1900-01-01, Python's reading), and the first
     // instant of the Gregorian count, before a datetime's first, which it
     // is then
-    EXPECT_EQ(uuid("3c230000-a32f-1163-8000-000000000000").timestamp()->unix(), -2208988800);
-    EXPECT_EQ(uuid("00000000-0000-1000-8000-000000000000").timestamp()->unix(), sgcl::time::datetime::from_unix(INT64_MIN).unix());
+    EXPECT_EQ(uuid("3c230000-a32f-1163-8000-000000000000").timestamp()->unix_seconds(), -2208988800);
+    EXPECT_EQ(uuid("00000000-0000-1000-8000-000000000000").timestamp()->unix_seconds(), sgcl::time::datetime::from_unix(INT64_MIN).unix_seconds());
 }
 
 TEST(Uuid_Tests, MadeHereAsPythonReadsThem) {
@@ -257,14 +259,14 @@ TEST(Uuid_Tests, Boundaries) {
     for (size_t i = 0; i < 16; ++i) {
         b[i] = byte(uint8_t(i * 17));
     }
-    auto u = uuid::from_bytes(as_slice(b));
+    auto u = uuid::from_bytes(as_span(b));
     ASSERT_TRUE(u);
     EXPECT_EQ(str(*u), "00112233-4455-6677-8899-aabbccddeeff");
     EXPECT_EQ(uuid(u->bytes()), *u);
-    EXPECT_EQ(uuid::from_bytes(sgcl::slice<const byte>(b.data(), 15)).error().code(), errc::syntax);
-    EXPECT_FALSE(uuid::from_bytes(sgcl::slice<const byte>()));
+    EXPECT_EQ(uuid::from_bytes(sgcl::span<const byte>(b.data(), 15)).error().code(), errc::syntax);
+    EXPECT_FALSE(uuid::from_bytes(sgcl::span<const byte>()));
     std::vector<byte> seventeen(17);
-    EXPECT_FALSE(uuid::from_bytes(as_slice(seventeen)));
+    EXPECT_FALSE(uuid::from_bytes(as_span(seventeen)));
     // text round trip, hashing, formatting
     for (int i = 0; i < 1000; ++i) {
         auto x = uuid::v4();
@@ -277,4 +279,26 @@ TEST(Uuid_Tests, Boundaries) {
     EXPECT_EQ(std::hash<uuid>()(literal), literal.hash());
     EXPECT_EQ(sgcl::txt::format("{}", literal), "6ba7b810-9dad-11d1-80b4-00c04fd430c8");
     EXPECT_EQ(sgcl::txt::format("[{:>38}]", literal), "[  6ba7b810-9dad-11d1-80b4-00c04fd430c8]");
+}
+
+// The literal's char array is read up to its first NUL or its end, never
+// past (RULES 4, DESIGN 980), at compile time: an array whose NUL comes
+// before its end is the UUID before the NUL, and an array of the 36
+// characters without a NUL is the UUID of all of them. On 7348e34ea the
+// array was read as its N - 1 characters: the first not a UUID (the
+// characters after the NUL read too), the second its 35 first characters;
+// neither compiled (the module review's D10)
+namespace {
+    constexpr char ShorterThanItsNul[] = "6ba7b810-9dad-11d1-80b4-00c04fd430c8\0trailing";
+    constexpr char WithoutANul[36] = {'6', 'b', 'a', '7', 'b', '8', '1', '0', '-', '9', 'd', 'a', 'd', '-', '1', '1', 'd', '1',
+                                      '-', '8', '0', 'b', '4', '-', '0', '0', 'c', '0', '4', 'f', 'd', '4', '3', '0', 'c', '8'};
+    constexpr uuid BeforeTheNul(ShorterThanItsNul);
+    constexpr uuid AllOfIt(WithoutANul);
+    static_assert(BeforeTheNul == uuid("6ba7b810-9dad-11d1-80b4-00c04fd430c8"));
+    static_assert(AllOfIt == BeforeTheNul && AllOfIt.version() == 1);
+}
+
+TEST(Uuid_Tests, ALiteralArrayIsReadToItsNulOrItsEnd) {
+    EXPECT_EQ(str(BeforeTheNul), "6ba7b810-9dad-11d1-80b4-00c04fd430c8");
+    EXPECT_EQ(str(AllOfIt), "6ba7b810-9dad-11d1-80b4-00c04fd430c8");
 }

@@ -7,7 +7,7 @@
 // tables, and the text of string and slice as Unicode — runes, the
 // char32_t overloads, trim and fields over Unicode white space, to_lower
 // beyond ASCII, equal_fold.
-#include "tests/types.h"
+#include <tests/types.h>
 
 #include <random>
 #include <string>
@@ -154,7 +154,7 @@ TEST(Utf8_Tests, TheRunesOfAString) {
     EXPECT_EQ(s.decode(2).first, U'ó');
     EXPECT_EQ(s.decode(2).second, 2u);
     EXPECT_TRUE(s.is_valid_utf8());
-    static_assert(req::enumerable<runes>);
+    static_assert(req::declares<runes, family::enumerable<>>);
 
     // A range over a temporary holds the string
     size_t n = 0;
@@ -191,7 +191,7 @@ TEST(Utf8_Tests, ACharacterIsACodePoint) {
     EXPECT_EQ(string("aXbXc").find_first_of(U"X", 2), 3u);   // from a position
 
     // split, replace, join by a code point
-    vector<string> parts(string("a·b·c").split(U'·'));
+    vector<string> parts(from_range, string("a·b·c").split(U'·'));
     ASSERT_EQ(parts.size(), 3u);
     EXPECT_EQ(parts[1], "b");
     EXPECT_EQ(string("a·b·c").replace(U'·', U'—'), "a—b—c");
@@ -206,7 +206,7 @@ TEST(Utf8_Tests, ACharacterIsACodePoint) {
     EXPECT_EQ(string("»»x").trim(U"«»"), "x");
 
     // The same on a slice, nothing copied
-    slice<const char> t = s.as_slice();
+    string_slice t = s.as_slice();
     EXPECT_EQ(t.find(U'Ź'), 7u);
     EXPECT_TRUE(t.contains(U'Ó') && !t.contains(U'x'));
     EXPECT_EQ(t.trim(U" \u3000Ł").str(), "ÓDŹ nad Wisłą");
@@ -216,7 +216,7 @@ TEST(Utf8_Tests, ACharacterIsACodePoint) {
     // The overloads refuse an int: 'ż' in a UTF-8 source is a
     // multi-character literal of that type
     static_assert(!FindsAnInt<string> && !ContainsAnInt<string> && !SplitsOnAnInt<string> && !ReplacesAnInt<string>);
-    static_assert(!ContainsAnInt<slice<const char>> && !FindsAnInt<slice<const char>> && !FindsAnInt<wstring>);
+    static_assert(!ContainsAnInt<string_slice> && !FindsAnInt<string_slice> && !FindsAnInt<wstring>);
     static_assert(ContainsAnInt<slice<int>>);   // a slice of ints keeps its contains
     static_assert(requires(const string& x) { x.find('a'); x.find(U'a'); x.find("a"); });
 }
@@ -229,13 +229,13 @@ TEST(Utf8_Tests, TheWhiteSpaceAndTheCaseOfAString) {
     EXPECT_EQ(s.trim_right(), "\u00A0 ŁÓDŹ nad Wisłą");
     EXPECT_TRUE(string("\u2003\u3000 ").trim().empty() && string("\u2003").trim_left().empty() && string("\u2003").trim_right().empty());
     string plain = "plain";
-    EXPECT_EQ(plain.trim().object(), plain.object());              // nothing to trim: the same object
-    vector<string> f(string("a\u00A0b\tc\u3000\u3000d").fields());
+    EXPECT_EQ(string(plain.trim()).object(), plain.object());              // nothing to trim: the same object
+    vector<string> f(from_range, string("a\u00A0b\tc\u3000\u3000d").fields());
     ASSERT_EQ(f.size(), 4u);
     EXPECT_EQ(f[1], "b");
     EXPECT_EQ(f[3], "d");
     EXPECT_TRUE(string("\u00A0\u2003").fields().empty());
-    slice<const char> t = s.as_slice();
+    string_slice t = s.as_slice();
     EXPECT_EQ(t.trim().str(), "ŁÓDŹ nad Wisłą");
     EXPECT_EQ(t.trim_left().str(), "ŁÓDŹ nad Wisłą\u3000\t");
     EXPECT_EQ(t.trim_right().str(), "\u00A0 ŁÓDŹ nad Wisłą");

@@ -3,16 +3,10 @@
 # sgcl::txt::grapheme_start
 
 ```cpp
-#include "sgcl/txt/segment.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/segment.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
-    size_t grapheme_start(const slice<const char>& text, size_t pos) noexcept;    // (1)
-    size_t grapheme_start(const string& text, size_t pos) noexcept;               // (2)
-    template<size_t N>
-    size_t grapheme_start(const char (&text)[N], size_t pos) noexcept;            // (3)
-    template<class P>
-    requires std::same_as<P, const char*> || std::same_as<P, char*>
-    size_t grapheme_start(P text, size_t pos) noexcept;                           // (4)
+    size_t grapheme_start(string_view text, size_t pos) noexcept;
 }
 ```
 
@@ -21,10 +15,10 @@ Returns the start of the grapheme that holds the byte position `pos`, by [UAX
 character, a byte of a code point or a code point of a grapheme, back on the character's start, so a cursor never
 stands in half a character. A position past the end is the end.
 
-1. In a slice of UTF-8 bytes.
-2. In a string.
-3. In an array of `char`, a literal among them, read where it lies up to its first NUL or its end.
-4. In a C text, `const char*` or `char*`, read where it lies up to its NUL.
+The text is only read, so it is taken as a [string_view](../core/aliases.md), the standard's view, and read where it
+lies, with nothing copied: a string or a piece of one, a `std::string`, a literal, a `char*` or a `const char*`,
+each up to its NUL. A null pointer and an array without a NUL are not texts here, as for `std::string_view`. A
+string or a slice passed costs no barrier at the call: its data and size are read.
 
 ## Parameters
 
@@ -40,7 +34,10 @@ end.
 
 ## Complexity
 
-Linear in `pos`: the boundaries are found from the start of the text, the rules of UAX #29 running one way only.
+Constant for text of practice: the boundaries are found from the nearest place before `pos` where one is certain
+whatever came before it (the code point before, in nearly every text), the rules of UAX #29 running forward from
+there. Linear in the cluster around `pos`, and in a run of regional indicators (flags), whose pairs are counted from
+the run's start.
 
 ## Exceptions
 
@@ -49,8 +46,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

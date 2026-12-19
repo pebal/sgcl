@@ -3,7 +3,7 @@
 # sgcl::get_if (sgcl::variant)
 
 ```cpp
-#include "sgcl/core/variant.h"   // or "sgcl/core.h"
+#include <sgcl/core/variant.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     template<size_t I, class... Ts>
@@ -51,8 +51,8 @@ nothing alive, and to the collector it is what any pointer into an object is.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

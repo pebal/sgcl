@@ -34,8 +34,8 @@ None where the program runs: a pattern that does not fit is an error of the comp
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

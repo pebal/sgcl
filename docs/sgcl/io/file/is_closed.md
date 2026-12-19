@@ -3,7 +3,7 @@
 # sgcl::io::file::is_closed
 
 ```cpp
-bool is_closed() const noexcept;
+bool is_closed() const;
 ```
 
 Checks whether the file was closed by [close](close.md), through this handle or another of the same file, or
@@ -23,12 +23,12 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -36,7 +36,7 @@ int main() {
     io::file f = io::create("data.txt");
     io::writer out = f;
     println("{}", f.is_closed());
-    out.close();
+    if (auto done = out.close(); !done) println("{}", done.error().message());
     println("{}", f.is_closed());
 }
 ```

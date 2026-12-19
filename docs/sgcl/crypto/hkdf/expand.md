@@ -3,8 +3,8 @@
 # sgcl::crypto::hkdf\<H\>::expand
 
 ```cpp
-static secret_bytes expand(const prk& key, const slice<const byte>& info, size_t n);       // (1)
-static secret_bytes expand(const slice<const byte>& key, const slice<const byte>& info,    // (2)
+static secret_bytes expand(const prk& key, span<const byte> info, size_t n);    // (1)
+static secret_bytes expand(span<const byte> key, span<const byte> info,         // (2)
                            size_t n);
 ```
 
@@ -42,9 +42,9 @@ Linear in `n`: one HMAC of a block for every `H::digest_size` bytes.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -54,12 +54,12 @@ int main() {
     auto salt = encoding::hex::decode("000102030405060708090a0b0c");
     auto info = encoding::hex::decode("f0f1f2f3f4f5f6f7f8f9");
     auto master = crypto::hkdf_sha256::extract(salt, ikm);
-    println(encoding::hex::encode(crypto::hkdf_sha256::expand(master, info, 42)));
+    println(encoding::hex::encode(crypto::hkdf_sha256::expand(master, info, 42).as_span()));
 
     // the same PRK as bytes
     auto written = encoding::hex::decode(
         "077709362c2e32df0ddc3f0dc47bba6390b6c73bb50f9c3122ec844ad7c2b3e5");
-    println(encoding::hex::encode(crypto::hkdf_sha256::expand(written, info, 42)));
+    println(encoding::hex::encode(crypto::hkdf_sha256::expand(written, info, 42).as_span()));
 
     try {
         crypto::hkdf_sha256::expand(master, info, crypto::hkdf_sha256::max_size + 1);

@@ -12,8 +12,8 @@
 //   everyone writes (two rows; three for the alignment; Lowrance and Wagner's
 //   whole table for Damerau's distance)
 // Prints nanoseconds per pair.
-#include "benchmarks/common.h"
-#include "sgcl/txt.h"
+#include <benchmarks/common.h>
+#include <sgcl/txt.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -174,13 +174,13 @@ int main(int argc, char** argv) {
             } else if (!std::strcmp(what, "jaro")) {
                 sink += txt::jaro_winkler(a, b);
             } else if (!std::strcmp(what, "table_osa")) {
-                sink += double(table_osa(a.view(), b.view()));
+                sink += double(table_osa(a.as_string_view(), b.as_string_view()));
             } else if (!std::strcmp(what, "table_damerau")) {
-                sink += double(table_damerau(a.view(), b.view()));
+                sink += double(table_damerau(a.as_string_view(), b.as_string_view()));
             } else if (!std::strcmp(what, "table_lcs")) {
-                sink += double(table_lcs(a.view(), b.view()));
+                sink += double(table_lcs(a.as_string_view(), b.as_string_view()));
             } else {
-                sink += double(table(a.view(), b.view()));
+                sink += double(table(a.as_string_view(), b.as_string_view()));
             }
         }
     }

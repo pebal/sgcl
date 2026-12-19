@@ -32,15 +32,15 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    crypto::hmac_sha256 mac("a key replaced");
-    crypto::hmac_sha256 jefe("Jefe");
+    crypto::hmac_sha256 mac(crypto::secret_text("a key replaced").as_span());
+    crypto::hmac_sha256 jefe(crypto::secret_text("Jefe").as_span());
     mac = std::move(jefe);  // RFC 4231, test case 2
     mac.update("what do ya want for nothing?");
     println(encoding::hex::encode(mac.value()));

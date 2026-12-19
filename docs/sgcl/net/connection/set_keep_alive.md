@@ -3,7 +3,7 @@
 # sgcl::net::connection::set_keep_alive
 
 ```cpp
-expected<void, io::error> set_keep_alive(duration idle) const noexcept;
+expected<void, io::error> set_keep_alive(duration idle) const;
 ```
 
 Sends keep-alive probes after `idle` of silence, or none when `idle` is zero: Go's `TCPConn.SetKeepAlive` and
@@ -28,13 +28,13 @@ Constant: a few system calls.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;
@@ -44,7 +44,7 @@ int main() {
     net::connection c = net::tcp::connect(l.local_endpoint());
     println("{}", c.set_keep_alive(30s).has_value());
     println("{}", c.set_keep_alive(0s).has_value());  // no probes
-    c.close();
+    if (auto done = c.close(); !done) println("{}", done.error().message());
     println("{}", c.set_keep_alive(30s).error().is_closed());
 }
 ```

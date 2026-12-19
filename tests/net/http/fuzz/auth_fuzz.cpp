@@ -11,13 +11,20 @@
 //   - never a crash;
 //   - a challenge read has a scheme that is a token, parameter names in
 //     lower case, and what a quoted value read back writes the same;
-//   - Basic's credentials read back make the same field again;
+//   - Basic's credentials read back make the same field again, and the
+//     token's bytes are user:password as encoding's codec decodes the
+//     token; every line and last word decodes through net's constant-time
+//     road as through encoding's codec (DESIGN 1582);
 //   - the middlewares answer 200 only for the one user and password they
 //     know (the input never holds a Digest response of the password "pw",
 //     which the harness does not give it), else 401 with challenges.
 // Built with libFuzzer (tests/fuzz/run.sh tests/net/http/fuzz/auth_fuzz.cpp)
 // or the library's own driver.
-#include "sgcl/net/http/http.h"
+#include <sgcl/net/http/http.h>
+#include <src/net/http/auth_state.h>
+#include <src/net/http/detail/auth.h>
+#include <sgcl/encoding/base64.h>
+#include <tests/net/fuzz/secret_text_same.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -64,15 +71,15 @@ namespace {
         http::server digest;
 
         Servers() {
-            basic.use(http::basic_auth("b", [](const string& u, const string& p) { return u == "ann" && p == "s3cret-pw!"; }));
+            basic.use(http::basic_auth("b", [](const string& u, string_view p) { return u == "ann" && p == "s3cret-pw!"; }));
             basic.route("/", [](http::request r, http::response_writer w) { w.write(r.authenticated_user()); });
             http::digest_auth::options o;
             o.algorithms = {http::digest_auth::algorithm::sha256, http::digest_auth::algorithm::md5, http::digest_auth::algorithm::sha512_256_sess,
                             http::digest_auth::algorithm::md5_sess};
             o.auth_int = true;
-            digest.use(http::digest_auth("d", [](const string& u) -> optional<string> {
+            digest.use(http::digest_auth("d", [](const string& u) -> optional<crypto::secret_text> {
                 if (u == "ann") {
-                    return string("s3cret-pw!");
+                    return crypto::secret_text("s3cret-pw!");
                 }
                 return nullopt;
             }, o));
@@ -105,10 +112,28 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
             check(back && *back == p.second && used == quoted.size());
         }
     }
+    sgcl_fuzz_secret_text::base64_lines(in);
     if (auto up = http::detail::read_basic(in)) {
-        Exact exact(http::detail::basic_credentials(up->first, up->second).view());
+        // the token: after the scheme and its white space, trimmed as the reader trims it
+        std::string_view t = in;
+        auto ows = [](char c) { return c == ' ' || c == '\t'; };
+        while (!t.empty() && ows(t.front())) {
+            t.remove_prefix(1);
+        }
+        t.remove_prefix(6);
+        while (!t.empty() && ows(t.front())) {
+            t.remove_prefix(1);
+        }
+        while (!t.empty() && ows(t.back())) {
+            t.remove_suffix(1);
+        }
+        auto want = sgcl::encoding::base64::standard.decode(t);
+        check(want.has_value());
+        const std::string pair = up->user + ":" + std::string(up->password.as_string_view());
+        check(want->size() == pair.size() && std::equal(pair.begin(), pair.end(), reinterpret_cast<const char*>(want->data())));
+        Exact exact(http::detail::basic_credentials(up->user, up->password.as_string_view()).as_string_view());
         auto again = http::detail::read_basic(exact.view());
-        check(again && again->first == up->first && again->second == up->second);
+        check(again && again->user == up->user && again->password == up->password);
     }
     if (auto v = http::detail::decode_ext_value(in)) {
         const std::string encoded = http::detail::encode_ext_value(*v);

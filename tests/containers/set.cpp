@@ -3,12 +3,12 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-#include "tests/types.h"
+#include <tests/types.h>
 
-#include "sgcl/core/map.h"
-#include "sgcl/core/multimap.h"
-#include "sgcl/core/multiset.h"
-#include "sgcl/core/set.h"
+#include <sgcl/core/map.h>
+#include <sgcl/core/multimap.h>
+#include <sgcl/core/multiset.h>
+#include <sgcl/core/set.h>
 
 #include <algorithm>
 #include <random>

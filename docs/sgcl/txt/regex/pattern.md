@@ -3,7 +3,7 @@
 # sgcl::txt::regex::pattern
 
 ```cpp
-const string& pattern() const noexcept;
+const string& pattern() const;
 ```
 
 Returns the pattern the regex was compiled from, as it was written: a regex keeps it, since the names of its groups
@@ -23,13 +23,13 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` on an empty regex (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

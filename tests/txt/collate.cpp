@@ -3,18 +3,23 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-// txt::collate: the order a reader expects. The oracle is CollationTest of
-// the UCA — a list of texts in the order the root collation puts them, so
-// that every line must compare at or before the line after it, and the
-// sort key of every line must compare the same way byte by byte.
-#include "tests/types.h"
-#include "tests/txt/collate_tests.h"
-#include "tests/txt/collate_locale_tests.h"
-#include "tests/txt/collate_option_tests.h"
+// txt::collate: the order a reader expects. The oracle is CollationTest_CLDR
+// of CLDR's root (the root since DESIGN 538) — a list of texts in the order
+// the root collation puts them, so that every line must compare at or before
+// the line after it, and the sort key of every line must compare the same
+// way byte by byte. The shifted file, the orders of scripts and the CJK
+// collations are tested in collate_cjk.cpp.
+#include <tests/common/linearity.h>
+#include <tests/types.h>
+#include <tests/txt/collate_tests.h>
+#include <tests/txt/collate_locale_tests.h>
+#include <tests/txt/collate_option_tests.h>
 
 #include <algorithm>
 #include <cstring>
+#include <random>
 #include <string>
+#include <vector>
 
 namespace {
     // A line of the conformance file: the code points in hexadecimal
@@ -54,7 +59,7 @@ namespace {
     }
 }
 
-TEST(Collate_Tests, TheConformanceFileOfTheUCA) {
+TEST(Collate_Tests, TheConformanceFileOfCLDRsRoot) {
     txt::collator root;
     size_t cases = 0, stumbles = 0;
     string previous;
@@ -108,7 +113,7 @@ TEST(Collate_Tests, WhatALanguageExpects) {
         std::sort(out.begin(), out.end(), collator);
         std::string line;
         for (auto& w : out) {
-            line += std::string(w.view()) + " ";
+            line += std::string(w.as_string_view()) + " ";
         }
         return line;
     };
@@ -214,8 +219,8 @@ TEST(Collate_Tests, AKeyIntoTheCallersBuffer) {
     }
 
     // and an empty buffer is how a caller asks what it needs
-    EXPECT_EQ(polish.key_to(slice<byte>(), word), want.size());
-    EXPECT_EQ(polish.key_to(slice<byte>(), string()), 4u);   // the two level boundaries
+    EXPECT_EQ(polish.key_to(span<byte>(), word), want.size());
+    EXPECT_EQ(polish.key_to(span<byte>(), string()), 4u);   // the two level boundaries
 
     // The keys still order the words the way the collator does
     byte a[128], b[128];
@@ -408,7 +413,7 @@ TEST(Collate_Tests, NumbersBelowTheDigitsAtTheirBoundaries) {
     txt::collator numeric{txt::collator::options{.numeric = true}};
     auto less = [&numeric](const string& a, const string& b) {
         int c = numeric.compare(a, b);
-        EXPECT_EQ(by_bytes(numeric.key(a), numeric.key(b)) < 0, c < 0) << a.view() << " " << b.view();
+        EXPECT_EQ(by_bytes(numeric.key(a), numeric.key(b)) < 0, c < 0) << a.as_string_view() << " " << b.as_string_view();
         return c < 0;
     };
     // nothing, and one character either side
@@ -668,7 +673,7 @@ TEST(Collate_Tests, FindingOneTextInsideAnother) {
     ASSERT_TRUE(hit.has_value());
     EXPECT_EQ(hit->at, 3u);
     EXPECT_EQ(hit->size, 8u);                       // "résumé" is eight bytes
-    EXPECT_EQ(std::string(text.view().substr(hit->at, hit->size)), "résumé");
+    EXPECT_EQ(std::string(text.as_string_view().substr(hit->at, hit->size)), "résumé");
     EXPECT_TRUE(search.contains(text, string("RESUME")));
     EXPECT_TRUE(search.contains(text, string("candidat")));
     EXPECT_FALSE(search.contains(text, string("resumes")));
@@ -758,7 +763,7 @@ TEST(Collate_Tests, ASearchPreparedOnceAndAskedMany) {
     // each element the slice of the original text the match covers
     vector<size_t> at, size;
     for (auto m : txt::collated_matches(search, text, string("resume"))) {
-        at.push_back(size_t(m.begin() - text.view().data()));
+        at.push_back(size_t(m.begin() - text.as_string_view().data()));
         size.push_back(m.size());
     }
     ASSERT_EQ(at.size(), 4u);
@@ -784,6 +789,33 @@ TEST(Collate_Tests, ASearchPreparedOnceAndAskedMany) {
     EXPECT_EQ(weighed.count(string()), 0u);
     EXPECT_TRUE(weighed.find(string()).has_value());    // but is found where it is looked for
     EXPECT_TRUE(weighed.starts_with(string()));
+}
+
+// A searcher weighed by another collator than the text's: the text weighs
+// its pattern again with its own collator, and the four questions answer
+// as for the text's own searcher (the row of rules_lint G2 in collate.cpp,
+// package 1212: each asked itself again through a searcher it made; it
+// reads the pattern's text now)
+TEST(Collate_Tests, ASearcherOfAnotherCollatorIsWeighedAgain) {
+    txt::collator search{txt::collator::options{.strength = txt::strength::primary}};
+    txt::collator exact;
+    string text = "Résumé, resume, RESUME: le résumé du candidat.";
+    txt::collated_text weighed{search, text};
+    auto same = [](const auto& a, const auto& b) {
+        return a.has_value() == b.has_value() && (!a || (a->at == b->at && a->size == b->size));
+    };
+    for (const char* p : {"resume", "RÉSUMÉ", "candidat.", "x", ""}) {
+        auto own = weighed.searcher(string(p));
+        txt::collated_searcher other(exact, string(p));
+        EXPECT_TRUE(same(weighed.find(other), weighed.find(own))) << p;
+        EXPECT_TRUE(same(weighed.find(other, 9), weighed.find(own, 9))) << p;
+        EXPECT_EQ(weighed.starts_with(other), weighed.starts_with(own)) << p;
+        EXPECT_EQ(weighed.ends_with(other), weighed.ends_with(own)) << p;
+        EXPECT_EQ(weighed.count(other), weighed.count(own)) << p;
+    }
+    EXPECT_EQ(weighed.count(txt::collated_searcher(exact, string("resume"))), 4u);
+    EXPECT_TRUE(weighed.starts_with(txt::collated_searcher(exact, string("resume"))));
+    EXPECT_TRUE(weighed.ends_with(txt::collated_searcher(exact, string("CANDIDAT."))));
 }
 
 TEST(Collate_Tests, AMatchTakesWholeLetters) {
@@ -847,7 +879,7 @@ TEST(Collate_Tests, TwoSpellingsOfOneTextAnswerTheSame) {
                 // and what was matched is what this collator calls equal
                 // to the pattern, which is what a search answers with
                 if (a) {
-                    string piece(composed.view().data() + a->at, a->size);
+                    string piece(composed.as_string_view().data() + a->at, a->size);
                     EXPECT_EQ(by.compare(piece, pattern), 0)
                         << l.composed << ", pattern " << p << " at strength " << int(level);
                 }
@@ -1247,7 +1279,7 @@ TEST(Collate_Tests, ADecompositionTheOrderingPullsApart) {
                 EXPECT_EQ(found->at, 0u) << c.text;
                 EXPECT_EQ(found->size, text.size()) << c.text;
                 // and what came back is equal to what was asked for
-                string piece(text.view().data() + found->at, found->size);
+                string piece(text.as_string_view().data() + found->at, found->size);
                 EXPECT_EQ(by.compare(piece, p), 0) << c.text;
             }
         }
@@ -1445,13 +1477,13 @@ TEST(Collate_Tests, TheEdges) {
     string word("Zażółć");
     auto whole = root.key(word);
     std::vector<byte> buffer(whole.size(), byte(0xEE));
-    EXPECT_EQ(root.key_to(slice<byte>(buffer.data(), buffer.size()), word), whole.size());
+    EXPECT_EQ(root.key_to(span<byte>(buffer.data(), buffer.size()), word), whole.size());
     EXPECT_TRUE(std::equal(buffer.begin(), buffer.end(), whole.begin()));
     std::vector<byte> short_one(whole.size() - 1, byte(0xEE));
-    EXPECT_EQ(root.key_to(slice<byte>(short_one.data(), short_one.size()), word), whole.size());
+    EXPECT_EQ(root.key_to(span<byte>(short_one.data(), short_one.size()), word), whole.size());
     EXPECT_TRUE(std::all_of(short_one.begin(), short_one.end(), [](byte b) { return b == byte(0xEE); }));
-    EXPECT_EQ(root.key_to(slice<byte>(), word), whole.size());
-    EXPECT_EQ(root.key_to(slice<byte>(), string()), root.key(string()).size());
+    EXPECT_EQ(root.key_to(span<byte>(), word), whole.size());
+    EXPECT_EQ(root.key_to(span<byte>(), string()), root.key(string()).size());
 
     // Numbers whose count of digits crosses a piece of the count (60000):
     // a longer number is the larger, the key agrees
@@ -1567,4 +1599,367 @@ TEST(Collate_Tests, ACollatorOfATag) {
     }
     static_assert(noexcept(txt::collator(std::declval<const string&>())));   // the text made of "pl" is the caller's
     static_assert(!std::is_convertible_v<const char*, txt::locale>);   // a locale is never made of text by itself
+}
+
+//------------------------------------------------------------------------------
+// The audit of 2026-10-09, txt-unicode 2, 13 and 22: the collator's window
+// holds a combining sequence whole, and a long one was quadratic three
+// ways — the consumed points moved down by the rest every 32, the end of the
+// sequence walked for every point a search placed, and the marks walked
+// again for every point that begins a contraction. Past 255 marks a
+// language's rule took the wrong mark (a byte for the place), and past 4 GB
+// a search's positions wrapped (32 bits).
+//------------------------------------------------------------------------------
+namespace {
+    string points_text(const std::vector<char32_t>& points) {
+        std::string out;
+        char buf[utf8::max_width];
+        for (char32_t c : points) {
+            out.append(buf, utf8::encode(c, buf));
+        }
+        return string(out.data(), out.size());
+    }
+
+    // a base letter and n of one mark: in canonical order already, so only
+    // the window's own work is measured
+    string one_long_sequence(char32_t base, char32_t mark, size_t n) {
+        std::vector<char32_t> points{base};
+        points.insert(points.end(), n, mark);
+        return points_text(points);
+    }
+
+    using CollationElements = txt::detail::SmallVector<txt::detail::Element, txt::detail::TextElements>;
+
+    CollationElements elements_of(const char* tag, const string& text) {
+        CollationElements out;
+        txt::detail::collation_elements<false>(out, text, txt::detail::tailoring_of(txt::locale(string(tag))),
+                                              txt::detail::Shape{});
+        return out;
+    }
+
+    bool same_element(const txt::detail::Element& a, const txt::detail::Element& b) {
+        return a.primary == b.primary && a.secondary == b.secondary && a.tertiary == b.tertiary;
+    }
+}
+
+TEST(Collate_Tests, ALongCombiningSequenceIsWeighedInLinearTime) {
+    txt::collator root;
+    EXPECT_LINEAR([](size_t n) { return one_long_sequence(U'a', 0x0301, n); },
+                  [&root](const string& s) { return root.key(s); });
+    // against a text that differs only after the sequence (the same text
+    // twice is equal before either stream runs)
+    EXPECT_LINEAR([](size_t n) { return one_long_sequence(U'a', 0x0301, n); },
+                  [&root](const string& s) { return root.compare(s, s + "b"); });
+    // a search places every element in the bytes, which asked where the
+    // sequence ends once for every point of it
+    EXPECT_LINEAR([](size_t n) { return one_long_sequence(U'a', 0x0301, n); },
+                  [&root](const string& s) { return root.find(s, string("b")); });
+    // U+0F71 begins three contractions of the root, so every one of a run
+    // of them looked for the second point past all the rest
+    EXPECT_LINEAR([](size_t n) { return one_long_sequence(U'a', 0x0F71, n); },
+                  [&root](const string& s) { return root.key(s); });
+    // and n of them before n U+0F72: each takes the next U+0F72, past the
+    // ones taken before it
+    EXPECT_LINEAR([](size_t n) {
+                      std::vector<char32_t> points{U'a'};
+                      points.insert(points.end(), n, char32_t(0x0F71));
+                      points.insert(points.end(), n, char32_t(0x0F72));
+                      return points_text(points);
+                  },
+                  [&root](const string& s) { return root.key(s); });
+    // and with a U+0F74 after them, which no U+0F71 takes (each takes the
+    // nearer U+0F72, S2.1), and under Tibetan's rules, which have the three
+    // contractions too: timed as guards. The 2n U+0F71 below take the n
+    // U+0F72 and then the n U+0F74, and every later one asks about the two
+    // taken stretches in turns, which put out one stretch remembered
+    // each time
+    auto paired_and_one = [](size_t n) {
+        std::vector<char32_t> points{U'a'};
+        points.insert(points.end(), n, char32_t(0x0F71));
+        points.insert(points.end(), n, char32_t(0x0F72));
+        points.push_back(0x0F74);
+        return points_text(points);
+    };
+    EXPECT_LINEAR(paired_and_one, [&root](const string& s) { return root.key(s); });
+    txt::collator tibetan{txt::locale(string("bo"))};
+    EXPECT_LINEAR(paired_and_one, [&tibetan](const string& s) { return tibetan.key(s); });
+    EXPECT_LINEAR([](size_t n) {
+                      std::vector<char32_t> points{U'a'};
+                      points.insert(points.end(), 2 * n, char32_t(0x0F71));
+                      points.insert(points.end(), n, char32_t(0x0F72));
+                      points.insert(points.end(), n, char32_t(0x0F74));
+                      return points_text(points);
+                  },
+                  [&root](const string& s) { return root.key(s); });
+    // and a language's rule that stands apart (Swedish's O with a
+    // circumflex): its first point, then the marks
+    txt::collator swedish{txt::locale(string("sv"))};
+    EXPECT_LINEAR([](size_t n) { return one_long_sequence(U'O', 0x0334, n); },
+                  [&swedish](const string& s) { return swedish.key(s); });
+}
+
+// The elements of a long sequence are those of a short one with the mark's
+// repeated: the window moving down and the S2.1 scans change no answer
+TEST(Collate_Tests, ALongSequenceWeighsAsAShortOne) {
+    for (const char* tag : {"en", "sv", "pl"}) {
+        auto short_one = elements_of(tag, one_long_sequence(U'a', 0x0301, 1));
+        for (size_t n : {31u, 32u, 33u, 64u, 65u, 300u, 5000u}) {
+            auto long_one = elements_of(tag, one_long_sequence(U'a', 0x0301, n));
+            ASSERT_EQ(long_one.size(), short_one.size() + n - 1) << tag << " " << n;
+            for (size_t i = 0; i < long_one.size(); ++i) {
+                EXPECT_TRUE(same_element(long_one[i], short_one[i < short_one.size() ? i : short_one.size() - 1]))
+                    << tag << " " << n << " at " << i;
+            }
+        }
+    }
+    // U+0F71 U+0F72 is a contraction of the root, and the U+0F72 may stand
+    // past any number of U+0F71 (class 129, lower than its 130): one
+    // contraction and the rest of the run as it is, however long. The
+    // U+0F72 is taken once (UCA S2.1.3): it made a contraction with every
+    // U+0F71 of the run before.
+    for (size_t n : {1u, 2u, 40u, 300u}) {
+        std::vector<char32_t> points{U'a'};
+        points.insert(points.end(), n, char32_t(0x0F71));
+        points.push_back(0x0F72);
+        auto with = elements_of("en", points_text(points));
+        auto contracted = elements_of("en", points_text({U'a', 0x0F71, 0x0F72}));
+        auto alone = elements_of("en", points_text({0x0F71}));
+        EXPECT_EQ(with.size(), contracted.size() + (n - 1) * alone.size()) << n;
+        // the count alone is the same either way (a contraction and a
+        // U+0F71 are one element each): past the first, the U+0F71 stand
+        // as themselves
+        if (n > 1 && !alone.empty()) {
+            EXPECT_TRUE(same_element(with[with.size() - 1], alone[alone.size() - 1])) << n;
+        }
+        // n of each: n contractions
+        std::vector<char32_t> pairs{U'a'};
+        pairs.insert(pairs.end(), n, char32_t(0x0F71));
+        pairs.insert(pairs.end(), n, char32_t(0x0F72));
+        auto paired = elements_of("en", points_text(pairs));
+        EXPECT_EQ(paired.size(), 1 + n * (contracted.size() - 1)) << n;
+    }
+}
+
+// Tibetan's rules take a U+0F72 standing apart (S2.1.3) as the root does:
+// U+0F71 U+0F71 U+0F72 U+0F72 is two contractions, the first U+0F71 with
+// the first U+0F72 past the second U+0F71, the second U+0F71 with the other.
+// A rule matched side by side saw the taken U+0F72 next to the second U+0F71,
+// took it again, and left the last U+0F72 to be weighed on its own.
+TEST(Collate_Tests, ALanguageRuleTakesNoMarkTakenBefore) {
+    auto pair = elements_of("bo", points_text({0x0F71, 0x0F72}));
+    auto two = elements_of("bo", points_text({0x0F71, 0x0F71, 0x0F72, 0x0F72}));
+    ASSERT_EQ(two.size(), 2 * pair.size());
+    for (size_t i = 0; i < two.size(); ++i) {
+        EXPECT_TRUE(same_element(two[i], pair[i % pair.size()])) << i;
+    }
+    // and the root's contraction the same way
+    auto root_pair = elements_of("en", points_text({0x0F71, 0x0F72}));
+    auto root_two = elements_of("en", points_text({0x0F71, 0x0F71, 0x0F72, 0x0F72}));
+    ASSERT_EQ(root_two.size(), 2 * root_pair.size());
+    for (size_t i = 0; i < root_two.size(); ++i) {
+        EXPECT_TRUE(same_element(root_two[i], root_pair[i % root_pair.size()])) << i;
+    }
+}
+
+// S2.1: the longest match standing together first, the marks further off in
+// the order of the text after it. U+0F71 U+0F72 U+0F74 is the contraction of
+// U+0F71 and U+0F72, then U+0F74 alone (there is no U+0F71 U+0F72 U+0F74),
+// as ICU 78 weighs it; picking the row whose point stood furthest made it
+// U+0F71+U+0F74 and U+0F72 alone.
+TEST(Collate_Tests, TheContractionStandingTogetherComesFirst) {
+    auto weighed = elements_of("en", points_text({0x0F71, 0x0F72, 0x0F74}));
+    auto pair = elements_of("en", points_text({0x0F71, 0x0F72}));
+    auto mark = elements_of("en", points_text({0x0F74}));
+    ASSERT_EQ(weighed.size(), pair.size() + mark.size());
+    for (size_t i = 0; i < weighed.size(); ++i) {
+        EXPECT_TRUE(same_element(weighed[i], i < pair.size() ? pair[i] : mark[i - pair.size()])) << i;
+    }
+    // and of two standing apart the nearer, as ICU: U+0F71 U+0F71 U+0F72
+    // U+0F74 is U+0F71+U+0F72, then U+0F71+U+0F74 (the first U+0F71 took
+    // the U+0F74, the second the U+0F72, before)
+    auto twice = elements_of("en", points_text({0x0F71, 0x0F71, 0x0F72, 0x0F74}));
+    auto pair74 = elements_of("en", points_text({0x0F71, 0x0F74}));
+    ASSERT_EQ(twice.size(), pair.size() + pair74.size());
+    for (size_t i = 0; i < twice.size(); ++i) {
+        EXPECT_TRUE(same_element(twice[i], i < pair.size() ? pair[i] : pair74[i - pair.size()])) << i;
+    }
+}
+
+// Swedish weighs O and U+0302 standing apart past marks of a lower class as
+// one letter, and took the U+0302 by its place in the window — in a byte,
+// which past 255 marks took a U+0334 instead and left the U+0302 to be
+// weighed again on its own. The last element is the last U+0334's, however
+// many there are.
+TEST(Collate_Tests, ALanguageRuleTakesItsMarkPastTwoHundredAndFiftyFive) {
+    auto one = elements_of("sv", points_text({U'O', 0x0334, 0x0302}));
+    ASSERT_GE(one.size(), 2u);
+    for (size_t n : {1u, 254u, 255u, 256u, 300u, 1000u}) {
+        std::vector<char32_t> points{U'O'};
+        points.insert(points.end(), n, char32_t(0x0334));
+        points.push_back(0x0302);
+        auto many = elements_of("sv", points_text(points));
+        ASSERT_EQ(many.size(), one.size() + n - 1) << n;
+        EXPECT_TRUE(same_element(many[0], one[0])) << n;                           // the rule's letter
+        EXPECT_TRUE(same_element(many[many.size() - 1], one[one.size() - 1])) << n;   // a U+0334, not the U+0302
+        // and the composed form is the same text
+        std::vector<char32_t> composed{0x00D4};
+        composed.insert(composed.end(), n, char32_t(0x0334));
+        txt::collator swedish{txt::locale(string("sv"))};
+        EXPECT_EQ(swedish.compare(points_text(points), points_text(composed)), 0) << n;
+    }
+}
+
+TEST(Collate_Tests, SearchPositionsPastFourGigabytes) {
+    using txt::detail::Placed;
+    static_assert(sizeof(Placed) == 16);
+    const size_t far = size_t(5) << 30;                            // 5 GB
+    Placed p = Placed::of(txt::detail::Element{1, 2, 3}, far + 7, far + 11, 7);
+    EXPECT_EQ(p.from(), far + 7);
+    EXPECT_EQ(p.size(), 4u);
+    EXPECT_EQ(p.flags(), 7u);
+    EXPECT_EQ(p.element.primary, 1u);
+    Placed q = Placed::of(txt::detail::Element{}, (size_t(1) << 40) - 1, (size_t(1) << 40) - 1, 0);
+    EXPECT_EQ(q.from(), (size_t(1) << 40) - 1);
+    EXPECT_EQ(q.size(), 0u);
+    EXPECT_EQ(q.flags(), 0u);
+    // the largest size kept in the element, and the first one the table keeps
+    Placed r = Placed::of(txt::detail::Element{}, 3, 3 + Placed::LongSize - 1, 2);
+    EXPECT_EQ(r.size(), Placed::LongSize - 1);
+    EXPECT_EQ(r.flags(), 2u);
+    EXPECT_EQ(Placed::of(txt::detail::Element{}, 3, 3 + Placed::LongSize, 2).size(), Placed::LongSize);
+}
+
+// A combining sequence of 2 MiB and more keeps its end in the text's table
+// of long ones (close-txt T12): a run of 3 MiB of digits weighed as one
+// number is found whole, its end where the run ends, in a kept text and in
+// a text weighed for one call
+TEST(Collate_Tests, SearchEndOfALongSequence) {
+    txt::collator numeric{txt::locale(string("en")), {.numeric = true}};
+    const std::string run = "x" + std::string(size_t(3) << 20, '7') + " y";
+    const string text(run);
+    const string number(std::string_view(run).substr(1, size_t(3) << 20));
+    auto m = numeric.find(text, number);
+    ASSERT_TRUE(m.has_value());
+    EXPECT_EQ(m->at, 1u);
+    EXPECT_EQ(m->size, size_t(3) << 20);
+    txt::collated_text kept(numeric, text);
+    auto k = kept.find(number);
+    ASSERT_TRUE(k.has_value());
+    EXPECT_EQ(k->at, 1u);
+    EXPECT_EQ(k->size, size_t(3) << 20);
+    auto y = numeric.find(text, string("y"));
+    ASSERT_TRUE(y.has_value());
+    EXPECT_EQ(y->at, run.size() - 1);
+    EXPECT_EQ(y->size, 1u);
+}
+
+//------------------------------------------------------------------------------
+// perf-txt 2026-10-18: a collator whose language moves no script, writes no
+// mark of the fourth level, weighs nothing by the letter before and orders
+// no ideographs of its own walks without asking about any of that (Rich
+// false, collate.h's band_case): its elements and every weight read of them
+// are the full walk's, under every option
+//------------------------------------------------------------------------------
+TEST(Collate_Tests, TheWalkWithoutALanguagesExtrasIsTheFullOne) {
+    const char32_t points[] = {U'a', U'Z', U'e', 0x00E9, 0x0301, 0x0327, U'-', U' ', U'1', U'0', U'9', 0x0141, 0x0142,
+                               0x017C, U'c', U'h', 0x00C5, U'.', 0x01C5, 0x24B6, 0x3042, 0x30A2, 0x30FC, 0x4E00,
+                               0x0410, 0xAC00, 0xFFFE, 0x0F71};
+    std::mt19937 rng(20261018);
+    size_t elements = 0;
+    for (const char* tag : {"", "pl", "fr-CA", "da", "cs", "de", "es", "sv", "fi", "tr"}) {
+        const txt::detail::Tailoring* t = *tag ? txt::detail::tailoring_of(txt::locale(string(tag))) : nullptr;
+        if (t) {
+            ASSERT_TRUE(!t->reorder && !t->han && !t->contexts && !(t->flags & txt::detail::TailoringQuaternary)) << tag;
+        }
+        for (int mask = 0; mask < 32; ++mask) {
+            txt::detail::Shape how{.numeric = bool(mask & 1), .shifted = bool(mask & 2), .case_level = bool(mask & 4),
+                                   .upper_first = bool(mask & 8), .backwards = bool(mask & 16)};
+            how.cased = how.case_level || how.upper_first;   // as the collator settles it
+            for (int round = 0; round < 60; ++round) {
+                std::vector<char32_t> chosen;
+                for (size_t k = 0, n = 1 + rng() % 12; k < n; ++k) {
+                    chosen.push_back(points[rng() % std::size(points)]);
+                }
+                string text = points_text(chosen);
+                CollationElements full, lean;
+                txt::detail::collation_elements<false, true>(full, text, t, how);
+                txt::detail::collation_elements<false, false>(lean, text, t, how);
+                ASSERT_EQ(full.size(), lean.size()) << tag << " " << mask;
+                for (size_t i = 0; i < full.size(); ++i) {
+                    const auto& e = full[i];
+                    ASSERT_TRUE(same_element(e, lean[i])) << tag << " " << mask << " " << i;
+                    ASSERT_EQ((txt::detail::tertiary_of<false, true>(e)), (txt::detail::tertiary_of<false, false>(e)));
+                    ASSERT_EQ(txt::detail::case_of<true>(e), txt::detail::case_of<false>(e));
+                    ASSERT_EQ(txt::detail::quaternary_of<true>(e), txt::detail::quaternary_of<false>(e));
+                }
+                elements += full.size();
+            }
+        }
+    }
+    EXPECT_GT(elements, 10000u);
+}
+
+// DESIGN 813: a search walks so too (collate_state.h, _places_as and _match_as
+// of Rich false): the places of the lean walk — each element with the bytes it
+// came from and whether it heads a sequence, begins or ends a letter — are the
+// full walk's, and a search through the public API finds what the textbook
+// answer says
+TEST(Collate_Tests, TheSearchWalkWithoutALanguagesExtrasIsTheFullOne) {
+    const char32_t points[] = {U'a', U'Z', U'e', 0x00E9, 0x0301, 0x0327, U'-', U' ', U'1', U'0', U'9', 0x0141, 0x0142,
+                               0x017C, U'c', U'h', 0x00C5, U'.', 0x01C5, 0x24B6, 0x3042, 0x30A2, 0x30FC, 0x4E00,
+                               0x0410, 0xAC00, 0xFFFE, 0x0F71};
+    std::mt19937 rng(20261029);
+    size_t elements = 0;
+    for (const char* tag : {"", "pl", "fr-CA", "da", "cs", "de", "es", "sv", "fi", "tr"}) {
+        const txt::detail::Tailoring* t = *tag ? txt::detail::tailoring_of(txt::locale(string(tag))) : nullptr;
+        if (t) {
+            ASSERT_TRUE(!t->reorder && !t->han && !t->contexts && !(t->flags & txt::detail::TailoringQuaternary)) << tag;
+        }
+        for (int mask = 0; mask < 32; ++mask) {
+            txt::detail::Shape how{.numeric = bool(mask & 1), .shifted = bool(mask & 2), .case_level = bool(mask & 4),
+                                   .upper_first = bool(mask & 8), .backwards = bool(mask & 16)};
+            how.cased = how.case_level || how.upper_first;
+            for (int round = 0; round < 30; ++round) {
+                std::vector<char32_t> chosen;
+                for (size_t k = 0, n = 1 + rng() % 12; k < n; ++k) {
+                    chosen.push_back(points[rng() % std::size(points)]);
+                }
+                string text = points_text(chosen);
+                txt::detail::ElementStream<true, false, true> full(text.as_string_view(), t, how);
+                txt::detail::ElementStream<true, false, false> lean(text.as_string_view(), t, how);
+                txt::detail::Element a, b;
+                for (;;) {
+                    bool more = full.next(a);
+                    ASSERT_EQ(more, lean.next(b)) << tag << " " << mask;
+                    if (!more) {
+                        break;
+                    }
+                    ASSERT_TRUE(same_element(a, b)) << tag << " " << mask;
+                    ASSERT_EQ(full.from(), lean.from()) << tag << " " << mask;
+                    ASSERT_EQ(full.upto(), lean.upto()) << tag << " " << mask;
+                    ASSERT_EQ(full.heads_sequence(), lean.heads_sequence()) << tag << " " << mask;
+                    ASSERT_EQ(full.first_of_letter(), lean.first_of_letter()) << tag << " " << mask;
+                    ASSERT_EQ(full.last_of_letter(), lean.last_of_letter()) << tag << " " << mask;
+                    ++elements;
+                }
+            }
+        }
+    }
+    EXPECT_GT(elements, 10000u);
+    // through the public API, which takes the lean walk for the root and
+    // Polish (the full one, of Chinese and Korean, CollateCjk_Tests): the
+    // matches of a primary search, expected values by hand (the bytes of each
+    // occurrence; the accent and the case are no difference at the first level)
+    txt::collator root{txt::collator::options{.strength = txt::strength::primary}};
+    string text("Ala ma KOTA, kota i kóta");
+    std::vector<size_t> at;
+    for (auto hit = root.find(text, string("kota")); hit; hit = root.find(text, string("kota"), hit->at + hit->size)) {
+        at.push_back(hit->at);
+    }
+    EXPECT_EQ(at, (std::vector<size_t>{7, 13, 20}));
+    txt::collator pl(string("pl"), txt::strength::primary);
+    EXPECT_FALSE(pl.contains(string("kóta"), string("kota")));   // CLDR pl: &O<ó, a letter of its own
+    EXPECT_TRUE(root.contains(string("kóta"), string("kota")));  // the root: ó is o and an accent
+    txt::collator ja(string("ja"), txt::strength::primary);
+    EXPECT_TRUE(ja.contains(string("カタカナ"), string("かたかな")));   // kana of either kind: one at the first level
 }

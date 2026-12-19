@@ -22,7 +22,8 @@
 // the representation, never empty; parse_content_range of the bytes:
 // first <= last < size. Built with libFuzzer (tests/fuzz/run.sh
 // tests/net/http/fuzz/serve_content_fuzz.cpp) or the library's own driver.
-#include "sgcl/net/http/http.h"
+#include <sgcl/net/http/http.h>
+#include <src/net/http/detail/content.h>
 
 #include <algorithm>
 #include <cstdint>

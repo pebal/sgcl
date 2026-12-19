@@ -3,11 +3,11 @@
 # sgcl::txt::is_normalized
 
 ```cpp
-#include "sgcl/txt/normalize.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/normalize.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     template<class Form>
-    bool is_normalized(const string& text, Form form);
+    bool is_normalized(string_view text, Form form);
 }
 ```
 
@@ -40,8 +40,8 @@ Linear in the length of the text.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

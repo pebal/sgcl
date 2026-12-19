@@ -3,14 +3,17 @@
 # sgcl::time::error
 
 ```cpp
-#include "sgcl/time/error.h"   // or "sgcl/time.h"
+#include <sgcl/time/error.h>   // or <sgcl/time.h>
 
 namespace sgcl::time {
-    class error;
+    class error {
+    public:
+        using families = sgcl::families<sgcl::family::error>;
+    };
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::time::error` is why a text is not a date or a time, or a file not a time zone: a sentence and the byte of the
 text or of the file the reading stopped on. It is the one type of error of the whole module.
@@ -27,6 +30,9 @@ its `what()` the error's [message](message.md). What else in the module throws, 
 
 ## Rules
 
+- Declares [family::error](../../core/family/error.md), the family of the library's errors: a function over any of them,
+  `const req::declares<family::error> auto&`, takes it, and the text they share is the error's own
+  [message](message.md).
 - An error is two words, the sentence (a [string](../../core/string/README.md)) and the offset.
 - The sentences are the library's, one per refusal: `"a month from 01 to 12 expected"`,
   `"unknown time zone \"Europe/Warsw\""`, `"TZif: the header is cut short"`. The offset is the byte where the
@@ -51,8 +57,8 @@ its `what()` the error's [message](message.md). What else in the module throws, 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/time.h"
+#include <sgcl/io.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 
@@ -78,3 +84,4 @@ Output:
   it
 - [expected](../../core/expected/README.md): the value or the error
 - [sgcl::time](../README.md)
+- [family::error](../../core/family/error.md): the family of the library's errors, taken by `const req::declares<family::error> auto&`

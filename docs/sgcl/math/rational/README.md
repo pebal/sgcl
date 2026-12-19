@@ -3,14 +3,14 @@
 # sgcl::math::rational
 
 ```cpp
-#include "sgcl/math/rational.h"   // or "sgcl/math.h"
+#include <sgcl/math/rational.h>   // or <sgcl/math.h>
 
 namespace sgcl::math {
     class rational;
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::math::rational` is a fraction of two [big_integer](../big_integer/README.md)s, always in lowest terms: what Go's `math/big.Rat`
 is, with the manners of a number. The arithmetic is exact — a third three times is one, and no sum of fractions ever
@@ -117,9 +117,9 @@ rounded away; where a bound on the size is wanted, round with [to_decimal](to_de
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 using namespace sgcl;
 

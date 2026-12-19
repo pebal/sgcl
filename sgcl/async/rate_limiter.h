@@ -5,28 +5,29 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/aliases.h"
-#include "../core/atomic.h"
-#include "../core/clock.h"
-#include "../core/detail/backoff.h"
-#include "../core/expected.h"
-#include "../core/make_tracked.h"
-#include "../core/string.h"
-#include "../core/tracked_ptr.h"
-#include "coroutine.h"
-#include "operation.h"
-#include "select.h"
-#include "stop_token.h"
-#include "timer.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API, SGCL_TYPE_VISIBLE
+
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/clock.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/duration.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/core/family.h>
+#include <sgcl/core/string.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/async/coroutine.h>
+#include <sgcl/async/operation.h>
+#include <sgcl/async/stop_token.h>
 
 #include <atomic>
-#include <cmath>
+#include <chrono>
+#include <coroutine>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
-#include <thread>
 #include <utility>
 
-namespace sgcl::async {
+namespace sgcl::inline v1::async {
     namespace detail { using namespace sgcl::detail; }
     // A token bucket, Go's golang.org/x/time/rate.Limiter: `burst` tokens,
     // refilled at `limit` a second, an event taking one (or n). allow()
@@ -55,8 +56,9 @@ namespace sgcl::async {
     // the publication (a few instructions away) and goes on in the new
     // epoch. A limit of inf is a mode with no word at all; a limit of zero
     // (or less, or NaN) a count of the tokens left, which nothing refills.
-    class rate_error {
+    class SGCL_TYPE_VISIBLE rate_error {
     public:
+        using families = sgcl::families<sgcl::family::error>;
         enum class reason : uint8_t {
             stopped,    // the token was stopped, before the wait or during it
             deadline,   // the tokens come after the token's deadline, never (a limit of zero), or further than the limiter counts
@@ -71,14 +73,7 @@ namespace sgcl::async {
             return _reason;
         }
 
-        SGCL_INLINE_HOT string message() const noexcept {
-            switch (_reason) {
-                case reason::stopped: return "stopped";
-                case reason::deadline: return "the tokens would come after the deadline";
-                case reason::burst: return "more tokens than the burst";
-            }
-            return "stopped";
-        }
+        SGCL_API string message() const noexcept;
 
         friend bool operator==(const rate_error&, const rate_error&) noexcept = default;
 
@@ -146,53 +141,10 @@ namespace sgcl::async {
             }
 
             // The tokens at now, given the word w (not frozen)
-            double tokens(int64_t w, int64_t now_t) const noexcept {
-                switch (mode) {
-                    case RateMode::unlimited: return (double)burst;
-                    case RateMode::zero: return (double)w;
-                    case RateMode::finite: break;
-                }
-                return (double)(now_t + capacity - (w > now_t ? w : now_t)) / (double)interval;
-            }
+            SGCL_API double tokens(int64_t w, int64_t now_t) const noexcept;
 
             // A new epoch at `now` with the given constants and `tokens`
-            static tracked_ptr<RateEpoch> make(double limit, size_t burst, time_point now, double tokens) {
-                tracked_ptr<RateEpoch> e = make_tracked<RateEpoch>();
-                e->limit = limit;
-                e->burst = burst;
-                e->base = ns_of(now);
-                if (std::isinf(limit) && limit > 0) {
-                    e->mode = RateMode::unlimited;
-                    e->horizon = std::numeric_limits<int64_t>::max();
-                    return e;
-                }
-                if (!(limit > 0)) {   // zero, less, NaN: the burst once, never refilled
-                    e->mode = RateMode::zero;
-                    e->horizon = std::numeric_limits<int64_t>::max();
-                    double k = std::floor(tokens);
-                    e->word.store(k >= 9e18 ? std::numeric_limits<int64_t>::max() / 2 : k <= -9e18 ? -std::numeric_limits<int64_t>::max() / 2 : (int64_t)k, std::memory_order_relaxed);
-                    return e;
-                }
-                // the finest tick under which burst*T fits; whole nanoseconds at the least
-                double t_ns = 1e9 / limit;
-                int up = 10;
-                for (; up > 0; --up) {
-                    double t = t_ns * (double)(int64_t(1) << up);
-                    if (t * (double)burst <= (double)RateCapacityMax && t <= (double)RateCapacityMax) {
-                        break;
-                    }
-                }
-                double t = t_ns * (double)(int64_t(1) << up);
-                e->up = up;
-                e->interval = t >= (double)RateCapacityMax ? RateCapacityMax : t < 1 ? 1 : (int64_t)std::llround(t);
-                double cap = (double)e->interval * (double)burst;
-                e->capacity = cap >= (double)RateCapacityMax ? RateCapacityMax : (int64_t)cap;
-                e->horizon = RateNowMax >> up;
-                // tat = burst*T - tokens*T (now is tick 0): a full bucket at or below 0
-                double w = (double)e->capacity - tokens * (double)e->interval;
-                e->word.store(w >= (double)RateFar ? RateFar : w <= -(double)RateFar ? -RateFar : (int64_t)std::llround(w), std::memory_order_relaxed);
-                return e;
-            }
+            SGCL_API static tracked_ptr<RateEpoch> make(double limit, size_t burst, time_point now, double tokens);
         };
 
         // What a reservation took: the epoch, the word it left (end), the
@@ -209,161 +161,7 @@ namespace sgcl::async {
         // or the epoch is frozen or past its horizon
         enum class RateTry : uint8_t { taken, refused, burst, renew };
 
-        struct RateState {
-            atomic<tracked_ptr<RateEpoch>> epoch;
-            std::atomic<bool> changing{false};   // one change of epoch at a time
-
-            SGCL_INLINE_HOT tracked_ptr<RateEpoch> current() const noexcept {
-                return epoch.load(std::memory_order_acquire);
-            }
-
-            // The tokens of a reservation in epoch e: taken when they come
-            // within max_wait ticks of now, else nothing changed
-            static RateTry take(RateEpoch& e, size_t n, int64_t now_t, int64_t max_wait, int64_t& end, int64_t& need) noexcept {
-                switch (e.mode) {
-                    case RateMode::unlimited:
-                        end = now_t;
-                        need = 0;
-                        return RateTry::taken;
-                    case RateMode::zero: {
-                        if (n > (size_t)std::numeric_limits<int64_t>::max()) {
-                            return RateTry::refused;
-                        }
-                        int64_t w = e.word.load(std::memory_order_relaxed);
-                        for (;;) {
-                            if (w == RateFrozen) {
-                                return RateTry::renew;
-                            }
-                            if (w < (int64_t)n) {
-                                return RateTry::refused;
-                            }
-                            if (e.word.compare_exchange_weak(w, w - (int64_t)n, std::memory_order_relaxed)) {
-                                end = now_t;
-                                need = 0;
-                                return RateTry::taken;
-                            }
-                        }
-                    }
-                    case RateMode::finite:
-                        break;
-                }
-                int64_t k = e.need(n);
-                if (k < 0) {
-                    return RateTry::burst;
-                }
-                int64_t w = e.word.load(std::memory_order_relaxed);
-                Backoff<> backoff;   // after a lost exchange, as at every contended word of the module: 8 threads on one bucket 405 ns a call without it, 25 with it
-                for (;;) {
-                    if (w == RateFrozen) {
-                        return RateTry::renew;
-                    }
-                    int64_t nw = (w > now_t ? w : now_t) + k;
-                    if (nw - now_t - e.capacity > max_wait || nw > RateFar) {
-                        return RateTry::refused;
-                    }
-                    if (e.word.compare_exchange_weak(w, nw, std::memory_order_relaxed)) {
-                        end = nw;
-                        need = k;
-                        return RateTry::taken;
-                    }
-                    backoff();
-                }
-            }
-
-            // A new epoch in place of e: the constants changed (the
-            // limit, the burst) or the same ones from a new base. The word
-            // of e frozen with a compare-exchange, the tokens it held at
-            // now carried over, the new epoch published. One change at a
-            // time; another caller's change of the same epoch done first
-            // makes this one a change of the epoch it published
-            template<class F>
-            void change(F constants) {
-                while (changing.exchange(true, std::memory_order_acquire)) {
-                    std::this_thread::yield();
-                }
-                tracked_ptr<RateEpoch> e = current();
-                time_point now = clock::now();
-                int64_t w = e->word.load(std::memory_order_relaxed);
-                while (!e->word.compare_exchange_weak(w, RateFrozen, std::memory_order_relaxed)) {
-                }
-                int64_t ns = RateEpoch::ns_of(now) - e->base;
-                int64_t now_t = ns <= 0 ? 0 : ns > e->horizon ? RateNowMax : ns << e->up;
-                double tokens = e->tokens(w, now_t);
-                double limit = e->limit;
-                size_t burst = e->burst;
-                constants(limit, burst);
-                if (tokens > (double)burst) {   // the new burst caps them, a count of zero mode's too
-                    tokens = (double)burst;
-                }
-                epoch.store(RateEpoch::make(limit, burst, now, tokens), std::memory_order_release);
-                changing.store(false, std::memory_order_release);
-            }
-
-            // An epoch met frozen or past its horizon: renewed by this
-            // caller unless another one is at it, then the new one read
-            void renew(const tracked_ptr<RateEpoch>& e) {
-                if (e->word.load(std::memory_order_relaxed) == RateFrozen) {
-                    while (current() == e) {   // its change is a few instructions from the publication
-                        std::this_thread::yield();
-                    }
-                    return;
-                }
-                change([](double&, size_t&) {});
-            }
-
-            // The reservation of n at now, renewing the epoch as needed
-            RateTry reserve(size_t n, time_point now, duration max_wait, RateTaken& r) {
-                for (;;) {
-                    tracked_ptr<RateEpoch> e = current();
-                    int64_t now_t = e->ticks(now);
-                    RateTry t = RateTry::renew;
-                    if (now_t >= 0) {
-                        int64_t wait_ns = max_wait.nanoseconds();
-                        int64_t wait_t = wait_ns <= 0 ? 0 : wait_ns >= (RateFar >> e->up) ? RateFar : wait_ns << e->up;
-                        t = take(*e, n, now_t, wait_t, r.end, r.need);
-                    }
-                    if (t == RateTry::renew) {
-                        renew(e);
-                        continue;
-                    }
-                    if (t == RateTry::taken) {
-                        r.ok = true;
-                        r.act = e->mode == RateMode::finite && r.end - e->capacity > now_t ? e->at(r.end - e->capacity) : now;
-                        r.epoch = std::move(e);
-                    }
-                    return t;
-                }
-            }
-
-            // The tokens of a reservation given back, by Go's rule: the
-            // ones a later reservation has not counted on, and only before
-            // the reservation's time; nothing once its epoch is replaced
-            static void cancel(RateTaken& r) noexcept {
-                if (!r.ok || r.need == 0 || !r.epoch || r.epoch->mode != RateMode::finite) {
-                    r.ok = false;
-                    return;
-                }
-                r.ok = false;
-                if (clock::now() >= r.act) {
-                    return;
-                }
-                RateEpoch& e = *r.epoch;
-                int64_t w = e.word.load(std::memory_order_relaxed);
-                for (;;) {
-                    if (w == RateFrozen) {
-                        return;
-                    }
-                    int64_t later = w - r.end;
-                    int64_t restore = r.need - (later > 0 ? later : 0);
-                    if (restore <= 0) {
-                        return;
-                    }
-                    if (e.word.compare_exchange_weak(w, w - restore, std::memory_order_relaxed)) {
-                        return;
-                    }
-                }
-            }
-        };
+        struct RateState;   // src/async/rate_limiter_state.h (the library's alone)
 
         struct RateAccess;
     }
@@ -422,9 +220,7 @@ namespace sgcl::async {
             // The tokens given back, as Go gives them: those no later
             // reservation has counted on, and none once the time has come
             // or the limit has changed. A second cancel does nothing
-            SGCL_INLINE_HOT void cancel() noexcept {
-                detail::RateState::cancel(_r);
-            }
+            SGCL_API void cancel() noexcept;
 
         private:
             friend class rate_limiter;
@@ -436,10 +232,7 @@ namespace sgcl::async {
         // A bucket of `burst` tokens, full, refilled at `per_second`;
         // rate_limiter::inf allows everything, zero (or less) the burst
         // once
-        rate_limiter(double per_second, size_t burst)
-        : _s(make_tracked<detail::RateState>()) {
-            _s->epoch.store(detail::RateEpoch::make(per_second, burst, clock::now(), (double)burst));
-        }
+        SGCL_API rate_limiter(double per_second, size_t burst);
 
         // One token every `interval` (Go's rate.Every): zero or less is
         // inf
@@ -448,23 +241,7 @@ namespace sgcl::async {
         }
 
         // n tokens now, or false and nothing taken: one compare-exchange
-        SGCL_INLINE_HOT bool allow(size_t n = 1) noexcept {
-            time_point now = clock::now();
-            for (;;) {
-                tracked_ptr<detail::RateEpoch> e = _s->current();
-                int64_t now_t = e->ticks(now);
-                if (now_t >= 0) [[likely]] {
-                    int64_t end, need;
-                    switch (detail::RateState::take(*e, n, now_t, 0, end, need)) {
-                        case detail::RateTry::taken: return true;
-                        case detail::RateTry::refused:
-                        case detail::RateTry::burst: return false;
-                        case detail::RateTry::renew: break;
-                    }
-                }
-                _renew(e);
-            }
-        }
+        SGCL_API bool allow(size_t n = 1) noexcept;
 
         // n tokens taken now for the time they come: the reservation says
         // when that is, ok() false (nothing taken) for more than the
@@ -494,48 +271,23 @@ namespace sgcl::async {
 
         // A new limit, the tokens of now kept; waits already reserved keep
         // their times
-        void set_limit(double per_second) {
-            _s->change([per_second](double& limit, size_t&) { limit = per_second; });
-        }
+        SGCL_API void set_limit(double per_second);
 
         void set_limit(duration interval) {
             set_limit(_per_second(interval));
         }
 
         // A new burst, the tokens of now kept up to it
-        void set_burst(size_t burst) {
-            _s->change([burst](double&, size_t& b) { b = burst; });
-        }
+        SGCL_API void set_burst(size_t burst);
 
         // Tokens a second: inf, or 0 for a bucket never refilled
-        SGCL_INLINE_HOT double limit() const noexcept {
-            double l = _s->current()->limit;
-            return l > 0 ? l : 0;
-        }
+        SGCL_API double limit() const noexcept;
 
-        SGCL_INLINE_HOT size_t burst() const noexcept {
-            return _s->current()->burst;
-        }
+        SGCL_API size_t burst() const noexcept;
 
         // The tokens now, fractional; negative while reservations are
         // ahead of the refill
-        double tokens() const noexcept {
-            time_point now = clock::now();
-            for (;;) {
-                tracked_ptr<detail::RateEpoch> e = _s->current();
-                int64_t w = e->word.load(std::memory_order_relaxed);
-                if (w == detail::RateFrozen) {
-                    std::this_thread::yield();
-                    continue;
-                }
-                int64_t now_t = e->ticks(now);
-                if (now_t < 0) {
-                    now_t = detail::RateNowMax;
-                }
-                double k = e->tokens(w, now_t);
-                return k > (double)e->burst ? (double)e->burst : k;
-            }
-        }
+        SGCL_API double tokens() const noexcept;
 
         SGCL_INLINE_HOT friend bool operator==(const rate_limiter& a, const rate_limiter& b) noexcept {
             return a._s == b._s;
@@ -548,15 +300,7 @@ namespace sgcl::async {
             return interval <= duration::zero() ? inf : 1e9 / (double)interval.nanoseconds();
         }
 
-        // renew is not noexcept-safe only through make_tracked, which ends
-        // the program rather than throw (the collector's limit)
-        SGCL_INLINE_HOT void _renew(const tracked_ptr<detail::RateEpoch>& e) noexcept {
-            _s->renew(e);
-        }
-
-        SGCL_INLINE_HOT detail::RateTry _reserve(size_t n, time_point now, duration max_wait, detail::RateTaken& r) const noexcept {
-            return _s->reserve(n, now, max_wait, r);
-        }
+        SGCL_API detail::RateTry _reserve(size_t n, time_point now, duration max_wait, detail::RateTaken& r) const noexcept;
 
         // The wait of acquire(): the reservation in await_ready (no frame for
         // tokens that are there, or a wait that fails), a task of its own
@@ -581,7 +325,7 @@ namespace sgcl::async {
             }
 
             template<class P>
-            SGCL_INLINE_HOT bool await_suspend(std::coroutine_handle<P> h) {
+            SGCL_INLINE_HOT std::coroutine_handle<> await_suspend(std::coroutine_handle<P> h) {   // the task's own: it may start by a transfer (coroutine.h: task::awaiter)
                 return _slow->operator co_await().await_suspend(h);
             }
 
@@ -593,63 +337,14 @@ namespace sgcl::async {
             }
 
             // The thread's wait
-            static result_type block(const tracked_ptr<detail::RateState>& s, size_t n, const stop_token& stop) {
-                reservation r;
-                result_type result;
-                if (_start(s, n, stop, r, result)) {
-                    return result;
-                }
-                if (!stop.stop_possible()) {
-                    sleep_until(r.time()).wait();
-                    return {};
-                }
-                if (select(timeout(r.time(), [] {}), stop.on_stop([] {})).wait() == 1) {
-                    r.cancel();
-                    return unexpected(rate_error(rate_error::reason::stopped));
-                }
-                return {};
-            }
+            SGCL_API static result_type block(const tracked_ptr<detail::RateState>& s, size_t n, const stop_token& stop);
 
         private:
             // The reservation, and true when the wait is over without a
             // sleep: the tokens there, or a failure in `result`
-            static bool _start(const tracked_ptr<detail::RateState>& s, size_t n, const stop_token& stop, reservation& r, result_type& result) {
-                duration max_wait = duration::max();
-                time_point now = clock::now();
-                if (stop.stop_possible()) {
-                    if (stop.stop_requested()) {
-                        result = unexpected(rate_error(rate_error::reason::stopped));
-                        return true;
-                    }
-                    time_point d = detail::StopAccess::deadline(stop);
-                    if (d != time_point::max()) {
-                        max_wait = d > now ? duration(d - now) : duration::zero();
-                    }
-                }
-                switch (s->reserve(n, now, max_wait, r._r)) {
-                    case detail::RateTry::taken:
-                        break;
-                    case detail::RateTry::burst:
-                        result = unexpected(rate_error(rate_error::reason::burst));
-                        return true;
-                    default:
-                        result = unexpected(rate_error(rate_error::reason::deadline));
-                        return true;
-                }
-                return r.time() <= now;
-            }
+            SGCL_API static bool _start(const tracked_ptr<detail::RateState>& s, size_t n, const stop_token& stop, reservation& r, result_type& result);
 
-            static task<result_type> _sleep(reservation r, stop_token stop) {
-                if (!stop.stop_possible()) {
-                    co_await sleep_until(r.time());
-                    co_return result_type();
-                }
-                if (co_await select(timeout(r.time(), [] {}), stop.on_stop([] {})) == 1) {
-                    r.cancel();
-                    co_return unexpected(rate_error(rate_error::reason::stopped));
-                }
-                co_return result_type();
-            }
+            SGCL_API static task<result_type> _sleep(reservation r, stop_token stop);
 
             tracked_ptr<detail::RateState> _s;
             size_t _n;

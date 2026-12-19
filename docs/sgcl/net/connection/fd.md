@@ -3,7 +3,7 @@
 # sgcl::net::connection::fd
 
 ```cpp
-int fd() const noexcept;
+int fd() const;
 ```
 
 The socket's descriptor, for a call of the system the library does not make: a socket passed to another process
@@ -25,13 +25,13 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -40,9 +40,9 @@ int main() {
     net::connection c = net::unix_domain::connect("fd.sock");
     println("{}", c.fd() >= 0);
     println("{}", net::connection::in_memory().first.fd());
-    c.close();
+    if (auto done = c.close(); !done) println("{}", done.error().message());
     println("{}", c.fd());
-    l.close();
+    if (auto done = l.close(); !done) println("{}", done.error().message());
 }
 ```
 

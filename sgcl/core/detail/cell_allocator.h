@@ -5,12 +5,19 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../make_tracked.h"
-#include "cell_block.h"
-#include "page.h"
-#include "pointer.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
 
-namespace sgcl::detail {
+#include <sgcl/core/detail/cell_block.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/page.h>
+#include <sgcl/core/detail/pointer.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/detail/types.h>
+
+#include <cassert>
+#include <cstddef>
+
+namespace sgcl::inline v1::detail {
     // The thread's source of cells for the root_ptrs (root_ptr.h), the
     // roots in unmanaged memory (cell_block.h): a block of a cache line
     // of slots, handed out in order, each zeroed as it goes. The block is
@@ -23,6 +30,19 @@ namespace sgcl::detail {
     // and a block is held by nothing but its slots. take() is called on a
     // registered thread (root_ptr registers it first).
     struct CellAllocator {
+        // ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+        static void _abi_layout() noexcept {
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Winvalid-offsetof"
+            static_assert(sizeof(CellAllocator) == 16);
+            static_assert(alignof(CellAllocator) == 8);
+            static_assert(offsetof(CellAllocator, block) == 0);
+            static_assert(offsetof(CellAllocator, index) == 8);
+#pragma GCC diagnostic pop
+        }
+#endif
+        // ABI layout end
         CellBlock* block = nullptr;
         unsigned index = 0;
 
@@ -32,18 +52,7 @@ namespace sgcl::detail {
 
         // The next cell of the block, zeroed, a block made when there is
         // none; the block let go of after its last cell
-        Pointer* take() noexcept {
-            if (!block) [[unlikely]] {
-                block = make_tracked<CellBlock>().release();
-                index = 0;
-            }
-            auto slot = (Pointer*)&block->slots[index];   // the word, a tracked word from here on
-            slot->store(nullptr);
-            if (++index == CellBlock::Slots) [[unlikely]] {
-                release();
-            }
-            return slot;
-        }
+        SGCL_API Pointer* take() noexcept;
 
         // A cell given back, from any thread: free again, its own address
         // (cell_block.h)

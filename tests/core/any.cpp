@@ -5,7 +5,7 @@
 //------------------------------------------------------------------------------
 // any: std::any's interface, a tracked pointer in a word of its own, an
 // object with pointers inside in a managed object of its own.
-#include "tests/types.h"
+#include <tests/types.h>
 
 #include <cstring>
 #include <string>
@@ -27,15 +27,6 @@ namespace {
         any value;
         tracked_ptr<Holder> next;
     };
-
-    // Inlined into the test's frame: a frame of its own would sit where
-    // the dead frames were and keep their words (root_ptr.cpp: live_after_collect)
-    SGCL_ALWAYS_INLINE void settle() {
-        collector::clear_stack();
-        for (int i = 0; i < 3; ++i) {
-            collector::force_collect(true);
-        }
-    }
 }
 
 TEST(Any_Tests, TheInterfaceOfStdAny) {
@@ -76,7 +67,7 @@ TEST(Any_Tests, TheInterfaceOfStdAny) {
 }
 
 TEST(Any_Tests, APointerInTheWordAValueInAnObject) {
-    settle();
+    settle_heap();
     const int before = Node::alive.load();
     any pointer, weak, pair, number;
     off_frame([&] {
@@ -90,7 +81,7 @@ TEST(Any_Tests, APointerInTheWordAValueInAnObject) {
     EXPECT_LT((const char*)any_cast<tracked_ptr<Node>>(&pointer), (const char*)&pointer + sizeof(any));
     EXPECT_GE((const char*)any_cast<int>(&number), (const char*)&number);
     EXPECT_TRUE(detail::Heap::contains(any_cast<Pair>(&pair)));
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), before + 2);
     off_frame([&] {                         // the reads in a frame of their own: what they spill is cleared
         EXPECT_EQ(any_cast<tracked_ptr<Node>>(pointer)->value, 1);
@@ -99,7 +90,7 @@ TEST(Any_Tests, APointerInTheWordAValueInAnObject) {
         pair.reset();                       // the object destroyed now: the Node it held goes with the next cycle
         pointer = 3;
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), before);
     EXPECT_TRUE(any_cast<weak_ptr<Node>>(weak).expired());
 }
@@ -125,7 +116,7 @@ TEST(Any_Tests, ATriviallyCopyableValueIsHeldInsideTheAny) {
 }
 
 TEST(Any_Tests, AWholeContainerGoesIntoAManagedObject) {
-    settle();
+    settle_heap();
     const int before = Node::alive.load();
     any a;
     off_frame([&] {
@@ -138,7 +129,7 @@ TEST(Any_Tests, AWholeContainerGoesIntoAManagedObject) {
         by_key[1] = make_tracked<Node>(100);
         a.emplace<any>(std::move(by_key));   // an any in an any, the map inside
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), before + 1);
     any b;
     off_frame([&] {
@@ -149,13 +140,13 @@ TEST(Any_Tests, AWholeContainerGoesIntoAManagedObject) {
         EXPECT_EQ(any_cast<vector<tracked_ptr<Node>>&>(b).size(), 2u);
         EXPECT_EQ(any_cast<vector<tracked_ptr<Node>>&>(b)[1], any_cast<vector<tracked_ptr<Node>>&>(a)[1]);
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), before + 2);
     off_frame([&] {
         a.reset();
         b.reset();
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), before);
 }
 
@@ -186,7 +177,7 @@ TEST(Any_Tests, TheValueInAnObjectIsDestroyedAtOnce) {
 }
 
 TEST(Any_Tests, ThePointerIsFollowedNextToInts) {
-    settle();
+    settle_heap();
     const int before = Node::alive.load();
     constexpr int Count = 2000;
     tracked_ptr<Holder> list;
@@ -202,7 +193,7 @@ TEST(Any_Tests, ThePointerIsFollowedNextToInts) {
             list = holder;
         }
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), before + Count - Count / 3 - 1);   // 2000 = 667 + 667 + 666
     off_frame([&] {                         // the walk leaves pointers into the holders in its frame
         for (auto h = list; h; h = h->next) {
@@ -214,12 +205,12 @@ TEST(Any_Tests, ThePointerIsFollowedNextToInts) {
         }
     });
     list = nullptr;
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), before);
 }
 
 TEST(Any_Tests, AValuePointingBackAtItsOwnerIsACycle) {
-    settle();
+    settle_heap();
     const int before = Node::alive.load();
     struct Owner {
         explicit Owner(int v) : node(make_tracked<Node>(v)) {}
@@ -234,10 +225,9 @@ TEST(Any_Tests, AValuePointingBackAtItsOwnerIsACycle) {
         struct Back { tracked_ptr<Owner> owner; int count; };
         other->payload = Back{other, 0x20000};
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), before);                   // both cycles collected
 }
-
 
 namespace {
     // The storage's word: the second word of the any, after the manager
@@ -278,7 +268,7 @@ TEST(Any_Tests, AConstructorThatThrowsLeavesTheAnyEmptyAndTheWordNull) {
 // node is garbage of the same sweep and destroys the value itself, once,
 // whichever of the two the sweep reaches first (value_storage.h: NodeOps)
 TEST(Any_Tests, AValueInANodeDiesOnceInASweep) {
-    settle();
+    settle_heap();
     const int before = Node::alive.load();
     for (int round = 0; round < 50; ++round) {
         off_frame([&] {
@@ -293,6 +283,50 @@ TEST(Any_Tests, AValueInANodeDiesOnceInASweep) {
             holder->next->next = holder;     // a cycle of holders: both die in one sweep
         });
     }
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), before);
+}
+
+// Two types of one name (same-type, DESIGN 589): a type in an anonymous
+// namespace and a local type of a static function are this translation
+// unit's own, and tests/core/function.cpp has types of the very names
+// (N12_GLOBAL__N_1...SameNameE, ZL14same_name_kind...E5Local). The values
+// made here are asked for there by its types: none is one of them. In the
+// shared build detail::same_type compares names on a mismatch, and these
+// names carry the marks of internal linkage it never trusts.
+namespace {
+    struct SameName {
+        int v = 7;
+        int operator()(int x) const { return x + v; }
+    };
+}
+
+static bool same_name_kind(tracked_ptr<void>& p) {
+    struct Local {
+        int v = 0;
+    };
+    if (!p) {
+        p = make_tracked<Local>();
+    }
+    return p.is<Local>();
+}
+
+namespace same_type_tests {
+    sgcl::any any_of_same_name() {
+        return sgcl::any(SameName{});
+    }
+
+    function<int(int)> function_of_same_name() {
+        return function<int(int)>(SameName{});
+    }
+
+    tracked_ptr<void> tracked_of_same_name() {
+        return make_tracked<SameName>();
+    }
+
+    tracked_ptr<void> tracked_of_local_kind() {
+        tracked_ptr<void> p;
+        EXPECT_TRUE(same_name_kind(p));
+        return p;
+    }
 }

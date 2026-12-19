@@ -29,8 +29,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -39,7 +39,7 @@ string describe(const encoding::json& v) {
         case encoding::json::kind::null: return "nothing";
         case encoding::json::kind::boolean: return v.as_bool(false) ? "yes" : "no";
         case encoding::json::kind::number: return "a number";
-        case encoding::json::kind::string: return "the text " + v.as_string("");
+        case encoding::json::kind::string: return "the text " + v.as_string();
         case encoding::json::kind::array: return "a list";
         case encoding::json::kind::object: return "a record";
     }

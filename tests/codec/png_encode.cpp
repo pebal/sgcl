@@ -11,8 +11,9 @@
 // filters); EXIF and the ICC profile carried; a stream alike and a stream
 // that fails. The pixels of every image are written explicitly, none left
 // to the constructor's zeros.
-#include "oracle.h"
-#include "png_builder.h"
+#include <tests/codec/oracle.h>
+#include <tests/codec/png_builder.h>
+#include <src/codec/detail/png_filter.h>   // the row filters (the library's, DESIGN 571)
 
 #include <cmath>
 #include <cstdio>
@@ -107,7 +108,7 @@ namespace {
         std::string cmd = "'" + c_oracle() + "' pngenc " + std::to_string(level) + " " + std::to_string(im.width()) + " " +
                           std::to_string(im.height()) + " " + std::to_string(color_type(im.format())) + " " +
                           std::to_string(codec::detail::wide(im.format()) ? 16 : 8) + " '" + raw + "' '" + out + "' 2>/dev/null";
-        if (std::system(cmd.c_str()) != 0) {
+        if (run_status(cmd, convert_cap) != 0) {
             return std::nullopt;
         }
         return size_t(std::filesystem::file_size(out));
@@ -130,10 +131,12 @@ namespace {
     }
 
     struct failing_writer {
+        using families = sgcl::families<io::family::writer>;
+
         size_t room;
         size_t took = 0;
 
-        expected<size_t, io::error> write(const slice<const std::byte>& b) {
+        expected<size_t, io::error> write(span<const std::byte> b) {
             if (took + b.size() > room) {
                 return unexpected(io::error(std::make_error_code(std::errc::no_space_on_device), "write", "test"));
             }
@@ -289,7 +292,7 @@ TEST(CodecPngEncode_Tests, AStreamAndAStreamThatFails) {
     ASSERT_TRUE(codec::png::encode(picture, out, {.level = 9}));
     auto held = out.data();
     EXPECT_EQ(std::string(reinterpret_cast<const char*>(held.data()), held.size()), whole);
-    failing_writer f{100};
+    tracked_ptr<failing_writer> f = make_tracked<failing_writer>(100);
     auto r = codec::png::encode(picture, io::writer(f));
     ASSERT_FALSE(r);
     EXPECT_EQ(r.error().code(), codec::errc::io);

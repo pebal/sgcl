@@ -3,14 +3,14 @@
 # sgcl::io::flags
 
 ```cpp
-#include "sgcl/io/flags.h"   // or "sgcl/io.h"
+#include <sgcl/io/flags.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
     class flags;
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `io::flags` is the command line of a program, as Go's `flag` package takes it. [add](add.md) names the flags,
 each with the variable it sets and a line of help, [positional](positional.md) the list the arguments after
@@ -36,7 +36,8 @@ for a `flag.Value`.
 - **The syntax** is Go's: `-name` and `--name` are the same flag; a value is `-name=value` or `-name value`, but a
   bool takes only the first form: `-v` is true, `-v=false` false, and `-v false` is `-v` followed by the argument
   `false`. `--` ends the flags and is dropped; so does the first argument that is not a flag (`-` alone among them),
-  which is kept. A flag given twice takes the last value.
+  which is kept. After `--` every argument is a positional one, a command's name too. A flag given twice takes the
+  last value.
 - **The values** are read as Go's `strconv` reads them: an integer with a base prefix (`0x1F`, `0o17`, `0b101`, `017`
   octal) and underscores between digits (`1_000`), in the range of the variable's type; a bool as `1`, `t`, `T`,
   `TRUE`, `true`, `True` or their `0`, `f`, `F`, `FALSE`, `false`, `False`; a floating-point number in decimal or
@@ -46,8 +47,11 @@ for a `flag.Value`.
   command's own.
 - **Beyond Go**: a second name is the same flag (`-p` and `-port`); a token that is no flag's name and holds only
   one-letter bools sets each (`-vx`), where Go refuses it; a list's first occurrence in a parse replaces its default;
-  the environment is read before the command line, which wins; a required flag is checked after both; the first
-  argument after the flags that names a command hands the rest to it.
+  the environment gives the flags the command line left out, so that the command line wins for a list as for a value
+  (`APP_TAG=a,b` and `-tag c` give `[c]`) and a value of the environment that does not parse fails only when it is
+  used; a required flag is checked after both; the first argument after the flags that names a command hands the rest
+  to it, and a command's `-h` is its own help whatever the parent requires (the parent's required flags are checked
+  once the command parsed).
 - **The variables** are held by their addresses: they outlive the parse, which is the program's to keep, as in Go.
 - **A copy** of a `flags` has the flags added so far, and a flag added to it afterwards is its own: a common set is
   copied and extended per command. The flags are a list on the managed heap that the copies share, the newest first.
@@ -65,13 +69,16 @@ for a `flag.Value`.
 | [chosen](chosen.md) | checks whether the last parse chose this command |
 | [parse](parse.md) | reads a command line into the variables |
 | [usage](usage.md) | the text `-h` prints |
+| [completion_script](completion_script.md) | the shell's completion script of the flags and commands: bash, zsh, fish, PowerShell |
+| [man_page](man_page.md) | the manual page of the program, man(7) |
+| [markdown](markdown.md) | the command line as a Markdown page |
 
 ## Example
 
 A common set, copied and extended per command, and a command line parsed without ending the process.
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

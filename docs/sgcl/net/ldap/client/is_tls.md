@@ -3,7 +3,7 @@
 # sgcl::net::ldap::client::is_tls
 
 ```cpp
-bool is_tls() const noexcept;
+bool is_tls() const;
 ```
 
 Whether the session runs over TLS: `ldaps://`, or after [start_tls](start_tls.md).
@@ -22,13 +22,13 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/ldap.h"
+#include <sgcl/io.h>
+#include <sgcl/net/ldap.h>
 
 using namespace sgcl;
 

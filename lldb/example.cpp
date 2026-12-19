@@ -6,7 +6,7 @@
 // One of everything the formatters of sgcl.py show; check.sh builds it,
 // stops at the line marked, prints the variables and looks for what the
 // formatters should have said.
-#include "sgcl/sgcl.h"
+#include <sgcl/sgcl.h>
 
 #include <memory>
 #include <string>

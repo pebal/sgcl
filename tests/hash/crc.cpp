@@ -5,7 +5,7 @@
 //------------------------------------------------------------------------------
 // The CRCs: the catalogue's check and residue, the two paths against each
 // other, combine() and going on from a value.
-#include "common.h"
+#include <tests/hash/common.h>
 
 #include <random>
 

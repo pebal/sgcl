@@ -7,7 +7,8 @@ string record() const;
 ```
 
 The TXT record to publish at [record_name](record_name.md) (RFC 6376 §3.6.1): `v=DKIM1`, the key's type and the
-public key in base64 — an RSA key's SubjectPublicKeyInfo, an Ed25519 key's 32 bytes (RFC 8463). A record of more
+public key in base64 — an RSA key's SubjectPublicKeyInfo, an Ed25519 key's 32 bytes (RFC 8463); for a key on a
+token, of the token's public half. A record of more
 than 255 bytes (an RSA key's) is published as several strings of one TXT record, which DNS joins.
 
 ## Parameters
@@ -24,21 +25,21 @@ Linear in the key.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the signer is an empty handle (default-constructed), or after [close](close.md).
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
-#include "sgcl/net/smtp.h"
+#include <sgcl/core.h>
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
+#include <sgcl/net/smtp.h>
 
 using namespace sgcl;
 
 int main() {
     auto key = crypto::ed25519::private_key::from_seed(crypto::sha256::of("the example's key"));
-    net::dkim::signer s("example.com", "s1", key->to_pem());
+    net::dkim::signer s({.domain = "example.com", .selector = "s1", .key_pem = key->to_pem()});
     println("{}", s.record());
 }
 ```

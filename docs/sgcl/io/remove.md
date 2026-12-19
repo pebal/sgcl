@@ -3,10 +3,10 @@
 # sgcl::io::remove, async_remove
 
 ```cpp
-#include "sgcl/io/fs.h"   // or "sgcl/io.h"
+#include <sgcl/io/fs.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
-    expected<void, error> remove(const string& path) noexcept;                       // (1)
+    expected<void, error> remove(string_view path) noexcept;                         // (1)
     async::task<expected<void, error>> async_remove(const string& path) noexcept;    // (2)
 }
 ```
@@ -41,13 +41,13 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::write_file("old.log", "x");
-    (void)io::mkdir_all("cache/data");
+    io::write_file("old.log", "x");
+    io::mkdir_all("cache/data");
     println("{}", io::remove("old.log").has_value());
     println("{}", io::remove("old.log").error().is_not_found());
     println("{}", io::remove("cache").error().message());

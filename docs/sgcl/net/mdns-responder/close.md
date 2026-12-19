@@ -3,8 +3,8 @@
 # sgcl::net::mdns::responder::close, async_close
 
 ```cpp
-void close() const;                                // (1)
-async::task<void> async_close() const noexcept;    // (2)
+void close() const;                       // (1)
+async::task<void> async_close() const;    // (2)
 ```
 
 Closes the responder: every record of its services and of its host said goodbye to (sent with TTL 0, RFC 6762
@@ -29,15 +29,16 @@ Linear in the services; a goodbye of each on each interface and family.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task
+  is made.
 - (1) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- (2) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

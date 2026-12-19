@@ -7,7 +7,7 @@ vector<byte> bytes() const noexcept;
 ```
 
 The key's bytes (FIPS 203's ek), the form it is published in and [from_bytes](from_bytes.md) reads, Go's `Bytes`:
-`encapsulation_key_size` bytes, 1184 for ML-KEM-768, 800 for `mlkem512` and 1568 for `mlkem1024`.
+its set's `encapsulation_key_size`, 800 bytes for `mlkem512`, 1184 for `mlkem768` and 1568 for `mlkem1024`.
 
 ## Parameters
 
@@ -28,9 +28,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -43,6 +43,8 @@ int main() {
     println("{} bytes", published.size());
     println("SHA-256 {}", encoding::hex::encode(crypto::sha256::of(published)));
     println("{}", crypto::mlkem768::encapsulation_key::from_bytes(published)->bytes() == published);
+    println("{} bytes in mlkem1024",
+            crypto::mlkem1024::decapsulation_key::generate().encapsulation_key().bytes().size());
 }
 ```
 
@@ -52,9 +54,10 @@ Output:
 1184 bytes
 SHA-256 0b7934c83125c788995e2ba6bd761e33046b3e40571be53e023309a29f398cc9
 true
+1568 bytes in mlkem1024
 ```
 
 ## See also
 
 - [from_bytes](from_bytes.md): the key of its bytes
-- [sgcl::crypto::mlkem768::encapsulation_key](README.md)
+- [mlkem768::encapsulation_key](README.md)

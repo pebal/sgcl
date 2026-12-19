@@ -3,7 +3,7 @@
 # sgcl::crypto::x509::ocsp_request_options
 
 ```cpp
-#include "sgcl/crypto/x509_revocation.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/x509_revocation.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::x509 {
     struct ocsp_request_options {
@@ -27,8 +27,8 @@ namespace sgcl::crypto::x509 {
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -3,7 +3,7 @@
 # sgcl::async::otherwise
 
 ```cpp
-#include "sgcl/async/select.h"   // or "sgcl/async.h"
+#include <sgcl/async/select.h>   // or <sgcl/async.h>
 
 namespace sgcl::async {
     template<class F>
@@ -43,8 +43,8 @@ comes out of the select.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -74,4 +74,5 @@ nothing yet
 ## See also
 
 - [select](select.md): the wait over the cases
-- [try_receive](channel/try_receive.md), [try_send](channel/try_send.md): a channel's own forms that never wait
+- [try_receive](channel/try_receive.md), [try_send](channel/try_send.md): a channel's own forms that never wait for
+  the other side

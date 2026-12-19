@@ -42,12 +42,18 @@ Constant, plus the wake of every waiter.
 A move of the value into the state that throws is not let out: the promise is set with that exception, which every
 waiter gets in place of the value, since a promise claimed and never set would keep its waiters for good.
 
+## Notes
+
+In a destructor the collector runs (a member of garbage, a local of an abandoned task), on a promise that dies in the
+same sweep, `set_value` sets nothing and wakes no one: nothing of its state is read ([the rules of
+core](../../core/README.md#the-rules), rule 5).
+
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

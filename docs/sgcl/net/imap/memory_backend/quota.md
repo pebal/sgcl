@@ -3,7 +3,7 @@
 # sgcl::net::imap::memory_backend::quota
 
 ```cpp
-expected<imap::quota, io::error> quota(const string& user) const;
+expected<imap::quota, io::error> quota(string_view user) const;
 ```
 
 Returns what the user's mail takes against the limits [set_quota](set_quota.md) set, root `""`: what QUOTA's
@@ -30,8 +30,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/imap.h"
+#include <sgcl/io.h>
+#include <sgcl/net/imap.h>
 
 using namespace sgcl;
 
@@ -41,7 +41,8 @@ int main() {
     mail.set_quota("alice", 100, 10);
     mail.append("alice", "INBOX", "Subject: x\r\n\r\ny\r\n");
     net::imap::quota q = mail.quota("alice");
-    println("{} of {} messages, {} of {} KiB", q.messages_used, q.messages_limit, q.storage_used, q.storage_limit);
+    println("{} of {} messages, {} of {} KiB", q.messages_used, q.messages_limit, q.storage_used,
+            q.storage_limit);
 }
 ```
 

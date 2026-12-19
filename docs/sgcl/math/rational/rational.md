@@ -13,9 +13,10 @@ explicit rational(double value);                             // (5)
 template<std::same_as<bool> B>
 rational(B) = delete;                                        // (6)
 explicit rational(long double) = delete;                     // (7)
-explicit rational(const string& text);                       // (8)
-rational(const rational&) noexcept = default;                // (9)
-rational(rational&& other) noexcept;                         // (10)
+explicit rational(string_view text);                         // (8)
+rational(std::nullptr_t) = delete;                           // (9)
+rational(const rational&) noexcept = default;                // (10)
+rational(rational&& other) noexcept;                         // (11)
 ```
 
 Constructs a fraction.
@@ -32,13 +33,14 @@ Constructs a fraction.
    `explicit`: a double does not take part in the arithmetic of fractions by itself, `r + 0.5` does not compile.
 6. Deleted: a `bool` would arrive as a whole number. The template takes a `bool` alone and not a pointer, so
    `rational("3/4")` goes to (8) — a `const char*` to `bool` is a standard conversion, which would beat the
-   user-defined one to `string`.
+   user-defined one to `string_view`.
 7. Deleted: a `long double` would arrive rounded to a double.
 8. The number a literal in the program writes, `math::rational rate("0.075")`: the value [parse](parse.md) reads,
    or `bad_expected_access<parse_error>` with `parse`'s message. A text from outside the program is parsed, and
    its error is a value. The literal `0` still goes to (2), not to the text.
-9. A copy: the two parts' objects are shared, nothing is copied but four words.
-10. A move, which is the copy (9): the parts' objects are shared as by the copy, at its cost, and the fraction
+9. Deleted: `rational(nullptr)` does not compile; a null pointer would otherwise reach the text's view.
+10. A copy: the two parts' objects are shared, nothing is copied but four words.
+11. A move, which is the copy (10): the parts' objects are shared as by the copy, at its cost, and the fraction
     moved from keeps its value.
 
 ## Parameters
@@ -51,11 +53,11 @@ Constructs a fraction.
 | `text` | a fraction or a decimal, as [parse](parse.md) reads it |
 | `other` | the fraction moved from |
 
-The copy (9) takes the fraction copied, unnamed in the declaration.
+The copy (10) takes the fraction copied, unnamed in the declaration.
 
 ## Complexity
 
-- (1–3), (9–10) Constant.
+- (1–3), (10–11) Constant.
 - (4) The gcd of the two parts and the division of each by it; none when the numerator is zero or the
   denominator 1 or -1.
 - (5) Constant: a part has at most 1075 bits.
@@ -63,7 +65,7 @@ The copy (9) takes the fraction copied, unnamed in the declaration.
 
 ## Exceptions
 
-- (1–3), (9–10) None.
+- (1–3), (10–11) None.
 - (4) `domain_error` when `denominator` is zero.
 - (5) `domain_error` when `value` is NaN or an infinity.
 - (8) `bad_expected_access<parse_error>` when `text` is not a fraction; its `error()` is the
@@ -72,8 +74,8 @@ The copy (9) takes the fraction copied, unnamed in the declaration.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 using namespace sgcl;
 

@@ -14,11 +14,14 @@
 //
 //     slog::logger log(slog::options{.out = file, .level = slog::level::debug, .json = true});
 //     log.with("service", "api").warn("slow request", "path", path, "took", took);
-#include "handler.h"
-#include "level.h"
-#include "collector_log.h"
-#include "logger.h"
-#include "memory.h"
-#include "record.h"
-#include "rotating_file.h"
-#include "syslog.h"
+// IWYU pragma: begin_exports (the module's umbrella: every header it includes is its API)
+#include <sgcl/slog/handler.h>
+#include <sgcl/slog/level.h>
+#include <sgcl/slog/collector_log.h>
+#include <sgcl/slog/logger.h>
+#include <sgcl/slog/memory.h>
+#include <sgcl/slog/os_log.h>
+#include <sgcl/slog/record.h>
+#include <sgcl/slog/rotating_file.h>
+#include <sgcl/slog/syslog.h>
+// IWYU pragma: end_exports

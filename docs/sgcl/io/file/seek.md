@@ -3,15 +3,16 @@
 # sgcl::io::file::seek
 
 ```cpp
-expected<uint64_t, error> seek(int64_t offset, seek_from from = seek_from::begin) const noexcept;
+expected<uint64_t, error> seek(int64_t offset, seek_from from = seek_from::begin) const;
 ```
 
 Moves the position of the file to `offset` bytes from the beginning, from the position or from the end, as `from`
 says: the `lseek(2)` of the descriptor. A position past the end is allowed; a write there leaves a hole of zeros
 before it. A pipe has no position: its seek is an error.
 
-The position is shared by every handle of the file. [tell](../mixin/seeker/tell.md), [size](../mixin/seeker/size.md)
-and [rewind](../mixin/seeker/rewind.md) are made of this seek ([mixin::seeker](../mixin/seeker/README.md)).
+The position is shared by every handle of the file. [tell](../mixin/seeker/tell.md) and
+[rewind](../mixin/seeker/rewind.md) are made of this seek ([mixin::seeker](../mixin/seeker/README.md));
+[stream_size](stream_size.md) is the file's own, by `fstat`, and moves nothing.
 
 ## Parameters
 
@@ -32,12 +33,12 @@ Constant: one system call.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -68,7 +69,7 @@ seek pipe: Illegal seek
 
 ## See also
 
-- [tell](../mixin/seeker/tell.md), [size](../mixin/seeker/size.md), [rewind](../mixin/seeker/rewind.md): the
+- [tell](../mixin/seeker/tell.md), [stream_size](stream_size.md), [rewind](../mixin/seeker/rewind.md): the
   position, the size, the beginning
 - [read_at](read_at.md), [write_at](write_at.md): an offset of their own, the position untouched
 - [seek_from](../seek_from.md)

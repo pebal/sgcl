@@ -37,8 +37,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -49,7 +49,7 @@ int main() {
         word = text.as_slice(6);  // the slice holds the text from now on
     }
     collector::force_collect();  // optional: the text survives, held by the slice
-    println("{} {}", word, word.owned());
+    println("{} {}", word, word.owner() != nullptr);
 }
 ```
 

@@ -5,11 +5,24 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "codec_stream.h"
-#include "lz4_block.h"
-#include "../../hash/xxhash.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/compress/detail/codec_stream.h>
+#include <sgcl/compress/detail/deflate.h>   // IWYU pragma: keep (append_bytes(std::vector<uint8_t>&, ...): the template's call over its output type finds it only where it is visible at the definition)
+#include <sgcl/compress/detail/lz4_block.h>
+#include <sgcl/compress/detail/match_count.h>
+#include <sgcl/compress/error.h>
+#include <sgcl/compress/limits.h>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/core/vector.h>
+#include <sgcl/hash/detail/xxhash.h>
+#include <sgcl/hash/xxhash.h>
+#include <sgcl/core/detail/bytes.h>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -24,7 +37,7 @@
 // (0x184D2A5x, a size, bytes) are passed over; the legacy frame of lz4 -l
 // (0x184C2102, then blocks of 8 MB, each its compressed size alone, until
 // the input ends or another frame begins) is read.
-namespace sgcl::compress::detail {
+namespace sgcl::inline v1::compress::detail {
     inline constexpr uint32_t Lz4Magic = 0x184D2204u;
     inline constexpr uint32_t Lz4LegacyMagic = 0x184C2102u;
     inline constexpr uint32_t Lz4SkippableMagic = 0x184D2A50u;   // to 0x184D2A5F
@@ -64,96 +77,43 @@ namespace sgcl::compress::detail {
         }
 
         // Ready for the level: the tables of its kind made on first need
-        void set_level(int level) noexcept {
-            _level = level;
-            if (level == 2 && !_mid) {
-                _mid = std::make_unique<Lz4Mid>();
-            }
-            if (level >= 3 && !_hc) {
-                _hc = std::make_unique<Lz4Hc>();
-            }
-        }
+        SGCL_API void set_level(int level) noexcept;
 
         // The index a new stretch of n bytes may start at (with `keep`
         // bytes of history before it): the tables shifted when it would
         // pass 2^31
-        uint32_t room(size_t n, size_t keep) noexcept {
-            if (uint64_t(next) + n + Lz4Window >= Rebase) {
-                // a multiple of the window: the chain's links sit at their
-                // position modulo it, and stay where they are
-                const uint32_t delta = (next > keep ? next - uint32_t(keep) : 0) & ~uint32_t(Lz4Window - 1);
-                _fast.shift(delta);
-                if (_mid) {
-                    _mid->shift(delta);
-                }
-                if (_hc) {
-                    _hc->shift(delta);
-                }
-                next -= delta;
-            }
-            return next;
-        }
+        SGCL_API uint32_t room(size_t n, size_t keep) noexcept;
 
-        // Compresses [src, src + n), indexes counted from base; matches
-        // reach back to low
-        SGCL_INLINE_HOT uint8_t* compress(const uint8_t* base, const uint8_t* low, const uint8_t* src, size_t n, uint8_t* dst) noexcept {
-            const uint32_t end = uint32_t(src + n - base);
+        // Compresses [src, src + n); matches reach back to o.at, the
+        // position o.index
+        SGCL_INLINE_HOT uint8_t* compress(MatchOrigin o, const uint8_t* src, size_t n, uint8_t* dst) noexcept {
+            const uint32_t end = o.of(src + n);
             if (end > next) {
                 next = end;
             }
             if (_level < 2) {
-                return _fast.compress(base, low, src, n, dst, _level < 0 ? -_level : 1);
+                return _fast.compress(o, src, n, dst, _level < 0 ? -_level : 1);
             }
             if (_level == 2) {
-                return _mid->compress(base, low, src, n, dst);
+                return _mid->compress(o, src, n, dst);
             }
-            return _hc->compress(base, low, src, n, dst, _level);
+            return _hc->compress(o, src, n, dst, _level);
         }
 
-        // A dictionary's positions into the tables: [from, to) of base
-        void load(const uint8_t* base, const uint8_t* from, const uint8_t* to) noexcept {
-            if (_level < 2) {
-                _fast.load(base, from, to);
-            } else if (_level == 2) {
-                _mid->load(base, from, to);
-            } else {
-                _hc->load(base, from, to);
-            }
-            const uint32_t end = uint32_t(to - base);
-            if (end > next) {
-                next = end;
-            }
-        }
+        // A dictionary's positions into the tables: [o.at, to), o.at the
+        // position o.index
+        SGCL_API void load(MatchOrigin o, const uint8_t* to) noexcept;
 
         // The tables of another engine of the same level (the state after a
         // dictionary, put back before each independent block)
-        void copy_from(const Lz4Engine& o) noexcept {
-            _level = o._level;
-            next = o.next;
-            if (_level < 2) {
-                _fast = o._fast;
-            } else if (_level == 2) {
-                if (!_mid) {
-                    _mid = std::make_unique<Lz4Mid>();
-                }
-                _mid->copy_from(*o._mid);
-            } else {
-                if (!_hc) {
-                    _hc = std::make_unique<Lz4Hc>();
-                }
-                _hc->copy_from(*o._hc);
-            }
-        }
+        SGCL_API void copy_from(const Lz4Engine& o) noexcept;
 
-        void clear() noexcept {
-            _fast.reset();
-            if (_mid) {
-                _mid->reset();
-            }
-            if (_hc) {
-                _hc->reset();
-            }
-            next = 0;
+        SGCL_API void clear() noexcept;
+
+        // The plain memory the engine holds besides its object: the tables
+        // of the middle level and the chains, made on first need
+        SGCL_INLINE_HOT size_t held_bytes() const noexcept {
+            return (_mid ? sizeof(Lz4Mid) + _mid->held_bytes() : 0) + (_hc ? sizeof(Lz4Hc) + _hc->held_bytes() : 0);
         }
 
         uint32_t next = 0;
@@ -171,21 +131,7 @@ namespace sgcl::compress::detail {
     // while it is out gets one of its own.
     class LentLz4Engine {
     public:
-        explicit LentLz4Engine(int level) noexcept {
-            auto& k = _kept();
-            if (k.lent) {
-                _own = std::make_unique<Lz4Engine>();
-                _engine = _own.get();
-            } else {
-                if (!k.engine) {
-                    k.engine = std::make_unique<Lz4Engine>();
-                }
-                k.lent = true;
-                _kept_by = &k;
-                _engine = k.engine.get();
-            }
-            _engine->set_level(level);
-        }
+        SGCL_API explicit LentLz4Engine(int level) noexcept;
 
         LentLz4Engine(const LentLz4Engine&) = delete;
         LentLz4Engine& operator=(const LentLz4Engine&) = delete;
@@ -207,18 +153,7 @@ namespace sgcl::compress::detail {
         // Room for a block compressed: the thread's, kept from call to
         // call up to 8 MB (a block of 4 MB and its bound), so that a call
         // neither allocates it nor faults its pages in again
-        uint8_t* scratch(size_t n) noexcept {
-            if (_kept_by && n <= KeepBytes) {
-                auto& k = *_kept_by;
-                if (k.scratch_size < n) {
-                    k.scratch.reset(new uint8_t[n]);
-                    k.scratch_size = n;
-                }
-                return k.scratch.get();
-            }
-            _own_scratch.reset(new uint8_t[n]);
-            return _own_scratch.get();
-        }
+        SGCL_API uint8_t* scratch(size_t n) noexcept;
 
     private:
         static constexpr size_t KeepBytes = size_t(8) << 20;
@@ -230,10 +165,7 @@ namespace sgcl::compress::detail {
             bool lent = false;
         };
 
-        static Kept& _kept() noexcept {
-            thread_local Kept kept;
-            return kept;
-        }
+        SGCL_API static Kept& _kept() noexcept;
 
         Lz4Engine* _engine = nullptr;
         std::unique_ptr<Lz4Engine> _own;
@@ -304,9 +236,9 @@ namespace sgcl::compress::detail {
     // One block out: compressed into scratch, or stored when that is no
     // smaller; its size, its bytes, and its checksum when asked
     template<class Out>
-    void lz4_put_block(Out& out, Lz4Engine& engine, uint8_t* scratch, const uint8_t* base, const uint8_t* low,
-                       const uint8_t* src, size_t n, bool checksum) noexcept {
-        const uint8_t* end = engine.compress(base, low, src, n, scratch);
+    void lz4_put_block(Out& out, Lz4Engine& engine, uint8_t* scratch, MatchOrigin o, const uint8_t* src, size_t n,
+                       bool checksum) noexcept {
+        const uint8_t* end = engine.compress(o, src, n, scratch);
         size_t size = size_t(end - scratch);
         const uint8_t* data = scratch;
         uint32_t header = uint32_t(size);
@@ -341,8 +273,6 @@ namespace sgcl::compress::detail {
                 return;
             }
             _block = lz4_block_bytes(_s.block_id);
-            _window.reset(new uint8_t[Lz4Window + _block]);
-            _scratch.reset(new uint8_t[lz4_bound(_block) + Lz4OutSlack]);
             _engine.set_level(_s.level);
             reset();
         }
@@ -359,10 +289,13 @@ namespace sgcl::compress::detail {
         template<class Out>
         void write(const uint8_t* p, size_t n, Out& out) noexcept {
             if (_s.content_checksum) {
-                _content.update(slice<const byte>(reinterpret_cast<const byte*>(p), n));
+                _content.update(span<const byte>(reinterpret_cast<const byte*>(p), n));
             }
             while (n) {
-                const size_t k = std::min(n, _block - _fill);
+                if (_fill + n > _room && _room < _block) {
+                    _grow(_fill + n);
+                }
+                const size_t k = std::min(n, _room - _fill);
                 sgcl::detail::copy_bytes(_window.get() + Lz4Window + _fill, p, k);
                 _fill += k;
                 p += k;
@@ -389,31 +322,22 @@ namespace sgcl::compress::detail {
             }
         }
 
-        void reset() noexcept {
-            if (_s.error) {
-                return;
-            }
-            _fill = 0;
-            _history = 0;
-            _content.reset();
-            const size_t d = _s.dictionary.size();
-            if (d) {
-                sgcl::detail::copy_bytes(_window.get() + Lz4Window - d, _s.dictionary.data(), d);
-                _history = d;
-                // the dictionary's positions in the tables, kept for the
-                // independent blocks; the block always starts at the same index
-                _engine.clear();
-                _start = Lz4Window;
-                const uint8_t* base = _window.get();
-                _engine.load(base, base + Lz4Window - d, base + Lz4Window);
-                if (!_s.linked) {
-                    _with_dictionary = std::make_unique<Lz4Engine>();
-                    _with_dictionary->copy_from(_engine);
-                }
-            }
+        SGCL_API void reset() noexcept;
+
+        // The plain memory the encoder holds besides its object: the window
+        // and the block's compressed room, its engine's tables and the
+        // engine kept with the dictionary
+        SGCL_INLINE_HOT size_t held_bytes() const noexcept {
+            return (_room ? Lz4Window + _room + lz4_bound(_room) + Lz4OutSlack : 0) + _s.dictionary.capacity()
+                   + _engine.held_bytes() + (_with_dictionary ? sizeof(Lz4Engine) + _with_dictionary->held_bytes() : 0);
         }
 
     private:
+        // The block's room grown to hold `need` bytes: twice what it held,
+        // at least 16 KB, at most the block's size (the history and the
+        // bytes so far kept); its compressed room with it
+        SGCL_API void _grow(size_t need) noexcept;
+
         template<class Out>
         void _emit(Out& out) noexcept {
             uint8_t* const block = _window.get() + Lz4Window;
@@ -424,14 +348,18 @@ namespace sgcl::compress::detail {
             } else {
                 _start = _engine.room(_fill, 0);
             }
-            const uint8_t* base = block - _start;
-            const uint8_t* low = _s.linked || !_s.dictionary.empty() ? block - _history : block;
-            lz4_put_block(out, _engine, _scratch.get(), base, low, block, _fill, _s.block_checksum);
+            // the history before the block, at the indexes before _start
+            // (room keeps them: _start >= _history)
+            const size_t back = _s.linked || !_s.dictionary.empty() ? _history : 0;
+            const MatchOrigin o{block - back, _start - uint32_t(back)};
+            lz4_put_block(out, _engine, _scratch.get(), o, block, _fill, _s.block_checksum);
             if (_s.linked) {
                 // the last 64 KB of history and block before the next block
                 // (the indexes go on from the block's end: the engine's next)
                 const size_t keep = std::min(Lz4Window, _history + _fill);
-                std::memmove(_window.get() + Lz4Window - keep, block + _fill - keep, keep);
+                // move_bytes: a block shorter than the window lies inside
+                // what is kept, so the two runs overlap
+                sgcl::detail::move_bytes(_window.get() + Lz4Window - keep, block + _fill - keep, keep);
                 _history = keep;
             }
             _fill = 0;
@@ -439,6 +367,7 @@ namespace sgcl::compress::detail {
 
         Lz4Settings _s;
         size_t _block = 0;
+        size_t _room = 0;                       // the block's room so far (grown with the data, up to _block)
         std::unique_ptr<uint8_t[]> _window;    // [history of up to 64 KB | the block]
         std::unique_ptr<uint8_t[]> _scratch;   // a block compressed
         size_t _fill = 0;                       // the block's bytes so far
@@ -464,9 +393,9 @@ namespace sgcl::compress::detail {
             const size_t keep = s.linked ? std::min(at, Lz4Window) : 0;
             const uint32_t start = engine->room(k, keep);
             const uint8_t* src = p + at;
-            const uint8_t* base = src - start;
-            const uint8_t* low = s.linked ? src - keep : src;
-            lz4_put_block(out, *engine, scratch, base, low, src, k, s.block_checksum);
+            // room keeps the history's indexes: start >= keep
+            const MatchOrigin o{src - keep, start - uint32_t(keep)};
+            lz4_put_block(out, *engine, scratch, o, src, k, s.block_checksum);
             at += k;
         }
         lz4_put32(out, 0);
@@ -475,26 +404,13 @@ namespace sgcl::compress::detail {
         }
     }
 
-    // The raw block format in memory: one block, no frame
-    inline vector<byte> lz4_compress_raw(const uint8_t* p, size_t n, int level, const std::vector<uint8_t>& dictionary) noexcept {
-        LentLz4Engine engine(level);
-        uint8_t* const out = engine.scratch(lz4_bound(n) + Lz4OutSlack);
-        if (dictionary.empty()) {
-            const uint32_t start = engine->room(n, 0);
-            const uint8_t* end = engine->compress(p - start, p, p, n, out);
-            return to_vector(out, size_t(end - out));
-        }
-        // the dictionary right before the data, in one buffer
-        const size_t d = dictionary.size();
-        std::vector<uint8_t> joined(d + n);
-        sgcl::detail::copy_bytes(joined.data(), dictionary.data(), d);
-        sgcl::detail::copy_bytes(joined.data() + d, p, n);
-        const uint32_t start = engine->room(d + n, 0);
-        const uint8_t* base = joined.data() - start;
-        engine->load(base, joined.data(), joined.data() + d);
-        const uint8_t* end = engine->compress(base, joined.data(), joined.data() + d, n, out);
-        return to_vector(out, size_t(end - out));
-    }
+    // The most a block of the raw format takes (LZ4_MAX_INPUT_SIZE): its
+    // 32-bit positions from the block's start reach no farther
+    inline constexpr size_t Lz4BlockInputMax = 0x7E000000;
+
+    // The raw block format in memory: one block, no frame (n at most
+    // Lz4BlockInputMax, checked by the caller)
+    SGCL_API vector<byte> lz4_compress_raw(const uint8_t* p, size_t n, int level, const std::vector<uint8_t>& dictionary) noexcept;
 
     // The frame's descriptor read from p (FLG onwards, `have` bytes there):
     // its size when whole, 0 when more is needed, or a failure
@@ -510,52 +426,7 @@ namespace sgcl::compress::detail {
         size_t size = 0;   // FLG to the header's checksum
 
         // nullptr: read (size set, or 0 for more); else what is wrong
-        const char* read(const uint8_t* p, size_t have, errc& code) noexcept {
-            size = 0;
-            if (have < 2) {
-                return nullptr;
-            }
-            const uint8_t flg = p[0];
-            const uint8_t bd = p[1];
-            code = errc::invalid_header;
-            if ((flg >> 6) != 1) {
-                return "lz4: frame version not 01";
-            }
-            if (flg & 0x02 || bd & 0x8F) {
-                return "lz4: reserved bits set in the frame descriptor";
-            }
-            block_id = (bd >> 4) & 7;
-            if (block_id < 4) {
-                return "lz4: a block size id below 4";
-            }
-            linked = !(flg & 0x20);
-            block_checksum = flg & 0x10;
-            has_size = flg & 0x08;
-            content_checksum = flg & 0x04;
-            has_dictionary = flg & 0x01;
-            const size_t need = 2 + (has_size ? 8 : 0) + (has_dictionary ? 4 : 0) + 1;
-            if (have < need) {
-                return nullptr;
-            }
-            size_t k = 2;
-            content_size = 0;
-            if (has_size) {
-                for (int i = 0; i < 8; ++i) {
-                    content_size |= uint64_t(p[k++]) << (8 * i);
-                }
-            }
-            dictionary_id = 0;
-            if (has_dictionary) {
-                dictionary_id = lz4_le32(p + k);
-                k += 4;
-            }
-            if (uint8_t(hash::detail::xxh32(p, k, 0) >> 8) != p[k]) {
-                code = errc::checksum;
-                return "lz4: the frame descriptor's checksum does not match";
-            }
-            size = need;
-            return nullptr;
-        }
+        SGCL_API const char* read(const uint8_t* p, size_t have, errc& code) noexcept;
     };
 
     // Whether a frame's dictionary id and the dictionary given agree: a
@@ -575,204 +446,11 @@ namespace sgcl::compress::detail {
     // block decoded straight into the result, its history the result
     // itself. The result grows by doubling, up to the limit; a frame's
     // content size, when it gives one, sizes it at once
-    inline expected<vector<byte>, error> lz4_decompress_all(const uint8_t* p, size_t n, const limits& l) noexcept {
-        auto fail = [](errc code, uint64_t at, const char* text) noexcept {
-            return unexpected<error>(error(code, at, string(text)));
-        };
-        const uint64_t ceiling = l.max_size == UINT64_MAX ? UINT64_MAX : l.max_size + 1;
-        vector<byte> result;
-        size_t capacity = 0;
-        size_t total = 0;
-        auto out = [&]() noexcept {
-            return reinterpret_cast<uint8_t*>(result.data());
-        };
-        // room up to `end` bytes (but one past the limit at most), and the
-        // decoder's slack after it
-        auto grow = [&](uint64_t end) noexcept {
-            const uint64_t target = std::min(end, ceiling);
-            if (target <= capacity) {
-                return;
-            }
-            const uint64_t c = std::min<uint64_t>(std::max<uint64_t>({target, uint64_t(capacity) * 2, uint64_t(1) << 16}), ceiling);
-            capacity = size_t(c);
-            sgcl::detail::VectorOverwrite::resize(result, capacity + Lz4OutSlack);   // every byte written before it is returned: resize(total) below
-        };
-        // decodes a block of up to `block` bytes at total: false and the
-        // failure set when it does not
-        // (low_at: where the history starts in the result, SIZE_MAX for none)
-        auto decode = [&](const uint8_t* data, size_t size, size_t block, size_t low_at, uint64_t at_block) noexcept
-            -> optional<unexpected<error>> {
-            grow(uint64_t(total) + block);
-            uint8_t* dst = out() + total;
-            const uint8_t* low = low_at == SIZE_MAX ? dst : out() + low_at;
-            const bool limited = capacity < uint64_t(total) + block;
-            auto r = lz4_decode_block(data, size, dst, out() + (limited ? capacity : total + block), low);
-            if (r.status != Lz4Decoded::ok) {
-                if (r.status == Lz4Decoded::overflow && limited) {
-                    return fail(errc::too_large, at_block, "lz4: decompressed data past the limit");
-                }
-                return fail(errc::corrupt, at_block + r.at, lz4_why(r.status));
-            }
-            total += r.written;
-            if (total > l.max_size) {
-                return fail(errc::too_large, at_block, "lz4: decompressed data past the limit");
-            }
-            return nullopt;
-        };
-        size_t at = 0;
-        bool any = false;
-        while (at < n || !any) {
-            if (n - at < 4) {
-                return fail(errc::unexpected_end, n, any ? "lz4: data after the last frame is not a frame" : "lz4: unexpected end before a frame");
-            }
-            const uint32_t magic = lz4_le32(p + at);
-            any = true;
-            if (lz4_skippable(magic)) {
-                if (n - at < 8) {
-                    return fail(errc::unexpected_end, n, "lz4: unexpected end in a skippable frame");
-                }
-                const uint64_t size = lz4_le32(p + at + 4);
-                if (size > n - at - 8) {
-                    return fail(errc::unexpected_end, n, "lz4: unexpected end in a skippable frame");
-                }
-                at += 8 + size_t(size);
-                continue;
-            }
-            if (magic == Lz4LegacyMagic) {
-                at += 4;
-                while (at < n) {
-                    if (n - at < 4) {
-                        return fail(errc::unexpected_end, n, "lz4: unexpected end at a block's size");
-                    }
-                    const uint32_t v = lz4_le32(p + at);
-                    if (v == Lz4Magic || v == Lz4LegacyMagic || lz4_skippable(v)) {
-                        break;
-                    }
-                    if (v > lz4_bound(Lz4LegacyBlock)) {
-                        return fail(errc::corrupt, at, "lz4: a legacy block larger than its bound");
-                    }
-                    if (v > n - at - 4) {
-                        return fail(errc::unexpected_end, n, "lz4: unexpected end in a block");
-                    }
-                    if (auto e = decode(p + at + 4, v, Lz4LegacyBlock, SIZE_MAX, at + 4)) {
-                        return *e;
-                    }
-                    at += 4 + v;
-                }
-                continue;
-            }
-            if (magic != Lz4Magic) {
-                return fail(errc::invalid_header, at, at ? "lz4: data after the last frame is not a frame" : "lz4: not an LZ4 frame");
-            }
-            Lz4Descriptor d;
-            errc code = errc::invalid_header;
-            if (const char* wrong = d.read(p + at + 4, n - at - 4, code)) {
-                return fail(code, at, wrong);
-            }
-            if (d.size == 0) {
-                return fail(errc::unexpected_end, n, "lz4: unexpected end in a frame header");
-            }
-            if (d.has_dictionary) {
-                return fail(errc::dictionary_required, at, "lz4: the frame was made with a dictionary");
-            }
-            const size_t block = lz4_block_bytes(d.block_id);
-            if (block > l.max_memory) {
-                return fail(errc::too_large, at, "lz4: the frame's block size needs more memory than the limit allows");
-            }
-            if (d.has_size) {
-                if (d.content_size > l.max_size || total + d.content_size > l.max_size) {
-                    return fail(errc::too_large, at, "lz4: decompressed data past the limit");
-                }
-                grow(total + d.content_size);
-            }
-            at += 4 + d.size;
-            const size_t frame_start = total;
-            for (;;) {
-                if (n - at < 4) {
-                    return fail(errc::unexpected_end, n, "lz4: unexpected end at a block's size");
-                }
-                const uint32_t v = lz4_le32(p + at);
-                at += 4;
-                if (v == 0) {
-                    break;
-                }
-                const bool stored = v & Lz4Stored;
-                const size_t size = v & ~Lz4Stored;
-                if (size > block) {
-                    return fail(errc::corrupt, at - 4, "lz4: a block larger than the frame's block size");
-                }
-                const size_t want = size + (d.block_checksum ? 4 : 0);
-                if (want > n - at) {
-                    return fail(errc::unexpected_end, n, "lz4: unexpected end in a block");
-                }
-                const uint8_t* data = p + at;
-                if (d.block_checksum && hash::detail::xxh32(data, size, 0) != lz4_le32(data + size)) {
-                    return fail(errc::checksum, at, "lz4: a block's checksum does not match");
-                }
-                if (stored) {
-                    grow(uint64_t(total) + size);
-                    if (uint64_t(total) + size > l.max_size) {
-                        return fail(errc::too_large, at, "lz4: decompressed data past the limit");
-                    }
-                    copy_out(out() + total, data, size);
-                    total += size;
-                } else if (auto e = decode(data, size, block, d.linked ? frame_start : SIZE_MAX, at)) {
-                    return *e;
-                }
-                at += want;
-            }
-            if (d.content_checksum) {
-                if (n - at < 4) {
-                    return fail(errc::unexpected_end, n, "lz4: unexpected end at the content checksum");
-                }
-                if (lz4_le32(p + at) != hash::detail::xxh32(out() + frame_start, total - frame_start, 0)) {
-                    return fail(errc::checksum, at, "lz4: the content checksum does not match");
-                }
-                at += 4;
-            }
-            if (d.has_size && total - frame_start != d.content_size) {
-                return fail(errc::corrupt, at, "lz4: the content differs in size from the frame's header");
-            }
-        }
-        result.resize(total);
-        return result;
-    }
+    SGCL_API expected<vector<byte>, error> lz4_decompress_all(const uint8_t* p, size_t n, const limits& l) noexcept;
 
     // The raw block format in memory: one block into at most max_size
     // bytes, its history the dictionary (put right before it)
-    inline expected<vector<byte>, error> lz4_decompress_raw(const uint8_t* p, size_t n, size_t max_size, const std::vector<uint8_t>& dictionary) noexcept {
-        auto failed = [](const Lz4DecodeResult& r) noexcept {
-            if (r.status == Lz4Decoded::overflow) {
-                return unexpected<error>(error(errc::too_large, r.at, string("lz4: the block decodes to more than the size given")));
-            }
-            return unexpected<error>(error(r.status == Lz4Decoded::truncated ? errc::unexpected_end : errc::corrupt, r.at, string(lz4_why(r.status))));
-        };
-        // no block makes more than 255 bytes a byte of it (a length byte of
-        // 255), so the room needs no more than that, whatever the size given
-        if (uint64_t(n) * 256 + 64 < max_size) {
-            max_size = n * 256 + 64;
-        }
-        if (dictionary.empty()) {
-            // straight into the result: the room of max_size, cut to what was made
-            vector<byte> result;
-            sgcl::detail::VectorOverwrite::resize(result, max_size + Lz4OutSlack);   // every byte up to written made by the decoder: resize below
-            uint8_t* dst = reinterpret_cast<uint8_t*>(result.data());
-            auto r = lz4_decode_block(p, n, dst, dst + max_size, dst);
-            if (r.status != Lz4Decoded::ok) {
-                return failed(r);
-            }
-            result.resize(r.written);
-            return result;
-        }
-        const size_t d = dictionary.size();
-        std::unique_ptr<uint8_t[]> room(new uint8_t[d + max_size + Lz4OutSlack]);
-        sgcl::detail::copy_bytes(room.get(), dictionary.data(), d);
-        auto r = lz4_decode_block(p, n, room.get() + d, room.get() + d + max_size, room.get());
-        if (r.status != Lz4Decoded::ok) {
-            return failed(r);
-        }
-        return to_vector(room.get() + d, r.written);
-    }
+    SGCL_API expected<vector<byte>, error> lz4_decompress_raw(const uint8_t* p, size_t n, size_t max_size, const std::vector<uint8_t>& dictionary) noexcept;
 
     // The streaming decoder: the frames one after another, a block decoded
     // into a window of the history (the dictionary, or the 64 KB before a
@@ -795,212 +473,19 @@ namespace sgcl::compress::detail {
             reset();
         }
 
-        void reset() noexcept {
-            _stage = Stage::magic;
-            _have = 0;
-            _frames = 0;
-            _taken = 0;
-            _out_begin = _out_end = 0;
-            _history = 0;
-            error = errc::corrupt;
-            error_text = nullptr;
-        }
+        SGCL_API void reset() noexcept;
 
         SGCL_INLINE_HOT uint64_t offset() const noexcept {
             return _taken;
         }
 
-        CodecStatus decode(const uint8_t*& in, const uint8_t* end, bool final, uint8_t* out, size_t& pos, size_t cap) noexcept {
-            for (;;) {
-                // what the last block made, handed out first
-                if (_out_begin < _out_end) {
-                    const size_t k = std::min(_out_end - _out_begin, cap - pos);
-                    copy_out(out + pos, _window.get() + _out_begin, k);
-                    pos += k;
-                    _out_begin += k;
-                    if (_out_begin < _out_end) {
-                        return CodecStatus::need_room;
-                    }
-                    _after_block();
-                }
-                switch (_stage) {
-                    case Stage::magic: {
-                        if (!_gather(in, end, 4)) {
-                            if (final) {
-                                if (_have == 0 && _frames > 0) {
-                                    return CodecStatus::done;
-                                }
-                                return _fail(errc::unexpected_end, "lz4: unexpected end before a frame");
-                            }
-                            return CodecStatus::need_input;
-                        }
-                        const uint32_t magic = lz4_le32(_head);
-                        _have = 0;
-                        if (magic == Lz4Magic) {
-                            _stage = Stage::descriptor;
-                        } else if (lz4_skippable(magic)) {
-                            _stage = Stage::skip_size;
-                        } else if (magic == Lz4LegacyMagic) {
-                            if (auto e = _make_window(Lz4LegacyBlock)) {
-                                return *e;
-                            }
-                            _legacy = true;
-                            _desc = Lz4Descriptor {};
-                            _history = 0;
-                            _stage = Stage::block_size;
-                        } else {
-                            return _fail(errc::invalid_header, _frames ? "lz4: data after the last frame is not a frame"
-                                                                       : "lz4: not an LZ4 frame");
-                        }
-                        break;
-                    }
-                    case Stage::skip_size: {
-                        if (!_gather(in, end, 4)) {
-                            return _more(final, "lz4: unexpected end in a skippable frame");
-                        }
-                        _skip = lz4_le32(_head);
-                        _have = 0;
-                        _stage = Stage::skip;
-                        break;
-                    }
-                    case Stage::skip: {
-                        const size_t k = size_t(std::min<uint64_t>(_skip, uint64_t(end - in)));
-                        in += k;
-                        _taken += k;
-                        _skip -= k;
-                        if (_skip) {
-                            return _more(final, "lz4: unexpected end in a skippable frame");
-                        }
-                        ++_frames;
-                        _stage = Stage::magic;
-                        break;
-                    }
-                    case Stage::descriptor: {
-                        // the descriptor's size depends on its first byte
-                        if (!_gather(in, end, 2)) {
-                            return _more(final, "lz4: unexpected end in a frame header");
-                        }
-                        errc code = errc::invalid_header;
-                        const char* wrong = _desc.read(_head, _have, code);
-                        if (wrong) {
-                            return _fail(code, wrong);
-                        }
-                        if (_desc.size == 0) {
-                            const size_t need = 2 + ((_head[0] & 0x08) ? 8 : 0) + ((_head[0] & 0x01) ? 4 : 0) + 1;
-                            if (!_gather(in, end, need)) {
-                                return _more(final, "lz4: unexpected end in a frame header");
-                            }
-                            wrong = _desc.read(_head, _have, code);
-                            if (wrong) {
-                                return _fail(code, wrong);
-                            }
-                        }
-                        _have = 0;
-                        if (const char* d = lz4_dictionary_check(_desc, !_dictionary.empty(), _dictionary_id)) {
-                            return _fail(errc::dictionary_required, d);
-                        }
-                        if (auto e = _make_window(lz4_block_bytes(_desc.block_id))) {
-                            return *e;
-                        }
-                        _legacy = false;
-                        _produced = 0;
-                        _content.reset();
-                        _start_history();
-                        _stage = Stage::block_size;
-                        break;
-                    }
-                    case Stage::block_size: {
-                        if (_legacy && in == end && _have == 0 && final) {
-                            ++_frames;   // the legacy frame ends with the input
-                            return CodecStatus::done;
-                        }
-                        if (!_gather(in, end, 4)) {
-                            return _more(final, "lz4: unexpected end at a block's size");
-                        }
-                        const uint32_t v = lz4_le32(_head);
-                        _have = 0;
-                        if (_legacy) {
-                            if (v == Lz4Magic || v == Lz4LegacyMagic || lz4_skippable(v)) {
-                                // another frame begins: its magic was read
-                                ++_frames;
-                                _head[0] = uint8_t(v);
-                                _head[1] = uint8_t(v >> 8);
-                                _head[2] = uint8_t(v >> 16);
-                                _head[3] = uint8_t(v >> 24);
-                                _have = 4;
-                                _stage = Stage::magic;
-                                break;
-                            }
-                            if (v > lz4_bound(Lz4LegacyBlock)) {
-                                return _fail(errc::corrupt, "lz4: a legacy block larger than its bound");
-                            }
-                            _block_size = v;
-                            _stored = false;
-                        } else {
-                            if (v == 0) {
-                                _stage = _desc.content_checksum ? Stage::content_checksum : Stage::frame_end;
-                                break;
-                            }
-                            _stored = v & Lz4Stored;
-                            _block_size = v & ~Lz4Stored;
-                            if (_block_size > _block_capacity) {
-                                return _fail(errc::corrupt, "lz4: a block larger than the frame's block size");
-                            }
-                        }
-                        _block_have = 0;
-                        _block_at = _taken;
-                        _stage = Stage::block_data;
-                        break;
-                    }
-                    case Stage::block_data: {
-                        const size_t want = _block_size + (_desc.block_checksum ? 4 : 0);
-                        const uint8_t* data;
-                        if (_block_have == 0 && size_t(end - in) >= want) {
-                            data = in;   // the whole block is in the input
-                            in += want;
-                            _taken += want;
-                        } else {
-                            const size_t k = std::min(want - _block_have, size_t(end - in));
-                            sgcl::detail::copy_bytes(_block.get() + _block_have, in, k);
-                            in += k;
-                            _taken += k;
-                            _block_have += k;
-                            if (_block_have < want) {
-                                return _more(final, "lz4: unexpected end in a block");
-                            }
-                            data = _block.get();
-                        }
-                        if (_desc.block_checksum && hash::detail::xxh32(data, _block_size, 0) != lz4_le32(data + _block_size)) {
-                            return _fail(errc::checksum, "lz4: a block's checksum does not match");
-                        }
-                        if (auto e = _decode_block(data)) {
-                            return *e;
-                        }
-                        _stage = Stage::block_size;
-                        break;
-                    }
-                    case Stage::content_checksum: {
-                        if (!_gather(in, end, 4)) {
-                            return _more(final, "lz4: unexpected end at the content checksum");
-                        }
-                        _have = 0;
-                        if (lz4_le32(_head) != _content.value()) {
-                            return _fail(errc::checksum, "lz4: the content checksum does not match");
-                        }
-                        _stage = Stage::frame_end;
-                        break;
-                    }
-                    case Stage::frame_end: {
-                        if (_desc.has_size && _produced != _desc.content_size) {
-                            return _fail(errc::corrupt, "lz4: the content differs in size from the frame's header");
-                        }
-                        ++_frames;
-                        _stage = Stage::magic;
-                        break;
-                    }
-                }
-            }
+        // The plain memory the decoder holds besides its object: the
+        // window, a block gathered over the input and the dictionary
+        SGCL_INLINE_HOT size_t held_bytes() const noexcept {
+            return (_window ? Lz4Window + _room + Lz4OutSlack : 0) + _gathered + _dictionary.capacity();
         }
+
+        SGCL_API CodecStatus decode(const uint8_t*& in, const uint8_t* end, bool final, uint8_t* out, size_t& pos, size_t cap) noexcept;
 
     private:
         enum class Stage : uint8_t {
@@ -1031,25 +516,21 @@ namespace sgcl::compress::detail {
             return CodecStatus::need_input;
         }
 
-        CodecStatus _fail(errc code, const char* text) noexcept {
-            error = code;
-            error_text = text;
-            return CodecStatus::failed;
-        }
+        SGCL_API CodecStatus _fail(errc code, const char* text) noexcept;
 
         // The window for blocks of up to n bytes: [64 KB | n | slack]
-        optional<CodecStatus> _make_window(size_t n) noexcept {
-            if (n > _max_memory) {
-                return _fail(errc::too_large, "lz4: the frame's block size needs more memory than the limit allows");
-            }
-            if (_block_capacity != n) {
-                _window.reset(new uint8_t[Lz4Window + n + Lz4OutSlack]);
-                _block.reset(new uint8_t[lz4_bound(n) + 4]);
-                _block_capacity = n;
-                _history = 0;
-            }
-            return nullopt;
-        }
+        SGCL_API optional<CodecStatus> _make_window(size_t n) noexcept;
+
+        // The window's block room for `need` bytes: the frame's block size
+        // is believed only as far as the blocks reach (DESIGN 548 a, 560),
+        // so it grows, doubling, up to it (never past it: `need` is at most
+        // the block size); the history before it kept, and the `made`
+        // bytes of a block decoded so far
+        SGCL_API void _make_room(size_t need, size_t made = 0) noexcept;
+
+        // Room for `want` bytes of a block gathered from the input: grown
+        // with what arrived, doubling, never past the block (DESIGN 548 a)
+        SGCL_API void _gather_room(size_t have, size_t want) noexcept;
 
         // The history a frame's first block sees: the dictionary
         SGCL_INLINE_HOT void _start_history() noexcept {
@@ -1060,45 +541,10 @@ namespace sgcl::compress::detail {
             _history = d;
         }
 
-        optional<CodecStatus> _decode_block(const uint8_t* data) noexcept {
-            uint8_t* const block = _window.get() + Lz4Window;
-            size_t made;
-            if (_stored) {
-                sgcl::detail::copy_bytes(block, data, _block_size);
-                made = _block_size;
-            } else {
-                const uint8_t* low = block - _history;
-                auto r = lz4_decode_block(data, _block_size, block, block + _block_capacity, low);
-                if (r.status != Lz4Decoded::ok) {
-                    _taken = _block_at + r.at;
-                    return _fail(errc::corrupt, lz4_why(r.status));
-                }
-                made = r.written;
-            }
-            if (!_legacy) {
-                if (_desc.content_checksum) {
-                    _content.update(slice<const byte>(reinterpret_cast<const byte*>(block), made));
-                }
-                _produced += made;
-                if (_desc.has_size && _produced > _desc.content_size) {
-                    return _fail(errc::corrupt, "lz4: the content is longer than the frame's header says");
-                }
-            }
-            _out_begin = Lz4Window;
-            _out_end = Lz4Window + made;
-            return nullopt;
-        }
+        SGCL_API optional<CodecStatus> _decode_block(const uint8_t* data) noexcept;
 
         // After a block went out: the history the next block sees
-        void _after_block() noexcept {
-            const size_t made = _out_end - Lz4Window;
-            if (!_legacy && _desc.linked) {
-                const size_t keep = std::min(Lz4Window, _history + made);
-                std::memmove(_window.get() + Lz4Window - keep, _window.get() + Lz4Window + made - keep, keep);
-                _history = keep;
-            }
-            _out_begin = _out_end = 0;
-        }
+        SGCL_API void _after_block() noexcept;
 
         uint64_t _max_memory;
         uint32_t _dictionary_id;
@@ -1116,7 +562,9 @@ namespace sgcl::compress::detail {
         size_t _block_size = 0;
         size_t _block_have = 0;
         uint64_t _block_at = 0;   // the block's first byte in the input
-        size_t _block_capacity = 0;
+        size_t _block_capacity = 0;   // the frame's block size: no block makes more
+        size_t _room = 0;             // the window's room for a block so far
+        size_t _gathered = 0;         // _block's size so far
         std::unique_ptr<uint8_t[]> _window;
         std::unique_ptr<uint8_t[]> _block;
         size_t _history = 0;

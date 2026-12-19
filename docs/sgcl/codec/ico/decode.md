@@ -3,9 +3,8 @@
 # sgcl::codec::ico::decode
 
 ```cpp
-static expected<image, error> decode(const slice<const byte>& data,                          // (1)
-                                     const decode_options& o = {}) noexcept;
-static expected<image, error> decode(const io::reader& in, const decode_options& o = {});    // (2)
+static expected<image, error> decode(span<const byte> data, const decode_options& o = {}) noexcept;    // (1)
+static expected<image, error> decode(const io::reader& in, const decode_options& o = {});              // (2)
 ```
 
 Decodes the largest entry of an ICO or CUR file: the directory read, the entry of the most pixels chosen (of
@@ -49,13 +48,17 @@ Linear in the size of the directory and of the entry decoded.
 ## Notes
 
 Only the largest entry is decoded; the others are read past. (2) holds the whole file while it decodes.
+(2) asks a stream with only `async_read` at most 32 KB a read, since each read of it takes a managed block of the
+request's size ([bounce](../../io/reader/read.md#how-it-works)): a block of 32 KB at most for each piece the stream
+gives, about 8 bytes of block a byte of a stream that gives 4 KB a read, so the blocks grow with the file and not with
+the file times what is read ahead.
 
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

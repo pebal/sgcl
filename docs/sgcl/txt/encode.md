@@ -3,22 +3,27 @@
 # sgcl::txt::encode
 
 ```cpp
-#include "sgcl/txt/encoding.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/encoding.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
-    vector<byte> encode(const string& text, encoding to) noexcept;                     // (1)
-    optional<vector<byte>> encode(const string& text, const string& name) noexcept;    // (2)
+    vector<byte> encode(string_view text, encoding to) noexcept;                   // (1)
+    optional<vector<byte>> encode(string_view text, string_view name) noexcept;    // (2)
 }
 ```
 
 Returns the text `text` as bytes in the encoding `to`. A character the encoding cannot write is a question mark,
 `'?'`, which is what every library that does this has always done and what a reader can at least see; an invalid
-sequence of UTF-8 in `text` is a `U+FFFD`, which a single byte encoding writes as `'?'` too. No byte order mark is
-written.
+byte of UTF-8 in `text` is a `U+FFFD`, one a byte as core's `utf8::decode` reads them (where [decode](decode.md)
+writes one a maximal subpart), which a single byte encoding writes as `'?'` too. No byte order mark is
+written. A [multi byte encoding](encodings.md) writes what the WHATWG's encoder writes — ISO-2022-JP its escapes,
+ending the text in ASCII; gb18030 every code point; GBK `€` as `0x80` — and `'?'` where that encoder has an error;
+without its tables in the program ([has_tables](has_tables.md)) it writes ASCII and `'?'` for everything else.
 
 1. In the encoding `to`.
 2. In the encoding named by `name`, as [encoding_from_name](encoding_from_name.md) reads it, then as (1); nothing
-   when nobody knows the name, as [decode](decode.md) by a name.
+   when nobody knows the name, as [decode](decode.md) by a name. The WHATWG labels `us-ascii`, `ascii`,
+   `iso-8859-1` and `latin1` name windows-1252, so `é` is written as `0xE9` by them; `encoding::ascii` and
+   `encoding::latin1` given as values (1) write 7 and 8 bits as their names say.
 
 ## Parameters
 
@@ -46,8 +51,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

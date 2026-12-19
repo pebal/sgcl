@@ -3,7 +3,7 @@
 # sgcl::crypto::blake2b_512::verify
 
 ```cpp
-[[nodiscard]] bool verify(const slice<const byte>& tag) const noexcept;
+[[nodiscard]] bool verify(span<const byte> tag) const noexcept;
 ```
 
 Checks whether `tag` is the digest of the message so far — with a key, its MAC: what a received tag is checked with,
@@ -34,16 +34,21 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    vector<byte> key = encoding::hex::decode("000102030405060708090a0b0c0d0e0f");
+    // the key 00 01 … 0f, made in a secret of its own
+    crypto::secret_bytes key(16);
+    for (size_t i : range(16)) {
+        key.as_span()[i] = byte(i);
+    }
     vector<byte> tag = encoding::hex::decode("37d0934cac1b83cf742574ea32dd9481");
-    crypto::blake2s_128 mac({.key = key});
+    crypto::blake2s_128 mac({.key = std::move(key)});
     mac.update("message");
     println("{}", mac.verify(tag));
     tag[0] ^= byte(1);

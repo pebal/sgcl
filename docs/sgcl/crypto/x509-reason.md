@@ -3,7 +3,7 @@
 # sgcl::crypto::x509::reason
 
 ```cpp
-#include "sgcl/crypto/error.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/error.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::x509 {
     enum class reason : uint8_t {
@@ -49,7 +49,7 @@ Each value is given with what Go and OpenSSL answer in its place.
 | `path_length` | a CA's pathLenConstraint is exceeded (Go's `TooManyIntermediates`; OpenSSL's `PATH_LENGTH_EXCEEDED`) |
 | `not_a_ca` | an issuer without basicConstraints cA (Go's `NotAuthorizedToSign`; OpenSSL's `INVALID_CA`) |
 | `missing_cert_sign` | a CA whose keyUsage lacks keyCertSign (a hint of Go's; OpenSSL's `INVALID_CA`) |
-| `incompatible_usage` | no extended key usage asked is allowed by the whole chain (Go's `IncompatibleUsage`; OpenSSL's `INVALID_PURPOSE`) |
+| `incompatible_usage` | no extended key usage asked is allowed by the whole chain (Go's `IncompatibleUsage`; OpenSSL's `INVALID_PURPOSE`); an OCSP responder without id-kp-OCSPSigning; a CMS signer whose keyUsage has neither digitalSignature nor nonRepudiation ([cms::verify](cms-verify.md)) |
 | `unhandled_critical_extension` | a critical extension the module does not know (Go's `UnhandledCriticalExtension`; OpenSSL's `UNHANDLED_CRITICAL_EXTENSION`) |
 | `too_many_constraints` | name constraints that would take more than a million comparisons (Go's `TooManyConstraints`) |
 | `revoked` | a certificate is revoked: by an OCSP response or a CRL, in a TLS connection's check ([net::tls::revocation_mode](../net/tls/revocation_mode.md); OpenSSL's `CERT_REVOKED`) |
@@ -58,9 +58,9 @@ Each value is given with what Go and OpenSSL answer in its place.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
-#include "sgcl/time.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 

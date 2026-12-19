@@ -3,7 +3,7 @@
 # sgcl::io::terminal_size
 
 ```cpp
-#include "sgcl/io/terminal.h"   // or "sgcl/io.h"
+#include <sgcl/io/terminal.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
     struct terminal_size {
@@ -33,7 +33,7 @@ by name; the default is the classic 24 by 80. Compared field by field.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

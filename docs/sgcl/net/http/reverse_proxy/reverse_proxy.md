@@ -14,7 +14,8 @@ Constructs a proxy. A backend is an `http://` or `https://` URL: its scheme, hos
 go, its path is joined before each request's with one slash between (`http://app/api` and `/users` make
 `/api/users`), and its query before each request's, joined by `&`. The options are read now: a change of them, or of
 the client given in them, after the construction does not reach the proxy. With a health path, the checks start
-now, on the scheduler, and go on while any copy of the proxy lives (or until [close](close.md)).
+now, on the scheduler, and go on until [close](close.md), or until the collector frees the proxy after its last copy
+has gone ([How it works](README.md#how-it-works)).
 
 1. A proxy to one backend, with the default options.
 2. The same with `o` ([options](../reverse_proxy-options.md)).
@@ -45,8 +46,8 @@ now, on the scheduler, and go on while any copy of the proxy lives (or until [cl
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 

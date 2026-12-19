@@ -3,24 +3,32 @@
 # sgcl::slog::memory
 
 ```cpp
-#include "sgcl/slog/memory.h"   // or "sgcl/slog.h"
+#include <sgcl/slog/memory.h>   // or <sgcl/slog.h>
 
 namespace sgcl::slog {
-    class memory;
+    class memory {
+    public:
+        using families = sgcl::families<family::handler>;
+    };
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::slog::memory` is a handler that keeps the records, for tests: `slog::logger(kept)`, then `kept.records()`.
 Each record kept is a [clone](../record/clone.md), which owns its texts and its attributes, so it may be read long
-after the call that logged it. It takes every level; the logger's level decides.
+after the call that logged it; it is made with the logger's [options](../options.md)`::redact` looking into the
+containers and documents of its values, so what is kept is redacted as a writer would write it. It takes every level; the logger's level decides.
 
 ## Rules
 
 - A handle of one word, made empty by its constructor; the copies share the records. Given to a
-  [handler](../handler/README.md), it is copied, so the logger and the handle share them too.
+  [handler](../handler/README.md), its state is bound (the handle object is not kept), so the logger and the handle
+  share the records.
 - Any thread may log through it: the records are kept under a lock, in the order they came.
+- A keeper takes part in the atomics by its word ([atomic](../../core/atomic-handle/README.md)),
+  `atomic<slog::memory>`, compared by identity.
+
 ## Member functions
 
 | Function | Description |
@@ -47,8 +55,8 @@ after the call that logged it. It takes every level; the logger's level decides.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/slog.h"
+#include <sgcl/io.h>
+#include <sgcl/slog.h>
 
 using namespace sgcl;
 
@@ -73,5 +81,6 @@ second ratio 0.5
 
 ## See also
 
+- [family::handler](../family/handler.md): the family it declares
 - [handler](../handler/README.md), [record](../record/README.md)
 - [sgcl::slog](../README.md)

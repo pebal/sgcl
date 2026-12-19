@@ -3,10 +3,13 @@
 # sgcl::codec::qoi
 
 ```cpp
-#include "sgcl/codec/qoi.h"   // or "sgcl/codec.h"
+#include <sgcl/codec/qoi.h>   // or <sgcl/codec.h>
 
 namespace sgcl::codec {
-    class qoi;
+    class qoi {
+    public:
+        using families = sgcl::families<family::image_format>;
+    };
 }
 ```
 
@@ -20,10 +23,12 @@ of their own; the module's coder is written from the specification.
 ## Rules
 
 - **Lossless at 8 bits.** An image of an alpha format becomes 4 channels, any other 3; 16-bit channels are narrowed
-  to 8, gray written as RGB, CMYK through RGB ([convert](../image/convert.md)'s rules).
+  to 8, gray written as RGB, CMYK through RGB, floats through the sRGB curve ([convert](../image/convert.md)'s rules).
 - **Decoding** gives `rgb8` for 3 channels and `rgba8` for 4, or the format of
-  [decode_options](../decode_options.md)`::want`. The end marker is not required, as the reference decoder does not
-  look at it; data that ends before the last pixel is `errc::unexpected_end`.
+  [decode_options](../decode_options.md)`::want`. The end marker the specification ends a stream with is required:
+  data that ends before the last pixel or before the end of the marker is `errc::unexpected_end`, so a file a failed
+  write left short of its last bytes is never taken as whole, where the reference decoder and ffmpeg, which do not
+  look at the marker, take it as the image.
 - **Errors are values**: an [expected](../../core/expected/README.md) with an [error](../error/README.md).
 
 ## Member functions
@@ -36,9 +41,9 @@ of their own; the module's coder is written from the specification.
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -66,4 +71,5 @@ Output:
 
 - [png](../png/README.md): lossless and smaller, slower
 - [decode](../decode.md), [save](../save.md): any format, told by the signature or by the extension
+- [family::image_format](../family/image_format.md): the family it declares
 - [image](../image/README.md), [error](../error/README.md)

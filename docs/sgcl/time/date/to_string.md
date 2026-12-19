@@ -42,8 +42,8 @@ writes a date as `to_string()` does with `{}`, in a field of any width (`{:>12}`
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/time.h"
+#include <sgcl/io.h>
+#include <sgcl/time.h>
 #include <iostream>
 
 using namespace sgcl;

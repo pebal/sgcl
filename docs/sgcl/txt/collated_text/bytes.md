@@ -6,8 +6,8 @@
 const string& bytes() const noexcept;
 ```
 
-Returns the text the object was built from as the string it holds: the string it was given, or the copy of a piece
-or a C text.
+Returns the text the object was built from as the string it holds: the string it was given, or the string made of
+any other text (a copy of a piece, a literal, a pointer, a `std::string`).
 
 ## Parameters
 
@@ -28,8 +28,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

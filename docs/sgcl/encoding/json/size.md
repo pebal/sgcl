@@ -28,8 +28,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -48,6 +48,6 @@ Output:
 
 ## See also
 
-- [empty](empty.md): whether there are none
+- [empty](../mixin/document_ops/empty.md): whether there are none
 - [elements](elements.md), [members](members.md): the elements, the members
 - [sgcl::encoding::json](README.md)

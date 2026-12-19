@@ -1,0 +1,19 @@
+BASE: @BASE@
+widget-doc (a fixture of tests/tools/progress_check_test.py): only the comment of a public header changed
+SELF-CHECK 12.1: n/a: nothing grows, a comment changed
+SELF-CHECK 12.2: n/a: no code changed
+SELF-CHECK 12.3: n/a: no code changed
+SELF-CHECK 12.4: n/a: no defect fixed
+SELF-CHECK 12.5: n/a: no test added, a comment changed
+SELF-CHECK 12.6: sgcl/core/widget.h:3
+SELF-CHECK 12.7: AB: none, below
+SELF-CHECK 12.8: n/a: no code changed
+SELF-CHECK 12.9: n/a: no code changed
+SELF-CHECK 12.10: n/a: no code changed
+SELF-CHECK 12.11: n/a: no code changed
+SELF-CHECK 12.12: n/a: no signature changed
+SELF-CHECK 12.13: n/a: no code changed
+AB: none: a comment of sgcl/core/widget.h changed, no code
+DOCS FACTS:
+- the header's comment now says that scan reads n bytes
+ASSERTED: none: a comment of the public header changed, nothing of section 3 in the diff

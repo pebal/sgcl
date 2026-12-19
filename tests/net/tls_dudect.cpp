@@ -25,9 +25,9 @@
 //
 // Noise, so not run by ctest: DISABLED_, run by hand with
 //   tests_net --gtest_also_run_disabled_tests --gtest_filter='*TlsDudect*'
-#include "tests/types.h"
+#include <tests/types.h>
 
-#include "sgcl/net/tls/detail/record.h"
+#include <src/net/tls/detail/record.h>
 
 #include <algorithm>
 #include <chrono>

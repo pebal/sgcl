@@ -3,8 +3,8 @@
 # sgcl::io::pty::write, async_write
 
 ```cpp
-expected<size_t, error> write(const slice<const byte>& data) const;                                // (1)
-async::task<expected<size_t, error>> async_write(const slice<const byte>& data) const noexcept;    // (2)
+expected<size_t, error> write(span<const byte> data) const;                               // (1)
+async::task<expected<size_t, error>> async_write(const slice<const byte>& data) const;    // (2)
 ```
 
 Writes the whole of `data` to the master: what the program on the terminal reads, as if typed. The terminal's
@@ -20,7 +20,7 @@ program's input.
 
 | Parameter | Description |
 |---|---|
-| `data` | the bytes to write |
+| `data` | the bytes to write: (1) the caller's memory, any contiguous bytes (an array on the stack, a `vector<byte>`, a `std::vector`, a slice), nothing of it kept once the call returns; (2) a slice, which the task holds, and its owner with it, until it ends |
 
 ## Return value
 
@@ -33,13 +33,14 @@ Linear in the size of `data`: a system call per piece the terminal takes.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task is made.
 - (1) `std::system_error` when the write has to wait and the thread of the reactor cannot be made.
-- (2) None: the task's own exceptions are the task's.
+- (2) The task's own exceptions are the task's: its `co_await` rethrows them.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

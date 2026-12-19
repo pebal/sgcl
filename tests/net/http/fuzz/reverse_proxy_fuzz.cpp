@@ -24,7 +24,10 @@
 //   - forwarded_valid on any text never fails, and a valid list with an
 //     element appended is valid.
 // Built with libFuzzer (tests/fuzz/run.sh tests/net/http/fuzz/reverse_proxy_fuzz.cpp).
-#include "sgcl/net/http/http.h"
+#include <sgcl/net/http/http.h>
+// the library's own states the test reads (DESIGN 571 point 2: src/, never installed)
+#include <src/net/http/request_state.h>
+#include <src/net/http/reverse_proxy_state.h>
 
 #include <cstdint>
 #include <string>
@@ -77,7 +80,7 @@ namespace {
         in->head = head;
         in->fields = h;
         in->minor = line.minor;
-        in->method = string(head.view().substr(line.method_at, line.method_size));
+        in->method = string(head.as_string_view().substr(line.method_at, line.method_size));
         in->target = head.as_slice(line.target_at, line.target_size);
         if (auto host = HeadersAccess::find(h, "host")) {
             in->host = head.as_slice(size_t(host->data() - head.data()), host->size());
@@ -87,14 +90,14 @@ namespace {
         check(!invalid_field(out).has_value());
         // the connection's fields gone, the rest kept in order
         for (auto& f : HeadersAccess::fields(out)) {
-            auto n = f.first.view();
+            auto n = f.first.as_string_view();
             check(!(iequal(n, "keep-alive") || iequal(n, "proxy-connection") || iequal(n, "proxy-authorization") || iequal(n, "transfer-encoding")
                     || iequal(n, "trailer") || iequal(n, "expect")));
             if (iequal(n, "te")) {
-                check(f.second.view() == "trailers");
+                check(f.second.as_string_view() == "trailers");
             }
             if (iequal(n, "connection")) {
-                check(upgrade && f.second.view() == "Upgrade");
+                check(upgrade && f.second.as_string_view() == "Upgrade");
             }
             if (iequal(n, "upgrade")) {
                 check(upgrade);
@@ -106,40 +109,40 @@ namespace {
         size_t k = 0;
         auto& got = HeadersAccess::fields(out);
         for (auto& f : HeadersAccess::fields(h)) {
-            auto n = f.first.view();
+            auto n = f.first.as_string_view();
             if (added_by_proxy(n) || hop_by_hop(n, false) || iequal(n, "expect") || named_by_connection(h, n)) {
                 continue;
             }
-            while (k < got.size() && got[k].first.view() != n) {
+            while (k < got.size() && got[k].first.as_string_view() != n) {
                 ++k;
             }
             check(k < got.size());
-            check(got[k].second.view() == f.second.view());
+            check(got[k].second.as_string_view() == f.second.as_string_view());
             ++k;
         }
         if (p->x_forwarded) {
             auto xff = out.get("X-Forwarded-For");
-            check(xff.view().ends_with((mode & 32) ? "2001:db8::7" : "192.0.2.9"));
+            check(xff.as_string_view().ends_with((mode & 32) ? "2001:db8::7" : "192.0.2.9"));
         }
         if (p->forwarded) {
             auto fw = out.get("Forwarded");
-            check(forwarded_valid(fw.view()));
-            check(fw.view().find((mode & 32) ? "for=\"[2001:db8::7]\"" : "for=192.0.2.9") != std::string_view::npos);
+            check(forwarded_valid(fw.as_string_view()));
+            check(fw.as_string_view().find((mode & 32) ? "for=\"[2001:db8::7]\"" : "for=192.0.2.9") != std::string_view::npos);
             bool came_valid = true;
             bool came = false;
             for (auto& f : HeadersAccess::fields(h)) {
-                if (iequal(f.first.view(), "forwarded")) {
+                if (iequal(f.first.as_string_view(), "forwarded")) {
                     came = true;
-                    came_valid = came_valid && forwarded_valid(trim_ows(f.second.view()));
+                    came_valid = came_valid && forwarded_valid(trim_ows(f.second.as_string_view()));
                 }
             }
             if (came && came_valid) {
-                check(fw.view().find(", for=") != std::string_view::npos);
+                check(fw.as_string_view().find(", for=") != std::string_view::npos);
             }
         }
         if (p->preserve_host) {
             if (auto host = HeadersAccess::find(h, "host"); host && !host->empty()) {
-                check(out.get("Host").view() == *host);
+                check(out.get("Host").as_string_view() == *host);
             }
         } else {
             check(!out.contains("Host"));
@@ -150,7 +153,7 @@ namespace {
         request_path_query(*in, holder, path, query);
         auto backend = *net::url::parse("http://backend.test:8080/base?k=1");
         string joined = join_target(backend, "http://backend.test:8080", "/base", "k=1", path, query);
-        if (in->target.view().starts_with("/")) {
+        if (in->target.as_string_view().starts_with("/")) {
             auto u = net::url::parse(joined);
             check(u.has_value());
             check(u->host() == "backend.test:8080");
@@ -173,11 +176,11 @@ namespace {
             return false;
         });
         for (auto& f : HeadersAccess::fields(out)) {
-            auto n = f.first.view();
+            auto n = f.first.as_string_view();
             check(!(iequal(n, "keep-alive") || iequal(n, "proxy-connection") || iequal(n, "proxy-authenticate") || iequal(n, "transfer-encoding")
                     || iequal(n, "te")));
             if (iequal(n, "connection")) {
-                check(upgrade && f.second.view() == "Upgrade");
+                check(upgrade && f.second.as_string_view() == "Upgrade");
             } else if (iequal(n, "upgrade")) {
                 check(upgrade);
             } else {

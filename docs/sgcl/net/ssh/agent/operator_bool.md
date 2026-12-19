@@ -27,9 +27,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/ssh.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/ssh.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;
@@ -43,7 +43,7 @@ int main() {
     net::ssh::agent a = net::ssh::agent::connect("agent.sock");
     net::ssh::agent none;
     println("{} {}", (bool)none, (bool)a);
-    a.close();
+    if (auto done = a.close(); !done) println("{}", done.error().message());
     agent.process.kill();
     agent.wait();
 }

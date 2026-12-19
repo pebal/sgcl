@@ -3,13 +3,13 @@
 # sgcl::net::socks5::options
 
 ```cpp
-#include "sgcl/net/socks5.h"   // or "sgcl/net.h"
+#include <sgcl/net/socks5.h>   // or <sgcl/net.h>
 
 namespace sgcl::net {
     struct socks5 {
         struct options {
             string username;
-            string password;
+            crypto::secret_text password;
             duration timeout = 30 * second;
             async::stop_token stop;
         };
@@ -17,7 +17,7 @@ namespace sgcl::net {
 }
 ```
 
-**Requires [rooted](../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::socks5::options` is how a connection through a SOCKS5 proxy is asked for: the credentials of RFC 1929,
 the longest the whole of it may take, and a stop. A plain struct, its fields set by name; the forms of
@@ -29,16 +29,16 @@ stop.
 | Member | Description |
 |---|---|
 | `username` | offered with username/password authentication when not empty, 1 to 255 bytes; empty by default: no authentication offered but none |
-| `password` | its password, 0 to 255 bytes; a password without a username is refused (`EINVAL`) |
+| `password` | its password, 0 to 255 bytes, a [crypto::secret_text](../crypto/secret_text/README.md): a literal or a designated initializer sets it, `crypto::secret_text(s)` a string; a copy of the options copies it into storage of its own, zeroed when that copy goes, and the handshake's own copy is zeroed when it ends; a password without a username is refused (`EINVAL`) |
 | `timeout` | the dial of the proxy and the handshake together, `ETIMEDOUT` past it; zero or less: none; 30 s by default |
 | `stop` | ends the dial or the handshake with `ECANCELED` when stopped; none by default |
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;
@@ -63,7 +63,7 @@ int main() {
     o.stop = source.token();
     auto stopped = net::socks5::connect("127.0.0.1:1080", target, o);
     println("{}", stopped.error().code() == std::errc::operation_canceled);
-    l.close();
+    if (auto done = l.close(); !done) println("{}", done.error().message());
 }
 ```
 

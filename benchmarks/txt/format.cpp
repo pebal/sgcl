@@ -51,8 +51,9 @@
 // it costs 48.5, and over a number the two are the same (28.2 against
 // 29.5). So the literal row flatters this side by about forty
 // nanoseconds and every other row does not.
-#include "benchmarks/common.h"
-#include "sgcl/sgcl.h"
+#include <benchmarks/common.h>
+#include <sgcl/core.h>
+#include <sgcl/txt.h>
 
 #include <format>
 #include <random>
@@ -118,7 +119,7 @@ namespace {
         using namespace sgcl;
         Stream in;
         char room[1024];
-        auto buffer = slice<char>(room, room + sizeof room);
+        auto buffer = span<char>(room, room + sizeof room);
         auto at = [&](long i) { return size_t(i % Values); };
 
         if (!std::strcmp(op, "simple")) {

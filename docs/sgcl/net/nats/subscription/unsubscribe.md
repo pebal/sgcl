@@ -3,8 +3,8 @@
 # sgcl::net::nats::subscription::unsubscribe, async_unsubscribe
 
 ```cpp
-expected<void, io::error> unsubscribe(uint64_t max = 0) const;                                // (1)
-async::task<expected<void, io::error>> async_unsubscribe(uint64_t max = 0) const noexcept;    // (2)
+expected<void, io::error> unsubscribe(uint64_t max = 0) const;                       // (1)
+async::task<expected<void, io::error>> async_unsubscribe(uint64_t max = 0) const;    // (2)
 ```
 
 UNSUB: no more messages; or, with `max`, after the subscription's `max`-th message, counted from its start as the
@@ -29,14 +29,15 @@ Constant.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task
+  is made.
 - (1) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- (2) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/nats.h"
+#include <sgcl/io.h>
+#include <sgcl/net/nats.h>
 
 using namespace sgcl;
 
@@ -46,7 +47,7 @@ int main() {
     once.unsubscribe(1).value();
     nc.publish("single", "first").value();
     nc.publish("single", "second").value();
-    println("{}", once.receive().value().data);
+    println("{}", once.receive().value().text());
     println("{}", bool(once.receive()));
 }
 ```

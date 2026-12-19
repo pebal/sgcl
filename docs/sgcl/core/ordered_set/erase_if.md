@@ -3,7 +3,7 @@
 # sgcl::erase_if (sgcl::ordered_set)
 
 ```cpp
-#include "sgcl/core/ordered_set.h"   // or "sgcl/core.h"
+#include <sgcl/core/ordered_set.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     template<class Key, class Hash, class KeyEqual, class Pred>
@@ -45,8 +45,8 @@ calls it, and so does `erase_if(s, p)` written without a namespace, found by the
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -6,8 +6,9 @@
 bool is_closed() const noexcept;
 ```
 
-Checks whether the archive was closed: whether [close](close.md) ran, whatever it gave. After it an entry or a write
-to one is refused.
+Checks whether the archive was closed: whether [close](close.md) ran, whatever it gave. After it every `create`,
+`add`, `add_file` and `add_directory` answers `errc::io` with the io error `io::errc::closed`, and a write to an
+entry `io::errc::closed`.
 
 ## Parameters
 
@@ -28,17 +29,17 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     io::buffer archive;
     compress::sevenzip::writer w(archive);
-    w.add("a.txt", "a");
+    w.add("a.txt", string("a").as_span());
     println("{}", w.is_closed());
-    (void)w.close();
+    if (auto done = w.close(); !done) println("{}", done.error().message());
     println("{}", w.is_closed());
 }
 ```

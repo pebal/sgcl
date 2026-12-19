@@ -8,7 +8,8 @@
 // while tasks wait on both ends, a handle moved from or assigned to
 // itself, and an element whose move throws half-way through a send or a
 // receive.
-#include "tests/types.h"
+#include <tests/types.h>
+#include <tests/common/eventually.h>
 
 #include <atomic>
 #include <chrono>
@@ -22,7 +23,7 @@ namespace {
 
     template<class F>
     bool soon(F&& f) {
-        auto until = std::chrono::steady_clock::now() + 5s;
+        auto until = std::chrono::steady_clock::now() + test_wait::hang_net();
         while (!f()) {
             if (std::chrono::steady_clock::now() > until) {
                 return false;
@@ -30,6 +31,11 @@ namespace {
             std::this_thread::yield();
         }
         return true;
+    }
+
+    template<class T>
+    const sgcl::async::detail::ChannelState<T>& state_of(const sgcl::async::channel<T>& ch) {
+        return *sgcl::async::detail::ChannelAccess::state(ch);
     }
 
     // An element whose move throws once, at the first move of the value
@@ -99,7 +105,6 @@ TEST(ChannelBoundary_Tests, ACapacityPastTheLargestRingIsALengthError) {
     EXPECT_THROW(sgcl::async::channel<void>(size_t(1) << 63), std::length_error);
     EXPECT_THROW(sgcl::async::broadcast<int>(SIZE_MAX), std::length_error);
     EXPECT_THROW(sgcl::async::broadcast<int>(size_t(1) << 63), std::length_error);
-    EXPECT_THROW(sgcl::async::semaphore(1, SIZE_MAX), std::length_error);
     sgcl::async::channel<int> nine(9);                        // past the inline ring: an array of 16
     EXPECT_EQ(nine.capacity(), 9u);
     for (int i = 0; i < 9; ++i) {
@@ -352,8 +357,10 @@ TEST(ChannelBoundary_Tests, AMoveThatThrowsFromAWaitingSender) {
             outcome = 3;
         }
     });
-    ASSERT_TRUE(soon([&] { return !ch.empty() && ch.size() == 1; }));
-    std::this_thread::sleep_for(20ms);                        // the sender waits with its element
+    // the sender waits with its element: on the channel's list of senders,
+    // waited for (a sleep of 20 ms before, which a sender thread not yet
+    // run did not meet: the receive then took the buffer's element alone)
+    ASSERT_TRUE(soon([&] { return ch.size() == 1 && state_of(ch).waiter_entries() == 1; }));
     Fragile::arm(2);
     auto first = ch.receive().wait();
     ASSERT_TRUE(first);

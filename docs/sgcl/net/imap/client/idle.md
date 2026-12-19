@@ -3,12 +3,12 @@
 # sgcl::net::imap::client::idle, async_idle
 
 ```cpp
-expected<vector<update>, io::error> idle(duration timeout = std::chrono::minutes(29)) const;                                // (1)
-expected<vector<update>, io::error> idle(const async::stop_token& stop,                                                     // (2)
+expected<vector<update>, io::error> idle(duration timeout = std::chrono::minutes(29)) const;                       // (1)
+expected<vector<update>, io::error> idle(const async::stop_token& stop,                                            // (2)
                                          duration timeout = std::chrono::minutes(29)) const;
-async::task<expected<vector<update>, io::error>> async_idle(duration timeout = std::chrono::minutes(29)) const noexcept;    // (3)
-async::task<expected<vector<update>, io::error>> async_idle(async::stop_token stop,                                         // (4)
-                                                            duration timeout = std::chrono::minutes(29)) const noexcept;
+async::task<expected<vector<update>, io::error>> async_idle(duration timeout = std::chrono::minutes(29)) const;    // (3)
+async::task<expected<vector<update>, io::error>> async_idle(async::stop_token stop,                                // (4)
+                                                            duration timeout = std::chrono::minutes(29)) const;
 ```
 
 Sends IDLE (RFC 2177) and waits for the server's first updates of the selected mailbox — a new message, an expunge,
@@ -40,16 +40,17 @@ A round trip, and the wait.
 
 ## Exceptions
 
-- (1, 2) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- (3, 4) None.
+- (1–4) `std::logic_error` when the handle is empty (default-constructed); (3–4) throw it at the call, before a task is
+  made.
+- (1–2) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/imap.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/imap.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -58,14 +59,14 @@ int main() {
     mail.add_user("alice", "secret");
     net::imap::server srv;
     srv.backend = mail;
-    net::listener listener = net::tcp::listen("127.0.0.1:0");
-    auto serving = async::spawn(srv.async_serve(listener));
+    net::listener l = net::tcp::listen("127.0.0.1:0");
+    auto serving = async::spawn(srv.async_serve(l));
 
     net::imap::client::options o;
     o.user = "alice";
     o.password = "secret";
     o.security = net::imap::security::none;   // the loopback, no TLS
-    string address = "127.0.0.1:" + to_string(listener.local_endpoint().port());
+    string address = "127.0.0.1:" + to_string(l.local_endpoint().port());
     net::imap::client session = net::imap::client::connect(address, o);
     session.select("INBOX");
     mail.append("alice", "INBOX", "Subject: news\r\n\r\nx\r\n");   // a delivery of the program's

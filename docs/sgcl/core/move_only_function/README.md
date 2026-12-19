@@ -3,7 +3,7 @@
 # sgcl::move_only_function\<R(Args...)\>
 
 ```cpp
-#include "sgcl/core/function.h"   // or "sgcl/core.h"
+#include <sgcl/core/function.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     template<class Signature>
@@ -20,7 +20,7 @@ namespace sgcl {
 }
 ```
 
-**Requires [rooted](../rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../box/README.md) outside a stack or a managed object.**
 
 `sgcl::move_only_function<Signature>` is `std::move_only_function` (C++23) over the storage of
 [function](../function/README.md): a pointer word in the word, a small callable that cannot hold a pointer in the buffer of 16
@@ -41,7 +41,8 @@ supported. Calling an empty one is undefined, as with `std`; debug builds assert
 
 - The callable of a `move_only_function` follows the rules of its captures where the `move_only_function` lives.
 - A closure in a node is destroyed by an assignment, the assignment of `nullptr` or the destructor, at once, on the
-  calling thread; the node is left to the collector.
+  calling thread, also when the `move_only_function` dies in a sweep, inside a managed object nobody refers to any
+  more: there on a collector thread. The node is left to the collector, which runs nothing on it.
 - Non-copyable: a callable that may not be copied has one owner. A move hands the callable over and leaves the
   source empty.
 - Thread safety is that of `std::move_only_function`: threads share one with the program's own synchronization
@@ -87,8 +88,8 @@ in a node.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <memory>
 
 using namespace sgcl;

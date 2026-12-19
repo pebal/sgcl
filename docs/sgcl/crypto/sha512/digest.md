@@ -10,7 +10,7 @@ array<byte, 32> digest() const noexcept;   // sha512_256
 
 The digest of everything hashed in so far, the same bytes as [value](value.md). Every hasher has both: `value()` is
 the result in its natural type, a number for a CRC or an xxHash, and `digest()` is the result as bytes, the most
-significant first, so that code over any hasher (`hash::req::hasher`) reads it one way. For a digest of this module
+significant first, so that code over any hasher ([hash::family::hasher](../../hash/family/hasher.md)) reads it one way. For a digest of this module
 the natural type is the bytes.
 
 ## Parameters
@@ -32,14 +32,14 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/hash.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/hash.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 // Any hasher of the library: the bytes of its result
-size_t digest_bytes(hash::req::hasher auto h) {
+size_t digest_bytes(req::declares<hash::family::hasher> auto h) {
     return h.digest().size();
 }
 

@@ -3,21 +3,25 @@
 # sgcl::encoding::csv::row::operator[]
 
 ```cpp
-slice<const char> operator[](size_t index) const noexcept;                         // (1)
-optional<slice<const char>> operator[](const string& column) const noexcept;       // (2)
-template<size_t N>
-optional<slice<const char>> operator[](const char (&column)[N]) const noexcept;    // (3)
+string_slice operator[](size_t index) const noexcept;                    // (1)
+optional<string_slice> operator[](string_view column) const noexcept;    // (2)
+template<class N>
+requires std::same_as<N, std::nullptr_t>
+optional<string_slice> operator[](N) const = delete;                     // (3)
 ```
 
 A field of the record, as a slice of the row's own text.
 
 1. The field at `index`, which must be below [size()](size.md), as a vector's `operator[]` asks: a debug build
-   asserts it, a release build does not check. [at](at.md) is the form that checks.
+   asserts it, a release build does not check. [at](at.md) is the form that checks. A literal `0` is the index.
 2. The field of the header's column named `column`: the header is the record the reader read with
    [read_header](../csv-reader/read_header.md). `nullopt` when the reader read no header, the header has no such
    column, or the row is shorter than the header and has no field there. When the header names a column twice, the
-   first is found.
-3. The same for a literal, `row["age"]`, which would otherwise be ambiguous between (1) and (2).
+   first is found. The name is given as a [string_view](../../core/aliases.md), which every text converts to: a string
+   or a piece of one, a `std::string`, a literal, a `char*` or a `const char*` up to its NUL; a literal,
+   `row["age"]`, is read where it lies.
+3. Deleted: `row[nullptr]` does not compile, which would otherwise reach the column's view: a column's name is text,
+   and a null pointer is none.
 
 ## Parameters
 
@@ -29,12 +33,12 @@ A field of the record, as a slice of the row's own text.
 ## Return value
 
 - (1) The field.
-- (2–3) The field, or `nullopt`.
+- (2) The field, or `nullopt`.
 
 ## Complexity
 
 - (1) Constant.
-- (2–3) A lookup of the name in the header's hash table.
+- (2) A lookup of the name in the header's hash table.
 
 ## Exceptions
 
@@ -43,8 +47,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

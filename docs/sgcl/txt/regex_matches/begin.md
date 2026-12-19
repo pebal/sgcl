@@ -33,8 +33,8 @@ The iterator holds the compiled pattern and the text, not the range: it stays va
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

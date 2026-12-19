@@ -3,8 +3,8 @@
 # sgcl::io::file::truncate, async_truncate
 
 ```cpp
-expected<void, error> truncate(uint64_t size) const noexcept;                       // (1)
-async::task<expected<void, error>> async_truncate(uint64_t size) const noexcept;    // (2)
+expected<void, error> truncate(uint64_t size) const;                       // (1)
+async::task<expected<void, error>> async_truncate(uint64_t size) const;    // (2)
 ```
 
 Makes the file `size` bytes long: the `ftruncate(2)` of the descriptor. A file longer than `size` loses its bytes
@@ -31,7 +31,7 @@ One system call.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task is made.
 
 ## Notes
 
@@ -40,7 +40,7 @@ A file is sized so before a writable [map](../map.md) of it.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

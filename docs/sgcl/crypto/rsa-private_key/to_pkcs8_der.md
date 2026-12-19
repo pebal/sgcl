@@ -10,6 +10,9 @@ Writes the key as a PKCS #8 PrivateKeyInfo (`PRIVATE KEY` in PEM), version 0 wit
 Go's `x509.MarshalPKCS8PrivateKey` and OpenSSL write it, byte for byte. The bytes hold the secret: a
 [secret_bytes](../secret_bytes/README.md).
 
+The key sealed under a password, an EncryptedPrivateKeyInfo, is [mixin::private_key](../mixin/private_key/README.md)'s
+[to_pkcs8_der](../mixin/private_key/to_pkcs8_der.md).
+
 ## Parameters
 
 None.
@@ -29,8 +32,8 @@ Linear in the bits of the modulus.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -54,5 +57,7 @@ true
 ## See also
 
 - [from_pkcs8_der](from_pkcs8_der.md): reads it back
-- [to_pem](to_pem.md): the same as PEM
+- [to_pkcs8_der](../mixin/private_key/to_pkcs8_der.md): the key sealed under a password
+- [to_pem](../mixin/private_key/to_pem.md): the same as PEM
+- [pkcs8::encrypt](../pkcs8-encrypt.md): any PrivateKeyInfo sealed
 - [sgcl::crypto::rsa::private_key](README.md)

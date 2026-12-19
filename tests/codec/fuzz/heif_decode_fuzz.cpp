@@ -19,22 +19,26 @@
 // A difference aborts; a crash is the sanitizers'.
 //
 //   SGCL_FUZZ_LIBS="-framework ImageIO -framework CoreGraphics -framework CoreFoundation -framework Accelerate" \
-//       tests/fuzz/run.sh tests/codec/fuzz/heif_decode_fuzz.cpp 300 -timeout=30
+//       tests/fuzz/run.sh tests/codec/fuzz/heif_decode_fuzz.cpp 300
 //
-// -timeout=30 in place of run.sh's 5 s: the system's HEVC (VideoToolbox) can
-// take 5 to 7 s on one input under the sanitizers with other fuzzers
-// running (an input of 2 KB that decodes in 5.5 s alone); the time is the
-// system's, not the module's.
-//
-// A file the system's decoder does not survive is refused before ImageIO
-// sees it (detail/heif_guard.h): an HEVC slice whose entry points lie past
-// its data made VideoToolbox wait for ever (regress_entry_point_past_slice*,
-// the fuzzer's own).
+// libFuzzer's 5 s an input (run.sh) is ample, no `// fuzz timeout:` line:
+// the slowest input of 34 236 in memory mode, 273 s at 4 KB and 1 MB
+// inputs, took under a second (stat::slowest_unit_time_sec 0; DESIGN
+// 953). An input that runs past it is taken for a file the system's
+// decoder does not end until measured otherwise (the 7 s timeout of the
+// stage close's pass did not end at all). Such files are refused before ImageIO sees them
+// (detail/heif_guard.h): an HEVC slice whose entry points lie past its data
+// made VideoToolbox wait for ever (regress_entry_point_past_slice*, the
+// fuzzer's own); one whose QP lies outside its range, or whose entry
+// points are fewer than the tiles and rows its CTBs reach, made it spin
+// for ever (regress_slice_qp_outside_range.heic, the fuzzer's own, and
+// regress_entry_points_short_of_rows.heic, made from it).
 //
 // Seeds: seeds/heif_decode/ (PngSuite images made HEIC by sips, AVIF by
 // ImageIO, the module's own HEIC, and the regressions); the dictionary
 // tests/fuzz/dict/heif_decode.dict (the boxes of ISOBMFF and HEIF).
-#include "sgcl/codec/codec.h"
+#include <sgcl/codec/codec.h>
+#include <tests/fuzz/memory.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -54,12 +58,14 @@ namespace {
     }
 
     struct pieces {
+        using families = sgcl::families<io::family::reader>;
+
         const uint8_t* data;
         size_t size;
         size_t step;
         size_t at = 0;
 
-        expected<size_t, io::error> read(const slice<std::byte>& b) {
+        expected<size_t, io::error> read(span<std::byte> b) {
             size_t n = std::min({step, b.size(), size - at});
             std::memcpy(b.data(), data + at, n);
             at += n;
@@ -75,11 +81,11 @@ namespace {
 }
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
-    const slice<const byte> bytes(reinterpret_cast<const byte*>(data), size);
+    const span<const byte> bytes(reinterpret_cast<const byte*>(data), size);
     // sniff: a longer head never unsays what a shorter one said
     optional<codec::format> said;
     for (size_t n = 0; n <= std::min<size_t>(size, codec::detail::SniffBytes); ++n) {
-        auto f = codec::sniff(slice<const byte>(bytes.data(), n));
+        auto f = codec::sniff(span<const byte>(bytes.data(), n));
         if (said) {
             check(f && *f == *said, "sniff unsays a format on a longer head");
         }
@@ -91,10 +97,11 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     const codec::decode_options d{.limits = {.max_pixels = MaxPixels}};
     auto ours = codec::decode(bytes, d);
     // the stream: the same answer, the same image
-    pieces p{data, size, size ? size_t(data[size - 1]) % 61 + 1 : 1};
+    tracked_ptr<pieces> p = make_tracked<pieces>(data, size, size ? size_t(data[size - 1]) % 61 + 1 : 1);
     auto streamed = codec::decode(io::reader(p), d);
     check(bool(ours) == bool(streamed), "a stream answers otherwise than memory");
     if (ours) {
+        sgcl_fuzz::output(ours->pixels().size() + streamed->pixels().size());   // what the library produced (tests/fuzz/memory.h)
         check(same_pixels(*ours, *streamed), "a stream's image is not memory's");
     } else {
         check(ours.error().code() == streamed.error().code(), "a stream's error is not memory's");
@@ -110,6 +117,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         as.want = f;
         auto asked = codec::decode(bytes, as);
         check(bool(asked), "a format asked for refuses what the native one takes");
+        sgcl_fuzz::output(2 * asked->pixels().size());   // and convert()'s image of the same size
         check(same_pixels(*asked, ours->convert(f)), "a format asked for is not the native image converted");
     }
     // a limit of metadata below the profile
@@ -125,7 +133,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     }
     auto again = codec::heif::encode(*ours);
     if (again) {
-        auto back = codec::heif::decode(slice<const byte>(again->data(), again->size()));
+        auto back = codec::heif::decode(span<const byte>(again->data(), again->size()));
         check(bool(back), "the module's own file refused");
         check(back->width() == ours->width() && back->height() == ours->height(), "the module's own file of another size");
     } else {

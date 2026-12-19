@@ -15,7 +15,8 @@
 //
 //   SGCL_FUZZ_LIBS="-I/opt/homebrew/opt/brotli/include -L/opt/homebrew/opt/brotli/lib -lbrotlienc -lbrotlidec -lbrotlicommon" \
 //       tests/fuzz/run.sh tests/compress/fuzz/brotli_fuzz.cpp 300
-#include "sgcl/compress/compress.h"
+#include <sgcl/compress/compress.h>
+#include <tests/fuzz/memory.h>
 
 #include <brotli/decode.h>
 
@@ -35,12 +36,15 @@ namespace {
     }
 
     struct pieces {
+    public:
+        using families = sgcl::families<io::family::reader>;
+
         const uint8_t* data;
         size_t size;
         size_t step;
         size_t at = 0;
 
-        expected<size_t, io::error> read(slice<std::byte> b) {
+        expected<size_t, io::error> read(span<std::byte> b) {
             size_t n = std::min({step, b.size(), size - at});
             std::memcpy(b.data(), data + at, n);
             at += n;
@@ -71,8 +75,8 @@ namespace {
             std::free(p);
         }
 
-        sgcl::slice<const std::byte> bytes() const {
-            return sgcl::slice<const std::byte>(reinterpret_cast<const std::byte*>(p), n);
+        sgcl::span<const std::byte> bytes() const {
+            return sgcl::span<const std::byte>(reinterpret_cast<const std::byte*>(p), n);
         }
     };
 
@@ -80,12 +84,13 @@ namespace {
         return std::string(reinterpret_cast<const char*>(v.data()), v.size());
     }
 
-    slice<const std::byte> view(const uint8_t* p, size_t n) {
-        return slice<const std::byte>(reinterpret_cast<const std::byte*>(p), n);
+    span<const std::byte> view(const uint8_t* p, size_t n) {
+        return span<const std::byte>(reinterpret_cast<const std::byte*>(p), n);
     }
 
     // libbrotli's reading: true when the stream ends with the input, up to Cap
     bool theirs(const uint8_t* data, size_t size, std::string& out) {
+        sgcl_fuzz::unmetered off;   // libbrotli's memory is not the library's (tests/fuzz/memory.h)
         BrotliDecoderState* s = BrotliDecoderCreateInstance(nullptr, nullptr, nullptr);
         out.clear();
         std::string buf(1 << 16, '\0');
@@ -112,13 +117,14 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
 
     // as a stream
     auto whole = brotli::decompress(view(data, size), l);
+    sgcl_fuzz::output(whole ? whole->size() : 0);
     {
         brotli::reader r(pieces {data, size, step}, l);
         std::byte buf[4096];
         std::string got;
         bool failed = false;
         for (;;) {
-            auto n = r.read(slice<std::byte>(buf, sizeof buf));
+            auto n = r.read(span<std::byte>(buf, sizeof buf));
             if (!n) {
                 failed = true;
                 break;
@@ -132,6 +138,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
                 break;
             }
         }
+        sgcl_fuzz::output(got.size());
         if (whole) {
             check(!failed && got == str(*whole));
         }
@@ -154,6 +161,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         const std::string plain(reinterpret_cast<const char*>(p), n);
         auto c = brotli::compress(view(p, n), o);
         auto back = brotli::decompress(exact(c.data(), c.size()).bytes(), l);
+        sgcl_fuzz::output(c.size() + (back ? back->size() : 0));
         check(back && str(*back) == plain);
         std::string out;
         check(theirs(reinterpret_cast<const uint8_t*>(c.data()), c.size(), out) && out == plain);
@@ -173,6 +181,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         }
         auto d = sink.data();
         auto streamed = brotli::decompress(exact(d.data(), d.size()).bytes(), l);
+        sgcl_fuzz::output(d.size() + (streamed ? streamed->size() : 0));
         check(streamed && str(*streamed) == plain);
         check(theirs(reinterpret_cast<const uint8_t*>(d.data()), d.size(), out) && out == plain);
     }

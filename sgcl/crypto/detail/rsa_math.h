@@ -5,14 +5,16 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "ec_field.h"
-#include "../secure_zero.h"
-#include "../../core/detail/bytes.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/detail/os.h>
+#include <sgcl/crypto/detail/ec_field.h>
+#include <sgcl/crypto/secure_zero.h>
+#include <sgcl/core/detail/bytes.h>
 
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
-#include <new>
 #include <utility>
 
 // The arithmetic of RSA: numbers of any size as arrays of 64-bit words,
@@ -32,9 +34,9 @@
 // the one whose index matches through a mask. The _vartime functions are
 // for values that are public (a public exponent, a signature, a
 // ciphertext) or random and blinded (the inverse of the blinding factor).
-namespace sgcl::crypto::detail::bn {
-    using word = uint64_t;
-    using wide = unsigned __int128;
+namespace sgcl::inline v1::crypto::detail::bn {
+    using Word = uint64_t;
+    using WideWord = unsigned __int128;
 
     // --- storage -----------------------------------------------------------
 
@@ -58,9 +60,9 @@ namespace sgcl::crypto::detail::bn {
         SecretWords() noexcept = default;
 
         SGCL_INLINE_HOT explicit SecretWords(size_t n) noexcept
-        : _p(n != 0 ? static_cast<word*>(::operator new(n * sizeof(word))) : nullptr), _n(n) {
+        : _p(n != 0 ? static_cast<Word*>(::operator new(n * sizeof(Word))) : nullptr), _n(n) {
             if (_p) {
-                sgcl::detail::fill_bytes(_p, 0, n * sizeof(word));
+                sgcl::detail::fill_bytes(_p, 0, n * sizeof(Word));
             }
         }
 
@@ -84,11 +86,11 @@ namespace sgcl::crypto::detail::bn {
             _free();
         }
 
-        SGCL_INLINE_HOT word* data() noexcept {
+        SGCL_INLINE_HOT Word* data() noexcept {
             return _p;
         }
 
-        SGCL_INLINE_HOT const word* data() const noexcept {
+        SGCL_INLINE_HOT const Word* data() const noexcept {
             return _p;
         }
 
@@ -101,13 +103,13 @@ namespace sgcl::crypto::detail::bn {
         }
 
     private:
-        word* _p = nullptr;
+        Word* _p = nullptr;
         size_t _n = 0;
 
         SGCL_INLINE_HOT void _free() noexcept {
             if (_p) {
-                secure_zero(_p, _n * sizeof(word));
-                Release::release(_p, _n * sizeof(word));
+                secure_zero(_p, _n * sizeof(Word));
+                Release::release(_p, _n * sizeof(Word));
                 _p = nullptr;
                 _n = 0;
             }
@@ -120,105 +122,67 @@ namespace sgcl::crypto::detail::bn {
         return (n + 7) / 8;
     }
 
-    inline void zero(word* r, size_t k) noexcept {
+    inline void zero(Word* r, size_t k) noexcept {
         for (size_t i = 0; i < k; ++i) {
             r[i] = 0;
         }
     }
 
-    inline void copy(word* r, const word* a, size_t k) noexcept {
+    inline void copy(Word* r, const Word* a, size_t k) noexcept {
         for (size_t i = 0; i < k; ++i) {
             r[i] = a[i];
         }
     }
 
     // r = a + b over k words; the carry out
-    inline word add(word* r, const word* a, const word* b, size_t k) noexcept {
-        word carry = 0;
+    inline Word add(Word* r, const Word* a, const Word* b, size_t k) noexcept {
+        Word carry = 0;
         for (size_t i = 0; i < k; ++i) {
-            wide t = wide(a[i]) + b[i] + carry;
-            r[i] = word(t);
-            carry = word(t >> 64);
+            WideWord t = WideWord(a[i]) + b[i] + carry;
+            r[i] = Word(t);
+            carry = Word(t >> 64);
         }
         return carry;
     }
 
     // r = a - b over k words; the borrow out
-    inline word sub(word* r, const word* a, const word* b, size_t k) noexcept {
-        word borrow = 0;
+    inline Word sub(Word* r, const Word* a, const Word* b, size_t k) noexcept {
+        Word borrow = 0;
         for (size_t i = 0; i < k; ++i) {
-            wide t = wide(a[i]) - b[i] - borrow;
-            r[i] = word(t);
-            borrow = word(t >> 64) & 1;
+            WideWord t = WideWord(a[i]) - b[i] - borrow;
+            r[i] = Word(t);
+            borrow = Word(t >> 64) & 1;
         }
         return borrow;
     }
 
     // r = mask ? a : b, word by word (mask all ones or zero)
-    inline void select(word* r, word mask, const word* a, const word* b, size_t k) noexcept {
+    inline void select(Word* r, Word mask, const Word* a, const Word* b, size_t k) noexcept {
         for (size_t i = 0; i < k; ++i) {
             r[i] = (a[i] & mask) | (b[i] & ~mask);
         }
     }
 
     // All ones when a < b
-    inline word less_mask(const word* a, const word* b, size_t k) noexcept {
-        word borrow = 0;
-        for (size_t i = 0; i < k; ++i) {
-            wide t = wide(a[i]) - b[i] - borrow;
-            borrow = word(t >> 64) & 1;
-        }
-        return ct_bit_mask(borrow);
-    }
+    SGCL_API Word less_mask(const Word* a, const Word* b, size_t k) noexcept;
 
     // All ones when a == b
-    inline word equal_mask(const word* a, const word* b, size_t k) noexcept {
-        word d = 0;
-        for (size_t i = 0; i < k; ++i) {
-            d |= a[i] ^ b[i];
-        }
-        return ct_zero_mask(d);
-    }
+    SGCL_API Word equal_mask(const Word* a, const Word* b, size_t k) noexcept;
 
     // All ones when a is 0
-    inline word zero_mask(const word* a, size_t k) noexcept {
-        word d = 0;
-        for (size_t i = 0; i < k; ++i) {
-            d |= a[i];
-        }
-        return ct_zero_mask(d);
-    }
+    SGCL_API Word zero_mask(const Word* a, size_t k) noexcept;
 
     // All ones when a is 1
-    inline word one_mask(const word* a, size_t k) noexcept {
-        word d = a[0] ^ 1;
-        for (size_t i = 1; i < k; ++i) {
-            d |= a[i];
-        }
-        return ct_zero_mask(d);
-    }
+    SGCL_API Word one_mask(const Word* a, size_t k) noexcept;
 
     // The bit length of a public number (a modulus, an exponent)
-    inline size_t bit_length(const word* a, size_t k) noexcept {
-        for (size_t i = k; i-- > 0;) {
-            if (a[i] != 0) {
-                return 64 * i + 64 - size_t(__builtin_clzll(a[i]));
-            }
-        }
-        return 0;
-    }
+    SGCL_API size_t bit_length(const Word* a, size_t k) noexcept;
 
     // n big-endian bytes into k words (n <= 8k), zeros above them
-    inline void from_be(word* r, size_t k, const unsigned char* p, size_t n) noexcept {
-        zero(r, k);
-        for (size_t i = 0; i < n; ++i) {
-            size_t bit = 8 * (n - 1 - i);
-            r[bit / 64] |= word(p[i]) << (bit % 64);
-        }
-    }
+    SGCL_API void from_be(Word* r, size_t k, const unsigned char* p, size_t n) noexcept;
 
     // The low n bytes of k words, big-endian (zeros in front when n > 8k)
-    inline void to_be(unsigned char* p, size_t n, const word* a, size_t k) noexcept {
+    inline void to_be(unsigned char* p, size_t n, const Word* a, size_t k) noexcept {
         for (size_t i = 0; i < n; ++i) {
             size_t bit = 8 * (n - 1 - i);
             p[i] = bit / 64 < k ? static_cast<unsigned char>(a[bit / 64] >> (bit % 64)) : 0;
@@ -226,30 +190,22 @@ namespace sgcl::crypto::detail::bn {
     }
 
     // r = a * b, ka + kb words; r aliases neither
-    inline void mul(word* r, const word* a, size_t ka, const word* b, size_t kb) noexcept {
+    inline void mul(Word* r, const Word* a, size_t ka, const Word* b, size_t kb) noexcept {
         zero(r, ka + kb);
         for (size_t i = 0; i < kb; ++i) {
-            word c = 0;
-            word bi = b[i];
+            Word c = 0;
+            Word bi = b[i];
             for (size_t j = 0; j < ka; ++j) {
-                wide x = wide(a[j]) * bi + r[i + j] + c;
-                r[i + j] = word(x);
-                c = word(x >> 64);
+                WideWord x = WideWord(a[j]) * bi + r[i + j] + c;
+                r[i + j] = Word(x);
+                c = Word(x >> 64);
             }
             r[i + ka] = c;
         }
     }
 
     // r = a * w for one word w, k + 1 words
-    inline void mul_word(word* r, const word* a, size_t k, word w) noexcept {
-        word c = 0;
-        for (size_t i = 0; i < k; ++i) {
-            wide x = wide(a[i]) * w + c;
-            r[i] = word(x);
-            c = word(x >> 64);
-        }
-        r[k] = c;
-    }
+    SGCL_API void mul_word(Word* r, const Word* a, size_t k, Word w) noexcept;
 
     // x mod m for any m > 0 of k words, x of kx words: one bit of x at a
     // time from the top, r doubled with the bit and reduced once (r < m
@@ -259,21 +215,21 @@ namespace sgcl::crypto::detail::bn {
     // kept, in r and t, and the next step reads the one the last step chose
     // through a mask, so a step is a single pass with no copy (a third of
     // the time of a shift, a subtraction and a select done apart)
-    inline void reduce(word* r, const word* x, size_t kx, const word* m, size_t k, word* t) noexcept {
+    inline void reduce(Word* r, const Word* x, size_t kx, const Word* m, size_t k, Word* t) noexcept {
         zero(r, k);
         zero(t, k);
-        word use_t = 0;   // all ones when the value is t's
+        Word use_t = 0;   // all ones when the value is t's
         for (size_t i = 64 * kx; i-- > 0;) {
-            word in = (x[i / 64] >> (i % 64)) & 1;
-            word borrow = 0;
+            Word in = (x[i / 64] >> (i % 64)) & 1;
+            Word borrow = 0;
             for (size_t j = 0; j < k; ++j) {
-                const word w = (r[j] & ~use_t) | (t[j] & use_t);
-                const word doubled = w << 1 | in;
+                const Word w = (r[j] & ~use_t) | (t[j] & use_t);
+                const Word doubled = w << 1 | in;
                 in = w >> 63;
-                const wide d = wide(doubled) - m[j] - borrow;
+                const WideWord d = WideWord(doubled) - m[j] - borrow;
                 r[j] = doubled;
-                t[j] = word(d);
-                borrow = word(d >> 64) & 1;
+                t[j] = Word(d);
+                borrow = Word(d >> 64) & 1;
             }
             // the doubled value (with its carry) not below m: the difference
             use_t = ct_bit_mask((borrow & ~in & 1) ^ 1);
@@ -288,22 +244,16 @@ namespace sgcl::crypto::detail::bn {
     // and R^3 mod m (what takes a number of 2k words, below m R, into the
     // form through one reduction). A view: the words live in the key
     struct Modulus {
-        const word* m = nullptr;
-        const word* rr = nullptr;
-        const word* rrr = nullptr;
-        word m0inv = 0;
+        const Word* m = nullptr;
+        const Word* rr = nullptr;
+        const Word* rrr = nullptr;
+        Word m0inv = 0;
         size_t k = 0;
     };
 
     // -m0^-1 mod 2^64 for an odd m0, by Newton's iteration (each step
     // doubles the bits that are right)
-    inline word mont_m0inv(word m0) noexcept {
-        word inv = 1;
-        for (int i = 0; i < 7; ++i) {
-            inv *= 2 - m0 * inv;
-        }
-        return 0 - inv;
-    }
+    SGCL_API Word mont_m0inv(Word m0) noexcept;
 
     // Words of scratch the functions below take, for a modulus of k words
     SGCL_INLINE_HOT size_t mul_scratch(size_t k) noexcept {
@@ -312,43 +262,43 @@ namespace sgcl::crypto::detail::bn {
 
     // r = t - m when t (k words and a top word hi, t < 2m) is at least m,
     // r = t otherwise; r may be t
-    SGCL_INLINE_HOT void reduce_once(word* r, const word* t, word hi, const word* m, size_t k, word* u) noexcept {
-        word borrow = sub(u, t, m, k);
-        word keep = ct_bit_mask(borrow & ~hi & 1);
+    SGCL_INLINE_HOT void reduce_once(Word* r, const Word* t, Word hi, const Word* m, size_t k, Word* u) noexcept {
+        Word borrow = sub(u, t, m, k);
+        Word keep = ct_bit_mask(borrow & ~hi & 1);
         select(r, keep, t, u, k);
     }
 
     // A sum of products of words in three words, what the product scanning
     // below adds each column into
     struct Accumulator {
-        word a0 = 0;
-        word a1 = 0;
-        word a2 = 0;
+        Word a0 = 0;
+        Word a1 = 0;
+        Word a2 = 0;
 
-        SGCL_INLINE_HOT void add(word x, word y) noexcept {
-            wide p = wide(x) * y;
-            wide s = (wide(a1) << 64 | a0) + p;
-            a2 += word(s < p);
-            a0 = word(s);
-            a1 = word(s >> 64);
+        SGCL_INLINE_HOT void add(Word x, Word y) noexcept {
+            WideWord p = WideWord(x) * y;
+            WideWord s = (WideWord(a1) << 64 | a0) + p;
+            a2 += Word(s < p);
+            a0 = Word(s);
+            a1 = Word(s >> 64);
         }
 
         // 2^i times o added (i = 0 or 1), o emptied
         void take(Accumulator& o, unsigned i) noexcept {
-            word b0 = o.a0 << i;
-            word b1 = o.a1 << i | (i != 0 ? o.a0 >> 63 : 0);
-            word b2 = o.a2 << i | (i != 0 ? o.a1 >> 63 : 0);
-            wide b = wide(b1) << 64 | b0;
-            wide s = (wide(a1) << 64 | a0) + b;
-            a2 += b2 + word(s < b);
-            a0 = word(s);
-            a1 = word(s >> 64);
+            Word b0 = o.a0 << i;
+            Word b1 = o.a1 << i | (i != 0 ? o.a0 >> 63 : 0);
+            Word b2 = o.a2 << i | (i != 0 ? o.a1 >> 63 : 0);
+            WideWord b = WideWord(b1) << 64 | b0;
+            WideWord s = (WideWord(a1) << 64 | a0) + b;
+            a2 += b2 + Word(s < b);
+            a0 = Word(s);
+            a1 = Word(s >> 64);
             o = Accumulator();
         }
 
         // The lowest word out, the rest moved down
-        SGCL_INLINE_HOT word shift() noexcept {
-            word w = a0;
+        SGCL_INLINE_HOT Word shift() noexcept {
+            Word w = a0;
             a0 = a1;
             a1 = a2;
             a2 = 0;
@@ -365,12 +315,12 @@ namespace sgcl::crypto::detail::bn {
     // Apple M2: a sixth faster than one chain, a third faster than the
     // operand-scanning CIOS at 16 words). r may be a or b. t:
     // mul_scratch(k) words
-    inline void mont_mul(word* r, const word* a, const word* b, const Modulus& mod, word* t) noexcept {
+    inline void mont_mul(Word* r, const Word* a, const Word* b, const Modulus& mod, Word* t) noexcept {
         const size_t k = mod.k;
-        const word* m = mod.m;
-        word* q = t;          // k: the quotient words
-        word* w = q + k;      // k + 1: the result before its last reduction
-        word* u = w + k + 1;  // k
+        const Word* m = mod.m;
+        Word* q = t;          // k: the quotient words
+        Word* w = q + k;      // k + 1: the result before its last reduction
+        Word* u = w + k + 1;  // k
         Accumulator ab;
         Accumulator qm;
         for (size_t i = 0; i < k; ++i) {
@@ -399,82 +349,20 @@ namespace sgcl::crypto::detail::bn {
 
     // r = t / R mod m for t of 2k words below m R (Montgomery's reduction,
     // a word at a time); t is used up. r: k words, not in t
-    inline void redc(word* r, word* t, const Modulus& mod) noexcept {
-        const size_t k = mod.k;
-        const word* m = mod.m;
-        word top = 0;
-        for (size_t i = 0; i < k; ++i) {
-            word q = t[i] * mod.m0inv;
-            word c = 0;
-            for (size_t j = 0; j < k; ++j) {
-                wide x = wide(q) * m[j] + t[i + j] + c;
-                t[i + j] = word(x);
-                c = word(x >> 64);
-            }
-            wide z = wide(t[i + k]) + c + top;
-            t[i + k] = word(z);
-            top = word(z >> 64);
-        }
-        reduce_once(r, t + k, top, m, k, t);
-    }
+    SGCL_API void redc(Word* r, Word* t, const Modulus& mod) noexcept;
 
     // r = a^2 / R mod m, as mont_mul but each cross product a[j] a[i - j]
     // of a column made once and doubled, the square of the middle word
     // added: k (k + 1) / 2 products of a against mont_mul's k^2. t:
     // mul_scratch(k) words
-    inline void mont_sqr(word* r, const word* a, const Modulus& mod, word* t) noexcept {
-        const size_t k = mod.k;
-        const word* m = mod.m;
-        word* q = t;
-        word* w = q + k;
-        word* u = w + k + 1;
-        Accumulator acc;
-        Accumulator cross;
-        Accumulator qm;
-        for (size_t i = 0; i < 2 * k - 1; ++i) {
-            size_t lo = i < k ? 0 : i - k + 1;
-            size_t hi = i < k ? i : k;
-            // two chains the processor runs side by side: the quotients
-            // times m, and the cross products
-            for (size_t j = lo; j < hi; ++j) {
-                qm.add(q[j], m[i - j]);
-            }
-            for (size_t j = lo; 2 * j < i; ++j) {
-                cross.add(a[j], a[i - j]);
-            }
-            acc.take(cross, 1);
-            acc.take(qm, 0);
-            if (i % 2 == 0) {
-                acc.add(a[i / 2], a[i / 2]);
-            }
-            if (i < k) {
-                q[i] = acc.a0 * mod.m0inv;
-                acc.add(q[i], m[0]);
-                acc.shift();
-            } else {
-                w[i - k] = acc.shift();
-            }
-        }
-        w[k - 1] = acc.shift();
-        w[k] = acc.a0;
-        reduce_once(r, w, w[k], m, k, u);
-    }
+    SGCL_API void mont_sqr(Word* r, const Word* a, const Modulus& mod, Word* t) noexcept;
 
     // r = (a - b) mod m for a, b below m
-    inline void mod_sub(word* r, const word* a, const word* b, const word* m, size_t k) noexcept {
-        word borrow = sub(r, a, b, k);
-        word mask = ct_bit_mask(borrow);
-        word carry = 0;
-        for (size_t i = 0; i < k; ++i) {
-            wide t = wide(r[i]) + (m[i] & mask) + carry;
-            r[i] = word(t);
-            carry = word(t >> 64);
-        }
-    }
+    SGCL_API void mod_sub(Word* r, const Word* a, const Word* b, const Word* m, size_t k) noexcept;
 
     // x doubled modulo m (x below m); u: k words of scratch
-    SGCL_INLINE_HOT void mod_double(word* x, const word* m, size_t k, word* u) noexcept {
-        word carry = add(x, x, x, k);
+    SGCL_INLINE_HOT void mod_double(Word* x, const Word* m, size_t k, Word* u) noexcept {
+        Word carry = add(x, x, x, k);
         reduce_once(x, x, carry, m, k, u);
     }
 
@@ -485,41 +373,15 @@ namespace sgcl::crypto::detail::bn {
     // which is R^2. Constant time but for the count of the first
     // doublings, which is the bit length of m. rrr may be null (a public
     // key, which never needs R^3). scratch: 3k + 2 words
-    inline void mont_constants(word* rr, word* rrr, const word* m, size_t k, word m0inv, word* scratch) noexcept {
-        size_t bits = bit_length(m, k);
-        word* x = rr;
-        word* u = scratch;
-        zero(x, k);
-        x[(bits - 1) / 64] = word(1) << ((bits - 1) % 64);
-        for (size_t i = bits - 1; i < 64 * k; ++i) {
-            mod_double(x, m, k, u);
-        }
-        // at most seven squarings: measured, a squaring costs what about 40
-        // doublings do, and 64k / 2^7 doublings are fewer for every size of
-        // RSA (2048 bits: 16 doublings and 7 squarings, 10.6 us, where 11
-        // squarings and a doubling took 13.8 us; 4096 bits 55 -> 38 us)
-        size_t j = 6 + size_t(__builtin_ctzll(k));
-        j = j < 7 ? j : 7;
-        size_t t = (64 * k) >> j;
-        for (size_t i = 0; i < t; ++i) {
-            mod_double(x, m, k, u);
-        }
-        Modulus mod{m, nullptr, nullptr, m0inv, k};
-        for (size_t i = 0; i < j; ++i) {
-            mont_sqr(x, x, mod, scratch);
-        }
-        if (rrr) {
-            mont_mul(rrr, rr, rr, mod, scratch);
-        }
-    }
+    SGCL_API void mont_constants(Word* rr, Word* rrr, const Word* m, size_t k, Word m0inv, Word* scratch) noexcept;
 
     // a (below m) into the Montgomery form a R mod m, and back
-    SGCL_INLINE_HOT void to_mont(word* r, const word* a, const Modulus& mod, word* t) noexcept {
+    SGCL_INLINE_HOT void to_mont(Word* r, const Word* a, const Modulus& mod, Word* t) noexcept {
         mont_mul(r, a, mod.rr, mod, t);
     }
 
-    SGCL_INLINE_HOT void from_mont(word* r, const word* a, const Modulus& mod, word* t) noexcept {
-        word* one = t + mul_scratch(mod.k);
+    SGCL_INLINE_HOT void from_mont(Word* r, const Word* a, const Modulus& mod, Word* t) noexcept {
+        Word* one = t + mul_scratch(mod.k);
         zero(one, mod.k);
         one[0] = 1;
         mont_mul(r, a, one, mod, t);
@@ -529,14 +391,7 @@ namespace sgcl::crypto::detail::bn {
     // x mod m: one reduction (x / R) and a product with R^3. How a number
     // of the size of n reaches the primes p and q of CRT. r may be x.
     // t: reduce_scratch(k) words
-    inline void reduce_to_mont(word* r, const word* x, size_t kx, const Modulus& mod, word* t) noexcept {
-        const size_t k = mod.k;
-        copy(t, x, kx);
-        zero(t + kx, 2 * k - kx);
-        word* low = t + mul_scratch(k);
-        redc(low, t, mod);
-        mont_mul(r, low, mod.rrr, mod, t);
-    }
+    SGCL_API void reduce_to_mont(Word* r, const Word* x, size_t kx, const Modulus& mod, Word* t) noexcept;
 
     // Words of scratch for reduce_to_mont
     SGCL_INLINE_HOT size_t reduce_scratch(size_t k) noexcept {
@@ -553,65 +408,12 @@ namespace sgcl::crypto::detail::bn {
     // each window's power read by scanning the whole table through masks.
     // The count of squarings and products depends on ebits alone. r may be
     // a. scratch: pow_scratch(k) words
-    inline void mont_pow(word* r, const word* a, const word* e, size_t ebits, const Modulus& mod, word* scratch) noexcept {
-        const size_t k = mod.k;
-        word* table = scratch;
-        word* acc = table + 16 * k;
-        word* sel = acc + k;
-        word* t = sel + k;
-        // table[0] = R mod m (1 in the form), table[i] = a^i
-        word* one = t + mul_scratch(k);
-        zero(one, k);
-        one[0] = 1;
-        mont_mul(table, one, mod.rr, mod, t);
-        copy(table + k, a, k);
-        for (size_t i = 2; i < 16; ++i) {
-            if (i % 2 == 0) {
-                mont_sqr(table + i * k, table + (i / 2) * k, mod, t);
-            } else {
-                mont_mul(table + i * k, table + (i - 1) * k, a, mod, t);
-            }
-        }
-        size_t windows = (ebits + 3) / 4;
-        copy(acc, table, k);
-        for (size_t w = windows; w-- > 0;) {
-            if (w + 1 != windows) {
-                mont_sqr(acc, acc, mod, t);
-                mont_sqr(acc, acc, mod, t);
-                mont_sqr(acc, acc, mod, t);
-                mont_sqr(acc, acc, mod, t);
-            }
-            word bits = (e[w / 16] >> (4 * (w % 16))) & 15;
-            zero(sel, k);
-            for (size_t i = 0; i < 16; ++i) {
-                word mask = ct_eq_mask(i, bits);
-                const word* entry = table + i * k;
-                for (size_t j = 0; j < k; ++j) {
-                    sel[j] |= entry[j] & mask;
-                }
-            }
-            mont_mul(acc, acc, sel, mod, t);
-        }
-        copy(r, acc, k);
-    }
+    SGCL_API void mont_pow(Word* r, const Word* a, const Word* e, size_t ebits, const Modulus& mod, Word* scratch) noexcept;
 
     // r = a^e mod m in Montgomery form for a public exponent e (e >= 1):
     // square and multiply over e's bits, which may be seen. r may be a.
     // scratch: mul_scratch(k) + k words
-    inline void mont_pow_public(word* r, const word* a, uint64_t e, const Modulus& mod, word* scratch) noexcept {
-        const size_t k = mod.k;
-        word* acc = scratch;
-        word* t = acc + k;
-        copy(acc, a, k);
-        int top = 63 - __builtin_clzll(e);
-        for (int i = top - 1; i >= 0; --i) {
-            mont_sqr(acc, acc, mod, t);
-            if ((e >> i) & 1) {
-                mont_mul(acc, acc, a, mod, t);
-            }
-        }
-        copy(r, acc, k);
-    }
+    SGCL_API void mont_pow_public(Word* r, const Word* a, uint64_t e, const Modulus& mod, Word* scratch) noexcept;
 
     // --- the one variable-time inverse --------------------------------------
 
@@ -635,157 +437,5 @@ namespace sgcl::crypto::detail::bn {
     // reduction of 31 bits (so that a = u y and b = v y mod n hold
     // throughout). About 2 log2(n) / 31 rounds of a few passes over k
     // words, against the bit-at-a-time algorithm's 2 log2(n) passes
-    inline bool inverse_vartime(word* r, const word* y, const word* n, size_t k, word* scratch) noexcept {
-        constexpr unsigned steps = 31;
-        using swide = __int128;
-        word* a = scratch;
-        word* b = a + k + 1;
-        word* u = b + k + 1;
-        word* v = u + k + 1;
-        word* t1 = v + k + 1;
-        word* t2 = t1 + k + 1;
-        copy(a, y, k);
-        copy(b, n, k);
-        a[k] = b[k] = 0;
-        zero(u, k + 1);
-        zero(v, k + 1);
-        u[0] = 1;
-        const word ninv = mont_m0inv(n[0]);   // -n^-1 mod 2^64
-        auto is_negative = [&](const word* x) {
-            return int64_t(x[k]) < 0;
-        };
-        auto negate = [&](word* x) {
-            word carry = 1;
-            for (size_t i = 0; i <= k; ++i) {
-                wide s = wide(~x[i]) + carry;
-                x[i] = word(s);
-                carry = word(s >> 64);
-            }
-        };
-        // x = (p f + q g) / 2^31, exact, signed in k + 1 words
-        auto combine = [&](word* x, const word* p, int64_t f, const word* q, int64_t g) {
-            swide carry = 0;
-            for (size_t i = 0; i < k; ++i) {
-                swide t = swide(p[i]) * f + swide(q[i]) * g + carry;
-                x[i] = word(t);
-                carry = t >> 64;
-            }
-            x[k] = word(carry);
-            for (size_t i = 0; i < k; ++i) {
-                x[i] = x[i] >> steps | x[i + 1] << (64 - steps);
-            }
-            x[k] = word(int64_t(x[k]) >> steps);
-        };
-        // x = (p f + q g) / 2^31 mod n, in [0, n): the multiple of n that
-        // makes the sum divisible by 2^31 added first
-        auto combine_mod = [&](word* x, const word* p, int64_t f, const word* q, int64_t g) {
-            word low = p[0] * word(f) + q[0] * word(g);
-            word c = (low * ninv) & ((word(1) << steps) - 1);
-            swide carry = 0;
-            for (size_t i = 0; i < k; ++i) {
-                swide t = swide(p[i]) * f + swide(q[i]) * g + swide(n[i]) * swide(c) + carry;
-                x[i] = word(t);
-                carry = t >> 64;
-            }
-            x[k] = word(carry);
-            for (size_t i = 0; i < k; ++i) {
-                x[i] = x[i] >> steps | x[i + 1] << (64 - steps);
-            }
-            x[k] = word(int64_t(x[k]) >> steps);
-            while (is_negative(x)) {
-                word cy = 0;
-                for (size_t i = 0; i < k; ++i) {
-                    wide s = wide(x[i]) + n[i] + cy;
-                    x[i] = word(s);
-                    cy = word(s >> 64);
-                }
-                x[k] += cy;
-            }
-            for (;;) {
-                // x >= n: subtract
-                bool ge = x[k] != 0;
-                if (!ge) {
-                    ge = true;
-                    for (size_t i = k; i-- > 0;) {
-                        if (x[i] != n[i]) {
-                            ge = x[i] > n[i];
-                            break;
-                        }
-                    }
-                }
-                if (!ge) {
-                    break;
-                }
-                word bw = sub(x, x, n, k);
-                x[k] -= bw;
-            }
-        };
-        // 64 bits of x of len bits: the top 33 and the low 31
-        auto approx = [&](const word* x, size_t len) {
-            size_t pos = len - steps - 2;   // the lowest of the top 33 bits
-            size_t w = pos / 64;
-            size_t sh = pos % 64;
-            word top = x[w] >> sh;
-            if (sh != 0 && w + 1 <= k) {
-                top |= x[w + 1] << (64 - sh);
-            }
-            top &= (word(1) << (steps + 2)) - 1;
-            return top << steps | (x[0] & ((word(1) << steps) - 1));
-        };
-        size_t rounds = 2 * (2 * 64 * k / (steps - 1) + 4);
-        for (size_t round = 0;; ++round) {
-            if (zero_mask(a, k + 1) != 0) {
-                break;
-            }
-            if (round == rounds) {
-                return false;
-            }
-            size_t len = bit_length(a, k + 1);
-            size_t lb = bit_length(b, k + 1);
-            len = len > lb ? len : lb;
-            len = len > 2 * (steps + 1) ? len : 2 * (steps + 1);
-            word ab = approx(a, len);
-            word bb = approx(b, len);
-            int64_t f0 = 1, g0 = 0, f1 = 0, g1 = 1;
-            for (unsigned j = 0; j < steps; ++j) {
-                if (ab & 1) {
-                    if (ab < bb) {
-                        std::swap(ab, bb);
-                        std::swap(f0, f1);
-                        std::swap(g0, g1);
-                    }
-                    ab = (ab - bb) >> 1;
-                    f0 -= f1;
-                    g0 -= g1;
-                } else {
-                    ab >>= 1;
-                }
-                f1 <<= 1;
-                g1 <<= 1;
-            }
-            combine(t1, a, f0, b, g0);
-            combine(t2, a, f1, b, g1);
-            if (is_negative(t1)) {
-                negate(t1);
-                f0 = -f0;
-                g0 = -g0;
-            }
-            if (is_negative(t2)) {
-                negate(t2);
-                f1 = -f1;
-                g1 = -g1;
-            }
-            copy(a, t1, k + 1);
-            copy(b, t2, k + 1);
-            combine_mod(t1, u, f0, v, g0);
-            combine_mod(t2, u, f1, v, g1);
-            copy(u, t1, k + 1);
-            copy(v, t2, k + 1);
-        }
-        if (one_mask(b, k + 1) == 0) {
-            return false;
-        }
-        copy(r, v, k);
-        return true;
-    }
+    SGCL_API bool inverse_vartime(Word* r, const Word* y, const Word* n, size_t k, Word* scratch) noexcept;
 }

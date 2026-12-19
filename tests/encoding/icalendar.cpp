@@ -11,8 +11,9 @@
 // value types), calendars (components, errors and their places, VTIMEZONE,
 // occurrences with RDATE and EXDATE, all-day events), the writer's round
 // trip, new versions and the boundaries. vCard has its own file.
-#include "common.h"
-#include "rrule_tests.h"
+#include <tests/encoding/common.h>
+#include <tests/encoding/rrule_tests.h>
+#include <tests/common/memory_meter.h>
 
 #include <string>
 #include <vector>
@@ -34,7 +35,7 @@ namespace {
     std::vector<std::string> walls(const sgcl::vector<time::datetime>& v) {
         std::vector<std::string> out;
         for (auto& t : v) {
-            auto s = std::string(t.to_string().view()).substr(0, 16);
+            auto s = std::string(t.to_string().as_string_view()).substr(0, 16);
             s[10] = ' ';
             out.push_back(s);
         }
@@ -69,7 +70,7 @@ namespace {
     icalendar cal(const std::string& body) {
         auto r = icalendar::parse(sgcl::string("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//test//EN\r\n" + body + "END:VCALENDAR\r\n"));
         if (!r) {
-            throw std::runtime_error("bad test calendar: " + std::string(r.error().message().view()));
+            throw std::runtime_error("bad test calendar: " + std::string(r.error().message().as_string_view()));
         }
         return *r;
     }
@@ -167,7 +168,7 @@ TEST(Icalendar_Tests, AsTheOracleExpandsThem) {
         int64_t horizon = std::stoll(std::string(inst.substr(0, inst.find(';'))));
         std::string want(inst.substr(inst.find(';') + 1)), got;
         for (auto& t : r->occurrences(start, start, time::datetime::from_unix(horizon + 1, z), 40)) {
-            got += (got.empty() ? "" : ",") + std::to_string(t.unix());
+            got += (got.empty() ? "" : ",") + std::to_string(t.unix_seconds());
         }
         EXPECT_EQ(got, want) << e.zone << " " << e.rule << " from " << start.to_string();
         ++compared;
@@ -232,7 +233,7 @@ TEST(Icalendar_Tests, RecurrenceText) {
     auto fall = recurrence("FREQ=DAILY;COUNT=2").occurrences(twice, twice, at(2027, 1, 1, 0, 0, ny()));
     EXPECT_EQ(fall[1].offset(), sgcl::duration(std::chrono::hours(-4)));
     // a start at the second of a time shown twice is the first instance as it is
-    auto second = stime::datetime::from_unix(at(2026, 11, 1, 1, 30, ny()).unix() + 3600, ny());
+    auto second = stime::datetime::from_unix(at(2026, 11, 1, 1, 30, ny()).unix_seconds() + 3600, ny());
     auto from_second = recurrence("FREQ=DAILY;COUNT=2").occurrences(second, second, at(2027, 1, 1, 0, 0, ny()));
     ASSERT_EQ(from_second.size(), 2u);
     EXPECT_EQ(from_second[0], second);
@@ -242,6 +243,117 @@ TEST(Icalendar_Tests, RecurrenceText) {
     auto fr = recurrence("FREQ=SECONDLY;COUNT=3").occurrences(frac, frac, time::datetime::from_unix(1767600002, time::zone::utc()));
     ASSERT_EQ(fr.size(), 2u);
     EXPECT_EQ(fr[1].nanosecond(), 500000000);
+}
+
+// COUNT and INTERVAL are RFC 5545's 1*DIGIT (section 3.3.10): any number of
+// digits, leading zeros among them, up to what the fields hold (COUNT an
+// int64_t, 9223372036854775807; INTERVAL an int, 2147483647), a value past
+// it errc::limit_exceeded naming the bound. On 7348e34ea a value of ten
+// digits or more was refused as a syntax error (the module review's D7):
+// COUNT=1000000000, INTERVAL=2147483647, COUNT=0000000001
+TEST(Icalendar_Tests, CountAndIntervalOfAnyNumberOfDigits) {
+    auto count = [](const char* rule) {
+        auto r = recurrence::parse(rule);
+        EXPECT_TRUE(r) << rule << ": " << r.error().message();
+        return r ? r->count().value_or(-1) : -2;
+    };
+    EXPECT_EQ(count("FREQ=DAILY;COUNT=1000000000"), 1000000000);
+    EXPECT_EQ(count("FREQ=DAILY;COUNT=0000000001"), 1);
+    EXPECT_EQ(count("FREQ=DAILY;COUNT=00000000000000000000000000000003"), 3);
+    EXPECT_EQ(count("FREQ=DAILY;COUNT=9223372036854775807"), INT64_MAX);
+    EXPECT_EQ(count("FREQ=DAILY;COUNT=09223372036854775807"), INT64_MAX);
+    auto interval = recurrence::parse("FREQ=DAILY;INTERVAL=2147483647");
+    ASSERT_TRUE(interval) << interval.error().message();
+    EXPECT_EQ(interval->interval(), INT32_MAX);
+    EXPECT_EQ(recurrence::parse("FREQ=DAILY;INTERVAL=0000000002")->interval(), 2);
+    // written back without the zeros, read back the same
+    EXPECT_EQ(recurrence::parse("FREQ=DAILY;COUNT=0000000001")->to_string(), "FREQ=DAILY;COUNT=1");
+    EXPECT_EQ(recurrence::parse("FREQ=DAILY;INTERVAL=2147483647")->to_string(), "FREQ=DAILY;INTERVAL=2147483647");
+    // past the field's bound: limit_exceeded at the value, the bound named
+    struct Past {
+        const char* rule;
+        size_t offset;
+        const char* words;
+    };
+    for (const Past& p : {Past{"FREQ=DAILY;COUNT=9223372036854775808", 17, "COUNT past 9223372036854775807"},
+                          Past{"FREQ=DAILY;COUNT=99999999999999999999999", 17, "COUNT past 9223372036854775807"},
+                          Past{"FREQ=DAILY;INTERVAL=2147483648", 20, "INTERVAL past 2147483647"},
+                          Past{"FREQ=DAILY;INTERVAL=000002147483648", 20, "INTERVAL past 2147483647"}}) {
+        auto r = recurrence::parse(p.rule);
+        ASSERT_FALSE(r) << p.rule;
+        EXPECT_EQ(r.error().code(), errc::limit_exceeded) << p.rule;
+        EXPECT_EQ(r.error().offset(), p.offset) << p.rule;
+        EXPECT_NE(std::string(r.error().message().as_string_view()).find(p.words), std::string::npos) << r.error().message();
+    }
+    // what is no number stays a syntax error, a long one too
+    for (const char* bad : {"FREQ=DAILY;COUNT=", "FREQ=DAILY;COUNT=+1", "FREQ=DAILY;COUNT=-1", "FREQ=DAILY;COUNT=99999999999999999999x",
+                            "FREQ=DAILY;INTERVAL=", "FREQ=DAILY;INTERVAL=0", "FREQ=DAILY;INTERVAL=0000000000", "FREQ=DAILY;INTERVAL=1 "}) {
+        auto r = recurrence::parse(bad);
+        ASSERT_FALSE(r) << bad;
+        EXPECT_EQ(r.error().code(), errc::syntax) << bad;
+    }
+    // COUNT=0 is the grammar's (1*DIGIT; the text asks INTERVAL, not COUNT,
+    // for a positive integer): a rule of no instance
+    auto s = at(2026, 1, 5, 9, 0, ny());
+    EXPECT_EQ(count("FREQ=DAILY;COUNT=0"), 0);
+    EXPECT_EQ(recurrence("FREQ=DAILY;COUNT=0").occurrences(s, s, at(2027, 1, 1, 0, 0, ny())).size(), 0u);
+    // the largest interval walks: the start, then nothing in reach
+    EXPECT_EQ(walls(recurrence("FREQ=DAILY;INTERVAL=2147483647").occurrences(s, s, at(2400, 1, 1, 0, 0, ny()))),
+              (std::vector<std::string>{"2026-01-05 09:00"}));
+    EXPECT_EQ(recurrence("FREQ=SECONDLY;INTERVAL=2147483647;COUNT=3").occurrences(s, s, at(2200, 1, 1, 0, 0, ny())).size(), 3u);
+    EXPECT_EQ(recurrence("FREQ=DAILY;COUNT=9223372036854775807").occurrences(s, s, at(2026, 1, 8, 9, 0, ny())).size(), 3u);
+}
+
+// The fuzzing of 2026-10-17 (icalendar, a rule of 22 bytes: FREQ=SECONDLY,
+// 300 instances asked): the walk goes a day past the limit's last wall for
+// a skip's earlier instant, and kept every wall of that day, 86 400 of 8
+// bytes in a vector that doubled, and as many instants beside them (1.74 MB
+// held). Now a wall whose instant is later than limit kept ones is walked,
+// not kept. The instances stay those of every wall: across New York's skip
+// of 2026-03-08 (02:00 to 03:00) the walls of the skipped hour move on onto
+// the instants of the next hour's walls, each instant once; an EXDATE's
+// instants are left out of a calendar's and the limit filled after them
+TEST(Icalendar_Tests, TheWallsADayOnAreWalkedNotKept) {
+    auto utc = time::zone::utc();
+    auto s = time::datetime::from_unix(1767600000, utc);   // 2026-01-05 08:00 UTC
+    auto to = s + sgcl::duration(std::chrono::hours(24 * 400));
+    recurrence secondly("FREQ=SECONDLY");
+    (void)secondly.occurrences(s, s, to, 300);   // first-use costs before the measurement
+    memory_meter m;
+    auto v = secondly.occurrences(s, s, to, 300);
+    m.stop();
+    ASSERT_EQ(v.size(), 300u);
+    for (size_t i = 0; i < v.size(); ++i) {
+        EXPECT_EQ(v[i].unix_seconds(), s.unix_seconds() + int64_t(i));
+    }
+    // 304 walls asked (limit and 4), at most twice that kept (8 bytes each,
+    // 4.9 KB) and their instants beside them: under 64 KB with the
+    // vectors' doubling (6 688 bytes measured; 1 753 120 before)
+    EXPECT_LT(m.unmanaged().peak_bytes, size_t(64) << 10) << m.unmanaged().peak_bytes;
+    // across the skip, more instances than the skipped hour has seconds; and
+    // from just after the skip's first instant (02:00 moved on to 03:00),
+    // where the skipped walls and the next hour's give the same instants,
+    // as many of each as asked and 4 (the range is a second wider on each
+    // side): twice what is kept, made the earliest of them
+    auto before_skip = at(2026, 3, 8, 1, 59, ny());
+    auto after_skip = at(2026, 3, 8, 2, 0, ny()) + sgcl::duration(std::chrono::seconds(1));   // 03:00:01 EDT
+    for (auto [from, limit] : {std::pair{before_skip, size_t(300)}, std::pair{before_skip, size_t(5000)}, std::pair{after_skip, size_t(10)}}) {
+        auto across = secondly.occurrences(before_skip, from, from + sgcl::duration(std::chrono::hours(48)), limit);
+        ASSERT_EQ(across.size(), limit);
+        for (size_t i = 0; i < across.size(); ++i) {
+            EXPECT_EQ(across[i].unix_seconds(), from.unix_seconds() + int64_t(i)) << i;   // every second once, the skipped walls' on their next hour's
+        }
+    }
+    // a calendar's EXDATEs: the first six seconds left out, five asked
+    icalendar c = cal("BEGIN:VEVENT\r\nUID:x\r\nDTSTART:20260105T080000Z\r\nRRULE:FREQ=SECONDLY\r\n"
+                      "EXDATE:20260105T080000Z,20260105T080001Z,20260105T080002Z,20260105T080003Z,20260105T080004Z,20260105T080005Z\r\n"
+                      "END:VEVENT\r\n");
+    auto event = c.components_of("VEVENT")[0];
+    auto left = c.occurrences(event, s, to, 5, utc);
+    ASSERT_EQ(left.size(), 5u);
+    for (size_t i = 0; i < left.size(); ++i) {
+        EXPECT_EQ(left[i].unix_seconds(), s.unix_seconds() + 6 + int64_t(i));
+    }
 }
 
 TEST(Icalendar_Tests, ContentLines) {
@@ -256,8 +368,8 @@ TEST(Icalendar_Tests, ContentLines) {
     EXPECT_EQ(l->value(), "19970902T090000");
     EXPECT_EQ(l->as_datetime()->to_string(), "1997-09-02T09:00:00-04:00");
     EXPECT_EQ(l->as_date(), time::date(1997, 9, 2));
-    EXPECT_EQ(std::string(l->to_string().view()), "DTSTART;TZID=America/New_York;X-LIST=a,\"b,c\",d^nx^^^':19970902T090000\r\n");
-    EXPECT_EQ(*content_line::parse(sgcl::string(std::string(l->to_string().view()).substr(0, l->to_string().size() - 2))), *l);
+    EXPECT_EQ(std::string(l->to_string().as_string_view()), "DTSTART;TZID=America/New_York;X-LIST=a,\"b,c\",d^nx^^^':19970902T090000\r\n");
+    EXPECT_EQ(*content_line::parse(sgcl::string(std::string(l->to_string().as_string_view()).substr(0, l->to_string().size() - 2))), *l);
     // groups, lower case, TEXT
     auto g = content_line::parse("item1.email;type=work:a@b.c");
     EXPECT_EQ(g->group(), "item1");
@@ -288,9 +400,9 @@ TEST(Icalendar_Tests, ContentLines) {
     EXPECT_FALSE(content_line("X", "1x").as_int());
     EXPECT_EQ(content_line("X", "true").as_bool(), true);
     EXPECT_FALSE(content_line("X", "yes").as_bool());
-    EXPECT_EQ(content_line("X", "19970714T173000Z").as_datetime()->unix(), 868901400);
+    EXPECT_EQ(content_line("X", "19970714T173000Z").as_datetime()->unix_seconds(), 868901400);
     EXPECT_FALSE(content_line("X", "19970714T173000").as_datetime());   // floating
-    EXPECT_EQ(content_line("X", "19970714T173000").as_datetime(time::zone::utc())->unix(), 868901400);
+    EXPECT_EQ(content_line("X", "19970714T173000").as_datetime(time::zone::utc())->unix_seconds(), 868901400);
     EXPECT_FALSE(content_line("X", "19970714").as_datetime(time::zone::utc()));
     EXPECT_FALSE(content_line("X", "19970230").as_date());
     EXPECT_FALSE(content_line("X", "19970714T250000Z").as_datetime());
@@ -303,7 +415,7 @@ TEST(Icalendar_Tests, ContentLines) {
     EXPECT_EQ(content_line("EMAIL", "x").with_group("home").to_string(), "home.EMAIL:x\r\n");
     // folding at 75 octets, never inside a UTF-8 sequence
     std::string long_text = "DESCRIPTION:" + std::string(70, 'a') + "ąęśćżźółń" + std::string(100, 'b');
-    auto folded = std::string(content_line::parse(sgcl::string(long_text))->to_string().view());
+    auto folded = std::string(content_line::parse(sgcl::string(long_text))->to_string().as_string_view());
     size_t from = 0;
     while (from < folded.size()) {
         size_t end = folded.find("\r\n", from);
@@ -343,8 +455,8 @@ TEST(Icalendar_Tests, Calendars) {
     EXPECT_EQ(e.components_of("VALARM")[0].property_of("TRIGGER")->as_duration(), sgcl::duration(std::chrono::minutes(-15)));
     // an all-day event's day at midnight in the zone given
     auto d = c.datetime_of(*e.property_of("DTSTART"), time::zone::utc());
-    EXPECT_EQ(d->unix(), 868838400);
-    EXPECT_EQ(c.components_of("VTODO")[0].property_of("DUE")->as_datetime()->unix(), 861148799);
+    EXPECT_EQ(d->unix_seconds(), 868838400);
+    EXPECT_EQ(c.components_of("VTODO")[0].property_of("DUE")->as_datetime()->unix_seconds(), 861148799);
     // writing reads back the same
     auto back = icalendar::parse(c.to_string());
     ASSERT_TRUE(back);
@@ -355,7 +467,7 @@ TEST(Icalendar_Tests, Calendars) {
                                          .add(content_line("UID", "x"))
                                          .add(content_line::text("SUMMARY", "Lunch, with friends"))
                                          .add(content_line("DTSTART", {{"TZID", {"Europe/Warsaw"}}}, "20261006T120000")));
-    EXPECT_EQ(std::string(made.to_string().view()),
+    EXPECT_EQ(std::string(made.to_string().as_string_view()),
               "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//sgcl//sgcl//EN\r\nBEGIN:VEVENT\r\nUID:x\r\nSUMMARY:Lunch\\, with friends\r\n"
               "DTSTART;TZID=Europe/Warsaw:20261006T120000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n");
     EXPECT_EQ(made.components()[0].property_of("DTSTART")->as_datetime()->hour(), 12);
@@ -438,14 +550,14 @@ TEST(Icalendar_Tests, TimeZonesAndOccurrences) {
     auto a = c.occurrences(events[0], from, to);
     std::vector<std::string> got;
     for (auto& t : a) {
-        got.push_back(std::string(t.to_string().view()));
+        got.push_back(std::string(t.to_string().as_string_view()));
     }
     EXPECT_EQ(got, (std::vector<std::string>{"1997-09-02T09:00:00-04:00", "1997-09-09T09:00:00-04:00", "1997-09-10T10:00:00-04:00",
                                              "1997-09-30T09:00:00-04:00", "1997-10-07T09:00:00-04:00", "1997-11-05T09:00:00-05:00",
                                              "1997-12-31T12:00:00-05:00"}));
     // the VTIMEZONE's offsets on both sides of its changes, a time it skips and one it shows twice
     auto start = *events[0].property_of("DTSTART");
-    EXPECT_EQ(c.datetime_of(start)->unix(), 873205200);
+    EXPECT_EQ(c.datetime_of(start)->unix_seconds(), 873205200);
     auto at_rule = [&](const char* value) { return c.datetime_of(content_line("DTSTART", {{"TZID", {"Eastern (custom)"}}}, value)); };
     EXPECT_EQ(at_rule("20260308T013000")->to_string(), "2026-03-08T01:30:00-05:00");
     EXPECT_EQ(at_rule("20260308T023000")->to_string(), "2026-03-08T03:30:00-04:00");

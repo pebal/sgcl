@@ -32,9 +32,9 @@ None.
 The body written to a file, the whole of it never in memory:
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -44,7 +44,7 @@ int main() {
     io::reader body = f.reader().value();
     io::file out = io::create("body.multipart").value();
     uint64_t copied = io::copy(out, body).value();
-    out.close();
+    if (auto done = out.close(); !done) println("{}", done.error().message());
     println("{}", copied == f.content_length().value());
 }
 ```

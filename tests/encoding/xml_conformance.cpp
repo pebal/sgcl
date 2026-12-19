@@ -25,8 +25,8 @@
 // canonical XML) are also written in that form from the tree and compared
 // byte for byte: text, attribute values and their normalization,
 // references, line endings, instructions.
-#include "xml_common.h"
-#include "xml_conformance_expected.h"
+#include <tests/encoding/xml_common.h>
+#include <tests/encoding/xml_conformance_expected.h>
 
 #include <algorithm>
 #include <map>
@@ -58,16 +58,16 @@ namespace {
     void canonical(std::string& out, const xml& n) {
         switch (n.type()) {
             case xml::kind::text:
-                canonical_text(out, n.text().view());
+                canonical_text(out, n.text().as_string_view());
                 break;
             case xml::kind::instruction:
-                out += "<?" + std::string(n.name().view()) + " " + std::string(n.text().view()) + "?>";
+                out += "<?" + std::string(n.name().as_string_view()) + " " + std::string(n.text().as_string_view()) + "?>";
                 break;
             case xml::kind::element: {
-                out += "<" + std::string(n.name().view());
+                out += "<" + std::string(n.name().as_string_view());
                 std::vector<std::pair<std::string, std::string>> attributes;
                 for (auto& a : n.attributes()) {
-                    attributes.emplace_back(std::string(a.name.view()), std::string(a.value.view()));
+                    attributes.emplace_back(std::string(a.name.as_string_view()), std::string(a.value.as_string_view()));
                 }
                 std::sort(attributes.begin(), attributes.end());
                 for (auto& [name, value] : attributes) {
@@ -79,7 +79,7 @@ namespace {
                 for (auto& c : n.children()) {
                     canonical(out, c);
                 }
-                out += "</" + std::string(n.name().view()) + ">";
+                out += "</" + std::string(n.name().as_string_view()) + ">";
                 break;
             }
             default:
@@ -115,7 +115,7 @@ TEST(XmlConformance_Tests, W3CSuite) {
             EXPECT_TRUE(e == expected.end() || e->second.first == "canonical") << t.id << " passes now; listed as " << e->second.first << " (" << e->second.second << ")";
         } else if (e == expected.end() || e->second.first != outcome) {
             ADD_FAILURE() << t.id << " (" << t.type << ", entities " << t.entities << ", " << t.file.substr(root.size()) << "): " << outcome
-                          << (d.error ? ": " + std::string(d.error->message().view()) : "");
+                          << (d.error ? ": " + std::string(d.error->message().as_string_view()) : "");
         } else {
             ++differ;
             ++by_reason[e->second.second];

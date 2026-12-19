@@ -6,8 +6,10 @@
 # good request (once) stale=true; /userhash/... asks for userhash; /basic/... asks
 # for Basic. The user is "ann" (or "Jäsøn Doe"), the password "secret".
 # A good request is answered "ok <user> <the count of 401s so far>";
-# /quit ends the program.
-import base64, hashlib, http.server, os, socketserver, sys, urllib.parse
+# /quit ends the program; so does the end of the test program that started
+# it (exec'd by it, so its parent): a test killed by an alarm or a crash
+# leaves no server behind.
+import base64, hashlib, http.server, os, socketserver, sys, threading, time, urllib.parse
 
 USERS = {"ann": "secret", "Jäsøn Doe": "secret"}
 REALM = "py@example.org"
@@ -145,6 +147,13 @@ class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
 
 
+def watch_parent(parent):
+    while os.getppid() == parent:   # the parent gone: this process is handed to another (launchd, init)
+        time.sleep(0.2)
+    os._exit(0)
+
+
+threading.Thread(target=watch_parent, args=(os.getppid(),), daemon=True).start()
 s = Server(("127.0.0.1", 0), Handler)
 print("port %d" % s.server_address[1], flush=True)
 s.serve_forever()

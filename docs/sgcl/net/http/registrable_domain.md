@@ -3,10 +3,10 @@
 # sgcl::net::http::registrable_domain
 
 ```cpp
-#include "sgcl/net/http/public_suffix.h"   // or "sgcl/net/http.h"
+#include <sgcl/net/http/public_suffix.h>   // or <sgcl/net/http.h>
 
 namespace sgcl::net::http {
-    string registrable_domain(const string& host, suffix_rules rules = suffix_rules::all) noexcept;
+    string registrable_domain(string_view host, suffix_rules rules = suffix_rules::all) noexcept;
 }
 ```
 
@@ -15,7 +15,7 @@ the label before it, `example.co.uk` for `www.example.co.uk`, Go's `publicsuffix
 one registrable domain belong to one owner; a [cookie_jar](cookie_jar/README.md) counts its limit per registrable
 domain.
 
-The list is the [Public Suffix List](https://publicsuffix.org) of 2024-01-07, embedded in the library (generated
+The list is the [Public Suffix List](https://publicsuffix.org) of 2026-10-07, embedded in the library (generated
 by `tools/gen_public_suffix.py` from `tools/public_suffix_list.dat`; Mozilla Public License 2.0, see `NOTICE`), its
 rules with `*` wildcards and `!` exceptions, of both its sections by default: the ICANN one, and the private one,
 domains whose owners ask that their subdomains be kept apart (`github.io`, `blogspot.com`), which browsers use too.
@@ -49,8 +49,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 

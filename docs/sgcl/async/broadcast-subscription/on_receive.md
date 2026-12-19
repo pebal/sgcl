@@ -44,12 +44,16 @@ When the case is served, what the body throws, and what the copy of `T` throws, 
 
 The subscription must not be empty, and is read by one thread or task at a time: one case of it per select.
 
+In a destructor the collector runs (a member of garbage, a local of an abandoned task), on a broadcast that dies in
+the same sweep, a select serves the case at once, as a closed broadcast's: `f` gets nothing, or is not called when it
+takes a `T`: nothing of its state is read ([the rules of core](../../core/README.md#the-rules), rule 5).
+
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

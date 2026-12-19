@@ -3,8 +3,10 @@
 # sgcl::net::amqp::channel::nack, async_nack
 
 ```cpp
-expected<void, io::error> nack(uint64_t delivery_tag, bool multiple = false, bool requeue = true) const;                                // (1)
-async::task<expected<void, io::error>> async_nack(uint64_t delivery_tag, bool multiple = false, bool requeue = true) const noexcept;    // (2)
+expected<void, io::error> nack(uint64_t delivery_tag, bool multiple = false,                       // (1)
+                               bool requeue = true) const;
+async::task<expected<void, io::error>> async_nack(uint64_t delivery_tag, bool multiple = false,    // (2)
+                                                  bool requeue = true) const;
 ```
 
 basic.nack (RabbitMQ's): the delivery refused, and every one up to it with `multiple`: back to its queue, marked
@@ -31,14 +33,15 @@ Constant.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task
+  is made.
 - (1) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- (2) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/amqp.h"
+#include <sgcl/io.h>
+#include <sgcl/net/amqp.h>
 
 using namespace sgcl;
 
@@ -50,7 +53,7 @@ int main() {
     auto d = ch.get("retry").value();
     ch.nack(d->delivery_tag).value();
     auto again = ch.get("retry", true).value();
-    println("{} {}", again->body, again->redelivered);
+    println("{} {}", again->text(), again->redelivered);
 }
 ```
 

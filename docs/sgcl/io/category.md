@@ -3,7 +3,7 @@
 # sgcl::io::category
 
 ```cpp
-#include "sgcl/io/error.h"   // or "sgcl/io.h"
+#include <sgcl/io/error.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
     const std::error_category& category() noexcept;
@@ -33,7 +33,7 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

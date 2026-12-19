@@ -6,7 +6,10 @@
 void close() const;
 ```
 
-The server stopped: its listener and its connections closed. What its destructor does; a second close does nothing.
+The server stopped: its listener and its connections closed, and the MAC keys of its external accounts zeroed. What
+its destructor does (for a server inside a managed object that the collector's sweep destroys, the keys are zeroed
+when the collector frees the server's state); a second close does nothing, and so does the close of
+a moved-from server.
 
 ## Parameters
 
@@ -27,8 +30,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/acme.h"
+#include <sgcl/io.h>
+#include <sgcl/net/acme.h>
 
 using namespace sgcl;
 

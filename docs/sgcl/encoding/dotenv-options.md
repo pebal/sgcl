@@ -3,7 +3,7 @@
 # sgcl::encoding::dotenv::options
 
 ```cpp
-#include "sgcl/encoding/dotenv.h"   // or "sgcl/encoding.h"
+#include <sgcl/encoding/dotenv.h>   // or <sgcl/encoding.h>
 
 namespace sgcl::encoding {
     class dotenv {
@@ -12,6 +12,7 @@ namespace sgcl::encoding {
             bool expand = true;
             bool use_environment = true;
             size_t max_size = size_t(16) << 20;
+            size_t max_text_size = size_t(64) << 20;
         };
     };
 }
@@ -30,13 +31,14 @@ pass it.
 |---|---|
 | `expand` | `$NAME` and `${NAME...}` in unquoted and double-quoted values replaced; off, every `$` is kept as written; `true` |
 | `use_environment` | a name that is no key above it looked up in the process environment; off, it is empty: a reading that depends on the file alone; `true` |
-| `max_size` | the bytes of the values together, their expansions made: `limit_exceeded` past it, so that lines that double a value (`A=$A$A`) stop at once; 16 MiB |
+| `max_size` | the bytes of the values made together, their expansions made and the values a later line of the same key replaced, not the text (`max_text_size`): `limit_exceeded` past it, so that lines that double a value (`A=$A$A`) stop at once; 16 MiB |
+| `max_text_size` | the text's bytes, given or read from a stream: `limit_exceeded` past it, at the text's start (1:1), or of a stream without a place, no more than `max_text_size` + 1 bytes of it read; a program raises it to take a larger text; named apart from the other formats' `max_size`, which here bounds the values; 64 MiB |
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

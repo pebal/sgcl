@@ -3,11 +3,13 @@
 # sgcl::compress::bzip2::reader::reset
 
 ```cpp
-void reset(const io::reader& in) noexcept;
+void reset(const io::reader& in) const;
 ```
 
-Starts reading a new stream from `in`: the decoder's memory (some 3.6 MB for the blocks of 900 KB) kept, nothing of
-the old stream carried over, the error cleared. The old `in` is not closed.
+Starts reading a new stream from `in`: the decoder's memory (some 3.6 MB for the blocks of 900 KB) kept while the old
+stream's work goes on, nothing of the old stream carried over, the error cleared. The old `in` is not closed. Once
+that work ended — at the end of the data, at its first error, at its [close](close.md) — the reader let go of it, and
+the reset makes it again.
 
 ## Parameters
 
@@ -25,14 +27,16 @@ Constant.
 
 ## Exceptions
 
-None.
+- `std::logic_error` when the reader is an empty handle (default-constructed).
+- `std::invalid_argument` when `in` is an empty reader (default-constructed, or made of an empty stream or a null
+  pointer); the stream is left as it was.
 
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

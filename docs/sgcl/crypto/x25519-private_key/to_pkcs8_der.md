@@ -10,6 +10,9 @@ Returns the key as a PKCS #8 PrivateKeyInfo (RFC 8410, OID 1.3.101.110), 48 byte
 `x509.MarshalPKCS8PrivateKey` and OpenSSL write it. It holds the secret, so it comes as a
 [secret_bytes](../secret_bytes/README.md), 48 bytes in the object itself, never in managed memory.
 
+The key sealed under a password, an EncryptedPrivateKeyInfo, is [mixin::private_key](../mixin/private_key/README.md)'s
+[to_pkcs8_der](../mixin/private_key/to_pkcs8_der.md).
+
 ## Parameters
 
 None.
@@ -29,9 +32,9 @@ Constant.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -44,8 +47,8 @@ int main() {
 
     auto header = encoding::hex::decode("302e020100300506032b656e04220420");
     println("{}", der.size());
-    println("{}", crypto::constant_time::equal(der.as_slice().subslice(0, 16), header));
-    println("{}", crypto::constant_time::equal(der.as_slice().subslice(16), given));
+    println("{}", crypto::constant_time::equal(der.as_span().first(16), header));
+    println("{}", crypto::constant_time::equal(der.as_span().subspan(16), given));
 }
 ```
 
@@ -60,5 +63,7 @@ true
 ## See also
 
 - [from_pkcs8_der](from_pkcs8_der.md): the reverse
-- [to_pem](to_pem.md): the same in PEM
+- [to_pkcs8_der](../mixin/private_key/to_pkcs8_der.md): the key sealed under a password
+- [to_pem](../mixin/private_key/to_pem.md): the same in PEM
+- [pkcs8::encrypt](../pkcs8-encrypt.md): any PrivateKeyInfo sealed
 - [sgcl::crypto::x25519::private_key](README.md)

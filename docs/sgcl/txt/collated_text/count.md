@@ -4,14 +4,14 @@
 
 ```cpp
 size_t count(const searcher_type& pattern) const noexcept;    // (1)
-size_t count(const string& pattern) const noexcept;           // (2)
+size_t count(string_view pattern) const noexcept;             // (2)
 ```
 
 Counts the occurrences of a pattern in the weighed text that do not overlap, left to right: the next is looked for
 past the end of the last. An empty pattern counts none.
 
 1. A pattern weighed once; one of another collator is weighed again with the text's own.
-2. A pattern as text, weighed on the call.
+2. A pattern as text, only read: weighed on the call into memory the thread lends, and not kept.
 
 ## Parameters
 
@@ -25,7 +25,7 @@ The number of occurrences that do not overlap.
 
 ## Complexity
 
-A scan linear in the text on ordinary text and the text times the pattern at worst; (2) weighs the pattern first.
+A scan linear in the text and the pattern, as [collated_text](README.md) says; (2) weighs the pattern first.
 
 ## Exceptions
 
@@ -34,8 +34,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

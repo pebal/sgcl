@@ -3,7 +3,7 @@
 # sgcl::io::flag
 
 ```cpp
-#include "sgcl/io/flags.h"   // or "sgcl/io.h"
+#include <sgcl/io/flags.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
     class flag {
@@ -16,7 +16,7 @@ namespace sgcl::io {
 }
 ```
 
-**Requires [rooted](../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::io::flag` is one flag as a value — its name, the variable it sets, its help, its
 [options](flag_options.md) — for the forms that take a list of them in one line: [parse_flags](parse_flags.md) and
@@ -28,7 +28,7 @@ list. It holds the variable by its address.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

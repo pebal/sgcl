@@ -5,8 +5,12 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../../core/detail/bytes.h"
-#include "../../core/detail/os.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/detail/bytes.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/compress/detail/lz_hash.h>
+#include <sgcl/compress/detail/match_count.h>
 
 #include <algorithm>
 #include <bit>
@@ -14,7 +18,6 @@
 #include <cstdint>
 #include <cstring>
 #include <memory>
-#include <vector>
 
 // The LZ4 block format (LZ4 Block Format Description 1.6): a block is a run
 // of sequences, each a token byte (the high four bits a count of literals,
@@ -49,7 +52,7 @@
 // Positions are kept as 32-bit indexes from a base the caller chooses, so a
 // window that moves only moves its base; before the indexes reach 2^31 the
 // tables are shifted down.
-namespace sgcl::compress::detail {
+namespace sgcl::inline v1::compress::detail {
     inline constexpr size_t Lz4MinMatch = 4;
     inline constexpr size_t Lz4LastLiterals = 5;
     inline constexpr size_t Lz4MatchFindLimit = 12;   // no match starts in the last 12 bytes
@@ -83,28 +86,10 @@ namespace sgcl::compress::detail {
         std::memcpy(d, s, 16);
     }
 
-    // How many bytes from p equal those from m, up to limit (p's end): eight
-    // at a time, the first difference found by counting the trailing zero
-    // bits of the XOR (little-endian)
+    // How many bytes from p equal those from m, up to limit (p's end): the
+    // module's match counter (match_count.h, eight bytes a word)
     SGCL_INLINE_HOT size_t lz4_count(const uint8_t* p, const uint8_t* m, const uint8_t* limit) noexcept {
-        const uint8_t* start = p;
-        while (p + 8 <= limit) {
-            uint64_t x = lz4_read64(p) ^ lz4_read64(m);
-            if (x) {
-                if constexpr (std::endian::native == std::endian::little) {
-                    return size_t(p - start) + size_t(std::countr_zero(x) >> 3);
-                } else {
-                    return size_t(p - start) + size_t(std::countl_zero(x) >> 3);
-                }
-            }
-            p += 8;
-            m += 8;
-        }
-        while (p < limit && *p == *m) {
-            ++p;
-            ++m;
-        }
-        return size_t(p - start);
+        return p < limit ? match_count(p, m, 0, size_t(limit - p)) : 0;
     }
 
     // How many bytes before p equal those before m, up to `most`: eight at
@@ -151,9 +136,21 @@ namespace sgcl::compress::detail {
 
     struct Lz4DecodeResult {
         Lz4Decoded status;
-        size_t written;   // the bytes made (on success)
+        size_t written;   // the bytes made (on success; at a full room, before the sequence that did not fit)
         size_t at;        // the byte of the input where it failed
+        // At a full room: the input byte where the sequence that did not
+        // fit starts (its token), from where a larger room resumes, and
+        // the room it needs past `written` at least; SIZE_MAX for an
+        // overflow no room cures (a length that wrapped)
+        size_t resume = SIZE_MAX;
+        size_t need = 0;
     };
+
+    // The bytes that extend a length past its token's nibble of 15: 255
+    // each, the last below 255 (the LZ4 block format)
+    SGCL_INLINE_HOT size_t lz4_length_bytes(size_t length) noexcept {
+        return length >= 15 ? (length - 15) / 255 + 1 : 0;
+    }
 
     // A match of ml bytes `offset` back (offset 1 or more, the source all
     // made) copied to op, which has room for ml and 32 bytes past them: 32
@@ -220,7 +217,11 @@ namespace sgcl::compress::detail {
     // Decodes the block [src, src + n) into [dst, dst_end); matches may
     // reach back to `low` (the history before dst: the dictionary, the
     // blocks before a linked one; dst itself for none). Up to Lz4OutSlack
-    // bytes past dst_end are written over.
+    // bytes past dst_end are written over. A sequence past dst_end is an
+    // overflow that says where the sequence starts (resume, need): the
+    // caller may grow the room, keep the `written` bytes and decode again
+    // from there with dst at them, `low` where it was (DESIGN 560); its
+    // place is found from the lengths only when it happens.
     //
     // Two loops. The fast one runs while the input has 17 bytes past a
     // token and the room 64 bytes past the output: there a run of up to 14
@@ -229,183 +230,7 @@ namespace sgcl::compress::detail {
     // about the ends is asked; a long run or match is checked as it comes.
     // Near either end the careful loop takes over, in the middle of a
     // sequence where need be, with every length and end checked.
-    inline Lz4DecodeResult lz4_decode_block(const uint8_t* src, size_t n, uint8_t* dst, uint8_t* dst_end, const uint8_t* low) noexcept {
-        const uint8_t* ip = src;
-        const uint8_t* const iend = src + n;
-        uint8_t* op = dst;
-        auto fail = [&](Lz4Decoded why) noexcept {
-            return Lz4DecodeResult {why, 0, size_t(ip - src)};
-        };
-        if (n == 0) {
-            return fail(Lz4Decoded::truncated);
-        }
-        unsigned token;
-        size_t ll;
-        size_t ml;
-        size_t offset;
-        if (n >= 18 && dst_end - dst > 64) {
-            const uint8_t* const fast_iend = iend - 17;   // a run of 14, the offset, the next token
-            uint8_t* const fast_oend = dst_end - 64;
-            // here ip < iend and op < fast_oend
-            for (;;) {
-                token = *ip++;
-                ll = token >> 4;
-                if (ll < 15) {
-                    if (ip > fast_iend) {
-                        goto literals;
-                    }
-                    lz4_copy16(op, ip);
-                    op += ll;
-                    ip += ll;
-                } else {
-                    unsigned b;
-                    do {
-                        if (ip >= iend) {
-                            return fail(Lz4Decoded::truncated);
-                        }
-                        b = *ip++;
-                        ll += b;
-                    } while (b == 255);
-                    if (ll > size_t(iend - ip) || ll > size_t(fast_oend - op) || size_t(iend - ip) - ll < 32) {
-                        if (ll < 15) {
-                            return fail(Lz4Decoded::overflow);
-                        }
-                        goto copy_literals;   // near an end, or past it: the careful copy says which
-                    }
-                    uint8_t* const e = op + ll;
-                    const uint8_t* s = ip;
-                    do {
-                        lz4_copy16(op, s);
-                        lz4_copy16(op + 16, s + 16);
-                        op += 32;
-                        s += 32;
-                    } while (op < e);
-                    op = e;
-                    ip += ll;
-                }
-                offset = size_t(ip[0]) | size_t(ip[1]) << 8;
-                ip += 2;
-                ml = token & 15;
-                if (ml < 15) {
-                    ml += Lz4MinMatch;
-                    if (op + ml >= fast_oend) {
-                        goto match;
-                    }
-                    if (offset >= 8 && offset <= size_t(op - low)) {
-                        const uint8_t* m = op - offset;
-                        lz4_copy8(op, m);
-                        lz4_copy8(op + 8, m + 8);
-                        std::memcpy(op + 16, m + 16, 2);
-                        op += ml;
-                        continue;
-                    }
-                } else {
-                    unsigned b;
-                    do {
-                        if (ip >= iend) {
-                            return fail(Lz4Decoded::truncated);
-                        }
-                        b = *ip++;
-                        ml += b;
-                    } while (b == 255);
-                    if (ml < 15) {
-                        return fail(Lz4Decoded::overflow);
-                    }
-                    ml += Lz4MinMatch;
-                    if (ml >= size_t(fast_oend - op)) {
-                        goto match;
-                    }
-                }
-                if (offset == 0) {
-                    return fail(Lz4Decoded::zero);
-                }
-                if (offset > size_t(op - low)) {
-                    return fail(Lz4Decoded::offset);
-                }
-                op = lz4_copy_match(op, offset, ml);
-                if (ip >= iend) {   // a block ends with literals, never after a match
-                    return fail(Lz4Decoded::truncated);
-                }
-            }
-        }
-        // the careful loop
-        for (;;) {
-            if (ip >= iend) {   // a block ends with literals, never after a match
-                return fail(Lz4Decoded::truncated);
-            }
-            token = *ip++;
-            ll = token >> 4;
-        literals:
-            if (ll == 15) {
-                unsigned b;
-                do {
-                    if (ip >= iend) {
-                        return fail(Lz4Decoded::truncated);
-                    }
-                    b = *ip++;
-                    ll += b;
-                } while (b == 255);
-                if (ll < 15) {   // wrapped: no input is that long
-                    return fail(Lz4Decoded::overflow);
-                }
-            }
-        copy_literals:
-            if (ll > size_t(iend - ip)) {
-                return fail(Lz4Decoded::truncated);
-            }
-            if (ll > size_t(dst_end - op)) {
-                return fail(Lz4Decoded::overflow);
-            }
-            if (size_t(iend - ip) >= ll + 16) {
-                uint8_t* d = op;
-                const uint8_t* s = ip;
-                uint8_t* const e = op + ll;
-                do {
-                    lz4_copy16(d, s);
-                    d += 16;
-                    s += 16;
-                } while (d < e);
-            } else {
-                sgcl::detail::copy_bytes(op, ip, ll);
-            }
-            op += ll;
-            ip += ll;
-            if (ip == iend) {   // the last sequence: literals only
-                return {Lz4Decoded::ok, size_t(op - dst), 0};
-            }
-            if (iend - ip < 2) {
-                return fail(Lz4Decoded::truncated);
-            }
-            offset = size_t(ip[0]) | size_t(ip[1]) << 8;
-            ip += 2;
-            ml = token & 15;
-            if (ml == 15) {
-                unsigned b;
-                do {
-                    if (ip >= iend) {
-                        return fail(Lz4Decoded::truncated);
-                    }
-                    b = *ip++;
-                    ml += b;
-                } while (b == 255);
-                if (ml < 15) {
-                    return fail(Lz4Decoded::overflow);
-                }
-            }
-            ml += Lz4MinMatch;
-        match:
-            if (offset == 0) {
-                return fail(Lz4Decoded::zero);
-            }
-            if (offset > size_t(op - low)) {
-                return fail(Lz4Decoded::offset);
-            }
-            if (ml > size_t(dst_end - op)) {
-                return fail(Lz4Decoded::overflow);
-            }
-            op = lz4_copy_match(op, offset, ml);
-        }
-    }
+    SGCL_API Lz4DecodeResult lz4_decode_block(const uint8_t* src, size_t n, uint8_t* dst, uint8_t* dst_end, const uint8_t* low) noexcept;
 
     // The writing side: a sequence's token, lengths, literals and offset
     SGCL_INLINE_HOT uint8_t* lz4_put_length(uint8_t* op, size_t n) noexcept {
@@ -459,242 +284,106 @@ namespace sgcl::compress::detail {
         return op;
     }
 
-    // The fast compressor's hash of the five bytes at p (the product of
-    // the low 40 bits keeps them all in the top 12 of the result)
+    // The fast compressor's table: 2^Lz4FastBits entries
+    inline constexpr unsigned Lz4FastBits = 12;
+
+    // The fast compressor's hash of the five bytes at p: lz_hash.h's of five
+    // bytes, the bytes read as a little-endian word (DESIGN 1232)
     SGCL_INLINE_HOT uint32_t lz4_hash5(const uint8_t* p) noexcept {
-        if constexpr (std::endian::native == std::endian::little) {
-            return uint32_t(((lz4_read64(p) << 24) * 889523592379ull) >> 52);
-        } else {
-            return uint32_t(((lz4_read64(p) >> 24) * 11400714785074694791ull) >> 52);
+        uint64_t v = lz4_read64(p);
+        if constexpr (std::endian::native == std::endian::big) {
+            v = __builtin_bswap64(v);
         }
+        return lz_hash(v, 5, Lz4FastBits);
     }
 
     // The fast compressor. Its table holds indexes from `base`; one index
     // below `low` (the start of the history) is never followed
     class Lz4Fast {
     public:
-        static constexpr unsigned TableBits = 12;
+        static constexpr unsigned TableBits = Lz4FastBits;
 
         Lz4Fast() noexcept {
             reset();
         }
 
-        void reset() noexcept {
-            std::fill(std::begin(_table), std::end(_table), 0u);
-        }
+        SGCL_API void reset() noexcept;
 
         // Every index lowered by `delta` (0 when below): the window's base
         // moved forward by delta
-        void shift(uint32_t delta) noexcept {
-            for (auto& v : _table) {
-                v = v > delta ? v - delta : 0;
-            }
-        }
+        SGCL_API void shift(uint32_t delta) noexcept;
 
-        // The positions of [from, to) (a dictionary) into the table
-        void load(const uint8_t* base, const uint8_t* from, const uint8_t* to) noexcept {
-            for (const uint8_t* p = from; p + 8 <= to; ++p) {
-                _table[lz4_hash5(p)] = uint32_t(p - base);
-            }
-        }
+        // The positions of [o.at, to) (a dictionary) into the table
+        SGCL_API void load(MatchOrigin o, const uint8_t* to) noexcept;
 
-        // Compresses [src, src + n): the history from `low` on (indexes of
-        // base); returns the end of what was written at dst, which has
-        // lz4_bound(n) bytes
-        uint8_t* compress(const uint8_t* base, const uint8_t* low, const uint8_t* src, size_t n, uint8_t* dst, int acceleration) noexcept {
-            const uint8_t* ip = src;
-            const uint8_t* anchor = src;
-            const uint8_t* const iend = src + n;
-            uint8_t* op = dst;
-            if (n < Lz4MatchFindLimit + 1) {
-                return lz4_put_sequence(op, anchor, iend, 0, 0);
-            }
-            const uint8_t* const mflimit = iend - Lz4MatchFindLimit;   // a match starts at or before
-            const uint8_t* const matchlimit = iend - Lz4LastLiterals;  // a match ends at or before
-            const uint32_t low_index = uint32_t(low - base);
-            const unsigned skip_trigger = 6;
-            const unsigned accel = unsigned(std::max(acceleration, 1));
-            // the history's positions go in as they are reached, except
-            // the first, which no match may precede
-            _table[lz4_hash5(ip)] = uint32_t(ip - base);
-            ++ip;
-            uint32_t forward_hash = lz4_hash5(ip);
-            for (;;) {
-                const uint8_t* match;
-                // find a match
-                {
-                    const uint8_t* forward = ip;
-                    unsigned step = 1;
-                    unsigned searches = accel << skip_trigger;
-                    for (;;) {
-                        const uint32_t h = forward_hash;
-                        ip = forward;
-                        forward += step;
-                        step = searches++ >> skip_trigger;
-                        if (forward > mflimit + 1) {
-                            return lz4_put_sequence(op, anchor, iend, 0, 0);
-                        }
-                        const uint32_t candidate = _table[h];
-                        forward_hash = lz4_hash5(forward);
-                        const uint32_t here = uint32_t(ip - base);
-                        _table[h] = here;
-                        if (candidate >= low_index && here - candidate <= Lz4MaxDistance) {
-                            match = base + candidate;
-                            if (lz4_read32(match) == lz4_read32(ip)) {
-                                break;
-                            }
-                        }
-                    }
-                }
-                // back over the literals while the bytes before agree
-                while (ip > anchor && match > low && ip[-1] == match[-1]) {
-                    --ip;
-                    --match;
-                }
-                for (;;) {
-                    // the match's length, and the sequence
-                    const size_t ml = Lz4MinMatch + lz4_count(ip + Lz4MinMatch, match + Lz4MinMatch, matchlimit);
-                    op = lz4_put_sequence(op, anchor, ip, size_t(ip - match), ml);
-                    ip += ml;
-                    anchor = ip;
-                    if (ip > mflimit) {
-                        return lz4_put_sequence(op, anchor, iend, 0, 0);
-                    }
-                    // the position two back, and a match right here
-                    _table[lz4_hash5(ip - 2)] = uint32_t(ip - 2 - base);
-                    const uint32_t h = lz4_hash5(ip);
-                    const uint32_t candidate = _table[h];
-                    const uint32_t here = uint32_t(ip - base);
-                    _table[h] = here;
-                    if (candidate >= low_index && here - candidate <= Lz4MaxDistance &&
-                        lz4_read32(base + candidate) == lz4_read32(ip)) {
-                        match = base + candidate;
-                        continue;
-                    }
-                    break;
-                }
-                forward_hash = lz4_hash5(++ip);
-            }
-        }
+        // Compresses [src, src + n): the history from o.at on, its first
+        // position o.index; returns the end of what was written at dst,
+        // which has lz4_bound(n) bytes
+        SGCL_API uint8_t* compress(MatchOrigin o, const uint8_t* src, size_t n, uint8_t* dst, int acceleration) noexcept;
 
     private:
         uint32_t _table[size_t(1) << TableBits];
     };
 
-    // The middle level (2): no chains, two tables of 2^17 entries, the last
-    // position under a hash of eight bytes and of four, both asked at every
-    // position, the longer match taken and extended backwards; of a match
-    // every fifth position and the one two before its end go into the
-    // tables. Between 1 and the chains: more found than by one probe, much
-    // less walked than a chain
+    // The middle level (2): no chains, two tables of up to 2^17 entries,
+    // the last position under a hash of eight bytes and of four, both asked
+    // at every position, the longer match taken and extended backwards; of
+    // a match every fifth position and the one two before its end go into
+    // the tables. Between 1 and the chains: more found than by one probe,
+    // much less walked than a chain. The tables are sized to the positions
+    // a call can reach (its bytes and the history within a match's
+    // distance): twice as many entries, 2^12 at least, so that a writer of
+    // a few KB holds 64 KB of them, not the 1 MiB of 64 KB of data
+    // (quality-1 Q4b); grown, the history's positions are put in again
     class Lz4Mid {
     public:
-        static constexpr unsigned TableBits = 17;
+        static constexpr unsigned TableBits = 17;   // the most
+        static constexpr unsigned MinBits = 12;
 
-        Lz4Mid() noexcept
-        : _long(new uint32_t[size_t(1) << TableBits])
-        , _short(new uint32_t[size_t(1) << TableBits]) {
-            reset();
+        Lz4Mid() noexcept = default;
+
+        SGCL_API void reset() noexcept;
+
+        SGCL_API void shift(uint32_t delta) noexcept;
+
+        SGCL_API void load(MatchOrigin o, const uint8_t* to) noexcept;
+
+        SGCL_API void copy_from(const Lz4Mid& o) noexcept;
+
+        SGCL_API uint8_t* compress(MatchOrigin o, const uint8_t* src, size_t n, uint8_t* dst) noexcept;
+
+        // The entries of each table (0 before the first call)
+        SGCL_INLINE_HOT size_t entries() const noexcept {
+            return _bits ? size_t(1) << _bits : 0;
         }
 
-        void reset() noexcept {
-            std::fill(_long.get(), _long.get() + (size_t(1) << TableBits), 0u);
-            std::fill(_short.get(), _short.get() + (size_t(1) << TableBits), 0u);
-        }
-
-        void shift(uint32_t delta) noexcept {
-            for (size_t i = 0; i < (size_t(1) << TableBits); ++i) {
-                _long[i] = _long[i] > delta ? _long[i] - delta : 0;
-                _short[i] = _short[i] > delta ? _short[i] - delta : 0;
-            }
-        }
-
-        void load(const uint8_t* base, const uint8_t* from, const uint8_t* to) noexcept {
-            for (const uint8_t* p = from; p + 8 <= to; ++p) {
-                _put(base, p);
-            }
-        }
-
-        void copy_from(const Lz4Mid& o) noexcept {
-            std::copy(o._long.get(), o._long.get() + (size_t(1) << TableBits), _long.get());
-            std::copy(o._short.get(), o._short.get() + (size_t(1) << TableBits), _short.get());
-        }
-
-        uint8_t* compress(const uint8_t* base, const uint8_t* low, const uint8_t* src, size_t n, uint8_t* dst) noexcept {
-            const uint8_t* ip = src;
-            const uint8_t* anchor = src;
-            const uint8_t* const iend = src + n;
-            uint8_t* op = dst;
-            if (n < Lz4MatchFindLimit + 1) {
-                return lz4_put_sequence(op, anchor, iend, 0, 0);
-            }
-            const uint8_t* const mflimit = iend - Lz4MatchFindLimit;
-            const uint8_t* const matchlimit = iend - Lz4LastLiterals;
-            const uint32_t low_index = uint32_t(low - base);
-            while (ip <= mflimit) {
-                const uint32_t here = uint32_t(ip - base);
-                const uint32_t hl = _hash8(ip);
-                const uint32_t hs = _hash4(ip);
-                const uint32_t cl = _long[hl];
-                const uint32_t cs = _short[hs];
-                _long[hl] = here;
-                _short[hs] = here;
-                const uint32_t word = lz4_read32(ip);
-                size_t len = 0;
-                uint32_t candidate = 0;
-                if (cl >= low_index && here - cl - 1 < Lz4MaxDistance && lz4_read32(base + cl) == word) {
-                    len = Lz4MinMatch + lz4_count(ip + Lz4MinMatch, base + cl + Lz4MinMatch, matchlimit);
-                    candidate = cl;
-                }
-                if (cs >= low_index && here - cs - 1 < Lz4MaxDistance && cs != cl && lz4_read32(base + cs) == word) {
-                    const size_t l = Lz4MinMatch + lz4_count(ip + Lz4MinMatch, base + cs + Lz4MinMatch, matchlimit);
-                    if (l > len) {
-                        len = l;
-                        candidate = cs;
-                    }
-                }
-                if (!len) {
-                    ip += 1 + (size_t(ip - anchor) >> 7);   // a long run of misses steps faster
-                    continue;
-                }
-                const uint8_t* match = base + candidate;
-                while (ip > anchor && match > low && ip[-1] == match[-1]) {
-                    --ip;
-                    --match;
-                    ++len;
-                }
-                op = lz4_put_sequence(op, anchor, ip, size_t(ip - match), len);
-                const uint8_t* end = ip + len;
-                // every fifth position of the match into the tables
-                for (const uint8_t* q = ip + 1; q < end && q + 8 <= iend; q += 5) {
-                    _put(base, q);
-                }
-                if (end - 2 <= mflimit) {
-                    _put(base, end - 2);
-                }
-                ip = end;
-                anchor = ip;
-            }
-            return lz4_put_sequence(op, anchor, iend, 0, 0);
+        // The plain memory the tables hold
+        SGCL_INLINE_HOT size_t held_bytes() const noexcept {
+            return 2 * entries() * sizeof(uint32_t);
         }
 
     private:
-        SGCL_INLINE_HOT static uint32_t _hash8(const uint8_t* p) noexcept {
-            return uint32_t((lz4_read64(p) * 0xCF1BBCDCB7A56463ull) >> (64 - TableBits));
+        SGCL_INLINE_HOT uint32_t _hash8(const uint8_t* p) const noexcept {
+            return lz_hash(lz4_read64(p), 8, _bits);
         }
 
-        SGCL_INLINE_HOT static uint32_t _hash4(const uint8_t* p) noexcept {
-            return (lz4_read32(p) * 2654435761u) >> (32 - TableBits);
+        SGCL_INLINE_HOT uint32_t _hash4(const uint8_t* p) const noexcept {
+            return lz_hash(lz4_read32(p), 4, _bits);
         }
 
-        SGCL_INLINE_HOT void _put(const uint8_t* base, const uint8_t* p) noexcept {
-            const uint32_t i = uint32_t(p - base);
+        SGCL_INLINE_HOT void _put(MatchOrigin o, const uint8_t* p) noexcept {
+            const uint32_t i = o.of(p);
             _long[_hash8(p)] = i;
             _short[_hash4(p)] = i;
         }
 
+        // Tables for `span` positions: made, or grown with the positions of
+        // [from, to) put in again
+        SGCL_API void _fit(size_t span, MatchOrigin o, const uint8_t* from, const uint8_t* to) noexcept;
+
         std::unique_ptr<uint32_t[]> _long;
         std::unique_ptr<uint32_t[]> _short;
+        unsigned _bits = 0;
     };
 
     // The hash of four bytes for the chains
@@ -707,61 +396,47 @@ namespace sgcl::compress::detail {
     public:
         static constexpr unsigned HashBits = 15;
         static constexpr size_t OptNum = 4096;   // the optimal parser's stretch
+        // A head with no position: indexes stay below 2^31 (Lz4Engine::room),
+        // so an index less Empty wraps to 2^31 or more, past any link and any
+        // window
+        static constexpr uint32_t Empty = uint32_t(1) << 31;
 
-        Lz4Hc() noexcept
-        : _head(new uint32_t[size_t(1) << HashBits])
-        , _chain(new uint16_t[Lz4Window]) {
-            reset();
+        SGCL_API Lz4Hc() noexcept;
+
+        // The plain memory the chains and the optimal parser's stretch hold
+        SGCL_INLINE_HOT size_t held_bytes() const noexcept {
+            return (size_t(1) << HashBits) * sizeof(uint32_t) + Lz4Window * sizeof(uint16_t)
+                   + (_nodes ? (OptNum + 1) * (sizeof(Node) + sizeof(Step)) : 0);
         }
 
-        void reset() noexcept {
-            std::fill(_head.get(), _head.get() + (size_t(1) << HashBits), 0u);
-            std::fill(_chain.get(), _chain.get() + Lz4Window, uint16_t(0xFFFF));
-            _next = 0;
-        }
+        SGCL_API void reset() noexcept;
 
-        // The positions of [from, to) (a dictionary) into the chains
-        void load(const uint8_t* base, const uint8_t* from, const uint8_t* to) noexcept {
-            _base = base;
-            _low = uint32_t(from - base);
-            _next = _low;
-            if (to - from >= ptrdiff_t(Lz4MinMatch)) {
-                _insert(to - Lz4MinMatch + 1);
-            }
-        }
+        // The positions of [o.at, to) (a dictionary) into the chains
+        SGCL_API void load(MatchOrigin o, const uint8_t* to) noexcept;
 
-        void copy_from(const Lz4Hc& o) noexcept {
-            std::copy(o._head.get(), o._head.get() + (size_t(1) << HashBits), _head.get());
-            std::copy(o._chain.get(), o._chain.get() + Lz4Window, _chain.get());
-            _next = o._next;
-            _low = o._low;
-        }
+        SGCL_API void copy_from(const Lz4Hc& o) noexcept;
 
-        void shift(uint32_t delta) noexcept {
-            for (size_t i = 0; i < (size_t(1) << HashBits); ++i) {
-                _head[i] = _head[i] > delta ? _head[i] - delta : 0;
-            }
-            _next = _next > delta ? _next - delta : 0;
-        }
+        SGCL_API void shift(uint32_t delta) noexcept;
 
         // Compresses [src, src + n) at the level (2..12), the history from
-        // low on; dst has lz4_bound(n) bytes
-        uint8_t* compress(const uint8_t* base, const uint8_t* low, const uint8_t* src, size_t n, uint8_t* dst, int level) noexcept {
-            _base = base;
-            _low = uint32_t(low - base);
-            if (_next < _low) {
-                _next = _low;
-            }
-            if (level >= 10) {
-                static constexpr unsigned attempts[3] = {96, 512, 16384};
-                static constexpr size_t sufficient[3] = {64, 128, OptNum};
-                return _optimal(src, n, dst, attempts[level - 10], sufficient[level - 10], level == 12);
-            }
-            const unsigned attempts = level <= 2 ? 2u : 1u << (level - 1);
-            return _ahead(src, n, dst, attempts);
+        // o.at on; dst has lz4_bound(n) bytes
+        SGCL_API uint8_t* compress(MatchOrigin o, const uint8_t* src, size_t n, uint8_t* dst, int level) noexcept;
+
+        // The work the counted compress (Lz4HcCounted, the tests' own, in
+        // the library's private src/compress/detail/lz4_block_hc.h) has
+        // counted since construction: every candidate taken from a chain,
+        // a step for every eight bytes compared, every byte walked over a
+        // run or a match for a link, every length priced by the optimal
+        // parser. compress itself counts nothing
+        SGCL_INLINE_HOT uint64_t work() const noexcept {
+            return _work;
         }
 
     private:
+        // the searches' bodies and the counted compress of the tests
+        // (src/compress/detail/lz4_block_hc.h: the library holds no counted copy)
+        friend struct Lz4HcCounted;
+
         struct Match {
             uint32_t length = 0;
             uint32_t offset = 0;
@@ -769,13 +444,19 @@ namespace sgcl::compress::detail {
 
         // Every position before p into the chains: each links to the last
         // position of its hash, as far back as 65534 (a farther one, or one
-        // before the window, the end of the chain: the walk's floor stops it)
+        // before the window, the end of the chain: the walk's floor stops it).
+        // An empty head is Empty, past every index: the first position of a
+        // hash links by 0xFFFF, the end, and a walk from an empty head stops
+        // at once. (An empty head of 0 made the position at index 0 link to
+        // itself by 0, and every search reaching it stayed there for its
+        // whole budget: 16384 steps a search at level 12, 70 s on 61 KB
+        // under ASan; fuzz 2026-10-16.)
         SGCL_INLINE_HOT void _insert(const uint8_t* p) noexcept {
-            const uint32_t target = uint32_t(p - _base);
+            const uint32_t target = _origin.of(p);
             uint32_t* const head = _head.get();
             uint16_t* const chain = _chain.get();
             for (uint32_t idx = _next; idx < target; ++idx) {
-                const uint32_t h = lz4_hash4(_base + idx);
+                const uint32_t h = lz4_hash4(_origin.ptr(idx));
                 chain[idx & 0xFFFF] = uint16_t(std::min<uint32_t>(idx - head[h], 0xFFFF));
                 head[h] = idx;
             }
@@ -792,15 +473,17 @@ namespace sgcl::compress::detail {
         // only the positions of that chain can be one, and the walk skips
         // the rest; where those four bytes occur nowhere before, nothing
         // longer can be found and the walk stops
-        template<bool Deep = false>
+        template<bool Deep, bool Counted>
         Match _longest(const uint8_t* ip, const uint8_t* limit, unsigned attempts, Match best) noexcept {
             _insert(ip);
-            const uint32_t here = uint32_t(ip - _base);
-            const uint32_t floor = here > Lz4MaxDistance + _low ? here - uint32_t(Lz4MaxDistance) : _low;
+            const uint32_t here = _origin.of(ip);
+            const uint32_t low = _origin.index;
+            const uint32_t floor = here > Lz4MaxDistance + low ? here - uint32_t(Lz4MaxDistance) : low;
             const size_t room = size_t(limit - ip);
             if (best.length >= room) {   // nothing longer fits
                 return best;
             }
+            [[maybe_unused]] uint64_t work = 0;   // counted only for Lz4HcCounted
             const uint32_t first = lz4_read32(ip);
             const uint32_t span = here - floor;        // a candidate c is one when here - c is 1..span
             uint32_t pivot = 0;                        // the bytes of the match the walk follows, from its start
@@ -813,6 +496,9 @@ namespace sgcl::compress::detail {
                 while (run_length < room && ip[run_length] == ip[0]) {
                     ++run_length;
                 }
+                if constexpr (Counted) {
+                    work += run_length;
+                }
             }
             while (attempts--) {
                 // one test for a candidate before the floor, at or past here,
@@ -821,9 +507,15 @@ namespace sgcl::compress::detail {
                 if (uint32_t(here - 1 - candidate) >= span) {
                     break;
                 }
-                const uint8_t* m = _base + candidate;
+                const uint8_t* m = _origin.ptr(candidate);
+                if constexpr (Counted) {
+                    ++work;
+                }
                 if (m[best.length] == ip[best.length] && lz4_read32(m) == first) {
                     const size_t len = Lz4MinMatch + lz4_count(ip + Lz4MinMatch, m + Lz4MinMatch, limit);
+                    if constexpr (Counted) {
+                        work += len >> 3;
+                    }
                     if (len > best.length) {
                         best = {uint32_t(len), here - candidate};
                         if (len == room) {
@@ -836,12 +528,18 @@ namespace sgcl::compress::detail {
                                 for (uint32_t k = 0; k + Lz4MinMatch <= len; ++k) {
                                     const uint16_t d = _chain[(candidate + k) & 0xFFFF];
                                     if (d == 0xFFFF) {
+                                        if constexpr (Counted) {
+                                            _work += work + k;
+                                        }
                                         return best;
                                     }
                                     if (d > farthest) {
                                         farthest = d;
                                         at = k;
                                     }
+                                }
+                                if constexpr (Counted) {
+                                    work += len;
                                 }
                                 pivot = at;
                                 cursor = candidate + at;
@@ -858,16 +556,19 @@ namespace sgcl::compress::detail {
                     // walk goes on from the run's start
                     const uint8_t b = ip[0];
                     uint32_t start = candidate;
-                    while (start > floor && _base[start - 1] == b) {
+                    while (start > floor && *_origin.ptr(start - 1) == b) {
                         --start;
                     }
                     uint32_t end = candidate;
-                    while (end < here && _base[end] == b) {
+                    while (end < here && *_origin.ptr(end) == b) {
                         ++end;
+                    }
+                    if constexpr (Counted) {
+                        work += end - start;
                     }
                     if (end - start >= run_length && end - uint32_t(run_length) < candidate) {
                         const uint32_t t = end - uint32_t(run_length);
-                        const uint8_t* tm = _base + t;
+                        const uint8_t* tm = _origin.ptr(t);
                         const size_t len = Lz4MinMatch + lz4_count(ip + Lz4MinMatch, tm + Lz4MinMatch, limit);
                         if (len > best.length) {
                             best = {uint32_t(len), here - t};
@@ -880,6 +581,9 @@ namespace sgcl::compress::detail {
                     delta = _chain[cursor & 0xFFFF];
                 }
                 cursor -= delta;   // a link of 0xFFFF reaches past the floor: the test above ends the walk
+            }
+            if constexpr (Counted) {
+                _work += work;
             }
             return best;
         }
@@ -894,45 +598,8 @@ namespace sgcl::compress::detail {
         // it agrees, but not before `lower`: a match found near the end of
         // the one before may start inside it and reach farther. Only one
         // longer than `longer` is returned (offset 0: none)
-        Wide _wider(const uint8_t* q, const uint8_t* lower, const uint8_t* limit, unsigned attempts, uint32_t longer) noexcept {
-            _insert(q);
-            Wide best;
-            best.length = longer;
-            const uint32_t here = uint32_t(q - _base);
-            uint32_t candidate = _head[lz4_hash4(q)];
-            const uint32_t floor = here > Lz4MaxDistance + _low ? here - uint32_t(Lz4MaxDistance) : _low;
-            const uint32_t first = lz4_read32(q);
-            const uint8_t* const window = _base + _low;
-            const size_t back_room = size_t(q - lower);
-            // a longer match begins at lower or after and so covers the byte
-            // at lower + longer: a candidate that does not agree there is
-            // passed over at once
-            const uint8_t* const must = lower + longer;
-            if (must >= limit) {
-                return best;
-            }
-            ptrdiff_t at = must - q;
-            const uint32_t span = here - floor;   // a candidate c is one when here - c is 1..span
-            while (attempts--) {
-                if (uint32_t(here - 1 - candidate) >= span) {   // before the floor, or wrapped by a link past the window
-                    break;
-                }
-                const uint8_t* m = _base + candidate;
-                if (m[at] == q[at] && lz4_read32(m) == first) {
-                    const size_t forward = Lz4MinMatch + lz4_count(q + Lz4MinMatch, m + Lz4MinMatch, limit);
-                    const size_t back = lz4_count_back(q, m, std::min(back_room, size_t(m - window)));
-                    if (forward + back > best.length) {
-                        best = {q - back, uint32_t(forward + back), here - candidate};
-                        if (lower + best.length >= limit) {
-                            break;
-                        }
-                        at = lower + best.length - q;   // a longer one still must reach one byte further
-                    }
-                }
-                candidate -= _chain[candidate & 0xFFFF];
-            }
-            return best;
-        }
+        template<bool Counted>
+        Wide _wider(const uint8_t* q, const uint8_t* lower, const uint8_t* limit, unsigned attempts, uint32_t longer) noexcept;
 
         // The parse of the hash-chain levels, two matches ahead. The match
         // found here (A) is not written at once: near its end a match that
@@ -949,111 +616,8 @@ namespace sgcl::compress::detail {
         //     it); otherwise C replaces B;
         //   - else A is written, cut where B begins, and B and C move up.
         // With no B, A is written whole; with no C, A (cut) and B are.
-        uint8_t* _ahead(const uint8_t* src, size_t n, uint8_t* dst, unsigned attempts) noexcept {
-            const uint8_t* anchor = src;
-            const uint8_t* const iend = src + n;
-            uint8_t* op = dst;
-            if (n < Lz4MatchFindLimit + 1) {
-                return lz4_put_sequence(op, anchor, iend, 0, 0);
-            }
-            const uint8_t* const mflimit = iend - Lz4MatchFindLimit;
-            const uint8_t* const matchlimit = iend - Lz4LastLiterals;
-            constexpr ptrdiff_t TokenLength = 18;   // the longest match the token holds alone
-            auto end_of = [](const Wide& w) noexcept {
-                return w.start + w.length;
-            };
-            auto put = [&](const Wide& w) noexcept {
-                op = lz4_put_sequence(op, anchor, w.start, w.offset, w.length);
-                anchor = end_of(w);
-            };
-            // Cuts the front of b so that it begins where a, kept up to
-            // TokenLength bytes, ends (a shortened when b would lose its
-            // last four bytes)
-            auto share_token = [&](Wide& a, Wide& b) noexcept {
-                ptrdiff_t keep = std::min<ptrdiff_t>(a.length, TokenLength);
-                if (a.start + keep > end_of(b) - Lz4MinMatch) {
-                    keep = (b.start - a.start) + ptrdiff_t(b.length) - ptrdiff_t(Lz4MinMatch);
-                }
-                const ptrdiff_t cut = keep - (b.start - a.start);
-                if (cut > 0) {
-                    b.start += cut;
-                    b.length -= uint32_t(cut);
-                }
-                return keep;
-            };
-            const uint8_t* ip = src;
-            while (ip <= mflimit) {
-                const Match found = _longest(ip, matchlimit, attempts, Match {});
-                if (found.length < Lz4MinMatch) {
-                    ++ip;
-                    continue;
-                }
-                Wide a {ip, found.length, found.offset};
-                Wide fallback = a;   // A as first found, should it be replaced and B then not reach past it
-                Wide b, c;
-                bool have_b = false;
-                for (;;) {
-                    if (!have_b) {
-                        b = end_of(a) <= mflimit ? _wider(end_of(a) - 2, a.start, matchlimit, attempts, a.length) : Wide {};
-                        if (!b.offset) {
-                            put(a);
-                            break;
-                        }
-                        if (fallback.start < a.start && b.start < end_of(fallback)) {
-                            a = fallback;
-                        }
-                        if (b.start - a.start < 3) {
-                            a = b;
-                            continue;
-                        }
-                        have_b = true;
-                    }
-                    if (b.start - a.start < TokenLength) {
-                        share_token(a, b);
-                    }
-                    c = end_of(b) <= mflimit ? _wider(end_of(b) - 3, b.start, matchlimit, attempts, b.length) : Wide {};
-                    if (!c.offset) {
-                        if (b.start < end_of(a)) {
-                            a.length = uint32_t(b.start - a.start);
-                        }
-                        put(a);
-                        put(b);
-                        break;
-                    }
-                    if (c.start < end_of(a) + 3) {
-                        if (c.start >= end_of(a)) {
-                            if (b.start < end_of(a)) {
-                                const ptrdiff_t cut = end_of(a) - b.start;
-                                b.start += cut;
-                                b.length -= uint32_t(cut);
-                                if (b.length < Lz4MinMatch) {
-                                    b = c;
-                                }
-                            }
-                            put(a);
-                            a = c;
-                            fallback = b;
-                            have_b = false;
-                            continue;
-                        }
-                        b = c;
-                        continue;
-                    }
-                    if (b.start < end_of(a)) {
-                        if (b.start - a.start < TokenLength) {
-                            a.length = uint32_t(share_token(a, b));
-                        } else {
-                            a.length = uint32_t(b.start - a.start);
-                        }
-                    }
-                    put(a);
-                    a = b;
-                    b = c;
-                }
-                ip = anchor;
-            }
-            return lz4_put_sequence(op, anchor, iend, 0, 0);
-        }
+        template<bool Counted>
+        uint8_t* _ahead(const uint8_t* src, size_t n, uint8_t* dst, unsigned attempts) noexcept;
 
         // The price in bytes of a run of n literals (their length bytes
         // and themselves) and of a match of ml bytes (the token, the
@@ -1084,138 +648,19 @@ namespace sgcl::compress::detail {
         // cheapest path through its literals and matches. A match of
         // `sufficient` bytes or more, or one that reaches past the
         // stretch, ends it and is taken as it is.
-        uint8_t* _optimal(const uint8_t* src, size_t n, uint8_t* dst, unsigned attempts, size_t sufficient, bool full) noexcept {
-            const uint8_t* ip = src;
-            const uint8_t* anchor = src;
-            const uint8_t* const iend = src + n;
-            uint8_t* op = dst;
-            if (n < Lz4MatchFindLimit + 1) {
-                return lz4_put_sequence(op, anchor, iend, 0, 0);
-            }
-            if (!_nodes) {
-                _nodes.reset(new Node[OptNum + 1]);
-                _steps.reset(new Step[OptNum + 1]);
-            }
-            Node* const opt = _nodes.get();
-            Step* const steps = _steps.get();
-            const uint8_t* const mflimit = iend - Lz4MatchFindLimit;
-            const uint8_t* const matchlimit = iend - Lz4LastLiterals;
-            while (ip <= mflimit) {
-                const Match first = _longest<true>(ip, matchlimit, attempts, Match {});
-                if (first.length < Lz4MinMatch) {
-                    ++ip;
-                    continue;
-                }
-                if (first.length >= sufficient) {
-                    op = lz4_put_sequence(op, anchor, ip, first.offset, first.length);
-                    ip += first.length;
-                    anchor = ip;
-                    continue;
-                }
-                // opt[i]: the cheapest way to ip + i, priced from ip (the
-                // literals pending since anchor go on as a run)
-                size_t last = 0;
-                opt[0] = {0, 0, 0, uint32_t(ip - anchor)};
-                auto price_matches = [&](size_t at, const Match& m, size_t shortest = Lz4MinMatch) noexcept {
-                    if (at + m.length > last) {
-                        for (size_t k = last + 1; k <= at + m.length; ++k) {
-                            opt[k] = {UINT32_MAX, 0, 0, 0};
-                        }
-                        last = at + m.length;
-                    }
-                    const uint32_t from = opt[at].price;
-                    for (size_t ml = shortest; ml <= m.length; ++ml) {
-                        const uint32_t p = from + _match_price(ml);
-                        if (p < opt[at + ml].price) {
-                            opt[at + ml] = {p, uint32_t(ml), m.offset, 0};
-                        }
-                    }
-                };
-                price_matches(0, first);
-                size_t end = 0;
-                Match forced;
-                for (size_t cur = 1;; ++cur) {
-                    if (cur > last) {
-                        end = last;
-                        break;
-                    }
-                    // a literal from cur - 1: one byte, and one more where
-                    // the run's length takes another byte (at 15, and every
-                    // 255 after)
-                    const Node& prev = opt[cur - 1];
-                    const uint32_t lits = prev.literals + 1;
-                    const uint32_t lp = prev.price + 1 + (lits >= 15 && (lits - 15) % 255 == 0);
-                    if (lp < opt[cur].price) {
-                        opt[cur] = {lp, 0, 0, lits};
-                    }
-                    const uint8_t* p = ip + cur;
-                    if (p > mflimit) {
-                        continue;
-                    }
-                    // no search where the next position costs no more
-                    // (inside a long match), and, but for the fullest
-                    // level, only for a match reaching past the farthest
-                    // position priced
-                    if (cur + 1 <= last && opt[cur + 1].price <= opt[cur].price &&
-                        (!full || (cur + Lz4MinMatch <= last && opt[cur + Lz4MinMatch].price < opt[cur].price + 3))) {
-                        continue;
-                    }
-                    const uint32_t at_least = full ? 0 : uint32_t(last > cur ? last - cur : 0);
-                    const Match m = _longest<true>(p, matchlimit, attempts, Match {at_least, 0});
-                    if (m.length < Lz4MinMatch || !m.offset) {
-                        continue;
-                    }
-                    if (m.length >= sufficient || cur + m.length >= OptNum) {
-                        end = cur;
-                        forced = m;
-                        break;
-                    }
-                    price_matches(cur, m);
-                    // the same match from as far back as it agrees: found
-                    // here through another chain than the one of its start
-                    size_t back = 0;
-                    const uint8_t* mp = p - m.offset;
-                    const size_t back_limit = std::min(cur, size_t(mp - (_base + _low)));
-                    while (back < back_limit && p[-1 - ptrdiff_t(back)] == mp[-1 - ptrdiff_t(back)]) {
-                        ++back;
-                    }
-                    if (back) {
-                        price_matches(cur - back, Match {uint32_t(m.length + back), m.offset}, back + 1);
-                    }
-                }
-                // the path back from end, then forwards
-                size_t count = 0;
-                for (size_t at = end; at > 0;) {
-                    if (opt[at].length) {
-                        steps[count++] = {uint32_t(at), opt[at].length, opt[at].offset};
-                        at -= opt[at].length;
-                    } else {
-                        --at;
-                    }
-                }
-                while (count) {
-                    const Step& s = steps[--count];
-                    const uint8_t* match_end = ip + s.end;
-                    op = lz4_put_sequence(op, anchor, match_end - s.length, s.offset, s.length);
-                    anchor = match_end;
-                }
-                if (forced.length) {
-                    op = lz4_put_sequence(op, anchor, ip + end, forced.offset, forced.length);
-                    anchor = ip + end + forced.length;
-                    ip = anchor;
-                } else {
-                    ip += end;
-                }
-            }
-            return lz4_put_sequence(op, anchor, iend, 0, 0);
-        }
+        template<bool Counted>
+        uint8_t* _optimal(const uint8_t* src, size_t n, uint8_t* dst, unsigned attempts, size_t sufficient, bool full) noexcept;
 
-        const uint8_t* _base = nullptr;
-        uint32_t _low = 0;
+        // compress and Lz4HcCounted::compress (bodies in src/compress/detail/lz4_block_hc.h)
+        template<bool Counted>
+        uint8_t* _compress(MatchOrigin o, const uint8_t* src, size_t n, uint8_t* dst, int level) noexcept;
+
+        MatchOrigin _origin;  // the history's first byte and position
         uint32_t _next = 0;   // the first index not yet in the chains
         std::unique_ptr<uint32_t[]> _head;
         std::unique_ptr<uint16_t[]> _chain;
         std::unique_ptr<Node[]> _nodes;
         std::unique_ptr<Step[]> _steps;
+        uint64_t _work = 0;
     };
 }

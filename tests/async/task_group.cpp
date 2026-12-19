@@ -3,7 +3,8 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-#include "tests/types.h"
+#include <tests/types.h>
+#include <tests/common/eventually.h>
 
 using namespace sgcl::async;
 
@@ -21,13 +22,6 @@ namespace {
         int value;
         inline static sgcl::atomic<int> alive = {0};
     };
-
-    SGCL_ALWAYS_INLINE void settle() {
-        collector::clear_stack();
-        for (int i = 0; i < 3; ++i) {
-            collector::force_collect(true);
-        }
-    }
 
     // A child that works for a while and counts itself off
     task<> child(int ms, sgcl::atomic<int>& finished) {
@@ -149,6 +143,106 @@ TEST(TaskGroup_Tests, ANestedGroupUnderAStoppedParent) {
     sgcl::async::scheduler::stop();
 }
 
+// The shape above with collections while every child waits: the child's
+// frame, its group and the group's children are held by nothing but the
+// inner token's channel, which only the parent group's stop closes. A
+// parent that held its child source weakly let the collector take them
+// all, the stop was lost and parent_group.wait() never returned
+TEST(TaskGroup_Tests, ANestedGroupOutlivesACollectionWhileItWaits) {
+    for (int round = 0; round < 20; ++round) {
+        sgcl::async::stop_source outer;
+        sgcl::async::task_group parent_group(outer.token());
+        sgcl::atomic<int> waiting = {0}, stopped = {0}, finished = {0};
+        parent_group.go([](sgcl::async::stop_token tok, sgcl::atomic<int>& waiting, sgcl::atomic<int>& stopped, sgcl::atomic<int>& finished) -> task<> {
+            sgcl::async::task_group inner(tok);
+            for (int i = 0; i < 4; ++i) {
+                inner.go([](sgcl::async::stop_token t, sgcl::atomic<int>& waiting, sgcl::atomic<int>& stopped, sgcl::atomic<int>& finished) -> task<> {
+                    ++waiting;
+                    co_await t.stopped();
+                    if (t.stop_requested()) {
+                        ++stopped;
+                    }
+                    ++finished;
+                }(inner.token(), waiting, stopped, finished));
+            }
+            co_await inner;
+        }(parent_group.token(), waiting, stopped, finished));
+        ASSERT_TRUE(test_wait::eventually([&] { return waiting.load() == 4; }));
+        settle_heap();                                     // every child waiting: the inner group reachable from the parent's source alone
+        outer.request_stop();
+        ASSERT_TRUE(test_wait::eventually([&] { return parent_group.count() == 0; })) << "round " << round << ": " << finished.load() << " of 4 finished";
+        parent_group.wait();
+        EXPECT_EQ(stopped.load(), 4);
+        EXPECT_EQ(finished.load(), 4);
+    }
+    sgcl::async::scheduler::stop();
+}
+
+// A group under a source made in a child's frame, the source under the
+// parent group's token: the group's hold holds the source in the parent
+// group's state, the source's in turn (StopState::held, up the chain), so
+// the collections while every child waits leave the chain whole and the
+// root's stop reaches the leaves
+TEST(TaskGroup_Tests, AGroupUnderASourceInAChildIsHeldUpTheChain) {
+    for (int round = 0; round < 10; ++round) {
+        sgcl::async::stop_source outer;
+        sgcl::async::task_group parent_group(outer.token());
+        sgcl::atomic<int> waiting = {0}, finished = {0};
+        parent_group.go([](sgcl::async::stop_token tok, sgcl::atomic<int>& waiting, sgcl::atomic<int>& finished) -> task<> {
+            sgcl::async::stop_source mine(tok);           // a source of the child's own, in its frame only
+            sgcl::async::task_group inner(mine.token());
+            for (int i = 0; i < 3; ++i) {
+                inner.go([](sgcl::async::stop_token t, sgcl::atomic<int>& waiting, sgcl::atomic<int>& finished) -> task<> {
+                    ++waiting;
+                    co_await t.stopped();
+                    ++finished;
+                }(inner.token(), waiting, finished));
+            }
+            co_await inner;
+        }(parent_group.token(), waiting, finished));
+        ASSERT_TRUE(test_wait::eventually([&] { return waiting.load() == 3; }));
+        settle_heap();
+        outer.request_stop();
+        ASSERT_TRUE(test_wait::eventually([&] { return parent_group.count() == 0; })) << "round " << round << ": " << finished.load() << " of 3 finished";
+        parent_group.wait();
+        EXPECT_EQ(finished.load(), 3);
+    }
+    sgcl::async::scheduler::stop();
+}
+
+// A long-lived source with a group per request: the groups' children wait
+// on nothing of the stop, so nothing holds the groups in the source, and
+// the weak entries of groups gone go after a collection. A thousand groups
+// leave the lists of the source a few entries long, not a thousand
+TEST(TaskGroup_Tests, GroupsDoneLeaveNoHoldsBehind) {
+    sgcl::async::stop_source server;
+    sgcl::atomic<int> finished = {0};
+    off_frame([&] {
+        for (int i = 0; i < 1000; ++i) {
+            sgcl::async::task_group g(server.token());
+            g.go(child(0, finished));
+            g.wait();
+        }
+    });
+    EXPECT_EQ(finished.load(), 1000);
+    const auto& state = sgcl::async::detail::StopAccess::state(server);
+    // The groups' states gone after a collection: their weak entries dead,
+    // dropped by a registration from the head of the list up to a live one
+    // (the probe's). A live head goes back to the tail, so a registration
+    // made after each collection leaves the live entries and about one dead
+    // behind each: a handful, never the thousand groups'
+    sgcl::async::stop_source probe(server.token());
+    EXPECT_TRUE(test_wait::eventually([&] {
+        settle_heap();
+        off_frame([&] { sgcl::async::stop_source next(server.token()); });
+        return state->children.size() <= 8u;
+    })) << state->children.size();
+    EXPECT_FALSE(probe.stop_requested());
+    server.request_stop();
+    EXPECT_TRUE(probe.stop_requested());
+    sgcl::async::scheduler::stop();
+}
+
 TEST(TaskGroup_Tests, TheThreeWaysOfWaiting) {
     sgcl::atomic<int> finished = {0};
     // a thread blocks: wait(); a task co_awaits: wait(); a select takes it: on_done(f)
@@ -213,16 +307,14 @@ TEST(TaskGroup_Tests, AGroupThatEndsUnwaitedStopsItsChildren) {
         }
     }                                                      // the scope ends with children running: stopped and let go of
     EXPECT_TRUE(tok.stop_requested());
-    for (int i = 0; i < 5000 && finished.load() < 4; ++i) {
-        std::this_thread::sleep_for(1ms);
-    }
+    (void)test_wait::eventually([&] { return finished.load() >= 4; });
     EXPECT_EQ(stopped.load(), 4);
     EXPECT_EQ(finished.load(), 4);
     sgcl::async::scheduler::stop();
 }
 
 TEST(TaskGroup_Tests, AThousandChildren) {
-    settle();
+    settle_heap();
     const int before = Node::alive.load();
     sgcl::atomic<long> sum = {0};
     off_frame([&] {
@@ -238,7 +330,7 @@ TEST(TaskGroup_Tests, AThousandChildren) {
     });
     EXPECT_EQ(sum.load(), 999L * 1000 / 2);
     sgcl::async::scheduler::stop();                               // the rings' slots let go of
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), before);                 // the frames reclaimed, the nodes in them gone
 }
 
@@ -269,13 +361,13 @@ TEST(TaskGroup_Tests, ChildrenInheritTheTaskLocalsAndTheExecutor) {
 namespace {
     // The start of a worker's thread refused, as std::thread refuses one
     // (the scheduler's test hook)
-    void refuse_thread(unsigned) {
-        throw std::system_error(std::make_error_code(std::errc::resource_unavailable_try_again), "thread");
+    bool refuse_thread(unsigned) noexcept {
+        return true;   // refused: the start throws what std::thread throws
     }
 
     template<class F>
     bool soon(F&& f) {
-        auto until = std::chrono::steady_clock::now() + 5s;
+        auto until = std::chrono::steady_clock::now() + test_wait::hang_net();
         while (!f()) {
             if (std::chrono::steady_clock::now() > until) {
                 return false;

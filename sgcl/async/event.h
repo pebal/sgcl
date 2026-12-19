@@ -5,16 +5,21 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/detail/handle_word.h"
-#include "channel.h"
-#include "operation.h"
-#include "coroutine.h"
+#include <sgcl/core/detail/handle_word.h>
+#include <sgcl/async/channel.h>
+#include <sgcl/async/operation.h>
+#include <sgcl/async/coroutine.h>   // IWYU pragma: keep (needed by the build with assertions)
+#include <sgcl/async/family.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/family.h>
+#include <sgcl/core/tracked_ptr.h>
 
 #include <cassert>
 #include <coroutine>
 #include <utility>
 
-namespace sgcl::async {
+namespace sgcl::inline v1::async {
     namespace detail { using namespace sgcl::detail; }
 
     class event;
@@ -27,7 +32,7 @@ namespace sgcl::async {
     // does not wait. Under it a channel of signals closed by the set. A
     // handle: one word, a tracked_ptr to that channel, which copies share —
     // passed by value into a task, a member of a managed object, a local;
-    // in a global or a std container, a rooted<async::event>. What the
+    // in a global or a std container, a box<async::event>. What the
     // reactor and the timers give (readable, writable, exited, after, at)
     // is an event too, set when the moment comes or when the wait is ended
     // with nothing: a wait woken by one looks at its source again. An event
@@ -37,6 +42,8 @@ namespace sgcl::async {
         using State = detail::ChannelState<void>;
 
     public:
+        using families = sgcl::families<family::completion>;
+
         SGCL_INLINE_HOT event() noexcept
         : _s(detail::make_linked_state<void>()) {
         }
@@ -47,11 +54,11 @@ namespace sgcl::async {
         event& operator=(event&&) noexcept = default;
 
         SGCL_INLINE_HOT void set() const {
-            _s->close();
+            ::sgcl::detail::nonnull(_s)->close();
         }
 
         SGCL_INLINE_HOT bool is_set() const noexcept {
-            return _s->closed();
+            return ::sgcl::detail::nonnull(_s)->closed();
         }
 
         // Waits for the set: `e.wait()` on a thread, `co_await e` in a task,
@@ -61,7 +68,7 @@ namespace sgcl::async {
         // receive wakes no sender (mutex.h: MutexState::lock)
         SGCL_INLINE_HOT void wait() const noexcept {
             assert(!detail::on_worker() && "wait() blocks the worker: co_await the event from a task");
-            (void)_s->receive().wait();
+            (void)::sgcl::detail::nonnull(_s)->receive().wait();
         }
 
         class wait_op;
@@ -95,7 +102,7 @@ namespace sgcl::async {
 
         template<class F>
         SGCL_INLINE_HOT auto on_set(F f) const noexcept(std::is_nothrow_move_constructible_v<F>) {
-            return _s->on_receive(std::move(f));
+            return ::sgcl::detail::nonnull(_s)->on_receive(std::move(f));
         }
 
         // The same event: the same state
@@ -129,7 +136,7 @@ namespace sgcl::async {
     };
 
     SGCL_INLINE_HOT event::wait_op event::operator co_await() const noexcept {
-        return wait_op(*_s);
+        return wait_op(*::sgcl::detail::nonnull(_s));
     }
 
     namespace detail {
@@ -153,3 +160,12 @@ namespace sgcl::async {
         };
     }
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::async::event) == 8);
+    static_assert(alignof(sgcl::async::event) == 8);
+}
+#endif
+// ABI layout end

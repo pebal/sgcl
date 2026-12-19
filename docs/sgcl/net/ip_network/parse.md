@@ -3,7 +3,7 @@
 # sgcl::net::ip_network::parse
 
 ```cpp
-static expected<ip_network, io::error> parse(const string& text) noexcept;
+static expected<ip_network, io::error> parse(string_view text) noexcept;
 ```
 
 Reads a network in CIDR notation, `address/bits`, as Go's `netip.ParsePrefix` reads one: `"10.0.0.0/8"`,
@@ -33,8 +33,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

@@ -29,8 +29,8 @@ Constant.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -38,7 +38,7 @@ int main() {
     auto key = crypto::ed25519::private_key::generate();
     crypto::secret<64> pair = key.bytes();
 
-    auto public_half = pair.bytes().subslice(32);
+    auto public_half = pair.bytes().subspan(32);
     bool same = crypto::constant_time::equal(public_half, key.public_key().bytes());
     println("{} {}", pair.size, same);
 

@@ -3,7 +3,7 @@
 # sgcl::io::config_dir
 
 ```cpp
-#include "sgcl/io/os.h"   // or "sgcl/io.h"
+#include <sgcl/io/os.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
     expected<string, error> config_dir() noexcept;
@@ -11,8 +11,12 @@ namespace sgcl::io {
 ```
 
 Returns the directory the platform names for the configuration of programs, Go's `os.UserConfigDir`:
-`~/Library/Application Support` on macOS; elsewhere `$XDG_CONFIG_HOME` when it is set and not empty, else
-`~/.config`. A program keeps its own under it. The directory is named, not made.
+`~/Library/Application Support` on macOS; elsewhere `$XDG_CONFIG_HOME` when it is an absolute path, else `~/.config`
+(a relative one is ignored, as the XDG base directory specification says). A program keeps its own under it. The
+directory is named, not made.
+
+In a [simulated run](../sim/README.md), on its thread, the home is the machine's, as
+[home_dir](home_dir.md) answers it there, on every platform (DESIGN 1585), and the environment the machine's.
 
 ## Parameters
 
@@ -33,7 +37,7 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

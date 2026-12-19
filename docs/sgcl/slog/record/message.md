@@ -3,11 +3,12 @@
 # sgcl::slog::record::message
 
 ```cpp
-slice<const char> message() const noexcept;
+string_view message() const noexcept;
 ```
 
 Returns the text of the record's [message](../message/README.md): a view of the caller's text in the record a handler is
-given, of the clone's own copy in a [clone](clone.md).
+given, of the clone's own copy in a [clone](clone.md). The view is valid while the record lives: a handler that keeps
+the text past its call copies it (`string(r.message())`) or keeps a clone.
 
 ## Parameters
 
@@ -15,7 +16,7 @@ None.
 
 ## Return value
 
-A slice of the text.
+A `string_view` of the text.
 
 ## Complexity
 
@@ -28,8 +29,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/slog.h"
+#include <sgcl/io.h>
+#include <sgcl/slog.h>
 
 using namespace sgcl;
 

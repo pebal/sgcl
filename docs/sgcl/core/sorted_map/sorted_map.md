@@ -12,6 +12,8 @@ sorted_map(std::initializer_list<value_type> ilist,                             
            const key_compare& comp = key_compare());
 sorted_map(const sorted_map& other);                                                           // (5)
 sorted_map(sorted_map&& other) noexcept(std::is_nothrow_move_constructible_v<key_compare>);    // (6)
+template<std::ranges::input_range R>
+sorted_map(from_range_t, R&& r, const key_compare& comp = key_compare());                      // (7)
 ```
 
 Constructs a map from one of the sources below.
@@ -26,6 +28,12 @@ Constructs a map from one of the sources below.
 5. A copy of `other`, with nodes of its own in the same order and `other`'s comparator: the tree copied shape for
    shape, a node per element with its colour and its links, no comparison and no rebalancing.
 6. Takes the tree of `other` over, and its comparator moved; `other` is empty after.
+7. The elements of the range `r`: pairs, or tuples of two (`views::zip(keys, values)`, `views::enumerate(v)`), each
+   made a `value_type` of its two elements, as C++23 makes a pair of a tuple; otherwise as (3), the end of `r` may be
+   a sentinel of another type than its iterator. Its one spelling is C++23's, `sorted_map(from_range, r, ...)`: a
+   range given without the tag does not compile. Takes part when a `value_type` is made of the elements of `r`; a
+   sorted_map is a range like another here, its elements copied. `r | ranges::to<sorted_map>()` builds a sorted_map
+   by it.
 
 ## Parameters
 
@@ -33,6 +41,7 @@ Constructs a map from one of the sources below.
 |---|---|
 | `comp` | the comparison that orders the keys |
 | `first`, `last` | the range the elements are made from |
+| `r` | the range the elements are made from |
 | `ilist` | the list the elements are made from |
 | `other` | the map the elements are copied or taken from |
 
@@ -42,6 +51,7 @@ Constructs a map from one of the sources below.
 - (3–4) *n* log *n* comparisons for *n* elements; linear when they come sorted.
 - (5) Linear in `other.size()`, with no comparison.
 - (6) Constant.
+- (7) As (3), over the elements of `r`.
 
 ## Exceptions
 
@@ -62,8 +72,8 @@ braced pair alone names no type.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <functional>
 #include <string_view>
 
@@ -102,8 +112,8 @@ Output:
 The deduction guides:
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <functional>
 #include <type_traits>
 

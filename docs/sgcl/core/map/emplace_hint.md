@@ -36,8 +36,8 @@ If an exception is thrown, nothing is inserted and the map is as it was.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

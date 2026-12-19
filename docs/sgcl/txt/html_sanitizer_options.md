@@ -3,7 +3,7 @@
 # sgcl::txt::html_sanitizer_options
 
 ```cpp
-#include "sgcl/txt/html.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/html.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     struct html_sanitizer_options {
@@ -17,7 +17,7 @@ namespace sgcl::txt {
 }
 ```
 
-**Requires [rooted](../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::txt::html_sanitizer_options` is the allowlist of [sanitize_html](sanitize_html.md): what survives.
 
@@ -35,8 +35,8 @@ namespace sgcl::txt {
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

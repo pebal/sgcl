@@ -20,7 +20,8 @@ The number of entries dropped, or 0 at once when another thread's sweep is under
 
 ## Complexity
 
-Linear in the number of entries.
+Linear in the number of entries, plus the dummy nodes of the buckets in use after the table's start: the buckets of
+the pool's peak, which a sweep never gives up ([How it works](README.md#how-it-works)).
 
 ## Exceptions
 
@@ -29,18 +30,19 @@ None.
 ## Notes
 
 One sweep runs at a time, and a thread that finds one under way goes on without waiting: an insertion that comes to
-its sweep never blocks, and stays lock-free. The sweep is safe under the threads because the collector clears a
-weak pointer before the object's memory can be handed out again: an entry seen dead is dead for good. A sweep sets
-the threshold of the next one to the number of entries it leaves, 16 at least. An object becomes dead only once a
-cycle of the collector has found it unreachable, so what a sweep drops right after the last handle went depends on
-the collector's progress.
+its sweep never blocks, and stays lock-free. The sweep is safe under the threads because the collector expires a weak
+pointer before the object's memory can be handed out again: an entry seen dead is dead for good. A sweep sets the
+threshold of the next one to the number of entries it leaves, or half the buckets in use when that is more, 16 at
+least: it walks the buckets too. Its erasures never lower the buckets in use, so after most of the objects died the
+pool keeps the buckets of its peak and the dummy nodes made in them. An object becomes dead only once a cycle of the collector has found it unreachable, so what a sweep drops
+right after the last handle went depends on the collector's progress.
 
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

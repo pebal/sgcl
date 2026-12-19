@@ -5,23 +5,42 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/detail/handle_word.h"
-#include "buffered.h"
-#include "fs.h"
-#include "stream.h"
-#include "../async/blocking.h"
-#include "../async/reactor.h"
-#include "detail/descriptor.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/async/coroutine.h>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/handle_word.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/core/family.h>
+#include <sgcl/core/slice.h>
+#include <sgcl/core/string.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/core/vector.h>
+#include <sgcl/io/detail/bind.h>
+#include <sgcl/io/detail/bytes.h>
+#include <sgcl/io/error.h>
+#include <sgcl/io/family.h>
+#include <sgcl/io/fs.h>
+#include <sgcl/io/mixin/reader.h>
+#include <sgcl/io/mixin/seeker.h>
+#include <sgcl/io/mixin/writer.h>
+#include <sgcl/io/reader.h>
+#include <sgcl/io/stream.h>
+#include <sgcl/io/writer.h>
 
 #include <csignal>
+#include <cstddef>
 #include <cstdint>
 #include <fcntl.h>
 #include <pthread.h>
-#include <random>
+#include <string_view>
 #include <sys/stat.h>
+#include <type_traits>
 #include <unistd.h>
+#include <utility>
 
-namespace sgcl::io {
+namespace sgcl::inline v1::io {
     // How a file is opened: a set of flags, combined with |. read is the
     // default; write alone truncates nothing and creates nothing (an
     // error when the file is not there), so a file to write is opened
@@ -84,388 +103,59 @@ namespace sgcl::io {
     namespace detail {
         // A descriptor io owns from now on: true when its writes must hold
         // the signal back themselves
-        SGCL_INLINE_HOT bool no_sigpipe(int fd) noexcept {
-#if defined(F_SETNOSIGPIPE)
-            (void)::fcntl(fd, F_SETNOSIGPIPE, 1);
-            return false;
-#else
-            struct ::stat st;
-            return ::fstat(fd, &st) == 0 && (S_ISFIFO(st.st_mode) || S_ISSOCK(st.st_mode));
-#endif
-        }
+        SGCL_API bool no_sigpipe(int fd) noexcept;
 
 #if !defined(F_SETNOSIGPIPE)
-        inline ssize_t write_holding_sigpipe(int fd, const void* data, size_t n) noexcept {
-            sigset_t pipe_only;
-            sigset_t old;
-            sigemptyset(&pipe_only);
-            sigaddset(&pipe_only, SIGPIPE);
-            pthread_sigmask(SIG_BLOCK, &pipe_only, &old);
-            const ssize_t k = ::write(fd, data, n);
-            const int e = errno;
-            if (k < 0 && e == EPIPE) {
-                const timespec zero = {0, 0};
-                while (sigtimedwait(&pipe_only, nullptr, &zero) == SIGPIPE) {
-                }
-            }
-            pthread_sigmask(SIG_SETMASK, &old, nullptr);
-            errno = e;
-            return k;
-        }
+        SGCL_API ssize_t write_holding_sigpipe(int fd, const void* data, size_t n) noexcept;
 #endif
     }
 
     namespace detail {
-    class FileState final {
-    public:
-        // `hold_sigpipe`: what no_sigpipe answered, for a descriptor io owns
-        SGCL_INLINE_HOT FileState(int fd, const string& name, bool reactor, bool owns, bool hold_sigpipe = false) noexcept
-        : _d(fd, owns), _path(std::move(name)), _reactor(reactor) {
-#if defined(F_SETNOSIGPIPE)
-            (void)hold_sigpipe;
-#else
-            _hold_sigpipe = hold_sigpipe;
-#endif
-        }
+        // The data and the metadata of a descriptor on the medium: on macOS
+        // F_FULLFSYNC, since its fsync leaves them in the drive's cache
+        // (fsync(2), fcntl(2); Go's File.Sync does the same), fsync where
+        // the file system has no F_FULLFSYNC (ENOTSUP, a network volume)
+        SGCL_API int full_sync(int fd) noexcept;
 
-        expected<size_t, error> read(const slice<byte>& buffer) {
-            detail::Operation op(_d);
-            if (!op) {
-                return detail::fail(error(errc::closed, "read", _name()));
-            }
-            if (buffer.empty()) {
-                return 0;
-            }
-            for (;;) {
-                _d.prepare(detail::Descriptor::Read);
-                ssize_t n = ::read(_d.fd(), buffer.data(), buffer.size());
-                if (n >= 0) {
-                    return static_cast<size_t>(n);
-                }
-                if (errno == EINTR) {
-                    continue;
-                }
-                if (errno == EAGAIN && _reactor) {
-                    if (auto e = _waited(_d.wait(detail::Descriptor::Read), "read")) {
-                        return detail::fail(*e);
-                    }
-                    continue;
-                }
-                return detail::fail(last_error("read", _name()));
-            }
-        }
+        // full_sync made again while a signal interrupts it (EINTR), as
+        // file::sync does
+        SGCL_API int full_sync_retry(int fd) noexcept;
 
-        async::task<expected<size_t, error>> async_read(slice<byte> buffer) noexcept {
-            if (!_reactor) {
-                co_return co_await detail::read_via_pool(buffer, [self = tracked_ptr<FileState>(this)](const slice<byte>& b) { return self->read(b); });
-            }
-            detail::Operation op(_d);
-            if (!op) {
-                co_return detail::fail(error(errc::closed, "read", _name()));
-            }
-            if (buffer.empty()) {
-                co_return 0;
-            }
-            for (;;) {
-                _d.prepare(detail::Descriptor::Read);
-                ssize_t n = ::read(_d.fd(), buffer.data(), buffer.size());
-                if (n >= 0) {
-                    co_return static_cast<size_t>(n);
-                }
-                if (errno == EINTR) {
-                    continue;
-                }
-                if (errno == EAGAIN) {
-                    auto r = co_await _d.async_wait(detail::Descriptor::Read);
-                    if (auto e = _waited(r, "read")) {
-                        co_return detail::fail(*e);
-                    }
-                    continue;
-                }
-                co_return detail::fail(last_error("read", _name()));
-            }
-        }
+        // The data of a descriptor on the medium, and of its metadata only
+        // what reading the data needs: fdatasync on Linux; on macOS, which
+        // has no data-only call that empties the drive's cache, full_sync
+        SGCL_API int data_sync(int fd) noexcept;
 
-        expected<size_t, error> write(const slice<const byte>& data) {
-            detail::Operation op(_d);
-            if (!op) {
-                return detail::fail(error(errc::closed, "write", _name()));
-            }
-            size_t written = 0;
-            while (written < data.size()) {
-                _d.prepare(detail::Descriptor::Write);
-                ssize_t n = _write(data.data() + written, data.size() - written);
-                if (n >= 0) {
-                    written += static_cast<size_t>(n);
-                    continue;
-                }
-                if (errno == EINTR) {
-                    continue;
-                }
-                if (errno == EAGAIN && _reactor) {
-                    if (auto e = _waited(_d.wait(detail::Descriptor::Write), "write")) {
-                        return detail::fail(*e);
-                    }
-                    continue;
-                }
-                return detail::fail(last_error("write", _name()));
-            }
-            return written;
-        }
+        // An ordering of the writes: those made before it reach the medium
+        // before any made after it, with no wait for them to get there. On
+        // macOS F_BARRIERFSYNC (fcntl(2): fsync, then a barrier the drive
+        // keeps), full_sync where refused (F_FULLFSYNC is a barrier too);
+        // Linux documents no barrier cheaper than fdatasync, which it is
+        SGCL_API int barrier_sync(int fd) noexcept;
 
-        async::task<expected<size_t, error>> async_write(slice<const byte> data) noexcept {
-            if (!_reactor) {
-                data = detail::owned_for_pool(data);   // never plain memory without its owner on the pool
-                co_return co_await async::spawn_blocking([self = tracked_ptr<FileState>(this), data] { return self->write(data); });
-            }
-            detail::Operation op(_d);
-            if (!op) {
-                co_return detail::fail(error(errc::closed, "write", _name()));
-            }
-            size_t written = 0;
-            while (written < data.size()) {
-                _d.prepare(detail::Descriptor::Write);
-                ssize_t n = _write(data.data() + written, data.size() - written);
-                if (n >= 0) {
-                    written += static_cast<size_t>(n);
-                    continue;
-                }
-                if (errno == EINTR) {
-                    continue;
-                }
-                if (errno == EAGAIN) {
-                    auto r = co_await _d.async_wait(detail::Descriptor::Write);
-                    if (auto e = _waited(r, "write")) {
-                        co_return detail::fail(*e);
-                    }
-                    continue;
-                }
-                co_return detail::fail(last_error("write", _name()));
-            }
-            co_return written;
-        }
+        // The blocks of the first `size` bytes reserved and the file at
+        // least that long, as posix_fallocate makes it: an error number,
+        // 0 when done. macOS has no posix_fallocate: F_PREALLOCATE of
+        // what the file lacks (contiguous first, then anywhere, all or
+        // nothing), then ftruncate to the size, as fcntl(2) asks (the
+        // space is the file's only within its size)
+        SGCL_API int preallocate(int fd, uint64_t size) noexcept;
+    }
 
-        expected<uint64_t, error> seek(int64_t offset, seek_from from = seek_from::begin) noexcept {
-            detail::Operation op(_d);
-            if (!op) {
-                return detail::fail(error(errc::closed, "seek", _name()));
-            }
-            int whence = from == seek_from::begin ? SEEK_SET : from == seek_from::current ? SEEK_CUR : SEEK_END;
-            off_t r = ::lseek(_d.fd(), static_cast<off_t>(offset), whence);
-            if (r < 0) {
-                return detail::fail(last_error("seek", _name()));
-            }
-            return static_cast<uint64_t>(r);
-        }
+    namespace detail {
+    class FileState;   // src/io/file_state.h (the library's alone)
 
-        // Ends the file: no operation starts after it, the waits in
-        // progress end with errc::closed, and the descriptor is given back
-        // to the kernel by whoever lets go of it last, this call or the
-        // last operation in progress, so that none of them lands on the
-        // number the kernel gives to the next file opened
-        SGCL_INLINE_HOT expected<void, error> close() noexcept {
-            if (int e = _d.close()) {
-                errno = e;
-                return detail::fail(last_error("close", _name()));
-            }
-            return {};
-        }
+    // its tables of methods, made by the library where the state is
+    // complete (stream.h: make_reader_table; its dup for a child reached by
+    // detail::StreamDescriptor, never fd(), asserted there)
+    template<>
+    SGCL_API const ReaderTable& reader_table<FileState>() noexcept;
 
-        SGCL_INLINE_HOT bool is_closed() const noexcept {
-            return _d.closing();
-        }
+    template<>
+    SGCL_API const WriterTable& writer_table<FileState>() noexcept;
 
-        // `read_at(...)` on this thread, `co_await async_read_at(...)` in a task
-        SGCL_INLINE_HOT expected<size_t, error> read_at(const slice<byte>& buffer, uint64_t offset) noexcept {
-            return _block_read_at(buffer, offset);
-        }
-
-        SGCL_INLINE_HOT async::task<expected<size_t, error>> async_read_at(const slice<byte>& buffer, uint64_t offset) noexcept {
-            return _co_read_at(buffer, offset);
-        }
-
-        // `write_at(...)` on this thread, `co_await async_write_at(...)` in a task
-        SGCL_INLINE_HOT expected<size_t, error> write_at(const slice<const byte>& data, uint64_t offset) noexcept {
-            return _block_write_at(data, offset);
-        }
-
-        SGCL_INLINE_HOT async::task<expected<size_t, error>> async_write_at(const slice<const byte>& data, uint64_t offset) noexcept {
-            return _co_write_at(data, offset);
-        }
-
-        // fsync; ftruncate; fstat; fchmod
-        SGCL_INLINE_HOT expected<void, error> sync() noexcept {
-            detail::Operation op(_d);
-            if (!op) {
-                return detail::fail(error(errc::closed, "sync", _name()));
-            }
-            if (::fsync(_d.fd()) != 0) {
-                return detail::fail(last_error("sync", _name()));
-            }
-            return {};
-        }
-
-        SGCL_INLINE_HOT expected<void, error> truncate(uint64_t size) noexcept {
-            detail::Operation op(_d);
-            if (!op) {
-                return detail::fail(error(errc::closed, "truncate", _name()));
-            }
-            if (::ftruncate(_d.fd(), static_cast<off_t>(size)) != 0) {
-                return detail::fail(last_error("truncate", _name()));
-            }
-            return {};
-        }
-
-        // `sync()` on this thread, `co_await async_sync()` in a task, on the
-        // blocking pool (an fsync waits for the disk); truncate likewise
-        async::task<expected<void, error>> async_sync() noexcept {
-            co_return co_await async::spawn_blocking([self = tracked_ptr<FileState>(this)] { return self->sync(); });
-        }
-
-        async::task<expected<void, error>> async_truncate(uint64_t size) noexcept {
-            co_return co_await async::spawn_blocking([self = tracked_ptr<FileState>(this), size] { return self->truncate(size); });
-        }
-
-        SGCL_INLINE_HOT expected<file_info, error> stat() const noexcept {
-            detail::Operation op(_d);
-            if (!op) {
-                return detail::fail(error(errc::closed, "stat", _name()));
-            }
-            struct ::stat st;
-            if (::fstat(_d.fd(), &st) != 0) {
-                return detail::fail(last_error("stat", _name()));
-            }
-            return detail::info_of(st, _name());
-        }
-
-        SGCL_INLINE_HOT expected<void, error> chmod(permissions p) noexcept {
-            detail::Operation op(_d);
-            if (!op) {
-                return detail::fail(error(errc::closed, "chmod", _name()));
-            }
-            if (::fchmod(_d.fd(), static_cast<mode_t>(p)) != 0) {
-                return detail::fail(last_error("chmod", _name()));
-            }
-            return {};
-        }
-
-        // `chmod(p)` on this thread, `co_await async_chmod(p)` in a task, on
-        // the blocking pool as async_sync
-        async::task<expected<void, error>> async_chmod(permissions p) noexcept {
-            co_return co_await async::spawn_blocking([self = tracked_ptr<FileState>(this), p] { return self->chmod(p); });
-        }
-
-        // fchown: the owner and the group, -1 keeping one
-        SGCL_INLINE_HOT expected<void, error> chown(int uid, int gid) noexcept {
-            detail::Operation op(_d);
-            if (!op) {
-                return detail::fail(error(errc::closed, "chown", _name()));
-            }
-            if (::fchown(_d.fd(), static_cast<uid_t>(uid), static_cast<gid_t>(gid)) != 0) {
-                return detail::fail(last_error("chown", _name()));
-            }
-            return {};
-        }
-
-        async::task<expected<void, error>> async_chown(int uid, int gid) noexcept {
-            co_return co_await async::spawn_blocking([self = tracked_ptr<FileState>(this), uid, gid] { return self->chown(uid, gid); });
-        }
-
-        // The descriptor, -1 when closed; the path it was opened with,
-        // or the name given to from_fd
-        SGCL_INLINE_HOT int fd() const noexcept {
-            return _d.closing() ? -1 : _d.fd();
-        }
-
-        SGCL_INLINE_HOT const string& path() const noexcept {
-            return _path;
-        }
-
-        // Whether the async operations wait on the reactor (a
-        // non-blocking descriptor) rather than run on the blocking pool
-        SGCL_INLINE_HOT bool is_nonblocking() const noexcept {
-            return _reactor;
-        }
-
-    private:
-        SGCL_INLINE_HOT const string& _name() const noexcept {
-            return _path;
-        }
-
-        SGCL_INLINE_HOT ssize_t _write(const byte* data, size_t n) noexcept {
-#if !defined(F_SETNOSIGPIPE)
-            if (_hold_sigpipe) {
-                return detail::write_holding_sigpipe(_d.fd(), data, n);
-            }
-#endif
-            return ::write(_d.fd(), data, n);
-        }
-
-        // The error of a wait that did not end in readiness: the file
-        // closed under it, or the reactor stopped (scheduler::stop)
-        SGCL_INLINE_HOT optional<error> _waited(detail::WaitResult r, const char* op) const noexcept {
-            if (r == detail::WaitResult::ready) {
-                return nullopt;
-            }
-            if (r == detail::WaitResult::closed) {
-                return error(errc::closed, op, _name());
-            }
-            if (r == detail::WaitResult::failed) {
-                return error(_d.wait_failure(), op, _name());
-            }
-            return error(error_code(ECANCELED, std::system_category()), op, _name());
-        }
-
-        mutable detail::Descriptor _d;   // the number, held by every operation (detail/descriptor.h)
-        string _path;
-        bool _reactor;
-#if !defined(F_SETNOSIGPIPE)
-        bool _hold_sigpipe;   // a pipe or a socket: the write holds SIGPIPE back
-#endif
-
-        // the two halves of the operations above: a thread's and a task's
-        expected<size_t, error> _block_read_at(const slice<byte>& buffer, uint64_t offset) noexcept {
-            detail::Operation op(_d);
-            if (!op) {
-                return detail::fail(error(errc::closed, "read_at", _name()));
-            }
-            for (;;) {
-                ssize_t n = ::pread(_d.fd(), buffer.data(), buffer.size(), static_cast<off_t>(offset));
-                if (n >= 0) {
-                    return static_cast<size_t>(n);
-                }
-                if (errno != EINTR) {
-                    return detail::fail(last_error("read_at", _name()));
-                }
-            }
-        }
-
-        expected<size_t, error> _block_write_at(const slice<const byte>& data, uint64_t offset) noexcept {
-            detail::Operation op(_d);
-            if (!op) {
-                return detail::fail(error(errc::closed, "write_at", _name()));
-            }
-            size_t written = 0;
-            while (written < data.size()) {
-                ssize_t n = ::pwrite(_d.fd(), data.data() + written, data.size() - written, static_cast<off_t>(offset + written));
-                if (n >= 0) {
-                    written += static_cast<size_t>(n);
-                } else if (errno != EINTR) {
-                    return detail::fail(last_error("write_at", _name()));
-                }
-            }
-            return written;
-        }
-
-        async::task<expected<size_t, error>> _co_read_at(slice<byte> buffer, uint64_t offset) noexcept {
-            co_return co_await detail::read_via_pool(buffer, [self = tracked_ptr<FileState>(this), offset](const slice<byte>& b) { return self->_block_read_at(b, offset); });
-        }
-
-        async::task<expected<size_t, error>> _co_write_at(slice<const byte> data, uint64_t offset) noexcept {
-            data = detail::owned_for_pool(data);   // never plain memory without its owner on the pool
-            co_return co_await async::spawn_blocking([self = tracked_ptr<FileState>(this), data, offset] { return self->_block_write_at(data, offset); });
-        }
-    };
+    template<>
+    SGCL_API const RandomTable& random_table<FileState>() noexcept;
     }
 
     // A file as a handle: one tracked word to the state above, copied and
@@ -474,126 +164,125 @@ namespace sgcl::io {
     // task, in a managed object; in a global or a std container, a
     // root_ptr to it, as to any managed object. Made by open, create,
     // temp_file, pipe and from_fd; a default-constructed one holds no file
-    // (`!f`), and an operation on it is a contract violation. As an
+    // (`!f`): operator bool and == work on it, every other operation
+    // throws std::logic_error at the call (DESIGN 780). As an
     // io::reader or io::writer it is the state that is bound, not the
     // handle: the stream lives as long as the reader does.
-    class file final : public mixin::reader<file>, public mixin::writer<file>, public mixin::seeker<file> {
+    class file final
+    : public mixin::reader<file>
+    , public mixin::seeker<file>
+    , public mixin::writer<file> {
     public:
+        using families = sgcl::families<family::closer, family::reader, family::reader_at, family::seeker, family::writer, family::writer_at>;
+
         using mixin::writer<file>::write;
         using mixin::writer<file>::async_write;
 
         file() noexcept = default;
 
-        // `read(...)` on this thread, `co_await async_read(...)` in a task
-        SGCL_INLINE_HOT expected<size_t, error> read(const slice<byte>& buffer) const {
-            return _get().read(buffer);
-        }
+        // `read(...)` on this thread, `co_await async_read(...)` in a task.
+        // A file that waits in its calls (a terminal; a FIFO on macOS: open()
+        // below) holds the calling thread, a task's call a thread of the
+        // blocking pool, until data, the end of file or the other end's close
+        // comes: close() does not end the call (but that of a non-blocking
+        // FIFO from_fd took on macOS, within 100 ms, until it is given to a
+        // child process (command), which puts it in blocking mode); the end
+        // of the program does not wait for it (DESIGN 911), scheduler::stop()
+        // and blocking_pool::stop() do; the pool's cap bounds how many such
+        // calls wait before other blocking jobs queue
+        SGCL_API expected<size_t, error> read(span<byte> buffer) const;
 
-        SGCL_INLINE_HOT async::task<expected<size_t, error>> async_read(const slice<byte>& buffer) const noexcept {
-            return _get().async_read(buffer);
-        }
+        SGCL_API async::task<expected<size_t, error>> async_read(const slice<byte>& buffer) const;
 
-        // `write(...)` on this thread, `co_await async_write(...)` in a task
-        SGCL_INLINE_HOT expected<size_t, error> write(const slice<const byte>& data) const {
-            return _get().write(data);
-        }
+        // `write(...)` on this thread, `co_await async_write(...)` in a task.
+        // A file that waits in its calls holds the thread as read() says,
+        // until there is room or the reader's close (EPIPE) comes
+        SGCL_API expected<size_t, error> write(span<const byte> data) const;
 
-        SGCL_INLINE_HOT async::task<expected<size_t, error>> async_write(const slice<const byte>& data) const noexcept {
-            return _get().async_write(data);
-        }
+        SGCL_API async::task<expected<size_t, error>> async_write(const slice<const byte>& data) const;
 
-        SGCL_INLINE_HOT expected<uint64_t, error> seek(int64_t offset, seek_from from = seek_from::begin) const noexcept {
-            return _get().seek(offset, from);
-        }
+        SGCL_API expected<uint64_t, error> seek(int64_t offset, seek_from from = seek_from::begin) const;
 
-        // Ends the file: no operation starts after it, the waits in
-        // progress end with errc::closed, and the descriptor is given back
-        // to the kernel by whoever lets go of it last, this call or the
-        // last operation in progress
-        SGCL_INLINE_HOT expected<void, error> close() const noexcept {
-            return _get().close();
-        }
+        // The size of the file (fstat), the position kept: the family's
+        // stream_size (DESIGN 722, 732) and the class's own size(), the same
+        SGCL_API expected<uint64_t, error> stream_size() const;
 
-        SGCL_INLINE_HOT bool is_closed() const noexcept {
-            return _get().is_closed();
-        }
+        SGCL_API expected<uint64_t, error> size() const;
+
+        // Ends the file: no operation starts after it, the waits on the
+        // reactor in progress end with errc::closed (a call waiting in the
+        // system call, a terminal's or a FIFO's on macOS, goes on until its
+        // other end answers, a non-blocking FIFO's from from_fd on macOS
+        // ends within 100 ms until it is given to a child process (command),
+        // which puts it in blocking mode: read()), and the descriptor is
+        // given back to the kernel by whoever lets go of it last, this call
+        // or the last operation in progress
+        SGCL_API expected<void, error> close() const;
+
+        SGCL_API bool is_closed() const;
 
         // pread and pwrite: the position given, the file's own untouched
         // `read_at(...)` on this thread, `co_await async_read_at(...)` in a task
-        SGCL_INLINE_HOT expected<size_t, error> read_at(const slice<byte>& buffer, uint64_t offset) const noexcept {
-            return _get().read_at(buffer, offset);
-        }
+        SGCL_API expected<size_t, error> read_at(span<byte> buffer, uint64_t offset) const;
 
-        SGCL_INLINE_HOT async::task<expected<size_t, error>> async_read_at(const slice<byte>& buffer, uint64_t offset) const noexcept {
-            return _get().async_read_at(buffer, offset);
-        }
+        SGCL_API async::task<expected<size_t, error>> async_read_at(const slice<byte>& buffer, uint64_t offset) const;
 
         // `write_at(...)` on this thread, `co_await async_write_at(...)` in a task
-        SGCL_INLINE_HOT expected<size_t, error> write_at(const slice<const byte>& data, uint64_t offset) const noexcept {
-            return _get().write_at(data, offset);
-        }
+        SGCL_API expected<size_t, error> write_at(span<const byte> data, uint64_t offset) const;
 
-        SGCL_INLINE_HOT async::task<expected<size_t, error>> async_write_at(const slice<const byte>& data, uint64_t offset) const noexcept {
-            return _get().async_write_at(data, offset);
-        }
+        SGCL_API async::task<expected<size_t, error>> async_write_at(const slice<const byte>& data, uint64_t offset) const;
 
-        // fsync; ftruncate; fstat; fchmod. `sync()` on this thread,
-        // `co_await async_sync()` in a task, on the blocking pool;
-        // truncate and chmod likewise
-        SGCL_INLINE_HOT expected<void, error> sync() const noexcept {
-            return _get().sync();
-        }
+        // What was written, on the medium: sync the data and the metadata
+        // (F_FULLFSYNC on macOS, fsync elsewhere), sync_data the data
+        // (fdatasync on Linux, F_FULLFSYNC on macOS); barrier an ordering
+        // only, with no wait (F_BARRIERFSYNC on macOS, fdatasync on
+        // Linux); allocate the
+        // blocks of the first `size` bytes, the file made at least that
+        // long; ftruncate; fstat; fchmod. `sync()` on this thread,
+        // `co_await async_sync()` in a task, on the blocking pool; the
+        // others likewise
+        SGCL_API expected<void, error> sync() const;
 
-        SGCL_INLINE_HOT async::task<expected<void, error>> async_sync() const noexcept {
-            return _get().async_sync();
-        }
+        SGCL_API async::task<expected<void, error>> async_sync() const;
 
-        SGCL_INLINE_HOT expected<void, error> truncate(uint64_t size) const noexcept {
-            return _get().truncate(size);
-        }
+        SGCL_API expected<void, error> sync_data() const;
 
-        SGCL_INLINE_HOT async::task<expected<void, error>> async_truncate(uint64_t size) const noexcept {
-            return _get().async_truncate(size);
-        }
+        SGCL_API async::task<expected<void, error>> async_sync_data() const;
 
-        SGCL_INLINE_HOT expected<file_info, error> stat() const noexcept {
-            return _get().stat();
-        }
+        SGCL_API expected<void, error> barrier() const;
 
-        SGCL_INLINE_HOT expected<void, error> chmod(permissions p) const noexcept {
-            return _get().chmod(p);
-        }
+        SGCL_API async::task<expected<void, error>> async_barrier() const;
 
-        SGCL_INLINE_HOT async::task<expected<void, error>> async_chmod(permissions p) const noexcept {
-            return _get().async_chmod(p);
-        }
+        SGCL_API expected<void, error> allocate(uint64_t size) const;
+
+        SGCL_API async::task<expected<void, error>> async_allocate(uint64_t size) const;
+
+        SGCL_API expected<void, error> truncate(uint64_t size) const;
+
+        SGCL_API async::task<expected<void, error>> async_truncate(uint64_t size) const;
+
+        SGCL_API expected<file_info, error> stat() const;
+
+        SGCL_API expected<void, error> chmod(permissions p) const;
+
+        SGCL_API async::task<expected<void, error>> async_chmod(permissions p) const;
 
         // fchown: the owner and the group of the file, a uid or gid of -1
         // keeping that one. `chown(...)` on this thread, `co_await
         // async_chown(...)` in a task, on the blocking pool
-        SGCL_INLINE_HOT expected<void, error> chown(int uid, int gid) const noexcept {
-            return _get().chown(uid, gid);
-        }
+        SGCL_API expected<void, error> chown(int uid, int gid) const;
 
-        SGCL_INLINE_HOT async::task<expected<void, error>> async_chown(int uid, int gid) const noexcept {
-            return _get().async_chown(uid, gid);
-        }
+        SGCL_API async::task<expected<void, error>> async_chown(int uid, int gid) const;
 
         // The descriptor, -1 when closed; the path it was opened with,
         // or the name given to from_fd
-        SGCL_INLINE_HOT int fd() const noexcept {
-            return _get().fd();
-        }
+        SGCL_API int fd() const;
 
-        SGCL_INLINE_HOT const string& path() const noexcept {
-            return _get().path();
-        }
+        SGCL_API const string& path() const;
 
         // Whether the async operations wait on the reactor (a
         // non-blocking descriptor) rather than run on the blocking pool
-        SGCL_INLINE_HOT bool is_nonblocking() const noexcept {
-            return _get().is_nonblocking();
-        }
+        SGCL_API bool is_nonblocking() const;
 
         // Whether this handle holds a file
         SGCL_INLINE_HOT explicit operator bool() const noexcept {
@@ -613,10 +302,7 @@ namespace sgcl::io {
         : _state(std::move(state)) {
         }
 
-        SGCL_INLINE_HOT detail::FileState& _get() const noexcept {
-            assert(_state && "an empty io::file");
-            return *_state;
-        }
+        SGCL_API detail::FileState& _get() const;
 
         SGCL_INLINE_HOT const tracked_ptr<detail::FileState>& _stream_state() const noexcept {
             return _state;
@@ -644,6 +330,12 @@ namespace sgcl::io {
         template<>
         inline constexpr bool IsStreamHandle<file> = true;
 
+        // The providers' forms on an empty handle throw at the call (DESIGN 780)
+        template<>
+        struct EmptyHandle<file> {
+            static constexpr const char* name = "io::file";
+        };
+
         // The handle made over a state, and the state under a handle, for
         // the library's own code (exec, the standard streams, compress)
         struct FileAccess {
@@ -654,83 +346,73 @@ namespace sgcl::io {
             SGCL_INLINE_HOT static const tracked_ptr<FileState>& state(const file& f) noexcept {
                 return f._state;
             }
+
+            // FileState::dup_for_child of the file's state; -1 and EBADF
+            // for an empty handle
+            SGCL_API static int dup_for_child(const file& f) noexcept;
+
+            // Whether the file's descriptor has been let go of (closed, no
+            // operation left on it); true for an empty handle
+            SGCL_API static bool released(const file& f) noexcept;
+
+            // FileState::with_fd of the file's state; false for an empty
+            // handle too
+            template<class F>
+            SGCL_INLINE_HOT static bool with_fd(const file& f, F&& fn) noexcept(noexcept(fn(0))) {
+                using Fn = std::remove_reference_t<F>;
+                return with_fd_call(f, [](void* c, int fd) { (*static_cast<Fn*>(c))(fd); }, const_cast<void*>(static_cast<const void*>(std::addressof(fn))));
+            }
+
+            // with_fd's call into the library: fn(context, descriptor)
+            SGCL_API static bool with_fd_call(const file& f, void (*call)(void*, int), void* context);
+
+            // A file over a descriptor, for the library's own code (an
+            // http response's file): FileState's constructor's arguments
+            SGCL_API static file from_descriptor(int fd, const string& name, bool reactor, bool owns, bool hold_sigpipe) noexcept;
         };
     }
 
     namespace detail {
         // Whether the descriptor has O_NONBLOCK set
-        SGCL_INLINE_HOT bool is_nonblocking_fd(int fd) noexcept {
-            int f = ::fcntl(fd, F_GETFL);
-            return f >= 0 && (f & O_NONBLOCK);
-        }
+        SGCL_API bool is_nonblocking_fd(int fd) noexcept;
 
-        SGCL_INLINE_HOT bool set_nonblocking_fd(int fd) noexcept {
-            int f = ::fcntl(fd, F_GETFL);
-            return f >= 0 && ::fcntl(fd, F_SETFL, f | O_NONBLOCK) == 0;
-        }
+        SGCL_API bool set_nonblocking_fd(int fd) noexcept;
 
         // The state of a file over a standard descriptor, which it never
         // closes (os.h: io::stdin, io::stdout, io::stderr)
-        SGCL_INLINE_HOT tracked_ptr<FileState> std_stream(int fd, const string& name) noexcept {
-            return tracked_ptr<FileState>(make_tracked<FileState>(fd, name, is_nonblocking_fd(fd), false));
-        }
+        SGCL_API tracked_ptr<FileState> std_stream(int fd, const string& name) noexcept;
     }
 
     // Opens a file: its handle, or the error (is_not_found(),
     // is_permission(), is_exists() with exclusive). A regular file and
     // a terminal are blocking (their async operations use the pool); a
-    // FIFO or a device is made non-blocking and served by the reactor.
-    inline expected<file, error> open(const string& path, open_flags flags = open_flags::read, permissions p = permissions(0666)) noexcept {
-        int f = O_CLOEXEC;
-        bool r = flags & open_flags::read, w = flags & open_flags::write;
-        f |= (r && w) ? O_RDWR : w ? O_WRONLY : O_RDONLY;
-        if (flags & open_flags::create) f |= O_CREAT;
-        if (flags & open_flags::truncate) f |= O_TRUNC;
-        if (flags & open_flags::append) f |= O_APPEND;
-        if (flags & open_flags::exclusive) f |= O_EXCL;
-        if (flags & open_flags::sync) f |= O_SYNC;
-        int fd;
-        do {
-            fd = ::open(path.c_str(), f, static_cast<mode_t>(p));
-        } while (fd < 0 && errno == EINTR);
-        if (fd < 0) {
-            return detail::fail(last_error("open", path));
-        }
-        struct ::stat st;
-        bool reactor = false;
-        bool hold_sigpipe = false;
-        if (::fstat(fd, &st) == 0 && !S_ISREG(st.st_mode) && !S_ISDIR(st.st_mode) && !::isatty(fd)) {
-            reactor = detail::set_nonblocking_fd(fd);
-            hold_sigpipe = detail::no_sigpipe(fd);   // a FIFO: EPIPE, not SIGPIPE, once its reader is gone
-        }
-        return detail::FileAccess::make(make_tracked<detail::FileState>(fd, path, reactor, true, hold_sigpipe));
-    }
+    // device is made non-blocking and served by the reactor, and so is a
+    // FIFO but on macOS, where it stays blocking as a terminal does
+    // (macOS's kqueue misses a FIFO's end of file, its other end's close
+    // and data in mid-stream: DESIGN 911), with the limits read() states.
+    [[nodiscard]] SGCL_API expected<file, error> open(const string& path, open_flags flags = open_flags::read, permissions p = permissions(0666)) noexcept;
 
     // open(path, write | create | truncate, p)
-    SGCL_INLINE_HOT expected<file, error> create(const string& path, permissions p = permissions(0666)) noexcept {
-        return open(path, open_flags::write | open_flags::create | open_flags::truncate, p);
-    }
+    SGCL_API expected<file, error> create(const string& path, permissions p = permissions(0666)) noexcept;
 
     // `open(...)` on this thread, `co_await async_open(...)` in a task, on
     // the blocking pool: an open waits for the disk, and one of a FIFO for
     // the other end; create likewise
-    SGCL_INLINE_HOT async::task<expected<file, error>> async_open(const string& path, open_flags flags = open_flags::read, permissions p = permissions(0666)) noexcept {
-        return detail::on_pool([path, flags, p] { return open(path, flags, p); });
-    }
+    SGCL_API async::task<expected<file, error>> async_open(const string& path, open_flags flags = open_flags::read, permissions p = permissions(0666)) noexcept;
 
-    SGCL_INLINE_HOT async::task<expected<file, error>> async_create(const string& path, permissions p = permissions(0666)) noexcept {
-        return detail::on_pool([path, p] { return create(path, p); });
-    }
+    SGCL_API async::task<expected<file, error>> async_create(const string& path, permissions p = permissions(0666)) noexcept;
 
     // A file over a descriptor opened elsewhere (a pipe from exec, a
     // socket from net), which the file owns from now on. The
     // descriptor's flags are left as they are, but for SIGPIPE (a write
     // without a reader is EPIPE): one that is non-blocking already is
-    // served by the reactor, any other by the pool.
-    SGCL_INLINE_HOT file from_fd(int fd, const string& name = {}) noexcept {
-        const bool hold_sigpipe = detail::no_sigpipe(fd);
-        return detail::FileAccess::make(make_tracked<detail::FileState>(fd, name, detail::is_nonblocking_fd(fd), true, hold_sigpipe));
-    }
+    // served by the reactor, any other by the pool; on macOS a
+    // non-blocking FIFO (or pipe) by the pool, as open() serves a FIFO
+    // there, its flag kept and its EAGAIN waited for in the call: a wait
+    // of at most 100 ms between tries, after which a close() from another
+    // thread ends it, until the file is given to a child process (command),
+    // which puts it in blocking mode (DESIGN 922).
+    SGCL_API file from_fd(int fd, const string& name = {}) noexcept;
 
     // The two ends of a pipe, by name: `ends.read`, `ends.write`, or
     // `auto [r, w] = io::pipe().value()`
@@ -742,17 +424,7 @@ namespace sgcl::io {
     // An anonymous pipe: what is written to the write end is read from
     // the read end; both non-blocking, served by the reactor; a write
     // after the read end is closed is EPIPE, not SIGPIPE
-    inline expected<pipe_ends, error> pipe() noexcept {
-        int fds[2];
-        if (::pipe(fds) != 0) {
-            return detail::fail(last_error("pipe"));
-        }
-        for (int fd : fds) {
-            ::fcntl(fd, F_SETFD, FD_CLOEXEC);
-            detail::set_nonblocking_fd(fd);
-        }
-        return pipe_ends{from_fd(fds[0], "pipe"), from_fd(fds[1], "pipe")};
-    }
+    SGCL_API expected<pipe_ends, error> pipe() noexcept;
 
     // The whole file in one call: the size from fstat, one buffer of
     // that size, one read (and more, should the file have grown); text
@@ -762,56 +434,9 @@ namespace sgcl::io {
     // fstat gives (read_file, and read_text for a size it does not read
     // into a string at once): the open file, never the path again, which
     // may name another file by now, or a FIFO whose writer is gone
-    inline expected<vector<byte>, error> _block_read_open_file(const file& f, const string& path)  {
-        // the size alone: stat() would make the file_info's name, a string
-        // nobody reads here
-        struct ::stat st;
-        if (::fstat(f.fd(), &st) != 0) {
-            return detail::fail(last_error("stat", path));
-        }
-        vector<byte> out;
-        out.resize(static_cast<size_t>(st.st_size));
-        size_t got = 0;   // a file that shrank since the stat gives what it has: read, not read_full
-        while (got < out.size()) {
-            auto n = f.read(out.as_slice().subspan(got));
-            if (!n) {
-                return detail::fail(n);
-            }
-            if (*n == 0) {
-                break;
-            }
-            got += *n;
-        }
-        out.resize(got);
-        if (got == static_cast<size_t>(st.st_size)) {
-            // one byte more, into the stack, tells whether the file grew
-            // since the stat; only then is the rest read to its end
-            byte probe;
-            auto n = f.read(slice<byte>(&probe, 1));
-            if (!n) {
-                return detail::fail(n);
-            }
-            if (*n) {
-                out.push_back(probe);
-                auto more = io::read_all(f);
-                if (!more) {
-                    return detail::fail(more);
-                }
-                out.insert(out.end(), more->begin(), more->end());
-            }
-        }
-        return out;
-    }
+    SGCL_API expected<vector<byte>, error> _block_read_open_file(const file& f, const string& path);
 
-    SGCL_INLINE_HOT expected<vector<byte>, error> _block_read_file(const string& path)  {
-        auto f = open(path);
-        if (!f) {
-            return detail::fail(f);
-        }
-        auto r = _block_read_open_file(*f, path);
-        (void)f->close();
-        return r;
-    }
+    SGCL_API expected<vector<byte>, error> _block_read_file(const string& path);
     }
 
     namespace detail {
@@ -821,90 +446,26 @@ namespace sgcl::io {
     // reads on to its end, and one that grew since the stat is read on to
     // its end behind what was read: through the file opened, never the
     // path again
-    inline expected<string, error> _block_read_text(const string& path)  {
-        auto f = open(path);
-        if (!f) {
-            return detail::fail(f);
-        }
-        struct ::stat st;
-        if (::fstat(f->fd(), &st) != 0) {
-            return detail::fail(last_error("stat", path));
-        }
-        const size_t size = static_cast<size_t>(st.st_size);
-        if (size == 0 || size > string::max_size()) {
-            auto r = _block_read_open_file(*f, path);
-            (void)f->close();
-            if (!r) {
-                return detail::fail(r);
-            }
-            return detail::text_of(as_bytes(r->as_slice()));
-        }
-        auto room = sgcl::detail::StringAccess::unfilled<string>(size);
-        size_t got = 0;   // a file that shrank since the stat gives what it has
-        while (got < size) {
-            auto n = f->read(slice<byte>(reinterpret_cast<byte*>(room.chars) + got, size - got));
-            if (!n) {
-                return detail::fail(n);
-            }
-            if (*n == 0) {
-                break;
-            }
-            got += *n;
-        }
-        if (got == size) {
-            byte probe;
-            auto n = f->read(slice<byte>(&probe, 1));
-            if (!n) {
-                return detail::fail(n);
-            }
-            if (*n) {
-                // it grew: the rest read to its end, the text made of the three
-                auto rest = io::read_all(*f);
-                (void)f->close();
-                if (!rest) {
-                    return detail::fail(rest);
-                }
-                return sgcl::detail::StringAccess::filled<string>(size + 1 + rest->size(), [&](char* chars) {
-                    sgcl::detail::copy_bytes(chars, room.chars, size);
-                    chars[size] = char(probe);
-                    sgcl::detail::copy_bytes(chars + size + 1, rest->data(), rest->size());
-                });
-            }
-        }
-        (void)f->close();
-        return sgcl::detail::StringAccess::finish<string>(std::move(room), got);
-    }
+    SGCL_API expected<string, error> _block_read_text(const string& path);
     }
 
     namespace detail {
-    inline async::task<expected<vector<byte>, error>> _co_read_file(string path) noexcept {   // by value: a task is lazy, the caller's string may be gone before it runs
-        co_return co_await async::spawn_blocking([path] { return _block_read_file(path); });
-    }
+    SGCL_API async::task<expected<vector<byte>, error>> _co_read_file(string path) noexcept;
     }
 
     // `read_file(...)` on this thread, `co_await async_read_file(...)` in a task
-    SGCL_INLINE_HOT expected<vector<byte>, error> read_file(const string& path) {
-        return detail::_block_read_file(path);
-    }
+    SGCL_API expected<vector<byte>, error> read_file(string_view path);
 
-    SGCL_INLINE_HOT async::task<expected<vector<byte>, error>> async_read_file(const string& path) noexcept {
-        return detail::_co_read_file(path);
-    }
+    SGCL_API async::task<expected<vector<byte>, error>> async_read_file(const string& path) noexcept;
 
     namespace detail {
-    inline async::task<expected<string, error>> _co_read_text(string path) noexcept {
-        co_return co_await async::spawn_blocking([path] { return _block_read_text(path); });
-    }
+    SGCL_API async::task<expected<string, error>> _co_read_text(string path) noexcept;
     }
 
     // `read_text(...)` on this thread, `co_await async_read_text(...)` in a task
-    SGCL_INLINE_HOT expected<string, error> read_text(const string& path) {
-        return detail::_block_read_text(path);
-    }
+    SGCL_API expected<string, error> read_text(string_view path);
 
-    SGCL_INLINE_HOT async::task<expected<string, error>> async_read_text(const string& path) noexcept {
-        return detail::_co_read_text(path);
-    }
+    SGCL_API async::task<expected<string, error>> async_read_text(const string& path) noexcept;
 
     // The lines of a text file in one call, by buffered_reader's read_line:
     // each without its "\n" and a "\r" before it, the last one also without
@@ -912,204 +473,166 @@ namespace sgcl::io {
     // never held whole: what stays is the lines. The error of the open or
     // of a read, the lines read before it dropped, as read_text does
     namespace detail {
-    inline expected<vector<string>, error> _block_read_lines(const string& path) {
-        auto f = open(path);
-        if (!f) {
-            return detail::fail(f);
-        }
-        buffered_reader in(*f);
-        vector<string> lines;
-        for (;;) {
-            auto line = in.read_line();
-            if (!line) {
-                (void)f->close();
-                return detail::fail(line);
-            }
-            if (!*line) {
-                break;
-            }
-            lines.emplace_back(**line);
-        }
-        (void)f->close();
-        return lines;
-    }
+    SGCL_API expected<vector<string>, error> _block_read_lines(const string& path);
 
-    inline async::task<expected<vector<string>, error>> _co_read_lines(string path) noexcept {   // by value: a task is lazy
-        co_return co_await async::spawn_blocking([path] { return _block_read_lines(path); });
-    }
+    SGCL_API async::task<expected<vector<string>, error>> _co_read_lines(string path) noexcept;
     }
 
     // `read_lines(...)` on this thread, `co_await async_read_lines(...)` in a task
-    SGCL_INLINE_HOT expected<vector<string>, error> read_lines(const string& path) {
-        return detail::_block_read_lines(path);
-    }
+    SGCL_API expected<vector<string>, error> read_lines(string_view path);
 
-    SGCL_INLINE_HOT async::task<expected<vector<string>, error>> async_read_lines(const string& path) noexcept {
-        return detail::_co_read_lines(path);
-    }
+    SGCL_API async::task<expected<vector<string>, error>> async_read_lines(const string& path) noexcept;
 
     // The whole file written in one call: created or truncated, the
     // bytes stored, closed (the close's error reported too); append_file
     // adds them at the end, creating the file when it is not there. The
-    // async forms run on the pool, which is never given plain memory
-    // without its owner: bytes whose slice has none are copied into a
-    // managed block when the task starts, text is a string the task holds.
+    // async forms run on the pool, which is never given plain memory: the
+    // bytes are a slice, which holds its owner; text is a string, a text
+    // slice (its owner held as well) or, past a string's max_size(), a
+    // managed block of the text's bytes the task holds.
     namespace detail {
-    inline expected<void, error> _block_write_file(const string& path, const slice<const byte>& data, permissions p) {
-        auto f = create(path, p);
-        if (!f) {
-            return detail::fail(f);
-        }
-        auto w = f->write(data);
-        auto c = f->close();
-        if (!w) {
-            return detail::fail(w);
-        }
-        return c;
-    }
+    SGCL_API expected<void, error> _block_write_file(const string& path, span<const byte> data, permissions p);
     }
 
     namespace detail {
-    SGCL_INLINE_HOT expected<void, error> _block_write_file(const string& path, const string& text, permissions p) {
-        return _block_write_file(path, detail::bytes_of(text), p);
+    SGCL_API expected<void, error> _block_write_file(const string& path, const string& text, permissions p);
     }
+
+    // How write_file writes: the permissions of a file it makes, and
+    // whether it replaces the file atomically (a temporary file in the same
+    // directory, synced, renamed over the path, the directory synced: a
+    // reader, and the file after a crash, is the old file or the new one,
+    // never a part of either; Go's renameio, Qt's QSaveFile)
+    struct write_options {
+        permissions mode = permissions(0666);
+        bool atomic = false;
+    };
+
+    namespace detail {
+        SGCL_API string temp_name(std::string_view pattern);
+
+        // The temporary of an atomic write: TempBeside (detail/beneath.h),
+        // its name made to fit NAME_MAX however long the path's own name is
+        // (audit io-slog 23), the rename and the sync on the directory's
+        // descriptor opened once
+        SGCL_API expected<void, error> _block_replace_file(const string& path, span<const byte> data, permissions p);
     }
 
     namespace detail {
-    inline expected<void, error> _block_append_file(const string& path, const slice<const byte>& data, permissions p) {
-        auto f = open(path, open_flags::write | open_flags::create | open_flags::append, p);
-        if (!f) {
-            return detail::fail(f);
-        }
-        auto w = f->write(data);
-        auto c = f->close();
-        if (!w) {
-            return detail::fail(w);
-        }
-        return c;
-    }
+        SGCL_API expected<void, error> _block_write_file(const string& path, span<const byte> data, const write_options& o);
+
+        SGCL_API expected<void, error> _block_write_file(const string& path, const string& text, const write_options& o);
+
+        SGCL_API async::task<expected<void, error>> _co_write_file(string path, slice<const byte> data, write_options o) noexcept;
+
+        SGCL_API async::task<expected<void, error>> _co_write_file(string path, string text, write_options o) noexcept;
     }
 
     namespace detail {
-    SGCL_INLINE_HOT expected<void, error> _block_append_file(const string& path, const string& text, permissions p) {
-        return _block_append_file(path, detail::bytes_of(text), p);
-    }
+    SGCL_API expected<void, error> _block_append_file(const string& path, span<const byte> data, permissions p);
     }
 
     namespace detail {
-    inline async::task<expected<void, error>> _co_write_file(string path, slice<const byte> data, permissions p) noexcept {
-        data = detail::owned_for_pool(data);   // never plain memory without its owner on the pool
-        co_return co_await async::spawn_blocking([path, data, p] { return _block_write_file(path, data, p); });
-    }
+    SGCL_API expected<void, error> _block_append_file(const string& path, const string& text, permissions p);
     }
 
     namespace detail {
-    inline async::task<expected<void, error>> _co_write_file(string path, string text, permissions p) noexcept {
-        co_return co_await async::spawn_blocking([path, text, p] { return _block_write_file(path, text, p); });
+    SGCL_API async::task<expected<void, error>> _co_write_file(string path, slice<const byte> data, permissions p) noexcept;
     }
+
+    namespace detail {
+    SGCL_API async::task<expected<void, error>> _co_write_file(string path, string text, permissions p) noexcept;
     }
 
     // `io::write_file(...)` on this thread, `co_await io::async_write_file(...)` in a task
-    SGCL_INLINE_HOT expected<void, error> write_file(const string& path, const string& text, permissions p = permissions(0666)) {
-        return detail::_block_write_file(path, text, p);
-    }
+    SGCL_API expected<void, error> write_file(string_view path, string_view text, permissions p = permissions(0666));
 
-    SGCL_INLINE_HOT async::task<expected<void, error>> async_write_file(const string& path, const string& text, permissions p = permissions(0666)) noexcept {
-        return detail::_co_write_file(path, text, p);
-    }
+    SGCL_API async::task<expected<void, error>> async_write_file(const string& path, const string& text, permissions p = permissions(0666)) noexcept;
 
-    // `io::write_file(...)` on this thread, `co_await io::async_write_file(...)` in a task
-    SGCL_INLINE_HOT expected<void, error> write_file(const string& path, const slice<const byte>& data, permissions p = permissions(0666)) {
-        return detail::_block_write_file(path, data, p);
-    }
+    // `io::write_file(...)` on this thread, `co_await io::async_write_file(...)` in a task.
+    // The bytes are read from where they lie and kept by nothing past the call (a
+    // vector's, a slice's, a stack array's, a secret's: no copy is made); the async form
+    // keeps them for the task's life, a slice with its owner (DESIGN 833)
+    SGCL_API expected<void, error> write_file(string_view path, span<const byte> data, permissions p = permissions(0666));
 
-    SGCL_INLINE_HOT async::task<expected<void, error>> async_write_file(const string& path, const slice<const byte>& data, permissions p = permissions(0666)) noexcept {
-        return detail::_co_write_file(path, data, p);
+    SGCL_API async::task<expected<void, error>> async_write_file(const string& path, const slice<const byte>& data, permissions p = permissions(0666)) noexcept;
+
+    // The same with the options: the mode, and the file replaced
+    // atomically (write_options::atomic)
+    SGCL_API expected<void, error> write_file(string_view path, string_view text, const write_options& o);
+
+    SGCL_API expected<void, error> write_file(string_view path, span<const byte> data, const write_options& o);
+
+    SGCL_API async::task<expected<void, error>> async_write_file(const string& path, const string& text, write_options o) noexcept;
+
+    SGCL_API async::task<expected<void, error>> async_write_file(const string& path, const slice<const byte>& data, write_options o) noexcept;
+
+    namespace detail {
+    SGCL_API async::task<expected<void, error>> _co_append_file(string path, slice<const byte> data, permissions p) noexcept;
     }
 
     namespace detail {
-    inline async::task<expected<void, error>> _co_append_file(string path, slice<const byte> data, permissions p) noexcept {
-        data = detail::owned_for_pool(data);   // never plain memory without its owner on the pool
-        co_return co_await async::spawn_blocking([path, data, p] { return _block_append_file(path, data, p); });
-    }
-    }
-
-    namespace detail {
-    inline async::task<expected<void, error>> _co_append_file(string path, string text, permissions p) noexcept {
-        co_return co_await async::spawn_blocking([path, text, p] { return _block_append_file(path, text, p); });
-    }
+    SGCL_API async::task<expected<void, error>> _co_append_file(string path, string text, permissions p) noexcept;
     }
 
     // `io::append_file(...)` on this thread, `co_await io::async_append_file(...)` in a task
-    SGCL_INLINE_HOT expected<void, error> append_file(const string& path, const string& text, permissions p = permissions(0666)) {
-        return detail::_block_append_file(path, text, p);
-    }
+    SGCL_API expected<void, error> append_file(string_view path, string_view text, permissions p = permissions(0666));
 
-    SGCL_INLINE_HOT async::task<expected<void, error>> async_append_file(const string& path, const string& text, permissions p = permissions(0666)) noexcept {
-        return detail::_co_append_file(path, text, p);
-    }
+    SGCL_API async::task<expected<void, error>> async_append_file(const string& path, const string& text, permissions p = permissions(0666)) noexcept;
 
-    // `io::append_file(...)` on this thread, `co_await io::async_append_file(...)` in a task
-    SGCL_INLINE_HOT expected<void, error> append_file(const string& path, const slice<const byte>& data, permissions p = permissions(0666)) {
-        return detail::_block_append_file(path, data, p);
-    }
+    // `io::append_file(...)` on this thread, `co_await io::async_append_file(...)` in a task;
+    // the bytes as write_file's
+    SGCL_API expected<void, error> append_file(string_view path, span<const byte> data, permissions p = permissions(0666));
 
-    SGCL_INLINE_HOT async::task<expected<void, error>> async_append_file(const string& path, const slice<const byte>& data, permissions p = permissions(0666)) noexcept {
-        return detail::_co_append_file(path, data, p);
-    }
+    SGCL_API async::task<expected<void, error>> async_append_file(const string& path, const slice<const byte>& data, permissions p = permissions(0666)) noexcept;
 
-    // A literal, a character array, a std::string_view: as a string (an
-    // exact match, else the conversions to a string and to bytes tie); the
-    // async forms copy the text, which the task then holds
-    template<sgcl::detail::TextArgument T>
-    SGCL_INLINE_HOT expected<void, error> write_file(const string& path, const T& text, permissions p = permissions(0666)) {
-        return detail::_block_write_file(path, slice<const byte>(text), p);
-    }
-
+    // A literal, a character array, a std::string_view, a text slice, a std::string given to an async
+    // form (an exact match, else a text slice's conversions to a string and to bytes tie): a text slice
+    // held as it is (it holds its owner), any other text copied, which the task then holds: into a string
+    // up to its max_size() (UINT32_MAX characters; a string is the task's one-word parameter, a slice
+    // three), past it into a managed block of bytes, which has no limit. The synchronous forms read every
+    // text as a string_view, beside the bytes' span (DESIGN 963)
     template<sgcl::detail::TextArgument T>
     SGCL_INLINE_HOT async::task<expected<void, error>> async_write_file(const string& path, const T& text, permissions p = permissions(0666)) {
-        return detail::_co_write_file(path, string(slice<const byte>(text)), p);
+        if constexpr (std::is_same_v<T, string_slice>) {
+            return detail::_co_write_file(path, slice<const byte>(text), p);   // a slice holds its owner: no copy
+        } else {
+            const span<const byte> bytes = detail::text_span(text);
+            return bytes.size() <= string::max_size() ? detail::_co_write_file(path, string(text), p)
+                                                      : detail::_co_write_file(path, detail::copied_bytes(bytes), p);
+        }
     }
 
     template<sgcl::detail::TextArgument T>
-    SGCL_INLINE_HOT expected<void, error> append_file(const string& path, const T& text, permissions p = permissions(0666)) {
-        return detail::_block_append_file(path, slice<const byte>(text), p);
+    SGCL_INLINE_HOT async::task<expected<void, error>> async_write_file(const string& path, const T& text, write_options o) {
+        if constexpr (std::is_same_v<T, string_slice>) {
+            return detail::_co_write_file(path, slice<const byte>(text), o);   // a slice holds its owner: no copy
+        } else {
+            const span<const byte> bytes = detail::text_span(text);
+            return bytes.size() <= string::max_size() ? detail::_co_write_file(path, string(text), o)
+                                                      : detail::_co_write_file(path, detail::copied_bytes(bytes), o);
+        }
     }
 
     template<sgcl::detail::TextArgument T>
     SGCL_INLINE_HOT async::task<expected<void, error>> async_append_file(const string& path, const T& text, permissions p = permissions(0666)) {
-        return detail::_co_append_file(path, string(slice<const byte>(text)), p);
+        if constexpr (std::is_same_v<T, string_slice>) {
+            return detail::_co_append_file(path, slice<const byte>(text), p);   // a slice holds its owner: no copy
+        } else {
+            const span<const byte> bytes = detail::text_span(text);
+            return bytes.size() <= string::max_size() ? detail::_co_append_file(path, string(text), p)
+                                                      : detail::_co_append_file(path, detail::copied_bytes(bytes), p);
+        }
     }
 
 
     namespace detail {
         // The system's temporary directory: $TMPDIR, else /tmp
-        SGCL_INLINE_HOT string temp_root() noexcept {
-            const char* t = ::getenv("TMPDIR");
-            if (t && *t) {
-                return io::path::clean(string(t));
-            }
-            return string("/tmp");
-        }
+        SGCL_API string temp_root() noexcept;
 
         // The pattern with its last '*' (or its end) replaced by random
         // characters
-        inline string temp_name(const string& pattern) {
-            static thread_local std::mt19937_64 rng{std::random_device{}()};
-            static constexpr char digits[] = "0123456789abcdefghijklmnopqrstuvwxyz";
-            std::string r;
-            uint64_t v = rng();
-            for (int i = 0; i < 10; ++i) {
-                r += digits[v % 36];
-                v /= 36;
-            }
-            std::string name = pattern.str();
-            auto star = name.rfind('*');
-            if (star == std::string::npos) {
-                return string(name + r);
-            }
-            return string(name.replace(star, 1, r));
-        }
+        SGCL_API string temp_name(std::string_view pattern);
     }
 
     // A new file in dir (the system's temporary directory when empty)
@@ -1117,40 +640,13 @@ namespace sgcl::io {
     // string ("upload-*.tmp"), opened for reading and writing, 0600;
     // make_temp_dir the same for a directory, 0700 (Go's os.MkdirTemp;
     // temp_dir() is the system's directory itself). The caller removes it.
-    inline expected<file, error> temp_file(const string& dir = {}, const string& pattern = "*") {
-        string root = dir.empty() ? detail::temp_root() : dir;
-        for (int attempt = 0; attempt < 10000; ++attempt) {
-            auto p = io::path::join(root, detail::temp_name(pattern));
-            auto f = open(p, open_flags::read | open_flags::write | open_flags::create | open_flags::exclusive, permissions(0600));
-            if (f || !f.error().is_exists()) {
-                return f;
-            }
-        }
-        return detail::fail(error(std::make_error_code(std::errc::file_exists), "temp_file", pattern));
-    }
+    SGCL_API expected<file, error> temp_file(string_view dir = {}, string_view pattern = "*");
 
-    inline expected<string, error> make_temp_dir(const string& dir = {}, const string& pattern = "*") {
-        string root = dir.empty() ? detail::temp_root() : dir;
-        for (int attempt = 0; attempt < 10000; ++attempt) {
-            auto p = io::path::join(root, detail::temp_name(pattern));
-            auto r = mkdir(p, permissions(0700));
-            if (r) {
-                return p;
-            }
-            if (!r.error().is_exists()) {
-                return detail::fail(r);
-            }
-        }
-        return detail::fail(error(std::make_error_code(std::errc::file_exists), "make_temp_dir", pattern));
-    }
+    SGCL_API expected<string, error> make_temp_dir(string_view dir = {}, string_view pattern = "*");
 
     // `temp_file(...)` on this thread, `co_await async_temp_file(...)` in a
     // task, on the blocking pool, as create; make_temp_dir likewise
-    SGCL_INLINE_HOT async::task<expected<file, error>> async_temp_file(const string& dir = {}, const string& pattern = "*") noexcept {
-        return detail::on_pool([dir, pattern] { return temp_file(dir, pattern); });
-    }
+    SGCL_API async::task<expected<file, error>> async_temp_file(const string& dir = {}, const string& pattern = "*") noexcept;
 
-    SGCL_INLINE_HOT async::task<expected<string, error>> async_make_temp_dir(const string& dir = {}, const string& pattern = "*") noexcept {
-        return detail::on_pool([dir, pattern] { return make_temp_dir(dir, pattern); });
-    }
+    SGCL_API async::task<expected<string, error>> async_make_temp_dir(const string& dir = {}, const string& pattern = "*") noexcept;
 }

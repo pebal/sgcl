@@ -35,11 +35,11 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
-#include "sgcl/net/tls.h"
+#include <sgcl/async.h>
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
+#include <sgcl/net/tls.h>
 
 using namespace sgcl;
 
@@ -53,7 +53,7 @@ int main() {
     net::listener incoming = net::tls::listen("127.0.0.1:0", server_cfg);
     auto serving = async::spawn([](net::listener l) -> async::task<> {
         while (auto c = co_await l.async_accept()) {   // the handshakes that succeed, until closed
-            (void)co_await c->async_close();
+            if (auto done = co_await c->async_close(); !done) println("{}", done.error().message());
         }
     }(incoming));
 
@@ -61,14 +61,14 @@ int main() {
     cfg.server_name = "localhost";   // client() has no address to take it from
     cfg.roots = crypto::x509::certificate_pool::from_pem(io::read_text("tests/net/tls_testdata/ca.pem"));
     cfg.ech_config_list = net::tls::ech_config_list({net::tls::ech_key::generate("localhost", {.config_id = 1})});
-    const string address = "localhost:" + to_string(incoming.local_endpoint().port());
+    const string address = incoming.local_endpoint().to_string();
     auto first = net::tls::client(net::tcp::connect(address).value(), cfg);
     println("{}", first.error().code() == net::tls::alert::ech_required);
     cfg.ech_config_list = net::tls::ech_retry_configs(first.error());
     auto second = net::tls::client(net::tcp::connect(address).value(), cfg);
     println("{}", net::tls::state_of(*second)->ech_accepted);
-    second->close();
-    incoming.close();
+    if (auto done = second->close(); !done) println("{}", done.error().message());
+    if (auto done = incoming.close(); !done) println("{}", done.error().message());
     serving.wait();
 }
 ```

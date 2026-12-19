@@ -21,7 +21,7 @@ The text, at most 55 bytes (eight groups, seven colons, the `%` and the zone).
 
 ## Complexity
 
-Linear in the length of the text.
+Linear in the length of the text, and one allocation, the string.
 
 ## Exceptions
 
@@ -30,8 +30,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -59,5 +59,6 @@ invalid IP
 
 ## See also
 
+- [format_value](format_value.md): the same text into a field of `println` or `txt::format`, with no string made
 - [parse](parse.md): the text read
 - [sgcl::net::ip_address](README.md)

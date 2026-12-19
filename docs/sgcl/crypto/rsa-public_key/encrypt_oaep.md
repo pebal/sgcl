@@ -3,18 +3,18 @@
 # sgcl::crypto::rsa::public_key::encrypt_oaep
 
 ```cpp
-vector<byte> encrypt_oaep(hash_id id, const slice<const byte>& message) const;           // (1)
-vector<byte> encrypt_oaep(hash_id id, const slice<const byte>& message,                  // (2)
-                        const slice<const byte>& label) const;
-vector<byte> encrypt_oaep(hash_id id, hash_id mgf1, const slice<const byte>& message,    // (3)
-                        const slice<const byte>& label) const;
+vector<byte> encrypt_oaep(hash_id id, span<const byte> message) const;           // (1)
+vector<byte> encrypt_oaep(hash_id id, span<const byte> message,                  // (2)
+                        span<const byte> label) const;
+vector<byte> encrypt_oaep(hash_id id, hash_id mgf1, span<const byte> message,    // (3)
+                        span<const byte> label) const;
 ```
 
 Encrypts `message` with RSAES-OAEP (RFC 8017 §7.1) for the holder of the private key, with a fresh random seed: a
-new ciphertext every time. The message and the label are bytes or text, which a slice of bytes takes both. The
-message is at most [max_oaep_message_size](max_oaep_message_size.md)`(id)` bytes, the modulus's bytes less twice the
-digest's less 2: 190 for a 2048-bit key and SHA-256. RSA carries a key, not a document: a longer message is
-encrypted with an AEAD under a key that RSA carries.
+new ciphertext every time. The message and the label are bytes, a text through its `as_span()`. The message is at
+most [max_oaep_message_size](max_oaep_message_size.md)`(id)` bytes, the modulus's bytes less twice the digest's less
+2: 190 for a 2048-bit key and SHA-256. RSA carries a key, not a document: a longer message is encrypted with an AEAD
+under a key that RSA carries.
 
 1. The label's hash and MGF1 both by `id` (Go's `EncryptOAEP`), an empty label.
 2. The same with a label, which the decryption must be given.
@@ -48,8 +48,8 @@ Linear in the bits of the modulus times the bits of e, and in the length of the 
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -58,15 +58,18 @@ int main() {
     crypto::rsa::private_key key = crypto::rsa::private_key::from_pem(pem);
 
     crypto::rsa::public_key pub = key.public_key();
-    auto sealed = pub.encrypt_oaep(crypto::hash_id::sha256, "the session key", "v1");
+    auto sealed = pub.encrypt_oaep(crypto::hash_id::sha256, string("the session key").as_span(),
+                                   string("v1").as_span());
     println("{} bytes", sealed.size());
-    auto opened = key.decrypt_oaep(crypto::hash_id::sha256, sealed, "v1");
+    auto opened = key.decrypt_oaep(crypto::hash_id::sha256, sealed, string("v1").as_span());
     println("{}", string(opened.value()));
 
     // Java's OAEPWithSHA-256AndMGF1Padding: MGF1 over SHA-1
     auto id = crypto::hash_id::sha256;
-    auto java = pub.encrypt_oaep(id, crypto::hash_id::sha1, "the session key", "");
-    println("{}", key.decrypt_oaep(id, crypto::hash_id::sha1, java, "").has_value());
+    auto java = pub.encrypt_oaep(id, crypto::hash_id::sha1, string("the session key").as_span(),
+                                 {});
+    println("{}",
+            key.decrypt_oaep(id, crypto::hash_id::sha1, java, {}).has_value());
     try {
         pub.encrypt_oaep(crypto::hash_id::sha256, vector<byte>(191));
     } catch (const invalid_argument& e) {

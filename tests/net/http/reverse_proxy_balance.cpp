@@ -8,9 +8,13 @@
 // cooldown, then tried again), active health checks, fail open when every
 // backend is down; retries of idempotent requests on another backend (a
 // small body read whole and sent again, a POST never retried, a streamed
-// body never retried); the counts of backends().
-#include "tests/types.h"
-#include "sgcl/net/http/http.h"
+// body never retried); the counts of backends(); a proxy dropped without
+// close() ends its health checks.
+#include <tests/types.h>
+#include <tests/common/eventually.h>
+#include <sgcl/net/http/http.h>
+// the library's own (src/, never installed): the proxy's state, counted
+#include <src/net/http/reverse_proxy_state.h>
 
 #include <atomic>
 #include <map>
@@ -29,17 +33,22 @@ namespace {
     struct Named {
         std::atomic<int> health = 200;
         std::atomic<int> hits = 0;
+        std::atomic<int> checks = 0;          // the GETs of /health
+        std::atomic<bool> released = false;   // the end of the "/hold" requests
         net::http::test_server ts;
 
         explicit Named(const std::string& name)
         : ts([this, name](net::http::request r, net::http::response_writer w) -> async::task<> {
             if (r.url().path() == "/health") {
+                ++checks;
                 w.set_status(health.load());
                 co_return;
             }
             ++hits;
-            if (r.url().path() == "/hold") {
-                co_await async::sleep(300ms);
+            if (r.url().path() == "/hold") {   // held until the test lets it go (a stop, or a minute, ends it too)
+                for (int i = 0; i < 12000 && !released.load() && !r.stop().stop_requested(); ++i) {
+                    co_await async::sleep(5ms);
+                }
             }
             auto body = co_await r.async_text();
             w.write(sgcl::string(name + (body && !body->empty() ? ":" + text(*body) : std::string())));
@@ -112,19 +121,27 @@ TEST(HttpReverseProxyBalance_Tests, LeastConnections) {
             (void)c.get(sgcl::string(url + "/hold"));
         });
     }
-    for (int i : range(100)) {
-        (void)i;
+    // The three in flight waited for, at most a minute. They are held until
+    // released, so none ends before the others arrive however slow the
+    // machine (a hold of 300 ms against a poll of 100 x 2 ms could miss them
+    // under load: the ASSERT then returned with the threads joinable, and
+    // their destructors ended the program: fix-load-net)
+    for (int i = 0; i < 6000; ++i) {
         auto bs = p.backends();
         if (bs[0].active + bs[1].active == 3) {
             break;
         }
-        std::this_thread::sleep_for(2ms);
+        std::this_thread::sleep_for(10ms);
     }
     auto bs = p.backends();
-    ASSERT_EQ(bs[0].active + bs[1].active, 3);
-    const int fewer = bs[0].active < bs[1].active ? 0 : 1;
-    auto r = get(proxy);
-    EXPECT_EQ(r, fewer == 0 ? "200 a" : "200 b");
+    EXPECT_EQ(bs[0].active + bs[1].active, 3);
+    if (bs[0].active + bs[1].active == 3) {
+        const int fewer = bs[0].active < bs[1].active ? 0 : 1;
+        auto r = get(proxy);
+        EXPECT_EQ(r, fewer == 0 ? "200 a" : "200 b");
+    }
+    a.released = true;
+    b.released = true;
     for (auto& t : held) {
         t.join();
     }
@@ -147,6 +164,12 @@ TEST(HttpReverseProxyBalance_Tests, RandomReachesEveryBackend) {
 }
 
 TEST(HttpReverseProxyBalance_Tests, PassiveHealthAndRetry) {
+    // The cooldown on the module's clock, a manual one: the six GETs and the
+    // checks after them come with no time passed however slow the machine,
+    // and the clock moved past the cooldown ends it (on the real clock a
+    // loaded machine could pass 300 ms before the checks)
+    async::manual_clock clock;
+    clock.install();
     Named live("live");
     net::http::reverse_proxy::options o;
     o.max_fails = 1;
@@ -162,13 +185,48 @@ TEST(HttpReverseProxyBalance_Tests, PassiveHealthAndRetry) {
     EXPECT_FALSE(bs[0].healthy);
     EXPECT_TRUE(bs[1].healthy);
     EXPECT_EQ(bs[1].requests, 6u);
-    std::this_thread::sleep_for(350ms);   // the cooldown over: tried again (and failed again)
+    clock.advance(350ms);   // the cooldown over: tried again (and failed again)
     EXPECT_TRUE(p.backends()[0].healthy);
     for (int i : range(2)) {
         (void)i;
         EXPECT_EQ(get(proxy), "200 live");
     }
     EXPECT_EQ(p.backends()[0].failures, 2u);
+    clock.uninstall();
+}
+
+// fail_timeout of duration::max() (DESIGN 1091): a backend that failed
+// max_fails times in a row is down until the process ends (its point the
+// failure's time plus the timeout saturated at the end of int64_t). Before,
+// the sum overflowed into the past: the backend was never skipped, each
+// request tried it first (and failed: 6 failures in 6 GETs on acf57960c). On
+// the manual clock: a year later it is still down
+TEST(HttpReverseProxyBalance_Tests, AFailTimeoutOfMaxKeepsTheBackendDown) {
+    async::manual_clock clock;
+    clock.install();
+    Named live("live");
+    net::http::reverse_proxy::options o;
+    o.max_fails = 1;
+    o.fail_timeout = duration::max();
+    net::http::reverse_proxy p({dead_url(), live.ts.url()}, o);
+    net::http::test_server proxy(front(p));
+    for (int i : range(6)) {   // the dead one tried once, the GET retried on the live one, the dead one skipped after
+        (void)i;
+        EXPECT_EQ(get(proxy), "200 live");
+    }
+    auto bs = p.backends();
+    EXPECT_EQ(bs[0].failures, 1u);
+    EXPECT_FALSE(bs[0].healthy);
+    EXPECT_EQ(bs[1].requests, 6u);
+    clock.advance(std::chrono::hours(24 * 365));
+    EXPECT_FALSE(p.backends()[0].healthy);
+    for (int i : range(2)) {
+        (void)i;
+        EXPECT_EQ(get(proxy), "200 live");
+    }
+    EXPECT_EQ(p.backends()[0].failures, 1u);
+    EXPECT_EQ(p.backends()[1].requests, 8u);
+    clock.uninstall();
 }
 
 TEST(HttpReverseProxyBalance_Tests, MaxFailsInARow) {
@@ -248,30 +306,18 @@ TEST(HttpReverseProxyBalance_Tests, ActiveHealthChecks) {
     net::http::reverse_proxy::options o;
     o.health_path = "health";   // a slash added
     o.health_interval = 30ms;
-    o.health_timeout = 500ms;
+    o.health_timeout = 30s;   // a net for a check that never ends (RULES, tests under load), not a measure
     net::http::reverse_proxy p({a.ts.url(), b.ts.url()}, o);
     net::http::test_server proxy(front(p));
     b.health = 503;
-    for (int i : range(200)) {
-        (void)i;
-        if (!p.backends()[1].healthy) {
-            break;
-        }
-        std::this_thread::sleep_for(5ms);
-    }
+    (void)test_wait::eventually([&] { return !p.backends()[1].healthy; });   // 30 s a net, not a measure
     ASSERT_FALSE(p.backends()[1].healthy);
     for (int i : range(6)) {
         (void)i;
         EXPECT_EQ(get(proxy), "200 a");
     }
     b.health = 204;
-    for (int i : range(200)) {
-        (void)i;
-        if (p.backends()[1].healthy) {
-            break;
-        }
-        std::this_thread::sleep_for(5ms);
-    }
+    (void)test_wait::eventually([&] { return p.backends()[1].healthy; });   // 30 s a net, not a measure
     ASSERT_TRUE(p.backends()[1].healthy);
     std::set<std::string> seen;
     for (int i : range(4)) {
@@ -283,6 +329,56 @@ TEST(HttpReverseProxyBalance_Tests, ActiveHealthChecks) {
     a.health = 500;
     std::this_thread::sleep_for(100ms);
     EXPECT_TRUE(p.backends()[0].healthy);
+}
+
+// A proxy dropped without close() ends its health checks: the loop sleeps
+// between rounds holding the proxy's state by a weak pointer alone, so the
+// state is garbage once the program lets go of it, and the loop's next wake
+// finds it gone. A loop that kept its round in its own frame (a build
+// without optimization keeps every local of a coroutine there after its
+// scope ends: the walk over the backends, a word into the state) held the
+// state while it slept, found it alive at every wake and checked the
+// backends for good (DESIGN 938)
+TEST(HttpReverseProxyBalance_Tests, AProxyDroppedWithoutCloseEndsItsHealthChecks) {
+    auto live_states = [] {
+        size_t n = 0;
+        for (auto& s : collector::get_type_statistics()) {
+            if (!s.buffers && *s.type == typeid(net::http::detail::ProxyState)) {
+                n += s.live_objects;
+            }
+        }
+        return n;
+    };
+    Named a("a"), b("b");
+    collector::force_collect(true);
+    const size_t before = live_states();
+    // the proxy made, used and dropped in a frame of its own, so that this
+    // one keeps no word of it (RULES 7, counting objects)
+    off_frame([&] {
+        net::http::reverse_proxy::options o;
+        o.health_path = "health";
+        o.health_interval = 30ms;
+        o.health_timeout = 30s;   // a net for a check that never ends (RULES, tests under load), not a measure
+        net::http::reverse_proxy p({a.ts.url(), b.ts.url()}, o);
+        EXPECT_EQ(live_states(), before + 1);
+        // two rounds: the loop has walked the backends and slept again
+        // after a round (30 s a net, not a measure)
+        EXPECT_TRUE(test_wait::eventually([&] { return a.checks.load() >= 2 && b.checks.load() >= 2; }));
+    });
+    // gone at the first collection that finds the loop asleep (a round in
+    // progress holds the state), looked for in real time up to the hang net
+    // (30 s), not a measure
+    const bool gone = test_wait::eventually([&] {
+        collector::force_collect(true);
+        return live_states() == before;
+    });
+    EXPECT_TRUE(gone) << live_states() - before << " proxy state(s) alive after the proxy was dropped";
+    // no check after it: a round needs the state, so none was in progress
+    // when it went, and every check sent was answered (counted) before
+    const int seen_a = a.checks.load(), seen_b = b.checks.load();
+    std::this_thread::sleep_for(150ms);   // five intervals
+    EXPECT_EQ(a.checks.load(), seen_a);
+    EXPECT_EQ(b.checks.load(), seen_b);
 }
 
 TEST(HttpReverseProxyBalance_Tests, ManyBackendsTriedInTurn) {

@@ -3,7 +3,7 @@
 # sgcl::io::path
 
 ```cpp
-#include "sgcl/io/path.h"   // or "sgcl/io.h"
+#include <sgcl/io/path.h>   // or <sgcl/io.h>
 
 namespace sgcl::io::path {
     inline constexpr char separator = '/';
@@ -13,9 +13,14 @@ namespace sgcl::io::path {
 
 `io::path` is the lexical operations on paths, Go's `path/filepath`: the text of a path in the platform's form (`/`
 on POSIX) taken apart, joined and cleaned, the file system touched only where the name says so
-([abs](abs.md), [glob](glob.md)). A path is a [string](../../core/string/README.md): a string in (a literal makes
-one), a string out. Against `std::filesystem::path`, there is no path type to make and convert, and nothing here
-allocates one; against Go, the same names, [stem](stem.md) added.
+([abs](abs.md), [glob](glob.md)). A path is a [string](../../core/string/README.md): any text in, read as a
+[string_view](../../core/aliases.md) where it lies (a literal makes no string), a string out; [clean](clean.md),
+[abs](abs.md), [from_slash](from_slash.md) and [to_slash](to_slash.md) take a `const string&`, the string they may
+give back as it is. [base](base.md), [ext](ext.md) and [stem](stem.md) give a piece of the path, [split](split.md)
+two, a [string_slice](../../core/slice/README.md) of the argument's owner with no copy: each is the pair
+`f(const string&)` and `f(const string_slice&)`, any other text made a string once at the call, which the piece holds.
+Against `std::filesystem::path`, there is no path type to make and convert, and nothing here allocates one; against
+Go, the same names, [stem](stem.md) added.
 
 Text is UTF-8: [match](match.md) and [glob](glob.md) compare code points, so `?` is one character and
 `[α-ω]` a range of them. Invalid bytes are not rejected; on POSIX a path is bytes the system does not interpret.
@@ -66,7 +71,7 @@ Text is UTF-8: [match](match.md) and [glob](glob.md) compare code points, so `?`
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

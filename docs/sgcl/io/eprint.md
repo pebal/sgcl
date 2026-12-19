@@ -3,7 +3,7 @@
 # sgcl::io::eprint
 
 ```cpp
-#include "sgcl/io/print.h"   // or "sgcl/io.h"
+#include <sgcl/io/print.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
     template<class... A>
@@ -58,7 +58,7 @@ several calls may interleave with what other threads write between them.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

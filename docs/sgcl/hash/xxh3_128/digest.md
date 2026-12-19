@@ -7,7 +7,7 @@ array<byte, 16> digest() const noexcept;
 ```
 
 The same sixteen bytes as [value](value.md), the high half first: the form a function written over any hasher
-([req::hasher](../req/hasher.md)) takes.
+([family::hasher](../family/hasher.md)) takes.
 
 ## Parameters
 
@@ -28,9 +28,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/hash.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/hash.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

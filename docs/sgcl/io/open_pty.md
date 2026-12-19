@@ -3,7 +3,7 @@
 # sgcl::io::open_pty
 
 ```cpp
-#include "sgcl/io/pty.h"   // or "sgcl/io.h"
+#include <sgcl/io/pty.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
     expected<pty, error> open_pty(const terminal_size& size = {}) noexcept;
@@ -39,7 +39,7 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

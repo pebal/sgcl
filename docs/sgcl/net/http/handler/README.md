@@ -3,14 +3,14 @@
 # sgcl::net::http::handler
 
 ```cpp
-#include "sgcl/net/http/server.h"   // or "sgcl/net/http.h"
+#include <sgcl/net/http/server.h>   // or <sgcl/net/http.h>
 
 namespace sgcl::net::http {
     class handler;
 }
 ```
 
-**Requires [rooted](../../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../../core/box/README.md) outside a stack or a managed object.**
 
 A handler of either kind, its type erased: a plain function of `(request, response_writer)`, a function that returns
 `async::task<>`, or what a middleware's `wrap` made of one ([middleware](../middleware.md)). It is what a
@@ -42,9 +42,9 @@ call.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 

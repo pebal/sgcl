@@ -8,8 +8,8 @@
 // every size the last byte picks; and the rest, cut to the width, is
 // compressed (in memory and through the writer in pieces) and must come
 // back as it was.
-#include "sgcl/compress/compress.h"
-#include "tests/fuzz/input.h"
+#include <sgcl/compress/compress.h>
+#include <tests/fuzz/input.h>
 
 #include <cstring>
 #include <string>
@@ -19,12 +19,15 @@ namespace {
     using compress::lzw;
 
     struct pieces {
+    public:
+        using families = sgcl::families<io::family::reader>;
+
         const uint8_t* data;
         size_t size;
         size_t step;
         size_t at = 0;
 
-        expected<size_t, io::error> read(slice<std::byte> b) {
+        expected<size_t, io::error> read(span<std::byte> b) {
             size_t n = std::min({step, b.size(), size - at});
             std::memcpy(b.data(), data + at, n);
             at += n;
@@ -46,7 +49,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     size_t step = 1 + data[size - 1] % 13;
     ++data;
     --size;
-    slice<const std::byte> in(reinterpret_cast<const std::byte*>(data), size);
+    span<const std::byte> in(reinterpret_cast<const std::byte*>(data), size);
     auto whole = lzw::decompress(in, o, width, compress::limits{uint64_t(1) << 24});
     {
         lzw::reader r(pieces{data, size, step}, o, width);
@@ -80,14 +83,14 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     const sgcl_fuzz::exact masked(plain);
     slice<const std::byte> p = masked.bytes();
     auto c = lzw::compress(p, o, width);
-    auto back = lzw::decompress(slice<const std::byte>(c.data(), c.size()), o, width, compress::limits{UINT64_MAX});
+    auto back = lzw::decompress(span<const std::byte>(c.data(), c.size()), o, width, compress::limits{UINT64_MAX});
     if (!back || text(*back) != plain) {
         __builtin_trap();
     }
     io::buffer sink;
     lzw::writer w(sink, o, width);
     for (size_t i = 0; i < plain.size(); i += step) {
-        if (!w.write(slice<const std::byte>(p.data() + i, std::min(step, plain.size() - i)))) {
+        if (!w.write(span<const std::byte>(p.data() + i, std::min(step, plain.size() - i)))) {
             __builtin_trap();
         }
     }

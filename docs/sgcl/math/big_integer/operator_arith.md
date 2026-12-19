@@ -121,14 +121,15 @@ it is undefined.
 
 ## Notes
 
-A result is written in place when nothing else has the value: the result of an operation not copied since —
-`sum` in `sum += x`, `f` in `f *= k` — has its object of limbs to itself, and `+=`, `-=`, and `*=` by a value
-within `int64_t` (13–15) write into it while it has room, as Go's `z.Add(z, x)` does, without Go's receiver in
-the API. A carry past the room moves the value to an object of the next size class. A copy, or a negation (6),
-which shares the limbs, marks the object shared, with one atomic write the first time, and from then on both
-values allocate their results as any value does; a move hands the object on. Nothing of this shows but in the
-time: a copy never changes with the value it was taken from, and `a += b` means `a = a + b`. Every other result
-past `int64_t` is a new managed object of limbs, one per operation, from a pool of its size class.
+A result is written in place when nothing else has the value: the result of an operation not copied since — `sum` in
+`sum += x`, `f` in `f *= k` — has its object of limbs to itself, and `+=`, `-=`, and `*=` by a value within `int64_t`
+(13–15) write into it while it has room, as Go's `z.Add(z, x)` does, without Go's receiver in the API. A carry past
+the room moves the value to an object of the next size class. A copy, or a negation (6), which shares the limbs,
+marks the object shared, with one atomic write the first time, and from then on both values allocate their results as
+any value does; a move hands the object on, and the value moved from is zero, as a default-constructed `big_integer`,
+whatever it held. Nothing of this shows but in the time: a copy never changes with the value it was taken from, and
+`a += b` means `a = a + b`. Every other result past `int64_t` is a new managed object of limbs, one per operation,
+from a pool of its size class.
 
 The loops over limbs are C++ without assembler: the sums eight and sixteen limbs a step, the carry kept in the
 processor's flags through the step (the compiler's add-with-carry builtins); the products of a number by one limb
@@ -140,9 +141,9 @@ The times against Go's `math/big` are in [benchmarks](../benchmarks.md#big_integ
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 #include <cstdint>
 
 using namespace sgcl;

@@ -3,7 +3,7 @@
 # sgcl::crypto::hotp::generate
 
 ```cpp
-static string generate(const slice<const byte>& secret, uint64_t counter, const otp_options& o = {});
+static string generate(span<const byte> secret, uint64_t counter, const otp_options& o = {});
 ```
 
 The HOTP code of `counter` under `secret`: the HMAC of the counter as 8 bytes big-endian, truncated at the offset its
@@ -13,7 +13,7 @@ last byte gives to 31 bits, modulo 10^`digits`, written with its leading zeros.
 
 | Parameter | Description |
 |---|---|
-| `secret` | the shared secret, bytes or text |
+| `secret` | the shared secret, bytes (a text through `as_span()`) |
 | `counter` | the counter |
 | `o` | the algorithm and the digits ([otp_options](../otp_options.md)) |
 
@@ -32,14 +32,15 @@ Constant: one HMAC.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    println("{}", crypto::hotp::generate("12345678901234567890", 1));
-    println("{}", crypto::hotp::generate("12345678901234567890", 1, {.digits = 8}));
+    println("{}", crypto::hotp::generate(crypto::secret_text("12345678901234567890").as_span(), 1));
+    println("{}", crypto::hotp::generate(crypto::secret_text("12345678901234567890").as_span(), 1,
+                                         {.digits = 8}));
 }
 ```
 

@@ -3,14 +3,18 @@
 # sgcl::encoding::xml::erase
 
 ```cpp
-xml erase(const string& name) const;
+xml erase(string_view name) const;                              // (1)
+xml erase(std::same_as<std::nullptr_t> auto) const = delete;    // (2)
 ```
 
 A new version of this element without the attribute `name`, matched as written. When the element has no such
 attribute, the element itself is returned. Erasing a declaration, `xmlns` or `xmlns:p`, takes its namespace from
 the element whose name has that prefix and from the attributes of the prefix `p`: they are in no namespace then, as
-far as the element tells. The node itself never changes; the new node copies the arrays of
-attributes and children, and shares the children.
+far as the element tells. The node itself never changes; the new node has a new array of
+attributes and shares the array of children.
+
+2. Deleted: `nullptr` does not compile, which would otherwise reach the key's view: the keys are text, and a null
+   pointer is none.
 
 ## Parameters
 
@@ -24,7 +28,7 @@ The element without the attribute.
 
 ## Complexity
 
-Linear in the number of attributes and children of the element.
+Linear in the number of attributes of the element.
 
 ## Exceptions
 
@@ -33,8 +37,8 @@ Linear in the number of attributes and children of the element.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

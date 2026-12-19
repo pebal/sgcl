@@ -3,7 +3,7 @@
 # sgcl::crypto::x509::certificate_pool::from_pem
 
 ```cpp
-static certificate_pool from_pem(const string& text) noexcept;
+static certificate_pool from_pem(string_view text) noexcept;
 ```
 
 Makes a pool of every `CERTIFICATE` block of a PEM text that parses, as Go's `AppendCertsFromPEM`: blocks of other
@@ -31,8 +31,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

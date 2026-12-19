@@ -3,7 +3,7 @@
 # sgcl::txt::diff_edit
 
 ```cpp
-#include "sgcl/txt/diff.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/diff.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     struct diff_edit {
@@ -30,8 +30,8 @@ empty old range and a `remove` an empty new one, and no two edits in a row are o
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

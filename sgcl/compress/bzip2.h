@@ -5,23 +5,42 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "detail/bzip2.h"
-#include "detail/bzip2_encode.h"
-#include "detail/codec_stream.h"
-#include "detail/stream.h"
-#include "../io/detail/bytes.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/compress/family.h>
+#include <sgcl/compress/detail/bzip2_encode.h>
+#include <sgcl/compress/detail/codec_stream.h>
+#include <sgcl/compress/limits.h>
+#include <sgcl/compress/mixin/compressor.h>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/core/family.h>
+#include <sgcl/core/vector.h>
+#include <sgcl/io/detail/bind.h>
+#include <sgcl/io/reader.h>
+#include <sgcl/io/writer.h>
 
 #include <stdexcept>
 
-namespace sgcl::compress {
+namespace sgcl::inline v1::compress::detail {
+    // Bzip2Decoder as CodecReader's decoder (src/compress/bzip2.cpp)
+    struct Bzip2StreamDecoder;
+}
+
+namespace sgcl::inline v1::compress {
     // bzip2 1.0 (.bz2 files, .tar.bz2): the data in blocks of up to 900 KB,
     // each sorted by the Burrows-Wheeler transform and coded with Huffman
     // codes, both ways. Streams one after another (cat a.bz2 b.bz2, and what
     // pbzip2 writes) are read as one; data after the last that is not
     // another stream is an error. Randomised blocks, which bzip2 stopped
     // writing in 0.9.5, are errc::unsupported, as Go refuses them.
-    class bzip2 {
+    class bzip2
+    : public mixin::compressor<bzip2> {
     public:
+        using families = sgcl::families<family::compressor>;
+
         using error = compress::error;
 
         // The block size in 100 KB, as `bzip2 -1` .. `-9`: an int converts
@@ -62,264 +81,45 @@ namespace sgcl::compress {
         class reader;
 
         // One stream of blocks of the level's size
-        SGCL_INLINE_HOT static vector<byte> compress(const slice<const byte>& data) noexcept {
-            return compress(data, options{});
-        }
+        SGCL_API static vector<byte> compress(span<const byte> data) noexcept;
 
-        static vector<byte> compress(const slice<const byte>& data, const options& o) noexcept {
-            detail::LentOutput lent;   // the thread's room, kept from call to call
-            std::vector<uint8_t>& out = lent.out();
-            out.reserve(data.size() / 3 + 64);
-            auto e = std::make_unique<detail::Bzip2Encoder>(o);
-            e->write(detail::bytes(data), data.size(), out);
-            e->finish(out);
-            return detail::to_vector(out.data(), out.size());
-        }
+        SGCL_API static vector<byte> compress(span<const byte> data, const options& o) noexcept;
 
-        SGCL_INLINE_HOT static vector<byte> compress(const string& text) noexcept {
-            return compress(io::detail::bytes_of(text), options{});
-        }
-
-        SGCL_INLINE_HOT static vector<byte> compress(const string& text, const options& o) noexcept {
-            return compress(io::detail::bytes_of(text), o);
-        }
-
-        // A literal, a character array, a std::string_view: the text's
-        // bytes as the string's overload takes them
-        template<sgcl::detail::TextArgument T>
-        SGCL_INLINE_HOT static vector<byte> compress(const T& text) noexcept {
-            return compress(slice<const byte>(text), options{});
-        }
-
-        template<sgcl::detail::TextArgument T>
-        SGCL_INLINE_HOT static vector<byte> compress(const T& text, const options& o) noexcept {
-            return compress(slice<const byte>(text), o);
-        }
+        // Text — a string, a text slice, a std::string, a literal, a
+        // std::string_view: the provider's compress(string_view) and its
+        // form with the options (mixin/compressor.h), the text's bytes
+        // where they lie
+        using compressor::compress;
 
         // Every stream, one after another, up to the limit
-        SGCL_INLINE_HOT static expected<vector<byte>, error> decompress(const slice<const byte>& data) noexcept {
-            return decompress(data, limits{});
-        }
+        SGCL_API static expected<vector<byte>, error> decompress(span<const byte> data) noexcept;
 
-        static expected<vector<byte>, error> decompress(const slice<const byte>& data, const limits& l) noexcept {
-            const uint8_t* p = detail::bytes(data);
-            const uint8_t* end = p + data.size();
-            auto d = std::make_unique<detail::Bzip2Decoder>();
-            d->reset();
-            // one byte past the limit: a block whose last symbols make
-            // nothing more must not be taken for more than the limit
-            uint64_t ceiling = l.max_size == UINT64_MAX ? UINT64_MAX : l.max_size + 1;
-            size_t capacity = size_t(std::min<uint64_t>(std::max<uint64_t>(uint64_t(data.size()) * 6, 1 << 16), ceiling));
-            std::unique_ptr<uint8_t[]> out(new uint8_t[capacity]);
-            size_t total = 0;
-            for (;;) {
-                auto st = d->decode(p, end, true, out.get(), total, capacity);
-                if (st == detail::Bzip2Status::done) {
-                    break;
-                }
-                if (st == detail::Bzip2Status::failed) {
-                    return unexpected<error>(error(d->error, d->offset(), string(d->error_text)));
-                }
-                if (capacity >= ceiling) {
-                    return unexpected<error>(error(errc::too_large, d->offset(), "bzip2: decompressed data past the limit"));
-                }
-                size_t grown = size_t(std::min<uint64_t>({uint64_t(capacity) * 2, ceiling, uint64_t(SIZE_MAX)}));
-                std::unique_ptr<uint8_t[]> bigger(new uint8_t[grown]);
-                sgcl::detail::copy_bytes(bigger.get(), out.get(), total);
-                out = std::move(bigger);
-                capacity = grown;
-            }
-            if (total > l.max_size) {
-                return unexpected<error>(error(errc::too_large, d->offset(), "bzip2: decompressed data past the limit"));
-            }
-            return detail::to_vector(out.get(), total);
-        }
+        SGCL_API static expected<vector<byte>, error> decompress(span<const byte> data, const limits& l) noexcept;
     };
 
     // What the data read from in decompresses to, every stream of it. It
-    // reads its input 64 KB at a time, so it may read past the end of the
-    // bzip2 data. A block comes out only when the whole of it has been
-    // read (the transform needs all of it): a stream's first bytes wait
-    // for up to 900 KB of the data. A read decodes into the caller's
-    // buffer directly; the task's form does it in portions of 64 KB with
-    // a yield between them. A failure is the error of the read that
-    // reaches it and of every read after, last_error() the whole of it.
+    // reads its input up to 32 KB at a time (1 KB first, then 8 KB and 32 KB
+    // after reads that fill it), so it may read past the end of the bzip2 data.
+    // A block comes out only when the whole of it has been read (the
+    // transform needs all of it): a stream's first bytes wait for up to 900
+    // KB of the data. A read decodes into the caller's buffer directly; the
+    // task's form does it in portions of 64 KB with a yield between them. A
+    // failure is the error of the read that reaches it and of every read
+    // after, last_error() the whole of it. A handle of one word (DESIGN
+    // 872): a copy is the same reader, a moved-from reader the same reader;
+    // a default-constructed one is empty
     class bzip2::reader final
-    : public io::mixin::reader<bzip2::reader> {
+    : public detail::CodecReader<bzip2::reader, detail::Bzip2StreamDecoder, detail::NoOptions> {
     public:
-    private:
-        static constexpr size_t InputBytes = size_t(64) << 10;
-        static constexpr size_t ManagedInputBytes = size_t(32) << 10;   // a task's: the largest block of whole pages
-        static constexpr size_t Portion = size_t(64) << 10;
+        using families = sgcl::families<family::stream_reader>;
 
-    public:
+        using CodecReader::CodecReader;
 
-        SGCL_INLINE_HOT explicit reader(const io::reader& in) noexcept
-        : _in(in)
-        , _decoder(std::make_unique<detail::Bzip2Decoder>())
-        , _input(InputBytes) {
-            _decoder->reset();
+        reader() noexcept = default;
+
+        SGCL_INLINE_HOT explicit reader(const io::reader& in)
+        : CodecReader(in, detail::NoOptions{}, limits{}) {
         }
-
-        reader(const reader&) = delete;
-        reader& operator=(const reader&) = delete;
-
-        // The other left without a stream, its decoder and its input gone
-        // with the move: its reads give io::errc::closed, its close closes
-        // nothing, and a reset gives it a new stream
-        SGCL_INLINE_HOT reader(reader&& o) noexcept
-        : _in(std::move(o._in))
-        , _decoder(std::move(o._decoder))
-        , _input(std::move(o._input))
-        , _in_begin(o._in_begin)
-        , _in_end(o._in_end)
-        , _source_ended(o._source_ended)
-        , _ended(o._ended)
-        , _error(std::move(o._error)) {
-            o._in = io::reader();
-            o._input = detail::InputBuffer<ManagedInputBytes>(InputBytes);
-            o._in_begin = o._in_end = 0;
-            o._ended = true;
-            o._error = detail::moved_from_error("bzip2");
-        }
-
-        SGCL_INLINE_HOT reader& operator=(reader&& o) noexcept {
-            return detail::move_into(*this, std::move(o));
-        }
-
-        expected<size_t, io::error> read(const slice<byte>& out) {
-            size_t pos = 0;
-            for (;;) {
-                if (_error) {
-                    if (pos) {
-                        return pos;
-                    }
-                    return io::detail::fail(detail::to_io_error(*_error, "bzip2"));
-                }
-                if (_ended || pos == out.size()) {
-                    return pos;
-                }
-                if (_step(out, pos, out.size())) {
-                    if (pos) {
-                        return pos;
-                    }
-                    if (auto e = _fill()) {
-                        return io::detail::fail(*e);
-                    }
-                }
-            }
-        }
-
-        async::task<expected<size_t, io::error>> async_read(slice<byte> out) noexcept {
-            size_t pos = 0;
-            for (;;) {
-                if (_error) {
-                    if (pos) {
-                        co_return pos;
-                    }
-                    co_return io::detail::fail(detail::to_io_error(*_error, "bzip2"));
-                }
-                if (_ended || pos == out.size()) {
-                    co_return pos;
-                }
-                size_t before = pos;
-                if (_step(out, pos, std::min(out.size(), pos + Portion))) {
-                    if (pos) {
-                        co_return pos;
-                    }
-                    if (auto e = co_await _async_fill()) {
-                        co_return io::detail::fail(*e);
-                    }
-                } else if (pos != before && pos != out.size()) {
-                    // a portion made: the worker's other tasks before the next
-                    co_await async::yield();
-                }
-            }
-        }
-
-        // Closes in, as buffered_reader's close does
-        SGCL_INLINE_HOT expected<void, io::error> close() {
-            return _in.close();
-        }
-
-        SGCL_INLINE_HOT async::task<expected<void, io::error>> async_close() noexcept {
-            return _in.async_close();
-        }
-
-        SGCL_INLINE_HOT const optional<error>& last_error() const noexcept {
-            return _error;
-        }
-
-        // A new stream from in: the decoder's memory kept
-        void reset(const io::reader& in) noexcept {
-            _in = in;
-            if (!_decoder) {
-                _decoder = std::make_unique<detail::Bzip2Decoder>();   // moved from: the decoder went with the move
-            }
-            _decoder->reset();
-            _in_begin = _in_end = 0;
-            _source_ended = false;
-            _ended = false;
-            _error = nullopt;
-        }
-
-    private:
-        // Decodes what the input holds into out[pos, cap); true when it
-        // needs more input
-        bool _step(const slice<byte>& out, size_t& pos, size_t cap) noexcept {
-            const uint8_t* p = _input.data() + _in_begin;
-            auto st = _decoder->decode(p, _input.data() + _in_end, _source_ended, reinterpret_cast<uint8_t*>(out.data()), pos, cap);
-            _in_begin = size_t(p - _input.data());
-            switch (st) {
-                case detail::Bzip2Status::done:
-                    _ended = true;
-                    return false;
-                case detail::Bzip2Status::failed:
-                    _error = error(_decoder->error, _decoder->offset(), string(_decoder->error_text));
-                    return false;
-                case detail::Bzip2Status::need_room:
-                    return false;
-                case detail::Bzip2Status::need_input:
-                    break;
-            }
-            return true;
-        }
-
-        // The decoder takes every byte it is given, so the buffer is
-        // empty when it asks for more
-        SGCL_INLINE_HOT optional<io::error> _fill() {
-            _in_begin = _in_end = 0;
-            auto r = _in.read(_input.room(0, _input.size()));
-            return _took(r);
-        }
-
-        async::task<optional<io::error>> _async_fill() noexcept {
-            _in_begin = _in_end = 0;
-            _input.to_managed(0);   // the read may run on the pool: into a managed block of 32 KB, which the slice holds
-            auto r = co_await _in.async_read(_input.room(0, _input.size()));
-            co_return _took(r);
-        }
-
-        SGCL_INLINE_HOT optional<io::error> _took(const expected<size_t, io::error>& r) noexcept {
-            if (!r) {
-                _error = error(r.error(), _decoder->offset());
-                return r.error();
-            }
-            if (*r == 0) {
-                _source_ended = true;
-            }
-            _in_end = *r;
-            return nullopt;
-        }
-
-        io::reader _in;
-        std::unique_ptr<detail::Bzip2Decoder> _decoder;
-        detail::InputBuffer<ManagedInputBytes> _input;   // plain until a task's first read, managed from then on (detail/block.h)
-        size_t _in_begin = 0;     // the input not yet taken: [_in_begin, _in_end)
-        size_t _in_end = 0;
-        bool _source_ended = false;
-        bool _ended = false;
-        optional<error> _error;
     };
 
     // What is written, compressed into out as a bzip2 stream, a block of the
@@ -331,20 +131,57 @@ namespace sgcl::compress {
     // checked once, at the close, which writes the last block and the end of
     // the stream and leaves out open.
     class bzip2::writer final
-    : public detail::CodecWriter<detail::Bzip2Encoder, bzip2::options> {
+    : public detail::CodecWriter<bzip2::writer, detail::Bzip2Encoder, bzip2::options> {
     public:
-        writer(writer&&) noexcept = default;   // the other left closed (detail/codec_stream.h)
+        using families = sgcl::families<family::stream_writer>;
 
-        SGCL_INLINE_HOT writer& operator=(writer&& o) noexcept {
-            return detail::move_into(*this, std::move(o));
-        }
+        using CodecWriter::CodecWriter;
 
-        SGCL_INLINE_HOT explicit writer(const io::writer& out) noexcept
+        writer() noexcept = default;
+
+        SGCL_INLINE_HOT explicit writer(const io::writer& out)
         : CodecWriter(out, options{}) {
         }
 
-        SGCL_INLINE_HOT writer(const io::writer& out, const options& o) noexcept
+        SGCL_INLINE_HOT writer(const io::writer& out, const options& o)
         : CodecWriter(out, o) {
         }
     };
 }
+
+// The streams are handles: a stream made of one binds its state (io/detail/bind.h)
+namespace sgcl::inline v1::io::detail {
+    template<>
+    inline constexpr bool IsStreamHandle<compress::bzip2::reader> = true;
+
+    template<>
+    struct EmptyHandle<compress::bzip2::reader> {
+        static constexpr const char* name = "compress::bzip2::reader";
+    };
+
+    template<>
+    SGCL_API const ReaderTable& reader_table<compress::detail::CodecReaderState<compress::detail::Bzip2StreamDecoder, compress::detail::NoOptions>>() noexcept;
+
+    template<>
+    inline constexpr bool IsStreamHandle<compress::bzip2::writer> = true;
+
+    template<>
+    struct EmptyHandle<compress::bzip2::writer> {
+        static constexpr const char* name = "compress::bzip2::writer";
+    };
+
+    // the states' tables, made by the library where the states are complete (src/compress/bzip2.cpp)
+    template<>
+    SGCL_API const WriterTable& writer_table<compress::detail::CodecWriterState<compress::detail::Bzip2Encoder, compress::bzip2::options>>() noexcept;
+}
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::compress::bzip2::reader) == 8);
+    static_assert(alignof(sgcl::compress::bzip2::reader) == 8);
+    static_assert(sizeof(sgcl::compress::bzip2::writer) == 8);
+    static_assert(alignof(sgcl::compress::bzip2::writer) == 8);
+}
+#endif
+// ABI layout end

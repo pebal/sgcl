@@ -3,14 +3,14 @@
 # sgcl::slog::attrs
 
 ```cpp
-#include "sgcl/slog/record.h"   // or "sgcl/slog.h"
+#include <sgcl/slog/record.h>   // or <sgcl/slog.h>
 
 namespace sgcl::slog {
     class attrs;
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::slog::attrs` is the attributes of a group, in order, as a range of [attr](../attr/README.md): what
 [value::as_group](../value/as_group.md) returns, slog's `[]Attr` of `Value.Group`. A [record](../record/README.md) walks its
@@ -59,8 +59,8 @@ place a logger's [group](../logger/group.md) left for them, so a walk goes throu
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/slog.h"
+#include <sgcl/io.h>
+#include <sgcl/slog.h>
 
 using namespace sgcl;
 

@@ -3,17 +3,22 @@
 # sgcl::encoding::json::builder
 
 ```cpp
-#include "sgcl/encoding/json.h"   // or "sgcl/encoding.h"
+#include <sgcl/encoding/json.h>   // or <sgcl/encoding.h>
 
 namespace sgcl::encoding {
     class json {
     public:
         class builder;
     };
+
+    class json::builder {
+    public:
+        using families = sgcl::families<encoding::family::builder>;
+    };
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::encoding::json::builder` makes an array or an object in a loop without copying it at every step:
 [push_back](push_back.md) gathers the elements of an array, [set](set.md) the members of
@@ -62,9 +67,9 @@ one member at a time, with conditions between.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -94,4 +99,5 @@ Output:
 
 - [array](../json/array.md), [object](../json/object.md): a value written out at once
 - [writer](../json-writer/README.md): JSON written into a stream without a value at all
+- [family::builder](../family/builder.md): the family it declares
 - [sgcl::encoding::json](../json/README.md)

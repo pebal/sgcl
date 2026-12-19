@@ -11,7 +11,8 @@
 // (Scheduler_Tests.StopAndStartAgain), the number of workers changed at
 // run time (Scheduler_Tests.SetWorkersAtRunTime), the pool stopped and
 // started again (Blocking_Tests.StoppedAndRestarted).
-#include "tests/types.h"
+#include <tests/types.h>
+#include <tests/common/eventually.h>
 
 #include <algorithm>
 #include <atomic>
@@ -122,7 +123,7 @@ TEST(SchedulerBoundary_Tests, TheBlockingPoolAtItsEnds) {
         for (int i = 0; i < 3; ++i) {
             EXPECT_EQ(sgcl::async::spawn_blocking([i] { return i; }).wait(), i);
         }
-        auto end = std::chrono::steady_clock::now() + 5s;
+        auto end = std::chrono::steady_clock::now() + test_wait::hang_net();
         while (sgcl::async::blocking_pool::get_statistics().threads != 0 && std::chrono::steady_clock::now() < end) {
             std::this_thread::sleep_for(1ms);                 // the thread gone at once
         }

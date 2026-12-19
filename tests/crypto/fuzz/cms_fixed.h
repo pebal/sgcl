@@ -10,15 +10,17 @@
 // every run.
 #pragma once
 
-#include "sgcl/crypto/cms.h"
-#include "sgcl/crypto/smime.h"
+#include <tests/expected_access.h>
+#include <tests/common/text_bytes.h>
+#include <sgcl/crypto/cms.h>
+#include <sgcl/crypto/smime.h>
 
 namespace cms_fuzz {
     using namespace sgcl;
     namespace x509 = sgcl::crypto::x509;
 
     struct Fixed {
-        crypto::p256::private_key key = crypto::p256::private_key::from_bytes(slice<const byte>("a fixed P-256 scalar of 32 bytes")).value();
+        crypto::p256::private_key key = crypto::p256::private_key::from_bytes(text_bytes("a fixed P-256 scalar of 32 bytes")).value();
         x509::certificate cert = make(key);
         x509::certificate_pool roots;
 
@@ -33,7 +35,7 @@ namespace cms_fuzz {
             t.not_before = time::datetime::from_unix(1700000000, time::zone::utc());
             t.not_after = time::datetime::from_unix(4000000000, time::zone::utc());
             t.ext_key_usages = {x509::ext_key_usage::email_protection};
-            return x509::create_certificate(t, key);
+            return value_of(x509::create_certificate(t, key));
         }
 
         crypto::cms::verify_options options() const {

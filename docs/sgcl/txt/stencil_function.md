@@ -3,18 +3,19 @@
 # sgcl::txt::stencil_function
 
 ```cpp
-#include "sgcl/txt/stencil.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/stencil.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
-    using stencil_function = function<value(const value&, slice<const value>)>;
+    using stencil_function = function<value(const value&, span<const value>)>;
 }
 ```
 
-**Requires [rooted](../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../core/box/README.md) outside a stack or a managed object.**
 
 A function of the pipeline of a [stencil](stencil/README.md): `{{ name | upper }}`, `{{ n | default 0 }}`. What comes down
 the pipe is the first argument, and whatever was written after the name is the second — literals and paths both,
-already worked out, at most eight. A function answers a [value](value/README.md), so functions compose and one may hand a
+already worked out, at most eight, as a `span` of values the render holds for the call: a function that keeps one
+copies it. A function answers a [value](value/README.md), so functions compose and one may hand a
 list to the next. It is a [function](../core/function/README.md) of the library, so a lambda converts to it; it is named in
 a table of [stencil_functions](stencil_functions/README.md), which [parse](stencil/parse.md) resolves every name against.
 
@@ -32,15 +33,15 @@ a table of [stencil_functions](stencil_functions/README.md), which [parse](stenc
 A function that counts its calls, which a pure function must not do, shows when a field is written again:
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 
 int main() {
     int calls = 0;
     txt::stencil_functions table;
-    table.add("counted", [&](const txt::value& v, slice<const txt::value>) {
+    table.add("counted", [&](const txt::value& v, span<const txt::value>) {
         ++calls;
         return v;
     });

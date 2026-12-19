@@ -22,6 +22,23 @@ def read_ptr(valobj, addr):
     return v if err.Success() else None
 
 
+# The block the collector's walk puts on a weak cell's word from the
+# moment it found the target unreachable until the cycle's marking has
+# settled (sgcl/core/detail/weak_cell.h: WeakBlocked, bit 63): the word
+# is the address with it
+WEAK_BLOCK = 1 << 63
+# The expiry bit (weak_cell.h: WeakExpired, bit 62): the object is gone,
+# the address bits are kept to be compared and name nothing
+WEAK_EXPIRED = 1 << 62
+
+
+def read_weak_target(valobj, cell):
+    word = read_ptr(valobj, cell)
+    if word is None or word & WEAK_EXPIRED:
+        return None
+    return word & ~WEAK_BLOCK
+
+
 def read_u8(valobj, addr):
     err = lldb.SBError()
     v = valobj.GetProcess().ReadUnsignedFromMemory(addr, 1, err)
@@ -106,15 +123,18 @@ def state_of(valobj, object_addr):
         globals_ = target.FindFirstGlobalVariable("sgcl::detail::Heap::globals")
         if not globals_.IsValid():
             return None
+        # the fields are std::atomic words: read from their addresses
         base = globals_.GetChildMemberWithName("base")
         table = globals_.GetChildMemberWithName("biased_table")
-        if not base.IsValid() or not table.IsValid():
+        size = globals_.GetChildMemberWithName("size")
+        if not base.IsValid() or not table.IsValid() or not size.IsValid():
             return None
-        base = base.GetValueAsUnsigned(0)
-        size = globals_.GetChildMemberWithName("size").GetValueAsUnsigned(0)
-        if object_addr - base >= size:
+        base = read_ptr(valobj, base.GetLoadAddress())
+        table = read_ptr(valobj, table.GetLoadAddress())
+        size = read_ptr(valobj, size.GetLoadAddress())
+        if base is None or table is None or size is None or not (base <= object_addr < base + size):
             return None
-        page = read_ptr(valobj, table.GetValueAsUnsigned(0) + (object_addr >> 16) * 8)
+        page = read_ptr(valobj, table + (object_addr >> 16) * 8)
         if not page:
             return None
         page_type = target.FindFirstType("sgcl::detail::Page")
@@ -220,7 +240,7 @@ class WeakChildren(PointerChildren):
     def update(self):
         self.object = None
         cell = (word_of(member(self.valobj, "_cell")))
-        target = read_ptr(self.valobj, cell) if cell else None
+        target = read_weak_target(self.valobj, cell) if cell else None
         pointee = template_type(self.valobj, 0)
         if target and pointee.IsValid() and pointee.GetByteSize() > 0 and pointee.GetName() != "void":
             self.object = self.valobj.CreateValueFromAddress("object", target, pointee)
@@ -230,15 +250,13 @@ def weak_ptr_summary(valobj, internal_dict):
     cell = (word_of(member(valobj, "_cell")))
     if not cell:
         return "expired (no cell)"
-    target = read_ptr(valobj, cell)          # WeakCell: target, then flags
-    flags = read_u32(valobj, cell + 8)
+    word = read_ptr(valobj, cell)  # WeakCell: the word alone
+    if word is not None and word & WEAK_EXPIRED:
+        return "expired (was 0x%x)" % (word & ~(WEAK_BLOCK | WEAK_EXPIRED))
+    target = read_weak_target(valobj, cell)
     if not target:
         return "expired"
-    text = "0x%x" % target
-    if flags:
-        names = [n for b, n in ((1, "watched"), (2, "expired"), (4, "drained")) if flags & b]
-        text += " (" + ", ".join(names) + ")"
-    return text
+    return "0x%x" % target
 
 
 # --- containers -------------------------------------------------------------
@@ -503,7 +521,7 @@ class HashChildren:
             return
         self.offset = slot_offset(self.valobj, 16, self.elem)   # next, hash
         size = member_u64(self.valobj, "_size")
-        before = (word_of(member(self.valobj, "_before_begin")))
+        before = (word_of(member(self.valobj, "_chain_head")))
         if not before or not size:
             return
         node = read_ptr(self.valobj, before)

@@ -3,7 +3,7 @@
 # sgcl::net::http::test_server
 
 ```cpp
-#include "sgcl/net/http/test.h"   // or "sgcl/net/http.h"
+#include <sgcl/net/http/test.h>   // or <sgcl/net/http.h>
 
 namespace sgcl::net::http {
     class test_server {
@@ -13,7 +13,7 @@ namespace sgcl::net::http {
 }
 ```
 
-**Requires [rooted](../../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../../core/box/README.md) outside a stack or a managed object.**
 
 `net::http::test_server` is a [server](../server/README.md) on a port of the loopback, started in one line for a
 test, Go's `httptest.Server`: a handler (or the routes of a server the program made) served at once on
@@ -31,13 +31,26 @@ copied. [close](close.md) is the close that also waits for the handlers.
 
 - The constructor listens and starts serving; it does not wait, so it may run on a worker. A failure to listen
   throws `std::system_error`.
+- The routes are given to the constructor, a handler or a server's routes, and fixed there: a
+  [route](../server/route.md), [use](../server/use.md) or [not_found](../server/not_found.md) through
+  [server](server.md), or on the server the routes came from, throws `std::logic_error`.
 - The destructor closes at once, without waiting: the listener and every connection closed, every request's
   [stop](../request/stop.md) stopped. [close](close.md) does the same and then waits for the handlers to end;
   it blocks the thread, and a task writes `co_await ts.async_close()`.
+- A server held by a managed object that becomes garbage unclosed, or by the frame of an abandoned task
+  ([frame_ptr](../../../core/frame_ptr/README.md)), is closed by the sweep that collects it: the listener and every
+  connection closed, every request's [stop](../request/stop.md) stopped. Its port refuses connections from then on.
+  The sweep leaves the client's idle connections alone: the client's pool makes managed memory under its lock, which
+  no destructor the sweep runs may take. A copy of [client](client.md) the program still holds keeps them, finds each
+  one ended at its next use, closes it and dials anew, as for any connection a server ended while it was idle
+  ([the pool](../client/README.md#rules)), or closes them all by
+  [close_idle_connections](../client/close_idle_connections.md); a client nobody holds any more takes its
+  connections with it.
 - A moved-from server has no URL and its [close](close.md) does nothing; its [client](client.md),
   [server](server.md), [certificate](certificate.md) and [requests](requests.md) throw `invalid_argument`.
 - [client](client.md) is the same client each time, its pool shared by the copies; any URL may be asked through
-  it. Its idle connections are closed with the server.
+  it. Its idle connections are closed with the server by [close](close.md) and by the destructor on a thread of the
+  program; a server the sweep closes leaves them, as above.
 
 ## Member types
 
@@ -74,8 +87,8 @@ copied. [close](close.md) is the close that also waits for the handlers.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 

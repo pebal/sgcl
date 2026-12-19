@@ -3,15 +3,19 @@
 # sgcl::ordered_set\<Key, Hash, KeyEqual\>::reserve
 
 ```cpp
-void reserve(size_type count) noexcept;
+void reserve(size_type count);
 ```
 
 Makes room for `count` elements: `rehash(count / max_load_factor())`, rounded up, so that `count` elements are
 inserted with no growth on the way. As [rehash](rehash.md), it may shrink the table, never below what the
 elements there need, and it does not touch the order.
 
-A `count` whose buckets the managed heap cannot give, up to `SIZE_MAX`, ends the program as any refused managed
-allocation does ([collector](../collector/README.md#the-memory-limit)), as [rehash](rehash.md) of their number does.
+A `count` whose buckets would pass [max_bucket_count()](max_bucket_count.md), `count / max_load_factor()` above 2^59,
+throws `length_error`, checked on entry with the set unchanged; it is decided in integers, as
+`count > max_bucket_count() * max_load_factor()`, a product a `double` holds exactly (a power of two times a
+`float`), so a count one past the limit is refused, never rounded down into it. Within the limit, buckets the managed
+heap cannot give end the program as any refused managed allocation does
+([collector](../collector/README.md#the-memory-limit)), as [rehash](rehash.md) of their number does.
 
 ## Parameters
 
@@ -29,7 +33,7 @@ Linear in `size()` and in the new number of buckets.
 
 ## Exceptions
 
-None.
+`length_error` when the buckets for `count` elements would pass `max_bucket_count()`; the set is unchanged.
 
 ## Notes
 
@@ -40,8 +44,8 @@ mask of the old array; the other iterators stay valid.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

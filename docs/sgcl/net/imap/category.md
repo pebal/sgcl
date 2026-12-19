@@ -3,7 +3,7 @@
 # sgcl::net::imap::category
 
 ```cpp
-#include "sgcl/net/imap/error.h"   // or "sgcl/net/imap.h"
+#include <sgcl/net/imap/error.h>   // or <sgcl/net/imap.h>
 
 namespace sgcl::net::imap {
     const std::error_category& category() noexcept;
@@ -32,8 +32,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/imap.h"
+#include <sgcl/io.h>
+#include <sgcl/net/imap.h>
 
 using namespace sgcl;
 

@@ -3,7 +3,7 @@
 # sgcl::crypto::bcrypt::generate
 
 ```cpp
-static expected<string, error> generate(const slice<const byte>& password, int cost = default_cost);
+static expected<string, error> generate(span<const byte> password, int cost = default_cost);
 ```
 
 A hash of `password` for storage, Go's `bcrypt.GenerateFromPassword`: 16 random bytes of salt and 2^`cost` rounds,
@@ -15,7 +15,7 @@ Two hashes of one password differ by their salt. A password longer than 72 bytes
 
 | Parameter | Description |
 |---|---|
-| `password` | the password, bytes or text, at most 72 bytes |
+| `password` | the password's bytes, at most 72: a `secret_bytes`, or a `secret_text` through `as_span()` |
 | `cost` | 4 to 31, 10 by default |
 
 ## Return value
@@ -33,15 +33,15 @@ Linear in 2^`cost`.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    println("{}", string(crypto::bcrypt::generate("hunter2", 12)));
+    println("{}", string(crypto::bcrypt::generate(crypto::secret_text("hunter2").as_span(), 12)));
 
-    string too_long(73, 'a');
+    crypto::secret_bytes too_long(73);    // 73 zero bytes
     auto refused = crypto::bcrypt::generate(too_long);
     println("{}", refused.error().message());
 }

@@ -7,7 +7,7 @@ dynamic_array() noexcept = default;                                             
 explicit dynamic_array(size_type count);                                             // (2)
 dynamic_array(size_type count, const T& value);                                      // (3)
 template<std::input_iterator InputIt> dynamic_array(InputIt first, InputIt last);    // (4)
-template<std::ranges::input_range R> explicit dynamic_array(R&& r);                  // (5)
+template<std::ranges::input_range R> dynamic_array(from_range_t, R&& r);             // (5)
 dynamic_array(std::initializer_list<T> ilist);                                       // (6)
 dynamic_array(const dynamic_array& other);                                           // (7)
 dynamic_array(dynamic_array&& other) noexcept;                                       // (8)
@@ -23,9 +23,13 @@ Constructs an array from one of the sources below. Its size is fixed from then o
 4. The elements of the range `[first, last)`. A forward range is counted first and the buffer allocated once; a
    single-pass range is collected into a [vector](../vector/README.md) first and moved from there.
 5. The elements of the range `r`, each made from what the range gives: the pieces of a string, a view, another
-   container; as (4) over the range's iterators. Takes part only when `T` is constructible from the elements of
-   `r` and `r` is not a dynamic_array of the same type, which is the copy (7). The counterpart of
-   `std::from_range` of C++23.
+   container, as (4) over the range's iterators. Its one spelling is C++23's, `dynamic_array(from_range, r)`: a range
+   given without the tag does not compile. Takes part when the elements of `r` convert to `T` implicitly, so a
+   `dynamic_array<int>` makes no `dynamic_array<dynamic_array<int>>`, which the explicit constructor from a count
+   would take element by element; a container of the same type is a range like another here, its elements copied. The
+   end of `r` may be a sentinel of another type than its iterator (a [generator](../generator/README.md),
+   `views::take` of an unbounded range): a sized or forward range is counted first and taken at once, any other
+   appended element by element.
 6. The elements of `ilist`.
 7. A copy of `other`, in a buffer of its own.
 8. Takes the buffer of `other` over; `other` is empty after.
@@ -70,8 +74,8 @@ element: nothing is copied and nothing is freed.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <sstream>
 
 using namespace sgcl;
@@ -84,7 +88,7 @@ int main() {
 
     vector src = {4, 5, 6, 7};
     dynamic_array from(src.begin(), src.end());  // deduced: dynamic_array<int>
-    dynamic_array<double> halves(src);  // from the vector as a range
+    dynamic_array<double> halves(from_range, src);  // from the vector as a range
 
     std::istringstream in("8 9");
     dynamic_array<int> read(std::istream_iterator<int>(in), std::istream_iterator<int>{});

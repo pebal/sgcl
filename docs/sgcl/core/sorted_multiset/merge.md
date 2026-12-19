@@ -41,8 +41,8 @@ does not compile.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <functional>
 
 using namespace sgcl;

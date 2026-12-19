@@ -3,15 +3,16 @@
 # sgcl::encoding::xml::reader::next, async_next
 
 ```cpp
-optional<token> next();                                // (1)
-async::task<optional<token>> async_next() noexcept;    // (2)
+optional<token> next() const;                       // (1)
+async::task<optional<token>> async_next() const;    // (2)
 ```
 
 The next [token](../xml-token/README.md) of the document, every one: the XML declaration, the DOCTYPE, the comments
 whatever the options, the white space between elements. A token [peek](peek.md) looked at is given now.
 
 1. Reads the stream on the thread that calls it, when the token is not in the buffer yet.
-2. The same in a task: `co_await r.async_next()` gives the worker back while the stream waits.
+2. The same in a task: `co_await r.async_next()` gives the worker back while the stream waits. On a thread,
+   `r.async_next().wait()`: the task holds the reader's state, not the handle, so it is right wherever `r` lies.
 
 `nullopt` at the end of the document and on an error, which [last_error](last_error.md) then keeps; after either,
 every call gives `nullopt`. Go's `Decoder.Token()` returns the error with each call instead.
@@ -30,16 +31,18 @@ Linear in the length of the token, amortized: each byte of the input is looked a
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a
+  task is made.
 - (1) `length_error` when a string the reader makes would pass `string::max_size()`: a document in an encoding
   other than UTF-8 is turned into UTF-8, a token is one string. What the read of the stream throws.
-- (2) None: what (1) throws, the task's `co_await` or `wait()` throws again.
+- (2) What (1) throws, the task's `co_await` or `wait()` throws again.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

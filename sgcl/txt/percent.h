@@ -5,10 +5,14 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/aliases.h"
-#include "../core/string.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
 
-#include <string>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/string.h>
+
+#include <cstdint>
 
 // The escaping of RFC 3986: the bytes a URL may not carry as they stand,
 // written as %XX, and back.
@@ -20,7 +24,7 @@
 // parser either — taking a URL apart is the business of net, and this is
 // only the escaping that the parts of a URL need once they have been
 // taken apart.
-namespace sgcl::txt {
+namespace sgcl::inline v1::txt {
     // Which ASCII characters a percent encoding is to leave alone. This
     // is a value rather than a tag because there is no one answer: RFC
     // 3986 gives a different set for the path, for the query and for the
@@ -148,31 +152,7 @@ namespace sgcl::txt {
         //
         // This cannot fail. A byte is either left alone or written as
         // three characters, and every byte has a spelling.
-        inline string encode(const string& text, percent_set keep = unreserved) {
-            auto v = text.view();
-            // A pass that counts the escapes, then the text written once
-            // into a string of the size they make: the same object when
-            // nothing is escaped
-            size_t escaped = 0;
-            for (char c : v) {
-                escaped += !keep.holds(c);
-            }
-            if (escaped == 0) {
-                return text;
-            }
-            return sgcl::detail::StringAccess::filled<string>(v.size() + 2 * escaped, [&](char* out) {
-                static constexpr char Digits[] = "0123456789ABCDEF";
-                for (char c : v) {
-                    if (keep.holds(c)) {
-                        *out++ = c;
-                        continue;
-                    }
-                    *out++ = '%';
-                    *out++ = Digits[uint8_t(c) >> 4];
-                    *out++ = Digits[uint8_t(c) & 15];
-                }
-            });
-        }
+        SGCL_API string encode(const string& text, percent_set keep = unreserved);
 
         // And back. Nothing comes back when a '%' is not followed by two
         // hexadecimal digits: a truncated escape is not a text with a
@@ -184,47 +164,15 @@ namespace sgcl::txt {
         // knows they are UTF-8 has them; one that percent-decodes the
         // bytes of some other encoding has those, and turns them into
         // text with txt::decode.
-        inline optional<string> decode(const string& text) noexcept {
-            auto v = text.view();
-            auto nibble = [](char c) {
-                if (c >= '0' && c <= '9') {
-                    return c - '0';
-                }
-                if (c >= 'a' && c <= 'f') {
-                    return c - 'a' + 10;
-                }
-                if (c >= 'A' && c <= 'F') {
-                    return c - 'A' + 10;
-                }
-                return -1;
-            };
-            // A pass that checks the escapes and counts them, then the
-            // bytes written once into a string of the size that leaves:
-            // the same object when there is none
-            size_t escapes = 0;
-            for (size_t i = 0; i < v.size(); ++i) {
-                if (v[i] != '%') {
-                    continue;
-                }
-                if (i + 2 >= v.size() || nibble(v[i + 1]) < 0 || nibble(v[i + 2]) < 0) {
-                    return nullopt;
-                }
-                ++escapes;
-                i += 2;
-            }
-            if (escapes == 0) {
-                return text;
-            }
-            return sgcl::detail::StringAccess::filled<string>(v.size() - 2 * escapes, [&](char* out) {
-                for (size_t i = 0; i < v.size(); ++i) {
-                    if (v[i] != '%') {
-                        *out++ = v[i];
-                        continue;
-                    }
-                    *out++ = char(nibble(v[i + 1]) * 16 + nibble(v[i + 2]));
-                    i += 2;
-                }
-            });
-        }
+        SGCL_API optional<string> decode(const string& text) noexcept;
     }
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::txt::percent_set) == 16);
+    static_assert(alignof(sgcl::txt::percent_set) == 8);
+}
+#endif
+// ABI layout end

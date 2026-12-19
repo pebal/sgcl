@@ -3,7 +3,7 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-// The key schedule of TLS 1.3 (sgcl/net/tls/detail/schedule.h) against
+// The key schedule of TLS 1.3 (src/net/tls/detail/schedule.h) against
 // three oracles:
 //
 //   - RFC 8448 §3, the simple 1-RTT handshake, read from
@@ -18,11 +18,11 @@
 //   - real handshakes of OpenSSL with itself, the three cipher suites with
 //     X25519 and X25519MLKEM768: the transcript of their messages and the
 //     handshake traffic secrets of the key log give both Finished.
-#include "tests/types.h"
+#include <tests/types.h>
 
-#include "sgcl/net/tls/detail/schedule.h"
-#include "tls_rfc8448.h"
-#include "tls_schedule_vectors.h"
+#include <src/net/tls/detail/schedule.h>
+#include <tests/net/tls_rfc8448.h>
+#include <tests/net/tls_schedule_vectors.h>
 
 #include <string>
 #include <vector>
@@ -40,8 +40,8 @@ namespace {
         return v;
     }
 
-    sgcl::slice<const sgcl::byte> view(const bytes_t& v) {
-        return sgcl::slice<const sgcl::byte>(reinterpret_cast<const sgcl::byte*>(v.data()), v.size());
+    sgcl::span<const sgcl::byte> view(const bytes_t& v) {
+        return sgcl::span<const sgcl::byte>(reinterpret_cast<const sgcl::byte*>(v.data()), v.size());
     }
 
     bytes_t of(const tls::Secret& s) {

@@ -3,11 +3,13 @@
 # sgcl::net::imap::memory_backend::add_user
 
 ```cpp
-void add_user(const string& user, const string& password) const;
+void add_user(const string& user, string_view password) const;
 ```
 
 Makes a user with an INBOX and the password [authenticate](authenticate.md) checks (a server's LOGIN, when it has no
-`check_password`); a user already there gets the password.
+`check_password`); a user already there gets the password, the one kept before zeroed. The password is copied into
+the store's [crypto::secret_text](../../../crypto/secret_text/README.md): a literal, a `string` and any other text
+view pass.
 
 ## Parameters
 
@@ -31,8 +33,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/imap.h"
+#include <sgcl/io.h>
+#include <sgcl/net/imap.h>
 
 using namespace sgcl;
 

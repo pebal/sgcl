@@ -32,8 +32,8 @@ XML forbids, as [xml::set](../xml/set.md) says; the builder is unchanged.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -3,13 +3,14 @@
 # sgcl::crypto::shake256::update
 
 ```cpp
-void update(const slice<const byte>& data);
+void update(span<const byte> data);
 ```
 
 Absorbs the bytes of `data` into the sponge, after everything absorbed before: input fed in pieces of any length
-gives the output of the whole. The slice takes bytes and text alike — a `vector<byte>`, an `array<byte, N>`, a
-`string`, a literal (to its first NUL), a `std::string_view` — the forms a hasher's `update` takes. The input is open
-until the first [read](read.md) or [read_to](read_to.md), which pads it and closes it.
+gives the output of the whole. The span takes the bytes of a `vector<byte>`, an `array<byte, N>`, a
+[secret_bytes](../secret_bytes/README.md), a slice of bytes; a text goes in through its `as_span()` (a `string`, a
+[secret_text](../secret_text/README.md)), a literal through a `string` of it. The input is open until the first
+[read](read.md) or [read_to](read_to.md), which pads it and closes it.
 
 ## Parameters
 
@@ -33,19 +34,19 @@ absorbed, and the sponge reads on as before.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     crypto::shake256 x;
-    x.update("ab");
-    x.update("c");
-    println(encoding::hex::encode(x.read(32)));
+    x.update(string("ab").as_span());
+    x.update(string("c").as_span());
+    println(encoding::hex::encode(x.read(32).as_span()));
     try {
-        x.update("d");
+        x.update(string("d").as_span());
     } catch (const std::invalid_argument& e) {
         println("{}", e.what());
     }

@@ -3,14 +3,14 @@
 # sgcl::net::http::cookie
 
 ```cpp
-#include "sgcl/net/http/cookie.h"   // or "sgcl/net/http.h"
+#include <sgcl/net/http/cookie.h>   // or <sgcl/net/http.h>
 
 namespace sgcl::net::http {
     class cookie;
 }
 ```
 
-**Requires [rooted](../../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::http::cookie` is a cookie as a server sets it (`Set-Cookie`, RFC 6265 §4.1) and as a client reads one
 back (§5.2): a value type with its attributes as public fields, Go's `http.Cookie`. [to_string](to_string.md)
@@ -64,9 +64,9 @@ algorithm of RFC 6265 §5.1.1, which takes what browsers take.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/time.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 

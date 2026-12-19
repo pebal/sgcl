@@ -12,7 +12,7 @@ The producer's. Appends an element at the end of the queue, waiting for room whi
 1. Appends a copy of `value`.
 2. Appends `value`, moved.
 
-The push tries as [try_push](try_push.md) does; when the queue is full, it waits on the cell at the tail until
+The push tries as [try_emplace](try_emplace.md) does; when the queue is full, it waits on the cell at the tail until
 the pop that frees it notifies, and then tries again. `value` is taken only by the attempt that finds room.
 
 ## Parameters
@@ -46,9 +46,9 @@ There is no emplacing form of `push`: [try_emplace](try_emplace.md) constructs i
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -78,6 +78,6 @@ Output:
 
 ## See also
 
-- [try_push](try_push.md), [try_emplace](try_emplace.md): return at once when the queue is full
+- [try_push](../mixin/bounded_queue/try_push.md), [try_emplace](try_emplace.md): return at once when the queue is full
 - [pop](pop.md): the consumer's side, waiting for an element
 - [sgcl::concurrent::spsc_queue\<T\>](README.md)

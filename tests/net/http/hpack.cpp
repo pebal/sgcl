@@ -3,19 +3,25 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-// HPACK (sgcl/net/http/detail/h2/hpack.h) against RFC 7541 read from its
+// HPACK (src/net/http/detail/h2/hpack.h) against RFC 7541 read from its
 // text (rfc7541.h): the static table and the Huffman code of the header
 // against Appendices A and B; the integers of C.1; the Huffman code both
 // ways over every octet and the strings of C.4 and C.6; the faults of the
 // primitives; then the decoder and the encoder over every example of
-// Appendix C, byte for byte both ways, with the dynamic table after each.
-#include "tests/types.h"
-#include "sgcl/net/http/detail/h2/hpack.h"
-#include "rfc7541.h"
+// Appendix C, byte for byte both ways, with the dynamic table after each;
+// the dynamic table against a model of §4.4 under any sizes, and what it
+// holds (it grows with its entries, not with SETTINGS_HEADER_TABLE_SIZE).
+#include <tests/types.h>
+#include <tests/common/memory_meter.h>
+#include <src/net/http/detail/h2/hpack.h>
+#include <tests/net/http/rfc7541.h>
 
+#include <cstdio>
+#include <deque>
 #include <memory>
 #include <random>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace h2 = sgcl::net::http::detail::h2;
@@ -193,18 +199,18 @@ TEST(Hpack_Tests, TheHuffmanStringsThatFail) {
 }
 
 namespace {
-    sgcl::slice<const std::byte> view(const std::string& s) {
-        return sgcl::slice<const std::byte>(reinterpret_cast<const std::byte*>(s.data()), s.size());
+    sgcl::span<const std::byte> view(const std::string& s) {
+        return sgcl::span<const std::byte>(reinterpret_cast<const std::byte*>(s.data()), s.size());
     }
 
-    sgcl::slice<const std::byte> view(const std::vector<uint8_t>& s) {
-        return sgcl::slice<const std::byte>(reinterpret_cast<const std::byte*>(s.data()), s.size());
+    sgcl::span<const std::byte> view(const std::vector<uint8_t>& s) {
+        return sgcl::span<const std::byte>(reinterpret_cast<const std::byte*>(s.data()), s.size());
     }
 
     std::vector<std::pair<std::string, std::string>> fields_of(const h2::Block& b) {
         std::vector<std::pair<std::string, std::string>> out;
         for (auto& f : sgcl::net::http::detail::HeadersAccess::fields(b.fields)) {
-            out.emplace_back(std::string(f.first.view()), std::string(f.second.view()));
+            out.emplace_back(std::string(f.first.as_string_view()), std::string(f.second.as_string_view()));
         }
         return out;
     }
@@ -222,7 +228,7 @@ namespace {
 
     // The group of an example: C.2.x each alone; C.3, C.4, C.5, C.6 one
     // connection each, the responses (C.5, C.6) with a table of 256
-    std::string group(const std::string& section) {
+    std::string group_of(const std::string& section) {
         return section.substr(0, 3) == "C.2" ? section : section.substr(0, 3);
     }
 }
@@ -240,7 +246,7 @@ TEST(Hpack_Tests, AppendixCBothWays) {
     std::unique_ptr<h2::Encoder> enc;
     size_t decoded = 0, encoded = 0;
     for (auto& e : examples) {
-        auto g = group(e.section);
+        auto g = group_of(e.section);
         if (g != current) {
             current = g;
             const uint32_t size = (g == "C.5" || g == "C.6") ? 256 : 4096;
@@ -445,4 +451,130 @@ TEST(Hpack_Tests, TableSizeZeroAndEntriesAtTheLimit) {
     ASSERT_TRUE(d.decode(view(past), 1 << 20).has_value());
     EXPECT_EQ(d.table().count(), 0u);                               // larger than the table: it empties it
     EXPECT_EQ(d.table().size(), 0u);
+}
+
+// The dynamic table against a model of RFC 7541 §4: entries added newest
+// first, the oldest evicted until a new one fits the size in force (§4.4),
+// one larger than it empties the table and is not added, a smaller limit
+// evicts (§4.3), a new capacity keeps what fits. Entries of 0 to 300 bytes
+// of name and value, limits and capacities from 0 to 64 KB: every content,
+// size and count the model's, after every step; and the blocks never hold
+// more than the largest size needs (twice its bytes plus one, an entry of
+// 12 bytes for each 32 of it)
+TEST(Hpack_Tests, TheDynamicTableAgainstAModelOfSection4) {
+    std::mt19937 rng(20261012);
+    const uint32_t capacities[] = {0, 32, 64, 100, 4096, 16384, 65536};
+    for (uint32_t first : capacities) {
+        uint32_t capacity = first;
+        h2::DynamicTable t(capacity);
+        std::deque<std::pair<std::string, std::string>> model;   // newest first
+        size_t limit = std::min<size_t>(capacity, 4096);
+        size_t used = 0;
+        auto evict_to = [&](size_t n) {
+            while (used > n && !model.empty()) {
+                used -= model.back().first.size() + model.back().second.size() + 32;
+                model.pop_back();
+            }
+        };
+        for (int step = 0; step < 4000; ++step) {
+            const unsigned op = rng() % 100;
+            if (op < 90) {
+                std::string name(rng() % 40, char('a' + rng() % 26));
+                std::string value(rng() % 260, char('0' + rng() % 10));
+                const size_t size = name.size() + value.size() + 32;
+                t.add(name, value);
+                if (size > limit) {
+                    evict_to(0);
+                } else {
+                    evict_to(limit - size);
+                    model.emplace_front(std::move(name), std::move(value));
+                    used += size;
+                }
+            } else if (op < 97) {
+                const size_t n = capacity ? rng() % (capacity + 1) : 0;
+                t.set_limit(uint32_t(n));
+                limit = n;
+                evict_to(n);
+            } else {
+                // a new SETTINGS_HEADER_TABLE_SIZE, larger or smaller
+                capacity = capacities[rng() % std::size(capacities)];
+                t.reset_capacity(capacity);
+                if (limit > capacity) {
+                    limit = capacity;
+                    evict_to(capacity);
+                }
+            }
+            ASSERT_EQ(t.count(), model.size()) << first << " " << step;
+            ASSERT_EQ(t.size(), used) << first << " " << step;
+            for (size_t i = 1; i <= model.size(); ++i) {
+                ASSERT_EQ(t.entry(i).name, model[i - 1].first) << first << " " << step << " " << i;
+                ASSERT_EQ(t.entry(i).value, model[i - 1].second) << first << " " << step << " " << i;
+            }
+            ASSERT_LE(t.held_bytes(), (2 * size_t(capacity) + 1) + (size_t(capacity) / 32 + 1) * 12) << first << " " << step;
+        }
+    }
+}
+
+// A table holds what its entries take, not what SETTINGS_HEADER_TABLE_SIZE
+// allows (memory survey A1): a decoder whose peer may use 64 KB, given a
+// block of three fields indexed (36 bytes of names and values), holds its
+// table's first blocks (256 bytes, 8 entries of 12 bytes), the block's
+// names and values (36 bytes, a string's growth: at most 64) and their
+// places (3 of 24 bytes, a vector's growth: at most 4): about 600 bytes; 2
+// KB allows the allocator's rounding. The blocks made at full size took
+// 2 x 65536 + 1 bytes and 2049 entries of 12 (155 KB)
+TEST(Hpack_Tests, ATableHoldsWhatItsEntriesTake) {
+    std::string block;
+    h2::Encoder e(65536);
+    e.encode(block, "x-one", "first");
+    e.encode(block, "x-two", "second");
+    e.encode(block, "x-three", "third");
+    memory_meter m;
+    {
+        h2::Decoder d(65536);
+        auto r = d.decode(view(block), 1 << 20);
+        ASSERT_TRUE(r.has_value());
+        EXPECT_EQ(d.table().count(), 3u);
+        EXPECT_LE(d.held_bytes(), 1024u);
+        m.stop();
+    }
+    std::printf("hpack: a decoder of 64 KB with 3 entries: peak %zu B unmanaged\n", m.unmanaged().peak_bytes);
+    EXPECT_LE(m.unmanaged().peak_bytes, 2048u) << m.describe();
+    h2::Encoder idle(65536);
+    EXPECT_EQ(idle.table().held_bytes(), 0u);   // nothing added: nothing held
+}
+
+// Bytes per entry of a table that grows with its entries: n literals with
+// incremental indexing of 16 bytes of name and value each (an entry of 48)
+// into a table of 1 MB that keeps them all. Per entry the table's bytes
+// (16, a doubling block: 32, and the old one beside it while it is copied:
+// 48), its place (12, the same: 36), the block's scratch (16, the same: 48)
+// and the field's place (24, the same: 72): 204 bytes at the peak, 300 B
+// allows the allocator's rounding; allocated in all, each doubling's
+// blocks summed (twice the last): 2 x 204, 600 B
+TEST(Hpack_Tests, TableBytesPerEntry) {
+    if (!memory_meter::unmanaged_counted()) {
+        GTEST_SKIP() << "the unmanaged allocations are not counted in this program";
+    }
+    auto gen = [](size_t n) {
+        std::string b;
+        char name[16];
+        for (size_t i = 0; i < n; ++i) {
+            std::snprintf(name, sizeof name, "x-%06zu", i);
+            b.push_back(char(0x40));
+            h2::put_integer(b, 0x00, 7, 8);
+            b.append(name, 8);
+            h2::put_integer(b, 0x00, 7, 8);
+            b.append("vvvvvvvv");
+        }
+        return b;
+    };
+    EXPECT_MEMORY_LINEAR(gen,
+                         [](const std::string& b) {
+                             h2::Decoder d(1u << 20);
+                             auto r = d.decode(view(b), size_t(1) << 30);
+                             memory_linearity::keep(&r);
+                             return d.table().count();
+                         },
+                         memory_linearity::Options{.peak_per_unit = 300, .allocated_per_unit = 600, .which = memory_linearity::memory::unmanaged});
 }

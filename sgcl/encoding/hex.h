@@ -5,23 +5,33 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "error.h"
-#include "detail/codec.h"
-#include "detail/radix.h"
-#include "../core/vector.h"
-#include "../core/aliases.h"
-#include "../core/expected.h"
-#include "../core/make_tracked.h"
-#include "../core/slice.h"
-#include "../core/string.h"
-#include "../io/stream.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/async/coroutine.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/family.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/encoding/error.h>
+#include <sgcl/encoding/detail/codec.h>
+#include <sgcl/encoding/detail/radix.h>
+#include <sgcl/encoding/detail/text_bytes.h>
+#include <sgcl/encoding/family.h>
+#include <sgcl/core/vector.h>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/core/make_tracked.h>
+#include <sgcl/core/slice.h>
+#include <sgcl/core/string.h>
+#include <sgcl/io/detail/bind.h>
+#include <sgcl/io/error.h>
+#include <sgcl/io/family.h>
+#include <sgcl/io/mixin/writer.h>
 
 #include <cstddef>
 #include <cstdint>
-#include <stdexcept>
-#include <string>
 
-namespace sgcl::encoding {
+namespace sgcl::inline v1::encoding {
     namespace detail { using namespace sgcl::detail; }
     namespace detail {
         // Base16 (RFC 4648 section 8) is the radix codec of four bits, two
@@ -35,39 +45,7 @@ namespace sgcl::encoding {
         // bytes again as characters, a dot for what is not printable ASCII.
         // The line of fewer bytes at the end keeps the columns where they
         // are. At most 79 characters; the end of what was written.
-        inline char* dump_line(char* o, uint64_t offset, const uint8_t* p, size_t n) noexcept {
-            static constexpr char Digits[] = "0123456789abcdef";
-            int digits = 8;
-            while (digits < 16 && (offset >> (4 * digits)) != 0) {
-                ++digits;
-            }
-            for (int i = digits - 1; i >= 0; --i) {
-                *o++ = Digits[(offset >> (4 * i)) & 15];
-            }
-            *o++ = ' ';
-            *o++ = ' ';
-            for (size_t i = 0; i < 16; ++i) {
-                if (i < n) {
-                    *o++ = Digits[p[i] >> 4];
-                    *o++ = Digits[p[i] & 15];
-                } else {
-                    *o++ = ' ';
-                    *o++ = ' ';
-                }
-                *o++ = ' ';
-                if (i == 7) {
-                    *o++ = ' ';
-                }
-            }
-            *o++ = ' ';
-            *o++ = '|';
-            for (size_t i = 0; i < n; ++i) {
-                *o++ = p[i] >= 0x20 && p[i] < 0x7F ? char(p[i]) : '.';
-            }
-            *o++ = '|';
-            *o++ = '\n';
-            return o;
-        }
+        SGCL_API char* dump_line(char* o, uint64_t offset, const uint8_t* p, size_t n) noexcept;
 
         inline constexpr size_t DumpLineChars = 16 + 2 + 16 * 3 + 1 + 1 + 1 + 16 + 2;
     }
@@ -76,48 +54,41 @@ namespace sgcl::encoding {
     // case (encode_upper for the other), and decode takes either case and
     // fails on an odd length or anything that is not a digit. dump is the
     // view hexdump -C gives, a line of sixteen bytes and their characters,
-    // for a log or a test that shows what came over a wire.
+    // for a log or a test that shows what came over a wire. A member of
+    // encoding::family::binary_text with forms of its own, static: there is nothing to
+    // choose, so there is no codec to hold.
     class hex {
     public:
+        using families = sgcl::families<encoding::family::binary_text>;
         using error = encoding::error;
 
         class encoder;
         class decoder;
         class dumper;
 
-        SGCL_INLINE_HOT static string encode(const slice<const byte>& data) {
+        SGCL_INLINE_HOT static string encode(span<const byte> data) {
             return detail::encode_text(detail::HexLower, reinterpret_cast<const uint8_t*>(data.data()), data.size());
         }
 
-        // The bytes of a text
-        SGCL_INLINE_HOT static string encode(const string& text) {
+        // The bytes of a text, read where they lie (a string, a text slice,
+        // a std::string, a literal, a std::string_view: RULES 4 "Text in").
+        // No text converts to a span of bytes, nor bytes to a view, so the
+        // two forms never tie
+        SGCL_INLINE_HOT static string encode(string_view text) {
             return detail::encode_text(detail::HexLower, reinterpret_cast<const uint8_t*>(text.data()), text.size());
         }
 
-        SGCL_INLINE_HOT static string encode_upper(const slice<const byte>& data) {
+        SGCL_INLINE_HOT static string encode_upper(span<const byte> data) {
             return detail::encode_text(detail::HexUpper, reinterpret_cast<const uint8_t*>(data.data()), data.size());
         }
 
-        SGCL_INLINE_HOT static string encode_upper(const string& text) {
+        SGCL_INLINE_HOT static string encode_upper(string_view text) {
             return detail::encode_text(detail::HexUpper, reinterpret_cast<const uint8_t*>(text.data()), text.size());
-        }
-
-        // A literal, a character array, a std::string_view: as the
-        // string's overload (an exact match, else the conversions to a
-        // string and to bytes tie)
-        template<sgcl::detail::TextArgument T>
-        SGCL_INLINE_HOT static string encode(const T& text) {
-            return encode(slice<const byte>(text));
-        }
-
-        template<sgcl::detail::TextArgument T>
-        SGCL_INLINE_HOT static string encode_upper(const T& text) {
-            return encode_upper(slice<const byte>(text));
         }
 
         // The first character that is not a digit is invalid_character at
         // its offset; an odd length is unexpected_end at the end
-        SGCL_INLINE_HOT static expected<vector<byte>, error> decode(const string& text) noexcept {
+        SGCL_INLINE_HOT static expected<vector<byte>, error> decode(string_view text) noexcept {
             return detail::decode_text(detail::HexLower, text);
         }
 
@@ -135,72 +106,38 @@ namespace sgcl::encoding {
         // encoded_size(data.size()) characters, or max_decoded_size of the
         // text's size bytes — a smaller one is length_error. The
         // characters or the bytes written.
-        SGCL_INLINE_HOT static size_t encode_to(const slice<char>& out, const slice<const byte>& data) {
+        SGCL_INLINE_HOT static size_t encode_to(span<char> out, span<const byte> data) {
             return detail::encode_into(detail::HexLower, out, reinterpret_cast<const uint8_t*>(data.data()), data.size());
         }
 
-        SGCL_INLINE_HOT static expected<size_t, error> decode_to(const slice<byte>& out, const string& text) {
-            return detail::decode_to(detail::HexLower, out, text);
-        }
-
-        // The same from characters read where they lie, no string made, as
-        // base64's
-        SGCL_INLINE_HOT static expected<size_t, error> decode_to(const slice<byte>& out, const slice<const char>& text) {
+        // From characters read where they lie, no string made (a string, a
+        // text slice, a literal, a std::string, a pointer: one overload,
+        // DESIGN 642), as base64's
+        SGCL_INLINE_HOT static expected<size_t, error> decode_to(span<byte> out, string_view text) {
             return detail::decode_to(detail::HexLower, out, text.data(), text.size());
-        }
-
-        // A literal, a character array, a std::string_view: read where it
-        // lies (an exact match, else the conversions to a string and to a
-        // slice tie)
-        template<sgcl::detail::TextArgument T>
-        SGCL_INLINE_HOT static expected<size_t, error> decode_to(const slice<byte>& out, const T& text) {
-            const std::string_view v(text);   // a literal to its first NUL, not past it
-            return decode_to(out, slice<const char>(v.data(), v.size()));
         }
 
         // A writer that encodes what is written to it into out, in lower
         // case (close() leaves out open), and a reader of the bytes the
         // digits of in decode to, as base64's
-        static encoder encoder_to(const io::writer& out) noexcept;
-        static decoder decoder_from(const io::reader& in) noexcept;
+        static encoder encoder_to(const io::writer& out);
+        static decoder decoder_from(const io::reader& in);
 
         // Go's hex.Dump and hexdump -C without its closing line:
         //
         //     00000000  48 65 6c 6c 6f 2c 20 57  6f 72 6c 64 21 0a        |Hello, World!.|
-        static string dump(const slice<const byte>& data) {
-            auto p = reinterpret_cast<const uint8_t*>(data.data());
-            size_t n = data.size();
-            // A line of 16 bytes is at most 87 characters: past what a
-            // string holds, length_error, before the sum can wrap
-            if (n / 16 >= string::max_size() / (detail::DumpLineChars + 8)) {
-                throw length_error("sgcl::hex::dump: a dump longer than a string can hold");
-            }
-            // written in place into a string for the bound (only the last
-            // line is shorter), its length what the lines took
-            return sgcl::detail::StringAccess::bounded<string>((n + 15) / 16 * (detail::DumpLineChars + 8), [&](char* chars) {
-                char* o = chars;
-                for (size_t i = 0; i < n; i += 16) {
-                    o = detail::dump_line(o, i, p + i, n - i < 16 ? n - i : 16);
-                }
-                return size_t(o - chars);
-            });
-        }
+        SGCL_API static string dump(span<const byte> data);
 
-        // The bytes of a text
-        SGCL_INLINE_HOT static string dump(const string& text) {
-            return dump(as_bytes(text.as_slice()));
-        }
-
-        template<sgcl::detail::TextArgument T>
-        SGCL_INLINE_HOT static string dump(const T& text) {
-            return dump(slice<const byte>(text));
+        // The bytes of a text, read where they lie
+        SGCL_INLINE_HOT static string dump(string_view text) {
+            return dump(detail::text_bytes(text));
         }
 
         // A writer that writes the dump of what is written to it into out,
         // a line as soon as its sixteen bytes are there; close() writes the
         // line that is short and leaves out open. A failure of out is kept
         // for good: every later write and close reports it
-        static dumper dumper_to(const io::writer& out) noexcept;
+        static dumper dumper_to(const io::writer& out);
     };
 
     // The streams: handles of one word, the state made by encoder_to and
@@ -217,12 +154,12 @@ namespace sgcl::encoding {
         using ReaderHandle::ReaderHandle;
     };
 
-    SGCL_INLINE_HOT hex::encoder hex::encoder_to(const io::writer& out) noexcept {
-        return detail::CodecAccess::make<encoder>(make_tracked<detail::CodecWriter<detail::Radix<4>>>(detail::HexLower, out));
+    SGCL_INLINE_HOT hex::encoder hex::encoder_to(const io::writer& out) {
+        return detail::CodecAccess::make<encoder>(make_tracked<detail::CodecWriter<detail::Radix<4>>>(detail::HexLower, io::detail::kept(out, "encoding::hex::encoder", "writer")));
     }
 
-    SGCL_INLINE_HOT hex::decoder hex::decoder_from(const io::reader& in) noexcept {
-        return detail::CodecAccess::make<decoder>(make_tracked<detail::CodecReader<detail::Radix<4>>>(detail::HexLower, in));
+    SGCL_INLINE_HOT hex::decoder hex::decoder_from(const io::reader& in) {
+        return detail::CodecAccess::make<decoder>(make_tracked<detail::CodecReader<detail::Radix<4>>>(detail::HexLower, io::detail::kept(in, "encoding::hex::decoder", "reader")));
     }
 
     namespace detail {
@@ -231,6 +168,8 @@ namespace sgcl::encoding {
         class HexDumperState final
         : public io::mixin::writer<HexDumperState> {
         public:
+            using families = sgcl::families<io::family::writer>;
+
             using io::mixin::writer<HexDumperState>::write;
             using io::mixin::writer<HexDumperState>::async_write;
 
@@ -238,81 +177,13 @@ namespace sgcl::encoding {
             : _out(out), _block(make_tracked<CodecBlock>()) {
             }
 
-            expected<size_t, io::error> write(const slice<const byte>& data) {
-                if (_error) {
-                    return io::detail::fail(*_error);
-                }
-                if (_closed) {
-                    return io::detail::fail(io::error(io::errc::closed, "write", "hex dump"));
-                }
-                auto p = reinterpret_cast<const uint8_t*>(data.data());
-                auto end = p + data.size();
-                for (;;) {
-                    size_t n = _fill(p, end);
-                    if (n == 0) {
-                        return data.size();
-                    }
-                    auto w = _out.write(_chunk(n));
-                    if (!w) {
-                        _error = w.error();
-                        return io::detail::fail(w);
-                    }
-                }
-            }
+            SGCL_API expected<size_t, io::error> write(span<const byte> data);
 
-            async::task<expected<size_t, io::error>> async_write(slice<const byte> data) noexcept {
-                if (_error) {
-                    co_return io::detail::fail(*_error);
-                }
-                if (_closed) {
-                    co_return io::detail::fail(io::error(io::errc::closed, "write", "hex dump"));
-                }
-                auto p = reinterpret_cast<const uint8_t*>(data.data());
-                auto end = p + data.size();
-                for (;;) {
-                    size_t n = _fill(p, end);
-                    if (n == 0) {
-                        co_return data.size();
-                    }
-                    auto w = co_await _out.async_write(_chunk(n));
-                    if (!w) {
-                        _error = w.error();
-                        co_return io::detail::fail(w);
-                    }
-                }
-            }
+            SGCL_API async::task<expected<size_t, io::error>> async_write(slice<const byte> data) noexcept;
 
-            expected<void, io::error> close() {
-                if (_closed || _error) {
-                    _closed = true;
-                    return _error ? expected<void, io::error>(io::detail::fail(*_error)) : expected<void, io::error>();
-                }
-                _closed = true;
-                if (size_t n = _final()) {
-                    auto w = _out.write(_chunk(n));
-                    if (!w) {
-                        _error = w.error();
-                        return io::detail::fail(w);
-                    }
-                }
-                return {};
-            }
+            SGCL_API expected<void, io::error> close();
 
-            async::task<expected<void, io::error>> async_close() noexcept {
-                if (_closed || _error) {
-                    _closed = true;
-                    co_return _error ? expected<void, io::error>(io::detail::fail(*_error)) : expected<void, io::error>();
-                }
-                _closed = true;
-                if (size_t n = _final()) {
-                    auto w = co_await _out.async_write(_chunk(n));
-                    if (!w) {
-                        _error = w.error();
-                        co_return io::detail::fail(w);
-                    }
-                }
-                co_return expected<void, io::error>();
-            }
+            SGCL_API async::task<expected<void, io::error>> async_close() noexcept;
 
             SGCL_INLINE_HOT bool is_closed() const noexcept {
                 return _closed;
@@ -327,24 +198,14 @@ namespace sgcl::encoding {
                 return slice<const byte>(_block, _block->data(), n);
             }
 
+            // The same for a synchronous write, which keeps nothing of it
+            SGCL_INLINE_HOT span<const byte> _span(size_t n) const noexcept {
+                return span<const byte>(_block->data(), n);
+            }
+
             // The whole lines the input from p makes, into the block while it
             // has room for one; bytes short of a line wait for the next write
-            size_t _fill(const uint8_t*& p, const uint8_t* end) noexcept {
-                char* o = _chars();
-                char* o_end = o + _block->size();
-                while (p != end && size_t(o_end - o) >= detail::DumpLineChars + 8) {
-                    size_t k = std::min(size_t(16 - _n), size_t(end - p));
-                    detail::copy_bytes(_line + _n, p, k);
-                    _n += uint8_t(k);
-                    p += k;
-                    if (_n == 16) {
-                        o = detail::dump_line(o, _offset, _line, 16);
-                        _offset += 16;
-                        _n = 0;
-                    }
-                }
-                return size_t(o - _chars());
-            }
+            SGCL_API size_t _fill(const uint8_t*& p, const uint8_t* end) noexcept;
 
             SGCL_INLINE_HOT size_t _final() noexcept {
                 if (_n == 0) {
@@ -373,19 +234,47 @@ namespace sgcl::encoding {
         using WriterHandle::WriterHandle;
     };
 
-    SGCL_INLINE_HOT hex::dumper hex::dumper_to(const io::writer& out) noexcept {
-        return detail::CodecAccess::make<dumper>(make_tracked<detail::HexDumperState>(out));
+    SGCL_INLINE_HOT hex::dumper hex::dumper_to(const io::writer& out) {
+        return detail::CodecAccess::make<dumper>(make_tracked<detail::HexDumperState>(io::detail::kept(out, "encoding::hex::dumper", "writer")));
     }
 }
 
 // The streams of the codec are handles: a stream made of one binds its state
-namespace sgcl::io::detail {
+namespace sgcl::inline v1::io::detail {
     template<>
     inline constexpr bool IsStreamHandle<encoding::hex::encoder> = true;
+
+    template<>
+    struct EmptyHandle<encoding::hex::encoder> {
+        static constexpr const char* name = "encoding::hex::encoder";
+    };
 
     template<>
     inline constexpr bool IsStreamHandle<encoding::hex::decoder> = true;
 
     template<>
+    struct EmptyHandle<encoding::hex::decoder> {
+        static constexpr const char* name = "encoding::hex::decoder";
+    };
+
+    template<>
     inline constexpr bool IsStreamHandle<encoding::hex::dumper> = true;
+
+    template<>
+    struct EmptyHandle<encoding::hex::dumper> {
+        static constexpr const char* name = "encoding::hex::dumper";
+    };
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::encoding::hex::decoder) == 8);
+    static_assert(alignof(sgcl::encoding::hex::decoder) == 8);
+    static_assert(sizeof(sgcl::encoding::hex::dumper) == 8);
+    static_assert(alignof(sgcl::encoding::hex::dumper) == 8);
+    static_assert(sizeof(sgcl::encoding::hex::encoder) == 8);
+    static_assert(alignof(sgcl::encoding::hex::encoder) == 8);
+}
+#endif
+// ABI layout end

@@ -11,8 +11,9 @@ seconds. The offset is taken in whole seconds, the rest dropped, and must be les
 day or more is a mistake of the program, and throws. `fixed` of zero is [UTC](utc.md).
 
 A fixed zone is never daylight saving time, has no transitions, and its abbreviation is its name. Its data is
-kept for the rest of the program, one per offset, of which there are finitely many: two fixed zones of the same
-offset are the same zone.
+kept for the rest of the program, one per offset, of which there are finitely many — the whole seconds of less
+than a day either way, at most 172 799, each of which a text can reach (an iCalendar `UTC-OFFSET` carries seconds)
+—: two fixed zones of the same offset are the same zone.
 
 ## Parameters
 
@@ -35,8 +36,8 @@ Constant.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/time.h"
+#include <sgcl/io.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 

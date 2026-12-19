@@ -22,7 +22,9 @@ The text.
 
 ## Complexity
 
-Linear in the size of the value as written.
+Linear in the size of the value as written. The tables nested in it are walked on a stack of the call's
+own, not on the thread's stack: the first 8 tables nested in one another lie in the call's frame, a deeper value takes
+once a block of plain memory for the 512 levels the call writes (56 bytes a level), freed when it returns.
 
 ## Exceptions
 
@@ -31,8 +33,8 @@ Linear in the size of the value as written.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

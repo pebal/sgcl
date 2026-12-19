@@ -3,7 +3,7 @@
 # sgcl::encoding::uuid
 
 ```cpp
-#include "sgcl/encoding/uuid.h"   // or "sgcl/encoding.h"
+#include <sgcl/encoding/uuid.h>   // or <sgcl/encoding.h>
 
 namespace sgcl::encoding {
     class uuid;
@@ -82,8 +82,8 @@ and 7, the [timestamp](timestamp.md). Go's standard library has none; its counte
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -13,7 +13,7 @@
 // read as a row at its exact length (ARecordPastTheBoundInOneBlockIsAnError),
 // the separators refused (HeaderAndRows), the files that do not open
 // (EncodingFiles_Tests.ErrorsOutsideTheTextHaveNoPlace).
-#include "common.h"
+#include <tests/encoding/common.h>
 
 #include <cmath>
 #include <limits>
@@ -21,7 +21,7 @@
 using namespace enc_test;
 using sgcl::encoding::csv;
 using sgcl::encoding::errc;
-using sgcl::encoding::field_list;
+using sgcl::field_list;
 using sgcl::string;
 
 namespace {
@@ -105,12 +105,13 @@ TEST(CsvBoundaries_Tests, HeaderNamesAndShortRows) {
 }
 
 // A record read as a type is held to max_record_size as a row is, also
-// when it came whole in one block (a row's bound: csv.cpp)
+// when it came whole in one block (a row's bound: csv.cpp); the bound weighs
+// the fields' text and 12 bytes of each field's place
 TEST(CsvBoundaries_Tests, ARecordReadAsATypeIsBounded) {
     std::string text = "name\n" + std::string(31, 'x') + "\n" + std::string(32, 'y') + "\n";
     for (size_t piece : {size_t(1), size_t(7), size_t(4096)}) {
         csv::options o;
-        o.max_record_size = 31;
+        o.max_record_size = 31 + 12;
         csv::reader r(make_tracked<dribble>(text, piece), o);
         auto exact = r.read<named>();
         ASSERT_TRUE(exact) << piece;

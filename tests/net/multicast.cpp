@@ -12,15 +12,23 @@
 // limit and the loopback read back as set, the loopback off keeps a
 // datagram from the machine's own members; the boundaries (a group that
 // is not one, a group of the other family, a zone that names nothing, a
-// closed socket, twice joined, never joined); and Go's
+// closed socket, twice joined, never joined); the TTL a datagram came with
+// on a socket of listen_multicast (multicast DNS's check, the audit's
+// net-dns 5) and the module's own unicast TTL; and Go's
 // net.ListenMulticastUDP (tools/multicast_oracle.go) receiving what we
 // send and sending what we receive.
-#include "tests/types.h"
-#include "tests/source_root.h"
-#include "sgcl/io/exec.h"
-#include "sgcl/net/net.h"
+#include <tests/types.h>
+#include <tests/net/capped_starts.h>
+#include <tests/common/temp_dir.h>
+#include <tests/source_root.h>
+#include <sgcl/io/exec.h>
+#include <sgcl/net/net.h>
+// the library's own states the test reads (DESIGN 571 point 2: src/, never installed)
+#include <src/net/socket_state.h>
+#include <tests/common/text_bytes.h>
 
 #include <chrono>
+#include <csignal>
 #include <filesystem>
 #include <fstream>
 #include <set>
@@ -33,7 +41,7 @@ namespace {
     using namespace std::chrono_literals;
 
     std::string str(const sgcl::string& s) {
-        return std::string(s.view());
+        return std::string(s.as_string_view());
     }
 
     net::network_interface loopback() {
@@ -63,8 +71,10 @@ namespace {
         return group.find(':') != std::string::npos ? "[" + group + "]:" + std::to_string(port) : group + ":" + std::to_string(port);
     }
 
-    // The next datagram's text, or the error's message, within `wait`
-    std::string receive(const net::udp::socket& s, std::chrono::milliseconds wait = 2000ms) {
+    // The next datagram's text, or the error's message, within `wait` (a net
+    // where the datagram must come, RULES tests under load; an absence
+    // window passes its own)
+    std::string receive(const net::udp::socket& s, std::chrono::milliseconds wait = 30000ms) {
         sgcl::vector<byte> room(256);
         s.set_read_deadline(clock::now() + wait);
         auto d = s.receive_from(room);
@@ -87,7 +97,7 @@ namespace {
         }
 
         void send(const char* text) {
-            EXPECT_TRUE(s.send_to(std::string_view(text), to).has_value());
+            EXPECT_TRUE(s.send_to(text_bytes(text), to).has_value());
         }
     };
 }
@@ -164,7 +174,7 @@ TEST(NetMulticast_Tests, IPv4OnTheLoopbackToTwoReceivers) {
     // the sender as the receiver sees it
     out.send("from");
     sgcl::vector<byte> room(64);
-    first->set_read_deadline(clock::now() + 2s);
+    first->set_read_deadline(clock::now() + 30s);   // a net, not a measure
     auto d = first->receive_from(room);
     ASSERT_TRUE(d.has_value());
     EXPECT_EQ(d->from, out.s.local_endpoint());
@@ -283,6 +293,73 @@ TEST(NetMulticast_Tests, TheSendersSettingsReadBack) {
     }
 }
 
+// The IP TTL (IPv6: hop limit) a datagram came with, on a socket of
+// listen_multicast: what its sender set, multicast or unicast; and the
+// address it was sent to, the group or this host's (RFC 6762 §5.5 tells a
+// unicast query by it); -1 and no address on a socket of bind, which asks
+// for neither; the module's own unicast TTL (multicast DNS sends its
+// unicast answers with 255) at its boundaries
+TEST(NetMulticast_Tests, ADatagramSaysItsTtl) {
+    EXPECT_EQ(net::udp::datagram().ttl, -1);
+    EXPECT_FALSE(net::udp::datagram().to.is_valid());
+    auto lo = loopback();
+    for (bool v6 : {false, true}) {
+        SCOPED_TRACE(v6 ? "IPv6" : "IPv4");
+        std::string g = v6 ? group_v6("ff02", 9) : group_v4(9);
+        auto in = net::udp::listen_multicast(sgcl::string(with_port(g, 0)), lo);
+        if (!in && v6 && in.error().code() == std::errc::address_family_not_supported) {
+            continue;
+        }
+        ASSERT_TRUE(in.has_value()) << str(in.error().message());
+        uint16_t port = in->local_endpoint().port();
+        Sender out(g, port, lo);
+        sgcl::vector<byte> room(64);
+        auto next = [&](const net::udp::socket& s) {
+            s.set_read_deadline(clock::now() + 30s);   // a net, not a measure
+            return s.receive_from(room);
+        };
+        for (int ttl : {7, 255, 1}) {
+            ASSERT_TRUE(out.s.set_multicast_ttl(ttl).has_value());
+            out.send("multicast");
+            auto d = next(*in);
+            ASSERT_TRUE(d.has_value()) << str(d.error().message());
+            EXPECT_EQ(d->size, 9u);
+            EXPECT_EQ(d->ttl, ttl);
+            EXPECT_TRUE(d->to.is_multicast()) << str(d->to.to_string());
+            EXPECT_EQ(d->to.is_v4(), !v6);
+        }
+        // unicast to the same socket (bound to the wildcard at its port)
+        for (int ttl : {200, 255}) {
+            ASSERT_TRUE(net::detail::UdpAccess::impl(out.s).set_unicast_ttl(ttl).has_value());
+            net::endpoint to(v6 ? net::ip_address::loopback_v6() : net::ip_address::loopback_v4(), port);
+            ASSERT_TRUE(out.s.send_to(text_bytes("unicast"), to).has_value());
+            auto d = next(*in);
+            ASSERT_TRUE(d.has_value()) << str(d.error().message());
+            EXPECT_EQ(d->ttl, ttl);
+            EXPECT_EQ(d->to, to.address()) << str(d->to.to_string());
+        }
+        // a socket of bind asked for none
+        ASSERT_TRUE(in->send_to(text_bytes("back"), out.s.local_endpoint()).has_value());
+        auto back = next(out.s);
+        ASSERT_TRUE(back.has_value()) << str(back.error().message());
+        EXPECT_EQ(back->size, 4u);
+        EXPECT_EQ(back->ttl, -1);
+        EXPECT_FALSE(back->to.is_valid());
+    }
+    // the unicast TTL's range; a closed socket
+    net::udp::socket s = net::udp::bind("127.0.0.1:0").value();
+    auto& impl = net::detail::UdpAccess::impl(s);
+    for (int bad : {-1, 256, 100000}) {
+        auto e = impl.set_unicast_ttl(bad);
+        ASSERT_FALSE(e.has_value());
+        EXPECT_EQ(e.error().code(), std::errc::invalid_argument);
+    }
+    EXPECT_TRUE(impl.set_unicast_ttl(1).has_value());
+    EXPECT_TRUE(impl.set_unicast_ttl(255).has_value());
+    ASSERT_TRUE(s.close().has_value());
+    EXPECT_FALSE(impl.set_unicast_ttl(64).has_value());
+}
+
 TEST(NetMulticast_Tests, TheLoopbackOffKeepsItFromThisMachine) {
     auto lo = loopback();
     for (bool v6 : {false, true}) {
@@ -307,7 +384,7 @@ TEST(NetMulticast_Tests, ATaskReceives) {
     Sender out(g, r.local_endpoint().port(), lo);
     auto got = [](net::udp::socket r) -> async::task<std::string> {
         tracked_ptr<array<byte, 64>> room = make_tracked<array<byte, 64>>();
-        r.set_read_deadline(clock::now() + 2s);
+        r.set_read_deadline(clock::now() + 30s);   // a net, not a measure
         auto d = co_await r.async_receive_from(slice<byte>(room, room->data(), room->size()));
         co_return d ? std::string(reinterpret_cast<const char*>(room->data()), d->size) : std::string("error");
     }(r);
@@ -382,10 +459,8 @@ namespace {
     }
 
     std::string scratch() {
-        static int n = 0;
-        auto d = std::filesystem::temp_directory_path() / ("sgcl_mc_" + std::to_string(::getpid()) + "_" + std::to_string(n++));
-        std::filesystem::create_directories(d);
-        return d.string();
+        // removed with the process's directory when the program ends (tests/common/temp_dir.h)
+        return sgcl_test::scratch_dir("sgcl_mc").string();
     }
 
     std::string oracle() {
@@ -394,9 +469,9 @@ namespace {
                 return std::string();
             }
             std::string bin = scratch() + "/multicast_oracle";
-            io::command b(sgcl::string(go_path()), sgcl::string("build"), sgcl::string("-o"), sgcl::string(bin),
-                          sgcl::string((source_root() / "tools/multicast_oracle.go").string()));
-            return b.combined_output().has_value() ? bin : std::string();
+            io::command b = test_helpers::capped(test_helpers::BuildCap, go_path(), {sgcl::string("build"), sgcl::string("-o"), sgcl::string(bin),
+                          sgcl::string((source_root() / "tools/multicast_oracle.go").string())});
+            return test_helpers::combined_output_of(b).has_value() ? bin : std::string();
         }();
         return built;
     }
@@ -414,7 +489,7 @@ namespace {
         std::string log;
 
         explicit Go(sgcl::vector<sgcl::string> args)
-        : cmd(sgcl::string(oracle()), std::move(args)) {
+        : cmd(test_helpers::capped(test_helpers::ServeCap, oracle(), args)) {   // under the cap of a program that serves (tests/net/capped_starts.h)
             log = scratch() + "/out.log";
             auto f = io::create(sgcl::string(log));
             cmd.out = *f;
@@ -423,7 +498,9 @@ namespace {
             (void)f->close();
         }
 
-        std::string wait_for(const std::string& what, int ms = 10000) {
+        // The output once it holds `what`, or the output so far after ms: a net
+        // for a peer that never writes it (RULES, tests under load), not a measure
+        std::string wait_for(const std::string& what, int ms = 30000) {
             for (int i = 0; i < ms / 10; ++i) {
                 std::string s = slurp(log);
                 if (s.find(what) != std::string::npos) {
@@ -435,7 +512,7 @@ namespace {
         }
 
         ~Go() {
-            (void)cmd.process.kill();
+            (void)cmd.process.signal(SIGTERM);   // to the cap's wrapper, which kills the program's group
             (void)cmd.wait();
         }
     };
@@ -470,9 +547,9 @@ TEST(NetMulticastInterop, GoReceivesWhatWeSendAndSendsWhatWeReceive) {
         {
             net::udp::socket r = net::udp::listen_multicast(sgcl::string(at), lo).value();
             Go go({sgcl::string("-send"), sgcl::string(at), sgcl::string("-if"), lo.name, sgcl::string("-n"), sgcl::string("3"), sgcl::string("-msg"), sgcl::string("go")});
-            EXPECT_EQ(receive(r, 5000ms), "go 0");
-            EXPECT_EQ(receive(r, 5000ms), "go 1");
-            EXPECT_EQ(receive(r, 5000ms), "go 2");
+            EXPECT_EQ(receive(r), "go 0");
+            EXPECT_EQ(receive(r), "go 1");
+            EXPECT_EQ(receive(r), "go 2");
             EXPECT_NE(go.wait_for("SENT").find("SENT"), std::string::npos);
         }
     }

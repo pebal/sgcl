@@ -3,7 +3,7 @@
 # sgcl::txt::html_node_kind
 
 ```cpp
-#include "sgcl/txt/html.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/html.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     enum class html_node_kind : uint8_t {
@@ -31,8 +31,8 @@ What an [html_node](html_node/README.md) is.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

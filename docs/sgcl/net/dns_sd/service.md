@@ -3,7 +3,7 @@
 # sgcl::net::dns_sd::service
 
 ```cpp
-#include "sgcl/net/mdns.h"   // or "sgcl/net.h"
+#include <sgcl/net/mdns.h>   // or <sgcl/net.h>
 
 namespace sgcl::net::dns_sd {
     struct service {
@@ -15,12 +15,12 @@ namespace sgcl::net::dns_sd {
         txt_record txt;
         vector<string> subtypes;
         vector<ip_address> addresses;
-        uint32_t interface = 0;
+        uint32_t interface_index = 0;
     };
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::dns_sd::service` is a service instance of DNS-SD (RFC 6763 §4.1): what [resolve](resolve.md) gives and
 what [publish](publish.md) takes. Its name, type and domain make the instance's full name
@@ -39,13 +39,13 @@ to publish, its subtypes; found, the host's addresses and the interface it answe
 | `txt` | the TXT record: keys with values or alone; empty by default (published as one empty string, §6.1) |
 | `subtypes` | to publish: the subtypes it is also browsed by (`"_printer"`, §7.1); empty by default; not filled by resolve |
 | `addresses` | found: the host's addresses, IPv4's first, an IPv6 link-local one with its zone; not read by publish |
-| `interface` | found: the index of the interface its SRV came on; 0 by default; not read by publish |
+| `interface_index` | found: the index of the interface its SRV came on; 0 by default; not read by publish |
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

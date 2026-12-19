@@ -4,13 +4,13 @@
 
 ```cpp
 [[nodiscard]] expected<vector<byte>, error>
-decrypt_oaep(hash_id id, const slice<const byte>& ciphertext) const;           // (1)
+decrypt_oaep(hash_id id, span<const byte> ciphertext) const;           // (1)
 [[nodiscard]] expected<vector<byte>, error>
-decrypt_oaep(hash_id id, const slice<const byte>& ciphertext,                  // (2)
-             const slice<const byte>& label) const;
+decrypt_oaep(hash_id id, span<const byte> ciphertext,                  // (2)
+             span<const byte> label) const;
 [[nodiscard]] expected<vector<byte>, error>
-decrypt_oaep(hash_id id, hash_id mgf1, const slice<const byte>& ciphertext,    // (3)
-             const slice<const byte>& label) const;
+decrypt_oaep(hash_id id, hash_id mgf1, span<const byte> ciphertext,    // (3)
+             span<const byte> label) const;
 ```
 
 Returns the message of an RSAES-OAEP ciphertext (RFC 8017 §7.1.2) that
@@ -54,8 +54,8 @@ Cubic in the bits of the modulus, as [sign_digest](sign_digest.md).
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -63,14 +63,18 @@ int main() {
     auto pem = crypto::read_secret("tests/net/tls_testdata/rsa.key");  // the tree's test key
     crypto::rsa::private_key key = crypto::rsa::private_key::from_pem(pem);
 
-    auto sealed = key.public_key().encrypt_oaep(crypto::hash_id::sha256, "meet at noon", "chat");
-    auto opened = key.decrypt_oaep(crypto::hash_id::sha256, sealed, "chat");
+    auto sealed =
+        key.public_key().encrypt_oaep(crypto::hash_id::sha256, string("meet at noon").as_span(),
+                                      string("chat").as_span());
+    auto opened = key.decrypt_oaep(crypto::hash_id::sha256, sealed, string("chat").as_span());
     println("{}", string(opened.value()));
 
     auto unlabelled = key.decrypt_oaep(crypto::hash_id::sha256, sealed);
     println("{}", unlabelled.error().message());
     sealed[100] ^= byte(1);
-    println("{}", key.decrypt_oaep(crypto::hash_id::sha256, sealed, "chat").error().message());
+    println("{}", key.decrypt_oaep(crypto::hash_id::sha256, sealed, string("chat").as_span())
+                      .error()
+                      .message());
 }
 ```
 

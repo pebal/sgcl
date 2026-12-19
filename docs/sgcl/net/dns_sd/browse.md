@@ -3,14 +3,16 @@
 # sgcl::net::dns_sd::browse
 
 ```cpp
-expected<browser, io::error> browse(const string& type, const mdns::options& o = {}) noexcept;
+expected<browser, io::error> browse(string_view type, const mdns::options& o = {}) noexcept;
 ```
 
 Browses a service type of the link (RFC 6763 §4): a [browser](browser/README.md) whose `next` yields an
 [event](event.md) as an instance comes or goes. The PTR of the type is asked at once (after 20 to 120 ms, RFC 6762
 §5.2), then again a second later and each time twice as long after, up to an hour, with the instances it knows
 listed so that their responders leave them out (§7.1); each instance is asked for again before its record runs out
-(at 80, 85, 90 and 95% of its TTL). The instances the cache of the program already holds come first.
+(at 80, 85, 90 and 95% of its TTL). The instances the cache of the program already holds come first. The browser
+keeps at most 4096 events its reader has not taken, and at most 256 instances of a type are cached: a host of the
+link announcing thousands cannot grow either without end.
 
 `type` is `"_http._tcp"` (the domain `local.`), `"_http._tcp.local."`, a subtype `"_printer._sub._ipp._tcp"`
 (§7.1), or `"_services._dns-sd._udp"` for the types themselves (§9), whose events carry the type as their name. It
@@ -39,8 +41,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

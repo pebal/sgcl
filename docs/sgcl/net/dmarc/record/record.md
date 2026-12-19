@@ -3,13 +3,23 @@
 # sgcl::net::dmarc::record::record
 
 ```cpp
-record() = default;                     // (1)
-explicit record(const string& text);    // (2)
+record() = default;                        // (1)
+explicit record(string_view text);         // (2)
+template<size_t N>
+explicit record(const char (&text)[N]);    // (3)
+record(std::nullptr_t) = delete;           // (4)
 ```
 
 1. A record of the defaults: `p=none`, relaxed alignment, `pct=100`, no reports.
 2. The record a literal spells, as [parse](parse.md) reads it; what parse refuses is thrown (DESIGN 234: text the
-   program wrote itself is constructed, input is parsed).
+   program wrote itself is constructed, input is parsed). The text is given as a
+   [string_view](../../../core/aliases.md), which every text converts to: a string or a piece of one, a `std::string`, a
+   `char*` or a `const char*` up to its NUL.
+3. The same of a literal or an array of `char`: its characters up to its first NUL or its end, whichever comes first, so
+   an array filled to the brim has no NUL and is not read past its end. The better match for an array than (2), so an
+   array never decays to a pointer read to its NUL.
+4. Deleted: `net::dmarc::record(nullptr)` does not compile, nor does `net::dmarc::record(0)`, which would otherwise
+   reach the text's view.
 
 ## Parameters
 
@@ -20,19 +30,19 @@ explicit record(const string& text);    // (2)
 ## Complexity
 
 - (1) Constant.
-- (2) Linear in the text.
+- (2–3) Linear in the text.
 
 ## Exceptions
 
 - (1) None.
-- (2) `bad_expected_access<io::error>` with [parse](parse.md)'s error.
+- (2–3) `bad_expected_access<io::error>` with [parse](parse.md)'s error.
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net/smtp.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net/smtp.h>
 
 using namespace sgcl;
 

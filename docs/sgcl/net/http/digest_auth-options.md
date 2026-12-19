@@ -3,7 +3,7 @@
 # sgcl::net::http::digest_auth::options
 
 ```cpp
-#include "sgcl/net/http/auth.h"   // or "sgcl/net/http.h"
+#include <sgcl/net/http/auth.h>   // or <sgcl/net/http.h>
 
 namespace sgcl::net::http {
     class digest_auth {
@@ -17,7 +17,7 @@ namespace sgcl::net::http {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::http::digest_auth::options` is what a [digest_auth](digest_auth/README.md) offers: a plain struct, its
 fields set by name.
@@ -27,14 +27,15 @@ fields set by name.
 | Member | Description |
 |---|---|
 | `algorithms` | the challenges of a 401, one an algorithm, in this order ([digest_auth::algorithm](digest_auth-algorithm.md)); a client takes the first it has. SHA-256 and MD5 by default |
-| `auth_int` | qop `auth-int` offered beside `auth`: the body in the hash, read whole before the handler; `false` by default |
+| `auth_int` | qop `auth-int` offered beside `auth`: the body in the hash, read whole before the handler, and only after the credentials hold as far as they can without it (the nonce the server's, the realm, the uri: a request without them reads nothing); `false` by default |
 | `nonce_lifetime` | how long a nonce is good; past it the right password gets `stale=true` and a new nonce. 5 minutes by default |
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 
@@ -43,7 +44,8 @@ int main() {
     o.algorithms = {net::http::digest_auth::algorithm::sha256_sess};
     o.auth_int = true;
     net::http::server srv;
-    srv.use(net::http::digest_auth("r", [](const string&) -> optional<string> { return nullopt; }, o));
+    auto nobody = [](const string&) -> optional<crypto::secret_text> { return nullopt; };
+    srv.use(net::http::digest_auth("r", nobody, o));
     srv.route("GET /", [](net::http::request, net::http::response_writer w) { w.write("in"); });
     net::http::response_recorder rec;
     rec.serve(srv, net::http::test_request("GET", "/"));

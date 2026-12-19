@@ -3,10 +3,10 @@
 # sgcl::io::mkdir_all, async_mkdir_all
 
 ```cpp
-#include "sgcl/io/fs.h"   // or "sgcl/io.h"
+#include <sgcl/io/fs.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
-    expected<void, error> mkdir_all(const string& path,                                    // (1)
+    expected<void, error> mkdir_all(string_view path,                                      // (1)
                                     permissions p = permissions(0777)) noexcept;
     async::task<expected<void, error>> async_mkdir_all(const string& path,                 // (2)
                                                      permissions p = permissions(0777))
@@ -44,7 +44,7 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -52,7 +52,7 @@ int main() {
     println("{}", io::mkdir_all("site/static/css").has_value());
     println("{}", io::mkdir_all("site/static").has_value());
     println("{}", io::is_directory("site/static/css"));
-    (void)io::write_file("site/index.html", "<p>");
+    io::write_file("site/index.html", "<p>");
     println("{}", io::mkdir_all("site/index.html").error().message());
 }
 ```

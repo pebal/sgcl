@@ -28,12 +28,18 @@ Constant: an atomic subtract, and the wake of every waiter for the `done` that b
 `std::system_error` when the close wakes a waiting task, the wake must start the scheduler's workers and a thread
 cannot be started ([README: The rules](../README.md#the-rules), 5).
 
+## Notes
+
+In a destructor the collector runs (a member of garbage, a local of an abandoned task), on a wait group that dies in
+the same sweep, `done()` does nothing and wakes no one: nothing of its state is read ([the rules of
+core](../../core/README.md#the-rules), rule 5).
+
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

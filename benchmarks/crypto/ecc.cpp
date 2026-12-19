@@ -23,8 +23,8 @@
 // bench_ecc links libcrypto only when benchmarks/CMakeLists.txt finds
 // OpenSSL (Homebrew's openssl@3). About two seconds a run after a quarter
 // of a second thrown away.
-#include "benchmarks/common.h"
-#include "sgcl/crypto/crypto.h"
+#include <benchmarks/common.h>
+#include <sgcl/crypto/crypto.h>
 
 #if defined(SGCL_BENCH_OPENSSL)
 #include <openssl/core_names.h>
@@ -55,8 +55,8 @@ namespace {
         return {calls, wall};
     }
 
-    sgcl::slice<const sgcl::byte> as_slice(const unsigned char* p, size_t n) {
-        return sgcl::slice<const sgcl::byte>(reinterpret_cast<const sgcl::byte*>(p), n);
+    sgcl::span<const sgcl::byte> as_span(const unsigned char* p, size_t n) {
+        return sgcl::span<const sgcl::byte>(reinterpret_cast<const sgcl::byte*>(p), n);
     }
 
     const unsigned char digest[48] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
@@ -68,12 +68,12 @@ namespace {
         using EK = typename Curve::ecdh_key;
         if (op == "sign") {
             auto key = SK::generate();
-            measure([&] { return uint64_t(key.sign_digest(as_slice(digest, dlen)).size()); });
+            measure([&] { return uint64_t(key.sign_digest(as_span(digest, dlen)).size()); });
         } else if (op == "verify") {
             auto key = SK::generate();
             auto pub = key.public_key();
-            auto sig = key.sign_digest(as_slice(digest, dlen));
-            measure([&] { return uint64_t(pub.verify_digest(as_slice(digest, dlen), sig.as_slice())); });
+            auto sig = key.sign_digest(as_span(digest, dlen));
+            measure([&] { return uint64_t(pub.verify_digest(as_span(digest, dlen), sig.as_slice())); });
         } else if (op == "ecdh") {
             auto key = EK::generate();
             auto peer = EK::generate().public_key();

@@ -8,7 +8,8 @@ slice substr(size_type pos = 0, size_type n = npos) const;
 
 [subslice](subslice.md) under `std::string_view`'s name, for a text slice: the characters `[pos, pos + n)` as a
 slice of the same owner, `n` cut to what is left after `pos`. Unlike `std::string_view::substr`, which copies
-nothing either, the piece keeps the text alive. Takes part only for a slice of a character type.
+nothing either, the piece keeps the text alive; an empty piece is the empty slice, without an owner, and keeps
+nothing alive. Takes part only for a slice of a character type.
 
 ## Parameters
 
@@ -19,7 +20,7 @@ nothing either, the piece keeps the text alive. Takes part only for a slice of a
 
 ## Return value
 
-A slice of the characters, with the same owner.
+A slice of the characters, with the same owner; the empty slice, without one, when there are none.
 
 ## Complexity
 
@@ -32,8 +33,8 @@ Constant.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -76,9 +76,9 @@ chain; its documentation, the RFC and this give the end.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -100,9 +100,9 @@ github.com github.com.
 Without the network, the failures a program meets first:
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -116,7 +116,8 @@ int main() {
     net::udp::socket gone = net::udp::bind("127.0.0.1:0");
     net::dns::options closed;
     closed.servers = {gone.local_endpoint().to_string()};
-    gone.close();  // nobody at that port: refused at once
+    // nobody at that port: refused at once
+    if (auto done = gone.close(); !done) println("{}", done.error().message());
     println("{}", net::dns::lookup_cname("example.com", closed).error().message());
 
     async::stop_source source;

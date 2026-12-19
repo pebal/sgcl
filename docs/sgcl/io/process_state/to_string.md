@@ -31,7 +31,7 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -39,9 +39,9 @@ int main() {
     io::command ok("true");
     io::command failed("sh", "-c", "exit 2");
     io::command killed("sh", "-c", "kill -KILL $$");
-    (void)ok.run();
-    (void)failed.run();
-    (void)killed.run();
+    ok.run();
+    failed.run();
+    killed.run();
     println("{}; {}; {}", ok.state->to_string(), failed.state->to_string(), killed.state->to_string());
 }
 ```

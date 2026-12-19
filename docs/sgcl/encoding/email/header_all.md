@@ -3,11 +3,16 @@
 # sgcl::encoding::email::header_all
 
 ```cpp
-vector<string> header_all(const string& name) const;
+vector<string> header_all(string_view name) const;                              // (1)
+vector<string> header_all(std::same_as<std::nullptr_t> auto) const = delete;    // (2)
 ```
 
-Every value of the field `name`, in their order, each as [header](header.md) gives it: Received, the fields that
-come more than once.
+Every value of the field `name`, in their order: Received, the fields that come more than once. Each is as
+[header](header.md) gives it: a plain one-line value read from the wire as its own kept string, the same object, a
+string made for any other ([How it works](header.md#how-it-works)).
+
+2. Deleted: `nullptr` does not compile, which would otherwise reach the key's view: the keys are text, and a null
+   pointer is none.
 
 ## Parameters
 
@@ -30,11 +35,10 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
-
 
 int main() {
     auto m = encoding::email::parse("Received: from a\r\nReceived: from b\r\n\r\n").value();

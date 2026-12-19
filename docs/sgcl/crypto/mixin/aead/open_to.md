@@ -1,15 +1,12 @@
-[sgcl](../../../README.md) › [crypto](../../README.md) › [aead](README.md)
+[sgcl](../../../README.md) › [crypto](../../README.md) › [mixin](../README.md) › [aead](README.md)
 
-# sgcl::crypto::mixin::aead\<Derived\>::open_to
+# sgcl::crypto::mixin::aead\<D\>::open_to
 
 ```cpp
-[[nodiscard]] expected<size_t, error> open_to(const slice<byte>& out,                    // (1)
-                                              const slice<const byte>& nonce,
-                                              const slice<const byte>& sealed) const;
-[[nodiscard]] expected<size_t, error> open_to(const slice<byte>& out,                    // (2)
-                                              const slice<const byte>& nonce,
-                                              const slice<const byte>& sealed,
-                                              const slice<const byte>& aad) const;
+[[nodiscard]] expected<size_t, error> open_to(span<byte> out, span<const byte> nonce,                  // (1)
+                                              span<const byte> sealed) const;
+[[nodiscard]] expected<size_t, error> open_to(span<byte> out, span<const byte> nonce,                  // (2)
+                                              span<const byte> sealed, span<const byte> aad) const;
 ```
 
 Opens as [open](open.md) does, into a buffer the caller gives, with nothing allocated: the plaintext is written to
@@ -27,16 +24,17 @@ ciphertext is zeroed too.
 
 | Parameter | Description |
 |---|---|
-| `out` | where the plaintext goes: at least `sealed.size() - tag_size` bytes, the sealed data itself or apart from it |
-| `nonce` | the nonce the data was sealed with, exactly `nonce_size` bytes of the class |
-| `sealed` | the ciphertext followed by the tag |
+| `out` | where the plaintext goes: at least `sealed.size() - tag_size` bytes, the sealed data itself or apart from it; for aes_siv apart from `nonce` and `aad` too |
+| `nonce` | the nonce the data was sealed with, of a length the class takes |
+| `sealed` | the ciphertext followed by the tag (aes_siv: the tag first) |
 | `aad` | the additional data the data was sealed with |
 
 ## Return value
 
 The length of the plaintext, `sealed.size() - tag_size`, or an [error](../../error/README.md) of
-[errc::authentication](../../errc.md) when the tag does not match, when `sealed` is shorter than a tag and when it
-is longer than `max_plaintext_size + tag_size`.
+[errc::authentication](../../errc.md) when the tag does not match, when `sealed` is shorter than a tag, when it
+is longer than `max_plaintext_size + tag_size` and when `aad` is longer than `max_aad_size` of a class that has that
+limit ([aes_gcm_siv](../../aes_gcm_siv/README.md), [aes_ocb](../../aes_ocb/README.md)).
 
 ## Complexity
 
@@ -44,8 +42,9 @@ Linear in the sizes of `sealed` and `aad`.
 
 ## Exceptions
 
-- `invalid_argument` when `nonce` is not `nonce_size` bytes, or when `out` overlaps `sealed` other than by beginning
-  at the same byte.
+- `invalid_argument` when `nonce` is not of a length the class takes, when `out` overlaps `sealed` other than by
+  beginning at the same byte, or, for [aes_siv](../../aes_siv/README.md), when `out` overlaps the nonce or the
+  additional data.
 - `length_error` when `out` holds fewer bytes than the sealed data less the tag.
 - `logic_error` when the object was moved from and holds no key.
 
@@ -61,10 +60,10 @@ program clears with [secure_zero](../../secure_zero.md) when done.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -103,4 +102,4 @@ message authentication failed
 - [open](open.md): into a new vector
 - [seal_to](seal_to.md): seals into the caller's buffer
 - [secret_bytes](../../secret_bytes/README.md): a buffer for a plaintext that is a secret
-- [sgcl::crypto::mixin::aead\<Derived\>](README.md)
+- [sgcl::crypto::mixin::aead\<D\>](README.md)

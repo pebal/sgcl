@@ -3,7 +3,7 @@
 # sgcl::txt::list_type
 
 ```cpp
-#include "sgcl/txt/list_format.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/list_format.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     enum class list_type : uint8_t {
@@ -20,13 +20,13 @@ What a list joins, as CLDR's list patterns have it ([format_list](format_list.md
 |---|---|
 | `conjunction` | all of them: `a, b i c`, `a, b, and c` |
 | `disjunction` | one of them: `a, b lub c`, `a, b, or c` |
-| `unit` | the parts of one measure: `3 godz., 5 min`, `3 hr, 5 min` |
+| `unit` | the parts of one measure: `3 godz. i 5 min`, `3 hr, 5 min` |
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

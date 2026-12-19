@@ -3,114 +3,144 @@
 # sgcl::mixin
 
 ```cpp
-#include "sgcl/core/mixin/mixin.h"   // namespace sgcl::mixin; or "sgcl/core.h"
-#include "sgcl/core/req.h"           // namespace sgcl::req; or "sgcl/core.h"
+#include <sgcl/core/mixin/mixin.h>   // namespace sgcl::mixin; or <sgcl/core.h>
+#include <sgcl/core/family.h>        // namespace sgcl::family; or <sgcl/core.h>
 ```
 
-Two families of names with one purpose: to say what a type of the library is, in a way a class head declares and
-a function parameter can ask for. Each lives in a namespace of its own, so that the names are the plain words —
-`mixin::ordered` in a class head, `req::ordered` in a parameter — and never meet a type's.
+Three families of names with one purpose each, in namespaces of their own so that the names are the plain words
+and never meet a type's: `family::ordered` in a class's `families` line, `mixin::container_ops` in its list of
+bases, `req::declares<family::ordered<>>` in a parameter.
 
-A **mixin** (`namespace sgcl::mixin`, this directory) is a base class a container names itself as the argument of
-(`class vector : public mixin::enumerable<vector<T>>, ...`): a static interface, no virtual method, no state, its
-constructor and destructor protected so that it exists only as such a base. It gives the class its methods —
-`v.contains(x)`, `v.sort()`, `m.get(key)` — and, by being there, declares a trait of the class: that it iterates,
-that it compares, that it is ordered, that its elements are written, that it is read by a key.
+A **mixin** (`namespace sgcl::mixin`, this directory) is a **provider**: a base class that carries the shared code
+of a family once, which a class derives naming itself as the first argument and its element type as the second
+(`class vector : public mixin::comparable<vector<T>, T>, public mixin::container_ops<vector<T>, T>`) — a flat CRTP
+base, no virtual method, no state, its default constructor public and its copy constructor and assignment
+protected, so that an aggregate of the program initializes it with braces and nothing takes it by value. It
+gives the class its methods — `v.contains(x)`, `v.sort()`, `m.get(key)` — over what the family's contract
+promises (`begin()`, `end()`, `find(key)`, the container `c`), and nothing else: a provider declares nothing, and
+a class's own method of the same name hides the provider's by ordinary lookup.
 
-A **requirement** (`namespace sgcl::req`, [req](../req/README.md)) asks a type for the traits it declared:
-`req::enumerable<R>` is "R carries `mixin::enumerable`", `req::ordered<R>` "R carries `mixin::ordered` and its
-elements are comparable". A requirement of a container is nominal — it does not ask whether the type happens to
-have `begin()` and `end()`, it asks whether the type said so — so that only what declared itself a range of the
-library passes a parameter that asks for one, and what did not is refused in one line at the call: `std::vector`
-is not `req::enumerable`, and `range(v.begin(), v.end())` ([range](../range/README.md)) is how it enters. A requirement
-of a value (`req::equatable`, `req::comparable`) is structural, because a value need not be the library's: an
-`int`, a `std::pair`, a class with a `<=>` of its own pass on what they can do.
+A **family** (`namespace sgcl::family`, [the families](../family/README.md)) is the declaration: a tag with a
+contract, which a class lists in one line,
+`using families = sgcl::families<family::contiguous<T>, family::sequence<T>, family::ordered<T>>;`, and which a
+function asks for through
+[req::declares](../req/declares.md): `const req::declares<family::enumerable<>> auto& r` takes any range of the
+library. Membership is nominal — the class said so, and meets the contract — so `std::vector` is not a member
+however much it iterates, and `range(v.begin(), v.end())` ([range](../range/README.md)) is how it enters. A
+family and its provider are two things: `vector` declares `family::ordered<T>` and derives
+`mixin::container_ops` for the sorts; a class of the program's may declare the family and write the members
+itself, or derive the provider to get them. A requirement of a value ([req::equatable](../req/equatable.md),
+[req::comparable](../req/comparable.md)) is structural, because a value need not be the library's: an `int`, a
+`std::pair`, a class with a `<=>` of its own pass on what they can do; `mixin::comparable` is the provider of a
+container's `==` and `<=>` and not a family.
+
+The families of the ranges — `enumerable`, `bidirectional`, `random_access`, `contiguous`, `sequence`, `ordered`
+— share one provider, [container_ops](container_ops/README.md): the questions asked of the elements, the order
+of the whole range and the writes over every element, with the path chosen by what the class's iterators are
+(the back walk of `last_index_of` where the iterator is bidirectional, the O(log n) searches where it is random
+access), never by a chain of bases. The maps read by their key have [lookup](lookup/README.md). Two families of
+core have operations of their own and no iteration of a range: the adapters of `std`
+([container_adapter](container_adapter/README.md): `queue`, `stack`, `priority_queue`) and the containers of objects
+held by weak pointers ([weak_container](weak_container/README.md): `weak_map`, `weak_multimap`, `weak_set` and the
+two of concurrent). One family of core is no container: the errors of the library ([family::error](../family/error.md)),
+the `E` of every `expected` it returns, whose members share the meaning of `message()` and no code, so it has no
+provider.
+
+[mixin::text](text/README.md) is the provider of [family::text](../family/text.md): it works over the
+contract — the class's `as_string()` or `as_slice()`, at least one its own, and the optional `as_string_view()` —
+and gives a member the form it lacks, `is_string()`, `as_span()` (the contract of
+[family::bytes](../family/bytes.md)), the read side of a string and the comparisons; a string, a text slice and a
+class of the program's derive it beside the line that declares the family. `string_view`, the standard's view
+under the library's name, derives nothing and declares nothing: it is text that is read, not a member.
 
 ## The rules
 
-- Every condition is on a method, never on the class: `Derived` is not yet complete when the base is
-  instantiated, so a method exists (`requires`) only for the elements and the categories that allow it, and a
-  class that carries `mixin::ordered` over elements without `<` simply has no `sort()`, with one line of
-  diagnostic when it is called.
-- The mixins are independent — none inherits another; a container lists in its class head every one it carries —
-  and a name lives in one mixin only, because a name found in two bases is ambiguous: every `sort` is
-  `mixin::ordered`'s, `contains` of a value is `mixin::enumerable`'s.
-- A container whose own answer is better hides the mixin's with a method of the same name: a `sorted_set`'s
-  `contains` by the key, its `min()` as `*begin()`. Hiding hides every overload of the name, so a container that
-  keeps the mixin's other overloads re-exposes them with a using-declaration, or, as the sets do, defines its own.
-- A class of your own derives from the mixins it can honour and gives `begin()` and `end()`; the requirements see
-  it as they see `vector` ([mixin::comparable: Example](comparable/README.md#example),
-  [mixin::sequence: Example](sequence/README.md#example)). The library writes the bases one per line, in alphabetical
-  order of the mixin's name, so that a reader finds one in a fixed place and a list never has to say why it is
-  ordered as it is.
+- Every condition is on a method, never on the class: `D` is not yet complete when the base is instantiated, so
+  a method exists (`requires`, checked at the call) only for the elements and the families that allow it, and a
+  class that derives `mixin::container_ops` over elements without `<` simply has no `sort()`, with one line of
+  diagnostic when it is called. The element type is the second argument of the provider for the same reason: a
+  node that holds a `vector<node>` names it before it is complete.
+- A provider is flat and independent — none inherits another, none is a parameter type; a container lists in its
+  class head every one it derives — and a name lives in one provider only, because a name found in two bases is
+  ambiguous: every `sort` and every `contains` of a value is `mixin::container_ops`'s, every `get` is
+  `mixin::lookup`'s.
+- A provider that needs to know a family of the class asks `req::declares<D, family::x<>>`: the sorts, `fill` and
+  `reverse` of `mixin::container_ops` exist only on a class that declares `family::sequence`, the sorts also only
+  where the iterator is random access and `reverse` where it is bidirectional. A class of the program with
+  writable iterators and no `family::sequence` line gets no sort, no `fill` and no `reverse`. Each provider's
+  page says which families it looks at.
+- A container whose own answer is better hides the provider's with a method of the same name: a `sorted_set`'s
+  `contains` by the key, its `min()` as `*begin()`, its `lower_bound` down the tree. Hiding hides every overload
+  of the name, so a container that keeps the provider's other overloads re-exposes them with a using-declaration,
+  or, as the sets do, defines its own.
+- The order without a comparator is [sgcl::less](../less/README.md): every type by its `<`, a `char` as an
+  `unsigned char`, in `min`, `max`, `is_sorted`, the binary searches, the sorts and the `<=>` of two containers.
+- Every provider of core compares its own type equal to itself (`==` and `<=>` of two bases of one type), so that
+  a defaulted `==` or `<=>` of a class of the program works beside it and compares the fields; the operators of
+  two containers are `mixin::comparable`'s alone, and a class derived from a container of the library compares
+  through no operator of the base ([mixin::comparable](comparable/README.md)).
+- A class of your own declares its families in one line, derives the providers it wants — two arguments each,
+  the final class and the element type — and gives `begin()` and `end()`; the functions over the families see it
+  as they see `vector` ([mixin::comparable: Example](comparable/README.md#example),
+  [mixin::container_ops: Example](container_ops/README.md#example)). The library writes the bases one per line, in
+  alphabetical order of the provider's name, so that a reader finds one in a fixed place and a list never has to
+  say why it is ordered as it is.
 
 ## Mixins
 
 | Mixin | Header | Description |
 |---|---|---|
-| bidirectional | `sgcl/core/mixin/bidirectional.h` | gives nothing: declares that the range is walked backwards, where a concept can ask for it ([req::bidirectional](../req/bidirectional.md)) |
-| [comparable](comparable/README.md) | `sgcl/core/mixin/comparable.h` | `<=>` between two containers, lexicographic, by the elements' `<=>` or `<`; declares that its values are ordered |
-| contiguous | `sgcl/core/mixin/contiguous.h` | gives nothing: declares that the elements are one block, `data()` ([req::contiguous](../req/contiguous.md)) |
-| [enumerable](enumerable/README.md) | `sgcl/core/mixin/enumerable.h` | the questions asked of the elements: `find_if`, `find_index`, `exists`, `all`, `count_of`, `for_each`; `contains`, `index_of`, `last_index_of` for elements with `==`; `min`, `max` for elements with `<`; declares a range of the library, `begin()` and `end()` |
-| [equatable](equatable/README.md) | `sgcl/core/mixin/equatable.h` | `==` between two containers, element by element; declares that its values compare equal |
-| [immutable](immutable.md) | `sgcl/core/mixin/immutable.h` | gives nothing: declares a value that never changes, every change a new container, a copy one word |
-| [lookup](lookup/README.md) | `sgcl/core/mixin/lookup.h` | a map read by its key: `get`, `try_get`, `value_or`, `contains_key`, `keys`, `values`, `values_of`; declares a map |
-| [ordered](ordered/README.md) | `sgcl/core/mixin/ordered.h` | the order of the whole range: `is_sorted`, `binary_search`, `sorted_index_of`, `lower_bound`, `upper_bound`; `sort`, `sort_by`, `stable_sort` where the elements are written; declares that the range has an order |
-| random_access | `sgcl/core/mixin/random_access.h` | gives nothing: declares that the elements are reached by position ([req::random_access](../req/random_access.md)) |
-| [sequence](sequence/README.md) | `sgcl/core/mixin/sequence.h` | `fill`, `reverse`; declares that the elements are written through the iterator |
-| [text](text/README.md) | `sgcl/core/mixin/text.h` | the read side of `std::string_view` over `data()` and `size()`: `find`, `starts_with`, `contains`, `compare`…; declares text: `string`, `slice<const CharT>` |
+| [comparable](comparable/README.md) | `sgcl/core/mixin/comparable.h` | `==` and `<=>` between two containers: equal elements in the same order, the lexicographic order; `==` for elements with `==`, `<=>` for elements with `<=>` or `<`, in the element's category (`int` strong, `double` partial, `<` alone weak, `char` strong as `unsigned char`); a class's own operator wins, a derived class gains none; not noexcept, as `std`'s; no family: comparison is structural ([req::comparable](../req/comparable.md)) |
+| [container_adapter](container_adapter/README.md) | `sgcl/core/mixin/container_adapter.h` | `empty`, `size` over the protected container `c`: the provider of `family::container_adapter` |
+| [container_ops](container_ops/README.md) | `sgcl/core/mixin/container_ops.h` | the one provider of `family::enumerable`, `bidirectional`, `random_access`, `contiguous`, `sequence` and `ordered`: the questions asked of the elements (`find_if`, `find_index`, `exists`, `all`, `count_of`, `for_each`; `contains`, `index_of`, `last_index_of` for elements with `==`; `min`, `max` for elements with `<`), the order of the whole range (`is_sorted`; `binary_search`, `sorted_index_of`, `lower_bound`, `upper_bound` not on a class that names a `hasher`; `sort`, `sort_by`, `stable_sort` where the class declares `sequence` and its iterator is random access) and the writes (`fill` where the class declares `sequence`, `reverse` where it does and the iterator is bidirectional); `last_index_of` from the back on a bidirectional range, the searches in O(log n) steps on a random-access one |
+| [lookup](lookup/README.md) | `sgcl/core/mixin/lookup.h` | a map read by its key: `get`, `try_get`, `value_or`, `contains_key`, `keys`, `values`, `values_of`: the provider of `family::lookup` |
+| [text](text/README.md) | `sgcl/core/mixin/text.h` | the provider of `family::text`, over the class's `as_string()`, `as_slice()` and `as_string_view()`: the form of the contract the class lacks, `is_string()`, `as_span()`; the read side of `std::string_view` (`find`, `starts_with`, `contains`, `compare`…), `as_string_view()` and the implicit conversion to `string_view` over stable characters; the comparisons with another text of the family, a view, a literal, a pointer and a `std::basic_string`; for `string`, `slice<const CharT>` and a class of the program |
+| [weak_container](weak_container/README.md) | `sgcl/core/mixin/weak_container.h` | `contains` of an object, over the class's `count`: the provider of `family::weak_container` |
 
-## Requirements
+## Who derives what
 
-The page of the requirements: [req](../req/README.md).
+The providers each container of the library derives; what it declares is in
+[the families](../family/README.md#what-each-class-declares). A container that derives `container_ops`
+has every member of it whose conditions its elements and iterators meet, less those it hides with its own.
 
-| Requirement | Header | Description |
+| Class | Mixin | What it gives the class |
 |---|---|---|
-| [bidirectional](../req/bidirectional.md) | `sgcl/core/req.h` | walked backwards: `req::enumerable` and `mixin::bidirectional` |
-| [comparable](../req/comparable.md) | `sgcl/core/req.h` | a value with an order: `mixin::comparable`, or `<=>`, or `<` alone (synth-three-way, as the standard containers) |
-| [contiguous](../req/contiguous.md) | `sgcl/core/req.h` | one block: `req::random_access` and `mixin::contiguous` |
-| [enumerable](../req/enumerable.md) | `sgcl/core/req.h` | a range of the library: `mixin::enumerable` |
-| [equatable](../req/equatable.md) | `sgcl/core/req.h` | a value with `==`: `mixin::equatable`, or `==` (as the standard containers ask of an element) |
-| [immutable](../req/immutable.md) | `sgcl/core/req.h` | a value that never changes: `req::enumerable` and `mixin::immutable` |
-| [lookup](../req/lookup.md) | `sgcl/core/req.h` | a map: `req::enumerable` and `mixin::lookup` |
-| [ordered](../req/ordered.md) | `sgcl/core/req.h` | a range with an order: `req::enumerable`, `mixin::ordered` and `req::comparable` of the element |
-| [random_access](../req/random_access.md) | `sgcl/core/req.h` | reached by position: `req::bidirectional` and `mixin::random_access` |
-| [sequence](../req/sequence.md) | `sgcl/core/req.h` | elements written: `req::enumerable` and `mixin::sequence` |
+| [array](../array/README.md) | [comparable](comparable/README.md), [container_ops](container_ops/README.md) | `==` and `<=>`; the walks, searches and sorts (`fill` its own) |
+| [deque](../deque/README.md) | [comparable](comparable/README.md), [container_ops](container_ops/README.md) | `==` and `<=>`; the walks, searches and sorts |
+| [dynamic_array](../dynamic_array/README.md) | [comparable](comparable/README.md), [container_ops](container_ops/README.md) | `==` and `<=>`; the walks, searches and sorts |
+| [flat_map](../flat_map/README.md), [flat_multimap](../flat_multimap/README.md) | [comparable](comparable/README.md), [container_ops](container_ops/README.md), [lookup](lookup/README.md) | `==` and `<=>`; the walks, searches and sorts (`contains`, `min`, `max`, `lower_bound`, `upper_bound` its own); `get`, `try_get`, `value_or`, `contains_key`, `keys`, `values`, `values_of` |
+| [flat_set](../flat_set/README.md), [flat_multiset](../flat_multiset/README.md) | [comparable](comparable/README.md), [container_ops](container_ops/README.md) | `==` and `<=>`; the walks, searches and sorts (`contains`, `min`, `max`, `lower_bound`, `upper_bound` its own) |
+| [forward_list](../forward_list/README.md) | [comparable](comparable/README.md), [container_ops](container_ops/README.md) | `==` and `<=>`; the walks, searches and sorts (`sort`, `reverse` its own) |
+| [immutable::list](../../immutable/list/README.md) | [comparable](comparable/README.md), [container_ops](container_ops/README.md) | `==` and `<=>` (its own `==`); the walks, searches and sorts (no sort, no write) |
+| [immutable::map](../../immutable/map/README.md) | [container_ops](container_ops/README.md), [lookup](lookup/README.md) | the walks and the searches by value or predicate (`contains` its own; no search of a sorted range: the walk is a hash table's); `get`, `try_get`, `value_or`, `contains_key`, `keys`, `values`, `values_of`; its own `==` |
+| [immutable::set](../../immutable/set/README.md) | [container_ops](container_ops/README.md) | the walks and the searches by value or predicate (`contains` its own; no search of a sorted range: the walk is a hash table's); its own `==` |
+| [immutable::vector](../../immutable/vector/README.md) | [comparable](comparable/README.md), [container_ops](container_ops/README.md) | `==` and `<=>` (its own `==`); the walks, searches and sorts (no sort, no write) |
+| [inplace_vector](../inplace_vector/README.md) | [comparable](comparable/README.md), [container_ops](container_ops/README.md) | `==` and `<=>`; the walks, searches and sorts |
+| [list](../list/README.md) | [comparable](comparable/README.md), [container_ops](container_ops/README.md) | `==` and `<=>`; the walks, searches and sorts (`sort`, `reverse` its own) |
+| [map](../map/README.md), [multimap](../multimap/README.md), [ordered_map](../ordered_map/README.md) | [container_ops](container_ops/README.md), [lookup](lookup/README.md) | the walks and the searches by value or predicate (`contains` its own; no search of a sorted range: the walk is a hash table's); `get`, `try_get`, `value_or`, `contains_key`, `keys`, `values`, `values_of`; its own `==` |
+| [range](../range/README.md) | [comparable](comparable/README.md), [container_ops](container_ops/README.md) | `==` and `<=>`; the walks, searches and sorts (the writes when the iterator writes) |
+| [runes](../runes/README.md) | [container_ops](container_ops/README.md) | the walks, searches and sorts (`container_ops<runes, char32_t>`) |
+| [set](../set/README.md), [multiset](../multiset/README.md), [ordered_set](../ordered_set/README.md) | [container_ops](container_ops/README.md) | the walks and the searches by value or predicate (`contains` its own; no search of a sorted range: the walk is a hash table's); its own `==` |
+| [slice\<const T\>](../slice/README.md), [slice\<T\>](../slice/README.md), `T` not a character | [comparable](comparable/README.md), [container_ops](container_ops/README.md) | `==` and `<=>`; the walks, searches and sorts (no write for a `const T`) |
+| [sorted_map](../sorted_map/README.md), [sorted_multimap](../sorted_multimap/README.md) | [comparable](comparable/README.md), [container_ops](container_ops/README.md), [lookup](lookup/README.md) | `==` and `<=>`; the walks, searches and sorts (`contains`, `min`, `max`, `lower_bound`, `upper_bound` its own); `get`, `try_get`, `value_or`, `contains_key`, `keys`, `values`, `values_of` |
+| [sorted_set](../sorted_set/README.md), [sorted_multiset](../sorted_multiset/README.md) | [comparable](comparable/README.md), [container_ops](container_ops/README.md) | `==` and `<=>`; the walks, searches and sorts (`contains`, `min`, `max`, `lower_bound`, `upper_bound` its own) |
+| [string](../string/README.md) | [text](text/README.md) | the text's members and operators; a string enters the ranges as `as_slice()` |
+| [string_slice](../slice/README.md), [slice\<char\>](../slice/README.md) | [text](text/README.md), [container_ops](container_ops/README.md) | the text's members and operators; the walks, searches and sorts (`contains` the text's) |
+| [vector](../vector/README.md) | [comparable](comparable/README.md), [container_ops](container_ops/README.md) | `==` and `<=>`; the walks, searches and sorts |
 
-## Who carries what
-
-| Container | Enumerable | Category | Equatable | Comparable | Ordered | Sequence | Lookup | Immutable |
-|---|---|---|---|---|---|---|---|---|
-| [array](../array/README.md) | ✓ | contiguous | ✓ | ✓ | ✓ | ✓ | | |
-| [deque](../deque/README.md) | ✓ | random access | ✓ | ✓ | ✓ | ✓ | | |
-| [dynamic_array](../dynamic_array/README.md) | ✓ | contiguous | ✓ | ✓ | ✓ | ✓ | | |
-| [forward_list](../forward_list/README.md) | ✓ | — | ✓ | ✓ | ✓ (`sort` its own) | ✓ (`reverse` its own) | | |
-| [immutable::list](../../immutable/list/README.md) | ✓ | — | (its own `==`) | ✓ | ✓ (no `sort`) | | | ✓ |
-| [immutable::map](../../immutable/map/README.md) | ✓ (`contains` its own) | — | (its own `==`) | | | | ✓ | ✓ |
-| [immutable::set](../../immutable/set/README.md) | ✓ (`contains` its own) | — | (its own `==`) | | | | | ✓ |
-| [immutable::vector](../../immutable/vector/README.md) | ✓ | random access | (its own `==`) | ✓ | ✓ (no `sort`) | | | ✓ |
-| [list](../list/README.md) | ✓ | bidirectional | ✓ | ✓ | ✓ (`sort` its own) | ✓ (`reverse` its own) | | |
-| [map](../map/README.md) | ✓ (`contains` its own) | — | (its own `==`) | | | | ✓ | |
-| [multimap](../multimap/README.md) | ✓ (`contains` its own) | — | (its own `==`) | | | | ✓ | |
-| [multiset](../multiset/README.md) | ✓ (`contains` its own) | — | (its own `==`) | | | | | |
-| [ordered_map](../ordered_map/README.md) | ✓ (`contains` its own) | — | (its own `==`) | | | | ✓ | |
-| [ordered_set](../ordered_set/README.md) | ✓ (`contains` its own) | — | (its own `==`) | | | | | |
-| [range](../range/README.md) | ✓ | the iterator's | ✓ | ✓ | ✓ | when the iterator writes | | |
-| [set](../set/README.md) | ✓ (`contains` its own) | — | (its own `==`) | | | | | |
-| [slice\<const T\>](../slice/README.md) | ✓ | contiguous | ✓ | ✓ | ✓ | | | |
-| [slice\<T\>](../slice/README.md) | ✓ | contiguous | ✓ | ✓ | ✓ | ✓ | | |
-| [sorted_map](../sorted_map/README.md) | ✓ (`contains`, `min`, `max` its own) | bidirectional | ✓ | ✓ | | | ✓ | |
-| [sorted_multimap](../sorted_multimap/README.md) | ✓ (`contains`, `min`, `max` its own) | bidirectional | ✓ | ✓ | | | ✓ | |
-| [sorted_multiset](../sorted_multiset/README.md) | ✓ (`contains`, `min`, `max` its own) | bidirectional | ✓ | ✓ | | | | |
-| [sorted_set](../sorted_set/README.md) | ✓ (`contains`, `min`, `max` its own) | bidirectional | ✓ | ✓ | | | | |
-| [string](../string/README.md) | `mixin::text` only: a string enters as `as_slice()` | | | | | | | |
-| [vector](../vector/README.md) | ✓ | contiguous | ✓ | ✓ | ✓ | ✓ | | |
-
-Not carried: the adaptors (`stack`, `queue`, `priority_queue`), `expiry_queue`, the weak containers and the
-concurrent ones — none iterates as a range of values.
+Not in the table: the adapters (`stack`, `queue`, `priority_queue`), `expiry_queue`, the weak containers and the
+concurrent ones — none iterates as a range of values. The adapters derive
+[mixin::container_adapter](container_adapter/README.md), the weak containers
+[mixin::weak_container](weak_container/README.md), and the concurrent ones declare the families of their own module
+([concurrent::family](../../concurrent/family/README.md)), the rings and the maps deriving its two providers
+([concurrent::mixin](../../concurrent/mixin/README.md)); `expiry_queue` derives none. Outside core, the ranges of
+[txt](../../txt/README.md) (`bidi_runs`, `collated_matches`, `regex_matches`, the matches of a search, the segments
+of a text, `line_breaks`) derive `container_ops` beside the providers of their own module.
 
 ## See also
 
-- [req](../req/README.md): the requirements, their rules and an example of functions that ask for them
-- [core](../README.md): the containers that carry the mixins
-- `tests/core/mixin.cpp`
+- [the families](../family/README.md): the tags, their contracts and implications, `families` and `family_traits`
+- [req](../req/README.md): the requirements that are not families, and their rules
+- [sgcl::less](../less/README.md): the order of the elements and the keys
+- [core](../README.md): the containers that derive the providers
+- `tests/core/mixin.cpp`, `tests/core/families_containers.cpp`, `tests/containers/mixins.cpp`

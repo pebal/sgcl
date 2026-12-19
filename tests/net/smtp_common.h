@@ -9,17 +9,21 @@
 // of tests/net/tls_testdata.
 #pragma once
 
-#include "tests/source_root.h"
-#include "tests/types.h"
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
-#include "sgcl/net/smtp.h"
-#include "sgcl/net/tls.h"
+#include <tests/source_root.h>
+#include <tests/types.h>
+#include <tests/net/capped_starts.h>
+#include <tests/common/temp_dir.h>
+#include <tests/net/loopback_target.h>
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
+#include <sgcl/net/smtp.h>
+#include <sgcl/net/tls.h>
 
 #include <chrono>
+#include <csignal>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -34,7 +38,7 @@ namespace smtp_test {
     namespace smtp = sgcl::net::smtp;
 
     inline std::string str(const sgcl::string& s) {
-        return std::string(s.view());
+        return std::string(s.as_string_view());
     }
 
     inline std::string str(const sgcl::vector<byte>& v) {
@@ -63,35 +67,22 @@ namespace smtp_test {
     // The server's side: the ECDSA certificate of localhost and 127.0.0.1
     inline net::tls::config serving() {
         net::tls::config c;
-        auto id = net::tls::identity::from_pem(sgcl::string(slurp(testdata() + "ecdsa.pem")), sgcl::string(slurp(testdata() + "ecdsa.key")));
+        auto id = net::tls::identity::from_pem(sgcl::string(slurp(testdata() + "ecdsa.pem")), sgcl::string(slurp(testdata() + "ecdsa.key")).as_span());
         c.identities.push_back(*id);
         return c;
     }
 
     inline std::string run(const std::string& cmd) {
-        std::string out;
-        FILE* p = popen(cmd.c_str(), "r");
-        if (!p) {
-            return out;
-        }
-        char buf[4096];
-        size_t n;
-        while ((n = fread(buf, 1, sizeof buf, p)) > 0) {
-            out.append(buf, n);
-        }
-        pclose(p);
-        return out;
+        return test_helpers::output_of(cmd);
     }
 
     inline bool have(const char* tool) {
-        return std::system((std::string("command -v ") + tool + " > /dev/null 2>&1").c_str()) == 0;
+        return test_helpers::have_tool(tool);
     }
 
     inline std::string scratch() {
-        static int n = 0;
-        auto d = std::filesystem::temp_directory_path() / ("sgcl_smtp_" + std::to_string(::getpid()) + "_" + std::to_string(n++));
-        std::filesystem::create_directories(d);
-        return d.string();
+        // removed with the process's directory when the program ends (tests/common/temp_dir.h)
+        return sgcl_test::scratch_dir("sgcl_smtp").string();
     }
 
     // The Go peer built once; "" when there is no go
@@ -100,9 +91,9 @@ namespace smtp_test {
             if (!have("go")) {
                 return std::string();
             }
-            auto out = std::filesystem::temp_directory_path() / ("sgcl_go_smtp_" + std::to_string(::getpid()));
+            auto out = sgcl_test::temp_root() / ("sgcl_go_smtp_" + std::to_string(::getpid()));
             auto cmd = "go build -o '" + out.string() + "' '" + (source_root() / "tests/net/go_smtp/main.go").string() + "' 2>&1";
-            return std::system(cmd.c_str()) == 0 ? out.string() : std::string();
+            return test_helpers::status_of(cmd, test_helpers::BuildCap) == 0 ? out.string() : std::string();
         }();
         return path;
     }
@@ -114,7 +105,7 @@ namespace smtp_test {
         bool started = false;
 
         Child(const std::string& program, sgcl::vector<sgcl::string> args)
-        : cmd(sgcl::string(program), std::move(args)) {
+        : cmd(test_helpers::capped(test_helpers::ServeCap, program, args)) {   // under the cap of a program that serves (tests/net/capped_starts.h)
         }
 
         bool start() {
@@ -134,8 +125,9 @@ namespace smtp_test {
             return slurp(log);
         }
 
-        // The output once it holds `what` ("" when it never did)
-        std::string wait_for(const std::string& what, int ms = 10000) {
+        // The output once it holds `what` ("" when it never did after ms: a net
+        // for a peer that never writes it, RULES tests under load, not a measure)
+        std::string wait_for(const std::string& what, int ms = 30000) {
             for (int i = 0; i < ms / 10; ++i) {
                 std::string s = slurp(log);
                 if (s.find(what) != std::string::npos) {
@@ -148,7 +140,7 @@ namespace smtp_test {
 
         void finish() {
             if (started) {
-                (void)cmd.process.kill();
+                (void)cmd.process.signal(SIGTERM);   // to the cap's wrapper, which kills the program's group
                 (void)cmd.wait();
                 started = false;
             }
@@ -186,8 +178,9 @@ namespace smtp_test {
             return sgcl::string(std::string(scheme) + "://127.0.0.1:" + std::to_string(port));
         }
 
-        // The JSON lines of the messages taken, once there are n of them
-        std::vector<std::string> records(size_t n, int ms = 10000) {
+        // The JSON lines of the messages taken, once there are n of them (ms a
+        // net, not a measure: RULES, tests under load)
+        std::vector<std::string> records(size_t n, int ms = 30000) {
             for (int i = 0; i < ms / 10; ++i) {
                 std::vector<std::string> out;
                 std::istringstream in(child.output());
@@ -228,17 +221,25 @@ namespace smtp_test {
         }
     };
 
-    // A server of the module on 127.0.0.1, serving until close()
+    // A server of the module on 127.0.0.1, serving until close(); with
+    // `both_loopbacks` on [::1] at the same port too, for a delivery whose
+    // exchanger is the name localhost. (the system's resolver gives ::1
+    // first): whichever address the dial's race takes is this server's,
+    // never another test's listener (DESIGN 1482). Where no port held both
+    // (no IPv6 loopback, the name then gives 127.0.0.1 alone) it serves
+    // 127.0.0.1 alone
     struct Running {
         smtp::server srv;
         sgcl::tracked_ptr<Taken> taken = sgcl::make_tracked<Taken>();
         net::listener l;
+        net::listener l6;
         async::task<expected<void, io::error>> serving;
+        async::task<expected<void, io::error>> serving6;
         uint16_t port = 0;
 
         // srv's fields set by the test before start(); a handler that keeps
         // each message unless the test set its own
-        void start(bool keep = true, bool implicit_tls = false) {
+        void start(bool keep = true, bool implicit_tls = false, bool both_loopbacks = false) {
             if (keep) {
                 sgcl::tracked_ptr t = taken;
                 srv.handle([t](smtp::message m) {
@@ -247,13 +248,26 @@ namespace smtp_test {
                     t->data.push_back(sgcl::string(m.bytes()));
                 });
             }
-            if (implicit_tls) {
-                l = *net::tls::listen("127.0.0.1:0", smtp_test::serving());
-            } else {
-                l = *net::tcp::listen("127.0.0.1:0");
+            if (both_loopbacks) {
+                auto both = implicit_tls ? sgcl_test::listen_both_loopbacks([](const sgcl::string& at) { return net::tls::listen(at, smtp_test::serving()); })
+                                         : sgcl_test::listen_both_loopbacks();
+                if (both.ok) {
+                    l = both.v4;
+                    l6 = both.v6;
+                }
+            }
+            if (!l) {
+                if (implicit_tls) {
+                    l = *net::tls::listen("127.0.0.1:0", smtp_test::serving());
+                } else {
+                    l = *net::tcp::listen("127.0.0.1:0");
+                }
             }
             port = l.local_endpoint().port();
             serving = async::spawn(srv.async_serve(l));
+            if (l6) {
+                serving6 = async::spawn(srv.async_serve(l6));
+            }
         }
 
         sgcl::string url(const char* scheme = "smtp", const char* userinfo = "") const {
@@ -271,6 +285,9 @@ namespace smtp_test {
                 stopped = true;
                 srv.close();
                 (void)serving.wait();
+                if (l6) {
+                    (void)serving6.wait();
+                }
             }
         }
 
@@ -297,7 +314,13 @@ namespace smtp_test {
             }
             first = false;
             if (s == "<wait>") {
-                co_await async::sleep(std::chrono::seconds(3));
+                // silent until the client hangs up (its timeout or its stop
+                // closes the connection): the client's side ends the wait,
+                // never a time of this side's, which a slow machine could
+                // reach first; 60 s a net for a client that never does
+                c->set_read_deadline(sgcl::clock::now() + std::chrono::seconds(60));
+                (void)co_await c->async_read_line();
+                c->set_read_deadline(sgcl::time_point());
                 continue;
             }
             if (!co_await c->async_write(sgcl::string(s))) {
@@ -329,7 +352,7 @@ namespace smtp_test {
     };
 
     inline encoding::email simple_message() {
-        encoding::email m("Alice <alice@example.com>", "bob@example.org", "Hello", "Hi Bob.\n");
+        encoding::email m("Alice <alice@example.com>", {"bob@example.org"}, "Hello", "Hi Bob.\n");
         return m;
     }
 }

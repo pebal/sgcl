@@ -3,7 +3,7 @@
 # sgcl::net::acme::manager::options
 
 ```cpp
-#include "sgcl/net/acme/manager.h"   // or "sgcl/net/acme.h"
+#include <sgcl/net/acme/manager.h>   // or <sgcl/net/acme.h>
 
 namespace sgcl::net::acme {
     class manager {
@@ -30,7 +30,7 @@ namespace sgcl::net::acme {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 Where a [manager](manager/README.md)'s certificates come from and how: Go's `autocert.Manager` fields as plain values.
 A designated initializer names what differs: `{.cache = "certs", .accept_terms = true}`.
@@ -49,7 +49,7 @@ A designated initializer names what differs: `{.cache = "certs", .accept_terms =
 | `challenges` | the types solved, in order of preference: each authorization by the first the CA offers, a failure tried again with the next in a new order; `tls-alpn-01` then `http-01` by default (`http-01` needs [http_handler](manager/http_handler.md) on port 80); `dns-01` needs `dns_publish`. A wildcard is obtained by `dns-01` alone |
 | `dns_publish` | dns-01: the TXT record of a name ([client::dns01_name](client/dns01_name.md)) set to a value, before the CA is told to look; its error ends the attempt |
 | `dns_cleanup` | dns-01: the record removed once the authorization is settled; empty leaves it |
-| `renew_before` | a renewal this long before the certificate expires; zero, the default: when the CA's renewal information suggests, else at two thirds of the lifetime |
+| `renew_before` | a renewal this long before the certificate expires, counted in whole seconds rounded up, applied only where that point lies after the moment the manager kept the certificate (the CA's just-issued one, or one read from the cache at its first request), also in whole seconds; a point at or before it renews at two thirds of the lifetime, never at the CA's renewal information, one renewal per certificate: a span of at least the lifetime (notAfter − notBefore), `duration::max()` included, and one whose point lies before the certificate came because the CA backdates notBefore (the test CA by a minute); a point shortly after the certificate came renews that soon after each new certificate; a cached certificate whose point has passed renews at two thirds, at once if that too has passed. Zero, the default: when the CA's renewal information suggests, else at two thirds of the lifetime |
 | `certificate_key` | the kind of the certificates' keys ([key_algorithm](key_algorithm.md)); P-256 by default |
 | `default_name` | the name of a hello without SNI (a client of an IP address); empty, the default, refuses it |
 | `client` | the ACME client's ([client::options](client-options.md)): its HTTP client, retries, polling |
@@ -57,8 +57,8 @@ A designated initializer names what differs: `{.cache = "certs", .accept_terms =
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/acme.h"
+#include <sgcl/io.h>
+#include <sgcl/net/acme.h>
 
 using namespace sgcl;
 

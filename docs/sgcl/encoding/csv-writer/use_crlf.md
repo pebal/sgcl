@@ -3,7 +3,7 @@
 # sgcl::encoding::csv::writer::use_crlf
 
 ```cpp
-writer& use_crlf() noexcept;
+const writer& use_crlf() const;
 ```
 
 Ends every record written after it with `"\r\n"`, which RFC 4180 asks for, in place of `'\n'`; a `'\n'` inside a
@@ -24,13 +24,13 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

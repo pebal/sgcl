@@ -3,8 +3,8 @@
 # sgcl::crypto::mldsa65::public_key::verify
 
 ```cpp
-[[nodiscard]] bool verify(const slice<const byte>& message, const slice<const byte>& signature) const noexcept;
-[[nodiscard]] bool verify(const slice<const byte>& message, const slice<const byte>& signature,
+[[nodiscard]] bool verify(span<const byte> message, span<const byte> signature) const noexcept;    // (1)
+[[nodiscard]] bool verify(span<const byte> message, span<const byte> signature,                    // (2)
                           const options& o) const noexcept;
 ```
 
@@ -14,7 +14,7 @@ Whether `signature` is the key's signature of `message` under the context of `o`
 
 | Parameter | Description |
 |---|---|
-| `message` | the message: bytes or text |
+| `message` | the message: bytes (a text through `as_span()`) |
 | `signature` | the signature |
 | `o` | the context the signature was made under ([options](../mldsa65-options.md)); `deterministic` is not read |
 
@@ -33,16 +33,17 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     auto key = crypto::mldsa65::private_key::generate();
     auto pub = key.public_key();
-    auto sig = key.sign("hello");
-    println("{} {}", pub.verify("hello", sig), pub.verify("hellO", sig));
+    auto sig = key.sign(string("hello").as_span());
+    println("{} {}", pub.verify(string("hello").as_span(), sig),
+            pub.verify(string("hellO").as_span(), sig));
 }
 ```
 

@@ -5,10 +5,12 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "os.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
 
-#include <atomic>
-#include <chrono>
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/detail/os.h>
+
 #include <cstdint>
 
 #if defined(__x86_64__) || defined(_M_X64)
@@ -41,11 +43,9 @@
 // No flag of the build is needed: every instruction here is in the base of
 // its architecture, and the invariance is asked of the processor at run
 // time (the CPU baseline of the library).
-namespace sgcl::detail {
+namespace sgcl::inline v1::detail {
     namespace ticks_detail {
-        SGCL_INLINE_HOT uint64_t steady_nanoseconds() noexcept {
-            return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
-        }
+        SGCL_API uint64_t steady_nanoseconds() noexcept;   // ticks.cpp: <chrono> stays there
 
 #if defined(__x86_64__) || defined(_M_X64)
         inline bool invariant_tsc() noexcept {
@@ -106,20 +106,7 @@ namespace sgcl::detail {
     }
 
     // The counter now
-    inline uint64_t cpu_ticks() noexcept {
-#if defined(__aarch64__) && (defined(__GNUC__) || defined(__clang__))
-        uint64_t t;
-        __asm__ volatile("mrs %0, cntvct_el0" : "=r"(t));
-        return t;
-#elif defined(__x86_64__) || defined(_M_X64)
-        if (ticks_detail::tsc_per_second()) [[likely]] {
-            return __rdtsc();
-        }
-        return ticks_detail::steady_nanoseconds();
-#else
-        return ticks_detail::steady_nanoseconds();
-#endif
-    }
+    SGCL_API uint64_t cpu_ticks() noexcept;
 
     SGCL_INLINE_HOT double ticks_per_microsecond() noexcept {
         return double(ticks_per_second()) / 1e6;

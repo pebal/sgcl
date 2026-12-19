@@ -3,14 +3,17 @@
 # sgcl::math::t_digest
 
 ```cpp
-#include "sgcl/math/statistics.h"   // or "sgcl/math.h"
+#include <sgcl/math/statistics.h>   // or <sgcl/math.h>
 
 namespace sgcl::math {
-    class t_digest;
+    class t_digest {
+    public:
+        using families = sgcl::families<family::accumulator>;
+    };
 }
 ```
 
-**Requires [rooted](../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::math::t_digest` estimates quantiles of numbers taken one at a time, in bounded memory: the median, the 99th
 percentile of a million latencies, and the inverse, the fraction of values below a number. It is Ted Dunning's merging
@@ -56,19 +59,20 @@ and `cdf` are linear in the centroids (about 2δ). A merge is a pass over both.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 using namespace sgcl;
 
 int main() {
     math::random rng(1);
     math::t_digest latency;
-    for (int i = 0; i < 100000; ++i) {
+    for (int i : range(100000)) {
         latency.add(rng.next_exponential() * 10);  // a mean of 10 ms
     }
-    println("{} {:.1f} {:.1f} {:.1f}", latency.count(), latency.quantile(0.5), latency.quantile(0.99),
-            latency.quantile(0.999));
+    println("{} {:.1f} {:.1f} {:.1f}", latency.count(), latency.quantile(0.5),
+            latency.quantile(0.99), latency.quantile(0.999));
     println("{:.3f}", latency.cdf(10));
 }
 ```
@@ -85,4 +89,5 @@ Sample output:
 - [histogram](histogram.md): counts over fixed buckets
 - [quantile](quantile.md): the exact quantile of a whole sequence
 - [summary](summary.md): the moments
+- [family::accumulator](family/accumulator.md): the family of the streaming statistics, and a function over any of them
 - [README: math](README.md)

@@ -3,10 +3,10 @@
 # sgcl::txt::paragraph_direction
 
 ```cpp
-#include "sgcl/txt/bidi.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/bidi.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
-    direction paragraph_direction(const string& text) noexcept;
+    direction paragraph_direction(string_view text) noexcept;
 }
 ```
 
@@ -40,8 +40,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

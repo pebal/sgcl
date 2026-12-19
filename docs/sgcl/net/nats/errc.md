@@ -3,7 +3,7 @@
 # sgcl::net::nats::errc
 
 ```cpp
-#include "sgcl/net/nats/error.h"   // or "sgcl/net/nats.h"
+#include <sgcl/net/nats/error.h>   // or <sgcl/net/nats.h>
 
 namespace sgcl::net::nats {
     enum class errc {
@@ -23,11 +23,11 @@ The failures of NATS that neither `errno` nor [io](../../io/errc.md) names, in t
 
 | Value | Description |
 |---|---|
-| `server_error` | "NATS server error": the server's -ERR of another kind |
+| `server_error` | "NATS server error": the server's -ERR of another kind; also what the client refuses for the server's sake: headers to a server that takes none, a server without TLS when the options set it up |
 | `authorization_violation` | "authorization violation": the credentials refused, the authentication timed out or expired |
 | `permissions_violation` | "permissions violation": a subject the user may not publish or subscribe to |
 | `no_responders` | "no responders": a request whose subject no one subscribes to |
-| `max_payload` | "maximum payload exceeded": a message past the server's max_payload |
+| `max_payload` | "maximum payload exceeded": a message past the server's max_payload, its header block and its data together |
 | `slow_consumer` | "slow consumer": the server dropped the connection for reading too slowly |
 | `invalid_subject` | "invalid subject": a subject or a queue group that may not be used |
 | `malformed` | "malformed NATS protocol line": a line of the server's that breaks the protocol |
@@ -35,8 +35,8 @@ The failures of NATS that neither `errno` nor [io](../../io/errc.md) names, in t
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/nats.h"
+#include <sgcl/io.h>
+#include <sgcl/net/nats.h>
 
 using namespace sgcl;
 

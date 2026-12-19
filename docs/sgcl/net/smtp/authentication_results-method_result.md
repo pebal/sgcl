@@ -1,9 +1,9 @@
-[sgcl](../../README.md) › [net](../README.md) › [smtp](README.md) › [authentication_results](authentication_results/README.md) › method_result
+[sgcl](../../README.md) › [net](../README.md) › [smtp](README.md) › [authentication_results](authentication_results/README.md)
 
 # sgcl::net::smtp::authentication_results::method_result
 
 ```cpp
-#include "sgcl/net/smtp/authentication.h"   // or "sgcl/net/smtp.h"
+#include <sgcl/net/smtp/authentication_results.h>   // or <sgcl/net/smtp.h>
 
 namespace sgcl::net::smtp {
     struct authentication_results {
@@ -17,7 +17,7 @@ namespace sgcl::net::smtp {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::smtp::authentication_results::method_result` is one method's result in an
 [Authentication-Results](authentication_results/README.md) field: `dkim=pass reason="..." header.d=example.com`.
@@ -34,9 +34,9 @@ namespace sgcl::net::smtp {
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net/smtp.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net/smtp.h>
 
 using namespace sgcl;
 

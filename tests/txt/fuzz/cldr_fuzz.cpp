@@ -29,11 +29,12 @@
 // of a copy on the managed heap, where ASan does not see a read past the end.
 // Built with libFuzzer (tests/fuzz/run.sh tests/txt/fuzz/cldr_fuzz.cpp) or
 // replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/time.h"
-#include "sgcl/txt/names/de-CH.h"
-#include "sgcl/txt/names/en.h"
-#include "sgcl/txt/names/pl.h"
-#include "sgcl/txt/txt.h"
+#include <sgcl/time.h>
+#include <sgcl/txt/names/de-CH.h>
+#include <sgcl/txt/names/en.h>
+#include <sgcl/txt/names/pl.h>
+#include <sgcl/txt/txt.h>
+#include <src/time/localized.h>   // the formatting's parts (the library's, DESIGN 571)
 
 #include <algorithm>
 #include <cmath>
@@ -59,7 +60,7 @@ namespace {
     }
 
     void valid(const string& s) {
-        check(utf8::valid(s.view()));
+        check(utf8::valid(s.as_string_view()));
     }
 
     // text of our own read again from memory of exactly its size
@@ -111,7 +112,7 @@ namespace {
         txt::locale supported[] = {txt::locale(string("en")), txt::locale(string("de")), txt::locale(string("pt-PT"))};
         txt::locale best = txt::detail::cldr::best_match_text(in, supported);
         check(best == supported[0] || best == supported[1] || best == supported[2]);
-        check(txt::best_match(slice<const txt::locale>(&l, 1), supported) != txt::locale());
+        check(txt::best_match(span<const txt::locale>(&l, 1), supported) != txt::locale());
     }
 
     void number_path(std::string_view in, const txt::locale& l) {
@@ -142,7 +143,7 @@ namespace {
         string s = f.format(d);
         valid(s);
         char room[16];
-        check(f.format_to(slice<char>(room, sizeof room), d) == s.size());
+        check(f.format_to(span<char>(room, sizeof room), d) == s.size());
         check(int(txt::plural_of(d, l)) <= 5);
     }
 
@@ -176,7 +177,7 @@ namespace {
         string out = txt::format_list(items, l, txt::list_type(mode % 3), txt::width((mode >> 1) % 3));
         size_t at = 0;
         for (const string& item : items) {
-            size_t found = out.view().find(item.view(), at);
+            size_t found = out.as_string_view().find(item.as_string_view(), at);
             check(found != std::string_view::npos);
             at = found + item.size();
         }
@@ -211,7 +212,7 @@ namespace {
         // the literal text of a pattern is copied: valid UTF-8 out of valid in
         bool utf = utf8::valid(in);
         auto valid = [&](const string& s) {
-            check(!utf || utf8::valid(s.view()));
+            check(!utf || utf8::valid(s.as_string_view()));
         };
         double v = 0;
         if (in.size() >= sizeof v) {
@@ -234,7 +235,7 @@ namespace {
 }
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
-    if (size < 1 || size > 4096) {
+    if (size < 1 || size > (size_t(1) << 20)) {
         return 0;
     }
     uint8_t mode = data[0];

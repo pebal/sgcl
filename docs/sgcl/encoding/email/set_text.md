@@ -3,7 +3,7 @@
 # sgcl::encoding::email::set_text
 
 ```cpp
-email& set_text(const string& text);
+email& set_text(string_view text);
 ```
 
 The text of the body, a text/plain part in UTF-8 with its line breaks CRLF, put where a reader looks for it:
@@ -31,14 +31,14 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 
 int main() {
-    encoding::email m("a@example.com", "b@example.com", "s", "first");
+    encoding::email m("a@example.com", {"b@example.com"}, "s", "first");
     println("{}", m.body().content_type());
     m.set_html("<b>rich</b>");
     println("{}", m.body().content_type());

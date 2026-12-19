@@ -3,7 +3,7 @@
 # sgcl::net::smtp::authentication_results::parse
 
 ```cpp
-static expected<authentication_results, io::error> parse(const string& value);
+static expected<authentication_results, io::error> parse(string_view value);
 ```
 
 The value of an Authentication-Results field (what follows its colon), read by RFC 8601 §2.2's grammar: the
@@ -33,15 +33,16 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net/smtp.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net/smtp.h>
 
 using namespace sgcl;
 
 int main() {
     auto ar = net::smtp::authentication_results::parse(
-        "mx.example.org (Postfix); dkim=fail (bad signature) reason=\"body changed\" header.d=example.com");
+        "mx.example.org (Postfix); dkim=fail (bad signature) reason=\"body changed\" "
+        "header.d=example.com");
     auto& r = ar->results[0];
     println("{} {} {}", r.result, r.reason, r.properties[0].second);
     println("{}", net::smtp::authentication_results::parse("mx; spf").error().message());

@@ -8,7 +8,8 @@
 // operation, zero bytes read and written, the end at every position, a pipe
 // closed at either end, offsets at their limits, paths that are empty, end
 // in a separator, name a directory or a FIFO, or change between calls.
-#include "tests/types.h"
+#include <tests/types.h>
+#include <tests/common/temp_dir.h>
 
 using namespace sgcl::async;
 
@@ -27,7 +28,7 @@ namespace {
         std::string _dir;   // a std::string: the fixture lies in memory gtest allocates (The rules, 1)
 
         void SetUp() override {
-            auto d = make_temp_dir({}, "sgcl-io-bounds-*");
+            auto d = make_temp_dir(sgcl_test::temp_root_str(), "sgcl-io-bounds-*");
             ASSERT_TRUE(d) << d.error().message();
             _dir = d->str();
         }
@@ -80,7 +81,7 @@ TEST_F(IoFileBounds_Tests, AClosedFileAtEveryOperation) {
     EXPECT_EQ(error_of(f.write(slice<const byte>())).code(), errc::closed);
     EXPECT_EQ(error_of(f.seek(0)).code(), errc::closed);
     EXPECT_EQ(error_of(f.read_at(out, 0)).code(), errc::closed);
-    EXPECT_EQ(error_of(f.write_at(slice<const byte>(out, 1), 0)).code(), errc::closed);
+    EXPECT_EQ(error_of(f.write_at(span<const byte>(out, 1), 0)).code(), errc::closed);
     EXPECT_EQ(error_of(f.sync()).code(), errc::closed);
     EXPECT_EQ(error_of(f.truncate(0)).code(), errc::closed);
     EXPECT_EQ(error_of(f.stat()).code(), errc::closed);
@@ -91,10 +92,11 @@ TEST_F(IoFileBounds_Tests, AClosedFileAtEveryOperation) {
     EXPECT_EQ(error_of(f.tell()).code(), errc::closed);
     EXPECT_EQ(error_of(f.size()).code(), errc::closed);
     EXPECT_EQ(error_of(f.rewind()).code(), errc::closed);
-    EXPECT_EQ(error_of(spawn(f.async_read(out)).wait()).code(), errc::closed);
-    EXPECT_EQ(error_of(spawn(f.async_write(slice<const byte>(out, 1))).wait()).code(), errc::closed);
-    EXPECT_EQ(error_of(spawn(f.async_read_at(out, 0)).wait()).code(), errc::closed);
-    EXPECT_EQ(error_of(spawn(f.async_write_at(slice<const byte>(out, 1), 0)).wait()).code(), errc::closed);
+    vector<byte> held(4);   // the async forms keep their buffer: one with an owner (DESIGN 825)
+    EXPECT_EQ(error_of(spawn(f.async_read(held.as_slice())).wait()).code(), errc::closed);
+    EXPECT_EQ(error_of(spawn(f.async_write(held.as_slice(0, 1))).wait()).code(), errc::closed);
+    EXPECT_EQ(error_of(spawn(f.async_read_at(held.as_slice(), 0)).wait()).code(), errc::closed);
+    EXPECT_EQ(error_of(spawn(f.async_write_at(held.as_slice(0, 1), 0)).wait()).code(), errc::closed);
     EXPECT_EQ(error_of(spawn(f.async_sync()).wait()).code(), errc::closed);
     EXPECT_EQ(error_of(spawn(f.async_truncate(0)).wait()).code(), errc::closed);
     EXPECT_EQ(error_of(spawn(f.async_chmod(permissions(0600))).wait()).code(), errc::closed);
@@ -142,7 +144,7 @@ TEST_F(IoFileBounds_Tests, TheEndAtEveryPosition) {
         EXPECT_EQ(value_of(f->read(out)), 0u) << off;
         EXPECT_EQ(value_of(f->read_at(out, uint64_t(off))), want) << off;
         ASSERT_TRUE(f->seek(off));
-        auto full = f->read_full(slice<byte>(out, 3));
+        auto full = f->read_full(span<byte>(out, 3));
         if (want == 0) {
             EXPECT_EQ(value_of(full), 0u);
         } else if (want < 3) {
@@ -165,7 +167,7 @@ TEST_F(IoFileBounds_Tests, OffsetsAtTheirLimits) {
     auto f = open(at("l"), open_flags::read | open_flags::write | open_flags::create);
     ASSERT_TRUE(f);
     ASSERT_TRUE(f->write("abc"));
-    EXPECT_FALSE(f->write_at(slice<const byte>(reinterpret_cast<const byte*>("x"), 1), UINT64_MAX));
+    EXPECT_FALSE(f->write_at(span<const byte>(reinterpret_cast<const byte*>("x"), 1), UINT64_MAX));
     EXPECT_FALSE(f->truncate(UINT64_MAX));
     EXPECT_EQ(value_of(f->stat()).size, 3u);
     ASSERT_TRUE(f->truncate(0));
@@ -195,11 +197,11 @@ TEST_F(IoFileBounds_Tests, APipeClosedAtEitherEnd) {
     byte out[2];
     EXPECT_EQ(error_of(p->read.seek(0)).code(), std::errc::invalid_seek);
     EXPECT_EQ(error_of(p->read.read_at(out, 0)).code(), std::errc::invalid_seek);
-    EXPECT_EQ(error_of(p->write.write_at(slice<const byte>(out, 1), 0)).code(), std::errc::invalid_seek);
+    EXPECT_EQ(error_of(p->write.write_at(span<const byte>(out, 1), 0)).code(), std::errc::invalid_seek);
     EXPECT_FALSE(p->write.truncate(0));
     ASSERT_TRUE(p->read.close());
     EXPECT_EQ(error_of(p->write.write("x")).code(), std::errc::broken_pipe);
-    EXPECT_EQ(error_of(spawn(p->write.async_write(slice<const byte>(out, 1))).wait()).code(), std::errc::broken_pipe);
+    EXPECT_EQ(error_of(spawn(p->write.async_write(vector<byte>(1).as_slice())).wait()).code(), std::errc::broken_pipe);
     ASSERT_TRUE(p->write.close());
 }
 
@@ -211,8 +213,8 @@ TEST_F(IoFileBounds_Tests, AWaitingReadOfAPipe) {
     file r = p->read;
     file w = p->write;
     auto reading = spawn([](file f) -> task<expected<size_t, io::error>> {
-        byte out[4];
-        co_return co_await f.async_read(slice<byte>(out, 4));
+        vector<byte> out(4);   // an async read keeps its buffer (DESIGN 825)
+        co_return co_await f.async_read(out.as_slice());
     }(r));
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
     ASSERT_TRUE(w.close());
@@ -221,8 +223,8 @@ TEST_F(IoFileBounds_Tests, AWaitingReadOfAPipe) {
     ASSERT_TRUE(q);
     file r2 = q->read;
     auto waiting = spawn([](file f) -> task<expected<size_t, io::error>> {
-        byte out[4];
-        co_return co_await f.async_read(slice<byte>(out, 4));
+        vector<byte> out(4);   // an async read keeps its buffer (DESIGN 825)
+        co_return co_await f.async_read(out.as_slice());
     }(r2));
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
     ASSERT_TRUE(r2.close());
@@ -327,15 +329,15 @@ TEST_F(IoFileBounds_Tests, TempNamesAtTheirBounds) {
     auto f = temp_file(string(_dir), "a*b*c");
     ASSERT_TRUE(f);
     string name = path::base(f->path());
-    EXPECT_TRUE(name.view().starts_with("a*b"));
-    EXPECT_TRUE(name.view().ends_with("c"));
+    EXPECT_TRUE(name.as_string_view().starts_with("a*b"));
+    EXPECT_TRUE(name.as_string_view().ends_with("c"));
     EXPECT_EQ(name.size(), 3u + 10u + 1u);
     auto g = temp_file(string(_dir), "");
     ASSERT_TRUE(g);
     EXPECT_EQ(path::base(g->path()).size(), 10u);
     auto h = temp_file(string(_dir), "plain");
     ASSERT_TRUE(h);
-    EXPECT_TRUE(path::base(h->path()).view().starts_with("plain"));
+    EXPECT_TRUE(path::base(h->path()).as_string_view().starts_with("plain"));
     EXPECT_TRUE(error_of(temp_file(at("missing"))).is_not_found());
     EXPECT_TRUE(error_of(make_temp_dir(at("missing"))).is_not_found());
     auto d = make_temp_dir(string(_dir), "");
@@ -344,6 +346,68 @@ TEST_F(IoFileBounds_Tests, TempNamesAtTheirBounds) {
     ASSERT_TRUE(f->close());
     ASSERT_TRUE(g->close());
     ASSERT_TRUE(h->close());
+}
+
+// A pattern is one name in the directory (DESIGN 1034): one holding a
+// separator ("../x", "a/b") or a NUL ("a\0/../../y", which joined to the
+// directory and cleaned once made a file and a directory in the parent of
+// `dir`) is refused with errc::invalid_path, and nothing is made anywhere;
+// ".." with no separator is a name of its own ("..<random>"), an empty
+// pattern the random part alone, a pattern of the longest name the system
+// takes (255 bytes with the 10 random) is made, one byte more is the
+// system's ENAMETOOLONG
+TEST_F(IoFileBounds_Tests, TempPatternsStayInTheirDirectory) {
+    ASSERT_TRUE(mkdir(at("in")));
+    const string in = at("in");
+    auto entries = [](const string& d) {
+        auto r = read_dir(d);
+        return r ? r->size() : size_t(9999);
+    };
+    const std::string_view bad[] = {"../x*", "a/b*", "/", std::string_view("a\0/../../y", 10), std::string_view("\0", 1), "x/"};
+    for (std::string_view p : bad) {
+        auto f = temp_file(in, p);
+        ASSERT_FALSE(f) << p;
+        EXPECT_EQ(f.error().code(), errc::invalid_path) << p;
+        EXPECT_EQ(f.error().path().as_string_view(), p);
+        auto d = make_temp_dir(in, p);
+        ASSERT_FALSE(d) << p;
+        EXPECT_EQ(d.error().code(), errc::invalid_path) << p;
+        auto af = sgcl::async::spawn(async_temp_file(in, string(p))).wait();
+        ASSERT_FALSE(af) << p;
+        EXPECT_EQ(af.error().code(), errc::invalid_path) << p;
+        auto ad = sgcl::async::spawn(async_make_temp_dir(in, string(p))).wait();
+        ASSERT_FALSE(ad) << p;
+        EXPECT_EQ(ad.error().code(), errc::invalid_path) << p;
+    }
+    // nothing was made: the directory, its parent (the fixture's: "in" alone)
+    EXPECT_EQ(entries(in), 0u);
+    EXPECT_EQ(entries(string(_dir)), 1u);
+    // the empty directory (the system's temporary one) refuses the same
+    EXPECT_EQ(error_of(temp_file("", "../x*")).code(), errc::invalid_path);
+    EXPECT_EQ(error_of(make_temp_dir("", "a/b")).code(), errc::invalid_path);
+    // names without a separator stay in the directory
+    for (std::string_view p : {std::string_view(".."), std::string_view("..*"), std::string_view(""), std::string_view(".")}) {
+        auto f = temp_file(in, p);
+        ASSERT_TRUE(f) << p << ": " << f.error().message();
+        EXPECT_EQ(path::dir(f->path()), in) << p;
+        ASSERT_TRUE(f->close());
+        auto d = make_temp_dir(in, p);
+        ASSERT_TRUE(d) << p << ": " << d.error().message();
+        EXPECT_EQ(path::dir(*d), in) << p;
+    }
+    EXPECT_EQ(entries(in), 8u);
+    EXPECT_EQ(entries(string(_dir)), 1u);
+    // the longest name the system takes: 245 bytes of pattern and 10 random
+    const std::string longest(245, 'n');
+    auto lf = temp_file(in, longest);
+    ASSERT_TRUE(lf) << lf.error().message();
+    EXPECT_EQ(path::base(lf->path()).size(), 255u);
+    ASSERT_TRUE(lf->close());
+    auto ld = make_temp_dir(in, longest + "*");
+    ASSERT_TRUE(ld) << ld.error().message();
+    EXPECT_EQ(path::base(*ld).size(), 255u);
+    EXPECT_EQ(error_of(temp_file(in, longest + "n")).code(), std::errc::filename_too_long);
+    EXPECT_EQ(error_of(make_temp_dir(in, longest + "n")).code(), std::errc::filename_too_long);
 }
 
 // read_lines: the lines buffered_reader::lines() gives of the same bytes
@@ -376,7 +440,7 @@ TEST_F(IoFileBounds_Tests, ReadLines) {
         std::string(3 * block + 7, 'd') + "\r\n",
     };
     for (const auto& text : texts) {
-        ASSERT_TRUE(write_file(at("t"), slice<const char>(text.data(), text.size())));
+        ASSERT_TRUE(write_file(at("t"), string(text)));
         auto expected = oracle(text);
         EXPECT_EQ(of(value_of(read_lines(at("t")))), expected) << text.size();
         EXPECT_EQ(of(value_of(spawn(async_read_lines(at("t"))).wait())), expected) << text.size();

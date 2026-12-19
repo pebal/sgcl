@@ -3,10 +3,12 @@
 # sgcl::math::vec3
 
 ```cpp
-#include "sgcl/math/algebra.h"   // or "sgcl/math.h"
+#include <sgcl/math/algebra.h>   // or <sgcl/math.h>
 
 namespace sgcl::math {
-    struct vec3;
+    struct vec3 : public mixin::vec<vec3> {
+        using families = sgcl::families<family::vec>;
+    };
 }
 ```
 
@@ -28,11 +30,19 @@ floats with no pointer in it, laid out as the floats one after another.
 | `(constructor)` | the zero vector; `vec3(float x, float y, float z)`; `vec3(const vec2& v, float z)` |
 | `dot` | `float dot(const vec3& v) const`: the dot product |
 | `cross` | `vec3 cross(const vec3& v) const`: perpendicular to both by the right-hand rule, `x × y` is `z` |
-| `length`, `length_squared` | the length, and its square (no root) |
-| `distance` | `float distance(const vec3& v) const`: the length of the difference |
-| `normalized` | `vec3 normalized() const`: of length one in the same direction; a zero vector stays zero |
 | `operator+=`, `operator-=`, `operator*=`, `operator/=` | `+=` and `-=` by a vector, `*=` and `/=` by a float |
 | `operator-` | the vector reversed |
+
+#### From math::mixin::vec
+
+The lengths every vector of the module shares ([mixin::vec](mixin/vec/README.md)).
+
+| Function | Description |
+|---|---|
+| [length_squared](mixin/vec/length_squared.md) | the square of the length, no root |
+| [length](mixin/vec/length.md) | the length |
+| [distance](mixin/vec/distance.md) | `float distance(const vec3& v) const`: the length of the difference |
+| [normalized](mixin/vec/normalized.md) | `vec3 normalized() const`: of length one in the same direction; a zero vector stays zero |
 
 ## Non-member functions
 
@@ -46,8 +56,8 @@ floats with no pointer in it, laid out as the floats one after another.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 using namespace sgcl;
 
@@ -72,4 +82,5 @@ Output:
 
 - [mat4](mat4.md), [mat3](mat3.md): the matrices that transform vectors
 - [quaternion](quaternion.md): rotate() of a vec3
+- [family::vec](family/vec.md), [mixin::vec](mixin/vec/README.md): the family of the vectors and its provider
 - [README: math](README.md)

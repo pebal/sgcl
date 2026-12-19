@@ -3,7 +3,7 @@
 # sgcl::net::http::multipart_reader::part
 
 ```cpp
-#include "sgcl/net/http/multipart.h"   // or "sgcl/net/http.h"
+#include <sgcl/net/http/multipart.h>   // or <sgcl/net/http.h>
 
 namespace sgcl::net::http {
     class multipart_reader {
@@ -18,7 +18,7 @@ namespace sgcl::net::http {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::http::multipart_reader::part` is what a part's head says, as [next](multipart_reader/next.md) gives it:
 Go's `Part` with its `FormName`, `FileName` and `Header`. Its content is read from the reader. A value: its strings
@@ -36,9 +36,9 @@ and fields are slices of the head, copied with it.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

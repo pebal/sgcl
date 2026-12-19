@@ -3,7 +3,7 @@
 # sgcl::crypto::chacha20::xor_key_stream
 
 ```cpp
-void xor_key_stream(const slice<byte>& out, const slice<const byte>& in);
+void xor_key_stream(span<byte> out, span<const byte> in);
 ```
 
 XORs `in` with the next `in.size()` bytes of the keystream into `out`: encrypts a plaintext, or decrypts a
@@ -39,9 +39,9 @@ Nothing is written and the place in the keystream does not move then.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -54,8 +54,8 @@ int main() {
     vector<byte> data(text.size());
     crypto::chacha20 cipher(key, nonce);
     cipher.seek(1);
-    cipher.xor_key_stream(data.as_slice(0, 10), text.as_slice(0, 10));
-    cipher.xor_key_stream(data.as_slice(10), text.as_slice(10));
+    cipher.xor_key_stream(data.as_slice(0, 10), text.as_span().first(10));
+    cipher.xor_key_stream(data.as_slice(10), text.as_span().subspan(10));
     println("{}", encoding::hex::encode(data));
 
     // The last block of the keystream, and past it

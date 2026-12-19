@@ -29,9 +29,9 @@ Linear in the bits of the modulus.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -42,8 +42,8 @@ int main() {
     auto der = key.public_key().to_pkix_der();
     auto text = io::read_text("tests/net/tls_testdata/rsa.pem");  // the test key's certificate
     auto cert = crypto::x509::certificate::from_pem(text);
-    println("{}", der == vector<byte>(cert->raw_subject_public_key_info()));
-    println("{}", encoding::pem("PUBLIC KEY", der).to_string().view().substr(0, 26));
+    println("{}", der == vector<byte>(from_range, cert->raw_subject_public_key_info()));
+    println("{}", encoding::pem("PUBLIC KEY", der).to_string().as_string_view().substr(0, 26));
 }
 ```
 

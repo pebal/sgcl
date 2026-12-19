@@ -33,16 +33,17 @@ Constant.
 
 ## Exceptions
 
-None.
+- (1–2) `std::logic_error` when `c` is empty (default-constructed).
+- (3–4) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
-#include "sgcl/net/jsonrpc.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
+#include <sgcl/net/jsonrpc.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

@@ -3,7 +3,7 @@
 # sgcl::net::sftp::file::path
 
 ```cpp
-const string& path() const noexcept;
+const string& path() const;
 ```
 
 The path the file was opened by, as the program gave it to [client::open](../client/open.md).
@@ -22,27 +22,29 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/sftp.h"
-#include "sgcl/net/ssh.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/sftp.h>
+#include <sgcl/net/ssh.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::mkdir_all("files");  // the directory the server serves
+    io::mkdir_all("files");  // the directory the server serves
     net::ssh::server srv;
     srv.host_keys = {net::ssh::private_key::generate()};
-    srv.check_password = [](const string& user, const string& password) { return password == "secret"; };
+    srv.check_password = [](const string& user, string_view password) {
+        return password == "secret";
+    };
     srv.handle([](net::ssh::server_session s) {
         if (s.subsystem() == "sftp") {
-            (void)net::sftp::serve(s, "files");
+            net::sftp::serve(s, "files");
         }
     });
     net::listener l = net::tcp::listen("127.0.0.1:0");

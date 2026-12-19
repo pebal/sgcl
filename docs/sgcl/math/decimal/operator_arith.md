@@ -66,8 +66,8 @@ zero NaN; an infinity modulo anything is NaN, a finite value modulo an infinity 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 using namespace sgcl;
 

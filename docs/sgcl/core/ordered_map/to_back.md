@@ -37,8 +37,8 @@ cost a load, where a relink is eight stores of tracked pointers, each with the w
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

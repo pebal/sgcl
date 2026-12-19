@@ -9,9 +9,12 @@
 // subscriptions, no-local, subscription identifiers, the properties of a
 // message, authentication and authorization, the limits (QoS, packet size,
 // receive maximum), keep alive, the boundaries of the client.
-#include "helpers.h"
+#include <tests/net/mqtt/helpers.h>
+#include <src/net/mqtt/broker_state.h>   // broker_close_test_hook, broker_link_test_hook
+#include <tests/net/late_link.h>
 
 #include <set>
+#include <stdexcept>
 
 using namespace mqtt_test;
 
@@ -23,6 +26,33 @@ namespace {
         o.session_expiry = expiry;
         return o;
     }
+}
+
+// A connection accepted before close() whose task links it only after
+// close() has collected the connections: refused at the link and closed,
+// no CONNACK. The old code linked it, read its CONNECT and refused it with
+// a CONNACK (3, server unavailable): a closed broker answered. The hooks
+// fix the order (tests/net/late_link.h)
+TEST(MqttBroker, ALateLinkIsNeverAnswered) {
+    namespace late = sgcl_test::late_link;
+    late::reset();
+    Broker b;
+    mqtt::detail::broker_link_test_hook.store(&late::hold);
+    auto c = *net::tcp::connect(sgcl::string("127.0.0.1:" + std::to_string(b.port())));
+    // CONNECT of MQTT 3.1.1 (§3.1), by hand: the fixed header (type 1,
+    // remaining length 13), "MQTT", level 4, clean session, keep alive 60,
+    // client id "c"
+    const unsigned char connect[] = {0x10, 0x0D, 0x00, 0x04, 'M', 'Q', 'T', 'T', 0x04, 0x02, 0x00, 0x3C, 0x00, 0x01, 'c'};
+    ASSERT_TRUE(c.write(span<const std::byte>(reinterpret_cast<const std::byte*>(connect), sizeof(connect))));
+    ASSERT_TRUE(late::wait_held());   // accepted, its task at the link
+    mqtt::detail::broker_close_test_hook.store(&late::release);
+    b.b.close();
+    mqtt::detail::broker_close_test_hook.store(nullptr);
+    mqtt::detail::broker_link_test_hook.store(nullptr);
+    auto end = late::read_to_end(c);
+    EXPECT_EQ(end.bytes, "");
+    EXPECT_TRUE(end.ended);
+    (void)c.close();
 }
 
 TEST(MqttBroker, EveryQosBothVersions) {
@@ -159,6 +189,9 @@ TEST(MqttBroker, Sessions) {
     auto first = b.connect(named("dev-1", true, 60s));
     ASSERT_TRUE(first.subscribe("jobs", mqtt::qos::at_least_once));
     first.close();
+    // its end seen by the broker, its session offline: a QoS 0 message sent
+    // to a connection the broker still took for live would be lost
+    ASSERT_TRUE(test_wait::eventually([&] { return b.b.connections() == 0; }));
     auto p = b.connect();
     for (int i = 0; i < 3; ++i) {
         ASSERT_TRUE(p.publish("jobs", sgcl::string("job" + std::to_string(i)), mqtt::qos::at_least_once));
@@ -187,6 +220,9 @@ TEST(MqttBroker, Sessions) {
     auto shortlived = b.connect(named("dev-3", false, 1s));
     shortlived.subscribe("x");
     shortlived.disconnect();
+    // the DISCONNECT handled (its expiry's timer started; p and back left), then
+    // past the expiry: the time is the property here, the pause only waits it out
+    ASSERT_TRUE(test_wait::eventually([&] { return b.b.connections() == 2; }));
     std::this_thread::sleep_for(1500ms);
     EXPECT_FALSE(b.connect(named("dev-3", false, 60s)).session_present());
 }
@@ -217,16 +253,24 @@ TEST(MqttBroker, SharedSubscriptions) {
     for (int i = 0; i < 10; ++i) {
         p.publish(sgcl::string("jobs/" + std::to_string(i)), "x", mqtt::qos::at_least_once);
     }
+    // every message waited for (a drain that ended at the first quiet 300 ms
+    // ended early on a loaded machine), then a window in which none more comes
     int one = 0, two = 0, all = 0;
-    while (next(w1, 300ms)) {
-        ++one;
-    }
-    while (next(w2, 300ms)) {
-        ++two;
-    }
-    while (next(plain, 300ms)) {
-        ++all;
-    }
+    EXPECT_TRUE(test_wait::eventually([&] {
+        while (w1.try_receive()) {
+            ++one;
+        }
+        while (w2.try_receive()) {
+            ++two;
+        }
+        while (plain.try_receive()) {
+            ++all;
+        }
+        return one + two >= 10 && all >= 10;
+    }));
+    EXPECT_FALSE(next(w1, 300ms));
+    EXPECT_FALSE(next(w2, 300ms));
+    EXPECT_FALSE(next(plain, 300ms));
     EXPECT_EQ(one + two, 10);
     EXPECT_GT(one, 0);
     EXPECT_GT(two, 0);
@@ -282,6 +326,7 @@ TEST(MqttBroker, MessageProperties) {
     auto off = b.connect(named("off", false, 60s));
     off.subscribe("exp", mqtt::qos::at_least_once);
     off.close();
+    ASSERT_TRUE(test_wait::eventually([&] { return b.b.connections() == 1; }));   // its session offline, c left
     mqtt::message brief("exp", "short", mqtt::qos::at_least_once);
     brief.expiry = 1s;
     c.publish(brief);
@@ -311,11 +356,11 @@ TEST(MqttBroker, TopicAliases) {
 
 TEST(MqttBroker, AuthenticationAndAuthorization) {
     Broker b([](mqtt::broker& x) {
-        x.authenticate = [](const sgcl::string&, const sgcl::string& user, const sgcl::string& password) {
-            return user.view() == "alice" && password.view() == "secret";
+        x.authenticate = [](const sgcl::string&, const sgcl::string& user, std::string_view password) {
+            return user.as_string_view() == "alice" && password == "secret";
         };
         x.authorize = [](const sgcl::string&, const sgcl::string&, const sgcl::string& topic, bool subscribe) {
-            return !topic.view().starts_with(subscribe ? "private" : "readonly");
+            return !topic.as_string_view().starts_with(subscribe ? "private" : "readonly");
         };
     });
     auto bad = mqtt::client::connect(b.url());
@@ -457,12 +502,65 @@ TEST(MqttClient, Boundaries) {
         bool ok = bool(co_await c->async_subscribe("a", mqtt::qos::at_least_once));
         ok &= bool(co_await c->async_publish("a", "b", mqtt::qos::at_least_once));
         auto m = co_await c->async_receive();
-        ok &= m && m->text().view() == "b";
+        ok &= m && m->text().as_string_view() == "b";
         ok &= bool(co_await c->async_unsubscribe("a"));
         ok &= bool(co_await c->async_disconnect());
         co_return ok;
     }(b.url());
     EXPECT_TRUE(t.wait());
+}
+
+// A client with no session (default-constructed, or a copy of one): bool
+// false and == answer; every other operation throws std::logic_error at
+// the call, the async forms before a task exists (DESIGN 777; on 64964f204
+// the synchronous forms ended the program with SIGSEGV, a null state
+// dereferenced, and the async forms returned a task that crashed when awaited)
+TEST(MqttClient, AnEmptyClientThrowsLogicError) {
+    mqtt::client none;
+    const mqtt::client copy = none;
+    EXPECT_FALSE(none);
+    EXPECT_FALSE(copy);
+    EXPECT_TRUE(none == copy);
+    EXPECT_TRUE(none == mqtt::client());
+    for (const mqtt::client& c : {none, copy}) {
+        EXPECT_THROW((void)c.publish("a/b", "x"), std::logic_error);
+        EXPECT_THROW((void)c.publish(mqtt::message("a/b", "x")), std::logic_error);
+        EXPECT_THROW((void)c.async_publish("a/b", "x"), std::logic_error);
+        EXPECT_THROW((void)c.async_publish(mqtt::message("a/b", "x")), std::logic_error);
+        EXPECT_THROW((void)c.subscribe("a/#"), std::logic_error);
+        EXPECT_THROW((void)c.subscribe(vector<mqtt::subscription>{}), std::logic_error);
+        EXPECT_THROW((void)c.async_subscribe("a/#"), std::logic_error);
+        EXPECT_THROW((void)c.async_subscribe(vector<mqtt::subscription>{}), std::logic_error);
+        EXPECT_THROW((void)c.unsubscribe("a/#"), std::logic_error);
+        EXPECT_THROW((void)c.unsubscribe(vector<sgcl::string>{}), std::logic_error);
+        EXPECT_THROW((void)c.async_unsubscribe("a/#"), std::logic_error);
+        EXPECT_THROW((void)c.async_unsubscribe(vector<sgcl::string>{}), std::logic_error);
+        EXPECT_THROW((void)c.receive(), std::logic_error);
+        EXPECT_THROW((void)c.async_receive(), std::logic_error);
+        EXPECT_THROW((void)c.try_receive(), std::logic_error);
+        EXPECT_THROW((void)c.disconnect(), std::logic_error);
+        EXPECT_THROW((void)c.async_disconnect(), std::logic_error);
+        EXPECT_THROW((void)c.close(), std::logic_error);
+        EXPECT_THROW((void)c.session_present(), std::logic_error);
+        EXPECT_THROW((void)c.client_id(), std::logic_error);
+        EXPECT_THROW((void)c.is_connected(), std::logic_error);
+    }
+    // the message names the type and the cause
+    try {
+        (void)none.is_connected();
+        ADD_FAILURE() << "no exception";
+    } catch (const std::logic_error& e) {
+        EXPECT_EQ(std::string(e.what()), "sgcl::net::mqtt::client: used without a session (default-constructed)");
+    }
+    // a client given a session afterwards works; the old empty copy stays empty
+    Broker b;
+    mqtt::client c;
+    c = b.connect();
+    EXPECT_TRUE(c);
+    EXPECT_TRUE(c.is_connected());
+    EXPECT_FALSE(copy);
+    EXPECT_THROW((void)copy.is_connected(), std::logic_error);
+    ASSERT_TRUE(c.disconnect());
 }
 
 // Many tasks publishing at once through one client: a topic alias is
@@ -496,4 +594,46 @@ TEST(MqttBroker, ConcurrentPublishersAndAliases) {
         }
         EXPECT_TRUE(pub.is_connected());
     }
+}
+
+// options::password is a crypto::secret_text and the broker's authenticate
+// hook reads the CONNECT's password as a string_view (DESIGN 770): a
+// literal as before, a string by name, the URL's percent-decoded into one;
+// the hook sees the bytes sent (a colon and non-ASCII bytes among them)
+// and refuses a wrong, an empty and a moved-from one. The client zeroes its
+// copy once CONNECT is encoded, the broker its once the hook has answered
+TEST(MqttBroker, SecretTextPasswordForms) {
+    Broker b([](mqtt::broker& x) {
+        x.authenticate = [](const sgcl::string&, const sgcl::string& user, std::string_view password) {
+            return user.as_string_view() == "carol" && password == "p:\xC3\xA4$s";
+        };
+    });
+    const sgcl::string typed("p:\xC3\xA4$s");
+    mqtt::client::options o;
+    o.user = "carol";
+    o.password = crypto::secret_text(typed);
+    auto c = mqtt::client::connect(b.url(), o);
+    ASSERT_TRUE(c) << str(c.error().message());
+    EXPECT_TRUE(c->disconnect());
+    mqtt::client::options copy = o;   // the options copy their secret with themselves
+    EXPECT_TRUE(copy.password == o.password);
+    ASSERT_TRUE(mqtt::client::connect(b.url(), copy));
+    auto by_url = mqtt::client::connect(sgcl::string("mqtt://carol:p%3A%C3%A4%24s@127.0.0.1:" + std::to_string(b.port())));
+    ASSERT_TRUE(by_url) << str(by_url.error().message());
+    o.password = "p:\xC3\xA4$";
+    auto wrong = mqtt::client::connect(b.url(), o);
+    ASSERT_FALSE(wrong);
+    EXPECT_EQ(mqtt::reason_of(wrong.error()), uint8_t(0x86));
+    o.password = crypto::secret_text();
+    auto empty = mqtt::client::connect(b.url(), o);
+    ASSERT_FALSE(empty);
+    EXPECT_EQ(mqtt::reason_of(empty.error()), uint8_t(0x86));
+    crypto::secret_text once(typed);
+    o.password = std::move(once);
+    ASSERT_TRUE(mqtt::client::connect(b.url(), o));
+    o.password = std::move(once);   // moved-from: an empty secret
+    EXPECT_TRUE(o.password.empty());
+    EXPECT_FALSE(mqtt::client::connect(b.url(), o));
+    static_assert(std::is_same_v<decltype(mqtt::client::options::password), crypto::secret_text>);
+    static_assert(std::is_same_v<decltype(mqtt::broker::authenticate), function<bool(const sgcl::string&, const sgcl::string&, std::string_view)>>);
 }

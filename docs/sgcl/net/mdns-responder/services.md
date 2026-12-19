@@ -3,7 +3,7 @@
 # sgcl::net::mdns::responder::services
 
 ```cpp
-vector<dns_sd::service> services() const noexcept;
+vector<dns_sd::service> services() const;
 ```
 
 Returns the services published on the responder and not withdrawn, in the order they were published, each as it was
@@ -23,13 +23,13 @@ Linear in the services.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

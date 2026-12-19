@@ -3,7 +3,7 @@
 # sgcl::txt::script_code::parse
 
 ```cpp
-static expected<script_code, code_error> parse(const string& code) noexcept;
+static expected<script_code, code_error> parse(string_view code) noexcept;
 ```
 
 Reads a code from outside the program: four ASCII letters in any case (`"latn"` is Latn).
@@ -29,10 +29,10 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
-#include "sgcl/txt/names/de.h"
-#include "sgcl/txt/names/pl.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
+#include <sgcl/txt/names/de.h>
+#include <sgcl/txt/names/pl.h>
 
 using namespace sgcl;
 

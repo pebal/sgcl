@@ -17,14 +17,16 @@ subprotocol offered or none, an extension offered or none. Redirects are not fol
 settings is [client::websocket](../client/websocket.md).
 
 - (1, 3) The default [options](../websocket-options.md): no subprotocol, no field, 32 MB a message, 30 s for the
-  handshake.
+  handshake, a ping every 30 s.
 - (2, 4) Those of `o`.
 - (1–2) Run the exchange on the scheduler and wait for it on the calling thread: for a thread of the program, never
   a handler.
 - (3–4) The same for a task.
 
 `ws://` and `wss://` (and `http://`, `https://` as the same); `wss://` is TLS 1.3 with ALPN `http/1.1` alone.
-Through an HTTP proxy the connection goes through a `CONNECT` tunnel, never as a forwarded request.
+Through an HTTP proxy the connection goes through a `CONNECT` tunnel, never as a forwarded request. A
+`Proxy-Authorization` among the fields of `o` is left out of the handshake on every route, since the origin would read
+it; a tunnel's `CONNECT` carries the proxy URL's credentials alone.
 
 ## Parameters
 
@@ -39,7 +41,18 @@ The connection; or the [io::error](../../../io/error/README.md), its operation `
 `net::errc::invalid_url`, `net::errc::unsupported_scheme` for a URL of another scheme, the dial's error
 (`ECONNREFUSED`, a TLS error, a proxy's), `net::errc::malformed_response`, `net::errc::websocket_handshake` for an
 answer that is not an upgrade (the status and what is wrong with it after the URL: `(404: the status is not 101)`),
-`ETIMEDOUT` past `o.handshake_timeout`, `ECANCELED` for `o.stop`.
+`ETIMEDOUT` past `o.handshake_timeout`, `ECANCELED` for `o.stop`, and `std::errc::invalid_argument` before anything is
+dialed: for a subprotocol that is not a token or comes twice (RFC 6455 §4.1), the URL followed by what is wrong
+(`(invalid subprotocol: a\x0D\x0AX: y)`), and for a field of `o.headers` that cannot be sent (a name that is not a
+token, a value with CR, LF or another control), its operation `send` and its path the field.
+
+An error quotes the URL without its user and password. A URL that parses with a host loses exactly the user, the
+password and the `@` its parse found, and where it had them the rest is shown as its `to_string()` writes it, so
+`wss://joe:s3cret@example.com/chat` reads `wss://example.com/chat`; an `@` of its path, query or fragment stays. A
+text that does not parse, or parses without a host, loses everything from after the scheme's `://` (from its start
+without one) through its last `@`, so there an `@` of a path or query takes the host with it. The error drops what
+the URL's form marks as user information, nothing else: a URL mistyped so that its password parses as a path,
+`http://u://x:pw@host/`, is shown whole, the password in it.
 
 ## Complexity
 
@@ -53,10 +66,10 @@ The dial and one round trip.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -68,14 +81,14 @@ int main() {
             m->binary ? co_await ws.async_send(m->data) : co_await ws.async_send(m->text());
         }
     });
-    net::listener listener = net::tcp::listen("127.0.0.1:0");
-    auto serving = async::spawn(srv.async_serve(listener));
-    string url = "ws://127.0.0.1:" + to_string(listener.local_endpoint().port()) + "/echo";
+    net::listener l = net::tcp::listen("127.0.0.1:0");
+    auto serving = async::spawn(srv.async_serve(l));
+    string url = "ws://127.0.0.1:" + to_string(l.local_endpoint().port()) + "/echo";
 
     net::http::websocket ws = net::http::websocket::connect(url).value();
     ws.send("first");
     println("{}", ws.receive()->text());
-    ws.close();
+    if (auto done = ws.close(); !done) println("{}", done.error().message());
 
     auto wrong = net::http::websocket::connect("ws://127.0.0.1:1/");
     println("{}", wrong.error().code() == std::errc::connection_refused);

@@ -3,7 +3,7 @@
 # sgcl::compress::errc
 
 ```cpp
-#include "sgcl/compress/error.h"   // or "sgcl/compress.h"
+#include <sgcl/compress/error.h>   // or <sgcl/compress.h>
 
 namespace sgcl::compress {
     enum class errc : uint8_t {
@@ -41,15 +41,15 @@ carries when a reader of the module, read as an [io stream](../io/README.md), fa
 | `invalid_argument` | what a writer cannot write: a gzip name with a NUL, bytes past a tar entry's size |
 | `dictionary_required` | a zlib stream made with a preset dictionary, read without it or with another |
 | `io` | the source or the sink failed: the error's [io_error](error/io_error.md) says how |
-| `password_required` | a 7z entry or header encrypted (7zAES), read without a password |
-| `wrong_password` | 7z data encrypted under another password — or damaged, which decrypts alike |
-| `insecure_path` | an entry extracted whose name, or a link's target, would leave the directory, as Go's `ErrInsecurePath`: compress's code of `io::errc::insecure_path`, by the rule of [io::path::is_local](../io/path/README.md) |
+| `password_required` | a 7z entry or header encrypted (7zAES), or a zip entry encrypted (WinZip AES, ZipCrypto), read without a password |
+| `wrong_password` | 7z data encrypted under another password — or damaged, which decrypts alike; a zip entry whose password check (two bytes of AES's key derivation, ZipCrypto's check byte) fails, or a ZipCrypto entry whose data fails after its one check byte passed ("wrong password, or corrupt data": a wrong password passes that byte once in 256) |
+| `insecure_path` | an entry extracted whose name, or a link's target, would leave the directory, as Go's `ErrInsecurePath`: compress's code of `io::errc::insecure_path`, by the rule of [io::path::is_local](../io/path/README.md); or would go through a symbolic link, of the archive or one there already |
 
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

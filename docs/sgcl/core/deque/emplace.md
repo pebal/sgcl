@@ -47,8 +47,8 @@ insertion in the middle invalidates both ([Iterator invalidation](README.md#iter
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

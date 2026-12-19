@@ -3,7 +3,7 @@
 # sgcl::async::on_workers
 
 ```cpp
-#include "sgcl/async/executor.h"   // or "sgcl/async.h"
+#include <sgcl/async/executor.h>   // or <sgcl/async.h>
 
 namespace sgcl::async {
     // `co_await sgcl::async::on_workers()`: the task goes on on the pool of
@@ -48,9 +48,9 @@ Constant: an enqueue on the pool's queues, with no allocation.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

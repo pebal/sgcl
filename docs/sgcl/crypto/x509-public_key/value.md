@@ -6,8 +6,10 @@
 const value_type& value() const noexcept;
 ```
 
-Returns the key as the [variant](../../core/variant/README.md) of the key types, `monostate` for none, for a `visit` that
-handles every kind in one place.
+Returns the key as the [variant](../../core/variant/README.md) of the key types, for a `visit` that handles every kind
+in one place. A key of kind `none` is alternative 0, the library's
+[monostate](../../core/variant/README.md#helper-classes-and-objects): a visitor's overload for `std::monostate` does not
+match it.
 
 ## Parameters
 
@@ -28,8 +30,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -3,11 +3,11 @@
 # sgcl::time::datetime::format
 
 ```cpp
-string format(layout format) const noexcept;                          // (1)
-string format(const string& pattern) const noexcept;                  // (2)
-string format(const txt::locale& l, style date = style::medium,       // (3)
+string format(layout format) const noexcept;                        // (1)
+string format(string_view pattern) const noexcept;                  // (2)
+string format(const txt::locale& l, style date = style::medium,     // (3)
               style time = style::brief) const;
-string format(const txt::locale& l, const string& skeleton) const;    // (4)
+string format(const txt::locale& l, string_view skeleton) const;    // (4)
 ```
 
 The text of the datetime, Go's `t.Format`.
@@ -68,9 +68,9 @@ writes too — `sys_time` and `local_time` of an integral duration, `year_month_
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/time.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/time.h>
+#include <sgcl/txt.h>
 #include <chrono>
 
 using namespace sgcl;
@@ -92,7 +92,7 @@ int main() {
 
     // txt::format, of a datetime and of the types of <chrono>
     println("[{:%H:%M}] [{:>12%F}] [{}] [{:%a}]", t, t.date(), t.weekday(), t.weekday());
-    auto sys = std::chrono::sys_seconds(std::chrono::seconds(t.unix()));
+    auto sys = std::chrono::sys_seconds(std::chrono::seconds(t.unix_seconds()));
     println("{} {:%T} {}", sys, std::chrono::milliseconds(90500), std::chrono::minutes(90));
 
     // In a locale

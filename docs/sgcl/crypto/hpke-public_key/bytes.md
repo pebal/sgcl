@@ -6,7 +6,7 @@
 vector<byte> bytes() const;
 ```
 
-The key's bytes (SerializePublicKey): 32 of X25519, a point uncompressed of 65, 97 or 133 bytes.
+The key's bytes (SerializePublicKey): 32 of X25519, 56 of X448, a point uncompressed of 65, 97 or 133 bytes.
 
 ## Parameters
 
@@ -27,14 +27,17 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    auto key = crypto::hpke::private_key::derive(crypto::hpke::kem::dhkem_x25519, "a seed of thirty-two bytes ....");
+    auto key =
+        crypto::hpke::private_key::derive(crypto::hpke::kem::dhkem_x25519,
+                                          crypto::secret_text("a seed of thirty-two bytes ....")
+                                              .as_span());
     println("{}", encoding::hex::encode(key.public_key().bytes()));
 }
 ```

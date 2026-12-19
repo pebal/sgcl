@@ -6,8 +6,11 @@
 void reserve(size_type count) noexcept;
 ```
 
-Grows the table's array of buckets to at least `count` buckets now, doubling it as often as that takes, rather
-than as the insertions come: the table doubles its array once its entries outnumber its buckets.
+Grows the table's array of buckets to at least `count` buckets now, doubling it as often as that takes, rather than
+as the insertions come: the table doubles its array once its entries outnumber its buckets. The pool never gives
+buckets up (a sweep and a [clear](clear.md) leave them, [How it works](README.md#how-it-works)), so the buckets
+reserved, `count` rounded up to a power of two, stay in use for the pool's life, and a smaller `reserve` later
+changes nothing.
 
 ## Parameters
 
@@ -38,9 +41,9 @@ give, up to `SIZE_MAX`, ends the program at the doubling it refuses, as any refu
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

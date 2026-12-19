@@ -3,8 +3,8 @@
 # sgcl::math::fft::inverse
 
 ```cpp
-void inverse(const slice<std::complex<double>>& data) const;    // (1)
-void inverse(const slice<std::complex<float>>& data) const;     // (2)
+void inverse(span<complex<double>> data) const;    // (1)
+void inverse(span<complex<float>> data) const;     // (2)
 ```
 
 The inverse discrete Fourier transform in place: `data[j]` becomes `x_j = (1/n)·Σ_k X_k·e^(+2πi·jk/n)`, so that
@@ -34,16 +34,14 @@ O(n log n), and one pass for the scaling.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/math.h"
-
-#include <complex>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 using namespace sgcl;
 
 int main() {
-    vector<std::complex<float>> x = {{1, 1}, {2, 0.5f}, {-1, -3}};
+    vector<math::complex<float>> x = {{1, 1}, {2, 0.5f}, {-1, -3}};
     math::fft plan(3);
     plan.forward(x);
     plan.inverse(x);

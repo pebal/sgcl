@@ -27,13 +27,14 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    println("{} {} {}", encoding::cbor::array({1, 2}).size(), encoding::cbor::map({{1, 2}}).size(), encoding::cbor("ab").size());
+    println("{} {} {}", encoding::cbor::array({1, 2}).size(), encoding::cbor::map({{1, 2}}).size(),
+            encoding::cbor("ab").size());
 }
 ```
 
@@ -45,5 +46,5 @@ Output:
 
 ## See also
 
-- [empty](empty.md)
+- [empty](../mixin/document_ops/empty.md)
 - [sgcl::encoding::cbor](README.md)

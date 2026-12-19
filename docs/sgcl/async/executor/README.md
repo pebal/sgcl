@@ -3,12 +3,18 @@
 # sgcl::async::executor
 
 ```cpp
-#include "sgcl/async/executor.h"   // or "sgcl/async.h"
+#include <sgcl/async/executor.h>   // or <sgcl/async.h>
 
 namespace sgcl::async {
-    class executor;
+    class executor
+    : public mixin::task_queue<executor> {
+    public:
+        using families = sgcl::families<family::task_queue>;
+    };
 }
 ```
+
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::async::executor` runs tasks on a thread of the program's choosing. The [scheduler](../scheduler/README.md) runs a task
 on whichever worker is free; a platform's UI toolkit (Cocoa, Win32, GTK, the browser) and many a C library demand
@@ -53,8 +59,10 @@ themselves, so a push allocates nothing. A [strand](../strand/README.md) is the 
 - A task on an executor waits with `co_await`, as a task on a worker does: a blocking call there
   (`ch.receive().wait()`, `t.wait()`) blocks the executor's thread and every task queued on it.
 - A task on an executor that never suspends holds the executor's thread until it does. Cooperative, as every task is.
-- The executor holds its queue through a root: it lives anywhere (a local of `main`, a global, a member).
-  Neither copyable nor movable.
+- The executor holds its queue by a tracked pointer, so an executor in a task's frame or a managed object that its
+  queue reaches back to (a task queued on it and never run, that holds the frame or the object) is collected with
+  it. Neither copyable nor movable, and so neither is its box: a `std::vector<box<async::executor>>` cannot grow,
+  while `std::deque::emplace_back`, a `std::list` or a `std::unique_ptr<box<async::executor>>` never move one.
 
 ## Member functions
 
@@ -83,19 +91,30 @@ themselves, so a push allocates nothing. A [strand](../strand/README.md) is the 
 | Function | Description |
 |---|---|
 | [spawn](spawn.md) | starts a task on the executor |
-| [go](go.md) | starts a task on the executor and lets go of it |
+
+#### From async::mixin::task_queue
+
+The forms over `spawn` of a task, the same on an executor and a strand
+([mixin::task_queue](../mixin/task_queue/README.md)).
+
+| Function | Description |
+|---|---|
+| [go](../mixin/task_queue/go.md) | starts a task, or the task of a coroutine function, on the executor and lets go of it |
+| [spawn](../mixin/task_queue/spawn.md) | starts the task of a coroutine function on the executor |
 
 ## Complexity
 
-A push on the queue (a spawn, a wake, an `on`) is an exchange of the tail and a store of a link, with no
-allocation, and a wake of the parked thread when it sleeps. A resume is a call.
+An executor is 32 bytes: the word of its queue and what [run_until](run_until.md) keeps between two runs. The
+constructor makes the queue, one managed object of 152 bytes, and the frame header that starts its list. A push on
+the queue (a spawn, a wake, an `on`) is an exchange of the tail and a store of a link, with no allocation, and a
+wake of the parked thread when it sleeps. A resume is a call.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;
@@ -173,3 +192,5 @@ three tasks on a strand: 3000, on the main thread: true
 - [task_local](../task_local/README.md): a value a task and its children see, kept in the same header of the frame
 - [mutex](../mutex/README.md): what holds across a wait
 - [README: Coroutines](../README.md#coroutines)
+- [family::task_queue](../family/task_queue.md),
+  [mixin::task_queue](../mixin/task_queue/README.md): the family it declares and its provider

@@ -3,8 +3,8 @@
 # sgcl::math::fft::inverse_real
 
 ```cpp
-void inverse_real(const slice<const std::complex<double>>& in, const slice<double>& out) const;    // (1)
-void inverse_real(const slice<const std::complex<float>>& in, const slice<float>& out) const;      // (2)
+void inverse_real(span<const complex<double>> in, span<double> out) const;    // (1)
+void inverse_real(span<const complex<float>> in, span<float> out) const;      // (2)
 ```
 
 The n real numbers whose coefficients of the frequencies 0 … n/2 are `in`, scaled by 1/n: what
@@ -36,11 +36,9 @@ O(n log n), as [forward_real](forward_real.md).
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/math.h"
-
-#include <complex>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 using namespace sgcl;
 
@@ -48,7 +46,7 @@ int main() {
     // a low-pass filter: the frequencies above 2 taken out
     vector<double> signal = {0, 1, 0, -1, 0, 1, 0, -1, 4, 4, 4, 4, 4, 4, 4, 4};
     math::fft plan(16);
-    vector<std::complex<double>> spectrum(9);
+    vector<math::complex<double>> spectrum(9);
     plan.forward_real(signal, spectrum);
     for (int k : range(3, 9)) {
         spectrum[size_t(k)] = 0;

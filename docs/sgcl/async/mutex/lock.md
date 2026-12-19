@@ -11,7 +11,9 @@ standard's Lockable member, for `std::lock_guard<sgcl::async::mutex>` and `std::
 
 A task does not call it: a blocking call on a worker holds the worker and every task it would run
 ([README: The rules](../README.md#the-rules), 1). A task writes `co_await m.scoped_lock()`, which holds no thread
-while it waits ([scoped_lock](scoped_lock.md)).
+while it waits ([scoped_lock](scoped_lock.md)). A build with assertions says so at a `lock()` on a worker, the mutex
+free or not, `std::lock_guard`'s and `std::unique_lock`'s included (`lock() blocks the worker: co_await
+m.scoped_lock() from a task`).
 
 ## Parameters
 
@@ -28,8 +30,8 @@ Constant when the mutex is free. Otherwise the thread registers a waiter on the 
 
 ## Exceptions
 
-None. A receive of a channel may wake a waiting sender, whose wake may start the scheduler's workers, but the
-mutex's channel never has one: [unlock](unlock.md) never waits.
+None: the receive of a channel of signals throws nothing (a sender it releases is woken without throwing), and the
+mutex's channel never has a waiting sender: [unlock](unlock.md) never waits.
 
 ## Notes
 
@@ -39,9 +41,9 @@ waits for ever.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <mutex>
 
 using namespace sgcl;

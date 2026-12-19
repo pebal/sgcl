@@ -3,14 +3,15 @@
 # sgcl::crypto::hpke::kem
 
 ```cpp
-#include "sgcl/crypto/hpke.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/hpke.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::hpke {
     enum class kem : uint16_t {
         dhkem_p256 = 0x0010,
         dhkem_p384 = 0x0011,
         dhkem_p521 = 0x0012,
-        dhkem_x25519 = 0x0020
+        dhkem_x25519 = 0x0020,
+        dhkem_x448 = 0x0021
     };
 }
 ```
@@ -25,12 +26,13 @@ to one shared secret. Each is a Diffie-Hellman KEM over a curve of the module wi
 | `dhkem_p384` | DHKEM(P-384, HKDF-SHA384): 97 bytes, a shared secret of 48 |
 | `dhkem_p521` | DHKEM(P-521, HKDF-SHA512): 133 bytes, a shared secret of 64 |
 | `dhkem_x25519` | DHKEM(X25519, HKDF-SHA256): 32 bytes, a shared secret of 32; the default |
+| `dhkem_x448` | DHKEM(X448, HKDF-SHA512): 56 bytes, a shared secret of 64 |
 
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

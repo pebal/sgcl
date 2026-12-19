@@ -35,8 +35,8 @@ link to the one before. A map that has never had a bucket array gives a null `rb
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

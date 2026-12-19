@@ -3,14 +3,18 @@
 # sgcl::txt::stencil
 
 ```cpp
-#include "sgcl/txt/stencil.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/stencil.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
-    class stencil;
+    class stencil
+    : public mixin::renderer<stencil> {
+    public:
+        using families = sgcl::families<family::renderer>;
+    };
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 A text written from a shape the program did not write: a page, a letter, a report, whose form lives in a file and
 is changed by whoever owns the words rather than by whoever owns the program. The shape is text with **actions** in
@@ -41,11 +45,15 @@ value trees over thirteen templates, `render` against `render_to` into a buffer 
 
 ## Rules
 
+- A handle of one word to the parsed template, shared by copying. It takes part in the atomics by its word
+  ([atomic](../../core/atomic-handle/README.md)), `atomic<txt::stencil>` and `atomic_ref<txt::stencil>`, compared by identity.
 - A render is `const` and changes nothing in the template.
 - It keeps the source rather than copying out of it: a string of the library is shared and immutable, so holding it
   costs a pointer, and every run of literal text in the page is a pair of offsets into it, written out whole.
 - It keeps the functions its pipelines call, copied from the table at [parse](parse.md); the table need not
   outlive it.
+- Its steps and the lists of the templates it defines and calls are managed memory, so a template let go of is
+  counted by the collector's trigger.
 
 ### The syntax
 
@@ -64,6 +72,9 @@ value trees over thirteen templates, `render` against `render_to` into a buffer 
 | `{{ with x }}…{{ else }}…{{ end }}` | `.` becomes `x` where `x` is true |
 | `{{/* … */}}` | a comment, and nothing inside it is read |
 | `{{- x }}`, `{{ x -}}` | the white space before or after the action is taken away |
+| `{{ define "name" }}…{{ end }}` | a named template, at the top level of the source; it writes nothing where it stands |
+| `{{ template "name" }}`, `{{ template "name" x }}` | runs the named template with nothing, or with `x`, as its `.` and its `$` |
+| `{{ block "name" x }}…{{ end }}` | a define of the body and a call of it with `x` where it stands: the body is a default a [stencil_set](../stencil_set/README.md)'s page replaces |
 
 A name is letters, digits and `_`: a mapping whose keys are sentences is reached through the data, not through a
 path. A **bare name is a field of the current element**, which is the one place this departs from Go's syntax: there
@@ -81,6 +92,21 @@ the order it was written, makes `.` a row of `key` and `value`: `{{ range m }}{{
 field, so `[{{ missing:>5 }}]` is five spaces in brackets and a column stays a column.
 
 There is no escape for a literal `{{`: it is written as a literal value, `{{ "{{" }}`.
+
+### Templates that call one another
+
+A source may name parts of itself with `define` and run them with `template`, as Go's `text/template` does: a
+template called with a value has it as its `.` and as its `$`, called with nothing it has nothing, and it may call
+itself, a tree written by a template that walks its children. Every call is linked where the source is read, so a
+call of a name the source does not define fails to parse. A template of one source runs only its own defines; a
+[stencil_set](../stencil_set/README.md) holds files that call one another and a lookup in which the page rendered
+comes first, so that two pages fill one layout's `block` each with their own.
+
+The calls are **frames of the render's own room**, never of the C++ stack, so a template that calls itself costs a
+small record a level and no stack at all. How deep the calls go, how many blocks they hold open at once and how many
+the plain [render](render.md) enters are bounded for every render, as
+[stencil_options](../stencil_options.md#how-it-works) says: a render within the options answers an error past a bound,
+and in the plain render a call past one writes nothing.
 
 ### A field is a field of format
 
@@ -153,8 +179,50 @@ A render is total over the values: the field and the data meeting for the first 
 itself** — `object o; o.set("self", o)` shares one mapping, since a value reaches what it holds through a tracked
 pointer — is written as far as the ring closes, and where a value would be written inside itself it is `...`: the
 collector is happy with a cycle, and the writer cuts it where it closes whatever its breadth, a mapping that holds
-itself under three names costing one level and not 3^64 of them. A value deeper than sixty-four levels is cut there
-the same way. What a render may throw is only what a function of the pipeline throws.
+itself under three names costing one level and not 3^64 of them. A record of the program reached again on the way
+down to it ([render](render.md) (3): through a pointer, through a getter's reference) is the mapping being made for
+it, so a ring of the program's records is a value put inside itself and written the same way. A value deeper than
+sixty-four levels is cut there the same way, and so is a level the thread's stack has no room for: the walk of a value
+of the program ([render](render.md) (3)) and the writing of a value look first, at each level that goes deeper, at the
+stack the thread has left, and where it is under the library's reserve (32 KB in an optimized build, 64 KB in one with
+assertions, 256 KB under a sanitizer) the level is cut as past the sixty-four, so nothing runs off the end of the
+stack. How deep a small stack holds depends on the build: a level of the walk takes about 420 bytes of the stack
+optimized and 1.8 KB without optimisation, a level of the writing about 350 bytes and 1.4 KB, so on a thread of 128
+KB an optimized build holds the sixty-four levels and one without optimisation cuts a value of the program near
+thirty-five levels and a written one near forty-five; the main thread (8 MB) and macOS's other threads (512 KB) hold them in every build
+without a sanitizer. What a render may throw is what a function of the pipeline throws, and `length_error` for a page past
+the 4 GiB a string holds.
+
+A value of the program written through a view ([render](render.md) (3)) is the one place a render runs the
+program's code over the program's value — a getter, a value form, a text form, a type's `describe`, the text of a
+map's key of a type of the program's, the destructor of what a getter returned — and that code may change the value
+being walked. A getter's or a value form's value that is not a number, a truth, an enumerator or a string is walked
+where it lies when the getter made it; when the getter returns a reference, the place it gave is looked at first (a
+record already on the way down is the mapping made for it, nothing copied) and the value walked from a copy the walk
+holds, made by a second call of the getter, so a getter returning a reference into the record's own vector or
+optional never has the walk read a place the program's code moved. A vector, a deque or a fixed array is walked by index, its count read again at each element, so an
+element added or erased between two elements is seen or passed over; but when the code changes what holds the element
+being read — its vector grown or shifted, its optional emptied, its variant given another alternative — the walk
+throws `logic_error` before it reads that element again.
+A map of the library's whose values or keys run the program's code, under a key that is a string, an integer, a truth
+or a text type, is walked with each entry's node held: an entry erased before it is read is passed over, one added is
+not written, one given another key through its node handle is passed over as erased and added again, and the entry
+being read, erased by the code, throws `logic_error` before it is read again. Any other
+hashed map, and a hashed set, whose count the code changed while it was walked throws too (an insert may rehash it,
+and its order would then visit entries again or pass them over). A list's, a set's or another sorted map's elements
+stay where they are, and the walk goes on inside the container's own iteration;
+an element of such a container erased by its own code while it is read is the one change no walk sees (the container's
+iteration steps on from it), and neither is an erase followed by an insert that leaves a vector's count and first element where they were,
+nor the program's own sequence type whose `begin()`, `size()` or iterator changes what holds it (the walk cannot tell
+its operations from the library's), nor a getter returning a reference to an object that cannot be copied, below a
+holder the walk does not note (an element of the record's own vector, the value of its optional): that object is read
+across the program's code, and a getter that moves it has the walk read the place it left.
+A pointer's object stays alive while it is written, whatever the code lets go of.
+
+A template read from outside the program is data as well as code: a hundred bytes of nested `range`s over one list
+can ask for gigabytes of page. Such a template is rendered within [stencil_options](../stencil_options.md) — the
+most bytes of the page and the most steps walked — and a render that reaches either stops there and answers a
+[stencil_error](../stencil_error/README.md) saying which, without making the rest of the page.
 
 ## Member functions
 
@@ -162,19 +230,53 @@ the same way. What a render may throw is only what a function of the pipeline th
 |---|---|
 | [(constructor)](stencil.md) | an empty template, or the template a literal of the program spells |
 | [parse](parse.md) | reads a source into a template, or says where and why it is not one |
-| [parses](parses.md) | whether a source is a template, with nothing kept |
-| [render](render.md) | writes the page of the data |
-| [render_to](render_to.md) | writes the page into memory the caller lends |
+| [render](render.md) | writes the page of the data, unbounded or within stencil_options |
+| [render_to](render_to.md) | writes the page into memory the caller lends, unbounded or within stencil_options |
 | [steps](steps.md) | how many steps the source came to |
 | [source](source.md) | the source |
 
+#### From txt::mixin::renderer
+
+The question whose answer is the same in every template ([mixin::renderer](../mixin/renderer/README.md)).
+
+| Function | Description |
+|---|---|
+| [parses](../mixin/renderer/parses.md) | whether a source is a template, with nothing kept (static) |
+
 ## Example
+
+A template that calls itself over a tree:
+
+```cpp
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
+
+using namespace sgcl;
+
+int main() {
+    txt::stencil t("{{ define \"node\" }}{{ name }}({{ range kids }}{{ template \"node\" . }}{{ end }})"
+                   "{{ end }}{{ template \"node\" tree }}");
+    txt::value leaf = txt::object{{"name", "c"}, {"kids", txt::list{}}};
+    txt::value tree = txt::object{{"name", "a"}, {"kids", txt::list{
+        txt::object{{"name", "b"}, {"kids", txt::list{}}},
+        txt::object{{"name", "d"}, {"kids", txt::list{leaf}}},
+    }}};
+    println("{}", t.render(txt::object{{"tree", tree}}));
+    return 0;
+}
+```
+
+Output:
+
+```text
+a(b()d(c()))
+```
 
 A value written with a specification of `format`, and a field of text measured in columns:
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 
@@ -194,8 +296,8 @@ Output:
 A list in the shapes of C++23, the second colon belonging to its elements:
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 
@@ -219,8 +321,8 @@ Output:
 Over a value that holds nothing the nested part is dropped, where a pattern pads with colons:
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 
@@ -243,8 +345,8 @@ Output:
 `{{ n:c }}` is the code point `n`, and a number that is no code point keeps its column:
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 
@@ -267,8 +369,8 @@ A é 〹 [    -1]
 The blocks, the paths and a name the data does not carry:
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 
@@ -300,7 +402,11 @@ Scores:
 - [value](../value/README.md), [list](../list/README.md), [object](../object/README.md): the data
 - [stencil_functions](../stencil_functions/README.md): the functions a pipeline may call
 - [stencil_error](../stencil_error/README.md): where and why a source is not a template
+- [stencil_options](../stencil_options.md): the limits of a render of a template read from outside
+- [stencil_set](../stencil_set/README.md): templates of many files that call one another
 - [format](../format.md): whose specification a field carries
 - [to_upper_full](../to_upper_full.md), [to_lower_full](../to_lower_full.md), [to_title](../to_title.md): the full
   mappings `upper`, `lower` and `title` use
 - [ordered_map](../../core/ordered_map/README.md): the mapping a value keeps
+- [family::renderer](../family/renderer.md),
+  [mixin::renderer](../mixin/renderer/README.md): the family it declares and its provider

@@ -11,8 +11,8 @@
 // files whose matches reach past 32 KB, which we read byte for byte; cut
 // and flipped archives fail and never crash. Without 7zz those tests are
 // skipped.
-#include "common.h"
-#include "tests/source_root.h"
+#include <tests/compress/common.h>
+#include <tests/source_root.h>
 
 #include <cstdio>
 #include <set>
@@ -256,7 +256,7 @@ TEST(Deflate64_Tests, AHandMadeStreamInPieces) {
             std::string got;
             std::vector<std::byte> buf(take);
             for (;;) {
-                auto n = r.read(sgcl::slice<std::byte>(buf.data(), buf.size()));
+                auto n = r.read(sgcl::span<std::byte>(buf.data(), buf.size()));
                 ASSERT_TRUE(n) << step << " " << take << ": " << n.error().message();
                 if (*n == 0) {
                     break;
@@ -323,7 +323,7 @@ TEST(Deflate64_Tests, SevenZipArchivesRead) {
             for (auto [e, r] : a->walk()) {
                 auto all = r.read_all();
                 ASSERT_TRUE(all) << what << " walk " << e.name;
-                EXPECT_TRUE(text_of(*all) == slurp(tree / std::string(e.name.view()))) << what << " walk " << e.name;
+                EXPECT_TRUE(text_of(*all) == slurp(tree / std::string(e.name.as_string_view()))) << what << " walk " << e.name;
             }
         }
         std::string what = "zip mx" + std::to_string(level);
@@ -341,21 +341,21 @@ TEST(Deflate64_Tests, SevenZipArchivesRead) {
             }
             auto d = z->read(e);
             ASSERT_TRUE(d) << what << " " << e.name << ": " << d.error().message();
-            EXPECT_TRUE(text_of(*d) == slurp(tree / std::string(e.name.view()))) << what << " " << e.name;
+            EXPECT_TRUE(text_of(*d) == slurp(tree / std::string(e.name.as_string_view()))) << what << " " << e.name;
             // and through the entry's reader, a few bytes a read
             auto r = z->reader(e);
             ASSERT_TRUE(r);
             std::string got;
             std::vector<std::byte> buf(1000);
             for (;;) {
-                auto n = r->read(sgcl::slice<std::byte>(buf.data(), buf.size()));
+                auto n = r->read(sgcl::span<std::byte>(buf.data(), buf.size()));
                 ASSERT_TRUE(n) << what << " " << e.name;
                 if (*n == 0) {
                     break;
                 }
                 got.append(reinterpret_cast<const char*>(buf.data()), *n);
             }
-            EXPECT_TRUE(got == slurp(tree / std::string(e.name.view()))) << what << " reader " << e.name;
+            EXPECT_TRUE(got == slurp(tree / std::string(e.name.as_string_view()))) << what << " reader " << e.name;
             ++seen;
         }
         EXPECT_EQ(seen, names.size()) << what;

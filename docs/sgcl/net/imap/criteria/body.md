@@ -3,7 +3,7 @@
 # sgcl::net::imap::criteria::body
 
 ```cpp
-static criteria body(const string& s) noexcept;
+static criteria body(string_view s) noexcept;
 ```
 
 Returns the search key of the messages whose body (the text after the header, its text parts decoded) holds `s`:
@@ -31,8 +31,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/imap.h"
+#include <sgcl/io.h>
+#include <sgcl/net/imap.h>
 
 using namespace sgcl;
 

@@ -3,7 +3,7 @@
 # sgcl::crypto::secret\<N\>
 
 ```cpp
-#include "sgcl/crypto/secret.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/secret.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto {
     template<size_t N>
@@ -28,15 +28,20 @@ its keys and secrets are `[]byte`, left to the garbage collector.
 
 - **Move-only.** A copy is asked for by name, with [clone](clone.md). A move leaves the source zeroed, and the
   destructor zeroes the bytes with stores the compiler cannot drop ([secure_zero](../secure_zero.md)).
-- **Read in place.** [bytes](bytes.md), and the conversion to `slice<const byte>`, give a slice without an
-  owner over the object's own bytes, valid while the object lives. Every function of the module that takes bytes
-  takes it: `hkdf_sha256::derive(salt, shared, info, 32)`, `hmac_sha256(key)`. Two secrets are compared with `==`,
+- **Read in place.** [bytes](bytes.md), and the conversion to `span<const byte>`, give a span over the object's
+  own bytes, valid while the object lives; never a slice, since a secret is no owner of managed memory. Every
+  function of the module that reads bytes takes it: `hkdf_sha256::derive(salt, shared, info, 32)`,
+  `hmac_sha256(key)`. Where a `secret_bytes` is wanted (a field of [hpke::options](../hpke-options.md)), a copy
+  is asked for by name, [secret_bytes(s)](../secret_bytes/secret_bytes.md). Two secrets are compared with `==`,
   which is [constant_time::equal](../constant_time/equal.md), never with a loop that stops at the first difference.
 - **Where it lives.** On the stack or in a `unique_ptr`, a secret is gone when its scope ends. In a managed object it
   stays in memory until the cycle that finds the object dead, and after it: managed memory is not zeroed when an
   object dies, and a block the collector frees keeps its bytes until it is given out again. So a secret belongs on
   the stack or in plain memory. Copies made of its bytes into buffers of the program's own are the program's to
   clear.
+- **Its text.** Everywhere a text is made of it — `txt::format`, `print`, a log's attribute
+  ([slog::options](../../slog/options.md)), a mapper's text — it is `[REDACTED]`, and its bytes are never read for
+  it. A program that means to write the bytes passes `bytes()` itself.
 
 ## Template parameters
 
@@ -63,7 +68,7 @@ its keys and secrets are `[]byte`, left to the garbage collector.
 
 | Function | Description |
 |---|---|
-| [bytes, operator slice\<const byte\>](bytes.md) | the bytes, as a slice over the object's own memory |
+| [bytes, operator span\<const byte\>](bytes.md) | the bytes, as a span over the object's own memory |
 
 ## Non-member functions
 
@@ -74,9 +79,9 @@ its keys and secrets are `[]byte`, left to the garbage collector.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -91,7 +96,8 @@ int main() {
     println("{} {}", shared.size, shared == bob->shared_secret(alice->public_key()).value());
 
     // the secret goes through a key derivation, read in place
-    auto key = crypto::hkdf_sha256::derive("salt", shared, "chat v1 key", 32);
+    auto key = crypto::hkdf_sha256::derive(string("salt").as_span(), shared,
+                                           string("chat v1 key").as_span(), 32);
     println("{}", key.size());
 }
 ```

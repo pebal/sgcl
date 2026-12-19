@@ -3,10 +3,13 @@
 # sgcl::number_error
 
 ```cpp
-#include "sgcl/core/string.h"   // or "sgcl/core.h"
+#include <sgcl/core/string.h>   // or <sgcl/core.h>
 
 namespace sgcl {
-    class number_error;
+    class number_error {
+    public:
+        using families = sgcl::families<family::error>;
+    };
 }
 ```
 
@@ -18,6 +21,9 @@ text in English for a person.
 
 ## Rules
 
+- Declares [family::error](../family/error.md), the family of the library's errors: a function over any of them,
+  `const req::declares<family::error> auto&`, takes it, and the text they share is the error's own
+  [message](message.md).
 - A plain value: trivially copyable, it lives anywhere.
 
 ## Member types
@@ -50,8 +56,8 @@ text in English for a person.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -77,3 +83,4 @@ Output:
 
 - [parse](../parse.md): a number from its text
 - [expected](../expected/README.md): the result that holds the number or the error
+- [family::error](../family/error.md): the family of the library's errors, taken by `const req::declares<family::error> auto&`

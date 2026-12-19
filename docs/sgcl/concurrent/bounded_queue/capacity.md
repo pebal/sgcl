@@ -33,9 +33,9 @@ and is never stale.
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -55,5 +55,5 @@ Output:
 ## See also
 
 - [size](size.md): the number of elements
-- [full](full.md): checks whether the queue holds as many elements as it has cells
+- [full](../mixin/bounded_queue/full.md): checks whether the queue holds as many elements as it has cells
 - [sgcl::concurrent::bounded_queue\<T\>](README.md)

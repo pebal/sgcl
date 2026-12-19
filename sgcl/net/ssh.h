@@ -5,4 +5,4 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "ssh/ssh.h"
+#include <sgcl/net/ssh/ssh.h>   // IWYU pragma: export (the short form of the module's umbrella)

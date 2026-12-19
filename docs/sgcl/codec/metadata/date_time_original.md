@@ -35,9 +35,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/io.h"
-#include "sgcl/time.h"
+#include <sgcl/codec.h>
+#include <sgcl/io.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 

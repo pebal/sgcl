@@ -3,18 +3,18 @@
 # sgcl::async::broadcast\<T\>::subscription
 
 ```cpp
-#include "sgcl/async/broadcast.h"   // or "sgcl/async.h"
+#include <sgcl/async/broadcast.h>   // or <sgcl/async.h>
 
 namespace sgcl::async {
     template<class T>
     class broadcast {
     public:
-        class subscription;
+        class subscription;   // using families = sgcl::families<family::receiver>;
     };
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::async::broadcast<T>::subscription` is the receiving side of a [broadcast](../broadcast/README.md): a cursor of its own
 into the broadcast's ring, made by [subscribe](../broadcast/subscribe.md) at the position of the next value sent. Each
@@ -25,12 +25,6 @@ of the module: a thread writes `s.receive().wait()` and blocks, a task writes `c
 thread, a [select](../select.md) takes `s.on_receive(f)` as a case. Once the broadcast is closed, a subscription
 receives what is left past its cursor, then nothing.
 
-A subscription holds the broadcast's ring, which lives on while a subscription holds it, and a record of its wait,
-one managed object made with it: the position it waits for, its task's frame or its thread's park word, and a link
-in the list the senders walk. A sender that commits the position wakes the one subscriber waiting for it, once;
-nothing is allocated per wait. Destroyed, the subscription counts itself off the values it has not passed, so that
-the ring lets them go once every other subscription has passed them too.
-
 ## Rules
 
 - Move-only. A default-constructed or a moved-from subscription is empty: it is only assigned to, destroyed or asked
@@ -40,6 +34,23 @@ the ring lets them go once every other subscription has passed them too.
 - A task that awaits a receive must have a managed frame ([README: Coroutines](../README.md#coroutines)).
 - A subscription destroyed or assigned over counts itself off the values still in the ring past its cursor: at most
   the capacity, whatever its lag. A subscription nobody reads holds no value past a lap of the ring.
+- In a destructor the collector runs (a member of garbage, a local of an abandoned task), on a broadcast that dies in
+  the same sweep, every operation of a subscription touches nothing of its state and wakes no one: a receive, blocking
+  or not, gives nothing at once, a select's case is served with nothing, `closed()` gives `true`, and an assignment
+  leaves the broadcast alone ([the rules of core](../../core/README.md#the-rules), rule 5).
+
+## How it works
+
+A subscription holds the broadcast's ring, which lives on while a subscription holds it, and a record of its wait,
+one managed object made with it: the position it waits for, its task's frame or its thread's park word, and a link
+in the list the senders walk. The sender that commits the position claims the record and the subscriber waiting is
+woken once; nothing is allocated per wait. A task is handed to the scheduler by the sender. A thread is woken by the
+sender, or by a thread the same send woke: the sender links the threads it finds parked into a chain and wakes the
+heads of up to four parts of it, and a thread woken with a part of n threads wakes the thread at the middle of its
+part with the second half, then the middle of what is left, down to itself, at most log2(n) wakes, before it reads
+its own value
+([broadcast: How it works](../broadcast/README.md#how-it-works)). Destroyed, the subscription counts itself off the
+values it has not passed, so that the ring lets them go once every other subscription has passed them too.
 
 ## Member types
 
@@ -80,15 +91,16 @@ the ring lets them go once every other subscription has passed them too.
 ## Complexity
 
 A receive that finds its value: constant, the copy of the value and an atomic decrement on its node. A receive that
-waits: a thread looks for the next commit for a few microseconds, then parks; a task registers and suspends. Nothing
-is allocated per receive.
+waits: a thread looks for the next commit for a few microseconds, then parks, and once woken makes at most log2(n)
+wakes, a system call each, for the n threads of its part of the chain; a task registers and suspends. Nothing is
+allocated per receive.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -125,3 +137,4 @@ Output:
 - [subscribe](../broadcast/subscribe.md): makes a subscription
 - [select](../select.md): a receive as a case
 - [channel](../channel/README.md): one receiver per element
+- [family::receiver](../family/receiver.md): the family it declares

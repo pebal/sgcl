@@ -3,12 +3,12 @@
 # sgcl::codec::webp::encode
 
 ```cpp
-static expected<vector<byte>, error> encode(const image& im, const options& o = {}) noexcept;      // (1)
-static expected<void, error> encode(const image& im, const io::writer& out,                        // (2)
+static expected<vector<byte>, error> encode(const image& im, const options& o = {}) noexcept;    // (1)
+static expected<void, error> encode(const image& im, const io::writer& out,                      // (2)
                                     const options& o = {});
-static expected<vector<byte>, error> encode(const slice<const frame>& animation,                   // (3)
+static expected<vector<byte>, error> encode(span<const frame> animation,                         // (3)
                                             const options& o = {}) noexcept;
-static expected<void, error> encode(const slice<const frame>& animation, const io::writer& out,    // (4)
+static expected<void, error> encode(span<const frame> animation, const io::writer& out,          // (4)
                                     const options& o = {});
 ```
 
@@ -20,8 +20,8 @@ Encodes an image, or an animation, as a WebP file.
    animation played `o.loop_count` times.
 4. Writes it into a stream.
 
-Any image is written, whatever its [pixel format](../pixel_format.md), as 8-bit RGBA: 16-bit channels, gray and
-CMYK through [convert](../image/convert.md)'s rules.
+Any image is written, whatever its [pixel format](../pixel_format.md), as 8-bit RGBA: 16-bit channels, gray, CMYK
+and floats through [convert](../image/convert.md)'s rules.
 
 - **Lossless** (`o.lossless`): VP8L, every pixel as it is, the color of a transparent pixel too. An image of at most
   256 colors is written as indices into a palette (bundled 8, 4 or 2 to a pixel for at most 2, 4 or 16 colors); any
@@ -38,11 +38,12 @@ CMYK through [convert](../image/convert.md)'s rules.
   cwebp gives, in a file a few percent smaller. An image with alpha keeps it exact, in an ALPH chunk compressed by
   VP8L.
 - **The container.** A still image is the simple form, one VP8L or VP8 chunk, unless it carries an EXIF block or an
-  ICC profile, or is lossy with alpha: then VP8X, ICCP, ALPH, the image and EXIF. An animation is VP8X, ANIM (the
-  loop count, a transparent background) and an ANMF chunk a frame: the first covers the canvas, each one after it
+  ICC profile, or is lossy with alpha: then VP8X, ICCP, ALPH, the image and EXIF. A profile whose header names a color
+  space other than RGB (a `cmyk8` or gray image's own) is left out, the pixels being RGB. An animation is VP8X, ANIM
+  (the loop count, a transparent background) and an ANMF chunk a frame: the first covers the canvas, each one after it
   the rectangle of the pixels that changed (its corner at even coordinates, as ANMF stores it), blended onto the
-  canvas with the unchanged pixels transparent when every changed pixel is opaque, otherwise written over it.
-  Delays are written in milliseconds, at most 2^24 − 1. The first frame's metadata is the animation's.
+  canvas with the unchanged pixels transparent when every changed pixel is opaque, otherwise written over it. Delays
+  are written in milliseconds, at most 2^24 − 1. The first frame's metadata is the animation's.
 
 ## Parameters
 
@@ -56,8 +57,9 @@ CMYK through [convert](../image/convert.md)'s rules.
 ## Return value
 
 - (1, 3) The bytes of the file, or the [error](../error/README.md) `errc::invalid_argument` for a side past 16 384
-  pixels, which VP8 and VP8L cannot hold, for `o.quality` outside 1 to 100, and (3) for no frame or a frame of
-  another size than the first; any other image or animation encodes.
+  pixels lossless (VP8L stores the side less one in 14 bits) or 16 383 lossy (VP8 stores the side itself in 14
+  bits), for `o.quality` outside 1 to 100, and (3) for no frame or a frame of another size than the first; any other
+  image or animation encodes.
 - (2, 4) Nothing, or the error: the same refusals, before anything is written; `errc::io` when the stream fails, at
   the offset of the bytes written before, the stream's own error in [io_error](../error/io_error.md).
 
@@ -84,9 +86,9 @@ lossy files come out at the same PSNR a few percent smaller, and the lossless on
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -129,9 +131,9 @@ quality 95: 1292 bytes, alpha exact: true
 An animation: a square moving across, played forever, written losslessly.
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;

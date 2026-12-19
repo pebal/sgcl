@@ -3,14 +3,14 @@
 # sgcl::time::date_format
 
 ```cpp
-#include "sgcl/time/localized.h"   // or "sgcl/time.h"
+#include <sgcl/time/localized.h>   // or <sgcl/time.h>
 
 namespace sgcl::time {
     class date_format;
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::time::date_format` is a locale's way of writing dates and times, resolved once: a pattern of CLDR's letters
 (`"d MMMM y, HH:mm"`) with the locale's names of months, days, eras and periods of the day and its digits, from the
@@ -21,8 +21,13 @@ one-line forms; [datetime::format_interval](../datetime/format_interval.md) writ
 
 ## Rules
 
-- It holds the pattern as a [string](../../core/string/README.md); [format](format.md) is `const` and may be
-  called from many threads at once.
+- It is a handle of one word to what its constructor resolved, the locale's calendar and the pattern (a
+  [string](../../core/string/README.md)), made once in managed memory: its copies share it and are equal to it
+  ([operator==](operator_cmp.md)), two made alike are two, and a moved-from `date_format` is the same
+  `date_format`, a move of the word being a copy. Every constructor makes the state, so there is no empty one. It
+  takes part in the atomics by its word ([atomic](../../core/atomic-handle/README.md)), `atomic<time::date_format>`
+  and `atomic_ref<time::date_format>`, compared by identity. [format](format.md) is `const` and may be called from
+  many threads at once.
 - Nothing fails: a letter CLDR does not define is written as it stands, a skeleton is always matched to something.
 
 ## Member functions
@@ -45,12 +50,18 @@ one-line forms; [datetime::format_interval](../datetime/format_interval.md) writ
 |---|---|
 | [pattern](pattern.md) | the pattern resolved |
 
+## Non-member functions
+
+| Function | Description |
+|---|---|
+| [operator==, operator!=](operator_cmp.md) | checks whether two handles are the same format |
+
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/time.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/time.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

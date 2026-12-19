@@ -3,7 +3,8 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-#include "tests/types.h"
+#include <tests/types.h>
+#include <tests/common/eventually.h>
 
 using namespace sgcl::async;
 
@@ -56,6 +57,27 @@ namespace {
             --writers;
         }
     };
+
+    // The lock's word, read where the header's layout puts it (offset 0,
+    // asserted under SGCL_ABI_LAYOUT): a writer holding or waiting in bit
+    // 0, the readers holding or waiting from bit 1. A test that orders
+    // waiters waits on it instead of sleeping for them to arrive
+    struct LockWord {
+        uint64_t w;
+
+        bool writer() const {
+            return w & 1;
+        }
+
+        uint64_t readers() const {
+            return (w & 0xffffffff) / 2;
+        }
+    };
+
+    LockWord word_of(const sgcl::async::shared_mutex& m) {
+        static_assert(sizeof(std::atomic<uint64_t>) == sizeof(uint64_t));
+        return LockWord{reinterpret_cast<const std::atomic<uint64_t>*>(&m)->load()};
+    }
 }
 
 TEST(SharedMutex_Test, SixteenReadersHoldTheLockAtOnce) {
@@ -70,9 +92,7 @@ TEST(SharedMutex_Test, SixteenReadersHoldTheLockAtOnce) {
             g.reader_out();
         }(g, all_in)));
     }
-    while (g.readers.load() < 16) {
-        std::this_thread::sleep_for(1ms);
-    }
+    ASSERT_TRUE(test_wait::eventually([&] { return g.readers.load() == 16; }));   // a hang net (no bound before)
     EXPECT_FALSE(g.m.try_lock());        // a writer cannot get in
     all_in.set();
     for (auto& t : tasks) {
@@ -151,20 +171,23 @@ TEST(SharedMutex_Test, AWaitingWriterGoesBeforeTheReadersAfterIt) {
     // the writer is held back; the writer goes first, then that reader,
     // then a writer that arrived after the held-back reader (which was
     // counted, so the second writer waits for it)
+    // Each arrival waited for on the lock's word, not slept for (20 ms
+    // before each, which a task not yet run did not meet: the order of
+    // arrival is what the test is about)
     g.m.lock_shared();
     auto w1 = sgcl::async::spawn([](Guarded& g, std::vector<int>& order) -> sgcl::async::task<> {
         auto lock = co_await g.m.scoped_lock();
         order.push_back(1);
         co_await sgcl::async::sleep(10ms);
     }(g, order));
-    std::this_thread::sleep_for(20ms);
+    ASSERT_TRUE(test_wait::eventually([&] { return word_of(g.m).writer(); }));
     EXPECT_FALSE(g.m.try_lock_shared());   // the writer waits: no new reader
     auto r2 = sgcl::async::spawn([](Guarded& g, std::vector<int>& order) -> sgcl::async::task<> {
         auto lock = co_await g.m.scoped_lock_shared();
         order.push_back(2);
         co_await sgcl::async::sleep(10ms);
     }(g, order));
-    std::this_thread::sleep_for(20ms);
+    ASSERT_TRUE(test_wait::eventually([&] { return word_of(g.m).readers() == 2; }));   // this reader and r2, counted
     auto w3 = sgcl::async::spawn([](Guarded& g, std::vector<int>& order) -> sgcl::async::task<> {
         auto lock = co_await g.m.scoped_lock();
         order.push_back(3);
@@ -182,8 +205,34 @@ TEST(SharedMutex_Test, AWaitingWriterGoesBeforeTheReadersAfterIt) {
     sgcl::async::scheduler::stop();
 }
 
+// Readers and writers, threads and tasks, at once: no writer beside anyone,
+// every lock taken and given back. Whether readers happened to overlap in
+// the storm is the scheduling's, not the lock's (the peak once read 1 under
+// load), so their sharing is shown first, deterministically: a thread holds
+// a read lock while a task takes one and holds it until both are in
 TEST(SharedMutex_Test, ThreadsAndTasksMixed) {
     Guarded g;
+    {
+        sgcl::async::event both_in;
+        g.m.lock_shared();
+        g.reader_in();
+        auto task_reader = sgcl::async::spawn([](Guarded& g, sgcl::async::event& both_in) -> sgcl::async::task<> {
+            auto lock = co_await g.m.scoped_lock_shared();   // beside the thread's read lock
+            g.reader_in();
+            co_await both_in;
+            g.reader_out();
+        }(g, both_in));
+        auto until = std::chrono::steady_clock::now() + test_wait::hang_net();   // a safety net only: the task's lock is due at once
+        while (g.readers.load() < 2 && std::chrono::steady_clock::now() < until) {
+            std::this_thread::yield();
+        }
+        EXPECT_EQ(g.readers.load(), 2) << "a task's read lock waited for a thread's";
+        both_in.set();
+        g.reader_out();
+        g.m.unlock_shared();                // before the wait: a task that did not get in gets in now
+        task_reader.wait();
+        EXPECT_EQ(g.peak, 2);
+    }
     std::atomic<long> reads = {0}, writes = {0};
     std::vector<sgcl::async::task<>> tasks;
     for (int i = 0; i < 8; ++i) {
@@ -240,7 +289,8 @@ TEST(SharedMutex_Test, ThreadsAndTasksMixed) {
     EXPECT_EQ(reads, 20000);
     EXPECT_EQ(writes, 2000);
     EXPECT_EQ(g.violations, 0);
-    EXPECT_GE(g.peak, 2);                  // readers did share
+    EXPECT_EQ(g.readers, 0);
+    EXPECT_EQ(g.writers, 0);
     EXPECT_TRUE(g.m.try_lock());
     g.m.unlock();
     sgcl::async::scheduler::stop();
@@ -249,13 +299,13 @@ TEST(SharedMutex_Test, ThreadsAndTasksMixed) {
 namespace {
     // The start of a worker's thread refused, as std::thread refuses one
     // (the scheduler's test hook)
-    void refuse_thread(unsigned) {
-        throw std::system_error(std::make_error_code(std::errc::resource_unavailable_try_again), "thread");
+    bool refuse_thread(unsigned) noexcept {
+        return true;   // refused: the start throws what std::thread throws
     }
 
     template<class F>
     bool soon(F&& f) {
-        auto until = std::chrono::steady_clock::now() + 5s;
+        auto until = std::chrono::steady_clock::now() + test_wait::hang_net();
         while (!f()) {
             if (std::chrono::steady_clock::now() > until) {
                 return false;

@@ -5,19 +5,24 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "pair_of_key.h"
-#include "../../core/detail/transparent.h"
-#include "../../core/aliases.h"
-#include "../../core/detail/os.h"
-#include "../../core/detail/nothrow_function.h"
-#include "../../core/make_tracked.h"
-#include "../../core/tracked_ptr.h"
-#include "../../core/vector.h"
-#include "../../core/atomic.h"
+#include <sgcl/concurrent/detail/pair_of_key.h>
+#include <sgcl/concurrent/detail/thread_state.h>
+#include <sgcl/core/detail/transparent.h>
+#include <sgcl/core/detail/held_access.h>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/from_range.h>
+#include <sgcl/core/make_tracked.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/core/vector.h>
+#include <sgcl/core/atomic.h>
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <cassert>
+#include <concepts>
+#include <cstddef>
 #include <cstdint>
 #include <initializer_list>
 #include <iterator>
@@ -25,7 +30,7 @@
 #include <utility>
 #include <vector>
 
-namespace sgcl::concurrent::detail {
+namespace sgcl::inline v1::concurrent::detail {
     using namespace sgcl::detail;
 
     template<class Key, class T, class Compare>
@@ -196,7 +201,25 @@ namespace sgcl::concurrent::detail {
         }
 
         // The iterator holds its node by a tracked_ptr: the node lives
-        // for as long as the iterator does.
+        // for as long as the iterator does, and so does what the node's
+        // links reach. A live node's links lead to nodes of the list. An
+        // erased node's links are frozen (_mark): at each of its levels
+        // its marker holds the node that followed it there when that
+        // level was marked, and each of those, once erased in turn, holds
+        // its own followers of that moment, and so on. So an iterator on
+        // an erased node keeps the nodes reachable along those frozen
+        // links: along the bottom level up to the first node still in the
+        // list, along an upper level past it (a tall node's link jumps over
+        // live nodes to a later tall one). Every node kept so lies after
+        // the held one in key order and was erased after it (or, with
+        // other threads erasing, was marked and not yet unlinked when it
+        // was erased): that set, a node and a marker a level each, is the
+        // bound; erasures in ascending key order from the held node on,
+        // each node erased while its successor is the next to go, reach
+        // it. A node inserted later between the held one and the node
+        // that followed it at its erasure is never reached through it;
+        // one inserted further on is kept like the others once it is
+        // erased (tests/concurrent/sorted_retention.cpp).
         template<class U>
         class Iterator {
         public:
@@ -264,43 +287,23 @@ namespace sgcl::concurrent::detail {
         // elements taken into a buffer, their order sorted (the first of
         // two with one key kept, as the inserts would keep it), and the
         // nodes linked in that order at every level behind the last one
-        // there, a plain store each and no search; against an insert per
+        // there, a plain store each, a fence a node and no search; against an insert per
         // element, a search each
         template<std::input_iterator InputIt>
-        SkipList(InputIt first, InputIt last, const Compare& comp = Compare())
+        SGCL_INLINE_HOT SkipList(InputIt first, InputIt last, const Compare& comp = Compare())
         : SkipList(comp) {
-            vector<value_type> items;   // the elements may hold tracked pointers: a managed buffer
-            for (; first != last; ++first) {
-                items.emplace_back(*first);
-            }
-            std::vector<size_t> order;   // indices only, scratch of this call: plain memory
-            order.reserve(items.size());
-            for (size_t i = 0; i < items.size(); ++i) {
-                order.push_back(i);
-            }
-            std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
-                return _comp(Traits::key(items[a]), Traits::key(items[b]));
-            });
-            NodeBase* tails[MaxHeight];   // the last node linked at each level
-            detail::os::escape(tails);
-            for (auto& t : tails) {
-                t = static_cast<NodeBase*>(_head.get());
-            }
-            const NodeBase* head = static_cast<NodeBase*>(_head.get());
-            for (size_t i : order) {
-                // The same key as the last node's: the first stays. The
-                // key is read from the node, as the element it was made
-                // of is moved from (a set's key itself)
-                if (tails[0] != head && !_comp(_key(tails[0]), Traits::key(items[i]))) {
-                    continue;
-                }
-                unsigned h = _height();
-                tracked_ptr<NodeBase> node = _make_node(h, std::move(items[i]));
-                for (unsigned level = 0; level < h; ++level) {
-                    _link(tails[level], level).store(node, std::memory_order_relaxed);
-                    tails[level] = node.get();
-                }
-            }
+            _build(std::move(first), std::move(last));
+        }
+
+        // From a range of the elements or of what they are made of (for a
+        // map, pairs of other types and tuples of two: views::zip), as
+        // C++23's from_range, built at once as from two iterators; the end
+        // may be a sentinel
+        template<sgcl::detail::ElementRange<value_type> R>
+        requires (!std::derived_from<std::remove_cvref_t<R>, SkipList>)
+        SGCL_INLINE_HOT explicit SkipList(R&& r, const Compare& comp = Compare())
+        : SkipList(comp) {
+            _build(std::ranges::begin(r), std::ranges::end(r));
         }
 
         SGCL_INLINE_HOT SkipList(std::initializer_list<value_type> ilist, const Compare& comp = Compare())
@@ -348,7 +351,7 @@ namespace sgcl::concurrent::detail {
             return n;
         }
 
-        // Lookup: wait-free, the element as it was found. With a key of
+        // Lookup: lock-free (_search), the element as it was found. With a key of
         // another type the comparison takes (is_transparent: a string_view
         // for a string), no key is built for the search.
         SGCL_INLINE_HOT iterator find(const Key& key) noexcept {
@@ -488,6 +491,51 @@ namespace sgcl::concurrent::detail {
         }
 
     protected:
+        // The list of a range, built at once (the constructors from a range)
+        template<class It, class S>
+        void _build(It first, S last) {
+            vector<value_type> items;   // the elements may hold tracked pointers: a managed buffer
+            for (; first != last; ++first) {
+                if constexpr (sgcl::detail::IsStdPair<value_type> && sgcl::detail::OtherPairLike<std::iter_reference_t<It>>) {
+                    items.emplace_back(sgcl::detail::make_element<value_type>(*first));   // a tuple of two (views::zip)
+                } else {
+                    items.emplace_back(*first);
+                }
+            }
+            std::vector<size_t> order;   // indices only, scratch of this call: plain memory
+            order.reserve(items.size());
+            for (size_t i = 0; i < items.size(); ++i) {
+                order.push_back(i);
+            }
+            std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+                return _comp(Traits::key(items[a]), Traits::key(items[b]));
+            });
+            NodeBase* tails[MaxHeight];   // the last node linked at each level
+            detail::os::escape(tails);
+            for (auto& t : tails) {
+                t = static_cast<NodeBase*>(_head.get());
+            }
+            const NodeBase* head = static_cast<NodeBase*>(_head.get());
+            for (size_t i : order) {
+                // The same key as the last node's: the first stays. The
+                // key is read from the node, as the element it was made
+                // of is moved from (a set's key itself)
+                if (tails[0] != head && !_comp(_key(tails[0]), Traits::key(items[i]))) {
+                    continue;
+                }
+                unsigned h = _height();
+                tracked_ptr<NodeBase> node = _make_node(h, std::move(items[i]));
+                for (unsigned level = 0; level < h; ++level) {
+                    _link(tails[level], level).store(node, std::memory_order_relaxed);
+                    tails[level] = node.get();
+                }
+                // The node's links, relaxed, before its other holders go
+                // (the local at this iteration's end, tails[0] at the next):
+                // else the collector may find it in none (DESIGN 1377)
+                std::atomic_thread_fence(std::memory_order_release);
+            }
+        }
+
         // The height of a new node: 1 with probability 3/4, one more with
         // a quarter of that, and so on (a xorshift64 of the thread's own),
         // and never more than one above the levels in use, as Java does
@@ -502,12 +550,14 @@ namespace sgcl::concurrent::detail {
         // top one; the levels in use are raised when the height is
         // above them
         unsigned _height(unsigned top) noexcept {
-            thread_local uint64_t state = 0x9E3779B97F4A7C15ull ^ reinterpret_cast<uintptr_t>(&state);
-            uint64_t s = state;
+            uint64_t s = skip_list_rng;   // the thread's (thread_state.h): 0 before its first insertion
+            if (s == 0) [[unlikely]] {
+                s = skip_list_rng_first();
+            }
             s ^= s << 13;
             s ^= s >> 7;
             s ^= s << 17;
-            state = s;
+            skip_list_rng = s;
             unsigned h = 1 + unsigned(std::countr_zero(s | (uint64_t(1) << 62))) / 2;
             if (h > top + 1) {
                 h = top + 1;
@@ -548,6 +598,16 @@ namespace sgcl::concurrent::detail {
             if (!_mark(node)) {
                 return 0;
             }
+            if (node->height > top) [[unlikely]] {
+                // The node rose above the levels the search saw: its
+                // inserter raised them after the search began, and the
+                // predecessors of the levels above were never found. A
+                // search unlinks it; it loads the levels in use again,
+                // which hold the node's height now (the node was reached
+                // through the inserter's link, made after it raised them)
+                _find(key, preds, succs, top);
+                return 1;
+            }
             // Unlinked with the predecessors of the search above, from
             // the top level down: at each, a compare-exchange from the
             // node to what its marker there leads to; the first that
@@ -582,12 +642,18 @@ namespace sgcl::concurrent::detail {
             return node;
         }
 
-        // The wait-free search of Herlihy and Shavit's contains: from the
-        // top level in use, along each level while the keys are less than
-        // the one sought, stepping over erased nodes (a marker after a
-        // node) without touching anything, down to the bottom list. Returns
-        // the first node there whose key is not less than the one sought,
-        // null when there is none.
+        // The search of Herlihy and Shavit's contains: from the top level
+        // in use, along each level while the keys are less than the one
+        // sought, stepping over erased nodes (a marker after a node) and
+        // unlinking none, down to the bottom list. Returns the first node
+        // there whose key is not less than the one sought, null when there
+        // is none. Lock-free, not wait-free: each link is read by the
+        // atomic's load (core/detail/atomic_word.h: _load), which reads the
+        // word again for as long as it changes between its two reads, so
+        // a writer changing that very link holds the read up. Nothing of
+        // the list is written; the load stores the thread's hazard
+        // pointer, and each tracked_ptr it makes runs the barrier, which
+        // may store the target's state and raise its page's flag.
         template<class K>
         tracked_ptr<NodeBase> _search(const K& key) const noexcept {
             unsigned top = _top.load(std::memory_order_acquire);
@@ -737,6 +803,7 @@ namespace sgcl::concurrent::detail {
             for (;;) {
                 assert(top >= h);   // _height raised the levels in use to h
                 for (unsigned i = 0; i < h; ++i) {
+                    // rules-lint: ok a temporary from the raw succs[i], whose node the caller's search holds in succs[] on this frame throughout; the acq_rel compare-exchange below orders the links (DESIGN 1377)
                     _link(node.get(), i).store(tracked_ptr<NodeBase>(succs[i]), std::memory_order_relaxed);
                 }
                 tracked_ptr<NodeBase> expected(succs[0]);
@@ -776,7 +843,12 @@ namespace sgcl::concurrent::detail {
         // Marks the node at each of its levels from the top down, the
         // bottom one last: the thread whose marker lands at the bottom has
         // erased the element, and unlinks the node with a search. Returns
-        // false when another thread had marked the bottom first.
+        // false when another thread had marked the bottom first. The
+        // node's own links stay: each marker holds what followed the node
+        // at its level, so that a search standing on the node goes on
+        // without a restart; whatever still holds the node (an iterator,
+        // a reader's tracked_ptr) holds those successors too, and what
+        // they hold once erased in turn (the bound: Iterator).
         bool _erase(tracked_ptr<NodeBase> node) noexcept {
             if (!_mark(node)) {
                 return false;
@@ -791,7 +863,10 @@ namespace sgcl::concurrent::detail {
         }
 
         // The marking alone: true for the thread whose marker landed at
-        // the bottom, which erased the element
+        // the bottom, which erased the element. Each level is marked by
+        // a marker holding the node's successor there at that moment; the
+        // node's links never change after (what a holder of the erased
+        // node keeps: Iterator)
         bool _mark(const tracked_ptr<NodeBase>& node) noexcept {
             for (unsigned level = node->height; level-- > 1;) {
                 tracked_ptr<NodeBase> succ = _link(node.get(), level).load(std::memory_order_acquire);
@@ -811,6 +886,33 @@ namespace sgcl::concurrent::detail {
                 }
             }
         }
+
+        // For a walk that keeps an element across the program's code
+        // (sgcl::detail::HeldAccess, DESIGN 1511): each element with a word
+        // of its node, in key order, as an iteration finds them (weakly
+        // consistent, running no code of the program); and whether a node
+        // held so is still in the list: an erasure marks the node's bottom
+        // link first (_mark), and the element lives on with its node, which
+        // the word keeps (an element here dies with its node, by the
+        // collector)
+        template<class F>
+        bool _sgcl_for_each_held(F&& f) const {
+            for (tracked_ptr<NodeBase> node = _next_live(_head.get()); node; node = _next_live(node.get())) {
+                if (!f(static_cast<const void*>(&_value(node.get())), tracked_ptr<const void>(node))) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        static bool _sgcl_held_in(const SkipList&, const void* node) noexcept {
+            tracked_ptr<NodeBase> succ = static_cast<const NodeBase*>(node)->next.load(std::memory_order_acquire);
+            return !(succ && succ->marker);
+        }
+
+        static constexpr bool _sgcl_concurrent = true;
+
+        friend struct sgcl::detail::HeldAccess;
 
         tracked_ptr<Head> _head;
         atomic<unsigned> _top = 1;   // the levels in use: a search starts at the top one

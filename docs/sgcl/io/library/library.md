@@ -7,7 +7,8 @@ library() noexcept = default;              // (1)
 library(const library& other) noexcept;    // (2), implicitly declared
 ```
 
-1. A handle that holds no library: `!lib`.
+1. A handle that holds no library: `!lib`. `operator bool` and `==` work on it, and every other operation throws
+   `std::logic_error`.
 2. A handle of the same library as `other`.
 
 A library is loaded by [open_library](../open_library.md).
@@ -29,7 +30,7 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

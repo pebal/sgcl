@@ -8,7 +8,8 @@
 // into a buffer of exactly its size (never a managed copy, where ASan does not
 // see a read past the end). What must hold:
 //   - the edit script of two texts (by lines, words or code points, Myers or
-//     patience) covers both in order and rebuilds the second from the first;
+//     patience, Myers' search cut by a small max_cost or not) covers both in
+//     order and rebuilds the second from the first;
 //   - the unified diff of two texts applied to the first gives the second,
 //     and applied in reverse to the second gives the first;
 //   - the second text read as a patch applies to the first or fails cleanly;
@@ -16,7 +17,8 @@
 //     ours is the base, never a conflict in either case.
 // Built with libFuzzer (tests/fuzz/run.sh tests/txt/fuzz/diff_fuzz.cpp) or
 // replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/txt/txt.h"
+#include <sgcl/txt/txt.h>
+#include <src/txt/detail/diff.h>    // the scripts and the units, the library's own
 
 #include <algorithm>
 #include <cstdint>
@@ -61,6 +63,9 @@ namespace {
         txt::diff_options o;
         o.algorithm = mode & 1 ? txt::diff_algorithm::patience : txt::diff_algorithm::myers;
         o.ignore_whitespace = (mode & 6) == 6;
+        // a small cost now and then, so that Myers' search is cut (xdiff's
+        // heuristic) on inputs a fuzzer makes: the script must still rebuild
+        o.max_cost = mode & 0x20 ? 1 + (mode & 7) : 0;
         std::vector<d::Unit> ua, ub;
         switch ((mode >> 1) % 3) {
             case 0:
@@ -75,8 +80,32 @@ namespace {
                 ua = d::chars_of(a);
                 ub = d::chars_of(b);
         }
+        const bool chars = (mode >> 1) % 3 == 2;
+        std::vector<txt::diff_edit> e;
+        if (chars && a.size() + b.size() > (size_t(32) << 10)) {
+            // a large text by code points: diff_chars alone (the general
+            // road beside it, its oracle below, doubled a search that is
+            // already (N + M) times the cost of a second under the
+            // sanitizers on 140 KB)
+            std::vector<d::Unit>().swap(ua);
+            std::vector<d::Unit>().swap(ub);
+            auto direct = txt::diff_chars(string(a), string(b), o);
+            e.assign(direct.begin(), direct.end());
+        } else {
         d::Script s = d::make_script(a, b, std::move(ua), std::move(ub), o);
-        std::vector<txt::diff_edit> e = d::edits(s.ua, s.ub, s.ca, s.cb, a.size(), b.size());
+        e = d::edits(s.ua, s.ub, s.ca, s.cb, a.size(), b.size());
+        if (chars) {
+            // diff_chars numbers the code points as they are, with no table
+            // (close-txt T9): the same script as the general road's, whose
+            // numbers come from interning the units
+            auto direct = txt::diff_chars(string(a), string(b), o);
+            check(direct.size() == e.size());
+            for (size_t k = 0; k < e.size() && k < direct.size(); ++k) {
+                check(direct[k].kind == e[k].kind && direct[k].old_begin == e[k].old_begin && direct[k].old_end == e[k].old_end
+                      && direct[k].new_begin == e[k].new_begin && direct[k].new_end == e[k].new_end);
+            }
+        }
+        }
         std::string rebuilt;
         size_t pa = 0, pb = 0;
         for (const auto& x : e) {
@@ -107,7 +136,7 @@ namespace {
             return std::string();
         }
         optional<txt::patch_error> err;
-        std::string out = d::apply(text, hunks, o, err);
+        std::string out(d::apply(text, hunks, o, err).as_string_view());
         ok = !err;
         return out;
     }
@@ -116,7 +145,7 @@ namespace {
         txt::unified_options u;
         u.context = mode % 5;
         u.algorithm = mode & 8 ? txt::diff_algorithm::patience : txt::diff_algorithm::myers;
-        std::string p = d::unified(a, b, u);
+        std::string p(d::unified(a, b, u).as_string_view());
         if (a == b) {
             check(p.empty());
         } else {
@@ -136,7 +165,7 @@ namespace {
         txt::merge_options o;
         o.diff3 = mode & 1;
         size_t conflicts = 0;
-        std::string m = d::merge(base, ours, theirs, o, conflicts);
+        std::string m(d::merge(base, ours, theirs, o, conflicts).as_string_view());
         if (ours == theirs || base == ours) {
             check(conflicts == 0 && m == theirs);
         } else if (base == theirs) {
@@ -146,7 +175,7 @@ namespace {
 }
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
-    if (size < 1 || size > 8192) {
+    if (size < 1 || size > (size_t(1) << 20)) {
         return 0;
     }
     uint8_t mode = data[0];

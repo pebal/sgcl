@@ -9,8 +9,8 @@
 // tests/fuzz/run.sh is run), and a check that aborts.
 #pragma once
 
-#include "sgcl/core.h"
-#include "sgcl/crypto/crypto.h"
+#include <sgcl/core.h>
+#include <sgcl/crypto/crypto.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -29,8 +29,8 @@ namespace revocation_fuzz {
         }
     }
 
-    inline slice<const byte> view(const uint8_t* p, size_t n) {
-        return slice<const byte>(reinterpret_cast<const byte*>(p), n);
+    inline span<const byte> view(const uint8_t* p, size_t n) {
+        return span<const byte>(reinterpret_cast<const byte*>(p), n);
     }
 
     // A certificate of the fixtures; aborts when it is not there (run from

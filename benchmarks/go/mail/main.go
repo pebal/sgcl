@@ -17,6 +17,16 @@
 //	                 per message
 //	smtp_send ADDR [n]    the same client, as the one that feeds both servers (smtp_serve of
 //	                 each side): per message
+//	smtp_accept [n]  the minimal server of smtp_serve on the loopback in this process, and
+//	                 connections to it in turn: each the greeting read, QUIT and its 221, the
+//	                 end read: per connection
+//	parse_short [n]  a short message (seven fields, a line of text, 280 bytes) read by
+//	                 mail.ReadMessage, its body read whole: per message
+//	parse_short_ctext [n]  the same (a Go text is a string either way)
+//	header_literal [n]  Header.Get("Subject") of that message read: per lookup
+//	header_kept [n]  the same, the name in a variable
+//	smtp_ext_literal ADDR [n]  smtp.Client.Extension("8BITMIME") of a session with ADDR: per lookup
+//	smtp_ext_kept ADDR [n]  the same, the name in a variable
 package main
 
 import (
@@ -163,7 +173,9 @@ func serve(c net.Conn) {
 		verb := strings.ToUpper(string(bytes.Fields(line)[0]))
 		switch verb {
 		case "EHLO":
-			w.WriteString("250-go.bench\r\n250 8BITMIME\r\n")
+			w.WriteString("250-go.bench\r\n250-8BITMIME\r\n250 AUTH PLAIN\r\n")
+		case "AUTH":
+			w.WriteString("235 2.7.0 ok\r\n")
 		case "HELO":
 			w.WriteString("250 go.bench\r\n")
 		case "MAIL":
@@ -233,6 +245,107 @@ func client(what, addr string, n int) {
 	c.Quit()
 }
 
+// smtp_login: n sessions in turn, each a connection, AUTH PLAIN, one
+// message of 4 KB and QUIT (the same work as benchmarks/net/mail.cpp's)
+func loginOnce(addr string, msg []byte) {
+	c, err := smtp.Dial(addr)
+	if err != nil {
+		panic(err)
+	}
+	if err := c.Hello("localhost"); err != nil {
+		panic(err)
+	}
+	host, _, _ := net.SplitHostPort(addr)
+	if err := c.Auth(smtp.PlainAuth("", "alice", "bench-password", host)); err != nil {
+		panic(err)
+	}
+	if err := c.Mail("a@example.com"); err != nil {
+		panic(err)
+	}
+	if err := c.Rcpt("b@example.com"); err != nil {
+		panic(err)
+	}
+	w, err := c.Data()
+	if err != nil {
+		panic(err)
+	}
+	w.Write(msg)
+	if err := w.Close(); err != nil {
+		panic(err)
+	}
+	if err := c.Quit(); err != nil {
+		panic(err)
+	}
+}
+
+func login(addr string, n int) {
+	msg := []byte("From: a@example.com\r\nTo: b@example.com\r\nSubject: bench\r\n\r\n" + strings.Repeat("x", 4096) + "\r\n")
+	for i := 0; i < min(n, 50); i++ {
+		loginOnce(addr, msg)
+	}
+	start := time.Now()
+	for i := 0; i < n; i++ {
+		loginOnce(addr, msg)
+	}
+	report("smtp_login", time.Since(start), n)
+}
+
+// smtp_accept: n connections in turn, each the greeting read, QUIT and its
+// 221, then the server's end read (the same work as benchmarks/net/mail.cpp's)
+func acceptOnce(addr string) {
+	c, err := net.Dial("tcp", addr)
+	if err != nil {
+		panic(err)
+	}
+	defer c.Close()
+	r := bufio.NewReader(c)
+	if l, err := r.ReadString('\n'); err != nil || !strings.HasPrefix(l, "220 ") {
+		panic(fmt.Sprint("greeting: ", l, err))
+	}
+	if _, err := c.Write([]byte("QUIT\r\n")); err != nil {
+		panic(err)
+	}
+	if l, err := r.ReadString('\n'); err != nil || !strings.HasPrefix(l, "221 ") {
+		panic(fmt.Sprint("quit: ", l, err))
+	}
+	if _, err := r.ReadByte(); err != io.EOF {
+		panic(fmt.Sprint("end: ", err))
+	}
+}
+
+func accept(n int) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		panic(err)
+	}
+	defer l.Close()
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go serve(c)
+		}
+	}()
+	addr := l.Addr().String()
+	for i := 0; i < min(n, 50); i++ {
+		acceptOnce(addr)
+	}
+	start := time.Now()
+	for i := 0; i < n; i++ {
+		acceptOnce(addr)
+	}
+	report("smtp_accept", time.Since(start), n)
+}
+
+// The short message of parse_short and the header cases: the same bytes as
+// benchmarks/net/mail.cpp's
+const shortMessage = "From: Alice <alice@example.com>\r\nTo: Bob <bob@example.org>\r\nSubject: Quarterly report\r\n" +
+	"Date: Tue, 06 Oct 2026 12:00:00 +0000\r\nMessage-ID: <bench@example.com>\r\n" +
+	"MIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n" +
+	"The quick brown fox jumps over the lazy dog.\r\n"
+
 func count(i int, def int) int {
 	if len(os.Args) > i {
 		if n, err := strconv.Atoi(os.Args[i]); err == nil {
@@ -281,7 +394,93 @@ func main() {
 			}
 			go serve(c)
 		}
+	case "parse_short", "parse_short_ctext":
+		n := count(2, 1000000)
+		total := 0
+		once := func() {
+			m, err := mail.ReadMessage(strings.NewReader(shortMessage))
+			if err != nil {
+				panic(err)
+			}
+			b, _ := io.ReadAll(m.Body)
+			total += len(b)
+		}
+		for i := 0; i < min(n, 1000); i++ {
+			once()
+		}
+		start := time.Now()
+		for i := 0; i < n; i++ {
+			once()
+		}
+		report(os.Args[1], time.Since(start), n)
+		if total <= n {
+			os.Exit(1)
+		}
+	case "header_literal", "header_kept":
+		n := count(2, 10000000)
+		m, err := mail.ReadMessage(strings.NewReader(shortMessage))
+		if err != nil {
+			panic(err)
+		}
+		name := "Subject"
+		total := 0
+		for i := 0; i < min(n, 1000); i++ {
+			total += len(m.Header.Get(name))
+		}
+		start := time.Now()
+		if os.Args[1] == "header_kept" {
+			for i := 0; i < n; i++ {
+				total += len(m.Header.Get(name))
+			}
+		} else {
+			for i := 0; i < n; i++ {
+				total += len(m.Header.Get("Subject"))
+			}
+		}
+		report(os.Args[1], time.Since(start), n)
+		if total != (n+min(n, 1000))*16 {
+			os.Exit(1)
+		}
+	case "smtp_ext_literal", "smtp_ext_kept":
+		n := count(3, 10000000)
+		c, err := smtp.Dial(os.Args[2])
+		if err != nil {
+			panic(err)
+		}
+		if err := c.Hello("localhost"); err != nil {
+			panic(err)
+		}
+		name := "8BITMIME"
+		total := 0
+		for i := 0; i < min(n, 1000); i++ {
+			if ok, _ := c.Extension(name); ok {
+				total++
+			}
+		}
+		start := time.Now()
+		if os.Args[1] == "smtp_ext_kept" {
+			for i := 0; i < n; i++ {
+				if ok, _ := c.Extension(name); ok {
+					total++
+				}
+			}
+		} else {
+			for i := 0; i < n; i++ {
+				if ok, _ := c.Extension("8BITMIME"); ok {
+					total++
+				}
+			}
+		}
+		report(os.Args[1], time.Since(start), n)
+		c.Quit()
+		if total != n+min(n, 1000) {
+			os.Exit(1)
+		}
 	case "smtp_client", "smtp_send":
 		client(os.Args[1], os.Args[2], count(3, 20000))
+	case "smtp_login":
+		login(os.Args[2], count(3, 2000))
+	case "smtp_accept":
+		accept(count(2, 5000))
 	}
 }

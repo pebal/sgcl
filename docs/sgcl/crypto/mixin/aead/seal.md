@@ -1,16 +1,15 @@
-[sgcl](../../../README.md) › [crypto](../../README.md) › [aead](README.md)
+[sgcl](../../../README.md) › [crypto](../../README.md) › [mixin](../README.md) › [aead](README.md)
 
-# sgcl::crypto::mixin::aead\<Derived\>::seal
+# sgcl::crypto::mixin::aead\<D\>::seal
 
 ```cpp
-vector<byte> seal(const slice<const byte>& nonce, const slice<const byte>& plaintext) const;    // (1)
-vector<byte> seal(const slice<const byte>& nonce, const slice<const byte>& plaintext,           // (2)
-                  const slice<const byte>& aad) const;
+vector<byte> seal(span<const byte> nonce, span<const byte> plaintext) const;                          // (1)
+vector<byte> seal(span<const byte> nonce, span<const byte> plaintext, span<const byte> aad) const;    // (2)
 ```
 
 Encrypts `plaintext` under the key of the object and `nonce`, and authenticates the ciphertext together with the
 additional data: the result is the ciphertext followed by the tag, what Go's `aead.Seal(nil, nonce, plaintext,
-aad)` gives.
+aad)` gives; for [aes_siv](../../aes_siv/README.md), the tag (its synthetic IV) followed by the ciphertext.
 
 1. Without additional data.
 2. With `aad`, which is authenticated but neither encrypted nor part of the result: the receiver gives the same
@@ -20,14 +19,14 @@ aad)` gives.
 
 | Parameter | Description |
 |---|---|
-| `nonce` | exactly `nonce_size` bytes of the class, never used twice under one key ([nonce_counter](../../nonce_counter/README.md)) |
+| `nonce` | exactly `nonce_size` bytes of the class (aes_ccm: 7 to 13, aes_ocb: 1 to 15, aes_siv: any, empty for its deterministic form), never used twice under one key ([nonce_counter](../../nonce_counter/README.md)) |
 | `plaintext` | the bytes to encrypt, at most `max_plaintext_size` of the class |
 | `aad` | the additional data: a header sent in the clear, a record's number, a file's name |
 
 ## Return value
 
 A new `vector<byte>` of `plaintext.size() + tag_size` bytes: the ciphertext, as long as the plaintext, then the
-tag. The nonce is not in it.
+tag (for aes_siv the tag first). The nonce is not in it.
 
 ## Complexity
 
@@ -35,8 +34,9 @@ Linear in the sizes of `plaintext` and `aad`.
 
 ## Exceptions
 
-- `invalid_argument` when `nonce` is not `nonce_size` bytes.
-- `length_error` when `plaintext` is longer than `max_plaintext_size`.
+- `invalid_argument` when `nonce` is not of a length the class takes.
+- `length_error` when `plaintext` is longer than `max_plaintext_size`, or `aad` longer than `max_aad_size` of a
+  class that has that limit ([aes_gcm_siv](../../aes_gcm_siv/README.md), [aes_ocb](../../aes_ocb/README.md)).
 - `logic_error` when the object was moved from and holds no key.
 
 Nothing is sealed then.
@@ -49,9 +49,9 @@ writes into a buffer the program gives, with nothing allocated.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -92,4 +92,4 @@ sgcl::crypto::aes_gcm: a nonce of 8 bytes, not 12
 - [open](open.md): checks the tag and decrypts
 - [seal_to](seal_to.md): into the caller's buffer, in place too
 - [xchacha20_poly1305::seal_random](../../xchacha20_poly1305/seal_random.md): a random nonce, written in front
-- [sgcl::crypto::mixin::aead\<Derived\>](README.md)
+- [sgcl::crypto::mixin::aead\<D\>](README.md)

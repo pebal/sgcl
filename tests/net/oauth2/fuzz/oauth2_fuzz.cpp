@@ -16,14 +16,19 @@
 //   - a device authorization read has its device code, user code and
 //     verification URI, and an interval of a second or more;
 //   - the resource asked through the token source's client is asked at
-//     most twice (a 401 invalid_token answered by one refresh).
+//     most twice (a 401 invalid_token answered by one refresh);
+//   - every connection's task, and the device polling's watchdog, has
+//     ended before the input ends (its server, a struct of this frame, goes
+//     then): within a net of 30 s, or the input fails with its figures.
+// fuzz timeout: 40 (the net of the wait at the end, 30 s, and 10 s to spare; an input's runs take milliseconds, the polling's 300 ms)
 // Built with libFuzzer (tests/fuzz/run.sh tests/net/oauth2/fuzz/oauth2_fuzz.cpp)
 // or the library's own driver.
-#include "sgcl/net/oauth2.h"
+#include <sgcl/net/oauth2.h>
 
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <string>
 #include <string_view>
@@ -61,13 +66,13 @@ namespace {
     async::task<> serve(net::connection c, Server* s) {
         // the request read up to the end of its head, its body after it (a form), then the answer
         std::string got;
-        byte buf[4096];
+        vector<byte> buf(4096);   // managed: an async read keeps its buffer (DESIGN 825)
         while (got.find("\r\n\r\n") == std::string::npos) {
-            auto n = co_await c.async_read(slice<byte>(buf, sizeof buf));
+            auto n = co_await c.async_read(buf.as_slice());
             if (!n || *n == 0) {
                 break;
             }
-            got.append(reinterpret_cast<const char*>(buf), *n);
+            got.append(reinterpret_cast<const char*>(buf.data()), *n);
         }
         if (got.compare(0, 8, "GET /api") == 0) {
             ++s->api;
@@ -180,8 +185,18 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         }
     }
     c.http.close_idle_connections();   // an idle connection stays its idle_timeout (90 s) after its client is gone
-    // the connections' tasks ended before their server goes (a few seconds at most)
-    for (int i = 0; i < 5000 && (s.ended.load() < s.dials.load() || ((data[0] % 8) == 4 && !s.watched.load())); ++i) {
+    // the connections' tasks and the polling's watchdog ended before their
+    // server goes: 30 s a net, not a measure (an exchange over memory takes
+    // milliseconds, the watchdog 300 ms; the client's own timeout is 5 s a
+    // request), past it the input fails
+    const bool polled = (data[0] % 8) == 4;
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (s.ended.load() < s.dials.load() || (polled && !s.watched.load())) {
+        if (std::chrono::steady_clock::now() > until) {
+            std::fprintf(stderr, "oauth2_fuzz: at the end: not settled in 30 s: %d dials, %d connections ended, the polling's watchdog %s\n",
+                         s.dials.load(), s.ended.load(), !polled ? "not started" : s.watched.load() ? "ended" : "running");
+            check(false);
+        }
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     return 0;

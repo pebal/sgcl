@@ -34,8 +34,11 @@ with a timeout.
 - (4, 8) The endpoint as it is: no lookup, no race, one attempt.
 - (1–3) Run the race on the scheduler and wait for it on the calling thread: they are for a thread, as
   [task::wait](../../async/task/wait.md) is (debug builds assert); a task awaits (5–7).
-- (4) Blocks the calling thread wherever it is, a worker included, as a blocking read of `io::file` does: a worker
-  so blocked runs no other task meanwhile, so a task awaits (8).
+- (4) Blocks the calling thread until the connection is made, or fails: for a thread, so a task awaits (8). On a
+  worker a build without assertions blocks the worker, which runs no other task meanwhile; a build with assertions
+  says so where the connect has to wait: it answered `EINPROGRESS` (or was interrupted, `EINTR`) and the first look at
+  the socket finds it still connecting; a connect made at once, or one that answered so and is found done at that
+  first look, does not wait and is not asserted ([The rules of net](../README.md#the-rules), 2).
 - (5–8) The same for a task, which holds no worker while it waits.
 
 The connection has Nagle's algorithm off and keep-alive probes after 15 s of silence, as in Go.
@@ -55,7 +58,8 @@ The [connection](../connection/README.md); or the [io::error](../../io/error/REA
 failure of the lookup) and its path the address given:
 
 - `net::errc::invalid_address` for an address that is not `"host:port"`: no port, a port past 65535 or not a number,
-  an IPv6 host without brackets;
+  an IPv6 host without brackets; for a host the C library reads as a number but
+  [ip_address](../ip_address/README.md) refuses (`"127.1"`, `"0x7f.1"`, `"010.0.0.1"`), never dialed;
 - `net::errc::host_not_found` for a name the resolver does not know, an `EAI_*` code of
   [lookup_category](../lookup_category.md) for a failure of the resolver;
 - `ECANCELED` for the stop (2, 6), `ETIMEDOUT` (`is_timeout()`) for the timeout (3, 7);
@@ -79,9 +83,9 @@ The lookup, and one attempt per address until one connects.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;
@@ -102,7 +106,7 @@ int main() {
     auto bad = net::tcp::connect("localhost");
     println("{}", bad.error().message());
 
-    l.close();
+    if (auto done = l.close(); !done) println("{}", done.error().message());
     auto refused = net::tcp::connect(l.local_endpoint());
     println("{}", refused.error().code() == std::errc::connection_refused);
 }
@@ -120,9 +124,9 @@ true
 A task awaits the connect:
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;
@@ -130,13 +134,13 @@ using namespace std::chrono_literals;
 async::task<> greet(net::listener l) {
     net::connection c = co_await l.async_accept();
     co_await c.async_write("hello");
-    co_await c.async_close();
+    if (auto done = co_await c.async_close(); !done) println("{}", done.error().message());
 }
 
 async::task<string> fetch(net::endpoint at) {
     net::connection c = co_await net::tcp::async_connect(at.to_string(), 2s);
     string text = (co_await c.async_read_all_text()).value();
-    co_await c.async_close();
+    if (auto done = co_await c.async_close(); !done) println("{}", done.error().message());
     co_return text;
 }
 
@@ -145,7 +149,7 @@ int main() {
     auto server = async::spawn(greet(l));
     println("{}", async::run(fetch(l.local_endpoint())));
     server.wait();
-    l.close();
+    if (auto done = l.close(); !done) println("{}", done.error().message());
 }
 ```
 

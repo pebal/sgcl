@@ -10,50 +10,45 @@ namespace sgcl {
     template<class CharT, class Traits>
     std::strong_ordering operator<=>(const basic_string<CharT, Traits>& a,              // (2)
                                      const basic_string<CharT, Traits>& b) noexcept;
-    template<class CharT, class Traits>
-    bool operator==(const basic_string<CharT, Traits>& a,                               // (3)
-                    const slice<const CharT>& b) noexcept;
-    template<class CharT, class Traits>
-    std::strong_ordering operator<=>(const basic_string<CharT, Traits>& a,              // (4)
-                                     const slice<const CharT>& b) noexcept;
 }
 ```
 
-Compare two strings, or a string and a text slice, by their characters.
+Compare two strings by their characters.
 
 1. Checks whether `a` and `b` hold the same characters, in four steps, each deciding when it can: the same object
    (a copy) is equal; different lengths are unequal; when both strings have their hashes computed and the hashes
    differ, they are unequal, without a character read; the characters are compared last.
 2. Orders `a` and `b` by their characters, lexicographically, as `std::basic_string_view` orders them: a `char` is
    compared as an `unsigned char`, so the bytes of UTF-8 order the texts by their code points.
-3. Checks whether `a` holds the characters of the slice `b`.
-4. Orders `a` and the slice `b` by their characters, as (2).
 
-- (1–4) `!=`, `<`, `<=`, `>` and `>=` are made of these by the rules of C++20, and so are the comparisons with the
-  operands the other way round: `b == a` of a slice and a string is (3).
+- (1–2) `!=`, `<`, `<=`, `>` and `>=` are made of these by the rules of C++20.
 
-A string against a `std::basic_string_view`, a literal or a pointer compares by the friends of
-[mixin::text](../mixin/text/README.md), which a text slice shares: `name == "alice"` reads the characters, makes no string.
+A string against a text slice, a class of the program that is a text ([family::text](../family/text.md)), a
+`std::basic_string_view`, a `std::basic_string`, a literal or a pointer compares by the friends of
+[mixin::text](../mixin/text/operator_cmp.md), either way round, by the characters: `name == "alice"` and
+`name == first` read the characters and make no string. The string's own (1) is the more specialized candidate
+for two strings, so the hash shortcut is kept. A null pointer constant is no text: `name == nullptr`, `name == 0`,
+`name < NULL` and every other comparison with one do not compile
+([mixin::text's (15–16)](../mixin/text/operator_cmp.md)), where they would otherwise reach the view through a null
+`const CharT*` and be read as a C string.
 
 ## Parameters
 
 | Parameter | Description |
 |---|---|
 | `a` | the string on the left |
-| `b` | the string or the slice on the right |
+| `b` | the string on the right |
 
 ## Return value
 
 1. `true` when the characters are the same, `false` otherwise.
 2. `std::strong_ordering::less`, `equal` or `greater`, as `a` comes before `b`, is equal to it, or comes after.
-3. `true` when the characters are the same, `false` otherwise.
-4. The order of `a` and `b`, as (2).
 
 ## Complexity
 
 - (1) Constant when the two are the same object, differ in length, or have different hashes already computed; linear
   in the length otherwise.
-- (2–4) Linear in the length of the shorter.
+- (2) Linear in the length of the shorter.
 
 ## Exceptions
 
@@ -67,8 +62,8 @@ hash container), and `==` never computes one.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -100,4 +95,5 @@ true
 
 - [hash](hash.md): the hash of the characters, kept in the object
 - [object](object.md): the identity of a string
+- [mixin::text: operator==, operator\<=\>](../mixin/text/operator_cmp.md): a string against every other text
 - [sgcl::string](README.md)

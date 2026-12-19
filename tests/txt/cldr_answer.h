@@ -9,7 +9,7 @@
 //   num  locale  style  currency  display  sign  mode  min-frac  max-frac  min-sig  max-sig  grouping  decimal
 #pragma once
 
-#include "sgcl/txt.h"
+#include <sgcl/txt.h>
 
 #include <string>
 #include <vector>

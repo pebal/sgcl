@@ -3,15 +3,24 @@
 # sgcl::txt::catalog_error
 
 ```cpp
-#include "sgcl/txt/catalog.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/catalog.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
-    class catalog_error;
+    class catalog_error {
+    public:
+        using families = sgcl::families<sgcl::family::error>;
+    };
 }
 ```
 
 `sgcl::txt::catalog_error` is where a .po or a .mo file stopped being one, for whoever has to fix it: the byte, the
 line and the column (both 0 for a .mo, which has no lines) and why.
+
+## Rules
+
+- Declares [family::error](../../core/family/error.md), the family of the library's errors: a function over any of them,
+  `const req::declares<family::error> auto&`, takes it, and the text they share is the error's own
+  [message](message.md).
 
 ## Member functions
 
@@ -25,8 +34,8 @@ line and the column (both 0 for a .mo, which has no lines) and why.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 
@@ -46,3 +55,4 @@ Output:
 
 - [catalog](../catalog/README.md)
 - [sgcl::txt](../README.md)
+- [family::error](../../core/family/error.md): the family of the library's errors, taken by `const req::declares<family::error> auto&`

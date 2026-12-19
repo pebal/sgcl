@@ -3,10 +3,10 @@
 # sgcl::io::stat, async_stat
 
 ```cpp
-#include "sgcl/io/fs.h"   // or "sgcl/io.h"
+#include <sgcl/io/fs.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
-    expected<file_info, error> stat(const string& path) noexcept;                       // (1)
+    expected<file_info, error> stat(string_view path) noexcept;                         // (1)
     async::task<expected<file_info, error>> async_stat(const string& path) noexcept;    // (2)
 }
 ```
@@ -40,12 +40,12 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::write_file("notes.txt", "twelve bytes");
+    io::write_file("notes.txt", "twelve bytes");
     if (auto info = io::stat("notes.txt")) {
         println("{} {} {} {}", info->name, info->size, info->is_regular(), info->is_directory());
     }
@@ -65,8 +65,8 @@ stat missing.txt: No such file or directory, not found: true
 The same from a task.
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -76,7 +76,7 @@ async::task<uint64_t> size_of(string path) {
 }
 
 int main() {
-    (void)io::write_file("data.bin", "0123456789");
+    io::write_file("data.bin", "0123456789");
     println("{}", async::run(size_of("data.bin")));
 }
 ```

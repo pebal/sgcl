@@ -3,11 +3,15 @@
 # sgcl::encoding::toml::contains
 
 ```cpp
-bool contains(const string& key) const noexcept;
+bool contains(string_view key) const noexcept;                      // (1)
+bool contains(std::same_as<std::nullptr_t> auto) const = delete;    // (2)
 ```
 
 Whether a table has the key: what [operator[]](operator_at.md) cannot tell from a key whose value is an empty
 table.
+
+2. Deleted: `nullptr` does not compile, which would otherwise reach the key's view: the keys are text, and a null
+   pointer is none.
 
 ## Parameters
 
@@ -30,8 +34,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

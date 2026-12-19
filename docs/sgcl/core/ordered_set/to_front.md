@@ -35,8 +35,8 @@ A `rend()` taken before the call ends a backward walk at the old oldest element;
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

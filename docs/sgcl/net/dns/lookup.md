@@ -3,7 +3,7 @@
 # sgcl::net::dns::lookup, async_lookup
 
 ```cpp
-static expected<vector<ip_address>, io::error> lookup(const string& host) noexcept;                                // (1)
+static expected<vector<ip_address>, io::error> lookup(string_view host) noexcept;                                  // (1)
 static async::task<expected<vector<ip_address>, io::error>> async_lookup(const string& host,                       // (2)
                                                                          async::stop_token stop = {}) noexcept;
 static expected<vector<ip_address>, io::error> lookup(const string& host, const options& o);                       // (3)
@@ -15,6 +15,11 @@ Returns the addresses of `host`. A number (`"10.0.0.1"`, `"fe80::1%en0"`) is ans
 resolver, even after a stop. A name outside ASCII is converted by the caller first, with
 [txt::idna](../../txt/idna/README.md)`::to_ascii`: lookup does not guess the profile.
 
+A number of the C library's that [ip_address](../ip_address/README.md) refuses (`"127.1"`, `"0x7f.1"`,
+`"010.0.0.1"`, `"2130706433"`) is no name either: (1–2) give `net::errc::invalid_address` and look nothing up ((2)
+on the blocking pool, as for a name), so that a program that checks the text never disagrees with the socket about
+where it connects.
+
 - (1–2) Through the system's resolver (`getaddrinfo`): Go's `net.LookupIP`. The order is the resolver's (RFC 6724
   where the system sorts), each address once. A name under `.local` the system's resolver does not know (Linux
   without nss-mdns) is asked again by the module's multicast DNS; on macOS mDNSResponder answers those itself.
@@ -24,7 +29,9 @@ resolver, even after a stop. A name outside ASCII is converted by the caller fir
   6762, [mdns](../mdns/README.md)). Go's `net.Resolver` with `PreferGo` and a `Dial` of its own.
 
 1. On the calling thread, which the resolver blocks. It takes no stop: the system's resolver cannot be
-   interrupted, so the call goes on to its end.
+   interrupted, so the call goes on to its end. `host` is a [string_view](../../core/aliases.md), which every text
+   converts to, read where it lies: a number is answered with no string made of it, a name is copied into a string
+   once, for the resolver and its error. (2–4) take a `const string&`, which the lookup's task keeps.
 2. The same for a task: the call runs on the [blocking pool](../../async/spawn_blocking.md), bounded by
    `config::blocking_threads`, and the task holds no worker while it waits. A stop of `stop` ends the wait with
    `ECANCELED`, and wins over a result that comes at the same moment. A job given up while it waited for a thread
@@ -34,6 +41,12 @@ resolver, even after a stop. A name outside ASCII is converted by the caller fir
    [task::wait](../../async/task/wait.md) is (debug builds assert).
 4. The same for a task, which holds no worker while it waits; a stop ends the wait with `ECANCELED` at once and
    closes the socket in use.
+
+## How it works
+
+In (1–2) the thread blocked in `getaddrinfo` is read by the collector only down to the stack pointer it published as
+the call began, so what its earlier, deeper calls left lower on its stack keeps nothing alive for the length of the
+wait ([the rules of core](../../core/README.md#the-rules), rule 1). A thread of the pool running (2) is that thread.
 
 ## Parameters
 
@@ -49,6 +62,8 @@ The addresses, at least one. Or the [io::error](../../io/error/README.md), its o
 
 - `net::errc::host_not_found` (`EAI_NONAME`) for a name the resolver does not know, an empty name, a name with a NUL
   byte; (3–4) for a name with neither A nor AAAA records too;
+- (1–2) `net::errc::invalid_address` for a number the C library reads but [ip_address](../ip_address/README.md)
+  refuses (`"127.1"`, `"010.0.0.1"`);
 - (1–2) an `EAI_*` code in [lookup_category](../lookup_category.md) for a failure of the resolver, `EAI_SYSTEM` as
   the `errno` it stands for;
 - (3–4) the errors of [lookup_mx](lookup_mx.md): `net::errc::server_failure`, `net::errc::server_misbehaving`,
@@ -76,9 +91,9 @@ a timeout, ends the wait of its lookup the same way with `ETIMEDOUT`.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -114,8 +129,8 @@ lookup localhost: Operation canceled
 Through the module's own resolver, a server of the program's choice:
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;

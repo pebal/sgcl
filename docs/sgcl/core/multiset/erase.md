@@ -54,8 +54,8 @@ Erasing during an iteration is `it = s.erase(it)`. The bucket count never shrink
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -7,10 +7,12 @@
 // member; positions and counts at 0, size() and npos; the slice as its
 // own argument (s = s, s = s.subslice(1), swap with itself, a trim by the
 // slice's own characters); a text all trimmed; arrays with and without
-// their NUL; malformed UTF-8 at the ends of a text; an owner kept by
+// their NUL read through a string; malformed UTF-8 at the ends of a text; an owner kept by
 // every piece made of a slice.
-#include "tests/types.h"
+#include <tests/types.h>
+#include <tests/common/size_edges.h>
 
+#include <algorithm>
 #include <array>
 #include <span>
 #include <string_view>
@@ -22,7 +24,6 @@ TEST(SliceBoundaries_Tests, DefaultAtEveryMember) {
     EXPECT_EQ(s.size(), 0u);
     EXPECT_EQ(s.size_bytes(), 0u);
     EXPECT_EQ(s.data(), nullptr);
-    EXPECT_FALSE(s.owned());
     EXPECT_FALSE(s.owner());
     EXPECT_EQ(s.begin(), s.end());
     EXPECT_EQ(s.rbegin(), s.rend());
@@ -49,7 +50,7 @@ TEST(SliceBoundaries_Tests, DefaultAtEveryMember) {
     EXPECT_TRUE(moved.empty());
     EXPECT_TRUE(s.empty());
 
-    slice<const char> t;
+    string_slice t;
     EXPECT_TRUE(t.trim().empty());
     EXPECT_TRUE(t.trim(" ").empty());
     EXPECT_TRUE(t.trim(U"«»").empty());
@@ -72,10 +73,10 @@ TEST(SliceBoundaries_Tests, DefaultAtEveryMember) {
 }
 
 TEST(SliceBoundaries_Tests, PositionsAtTheEnds) {
-    std::array<int, 4> a{1, 2, 3, 4};
+    vector<int> a = {1, 2, 3, 4};
     slice<int> s = a;
     EXPECT_TRUE(s.subslice(4).empty());
-    EXPECT_EQ(s.subslice(4).data(), a.data() + 4);
+    EXPECT_EQ(s.subslice(4).data(), nullptr);   // an empty piece: no owner, no position (DESIGN 1025)
     EXPECT_THROW(s.subslice(5), out_of_range);
     EXPECT_EQ(s.subslice(0, SIZE_MAX).size(), 4u);   // n cut to what is left, no overflow of pos + n
     EXPECT_EQ(s.subslice(3, SIZE_MAX).size(), 1u);
@@ -83,8 +84,10 @@ TEST(SliceBoundaries_Tests, PositionsAtTheEnds) {
     EXPECT_EQ(s.subslice(1, 2).back(), 3);
     EXPECT_EQ(s.first(4).size(), 4u);
     EXPECT_EQ(s.last(4).size(), 4u);
-    EXPECT_EQ(s.first(0).data(), a.data());
-    EXPECT_EQ(s.last(0).data(), a.data() + 4);
+    EXPECT_EQ(s.first(0).data(), nullptr);
+    EXPECT_FALSE(s.first(0).owner());
+    EXPECT_EQ(s.last(0).data(), nullptr);
+    EXPECT_FALSE(s.last(0).owner());
     slice<int> r = s;
     r.remove_prefix(4);
     EXPECT_TRUE(r.empty());
@@ -96,12 +99,12 @@ TEST(SliceBoundaries_Tests, PositionsAtTheEnds) {
     EXPECT_EQ(s[0], 1);
     EXPECT_EQ(s[3], 4);
     EXPECT_EQ(*s.rbegin(), 4);
-    EXPECT_EQ(s.size_bytes(), sizeof(a));
+    EXPECT_EQ(s.size_bytes(), 4 * sizeof(int));
 }
 
 TEST(SliceBoundaries_Tests, ItselfAsTheArgument) {
     string text = "abcdef";
-    slice<const char> s = text;
+    string_slice s = text;
     s = s;
     EXPECT_EQ(s, "abcdef");
     s = std::move(s);   // a move is a copy: the slice stays
@@ -114,16 +117,16 @@ TEST(SliceBoundaries_Tests, ItselfAsTheArgument) {
     EXPECT_EQ(s, "bcde");
     s = s.last(3);
     EXPECT_EQ(s, "cde");
-    EXPECT_TRUE(s.owned());
-    EXPECT_TRUE(s.trim_prefix(s.view()).empty());   // the slice's own characters as the prefix
-    EXPECT_TRUE(s.trim_suffix(s.view()).empty());
-    EXPECT_TRUE(s.trim(s.view()).empty());
-    EXPECT_TRUE(s.contains(s.view()));
-    EXPECT_TRUE(s.starts_with(s.view()));
+    EXPECT_NE(s.owner(), nullptr);
+    EXPECT_TRUE(s.trim_prefix(s.as_string_view()).empty());   // the slice's own characters as the prefix
+    EXPECT_TRUE(s.trim_suffix(s.as_string_view()).empty());
+    EXPECT_TRUE(s.trim(s.as_string_view()).empty());
+    EXPECT_TRUE(s.contains(s.as_string_view()));
+    EXPECT_TRUE(s.starts_with(s.as_string_view()));
     EXPECT_TRUE(s == s);
     EXPECT_TRUE((s <=> s) == 0);
 
-    std::array<int, 5> a{5, 1, 4, 2, 3};
+    vector<int> a = {5, 1, 4, 2, 3};
     slice<int> n = a;
     n = n.subslice(1, 3);
     EXPECT_EQ(n.size(), 3u);
@@ -134,16 +137,15 @@ TEST(SliceBoundaries_Tests, ItselfAsTheArgument) {
 
 TEST(SliceBoundaries_Tests, TextAllTrimmed) {
     string spaces = " \t\n  ";   // ASCII white space and U+00A0 in UTF-8
-    slice<const char> s = spaces;
+    string_slice s = spaces;
     for (auto t : {s.trim(), s.trim_left(), s.trim_right(), s.trim(" \t\n\xC2\xA0"), s.trim(U" \t\n "),
                    s.trim_left(U" \t\n "), s.trim_right(U" \t\n ")}) {
         EXPECT_TRUE(t.empty());
-        EXPECT_TRUE(t.owned());   // still of the same owner (trim.md)
-        EXPECT_EQ(t.owner(), s.owner());
+        EXPECT_FALSE(t.owner());   // an empty piece has no owner and keeps nothing alive, as a string's (DESIGN 1025)
+        EXPECT_EQ(t.data(), nullptr);
     }
-    EXPECT_EQ(s.trim().data(), s.data());
-    EXPECT_EQ(s.trim_right().data(), s.data());
-    slice<const char> word = " a ";
+    string word_text = " a ";
+    string_slice word = word_text;
     EXPECT_EQ(word.trim(), "a");
     EXPECT_EQ(word.trim_left(), "a ");
     EXPECT_EQ(word.trim_right(), " a");
@@ -153,10 +155,59 @@ TEST(SliceBoundaries_Tests, TextAllTrimmed) {
     EXPECT_EQ(word.trim_suffix(""), " a ");
 }
 
+// A slice's subslice and a string's substr with a position and a count at
+// every edge of size_t and around the size (tests/common/size_edges.h,
+// package 1272a): a position past the size is out_of_range, a count is cut
+// to what is left after the position, so pos + n never wraps into a shorter
+// piece or one past the end
+TEST(SliceBoundaries_Tests, PositionsAndCountsAtTheEdgesOfSizeT) {
+    vector<int> a = {1, 2, 3, 4};
+    const slice<int> s = a;
+    const string t("hello");
+    auto piece = [](const auto& whole, size_t pos, size_t n, auto cut) {
+        if (pos > whole.size()) {
+            EXPECT_THROW((void)cut(pos, n), out_of_range);
+            return;
+        }
+        auto p = cut(pos, n);
+        const size_t want = std::min(n, whole.size() - pos);
+        ASSERT_EQ(p.size(), want);
+        if (want) {
+            EXPECT_EQ(&p[0], &whole[pos]);
+            EXPECT_EQ(&p[want - 1], &whole[pos + want - 1]);
+        }
+    };
+    for (size_t pos : sgcl_test::size_edges<size_t>({4, 5})) {
+        SCOPED_TRACE(::testing::Message() << "pos " << pos);
+        sgcl_test::for_each_size_edge<size_t>({4, 5}, [&](size_t n) {
+            piece(s, pos, n, [&](size_t p, size_t k) { return s.subslice(p, k); });
+            piece(t, pos, n, [&](size_t p, size_t k) { return t.substr(p, k); });
+        });
+    }
+    EXPECT_GE(sgcl_test::count_size_edges<size_t>({4, 5}, [](size_t p) { return p > 5; }), 10u);
+    EXPECT_GE(sgcl_test::count_size_edges<size_t>({4, 5}, [](size_t p) { return p <= 4; }), 4u);
+}
+
+TEST(SliceBoundaries_Tests, ACountWithoutAnOwnerIsRefusedBeforeTheSum) {
+    // the count is tested before first + n: a null pointer is never moved
+    // (DESIGN 1025); n == 0 is the empty slice
+    EXPECT_THROW(slice<int>(tracked_ptr<const void>(), (int*)nullptr, 3), invalid_argument);
+    EXPECT_THROW(string_slice(tracked_ptr<const void>(), (const char*)nullptr, 1), invalid_argument);
+    slice<int> none(tracked_ptr<const void>(), (int*)nullptr, size_t(0));   // a literal 0 is also a null T*
+    EXPECT_TRUE(none.empty());
+    EXPECT_FALSE(none.owner());
+    vector<int> v = {1, 2, 3};
+    slice<int> s = v;
+    slice<int> two(s.owner(), s.data() + 1, 2);
+    EXPECT_EQ(two.size(), 2u);
+    EXPECT_EQ(two[1], 3);
+    EXPECT_EQ(two.owner().get(), s.owner().get());
+}
+
 TEST(SliceBoundaries_Tests, MalformedUtf8AtTheEnds) {
     // A lead byte without its continuation at the end, a lone continuation at the start
-    const char bad[] = "\x80" "a" "\xE2\x82";
-    slice<const char> s = bad;
+    const string bad = "\x80" "a" "\xE2\x82";
+    string_slice s = bad;
     EXPECT_EQ(s.size(), 4u);
     EXPECT_EQ(s.trim(), s);   // U+FFFD is not white space
     EXPECT_EQ(s.trim(U"a"), s);
@@ -170,14 +221,14 @@ TEST(SliceBoundaries_Tests, MalformedUtf8AtTheEnds) {
         ++n;
     }
     EXPECT_EQ(n, 4u);
-    const char four[] = "\xF0\x9F\x98\x80";   // one code point of four bytes, at the end
-    slice<const char> f = four;
+    const string four = "\xF0\x9F\x98\x80";   // one code point of four bytes, at the end
+    string_slice f = four;
     EXPECT_EQ(f.trim(U"\U0001F600"), "");
     EXPECT_EQ(f.trim_right(U"x"), f);
     EXPECT_EQ(f.runes().count(), 1u);
     EXPECT_EQ(*f.runes().begin(), U'\U0001F600');
     EXPECT_EQ(f.runes().begin().width(), 4u);
-    slice<const char> cut = f.first(3);   // the same code point cut: three U+FFFD
+    string_slice cut = f.first(3);   // the same code point cut: three U+FFFD
     EXPECT_EQ(cut.runes().count(), 3u);
     EXPECT_EQ(cut.trim(U"�"), "");
     sgcl::runes::iterator none;
@@ -185,43 +236,41 @@ TEST(SliceBoundaries_Tests, MalformedUtf8AtTheEnds) {
     EXPECT_EQ(none.width(), 0u);
 }
 
+// An array without an owner makes no slice (DESIGN 825): a string made of a
+// character array reads it to its first NUL or its end, never past it, and
+// the slice of that string has the string as its owner
 TEST(SliceBoundaries_Tests, ArraysWithAndWithoutTheirNul) {
+    static_assert(!std::is_constructible_v<string_slice, const char (&)[3]>);
+    static_assert(!std::is_constructible_v<slice<const byte>, const char (&)[3]>);
+    static_assert(!std::is_constructible_v<slice<char>, char (&)[4]>);
+    static_assert(!std::is_constructible_v<slice<const byte>, const unsigned char (&)[3]>);
+    static_assert(!std::is_constructible_v<slice<int>, std::array<int, 0>&>);
+    static_assert(!std::is_constructible_v<slice<int>, std::vector<int>&>);
+    static_assert(!std::is_constructible_v<string_slice, std::string_view>);
     const char full[3] = {'a', 'b', 'c'};   // no NUL: all of it, not past
-    slice<const char> t = full;
+    string fs = full;
+    string_slice t = fs;
     EXPECT_EQ(t.size(), 3u);
-    slice<const byte> tb = full;
+    slice<const byte> tb = fs;
     EXPECT_EQ(tb.size(), 3u);
     const char mid[5] = {'a', 0, 'b', 0, 0};   // up to the first NUL
-    slice<const char> m = mid;
+    string ms = mid;
+    string_slice m = ms;
     EXPECT_EQ(m.size(), 1u);
-    slice<const byte> mb = mid;
-    EXPECT_EQ(mb.size(), 1u);
     const char empty[1] = {0};
-    EXPECT_TRUE(slice<const char>(empty).empty());
-    char writable[4] = {'x', 0, 'y', 0};   // a slice of char: every element, NULs included
-    slice<char> w = writable;
-    EXPECT_EQ(w.size(), 4u);
-    const unsigned char bytes[3] = {0, 0, 0};   // bytes: all of them
-    slice<const byte> ub = bytes;
-    EXPECT_EQ(ub.size(), 3u);
-    std::array<unsigned char, 2> ua{0, 1};
-    slice<const byte> uab = ua;
-    EXPECT_EQ(uab.size(), 2u);
-    std::array<int, 0> none{};
-    slice<int> n = none;
-    EXPECT_TRUE(n.empty());
-    std::vector<int> ev;
+    EXPECT_TRUE(string_slice(string(empty)).empty());
+    vector<int> ev;
     slice<int> e = ev;
     EXPECT_TRUE(e.empty());
-    slice<const char> from_view = std::string_view();
-    EXPECT_TRUE(from_view.empty());
-    slice<const byte> from_view_bytes = std::string_view("a\0b", 3);
-    EXPECT_EQ(from_view_bytes.size(), 3u);
+    EXPECT_FALSE(e.owner());               // an empty vector's slice: the empty slice
+    string with_nul(std::string_view("a\0b", 3));
+    slice<const byte> nb = with_nul;
+    EXPECT_EQ(nb.size(), 3u);
 }
 
 TEST(SliceBoundaries_Tests, EveryPieceKeepsTheOwner) {
-    slice<const char> s;
-    slice<const char> pieces[8];
+    string_slice s;
+    string_slice pieces[8];
     off_frame([&] {
         string text = string("  piece of text  ") + "!";
         s = text;
@@ -237,7 +286,6 @@ TEST(SliceBoundaries_Tests, EveryPieceKeepsTheOwner) {
     collector::clear_stack();
     collector::force_collect(true);
     for (auto& p : pieces) {
-        EXPECT_TRUE(p.owned());
         EXPECT_EQ(p.owner(), s.owner());
     }
     EXPECT_EQ(pieces[3], "piece of text  !");
@@ -251,7 +299,7 @@ TEST(SliceBoundaries_Tests, EveryPieceKeepsTheOwner) {
 TEST(SliceBoundaries_Tests, OwnedSliceOfAVectorSorted) {
     vector<int> v = {3, 1, 2};
     slice<int> s = v;
-    EXPECT_TRUE(s.owned());
+    EXPECT_EQ(s.owner().get(), v.as_slice().owner().get());
     s.subslice(1).sort();
     EXPECT_EQ(v[0], 3);
     EXPECT_EQ(v[1], 1);

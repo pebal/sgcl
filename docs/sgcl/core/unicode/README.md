@@ -3,7 +3,7 @@
 # sgcl::unicode
 
 ```cpp
-#include "sgcl/core/unicode.h"   // or "sgcl/core.h"
+#include <sgcl/core/unicode.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     struct unicode;
@@ -71,8 +71,8 @@ Constant: two reads of a table in the Basic Multilingual Plane, a binary search 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

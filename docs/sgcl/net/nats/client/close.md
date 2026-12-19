@@ -3,7 +3,7 @@
 # sgcl::net::nats::client::close
 
 ```cpp
-expected<void, io::error> close() const noexcept;
+expected<void, io::error> close() const;
 ```
 
 The connection closed at once; the subscriptions end, what they received staying to be read. Publications still
@@ -23,19 +23,23 @@ Constant.
 
 ## Exceptions
 
-None.
+- `std::logic_error` when the handle is empty (default-constructed).
+- `std::system_error` when the wake of a waiting task must start the scheduler's workers and a thread cannot be
+  started ([async: The rules](../../../async/README.md#the-rules), 5): it comes after the connection is closed, every
+  subscription ended and every request and flush waiting woken, each woken task queued for the workers' next start,
+  and in place of the result.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/nats.h"
+#include <sgcl/io.h>
+#include <sgcl/net/nats.h>
 
 using namespace sgcl;
 
 int main() {
     net::nats::client nc = net::nats::client::connect("nats://localhost:4222").value();
-    nc.close();
+    if (auto done = nc.close(); !done) println("{}", done.error().message());
     println("{}", bool(nc.publish("x", "y")));
 }
 ```

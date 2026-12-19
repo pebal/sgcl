@@ -3,7 +3,7 @@
 # sgcl::async::blocking_pool::statistics
 
 ```cpp
-#include "sgcl/async/blocking.h"   // or "sgcl/async.h"
+#include <sgcl/async/blocking.h>   // or <sgcl/async.h>
 
 namespace sgcl::async {
     struct blocking_pool {
@@ -17,22 +17,23 @@ namespace sgcl::async {
 ```
 
 `sgcl::async::blocking_pool::statistics` is the counts of the blocking pool, what
-[get_statistics](blocking_pool/get_statistics.md) returns: a plain struct, its fields read together under the pool's
-lock. Before the first job, and after a [stop](blocking_pool/stop.md), every count is zero.
+[get_statistics](blocking_pool/get_statistics.md) returns: a plain struct, the threads and the idle ones read
+together under the pool's lock, the jobs waiting from the queue's count. Before the first job, and after a
+[stop](blocking_pool/stop.md), every count is zero.
 
 ## Member objects
 
 | Field | Description |
 |---|---|
 | `threads` | the threads of the pool now; 0 when none, or the pool not started |
-| `idle` | of them, the ones parked with nothing to do |
+| `idle` | of them, the ones parked with nothing to do; a thread that still looks for work for the spin window is not among them |
 | `queued` | the jobs waiting for a thread |
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

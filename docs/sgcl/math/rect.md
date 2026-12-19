@@ -3,10 +3,12 @@
 # sgcl::math::rect
 
 ```cpp
-#include "sgcl/math/geometry.h"   // or "sgcl/math.h"
+#include <sgcl/math/geometry.h>   // or <sgcl/math.h>
 
 namespace sgcl::math {
-    struct rect;
+    struct rect : public mixin::rectangle<rect> {
+        using families = sgcl::families<family::rectangle>;
+    };
 }
 ```
 
@@ -42,13 +44,21 @@ the form for pixels, and [rounded_out](#member-functions) takes one to the other
 | `left`, `top`, `right`, `bottom` | the edges: `x`, `y`, `x + width`, `y + height` |
 | `origin`, `extent`, `center` | the top-left corner as a [point](point.md), the [size](size.md), the middle |
 | `is_empty` | whether it covers nothing |
-| `contains` | `bool contains(const point&) const`: half-open, as above; `bool contains(const rect&) const`: the other lies wholly inside, neither empty |
-| `intersects` | `bool intersects(const rect&) const`: the two share a point, neither empty |
+| `contains` | `bool contains(const point&) const`: half-open, as above; of a rectangle from the provider, below |
 | `intersection` | `rect intersection(const rect&) const`: the part both cover, or the empty rectangle |
 | `united` | `rect united(const rect&) const`: the smallest rectangle covering both, an empty one ignored |
 | `translated` | `rect translated(float dx, float dy) const`: moved |
 | `inflated` | `rect inflated(float dx, float dy) const`: grown by `dx` on the left and the right and `dy` on the top and the bottom; shrunk by negative ones |
 | `rounded_out` | `int_rect rounded_out() const`: the smallest [int_rect](int_rect.md) holding it, the edges rounded outwards and held to `int32_t` |
+
+#### From math::mixin::rectangle
+
+The questions both rectangles ask of another of their class ([mixin::rectangle](mixin/rectangle/README.md)).
+
+| Function | Description |
+|---|---|
+| [contains](mixin/rectangle/contains.md) | `bool contains(const rect&) const`: the other lies wholly inside, neither empty |
+| [intersects](mixin/rectangle/intersects.md) | `bool intersects(const rect&) const`: the two share a point, neither empty |
 
 ## Non-member functions
 
@@ -59,8 +69,8 @@ the form for pixels, and [rounded_out](#member-functions) takes one to the other
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 using namespace sgcl;
 
@@ -93,4 +103,6 @@ false true
 - [point](point.md), [size](size.md): its corner and its extent
 - [int_rect](int_rect.md): the rectangle of pixels
 - [affine](affine.md): `apply(rect)`, the box of a transformed rectangle
+- [family::rectangle](family/rectangle.md), [mixin::rectangle](mixin/rectangle/README.md): the family of the rectangles
+  and its provider
 - [README: math](README.md)

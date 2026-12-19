@@ -3,14 +3,14 @@
 # sgcl::net::ldap::client
 
 ```cpp
-#include "sgcl/net/ldap/client.h"   // or "sgcl/net/ldap.h"
+#include <sgcl/net/ldap/client.h>   // or <sgcl/net/ldap.h>
 
 namespace sgcl::net::ldap {
     class client;
 }
 ```
 
-**Requires [rooted](../../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::ldap::client` is a session with an LDAP server: [connect](connect.md) dials and takes TLS as the
 [options](../client-options.md) say, [bind](bind.md) authenticates, then entries are [searched](search.md),
@@ -19,14 +19,36 @@ namespace sgcl::net::ldap {
 
 ## Rules
 
-- A handle of one word, as a connection is: a copy is the same session.
-- Operations may run at once, from several tasks: each is sent with an id of its own and waits for its own
-  answer. The operation that finds no one reading the connection reads it itself and hands the others their
-  messages, so that one operation at a time costs no task beside it.
+- A handle of one word, as a connection is: a copy is the same session, and `==` compares which session two handles
+  hold. A client takes part in the atomics by its word ([atomic](../../../core/atomic-handle/README.md),
+  [atomic_ref](../../../core/atomic_ref-handle/README.md)), `atomic<net::ldap::client>`, compared by identity.
+- A client made by the default constructor holds none (`!c`), nor does a copy of one, nor one moved from it (a move
+  copies the word): `operator bool` and `==` work on it, and every other operation throws `std::logic_error` at the
+  call, an async form before its task is made.
+- Operations may run at once, from several tasks: each is sent with an id of its own and waits for its own answer.
+  The operation that finds no one reading the connection reads it itself and hands the others their messages, so
+  that one operation at a time costs no task beside it. A [bind](bind.md) goes alone, as RFC 4511 §4.2.1 asks: it
+  waits for the operations in flight, and the calls started from its call to its response wait for that response
+  before anything of them is sent ([the rules](../README.md#the-rules), 5).
 - A referral (result 10) is the operation's error, its URLs in [result_of](../result_of.md); a search's
   references to other servers are in its [result](../search_result.md). Neither is followed.
 - After [unbind](unbind.md), [close](close.md), a Notice of Disconnection or a failure of the connection, every
   call fails with the error that ended the session.
+
+## How it works
+
+The operation that reads the connection takes its bytes in reads of 16 KiB into the session's read buffer and
+parses each message once it is whole there; a message is at most 64 MiB. The buffer grows with what has arrived,
+never with a length the server writes, and once read out after a message past 64 KiB it is given back, so an idle
+session holds at most 64 KiB of it whatever it has read before. The buffer is plain memory the collector's trigger
+counts, given back whole when the session ends, whatever ends it ([close](close.md), the server's end, a message that
+does not read); a client the program lets go of without closing it leaves its buffer to its sweep, counted.
+
+A call that has to wait for a bind, or for a call held before it, is held in the session's list in the order of the
+calls until its turn, which is given under the session's lock when what it waits for ends; nothing of it is sent
+before. Behind an [unbind](unbind.md) no turn comes: the session's end answers it. A held call costs two small
+managed objects meanwhile, a record and its promise. With no bind about, a call costs one look at that empty list
+under the lock its registration takes anyway.
 
 ## Member types
 
@@ -63,8 +85,8 @@ namespace sgcl::net::ldap {
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/ldap.h"
+#include <sgcl/io.h>
+#include <sgcl/net/ldap.h>
 
 using namespace sgcl;
 

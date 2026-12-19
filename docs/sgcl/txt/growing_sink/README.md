@@ -3,7 +3,7 @@
 # sgcl::txt::growing_sink
 
 ```cpp
-#include "sgcl/txt/format.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/format.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     class growing_sink {
@@ -65,8 +65,8 @@ is every branch, every row and every `upper` walked over again, and a page is ki
 A long text written in steps into room that grows, one step written again when it ran off the end:
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

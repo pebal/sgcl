@@ -3,7 +3,7 @@
 # sgcl::net::amqp::errc
 
 ```cpp
-#include "sgcl/net/amqp/error.h"   // or "sgcl/net/amqp.h"
+#include <sgcl/net/amqp/error.h>   // or <sgcl/net/amqp.h>
 
 namespace sgcl::net::amqp {
     enum class errc {
@@ -46,7 +46,7 @@ The reply codes of AMQP 0-9-1 (§1.9) by their values, and the client's own fail
 | `resource_locked` | 405, "resource locked": another connection's exclusive queue |
 | `precondition_failed` | 406, "precondition failed": a declaration unlike the one there is, an unknown delivery tag |
 | `frame_error` | 501, "frame error": a frame the peer could not read |
-| `syntax_error` | 502, "syntax error": a frame's values out of range |
+| `syntax_error` | 502, "syntax error": a frame's values out of range; the client's own refusal of a name, a key, a property or a field name past 255 bytes |
 | `command_invalid` | 503, "command invalid": a method out of place |
 | `channel_error` | 504, "channel error": a channel used wrongly, every channel in use |
 | `unexpected_frame` | 505, "unexpected frame": a frame out of place |
@@ -60,8 +60,8 @@ The reply codes of AMQP 0-9-1 (§1.9) by their values, and the client's own fail
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/amqp.h"
+#include <sgcl/io.h>
+#include <sgcl/net/amqp.h>
 
 using namespace sgcl;
 

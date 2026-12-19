@@ -3,7 +3,7 @@
 # sgcl::encoding::json::kind
 
 ```cpp
-#include "sgcl/encoding/json.h"   // or "sgcl/encoding.h"
+#include <sgcl/encoding/json.h>   // or <sgcl/encoding.h>
 
 namespace sgcl::encoding {
     class json {
@@ -36,8 +36,8 @@ held — an integer, a double or a literal kept as its text; [is_integer](json/i
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

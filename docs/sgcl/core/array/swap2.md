@@ -32,8 +32,9 @@ What the swap of two elements throws; none when it is noexcept.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/core/ranges.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -43,7 +44,7 @@ int main() {
     swap(a, b);
     println("{} {}", a, b);
 
-    std::ranges::swap(a, b);
+    ranges::swap(a, b);
     println("{} {}", a, b);
 }
 ```

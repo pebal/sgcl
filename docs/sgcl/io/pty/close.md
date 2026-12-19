@@ -3,7 +3,7 @@
 # sgcl::io::pty::close
 
 ```cpp
-expected<void, error> close() const noexcept;
+expected<void, error> close() const;
 ```
 
 Closes the pseudo-terminal: the master, and the program's copy of the terminal end when [start](start.md) has
@@ -29,12 +29,12 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -45,7 +45,7 @@ int main() {
     byte line[16];
     term.read(line).value();
     term.close().value();
-    (void)sh.wait();
+    sh.wait();
     println("{}", sh.state->to_string());
 }
 ```

@@ -3,7 +3,7 @@
 # sgcl::codec::metadata::xmp
 
 ```cpp
-string xmp() const noexcept;
+const string& xmp() const noexcept;
 ```
 
 The XMP packet the fields were read from, as text: JPEG's APP1 of `http://ns.adobe.com/xap/1.0/`, PNG's iTXt of
@@ -18,7 +18,8 @@ None.
 
 ## Return value
 
-The packet, or an empty string.
+The packet the metadata keeps, or an empty string: a reference into the metadata, valid while the metadata or a copy
+of it lives, so a program keeps the packet by copying the result, which shares it.
 
 ## Complexity
 
@@ -31,8 +32,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -3,8 +3,8 @@
 # sgcl::net::tcp::listen, async_listen
 
 ```cpp
-static expected<net::listener, io::error> listen(const string& address) noexcept;                        // (1)
-static expected<net::listener, io::error> listen(const string& address,                                  // (2)
+static expected<net::listener, io::error> listen(string_view address) noexcept;                          // (1)
+static expected<net::listener, io::error> listen(string_view address,                                    // (2)
                                                  net::reuse_port_t flag) noexcept;
 static async::task<expected<net::listener, io::error>> async_listen(const string& address) noexcept;     // (3)
 static async::task<expected<net::listener, io::error>> async_listen(const string& address,               // (4)
@@ -51,8 +51,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

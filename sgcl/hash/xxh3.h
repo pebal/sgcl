@@ -5,9 +5,15 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "detail/bytes.h"
-#include "detail/xxh3.h"
-#include "mixin/hasher.h"
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/array.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/family.h>
+#include <sgcl/hash/detail/bytes.h>
+#include <sgcl/hash/detail/xxh3.h>
+#include <sgcl/hash/family.h>
+#include <sgcl/hash/mixin/hasher.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -25,11 +31,12 @@
 // with a seed other than 0, the secret made from it: 552 bytes, a
 // plain value that a copy branches. of() hashes in one call with no state
 // made. detail/xxh3.h says how the algorithm goes.
-namespace sgcl::hash {
+namespace sgcl::inline v1::hash {
     class xxh3_64 : public mixin::hasher<xxh3_64> {
         friend class mixin::hasher<xxh3_64>;
 
     public:
+        using families = sgcl::families<hash::family::hasher>;
         using hasher::update;
 
         static constexpr size_t digest_size = 8;
@@ -41,7 +48,7 @@ namespace sgcl::hash {
         : _state(seed) {
         }
 
-        SGCL_INLINE_HOT void update(const slice<const byte>& data) noexcept {
+        SGCL_INLINE_HOT void update(span<const byte> data) noexcept {
             _state.update(detail::bytes(data.data()), data.size());
         }
 
@@ -62,7 +69,7 @@ namespace sgcl::hash {
         detail::Xxh3Stream _state;
 
         // the one-shot form of() calls: `xxh3_64::of(data)`, `xxh3_64::of(data, seed)`
-        SGCL_INLINE_HOT static uint64_t _of(const slice<const byte>& data, uint64_t seed = 0) noexcept {
+        SGCL_INLINE_HOT static uint64_t _of(span<const byte> data, uint64_t seed = 0) noexcept {
             return detail::xxh3_64(detail::bytes(data.data()), data.size(), seed);
         }
     };
@@ -73,6 +80,7 @@ namespace sgcl::hash {
         friend class mixin::hasher<xxh3_128>;
 
     public:
+        using families = sgcl::families<hash::family::hasher>;
         using hasher::update;
 
         static constexpr size_t digest_size = 16;
@@ -84,7 +92,7 @@ namespace sgcl::hash {
         : _state(seed) {
         }
 
-        SGCL_INLINE_HOT void update(const slice<const byte>& data) noexcept {
+        SGCL_INLINE_HOT void update(span<const byte> data) noexcept {
             _state.update(detail::bytes(data.data()), data.size());
         }
 
@@ -103,8 +111,21 @@ namespace sgcl::hash {
     private:
         detail::Xxh3Stream _state;
 
-        SGCL_INLINE_HOT static array<byte, 16> _of(const slice<const byte>& data, uint64_t seed = 0) noexcept {
+        SGCL_INLINE_HOT static array<byte, 16> _of(span<const byte> data, uint64_t seed = 0) noexcept {
             return detail::xxh3_128_bytes(detail::xxh3_128(detail::bytes(data.data()), data.size(), seed));
         }
     };
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::hash::xxh3_64) == 552);
+    static_assert(alignof(sgcl::hash::xxh3_64) == 8);
+    static_assert(sizeof(sgcl::hash::xxh3_128) == 552);
+    static_assert(alignof(sgcl::hash::xxh3_128) == 8);
+    static_assert(sizeof(sgcl::hash::detail::Xxh3Stream) == 552);
+    static_assert(alignof(sgcl::hash::detail::Xxh3Stream) == 8);
+}
+#endif
+// ABI layout end

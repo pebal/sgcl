@@ -52,8 +52,8 @@ lives as long as its `root_ptr`.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <vector>
 
 using namespace sgcl;

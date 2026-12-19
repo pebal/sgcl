@@ -3,7 +3,7 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-// The record layer of TLS 1.3 (sgcl/net/tls/detail/record.h) on any bytes.
+// The record layer of TLS 1.3 (src/net/tls/detail/record.h) on any bytes.
 // The first byte picks the mode, the cipher suite and the size of the reads:
 //
 //   - the stream (bit 0 clear): the rest is what a peer sent, framed in
@@ -21,7 +21,7 @@
 // reads) and within the limits of the RFC and the assembler. Bit 6 of the
 // first byte makes both modes the client's TLS 1.2 (install12: a 1.2 suite,
 // AES-GCM's explicit nonce, no padding, no key update).
-#include "sgcl/net/tls/detail/record.h"
+#include <src/net/tls/detail/record.h>
 
 #include <cstring>
 #include <vector>

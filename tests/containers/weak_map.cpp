@@ -5,7 +5,7 @@
 //------------------------------------------------------------------------------
 // weak_map, weak_multimap, weak_set: containers keyed by objects they do
 // not keep alive; an entry whose object is gone is dead.
-#include "tests/types.h"
+#include <tests/types.h>
 
 #include <set>
 #include <string>
@@ -28,15 +28,6 @@ namespace {
     static_assert(noexcept(std::declval<weak_map<Node, int>&>().sweep()));
     static_assert(noexcept(std::declval<weak_set<Node>&>().insert(std::declval<const tracked_ptr<Node>&>())));
     static_assert(!noexcept(std::declval<weak_map<Node, std::string>&>().emplace(std::declval<const tracked_ptr<Node>&>(), "a")));
-
-    // Inlined into the test's frame: a frame of its own would sit where
-    // the dead frames were and keep their words (root_ptr.cpp: live_after_collect)
-    SGCL_ALWAYS_INLINE void settle() {
-        collector::clear_stack();
-        for (int i = 0; i < 3; ++i) {
-            collector::force_collect(true);
-        }
-    }
 }
 
 TEST(WeakMap_Tests, ValuesAreFoundByTheObject) {
@@ -79,7 +70,7 @@ TEST(WeakMap_Tests, ANullPointerHasNoEntry) {
 }
 
 TEST(WeakMap_Tests, TheMapDoesNotKeepItsObjectsAlive) {
-    settle();
+    settle_heap();
     const int before = Node::alive.load();
     weak_map<Node, std::string> names;
     tracked_ptr<Node> kept;
@@ -90,7 +81,7 @@ TEST(WeakMap_Tests, TheMapDoesNotKeepItsObjectsAlive) {
         names[dropped] = "dropped";
     });
     EXPECT_EQ(Node::alive.load(), before + 2);
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), before + 1);
     EXPECT_EQ(names.size(), 2u);           // the dead entry is still counted
     int seen = 0;
@@ -109,9 +100,9 @@ TEST(WeakMap_Tests, TheMapDoesNotKeepItsObjectsAlive) {
 TEST(WeakMap_Tests, ADeadEntryDoesNotBlockTheSlotsNextObject) {
     // The slots of dead objects are handed out again; the entries left for
     // the old objects must not be found for the new ones. Enough objects
-    // to fill pages, so that the freed slots are taken before the sweeps
-    // run by themselves would have dropped the entries.
-    settle();
+    // to fill pages, so that the freed slots are taken while the entries
+    // of the old objects wait for the calls that erase them.
+    settle_heap();
     constexpr int Count = 16384;
     weak_map<Node, int> ids;
     std::set<uintptr_t> old_addresses;
@@ -126,8 +117,8 @@ TEST(WeakMap_Tests, ADeadEntryDoesNotBlockTheSlotsNextObject) {
             }
         }
     });
-    settle();
-    const auto dead = ids.size();          // the sweeps have not dropped all of them
+    settle_heap();
+    const auto dead = ids.size();          // no call has erased the dead entries of the last cycles
     EXPECT_GT(dead, 0u);
     int reused = 0;
     vector<tracked_ptr<Node>> fresh;
@@ -149,7 +140,7 @@ TEST(WeakMap_Tests, ADeadEntryDoesNotBlockTheSlotsNextObject) {
 }
 
 TEST(WeakMap_Tests, TheInsertionsSweepTheDeadEntriesByThemselves) {
-    settle();
+    settle_heap();
     weak_map<Node, int> counts;
     off_frame([&] {
         for (int i = 0; i < 100; ++i) {
@@ -157,11 +148,11 @@ TEST(WeakMap_Tests, TheInsertionsSweepTheDeadEntriesByThemselves) {
             counts[dropped] = i;
         }
     });
-    settle();
+    settle_heap();
     EXPECT_LE(counts.size(), 100u);
     tracked_ptr kept = make_tracked<Node>(-1);
     counts[kept] = 0;
-    for (int i = 0; i < 200; ++i) {        // more insertions than entries: a sweep ran
+    for (int i = 0; i < 200; ++i) {        // calls that change the map: the dead entries erased by them
         counts[kept] += 1;
     }
     EXPECT_EQ(counts[kept], 200);
@@ -171,7 +162,7 @@ TEST(WeakMap_Tests, TheInsertionsSweepTheDeadEntriesByThemselves) {
             counts[dropped] = i;
         }
     });
-    settle();
+    settle_heap();
     const auto before = counts.size();
     off_frame([&] {
         for (int i = 0; i < 400; ++i) {
@@ -184,23 +175,23 @@ TEST(WeakMap_Tests, TheInsertionsSweepTheDeadEntriesByThemselves) {
 }
 
 TEST(WeakMap_Tests, AValueHoldingItsKeyKeepsTheEntryAlive) {
-    settle();
+    settle_heap();
     const int before = Node::alive.load();
     weak_map<Node, tracked_ptr<Node>> self;
     off_frame([&] {
         tracked_ptr dropped = make_tracked<Node>(1);
         self[dropped] = dropped;            // the documented pitfall
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), before + 1);
     EXPECT_EQ(self.sweep(), 0u);
     self.clear();
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), before);
 }
 
 TEST(WeakMap_Tests, ErasingThroughAnIteratorReturnsTheNextLiveEntry) {
-    settle();
+    settle_heap();
     weak_map<Node, int> counts;
     tracked_ptr<Node> a, b;
     off_frame([&] {
@@ -211,19 +202,19 @@ TEST(WeakMap_Tests, ErasingThroughAnIteratorReturnsTheNextLiveEntry) {
         tracked_ptr dropped = make_tracked<Node>(3);
         counts[dropped] = 3;
     });
-    settle();
+    settle_heap();
     int seen = 0;
     for (auto it = counts.begin(); it != counts.end();) {
         ++seen;
         it = counts.erase(it);
     }
     EXPECT_EQ(seen, 2);
-    EXPECT_EQ(counts.sweep(), 1u);
+    EXPECT_EQ(counts.sweep(), 0u);         // the erasures took the dead object's key and erased its entry (DESIGN 1411)
     EXPECT_TRUE(counts.empty());
 }
 
 TEST(WeakMultimap_Tests, SeveralValuesPerObjectAndTheirRange) {
-    settle();
+    settle_heap();
     weak_multimap<Node, std::string> tags;
     tracked_ptr a = make_tracked<Node>(1);
     tracked_ptr b = make_tracked<Node>(2);
@@ -245,7 +236,7 @@ TEST(WeakMultimap_Tests, SeveralValuesPerObjectAndTheirRange) {
         tags.insert(dropped, "gone");
         tags.insert(dropped, "gone too");
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(tags.size(), 3u);
     int seen = 0;
     for (auto entry : tags) {
@@ -258,7 +249,7 @@ TEST(WeakMultimap_Tests, SeveralValuesPerObjectAndTheirRange) {
 }
 
 TEST(WeakSet_Tests, ObjectsRegisteredWithoutBeingKept) {
-    settle();
+    settle_heap();
     const int before = Node::alive.load();
     weak_set<Node> seen;
     tracked_ptr a = make_tracked<Node>(1);
@@ -270,7 +261,7 @@ TEST(WeakSet_Tests, ObjectsRegisteredWithoutBeingKept) {
         EXPECT_TRUE(seen.insert(dropped).second);
         EXPECT_EQ(seen.size(), 2u);
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), before + 1);
     int visited = 0;
     for (auto object : seen) {
@@ -286,7 +277,7 @@ TEST(WeakSet_Tests, ObjectsRegisteredWithoutBeingKept) {
 }
 
 TEST(WeakSet_Tests, TheIteratorHoldsTheObjectItStandsOn) {
-    settle();
+    settle_heap();
     const int before = Node::alive.load();
     weak_set<Node> seen;
     off_frame([&] {
@@ -302,7 +293,7 @@ TEST(WeakSet_Tests, TheIteratorHoldsTheObjectItStandsOn) {
         EXPECT_EQ((*it)->value, 2);
         it = seen.end();
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), before);
     EXPECT_EQ(seen.sweep(), 1u);
 }
@@ -316,7 +307,7 @@ TEST(WeakMultimap_Tests, ErasingAnEqualRangeStopsAtItsDeadBound) {
     // object's, then b's, so that the chain runs b, dropped, a, a and the
     // range of b is bounded by the dropped entry; the buckets of three
     // objects may collide, so the layout is checked and made again if not.
-    settle();
+    settle_heap();
     weak_multimap<Node, int> tags;
     tracked_ptr<Node> a, b;
     bool arranged = false;
@@ -335,7 +326,7 @@ TEST(WeakMultimap_Tests, ErasingAnEqualRangeStopsAtItsDeadBound) {
         });
     }
     ASSERT_TRUE(arranged);
-    settle();                              // the dropped object is gone: its entry is dead, and it is the bound
+    settle_heap();                         // the dropped object is gone: its entry is dead, and it is the bound
     EXPECT_EQ(tags.size(), 4u);
     int erased = 0;
     for (auto [first, last] = tags.equal_range(b); first != last;) {
@@ -345,7 +336,7 @@ TEST(WeakMultimap_Tests, ErasingAnEqualRangeStopsAtItsDeadBound) {
     EXPECT_EQ(erased, 1);
     EXPECT_EQ(tags.count(b), 0u);
     EXPECT_EQ(tags.count(a), 2u);          // a's entries, behind the dead bound, are not touched
-    EXPECT_EQ(tags.sweep(), 1u);
+    EXPECT_EQ(tags.sweep(), 0u);           // the bound's entry erased by the erasure's call, after the walk stopped at it (DESIGN 1411)
     EXPECT_EQ(tags.size(), 2u);
     // the same walk over a's range from the front, its bound the chain's end
     for (auto [first, last] = tags.equal_range(a); first != last;) {
@@ -360,7 +351,7 @@ TEST(WeakMultimap_Tests, ErasingAnEqualRangeStopsAtItsDeadBound) {
 // rather than running on through the other objects' entries. The same
 // layout as above: b, dropped, a, a.
 TEST(WeakMultimap_Tests, AWalkOfAnEqualRangeEndsWithTheRunWhenItsBoundIsSwept) {
-    settle();
+    settle_heap();
     weak_multimap<Node, int> tags;
     tracked_ptr<Node> a, b;
     bool arranged = false;
@@ -379,7 +370,7 @@ TEST(WeakMultimap_Tests, AWalkOfAnEqualRangeEndsWithTheRunWhenItsBoundIsSwept) {
         });
     }
     ASSERT_TRUE(arranged);
-    settle();
+    settle_heap();
     auto [first, last] = tags.equal_range(b);
     EXPECT_EQ(tags.sweep(), 1u);           // the bound's entry goes
     int walked = 0;
@@ -477,7 +468,6 @@ TEST(WeakMap_Tests, AHitBuildsNoValueAndAMissBuildsItInPlace) {
     EXPECT_FALSE(added);
     EXPECT_EQ(*it, a);
 }
-
 
 // A const weak container is walked and searched as a mutable one is: the
 // iterator holds the object it stands on, the values const

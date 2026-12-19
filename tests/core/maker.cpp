@@ -3,7 +3,7 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-#include "tests/types.h"
+#include <tests/types.h>
 
 #include <array>
 #include <thread>
@@ -171,7 +171,12 @@ namespace {
                 EXPECT_TRUE(in.metadata->is_array && in.metadata->pool_allocated);
                 EXPECT_FALSE(in.metadata->is_string);
                 EXPECT_EQ(in.metadata->destroy, nullptr);
+#if !defined(SGCL_SHARED)
+                // the engine's inline function and record: in a shared build
+                // the copies of the image that made the class's record, the
+                // library's or the program's (DESIGN 580)
                 EXPECT_EQ(in.metadata->free, &detail::ObjectPoolAllocatorBase::free_pool_pages);
+#endif
                 EXPECT_NE(std::string(in.metadata->type_info.name()).find("Array"), std::string::npos);
                 EXPECT_EQ(in.metadata->child_pointers.map.size(), 0u);
                 if (!pools[c]) {
@@ -194,7 +199,9 @@ namespace {
                     EXPECT_FALSE(next.metadata->pool_allocated);
                     EXPECT_EQ(next.metadata->object_count, 1u);
                     EXPECT_EQ(next.page_count, pages);
+#if !defined(SGCL_SHARED)
                     EXPECT_EQ(next.metadata, &detail::TypeInfo<detail::Array<>>::private_metadata());
+#endif
                 }
             }
         }
@@ -231,9 +238,11 @@ TEST(Maker_Tests, EveryClassBoundaryForEveryElementSize) {
     for (auto m : pools) {
         EXPECT_NE(m, nullptr);
     }
-    EXPECT_EQ(pools[0]->type_info, typeid(detail::Array<16>));
-    EXPECT_EQ(pools[9]->type_info, typeid(detail::Array<752>));
-    EXPECT_EQ(pools[21]->type_info, typeid(detail::Array<65520>));
+    // by name: in a shared build the engine's own (hidden) Array has a
+    // typeinfo in the library's image and another in the program's (DESIGN 580)
+    EXPECT_STREQ(pools[0]->type_info.name(), typeid(detail::Array<16>).name());
+    EXPECT_STREQ(pools[9]->type_info.name(), typeid(detail::Array<752>).name());
+    EXPECT_STREQ(pools[21]->type_info.name(), typeid(detail::Array<65520>).name());
 }
 
 // Types of the race below and of nothing else: their first allocation in

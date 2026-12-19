@@ -3,7 +3,7 @@
 # sgcl::async::reset_signals
 
 ```cpp
-#include "sgcl/async/signal.h"   // or "sgcl/async.h"
+#include <sgcl/async/signal.h>   // or <sgcl/async.h>
 
 namespace sgcl::async {
     void reset_signals(std::initializer_list<int> numbers = {}) noexcept;
@@ -42,8 +42,8 @@ At the end of the program the dispositions are given back without a call.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 #include <csignal>
 
 using namespace sgcl;

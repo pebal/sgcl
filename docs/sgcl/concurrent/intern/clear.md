@@ -7,7 +7,9 @@ void clear() noexcept;
 ```
 
 Forgets every entry there is at the time of the walk, the live ones included. The objects live on where they are
-held, and the next [of](of.md) of their values makes new ones.
+held, and the next [of](of.md) of their values makes new ones. Unlike [set::clear](../set/clear.md), it leaves the
+buckets in use where they are: the pool keeps the buckets of its peak and the dummy nodes made in them
+([How it works](README.md#how-it-works)).
 
 ## Parameters
 
@@ -19,7 +21,8 @@ None.
 
 ## Complexity
 
-Linear in the number of entries.
+Linear in the number of entries and the dummy nodes of the buckets in use: one walk of the erasures from the table's
+start.
 
 ## Exceptions
 
@@ -34,9 +37,9 @@ different objects: the identity of a value holds only within what the pool remem
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

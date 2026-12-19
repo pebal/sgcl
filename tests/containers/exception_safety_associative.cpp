@@ -12,10 +12,11 @@
 // is not, and checked against what its page says in Exceptions: nothing
 // inserted and the container as it was where the page says so, else every
 // element alive accounted for and none read after its end.
-#include "tests/containers/exception_safety.h"
+#include <tests/containers/exception_safety.h>
 
 #include <algorithm>
 #include <iterator>
+#include <utility>
 
 using es::Element;
 using es::NothrowElement;
@@ -524,80 +525,33 @@ namespace {
     struct Watched {
         int id;
     };
-
-    // A function whose copy and move are the element's (they throw at
-    // their countdowns), counting its calls
-    struct OnExpire {
-        Element held{0};
-        int* calls = nullptr;
-
-        void operator()(sgcl::tracked_ptr<Watched>) const {
-            ++*calls;
-        }
-    };
-
-    struct QueueState {
-        int base = int(Element::alive);
-        sgcl::expiry_queue<Watched> q;
-        sgcl::tracked_ptr<Watched> object = sgcl::make_tracked<Watched>(1);
-        std::optional<OnExpire> f;
-        int calls = 0;
-        size_t before = 0;
-
-        QueueState() {
-            f.emplace();
-            f->calls = &calls;
-            q.watch(object, *f);
-            before = q.size();
-        }
-
-        void reset() {
-            q.clear();
-            f.reset();
-        }
-    };
 }
 
-// expiry_queue::watch: the function is made before the cell, so a copy or
-// a move of it that throws leaves the queue as it was; a drain whose
-// function throws has taken that entry out, and the next drain calls the
-// entries it had not reached
+// expiry_queue: watch() keeps no function and copies nothing, so nothing of
+// it throws; a drain whose function throws has handed that weak pointer
+// out, and the next drain hands out the ones it had not reached
 TEST(ExceptionSafety_Test, ExpiryQueue) {
-    for (bool moved : {false, true}) {
-        es::each_throw(moved ? "expiry_queue: watch(object, F&&)" : "expiry_queue: watch(object, const F&)",
-            [] { return sgcl::make_tracked<QueueState>(); },
-            [moved](QueueState& s) {
-                if (moved) {
-                    s.q.watch(s.object, std::move(*s.f));
-                } else {
-                    s.q.watch(s.object, std::as_const(*s.f));
-                }
-            },
-            [](QueueState& s, bool threw, unsigned) {
-                EXPECT_EQ(s.q.size(), threw ? s.before : s.before + 1);
-                EXPECT_EQ(int(Element::alive), s.base + int(s.q.size()) + (s.f ? 1 : 0));
-                EXPECT_EQ(s.calls, 0);
-            });
-    }
-    // a function that throws at its second call
     sgcl::expiry_queue<Watched> q;
     int calls = 0;
+    auto f = [&](const sgcl::weak_ptr<Watched>&) {
+        if (++calls == 2) {
+            throw std::runtime_error("on_expire");
+        }
+    };
+    static_assert(noexcept(q.watch(std::declval<const sgcl::tracked_ptr<Watched>&>())));
     off_frame([&] {
         for (int i = 0; i < 4; ++i) {
-            q.watch(sgcl::make_tracked<Watched>(i), [&](sgcl::tracked_ptr<Watched>) {
-                if (++calls == 2) {
-                    throw std::runtime_error("on_expire");
-                }
-            });
+            q.watch(sgcl::tracked_ptr<Watched>(sgcl::make_tracked<Watched>(i)));
         }
     });
+    collector::clear_stack();
     for (int i = 0; i < 3; ++i) {
         collector::force_collect(true);
     }
-    EXPECT_THROW(q.drain(), std::runtime_error);
+    EXPECT_THROW(q.drain(f), std::runtime_error);
     EXPECT_EQ(calls, 2);
-    EXPECT_EQ(q.size(), 2u);   // the entry that threw is gone, the two not reached stay
-    EXPECT_EQ(q.drain(), 2u);
+    EXPECT_FALSE(q.empty());   // the weak pointer whose call threw is handed out, the two not reached stay
+    EXPECT_EQ(q.drain(f), 2u);
     EXPECT_EQ(calls, 4);
     EXPECT_TRUE(q.empty());
 }

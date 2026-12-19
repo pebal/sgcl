@@ -28,8 +28,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/core/ranges.h>
+#include <sgcl/io.h>
 #include <algorithm>
 #include <ranges>
 
@@ -38,7 +39,7 @@ using namespace sgcl;
 int main() {
     range r(3, 8);
     println("{}", *r.begin());
-    println("{}", *std::ranges::max_element(range(3, 8)));  // borrowed: the iterator outlives it
+    println("{}", *ranges::max_element(range(3, 8)));  // borrowed: the iterator outlives it
 }
 ```
 

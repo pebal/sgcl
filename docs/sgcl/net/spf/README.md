@@ -3,7 +3,7 @@
 # sgcl::net::spf
 
 ```cpp
-#include "sgcl/net/spf.h"   // namespace sgcl::net::spf; or "sgcl/net/smtp.h"
+#include <sgcl/net/spf.h>   // namespace sgcl::net::spf; or <sgcl/net/smtp.h>
 ```
 
 The Sender Policy Framework (RFC 7208): whether a domain lets a host send its mail, read from the `v=spf1` TXT
@@ -23,7 +23,8 @@ twenty seconds for the whole check.
 1. A check never fails: what went wrong is its [status](status.md) — `temperror` for a DNS failure or a check past
    its time, `permerror` for a record that cannot be read, more than one record, or a limit passed.
 2. The records are asked of DNS through the module's own resolver ([dns::options](../dns-options.md) in
-   [options](options.md); its servers empty: `/etc/resolv.conf`'s), every name asked as a full name, with no cache.
+   [options](options.md); its servers empty: `/etc/resolv.conf`'s), every name asked as a full name, with no cache,
+   never of the link by multicast DNS: a name under `.local` in a sender's record is not found.
 3. The null sender (a bounce, MAIL FROM:<>) is checked as `postmaster@` its HELO name (§2.4); HELO alone is checked
    by giving the HELO name as the sender.
 
@@ -39,6 +40,7 @@ twenty seconds for the whole check.
 | Class | Header | Description |
 |---|---|---|
 | [options](options.md) | `spf.h` | the resolver, the time, the limits, the receiver's name |
+| [query](query.md) | `spf.h` | what a check is asked, by name: the client, the sender, the HELO name |
 | [result](result.md) | `spf.h` | a check's outcome: the status, the domain, the term that decided, the explanation |
 
 ## Enumerations

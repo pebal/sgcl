@@ -5,11 +5,11 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "unique_deleter.h"
+#include <sgcl/core/detail/unique_deleter.h>
 
-#include <memory>
+#include <memory>   // std::unique_ptr
 
-namespace sgcl::detail {
+namespace sgcl::inline v1::detail {
     template<class T>
     using UniquePtr = std::unique_ptr<T, UniqueDeleter>;
 }

@@ -3,10 +3,10 @@
 # sgcl::crypto::secure_zero
 
 ```cpp
-#include "sgcl/crypto/secure_zero.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/secure_zero.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto {
-    void secure_zero(const slice<byte>& bytes) noexcept;
+    void secure_zero(span<byte> bytes) noexcept;
 }
 ```
 
@@ -55,8 +55,8 @@ its bytes until the collector gives its space out again. Keep secrets in few pla
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 #include <array>
 
@@ -64,7 +64,8 @@ using namespace sgcl;
 
 int main() {
     std::array<byte, 32> key;
-    crypto::pbkdf2<crypto::sha256>::derive_to(key, "correct horse", "a salt", 1000);
+    crypto::pbkdf2<crypto::sha256>::derive_to(key, crypto::secret_text("correct horse").as_span(),
+                                              string("a salt").as_span(), 1000);
     // ... the key used ...
     crypto::secure_zero(key);
 

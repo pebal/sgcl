@@ -7,8 +7,9 @@ encoder() noexcept;                        // (1)
 encoder(const encoder& other) noexcept;    // (2)
 ```
 
-1. A encoder that holds no stream: `!h` is `true`. One with a stream is made by a codec's
-   [encoder_to](../quoted_printable/encoder_to.md).
+1. A encoder that holds no stream: `!h` is `true`; `operator bool` and `==` work on it, and every other operation
+   throws `std::logic_error` at the call, an async form before its task is made. One with a stream is made by a
+   codec's [encoder_to](../quoted_printable/encoder_to.md).
 2. A handle of the stream `other` holds: the two are one encoder.
 
 ## Parameters
@@ -28,8 +29,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

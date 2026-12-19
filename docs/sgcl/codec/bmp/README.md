@@ -3,10 +3,13 @@
 # sgcl::codec::bmp
 
 ```cpp
-#include "sgcl/codec/bmp.h"   // or "sgcl/codec.h"
+#include <sgcl/codec/bmp.h>   // or <sgcl/codec.h>
 
 namespace sgcl::codec {
-    class bmp;
+    class bmp {
+    public:
+        using families = sgcl::families<family::image_format>;
+    };
 }
 ```
 
@@ -25,7 +28,8 @@ compression, the module reads every depth and RLE.
 - **Channels of fewer than 8 bits** are widened by repeating their bits (5 bits abcde as abcdeabc), as ffmpeg and
   Chromium widen them. A palette of grays gives `gray8`.
 - **Encoding** writes `gray8` as 8 bits through a palette of the 256 grays, an image with alpha as 32 bits under a
-  V4 header with its masks, any other as 24 bits; 16-bit channels are narrowed to 8, CMYK written as RGB.
+  V4 header with its masks, any other as 24 bits; 16-bit channels are narrowed to 8, CMYK written as RGB, floats
+  through the sRGB curve.
 - **Errors are values**: an [expected](../../core/expected/README.md) with an [error](../error/README.md). JPEG and
   PNG inside a BMP are `errc::unsupported`.
 
@@ -39,9 +43,9 @@ compression, the module reads every depth and RLE.
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -65,4 +69,5 @@ Output:
 
 - [ico](../ico/README.md): icons, whose entries are BMPs or PNGs
 - [decode](../decode.md), [save](../save.md): any format, told by the signature or by the extension
+- [family::image_format](../family/image_format.md): the family it declares
 - [image](../image/README.md), [error](../error/README.md)

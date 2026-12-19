@@ -49,8 +49,8 @@ One query per server and attempt until one answers, and one more for each alias.
 The resolvers the local network designates (RFC 9462): each with its protocols and, for DNS over HTTPS, its path.
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

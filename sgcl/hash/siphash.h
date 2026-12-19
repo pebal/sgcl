@@ -5,9 +5,15 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "detail/bytes.h"
-#include "detail/wide.h"
-#include "mixin/hasher.h"
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/array.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/detail/sip_hash.h>
+#include <sgcl/core/family.h>
+#include <sgcl/hash/detail/bytes.h>
+#include <sgcl/hash/family.h>
+#include <sgcl/hash/mixin/hasher.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -22,84 +28,33 @@
 // mandatory; a program makes it once from a source of randomness and keeps
 // it secret.
 //
+// The key is a hashing key against chosen collisions (a table's flooding),
+// not a secret of the kind crypto keeps: it is held as two plain words, the
+// caller's array is left as it is, and nothing zeroes either when the
+// hasher goes, which a destructor on this hot path would cost (DESIGN 1021
+// point 5). Authentication of a message, where the key is a secret, is
+// crypto's: hmac.
+//
 // The state is four words, the key (for reset) and the bytes of a word not
 // yet complete. A message goes in as little-endian words, each through two
 // rounds (the "2"); the last word carries the length modulo 256 in its top
 // byte; four rounds (the "4") finish. The value is the 64-bit result; its
 // digest is, as every digest of the module, big-endian — the reference
 // implementation writes the same number little-endian.
-namespace sgcl::hash {
+namespace sgcl::inline v1::hash {
     namespace detail {
-        struct Sip {
-            uint64_t v0, v1, v2, v3;
-
-            SGCL_INLINE_HOT Sip(uint64_t k0, uint64_t k1) noexcept
-            : v0(k0 ^ 0x736f6d6570736575ull)   // "somepseudorandomlygeneratedbytes"
-            , v1(k1 ^ 0x646f72616e646f6dull)
-            , v2(k0 ^ 0x6c7967656e657261ull)
-            , v3(k1 ^ 0x7465646279746573ull) {
-            }
-
-            void round() noexcept {
-                v0 += v1;
-                v1 = rotate_left(v1, 13);
-                v1 ^= v0;
-                v0 = rotate_left(v0, 32);
-                v2 += v3;
-                v3 = rotate_left(v3, 16);
-                v3 ^= v2;
-                v0 += v3;
-                v3 = rotate_left(v3, 21);
-                v3 ^= v0;
-                v2 += v1;
-                v1 = rotate_left(v1, 17);
-                v1 ^= v2;
-                v2 = rotate_left(v2, 32);
-            }
-
-            SGCL_INLINE_HOT void word(uint64_t m) noexcept {
-                v3 ^= m;
-                round();
-                round();
-                v0 ^= m;
-            }
-
-            // The last word (the bytes after the whole words, the length
-            // in its top byte), then the finish
-            uint64_t finish(uint64_t last) noexcept {
-                word(last);
-                v2 ^= 0xff;
-                round();
-                round();
-                round();
-                round();
-                return v0 ^ v1 ^ v2 ^ v3;
-            }
-        };
-
-        // Up to seven bytes as the low bytes of a little-endian word
-        inline uint64_t sip_tail(const unsigned char* p, size_t n) noexcept {
-            uint64_t w = 0;
-            for (size_t i = 0; i < n; ++i) {
-                w |= uint64_t(p[i]) << (8 * i);
-            }
-            return w;
-        }
-
-        inline uint64_t siphash(const unsigned char* p, size_t n, uint64_t k0, uint64_t k1) noexcept {
-            Sip s(k0, k1);
-            const size_t whole = n & ~size_t(7);
-            for (size_t i = 0; i < whole; i += 8) {
-                s.word(load_le64(p + i));
-            }
-            return s.finish(uint64_t(n) << 56 | sip_tail(p + whole, n - whole));
-        }
+        // the primitive lies in core, below time, which keys by it too
+        // (sgcl/core/detail/sip_hash.h)
+        using sgcl::detail::Sip;
+        using sgcl::detail::sip_tail;
+        using sgcl::detail::siphash;
     }
 
     class siphash : public mixin::hasher<siphash> {
         friend class mixin::hasher<siphash>;
 
     public:
+        using families = sgcl::families<hash::family::hasher>;
         using hasher::update;
 
         static constexpr size_t digest_size = 8;
@@ -113,7 +68,7 @@ namespace sgcl::hash {
         , _state(_k0, _k1) {
         }
 
-        void update(const slice<const byte>& data) noexcept {
+        void update(span<const byte> data) noexcept {
             const unsigned char* p = detail::bytes(data.data());
             size_t n = data.size();
             _length += n;
@@ -161,9 +116,18 @@ namespace sgcl::hash {
         unsigned _filled = 0;   // how many
 
         // the one-shot form of() calls: `siphash::of(data, key)`
-        SGCL_INLINE_HOT static uint64_t _of(const slice<const byte>& data, const array<byte, 16>& key) noexcept {
+        SGCL_INLINE_HOT static uint64_t _of(span<const byte> data, const array<byte, 16>& key) noexcept {
             return detail::siphash(detail::bytes(data.data()), data.size(), detail::load_le64(detail::bytes(key.data())),
                                    detail::load_le64(detail::bytes(key.data() + 8)));
         }
     };
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::hash::siphash) == 72);
+    static_assert(alignof(sgcl::hash::siphash) == 8);
+}
+#endif
+// ABI layout end

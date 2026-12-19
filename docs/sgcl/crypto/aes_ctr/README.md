@@ -3,10 +3,13 @@
 # sgcl::crypto::aes_ctr
 
 ```cpp
-#include "sgcl/crypto/ctr.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/ctr.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto {
-    class aes_ctr;
+    class aes_ctr {
+    public:
+        using families = sgcl::families<family::stream_cipher>;
+    };
 }
 ```
 
@@ -69,9 +72,9 @@ program encrypting data takes [aes_gcm](../aes_gcm/README.md). This type is for 
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -106,4 +109,5 @@ Output:
 - [aes_gcm](../aes_gcm/README.md): the same counter mode with a tag
 - [aes](../aes/README.md): the block cipher alone
 - [chacha20](../chacha20/README.md): the other stream cipher
+- [family::stream_cipher](../family/stream_cipher.md): the stream ciphers, and a function over any of them
 - [The module](../README.md)

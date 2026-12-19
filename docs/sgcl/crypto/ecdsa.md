@@ -3,7 +3,7 @@
 # sgcl::crypto::ecdsa
 
 ```cpp
-#include "sgcl/crypto/ecdsa.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/ecdsa.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto {
     struct deterministic_t {
@@ -31,17 +31,20 @@ namespace sgcl::crypto {
 ECDSA (FIPS 186-5 §6), Go's `crypto/ecdsa`, over the NIST curves [P-256](p256.md), [P-384](p384.md) and [P-521](p521.md): a
 [private_key](p256-private_key/README.md) signs a digest, its [public_key](p256-public_key/README.md) verifies. This page is how
 signing and verifying work, on the three curves; the keys, their formats and their members are on the pages of the
-classes. The header `ecdsa.h` brings the three curves; the tag `deterministic` comes with any curve's header.
+classes. The header `ecdsa.h` brings the three curves; the tag `deterministic`, declared in `deterministic.h`, comes
+with any curve's header.
 
-Signing takes a digest the program made, not a message: [sign_digest](p256-private_key/sign_digest.md) gives the
-signature in DER, Go's `SignASN1`, and [sign_digest_raw](p256-private_key/sign_digest_raw.md) as r ‖ s;
+Signing takes a digest the program made: [sign_digest](p256-private_key/sign_digest.md) gives the signature in DER,
+Go's `SignASN1`, and [sign_digest_raw](p256-private_key/sign_digest_raw.md) as r ‖ s;
 [verify_digest](p256-public_key/verify_digest.md) and [verify_digest_raw](p256-public_key/verify_digest_raw.md) check
-them. The nonce k is RFC 6979's, hedged with random bytes as Go makes it. **The implementation has not been through
+them. A message is signed by [sign](p256-private_key/sign.md), the form of every signing key of the module
+([family::signer](family/signer.md)): `sign_digest` of the message's digest by the curve's own hash (SHA-256, SHA-384,
+SHA-512), which [verify](p256-public_key/verify.md) checks. The nonce k is RFC 6979's, hedged with random bytes as Go makes it. **The implementation has not been through
 an independent cryptographic audit.**
 
 ## Rules
 
-- **A digest, not a message**: `sign_digest(digest)` signs what the program hashed — `sha256::of(message)` for ES256,
+- **A digest, or a message by the curve's hash**: `sign_digest(digest)` signs what the program hashed — `sha256::of(message)` for ES256,
   `sha384::of(message)` for ES384, a certificate's TBS digest by the algorithm the certificate names
   ([hash_id](hash_id.md)). ECDSA takes a digest of any length of one byte or more and uses its leftmost bits, as many
   as the curve's order has (256, 384 or 521), as FIPS 186-5 §6.4.1 has it: a longer digest is cut, a shorter one is the
@@ -88,8 +91,8 @@ an independent cryptographic audit.**
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

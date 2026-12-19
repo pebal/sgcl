@@ -3,7 +3,7 @@
 # sgcl::net::amqp::find
 
 ```cpp
-optional<field> find(const table& t, const string& name);
+optional<field> find(const table& t, string_view name);
 ```
 
 The value of a name in a field table, the first when it is there more than once.
@@ -31,8 +31,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/amqp.h"
+#include <sgcl/io.h>
+#include <sgcl/net/amqp.h>
 
 using namespace sgcl;
 

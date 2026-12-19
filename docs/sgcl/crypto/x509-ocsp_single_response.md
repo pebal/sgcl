@@ -3,7 +3,7 @@
 # sgcl::crypto::x509::ocsp_single_response
 
 ```cpp
-#include "sgcl/crypto/x509_revocation.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/x509_revocation.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::x509 {
     struct ocsp_single_response {
@@ -20,7 +20,7 @@ namespace sgcl::crypto::x509 {
 }
 ```
 
-**Requires [rooted](../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::crypto::x509::ocsp_single_response` is one SingleResponse of an [OCSP response](x509-ocsp_response/README.md)
 (RFC 6960 §4.2.1): the status of one certificate, named by its CertID, and the times the status is current for. Go's
@@ -45,8 +45,8 @@ verified.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

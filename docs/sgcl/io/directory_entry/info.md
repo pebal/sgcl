@@ -30,14 +30,14 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::mkdir("logs");
-    (void)io::write_file("logs/a.log", "12345");
-    (void)io::write_file("logs/b.log", "123");
+    io::mkdir("logs");
+    io::write_file("logs/a.log", "12345");
+    io::write_file("logs/b.log", "123");
     auto entries = io::read_dir("logs");
     if (!entries) {
         return 1;

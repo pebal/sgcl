@@ -3,7 +3,7 @@
 # sgcl::net::query_params::get
 
 ```cpp
-string get(const string& name) const noexcept;
+string get(string_view name) const noexcept;
 ```
 
 The value of the first pair of the name; Go's `Values.Get`.
@@ -30,8 +30,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

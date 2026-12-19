@@ -6,7 +6,7 @@
 expected<json, io::error> call(const string& method, const json& params = json(),         // (1)
                                const call_options& o = {}) const;
 async::task<expected<json, io::error>> async_call(string method, json params = json(),    // (2)
-                                                  call_options o = {}) const noexcept;
+                                                  call_options o = {}) const;
 ```
 
 A call and its result. A refusal of the other side is its error object as an error of the category `"jsonrpc"`
@@ -34,17 +34,18 @@ A round trip.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task
+  is made.
 - (1) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- (2) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
-#include "sgcl/net/jsonrpc.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
+#include <sgcl/net/jsonrpc.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -61,7 +62,8 @@ int main() {
     net::jsonrpc::peer server = net::jsonrpc::peer::connect(accepted.wait().value(), o);
     net::jsonrpc::peer client = net::jsonrpc::peer::connect(near);
     m.add("fail", [](const encoding::json&) -> expected<encoding::json, net::jsonrpc::error> {
-        return unexpected(net::jsonrpc::error(-32001, "busy", encoding::json::object({{"retry_after", encoding::json(5)}})));
+        encoding::json data = encoding::json::object({{"retry_after", encoding::json(5)}});
+        return unexpected(net::jsonrpc::error(-32001, "busy", data));
     });
     auto r = client.call("fail");
     auto e = net::jsonrpc::error_of(r.error()).value();
@@ -77,6 +79,6 @@ Output:
 
 ## See also
 
-- [notify](notify.md)
+- [notify](../../mixin/jsonrpc_caller/notify.md)
 - [call_options](../call_options.md)
 - [peer](README.md)

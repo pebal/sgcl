@@ -3,20 +3,30 @@
 # sgcl::compress::lz4::decompress_block
 
 ```cpp
-static expected<vector<byte>, error> decompress_block(const slice<const byte>& data,                  // (1)
+static expected<vector<byte>, error> decompress_block(span<const byte> data,                     // (1)
                                                       size_t max_size) noexcept;
-static expected<vector<byte>, error> decompress_block(const slice<const byte>& data,                  // (2)
-                                                      size_t max_size, const options& o) noexcept;
+static expected<vector<byte>, error> decompress_block(span<const byte> data, size_t max_size,    // (2)
+                                                      const options& o) noexcept;
 ```
 
 Decompresses one block of the LZ4 block format, with no frame: the block carries no size, so the caller gives the
 most it may make, `max_size` (the size the caller kept beside the block, as `LZ4_decompress_safe`'s capacity), and a
-block that makes more is `errc::too_large`. The result is the bytes the block made, at most `max_size` of them; the
-memory taken is no more than a block can make, 255 bytes a byte of it, whatever `max_size` says.
+block that makes more is `errc::too_large`. The result is the bytes the block made, at most `max_size` of them. The
+room taken while it decodes is the smaller of `max_size` and 256 times the block's bytes plus 64 (no block makes
+more than 255 bytes a byte of it): a `max_size` above that is not taken.
 
 1. No dictionary.
 2. With the dictionary of the options (the only part read): its last 64 KB come before the data, as when the block
    was compressed.
+
+## How it works
+
+The block is decoded straight into that room. The vector returned keeps a capacity of at most the largest of twice its
+size, 8 times the input and 4 KiB, and up to a sixteenth more for the allocator's size classes: a room past that is
+given back at the return, by one copy of the result into a block of its size, and within it nothing is copied. So a
+`max_size` equal to the size the block makes costs no copy, and one far past it costs one copy of the result: a block of
+1 MiB of noise decoded with a `max_size` of 1 GiB, into a room of 257 MiB, keeps 1 MiB: one copy of the result in
+place of the 257 MiB room kept.
 
 ## Parameters
 
@@ -43,14 +53,14 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     string text = string("a block without a frame, ").repeat(40);
-    vector<byte> block = compress::lz4::compress_block(text);
+    vector<byte> block = compress::lz4::compress_block(text.as_span());
     println("{}", compress::lz4::decompress_block(block, 1000)->size());
     println("{}", compress::lz4::decompress_block(block, 999).error().message());
 }

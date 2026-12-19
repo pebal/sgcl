@@ -3,16 +3,14 @@
 # sgcl::encoding::quoted_printable::decode
 
 ```cpp
-expected<vector<byte>, error> decode(const string& text) const;    // (1)
-template<class T>
-expected<vector<byte>, error> decode(const T& text) const;         // (2)
+expected<vector<byte>, error> decode(string_view text) const;
 ```
 
 The bytes of a quoted-printable text: `=XX` in either case, a `=` at the end of a line (white space after it
 allowed) a soft break, the white space at the end of a line dropped, a line break kept as it came.
 
-1. A string.
-2. A literal, a character array, a `std::string_view`: read where it lies.
+The text is read where it lies, given as a [string_view](../../core/aliases.md), which every text converts to: a
+string or a piece of one, a `std::string`, a literal, a `char*` or a `const char*` up to its NUL.
 
 A strict codec refuses a `=` that is neither an escape nor a soft break; a [lenient](lenient.md) one keeps it as
 it is.
@@ -38,8 +36,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

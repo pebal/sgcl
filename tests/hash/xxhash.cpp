@@ -8,8 +8,8 @@
 // (XXH32 takes 32 bits, XXH64 64); the thresholds of the algorithm (a
 // stripe, a word, a byte after them); and, when the build found libxxhash,
 // the library asked directly over random lengths, seeds and splits.
-#include "common.h"
-#include "xxhash_vectors.h"
+#include <tests/hash/common.h>
+#include <tests/hash/xxhash_vectors.h>
 
 #if SGCL_TEST_XXHASH
 #include <xxhash.h>

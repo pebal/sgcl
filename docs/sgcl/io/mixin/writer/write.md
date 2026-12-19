@@ -1,35 +1,50 @@
 [sgcl](../../../README.md) › [io](../../README.md) › [mixin](../README.md) › [writer](README.md)
 
-# sgcl::io::mixin::writer\<Derived\>::write, async_write
+# sgcl::io::mixin::writer\<D\>::write, async_write
 
 ```cpp
-template<class D>
-expected<size_t, error> write(const D& text)                                 // (1)
-    noexcept(noexcept(io::write(std::declval<Derived&>(), text)));
-expected<size_t, error> write(byte b)                                        // (2)
-    noexcept(noexcept(io::write(std::declval<Derived&>(), b)));
-template<class D>
-async::task<expected<size_t, error>> async_write(const D& text) noexcept;    // (3)
-async::task<expected<size_t, error>> async_write(byte b) noexcept;           // (4)
+template<class T>
+expected<size_t, error> write(const T& text) const;                                       // (1)
+template<class T>
+expected<size_t, error> write(const T& text);                                             // (2)
+template<std::same_as<byte> B>
+expected<size_t, error> write(B b) const;                                                 // (3)
+template<std::same_as<byte> B>
+expected<size_t, error> write(B b);                                                       // (4)
+template<class T>
+async::task<expected<size_t, error>> async_write(const T& text) const;                    // (5)
+template<class T>
+async::task<expected<size_t, error>> async_write(const T& text);                          // (6)
+template<std::same_as<byte> B>
+async::task<expected<size_t, error>> async_write(B b) const noexcept(/* see below */);    // (7)
+template<std::same_as<byte> B>
+async::task<expected<size_t, error>> async_write(B b) noexcept(/* see below */);          // (8)
 ```
 
-Writes text or one byte to this stream, through `Derived`'s `write` of bytes: [io::write](../../write.md) over this
+Writes text or one byte to this stream, through `D`'s `write` of bytes: [io::write](../../write.md) over this
 stream.
 
-- (1, 3) `text` is a [string](../../../core/string/README.md), a text slice (`slice<const char>`, a line of a
+- (1–2, 5–6) `text` is a [string](../../../core/string/README.md), a text slice (`string_slice`, a line of a
   [buffered_reader](../../buffered_reader/README.md), a piece of a string), a literal or a character array up to its first
-  NUL and never past its end, a C string (`const char*` or `char*`, to its NUL), or a `std::string_view`, written from
-  where it lies with no string made. They take part only for text; bytes are written by `Derived`'s own
-  `write(slice<const byte>)`, beside these.
-- (2, 4) Writes the one byte `b`.
-- (1–2) Write on the calling thread.
-- (3–4) The same for a task, with `Derived`'s `async_write`; instantiated only where they are called, over a
-  `Derived` that has it. The stream is held by reference while the task runs, and the text from where it lies: a
-  string or a slice keeps its owner in the frame, a literal is static, the byte (4) is kept in the frame; a
-  `std::string_view`, a character array and a C string are the caller's to keep until the task is done.
+  NUL and never past its end, a C string (`const char*` or `char*`, to its NUL), a `std::string_view` or a
+  `std::string`, written from where it lies with no string made. They take part only for text; bytes are written by
+  `D`'s own `write(span<const byte>)`, beside these.
+- (3–4, 7–8) Write the one byte `b`; templates that take exactly a `byte`.
+- (1–4) Write on the calling thread, by a call of `D`'s own `write`, no value made: (1) and (3) on a handle, or on
+  a class whose `write` is `const`; (2) and (4) on a mutable object of any class. A `const` plain stream whose
+  `write` is not `const` has neither.
+- (5–8) The same for a task, through a value of this stream, with `D`'s `async_write`; instantiated only where
+  they are called, over a `D` that has it. A plain class is held by reference while the task runs, the caller keeps
+  it alive until the task is done; the task keeps the text for its life: a string or a text slice by its owner, a
+  literal, a character array, a C string, a `std::string_view` or a `std::string` copied into a managed object on
+  entry, before the task starts, the byte (7–8) in the frame.
+- (1–8) On an empty handle of the library (the list is on
+  [mixin::writer](README.md)): `std::logic_error` at the call, before a value or a task is made, as the class's own
+  operations throw it; (7–8) are declared noexcept for every other `D`. A [serial_port](../../serial_port/README.md)
+  of nothing fails as a closed port, `errc::closed`.
 
 A class that defines `write` hides these overloads and brings them back by
-`using mixin::writer<Derived>::write;` and `using mixin::writer<Derived>::async_write;`.
+`using mixin::writer<D>::write;` and `using mixin::writer<D>::async_write;`.
 
 ## Parameters
 
@@ -48,14 +63,17 @@ Linear in the size of the text: one write of the stream.
 
 ## Exceptions
 
-- (1–2) What `Derived`'s `write` throws; none when it is noexcept.
-- (3–4) None. What the write throws is the task's: its `co_await` rethrows it.
+- (1–8) `std::logic_error` when `D` is an empty handle of the library
+  ([mixin::writer](README.md)), at the call.
+- (1–4) What `D`'s `write` throws.
+- (5–6) What the copy of a text without an owner throws.
+- (7–8) Nothing else: what the write throws is the task's, and its `co_await` rethrows it.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -83,4 +101,4 @@ and from a task
 
 - [io::write](../../write.md): the same over any stream, bytes too
 - [copy_from](copy_from.md): everything a reader gives
-- [sgcl::io::mixin::writer\<Derived\>](README.md)
+- [sgcl::io::mixin::writer\<D\>](README.md)

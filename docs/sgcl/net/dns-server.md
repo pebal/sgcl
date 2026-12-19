@@ -3,7 +3,7 @@
 # sgcl::net::dns::server
 
 ```cpp
-#include "sgcl/net/dns.h"   // or "sgcl/net.h"
+#include <sgcl/net/dns.h>   // or <sgcl/net.h>
 
 namespace sgcl::net {
     struct dns {
@@ -32,7 +32,7 @@ namespace sgcl::net {
 }
 ```
 
-**Requires [rooted](../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::dns::server` is a server a lookup asks, one of [options](dns-options.md)`::servers`: its address with
 the transport as a scheme, and for an encrypted one the name its certificate is checked for and the keys it is
@@ -60,7 +60,7 @@ certificates hold their addresses, so a TLS server of an address is checked as o
 |---|---|
 | `address` | the server with its transport, as above: `net::errc::invalid_address` from the lookup when it is not one (a name without `tls://`, a port of 0, an `http://` URL) |
 | `name` | TLS and HTTPS: the name the server's certificate is checked for, when it is not the address's host (`"cloudflare-dns.com"` for `"tls://104.16.248.249"`); empty by default: the host of the address, an address checked as one |
-| `pins` | TLS: SPKI pins of RFC 7858 §4.2, each the base64 of the SHA-256 of a SubjectPublicKeyInfo; when there are some, the server's chain is checked against them in place of the roots, and a chain none of whose keys matches is `tls::alert::bad_certificate` (the opportunistic profile takes it anyway); a pin that is not base64 of 32 bytes is `EINVAL` from the lookup; none by default |
+| `pins` | TLS: SPKI pins of RFC 7858 §4.2, each the base64 of the SHA-256 of a SubjectPublicKeyInfo; when there are some, the server's key is checked against them instead of a chain to the roots: the leaf's, which the handshake proves the server holds, or that of a certificate of the chain built to the roots (the system's, or `roots_pem` of the [options](dns-options.md)) for the name: an intermediate or the root itself (a pinned authority outside the system's roots needs `roots_pem`); a certificate the server only sends along proves nothing and matches no pin. A server whose key matches none is `tls::alert::bad_certificate` (the opportunistic profile takes it anyway); a pin that is not base64 of 32 bytes is `EINVAL` from the lookup; none by default |
 
 ## Member functions
 
@@ -73,12 +73,12 @@ certificates hold their addresses, so a TLS server of an address is checked as o
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
-#include "sgcl/net/tls.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
+#include <sgcl/net/tls.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -98,7 +98,7 @@ async::task<> refuse(net::listener l) {
                 co_await c->async_write(q.as_slice(0, len + 2));
             }
         }
-        c->close();
+        if (auto done = c->close(); !done) println("{}", done.error().message());
     }
 }
 
@@ -119,7 +119,7 @@ int main() {
 
     o.servers[0].pins = {encoding::base64::standard.encode(crypto::sha256::of("another key"))};
     println("{}", net::dns::lookup_mx("example.com", o).error().message());
-    l.close();
+    if (auto done = l.close(); !done) println("{}", done.error().message());
     serving.wait();
 }
 ```

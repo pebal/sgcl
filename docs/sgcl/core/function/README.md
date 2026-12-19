@@ -3,7 +3,7 @@
 # sgcl::function\<R(Args...)\>
 
 ```cpp
-#include "sgcl/core/function.h"   // or "sgcl/core.h"
+#include <sgcl/core/function.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     template<class Signature>
@@ -16,7 +16,7 @@ namespace sgcl {
 }
 ```
 
-**Requires [rooted](../rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../box/README.md) outside a stack or a managed object.**
 
 `sgcl::function<R(Args...)>` is `std::function` for a closure that captures tracked pointers. `std::function` keeps
 a small closure in a buffer inside itself, where a `tracked_ptr` would share its word with the data of other
@@ -52,12 +52,12 @@ lives on the collected heap.
 
 - The closure of a `function` follows the rules of its captures where the `function` lives, as a member would.
 - A closure in a node is destroyed by an assignment, the assignment of `nullptr` or the destructor, at once, on the
-  calling thread; the objects it captured are unreferenced from then on and die with the next cycle that finds them
-  so.
+  calling thread, also when the `function` dies in a sweep, inside a managed object nobody refers to any more: there
+  on a collector thread. The objects it captured are unreferenced from then on and die with the next cycle that finds
+  them so; the node has no destructor, and the collector frees it later and runs nothing on it.
 - A closure in a node is traced: one that captures a strong pointer to the object holding the `function` is a
   cycle, collected when nothing else reaches it; one that captures a strong pointer to an object an
-  [expiry_queue](../expiry_queue/README.md) watches keeps that object alive. `expiry_queue` takes its function as a
-  `function`: an entry's function may capture the objects it works on.
+  [expiry_queue](../expiry_queue/README.md) watches keeps that object alive, and the queue never hands it out.
 - Thread safety is that of `std::function`: threads share one with the program's own synchronization
   ([The rules](../README.md#the-rules), 6).
 
@@ -115,8 +115,8 @@ for a closure in a node.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -163,7 +163,7 @@ clicked ok
 
 - [move_only_function](../move_only_function/README.md): the same storage for a callable that is not copyable
 - [any](../any/README.md): the same storage for a value
-- [expiry_queue](../expiry_queue/README.md): where a `function` runs with the object alive one last time
+- [expiry_queue](../expiry_queue/README.md): a `function` of its own for each watched object, kept by the program in a map keyed by the weak pointer, run once the object is gone
 - [thread](../thread/README.md): the callable of a thread, in a managed node as well
 - [tracked_ptr](../tracked_ptr/README.md), [weak_ptr](../weak_ptr/README.md)
 - [Pointer maps](../../../garbage_collector/overview.md#pointer-maps), [README: The rules](../README.md#the-rules)

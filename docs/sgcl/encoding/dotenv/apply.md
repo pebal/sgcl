@@ -35,8 +35,8 @@ Linear in the size of the entries.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 #include <cstdlib>
 
@@ -58,5 +58,5 @@ true
 
 ## See also
 
-- [load](load.md)
+- [load](../mixin/file_format/load.md)
 - [sgcl::encoding::dotenv](README.md)

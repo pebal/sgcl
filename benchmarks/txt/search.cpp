@@ -10,19 +10,27 @@
 // goes. Asked one call at a time it is paid again for every occurrence,
 // which makes a loop over them quadratic; asked as a range it is paid
 // once.
-//   search <oneshot|prepared|build> [op=fold|normalized|bytes|marks] [kb=64]
+//   search <oneshot|prepared|build|asked> [op=fold|normalized|bytes|marks|long] [kb=64]
 //   oneshot:  a loop over find_fold / find_normalized, the text mapped
 //             afresh on every call — the shape to measure against
 //   prepared: fold_matches / normalized_matches, the text mapped once
 //   build:    the mapping alone, to say how much of `prepared` it is
+//   asked:    a folded_text / normalized_text kept, asked contains of a
+//             pattern it does not hold (a whole scan) as a prepared
+//             searcher and as a text (the pattern mapped on the call);
+//             op=bytes: searcher::contains of the same; found = 0
 //   op=bytes: the searcher over the bytes, for scale; `build` there is
 //             the skip table
 //   op=marks: normalized, over the same words with a letter among them
 //             whose two marks are written out of canonical order
+//   op=long:  fold with a pattern of 11 code points (and an absent one of
+//             17), past the eight up to which the pattern is compared
+//             whole at every place: the failure function's path
 // Prints microseconds per pass over the whole text, and how many
 // occurrences the pass found.
-#include "benchmarks/common.h"
-#include "sgcl/sgcl.h"
+#include <benchmarks/common.h>
+#include <sgcl/core.h>
+#include <sgcl/txt.h>
 
 #include <random>
 #include <string>
@@ -50,6 +58,11 @@ namespace {
         return out;
     }
 
+    // Both ops that go through the fold search
+    bool folds(const char* op) {
+        return !std::strcmp(op, "fold") || !std::strcmp(op, "long");
+    }
+
     // Both ops that go through the normalized search
     bool normalizes(const char* op) {
         return !std::strcmp(op, "normalized") || !std::strcmp(op, "marks");
@@ -59,17 +72,31 @@ namespace {
         if (!std::strcmp(op, "fold")) {
             return "KOTA";
         }
+        if (!std::strcmp(op, "long")) {
+            return "Kota Wiadro";
+        }
         if (normalizes(op)) {
             return "café";
         }
         return "kota";
     }
 
+    // What `asked` asks, made once before the clock (on the stack of run):
+    // the texts kept and a pattern they do not hold, prepared
+    struct Asked {
+        txt::folded_text folded;
+        txt::normalized_text normalized;
+        string absent;
+        txt::fold_searcher fold;
+        txt::normalized_searcher normalized_pattern;
+        txt::searcher bytes;
+    };
+
     // One pass: how many occurrences it found, so that nothing is
     // optimized away and the count can be printed
-    size_t pass(const char* variant, const char* op, const string& text, const string& pattern) {
+    size_t pass(const char* variant, const char* op, const string& text, const string& pattern, const Asked* asked) {
         if (!std::strcmp(variant, "build")) {
-            if (!std::strcmp(op, "fold")) {
+            if (folds(op)) {
                 return txt::folded_text(text).size();
             }
             if (normalizes(op)) {
@@ -77,8 +104,18 @@ namespace {
             }
             return txt::searcher(pattern).pattern().size();
         }
+        if (!std::strcmp(variant, "asked")) {
+            const Asked& a = *asked;
+            if (folds(op)) {
+                return size_t(a.folded.contains(a.fold)) + size_t(a.folded.contains(a.absent));
+            }
+            if (normalizes(op)) {
+                return size_t(a.normalized.contains(a.normalized_pattern)) + size_t(a.normalized.contains(a.absent));
+            }
+            return size_t(a.bytes.contains(text)) + size_t(a.bytes.contains(text.as_slice()));
+        }
         if (!std::strcmp(variant, "prepared")) {
-            if (!std::strcmp(op, "fold")) {
+            if (folds(op)) {
                 return txt::fold_matches(text, pattern).count();
             }
             if (normalizes(op)) {
@@ -87,7 +124,7 @@ namespace {
             return txt::searcher(pattern).count(text);
         }
         size_t n = 0;
-        if (!std::strcmp(op, "fold")) {
+        if (folds(op)) {
             for (auto at = txt::find_fold(text, pattern); at;
                  at = txt::find_fold(text, pattern, at->pos + 1)) {
                 ++n;
@@ -111,14 +148,18 @@ namespace {
         string text(raw.data(), raw.size());
         const char* p = pattern_of(op);
         string pattern(p, std::strlen(p));
+        string absent(!std::strcmp(op, "long") ? "ZEBRA KOTA WIADRO" : "ZEBRA");
+        bool asks = !std::strcmp(variant, "asked");
+        Asked asked{asks ? txt::folded_text(text) : txt::folded_text(), asks ? txt::normalized_text(text) : txt::normalized_text(),
+                    absent, txt::fold_searcher(absent), txt::normalized_searcher(absent), txt::searcher(absent)};
         // one pass before the clock: the first case in a process reads
         // about twice high
-        found = pass(variant, op, text, pattern);
+        found = pass(variant, op, text, pattern, &asked);
         size_t passes = 0;
         auto t0 = bench::Clock::now();
         double spent = 0;
         while (spent < 2.0) {
-            found = pass(variant, op, text, pattern);
+            found = pass(variant, op, text, pattern, &asked);
             ++passes;
             spent = bench::seconds_since(t0);
         }
@@ -128,13 +169,13 @@ namespace {
 
 int main(int argc, char** argv) {
     const char* variant = argc > 1 ? argv[1] : "prepared";
-    if (!bench::has_variant(variant, {"oneshot", "prepared", "build"})) {
-        std::fprintf(stderr, "usage: search <oneshot|prepared|build> [fold|normalized|bytes|marks] [kb]\n");
+    if (!bench::has_variant(variant, {"oneshot", "prepared", "build", "asked"})) {
+        std::fprintf(stderr, "usage: search <oneshot|prepared|build|asked> [fold|normalized|bytes|marks|long] [kb]\n");
         return 2;
     }
     const char* op = argc > 2 ? argv[2] : "fold";
-    if (!bench::has_variant(op, {"fold", "normalized", "bytes", "marks"})) {
-        std::fprintf(stderr, "usage: search <oneshot|prepared|build> [fold|normalized|bytes|marks] [kb]\n");
+    if (!bench::has_variant(op, {"fold", "normalized", "bytes", "marks", "long"})) {
+        std::fprintf(stderr, "usage: search <oneshot|prepared|build|asked> [fold|normalized|bytes|marks|long] [kb]\n");
         return 2;
     }
     size_t kb = argc > 3 ? (size_t)std::atoi(argv[3]) : 64;

@@ -32,8 +32,9 @@ nodes, in linear time.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/core/ranges.h>
+#include <sgcl/io.h>
 #include <iterator>
 
 using namespace sgcl;
@@ -44,7 +45,7 @@ int main() {
 
     l.push_front(1);
     l.push_front(2);
-    println("{} {}", l.empty(), std::ranges::distance(l));
+    println("{} {}", l.empty(), ranges::distance(l));
 }
 ```
 

@@ -1,0 +1,3 @@
+XDG_MUSIC_DIR="$HOME/"
+  XDG_DESKTOP_DIR = "$HOME"
+XDG_BAD="open

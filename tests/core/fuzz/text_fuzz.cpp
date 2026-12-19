@@ -31,9 +31,11 @@
 //     and not a crash.
 // Built with libFuzzer (tests/fuzz/run.sh tests/core/fuzz/text_fuzz.cpp) or
 // replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/core/string.h"
-#include "sgcl/txt/encoding.h"
+#include <sgcl/core/string.h>
+#include <sgcl/txt/encoding.h>
+#include <tests/fuzz/input.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -109,6 +111,18 @@ namespace {
         check(utf8::count(s) == points.size());
         check(utf8::all_ascii(s) == (utf8::ascii_run(s) == s.size()));
         string text(s);
+        // the data families (DESIGN 744): a slice of the string holds its
+        // object, a string of the whole slice is the same object, the bytes
+        // are the characters, the view is the characters
+        {
+            string_slice of_text = text;
+            check(of_text.owner().get() == text.object() && of_text.size() == s.size());
+            check(string(text.as_slice()).object() == text.object());
+            slice<const byte> bytes = text;
+            check(bytes.size() == s.size() && (s.empty() || reinterpret_cast<const char*>(bytes.data()) == text.data()));
+            check(text.as_string_view() == std::string_view(s) && text.as_span().size() == s.size());
+            check(text.as_string().object() == text.object() && of_text.as_string().object() == text.object());
+        }
         // the text interface (mixin::text) on the string and on a slice of
         // the input itself, a buffer of its own size outside the managed
         // heap, where ASan sees a read past its end (a string's would not
@@ -122,11 +136,30 @@ namespace {
                 ++k;
             }
             check(k == points.size());
-            // equal_fold: a text equals itself and its own case changes; an
+            // equal_fold: a text equals itself and its own case changes —
+            // but for U+0130 and U+0131, whose simple mappings reach i and I
+            // and which the folding leaves equal to themselves alone; an
             // ill-formed byte equals only itself, so a text with one byte
             // changed into another ill-formed one is not equal
             check(t.equal_fold(s));
-            check(t.equal_fold(text.to_lower().view()) && t.equal_fold(text.to_upper().view()));
+            // per code point: İ makes the lower case unequal, ı the upper
+            // case, and the text without them equals both its case changes
+            const bool capital = std::find(points.begin(), points.end(), char32_t(0x130)) != points.end();
+            const bool dotless = std::find(points.begin(), points.end(), char32_t(0x131)) != points.end();
+            check(t.equal_fold(text.to_lower().as_string_view()) == !capital);
+            check(t.equal_fold(text.to_upper().as_string_view()) == !dotless);
+            if (capital || dotless) {
+                std::string rest;
+                for (size_t i = 0; i < s.size();) {
+                    auto [c, n] = utf8::decode(s, i);
+                    if (!((c | 1) == 0x131 && n == 2)) {
+                        rest.append(s.substr(i, n));
+                    }
+                    i += n;
+                }
+                string undotted(rest);
+                check(undotted.equal_fold(undotted.to_lower().as_string_view()) && undotted.equal_fold(undotted.to_upper().as_string_view()));
+            }
             for (size_t i = 0; i < s.size(); i += utf8::decode(s, i).second) {
                 if (utf8::decode(s, i) == pair<char32_t, size_t>(utf8::replacement, 1)) {
                     std::string other(s);
@@ -167,7 +200,8 @@ namespace {
             }
         };
         shared(text);
-        shared(slice<const char>(s.data(), s.size()));
+        const sgcl_fuzz::exact own(s);   // the input's characters in a buffer of their size, the owner of the slice (DESIGN 825, 832)
+        shared(own.chars());
         size_t k = 0;
         // split by nothing: a code point a piece, the pieces the text again
         size_t pieces = 0, covered = 0;
@@ -203,8 +237,8 @@ namespace {
         for (size_t j = 0; j < points.size(); ++j) {
             check(u32[j] == points[j]);
         }
-        check(txt::from_utf32(u32).view() == repaired);
-        check(txt::from_utf16(u16).view() == repaired);
+        check(txt::from_utf32(u32).as_string_view() == repaired);
+        check(txt::from_utf16(u16).as_string_view() == repaired);
         check(txt::to_utf16(txt::from_utf16(u16)) == u16);
     }
 
@@ -231,19 +265,24 @@ namespace {
     // those and against units with one bit of one unit flipped answers as
     // the code points do
     void utf16_case(const u16string& wide, char16_t seed) {
-        std::u32string points = points_of(wide.view());
+        std::u32string points = points_of(wide.as_string_view());
         u32string w32{std::u32string_view(points)};
+        // U+0130 and U+0131 fold to themselves alone, not to their mappings:
+        // İ makes the lower case unequal, ı the upper case, each alone
+        const bool capital = std::find(points.begin(), points.end(), char32_t(0x130)) != points.end();
+        const bool dotless = std::find(points.begin(), points.end(), char32_t(0x131)) != points.end();
         for (int upper = 0; upper < 2; ++upper) {
             u16string m = upper ? wide.to_upper() : wide.to_lower();
             u32string m32 = upper ? w32.to_upper() : w32.to_lower();
             check(m.size() == wide.size());
-            check(points_of(m.view()) == m32.view());
+            check(points_of(m.as_string_view()) == m32.as_string_view());
             check((m.object() == wide.object()) == (m32.object() == w32.object()));
-            check(wide.equal_fold(m) && m.equal_fold(wide));
+            const bool unequal = upper ? dotless : capital;
+            check(wide.equal_fold(m) == !unequal && m.equal_fold(wide) == !unequal);
             check((upper ? m.to_lower() : m.to_upper()).equal_fold(wide) == (upper ? m32.to_lower() : m32.to_upper()).equal_fold(w32));
         }
         if (!wide.empty()) {
-            std::u16string other(wide.view());
+            std::u16string other(wide.as_string_view());
             other[seed % other.size()] ^= char16_t(1u << (seed >> 12));
             u32string other32{std::u32string_view(points_of(other))};
             check(wide.equal_fold(other) == w32.equal_fold(other32));
@@ -267,8 +306,8 @@ namespace {
         }
         // the conversion reads the units from a buffer of their own size
         // (raw, which units equals), where ASan sees an overread
-        string text = txt::from_utf16(slice<const char16_t>(raw.data(), raw.size()));
-        check(utf8::valid(text.view()));
+        string text = txt::from_utf16(span<const char16_t>(raw.data(), raw.size()));
+        check(utf8::valid(text.as_string_view()));
         // the code points of the units: a surrogate pair is one, a lone
         // surrogate one; split by nothing gives them a piece each
         u16string wide{std::u16string_view(units.data(), units.size())};
@@ -279,7 +318,7 @@ namespace {
             }
         }
         check(wide.rune_count() == steps);
-        check(slice<const char16_t>(raw.data(), raw.size()).rune_count() == steps);
+        check(slice<const char16_t>(wide).rune_count() == steps);   // a slice holds its owner (DESIGN 825): the string's
         size_t pieces = 0, covered = 0;
         for (auto piece : wide.split(u"")) {
             check(piece.size() == 1 || piece.size() == 2);
@@ -304,8 +343,8 @@ namespace {
         for (auto c : raw32) {
             points.push_back(c);
         }
-        string t32 = txt::from_utf32(slice<const char32_t>(raw32.data(), raw32.size()));   // points, in a buffer of its size
-        check(utf8::valid(t32.view()));
+        string t32 = txt::from_utf32(span<const char32_t>(raw32.data(), raw32.size()));   // points, in a buffer of its size
+        check(utf8::valid(t32.as_string_view()));
         check(txt::to_utf32(t32).size() == points.size());
     }
 
@@ -313,14 +352,14 @@ namespace {
     void integer(std::string_view bytes, std::string_view text, int base) {
         T n = 0;
         std::memcpy(&n, bytes.data(), std::min(sizeof(T), bytes.size()));
-        auto back = parse<T>(to_string(n).view());
+        auto back = parse<T>(to_string(n).as_string_view());
         check(back.has_value() && *back == n);
         auto r = parse<T>(text, base);
         if (r) {
             check(!text.empty());
             if (base == 10) {
                 // what is read writes the same number
-                check(*parse<T>(to_string(*r).view()) == *r);
+                check(*parse<T>(to_string(*r).as_string_view()) == *r);
             }
         } else {
             check(r.error().offset() <= text.size());
@@ -337,7 +376,7 @@ namespace {
 }
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
-    if (size < 1 || size > 16384) {
+    if (size < 1 || size > (size_t(1) << 20)) {   // inputs up to 1 MiB (DESIGN 566 point 3: SGCL_FUZZ_MAX_LEN reaches them)
         return 0;
     }
     uint8_t mode = data[0];

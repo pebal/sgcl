@@ -3,10 +3,15 @@
 # sgcl::hash::maphash
 
 ```cpp
-#include "sgcl/hash/maphash.h"   // or "sgcl/hash.h"
+#include <sgcl/hash/maphash.h>   // or <sgcl/hash.h>
 
 namespace sgcl::hash {
-    class maphash;  // seeded once per process
+    // seeded once per process
+    class maphash
+    : public mixin::hasher<maphash> {
+    public:
+        using families = sgcl::families<hash::family::hasher>;
+    };
 }
 ```
 
@@ -81,7 +86,7 @@ key the library has no hash for — a struct of numbers and names — and for a 
 | [value](value.md) | the hash of the bytes so far |
 | [digest](digest.md) | the hash as bytes, the most significant first |
 
-#### From mixin::hasher
+#### From hash::mixin::hasher
 
 The rest of the shape every hasher shares ([mixin::hasher](../mixin/hasher/README.md)).
 
@@ -95,9 +100,9 @@ The rest of the shape every hasher shares ([mixin::hasher](../mixin/hasher/READM
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/hash.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/hash.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -147,4 +152,5 @@ true
 - [siphash](../siphash/README.md): keys from an adversary
 - [string](../../core/string/README.md): whose own hash is keyed the same way
 - [mixin::hasher](../mixin/hasher/README.md): the shape every hasher shares
+- [family::hasher](../family/hasher.md): the family it declares
 - [sgcl::hash](../README.md)

@@ -3,12 +3,14 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-#include "tests/types.h"
+#include <tests/types.h>
+#include <tests/common/eventually.h>
 
 using namespace sgcl::async;
 
 #include <atomic>
 #include <chrono>
+#include <system_error>
 #include <thread>
 #include <vector>
 
@@ -29,12 +31,6 @@ namespace {
         int value;
         inline static std::atomic<int> alive = {0};
     };
-
-    void settle() {
-        for (int i = 0; i < 3; ++i) {
-            collector::force_collect(true);
-        }
-    }
 
     // A subscriber task: every value until the close, in order, the lag summed
     struct Seen {
@@ -258,7 +254,7 @@ TEST(Broadcast_Test, ASelectCase) {
     int got = 0;
     // nothing there: the otherwise
     EXPECT_EQ(sgcl::async::select(s.on_receive([&](int v) { got = v; }), sgcl::async::otherwise([] {})).wait(), 1u);
-    b.send(5);
+    EXPECT_TRUE(b.send(5));
     EXPECT_EQ(sgcl::async::select(s.on_receive([&](int v) { got = v; }), sgcl::async::otherwise([] {})).wait(), 0u);
     EXPECT_EQ(got, 5);
     // a task waits in a select until the value comes
@@ -280,7 +276,7 @@ TEST(Broadcast_Test, ASelectCase) {
 }
 
 TEST(Broadcast_Test, ValuesHeldUntilEverySubscriberPassedThem) {
-    settle();
+    settle_heap();
     const int before = Item::alive.load();
     sgcl::async::broadcast<tracked_ptr<Item>> b(16);
     auto first = b.subscribe();
@@ -290,7 +286,7 @@ TEST(Broadcast_Test, ValuesHeldUntilEverySubscriberPassedThem) {
             b.send(make_tracked<Item>(i));
         }
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(Item::alive.load(), before + 4);   // held by the ring
     off_frame([&] {
         for (int i = 0; i < 4; ++i) {
@@ -299,18 +295,18 @@ TEST(Broadcast_Test, ValuesHeldUntilEverySubscriberPassedThem) {
             EXPECT_EQ((*v)->value, i);
         }
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(Item::alive.load(), before + 4);   // the second has not passed them
     off_frame([&] {
         EXPECT_EQ((*second.receive().wait())->value, 0);
         EXPECT_EQ((*second.receive().wait())->value, 1);
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(Item::alive.load(), before + 2);   // the two both passed: gone, though their slots are not overwritten
     off_frame([&] {
         auto dropped = std::move(second);        // a subscription dropped counts itself off what it has not passed
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(Item::alive.load(), before);
     EXPECT_EQ(b.subscribers(), 1u);
     // lapped values go when their slots are overwritten
@@ -319,14 +315,14 @@ TEST(Broadcast_Test, ValuesHeldUntilEverySubscriberPassedThem) {
             b.send(make_tracked<Item>(i));
         }
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(Item::alive.load(), before + 16);  // the ring's sixteen
     off_frame([&] {
         auto v = first.receive().wait();
         EXPECT_EQ((*v)->value, 24);
         EXPECT_EQ(first.lagged(), 24u);
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(Item::alive.load(), before + 15);
 }
 
@@ -379,7 +375,7 @@ TEST(Broadcast_Test, InsideAManagedObjectWithTaskSubscribers) {
     struct Bus {
         sgcl::async::broadcast<tracked_ptr<Item>> events{16};
     };
-    settle();
+    settle_heap();
     const int before = Item::alive.load();
     tracked_ptr bus = make_tracked<Bus>();
     std::vector<sgcl::async::task<int>> listeners;
@@ -393,9 +389,7 @@ TEST(Broadcast_Test, InsideAManagedObjectWithTaskSubscribers) {
             co_return sum;
         }(bus)));
     }
-    while (bus->events.subscribers() < 4) {
-        std::this_thread::sleep_for(1ms);
-    }
+    ASSERT_TRUE(test_wait::eventually([&] { return bus->events.subscribers() >= 4; }));   // a hang net (none before)
     off_frame([&] {
         for (int i = 1; i <= 10; ++i) {
             bus->events.send(make_tracked<Item>(i));
@@ -406,7 +400,7 @@ TEST(Broadcast_Test, InsideAManagedObjectWithTaskSubscribers) {
     for (auto& t : listeners) {
         EXPECT_EQ(t.wait(), 55);
     }
-    settle();
+    settle_heap();
     EXPECT_EQ(Item::alive.load(), before);   // every listener passed every value
     sgcl::async::scheduler::stop();
 }
@@ -471,6 +465,71 @@ TEST(Broadcast_Test, ThreeHundredTaskSubscribersWokenByOneWalk) {
     every_subscriber_every_round(300, 0, false, true, 50);
 }
 
+// Threads parked on one broadcast: the walk of a send claims them, links
+// them into a chain and wakes the heads of up to four parts of it, each
+// head the rest of its part, half of what it holds at a time (DESIGN
+// 807). Every value reaches every thread in order, and the close
+// reaches every thread parked. The sender waits for every thread's
+// acknowledgement, and now and then a while longer, so that the walks
+// find chains of many lengths (how many threads have parked is the
+// scheduler's; what is asserted holds for any).
+namespace {
+    void every_thread_every_round(int threads, int rounds) {
+        sgcl::async::broadcast<int> b(16);
+        std::atomic<int> subscribed = {0}, acked = {0}, wrong = {0}, ended = {0};
+        std::vector<std::thread> pool;
+        for (int t = 0; t < threads; ++t) {
+            pool.emplace_back([&, rounds] {
+                auto s = b.subscribe();   // on this thread's stack
+                subscribed.fetch_add(1);
+                int expected = 0;
+                while (auto v = s.receive().wait()) {
+                    if (*v != expected++ || s.lagged()) {
+                        wrong.fetch_add(1);
+                    }
+                    acked.fetch_add(1);
+                }
+                if (expected != rounds) {
+                    wrong.fetch_add(1);
+                }
+                ended.fetch_add(1);
+            });
+        }
+        while (subscribed.load() < threads) {
+            std::this_thread::yield();
+        }
+        for (int r = 0; r < rounds; ++r) {
+            b.send(r);
+            while (acked.load() < (r + 1) * threads) {
+                std::this_thread::yield();
+            }
+            if (r % 4 == 3) {
+                std::this_thread::sleep_for(1ms);   // past every thread's spin: the next walk finds them parked
+            }
+        }
+        std::this_thread::sleep_for(1ms);
+        b.close();   // the close's walk wakes the threads parked after the last value
+        for (auto& th : pool) {
+            th.join();
+        }
+        EXPECT_EQ(wrong.load(), 0);
+        EXPECT_EQ(ended.load(), threads);
+        sgcl::async::scheduler::stop();
+    }
+}
+
+TEST(Broadcast_Test, SixtyFourParkedThreadsWokenThroughTheChain) {
+    every_thread_every_round(64, 300);
+}
+
+// One, two and three threads: fewer than the walk wakes itself, each
+// woken with a part of one
+TEST(Broadcast_Test, OneTwoAndThreeParkedThreads) {
+    for (int threads = 1; threads <= 3; ++threads) {
+        every_thread_every_round(threads, 100);
+    }
+}
+
 // A frame whose header names an executor is not gathered: it goes on its
 // executor's queue at the wake, a strand's one at a time and in order,
 // an executor's to the thread that runs it; beside them the rest are
@@ -478,4 +537,103 @@ TEST(Broadcast_Test, ThreeHundredTaskSubscribersWokenByOneWalk) {
 TEST(Broadcast_Test, SubscribersOnAStrandAndAnExecutorAmongTheGathered) {
     every_subscriber_every_round(48, 16, true, true, 200);
     every_subscriber_every_round(48, 16, true, false, 200);
+}
+
+// A moved-from subscription is empty: an operation on it is the null test a
+// build with assertions keeps on the state word (tracked_ptr.h:
+// detail::nonnull, DESIGN 636 FIX 2), as operator-> had it
+TEST(Broadcast_Test, AnOperationOfAMovedFromSubscriptionAssertsInDebug) {
+#if defined(NDEBUG)
+    GTEST_SKIP() << "a Debug assertion (DESIGN 636)";
+#else
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_DEATH({
+        sgcl::async::broadcast<int> b(4);
+        auto s = b.subscribe();
+        auto t = std::move(s);
+        (void)t;
+        (void)s.closed();
+    }, "an operation of an empty handle");
+#endif
+}
+
+// The select case of a subscription is made only by on_receive (DESIGN 908):
+// its constructor from the subscription's internal round is private (RULES §4
+// "Types"), so a program cannot build one from a null round or a round of its
+// own; the case on_receive gives is moved into a select as before. On the old
+// code (a public constructor) the first assertion does not compile
+TEST(Broadcast_Test, TheReceiveCaseIsMadeOnlyByOnReceive) {
+    using Sub = broadcast<int>::subscription;
+    using Fn = void (*)();
+    static_assert(!std::is_constructible_v<Sub::receive_case<Fn>, Sub&, std::nullptr_t, Fn>);
+    using Made = decltype(std::declval<Sub&>().on_receive([](int) {}));
+    static_assert(std::is_move_constructible_v<Made>);
+    broadcast<int> b(4);
+    Sub s = b.subscribe();
+    EXPECT_TRUE(b.send(5));
+    int got = 0;
+    EXPECT_EQ(select(s.on_receive([&](int v) { got = v; })).wait(), 0u);
+    EXPECT_EQ(got, 5);
+}
+
+namespace {
+    // The workers' start refused (async::detail::scheduler_start_test_hook),
+    // as std::thread refuses one in a process at its limit of threads, and
+    // the hook cleared on every way out of the test
+    bool refuse_start(unsigned) noexcept {
+        return true;   // refused: the start throws what std::thread throws
+    }
+
+    struct ClearedStartHook {
+        ClearedStartHook() = default;
+        ClearedStartHook(const ClearedStartHook&) = delete;
+
+        ~ClearedStartHook() {
+            sgcl::async::detail::scheduler_start_test_hook.store(nullptr);
+        }
+    };
+}
+
+// DESIGN 1119: a send wakes the subscribers' tasks in a batch, then the
+// threads it claimed, then the selects waiting on the round. Where the
+// workers cannot start, the batch's hand-over throws to the sender (rule 5
+// of the module); it used to leave the walk there, and the selects (and
+// threads) after it were never woken. Now they are, and the first error is
+// rethrown: a task receiving, a task in a select, one send, one throw, both
+// run at the workers' next start
+TEST(Broadcast_Test, ASendWhereTheWorkersCannotStartWakesTheSelectsToo) {
+    ClearedStartHook cleared;
+    sgcl::async::broadcast<int> b(4);
+    std::atomic<bool> receiving = {false}, selecting = {false};
+    auto receiver = sgcl::async::spawn([](sgcl::async::broadcast<int>::subscription s, std::atomic<bool>& receiving) -> sgcl::async::task<int> {
+        receiving = true;
+        auto v = co_await s.receive();
+        co_return v ? *v : -1;
+    }(b.subscribe(), receiving));
+    auto selector = sgcl::async::spawn([](sgcl::async::broadcast<int>::subscription s, std::atomic<bool>& selecting) -> sgcl::async::task<int> {
+        int got = 0;
+        selecting = true;
+        size_t i = co_await sgcl::async::select(s.on_receive([&](int v) { got = v; }));
+        co_return i == 0 ? got : -1;
+    }(b.subscribe(), selecting));
+    ASSERT_TRUE(test_wait::eventually([&] { return receiving.load() && selecting.load(); }));
+    sgcl::async::detail::scheduler_instance().stop();   // the workers alone: both tasks suspended
+    sgcl::async::detail::scheduler_start_test_hook.store(&refuse_start);
+    int threw = 0;
+    try {
+        (void)b.send(7);
+    } catch (const std::system_error&) {
+        ++threw;
+    }
+    sgcl::async::detail::scheduler_start_test_hook.store(nullptr);
+    EXPECT_EQ(threw, 1);
+    (void)sgcl::async::scheduler::workers();
+    EXPECT_TRUE(test_wait::eventually([&] { return receiver.done() && selector.done(); })) << "the select was never woken";
+    if (receiver.done()) {
+        EXPECT_EQ(receiver.wait(), 7);
+    }
+    if (selector.done()) {
+        EXPECT_EQ(selector.wait(), 7);
+    }
+    sgcl::async::scheduler::stop();
 }

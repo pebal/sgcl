@@ -15,7 +15,9 @@ Compares two lists by their elements.
 
 Both take part only when `T` is [req::equatable](../../core/req/equatable.md). `<`, `<=`, `>`, `>=` and `<=>`
 compare the elements lexicographically, from [mixin::comparable](../../core/mixin/comparable/README.md), when `T` is
-[req::comparable](../../core/req/comparable.md).
+[req::comparable](../../core/req/comparable.md), in the element's category (`std::strong_ordering` for `int` and
+for `char`, two `char`s compared as `unsigned char`; `std::partial_ordering` for `double`; `std::weak_ordering` for
+a `T` with `<` alone); the provider's `==` yields to (1), the list's own, by overload resolution.
 
 ## Parameters
 
@@ -40,8 +42,8 @@ What the comparison of the elements throws.
 ## Example
 
 ```cpp
-#include "sgcl/immutable.h"
-#include "sgcl/io.h"
+#include <sgcl/immutable.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

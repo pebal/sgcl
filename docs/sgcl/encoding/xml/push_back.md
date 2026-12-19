@@ -7,8 +7,8 @@ xml push_back(const xml& child) const;
 ```
 
 A new version of this element with `child` added as its last child: an element, a text, a comment or an
-instruction. The node itself never changes. The new node copies the arrays of attributes and children, and shares
-the children, `child` among them: a subtree is put in many trees without a copy.
+instruction. The node itself never changes. The new node shares the array of attributes and has a new array of
+children, which shares the children, `child` among them: a subtree is put in many trees without a copy.
 
 Each call copies the array of children, so an element of n children made by n calls costs n²: an element of many
 children is made with [builder](../xml-builder/README.md).
@@ -25,7 +25,7 @@ The element with the node added.
 
 ## Complexity
 
-Linear in the number of attributes and children of the element.
+Linear in the number of children of the element.
 
 ## Exceptions
 
@@ -34,8 +34,8 @@ Linear in the number of attributes and children of the element.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

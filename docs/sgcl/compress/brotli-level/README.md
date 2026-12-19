@@ -3,7 +3,7 @@
 # sgcl::compress::brotli::level
 
 ```cpp
-#include "sgcl/compress/brotli.h"   // or "sgcl/compress.h"
+#include <sgcl/compress/brotli.h>   // or <sgcl/compress.h>
 
 namespace sgcl::compress {
     class brotli {
@@ -21,14 +21,26 @@ compress as they answer use 4 to 6). An `int` converts to it, so the options tak
 
 ## Rules
 
-- The qualities as the finders they are: 0 and 1 one table probed two positions at a time; 2 and 3 a long table and a
-  short one; 4 to 9 rows of the last positions under a hash, 4 with a greedy parse that takes the last distance again
-  a byte on before it searches, 5 to 9 with a lazy parse; from 5 the literals of a meta-block of 8 KB and more coded
-  by the context of the two bytes before them (their 64 contexts clustered into 16 trees, 64 from 7), a smaller one
-  (a flush of a live response) without, which there costs bytes and time; 10 and 11 the optimal parser over a
-  binary tree.
-- From 0 to 11 the output does not grow on text, and the time grows; the decoder's speed is about the same for every
-  quality.
+- The qualities as the finders they are, those of [zstd's levels](../zstd-level/README.md#how-it-works): 0 to 2 one
+  table of the last positions under a hash; 3 a long table and a short one; 4 to 9
+  rows of the last positions under a hash, 4 with a greedy parse that, right after a copy, takes the last distance
+  again a byte on before it searches, 5 and 6 with a lazy parse looking a byte on, 7 to 9 two; from 5 the literals of
+  a meta-block of 8 KB and more coded by the context of the two bytes before them (their 64 contexts clustered into 16
+  trees, 64 from 7), a smaller one (a flush of a live response) without, which there costs bytes and time; 10 and 11
+  the optimal parser over a binary tree, which compares a candidate on at most 1024 bytes and a walk's steps on 16 KB
+  in all; a position that is a copy of an earlier one gets no node, up to 256 after a node, by the longest match its
+  walk met: inside a run those more than 192 bytes before the end of what the walk proved, at any other distance only
+  where the match is equal on all 1024 bytes, the walk then comparing on up to 256 bytes past them; the walk keeps
+  what it proved at that distance as the run, whose bytes are not compared again and whose match a position left out
+  of the tree gets without a compare; so a walk compares at most 17.25 KB, and a run, a period or a repeated block
+  costs work linear in the input; the cap costs up to 0.02 % of the frame on source text and up to 4 % on records
+  with a padded field longer than 1 KB.
+- From 0 to 11 the output does not grow on prose and source text, and the time grows; the decoder's speed is about
+  the same for every quality. On records of one repeating shape (log lines, JSON items differing in a few digits, a
+  padded field) the order does not hold, and a low quality may give the smaller stream: on 3000 lines
+  `record <i> of the log: served` quality 1 gives fewer bytes than 6 and 11, and on 64 KB of such JSON items 5 gives
+  more than 4 (the lazy parse taking a match whose distance then changes with every record, where the greedy
+  one keeps the last distance).
 - A level is one `int`, trivially copyable.
 
 ## Member objects
@@ -60,8 +72,8 @@ compress as they answer use 4 to 6). An `int` converts to it, so the options tak
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

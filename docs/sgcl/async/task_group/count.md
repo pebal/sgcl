@@ -6,7 +6,8 @@
 size_t count() const noexcept;
 ```
 
-Returns the number of children started and not yet finished. Children finish on other threads at the same moment,
+Returns the number of children started and not yet finished, those waiting for a slot of the group's
+[limit](limit.md) included. Children finish on other threads at the same moment,
 so the count is a look, not a promise; the wait for every child is [wait, operator co_await](wait.md).
 
 ## Parameters
@@ -28,8 +29,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

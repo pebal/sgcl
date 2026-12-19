@@ -3,7 +3,7 @@
 # sgcl::generator\<T\>::iterator
 
 ```cpp
-#include "sgcl/core/generator.h"   // or "sgcl/core.h"
+#include <sgcl/core/generator.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     template<class T>
@@ -56,8 +56,8 @@ coroutine has ended, the iterator compares equal to `std::default_sentinel`.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -86,4 +86,5 @@ Output:
 ## See also
 
 - [begin](generator/begin.md), [end](generator/end.md): the iterator and the end of a generator
+- [views](views/README.md): the views a single-pass range goes through, and what each step receives
 - [generator](generator/README.md): the coroutine type

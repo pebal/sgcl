@@ -5,17 +5,37 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "array.h"
-#include "thread.h"
-#include "type_info.h"
-#include "unique_ptr.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
 
-#include <array>
+#include <sgcl/core/detail/array.h>
+#include <sgcl/core/detail/array_base.h>
+#include <sgcl/core/detail/array_metadata.h>
+#include <sgcl/core/detail/heap.h>
+#include <sgcl/core/detail/metadata.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/page.h>
+#include <sgcl/core/detail/page_info.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/detail/thread.h>
+#include <sgcl/core/detail/type_info.h>
+#include <sgcl/core/detail/types.h>
+#include <sgcl/core/detail/unique_ptr.h>
+
+#include <array>   // the buffer size classes (constexpr tables)
+#include <atomic>
 #include <bit>
+#include <cstddef>
+#include <cstring>
+#include <memory>  // std::destroy_at
+#include <new>
 #include <type_traits>
 #include <utility>
 
-namespace sgcl::detail {
+namespace sgcl::inline v1 {
+    template<class> class unique_ptr;   // unique_ptr.h: MakerBase::adopt
+}
+
+namespace sgcl::inline v1::detail {
     // The construction of managed objects (make_tracked.h): a slot from
     // the thread's allocator for the type, the object constructed in it,
     // the slot handed to a UniquePtr. Default-initialized without
@@ -53,7 +73,65 @@ namespace sgcl::detail {
             return allocator.alloc(size, init);
         }
 
+        // A new object of T constructed from the arguments in a slot of the
+        // thread's allocator for its type: the object, a root by its slot's
+        // state (UniqueLock, set by the allocator) until the caller hands
+        // it to a unique_ptr (adopt), which nothing between the two can
+        // prevent. make_tracked's body without a class of its own per type
+        // and without a std::unique_ptr carried between the two (DESIGN
+        // 572: per type they were instantiated for every make_tracked).
+        // Not marked hot: as Maker<T>::_make was, the compiler decides (it
+        // keeps the body out of line at the call sites of make_tracked).
+        template<class T, class ...A>
+        static typename TypeInfo<T>::Type* make_object(A&&... a) noexcept(nothrow_constructible<typename TypeInfo<T>::Type, A...>) {
+            using Type = typename TypeInfo<T>::Type;
+            auto& thread = current_thread();
+            SGCL_TSAN_RELEASE(thread.barrier_word);   // as a barrier's end does (types.h: BarrierRegion)
+            auto& allocator = thread.alocator<Type>();
+            auto mem = allocate(allocator, 0, _init<T>);
+            _construct_and_register<Type>(mem, std::forward<A>(a)...);
+            return (Type*)mem;
+        }
+
+        // The object made by make_object owned by a unique_ptr<T> (its
+        // constructor from a pointer is private: a friend's)
+        template<class T, class U>
+        SGCL_INLINE_HOT static unique_ptr<T> adopt(U* p) noexcept {
+            return unique_ptr<T>(p);
+        }
+
     protected:
+        // The collector may read the words of the object once the slot is
+        // published (state UniqueLock) and while it is being constructed:
+        // a word at a pointer offset of the type must be null or its final
+        // value, never a leftover of the slot's last object. A pool slot
+        // (object_pool_allocator.h) needs nothing for that: its page was
+        // zeroed when the type took it from the heap, on the allocating
+        // thread before the page was published (object_pool_allocator_base.h,
+        // _next_page: for a type whose pointer map still has an offset; a
+        // map that reads empty is never read, and never fills again), and
+        // every object of the type that died in the slot since
+        // left its pointer words null, the destructor of tracked_ptr
+        // storing a null (tracked_ptr.h) or, for a node with no destructor,
+        // the container that let it go; one word is left that is not null:
+        // the link of a forward_list's node the mutator erased, which names
+        // that slot alone (forward_list.h: _erase_one_after), so that a
+        // trace that reads it before the new node's link is written finds
+        // the node itself and nothing else; what is left at the other
+        // offsets is data of the same type, which the map's elimination
+        // classifies as it would the final value. A large object
+        // (object_allocator.h) is zeroed in the allocator's `init`, before
+        // the publication, which the release store of the state orders
+        // before the collector's reads: its page range comes from the heap
+        // as it was freed.
+        template<class T>
+        SGCL_INLINE_HOT static void _init(void* p) noexcept {
+            using Info = TypeInfo<T>;
+            if constexpr(Info::MayContainTracked && !Info::Allocator::IsPoolAllocator::value) {
+                std::memset(p, 0, sizeof(T));
+            }
+        }
+
         template<class T, class ...A>
         SGCL_INLINE_HOT static void _construct(void* p, A&&... a) {
             if constexpr(sizeof...(A)) {
@@ -134,41 +212,12 @@ namespace sgcl::detail {
         using Info = TypeInfo<T>;
         using Type = typename Info::Type;
 
-        // The collector may read the words of the object once the slot is
-        // published (state UniqueLock) and while it is being constructed:
-        // a word at a pointer offset of the type must be null or its final
-        // value, never a leftover of the slot's last object. A pool slot
-        // (object_pool_allocator.h) needs nothing for that: its page was
-        // zeroed when the type took it from the heap, on the allocating
-        // thread before the page was published (object_pool_allocator_base.h,
-        // _next_page: for a type whose pointer map still has an offset; a
-        // map that reads empty is never read, and never fills again), and
-        // every object of the type that died in the slot since
-        // left its pointer words null, the destructor of tracked_ptr
-        // storing a null (tracked_ptr.h); what is left at the other
-        // offsets is data of the same type, which the map's elimination
-        // classifies as it would the final value. A large object
-        // (object_allocator.h) is zeroed in the allocator's `init`, before
-        // the publication, which the release store of the state orders
-        // before the collector's reads: its page range comes from the heap
-        // as it was freed.
-        SGCL_INLINE_HOT static void _init(void* p) noexcept {
-            if constexpr(Info::MayContainTracked && !Info::Allocator::IsPoolAllocator::value) {
-                std::memset(p, 0, sizeof(T));
-            }
-        }
-
         // The slot from the thread's allocator, zeroed if it is a page range
         // (_init), the object constructed in it after the slot came out
         // (in state UniqueLock: the constructor's stores are barrier stores)
         template<class ...A>
         static UniquePtr<T> _make(A&&... a) noexcept(nothrow_constructible<Type, A...>) {
-            auto& thread = current_thread();
-            SGCL_TSAN_RELEASE(thread.barrier_word);   // as a barrier's end does (types.h: BarrierRegion)
-            auto& allocator = thread.alocator<Type>();
-            auto mem = allocate(allocator, 0, _init);
-            _construct_and_register<Type>(mem, std::forward<A>(a)...);
-            return UniquePtr<T>((Type*)mem);
+            return UniquePtr<T>(make_object<T>(std::forward<A>(a)...));
         }
 
         // A slot without a construction (make_tracked_data: raw storage)
@@ -176,7 +225,7 @@ namespace sgcl::detail {
             auto& thread = current_thread();
             SGCL_TSAN_RELEASE(thread.barrier_word);   // as a barrier's end does (types.h: BarrierRegion)
             auto& allocator = thread.alocator<Type>();
-            auto mem = allocate(allocator, 0, _init);
+            auto mem = allocate(allocator, 0, _init<T>);
             return UniquePtr<T>((Type*)mem);
         }
     };
@@ -307,6 +356,31 @@ namespace sgcl::detail {
         return (size_t(-1) - sizeof(ArrayBase) - (config::page_size - 1)) / object_size;
     }
 
+    // How many elements of ObjectSize bytes each class holds: the size class
+    // of a buffer is chosen by its capacity against these constants (a
+    // comparison each, no product of the capacity and the size), and the
+    // class and what it holds are then the same for every type of that
+    // size. Under the address sanitizer (os.h: SGCL_ASAN) with the redzone
+    // of 16 bytes past the elements (ArrayMaker::_make_array): the most
+    // elements whose bytes and the redzone fit the class.
+    template<size_t ObjectSize>
+    inline constexpr auto class_capacity = []() consteval {
+        std::array<size_t, buffer_classes.size()> caps{};
+        for (size_t i = 0; i < caps.size(); ++i) {
+            caps[i] = buffer_classes[i] / ObjectSize;
+        }
+        return caps;
+    }();
+
+    template<size_t ObjectSize>
+    inline constexpr auto class_capacity_redzone = []() consteval {
+        std::array<size_t, buffer_classes.size()> caps{};
+        for (size_t i = 0; i < caps.size(); ++i) {
+            caps[i] = (buffer_classes[i] - 16) / ObjectSize;   // the smallest class is 16 bytes: 0 elements and the redzone
+        }
+        return caps;
+    }();
+
     // The pools of the classes: per class its number among the allocators
     // of every thread (thread.h: pool_allocator; 0 until its first use) and
     // its Metadata, made on the first use of the class on any thread
@@ -316,8 +390,8 @@ namespace sgcl::detail {
     // counters, which it writes every cycle (memory_counters.h), they
     // shared a line with them (the classes of a page measured 4-9% slower).
     struct BufferPools {
-        alignas(config::cache_line_size) inline static constinit std::atomic<unsigned> slots[buffer_classes.size()] = {};
-        alignas(config::cache_line_size) inline static constinit std::atomic<Metadata*> metadata[buffer_classes.size()] = {};
+        alignas(config::cache_line_size) SGCL_API static constinit std::atomic<unsigned> slots[buffer_classes.size()];
+        alignas(config::cache_line_size) SGCL_API static constinit std::atomic<Metadata*> metadata[buffer_classes.size()];
     };
 
     class ArrayMaker : MakerBase {
@@ -375,28 +449,24 @@ namespace sgcl::detail {
         // elements of `object_size` bytes, what the class holds, from the
         // thread's allocator for the class; kept as _alloc's. One body for
         // every class and element type, the header's fields in registers
-        // (a Header passed by reference went through the stack). The small
-        // classes' chain calls it with constants and the compiler may
-        // inline it there (as it did the function of each class: for the
-        // smallest buffers a call costs a nanosecond more); the classes of
-        // a page call it out of line (_alloc_page_class).
-        SGCL_INLINE_HOT static void* _alloc_class(unsigned c, ArrayMetadata* metadata, size_t capacity, size_t object_size, bool zero) noexcept {
-            auto& allocator = current_thread().pool_allocator(BufferPools::slots[c], [c]() -> Metadata& {
-                return Metadata::of_pool(BufferPools::metadata[c], buffer_class_constants[c]);
-            });
-#if defined(SGCL_ASAN)
-            auto mem = allocate(allocator, 0, Header{metadata, capacity, object_size, zero, sizeof(ArrayBase) + buffer_classes[c]});
-#else
-            auto mem = allocate(allocator, 0, Header{metadata, capacity, object_size, zero});
-#endif
-            return ((Array<>*)mem)->data;
-        }
+        // (a Header passed by reference went through the stack). In the
+        // library (src/core/detail/maker.cpp), one call from the small
+        // classes' chain and from _alloc_large: inline in each step of the
+        // chain it was slower (2026-10-12, the chain on class capacities:
+        // vector<int> push_back to 64 elements 109 ns -> 101 ns, reserve
+        // of 200 ints 24.7 -> 14.8 ns, 64-byte elements 9.0 -> 7.6 ns; 2
+        // ints 7.38 -> 7.46 ns, a hash map of 64 entries 1973 -> 1976 ns).
+        SGCL_API static void* _alloc_class(unsigned c, ArrayMetadata* metadata, size_t capacity, size_t object_size, bool zero) noexcept;
 
-        // The class c of a page (found by buffer_large_class_index), one
-        // function for all of them
-        SGCL_NOINLINE static void* _alloc_page_class(unsigned c, ArrayMetadata* metadata, size_t capacity, size_t object_size, bool zero) noexcept {
-            return _alloc_class(c, metadata, capacity, object_size, zero);
-        }
+        // Past the small classes, in the library, the element's size given
+        // at run time (src/core/detail/maker.cpp): a class of a page (found
+        // by buffer_large_class_index), else a range of pages; with
+        // `whole_pages`, the range's capacity what its pages hold
+        SGCL_API SGCL_NOINLINE static void* _alloc_large(size_t capacity, size_t object_size, ArrayMetadata* metadata, bool zero, bool whole_pages) noexcept;
+
+        // A range of pages for `capacity` elements of `object_size` bytes
+        // (Array<>, the allocator of a range), in the library
+        SGCL_API SGCL_NOINLINE static void* _alloc_range(size_t capacity, size_t object_size, ArrayMetadata* metadata, bool zero) noexcept;
 
         // Zeroed when the element type may hold tracked pointers and its
         // map still has a pointer offset: a map emptied by elimination
@@ -423,12 +493,21 @@ namespace sgcl::detail {
         // onto a page more, it took 3, 5, 9 pages, and takes 2, 4, 8. The
         // others ask for what they index (a count of buckets, of blocks)
         // and would only have more slots to zero and to trace.
-        // The small classes are a chain of comparisons, one class after
-        // another from the smallest, inlined whole into the caller (for the
-        // smallest buffers, the most frequent, a call through a table of
-        // the classes cost a nanosecond more); past them the class of a
-        // page found by buffer_large_class_index (a direct call), then the
-        // range. A capacity past buffer_max_capacity ends the program, one
+        // The small classes are a chain of comparisons of the capacity with
+        // what each class holds (class_capacity, constants), one class
+        // after another from the smallest, one function per class (I); the
+        // compiler's inliner decides how much of the chain lands in the
+        // caller: clang -O3 inlines the first classes there (the smallest
+        // buffers, the most frequent: a call through a table of the classes
+        // cost a nanosecond more) and calls the rest out of line in pieces
+        // (2026-10-13: vector<int>::reserve inlines classes 0-1 and calls
+        // _make_array<4, false, 2>, which calls _make_array<4, false, 6>;
+        // the same cut for 1-, 8-, 16- and 64-byte elements). A fold into
+        // one function was measured and not taken (DESIGN 574: no form
+        // keeps this code; 0.3 % of a TU's compile time). Then one direct
+        // call of the class's allocation (_alloc_class); past them one call
+        // into the library (_alloc_large: the class of a page, then the
+        // range). A capacity past buffer_max_capacity ends the program, one
         // comparison with a constant before the chain.
 #if defined(SGCL_ASAN)
         // Under the address sanitizer (os.h: SGCL_ASAN): the buffer is the
@@ -444,15 +523,15 @@ namespace sgcl::detail {
             if (capacity > buffer_max_capacity(ObjectSize)) [[unlikely]] {
                 out_of_managed_memory();
             }
-            const size_t bytes = ObjectSize * capacity;
-            if (bytes + 16 <= buffer_classes.back()) {
+            constexpr auto& caps = class_capacity_redzone<ObjectSize>;
+            if (capacity <= caps.back()) {
                 unsigned c = 0;
-                while (buffer_classes[c] < bytes + 16) {
+                while (caps[c] < capacity) {
                     ++c;
                 }
                 return UniquePtr<void>(_alloc_class(c, metadata, capacity, ObjectSize, _zero<Zero>(metadata)));
             }
-            return UniquePtr<void>(_alloc<Array<>>(bytes + sizeof(ArrayBase) - sizeof(Array<>), Header{metadata, capacity, ObjectSize, _zero<Zero>(metadata)}));
+            return UniquePtr<void>(_alloc_range(capacity, ObjectSize, metadata, _zero<Zero>(metadata)));
         }
 #else
         template<size_t ObjectSize, bool Zero, size_t I = 0>
@@ -462,22 +541,13 @@ namespace sgcl::detail {
                     out_of_managed_memory();
                 }
             }
-            const size_t bytes = ObjectSize * capacity;
             if constexpr(I < buffer_small_classes) {
-                if (bytes <= buffer_classes[I]) {
-                    return UniquePtr<void>(_alloc_class(I, metadata, buffer_classes[I] / ObjectSize, ObjectSize, _zero<Zero>(metadata)));
+                if (capacity <= class_capacity<ObjectSize>[I]) {
+                    return UniquePtr<void>(_alloc_class(I, metadata, class_capacity<ObjectSize>[I], ObjectSize, _zero<Zero>(metadata)));
                 }
                 return _make_array<ObjectSize, Zero, I + 1>(capacity, metadata, whole_pages);
             } else {
-                if (bytes <= buffer_classes.back()) {
-                    auto c = buffer_large_class_index(bytes);
-                    return UniquePtr<void>(_alloc_page_class(unsigned(c), metadata, buffer_classes[c] / ObjectSize, ObjectSize, _zero<Zero>(metadata)));
-                }
-                if (whole_pages) {
-                    auto pages = (bytes + sizeof(ArrayBase) + config::page_size - 1) / config::page_size;
-                    capacity = (pages * config::page_size - sizeof(ArrayBase)) / ObjectSize;
-                }
-                return UniquePtr<void>(_alloc<Array<>>(ObjectSize * capacity + sizeof(ArrayBase) - sizeof(Array<>), Header{metadata, capacity, ObjectSize, _zero<Zero>(metadata)}));
+                return UniquePtr<void>(_alloc_large(capacity, ObjectSize, metadata, _zero<Zero>(metadata), whole_pages));
             }
         }
 #endif
@@ -514,4 +584,30 @@ namespace sgcl::detail {
         using Info = TypeInfo<T>;
         using Type = typename Info::Type;
     };
+
+    // The buffer of a coroutine's frame (coroutine.h: managed_frame's
+    // operator new): `words` FrameWords, zeroed, the address of the first,
+    // in the unique state (UniqueLock, a root) until a frame_ptr takes it
+    // over. A buffer as Maker<FrameWord[]> makes one (the same size classes,
+    // the same header, the same tracing), from pools of its own: the pages
+    // of frames have a destroy function, which the sweep runs for every
+    // frame it frees, as for any managed object with a destructor
+    // (src/core/detail/maker.cpp: destroy_frame). It destroys the coroutine
+    // of an unreachable frame that nothing destroyed (coroutine.h:
+    // FrameLiveWord), so that the destructors of its locals, parameters
+    // and promise run (DESIGN 597). The pages of the other buffers keep no
+    // destroy function, and their sweep costs what it did. One call into
+    // the library per frame, as the buffer's allocation of its size class
+    // was.
+    SGCL_API void* make_frame(size_t words) noexcept;
+
+    // A coroutine frame frame_ptr is given that the library did not
+    // allocate (not in the managed heap): its allocation elided by the
+    // compiler (HALO, coroutine.h: opaque_address), or a promise whose own
+    // operator new hides managed_frame's. Nothing of it can be taken over
+    // (the frame's own pointer, the collector's tracing, the sweep's
+    // destroy all assume a buffer of the heap), so the program ends: one
+    // line on stderr naming the cause, then std::terminate. Cold, out of
+    // line: frame_ptr's take-over pays one compare of the heap's range
+    [[noreturn]] SGCL_API SGCL_COLD void foreign_frame(const void* frame) noexcept;
 }

@@ -3,16 +3,10 @@
 # sgcl::txt::grapheme_count
 
 ```cpp
-#include "sgcl/txt/segment.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/segment.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
-    size_t grapheme_count(const slice<const char>& text) noexcept;     // (1)
-    size_t grapheme_count(const string& text) noexcept;                // (2)
-    template<size_t N>
-    size_t grapheme_count(const char (&text)[N]) noexcept;             // (3)
-    template<class P>
-    requires std::same_as<P, const char*> || std::same_as<P, char*>
-    size_t grapheme_count(P text) noexcept;                            // (4)
+    size_t grapheme_count(string_view text) noexcept;
 }
 ```
 
@@ -20,10 +14,10 @@ Returns the number of graphemes of the text by [UAX #29](https://www.unicode.org
 reader would count ([graphemes](graphemes/README.md)), where `size()` is bytes and `rune_count()` code points. What to count
 when a limit is a number of characters.
 
-1. Of a slice of UTF-8 bytes.
-2. Of a string.
-3. Of an array of `char`, a literal among them, read where it lies up to its first NUL or its end, never past it.
-4. Of a C text, `const char*` or `char*`, read where it lies up to its NUL.
+The text is only read, so it is taken as a [string_view](../core/aliases.md), the standard's view, and read where it
+lies, with nothing copied: a string or a piece of one, a `std::string`, a literal, a `char*` or a `const char*`,
+each up to its NUL. A null pointer and an array without a NUL are not texts here, as for `std::string_view`. A
+string or a slice passed costs no barrier at the call: its data and size are read.
 
 ## Parameters
 
@@ -46,8 +40,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

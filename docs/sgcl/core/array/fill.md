@@ -6,7 +6,7 @@
 constexpr void fill(const T& value) noexcept(std::is_nothrow_copy_assignable_v<T>);
 ```
 
-Assigns `value` to every element. It hides the `fill` of [mixin::sequence](../mixin/sequence/README.md), which takes a
+Assigns `value` to every element. It hides the `fill` of [mixin::container_ops](../mixin/container_ops/README.md), which takes a
 value of any type the elements are assignable from: the array's takes a `T`. For `array<T, 0>` it does nothing.
 
 ## Parameters
@@ -31,8 +31,8 @@ assignment threw hold `value`, the others their old values.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

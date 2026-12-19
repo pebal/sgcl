@@ -29,8 +29,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 #include <coroutine>
 #include <stdexcept>
 

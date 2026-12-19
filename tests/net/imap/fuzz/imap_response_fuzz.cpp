@@ -9,18 +9,23 @@
 // name, and the client's state updated as an untagged response updates it);
 // bit 0 set, the rest is everything a server sends to a client that
 // connects (greeting, capabilities, the answers to LOGIN, ENABLE, SELECT,
-// UID FETCH of every item, UID SEARCH, LIST, STATUS and IDLE) over a pipe in
+// UID FETCH of every item, UID SEARCH, LIST, STATUS, IDLE, UID STORE with
+// UNCHANGEDSINCE and UID COPY) over a pipe in
 // memory, the client's own commands read and dropped. What must hold:
 //   - never a crash, never a wait past the input's end: every call returns,
 //     a value or an error;
 //   - an error is of the documented kinds (the imap category, io's closed
 //     and end of stream, the system's for a pipe closed);
-//   - a fetch's messages each have a UID of the set asked.
+//   - a fetch's messages each have a UID of the set asked; a store's
+//     MODIFIED and a copy's COPYUID name at most the UIDs asked.
 // Built with libFuzzer (tests/fuzz/run.sh tests/net/imap/fuzz/imap_response_fuzz.cpp)
 // or replayed by the library's own driver.
-#include "sgcl/net/imap/imap.h"
-#include "sgcl/net/net.h"
+#include <sgcl/net/imap/imap.h>
+#include <sgcl/net/net.h>
+// the library's own states the test reads (DESIGN 571 point 2: src/, never installed)
+#include <src/net/imap/client_state.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -89,12 +94,29 @@ namespace {
                 d::parse_vanished(x, earlier, set);
             }
         } else if (!r.code.empty()) {
+            // the bound a client passes (client.cpp: the UIDs its command
+            // named, at most what the mailbox holds; one for an APPEND),
+            // here as many as the response's bytes, not the parsers'
+            // default of a million (4 MB from "1:1000000", a number a
+            // client never asks: fuzz 2026-10-15, 246 bytes made 1.36 MB)
+            const uint64_t most = s.size();
+            // a COPYUID's sets kept as ranges (DESIGN 596): as many UIDs
+            // each, at most the bound, counted on the ranges; written as
+            // text they read back the same; refused, nothing kept
             imap::copy_result c;
-            d::parse_copyuid(r.code_data, c);
-            check(c.source.size() == c.destination.size());
+            if (d::parse_copyuid(r.code_data, c, most)) {
+                uint64_t n_from = 0, n_to = 0;
+                check(d::count_numbers(c.source, n_from) && d::count_numbers(c.destination, n_to));
+                check(n_from == n_to && n_from > 0 && n_from <= most);
+                auto from = imap::sequence_set::parse(c.source.to_string());
+                auto to = imap::sequence_set::parse(c.destination.to_string());
+                check(from && *from == c.source && to && *to == c.destination);
+            } else {
+                check(c.source.empty() && c.destination.empty() && c.uid_validity == 0);
+            }
             uint32_t validity;
             vector<uint32_t> uids;
-            d::parse_appenduid(r.code_data, validity, uids);
+            check(!d::parse_appenduid(r.code_data, validity, uids, most) || uids.size() <= most);
         }
         auto impl = make_tracked<d::ClientImpl>();
         impl->has_mailbox = true;
@@ -105,9 +127,9 @@ namespace {
         (void)co_await c.async_write(string(out));
         (void)c.close_write();
         // the client's commands drained to its end
-        char buf[4096];
+        vector<byte> buf(4096);   // managed: an async read keeps its buffer (DESIGN 825)
         for (;;) {
-            auto r = co_await c.async_read(slice<byte>(reinterpret_cast<byte*>(buf), sizeof(buf)));
+            auto r = co_await c.async_read(buf.as_slice());
             if (!r || *r == 0) {
                 break;
             }
@@ -146,6 +168,55 @@ namespace {
             check(st || documented(st.error()));
             auto i = c->idle(std::chrono::milliseconds(1));
             check(i || documented(i.error()));
+            // the answers that carry sets of UIDs (MODIFIED, COPYUID):
+            // bounded by what was asked, counted before they are expanded
+            auto sm = c->store(imap::sequence_set(1, 5), imap::store_mode::add, {string("\\Seen")}, 5);
+            check(sm || documented(sm.error()));
+            if (sm) {
+                check(sm->size() <= 5);
+                for (uint32_t u : *sm) {
+                    check(u >= 1 && u <= 5);   // only UIDs the command named (fix-imap-m M3)
+                }
+            }
+            // a COPYUID's sets kept as ranges (DESIGN 596), the pairs
+            // counted on them: as many UIDs each, never more than the
+            // command can have copied, and none expanded by the client
+            auto pairs = [](const imap::copy_result& r) -> uint64_t {
+                uint64_t from = 0, to = 0;
+                if (r.source.empty() && r.destination.empty()) {
+                    return 0;
+                }
+                check(d::count_numbers(r.source, from) && d::count_numbers(r.destination, to) && from == to && from > 0);
+                return from;
+            };
+            auto cp = c->copy(imap::sequence_set(1, 5), string("Archive"));
+            check(cp || documented(cp.error()));
+            if (cp) {
+                check(pairs(*cp) <= 5);
+                // each source UID one the command named, none twice (fix-imap-m M1): at most five ranges, each
+                // within 1:5, none overlapping another
+                auto rs = cp->source.ranges();
+                check(rs.size() <= 5);
+                for (size_t i = 0; i < rs.size() && i < 5; ++i) {
+                    const auto [a, b] = rs[i];
+                    check(a >= 1 && b <= 5 && a <= b);
+                    for (size_t j = 0; j < i; ++j) {
+                        check(rs[j].second < a || rs[j].first > b);
+                    }
+                }
+            }
+            // "*" and "$": held to the mailbox (EXISTS as the copy found and
+            // left it) and the UIDs that can exist; no budget of
+            // max_literal_bytes, the sets being ranges of the line's bytes
+            for (const imap::sequence_set& uids : {imap::sequence_set::all(), imap::sequence_set::saved()}) {
+                const uint64_t before = c->mailbox().exists;
+                auto all = c->copy(uids, string("Archive"));
+                check(all || documented(all.error()));
+                if (all) {
+                    check(pairs(*all) <= std::max<uint64_t>(before, c->mailbox().exists));
+                    check(all->source.ranges().size() + all->destination.ranges().size() <= in.size());
+                }
+            }
             (void)c->close();
         } else {
             check(documented(c.error()));

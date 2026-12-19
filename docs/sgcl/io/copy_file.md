@@ -3,11 +3,11 @@
 # sgcl::io::copy_file, async_copy_file
 
 ```cpp
-#include "sgcl/io/fs.h"   // or "sgcl/io.h"
+#include <sgcl/io/fs.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
-    expected<void, error> copy_file(const string& from, const string& to) noexcept;    // (1)
-    async::task<expected<void, error>> async_copy_file(const string& from,             // (2)
+    expected<void, error> copy_file(string_view from, string_view to) noexcept;     // (1)
+    async::task<expected<void, error>> async_copy_file(const string& from,          // (2)
                                                      const string& to) noexcept;
 }
 ```
@@ -40,13 +40,13 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::write_file("settings.json", "{}");
-    (void)io::write_file("backup.json", "old");
+    io::write_file("settings.json", "{}");
+    io::write_file("backup.json", "old");
     println("{}", io::copy_file("settings.json", "backup.json").has_value());
     println("{}", io::read_text("backup.json").value_or(""));
     println("{}", io::copy_file("none.json", "x.json").error().message());

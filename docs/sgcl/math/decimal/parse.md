@@ -3,7 +3,7 @@
 # sgcl::math::decimal::parse
 
 ```cpp
-static expected<decimal, parse_error> parse(const string& text) noexcept;
+static expected<decimal, parse_error> parse(string_view text) noexcept;
 ```
 
 Reads a decimal, and nothing else:
@@ -56,8 +56,8 @@ throws `bad_expected_access<parse_error>` with the same message.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 using namespace sgcl;
 

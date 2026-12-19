@@ -3,7 +3,7 @@
 # sgcl::crypto::hash_id
 
 ```cpp
-#include "sgcl/crypto/hash_id.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/hash_id.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto {
     enum class hash_id : uint8_t {
@@ -21,8 +21,8 @@ namespace sgcl::crypto {
 
     size_t digest_size(hash_id id);
     size_t block_size(hash_id id);
-    vector<byte> digest(hash_id id, const slice<const byte>& data);
-    expected<vector<byte>, io::error> digest_file(hash_id id, const string& path);
+    vector<byte> digest(hash_id id, span<const byte> data);
+    expected<vector<byte>, io::error> digest_file(hash_id id, string_view path);
     async::task<expected<vector<byte>, io::error>> async_digest_file(hash_id id,
                                                                     const string& path) noexcept;
 }
@@ -69,15 +69,16 @@ first two.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     for (auto id : {crypto::hash_id::sha256, crypto::hash_id::sha3_256}) {
-        println("{} {}", digest_size(id), encoding::hex::encode(digest(id, "abc")));
+        println("{} {}", digest_size(id),
+                encoding::hex::encode(digest(id, string("abc").as_span())));
     }
 }
 ```

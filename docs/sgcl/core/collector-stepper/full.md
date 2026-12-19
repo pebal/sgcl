@@ -31,8 +31,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -41,7 +41,7 @@ int main() {
     s.finish_cycle();
     auto before = collector::get_statistics();
 
-    s.full(false);
+    s.full(false);   // from the next cycle on: the one finished above is over
     s.finish_cycle();
     s.finish_cycle();
     auto after = collector::get_statistics();
@@ -53,7 +53,7 @@ int main() {
 Output:
 
 ```text
-2 cycles, 1 full
+2 cycles, 0 full
 ```
 
 ## See also

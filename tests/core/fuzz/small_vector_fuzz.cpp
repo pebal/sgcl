@@ -16,7 +16,7 @@
 //
 // Built with libFuzzer (tests/fuzz/run.sh tests/core/fuzz/small_vector_fuzz.cpp)
 // or replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/core/detail/small_vector.h"
+#include <sgcl/core/detail/small_vector.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -64,7 +64,7 @@ namespace {
         void step(uint8_t what, int i, uint8_t arg) {
             int j = 1 - i;
             T x = T(arg * 131 + what);
-            switch (what % 10) {
+            switch (what % 11) {
             case 0:
             case 1:
                 v[i].push_back(x);
@@ -116,6 +116,18 @@ namespace {
                 size_t n = arg % (4 * N + 3);
                 v[i].reserve(n);
                 check(v[i].capacity() >= n);
+                break;
+            }
+            case 10: {
+                T more[2 * N + 3];
+                size_t n = arg % (2 * N + 3);
+                for (size_t k = 0; k < n; ++k) {
+                    more[k] = T(x + 3 * k);
+                }
+                size_t cap = v[i].capacity();
+                v[i].assign(more, n);
+                m[i].assign(more, more + n);
+                check(v[i].capacity() == (n > cap ? n : cap));   // the room kept, else a block of exactly n
                 break;
             }
             }

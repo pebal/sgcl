@@ -3,7 +3,7 @@
 # sgcl::codec::metadata::model
 
 ```cpp
-optional<string> model() const noexcept;
+const optional<string>& model() const noexcept;
 ```
 
 The model of the camera: EXIF's Model (0x0110), else XMP's `tiff:Model`. The text as the file writes it, its trailing spaces and NULs trimmed (cameras pad some fields, `"Canon   "`);
@@ -15,7 +15,8 @@ None.
 
 ## Return value
 
-The text, or `nullopt` when neither block has it or it is blank.
+The text the metadata keeps, or `nullopt` when neither block has it or it is blank: a reference into the metadata,
+valid while the metadata or a copy of it lives, so a program keeps the text by copying the result, which shares it.
 
 ## Complexity
 
@@ -28,8 +29,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

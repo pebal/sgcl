@@ -1,0 +1,3 @@
+$text/plain; q=0.5, text/html, text/x-dvi; q=0.8, text/x-c
+en-GB, pl;q=0.5, *;q=0.1
+gzip, deflate, br, zstd;q=0.9

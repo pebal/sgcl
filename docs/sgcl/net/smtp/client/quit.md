@@ -3,8 +3,8 @@
 # sgcl::net::smtp::client::quit, async_quit
 
 ```cpp
-expected<void, io::error> quit() const;
-async::task<expected<void, io::error>> async_quit() const noexcept;
+expected<void, io::error> quit() const;                       // (1)
+async::task<expected<void, io::error>> async_quit() const;    // (2)
 ```
 
 QUIT (not sent on a session already broken), then the connection closed. Every later call is `io::errc::closed`.
@@ -25,17 +25,18 @@ One round trip.
 
 ## Exceptions
 
-- `quit`: `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- `async_quit`: none.
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task is
+  made.
+- (1) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
-#include "sgcl/net/smtp.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
+#include <sgcl/net/smtp.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

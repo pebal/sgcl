@@ -3,16 +3,22 @@
 # sgcl::encoding::toml::operator[]
 
 ```cpp
-toml operator[](size_t index) const noexcept;                               // (1)
-toml operator[](const string& key) const noexcept;                          // (2)
-template<size_t N> toml operator[](const char (&key)[N]) const noexcept;
+toml operator[](size_t index) const noexcept;       // (1)
+toml operator[](string_view key) const noexcept;    // (2)
+template<class N>
+requires std::same_as<N, std::nullptr_t>
+toml operator[](N) const = delete;                  // (3)
 ```
 
 A value inside, a copy of the handle; an empty table when there is none (and for a value of another kind), so
 lookups chain: `t["server"]["port"]`.
 
-1. An array's element at the index; an empty table past the end.
-2. A table's value of the key; the literal's overload makes `t["key"]` unambiguous.
+1. An array's element at the index; an empty table past the end. A literal `0` is the index.
+2. A table's value of the key, given as a [string_view](../../core/aliases.md), which every text converts to: a
+   string or a piece of one, a `std::string`, a literal, a `char*` or a `const char*` up to its NUL. A value of a
+   document has no view: its text is given as its `as_string()`, `t[name.as_string()]`.
+3. Deleted: `t[nullptr]` does not compile, which would otherwise reach the key's view: the keys are text, and a null
+   pointer is none.
 
 ## Parameters
 
@@ -36,8 +42,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -57,7 +63,7 @@ path = "/a"
 path = "/b"
 )").value();
     println(config["server"]["port"].as_int(0));
-    println(config["route"][1]["path"].as_string("?"));
+    println(config["route"][1]["path"].as_string());
     println(config["missing"]["deeper"].empty());
 }
 ```

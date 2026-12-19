@@ -13,14 +13,16 @@
 //   - in DER every element is made again from its value — an INTEGER from
 //     its number, an OID from its arcs, a string from its text, a SEQUENCE
 //     from its elements, anything from its tag and content through raw —
-//     and comes out the same bytes;
+//     and comes out the same bytes (a SET in the order it came, which parse
+//     and raw take as given);
 //   - a stream of the input in pieces reads the element parse reads (the
 //     input is that one element), or, where parse refuses, refuses too or
 //     reads an element that is a prefix of the input;
 //   - a dotted OID parsed writes back as the same text, and parses again.
 // Built with libFuzzer (tests/fuzz/run.sh tests/encoding/fuzz/asn1_fuzz.cpp)
 // or replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/encoding/encoding.h"
+#include <sgcl/encoding/encoding.h>
+#include <tests/fuzz/input.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -41,9 +43,12 @@ namespace {
 
     class dribble final : public io::mixin::reader<dribble> {
     public:
+        using families = sgcl::families<io::family::reader>;
+
+    public:
         dribble(std::string s, size_t n) : _s(std::move(s)), _n(n) {}
 
-        expected<size_t, io::error> read(slice<byte> out) {
+        expected<size_t, io::error> read(span<byte> out) {
             size_t k = std::min({out.size(), _n, _s.size() - _at});
             std::memcpy(out.data(), _s.data() + _at, k);
             _at += k;
@@ -171,7 +176,7 @@ namespace {
 }
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
-    if (size < 1 || size > 65536) {
+    if (size < 1 || size > (size_t(1) << 20)) {   // inputs up to 1 MiB (DESIGN 566 point 3: SGCL_FUZZ_MAX_LEN reaches them)
         return 0;
     }
     uint8_t mode = data[0];
@@ -179,15 +184,13 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     o.ber = mode & 1;
     o.max_depth = (mode & 2) ? 8 : 512;
     size_t piece = 1 + (mode >> 2) % 9;
-    auto in = slice<const byte>(reinterpret_cast<const byte*>(data + 1), size - 1);
+    auto in = span<const byte>(reinterpret_cast<const byte*>(data + 1), size - 1);
     // first from a buffer of exactly the input's size outside the managed
     // heap, where ASan sees a read past its end
     {
-        auto* exact = static_cast<byte*>(std::malloc(in.size() ? in.size() : 1));
-        std::copy(in.begin(), in.end(), exact);
-        auto x = asn1::parse(slice<const byte>(exact, in.size()), o);
+        const sgcl_fuzz::exact exact(in.data(), in.size());   // and the owner the slice holds (DESIGN 825, 832)
+        auto x = asn1::parse(exact.bytes(), o);
         (void)x;
-        std::free(exact);
     }
     vector<byte> owned(in.begin(), in.end());
     auto e = asn1::parse(owned, o);
@@ -208,10 +211,11 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     } else if (s && !o.ber) {
         check(s->bytes().size() <= in.size() && std::memcmp(s->bytes().data(), in.data(), s->bytes().size()) == 0);
     }
-    // the input as the text of an OID
-    auto id = asn1::oid::parse(string(std::string_view(text)));
+    // the input as the text of an OID, read where it lies (DESIGN 969)
+    const std::string_view chars(reinterpret_cast<const char*>(in.data()), in.size());
+    auto id = asn1::oid::parse(chars);
     if (id) {
-        check(id->to_string() == text);
+        check(id->to_string() == chars);
         check(asn1::oid::parse(id->to_string()).value() == *id);
     }
     return 0;

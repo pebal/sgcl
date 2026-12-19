@@ -41,8 +41,8 @@ from. A walk of a hundred thousand elements costs 8.5 ns per element.
 ## Example
 
 ```cpp
-#include "sgcl/immutable.h"
-#include "sgcl/io.h"
+#include <sgcl/immutable.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

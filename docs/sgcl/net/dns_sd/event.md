@@ -3,7 +3,7 @@
 # sgcl::net::dns_sd::event
 
 ```cpp
-#include "sgcl/net/mdns.h"   // or "sgcl/net.h"
+#include <sgcl/net/mdns.h>   // or <sgcl/net.h>
 
 namespace sgcl::net::dns_sd {
     struct event {
@@ -11,12 +11,12 @@ namespace sgcl::net::dns_sd {
         string name;
         string type;
         string domain;
-        uint32_t interface = 0;
+        uint32_t interface_index = 0;
     };
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::dns_sd::event` is what a [browser](browser/README.md)'s `next` gives: an instance come (its PTR in the
 cache) or gone (its goodbye, or its record expired), with its name, type and domain as [resolve](resolve.md) takes
@@ -31,13 +31,13 @@ them, and the interface it was seen on. Of a browse of `"_services._dns-sd._udp"
 | `name` | the instance's name (`"Living Room"`) |
 | `type` | its type (`"_http._tcp"`); of a subtype's browse, the type, not the subtype |
 | `domain` | its domain, absolute (`"local."`) |
-| `interface` | the index of the interface its PTR first came on |
+| `interface_index` | the index of the interface its PTR first came on |
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

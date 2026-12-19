@@ -10,9 +10,15 @@
 // against the server when curl is on the PATH. The certificates are
 // tests/net/tls_testdata (tools/tls_testdata.sh): a test CA and a leaf for
 // localhost, 127.0.0.1 and ::1.
-#include "tests/types.h"
-#include "tests/source_root.h"
-#include "sgcl/net/http/http.h"
+#include <tests/types.h>
+#include <tests/net/helper_process.h>
+#include <tests/net/loopback_target.h>
+#include <tests/common/temp_dir.h>
+#include <tests/common/eventually.h>
+#include <tests/source_root.h>
+#include <sgcl/net/http/http.h>
+// the library's own states the test reads (DESIGN 571 point 2: src/, never installed)
+#include <src/net/connection_state.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -49,7 +55,7 @@ namespace {
 
     net::tls::config server_tls() {
         net::tls::config c;
-        c.identities = {net::tls::identity(sgcl::string(slurp(testdata("ecdsa.pem"))), sgcl::string(slurp(testdata("ecdsa.key"))))};
+        c.identities = {net::tls::identity(sgcl::string(slurp(testdata("ecdsa.pem"))), sgcl::string(slurp(testdata("ecdsa.key"))).as_span())};
         c.alpn = {sgcl::string("http/1.1")};
         return c;
     }
@@ -79,24 +85,43 @@ namespace {
     }
 
     // A server on a port of the loopback, serving on the scheduler: over
-    // TLS (tls::listen) or plain
+    // TLS (tls::listen) or plain. A client dials 127.0.0.1, the address it
+    // listens on (tests/net/loopback_target.h). With `both_loopbacks` it
+    // listens on [::1] at the same port too, for a test that dials the name
+    // "localhost", whichever address the race takes (`both` false when no
+    // port held both: the test skips)
     struct Running {
         net::http::server server;
         net::listener listener;
+        net::listener listener6;
         async::task<expected<void, io::error>> serving;
+        async::task<expected<void, io::error>> serving6;
         uint16_t port = 0;
+        bool both = false;
 
-        Running(net::http::server s, bool secure)
+        Running(net::http::server s, bool secure, bool both_loopbacks = false)
         : server(s) {
-            if (secure) {
+            if (both_loopbacks) {
+                auto pair = secure ? sgcl_test::listen_both_loopbacks([](const sgcl::string& at) { return net::tls::listen(at, server_tls()); })
+                                   : sgcl_test::listen_both_loopbacks();
+                both = pair.ok;
+                listener = pair.v4;
+                listener6 = pair.v6;
+            } else if (secure) {
                 auto l = net::tls::listen("127.0.0.1:0", server_tls());
                 EXPECT_TRUE(l.has_value());
                 listener = *l;
             } else {
                 listener = *net::tcp::listen("127.0.0.1:0");
             }
+            if (!listener) {
+                return;
+            }
             port = listener.local_endpoint().port();
             serving = async::spawn(server.async_serve(listener));
+            if (listener6) {
+                serving6 = async::spawn(server.async_serve(listener6));
+            }
         }
 
         std::string at(const std::string& host, const std::string& path, const char* scheme = "https") const {
@@ -105,7 +130,12 @@ namespace {
 
         ~Running() {
             server.close();
-            (void)serving.wait();
+            if (listener) {
+                (void)serving.wait();
+            }
+            if (listener6) {
+                (void)serving6.wait();
+            }
         }
     };
 
@@ -117,14 +147,19 @@ namespace {
 }
 
 // Our client and our server: by name and by address, several requests on
-// the pool's connection, a body larger than a record both ways
+// the pool's connection, a body larger than a record both ways. The server
+// listens on both loopbacks at one port, so that the name, whichever address
+// its race takes, and [::1] reach it, never another test's listener there
 TEST(HttpHttps_Tests, OurClientOurServer) {
-    Running r(basic(), true);
+    Running r(basic(), true, true);
+    if (!r.both) {
+        GTEST_SKIP() << "no port held on 127.0.0.1 and [::1]";
+    }
     auto c = trusting();
     for (const char* host : {"localhost", "127.0.0.1", "[::1]"}) {
         SCOPED_TRACE(host);
-        if (std::string(host) == "[::1]" && !net::tcp::connect(sgcl::string("[::1]:" + std::to_string(r.port)))) {
-            continue;   // the listener is IPv4
+        if (std::string(host) == "[::1]" && !r.listener6) {
+            continue;   // a host without an IPv6 loopback: 127.0.0.1 alone
         }
         for (int i = 0; i < 3; ++i) {
             auto res = c.get(sgcl::string(r.at(host, "/hello")));
@@ -134,10 +169,10 @@ TEST(HttpHttps_Tests, OurClientOurServer) {
         }
     }
     std::string big(200000, 'x');
-    auto echo = c.post(sgcl::string(r.at("localhost", "/echo")), "text/plain", sgcl::string(big));
+    auto echo = c.post(sgcl::string(r.at("127.0.0.1", "/echo")), "text/plain", sgcl::string(big));
     ASSERT_TRUE(echo) << text(echo.error().message());
     EXPECT_EQ(echo->text()->size(), big.size());
-    auto large = c.get(sgcl::string(r.at("localhost", "/big")));
+    auto large = c.get(sgcl::string(r.at("127.0.0.1", "/big")));
     ASSERT_TRUE(large);
     EXPECT_EQ(large->text()->size(), 300000u);
 }
@@ -148,16 +183,16 @@ TEST(HttpHttps_Tests, CertificateChecks) {
     Running r(basic(), true);
     net::http::client untrusting;
     untrusting.tls.roots = crypto::x509::certificate_pool();
-    auto a = untrusting.get(sgcl::string(r.at("localhost", "/hello")));
+    auto a = untrusting.get(sgcl::string(r.at("127.0.0.1", "/hello")));
     ASSERT_FALSE(a);
     EXPECT_EQ(net::tls::certificate_reason(a.error()), crypto::x509::reason::unknown_authority) << text(a.error().message());
     auto c = trusting();
     c.tls.server_name = sgcl::string("wrong.example");
-    auto b = c.get(sgcl::string(r.at("localhost", "/hello")));
+    auto b = c.get(sgcl::string(r.at("127.0.0.1", "/hello")));
     ASSERT_FALSE(b);
     EXPECT_EQ(net::tls::certificate_reason(b.error()), crypto::x509::reason::hostname_mismatch) << text(b.error().message());
     // plain http to a TLS listener: the handshake refused, the request fails
-    auto plain = trusting().get(sgcl::string(r.at("localhost", "/hello", "http")));
+    auto plain = trusting().get(sgcl::string(r.at("127.0.0.1", "/hello", "http")));
     EXPECT_FALSE(plain);
 }
 
@@ -165,7 +200,7 @@ TEST(HttpHttps_Tests, CertificateChecks) {
 TEST(HttpHttps_Tests, RedirectsBetweenSchemes) {
     Running secure(basic(), true);
     net::http::server p = basic();
-    std::string to_secure = secure.at("localhost", "/hello");
+    std::string to_secure = secure.at("127.0.0.1", "/hello");
     p.route("GET /secure", [to_secure](net::http::request, net::http::response_writer w) {
         w.redirect(sgcl::string(to_secure));
     });
@@ -181,7 +216,7 @@ TEST(HttpHttps_Tests, RedirectsBetweenSchemes) {
     ASSERT_TRUE(up) << text(up.error().message());
     EXPECT_EQ(*up->text(), "hello\n");
     EXPECT_EQ(up->url().scheme(), "https");
-    auto down = c.get(sgcl::string(secure2.at("localhost", "/plain")));
+    auto down = c.get(sgcl::string(secure2.at("127.0.0.1", "/plain")));
     ASSERT_TRUE(down) << text(down.error().message());
     EXPECT_EQ(*down->text(), "hello\n");
     EXPECT_EQ(down->url().scheme(), "http");
@@ -190,16 +225,10 @@ TEST(HttpHttps_Tests, RedirectsBetweenSchemes) {
 namespace {
     const std::string& peer() {
         static std::string path = [] {
-            if (std::system("command -v go > /dev/null 2>&1") != 0) {
+            if (!test_helpers::have_tool("go")) {
                 return std::string();
             }
-            auto src = source_root() / "tests/net/http/go_peer/main.go";
-            auto out = std::filesystem::temp_directory_path() / "sgcl_http_go_peer_tls";
-            std::string cmd = "go build -o '" + out.string() + "' '" + src.string() + "' 2>&1";
-            if (std::system(cmd.c_str()) != 0) {
-                return std::string();
-            }
-            return out.string();
+            return test_helpers::go_helper("tests/net/http/go_peer/main.go", "sgcl_http_go_peer_tls");
         }();
         return path;
     }
@@ -210,13 +239,11 @@ TEST(HttpHttps_Tests, OurClientAgainstGosTlsServer) {
     if (peer().empty()) {
         GTEST_SKIP() << "no go to build the peer with";
     }
-    FILE* p = popen(("'" + peer() + "' server '" + testdata("ecdsa.pem") + "' '" + testdata("ecdsa.key") + "'").c_str(), "r");
+    test_helpers::helper_process p("'" + peer() + "' server '" + testdata("ecdsa.pem") + "' '" + testdata("ecdsa.key") + "'", test_helpers::ServeCap);   // stopped on every way out
     ASSERT_TRUE(p);
-    char line[64] = {};
-    ASSERT_TRUE(fgets(line, sizeof(line), p));
-    int port = std::atoi(line + 5);
-    ASSERT_GT(port, 0);
-    std::string base = "https://localhost:" + std::to_string(port);
+    const int port = p.read_port();
+    ASSERT_GT(port, 0) << p.note();
+    std::string base(sgcl_test::loopback_url("https", port).as_string_view());
     auto c = trusting();
     auto hello = c.get(sgcl::string(base + "/hello"));
     ASSERT_TRUE(hello) << text(hello.error().message());
@@ -236,7 +263,6 @@ TEST(HttpHttps_Tests, OurClientAgainstGosTlsServer) {
     ASSERT_TRUE(conns);
     EXPECT_EQ(*conns->text(), "1");   // one TLS connection, from the pool each time
     (void)c.get(sgcl::string(base + "/quit"));
-    pclose(p);
 }
 
 // Our client against Go's net/http over TLS 1.2 alone (a server without
@@ -247,13 +273,11 @@ TEST(HttpHttps_Tests, OurClientAgainstGosTls12Server) {
     if (peer().empty()) {
         GTEST_SKIP() << "no go to build the peer with";
     }
-    FILE* p = popen(("GO_PEER_TLS12=1 '" + peer() + "' server '" + testdata("ecdsa.pem") + "' '" + testdata("ecdsa.key") + "'").c_str(), "r");
+    test_helpers::helper_process p("env GO_PEER_TLS12=1 '" + peer() + "' server '" + testdata("ecdsa.pem") + "' '" + testdata("ecdsa.key") + "'", test_helpers::ServeCap);   // env execs the peer: the pid stays
     ASSERT_TRUE(p);
-    char line[64] = {};
-    ASSERT_TRUE(fgets(line, sizeof(line), p));
-    int port = std::atoi(line + 5);
-    ASSERT_GT(port, 0);
-    std::string base = "https://localhost:" + std::to_string(port);
+    const int port = p.read_port();
+    ASSERT_GT(port, 0) << p.note();
+    std::string base(sgcl_test::loopback_url("https", port).as_string_view());
     for (bool http2 : {true, false}) {
         SCOPED_TRACE(http2);
         auto c = trusting();
@@ -287,35 +311,20 @@ TEST(HttpHttps_Tests, OurClientAgainstGosTls12Server) {
     ASSERT_FALSE(refused);
     EXPECT_NE(text(refused.error().message()).find("protocol version"), std::string::npos) << text(refused.error().message());
     (void)trusting().get(sgcl::string(base + "/quit"));
-    pclose(p);
 }
 
 // curl against our server, when curl is on the PATH
 TEST(HttpHttps_Tests, CurlAgainstOurServer) {
-    if (std::system("command -v curl > /dev/null 2>&1") != 0) {
+    if (!test_helpers::have_tool("curl")) {
         GTEST_SKIP() << "no curl on the PATH";
     }
     Running r(basic(), true);
-    std::string cmd = "curl -s --max-time 10 --cacert '" + testdata("ca.pem") + "' " + r.at("localhost", "/hello") + " 2>&1";
-    std::string out;
-    FILE* p = popen(cmd.c_str(), "r");
-    ASSERT_TRUE(p);
-    char buf[4096];
-    size_t n;
-    while ((n = fread(buf, 1, sizeof(buf), p)) > 0) {
-        out.append(buf, n);
-    }
-    pclose(p);
-    EXPECT_EQ(out, "hello\n");
-    std::string post = "curl -s --max-time 10 --cacert '" + testdata("ca.pem") + "' --data-binary 'posted by curl' " + r.at("127.0.0.1", "/echo") + " 2>&1";
-    out.clear();
-    p = popen(post.c_str(), "r");
-    ASSERT_TRUE(p);
-    while ((n = fread(buf, 1, sizeof(buf), p)) > 0) {
-        out.append(buf, n);
-    }
-    pclose(p);
-    EXPECT_EQ(out, "posted by curl");
+    std::string cmd = "curl -s --max-time 30 --cacert '" + testdata("ca.pem") + "'" + sgcl_test::curl_by_name("https", "localhost", r.port, "/hello") + "2>&1";
+    // curl's own --max-time 30 ends a query; the query's cap
+    // (tests/net/capped_starts.h) is the net behind it, over its group
+    EXPECT_EQ(test_helpers::output_of(cmd), "hello\n");
+    std::string post = "curl -s --max-time 30 --cacert '" + testdata("ca.pem") + "' --data-binary 'posted by curl' " + r.at("127.0.0.1", "/echo") + " 2>&1";
+    EXPECT_EQ(test_helpers::output_of(post), "posted by curl");
 }
 
 // A head larger than the TLS layer's small record block (4 KB): its
@@ -327,19 +336,23 @@ TEST(HttpHttps_Tests, CurlAgainstOurServer) {
 // the HTTP/2 reader, which reads so too)
 TEST(HttpHttps_Tests, HeadLargerThanASmallRecordBlock) {
     auto s = basic();
-    s.read_header_timeout = std::chrono::seconds(5);
+    // a wait after a partial read waits for nothing until read_header_timeout:
+    // 30 s, a net that the answer's time stays under (it was 5 s, the
+    // answer's time checked under 2 s: RULES, tests under load); the
+    // 200 and its body tell the head read whole from a head timed out
+    s.read_header_timeout = std::chrono::seconds(30);
     Running r(s, true);
     auto c = trusting();
     for (size_t size : {3000u, 6000u, 12000u, 16000u}) {
         SCOPED_TRACE(size);
-        net::http::request req("GET", sgcl::string(r.at("localhost", "/hello")));
+        net::http::request req("GET", sgcl::string(r.at("127.0.0.1", "/hello")));
         req.set_header("X-Big", sgcl::string(std::string(size, 'v')));
         auto began = std::chrono::steady_clock::now();
         auto res = c.send(req);
         ASSERT_TRUE(res) << text(res.error().message());
         EXPECT_EQ(res->status(), 200);
         EXPECT_EQ(*res->text(), "hello\n");
-        EXPECT_LT(std::chrono::steady_clock::now() - began, std::chrono::seconds(2));
+        EXPECT_LT(std::chrono::steady_clock::now() - began, std::chrono::seconds(30));
     }
 }
 
@@ -361,7 +374,7 @@ TEST(HttpHttps_Tests, ABodysBlocksGoOutAsTheyAre) {
     auto serving = [&] {   // a server of its own for each run (the one before closed)
         net::http::server s;
         s.route("GET /size", [&](net::http::request req, net::http::response_writer w) {
-            size_t n = std::strtoull(std::string(req.url().query().view()).c_str(), nullptr, 10);
+            size_t n = std::strtoull(std::string(req.url().query().as_string_view()).c_str(), nullptr, 10);
             w.write(sgcl::string(pattern(n)));
         });
         return s;
@@ -377,7 +390,7 @@ TEST(HttpHttps_Tests, ABodysBlocksGoOutAsTheyAre) {
             auto body = res->text();
             ASSERT_TRUE(body);
             EXPECT_EQ(body->size(), n);
-            EXPECT_TRUE(body->view() == pattern(n)) << n;
+            EXPECT_TRUE(body->as_string_view() == pattern(n)) << n;
         }
         std::vector<std::thread> clients;
         std::atomic<int> good = 0;
@@ -390,7 +403,7 @@ TEST(HttpHttps_Tests, ABodysBlocksGoOutAsTheyAre) {
                         continue;
                     }
                     auto body = res->text();   // read once: the body is the response's
-                    if (body && body->view() == pattern(3 << 20)) {
+                    if (body && body->as_string_view() == pattern(3 << 20)) {
                         ++good;
                     }
                 }
@@ -409,7 +422,7 @@ TEST(HttpHttps_Tests, ABodysBlocksGoOutAsTheyAre) {
 // before or after it, or over HTTP/2 (h2c), its bytes are taken into the
 // body as written ones. A file larger than the socket's buffers
 TEST(HttpHttps_Tests, AFileWrittenAsTheBody) {
-    const std::string path = (std::filesystem::temp_directory_path() / ("sgcl_http_file_" + std::to_string(::getpid()))).string();
+    const std::string path = (sgcl_test::temp_root() / ("sgcl_http_file_" + std::to_string(::getpid()))).string();
     std::string content(5 << 20, '\0');
     for (size_t i = 0; i < content.size(); ++i) {
         content[i] = char('a' + (i * 13 + i / 4093) % 26);
@@ -427,7 +440,7 @@ TEST(HttpHttps_Tests, AFileWrittenAsTheBody) {
                 w.error(net::http::status::internal_server_error);
                 return;
             }
-            (void)f->seek(int64_t(std::strtoull(std::string(req.url().query().view()).c_str(), nullptr, 10)));
+            (void)f->seek(int64_t(std::strtoull(std::string(req.url().query().as_string_view()).c_str(), nullptr, 10)));
             w.set_header("Content-Type", "application/octet-stream");
             w.write(*f);
         });
@@ -437,7 +450,9 @@ TEST(HttpHttps_Tests, AFileWrittenAsTheBody) {
                 w.error(net::http::status::internal_server_error);
                 return;
             }
-            w.write("<").write(*f).write(">");
+            (void)w.write("<");
+            (void)w.write(*f);
+            (void)w.write(">");
         });
         return s;
     };
@@ -450,18 +465,18 @@ TEST(HttpHttps_Tests, AFileWrittenAsTheBody) {
             auto res = c.get(sgcl::string(r.at("127.0.0.1", "/file?" + std::to_string(off), scheme)));
             ASSERT_TRUE(res) << text(res.error().message());
             EXPECT_EQ(res->status(), 200);
-            EXPECT_EQ(std::string(res->header("Content-Length").view()), std::to_string(content.size() - off));
+            EXPECT_EQ(std::string(res->header("Content-Length").as_string_view()), std::to_string(content.size() - off));
             EXPECT_EQ(res->header("Content-Type"), "application/octet-stream");
             auto body = res->text();
             ASSERT_TRUE(body);
             ASSERT_EQ(body->size(), content.size() - off) << off;
-            EXPECT_TRUE(body->view() == std::string_view(content).substr(off)) << off;
+            EXPECT_TRUE(body->as_string_view() == std::string_view(content).substr(off)) << off;
         }
         auto mixed = c.get(sgcl::string(r.at("127.0.0.1", "/mixed", scheme)));
         ASSERT_TRUE(mixed) << text(mixed.error().message());
         auto body = mixed->text();
         ASSERT_TRUE(body);
-        EXPECT_TRUE(body->view() == "<" + content + ">");
+        EXPECT_TRUE(body->as_string_view() == "<" + content + ">");
         if (!secure) {
             net::http::client h2;
             h2.h2c = true;
@@ -470,7 +485,7 @@ TEST(HttpHttps_Tests, AFileWrittenAsTheBody) {
             EXPECT_EQ(res->proto(), "HTTP/2.0");
             auto b = res->text();
             ASSERT_TRUE(b);
-            EXPECT_TRUE(b->view() == std::string_view(content).substr(7));
+            EXPECT_TRUE(b->as_string_view() == std::string_view(content).substr(7));
             h2.close_idle_connections();   // GOAWAY: the server's end closes now, not when the client's is collected
         }
         c.close_idle_connections();   // the kept connections closed: no server connection outlives the test
@@ -570,13 +585,13 @@ TEST(HttpHttps_Tests, FlushedPiecesUnderPartialWrites) {
                 ASSERT_TRUE(t) << text(t.error().message());
                 c = *t;
             }
-            c.set_read_deadline(std::chrono::steady_clock::now() + 20s);   // a response that never ends fails, not hangs
+            c.set_read_deadline(std::chrono::steady_clock::now() + 30s);   // a response that never ends fails, not hangs (a net, RULES, tests under load)
             ASSERT_TRUE(c.write(sgcl::string(std::string("GET ") + path + " HTTP/1.1\r\nHost: localhost\r\n\r\n")));
             std::string got;
             std::array<std::byte, 4096> piece;
             size_t since = 0;
             for (;;) {
-                auto n = c.read(slice<byte>(piece.data(), piece.size()));
+                auto n = c.read(span<byte>(piece.data(), piece.size()));
                 if (!n || *n == 0) {
                     break;
                 }
@@ -644,7 +659,7 @@ TEST(HttpHttps_Tests, RequestBodiesUnderPartialWrites) {
         net::http::server s;
         s.max_body_bytes = 16 << 20;
         s.route("POST /check", [](net::http::request r, net::http::response_writer w) -> async::task<> {
-            std::string q(r.url().query().view());
+            std::string q(r.url().query().as_string_view());
             const size_t n = std::strtoull(q.c_str(), nullptr, 10);
             const unsigned seed = unsigned(std::strtoul(q.c_str() + q.find('.') + 1, nullptr, 10));
             auto body = r.body();
@@ -673,7 +688,7 @@ TEST(HttpHttps_Tests, RequestBodiesUnderPartialWrites) {
         const char* scheme = secure ? "https" : "http";
         auto c = trusting();
         auto url = [&](size_t n, unsigned seed) {
-            return sgcl::string(r.at("localhost", "/check?" + std::to_string(n) + "." + std::to_string(seed), scheme));
+            return sgcl::string(r.at("127.0.0.1", "/check?" + std::to_string(n) + "." + std::to_string(seed), scheme));
         };
         auto check = [&](const net::http::request& req, const char* what) {
             SCOPED_TRACE(what);
@@ -728,7 +743,8 @@ TEST(HttpHttps_Tests, APooledConnectionTheServerClosedIsDialedAgain) {
     net::listener listener = *l;
     const uint16_t port = listener.local_endpoint().port();
     std::atomic<int> accepted{0};
-    std::thread serving([&listener, &accepted] {   // the handle stays on this stack: a thread's closure is not managed memory
+    std::atomic<int> closed{0};   // the connections the server closed
+    std::thread serving([&listener, &accepted, &closed] {   // the handle stays on this stack: a thread's closure is not managed memory
         for (;;) {
             auto c = listener.accept();
             if (!c) {
@@ -751,30 +767,88 @@ TEST(HttpHttps_Tests, APooledConnectionTheServerClosedIsDialedAgain) {
             }
             std::string body(length, '\0');
             if (length) {
-                (void)c->read_full(sgcl::slice<byte>(reinterpret_cast<byte*>(body.data()), body.size()));
+                (void)c->read_full(sgcl::span<byte>(reinterpret_cast<byte*>(body.data()), body.size()));
             }
             std::string reply = "answer " + std::to_string(accepted.load()) + ":" + body;
             (void)c->write(sgcl::string("HTTP/1.1 200 OK\r\nContent-Length: " + std::to_string(reply.size()) + "\r\n\r\n" + reply));
             (void)c->close();   // close_notify, then the transport closed
+            ++closed;
         }
     });
+    // the thread ended on every way out of the test, the listener closed
+    // first (an ASSERT that returned with the thread joinable ended the
+    // program: fix-load-net)
+    struct Joined {
+        net::listener& l;
+        std::thread& t;
+
+        ~Joined() {
+            (void)l.close();
+            if (t.joinable()) {
+                t.join();
+            }
+        }
+    } joined{listener, serving};
     auto c = trusting();
-    const std::string base = "https://localhost:" + std::to_string(port);
+    const std::string base(sgcl_test::loopback_url("https", port).as_string_view());
     auto first = c.get(sgcl::string(base + "/"));
     ASSERT_TRUE(first) << text(first.error().message());
     EXPECT_EQ(*first->text(), "answer 1:");
-    std::this_thread::sleep_for(50ms);   // the close_notify is there before the next request
+    // the close_notify is there before the next request: the server's close
+    // waited for (30 s a net; on a loaded machine its thread came late), then
+    // a moment for the loopback to deliver it to the client's socket
+    (void)test_wait::eventually([&] { return closed.load() >= 1; });
+    std::this_thread::sleep_for(50ms);
     auto second = c.post(sgcl::string(base + "/"), "text/plain", "abc");   // a body in memory
     ASSERT_TRUE(second) << text(second.error().message());
     EXPECT_EQ(*second->text(), "answer 2:abc");
     EXPECT_EQ(accepted.load(), 2);
+    (void)test_wait::eventually([&] { return closed.load() >= 2; });   // as above
     std::this_thread::sleep_for(50ms);
+    // a stream of a known length (the server here reads a body by its
+    // Content-Length alone: a chunked one came to it as no body). The pool
+    // sees the connection closed before a byte goes and sends it on a new
+    // one; a stream is never sent twice, so when the close_notify had not
+    // come yet the request fails instead
     auto post = net::http::request("POST", sgcl::string(base + "/"));
-    post.set_body(io::reader(make_tracked<io::buffer>("stream")));
-    auto streamed = c.send(post);   // on the closed pooled connection; a stream is not sent twice
+    post.set_body(io::reader(make_tracked<io::buffer>("stream")), 6);
+    auto streamed = c.send(post);
     if (streamed) {
-        EXPECT_EQ(*streamed->text(), "answer 3:stream");   // the pool found the connection closed before using it
+        auto body = streamed->text();
+        ASSERT_TRUE(body) << text(body.error().message());
+        EXPECT_EQ(text(*body), "answer 3:stream");
     }
-    listener.close();
-    serving.join();
+}
+
+// A redirect from https to plain http drops the request's Authorization and
+// Cookie even on the same host: anyone on the path would read them there
+// (curl's rule). From https to https on the same host they stay
+TEST(HttpHttps_Tests, ADowngradeDropsTheCredentials) {
+    auto shown = [](net::http::request req, net::http::response_writer w) {
+        w.write(sgcl::string("auth=" + text(req.header("Authorization")) + " cookie=" + text(req.header("Cookie"))));
+    };
+    net::http::server p;
+    p.route("GET /end", shown);
+    Running plain(p, false);
+    net::http::server s = basic();
+    const std::string to_plain = plain.at("127.0.0.1", "/end", "http");
+    s.route("GET /start", [to_plain](net::http::request, net::http::response_writer w) {
+        w.redirect(sgcl::string(to_plain));
+    });
+    s.route("GET /keep", [](net::http::request, net::http::response_writer w) {
+        w.redirect("/show");
+    });
+    s.route("GET /show", shown);
+    Running secure(s, true);
+    auto c = trusting();
+    for (const char* path : {"/start", "/keep"}) {
+        SCOPED_TRACE(path);
+        net::http::request r("GET", sgcl::string(secure.at("127.0.0.1", path)));
+        r.set_header("Authorization", "Bearer x").set_header("Cookie", "a=b");
+        auto res = c.send(r);
+        ASSERT_TRUE(res) << text(res.error().message());
+        auto body = res->text();
+        ASSERT_TRUE(body);
+        EXPECT_EQ(text(*body), std::string(path) == "/start" ? "auth= cookie=" : "auth=Bearer x cookie=a=b");
+    }
 }

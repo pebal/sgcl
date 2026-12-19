@@ -3,36 +3,40 @@
 # sgcl::crypto::mlkem768::encapsulation
 
 ```cpp
-#include "sgcl/crypto/mlkem.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/mlkem.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::mlkem768 {
-    using encapsulation = /* unspecified */;
+    struct encapsulation {
+        secret<32> shared_key;
+        vector<byte> ciphertext;
+    };
 }
 
 namespace sgcl::crypto::mlkem512 {
-    using encapsulation = /* unspecified */;
+    struct encapsulation;   // the same fields
 }
 
 namespace sgcl::crypto::mlkem1024 {
-    using encapsulation = /* unspecified */;
+    struct encapsulation;   // the same fields
 }
 ```
 
-**Requires [rooted](../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../core/box/README.md) outside a stack or a managed object.**
 
-`sgcl::crypto::mlkem768::encapsulation` is what an
-[encapsulation](mlkem768-encapsulation_key/encapsulate.md) gives: the shared key, which the sender keeps, and the
-ciphertext, which it sends to the owner of the key. It names a struct of these two fields and nothing else, an
-aggregate that a structured binding takes apart into the two.
+`sgcl::crypto::mlkem768::encapsulation` is what an [encapsulation](mlkem768-encapsulation_key/encapsulate.md) gives: the
+shared key, which the sender keeps, and the ciphertext, which it sends to the owner of the key. It is a struct of
+these two fields and nothing else, an aggregate that a structured binding takes apart into the two.
 
-Each parameter set has a type of its own: `mlkem512::encapsulation` and `mlkem1024::encapsulation` are other
-types, with ciphertexts of 768 and 1568 bytes, so that one set's result is never taken where another's is wanted.
+Each parameter set has a struct of its own, with the same fields: `mlkem512::encapsulation` and
+`mlkem1024::encapsulation` are other types, with ciphertexts of 768 and 1568 bytes, so that one set's result is never
+taken where another's is wanted.
 
 ## Rules
 
 - **Move-only**, since its shared key is a secret: there is no copy, and the shared key is zeroed when the
   encapsulation goes.
-- An encapsulation is made only by `encapsulate`: a `secret<32>` cannot be made by the program.
+- **Made by `encapsulate`**: a `secret<32>` has no public constructor but the move, so the shared key of an
+  encapsulation is always one the library made.
 
 ## Member objects
 
@@ -44,8 +48,8 @@ types, with ciphertexts of 768 and 1568 bytes, so that one set's result is never
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 #include <type_traits>
 
 using namespace sgcl;
@@ -74,8 +78,7 @@ false
 
 ## See also
 
-- [mlkem768::encapsulation_key::encapsulate](mlkem768-encapsulation_key/encapsulate.md): what makes it
-- [mlkem768::decapsulation_key::decapsulate](mlkem768-decapsulation_key/decapsulate.md): the shared key of the
-  ciphertext
+- [encapsulation_key::encapsulate](mlkem768-encapsulation_key/encapsulate.md): what makes it
+- [decapsulation_key::decapsulate](mlkem768-decapsulation_key/decapsulate.md): the shared key of the ciphertext
 - [secret](secret/README.md): the form of the shared key
 - [ML-KEM](mlkem.md)

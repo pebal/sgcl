@@ -12,7 +12,7 @@ port, ca = int(sys.argv[1]), sys.argv[2]
 ctx = ssl.create_default_context(cafile=ca)
 ctx.check_hostname = False
 
-p = poplib.POP3("127.0.0.1", port, timeout=10)
+p = poplib.POP3("127.0.0.1", port, timeout=30)
 p.stls(context=ctx)
 p.user("alice")
 p.pass_("secret")
@@ -31,7 +31,7 @@ print("capa", "ok" if "UIDL" in caps and "TOP" in caps else caps)
 p.dele(1)
 print("quit", "ok" if p.quit().startswith(b"+OK") else "bad")
 
-q = poplib.POP3("127.0.0.1", port, timeout=10)
+q = poplib.POP3("127.0.0.1", port, timeout=30)
 q.stls(context=ctx)
 print("apop", "ok" if q.apop("alice", "secret").startswith(b"+OK") else "bad")
 print("after", q.stat()[0])

@@ -3,7 +3,7 @@
 # sgcl::crypto::x509::certificate_pool::append_pem
 
 ```cpp
-size_t append_pem(const string& text) noexcept;
+size_t append_pem(string_view text) noexcept;
 ```
 
 Adds every `CERTIFICATE` block of a PEM text that parses, as Go's `AppendCertsFromPEM`: blocks of other types, blocks
@@ -32,8 +32,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

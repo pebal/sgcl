@@ -3,7 +3,7 @@
 # sgcl::crypto::hkdf\<H\>
 
 ```cpp
-#include "sgcl/crypto/hkdf.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/hkdf.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto {
     template<class H>
@@ -42,9 +42,12 @@ The class holds nothing: its functions are static, and the PRK between the two s
 - **What `expand` and `derive` give is a [secret_bytes](../secret_bytes/README.md)**: up to 64 bytes in the object itself (no
   allocation), past that in plain memory zeroed when it goes, never in managed memory. `expand_to` and `derive_to`
   write into a buffer of the caller's instead: a stack array, a key object's own storage. The intermediate blocks are
-  zeroed before every call returns.
-- **Every `slice<const byte>`** takes bytes or text: a `vector<byte>`, a `string`, a literal (to its first NUL), a
-  `std::string_view`, a `uint8_t` array.
+  zeroed before every call returns. On a fallback road the stack under the compressions is zeroed after the key's
+  blocks and after the last tag of each extract and expand, two clearings each; on a main road none
+  ([hmac](../hmac/README.md), Rules: which roads, what stays and the limits).
+- **Every `span<const byte>`** takes bytes, read during the call: a `vector<byte>`, a
+  [secret_bytes](../secret_bytes/README.md) or a [secret](../secret/README.md)`<N>` by themselves; a text through
+  its `as_span()` (a `string`, a [secret_text](../secret_text/README.md)); a `uint8_t` array through `std::as_bytes`.
 - **Not for passwords**: HKDF assumes its input already has the entropy. A password goes through [pbkdf2](../pbkdf2/README.md)
   or [argon2](../argon2/README.md) first.
 
@@ -84,9 +87,9 @@ of output.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -94,9 +97,12 @@ int main() {
     // the secret a key exchange gave both sides
     auto shared_secret = encoding::hex::decode(
         "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742");
-    auto extracted = crypto::hkdf_sha256::extract("my protocol v1", shared_secret);
-    auto client_key = crypto::hkdf_sha256::expand(extracted, "client to server", 32);
-    auto server_key = crypto::hkdf_sha256::expand(extracted, "server to client", 32);
+    auto extracted =
+        crypto::hkdf_sha256::extract(string("my protocol v1").as_span(), shared_secret);
+    auto client_key =
+        crypto::hkdf_sha256::expand(extracted, string("client to server").as_span(), 32);
+    auto server_key =
+        crypto::hkdf_sha256::expand(extracted, string("server to client").as_span(), 32);
     println(encoding::hex::encode(client_key));
     println(encoding::hex::encode(server_key));
 }

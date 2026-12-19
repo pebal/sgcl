@@ -30,10 +30,10 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -43,9 +43,9 @@ int main() {
     srv.route("GET /", [](net::http::request req, net::http::response_writer w) {
         w.write("asked over " + req.proto() + "\n");
     });
-    net::listener listener = net::tcp::listen("127.0.0.1:0");
-    auto serving = async::spawn(srv.async_serve(listener));
-    string base = "http://127.0.0.1:" + to_string(listener.local_endpoint().port());
+    net::listener l = net::tcp::listen("127.0.0.1:0");
+    auto serving = async::spawn(srv.async_serve(l));
+    string base = "http://127.0.0.1:" + to_string(l.local_endpoint().port());
 
     net::http::client plain;
     print("{}", plain.get(base + "/")->text().value());

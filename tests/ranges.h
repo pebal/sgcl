@@ -9,7 +9,14 @@
 // sized_range, and the views of the standard library take it — filter,
 // transform and take always, reverse when it is bidirectional.
 // SGCL_CHECK_RANGE(concept, type) asserts that and the concept named.
+// The C++23 views of sgcl::views take it too (DESIGN 528): enumerate,
+// as_rvalue, as_const, stride, chunk and zip always; adjacent, slide,
+// chunk_by and cartesian_product when it is forward; and ranges::to makes
+// a vector of it (of its elements moved out when they only move).
 #pragma once
+
+#include <sgcl/core/ranges.h>
+#include <sgcl/core/vector.h>
 
 #include <iterator>
 #include <ranges>
@@ -57,6 +64,32 @@ namespace ranges_check {
         };
     }
 
+    inline constexpr auto any_pair = [](const auto&, const auto&) { return true; };
+
+    template<class R>
+    constexpr bool views23_ok() {
+        return view_ok<R>(sgcl::views::enumerate)
+            && view_ok<R>(sgcl::views::as_rvalue)
+            && view_ok<R>(sgcl::views::as_const)
+            && view_ok<R>(sgcl::views::stride(2))
+            && view_ok<R>(sgcl::views::chunk(2))
+            && requires(R& r) { requires std::ranges::input_range<decltype(sgcl::views::zip(r, r))>; }
+            && (!std::ranges::forward_range<R&>
+                || (view_ok<R>(sgcl::views::adjacent<2>)
+                    && view_ok<R>(sgcl::views::slide(2))
+                    && view_ok<R>(sgcl::views::chunk_by(any_pair))
+                    && requires(R& r) { requires std::ranges::input_range<decltype(sgcl::views::cartesian_product(r, r))>; }));
+    }
+
+    template<class R>
+    constexpr bool to_ok() {
+        if constexpr (std::copy_constructible<std::ranges::range_value_t<R&>> && std::is_constructible_v<std::ranges::range_value_t<R&>, std::ranges::range_reference_t<R&>>) {
+            return requires(R& r) { r | sgcl::ranges::to<sgcl::vector>(); };
+        } else {
+            return requires(R& r) { r | sgcl::views::as_rvalue | sgcl::ranges::to<sgcl::vector>(); };
+        }
+    }
+
     template<class R>
     constexpr bool ok() {
         return models_declared<std::ranges::iterator_t<R&>>()
@@ -65,7 +98,9 @@ namespace ranges_check {
             && view_ok<R>(std::views::filter(any_value))
             && view_ok<R>(std::views::transform(same_value))
             && view_ok<R>(std::views::take(1))
-            && (!std::ranges::bidirectional_range<R&> || view_ok<R>(std::views::reverse));
+            && (!std::ranges::bidirectional_range<R&> || view_ok<R>(std::views::reverse))
+            && views23_ok<R>()
+            && to_ok<R>();
     }
 }
 

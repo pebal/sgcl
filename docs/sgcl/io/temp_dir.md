@@ -3,7 +3,7 @@
 # sgcl::io::temp_dir
 
 ```cpp
-#include "sgcl/io/os.h"   // or "sgcl/io.h"
+#include <sgcl/io/os.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
     string temp_dir() noexcept;
@@ -33,14 +33,14 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::setenv("TMPDIR", "/var/tmp/app/");
+    io::setenv("TMPDIR", "/var/tmp/app/");
     println("{}", io::temp_dir());
-    (void)io::unsetenv("TMPDIR");
+    io::unsetenv("TMPDIR");
     println("{}", io::temp_dir());
 }
 ```

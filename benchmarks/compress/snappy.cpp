@@ -21,11 +21,16 @@
 //   decode-framed    the same decompressed
 //   decode-binary    decode-block over a program (file, or this benchmark's
 //                    own executable)
+//   text-literal     snappy::compress of a text of 108 bytes given as a
+//   text-kept        literal, or as a string the program keeps: the cost of
+//                    the text form's parameter (DESIGN 967: a string_view);
+//                    ns per call, sgcl only
 //
 // Each case runs for about two seconds after a quarter of a second thrown away.
-#include "benchmarks/common.h"
-#include "sgcl/compress/lz4.h"
-#include "sgcl/compress/snappy.h"
+#include <benchmarks/common.h>
+#include <sgcl/compress/lz4.h>
+#include <sgcl/compress/snappy.h>
+#include <sgcl/core/string.h>
 
 #if SGCL_BENCH_LZ4
 #include <lz4.h>
@@ -67,8 +72,8 @@ namespace {
         return all;
     }
 
-    sgcl::slice<const std::byte> view(const std::string& s) {
-        return sgcl::slice<const std::byte>(reinterpret_cast<const std::byte*>(s.data()), s.size());
+    sgcl::span<const std::byte> view(const std::string& s) {
+        return sgcl::span<const std::byte>(reinterpret_cast<const std::byte*>(s.data()), s.size());
     }
 
     std::string text(const sgcl::vector<std::byte>& v) {
@@ -95,6 +100,33 @@ int main(int argc, char** argv) {
         return 2;
     }
     std::string what = argv[1], variant = argv[2];
+    if (what == "text-literal" || what == "text-kept") {
+        if (variant != "sgcl") {
+            std::fprintf(stderr, "snappy %s: sgcl only\n", what.c_str());
+            return 2;
+        }
+#define SGCL_BENCH_TEXT "The quick brown fox jumps over the lazy dog; pack my box with five dozen liquor jugs, sphinx of black quartz."
+        const sgcl::string kept(SGCL_BENCH_TEXT);
+        const bool literal = what == "text-literal";
+        auto f = [&] {
+            for (int i = 0; i < 1000; ++i) {
+                sink = literal ? compress::snappy::compress(SGCL_BENCH_TEXT).size() : compress::snappy::compress(kept).size();
+            }
+        };
+        auto t0 = bench::Clock::now();
+        do {
+            f();
+        } while (bench::seconds_since(t0) < 0.1);
+        uint64_t calls = 0;
+        t0 = bench::Clock::now();
+        do {
+            f();
+            calls += 1000;
+        } while (bench::seconds_since(t0) < 0.5);
+        std::printf("snappy %s sgcl ns/op=%.2f input=%zu\n", what.c_str(), bench::seconds_since(t0) * 1e9 / double(calls), kept.size());
+#undef SGCL_BENCH_TEXT
+        return 0;
+    }
     std::string data = what == "decode-binary" ? slurp(argc > 3 ? argv[3] : argv[0]) : headers();
     const bool ours = variant == "sgcl";
     const bool framed = what == "encode-framed" || what == "decode-framed";

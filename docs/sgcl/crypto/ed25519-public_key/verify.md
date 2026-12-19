@@ -3,8 +3,8 @@
 # sgcl::crypto::ed25519::public_key::verify
 
 ```cpp
-[[nodiscard]] bool verify(const slice<const byte>& message,
-                          const slice<const byte>& signature) const noexcept;
+[[nodiscard]] bool verify(span<const byte> message,
+                          span<const byte> signature) const noexcept;
 ```
 
 Checks whether `signature` is this key's signature of `message`, RFC 8032 §5.1.7 as Go's `ed25519.Verify` checks it:
@@ -19,7 +19,7 @@ every implementation's does.
 
 | Parameter | Description |
 |---|---|
-| `message` | the message signed, bytes or text |
+| `message` | the message signed, bytes (a text through `as_span()`) |
 | `signature` | the signature, 64 bytes: R and S |
 
 ## Return value
@@ -44,9 +44,9 @@ that must bind a signature to one signer checks the key where it is registered.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -58,11 +58,11 @@ int main() {
         "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da"
         "085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00");
     println("{}", key->verify(encoding::hex::decode("72"), signature));
-    println("{}", key->verify("r", signature));  // the same byte, as text
+    println("{}", key->verify(string("r").as_span(), signature));  // the same byte, as text
 
     signature[63] ^= byte{0x80};  // S past L
-    println("{}", key->verify("r", signature));
-    println("{}", key->verify("r", signature.as_slice().subslice(0, 63)));
+    println("{}", key->verify(string("r").as_span(), signature));
+    println("{}", key->verify(string("r").as_span(), signature.as_slice().subslice(0, 63)));
 }
 ```
 

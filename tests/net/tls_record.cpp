@@ -3,7 +3,7 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-// The record layer of TLS 1.3 (sgcl/net/tls/detail/record.h) against two
+// The record layer of TLS 1.3 (src/net/tls/detail/record.h) against two
 // oracles and its own edges:
 //
 //   - RFC 8448 (~/Programming/oracles/rfc8448/rfc8448.txt or
@@ -21,11 +21,11 @@
 //     and every record sealed again from its content into the same bytes;
 //   - the limits, the nonce, padding, the errors, the modes, the framer
 //     and the assembler at their edges.
-#include "tests/types.h"
+#include <tests/types.h>
 
-#include "sgcl/net/tls/detail/record.h"
-#include "tls_record_vectors.h"
-#include "tls_rfc8448.h"
+#include <src/net/tls/detail/record.h>
+#include <tests/net/tls_record_vectors.h>
+#include <tests/net/tls_rfc8448.h>
 
 #include <string>
 #include <vector>
@@ -46,11 +46,11 @@ namespace {
         return v;
     }
 
-    sgcl::slice<const sgcl::byte> view(const bytes_t& v) {
-        return sgcl::slice<const sgcl::byte>(reinterpret_cast<const sgcl::byte*>(v.data()), v.size());
+    sgcl::span<const sgcl::byte> view(const bytes_t& v) {
+        return sgcl::span<const sgcl::byte>(reinterpret_cast<const sgcl::byte*>(v.data()), v.size());
     }
 
-    bytes_t of(const sgcl::slice<const sgcl::byte>& s) {
+    bytes_t of(sgcl::span<const sgcl::byte> s) {
         auto p = reinterpret_cast<const uint8_t*>(s.data());
         return bytes_t(p, p + s.size());
     }
@@ -579,6 +579,129 @@ TEST(TlsRecord, PlaintextRecordErrors) {
     EXPECT_EQ(out, (bytes_t{2, 40}));
 }
 
+namespace {
+    tls::Secret filled_secret(uint8_t fill) {
+        tls::Secret s;
+        std::memset(s.bytes, fill, 32);
+        s.size = 32;
+        return s;
+    }
+
+    bytes_t sealed(tls::RecordProtection& w, tls::ContentType type, const bytes_t& content) {
+        bytes_t out(w.sealed_size(type, content.size()));
+        w.seal(type, sgcl::span<const sgcl::byte>(reinterpret_cast<const sgcl::byte*>(content.data()), content.size()), out.data());
+        return out;
+    }
+
+    // What open() answers: the alert of a refusal, or close_notify with the
+    // type and whether it came in the clear
+    struct Answer {
+        bool opened = false;
+        tls::ContentType type = tls::ContentType::invalid;
+        bool clear = false;
+        tls::AlertDescription refused = tls::AlertDescription::close_notify;
+        bytes_t fragment;
+    };
+
+    Answer open_record(tls::RecordProtection& r, bytes_t record) {
+        Answer a;
+        auto o = r.open(record.data(), record.size());
+        if (!o) {
+            a.refused = o.error().description;
+            return a;
+        }
+        a.opened = true;
+        a.type = o->type;
+        a.clear = o->clear;
+        auto p = reinterpret_cast<const uint8_t*>(o->fragment.data());
+        a.fragment.assign(p, p + o->fragment.size());
+        return a;
+    }
+
+    const bytes_t ClearAlert = {21, 3, 3, 0, 2, 2, 42};   // fatal bad_certificate, in the clear
+}
+
+// A client's alert in the clear after the server's hello (RFC 8446 Appendix
+// A.1: "clients may send alerts that derive from post-ServerHello messages in
+// the clear"): with accept_clear_alert, one record of type alert and two bytes
+// opens in the clear until the first record that opens under the keys; any
+// install or update ends the window; every other plaintext record stays
+// unexpected_message (the connection: tests/net/tls_clear_alert.cpp)
+TEST(TlsRecord, ClearAlertWindow) {
+    const auto cipher = tls::Cipher::aes_128_gcm_sha256;
+    // without the window (a client, the application's keys): refused as before
+    {
+        tls::RecordProtection r;
+        r.install(cipher, filled_secret(1));
+        EXPECT_EQ(open_record(r, ClearAlert).refused, tls::AlertDescription::unexpected_message);
+    }
+    // in it: one alert of two bytes, in the clear, then no other
+    {
+        tls::RecordProtection r;
+        r.install(cipher, filled_secret(1));
+        r.accept_clear_alert();
+        auto a = open_record(r, ClearAlert);
+        ASSERT_TRUE(a.opened);
+        EXPECT_EQ(a.type, tls::ContentType::alert);
+        EXPECT_TRUE(a.clear);
+        EXPECT_EQ(a.fragment, (bytes_t{2, 42}));
+        EXPECT_EQ(open_record(r, ClearAlert).refused, tls::AlertDescription::unexpected_message);
+    }
+    // a warning and a close_notify are taken the same (the connection's layer ends the handshake for any)
+    for (bytes_t warning : {bytes_t{21, 3, 3, 0, 2, 1, 0}, bytes_t{21, 3, 3, 0, 2, 1, 90}}) {
+        tls::RecordProtection r;
+        r.install(cipher, filled_secret(1));
+        r.accept_clear_alert();
+        auto a = open_record(r, warning);
+        ASSERT_TRUE(a.opened);
+        EXPECT_TRUE(a.clear);
+        EXPECT_EQ(a.fragment, bytes_t(warning.begin() + 5, warning.end()));
+    }
+    // an alert of another length, every other type in the clear: refused, also in the window
+    for (bytes_t other : {bytes_t{21, 3, 3, 0, 3, 2, 42, 0}, bytes_t{21, 3, 3, 0, 1, 2}, bytes_t{22, 3, 3, 0, 4, 20, 0, 0, 0},
+                          bytes_t{20, 3, 3, 0, 2, 2, 42}}) {
+        tls::RecordProtection r;
+        r.install(cipher, filled_secret(1));
+        r.accept_clear_alert();
+        r.accept_ccs(false);
+        EXPECT_EQ(open_record(r, other).refused, tls::AlertDescription::unexpected_message) << int(other[0]) << " of " << int(other[4]);
+    }
+    // the first record that opens under the keys ends the window
+    {
+        tls::RecordProtection r, w;
+        r.install(cipher, filled_secret(1));
+        w.install(cipher, filled_secret(1));
+        r.accept_clear_alert();
+        auto first = open_record(r, sealed(w, tls::ContentType::handshake, {20, 0, 0, 1, 7}));
+        ASSERT_TRUE(first.opened);
+        EXPECT_FALSE(first.clear);
+        EXPECT_EQ(open_record(r, ClearAlert).refused, tls::AlertDescription::unexpected_message);
+    }
+    // an install (the application's keys) or a key update ends it
+    {
+        tls::RecordProtection r;
+        r.install(cipher, filled_secret(1));
+        r.accept_clear_alert();
+        r.install(cipher, filled_secret(2));
+        EXPECT_EQ(open_record(r, ClearAlert).refused, tls::AlertDescription::unexpected_message);
+    }
+    {
+        tls::RecordProtection r;
+        r.install(cipher, filled_secret(1));
+        r.accept_clear_alert();
+        r.update();
+        EXPECT_EQ(open_record(r, ClearAlert).refused, tls::AlertDescription::unexpected_message);
+    }
+    // a record under the keys that does not open is refused as before, and ends nothing of the window's rule
+    {
+        tls::RecordProtection r, w;
+        r.install(cipher, filled_secret(1));
+        w.install(cipher, filled_secret(3));
+        r.accept_clear_alert();
+        EXPECT_EQ(open_record(r, sealed(w, tls::ContentType::handshake, {20, 0, 0, 1, 7})).refused, tls::AlertDescription::bad_record_mac);
+    }
+}
+
 // §5, §D.4: the compatibility change_cipher_spec
 TEST(TlsRecord, ChangeCipherSpec) {
     tls::Secret secret = secret_of(test_secret);
@@ -654,6 +777,78 @@ TEST(TlsRecord, SkipUndecryptable) {
         EXPECT_EQ(g->type, ContentType::handshake);
         EXPECT_EQ(error_of_open(r, e2), AlertDescription::bad_record_mac);   // the mode is over
     }
+}
+
+// §4.2.10 after a HelloRetryRequest (net-tls 2 of the audit): the server
+// refused 0-RTT and asked for a second ClientHello, so the client's early
+// data arrives before any read key is installed, as records of the external
+// type application_data. They are skipped within the budget, the second
+// ClientHello (a record in the clear) ends the skipping, and what is over
+// the budget is unexpected_message; without the skip, the records were
+// refused at once ("a plaintext record of a type other than handshake")
+TEST(TlsRecord, SkipEarlyDataBeforeTheKeys) {
+    auto app = [](size_t n) {
+        bytes_t r = {23, 3, 3, uint8_t(n >> 8), uint8_t(n)};
+        r.insert(r.end(), n, 0x5a);
+        return r;
+    };
+    const bytes_t hello = {22, 3, 3, 0, 5, 1, 0, 0, 1, 9};   // a ClientHello's record, in the clear
+    {
+        tls::RecordProtection r;
+        r.accept_ccs(true);
+        r.skip_undecryptable(2 * 46);
+        for (int i = 0; i < 2; ++i) {
+            bytes_t e = app(46);
+            auto o = r.open(e.data(), e.size());
+            ASSERT_TRUE(o.has_value()) << i;
+            EXPECT_EQ(o->type, ContentType::invalid);
+            EXPECT_TRUE(o->fragment.empty());
+        }
+        EXPECT_EQ(error_of_open(r, app(1)), AlertDescription::unexpected_message);   // one byte over the budget
+    }
+    {
+        tls::RecordProtection r;
+        r.skip_undecryptable(1000);
+        bytes_t e = app(100);
+        EXPECT_TRUE(r.open(e.data(), e.size()).has_value());
+        // a change_cipher_spec of compatibility mode between them changes nothing
+        r.accept_ccs(true);
+        bytes_t ccs = {20, 3, 3, 0, 1, 1};
+        auto c = r.open(ccs.data(), ccs.size());
+        ASSERT_TRUE(c.has_value());
+        EXPECT_EQ(c->type, ContentType::change_cipher_spec);
+        bytes_t e2 = app(100);
+        EXPECT_TRUE(r.open(e2.data(), e2.size()).has_value());
+        // the second ClientHello: opened, and the end of the skipping
+        bytes_t h = hello;
+        auto o = r.open(h.data(), h.size());
+        ASSERT_TRUE(o.has_value());
+        EXPECT_EQ(o->type, ContentType::handshake);
+        EXPECT_EQ(error_of_open(r, app(10)), AlertDescription::unexpected_message);
+    }
+    {
+        // after the second ClientHello the skipping is over: a record that
+        // does not open under the keys installed then is bad_record_mac
+        tls::RecordProtection r;
+        r.skip_undecryptable(1000);
+        bytes_t h = hello;
+        ASSERT_TRUE(r.open(h.data(), h.size()).has_value());
+        r.install(tls::Cipher::aes_128_gcm_sha256, secret_of(test_secret));
+        tls::Secret early = secret_of(unhex(std::string(64, '2')));
+        EXPECT_EQ(error_of_open(r, raw_record(early, 0, 23, bytes_t(30, 1))), AlertDescription::bad_record_mac);
+    }
+    // without the skipping: refused as before (a record of the client
+    // that offered no 0-RTT)
+    tls::RecordProtection plain;
+    EXPECT_EQ(error_of_open(plain, app(10)), AlertDescription::unexpected_message);
+    // an empty one, a budget of 0
+    tls::RecordProtection zero;
+    zero.skip_undecryptable(0);
+    bytes_t empty = app(0);
+    auto o = zero.open(empty.data(), empty.size());
+    ASSERT_TRUE(o.has_value());
+    EXPECT_EQ(o->type, ContentType::invalid);
+    EXPECT_EQ(error_of_open(zero, app(1)), AlertDescription::unexpected_message);
 }
 
 TEST(TlsRecord, Framer) {

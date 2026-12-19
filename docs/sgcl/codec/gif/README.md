@@ -3,10 +3,13 @@
 # sgcl::codec::gif
 
 ```cpp
-#include "sgcl/codec/gif.h"   // or "sgcl/codec.h"
+#include <sgcl/codec/gif.h>   // or <sgcl/codec.h>
 
 namespace sgcl::codec {
-    class gif;
+    class gif {
+    public:
+        using families = sgcl::families<family::image_format>;
+    };
 }
 ```
 
@@ -64,8 +67,8 @@ and disposal.
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -96,4 +99,5 @@ the first frame: 30x60
 - [decode](../decode.md), [decode_frames](../decode_frames.md): any format, told by its signature
 - [webp](../webp/README.md): the other animated format
 - [compress::lzw](../../compress/lzw/README.md): the LZW of the image data
+- [family::image_format](../family/image_format.md): the family it declares
 - [image](../image/README.md), [error](../error/README.md)

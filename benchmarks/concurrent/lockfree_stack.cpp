@@ -18,10 +18,16 @@
 // mixed: every thread pushes a node and pops one, n times over.
 // pairs: half the threads push n nodes each, the other half pop n each
 // (spinning on an empty stack), like the example.
+// The head runs at 8 line offsets in turn, n / 8 per thread at each
+// (benchmarks/line_spread.h: on the M2 Ultra its figure depends on the
+// line it lies on, DESIGN 810); ns/op is the median over the offsets, slow
+// the mean of the slowest two.
 // Prints nanoseconds per operation (a push or a pop) and the process CPU
 // time.
-#include "benchmarks/common.h"
-#include "sgcl/sgcl.h"
+#include <benchmarks/common.h>
+#include <benchmarks/line_spread.h>
+#include <sgcl/core.h>
+#include <sgcl/concurrent.h>
 
 #include <atomic>
 #include <memory>
@@ -109,44 +115,34 @@ namespace {
 
     template<class S>
     void run(int threads, const std::string& mode, long n) {
-        S stack;
-        std::vector<std::thread> ws;
         bool pairs = mode == "pairs";
-        auto t0 = bench::Clock::now();
-        for (int t = 0; t < threads; ++t) {
-            ws.emplace_back([&, t] {
-                long sum = 0;
-                if (!pairs) {
-                    for (long i = 0; i < n; ++i) {
-                        stack.push(i);
-                        sum += stack.pop();
-                    }
-                } else if (t % 2 == 0) {
-                    for (long i = 0; i < n; ++i) {
-                        stack.push(i);
-                    }
-                } else {
-                    for (long i = 0; i < n;) {
-                        auto v = stack.pop();
-                        if (v >= 0) {
-                            sum += v;
-                            ++i;
-                        } else {
-                            std::this_thread::yield();
-                        }
+        auto r = bench::line_spread<S>(threads, n, pairs ? 1.0 : 2.0, [pairs](S& stack, long m, int t) {
+            long sum = 0;
+            if (!pairs) {
+                for (long i = 0; i < m; ++i) {
+                    stack.push(i);
+                    sum += stack.pop();
+                }
+            } else if (t % 2 == 0) {
+                for (long i = 0; i < m; ++i) {
+                    stack.push(i);
+                }
+            } else {
+                for (long i = 0; i < m;) {
+                    auto v = stack.pop();
+                    if (v >= 0) {
+                        sum += v;
+                        ++i;
+                    } else {
+                        std::this_thread::yield();
                     }
                 }
-                if (sum == -1) {
-                    std::printf("?");
-                }
-            });
-        }
-        for (auto& w : ws) {
-            w.join();
-        }
-        double wall = bench::seconds_since(t0);
-        double ops = pairs ? (double)n * threads : 2.0 * n * threads;
-        std::printf("threads=%d mode=%s ns/op=%.1f ops/s=%.0f wall=%.2fs cpu=%.2fs\n", threads, mode.c_str(), wall * 1e9 / ops, ops / wall, wall, bench::cpu_seconds());
+            }
+            if (sum == -1) {
+                std::printf("?");
+            }
+        });
+        std::printf("threads=%d mode=%s lines=%d ns/op=%.1f slow=%.1f per_line=%s ops/s=%.0f wall=%.2fs cpu=%.2fs\n", threads, mode.c_str(), bench::spread_lines, r.median, r.slow, r.per_line.c_str(), 1e9 / r.median, r.wall, bench::cpu_seconds());
     }
 }
 

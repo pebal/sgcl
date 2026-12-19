@@ -5,13 +5,40 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "detail/stream.h"
-#include "../async/blocking.h"
-#include "../io/file.h"
-#include "../io/fs.h"
-#include "../io/functions.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
 
-namespace sgcl::compress {
+#include <sgcl/async/coroutine.h>
+#include <sgcl/compress/detail/stream.h>
+#include <sgcl/compress/error.h>
+#include <sgcl/compress/family.h>
+#include <sgcl/compress/level.h>
+#include <sgcl/compress/limits.h>
+#include <sgcl/compress/mixin/compressor.h>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/core/family.h>
+#include <sgcl/core/string.h>
+#include <sgcl/core/vector.h>
+#include <sgcl/hash/crc32.h>
+#include <sgcl/io/detail/bind.h>
+#include <sgcl/io/error.h>
+#include <sgcl/io/family.h>
+#include <sgcl/async/blocking.h>
+#include <sgcl/io/detail/beneath.h>
+#include <sgcl/io/file.h>
+#include <sgcl/io/fs.h>
+#include <sgcl/io/reader.h>
+#include <sgcl/io/writer.h>
+#include <sgcl/time/datetime.h>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+
+namespace sgcl::inline v1::compress {
     // gzip's header (RFC 1952): every field optional. The name and the
     // comment are ISO 8859-1 in the format; a program's are UTF-8 and are
     // converted both ways where ISO 8859-1 holds them, and are written as
@@ -27,7 +54,7 @@ namespace sgcl::compress {
     };
 }
 
-namespace sgcl::compress::detail {
+namespace sgcl::inline v1::compress::detail {
     struct GzipFormat {
         static constexpr const char* name = "gzip";
         static constexpr bool members = true;
@@ -58,7 +85,7 @@ namespace sgcl::compress::detail {
             out.push_back(0x8B);
             out.push_back(8);
             out.push_back(flags);
-            int64_t t = head.modified ? head.modified->unix() : 0;
+            int64_t t = head.modified ? head.modified->unix_seconds() : 0;
             put_le32(out, t > 0 && t <= int64_t(UINT32_MAX) ? uint32_t(t) : 0);
             out.push_back(lvl == level::smallest ? 2 : lvl == level::fastest ? 4 : 0);
             out.push_back(head.os);
@@ -80,7 +107,7 @@ namespace sgcl::compress::detail {
         }
 
         SGCL_INLINE_HOT void update(const uint8_t* p, size_t n) noexcept {
-            sum.update(slice<const byte>(reinterpret_cast<const byte*>(p), n));
+            sum.update(span<const byte>(reinterpret_cast<const byte*>(p), n));
             size += uint32_t(n);
         }
 
@@ -90,70 +117,18 @@ namespace sgcl::compress::detail {
             put_le32(out, size);
         }
 
-        // Potentially throwing: a name or a comment of a gzip stream in
-        // memory may pass 2 GiB (gzip_text); a stream's header stops at
-        // MaxHeader
-        Parsed header(const uint8_t* p, size_t n) {
-            if (n < 10) {
-                return Parsed::need();
-            }
-            if (p[0] != 0x1F || p[1] != 0x8B) {
-                return Parsed::fail(errc::invalid_header, "gzip: not a gzip stream");
-            }
-            if (p[2] != 8) {
-                return Parsed::fail(errc::unsupported, "gzip: compression method other than deflate");
-            }
-            uint8_t flags = p[3];
-            if (flags & 0xE0) {
-                return Parsed::fail(errc::invalid_header, "gzip: reserved header flags set");
-            }
-            size_t at = 10;
-            gzip_header h;
-            uint32_t mtime = le32(p + 4);
-            if (mtime) {
-                h.modified = time::datetime::from_unix(int64_t(mtime), time::zone::utc());
-            }
-            h.os = p[9];
-            if (flags & 4) {
-                if (n < at + 2) {
-                    return n >= MaxHeader ? Parsed::fail(errc::too_large, "gzip: header longer than 1 MiB") : Parsed::need();
-                }
-                size_t xlen = size_t(p[at]) | size_t(p[at + 1]) << 8;
-                at += 2;
-                if (n < at + xlen) {
-                    return Parsed::need();
-                }
-                h.extra = to_vector(p + at, xlen);
-                at += xlen;
-            }
-            for (int field = 0; field < 2; ++field) {
-                if (!(flags & (field == 0 ? 8 : 16))) {
-                    continue;
-                }
-                auto end = static_cast<const uint8_t*>(std::memchr(p + at, 0, n - at));
-                if (!end) {
-                    return n >= MaxHeader ? Parsed::fail(errc::too_large, "gzip: header longer than 1 MiB") : Parsed::need();
-                }
-                auto text = gzip_text(p + at, size_t(end - (p + at)));
-                (field == 0 ? h.name : h.comment) = text;
-                at = size_t(end - p) + 1;
-            }
-            if (flags & 2) {
-                if (n < at + 2) {
-                    return Parsed::need();
-                }
-                // the header's CRC-16: the low half of the CRC-32 of the header before it
-                uint16_t want = uint16_t(p[at] | p[at + 1] << 8);
-                if (uint16_t(hash::crc32::of(slice<const byte>(reinterpret_cast<const byte*>(p), at))) != want) {
-                    return Parsed::fail(errc::checksum, "gzip: header CRC-16 mismatch");
-                }
-                at += 2;
-            }
-            head = h;
-            sum = hash::crc32();
-            size = 0;
-            return Parsed::done(at);
-        }
+        // A header whose name or comment ends past its first MaxHeader
+        // bytes (1 MiB) is errc::too_large, in a stream and in memory
+        // alike, so a text converted (gzip_text) is under 1 MiB and the
+        // parse throws nothing (DESIGN 1016; before, a text in memory of any
+        // length was taken, and one past 2 GiB threw length_error). A
+        // stream gives the header again, from its first byte,
+        // with more bytes after it each time until it is whole: the ends
+        // of the name and the comment found are kept, the search for the
+        // next goes on where the last one stopped, and nothing is copied
+        // or converted before the header is whole, so a header that comes
+        // a byte a read is looked at once, not once a byte (audit compress-a 6)
+        SGCL_API Parsed header(const uint8_t* p, size_t n) noexcept;
 
         SGCL_INLINE_HOT Parsed trailer(const uint8_t* p, size_t n) noexcept {
             if (n < 8) {
@@ -171,18 +146,37 @@ namespace sgcl::compress::detail {
         SGCL_INLINE_HOT void reset() noexcept {
             sum = hash::crc32();
             size = 0;
+            _parsed(Parsed::need());
+        }
+
+    private:
+        // the search of a header given again (header()): the end of the
+        // name and of the comment found (0: not yet), and how far the
+        // search for the one not found has looked
+        size_t _text_end[2] = {0, 0};
+        size_t _scanned = 0;
+
+        // The search forgotten (a header parsed, or refused): the next
+        // header starts anew
+        SGCL_INLINE_HOT Parsed _parsed(Parsed r) noexcept {
+            _text_end[0] = _text_end[1] = 0;
+            _scanned = 0;
+            return r;
         }
     };
 }
 
-namespace sgcl::compress {
+namespace sgcl::inline v1::compress {
     // gzip (RFC 1952): DEFLATE between a header — a name, a comment, a
     // time, an extra field — and the CRC-32 and the length of the data;
     // .gz files and HTTP's Content-Encoding. A gzip stream may be several
     // members one after another (cat a.gz b.gz), which a reader reads as
     // one stream, as gunzip and Go do, unless given gzip::single_member.
-    class gzip {
+    class gzip
+    : public mixin::compressor<gzip> {
     public:
+        using families = sgcl::families<family::compressor>;
+
         using error = compress::error;
         using header = gzip_header;
 
@@ -211,60 +205,42 @@ namespace sgcl::compress {
         // file. A .gz there already is written over. (The overloads without
         // options stand for a default argument, which a nested struct with
         // member initializers cannot be inside its class.)
-        static expected<void, error> compress_file(const string& path);
-        static expected<void, error> compress_file(const string& path, const file_options& o);
-        static async::task<expected<void, error>> async_compress_file(string path) noexcept;
-        static async::task<expected<void, error>> async_compress_file(string path, file_options o) noexcept;
+        SGCL_API static expected<void, error> compress_file(string_view path);
+        SGCL_API static expected<void, error> compress_file(string_view path, const file_options& o);
+        SGCL_API static async::task<expected<void, error>> async_compress_file(string path) noexcept;
+        SGCL_API static async::task<expected<void, error>> async_compress_file(string path, file_options o) noexcept;
 
         // The reverse, as gunzip: path without its ".gz" (another name is
         // errc::invalid_argument), every member, the time of the .gz on the
         // file made
-        static expected<void, error> decompress_file(const string& path);
-        static expected<void, error> decompress_file(const string& path, const file_options& o);
-        static async::task<expected<void, error>> async_decompress_file(string path) noexcept;
-        static async::task<expected<void, error>> async_decompress_file(string path, file_options o) noexcept;
+        SGCL_API static expected<void, error> decompress_file(string_view path);
+        SGCL_API static expected<void, error> decompress_file(string_view path, const file_options& o);
+        SGCL_API static async::task<expected<void, error>> async_decompress_file(string path) noexcept;
+        SGCL_API static async::task<expected<void, error>> async_decompress_file(string path, file_options o) noexcept;
 
-        SGCL_INLINE_HOT static vector<byte> compress(const slice<const byte>& data) noexcept {
-            return compress(data, options{});
-        }
+        SGCL_API static vector<byte> compress(span<const byte> data) noexcept;
 
         // A header the format cannot write — a name or a comment with a
         // NUL, an extra field past 65535 bytes — is the program's mistake:
         // std::invalid_argument (the writer's first write reports it as
         // errc::invalid_argument)
-        SGCL_INLINE_HOT static vector<byte> compress(const slice<const byte>& data, const options& o) {
+        SGCL_INLINE_HOT static vector<byte> compress(span<const byte> data, const options& o) {
             detail::GzipFormat f;
             f.head = o.header;
             return detail::compress_all(detail::bytes(data), data.size(), o.level.value(), f, {});
         }
 
-        SGCL_INLINE_HOT static vector<byte> compress(const string& text) noexcept {
-            return compress(io::detail::bytes_of(text), options{});
-        }
+        // Text — a string, a text slice, a std::string, a literal, a
+        // std::string_view: the provider's compress(string_view) and its
+        // form with the options (mixin/compressor.h), the text's bytes
+        // where they lie
+        using compressor::compress;
 
-        SGCL_INLINE_HOT static vector<byte> compress(const string& text, const options& o) {
-            return compress(io::detail::bytes_of(text), o);
-        }
+        // Every member, one after another; a header's name or comment past
+        // its first 1 MiB is errc::too_large (GzipFormat::MaxHeader)
+        SGCL_API static expected<vector<byte>, error> decompress(span<const byte> data) noexcept;
 
-        // A literal, a character array, a std::string_view: the text's
-        // bytes as the string's overload takes them (an exact match, else
-        // the two conversions, to a string and to bytes, tie)
-        template<sgcl::detail::TextArgument T>
-        SGCL_INLINE_HOT static vector<byte> compress(const T& text) noexcept {
-            return compress(slice<const byte>(text), options{});
-        }
-
-        template<sgcl::detail::TextArgument T>
-        SGCL_INLINE_HOT static vector<byte> compress(const T& text, const options& o) {
-            return compress(slice<const byte>(text), o);
-        }
-
-        // Every member, one after another
-        SGCL_INLINE_HOT static expected<vector<byte>, error> decompress(const slice<const byte>& data) {
-            return decompress(data, limits{});
-        }
-
-        SGCL_INLINE_HOT static expected<vector<byte>, error> decompress(const slice<const byte>& data, const limits& l) {
+        SGCL_INLINE_HOT static expected<vector<byte>, error> decompress(span<const byte> data, const limits& l) noexcept {
             // the length of the last member is the size to expect
             size_t hint = data.size() >= 18 ? detail::le32(detail::bytes(data) + data.size() - 4) : 0;
             return detail::decompress_all(detail::bytes(data), data.size(), l, detail::GzipFormat(), {}, std::min<size_t>(hint, size_t(l.max_size)));
@@ -274,21 +250,23 @@ namespace sgcl::compress {
     // Writes the header before the first bytes; a header the format
     // cannot write (a NUL in the name or the comment, an extra field past
     // 65535 bytes) fails that first write (or close) with
-    // errc::invalid_argument
+    // errc::invalid_argument. A handle of one word (DESIGN 872): a copy is
+    // the same writer, a moved-from writer the same writer; a
+    // default-constructed one is empty
     class gzip::writer final
-    : public detail::DeflateWriter<detail::GzipFormat> {
+    : public detail::DeflateWriter<gzip::writer, detail::GzipFormat> {
     public:
-        writer(writer&&) noexcept = default;   // the other left closed (detail/stream.h)
+        using families = sgcl::families<family::stream_writer>;
 
-        SGCL_INLINE_HOT writer& operator=(writer&& o) noexcept {
-            return detail::move_into(*this, std::move(o));
-        }
+        using DeflateWriter::DeflateWriter;
 
-        SGCL_INLINE_HOT explicit writer(const io::writer& out) noexcept
+        writer() noexcept = default;
+
+        SGCL_INLINE_HOT explicit writer(const io::writer& out)
         : writer(out, options{}) {
         }
 
-        SGCL_INLINE_HOT writer(const io::writer& out, const options& o) noexcept
+        SGCL_INLINE_HOT writer(const io::writer& out, const options& o)
         : DeflateWriter(out, o.level.value(), _format(o), {}) {
         }
 
@@ -300,159 +278,96 @@ namespace sgcl::compress {
         }
     };
 
+    // A handle of one word, as the writer
     class gzip::reader final
-    : public detail::InflateReader<detail::GzipFormat> {
+    : public detail::InflateReader<gzip::reader, detail::GzipFormat> {
     public:
-        reader(reader&&) noexcept = default;   // the other left closed (detail/stream.h)
+        using families = sgcl::families<family::stream_reader>;
 
-        SGCL_INLINE_HOT reader& operator=(reader&& o) noexcept {
-            return detail::move_into(*this, std::move(o));
-        }
+        using InflateReader::InflateReader;
 
-        SGCL_INLINE_HOT explicit reader(const io::reader& in) noexcept
+        reader() noexcept = default;
+
+        SGCL_INLINE_HOT explicit reader(const io::reader& in)
         : InflateReader(in, {}) {
         }
 
-        SGCL_INLINE_HOT reader(const io::reader& in, gzip::single_member_t) noexcept
+        SGCL_INLINE_HOT reader(const io::reader& in, gzip::single_member_t)
         : InflateReader(in, {}, true) {
         }
 
         // The header of the current member, read now if it was not yet
-        SGCL_INLINE_HOT expected<gzip::header, error> header() {
-            auto f = _header_now();
-            if (!f) {
-                return unexpected<error>(f.error());
-            }
-            return (*f)->head;
-        }
+        SGCL_API expected<gzip::header, error> header() const;
 
-        async::task<expected<gzip::header, error>> async_header() noexcept {
-            auto f = co_await _async_header_now();
-            if (!f) {
-                co_return unexpected<error>(f.error());
-            }
-            co_return (*f)->head;
-        }
+        SGCL_API async::task<expected<gzip::header, error>> async_header() const;
     };
 }
 
-namespace sgcl::compress::detail {
+// The streams are handles: a stream made of one binds its state (io/detail/bind.h)
+namespace sgcl::inline v1::io::detail {
+    template<>
+    inline constexpr bool IsStreamHandle<compress::gzip::writer> = true;
+
+    template<>
+    struct EmptyHandle<compress::gzip::writer> {
+        static constexpr const char* name = "compress::gzip::writer";
+    };
+
+    template<>
+    inline constexpr bool IsStreamHandle<compress::gzip::reader> = true;
+
+    template<>
+    struct EmptyHandle<compress::gzip::reader> {
+        static constexpr const char* name = "compress::gzip::reader";
+    };
+
+    // the states' tables, made by the library where the states are complete (src/compress/gzip.cpp)
+    template<>
+    SGCL_API const WriterTable& writer_table<compress::detail::DeflateWriterState<compress::detail::GzipFormat>>() noexcept;
+
+    template<>
+    SGCL_API const ReaderTable& reader_table<compress::detail::InflateReaderState<compress::detail::GzipFormat>>() noexcept;
+}
+
+namespace sgcl::inline v1::compress::detail {
     // A failure of the copy into the gzip writer: the writer's own (a
     // header it cannot write) as its code, a failure of a file as
     // errc::io; neither has a place in any data (the file read is not
     // compressed, the .gz is what is written)
-    inline error gzip_io_error(const io::error& e) noexcept {
-        if (&e.code().category() == &compress_category()) {
-            return no_place(errc(e.code().value()), string(e.message()));
-        }
-        return no_place(e);
-    }
+    SGCL_API error gzip_io_error(const io::error& e) noexcept;
+
+    // The file a gzip_*_file call writes: a temporary beside out_path (io's
+    // TempBeside: a name of its own made with O_EXCL, so never a file, a
+    // symbolic link or a FIFO somebody put at out_path or beside it),
+    // given the input's permission bits (no set-id bit; the umask
+    // applied) and its modification time on the descriptor, and renamed
+    // over out_path once whole. A link at out_path ("a.gz" -> a victim's
+    // file) is replaced, never written through, and the input is never
+    // truncated by an output that is a link to it (audit compress-enc 6).
+    // Not committed, the temporary is removed
+    struct GzipOutput {
+        io::detail::TempBeside temp;
+        optional<io::file> file;
+
+        SGCL_API expected<void, error> open(const string& out_path, const io::file_info& info) noexcept;
+
+        // the input's time set, the file closed and renamed over out_path
+        SGCL_API expected<void, error> finish(const string& out_path, const io::file_info& info) noexcept;
+
+        SGCL_API ~GzipOutput();
+    };
 
     // Compressing a file: no error has a place, as nothing compressed is
     // read; every failure is of a file or of the writer
-    inline expected<void, error> gzip_compress_file(const string& path, compress::level level, bool keep) {
-        auto info = io::stat(path);
-        if (!info) {
-            return unexpected(no_place(info.error()));
-        }
-        auto in = io::open(path);
-        if (!in) {
-            return unexpected(no_place(in.error()));
-        }
-        const string out_path = path + ".gz";
-        auto out = io::create(out_path, info->mode);
-        if (!out) {
-            (void)in->close();
-            return unexpected(no_place(out.error()));
-        }
-        gzip::options o;
-        o.level = level;
-        std::string_view name = path.view();
-        if (auto slash = name.rfind('/'); slash != std::string_view::npos) {
-            name.remove_prefix(slash + 1);
-        }
-        o.header.name = string(name);
-        o.header.modified = time::datetime::from_unix_nano(int64_t(info->modified.time_since_epoch().count()), time::zone::utc());
-        o.header.os = 3;   // Unix, as gzip(1) there writes
-        expected<void, error> r;
-        {
-            gzip::writer z(*out, o);
-            auto copied = io::copy(z, *in);
-            if (!copied) {
-                r = unexpected(gzip_io_error(copied.error()));
-            }
-            if (auto c = z.close(); r && !c) {
-                r = unexpected(gzip_io_error(c.error()));
-            }
-        }
-        (void)in->close();
-        if (auto c = out->close(); r && !c) {
-            r = unexpected(no_place(c.error()));
-        }
-        if (!r) {
-            (void)io::remove(out_path);
-            return r;
-        }
-        (void)io::set_modified(out_path, info->modified);
-        if (!keep) {
-            if (auto removed = io::remove(path); !removed) {
-                return unexpected(no_place(removed.error()));
-            }
-        }
-        return {};
-    }
+    SGCL_API expected<void, error> gzip_compress_file(string_view path, compress::level level, bool keep);
 
     // Decompressing a file: an error of the .gz's data (or of its read)
     // where the reader found it; a name, a file that does not open, a
     // failure of the file written with no place
-    inline expected<void, error> gzip_decompress_file(const string& path, bool keep) {
-        std::string_view name = path.view();
-        if (name.size() <= 3 || name.substr(name.size() - 3) != ".gz") {
-            return unexpected(no_place(errc::invalid_argument, string("gzip: a name that does not end in .gz: ") + path));
-        }
-        auto info = io::stat(path);
-        if (!info) {
-            return unexpected(no_place(info.error()));
-        }
-        auto in = io::open(path);
-        if (!in) {
-            return unexpected(no_place(in.error()));
-        }
-        const string out_path = string(name.substr(0, name.size() - 3));
-        auto out = io::create(out_path, info->mode);
-        if (!out) {
-            (void)in->close();
-            return unexpected(no_place(out.error()));
-        }
-        expected<void, error> r;
-        {
-            gzip::reader z(*in);
-            auto copied = io::copy(*out, z);
-            if (!copied) {
-                // the data's error or in's, as the reader keeps it where it
-                // was found; else the file written failed
-                r = unexpected(z.last_error() ? *z.last_error() : no_place(copied.error()));
-            }
-        }
-        (void)in->close();
-        if (auto c = out->close(); r && !c) {
-            r = unexpected(no_place(c.error()));
-        }
-        if (!r) {
-            (void)io::remove(out_path);
-            return r;
-        }
-        (void)io::set_modified(out_path, info->modified);
-        if (!keep) {
-            if (auto removed = io::remove(path); !removed) {
-                return unexpected(no_place(removed.error()));
-            }
-        }
-        return {};
-    }
+    SGCL_API expected<void, error> gzip_decompress_file(string_view path, bool keep);
 }
 
-namespace sgcl::compress {
+namespace sgcl::inline v1::compress {
     namespace detail {
         inline async::task<expected<void, error>> gzip_compress_file_task(string path, compress::level l, bool keep) noexcept {
             co_return co_await async::spawn_blocking([path, l, keep] { return gzip_compress_file(path, l, keep); });
@@ -462,36 +377,17 @@ namespace sgcl::compress {
             co_return co_await async::spawn_blocking([path, keep] { return gzip_decompress_file(path, keep); });
         }
     }
-
-    SGCL_INLINE_HOT expected<void, error> gzip::compress_file(const string& path) {
-        return compress_file(path, file_options{});
-    }
-
-    SGCL_INLINE_HOT expected<void, error> gzip::compress_file(const string& path, const file_options& o) {
-        return detail::gzip_compress_file(path, o.level, o.keep);
-    }
-
-    SGCL_INLINE_HOT async::task<expected<void, error>> gzip::async_compress_file(string path) noexcept {
-        return async_compress_file(std::move(path), file_options{});
-    }
-
-    SGCL_INLINE_HOT async::task<expected<void, error>> gzip::async_compress_file(string path, file_options o) noexcept {
-        return detail::gzip_compress_file_task(std::move(path), o.level, o.keep);
-    }
-
-    SGCL_INLINE_HOT expected<void, error> gzip::decompress_file(const string& path) {
-        return decompress_file(path, file_options{});
-    }
-
-    SGCL_INLINE_HOT expected<void, error> gzip::decompress_file(const string& path, const file_options& o) {
-        return detail::gzip_decompress_file(path, o.keep);
-    }
-
-    SGCL_INLINE_HOT async::task<expected<void, error>> gzip::async_decompress_file(string path) noexcept {
-        return async_decompress_file(std::move(path), file_options{});
-    }
-
-    SGCL_INLINE_HOT async::task<expected<void, error>> gzip::async_decompress_file(string path, file_options o) noexcept {
-        return detail::gzip_decompress_file_task(std::move(path), o.keep);
-    }
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::compress::gzip_header) == 72);
+    static_assert(alignof(sgcl::compress::gzip_header) == 8);
+    static_assert(sizeof(sgcl::compress::gzip::writer) == 8);
+    static_assert(alignof(sgcl::compress::gzip::writer) == 8);
+    static_assert(sizeof(sgcl::compress::gzip::reader) == 8);
+    static_assert(alignof(sgcl::compress::gzip::reader) == 8);
+}
+#endif
+// ABI layout end

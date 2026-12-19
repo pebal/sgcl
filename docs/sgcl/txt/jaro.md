@@ -3,9 +3,9 @@
 # sgcl::txt::jaro
 
 ```cpp
-#include "sgcl/txt/distance.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/distance.h>   // or <sgcl/txt.h>
 
-double jaro(const string& a, const string& b, const jaro_options& o = {});
+double jaro(string_view a, string_view b, const jaro_options& o = {});
 ```
 
 Returns Jaro's similarity of the texts, made for short strings such as names. Jaro's similarity counts the units of
@@ -35,8 +35,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

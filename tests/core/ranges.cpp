@@ -4,15 +4,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
 // The ranges of core beside the containers (tests/ranges.h)
-#include "tests/types.h"
-#include "tests/ranges.h"
+#include <tests/types.h>
+#include <tests/ranges.h>
 
 #include <vector>
 
 SGCL_CHECK_RANGE(std::ranges::contiguous_range, string);
 SGCL_CHECK_RANGE(std::ranges::contiguous_range, u16string);
 SGCL_CHECK_RANGE(std::ranges::contiguous_range, slice<int>);
-SGCL_CHECK_RANGE(std::ranges::contiguous_range, slice<const char>);
+SGCL_CHECK_RANGE(std::ranges::contiguous_range, string_slice);
 SGCL_CHECK_RANGE(std::ranges::forward_range, decltype(string().runes()));
 SGCL_CHECK_RANGE(std::ranges::forward_range, decltype(string().split(",")));
 SGCL_CHECK_RANGE(std::ranges::forward_range, decltype(string().fields()));

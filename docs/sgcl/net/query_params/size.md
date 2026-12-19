@@ -27,8 +27,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -45,5 +45,5 @@ Output:
 
 ## See also
 
-- [empty](empty.md): whether there are none
+- [empty](../mixin/field_map/empty.md): whether there are none
 - [sgcl::net::query_params](README.md)

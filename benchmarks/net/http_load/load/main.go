@@ -37,6 +37,7 @@ func main() {
 	path := flag.String("path", "/", "the request's path and query")
 	bodyN := flag.Int("body", 0, "the request's body, bytes")
 	proto := flag.String("proto", "h1", "h1 (raw HTTP/1.1) or h2 (net/http's Transport, h2 or h2c)")
+	header := flag.String("header", "", "h1: a field of the request's, \"Name: value\"")
 	flag.Parse()
 	body := bytes.Repeat([]byte{'b'}, *bodyN)
 	if *proto == "h2" {
@@ -89,6 +90,9 @@ func main() {
 	}
 	deadline := time.Now().Add(*dur)
 	head := *method + " " + *path + " HTTP/1.1\r\nHost: localhost\r\n"
+	if *header != "" {
+		head += *header + "\r\n"
+	}
 	if *bodyN > 0 || *method == "POST" || *method == "PUT" {
 		head += "Content-Length: " + strconv.Itoa(*bodyN) + "\r\n"
 	}

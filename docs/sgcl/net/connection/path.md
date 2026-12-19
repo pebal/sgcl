@@ -3,7 +3,7 @@
 # sgcl::net::connection::path
 
 ```cpp
-string path() const noexcept;
+string path() const;
 ```
 
 Returns the path of a unix socket, the one [unix_domain::connect](../unix_domain/connect.md) dialed or the
@@ -24,13 +24,13 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -40,9 +40,9 @@ int main() {
     net::connection server = l.accept();
     println("{} {}", client.path(), server.path());
     println("{}", client.local_endpoint().is_valid());
-    client.close();
-    server.close();
-    l.close();
+    if (auto done = client.close(); !done) println("{}", done.error().message());
+    if (auto done = server.close(); !done) println("{}", done.error().message());
+    if (auto done = l.close(); !done) println("{}", done.error().message());
 }
 ```
 

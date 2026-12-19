@@ -3,7 +3,7 @@
 # sgcl::crypto::rsa::private_key::sign_digest_pss
 
 ```cpp
-vector<byte> sign_digest_pss(hash_id id, const slice<const byte>& digest) const;
+vector<byte> sign_digest_pss(hash_id id, span<const byte> digest) const;
 ```
 
 Returns a PSS signature (RFC 8017 §8.1.1) of the digest, JWS's PS256 with SHA-256 and what TLS 1.3 signs with: MGF1
@@ -35,8 +35,8 @@ Cubic in the bits of the modulus, as [sign_digest](sign_digest.md).
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

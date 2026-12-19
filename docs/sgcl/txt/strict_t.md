@@ -3,7 +3,7 @@
 # sgcl::txt::strict_t
 
 ```cpp
-#include "sgcl/txt/encoding.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/encoding.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     struct strict_t {
@@ -39,8 +39,8 @@ writes a `U+FFFD` for that byte and goes on.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 #include <type_traits>
 

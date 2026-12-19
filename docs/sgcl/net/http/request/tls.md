@@ -33,12 +33,12 @@ None.
 A server that requires a client certificate of the test CA greets the client by its certificate's name.
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net/tls.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net/tls.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -57,15 +57,15 @@ int main() {
         net::tls::state s = req.tls().value();
         w.write("hello, " + s.peer_certificates[0].subject().common_name() + "\n");
     });
-    net::listener listener = net::tls::listen("127.0.0.1:0", settings);
-    auto serving = async::spawn(srv.async_serve(listener));
+    net::listener l = net::tls::listen("127.0.0.1:0", settings);
+    auto serving = async::spawn(srv.async_serve(l));
 
     net::http::client web;
     web.tls.roots = settings.client_roots;
     web.tls.identities = {
         net::tls::identity(io::read_text("tests/net/tls_testdata/client_ecdsa.pem"),
                            crypto::read_secret("tests/net/tls_testdata/client_ecdsa.key"))};
-    string url = "https://localhost:" + to_string(listener.local_endpoint().port()) + "/";
+    string url = "https://" + l.local_endpoint().to_string() + "/";
     print("{}", web.get(url)->text().value());
     srv.close();
 }

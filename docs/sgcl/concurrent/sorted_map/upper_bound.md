@@ -36,15 +36,16 @@ None.
 
 ## Notes
 
-Wait-free, and the search writes nothing; a walk from the iterator is weakly consistent. Java's
-`ConcurrentSkipListMap` asks the same with `higherEntry`.
+Lock-free, not wait-free: a read of a link is made again while another thread changes that very link
+([How it works](README.md#how-it-works)). The search writes nothing of the map; a walk from the iterator is weakly
+consistent. Java's `ConcurrentSkipListMap` asks the same with `higherEntry`.
 
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

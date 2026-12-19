@@ -3,10 +3,14 @@
 # sgcl::crypto::x25519::private_key
 
 ```cpp
-#include "sgcl/crypto/x25519.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/x25519.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::x25519 {
-    class private_key;
+    class private_key
+    : public mixin::private_key<private_key> {
+    public:
+        using families = sgcl::families<family::key_agreement, family::private_key>;
+    };
 }
 ```
 
@@ -49,7 +53,6 @@ in itself and zeroes them when it goes.
 | [generate](generate.md) | a new key from [random](../random/README.md) (static) |
 | [from_bytes](from_bytes.md) | the key of 32 bytes (static) |
 | [from_pkcs8_der](from_pkcs8_der.md) | the key of a PKCS #8 PrivateKeyInfo (static) |
-| [from_pem](from_pem.md) | the key of a `PRIVATE KEY` block of PEM (static) |
 
 #### Key agreement
 
@@ -69,7 +72,19 @@ in itself and zeroes them when it goes.
 | Function | Description |
 |---|---|
 | [to_pkcs8_der](to_pkcs8_der.md) | the PKCS #8 PrivateKeyInfo, 48 bytes, as a secret |
-| [to_pem](to_pem.md) | the `PRIVATE KEY` block of PEM, as a secret |
+
+#### From crypto::mixin::private_key
+
+The PEM and sealed forms every private key with a PKCS #8 shares ([mixin::private_key](../mixin/private_key/README.md)), over the
+class's own [to_pkcs8_der](to_pkcs8_der.md) and [from_pkcs8_der](from_pkcs8_der.md); a function over any member of
+[family::private_key](../family/private_key.md) takes the key.
+
+| Function | Description |
+|---|---|
+| [from_pem](../mixin/private_key/from_pem.md) | the key of PEM text, `PRIVATE KEY`, or encrypted under a password (static) |
+| [from_pkcs8_der](../mixin/private_key/from_pkcs8_der.md) | the key of an EncryptedPrivateKeyInfo under its password (static) |
+| [to_pem](../mixin/private_key/to_pem.md) | the `PRIVATE KEY` block of PEM in a `secret_text`, or the key sealed under a password |
+| [to_pkcs8_der](../mixin/private_key/to_pkcs8_der.md) | the EncryptedPrivateKeyInfo of the key under a password |
 
 ## Non-member functions
 
@@ -80,8 +95,8 @@ in itself and zeroes them when it goes.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -111,4 +126,6 @@ true
 
 - [x25519::public_key](../x25519-public_key/README.md): the peer's key
 - [hkdf](../hkdf/README.md): what the shared secret goes through
+- [family::key_agreement](../family/key_agreement.md): the keys of a key agreement, and a function over any of them
+- [family::private_key](../family/private_key.md): the private keys, and a function over any of them
 - [sgcl::crypto::x25519](../x25519.md)

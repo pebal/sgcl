@@ -6,8 +6,8 @@
 bool empty() const noexcept;
 ```
 
-Checks whether the slice has no elements. An empty slice may still have an owner: a piece of a string cut to
-nothing holds the string as any piece does.
+Checks whether the slice has no elements. An empty piece has no owner: a piece of a string cut to nothing keeps
+nothing alive ([owner](owner.md)).
 
 ## Parameters
 
@@ -28,15 +28,15 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     string text = "   ";
     string_slice trimmed = text.as_slice().trim();
-    println("{} {} {}", string_slice().empty(), trimmed.empty(), trimmed.owned());
+    println("{} {} {}", string_slice().empty(), trimmed.empty(), trimmed.owner() == nullptr);
 }
 ```
 

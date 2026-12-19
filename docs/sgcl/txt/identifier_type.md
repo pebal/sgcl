@@ -3,7 +3,7 @@
 # sgcl::txt::identifier_type
 
 ```cpp
-#include "sgcl/txt/identifier.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/identifier.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     enum class identifier_type : uint16_t {
@@ -54,8 +54,8 @@ twelfth, `Not_Character`, is the empty set, the value of every code point the fi
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

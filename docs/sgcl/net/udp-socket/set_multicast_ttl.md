@@ -3,7 +3,7 @@
 # sgcl::net::udp::socket::set_multicast_ttl
 
 ```cpp
-expected<void, io::error> set_multicast_ttl(int ttl) const noexcept;
+expected<void, io::error> set_multicast_ttl(int ttl) const;
 ```
 
 Sets the TTL of the socket's datagrams to multicast groups: how many routers they may cross, `IP_MULTICAST_TTL` on an
@@ -29,13 +29,13 @@ One system call.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

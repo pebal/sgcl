@@ -3,8 +3,8 @@
 # sgcl::net::sftp::client::read_file, async_read_file
 
 ```cpp
-expected<vector<byte>, io::error> read_file(const string& path) const;                                // (1)
-async::task<expected<vector<byte>, io::error>> async_read_file(const string& path) const noexcept;    // (2)
+expected<vector<byte>, io::error> read_file(const string& path) const;                       // (1)
+async::task<expected<vector<byte>, io::error>> async_read_file(const string& path) const;    // (2)
 ```
 
 The whole remote file at `path`, as [io::read_file](../../../io/read_file.md) reads a local one: opened, read
@@ -25,32 +25,37 @@ The file's bytes. Or the server's status as an [io::error](../../../io/error/REA
 
 ## Complexity
 
-Linear in the file's size; about one round trip per window of requests in flight.
+Linear in the file's size; about one round trip per window of requests in flight. The size the server gives for the
+file is its word: the buffer starts at 64 KB and doubles as the bytes come, up to that size (past it if the file
+grew), so a server that says 4 GB and sends 10 bytes costs 64 KB.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task
+  is made.
 - (1) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- (2) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/sftp.h"
-#include "sgcl/net/ssh.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/sftp.h>
+#include <sgcl/net/ssh.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::mkdir_all("files");  // the directory the server serves
+    io::mkdir_all("files");  // the directory the server serves
     net::ssh::server srv;
     srv.host_keys = {net::ssh::private_key::generate()};
-    srv.check_password = [](const string& user, const string& password) { return password == "secret"; };
+    srv.check_password = [](const string& user, string_view password) {
+        return password == "secret";
+    };
     srv.handle([](net::ssh::server_session s) {
         if (s.subsystem() == "sftp") {
-            (void)net::sftp::serve(s, "files");
+            net::sftp::serve(s, "files");
         }
     });
     net::listener l = net::tcp::listen("127.0.0.1:0");

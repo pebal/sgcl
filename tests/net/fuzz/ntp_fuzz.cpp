@@ -10,7 +10,7 @@
 // and its delay is not negative; a refusal is one of the module's errors.
 // Built with libFuzzer (tests/fuzz/run.sh tests/net/fuzz/ntp_fuzz.cpp) or
 // replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/net/ntp.h"
+#include <sgcl/net/ntp.h>
 
 #include <cstdint>
 

@@ -5,15 +5,18 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/aliases.h"
-#include "../core/make_tracked.h"
-#include "../core/tracked_ptr.h"
-#include "coroutine.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/make_tracked.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/async/coroutine.h>
 
 #include <coroutine>
 #include <utility>
 
-namespace sgcl::async {
+namespace sgcl::inline v1::async {
     namespace detail { using namespace sgcl::detail; }
     namespace detail {
         // The values of a task's task_locals: a chain of nodes, one per
@@ -41,15 +44,7 @@ namespace sgcl::async {
 
         // The node of a key in the chain of the frame this thread runs,
         // null outside a task or when the task never set it
-        inline const TaskLocals* find_task_local(const void* key) noexcept {
-            auto frame = current_frame;
-            for (auto n = frame ? frame_header(frame).locals.get() : nullptr; n; n = n->next.get()) {
-                if (n->key == key) {
-                    return n;
-                }
-            }
-            return nullptr;
-        }
+        SGCL_API const TaskLocals* find_task_local(const void* key) noexcept;
     }
 
     // A value visible to a task and to the tasks it starts, read without

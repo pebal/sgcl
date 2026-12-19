@@ -12,9 +12,10 @@
 // ~/Programming/oracles/wycheproof/testvectors_v1, and a file of Go's
 // results (SGCL_CRYPTO_GO_VECTORS, written by the program the report
 // names) when the variable is set; skipped otherwise.
-#include "curve25519_common.h"
+#include <tests/crypto/curve25519_common.h>
+#include <tests/encoding/document_values.h>
 
-#include "sgcl/encoding/json.h"
+#include <sgcl/encoding/json.h>
 
 #include <new>
 #include <type_traits>
@@ -352,7 +353,7 @@ TEST(Crypto_X25519, Wycheproof) {
     auto doc = sgcl::encoding::json::parse(sgcl::string(*text));
     ASSERT_TRUE(doc.has_value());
     auto field = [](const sgcl::encoding::json& v, const char* key) {
-        auto s = v[sgcl::string(key)].as_string();
+        auto s = exact_string(v[sgcl::string(key)]);
         return s ? std::string(s->data(), s->size()) : std::string();
     };
     size_t cases = 0;

@@ -38,8 +38,9 @@
 //   mixed   half Latin and half Cyrillic, which is what the restriction
 //           level exists to notice
 // Prints nanoseconds per call.
-#include "benchmarks/common.h"
-#include "sgcl/sgcl.h"
+#include <benchmarks/common.h>
+#include <sgcl/core.h>
+#include <sgcl/txt.h>
 
 #include <random>
 

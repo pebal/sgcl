@@ -3,12 +3,14 @@
 # sgcl::crypto::jose::jwk::to_private_json
 
 ```cpp
-secret_bytes to_private_json() const;
+secret_text to_private_json() const;
 ```
 
 The JWK as compact JSON with its private members (`d`; RSA's `d`, `p`, `q`, `dp`, `dq`, `qi`; an oct key's `k`) after
-the public ones, written in plain memory: a [secret_bytes](../secret_bytes/README.md), never managed memory, for
-[io::write_file](../../io/write_file.md) with permissions 0600. Of a public key, the same as [to_json](to_json.md).
+the public ones, written in plain memory: a [secret_text](../secret_text/README.md), text that is a secret, zeroed
+when it goes, never managed memory. It is read where it is used, `as_string_view()` for [parse](parse.md),
+`as_span()` for [io::write_file](../../io/write_file.md) with permissions 0600. Of a public key, the same text as
+[to_json](to_json.md).
 
 ## Parameters
 
@@ -16,7 +18,7 @@ None.
 
 ## Return value
 
-The JSON, in a secret_bytes.
+The JSON, in a `secret_text`.
 
 ## Complexity
 
@@ -24,20 +26,20 @@ Linear in the size of the key.
 
 ## Exceptions
 
-None.
+`std::logic_error` for a key after [close](close.md).
 
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    auto key = crypto::jose::jwk::symmetric("0123456789abcdef");
+    auto key = crypto::jose::jwk::symmetric(crypto::secret_text("0123456789abcdef").as_span());
     auto json = key.to_private_json();
-    println("{}", string(json));
+    println("{}", json.as_string_view());
 }
 ```
 

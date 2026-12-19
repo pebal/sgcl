@@ -8,7 +8,7 @@
 // a subscription made after the close, a value whose copy throws. A
 // capacity past the largest ring is ChannelBoundary_Tests'; a lap of a
 // ring of eight is Broadcast_Test.ASlowSubscriberIsLapped.
-#include "tests/types.h"
+#include <tests/types.h>
 
 #include <stdexcept>
 #include <utility>

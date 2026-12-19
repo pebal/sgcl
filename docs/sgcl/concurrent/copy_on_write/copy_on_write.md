@@ -45,9 +45,9 @@ The deduction guide `copy_on_write(T) -> copy_on_write<T>` lets (2) and (3) name
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <utility>
 
 using namespace sgcl;

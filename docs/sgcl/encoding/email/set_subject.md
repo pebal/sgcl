@@ -30,8 +30,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -40,8 +40,8 @@ int main() {
     encoding::email m;
     m.set_subject("Raport — zażółć");
     auto text = m.to_string();
-    size_t at = text.view().find("Subject:");
-    println("{}", text.view().substr(at, text.view().find('\r', at) - at));
+    size_t at = text.as_string_view().find("Subject:");
+    println("{}", text.as_string_view().substr(at, text.as_string_view().find('\r', at) - at));
     println("{}", encoding::email::parse(text)->subject());
 }
 ```

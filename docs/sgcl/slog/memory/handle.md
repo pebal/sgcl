@@ -7,7 +7,9 @@ void handle(const record& r) const;
 ```
 
 Keeps `r.clone()`, a copy of the record that owns all it holds ([clone](../record/clone.md)), after the records
-kept so far: what makes `memory` a [handler](../handler/README.md). A logger calls it; a test may too.
+kept so far: what makes `memory` a [handler](../handler/README.md). A logger calls it; a test may too. The clone of
+a record a logger hands out is made with the logger's [options](../options.md)`::redact` looking into its containers
+and documents; it keeps no list.
 
 ## Parameters
 
@@ -30,8 +32,8 @@ What the clone of the record throws: what a value of the program read through it
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/slog.h"
+#include <sgcl/io.h>
+#include <sgcl/slog.h>
 
 using namespace sgcl;
 

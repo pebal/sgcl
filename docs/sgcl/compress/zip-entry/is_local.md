@@ -10,7 +10,9 @@ Checks whether the name may be joined to a directory without leaving it: not emp
 (APPNOTE's names use `/`), and no `..` that climbs above the start (`a/../b` is local, `a/../..` is not). It is Go's
 `filepath.IsLocal`, the rule of [io::path::is_local](../../io/path/README.md) and of tar's entries too. An archive from
 outside names its entries as it likes (`../../etc/passwd`, the *zip slip*); a program that writes entries to disk
-checks each name with it, as [extract](../zip-extract.md) does.
+checks each name with it, as [extract](../zip-extract.md) does. The text alone is not all `extract` checks: a name or
+a link's target that goes through a symbolic link of the same archive is refused too (`a` → `.` and `t` → `a/..`
+are each local, and `t` is the directory's parent), and every entry is made with no link followed.
 
 ## Parameters
 
@@ -31,8 +33,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

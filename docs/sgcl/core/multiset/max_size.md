@@ -33,8 +33,8 @@ A bound of the types, not of the memory: a program whose managed heap reaches it
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <limits>
 
 using namespace sgcl;

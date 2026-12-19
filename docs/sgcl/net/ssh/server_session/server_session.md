@@ -7,8 +7,9 @@ server_session() noexcept;                          // (1)
 server_session(const server_session&) = default;    // (2), implicitly declared
 ```
 
-1. No session: an operation on it is a contract violation; `operator bool` is `false`. A session is made by the server
-   for its handler.
+1. A handle that holds no session: `!s`. `operator bool` works on it, and every other operation throws
+   `std::logic_error` at the call, an async form before its task is made; it is given a session by an assignment. A
+   session is made by the server for its handler.
 2. The same session: a copy shares it.
 
 ## Parameters
@@ -26,21 +27,23 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/ssh.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/ssh.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
 int main() {
     net::ssh::server srv;
     srv.host_keys = {net::ssh::private_key::generate()};
-    srv.check_password = [](const string& user, const string& password) { return password == "secret"; };
+    srv.check_password = [](const string& user, string_view password) {
+        return password == "secret";
+    };
     srv.handle([](net::ssh::server_session s) {
         net::ssh::server_session none;
         net::ssh::server_session copy = s;
-        (void)copy.output().write(to_string((bool)none) + " " + copy.command());
+        copy.output().write(to_string((bool)none) + " " + copy.command());
     });
     net::listener l = net::tcp::listen("127.0.0.1:0");
     async::go(srv.async_serve(l));

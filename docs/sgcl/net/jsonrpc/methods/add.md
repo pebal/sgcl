@@ -32,9 +32,9 @@ What the copy of `f` throws.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
-#include "sgcl/net/jsonrpc.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
+#include <sgcl/net/jsonrpc.h>
 
 using namespace sgcl;
 

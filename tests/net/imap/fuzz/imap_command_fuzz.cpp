@@ -8,22 +8,45 @@
 // a message inside), one session on a pipe in memory; the input is what
 // the client sends, behind a login and a SELECT when the first byte's bit
 // 0 is set (so that the commands of the selected state are reached), then
-// the end of the stream. What must hold:
+// the end of the stream; literals up to 1 MiB when bit 1 is set (4 KiB
+// otherwise: a large APPEND, the session's buffers back to their room
+// after it). What must hold:
 //   - the session ends (its task done) once the input ends, never a crash;
 //   - everything the server wrote reads as IMAP responses: each one whole
 //     (its literals as announced), each of the grammar of RFC 9051 §9 as
 //     the client's parser takes it, the data of FETCH, LIST, LSUB, STATUS,
 //     SEARCH, ESEARCH, SORT, THREAD, NAMESPACE, QUOTA, ID, VANISHED read
 //     by their parsers;
-//   - a tagged response only for a tag the input carried.
+//   - a tagged response only for a tag the input carried;
+//   - VANISHED means what RFC 7162 says: the UIDs the server reports gone
+//     for a client's set (a UID FETCH's VANISHED, a QRESYNC SELECT's known
+//     UIDs) are exactly those below UIDNEXT without a message that the set
+//     names, "*" the last message's UID (UIDNEXT in an empty mailbox), as
+//     ranges ascending, disjoint and not adjacent: the server's computation
+//     against every UID of a small mailbox the input makes (UIDNEXT up to
+//     512, its messages chosen by the input's bits), for each set the input
+//     writes (its first 16 words that read as one);
+//   - net's constant-time helper (decode_base64_secret), which the server
+//     reads an AUTHENTICATE line through, decodes each line of the input
+//     and each line's last word as encoding's strict codec does, the same
+//     verdict and bytes (DESIGN 1582): the helper is called on them
+//     directly; the server's answer to a line is not compared with the
+//     codec here (ImapServer.AuthenticateBase64IsStrict holds that).
 // Built with libFuzzer (tests/fuzz/run.sh tests/net/imap/fuzz/imap_command_fuzz.cpp)
 // or replayed by the library's own driver.
-#include "sgcl/net/imap/imap.h"
-#include "sgcl/net/net.h"
+#include <sgcl/net/imap/imap.h>
+#include <src/net/imap/detail/session.h>
+#include <src/net/imap/detail/response.h>
+#include <sgcl/net/net.h>
+// the library's own states the test reads (DESIGN 571 point 2: src/, never installed)
+#include <src/net/imap/detail/server_state_state.h>
+#include <tests/net/fuzz/secret_text_same.h>
 
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace {
     using namespace sgcl;
@@ -153,28 +176,100 @@ namespace {
     }
 }
 
+namespace {
+    // The UIDs a set names that are gone, by their definition: each UID of
+    // the mailbox below UIDNEXT, one by one
+    std::vector<std::pair<uint32_t, uint32_t>> gone_by_definition(const imap::mailbox_contents& c, const imap::sequence_set* set, uint32_t star) {
+        std::vector<std::pair<uint32_t, uint32_t>> out;
+        size_t at = 0;
+        for (uint32_t u = 1; u < c.uid_next; ++u) {
+            while (at < c.messages.size() && c.messages[at].uid < u) {
+                ++at;
+            }
+            const bool there = at < c.messages.size() && c.messages[at].uid == u;
+            if (!there && (!set || set->contains(u, star))) {
+                if (!out.empty() && out.back().second + 1 == u) {
+                    out.back().second = u;
+                } else {
+                    out.emplace_back(u, u);
+                }
+            }
+        }
+        return out;
+    }
+
+    void check_vanished(std::string_view in) {
+        if (in.size() < 3) {
+            return;
+        }
+        imap::mailbox_contents c;
+        c.uid_next = 1 + (uint32_t(uint8_t(in[0])) | uint32_t(uint8_t(in[1])) << 8) % 512;
+        for (uint32_t u = 1; u < c.uid_next; ++u) {
+            const uint8_t bits = uint8_t(in[2 + (u / 8) % (in.size() - 2)]);
+            if (bits >> (u % 8) & 1) {
+                imap::stored_message m;
+                m.uid = u;
+                c.messages.push_back(m);
+            }
+        }
+        tracked_ptr<d::Hub> hub = make_tracked<d::Hub>(imap::backend());
+        hub->load(c);
+        const uint32_t star = c.messages.empty() ? c.uid_next : c.messages.back().uid;
+        auto same = [&](const imap::sequence_set* set) {
+            d::SetIndex index;
+            if (set) {
+                index.build(set->ranges());
+            }
+            const auto got = d::Session::vanished_since(*hub, set ? &index : nullptr, star);
+            const auto want = gone_by_definition(c, set, star);
+            check(got.size() == want.size());
+            for (size_t i = 0; i < got.size(); ++i) {
+                check(got[i].first == want[i].first && got[i].second == want[i].second);
+            }
+        };
+        same(nullptr);
+        int sets = 0;
+        size_t i = 0;
+        while (i < in.size() && sets < 16) {
+            size_t j = i;
+            while (j < in.size() && in[j] != ' ' && in[j] != '\r' && in[j] != '\n' && in[j] != '(' && in[j] != ')') {
+                ++j;
+            }
+            if (j > i && j - i <= 64) {
+                auto set = imap::sequence_set::parse(string(in.substr(i, j - i)));
+                if (set && !set->is_saved()) {
+                    same(&*set);
+                    ++sets;
+                }
+            }
+            i = j + 1;
+        }
+    }
+}
+
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     if (size < 1) {
         return 0;
     }
+    check_vanished(std::string_view(reinterpret_cast<const char*>(data), size));
+    sgcl_fuzz_secret_text::base64_lines(std::string_view(reinterpret_cast<const char*>(data), size));
     std::string in;
     if (data[0] & 1) {
         in = "a LOGIN alice secret\r\nb ENABLE CONDSTORE\r\nc SELECT INBOX\r\n";
     }
     in.append(reinterpret_cast<const char*>(data + 1), size - 1);
-    tracked_ptr<d::ServerSettings> cfg = make_tracked<d::ServerSettings>();
-    cfg->backend = d::BackendAccess::get(imap::backend(backend()));
+    tracked_ptr<d::ServerSettings> cfg = make_tracked<d::ServerSettings>(imap::backend(backend()));
     cfg->idle_timeout = std::chrono::seconds(5);
     cfg->login_timeout = std::chrono::seconds(5);
     cfg->poll_interval = duration::zero();
-    cfg->max_literal = 4096;
+    cfg->max_literal = data[0] & 2 ? size_t(1) << 20 : 4096;   // large literals: the command buffer's room given back after them
     cfg->max_command = 4096;
     cfg->max_auth_failures = 3;
     cfg->compress = (data[0] & 2) != 0;
     cfg->greeting = string("fuzz");
     cfg->on_error = [](const string&) {};
     if (data[0] & 4) {
-        cfg->check_token = [](const string& u, const string& t) { return u == "alice" && t == "tok"; };
+        cfg->check_token = [](const string& u, string_view t) { return u == "alice" && t == "tok"; };
     }
     tracked_ptr<d::ServerImpl> impl = make_tracked<d::ServerImpl>();
     auto [client, server] = net::connection::in_memory();
@@ -188,7 +283,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     writer.wait();
     session.wait();
     if (out && !(data[0] & 2)) {   // compressed output is not text to read
-        const std::string_view o = out->view();
+        const std::string_view o = out->as_string_view();
         // to COMPRESS's answer: what follows it is DEFLATE
         check_output(o, in);
     }

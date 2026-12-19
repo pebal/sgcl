@@ -3,16 +3,17 @@
 # sgcl::txt::contains_normalized
 
 ```cpp
-#include "sgcl/txt/search.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/search.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
-    bool contains_normalized(const string& text, const string& pattern) noexcept;
+    bool contains_normalized(string_view text, string_view pattern) noexcept;
 }
 ```
 
 Checks whether the pattern occurs in the text without regard to the way either side was written:
 [find_normalized](find_normalized.md)`(text, pattern)` has a value. Both sides are decomposed and put in canonical
-order, and a match takes whole characters and whole combining sequences, as `find_normalized` says.
+order, and a match takes whole characters and whole combining sequences, as `find_normalized` says. Either side is
+any text, as `find_normalized` takes it.
 
 ## Parameters
 
@@ -27,8 +28,8 @@ order, and a match takes whole characters and whole combining sequences, as `fin
 
 ## Complexity
 
-Linear in the lengths of the text and of the pattern for the decomposition; the scan is linear in the text on
-ordinary text and the text times the pattern at worst.
+Linear in the lengths of the text and of the pattern for the decomposition; the scan is linear in the text and
+the pattern, as [find_normalized](find_normalized.md) says.
 
 ## Exceptions
 
@@ -42,8 +43,8 @@ Both sides are decomposed on every call: a pattern asked of many texts is a
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

@@ -3,7 +3,7 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-// The multicast DNS message codec (sgcl/net/detail/mdns_message.h) on any
+// The multicast DNS message codec (src/net/detail/mdns_message.h) on any
 // bytes, without an oracle: the input is a message as a socket of the
 // engine receives one. What must hold:
 //   - nothing is read past the message (ASan); a message past 9000 bytes,
@@ -19,7 +19,7 @@
 //     RFC 6763 §6.4; a record's data as the resolver takes it never faults.
 // Built with libFuzzer (tests/fuzz/run.sh tests/net/fuzz/mdns_message_fuzz.cpp)
 // or replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/net/detail/mdns_engine.h"
+#include <src/net/detail/mdns_engine.h>
 
 #include <cstdint>
 #include <string>
@@ -91,25 +91,32 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     check(size >= nd::DnsHeaderSize && size <= nd::MdnsMaxMessage);
     check(m.questions.size() == m.header.questions);
     check(m.answers.size() == m.header.answers);
-    for (auto& q : m.questions) {
+    for (auto& qa : m.questions) {
+        const nd::MdnsQuestion q = m.question(qa);
         sound(q.name);
         check((q.klass & nd::MdnsClassTopBit) == 0);
+        check(q.type == qa.type && q.klass == qa.klass && q.unicast == qa.unicast);
     }
     for (auto* section : {&m.answers, &m.authorities, &m.additionals}) {
         for (auto& r : *section) {
-            record_sound(r);
+            // the record made whole is the one its place in the message says
+            const nd::MdnsRecord whole = m.record(r);
+            record_sound(whole);
+            check(whole.type == r.type && whole.klass == r.klass && whole.ttl == r.ttl && whole.unique == r.unique);
+            check(m.owned_by(r, whole.name) && m.same(r, whole) && m.rdata(r) == whole.rdata);
         }
     }
     // written again and read again: the same message
     std::vector<uint8_t> buf(size_t(1) << 20);
     nd::MdnsWriter w(buf.data(), buf.size(), m.header.id, m.header.flags);
-    for (auto& q : m.questions) {
+    for (auto& qa : m.questions) {
+        const nd::MdnsQuestion q = m.question(qa);
         check(w.question(q.name, q.type, q.unicast));
     }
     int s = 0;
     for (auto* section : {&m.answers, &m.authorities, &m.additionals}) {
         for (auto& r : *section) {
-            check(w.record(s, r, r.ttl, r.unique));
+            check(w.record(s, m.record(r), r.ttl, r.unique));
         }
         ++s;
     }
@@ -120,16 +127,17 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         check(nd::mdns_read(buf.data(), n, again));
         check(again.questions.size() == m.questions.size());
         for (size_t i = 0; i < m.questions.size(); ++i) {
-            check(again.questions[i].name == m.questions[i].name && again.questions[i].type == m.questions[i].type);
-            check(again.questions[i].unicast == m.questions[i].unicast);
-            check(again.questions[i].klass == nd::DnsClassIn);   // the writer asks in class IN, whatever the message read had
+            const nd::MdnsQuestion qa = again.question(again.questions[i]), qm = m.question(m.questions[i]);
+            check(qa.name == qm.name && qa.type == qm.type);
+            check(qa.unicast == qm.unicast);
+            check(qa.klass == nd::DnsClassIn);   // the writer asks in class IN, whatever the message read had
         }
-        const std::vector<nd::MdnsRecord>* a[3] = {&m.answers, &m.authorities, &m.additionals};
-        const std::vector<nd::MdnsRecord>* b[3] = {&again.answers, &again.authorities, &again.additionals};
+        const std::vector<nd::MdnsRecordAt>* a[3] = {&m.answers, &m.authorities, &m.additionals};
+        const std::vector<nd::MdnsRecordAt>* b[3] = {&again.answers, &again.authorities, &again.additionals};
         for (int k = 0; k < 3; ++k) {
             check(a[k]->size() == b[k]->size());
             for (size_t i = 0; i < a[k]->size(); ++i) {
-                check(same((*a[k])[i], (*b[k])[i]));
+                check(same(m.record((*a[k])[i]), again.record((*b[k])[i])));
             }
         }
     }

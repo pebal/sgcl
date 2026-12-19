@@ -5,21 +5,26 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../../async/coroutine.h"
-#include "../../core/aliases.h"
-#include "../../core/duration.h"
-#include "../../core/slice.h"
-#include "../../core/string.h"
-#include "../../encoding/fields.h"
-#include "../../io/error.h"
-#include "../../time/datetime.h"
-#include "../../txt/format.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/value_ops.h>
+#include <sgcl/core/duration.h>
+#include <sgcl/core/family.h>
+#include <sgcl/core/slice.h>
+#include <sgcl/core/string.h>
+#include <sgcl/core/mapper.h>
+#include <sgcl/io/error.h>
+#include <sgcl/time/datetime.h>
+#include <sgcl/txt/format.h>
 
 #include <chrono>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <exception>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -27,9 +32,16 @@
 #include <type_traits>
 #include <utility>
 
-namespace sgcl::slog {
+namespace sgcl::inline v1::slog {
     template<class... A>
     class group;
+
+    class value;
+    class attr;
+}
+
+namespace sgcl::inline v1::encoding {
+    class json;
 }
 
 // The attributes of a record as the module sees them: a key and a value of
@@ -38,8 +50,8 @@ namespace sgcl::slog {
 // of the kinds that are data (numbers, texts, a duration, a time, a group,
 // a type described by its fields); a type that makes its text as a string
 // (to_text(), to_string(), an error's message) costs what that costs.
-namespace sgcl::slog::detail {
-    using ValueOps = encoding::detail::ValueOps;
+namespace sgcl::inline v1::slog::detail {
+    using ValueOps = sgcl::detail::ValueOps;
 
     // What a value is. Record and Any are a value of the program read
     // through its operations (encoding's describe): a described type, and
@@ -47,7 +59,10 @@ namespace sgcl::slog::detail {
     // Formatted writes itself into the line (write_text, format_value);
     // Owned is Any made text once, kept in a record's copy (clone());
     // Splice stands where the attributes of the call go in a logger's
-    // attributes kept as a tree.
+    // attributes kept as a tree; Document is a json given as an
+    // attribute's own value, read as its compact text (to_string()), made
+    // when written, so that the logger's redaction looks at its member
+    // names as at a document's in a container (DESIGN 1005).
     enum class Kind : uint8_t {
         Null,
         Bool,
@@ -62,7 +77,8 @@ namespace sgcl::slog::detail {
         Any,
         Formatted,
         Owned,
-        Splice
+        Splice,
+        Document
     };
 
     // The text of a value that writes itself, into out: its whole size,
@@ -74,7 +90,13 @@ namespace sgcl::slog::detail {
     struct Value {
         Kind kind = Kind::Null;
         uint32_t count = 0;        // Group: its attributes; Owned: the size of its text form
-        int32_t offset = 0;        // Time: seconds east of UTC
+        union {
+            // Record, Any: the views in force over the value (a call's
+            // slog::value(v, view), the entries' views above it), nullptr
+            // for the types' default views
+            const sgcl::detail::ViewLink* view = nullptr;
+            int32_t offset;        // Time: seconds east of UTC
+        };
         union {
             bool b;
             int64_t i;
@@ -89,14 +111,16 @@ namespace sgcl::slog::detail {
             struct {
                 const void* p;
                 const ValueOps* ops;
-            } obj;                 // Record, Any
+            } obj;                 // Record, Any, Document
             struct {
                 const void* p;
                 FormatFn fn;
             } fmt;                 // Formatted
         };
 
-        SGCL_INLINE_HOT Value() noexcept
+        // constexpr: value::Null constant-initialized, no initializer at start
+        // in every object that includes slog (regress-modules 3)
+        SGCL_INLINE_HOT constexpr Value() noexcept
         : s{nullptr, 0} {
         }
     };
@@ -146,18 +170,22 @@ namespace sgcl::slog::detail {
     template<class T>
     concept FormatsValue = txt::detail::has_format_value<T>;
 
+    // A text the type makes of itself: a string, or a view (a string_view
+    // converts to a string only explicitly, DESIGN 985), which the holder
+    // copies into its string at once
     template<class T>
     concept HasToText = requires(const T& v) {
-        { v.to_text() } -> std::convertible_to<string>;
+        requires std::convertible_to<decltype(v.to_text()), string> || std::convertible_to<decltype(v.to_text()), std::string_view>;
     };
 
     template<class T>
     concept HasToString = requires(const T& v) {
-        requires std::convertible_to<decltype(v.to_string()), string> || std::same_as<std::remove_cvref_t<decltype(v.to_string())>, std::string>;
+        requires std::convertible_to<decltype(v.to_string()), string> || std::same_as<std::remove_cvref_t<decltype(v.to_string())>, std::string>
+            || std::convertible_to<decltype(v.to_string()), std::string_view>;
     };
 
     template<class T>
-    concept Described = encoding::detail::HasDescribe<T> || encoding::detail::HasFreeDescribe<T>;
+    concept Described = sgcl::detail::HasDescribe<T> || sgcl::detail::HasFreeDescribe<T>;
 
     enum class Category {
         Unsupported,
@@ -169,7 +197,7 @@ namespace sgcl::slog::detail {
         Float,
         CString,
         CharArray,
-        Text,          // string, std::string, std::string_view, slice<const char>
+        Text,          // string, std::string, std::string_view, string_slice
         Duration,
         Time,
         IoError,
@@ -181,7 +209,10 @@ namespace sgcl::slog::detail {
         FormatsValue,
         ToText,
         ToString,
-        Described
+        Document,      // encoding::json: its text, made when written (Kind::Document)
+        Described,
+        Value,         // slog::value(v, view): a value written through a view
+        Error          // an error of the library's other than io::error (family::error): its message()
     };
 
     // The kind of an argument, first match wins: the exact types, then
@@ -193,6 +224,8 @@ namespace sgcl::slog::detail {
         using U = std::remove_cv_t<T>;
         if constexpr (IsCharacter<U>) {
             return Category::Character;
+        } else if constexpr (std::is_same_v<U, slog::value>) {
+            return Category::Value;
         } else if constexpr (std::is_same_v<U, bool>) {
             return Category::Bool;
         } else if constexpr (std::is_same_v<U, std::nullptr_t>) {
@@ -206,7 +239,7 @@ namespace sgcl::slog::detail {
         } else if constexpr (std::is_array_v<U> && std::is_same_v<std::remove_cv_t<std::remove_extent_t<U>>, char>) {
             return Category::CharArray;
         } else if constexpr (std::is_same_v<U, string> || std::is_same_v<U, std::string> || std::is_same_v<U, std::string_view>
-                             || std::is_same_v<U, slice<const char>> || std::is_same_v<U, slice<char>>) {
+                             || std::is_same_v<U, string_slice> || std::is_same_v<U, slice<char>>) {
             return Category::Text;
         } else if constexpr (std::is_same_v<U, sgcl::duration> || IsChronoDuration<U>) {
             return Category::Duration;
@@ -218,10 +251,12 @@ namespace sgcl::slog::detail {
             return Category::ErrorCode;
         } else if constexpr (std::is_same_v<U, std::exception_ptr>) {
             return Category::Exception;
-        } else if constexpr (encoding::detail::IsOptional<U>) {
+        } else if constexpr (sgcl::detail::IsOptional<U>) {
             return Category::Optional;
         } else if constexpr (IsGroup<U>) {
             return Category::Group;
+        } else if constexpr (std::is_same_v<U, encoding::json>) {
+            return Category::Document;
         } else if constexpr (WritesText<U>) {
             return Category::WritesText;
         } else if constexpr (FormatsValue<U>) {
@@ -232,6 +267,8 @@ namespace sgcl::slog::detail {
             return Category::ToString;
         } else if constexpr (Described<U>) {
             return Category::Described;
+        } else if constexpr (sgcl::req::declares<U, sgcl::family::error>) {
+            return Category::Error;
         } else {
             return Category::Unsupported;
         }
@@ -250,34 +287,10 @@ namespace sgcl::slog::detail {
 
     // The text an exception says of itself, as on_unhandled writes it:
     // its type and what()
-    inline std::string exception_text(const std::exception_ptr& e) noexcept {
-        try {
-            std::rethrow_exception(e);
-        } catch (const std::exception& x) {
-            char type[256];
-            async::detail::type_name(typeid(x), type, sizeof(type));
-            std::string t(type);
-            t += ": ";
-            t += x.what();
-            return t;
-        } catch (...) {
-            return "unknown exception";
-        }
-    }
+    SGCL_API std::string exception_text(const std::exception_ptr& e) noexcept;
 
     // io::error's message() without the managed string it makes
-    inline std::string io_error_text(const io::error& e) noexcept {
-        std::string m(e.op().data(), e.op().size());
-        if (!e.path().empty()) {
-            m += ' ';
-            m.append(e.path().data(), e.path().size());
-        }
-        if (!m.empty()) {
-            m += ": ";
-        }
-        m += e.code().message();
-        return m;
-    }
+    SGCL_API std::string io_error_text(const io::error& e) noexcept;
 
     template<class T>
     SGCL_INLINE_HOT size_t write_text_of(const void* p, char* out, size_t room) noexcept(noexcept(std::declval<const T&>().write_text(out))) {
@@ -302,7 +315,7 @@ namespace sgcl::slog::detail {
         static_assert(C != Category::Character, "slog: a character as a value; give a string, or an integer for its code");
         static_assert(C != Category::Unsupported,
                       "slog: a value of a kind a record does not take: a number, bool, a string, a duration, a datetime, "
-                      "an error (io::error, std::error_code, std::exception_ptr), optional, a type with write_text, "
+                      "an error (io::error, an error of the library's, std::error_code, std::exception_ptr), optional, a type with write_text, "
                       "format_value, to_text() or to_string(), or a type with describe()");
     };
 
@@ -573,6 +586,24 @@ namespace sgcl::slog::detail {
         Text text;
     };
 
+    // A document: its address, its text made when a handler or writer
+    // reads it (render.cpp: document_text), the logger's redaction applied
+    template<class T>
+    struct Holder<T, Category::Document> {
+        SGCL_INLINE_HOT Holder(const T& x) noexcept
+        : p(&x) {
+        }
+
+        SGCL_INLINE_HOT void fill(Value& v) const noexcept {
+            v.kind = Kind::Document;
+            v.view = nullptr;
+            v.obj.p = p;
+            v.obj.ops = sgcl::detail::value_ops<std::remove_cv_t<T>>();
+        }
+
+        const T* p;
+    };
+
     template<class T>
     struct Holder<T, Category::Described> {
         SGCL_INLINE_HOT Holder(const T& x) noexcept
@@ -581,12 +612,34 @@ namespace sgcl::slog::detail {
 
         SGCL_INLINE_HOT void fill(Value& v) const noexcept {
             v.kind = Kind::Record;
+            v.view = nullptr;
             v.obj.p = p;
-            v.obj.ops = encoding::detail::value_ops<std::remove_cv_t<T>>();
+            v.obj.ops = sgcl::detail::value_ops<std::remove_cv_t<T>>();
         }
 
         const T* p;
     };
+
+    // An error of the library's (it declares family::error), the text
+    // its message() gives, as an uncaught bad_expected_access shows it;
+    // last, so that what a type says of itself first (to_string, a
+    // describe()) is taken as before
+    template<class T>
+    struct Holder<T, Category::Error> {
+        SGCL_INLINE_HOT Holder(const T& x) noexcept(noexcept(string(std::declval<const T&>().message())))
+        : text(x.message()) {
+        }
+
+        SGCL_INLINE_HOT void fill(Value& v) const noexcept {
+            set_string(v, text.data(), text.size());
+        }
+
+        string text;
+    };
+
+    // slog::value(v, view): record.h, where slog::value is
+    template<class T>
+    struct Holder<T, Category::Value>;
 
     //--------------------------------------------------------------------
     // The arguments of a call: keys, values and groups
@@ -724,37 +777,12 @@ namespace sgcl::slog::detail {
     };
 }
 
-namespace sgcl::slog {
-    // Attributes in a group of their own (slog.Group): one argument of a
-    // record or of with(), standing where a key would, with its name
-    // inside: log.info("request", slog::group("req", "id", id, "path",
-    // path)) writes `req.id=5 req.path=/a` as text, "req":{"id":5,...} as
-    // JSON. A group of no attributes, or of empty groups only, is left out.
-    // It keeps its arguments by reference, as the call does: it is made
-    // in the call that logs it, never kept.
-    template<class... A>
-    class group {
-    public:
-        SGCL_INLINE_HOT group(const char* name, const A&... kv) noexcept
-        : _name(name ? name : ""), _name_n(name ? std::strlen(name) : 0), _args(kv...) {
-        }
-
-    private:
-        template<class T, detail::Category C>
-        friend struct detail::Holder;
-
-        const char* _name;
-        size_t _name_n;
-        std::tuple<const A&...> _args;
-    };
-
-    template<class... A>
-    group(const char*, const A&...) -> group<A...>;
-}
-
-namespace sgcl::slog::detail {
+namespace sgcl::inline v1::slog::detail {
     template<class... B>
     SGCL_INLINE_HOT Holder<slog::group<B...>, Category::Group>::Holder(const slog::group<B...>& g) noexcept(Pack<B...>::NothrowHolders)
     : name(g._name), name_n(g._name_n), pack(g._args, 0) {
     }
 }
+
+// slog::group, defined in its public header (DESIGN 1036: public types are declared in public headers)
+#include <sgcl/slog/group.h>

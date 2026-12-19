@@ -3,8 +3,8 @@
 # sgcl::net::jsonrpc::peer::wait, async_wait
 
 ```cpp
-expected<void, io::error> wait() const;                                // (1)
-async::task<expected<void, io::error>> async_wait() const noexcept;    // (2)
+expected<void, io::error> wait() const;                       // (1)
+async::task<expected<void, io::error>> async_wait() const;    // (2)
 ```
 
 Until the connection ends: nothing for a close of either side, the error that ended it otherwise. A server's
@@ -26,17 +26,18 @@ Constant.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task
+  is made.
 - (1) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- (2) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
-#include "sgcl/net/jsonrpc.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
+#include <sgcl/net/jsonrpc.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -52,7 +53,7 @@ int main() {
     o.methods = m;
     net::jsonrpc::peer server = net::jsonrpc::peer::connect(accepted.wait().value(), o);
     net::jsonrpc::peer client = net::jsonrpc::peer::connect(near);
-    client.close();
+    if (auto done = client.close(); !done) println("{}", done.error().message());
     println("{}", bool(server.wait()));
 }
 ```

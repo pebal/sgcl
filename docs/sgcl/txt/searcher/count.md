@@ -3,18 +3,13 @@
 # sgcl::txt::searcher::count
 
 ```cpp
-size_t count(const string& text) const noexcept;                                     // (1)
-size_t count(const slice<const char>& text) const noexcept;                          // (2)
-template<size_t N> size_t count(const char (&text)[N]) const noexcept;               // (3)
-template<class P> requires std::same_as<P, const char*> || std::same_as<P, char*>
-size_t count(P text) const noexcept;                                                 // (4)
+size_t count(string_view text) const;
 ```
 
 Counts the occurrences of the pattern in the text that do not overlap, left to right: the next is looked for past
 the end of the last, so `aa` occurs twice in `aaaa`, not three times. An empty pattern counts none.
 
-- (1–4) The text as a string, a slice, an array of `char` up to its first NUL or its end, or the characters at a
-  pointer up to their NUL, as [find](find.md) takes it.
+The text is any text, as [find](find.md) takes it, read where it lies.
 
 ## Parameters
 
@@ -32,13 +27,13 @@ About *n/m* steps on ordinary text, *n* the length of the text and *m* the lengt
 
 ## Exceptions
 
-None.
+`std::logic_error` on an empty searcher (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

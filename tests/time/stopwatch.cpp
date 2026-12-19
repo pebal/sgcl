@@ -5,8 +5,8 @@
 //------------------------------------------------------------------------------
 // time::stopwatch: the time elapsed on the library's monotonic clock, so a
 // test's manual clock moves it
-#include "sgcl/time/time.h"
-#include "tests/types.h"
+#include <sgcl/time/time.h>
+#include <tests/types.h>
 
 using namespace sgcl::async;
 
@@ -51,6 +51,7 @@ TEST(Stopwatch_Tests, MeasureOneCall) {
 }
 
 TEST(Stopwatch_Tests, MeasuresRealTimeOtherwise) {
+    time::stopwatch whole;                   // started first, never restarted
     time::stopwatch sw;
     std::this_thread::sleep_for(5ms);
     duration first = sw.elapsed();
@@ -58,5 +59,9 @@ TEST(Stopwatch_Tests, MeasuresRealTimeOtherwise) {
     EXPECT_GE(sw.elapsed(), first);          // monotonic
     duration lap = sw.restart();
     EXPECT_GE(lap, first);
-    EXPECT_LT(sw.elapsed(), lap + 1s);
+    // counted from the restart: the lap is not in it, told against a
+    // stopwatch that holds both (a bound of lap + 1 s before, which a
+    // stopwatch never restarted met as well)
+    const duration since = sw.elapsed();
+    EXPECT_LE(since + lap, whole.elapsed());
 }

@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
 // The system's roots on macOS, from the Keychain's trust settings
-// (Security.framework): the declarations of sgcl/crypto/detail/apple_security.h
+// (Security.framework): the declarations of src/crypto/detail/apple_security.h
 // against the SDK's headers (a test may include them: the rule for platform
 // headers binds the library), the pool the system's anchors make, the
 // decisions of an administrator's or a user's trust settings (made here with
@@ -17,10 +17,13 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <Security/Security.h>
 
-#include "sgcl/crypto/x509.h"
+#include <sgcl/crypto/x509.h>
+#include <src/crypto/x509_state.h>   // the Keychain's roots and its calls (the library's, DESIGN 571)
+#include <src/crypto/detail/apple_security.h>
 
 #include <dlfcn.h>
 #include <string>
+#include <type_traits>
 
 namespace apple = sgcl::crypto::detail::apple;
 namespace x509 = sgcl::crypto::x509;
@@ -37,6 +40,10 @@ static_assert(apple::ResultDeny == kSecTrustSettingsResultDeny);
 static_assert(apple::ResultUnspecified == kSecTrustSettingsResultUnspecified);
 static_assert(apple::NumberSInt32 == kCFNumberSInt32Type);
 static_assert(apple::Utf8 == kCFStringEncodingUTF8);
+
+// the decisions by the DER under the keyed hash (the audit's group g), not
+// std::hash; what they decide: TrustSettingsDecide
+static_assert(std::is_same_v<sgcl::crypto::x509::detail::KeychainDecisions::hasher, sgcl::detail::KeyedHash>);
 
 namespace {
     // the addresses compared as the loader resolved the symbol (dlsym): two
@@ -80,7 +87,7 @@ TEST(Crypto_X509_Keychain, DeclarationsAreTheSdks) {
 namespace {
     bool has_subject(const x509::certificate_pool& pool, std::string_view subject) {
         for (const auto& c : pool.certificates()) {
-            if (c.subject().to_string().view() == subject) {
+            if (c.subject().to_string().as_string_view() == subject) {
                 return true;
             }
         }
@@ -148,8 +155,8 @@ namespace {
         auto c = (SecCertificateRef)CFArrayGetValueAtIndex(anchors, 0);
         CFRetain(c);
         CFDataRef der = SecCertificateCopyData(c);
-        auto parsed = x509::certificate::parse(sgcl::slice<const sgcl::byte>(reinterpret_cast<const sgcl::byte*>(CFDataGetBytePtr(der)), size_t(CFDataGetLength(der))));
-        subject = parsed ? std::string(parsed->subject().to_string().view()) : std::string();
+        auto parsed = x509::certificate::parse(sgcl::span<const sgcl::byte>(reinterpret_cast<const sgcl::byte*>(CFDataGetBytePtr(der)), size_t(CFDataGetLength(der))));
+        subject = parsed ? std::string(parsed->subject().to_string().as_string_view()) : std::string();
         CFRelease(der);
         CFRelease(anchors);
         return c;

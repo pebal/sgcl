@@ -29,6 +29,8 @@ Nothing, or the error:
   that is not a token, a value with CR, LF, NUL or another control: `std::errc::invalid_argument`, the field named),
   nothing of the head sent; a read of a [written](write.md) file that failed;
 - the connection's error when the client went away; the request's [stop](../request/stop.md) is stopped then;
+- `std::errc::timed_out` when the socket could take no more of a write for the server's `write_idle_timeout` (60 s
+  by default): the connection ends;
 - `io::errc::closed` after a [hijack](hijack.md), and after the response has ended: a writer a task kept past its
   handler, once the server has sent the response, sends nothing more.
 
@@ -44,11 +46,11 @@ Linear in what is buffered.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

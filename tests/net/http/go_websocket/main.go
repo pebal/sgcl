@@ -327,7 +327,20 @@ func client(raw string) {
 	fmt.Printf("close: %d\n", binary.BigEndian.Uint16(data))
 }
 
+// exitWithParent ends this helper when the test program that started it is
+// gone (killed by an alarm, crashed), which no destructor of the test sees:
+// its parent is the time cap's wrapper the test execs, which ends with the
+// test (tests/net/helper_process.h)
+func exitWithParent() {
+	p := os.Getppid()
+	for os.Getppid() == p {
+		time.Sleep(200 * time.Millisecond)
+	}
+	os.Exit(0)
+}
+
 func main() {
+	go exitWithParent()
 	switch {
 	case len(os.Args) >= 2 && os.Args[1] == "server":
 		serve(len(os.Args) >= 3 && os.Args[2] == "deflate")

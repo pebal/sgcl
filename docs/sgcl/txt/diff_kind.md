@@ -3,7 +3,7 @@
 # sgcl::txt::diff_kind
 
 ```cpp
-#include "sgcl/txt/diff.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/diff.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     enum class diff_kind : uint8_t {
@@ -25,8 +25,8 @@ What a [diff_edit](diff_edit.md) does.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

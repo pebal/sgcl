@@ -16,8 +16,8 @@
 // times that too (the destructor cascade of shared_ptr, nothing for a GC).
 // Prints per-operation percentiles in nanoseconds, the drop-all time, the
 // operation rate, wall and process CPU time.
-#include "benchmarks/common.h"
-#include "sgcl/sgcl.h"
+#include <benchmarks/common.h>
+#include <sgcl/core.h>
 
 #include <atomic>
 #include <memory>

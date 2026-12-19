@@ -3,14 +3,12 @@
 # sgcl::async::semaphore::semaphore
 
 ```cpp
-explicit semaphore(size_t permits, size_t max = 0);    // (1)
-semaphore(const semaphore&) = delete;                  // (2)
+explicit semaphore(size_t permits, size_t max = 0) noexcept;    // (1)
+semaphore(const semaphore&) = delete;                           // (2)
 ```
 
-1. A semaphore with `permits` free permits and room for `max`: a channel of capacity `max` with `permits` signals in
-   it. A `max` of zero is `permits`, or one when `permits` is zero too: `semaphore(0)` is made closed and opened by
-   a release, which a channel of capacity zero would lose with nobody waiting for it. Permits above `max` are
-   dropped.
+1. A semaphore with `permits` free permits and room for `max`. A `max` of zero is `permits`, or one when `permits` is
+   zero too: `semaphore(0)` is made closed and opened by a release. Permits above `max` are dropped.
 2. A semaphore is not copyable, and not movable: it is an object of one place, which tasks reach through the object
    that holds it.
 
@@ -23,17 +21,17 @@ semaphore(const semaphore&) = delete;                  // (2)
 
 ## Complexity
 
-Linear in `permits`: a send each, into the channel's ring of `max` slots or more.
+Constant.
 
 ## Exceptions
 
-`length_error` when `max` is above what the channel's ring may hold.
+None.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

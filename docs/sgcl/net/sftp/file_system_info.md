@@ -3,7 +3,7 @@
 # sgcl::net::sftp::file_system_info
 
 ```cpp
-#include "sgcl/net/sftp/types.h"   // or "sgcl/net/sftp.h"
+#include <sgcl/net/sftp/types.h>   // or <sgcl/net/sftp.h>
 
 namespace sgcl::net::sftp {
     struct file_system_info {
@@ -45,22 +45,24 @@ fragments: `blocks * fragment_size` bytes in all.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/sftp.h"
-#include "sgcl/net/ssh.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/sftp.h>
+#include <sgcl/net/ssh.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::mkdir_all("files");  // the directory the server serves
+    io::mkdir_all("files");  // the directory the server serves
     net::ssh::server srv;
     srv.host_keys = {net::ssh::private_key::generate()};
-    srv.check_password = [](const string& user, const string& password) { return password == "secret"; };
+    srv.check_password = [](const string& user, string_view password) {
+        return password == "secret";
+    };
     srv.handle([](net::ssh::server_session s) {
         if (s.subsystem() == "sftp") {
-            (void)net::sftp::serve(s, "files");
+            net::sftp::serve(s, "files");
         }
     });
     net::listener l = net::tcp::listen("127.0.0.1:0");

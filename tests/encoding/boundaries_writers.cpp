@@ -7,14 +7,16 @@
 // failure is kept, every later flush gives it, and what the program goes
 // on writing is dropped, not gathered for a flush that never writes —
 // memory a long-running writer would hold without bound. The text is
-// plain memory: measured by what the system's allocator holds (as
-// tests/net/http/heap.cpp measures its wire), with the collector held at a
-// gate so that only the writer allocates in the window.
-#include "common.h"
-
-#if defined(__APPLE__)
-#include <malloc/malloc.h>
-#endif
+// plain memory: measured by the memory meter on the writing thread alone
+// (tests/common/memory_meter.h: the program's operator new counted per
+// thread), the most it held at once while the records were written. It was
+// the system allocator's bytes in use, the whole process's: a thread of the
+// library's (a scheduler's worker, the collector's releaser) allocating in
+// the window counted as the writer's, and on a loaded machine the XML case
+// read 1 086 080 B against the 1 MB bound (fix-perf-mime, 2026-10-13),
+// what the writer itself holds being a few KB.
+#include <tests/encoding/common.h>
+#include <tests/common/memory_meter.h>
 
 using namespace enc_test;
 using sgcl::encoding::csv;
@@ -24,16 +26,6 @@ using sgcl::encoding::xml;
 using sgcl::string;
 
 namespace {
-    size_t malloc_in_use() {
-#if defined(__APPLE__)
-        malloc_statistics_t st;
-        malloc_zone_statistics(nullptr, &st);
-        return st.size_in_use;
-#else
-        return 0;
-#endif
-    }
-
     // 2000 records of 4 KB: 8 MB a writer that gathers would hold
     constexpr int Records = 2000;
     const std::string& field() {
@@ -45,9 +37,9 @@ namespace {
 }
 
 TEST(EncodingWriters_Tests, CsvDropsWhatComesAfterItsStreamFailed) {
-#if !defined(__APPLE__)
-    GTEST_SKIP() << "the allocator's statistics are read on macOS";
-#endif
+    if (!memory_meter::unmanaged_counted()) {
+        GTEST_SKIP() << "this program's operator new is its own";
+    }
     // no cycle while the writers are measured: the collector's own lists
     // are the system allocator's too, and a cycle in the window (more likely
     // on a loaded machine) read as the writer's memory
@@ -58,13 +50,13 @@ TEST(EncodingWriters_Tests, CsvDropsWhatComesAfterItsStreamFailed) {
     out->fail_next = 1;
     auto f = w.flush();
     ASSERT_FALSE(f);
-    size_t before = malloc_in_use();
+    memory_meter held;
     string text(field());
     for (int i = 0; i < Records; ++i) {
         w.write({text, text});
     }
-    size_t after = malloc_in_use();
-    EXPECT_LT(after - std::min(after, before), Allowed);
+    held.stop();
+    EXPECT_LT(held.unmanaged().peak_bytes, Allowed) << held.describe();
     auto again = w.flush();
     ASSERT_FALSE(again);
     EXPECT_EQ(again.error().path(), "flaky");
@@ -78,25 +70,25 @@ TEST(EncodingWriters_Tests, CsvDropsWhatComesAfterItsStreamFailed) {
         if (co_await w.async_flush()) {
             co_return SIZE_MAX;
         }
-        size_t before = malloc_in_use();
+        memory_meter held;
         string text(field());
         for (int i = 0; i < Records; ++i) {
             w.write({text});
         }
-        size_t after = malloc_in_use();
+        held.stop();
         if (co_await w.async_flush() || !out->text.empty()) {
             co_return SIZE_MAX;
         }
-        co_return after - std::min(after, before);
+        co_return held.unmanaged().peak_bytes;
     }());
     EXPECT_LT(t.wait(), Allowed);
     sgcl::async::scheduler::stop();
 }
 
 TEST(EncodingWriters_Tests, JsonDropsWhatComesAfterItsStreamFailed) {
-#if !defined(__APPLE__)
-    GTEST_SKIP() << "the allocator's statistics are read on macOS";
-#endif
+    if (!memory_meter::unmanaged_counted()) {
+        GTEST_SKIP() << "this program's operator new is its own";
+    }
     // no cycle while the writers are measured: the collector's own lists
     // are the system allocator's too, and a cycle in the window (more likely
     // on a loaded machine) read as the writer's memory
@@ -108,13 +100,13 @@ TEST(EncodingWriters_Tests, JsonDropsWhatComesAfterItsStreamFailed) {
     auto f = w.flush();
     ASSERT_FALSE(f);
     EXPECT_EQ(f.error().path(), "flaky");
-    size_t before = malloc_in_use();
+    memory_meter held;
     string text(field());
     for (int i = 0; i < Records; ++i) {
         w.begin_object().key("k").value(text).end_object();
     }
-    size_t after = malloc_in_use();
-    EXPECT_LT(after - std::min(after, before), Allowed);
+    held.stop();
+    EXPECT_LT(held.unmanaged().peak_bytes, Allowed) << held.describe();
     auto again = w.flush();
     ASSERT_FALSE(again);
     EXPECT_EQ(again.error().path(), "flaky");   // the stream's failure, not a mistake of the structure
@@ -128,26 +120,26 @@ TEST(EncodingWriters_Tests, JsonDropsWhatComesAfterItsStreamFailed) {
         if (co_await w.async_flush()) {
             co_return SIZE_MAX;
         }
-        size_t before = malloc_in_use();
+        memory_meter held;
         string text(field());
         for (int i = 0; i < Records; ++i) {
             w.value(text);
         }
-        size_t after = malloc_in_use();
+        held.stop();
         auto again = co_await w.async_flush();
         if (again || again.error().path() != "flaky" || !out->text.empty()) {
             co_return SIZE_MAX;
         }
-        co_return after - std::min(after, before);
+        co_return held.unmanaged().peak_bytes;
     }());
     EXPECT_LT(t.wait(), Allowed);
     sgcl::async::scheduler::stop();
 }
 
 TEST(EncodingWriters_Tests, XmlDropsWhatComesAfterItsStreamFailed) {
-#if !defined(__APPLE__)
-    GTEST_SKIP() << "the allocator's statistics are read on macOS";
-#endif
+    if (!memory_meter::unmanaged_counted()) {
+        GTEST_SKIP() << "this program's operator new is its own";
+    }
     // no cycle while the writers are measured: the collector's own lists
     // are the system allocator's too, and a cycle in the window (more likely
     // on a loaded machine) read as the writer's memory
@@ -160,13 +152,13 @@ TEST(EncodingWriters_Tests, XmlDropsWhatComesAfterItsStreamFailed) {
     ASSERT_FALSE(f);
     EXPECT_EQ(f.error().path(), "flaky");
     EXPECT_FALSE(w.last_error());   // no mistake of the document's (XmlWriter_Tests.AFailingStream)
-    size_t before = malloc_in_use();
+    memory_meter held;
     string text(field());
     for (int i = 0; i < Records; ++i) {
         w.start("entry").attribute("v", text).text(text).end();
     }
-    size_t after = malloc_in_use();
-    EXPECT_LT(after - std::min(after, before), Allowed);
+    held.stop();
+    EXPECT_LT(held.unmanaged().peak_bytes, Allowed) << held.describe();
     auto again = w.flush();
     ASSERT_FALSE(again);
     EXPECT_EQ(again.error().path(), "flaky");
@@ -181,17 +173,17 @@ TEST(EncodingWriters_Tests, XmlDropsWhatComesAfterItsStreamFailed) {
         if (co_await w.async_flush()) {
             co_return SIZE_MAX;
         }
-        size_t before = malloc_in_use();
+        memory_meter held;
         string text(field());
         for (int i = 0; i < Records; ++i) {
             w.start("e").text(text).end();
         }
-        size_t after = malloc_in_use();
+        held.stop();
         auto again = co_await w.async_flush();
         if (again || again.error().path() != "flaky" || !out->text.empty()) {
             co_return SIZE_MAX;
         }
-        co_return after - std::min(after, before);
+        co_return held.unmanaged().peak_bytes;
     }());
     EXPECT_LT(t.wait(), Allowed);
     sgcl::async::scheduler::stop();

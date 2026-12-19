@@ -3,7 +3,7 @@
 # sgcl::txt::format
 
 ```cpp
-#include "sgcl/txt/format.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/format.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     template<class... A>
@@ -81,7 +81,7 @@ combinations of specification and value, and agrees on all of them.
 | floating point | `f` `F` `e` `E` `g` `G` `a` `A`, a precision (six when a form is named and none is given), the signs, `#`, `0`, a width |
 | `bool` | `s` (the default: `true`/`false`) and the integer forms |
 | `char`, `char32_t` | `c` (the default), `?`, the integer forms; a code point is written as UTF-8 |
-| text (`string`, `slice<const char>`, `const char*`, `std::string_view`) | `s`, `?`, a width and a precision **in columns** |
+| text (`string`, `string_slice`, `const char*`, `string_view` (`std::string_view`)) | `s`, `?`, a width and a precision **in columns** |
 | enumerations | the integer forms over the underlying type; **not** `c` and **not** `s` |
 | pointers | `p`, the address in hexadecimal after `0x` |
 | ranges, tables, pairs, tuples | `n` (no brackets), `m` over a pair (`k: v`), a width; and a second colon for the elements |
@@ -174,7 +174,7 @@ braces; with a `mapped_type` beside it, its elements are written `k: v`. **Anyth
 pair or a tuple. Nothing is listed anywhere and nothing is included for it: the questions are asked of the type, so a
 container written after this header still answers.
 
-Text is a range of characters and is not taken for one — a [string](../core/string/README.md), a `slice<const char>`, a
+Text is a range of characters and is not taken for one — a [string](../core/string/README.md), a `string_slice`, a
 `std::string`, a `const char*` all keep their own road.
 
 `n` drops the brackets (or the parentheses), and `m` writes a pair as `a: b`, which is what one element of a table
@@ -247,16 +247,19 @@ program will pass. Naming a value by number — `{1} {0}` — matters more here 
 first thing a translation changes.
 
 A text longer than 256 bytes is written twice, on both roads: once to be measured, once into the string, so a
-`format_value` is called twice for it. That is measured and stays that way — the second pass is `to_chars` and a
-copy over a handful of fields, which costs less than the copying of a buffer that grows.
+`format_value` is called twice for it. Where the two passes count differently — a `format_value` whose text changes
+from one call to the next, or a value the thread's stack cuts at another level in the deeper second pass — the text
+is written again, up to four passes in all, so such a `format_value` is called up to five times; a program whose own
+code counts its calls or acts on them sees that. The two passes are measured and stay that way — the second pass is
+`to_chars` and a copy over a handful of fields, which costs less than the copying of a buffer that grows.
 
 ## Example
 
 A pattern and the values that go in it:
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 
@@ -265,7 +268,8 @@ int main() {
     string name = "Ada";
     string s = txt::format("{} left of {}", 3, total);
     string t = txt::format("{:>8.2f} | {:#06x} | {:^10}", 3.14159, 255, name);
-    string u = txt::format("[{:>{}}] [{:.{}f}]", name, 6, 3.14159, 3);  // the width, the precision given
+    // the width, the precision given
+    string u = txt::format("[{:>{}}] [{:.{}f}]", name, 6, 3.14159, 3);
     println("{}", s);
     println("{}", t);
     println("{}", u);
@@ -284,8 +288,8 @@ Output:
 A field of text measured in clusters, and a precision that stops on one:
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 
@@ -308,8 +312,8 @@ Output:
 `{:?}`, text as a program would write it:
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 
@@ -336,8 +340,8 @@ Output:
 The elements of a range take the debug form by default:
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 
@@ -360,8 +364,8 @@ Output:
 A list:
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 
@@ -387,9 +391,9 @@ Output:
 A table, a pair and a value that may not be there:
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 
@@ -420,8 +424,8 @@ nullopt
 What follows a second colon, and a width over the whole:
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 
@@ -450,9 +454,9 @@ Output:
 A pattern of time, with the formatters the module [time](../time/README.md#formatting-with-txt) brings:
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/time.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/time.h>
+#include <sgcl/txt.h>
 #include <chrono>
 
 using namespace sgcl;
@@ -481,8 +485,8 @@ Output:
 An enumeration, written as the number it is:
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 
@@ -509,8 +513,8 @@ Output:
 And its names, given by a `format_value` beside it:
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 
@@ -538,8 +542,8 @@ Output:
 A type of one's own:
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 #include <cstdio>
 
 using namespace sgcl;
@@ -571,9 +575,9 @@ Output:
 A pattern out of a catalogue of translations, and the built-in one where it does not fit:
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

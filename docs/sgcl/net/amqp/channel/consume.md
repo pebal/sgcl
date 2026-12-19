@@ -3,8 +3,9 @@
 # sgcl::net::amqp::channel::consume, async_consume
 
 ```cpp
-expected<consumer, io::error> consume(const string& queue, const consume_options& o = {}) const;                  // (1)
-async::task<expected<consumer, io::error>> async_consume(string queue, consume_options o = {}) const noexcept;    // (2)
+expected<consumer, io::error> consume(const string& queue, const consume_options& o = {}) const;    // (1)
+async::task<expected<consumer, io::error>> async_consume(string queue,                              // (2)
+                                                         consume_options o = {}) const;
 ```
 
 basic.consume: the queue's messages, as the broker sends them, to a [consumer](../consumer/README.md) that
@@ -23,7 +24,7 @@ holds unacknowledged.
 
 ## Return value
 
-The consumer; `errc::not_found` for a queue that is not there.
+The consumer; `errc::not_found` for a queue that is not there; `errc::syntax_error` for a name or a table's field name past 255 bytes, `errc::frame_error` for an arguments table that would pass the connection's `frame_max`; both refused before anything is sent.
 
 ## Complexity
 
@@ -31,14 +32,15 @@ A round trip.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task
+  is made.
 - (1) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- (2) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/amqp.h"
+#include <sgcl/io.h>
+#include <sgcl/net/amqp.h>
 
 using namespace sgcl;
 
@@ -49,7 +51,7 @@ int main() {
     net::amqp::consumer in = ch.consume("jobs").value();
     ch.publish("", "jobs", "resize image 17").value();
     auto d = in.receive().value();
-    println("{}", d.body);
+    println("{}", d.text());
     ch.ack(d.delivery_tag);
 }
 ```

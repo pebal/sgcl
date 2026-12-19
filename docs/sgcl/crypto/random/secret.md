@@ -30,9 +30,9 @@ None. A system that gives no random bytes ends the program, with a line on stder
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -42,7 +42,7 @@ int main() {
 
     // RFC 8439's nonce; a nonce is not a secret
     auto nonce = encoding::hex::decode("070000004041424344454647");
-    auto sealed = aead.seal(nonce, "a message");
+    auto sealed = aead.seal(nonce, string("a message").as_span());
     println("{} {}", key.size(), aead.open(nonce, sealed).has_value());
 }
 ```

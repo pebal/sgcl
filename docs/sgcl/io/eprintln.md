@@ -3,7 +3,7 @@
 # sgcl::io::eprintln
 
 ```cpp
-#include "sgcl/io/print.h"   // or "sgcl/io.h"
+#include <sgcl/io/print.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
     template<class... A>
@@ -60,7 +60,7 @@ Printing is not checked, as with [print](print.md). A line is made with its new 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

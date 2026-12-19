@@ -8,8 +8,8 @@
 // decoded by us, on the corpus of common.h and files of this repository;
 // the size known with no marker, not known with the marker, and known with
 // the marker too; damaged data, the limits, the streams sync and async.
-#include "common.h"
-#include "tests/source_root.h"
+#include <tests/compress/common.h>
+#include <tests/source_root.h>
 
 #include <filesystem>
 
@@ -81,12 +81,15 @@ namespace {
     // new one; calls counts the writes tried
     class failing_writer final : public sgcl::io::mixin::writer<failing_writer> {
     public:
+        using families = sgcl::families<io::family::writer>;
+
+    public:
         using sgcl::io::mixin::writer<failing_writer>::write;
         using sgcl::io::mixin::writer<failing_writer>::async_write;
 
         explicit failing_writer(size_t room) : _room(room) {}
 
-        sgcl::expected<size_t, sgcl::io::error> write(const sgcl::slice<const std::byte>& data) {
+        sgcl::expected<size_t, sgcl::io::error> write(sgcl::span<const std::byte> data) {
             ++calls;
             if (failures || taken + data.size() > _room) {
                 ++failures;
@@ -118,7 +121,7 @@ namespace {
         std::vector<std::byte> buf(step);
         out.clear();
         for (;;) {
-            auto n = r.read(sgcl::slice<std::byte>(buf.data(), buf.size()));
+            auto n = r.read(sgcl::span<std::byte>(buf.data(), buf.size()));
             if (!n) {
                 return false;
             }
@@ -198,19 +201,46 @@ TEST(Lzma_Tests, OursDecodeWithLiblzmaAtEveryLevel) {
 #endif
 }
 
-// A text of 3 MB, larger than the fast levels' dictionaries, and within 2%
-// of liblzma's size at the same preset
+// Noise next to text at every level, in memory and through the writer,
+// read by ours and by liblzma (RULES pitfall 13: large inputs of
+// high-entropy bytes next to compressible ones)
+TEST(Lzma_Tests, NoiseNextToTextAtEveryLevel) {
+    for (auto& [name, plain] : mixed_inputs()) {
+        for (int level : {0, 1, 3, 6, 9}) {
+            SCOPED_TRACE(name + " level " + std::to_string(level));
+            const std::string one_shot = text(lzma::compress(bytes(plain), {.level = level}));
+            const std::string streamed = written_in_pieces<lzma::writer>(plain, lzma::options{.level = level});
+            ASSERT_FALSE(streamed.empty());
+            for (const std::string* c : {&one_shot, &streamed}) {
+                auto back = lzma::decompress(bytes(*c));
+                ASSERT_TRUE(back) << back.error().message();
+                EXPECT_EQ(text(*back), plain);
+#if SGCL_TEST_LIBLZMA
+                std::string theirs;
+                EXPECT_TRUE(xz_decode(*c, theirs));
+                EXPECT_EQ(theirs, plain);
+#endif
+            }
+        }
+    }
+}
+
+// 1 MiB of C++ source (the fixed source sample, tests/compress/data/
+// source.txt, DESIGN 1527), larger than preset 0's dictionary of 256 KiB,
+// within 2 % of liblzma's size at the same preset. Measured, ours against
+// theirs: 0.9562 at preset 0, 0.9999 at 3, 1.0012 at 6
 TEST(Lzma_Tests, ALargeTextAndItsSize) {
     SKIP_WITHOUT_LIBLZMA();
 #if SGCL_TEST_LIBLZMA
-    auto t = repo_text(size_t(3) << 20);
-    ASSERT_GT(t.size(), size_t(2) << 20);
+    const std::string t = source_sample();
+    ASSERT_EQ(t.size(), SourceSampleSize) << source_sample_path();
     for (int level : {0, 3, 6}) {
         auto c = lzma::compress(bytes(t), {.level = level});
         std::string back;
         ASSERT_TRUE(xz_decode(text(c), back)) << level;
         ASSERT_EQ(back, t);
         auto x = xz_encode(t, uint32_t(level));
+        std::printf("lzma %d: ours %zu theirs %zu ratio %.4f\n", level, c.size(), x.size(), double(c.size()) / double(x.size()));
         EXPECT_LT(double(c.size()), double(x.size()) * 1.02) << "level " << level << ": " << c.size() << " against " << x.size();
     }
 #endif
@@ -310,7 +340,7 @@ TEST(Lzma_Tests, EmptyAndOneByte) {
 // literal, a character array, a std::string_view and a string make the
 // same bytes (a literal was ambiguous between the slice and the string)
 TEST(Lzma_Tests, TextAsItStands) {
-    static_assert(noexcept(lzma::compress("text")));
+    static_assert(noexcept(lzma::compress(std::declval<std::string_view>())));   // the text form; a literal's view is made by a constructor libc++ does not mark noexcept (DESIGN 967)
     static_assert(!noexcept(lzma::compress("text", lzma::options{})));
     auto want = lzma::compress(sgcl::string("hello, hello, hello"));
     const char array[] = "hello, hello, hello";
@@ -558,7 +588,7 @@ TEST(Lzma_Tests, AWriterKeepsItsFirstError) {
     for (auto& ch : noise) {
         ch = char(rng());
     }
-    failing_writer out(1000);
+    sgcl::tracked_ptr<failing_writer> out = make_tracked<failing_writer>(1000);
     lzma::writer w(out, {.level = 1});
     bool failed = false;
     for (size_t i = 0; i < noise.size(); i += 65536) {
@@ -569,23 +599,23 @@ TEST(Lzma_Tests, AWriterKeepsItsFirstError) {
         }
     }
     ASSERT_TRUE(failed);
-    int calls = out.calls;
+    int calls = out->calls;
     auto c = w.close();
     ASSERT_FALSE(c);
     EXPECT_EQ(c.error().code(), sgcl::error_code(EIO, std::system_category()));
     ASSERT_TRUE(w.last_error());
     EXPECT_EQ(w.last_error()->code(), sgcl::error_code(EIO, std::system_category()));
-    EXPECT_EQ(out.calls, calls);
-    EXPECT_EQ(out.failures, 1);
+    EXPECT_EQ(out->calls, calls);
+    EXPECT_EQ(out->failures, 1);
     // the task's forms the same
-    failing_writer out2(1000);
-    auto task = sgcl::async::spawn([](failing_writer& o, std::string n) -> sgcl::async::task<int> {
+    sgcl::tracked_ptr<failing_writer> out2 = make_tracked<failing_writer>(1000);
+    auto task = sgcl::async::spawn([](sgcl::tracked_ptr<failing_writer> o, std::string n) -> sgcl::async::task<int> {
         lzma::writer w(o, {.level = 1});
         for (size_t i = 0; i < n.size(); i += 65536) {
             (void)co_await w.async_write(bytes(n.substr(i, 65536)));
         }
         auto c = co_await w.async_close();
-        co_return !c && c.error().code() == sgcl::error_code(EIO, std::system_category()) ? o.failures : -1;
+        co_return !c && c.error().code() == sgcl::error_code(EIO, std::system_category()) ? o->failures : -1;
     }(out2, noise));
     EXPECT_EQ(task.wait(), 1);
     sgcl::async::scheduler::stop();
@@ -618,11 +648,11 @@ TEST(Lzma_Tests, ResetReusesTheWriterAndTheReader) {
 TEST(Lzma_Tests, AFailureReadThroughAHandle) {
     auto c = text(lzma::compress(bytes(read_oracle("compress/e.txt"))));
     c.resize(c.size() / 2);
-    lzma::reader r(dribble{c, 100});
+    sgcl::tracked_ptr<lzma::reader> r = make_tracked<lzma::reader>(dribble{c, 100});
     sgcl::io::reader h(r);
     auto all = h.read_all();
     ASSERT_FALSE(all);
     EXPECT_EQ(all.error().code(), sgcl::error_code(compress::errc::unexpected_end));
-    ASSERT_TRUE(r.last_error());
-    EXPECT_GT(r.last_error()->offset(), 13u);
+    ASSERT_TRUE(r->last_error());
+    EXPECT_GT(r->last_error()->offset(), 13u);
 }

@@ -47,16 +47,16 @@ The time of the child, plus the copying of what its pipes still hold.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 async::task<void> both() {
     io::command ok("true");
     io::command failing("sh", "-c", "exit 3");
-    (void)ok.start();
-    (void)failing.start();
+    ok.start();
+    failing.start();
     auto a = co_await ok.async_wait();
     auto b = co_await failing.async_wait();
     println("{} {}", bool(a), ok.state->to_string());
@@ -66,7 +66,7 @@ async::task<void> both() {
 int main() {
     io::command cmd("echo", "waited for");
     cmd.out = io::stdout;  // the program's own descriptor, inherited
-    (void)cmd.start();
+    cmd.start();
     if (auto r = cmd.wait(); r) {
         println("{}", cmd.state->exit_code());
     }

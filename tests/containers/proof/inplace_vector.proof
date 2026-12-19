@@ -1,0 +1,230 @@
+# The proof of sgcl::inplace_vector<T, N>, part 5 of five (DESIGN 1297, 1298): what the other four parts do not
+# decide, argued in prose, in the form tools/proof_check.py reads. The other parts:
+#   1 the contracts: every public member's pre, post and throw clauses, the invariant, as C++ expressions
+#     (tests/containers/inplace_vector_contracts.h), checked wherever a test calls the member through them;
+#   2 the domain: every sequence of members to the bound, capacities 0 to 4, every element kind the class tells
+#     apart, an element throwing at every point, at run time and in constant expressions (tests/containers/proof/);
+#   3 the tie: no public member without its contract, no body or page changed under an unchanged record
+#     (tests/containers/proof/inplace_vector.tie, tools/proof_tie.py);
+#   4 the sizes: every sum, difference, product, pointer step, index and stored size of the header, for every N and
+#     every size, decided by z3 (tests/containers/proof/inplace_vector.sizes, tools/proof_sizes.py).
+# A step here is `argued` (prose the reviewer judges) or `checked part <n>` (the label another part's file cites,
+# defined here so that its premise has one place). Notation: n the size at entry, n' at exit, [a, b) a half-open
+# range of indices, "slot i" the room of element i, "live" constructed and not ended.
+header sgcl/core/inplace_vector.h
+class inplace_vector
+contracts tests/containers/inplace_vector_contracts.h
+domain tests/containers/proof
+tie tests/containers/proof/inplace_vector.tie
+sizes tests/containers/proof/inplace_vector.sizes
+
+== premises
+P-language [language]: a constructor that exits by an exception after the constructor it delegated to completed
+    runs the object's destructor ([except.ctor] 4); std::construct_at either returns with a T alive at the address
+    or throws with none there and every subobject it made destroyed ([specialized.construct], [except.ctor] 3).
+    check: spec C++20 [except.ctor], [specialized.construct]
+P-element [T]: ~T does not throw (RULES 3.8); a T moved from, assigned to or swapped is still a live T; a T
+    assigned from itself or swapped with itself keeps its value; no operation of T, of an iterator or of a
+    predicate a member calls reads or writes the vector but through the arguments the member was given.
+    check: named
+P-std [the standard library]: std::rotate, std::move (the algorithm), std::remove, std::remove_if, std::fill_n and
+    swap read and write only the elements of their ranges, allocate nothing, use T's own operations, give the
+    result [algorithms] states (std::remove and std::remove_if an iterator in [first, last]) and on a throw of T's
+    leave every element of the range a live T.
+    check: spec C++20 [alg.rotate], [alg.move], [alg.remove], [alg.fill], [alg.swap]
+P-bytes [core's bytes.h]: detail::fill_bytes(p, 0, k) writes exactly the k bytes at p and does not throw;
+    memmove of a slot onto itself creates a T there of an implicit-lifetime type and writes nothing ([cstring.syn] 3).
+    check: file sgcl/core/detail/bytes.h
+P-caller [the caller]: one thread at a time calls a member that writes, none while another writes (the page,
+    Rules: the thread safety of std::vector); the vector lies where its elements may (README, Rules; RULES 3.1).
+    check: page docs/sgcl/core/inplace_vector/README.md
+P-iterator [the caller]: an iterator given as a position is an iterator of this vector in [begin(), end()]; of two,
+    the first is not after the last; one to be erased is before end(). _index asserts it where the header is
+    compiled with assertions; the tools model such an iterator by its index.
+    check: page docs/sgcl/core/inplace_vector/erase.md
+P-range [the caller]: an iterator pair or a range given as elements is a valid range that does not refer into this
+    vector; `last - first`, where the iterators have it, is its length; std::ranges::size(r), where the range has
+    it, is the count its iteration gives.
+    check: page docs/sgcl/core/inplace_vector/assign_range.md
+P-room [the caller]: unchecked_emplace_back and unchecked_push_back are called on a vector that is not full (their
+    pages' "must not be full", asserted by unchecked_emplace_back where the header has assertions).
+    check: page docs/sgcl/core/inplace_vector/unchecked_push_back.md
+P-compiler [the compiler]: reinterpret_cast<T*>(_raw), laundered where the size says an element lives there and
+    as it is where none does, gives the address of slot 0 and T* arithmetic
+    over the N slots of the bytes is that of an array of N T; the defaulted copy of the plain kind copies the
+    union's object representation ([class.copy.ctor] 15).
+    check: named
+P-iter [core's iterator]: for detail::ContiguousIterator `it - begin()` is the index of the element it points at,
+    `begin() + k` the iterator to element k, and nothing of it throws.
+    check: file sgcl/core/detail/contiguous_iterator.h
+P-mixins [core's mixins]: mixin::comparable and mixin::container_ops are correct over a class that gives begin(),
+    end() and size() as contracted (their own proofs, not part of this one).
+    check: file sgcl/core/mixin/container_ops.h
+P-engine [the engine]: the collector reads every word of a managed object whose type may hold a tracked word, by
+    the type's pointer map; for N >= 1 MayContainTracked<T> implies MayContainTracked<inplace_vector<T, N>>.
+    check: named
+P-noreturn [the header]: detail::throw_inplace_full and detail::throw_inplace_at are declared [[noreturn]] (the
+    declarations beside the class); control does not pass a call of either.
+    check: file sgcl/core/inplace_vector.h
+P-size-type [the header]: InplaceSize<T, N> is by its definition a type whose maximum is at least N (each branch
+    of its std::conditional_t is taken only where N fits), so a stored size up to N keeps its value.
+    check: file sgcl/core/inplace_vector.h
+
+== invariant
+I1: n <= N.
+    check: contract `"I1: size() <= N"`
+I2: slots [0, n) each hold one live T and slots [n, N) none (an element ended by the size alone, ends_by_size,
+    stays in its slot as the bytes of a T no one reads; the plain kind's slots are Ts at all times).
+    check: contract `"I2: the live elements are exactly the slots [0, size())"`
+I3: for an element that may hold a tracked word (zeroed): every byte of the slots [n, N) is zero, so the vector
+    keeps alive only what its elements keep (RULES 3.4).
+    check: contract `"I3: every byte of the slots past size() is zero"`
+I4: a copy of the vector is a constant expression wherever the vector is one (the plain kind: no slot is read
+    outside its lifetime by the defaulted copy).
+    check: contract `"I4: a copy of the vector is a constant expression"`
+I5: no member writes a byte outside the vector's object (the slots, the size and its padding): a fill or a copy of
+    the slots stays within [data(), data() + N).
+    check: contract `"I5: no byte past the vector written"`
+
+== steps
+P-calls checked part 4: proof_sizes S6: every call that changes the size is described by a size effect or the
+    mutating line; the tool finds the functions that store the size, and those that call them, to a fixpoint.
+P-init argued: every constructor's body starts at size 0: each but the default one delegates to inplace_vector(),
+    whose body is _init(), which leaves n' = 0 (checked part 4 at the end of _init: the size stored last, after the
+    slots are begun, also where a constant evaluation makes the storage again); none reads the size before.
+    [by L-size]
+L-size checked part 4: the end of _set_size gives n' = k, and every call of it meets k <= N; the size stored fits
+    its type. [by P-size-type]
+L-check checked part 4: the ends of _check_room and _check_more: each returns only when k <= N, resp. k <= N - n,
+    the throw before it being noreturn; _check_more forms no sum, so a count near SIZE_MAX is refused. [by P-noreturn]
+L-append-one checked part 4: the ends of emplace_back and unchecked_emplace_back: n < N at the call, n' = n + 1.
+    [by P-room, L-size]
+L-grow checked part 4: _grow_with's loop invariant (the size is n + i, i <= k) at its entry and after each step,
+    and its end n' = n + k; _grow_or_undo's end on the path without a throw; every call meets k <= N - n.
+L-shrink checked part 4: _shrink_to's loop invariant and its end n' = min(n, k) on both of its ways (ended by the
+    size, or destroyed one by one).
+L-append checked part 4: _append_or_undo's loop invariant (the size never below its entry) and its end n' >= n.
+L-rotate checked part 4: every call of _rotate_in meets at <= n and from <= n.
+P-swap argued: in swap, small is the one of the two whose size is not above the other's and large the other
+    (`size() <= other.size() ? *this : other` and its mirror), so small.size() <= large.size(); with other == *this
+    both are *this and the sizes are equal. The second loop's small.unchecked_emplace_back meets P-room: small holds
+    `common` elements when the loop starts and gains one a pass, so at the pass of i its size is i < large.size()
+    <= N; with other == *this the loop runs no pass. [by P-caller, P-room]
+    body: swap(SELF &) 03f9f20d2d76
+L-slot argued: _zero_slot is given one slot: _make_at's callers pass data() + k with k < N (unchecked_emplace_back
+    at k = n < N, _grow_with at k = n + i < N), and _make_at passes its p on, so the k + 1 <= N bytes' slot lies
+    in the storage. [by P-room, L-grow]
+    body: _zero_slot(T *) 70abb1532f7e
+    body: _make_at(T *, Args &&...) dbb407c9b637
+L-distance argued: `last - first` of the caller's iterators is the range's length, at least 0, so its cast to
+    size_type is the count _check_room and _check_more compare; a range given backwards breaks the precondition.
+    [by P-range]
+    body: _append_all(It, End) ac5d0f1c41e5
+    body: _append_or_undo(It, End, size_type) f301bee13ecd
+    body: _assign_iter(It, End) 575293cbc94c
+L-remove argued: in inplace_remove_value w rises at most once for each i and only after i is read, so w <= i < n at
+    every p[w] and p + w, and the result w <= n; v stays the address of the value: it moves with the element
+    exchanged onto it or written from it. [by P-element]
+    body: inplace_remove_value(T *, size_t, const T *) bd415faaa49a
+L-remove-std argued: erase(c, value) and erase_if take `c.end() - it` of the iterator std::remove or std::remove_if
+    returned, which lies in [begin(), end()], so the count does not wrap. [by P-std, P-iter]
+C-alias argued: an argument that is an element of the vector (emplace_back(v[0]), insert(pos, n, v[0]),
+    resize(n, v[0]), assign(n, v[0]), erase(c, c[0])) is read before any element moves or ends: the new elements
+    are made at the end before the rotation, fill_n assigns over an element from itself, and inplace_remove_value
+    compares the value where it stands and follows it when it moves. [by P-element, L-remove]
+C-cost argued: each member's cost is the count of element operations its loops run: one per element made, moved,
+    assigned or ended, at most 2 * (n' - at) for a rotation; zeroing writes (n - n') * sizeof(T) bytes where the
+    slots are zeroed; nothing else runs per element. [by L-grow, L-shrink, P-std]
+C-place argued: the class holds no tracked word of its own and keeps no address: its members are the slots and
+    one integer (sgcl/core/inplace_vector.h's layout asserts); every element is made by construct_at at the address
+    it lives at, so T's own placement assertion sees its true place (RULES 3.1, 3.18); the bytes it writes are a
+    slot of an element ended or ended by the size (fill_bytes) or a slot onto itself (memmove), never a live
+    object of another type (RULES 3.12). [by P-bytes, P-caller, P-engine]
+C-destroy argued: every element is ended once, by the vector, on the calling thread: _shrink_to is the one place
+    that ends elements (destroy_at, or by the size for ends_by_size), and the destructor is _shrink_to(0); it takes
+    no lock, allocates nothing and copies no tracked word (RULES 3.7, 3.8). [by L-shrink, P-element]
+
+== map
+# Every obligation of the earlier proof (the pilot of probe 1280, DESIGN 1297: its premises P1 to P17, invariant
+# I1 to I4, collector obligations G1 to G9, lemmas, the clauses of its methods and its open steps F1 to F5) and the
+# parts of five that carry it now.
+P1 | 1,2 | contract `"throw: no element left alive"`; domain DomainOfZeroedElementsThatThrow; step P-language
+P2 | 2,5 | domain DomainOfBytesWhoseConstructorThrows; step P-language
+P3 | 5 | step P-element
+P4 | 2,5 | domain DomainOfAnElementWithItsOwnMove; step P-element
+P5 | 1,2 | contract `"I3: every byte of the slots past size() is zero"`; domain DomainOfZeroedElementsThatThrow
+P6 | 2,5 | domain DomainOfZeroedElementsThatThrow; step P-std
+P7 | 5 | step P-bytes
+P8 | 5 | step P-caller
+P9 | 4,5 | sizes P-iterator; step P-iterator
+P10 | 2,5 | domain DomainOfThePlainKind; step P-range
+P11 | 1,2,5 | contract `"I4: a copy of the vector is a constant expression"`; domain ConstantDomainAtRunTime; step P-compiler
+P12 | 5 | step P-compiler
+P13 | 1,2,5 | contract `"post: equal exactly when the elements are, in order"`; domain DomainOfThePlainKind; step P-mixins
+P14 | 4,5 | sizes P-iterator; step P-iter
+P15 | 5 | step P-caller
+P16 | 5 | step P-element
+P17 | 5 | step P-engine
+I1 | 1,2,4 | contract `"I1: size() <= N"`; domain DomainOfThePlainKind; sizes L-size
+I2 | 1,2 | contract `"I2: the live elements are exactly the slots [0, size())"`; domain DomainOfZeroedElementsThatThrow
+I3 | 1,2 | contract `"I3: every byte of the slots past size() is zero"`; domain DomainOfZeroedElementsThatThrow
+I4 | 1,2,5 | contract `"I4: a copy of the vector is a constant expression"`; domain ConstantDomainAtRunTime; step C-place
+G1 | 5 | step C-place
+G2 | 1,2,5 | contract `"I3: every byte of the slots past size() is zero"`; domain DomainOfZeroedBytesEndedBySize; step C-place
+G3 | 5 | step P-engine
+G4 | 1,2 | contract `"I3: every byte of the slots past size() is zero"`; domain DomainOfMoveOnlyElements
+G5 | 1,2,5 | contract `"I2: the live elements are exactly the slots [0, size())"`; domain DomainOfZeroedElementsThatThrow; step C-destroy
+G6 | 1,5 | contract `"post: no element left alive in the slots"`; step C-destroy
+G7 | 5 | step C-place
+G8 | 5 | step C-place
+G9 | 5 | step C-place
+L:_init | 4,5 | sizes P-init; step P-init
+L:_set_size | 4 | sizes L-size
+L:_check_room | 4 | sizes L-check
+L:_check_more | 4 | sizes L-check
+L:_index | 4,5 | sizes P-iterator; step P-iterator
+L:_grow_with | 2,4 | domain DomainOfZeroedElementsThatThrow; sizes L-grow
+L:_shrink_to | 2,4 | domain DomainOfZeroedBytesEndedBySize; sizes L-shrink
+L:_append_all | 2,4,5 | domain DomainOfBytesElementsThatThrow; sizes L-distance; step L-distance
+L:_append_or_undo | 2,4 | domain DomainOfBytesElementsThatThrow; sizes L-append
+L:_assign_iter | 2,4,5 | domain DomainOfAnElementWithItsOwnMove; sizes L-distance; step L-distance
+L:_rotate_in | 2,4 | domain DomainOfZeroedElementsThatThrow; sizes L-rotate
+M:pre | 1,4 | contract `"pre: pos < size()"`; sizes P-room
+M:post | 1,2 | contract `"post: the new elements at pos, the old [pos, end()) after them, [0, pos) untouched"`; domain DomainOfZeroedElementsThatThrow
+M:throw | 1,2 | contract `"throw: a throw of T's leaves the vector as it was"`; domain DomainOfZeroedElementsThatThrow
+M:cost | 5 | step C-cost
+M:keeps | 1,2 | contract `"I3: every byte of the slots past size() is zero"`; domain DomainOfMoveOnlyElements
+M:aliasing | 2,5 | domain DomainOfZeroedElementsThatThrow; step C-alias
+M:swap | 1,2,4,5 | contract `"post: each holds what the other held"`; domain DomainOfZeroedElementsThatThrow; sizes P-swap; step P-swap
+M:erase(c, value) | 1,2,4,5 | contract `"post: the elements equal to value as it was at entry removed, the others in order"`; domain DomainOfMoveOnlyElements; sizes L-remove; step L-remove
+F1 | 1,2 | contract `"throw: a throw of T's while the elements are made leaves the vector as it was"`; domain DomainOfZeroedElementsThatThrow
+F2 | 1,2 | contract `"post: the elements equal to value as it was at entry removed, the others in order"`; domain DomainOfMoveOnlyElements
+F3 | 1,2 | contract `"I3: every byte of the slots past size() is zero"`; domain DomainOfZeroedBytesWhoseConstructorThrows
+F4 | 1,2 | contract `"throw: bad_alloc at once for a sized range, before anything changes"`; domain DomainOfThePlainKind
+F5 | 1,2 | contract `"I4: a copy of the vector is a constant expression"`; domain ConstantDomainAtRunTime
+the tie of the proof to the code | 3 | tie T5
+the tie of the proof to the pages | 3 | tie T7
+every public member has a contract | 3 | tie T1
+# Closed after the mutation run of DESIGN 1298, two gaps of the contracts and the domain: the zeroed kind widened
+# to every element kept as bytes went unseen (its zeroing the one difference a program could read), and a fill of
+# the slots one slot too long went unseen (the domain's zeroed element was no wider than the room after the slots).
+a removed element's object left in its slot | 1,2 | contract `"post: a removed element's bytes left in its slot (it ends by the size alone, not zeroed)"`; domain DomainOfBytesEndedBySize
+no write past the vector | 1,2 | contract `"I5: no byte past the vector written"`; domain DomainOfZeroedBytesEndedBySize
+# Closed after the review of DESIGN 1298 (fix round 1): a move constructor that emptied its source when an element's
+# move threw went unseen (the page's promise that the source keeps its elements had no clause on the throw path).
+the moved-from vector keeps its elements on a throw | 1,2 | contract `"throw: the other keeps its elements"`; domain DomainOfAnElementWithItsOwnMove; domain DomainOfBytesElementsThatThrow
+# Closed in fix round 1 after the rerun of 41 mutants: the vector's defaulted move, move assignment and copy
+# assignment chosen for a T that is not trivially copyable though some of its members are (mutants 37, 51, 52, 61,
+# 63) went unseen, the domain having no such element and the contracts no clause that an assignment assigns over.
+a move of an element with a trivial move empties the source | 1,2 | contract `"post: the moved-from vector is empty"`; domain DomainOfAnElementWithItsOwnCopyAndATrivialMove
+an assignment assigns over the elements held | 1,2 | contract `"post: the elements held assigned over"`; domain DomainOfAnElementWithItsOwnCopyAssignment
+an assignment makes the rest with T's constructor | 1,2 | contract `"I2: the live elements are exactly the slots [0, size())"`; domain DomainOfAnElementThatKeepsItsAddress
+# Closed in fix round 2 after the re-review: promises of the pages that no clause checked (insert.md's order of
+# destruction on a throw, erase_if.md's no copy of the value) and the type's promises of the README and the member
+# pages (iterators, member types, families and slice, the members without exceptions, the comparison's category, the
+# dangling result of try_append_range), the last as static checks of the type contract.
+the elements an insert made destroyed, the last first, on a throw | 1,2 | contract `"throw: the elements made so far destroyed, the last first"`; domain DomainOfBytesElementsThatThrow; domain DomainOfZeroedElementsThatThrow
+erase(c, value) makes no copy of the value | 1,2 | contract `"post: no copy of the value made"`; domain DomainOfZeroedElementsThatNeverThrow
+the type's promises of the pages, checked at compile time | 1,2 | domain DomainOfThePlainKind; domain DomainOfZeroedElementsThatThrow
+
+== open

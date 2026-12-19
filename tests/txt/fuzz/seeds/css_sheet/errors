@@ -1,0 +1,2 @@
+a { color red; b: c } } d { e: "open
+ f: url(a b) } <!-- g { h: i } --> @media { 

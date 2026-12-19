@@ -3,7 +3,7 @@
 # sgcl::net::mdns::options
 
 ```cpp
-#include "sgcl/net/mdns.h"   // or "sgcl/net.h"
+#include <sgcl/net/mdns.h>   // or <sgcl/net.h>
 
 namespace sgcl::net {
     struct mdns {
@@ -19,7 +19,7 @@ namespace sgcl::net {
 }
 ```
 
-**Requires [rooted](../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::mdns::options` is where and how multicast DNS works for a call: the interfaces and families its sockets
 join, how long a one-shot query waits, whether its first question asks for unicast answers, and a responder's name.
@@ -41,8 +41,8 @@ families, two seconds, multicast answers, this machine's name.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;
@@ -56,11 +56,13 @@ int main() {
         }
     }
     o.ipv6 = false;          // IPv4 alone
-    o.timeout = 300ms;
     o.host = "docs-options";
     net::mdns::responder r = net::mdns::responder::start(o).value();
+    // the default wait, 2 s: the answer comes a second after the start, a
+    // record being multicast at most once a second (§6) and just announced
     auto found = net::mdns::lookup("docs-options", o);
     println("{}", found->size());  // its IPv6 addresses come with the IPv4 one
+    o.timeout = 300ms;       // a name nobody answers, given up sooner
     println("{}", net::mdns::lookup("nobody-here", o).error().message());
     r.close();
 }

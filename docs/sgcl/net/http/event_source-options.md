@@ -3,7 +3,7 @@
 # sgcl::net::http::event_source::options
 
 ```cpp
-#include "sgcl/net/http/events.h"   // or "sgcl/net/http.h"
+#include <sgcl/net/http/events.h>   // or <sgcl/net/http.h>
 
 namespace sgcl::net::http {
     class event_source {
@@ -19,7 +19,7 @@ namespace sgcl::net::http {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::http::event_source::options` is how an [event_source](event_source/README.md) asks for its stream and
 how long it goes on asking. A plain struct, its fields set by name; the constructors without it take its defaults.
@@ -37,10 +37,10 @@ how long it goes on asking. A plain struct, its fields set by name; the construc
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -49,9 +49,9 @@ int main() {
     srv.route("GET /down", [](net::http::request, net::http::response_writer w) {
         w.error(net::http::status::service_unavailable);
     });
-    net::listener listener = net::tcp::listen("127.0.0.1:0");
-    auto serving = async::spawn(srv.async_serve(listener));
-    string base = "http://127.0.0.1:" + to_string(listener.local_endpoint().port());
+    net::listener l = net::tcp::listen("127.0.0.1:0");
+    auto serving = async::spawn(srv.async_serve(l));
+    string base = "http://127.0.0.1:" + to_string(l.local_endpoint().port());
 
     net::http::event_source::options o;
     o.retry = 10 * millisecond;

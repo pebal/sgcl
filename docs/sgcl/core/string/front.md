@@ -33,8 +33,8 @@ not the letter itself. `starts_with` takes the letter as a `char32_t` ([mixin::t
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

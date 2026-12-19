@@ -3,15 +3,9 @@
 # sgcl::txt::bidi_runs::bidi_runs
 
 ```cpp
-bidi_runs() noexcept = default;                                                                 // (1)
-explicit bidi_runs(const string& text, direction paragraph = direction::automatic) noexcept;    // (2)
-template<size_t N>
-explicit bidi_runs(const char (&text)[N], direction paragraph = direction::automatic);          // (3)
-template<class P>
-requires std::same_as<P, const char*> || std::same_as<P, char*>
-explicit bidi_runs(P text, direction paragraph = direction::automatic);                         // (4)
-explicit bidi_runs(const slice<const char>& text,                                               // (5)
-                   direction paragraph = direction::automatic) noexcept;
+bidi_runs() noexcept = default;                                                                       // (1)
+explicit bidi_runs(const string& text, direction paragraph = direction::automatic) noexcept;          // (2)
+explicit bidi_runs(const string_slice& text, direction paragraph = direction::automatic) noexcept;    // (3)
 ```
 
 Constructs the pieces of a text in the order they are drawn: the bidirectional algorithm of
@@ -19,14 +13,17 @@ Constructs the pieces of a text in the order they are drawn: the bidirectional a
 pieces are cut and held. `txt::bidi_runs(s)` looks like a call and is a construction, as [runes](../../core/runes/README.md) is.
 
 1. No pieces, over no text.
-2. The pieces of a string; the range holds a slice of it, and with it the string's object.
-3. The pieces of an array of `char`, a literal among them, read up to its first NUL or its end, never past it, and
-   copied into a string the range holds.
-4. The pieces of a C text, `const char*` or `char*`, read up to its NUL and copied likewise.
-5. The pieces of a slice of UTF-8 bytes, a piece of a buffer as much as a piece of a string.
+2. The pieces of a text that is a [string](../../core/string/README.md), taken whole as a slice of itself and held as
+   (3) holds it: the same object, nothing copied. A literal, a pointer up to its NUL, a `std::string` or a text with
+   only an `as_string()` comes here as a string made once at the call, which the range holds; a `std::string_view`
+   comes as the copy the call spells, `string(view)`.
+3. The pieces of a text, which the range holds: a slice of a string or a piece of one, and with it the object the
+   bytes lie in, nothing copied.
 
-- (2–5) The direction of every paragraph is `paragraph`, or its first strong character's when it is
-  `direction::automatic` ([direction](../direction.md)). An invalid byte of UTF-8 is one code point, `U+FFFD`.
+- (2–3) The direction of every paragraph is `paragraph`, or its first strong character's when it is
+  `direction::automatic` ([direction](../direction.md)). An invalid byte of UTF-8 is one code point, `U+FFFD`. A
+  text of [family::text](../../core/family/text.md) with an `as_slice()` of its own converts to both and makes the
+  call ambiguous: it is written `txt::bidi_runs(x.as_slice())`.
 
 ## Parameters
 
@@ -41,14 +38,13 @@ Linear in the length of the text times the number of levels it reaches, two or t
 
 ## Exceptions
 
-- (1–2), (5) None.
-- (3–4) `length_error` when the text is longer than the [max_size()](../../core/string/max_size.md) of a string.
+None.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

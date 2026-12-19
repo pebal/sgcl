@@ -20,13 +20,25 @@
 //
 // Noise, so not run by ctest: DISABLED_, run by hand with
 //   tests_crypto --gtest_also_run_disabled_tests --gtest_filter='*Dudect*'
-#include "ecc_common.h"
+#include <tests/crypto/ecc_common.h>
+#include <sgcl/crypto/ed448.h>
+#include <sgcl/crypto/x448.h>
+#include <src/crypto/detail/field448.h>
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 
 using namespace ecc_test;
+
+// Ed448's base multiplication, the library's (src/crypto/curve448.cpp)
+namespace sgcl::inline v1::crypto::detail::c448 {
+    struct Point {
+        f448::Fe x, y, z;
+    };
+
+    Point base_mul(const unsigned char* s) noexcept;
+}
 
 namespace {
     struct Welch {
@@ -144,5 +156,61 @@ TYPED_TEST(Crypto_EcDudect, DISABLED_BaseMultAndInverse) {
             sink = sink + p.x[0] + inv[0];
         });
     std::printf("dudect %s base_mult + inverse: t = %.2f\n", TypeParam::group, t);
+    EXPECT_LT(std::fabs(t), 10.0);
+}
+
+// Ed448's base multiplication (signing's nonce, the key's scalar, X448's
+// public key): a scalar whose signed base-16 digits are all 0 or positive
+// (the negation of the table's entry never needed) against random ones
+// below 2^446 (c1-g3b review C1: the sign of a digit compiled to a branch)
+TEST(Crypto_Ec448Dudect, DISABLED_Ed448BaseMul) {
+    volatile uint64_t sink = 0;
+    double t = dudect(
+        60000,
+        [](int c, random_source& r) {
+            bytes_t s = r.bytes(57);
+            if (c == 0) {
+                std::fill(s.begin(), s.end(), 0x33);   // every digit 3
+            }
+            s[55] &= 0x3f;
+            s[56] = 0;
+            return s;
+        },
+        [&](const bytes_t& s) {
+            auto p = crypto::detail::c448::base_mul(s.data());
+            sink = sink + p.x.v[0];
+        });
+    std::printf("dudect Ed448 base_mul: t = %.2f\n", t);
+    EXPECT_LT(std::fabs(t), 10.0);
+}
+
+// X448: the ladder's 448 conditional swaps, a scalar of zeros (clamped)
+// against random ones, the peer fixed
+TEST(Crypto_Ec448Dudect, DISABLED_X448SharedSecret) {
+    auto peer = crypto::x448::private_key::generate().public_key();
+    volatile unsigned sink = 0;
+    double t = dudect(
+        4000, [](int c, random_source& r) { return c == 0 ? bytes_t(56, 0) : r.bytes(56); },
+        [&](const bytes_t& k) {
+            auto key = crypto::x448::private_key::from_bytes(view(k));
+            sink = sink + unsigned(to_bytes(key->shared_secret(peer)->bytes())[0]);
+        });
+    std::printf("dudect X448 shared_secret: t = %.2f\n", t);
+    EXPECT_LT(std::fabs(t), 10.0);
+}
+
+// Ed448 signing: a fixed seed and message (a fixed nonce) against random ones
+TEST(Crypto_Ec448Dudect, DISABLED_Ed448Sign) {
+    random_source seed(9);
+    const bytes_t fixed = seed.bytes(57 + 32);
+    volatile unsigned sink = 0;
+    double t = dudect(
+        3000, [&](int c, random_source& r) { return c == 0 ? fixed : r.bytes(57 + 32); },
+        [&](const bytes_t& in) {
+            auto key = crypto::ed448::private_key::from_seed(view(bytes_t(in.begin(), in.begin() + 57)));
+            auto sig = key->sign(view(bytes_t(in.begin() + 57, in.end())));
+            sink = sink + std::to_integer<unsigned>(sig[0]);
+        });
+    std::printf("dudect Ed448 sign: t = %.2f\n", t);
     EXPECT_LT(std::fabs(t), 10.0);
 }

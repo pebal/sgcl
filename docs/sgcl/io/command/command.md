@@ -15,8 +15,9 @@ Makes a command of the program `name` and its arguments, Go's `exec.Command`. No
 unless `argv0` says otherwise; the arguments are the rest of its `argv`.
 
 1. The arguments one by one, each anything a [string](../../core/string/README.md) is made from: a string, a literal, a
-   slice of text. The constructor is `noexcept` when every argument is text that makes a string without a throw (a
-   string, a literal, a C string, a `std::string_view`).
+   slice of text, a `std::string`. The constructor is `noexcept` when every argument is text that makes a string
+   without a throw (a string, a literal or another character array, a text slice, a `std::string`, a C string, a
+   `std::string_view`).
 2. The arguments as a vector, taken over: a command line built by the program.
 3. Takes another command over, its streams, its process and its tasks. A command is not copied.
 
@@ -39,7 +40,7 @@ Linear in the number of arguments.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

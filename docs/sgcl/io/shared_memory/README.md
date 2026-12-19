@@ -3,14 +3,14 @@
 # sgcl::io::shared_memory
 
 ```cpp
-#include "sgcl/io/shared_memory.h"   // or "sgcl/io.h"
+#include <sgcl/io/shared_memory.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
     class shared_memory final;
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `io::shared_memory` is a region of memory shared between processes under a name: one process makes it with
 [create](create.md), others map it with [open](open.md), and what one writes into
@@ -42,8 +42,16 @@ of the session, since `Global\` needs a privilege an ordinary program does not h
   after the data is an `std::atomic` in the region (lock-free, so trivial), stored with release and loaded with
   acquire. Inter-process mutexes and semaphores are not part of io.
 - A `shared_memory` is a [req::handle](../../core/req/handle.md).
-- A `shared_memory` made by its default constructor holds no region (`!s`); an operation on it is a contract
-  violation, asserted in a debug build.
+- A `shared_memory` made by its default constructor holds no region (`!s`), nor does a copy of one: `operator bool`
+  and `==` work on it, and every other operation throws `std::logic_error` at the call.
+
+## How it works
+
+Every operation reaches the state through the handle's one word, and its test for an empty handle is one comparison of
+that word with null, on the word the call loads anyway. The throw is a call out of line, which an operation on a
+handle that holds a region never makes: the test is one comparison and a branch never taken.
+[data](data.md) tests it once for the slice it returns; the bytes are then read and written as plain memory, with no
+cost per byte.
 
 ## Member functions
 
@@ -90,13 +98,13 @@ of the session, since `Global\` needs a privilege an ordinary program does not h
 Two views of one named object: what one writes, the other reads.
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::shared_memory::remove("sgcl-example");  // a leftover of an earlier run, if any
+    io::shared_memory::remove("sgcl-example");  // a leftover of an earlier run, if any
     io::shared_memory made = io::shared_memory::create("sgcl-example", 64);
     io::shared_memory opened = io::shared_memory::open("sgcl-example");
     const char text[] = "hello";
@@ -104,7 +112,7 @@ int main() {
         made.data()[i] = byte(text[i]);
     }
     println("{}", string(opened.data().first(5)));
-    (void)io::shared_memory::remove("sgcl-example");
+    io::shared_memory::remove("sgcl-example");
 }
 ```
 
@@ -119,5 +127,5 @@ hello
 - [mapping](../mapping/README.md): a file mapped, the same region under another handle
 - [command](../command/README.md): starting the other process
 - `tests/io/mapping.cpp`: create, open and remove; the errors (a taken name, a missing one, bad names, a size of
-  0); two processes through `io::command`, the child opening the name and writing; `rooted<io::shared_memory>` in a
-  std container and a `rooted<slice<byte>>` holding the region alone through collections
+  0); two processes through `io::command`, the child opening the name and writing; `box<io::shared_memory>` in a
+  std container and a `box<slice<byte>>` holding the region alone through collections

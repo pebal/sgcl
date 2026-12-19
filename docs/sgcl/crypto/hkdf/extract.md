@@ -3,7 +3,7 @@
 # sgcl::crypto::hkdf\<H\>::extract
 
 ```cpp
-static prk extract(const slice<const byte>& salt, const slice<const byte>& ikm) noexcept;
+static prk extract(span<const byte> salt, span<const byte> ikm) noexcept;
 ```
 
 The pseudorandom key of the input keying material `ikm` under `salt`: `HMAC(salt, ikm)`, the first step of RFC 5869,
@@ -33,9 +33,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -45,7 +45,7 @@ int main() {
     auto salt = encoding::hex::decode("000102030405060708090a0b0c");
     auto master = crypto::hkdf_sha256::extract(salt, ikm);
     println(encoding::hex::encode(master.bytes()));
-    println(encoding::hex::encode(crypto::hkdf_sha256::extract("", ikm).bytes()));
+    println(encoding::hex::encode(crypto::hkdf_sha256::extract({}, ikm).bytes()));
 }
 ```
 

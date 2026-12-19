@@ -7,7 +7,7 @@ const value_type& max() const noexcept;
 ```
 
 Returns the last element with the largest key, `*rbegin()`: of several under that key, the one inserted last. It
-is read in constant time and hides [mixin::enumerable](../mixin/enumerable/README.md)'s `max`, a walk of the elements,
+is read in constant time and hides [mixin::container_ops](../mixin/container_ops/README.md)'s `max`, a walk of the elements,
 and its `max(cmp)` with a comparator too: a multimap is ordered by its own comparator.
 
 The multimap must not be empty: on an empty multimap the call is undefined, as `back()` is on an empty vector;
@@ -32,8 +32,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

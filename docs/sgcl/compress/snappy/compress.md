@@ -3,10 +3,8 @@
 # sgcl::compress::snappy::compress
 
 ```cpp
-static vector<byte> compress(const slice<const byte>& data) noexcept;    // (1)
-static vector<byte> compress(const string& text) noexcept;               // (2)
-template<class T>
-static vector<byte> compress(const T& text) noexcept;                    // (3)
+static vector<byte> compress(span<const byte> data) noexcept;    // (1)
+static vector<byte> compress(string_view text) noexcept;         // (2), from compress::mixin::compressor
 ```
 
 Compresses the whole of the data at once in Snappy's framing format: the stream identifier, then a chunk for every
@@ -16,7 +14,13 @@ next, so a small compress allocates only its result.
 
 1. The bytes of `data`.
 2. The bytes of the text.
-3. Takes part only for a literal, a character array or a `std::string_view`: the text's bytes, as (2) takes them.
+
+(2) comes from [mixin::compressor::compress](../mixin/compressor/compress.md), the forms of text of every compressor.
+The text is only read, so it is taken as a [string_view](../../core/aliases.md) and read where it lies: a
+[string](../../core/string/README.md) or a piece of one, a `std::string`, a literal or a pointer, each up to its
+NUL, an array without a NUL being no text there, as for `std::string_view`; a text built on each call (a type
+with only an `as_string()`) is passed as its `.as_string()`. A `vector<byte>`, a `slice<const byte>` or a span goes
+to (1) and no text does, so the two never tie.
 
 ## Parameters
 
@@ -40,8 +44,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -65,4 +69,5 @@ Output:
 - [decompress](decompress.md): the other way
 - [compress_block](compress_block.md): no framing
 - [snappy::writer](../snappy-writer/README.md): a stream
+- [mixin::compressor::compress](../mixin/compressor/compress.md): the forms for any text
 - [sgcl::compress::snappy](README.md)

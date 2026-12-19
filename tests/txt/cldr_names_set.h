@@ -9,18 +9,18 @@
 // -DSGCL_CLDR_NAMES includes the same, for the vectors.
 #pragma once
 
-#include "sgcl/txt/names/ar.h"
-#include "sgcl/txt/names/de-CH.h"
-#include "sgcl/txt/names/en-GB.h"
-#include "sgcl/txt/names/es-MX.h"
-#include "sgcl/txt/names/fr.h"
-#include "sgcl/txt/names/hi.h"
-#include "sgcl/txt/names/ja.h"
-#include "sgcl/txt/names/pl.h"
-#include "sgcl/txt/names/pt.h"
-#include "sgcl/txt/names/ru.h"
-#include "sgcl/txt/names/sr-Latn.h"
-#include "sgcl/txt/names/zh-Hant.h"
+#include <sgcl/txt/names/ar.h>
+#include <sgcl/txt/names/de-CH.h>
+#include <sgcl/txt/names/en-GB.h>
+#include <sgcl/txt/names/es-MX.h>
+#include <sgcl/txt/names/fr.h>
+#include <sgcl/txt/names/hi.h>
+#include <sgcl/txt/names/ja.h>
+#include <sgcl/txt/names/pl.h>
+#include <sgcl/txt/names/pt.h>
+#include <sgcl/txt/names/ru.h>
+#include <sgcl/txt/names/sr-Latn.h>
+#include <sgcl/txt/names/zh-Hant.h>
 
 inline constexpr const char* NamesLocales[] = {"ar", "de", "de-CH", "en", "en-GB", "es", "es-MX", "fr", "hi", "ja",
                                                "pl", "pt", "ru", "sr-Latn", "zh-Hant"};

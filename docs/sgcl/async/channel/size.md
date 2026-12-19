@@ -26,11 +26,17 @@ Constant: two atomic loads, the ring's head and tail.
 
 None.
 
+## Notes
+
+In a destructor the collector runs (a member of garbage, a local of an abandoned task), on a channel that dies in the
+same sweep, `size()` gives 0: nothing of its state is read ([the rules of core](../../core/README.md#the-rules), rule
+5).
+
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

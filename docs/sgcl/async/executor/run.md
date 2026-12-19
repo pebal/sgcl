@@ -44,13 +44,16 @@ A [stop](stop.md) before `t` ends leaves (2) and (3) with nothing to return: deb
 ## Notes
 
 The executor is run by one thread at a time: a second `run` or a [poll](poll.md) at once is asserted on in debug
-builds. A blocking wait in a task on the executor blocks the loop; tasks on it wait with `co_await`.
+builds. A blocking wait in a task on the executor blocks the loop; tasks on it wait with `co_await`. The loop runs on
+a thread that is no worker: a build with assertions says so at a call from a worker (`run() blocks the worker: run an
+executor on a thread of its own`; for (2) and (3), `run_until(t) blocks the worker: co_await t from a task`), a task
+that is done already too.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

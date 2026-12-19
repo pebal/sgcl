@@ -28,15 +28,16 @@ None.
 ## Notes
 
 Under concurrent `put`s `clear` erases what it reaches: an entry put while it runs may be erased or left, and the
-cache may hold entries when it returns. Every erasure of it is lock-free. The entries, and the nodes the cursors
-held, are destroyed by the collector once nothing holds them.
+cache may hold entries when it returns. Every erasure of it is lock-free without a weight function, and takes the
+entry's lock with one ([Rules](README.md#rules)). The entries, and the nodes the cursors held, are destroyed by the
+collector once nothing holds them.
 
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

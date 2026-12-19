@@ -3,10 +3,10 @@
 # sgcl::io::read_dir, async_read_dir
 
 ```cpp
-#include "sgcl/io/fs.h"   // or "sgcl/io.h"
+#include <sgcl/io/fs.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
-    expected<vector<directory_entry>, error> read_dir(const string& path) noexcept;             // (1)
+    expected<vector<directory_entry>, error> read_dir(string_view path) noexcept;               // (1)
     async::task<expected<vector<directory_entry>, error>> async_read_dir(const string& path)    // (2)
         noexcept;
 }
@@ -42,14 +42,14 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::mkdir_all("project/src");
-    (void)io::write_file("project/README.md", "# project");
-    (void)io::write_file("project/build.sh", "make");
+    io::mkdir_all("project/src");
+    io::write_file("project/README.md", "# project");
+    io::write_file("project/build.sh", "make");
     auto entries = io::read_dir("project");
     if (!entries) {
         return 1;

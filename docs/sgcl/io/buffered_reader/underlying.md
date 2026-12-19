@@ -3,7 +3,7 @@
 # sgcl::io::buffered_reader::underlying
 
 ```cpp
-io::reader underlying() const noexcept;
+io::reader underlying() const;
 ```
 
 Returns the stream the reader reads through its block, as the [io::reader](../reader/README.md) it was made of: a copy of
@@ -24,12 +24,12 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

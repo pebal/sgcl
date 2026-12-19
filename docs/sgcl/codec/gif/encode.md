@@ -3,12 +3,12 @@
 # sgcl::codec::gif::encode
 
 ```cpp
-static expected<vector<byte>, error> encode(const image& im, const options& o = {}) noexcept;      // (1)
-static expected<void, error> encode(const image& im, const io::writer& out,                        // (2)
+static expected<vector<byte>, error> encode(const image& im, const options& o = {}) noexcept;    // (1)
+static expected<void, error> encode(const image& im, const io::writer& out,                      // (2)
                                     const options& o = {});
-static expected<vector<byte>, error> encode(const slice<const frame>& animation,                   // (3)
+static expected<vector<byte>, error> encode(span<const frame> animation,                         // (3)
                                             const options& o = {}) noexcept;
-static expected<void, error> encode(const slice<const frame>& animation, const io::writer& out,    // (4)
+static expected<void, error> encode(span<const frame> animation, const io::writer& out,          // (4)
                                     const options& o = {});
 ```
 
@@ -28,8 +28,8 @@ other opaque with its color, 16-bit and gray formats through [convert](../image/
   other is reduced by median cut (the box of the most pixels split at its median, then the box of the most pixels
   times its volume) and each pixel written as the entry nearest to it; with `o.dither`, the default, by
   Floyd–Steinberg, the error of each pixel carried to the pixels after it.
-- **An animation** is a slice of whole canvases, as [frames](../frames/README.md) gives them, all of the first one's
-  size. The first frame covers the screen; each one after it covers the pixels that differ from what the frame
+- **An animation** is a `span` of whole canvases (a `vector<frame>`), as [frames](../frames/README.md) gives them,
+  all of the first one's size. The first frame covers the screen; each one after it covers the pixels that differ from what the frame
   before leaves, and the pixels inside its rectangle that do not change are written transparent, so that drawing it
   leaves them. A pixel that goes from opaque to transparent, which drawing over the canvas cannot do, has the frame
   before it disposed of to the background (cleared to transparent, as decoders and browsers show it). The delays are
@@ -66,9 +66,12 @@ Linear in the pixels of the image or of every frame.
 ## Notes
 
 The memory is a row of the image and of its indices, and the palette's tables, made for each frame: for an image of
-few colors a byte a pixel of indices, for any other about 1.6 MB of histogram, candidates and colors met, 512 KB more
-with dithering. An animation adds three canvases of 4 bytes a pixel. (1) and (3) add the file; (2) and (4) do not
-hold it.
+few colors a byte a pixel of indices; for any other the histogram, the candidates of the cells met and the colors
+met, which grow with the frame's pixels up to about 1.6 MB (512 KB more with dithering) from 32 768 pixels on. A
+smaller frame's histogram is its cells met, sorted from its pixels (8 bytes a pixel while it is built, 20 a cell
+met), and its other tables hold twice its pixels' worth of slots: a frame of 64 × 64 of noise (every pixel a cell of
+its own, the worst) sets aside about 0.3 MB, not the 2 MB of the whole grids. An animation adds three canvases of 4 bytes a pixel. (1) and (3) add the file; (2) and (4) do not hold
+it.
 
 The frames of a file decoded by [gif::frames](frames.md) and collected into a [vector](../../core/vector/README.md)
 encode again as they are shown, though not as the bytes they came from: the rectangles, disposals and palettes are
@@ -77,9 +80,9 @@ this encoder's.
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -127,9 +130,9 @@ dithered 15420 bytes, banded 2642 bytes
 An animation: a square moving across, played forever.
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;

@@ -12,11 +12,25 @@
 // host key's checks, the limits of the server, strict KEX against packets
 // injected into the first exchange, a corrupted stream, timeouts, stops
 // and closes.
-#include "tests/net/ssh/helpers.h"
+#include <tests/net/ssh/helpers.h>
+#include <sgcl/crypto/rsa.h>
+// the library's own states the test reads (DESIGN 571 point 2: src/, never installed)
+#include <src/net/connection_state.h>
+#include <src/net/ssh/agent_state.h>
+#include <src/net/ssh/detail/channel_io_state.h>
+#include <src/net/ssh/client_state.h>
+#include <tests/common/text_bytes.h>
+#include <tests/expected_access.h>
+#include <tests/net/hook_throw.h>
 
+#include <sgcl/core/thread.h>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <thread>
+#include <vector>
+
+#include <sys/socket.h>
 
 using namespace sgcl;
 using namespace sgcl_ssh_test;
@@ -100,13 +114,53 @@ TEST(SshLoopback, ClientKeysOfEveryKind) {
     }
 }
 
+// DESIGN 923: an RSA key that faults (dP changed after its checks, crypto's
+// test hook) signs nothing, and the connection ends with an error instead
+// of an exception out of its task. The client's authentication: refused
+// with ssh_auth_failed naming the fault; the server serves the next client
+// (on 50add1a81 crypto's std::runtime_error came out of client::connect)
+TEST(SshLoopback, AnRsaFaultEndsTheClientsAuthentication) {
+    auto rsa = crypto::rsa::private_key::generate(2048);
+    crypto::detail::RsaAccess::break_dp(rsa, 100);
+    LocalServer s(echo_server());
+    auto o = client_options();
+    o.keys = {net::ssh::private_key::from_key(rsa)};
+    auto c = net::ssh::client::connect(s.address(), o);
+    ASSERT_FALSE(c);
+    EXPECT_EQ(c.error().code(), net::errc::ssh_auth_failed);
+    EXPECT_NE(text(c.error().message()).find("a fault in the computation"), std::string::npos) << text(c.error().message());
+    auto good = net::ssh::client::connect(s.address(), client_options());
+    ASSERT_TRUE(good) << text(good.error().message());
+    EXPECT_EQ(run_echo(*good), "cmd=hello sub= in=|err|0");
+}
+
+// The server's host key: the handshake ends with an error the client gets
+// at once (no time runs out), and the server takes the next connection
+TEST(SshLoopback, AnRsaFaultEndsTheServersHandshake) {
+    auto rsa = crypto::rsa::private_key::generate(2048);
+    crypto::detail::RsaAccess::break_dp(rsa, 100);
+    net::ssh::server srv = echo_server();
+    srv.host_keys = {net::ssh::private_key::from_key(rsa)};
+    LocalServer s(srv);
+    for (int i = 0; i < 2; ++i) {
+        auto o = client_options();
+        o.host_key_algorithms = {sgcl::string("rsa-sha2-512")};
+        auto c = net::ssh::client::connect(s.address(), o);   // client_options' 30 s net: a handshake left waiting is a timeout
+        ASSERT_FALSE(c) << i;
+        EXPECT_FALSE(c.error().is_timeout()) << i << " " << text(c.error().message());
+        if (i == 0) {
+            std::printf("AnRsaFaultEndsTheServersHandshake: the client's error: %s\n", text(c.error().message()).c_str());
+        }
+    }
+}
+
 TEST(SshLoopback, AuthenticationMethodsAndFailures) {
     net::ssh::server srv = echo_server();
     srv.check_public_key = [](const sgcl::string& user, const net::ssh::public_key& k) {
         return user == "user" && k == net::ssh::public_key::parse(sgcl::string(read_data("p256.pub")))->with_comment(sgcl::string());
     };
-    srv.check_keyboard_interactive = [](const sgcl::string& user, const vector<sgcl::string>& answers) {
-        return user == "kbd" && answers.size() == 2 && answers[0] == "one" && answers[1] == "two";
+    srv.check_keyboard_interactive = [](const sgcl::string& user, const vector<crypto::secret_text>& answers) {
+        return user == "kbd" && answers.size() == 2 && answers[0].as_string_view() == "one" && answers[1].as_string_view() == "two";
     };
     srv.prompts = {net::ssh::prompt{sgcl::string("First: "), true}, net::ssh::prompt{sgcl::string("Second: "), false}};
     srv.max_auth_tries = 3;
@@ -130,7 +184,10 @@ TEST(SshLoopback, AuthenticationMethodsAndFailures) {
         for (auto& x : p) {
             seen += text(x.text) + (x.echo ? "+" : "-");
         }
-        return vector<sgcl::string>{sgcl::string("one"), sgcl::string("two")};
+        vector<crypto::secret_text> answers;
+        answers.push_back(crypto::secret_text("one"));
+        answers.push_back(crypto::secret_text("two"));
+        return answers;
     };
     ASSERT_TRUE(net::ssh::client::connect(s.address(), o));
     EXPECT_EQ(seen, "First: +Second: -");
@@ -201,9 +258,9 @@ TEST(SshLoopback, HostKeyChecks) {
     LocalServer s(srv);
     auto o = client_options();
     o.insecure_ignore_host_key = false;
-    o.known_hosts = net::ssh::known_hosts::parse(sgcl::string("[127.0.0.1]:" + std::to_string(s.port) + " " + read_data("p256.pub")));
+    o.known_hosts = net::ssh::known_hosts::parse(sgcl::string("[127.0.0.1]:" + std::to_string(s.port) + " " + read_data("p256.pub"))).value();
     EXPECT_TRUE(net::ssh::client::connect(s.address(), o));
-    o.known_hosts = net::ssh::known_hosts::parse(sgcl::string("[127.0.0.1]:" + std::to_string(s.port) + " " + read_data("host.pub")));
+    o.known_hosts = net::ssh::known_hosts::parse(sgcl::string("[127.0.0.1]:" + std::to_string(s.port) + " " + read_data("host.pub"))).value();
     auto m = net::ssh::client::connect(s.address(), o);
     ASSERT_FALSE(m);
     EXPECT_EQ(m.error().code(), net::errc::ssh_host_key_mismatch);
@@ -225,6 +282,37 @@ TEST(SshLoopback, HostKeyChecks) {
     EXPECT_EQ(net::ssh::client::connect(s.address(), o).error().code(), net::errc::ssh_host_key_unknown);
 }
 
+// A host_key_callback that throws refuses the key (DESIGN 1244, round 1):
+// the connect fails with the client's error for a key not accepted, its
+// message the callable's text, and the process goes on (before, the throw
+// left the first key exchange's noexcept and ended the program); the next
+// connect, its callback answering, is made. Both kinds of exception
+TEST(SshLoopback, AThrowingHostKeyCallbackRefusesTheKey) {
+    hook_throw::CountUnhandled unhandled;
+    net::ssh::server srv = echo_server();
+    srv.host_keys = {key("p256")};
+    LocalServer s(srv);
+    auto o = client_options();
+    o.insecure_ignore_host_key = false;
+    for (auto k : hook_throw::kinds) {
+        o.host_key_callback = [k](const sgcl::string&, const net::ssh::public_key&) -> expected<void, io::error> {
+            hook_throw::raise(k);
+        };
+        auto c = net::ssh::client::connect(s.address(), o);
+        ASSERT_FALSE(c);
+        EXPECT_EQ(c.error().code(), net::errc::ssh_host_key_unknown);
+        const std::string m = text(c.error().message());
+        EXPECT_NE(m.find("the host key was not accepted"), std::string::npos) << m;
+        EXPECT_NE(m.find("host_key_callback threw"), std::string::npos) << m;
+        EXPECT_EQ(m.find(hook_throw::what_text) != std::string::npos, k == hook_throw::kind::standard) << m;
+    }
+    o.host_key_callback = [](const sgcl::string&, const net::ssh::public_key&) -> expected<void, io::error> {
+        return {};
+    };
+    EXPECT_TRUE(net::ssh::client::connect(s.address(), o));
+    EXPECT_EQ(hook_throw::unhandled.load(), 0);
+}
+
 TEST(SshLoopback, HostCertificates) {
     net::ssh::server srv = echo_server();
     srv.host_keys = {key("host")};
@@ -232,7 +320,7 @@ TEST(SshLoopback, HostCertificates) {
     LocalServer s(srv);
     auto o = client_options();
     o.insecure_ignore_host_key = false;
-    o.known_hosts = net::ssh::known_hosts::parse(sgcl::string("@cert-authority [127.0.0.1]:* " + read_data("ca.pub")));
+    o.known_hosts = net::ssh::known_hosts::parse(sgcl::string("@cert-authority [127.0.0.1]:* " + read_data("ca.pub"))).value();
     auto c = net::ssh::client::connect(s.address(), o);
     ASSERT_TRUE(c) << text(c.error().message());
     EXPECT_TRUE(c->host_key().is_certificate());
@@ -268,7 +356,7 @@ TEST(SshLoopback, SessionRequestsAndStreams) {
             } else if (got.find("signal?") != std::string::npos) {
                 got = text(s.last_signal()) + "\n";
             }
-            co_await s.output().async_write(slice<const byte>(std::string_view(got)));
+            co_await s.output().async_write(kept_bytes(got));
         }
         if (s.kind() == net::ssh::session_kind::shell) {
             co_await s.async_exit_signal(sgcl::string("TERM"), true, sgcl::string("stopped"));
@@ -291,16 +379,30 @@ TEST(SshLoopback, SessionRequestsAndStreams) {
     auto line = out.read_line();
     ASSERT_TRUE(line && *line);
     EXPECT_EQ(std::string(**line), "1  pty vt100 132x43 modes 2 LANG=C");
+    // the requests are not answered: the session is asked until it reports
+    // them (a sleep gave them time to arrive, too short under load;
+    // RULES, tests under load), within the hang net
+    auto ask = [&](const char* question, const std::string& wanted) {
+        std::string got;
+        for (const auto end = std::chrono::steady_clock::now() + test_wait::hang_net(); got != wanted && std::chrono::steady_clock::now() < end;) {
+            if (!sess->input().write(sgcl::string(question))) {
+                break;
+            }
+            auto l = out.read_line();
+            if (!l || !*l) {
+                break;
+            }
+            got = std::string(**l);
+            if (got != wanted) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        }
+        return got;
+    };
     ASSERT_TRUE(sess->window_change(200, 50));
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));   // the request is not answered: give it time to arrive
-    ASSERT_TRUE(sess->input().write(sgcl::string("size?")));
-    line = out.read_line();
-    EXPECT_EQ(std::string(**line), "200x50");
+    EXPECT_EQ(ask("size?", "200x50"), "200x50");
     ASSERT_TRUE(sess->signal(sgcl::string("INT")));
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
-    ASSERT_TRUE(sess->input().write(sgcl::string("signal?")));
-    line = out.read_line();
-    EXPECT_EQ(std::string(**line), "INT");
+    EXPECT_EQ(ask("signal?", "INT"), "INT");
     ASSERT_TRUE(sess->close_input());
     auto st = sess->wait();
     ASSERT_TRUE(st);
@@ -372,6 +474,75 @@ TEST(SshLoopback, MegabytesBothWaysAtOnce) {
     EXPECT_EQ(err_bytes.load(), size);
     EXPECT_TRUE(out_ok.load());
     EXPECT_TRUE(err_ok.load());
+    EXPECT_EQ(sess.wait()->code, 0);
+}
+
+// A channel's streams on the caller's memory (DESIGN 833, 834): the
+// synchronous read and write of the session's input and output take a span,
+// on both sides. The server's handler, synchronous, reads into a stack array
+// of 1000 and writes back from it; the client writes 1 MiB from a
+// std::vector in one write, far past the channel's window (the write waits
+// for the peer's window adjustments, the reader slow), and reads the echo
+// into a stack array of 4096 on another thread. An empty span reads and
+// writes 0, nothing sent.
+TEST(SshLoopback, StreamsReadAndWriteTheCallersMemory) {
+    net::ssh::server srv = echo_server();
+    srv.handle([](net::ssh::server_session s) {
+        auto in = s.input();
+        auto out = s.output();
+        byte none[1];
+        if (value_of(in.read(span<byte>(none).first(0))) != 0 || value_of(out.write(span<const byte>(none).first(0))) != 0) {
+            return;   // the client sees a short echo
+        }
+        byte stack[1000];
+        for (;;) {
+            auto n = in.read(span<byte>(stack));
+            if (!n || *n == 0) {
+                break;
+            }
+            if (!out.write(span<const byte>(stack).first(*n))) {
+                break;
+            }
+        }
+    });
+    LocalServer s(srv);
+    auto c = *net::ssh::client::connect(s.address(), client_options());
+    auto sess = *c.open_session();
+    ASSERT_TRUE(sess.exec(sgcl::string("cat")));
+    constexpr size_t Total = size_t(1) << 20;
+    std::vector<byte> data(Total);
+    for (size_t i = 0; i < Total; ++i) {
+        data[i] = byte(uint8_t(i * 131 + 7 + (i >> 12)));
+    }
+    size_t got = 0;
+    bool same = true;
+    thread t([&] {
+        io::reader r = sess.output();
+        byte stack[4096];
+        for (;;) {
+            auto n = r.read(span<byte>(stack));
+            if (!n || *n == 0) {
+                break;
+            }
+            for (size_t i = 0; i < *n; ++i) {
+                same = same && got + i < Total && stack[i] == data[got + i];
+            }
+            got += *n;
+            if (got % 65536 < 4096) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        }
+    });
+    io::writer w = sess.input();
+    byte none[1];
+    EXPECT_EQ(value_of(w.write(span<const byte>(none).first(0))), 0u);
+    auto n = w.write(span<const byte>(data));
+    ASSERT_TRUE(n) << text(n.error().message());
+    EXPECT_EQ(*n, Total);
+    ASSERT_TRUE(sess.close_input());
+    t.join();
+    EXPECT_EQ(got, Total);
+    EXPECT_TRUE(same);
     EXPECT_EQ(sess.wait()->code, 0);
 }
 
@@ -457,7 +628,7 @@ TEST(SshLoopback, DirectTcpip) {
     EXPECT_EQ(asked, "user@127.0.0.1:" + std::to_string(echo.port));
     EXPECT_EQ(round_trip(*conn, "ping through the server"), "ping through the server");
     EXPECT_EQ(conn->remote_endpoint().port(), echo.port);
-    // a deadline
+    // a deadline (nothing comes: a window of absence)
     conn->set_read_deadline(sgcl::clock::now() + 50 * millisecond);
     vector<byte> one(1);
     auto r = conn->read(one.as_slice());
@@ -509,10 +680,18 @@ TEST(SshLoopback, TcpipForward) {
     ASSERT_TRUE(in->write(sgcl::string("bye")));
     (void)in->close();
     t.join();
-    // closed: the port is given back
+    // closed: the port is given back (the server's listener closed after
+    // the cancel reaches it: asked until then, within the hang net; a sleep
+    // of 100 ms was too short under load, RULES tests under load)
     ASSERT_TRUE(l->close());
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    EXPECT_FALSE(net::tcp::connect(net::endpoint(*net::ip_address::parse(sgcl::string("127.0.0.1")), port)));
+    EXPECT_TRUE(test_wait::eventually([port] {
+        auto again = net::tcp::connect(net::endpoint(*net::ip_address::parse(sgcl::string("127.0.0.1")), port));
+        if (!again) {
+            return true;
+        }
+        (void)again->close();
+        return false;
+    }));
     // refused by the callback
     auto refused = c.listen(sgcl::string("0.0.0.0:0"));
     ASSERT_FALSE(refused);
@@ -541,7 +720,10 @@ TEST(SshLoopback, RekeyingByBytesBothSides) {
         auto c = *net::ssh::client::connect(s.address(), o);
         auto sess = *c.open_session();
         ASSERT_TRUE(sess.exec(sgcl::string("cat")));
-        const size_t size = 2 * 1024 * 1024;
+        // 8 MB each way: an exchange takes in at most the channel's 2 MB window
+        // (its window adjusts wait for it), so whatever the timing at least
+        // three exchanges follow the first (2 MB took them all in one run)
+        const size_t size = 8 * 1024 * 1024;
         vector<byte> data(size);
         for (size_t i = 0; i < size; ++i) {
             data[i] = byte(uint8_t(i % 251));
@@ -567,7 +749,7 @@ TEST(SshLoopback, RekeyingByBytesBothSides) {
         t.join();
         EXPECT_EQ(got, size);
         EXPECT_TRUE(same);
-        EXPECT_GT(kexes(c), 10u) << side;
+        EXPECT_GE(kexes(c), 4u) << side;
     }
 }
 
@@ -645,7 +827,9 @@ TEST(SshLoopback, LoginGraceAndSilentPeers) {
     auto start = std::chrono::steady_clock::now();
     auto all = conn.read_all();
     auto took = std::chrono::steady_clock::now() - start;
-    EXPECT_LT(took, std::chrono::seconds(3));
+    // the 200 ms given, not the default 120 s: the bound of 30 s between
+    // them (RULES, tests under load; it was 3 s)
+    EXPECT_LT(took, std::chrono::seconds(30));
     // a server that says nothing: the client's timeout
     auto l = *net::tcp::listen("127.0.0.1:0");
     auto o = client_options();
@@ -757,11 +941,13 @@ namespace {
     }
 
     // Whether the server ends a connection that sent `bytes` after its
-    // version line, within a second
-    bool server_drops(uint16_t port, const std::string& bytes) {
+    // version line, within `wait`: a net (RULES, tests under load) for
+    // an end that comes; a check that the server waits passes its short
+    // window of absence
+    bool server_drops(uint16_t port, const std::string& bytes, sgcl::duration wait = 30 * second) {
         auto c = *net::tcp::connect(net::endpoint(*net::ip_address::parse(sgcl::string("127.0.0.1")), port));
         (void)c.write(sgcl::string("SSH-2.0-test\r\n" + bytes));
-        c.set_read_deadline(sgcl::clock::now() + second);
+        c.set_read_deadline(sgcl::clock::now() + wait);
         vector<byte> buf(65536);
         for (;;) {
             auto n = c.read(buf.as_slice());
@@ -785,12 +971,12 @@ TEST(SshLoopback, StrictKexRefusesInjectedPackets) {
     EXPECT_TRUE(server_drops(s.port, packet(d::make_kexinit(prefs, true, true)) + packet(ignore)));
     // without strict KEX the same IGNORE is passed over: the server waits
     // for the exchange to go on
-    EXPECT_FALSE(server_drops(s.port, packet(d::make_kexinit(prefs, true, false)) + packet(ignore)));
+    EXPECT_FALSE(server_drops(s.port, packet(d::make_kexinit(prefs, true, false)) + packet(ignore), second));
     // garbage and versions the server does not speak
     EXPECT_TRUE(server_drops(s.port, std::string(64, '\xff')));
     auto c = *net::tcp::connect(net::endpoint(*net::ip_address::parse(sgcl::string("127.0.0.1")), s.port));
     (void)c.write(sgcl::string("SSH-1.5-old\r\n"));
-    c.set_read_deadline(sgcl::clock::now() + second);
+    c.set_read_deadline(sgcl::clock::now() + 30 * second);   // a net (RULES, tests under load), not a measure
     auto all = c.read_all();
     EXPECT_TRUE(all);   // the server's version line, then the end
 }
@@ -923,4 +1109,197 @@ TEST(SshLoopback, EveryCombinationOfAlgorithms) {
         }
     }
     EXPECT_EQ(done, 8 * (3 + 3 * 4) * 6);
+}
+
+// options::password is a crypto::secret_text (DESIGN 770): a literal as
+// before, a string by name; the server's check_password sees the bytes sent
+// (a colon and non-ASCII bytes among them) and refuses a wrong, an empty and
+// a moved-from one. The password moves into the authentication's own
+// state, zeroed once its packet is written or when the authentication ends
+TEST(SshLoopback, SecretTextPasswordForms) {
+    net::ssh::server srv = echo_server();
+    srv.check_public_key = [](const sgcl::string&, const net::ssh::public_key&) { return false; };
+    srv.check_password = [](const sgcl::string& user, sgcl::string_view pw) { return user == "user" && pw == "p:\xC3\xA4$s"; };
+    LocalServer s(srv);
+    const sgcl::string typed("p:\xC3\xA4$s");
+    auto o = client_options();
+    o.keys = {};
+    o.password = crypto::secret_text(typed);
+    auto c = net::ssh::client::connect(s.address(), o);
+    ASSERT_TRUE(c) << text(c.error().message());
+    EXPECT_TRUE(c->close());
+    net::ssh::client::options copy = o;   // the options copy their secret with themselves
+    EXPECT_TRUE(copy.password == o.password);
+    ASSERT_TRUE(net::ssh::client::connect(s.address(), copy));
+    o.password = "p:\xC3\xA4$";
+    auto wrong = net::ssh::client::connect(s.address(), o);
+    ASSERT_FALSE(wrong);
+    EXPECT_EQ(wrong.error().code(), net::errc::ssh_auth_failed);
+    o.password = crypto::secret_text();   // nothing to try
+    auto empty = net::ssh::client::connect(s.address(), o);
+    ASSERT_FALSE(empty);
+    EXPECT_EQ(empty.error().code(), net::errc::ssh_auth_failed);
+    crypto::secret_text once(typed);
+    o.password = std::move(once);
+    ASSERT_TRUE(net::ssh::client::connect(s.address(), o));
+    o.password = std::move(once);   // moved-from: an empty secret
+    EXPECT_TRUE(o.password.empty());
+    EXPECT_EQ(net::ssh::client::connect(s.address(), o).error().code(), net::errc::ssh_auth_failed);
+    static_assert(std::is_same_v<decltype(net::ssh::client::options::password), crypto::secret_text>);
+    static_assert(std::is_same_v<decltype(d::ClientAuth::password), crypto::secret_text>);
+}
+
+// A blocking write is sealed and written on the caller's thread when the
+// locks are free and the window holds it (DESIGN 1056: no hop to a worker),
+// what the socket does not take at once waited for there; else the task
+// writes it. Forced partial writes: the client's send buffer 4 KiB (each
+// 16 KiB packet goes in parts), a server that reads slowly, two threads
+// writing records to one session at once (the inline path and the task's,
+// both under the channel's write lock): every record arrives whole and in
+// its writer's order, 8 MiB in all
+TEST(SshLoopback, BlockingWritesOverASmallSendBufferArriveWhole) {
+    constexpr size_t Record = 16 * 1024;
+    constexpr int PerWriter = 256;
+    net::ssh::server srv;
+    srv.host_keys = {key("ed25519")};
+    srv.check_public_key = [](const sgcl::string&, const net::ssh::public_key&) { return true; };
+    srv.handle([](net::ssh::server_session s) {
+        // a plain handler, the slow reader: a millisecond's pause every 32 records
+        std::vector<byte> rec(Record);
+        int next[2] = {0, 0};
+        bool whole = true;
+        auto in = s.input();
+        for (int n = 0;; ++n) {
+            auto r = in.read_full(span<byte>(rec.data(), rec.size()));
+            if (!r || *r != Record) {
+                whole = whole && r && *r == 0;
+                break;
+            }
+            const uint8_t writer = uint8_t(rec[0]) >> 7;
+            const uint8_t mark = uint8_t((writer << 7) | (next[writer] & 0x7f));
+            for (byte b : rec) {
+                whole = whole && uint8_t(b) == mark;
+            }
+            ++next[writer];
+            if (n % 32 == 31) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        }
+        const std::string out = std::string(whole ? "whole" : "broken") + " " + std::to_string(next[0]) + " " + std::to_string(next[1]);
+        (void)s.output().write(span<const byte>(reinterpret_cast<const byte*>(out.data()), out.size()));
+        (void)s.exit(0);
+    });
+    LocalServer ls(srv);
+    auto transport = net::tcp::connect(ls.address());
+    ASSERT_TRUE(transport);
+    int small = 4096;
+    ASSERT_EQ(::setsockopt(transport->fd(), SOL_SOCKET, SO_SNDBUF, &small, sizeof small), 0);
+    int got = 0;
+    socklen_t len = sizeof got;
+    ASSERT_EQ(::getsockopt(transport->fd(), SOL_SOCKET, SO_SNDBUF, &got, &len), 0);
+    ASSERT_LT(size_t(got), Record) << "the send buffer must not hold a record whole";
+    auto c = net::ssh::client::connect(*transport, client_options());
+    ASSERT_TRUE(c) << text(c.error().message());
+    auto s = c->open_session();
+    ASSERT_TRUE(s);
+    ASSERT_TRUE(s->exec(sgcl::string("records")));
+    auto in = s->input();
+    std::atomic<int> failed{0};
+    auto writer = [&](uint8_t id) {
+        std::vector<byte> rec(Record);
+        for (int i = 0; i < PerWriter; ++i) {
+            std::fill(rec.begin(), rec.end(), byte((id << 7) | (i & 0x7f)));
+            auto w = in.write(span<const byte>(rec.data(), rec.size()));
+            if (!w || *w != Record) {
+                failed.fetch_add(1);
+            }
+        }
+    };
+    {
+        sgcl::thread other(writer, uint8_t(1));
+        writer(0);
+        other.join();
+    }
+    EXPECT_EQ(failed.load(), 0);
+    ASSERT_TRUE(s->close_input());
+    std::string answer;
+    std::array<char, 64> buf{};
+    auto out = s->output();
+    for (;;) {
+        auto r = out.read(span<byte>(reinterpret_cast<byte*>(buf.data()), buf.size()));
+        if (!r || *r == 0) {
+            break;
+        }
+        answer.append(buf.data(), *r);
+    }
+    auto st = s->wait();
+    ASSERT_TRUE(st);
+    EXPECT_EQ(answer, "whole " + std::to_string(PerWriter) + " " + std::to_string(PerWriter));
+    EXPECT_TRUE(c->close());
+}
+
+// ssh::private_key::close() (DESIGN 1101, RULES 3.17): the end of the
+// key's work, for every copy of the handle (a moved-from one is the same
+// handle): sign(), to_openssh() and with_comment() throw
+// std::logic_error, save() answers io::errc::closed (nothing written); the
+// public key, its type and comment, operator bool answer as before; the private half is destroyed at once. A client whose
+// login key is closed fails its next connection with io::errc::closed; a
+// server whose host key is closed fails its next key exchange (the client
+// sees the connection end), while a session made before goes on. A
+// second close() and the close() of an empty key do nothing. On 347bf2d48
+// there was no close() (a compile failure)
+TEST(SshLoopback, CloseEndsAKeysWork) {
+    auto k = key("ed25519");
+    const net::ssh::private_key copy = k;
+    net::ssh::private_key moved_from = k;
+    const net::ssh::private_key moved = std::move(moved_from);
+    const auto pub = k.public_key();
+    const std::string comment = text(k.comment());
+    EXPECT_FALSE(k.sign(text_bytes("before")).empty());
+    LocalServer s(echo_server());
+    auto o = client_options();
+    o.keys = {copy};
+    {
+        auto c = net::ssh::client::connect(s.address(), o);
+        ASSERT_TRUE(c) << text(c.error().message());
+        EXPECT_EQ(run_echo(*c), "cmd=hello sub= in=|err|0");
+    }
+    moved_from.close();   // NOLINT(bugprone-use-after-move): the moved-from handle is the same handle
+    k.close();            // a second call does nothing
+    EXPECT_FALSE(d::PrivateKeyAccess::key(k).ed25519.has_value()) << "the private half destroyed at close()";
+    const auto dir = temp_dir("closed-key");
+    for (const net::ssh::private_key* h : {static_cast<const net::ssh::private_key*>(&k), &copy, &moved}) {
+        EXPECT_THROW((void)h->sign(text_bytes("after")), std::logic_error);
+        EXPECT_THROW((void)h->to_openssh(), std::logic_error);
+        EXPECT_THROW((void)h->with_comment("other"), std::logic_error);
+        auto saved = h->save(sgcl::string((dir / "id").string()));
+        ASSERT_FALSE(saved);
+        EXPECT_EQ(saved.error().code(), sgcl::io::errc::closed);
+        EXPECT_TRUE(h->public_key() == pub);
+        EXPECT_EQ(h->type(), net::ssh::key_type::ed25519);
+        EXPECT_EQ(text(h->comment()), comment);
+        EXPECT_TRUE(bool(*h));
+    }
+    EXPECT_FALSE(std::filesystem::exists(dir / "id")) << "nothing written";
+    std::filesystem::remove_all(dir);
+    // the client's next login by it
+    auto refused = net::ssh::client::connect(s.address(), o);
+    ASSERT_FALSE(refused);
+    EXPECT_EQ(refused.error().code(), sgcl::io::errc::closed) << text(refused.error().message());
+    // the server's host key closed: the session made before goes on, the next key exchange fails
+    auto host = key("ed25519");
+    net::ssh::server srv = echo_server();
+    srv.host_keys = {host};
+    LocalServer hs(srv);
+    auto before = net::ssh::client::connect(hs.address(), client_options());
+    ASSERT_TRUE(before) << text(before.error().message());
+    host.close();
+    EXPECT_EQ(run_echo(*before), "cmd=hello sub= in=|err|0");
+    auto after = net::ssh::client::connect(hs.address(), client_options());
+    EXPECT_FALSE(after);
+    EXPECT_EQ(run_echo(*before), "cmd=hello sub= in=|err|0");
+    // an empty key
+    net::ssh::private_key none;
+    none.close();
+    EXPECT_FALSE(bool(none));
 }

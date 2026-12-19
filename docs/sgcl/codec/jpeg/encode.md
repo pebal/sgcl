@@ -11,7 +11,8 @@ static expected<void, error> encode(const image& im, const io::writer& out,     
 ```
 
 Encodes an image as a baseline JPEG file, byte for byte what libjpeg-turbo's `cjpeg -dct int -baseline` writes
-with the same quality, sampling and `-optimize`.
+with the same quality, sampling and `-optimize`, or with `o.progressive` as a progressive one, what
+`cjpeg -dct int -progressive` writes.
 
 1. Returns the file as bytes, at quality 85 and 4:2:0.
 2. Returns the file as bytes, as `o` asks.
@@ -23,7 +24,13 @@ with the same quality, sampling and `-optimize`.
 - **Coding.** The quantization tables of Annex K scaled by the IJG's quality, 8-bit at every quality (a baseline
   file); the integer FDCT; the typical Huffman tables of Annex K, or with `o.optimize` tables made for the image in
   a second pass. The file starts with JFIF.
-- **Metadata.** The image's EXIF and ICC profile become APP1 and APP2, the profile in chunks.
+- **Progressive.** With `o.progressive` the same coefficients go in the ten scans of libjpeg's simple progression
+  (six for gray): the DC of every component at half its precision, then the low and the high frequencies of each,
+  then the last bit of each; every scan has Huffman tables made for its own symbols. The file decodes to the same
+  pixels as the baseline one, and the whole image's coefficients are held while it is written.
+- **Metadata.** The image's EXIF and ICC profile become APP1 and APP2, the profile in chunks. A profile whose header
+  names a color space other than the pixels written (gray for a gray image, RGB for the YCbCr of any other) is left
+  out: a `cmyk8` image's CMYK profile, written as YCbCr, is not.
 - **The two forms.** `jpeg::encode(photo)` and `jpeg::encode(photo, {.quality = 90})` are two overloads rather
   than a default argument: a nested struct with member initializers cannot be a default argument inside its class.
 
@@ -33,7 +40,7 @@ with the same quality, sampling and `-optimize`.
 |---|---|
 | `im` | the image to encode |
 | `out` | the stream the file is written into |
-| `o` | the quality, the subsampling and whether to optimize the Huffman tables |
+| `o` | the quality, the subsampling, whether to optimize the Huffman tables, baseline or progressive |
 
 ## Return value
 
@@ -63,8 +70,8 @@ one segment holds (65 527 bytes) is not written, nor an ICC profile of more than
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

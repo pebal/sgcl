@@ -3,10 +3,14 @@
 # sgcl::encoding::icalendar::erase
 
 ```cpp
-icalendar erase(const string& name) const noexcept;
+icalendar erase(string_view name) const noexcept;                     // (1)
+icalendar erase(std::same_as<std::nullptr_t> auto) const = delete;    // (2)
 ```
 
 A new component without the properties of the name, in any case; the component as it is when there are none.
+
+2. Deleted: `nullptr` does not compile, which would otherwise reach the key's view: the keys are text, and a null
+   pointer is none.
 
 ## Parameters
 
@@ -29,8 +33,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -3,8 +3,8 @@
 # sgcl::io::file::chmod, async_chmod
 
 ```cpp
-expected<void, error> chmod(permissions p) const noexcept;                       // (1)
-async::task<expected<void, error>> async_chmod(permissions p) const noexcept;    // (2)
+expected<void, error> chmod(permissions p) const;                       // (1)
+async::task<expected<void, error>> async_chmod(permissions p) const;    // (2)
 ```
 
 Sets the permissions of the open file to `p`: the `fchmod(2)` of the descriptor. The umask does not apply.
@@ -29,12 +29,12 @@ One system call.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task is made.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

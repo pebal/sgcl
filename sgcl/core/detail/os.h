@@ -5,41 +5,21 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#if defined(__aarch64__) && defined(__ARM_NEON)
-#include <arm_neon.h>
-#elif defined(__x86_64__) && defined(__SSE4_2__)
-#include <nmmintrin.h>
-#endif
+#include <sgcl/core/detail/api.h>   // SGCL_API
 
-#include "../config.h"
-#include "env.h"
-
-#include <algorithm>
+#include <algorithm>   // std::max (lowest_touched)
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
-#include <exception>
-#include <vector>
+#include <typeinfo>    // same_type
+#include <vector>      // touched_pages, lowest_touched
+#if defined(_MSC_VER)
+#include <intrin.h>   // _mm_pause (spin_pause)
+#endif
 
-#if defined(_WIN32)
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#else
-#include <pthread.h>
-#include <sys/mman.h>
-#include <unistd.h>
-#endif
-#if defined(__linux__)
-#include <fcntl.h>
-#endif
+// The system's headers (windows.h, pthread.h, sys/mman.h, unistd.h) are
+// os.cpp's: the calls that need them are out of line there (DESIGN 571
+// addendum, the rule of the platform headers).
 
 // The collector reads other threads' stacks word by word while they run:
 // racy by design, and the words may be in a frame's red zone. Functions
@@ -68,7 +48,10 @@
 // that touches the variable defines it and the program does not link
 // (duplicate symbol). Default visibility keeps the routine weak, one copy
 // merged by the linker, and the variable one per thread across the images
-// of a process.
+// of a process. The same keeps the state of an inline function or of a
+// template that stays in the headers (a function-local static, a type's
+// record) one per process when the library is shared (DESIGN 571), as the
+// engine's own state is by its definition in the library.
 #if defined(__clang__) || defined(__GNUC__)
 #define SGCL_VISIBLE __attribute__((visibility("default")))
 #else
@@ -93,6 +76,20 @@
 #include <sanitizer/tsan_interface.h>
 #define SGCL_TSAN_RELEASE(p) __tsan_release((void*)(p))
 #define SGCL_TSAN_ACQUIRE(p) __tsan_acquire((void*)(p))
+// The runtime's interface for a garbage-collected heap (its header,
+// tsan_interface_java.h, is not shipped with every toolchain; the function
+// is exported by the TSan runtimes of clang and GCC): a range freed, its
+// sync objects dropped (collector.h: _tsan_forget). Under a name of the
+// library's, `sgcl_` and the C name without its leading underscores (a C++
+// identifier holding `__` is reserved), the label binding the runtime's
+// symbol (DESIGN 1231)
+#if defined(__APPLE__)
+// lint-rules-grep: ok I12: no header declares it to hold it against; a wrong label fails the TSan build's link
+extern "C" void sgcl_tsan_java_free(unsigned long ptr, unsigned long size) __asm__("___tsan_java_free");
+#else
+// lint-rules-grep: ok I12: as above, held by the TSan build's link on Linux (UNTESTED here)
+extern "C" void sgcl_tsan_java_free(unsigned long ptr, unsigned long size) __asm__("__tsan_java_free");
+#endif
 #else
 #define SGCL_TSAN_RELEASE(p) ((void)0)
 #define SGCL_TSAN_ACQUIRE(p) ((void)0)
@@ -132,7 +129,7 @@
 #define SGCL_ASAN_POISON_FREED(p, n) ::sgcl::detail::asan::poison((const void*)(p), (size_t)(n), ::sgcl::detail::asan::Freed)
 #define SGCL_ASAN_UNPOISON(p, n) __asan_unpoison_memory_region((const void*)(p), (size_t)(n))
 #define SGCL_ASAN_RELEASE(p, n) ::sgcl::detail::asan::release((const void*)(p), (size_t)(n))
-namespace sgcl::detail::asan {
+namespace sgcl::inline v1::detail::asan {
     // The sanitizer's own marks of malloc's memory: a redzone past a block
     // ("heap-buffer-overflow" in its report) and a freed block
     // ("heap-use-after-free"). Its public poisoning marks memory "poisoned
@@ -162,25 +159,7 @@ namespace sgcl::detail::asan {
         return m;
     }
 
-    SGCL_NO_ASAN inline void poison(const void* p, size_t n, unsigned char kind) noexcept {
-        if (!n) {
-            return;
-        }
-        __asan_poison_memory_region(p, n);
-#if defined(__clang__) || defined(__GNUC__)
-        auto& mapping = asan::mapping();
-        auto first = (uintptr_t)p >> mapping.scale;
-        auto last = ((uintptr_t)p + n - 1) >> mapping.scale;
-        for (auto g = first; g <= last; ++g) {
-            auto shadow = (volatile unsigned char*)(g + mapping.offset);
-            if (*shadow == UserPoisoned) {
-                *shadow = kind;
-            }
-        }
-#else
-        (void)kind;   // MSVC's runtime: the sanitizer's own marks ("use-after-poison"), unchecked here
-#endif
-    }
+    SGCL_API SGCL_NO_ASAN void poison(const void* p, size_t n, unsigned char kind) noexcept;
 
     // [p, p + n) addressable again, a range of whole pages of the heap,
     // with its shadow given back to the system where the shadow covers
@@ -190,27 +169,7 @@ namespace sgcl::detail::asan {
     // held 128 MB of it resident, and poisoned once more when it died
     // (the fuzzing of the BER lengths of encoding::asn1 went past 4 GB of
     // memory in seconds); a mapping costs a call whatever the size.
-    SGCL_NO_ASAN inline void release(const void* p, size_t n) noexcept {
-#if !defined(_WIN32)
-        static const uintptr_t page = (uintptr_t)::sysconf(_SC_PAGESIZE);
-        auto& mapping = asan::mapping();
-        auto begin = (uintptr_t)p;
-        auto end = begin + n;
-        auto shadow_begin = ((begin >> mapping.scale) + mapping.offset + page - 1) & ~(page - 1);
-        auto shadow_end = ((end >> mapping.scale) + mapping.offset) & ~(page - 1);
-        if (shadow_begin < shadow_end) {
-            auto first = (shadow_begin - mapping.offset) << mapping.scale;
-            auto last = (shadow_end - mapping.offset) << mapping.scale;
-            if (::mmap((void*)shadow_begin, shadow_end - shadow_begin, PROT_READ | PROT_WRITE,
-                       MAP_FIXED | MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0) != MAP_FAILED) {
-                __asan_unpoison_memory_region(p, first - begin);
-                __asan_unpoison_memory_region((const void*)last, end - last);
-                return;
-            }
-        }
-#endif
-        __asan_unpoison_memory_region(p, n);
-    }
+    SGCL_API SGCL_NO_ASAN void release(const void* p, size_t n) noexcept;
 }
 #else
 #define SGCL_NO_ASAN
@@ -223,20 +182,74 @@ namespace sgcl::detail::asan {
 // Short functions (a few statements, no loop, not a slow path): inlined
 // into the caller in optimized builds, whatever the compiler's estimate of
 // the size around them (it counts every call in a body, a cold one too, so
-// a change in one function moved the decisions elsewhere: DESIGN 452); in
-// debug builds a plain call, so that the locals of a fast path (a pointer
-// to a buffer that a growth then replaces) do not linger in the caller's
-// frame and retain the old buffer in the counting tests.
-#ifdef NDEBUG
+// a change in one function moved the decisions elsewhere: DESIGN 452); at
+// -O0 a plain call, so that the locals of a fast path (a pointer to a
+// buffer that a growth then replaces) do not linger in the caller's frame
+// and retain the old buffer in the counting tests. The optimization
+// decides, not NDEBUG (DESIGN 1292): an optimized build with assertions
+// inlines as the one without them does, where a plain inline left the
+// choice to the compiler, which kept such a word in a caller's frame.
+// MSVC, which names no optimization level to the preprocessor, follows
+// NDEBUG.
+#if defined(__OPTIMIZE__) || (defined(_MSC_VER) && !defined(__clang__) && defined(NDEBUG))
 #define SGCL_INLINE_HOT SGCL_ALWAYS_INLINE
 #else
 #define SGCL_INLINE_HOT inline
 #endif
 
+// Whether same_type looks at the names (DESIGN 580, 589): a shared build
+// whose libc++ compares a hidden type's typeinfo by address — the Unique
+// implementation (1, ELF) and Apple arm64's (3, hidden types unique).
+// Not the NonUnique one (2, COFF and XCOFF) nor the Microsoft ABI's
+// (vcruntime): their == compares the names already (libc++'s <typeinfo>:
+// _LIBCPP_TYPEINFO_COMPARISON_IMPLEMENTATION; vcruntime's type_info
+// compares decorated names). libstdc++ compares names itself, but for
+// the names GCC marks internal ('*').
+#if defined(SGCL_SHARED) && defined(_LIBCPP_VERSION) && !defined(_LIBCPP_ABI_MICROSOFT) && !defined(_LIBCPP_ABI_VCRUNTIME) \
+    && defined(_LIBCPP_TYPEINFO_COMPARISON_IMPLEMENTATION) && _LIBCPP_TYPEINFO_COMPARISON_IMPLEMENTATION != 2
+#define SGCL_SAME_TYPE_BY_NAME 1
+#endif
+
+namespace sgcl::inline v1::detail {
+    // same_type past the address (src/core/text_simd.cpp): a == b, else
+    // whether the names are equal and carry no mark of internal linkage.
+    // The marks: _GLOBAL__N (an anonymous namespace), '$' (clang's unnamed
+    // type, a lambda outside an inline function), L before a length (a
+    // static function or variable, the scope of a local type) and a
+    // leading '*' (GCC's mark of a type local to its unit); such a type of
+    // another translation unit may carry the very name. A name that only
+    // looks so (an identifier ending in L before the next one's length or
+    // beginning with L and a digit, an enum's value as a template's
+    // argument, '$' in an identifier) stays compared by address, as before.
+    SGCL_API bool same_type_by_name(const std::type_info& a, const std::type_info& b) noexcept;
+
+    // Whether two typeinfos name one type, also when they come from two
+    // images (DESIGN 580, 589): the library is built with
+    // -fvisibility=hidden, and libc++ gives a hidden type a typeinfo of
+    // its own in each image, compared by address, so a type an object
+    // recorded in the library (tracked_ptr::is<U>, unique_ptr::is<U>,
+    // any_cast, function::target) is another one to the program's typeid
+    // in the shared build. There one typeinfo object is one type at once
+    // (inline, no frame: a hit costs what == did), and anything else goes
+    // to the library, where == and then the names decide (what libc++
+    // does for typeinfos it marks non-unique); the static build is one
+    // image, its typeinfos one object per type, and that address goes first
+    // there too: libc++'s non-unique-RTTI bit differs between a program's
+    // copy built without -fvisibility=hidden and the library's, and == of
+    // the name words then said "another type" of the same object (DESIGN 986).
+    SGCL_INLINE_HOT bool same_type(const std::type_info& a, const std::type_info& b) noexcept {
+#if defined(SGCL_SAME_TYPE_BY_NAME)
+        return &a == &b || same_type_by_name(a, b);
+#else
+        return &a == &b || a == b;
+#endif
+    }
+}
+
 // Thin platform layer for the managed heap: reserve a virtual range once,
 // commit and decommit it in chunks. Everything else in the library is
 // platform independent.
-namespace sgcl::detail::os {
+namespace sgcl::inline v1::detail::os {
     // The child of a fork. The collector's thread and the other mutators
     // do not exist in it, and the mutexes are copies, held or not as they
     // were in the parent at the fork: the child may read the managed heap
@@ -248,20 +261,13 @@ namespace sgcl::detail::os {
     // by the atfork handler the collector registers when it starts
     // (collector.h); the slow paths that would hang check it and fail
     // with a message instead (fail_after_fork).
-    inline std::atomic<bool> forked_child = {false};
+    SGCL_API extern constinit std::atomic<bool> forked_child;
 
     // The child of a fork gets forked_child raised (POSIX only: Windows
     // has no fork)
-    SGCL_INLINE_HOT void register_fork_handler() noexcept {
-#if !defined(_WIN32)
-        ::pthread_atfork(nullptr, nullptr, [] { forked_child.store(true, std::memory_order_relaxed); });
-#endif
-    }
+    SGCL_API void register_fork_handler() noexcept;
 
-    [[noreturn]] inline void fail_after_fork(const char* what) noexcept {
-        std::fprintf(stderr, "[sgcl] %s in the child of a fork: the collector does not run there; the child may read the managed heap and exec or exit, not allocate managed objects or collect\n", what);
-        std::terminate();
-    }
+    [[noreturn]] SGCL_API SGCL_COLD void fail_after_fork(const char* what) noexcept;
 
     // Plain memory the system would not give — a malloc or realloc of the
     // library's own (a scratch array, a log line, gathered bytes), or an
@@ -272,14 +278,7 @@ namespace sgcl::detail::os {
     // potentially throwing. One line on stderr names what was refused, and
     // its size when there is one; out of line and cold, so the growth
     // keeps only the call.
-    [[noreturn]] SGCL_COLD inline void memory_refused(const char* what, size_t bytes = 0) noexcept {
-        if (bytes) {
-            std::fprintf(stderr, "sgcl: out of memory: %s of %zu bytes was refused\n", what, bytes);
-        } else {
-            std::fprintf(stderr, "sgcl: out of memory: %s was refused\n", what);
-        }
-        std::terminate();
-    }
+    [[noreturn]] SGCL_API SGCL_COLD void memory_refused(const char* what, size_t bytes = 0) noexcept;
 
     struct Reservation {
         void* base = nullptr;
@@ -304,242 +303,53 @@ namespace sgcl::detail::os {
     // A writable range backed by the operating system lazily, zero until
     // touched: for tables indexed by address (heap.h: the cards), of which
     // a program touches a few pages. Null when the system refuses.
-    SGCL_INLINE_HOT void* map_lazy(size_t size) noexcept {
-#if defined(_WIN32)
-        return ::VirtualAlloc(nullptr, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-#else
-        int flags = MAP_PRIVATE | MAP_ANONYMOUS;
-#if defined(MAP_NORESERVE)
-        flags |= MAP_NORESERVE;
-#endif
-        auto p = ::mmap(nullptr, size, PROT_READ | PROT_WRITE, flags, -1, 0);
-        return p == MAP_FAILED ? nullptr : p;
-#endif
-    }
+    SGCL_API void* map_lazy(size_t size) noexcept;
 
     // The heap's address range, reserved and not yet usable: committed
     // chunk by chunk (commit) where the system needs it (Reservation::
     // needs_commit), usable at once where it overcommits
-    inline Reservation reserve(size_t size) noexcept {
-#if defined(_WIN32)
-        auto p = ::VirtualAlloc((void*)ReserveHint, size, MEM_RESERVE, PAGE_NOACCESS);
-        if (!p) {
-            p = ::VirtualAlloc(nullptr, size, MEM_RESERVE, PAGE_NOACCESS);
-        }
-        return {p, p ? size : 0, true};
-#else
-        int flags = MAP_PRIVATE | MAP_ANONYMOUS;
-#if defined(MAP_NORESERVE)
-        flags |= MAP_NORESERVE;
-#endif
-        // Under Linux overcommit modes 0 and 1 a writable MAP_NORESERVE range
-        // costs nothing; under the strict mode 2 it counts toward the commit
-        // charge, so fall back to PROT_NONE and commit per chunk with mprotect.
-        auto p = ::mmap((void*)ReserveHint, size, PROT_READ | PROT_WRITE, flags, -1, 0);
-        if (p != MAP_FAILED) {
-            return {p, size, false};
-        }
-        p = ::mmap((void*)ReserveHint, size, PROT_NONE, flags, -1, 0);
-        if (p != MAP_FAILED) {
-            return {p, size, true};
-        }
-        return {};
-#endif
-    }
+    SGCL_API Reservation reserve(size_t size) noexcept;
 
     // The range given back to the system (at exit only: the heap lives as
     // long as the process)
-    SGCL_INLINE_HOT void release(const Reservation& r) noexcept {
-        if (r.base) {
-#if defined(_WIN32)
-            ::VirtualFree(r.base, 0, MEM_RELEASE);
-#else
-            ::munmap(r.base, r.size);
-#endif
-        }
-    }
+    SGCL_API void release(const Reservation& r) noexcept;
 
     // A chunk of the reservation made usable; false at the system's limit
-    SGCL_INLINE_HOT bool commit(void* p, size_t size) noexcept {
-#if defined(_WIN32)
-        return ::VirtualAlloc(p, size, MEM_COMMIT, PAGE_READWRITE) != nullptr;
-#else
-        return ::mprotect(p, size, PROT_READ | PROT_WRITE) == 0;
-#endif
-    }
+    SGCL_API bool commit(void* p, size_t size) noexcept;
 
     // A chunk's pages given back to the system, the addresses kept. Zero
     // pages after it where the range is remapped (needs_commit), on
-    // Windows and under Linux's MADV_DONTNEED; on Darwin MADV_DONTNEED
-    // only lets the system take the pages, which read back with their old
-    // bytes until it does. Nothing relies on the zeros: a page is zeroed
-    // where a type needs it (object_pool_allocator_base.h: _next_page,
-    // maker.h: _init)
-    SGCL_INLINE_HOT void decommit(void* p, size_t size, bool needs_commit) noexcept {
-#if defined(_WIN32)
-        (void)needs_commit;
-        ::VirtualFree(p, size, MEM_DECOMMIT);
-#else
-        if (needs_commit) {
-            // Drops the pages and the access rights in one step; commit()
-            // re-enables the range.
-            ::mmap(p, size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED
-#if defined(MAP_NORESERVE)
-                | MAP_NORESERVE
-#endif
-                , -1, 0);
-        } else {
-            ::madvise(p, size, MADV_DONTNEED);
-        }
-#endif
-    }
+    // Windows and under Linux's MADV_DONTNEED; on Darwin MADV_FREE_REUSABLE
+    // takes the pages out of the process's footprint at once and lets the
+    // system take them, and they read back with their old bytes until it
+    // does (DESIGN 1072). Nothing relies on the bytes either way: a page is
+    // zeroed where a type needs it (object_pool_allocator_base.h:
+    // _next_page, maker.h: _init). True when the range was so advised and
+    // takes reuse() before it is used again.
+    SGCL_API bool decommit(void* p, size_t size, bool needs_commit) noexcept;
+
+    // A range decommit() advised reusable, taken back for use: on Darwin
+    // MADV_FREE_REUSE, which counts its pages in the footprint again
+    // (DESIGN 1072); nothing elsewhere, where decommit() answers false
+    SGCL_API void reuse(void* p, size_t size) noexcept;
 
     // Transparent huge pages for the range, where the system offers them
     // (Linux): fewer TLB misses on a heap of many pages
-    SGCL_INLINE_HOT void advise_huge_pages([[maybe_unused]] void* p, [[maybe_unused]] size_t size) noexcept {
-#if defined(MADV_HUGEPAGE)
-        ::madvise(p, size, MADV_HUGEPAGE);
-#endif
-    }
+    SGCL_API void advise_huge_pages([[maybe_unused]] void* p, [[maybe_unused]] size_t size) noexcept;
+
+    // The CPU time the calling thread has used, in nanoseconds (user and
+    // system): the collector's threads add theirs to the statistics
+    // (collector.h: cpu_seconds). Each reads its own clock only. Windows
+    // counts the thread's time at the scheduler's ticks, so a short cycle
+    // may read none there (untested: the platform matrix).
+    SGCL_API uint64_t thread_cpu_nanoseconds() noexcept;
 
     // [lo, hi) of the calling thread's stack: the whole range the thread may
     // ever use, not just the part in use now.
-    inline bool thread_stack(uintptr_t& lo, uintptr_t& hi) noexcept {
-#if defined(_WIN32)
-        ULONG_PTR l, h;
-        ::GetCurrentThreadStackLimits(&l, &h);
-        lo = l;
-        hi = h;
-        return true;
-#elif defined(__APPLE__)
-        auto self = ::pthread_self();
-        auto top = (uintptr_t)::pthread_get_stackaddr_np(self);
-        auto size = ::pthread_get_stacksize_np(self);
-        lo = top - size;
-        hi = top;
-        return size != 0;
-#else
-        pthread_attr_t attr;
-        if (::pthread_getattr_np(::pthread_self(), &attr)) {
-            return false;
-        }
-        void* addr;
-        size_t size;
-        auto rc = ::pthread_attr_getstack(&attr, &addr, &size);
-        ::pthread_attr_destroy(&attr);
-        if (rc) {
-            return false;
-        }
-        lo = (uintptr_t)addr;
-        hi = lo + size;
-        return true;
-#endif
-    }
+    SGCL_API bool thread_stack(uintptr_t& lo, uintptr_t& hi) noexcept;
 
     // The system's page size: the unit of touched_pages
-    SGCL_INLINE_HOT size_t page_size() noexcept {
-#if defined(_WIN32)
-        SYSTEM_INFO info;
-        ::GetSystemInfo(&info);
-        return info.dwPageSize;
-#else
-        return (size_t)::sysconf(_SC_PAGESIZE);
-#endif
-    }
-
-#if defined(__linux__)
-    // /proc/self/pagemap: bit 63 present, bit 62 swapped. Holes in the
-    // address space (the part of the main stack not grown yet) read as 0.
-    inline bool _touched_pages_pagemap(uintptr_t begin, size_t pages, size_t page, unsigned char* out) noexcept {
-        int fd = ::open("/proc/self/pagemap", O_RDONLY | O_CLOEXEC);
-        if (fd < 0) {
-            return false;
-        }
-        uint64_t buf[512];
-        size_t done = 0;
-        bool ok = true;
-        while (done < pages) {
-            auto n = std::min(pages - done, std::size(buf));
-            auto offset = (off_t)((begin / page + done) * sizeof(uint64_t));
-            auto r = ::pread(fd, buf, n * sizeof(uint64_t), offset);
-            if (r != (ssize_t)(n * sizeof(uint64_t))) {
-                ok = false;
-                break;
-            }
-            for (size_t i = 0; i < n; ++i) {
-                out[done + i] = (buf[i] >> 62) ? 1 : 0;
-            }
-            done += n;
-        }
-        ::close(fd);
-        return ok;
-    }
-#endif
-
-#if !defined(_WIN32)
-    // mincore over the whole range, page by page when part of it is not
-    // mapped (ENOMEM). A page has been used when it is resident, referenced,
-    // modified, copied or paged out; macOS also flags every page of an
-    // anonymous mapping (MINCORE_ANONYMOUS, 0x80), touched or not, and that
-    // bit is ignored.
-    inline bool _touched_pages_mincore(uintptr_t begin, size_t pages, size_t page, unsigned char* out) noexcept {
-#if defined(__APPLE__)
-        using Vec = char;
-        constexpr unsigned char Used = 0x7F;
-#else
-        using Vec = unsigned char;
-        constexpr unsigned char Used = 0xFF;
-#endif
-        if (::mincore((void*)begin, pages * page, (Vec*)out) != 0) {
-            for (size_t i = 0; i < pages; ++i) {
-                Vec v = 0;
-                out[i] = ::mincore((void*)(begin + i * page), page, &v) == 0 ? (unsigned char)v : 0;
-            }
-        }
-        for (size_t i = 0; i < pages; ++i) {
-            out[i] &= Used;
-        }
-        return true;
-    }
-#endif
-
-    // One byte per page of [begin, begin + size), nonzero when the thread has
-    // ever used the page (resident or swapped out). Untouched pages of a
-    // stack are never read: the read would materialize them. Returns the
-    // page size, or 0 when the answer is unknown and every page has to be
-    // treated as touched.
-    inline size_t touched_pages(const void* begin, size_t size, std::vector<unsigned char>& out) noexcept {
-        auto page = page_size();
-        auto first = (uintptr_t)begin & ~(page - 1);
-        auto last = ((uintptr_t)begin + size + page - 1) & ~(page - 1);
-        auto pages = (last - first) / page;
-        out.assign(pages, 0);
-#if defined(_WIN32)
-        // committed and readable pages; the guard page marks the growth edge
-        MEMORY_BASIC_INFORMATION info;
-        for (auto p = first; p < last; p += info.RegionSize) {
-            if (!::VirtualQuery((void*)p, &info, sizeof(info))) {
-                return 0;
-            }
-            auto region = (uintptr_t)info.BaseAddress;
-            bool touched = info.State == MEM_COMMIT && !(info.Protect & (PAGE_GUARD | PAGE_NOACCESS));
-            auto from = std::max(region, first);
-            auto to = std::min(region + info.RegionSize, last);
-            if (touched) {
-                std::memset(out.data() + (from - first) / page, 1, (to - from) / page);
-            }
-            info.RegionSize = to - p;
-        }
-        return page;
-#else
-#if defined(__linux__)
-        if (_touched_pages_pagemap(first, pages, page, out.data())) {
-            return page;
-        }
-#endif
-        return _touched_pages_mincore(first, pages, page, out.data()) ? page : 0;
-#endif
-    }
+    SGCL_API size_t page_size() noexcept;
 
     // Calls fn(arg) with the callee-saved registers zeroed for the duration,
     // their values kept inverted in this frame, after zeroing the stack
@@ -550,87 +360,14 @@ namespace sgcl::detail::os {
     // caller's earlier callees, and no frame lies between this one and the
     // zeroed area. Where no such trampoline exists a fixed buffer is zeroed
     // in a frame of its own and the scan may see a little more.
-#if defined(__aarch64__) && (defined(__clang__) || defined(__GNUC__)) && !defined(_WIN32)
-    __attribute__((naked, noinline)) static void hidden_call(void (*)(void*), void*, uintptr_t) noexcept {
-        asm volatile(
-            "stp x29, x30, [sp, #-112]!\n"
-            "mov x29, sp\n"
-            "mvn x9, x19\n" "mvn x10, x20\n" "stp x9, x10, [sp, #16]\n"
-            "mvn x9, x21\n" "mvn x10, x22\n" "stp x9, x10, [sp, #32]\n"
-            "mvn x9, x23\n" "mvn x10, x24\n" "stp x9, x10, [sp, #48]\n"
-            "mvn x9, x25\n" "mvn x10, x26\n" "stp x9, x10, [sp, #64]\n"
-            "mvn x9, x27\n" "mvn x10, x28\n" "stp x9, x10, [sp, #80]\n"
-            "stp x0, x1, [sp, #96]\n"
-            "mov x19, #0\n" "mov x20, #0\n" "mov x21, #0\n" "mov x22, #0\n" "mov x23, #0\n"
-            "mov x24, #0\n" "mov x25, #0\n" "mov x26, #0\n" "mov x27, #0\n" "mov x28, #0\n"
-            "mov x3, #0\n" "mov x4, #0\n" "mov x5, #0\n" "mov x6, #0\n" "mov x7, #0\n" "mov x8, #0\n"
-            "mov x11, #0\n" "mov x12, #0\n" "mov x13, #0\n" "mov x14, #0\n" "mov x15, #0\n"
-            "mov x9, sp\n"
-            "and x10, x2, #-16\n"
-            "1:\n"
-            "cmp x10, x9\n"
-            "b.hs 2f\n"
-            "stp xzr, xzr, [x10], #16\n"
-            "b 1b\n"
-            "2:\n"
-            "ldp x9, x0, [sp, #96]\n"
-            "blr x9\n"
-            "ldp x9, x10, [sp, #16]\n" "mvn x19, x9\n" "mvn x20, x10\n"
-            "ldp x9, x10, [sp, #32]\n" "mvn x21, x9\n" "mvn x22, x10\n"
-            "ldp x9, x10, [sp, #48]\n" "mvn x23, x9\n" "mvn x24, x10\n"
-            "ldp x9, x10, [sp, #64]\n" "mvn x25, x9\n" "mvn x26, x10\n"
-            "ldp x9, x10, [sp, #80]\n" "mvn x27, x9\n" "mvn x28, x10\n"
-            "stp xzr, xzr, [sp, #96]\n"
-            "ldp x29, x30, [sp], #112\n"
-            "ret\n");
-    }
-#elif defined(__x86_64__) && (defined(__clang__) || defined(__GNUC__)) && !defined(_WIN32)
-    __attribute__((naked, noinline)) static void hidden_call(void (*)(void*), void*, uintptr_t) noexcept {
-        asm volatile(
-            "pushq %rbp\n"
-            "movq %rsp, %rbp\n"
-            "subq $64, %rsp\n"
-            "movq %rbx, %rax\n" "notq %rax\n" "movq %rax, -8(%rbp)\n"
-            "movq %r12, %rax\n" "notq %rax\n" "movq %rax, -16(%rbp)\n"
-            "movq %r13, %rax\n" "notq %rax\n" "movq %rax, -24(%rbp)\n"
-            "movq %r14, %rax\n" "notq %rax\n" "movq %rax, -32(%rbp)\n"
-            "movq %r15, %rax\n" "notq %rax\n" "movq %rax, -40(%rbp)\n"
-            "movq %rdi, -48(%rbp)\n"
-            "movq %rsi, -56(%rbp)\n"
-            "movq $0, -64(%rbp)\n"
-            "xorl %ebx, %ebx\n" "xorl %r12d, %r12d\n" "xorl %r13d, %r13d\n" "xorl %r14d, %r14d\n" "xorl %r15d, %r15d\n"
-            "xorl %r8d, %r8d\n" "xorl %r9d, %r9d\n" "xorl %r10d, %r10d\n" "xorl %r11d, %r11d\n"
-            "movq %rsp, %rcx\n"
-            "andq $-8, %rdx\n"
-            "1:\n"
-            "cmpq %rcx, %rdx\n"
-            "jae 2f\n"
-            "movq $0, (%rdx)\n"
-            "addq $8, %rdx\n"
-            "jmp 1b\n"
-            "2:\n"
-            "movq -48(%rbp), %rax\n"
-            "movq -56(%rbp), %rdi\n"
-            "call *%rax\n"
-            "movq -8(%rbp), %rax\n" "notq %rax\n" "movq %rax, %rbx\n"
-            "movq -16(%rbp), %rax\n" "notq %rax\n" "movq %rax, %r12\n"
-            "movq -24(%rbp), %rax\n" "notq %rax\n" "movq %rax, %r13\n"
-            "movq -32(%rbp), %rax\n" "notq %rax\n" "movq %rax, %r14\n"
-            "movq -40(%rbp), %rax\n" "notq %rax\n" "movq %rax, %r15\n"
-            "movq %rbp, %rsp\n"
-            "popq %rbp\n"
-            "ret\n");
-    }
+#if (defined(__aarch64__) || defined(__x86_64__)) && (defined(__clang__) || defined(__GNUC__)) && !defined(_WIN32)
+    // os.cpp: the trampoline in assembly (a naked function)
+    SGCL_API void hidden_call(void (*fn)(void*), void* arg, uintptr_t limit) noexcept;
 #else
     // Other platforms: the frames below this one are zeroed by a buffer of
     // config::stack_clear_size on a frame of its own, the callee then runs
     // above it (the limit is not used).
-    SGCL_NOINLINE inline void _clear_stack_buffer() noexcept {
-        volatile uintptr_t buffer[config::stack_clear_size / sizeof(uintptr_t)];
-        for (auto& w : buffer) {
-            w = 0;
-        }
-    }
+    SGCL_API SGCL_NOINLINE void _clear_stack_buffer() noexcept;
 
     SGCL_INLINE_HOT void hidden_call(void (*fn)(void*), void* arg, uintptr_t) noexcept {
         _clear_stack_buffer();
@@ -653,6 +390,32 @@ namespace sgcl::detail::os {
 #endif
     }
 
+    // The machine's stack pointer, read from the register (inlined: the
+    // caller's). Never the address of a local: inlined into a coroutine, a
+    // local whose address is taken may be kept in the coroutine's frame, a
+    // managed object on the heap (study-g7-crash, 2026-10-18), and under
+    // ASan's detection of a use after return a local lives on its fake
+    // stack, on the heap too. Not volatile: the compiler may merge two reads
+    // in one function, also across a suspension of a coroutine resumed on
+    // another stack, and the value is then that of an earlier read, still
+    // an address of a stack, never one within the heap's range or its
+    // guards, which is all the barrier's test needs (page.h: _near_stack);
+    // volatile measured slower on a root store (bench_write_barrier).
+    // Elsewhere the frame's address, also on the stack
+    SGCL_ALWAYS_INLINE uintptr_t stack_pointer() noexcept {
+        uintptr_t sp;
+#if defined(__aarch64__) && (defined(__GNUC__) || defined(__clang__))
+        asm("mov %0, sp" : "=r"(sp));
+#elif defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+        asm("mov {%%rsp, %0|%0, rsp}" : "=r"(sp));   // AT&T and -masm=intel
+#elif defined(_MSC_VER)
+        sp = (uintptr_t)_AddressOfReturnAddress();   // <intrin.h> above
+#else
+        sp = (uintptr_t)__builtin_frame_address(0);
+#endif
+        return sp;
+    }
+
     // Makes the address of an object known to "someone": from here on the
     // compiler must keep the object in memory and perform its atomic
     // operations there. Without it a local tracked_ptr whose address never
@@ -667,10 +430,21 @@ namespace sgcl::detail::os {
     }
 #endif
 
+    // One byte per page of [begin, begin + size), nonzero when the thread has
+    // ever used the page (resident or swapped out). Untouched pages of a
+    // stack are never read: the read would materialize them. Returns the
+    // page size, or 0 when the answer is unknown and every page has to be
+    // treated as touched.
+    
+    SGCL_API size_t touched_pages(const void* begin, size_t size, std::vector<unsigned char>& out) noexcept;
+
     // Lowest address of a touched page in [begin, end), or `end` when none:
     // how far down the calling thread's stack has ever reached, so that
     // clearing it does not touch pages that were never used (the scan would
-    // then read them every cycle).
+    // then read them every cycle). Inline: stack_clear_limit (thread.h)
+    // runs it in the frame of the trampoline's caller, whose layout the
+    // clearing of the dead frames below it depends on (a call here moved
+    // the spills of the callers in the conservative tests' frames)
     inline uintptr_t lowest_touched(uintptr_t begin, uintptr_t end) noexcept {
         if (begin >= end) {
             return end;
@@ -697,136 +471,15 @@ namespace sgcl::detail::os {
         return *(const volatile uintptr_t*)p;
     }
 
-    // The words of [begin, end) that lie in [base, base + size), each
-    // handed to f: the stack scan. Eight words a step with the range test
-    // on vectors (NEON on arm64, SSE4.2 on x86-64), the words read one by
-    // one only in a step that holds a hit; a stack is mostly data and
-    // pointers elsewhere. Hidden from the sanitizers like load_word: the
-    // words are another thread's stack, read while it runs.
-    template<class F>
-    SGCL_NO_SANITIZE inline void scan_heap_words(uintptr_t begin, uintptr_t end, uintptr_t base, size_t size, F&& f) noexcept {
-#if defined(__aarch64__) && defined(__ARM_NEON)
-        const uint64x2_t vbase = vdupq_n_u64(base);
-        const uint64x2_t vsize = vdupq_n_u64(size);
-        for (; begin + 8 * sizeof(uintptr_t) <= end; begin += 8 * sizeof(uintptr_t)) {
-            auto p = (const uint64_t*)begin;
-            auto m0 = vcltq_u64(vsubq_u64(vld1q_u64(p), vbase), vsize);
-            auto m1 = vcltq_u64(vsubq_u64(vld1q_u64(p + 2), vbase), vsize);
-            auto m2 = vcltq_u64(vsubq_u64(vld1q_u64(p + 4), vbase), vsize);
-            auto m3 = vcltq_u64(vsubq_u64(vld1q_u64(p + 6), vbase), vsize);
-            auto any = vorrq_u64(vorrq_u64(m0, m1), vorrq_u64(m2, m3));
-            if (vmaxvq_u32(vreinterpretq_u32_u64(any))) [[unlikely]] {
-                for (int i = 0; i < 8; ++i) {
-                    auto w = (uintptr_t)p[i];
-                    if (w - base < size) {
-                        f(w);
-                    }
-                }
-            }
-        }
-#elif defined(__x86_64__) && defined(__SSE4_2__)
-        // unsigned (w - base) < size as a signed compare of the values with the sign bit flipped
-        const __m128i vbase = _mm_set1_epi64x((long long)base);
-        const __m128i flip = _mm_set1_epi64x((long long)0x8000000000000000ull);
-        const __m128i vsize = _mm_xor_si128(_mm_set1_epi64x((long long)size), flip);
-        for (; begin + 8 * sizeof(uintptr_t) <= end; begin += 8 * sizeof(uintptr_t)) {
-            auto p = (const __m128i*)begin;
-            __m128i any = _mm_setzero_si128();
-            for (int i = 0; i < 4; ++i) {
-                auto d = _mm_xor_si128(_mm_sub_epi64(_mm_loadu_si128(p + i), vbase), flip);
-                any = _mm_or_si128(any, _mm_cmpgt_epi64(vsize, d));
-            }
-            if (!_mm_testz_si128(any, any)) [[unlikely]] {
-                auto q = (const uintptr_t*)begin;
-                for (int i = 0; i < 8; ++i) {
-                    auto w = q[i];
-                    if (w - base < size) {
-                        f(w);
-                    }
-                }
-            }
-        }
-#endif
-        for (; begin < end; begin += sizeof(uintptr_t)) {
-            auto w = load_word((const void*)begin);
-            if (w - base < size) {
-                f(w);
-            }
-        }
-    }
-
     // The machine's memory, for the default ceiling of the heap
     // (collector.h: set_memory_limit); 0 when the system does not say
-    inline size_t physical_memory() noexcept {
-#if defined(_WIN32)
-        MEMORYSTATUSEX status;
-        status.dwLength = sizeof(status);
-        if (::GlobalMemoryStatusEx(&status)) {
-            return (size_t)status.ullTotalPhys;
-        }
-        return 0;
-#else
-        auto pages = ::sysconf(_SC_PHYS_PAGES);
-        auto page_size = ::sysconf(_SC_PAGESIZE);
-        if (pages > 0 && page_size > 0) {
-            return (size_t)pages * (size_t)page_size;
-        }
-        return 0;
-#endif
-    }
+    SGCL_API size_t physical_memory() noexcept;
 
-#if defined(__linux__)
-    // Reads a byte count from a cgroup file; 0 when missing or unlimited.
-    inline size_t _cgroup_limit(const char* path) noexcept {
-        auto f = std::fopen(path, "r");
-        if (!f) {
-            return 0;
-        }
-        char buf[64] = {};
-        auto n = std::fread(buf, 1, sizeof(buf) - 1, f);
-        std::fclose(f);
-        if (!n || !std::strncmp(buf, "max", 3)) {
-            return 0;
-        }
-        auto value = std::strtoull(buf, nullptr, 10);
-        // cgroup v1 reports "unlimited" as a huge number
-        return value < (unsigned long long)1 << 60 ? (size_t)value : 0;
-    }
-#endif
 
     // The memory the process may actually use: the cgroup limit when the
     // process runs under one (exceeding it means the OOM killer, not swap),
     // otherwise the physical memory. 0 when unknown.
-    inline size_t memory_limit() noexcept {
-        auto physical = physical_memory();
-        size_t limit = 0;
-#if defined(__linux__)
-        // cgroup v2: this process's own cgroup, then the root of the namespace
-        if (auto f = std::fopen("/proc/self/cgroup", "r")) {
-            char line[512];
-            while (std::fgets(line, sizeof(line), f)) {
-                if (!std::strncmp(line, "0::", 3)) {
-                    line[std::strcspn(line, "\n")] = 0;
-                    char path[600];
-                    std::snprintf(path, sizeof(path), "/sys/fs/cgroup%s/memory.max", line + 3);
-                    limit = _cgroup_limit(path);
-                    break;
-                }
-            }
-            std::fclose(f);
-        }
-        if (!limit) {
-            limit = _cgroup_limit("/sys/fs/cgroup/memory.max");
-        }
-        if (!limit) {
-            limit = _cgroup_limit("/sys/fs/cgroup/memory/memory.limit_in_bytes");   // v1
-        }
-#endif
-        if (limit && (!physical || limit < physical)) {
-            return limit;
-        }
-        return physical;
-    }
+    SGCL_API size_t memory_limit() noexcept;
 
     // The heap's ceiling when the program sets none (collector.h:
     // set_memory_limit): SGCL_MEMORY_LIMIT when the environment gives it
@@ -834,14 +487,6 @@ namespace sgcl::detail::os {
     // config::heap_limit_percent of memory_limit(); 0 (no ceiling) when the
     // system does not say how much memory there is. Read once, by the
     // heap's constructor: nothing on the paths of allocation reads it
-    SGCL_INLINE_HOT size_t default_memory_limit() noexcept {
-        const size_t base = memory_limit();
-        const auto env = env_size_or_percent("SGCL_MEMORY_LIMIT");
-        if (env.set && !env.percent) {
-            return env.value > size_t(-1) ? size_t(-1) : size_t(env.value);
-        }
-        const size_t percent = env.set ? size_t(env.value) : config::heap_limit_percent;
-        return base / 100 * percent;
-    }
+    SGCL_API size_t default_memory_limit() noexcept;
 
 }

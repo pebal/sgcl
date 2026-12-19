@@ -3,7 +3,7 @@
 # sgcl::encoding::cbor::extension
 
 ```cpp
-static cbor extension(int8_t type, const slice<const byte>& data) noexcept;
+static cbor extension(int8_t type, span<const byte> data) noexcept;
 ```
 
 A MessagePack extension: a type of -128 to 127 and a copy of the data, which [msgpack](../msgpack/README.md)
@@ -32,8 +32,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

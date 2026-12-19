@@ -3,7 +3,7 @@
 # sgcl::txt::byte_order_mark
 
 ```cpp
-#include "sgcl/txt/encoding.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/encoding.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     struct byte_order_mark {
@@ -32,8 +32,8 @@ byte order mark announces and how many bytes it takes. A plain struct; converted
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 
@@ -42,7 +42,7 @@ int main() {
                    byte('c'), byte('z'), byte(0xC5), byte(0x82)};
     txt::byte_order_mark bom = txt::detect_bom(page);
     println("{} {} bytes", txt::name_of(*bom.says), bom.size);
-    println("{}", txt::decode(slice<const byte>(page).subslice(bom.size), *bom.says));
+    println("{}", txt::decode(span<const byte>(page).subspan(bom.size), *bom.says));
 }
 ```
 

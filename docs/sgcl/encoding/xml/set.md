@@ -7,8 +7,8 @@ xml set(const string& name, const string& value) const;
 ```
 
 A new version of this element with the attribute `name` set to `value`: in the place of the attribute of the same
-name, matched as written, or added at the end. The node itself never changes. The new node copies the arrays of
-attributes and children; the children themselves are shared.
+name, matched as written, or added at the end. The node itself never changes. The new node has a new array of
+attributes and shares the array of children.
 
 The namespace of a new attribute is what the element itself tells: `http://www.w3.org/2000/xmlns/` for `xmlns` and
 `xmlns:p`, the XML namespace for the prefix `xml`, the namespace of a prefix the element declares or its own name
@@ -30,7 +30,7 @@ The element with the attribute set.
 
 ## Complexity
 
-Linear in the number of attributes and children of the element.
+Linear in the number of attributes of the element.
 
 ## Exceptions
 
@@ -42,8 +42,8 @@ another namespace or another prefix to its, anything bound to `http://www.w3.org
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

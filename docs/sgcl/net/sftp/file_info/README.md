@@ -3,14 +3,17 @@
 # sgcl::net::sftp::file_info
 
 ```cpp
-#include "sgcl/net/sftp/types.h"   // or "sgcl/net/sftp.h"
+#include <sgcl/net/sftp/types.h>   // or <sgcl/net/sftp.h>
 
 namespace sgcl::net::sftp {
-    struct file_info;
+    struct file_info {
+    public:
+        using families = sgcl::families<io::family::file_status>;
+    };
 }
 ```
 
-**Requires [rooted](../../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../../core/box/README.md) outside a stack or a managed object.**
 
 `net::sftp::file_info` is what an SFTP server says about a file (the protocol's attributes): the name, the size, the
 type, the mode, the owner and the times, as [client::stat](../client/stat.md), [client::lstat](../client/lstat.md),
@@ -19,8 +22,13 @@ type, the mode, the owner and the times, as [client::stat](../client/stat.md), [
 
 ## Rules
 
-- A field the server did not send is zero; every server in use sends them all.
+- A field the server did not send is zero; every server in use sends them all, but for this module's
+  [serve](../serve.md), which sends a file whose time version 3 cannot carry without its times: they read as
+  1970-01-01T00:00:00Z, as a file of that date does.
 - The times come in whole seconds, as SFTP version 3 sends them.
+- An aggregate with the base [mixin::file_status](../../../io/mixin/file_status/README.md): built with designated
+  initializers, `net::sftp::file_info{.name = "photos", .type = io::file_type::directory}`, or with empty braces, not
+  positionally.
 
 ## Member objects
 
@@ -37,31 +45,39 @@ type, the mode, the owner and the times, as [client::stat](../client/stat.md), [
 
 ## Member functions
 
+#### From io::mixin::file_status
+
+[mixin::file_status](../../../io/mixin/file_status/README.md): the questions of the file's type, over the field
+`type`; the struct declares the family of the structs of a stat ([io::family::file_status](../../../io/family/file_status.md))
+in its own line.
+
 | Function | Description |
 |---|---|
-| [is_regular](is_regular.md) | checks whether the file is a regular file |
-| [is_directory](is_directory.md) | checks whether the file is a directory |
-| [is_symlink](is_symlink.md) | checks whether the file is a symbolic link |
+| [is_regular](../../../io/mixin/file_status/is_regular.md) | checks whether the file is a regular file |
+| [is_directory](../../../io/mixin/file_status/is_directory.md) | checks whether the file is a directory |
+| [is_symlink](../../../io/mixin/file_status/is_symlink.md) | checks whether the file is a symbolic link |
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/sftp.h"
-#include "sgcl/net/ssh.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/sftp.h>
+#include <sgcl/net/ssh.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::mkdir_all("files");  // the directory the server serves
+    io::mkdir_all("files");  // the directory the server serves
     net::ssh::server srv;
     srv.host_keys = {net::ssh::private_key::generate()};
-    srv.check_password = [](const string& user, const string& password) { return password == "secret"; };
+    srv.check_password = [](const string& user, string_view password) {
+        return password == "secret";
+    };
     srv.handle([](net::ssh::server_session s) {
         if (s.subsystem() == "sftp") {
-            (void)net::sftp::serve(s, "files");
+            net::sftp::serve(s, "files");
         }
     });
     net::listener l = net::tcp::listen("127.0.0.1:0");
@@ -91,3 +107,4 @@ photo.jpg: 18 bytes, mode 640
 - [client::stat](../client/stat.md), [client::read_dir](../client/read_dir.md)
 - [attributes](../attributes.md): what a set_stat changes
 - [net::sftp](../README.md)
+- [io::family::file_status](../../../io/family/file_status.md): the family, taken by `const req::declares<io::family::file_status> auto&`

@@ -1,0 +1,18 @@
+BASE: @BASE@
+widget-comment (a fixture of tests/tools/progress_check_test.py): a comment in src/ changed, not committed
+SELF-CHECK 12.1: n/a: nothing grows, a comment changed
+SELF-CHECK 12.2: n/a: no code changed
+SELF-CHECK 12.3: n/a: no code changed
+SELF-CHECK 12.4: n/a: no defect fixed
+SELF-CHECK 12.5: n/a: no test added, a comment changed
+SELF-CHECK 12.6: src/core/widget.cpp:2 the comment is true
+SELF-CHECK 12.7: AB: none, below
+SELF-CHECK 12.8: n/a: no code changed
+SELF-CHECK 12.9: n/a: no code changed
+SELF-CHECK 12.10: n/a: no code changed
+SELF-CHECK 12.11: n/a: no code changed
+SELF-CHECK 12.12: n/a: no signature changed
+SELF-CHECK 12.13: n/a: no code changed
+AB: none: a comment of src/core/widget.cpp changed, no code runs differently
+ASSERTED: none: a comment of src/core/widget.cpp changed, nothing of section 3 in the diff
+SHARED_EXPORTS: 01794771255881680001-widget-pkg-1 passed

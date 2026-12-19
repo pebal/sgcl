@@ -21,6 +21,20 @@ best() {   # best (minimum) of the numeric field named $1 over RUNS runs of the 
     echo "${min:-—}"
 }
 
+best2() {  # "a / b": field $1 of the best (minimum $1) of RUNS runs of the command and field $2 of that same run
+    field=$1; other=$2; shift 2
+    min=""; at=""
+    for i in $(seq 1 "$RUNS"); do
+        out=$("$@" | tr ' ' '\n')
+        v=$(echo "$out" | grep "^$field=" | head -1 | cut -d= -f2 | tr -d 's')
+        case $v in ''|n/a) continue;; esac
+        if [ -z "$min" ] || [ "$(echo "$v < $min" | bc)" = 1 ]; then
+            min=$v; at=$(echo "$out" | grep "^$other=" | head -1 | cut -d= -f2 | tr -d 's')
+        fi
+    done
+    echo "${min:-—} / ${at:-—}"
+}
+
 echo "## allocation, ns per allocation (best of $RUNS)"
 echo "| threads | size | sgcl | shared_ptr | unique_ptr |"
 echo "|---|---|---|---|---|---|"
@@ -29,6 +43,20 @@ for t in 1 4 "$CORES"; do
         line="| $t | $s B"
         for v in sgcl shared unique; do
             line="$line | $(best ns/alloc "$BIN/bench_allocation" $v "$t" $s)"
+        done
+        echo "$line |"
+    done
+done
+
+echo
+echo "## allocation into 1024 slots per thread, ns per allocation and free / per allocation in the fill loops alone, both from the run best in the first (best of $RUNS)"
+echo "| threads | size | sgcl | shared_ptr | unique_ptr |"
+echo "|---|---|---|---|---|"
+for t in 1 4 "$CORES"; do
+    for s in 32 256; do
+        line="| $t | $s B"
+        for v in sgcl shared unique; do
+            line="$line | $(best2 ns/alloc fill_ns "$BIN/bench_allocation" $v "$t" $s 20000000 1024)"
         done
         echo "$line |"
     done

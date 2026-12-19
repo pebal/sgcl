@@ -3,8 +3,8 @@
 # sgcl::net::ssh::agent::list, async_list
 
 ```cpp
-expected<vector<public_key>, io::error> list() const;                                // (1)
-async::task<expected<vector<public_key>, io::error>> async_list() const noexcept;    // (2)
+expected<vector<public_key>, io::error> list() const;                       // (1)
+async::task<expected<vector<public_key>, io::error>> async_list() const;    // (2)
 ```
 
 The keys the agent holds, their public halves with their comments, in the agent's order (REQUEST_IDENTITIES). Keys of
@@ -27,15 +27,16 @@ A round trip.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task
+  is made.
 - (1) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- (2) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/ssh.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/ssh.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;
@@ -53,7 +54,7 @@ int main() {
     for (net::ssh::public_key& key : keys) {
         println("{} {}", key.type_name(), key.comment());
     }
-    a.close();
+    if (auto done = a.close(); !done) println("{}", done.error().message());
     agent.process.kill();
     agent.wait();
 }

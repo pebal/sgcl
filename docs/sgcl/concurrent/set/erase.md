@@ -16,7 +16,8 @@ that passes it, as every search unlinks the marked nodes it meets.
 2. The same with a key of any type the hash and the equality take. Takes part only when `Hash` and `KeyEqual`
    both declare `is_transparent`, and `K` is not convertible to `const_iterator`.
 3. Erases the element `pos` addresses, if it is still there: another thread may have erased it, and an equal key
-   inserted since is another node, which (3) leaves.
+   inserted since is another node, which (3) leaves. It calls no `Hash`: the node's place in the list keeps the
+   hash it was placed with.
 
 ## Parameters
 
@@ -32,7 +33,10 @@ that passes it, as every search unlinks the marked nodes it meets.
 
 ## Complexity
 
-Constant on average: the search of the key's bucket, a compare-exchange to mark the node and one to unlink it.
+Constant on average: the search of the key's bucket, a compare-exchange to mark the node and one to unlink it, and
+the dead dummies the search passes, which it takes out, each once over all the operations. The erasure that finds
+the keys fewer than a quarter of the buckets in use, above the floor, also lowers them: one word, with no walk and no
+allocation ([How it works](README.md#how-it-works)).
 
 ## Exceptions
 
@@ -48,9 +52,9 @@ once nothing holds the node. An iterator to the element stays valid and reads it
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

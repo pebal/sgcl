@@ -3,7 +3,7 @@
 # sgcl::txt::markdown_kind
 
 ```cpp
-#include "sgcl/txt/markdown.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/markdown.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     enum class markdown_kind : uint8_t {
@@ -63,8 +63,8 @@ What a [markdown_node](markdown_node/README.md) is: a block or an inline.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

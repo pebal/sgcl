@@ -26,14 +26,14 @@ None.
 
 ## Notes
 
-`count()` counts every element; `count_of(pred)` of [mixin::enumerable](../../core/mixin/enumerable/README.md) counts those a
+`count()` counts every element; `count_of(pred)` of [mixin::container_ops](../../core/mixin/container_ops/README.md) counts those a
 predicate accepts.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 
@@ -41,7 +41,7 @@ int main() {
     string s = "e\u0301\U0001F1F5\U0001F1F1";
     txt::graphemes all(s);
     println("{} bytes, {} code points, {} characters", s.size(), s.rune_count(), all.count());
-    auto wide = [](const slice<const char>& g) { return g.size() > 1; };
+    auto wide = [](const string_slice& g) { return g.size() > 1; };
     println("{} of more than a byte", all.count_of(wide));
 }
 ```

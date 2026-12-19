@@ -8,9 +8,11 @@
 // folder's directory name, sgcl-uidlist, sgcl-keywords, modified UTF-7.
 // The first byte picks the text. What must hold:
 //   - a file name's letters are sorted, without repeats, letters only; its
-//     base holds no "/";
-//   - a folder's directory name read as a mailbox name, written again and
-//     read again, is the same name, and a mailbox name that is valid
+//     base holds no "/"; a ",W=" is taken only between the file's size and
+//     twice it; the CRLF size counted is the size of the CRLF copy;
+//   - a folder's directory name read as a mailbox name has no control
+//     character, written again and read again is the same name, and a
+//     mailbox name that is valid
 //     writes as a directory name that reads back as itself (one short
 //     enough for a file system: maildir_backend refuses the others);
 //   - a uidlist read has its UIDs ascending below the next UID, each
@@ -18,7 +20,8 @@
 //   - modified UTF-7 decoded is UTF-8 and encodes back to the same text.
 // Built with libFuzzer (tests/fuzz/run.sh tests/net/imap/fuzz/maildir_names_fuzz.cpp)
 // or replayed by the library's own driver.
-#include "sgcl/net/imap/maildir.h"
+#include <sgcl/net/imap/maildir.h>
+#include <src/net/imap/detail/maildir_names.h>
 
 #include <cstdint>
 #include <string>
@@ -58,6 +61,14 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
                 check(i == 0 || letters[i - 1] < c);
             }
             (void)d::size_in_name(in, 7);
+            // a ",W=" taken only when it can be the CRLF size of the file
+            uint64_t w = 0;
+            const uint64_t file = size & 0xffff;
+            if (d::crlf_size_in_name(in, file, w)) {
+                check(w >= file && w - file <= file);
+            }
+            // the CRLF size counted without the copy is the copy's size
+            check(d::crlf_size(in) == d::crlf(in).size());
             break;
         }
         case 1: {
@@ -65,6 +76,9 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
             if (d::folder_name_of(in, name)) {
                 check(d::valid_utf8(name));
                 check(!name.empty() && name.front() != '/' && name.back() != '/');
+                for (unsigned char c : name) {
+                    check(c >= 0x20 && c != 0x7f);   // what is listed can be opened
+                }
                 std::string back;
                 check(d::folder_name_of(d::folder_dir_name(name), back) && back == name);
             }

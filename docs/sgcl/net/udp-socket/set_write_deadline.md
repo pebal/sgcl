@@ -3,7 +3,7 @@
 # sgcl::net::udp::socket::set_write_deadline
 
 ```cpp
-void set_write_deadline(time_point t) const noexcept;
+void set_write_deadline(time_point t) const;
 ```
 
 Sets the deadline of the sends to `t`, an absolute time on the module's [clock](../../core/clock/README.md): Go's
@@ -26,14 +26,14 @@ Constant; the sends waiting are woken to look at the new deadline.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;
@@ -41,7 +41,7 @@ using namespace std::chrono_literals;
 int main() {
     net::udp::socket s = net::udp::connect("127.0.0.1:9");
     s.set_write_deadline(clock::now() - 1s);  // already past
-    auto sent = s.send("late");
+    auto sent = s.send(string("late").as_span());
     println("{} {}", sent.error().is_timeout(), sent.error().op());
 }
 ```
@@ -54,6 +54,6 @@ true write
 
 ## See also
 
-- [set_deadline](set_deadline.md): both directions
+- [set_deadline](../mixin/datagram_socket/set_deadline.md): both directions
 - [write_deadline](write_deadline.md): the deadline now
 - [sgcl::net::udp::socket](README.md)

@@ -3,7 +3,7 @@
 # sgcl::net::ip_address
 
 ```cpp
-#include "sgcl/net/ip.h"   // or "sgcl/net.h"
+#include <sgcl/net/ip.h>   // or <sgcl/net.h>
 
 namespace sgcl::net {
     class ip_address;
@@ -34,7 +34,10 @@ Go's. An address with a port is an [endpoint](../endpoint/README.md), an address
   they share an `int`.
 - **IPv4 without leading zeros.** `"010.0.0.1"` is not an address: the C library reads a leading zero as octal, and a
   program that checked the text would disagree with the socket about where it connects (Go refuses it since 1.17). No
-  `"127.1"`, no hex; the lenient forms of a browser belong to the URL parser ([url](../url/README.md)).
+  `"127.1"`, no hex; the lenient forms of a browser belong to the URL parser ([url](../url/README.md)). The
+  system's lookups and the dials of a name refuse them too ([dns::lookup](../dns/lookup.md) (1–2),
+  [tcp::connect](../tcp/connect.md): `net::errc::invalid_address`), so such a host is never resolved to an address
+  the check did not see.
 - **IPv6 by RFC 4291 §2.2.** Groups of one to four hex digits, one `::` standing for one or more zero groups (never
   for none: `1:2:3:4:5:6:7:8::` is refused), an embedded IPv4 address in the last 32 bits, a zone after `%`. No
   brackets: those belong to an endpoint.
@@ -146,7 +149,9 @@ struct sgcl::txt::formatter<sgcl::net::ip_address>;
 ```
 
 The hash of the thirty-two bytes, `noexcept`: an address is a key of a [map](../../core/map/README.md) or a
-[set](../../core/set/README.md) as it is, with nothing allocated. The formatter tells [txt::format](../../txt/format.md) which
+[set](../../core/set/README.md) as it is, with nothing allocated; it is not keyed, so a map of addresses a peer
+chooses (clients, senders) is given a keyed hash, so that colliding keys cannot be crafted (`ip_network` and `endpoint`
+hash alike). The formatter tells [txt::format](../../txt/format.md) which
 specifications an address takes — the width, the fill and the alignment, no type and no precision — so that a
 literal pattern is checked where it is compiled; the writing is [format_value](format_value.md)'s.
 
@@ -158,9 +163,9 @@ the text, and [to_string](to_string.md), linear in the length of the address's t
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

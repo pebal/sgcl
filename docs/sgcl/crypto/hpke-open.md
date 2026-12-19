@@ -3,8 +3,9 @@
 # sgcl::crypto::hpke::open
 
 ```cpp
-expected<vector<byte>, error> open(const private_key& key, const slice<const byte>& sealed, const suite& s = {},
-                                   const slice<const byte>& info = {}, const slice<const byte>& aad = {});
+[[nodiscard]] expected<vector<byte>, error> open(const private_key& key, span<const byte> sealed,
+                                                 const suite& s = {}, span<const byte> info = {},
+                                                 span<const byte> aad = {});
 ```
 
 The message of a single-shot [seal](hpke-seal.md) (RFC 9180 §6.1, Go's `hpke.Open`): enc read from the front of
@@ -36,16 +37,19 @@ Linear in the length of the message, and a Diffie-Hellman operation.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     auto key = crypto::hpke::private_key::generate(crypto::hpke::kem::dhkem_x25519);
-    auto sealed = crypto::hpke::seal(key.public_key(), "hello", {}, "v1");
-    println("{}", string(crypto::hpke::open(key, sealed.value(), {}, "v1").value()));
-    println("{}", crypto::hpke::open(key, sealed.value(), {}, "v2").error().message());
+    auto sealed =
+        crypto::hpke::seal(key.public_key(), string("hello").as_span(), {}, string("v1").as_span());
+    println("{}",
+            string(crypto::hpke::open(key, sealed.value(), {}, string("v1").as_span()).value()));
+    println("{}",
+            crypto::hpke::open(key, sealed.value(), {}, string("v2").as_span()).error().message());
 }
 ```
 

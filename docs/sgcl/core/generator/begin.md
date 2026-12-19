@@ -31,8 +31,9 @@ None. What the coroutine throws comes out of the iterator's look that runs it.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/core/ranges.h>
+#include <sgcl/io.h>
 #include <ranges>
 
 using namespace sgcl;
@@ -51,7 +52,7 @@ int main() {
     println("{}", all);
 
     generator<int> g = squares(5);
-    for (int v : g | std::views::take(2)) {
+    for (int v : g | views::take(2)) {
         println("taken {}", v);
     }
     for (int v : g) {  // goes on from the third value
@@ -75,4 +76,6 @@ then 25
 
 - [end](end.md): the end of a range-for
 - [iterator](../generator-iterator.md): what `begin` returns
+- [views](../views/README.md): the views a single-pass range goes through (`enumerate`, `stride`, `chunk`, `zip`),
+  and what each step receives
 - [sgcl::generator\<T\>](README.md)

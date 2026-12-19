@@ -3,7 +3,7 @@
 # sgcl::encoding::json::writer::end_object
 
 ```cpp
-writer& end_object() noexcept;
+const writer& end_object() const;
 ```
 
 Closes the object open: `}`. At the top level the object is followed by a line ending. With no object open — at
@@ -24,13 +24,13 @@ Amortized constant: the bracket, and the line ending and the indent of a laid-ou
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

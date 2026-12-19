@@ -5,24 +5,21 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "aliases.h"
-#include "make_tracked.h"
-#include "tracked_ptr.h"
-#include "mixin/mixin.h"
-#include "detail/contiguous_iterator.h"
-#include "slice.h"
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/core/mixin/mixin.h>
+#include <sgcl/core/detail/contiguous_iterator.h>
 
 #include <algorithm>
 #include <concepts>
+#include <cstddef>
 #include <iterator>
-#include <limits>
-#include <span>
-#include <stdexcept>
 #include <tuple>
 #include <type_traits>
 #include <utility>
 
-namespace sgcl {
+namespace sgcl::inline v1 {
     // array<T, N>: the elements inline, like std::array, a value that
     // lives wherever its elements may (for tracked pointers: on a stack or
     // inside a managed object) and costs nothing beyond the elements. Not
@@ -113,19 +110,14 @@ namespace sgcl {
 
     template<class T, size_t N>
     class array
-    : public mixin::bidirectional<array<T, N>>
-    , public mixin::comparable<array<T, N>>
-    , public mixin::contiguous<array<T, N>>
-    , public mixin::enumerable<array<T, N>>
-    , public mixin::equatable<array<T, N>>
-    , public mixin::ordered<array<T, N>>
-    , public mixin::random_access<array<T, N>>
-    , public mixin::sequence<array<T, N>>
+    : public mixin::comparable<array<T, N>, T>
+    , public mixin::container_ops<array<T, N>, T>
     , private detail::ArrayElements<T, N, detail::ArrayElementsSequence<N>> {
         using Elements = detail::ArrayElements<T, N, detail::ArrayElementsSequence<N>>;
         using Elements::elems;
 
     public:
+        using families = detail::InlineBufferFamilies<T>;   // contiguous, sequence, ordered; bytes for byte elements; no elements<T>: no owner (DESIGN 744, 825)
         using value_type = T;
         using reference = T&;
         using const_reference = const T&;
@@ -189,37 +181,18 @@ namespace sgcl {
             return elems;
         }
 
-        // The elements as a slice without an owner (slice.h), as a C array
-        // and a std::array give one: the array lives on a stack or inside
-        // an object, and whoever holds that keeps the elements
-        SGCL_INLINE_HOT slice<T> as_slice() noexcept {
-            return slice<T>(data(), data() + size());
+        // The elements as a span (as_span()): the elements lie in the value
+        // itself, on a stack, in a static or inside an object, where no owner
+        // is known, so the value hands out no slice (DESIGN 825); a slice of
+        // an array is made of an array in an object of its own,
+        // make_tracked<array<T, N>>(), with that object as its owner. For a
+        // buffer of bytes the const form is family::bytes' as_span()
+        SGCL_INLINE_HOT span<T> as_span() noexcept {
+            return span<T>(data(), size());
         }
 
-        SGCL_INLINE_HOT slice<const T> as_slice() const noexcept {
-            return slice<const T>(data(), data() + size());
-        }
-
-        SGCL_INLINE_HOT slice<T> as_slice(size_type pos, size_type n = size_type(-1)) {
-            if (pos > size()) {
-                throw out_of_range("sgcl::array::as_slice");
-            }
-            return as_slice().subslice(pos, n);
-        }
-
-        SGCL_INLINE_HOT slice<const T> as_slice(size_type pos, size_type n = size_type(-1)) const {
-            if (pos > size()) {
-                throw out_of_range("sgcl::array::as_slice");
-            }
-            return as_slice().subslice(pos, n);
-        }
-
-        SGCL_INLINE_HOT operator slice<T>() noexcept {
-            return as_slice();
-        }
-
-        SGCL_INLINE_HOT operator slice<const T>() const noexcept {
-            return as_slice();
+        SGCL_INLINE_HOT span<const T> as_span() const noexcept {
+            return span<const T>(data(), size());
         }
 
         SGCL_INLINE_HOT constexpr iterator begin() noexcept {
@@ -295,25 +268,13 @@ namespace sgcl {
         }
     };
 
-    // slice s(a): the elements of an array as they are, const for a const one
-    template<class T, size_t N>
-    slice(array<T, N>&) -> slice<T>;
-
-    template<class T, size_t N>
-    slice(const array<T, N>&) -> slice<const T>;
-
     // No elements: the same interface over nothing
     template<class T>
     class array<T, 0>
-    : public mixin::bidirectional<array<T, 0>>
-    , public mixin::comparable<array<T, 0>>
-    , public mixin::contiguous<array<T, 0>>
-    , public mixin::enumerable<array<T, 0>>
-    , public mixin::equatable<array<T, 0>>
-    , public mixin::ordered<array<T, 0>>
-    , public mixin::random_access<array<T, 0>>
-    , public mixin::sequence<array<T, 0>> {
+    : public mixin::comparable<array<T, 0>, T>
+    , public mixin::container_ops<array<T, 0>, T> {
     public:
+        using families = detail::InlineBufferFamilies<T>;   // contiguous, sequence, ordered; bytes for byte elements; no elements<T>: no owner (DESIGN 744, 825)
         using value_type = T;
         using reference = T&;
         using const_reference = const T&;
@@ -344,37 +305,18 @@ namespace sgcl {
             return nullptr;
         }
 
-        // The elements as a slice without an owner (slice.h), as a C array
-        // and a std::array give one: the array lives on a stack or inside
-        // an object, and whoever holds that keeps the elements
-        SGCL_INLINE_HOT slice<T> as_slice() noexcept {
-            return slice<T>(data(), data() + size());
+        // The elements as a span (as_span()): the elements lie in the value
+        // itself, on a stack, in a static or inside an object, where no owner
+        // is known, so the value hands out no slice (DESIGN 825); a slice of
+        // an array is made of an array in an object of its own,
+        // make_tracked<array<T, N>>(), with that object as its owner. For a
+        // buffer of bytes the const form is family::bytes' as_span()
+        SGCL_INLINE_HOT span<T> as_span() noexcept {
+            return span<T>(data(), size());
         }
 
-        SGCL_INLINE_HOT slice<const T> as_slice() const noexcept {
-            return slice<const T>(data(), data() + size());
-        }
-
-        SGCL_INLINE_HOT slice<T> as_slice(size_type pos, size_type n = size_type(-1)) {
-            if (pos > size()) {
-                throw out_of_range("sgcl::array::as_slice");
-            }
-            return as_slice().subslice(pos, n);
-        }
-
-        SGCL_INLINE_HOT slice<const T> as_slice(size_type pos, size_type n = size_type(-1)) const {
-            if (pos > size()) {
-                throw out_of_range("sgcl::array::as_slice");
-            }
-            return as_slice().subslice(pos, n);
-        }
-
-        SGCL_INLINE_HOT operator slice<T>() noexcept {
-            return as_slice();
-        }
-
-        SGCL_INLINE_HOT operator slice<const T>() const noexcept {
-            return as_slice();
+        SGCL_INLINE_HOT span<const T> as_span() const noexcept {
+            return span<const T>(data(), size());
         }
 
         SGCL_INLINE_HOT constexpr iterator begin() noexcept {

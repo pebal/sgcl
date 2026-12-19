@@ -9,7 +9,8 @@ static constexpr options whatwg() noexcept;
 Returns the profile the [WHATWG URL Standard](https://url.spec.whatwg.org/) asks for, what a browser's URL parser
 wants: the deviations kept, the hyphens and the lengths not checked (`check_hyphens` and `verify_dns_length` off),
 the bidirectional and joiner rules still checked. A looser profile on purpose, so that names already in the wild keep
-working; [url](../../net/url/README.md) reads its hosts with it.
+working; [url](../../net/url/README.md) reads its hosts with it. A label of more than 1024 code points to encode is
+still refused by [to_ascii](../idna/to_ascii.md), as `label_too_long`.
 
 ## Parameters
 
@@ -30,8 +31,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

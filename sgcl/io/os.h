@@ -5,15 +5,34 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "file.h"
-#include "../core/root_ptr.h"
-#include "../core/vector.h"
-#include "../core/aliases.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/async/coroutine.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/text_checks.h>
+#include <sgcl/core/duration.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/core/family.h>
+#include <sgcl/core/slice.h>
+#include <sgcl/core/string.h>
+#include <sgcl/io/detail/bind.h>
+#include <sgcl/io/error.h>
+#include <sgcl/io/family.h>
+#include <sgcl/io/file.h>
+#include <sgcl/core/root_ptr.h>
+#include <sgcl/core/vector.h>
+#include <sgcl/core/aliases.h>
+#include <sgcl/io/mixin/reader.h>
+#include <sgcl/io/mixin/writer.h>
+#include <sgcl/io/reader.h>
 
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <mutex>
 #include <pwd.h>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <unistd.h>
@@ -22,46 +41,19 @@
 #include <mach-o/dyld.h>
 #endif
 
-namespace sgcl::io {
+namespace sgcl::inline v1::io {
     // The process and its environment (os): arguments, variables,
     // directories the platform names, the standard streams.
 
     // The command line, argv[0] first: from the platform (the loader's
     // copy on macOS, /proc on Linux), no main needed
-    inline vector<string> args() noexcept {
-        vector<string> out;
-#if defined(__APPLE__)
-        int argc = *_NSGetArgc();
-        char** argv = *_NSGetArgv();
-        for (int i = 0; i < argc; ++i) {
-            out.push_back(string(argv[i]));
-        }
-#else
-        if (auto r = detail::_block_read_file("/proc/self/cmdline")) {
-            auto text = detail::chars_of(as_bytes(r->as_slice()));
-            size_t pos = 0;
-            while (pos < text.size()) {
-                size_t end = text.find('\0', pos);
-                if (end == std::string_view::npos) {
-                    end = text.size();
-                }
-                out.push_back(string(text.substr(pos, end - pos)));
-                pos = end + 1;
-            }
-        }
-#endif
-        return out;
-    }
+    SGCL_API vector<string> args() noexcept;
 
     // A variable: its value, nullopt when unset (an empty value is a
-    // value); set and unset
-    SGCL_INLINE_HOT optional<string> getenv(const string& name) noexcept {
-        const char* v = ::getenv(name.c_str());
-        if (!v) {
-            return nullopt;
-        }
-        return string(v);
-    }
+    // value) and for a name no variable can have (empty, holding '=' or a
+    // NUL, which the system would cut or split and so read another
+    // variable; DESIGN 1512); set and unset
+    SGCL_API optional<string> getenv(string_view name) noexcept;
 
     namespace detail {
         // What env's exception calls the type it wanted
@@ -82,25 +74,34 @@ namespace sgcl::io {
             }
         }
 
-        // The text as a T: sgcl::parse for bool and the numbers,
-        // T::parse(const string&) for the rest (duration among them); the
-        // reason it is not one, as the error's message
+        // The text as a T: sgcl::parse for bool and the numbers, read in
+        // place; T::parse(const string&) for the rest (duration among
+        // them), a string made of the text; the reason it is not one, as
+        // the error's message
         template<class T>
-        expected<T, string> env_value(const string& text) {
+        expected<T, string> env_value(string_view text) {
             if constexpr (std::is_arithmetic_v<T>) {
-                auto v = sgcl::parse<T>(text.view());
+                auto v = sgcl::parse<T>(text);
                 if (!v) {
                     return unexpected(v.error().message());
                 }
                 return *v;
             } else {
-                auto v = T::parse(text);
+                auto v = T::parse(string(text));
                 if (!v) {
                     return unexpected(string(v.error().message()));
                 }
                 return T(*v);
             }
         }
+
+        // The variable's value in place, for env<T>: true with the
+        // process's value, read before any later change of the environment
+        // (an empty view when it is unset or the name names no variable,
+        // getenv's check); false in a simulated run on its thread, where
+        // the machine's value is read through getenv. No string made a
+        // call (DESIGN 1512)
+        SGCL_API bool env_in_place(string_view name, string_view& value) noexcept;
     }
 
     // A variable as a value of the fallback's type, the fallback when the
@@ -109,25 +110,42 @@ namespace sgcl::io {
     // read as sgcl::parse reads them, any other T by T::parse(const
     // string&) (duration's is Go's text). A value that is set and is no
     // T is the program's configuration gone wrong, not data to recover
-    // from: std::invalid_argument, with the name, the value and the type
+    // from: std::invalid_argument, with the name, the value and the type,
+    // the name, the value and the reason written as a message writes text
+    // from outside (controls, the controls of bidirectional text, the line
+    // and paragraph separators and bytes that are not UTF-8 as \xHH).
+    // A text fallback takes the string form below; a std::string_view,
+    // which converts to a string only explicitly, is refused here at the
+    // call and spelled io::env(name, string(sv)) (DESIGN 985). A name no
+    // variable can have gives the fallback, as getenv answers it; the
+    // process's value is read in place, a simulated run's machine's
+    // through getenv (DESIGN 909, 1512)
     template<class T>
-        requires(!std::is_convertible_v<const T&, string>)
-    T env(const string& name, const T& fallback) {
-        const char* v = ::getenv(name.c_str());
-        if (!v || !*v) {
+        requires(!std::is_convertible_v<const T&, string> && !std::is_convertible_v<const T&, string_view>)
+    T env(string_view name, const T& fallback) {
+        string_view text;
+        optional<string> run;   // a simulated run's value, a copy (getenv)
+        if (!detail::env_in_place(name, text)) [[unlikely]] {
+            run = io::getenv(name);
+            text = run ? run->as_string_view() : string_view();
+        }
+        if (text.empty()) {
             return fallback;
         }
-        string text(v);
         auto r = detail::env_value<T>(text);
         if (!r) {
+            // the name and the value are text from outside: written into the
+            // message through core's escape_controls (RULES 4 "Errors"), and
+            // so is the reason, which a program's T::parse may make of the
+            // value (DESIGN 1579)
             std::string m = "sgcl::io::env: ";
-            m.append(name.data(), name.size());
+            sgcl::detail::append_escaped_controls(m, name);
             m += "=\"";
-            m.append(text.data(), text.size());
+            sgcl::detail::append_escaped_controls(m, text);
             m += "\" is not ";
             m += detail::env_type_name<T>();
             m += ": ";
-            m.append(r.error().data(), r.error().size());
+            sgcl::detail::append_escaped_controls(m, std::string_view(r.error().data(), r.error().size()));
             throw std::invalid_argument(m);
         }
         return *r;
@@ -136,196 +154,158 @@ namespace sgcl::io {
     // A span of <chrono> (`5s`, `250ms`) as the fallback: the value a
     // sgcl::duration, read as duration reads Go's text ("1.5s", "2m")
     template<class Rep, class Period>
-    SGCL_INLINE_HOT duration env(const string& name, std::chrono::duration<Rep, Period> fallback) {
+    SGCL_INLINE_HOT duration env(string_view name, std::chrono::duration<Rep, Period> fallback) {
         return env<duration>(name, duration(fallback));
     }
 
     // The text form: the variable, or the fallback when it is unset or empty
-    SGCL_INLINE_HOT string env(const string& name, const string& fallback) noexcept {
-        const char* v = ::getenv(name.c_str());
-        if (!v || !*v) {
-            return fallback;
-        }
-        return string(v);
-    }
+    SGCL_API string env(string_view name, const string& fallback) noexcept;
 
-    SGCL_INLINE_HOT expected<void, error> setenv(const string& name, const string& value) noexcept {
-        if (::setenv(name.c_str(), value.c_str(), 1) != 0) {
-            return detail::fail(last_error("setenv", name));
-        }
-        return {};
-    }
+    SGCL_API expected<void, error> setenv(string_view name, string_view value) noexcept;
 
-    SGCL_INLINE_HOT expected<void, error> unsetenv(const string& name) noexcept {
-        if (::unsetenv(name.c_str()) != 0) {
-            return detail::fail(last_error("unsetenv", name));
-        }
-        return {};
-    }
+    SGCL_API expected<void, error> unsetenv(string_view name) noexcept;
 
-    inline vector<pair<string, string>> environ() noexcept {
-#if defined(__APPLE__)
-        char** env = *_NSGetEnviron();
-#else
-        char** env = ::environ;
-#endif
-        vector<pair<string, string>> out;
-        for (; env && *env; ++env) {
-            std::string_view e(*env);
-            auto eq = e.find('=');
-            if (eq == std::string_view::npos) {
-                out.push_back({string(e), string()});
-            } else {
-                out.push_back({string(e.substr(0, eq)), string(e.substr(eq + 1))});
-            }
-        }
-        return out;
-    }
+    SGCL_API vector<pair<string, string>> environ() noexcept;
 
     // "$NAME" and "${NAME}" in s replaced by the variable, unset ones by
     // ""; a name is letters, digits and '_'
-    inline string expand_env(const string& text) noexcept {
-        std::string_view s(text);
-        std::string out;
-        auto is_name = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
-        for (size_t i = 0; i < s.size();) {
-            if (s[i] != '$' || i + 1 == s.size()) {
-                out += s[i++];
-                continue;
-            }
-            std::string_view name;
-            size_t next;
-            if (s[i + 1] == '{') {
-                auto close = s.find('}', i + 2);
-                if (close == std::string_view::npos) {
-                    out += s[i++];
-                    continue;
-                }
-                name = s.substr(i + 2, close - i - 2);
-                next = close + 1;
-            } else {
-                size_t j = i + 1;
-                while (j < s.size() && is_name(s[j])) {
-                    ++j;
-                }
-                if (j == i + 1) {
-                    out += s[i++];
-                    continue;
-                }
-                name = s.substr(i + 1, j - i - 1);
-                next = j;
-            }
-            if (auto v = getenv(string(name))) {
-                out.append(v->data(), v->size());
-            }
-            i = next;
-        }
-        return string(out);
-    }
+    SGCL_API string expand_env(string_view text) noexcept;
 
-    SGCL_INLINE_HOT expected<string, error> working_dir() noexcept {
-        char buf[4096];
-        if (!::getcwd(buf, sizeof buf)) {
-            return detail::fail(last_error("getcwd"));
-        }
-        return string(buf);
-    }
+    SGCL_API expected<string, error> working_dir() noexcept;
 
-    SGCL_INLINE_HOT expected<void, error> chdir(const string& path) noexcept {
-        if (::chdir(path.c_str()) != 0) {
-            return detail::fail(last_error("chdir", path));
-        }
-        return {};
-    }
+    SGCL_API expected<void, error> chdir(string_view path) noexcept;
 
     // The user's home ($HOME, else the password database); the
     // platform's directories for a program's cache and configuration
     // (~/Library/Caches and ~/Library/Application Support on macOS,
     // $XDG_CACHE_HOME or ~/.cache and $XDG_CONFIG_HOME or ~/.config
-    // elsewhere); the temporary directory ($TMPDIR, else /tmp)
-    SGCL_INLINE_HOT expected<string, error> home_dir() noexcept {
-        if (auto h = getenv("HOME"); h && !h->empty()) {
-            return *h;
-        }
-        if (auto pw = ::getpwuid(::getuid()); pw && pw->pw_dir) {
-            return string(pw->pw_dir);
-        }
-        return detail::fail(error(std::make_error_code(std::errc::no_such_file_or_directory), "home_dir"));
+    // elsewhere, a variable that is no absolute path ignored, as the XDG
+    // base directory specification says and xdg_home does: audit io-rest
+    // 12); the temporary directory ($TMPDIR, else /tmp). The database is
+    // read through the process's own user (src/io/detail/user.h:
+    // getpwuid_r, kept once read), never getpwuid, whose static buffer
+    // another thread's lookup overwrites (audit io-rest 12). In a run of
+    // sgcl::sim, on its thread: the machine's HOME, else the home of the
+    // account its tasks run as (DESIGN 1585)
+    SGCL_API expected<string, error> home_dir() noexcept;
+
+    namespace detail {
+        SGCL_API expected<string, error> xdg_home(const char* variable, const char* fallback, const char* op) noexcept;
     }
 
-    inline expected<string, error> cache_dir() noexcept {
-#if defined(__APPLE__)
-        auto h = home_dir();
-        if (!h) {
-            return h;
-        }
-        return io::path::join(*h, "Library/Caches");
-#else
-        if (auto x = getenv("XDG_CACHE_HOME"); x && !x->empty()) {
-            return *x;
-        }
-        auto h = home_dir();
-        if (!h) {
-            return h;
-        }
-        return io::path::join(*h, ".cache");
-#endif
+    namespace detail {
+        // The home joined with a relative path, as path::join gives it: one
+        // string made when $HOME is set and the joined path is clean (the
+        // join's pieces made and cleaned otherwise); `sub_clean`: the caller
+        // knows the relative path is clean
+        // A relative path that stays clean put under a clean directory: clean,
+        // and no "." or ".." at its start
+        SGCL_API bool clean_below(std::string_view p) noexcept;
+
+        SGCL_API expected<string, error> home_joined(std::string_view sub, const char* op, bool sub_clean = false) noexcept;
     }
 
-    inline expected<string, error> config_dir() noexcept {
-#if defined(__APPLE__)
-        auto h = home_dir();
-        if (!h) {
-            return h;
-        }
-        return io::path::join(*h, "Library/Application Support");
-#else
-        if (auto x = getenv("XDG_CONFIG_HOME"); x && !x->empty()) {
-            return *x;
-        }
-        auto h = home_dir();
-        if (!h) {
-            return h;
-        }
-        return io::path::join(*h, ".config");
-#endif
-    }
+    SGCL_API expected<string, error> cache_dir() noexcept;
+
+    SGCL_API expected<string, error> config_dir() noexcept;
 
     SGCL_INLINE_HOT string temp_dir() noexcept {
         return detail::temp_root();
     }
 
-    // The running executable's path, symlinks resolved; the host's
-    // name; the process id
-    inline expected<string, error> executable() noexcept {
-        char buf[4096];
+    namespace detail {
 #if defined(__APPLE__)
-        uint32_t size = sizeof buf;
-        if (_NSGetExecutablePath(buf, &size) != 0) {
-            return detail::fail(error(std::make_error_code(std::errc::filename_too_long), "executable"));
+        // sysdir(3) under names of its own, asm-labelled (the rule for
+        // platform headers); tests/io/known_dirs_platform.cpp holds them
+        // against <sysdir.h> (macOS 26.5 SDK)
+        namespace sysdir {
+            inline constexpr unsigned Documents = 9;            // SYSDIR_DIRECTORY_DOCUMENT
+            inline constexpr unsigned Desktop = 12;             // SYSDIR_DIRECTORY_DESKTOP
+            inline constexpr unsigned Caches = 13;              // SYSDIR_DIRECTORY_CACHES
+            inline constexpr unsigned ApplicationSupport = 14;  // SYSDIR_DIRECTORY_APPLICATION_SUPPORT
+            inline constexpr unsigned Downloads = 15;           // SYSDIR_DIRECTORY_DOWNLOADS
+            inline constexpr unsigned Pictures = 19;            // SYSDIR_DIRECTORY_PICTURES
+            inline constexpr unsigned UserDomain = 1;           // SYSDIR_DOMAIN_MASK_USER
+
+            extern "C" {
+                unsigned sgcl_sysdir_start_search_path_enumeration(unsigned directory, unsigned domains) noexcept __asm__("_sysdir_start_search_path_enumeration");
+                unsigned sgcl_sysdir_get_next_search_path_enumeration(unsigned state, char* path) noexcept __asm__("_sysdir_get_next_search_path_enumeration");
+            }
         }
-        char real[PATH_MAX];
-        if (!::realpath(buf, real)) {
-            return detail::fail(last_error("executable", string(buf)));
-        }
-        return string(real);
-#else
-        ssize_t n = ::readlink("/proc/self/exe", buf, sizeof buf - 1);
-        if (n < 0) {
-            return detail::fail(last_error("executable", "/proc/self/exe"));
-        }
-        return string(std::string_view(buf, static_cast<size_t>(n)));
+
+        // sysdir's answer for a kind of the user's domain, asked once: the
+        // names are the system's own, fixed for the process ("~" stands for
+        // the home, whatever it is at each call); a call costs ~300 ns
+        struct SysdirAnswer {
+            std::once_flag once;
+            char path[1024 + 1] = {};   // PATH_MAX, as sysdir(3) asks
+            bool clean_tail = false;    // what follows "~/" is a clean path
+        };
+
+        SGCL_API const SysdirAnswer& sysdir_answer(unsigned kind) noexcept;
+
+        // The user's directory of the kind, as the system names it
+        // (sysdir(3), the C form of NSSearchPathForDirectoriesInDomains):
+        // its first path in the user's domain, its "~" made the home
+        SGCL_API expected<string, error> system_directory(unsigned kind, const char* op) noexcept;
 #endif
     }
 
-    SGCL_INLINE_HOT expected<string, error> hostname() noexcept {
-        char buf[256];
-        if (::gethostname(buf, sizeof buf) != 0) {
-            return detail::fail(last_error("hostname"));
-        }
-        buf[sizeof buf - 1] = 0;
-        return string(buf);
+    namespace detail {
+        // XDG: a variable's value when it is an absolute path (the base
+        // directory specification ignores a relative one), else the home
+        // joined with the fallback
+        SGCL_API expected<string, error> xdg_home(const char* variable, const char* fallback, const char* op) noexcept;
+
+        // A directory of the user's from the text of user-dirs.dirs
+        // (xdg-user-dirs): a line `KEY="$HOME/path"` or `KEY="/path"`,
+        // blank lines and `#` comments between, `\` escaping the next
+        // character in the quotes; nullopt when the key is not there or its
+        // value is neither form. A value of "$HOME/" alone, xdg-user-dirs'
+        // way of disabling a directory, is the home
+        SGCL_API optional<string> xdg_user_dir(std::string_view text, std::string_view key, std::string_view home) noexcept;
+
+        // A directory of xdg-user-dirs: its line in user-dirs.dirs of the
+        // configuration directory, else the home joined with the fallback
+        SGCL_API expected<string, error> xdg_user_directory(const char* key, const char* fallback, const char* op) noexcept;
     }
+
+    // The directories of the user's files the platform names, Qt's
+    // QStandardPaths, Python's platformdirs: on macOS what the system says
+    // (sysdir(3), NSSearchPathForDirectoriesInDomains' C form), elsewhere
+    // the XDG base directory specification and xdg-user-dirs. data_dir: a
+    // program's data the user keeps (~/Library/Application Support,
+    // $XDG_DATA_HOME or ~/.local/share); state_dir: what a program keeps
+    // between runs that is not worth a backup, logs and history (the same on
+    // macOS, $XDG_STATE_HOME or ~/.local/state); runtime_dir: the user's own
+    // place for sockets and other files of a running program, readable by
+    // the user alone (macOS: the user's temporary directory,
+    // confstr(_CS_DARWIN_USER_TEMP_DIR); Linux, and a run of sgcl::sim on
+    // every platform: $XDG_RUNTIME_DIR, ENOENT when it is unset, as the
+    // specification has no fallback); the documents,
+    // downloads, desktop and pictures of the user (macOS: sysdir; Linux:
+    // their line of user-dirs.dirs in the configuration directory, else
+    // ~/Documents, ~/Downloads, ~/Desktop, ~/Pictures). Nothing is made: a
+    // directory named may not exist yet
+    SGCL_API expected<string, error> data_dir() noexcept;
+
+    SGCL_API expected<string, error> state_dir() noexcept;
+
+    SGCL_API expected<string, error> runtime_dir() noexcept;
+
+    SGCL_API expected<string, error> documents_dir() noexcept;
+
+    SGCL_API expected<string, error> downloads_dir() noexcept;
+
+    SGCL_API expected<string, error> desktop_dir() noexcept;
+
+    SGCL_API expected<string, error> pictures_dir() noexcept;
+
+    // The running executable's path, symlinks resolved; the host's
+    // name; the process id
+    SGCL_API expected<string, error> executable() noexcept;
+
+    SGCL_API expected<string, error> hostname() noexcept;
 
     SGCL_INLINE_HOT int pid() noexcept {
         return static_cast<int>(::getpid());
@@ -335,9 +315,11 @@ namespace sgcl::io {
     // objects, constant-initialized, each over a file of descriptor 0, 1
     // or 2 made the first time the stream is used and kept for the life
     // of the process, the descriptor never closed by it; a descriptor
-    // that is non-blocking already is served by the reactor, any other
-    // (a terminal, a redirected file, a pipe from the shell) by the
-    // blocking pool, its flags left as they are.
+    // that is non-blocking already is served by the reactor (but on
+    // macOS a non-blocking FIFO or pipe, which goes to the pool, as
+    // from_fd says: DESIGN 922), any other (a terminal, a redirected
+    // file, a pipe from the shell) by the blocking pool, its flags left
+    // as they are.
     //
     // <cstdio> defines stdin, stdout and stderr as macros (on macOS for
     // the variables __stdinp, __stdoutp, __stderrp; on glibc for
@@ -361,7 +343,7 @@ namespace {
     FILE*& stdout = sgcl_c_stdout;
     FILE*& stderr = sgcl_c_stderr;
 }
-namespace sgcl::io {
+namespace sgcl::inline v1::io {
 #else
 #undef stdin
 #undef stdout
@@ -372,6 +354,8 @@ namespace sgcl::io {
     : public mixin::reader<standard_stream>
     , public mixin::writer<standard_stream> {
     public:
+        using families = sgcl::families<family::reader, family::writer>;
+
         using mixin::writer<standard_stream>::write;
         using mixin::writer<standard_stream>::async_write;
 
@@ -382,27 +366,17 @@ namespace sgcl::io {
         standard_stream(const standard_stream&) = delete;
         standard_stream& operator=(const standard_stream&) = delete;
 
-        SGCL_INLINE_HOT expected<size_t, error> read(const slice<byte>& buffer) {
-            return _get().read(buffer);
-        }
+        SGCL_API expected<size_t, error> read(span<byte> buffer);
 
-        SGCL_INLINE_HOT async::task<expected<size_t, error>> async_read(const slice<byte>& buffer) noexcept {
-            return _get().async_read(buffer);
-        }
+        SGCL_API async::task<expected<size_t, error>> async_read(const slice<byte>& buffer) noexcept;
 
-        SGCL_INLINE_HOT expected<size_t, error> write(const slice<const byte>& data) {
-            return _get().write(data);
-        }
+        SGCL_API expected<size_t, error> write(span<const byte> data);
 
-        SGCL_INLINE_HOT async::task<expected<size_t, error>> async_write(const slice<const byte>& data) noexcept {
-            return _get().async_write(data);
-        }
+        SGCL_API async::task<expected<size_t, error>> async_write(const slice<const byte>& data) noexcept;
 
         // The file over the descriptor, for what takes a file (a child's
         // standard stream shared with the program's: cmd.out = io::stdout.file())
-        SGCL_INLINE_HOT io::file file() const noexcept {
-            return detail::FileAccess::make(_held().ptr());
-        }
+        SGCL_API io::file file() const noexcept;
 
         SGCL_INLINE_HOT int fd() const noexcept {
             return _fd;
@@ -413,34 +387,38 @@ namespace sgcl::io {
         }
 
     private:
-        SGCL_INLINE_HOT detail::FileState& _get() const noexcept {
-            return *_held();
-        }
+        friend struct detail::StreamDescriptor;
+
+        // A descriptor of its own for a child process (io::command,
+        // through detail::StreamDescriptor), the file's
+        // (FileState::dup_for_child): its mode recorded there
+        SGCL_API int dup_for_child() const noexcept;
+
+        SGCL_API detail::FileState& _get() const noexcept;
 
         // Made once, on the first use, by whichever thread comes first;
         // never destroyed: a root whose cell outlives the static
         // destructors that may still write to the stream
-        SGCL_INLINE_HOT root_ptr<detail::FileState>& _held() const noexcept {
-            root_ptr<detail::FileState>* p = _file.load(std::memory_order_acquire);
-            if (!p) {
-                auto made = new root_ptr<detail::FileState>(detail::std_stream(_fd, _name));
-                if (_file.compare_exchange_strong(p, made, std::memory_order_acq_rel, std::memory_order_acquire)) {
-                    p = made;
-                } else {
-                    delete made;
-                }
-            }
-            return *p;
-        }
+        SGCL_API root_ptr<detail::FileState>& _held() const noexcept;
 
         int _fd;
         const char* _name;
         mutable std::atomic<root_ptr<detail::FileState>*> _file = {nullptr};
     };
 
-    inline standard_stream stdin(0, "stdin");
-    inline standard_stream stdout(1, "stdout");
-    inline standard_stream stderr(2, "stderr");
+    // its dup for a child reached by detail::StreamDescriptor (stream.h), never fd()
+    static_assert(detail::StreamDescriptor::has_dup_for_child<standard_stream>);
+
+    SGCL_API extern constinit standard_stream stdin;
+    SGCL_API extern constinit standard_stream stdout;
+    SGCL_API extern constinit standard_stream stderr;
+
+    namespace detail {
+        // The three live for the life of the process: a value made of one
+        // (io::writer(io::stdout), io::copy(io::stdout, r)) needs no owner
+        template<>
+        inline constexpr bool ProcessLifetime<standard_stream> = true;
+    }
 
     // Whether the descriptor is a terminal
     SGCL_INLINE_HOT bool is_terminal(int fd) noexcept {
@@ -449,8 +427,5 @@ namespace sgcl::io {
 
     // Ends the process with the code now: the C streams flushed, no
     // destructor run
-    [[noreturn]] inline void exit(int code) noexcept {
-        std::fflush(nullptr);
-        ::_exit(code);
-    }
+    [[noreturn]] SGCL_API void exit(int code) noexcept;
 }

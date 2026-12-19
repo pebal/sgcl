@@ -8,11 +8,12 @@ connection(const connection& other) noexcept;    // (2), implicitly declared
 connection(connection&& other) noexcept;         // (3), implicitly declared
 ```
 
-1. A handle that holds no connection: `!c`. An operation on it is a contract violation (debug builds assert); it is
-   given a connection by an assignment.
+1. A handle that holds no connection: `!c`. `operator bool` and `==` work on it, and every other operation throws
+   `std::logic_error` at the call, an async form before its task is made; it is given a connection by an
+   assignment.
 2. A handle of the same connection as `other`: one socket, one deadline per direction, shared, as two copies of a
    `*net.TCPConn` are in Go.
-3. The same, `other` left holding no connection.
+3. The same; `other` keeps holding it, a move of the word being a copy.
 
 A connection with a socket is made by [tcp::connect](../tcp/connect.md),
 [unix_domain::connect](../unix_domain/connect.md), [listener::accept](../listener/accept.md), the functions of
@@ -35,8 +36,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -46,7 +47,7 @@ int main() {
 
     auto [a, b] = net::connection::in_memory();
     net::connection same = a;
-    same.close();
+    if (auto done = same.close(); !done) println("{}", done.error().message());
     println("{} {}", a.is_closed(), same == a);
 }
 ```

@@ -13,7 +13,9 @@ writer's round, which the writer's [unlock](unlock.md) closes. The standard's Sh
 
 A task does not call it: a blocking call on a worker holds the worker and every task it would run
 ([README: The rules](../README.md#the-rules), 1). A task writes `co_await m.scoped_lock_shared()`
-([scoped_lock_shared](scoped_lock_shared.md)).
+([scoped_lock_shared](scoped_lock_shared.md)). A build with assertions says so at a `lock_shared()` on a worker, a
+writer there or not, `std::shared_lock`'s included (`lock_shared() blocks the worker: co_await
+m.scoped_lock_shared() from a task`).
 
 ## Parameters
 
@@ -30,7 +32,7 @@ first reader that waits.
 
 ## Exceptions
 
-None. A receive of a channel may wake a waiting sender, whose wake may start the scheduler's workers, but nobody
+None: the receive of a channel of signals throws nothing (a sender it releases is woken without throwing), and nobody
 sends on the channel of a round: the writer closes it.
 
 ## Notes
@@ -41,9 +43,9 @@ readers that come after it, and waits for the first lock to be given back.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <shared_mutex>
 
 using namespace sgcl;

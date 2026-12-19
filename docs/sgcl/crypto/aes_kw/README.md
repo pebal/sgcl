@@ -3,7 +3,7 @@
 # sgcl::crypto::aes_kw
 
 ```cpp
-#include "sgcl/crypto/kw.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/kw.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto {
     class aes_kw;
@@ -68,9 +68,9 @@ has them and the bitsliced AES elsewhere, in constant time.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

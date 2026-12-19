@@ -3,7 +3,7 @@
 # sgcl::erase_if (sgcl::sorted_multiset)
 
 ```cpp
-#include "sgcl/core/sorted_multiset.h"   // or "sgcl/core.h"
+#include <sgcl/core/sorted_multiset.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     template<class Key, class Compare, class Pred>
@@ -42,8 +42,8 @@ What `pred` throws. If it throws, the elements erased before stay erased.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

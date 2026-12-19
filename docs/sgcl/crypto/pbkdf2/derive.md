@@ -3,13 +3,14 @@
 # sgcl::crypto::pbkdf2\<H\>::derive
 
 ```cpp
-static secret_bytes derive(const slice<const byte>& password, const slice<const byte>& salt,
+static secret_bytes derive(span<const byte> password, span<const byte> salt,
                            uint32_t iterations, size_t n);
 ```
 
 `n` bytes derived from `password` and `salt` in `iterations` rounds of HMAC over `H` per block, as RFC 8018 §5.2 has
-it, what Go's `pbkdf2.Key` gives. The password is the HMAC's key, bytes or text as given; the arguments are checked
-before anything is computed. The keyed states and every intermediate block are zeroed before the call returns.
+it, what Go's `pbkdf2.Key` gives. The password is the HMAC's key, bytes as given, a text through its `as_span()`;
+the arguments are checked before anything is computed. The keyed states and every intermediate block are zeroed
+before the call returns.
 
 The output is a [secret_bytes](../secret_bytes/README.md): up to 64 bytes in the object itself, past that in plain memory
 zeroed when it goes, never in managed memory.
@@ -18,7 +19,7 @@ zeroed when it goes, never in managed memory.
 
 | Parameter | Description |
 |---|---|
-| `password` | the password, bytes or text |
+| `password` | the password, bytes (a text through `as_span()`) |
 | `salt` | the salt, random and stored beside the result |
 | `iterations` | the rounds per block, at least 1: the work factor |
 | `n` | the number of bytes, at most 2^32 − 1 blocks of `H::digest_size` |
@@ -38,23 +39,28 @@ The `n` bytes.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     // RFC 6070, HMAC-SHA-1
     for (uint32_t iterations : {1, 2, 4096}) {
-        auto key = crypto::pbkdf2<crypto::sha1>::derive("password", "salt", iterations, 20);
+        auto key = crypto::pbkdf2<crypto::sha1>::derive(crypto::secret_text("password").as_span(),
+                                                        string("salt").as_span(), iterations, 20);
         println(encoding::hex::encode(key));
     }
     // RFC 7914 §11, HMAC-SHA-256
-    println(encoding::hex::encode(crypto::pbkdf2<crypto::sha256>::derive("passwd", "salt", 1, 64)));
+    println(encoding::hex::encode(
+        crypto::pbkdf2<crypto::sha256>::derive(crypto::secret_text("passwd").as_span(),
+                                               string("salt").as_span(), 1, 64)
+            .as_span()));
 
     try {
-        crypto::pbkdf2<crypto::sha256>::derive("password", "salt", 0, 32);
+        crypto::pbkdf2<crypto::sha256>::derive(crypto::secret_text("password").as_span(),
+                                               string("salt").as_span(), 0, 32);
     } catch (const std::invalid_argument& e) {
         println("{}", e.what());
     }

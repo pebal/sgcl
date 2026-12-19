@@ -13,6 +13,7 @@ async::task<expected<T, io::error>> async_json() const noexcept;                
 
 Reads the whole body as [text](text.md) and parses it as JSON, Go's `json.NewDecoder(resp.Body).Decode(&v)`. The
 `Content-Type` of the response is not looked at. The end of the body gives the connection back to the client's pool.
+The text is held to the client's `max_response_body_bytes`, as [text](text.md) reads it.
 
 1. The body as an [encoding::json](../../../encoding/json/README.md) value. Blocks the calling thread: the reading runs on
    the scheduler and the thread waits for it.
@@ -45,11 +46,11 @@ Linear in the size of the body.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -57,7 +58,7 @@ struct note {
     string text;
     bool done = false;
 
-    void describe(encoding::field_list& f) {
+    void describe(field_list& f) {
         f.add("text", text);
         f.add("done", done);
     }
@@ -72,15 +73,15 @@ int main() {
     srv.route("GET /broken", [](net::http::request, net::http::response_writer w) {
         w.write("{\"text\": ");
     });
-    net::listener listener = net::tcp::listen("127.0.0.1:0");
-    auto serving = async::spawn(srv.async_serve(listener));
-    string base = "http://127.0.0.1:" + to_string(listener.local_endpoint().port());
+    net::listener l = net::tcp::listen("127.0.0.1:0");
+    auto serving = async::spawn(srv.async_serve(l));
+    string base = "http://127.0.0.1:" + to_string(l.local_endpoint().port());
 
     net::http::client web;
     note n = web.get(base + "/note")->json<note>();
     println("{} {}", n.text, n.done);
     encoding::json value = web.get(base + "/note")->json();
-    println("{}", value["text"].as_string("?"));
+    println("{}", value["text"].as_string());
     auto broken = web.get(base + "/broken")->json();
     println("{} {}", broken.error().op(), broken.error().path());
     srv.close();

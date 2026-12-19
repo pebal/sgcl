@@ -3,7 +3,7 @@
 # sgcl::txt::html_node::attribute
 
 ```cpp
-optional<string> attribute(const string& name) const noexcept;
+optional<string> attribute(string_view name) const noexcept;
 ```
 
 Returns the value of an element's attribute of a name (as the tokenizer lowercased it, or adjusted: `viewBox`).
@@ -29,8 +29,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

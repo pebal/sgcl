@@ -3,15 +3,16 @@
 # sgcl::net::imap
 
 ```cpp
-#include "sgcl/net/imap.h"   // namespace sgcl::net::imap
+#include <sgcl/net/imap.h>   // namespace sgcl::net::imap
 ```
 
 IMAP, both sides: a [client](client/README.md) of IMAP4rev2 (RFC 9051) that speaks to IMAP4rev1 servers too, and a
-[server](server/README.md) over a [backend](backend/README.md) that keeps the mail — [memory_backend](memory_backend/README.md)
-in memory, [maildir_backend](maildir_backend/README.md) in Maildir directories, or a type of the program's own with
-the same methods. Go has no IMAP in its standard library, Python has imaplib (a client of raw responses); this module
-is what a mail program and a mail service need from the protocol: typed messages, envelopes and MIME structures,
-messages parsed by [encoding::email](../../encoding/email/README.md),
+[server](server/README.md) over a [backend](backend/README.md) that keeps the mail —
+[memory_backend](memory_backend/README.md) in memory, [maildir_backend](maildir_backend/README.md) in Maildir
+directories, or a type of the program's own with the same operations that declares
+[net::family::imap_backend](../family/imap_backend.md). Go has no IMAP in its standard library, Python has imaplib (a
+client of raw responses); this module is what a mail program and a mail service need from the protocol: typed
+messages, envelopes and MIME structures, messages parsed by [encoding::email](../../encoding/email/README.md),
 searches built as values, flags, UIDs and mod-sequences, IDLE, and the extensions a modern pair of peers expects:
 LITERAL+, IDLE, NAMESPACE, UIDPLUS, UNSELECT, MOVE, CONDSTORE and QRESYNC, ESEARCH, SEARCHRES, SPECIAL-USE,
 LIST-EXTENDED and LIST-STATUS, ENABLE, ID, SASL-IR, AUTH=PLAIN, LOGIN, XOAUTH2 and OAUTHBEARER, STARTTLS and TLS from
@@ -32,9 +33,13 @@ an `expected<T, io::error>` whose code is the server's answer read into [errc](e
    calling thread, the exchange running on the scheduler (so never from a worker), and `co_await
    session.async_fetch(uids)` in a task. The server's `serve()` blocks the thread; in a task, `co_await
    srv.async_serve(...)`.
-2. A [client](client/README.md), a [server](server/README.md) and the backends are handles of one word, copies the same
-   session, server or store, safe from many tasks and threads. They hold a `tracked_ptr`, as the values do that hold a
-   string or a vector ([message](message/README.md), [envelope](envelope.md), [sequence_set](sequence_set/README.md)).
+2. A [client](client/README.md) and the two stores ([memory_backend](memory_backend/README.md),
+   [maildir_backend](maildir_backend/README.md)) are handles of one word: a copy is the same session or store, `==`
+   compares that identity, they take part in the atomics by their word, and they are safe from many tasks and
+   threads. A [server](server/README.md) shares its connections and open mailboxes by one word with its copies and
+   keeps its settings beside it, each copy's own; it keeps its store as an [imap::backend](backend/README.md), a value
+   of three words. They hold a `tracked_ptr`, as the values do that hold a string or a vector
+   ([message](message/README.md), [envelope](envelope.md), [sequence_set](sequence_set/README.md)).
 3. The client names messages by their UIDs (UID FETCH, UID STORE, UID SEARCH, UID COPY, UID MOVE, UID EXPUNGE): a
    UID stays while sequence numbers move with every expunge. [command](client/command.md) sends what the class has
    no method for.
@@ -67,6 +72,7 @@ an `expected<T, io::error>` whose code is the server's answer read into [errc](e
 | [address](address/README.md) | `types.h` | an address of an envelope: the name, the mailbox, the host |
 | [backend](backend/README.md) | `backend.h` | the store of a server: a memory_backend, a maildir_backend or a program's own type |
 | [body_structure](body_structure/README.md) | `types.h` | the MIME structure of a message: types, parameters, sizes, the parts |
+| [change_result](change_result.md) | `types.h` | what a backend's store or expunge gives back: the mod-sequence, the revision around the change |
 | [client](client/README.md) | `client.h` | an IMAP client connection: connect, log in, the commands as methods |
 | [client::options](client-options.md) | `client.h` | how a client connects and logs in |
 | [copy_result](copy_result.md) | `types.h` | the UIDs messages got in the mailbox they were copied or moved to |

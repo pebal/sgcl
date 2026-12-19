@@ -3,7 +3,7 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-// The SvcParams of SVCB and HTTPS (RFC 9460; sgcl/net/detail/dns_message.h
+// The SvcParams of SVCB and HTTPS (RFC 9460; src/net/detail/dns_message.h
 // and dns::svcb's typing in sgcl/net/dns.h) on any bytes. The input's
 // first byte picks the priority (0: AliasMode) and the type; the rest is
 // the SvcParams. What must hold:
@@ -22,7 +22,8 @@
 //     mandatory key, and the other keys raw in order.
 // Built with libFuzzer (tests/fuzz/run.sh tests/net/fuzz/dns_svcb_fuzz.cpp)
 // or replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/net/dns.h"
+#include <sgcl/net/dns.h>
+#include <src/net/detail/dns_resolver.h>
 
 #include <cstdint>
 #include <cstdlib>
@@ -140,7 +141,11 @@ namespace {
 }
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
-    if (size < 1 || size > 60000) {
+    // the SvcParams are what an rdata holds after the priority and the target
+    // (src/net/detail/dns_message.cpp:221-233, the rdata's length a 16-bit
+    // field read at src/net/detail/dns_message.h:312): 65535 - 2 - 1 (the
+    // root ".") = 65532 bytes at most, a byte of the input before them
+    if (size < 1 || size > 1 + 65532) {
         return 0;
     }
     const unsigned priority = data[0] & 0x7F ? data[0] & 0x7F : 0;   // 0..127, 0 the alias
@@ -169,7 +174,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     for (bool dot : {true, false}) {
         std::string target = dot ? std::string(1, '\0') : std::string("\x01t\x04test\x00", 8);
         std::string rdata = be16(priority) + target + params;
-        if (rdata.size() > 65000) {
+        if (rdata.size() > 65535 - 36) {   // the message, at most 65535 bytes: 36 of them the header, the question and the record's own
             return 0;
         }
         std::string m = be16(0x1234) + be16(0x8180) + be16(1) + be16(1) + be16(0) + be16(0);
@@ -191,16 +196,16 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         check(a.records.size() == 1);
         const auto& r = a.records[0];
         check(r.first == priority);
-        check(std::string(r.name.view()) == (dot ? "." : "t.test."));
+        check(std::string(r.name.as_string_view()) == (dot ? "." : "t.test."));
         if (priority == 0) {
             check(r.text.empty());
             continue;
         }
-        check(std::string(r.text.view()) == params);
+        check(std::string(r.text.as_string_view()) == params);
         // typed from the input's own bytes, not from the record's managed copy
         sgcl::net::dns::svcb s = nd::DnsAccess::svcb_of(r.first, r.name, a.end, p, params.size());
         check(s.priority == priority);
-        check(std::string(s.target.view()) == (dot ? "q.test." : "t.test."));
+        check(std::string(s.target.as_string_view()) == (dot ? "q.test." : "t.test."));
         size_t others = 0;
         for (auto& [k, v] : list) {
             switch (k) {
@@ -215,7 +220,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
                     for (auto& id : s.alpn) {
                         check(!id.empty() && id.size() < 256);
                         joined += char(id.size());
-                        joined += std::string(id.view());
+                        joined += std::string(id.as_string_view());
                     }
                     check(joined == v);
                     break;
@@ -244,7 +249,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
                     }
                     break;
                 case 7:
-                    check(std::string(s.dohpath.view()) == v);
+                    check(std::string(s.dohpath.as_string_view()) == v);
                     break;
                 default:
                     check(others < s.params.size());

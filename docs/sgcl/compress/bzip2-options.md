@@ -3,7 +3,7 @@
 # sgcl::compress::bzip2::options
 
 ```cpp
-#include "sgcl/compress/bzip2.h"   // or "sgcl/compress.h"
+#include <sgcl/compress/bzip2.h>   // or <sgcl/compress.h>
 
 namespace sgcl::compress {
     class bzip2 {
@@ -34,8 +34,8 @@ size coming from the stream's header.
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

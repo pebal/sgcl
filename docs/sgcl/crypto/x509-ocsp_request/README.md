@@ -3,14 +3,14 @@
 # sgcl::crypto::x509::ocsp_request
 
 ```cpp
-#include "sgcl/crypto/x509_revocation.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/x509_revocation.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::x509 {
     class ocsp_request;
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::crypto::x509::ocsp_request` is an OCSP request (RFC 6960 §4.1) of one certificate: the question a client asks
 the responder its certificate names ([certificate::ocsp_servers](../x509-certificate/ocsp_servers.md)) — is this
@@ -55,8 +55,8 @@ an [http::client](../../net/http/client/README.md); the answer is an [ocsp_respo
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

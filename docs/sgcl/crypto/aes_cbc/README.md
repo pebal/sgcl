@@ -3,7 +3,7 @@
 # sgcl::crypto::aes_cbc
 
 ```cpp
-#include "sgcl/crypto/cbc.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/cbc.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto {
     class aes_cbc;
@@ -83,9 +83,9 @@ on every path.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -93,7 +93,7 @@ int main() {
     vector<byte> key = encoding::hex::decode("603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4");
     vector<byte> iv = encoding::hex::decode("000102030405060708090a0b0c0d0e0f");
     crypto::aes_cbc encryptor(key, iv);
-    vector<byte> sealed = encryptor.encrypt("attack at dawn");
+    vector<byte> sealed = encryptor.encrypt(string("attack at dawn").as_span());
     println(encoding::hex::encode(sealed));
 
     crypto::aes_cbc decryptor(key, iv);

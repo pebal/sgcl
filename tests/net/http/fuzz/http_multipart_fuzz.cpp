@@ -20,8 +20,8 @@
 //     their control bytes percent-encoded as written, and its length is its bytes'.
 // Built with libFuzzer (tests/fuzz/run.sh tests/net/http/fuzz/http_multipart_fuzz.cpp)
 // or replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/net/http/form.h"
-#include "sgcl/net/http/multipart.h"
+#include <sgcl/net/http/form.h>
+#include <sgcl/net/http/multipart.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -39,11 +39,13 @@ namespace {
     }
 
     struct Pieces : io::mixin::reader<Pieces> {
+        using families = sgcl::families<io::family::reader>;
+
         std::string data;
         size_t at = 0;
         size_t piece = 0;
 
-        expected<size_t, io::error> read(const slice<byte>& out) {
+        expected<size_t, io::error> read(span<byte> out) {
             size_t n = std::min(out.size(), data.size() - at);
             if (piece) {
                 n = std::min(n, piece);
@@ -79,7 +81,7 @@ namespace {
                 check(n && *n == 0);
                 return out;
             }
-            std::string item = std::string((*p)->name.view()) + '\0' + std::string((*p)->filename.view()) + '\0' + std::string((*p)->content_type.view()) + '\0';
+            std::string item = std::string((*p)->name.as_string_view()) + '\0' + std::string((*p)->filename.as_string_view()) + '\0' + std::string((*p)->content_type.as_string_view()) + '\0';
             for (;;) {
                 auto n = m.read(buf.as_slice());
                 if (!n) {
@@ -136,7 +138,7 @@ namespace {
         check(bytes.has_value());
         check(f.content_length().value() == bytes->size());
         std::string body(reinterpret_cast<const char*>(bytes->data()), bytes->size());
-        auto back = parts(body, std::string(f.boundary().view()), 5, 100, net::http::multipart_reader::limits());
+        auto back = parts(body, std::string(f.boundary().as_string_view()), 5, 100, net::http::multipart_reader::limits());
         check(back.size() == fields.size());
         for (size_t i = 0; i < fields.size(); ++i) {
             std::string name;

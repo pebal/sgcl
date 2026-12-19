@@ -5,9 +5,9 @@
 // (benchmarks/net/nats.cpp has the SGCL side, the same cases). Prints one
 // line, ns per operation.
 //
-//	nats_publish ADDR [n]   publications of 64 B, then PING and its PONG: per message
-//	nats_pubsub ADDR [n]    64 B from one connection to a subscriber on another: per message received
-//	nats_request ADDR [n]   a request and its reply through a responder on another connection: per request
+//	nats_publish ADDR [n] [size]   publications of size bytes (64 by default), then PING and its PONG: per message
+//	nats_pubsub ADDR [n] [size]    size bytes from one connection to a subscriber on another: per message received
+//	nats_request ADDR [n] [size]   a request and its reply through a responder on another connection: per request
 package main
 
 import (
@@ -87,14 +87,16 @@ func (k *conn) msg() (string, []byte) {
 
 func main() {
 	what, addr := os.Args[1], os.Args[2]
-	data := strings.Repeat("d", 64)
+	size := count(4, 64)
+	data := strings.Repeat("d", size)
+	sz := strconv.Itoa(size)
 	nc := dial(addr)
 	switch what {
 	case "nats_publish":
 		n := count(3, 1000000)
 		t0 := time.Now()
 		for i := 0; i < n; i++ {
-			nc.c.Write([]byte("PUB bench 64\r\n" + data + "\r\n"))
+			nc.c.Write([]byte("PUB bench " + sz + "\r\n" + data + "\r\n"))
 		}
 		nc.c.Write([]byte("PING\r\n"))
 		for nc.line() != "PONG" {
@@ -109,11 +111,11 @@ func main() {
 		t0 := time.Now()
 		go func() {
 			for i := 0; i < n; i++ {
-				nc.c.Write([]byte("PUB bench.sub 64\r\n" + data + "\r\n"))
+				nc.c.Write([]byte("PUB bench.sub " + sz + "\r\n" + data + "\r\n"))
 			}
 		}()
 		for i := 0; i < n; i++ {
-			if _, b := sc.msg(); len(b) != 64 {
+			if _, b := sc.msg(); len(b) != size {
 				panic("size")
 			}
 		}
@@ -135,8 +137,8 @@ func main() {
 		}
 		t0 := time.Now()
 		for i := 0; i < n; i++ {
-			nc.c.Write([]byte("PUB bench.svc _INBOX.go." + strconv.Itoa(i) + " 64\r\n" + data + "\r\n"))
-			if _, b := nc.msg(); len(b) != 64 {
+			nc.c.Write([]byte("PUB bench.svc _INBOX.go." + strconv.Itoa(i) + " " + sz + "\r\n" + data + "\r\n"))
+			if _, b := nc.msg(); len(b) != size {
 				panic("size")
 			}
 		}

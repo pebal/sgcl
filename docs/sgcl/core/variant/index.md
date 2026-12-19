@@ -31,8 +31,8 @@ The index is one byte of the variant for fewer than 255 alternatives.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

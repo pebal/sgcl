@@ -3,7 +3,7 @@
 # sgcl::crypto::aes_kw::wrap
 
 ```cpp
-vector<byte> wrap(const slice<const byte>& key) const;
+vector<byte> wrap(span<const byte> key) const;
 ```
 
 Wraps `key` by RFC 3394's algorithm: the register `A6A6A6A6A6A6A6A6` and the key's 64-bit halves through six passes of
@@ -32,9 +32,9 @@ from.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

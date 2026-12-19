@@ -3,18 +3,19 @@
 # sgcl::compress::zip::create, async_create
 
 ```cpp
-#include "sgcl/compress/zip.h"   // or "sgcl/compress.h"
+#include <sgcl/compress/zip.h>   // or <sgcl/compress.h>
 
 namespace sgcl::compress::zip {
-    expected<void, error> create(const string& directory, const string& archive_path,         // (1)
+    expected<void, error> create(string_view directory, string_view archive_path,             // (1)
                                  const options& o = {});
     async::task<expected<void, error>> async_create(string directory, string archive_path,    // (2)
                                                     options o = {}) noexcept;
 }
 ```
 
-Packs the directory into an archive, as `zip -r` does: `zip::create("site", "site.zip")`, the files deflated or
-stored by the options' method. The entries are named from the directory, not with it (`index.html`, `css/`,
+Packs the directory into an archive, as `zip -r` does: `zip::create("site", "site.zip")`, the files kept by the options'
+method (deflate unless told; an empty file stored) at its level, encrypted with WinZip AES when the options have a
+password. The entries are named from the directory, not with it (`index.html`, `css/`,
 `css/site.css`), as Go's `AddFS` names them, in lexical order, with their mode and time; a symbolic link is archived
 as a link; a socket, a device or a fifo is left out. A failure removes the half-made archive.
 
@@ -27,7 +28,7 @@ as a link; a socket, a device or a fifo is left out. A failure removes the half-
 |---|---|
 | `directory` | the directory packed |
 | `archive_path` | the archive written |
-| `o` | `method`, store or deflate ([options](zip-options.md)) |
+| `o` | `method`, `level`, `password` and `encryption` ([options](zip-options.md)) |
 
 ## Return value
 
@@ -46,9 +47,9 @@ Linear in the size of the directory's files.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -58,18 +59,18 @@ async::task<> pack() {
 }
 
 int main() {
-    (void)io::mkdir_all("site/css");
-    (void)io::write_file("site/index.html", "<h1>hello</h1>\n");
-    (void)io::write_file("site/css/site.css", "h1 { color: teal }\n");
+    io::mkdir_all("site/css");
+    io::write_file("site/index.html", "<h1>hello</h1>\n");
+    io::write_file("site/css/site.css", "h1 { color: teal }\n");
     async::spawn(pack()).wait();
 
     auto a = compress::zip::archive::open("site.zip");
     for (auto& e : a->entries()) {
         println("{}", e.name);
     }
-    (void)a->close();
-    (void)io::remove_all("site");
-    (void)io::remove("site.zip");
+    if (auto done = a->close(); !done) println("{}", done.error().message());
+    io::remove_all("site");
+    io::remove("site.zip");
 }
 ```
 

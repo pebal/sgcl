@@ -9,7 +9,10 @@
 // 64 KB taken while the collector was parked. The audit of 2026-09-26 took
 // its numbers with this probe; parse.py turns the output into one line per
 // case: bench_heap_probe > out.txt && python3 parse.py out.txt
-#include "sgcl/sgcl.h"
+#include <sgcl/core.h>
+#include <sgcl/encoding.h>
+#include <sgcl/math.h>
+#include <sgcl/txt.h>
 
 #include <cstdio>
 #include <iostream>
@@ -95,7 +98,7 @@ int main() {
     {
         byte buf[256];
         measure("collator::key_to buffer x1000", 1000, [&] {
-            sink += c.key_to(slice<byte>(buf, buf + 256), ua);
+            sink += c.key_to(span<byte>(buf, 256), ua);
         });
         measure("collator::key vector x1000", 1000, [&] {
             sink += c.key(ua).size();

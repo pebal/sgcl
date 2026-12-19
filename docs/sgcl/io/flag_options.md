@@ -3,7 +3,7 @@
 # sgcl::io::flag_options
 
 ```cpp
-#include "sgcl/io/flags.h"   // or "sgcl/io.h"
+#include <sgcl/io/flags.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
     struct flag_options {
@@ -14,7 +14,7 @@ namespace sgcl::io {
 }
 ```
 
-**Requires [rooted](../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::io::flag_options` is what a flag of [io::flags](flags/README.md) may have beyond its name, its variable and
 its help: what Go programs write by hand around the `flag` package. Given to [add](flags/add.md) and to an
@@ -25,13 +25,13 @@ its help: what Go programs write by hand around the `flag` package. Given to [ad
 | Field | Description |
 |---|---|
 | `short_name` | a second name of the flag, a letter by convention: `-p 80` beside `-port 80`, and a letter of a combined `-vx` for a bool; empty for none |
-| `env` | a variable of the environment whose value is the flag's default when it is set and not empty, read at the parse before the command line, which wins; a list's value split at commas; empty for none |
+| `env` | a variable of the environment whose value is the flag's default when it is set and not empty, read at the parse for a flag the command line left out (the command line wins, for a list too; a value that does not parse fails only then); a list's value split at commas; empty for none; a name no variable can have (holding `=` or a NUL byte, which the system would split or cut and so read another variable) reads nothing, as empty |
 | `required` | the command line is refused (`flag is required: -port`) when neither it nor `env` gave the flag; `false` by default |
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

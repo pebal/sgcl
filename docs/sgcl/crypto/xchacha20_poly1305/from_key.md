@@ -3,7 +3,7 @@
 # sgcl::crypto::xchacha20_poly1305::from_key
 
 ```cpp
-static expected<xchacha20_poly1305, error> from_key(const slice<const byte>& key) noexcept;
+static expected<xchacha20_poly1305, error> from_key(span<const byte> key) noexcept;
 ```
 
 Takes a key that came with data, a file or a message, whose length the program cannot vouch for: a key of the
@@ -31,8 +31,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -3,8 +3,8 @@
 # sgcl::io::buffered_writer::close, async_close
 
 ```cpp
-expected<void, error> close() const;                                // (1)
-async::task<expected<void, error>> async_close() const noexcept;    // (2)
+expected<void, error> close() const;                       // (1)
+async::task<expected<void, error>> async_close() const;    // (2)
 ```
 
 Flushes the block, then closes the stream underneath when it has a close (a [file](../file/README.md), a connection), after
@@ -32,15 +32,16 @@ Linear in the number of bytes buffered: the flush, then the close of the stream.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task is made.
 - (1) What the write and the close of the stream underneath throw: a [file](../file/write.md)'s write
   `std::system_error` when the reactor's thread cannot be started.
-- (2) None. What the write or the close throws is the task's: its `co_await` rethrows it.
+- (2) What the write or the close throws is the task's: its `co_await` rethrows it.
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

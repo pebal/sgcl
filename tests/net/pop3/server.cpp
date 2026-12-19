@@ -7,24 +7,22 @@
 // every command with its errors, CAPA, RESP-CODES (AUTH, IN-USE,
 // SYS/TEMP), PIPELINING, AUTH PLAIN in both forms, APOP (RFC 1939's own
 // example digest), STLS and what came pipelined in clear text, the
-// limits, the end without QUIT, the shutdown; MD5's known answers.
-#include "helpers.h"
+// limits, the end without QUIT, the shutdown.
+#include <tests/net/pop3/helpers.h>
+#include <tests/common/eventually.h>
+#include <tests/common/temp_dir.h>
+#include <src/net/pop3/detail/wire.h>
+#include <src/net/pop3/server_state.h>   // server_close_test_hook, server_link_test_hook
+#include <tests/net/late_link.h>
 
 #include <atomic>
 
 using namespace pop3_test;
 
-TEST(Pop3Md5, Rfc1321Vectors) {
-    namespace d = sgcl::net::pop3::detail;
-    EXPECT_EQ(d::md5_hex(""), "d41d8cd98f00b204e9800998ecf8427e");
-    EXPECT_EQ(d::md5_hex("a"), "0cc175b9c0f1b6a831c399e269772661");
-    EXPECT_EQ(d::md5_hex("abc"), "900150983cd24fb0d6963f7d28e17f72");
-    EXPECT_EQ(d::md5_hex("message digest"), "f96b697d7cb7938d525a2f31aaf161d0");
-    EXPECT_EQ(d::md5_hex("abcdefghijklmnopqrstuvwxyz"), "c3fcd3d76192e4007dfb496cca67e13b");
-    EXPECT_EQ(d::md5_hex("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"), "d174ab98d277d9f5a5611c2c9f419d9f");
-    EXPECT_EQ(d::md5_hex("12345678901234567890123456789012345678901234567890123456789012345678901234567890"), "57edf4a22be3c955ac49da2e2107b67a");
-    // RFC 1939 §7's APOP example
-    EXPECT_EQ(d::md5_hex("<1896.697170952@dbc.mtview.ca.us>tanstaaf"), "c4c9334bac560ecc979e58001b3e22fb");
+TEST(Pop3Apop, Rfc1939Example) {
+    // RFC 1939 §7's APOP example (MD5's own vectors are tests/crypto/md5.cpp's)
+    EXPECT_EQ(sgcl::net::pop3::detail::apop_digest("<1896.697170952@dbc.mtview.ca.us>", "tanstaaf"),
+              "c4c9334bac560ecc979e58001b3e22fb");
 }
 
 TEST(Pop3Server, Session) {
@@ -78,6 +76,27 @@ TEST(Pop3Server, Session) {
     ASSERT_EQ(box->messages.size(), 1u);   // message 2 removed at QUIT
 }
 
+// A connection accepted before close() whose task links it only after
+// close() has collected the connections: refused at the link and closed,
+// no greeting. The old code linked it and greeted it ("+OK ..."): a closed
+// server spoke. The hooks fix the order (tests/net/late_link.h)
+TEST(Pop3Server, ALateLinkIsNeverGreeted) {
+    namespace late = sgcl_test::late_link;
+    late::reset();
+    Server s;
+    pop3::detail::server_link_test_hook.store(&late::hold);
+    auto c = *net::tcp::connect(s.address());
+    ASSERT_TRUE(late::wait_held());   // accepted, its task at the link
+    pop3::detail::server_close_test_hook.store(&late::release);
+    s.srv.close();
+    pop3::detail::server_close_test_hook.store(nullptr);
+    pop3::detail::server_link_test_hook.store(nullptr);
+    auto end = late::read_to_end(c);
+    EXPECT_EQ(end.bytes, "");
+    EXPECT_TRUE(end.ended);
+    (void)c.close();
+}
+
 TEST(Pop3Server, EndWithoutQuitRemovesNothing) {
     Server s;
     {
@@ -88,8 +107,9 @@ TEST(Pop3Server, EndWithoutQuitRemovesNothing) {
         EXPECT_EQ(t.ask("DELE 1"), "+OK Marked to be deleted");
         (void)t.c.close();
     }
-    // the session's end lets the maildrop go; a new login takes it
-    for (int i = 0; i < 200; ++i) {
+    // the session's end lets the maildrop go; a new login takes it (asked
+    // again until then: the hang net of 30 s, RULES tests under load)
+    for (const auto end = std::chrono::steady_clock::now() + test_wait::hang_net(); std::chrono::steady_clock::now() < end;) {
         Talk t(s.address());
         t.line();
         t.ask("USER alice");
@@ -99,6 +119,7 @@ TEST(Pop3Server, EndWithoutQuitRemovesNothing) {
             t.ask("QUIT");
             return;
         }
+        (void)t.c.close();
         std::this_thread::sleep_for(10ms);
     }
     FAIL() << "the maildrop stayed locked";
@@ -149,7 +170,7 @@ TEST(Pop3Server, Apop) {
     Server s([](pop3::server& srv) {
         srv.hostname = "mail.example.com";
         srv.apop_secret = [](const sgcl::string& user) -> optional<sgcl::string> {
-            if (user.view() == "alice") {
+            if (user.as_string_view() == "alice") {
                 return sgcl::string("tanstaaf");
             }
             return nullopt;
@@ -161,7 +182,7 @@ TEST(Pop3Server, Apop) {
     ASSERT_NE(lt, std::string::npos);
     ASSERT_NE(greeting.find("@mail.example.com>"), std::string::npos);
     std::string stamp = greeting.substr(lt, gt - lt + 1);
-    std::string digest = sgcl::net::pop3::detail::md5_hex(stamp + "tanstaaf");
+    std::string digest = sgcl::net::pop3::detail::apop_digest(stamp, "tanstaaf");
     EXPECT_EQ(t.ask("APOP alice 00000000000000000000000000000000"), "-ERR [AUTH] Authentication failed");
     EXPECT_EQ(t.ask("APOP carol " + digest), "-ERR [AUTH] Authentication failed");
     std::string upper = digest;
@@ -189,7 +210,7 @@ TEST(Pop3Server, AuthFailuresClose) {
 
 TEST(Pop3Server, CheckPassword) {
     Server s([](pop3::server& srv) {
-        srv.check_password = [](const sgcl::string& u, const sgcl::string& p) { return u.view() == "alice" && p.view() == "from-callback"; };
+        srv.check_password = [](const sgcl::string& u, sgcl::string_view p) { return u.as_string_view() == "alice" && p == "from-callback"; };
     });
     Talk t(s.address());
     t.line();
@@ -230,7 +251,7 @@ TEST(Pop3Server, StlsAndClearTextRefused) {
     ASSERT_TRUE(tc) << str(tc.error().message());
     Talk secure(s.address());
     secure.c = *tc;
-    secure.c.set_deadline(sgcl::clock::now() + 10s);
+    secure.c.set_deadline(sgcl::clock::now() + 30s);   // a net (RULES, tests under load), not a measure
     EXPECT_EQ(secure.ask("CAPA"), "+OK Capability list follows");
     caps = secure.lines();
     EXPECT_EQ(caps.find("STLS"), std::string::npos);
@@ -291,7 +312,7 @@ TEST(Pop3Server, LineFeedMessagesAndShutdown) {
 }
 
 TEST(Pop3Server, MaildirBackend) {
-    auto dir = std::filesystem::temp_directory_path() / ("sgcl-pop3-maildir-" + std::to_string(::getpid()));
+    auto dir = sgcl_test::temp_root() / ("sgcl-pop3-maildir-" + std::to_string(::getpid()));
     std::filesystem::remove_all(dir);
     {
         net::imap::maildir_backend md(sgcl::string(dir.string()));

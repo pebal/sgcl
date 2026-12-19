@@ -12,7 +12,7 @@
 // next(after, n), an expression that never fires, the end of the range,
 // equality and the text; and time::every under a manual clock: the calls
 // at the times, a time held while f runs, the stop.
-#include "tests/types.h"
+#include <tests/types.h>
 
 #include <atomic>
 #include <chrono>
@@ -100,13 +100,29 @@ TEST(Cron_Test, QuartzDays) {
     EXPECT_EQ(next_of("0 0 1,L * *", "UTC", "2026-02-01T00:00:01Z", 2), "2026-02-28 00:00:00 UTC | 2026-03-01 00:00:00 UTC");
 }
 
-// Both day fields restricted: either; one of them * or ?: the other alone
+// Both day fields restricted: either; one of them beginning with * or ?:
+// both, as Vixie cron reads them (a plain * leaves the other alone)
 TEST(Cron_Test, TheDayFieldsTogether) {
     EXPECT_EQ(next_of("0 0 13 * FRI", "UTC", "2026-10-06T00:00:00Z", 3),   // the 13th or a Friday
               "2026-10-09 00:00:00 UTC | 2026-10-13 00:00:00 UTC | 2026-10-16 00:00:00 UTC");
-    EXPECT_EQ(next_of("0 0 */10 * MON", "UTC", "2026-10-06T00:00:00Z", 2),   // */10 begins with *: the weekday alone
-              "2026-10-12 00:00:00 UTC | 2026-10-19 00:00:00 UTC");
+    EXPECT_EQ(next_of("0 0 */10 * MON", "UTC", "2026-10-06T00:00:00Z", 2),   // a Monday on the 1st, 11th, 21st or 31st
+              "2026-12-21 00:00:00 UTC | 2027-01-11 00:00:00 UTC");
     EXPECT_EQ(next_of("0 0 13 * ?", "UTC", "2026-10-06T00:00:00Z", 1), "2026-10-13 00:00:00 UTC");
+}
+
+// A stepped day field restricts the days though it begins with * (audit
+// time 1): every other day of the month, every other day of the week, not
+// every day as when */n counted as an unrestricted field
+TEST(Cron_Test, AStepInADayField) {
+    EXPECT_EQ(next_of("0 0 */2 * *", "UTC", "2026-10-01T00:00:01Z", 2), "2026-10-03 00:00:00 UTC | 2026-10-05 00:00:00 UTC");
+    EXPECT_EQ(next_of("0 0 */2 * ?", "UTC", "2026-10-01T00:00:01Z", 2), "2026-10-03 00:00:00 UTC | 2026-10-05 00:00:00 UTC");
+    EXPECT_EQ(next_of("0 0 * * */2", "UTC", "2026-10-01T00:00:01Z", 4),   // Sunday, Tuesday, Thursday, Saturday
+              "2026-10-03 00:00:00 UTC | 2026-10-04 00:00:00 UTC | 2026-10-06 00:00:00 UTC | 2026-10-08 00:00:00 UTC");
+    EXPECT_EQ(next_of("0 0 */2 * */2", "UTC", "2026-10-01T00:00:01Z", 2),   // an odd day that is a Sun, Tue, Thu or Sat
+              "2026-10-03 00:00:00 UTC | 2026-10-11 00:00:00 UTC");
+    auto c = time::cron("0 0 */2 * *", time::zone::utc());
+    EXPECT_TRUE(c.matches(at("2026-10-03T00:00:00Z")));
+    EXPECT_FALSE(c.matches(at("2026-10-02T00:00:00Z")));
 }
 
 // The errors and the bytes they stop on
@@ -206,6 +222,20 @@ TEST(Cron_Test, MatchesAndTheEnds) {
     EXPECT_EQ(next->zone(), time::zone::utc());
 }
 
+// A count from input (time 5): the vector grows with the times found, so
+// SIZE_MAX of an expression that never fires, or of one whose times end
+// within the range, takes no memory ahead and does not end the program
+TEST(Cron_Test, CountFromInput) {
+    time::cron never("0 0 30 2 *", time::zone::utc());
+    EXPECT_TRUE(never.next(at("2026-01-01T00:00:00Z"), SIZE_MAX).empty());
+    auto yearly = time::cron("@yearly", time::zone::utc()).next(at("2200-06-01T00:00:00Z"), SIZE_MAX);
+    ASSERT_EQ(yearly.size(), 62u);   // 2201 to 2262
+    EXPECT_EQ(yearly.front().year(), 2201);
+    EXPECT_EQ(yearly.back().year(), 2262);
+    auto some = time::cron("@yearly", time::zone::utc()).next(at("2200-06-01T00:00:00Z"), size_t(1) << 40);
+    EXPECT_EQ(some.size(), 62u);
+}
+
 // Equality: the same fields and the same zone
 TEST(Cron_Test, Equality) {
     auto utc = time::zone::utc();
@@ -222,7 +252,7 @@ TEST(Cron_Test, EveryCallsAtTheTimes) {
     clock.install();
     std::atomic<int> calls{0};
     auto now = time::now();
-    int64_t s = now.unix();
+    int64_t s = now.unix_seconds();
     int64_t to_minute = 60 - s % 60;   // the next whole minute
     auto job = time::every(time::cron("* * * * *", time::zone::utc()), [&] { calls.fetch_add(1); });
     clock.advance(std::chrono::seconds(to_minute) - 1s);
@@ -251,7 +281,7 @@ TEST(Cron_Test, EveryHoldsOne) {
     async::manual_clock clock;
     clock.install();
     std::atomic<int> calls{0};
-    int64_t s = time::now().unix();
+    int64_t s = time::now().unix_seconds();
     async::stop_source parent;
     auto job = time::every(time::cron("* * * * *", time::zone::utc()), [&] { return slow_job(&calls); }, parent.token());
     clock.advance(std::chrono::seconds(60 - s % 60));   // the first: f runs until +150 s

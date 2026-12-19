@@ -3,8 +3,8 @@
 # sgcl::crypto::hpke::recipient::open
 
 ```cpp
-expected<vector<byte>, error> open(const slice<const byte>& ciphertext);
-expected<vector<byte>, error> open(const slice<const byte>& ciphertext, const slice<const byte>& aad);
+[[nodiscard]] expected<vector<byte>, error> open(span<const byte> ciphertext);                          // (1)
+[[nodiscard]] expected<vector<byte>, error> open(span<const byte> ciphertext, span<const byte> aad);    // (2)
 ```
 
 The next message opened (RFC 9180 §5.2): the AEAD's open under the base nonce XOR the count of messages opened so far,
@@ -34,17 +34,17 @@ Linear in the length of the message.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     auto key = crypto::hpke::private_key::generate(crypto::hpke::kem::dhkem_x25519);
-    auto s = crypto::hpke::sender::setup(key.public_key(), {}, "app");
-    auto r = crypto::hpke::recipient::setup(s->enc(), key, {}, "app");
-    auto first = s->seal("one");
-    auto second = s->seal("two");
+    auto s = crypto::hpke::sender::setup(key.public_key(), {}, string("app").as_span());
+    auto r = crypto::hpke::recipient::setup(s->enc(), key, {}, string("app").as_span());
+    auto first = s->seal(string("one").as_span());
+    auto second = s->seal(string("two").as_span());
     println("{}", r->open(second).has_value());
     println("{} {}", string(r->open(first).value()), string(r->open(second).value()));
 }

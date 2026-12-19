@@ -3,7 +3,7 @@
 # sgcl::io::path::under
 
 ```cpp
-expected<string, error> under(const string& directory, const string& name) noexcept;
+expected<string, error> under(string_view directory, string_view name) noexcept;
 ```
 
 Joins a name from outside the program to a directory, when the name stays inside it: the name is checked by
@@ -35,7 +35,7 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

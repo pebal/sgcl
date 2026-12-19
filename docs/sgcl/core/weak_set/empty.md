@@ -6,7 +6,7 @@
 bool empty() const noexcept;
 ```
 
-Checks whether the set holds an entry. An entry whose object is gone and that no sweep has dropped yet is an entry:
+Checks whether the set holds an entry. An entry whose object is gone and that no call has erased yet is an entry:
 `empty` answers for the table, as [size](size.md) counts it, not for the live objects.
 
 ## Parameters
@@ -27,14 +27,15 @@ None.
 
 ## Notes
 
-The answer is exact for the live objects right after a [sweep](sweep.md). Whether the set holds a live object is
+The answer is exact for the live objects right after a [sweep](sweep.md) that follows the cycles which swept the
+dead ones. Whether the set holds a live object is
 what [begin](begin.md) answers: `begin() == end()`.
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

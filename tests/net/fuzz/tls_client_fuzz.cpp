@@ -3,7 +3,7 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-// The client's handshake machine (sgcl/net/tls/detail/handshake.h) fed any
+// The client's handshake machine (src/net/tls/detail/handshake.h) fed any
 // server messages. The first byte picks the client: 0, the client of RFC
 // 8448 §3 (its settings and its randomness, so that the trace's server
 // messages, the seeds, take it through the whole handshake and the fuzzer
@@ -27,7 +27,7 @@
 // one until the machine sends an alert. What must hold: no fault, a step
 // of actions in the order the machine may give them, one alert at most,
 // ending the machine, and nothing after it.
-#include "tests/net/fuzz/tls_fuzz_settings.h"
+#include <tests/net/fuzz/tls_fuzz_settings.h>
 
 #include <cstring>
 #include <vector>

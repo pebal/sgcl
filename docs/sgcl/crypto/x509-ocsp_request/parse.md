@@ -3,7 +3,7 @@
 # sgcl::crypto::x509::ocsp_request::parse
 
 ```cpp
-static expected<ocsp_request, error> parse(const slice<const byte>& der) noexcept;
+static expected<ocsp_request, error> parse(span<const byte> der) noexcept;
 ```
 
 Reads an OCSP request in DER, of exactly one certificate, as Go's `ocsp.ParseRequest` takes it: the CertID of its
@@ -31,8 +31,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

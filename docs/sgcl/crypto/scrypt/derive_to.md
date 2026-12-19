@@ -3,9 +3,9 @@
 # sgcl::crypto::scrypt::derive_to
 
 ```cpp
-static void derive_to(const slice<byte>& out, const slice<const byte>& password, const slice<const byte>& salt);    // (1)
-static void derive_to(const slice<byte>& out, const slice<const byte>& password, const slice<const byte>& salt,
-                      const options& o);                                                                            // (2)
+static void derive_to(span<byte> out, span<const byte> password, span<const byte> salt);    // (1)
+static void derive_to(span<byte> out, span<const byte> password, span<const byte> salt,
+                      const options& o);                                                    // (2)
 ```
 
 [derive](derive.md) into the program's own buffer: `out.size()` bytes. The password is read whole before a byte of
@@ -16,8 +16,8 @@ static void derive_to(const slice<byte>& out, const slice<const byte>& password,
 | Parameter | Description |
 |---|---|
 | `out` | where the key goes: a `secret_bytes`, an `array`, the program's buffer |
-| `password` | the password, bytes or text |
-| `salt` | the salt, bytes or text |
+| `password` | the password, bytes (a text through `as_span()`) |
+| `salt` | the salt, bytes (a text through `as_span()`) |
 | `o` | `N`, `r` and `p` ([options](../scrypt-options.md); (1) the defaults) |
 
 ## Return value
@@ -36,15 +36,16 @@ written then.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     array<byte, 32> key;
-    crypto::scrypt::derive_to(key, "correct horse battery staple", "0123456789abcdef");
+    crypto::scrypt::derive_to(key, crypto::secret_text("correct horse battery staple").as_span(),
+                              string("0123456789abcdef").as_span());
     println(encoding::hex::encode(key));
 }
 ```

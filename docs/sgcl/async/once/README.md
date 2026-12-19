@@ -3,14 +3,14 @@
 # sgcl::async::once
 
 ```cpp
-#include "sgcl/async/once.h"   // or "sgcl/async.h"
+#include <sgcl/async/once.h>   // or <sgcl/async.h>
 
 namespace sgcl::async {
     class once;
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::async::once` runs a function once: the first caller of [call](call.md) runs it, and the others wait for
 it to finish; Go's `sync.Once`, `std::call_once` with a wait that holds no thread. `call(f)` is an
@@ -33,6 +33,10 @@ thrown, and so does every other caller, then and later. Go's `Do` returns quietl
   is not run again; every caller, waiting or coming later, gets the exception thrown.
 - `o.call(f).wait()` is a thread's: a task on a worker writes `co_await o.call(f)`
   ([README: The rules](../README.md#the-rules), 1); debug builds assert.
+- `call(t)` of a task, and of a coroutine function with captures, runs from a task on a once in its frame
+  (`co_await o.call(t)`), or on a once that `make_tracked` made or a managed object holds; a thread's form is
+  `o.call(f).wait()`. The task of `call(t)` writes the once on a worker, so `o.call(t).wait()` with `o` on a thread's
+  stack writes into that thread's stack from another thread ([core's rules](../../core/README.md#the-rules), 1).
 
 ## Member functions
 
@@ -56,9 +60,9 @@ thrown, and so does every other caller, then and later. Go's `Do` returns quietl
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

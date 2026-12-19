@@ -3,7 +3,7 @@
 # sgcl::io::mapping::close
 
 ```cpp
-expected<void, error> close() const noexcept;
+expected<void, error> close() const;
 ```
 
 Gives the file back now, for every copy of the handle: the descriptor is closed and the range is replaced by zero
@@ -30,20 +30,20 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::write_file("closing.txt", string("closing"));
+    io::write_file("closing.txt", string("closing"));
     io::mapping m = io::map("closing.txt", {.writable = true});
     slice<byte> before = m.writable_data();
-    (void)m.close();
+    if (auto done = m.close(); !done) println("{}", done.error().message());
     println("{} {} {}", m.is_closed(), m.size(), int(before[0]));
     before[1] = byte('x');  // anonymous memory now
     println("{}", io::read_text("closing.txt").value());

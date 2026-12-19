@@ -3,7 +3,7 @@
 # sgcl::crypto::x25519::private_key::from_bytes
 
 ```cpp
-static expected<private_key, error> from_bytes(const slice<const byte>& bytes) noexcept;
+static expected<private_key, error> from_bytes(span<const byte> bytes) noexcept;
 ```
 
 Makes the key of 32 bytes, and computes its public key. Any 32 bytes are a key: they are clamped (the low three bits
@@ -32,9 +32,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

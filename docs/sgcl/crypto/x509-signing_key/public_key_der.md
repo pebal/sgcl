@@ -7,7 +7,9 @@ vector<byte> public_key_der() const;
 ```
 
 The SubjectPublicKeyInfo (RFC 5280 §4.1.2.7) of the key's public half, in DER: what a self-signed certificate made by
-[create_certificate](../x509-create_certificate.md) carries, and what `to_pkix_der()` of the key's public key gives.
+[create_certificate](../x509-create_certificate.md) carries, and what `to_pkix_der()` of the key's public key gives. A
+PKCS #12 file's key answers after the file's [close](../pkcs12/close.md) too: the public half is no secret, and the file
+keeps it.
 
 ## Parameters
 
@@ -23,13 +25,15 @@ Constant for the curves, linear in the modulus for RSA.
 
 ## Exceptions
 
-None but running out of memory.
+`std::logic_error`, as for a closed key, for a PKCS #12 file's key called from a destructor the collector runs while the
+file's state dies in the same sweep: nothing of the state is read; after the file's [close](../pkcs12/close.md) the key
+still answers.
 
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

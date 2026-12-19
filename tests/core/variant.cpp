@@ -5,9 +5,11 @@
 //------------------------------------------------------------------------------
 // variant: std::variant's interface, the tracked pointers kept apart from
 // the data, so that the collector keeps following them.
-#include "tests/types.h"
+#include <tests/types.h>
 
+#include <compare>
 #include <string>
+#include <variant>
 
 namespace {
     struct Node {
@@ -31,15 +33,6 @@ namespace {
         Value value;
         tracked_ptr<Holder> next;
     };
-
-    // Inlined into the test's frame: a frame of its own would sit where
-    // the dead frames were and keep their words (root_ptr.cpp: live_after_collect)
-    SGCL_ALWAYS_INLINE void settle() {
-        collector::clear_stack();
-        for (int i = 0; i < 3; ++i) {
-            collector::force_collect(true);
-        }
-    }
 }
 
 TEST(Variant_Tests, TheAlternativesAreLaidOutApart) {
@@ -122,7 +115,7 @@ TEST(Variant_Tests, ComparisonsAndHash) {
 }
 
 TEST(Variant_Tests, ThePointerAlternativeIsFollowedNextToInts) {
-    settle();
+    settle_heap();
     const int before = Node::alive.load();
     constexpr int Count = 2000;
     tracked_ptr<Holder> list;
@@ -141,7 +134,7 @@ TEST(Variant_Tests, ThePointerAlternativeIsFollowedNextToInts) {
             list = holder;
         }
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), before + Count / 2);
     int seen = 0;
     off_frame([&] {                         // the walk leaves pointers into the holders in its frame
@@ -154,12 +147,12 @@ TEST(Variant_Tests, ThePointerAlternativeIsFollowedNextToInts) {
     });
     EXPECT_EQ(seen, Count / 2);
     list = nullptr;
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), before);
 }
 
 TEST(Variant_Tests, ThePairAlternativeIsFollowedAndTheWeakOneIsNot) {
-    settle();
+    settle_heap();
     const int before = Node::alive.load();
     tracked_ptr<Holder> pair, weak;
     off_frame([&] {
@@ -168,19 +161,19 @@ TEST(Variant_Tests, ThePairAlternativeIsFollowedAndTheWeakOneIsNot) {
         pair->value = Pair{make_tracked<Node>(1), 0x20000};
         weak->value = weak_ptr<Node>(tracked_ptr(make_tracked<Node>(2)));
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), before + 1);
     off_frame([&] {                         // the reads in a frame of their own: what they spill is cleared
         EXPECT_EQ(get<Pair>(pair->value).node->value, 1);
         EXPECT_TRUE(get<weak_ptr<Node>>(weak->value).expired());
         pair->value = 5;                    // the pointer alternative destroyed: the Node goes
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), before);
 }
 
 TEST(Variant_Tests, InsideTheContainers) {
-    settle();
+    settle_heap();
     const int before = Node::alive.load();
     vector<Value> values;
     sorted_map<int, Value> by_key;
@@ -190,15 +183,17 @@ TEST(Variant_Tests, InsideTheContainers) {
             by_key[i] = i % 2 ? Value(std::string("s")) : Value(make_tracked<Node>(i));
         }
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), before + 100);
-    for (int i = 0; i < 100; i += 2) {
-        EXPECT_EQ(get<tracked_ptr<Node>>(values[i])->value, i);
-        EXPECT_EQ(get<tracked_ptr<Node>>(by_key[i])->value, i);
-    }
+    off_frame([&] {                         // the nodes the reads reach: off this frame
+        for (int i = 0; i < 100; i += 2) {
+            EXPECT_EQ(get<tracked_ptr<Node>>(values[i])->value, i);
+            EXPECT_EQ(get<tracked_ptr<Node>>(by_key[i])->value, i);
+        }
+    });
     values.clear();
     by_key.clear();
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), before);
 }
 
@@ -292,4 +287,91 @@ TEST(Variant_Tests, ValuelessAfterAThrowingEmplace) {
     EXPECT_THROW(visit([](auto&) {}, v), bad_variant_access);
     v = make_tracked<Node>(2);
     EXPECT_EQ(get<0>(v)->value, 2);
+}
+
+// The empty alternative is the library's own type, not std::monostate
+// (DESIGN 1075): empty and trivial, equal to itself, hashed to one constant,
+// and every operation of the variant over it as std's over std::monostate
+TEST(Variant_Tests, TheEmptyAlternativeIsTheLibrarysOwn) {
+    static_assert(!std::is_same_v<monostate, std::monostate>);
+    static_assert(sizeof(monostate) == 1 && std::is_empty_v<monostate> && std::is_aggregate_v<monostate>);
+    static_assert(std::is_trivially_copyable_v<monostate> && std::is_trivially_default_constructible_v<monostate>);
+    static_assert(std::is_same_v<std::compare_three_way_result_t<monostate>, std::strong_ordering>);
+    static_assert(monostate{} == monostate{} && (monostate{} <=> monostate{}) == std::strong_ordering::equal);
+    static_assert(noexcept(monostate{} == monostate{}) && noexcept(std::hash<monostate>()(monostate{})));
+    using V = variant<monostate, int, tracked_ptr<Node>>;
+    static_assert(std::is_nothrow_default_constructible_v<V>);
+    // the same layout as with std's: both empty, both in the data storage
+    static_assert(sizeof(V) == sizeof(variant<std::monostate, int, tracked_ptr<Node>>));
+    // std::monostate names no alternative of V, and stays an ordinary
+    // alternative of a variant that lists it: both directions
+    static_assert(can_hold<monostate, V> && !can_hold<std::monostate, V>);
+    static_assert(can_hold<std::monostate, variant<std::monostate, int>> && !can_hold<monostate, variant<std::monostate, int>>);
+
+    settle_heap();
+    const int before = Node::alive.load();
+    off_frame([&] {
+        V v;
+        EXPECT_EQ(v.index(), 0u);
+        EXPECT_TRUE(holds_alternative<monostate>(v));
+        EXPECT_EQ(get<0>(v), monostate{});
+        EXPECT_EQ(get<monostate>(v), monostate{});
+        EXPECT_NE(get_if<monostate>(&v), nullptr);
+        EXPECT_EQ(get_if<int>(&v), nullptr);
+        EXPECT_THROW(get<int>(v), bad_variant_access);
+        EXPECT_TRUE(visit([](const auto& x) { return std::is_same_v<std::remove_cvref_t<decltype(x)>, monostate>; }, v));
+
+        V empty;
+        V three = 3;
+        V node = make_tracked<Node>(1);
+        EXPECT_TRUE(v == empty && !(v != empty) && !(v < empty) && v <= empty && !(v > empty) && v >= empty);
+        EXPECT_TRUE(v != three && v < three && v < node && three > v && node >= v);
+        EXPECT_EQ(v <=> empty, std::strong_ordering::equal);
+        EXPECT_EQ(v <=> three, std::strong_ordering::less);
+        EXPECT_EQ(std::hash<V>()(v), std::hash<V>()(empty));
+        EXPECT_NE(std::hash<V>()(v), std::hash<V>()(three));
+        using Key = variant<monostate, int>;
+        map<Key, int> counts;
+        counts[monostate{}] = 1;
+        counts[7] = 2;
+        EXPECT_EQ(counts[Key()], 1);
+        EXPECT_EQ(counts.size(), 2u);
+
+        three.emplace<monostate>();
+        EXPECT_EQ(three, empty);
+        V moved = std::move(v);             // a moved-from variant still holds it
+        EXPECT_TRUE(holds_alternative<monostate>(v) && holds_alternative<monostate>(moved));
+
+        using Std = std::variant<monostate, int>;   // with std's variant too
+        Std s;
+        EXPECT_EQ(s.index(), 0u);
+        EXPECT_EQ(std::hash<Std>()(s), std::hash<Std>()(Std()));
+    });
+    settle_heap();
+    EXPECT_EQ(Node::alive.load(), before);
+}
+
+// Back to the empty alternative from the pointer: the Node is let go of. The
+// variant lies in a managed object the test's frame holds, so the Node lives
+// on through it alone; the counts are taken in this frame, which never held
+// the Node, before and after the assignment
+TEST(Variant_Tests, TheEmptyAlternativeLetsThePointersObjectGo) {
+    struct Box {
+        variant<monostate, int, tracked_ptr<Node>> v;
+    };
+    settle_heap();
+    const int before = Node::alive.load();
+    tracked_ptr<Box> box;
+    off_frame([&] {
+        box = make_tracked<Box>();
+        box->v = make_tracked<Node>(1);
+    });
+    settle_heap();
+    EXPECT_EQ(Node::alive.load(), before + 1);   // held by the variant alone
+    off_frame([&] {
+        box->v = monostate{};
+        EXPECT_TRUE(holds_alternative<monostate>(box->v));
+    });
+    settle_heap();
+    EXPECT_EQ(Node::alive.load(), before);
 }

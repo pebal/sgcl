@@ -34,8 +34,8 @@ taken from `top()` is a pointer of its own and keeps its object after the pop.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

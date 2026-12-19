@@ -7,15 +7,16 @@ friend constexpr bool operator==(const dynamic_array& a, const dynamic_array& b)
 friend constexpr auto operator<=>(const dynamic_array& a, const dynamic_array& b);    // (2)
 ```
 
-Compares two arrays element by element. The operators come with [mixin::equatable](../mixin/equatable/README.md) and
-[mixin::comparable](../mixin/comparable/README.md), hidden friends found by the arguments' type; `!=`, `<`, `<=`, `>`
+Compares two arrays element by element. The operators come with [mixin::comparable](../mixin/comparable/README.md), hidden friends
+that are templates of the array's own type, found by the arguments' type; `!=`, `<`, `<=`, `>`
 and `>=` follow from them.
 
 1. `true` when the arrays have the same size and every element of `a` is equal to the element of `b` at the
    same position, by `==`. Takes part only when `T` is [req::equatable](../req/equatable.md).
 2. The lexicographical comparison of the elements, with the synthesized three-way comparison: `<=>` of `T` when
    it has one, else a `std::weak_ordering` built from `<`; an array that is a prefix of the other is less. The
-   result is that comparison's type. Takes part only when `T` is [req::comparable](../req/comparable.md).
+   result is that comparison's type: `std::strong_ordering` for `int` and for `char` (two `char`s compared as
+   `unsigned char` on every platform), `std::partial_ordering` for `double` ([the table](../mixin/comparable/README.md#rules)). Takes part only when `T` is [req::comparable](../req/comparable.md).
 
 ## Parameters
 
@@ -42,8 +43,8 @@ its own exception specification to compute this one's.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -65,5 +66,5 @@ true
 
 ## See also
 
-- [mixin::equatable](../mixin/equatable/README.md), [mixin::comparable](../mixin/comparable/README.md)
+- [mixin::comparable](../mixin/comparable/README.md)
 - [sgcl::dynamic_array\<T\>](README.md)

@@ -3,14 +3,16 @@
 # sgcl::compress::gzip::writer::close, async_close
 
 ```cpp
-expected<void, io::error> close();                                // (1)
-async::task<expected<void, io::error>> async_close() noexcept;    // (2)
+expected<void, io::error> close() const;                       // (1)
+async::task<expected<void, io::error>> async_close() const;    // (2)
 ```
 
-Ends the stream: writes the last block, the CRC-32 and the length of the data (and the header, when nothing was written)
-to `out`, and leaves `out` open, for a format or a protocol that goes on after it; the program closes `out` itself. A
-writer closed is [is_closed](is_closed.md), and a write or a flush after it is `io::errc::closed`. A second close after
-a close that succeeded does nothing and succeeds.
+Ends the stream: writes the last block, the CRC-32 and the length of the data (and the header, when nothing was
+written) to `out`, and leaves `out` open, for a format or a protocol that goes on after it; the program closes `out`
+itself. A writer closed is [is_closed](is_closed.md), and a write or a flush after it is `io::errc::closed`. A second
+close after a close that succeeded does nothing and succeeds. The writer gives its encoder back to the thread here,
+for the next writer of its level, and lets go of its buffers, as at its first error; a [reset](reset.md) gives it a
+new stream.
 
 The close is where a stream written freely is checked once: it gives the first error the writer gave, of any write
 or flush before it, and writes nothing then.
@@ -33,14 +35,16 @@ Linear in what the encoder holds.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the writer is an empty handle (default-constructed), at the call: (2) before its task
+  is made.
 - (1) What the `write` of `out` throws; the errors of the stream and of the format are returned.
-- (2) None: the task carries what it throws.
+- (2) Nothing else: the task carries what it throws.
 
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

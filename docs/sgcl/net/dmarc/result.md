@@ -3,7 +3,7 @@
 # sgcl::net::dmarc::result
 
 ```cpp
-#include "sgcl/net/dmarc.h"   // or "sgcl/net/smtp.h"
+#include <sgcl/net/dmarc.h>   // or <sgcl/net/smtp.h>
 
 namespace sgcl::net::dmarc {
     struct result {
@@ -20,7 +20,7 @@ namespace sgcl::net::dmarc {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::dmarc::result` is a check's outcome, what [check](check.md) gives: whether the message passed, by which
 record and why, and what the record asks to do with it. A receiver acts on `disposition`; `policy` is what a report
@@ -43,9 +43,9 @@ says was published.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net/smtp.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net/smtp.h>
 
 using namespace sgcl;
 

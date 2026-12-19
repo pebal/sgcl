@@ -3,14 +3,14 @@
 # sgcl::encoding::recurrence
 
 ```cpp
-#include "sgcl/encoding/recurrence.h"   // or "sgcl/encoding.h"
+#include <sgcl/encoding/recurrence.h>   // or <sgcl/encoding.h>
 
 namespace sgcl::encoding {
     class recurrence;
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::encoding::recurrence` is a recurrence rule of iCalendar ([RFC 5545](https://www.rfc-editor.org/rfc/rfc5545)
 §3.3.10), an RRULE's value: `FREQ=MONTHLY;BYDAY=-1FR;COUNT=12` is the last Friday of each month, twelve times.
@@ -29,6 +29,9 @@ a backup schedule.
   with BYWEEKNO is its week-year (weeks starting on WKST, week 1 the first with four days of the year). BYSETPOS
   picks from a period's times in order. A date the calendar has not (February 30) is no instance.
 - **A time the zone skips** moves on by the skip, one it shows twice is the first (RFC 5545 §3.3.5).
+- **The work is bounded**: one call of [occurrences](occurrences.md) walks at most 4 000 000 periods, days and
+  candidate times and 16 more for each instance asked (counted up to 4 194 304), returns the instances found so far
+  when they are spent, and returns at most 4 194 304 instances whatever `limit` asks.
 - **What is refused**: the parts RFC 5545 forbids for a frequency (BYWEEKNO but in YEARLY, BYYEARDAY in DAILY,
   WEEKLY and MONTHLY, BYMONTHDAY in WEEKLY, a numbered BYDAY but in MONTHLY and YEARLY or with BYWEEKNO), COUNT with
   UNTIL, BYSETPOS without another BY part, a part twice, a value out of its range.
@@ -69,9 +72,9 @@ a backup schedule.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/time.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/time.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

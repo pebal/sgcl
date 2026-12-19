@@ -3,15 +3,18 @@
 # sgcl::sorted_multimap\<Key, T, Compare\>
 
 ```cpp
-#include "sgcl/core/sorted_multimap.h"   // or "sgcl/core.h"
+#include <sgcl/core/sorted_multimap.h>   // or <sgcl/core.h>
 
 namespace sgcl {
-    template<class Key, class T, class Compare = std::less<Key>>
-    class sorted_multimap;
+    template<class Key, class T, class Compare = sgcl::less<Key>>
+    class sorted_multimap {
+    public:
+        using families = sgcl::families<family::bidirectional<value_type>, family::lookup<value_type>>;
+    };
 }
 ```
 
-**Requires [rooted](../rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../box/README.md) outside a stack or a managed object.**
 
 `sgcl::sorted_multimap<Key, T, Compare>` is `std::multimap` on a red-black tree whose nodes are managed objects:
 the same tree as [sorted_map](../sorted_map/README.md), with equivalent keys allowed. The interface is the one of
@@ -35,10 +38,12 @@ multimap costs nothing.
 ## Rules
 
 - The elements may hold tracked pointers: the nodes are managed objects, so those pointers are traced.
-- An element is destroyed the moment it is erased, cleared, assigned over, or the multimap is destroyed, exactly
-  as in `std`. The one exception is a multimap dying in a sweep, inside a managed object nobody refers to any
-  more: its nodes are garbage of the same sweep, and each destroys its element when the sweep reaches it, on a
-  collector thread.
+- An element is destroyed the moment it is erased, cleared, assigned over, or the multimap is destroyed, exactly as
+  in `std`. A multimap dying in a sweep, inside a managed object nobody refers to any more, is no exception: its
+  destructor destroys the elements there, on a collector thread; a destructor the collector runs may clear a member
+  multimap or leave it to die, but never erase from it, extract from it or merge it
+  ([The rules](../README.md#the-rules), 5). The nodes are the collector's: it frees them running nothing, and an
+  erased node's memory stays until the next cycle, one cycle longer when the node is erased while a cycle runs.
 - An iterator, a reference or a pointer to an element is valid while the element is in the container, across
   insertions, erasures of other elements, `swap`, `merge` and a move of the container. An iterator to an erased
   element is invalid as in `std`.
@@ -53,7 +58,7 @@ multimap costs nothing.
 |---|---|
 | `Key` | The type of the keys, ordered by `Compare`; equivalent keys are allowed. A key in the multimap is never changed; a key out of it, in a node handle, may be. |
 | `T` | The type of the mapped values. |
-| `Compare` | A strict weak ordering of the keys, `std::less<Key>` by default. When it declares `is_transparent` (as `std::less` of a [string](../string/README.md) does), the lookups, `erase` and `extract` take a key of another type. Its call must be noexcept: one that is not is rejected at compile time, but for the function objects of `std` (`std::hash`, `std::equal_to`, `std::less`, …), taken as they are. |
+| `Compare` | A strict weak ordering of the keys, [sgcl::less](../less/README.md)`<Key>` by default, `char` keys in unsigned order (`std::less<char>` for the platform's). When it declares `is_transparent` (as `std::less` of a [string](../string/README.md) does), the lookups, `erase` and `extract` take a key of another type. Its call must be noexcept: one that is not is rejected at compile time, but for the function objects of `std` (`std::hash`, `std::equal_to`, `std::less`, …), taken as they are. |
 
 ## Member types
 
@@ -83,7 +88,7 @@ There is no `insert_return_type`: every `insert` of a multimap returns an iterat
 | Function | Description |
 |---|---|
 | [(constructor)](sorted_multimap.md) | constructs the multimap |
-| `(destructor)` | destroys the elements, from the largest key down; in a sweep leaves them to the same sweep; the nodes are the collector's |
+| `(destructor)` | destroys the elements, from the largest key down, wherever the multimap dies, a sweep included; the nodes are the collector's |
 | [operator=](operator_assign.md) | assigns values to the multimap |
 
 #### Element access
@@ -116,6 +121,7 @@ There is no `insert_return_type`: every `insert` of a multimap returns an iterat
 |---|---|
 | [clear](clear.md) | destroys every element |
 | [insert](insert.md) | inserts elements or nodes |
+| [insert_range](insert_range.md) | inserts the elements of a range (C++23) |
 | [emplace](emplace.md) | constructs an element in place |
 | [emplace_hint](emplace_hint.md) | constructs an element in place, with a hint |
 | [erase](erase.md) | erases elements |
@@ -141,21 +147,22 @@ There is no `insert_return_type`: every `insert` of a multimap returns an iterat
 | [key_comp](key_comp.md) | the function that compares the keys |
 | [value_comp](value_comp.md) | the function that compares the elements by their keys |
 
-#### From mixin::enumerable
+#### From mixin::container_ops
 
-The questions asked of the elements, the pairs ([mixin::enumerable](../mixin/enumerable/README.md)); `contains`, `min` and
-`max` are the multimap's own, by the key and as the ends of the order.
+The questions asked of the elements, the pairs ([mixin::container_ops](../mixin/container_ops/README.md)); `contains`, `min` and
+`max` are the multimap's own, by the key and as the ends of the order, and so are `lower_bound` and `upper_bound`.
 
 | Function | Description |
 |---|---|
-| `index_of` | the position of the first element equal to a pair |
-| `last_index_of` | the position of the last element equal to a pair |
-| `find_if` | a pointer to the first element the predicate accepts |
-| `find_index` | the position of the first element the predicate accepts |
-| `exists` | checks whether the predicate accepts some element |
-| `all` | checks whether the predicate accepts every element |
-| `count_of` | the number of elements the predicate accepts |
-| `for_each` | calls a function with every element |
+| [index_of](../mixin/container_ops/index_of.md) | the position of the first element equal to a pair |
+| [last_index_of](../mixin/container_ops/last_index_of.md) | the position of the last element equal to a pair |
+| [find_if](../mixin/container_ops/find_if.md) | a pointer to the first element the predicate accepts |
+| [find_index](../mixin/container_ops/find_index.md) | the position of the first element the predicate accepts |
+| [exists](../mixin/container_ops/exists.md) | checks whether the predicate accepts some element |
+| [all](../mixin/container_ops/all.md) | checks whether the predicate accepts every element |
+| [count_of](../mixin/container_ops/count_of.md) | the number of elements the predicate accepts |
+| [for_each](../mixin/container_ops/for_each.md) | calls a function with every element |
+| [is_sorted](../mixin/container_ops/is_sorted.md), [binary_search](../mixin/container_ops/binary_search.md), [sorted_index_of](../mixin/container_ops/sorted_index_of.md) | the questions of a sorted range over the walk, by `sgcl::less` or a comparator given; the container's own `find`, `count`, `lower_bound` and `upper_bound` answer by the key in O(log n) |
 
 #### From mixin::lookup
 
@@ -164,37 +171,42 @@ of one value reads the first under the key.
 
 | Function | Description |
 |---|---|
-| `get` | a copy of the first value under a key, `nullopt` when absent |
-| `try_get` | a pointer to the first value under a key, null when absent |
-| `value_or` | a copy of the first value under a key, or a fallback |
-| `contains_key` | checks whether the multimap holds a key |
-| `keys` | the keys as a range, in order, one per element |
-| `values` | the values as a range, in the order of their keys |
-| `values_of` | every value under a key as a range, in insertion order |
+| [get](../mixin/lookup/get.md) | a copy of the first value under a key, `nullopt` when absent |
+| [try_get](../mixin/lookup/try_get.md) | a pointer to the first value under a key, null when absent |
+| [value_or](../mixin/lookup/value_or.md) | a copy of the first value under a key, or a fallback |
+| [contains_key](../mixin/lookup/contains_key.md) | checks whether the multimap holds a key |
+| [keys](../mixin/lookup/keys.md) | the keys as a range, in order, one per element |
+| [values](../mixin/lookup/values.md) | the values as a range, in the order of their keys |
+| [values_of](../mixin/lookup/values_of.md) | every value under a key as a range, in insertion order |
 
 ## Non-member functions
 
 | Function | Description |
 |---|---|
-| `operator==`, `operator<=>` | compare the elements in iteration order: `==` one by one, `<=>` lexicographically, with the synthesized three-way comparison, so `!=`, `<`, `<=`, `>` and `>=` follow ([mixin::equatable](../mixin/equatable/README.md), [mixin::comparable](../mixin/comparable/README.md)) |
+| `operator==`, `operator<=>` | compare the elements in iteration order: `==` one by one, `<=>` lexicographically, with the synthesized three-way comparison, so `!=`, `<`, `<=`, `>` and `>=` follow ([mixin::comparable](../mixin/comparable/README.md)) |
 | [swap](swap.md) | swaps the contents of two multimaps |
 | [erase_if](erase_if.md) | erases every element satisfying a predicate |
 
 ## Deduction guides
 
 ```cpp
-template<std::input_iterator InputIt,
-         class Compare = std::less<std::remove_const_t<
-             typename std::iterator_traits<InputIt>::value_type::first_type>>>
+template<std::input_iterator InputIt, class Compare = sgcl::less<iter-key-type<InputIt>>>
 sorted_multimap(InputIt, InputIt, Compare = Compare())
-    -> sorted_multimap<std::remove_const_t<
-                           typename std::iterator_traits<InputIt>::value_type::first_type>,
-                       typename std::iterator_traits<InputIt>::value_type::second_type, Compare>;
+    -> sorted_multimap<iter-key-type<InputIt>, iter-mapped-type<InputIt>, Compare>;
 
-template<class Key, class T, class Compare = std::less<Key>>
+template<std::ranges::input_range R, class Compare = sgcl::less<range-key-type<R>>>
+sorted_multimap(from_range_t, R&&, Compare = Compare())
+    -> sorted_multimap<range-key-type<R>, range-mapped-type<R>, Compare>;
+
+template<class Key, class T, class Compare = sgcl::less<Key>>
 sorted_multimap(std::initializer_list<pair<Key, T>>, Compare = Compare())
     -> sorted_multimap<Key, T, Compare>;
 ```
+
+`iter-key-type<It>` and `iter-mapped-type<It>` are the first and the second type of the iterator's value, a `pair`
+or a tuple of two (the `const` of a key dropped), and `range-key-type<R>`, `range-mapped-type<R>` the same of a
+range's value, as C++23 names them: a range of tuples (`views::zip(keys, values)`, `views::enumerate(v)`) deduces as
+one of pairs.
 
 From an iterator pair or an initializer list, as for `std::multimap`; an initializer list of a map spells its
 pairs out (`std::pair{1, 2.0}`), since a braced pair alone names no type
@@ -227,8 +239,8 @@ compare equal to `end()` after the first insertion.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

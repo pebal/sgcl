@@ -3,7 +3,7 @@
 # sgcl::txt::html_options
 
 ```cpp
-#include "sgcl/txt/html.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/html.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     struct html_options {
@@ -25,8 +25,8 @@ namespace sgcl::txt {
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

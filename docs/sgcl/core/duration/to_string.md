@@ -45,8 +45,8 @@ duration as `to_string()` does, in a field of any width (`{:>12}`).
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <iostream>
 
 using namespace sgcl;

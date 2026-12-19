@@ -3,7 +3,7 @@
 # sgcl::net::imap::maildir_backend::path
 
 ```cpp
-string path(const string& user, const string& mailbox) const;
+string path(string_view user, string_view mailbox) const;
 ```
 
 Returns the directory of a mailbox: the user's Maildir for INBOX, `.` and the folder's name in modified UTF-7 under it
@@ -18,7 +18,9 @@ for the rest, a `.` of the name written `&AC4-`.
 
 ## Return value
 
-The path, whether the directory exists or not.
+The path, whether the directory exists or not; empty for a user's name that is not one of a directory (`../x`,
+`a/b`, a control character: the [rules](README.md#rules)) and for a mailbox name that is not one of a folder (`""`,
+`/x`).
 
 ## Complexity
 
@@ -31,8 +33,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/imap.h"
+#include <sgcl/io.h>
+#include <sgcl/net/imap.h>
 
 using namespace sgcl;
 

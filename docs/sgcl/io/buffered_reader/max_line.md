@@ -3,7 +3,7 @@
 # sgcl::io::buffered_reader::max_line
 
 ```cpp
-size_t max_line() const noexcept;
+size_t max_line() const;
 ```
 
 Returns the longest line [read_line](read_line.md), [read_until](read_until.md) and [lines](lines.md) accept, in
@@ -23,12 +23,12 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

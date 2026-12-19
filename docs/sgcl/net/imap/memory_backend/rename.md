@@ -3,7 +3,7 @@
 # sgcl::net::imap::memory_backend::rename
 
 ```cpp
-expected<void, io::error> rename(const string& user, const string& from, const string& to) const;
+expected<void, io::error> rename(string_view user, string_view from, const string& to) const;
 ```
 
 Renames a mailbox and those under it (a parent that is no mailbox renames its children), each with a new UIDVALIDITY.
@@ -32,8 +32,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/imap.h"
+#include <sgcl/io.h>
+#include <sgcl/net/imap.h>
 
 using namespace sgcl;
 
@@ -42,7 +42,8 @@ int main() {
     mail.add_user("alice", "secret");
     mail.append("alice", "INBOX", "Subject: old\r\n\r\nx\r\n");
     mail.rename("alice", "INBOX", "Saved");
-    println("{} {}", mail.open("alice", "INBOX")->messages.size(), mail.open("alice", "Saved")->messages.size());
+    println("{} {}", mail.open("alice", "INBOX")->messages.size(),
+            mail.open("alice", "Saved")->messages.size());
 }
 ```
 

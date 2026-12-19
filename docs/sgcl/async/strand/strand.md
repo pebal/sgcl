@@ -7,7 +7,7 @@ strand() noexcept;                 // (1)
 strand(const strand&) = delete;    // (2)
 ```
 
-1. Constructs a strand with an empty queue, a managed object the strand holds through a root. It runs nothing and
+1. Constructs a strand with an empty queue, a managed object the strand holds by a tracked pointer. It runs nothing and
    costs no thread until a task is queued on it.
 2. A strand is not copyable, nor movable: the tasks on it hold its queue.
 
@@ -26,8 +26,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

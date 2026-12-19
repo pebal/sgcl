@@ -5,20 +5,27 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/aliases.h"
-#include "../core/atomic.h"
-#include "../core/config.h"
-#include "../core/detail/maker.h"
-#include "../core/detail/os.h"
-#include "../core/tracked_ptr.h"
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/atomic.h>
+#include <sgcl/core/detail/maker.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/family.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/core/detail/park.h>
+#include <sgcl/concurrent/family.h>
+#include <sgcl/concurrent/mixin/bounded_queue.h>
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
+#include <cstddef>
 #include <cstdint>
+#include <new>
 #include <type_traits>
 #include <utility>
 
-namespace sgcl::concurrent {
+namespace sgcl::inline v1::concurrent {
     namespace detail { using namespace sgcl::detail; }
     // A bounded wait-free FIFO queue for exactly one producer thread
     // and one consumer thread: a ring of cells, a power of two of them,
@@ -59,7 +66,8 @@ namespace sgcl::concurrent {
     // race on that side's index. Several producers or consumers take a
     // bounded_queue.
     template<class T>
-    class spsc_queue {
+    class spsc_queue
+    : public mixin::bounded_queue<spsc_queue<T>> {
         // A cell: the sequence and the element, which is neither
         // constructed nor destroyed as a cell: the buffer is raw storage
         // (detail::Maker<Cell[]>::make_tracked_data), zeroed when the
@@ -85,6 +93,8 @@ namespace sgcl::concurrent {
         static constexpr size_t MaxCells = std::bit_floor(size_t(PTRDIFF_MAX) / sizeof(Cell));
 
     public:
+        using families = sgcl::families<family::bounded_queue<T>>;
+
         using value_type = T;
         using size_type = size_t;
 
@@ -120,20 +130,13 @@ namespace sgcl::concurrent {
             }
         }
 
-        // The element appended, or false when the queue is full
-        SGCL_INLINE_HOT bool try_push(const T& value) noexcept(std::is_nothrow_copy_constructible_v<T>) {
-            return try_emplace(value);
-        }
-
-        SGCL_INLINE_HOT bool try_push(T&& value) noexcept(std::is_nothrow_move_constructible_v<T>) {
-            return try_emplace(std::move(value));
-        }
-
         // The element constructed from the arguments in the cell at the
         // tail, when that cell is free (its sequence the position: the
-        // consumer has taken the element of the lap before); the tail
-        // moves and the cell is published only once the element is
-        // there, so a constructor that throws leaves the queue as it was
+        // consumer has taken the element of the lap before), or false when
+        // the queue is full; the tail moves and the cell is published only
+        // once the element is there, so a constructor that throws leaves
+        // the queue as it was (try_push is mixin::bounded_queue's, over
+        // this)
         template<class... A>
         bool try_emplace(A&&... a) noexcept(std::is_nothrow_constructible_v<T, A...>) {
             auto pos = _tail.load(std::memory_order_relaxed);   // the producer's own word
@@ -151,14 +154,14 @@ namespace sgcl::concurrent {
         // full: on the cell at the tail, which the pop that frees it
         // notifies
         void push(const T& value) noexcept(std::is_nothrow_copy_constructible_v<T>) {
-            while (!try_push(value)) {
+            while (!this->try_push(value)) {
                 auto pos = _tail.load(std::memory_order_relaxed);
                 _wait(_cell(pos), pos);
             }
         }
 
         void push(T&& value) noexcept(std::is_nothrow_move_constructible_v<T>) {
-            while (!try_push(std::move(value))) {   // taken only by the attempt that finds room
+            while (!this->try_push(std::move(value))) {   // taken only by the attempt that finds room
                 auto pos = _tail.load(std::memory_order_relaxed);
                 _wait(_cell(pos), pos);
             }
@@ -200,19 +203,12 @@ namespace sgcl::concurrent {
 
         // The number of elements: the tail less the head, exact on the
         // producer's thread and the consumer's, of some moment elsewhere
+        // (empty and full are mixin::bounded_queue's, over this)
         SGCL_INLINE_HOT size_type size() const noexcept {
             auto head = _head.load(std::memory_order_acquire);
             auto tail = _tail.load(std::memory_order_acquire);
             auto n = tail - head;
             return n < capacity() ? n : capacity();
-        }
-
-        SGCL_INLINE_HOT bool empty() const noexcept {
-            return size() == 0;
-        }
-
-        SGCL_INLINE_HOT bool full() const noexcept {
-            return size() == capacity();
         }
 
     private:
@@ -258,7 +254,7 @@ namespace sgcl::concurrent {
             }
             _waiters.fetch_add(1, std::memory_order_seq_cst);
             for (auto seen = cell.sequence.load(std::memory_order_seq_cst); seen != wanted; seen = cell.sequence.load(std::memory_order_seq_cst)) {
-                cell.sequence.wait(seen, std::memory_order_seq_cst);
+                sgcl::detail::parked([&] { cell.sequence.wait(seen, std::memory_order_seq_cst); });
             }
             _waiters.fetch_sub(1, std::memory_order_relaxed);
         }
@@ -285,3 +281,12 @@ namespace sgcl::concurrent {
         atomic<size_type> _tail = {0};
     };
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::concurrent::spsc_queue<int>) == 296);
+    static_assert(alignof(sgcl::concurrent::spsc_queue<int>) == 8);
+}
+#endif
+// ABI layout end

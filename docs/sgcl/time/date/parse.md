@@ -3,8 +3,8 @@
 # sgcl::time::date::parse
 
 ```cpp
-static expected<date, error> parse(const string& text) noexcept;                           // (1)
-static expected<date, error> parse(const string& text, const string& pattern) noexcept;    // (2)
+static expected<date, error> parse(string_view text) noexcept;                         // (1)
+static expected<date, error> parse(string_view text, string_view pattern) noexcept;    // (2)
 ```
 
 Reads a date from a text.
@@ -67,8 +67,8 @@ it: they have no week date that (1) reads.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/time.h"
+#include <sgcl/io.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 

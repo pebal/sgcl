@@ -37,8 +37,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -50,7 +50,7 @@ int main() {
     auto long_path = net::unix_domain::listen(string(120, 'a'));
     println("{}", long_path.error().code() == net::errc::invalid_address);
 
-    l.close();
+    if (auto done = l.close(); !done) println("{}", done.error().message());
     println("{}", io::exists("app.sock"));
 }
 ```

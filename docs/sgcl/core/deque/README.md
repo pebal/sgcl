@@ -3,18 +3,21 @@
 # sgcl::deque\<T\>
 
 ```cpp
-#include "sgcl/core/deque.h"   // or "sgcl/core.h"
+#include <sgcl/core/deque.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     template<class T>
-    class deque;
+    class deque {
+    public:
+        using families = sgcl::families<family::random_access<T>, family::sequence<T>, family::ordered<T>>;
+    };
 
     template<class T>
     class deque<unique_ptr<T>>;
 }
 ```
 
-**Requires [rooted](../rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../box/README.md) outside a stack or a managed object.**
 
 `sgcl::deque<T>` is `std::deque` over managed memory. The interface is the one of `std::deque` (constructors,
 `assign`, element access, random-access iterators, `shrink_to_fit`, modifiers at both ends and in the middle,
@@ -27,16 +30,20 @@ block pointers, the map; the deque object is four words (the map, its size, the 
 count). A map that is outgrown is replaced by a fresh one, never shifted in place. A block emptied by pops stays
 in the map as the spare block of its end, so a window of elements travelling through the deque allocates no
 blocks; every block goes when the deque becomes empty. Nothing is ever freed by hand: the blocks and the maps the
-deque lets go of are reclaimed by the collector once nothing refers to them. A `sgcl::deque<tracked_ptr<T>>` is
+deque lets go of are reclaimed by the collector once nothing refers to them. Destroying the elements is one pass
+over the blocks, the map read once per block, and nothing for elements whose destructor is trivial; a deque that
+dies in garbage costs its sweep the same pass, on the sweeping thread. A `sgcl::deque<tracked_ptr<T>>` is
 the managed form of a deque of pointers: its elements are traced, and it may hold cycles like any other managed
 object.
 
 ## Rules
 
 - The deque destroys its elements itself, exactly when `std::deque` does: on removal (`erase`, `pop_back`,
-  `pop_front`, `clear`, `resize`, `assign`) and in the destructor. The one exception is a deque dying in a sweep,
-  inside a managed object nobody refers to any more: its blocks are garbage of the same sweep, and each destroys
-  the elements it still holds when the sweep reaches it ([Containers](../README.md#containers)).
+  `pop_front`, `clear`, `resize`, `assign`) and in the destructor, wherever that runs: on a stack, or in a sweep
+  inside a managed object nobody refers to any more, on the collector's thread, as a `vector` and the node
+  containers do ([Containers](../README.md#containers)). A destructor of that object may read its member deque, or
+  a `queue` or a `stack` over one, and finds every element intact. The blocks and the map have nothing to destroy:
+  the collector frees them once nothing refers to them and runs nothing on them.
 - A `tracked_ptr` may not address an element of a deque ([The rules](../README.md#the-rules), 4): elements are
   reached through the deque, its iterators, references and raw pointers, valid exactly as long as with
   `std::deque` ([Iterator invalidation](#iterator-invalidation)). An invalid iterator must not be used, as in
@@ -75,9 +82,10 @@ object.
 | Function | Description |
 |---|---|
 | [(constructor)](deque.md) | constructs the deque |
-| `(destructor)` | destroys the elements, unless the deque dies in a sweep; the blocks and the map are left to the collector |
+| `(destructor)` | destroys the elements; the blocks and the map are left to the collector |
 | [operator=](operator_assign.md) | assigns values to the container |
 | [assign](assign.md) | assigns values to the container |
+| [assign_range](assign_range.md) | assigns the elements of a range (C++23) |
 
 #### Element access
 
@@ -112,58 +120,47 @@ object.
 |---|---|
 | [clear](clear.md) | destroys every element, drops the blocks and the map |
 | [insert](insert.md) | inserts elements |
+| [insert_range](insert_range.md) | inserts the elements of a range (C++23) |
 | [emplace](emplace.md) | constructs an element in place |
 | [erase](erase.md) | erases elements |
 | [push_back](push_back.md) | appends an element at the end |
 | [emplace_back](emplace_back.md) | constructs an element in place at the end |
+| [append_range](append_range.md) | appends the elements of a range (C++23) |
 | [pop_back](pop_back.md) | removes the last element |
 | [push_front](push_front.md) | inserts an element at the beginning |
 | [emplace_front](emplace_front.md) | constructs an element in place at the beginning |
+| [prepend_range](prepend_range.md) | inserts the elements of a range at the beginning (C++23) |
 | [pop_front](pop_front.md) | removes the first element |
 | [resize](resize.md) | changes the number of elements |
 | [swap](swap.md) | swaps the contents |
 
-#### From mixin::enumerable
+#### From mixin::container_ops
 
-The questions asked of the elements, carried by every container of the library
-([mixin::enumerable](../mixin/enumerable/README.md)). A question that compares elements exists only for elements that
-compare.
-
-| Function | Description |
-|---|---|
-| [contains](../mixin/enumerable/contains.md) | checks whether an element is equal to a value |
-| `index_of` | the position of the first element equal to a value, or `npos` |
-| `last_index_of` | the position of the last element equal to a value, or `npos` |
-| `find_if` | a pointer to the first element the predicate accepts, or null |
-| `find_index` | the position of the first element the predicate accepts, or `npos` |
-| `exists` | checks whether the predicate accepts some element |
-| `all` | checks whether the predicate accepts every element |
-| `count_of` | the number of elements the predicate accepts |
-| `min`, `max` | the smallest, the largest element |
-| `for_each` | calls a function with every element |
-
-#### From mixin::ordered
-
-The order of the elements ([mixin::ordered](../mixin/ordered/README.md)).
+The questions asked of the elements, the order of the whole range and the writes over every element, carried by
+every container of the library ([mixin::container_ops](../mixin/container_ops/README.md)). A question that compares elements
+exists only for elements that compare.
 
 | Function | Description |
 |---|---|
-| `sort` | sorts the elements |
-| `sort_by` | sorts the elements by a projection |
-| `stable_sort` | sorts the elements, keeping the order of equal ones |
-| `is_sorted` | checks whether the elements are sorted |
-| `binary_search` | checks whether a sorted deque holds a value |
-| `lower_bound`, `upper_bound` | the first element not less than, greater than a value, in a sorted deque |
-| `sorted_index_of` | the position of a value in a sorted deque |
-
-#### From mixin::sequence
-
-The writes over every element ([mixin::sequence](../mixin/sequence/README.md)).
-
-| Function | Description |
-|---|---|
-| `fill` | assigns a value to every element |
-| `reverse` | reverses the order of the elements |
+| [contains](../mixin/container_ops/contains.md) | checks whether an element is equal to a value |
+| [index_of](../mixin/container_ops/index_of.md) | the position of the first element equal to a value, or `npos` |
+| [last_index_of](../mixin/container_ops/last_index_of.md) | the position of the last element equal to a value, or `npos` |
+| [find_if](../mixin/container_ops/find_if.md) | a pointer to the first element the predicate accepts, or null |
+| [find_index](../mixin/container_ops/find_index.md) | the position of the first element the predicate accepts, or `npos` |
+| [exists](../mixin/container_ops/exists.md) | checks whether the predicate accepts some element |
+| [all](../mixin/container_ops/all.md) | checks whether the predicate accepts every element |
+| [count_of](../mixin/container_ops/count_of.md) | the number of elements the predicate accepts |
+| [min](../mixin/container_ops/min.md), [max](../mixin/container_ops/max.md) | the smallest, the largest element |
+| [for_each](../mixin/container_ops/for_each.md) | calls a function with every element |
+| [sort](../mixin/container_ops/sort.md) | sorts the elements |
+| [sort_by](../mixin/container_ops/sort_by.md) | sorts the elements by a projection |
+| [stable_sort](../mixin/container_ops/stable_sort.md) | sorts the elements, keeping the order of equal ones |
+| [is_sorted](../mixin/container_ops/is_sorted.md) | checks whether the elements are sorted |
+| [binary_search](../mixin/container_ops/binary_search.md) | checks whether a sorted deque holds a value |
+| [lower_bound](../mixin/container_ops/lower_bound.md), [upper_bound](../mixin/container_ops/upper_bound.md) | the first element not less than, greater than a value, in a sorted deque |
+| [sorted_index_of](../mixin/container_ops/sorted_index_of.md) | the position of a value in a sorted deque |
+| [fill](../mixin/container_ops/fill.md) | assigns a value to every element |
+| [reverse](../mixin/container_ops/reverse.md) | reverses the order of the elements |
 
 ## Non-member functions
 
@@ -178,6 +175,8 @@ The writes over every element ([mixin::sequence](../mixin/sequence/README.md)).
 ```cpp
 template<std::input_iterator InputIt>
 deque(InputIt, InputIt) -> deque<std::iter_value_t<InputIt>>;
+template<std::ranges::input_range R>
+deque(from_range_t, R&&) -> deque<std::ranges::range_value_t<R>>;
 ```
 
 ## Specializations
@@ -190,9 +189,9 @@ their `unique_ptr` does: a `pop_front` destroys the object at once.
 
 - Random access: constant, a division by the block size and two loads.
 - Insertion or removal at either end: constant. A push is a load of the map, a load of the block, the
-  construction and two stores (the block's range and the count); the map at its end or a missing block goes the
-  slow way ([Benchmarks: Containers](../benchmarks.md#containers): 2.0 ns per push against 1.5 ns for
-  `std::deque`).
+  construction and a store of the count (at the front also of the index of the first element), nothing but the
+  element written into the block; the map at its end or a missing block goes the slow way
+  ([Benchmarks: Containers](../benchmarks.md#containers): 2.0 ns per push against 1.3 ns for `std::deque`).
 - Insertion or removal of elements elsewhere: linear in the distance to the nearer end of the deque.
 
 ## Iterator invalidation
@@ -212,8 +211,8 @@ their `unique_ptr` does: a `pop_front` destroys the object at once.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

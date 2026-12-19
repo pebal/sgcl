@@ -3,7 +3,7 @@
 # sgcl::crypto::jose::jwt
 
 ```cpp
-#include "sgcl/crypto/jose.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/jose.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::jose {
     class jwt {
@@ -13,7 +13,7 @@ namespace sgcl::crypto::jose {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::crypto::jose::jwt` is a JSON Web Token (RFC 7519): a [JWS](../jose-jws/README.md) in the compact serialization
 whose payload is a JSON object of claims — who issued it (`iss`), about whom (`sub`), for whom (`aud`), until when
@@ -64,19 +64,20 @@ claims against [verify_options](../jose-jwt-verify_options.md), and gives the to
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
-#include "sgcl/time.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 
 int main() {
     auto key = crypto::jose::jwk::generate(crypto::jose::algorithm::hs256);
-    auto token = crypto::jose::jwt::sign(encoding::json::object({{"sub", "alice"}, {"role", "admin"},
-                                                                 {"exp", time::now().unix() + 60}}), key);
+    auto claims = encoding::json::object(
+        {{"sub", "alice"}, {"role", "admin"}, {"exp", time::now().unix_seconds() + 60}});
+    auto token = crypto::jose::jwt::sign(claims, key);
     auto t = crypto::jose::jwt::verify(token, key);
-    println("{} {}", t->subject(), t->claims()["role"].as_string("?"));
+    println("{} {}", t->subject(), t->claims()["role"].as_string());
 }
 ```
 

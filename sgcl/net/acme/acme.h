@@ -10,9 +10,11 @@
 // by themselves for a TLS server; net::acme::test_server, a CA on the
 // loopback for tests; the account's key, the objects of the protocol, the
 // errors of the acme category.
-#include "error.h"
-#include "key.h"
-#include "types.h"
-#include "client.h"
-#include "manager.h"
-#include "test_server.h"
+// IWYU pragma: begin_exports (the module's umbrella: every header it includes is its API)
+#include <sgcl/net/acme/error.h>
+#include <sgcl/net/acme/key.h>
+#include <sgcl/net/acme/types.h>
+#include <sgcl/net/acme/client.h>
+#include <sgcl/net/acme/manager.h>
+#include <sgcl/net/acme/test_server.h>
+// IWYU pragma: end_exports

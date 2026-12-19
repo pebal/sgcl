@@ -5,40 +5,45 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "error.h"
-#include "methods.h"
-#include "../connection.h"
-#include "../error.h"
-#include "../http/websocket.h"
-#include "../../async/channel.h"
-#include "../../async/coroutine.h"
-#include "../../async/mutex.h"
-#include "../../async/promise.h"
-#include "../../async/select.h"
-#include "../../async/stop_token.h"
-#include "../../async/timer.h"
-#include "../../core/aliases.h"
-#include "../../core/array.h"
-#include "../../core/clock.h"
-#include "../../core/duration.h"
-#include "../../core/make_tracked.h"
-#include "../../core/map.h"
-#include "../../core/string.h"
-#include "../../core/tracked_ptr.h"
-#include "../../core/vector.h"
-#include "../../encoding/json.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
 
-#include <atomic>
-#include <charconv>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/core/family.h>
+#include <sgcl/core/function.h>
+#include <sgcl/io/error.h>
+#include <sgcl/net/jsonrpc/error.h>
+#include <sgcl/net/jsonrpc/methods.h>
+#include <sgcl/net/connection.h>
+#include <sgcl/net/http/websocket.h>
+#include <sgcl/net/family.h>
+#include <sgcl/net/mixin/jsonrpc_caller.h>
+#include <sgcl/async/coroutine.h>
+#include <sgcl/async/mutex.h>
+#include <sgcl/async/promise.h>
+#include <sgcl/async/stop_token.h>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/handle_word.h>
+#include <sgcl/core/detail/ingress_string.h>
+#include <sgcl/core/array.h>
+#include <sgcl/core/duration.h>
+#include <sgcl/core/make_tracked.h>
+#include <sgcl/core/string.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/core/vector.h>
+#include <sgcl/io/detail/bind.h>   // held: an empty handle's logic_error
+
 #include <chrono>
-#include <mutex>
-#include <string>
+#include <cstddef>
+#include <cstdint>
 #include <string_view>
+#include <utility>
 
 // A peer of JSON-RPC 2.0 over a byte stream (LSP's Content-Length framing,
 // or one JSON a line) or a WebSocket: calls go out, requests come in to the
 // methods, both at once
-namespace sgcl::net::jsonrpc {
+namespace sgcl::inline v1::net::jsonrpc {
     class peer;
 
     // How messages are cut out of a byte stream: LSP's head of
@@ -74,185 +79,159 @@ namespace sgcl::net::jsonrpc {
         // for bytes that break the framing (why says how). LSP's head is
         // header lines ("Content-Length: N", any others passed over) and an
         // empty line; a line's message ends at LF, a CR before it dropped.
-        inline int rpc_frame(std::string_view b, framing f, size_t max, size_t& from, size_t& length, size_t& used, const char*& why) noexcept {
-            if (f == framing::line) {
-                size_t nl = b.find('\n');
-                if (nl == std::string_view::npos) {
-                    if (b.size() > max) {
-                        why = "a message past max_message";
-                        return -1;
-                    }
-                    return 0;
-                }
-                from = 0;
-                length = nl > 0 && b[nl - 1] == '\r' ? nl - 1 : nl;
-                used = nl + 1;
-                return 1;
-            }
-            size_t head = b.find("\r\n\r\n");
-            if (head == std::string_view::npos) {
-                if (b.size() > 64 * 1024) {
-                    why = "a head past its limit";
-                    return -1;
-                }
-                return 0;
-            }
-            bool have = false;
-            size_t n = 0;
-            std::string_view h = b.substr(0, head);
-            size_t at = 0;
-            while (at <= h.size()) {
-                size_t e = h.find("\r\n", at);
-                std::string_view line = h.substr(at, e == std::string_view::npos ? std::string_view::npos : e - at);
-                constexpr std::string_view Name = "content-length";
-                if (line.size() > Name.size() && line[Name.size()] == ':') {
-                    bool is = true;
-                    for (size_t i = 0; i < Name.size() && is; ++i) {
-                        is = char(line[i] | 0x20) == Name[i];
-                    }
-                    if (is) {
-                        std::string_view v = line.substr(Name.size() + 1);
-                        while (!v.empty() && (v[0] == ' ' || v[0] == '\t')) {
-                            v.remove_prefix(1);
-                        }
-                        while (!v.empty() && (v.back() == ' ' || v.back() == '\t')) {
-                            v.remove_suffix(1);
-                        }
-                        auto r = std::from_chars(v.data(), v.data() + v.size(), n);
-                        if (v.empty() || r.ec != std::errc() || r.ptr != v.data() + v.size()) {
-                            why = "a Content-Length that does not read";
-                            return -1;
-                        }
-                        have = true;
-                    }
-                }
-                if (e == std::string_view::npos) {
-                    break;
-                }
-                at = e + 2;
-            }
-            if (!have) {
-                why = "a message without Content-Length";
-                return -1;
-            }
-            if (n > max) {
-                why = "a message past max_message";
-                return -1;
-            }
-            size_t body = head + 4;
-            if (b.size() - body < n) {
-                return 0;
-            }
-            from = body;
-            length = n;
-            used = body + n;
-            return 1;
-        }
+        // The limits hold however the bytes came: a line's LF past `max`
+        // and a head past 64 KiB are refused when they are found in one
+        // piece too. `scanned` is how many bytes at the front a call before
+        // searched for the end without finding it (a stream's buffer that
+        // grew since): the search goes on from there, so a long message is
+        // searched once, not once a read; the call sets it to what it
+        // searched. With `bodies`, a head whole before its body is 2, with
+        // where the body starts and its length (a stream reads the body
+        // into a string of its own)
+        SGCL_API int rpc_frame(std::string_view b, framing f, size_t max, size_t& from, size_t& length, size_t& used, const char*& why, size_t& scanned,
+                             bool bodies = false) noexcept;
 
-        // A byte stream cut by the framing
-        class RpcStreamLink final : public RpcLink {
+        SGCL_API int rpc_frame(std::string_view b, framing f, size_t max, size_t& from, size_t& length, size_t& used, const char*& why) noexcept;
+
+        // A stream link's bytes not framed yet (RpcStreamLink::_buf), in
+        // counted plain memory (src/core/detail/counted_memory.h, DESIGN
+        // 1399, 1402): the link's alone, grown by doubling and given back by
+        // the link itself, and counted by the collector's wake rule while
+        // the link holds them, so that links let go of with their bytes
+        // bring their cycle. The growth and the release lie in the library
+        // (peer.cpp), where the counted allocator is
+        class RpcStreamBuffer {
+        public:
+            RpcStreamBuffer() noexcept = default;
+            RpcStreamBuffer(const RpcStreamBuffer&) = delete;
+            RpcStreamBuffer& operator=(const RpcStreamBuffer&) = delete;
+
+            ~RpcStreamBuffer() {
+                let_go();
+            }
+
+            char* data() noexcept {
+                return _data;
+            }
+
+            size_t size() const noexcept {
+                return _size;
+            }
+
+            // The bytes the block holds room for (0 without a block)
+            size_t capacity() const noexcept {
+                return _capacity;
+            }
+
+            // The first n bytes kept (n <= size())
+            void truncate(size_t n) noexcept {
+                _size = n;
+            }
+
+            // n bytes at the end, the block grown to hold them: twice its
+            // room, or what they need
+            SGCL_API void append(const char* p, size_t n) noexcept;
+
+            // The room past the bytes held given back: a block of their
+            // size, none when there are none
+            SGCL_API void shrink() noexcept;
+
+            // Emptied and the block given back (in the library: rare, at a
+            // large message's end and at the reading's end)
+            SGCL_API void let_go() noexcept;
+
+        private:
+            char* _data = nullptr;
+            size_t _size = 0;
+            size_t _capacity = 0;
+        };
+
+        // A byte stream cut by the framing. Its vtable and typeinfo are the
+        // library's, visible (SGCL_TYPE_VISIBLE): peer::connect makes one in
+        // the program's code, and a hidden type's vtable would be missing
+        // from the shared library's exports (DESIGN 931)
+        class SGCL_TYPE_VISIBLE RpcStreamLink final : public RpcLink {
         public:
             RpcStreamLink(const net::connection& c, framing f, size_t max) noexcept
             : _c(c), _framing(f), _max(max) {
             }
 
-            async::task<expected<optional<string>, io::error>> read() noexcept override {
-                for (;;) {
-                    size_t from = 0, length = 0, used = 0;
-                    const char* why = nullptr;
-                    int f = rpc_frame(std::string_view(_buf).substr(_at), _framing, _max, from, length, used, why);
-                    if (f < 0) {
-                        co_return unexpected(rpc_error(errc::malformed, "jsonrpc", string(why)));
-                    }
-                    if (f > 0) {
-                        string text(std::string_view(_buf).substr(_at + from, length));
-                        _at += used;
-                        if (text.empty()) {
-                            continue;   // an empty line between messages
-                        }
-                        co_return optional<string>(std::move(text));
-                    }
-                    if (_at) {
-                        _buf.erase(0, _at);
-                        _at = 0;
-                    }
-                    auto r = co_await _c.async_read(slice<byte>(_block->data(), _block->size()));
-                    if (!r) {
-                        if (r.error().code() == io::errc::closed || r.error().code() == io::errc::unexpected_eof) {
-                            co_return optional<string>();
-                        }
-                        co_return unexpected(r.error());
-                    }
-                    if (*r == 0) {
-                        co_return optional<string>();
-                    }
-                    _buf.append(reinterpret_cast<const char*>(_block->data()), *r);
-                }
-            }
+            // A message: cut from the bytes buffered (a line, or a head with
+            // its body), the search for its end going on where the last read
+            // left it; a Content-Length body that has not come whole is
+            // read into a string of its own, grown as its bytes come
+            // (IngressString), never gathered in the buffer and copied out.
+            // The buffer's room past 64 KiB is given back once it is read
+            // out (DESIGN 561): a link keeps 64 KiB between messages,
+            // whatever the largest was; the read's end (the stream's, an
+            // error, a message refused) gives all of it back (DESIGN 1388).
+            // The connection is read the
+            // frameless way (ConnImpl::try_read, its readiness awaited in
+            // this frame): no coroutine frame a read over a socket, however
+            // the peer cuts the bytes; the waiting way (async_read) only
+            // over a transport that cannot be tried (DESIGN 756)
+            SGCL_API async::task<expected<optional<string>, io::error>> read() noexcept override;
 
-            async::task<expected<void, io::error>> write(string text) noexcept override {
-                std::string out;
-                if (_framing == framing::content_length) {
-                    out = "Content-Length: " + std::to_string(text.size()) + "\r\n\r\n";
-                    out.append(text.view());
-                } else {
-                    out.reserve(text.size() + 1);
-                    out.append(text.view());
-                    out += '\n';
-                }
-                auto guard = co_await _write_lock.scoped_lock();
-                auto w = co_await _c.async_write(slice<const byte>(reinterpret_cast<const byte*>(out.data()), out.size()));
-                if (!w) {
-                    co_return unexpected(w.error());
-                }
-                co_return expected<void, io::error>();
-            }
+            // A message past WriteWhole bytes is written as it is (its head,
+            // the text, its LF: two writes), not copied behind its head
+            static constexpr size_t WriteWhole = size_t(64) << 10;
 
-            expected<void, io::error> close() noexcept override {
-                return _c.close();
-            }
+            SGCL_API async::task<expected<void, io::error>> write(string text) noexcept override;
+
+            SGCL_API expected<void, io::error> close() noexcept override;
 
         private:
+            // `used` bytes at the buffer's front taken; the search begins anew
+            SGCL_API void _consumed(size_t used) noexcept;
+
+            // The read's end: the buffer emptied and its room given back
+            SGCL_API void _let_go() noexcept;
+
+            // A body of `length` bytes whose first ones (`have`) are at the
+            // buffer's end: the rest read into the message's own string,
+            // bytes past the body kept in the buffer for the next message
+            SGCL_API async::task<expected<optional<string>, io::error>> _read_body(std::string_view have, size_t length) noexcept;
+
             net::connection _c;
             framing _framing;
             size_t _max;
-            std::string _buf;
+            // plain: counted (DESIGN 1402): the stream's bytes not yet
+            // framed, one message at most (_max, 64 MiB by default) and a
+            // read's block (16 KiB) past it, before any authentication;
+            // back to BufferKeep (64 KB) after a large one, given back whole
+            // at every end of read() (the stream's, an error, a message
+            // refused). A link the program let go of while the other side
+            // sends keeps its bytes to the sweep, counted by the collector's
+            // trigger meanwhile (uncounted, 100 links each left inside a
+            // message of 1 MiB held 44.7 MB for one cycle: probe 1385);
+            // JsonRpcDroppedPlain.ALinkEndedInsideAMessageLeavesNoPlainMemory,
+            // ALinkInsideAMessageHoldsNoPlainMemory
+            RpcStreamBuffer _buf;
             size_t _at = 0;
+            size_t _scanned = 0;   // the bytes from _at searched for a message's end without finding it
+            sgcl::detail::IngressString _body;   // a Content-Length body read past the buffer
             tracked_ptr<array<std::byte, 16384>> _block = make_tracked<array<std::byte, 16384>>();
             async::mutex _write_lock;
         };
 
-        // A WebSocket: a message of text a JSON-RPC message
-        class RpcWsLink final : public RpcLink {
+        // A WebSocket: a message of text a JSON-RPC message. Its vtable and
+        // typeinfo are the library's, visible (SGCL_TYPE_VISIBLE):
+        // peer::connect makes one in the program's code, and a hidden type's
+        // vtable would be missing from the shared library's exports (DESIGN 931)
+        class SGCL_TYPE_VISIBLE RpcWsLink final : public RpcLink {
         public:
             explicit RpcWsLink(const http::websocket& ws) noexcept
             : _ws(ws) {
             }
 
-            async::task<expected<optional<string>, io::error>> read() noexcept override {
-                auto m = co_await _ws.async_receive();
-                if (!m) {
-                    if (m.error().code() == io::errc::closed || m.error().code() == io::errc::unexpected_eof) {
-                        co_return optional<string>();
-                    }
-                    co_return unexpected(m.error());
-                }
-                co_return optional<string>(m->text());
-            }
+            SGCL_API async::task<expected<optional<string>, io::error>> read() noexcept override;
 
-            async::task<expected<void, io::error>> write(string text) noexcept override {
-                co_return co_await _ws.async_send(text);
-            }
+            SGCL_API async::task<expected<void, io::error>> write(string text) noexcept override;
 
-            expected<void, io::error> close() noexcept override {
-                async::go(_close(_ws));   // the close handshake by a task: this may run on a worker, which must not wait
-                return {};
-            }
+            SGCL_API expected<void, io::error> close() noexcept override;
 
         private:
-            static async::task<> _close(http::websocket ws) noexcept {
-                (void)co_await ws.async_close();
-            }
+            SGCL_API static async::task<> _close(http::websocket ws) noexcept;
 
             http::websocket _ws;
         };
@@ -262,204 +241,50 @@ namespace sgcl::net::jsonrpc {
             json response;
         };
 
-        struct RpcPeerState {
-            tracked_ptr<RpcLink> link;
-            tracked_ptr<RpcMethodsState> methods;
-            string cancel_method;
-            std::mutex lock;
-            int64_t next_id = 0;
-            map<int64_t, tracked_ptr<RpcPending>> pending;
-            map<string, async::stop_source> running;   // the requests that came in, by their id's JSON: their cancellation
-            optional<io::error> end;
-            std::atomic<bool> closed = {false};
-            async::promise<bool> ended;
-        };
+        struct RpcPeerState;   // src/net/jsonrpc/peer_state.h (the library's alone)
 
-        inline io::error rpc_ended(RpcPeerState& s) {
-            std::lock_guard g(s.lock);
-            return s.end ? *s.end : io::error(io::errc::closed, "jsonrpc", string());
-        }
+        SGCL_API io::error rpc_ended(RpcPeerState& s);
 
-        inline void rpc_end(RpcPeerState& s, const io::error& e) {
-            map<int64_t, tracked_ptr<RpcPending>> pending;
-            map<string, async::stop_source> running;
-            {
-                std::lock_guard g(s.lock);
-                if (!s.end) {
-                    s.end = e;
-                }
-                pending = std::move(s.pending);
-                s.pending = map<int64_t, tracked_ptr<RpcPending>>();
-                running = std::move(s.running);
-                s.running = map<string, async::stop_source>();
-            }
-            if (s.closed.exchange(true)) {
-                return;
-            }
-            for (auto& [id, p] : pending) {
-                p->done.set_value(false);
-            }
-            for (auto& [id, stop] : running) {
-                stop.request_stop();
-            }
-            (void)s.link->close();
-            s.ended.set_value(true);
-        }
+        SGCL_API void rpc_end(RpcPeerState& s, const io::error& e);
+
+        // An error without an id (§5: a request the other side could not
+        // read, or a batch it refused whole, past its limit of a batch): the
+        // calls of the batch awaited given it when one batch alone is
+        // awaited; with more, which one it answers cannot be told, and their
+        // timeouts end them
+        SGCL_API void rpc_batch_refused(RpcPeerState& s, const json& msg);
 
         // A response that came: to the call of its id
-        inline void rpc_response_in(RpcPeerState& s, const json& msg) {
-            auto id = msg["id"].as_int();
-            if (!id) {
-                return;   // an id this side never sends: not ours
-            }
-            tracked_ptr<RpcPending> p;
-            {
-                std::lock_guard g(s.lock);
-                auto it = s.pending.find(*id);
-                if (it != s.pending.end()) {
-                    p = it->second;
-                    s.pending.erase(it);
-                }
-            }
-            if (p) {
-                p->response = msg;
-                p->done.set_value(true);
-            }
-        }
+        SGCL_API void rpc_response_in(RpcPeerState& s, const json& msg);
 
         // A request that came: dispatched under a stop source of its own,
         // its response written when there is one
-        inline async::task<> rpc_serve_one(tracked_ptr<RpcPeerState> s, json msg) noexcept {
-            async::stop_source stop;
-            string key;
-            bool has_id = msg.is_object() && msg.contains(string("id"));
-            if (has_id) {
-                key = msg["id"].to_string();
-                std::lock_guard g(s->lock);
-                s->running[key] = stop;
-            }
-            auto r = co_await rpc_dispatch(s->methods, msg, stop.token());
-            if (has_id) {
-                std::lock_guard g(s->lock);
-                s->running.erase(key);
-            }
-            if (r) {
-                (void)co_await s->link->write(r->to_string());
-            }
-        }
+        SGCL_API async::task<> rpc_serve_one(tracked_ptr<RpcPeerState> s, json msg) noexcept;
 
-        inline async::task<> rpc_serve_batch(tracked_ptr<RpcPeerState> s, string text) noexcept {
-            auto r = co_await rpc_handle_text(s->methods, std::move(text), async::stop_token());
-            if (r) {
-                (void)co_await s->link->write(*r);
-            }
-        }
+        SGCL_API async::task<> rpc_serve_batch(tracked_ptr<RpcPeerState> s, string text) noexcept;
 
         // The cancel notification of a request that came: its stop requested
-        inline bool rpc_cancel_in(RpcPeerState& s, const json& msg) {
-            if (s.cancel_method.empty() || !msg.is_object() || msg.contains(string("id")) || msg["method"].as_string(string()) != s.cancel_method) {
-                return false;
-            }
-            string key = msg["params"]["id"].to_string();
-            async::stop_source stop;
-            bool found = false;
-            {
-                std::lock_guard g(s.lock);
-                auto it = s.running.find(key);
-                if (it != s.running.end()) {
-                    stop = it->second;
-                    found = true;
-                }
-            }
-            if (found) {
-                stop.request_stop();
-            }
-            return true;
-        }
+        SGCL_API bool rpc_cancel_in(RpcPeerState& s, const json& msg);
+
+        // The answer to a request (or each call of a batch) past
+        // max_in_flight: -32000 "Server busy" (a server error, §5.1) with its
+        // id; none for a notification
+        SGCL_API optional<string> rpc_busy(const json& msg);
 
         // The reader: each message a response to a call of this side, or a
-        // request (a batch) to serve in a task of its own
-        inline async::task<> rpc_read_loop(tracked_ptr<RpcPeerState> s) noexcept {
-            io::error end(io::errc::closed, "jsonrpc", string());
-            for (;;) {
-                auto text = co_await s->link->read();
-                if (!text) {
-                    end = text.error();
-                    break;
-                }
-                if (!*text) {
-                    break;
-                }
-                auto msg = json::parse(**text);
-                if (!msg) {
-                    // a message that is no JSON: the specification's parse error, the connection goes on
-                    (void)co_await s->link->write(rpc_response_error(json(nullptr), error(errc::parse_error, string("Parse error"))).to_string());
-                    continue;
-                }
-                if (msg->is_array()) {
-                    bool responses = !msg->empty() && (*msg)[0].is_object() && !(*msg)[0].contains(string("method"));
-                    if (responses) {
-                        for (auto& e : msg->elements()) {
-                            rpc_response_in(*s, e);
-                        }
-                    } else {
-                        async::go(rpc_serve_batch(s, std::move(**text)));
-                    }
-                    continue;
-                }
-                if (msg->is_object() && !msg->contains(string("method")) && (msg->contains(string("result")) || msg->contains(string("error")))) {
-                    rpc_response_in(*s, *msg);
-                    continue;
-                }
-                if (rpc_cancel_in(*s, *msg)) {
-                    continue;
-                }
-                {
-                    // a method that answers at once runs here, its answer written in turn; one that waits
-                    // (add_task) in a task of its own
-                    RpcCall c = rpc_check(*s->methods, *msg);
-                    if (c.done) {
-                        if (c.answer) {
-                            (void)co_await s->link->write(c.answer->to_string());
-                        }
-                        continue;
-                    }
-                }
-                async::go(rpc_serve_one(s, std::move(*msg)));
-            }
-            rpc_end(*s, end);
-        }
+        // request (a batch) to serve in a task of its own. A request to a
+        // method that waits takes a place of max_in_flight first (a batch
+        // one place); past it, it is answered "Server busy" at once and not
+        // served (a notification dropped). The reader never waits for a
+        // place: what comes next may be the response one of the tasks here
+        // waits for (a method that calls the other side back, as LSP's
+        // servers do)
+        SGCL_API async::task<> rpc_read_loop(tracked_ptr<RpcPeerState> s) noexcept;
 
-        inline json rpc_request(int64_t id, const string& method, const json& params, bool notification) {
-            json r = json::object({{string("jsonrpc"), json("2.0")}, {string("method"), json(method)}});
-            if (!params.is_null()) {
-                r = r.set(string("params"), params);
-            }
-            if (!notification) {
-                r = r.set(string("id"), json(id));
-            }
-            return r;
-        }
+        SGCL_API json rpc_request(int64_t id, const string& method, const json& params, bool notification);
 
         // A response's outcome: its result, or its error object as an error
-        inline expected<json, io::error> rpc_outcome(const json& response, const string& method) {
-            if (response.contains(string("error"))) {
-                const json& e = response["error"];
-                auto code = e["code"].as_int();
-                if (!e.is_object() || !code || !e["message"].is_string()) {
-                    return unexpected(rpc_error(errc::malformed, string::concat("jsonrpc ", method), string("an error object that does not read")));
-                }
-                error err(int(*code), *e["message"].as_string());
-                if (e.contains(string("data"))) {
-                    err.data = e["data"];
-                }
-                return unexpected(rpc_error(err, string::concat("jsonrpc ", method)));
-            }
-            if (!response.contains(string("result"))) {
-                return unexpected(rpc_error(errc::malformed, string::concat("jsonrpc ", method), string("a response without result or error")));
-            }
-            return response["result"];
-        }
+        SGCL_API expected<json, io::error> rpc_outcome(const json& response, const string& method);
     }
 
     // A connection of JSON-RPC 2.0 over a byte stream or a WebSocket, both
@@ -470,15 +295,22 @@ namespace sgcl::net::jsonrpc {
     //
     //     auto p = net::jsonrpc::peer::connect(c, {.framing = net::jsonrpc::framing::content_length});
     //     auto r = p.call("initialize", json::object({{"processId", json(nullptr)}}));
-    class peer {
+    class peer
+    : public mixin::jsonrpc_caller<peer> {
     public:
+        using families = sgcl::families<net::family::jsonrpc_caller>;
+
         struct options {
             jsonrpc::framing framing = jsonrpc::framing::content_length;   // over a stream
             jsonrpc::methods methods;                                       // what the other side may call; an empty table by default
             string cancel_method = string("$/cancelRequest");               // sent with {"id"} when a call is cancelled; empty: none
             size_t max_message = size_t(64) << 20;                          // a message past it ends the connection
+            size_t max_in_flight = 64;                                      // the other side's requests to methods that wait served at once (a batch one); past it "Server busy" (-32000); zero: no limit
+            function<void(const string&)> on_error;                         // a method's exception (the request answered -32603); a line on stderr by default
         };
 
+        // No peer: operator bool is false, == compares; every other
+        // operation on it throws std::logic_error (DESIGN 777, 782)
         peer() noexcept = default;
 
         // JSON-RPC over the connection, framed as the options say: read from
@@ -488,7 +320,7 @@ namespace sgcl::net::jsonrpc {
         }
 
         static peer connect(const net::connection& c, const options& o) {
-            return _start(make_tracked<detail::RpcStreamLink>(c, o.framing, o.max_message), o);
+            return _start(make_tracked<detail::RpcStreamLink>(io::detail::checked(c), o.framing, o.max_message), o);   // an empty connection: the logic_error at the call (DESIGN 782)
         }
 
         // JSON-RPC over the WebSocket: a message of text each
@@ -509,18 +341,15 @@ namespace sgcl::net::jsonrpc {
             return async_call(method, params, o).wait();
         }
 
-        async::task<expected<json, io::error>> async_call(string method, json params = json(), call_options o = {}) const noexcept {
-            return _co_call(_s, std::move(method), std::move(params), std::move(o));
+        async::task<expected<json, io::error>> async_call(string method, json params = json(), call_options o = {}) const {
+            return _co_call(_state(), std::move(method), std::move(params), std::move(o));
         }
 
         // A notification: written, nothing answered
-        // `notify(...)` on this thread, `co_await async_notify(...)` in a task
-        expected<void, io::error> notify(const string& method, const json& params = json()) const {
-            return async_notify(method, params).wait();
-        }
-
-        async::task<expected<void, io::error>> async_notify(string method, json params = json()) const noexcept {
-            return _co_notify(_s, std::move(method), std::move(params));
+        // `notify(...)` on this thread (from mixin::jsonrpc_caller), `co_await
+        // async_notify(...)` in a task
+        async::task<expected<void, io::error>> async_notify(string method, json params = json()) const {
+            return _co_notify(_state(), std::move(method), std::move(params));
         }
 
         // A batch (§6): its calls' outcomes in the order of the calls (the
@@ -531,8 +360,8 @@ namespace sgcl::net::jsonrpc {
             return async_batch(entries, o).wait();
         }
 
-        async::task<expected<vector<expected<json, io::error>>, io::error>> async_batch(vector<batch_entry> entries, call_options o = {}) const noexcept {
-            return _co_batch(_s, std::move(entries), std::move(o));
+        async::task<expected<vector<expected<json, io::error>>, io::error>> async_batch(vector<batch_entry> entries, call_options o = {}) const {
+            return _co_batch(_state(), std::move(entries), std::move(o));
         }
 
         // Until the connection ends: the error that ended it, nothing for a
@@ -542,16 +371,13 @@ namespace sgcl::net::jsonrpc {
             return async_wait().wait();
         }
 
-        async::task<expected<void, io::error>> async_wait() const noexcept {
-            return _co_wait(_s);
+        async::task<expected<void, io::error>> async_wait() const {
+            return _co_wait(_state());
         }
 
         // The connection closed: the calls waiting fail, the requests running
         // are stopped
-        expected<void, io::error> close() const noexcept {
-            detail::rpc_end(*_s, io::error(io::errc::closed, "jsonrpc", string()));
-            return {};
-        }
+        SGCL_API expected<void, io::error> close() const;
 
         explicit operator bool() const noexcept {
             return bool(_s);
@@ -566,135 +392,52 @@ namespace sgcl::net::jsonrpc {
         : _s(std::move(s)) {
         }
 
-        static peer _start(tracked_ptr<detail::RpcLink> link, const options& o) {
-            tracked_ptr s = make_tracked<detail::RpcPeerState>();
-            s->link = std::move(link);
-            s->methods = detail::RpcMethodsAccess::state(o.methods);
-            s->cancel_method = o.cancel_method;
-            async::go(detail::rpc_read_loop(s));
-            return peer(s);
+        // The state, or std::logic_error for an empty handle (DESIGN 777, 782)
+        const tracked_ptr<detail::RpcPeerState>& _state() const {
+            return io::detail::held(_s, "net::jsonrpc::peer");
         }
 
-        static async::task<expected<json, io::error>> _co_call(tracked_ptr<detail::RpcPeerState> s, string method, json params, call_options o) noexcept {
-            using namespace detail;
-            tracked_ptr p = make_tracked<RpcPending>();
-            int64_t id;
-            {
-                std::lock_guard g(s->lock);
-                if (s->end) {
-                    co_return unexpected(*s->end);
-                }
-                id = ++s->next_id;
-                s->pending[id] = p;
-            }
-            if (auto w = co_await s->link->write(rpc_request(id, method, params, false).to_string()); !w) {
-                rpc_end(*s, w.error());
-                co_return unexpected(w.error());
-            }
-            bool late = false, cancelled = false;
-            auto stop = o.stop;
-            bool can_stop = stop.stop_possible();   // an empty token has no case to wait on
-            if (o.timeout > duration::zero() && can_stop) {
-                co_await async::select(p->done.on_done([] {}), async::timeout(o.timeout, [&] { late = true; }), stop.on_stop([&] { cancelled = true; }));
-            } else if (o.timeout > duration::zero()) {
-                co_await async::select(p->done.on_done([] {}), async::timeout(o.timeout, [&] { late = true; }));
-            } else if (can_stop) {
-                co_await async::select(p->done.on_done([] {}), stop.on_stop([&] { cancelled = true; }));
-            } else {
-                (void)co_await p->done;
-            }
-            if ((late || cancelled) && !p->done.done()) {
-                {
-                    std::lock_guard g(s->lock);
-                    s->pending.erase(id);
-                }
-                if (cancelled && !s->cancel_method.empty()) {
-                    (void)co_await s->link->write(rpc_request(0, s->cancel_method, json::object({{string("id"), json(id)}}), true).to_string());
-                }
-                co_return unexpected(io::error(error_code(cancelled ? ECANCELED : ETIMEDOUT, std::system_category()), string::concat("jsonrpc ", method), string()));
-            }
-            if (!p->done.result()) {
-                co_return unexpected(rpc_ended(*s));
-            }
-            co_return rpc_outcome(p->response, method);
+        SGCL_API static peer _start(tracked_ptr<detail::RpcLink> link, const options& o);
+
+        SGCL_API static async::task<expected<json, io::error>> _co_call(tracked_ptr<detail::RpcPeerState> s, string method, json params, call_options o) noexcept;
+
+        SGCL_API static async::task<expected<void, io::error>> _co_notify(tracked_ptr<detail::RpcPeerState> s, string method, json params) noexcept;
+
+        SGCL_API static async::task<expected<vector<expected<json, io::error>>, io::error>> _co_batch(tracked_ptr<detail::RpcPeerState> s, vector<batch_entry> entries,
+                                                                                              call_options o) noexcept;
+
+        SGCL_API static async::task<expected<void, io::error>> _co_wait(tracked_ptr<detail::RpcPeerState> s) noexcept;
+
+        // The handle's word, for the atomics (core/detail/handle_word.h)
+        friend struct sgcl::detail::HandleWord;
+
+        SGCL_INLINE_HOT peer(sgcl::detail::FromWord, const tracked_ptr<detail::RpcPeerState>& w) noexcept
+        : _s(w) {
         }
 
-        static async::task<expected<void, io::error>> _co_notify(tracked_ptr<detail::RpcPeerState> s, string method, json params) noexcept {
-            if (s->closed.load()) {
-                co_return unexpected(detail::rpc_ended(*s));
-            }
-            co_return co_await s->link->write(detail::rpc_request(0, method, params, true).to_string());
+        SGCL_INLINE_HOT tracked_ptr<detail::RpcPeerState>& _handle_word() noexcept {
+            return _s;
         }
 
-        static async::task<expected<vector<expected<json, io::error>>, io::error>> _co_batch(tracked_ptr<detail::RpcPeerState> s, vector<batch_entry> entries,
-                                                                                              call_options o) noexcept {
-            using namespace detail;
-            vector<int64_t> ids;
-            vector<tracked_ptr<RpcPending>> waits;
-            json all = json::array({});
-            {
-                std::lock_guard g(s->lock);
-                if (s->end) {
-                    co_return unexpected(*s->end);
-                }
-                for (auto& e : entries) {
-                    int64_t id = 0;
-                    if (!e.notification) {
-                        id = ++s->next_id;
-                        tracked_ptr p = make_tracked<RpcPending>();
-                        s->pending[id] = p;
-                        waits.push_back(p);
-                    }
-                    ids.push_back(id);
-                    all = all.push_back(rpc_request(id, e.method, e.params, e.notification));
-                }
-            }
-            if (entries.empty()) {
-                co_return vector<expected<json, io::error>>();
-            }
-            if (auto w = co_await s->link->write(all.to_string()); !w) {
-                rpc_end(*s, w.error());
-                co_return unexpected(w.error());
-            }
-            time_point deadline = o.timeout > duration::zero() ? sgcl::clock::now() + o.timeout : time_point();
-            for (auto& p : waits) {
-                bool late = false;
-                if (deadline != time_point()) {
-                    co_await async::select(p->done.on_done([] {}), async::timeout(deadline - sgcl::clock::now(), [&] { late = true; }));
-                } else {
-                    (void)co_await p->done;
-                }
-                if (late && !p->done.done()) {
-                    std::lock_guard g(s->lock);
-                    for (int64_t id : ids) {
-                        s->pending.erase(id);
-                    }
-                    co_return unexpected(io::error(error_code(ETIMEDOUT, std::system_category()), "jsonrpc batch", string()));
-                }
-                if (!p->done.result()) {
-                    co_return unexpected(rpc_ended(*s));
-                }
-            }
-            vector<expected<json, io::error>> out;
-            size_t k = 0;
-            for (size_t i = 0; i < entries.size(); ++i) {
-                if (entries[i].notification) {
-                    continue;
-                }
-                out.push_back(rpc_outcome(waits[k++]->response, entries[i].method));
-            }
-            co_return out;
-        }
-
-        static async::task<expected<void, io::error>> _co_wait(tracked_ptr<detail::RpcPeerState> s) noexcept {
-            (void)co_await s->ended;
-            auto e = detail::rpc_ended(*s);
-            if (e.code() == io::errc::closed) {
-                co_return expected<void, io::error>();
-            }
-            co_return unexpected(e);
+        SGCL_INLINE_HOT const tracked_ptr<detail::RpcPeerState>& _handle_word() const noexcept {
+            return _s;
         }
 
         tracked_ptr<detail::RpcPeerState> _s;
     };
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::net::jsonrpc::call_options) == 16);
+    static_assert(alignof(sgcl::net::jsonrpc::call_options) == 8);
+    static_assert(sizeof(sgcl::net::jsonrpc::batch_entry) == 40);
+    static_assert(alignof(sgcl::net::jsonrpc::batch_entry) == 8);
+    static_assert(sizeof(sgcl::net::jsonrpc::peer) == 8);
+    static_assert(alignof(sgcl::net::jsonrpc::peer) == 8);
+    static_assert(sizeof(sgcl::net::jsonrpc::peer::options) == 72);
+    static_assert(alignof(sgcl::net::jsonrpc::peer::options) == 8);
+}
+#endif
+// ABI layout end

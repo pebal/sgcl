@@ -3,11 +3,15 @@
 # sgcl::encoding::email::part::param
 
 ```cpp
-string param(const string& name) const;
+string param(string_view name) const;                              // (1)
+string param(std::same_as<std::nullptr_t> auto) const = delete;    // (2)
 ```
 
 A parameter of Content-Type by its name (its case aside), decoded: a quoted string's escapes taken, RFC 2231's
 continuations joined and their charset converted, an encoded word in a quoted value decoded.
+
+2. Deleted: `nullptr` does not compile, which would otherwise reach the key's view: the keys are text, and a null
+   pointer is none.
 
 ## Parameters
 
@@ -28,8 +32,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

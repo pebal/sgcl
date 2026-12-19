@@ -6,7 +6,7 @@
 level correction() const noexcept;
 ```
 
-The level of error correction written into the symbol: the one asked, or a higher one where the options let [encode](encode.md) raise it at no cost in size (`boost_level`).
+The level of error correction written into the symbol: the one asked, or a higher one where the options let [encode](encode.md) raise it at no cost in size (`boost_level`); of a symbol read, the one its format information names.
 
 ## Parameters
 
@@ -27,8 +27,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

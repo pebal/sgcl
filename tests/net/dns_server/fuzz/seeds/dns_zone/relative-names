@@ -1,0 +1,21 @@
+$ORIGIN fuzz.test.
+$TTL 300
+@          SOA       ns1 hostmaster 1 3600 600 86400 300
+           NS        ns1
+           NS        ns.other.
+           MX        10 @
+mail       A         192.0.2.2
+www        CNAME     mail
+mail       AAAA      2001:db8::2
+www2       CNAME     other.example.
+a\.b       A         192.0.2.3
+a\.b       NSEC      www A NSEC
+\@         A         192.0.2.4
+\$x        A         192.0.2.5
+\000.sub   A         192.0.2.6
+_sip._tcp  SRV       10 60 5060 mail.fuzz.test.
+gw         IPSECKEY  10 3 2 gw.fuzz.test. AQNRU3mG7TVTO2BkR47usntb102uFJtugbo6BSGvgqt4AQ==
+up         NS        ns1.Fuzz.Test.
+$ORIGIN sub.fuzz.test.
+x          RRSIG     A 8 3 300 20261201000000 20261101000000 1 sub.fuzz.test. AQNRU3mG7TVTO2BkR47usntb102uFJtugbo6BSGvgqt4AQ==
+           PTR       @

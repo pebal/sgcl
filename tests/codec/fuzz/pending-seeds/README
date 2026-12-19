@@ -1,0 +1,3 @@
+Inputs of the fuzzing that pass their harness's memory bound only when the owner decides the fix (DESIGN 562, 566).
+The fix moves each into ../seeds/<harness>/; replay one with
+tests/fuzz/memory_replay.sh tests/codec/fuzz/<harness>_fuzz.cpp tests/codec/fuzz/pending-seeds/<harness>/

@@ -3,8 +3,8 @@
 # sgcl::crypto::hkdf\<H\>::derive
 
 ```cpp
-static secret_bytes derive(const slice<const byte>& salt, const slice<const byte>& ikm,
-                           const slice<const byte>& info, size_t n);
+static secret_bytes derive(span<const byte> salt, span<const byte> ikm,
+                           span<const byte> info, size_t n);
 ```
 
 [extract](extract.md) and [expand](expand.md) in one: `n` bytes from the input keying material `ikm` under `salt`,
@@ -35,16 +35,18 @@ Linear in the lengths of `salt` and `ikm`, and in `n`.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     // RFC 5869, test case 3: no salt, no info
     vector<byte> ikm(22, byte(0x0b));
-    println(encoding::hex::encode(crypto::hkdf_sha256::derive("", ikm, "", 42)));
+    println(encoding::hex::encode(
+        crypto::hkdf_sha256::derive({}, ikm, {}, 42)
+            .as_span()));
 }
 ```
 

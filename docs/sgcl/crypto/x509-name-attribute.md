@@ -3,7 +3,7 @@
 # sgcl::crypto::x509::name::attribute
 
 ```cpp
-#include "sgcl/crypto/x509.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/x509.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::x509 {
     class name {
@@ -17,7 +17,7 @@ namespace sgcl::crypto::x509 {
 }
 ```
 
-**Requires [rooted](../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::crypto::x509::name::attribute` is one attribute of a distinguished [name](x509-name/README.md): its type as a dotted
 OID (`"2.5.4.3"` for CN) and its value, as text when it is one of the six string types of RFC 5280, else `#` and the
@@ -34,8 +34,8 @@ hex of its DER (RFC 4514 §2.4).
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

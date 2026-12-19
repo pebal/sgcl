@@ -29,14 +29,14 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    crypto::hmac<crypto::sha384> mac("Jefe");
+    crypto::hmac<crypto::sha384> mac(crypto::secret_text("Jefe").as_span());
     mac.update("an earlier message");
     mac.reset();
     mac.update("what do ya want for nothing?");  // RFC 4231, test case 2

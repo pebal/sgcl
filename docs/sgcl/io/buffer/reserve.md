@@ -25,12 +25,14 @@ Linear in the bytes held when the memory grows; constant otherwise.
 
 ## Exceptions
 
-`length_error` when `n` passes the largest size of a vector. The buffer is as it was.
+`length_error` when the room would pass the largest size of a vector (`PTRDIFF_MAX` bytes): `n` together with the
+consumed front the buffer still keeps before the first byte not yet read, so after reads a count a little below that
+size is refused too. The buffer is as it was.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

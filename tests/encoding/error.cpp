@@ -5,7 +5,7 @@
 //------------------------------------------------------------------------------
 // encoding::error: the code and its category, the message, and the line
 // and the column counted after the fact from the offset.
-#include "common.h"
+#include <tests/encoding/common.h>
 
 using namespace sgcl::encoding;
 

@@ -18,19 +18,29 @@
 // pointer are the SDK's incomplete types, and the program's own
 // layouts are cast to them (MemoryInfo; a long long for LARGE_INTEGER). The constants are copies.
 // tests/io/mapping.cpp holds them against windows.h (static_assert of the
-// constants and the layout) on Windows. Written 2026-09-29 against the
+// constants and the layout) on Windows, and tests/io/win_declarations_first.cpp
+// and win_declarations_after.cpp every function's type, the aliases and the
+// layout with windows.h before and after this header (DESIGN 1231; written
+// on macOS, UNTESTED until the Windows machine). Written 2026-09-29 against the
 // Windows 10 SDK's memoryapi.h, fileapi.h, handleapi.h and errhandlingapi.h;
 // compiled and tested on the Windows machine of the platform matrix.
 struct _SECURITY_ATTRIBUTES;
 struct _MEMORY_BASIC_INFORMATION;
 union _LARGE_INTEGER;
 
-namespace sgcl::io::detail::win {
+namespace sgcl::inline v1::io::detail::win {
     using Handle = void*;
     using Dword = unsigned long;
     using Bool = int;
     using Size = decltype(sizeof(0));
+    // FARPROC (minwindef.h): INT_PTR (WINAPI*)(), what GetProcAddress returns
+#if defined(_WIN64)
+    using FarProc = long long(__stdcall*)();
+#else
+    using FarProc = int(__stdcall*)();
+#endif
 
+    // lint-rules-grep: ok the SDK's own declarations under its names, one entity with windows.h's (MSVC has no asm label; DESIGN 1231)
     extern "C" {
         __declspec(dllimport) Handle __stdcall CreateFileW(const wchar_t* name, Dword access, Dword share, ::_SECURITY_ATTRIBUTES* security, Dword disposition, Dword flags, Handle tmpl);
         __declspec(dllimport) Bool __stdcall GetFileSizeEx(Handle file, ::_LARGE_INTEGER* size);   // LARGE_INTEGER: a long long (its QuadPart) in its layout

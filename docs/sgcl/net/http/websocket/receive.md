@@ -3,8 +3,8 @@
 # sgcl::net::http::websocket::receive, async_receive
 
 ```cpp
-expected<message, io::error> receive() const;                                // (1)
-async::task<expected<message, io::error>> async_receive() const noexcept;    // (2)
+expected<message, io::error> receive() const;                       // (1)
+async::task<expected<message, io::error>> async_receive() const;    // (2)
 ```
 
 The next [message](../websocket-message.md): its frames read and put together, a text message checked to be UTF-8
@@ -28,7 +28,8 @@ None.
 The message; or the [io::error](../../../io/error/README.md): `net::errc::websocket_closed` for the peer's close (its
 code in [close_status](close_status.md)), `net::errc::websocket_protocol` for a frame that breaks the protocol (what
 in the path), `net::errc::body_too_large` past the limit, `io::errc::closed` after this side's close, `ETIMEDOUT`
-when keep-alive heard nothing, `ECANCELED` for the stop, `io::errc::unexpected_eof` for a connection that ended
+when this receive waited from the moment a keep-alive ping was written to a look one interval later, and nothing
+of the peer came ("no answer to a ping"), `ECANCELED` for the stop, `io::errc::unexpected_eof` for a connection that ended
 without a close.
 
 ## Complexity
@@ -37,16 +38,17 @@ Linear in the message.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task
+  is made.
 - (1) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- (2) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -58,9 +60,9 @@ int main() {
             m->binary ? co_await ws.async_send(m->data) : co_await ws.async_send(m->text());
         }
     });
-    net::listener listener = net::tcp::listen("127.0.0.1:0");
-    auto serving = async::spawn(srv.async_serve(listener));
-    string url = "ws://127.0.0.1:" + to_string(listener.local_endpoint().port()) + "/echo";
+    net::listener l = net::tcp::listen("127.0.0.1:0");
+    auto serving = async::spawn(srv.async_serve(l));
+    string url = "ws://127.0.0.1:" + to_string(l.local_endpoint().port()) + "/echo";
 
     net::http::websocket ws = net::http::websocket::connect(url).value();
     ws.send("one");
@@ -73,7 +75,7 @@ int main() {
     limited.send("more than eight bytes");
     auto big = limited.receive();
     println("{}", big.error().code() == net::errc::body_too_large);
-    ws.close();
+    if (auto done = ws.close(); !done) println("{}", done.error().message());
     srv.close();
 }
 ```

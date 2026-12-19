@@ -3,7 +3,7 @@
 # sgcl::utf8::encoded
 
 ```cpp
-#include "sgcl/core/utf8.h"   // or "sgcl/core.h"
+#include <sgcl/core/utf8.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     struct utf8 {
@@ -44,8 +44,8 @@ without a buffer of its own. A value that is not a scalar value is encoded as `u
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

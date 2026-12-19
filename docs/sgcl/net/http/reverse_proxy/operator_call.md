@@ -12,7 +12,10 @@ to the proxy (`server.route("/", proxy)`, or a pattern of its own). The backend 
 hook run, the request sent; a send that fails is tried again on another backend when the request may go again, and
 answered 502 (504 for a timeout) when it may not. The response's head is passed back through the
 `modify_response` hook, its body as it comes, its trailers after it. A request that asks for an upgrade is sent on
-a connection of its own, and on a 101 the two connections become one pipe of bytes until either ends.
+a connection of its own, and on a 101 the two connections become one pipe of bytes until either ends; an
+`Authorization` and the secret fields the `rewrite` set go with it as on the plain path, its head written from wiping
+storage zeroed once written. On both paths the outgoing request's copies of them are zeroed once it is sent, not left
+to the collector.
 
 The handler is a task: it waits for the backend. A [response_recorder](../response_recorder/README.md)'s writer
 takes it as a server's does.
@@ -39,8 +42,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 

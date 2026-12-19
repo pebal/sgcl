@@ -3,7 +3,7 @@
 # sgcl::crypto::pbkdf2\<H\>
 
 ```cpp
-#include "sgcl/crypto/pbkdf2.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/pbkdf2.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto {
     template<class H>
@@ -34,15 +34,19 @@ big-endian, from 1) and `Uj = HMAC(P, Uj-1)`. The class holds nothing: its two f
   the digest's size (RFC 8018 §5.2).
 - **The salt** is random, at least 16 bytes ([random](../random/README.md): `random::bytes(16)`), stored beside the result: the
   same password with two salts gives two unrelated keys, and no table of precomputed guesses serves two users.
-- **The password is used as the HMAC's key**, bytes or text as given; a password longer than the digest's block is
-  hashed first, as HMAC does. The two keyed states are made once, and every round costs two runs of the digest's
-  compression.
+- **The password is used as the HMAC's key**, bytes as given, a text through its `as_span()`; a password longer than
+  the digest's block is hashed first, as HMAC does. The two keyed states are made once, and every round costs two
+  runs of the digest's compression.
 - **What [derive](derive.md) gives is a [secret_bytes](../secret_bytes/README.md)**: up to 64 bytes in the object itself,
   past that in plain memory zeroed when it goes, never in managed memory. [derive_to](derive_to.md) writes into
   a buffer of the caller's for a key that must not linger, and [secure_zero](../secure_zero.md) clears it when done. The
-  keyed states and every intermediate block are zeroed before the call returns.
-- **The password and the salt** take bytes or text, which a `slice<const byte>` takes both: a `string`, a literal, a
-  `vector<byte>`, a `std::string_view` (for text with a NUL inside).
+  keyed states and every intermediate block are zeroed before the call returns. On a fallback road the stack under
+  the compressions is zeroed after the password's blocks and at the end of the call, two clearings, never per
+  iteration; on a main road none ([hmac](../hmac/README.md), Rules: which roads, what stays and the limits).
+- **The password and the salt** are bytes, a `span<const byte>` read during the call: a
+  [secret_bytes](../secret_bytes/README.md), a `vector<byte>`, a text through its `as_span()` (a
+  [secret_text](../secret_text/README.md) for the password, a `string` for the salt; one made with its length keeps
+  a NUL inside).
 
 ## Template parameters
 
@@ -65,16 +69,18 @@ what the iterations are for.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     // a vault's key: the salt is stored with the vault, the password is not
-    auto key = crypto::pbkdf2<crypto::sha256>::derive("correct horse battery staple",
-                                                      "salt of this vault", 600000, 32);
+    auto key =
+        crypto::pbkdf2<crypto::sha256>::derive(crypto::secret_text("correct horse battery staple")
+                                                   .as_span(),
+                                               string("salt of this vault").as_span(), 600000, 32);
     println(encoding::hex::encode(key));
 }
 ```

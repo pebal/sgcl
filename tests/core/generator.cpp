@@ -5,11 +5,13 @@
 //------------------------------------------------------------------------------
 // The generator, a coroutine whose frame lives on the managed heap: the
 // tracked pointers in its suspended frame are roots.
-#include "tests/types.h"
+#include <tests/types.h>
 
+#include <coroutine>
 #include <memory>
 #include <ranges>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -58,16 +60,10 @@ namespace {
         }
         throw std::runtime_error("after");
     }
-
-    void settle() {
-        for (int i = 0; i < 3; ++i) {
-            collector::force_collect(true);
-        }
-    }
 }
 
 TEST(Generator_Tests, AGeneratorHoldsItsChainAcrossYields) {
-    settle();                            // the garbage of the previous test, before the baseline
+    settle_heap();                       // the garbage of the previous test, before the baseline
     const int before = Node::alive.load();
     int seen = 0;
     off_frame([&] {
@@ -84,7 +80,7 @@ TEST(Generator_Tests, AGeneratorHoldsItsChainAcrossYields) {
         }
     });
     EXPECT_EQ(seen, 5);
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), before);
 }
 
@@ -184,4 +180,18 @@ TEST(Generator_Tests, AnExceptionComesOutOfTheLook) {
         },
         std::runtime_error);
     EXPECT_EQ(got, (std::vector<int>{0, 1}));
+}
+
+// No co_await in a generator: it runs where next() is called, on no
+// scheduler, and its promise refuses every awaiter (a deleted
+// await_transform); co_yield is unaffected. A co_await compiled, and a
+// wait suspended the frame with next() returning a value never yielded
+namespace {
+    template<class P, class A>
+    concept Awaitable = requires(P& p, A a) {
+        p.await_transform(std::move(a));
+    };
+
+    static_assert(!Awaitable<sgcl::generator<int>::promise_type, std::suspend_always>);
+    static_assert(!Awaitable<sgcl::generator<int>::promise_type, std::suspend_never>);
 }

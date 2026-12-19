@@ -31,12 +31,12 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::write_file("data.txt", string("data"));
+    io::write_file("data.txt", string("data"));
     io::mapping a = io::map("data.txt");
     io::mapping copy = a;
     io::mapping again = io::map("data.txt");

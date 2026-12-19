@@ -3,7 +3,7 @@
 # sgcl::net::ntp::response
 
 ```cpp
-#include "sgcl/net/ntp.h"
+#include <sgcl/net/ntp.h>
 
 namespace sgcl::net::ntp {
     struct response {
@@ -19,11 +19,12 @@ namespace sgcl::net::ntp {
         duration root_delay;
         duration root_dispersion;
         time::datetime reference_time;
+        bool authenticated = false;
     };
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::ntp::response` is what a server answered to a [query](query.md) (RFC 5905 §7.3), with what it says of
 this machine's clock: θ = ((T2 − T1) + (T3 − T4)) / 2 and δ = (T4 − T1) − (T3 − T2), T1 the query's departure, T2 its
@@ -45,12 +46,13 @@ arrival at the server, T3 the answer's departure, T4 its arrival here.
 | `root_delay` | the round trip to its reference clock |
 | `root_dispersion` | the error it allows itself to its reference clock |
 | `reference_time` | when its clock was last set, in UTC |
+| `authenticated` | the answer was authenticated by NTS (RFC 8915 §5.7): a query with [options](options.md)`::nts`; false otherwise |
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/ntp.h"
+#include <sgcl/io.h>
+#include <sgcl/net/ntp.h>
 
 using namespace sgcl;
 

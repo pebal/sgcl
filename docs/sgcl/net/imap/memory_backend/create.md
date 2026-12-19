@@ -3,7 +3,8 @@
 # sgcl::net::imap::memory_backend::create
 
 ```cpp
-expected<void, io::error> create(const string& user, const string& name, const string& special_use) const;
+expected<void, io::error> create(string_view user, const string& name,
+                                 const string& special_use) const;
 ```
 
 Makes a mailbox, with a special use when one is given (`\Sent` ...); its parents are implied, not made.
@@ -32,8 +33,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/imap.h"
+#include <sgcl/io.h>
+#include <sgcl/net/imap.h>
 
 using namespace sgcl;
 
@@ -41,7 +42,8 @@ int main() {
     net::imap::memory_backend mail;
     mail.add_user("alice", "secret");
     mail.create("alice", "Archive", net::imap::special_use::archive);
-    println("{}", mail.create("alice", "Archive", "").error().code() == net::imap::errc::already_exists);
+    println("{}",
+            mail.create("alice", "Archive", "").error().code() == net::imap::errc::already_exists);
 }
 ```
 

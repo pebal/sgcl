@@ -19,7 +19,7 @@ Constructs a value of what C++ has a literal for; the rest is made by the static
 `explicit`, so `map({{"a", 1}})` and a function taking a `const cbor&` take `1`, `true` or `"text"` as they are.
 
 1. null.
-2. null, of `nullptr`.
+2. null, of `nullptr`. A literal `0` is the integer 0 (4) and a literal text a text string (8): neither is null.
 3. A boolean.
 4. An integer of any integral type but `bool` and the characters: takes part only for those.
 5. A float.
@@ -51,9 +51,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 using namespace sgcl;
 

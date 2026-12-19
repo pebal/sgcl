@@ -22,7 +22,7 @@ A request refused is answered through the writer: 405 for another method, 426 wi
 another version, 403 for an `Origin` not allowed, 400 for the rest, 505 for a request of HTTP/2 (RFC 8441 is not
 served); the handler returns, the server sends the answer.
 
-- (1, 3) The default [options](../websocket-options.md).
+- (1, 3) The default [options](../websocket-options.md), a ping every 30 s among them.
 - (2, 4) Those of `o`.
 - (1–2) Write the answer on the calling thread, which waits for it: not in a handler, which runs on a worker.
 - (3–4) The same for a task: a handler writes `co_await net::http::websocket::async_accept(req, w)`.
@@ -53,10 +53,10 @@ The checks, linear in the fields of the request; one write.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -71,9 +71,9 @@ int main() {
             co_await ws->async_receive();  // until the client's close
         }
     });
-    net::listener listener = net::tcp::listen("127.0.0.1:0");
-    auto serving = async::spawn(srv.async_serve(listener));
-    string url = "ws://127.0.0.1:" + to_string(listener.local_endpoint().port()) + "/chat";
+    net::listener l = net::tcp::listen("127.0.0.1:0");
+    auto serving = async::spawn(srv.async_serve(l));
+    string url = "ws://127.0.0.1:" + to_string(l.local_endpoint().port()) + "/chat";
 
     net::http::websocket::options co;
     co.headers.set("Origin", "https://elsewhere.example");
@@ -84,7 +84,7 @@ int main() {
     co.subprotocols = {"chat.v1"};
     net::http::websocket ws = net::http::websocket::connect(url, co).value();
     println("{}", ws.receive()->text());
-    ws.close();
+    if (auto done = ws.close(); !done) println("{}", done.error().message());
     srv.close();
 }
 ```

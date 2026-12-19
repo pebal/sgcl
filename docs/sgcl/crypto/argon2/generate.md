@@ -3,8 +3,8 @@
 # sgcl::crypto::argon2::generate
 
 ```cpp
-static string generate(const slice<const byte>& password);                      // (1)
-static string generate(const slice<const byte>& password, const options& o);    // (2)
+static string generate(span<const byte> password);                      // (1)
+static string generate(span<const byte> password, const options& o);    // (2)
 ```
 
 A hash of `password` for storage: 16 random bytes of salt, 32 bytes of Argon2 with the options, written as a PHC
@@ -19,7 +19,7 @@ A secret in `o` (a pepper) is hashed in and is not in the string: [verify](verif
 
 | Parameter | Description |
 |---|---|
-| `password` | the password, bytes or text |
+| `password` | the password, bytes (a text through `as_span()`) |
 | `o` | the variant, the costs and the secret ([options](../argon2-options.md); (1) the defaults) |
 
 ## Return value
@@ -32,20 +32,22 @@ As [derive](derive.md).
 
 ## Exceptions
 
-`std::invalid_argument` when `o.associated_data` is not empty (a PHC string has no place for it), and when the
-options are out of their ranges, as for [derive](derive.md).
+`std::invalid_argument` when `o.associated_data` is not empty (a PHC string has no place for it), when the
+options are out of their ranges, as for [derive](derive.md), and when the password is longer than 2^32 − 1 bytes
+(RFC 9106 §3.1).
 
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    println("{}", crypto::argon2::generate("hunter2"));
-    println("{}", crypto::argon2::generate("hunter2", {.memory = 19456, .iterations = 2, .parallelism = 1}));
+    println("{}", crypto::argon2::generate(crypto::secret_text("hunter2").as_span()));
+    println("{}", crypto::argon2::generate(crypto::secret_text("hunter2").as_span(),
+                                           {.iterations = 2, .memory = 19456, .parallelism = 1}));
 }
 ```
 

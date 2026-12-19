@@ -20,7 +20,9 @@ The value at its fewest places, never at a negative scale.
 
 ## Complexity
 
-A division by ten for each zero dropped, by 10^18 at a time on a long unscaled part.
+Within `int64_t`, a division by ten on the processor's numbers for each zero. Past it, the zeros are counted by squared powers of ten — 10,
+100, 10^4, … while they divide, then back down — about 2·log2 k divisions of the unscaled part for k zeros, never
+more zeros than its trailing zero bits, not a pass over it for every few zeros.
 
 ## Exceptions
 
@@ -29,8 +31,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 using namespace sgcl;
 

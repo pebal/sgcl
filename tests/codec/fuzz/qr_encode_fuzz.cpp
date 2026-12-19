@@ -13,7 +13,7 @@
 // is only too_large, and only where the range's last version is short of
 // 40 or the input is long. The bytes are encoded from libFuzzer's own
 // buffer (ASan sees a read past it).
-#include "sgcl/codec/codec.h"
+#include <sgcl/codec/codec.h>
 
 #include <cstdlib>
 #include <cstring>
@@ -65,7 +65,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     o.min_version = 1 + data[1] % 40;
     o.max_version = o.min_version + (data[1] >> 6) * 13 > 40 ? 40 : o.min_version + (data[1] >> 6) * 13;
     const bool text = data[2] & 1;
-    const slice<const byte> rest(reinterpret_cast<const byte*>(data + 3), size - 3);
+    const span<const byte> rest(reinterpret_cast<const byte*>(data + 3), size - 3);
     auto q = text ? codec::qr::encode(string(reinterpret_cast<const char*>(data + 3), size - 3), o) : codec::qr::encode(rest, o);
     if (!q) {
         check(q.error().code() == codec::errc::too_large);

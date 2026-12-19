@@ -3,10 +3,14 @@
 # sgcl::encoding::email::has_header
 
 ```cpp
-bool has_header(const string& name) const noexcept;
+bool has_header(string_view name) const noexcept;                     // (1)
+bool has_header(std::same_as<std::nullptr_t> auto) const = delete;    // (2)
 ```
 
 Whether the message has a field of the name, its case aside.
+
+2. Deleted: `nullptr` does not compile, which would otherwise reach the key's view: the keys are text, and a null
+   pointer is none.
 
 ## Parameters
 
@@ -29,11 +33,10 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
-
 
 int main() {
     auto m = encoding::email::parse("X-Empty:\r\n\r\n").value();

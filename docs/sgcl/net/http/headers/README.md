@@ -3,14 +3,18 @@
 # sgcl::net::http::headers
 
 ```cpp
-#include "sgcl/net/http/headers.h"   // or "sgcl/net/http.h"
+#include <sgcl/net/http/headers.h>   // or <sgcl/net/http.h>
 
 namespace sgcl::net::http {
-    class headers;
+    class headers
+    : public net::mixin::field_map<headers> {
+    public:
+        using families = sgcl::families<net::family::field_map>;
+    };
 }
 ```
 
-**Requires [rooted](../../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::http::headers` is the fields of a head, Go's `http.Header`: a list of names and values in the order of the
 wire, a name as often as it comes (`Set-Cookie`). Names are compared without regard to ASCII case and kept as they were
@@ -29,11 +33,18 @@ read and written in the format of HTTP, the `time` module's `time::http`, the on
 - The fields of a received head are slices of the one string the head was copied into: nothing is allocated a field.
   [get](get.md) makes the string it returns (`""` when there is none; [contains](contains.md) tells
   the two apart), and so does the iteration, a `pair<string, string>` for each field.
+- The lookups ([get](get.md), [get_all](get_all.md), [contains](contains.md), [date](date.md)) and [erase](erase.md)
+  only read the name, so they take it as a [string_view](../../../core/aliases.md), which every text converts to: a
+  string or a piece of one, a `std::string`, a literal, a `char*` or a `const char*`, each up to its NUL; no string is
+  made of it. [set](set.md), [add](add.md) and [set_date](set_date.md) keep the name and take a `const string&`: a
+  string given is kept as the same object, any other text but a view is made a string once at the call, and a
+  `string_view` comes as the copy the call spells, `string(view)`.
 - A name and a value are kept as the program gives them and checked where they are written: a name that is not a
   token of RFC 9110, or a value with CR, LF, NUL or another control, makes the client's send
   `std::errc::invalid_argument` before a byte is sent ([client](../client/README.md#rules)) and a handler's response a 500
   ([response_writer](../response_writer/README.md)). Values often come from users, and neither a split message nor an exception
   in the path of a request will do.
+
 ## Member types
 
 | Type | Definition |
@@ -71,7 +82,6 @@ read and written in the format of HTTP, the `time` module's `time::http`, the on
 | Function | Description |
 |---|---|
 | [size](size.md) | the number of fields |
-| [empty](empty.md) | checks whether there is no field |
 
 #### Iterators
 
@@ -79,6 +89,14 @@ read and written in the format of HTTP, the `time` module's `time::http`, the on
 |---|---|
 | [begin](begin.md) | an iterator to the first field |
 | [end](end.md) | the iterator past the last field |
+
+#### From net::mixin::field_map
+
+[mixin::field_map](../../mixin/field_map/README.md), over [size](size.md).
+
+| Function | Description |
+|---|---|
+| [empty](../../mixin/field_map/empty.md) | checks whether there is no field |
 
 ## Complexity
 
@@ -88,9 +106,9 @@ constant, amortized.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/time.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 
@@ -117,6 +135,7 @@ Last-Modified: Sun, 06 Nov 1994 08:49:37 GMT
 
 ## See also
 
+- [family::field_map](../../family/field_map.md): the family it declares
 - [request::headers](../request/headers.md), [response::headers](../response/headers.md): the fields of a message
 - [cookie](../cookie/README.md): a `Set-Cookie` value written and read
 - [response_writer](../response_writer/README.md): the fields a handler sends

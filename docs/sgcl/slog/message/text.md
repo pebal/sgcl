@@ -3,10 +3,10 @@
 # sgcl::slog::message::text
 
 ```cpp
-slice<const char> text() const noexcept;
+string_view text() const noexcept;
 ```
 
-Returns the text of the message, a view of what it was made from.
+Returns the text of the message, a view of what it was made from, valid while that text lives.
 
 ## Parameters
 
@@ -14,7 +14,7 @@ None.
 
 ## Return value
 
-A slice of the text; empty for a null `const char*`.
+A `string_view` of the text; empty for a null `const char*`.
 
 ## Complexity
 
@@ -27,8 +27,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/slog.h"
+#include <sgcl/io.h>
+#include <sgcl/slog.h>
 
 using namespace sgcl;
 

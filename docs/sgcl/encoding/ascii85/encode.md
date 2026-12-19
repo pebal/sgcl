@@ -3,19 +3,17 @@
 # sgcl::encoding::ascii85::encode
 
 ```cpp
-static string encode(const slice<const byte>& data);    // (1)
-static string encode(const string& text);               // (2)
-template<class T>
-static string encode(const T& text);                    // (3)
+static string encode(span<const byte> data);    // (1)
+static string encode(string_view text);         // (2)
 ```
 
 The Ascii85 text of bytes: five characters for every group of four bytes, `z` for four zero bytes, and n + 1
 characters for a last group of n. No `<~` and `~>` around it.
 
 1. The text of `data`: a vector, an array, a slice of either, a raw buffer.
-2. The text of the bytes of `text`.
-3. The same as (2) for a literal, a character array or a `std::string_view`, read where it lies; it takes part
-   only for those.
+2. The text of the bytes of `text`, read where they lie. The text is given as a [string_view](../../core/aliases.md),
+   which every text converts to: a string or a piece of one, a `std::string`, a literal, a `char*` or a `const char*`
+   up to its NUL. A text never reaches (1), nor bytes (2).
 
 The string is made for the [max_encoded_size](max_encoded_size.md) of the input, written once, in one pass, and
 keeps the length the text took.
@@ -42,8 +40,8 @@ Linear in the size of the input.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

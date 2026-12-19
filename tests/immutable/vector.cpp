@@ -3,7 +3,9 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-#include "tests/types.h"
+#include <sgcl/concurrent.h>
+#include <tests/common/eventually.h>
+#include <tests/types.h>
 
 #include <algorithm>
 #include <iterator>
@@ -29,13 +31,6 @@ namespace {
     template<class V, class O>
     bool same(const V& v, const O& o) {
         return v.size() == o.size() && std::equal(v.begin(), v.end(), o.begin());
-    }
-
-    void settle() {
-        collector::clear_stack();
-        for (int i = 0; i < 3; ++i) {
-            collector::force_collect(true);
-        }
     }
 }
 
@@ -197,13 +192,13 @@ TEST(ImVector_Tests, TailAtTheEdgeOfFull) {
 // eight times that (73 MB of pages for 8 MB of elements)
 TEST(ImVector_Tests, PushBackKeepsPagesNearTheElements) {
     const long n = 1 << 20;
-    settle();
+    settle_heap();
     auto live0 = collector::get_statistics().live_bytes;
     sgcl::immutable::vector<long> v;
     for (long i = 0; i < n; ++i) {
         v = v.push_back(i);
     }
-    settle();
+    settle_heap();
     auto live = collector::get_statistics().live_bytes - live0;
     EXPECT_LT(live, 2 * n * sizeof(long)) << live / 1048576.0 << " MB of pages for " << n * sizeof(long) / 1048576.0 << " MB of elements";
     EXPECT_EQ(v.size(), size_t(n));
@@ -275,7 +270,7 @@ TEST(ImVector_Tests, Sharing) {
 
 // The elements of a leaf die with it: Int counts its live objects
 TEST(ImVector_Tests, ElementsDestroyed) {
-    settle();
+    settle_heap();
     EXPECT_EQ(Int::counter, 0u);
     sgcl::immutable::vector<Int> v, w;
     off_frame([&] {
@@ -295,12 +290,12 @@ TEST(ImVector_Tests, ElementsDestroyed) {
         EXPECT_EQ(w[10], -1);              // (the conservative scan; the frames grow under a sanitizer)
         v = {};
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(Int::counter, 1000u);        // the old leaf dead with the version
     off_frame([&] {
         w = {};
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(Int::counter, 0u);
 }
 
@@ -420,13 +415,15 @@ TEST(ImVector_Tests, ReadersUnderCopyOnWrite) {
     sgcl::concurrent::copy_on_write<sgcl::immutable::vector<int>> current;
     sgcl::atomic<bool> stop = {false};
     sgcl::atomic<long> reads = {0};
+    sgcl::atomic<int> started = {0};   // the readers that have read once
     sgcl::atomic<bool> bad = {false};
     off_frame([&] {
         std::vector<std::thread> readers;
         for (int t = 0; t < 6; ++t) {
             readers.emplace_back([&] {
                 size_t last = 0;
-                while (!stop.load(std::memory_order_relaxed)) {
+                bool first = true;
+                while (first || !stop.load(std::memory_order_relaxed)) {
                     auto s = current.load();   // a snapshot: the vector as it was
                     if (s->size() < last) {
                         bad = true;
@@ -439,9 +436,17 @@ TEST(ImVector_Tests, ReadersUnderCopyOnWrite) {
                         }
                     }
                     ++reads;
+                    if (first) {
+                        ++started;
+                        first = false;
+                    }
                 }
             });
         }
+        // every reader has read once before the writes begin: reads are a
+        // fact the test waits for, not an outcome of the scheduling (pitfall
+        // 20: the writes could end before a reader ran)
+        (void)test_wait::eventually([&] { return started.load() == 6; });
         for (int i = 0; i < 20000; ++i) {
             current.update([i](auto& v) { v = v.push_back(i); });   // O(1): the tail copied, the rest shared
             if (i % 4000 == 0) {
@@ -494,14 +499,15 @@ TEST(ImVector_Tests, ReadersUnderAtomic) {
 }
 
 // Out of memory throws nothing (it ends the program): a change is
-// noexcept as far as the elements' copies and constructions are
+// noexcept as far as the elements' copies and constructions are, but for
+// the changes that add elements, which throw length_error past max_size()
 TEST(ImVector_Tests, NoexceptFollowsTheElements) {
     using V = sgcl::immutable::vector<int>;
     using S = sgcl::immutable::vector<std::string>;   // a copy that can throw, a move that cannot
     std::vector<int> ints;
     int i = 0;
     std::string str;
-    static_assert(noexcept(V().push_back(i)) && noexcept(V().push_back(1)) && noexcept(V().emplace_back(1)));
+    static_assert(!noexcept(V().push_back(i)) && !noexcept(V().push_back(1)) && !noexcept(V().emplace_back(1)));   // length_error past max_size() (DESIGN 1008)
     static_assert(noexcept(V().pop_back()));
     static_assert(noexcept(V(ints.begin(), ints.end())) && noexcept(V({1, 2})));
     static_assert(!noexcept(V().set(0, 1)) && !noexcept(V().at(0)));   // out_of_range
@@ -581,7 +587,7 @@ TEST(ImVector_Tests, EmptyAndOneElement) {
         EXPECT_EQ(none_again.depth(), 0u);
         EXPECT_EQ(one.emplace_back(8).back(), 8);
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(collector::get_live_object_count(), before);   // the tails of the frame collected, none for the empty vector
 }
 

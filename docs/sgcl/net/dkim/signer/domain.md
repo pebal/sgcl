@@ -3,7 +3,7 @@
 # sgcl::net::dkim::signer::domain
 
 ```cpp
-string domain() const noexcept;
+string domain() const;
 ```
 
 The signing domain, `d=` of the signatures, in lower case.
@@ -22,19 +22,20 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the signer is an empty handle (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net/smtp.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net/smtp.h>
 
 using namespace sgcl;
 
 int main() {
-    auto s = net::dkim::signer::generate("Mail.Example.COM", "s1", net::dkim::algorithm::ed25519_sha256);
+    auto s = net::dkim::signer::generate({.domain = "Mail.Example.COM", .selector = "s1"},
+                                         net::dkim::algorithm::ed25519_sha256);
     println("{}", s.domain());
 }
 ```

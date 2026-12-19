@@ -3,7 +3,7 @@
 # sgcl::erase, sgcl::erase_if (sgcl::deque)
 
 ```cpp
-#include "sgcl/core/deque.h"   // or "sgcl/core.h"
+#include <sgcl/core/deque.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     template<class T, class U>
@@ -57,8 +57,8 @@ calls them, and so does `erase(d, x)` written without a namespace, found by the 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

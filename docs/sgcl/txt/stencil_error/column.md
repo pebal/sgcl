@@ -7,6 +7,7 @@ size_t column() const noexcept;
 ```
 
 The column of the source the reading stopped on, counted from 1 in bytes from the start of its [line](line.md).
+For a render that reached a limit of [stencil_options](../stencil_options.md), 1.
 
 ## Parameters
 
@@ -27,8 +28,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

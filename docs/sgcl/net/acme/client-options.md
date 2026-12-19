@@ -3,7 +3,7 @@
 # sgcl::net::acme::client::options
 
 ```cpp
-#include "sgcl/net/acme/client.h"   // or "sgcl/net/acme.h"
+#include <sgcl/net/acme/client.h>   // or <sgcl/net/acme.h>
 
 namespace sgcl::net::acme {
     class client {
@@ -21,7 +21,7 @@ namespace sgcl::net::acme {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 How a [client](client/README.md) talks to its CA, given to its [constructor](client/client.md): Go's `acme.Client`
 fields `HTTPClient`, `UserAgent`, `KID` and `RetryBackoff` as plain values.
@@ -41,8 +41,8 @@ fields `HTTPClient`, `UserAgent`, `KID` and `RetryBackoff` as plain values.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/acme.h"
+#include <sgcl/io.h>
+#include <sgcl/net/acme.h>
 
 using namespace sgcl;
 

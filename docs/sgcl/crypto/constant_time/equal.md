@@ -3,13 +3,13 @@
 # sgcl::crypto::constant_time::equal
 
 ```cpp
-[[nodiscard]] bool equal(const slice<const byte>& a, const slice<const byte>& b) noexcept;
+[[nodiscard]] bool equal(span<const byte> a, span<const byte> b) noexcept;
 ```
 
-Checks whether `a` and `b` hold the same bytes, Go's `subtle.ConstantTimeCompare`. Every byte of both is read,
-eight at a time, whatever they hold: the differences are ORed together and the result is made from the sum with no
-branch on it, and an empty asm keeps the compiler from turning the loop back into an early exit at the first byte
-that differs. The lengths are not secret: two slices of different sizes are unequal at once.
+Checks whether `a` and `b` hold the same bytes, Go's `subtle.ConstantTimeCompare`. Every byte of both is read, eight
+at a time, whatever they hold: the differences are ORed together and the result is made from the sum with no branch
+on it, and an empty asm keeps the compiler from turning the loop back into an early exit at the first byte that
+differs. The lengths are not secret: two spans of different sizes are unequal at once.
 
 ## Parameters
 
@@ -19,7 +19,7 @@ that differs. The lengths are not secret: two slices of different sizes are uneq
 
 ## Return value
 
-`true` when the slices are of one size and hold the same bytes.
+`true` when the spans are of one size and hold the same bytes.
 
 ## Complexity
 
@@ -36,15 +36,16 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     // RFC 4231's test case 2
-    auto tag = crypto::hmac_sha256::of("what do ya want for nothing?", "Jefe");
+    auto tag = crypto::hmac_sha256::of(string("what do ya want for nothing?").as_span(),
+                                       crypto::secret_text("Jefe").as_span());
     vector<byte> published = encoding::hex::decode(
         "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
     println("{}", crypto::constant_time::equal(tag, published));

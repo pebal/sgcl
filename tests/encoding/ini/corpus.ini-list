@@ -75,13 +75,13 @@ next = 1
 multi =
     second
     third
-#%%% continuation ended by a blank line
+#%%% continuation over a blank line
 [s]
 multi = first
     second
 
     indented = new key
-#%%% continuation ended by a comment
+#%%% continuation over a comment
 [s]
 multi = first
 ; comment

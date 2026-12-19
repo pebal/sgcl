@@ -3,21 +3,20 @@
 # sgcl::crypto::mlkem768::encapsulation_key::from_bytes
 
 ```cpp
-static expected<encapsulation_key, error> from_bytes(const slice<const byte>& bytes) noexcept;
+static expected<encapsulation_key, error> from_bytes(span<const byte> bytes) noexcept;
 ```
 
-Reads an encapsulation key from the bytes its owner published (FIPS 203's ek), Go's `NewEncapsulationKey768`. The
-key is checked as FIPS 203 §7.2 asks: its length must be `encapsulation_key_size` and every coefficient of its
-vector, twelve bits each, below q = 3329. The matrix Â that the key's encapsulations need is made here, once, from
-the 32 bytes of ρ at the key's end.
-
-`mlkem512::encapsulation_key::from_bytes` takes 800 bytes and `mlkem1024::encapsulation_key::from_bytes` 1568.
+Reads an encapsulation key from the bytes its owner published (FIPS 203's ek), Go's `NewEncapsulationKey768` and
+`NewEncapsulationKey1024`. The key is checked as FIPS 203 §7.2 asks: its length must be its set's
+`encapsulation_key_size` (800, 1184 or 1568 bytes for `mlkem512`, `mlkem768` and `mlkem1024`) and every coefficient
+of its vector, twelve bits each, below q = 3329. The matrix Â that the key's encapsulations need is made here, once,
+from the 32 bytes of ρ at the key's end.
 
 ## Parameters
 
 | Parameter | Description |
 |---|---|
-| `bytes` | the key, `encapsulation_key_size` bytes (1184) |
+| `bytes` | the key, `encapsulation_key_size` bytes of the key's set |
 
 ## Return value
 
@@ -26,8 +25,8 @@ coefficient not below q.
 
 ## Complexity
 
-Linear in the size of the key, and the sampling of the matrix: k² polynomials from SHAKE128 (9 for ML-KEM-768),
-whose rejection sampling takes the time the key's bytes ask for.
+Linear in the size of the key, and the sampling of the matrix: k² polynomials from SHAKE128 (4, 9 and 16 for the
+three sets), whose rejection sampling takes the time the key's bytes ask for.
 
 ## Exceptions
 
@@ -36,9 +35,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -58,6 +57,9 @@ int main() {
     broken[0] = broken[1] = byte(0xff);  // the first coefficient 4095, not below q
     auto refused = crypto::mlkem768::encapsulation_key::from_bytes(broken);
     println("{}", refused.error().code() == crypto::errc::invalid_key);
+
+    // the key of another set's length
+    println("{}", crypto::mlkem512::encapsulation_key::from_bytes(published).has_value());
 }
 ```
 
@@ -67,11 +69,12 @@ Output:
 true
 sgcl::crypto::mlkem768: an encapsulation key of the wrong length or with a coefficient not below q
 true
+false
 ```
 
 ## See also
 
 - [bytes](bytes.md): the bytes the key is read from
-- [mlkem768::decapsulation_key::encapsulation_key](../mlkem768-decapsulation_key/encapsulation_key.md): the key of a
-  decapsulation key, without its bytes read again
-- [sgcl::crypto::mlkem768::encapsulation_key](README.md)
+- [decapsulation_key::encapsulation_key](../mlkem768-decapsulation_key/encapsulation_key.md): the key of a decapsulation key,
+  without its bytes read again
+- [mlkem768::encapsulation_key](README.md)

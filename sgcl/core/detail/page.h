@@ -5,14 +5,61 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "heap.h"
-#include "metadata.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
 
+#include <sgcl/core/detail/array_base.h>   // IWYU pragma: keep (needed by the build with assertions)
+#include <sgcl/core/detail/heap.h>
+#include <sgcl/core/detail/metadata.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/detail/types.h>
+
+#include <atomic>
 #include <cassert>
+#include <cstddef>
+#include <cstdint>
 #include <cstring>
+#include <memory>   // std::destroy
+#include <type_traits>
 
-namespace sgcl::detail {
+namespace sgcl::inline v1::detail {
     struct alignas(config::cache_line_size) Page {
+        // ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+        static void _abi_layout() noexcept {
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Winvalid-offsetof"
+            static_assert(sizeof(Page) == 384);
+            static_assert(alignof(Page) == 128);
+            static_assert(offsetof(Page, metadata) == 0);
+            static_assert(offsetof(Page, data) == 8);
+            static_assert(offsetof(Page, multiplier) == 16);
+            static_assert(offsetof(Page, object_size) == 24);
+            static_assert(offsetof(Page, object_count) == 32);
+            static_assert(offsetof(Page, is_array) == 36);
+            static_assert(offsetof(Page, is_root_holder) == 37);
+            static_assert(offsetof(Page, flags_ptr) == 40);
+            static_assert(offsetof(Page, page_count) == 48);
+            static_assert(offsetof(Page, state_updated) == 56);
+            static_assert(offsetof(Page, on_empty_list) == 57);
+            static_assert(offsetof(Page, owned) == 58);
+            static_assert(offsetof(Page, unused_counter_gc) == 128);
+            static_assert(offsetof(Page, reachable) == 132);
+            static_assert(offsetof(Page, unreachable) == 133);
+            static_assert(offsetof(Page, retire) == 134);
+            static_assert(offsetof(Page, unmarked) == 135);
+            static_assert(offsetof(Page, is_used) == 136);
+            static_assert(offsetof(Page, all_free) == 137);
+            static_assert(offsetof(Page, carried) == 138);
+            static_assert(offsetof(Page, unused_occur) == 139);
+            static_assert(offsetof(Page, unissued) == 140);
+            static_assert(offsetof(Page, next_empty) == 144);
+            static_assert(offsetof(Page, next) == 152);
+            static_assert(offsetof(Page, object_created) == 256);
+#pragma GCC diagnostic pop
+        }
+#endif
+        // ABI layout end
         template<class T>
         using Info = TypeInfo<T>;
 
@@ -40,40 +87,10 @@ namespace sgcl::detail {
         : Page(&Info<T>::private_metadata(), (uintptr_t)data) {
         }
 
-        SGCL_NOINLINE Page(Metadata* metadata, uintptr_t data) noexcept
-        : metadata(metadata)
-        , data(data)
-        // A page with a single object (large objects included) maps every
-        // interior pointer to index 0: multiplier 0 does that for free.
-        , multiplier(metadata->object_count == 1 ? 0 : (1ull << 32 | 0x10000) / metadata->object_size)
-        , object_size(metadata->object_size)
-        , object_count(metadata->object_count)
-        , is_array(metadata->is_array)
-        , is_root_holder(metadata->is_root_holder)
-        , flags_ptr((Flags*)((uintptr_t)states() + ((sizeof(std::atomic<State>) * metadata->object_count + sizeof(uintptr_t) - 1) & ~(sizeof(uintptr_t) - 1)))) {
-            assert(metadata != nullptr);
-            assert(data != 0);
-            std::memset(this->states(), State::Reserved, object_count);
-            std::memset(this->flags(), 0, sizeof(Flags) * this->flags_count());
-            set_all_free();
-        }
+        SGCL_API SGCL_NOINLINE Page(Metadata* metadata, uintptr_t data) noexcept;
 
         // Every slot free: a fresh page, or the rebuild in the collector.
-        void set_all_free() noexcept {
-            auto free = this->free_bits();
-            auto count = flags_count();
-            auto objects = object_count;
-            for (unsigned i = 0; i < count; ++i) {
-                auto valid = (i == count - 1 && objects % FlagBitCount) ? (Flag(1) << (objects % FlagBitCount)) - 1 : ~Flag(0);
-                free[i] = valid;
-            }
-            auto summary = this->summary();
-            auto words = summary_count();
-            for (unsigned w = 0; w < words; ++w) {
-                auto valid = (w == words - 1 && count % 64) ? (uint64_t(1) << (count % 64)) - 1 : ~uint64_t(0);
-                summary[w] = valid;
-            }
-        }
+        SGCL_API void set_all_free() noexcept;
 
         // Slot allocation bitmap, a word per Flags word: bit set = slot free.
         // Written by the owning mutator only (owned == true); the collector
@@ -116,25 +133,7 @@ namespace sgcl::detail {
         // Start of a cycle. A full cycle forgets every mark; a young cycle
         // keeps them (an object marked once stays marked until the next full
         // cycle).
-        void clear_flags(bool full) noexcept {
-            auto flags = this->flags();
-            auto count = flags_count();
-            // The reachable bits are clear after every cycle: the marking
-            // takes every bit it is given (collector.h: _mark_page). A full
-            // cycle clears the marks; a young cycle reads nothing here.
-            if (full) {
-                for (unsigned i = 0; i < count; ++i) {
-                    flags[i].reachable = 0;
-                    flags[i].marked = 0;
-                }
-            } else {
-#if !defined(NDEBUG)
-                for (unsigned i = 0; i < count; ++i) {
-                    assert(flags[i].reachable == 0 && "a reachable bit left behind by the marking");
-                }
-#endif
-            }
-        }
+        SGCL_API void clear_flags(bool full) noexcept;
 
         // Card marking for the young cycles. A pointer stored into an object
         // stamps the card of the object's page with the current epoch (a
@@ -150,18 +149,28 @@ namespace sgcl::detail {
             if constexpr(!config::generational) {
                 return;
             }
-            // Fast path for the stack: a location within config::chunk_size of this
-            // frame is not an object, because the heap's range keeps a
+            // Fast path for the stack: a location within config::chunk_size of the
+            // stack pointer is not an object, because the heap's range keeps a
             // guard chunk at both ends (heap.h). No memory is read; without
             // it a copy onto the stack pays the card's reads (1.34 to 1.69
             // ns measured). A location farther up a stack stamps a card
             // nothing reads (heap.h: card_of covers every address).
-            char probe;
-            auto distance = (intptr_t)((const char*)location - &probe);
-            if ((uintptr_t)(distance + (intptr_t)config::chunk_size) < 2 * config::chunk_size) {
+            if (_near_stack(location)) {
                 return;
             }
             Heap::mark_card(location);
+        }
+
+        // Whether `location` is within config::chunk_size of the stack
+        // pointer, read from the register (os.h: stack_pointer). The address
+        // of a local stood for it before: inlined into a coroutine, the
+        // local lay in the coroutine's frame, a managed object, whenever
+        // clang kept it there; every slot within a chunk of that frame lost
+        // its card, and a young object stored into an old one there was
+        // swept by the next young cycle (study-g7-crash, 2026-10-18)
+        SGCL_INLINE_HOT static bool _near_stack(const void* location) noexcept {
+            auto distance = (intptr_t)((uintptr_t)location - os::stack_pointer());
+            return (uintptr_t)(distance + (intptr_t)config::chunk_size) < 2 * config::chunk_size;
         }
 
         // The page (or its range) holds a pointer stored during the epoch
@@ -203,6 +212,14 @@ namespace sgcl::detail {
             slab->free(page);
         }
 
+        // The headers of `pages` back to their slabs, a lock per run of
+        // headers of one slab instead of one per header: the collector
+        // gives back the headers of every page a cycle emptied, while the
+        // mutators take headers from the same slabs (measured: a lock per
+        // header, contended, was 14% of the collector's time with eight
+        // threads allocating garbage)
+        SGCL_API static void release_all(Page* const* pages, size_t count) noexcept;
+
         SGCL_INLINE_HOT size_t data_size() const noexcept {   // the page, or the range of a large object
             return page_count * config::page_size;
         }
@@ -225,7 +242,10 @@ namespace sgcl::detail {
         // The state of the object at p: UniqueLock or BadAlloc from the
         // makers (the page's object_created raised for the registration),
         // Reachable from the write barrier, Destroyed from a unique_ptr's
-        // deleter and from a container's erase (slot.h).
+        // deleter and from a container's erase (slot.h). The write
+        // barrier reads the state relaxed, weak_ptr::lock()'s too: lock()
+        // takes the ordinary barrier since the weak phase blocks a cell
+        // and no lock() writes one (weak_ptr.h: lock; DESIGN 1393)
         template<State S>
         static void set_state(const void* p) noexcept {
             assert(p != nullptr);
@@ -262,6 +282,7 @@ namespace sgcl::detail {
                 auto wanted = reachable_state();
                 auto old = state.load(std::memory_order_relaxed);
                 assert(!is_unique_state(old) && "an object leaves its unique_ptr through store_released, never through this barrier");
+                assert(old != State::Destroyed && "sgcl: a pointer to a destroyed object (an erased container element, the object of a deleted unique_ptr) was stored: a use after destruction");
                 if (old != wanted) [[unlikely]] {
                     if (old != State(wanted | State::Fresh)) {
                         _set_reachable_slow(page, state);
@@ -292,9 +313,7 @@ namespace sgcl::detail {
                 page->state_updated.store(true, std::memory_order_release);
             }
             if constexpr(config::generational) {
-                char probe;
-                auto distance = (intptr_t)((const char*)location - &probe);
-                if ((uintptr_t)(distance + (intptr_t)config::chunk_size) >= 2 * config::chunk_size) {
+                if (!_near_stack(location)) {
                     return Heap::card_current(location);
                 }
             }
@@ -317,18 +336,15 @@ namespace sgcl::detail {
         // pass did not see: the object then marked by nothing, swept
         // while held. Once per object per cycle (stlr and ldar on arm64,
         // an xchg on x86); the fast path above is unchanged.
-        SGCL_NOINLINE static void _set_reachable_slow(Page* page, std::atomic<State>& state) noexcept {
-            BarrierRegion region;
-            state.store(reachable_state_in_region(), std::memory_order_seq_cst);
-            if (!page->state_updated.load(std::memory_order_seq_cst)) {
-                page->state_updated.store(true, std::memory_order_release);
-            }
-        }
+        SGCL_API SGCL_NOINLINE static void _set_reachable_slow(Page* page, std::atomic<State>& state) noexcept;
 
         // The write barrier of an object released from its unique_ptr
-        // (detail/pointer.h: the Released constructor, store_released), in
-        // two states around the word and the card. First Releasing, with
-        // the parity the allocator read (unique_state): a root in either
+        // (detail/pointer.h: the Released constructor, store_released;
+        // rb_tree.h: _insert_at), on a word no other thread reads meanwhile
+        // (an atomic is given only an object released already: DESIGN
+        // 1377), in two states around the word and the card. First
+        // Releasing, with the parity the allocator read (unique_state): a
+        // root in either
         // parity, as UniqueLock is, from the registration on (collector.h:
         // _register_page queues the roots by state it finds) and in every
         // states pass. Then, once the word and the card are stored, the
@@ -407,26 +423,39 @@ namespace sgcl::detail {
         // marked by the cycle. Meaningful on a sweeping thread only
         // (thread.h: sweeping), where the flags are frozen until every run
         // of the sweep is done; during marking the bit is transient.
-        static bool dying(const void* p) noexcept {
-            assert(p != nullptr);
-            auto page = Page::page_of(p);
-            auto index = page->index_of(p);
-            auto& flag = page->flags()[flag_index_of(index)];
-            auto mask = flag_mask_of(index);
-            return (flag.registered & mask) && !(flag.marked & mask);
-        }
+        SGCL_API static bool dying(const void* p) noexcept;
 
         // `p` points into a created object of the managed heap (a base
         // subobject, a member, the object itself), not into a buffer: the
         // target a tracked_ptr may be made from a raw pointer (tracked_ptr.h).
+        // A mutator's test, on a thread that may not have made the heap:
+        // the range read with acquire (heap.h: HeapGlobals).
         SGCL_INLINE_HOT static bool is_object(const void* p) noexcept {
-            auto page = Heap::page_of_checked(p);
+            auto page = Heap::page_of_checked_acquire(p);
             if (!page || page->is_array) {
                 return false;
             }
             auto index = page->index_of(p);
             return index < page->object_count && !(page->states()[index].load(std::memory_order_acquire) & State::FreeMask);
         }
+
+#if !defined(NDEBUG)
+        // `p` is the start of a created array of the managed heap: the
+        // address of its first element, the one word a container or a
+        // string holds its buffer by (collector.h: _is_array_start): what
+        // the assertion of the OnRegisteredThread constructor (tracked_ptr.h)
+        // takes beside an object, for a word loaded under a hazard pointer
+        // or a handle's own word. Debug only (DESIGN 673).
+        SGCL_INLINE_HOT static bool is_array_start(const void* p) noexcept {
+            auto page = Heap::page_of_checked_acquire(p);
+            if (!page || !page->is_array) {
+                return false;
+            }
+            auto index = page->index_of(p);
+            return index < page->object_count && (uintptr_t)p == (uintptr_t)page->pointer_of(index) + sizeof(ArrayBase)
+                && !(page->states()[index].load(std::memory_order_acquire) & State::FreeMask);
+        }
+#endif
 
         // Whether a unique_ptr owns the object at p (the debug assertions:
         // no tracked_ptr or weak_ptr may address it)
@@ -476,6 +505,15 @@ namespace sgcl::detail {
         // which the cycle registers and traces, and harmless for one made
         // after it, whose registration the allocation's parity decides
         // (unique_state, set_state<Reachable>).
+        // The fast path's premise (DESIGN 345, 1279): this read is relaxed
+        // and no fence stands between it and the word the barrier's caller
+        // has just stored. A word still in the thread's store buffer when
+        // the collector scans is excluded by time, not by the memory model:
+        // between its flip and its scan the collector waits for the
+        // barriers and registers the cycle's threads, pages and objects,
+        // far longer than a store buffer needs to drain. No checker of a
+        // memory model proves it and no run hits it: a deliberate premise
+        // of the engine, not an open question.
         SGCL_INLINE_HOT static State reachable_state() noexcept {
             return Heap::globals.current_reachable.load(std::memory_order_relaxed);
         }
@@ -528,7 +566,24 @@ namespace sgcl::detail {
         bool is_used = {true};
         // result of the last rebuild of the free bitmap (object_pool_allocator_base.h)
         bool all_free = {false};
+        // Collector: on its list of the pages to look at again at the next
+        // release, found owned or on an empty list after a sweep emptied
+        // slots of it (collector.h: _release_unused_pages)
+        bool carried = {false};
         std::atomic_bool unused_occur = {true};
+        // The free slots of its bitmap when its last owner let it go with
+        // slots never handed out (a thread's exit: ~ObjectPoolAllocatorBase,
+        // DESIGN 602); 0 for a page given up full (_refill), and set to 0
+        // by every rebuild of the bitmap. Counted with unused_counter_gc
+        // by the release (collector.cpp: unused_slots): the sweep counts
+        // only the slots it freed, and a page let go with 818 of its 819
+        // slots never issued never reached half and was lost. Its own
+        // field, not unused_counter_gc: the sweep adds to that one without
+        // an atomic. Stored by the owner before its release store of
+        // `owned` = false, read by the collector after an acquire load of
+        // `owned` that saw false (the padding before next_empty: the
+        // header's size is the same)
+        std::atomic<uint32_t> unissued = {0};
         Page* next_empty = {nullptr};   // the lists of empty pages: a type's, then its allocators' buffer
         Page* next = {nullptr};         // the list a thread publishes its new pages on (thread.h: Data::pages)
 
@@ -539,4 +594,15 @@ namespace sgcl::detail {
         alignas(config::cache_line_size) std::atomic_bool object_created = {false};
     };
     static_assert(sizeof(Page) == 3 * config::cache_line_size, "the page header is three lines of config::cache_line_size; the states follow it");
+
+#if defined(SGCL_TSAN)
+    // types.h: SGCL_TSAN_DROP. The key of the object a dropped value points
+    // into (an interior pointer too: a member, an element of a buffer, as
+    // index_of and pointer_of find it); a value outside the heap keeps
+    // nothing. The header's constants are read hidden, as the collector's
+    // reads are: a word may have come by a relaxed load (an atomic's), and
+    // nothing the sanitizer sees orders the header's construction in its
+    // slab slot before this thread's read.
+
+#endif
 }

@@ -3,12 +3,12 @@
 # sgcl::codec::image::set_exif
 
 ```cpp
-void set_exif(const slice<const byte>& bytes) noexcept;
+void set_exif(span<const byte> bytes) noexcept;
 ```
 
 Sets the EXIF block of the image to a copy of `bytes`, which [exif](exif.md) then gives and the encoders write: a
-TIFF structure from its byte-order mark (`II` or `MM`), without the `Exif` header of JPEG's segment. An empty slice
-removes the block.
+TIFF structure from its byte-order mark (`II` or `MM`), without the `Exif` header of JPEG's segment. Empty bytes
+remove the block.
 
 When the block has the orientation tag (0x0112 in its first directory, a SHORT), [orientation](orientation.md)
 becomes the tag's value, as a decoder reads it: 1 for a value outside 1 to 8. A block without the tag leaves the
@@ -21,7 +21,7 @@ The image is a handle: every copy of the handle sees the new block.
 
 | Parameter | Description |
 |---|---|
-| `bytes` | the EXIF block, or an empty slice for none |
+| `bytes` | the EXIF block, or empty for none |
 
 ## Return value
 
@@ -38,8 +38,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

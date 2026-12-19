@@ -3,7 +3,7 @@
 # sgcl::net::dkim::canonicalization
 
 ```cpp
-#include "sgcl/net/dkim.h"   // or "sgcl/net/smtp.h"
+#include <sgcl/net/dkim.h>   // or <sgcl/net/smtp.h>
 
 namespace sgcl::net::dkim {
     enum class canonicalization : uint8_t { simple, relaxed };
@@ -22,14 +22,15 @@ the case of names; `simple` survives nothing.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net/smtp.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net/smtp.h>
 
 using namespace sgcl;
 
 int main() {
-    auto s = net::dkim::signer::generate("example.com", "s1", net::dkim::algorithm::ed25519_sha256);
+    auto s = net::dkim::signer::generate({.domain = "example.com", .selector = "s1"},
+                                         net::dkim::algorithm::ed25519_sha256);
     net::dkim::sign_options o;
     o.header = net::dkim::canonicalization::simple;
     string m = s.sign("From: alice@example.com\r\n\r\nHi\r\n", o).value();

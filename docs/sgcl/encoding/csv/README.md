@@ -3,7 +3,7 @@
 # sgcl::encoding::csv
 
 ```cpp
-#include "sgcl/encoding/csv.h"   // or "sgcl/encoding.h"
+#include <sgcl/encoding/csv.h>   // or <sgcl/encoding.h>
 
 namespace sgcl::encoding {
     class csv;
@@ -21,7 +21,7 @@ stream; [options](../csv-options.md), the separator and the rest of Go's setting
 
 On top of Go's: the header, a row asked by its column's name (`row["age"]`); the line and the column of each
 field; and a record read or written as a type of the program, described once by its fields
-([field_list](../field_list/README.md)) for every format of the module. A text or a file of such records is one line each
+([field_list](../../core/field_list/README.md)) for every format of the module. A text or a file of such records is one line each
 way: `csv::parse<T>(text)` and `csv::stringify(records)`, `csv::load<T>(path)` and `csv::save(path, records)`.
 
 ## Rules
@@ -29,7 +29,8 @@ way: `csv::parse<T>(text)` and `csv::stringify(records)`, `csv::load<T>(path)` a
 - **What is read is what Go reads.** A record ends at `'\n'`; `"\r\n"` is a line ending and its `'\r'` is
   dropped, inside quotes too (read as `'\n'`); a `'\r'` alone is a byte of its field, and one that ends the input
   is dropped. An empty line is skipped; with [options](../csv-options.md)`::comment`, a line starting with it. A
-  byte-order mark is a byte of the first field, as in Go.
+  UTF-8 byte order mark at the start of the input is passed over (Excel writes one; Go keeps it as a byte of the
+  first field, whose name then does not bind); anywhere else it is a field's bytes.
 - **The column counts code points**, where Go counts bytes: `ż,x` has `x` in column 3 here, 4 in Go. The two are
   the same for ASCII. Where Go names the place of an error, it is Go's place.
 - **Written as Go writes it.** A field is quoted when it holds the separator, a quote, `'\r'` or `'\n'`, when it
@@ -66,8 +67,8 @@ way: `csv::parse<T>(text)` and `csv::stringify(records)`, `csv::load<T>(path)` a
 | `error` | [encoding::error](../error/README.md) |
 | [options](../csv-options.md) | the separator, the comment, Go's other settings and the bound of a record |
 | [row](../csv-row/README.md) | a record: its fields, their places, the header's names |
-| [reader](../csv-reader/README.md) | the records of a text or a stream, one at a time |
-| [writer](../csv-writer/README.md) | records written into a stream |
+| [reader](../csv-reader/README.md) | the records of a text or a stream, one at a time; a handle, a copy the same reader |
+| [writer](../csv-writer/README.md) | records written into a stream; a handle, a copy the same writer |
 
 ## Member functions
 
@@ -92,8 +93,8 @@ way: `csv::parse<T>(text)` and `csv::stringify(records)`, `csv::load<T>(path)` a
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -102,7 +103,7 @@ struct item {
     int count = 0;
     optional<double> price;
 
-    void describe(encoding::field_list& f) {
+    void describe(field_list& f) {
         f.add("name", name).required();
         f.add("count", count);
         f.add("price", price);
@@ -156,7 +157,7 @@ pencil,2,0.5
 
 ## See also
 
-- [field_list](../field_list/README.md): a type of the program described by its fields
+- [field_list](../../core/field_list/README.md): a type of the program described by its fields
 - [json](../json/README.md), [xml](../xml/README.md): the other formats of records
 - [io::reader](../../io/reader/README.md), [io::writer](../../io/writer/README.md): the streams under a reader and a writer
 - [sgcl::encoding](../README.md)

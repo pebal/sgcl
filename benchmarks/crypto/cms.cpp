@@ -24,8 +24,8 @@
 //       its decryption
 //
 // About two seconds a run after a quarter of a second thrown away.
-#include "benchmarks/common.h"
-#include "sgcl/crypto/cms.h"
+#include <benchmarks/common.h>
+#include <sgcl/crypto/cms.h>
 
 #include <cstdint>
 #include <cstdio>
@@ -61,7 +61,7 @@ namespace {
         crypto::x509::certificate_template t;
         t.common_name = "bench";
         t.ext_key_usages = {crypto::x509::ext_key_usage::email_protection};
-        auto cert = crypto::x509::create_certificate(t, key);
+        auto cert = crypto::x509::create_certificate(t, key).value();
         crypto::x509::certificate_pool roots;
         roots.add(cert);
         cms::verify_options vo;
@@ -69,11 +69,11 @@ namespace {
         crypto::x509::chain to;
         to.push_back(cert);
         const std::string data(1024, 'd');
-        const slice<const byte> content(reinterpret_cast<const byte*>(data.data()), data.size());
+        const span<const byte> content(reinterpret_cast<const byte*>(data.data()), data.size());
         if (what.rfind("sign_", 0) == 0) {
-            measure(what.c_str(), [&] { return cms::sign(content, cert, key).size(); });
+            measure(what.c_str(), [&] { return cms::sign(content, cert, key).value().size(); });
         } else if (what.rfind("verify_", 0) == 0) {
-            auto sd = cms::sign(content, cert, key);
+            auto sd = cms::sign(content, cert, key).value();
             measure(what.c_str(), [&] { return cms::verify(sd, vo)->content.size(); });
         } else if (what.rfind("encrypt_", 0) == 0) {
             measure(what.c_str(), [&] { return cms::encrypt(content, to).size(); });

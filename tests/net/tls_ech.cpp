@@ -11,14 +11,22 @@
 // Go's server, accepted, through a HelloRetryRequest and rejected), the wire
 // of ECHConfigList, of the outer extension and of the inner hello with
 // ech_outer_extensions (tls/detail/ech.h), and the refusals of the API.
-#include "tests/types.h"
-#include "tests/source_root.h"
+#include <tests/expected_access.h>
+#include <tests/types.h>
+#include <tests/net/helper_process.h>
+#include <tests/common/temp_dir.h>
+#include <sgcl/net/s3/server.h>
+#include <src/net/tls/detail/server_handshake.h>
+#include <src/net/tls_state.h>
+#include <sgcl/io/exec.h>
+#include <src/net/tls/detail/handshake.h>
+#include <tests/source_root.h>
 
-#include "sgcl/async.h"
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/net.h"
-#include "sgcl/net/tls.h"
+#include <sgcl/async.h>
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/net.h>
+#include <sgcl/net/tls.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -42,7 +50,7 @@ namespace {
             crypto::x509::certificate_template t;
             t.common_name = "ech test root";
             t.is_ca = true;
-            root = crypto::x509::create_certificate(t, key);
+            root = value_of(crypto::x509::create_certificate(t, key));
             pool.add(*root);
         }
 
@@ -52,14 +60,14 @@ namespace {
             crypto::x509::certificate_template t;
             t.dns_names = {string(name)};
             auto spki = k.public_key().to_pkix_der();
-            auto leaf = crypto::x509::create_certificate(t, spki.as_slice(), *root, key);
+            auto leaf = value_of(crypto::x509::create_certificate(t, spki.as_slice(), *root, key));
             auto pem = encoding::pem("CERTIFICATE", vector<byte>(leaf.raw().begin(), leaf.raw().end())).to_string();
-            return pair<string, crypto::secret_bytes>(pem, k.to_pem());
+            return pair<string, crypto::secret_bytes>(pem, k.to_pem().into_bytes());
         }
 
         tls::identity issue(const std::string& name) const {
             auto [pem, key_pem] = issue_pem(name);
-            return tls::identity(pem, key_pem.as_slice());
+            return tls::identity(pem, sgcl::span<const sgcl::byte>(key_pem));
         }
 
         string root_pem() const {
@@ -71,7 +79,7 @@ namespace {
         return std::string(s.data(), s.size());
     }
 
-    std::string hex(const slice<const byte>& b) {
+    std::string hex(span<const byte> b) {
         return text(encoding::hex::encode(b));
     }
 
@@ -123,14 +131,14 @@ TEST(TlsEch, AcceptedOnTheLoopback) {
     Ca ca;
     auto key = tls::ech_key::generate("public.test");
     auto l = tls::listen("127.0.0.1:0", server_config(ca, {key}));
-    ASSERT_TRUE(l) << l.error().message().view();
+    ASSERT_TRUE(l) << l.error().message().as_string_view();
     auto serving = async::spawn(answer(*l));
     for (auto suite : {crypto::hpke::aead::aes128_gcm, crypto::hpke::aead::chacha20_poly1305}) {
         auto k = tls::ech_key::generate("public.test", {.suites = {crypto::hpke::suite{.aead = suite}}});
         (void)k;
     }
     auto c = tls::connect(string(at(*l)), client_config(ca, tls::ech_config_list({key})));
-    ASSERT_TRUE(c) << c.error().message().view();
+    ASSERT_TRUE(c) << c.error().message().as_string_view();
     auto st = tls::state_of(*c);
     EXPECT_TRUE(st->ech_accepted);
     EXPECT_EQ(text(st->server_name), "secret.test");
@@ -141,7 +149,7 @@ TEST(TlsEch, AcceptedOnTheLoopback) {
     plain.server_name = "secret.test";
     plain.roots = ca.pool;
     auto p = tls::connect(string(at(*l)), plain);
-    ASSERT_TRUE(p) << p.error().message().view();
+    ASSERT_TRUE(p) << p.error().message().as_string_view();
     EXPECT_FALSE(tls::state_of(*p)->ech_accepted);
     EXPECT_EQ(line_of(*p), "ech=false sni=secret.test");
     (void)l->close();
@@ -158,7 +166,7 @@ TEST(TlsEch, EverySuiteAndKem) {
                 ASSERT_TRUE(l);
                 auto serving = async::spawn(answer(*l));
                 auto c = tls::connect(string(at(*l)), client_config(ca, tls::ech_config_list({key})));
-                ASSERT_TRUE(c) << int(kem) << " " << int(kdf) << " " << int(aead) << ": " << c.error().message().view();
+                ASSERT_TRUE(c) << int(kem) << " " << int(kdf) << " " << int(aead) << ": " << c.error().message().as_string_view();
                 EXPECT_EQ(line_of(*c), "ech=true sni=secret.test") << int(kem) << " " << int(kdf) << " " << int(aead);
                 (void)l->close();
                 serving.wait();
@@ -178,7 +186,7 @@ TEST(TlsEch, ThroughAHelloRetryRequest) {
     auto cc = client_config(ca, tls::ech_config_list({key}));
     cc.groups = {tls::group::secp384r1, tls::group::x25519};   // the first share P-384's: the server asks for X25519
     auto c = tls::connect(string(at(*l)), cc);
-    ASSERT_TRUE(c) << c.error().message().view();
+    ASSERT_TRUE(c) << c.error().message().as_string_view();
     EXPECT_TRUE(tls::state_of(*c)->ech_accepted);
     EXPECT_EQ(tls::state_of(*c)->group, tls::group::x25519);
     EXPECT_EQ(line_of(*c), "ech=true sni=secret.test");
@@ -199,14 +207,14 @@ TEST(TlsEch, RejectedWithRetryConfigs) {
         ASSERT_TRUE(t);
         auto c = tls::client(*t, client_config(ca, tls::ech_config_list({old_key})));
         ASSERT_FALSE(c);
-        EXPECT_TRUE(c.error().code() == tls::alert::ech_required) << c.error().message().view();
+        EXPECT_TRUE(c.error().code() == tls::alert::ech_required) << c.error().message().as_string_view();
         // the server's retry_configs, read back from the error: the new key's list, which a client takes
         auto retry = tls::ech_retry_configs(c.error());
-        EXPECT_TRUE(retry == tls::ech_config_list({new_key})) << c.error().message().view();
+        EXPECT_TRUE(retry == tls::ech_config_list({new_key})) << c.error().message().as_string_view();
         auto t2 = net::tcp::connect(string(at(*l)));
         ASSERT_TRUE(t2);
         auto c2 = tls::client(*t2, client_config(ca, retry));
-        ASSERT_TRUE(c2) << c2.error().message().view();
+        ASSERT_TRUE(c2) << c2.error().message().as_string_view();
         EXPECT_TRUE(tls::state_of(*c2)->ech_accepted);
         EXPECT_EQ(line_of(*c2), "ech=true sni=secret.test");
         // nothing of any other error, of an error of another code with the marker in its text, of a marker of no base64
@@ -216,7 +224,7 @@ TEST(TlsEch, RejectedWithRetryConfigs) {
     }
     // connect(): once more with the retry configs, accepted
     auto c = tls::connect(string(at(*l)), client_config(ca, tls::ech_config_list({old_key})));
-    ASSERT_TRUE(c) << c.error().message().view();
+    ASSERT_TRUE(c) << c.error().message().as_string_view();
     EXPECT_TRUE(tls::state_of(*c)->ech_accepted);
     EXPECT_EQ(line_of(*c), "ech=true sni=secret.test");
     (void)l->close();
@@ -231,7 +239,7 @@ TEST(TlsEch, RejectedByAServerWithoutEch) {
     auto serving = async::spawn(answer(*l));
     auto c = tls::connect(string(at(*l)), client_config(ca, tls::ech_config_list({key})));
     ASSERT_FALSE(c);
-    EXPECT_TRUE(c.error().code() == tls::alert::ech_required) << c.error().message().view();
+    EXPECT_TRUE(c.error().code() == tls::alert::ech_required) << c.error().message().as_string_view();
     EXPECT_TRUE(tls::ech_retry_configs(c.error()).empty());   // a server without keys sends none
     // a server whose certificate is not the public name's: the chain does not verify
     tls::config only_secret;
@@ -241,7 +249,7 @@ TEST(TlsEch, RejectedByAServerWithoutEch) {
     auto serving2 = async::spawn(answer(*l2));
     auto c2 = tls::connect(string(at(*l2)), client_config(ca, tls::ech_config_list({key})));
     ASSERT_FALSE(c2);
-    EXPECT_FALSE(c2.error().code() == tls::alert::ech_required) << c2.error().message().view();
+    EXPECT_FALSE(c2.error().code() == tls::alert::ech_required) << c2.error().message().as_string_view();
     // insecure_skip_verify does not skip the public name's check
     auto cc = client_config(ca, tls::ech_config_list({key}));
     cc.insecure_skip_verify = true;
@@ -264,14 +272,14 @@ TEST(TlsEch, TheApiRefuses) {
     // from_bytes: the key's own bytes read back, another key refused, a config that does not read refused
     auto config = key.config();
     auto priv = key.private_key();
-    auto again = tls::ech_key::from_bytes(config, priv, false);
-    ASSERT_TRUE(again) << again.error().message().view();
+    auto again = tls::ech_key::from_bytes(config, sgcl::span<const sgcl::byte>(priv), false);
+    ASSERT_TRUE(again) << again.error().message().as_string_view();
     EXPECT_FALSE(again->retry());
     EXPECT_TRUE(again->config() == config);
     auto other = tls::ech_key::generate("public.test");
-    EXPECT_FALSE(tls::ech_key::from_bytes(config, other.private_key()));
-    EXPECT_FALSE(tls::ech_key::from_bytes(slice<const byte>(config.data(), config.size() - 1), priv));
-    EXPECT_FALSE(tls::ech_key::from_bytes(slice<const byte>(), priv));
+    EXPECT_FALSE(tls::ech_key::from_bytes(config, sgcl::span<const sgcl::byte>(other.private_key())));
+    EXPECT_FALSE(tls::ech_key::from_bytes(sgcl::span<const sgcl::byte>(config.data(), config.size() - 1), sgcl::span<const sgcl::byte>(priv)));
+    EXPECT_FALSE(tls::ech_key::from_bytes(slice<const byte>(), sgcl::span<const sgcl::byte>(priv)));
     // a list of nothing the module takes: the client's config is refused
     Ca ca;
     auto plain = net::tcp::listen("127.0.0.1:0");   // config errors come before a record: a plain listener serves
@@ -283,23 +291,182 @@ TEST(TlsEch, TheApiRefuses) {
     auto bad = client_config(ca, vector<byte>{byte(0), byte(4), byte(0xfe), byte(0x0c), byte(0), byte(0)});
     auto t = dial(bad);
     ASSERT_FALSE(t);
-    EXPECT_TRUE(t.error().code() == crypto::errc::unsupported) << t.error().message().view();
+    EXPECT_TRUE(t.error().code() == crypto::errc::unsupported) << t.error().message().as_string_view();
     // a list that does not read: malformed
     auto t2 = dial(client_config(ca, vector<byte>{byte(0), byte(2), byte(0xfe), byte(0x0c)}));
     ASSERT_FALSE(t2);
-    EXPECT_TRUE(t2.error().code() == crypto::errc::malformed) << t2.error().message().view();
+    EXPECT_TRUE(t2.error().code() == crypto::errc::malformed) << t2.error().message().as_string_view();
     // TLS 1.2 alone with a list: EINVAL
     auto twelve = client_config(ca, tls::ech_config_list({key}));
     twelve.max_version = tls::version::tls12;
     auto t3 = dial(twelve);
     ASSERT_FALSE(t3);
-    EXPECT_TRUE(t3.error().code() == std::errc::invalid_argument) << t3.error().message().view();
+    EXPECT_TRUE(t3.error().code() == std::errc::invalid_argument) << t3.error().message().as_string_view();
     (void)plain->close();
     // the list of no keys is empty
     EXPECT_TRUE(tls::ech_config_list({}).empty());
     // the list of two keys holds both configs
     auto two = tls::ech_config_list({key, other});
     EXPECT_EQ(two.size(), 2 + config.size() + other.config().size());
+}
+
+// --- the machines --------------------------------------------------------------
+
+namespace {
+    namespace md = sgcl::net::tls::detail;
+
+    // The messages of a step's sends, each whole
+    std::vector<std::vector<byte>> messages_of(const md::Step& step) {
+        std::vector<std::vector<byte>> out;
+        for (auto& a : step.actions) {
+            if (a.kind != md::Action::Kind::send) {
+                continue;
+            }
+            auto b = step.bytes(a);
+            size_t at = 0;
+            while (at + 4 <= b.size()) {
+                const size_t n = size_t(uint8_t(b[at + 1])) << 16 | size_t(uint8_t(b[at + 2])) << 8 | uint8_t(b[at + 3]);
+                out.emplace_back(b.data() + at, b.data() + at + 4 + n);
+                at += 4 + n;
+            }
+        }
+        return out;
+    }
+
+    std::vector<std::string> kinds_of(const md::Step& step) {
+        std::vector<std::string> out;
+        for (auto& a : step.actions) {
+            switch (a.kind) {
+            case md::Action::Kind::send:
+                out.push_back("send");
+                break;
+            case md::Action::Kind::change_cipher_spec:
+                out.push_back("ccs");
+                break;
+            case md::Action::Kind::install_write:
+                out.push_back("write");
+                break;
+            case md::Action::Kind::install_read:
+                out.push_back("read");
+                break;
+            case md::Action::Kind::alert:
+                out.push_back("alert");
+                break;
+            default:
+                out.push_back("other");
+                break;
+            }
+        }
+        return out;
+    }
+
+    md::AlertDescription alert_of(const md::Step& step) {
+        for (auto& a : step.actions) {
+            if (a.kind == md::Action::Kind::alert) {
+                return a.alert;
+            }
+        }
+        return md::AlertDescription::close_notify;
+    }
+}
+
+// RFC 9849 §6.1.6 in compatibility mode (net-tls 10 of the audit): ECH
+// rejected, the client ends with ech_required under its handshake keys,
+// and the change_cipher_spec of compatibility mode (RFC 8446 §D.4) goes
+// before them, as before any other first record under those keys; it was
+// pushed, cleared with the step the failure replaced, and never pushed again
+TEST(TlsEch, RejectedInCompatibilityModeTheChangeCipherSpecFirst) {
+    Ca ca;
+    auto key = tls::ech_key::generate("public.test");
+    auto setup = tls::detail::server_setup(server_config(ca, {}));   // no ECH keys: the outer hello answered
+    auto settings = tls::detail::client_settings(client_config(ca, tls::ech_config_list({key})));
+    ASSERT_TRUE(settings.compatibility_mode);
+    ASSERT_TRUE(settings.ech);
+    md::ClientHandshake client(settings);
+    md::ServerHandshake server(setup.settings);
+    std::vector<std::vector<byte>> to_client;
+    for (auto& m : messages_of(client.start())) {
+        for (auto& x : messages_of(server.feed(md::bytes_of(m.data(), m.size())))) {
+            to_client.push_back(x);
+        }
+    }
+    ASSERT_FALSE(to_client.empty());
+    std::vector<std::string> last;
+    md::AlertDescription alert = md::AlertDescription::close_notify;
+    for (auto& m : to_client) {
+        const md::Step& step = client.feed(md::bytes_of(m.data(), m.size()));
+        last = kinds_of(step);
+        alert = alert_of(step);
+    }
+    EXPECT_EQ(int(alert), int(md::AlertEchRequired));
+    EXPECT_EQ(last, (std::vector<std::string>{"ccs", "write", "alert"}));
+    EXPECT_TRUE(client.result().ech_rejected);
+}
+
+// RFC 9849 §7 (net-tls 7 of the audit): a server with ECH keys refuses an
+// encrypted_client_hello it cannot read (decode_error) or of a type that is
+// neither outer nor inner (illegal_parameter) rather than answering the
+// hello as one without ECH; an inner one (no split mode here) is the hello
+// as it is, and a server without ECH keys does not look at the extension
+TEST(TlsEch, TheServerRefusesAnExtensionItCannotRead) {
+    Ca ca;
+    auto key = tls::ech_key::generate("public.test");
+    auto with_keys = tls::detail::server_setup(server_config(ca, {key}));
+    auto without = tls::detail::server_setup(server_config(ca, {}));
+    md::ClientShares shares;
+    shares.add(md::Group::x25519, md::Entropy());
+    auto hello = [&](const std::vector<uint8_t>& ech) {
+        std::vector<byte> out;
+        md::Builder w(out);
+        uint8_t random[32] = {1};
+        std::vector<uint16_t> suites = {0x1301};
+        md::write_client_hello(w, md::bytes_of(random, 32), md::Bytes(), suites, [&](md::Builder& w) {
+            {
+                auto e = w.extension(md::ExtensionType::supported_versions);
+                std::vector<uint16_t> v = {md::Tls13};
+                md::write_versions_offered(w, v);
+            }
+            {
+                auto e = w.extension(md::ExtensionType::supported_groups);
+                std::vector<uint16_t> g = {0x001D};
+                md::write_groups(w, g);
+            }
+            {
+                auto e = w.extension(md::ExtensionType::signature_algorithms);
+                std::vector<uint16_t> s = {0x0403};
+                md::write_signature_schemes(w, s);
+            }
+            {
+                auto e = w.extension(md::ExtensionType::key_share);
+                auto list = w.block16();
+                w.u16(0x001D);
+                auto k = w.block16();
+                w.bytes(shares.public_share(0));
+            }
+            {
+                auto e = w.extension(md::EchExtension);
+                w.bytes(ech.data(), ech.size());
+            }
+        });
+        return out;
+    };
+    auto answer_of = [&](const md::ServerSettings& s, const std::vector<uint8_t>& ech) {
+        md::ServerHandshake server(s);
+        auto m = hello(ech);
+        const md::Step& step = server.feed(md::bytes_of(m.data(), m.size()));
+        EXPECT_FALSE(step.actions.empty());
+        return alert_of(step);
+    };
+    using A = md::AlertDescription;
+    EXPECT_EQ(answer_of(with_keys.settings, {0x07}), A::illegal_parameter);
+    EXPECT_EQ(answer_of(with_keys.settings, {0x02, 0x00, 0x01}), A::illegal_parameter);
+    EXPECT_EQ(answer_of(with_keys.settings, {0xff}), A::illegal_parameter);
+    EXPECT_EQ(answer_of(with_keys.settings, {}), A::decode_error);
+    EXPECT_EQ(answer_of(with_keys.settings, {0x00}), A::decode_error);           // an outer one that does not read
+    EXPECT_EQ(answer_of(with_keys.settings, {0x01}), A::close_notify);           // an inner one: answered without ECH
+    EXPECT_EQ(answer_of(with_keys.settings, {0x01, 0x00}), A::decode_error);     // an inner one is empty (§5)
+    EXPECT_EQ(answer_of(without.settings, {0x07}), A::close_notify);             // no keys: not looked at
+    EXPECT_EQ(answer_of(without.settings, {}), A::close_notify);
 }
 
 // --- the wire ----------------------------------------------------------------
@@ -312,7 +479,7 @@ TEST(TlsEch, TheWire) {
     std::vector<byte> mixed = {byte(0), byte(0), byte(0xfe), byte(0x0a), byte(0), byte(1), byte(9)};
     auto config = key.config();
     mixed.insert(mixed.end(), config.begin(), config.end());
-    std::vector<byte> mandatory = d::write_ech_config(9, 0x20, slice<const byte>(config.data() + 9, 32), {0x00010001}, 0, "x.test");
+    std::vector<byte> mandatory = d::write_ech_config(9, 0x20, span<const byte>(config.data() + 9, 32), {0x00010001}, 0, "x.test");
     mandatory[mandatory.size() - 2] = byte(0);
     mandatory[mandatory.size() - 1] = byte(4);
     mandatory.insert(mandatory.end(), {byte(0x80), byte(1), byte(0), byte(0)});
@@ -434,16 +601,16 @@ TEST(TlsEch, AnInnerHelloWithOuterExtensions) {
 namespace {
     const std::string& go_ech() {
         static std::string path = [] {
-            if (std::system("command -v go > /dev/null 2>&1") != 0) {
+            if (!test_helpers::have_tool("go")) {
                 return std::string();
             }
-            auto dir = std::filesystem::temp_directory_path() / "sgcl_ech_go";
+            auto dir = sgcl_test::temp_root() / "sgcl_ech_go";
             std::filesystem::create_directories(dir);
             std::filesystem::copy_file(source_root() / "tests/net/go_ech/main.go", dir / "main.go", std::filesystem::copy_options::overwrite_existing);
             std::ofstream(dir / "go.mod") << "module echoracle\n\ngo 1.26\n";
             auto out = dir / "go_ech";
             std::string cmd = "cd '" + dir.string() + "' && GOFLAGS=-mod=mod GOPROXY=off GOSUMDB=off go build -o '" + out.string() + "' . > build.log 2>&1";
-            if (std::system(cmd.c_str()) != 0) {
+            if (test_helpers::status_of(cmd, test_helpers::BuildCap) != 0) {
                 return std::string();
             }
             return out.string();
@@ -452,17 +619,7 @@ namespace {
     }
 
     std::string run(const std::string& cmd) {
-        std::string out;
-        FILE* p = ::popen((cmd + " 2>&1").c_str(), "r");
-        if (!p) {
-            return out;
-        }
-        char buf[4096];
-        size_t n;
-        while ((n = std::fread(buf, 1, sizeof buf, p)) > 0) {
-            out.append(buf, n);
-        }
-        ::pclose(p);
+        std::string out = test_helpers::output_of(cmd + " 2>&1");
         while (!out.empty() && (out.back() == '\n' || out.back() == '\r')) {
             out.pop_back();
         }
@@ -470,7 +627,7 @@ namespace {
     }
 
     std::string write_file(const std::string& name, const std::string& content) {
-        auto path = (std::filesystem::temp_directory_path() / ("sgcl_ech_" + std::to_string(::getpid()) + "_" + name)).string();
+        auto path = (sgcl_test::temp_root() / ("sgcl_ech_" + std::to_string(::getpid()) + "_" + name)).string();
         std::ofstream(path) << content;
         return path;
     }
@@ -512,23 +669,85 @@ TEST(TlsEchGo, OurClientToGosServer) {
     Ca ca;
     auto [pem, key_pem] = ca.issue_pem("secret.test");
     const std::string cert_file = write_file("leaf.pem", text(pem));
-    const std::string key_file = write_file("leaf.key", std::string(reinterpret_cast<const char*>(key_pem.as_slice().data()), key_pem.size()));
+    const std::string key_file = write_file("leaf.key", std::string(reinterpret_cast<const char*>(key_pem.as_span().data()), key_pem.size()));
     auto key = tls::ech_key::generate("public.test");
     for (bool retry : {false, true}) {
         const std::string mode = retry ? " x25519" : "";
-        FILE* p = ::popen((go_ech() + " server " + cert_file + " " + key_file + " " + hex(key.config()) + " " + hex(key.private_key()) + " 1" + mode).c_str(), "r");
+        // stopped on every way out, under the cap of a program that serves
+        test_helpers::helper_process p(go_ech() + " server " + cert_file + " " + key_file + " " + hex(key.config()) + " " + hex(sgcl::span<const sgcl::byte>(key.private_key())) + " 1" + mode,
+                                       test_helpers::ServeCap);
         ASSERT_TRUE(p);
-        char line[64] = {};
-        ASSERT_TRUE(std::fgets(line, sizeof line, p));
-        const int port = std::atoi(line + 5);
+        const int port = p.read_port();
+        ASSERT_GT(port, 0) << p.note();
         auto cc = client_config(ca, tls::ech_config_list({key}));
         if (retry) {
             cc.groups = {tls::group::secp384r1, tls::group::x25519};
         }
         auto c = tls::connect(string("127.0.0.1:" + std::to_string(port)), cc);
-        ASSERT_TRUE(c) << c.error().message().view();
+        ASSERT_TRUE(c) << c.error().message().as_string_view();
         EXPECT_TRUE(tls::state_of(*c)->ech_accepted);
         EXPECT_EQ(line_of(*c), "ech=true sni=secret.test");
-        ::pclose(p);
     }
+}
+
+// ech_key::close() (DESIGN 1101, RULES 3.17): the end of the key's work,
+// for every copy of the handle (the server's config among them): a hello
+// sealed to it ends the server's handshake with io::errc::closed (the
+// client reads the server's internal_error), never a fallback to the
+// outer hello; the listener goes on serving a client without ECH;
+// private_key() throws std::logic_error; config(), config_id(),
+// public_name() and retry() answer as before, and ech_config_list lists
+// it still; the key is destroyed at once; a second close() does nothing.
+// On 347bf2d48 there was no close() (a compile failure)
+TEST(TlsEch, CloseEndsTheKeysWork) {
+    Ca ca;
+    auto key = tls::ech_key::generate("public.test");
+    const tls::ech_key copy = key;
+    const auto list = tls::ech_config_list({key});
+    const auto config = key.config();
+    const uint8_t id = key.config_id();
+    EXPECT_FALSE(key.private_key().empty());
+    auto l = tls::listen("127.0.0.1:0", server_config(ca, {key}));
+    ASSERT_TRUE(l) << l.error().message().as_string_view();
+    auto serving = async::spawn(answer(*l));
+    {
+        auto c = tls::connect(string(at(*l)), client_config(ca, list));
+        ASSERT_TRUE(c) << c.error().message().as_string_view();
+        EXPECT_EQ(line_of(*c), "ech=true sni=secret.test");
+    }
+    key.close();
+    key.close();
+    EXPECT_EQ(tls::detail::EchKeyAccess::state(copy).key, nullptr) << "the key destroyed at close()";
+    EXPECT_THROW((void)copy.private_key(), std::logic_error);
+    EXPECT_TRUE(copy.config() == config);
+    EXPECT_EQ(copy.config_id(), id);
+    EXPECT_EQ(text(copy.public_name()), "public.test");
+    EXPECT_TRUE(copy.retry());
+    EXPECT_TRUE(tls::ech_config_list({copy}) == list);
+    // a hello sealed to it: the handshake ends, no fallback
+    auto refused = tls::connect(string(at(*l)), client_config(ca, list));
+    ASSERT_FALSE(refused);
+    EXPECT_EQ(tls::alert_of(refused.error()), tls::alert::internal_error) << refused.error().message().as_string_view();
+    // a client without ECH: served
+    tls::config plain;
+    plain.server_name = "secret.test";
+    plain.roots = ca.pool;
+    auto p = tls::connect(string(at(*l)), plain);
+    ASSERT_TRUE(p) << p.error().message().as_string_view();
+    EXPECT_EQ(line_of(*p), "ech=false sni=secret.test");
+    (void)l->close();
+    serving.wait();
+    // the server's side of it: io::errc::closed
+    auto [c, s] = net::connection::in_memory();
+    auto served = make_tracked<expected<net::connection, io::error>>(unexpected(io::error(io::errc::unexpected_eof, "", "")));
+    const tls::config sc = server_config(ca, {copy});
+    const net::connection server_end = s;
+    std::thread server([&] { *served = tls::server(server_end, sc); });
+    auto client = tls::client(c, client_config(ca, list));
+    EXPECT_FALSE(client);
+    (void)c.close();
+    server.join();
+    ASSERT_FALSE(*served);
+    EXPECT_EQ(served->error().code(), io::errc::closed) << served->error().message().as_string_view();
+    EXPECT_NE(std::string(served->error().message().as_string_view()).find("the ECH key is closed"), std::string::npos) << served->error().message().as_string_view();
 }

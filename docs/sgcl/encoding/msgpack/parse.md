@@ -3,12 +3,12 @@
 # sgcl::encoding::msgpack::parse, async_parse
 
 ```cpp
-static expected<cbor, error> parse(const slice<const byte>& bytes) noexcept;                            // (1)
-static expected<cbor, error> parse(const slice<const byte>& bytes, const cbor::options& o) noexcept;    // (2)
-static expected<cbor, error> parse(const io::reader& in);                                               // (3)
-static expected<cbor, error> parse(const io::reader& in, const cbor::options& o);                       // (4)
-static async::task<expected<cbor, error>> async_parse(io::reader in) noexcept;                          // (5)
-static async::task<expected<cbor, error>> async_parse(io::reader in, cbor::options o) noexcept;         // (6)
+static expected<cbor, error> parse(span<const byte> bytes) noexcept;                               // (1)
+static expected<cbor, error> parse(span<const byte> bytes, const cbor::options& o) noexcept;       // (2)
+static expected<cbor, error> parse(const io::reader& in);                                          // (3)
+static expected<cbor, error> parse(const io::reader& in, const cbor::options& o);                  // (4)
+static async::task<expected<cbor, error>> async_parse(io::reader in) noexcept;                     // (5)
+static async::task<expected<cbor, error>> async_parse(io::reader in, cbor::options o) noexcept;    // (6)
 ```
 
 One value as a [cbor](../cbor/README.md) value: every format of the spec, the longer ones where a shorter would do
@@ -19,7 +19,11 @@ before anything is allocated.
 2. The same with the options given.
 3. One value of a stream, and no byte past it: its formats are read a byte at a time, so a socket goes through a
    [buffered_reader](../../io/buffered_reader/README.md); a value longer than `max_size` is refused before it is
-   held. A stream that ends before a value is `unexpected_end` at offset 0.
+   held. A length the formats declare is a claim until its bytes come: they are read in pieces (64 KB, then as much
+   as is held, the rest at once when what is held is a sixteenth of it), so a head that declares 64 MB over a stream
+   that ends costs what came, sixteen times at most. A stream that ends before a
+   value is `unexpected_end` at offset 0.
+   Over a reader that has only `async_read` (directly, or through one of io's wrappers; a [buffered_reader](../../io/buffered_reader/README.md) over one keeps its own block), the value is read by (5)'s reading, run as a task on the scheduler's workers and waited for on this thread: each read is the source's `async_read` into the value's own buffer, no block of io's bounce; what it costs beyond the value is the value's buffer (about 5 B a small value) and a frame of the source's `async_read` a read — a head or a string's piece — and of a wrapper's besides, made on the worker and left to the collector (352 B a frame for a trivial source, 512 B more through `limit_reader`, in a build with assertions); no byte past the value is read.
 4. The same with the options given.
 5. (3) for a task, each read awaited.
 6. (4) for a task.
@@ -51,8 +55,8 @@ Linear in the size of the input.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -74,8 +78,8 @@ offset 0: the byte 0xC1, which no format has
 ```
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

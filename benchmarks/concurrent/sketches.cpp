@@ -18,8 +18,8 @@
 //   sketches cms_add sgcl [n]         count_min_sketch(0.001, 0.01).add(i % 100000), per add
 //   sketches cms_estimate sgcl [n]    estimate(i % 100000), per call
 //   sketches bloom_addpar sgcl [n]    8 threads adding to one filter, per add (no Go counterpart)
-#include "benchmarks/common.h"
-#include "sgcl/concurrent.h"
+#include <benchmarks/common.h>
+#include <sgcl/concurrent.h>
 
 #include <atomic>
 #include <cstdio>

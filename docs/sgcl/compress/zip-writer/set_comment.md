@@ -3,13 +3,13 @@
 # sgcl::compress::zip::writer::set_comment
 
 ```cpp
-expected<void, error> set_comment(const string& comment) noexcept;
+expected<void, error> set_comment(const string& comment) const;
 ```
 
 Sets the archive's comment, which [close](close.md) writes into the end record; the archive's
 [comment](../zip-archive/comment.md) reads it back. A comment past 65 535 bytes is `errc::invalid_argument`, kept as
-the writer's first error, and so is a comment set after the close, which no end record would hold
-(`"zip: set_comment after close"`).
+the writer's first error; a comment set after the close, which no end record would hold, is answered as every
+other call after it: `errc::io` with `io::errc::closed` inside, kept.
 
 ## Parameters
 
@@ -27,13 +27,13 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the writer is an empty handle (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

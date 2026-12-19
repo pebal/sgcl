@@ -10,9 +10,9 @@
 // cycle's count), and the slot the bucket array of a hash table occupies.
 // One line per case, named fields: case=..., n=..., then the measures.
 //   bench_core_heap [case]      (every case without an argument)
-#include "sgcl/core/core.h"
-#include "sgcl/concurrent/concurrent.h"
-#include "sgcl/immutable/immutable.h"
+#include <sgcl/core/core.h>
+#include <sgcl/concurrent/concurrent.h>
+#include <sgcl/immutable/immutable.h>
 
 #include <cstdio>
 #include <string>
@@ -176,7 +176,7 @@ namespace {
 
     // The containers built at once from a range of 10 000 pairs: every
     // managed byte the construction allocated, the result's included
-    void from_range(const char* only) {
+    void constructed_from_range(const char* only) {
         auto items = pairs(10000);
         if (wanted("immutable_map_range", only)) {
             double b = bytes_per_op(20, [&] {
@@ -214,20 +214,22 @@ namespace {
         std::printf("case=concurrent_map_empty n=%zu bytes/op=%.1f\n", n, b);
     }
 
-    // The pieces of a string split by a separator given as a view
-    void split_view(const char* only) {
-        if (!wanted("split_view", only)) {
+    // The pieces of a string split by a separator given as a string, made
+    // once: the pieces share its object (the separator is kept text, a
+    // const string&, DESIGN 1025)
+    void split_string(const char* only) {
+        if (!wanted("split_string", only)) {
             return;
         }
         const size_t n = 200000;
         string csv("alpha, beta, gamma, delta");
-        std::string sep(", ");
+        const string sep(", ");
         double b = bytes_per_op(n, [&] {
-            for (std::string_view piece : csv.split(std::string_view(sep))) {
+            for (std::string_view piece : csv.split(sep)) {
                 sink += piece.size();
             }
         });
-        std::printf("case=split_view n=%zu bytes/op=%.1f\n", n, b);
+        std::printf("case=split_string n=%zu bytes/op=%.1f\n", n, b);
     }
 
     // expected::value() on an error: the throw and the catch
@@ -269,9 +271,9 @@ int main(int argc, char** argv) {
     hash_buckets(only);
     vector_pow2(only);
     vector_range(only);
-    from_range(only);
+    constructed_from_range(only);
     concurrent_map_empty(only);
-    split_view(only);
+    split_string(only);
     expected_throw(only);
     forward_list_empty(only);
     return sink == 42 ? 1 : 0;

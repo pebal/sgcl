@@ -10,8 +10,9 @@
 // as spawn_blocking's does (a move of F, a pool that cannot start a thread
 // and has none), and the end of the program runs the jobs still queued, as
 // it does a spawn_blocking whose handle was dropped.
-#include "tests/types.h"
-#include "sgcl/async/async.h"
+#include <tests/types.h>
+#include <tests/common/eventually.h>
+#include <sgcl/async/async.h>
 
 #include <atomic>
 #include <chrono>
@@ -67,15 +68,8 @@ namespace {
         inline static sgcl::atomic<int> alive = {0};
     };
 
-    SGCL_ALWAYS_INLINE void settle() {
-        sgcl::collector::clear_stack();
-        for (int i = 0; i < 3; ++i) {
-            sgcl::collector::force_collect(true);
-        }
-    }
-
-    void fail_thread_start() {
-        throw std::system_error(std::make_error_code(std::errc::resource_unavailable_try_again), "thread");
+    bool fail_thread_start() noexcept {
+        return true;   // refused: the start throws what std::thread throws
     }
 
     // A callable whose copy succeeds and whose move throws once armed: the
@@ -114,12 +108,14 @@ namespace {
 
 TEST_F(GoBlocking_Tests, RunsToTheEndWithNobodyWaiting) {
     std::atomic<int> ran = {0};
+    std::atomic<bool> go_on = {false};
     sgcl::async::go_blocking([&] {
         EXPECT_FALSE(sgcl::async::scheduler::on_worker());   // a thread of the pool
-        std::this_thread::sleep_for(20ms);
+        (void)test_wait::eventually([&] { return go_on.load(); });   // held by the test, not for 20 ms: a call preempted that long saw the job's end
         ++ran;
     });
     EXPECT_EQ(ran.load(), 0);                                // the call returned before the job's end
+    go_on = true;
     sgcl::async::blocking_pool::wait_idle();
     EXPECT_EQ(ran.load(), 1);
     // from a task on a worker: the call does not wait for the job
@@ -134,7 +130,7 @@ TEST_F(GoBlocking_Tests, RunsToTheEndWithNobodyWaiting) {
 }
 
 TEST_F(GoBlocking_Tests, TheClosureMayCaptureATrackedPtr) {
-    settle();
+    settle_heap();
     const int before = Node::alive.load();
     std::atomic<bool> release = {false};
     std::atomic<int> seen = {0};
@@ -147,11 +143,11 @@ TEST_F(GoBlocking_Tests, TheClosureMayCaptureATrackedPtr) {
             seen = node->value;
         });
     });
-    settle();                                                // while the job runs: the node held by the closure alone
+    settle_heap();                                           // while the job runs: the node held by the closure alone
     EXPECT_EQ(Node::alive.load(), before + 1);
     release = true;
     sgcl::async::blocking_pool::stop();
-    settle();
+    settle_heap();
     EXPECT_EQ(seen.load(), 8);
     EXPECT_EQ(Node::alive.load(), before);                   // the job gone, the closure and its node with it
 }
@@ -163,7 +159,7 @@ TEST_F(GoBlocking_Tests, WhatItThrowsReachesTheHandlerOnce) {
     EXPECT_EQ(what(), "from the pool");
     EXPECT_EQ(calls_off_the_pool.load(), 0);                 // on the thread of the pool that ran it
     std::this_thread::sleep_for(50ms);
-    settle();
+    settle_heap();
     EXPECT_EQ(calls.load(), 1);                              // once: the job collected calls nothing more
     // an exception not derived from std::exception
     sgcl::async::go_blocking([] { throw 42; });
@@ -325,7 +321,7 @@ TEST_F(GoBlocking_DeathTest, DefaultNamesThePool) {
     EXPECT_DEATH({
         sgcl::async::on_unhandled(nullptr);
         sgcl::async::go_blocking([] { throw go_blocking_test::custom_error("no such host"); });
-        std::this_thread::sleep_for(5s);
+        std::this_thread::sleep_for(test_wait::hang_net());   // the child dies long before (5 s before)
     }, "sgcl::async: unhandled exception in a detached task in the blocking pool: go_blocking_test::custom_error: no such host\n");
 }
 
@@ -334,7 +330,7 @@ TEST_F(GoBlocking_DeathTest, DefaultOfANonStandardException) {
     EXPECT_DEATH({
         sgcl::async::on_unhandled(nullptr);
         sgcl::async::go_blocking([] { throw 42; });
-        std::this_thread::sleep_for(5s);
+        std::this_thread::sleep_for(test_wait::hang_net());
     }, "sgcl::async: unhandled exception in a detached task in the blocking pool: unknown exception\n");
 }
 

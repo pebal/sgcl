@@ -42,8 +42,8 @@ When the type is in doubt, test with [is](is.md) or move with [as](as.md) first:
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

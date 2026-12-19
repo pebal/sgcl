@@ -11,10 +11,10 @@
 // tools/cldr_vectors.py — the cases where ICU (CLDR 48) and the library
 // (CLDR 46) agree; the rest differ by the data, and the library's own data is
 // held here by hand, case by case, from the XML of CLDR 46.
-#include "tests/types.h"
-#include "tests/txt/cldr_answer.h"
-#include "tests/txt/cldr_plural_samples.h"
-#include "tests/txt/cldr_vectors.h"
+#include <tests/types.h>
+#include <tests/txt/cldr_answer.h>
+#include <tests/txt/cldr_plural_samples.h>
+#include <tests/txt/cldr_vectors.h>
 
 #include <cmath>
 #include <cstdlib>
@@ -173,10 +173,10 @@ TEST(Cldr_Locale_Tests, Matching) {
     EXPECT_EQ(best("*"), string("en"));
     EXPECT_EQ(best(""), string("en"));
     EXPECT_EQ(best(" , ;q=1, de "), string("de"));
-    EXPECT_EQ(txt::best_match(string("de"), slice<const txt::locale>()), txt::locale());
+    EXPECT_EQ(txt::best_match(string("de"), span<const txt::locale>()), txt::locale());
     txt::locale wanted[] = {loc("xx"), loc("de-AT")};
     EXPECT_EQ(txt::best_match(wanted, supported).to_string(), string("de"));
-    EXPECT_EQ(txt::best_match(slice<const txt::locale>(), supported).to_string(), string("en"));
+    EXPECT_EQ(txt::best_match(span<const txt::locale>(), supported).to_string(), string("en"));
     // an exact supported locale wins over one that maximizes the same
     txt::locale en_us[] = {loc("en"), loc("en-US")};
     EXPECT_EQ(txt::best_match(string("en-US"), en_us).to_string(), string("en-US"));
@@ -187,6 +187,26 @@ TEST(Cldr_Locale_Tests, Matching) {
     }
     many += "de";
     EXPECT_EQ(txt::best_match(string(many.c_str()), supported).to_string(), string("en"));
+}
+
+// Only the parameter q is a weight, and a weight is at most 1 (RFC 9110
+// §12.4.2): de;q=1.5 outranked q=1, and de;level=0 was read as q=0
+TEST(Cldr_Locale_Tests, MatchingWeights) {
+    txt::locale supported[] = {loc("en"), loc("de"), loc("en-GB")};
+    auto best = [&](const char* header) {
+        return txt::best_match(string(header), supported).to_string();
+    };
+    EXPECT_EQ(best("en-GB, de;q=1.5"), string("en-GB"));   // 1.5 weighs as 1: the order decides
+    EXPECT_EQ(best("en-GB, de;q=10"), string("en-GB"));
+    EXPECT_EQ(best("en-GB;q=0.9, de;q=10"), string("de"));
+    EXPECT_EQ(best("de;level=0"), string("de"));            // not a weight
+    EXPECT_EQ(best("de;foo=0, en-GB;q=0.5"), string("de"));
+    EXPECT_EQ(best("de;Q=0, en-GB"), string("en-GB"));      // Q in any case
+    EXPECT_EQ(best("de; q = 0, en-GB"), string("en-GB"));   // spaces around it
+    EXPECT_EQ(best("de;level=1;q=0, en-GB"), string("en-GB"));
+    EXPECT_EQ(best("de;q=0.5;level=1, en-GB;q=0.4"), string("de"));
+    EXPECT_EQ(best("de;q=, en-GB;q=0.1"), string("en-GB"));  // q without a value: 0
+    EXPECT_EQ(best("de;qq=0, en-GB;q=0.5"), string("de"));  // another parameter's name
 }
 
 TEST(Cldr_Locale_Tests, System) {
@@ -289,6 +309,36 @@ TEST(Cldr_Plural_Tests, Overloads) {
     EXPECT_EQ(txt::plural_of(0, loc("pt-BR")), txt::plural::one);
 }
 
+// The operands of a text with more than 64 digits: i from the last eighteen
+// integer digits (its first 64 before), and the fraction digits read past
+// them (none were stored once the integer filled the 64 slots)
+TEST(Cldr_Plural_Tests, LongText) {
+    auto ru = loc("ru"), en = loc("en");
+    auto big = [](const char* head, size_t zeros, const char* tail) {
+        return string((std::string(head) + std::string(zeros, '0') + tail).c_str());
+    };
+    EXPECT_EQ(txt::plural_of(big("1", 69, "1"), ru), txt::plural::one);     // ...01
+    EXPECT_EQ(txt::plural_of(big("2", 69, "2"), ru), txt::plural::few);     // ...02
+    EXPECT_EQ(txt::plural_of(big("1", 69, "11"), ru), txt::plural::many);   // ...011
+    EXPECT_EQ(txt::plural_of(big("1", 70, ".5"), ru), txt::plural::other);  // a fraction
+    EXPECT_EQ(txt::plural_of(big("1", 70, ".5"), en), txt::plural::other);
+    EXPECT_EQ(txt::plural_of(big("1", 63, "1"), ru), txt::plural::one);     // 65 digits, the old edge
+    EXPECT_EQ(txt::plural_of(big("1", 62, "1"), ru), txt::plural::one);     // 64 digits
+    // a fraction of many digits counts all of them: 1.000...0 is not 1 in English
+    EXPECT_EQ(txt::plural_of(big("1.", 100, ""), en), txt::plural::other);
+    EXPECT_EQ(txt::plural_of(string("1"), en), txt::plural::one);
+    // the compact exponent moves the point across both parts
+    EXPECT_EQ(txt::plural_of(string("1.25c1"), en), txt::plural::other);   // 12.5
+    // t past the digits f holds: the trailing zeros stripped from what it
+    // holds, as ICU does (Icelandic one: t % 10 = 1 and t % 100 != 11)
+    auto is = loc("is");
+    EXPECT_EQ(txt::plural_of(string(("0.1" + std::string(20, '0')).c_str()), is), txt::plural::one);
+    EXPECT_EQ(txt::plural_of(string(("0.11" + std::string(20, '0')).c_str()), is), txt::plural::other);
+    EXPECT_EQ(txt::plural_of(string("0.10"), is), txt::plural::one);
+    EXPECT_EQ(txt::plural_of(big("1.", 70, "1c71"), ru), txt::plural::one);  // ...01, no fraction
+    EXPECT_EQ(txt::plural_of(big("2.", 70, "2c71"), ru), txt::plural::few);
+}
+
 TEST(Cldr_Plural_Tests, Vectors) {
     check_vectors(PluralVectors);
 }
@@ -322,7 +372,7 @@ TEST(Cldr_Number_Tests, Defaults) {
               string("5 milion\xC3\xB3w"));
     EXPECT_EQ(txt::format_number(1e21, loc("en"), {.style = txt::number_style::compact}), string("1,000,000,000T"));
     string huge = txt::format_number(1e300, loc("pl"), {.style = txt::number_style::compact_long});
-    EXPECT_TRUE(huge.view().ends_with(" bilion\xC3\xB3w"));    // the plural of a huge one, from its last digits
+    EXPECT_TRUE(huge.as_string_view().ends_with(" bilion\xC3\xB3w"));    // the plural of a huge one, from its last digits
     EXPECT_EQ(txt::format_number(-1e300, loc("fr"), {.style = txt::number_style::currency_compact,
                                                    .currency = txt::currency(string("EUR"))}).empty(), false);
     EXPECT_EQ(txt::format_number(-1234, loc("sw"), {.style = txt::number_style::compact}),
@@ -404,18 +454,23 @@ TEST(Cldr_Number_Tests, DecimalText) {
 TEST(Cldr_Number_Tests, FormatTo) {
     txt::number_format nf(loc("pl"));
     char room[64];
-    size_t n = nf.format_to(slice<char>(room, sizeof room), 1234567.5);
+    size_t n = nf.format_to(span<char>(room, sizeof room), 1234567.5);
     EXPECT_EQ(std::string(room, n), "1\xC2\xA0" "234\xC2\xA0" "567,5");
     char small[4];
-    size_t whole = nf.format_to(slice<char>(small, sizeof small), 1234567.5);
+    size_t whole = nf.format_to(span<char>(small, sizeof small), 1234567.5);
     EXPECT_EQ(whole, n);                                          // what the whole takes
     EXPECT_EQ(std::string(small, 4), std::string(room, 4));      // what fitted
-    EXPECT_EQ(nf.format_to(slice<char>(), 7), 1u);
+    EXPECT_EQ(nf.format_to(span<char>(), 7), 1u);
     EXPECT_EQ(nf.where(), loc("pl"));
     EXPECT_EQ(txt::number_format().format(1234.5), string("1,234.5"));
     // a long text past the room on the stack is written in a second pass
     txt::number_format wide(loc("en"), {.min_integer = 150});
     EXPECT_EQ(wide.format(1).size(), 150u + 49u);
+    // a double the same (format(double) makes its digits in the library: its second pass too)
+    EXPECT_EQ(wide.format(1.0), wide.format(1));
+    EXPECT_EQ(nf.format(1e300), *nf.format(string("1e300")));
+    EXPECT_GT(nf.format(1e300).size(), 160u);
+    EXPECT_EQ(nf.format(-2.5f), string("-2,5"));
 }
 
 TEST(Cldr_Number_Tests, Currencies) {
@@ -447,6 +502,28 @@ TEST(Cldr_Number_Tests, Currencies) {
     EXPECT_EQ(txt::format_number(1.225, loc("de-CH"), cash), string("CHF\xC2\xA0" "1.20"));   // a tie to even steps
     EXPECT_EQ(txt::format_number(1.975, loc("de-CH"), cash), string("CHF\xC2\xA0" "2.00"));
     EXPECT_EQ(txt::format_number(-0.024, loc("de-CH"), cash), string("CHF-0.00"));
+    // the directed modes: a remainder below the digits rounds the kept place
+    // up, not the last digit there is (1.000001 was 1.50, 0.0000001 was 5.00)
+    txt::number_options up = cash;
+    up.mode = sgcl::rounding::up;
+    EXPECT_EQ(txt::format_number(1.000001, loc("de-CH"), up), string("CHF\xC2\xA0" "1.05"));
+    EXPECT_EQ(txt::format_number(0.0000001, loc("de-CH"), up), string("CHF\xC2\xA0" "0.05"));
+    EXPECT_EQ(txt::format_number(1.05, loc("de-CH"), up), string("CHF\xC2\xA0" "1.05"));
+    EXPECT_EQ(txt::format_number(1.95000001, loc("de-CH"), up), string("CHF\xC2\xA0" "2.00"));
+    EXPECT_EQ(txt::format_number(-1.000001, loc("de-CH"), up), string("CHF-1.05"));
+    txt::number_options ceiling = cash, floor = cash;
+    ceiling.mode = sgcl::rounding::ceiling;
+    floor.mode = sgcl::rounding::floor;
+    EXPECT_EQ(txt::format_number(1.000001, loc("de-CH"), ceiling), string("CHF\xC2\xA0" "1.05"));
+    EXPECT_EQ(txt::format_number(-1.000001, loc("de-CH"), ceiling), string("CHF-1.00"));
+    EXPECT_EQ(txt::format_number(-1.000001, loc("de-CH"), floor), string("CHF-1.05"));
+    EXPECT_EQ(txt::format_number(-0.0000001, loc("de-CH"), floor), string("CHF-0.05"));
+    EXPECT_EQ(txt::format_number(1.000001, loc("de-CH"), floor), string("CHF\xC2\xA0" "1.00"));
+    // without a step the same modes were right, and stay
+    txt::number_options plain_up{.style = txt::number_style::currency, .mode = sgcl::rounding::up,
+                                 .currency = txt::currency(string("CHF"))};
+    EXPECT_EQ(txt::format_number(1.000001, loc("de-CH"), plain_up), string("CHF\xC2\xA0" "1.01"));
+    EXPECT_EQ(txt::format_number(0.0000001, loc("de-CH"), plain_up), string("CHF\xC2\xA0" "0.01"));
     // a currency ISO does not list: two digits, its code
     EXPECT_EQ(txt::format_currency(5, txt::currency(string("XYZ")), loc("en")), string("XYZ\xC2\xA0" "5.00"));
 }
@@ -503,7 +580,7 @@ TEST(Cldr_List_Tests, Vectors) {
 
 TEST(Cldr_List_Tests, Forms) {
     auto pl = loc("pl");
-    EXPECT_EQ(txt::format_list(slice<const string>(), pl), string());
+    EXPECT_EQ(txt::format_list(span<const string>(), pl), string());
     EXPECT_EQ(txt::format_list({"Ala"}, pl), string("Ala"));
     EXPECT_EQ(txt::format_list({"Ala", "Ola"}, pl), string("Ala i Ola"));
     EXPECT_EQ(txt::format_list({"Ala", "Ola", "Ela"}, pl), string("Ala, Ola i Ela"));
@@ -528,8 +605,8 @@ TEST(Cldr_List_Tests, Forms) {
         many.push_back(string(std::to_string(i).c_str()));
     }
     string all = txt::format_list(many, loc("en"));
-    EXPECT_EQ(all.view().substr(0, 9), std::string_view("0, 1, 2, "));
-    EXPECT_EQ(all.view().substr(all.size() - 10), std::string_view("98, and 99"));
+    EXPECT_EQ(all.as_string_view().substr(0, 9), std::string_view("0, 1, 2, "));
+    EXPECT_EQ(all.as_string_view().substr(all.size() - 10), std::string_view("98, and 99"));
 }
 
 TEST(Cldr_Relative_Tests, Vectors) {
@@ -551,6 +628,19 @@ TEST(Cldr_Relative_Tests, Forms) {
               string("in 2h"));
     EXPECT_EQ(txt::format_relative(1234.5, txt::time_unit::year, loc("de")), string("in 1.234,5 Jahren"));
     EXPECT_EQ(txt::format_relative(std::nan(""), txt::time_unit::day, loc("en")), string("in NaN days"));
+    // an infinity takes the form other, as ICU has it (its text, ∞, read as 0:
+    // "dans ∞ jour", the form one of French)
+    auto other_form = [](const char* tag, double five) {
+        std::string t(std::string_view(txt::format_relative(five, txt::time_unit::day, loc(tag))));
+        std::string digits(std::string_view(txt::format_number(std::fabs(five), loc(tag))));
+        return t.replace(t.find(digits), digits.size(), "\xE2\x88\x9E");
+    };
+    EXPECT_EQ(std::string(std::string_view(txt::format_relative(INFINITY, txt::time_unit::day, loc("fr")))),
+              other_form("fr", 5.5));
+    EXPECT_EQ(std::string(std::string_view(txt::format_relative(-INFINITY, txt::time_unit::day, loc("fr")))),
+              other_form("fr", -5.5));
+    EXPECT_EQ(std::string(std::string_view(txt::format_relative(INFINITY, txt::time_unit::day, loc("lv")))),
+              other_form("lv", 5.5));
     using namespace std::chrono_literals;
     EXPECT_EQ(txt::format_relative(duration(-90min), loc("de")), string("vor 2 Stunden"));
     EXPECT_EQ(txt::format_relative(duration(30s), loc("en")), string("in 30 seconds"));

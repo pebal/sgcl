@@ -3,7 +3,7 @@
 # sgcl::net::ldap::modify_op
 
 ```cpp
-#include "sgcl/net/ldap/types.h"   // or "sgcl/net/ldap.h"
+#include <sgcl/net/ldap/types.h>   // or <sgcl/net/ldap.h>
 
 namespace sgcl::net::ldap {
     enum class modify_op : uint8_t {
@@ -27,8 +27,8 @@ How a [modification](modification.md) changes its attribute (RFC 4511 §4.6, RFC
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/ldap.h"
+#include <sgcl/io.h>
+#include <sgcl/net/ldap.h>
 
 using namespace sgcl;
 

@@ -13,7 +13,7 @@
 // (XmlTree_Tests.MakingNodes, XmlWriter_Tests.Mistakes), the attacks and
 // the depth of 512 (XmlReader_Tests.Attacks, DepthLimit), a token past its
 // bound (TokenSizeLimit), a stream failing (AFailingStream), the W3C suite.
-#include "xml_common.h"
+#include <tests/encoding/xml_common.h>
 
 #include <functional>
 
@@ -117,7 +117,7 @@ TEST(XmlBoundaries_Tests, DeclarationsNamespacesForbid) {
     for (auto& [name, value] : right) {
         xml e = xml("a").set(string(name), string(value));
         auto back = xml::parse(e.to_string());
-        ASSERT_TRUE(back) << name << ": " << back.error().message().view();
+        ASSERT_TRUE(back) << name << ": " << back.error().message().as_string_view();
         EXPECT_EQ(*back, e) << name;
         EXPECT_EQ(mistake([&](xml::writer& w) { w.start("a").attribute(string(name), string(value)).end(); }), std::nullopt) << name;
     }
@@ -260,13 +260,13 @@ TEST(XmlBoundaries_Tests, EmptyAndCutDocuments) {
     for (const char* doc : {"", " ", "<?xml version=\"1.0\"?>", "<!-- c -->"}) {
         auto r = xml::parse(doc);
         ASSERT_FALSE(r) << doc;
-        EXPECT_EQ(r.error().code(), errc::unexpected_end) << doc << ": " << r.error().message().view();
+        EXPECT_EQ(r.error().code(), errc::unexpected_end) << doc << ": " << r.error().message().as_string_view();
     }
     for (const char* doc : {"<a", "<a>", "<a b='", "<a>&am", "<a><!--x", "<a><![CDATA[x", "<a><?p x", "<a></a"}) {
         for (size_t piece : {size_t(1), size_t(4096)}) {
             auto d = dump_stream(doc, piece);
             ASSERT_FALSE(d.ok) << doc;
-            EXPECT_EQ(d.error->code(), errc::unexpected_end) << doc << ": " << d.error->message().view();
+            EXPECT_EQ(d.error->code(), errc::unexpected_end) << doc << ": " << d.error->message().as_string_view();
             EXPECT_EQ(d.error->offset(), std::string_view(doc).size()) << doc;
         }
     }

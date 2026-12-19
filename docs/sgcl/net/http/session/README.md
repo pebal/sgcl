@@ -3,14 +3,14 @@
 # sgcl::net::http::session
 
 ```cpp
-#include "sgcl/net/http/session.h"   // or "sgcl/net/http.h"
+#include <sgcl/net/http/session.h>   // or <sgcl/net/http.h>
 
 namespace sgcl::net::http {
     class session;
 }
 ```
 
-**Requires [rooted](../../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../../core/box/README.md) outside a stack or a managed object.**
 
 The session of one request, as a [sessions](../sessions/README.md) middleware loaded it before the handler: string values
 by name, kept between the requests of one client. `net::http::session s(req)` in a handler; what it sets is saved as the
@@ -21,8 +21,22 @@ response's head is made — at the first flush, or when the handler is done — 
 
 - A handle of one word over the request's own state: copies are the same session.
 - One request's session is its handler's: not to be changed by two tasks at once. Two requests of one client at once
-  each have their own copy, and the last one saved wins, as in most stores.
+  each have their own copy, and the last one saved wins, as in most stores; but in an
+  [in_memory](../sessions/in_memory.md) store a save writes the session back only while the store still holds it: a
+  request that loaded it before another request of it [destroyed](destroy.md) (a logout) or [renewed](renew.md) it
+  saves nothing and sets no cookie, so a slower request never undoes a logout or a renew. Of two renews at once, the
+  second saves nothing. A logout ends the session its request loaded even when another request renewed it meanwhile:
+  the renewed session ends too.
 - What is set after the head has gone (a flush) is not saved.
+- The keys of [get](get.md), [contains](contains.md) and [erase](erase.md) are only read, each a
+  [string_view](../../../core/aliases.md), which every text converts to; [set](set.md) keeps its key and value and takes
+  them as `const string&`.
+- The id of an [in_memory](../sessions/in_memory.md) store is a bearer secret: whoever shows it is the session.
+  [id](id.md) gives a copy in a [crypto::secret_text](../../../crypto/secret_text/README.md), which its holder clears;
+  the session's own copy is zeroed when the session ends ([destroy](destroy.md)), when it is renewed
+  ([renew](renew.md), the old id at once) and when its request has ended, never left to the collector: a hijacked
+  request's (a [WebSocket](../websocket/README.md)'s accept) once its handler's task has ended, a
+  [response_recorder](../response_recorder/README.md)'s also when its handler throws.
 
 ## Member functions
 
@@ -44,7 +58,7 @@ response's head is made — at the first flush, or when the handler is done — 
 
 | Function | Description |
 |---|---|
-| [id](id.md) | the server store's id |
+| [id](id.md) | the server store's id, a secret |
 | [is_new](is_new.md) | whether the request came without a session |
 | [renew](renew.md) | a new identity for the same values |
 | [destroy](destroy.md) | the session ended |
@@ -52,8 +66,8 @@ response's head is made — at the first flush, or when the handler is done — 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 

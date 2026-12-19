@@ -7,7 +7,9 @@
 
 // POP3 in sgcl::net::pop3: a client (STLS, pop3s, AUTH PLAIN, APOP, UIDL,
 // TOP, PIPELINING) and a server of the INBOX of an imap::backend
-#include "error.h"
-#include "types.h"
-#include "client.h"
-#include "server.h"
+// IWYU pragma: begin_exports (the module's umbrella: every header it includes is its API)
+#include <sgcl/net/pop3/error.h>
+#include <sgcl/net/pop3/types.h>
+#include <sgcl/net/pop3/client.h>
+#include <sgcl/net/pop3/server.h>
+// IWYU pragma: end_exports

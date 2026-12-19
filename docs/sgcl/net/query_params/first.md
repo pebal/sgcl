@@ -3,7 +3,7 @@
 # sgcl::net::query_params::first
 
 ```cpp
-static expected<string, io::error> first(const string& text, const string& name) noexcept;
+static expected<string, io::error> first(string_view text, string_view name) noexcept;
 ```
 
 What `parse(text).get(name)` gives, found in the text itself: the pairs are walked as [parse](parse.md) walks them, a
@@ -34,8 +34,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

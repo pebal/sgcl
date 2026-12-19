@@ -7,9 +7,9 @@
 // answers (tools/duration_oracle.go), and its place among the types of
 // std::chrono: the conversions both ways, the mixed operators, the
 // saturation at the ends of the range.
-#include "sgcl/core/duration.h"
-#include "tests/core/duration_cases.h"
-#include "tests/types.h"
+#include <sgcl/core/duration.h>
+#include <tests/core/duration_cases.h>
+#include <tests/types.h>
 
 #include <chrono>
 #include <cmath>

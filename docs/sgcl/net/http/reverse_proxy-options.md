@@ -3,7 +3,7 @@
 # sgcl::net::http::reverse_proxy::options
 
 ```cpp
-#include "sgcl/net/http/reverse_proxy.h"   // or "sgcl/net/http.h"
+#include <sgcl/net/http/reverse_proxy.h>   // or <sgcl/net/http.h>
 
 namespace sgcl::net::http {
     class reverse_proxy {
@@ -20,6 +20,8 @@ namespace sgcl::net::http {
             bool forwarded = false;
             string via;
             balancing policy = balancing::round_robin;
+            hash_key key = hash_key::ip();
+            size_t ring_points = 160;
             int max_fails = 3;
             duration fail_timeout = std::chrono::seconds(10);
             string health_path;
@@ -34,7 +36,7 @@ namespace sgcl::net::http {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::http::reverse_proxy::options` is what a [reverse_proxy](reverse_proxy/README.md) does beside passing a
 request on: the hooks of Go's `ReverseProxy` (`Rewrite`, `ModifyResponse`, `ErrorHandler`, `Transport` as a
@@ -45,7 +47,7 @@ struct, its fields set by name; the constructors without it take its defaults. T
 
 | Member | Description |
 |---|---|
-| `rewrite` | the outgoing request changed before it goes, the incoming one beside it: its URL ([set_url](request/set_url.md)), its fields, its body. It is made already: the backend's URL with the request's path and query, the fields less the hop-by-hop ones, the forwarding ones, the body as a stream. None by default |
+| `rewrite` | the outgoing request changed before it goes, the incoming one beside it: its URL ([set_url](request/set_url.md)), its fields, its body. It is made already: the backend's URL with the request's path and query, the fields less the hop-by-hop ones, the forwarding ones, the body as a stream. An `Authorization` it sets as a secret ([set_authorization](request/set_authorization.md), [set_bearer_token](request/set_bearer_token.md), [set_basic_auth](request/set_basic_auth.md)) reaches the backend on the plain path and on an upgrade alike, in place of an `Authorization` field, which is then not sent; so does a secret field it sets ([set_secret_header](request/set_secret_header.md)), in place of a field of its name. An upgrade's head with them is written from wiping storage zeroed once written, and the outgoing request's copies are zeroed once sent on either path. A secret field the incoming request carries (one a handler before the proxy set) is none of its fields and is not passed on; a `Proxy-Authorization` the hook sets, as a field or a secret field, is left out of an upgrade, which goes straight or through a tunnel to the backend; on the plain path it goes only to a proxy of [client](client/README.md) that forwards the request (an HTTP proxy for an `http://` backend), as [the client's rules](client/README.md#rules) say, and is left out on every other route. None by default |
 | `modify_response` | the backend's response before it goes back: its status and fields are in the writer, the hop-by-hop ones gone, to be changed; a body written here (or an [error](response_writer/error.md)) replaces the backend's. None by default |
 | `error_handler` | what the client gets when the backend cannot be reached or fails before its head; by default 502 Bad Gateway, 504 Gateway Timeout for a timeout, as `text/plain` |
 | `client` | how the backends are reached: TLS (roots, a client certificate), HTTP/2 (h2 by ALPN, h2c), a proxy, the timeouts (`timeout` and `response_header_timeout`: past one, 504), the pool. `default_client()` by default: no proxy, not the environment's, and 256 idle connections a backend |
@@ -56,8 +58,10 @@ struct, its fields set by name; the constructors without it take its defaults. T
 | `forwarded` | Forwarded (RFC 7239) with `for=`, `host=` and `proto=` appended; off by default |
 | `via` | Via (RFC 9110 §7.6.3) appended both ways with this name: `1.1 name`; none when empty, the default |
 | `policy` | how the backend of a request is chosen ([balancing](reverse_proxy-balancing.md)); in turn by default |
+| `key` | what `consistent_hash` hashes a request by ([hash_key](reverse_proxy-hash_key.md)); the client's address by default |
+| `ring_points` | the points of each backend on `consistent_hash`'s ring: more spread the keys more evenly; 160 by default (ketama's) |
 | `max_fails` | the failures in a row after which a backend is skipped for `fail_timeout`; 3 by default, zero never |
-| `fail_timeout` | how long a failing backend is skipped; 10 s by default |
+| `fail_timeout` | how long a failing backend is skipped, from its last failure; 10 s by default. `duration::max()` keeps a backend that failed `max_fails` times in a row out of the turn until the proxy ends: a health check it passes does not bring it back. A proxy of one backend still tries it, and when every backend is out of the turn the proxy fails open ([balancing](reverse_proxy-balancing.md)) |
 | `health_path` | the path of each backend a GET asks every `health_interval`; a 2xx or 3xx within `health_timeout` keeps it in the turn. None when empty, the default; a missing leading slash is added |
 | `health_interval` | how often the backends are checked; 10 s by default |
 | `health_timeout` | how long a check may take; 5 s by default |
@@ -67,8 +71,8 @@ struct, its fields set by name; the constructors without it take its defaults. T
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 

@@ -3,8 +3,8 @@
 # sgcl::net::http::multipart_reader::next, async_next
 
 ```cpp
-expected<optional<part>, io::error> next() const;                                // (1)
-async::task<expected<optional<part>, io::error>> async_next() const noexcept;    // (2)
+expected<optional<part>, io::error> next() const;                       // (1)
+async::task<expected<optional<part>, io::error>> async_next() const;    // (2)
 ```
 
 Goes to the next part and gives its head, Go's `NextPart`: what was left of the current part's content is read past
@@ -37,16 +37,17 @@ Linear in what is read past and in the head.
 
 ## Exceptions
 
-- (1) `std::system_error` when the stream is a request's body and the wait starts the scheduler and a worker's thread
-  cannot be started.
-- (2) None.
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task
+  is made.
+- (1) `std::system_error` when the stream is a request's body and the wait starts the scheduler and a worker's
+  thread cannot be started.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -60,7 +61,7 @@ int main() {
     println("{}", parts.next().value().has_value());
 
     net::http::multipart_reader cut(io::reader(make_tracked<io::buffer>("--b\r\n\r\nno end")), "b");
-    (void)cut.next();
+    cut.next();
     println("{}", cut.read_all_text().error().message());
 }
 ```

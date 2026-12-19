@@ -3,7 +3,7 @@
 # sgcl::net::ssh::exit_status
 
 ```cpp
-#include "sgcl/net/ssh/types.h"   // or "sgcl/net/ssh.h"
+#include <sgcl/net/ssh/types.h>   // or <sgcl/net/ssh.h>
 
 namespace sgcl::net::ssh {
     struct exit_status {
@@ -15,7 +15,7 @@ namespace sgcl::net::ssh {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `net::ssh::exit_status` is how a remote program ended (RFC 4254 §6.10): its exit code, or the signal that ended it,
 whether it dumped core and the server's message about it. What [session::wait](session/wait.md) gives and
@@ -35,22 +35,24 @@ rather than an error.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/ssh.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/ssh.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
 int main() {
     net::ssh::server srv;
     srv.host_keys = {net::ssh::private_key::generate()};
-    srv.check_password = [](const string& user, const string& password) { return password == "secret"; };
+    srv.check_password = [](const string& user, string_view password) {
+        return password == "secret";
+    };
     srv.handle([](net::ssh::server_session s) {
         if (s.command() == "abort") {
-            (void)s.exit_signal("ABRT", true);
+            s.exit_signal("ABRT", true);
         } else {
-            (void)s.exit(4);
+            s.exit(4);
         }
     });
     net::listener l = net::tcp::listen("127.0.0.1:0");

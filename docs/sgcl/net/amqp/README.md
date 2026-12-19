@@ -3,7 +3,7 @@
 # sgcl::net::amqp
 
 ```cpp
-#include "sgcl/net/amqp.h"   // namespace sgcl::net::amqp
+#include <sgcl/net/amqp.h>   // namespace sgcl::net::amqp
 ```
 
 A client of AMQP 0-9-1, RabbitMQ's protocol: what Go has in `amqp091-go` and Python in `pika`. A
@@ -19,18 +19,36 @@ sending ends the connection.
 
 ## The rules
 
-1. A URL names the broker: `amqp://user:password@host[:5672]/vhost` or `amqps://...:5671` (TLS); guest:guest and
-   the vhost "/" when it has none.
+1. A URL names the broker: `amqp://user:password@host[:5672]/vhost` or `amqps://...:5671` (TLS); the vhost "/"
+   when it has none. The [options](client-options.md)' user and password win over the URL's; guest:guest when neither
+   gives a user. An error quotes the URL without its user and password.
 2. A refusal of the broker's closes the channel it came on, as AMQP says: the operation's error carries the reply
    code ([errc](errc.md), 404 not found, 406 precondition failed) and the broker's text, and every later call on
    that channel gets it too; the connection and its other channels go on. A refusal on the connection
    (connection.close, 320 connection forced) ends the connection.
 3. A [consumer](consumer/README.md) keeps its deliveries until they are received, `client::options::queue` of
    them; past it the connection waits (`qos` keeps the broker from sending more than the program acknowledges).
-4. Every call that waits has two forms, `publish()` on a thread and `co_await async_publish()` in a task.
-5. A [client](client/README.md), a [channel](channel/README.md) and a [consumer](consumer/README.md) are handles of
-   one word; the structures hold strings.
-6. Verified against the module's own test broker (`tests/net/amqp/server.h`) and the specification's bytes: no
+4. A name, a routing key, a property or a table's field name past the 255 bytes of AMQP's short strings is refused
+   with `errc::syntax_error` before anything is sent, never cut; an arguments or headers table that would pass the
+   connection's `frame_max` in one frame with `errc::frame_error` (the broker would end the whole connection for
+   it); the channel goes on.
+5. A synchronous method whose reply does not come within the options' timeout fails with `ETIMEDOUT` and ends its
+   channel: the client closes it (channel.close) and drops what still comes on it, the reply among it, until the
+   broker's close-ok; the connection and its other channels go on, and the channel's number is free again once the
+   broker answered.
+6. Every call that waits has two forms, `publish()` on a thread and `co_await async_publish()` in a task.
+7. A [client](client/README.md) and a [channel](channel/README.md) are handles of one word, a
+   [consumer](consumer/README.md) one of two (its state and its channel's): a copy is the same object. An empty one
+   (default-constructed) throws `std::logic_error` from every operation but `operator bool` and `==`. The structures
+   hold strings, and a body a `slice<const byte>` with the object the bytes lie in.
+8. A body is bytes, in four forms: an object of the [bytes](../../core/family/bytes.md) family (a `string`, a
+   `vector<byte>`, a slice, a class of the program) kept with its owner, no copy; a `span<const byte>` or a
+   `string_view` (a literal, a `std::string`) copied once, into a byte buffer of its size class (at most about 1.55
+   times the bytes below 32 752 bytes, twice up to 128 KiB), where a task keeps it; `nullptr` refused at compile time.
+   [publish](channel/publish.md) on a thread makes the frames of the caller's bytes during the call and copies
+   nothing else; `async_publish` keeps the body at the call, so a task's arguments may be temporaries. A delivery's
+   body is a string of its own: its `text()` is that string.
+9. Verified against the module's own test broker (`tests/net/amqp/server.h`) and the specification's bytes: no
    RabbitMQ or other broker is installed where it was written.
 
 ## Functions

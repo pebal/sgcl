@@ -5,9 +5,9 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "os.h"
+#include <sgcl/core/detail/os.h>
 
-namespace sgcl::detail {
+namespace sgcl::inline v1::detail {
     // One word of a coroutine frame (coroutine.h): the frame is a managed
     // buffer of these, zeroed when made (the constructor is what makes the
     // type one that may hold tracked pointers, type_info.h) and traced

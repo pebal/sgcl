@@ -33,8 +33,8 @@ the letter itself. `ends_with` takes the letter as a `char32_t` ([mixin::text](.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

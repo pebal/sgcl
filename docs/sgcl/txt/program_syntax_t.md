@@ -3,7 +3,7 @@
 # sgcl::txt::program_syntax_t
 
 ```cpp
-#include "sgcl/txt/identifier.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/identifier.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     struct program_syntax_t {};
@@ -35,8 +35,8 @@ underscore and not the dollar sign.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 #include <type_traits>
 
 using namespace sgcl;

@@ -1,0 +1,3 @@
+# The pages whose V1 and V2 findings tools/lint_docs.py does not fail on (DESIGN 981): the pages of the packages that
+# were open when the two codes came, cleaned by their docs agents, each of which drops its rows (a row whose page has
+# no finding any more is reported as a note). One row per page and code, tab-separated: the code and the page's path.

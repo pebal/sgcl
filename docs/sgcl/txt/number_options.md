@@ -3,7 +3,7 @@
 # sgcl::txt::number_options
 
 ```cpp
-#include "sgcl/txt/number.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/number.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     struct number_options {
@@ -48,8 +48,8 @@ style's default, so an aggregate names only what differs: `{.style = txt::number
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

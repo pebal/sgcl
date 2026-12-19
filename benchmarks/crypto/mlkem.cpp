@@ -39,8 +39,8 @@
 // bench_mlkem links libcrypto only when benchmarks/CMakeLists.txt finds
 // OpenSSL; without it the openssl side is absent. Each run goes for about
 // two seconds after a quarter of a second thrown away.
-#include "benchmarks/common.h"
-#include "sgcl/crypto/mlkem.h"
+#include <benchmarks/common.h>
+#include <sgcl/crypto/mlkem.h>
 
 #if defined(SGCL_BENCH_OPENSSL)
 #include <openssl/core_names.h>
@@ -75,8 +75,8 @@ namespace {
         return {calls, wall};
     }
 
-    sgcl::slice<const sgcl::byte> as_slice(const unsigned char* p, size_t n) {
-        return sgcl::slice<const sgcl::byte>(reinterpret_cast<const sgcl::byte*>(p), n);
+    sgcl::span<const sgcl::byte> as_span(const unsigned char* p, size_t n) {
+        return sgcl::span<const sgcl::byte>(reinterpret_cast<const sgcl::byte*>(p), n);
     }
 
     unsigned char seed[64];
@@ -97,12 +97,12 @@ namespace {
 
     template<class Dk>
     int ours(const std::string& what, const std::string& op) {
-        auto dk = std::move(*Dk::from_seed(as_slice(seed, 64)));
+        auto dk = std::move(*Dk::from_seed(as_span(seed, 64)));
         auto ek = dk.encapsulation_key();
         auto e = ek.encapsulate();
         if (op == "keygen") {
             report(what, "sgcl", [&] {
-                auto k = Dk::from_seed(as_slice(seed, 64));
+                auto k = Dk::from_seed(as_span(seed, 64));
                 return uint64_t(std::to_integer<unsigned>(k->encapsulation_key().bytes()[0]));
             });
         } else if (op == "import") {

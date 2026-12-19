@@ -12,7 +12,10 @@
 //   1  a DKIM-Signature field and a key record, parsed: a failure has a
 //      status of permerror and a reason, never a pass
 //   2  a message: split, both canonicalizations of its body and of every
-//      field, l= limits; the canonical length never shrinks with l=
+//      field, l= limits; the canonical length never shrinks with l=; the
+//      body's first line taken as h= (names present, absent, repeated, in
+//      any case): the indexed selection of the head equals the plain one
+//      of RFC 6376 §5.4.2 (each name the lowest field not yet taken)
 //   3  an SPF record: parsed; every term's domain-spec of a record that
 //      parses expands (no DNS: the deadline has passed) to at most 253 bytes
 //   4  a DMARC record: one that parses writes itself back to the same record
@@ -24,13 +27,18 @@
 // reads it so), never a managed copy: a read past the end is ASan's to see.
 // Built with libFuzzer (tests/fuzz/run.sh tests/net/fuzz/mail_auth_fuzz.cpp)
 // or replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/net/smtp.h"
+#include <sgcl/core/box.h>
+#include <sgcl/net/smtp.h>
+#include <src/net/spf_state.h>
+#include <src/net/detail/mail_auth.h>
+#include <src/net/dkim_state.h>
 
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace {
     using namespace sgcl;
@@ -71,9 +79,9 @@ namespace {
 
     const net::dkim::signer& signer() {
         static const std::string seed(32, '\x2a');
-        static const crypto::ed25519::private_key key = *crypto::ed25519::private_key::from_seed(slice<const byte>(reinterpret_cast<const byte*>(seed.data()), seed.size()));
-        static const crypto::secret_bytes pem = key.to_pem();
-        static const rooted<net::dkim::signer> s(std::in_place, string("example.com"), string("f"), slice<const byte>(pem.as_slice()));
+        static const crypto::ed25519::private_key key = *crypto::ed25519::private_key::from_seed(span<const byte>(reinterpret_cast<const byte*>(seed.data()), seed.size()));
+        static const crypto::secret_bytes pem = key.to_pem().into_bytes();
+        static const box<net::dkim::signer> s(std::in_place, string("example.com"), string("f"), pem.as_span());
         return *s;
     }
 
@@ -91,7 +99,7 @@ namespace {
             check(r.error().code() == net::errc::malformed_message);
             return;
         }
-        dk::DkimText t(r->view());
+        dk::DkimText t(r->as_string_view());
         auto split = nd::mail_split(t.view);
         check(!split.fields.empty() && nd::mail_iequal(split.fields[0].name, "DKIM-Signature"));
         dk::DkimSignature sig;
@@ -101,8 +109,8 @@ namespace {
         auto bh = dk::dkim_body_hash(split.body, sig.body, sig.length, total);
         check(sig.bh.size() == 32 && std::equal(bh.begin(), bh.end(), sig.bh.begin()));
         auto hh = dk::dkim_head_hash(split.fields, sig.names, split.fields[0].raw, sig.head);
-        auto pk = crypto::ed25519::public_key::from_bytes(*encoding::base64::standard.decode(string(std::string_view(signer().record().view()).substr(22))));
-        check(pk && pk->verify(slice<const byte>(hh.data(), hh.size()), sig.b));
+        auto pk = crypto::ed25519::public_key::from_bytes(*encoding::base64::standard.decode(string(std::string_view(signer().record().as_string_view()).substr(22))));
+        check(pk && pk->verify(span<const byte>(hh.data(), hh.size()), sig.b));
     }
 
     void signature_and_key(std::string_view text) {
@@ -142,6 +150,21 @@ namespace {
         if (!split.fields.empty()) {
             (void)dk::dkim_head_hash(split.fields, names, split.fields[0].raw, net::dkim::canonicalization::relaxed);
         }
+        std::string_view line = split.body.substr(0, std::min(split.body.find('\r'), split.body.size()));
+        auto h = dk::dkim_names(line);
+        std::string indexed, plain;
+        dk::dkim_selected(indexed, split.fields, h, net::dkim::canonicalization::relaxed);
+        std::vector<bool> taken(split.fields.size());
+        for (auto n : h) {
+            for (size_t i = split.fields.size(); i-- > 0;) {
+                if (!taken[i] && nd::mail_iequal(split.fields[i].name, n)) {
+                    taken[i] = true;
+                    dk::dkim_field(plain, split.fields[i], net::dkim::canonicalization::relaxed);
+                    break;
+                }
+            }
+        }
+        check(indexed == plain);
     }
 
     void spf_record(std::string_view text) {
@@ -187,7 +210,7 @@ namespace {
     }
 
     void results(std::string_view text) {
-        auto r = net::smtp::detail::results_parse(text);
+        auto r = net::smtp::authentication_results::parse(text);   // the public form reads the text where it lies (DESIGN 975)
         if (!r) {
             check(r.error().code() == net::errc::malformed_message);
             return;

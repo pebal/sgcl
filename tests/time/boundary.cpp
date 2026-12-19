@@ -7,8 +7,8 @@
 // the ends of the ranges and the arithmetic that crosses them, the leap
 // second and the leap day, the edges of a zone's gap and overlap, the
 // fields of the texts at their limits, the TZif and TZ strings at theirs.
-#include "sgcl/time/time.h"
-#include "tests/types.h"
+#include <sgcl/time/time.h>
+#include <tests/types.h>
 
 #include <chrono>
 #include <climits>
@@ -92,8 +92,8 @@ namespace {
         return b;
     }
 
-    slice<const byte> bytes_of(const std::string& s) {
-        return slice<const byte>(reinterpret_cast<const byte*>(s.data()), s.size());
+    span<const byte> bytes_of(const std::string& s) {
+        return span<const byte>(reinterpret_cast<const byte*>(s.data()), s.size());
     }
 
     // The exact truncation and rounding, in 128 bits: the remainder of the
@@ -338,7 +338,9 @@ TEST(DateBoundary_Tests, APatternAtItsLimits) {
     EXPECT_EQ(date_parse("01.01.69", "%d.%m.%y"), "1969-01-01");
     EXPECT_EQ(date_parse("01.01.00", "%d.%m.%y"), "2000-01-01");
     EXPECT_EQ(date_parse("01.01.99", "%d.%m.%y"), "1999-01-01");
-    EXPECT_EQ(date_parse("-99 01 01 01", "%C %y %m %d"), "-9899-01-01");
+    EXPECT_EQ(date_parse("-99 01 01 01", "%C %y %m %d"), "-9801-01-01");   // as written: the floored century, the digits without the sign
+    EXPECT_EQ(date_parse("-99 99 01 01", "%C %y %m %d"), "-9899-01-01");
+    EXPECT_EQ(date_parse("-99 00 01 01", "%C %y %m %d"), "-9900-01-01");
     EXPECT_EQ(date_parse("99 99 12 31", "%C %y %m %d"), "9999-12-31");
     EXPECT_EQ(date_parse("100 01 01 01", "%C %y %m %d").substr(0, 5), "error");
     // Empty text, an empty pattern, a pattern cut short
@@ -351,6 +353,81 @@ TEST(DateBoundary_Tests, APatternAtItsLimits) {
     EXPECT_EQ(date_parse("2026-01-01", "%F %z").substr(0, 5), "error");
     EXPECT_EQ(date_parse("2026-01-01", "%F %Q").substr(0, 5), "error");   // not a specifier
     EXPECT_EQ(date_parse("2026-01-01", "%1000F"), "2026-01-01");
+}
+
+TEST(DateBoundary_Tests, ACenturyAndTwoDigitsReadBackAsWritten) {
+    // %C writes the floored century and %y the last two digits without the
+    // sign, as std::format does (-9899 is "-99 99"); the reader takes them
+    // back to the same year, negative ones included
+    for (int year : {-9900, -9899, -9801, -9800, -101, -100, -99, -51, -50, -1, 0, 1, 50, 99, 100, 1850, 1969, 2026, 2068, 9999}) {
+        for (date d : {date(year, 1, 1), date(year, 12, 31)}) {
+            for (const char* p : {"%C %y %m %d", "%C %y %j", "%C %y %U %u", "%C %y %W %u"}) {
+                sgcl::string s = d.format(p);
+                auto back = date::parse(s, p);
+                ASSERT_TRUE(back) << text(s) << " " << p;
+                EXPECT_EQ(*back, d) << text(s) << " " << p;
+            }
+        }
+    }
+    // %C and %y against the date a week of a year of weeks makes: the digits
+    // the writer writes, %y alone too (1850 is "50", not the 2050 it reads as)
+    for (date d : {date(1850, 6, 1), date(2026, 1, 1), date(-9899, 3, 4), date(-1, 12, 31)}) {
+        const char* p = "%G W%V %u %C %y";
+        sgcl::string s = d.format(p);
+        auto back = date::parse(s, p);
+        ASSERT_TRUE(back) << text(s);
+        EXPECT_EQ(*back, d) << text(s);
+        auto alone = date::parse(d.format("%G W%V %u %y"), "%G W%V %u %y");
+        ASSERT_TRUE(alone) << text(s);
+        EXPECT_EQ(*alone, d) << text(s);
+        // %C the century of %g too, as Hinnant's library reads it ("18 50
+        // W22 6" was 2050 by the pivot, then refused by the century)
+        const char* g = "%C %g W%V %u";
+        auto weeks = date::parse(d.format(g), g);
+        ASSERT_TRUE(weeks) << text(d.format(g));
+        EXPECT_EQ(*weeks, d) << text(d.format(g));
+    }
+    // At a century's edge %C %g names two dates: read as the one in the year
+    // of weeks they make
+    EXPECT_EQ(text(date(2000, 1, 1).format("%C %g W%V %u")), "20 99 W52 6");
+    EXPECT_EQ(text(date(2099, 12, 26).format("%C %g W%V %u")), "20 99 W52 6");
+    auto edge = date::parse("20 99 W52 6", "%C %g W%V %u");
+    ASSERT_TRUE(edge);
+    EXPECT_EQ(*edge, date(2099, 12, 26));
+    // and refused where that year of weeks has no such week: 2100-01-01 is
+    // 2099-W53-5, read in 2199, which has 52
+    EXPECT_EQ(text(date(2100, 1, 1).format("%C %g W%V %u")), "21 99 W53 5");
+    EXPECT_FALSE(date::parse("21 99 W53 5", "%C %g W%V %u"));
+    EXPECT_FALSE(date::parse("2026 W01 4 25", "%G W%V %u %y"));   // the 1st of January 2026
+    EXPECT_FALSE(date::parse("2026 W01 4 19 26", "%G W%V %u %C %y"));
+    EXPECT_FALSE(date::parse("-9899 W10 1 -98 99", "%G W%V %u %C %y"));
+    // A century of three digits, written as it is, read with a width (two
+    // digits by default, as std::chrono::parse reads %C)
+    for (int year : {-32767, -10000, -9901, 10000, 12345, 32767}) {
+        for (date d : {date(year, 1, 1), date(year, 12, 31)}) {
+            sgcl::string s = d.format("%C %y %m %d");
+            auto back = date::parse(s, "%3C %y %m %d");
+            ASSERT_TRUE(back) << text(s);
+            EXPECT_EQ(*back, d) << text(s);
+        }
+    }
+    EXPECT_EQ(text(date(-32767, 1, 1).format("%C %y")), "-328 67");
+    EXPECT_EQ(text(date(32767, 1, 1).format("%C %y")), "327 67");
+    EXPECT_FALSE(date::parse("-328 67 01 01", "%C %y %m %d"));   // two digits by default
+    EXPECT_FALSE(date::parse("328 00 01 01", "%3C %y %m %d"));   // past the calendar
+    // a century the reader takes naming a year one past the calendar: refused
+    // by the date, or by the digits after a date clamped to its end
+    EXPECT_FALSE(date::parse("-328 68 01 01", "%3C %y %m %d"));
+    EXPECT_FALSE(date::parse("327 68 01 01", "%3C %y %m %d"));
+    EXPECT_FALSE(date::parse("327 68 365", "%3C %y %j"));
+    EXPECT_FALSE(date::parse("327 99 W01 1", "%3C %g W%V %u"));
+    // a width reads an ordinary century as well
+    auto ordinary = date::parse("20 26 01 01", "%3C %y %m %d");
+    ASSERT_TRUE(ordinary);
+    EXPECT_EQ(*ordinary, date(2026, 1, 1));
+    auto negative = date::parse("-99 99 01 01", "%3C %y %m %d");
+    ASSERT_TRUE(negative);
+    EXPECT_EQ(*negative, date(-9899, 1, 1));
 }
 
 TEST(DateBoundary_Tests, AtWithTheFieldsAtTheirLimits) {
@@ -451,7 +528,7 @@ TEST(DateBoundary_Tests, NamesOutOfTheirTables) {
 
 TEST(DatetimeBoundary_Tests, TheDefaultIsTheEpochInUtc) {
     datetime t;
-    EXPECT_EQ(t.unix(), 0);
+    EXPECT_EQ(t.unix_seconds(), 0);
     EXPECT_EQ(t.unix_milli(), 0);
     EXPECT_EQ(t.unix_micro(), 0);
     EXPECT_EQ(t.unix_nano(), 0);
@@ -565,21 +642,21 @@ TEST(DatetimeBoundary_Tests, TheConstructorsAtTheEnds) {
     EXPECT_EQ(datetime::from_unix_micro(INT64_MIN, zone::utc()), lo());
     EXPECT_EQ(datetime::from_unix_micro(-9223372036854775, zone::utc()).unix_nano(), -9223372036854775000);
     EXPECT_EQ(datetime::from_unix_micro(-9223372036854776, zone::utc()), lo());
-    EXPECT_EQ(datetime::from_unix(9223372036, zone::utc()).unix(), 9223372036);
+    EXPECT_EQ(datetime::from_unix(9223372036, zone::utc()).unix_seconds(), 9223372036);
     EXPECT_EQ(datetime::from_unix(9223372037, zone::utc()), hi());
-    EXPECT_EQ(datetime::from_unix(-9223372036, zone::utc()).unix(), -9223372036);
+    EXPECT_EQ(datetime::from_unix(-9223372036, zone::utc()).unix_seconds(), -9223372036);
     EXPECT_EQ(datetime::from_unix(-9223372037, zone::utc()), lo());
     EXPECT_EQ(datetime(chr::sys_time<chr::nanoseconds>(chr::nanoseconds(INT64_MIN)), zone::utc()), lo());
     EXPECT_EQ(datetime(chr::sys_time<chr::nanoseconds>(chr::nanoseconds(INT64_MAX)), zone::utc()), hi());
     // The readings, rounded down
-    EXPECT_EQ(lo().unix(), -9223372037);
+    EXPECT_EQ(lo().unix_seconds(), -9223372037);
     EXPECT_EQ(lo().unix_milli(), -9223372036855);
     EXPECT_EQ(lo().unix_micro(), -9223372036854776);
-    EXPECT_EQ(hi().unix(), 9223372036);
+    EXPECT_EQ(hi().unix_seconds(), 9223372036);
     EXPECT_EQ(hi().unix_milli(), 9223372036854);
     EXPECT_EQ(hi().unix_micro(), 9223372036854775);
     EXPECT_EQ(hi().nanosecond(), 854775807);
-    EXPECT_EQ(datetime::from_unix_nano(-1, zone::utc()).unix(), -1);
+    EXPECT_EQ(datetime::from_unix_nano(-1, zone::utc()).unix_seconds(), -1);
     EXPECT_EQ(datetime::from_unix_nano(-1, zone::utc()).nanosecond(), 999999999);
     EXPECT_EQ(datetime::from_unix_nano(-1, zone::utc()).second(), 59);
 }
@@ -868,7 +945,7 @@ TEST(ZoneBoundary_Tests, AFixedOffsetAtItsLimits) {
     EXPECT_EQ(text(datetime().in(zone::fixed(-86399s)).to_string()), "1969-12-31T00:00:01-23:59");
     EXPECT_EQ(text(lo().in(zone::fixed(-86399s)).to_string()), "1677-09-20T00:12:44.145224192-23:59");
     EXPECT_EQ(text(hi().in(zone::fixed(86399s)).to_string()), "2262-04-12T23:47:15.854775807+23:59");
-    EXPECT_EQ(date(2026, 1, 1).at(0, 0, zone::fixed(86399s)).unix(), date(2025, 12, 31).at(0, 0, 1, zone::utc()).unix());
+    EXPECT_EQ(date(2026, 1, 1).at(0, 0, zone::fixed(86399s)).unix_seconds(), date(2025, 12, 31).at(0, 0, 1, zone::utc()).unix_seconds());
 }
 
 TEST(ZoneBoundary_Tests, LoadAtItsLimits) {
@@ -902,7 +979,7 @@ TEST(ZoneBoundary_Tests, TzifAtItsLimits) {
     ASSERT_TRUE(far_east);
     EXPECT_EQ(lo().in(*far_east).date(), date(1677, 9, 22));
     EXPECT_EQ(hi().in(*far_east).date(), date(2262, 4, 13));
-    EXPECT_EQ(date(2026, 1, 1).at(0, 0, *far_east).unix(), date(2026, 1, 1).at(0, 0, zone::utc()).unix() - 93599);
+    EXPECT_EQ(date(2026, 1, 1).at(0, 0, *far_east).unix_seconds(), date(2026, 1, 1).at(0, 0, zone::utc()).unix_seconds() - 93599);
     // 256 types, every index of a byte; 257 is refused
     std::vector<std::tuple<int32_t, uint8_t, uint8_t>> types;
     for (int i = 0; i < 256; ++i) {
@@ -952,6 +1029,51 @@ TEST(ZoneBoundary_Tests, TzifAtItsLimits) {
     EXPECT_NE(*one, *zone::from_tzif(bytes_of(tzif({}, {}, {{-3600, 0, 0}}, std::string("XXX\0", 4), "")), "Two"));
     EXPECT_EQ(text(one->name()), "One");
     EXPECT_EQ(text(zone::from_tzif(bytes_of(tzif({}, {}, {{0, 0, 0}}, utc_chars, "")), "")->name()), "");
+}
+
+// The key under which a zone of from_tzif is kept is the name and the bytes,
+// each with its length (time 3): a name holding a NUL does not give the key
+// of another name with other bytes, whose zone would then be handed back
+// for bytes that are not TZif at all
+TEST(ZoneBoundary_Tests, TzifKeyOfNameAndBytes) {
+    const std::string w = tzif({}, {}, {{3600, 0, 0}}, std::string("ONE\0", 4), "");
+    auto first = zone::from_tzif(bytes_of(w), sgcl::string(std::string("A\0X", 3)));
+    ASSERT_TRUE(first);
+    EXPECT_EQ(first->offset_at(datetime()), std::chrono::hours(1));
+    const std::string other = std::string("X\0", 2) + w;      // not a TZif file
+    EXPECT_FALSE(zone::from_tzif(bytes_of(other), "A"));
+    // the same name and bytes still give the zone kept
+    auto again = zone::from_tzif(bytes_of(w), sgcl::string(std::string("A\0X", 3)));
+    ASSERT_TRUE(again);
+    EXPECT_EQ(*again, *first);
+    EXPECT_EQ(text(again->name()), std::string("A\0X", 3));
+}
+
+// A cron of a fixed time in a zone whose one change is at INT64_MIN (a TZif
+// file may hold one, as tzif.h reads it): the search asked the offset of
+// the second before that change, *p - 1, a signed overflow (audit time 4).
+// It wrapped to the last offset and answered right, so the old code fails
+// this only under -fsanitize=undefined (UBSAN_OPTIONS=halt_on_error=1);
+// the times themselves are checked in every build
+TEST(ZoneBoundary_Tests, CronInAZoneChangedAtTheFirstInstant) {
+    std::string bytes = tzif({INT64_MIN}, {1}, {{0, 0, 0}, {3600, 0, 4}}, std::string("UTC\0ONE\0", 8), "");
+    auto z = zone::from_tzif(bytes_of(bytes), "FirstChange");
+    ASSERT_TRUE(z);
+    EXPECT_EQ(z->offset_at(datetime::from_unix(0, zone::utc())), 1h);
+    time::cron daily("0 3 * * *", *z);   // fixed: the minute and the hour not wildcards
+    auto first = daily.next(datetime::from_unix(0, zone::utc()));
+    ASSERT_TRUE(first);
+    EXPECT_EQ(first->unix_seconds(), 2 * 3600);   // 03:00 at +01:00
+    auto more = daily.next(*first, 3);
+    ASSERT_EQ(more.size(), 3u);
+    EXPECT_EQ(more[2].unix_seconds(), 3 * 86400 + 2 * 3600);
+    // two changes, the first at INT64_MIN: the same before the second
+    std::string two = tzif({INT64_MIN, 86400 * 10}, {1, 0}, {{0, 0, 0}, {3600, 0, 4}}, std::string("UTC\0ONE\0", 8), "");
+    auto y = zone::from_tzif(bytes_of(two), "TwoChanges");
+    ASSERT_TRUE(y);
+    auto at_two = time::cron("0 3 * * *", *y).next(datetime::from_unix(0, zone::utc()));
+    ASSERT_TRUE(at_two);
+    EXPECT_EQ(at_two->unix_seconds(), 2 * 3600);
 }
 
 // A TZ string at the limits of POSIX and RFC 9636: offsets of 24 hours,
@@ -1048,4 +1170,26 @@ TEST(StopwatchBoundary_Tests, RestartAndMeasure) {
     time::stopwatch copy = sw;
     clock.advance(2s);
     EXPECT_EQ(copy.elapsed(), sw.elapsed());
+}
+
+// The registry finds a zone made from bytes by its name, the size and a
+// digest of the bytes: the same bytes under the same name are the zone
+// already made; other bytes of the same size under the same name, and the
+// same bytes under another name, are zones of their own
+TEST(ZoneBoundary_Tests, TzifZonesFoundByTheirBytesAndName) {
+    std::string utc_chars("UTC\0", 4);
+    const std::string one = tzif({}, {}, {{3600, 0, 0}}, utc_chars, "");
+    const std::string two = tzif({}, {}, {{7200, 0, 0}}, utc_chars, "");
+    ASSERT_EQ(one.size(), two.size());
+    auto a = zone::from_tzif(bytes_of(one), "Same");
+    auto again = zone::from_tzif(bytes_of(one), "Same");
+    auto other = zone::from_tzif(bytes_of(two), "Same");
+    auto renamed = zone::from_tzif(bytes_of(one), "Other");
+    ASSERT_TRUE(a && again && other && renamed);
+    EXPECT_EQ(*a, *again);
+    EXPECT_NE(*a, *other);
+    EXPECT_NE(*a, *renamed);
+    EXPECT_EQ(a->offset_at(datetime::from_unix(0, zone::utc())), 60min);
+    EXPECT_EQ(other->offset_at(datetime::from_unix(0, zone::utc())), 120min);
+    EXPECT_EQ(renamed->name(), "Other");
 }

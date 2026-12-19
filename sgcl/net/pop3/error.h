@@ -5,21 +5,25 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../../core/aliases.h"
-#include "../../io/error.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API, SGCL_TYPE_VISIBLE
+
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/string.h>
+#include <sgcl/io/error.h>
 
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <type_traits>
 
-namespace sgcl::net::pop3 {
+namespace sgcl::inline v1::net::pop3 {
     // The failures of POP3 that neither errno nor io names: what a server
     // answered (-ERR), told apart by the response code it gave (RFC 2449
     // §8, RFC 3206: IN-USE, LOGIN-DELAY, SYS/TEMP, SYS/PERM, AUTH), a reply
     // that breaks RFC 1939, an authentication refused, a STLS the client
     // requires and the server does not offer, a command the server lacks,
     // a message number that is not there
-    enum class errc {
+    enum class SGCL_TYPE_VISIBLE errc {
         err = 1,                 // a -ERR without a response code of its own
         malformed_response,      // a reply that breaks RFC 1939
         authentication_failed,   // the credentials refused ([AUTH] or none)
@@ -40,29 +44,12 @@ namespace sgcl::net::pop3 {
                 return "pop3";
             }
 
-            std::string message(int c) const noexcept override {
-                switch (static_cast<errc>(c)) {
-                    case errc::err: return "the server refused the command";
-                    case errc::malformed_response: return "malformed POP3 response";
-                    case errc::authentication_failed: return "authentication failed";
-                    case errc::starttls_unavailable: return "the server does not offer STLS";
-                    case errc::not_supported: return "the server does not support the command";
-                    case errc::in_use: return "the maildrop is in use";
-                    case errc::login_delay: return "logged in too soon";
-                    case errc::sys_temp: return "temporary server failure";
-                    case errc::sys_perm: return "permanent server failure";
-                    case errc::no_such_message: return "no such message";
-                }
-                return "unknown pop3 error";
-            }
+            SGCL_API std::string message(int c) const noexcept override;
         };
     }
 
     // The category of errc, named "pop3"
-    inline const std::error_category& category() noexcept {
-        static const detail::Pop3Category instance;
-        return instance;
-    }
+    SGCL_API const std::error_category& category() noexcept;
 
     inline error_code make_error_code(errc e) noexcept {
         return error_code(static_cast<int>(e), category());
@@ -72,40 +59,12 @@ namespace sgcl::net::pop3 {
 template<>
 struct std::is_error_code_enum<sgcl::net::pop3::errc> : std::true_type {};
 
-namespace sgcl::net::pop3::detail {
+namespace sgcl::inline v1::net::pop3::detail {
     inline io::error pop3_error(errc e, const string& op, const string& what = {}) noexcept {
         return io::error(make_error_code(e), op, what);
     }
 
     // The code of a -ERR's text: its response code in brackets (RFC 2449
     // §8), else fallback
-    inline errc code_of_reply(std::string_view text, errc fallback) noexcept {
-        if (text.size() < 2 || text.front() != '[') {
-            return fallback;
-        }
-        size_t end = text.find(']');
-        if (end == std::string_view::npos) {
-            return fallback;
-        }
-        std::string code;
-        for (char c : text.substr(1, end - 1)) {
-            code += char(c >= 'a' && c <= 'z' ? c - 32 : c);
-        }
-        if (code == "IN-USE") {
-            return errc::in_use;
-        }
-        if (code == "LOGIN-DELAY") {
-            return errc::login_delay;
-        }
-        if (code == "SYS/TEMP") {
-            return errc::sys_temp;
-        }
-        if (code == "SYS/PERM") {
-            return errc::sys_perm;
-        }
-        if (code == "AUTH") {
-            return errc::authentication_failed;
-        }
-        return fallback;
-    }
+    SGCL_API errc code_of_reply(std::string_view text, errc fallback) noexcept;
 }

@@ -13,14 +13,17 @@
 // of rank against the exact quantiles of a million values of three
 // distributions and its merge, the histogram's buckets and Prometheus's
 // quantile, NaN, empty accumulators and the errors of the program.
-#include "tests/types.h"
-#include "sgcl/math/math.h"
-#include "statistics_vectors.h"
+#include <tests/types.h>
+#include <sgcl/math/math.h>
+#include <tests/math/statistics_vectors.h>
+#include <tests/common/linearity.h>
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <limits>
 #include <random>
+#include <type_traits>
 #include <vector>
 
 using math::histogram;
@@ -39,6 +42,22 @@ namespace {
         }
         return ::testing::AssertionFailure() << got << " is not " << want << " within " << bound;
     }
+}
+
+// The functions that only read values take span<const double> (DESIGN 828):
+// an array on the stack, a std::vector and an sgcl::vector pass alike, with
+// no copy and no owner. Values by hand: the mean of 1, 2, 3, 4 is 10 / 4,
+// its median the middle pair's mean (2 + 3) / 2
+TEST(Statistics_Tests, ReadersTakeAnyContiguousValues) {
+    const double plain[] = {1, 2, 3, 4};
+    const std::vector<double> std_values(std::begin(plain), std::end(plain));
+    const vector<double> values(std::begin(plain), std::end(plain));
+    EXPECT_EQ(math::mean(plain), 2.5);
+    EXPECT_EQ(math::mean(std_values), 2.5);
+    EXPECT_EQ(math::mean(values), 2.5);
+    EXPECT_EQ(math::median(plain), 2.5);
+    EXPECT_EQ(summary(plain).count(), 4u);
+    static_assert(std::is_same_v<decltype(&math::mean), double (*)(span<const double>)>);
 }
 
 TEST(Statistics_Tests, AgainstPython) {
@@ -98,8 +117,8 @@ TEST(Statistics_Tests, MergesAreTheWhole) {
         }
         size_t cut = rng() % (n + 1);
         summary whole(xs);
-        summary a(slice<const double>(xs.data(), cut));
-        summary b(slice<const double>(xs.data() + cut, n - cut));
+        summary a(span<const double>(xs.data(), cut));
+        summary b(span<const double>(xs.data() + cut, n - cut));
         a.merge(b);
         ASSERT_EQ(a.count(), whole.count());
         ASSERT_TRUE(close(a.mean(), whole.mean(), 1e-13, 1e-13));
@@ -198,6 +217,36 @@ TEST(Statistics_Tests, EmptyAndUndefined) {
     EXPECT_TRUE(std::isfinite(q) && q < 0);
     EXPECT_EQ(math::quantile(std::vector<double>{big, big}, 0.3), big);
     EXPECT_EQ(math::median(ends), 5.5);
+}
+
+// mode's counts under the keyed hash (the audit's group g): libc++'s
+// std::hash of a double is its bits, those of a whole number end in zeros,
+// and reserve(n) of a power of two keeps n buckets chosen by the low bits,
+// so n distinct whole numbers fell into one bucket: n^2 comparisons. Then
+// the answers the table gives: -0 and +0 one value, the infinities and the
+// extremes values of their own
+TEST(Statistics_Tests, ModeOfWholeNumbersIsLinear) {
+    EXPECT_LINEAR([](size_t n) {
+                      std::vector<double> v(n);
+                      for (size_t i = 0; i < n; ++i) {
+                          v[i] = double(i + 1);
+                      }
+                      return v;
+                  },
+                  [](const std::vector<double>& v) { return math::mode(v); },
+                  linearity::Options{.n = 1024});
+    std::vector<double> whole(4096);
+    for (size_t i = 0; i < whole.size(); ++i) {
+        whole[i] = double(i + 1) * 65536;
+    }
+    whole.push_back(4096.0 * 65536);   // the last one twice: the most common
+    EXPECT_EQ(math::mode(whole), 4096.0 * 65536);
+    EXPECT_EQ(math::mode(std::vector<double>{0.0, -0.0, 5, 5}), 0);
+    EXPECT_TRUE(std::signbit(math::mode(std::vector<double>{-0.0, 5, 0.0, 5})));   // the first seen of the value
+    double big = std::numeric_limits<double>::max();
+    double tiny = std::numeric_limits<double>::denorm_min();
+    EXPECT_EQ(math::mode(std::vector<double>{HUGE_VAL, -HUGE_VAL, -HUGE_VAL, big}), -HUGE_VAL);
+    EXPECT_EQ(math::mode(std::vector<double>{tiny, -tiny, big, -tiny}), -tiny);
 }
 
 // The t-digest's quantiles against the exact ones of a million values: the

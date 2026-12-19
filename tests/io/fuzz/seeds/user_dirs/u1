@@ -1,0 +1,5 @@
+XDG_DESKTOP_DIR="$HOME/Desktop"
+XDG_DOWNLOAD_DIR="$HOME/Downloads"
+# comment
+XDG_DOCUMENTS_DIR="/srv/docs"
+XDG_PICTURES_DIR="$HOME/My \"Pics\""

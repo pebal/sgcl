@@ -3,7 +3,7 @@
 # sgcl::time::date
 
 ```cpp
-#include "sgcl/time/date.h"   // or "sgcl/time.h"
+#include <sgcl/time/date.h>   // or <sgcl/time.h>
 
 namespace sgcl::time {
     class date;
@@ -125,8 +125,8 @@ pattern, and `at`, `try_at` and `start_of_day` search the zone's changes of the 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/time.h"
+#include <sgcl/io.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 
@@ -161,4 +161,5 @@ Output:
 - [month](../month.md), [weekday](../weekday.md), [iso_week](../iso_week/README.md): what a date answers with
 - [Patterns](../README.md#patterns): the specifiers of `%`, written and read
 - [duration](../../core/duration/README.md): a span of time
+- [period](../period/README.md): a span of the calendar, `date + period`
 - [time](../README.md)

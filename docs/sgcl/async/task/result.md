@@ -43,9 +43,9 @@ An exception that `result()`, `wait()` or `co_await` gave to someone is theirs: 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <stdexcept>
 
 using namespace sgcl;

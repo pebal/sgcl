@@ -3,14 +3,14 @@
 # sgcl::net::http::response_recorder
 
 ```cpp
-#include "sgcl/net/http/test.h"   // or "sgcl/net/http.h"
+#include <sgcl/net/http/test.h>   // or <sgcl/net/http.h>
 
 namespace sgcl::net::http {
     class response_recorder;
 }
 ```
 
-**Requires [rooted](../../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../../core/box/README.md) outside a stack or a managed object.**
 
 `net::http::response_recorder` runs a handler with no network, Go's `httptest.ResponseRecorder`: its
 [writer](writer.md) is a [response_writer](../response_writer/README.md) whose flushes and end send nothing and keep
@@ -55,8 +55,8 @@ the server's, and there is none.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 

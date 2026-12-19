@@ -7,8 +7,8 @@ optional<result> result_of(const io::error& e) noexcept;
 ```
 
 The server's [result](result.md) an error of an operation carries: the code, the matched DN, the message, the
-referrals. None for an error of another category or of the client's own ([errc](errc.md) `malformed` and
-`invalid_filter`).
+referrals. None for an error of another category or of the client's own ([errc](errc.md) `malformed`,
+`invalid_filter` and `limit_exceeded`).
 
 ## Parameters
 
@@ -32,8 +32,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/ldap.h"
+#include <sgcl/io.h>
+#include <sgcl/net/ldap.h>
 
 using namespace sgcl;
 

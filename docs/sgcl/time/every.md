@@ -3,7 +3,7 @@
 # sgcl::time::every
 
 ```cpp
-#include "sgcl/time/cron.h"   // or "sgcl/time.h"
+#include <sgcl/time/cron.h>   // or <sgcl/time.h>
 
 namespace sgcl::time {
     template<class F>
@@ -52,10 +52,10 @@ What the start of the task may throw: `std::system_error` when a thread of the s
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/time.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;

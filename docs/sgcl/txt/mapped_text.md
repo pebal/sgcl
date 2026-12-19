@@ -3,7 +3,7 @@
 # sgcl::txt::mapped_text
 
 ```cpp
-#include "sgcl/txt/search.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/search.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     struct mapped_text {
@@ -13,7 +13,7 @@ namespace sgcl::txt {
 }
 ```
 
-**Requires [rooted](../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::txt::mapped_text` is a text as a search without regard to case, or to the way it was written, sees it: its
 code points folded by the full folding ([fold_case](fold_case.md)) or decomposed and put in canonical order, and the
@@ -42,14 +42,14 @@ two.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 
 int main() {
-    txt::folded_text ft("Maße");
+    txt::folded_text ft(string("Maße"));
     const txt::mapped_text& m = ft.points();
     for (size_t i : range(m.points.size())) {
         print("{}@{} ", m.points[i], m.at[i]);

@@ -3,7 +3,7 @@
 # sgcl::encoding::encoding_category
 
 ```cpp
-#include "sgcl/encoding/error.h"   // or "sgcl/encoding.h"
+#include <sgcl/encoding/error.h>   // or <sgcl/encoding.h>
 
 namespace sgcl::encoding {
     const std::error_category& encoding_category() noexcept;
@@ -34,8 +34,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

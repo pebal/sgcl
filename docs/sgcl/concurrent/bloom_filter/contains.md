@@ -3,15 +3,14 @@
 # sgcl::concurrent::bloom_filter::contains
 
 ```cpp
-bool contains(std::string_view key) const noexcept;    // (1)
-template<class Bytes>
-bool contains(const Bytes& key) const noexcept;        // (2)
+bool contains(string_view key) const noexcept;         // (1)
+bool contains(span<const byte> key) const noexcept;    // (2)
 bool contains(uint64_t key) const noexcept;            // (3)
 ```
 
 Checks whether every bit of the key is set: `false` is certain, the key was never added; `true` is wrong at the
-filter's rate of false positives. The keys are those of [add](add.md): (1) text, (2) bytes, which takes part only
-for a key that converts to `slice<const byte>` and not to `std::string_view`, (3) a number.
+filter's rate of false positives. The keys are those of [add](add.md): (1) text, (2) bytes, a `span<const byte>` and
+what converts to one, (3) a number.
 
 ## Parameters
 
@@ -34,8 +33,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

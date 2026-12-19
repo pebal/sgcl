@@ -5,9 +5,15 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "detail/bytes.h"
-#include "detail/xxhash.h"
-#include "mixin/hasher.h"
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/array.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/family.h>
+#include <sgcl/hash/detail/bytes.h>
+#include <sgcl/hash/detail/xxhash.h>
+#include <sgcl/hash/family.h>
+#include <sgcl/hash/mixin/hasher.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -22,11 +28,12 @@
 // A hasher holds its four lanes, the seed, the length and up to a stripe
 // of bytes not yet taken: 48 bytes for xxh32, 88 for xxh64, plain values
 // that a copy branches. of() hashes in one call with no state made.
-namespace sgcl::hash {
+namespace sgcl::inline v1::hash {
     class xxh32 : public mixin::hasher<xxh32> {
         friend class mixin::hasher<xxh32>;
 
     public:
+        using families = sgcl::families<hash::family::hasher>;
         using hasher::update;
 
         static constexpr size_t digest_size = 4;
@@ -38,7 +45,7 @@ namespace sgcl::hash {
         : _state(seed) {
         }
 
-        SGCL_INLINE_HOT void update(const slice<const byte>& data) noexcept {
+        SGCL_INLINE_HOT void update(span<const byte> data) noexcept {
             _state.update(detail::bytes(data.data()), data.size());
         }
 
@@ -59,7 +66,7 @@ namespace sgcl::hash {
         detail::Xxh32Stream _state;
 
         // the one-shot form of() calls: `xxh32::of(data)`, `xxh32::of(data, seed)`
-        SGCL_INLINE_HOT static uint32_t _of(const slice<const byte>& data, uint32_t seed = 0) noexcept {
+        SGCL_INLINE_HOT static uint32_t _of(span<const byte> data, uint32_t seed = 0) noexcept {
             return detail::xxh32(detail::bytes(data.data()), data.size(), seed);
         }
     };
@@ -68,6 +75,7 @@ namespace sgcl::hash {
         friend class mixin::hasher<xxh64>;
 
     public:
+        using families = sgcl::families<hash::family::hasher>;
         using hasher::update;
 
         static constexpr size_t digest_size = 8;
@@ -79,7 +87,7 @@ namespace sgcl::hash {
         : _state(seed) {
         }
 
-        SGCL_INLINE_HOT void update(const slice<const byte>& data) noexcept {
+        SGCL_INLINE_HOT void update(span<const byte> data) noexcept {
             _state.update(detail::bytes(data.data()), data.size());
         }
 
@@ -98,8 +106,19 @@ namespace sgcl::hash {
     private:
         detail::Xxh64Stream _state;
 
-        SGCL_INLINE_HOT static uint64_t _of(const slice<const byte>& data, uint64_t seed = 0) noexcept {
+        SGCL_INLINE_HOT static uint64_t _of(span<const byte> data, uint64_t seed = 0) noexcept {
             return detail::xxh64(detail::bytes(data.data()), data.size(), seed);
         }
     };
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::hash::xxh32) == 48);
+    static_assert(alignof(sgcl::hash::xxh32) == 8);
+    static_assert(sizeof(sgcl::hash::xxh64) == 88);
+    static_assert(alignof(sgcl::hash::xxh64) == 8);
+}
+#endif
+// ABI layout end

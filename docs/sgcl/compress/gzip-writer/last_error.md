@@ -3,7 +3,7 @@
 # sgcl::compress::gzip::writer::last_error
 
 ```cpp
-const optional<io::error>& last_error() const noexcept;
+const optional<io::error>& last_error() const;
 ```
 
 Returns the first error the writer gave — a failure of `out`, a write or a flush after the close, a header the format
@@ -24,13 +24,13 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the writer is an empty handle (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -38,9 +38,9 @@ int main() {
     io::buffer sink;
     compress::gzip::writer w(sink);
     println("{}", w.last_error().has_value());
-    (void)w.close();
-    (void)w.write("too late");
-    (void)w.write("and again");
+    if (auto done = w.close(); !done) println("{}", done.error().message());
+    w.write("too late");
+    w.write("and again");
     println("{}", w.last_error()->message());
 }
 ```

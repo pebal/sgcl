@@ -3,7 +3,7 @@
 # sgcl::txt::is_format
 
 ```cpp
-#include "sgcl/txt/properties.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/properties.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     inline constexpr /* unspecified */ is_format {};   // called as is_format(c)
@@ -41,8 +41,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

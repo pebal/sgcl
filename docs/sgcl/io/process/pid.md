@@ -3,7 +3,7 @@
 # sgcl::io::process::pid
 
 ```cpp
-int pid() const noexcept;
+int pid() const;
 ```
 
 Returns the id of the process, as `posix_spawn` gave it. The id stays the handle's after the wait, when the system may
@@ -23,18 +23,18 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     io::command cmd("true");
-    (void)cmd.run();
+    cmd.run();
     println("child {}, ended as {}", cmd.process.pid(), cmd.state->pid());
 }
 ```

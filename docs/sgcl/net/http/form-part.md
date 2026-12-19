@@ -3,7 +3,7 @@
 # sgcl::net::http::form::part
 
 ```cpp
-#include "sgcl/net/http/form.h"   // or "sgcl/net/http.h"
+#include <sgcl/net/http/form.h>   // or <sgcl/net/http.h>
 
 namespace sgcl::net::http {
     class form {
@@ -16,7 +16,7 @@ namespace sgcl::net::http {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::http::form::part` is one part of a [form](form/README.md): a field, made of a name and a text, or a file,
 made by [form::file](form/file.md) of a name, a path and a type. Its constructor is not explicit, so a field is
@@ -26,9 +26,9 @@ strings are handles, and a copy shares them.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

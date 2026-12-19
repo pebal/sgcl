@@ -38,19 +38,26 @@ Constant on a set promise. A wait that waits allocates its waiter, one managed o
 
 - (1), (3) What `set_exception` set, rethrown.
 - (2) The call: none. The `co_await`: what `set_exception` set, rethrown.
+- (1), (3) Also `std::future_error` with `std::future_errc::broken_promise`, in a destructor the collector runs, on a
+  promise that dies in the same sweep (Notes).
 
 ## Notes
 
-`wait()` is for a thread, never for a task on a worker, where it would hold the worker from every other task: a debug
-build asserts on a worker even when the promise is set already. A task writes `co_await p`, and a coroutine that
-does needs a managed frame ([README: Coroutines](../README.md#coroutines)).
+`wait()` is for a thread, never for a task on a worker, where it would hold the worker from every other task: a build
+with assertions says so at the call, the promise set already or not (`wait() blocks the worker: co_await the promise
+from a task`). [result](result.md) of a set promise reads the value and is not asserted. A task writes `co_await p`,
+and a coroutine that does needs a managed frame ([README: Coroutines](../README.md#coroutines)).
+
+In a destructor the collector runs (a member of garbage, a local of an abandoned task), on a promise that dies in the
+same sweep, `wait()` throws `std::future_error` with `std::future_errc::broken_promise` at once: nothing of its state
+is read ([the rules of core](../../core/README.md#the-rules), rule 5).
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

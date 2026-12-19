@@ -3,12 +3,12 @@
 # sgcl::io::writer::has_close
 
 ```cpp
-bool has_close() const noexcept;
+bool has_close() const;
 ```
 
-Checks whether the stream has a close of its own, `close` or `async_close` ([req::closer](../req/closer.md),
-[req::async_closer](../req/closer.md)): whether [close](close.md) through the writer closes anything. The
-standard streams have none: `io::stdout` is never closed by a writer.
+Checks whether the stream has a close of its own, `close` or `async_close` ([family::closer](../family/closer.md)):
+whether [close](close.md) through the writer closes anything. The standard streams have none: `io::stdout` is
+never closed by a writer.
 
 ## Parameters
 
@@ -16,7 +16,7 @@ None.
 
 ## Return value
 
-`true` when the stream has `close` or `async_close`; `false` when it has neither, and for an empty writer.
+`true` when the stream has `close` or `async_close`; `false` when it has neither.
 
 ## Complexity
 
@@ -24,17 +24,19 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the writer is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 struct Sink {
-    expected<size_t, io::error> write(const slice<const byte>& data) {
+    using families = sgcl::families<io::family::writer, io::family::closer>;
+
+    expected<size_t, io::error> write(span<const byte> data) {
         return data.size();
     }
 
@@ -44,17 +46,16 @@ struct Sink {
 };
 
 int main() {
-    Sink sink;
-    io::writer closable = sink;
+    io::writer closable = make_tracked<Sink>();
     io::writer terminal = io::stdout;
-    println("{} {} {}", closable.has_close(), terminal.has_close(), io::writer().has_close());
+    println("{} {}", closable.has_close(), terminal.has_close());
 }
 ```
 
 Output:
 
 ```text
-true false false
+true false
 ```
 
 ## See also

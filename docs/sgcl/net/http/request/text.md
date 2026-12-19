@@ -3,18 +3,26 @@
 # sgcl::net::http::request::text, async_text
 
 ```cpp
-expected<string, io::error> text() const;                                // (1)
+expected<string, io::error> text() const;                                // (1), from net::mixin::message_body
 async::task<expected<string, io::error>> async_text() const noexcept;    // (2)
 ```
 
-Reads the whole body of a received request as text, Go's `io.ReadAll(r.Body)`, straight into the string it returns.
-The read is bounded by the server's `max_body_bytes`: a chunked body past it is `net::errc::body_too_large` (a request
-that declares a longer `Content-Length` is answered 413 by the server before the handler runs). The body is read once:
-a second read, or one after [body](body.md) was read, gives what is left. A request without a body gives `""`.
+Reads the whole body of a received request as text, Go's `io.ReadAll(r.Body)`: straight into the string it returns
+when it has a `Content-Length` (the room at first that length or what has come plus 64 KB, whichever is less, then
+doubling, never past the length: a length the client declared is not taken at its word before its bytes come), or
+gathered as its bytes come and copied once. The read is bounded by the server's
+`max_body_bytes`: a chunked body past it is `net::errc::body_too_large` (a request that declares a longer
+`Content-Length` is answered 413 by the server before the handler runs). A read waits at most the server's
+`body_idle_timeout` (60 s) for the body's next bytes, then fails with `std::errc::timed_out` (over HTTP/2 the stream
+is reset). The body is
+read once: a second read, or one after [body](body.md) was read, gives what is left. A request without a body gives
+`""`.
 
 1. Blocks the calling thread: the reading runs on the scheduler and the thread waits for it. For code on a thread of
    its own, never a handler, which runs on a worker.
 2. Returns a task that does the same: a handler is a task and writes `co_await req.async_text()`.
+
+(1) comes from [net::mixin::message_body](../../mixin/message_body/text.md), the form for a thread: (2) waited for.
 
 ## Parameters
 
@@ -23,7 +31,8 @@ None.
 ## Return value
 
 The body, or the [error](../../../io/error/README.md) of its reading: `net::errc::body_too_large`,
-`io::errc::unexpected_eof` for a body cut short, or the error of the connection.
+`io::errc::unexpected_eof` for a body cut short, `std::errc::timed_out` for one whose bytes stopped coming, or the
+error of the connection.
 
 ## Complexity
 
@@ -37,10 +46,10 @@ Linear in the size of the body.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -56,9 +65,9 @@ int main() {
         }
         w.write("saved: " + text->to_upper() + "\n");
     });
-    net::listener listener = net::tcp::listen("127.0.0.1:0");
-    auto serving = async::spawn(srv.async_serve(listener));
-    string base = "http://127.0.0.1:" + to_string(listener.local_endpoint().port());
+    net::listener l = net::tcp::listen("127.0.0.1:0");
+    auto serving = async::spawn(srv.async_serve(l));
+    string base = "http://127.0.0.1:" + to_string(l.local_endpoint().port());
 
     net::http::client web;
     net::http::response saved = web.post(base + "/notes", "text/plain", "buy milk");

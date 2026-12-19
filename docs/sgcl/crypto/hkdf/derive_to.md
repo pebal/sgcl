@@ -3,8 +3,8 @@
 # sgcl::crypto::hkdf\<H\>::derive_to
 
 ```cpp
-static void derive_to(const slice<byte>& out, const slice<const byte>& salt,
-                      const slice<const byte>& ikm, const slice<const byte>& info);
+static void derive_to(span<byte> out, span<const byte> salt,
+                      span<const byte> ikm, span<const byte> info);
 ```
 
 [derive](derive.md) into a buffer of the caller's: `out.size()` bytes from the input keying material `ikm` under
@@ -39,9 +39,9 @@ overlaps `info`; nothing is computed.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

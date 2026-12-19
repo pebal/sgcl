@@ -3,7 +3,7 @@
 # sgcl::net::spf::result
 
 ```cpp
-#include "sgcl/net/spf.h"   // or "sgcl/net/smtp.h"
+#include <sgcl/net/spf.h>   // or <sgcl/net/smtp.h>
 
 namespace sgcl::net::spf {
     struct result {
@@ -17,7 +17,7 @@ namespace sgcl::net::spf {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::spf::result` is a check's outcome, what [check](check.md) gives: the [status](status.md), the domain
 checked, the term that decided it, and for a fail the domain's own explanation; what [dmarc::check](../dmarc/check.md)
@@ -37,15 +37,16 @@ takes for its alignment, and what Received-SPF and Authentication-Results report
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net/smtp.h"
-#include "sgcl/net.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net/smtp.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
 int main() {
-    net::spf::result r = net::spf::check(net::ip_address("192.0.2.25"), "user@single-label", "h");
+    net::spf::result r = net::spf::check({.client = net::ip_address("192.0.2.25"),
+                                         .sender = "user@single-label", .helo = "h"});
     println("{}: {}", net::spf::to_string(r.status), r.reason);
 }
 ```

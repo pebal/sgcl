@@ -5,27 +5,23 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "detail/posix_tty.h"
-#include "error.h"
-#include "fs.h"
-#include "../async/channel.h"
-#include "../async/coroutine.h"
-#include "../async/select.h"
-#include "../async/signal.h"
-#include "../async/stop_token.h"
-#include "../core/aliases.h"
-#include "../core/expected.h"
-#include "../core/string.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/detail/os.h>
+#include <sgcl/io/detail/posix_tty.h>
+#include <sgcl/io/error.h>
+#include <sgcl/async/coroutine.h>
+#include <sgcl/async/stop_token.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/async/channel.h>
 
 #include <cerrno>
 #include <csignal>
 #include <cstdint>
 #include <fcntl.h>
-#include <string>
-#include <string_view>
 #include <unistd.h>
 
-namespace sgcl::io {
+namespace sgcl::inline v1::io {
     // The terminal (Go's x/term): its size and its change, raw mode and the
     // echo turned off (crypto::read_password reads a password under it, into
     // secret bytes rather than a managed string). A terminal is a descriptor
@@ -50,43 +46,18 @@ namespace sgcl::io {
             return terminal_size{w.ws_row, w.ws_col, w.ws_xpixel, w.ws_ypixel};
         }
 
-        SGCL_INLINE_HOT tty::WindowSize winsize_of(const terminal_size& s) noexcept {
-            tty::WindowSize w = {};
-            w.ws_row = s.rows;
-            w.ws_col = s.columns;
-            w.ws_xpixel = s.width_pixels;
-            w.ws_ypixel = s.height_pixels;
-            return w;
-        }
+        SGCL_API tty::WindowSize winsize_of(const terminal_size& s) noexcept;
 
-        SGCL_INLINE_HOT int ioctl_retry(int fd, unsigned long request, void* arg) noexcept {
-            int r;
-            do {
-                r = tty::tty_ioctl(fd, request, arg);
-            } while (r < 0 && errno == EINTR);
-            return r;
-        }
+        SGCL_API int ioctl_retry(int fd, unsigned long request, void* arg) noexcept;
     }
 
     // The size of the terminal on the descriptor (TIOCGWINSZ): ENOTTY
     // when it is no terminal
-    SGCL_INLINE_HOT expected<terminal_size, error> get_terminal_size(int fd = 1) noexcept {
-        detail::tty::WindowSize w = {};
-        if (detail::ioctl_retry(fd, detail::tty::GetWindowSize, &w) != 0) {
-            return detail::fail(last_error("get_terminal_size"));
-        }
-        return detail::size_of(w);
-    }
+    SGCL_API expected<terminal_size, error> get_terminal_size(int fd = 1) noexcept;
 
     // The size set (TIOCSWINSZ): the terminal's foreground process group
     // gets SIGWINCH when it changed
-    SGCL_INLINE_HOT expected<void, error> set_terminal_size(int fd, const terminal_size& size) noexcept {
-        detail::tty::WindowSize w = detail::winsize_of(size);
-        if (detail::ioctl_retry(fd, detail::tty::SetWindowSize, &w) != 0) {
-            return detail::fail(last_error("set_terminal_size"));
-        }
-        return {};
-    }
+    SGCL_API expected<void, error> set_terminal_size(int fd, const terminal_size& size) noexcept;
 
     // A terminal's modes changed, as make_raw or disable_echo left them:
     // the modes from before given back by restore() or, failing that, by the
@@ -98,20 +69,9 @@ namespace sgcl::io {
     public:
         terminal_mode() noexcept = default;
 
-        SGCL_INLINE_HOT terminal_mode(terminal_mode&& other) noexcept
-        : _fd(other._fd), _saved(other._saved) {
-            other._fd = -1;
-        }
+        SGCL_API terminal_mode(terminal_mode&& other) noexcept;
 
-        SGCL_INLINE_HOT terminal_mode& operator=(terminal_mode&& other) noexcept {
-            if (this != &other) {
-                (void)restore();
-                _fd = other._fd;
-                _saved = other._saved;
-                other._fd = -1;
-            }
-            return *this;
-        }
+        SGCL_API terminal_mode& operator=(terminal_mode&& other) noexcept;
 
         terminal_mode(const terminal_mode&) = delete;
         terminal_mode& operator=(const terminal_mode&) = delete;
@@ -124,21 +84,7 @@ namespace sgcl::io {
         // in raw mode and not read is dropped, as a shell does on its
         // return). Once: a second, or one of a guard that holds none, does
         // nothing and succeeds
-        expected<void, error> restore() noexcept {
-            if (_fd < 0) {
-                return {};
-            }
-            int fd = _fd;
-            _fd = -1;
-            int r;
-            do {
-                r = detail::tty::tty_set_attributes(fd, detail::tty::Flush, &_saved);
-            } while (r < 0 && errno == EINTR);
-            if (r != 0) {
-                return detail::fail(last_error("restore"));
-            }
-            return {};
-        }
+        SGCL_API expected<void, error> restore() noexcept;
 
         // The terminal's descriptor, -1 when the guard holds none
         SGCL_INLINE_HOT int fd() const noexcept {
@@ -163,13 +109,7 @@ namespace sgcl::io {
     };
 
     namespace detail {
-        SGCL_INLINE_HOT int tcsetattr_retry(int fd, int when, const detail::tty::Termios& t) noexcept {
-            int r;
-            do {
-                r = tty::tty_set_attributes(fd, when, &t);
-            } while (r < 0 && errno == EINTR);
-            return r;
-        }
+        SGCL_API int tcsetattr_retry(int fd, int when, const detail::tty::Termios& t) noexcept;
     }
 
     // The terminal on the descriptor in raw mode: the bytes as they come,
@@ -178,25 +118,7 @@ namespace sgcl::io {
     // VTIME 0: Go's term.MakeRaw). What an editor, a game or a key reader
     // needs; the guard returned gives the terminal back. ENOTTY when the
     // descriptor is no terminal
-    inline expected<terminal_mode, error> make_raw(int fd = 0) noexcept {
-        namespace tty = detail::tty;
-        tty::Termios saved;
-        if (tty::tty_get_attributes(fd, &saved) != 0) {
-            return detail::fail(last_error("make_raw"));
-        }
-        tty::Termios raw = saved;
-        raw.c_iflag &= ~(tty::IgnoreBreak | tty::BreakInterrupt | tty::MarkParity | tty::StripInput | tty::NewlineToReturn | tty::IgnoreReturn | tty::ReturnToNewline | tty::OutputFlowControl);
-        raw.c_oflag &= ~tty::PostProcess;
-        raw.c_lflag &= ~(tty::Echo | tty::EchoNewline | tty::Canonical | tty::Signals | tty::Extended);
-        raw.c_cflag &= ~(tty::CharacterSize | tty::ParityEnable);
-        raw.c_cflag |= tty::CharacterSize8;
-        raw.c_cc[tty::MinimumIndex] = 1;
-        raw.c_cc[tty::TimeIndex] = 0;
-        if (detail::tcsetattr_retry(fd, tty::Now, raw) != 0) {
-            return detail::fail(last_error("make_raw"));
-        }
-        return terminal_mode(fd, saved);
-    }
+    SGCL_API expected<terminal_mode, error> make_raw(int fd = 0) noexcept;
 
     // The terminal on the descriptor with its echo off, by lines still: what
     // is typed is not shown, a line is read at its Enter (ICANON), ^C keeps
@@ -204,53 +126,13 @@ namespace sgcl::io {
     // password is read under: crypto::read_password reads one into secret
     // bytes this way. The guard gives the modes back; ENOTTY when the
     // descriptor is no terminal
-    inline expected<terminal_mode, error> disable_echo(int fd = 0) noexcept {
-        namespace tty = detail::tty;
-        tty::Termios saved;
-        if (tty::tty_get_attributes(fd, &saved) != 0) {
-            return detail::fail(last_error("disable_echo"));
-        }
-        tty::Termios quiet = saved;
-        quiet.c_lflag &= ~tty::Echo;
-        quiet.c_lflag |= tty::Canonical | tty::Signals;
-        quiet.c_iflag |= tty::ReturnToNewline;
-        if (detail::tcsetattr_retry(fd, tty::Now, quiet) != 0) {
-            return detail::fail(last_error("disable_echo"));
-        }
-        return terminal_mode(fd, saved);
-    }
+    SGCL_API expected<terminal_mode, error> disable_echo(int fd = 0) noexcept;
 
     namespace detail {
         // The newest size in the channel: one not received yet replaced
-        SGCL_INLINE_HOT void offer_size(const async::channel<terminal_size>& out, const terminal_size& size) {
-            if (!out.try_send(size)) {
-                (void)out.try_receive();
-                (void)out.try_send(size);
-            }
-        }
+        SGCL_API void offer_size(const async::channel<terminal_size>& out, const terminal_size& size);
 
-        inline async::task<> follow_sizes(int fd, async::channel<int> winch, async::channel<terminal_size> out, async::stop_token stop) noexcept {
-            for (;;) {
-                bool ended = false;
-                if (stop.stop_possible()) {
-                    co_await async::select(winch.on_receive([&](optional<int> n) { ended = !n; }), stop.on_stop([&] { ended = true; }));
-                } else {
-                    ended = !(co_await winch.receive());
-                }
-                if (ended || out.closed()) {
-                    break;
-                }
-                if (auto size = get_terminal_size(fd)) {
-                    try {
-                        offer_size(out, *size);
-                    } catch (...) {
-                        break;
-                    }
-                }
-            }
-            async::detail::signals_instance().forget(async::detail::ChannelAccess::state(winch).get());
-            out.close();
-        }
+        SGCL_API async::task<> follow_sizes(int fd, async::channel<int> winch, async::channel<terminal_size> out, async::stop_token stop) noexcept;
     }
 
     // The size of the terminal on the descriptor after every change of it,
@@ -262,10 +144,5 @@ namespace sgcl::io {
     // requested, or at the first change after the program closed it.
     // std::system_error when the signal's thread cannot be made
     // (async::signals)
-    inline async::channel<terminal_size> size_changes(int fd = 1, async::stop_token stop = {}) {
-        async::channel<int> winch = async::signals({SIGWINCH});
-        async::channel<terminal_size> out(1);
-        async::go(detail::follow_sizes(fd, winch, out, stop));
-        return out;
-    }
+    SGCL_API async::channel<terminal_size> size_changes(int fd = 1, async::stop_token stop = {});
 }

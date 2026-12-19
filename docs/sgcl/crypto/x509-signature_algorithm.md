@@ -3,7 +3,7 @@
 # sgcl::crypto::x509::signature_algorithm
 
 ```cpp
-#include "sgcl/crypto/x509.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/x509.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::x509 {
     enum class signature_algorithm : uint8_t {
@@ -21,14 +21,15 @@ namespace sgcl::crypto::x509 {
         ecdsa_with_sha256,
         ecdsa_with_sha384,
         ecdsa_with_sha512,
-        ed25519
+        ed25519,
+        ed448
     };
 }
 ```
 
 The algorithm a certificate is signed with: Go's `SignatureAlgorithm` without DSA. Those over MD2, MD5 and SHA-1 are
 named so that they can be refused by name; the module verifies the RSA, RSA-PSS and ECDSA ones over SHA-256, SHA-384
-and SHA-512, and Ed25519.
+and SHA-512, and Ed25519 and Ed448.
 
 | Value | Description |
 |---|---|
@@ -47,12 +48,13 @@ and SHA-512, and Ed25519.
 | `ecdsa_with_sha384` | ECDSA over SHA-384, on P-256, P-384 or P-521 |
 | `ecdsa_with_sha512` | ECDSA over SHA-512, on P-256, P-384 or P-521 |
 | `ed25519` | Ed25519 |
+| `ed448` | Ed448 (RFC 8410, id-Ed448 1.3.101.113); appended after `ed25519` |
 
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

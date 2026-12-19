@@ -3,7 +3,7 @@
 # sgcl::async::exited
 
 ```cpp
-#include "sgcl/async/reactor.h"   // or "sgcl/async.h"
+#include <sgcl/async/reactor.h>   // or <sgcl/async.h>
 
 namespace sgcl::async {
     event exited(int pid);
@@ -46,8 +46,8 @@ child may still run and a `waitpid` blocks. How it ended is in the status the pr
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

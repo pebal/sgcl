@@ -51,8 +51,8 @@ moves the hasher and the equality out of `other` before it changes anything.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -5,12 +5,17 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/string.h"
-#include "detail/cldr.h"
-#include "detail/cldr_currencies.h"
-#include "locale.h"
-#include "plural.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
 
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/core/string.h>
+#include <sgcl/txt/locale.h>
+#include <sgcl/txt/plural.h>
+
+#include <cstddef>
 #include <cstdint>
 #include <string_view>
 
@@ -19,13 +24,13 @@
 // Kuwaiti dinar), how cash is rounded (Swiss francs to 0.05), and what a
 // locale writes for it ("zł" in Polish, "PLN" in English, "$" for dollars
 // in a narrow space).
-namespace sgcl::txt {
+namespace sgcl::inline v1::txt {
     class currency;
 
     namespace detail::cldr {
         struct CurrencyAccess;
-        inline string currency_symbol(const currency& c, uint16_t locale_index, bool narrow);
-        inline string currency_name(const currency& c, const locale& in, uint32_t form);
+        SGCL_API string currency_symbol(const currency& c, uint16_t locale_index, bool narrow);
+        SGCL_API string currency_name(const currency& c, const locale& in, uint32_t form);
     }
 
     class currency {
@@ -35,34 +40,25 @@ namespace sgcl::txt {
         // A code of three ASCII letters, in any case; anything else
         // throws bad_expected_access<code_error> (parse's error): a code
         // the program itself writes
-        explicit currency(const string& code)
+        explicit currency(string_view code)
         : currency(parse(code).value()) {
         }
+
+        // A null pointer is no text: refused where it is written, which a
+        // string_view would take in C++20 and read as undefined (DESIGN 962 Q2)
+        currency(std::nullptr_t) = delete;
 
         // A code read from outside the program: three ASCII letters in
         // any case, "pln" is PLN; a code ISO 4217 does not list is still a
         // currency, with two digits and its code for a symbol
-        static expected<currency, code_error> parse(const string& code) noexcept {
-            return _parse(code.view());
+        static expected<currency, code_error> parse(string_view code) noexcept {
+            return _parse(code);
         }
 
         // The currency of a locale's region today, the region filled from
         // the likely subtags when the locale has none: "pl" is PLN,
         // "de-CH" CHF, "en" USD; no currency for a region without one
-        static currency of(const locale& l) noexcept {
-            using A = detail::cldr::LocaleAccess;
-            uint64_t key = A::key(l);
-            if (!A::region(key)) {
-                key = detail::cldr::maximize(key);
-            }
-            size_t i = detail::cldr::find(detail::cldr::RegionCurrencyKeys, uint16_t(A::region(key)));
-            if (i == std::size(detail::cldr::RegionCurrencyKeys)) {
-                return currency();
-            }
-            currency c;
-            c._code = detail::cldr::CurrencyCodes[detail::cldr::RegionCurrencies[i]];
-            return c;
-        }
+        SGCL_API static currency of(const locale& l) noexcept;
 
         constexpr bool operator==(const currency&) const noexcept = default;
 
@@ -71,10 +67,7 @@ namespace sgcl::txt {
         }
 
         // The code, "PLN"; empty for no currency
-        string code() const {
-            char out[3];
-            return string(std::string_view(out, _text(out)));
-        }
+        SGCL_API string code() const;
 
         // The digits of an amount (CLDR's currencyData; two for a currency
         // it does not list)
@@ -123,20 +116,7 @@ namespace sgcl::txt {
         friend struct detail::cldr::CurrencyAccess;
 
         // the reading itself, of text where it lies (CurrencyAccess::parse)
-        static expected<currency, code_error> _parse(std::string_view s) noexcept {
-            for (size_t i = 0; i < s.size() && i < 3; ++i) {
-                char c = s[i];
-                if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))) {
-                    return unexpected(code_error(code_error::kind::currency, i));
-                }
-            }
-            if (s.size() != 3) {
-                return unexpected(code_error(code_error::kind::currency, s.size() < 3 ? s.size() : 3));
-            }
-            currency c;
-            c._code = _pack(s);
-            return c;
-        }
+        SGCL_API static expected<currency, code_error> _parse(std::string_view s) noexcept;
 
         static constexpr uint16_t _pack(std::string_view s) noexcept {
             if (s.size() != 3) {
@@ -155,20 +135,9 @@ namespace sgcl::txt {
             return v;
         }
 
-        size_t _text(char* out) const noexcept {
-            if (!_code) {
-                return 0;
-            }
-            for (int i = 0; i < 3; ++i) {
-                out[i] = char('A' - 1 + ((_code >> (5 * (2 - i))) & 31));
-            }
-            return 3;
-        }
+        SGCL_API size_t _text(char* out) const noexcept;
 
-        uint16_t _info() const noexcept {
-            size_t i = detail::cldr::find(detail::cldr::CurrencyCodes, _code);
-            return i == std::size(detail::cldr::CurrencyCodes) ? 2 | (2 << 4) : detail::cldr::CurrencyInfo[i];
-        }
+        SGCL_API uint16_t _info() const noexcept;
 
         uint16_t _code = 0;
     };
@@ -182,6 +151,13 @@ namespace sgcl::txt {
 
             SGCL_INLINE_HOT static constexpr uint16_t packed(const currency& c) noexcept {
                 return c._code;
+            }
+
+            // the currency of a packed code (CurrencyCodes)
+            SGCL_INLINE_HOT static constexpr currency make(uint16_t packed) noexcept {
+                currency c;
+                c._code = packed;
+                return c;
             }
 
             SGCL_INLINE_HOT static size_t text(const currency& c, char* out) noexcept {
@@ -201,83 +177,29 @@ namespace sgcl::txt {
             uint8_t spacing = 3;
         };
 
-        inline uint32_t symbol_entry(uint32_t run, uint16_t code_index) noexcept {
-            size_t first = run >> 16;
-            size_t n = run & 0xFFFF;
-            size_t lo = 0;
-            while (n > 0) {
-                size_t half = n / 2;
-                if ((CurrencySymbols[first + lo + half] & 0x1FF) < code_index) {
-                    lo += half + 1;
-                    n -= half + 1;
-                } else {
-                    n = half;
-                }
-            }
-            if (lo >= (run & 0xFFFF)) {
-                return UINT32_MAX;
-            }
-            uint32_t e = CurrencySymbols[first + lo];
-            return (e & 0x1FF) == code_index ? e : UINT32_MAX;
-        }
+        SGCL_API uint32_t symbol_entry(uint32_t run, uint16_t code_index) noexcept;
 
         // The run of a locale and then of its base; UINT32_MAX when
         // neither names the currency
-        inline uint32_t locale_symbol(const uint32_t* runs, uint16_t locale_index, uint16_t code_index) noexcept {
-            uint32_t e = symbol_entry(runs[locale_index], code_index);
-            if (e == UINT32_MAX && CurrencyBase[locale_index]) {
-                e = symbol_entry(runs[CurrencyBase[locale_index]], code_index);
-            }
-            return e;
-        }
+        SGCL_API uint32_t locale_symbol(const uint32_t* runs, uint16_t locale_index, uint16_t code_index) noexcept;
 
-        inline CurrencyText currency_text(const currency& c, uint16_t locale_index, bool narrow) noexcept {
-            uint16_t code = CurrencyAccess::packed(c);
-            size_t ci = find(CurrencyCodes, code);
-            if (ci != std::size(CurrencyCodes)) {
-                if (narrow) {
-                    uint32_t e = locale_symbol(CurrencyNarrowRuns, locale_index, uint16_t(ci));
-                    if (e != UINT32_MAX && (e >> 16)) {
-                        return {CurrencyTexts[e >> 16], uint8_t((e >> 9) & 3)};
-                    }
-                    if (CurrencyNarrow[ci]) {
-                        return {CurrencyTexts[CurrencyNarrow[ci] & 0xFFFF],
-                                uint8_t(CurrencyNarrow[ci] >> 16)};
-                    }
-                }
-                uint32_t e = locale_symbol(CurrencySymbolRuns, locale_index, uint16_t(ci));
-                if (e != UINT32_MAX && (e >> 16)) {
-                    return {CurrencyTexts[e >> 16], uint8_t((e >> 9) & 3)};
-                }
-            }
-            return {std::string_view(), 3};   // the code itself, letters on both sides
-        }
+        SGCL_API CurrencyText currency_text(const currency& c, uint16_t locale_index, bool narrow) noexcept;
 
-        inline string currency_symbol(const currency& c, uint16_t locale_index, bool narrow) {
-            CurrencyText t = currency_text(c, locale_index, narrow);
-            if (!t.text.empty()) {
-                return string(t.text);
-            }
-            return c.code();
-        }
+        SGCL_API string currency_symbol(const currency& c, uint16_t locale_index, bool narrow);
     }
 
     namespace detail::cldr {
         // The name of a form (0 the name, 1 + a category), else of the form
         // other, else the name, else the code
-        inline string currency_name(const currency& c, const locale& in, uint32_t form) {
-            auto chain = names::chain_of(in);
-            uint16_t code = CurrencyAccess::packed(c);
-            for (uint32_t f : {form, form ? 6u : 0u, 0u}) {
-                std::string_view v = names::first_of(chain, [&](const names::Table& t) {
-                    return names::currency_name(t, code, f);
-                });
-                if (!v.empty()) {
-                    return string(v);
-                }
-            }
-            return c.code();
-        }
+        SGCL_API string currency_name(const currency& c, const locale& in, uint32_t form);
     }
 }
 
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::txt::currency) == 2);
+    static_assert(alignof(sgcl::txt::currency) == 2);
+}
+#endif
+// ABI layout end

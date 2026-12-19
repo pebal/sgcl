@@ -3,7 +3,7 @@
 # sgcl::crypto::mldsa44, mldsa65, mldsa87
 
 ```cpp
-#include "sgcl/crypto/mldsa.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/mldsa.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::mldsa65 {
     class private_key;
@@ -86,8 +86,8 @@ not been through an independent cryptographic audit.**
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -98,14 +98,18 @@ int main() {
     println("public key: {} bytes", published.size());
 
     // a signature of a message, under the application's context
-    auto signature = key.sign("release 1.0.0", {.context = "builds"});
+    auto signature = key.sign(string("release 1.0.0").as_span(), {.context = string("builds")});
     println("signature: {} bytes", signature.size());
 
     // anyone with the public key verifies it
     auto verifier = crypto::mldsa65::public_key::from_bytes(published).value();
-    println("{}", verifier.verify("release 1.0.0", signature, {.context = "builds"}));
-    println("{}", verifier.verify("release 1.0.1", signature, {.context = "builds"}));
-    println("{}", verifier.verify("release 1.0.0", signature));
+    println("{}",
+            verifier.verify(string("release 1.0.0").as_span(), signature,
+                            {.context = string("builds")}));
+    println("{}",
+            verifier.verify(string("release 1.0.1").as_span(), signature,
+                            {.context = string("builds")}));
+    println("{}", verifier.verify(string("release 1.0.0").as_span(), signature));
 }
 ```
 

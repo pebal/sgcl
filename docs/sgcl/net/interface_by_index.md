@@ -3,7 +3,7 @@
 # sgcl::net::interface_by_index
 
 ```cpp
-#include "sgcl/net/interface.h"   // or "sgcl/net.h"
+#include <sgcl/net/interface.h>   // or <sgcl/net.h>
 
 namespace sgcl::net {
     expected<network_interface, io::error> interface_by_index(uint32_t index) noexcept;
@@ -35,9 +35,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

@@ -8,8 +8,13 @@ Every ```cpp block of a page that holds `int main(` is a program, and the
 programs of a page are numbered from 0 in their order (page_N in what the
 check prints). Each is compiled (clang++ -std=c++20 -O1 -Wall
 -Wno-unused-variable, the last because the examples count with
-`for (int i : range(N))`; a warning counts as a failure) and run, its
-standard input empty. A program followed by an answer block (its label
+`for (int i : range(N))`; a warning counts as a failure), linked with the
+library (DESIGN 570: <root>/build-docs/libsgcl.a and the archive of the
+optional headers' units beside it, libsgcl_tables.a (DESIGN 931), built as
+the programs are, -O1 without NDEBUG, by CMake before the first program, or
+the archives of the build directory --build names; the command in
+SGCL_BUILD_WRAPPER, when set, runs the build, e.g. a build slot) and
+run, its standard input empty. A program followed by an answer block (its label
 right after the program, or after one line of text, a sentence the reader
 needs about it) has what it gives compared with the page, or only run:
 
@@ -71,6 +76,9 @@ HOST:PORT` and `--nats HOST:PORT` do the same with the tests' minimal AMQP
 a run), guest:guest on the vhost "/" and no authentication. `--ntp HOST`
 replaces HOST (a name such as pool.ntp.org) by 127.0.0.1 and the port of
 an SNTP server here (RFC 4330's answer, this machine's clock, stratum 2).
+`--pkcs11 PATH` replaces the PKCS #11 module path PATH (a SoftHSM library
+named by the page) by the tests' token (tests/crypto/pkcs11_token, over
+OpenSSL's libcrypto, compiled once a run): the token "signing", PIN 1234.
 
 What a page's programs need (local servers, a fresh directory) is listed
 in tools/run_blocks.pages, one line per page — its path from the root,
@@ -84,8 +92,23 @@ no network, and the page itself carries nothing:
                       [--tls HOST:PORT ...] [--socks5 HOST:PORT[=U:P] ...]
                       [--proxy HOST:PORT[=U:P] ...] [--slapd HOST:PORT ...]
                       [--amqp HOST:PORT ...] [--nats HOST:PORT ...] [--ntp HOST ...]
-                      [--skip N ...] [--strict]
+                      [--pkcs11 PATH ...] [--skip N ...] [--sim] [--strict] [--changed] [-j N]
+                      [--build DIR] [--cap SECONDS]
 
+--sim compiles a page's programs for the library's simulation variant
+(sgcl::sim, DESIGN 609: -DSGCL_SIMULATION=1, linked with
+build-docs-sim/libsgcl_sim.a and libsgcl_sim_tables.a), as CMake's sgcl_sim
+target gives them.
+--build DIR (on the command line, not in run_blocks.pages) names the build
+directory whose archives the programs link instead of <root>/build-docs: a
+directory configured before (its CMakeCache.txt), such as a worktree's
+build-rel of `cmake --preset agent-release`, whose `sgcl` target is
+brought up to date there as build-docs' is, in that directory's own
+configuration (the programs are still compiled -O1 without NDEBUG; no
+layout of a public header depends on NDEBUG), so that a tree with a build
+of its own compiles the library once; a relative DIR is read from the
+current directory; a DIR with no CMakeCache.txt is refused (exit status
+2), never configured here. The library of --sim stays build-docs-sim's.
 --root is the tree the programs include from and run in (the repository by
 default: this script's parent); --tmp runs each in a fresh directory
 instead, with `tests` there a link to the tree's, for a program that reads
@@ -98,9 +121,28 @@ program; meant for a page's line in run_blocks.pages) names the program N
 of the page that is not compiled at all: a fragment around
 an `int main` (no includes, names the page leaves out), a server that runs
 until it is stopped with no request block, a program that needs arguments;
-it counts neither as checked nor as unchecked.
+it counts neither as checked nor as unchecked. -j N compiles N programs at
+once (4 by default; the programs still run one at a time, in page order): the
+programs of all the pages are compiled before the first runs, but for those
+of a page with local servers and those answered by requests, whose text
+takes a port known only when their page's turn comes.
+--cap SECONDS (300 by default; also on a page's line in run_blocks.pages)
+is the time each program may run: a program still running then is a bad
+block, named by its page, the line of its block and its number on the page
+(`docs/x.md:41: program 2 (x_2) TIMEOUT ...`), killed with every process of
+its group (each program runs in a process group of its own, killed as it
+ends, so no child or grandchild that stays in that group outlives it; a
+child that starts a session or a group of its own, setsid() or setpgid(),
+as io::exec with set_pgid and pty::start do, is out of the group's reach
+and outlives it: no portable call reaches it once the program has ended
+and it was reparented); a server answered by requests is held to
+the same time for all its requests. The library is built only when a
+program is to be compiled: a run whose pages hold none, or only programs
+--skip, --changed or another label leave out, builds nothing and says so
+(DESIGN 1149); the plain library is not built for pages of --sim alone.
 """
 import base64
+import concurrent.futures
 import http.server
 import json
 import os
@@ -116,6 +158,7 @@ import threading
 import time
 import atexit
 import shutil
+import signal
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PAGES = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'run_blocks.pages')
@@ -157,6 +200,10 @@ ITS_OUTPUT = re.compile(r'\A\n\nIts output:\n\n```text\n(.*?)```', re.S)
 
 
 def masked(text):
+    # a CRLF is a line end: a page cannot show a carriage return, and a text
+    # whose format ends its lines so (iCalendar, vCard, HTTP's head) is
+    # printed as the format writes it (package 1274)
+    text = text.replace('\r\n', '\n')
     text = TIMES[0].sub('time=T', text)
     text = TIMES[1].sub('"time":"T"', text)
     for pattern, by in RUN:
@@ -496,6 +543,62 @@ def serve_slapd(root):
 
 
 SERVERS = {}   # the compiled run_blocks_servers, by root
+LIBRARIES = {}   # the library the programs link, by root
+
+
+def sgcl_library(root, jobs=4, sim=False, build=None):
+    """The archives the programs link, a list (DESIGN 570, 931): the archive
+    of the optional headers' units, libsgcl_tables.a, where the directory has
+    one (a build of the tree before DESIGN 931 has none), then the library,
+    <root>/build-docs/libsgcl.a,
+    configured and built by CMake as the programs are compiled (clang++,
+    -O1, NDEBUG not defined), brought up to date once per run; for a page of
+    sgcl::sim (--sim, DESIGN 609) the simulation's variant,
+    <root>/build-docs-sim/libsgcl_sim.a (and libsgcl_sim_tables.a), built the
+    same way. The units come first, so that a linker that reads an archive
+    once (GNU ld) finds what they call in the library after them. `build` (--build)
+    names a configured directory whose archives are linked instead, brought up
+    to date in its own configuration; it is never configured here"""
+    lib = LIBRARIES.get((root, sim))
+    if lib:
+        return lib
+    if build and not sim:
+        if not os.path.exists(os.path.join(build, 'CMakeCache.txt')):
+            raise OSError('--build %s: not a configured build directory (no CMakeCache.txt); configure it first, '
+                          'e.g. cmake --preset agent-release' % build)
+    else:
+        build = os.path.join(root, 'build-docs-sim' if sim else 'build-docs')
+    if not os.path.exists(os.path.join(build, 'CMakeCache.txt')):
+        c = subprocess.run(['cmake', '-S', root, '-B', build, '-DCMAKE_BUILD_TYPE=', '-DCMAKE_CXX_COMPILER=clang++',
+                            '-DCMAKE_CXX_FLAGS=-O1', '-DSGCL_BUILD_TESTS=OFF', '-DSGCL_BUILD_BENCHMARKS=OFF']
+                           + (['-DSGCL_BUILD_SIMULATION=ON'] if sim else []),
+                           capture_output=True, text=True)
+        if c.returncode != 0:
+            raise OSError('the library did not configure: %s' % c.stderr[:2000])
+    wrapper = shlex.split(os.environ.get('SGCL_BUILD_WRAPPER', ''))
+    name = 'sgcl_sim' if sim else 'sgcl'
+    c = subprocess.run(wrapper + ['cmake', '--build', build, '-j', str(jobs), '--target', name, name + '_tables'],
+                       capture_output=True, text=True)
+    if c.returncode != 0:
+        raise OSError('the library did not build: %s' % (c.stdout[-2000:] + c.stderr[-2000:]))
+    tables = os.path.join(build, 'lib%s_tables.a' % name)
+    lib = ([tables] if os.path.exists(tables) else []) + [os.path.join(build, 'lib%s.a' % name)]
+    LIBRARIES[(root, sim)] = lib
+    return lib
+
+
+SYSTEM_LIBRARIES = (['-framework', 'ImageIO', '-framework', 'CoreGraphics', '-framework', 'CoreFoundation',
+                     '-framework', 'Accelerate', '-framework', 'Security', '-framework', 'CoreServices', '-framework', 'Foundation']
+                    if sys.platform == 'darwin' else ['-lpthread'])
+
+
+def page_flags(base, root, o, flags):
+    """What a page's programs are linked with: the library's flags, or for a
+    page of sgcl::sim (--sim) its variant's and SGCL_SIMULATION=1, as the
+    library's CMake target gives them to a program"""
+    if not o.get('sim'):
+        return flags
+    return sgcl_library(root, base['jobs'], True) + ['-DSGCL_SIMULATION=1'] + SYSTEM_LIBRARIES
 
 
 def serve_tool(root, kind):
@@ -504,7 +607,8 @@ def serve_tool(root, kind):
     exe = SERVERS.get(root)
     if exe is None:
         exe = os.path.join(tempfile.mkdtemp(prefix='run_blocks-servers-'), 'run_blocks_servers')
-        flags = ['-framework', 'Security', '-framework', 'CoreFoundation', '-framework', 'CoreServices'] if sys.platform == 'darwin' else []
+        flags = sgcl_library(root) + (['-framework', 'ImageIO', '-framework', 'CoreGraphics', '-framework', 'CoreFoundation', '-framework', 'Accelerate',
+                                         '-framework', 'Security', '-framework', 'CoreServices', '-framework', 'Foundation'] if sys.platform == 'darwin' else ['-lpthread'])
         c = subprocess.run(['clang++', '-std=c++20', '-O1', '-I' + root, os.path.join(root, 'tools', 'run_blocks_servers.cpp'), '-o', exe] + flags,
                            capture_output=True, text=True)
         if c.returncode != 0:
@@ -553,8 +657,13 @@ def options(args, into):
         if a == '--root':
             into['root'] = os.path.abspath(args[i + 1])
             i += 1
+        elif a == '--build':
+            into['build'] = os.path.abspath(args[i + 1])
+            i += 1
         elif a == '--tmp':
             into['tmp'] = True
+        elif a == '--sim':
+            into['sim'] = True
         elif a == '--fill':
             into['fill'] = True
         elif a == '--strict':
@@ -583,8 +692,19 @@ def options(args, into):
         elif a == '--ntp':
             into['ntp'].append(args[i + 1])
             i += 1
+        elif a == '--pkcs11':
+            into['pkcs11'].append(args[i + 1])
+            i += 1
         elif a in ('--amqp', '--nats'):
             into[a[2:]].append(args[i + 1])
+            i += 1
+        elif a == '-j':
+            into['jobs'] = max(1, int(args[i + 1]))
+            i += 1
+        elif a == '--cap':
+            into['cap'] = float(args[i + 1])
+            if not into['cap'] > 0:
+                raise SystemExit('run_blocks: --cap %s: a number of seconds above 0' % args[i + 1])
             i += 1
         elif a == '--skip':
             into['skip'].add(int(args[i + 1]))
@@ -634,7 +754,182 @@ def local_servers(o, root):
     for kind in ('amqp', 'nats'):
         for address in o[kind]:
             rewrites.append((address, '127.0.0.1:%d' % serve_tool(root, kind)))
+    for path in o['pkcs11']:
+        rewrites.append((path, pkcs11_token(root)))
     return rewrites, env
+
+
+TOKENS = {}   # the compiled PKCS #11 test token, by root
+
+
+def pkcs11_token(root):
+    """The tests' PKCS #11 token (tests/crypto/pkcs11_token/token.cpp, over
+    OpenSSL's libcrypto: SGCL_OPENSSL_ROOT, else Homebrew's openssl@3), a
+    module compiled once per run: its path, which replaces the module path a
+    page's program names (--pkcs11 PATH). Each program is a process of its
+    own, so each finds the token fresh: the token "signing", PIN 1234"""
+    lib = TOKENS.get(root)
+    if lib is None:
+        ssl = os.environ.get('SGCL_OPENSSL_ROOT', '/opt/homebrew/opt/openssl@3')
+        lib = os.path.join(tempfile.mkdtemp(prefix='run_blocks-pkcs11-'), 'libsgcl_test_token.so')
+        c = subprocess.run(['clang++', '-std=c++20', '-O1', '-shared', '-fPIC', '-I' + root, '-I' + os.path.join(ssl, 'include'),
+                            os.path.join(root, 'tests', 'crypto', 'pkcs11_token', 'token.cpp'), '-o', lib, '-L' + os.path.join(ssl, 'lib'), '-lcrypto'],
+                           capture_output=True, text=True)
+        if c.returncode != 0:
+            raise OSError('--pkcs11: the test token did not compile: %s' % c.stderr[:2000])
+        TOKENS[root] = lib
+    return lib
+
+
+SERVER_OPTIONS = ('serve', 'echo', 'tls', 'socks5', 'proxy', 'slapd', 'amqp', 'nats', 'ntp', 'pkcs11')
+
+
+def compile_command(root, src, exe, flags):
+    return ['clang++', '-std=c++20', '-O1', '-Wall', '-Wno-unused-variable', '-I' + root, src, '-o', exe] + flags
+
+
+def page_settings(base, root, path):
+    """The options of a page: the command line's, then its line in run_blocks.pages"""
+    o = {'tmp': base['tmp'], 'sim': base.get('sim', False), 'skip': set(base['skip']), 'pages': []}
+    for k in SERVER_OPTIONS:
+        o[k] = list(base[k])
+    options(page_options(root, path), o)
+    return o
+
+
+def as_in_head(root, path):
+    """The programs of the page in git HEAD, (code, label, answer) each"""
+    found = set()
+    rel = os.path.relpath(path, root)
+    h = subprocess.run(['git', '-C', root, 'show', 'HEAD:' + rel], capture_output=True, text=True)
+    if h.returncode == 0:
+        head_answered = {m.start(): m for m in BLOCK.finditer(h.stdout)}
+        for hp in PROGRAM.finditer(h.stdout):
+            hm = head_answered.get(hp.start())
+            found.add((hp.group(1), hm.group(2) if hm else None, hm.group(3) if hm else None))
+    return found
+
+
+def to_compile(base, root, pages):
+    """The programs of the pages a run compiles, (path, k, sim) each: all but
+    those --skip names, those under another label (UNCHECKED) and, with
+    --changed, those as in HEAD. None: the library is not built (DESIGN 1149)"""
+    found = []
+    for page in pages:
+        path = page if os.path.isabs(page) else os.path.join(root, page)
+        o = page_settings(base, root, path)
+        text = open(path).read()
+        answered = {m.start(): m for m in BLOCK.finditer(text)}
+        labelled = {m.start(): m for m in LABELLED.finditer(text)}
+        head = as_in_head(root, path) if base['changed'] else set()
+        for k, p in enumerate(PROGRAM.finditer(text)):
+            m = answered.get(p.start())
+            if k in o['skip'] or (m is None and p.start() in labelled):
+                continue
+            if base['changed'] and ((p.group(1), None, None) if m is None else (m.group(1), m.group(2), m.group(3))) in head:
+                continue
+            found.append((path, k, bool(o.get('sim'))))
+    return found
+
+
+def run_capped(argv, cap, **kw):
+    """A program run in a process group of its own, its stdout and stderr
+    into one file: (exit status, what it wrote), or (None, what it wrote) when
+    it did not end within `cap` seconds. The group is killed then, and on any
+    way out of here (a SIGTERM of the run too), so a child the program started
+    in its group does not outlive it; one that left the group (a session or a
+    group of its own) does (DESIGN 1149, fix round 1)"""
+    out = tempfile.NamedTemporaryFile(mode='w+b', suffix='.out', delete=False)
+    proc = subprocess.Popen(argv, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                            start_new_session=True, **kw)
+    try:
+        try:
+            status = proc.wait(timeout=cap)
+        except subprocess.TimeoutExpired:
+            status = None
+    finally:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+        proc.wait()
+    out.seek(0)
+    written = out.read().decode('utf-8', 'replace')
+    out.close()
+    os.remove(out.name)
+    return status, written
+
+
+def block_name(root, path, text, start, k):
+    """A program named in a failure: its page's path, the line of its block and its number on the page"""
+    return '%s:%d: program %d' % (os.path.relpath(path, root), text.count('\n', 0, start) + 1, k)
+
+
+def precompile(base, root, pages, work, flags):
+    """Every program whose text does not wait for its page's servers, compiled
+    base['jobs'] at a time: (path, k) -> (code, exe, the compiler's result)"""
+    tasks = []
+    for page in pages:
+        path = page if os.path.isabs(page) else os.path.join(root, page)
+        o = page_settings(base, root, path)
+        if any(o[k] for k in SERVER_OPTIONS):
+            continue
+        text = open(path).read()
+        answered = {m.start(): m for m in BLOCK.finditer(text)}
+        labelled = {m.start(): m for m in LABELLED.finditer(text)}
+        head = as_in_head(root, path) if base['changed'] else set()
+        for k, p in enumerate(PROGRAM.finditer(text)):
+            m = answered.get(p.start())
+            if k in o['skip'] or (m is None and p.start() in labelled):
+                continue
+            code, kind, expected = (p.group(1), None, None) if m is None else (m.group(1), m.group(2), m.group(3))
+            if kind == 'A request to it' or (base['changed'] and (code, kind, expected) in head):
+                continue
+            d = os.path.join(work, 'pre%d' % len(tasks))
+            os.mkdir(d)
+            name = page_name(path) + '_%d' % k
+            src, exe = os.path.join(d, name + '.cpp'), os.path.join(d, name)
+            open(src, 'w').write(code)
+            tasks.append(((path, k), code, src, exe, page_flags(base, root, o, flags)))
+    done = {}
+    if len(tasks) < 2 or base['jobs'] < 2:
+        return done
+    # A run ended meanwhile (SIGTERM, Ctrl-C: an exception here) cancels the
+    # compiles still queued and kills the running ones before it goes on to
+    # its exit: a pool left to finish ran every queued compile first, the
+    # work tree kept for minutes (and left, when a time limit killed it then)
+    children, lock, stopping = set(), threading.Lock(), [False]
+
+    def compile_one(command):
+        with lock:
+            if stopping[0]:
+                raise RuntimeError('the run is ending')
+            proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            children.add(proc)
+        try:
+            out, err = proc.communicate()
+        finally:
+            with lock:
+                children.discard(proc)
+        return subprocess.CompletedProcess(command, proc.returncode, out, err)
+
+    pool = concurrent.futures.ThreadPoolExecutor(base['jobs'])
+    try:
+        running = {pool.submit(compile_one, compile_command(root, src, exe, page_flags_of)): (key, code, exe)
+                   for key, code, src, exe, page_flags_of in tasks}
+        for f in concurrent.futures.as_completed(running):
+            key, code, exe = running[f]
+            done[key] = (code, exe, f.result())
+    except BaseException:
+        pool.shutdown(wait=False, cancel_futures=True)
+        with lock:
+            stopping[0] = True
+            for proc in children:
+                proc.kill()
+        pool.shutdown(wait=True)
+        raise
+    pool.shutdown(wait=True)
+    return done
 
 
 def main():
@@ -642,20 +937,56 @@ def main():
     if not args or '--help' in args or '-h' in args:
         print(__doc__.strip())
         return 0
-    base = options(args, {'root': ROOT, 'tmp': False, 'fill': False, 'strict': False, 'changed': False, 'serve': [], 'echo': [], 'tls': [], 'socks5': [], 'proxy': [], 'slapd': [], 'amqp': [], 'nats': [], 'ntp': [], 'skip': set(), 'pages': []})
+    base = options(args, {'root': ROOT, 'tmp': False, 'fill': False, 'strict': False, 'changed': False, 'serve': [], 'echo': [], 'tls': [], 'socks5': [], 'proxy': [], 'slapd': [], 'amqp': [], 'nats': [], 'ntp': [], 'pkcs11': [], 'skip': set(), 'pages': [], 'jobs': 4, 'build': None, 'cap': 300.0})
     root, fill, pages = base['root'], base['fill'], base['pages']
 
     work = tempfile.mkdtemp(prefix='run_blocks-')
-    flags = ['-framework', 'ImageIO', '-framework', 'CoreGraphics', '-framework', 'CoreFoundation',
-             '-framework', 'Accelerate', '-framework', 'Security', '-framework', 'CoreServices'] if sys.platform == 'darwin' else []
+    # Everything a run makes lies in `work` and goes with it: the programs,
+    # objects and logs (~40 MB each), the servers' directories and the
+    # compiled run_blocks_servers (tempfile's default directory from here
+    # on), and what the compilers and the programs write to the temporary
+    # directory (TMPDIR, inherited by every child). The servers stop first, so
+    # nothing writes into the tree as it is removed; SIGTERM and SIGHUP end
+    # the run through the same exit (a run killed by a time limit used to
+    # leave its tree). SGCL_RUN_BLOCKS_KEEP=1 keeps it.
+    tempfile.tempdir = work
+    os.environ['TMPDIR'] = work
+    if os.environ.get('SGCL_RUN_BLOCKS_KEEP') != '1':
+        def clean():
+            stop_slapds()
+            shutil.rmtree(work, ignore_errors=True)
+        atexit.register(clean)
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            signal.signal(sig, lambda number, frame: sys.exit(128 + number))
+    if base['build'] and not os.path.exists(os.path.join(base['build'], 'CMakeCache.txt')):
+        print('run_blocks: --build %s: not a configured build directory (no CMakeCache.txt); configure it first, '
+              'e.g. cmake --preset agent-release' % base['build'], file=sys.stderr)
+        return 2
+    # the library is built only for a program to compile, and the plain one
+    # only when a program of a page without --sim is among them
+    wanted = to_compile(base, root, pages)
+    if not wanted:
+        print('run_blocks: no program of the pages given is compiled: the library is not built')
+    library = []
+    if any(not sim for _, _, sim in wanted):
+        try:
+            library = sgcl_library(root, base['jobs'], build=base['build'])
+        except OSError as e:
+            if not base['build']:
+                raise
+            print('run_blocks: %s' % e, file=sys.stderr)
+            return 2
+    flags = library + SYSTEM_LIBRARIES
+    compiled = precompile(base, root, pages, work, flags)
     bad = 0
     unchecked = 0
     for page in pages:
         path = page if os.path.isabs(page) else os.path.join(root, page)
         text = open(path).read()
-        o = {'tmp': base['tmp'], 'serve': list(base['serve']), 'echo': list(base['echo']), 'tls': list(base['tls']), 'socks5': list(base['socks5']), 'proxy': list(base['proxy']), 'slapd': list(base['slapd']), 'amqp': list(base['amqp']), 'nats': list(base['nats']), 'ntp': list(base['ntp']), 'skip': set(base['skip']), 'pages': []}
+        o = {'tmp': base['tmp'], 'sim': base.get('sim', False), 'serve': list(base['serve']), 'echo': list(base['echo']), 'tls': list(base['tls']), 'socks5': list(base['socks5']), 'proxy': list(base['proxy']), 'slapd': list(base['slapd']), 'amqp': list(base['amqp']), 'nats': list(base['nats']), 'ntp': list(base['ntp']), 'pkcs11': list(base['pkcs11']), 'skip': set(base['skip']), 'pages': []}
         options(page_options(root, path), o)
         tmp = o['tmp']
+        cap = o.get('cap', base['cap'])   # a page's line in run_blocks.pages may give its own
         rewrites, env = local_servers(o, root)
         answered = {m.start(): m for m in BLOCK.finditer(text)}
         labelled = {m.start(): m for m in LABELLED.finditer(text)}
@@ -710,9 +1041,12 @@ def main():
                 code = code.replace(url, local)
             src = os.path.join(work, name + '.cpp')
             exe = os.path.join(work, name)
-            open(src, 'w').write(code)
-            c = subprocess.run(['clang++', '-std=c++20', '-O1', '-Wall', '-Wno-unused-variable', '-I' + root, src, '-o', exe] + flags,
-                               capture_output=True, text=True)
+            ready = compiled.get((path, k))
+            if ready and ready[0] == code:
+                exe, c = ready[1], ready[2]
+            else:
+                open(src, 'w').write(code)
+                c = subprocess.run(compile_command(root, src, exe, page_flags(base, root, o, flags)), capture_output=True, text=True)
             if c.returncode != 0 or c.stderr.strip():
                 print(name, 'COMPILE', c.stderr[:3000])
                 bad += 1
@@ -724,27 +1058,37 @@ def main():
                 os.symlink(os.path.join(root, 'tests'), os.path.join(cwd, 'tests'))
             if request:
                 log = open(os.path.join(work, name + '.log'), 'w+')
-                proc = subprocess.Popen([exe], cwd=cwd, stdout=log, stderr=subprocess.STDOUT, env=env)
+                proc = subprocess.Popen([exe], cwd=cwd, stdout=log, stderr=subprocess.STDOUT, env=env,
+                                        start_new_session=True)
                 got, failed = [], None
-                for n, (argv, want) in enumerate(request):
-                    deadline = time.time() + 20
-                    while True:
-                        r = subprocess.run(argv[:1] + ['--max-time', '10'] + argv[1:], cwd=root, capture_output=True, text=True)
-                        # 7: nothing listens yet; the first request waits for the server
-                        if r.returncode != 7 or n or time.time() > deadline or proc.poll() is not None:
+                ends = time.time() + cap
+                try:   # the page's server stopped however the requests end (a SIGTERM too), before its tree goes
+                    for n, (argv, want) in enumerate(request):
+                        if time.time() > ends:
+                            failed = 'TIMEOUT: the requests did not end within %g s (--cap)' % cap
                             break
-                        time.sleep(0.05)
-                    if r.returncode != 0:
-                        failed = ' '.join(argv) + ': curl exit %d %s' % (r.returncode, r.stderr[:300])
-                        break
-                    got.append((want, r.stdout))
-                time.sleep(0.3)   # what the server writes after its answer (a log line)
-                proc.kill()
-                proc.wait()
+                        deadline = time.time() + 20
+                        while True:
+                            r = subprocess.run(argv[:1] + ['--max-time', '10'] + argv[1:], cwd=root, capture_output=True, text=True)
+                            # 7: nothing listens yet; the first request waits for the server
+                            if r.returncode != 7 or n or time.time() > deadline or proc.poll() is not None:
+                                break
+                            time.sleep(0.05)
+                        if r.returncode != 0:
+                            failed = ' '.join(argv) + ': curl exit %d %s' % (r.returncode, r.stderr[:300])
+                            break
+                        got.append((want, r.stdout))
+                    time.sleep(0.3)   # what the server writes after its answer (a log line)
+                finally:
+                    try:   # the server and every child it started in its group
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except (ProcessLookupError, PermissionError):
+                        pass
+                    proc.wait()
                 log.seek(0)
                 written = log.read()
                 if failed:
-                    print(name, 'NO ANSWER', failed, written[:500])
+                    print('%s (%s) NO ANSWER' % (block_name(root, path, text, p.start(), k), name), failed, written[:500])
                     bad += 1
                     continue
                 differs = [(w, g) for w, g in got if masked(w) != masked(g)]
@@ -760,16 +1104,16 @@ def main():
             else:
                 # stdout and stderr in one stream, in the order written: a
                 # log line on io::stderr is part of what the page shows
-                try:
-                    r = subprocess.run([exe], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                       text=True, cwd=cwd, timeout=300, env=env)
-                except subprocess.TimeoutExpired:
-                    print(name, 'TIMEOUT after 300 s')
+                status, out = run_capped([exe], cap, cwd=cwd, env=env)
+                if status is None:
+                    print('%s (%s) TIMEOUT: still running after %g s (--cap), killed with every process of its group'
+                          % (block_name(root, path, text, p.start(), k), name, cap))
+                    if out:
+                        print(out[:1000])
                     bad += 1
                     continue
-                out = r.stdout
-                if r.returncode != 0:
-                    print(name, 'EXIT', r.returncode, out[:1000])
+                if status != 0:
+                    print(name, 'EXIT', status, out[:1000])
                     bad += 1
                     continue
             if kind is None:
@@ -778,6 +1122,7 @@ def main():
                 continue
             if '{{' in expected:
                 if fill and not request:
+                    out = out.replace('\r\n', '\n')   # a page holds plain line ends (masked)
                     text = text.replace(m.group(0), m.group(0).replace('```text\n' + expected, '```text\n' + out))
                     open(path, 'w').write(text)
                     print(name, 'FILLED:\n' + out)

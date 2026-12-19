@@ -3,7 +3,7 @@
 # sgcl::compress::zip::entry
 
 ```cpp
-#include "sgcl/compress/zip.h"   // or "sgcl/compress.h"
+#include <sgcl/compress/zip.h>   // or <sgcl/compress.h>
 
 namespace sgcl::compress::zip {
     struct entry {
@@ -14,6 +14,7 @@ namespace sgcl::compress::zip {
         uint64_t compressed_size = 0;
         uint32_t crc32 = 0;
         zip::method method = zip::method::deflate;
+        zip::encryption encryption = zip::encryption::none;
         io::permissions mode = io::permissions(0644);
         bool symlink = false;
         vector<byte> extra;
@@ -26,7 +27,7 @@ namespace sgcl::compress::zip {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::compress::zip::entry` is one entry of a zip archive, Go's `zip.FileHeader`: what its central directory record
 says. The [archive](../zip-archive/README.md) lists them ([entries](../zip-archive/entries.md)); the [writer](../zip-writer/README.md)'s
@@ -53,7 +54,8 @@ says. The [archive](../zip-archive/README.md) lists them ([entries](../zip-archi
 | `size` | the bytes of the data, decompressed |
 | `compressed_size` | the bytes of the data in the archive |
 | `crc32` | the CRC-32 of the data, decompressed |
-| `method` | how the data is kept ([method](../zip-method.md)); `method::deflate` by default |
+| `method` | how the data is kept ([method](../zip-method.md)); `method::deflate` by default; under WinZip AES the method of its AES field, not the 99 of the records |
+| `encryption` | how the data is encrypted ([encryption](../zip-encryption.md)), read from the flags and the extra field; `encryption::none` by default; the writer encrypts as its [options](../zip-options.md) say and does not read it |
 | `mode` | the permission bits; 0644 by default |
 | `symlink` | the entry is a symbolic link (Unix attributes): its data is the target |
 | `extra` | the central record's extra field, as it is |
@@ -70,9 +72,9 @@ says. The [archive](../zip-archive/README.md) lists them ([entries](../zip-archi
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
-#include "sgcl/time.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 
@@ -81,8 +83,8 @@ int main() {
     compress::zip::writer w(archive);
     compress::zip::entry e{.name = "notes.txt", .comment = "kept", .mode = io::permissions(0600)};
     e.modified = time::datetime::from_unix(1790000000, time::zone::utc());
-    (void)(*w.create(e)).write("remember the milk\n");
-    (void)w.close();
+    (*w.create(e)).write("remember the milk\n");
+    if (auto done = w.close(); !done) println("{}", done.error().message());
 
     auto a = compress::zip::archive::from(archive.data());
     const compress::zip::entry& read = a->entries()[0];

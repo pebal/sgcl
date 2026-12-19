@@ -3,7 +3,7 @@
 # sgcl::net::connection::is_closed
 
 ```cpp
-bool is_closed() const noexcept;
+bool is_closed() const;
 ```
 
 Checks whether the program closed the connection, by [close](close.md) on this handle or on any copy. A peer that
@@ -23,13 +23,13 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -37,7 +37,7 @@ int main() {
     auto [a, b] = net::connection::in_memory();
     net::connection copy = a;
     println("{} {}", a.is_closed(), b.is_closed());
-    copy.close();
+    if (auto done = copy.close(); !done) println("{}", done.error().message());
     println("{} {}", a.is_closed(), b.is_closed());
 }
 ```

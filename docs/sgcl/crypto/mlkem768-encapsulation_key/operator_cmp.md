@@ -1,13 +1,15 @@
 [sgcl](../../README.md) › [crypto](../README.md) › [mlkem768](../mlkem.md) › [encapsulation_key](README.md)
 
-# sgcl::crypto::mlkem768::operator== (sgcl::crypto::mlkem768::encapsulation_key)
+# sgcl::crypto::mlkem768::operator==, operator!= (sgcl::crypto::mlkem768::encapsulation_key)
 
 ```cpp
-friend bool operator==(const encapsulation_key& a, const encapsulation_key& b) noexcept;
+template<class B> requires std::same_as<B, encapsulation_key>
+friend bool operator==(const B& a, const B& b) noexcept;
 ```
 
-Compares the bytes of two keys, Go's `Equal`: two keys are equal when their bytes are, and then their matrices are
-too. `!=` is its negation, written by the language. The key is public, so the comparison is not in constant time.
+Compares the bytes of two keys of one set, Go's `Equal`: two keys are equal when their bytes are, and then their
+matrices are too. `a != b` has no declaration of its own: the compiler rewrites it as `!(a == b)`. The key is
+public, so the comparison is not in constant time. Keys of two sets are of two types and do not compare.
 
 ## Parameters
 
@@ -30,9 +32,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -57,6 +59,5 @@ true
 
 ## See also
 
-- [mlkem768::decapsulation_key: operator==](../mlkem768-decapsulation_key/operator_cmp.md): the secret keys,
-  compared in constant time
-- [sgcl::crypto::mlkem768::encapsulation_key](README.md)
+- [decapsulation_key: operator==](../mlkem768-decapsulation_key/operator_cmp.md): the secret keys, compared in constant time
+- [mlkem768::encapsulation_key](README.md)

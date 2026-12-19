@@ -6,7 +6,7 @@
 // vcard: RFC 6350's vCard 4.0, RFC 2426's 3.0 read. The examples of both RFCs,
 // groups, bare TYPE parameters, address books, the writer (VERSION first,
 // folding), errors and their places, new versions and the boundaries.
-#include "common.h"
+#include <tests/encoding/common.h>
 
 #include <string>
 
@@ -98,13 +98,13 @@ TEST(Vcard_Tests, Writing) {
                   .add(content_line("N", "Kowalski;Jan;;;"))
                   .add(content_line("EMAIL", {{"TYPE", {"work", "pref"}}}, "jan@example.com"))
                   .add(content_line::text("NOTE", "line one\nline two; with, punctuation").with_group("item1"));
-    EXPECT_EQ(std::string(c.to_string().view()),
+    EXPECT_EQ(std::string(c.to_string().as_string_view()),
               "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Jan Kowalski\r\nN:Kowalski;Jan;;;\r\nEMAIL;TYPE=work,pref:jan@example.com\r\n"
               "item1.NOTE:line one\\nline two\\; with\\, punctuation\r\nEND:VCARD\r\n");
     EXPECT_EQ(c.property_of("NOTE")->text(), "line one\nline two; with, punctuation");
     // VERSION first whatever the order held
     vcard late = vcard().erase("VERSION").add(content_line("FN", "x")).add(content_line("VERSION", "4.0"));
-    EXPECT_EQ(std::string(late.to_string().view()), "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:x\r\nEND:VCARD\r\n");
+    EXPECT_EQ(std::string(late.to_string().as_string_view()), "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:x\r\nEND:VCARD\r\n");
     EXPECT_EQ(c.set(content_line("FN", "Other")).formatted_name(), "Other");
     EXPECT_EQ(c.set(content_line("FN", "Other")).properties().size(), c.properties().size());
     EXPECT_EQ(c.erase("email").properties_of("EMAIL").size(), 0u);

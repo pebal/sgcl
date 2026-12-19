@@ -5,15 +5,14 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "detail/bytes.h"
-#include "detail/words.h"
-#include "hmac.h"
-#include "secret.h"
-#include "secure_zero.h"
-#include "../core/aliases.h"
-#include "../core/detail/bytes.h"
-#include "../core/slice.h"
-#include "../core/vector.h"
+#include <sgcl/core/detail/os.h>
+#include <sgcl/crypto/detail/bytes.h>
+#include <sgcl/crypto/detail/words.h>
+#include <sgcl/crypto/hmac.h>
+#include <sgcl/crypto/secret.h>
+#include <sgcl/crypto/secure_zero.h>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/bytes.h>
 
 #include <algorithm>
 #include <cstddef>
@@ -32,7 +31,7 @@
 // HMAC(P, S || i) (i as four bytes, big-endian, from 1) and Uj =
 // HMAC(P, Uj-1). The HMAC's two keyed states are made once from the
 // password and every Uj costs two runs of the digest's compression.
-namespace sgcl::crypto {
+namespace sgcl::inline v1::crypto {
     template<class H>
     requires detail::digest_type<H>
     class pbkdf2 {
@@ -41,10 +40,10 @@ namespace sgcl::crypto {
         // `iterations` rounds. iterations of 0 is std::invalid_argument
         // (RFC 8018 asks for at least 1, and 600 000 of SHA-256 is what
         // OWASP names in 2023); so is n past (2^32 - 1) blocks
-        SGCL_INLINE_HOT static secret_bytes derive(const slice<const byte>& password, const slice<const byte>& salt, uint32_t iterations, size_t n) {
+        SGCL_INLINE_HOT static secret_bytes derive(span<const byte> password, span<const byte> salt, uint32_t iterations, size_t n) {
             _check(iterations, n);
             secret_bytes out(n);
-            _derive(out.as_slice().data(), n, password, salt, iterations);
+            _derive(out.as_span().data(), n, password, salt, iterations);
             return out;
         }
 
@@ -52,7 +51,7 @@ namespace sgcl::crypto {
         // allocation. The salt is read again for every block, so an out
         // that overlaps it is std::invalid_argument (the password is read
         // whole before the first byte is written: out may lie over it)
-        SGCL_INLINE_HOT static void derive_to(const slice<byte>& out, const slice<const byte>& password, const slice<const byte>& salt, uint32_t iterations) {
+        SGCL_INLINE_HOT static void derive_to(span<byte> out, span<const byte> password, span<const byte> salt, uint32_t iterations) {
             _check(iterations, out.size());
             if (detail::overlap(out.data(), out.size(), salt.data(), salt.size())) {
                 throw invalid_argument("sgcl::crypto::pbkdf2: the output overlaps the salt, which every block reads");
@@ -73,7 +72,7 @@ namespace sgcl::crypto {
             }
         }
 
-        static void _derive(byte* out, size_t n, const slice<const byte>& password, const slice<const byte>& salt,
+        static void _derive(byte* out, size_t n, span<const byte> password, span<const byte> salt,
                             uint32_t iterations) noexcept {
             constexpr size_t size = H::digest_size;
             hmac<H> mac(password);
@@ -85,13 +84,13 @@ namespace sgcl::crypto {
                                           static_cast<unsigned char>(block >> 8), static_cast<unsigned char>(block)};
                 inner = mac._start;
                 inner.update(salt);
-                inner.update(slice<const byte>(reinterpret_cast<const byte*>(index), 4));
+                inner.update(span<const byte>(reinterpret_cast<const byte*>(index), 4));
                 outer = mac._outer;
                 hmac<H>::_tag(inner, outer, u);
                 std::memcpy(t, u, size);
                 for (uint32_t j = 1; j < iterations; ++j) {
                     inner = mac._start;
-                    inner.update(slice<const byte>(reinterpret_cast<const byte*>(u), size));
+                    inner.update(span<const byte>(reinterpret_cast<const byte*>(u), size));
                     outer = mac._outer;
                     hmac<H>::_tag(inner, outer, u);
                     for (size_t k = 0; k < size; ++k) {
@@ -106,6 +105,7 @@ namespace sgcl::crypto {
             detail::secure_zero(t, sizeof t);
             detail::secure_zero_object(inner);
             detail::secure_zero_object(outer);
+            mac._clear_stack();   // the last U's blocks, once a derivation (the iterations' tags are this frame's callees)
         }
     };
 }

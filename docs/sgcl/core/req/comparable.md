@@ -3,7 +3,7 @@
 # sgcl::req::comparable
 
 ```cpp
-#include "sgcl/core/req.h"   // or "sgcl/core.h"
+#include <sgcl/core/req.h>   // or <sgcl/core.h>
 
 namespace sgcl::req {
     template<class T>
@@ -31,8 +31,8 @@ Not by a struct with neither.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -75,6 +75,6 @@ true true false
 ## See also
 
 - [equatable](equatable.md): a value with `==`
-- [ordered](ordered.md): a range of comparable elements
+- [ordered](../family/ordered.md): a range of comparable elements
 - [mixin::comparable](../mixin/comparable/README.md): `<=>` of a container, by its elements
 - [sgcl::req](README.md)

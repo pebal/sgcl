@@ -5,25 +5,43 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/aliases.h"
-#include "../core/duration.h"
-#include "../core/slice.h"
-#include "../core/string.h"
-#include "../core/utf8.h"
-#include "properties.h"
-#include "segment.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
 
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/bytes.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/duration.h>
+#include <sgcl/core/detail/float16_fwd.h>
+#include <sgcl/core/family.h>
+#include <sgcl/core/slice.h>
+#include <sgcl/core/string.h>
+#include <sgcl/core/utf8.h>
+#include <sgcl/txt/detail/property_tables.h>
+#include <sgcl/txt/detail/tables.h>
+#include <sgcl/txt/properties.h>
+#include <sgcl/txt/segment.h>
+
+#include <algorithm>
+#include <bit>
 #include <charconv>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <memory>
-#include <stdexcept>
 #include <string>
 #include <cstring>
+#include <string_view>
+#include <system_error>
+#include <tuple>
 #include <type_traits>
+#include <utility>
 
 #if defined(__ARM_NEON)
 #include <arm_neon.h>
+#elif defined(__SSE2__) || defined(_M_X64)
+#include <emmintrin.h>
+#define SGCL_FORMAT_SSE2 1
 #endif
 
 // Text built from a pattern and the values that go in it:
@@ -65,7 +83,7 @@
 // which flatters the standard: over a stream of different ones, where the
 // length of a number cannot be predicted, format_to of one whole number
 // is 15.3 ns against 19.0 and of two 31.9 against 45.0.
-namespace sgcl::txt {
+namespace sgcl::inline v1::txt {
     // How a value is to be written: what std::format's specification
     // holds, in the order it is written there —
     // [[fill]align][sign][#][0][width][.precision][type]
@@ -305,15 +323,7 @@ namespace sgcl::txt {
         }
 
     private:
-        void _grow(size_t n, size_t mark) noexcept {
-            std::unique_ptr<char[]> room(new char[n]);
-            sgcl::detail::copy_bytes(room.get(), _at, mark);
-            _owned = std::move(room);
-            _at = _owned.get();
-            _cap = n;
-            _room = n;
-            _sink.reseat(_at + mark, n - mark, mark);
-        }
+        SGCL_API void _grow(size_t n, size_t mark) noexcept;
 
         char* _at;
         size_t _cap;                    // what may be written before more is asked for
@@ -410,14 +420,7 @@ namespace sgcl::txt {
 
         // The same written straight into room already there: the bytes
         // the n fills take
-        SGCL_COLD inline size_t pad_into_wide(char* at, char32_t fill, size_t n) noexcept {
-            char unit[utf8::max_width];
-            size_t w = utf8::encode(fill, unit);
-            for (size_t i = 0; i < n; ++i) {
-                sgcl::detail::copy_bytes(at + i * w, unit, w);
-            }
-            return n * w;
-        }
+        SGCL_API SGCL_COLD size_t pad_into_wide(char* at, char32_t fill, size_t n) noexcept;
 
         SGCL_INLINE_HOT size_t pad_into(char* at, char32_t fill, size_t n) noexcept {
             if (fill < 0x80) [[likely]] {
@@ -460,11 +463,8 @@ namespace sgcl::txt {
             }
         }
 
-        SGCL_COLD inline void put_in_wide_field(format_sink& out, std::string_view body, const format_spec& spec,
-                                                std::string_view head, char align, size_t body_width) noexcept {
-            put_field_with(out, body, spec, head, align, body_width,
-                           [&](size_t n) { pad_with_wide(out, spec.fill, n); });
-        }
+        SGCL_API SGCL_COLD void put_in_wide_field(format_sink& out, std::string_view body, const format_spec& spec,
+                                                std::string_view head, char align, size_t body_width) noexcept;
 
         // A value already written into a small buffer, put in a field
         // wider than itself: the padding of the specification around it.
@@ -599,7 +599,11 @@ namespace sgcl::txt {
 #endif
         }
 
-        inline char* write_decimal(char* to, uint32_t v) noexcept {
+        // The decimal digits of v at `to`, and the end of them: inline, as
+        // it is written for every whole-number field (DESIGN 572 addendum;
+        // a call each cost format five 4.7 % and list100 2.7 % against the
+        // base); a number past 32 bits goes on out of line
+        SGCL_INLINE_HOT char* write_decimal(char* to, uint32_t v) noexcept {
             unsigned n = digit_count(v);
             if (v < 100000000u) {
                 write_significant(to, v, n);
@@ -611,20 +615,13 @@ namespace sgcl::txt {
             return to + n;
         }
 
-        inline char* write_decimal(char* to, uint64_t v) noexcept {
+        SGCL_API char* write_decimal_wide(char* to, uint64_t v) noexcept;
+
+        SGCL_INLINE_HOT char* write_decimal(char* to, uint64_t v) noexcept {
             if (v <= 0xFFFFFFFFull) {
                 return write_decimal(to, uint32_t(v));
             }
-            if (v < 10000000000000000ull) {
-                char* at = write_decimal(to, uint32_t(v / 100000000ull));
-                write_eight(at, uint32_t(v % 100000000ull));
-                return at + 8;
-            }
-            uint64_t rest = v % 10000000000000000ull;
-            char* at = write_decimal(to, uint32_t(v / 10000000000000000ull));
-            write_eight(at, uint32_t(rest / 100000000ull));
-            write_eight(at + 8, uint32_t(rest % 100000000ull));
-            return at + 16;
+            return write_decimal_wide(to, v);
         }
 
         SGCL_INLINE_HOT constexpr int base_of(char type) noexcept {
@@ -723,39 +720,8 @@ namespace sgcl::txt {
         // rule is that the shorter wins with the plain one taking a tie.
         // Out of line on purpose: it is the rarer road, and inlining it
         // grew write_float past what the compiler will keep in registers.
-        inline void write_whole_with_zeros(format_sink& out, uint64_t whole,
-                                           std::string_view head, const format_spec& spec) noexcept {
-            char digits[24];
-            char* end = write_decimal(digits, whole);
-            unsigned n = unsigned(end - digits);
-            unsigned p = n;
-            while (p > 1 && digits[p - 1] == '0') {
-                --p;
-            }
-            unsigned x = n - 1;
-            unsigned exponential = p + (p > 1 ? 1 : 0) + 2 + (x < 100 ? 2 : 3);
-            if (n <= exponential) {
-                put_padded(out, {digits, n}, spec, head, '>');
-                return;
-            }
-            char room[24];
-            char* at = room;
-            *at++ = digits[0];
-            if (p > 1) {
-                *at++ = '.';
-                sgcl::detail::copy_bytes(at, digits + 1, p - 1);
-                at += p - 1;
-            }
-            *at++ = 'e';
-            *at++ = '+';
-            if (x >= 100) {
-                *at++ = char('0' + x / 100);
-                x %= 100;
-            }
-            *at++ = char('0' + x / 10);
-            *at++ = char('0' + x % 10);
-            put_padded(out, {room, size_t(at - room)}, spec, head, '>');
-        }
+        SGCL_API void write_whole_with_zeros(format_sink& out, uint64_t whole,
+                                           std::string_view head, const format_spec& spec) noexcept;
 
         // A float is written as a float and not as the double it widens
         // to: the shortest text that reads back as 1.1f is "1.1", where
@@ -1073,28 +1039,8 @@ namespace sgcl::txt {
         // a precision cuts the escapes along with the text, as the
         // standard says, and a field is measured in the columns the
         // escapes take.
-        inline void write_debug_text(format_sink& out, std::string_view text,
-                                     const format_spec& spec, char quote) noexcept {
-            if (!spec.width && spec.precision < 0) {
-                escape_text(out, text, quote);
-                return;
-            }
-            char none;
-            format_sink counter(&none, 0);
-            escape_text(counter, text, quote);
-            size_t n = counter.size();
-            char room[256];
-            if (n <= sizeof room) {
-                format_sink again(room, sizeof room);
-                escape_text(again, text, quote);
-                write_text(out, std::string_view(room, n), spec);
-                return;
-            }
-            std::string wider(n, '\0');
-            format_sink again(wider.data(), wider.size());
-            escape_text(again, text, quote);
-            write_text(out, std::string_view(wider.data(), n), spec);
-        }
+        SGCL_API void write_debug_text(format_sink& out, std::string_view text,
+                                     const format_spec& spec, char quote) noexcept;
 
         // Text written either way, which is the whole of what the text
         // formatters below have to decide
@@ -1412,7 +1358,7 @@ namespace sgcl::txt {
 
         template<> inline constexpr bool is_text<string> = true;
         template<> inline constexpr bool is_text<slice<char>> = true;
-        template<> inline constexpr bool is_text<slice<const char>> = true;
+        template<> inline constexpr bool is_text<string_slice> = true;
 
         // Walked with a begin and an end. Asked of a const one, since
         // that is what a formatter is handed.
@@ -1424,7 +1370,7 @@ namespace sgcl::txt {
         };
 
         template<class R>
-        using held_type = std::remove_cvref_t<decltype(*std::declval<const R&>().begin())>;
+        using HeldType = std::remove_cvref_t<decltype(*std::declval<const R&>().begin())>;
 
         // Whether walking a range cannot throw: its begin and end, and the
         // step, the comparison and the read of its iterator
@@ -1606,19 +1552,19 @@ namespace sgcl::txt {
         // growth on a thread touches an object that does have a
         // destructor, which is where that guard is paid, once, on the road
         // that is about to allocate anyway.
-        class field_arena {
+        class FieldArena {
         public:
             class level;
 
-            static field_arena& here() noexcept;
+            static FieldArena& here() noexcept;
 
         private:
             friend class level;
-            friend struct field_arena_reaper;
+            friend struct FieldArenaReaper;
 
             // Room for at least `want` bytes, everything still open put
             // back where it stood
-            void _grow(size_t want) noexcept;
+            SGCL_API void _grow(size_t want) noexcept;
 
             SGCL_INLINE_HOT void _release() noexcept {
                 delete[] _room;
@@ -1627,52 +1573,36 @@ namespace sgcl::txt {
             }
 
             size_t _held(size_t cap) const noexcept;
-            void _reseat(size_t was) noexcept;
+            SGCL_API void _reseat(size_t was) noexcept;
 
             char* _room = nullptr;
             size_t _cap = 0;
             level* _open = nullptr;
         };
 
-        inline thread_local constinit field_arena this_threads_field_arena;
+        // One per thread in the process, defined in the library: an inline
+        // variable of this header would be one per image in the shared
+        // build, and the reaper, which the library makes, would give back
+        // the library's arena and not the program's
+        SGCL_API extern thread_local constinit FieldArena this_threads_field_arena;
 
-        SGCL_INLINE_HOT field_arena& field_arena::here() noexcept {
+        SGCL_INLINE_HOT FieldArena& FieldArena::here() noexcept {
             return this_threads_field_arena;
         }
 
         // What gives the buffer back when the thread ends
-        struct field_arena_reaper {
-            SGCL_INLINE_HOT ~field_arena_reaper() {
+        struct FieldArenaReaper {
+            SGCL_INLINE_HOT ~FieldArenaReaper() {
                 this_threads_field_arena._release();
             }
         };
 
-        inline void field_arena::_grow(size_t want) noexcept {
-            static thread_local field_arena_reaper reaper;
-            (void)reaper;
-            size_t doubled = _cap * 2;
-            size_t n = want > doubled ? want : doubled;
-            if (n < FieldArenaFirst) {
-                n = FieldArenaFirst;
-            }
-            char* room = new char[n];
-            size_t was = _cap;
-            size_t keep = _held(was);
-            if (keep) {
-                sgcl::detail::copy_bytes(room, _room, keep);
-            }
-            delete[] _room;
-            _room = room;
-            _cap = n;
-            _reseat(was);
-        }
-
         // One level of a field: what is free above the level under it,
         // and the sink the body writes into
-        class field_arena::level {
+        class FieldArena::level {
         public:
             SGCL_INLINE_HOT explicit level(format_sink& into) noexcept
-            : _arena(field_arena::here())
+            : _arena(FieldArena::here())
             , _under(_arena._open)
             , _into(&into)
             , _mark(_under ? _under->_mark + _under->_written(_arena._cap) : 0)
@@ -1710,61 +1640,10 @@ namespace sgcl::txt {
             }
 
             // The body padded where it lies, and handed to whoever asked
-            void close(const format_spec& spec) noexcept {
-                // What is there and not what was counted. The two are one
-                // number for a body that says the same thing twice, which
-                // is every body this header writes; a format_value of the
-                // caller's that answers longer the second time is asked
-                // for garbage and gets it, but not memory past the room.
-                size_t n = _written(_arena._cap);
-                char* base = _arena._room;
-                size_t cols = estimated_width(std::string_view(base + _mark, n));
-                size_t pad = spec.width > cols ? spec.width - cols : 0;
-                char how = spec.align ? spec.align : '<';
-                size_t left = how == '>' ? pad : how == '^' ? pad / 2 : 0;
-                if (!_under || _into != &_under->_sink) {
-                    _arena._open = _under;
-                    // Somebody else's sink: the padding goes straight into
-                    // it round the body, which is one copy of the body and
-                    // not a move inside the arena followed by a copy
-                    pad_with(*_into, spec.fill, left);
-                    _into->put(base + _mark, n);
-                    pad_with(*_into, spec.fill, pad - left);
-                    if (!_under && _arena._cap > FieldArenaKeep) {
-                        _arena._release();
-                    }
-                    return;
-                }
-                if (pad) {
-                    // in bytes: a fill above ASCII takes more than one
-                    size_t unit = fill_bytes_of(spec.fill);
-                    size_t before = left * unit;
-                    size_t bytes = pad * unit;
-                    if (_arena._cap - _mark < n + bytes) {
-                        _arena._grow(_mark + n + bytes);
-                        base = _arena._room;
-                    }
-                    if (left) {
-                        sgcl::detail::move_bytes(base + _mark + before, base + _mark, n);
-                        pad_into(base + _mark, spec.fill, left);
-                    }
-                    if (pad - left) {
-                        pad_into(base + _mark + before + n, spec.fill, pad - left);
-                    }
-                    n += bytes;
-                }
-                // Only now, the growth above having had to carry this
-                // level's body over with the rest
-                _arena._open = _under;
-                // The field stands exactly where the level under it is
-                // writing, so there is nothing to copy: that sink is moved
-                // past what this one left there
-                _under->_sink.reseat(base + _mark + n, _arena._cap - _mark - n,
-                                     _under->_sink.size() + n);
-            }
+            SGCL_API void close(const format_spec& spec) noexcept;
 
         private:
-            friend class field_arena;
+            friend class FieldArena;
 
             // What this level has really put there, which is what it
             // counted unless it ran off the end
@@ -1782,7 +1661,7 @@ namespace sgcl::txt {
                 return _arena._room + _mark;
             }
 
-            field_arena& _arena;
+            FieldArena& _arena;
             level* _under;
             format_sink* _into;
             size_t _mark;
@@ -1790,7 +1669,7 @@ namespace sgcl::txt {
             bool _lost = false;
         };
 
-        SGCL_INLINE_HOT size_t field_arena::_held(size_t cap) const noexcept {
+        SGCL_INLINE_HOT size_t FieldArena::_held(size_t cap) const noexcept {
             return _open ? _open->_mark + _open->_written(cap) : 0;
         }
 
@@ -1810,17 +1689,6 @@ namespace sgcl::txt {
         // writing every field of a random nest with both shapes of this
         // header and comparing the two; the old shape never lost the
         // separator because its room never moved.
-        inline void field_arena::_reseat(size_t was) noexcept {
-            for (level* l = _open; l; l = l->_under) {
-                size_t counted = l->_sink.size();
-                size_t written = l->_written(was);
-                if (counted > written) {
-                    l->_lost = true;
-                }
-                l->_sink.reseat(_room + l->_mark + written,
-                                _cap - l->_mark - written, counted);
-            }
-        }
 
         // A body with a width: into the arena above, padded where it lies,
         // in columns, so that a list of Polish words sits in its field as
@@ -1837,7 +1705,7 @@ namespace sgcl::txt {
         template<class Body>
         SGCL_NOINLINE void put_body_in_wide_field(format_sink& out, const format_spec& spec,
                                                   Body& body) noexcept(noexcept(body(std::declval<format_sink&>()))) {
-            field_arena::level held(out);
+            FieldArena::level held(out);
             body(held.out());
             if (held.ran_off()) [[unlikely]] {
                 // Only until the arena is as big as this page wants. The
@@ -2000,19 +1868,7 @@ namespace sgcl::txt {
             return false;
         }
 
-        static void write(format_sink& out, char32_t value, const format_spec& spec) noexcept {
-            if (!spec.type || spec.type == 'c' || spec.type == '?') {
-                char buf[utf8::max_width];
-                size_t n = utf8::encode(value, buf);
-                if (spec.type == '?') {
-                    detail::write_debug_text(out, {buf, n}, spec, '\'');
-                    return;
-                }
-                detail::put_padded(out, {buf, n}, spec);
-                return;
-            }
-            detail::write_integer<uint32_t>(out, uint32_t(value), spec);
-        }
+        SGCL_API static void write(format_sink& out, char32_t value, const format_spec& spec) noexcept;
     };
 
     template<class T>
@@ -2066,13 +1922,15 @@ namespace sgcl::txt {
             return true;
         }
 
-        SGCL_INLINE_HOT static void write(format_sink& out, const string& value, const format_spec& spec) noexcept {
-            detail::write_text_or_debug(out, value.view(), spec);
+        // The text only read: a view, as the formatters of every other text
+        // take it (one form of text for the value, DESIGN 962)
+        SGCL_INLINE_HOT static void write(format_sink& out, string_view value, const format_spec& spec) noexcept {
+            detail::write_text_or_debug(out, value, spec);
         }
     };
 
     template<>
-    struct formatter<slice<const char>> {
+    struct formatter<string_slice> {
         SGCL_INLINE_HOT static constexpr bool takes(char type) noexcept {
             return !type || type == 's' || type == '?';
         }
@@ -2081,8 +1939,8 @@ namespace sgcl::txt {
             return true;
         }
 
-        SGCL_INLINE_HOT static void write(format_sink& out, const slice<const char>& value, const format_spec& spec) noexcept {
-            detail::write_text_or_debug(out, value.view(), spec);
+        SGCL_INLINE_HOT static void write(format_sink& out, string_view value, const format_spec& spec) noexcept {
+            detail::write_text_or_debug(out, value, spec);
         }
     };
 
@@ -2102,6 +1960,47 @@ namespace sgcl::txt {
         SGCL_INLINE_HOT static void write(format_sink& out, duration d, const format_spec& spec) noexcept {
             string text = d.to_string();
             detail::put_padded(out, std::string_view(text), spec);
+        }
+    };
+
+    // The library's 16-bit floats (core/float16.h): {} is the shortest
+    // text that reads back as the value, as to_string writes it ("0.1",
+    // "65500", "6e-08"); a form or a precision ({:.3f}, {:e}) writes the
+    // float the value widens to, which is the same number
+    template<class T>
+    requires std::is_same_v<T, float16> || std::is_same_v<T, bfloat16>
+    struct formatter<T> {
+        SGCL_INLINE_HOT static constexpr bool takes(char type) noexcept {
+            return !type || type == 'f' || type == 'F' || type == 'e' || type == 'E'
+                || type == 'g' || type == 'G' || type == 'a' || type == 'A';
+        }
+
+        SGCL_INLINE_HOT static constexpr bool takes_precision() noexcept {
+            return true;
+        }
+
+        SGCL_INLINE_HOT static void write(format_sink& out, T value, const format_spec& spec) noexcept {
+            if (spec.type || spec.precision >= 0 || spec.alternate) {
+                detail::write_float(out, float(value), spec);
+                return;
+            }
+            char buf[sgcl::detail::HalfTextSize];
+            size_t n;
+            if constexpr (std::is_same_v<T, float16>) {
+                n = sgcl::detail::binary16_text(value.bits(), buf);
+            } else {
+                n = sgcl::detail::bfloat16_text(value.bits(), buf);
+            }
+            std::string_view body(buf, n);
+            char head[1];
+            size_t head_size = 0;
+            if (body.front() == '-') {
+                head[head_size++] = '-';
+                body.remove_prefix(1);
+            } else if (spec.sign == '+' || spec.sign == ' ') {
+                head[head_size++] = spec.sign;
+            }
+            detail::put_padded(out, body, spec, {head, head_size}, '>');
         }
     };
 
@@ -2183,7 +2082,7 @@ namespace sgcl::txt {
     template<class R>
     requires detail::range_like<R>
     struct formatter<R> {
-        using element = detail::held_type<R>;
+        using element = detail::HeldType<R>;
 
         // A container that answers by key is a table and writes itself in
         // braces; one that holds a value beside the key writes its
@@ -2367,7 +2266,7 @@ namespace sgcl::txt {
     };
 }
 
-namespace sgcl::txt {
+namespace sgcl::inline v1::txt {
     namespace detail {
         // A value written by the formatter its type names, or — for a
         // type of the caller's — by the format_value found beside it.
@@ -2582,8 +2481,8 @@ namespace sgcl::txt {
         // questions of every byte and costs half a nanosecond each, which
         // over a pattern of any length was more than everything else the
         // call did — a literal of a hundred and twenty-three characters
-        // read 63 ns. Sixteen bytes at a time in NEON, then eight in a
-        // word where there is no NEON or fewer than sixteen are left,
+        // read 63 ns. Sixteen bytes at a time in NEON or SSE2, then eight
+        // in a word where there is neither or fewer than sixteen are left,
         // then one at a time: 6.8 ns for the same literal and 6.0 for one
         // of forty-five, against 9.8 and 7.1 for two calls to memchr,
         // whose fixed cost does not come back over a short run.
@@ -2608,7 +2507,17 @@ namespace sgcl::txt {
                     uint64_t bits = vget_lane_u64(
                         vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(hit), 4)), 0);
                     if (bits) {
-                        return at + (size_t(__builtin_ctzll(bits)) >> 2);
+                        return at + (size_t(std::countr_zero(bits)) >> 2);
+                    }
+                }
+#elif defined(SGCL_FORMAT_SSE2)
+                const __m128i open = _mm_set1_epi8('{');
+                const __m128i close = _mm_set1_epi8('}');
+                for (; at + 16 <= n; at += 16) {
+                    __m128i v = _mm_loadu_si128(reinterpret_cast<const __m128i*>(p + at));
+                    unsigned bits = unsigned(_mm_movemask_epi8(_mm_or_si128(_mm_cmpeq_epi8(v, open), _mm_cmpeq_epi8(v, close))));
+                    if (bits) {
+                        return at + size_t(std::countr_zero(bits));
                     }
                 }
 #endif
@@ -2624,7 +2533,7 @@ namespace sgcl::txt {
                     uint64_t b = w ^ (Ones * '}');
                     uint64_t hit = (((a - Ones) & ~a) | ((b - Ones) & ~b)) & Highs;
                     if (hit) {
-                        return at + (size_t(__builtin_ctzll(hit)) >> 3);
+                        return at + (size_t(std::countr_zero(hit)) >> 3);
                     }
                 }
             }
@@ -2749,7 +2658,7 @@ namespace sgcl::txt {
         // The reading the compiler does: nothing is written and every
         // field is asked whether the value it names takes it
         template<class... A>
-        SGCL_INLINE_HOT constexpr bool fits(std::string_view fmt) noexcept {
+        SGCL_INLINE_HOT constexpr bool pattern_fits(std::string_view fmt) noexcept {
             return walk(fmt, sizeof...(A),
                         [](const char*, size_t) noexcept {},
                         [](size_t which, const format_spec& spec, std::string_view nested,
@@ -3035,12 +2944,17 @@ namespace sgcl::txt {
     // costs a pointer and no characters.
     class runtime_pattern {
     public:
+        // The empty pattern: a value, not a handle (DESIGN 1028), so the
+        // default one is a pattern like any other, the empty text, which
+        // formats to the empty text
+        runtime_pattern() noexcept = default;
+
         SGCL_INLINE_HOT explicit runtime_pattern(const string& text) noexcept
         : _text(text) {
         }
 
         SGCL_INLINE_HOT constexpr std::string_view view() const noexcept {
-            return _text.view();
+            return _text.as_string_view();
         }
 
         SGCL_INLINE_HOT const string& text() const noexcept {
@@ -3066,6 +2980,32 @@ namespace sgcl::txt {
                 run(out, pattern.view(), args...);
             }
         }
+
+        // The second pass of a text the first counted at n bytes, straight
+        // into the string's object (format, value::to_string). The net of
+        // the stack (DESIGN 1625) cuts a level of a value by where its frame
+        // lies, and this pass runs a call deeper than the first: where it
+        // cuts otherwise and counts otherwise, the text is written again at
+        // its count from this same frame, where the cut is this pass's, so
+        // a result is one pass's whole text. A value whose text changes from
+        // one pass to the next (a program's own text) ends, after four
+        // passes, at the last count's room, as before
+        template<class Pass>
+        string write_counted(size_t n, const Pass& pass) {
+            for (int tries = 1;; ++tries) {
+                size_t full = n;
+                string s = sgcl::detail::StringAccess::bounded<string>(n, [&](char* chars) {
+                    format_sink again(chars, n);
+                    pass(again);
+                    full = again.size();
+                    return std::min(full, n);
+                });
+                if (full == n || tries == 4) [[likely]] {
+                    return s;
+                }
+                n = full;
+            }
+        }
     }
 
     // The text of a pattern and its values.
@@ -3074,7 +3014,9 @@ namespace sgcl::txt {
     // one allocates once — for the string it hands back — and a longer
     // one is written twice rather than grown: the first pass says how
     // much it takes, which costs less than the copying a growing buffer
-    // does.
+    // does. Where the passes count differently the text is written again
+    // (detail::write_counted), so a format_value may be called more than
+    // twice.
     template<class... A>
     string format(const format_pattern<std::type_identity_t<A>...>& pattern, const A&... args) {
         char room[256];
@@ -3085,11 +3027,8 @@ namespace sgcl::txt {
         }
         // the second pass straight into the string's object: the size is
         // the first pass's, and the second writes no more than that
-        const size_t n = out.size();
-        return sgcl::detail::StringAccess::bounded<string>(n, [&](char* chars) {
-            format_sink again(chars, n);
+        return detail::write_counted(out.size(), [&](format_sink& again) {
             detail::write_pattern(again, pattern, args...);
-            return std::min(again.size(), n);
         });
     }
 
@@ -3098,7 +3037,7 @@ namespace sgcl::txt {
     // whole size comes back, so a caller may ask with an empty buffer
     // and then size one.
     template<class... A>
-    SGCL_INLINE_HOT size_t format_to(const slice<char>& buffer, const format_pattern<std::type_identity_t<A>...>& pattern,
+    SGCL_INLINE_HOT size_t format_to(span<char> buffer, const format_pattern<std::type_identity_t<A>...>& pattern,
                      const A&... args) noexcept(detail::nothrow_writes<A...>) {
         format_sink out(buffer.data(), buffer.size());
         detail::write_pattern(out, pattern, args...);
@@ -3139,16 +3078,13 @@ namespace sgcl::txt {
         if (out.size() <= sizeof room) {
             return string(room, out.size());
         }
-        const size_t n = out.size();
-        return sgcl::detail::StringAccess::bounded<string>(n, [&](char* chars) {
-            format_sink again(chars, n);
+        return detail::write_counted(out.size(), [&](format_sink& again) {
             detail::run_checked(again, pattern.view(), args...);
-            return std::min(again.size(), n);
         });
     }
 
     template<class... A>
-    SGCL_INLINE_HOT optional<size_t> format_to(const slice<char>& buffer, const runtime_pattern& pattern,
+    SGCL_INLINE_HOT optional<size_t> format_to(span<char> buffer, const runtime_pattern& pattern,
                                const A&... args) noexcept(detail::nothrow_writes<A...>) {
         format_sink out(buffer.data(), buffer.size());
         if (!detail::run_checked(out, pattern.view(), args...)) {
@@ -3165,6 +3101,23 @@ namespace sgcl::txt {
     // is what the program will pass when it comes to it.
     template<class... A>
     SGCL_INLINE_HOT bool fits(const runtime_pattern& pattern) noexcept {
-        return detail::fits<std::decay_t<A>...>(pattern.view());
+        return detail::pattern_fits<std::decay_t<A>...>(pattern.view());
     }
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::txt::format_spec) == 20);
+    static_assert(alignof(sgcl::txt::format_spec) == 4);
+    static_assert(sizeof(sgcl::txt::format_sink) == 24);
+    static_assert(alignof(sgcl::txt::format_sink) == 8);
+    static_assert(sizeof(sgcl::txt::growing_sink) == 56);
+    static_assert(alignof(sgcl::txt::growing_sink) == 8);
+    static_assert(sizeof(sgcl::txt::format_part) == 18);
+    static_assert(alignof(sgcl::txt::format_part) == 2);
+    static_assert(sizeof(sgcl::txt::runtime_pattern) == 8);
+    static_assert(alignof(sgcl::txt::runtime_pattern) == 8);
+}
+#endif
+// ABI layout end

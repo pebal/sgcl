@@ -4,10 +4,10 @@
 
 ```cpp
 string translate(const string& id) const noexcept;                                         // (1)
-string translate(const string& id, const string& context) const noexcept;                  // (2)
+string translate(const string& id, string_view context) const noexcept;                    // (2)
 string translate(const string& id, const string& plural_id, uint64_t n) const noexcept;    // (3)
 string translate(const string& id, const string& plural_id, uint64_t n,
-                 const string& context) const noexcept;                                    // (4)
+                 string_view context) const noexcept;                                      // (4)
 ```
 
 Returns a message's translation, what gettext's four calls answer.
@@ -43,8 +43,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

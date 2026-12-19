@@ -20,9 +20,9 @@
 // three attributes, four extensions, 508 bytes; the SHA-256 of the bytes is
 // printed on both sides. A run takes about two seconds by default. Prints
 // nanoseconds per certificate and megabytes of it per second.
-#include "benchmarks/common.h"
-#include "sgcl/crypto/sha256.h"
-#include "sgcl/encoding/asn1.h"
+#include <benchmarks/common.h>
+#include <sgcl/crypto/sha256.h>
+#include <sgcl/encoding/asn1.h>
 
 #include <cstdlib>
 #include <cstring>
@@ -107,7 +107,7 @@ namespace {
     size_t read(const vector<byte>& der) {
         auto c = asn1::parse(der);
         if (!c) {
-            std::fprintf(stderr, "asn1: %s\n", std::string(c.error().message().view()).c_str());
+            std::fprintf(stderr, "asn1: %s\n", std::string(c.error().message().as_string_view()).c_str());
             std::exit(1);
         }
         parsed p;

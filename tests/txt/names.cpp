@@ -8,11 +8,11 @@
 // see it registered once), the names held against ICU 78 through the vectors
 // of tools/cldr_vectors.py, and the fallback on the codes where a locale's
 // header is not included.
-#include "tests/types.h"
-#include "tests/time/cldr_answer.h"
-#include "tests/txt/cldr_answer.h"
-#include "tests/txt/cldr_names_set.h"
-#include "tests/txt/cldr_names_vectors.h"
+#include <tests/types.h>
+#include <tests/time/cldr_answer.h>
+#include <tests/txt/cldr_answer.h>
+#include <tests/txt/cldr_names_set.h>
+#include <tests/txt/cldr_names_vectors.h>
 
 #include <string>
 
@@ -88,6 +88,19 @@ TEST(Names_Tests, NotIncluded) {
               string("5,00 EUR"));
     EXPECT_EQ(txt::region().code(), string());
     EXPECT_EQ(txt::region().display_name(loc("pl")), string());
+}
+
+// A number with its currency's name past the 512 bytes of the first room is
+// written again whole: 600 fraction digits were cut to the room's 512 bytes
+TEST(Names_Tests, LongNumberWithName) {
+    auto pl = loc("pl");
+    auto pln = txt::currency(string("PLN"));
+    for (int digits : {500, 509, 510, 511, 600, 1000}) {
+        txt::number_options o{.style = txt::number_style::currency, .min_fraction = digits, .max_fraction = digits,
+                              .currency = pln, .display = txt::currency_display::name};
+        std::string want = "1," + std::string(size_t(digits), '0') + " z\xC5\x82otego polskiego";
+        EXPECT_EQ(std::string(std::string_view(txt::format_number(1, pl, o))), want) << digits;
+    }
 }
 
 TEST(Names_Tests, Zones) {

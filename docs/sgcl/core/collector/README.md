@@ -3,7 +3,7 @@
 # sgcl::collector
 
 ```cpp
-#include "sgcl/core/collector.h"   // or "sgcl/core.h"
+#include <sgcl/core/collector.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     class collector {
@@ -12,6 +12,7 @@ namespace sgcl {
         struct type_statistics;
         struct referrer;
         struct retained;
+        struct heap_snapshot_options;
         class stepper;
     };
 }
@@ -22,6 +23,7 @@ structs they return, with no instance. The collector itself starts with the firs
 its own, and runs its cycles by itself; nothing in a program has to call anything here. What the class offers is
 for analysis and control: forcing a cycle and waiting for it, counting and listing the live objects, reading the
 counters of the collector's work and the composition of the live heap by type, finding what holds an object, the
+whole graph of the heap as a heap snapshot for Chrome DevTools, the
 ceiling on managed memory, stepping the collector through a cycle in a test, and stopping the collector.
 
 Four of the functions (`get_live_object_count`, `get_live_objects`, `get_type_statistics` and `force_collect`) run a
@@ -39,14 +41,19 @@ pointer-juggling code in a helper function.
   None of them stops a mutator; `get_live_objects()`, `get_referrers()` and `get_path_to_root()` pause the
   collector while the `pause_guard` they return lives.
 - `force_collect(true)`, `get_live_object_count()`, `get_live_objects()`, `get_type_statistics()`,
-  `get_referrers()`, `get_path_to_root()`, `get_retained()` and `explain()` block the calling thread until a full
-  cycle after the call has completed; they must not be called from a destructor of a managed object (a destructor
-  runs on the collector's threads, inside the cycle they would wait for).
+  `get_referrers()`, `get_path_to_root()`, `get_retained()`, `explain()`, `heap_snapshot()` and
+  `write_heap_snapshot()` block the calling thread until a full
+  cycle after the call has completed, and `terminate()` until the collector's last cycle; they must not be called
+  from a destructor of a managed object (a destructor runs on the collector's threads, inside the cycle they would
+  wait for). A query made once the collector is terminating is not served by a cycle: the lists and the statistics
+  by type come back empty, the counts are 0, `get_path_to_root()` gives no chain, `explain()` says so and a heap
+  snapshot holds no objects.
 - `force_collect()` is optional in every program: the collector runs its cycles by itself. The examples and tests
   call it only to show or check a result at once.
 - In the child of a `fork()` the collector does not run (the child has no thread but the one that forked): the
-  child may read managed objects and `exec` or exit; `force_collect`, `terminate` and a managed allocation that
-  needs a page terminate the child with a message ([Threads](../../async/README.md#threads)).
+  child may read managed objects and `exec` or exit; `force_collect`, the queries above that wait for a cycle, a
+  [stepper](../collector-stepper/README.md) and a managed allocation that needs a page terminate the child with a
+  message, and `terminate()` returns at once ([Threads](../../async/README.md#threads)).
 - The lists come back in `std::vector` and `std::tuple`, not in the library's containers, and that is deliberate:
   they are made while the collector is paused (and `get_live_objects` hands back the pause with them), when an
   allocation on the managed heap could wait for the very cycle the pause holds back, and the raw pointers of
@@ -55,12 +62,33 @@ pointer-juggling code in a helper function.
 - `get_live_object_count`, `get_live_objects`, `get_type_statistics`, `force_collect` and `clear_stack` are declared
   always-inline, so that no frame of their own lies between the caller and the area they zero.
 
+### The collector's threads
+
+The collector runs on a thread of its own, with helper threads that join the passes over the pages and the marking
+once a cycle has enough work and the collector is behind the allocation (the memory in use grew by
+`config::helpers_growth_threshold`, or cycles run back to back), and read the stacks when they are large; they park
+between cycles. How many a pass takes is a budget on a ladder of doublings from `config::helpers_budget_start` up to
+one less than the hardware threads (`config::sweep_threads_max`), 2, 4, 8, 16, 23 on 24 of them: they switch on at
+the first rung, a cycle that ends behind with the memory in use grown past twice the level of the rung (the
+collector loses ground) is a rung up, every two cycles in a row that keep up a rung down, the same rungs in reverse,
+and below the first they switch off; each step down also waits for a full cycle that kept up since the step before,
+and none comes while the last full cycle ended behind, so that a large live set that stays flat keeps its helpers for
+the full cycles its cheap young cycles do not show (at most one rung a full cycle). A short burst of allocation costs a few helpers, a collector that keeps losing
+ground gets them all. [statistics](../collector-statistics.md) gives the CPU time the threads took (`cpu_seconds`,
+and `last_cycle_cpu_ms` for the last cycle) and the budget (`helpers_budget` of `helpers_max`). A cycle that empties
+many pages (`config::release_thread_pages`, 1024) gives them back to the allocators' buffers and to the heap on a
+thread of its own while the next cycle runs, and that thread counts against the helpers' ceiling: a pass takes at
+most one helper fewer than the ceiling meanwhile. A cycle reported to a caller waiting for one, or to the stepper,
+has its pages back first. The collector's threads run at the priority they inherit, as any thread of the process
+does, on every platform.
+
 ### The memory limit
 
 The collector keeps the committed managed memory under a ceiling: by default 90% of the cgroup memory limit on
 Linux, or of the physical memory elsewhere (`config::heap_limit_percent`). Above 75% of it
 (`config::heap_pressure_percent`) the collector cycles every 100 ms and returns every free chunk to the system at
-once. When an allocation would cross it, the allocation first forces a full collection and waits for it; if that
+once. When an allocation would cross it, the allocation first forces a full collection and waits for it
+([statistics](../collector-statistics.md) counts these waits and their time: `limit_waits`, `limit_wait_ms`); if that
 does not free enough, the program prints one line to stderr and ends with `std::terminate()`, instead of running
 into the OOM killer:
 
@@ -69,28 +97,33 @@ sgcl: out of managed memory: N bytes committed, limit L
 ```
 
 A destructor run by the sweep that allocates past the ceiling ends the program at once: the cycle it would wait for
-is the one it is part of. Running out of managed memory is not an exception: no allocation of `make_tracked`, a
+is the one it is part of. So does an allocation past the ceiling on a thread that holds a `pause_guard`: no cycle
+runs until the guard is let go. Running out of managed memory is not an exception: no allocation of `make_tracked`, a
 container, a string or a coroutine frame throws `bad_alloc`. With the ceiling disabled (`set_memory_limit(0)`), an
 allocation the system refuses ends the program the same way, the line saying `no limit`.
 
 Plain memory the library takes for itself outside the managed heap — the scratch arrays of [txt](../../txt/README.md),
-a line and a batch of lines of [slog](../../slog/README.md), the bytes [io::read_all](../../io/read_all.md) gathers — and
-an object of the system's that a call needs (the `CFData` of [heif](../../codec/heif/README.md)) end the program the same way
-when the system refuses them, the line naming what was refused:
+a line and a batch of lines of [slog](../../slog/README.md), the bytes [io::read_all](../../io/read_all.md) gathers, the
+threads [async](../../async/README.md) starts (a worker of the scheduler, the reactor's, the signals') and its own
+tables (the scheduler's lists of workers and rings, the signals' registrations, their saved dispositions and a
+delivery's copy) — and an object of the system's that a call needs (the `CFData` of [heif](../../codec/heif/README.md))
+end the program the same way when the system refuses them, the line naming what was refused:
 
 ```text
 sgcl: out of memory: a log line of N bytes was refused
 ```
 
 What is taken through `operator new`, the program's or a `std` container's, stays the program's: its `operator new`
-and new-handler decide.
+and new-handler decide. The threads and tables of async named above are taken through it too; a `std::bad_alloc` that comes out of
+them, which no caller could answer, ends the program as above, never thrown.
 
 The environment sets the default without a change to the program, as Go's `GOMEMLIMIT` does: `SGCL_MEMORY_LIMIT`
 holds bytes (`536870912`, or with a suffix of powers of 1024: `512K`, `512M`, `2G`) or a percentage of the cgroup or
 physical limit (`50%`). It is read once, when the heap is first used, and nowhere else; a call of
 [set_memory_limit](set_memory_limit.md) or [set_memory_limit_percent](set_memory_limit_percent.md)
-wins over it. A value that does not read (`12Q`, `0`, `150%`) is ignored with one line on stderr, and the 90%
-taken. `SGCL_MEMORY_LIMIT=64M ./tool` runs the tool with a 64 MB ceiling.
+wins over it. A value that does not read (`12Q`, `0`, `150%`, anything that does not begin with a digit: ` 64M`,
+`-1`) is ignored with one line on stderr, and the 90% taken. `SGCL_MEMORY_LIMIT=64M ./tool` runs the tool with a
+64 MB ceiling.
 
 ### Its log
 
@@ -108,10 +141,11 @@ and written by a thread that may log ([slog](../../slog/README.md#the-collectors
 | Type | Definition |
 |---|---|
 | `pause_guard` | a movable RAII object, a `std::unique_ptr` with a deleter of the library: while it lives, the collector is paused; its destruction, or `reset()`, resumes it |
-| [statistics](../collector-statistics.md) | the counters of the collector's work, what `get_statistics` returns |
-| [type_statistics](../collector-type_statistics.md) | the live objects of one type, an element of what `get_type_statistics` returns |
+| [statistics](../collector-statistics.md) | the counters of the collector's work, what `get_statistics` returns: cycles, memory, phases, the CPU time of its threads, the helpers' budget, the cells of the roots and of the weak pointers, the threads and stack bytes the last scan read, the free chunks kept and given back, the waits at the memory ceiling |
+| [type_statistics](../collector-type_statistics.md) | the live objects of one type, and of them those a `unique_ptr` owns, an element of what `get_type_statistics` returns |
 | [referrer](../collector-referrer.md) | a word that points at an object, an element of what `get_referrers` and `get_path_to_root` return |
 | [retained](../collector-retained.md) | what dies with an object, what `get_retained` returns |
+| [heap_snapshot_options](../collector-heap_snapshot_options.md) | whether a heap snapshot carries the strings' text (not by default), what `write_heap_snapshot` and `heap_snapshot` take |
 | [stepper](../collector-stepper/README.md) | the collector one gate at a time, for the tests of the engine |
 
 ## Member objects
@@ -157,11 +191,18 @@ and written by a thread that may log ([slog](../../slog/README.md#the-collectors
 | [get_retained](get_retained.md) | what dies with an object (static) |
 | [explain](explain.md) | the chain to a root and what the object retains, as text (static) |
 
+#### Heap snapshot
+
+| Function | Description |
+|---|---|
+| [heap_snapshot](heap_snapshot.md) | the live heap as a heap snapshot of Chrome DevTools, a string (static) |
+| [write_heap_snapshot](write_heap_snapshot.md) | the live heap as a heap snapshot of Chrome DevTools, written to a file (static) |
+
 ## Examples
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -223,8 +264,9 @@ buffers of A_N4sgcl11tracked_ptrI4NodeEE: 1 x 8 B
 The collector's log as records of the default logger:
 
 ```cpp
-#define SGCL_LOG_PRINT_LEVEL 2  // a line per cycle
-#include "sgcl/slog.h"
+// the library built with SGCL_LOG_PRINT_LEVEL=2, a line per cycle (config: -DSGCL_DEFINITIONS=SGCL_LOG_PRINT_LEVEL=2)
+#include <sgcl/core.h>
+#include <sgcl/slog.h>
 
 using namespace sgcl;
 

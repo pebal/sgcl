@@ -29,7 +29,10 @@ is held, about a second after the call; a name another host holds is replaced by
 
 The responder. Or the [io::error](../../io/error/README.md), its operation `mdns`: `EINVAL` for a host name that is
 not one label of at most 63 bytes (`"a.b"`), the error of the sockets when no interface could be joined
-(`EADDRNOTAVAIL` when there are none).
+(`EADDRNOTAVAIL` when there are none); for (3–4) awaited by a task on an
+[executor](../../async/executor/README.md), `std::errc::resource_unavailable_try_again` when the tasks of its
+sockets cannot all be started (a process at its limit of threads), the sockets then closed: (1–2) run their task on
+the scheduler, whose refused start is the `std::system_error` of the Exceptions.
 
 ## Complexity
 
@@ -43,9 +46,9 @@ Three probes and two announcements on each interface and family.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

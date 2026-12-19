@@ -7,7 +7,7 @@ executor() noexcept;                   // (1)
 executor(const executor&) = delete;    // (2)
 ```
 
-1. Constructs an executor with an empty queue, a managed object the executor holds through a root. Nothing runs
+1. Constructs an executor with an empty queue, a managed object the executor holds by a tracked pointer. Nothing runs
    until a thread runs the executor ([run](run.md), [poll](poll.md)).
 2. An executor is not copyable, nor movable: the tasks on it hold its queue, and the executor is where a thread
    runs them.
@@ -27,8 +27,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

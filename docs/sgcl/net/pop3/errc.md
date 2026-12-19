@@ -3,7 +3,7 @@
 # sgcl::net::pop3::errc
 
 ```cpp
-#include "sgcl/net/pop3/error.h"   // or "sgcl/net/pop3.h"
+#include <sgcl/net/pop3/error.h>   // or <sgcl/net/pop3.h>
 
 namespace sgcl::net::pop3 {
     enum class errc {
@@ -39,11 +39,11 @@ The failures of POP3 that neither `errno` nor [io](../../io/errc.md) names, in t
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/imap.h"
-#include "sgcl/net/pop3.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/imap.h>
+#include <sgcl/net/pop3.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

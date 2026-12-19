@@ -3,7 +3,7 @@
 # sgcl::txt::catalog::header
 
 ```cpp
-string header(const string& field) const noexcept;
+string header(string_view field) const noexcept;
 ```
 
 Returns a field of the header entry (`"Language"`, `"Plural-Forms"`, `"Content-Type"`), its name in any case, the
@@ -30,8 +30,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

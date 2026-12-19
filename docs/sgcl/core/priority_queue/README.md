@@ -3,16 +3,19 @@
 # sgcl::priority_queue\<T, Container, Compare\>
 
 ```cpp
-#include "sgcl/core/queue.h"   // or "sgcl/core.h"
+#include <sgcl/core/queue.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     template<class T, class Container = vector<T>,
-             class Compare = std::less<typename Container::value_type>>
-    class priority_queue;
+             class Compare = sgcl::less<typename Container::value_type>>
+    class priority_queue {
+    public:
+        using families = sgcl::families<family::container_adapter<value_type>>;
+    };
 }
 ```
 
-**Requires [rooted](../rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../box/README.md) outside a stack or a managed object.**
 
 `sgcl::priority_queue<T, Container, Compare>` is `std::priority_queue` over a managed container: a heap kept with
 `std::push_heap`/`std::pop_heap`, `top()` the largest element under `Compare`. The container is `sgcl::vector<T>`
@@ -33,13 +36,18 @@ together. There are no comparisons of priority queues, as in `std`.
   as long as the container's would be.
 - Thread safety is the container's: concurrent readers, or one writer, with the program's own synchronization.
 
+- The default `Compare` is `sgcl::less<T>`: a `priority_queue<T>` constructed with an explicit `std::less<T>()`
+  names its comparator type, `priority_queue<T, vector<T>, std::less<T>>`, and a program written for
+  `std::priority_queue<int> q(std::less<int>(), v)` gets a compile error, never a silent change of order
+  ([sgcl::less](../less/README.md)).
+
 ## Template parameters
 
 | Parameter | Description |
 |---|---|
 | `T` | The type of the elements, the container's `value_type`. |
 | `Container` | The container the heap is kept in: `vector<T>` by default, or `deque<T>`, or any container with random-access iterators, `front`, `push_back`, `emplace_back` and `pop_back`. |
-| `Compare` | The order of the heap, `std::less` by default: `top()` is an element no other is greater than under it, and `std::greater` makes it the smallest. Its call must be noexcept: a function object whose call is not is rejected at compile time, but for those of `std` (`std::less`, `std::greater`, …), taken as they are. |
+| `Compare` | The order of the heap, [sgcl::less](../less/README.md) by default (`char` elements in unsigned order; `std::less<char>` for the platform's): `top()` is an element no other is greater than under it, and `std::greater` makes it the smallest. Its call must be noexcept: a function object whose call is not is rejected at compile time, but for those of `std` (`std::less`, `std::greater`, …), taken as they are. |
 
 ## Member types
 
@@ -66,21 +74,24 @@ together. There are no comparisons of priority queues, as in `std`.
 |---|---|
 | [top](top.md) | access the largest element |
 
-#### Capacity
-
-| Function | Description |
-|---|---|
-| [empty](empty.md) | checks whether the priority queue is empty |
-| [size](size.md) | the number of elements |
-
 #### Modifiers
 
 | Function | Description |
 |---|---|
 | [push](push.md) | inserts an element and sifts it up |
+| [push_range](push_range.md) | pushes the elements of a range (C++23) |
 | [emplace](emplace.md) | constructs an element in place and sifts it up |
 | [pop](pop.md) | removes the largest element |
 | [swap](swap.md) | swaps the contents |
+
+#### From mixin::container_adapter
+
+What every adapter writes the same over its container ([mixin::container_adapter](../mixin/container_adapter/README.md)).
+
+| Function | Description |
+|---|---|
+| [empty](../mixin/container_adapter/empty.md) | checks whether the priority queue is empty |
+| [size](../mixin/container_adapter/size.md) | the number of elements |
 
 ## Non-member functions
 
@@ -94,12 +105,15 @@ together. There are no comparisons of priority queues, as in `std`.
 template<class Compare, class Container>
 priority_queue(Compare, Container)
     -> priority_queue<typename Container::value_type, Container, Compare>;
-template<class InputIt, class Compare = std::less<std::iter_value_t<InputIt>>>
+template<class InputIt, class Compare = sgcl::less<std::iter_value_t<InputIt>>>
 priority_queue(InputIt, InputIt, Compare = Compare())
     -> priority_queue<std::iter_value_t<InputIt>, vector<std::iter_value_t<InputIt>>, Compare>;
 template<class InputIt, class Compare, class Container>
 priority_queue(InputIt, InputIt, Compare, Container)
     -> priority_queue<typename Container::value_type, Container, Compare>;
+template<std::ranges::input_range R, class Compare = sgcl::less<std::ranges::range_value_t<R>>>
+priority_queue(from_range_t, R&&, Compare = Compare())
+    -> priority_queue<std::ranges::range_value_t<R>, vector<std::ranges::range_value_t<R>>, Compare>;
 ```
 
 ## Complexity
@@ -113,8 +127,8 @@ priority_queue(InputIt, InputIt, Compare, Container)
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -160,3 +174,4 @@ Output:
 - [concurrent::priority_queue](../../concurrent/priority_queue/README.md): the priority queue shared by threads
 - [tracked_ptr](../tracked_ptr/README.md), [make_tracked](../make_tracked.md)
 - [README: Containers](../README.md#containers), [README: The rules](../README.md#the-rules)
+- [family::container_adapter](../family/container_adapter.md), [mixin::container_adapter](../mixin/container_adapter/README.md): the family of the adapters and its provider

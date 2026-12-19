@@ -1,0 +1,46 @@
+# The math module (tools/header_budget.py; DESIGN 571 addendum, 572)
+check sgcl/math.h sgcl/math/**.h
+via sgcl/math/fft.h complex   # API: fft transforms slices of std::complex<double> and std::complex<float> (libc++'s <complex> brings <sstream> for its operator<<)
+
+# The inline rule: per element (move_bodies.d/math.py: "Kept")
+inline sgcl/math/fft.h store                 # NEON's interleaved store of two vectors (Neon<float>, Neon<double>: explicit specializations), per 4 floats or 2 doubles of every stage
+inline sgcl/math/algebra.h inverse             # mat3's and mat4's inverse: small fixed-size value math, per element of the program's loops (a transform per object, glm's way)
+inline sgcl/math/algebra.h slerp               # the quaternions' interpolation: per element of an animation, as inverse
+inline sgcl/math/geometry.h inverse            # affine's inverse: per element, as algebra's
+inline sgcl/math/big_integer.h _as_wide        # the comparison with a wide integer: a value of one or two limbs, per comparison
+inline sgcl/math/big_integer.h _hash           # a hash table's key: per lookup
+inline sgcl/math/random.h _below               # Lemire's bounded draw: per number drawn
+inline sgcl/math/detail/nat.h add_n           # math's limb loops (DESIGN 811): inline for the compiler to choose, as before the compiled library; out of line they cost big_float fadd|256 7 % and decimal ddiv|28 4-7 % (the review's run, the stage's Apple run), forced inline (SGCL_INLINE_HOT) ddiv 13 %
+inline sgcl/math/detail/nat.h sub_n           # the same
+inline sgcl/math/detail/nat.h add_one         # the same
+inline sgcl/math/detail/nat.h shift_left      # the same
+inline sgcl/math/detail/nat.h shift_right     # the same
+inline sgcl/math/detail/nat.h trailing_zeros  # the same
+inline sgcl/math/random.h _normal              # the ziggurat's normal draw: per number drawn
+inline sgcl/math/random.h _exponential         # the ziggurat's exponential draw: per number drawn
+inline sgcl/math/detail/chacha8.h chacha8_quarter   # ChaCha8's quarter round, [[gnu::always_inline]]: per round of every block of the generator
+
+# Budget rows (Apple clang 21, libc++, arm64; -std=c++20): the most preprocessed lines (measured + 5%), 2026-10-13
+# after the include diet of package C, io's headers not dieted yet (io/path.h brings <filesystem>); the
+# parse milliseconds are left to the measurement of the final state (the owner: no interim compile-time
+# measurements). A row is raised only with the reason in the commit.
+sgcl/math.h                                       118400      -
+sgcl/math/algebra.h                                88300      -
+sgcl/math/bezier.h                                 89000      -
+sgcl/math/big_float.h                             109000      -
+sgcl/math/big_integer.h                           108200      -
+sgcl/math/decimal.h                               108800      -
+sgcl/math/detail/chacha8.h                         46900      -
+sgcl/math/detail/convert.h                         47000      -
+sgcl/math/detail/limb.h                            46900      -
+sgcl/math/detail/nat.h                             61800      -
+sgcl/math/detail/storage.h                         66000      -
+sgcl/math/detail/ziggurat.h                          200      -
+sgcl/math/fft.h                                    90200      -   # DESIGN 1036: 90157 lines measured 2026-11-07 (90149 at 335bdbb98, already above the old row; +8 through the core headers it includes: sorted_tags.h, the slice and string aliases)
+sgcl/math/geometry.h                                52100     -   # DESIGN 744 (fix round 2026-10-26): <span> through core/aliases.h (the `span` alias), included here without slice.h or <ranges>; 49540 lines measured (45061 before)
+sgcl/math/graph.h                                  91900      -
+sgcl/math/interpolation.h                          88500      -
+sgcl/math/math.h                                  118400      -
+sgcl/math/random.h                                 88800      -
+sgcl/math/rational.h                              108400      -
+sgcl/math/statistics.h                             88600      -

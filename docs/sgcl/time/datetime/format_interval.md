@@ -3,7 +3,7 @@
 # sgcl::time::datetime::format_interval
 
 ```cpp
-string format_interval(const datetime& to, const txt::locale& l, const string& skeleton) const;
+string format_interval(const datetime& to, const txt::locale& l, string_view skeleton) const;
 ```
 
 Returns the datetime and a second one as an interval in a locale's patterns for a skeleton (CLDR's
@@ -37,9 +37,9 @@ None that the program can cause; running out of memory ends it.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/time.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/time.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

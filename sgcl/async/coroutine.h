@@ -5,21 +5,29 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/aliases.h"
-#include "operation.h"
-#include "../core/coroutine.h"
-#include "../core/detail/frame_word.h"
-#include "../core/detail/os.h"
-#include "../core/tracked_ptr.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/aliases.h>
+#include <sgcl/async/operation.h>
+#include <sgcl/core/coroutine.h>
+#include <sgcl/core/detail/frame_word.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/stored_exception.h>   // traced store of a caught exception (fix-x X1)
+#include <sgcl/core/detail/thread.h>
+#include <sgcl/core/family.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/async/family.h>
 
 #include <atomic>
+#include <cassert>
+#include <concepts>
 #include <coroutine>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <exception>
-#include <optional>
-#include <thread>
+#include <type_traits>
 #include <typeinfo>
 #include <utility>
 #if __has_include(<cxxabi.h>) && !defined(_MSC_VER)
@@ -30,17 +38,22 @@
 #include <unistd.h>
 #endif
 
-namespace sgcl::async::detail {
+namespace sgcl::inline v1::async::detail {
     using namespace sgcl::detail;
-    void enqueue(tracked_ptr<FrameWord> frame, bool next);   // scheduler.h: the coroutine made ready, to run next on this worker or later
-    void enqueue_quiet(tracked_ptr<FrameWord> frame, bool next) noexcept;   // scheduler.h: the same for a noexcept call; a start of the workers that fails is let go of, the frame queued for the next start
-    bool on_worker() noexcept;                                                // scheduler.h: whether this thread is a worker
+    // The scheduler's calls a task makes, defined inline in async/detail/scheduler_core.h, which this header
+    // includes at its end: a program awaiting a task through any header that hands one out links with them (DESIGN 1104)
+    void enqueue(tracked_ptr<FrameWord> frame, bool next);   // the coroutine made ready, to run next on this worker or later
+    void enqueue_quiet(tracked_ptr<FrameWord> frame, bool next) noexcept;   // the same for a noexcept call; a start of the workers that fails is let go of, the frame queued for the next start
+    bool on_worker() noexcept;                                                // whether this thread is a worker
+    void* transfer_from(FrameWord* from) noexcept;                            // the worker (opaque) when the frame it runs, `from`, may hand it to another frame by a symmetric transfer; null otherwise
+    std::coroutine_handle<> transfer_to(void* worker, const tracked_ptr<FrameWord>& to) noexcept;   // the worker runs `to` by the transfer: held, marked, the thread's current frame; its handle
+    std::coroutine_handle<> go_on(std::coroutine_handle<> h, const tracked_ptr<FrameWord>& frame) noexcept;   // an awaiter whose await_suspend found what it waits for done goes on: h where the worker's depth allows, else made ready through the queues (noop)
 
-    struct ExecutorQueue;   // scheduler.h: the queue of an executor or a strand (executor.h)
+    struct ExecutorQueue;   // detail/scheduler_core.h: the queue of an executor or a strand (executor.h)
     template<class> struct TimeoutRace;   // timeout.h: a task raced against a deadline
     struct TaskLocals;      // task_local.h: the values of a task's task_locals, a chain of nodes
 
-    // The link of a frame on an executor's queue (scheduler.h:
+    // The link of a frame on an executor's queue (detail/scheduler_core.h:
     // ExecutorQueue): a tracked word, stored through the barrier as every
     // other, with the two operations the queue needs and tracked_ptr does
     // not give — a load with an order of the caller's, for the consumer,
@@ -70,7 +83,7 @@ namespace sgcl::async::detail {
     // the coroutine's own frame starts past them): where the coroutine
     // runs, what its task-locals are, and the link of the queue of an
     // executor it may be on. The executor
-    // (executor.h) is the queue that enqueue (scheduler.h)
+    // (executor.h) is the queue that enqueue (detail/scheduler_core.h)
     // routes the frame to when it is made ready, null for the pool of
     // workers; a coroutine that moves to an executor sets it, and every
     // wake of the frame from then on (a channel, a timer, a task it
@@ -83,21 +96,22 @@ namespace sgcl::async::detail {
     // while the frame does. Written only by the coroutine that owns the
     // frame, while it runs, and read by whoever makes it ready after
     // that, through the same order the wait itself needs. The link is
-    // the executor's queue's own (scheduler.h: ExecutorQueue, an
+    // the executor's queue's own (detail/scheduler_core.h: ExecutorQueue, an
     // intrusive list, so that a push allocates nothing): the frame queued
     // after this one while this one is queued there, null at every other
     // moment, since a frame is made ready once per suspension and so sits
-    // on one queue at a time. The fourth word is unused: the header is
-    // kept at a multiple of sixteen bytes, so that the coroutine's frame
-    // past it stays as aligned as the buffer (array_base.h: sixteen), which
-    // is what operator new promises a frame. A header copied (a task that
-    // takes its resumer's) takes the executor and the locals, never the
-    // link, which is the queue's.
+    // on one queue at a time. The fourth word's low bit is the core's
+    // (core/coroutine.h: FrameLiveWord, whether the coroutine is live);
+    // the bits above it the scheduler's where the workers dispatch the
+    // reactor's queue (detail/scheduler_core.h: _resume, the worker that last ran the
+    // frame), written with the core's bit kept. A header copied (a task
+    // that takes its resumer's) takes the executor and the locals, never
+    // the link, which is the queue's, nor the fourth word.
     struct FrameHeader {
         tracked_ptr<ExecutorQueue> executor;
         tracked_ptr<TaskLocals> locals;
         FrameLink next;
-        FrameWord unused;
+        FrameWord live;   // the low bit the core's (core/coroutine.h: FrameLiveWord), the rest the scheduler's (detail/scheduler_core.h: _resume)
 
         SGCL_INLINE_HOT FrameHeader& operator=(const FrameHeader& h) noexcept {
             executor = h.executor;
@@ -117,94 +131,40 @@ namespace sgcl::async::detail {
 
     // The frame the calling thread is running (a worker, an executor's
     // thread, a thread that resumes a task by hand), null outside one:
-    // set around every resume (scheduler.h: resume_frame), so that a
+    // set around every resume (detail/scheduler_core.h: resume_frame), so that a
     // function the task calls finds the task's locals (task_local.h) and
     // a task started from it inherits them
-    inline thread_local FrameWord* current_frame = nullptr;
+    SGCL_API extern thread_local constinit FrameWord* current_frame;
 }
 
-namespace sgcl::async {
+namespace sgcl::inline v1::async {
     namespace detail { using namespace sgcl::detail; }
     namespace detail {
         // Where the calling thread belongs, for the default's line: the
-        // index of a scheduler's worker (set by the worker, scheduler.h:
+        // index of a scheduler's worker (set by the worker, detail/scheduler_core.h:
         // _run), the blocking pool (blocking.h: _run), or neither
         inline constexpr int PlaceThread = -1;
         inline constexpr int PlaceBlockingPool = -2;
-        inline thread_local int thread_place = PlaceThread;
+        SGCL_API extern thread_local constinit int thread_place;
 
         // The system's number of the calling thread, the one a debugger
         // and the system's tools show
-        inline unsigned long long os_thread_id() noexcept {
-#if defined(_WIN32)
-            return (unsigned long long)::GetCurrentThreadId();
-#elif defined(__APPLE__)
-            uint64_t id = 0;
-            ::pthread_threadid_np(nullptr, &id);
-            return id;
-#elif defined(__linux__)
-            return (unsigned long long)::syscall(SYS_gettid);
-#else
-            return (unsigned long long)std::hash<std::thread::id>()(std::this_thread::get_id());
-#endif
-        }
+        SGCL_API unsigned long long os_thread_id() noexcept;
 
         // The name of a type as the source spells it, into out: demangled
         // where the ABI has a demangler (clang, gcc), name() as it is on
         // MSVC; the standard library's inline namespaces (libc++'s __1,
         // libstdc++'s __cxx11) dropped, so it reads std::system_error
-        inline void type_name(const std::type_info& type, char* out, size_t size) noexcept {
-            const char* name = type.name();
-            char* demangled = nullptr;
-#if __has_include(<cxxabi.h>) && !defined(_MSC_VER)
-            int status = 0;
-            demangled = abi::__cxa_demangle(name, nullptr, nullptr, &status);
-            if (demangled && status == 0) {
-                name = demangled;
-            }
-#endif
-            size_t n = 0;
-            for (const char* p = name; *p && n + 1 < size;) {
-                if (std::strncmp(p, "__1::", 5) == 0) {
-                    p += 5;
-                } else if (std::strncmp(p, "__cxx11::", 9) == 0) {
-                    p += 9;
-                } else {
-                    out[n++] = *p++;
-                }
-            }
-            out[n] = 0;
-            std::free(demangled);
-        }
+        SGCL_API void type_name(const std::type_info& type, char* out, size_t size) noexcept;
 
         // The default of on_unhandled, Go's panic in a goroutine: one line
         // on stderr — the exception's type, what(), and where the task
         // ended (a worker's index, the blocking pool, or the thread's
         // number) — then std::terminate. Where the task was started is not
         // kept by its frame, so the line cannot say it
-        [[noreturn]] inline void unhandled_default(std::exception_ptr e) noexcept {
-            char place[48];
-            if (thread_place >= 0) {
-                std::snprintf(place, sizeof(place), "on worker %d", thread_place);
-            } else if (thread_place == PlaceBlockingPool) {
-                std::snprintf(place, sizeof(place), "in the blocking pool");
-            } else {
-                std::snprintf(place, sizeof(place), "on thread %llu", os_thread_id());
-            }
-            try {
-                std::rethrow_exception(e);
-            } catch (const std::exception& x) {
-                char type[256];
-                type_name(typeid(x), type, sizeof(type));
-                std::fprintf(stderr, "sgcl::async: unhandled exception in a detached task %s: %s: %s\n", place, type, x.what());
-            } catch (...) {
-                std::fprintf(stderr, "sgcl::async: unhandled exception in a detached task %s: unknown exception\n", place);
-            }
-            std::fflush(stderr);
-            std::terminate();
-        }
+        [[noreturn]] SGCL_API void unhandled_default(std::exception_ptr e) noexcept;
 
-        inline std::atomic<void (*)(std::exception_ptr)> unhandled_handler = {&unhandled_default};
+        SGCL_API extern constinit std::atomic<void (*)(std::exception_ptr)> unhandled_handler;
     }
 
     // What becomes of an exception that a task let go of threw and nobody
@@ -263,19 +223,23 @@ namespace sgcl::async {
             std::atomic<uintptr_t> state = {Running};
             std::atomic<uint32_t> waiters = {0};   // threads in wait(): the end notifies only when there is one (a notify with nobody waiting is a fetch-add and a fence on a table the library shares, per task end)
             std::atomic<bool> started = {false};   // spawned, resumed, or started by the first wait for it
-            std::atomic<bool> released = {false};  // the task object let go of (detach), or the coroutine finished: the second of the two destroys the frame
+            std::atomic<bool> released = {false};  // the task object let go of (detach), or the coroutine finished: the second of the two destroys the frame; a task object let go of after the task was seen done waits for the coroutine's store instead and destroys it itself (wait_end)
             tracked_ptr<FrameWord> continuation_frame;
             tracked_ptr<void> continuation_keep;   // the continuation's object, held while the task runs
-            std::exception_ptr error;
+            sgcl::detail::StoredException error;   // a bad_expected_access's error traced, not rooted (core/detail/stored_exception.h: the frame in a cycle through a root otherwise)
             bool error_taken = false;   // given to someone by result() (wait, co_await): never the unhandled handler's
 
             // A task let go of ends, or one ended is let go of: its
             // exception, if nobody took it, to on_unhandled's handler
             SGCL_INLINE_HOT void report_unhandled() noexcept {
                 if (error && !error_taken) {
-                    unhandled_handler.load(std::memory_order_acquire)(error);
+                    call_handler();
                 }
             }
+
+            // The handler called with the exception (coroutine.cpp): out
+            // of line, the path of an exception nobody read
+            SGCL_API void call_handler() noexcept;
 
             // The awaiter of the final suspension: done, and everyone told
             struct final_awaiter {
@@ -283,29 +247,58 @@ namespace sgcl::async {
                     return false;
                 }
 
+                // The awaiting coroutine goes on by a symmetric transfer
+                // (the handle returned) where the worker's loop runs this
+                // frame and neither frame is on an executor (detail/scheduler_core.h:
+                // _transfer_from): on this core, now, the worker's next slot
+                // left to the wake this task's last step made (a pipe's, a
+                // channel's), where the path of the queues put the awaiter
+                // there and pushed that wake to the end of the ring, for
+                // another worker to steal (DESIGN 816, 876). Everything the
+                // end does comes first; where the compiler makes the
+                // transfer a tail call (clang) the stack does not grow, and
+                // where it does not, the worker's depth bounds it
+                // (detail/scheduler_core.h: TransferDepth). Elsewhere (a thread, an
+                // executor, a strand, a frame resumed by hand, the chain or
+                // the depth at its limit) the awaiter is made ready through
+                // the queues, as a wake is
                 template<class P>
-                void await_suspend(std::coroutine_handle<P> h) noexcept {
+                std::coroutine_handle<> await_suspend(std::coroutine_handle<P> h) noexcept {
                     TaskPromiseBase& p = h.promise();
                     auto was = p.state.exchange(Done, std::memory_order_seq_cst);
                     if (p.waiters.load(std::memory_order_seq_cst)) {   // the store then the load, seq_cst on both sides (wait(): the increment then the load): the waiter sees Done or the end sees the waiter
                         p.state.notify_all();
                     }
+                    void* worker = nullptr;
+                    tracked_ptr<FrameWord> awaiter;   // the awaiter's frame, held here past the end below when it goes on by the transfer
                     if (was & Call) {
                         auto c = reinterpret_cast<Continuation*>(was & ~(Call | Done));
                         c->done(c);
                         p.continuation_keep = nullptr;
                     } else if (was != Running) {
-                        enqueue_quiet(p.continuation_frame, true);   // the end of a task is noexcept and has nobody to tell: an awaiter that cannot start the workers (a task ended by hand, the scheduler stopped) is queued for the next start
+                        FrameWord* self = frame_of_handle(h.address());
+                        if (!frame_header(self).executor && !frame_header(p.continuation_frame.get()).executor && (worker = transfer_from(self))) {
+                            awaiter = p.continuation_frame;
+                        } else {
+                            enqueue_quiet(p.continuation_frame, true);   // the end of a task is noexcept and has nobody to tell: an awaiter that cannot start the workers (a task ended by hand, the scheduler stopped) is queued for the next start
+                        }
                         p.continuation_frame = nullptr;   // not kept: a done task would hold its awaiter's frame (and, through the dead frame's words, what they point at) for as long as the task object lives
                     }
                     // A detached task destroys itself here: its locals and
                     // parameters (a task it awaited, a root_ptr) released, the
                     // memory the collector's. Nothing of the frame is touched
-                    // past the destroy.
+                    // past the destroy, nor past the exchange (a detach on
+                    // another thread may destroy it from there: wait_end).
                     if (p.released.exchange(true, std::memory_order_acq_rel)) {
                         p.report_unhandled();   // a task let go of: nobody will read what it threw
-                        h.destroy();
+                        if (claim_destroy(frame_of_handle(h.address()))) {   // the one claim of every destruction (core/coroutine.h)
+                            h.destroy();
+                        }
                     }
+                    if (worker) {
+                        return transfer_to(worker, awaiter);   // held by the worker from here: this frame's hold (the worker's, or its task object's) may go
+                    }
+                    return std::noop_coroutine();
                 }
 
                 SGCL_INLINE_HOT void await_resume() noexcept {
@@ -326,7 +319,8 @@ namespace sgcl::async {
 
             // A coroutine that awaits this task: its handle installed,
             // unless the task is done already (false: it goes on at once)
-            bool await(std::coroutine_handle<> c, tracked_ptr<FrameWord> frame) noexcept {
+            // (inline: one compare-exchange per co_await of a task)
+            SGCL_INLINE_HOT bool await(std::coroutine_handle<> c, tracked_ptr<FrameWord> frame) noexcept {
                 continuation_frame = std::move(frame);
                 uintptr_t e = Running;
                 if (state.compare_exchange_strong(e, (uintptr_t)c.address(), std::memory_order_acq_rel, std::memory_order_acquire)) {
@@ -339,7 +333,7 @@ namespace sgcl::async {
 
             // A continuation installed the same way: called at the task's
             // end, unless the task is done already (false)
-            bool await(Continuation* c, tracked_ptr<void> keep) noexcept {
+            SGCL_INLINE_HOT bool await(Continuation* c, tracked_ptr<void> keep) noexcept {
                 continuation_keep = std::move(keep);
                 uintptr_t e = Running;
                 if (state.compare_exchange_strong(e, reinterpret_cast<uintptr_t>(c) | Call, std::memory_order_acq_rel, std::memory_order_acquire)) {
@@ -350,16 +344,19 @@ namespace sgcl::async {
                 return false;
             }
 
-            void wait() noexcept {
-                if (state.load(std::memory_order_acquire) == Done) {
-                    return;
-                }
-                waiters.fetch_add(1, std::memory_order_seq_cst);
-                for (auto v = state.load(std::memory_order_seq_cst); v != Done; v = state.load(std::memory_order_seq_cst)) {
-                    state.wait(v, std::memory_order_seq_cst);
-                }
-                waiters.fetch_sub(1, std::memory_order_relaxed);
-            }
+            SGCL_API void wait() noexcept;
+
+            // The end out of the frame: a task seen done (its state) is
+            // still in its final suspension, on the thread that ended it,
+            // until its last touch of the frame (final_awaiter: the wake
+            // of the waiters, the continuation handed on, then
+            // `released`), a few instructions. Waited for by whoever
+            // destroys a task seen done (detach, destroy), so that the
+            // destruction is theirs and done when they return: a task
+            // dropped right after its wait() ended destroyed its frame
+            // on its worker a moment later, its parameters alive past the
+            // drop (a subscription still counted by its broadcast)
+            SGCL_API void wait_end() noexcept;
         };
     }
 
@@ -375,15 +372,22 @@ namespace sgcl::async {
     // channel's waiter or the worker hold it) and is the collector's once
     // it is done. A task object that goes lets go of its task the same
     // way (DESIGN 302): a started task runs on to its end, and only one
-    // that never started is destroyed with it. spawn() is nodiscard, since
-    // a handle dropped at once is a result nobody reads: go() is the spawn
-    // whose handle nobody keeps. The frame
+    // that never started is destroyed with it. The class is nodiscard
+    // (DESIGN 1457), as is task<void>, a specialization that carries it
+    // itself: a task a coroutine or an async_ function returns has not
+    // started, and one dropped in the statement that made it (`f();`,
+    // `io::async_write_file(p, t);`) never runs, so the compiler names the
+    // statement; spawn's task has started, and dropped runs on. spawn() is
+    // nodiscard, since a handle dropped at once is a result nobody reads:
+    // go() is the spawn whose handle nobody keeps. The frame
     // is managed (managed_frame): the task's locals and parameters are
     // roots while it lives. Move-only, one word of frame and one of
     // handle. task<void> for a coroutine that returns nothing.
     template<class T = void>
-    class task {
+    class [[nodiscard]] task {
     public:
+        using families = sgcl::families<family::completion>;
+
         // The promise the compiler drives: a managed frame, suspended at
         // the start (spawn or resume runs it) and at the end, the value or
         // the exception kept for result()
@@ -416,11 +420,28 @@ namespace sgcl::async {
             // stopped), and a std::system_error then comes out of the
             // co_await, in the awaiting task; the task started is queued
             // already, and runs, let go of, at the next start
+            // A task nobody started yet starts here: run at once, by a
+            // symmetric transfer (the handle returned), where the worker's
+            // loop runs this coroutine and it is on no executor
+            // (detail/scheduler_core.h: _transfer_from), as a call would; else made
+            // ready through the queues, on this one's executor, to run
+            // next on this worker (this one suspends)
             template<class P>
-            SGCL_INLINE_HOT bool await_suspend(std::coroutine_handle<P> h) {
+            SGCL_INLINE_HOT std::coroutine_handle<> await_suspend(std::coroutine_handle<P> h) {
                 auto frame = detail::frame_of(h);
-                _task._start(detail::frame_header(frame.get()).executor, true);   // a task nobody started yet: on the scheduler now, where this one runs, next (this one suspends)
-                return _task._frame.promise().await(h, std::move(frame));
+                auto& p = _task._frame.promise();
+                const auto& executor = detail::frame_header(frame.get()).executor;
+                if (_task._claim(executor)) {
+                    if (void* worker; !executor && (worker = detail::transfer_from(frame.get()))) {
+                        (void)p.await(h, std::move(frame));   // installed: the task has not run
+                        return detail::transfer_to(worker, p.self);
+                    }
+                    detail::enqueue(p.self, true);
+                }
+                if (p.await(h, std::move(frame))) {
+                    return std::noop_coroutine();
+                }
+                return detail::go_on(h, detail::frame_of(h));   // done since await_ready: counted in the worker's depth (detail/scheduler_core.h: _go_on)
             }
 
             SGCL_INLINE_HOT T await_resume() {
@@ -520,24 +541,50 @@ namespace sgcl::async {
         // with it), the memory the collector's from then on; a task that
         // never runs leaves its frame to the collector as it is
         SGCL_INLINE_HOT void detach() noexcept {
-            if (_frame.promise().released.exchange(true, std::memory_order_acq_rel)) {
-                _frame.promise().report_unhandled();   // done already, what it threw unread
-                _frame.destroy();   // done already: destroyed now
+            auto& p = _frame.promise();
+            if (p.done()) {
+                p.wait_end();            // its end out of the frame: the destruction is this call's
+                p.report_unhandled();    // done already, what it threw unread
+                _frame.destroy();        // done already: destroyed now
+            } else if (p.released.exchange(true, std::memory_order_acq_rel)) {
+                p.report_unhandled();    // ended since the look above
+                _frame.destroy();
             } else {
                 (void)_frame.release();   // running or waiting: destroys itself when done
             }
         }
 
-        // Destroys the coroutine now, its locals and promise with it: for
-        // a task that never ran or is done
+        // Destroys the coroutine now, its locals and promise with it, when
+        // it never started or is done. One that started and is not done
+        // (queued, running, or waiting: whatever wakes it holds a copy of
+        // its frame's word, `self`) is let go of instead, as detach() does
+        // (DESIGN 302): it runs on to its end and destroys itself there,
+        // and nothing resumes a destroyed coroutine. The task is empty after
+        // either. In a destructor the sweep runs, a frame that dies in the
+        // same sweep is not touched (its promise not read, `released` not
+        // written): only let go of, the sweep destroys its coroutine (as
+        // _let_go; README, rule 5)
         SGCL_INLINE_HOT void destroy() noexcept {
-            _frame.destroy();
+            if (_frame && !detail::dies_in_sweep(_frame.handle().address())) {
+                auto& p = _frame.promise();
+                if (p.done()) {
+                    p.wait_end();   // a task seen done: its end out of the frame first
+                } else if (p.started.load(std::memory_order_acquire)) {
+                    detach();       // started, not done (or done since the look: detach() sees to it)
+                    return;
+                }
+            }
+            _frame.destroy();   // never started, done, or dying in this sweep (only let go of then: frame_ptr::destroy)
         }
 
     private:
         // What the object's end and a move-assignment over it do (above)
+        // In a destructor the sweep runs (a task local of an abandoned
+        // frame, a task member of garbage), a task whose frame dies in the
+        // same sweep is not touched: the sweep destroys its coroutine
+        // (README, rule 5; frame_ptr::destroy lets go of it alone)
         SGCL_INLINE_HOT void _let_go() noexcept {
-            if (_frame && _frame.promise().started.load(std::memory_order_acquire)) {
+            if (_frame && !detail::dies_in_sweep(_frame.handle().address()) && _frame.promise().started.load(std::memory_order_acquire)) {
                 detach();
             }
         }
@@ -567,6 +614,16 @@ namespace sgcl::async {
         // the awaiter, resumed where the task ends, went with it: its
         // whole chain moved to the thief and back (DESIGN 453)
         bool _start(tracked_ptr<detail::ExecutorQueue> executor = nullptr, bool next = false) {
+            if (!_claim(executor)) {
+                return false;
+            }
+            detail::enqueue(_frame.promise().self, next);
+            return true;
+        }
+
+        // The start without its enqueue: the task marked started (false
+        // when it was already), its executor and its task-locals set
+        SGCL_INLINE_HOT bool _claim(const tracked_ptr<detail::ExecutorQueue>& executor) {
             auto& p = _frame.promise();
             if (p.started.exchange(true, std::memory_order_acq_rel)) {
                 return false;
@@ -578,7 +635,6 @@ namespace sgcl::async {
             if (auto parent = detail::current_frame) {
                 header.locals = detail::frame_header(parent).locals;
             }
-            detail::enqueue(p.self, next);
             return true;
         }
 
@@ -596,8 +652,10 @@ namespace sgcl::async {
     };
 
     template<>
-    class task<void> {
+    class [[nodiscard]] task<void> {
     public:
+        using families = sgcl::families<family::completion>;
+
         struct promise_type : detail::TaskPromiseBase {
             SGCL_INLINE_HOT task get_return_object() noexcept {
                 return task(std::coroutine_handle<promise_type>::from_promise(*this));
@@ -622,11 +680,28 @@ namespace sgcl::async {
             // stopped), and a std::system_error then comes out of the
             // co_await, in the awaiting task; the task started is queued
             // already, and runs, let go of, at the next start
+            // A task nobody started yet starts here: run at once, by a
+            // symmetric transfer (the handle returned), where the worker's
+            // loop runs this coroutine and it is on no executor
+            // (detail/scheduler_core.h: _transfer_from), as a call would; else made
+            // ready through the queues, on this one's executor, to run
+            // next on this worker (this one suspends)
             template<class P>
-            SGCL_INLINE_HOT bool await_suspend(std::coroutine_handle<P> h) {
+            SGCL_INLINE_HOT std::coroutine_handle<> await_suspend(std::coroutine_handle<P> h) {
                 auto frame = detail::frame_of(h);
-                _task._start(detail::frame_header(frame.get()).executor, true);   // a task nobody started yet: on the scheduler now, where this one runs, next (this one suspends)
-                return _task._frame.promise().await(h, std::move(frame));
+                auto& p = _task._frame.promise();
+                const auto& executor = detail::frame_header(frame.get()).executor;
+                if (_task._claim(executor)) {
+                    if (void* worker; !executor && (worker = detail::transfer_from(frame.get()))) {
+                        (void)p.await(h, std::move(frame));   // installed: the task has not run
+                        return detail::transfer_to(worker, p.self);
+                    }
+                    detail::enqueue(p.self, true);
+                }
+                if (p.await(h, std::move(frame))) {
+                    return std::noop_coroutine();
+                }
+                return detail::go_on(h, detail::frame_of(h));   // done since await_ready: counted in the worker's depth (detail/scheduler_core.h: _go_on)
             }
 
             SGCL_INLINE_HOT void await_resume() {
@@ -713,22 +788,39 @@ namespace sgcl::async {
         }
 
         SGCL_INLINE_HOT void detach() noexcept {
-            if (_frame.promise().released.exchange(true, std::memory_order_acq_rel)) {
-                _frame.promise().report_unhandled();   // done already, what it threw unread
-                _frame.destroy();   // done already: destroyed now
+            auto& p = _frame.promise();
+            if (p.done()) {
+                p.wait_end();            // its end out of the frame: the destruction is this call's
+                p.report_unhandled();    // done already, what it threw unread
+                _frame.destroy();        // done already: destroyed now
+            } else if (p.released.exchange(true, std::memory_order_acq_rel)) {
+                p.report_unhandled();    // ended since the look above
+                _frame.destroy();
             } else {
                 (void)_frame.release();   // running or waiting: destroys itself when done
             }
         }
 
+        // Destroys a task that never started or is done; lets go of one
+        // that started and is not done, as detach() does; a frame dying in
+        // the sweep that runs the call only let go of (task<T>::destroy)
         SGCL_INLINE_HOT void destroy() noexcept {
+            if (_frame && !detail::dies_in_sweep(_frame.handle().address())) {
+                auto& p = _frame.promise();
+                if (p.done()) {
+                    p.wait_end();   // a task seen done: its end out of the frame first
+                } else if (p.started.load(std::memory_order_acquire)) {
+                    detach();
+                    return;
+                }
+            }
             _frame.destroy();
         }
 
     private:
         // What the object's end and a move-assignment over it do (task<T>)
         SGCL_INLINE_HOT void _let_go() noexcept {
-            if (_frame && _frame.promise().started.load(std::memory_order_acquire)) {
+            if (_frame && !detail::dies_in_sweep(_frame.handle().address()) && _frame.promise().started.load(std::memory_order_acquire)) {
                 detach();
             }
         }
@@ -750,6 +842,16 @@ namespace sgcl::async {
         // the awaiter, resumed where the task ends, went with it: its
         // whole chain moved to the thief and back (DESIGN 453)
         bool _start(tracked_ptr<detail::ExecutorQueue> executor = nullptr, bool next = false) {
+            if (!_claim(executor)) {
+                return false;
+            }
+            detail::enqueue(_frame.promise().self, next);
+            return true;
+        }
+
+        // The start without its enqueue: the task marked started (false
+        // when it was already), its executor and its task-locals set
+        SGCL_INLINE_HOT bool _claim(const tracked_ptr<detail::ExecutorQueue>& executor) {
             auto& p = _frame.promise();
             if (p.started.exchange(true, std::memory_order_acq_rel)) {
                 return false;
@@ -761,7 +863,6 @@ namespace sgcl::async {
             if (auto parent = detail::current_frame) {
                 header.locals = detail::frame_header(parent).locals;
             }
-            detail::enqueue(p.self, next);
             return true;
         }
 
@@ -855,3 +956,5 @@ namespace sgcl::async {
         go(detail::task_of(std::move(f)));
     }
 }
+
+#include <sgcl/async/detail/scheduler_core.h>   // IWYU pragma: export (the definitions of coroutine.h's declarations)

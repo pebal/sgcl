@@ -60,8 +60,8 @@ element where it lies until it is full, and grows into the next size once.
 ## Example
 
 ```cpp
-#include "sgcl/immutable.h"
-#include "sgcl/io.h"
+#include <sgcl/immutable.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

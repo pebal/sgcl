@@ -3,7 +3,7 @@
 # sgcl::net::category
 
 ```cpp
-#include "sgcl/net/error.h"   // or "sgcl/net.h"
+#include <sgcl/net/error.h>   // or <sgcl/net.h>
 
 namespace sgcl::net {
     const std::error_category& category() noexcept;
@@ -33,8 +33,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

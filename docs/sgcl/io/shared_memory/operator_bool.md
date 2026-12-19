@@ -28,17 +28,17 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     io::shared_memory region;
     println("{}", bool(region));
-    (void)io::shared_memory::remove("sgcl-example-bool");
+    io::shared_memory::remove("sgcl-example-bool");
     region = io::shared_memory::create("sgcl-example-bool", 64);
     println("{}", bool(region));
-    (void)io::shared_memory::remove("sgcl-example-bool");
+    io::shared_memory::remove("sgcl-example-bool");
 }
 ```
 

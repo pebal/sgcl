@@ -3,11 +3,8 @@
 # sgcl::txt::match::group
 
 ```cpp
-optional<slice<const char>> group(size_t n) const noexcept;                                    // (1)
-optional<slice<const char>> group(const string& name) const noexcept;                          // (2)
-template<size_t N> optional<slice<const char>> group(const char (&name)[N]) const noexcept;    // (3)
-template<class P> requires std::same_as<P, const char*> || std::same_as<P, char*>
-optional<slice<const char>> group(P name) const noexcept;                                      // (4)
+optional<string_slice> group(size_t n) const noexcept;            // (1)
+optional<string_slice> group(string_view name) const noexcept;    // (2)
 ```
 
 Returns what a group matched, as a slice of the text. A group that took no part in the match is nothing, which an
@@ -15,9 +12,9 @@ empty group is not: in `(a)|(b)` over `"b"` group one took no part, and in `(a?)
 is empty.
 
 1. The group of number `n`, counted from 1 by the opening parenthesis; `0` is the whole match, [text](text.md).
-2. The group of that name, `(?<name> )` or `(?P<name> )`.
-3. The name as an array of `char`, up to its first NUL or its end.
-4. The name at a pointer, up to its NUL.
+2. The group of that name, `(?<name> )` or `(?P<name> )`. The name is only read, so it is taken as a
+   [string_view](../../core/aliases.md), the standard's view: a string, a `std::string`, a literal or a pointer up
+   to its NUL.
 
 ## Parameters
 
@@ -34,17 +31,23 @@ no group of that number or name.
 ## Complexity
 
 - (1) Constant.
-- (2–4) Linear in the number of named groups.
+- (2) Linear in the number of named groups.
 
 ## Exceptions
 
 None.
 
+## Notes
+
+An empty group, like a group with bytes, is a slice of the text at its place holding the text's object:
+`g->data() - m.subject().data()` is its position (an empty text has no object to hold). An empty piece cut from a
+slice has neither ([slice::subslice](../../core/slice/subslice.md)).
+
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

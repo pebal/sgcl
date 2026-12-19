@@ -15,9 +15,11 @@
 // A file of Go's vectors (crypto/ecdsa, crypto/ecdh, crypto/x509) is read
 // when SGCL_CRYPTO_GO_VECTORS names one, and our signatures are written for
 // Go to check when SGCL_CRYPTO_GO_OUT names a file.
-#include "ecc_common.h"
+#include <tests/common/text_bytes.h>
+#include <tests/crypto/ecc_common.h>
+#include <tests/encoding/document_values.h>
 
-#include "sgcl/encoding/json.h"
+#include <sgcl/encoding/json.h>
 
 #include <cstdlib>
 #include <fstream>
@@ -243,6 +245,155 @@ TYPED_TEST(Crypto_Ec, VariableTimeDoubleMult) {
         E::add(three, d, p);
         EXPECT_EQ(encode_j(t), A::encode(three));
     }
+}
+
+// The constant-time Jacobian additions of scalar_mult and base_mult (add_ct,
+// add_affine_ct) at their corners — the identity on either side, P + P
+// where they may double and P + (-P) — and the scalars on which the
+// multiplications meet P + P: scalar_mult's window 0 when k = n + 2d with d
+// k's own digit 0 (P-256's n + 30), P-521's window 1 (k near 32 n), and
+// base_mult's top windows on P-521 (2^522 - n, 2^525 + 16 (2^521 - n));
+// each such scalar checked against OpenSSL's k * G (k reduced mod n first).
+// The search asserts that it found the scalars: without the doubling the
+// multiplications return the identity's (0:0:0) there
+TYPED_TEST(Crypto_Ec, ConstantTimeAdditionCorners) {
+    using A = Arith<TypeParam>;
+    using E = typename A::E;
+    using F = typename E::F;
+    using jacobian = typename E::jacobian;
+    random_source r(3);
+    auto encode_j = [](const jacobian& j) {
+        typename E::point p;
+        E::from_jacobian(p, j);
+        return A::encode(p);
+    };
+    for (int i = 0; i < 10; ++i) {
+        typename E::point p = A::base(r.bytes(TypeParam::size));
+        typename E::affine pa = E::to_affine(p);
+        typename E::point d;
+        E::dbl(d, p);
+        jacobian pj;
+        E::to_jacobian(pj, p);
+        jacobian neg = pj;
+        F::sub(neg.y, typename E::fe{}, neg.y);
+        jacobian t;
+        E::add_ct(t, E::jacobian_identity(), pj, false);
+        EXPECT_EQ(encode_j(t), A::encode(p));
+        E::add_ct(t, pj, E::jacobian_identity(), false);
+        EXPECT_EQ(encode_j(t), A::encode(p));
+        E::add_ct(t, E::jacobian_identity(), E::jacobian_identity(), true);
+        EXPECT_EQ(encode_j(t), bytes_t{0});
+        E::add_ct(t, pj, pj, true);
+        EXPECT_EQ(encode_j(t), A::encode(d));
+        E::add_ct(t, pj, neg, true);
+        EXPECT_EQ(encode_j(t), bytes_t{0});
+        E::add_affine_ct(t, E::jacobian_identity(), pa, 0, false);
+        EXPECT_EQ(encode_j(t), A::encode(p));
+        E::add_affine_ct(t, pj, pa, ~uint64_t(0), false);   // pa stands for the identity
+        EXPECT_EQ(encode_j(t), A::encode(p));
+        E::add_affine_ct(t, E::jacobian_identity(), pa, ~uint64_t(0), true);
+        EXPECT_EQ(encode_j(t), bytes_t{0});
+        E::add_affine_ct(t, pj, pa, 0, true);
+        EXPECT_EQ(encode_j(t), A::encode(d));
+        E::add_affine_ct(t, neg, pa, 0, true);
+        EXPECT_EQ(encode_j(t), bytes_t{0});
+        // a general sum against the complete formulas
+        typename E::point q = A::base(r.bytes(TypeParam::size)), s;
+        jacobian qj;
+        E::to_jacobian(qj, q);
+        E::add(s, p, q);
+        E::add_ct(t, qj, pj, true);
+        EXPECT_EQ(encode_j(t), A::encode(s));
+        E::add_affine_ct(t, qj, pa, 0, true);
+        EXPECT_EQ(encode_j(t), A::encode(s));
+    }
+
+    const bytes_t nb = unhex(TypeParam::order);
+    BN_CTX* ctx = BN_CTX_new();
+    BIGNUM* n = BN_bin2bn(nb.data(), int(nb.size()), nullptr);
+    auto bytes_of = [&](const BIGNUM* b) {
+        bytes_t out(TypeParam::size);
+        EXPECT_EQ(BN_bn2binpad(b, out.data(), int(out.size())), int(out.size()));
+        return out;
+    };
+    auto digit = [](const bytes_t& k, size_t w) {
+        uint64_t mag = 0, neg = 0;
+        E::booth_digit(k.data(), w, mag, neg);
+        return neg ? -int(mag) : int(mag);
+    };
+    // c n + 2^5w (2 d) plus the digits below w as k itself has them
+    auto candidates = [&](unsigned c, size_t w) {
+        std::vector<bytes_t> out;
+        for (int d = -16; d <= 16; ++d) {
+            for (int low = -16 * int(w); low <= 16 * int(w); ++low) {
+                BIGNUM* k = BN_dup(n);
+                BN_mul_word(k, c);
+                BIGNUM* add = BN_new();
+                BN_set_word(add, uint64_t(d < 0 ? -d : d) * 2);
+                BN_lshift(add, add, int(5 * w));
+                if (d < 0) {
+                    BN_sub(k, k, add);
+                } else {
+                    BN_add(k, k, add);
+                }
+                BN_set_word(add, uint64_t(low < 0 ? -low : low));
+                if (low < 0) {
+                    BN_sub(k, k, add);
+                } else {
+                    BN_add(k, k, add);
+                }
+                BN_free(add);
+                if (BN_num_bits(k) <= int(8 * TypeParam::size)) {
+                    bytes_t kb = bytes_of(k);
+                    int below = 0;
+                    for (size_t i = w; i-- > 0;) {
+                        below = below * 32 + digit(kb, i);
+                    }
+                    if (digit(kb, w) == d && below == low) {
+                        out.push_back(kb);
+                    }
+                }
+                BN_free(k);
+            }
+        }
+        return out;
+    };
+    auto expect_mult = [&](const bytes_t& k) {
+        BIGNUM* b = BN_bin2bn(k.data(), int(k.size()), nullptr);
+        BN_nnmod(b, b, n, ctx);
+        const bytes_t want = BN_is_zero(b) ? bytes_t{0} : ossl_public_of(TypeParam::nid, bytes_of(b));
+        BN_free(b);
+        EXPECT_EQ(A::encode(A::mult(E::generator(), k)), want) << hex(k);
+        EXPECT_EQ(A::encode(A::base(k)), want) << hex(k);
+    };
+    // window 0, every curve; window 1 on P-521, whose scalars reach 2^528
+    std::vector<bytes_t> found = candidates(1, 0);
+    EXPECT_FALSE(found.empty()) << TypeParam::curve::name;
+    if constexpr (TypeParam::size == 66) {
+        auto w1 = candidates(32, 1);
+        EXPECT_FALSE(w1.empty());
+        found.insert(found.end(), w1.begin(), w1.end());
+        // base_mult's windows 104 and 105: 2^522 - n and 2^525 + 16 (2^521 - n)
+        BIGNUM *k = BN_new(), *t = BN_new();
+        BN_set_bit(k, 522);
+        BN_sub(k, k, n);
+        found.push_back(bytes_of(k));
+        BN_zero(t);
+        BN_set_bit(t, 521);
+        BN_sub(t, t, n);
+        BN_mul_word(t, 16);
+        BN_zero(k);
+        BN_set_bit(k, 525);
+        BN_add(k, k, t);
+        found.push_back(bytes_of(k));
+        BN_free(k);
+        BN_free(t);
+    }
+    for (const auto& k : found) {
+        expect_mult(k);
+    }
+    BN_free(n);
+    BN_CTX_free(ctx);
 }
 
 // The field and the scalars: Montgomery products against OpenSSL's modular
@@ -542,6 +693,42 @@ TYPED_TEST(Crypto_Ec, EcdsaAgainstOpenSsl) {
         auto stranger = TypeParam::private_key::generate();
         EXPECT_FALSE(stranger.public_key().verify_digest(view(digest), view(mine)));
     }
+}
+
+// The forms of family::signer and family::verifier (DESIGN 647, 788): sign(message)
+// is sign_digest of the message's digest by the curve's hash (SHA-256,
+// SHA-384, SHA-512), DER; verify(message, signature) its check. OpenSSL
+// verifies ours over the message's digest, ours verify OpenSSL's; messages
+// at the edges of the hashes' blocks, empty and of 64 KiB
+TYPED_TEST(Crypto_Ec, MessageFormsAgainstOpenSsl) {
+    const char* md = TypeParam::size == 32 ? "SHA256" : TypeParam::size == 48 ? "SHA384" : "SHA512";
+    random_source r(5);
+    for (size_t n : {size_t(0), size_t(1), size_t(55), size_t(64), size_t(111), size_t(128), size_t(1000), size_t(1) << 16}) {
+        auto key = TypeParam::private_key::generate();
+        auto pub = key.public_key();
+        bytes_t d = to_bytes(key.bytes().bytes());
+        Pkey ossl = ossl_key(TypeParam::group, &d, to_bytes(pub.bytes()));
+        ASSERT_TRUE(ossl);
+        bytes_t message = r.bytes(n);
+        bytes_t digest = digest_of(md, message);
+        bytes_t mine = to_bytes(key.sign(view(message)));
+        EXPECT_TRUE(ossl_verify(ossl, digest, mine)) << n;
+        EXPECT_TRUE(pub.verify(view(message), view(mine))) << n;
+        EXPECT_TRUE(pub.verify_digest(view(digest), view(mine))) << n;
+        bytes_t theirs = ossl_sign(ossl, digest);
+        ASSERT_FALSE(theirs.empty());
+        EXPECT_TRUE(pub.verify(view(message), view(theirs))) << n;
+        bytes_t other = message;
+        other.push_back(0);
+        EXPECT_FALSE(pub.verify(view(other), view(mine))) << n;
+        EXPECT_FALSE(pub.verify(view(message), view(bytes_t()))) << n;
+        EXPECT_FALSE(pub.verify(view(message), view(to_bytes(key.sign_digest_raw(view(digest)))))) << n;   // raw is not DER
+        EXPECT_FALSE(TypeParam::private_key::generate().public_key().verify(view(message), view(mine))) << n;
+    }
+    auto key = TypeParam::private_key::generate();
+    auto kept = std::move(key);
+    EXPECT_THROW((void)key.sign(view(bytes_t{1})), std::logic_error);
+    EXPECT_TRUE(kept.public_key().verify(text_bytes("abc"), kept.sign(text_bytes("abc"))));
 }
 
 // An empty digest: signing it is std::invalid_argument, as Go refuses it,
@@ -1174,7 +1361,7 @@ namespace {
     }
 
     std::string field(const sgcl::encoding::json& v, const char* key) {
-        auto s = v[sgcl::string(key)].as_string();
+        auto s = exact_string(v[sgcl::string(key)]);
         return s ? std::string(s->data(), s->size()) : std::string();
     }
 
@@ -1205,7 +1392,7 @@ namespace {
                 bool ok = p1363 ? key->verify_digest_raw(view(digest), view(sig)) : key->verify_digest(view(digest), view(sig));
                 std::string result = field(t, "result");
                 if (result != "acceptable") {
-                    EXPECT_EQ(ok, result == "valid") << file << " tcId " << t["tcId"].as_int().value_or(0);
+                    EXPECT_EQ(ok, result == "valid") << file << " tcId " << exact_int(t["tcId"]).value_or(0);
                 }
                 ++cases;
             }
@@ -1241,7 +1428,7 @@ namespace {
                     ok = s && hex(to_bytes(s->bytes())) == field(t, "shared");
                 }
                 if (result != "acceptable") {
-                    EXPECT_EQ(ok, result == "valid") << file << " tcId " << t["tcId"].as_int().value_or(0);
+                    EXPECT_EQ(ok, result == "valid") << file << " tcId " << exact_int(t["tcId"]).value_or(0);
                 }
                 ++cases;
             }
@@ -1334,4 +1521,276 @@ TEST(Crypto_Ec, GoVectors) {
         ++cases;
     }
     EXPECT_GT(cases, 0u);
+}
+
+// The copies a scalar's bytes go through on their way into words are zeroed
+// (audit crypto-asym 1): ec_from_be's (a private key's d) and bits2int's
+// (sign() gives it the DRBG's T, every bit of the nonce). The bytes are
+// read back from the stack the calls left, through an uninitialised array
+// of a function called at the same depth: in Debug, where the copies stay
+// on the stack, the unchanged code left them there whole. In Release the
+// copies may live in registers only, and the test then shows nothing
+namespace {
+    constexpr size_t stack_probe = 32768;
+
+    template<class C>
+    [[gnu::noinline]] void through_ec_from_be(const unsigned char* p, unsigned char* sink) {
+        auto r = crypto::detail::ec_from_be<C>(p);
+        std::memcpy(sink, r.data(), sizeof r);
+    }
+
+    template<class C>
+    [[gnu::noinline]] void through_bits2int(const unsigned char* p, size_t n, unsigned char* sink) {
+        auto r = crypto::detail::Ecdsa<C>::bits2int(p, n);
+        std::memcpy(sink, r.data(), sizeof r);
+    }
+
+    // Whether the stack below the caller's frame holds the bytes
+    [[gnu::noinline]] bool stack_holds(const unsigned char* bytes, size_t n) {
+        volatile unsigned char probe[stack_probe];
+        for (size_t at = 0; at + n <= stack_probe; ++at) {
+            size_t i = 0;
+            while (i < n && probe[at + i] == bytes[i]) {
+                ++i;
+            }
+            if (i == n) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    template<class C>
+    void scalar_copies_are_zeroed() {
+        std::vector<unsigned char> secret(C::size);
+        for (size_t i = 0; i < C::size; ++i) {
+            secret[i] = (unsigned char)(0x5a ^ (i * 29 + 7));
+        }
+        unsigned char sink[8 * C::words];
+        through_ec_from_be<C>(secret.data(), sink);
+        EXPECT_FALSE(stack_holds(secret.data(), secret.size())) << C::name << " ec_from_be";
+        // T of a digest's length: P-521's 66 bytes, the others' size
+        through_bits2int<C>(secret.data(), secret.size(), sink);
+        EXPECT_FALSE(stack_holds(secret.data(), secret.size())) << C::name << " bits2int";
+        // a shorter digest lands at the low end of the copy
+        through_bits2int<C>(secret.data(), 20, sink);
+        EXPECT_FALSE(stack_holds(secret.data(), 20)) << C::name << " bits2int of 20 bytes";
+    }
+}
+
+TEST(Crypto_Ec, ScalarCopiesAreZeroed) {
+    scalar_copies_are_zeroed<crypto::detail::P256>();
+    scalar_copies_are_zeroed<crypto::detail::P384>();
+    scalar_copies_are_zeroed<crypto::detail::P521>();
+}
+
+// --- the public key inside a private key's DER ------------------------------------------
+
+namespace {
+    // A TLV of DER, the length short or long
+    bytes_t der_tlv(unsigned char tag, const bytes_t& content) {
+        bytes_t out = {tag};
+        const size_t n = content.size();
+        if (n < 0x80) {
+            out.push_back((unsigned char)n);
+        } else if (n < 0x100) {
+            out.push_back(0x81);
+            out.push_back((unsigned char)n);
+        } else {
+            out.push_back(0x82);
+            out.push_back((unsigned char)(n >> 8));
+            out.push_back((unsigned char)n);
+        }
+        out.insert(out.end(), content.begin(), content.end());
+        return out;
+    }
+
+    // The contents of the outermost TLV
+    bytes_t der_contents(const bytes_t& tlv) {
+        size_t at = 2;
+        size_t n = tlv[1];
+        if (n & 0x80) {
+            const size_t k = n & 0x7f;
+            n = 0;
+            for (size_t i = 0; i < k; ++i) {
+                n = n << 8 | tlv[2 + i];
+            }
+            at = 2 + k;
+        }
+        return bytes_t(tlv.begin() + at, tlv.begin() + at + n);
+    }
+
+    bytes_t cat(bytes_t a, const bytes_t& b) {
+        a.insert(a.end(), b.begin(), b.end());
+        return a;
+    }
+}
+
+// RFC 5958 §2: a publicKey [1] belongs to version 2 (1) alone; in a version
+// 1 (0) structure it was accepted and skipped, as it is refused by the
+// 25519 keys (audit crypto-asym 2). In version 2 it must be the point d
+// gives; another key's is invalid_key. The same for the publicKey of
+// SEC 1's ECPrivateKey, uncompressed or compressed, which was parsed and
+// dropped whatever it held
+TYPED_TEST(Crypto_Ec, ThePublicKeyInsideAPrivateKey) {
+    using SK = typename TypeParam::private_key;
+    auto key = SK::generate();
+    auto other = SK::generate();
+    const bytes_t pub = to_bytes(key.public_key().bytes());
+    const bytes_t pub_other = to_bytes(other.public_key().bytes());
+    const bytes_t pkcs8 = to_bytes(key.to_pkcs8_der());
+    // the fields of version 0 as written: INTEGER 0, the algorithm, the ECPrivateKey
+    const bytes_t fields = der_contents(pkcs8);
+    ASSERT_EQ(fields[0], 0x02);
+    ASSERT_EQ(fields[2], 0x00);
+    bytes_t fields_v2 = fields;
+    fields_v2[2] = 0x01;
+    auto bits = [](const bytes_t& point) { return cat(bytes_t{0x00}, point); };
+    // version 0 with a publicKey: malformed, at the [1]
+    const bytes_t public_field = der_tlv(0x81, bits(pub));
+    const bytes_t der0 = der_tlv(0x30, cat(fields, public_field));
+    auto v0 = SK::from_pkcs8_der(view(der0));
+    EXPECT_EQ(error_of(v0).code(), crypto::errc::malformed);
+    EXPECT_EQ(error_of(v0).offset(), der0.size() - public_field.size());
+    // version 2: its own point loads, another key's is refused
+    auto v2 = SK::from_pkcs8_der(view(der_tlv(0x30, cat(fields_v2, der_tlv(0x81, bits(pub))))));
+    ASSERT_TRUE(v2.has_value());
+    EXPECT_EQ(to_bytes(v2->bytes().bytes()), to_bytes(key.bytes().bytes()));
+    EXPECT_TRUE(SK::from_pkcs8_der(view(der_tlv(0x30, fields_v2))).has_value());
+    EXPECT_EQ(error_of(SK::from_pkcs8_der(view(der_tlv(0x30, cat(fields_v2, der_tlv(0x81, bits(pub_other))))))).code(),
+              crypto::errc::invalid_key);
+    EXPECT_EQ(error_of(SK::from_pkcs8_der(view(der_tlv(0x30, cat(fields_v2, der_tlv(0x81, bytes_t{0x00})))))).code(),
+              crypto::errc::invalid_key);
+
+    // SEC 1: INTEGER 1, the scalar, [1] { BIT STRING point }
+    const bytes_t d = to_bytes(key.bytes().bytes());
+    auto sec1 = [&](const bytes_t& point_bits) {
+        bytes_t f = {0x02, 0x01, 0x01};
+        f = cat(f, der_tlv(0x04, d));
+        f = cat(f, der_tlv(0xa1, der_tlv(0x03, point_bits)));
+        return der_tlv(0x30, f);
+    };
+    EXPECT_TRUE(SK::from_sec1_der(view(sec1(bits(pub)))).has_value());
+    EXPECT_TRUE(SK::from_sec1_der(view(sec1(bits(to_bytes(key.public_key().bytes_compressed()))))).has_value());
+    auto wrong = SK::from_sec1_der(view(sec1(bits(pub_other))));
+    EXPECT_EQ(error_of(wrong).code(), crypto::errc::invalid_key);
+    EXPECT_EQ(error_of(SK::from_sec1_der(view(sec1(bits(to_bytes(other.public_key().bytes_compressed())))))).code(),
+              crypto::errc::invalid_key);
+    // the compressed form with the other parity: not this point
+    bytes_t flipped = to_bytes(key.public_key().bytes_compressed());
+    flipped[0] ^= 0x01;
+    EXPECT_EQ(error_of(SK::from_sec1_der(view(sec1(bits(flipped))))).code(), crypto::errc::invalid_key);
+    // a BIT STRING with unused bits, or of no point. With one unused bit DER
+    // asks that bit to be 0: the point's last byte (Y's parity, the key's
+    // chance) odd is no DER at all, malformed; even, the BIT STRING is read
+    // and is no point's encoding, invalid_key
+    bytes_t unused = bits(pub);
+    unused[0] = 1;
+    EXPECT_EQ(error_of(SK::from_sec1_der(view(sec1(unused)))).code(),
+              (pub.back() & 1) != 0 ? crypto::errc::malformed : crypto::errc::invalid_key);
+    EXPECT_EQ(error_of(SK::from_sec1_der(view(sec1(bytes_t{0x00})))).code(), crypto::errc::invalid_key);
+}
+
+// A malformed [0] parameters of an ECPrivateKey (its length past the end)
+// was read as no parameters at offset 0 and reported as another curve's,
+// errc::unsupported (audit crypto-asym 3): it is malformed, at the [0]
+TYPED_TEST(Crypto_Ec, MalformedParametersAreMalformed) {
+    using SK = typename TypeParam::private_key;
+    auto key = SK::generate();
+    const bytes_t d = to_bytes(key.bytes().bytes());
+    bytes_t f = {0x02, 0x01, 0x01};
+    f = cat(f, der_tlv(0x04, d));
+    const size_t params_at_in_fields = f.size();
+    // [0] claiming one byte more than there is: 0xa0, length 1, nothing
+    f.push_back(0xa0);
+    f.push_back(0x01);
+    const bytes_t der = der_tlv(0x30, f);
+    const size_t header = der.size() - f.size();
+    auto r = SK::from_sec1_der(view(der));
+    EXPECT_EQ(error_of(r).code(), crypto::errc::malformed);
+    EXPECT_EQ(error_of(r).offset(), header + params_at_in_fields);
+    // a [1] cut the same way: malformed at the [1]
+    bytes_t g = {0x02, 0x01, 0x01};
+    g = cat(g, der_tlv(0x04, d));
+    const size_t public_at_in_fields = g.size();
+    g.push_back(0xa1);
+    g.push_back(0x05);
+    const bytes_t der1 = der_tlv(0x30, g);
+    auto r1 = SK::from_sec1_der(view(der1));
+    EXPECT_EQ(error_of(r1).code(), crypto::errc::malformed);
+    EXPECT_EQ(error_of(r1).offset(), der1.size() - g.size() + public_at_in_fields);
+}
+
+// base_mult and scalar_mult zero what their last window chose (audit
+// crypto-asym 1; review of P25): base_mult's entry of the top window (the
+// top bits of a nonce), scalar_mult's multiple of window 0 (the low bits of
+// an ECDH key). The stack the calls left is read as in ScalarCopiesAreZeroed,
+// after the stack below the test was overwritten, so that what made the
+// expected values leaves nothing there. Debug shows it; Release may keep
+// the values in registers and then shows nothing
+namespace {
+    [[gnu::noinline]] void scrub_stack() {
+        volatile unsigned char s[stack_probe];
+        for (size_t i = 0; i < stack_probe; ++i) {
+            s[i] = 0;
+        }
+    }
+
+    template<class C>
+    [[gnu::noinline]] void through_base_mult(const unsigned char* k, unsigned char* sink) {
+        auto r = crypto::detail::Curve<C>::base_mult(k);
+        std::memcpy(sink, &r, sizeof r);
+    }
+
+    template<class C>
+    [[gnu::noinline]] void through_scalar_mult(const typename crypto::detail::Curve<C>::point& p, const unsigned char* k,
+                                               unsigned char* sink) {
+        auto r = crypto::detail::Curve<C>::scalar_mult(p, k);
+        std::memcpy(sink, &r, sizeof r);
+    }
+
+    template<class C>
+    void last_windows_are_zeroed() {
+        using E = crypto::detail::Curve<C>;
+        using point = typename E::point;
+        std::vector<unsigned char> k(C::size, 0x33);
+        k[0] = 0x5a;            // the top window's digit not 0 on any curve (P-256's 1, P-384's 6, P-521's 3)
+        k[C::size - 1] = 0x43;  // window 0's digit: bits 0..4, 00011: the multiple 3
+        auto sink = std::make_unique<unsigned char[]>(sizeof(point));
+        // the top window's entries, all of them (the table is the generator's, built once)
+        through_base_mult<C>(k.data(), sink.get());
+        const auto& table = E::base_table();
+        std::vector<bytes_t> entries;
+        for (size_t j = 0; j < 16; ++j) {
+            const auto& x = table.t[E::booth_windows - 1][j].x;
+            const unsigned char* b = reinterpret_cast<const unsigned char*>(&x);
+            entries.emplace_back(b, b + sizeof x);
+        }
+        scrub_stack();
+        through_base_mult<C>(k.data(), sink.get());
+        for (size_t j = 0; j < 16; ++j) {
+            EXPECT_FALSE(stack_holds(entries[j].data(), entries[j].size())) << C::name << " base_mult, entry " << j + 1;
+        }
+        // 3·p as scalar_mult's table makes it, in Jacobian coordinates: p
+        // taken there, 2p by dbl_jacobian, then 2p + p by add_ct
+        using jacobian = typename E::jacobian;
+        auto p = std::make_unique<point>(E::base_mult(k.data()));
+        auto one = std::make_unique<jacobian>();
+        auto three = std::make_unique<jacobian>();
+        E::to_jacobian(*one, *p);
+        *three = *one;
+        E::dbl_jacobian(*three);
+        E::add_ct(*three, *three, *one, false);
+        const unsigned char* b = reinterpret_cast<const unsigned char*>(&three->x);
+        const bytes_t chosen(b, b + sizeof three->x);
+        scrub_stack();
+        through_scalar_mult<C>(*p, k.data(), sink.get());
+        EXPECT_FALSE(stack_holds(chosen.data(), chosen.size())) << C::name << " scalar_mult, the multiple 3";
+    }
+}
+
+TEST(Crypto_Ec, LastWindowsAreZeroed) {
+    last_windows_are_zeroed<crypto::detail::P256>();
+    last_windows_are_zeroed<crypto::detail::P384>();
+    last_windows_are_zeroed<crypto::detail::P521>();
 }

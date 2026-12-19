@@ -3,18 +3,43 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-#include "tests/types.h"
+#include <tests/types.h>
+#include <tests/common/eventually.h>
+#include <tests/common/refused_start.h>
 
 using namespace sgcl::async;
 
 #include <atomic>
 #include <chrono>
+#include <coroutine>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <vector>
 
 namespace {
     using namespace std::chrono_literals;
+
+    // An element whose move may throw: its channel's awaiter is not noexcept
+    struct ThrowingMove {
+        ThrowingMove() = default;
+        ThrowingMove(ThrowingMove&&) noexcept(false) {}
+        ThrowingMove& operator=(ThrowingMove&&) noexcept(false) { return *this; }
+    };
+
+    // Every layer of a receive and of a scoped_lock, from the call to the
+    // awaiter: co_await (await_ready, await_suspend, await_resume) and wait()
+    using AnyTask = std::coroutine_handle<sgcl::async::task<>::promise_type>;
+    template<class C>
+    constexpr bool receive_is_noexcept = noexcept(std::declval<C&>().receive().await_ready())
+        && noexcept(std::declval<C&>().receive().await_suspend(std::declval<AnyTask>()))
+        && noexcept(std::declval<C&>().receive().await_resume())
+        && noexcept(std::declval<C&>().receive().wait());
+    template<class C>
+    constexpr bool receive_may_throw = !noexcept(std::declval<C&>().receive().await_ready())
+        && !noexcept(std::declval<C&>().receive().await_suspend(std::declval<AnyTask>()))
+        && !noexcept(std::declval<C&>().receive().await_resume())
+        && !noexcept(std::declval<C&>().receive().wait());
 }
 
 TEST(Sync_Test, AMutexBetweenTasksAndThreads) {
@@ -87,6 +112,22 @@ TEST(Sync_Test, AnEmptyGuardHasNoMutex) {
 TEST(Sync_Test, TheWaitsThatCannotThrowAreNoexcept) {
     static_assert(noexcept(std::declval<sgcl::async::mutex&>().lock()));
     static_assert(noexcept(std::declval<sgcl::async::mutex&>().try_lock()));
+    static_assert(noexcept(std::declval<sgcl::async::mutex&>().scoped_lock().wait()));   // the lock() and the guard's word (DESIGN 688)
+    // the task form too: the awaiter of scoped_lock() and the receives of signals under it (DESIGN 688)
+    static_assert(noexcept(std::declval<sgcl::async::mutex::scoped_lock_op&>().await_ready()));
+    static_assert(noexcept(std::declval<sgcl::async::mutex::scoped_lock_op&>().await_resume()));
+    static_assert(noexcept(std::declval<sgcl::async::detail::ChannelState<void>::receive_op&>().await_ready()));
+    static_assert(noexcept(std::declval<sgcl::async::detail::ChannelState<void>::receive_op&>().await_resume()));
+    static_assert(noexcept(std::declval<sgcl::async::detail::ChannelState<long>::receive_op&>().await_ready()));
+    static_assert(noexcept(std::declval<sgcl::async::detail::ChannelState<long>::receive_op&>().await_resume()));
+    static_assert(!noexcept(std::declval<sgcl::async::detail::ChannelState<ThrowingMove>::receive_op&>().await_ready()));
+    static_assert(!noexcept(std::declval<sgcl::async::detail::ChannelState<ThrowingMove>::receive_op&>().await_resume()));
+    static_assert(receive_is_noexcept<sgcl::async::channel<long>>);
+    static_assert(receive_is_noexcept<sgcl::async::channel<void>>);
+    static_assert(receive_may_throw<sgcl::async::channel<ThrowingMove>>);
+    static_assert(noexcept(std::declval<sgcl::async::mutex&>().scoped_lock().await_ready()));
+    static_assert(noexcept(std::declval<sgcl::async::mutex&>().scoped_lock().await_suspend(std::declval<AnyTask>())));
+    static_assert(noexcept(std::declval<sgcl::async::mutex&>().scoped_lock().await_resume()));
     static_assert(noexcept(std::declval<sgcl::async::semaphore&>().try_acquire()));
     static_assert(noexcept(std::declval<sgcl::async::shared_mutex&>().lock()));
     static_assert(noexcept(std::declval<sgcl::async::shared_mutex&>().lock_shared()));
@@ -315,15 +356,54 @@ TEST(Sync_Test, AOnceThatThrowsIsDoneAndGivesItsException) {
 }
 
 namespace {
+    sgcl::async::task<bool> got_the_calls_error(sgcl::async::once* o, std::atomic<bool>* waiting) {
+        *waiting = true;
+        try {
+            co_await o->call([] {});
+        } catch (const std::runtime_error&) {
+            co_return true;
+        }
+        co_return false;
+    }
+}
+
+// DESIGN 1130: a call that throws wakes the callers waiting for it (once::
+// _fail, noexcept). Where the workers are stopped and their start refused,
+// the wake threw std::system_error through the noexcept and ended the
+// program (std::terminate). Now the wake is quiet: the call's own exception
+// goes to its caller, and the waiter, queued for the workers' next start,
+// gets it there
+TEST(Sync_Test, AOnceThatThrowsWhereTheWorkersCannotStartQueuesItsWaiters) {
+    sgcl::async::once o;
+    std::atomic<bool> waiting = {false};
+    std::optional<sgcl_test::RefusedStart> refused;
+    std::optional<sgcl::async::task<bool>> waiter;
+    EXPECT_THROW(o.call([&] {
+                      waiter = sgcl::async::spawn(got_the_calls_error(&o, &waiting));   // after this call's claim: it waits for the call
+                      ASSERT_TRUE(test_wait::eventually([&] { return waiting.load(); }));
+                      refused.emplace();   // the workers stopped after the waiter's step: it waits on the once
+                      throw std::runtime_error("init");
+                  }).wait(),
+                 std::runtime_error);
+    ASSERT_TRUE(refused);
+    EXPECT_GE(sgcl_test::refused_starts.load(), 1) << "the failure woke nobody: the case was not reached";
+    EXPECT_FALSE(waiter->done());
+    refused.reset();
+    (void)sgcl::async::scheduler::workers();   // the next start: the queued waiter runs
+    EXPECT_TRUE(waiter->wait());
+    sgcl::async::scheduler::stop();
+}
+
+namespace {
     // The start of a worker's thread refused, as std::thread refuses one
     // (the scheduler's test hook)
-    void refuse_thread(unsigned) {
-        throw std::system_error(std::make_error_code(std::errc::resource_unavailable_try_again), "thread");
+    bool refuse_thread(unsigned) noexcept {
+        return true;   // refused: the start throws what std::thread throws
     }
 
     template<class F>
     bool soon(F&& f) {
-        auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        auto until = std::chrono::steady_clock::now() + test_wait::hang_net();
         while (!f()) {
             if (std::chrono::steady_clock::now() > until) {
                 return false;

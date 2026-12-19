@@ -31,16 +31,16 @@ Constant.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
-#include "sgcl/time.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 
 int main() {
     auto t = time::datetime::from_unix(1700000000, time::zone::utc());
     encoding::asn1 e = encoding::asn1::utc_time(t);
-    println("{} {}", *e.as_string(), e.as_time()->unix());
+    println("{} {}", *e.as_string(), e.as_time()->unix_seconds());
 }
 ```
 

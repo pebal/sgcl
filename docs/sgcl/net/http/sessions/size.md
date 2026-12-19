@@ -6,8 +6,8 @@
 size_t size() const;
 ```
 
-How many sessions the server's store of [in_memory](in_memory.md) holds now, those past their time and not yet swept
-among them; 0 for [in_cookie](in_cookie.md), which keeps none.
+How many sessions the server's store of [in_memory](in_memory.md) holds now, at most its `max_sessions`, those past
+their time that no request or save has dropped yet among them; 0 for [in_cookie](in_cookie.md), which keeps none.
 
 ## Parameters
 
@@ -28,9 +28,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 

@@ -3,7 +3,7 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-#include "tests/core/static_init.h"
+#include <tests/core/static_init.h>
 
 int static_init_inner_destroyed = 0;
 

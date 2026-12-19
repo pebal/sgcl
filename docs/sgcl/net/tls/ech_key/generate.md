@@ -3,8 +3,8 @@
 # sgcl::net::tls::ech_key::generate
 
 ```cpp
-static ech_key generate(const string& public_name);
-static ech_key generate(const string& public_name, const options& o);
+static ech_key generate(string_view public_name);                      // (1)
+static ech_key generate(string_view public_name, const options& o);    // (2)
 ```
 
 A new key of the public name: a fresh HPKE key of the KEM and its ECHConfig (version 0xfe0d) with the id, the suites and the longest name of `o` ([options](../ech_key-options.md)).
@@ -31,9 +31,9 @@ Constant: a key generated.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
-#include "sgcl/net/tls.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
+#include <sgcl/net/tls.h>
 
 using namespace sgcl;
 

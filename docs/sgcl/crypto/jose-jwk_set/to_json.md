@@ -23,13 +23,14 @@ Linear in the size of the keys.
 
 ## Exceptions
 
-None.
+`std::logic_error` when a key of the set other than an oct key was closed ([close](close.md), the key's own
+[close](../jose-jwk/close.md)).
 
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -27,14 +27,14 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     auto key = crypto::jose::jwk::generate(crypto::jose::algorithm::a128gcmkw, {.kid = "k7"});
-    auto j = crypto::jose::jwe::parse(crypto::jose::jwe::encrypt("x", key));
+    auto j = crypto::jose::jwe::parse(crypto::jose::jwe::encrypt(string("x").as_span(), key));
     println("{}", j->kid());
 }
 ```

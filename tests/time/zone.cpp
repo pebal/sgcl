@@ -8,9 +8,9 @@
 // (tools/time_oracle.go zones): every zone of the system's database and a
 // list of TZ strings, each change from 1800 to 2100 and instants to 2400;
 // against files built here byte by byte for what a file may get wrong.
-#include "sgcl/time/time.h"
-#include "tests/time/zone_cases.h"
-#include "tests/types.h"
+#include <sgcl/time/time.h>
+#include <tests/time/zone_cases.h>
+#include <tests/types.h>
 
 #include <atomic>
 #include <cstring>
@@ -25,7 +25,7 @@
 namespace {
     using namespace std::chrono_literals;
     using time::zone;
-    using access = time::detail::zone_access;
+    using access = time::detail::ZoneAccess;
 
     std::string text(const sgcl::string& s) {
         return std::string(s.data(), s.size());
@@ -140,11 +140,11 @@ namespace {
         }
     };
 
-    slice<const byte> bytes_of(const std::string& s) {
-        return slice<const byte>(reinterpret_cast<const byte*>(s.data()), s.size());
+    span<const byte> bytes_of(const std::string& s) {
+        return span<const byte>(reinterpret_cast<const byte*>(s.data()), s.size());
     }
 
-    expected<time::detail::tzif_data, time::error> read(const std::string& s) {
+    expected<time::detail::TzifData, time::error> read(const std::string& s) {
         return time::detail::read_tzif(bytes_of(s));
     }
 
@@ -357,13 +357,6 @@ TEST(Zone_Tests, FixedOffsets) {
 // (off_frame), and a datetime keeps one through the collections
 TEST(Zone_Tests, ForeignZonesLiveWhileHeld) {
     auto& r = time::detail::registry();
-    auto settle = [&] {
-        collector::clear_stack();
-        for (int i = 0; i < 3; ++i) {
-            collector::force_collect(true);
-        }
-        time::detail::sweep_dead(r);
-    };
     time::datetime kept = time::datetime::from_unix(0, *zone::from_posix("<ABC>-3"));
     size_t before = 0;
     off_frame([&] {
@@ -373,7 +366,8 @@ TEST(Zone_Tests, ForeignZonesLiveWhileHeld) {
             ASSERT_EQ(z->offset_at(kept), 2h);
         }
     });
-    settle();
+    settle_heap();                     // from the test's own frame, not a lambda's (rules_lint W3)
+    time::detail::sweep_dead(r);
     before = r.by_content.size();
     EXPECT_LE(before, size_t(16)) << "the entries of the zones nothing has";
     EXPECT_EQ(text(kept.abbreviation()), "ABC");
@@ -795,13 +789,13 @@ TEST(Posix_Tests, RandomTextIsReadOrRefusedAndNothingElse) {
 // The constructors that take the library's own tag and data are the
 // library's: a program makes a zone and a datetime by the public ones
 TEST(Zone_Tests, TheLibrarysConstructorsAreNotPublic) {
-    EXPECT_FALSE((std::is_constructible_v<time::zone, time::detail::made_in_place, const time::detail::zone_data&>));
-    EXPECT_FALSE((std::is_constructible_v<time::datetime, time::detail::made_in_place, int64_t, const time::detail::zone_data&>));
+    EXPECT_FALSE((std::is_constructible_v<time::zone, time::detail::MadeInPlace, const time::detail::ZoneData&>));
+    EXPECT_FALSE((std::is_constructible_v<time::datetime, time::detail::MadeInPlace, int64_t, const time::detail::ZoneData&>));
     auto warsaw = time::zone::load("Europe/Warsaw");   // the library still makes them
     ASSERT_TRUE(warsaw);
     EXPECT_EQ(warsaw->name(), "Europe/Warsaw");
     auto parsed = time::datetime::parse("2026-10-02T12:00:00Z", time::rfc3339);
     ASSERT_TRUE(parsed);
-    EXPECT_EQ(parsed->unix(), 1790942400);
+    EXPECT_EQ(parsed->unix_seconds(), 1790942400);
     EXPECT_EQ(time::zone::fixed(2 * hour).name(), "+02:00");
 }

@@ -3,7 +3,7 @@
 # sgcl::encoding::email::address::parse
 
 ```cpp
-static expected<address, error> parse(const string& text);
+static expected<address, error> parse(string_view text);
 ```
 
 One address read from text: a name-addr (`Name <addr>`, a route before the addr-spec skipped) or an addr-spec,
@@ -30,8 +30,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -27,9 +27,9 @@ Constant.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/slog.h"
-#include "sgcl/time.h"
+#include <sgcl/io.h>
+#include <sgcl/slog.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 
@@ -39,7 +39,7 @@ int main() {
     slog::logger(kept).info("m", "at", at);
     auto v = (*kept.records()[0].begin()).value();
     println("{}", v.as_time().to_string());
-    println("{}", v.as_time().unix() == at.unix());
+    println("{}", v.as_time().unix_seconds() == at.unix_seconds());
 }
 ```
 

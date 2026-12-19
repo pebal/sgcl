@@ -11,10 +11,15 @@ carried out, the receive copies the value at the cursor out of the ring and move
 sender commits the position or the broadcast is closed. A cursor the ring has lapped moves to the oldest value still
 there, and [lagged](lagged.md) counts the ones it passed over.
 
+## How it works
+
 A task writes `co_await s.receive()`: it registers the position with its frame and is suspended, with no thread held,
 until the sender that commits the position hands it to the scheduler. A thread writes `s.receive().wait()`: it looks
-for the commit for a few microseconds, since a sender at work is nanoseconds from it, then parks until the sender
-wakes it ([README: Waiting operations](../README.md#waiting-operations)).
+for the commit for a few microseconds, since a sender at work is nanoseconds from it, then parks until the sender, or
+a thread the same send woke, wakes it ([README: Waiting operations](../README.md#waiting-operations)). A thread woken
+with a part of the threads that send found parked wakes the thread at the middle of its part with the second half,
+then the middle of what is left, down to itself, at most log2(n) wakes for a part of n, before it takes its value
+([broadcast: How it works](../broadcast/README.md#how-it-works)).
 
 ## Parameters
 
@@ -28,13 +33,14 @@ was received.
 
 ## Complexity
 
-Constant when the value is there: a copy and an atomic decrement on the value's node. A wait allocates nothing.
+Constant when the value is there: a copy and an atomic decrement on the value's node. A wait allocates nothing; a
+thread woken makes at most log2(n) wakes, a system call each, for the n threads of its part.
 
 ## Exceptions
 
 - The call: none.
 - Carried out: what the copy constructor, the move constructor and the move assignment of `T` throw. A receive wakes
-  nobody.
+  no task, so it starts no worker.
 
 ## Notes
 
@@ -42,12 +48,16 @@ The subscription must not be empty, and is read by one thread or task at a time.
 operation made and never carried out. `.wait()` is never written in a task, where it would hold a worker from every
 other task.
 
+In a destructor the collector runs (a member of garbage, a local of an abandoned task), on a broadcast that dies in
+the same sweep, `receive().wait()` gives nothing at once, as from a closed and drained broadcast: nothing of its state
+is read ([the rules of core](../../core/README.md#the-rules), rule 5).
+
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

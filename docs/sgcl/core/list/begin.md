@@ -34,8 +34,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/core/ranges.h>
+#include <sgcl/io.h>
 #include <algorithm>
 #include <vector>
 
@@ -48,7 +49,7 @@ int main() {
         kept.push_back(it);
     }
 
-    l.erase(std::ranges::find(l, 1));  // only the iterator to 1 is invalid now
+    l.erase(ranges::find(l, 1));  // only the iterator to 1 is invalid now
     l.push_front(0);
     println("{} {} {}", l, *kept[0], *kept[2]);
 

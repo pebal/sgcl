@@ -7,7 +7,7 @@ rate_limit(double per_second, size_t burst);                      // (1)
 rate_limit(double per_second, size_t burst, const options& o);    // (2)
 ```
 
-1. Buckets of `per_second` tokens a second, `burst` at once, by the client's address.
+1. Buckets of `per_second` tokens a second, `burst` at once, by the client's address (an IPv6 one by its /64).
 2. The same with the key, the idle time and the most keys of the options ([rate_limit::options](../rate_limit-options.md)).
 
 - (1–2) A rate of 0 lets each key make `burst` requests and none after (until its bucket is dropped as idle).
@@ -31,9 +31,9 @@ Constant.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 

@@ -3,7 +3,7 @@
 # sgcl::slog::attrs::iterator
 
 ```cpp
-#include "sgcl/slog/record.h"   // or "sgcl/slog.h"
+#include <sgcl/slog/record.h>   // or <sgcl/slog.h>
 
 namespace sgcl::slog {
     class attrs {
@@ -13,7 +13,7 @@ namespace sgcl::slog {
 }
 ```
 
-**Requires [rooted](../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::slog::attrs::iterator` is the input iterator of [attrs](attrs/README.md) and of a [record](record/README.md)
 ([begin](record/begin.md)): its `*` is an [attr](attr/README.md), made by value when it is asked for. At the place a
@@ -46,8 +46,8 @@ to the end.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/slog.h"
+#include <sgcl/io.h>
+#include <sgcl/slog.h>
 
 using namespace sgcl;
 

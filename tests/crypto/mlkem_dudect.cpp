@@ -27,9 +27,9 @@
 //
 // Noise, so not run by ctest: DISABLED_, run by hand with
 //   tests_crypto --gtest_also_run_disabled_tests --gtest_filter='*MlKemDudect*'
-#include "tests/types.h"
+#include <tests/types.h>
 
-#include "sgcl/crypto/mlkem.h"
+#include <sgcl/crypto/mlkem.h>
 
 #include <algorithm>
 #include <chrono>

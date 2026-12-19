@@ -3,7 +3,7 @@
 # sgcl::net::imap::memory_backend::subscribe
 
 ```cpp
-expected<void, io::error> subscribe(const string& user, const string& name, bool on) const;
+expected<void, io::error> subscribe(string_view user, const string& name, bool on) const;
 ```
 
 Subscribes the user to a name (or unsubscribes, `on` false); the name need not be a mailbox.
@@ -31,8 +31,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/imap.h"
+#include <sgcl/io.h>
+#include <sgcl/net/imap.h>
 
 using namespace sgcl;
 

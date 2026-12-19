@@ -3,8 +3,8 @@
 # sgcl::net::ldap::client::who_am_i, async_who_am_i
 
 ```cpp
-expected<string, io::error> who_am_i() const;                                // (1)
-async::task<expected<string, io::error>> async_who_am_i() const noexcept;    // (2)
+expected<string, io::error> who_am_i() const;                       // (1)
+async::task<expected<string, io::error>> async_who_am_i() const;    // (2)
 ```
 
 The identity the session acts as (RFC 4532's extended operation): "dn:" and a DN, "u:" and a user name, empty
@@ -18,7 +18,9 @@ None.
 
 ## Return value
 
-The identity; the server's refusal as its code where it does not know the operation.
+The identity; the server's refusal as its code where it does not know the operation; `errc::limit_exceeded` past 100
+000 intermediate responses or 256 MiB of their messages, the operation abandoned as [extended](extended.md) says,
+the session going on.
 
 ## Complexity
 
@@ -26,14 +28,15 @@ A round trip.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task
+  is made.
 - (1) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- (2) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/ldap.h"
+#include <sgcl/io.h>
+#include <sgcl/net/ldap.h>
 
 using namespace sgcl;
 

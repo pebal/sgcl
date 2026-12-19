@@ -5,8 +5,8 @@
 //------------------------------------------------------------------------------
 // The channels as ranges (tests/ranges.h); the views over them, and what
 // take leaves, are in channel.cpp
-#include "tests/types.h"
-#include "tests/ranges.h"
+#include <tests/types.h>
+#include <tests/ranges.h>
 
 #include <memory>
 

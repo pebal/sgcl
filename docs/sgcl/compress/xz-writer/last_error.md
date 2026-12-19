@@ -3,7 +3,7 @@
 # sgcl::compress::xz::writer::last_error
 
 ```cpp
-const optional<io::error>& last_error() const noexcept;
+const optional<io::error>& last_error() const;
 ```
 
 Returns the first error the writer gave — a failure of `out`, options out of range, a write after the close — kept:
@@ -23,21 +23,21 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the writer is an empty handle (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     io::buffer sink;
     compress::xz::writer w(sink, {.level = compress::level::huffman_only});
-    (void)w.write("first");
-    (void)w.write("second");
+    w.write("first");
+    w.write("second");
     println("{}", w.last_error()->message());
     println("{}", w.close().error().message());
 }

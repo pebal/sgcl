@@ -13,7 +13,7 @@ private_key(const private_key&) = delete;     // (2)
 2. A key is not copied by a constructor: a second one is asked for by name, with [clone](clone.md).
 
 A key is made by the static functions: [generate](generate.md), [from_bytes](from_bytes.md),
-[from_pkcs8_der](from_pkcs8_der.md), [from_pem](from_pem.md). The destructor, `~private_key()`, zeroes the key the
+[from_pkcs8_der](from_pkcs8_der.md), [from_pem](../mixin/private_key/from_pem.md). The destructor, `~private_key()`, zeroes the key the
 same way.
 
 ## Parameters
@@ -33,8 +33,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 #include <stdexcept>
 
@@ -47,7 +47,7 @@ int main() {
     crypto::x25519::private_key moved(std::move(key));
     println("{}", moved.public_key() == public_key);
     try {
-        (void)key.public_key();
+        key.public_key();
     } catch (const std::logic_error& e) {
         println("{}", e.what());
     }

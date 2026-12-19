@@ -5,22 +5,22 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../concurrent/map.h"
-#include "../core/aliases.h"
-#include "../core/array.h"
-#include "../core/duration.h"
-#include "../core/expected.h"
-#include "../core/make_tracked.h"
-#include "../core/root_ptr.h"
-#include "../core/slice.h"
-#include "../core/string.h"
-#include "../core/tracked_ptr.h"
-#include "../core/vector.h"
-#include "../core/weak_ptr.h"
-#include "detail/files.h"
-#include "detail/posix_rule.h"
-#include "detail/tzif.h"
-#include "error.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/concurrent/map.h>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/array.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/duration.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/core/string.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/core/vector.h>
+#include <sgcl/core/weak_ptr.h>
+#include <sgcl/time/detail/posix_rule.h>
+#include <sgcl/time/detail/tzif.h>
+#include <sgcl/time/error.h>
 
 #include <algorithm>
 #include <array>
@@ -30,19 +30,20 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <vector>
 
-namespace sgcl::time {
+namespace sgcl::inline v1::time {
     class datetime;
     class zone;
 
     namespace detail {
         using namespace sgcl::detail;
 
-        struct zone_access;
+        struct ZoneAccess;
 
         // A local time type of a zone: the offset from UTC in seconds
         // east, whether it is daylight saving time, the abbreviation
-        struct zone_type {
+        struct ZoneType {
             int32_t offset = 0;
             bool dst = false;
             string abbreviation;
@@ -50,11 +51,11 @@ namespace sgcl::time {
 
         // The part of a POSIX TZ rule the lookups need, the names turned
         // into two types of the zone
-        struct zone_rule {
+        struct ZoneRule {
             int32_t std_offset = 0;
             int32_t dst_offset = 0;
             bool has_dst = false;
-            posix_date start, end;
+            PosixDate start, end;
             int32_t start_time = 0;
             int32_t end_time = 0;
             uint16_t std_type = 0;
@@ -74,23 +75,29 @@ namespace sgcl::time {
         // so that every time up to then is a binary search; a later time
         // asks the rule, which is what the rule is there for.
         // The tag of the private constructors of zone and datetime that
-        // the library makes them with (zone_access::make, make_datetime)
-        struct made_in_place {};
+        // the library makes them with (ZoneAccess::make, make_datetime)
+        struct MadeInPlace {};
 
-        struct zone_data {
+        struct ZoneData {
             bool fixed = false;             // a fixed offset: fixed_offset and nothing else
             int32_t fixed_offset = 0;
             string name;
             vector<int64_t> at;             // seconds since 1970 UTC, ascending
             vector<uint16_t> type_of;       // the type each entry goes to
-            vector<zone_type> types;        // type 0 is the time before the first entry
+            vector<ZoneType> types;        // type 0 is the time before the first entry
             bool has_rule = false;          // the rule governs after the last entry
             bool rule_everywhere = false;   // and before the first too: a zone of a rule alone
-            zone_rule rule;
+            ZoneRule rule;
 
             // Whether the rule has daylight saving time at t
-            bool rule_dst(int64_t t) const noexcept {
-                int64_t y = year_of(t, rule.std_offset);
+            SGCL_INLINE_HOT bool rule_dst(int64_t t) const noexcept {
+                return rule_dst(t, year_of(t, rule.std_offset), [this](int64_t k) noexcept { return posix_changes(rule, k); });
+            }
+
+            // The same, t in the year y, with the changes of a year from
+            // changes(k) (build_zone's are worked out once a year)
+            template<class Changes>
+            static bool rule_dst(int64_t t, int64_t y, const Changes& changes) noexcept {
                 // The changes of the year before, this one and the next,
                 // in order; the last at or before t says which time it is
                 // (the year before settles one early in January in the
@@ -98,7 +105,7 @@ namespace sgcl::time {
                 bool dst = false;
                 int64_t best = INT64_MIN;
                 for (int64_t k = y - 1; k <= y + 1; ++k) {
-                    posix_year c = posix_changes(rule, k);
+                    PosixYear c = changes(k);
                     // Of two changes at the same moment the later of the
                     // year's order wins: the end of one year and the start
                     // of the next, both at New Year in a zone of daylight
@@ -143,82 +150,15 @@ namespace sgcl::time {
             // something (the end of one year of daylight saving time all
             // year and the start of the next are not one), looked for
             // over a few years at most
-            optional<int64_t> rule_next(int64_t t) const noexcept {
-                if (!rule.has_dst) {
-                    return nullopt;
-                }
-                int64_t y = year_of(t, rule.std_offset);
-                int64_t best = INT64_MAX;
-                for (int64_t k = y - 1; k <= y + 2; ++k) {
-                    posix_year c = posix_changes(rule, k);
-                    for (int64_t e : {c.start, c.end}) {
-                        if (e > t && e < best && rule_dst(e - 1) != rule_dst(e)) {
-                            best = e;
-                        }
-                    }
-                }
-                return best == INT64_MAX ? nullopt : optional<int64_t>(best);
-            }
+            SGCL_API optional<int64_t> rule_next(int64_t t) const noexcept;
 
-            optional<int64_t> rule_previous(int64_t t) const noexcept {
-                if (!rule.has_dst) {
-                    return nullopt;
-                }
-                int64_t y = year_of(t, rule.std_offset);
-                int64_t best = INT64_MIN;
-                for (int64_t k = y - 2; k <= y + 1; ++k) {
-                    posix_year c = posix_changes(rule, k);
-                    for (int64_t e : {c.start, c.end}) {
-                        if (e < t && e > best && rule_dst(e - 1) != rule_dst(e)) {
-                            best = e;
-                        }
-                    }
-                }
-                return best == INT64_MIN ? nullopt : optional<int64_t>(best);
-            }
+            SGCL_API optional<int64_t> rule_previous(int64_t t) const noexcept;
 
             // The first change after t
-            optional<int64_t> next_change(int64_t t) const noexcept {
-                size_t n = at.size();
-                const int64_t* first = at.data();
-                if (n == 0 || (rule_everywhere && t < at[0])) {
-                    if (has_rule) {
-                        auto r = rule_next(t);
-                        if (r && (n == 0 || *r < at[0])) {
-                            return r;
-                        }
-                    }
-                    if (n == 0) {
-                        return nullopt;
-                    }
-                }
-                size_t j = size_t(std::upper_bound(first, first + n, t) - first);
-                if (j < n) {
-                    return at[j];
-                }
-                return has_rule ? rule_next(t) : nullopt;
-            }
+            SGCL_API optional<int64_t> next_change(int64_t t) const noexcept;
 
             // The last change before t
-            optional<int64_t> previous_change(int64_t t) const noexcept {
-                size_t n = at.size();
-                const int64_t* first = at.data();
-                if (n != 0 && has_rule && t > at[n - 1]) {
-                    auto r = rule_previous(t);
-                    if (r && *r > at[n - 1]) {
-                        return r;
-                    }
-                    return at[n - 1];
-                }
-                size_t j = size_t(std::lower_bound(first, first + n, t) - first);
-                if (j > 0) {
-                    return at[j - 1];
-                }
-                if (has_rule && (n == 0 || rule_everywhere)) {
-                    return rule_previous(t);
-                }
-                return nullopt;
-            }
+            SGCL_API optional<int64_t> previous_change(int64_t t) const noexcept;
         };
 
         // The years the table carries the rule over: from the year before
@@ -227,284 +167,94 @@ namespace sgcl::time {
         inline constexpr int64_t ExpandedFrom = 1676;
         inline constexpr int64_t ExpandedUntil = 2100;
 
-        inline uint16_t find_or_add_type(vector<zone_type>& types, int32_t offset, bool dst, std::string_view abbreviation) noexcept {
-            for (size_t i = 0; i < types.size(); ++i) {
-                if (types[i].offset == offset && types[i].dst == dst && std::string_view(types[i].abbreviation) == abbreviation) {
-                    return uint16_t(i);
-                }
-            }
-            types.push_back(zone_type{offset, dst, string(abbreviation)});
-            return uint16_t(types.size() - 1);
-        }
+        SGCL_API uint16_t find_or_add_type(vector<ZoneType>& types, int32_t offset, bool dst, std::string_view abbreviation) noexcept;
 
-        SGCL_INLINE_HOT bool same_type(const zone_type& a, const zone_type& b) noexcept {
+        SGCL_INLINE_HOT bool same_type(const ZoneType& a, const ZoneType& b) noexcept {
             return a.offset == b.offset && a.dst == b.dst && a.abbreviation == b.abbreviation;
         }
 
         // The zone built from what a file or a rule gave: the entries that
         // change nothing dropped, the rule's changes appended to 2100
-        inline tracked_ptr<zone_data> build_zone(const string& name, const tzif_data& file, const optional<posix_rule>& rule) noexcept {
-            auto z = make_tracked<zone_data>();
-            z->name = name;
-            for (auto& t : file.types) {
-                z->types.push_back(zone_type{t.offset, t.dst, string(t.abbreviation)});
-            }
-            uint16_t current = 0;
-            for (size_t i = 0; i < file.at.size(); ++i) {
-                uint16_t type = file.type_of[i];
-                if (same_type(z->types[type], z->types[current])) {
-                    continue;
-                }
-                z->at.push_back(file.at[i]);
-                z->type_of.push_back(type);
-                current = type;
-            }
-            if (!rule) {
-                return z;
-            }
-            z->has_rule = true;
-            z->rule_everywhere = file.at.empty();
-            zone_rule& r = z->rule;
-            r.std_offset = rule->std_offset;
-            r.dst_offset = rule->dst_offset;
-            r.has_dst = rule->has_dst;
-            r.start = rule->start;
-            r.end = rule->end;
-            r.start_time = rule->start_time;
-            r.end_time = rule->end_time;
-            r.std_type = find_or_add_type(z->types, rule->std_offset, false, rule->std_name);
-            r.dst_type = rule->has_dst ? find_or_add_type(z->types, rule->dst_offset, true, rule->dst_name) : r.std_type;
-            // RFC 9636: the rule gives the time from the file's last
-            // transition on — the last of the file, not of the entries kept
-            // — and where the file disagrees with it there, the rule wins
-            bool from_file = !file.at.empty();
-            int64_t last = from_file ? file.at.back() : INT64_MIN;
-            if (from_file) {
-                uint16_t there = z->rule_type(last);
-                if (!z->at.empty() && z->at.back() == last) {
-                    z->type_of.back() = there;
-                    uint16_t before = z->at.size() > 1 ? z->type_of[z->at.size() - 2] : 0;
-                    if (same_type(z->types[before], z->types[there])) {
-                        z->at.pop_back();
-                        z->type_of.pop_back();
-                    }
-                } else if (!same_type(z->types[there], z->types[current])) {
-                    z->at.push_back(last);
-                    z->type_of.push_back(there);
-                }
-                current = there;
-            }
-            if (!rule->has_dst) {
-                return z;
-            }
-            // The rule's changes appended, from the year of the file's last
-            // transition (or from 1900 for a zone of a rule alone, whose
-            // time before then the rule still gives) through 2100; a last
-            // transition before 1676 (a file from anywhere: -2^59, the start
-            // of 64 bits) starts them in 1676, not billions of years back
-            int64_t from = from_file ? std::max(year_of(last, r.std_offset), ExpandedFrom) : 1900;
-            if (!from_file) {
-                // Before the first entry the rule answers (rule_everywhere),
-                // so the first entry is the first change of the rule
-                current = z->rule_type(days_from_civil(from, 1) * 86400 - r.std_offset);
-            }
-            for (int64_t y = from; y <= ExpandedUntil; ++y) {
-                posix_year c = posix_changes(z->rule, y);
-                int64_t first = std::min(c.start, c.end);
-                int64_t second = std::max(c.start, c.end);
-                for (int64_t e : {first, second}) {
-                    if (e <= last) {
-                        continue;
-                    }
-                    uint16_t type = z->rule_type(e);
-                    if (same_type(z->types[type], z->types[current])) {
-                        continue;
-                    }
-                    z->at.push_back(e);
-                    z->type_of.push_back(type);
-                    current = type;
-                    last = e;
-                }
-            }
-            return z;
-        }
+        SGCL_API tracked_ptr<ZoneData> build_zone(const string& name, const TzifData& file, const optional<PosixRule>& rule) noexcept;
     }
 
     namespace detail {
         // The zones of the program. Held for the rest of it: the ones of
-        // the system's database by name, and the fixed offsets — finitely
-        // many of both — and the local zone. Not held: a zone made from
+        // the database by name, a name kept only as the database spells it
+        // (at most its names), and the fixed offsets (the whole seconds of
+        // less than a day either way, 172 799; a text reaches every one, an
+        // iCalendar UTC-OFFSET carrying seconds: about 48 MB at 284 B a
+        // zone if all are made) — finitely many of both — and the local
+        // zone. Not held: a zone made from
         // bytes or a TZ string that came from anywhere (from_tzif,
         // from_posix), which lives while a zone or a datetime has it and
         // is found again by what it was made of while it does (the same
         // bytes under the same name are the same zone); its entry dies
         // with it and is swept, so input from outside does not grow this.
-        struct zone_registry {
-            concurrent::map<string, tracked_ptr<zone_data>> by_name;
-            concurrent::map<string, weak_ptr<zone_data>> by_content;
+        struct ZoneRegistry {
+            concurrent::map<string, tracked_ptr<ZoneData>> by_name;
+            concurrent::map<string, weak_ptr<ZoneData>> by_content;
             std::atomic<size_t> content_inserts{0};        // since the last sweep of by_content
             std::atomic<bool> sweeping{false};
-            array<tracked_ptr<zone_data>, 193> quarters;   // the offsets of whole quarters of an hour, -24h to +24h
-            concurrent::map<int32_t, tracked_ptr<zone_data>> by_offset;
-            tracked_ptr<zone_data> local;                  // the local zone's data, whatever it was made from
+            array<tracked_ptr<ZoneData>, 193> quarters;   // the offsets of whole quarters of an hour, -24h to +24h
+            concurrent::map<int32_t, tracked_ptr<ZoneData>> by_offset;
+            tracked_ptr<ZoneData> local;                  // the local zone's data, whatever it was made from
         };
 
         // The text of an offset: "+05:30", "-03:30", "+05:30:15"
-        inline string offset_text(int32_t offset) noexcept {
-            char text[16];
-            size_t n = 0;
-            text[n++] = offset < 0 ? '-' : '+';
-            int32_t a = offset < 0 ? -offset : offset;
-            auto two = [&](int v) {
-                text[n++] = char('0' + v / 10);
-                text[n++] = char('0' + v % 10);
-            };
-            two(a / 3600);
-            text[n++] = ':';
-            two(a / 60 % 60);
-            if (a % 60) {
-                text[n++] = ':';
-                two(a % 60);
-            }
-            return string(text, n);
-        }
+        SGCL_API string offset_text(int32_t offset) noexcept;
 
         // A fixed offset as a zone of one type and no changes: every
         // lookup takes the same road as for any zone (type_at is 0 at once)
-        inline tracked_ptr<zone_data> make_fixed_zone(int32_t offset, const string& name) noexcept {
-            auto d = make_tracked<zone_data>();
-            d->fixed = true;
-            d->fixed_offset = offset;
-            d->name = name;
-            d->types.push_back(zone_type{offset, false, name});
-            return d;
-        }
+        SGCL_API tracked_ptr<ZoneData> make_fixed_zone(int32_t offset, const string& name) noexcept;
 
-        inline zone_registry& registry() noexcept {
-            // A root_ptr, as stencil's table of functions: the registry
-            // holds tracked pointers and lives as long as the program does.
-            // Never destroyed: a zone held by a static of the program, or
-            // used from an atexit handler, points into it after every
-            // destructor of statics has run
-            static root_ptr<zone_registry>* r = [] {
-                auto* p = new root_ptr<zone_registry>(make_tracked<zone_registry>());
-                for (int i = 0; i < 193; ++i) {
-                    int32_t offset = (i - 96) * 900;
-                    (*p)->quarters[size_t(i)] = make_fixed_zone(offset, i == 96 ? string("UTC") : offset_text(offset));   // offset 0 is UTC's own data
-                }
-                return p;
-            }();
-            return **r;
-        }
+        SGCL_API ZoneRegistry& registry() noexcept;
 
         // The registry's zones of whole quarters of an hour as plain
         // pointers, taken once (the registry holds them for the program)
-        inline const std::array<const zone_data*, 193>& quarter_zones() noexcept {
-            static const std::array<const zone_data*, 193> quarters = [] {
-                std::array<const zone_data*, 193> t{};
-                auto& r = registry();
-                for (size_t i = 0; i < t.size(); ++i) {
-                    t[i] = r.quarters[i].get();
-                }
-                return t;
-            }();
-            return quarters;
-        }
+        SGCL_API const std::array<const ZoneData*, 193>& quarter_zones() noexcept;
 
         // UTC's data: a fixed offset of 0 named "UTC", so that every lookup
         // has an object to refer to
-        SGCL_INLINE_HOT const zone_data& utc_data() noexcept {
+        SGCL_INLINE_HOT const ZoneData& utc_data() noexcept {
             return *quarter_zones()[96];
         }
 
         // The data of a fixed offset: one object per offset, for the
-        // program's life (there are finitely many)
-        inline const zone_data& fixed_zone(int32_t seconds) noexcept {
-            if (seconds % 900 == 0) {
-                return *quarter_zones()[size_t(seconds / 900 + 96)];
-            }
-            auto& r = registry();
-            auto found = r.by_offset.find(seconds);
-            if (found != r.by_offset.end()) {
-                return *found->second.get();
-            }
-            auto [it, inserted] = r.by_offset.try_emplace(seconds, make_fixed_zone(seconds, offset_text(seconds)));
-            return *it->second.get();
-        }
+        // program's life (finitely many: the whole seconds of less than a
+        // day either way, 172 799, a text's offset included)
+        SGCL_API const ZoneData& fixed_zone(int32_t seconds) noexcept;
 
-        // Where the systems keep the database: Linux and macOS (whose
-        // /usr/share/zoneinfo is a link to the second), then Solaris and
-        // the rarer places Go also looks in
-        inline constexpr const char* ZoneDirectories[] = {
-            "/usr/share/zoneinfo/",
-            "/var/db/timezone/zoneinfo/",
-            "/usr/share/lib/zoneinfo/",
-            "/usr/lib/locale/TZ/",
-            "/etc/zoneinfo/",
+        // The database built into the program, when it includes
+        // sgcl/time/tzdata.h (Go's time/tzdata): its header registers it
+        // here, an inline variable's initialization storing the pointer,
+        // and zone::load and zone::available turn to it when the system
+        // has no database (Windows, a container with no /usr/share/zoneinfo)
+        struct EmbeddedZones {
+            expected<tracked_ptr<ZoneData>, error> (*load)(const string& name) noexcept;
+            std::vector<std::string> (*names)() noexcept;
         };
+
+        SGCL_API std::atomic<const EmbeddedZones*>& embedded_zones() noexcept;
 
         // A name of the database, and not a path out of it: no "..", no
         // leading slash, nothing that is not a character of a name there
-        inline bool zone_name_ok(std::string_view name) noexcept {
-            if (name.empty() || name.size() > 255 || name[0] == '/' || name[0] == '.' || name.back() == '/') {
-                return false;
-            }
-            // One name for one zone: no empty part and no "." part, which
-            // would read the same file under another name
-            if (name.find("//") != std::string_view::npos || name.find("/./") != std::string_view::npos
-                || name.find("/.") != std::string_view::npos) {
-                return false;
-            }
-            // The copy of the database that counts leap seconds in its
-            // times is not POSIX time, which a datetime is
-            if (name.substr(0, 6) == "right/") {
-                return false;
-            }
-            for (size_t i = 0; i < name.size(); ++i) {
-                char c = name[i];
-                bool ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
-                       || c == '/' || c == '_' || c == '-' || c == '+' || c == '.';
-                if (!ok || (c == '.' && i + 1 < name.size() && name[i + 1] == '.')) {
-                    return false;
-                }
-            }
-            return true;
-        }
+        SGCL_API bool zone_name_ok(std::string_view name) noexcept;
 
-        SGCL_INLINE_HOT slice<const byte> bytes_of(const std::string& s) noexcept {
-            return slice<const byte>(reinterpret_cast<const byte*>(s.data()), s.size());
+        // How many names of the system's database zone::load admits (it
+        // keeps a name only as the database spells it): the bound of the
+        // registry's names, for the tests
+        SGCL_API size_t database_size() noexcept;
+
+        SGCL_INLINE_HOT span<const byte> bytes_of(const std::string& s) noexcept {
+            return span<const byte>(reinterpret_cast<const byte*>(s.data()), s.size());
         }
 
         // A zone of the database from its bytes: the file read, the
         // footer read as a rule
-        inline expected<tracked_ptr<zone_data>, error> zone_from_bytes(const slice<const byte>& bytes, const string& name) noexcept {
-            auto file = read_tzif(bytes);
-            if (!file) {
-                return unexpected(file.error());
-            }
-            optional<posix_rule> rule;
-            if (!file->footer.empty()) {
-                auto r = read_posix(file->footer);
-                if (!r) {
-                    // The offset of the footer's character in the file
-                    size_t at = bytes.size() - 1 - file->footer.size() + r.error().offset();
-                    return unexpected(error(string("TZif: the footer is not a POSIX TZ string: " + std::string(r.error().message())), at));
-                }
-                rule = std::move(*r);
-            }
-            return build_zone(name, *file, rule);
-        }
+        SGCL_API expected<tracked_ptr<ZoneData>, error> zone_from_bytes(span<const byte> bytes, const string& name) noexcept;
 
-        inline expected<tracked_ptr<zone_data>, error> zone_from_rule(const string& text) noexcept {
-            auto r = read_posix(std::string_view(text));
-            if (!r) {
-                return unexpected(r.error());
-            }
-            tzif_data file;
-            file.version = 3;
-            file.types.push_back(tzif_type{r->std_offset, false, r->std_name});
-            return build_zone(text, file, *r);
-        }
+        SGCL_API expected<tracked_ptr<ZoneData>, error> zone_from_rule(const string& text) noexcept;
     }
 
     // A time zone: the rules that give the offset from UTC of a place's
@@ -539,15 +289,20 @@ namespace sgcl::time {
             if (seconds == 0) {
                 return zone();
             }
-            return zone(detail::made_in_place(), detail::fixed_zone(int32_t(seconds)));
+            return zone(detail::MadeInPlace(), detail::fixed_zone(int32_t(seconds)));
         }
 
         // A zone of the system's database by its name: "Europe/Warsaw",
-        // "America/New_York", "UTC". Read from /usr/share/zoneinfo (and
-        // the other places systems keep it) the first time, from memory
-        // every time after. An unknown name, a name that is not one
-        // ("../x"), or a file that is not a TZif file is an error
-        static expected<zone, error> load(const string& name) noexcept;
+        // "America/New_York", "UTC". Read from the system's database the
+        // first time, from memory every time after: the database is the
+        // first directory found of /usr/share/zoneinfo and the other places
+        // systems keep it, for loading and listing alike: a name only a
+        // later one holds is not read. A name is the database's spelling:
+        // one that the database does not hold as it is written
+        // ("europe/warsaw" for "Europe/Warsaw", also where the file system
+        // ignores case) is unknown. An unknown name, a name that is not
+        // one ("../x"), or a file that is not a TZif file is an error
+        SGCL_API static expected<zone, error> load(const string& name) noexcept;
 
         // The zone a name written in the program names: load's zone, or
         // bad_expected_access<time::error> with load's message, as
@@ -561,11 +316,11 @@ namespace sgcl::time {
         // A zone from the bytes of a TZif file (RFC 9636, versions 1 to
         // 4), which may come from anywhere: a database of one's own, the
         // network. The same bytes under the same name give the same zone
-        static expected<zone, error> from_tzif(const slice<const byte>& data, const string& name) noexcept;
+        SGCL_API static expected<zone, error> from_tzif(span<const byte> data, const string& name) noexcept;
 
         // A zone from a POSIX TZ string alone: "CET-1CEST,M3.5.0,M10.5.0/3";
         // named by it
-        static expected<zone, error> from_posix(const string& rule) noexcept;
+        SGCL_API static expected<zone, error> from_posix(const string& rule) noexcept;
 
         // The zone of this computer: the TZ variable of the environment
         // (":Europe/Warsaw", "Europe/Warsaw", a path to a TZif file, or a
@@ -573,8 +328,10 @@ namespace sgcl::time {
         // is, else UTC. Settled once, the first time it is asked for
         static zone local() noexcept;
 
-        // The names of the zones of the system's database, sorted
-        static vector<string> available() noexcept;
+        // The names of the zones of the system's database, sorted; the
+        // database's directory is listed once for the program, the names
+        // load admits
+        SGCL_API static vector<string> available() noexcept;
 
         // What the zone is at an instant: the offset from UTC (+2h in
         // Warsaw in summer), the abbreviation ("CEST"; for UTC "UTC", for
@@ -589,7 +346,7 @@ namespace sgcl::time {
         // abbreviation. Nothing for UTC and a fixed offset, and nothing
         // past the last change of a zone that stopped changing
         optional<datetime> next_transition(const datetime& t) const noexcept;
-        optional<datetime> previous_transition(const datetime& t) const noexcept;
+        SGCL_API optional<datetime> previous_transition(const datetime& t) const noexcept;
 
         // "Europe/Warsaw", "UTC", "+05:30", the TZ string of a zone made
         // from one; a zone read from /etc/localtime that is not a link
@@ -597,28 +354,28 @@ namespace sgcl::time {
         string name() const noexcept;
 
         SGCL_INLINE_HOT friend bool operator==(const zone& a, const zone& b) noexcept {
-            const detail::zone_data* pa = a._ptr.get();   // null and UTC's data are both UTC
-            const detail::zone_data* pb = b._ptr.get();
+            const detail::ZoneData* pa = a._ptr.get();   // null and UTC's data are both UTC
+            const detail::ZoneData* pb = b._ptr.get();
             return (pa ? pa : &detail::utc_data()) == (pb ? pb : &detail::utc_data());
         }
 
     private:
-        friend struct detail::zone_access;
+        friend struct detail::ZoneAccess;
 
-        // The library's own (zone_access::make): the zone of this data
-        SGCL_INLINE_HOT zone(detail::made_in_place, const detail::zone_data& data) noexcept
+        // The library's own (ZoneAccess::make): the zone of this data
+        SGCL_INLINE_HOT zone(detail::MadeInPlace, const detail::ZoneData& data) noexcept
         : _ptr(&data) {
         }
 
         // null: UTC (zone() allocates nothing); otherwise the zone's data,
-        // a fixed offset's too. Read once by zone_access::data, and the
+        // a fixed offset's too. Read once by ZoneAccess::data, and the
         // data passed on by reference
-        tracked_ptr<const detail::zone_data> _ptr;
+        tracked_ptr<const detail::ZoneData> _ptr;
     };
 
     namespace detail {
         // What the zone is at one moment
-        struct zone_state {
+        struct ZoneState {
             int32_t offset = 0;
             bool dst = false;
             const string* abbreviation = nullptr;   // null for UTC and a fixed offset
@@ -626,34 +383,34 @@ namespace sgcl::time {
 
         // The lookups the zone's members and datetime are made of, in
         // seconds since 1970 UTC
-        struct zone_access {
+        struct ZoneAccess {
             // A zone of this data, and a datetime of an instant in the zone
             // of this data: the constructors that are the library's own
-            SGCL_INLINE_HOT static zone make(const zone_data& d) noexcept {
-                return zone(made_in_place(), d);
+            SGCL_INLINE_HOT static zone make(const ZoneData& d) noexcept {
+                return zone(MadeInPlace(), d);
             }
 
             template<class Datetime>
-            SGCL_INLINE_HOT static Datetime make_datetime(int64_t ns, const zone_data& d) noexcept {
-                return Datetime(made_in_place(), ns, d);
+            SGCL_INLINE_HOT static Datetime make_datetime(int64_t ns, const ZoneData& d) noexcept {
+                return Datetime(MadeInPlace(), ns, d);
             }
 
             // The zone's data, its pointer read once: the public call that
             // holds the zone asks this, and passes the data on by reference
-            SGCL_INLINE_HOT static const zone_data& data(const zone& z) noexcept {
+            SGCL_INLINE_HOT static const ZoneData& data(const zone& z) noexcept {
                 auto p = sgcl::detail::load_plain(z._ptr);   // a value's own word, which no other thread writes while this one reads it
                 return p ? *p : utc_data();
             }
 
-            SGCL_INLINE_HOT static zone_state state_at(const zone_data& d, int64_t t) noexcept {
+            SGCL_INLINE_HOT static ZoneState state_at(const ZoneData& d, int64_t t) noexcept {
                 if (d.fixed) {
                     return {d.fixed_offset, false, nullptr};
                 }
-                const zone_type& type = d.types[d.type_at(t)];
+                const ZoneType& type = d.types[d.type_at(t)];
                 return {type.offset, type.dst, &type.abbreviation};
             }
 
-            SGCL_INLINE_HOT static int32_t offset_at(const zone_data& d, int64_t t) noexcept {
+            SGCL_INLINE_HOT static int32_t offset_at(const ZoneData& d, int64_t t) noexcept {
                 return d.fixed ? d.fixed_offset : d.types[d.type_at(t)].offset;
             }
 
@@ -664,37 +421,29 @@ namespace sgcl::time {
                 return p ? offset_at(*p, t) : 0;
             }
 
-            SGCL_INLINE_HOT static optional<int64_t> next_change(const zone_data& d, int64_t t) noexcept {
+            SGCL_INLINE_HOT static optional<int64_t> next_change(const ZoneData& d, int64_t t) noexcept {
                 return d.fixed ? nullopt : d.next_change(t);
             }
 
-            SGCL_INLINE_HOT static optional<int64_t> previous_change(const zone_data& d, int64_t t) noexcept {
+            SGCL_INLINE_HOT static optional<int64_t> previous_change(const ZoneData& d, int64_t t) noexcept {
                 return d.fixed ? nullopt : d.previous_change(t);
             }
 
             // The abbreviation of a state of the zone; a fixed offset's and
             // UTC's are their names ("+05:30", "UTC")
-            SGCL_INLINE_HOT static string abbreviation(const zone_data& d, const zone_state& s) noexcept {
+            SGCL_INLINE_HOT static string abbreviation(const ZoneData& d, const ZoneState& s) noexcept {
                 return s.abbreviation ? *s.abbreviation : d.name;
             }
         };
 
         // The entries of by_content whose zones are gone, dropped with their
         // keys (the bytes of a file)
-        inline void sweep_dead(zone_registry& r) noexcept {
-            for (auto it = r.by_content.begin(); it != r.by_content.end();) {
-                if (it->second.expired()) {
-                    it = r.by_content.erase(it);
-                } else {
-                    ++it;
-                }
-            }
-        }
+        SGCL_API void sweep_dead(ZoneRegistry& r) noexcept;
 
         // sweep_dead by one thread at a time, once the map has had half as
         // many insertions as it has entries (64 at least): the cost of a
         // sweep spread over the insertions that made the dead entries
-        SGCL_INLINE_HOT void sweep_content(zone_registry& r) noexcept {
+        SGCL_INLINE_HOT void sweep_content(ZoneRegistry& r) noexcept {
             size_t n = r.content_inserts.fetch_add(1, std::memory_order_relaxed) + 1;
             if (n < std::max<size_t>(64, r.by_content.size() / 2) || r.sweeping.exchange(true, std::memory_order_acquire)) {
                 return;
@@ -714,22 +463,22 @@ namespace sgcl::time {
                 auto found = r.by_content.find(key);
                 if (found != r.by_content.end()) {
                     if (auto held = found->second.lock()) {
-                        return expected<zone, error>(zone_access::make(*held));
+                        return expected<zone, error>(ZoneAccess::make(*held));
                     }
                     r.by_content.erase(found);   // its zone is gone: made again below
                     continue;
                 }
-                expected<tracked_ptr<zone_data>, error> made = make();
+                expected<tracked_ptr<ZoneData>, error> made = make();
                 if (!made) {
                     return unexpected(made.error());
                 }
-                auto [it, inserted] = r.by_content.try_emplace(key, weak_ptr<zone_data>(*made));
+                auto [it, inserted] = r.by_content.try_emplace(key, weak_ptr<ZoneData>(*made));
                 if (inserted) {
                     sweep_content(r);
-                    return expected<zone, error>(zone_access::make(**made));
+                    return expected<zone, error>(ZoneAccess::make(**made));
                 }
                 if (auto held = it->second.lock()) {
-                    return expected<zone, error>(zone_access::make(*held));
+                    return expected<zone, error>(ZoneAccess::make(*held));
                 }
                 r.by_content.erase(it);   // the one that got in first is gone already
             }
@@ -739,173 +488,80 @@ namespace sgcl::time {
         // `make` if nobody has made it yet; two threads that make it at
         // once both keep the one that got in first
         template<class Make>
-        expected<zone, error> intern_zone(concurrent::map<string, tracked_ptr<zone_data>>& table, const string& key, Make&& make) noexcept(std::is_nothrow_invocable_v<Make&>) {
+        expected<zone, error> intern_zone(concurrent::map<string, tracked_ptr<ZoneData>>& table, const string& key, Make&& make) noexcept(std::is_nothrow_invocable_v<Make&>) {
             auto found = table.find(key);
             if (found != table.end()) {
-                return expected<zone, error>(zone_access::make(*found->second.get()));
+                return expected<zone, error>(ZoneAccess::make(*found->second.get()));
             }
-            expected<tracked_ptr<zone_data>, error> made = make();
+            expected<tracked_ptr<ZoneData>, error> made = make();
             if (!made) {
                 return unexpected(made.error());
             }
             auto [it, inserted] = table.try_emplace(key, *made);
-            return expected<zone, error>(zone_access::make(*it->second.get()));
+            return expected<zone, error>(ZoneAccess::make(*it->second.get()));
         }
 
         // The zone a TZ variable names, or nullopt when it names none
-        inline optional<zone> zone_from_tz(const string& tz) noexcept {
-            std::string_view v(tz);
-            if (v.empty()) {
-                return zone::utc();
-            }
-            std::string_view name = v[0] == ':' ? v.substr(1) : v;
-            if (!name.empty() && name[0] == '/') {
-                auto bytes = read_small_file(std::string(name));
-                if (bytes.error) {
-                    return nullopt;
-                }
-                string zone_name("Local");
-                if (size_t k = name.rfind("zoneinfo/"); k != std::string_view::npos && zone_name_ok(name.substr(k + 9))) {
-                    zone_name = string(name.substr(k + 9));
-                }
-                auto z = zone::from_tzif(bytes_of(bytes.bytes), zone_name);
-                return z ? optional<zone>(*z) : nullopt;
-            }
-            if (auto z = zone::load(string(name))) {
-                return *z;
-            }
-            if (auto z = zone::from_posix(string(v))) {
-                return *z;
-            }
-            return nullopt;
-        }
+        SGCL_API optional<zone> zone_from_tz(const string& tz) noexcept;
 
         // The zone /etc/localtime is: the one of the database its link
         // points at, or the file's bytes under the name "Local"
-        inline optional<zone> zone_from_localtime(const std::string& path) noexcept {
-            if (auto target = link_target(path)) {
-                std::string_view t(*target);
-                if (size_t k = t.rfind("zoneinfo/"); k != std::string_view::npos) {
-                    if (auto z = zone::load(string(t.substr(k + 9)))) {
-                        return *z;
-                    }
-                }
-            }
-            auto bytes = read_small_file(path);
-            if (bytes.error) {
-                return nullopt;
-            }
-            auto z = zone::from_tzif(bytes_of(bytes.bytes), string("Local"));
-            return z ? optional<zone>(*z) : nullopt;
-        }
+        SGCL_API optional<zone> zone_from_localtime(const std::string& path) noexcept;
 
-        SGCL_INLINE_HOT zone find_local() noexcept {
-            if (const char* tz = std::getenv("TZ")) {
-                if (auto z = zone_from_tz(string(tz))) {
-                    return *z;
-                }
-                return zone::utc();
-            }
-            if (auto z = zone_from_localtime("/etc/localtime")) {
-                return *z;
-            }
-            return zone::utc();
-        }
-    }
-
-    inline expected<zone, error> zone::load(const string& name) noexcept {
-        std::string_view v(name);
-        if (v == "UTC") {
-            return zone::utc();
-        }
-        if (!detail::zone_name_ok(v)) {
-            return unexpected(error(string("not a name of a time zone: \"" + std::string(v) + "\"")));
-        }
-        return detail::intern_zone(detail::registry().by_name, name, [&]() noexcept -> expected<tracked_ptr<detail::zone_data>, error> {
-            for (const char* dir : detail::ZoneDirectories) {
-                auto bytes = detail::read_small_file(std::string(dir) + std::string(v));
-                if (bytes.error == ENOENT || bytes.error == ENOTDIR) {
-                    continue;
-                }
-                if (bytes.error) {
-                    return unexpected(error(string("time zone \"" + std::string(v) + "\": " + detail::error_text(bytes.error))));
-                }
-                auto z = detail::zone_from_bytes(detail::bytes_of(bytes.bytes), name);
-                if (!z) {
-                    return unexpected(error(string("time zone \"" + std::string(v) + "\": " + std::string(z.error().message())), z.error().offset()));
-                }
-                return *z;
-            }
-            return unexpected(error(string("unknown time zone \"" + std::string(v) + "\"")));
-        });
-    }
-
-    inline expected<zone, error> zone::from_tzif(const slice<const byte>& data, const string& name) noexcept {
-        std::string key = "T";
-        key.append(name.data(), name.size());
-        key += '\0';
-        key.append(reinterpret_cast<const char*>(data.data()), data.size());
-        return detail::intern_foreign(string(key), [&]() noexcept {
-            return detail::zone_from_bytes(data, name);
-        });
-    }
-
-    SGCL_INLINE_HOT expected<zone, error> zone::from_posix(const string& rule) noexcept {
-        return detail::intern_foreign(string("P" + std::string(rule)), [&]() noexcept {
-            return detail::zone_from_rule(rule);
-        });
+        SGCL_API zone find_local() noexcept;
     }
 
     namespace detail {
         // The data of the local zone (null: UTC), settled once; held by
         // the registry
-        inline const zone_data& local_data() noexcept {
-            static const zone_data* d = [] {
-                zone z = find_local();
-                const zone_data& data = zone_access::data(z);
-                registry().local = tracked_ptr<zone_data>(const_cast<zone_data*>(&data));   // held for the program: it may have come from a TZ string or a file
-                return &data;
-            }();
-            return *d;
-        }
+        SGCL_API const ZoneData& local_data() noexcept;
     }
 
     SGCL_INLINE_HOT zone zone::local() noexcept {
-        return zone(detail::made_in_place(), detail::local_data());
-    }
-
-    inline vector<string> zone::available() noexcept {
-        for (const char* dir : detail::ZoneDirectories) {
-            error_code ec;
-            if (!std::filesystem::is_directory(dir, ec)) {
-                continue;
-            }
-            // The files that start with "TZif" are zones; the tables and
-            // the copies of the whole database for other uses (posix/,
-            // right/) are not
-            std::vector<std::string> names;
-            for (auto& n : detail::files_under(dir, {"posix", "right"})) {
-                std::string_view base(n);
-                base = base.substr(base.rfind('/') == std::string_view::npos ? 0 : base.rfind('/') + 1);
-                if (base == "posixrules" || base == "localtime" || !detail::zone_name_ok(n)) {
-                    continue;
-                }
-                if (detail::starts_with(std::string(dir) + n, "TZif")) {
-                    names.push_back(n);
-                }
-            }
-            std::sort(names.begin(), names.end());
-            vector<string> out;
-            out.reserve(names.size());
-            for (auto& n : names) {
-                out.push_back(string(n));
-            }
-            return out;
-        }
-        return {};
+        return zone(detail::MadeInPlace(), detail::local_data());
     }
 
     SGCL_INLINE_HOT string zone::name() const noexcept {
-        return detail::zone_access::data(*this).name;
+        return detail::ZoneAccess::data(*this).name;
     }
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+#include <cstddef>
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Winvalid-offsetof"
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::time::zone) == 8);
+    static_assert(alignof(sgcl::time::zone) == 8);
+    static_assert(sizeof(sgcl::time::detail::ZoneType) == 16);
+    static_assert(alignof(sgcl::time::detail::ZoneType) == 8);
+    static_assert(offsetof(sgcl::time::detail::ZoneType, offset) == 0);
+    static_assert(offsetof(sgcl::time::detail::ZoneType, dst) == 4);
+    static_assert(offsetof(sgcl::time::detail::ZoneType, abbreviation) == 8);
+    static_assert(sizeof(sgcl::time::detail::ZoneRule) == 40);
+    static_assert(alignof(sgcl::time::detail::ZoneRule) == 4);
+    static_assert(offsetof(sgcl::time::detail::ZoneRule, std_offset) == 0);
+    static_assert(offsetof(sgcl::time::detail::ZoneRule, dst_offset) == 4);
+    static_assert(offsetof(sgcl::time::detail::ZoneRule, has_dst) == 8);
+    static_assert(offsetof(sgcl::time::detail::ZoneRule, start) == 10);
+    static_assert(offsetof(sgcl::time::detail::ZoneRule, end) == 18);
+    static_assert(offsetof(sgcl::time::detail::ZoneRule, start_time) == 28);
+    static_assert(offsetof(sgcl::time::detail::ZoneRule, end_time) == 32);
+    static_assert(offsetof(sgcl::time::detail::ZoneRule, std_type) == 36);
+    static_assert(offsetof(sgcl::time::detail::ZoneRule, dst_type) == 38);
+    static_assert(sizeof(sgcl::time::detail::ZoneData) == 136);
+    static_assert(alignof(sgcl::time::detail::ZoneData) == 8);
+    static_assert(offsetof(sgcl::time::detail::ZoneData, fixed) == 0);
+    static_assert(offsetof(sgcl::time::detail::ZoneData, fixed_offset) == 4);
+    static_assert(offsetof(sgcl::time::detail::ZoneData, name) == 8);
+    static_assert(offsetof(sgcl::time::detail::ZoneData, at) == 16);
+    static_assert(offsetof(sgcl::time::detail::ZoneData, type_of) == 40);
+    static_assert(offsetof(sgcl::time::detail::ZoneData, types) == 64);
+    static_assert(offsetof(sgcl::time::detail::ZoneData, has_rule) == 88);
+    static_assert(offsetof(sgcl::time::detail::ZoneData, rule_everywhere) == 89);
+    static_assert(offsetof(sgcl::time::detail::ZoneData, rule) == 92);
+}
+#pragma GCC diagnostic pop
+#endif
+// ABI layout end

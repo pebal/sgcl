@@ -6,7 +6,10 @@
 // exec: command, process, process_state, look_path — a child made with
 // posix_spawn, its streams as the library's, its end waited for on the
 // reactor.
-#include "tests/types.h"
+#include <tests/types.h>
+#include <tests/common/temp_dir.h>
+#include <tests/common/eventually.h>
+#include <tests/common/refused_start.h>
 
 using namespace sgcl::async;
 
@@ -24,7 +27,7 @@ namespace {
         std::string _dir;
 
         void SetUp() override {
-            auto d = make_temp_dir({}, "sgcl-exec-*");
+            auto d = make_temp_dir(sgcl_test::temp_root_str(), "sgcl-exec-*");
             ASSERT_TRUE(d) << d.error().message();
             _dir = d->str();
         }
@@ -85,6 +88,13 @@ TEST_F(IoExec_Tests, RunOutputAndTheExitStatus) {
     EXPECT_EQ(failing.state->exit_code(), 3);
     EXPECT_EQ(failing.state->to_string(), "exit status 3");
     EXPECT_EQ(failing.captured_err, "oops\n");
+    // the captures let go of: out and err empty again, as output() found
+    // them, the output kept once, in the string (before: out and err kept
+    // the buffers the output was gathered in for the command's life)
+    EXPECT_FALSE(echo.out);
+    EXPECT_FALSE(echo.err);
+    EXPECT_FALSE(failing.out);
+    EXPECT_FALSE(failing.err);
 
     // run: no capture, the null device for every stream
     io::command t("true");
@@ -170,6 +180,8 @@ TEST_F(IoExec_Tests, TheStreamsAsFilesBuffersAndPipes) {
     // combined_output: one pipe for both, in the order written
     io::command both("sh", "-c", "echo one; echo two >&2; echo three");
     EXPECT_EQ(value_of(both.combined_output()), "one\ntwo\nthree\n");
+    EXPECT_FALSE(both.out);
+    EXPECT_FALSE(both.err);
 
     // The same buffer in out and err: one pipe too
     io::command same("sh", "-c", "echo x; echo y >&2");
@@ -281,16 +293,17 @@ TEST_F(IoExec_Tests, TheProcessItsSignalsAndTheStop) {
     io::command stopped("sleep", "30");
     stopped.stop = source.token();
     ASSERT_TRUE(stopped.start());
-    auto started = clock::now();
     std::thread requester([&] {
         std::this_thread::sleep_for(50ms);
         source.request_stop();
     });
     auto sr = stopped.wait();
     requester.join();
+    // killed by the stop: the signal says so, and not the time (a bound of
+    // 5 s before; a child the stop missed exits by itself after its 30 s,
+    // with no signal)
     EXPECT_FALSE(sr);
     EXPECT_EQ(stopped.state->signal(), SIGKILL);
-    EXPECT_LT(clock::now() - started, 5s);
 
     // A stop requested before the start: killed at once
     stop_source early;
@@ -323,16 +336,19 @@ TEST_F(IoExec_Tests, TheWaitDelay) {
     // A child that ends but leaves a grandchild holding its stdout: with
     // no delay the wait would hang on the pipe; with a delay it ends the
     // copying, reports the delay and closes the pipe
-    io::command leaving("sh", "-c", "sleep 2 & echo started");
+    // The grandchild holds the pipe for 10 s, far past the delay of 200
+    // ms (2 s before, a race a loaded machine's late timer could lose: the
+    // pipe closed by the grandchild's end and no delay reported); the
+    // error says the delay ended the wait (a bound of 5 s on the time
+    // before)
+    io::command leaving("sh", "-c", "sleep 10 & echo started");
     leaving.wait_delay = 200ms;
     buffer out;
     leaving.out = out;
-    auto started = clock::now();
     auto r = leaving.run();
     ASSERT_FALSE(r);
     EXPECT_EQ(r.error().code(), errc::wait_delay);
     EXPECT_TRUE(leaving.state && leaving.state->success());   // the shell itself exited 0
-    EXPECT_LT(clock::now() - started, 5s);
     EXPECT_EQ(out.text(), "started\n");
 }
 
@@ -357,14 +373,25 @@ namespace {
         }
         (void)sleeping.process.signal(SIGTERM);
         auto sr = co_await sleeping.async_wait();
-        co_return out->trim() + "|" + upper->trim() + "|" + to_string(failing.state->exit_code()) + "|" + (fr ? "ok" : "err") + "|" + to_string(sleeping.state->signal());
+        co_return string(out->trim()) + "|" + string(upper->trim()) + "|" + to_string(failing.state->exit_code()) + "|" + (fr ? "ok" : "err") + "|" + to_string(sleeping.state->signal());
     }
 
-    task<size_t> many_at_once(int n) {
+    // n children that meet: each adds a line to the file `marks`, then waits
+    // until the file has n lines and prints its number. They end only when
+    // all n are alive at once, so the count of the right numbers is n only
+    // when the n children were started and waited for together: a parent
+    // that waited for each before starting the next would leave the first
+    // waiting for the others, and it gives up after about 30 s ("late").
+    // Counted, not timed (RULES pitfall 3): a child made by fork under
+    // TSan (the tests_io_file_limit run) takes about 190 ms, twenty of them
+    // longer than any bound a burst of short sleeps could be given
+    task<size_t> many_at_once(int n, string marks) {
         vector<task<expected<string, io::error>>> outputs;
         vector<io::command> commands;
         for (int i : range(n)) {
-            commands.push_back(io::command("sh", "-c", "sleep 0.05; echo " + to_string(i)));
+            const string meet = "echo x >> \"$0\"; k=0; until [ $(wc -l < \"$0\") -ge " + to_string(n) +
+                                " ]; do k=$((k + 1)); if [ $k -gt 3000 ]; then echo late; exit 0; fi; sleep 0.01; done; echo " + to_string(i);
+            commands.push_back(io::command("sh", "-c", meet, marks));
         }
         for (auto& c : commands) {
             outputs.push_back(spawn(c.async_output()));
@@ -382,10 +409,73 @@ TEST_F(IoExec_Tests, FromATask) {
     auto t = sgcl::async::spawn(async_case());
     EXPECT_EQ(t.wait(), "from a task|PIPED|7|err|15");
 
-    // Twenty children at once, waited for on the reactor: a burst of
-    // 50 ms sleeps ends in well under twenty times that
-    auto started = clock::now();
-    auto ok = sgcl::async::spawn(many_at_once(20));
+    // Twenty children at once, waited for on the reactor: all twenty alive
+    // together, each ending only when the others have started
+    auto ok = sgcl::async::spawn(many_at_once(20, at("marks")));
     EXPECT_EQ(ok.wait(), 20u);
-    EXPECT_LT(clock::now() - started, 2s);
+}
+
+// DESIGN 1130: a command with a stop token has a task that waits for the stop
+// or the command's end (_watch_stop); wait()'s end (_finish, noexcept) closes
+// the channel that task waits on. Where the workers are stopped and their
+// start refused, the close's wake threw std::system_error through the
+// noexcept and ended the program (std::terminate). Now the wake is quiet:
+// the task is queued for the workers' next start, and wait() returns the
+// command's end
+TEST_F(IoExec_Tests, AWaitWhereTheWorkersCannotStartQueuesTheStopsWatcher) {
+    stop_source parent;
+    stop_source child(parent.token());   // a child's state counts the waits on it (StopState::holds)
+    const auto& state = sgcl::async::detail::StopAccess::state(child);
+    io::command c("sleep", "0.2");
+    c.stop = child.token();
+    ASSERT_TRUE(c.start());
+    ASSERT_TRUE(test_wait::eventually([&] { return state->holds.load() == 1; })) << "the watcher never waited for the stop";
+    {
+        sgcl_test::RefusedStart refused;   // the workers stopped after the watcher's step: it waits in its select
+        auto ended = c.wait();
+        EXPECT_TRUE(ended) << ended.error().message();
+        EXPECT_GE(sgcl_test::refused_starts.load(), 1) << "the end woke nobody: the case was not reached";
+        EXPECT_EQ(state->holds.load(), 1) << "the watcher ran with the workers stopped";
+    }
+    (void)sgcl::async::scheduler::workers();   // the next start: the queued watcher runs and lets go of its wait
+    EXPECT_TRUE(test_wait::eventually([&] { return state->holds.load() == 0; })) << "the watcher was never woken";
+    sgcl::async::scheduler::stop();
+}
+
+// start() where the workers cannot start (DESIGN 1130): the child made, its
+// copying tasks and the stop's watcher are started in a loop, and the first
+// start threw std::system_error (rule 5 of async), which left the copiers
+// after it never started, their pipes' ends to the collector and no watcher
+// of the stop. Now the start goes on to its end and throws the first error
+// after it: every task queued for the workers' next start, and wait() ends
+// with every stream copied
+TEST_F(IoExec_Tests, AStartWhereTheWorkersCannotStartStartsEveryTask) {
+    stop_source parent;
+    stop_source child(parent.token());   // a child's state counts the waits on it (StopState::holds)
+    const auto& state = sgcl::async::detail::StopAccess::state(child);
+    io::command c("sh", "-c", "echo out; echo err >&2");
+    buffer out;
+    buffer err;
+    c.out = out;   // a pipe and a copying task each
+    c.err = err;
+    c.stop = child.token();
+    int threw = 0;
+    {
+        sgcl_test::RefusedStart refused;
+        try {
+            (void)c.start();
+        } catch (const std::system_error&) {
+            ++threw;   // rule 5 of async: the start done all the same, its first refused start thrown after it
+        }
+        EXPECT_GE(sgcl_test::refused_starts.load(), 1) << "the start started nothing: the case was not reached";
+    }
+    EXPECT_EQ(threw, 1);
+    ASSERT_TRUE(c.process) << "the child was not made";
+    (void)sgcl::async::scheduler::workers();
+    EXPECT_TRUE(test_wait::eventually([&] { return state->holds.load() == 1; })) << "the stop's watcher was never started";
+    auto ended = c.wait();
+    EXPECT_TRUE(ended) << ended.error().message();
+    EXPECT_EQ(out.text(), "out\n");
+    EXPECT_EQ(err.text(), "err\n") << "a stream whose copier the start skipped was never copied";
+    sgcl::async::scheduler::stop();
 }

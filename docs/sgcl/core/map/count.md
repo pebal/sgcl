@@ -37,8 +37,8 @@ Constant on average, linear in the size when every key falls into one bucket.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

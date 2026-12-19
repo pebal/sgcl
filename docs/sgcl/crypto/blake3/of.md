@@ -3,8 +3,8 @@
 # sgcl::crypto::blake3::of
 
 ```cpp
-static array<byte, 32> of(const slice<const byte>& data) noexcept;                         // (1)
-static array<byte, 32> of(const slice<const byte>& data, const slice<const byte>& key);    // (2)
+static array<byte, 32> of(span<const byte> data) noexcept;                 // (1)
+static array<byte, 32> of(span<const byte> data, span<const byte> key);    // (2)
 ```
 
 The output's first 32 bytes over `data` in one call.
@@ -37,15 +37,17 @@ Linear in `data.size()`.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     println(encoding::hex::encode(crypto::blake3::of("abc")));
-    println(encoding::hex::encode(crypto::blake3::of("message", "0123456789abcdef0123456789abcdef")));
+    println(encoding::hex::encode(
+        crypto::blake3::of(string("message").as_span(),
+                           crypto::secret_text("0123456789abcdef0123456789abcdef").as_span())));
 }
 ```
 

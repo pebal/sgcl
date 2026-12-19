@@ -5,12 +5,12 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/aliases.h"
-#include "../core/slice.h"
-#include "../core/vector.h"
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/vector.h>
 
-#include "detail/drbg.h"
-#include "secret.h"
+#include <sgcl/core/detail/os.h>
+#include <sgcl/crypto/detail/drbg.h>
+#include <sgcl/crypto/secret.h>
 
 #include <cstddef>
 
@@ -29,10 +29,10 @@
 // a weaker source would be worse off than one that stops; so a failure
 // writes a line to stderr and calls std::terminate, as Go's crypto/rand has
 // panicked since 1.24.
-namespace sgcl::crypto {
+namespace sgcl::inline v1::crypto {
     namespace random {
         // out filled with random bytes
-        SGCL_INLINE_HOT void fill(const slice<byte>& out) noexcept {
+        SGCL_INLINE_HOT void fill(span<byte> out) noexcept {
             detail::drbg_fill(reinterpret_cast<unsigned char*>(out.data()), out.size());
         }
 
@@ -48,7 +48,7 @@ namespace sgcl::crypto {
         // goes, never in managed memory
         SGCL_INLINE_HOT secret_bytes secret(size_t n) noexcept {
             secret_bytes out(n);
-            fill(out.as_slice());
+            fill(out.as_span());
             return out;
         }
     }

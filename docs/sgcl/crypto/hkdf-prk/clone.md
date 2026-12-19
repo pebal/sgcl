@@ -28,17 +28,17 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     vector<byte> ikm(22, byte(0x0b));
-    auto master = crypto::hkdf_sha256::extract("", ikm);
+    auto master = crypto::hkdf_sha256::extract({}, ikm);
     auto copy = master.clone();
-    auto a = crypto::hkdf_sha256::expand(master, "info", 32);
-    auto b = crypto::hkdf_sha256::expand(copy, "info", 32);
+    auto a = crypto::hkdf_sha256::expand(master, string("info").as_span(), 32);
+    auto b = crypto::hkdf_sha256::expand(copy, string("info").as_span(), 32);
     println("{}", a == b);
 }
 ```

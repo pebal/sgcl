@@ -29,13 +29,13 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 
 int main() {
-    txt::normalized_text nt("Café");
+    txt::normalized_text nt(string("Café"));
     for (char32_t c : nt.points().points) {
         print("U+{:04X} ", uint32_t(c));
     }

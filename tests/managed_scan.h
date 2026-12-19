@@ -15,9 +15,9 @@
 // read.
 #pragma once
 
-#include "tests/types.h"
-#include "sgcl/core/detail/heap.h"
-#include "sgcl/core/detail/os.h"
+#include <tests/types.h>
+#include <sgcl/core/detail/heap.h>
+#include <sgcl/core/detail/os.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -51,6 +51,46 @@ namespace managed_scan {
             }
         }
         return left;
+    }
+
+    // How many times one pattern lies in [from, to), each place counted
+    SGCL_NO_SANITIZE inline size_t count_range(const uint8_t* from, const uint8_t* to, const uint8_t* q, size_t n) {
+        size_t count = 0;
+        for (const uint8_t* at = from; n != 0 && size_t(to - at) >= n; ++at) {
+            size_t j = 0;
+            while (j != n && at[j] == q[j]) {
+                ++j;
+            }
+            count += j == n;
+        }
+        return count;
+    }
+
+    // How many times one pattern lies in the managed pages in use, each
+    // place counted: for a test where a holder keeps one copy by its
+    // contract (a client's credential for its life) and every other copy
+    // must be gone
+    SGCL_NO_SANITIZE inline size_t occurrences(const bytes_t& pattern) {
+        using sgcl::detail::Heap;
+        const uintptr_t base = Heap::base();
+        const size_t size = Heap::size();
+        size_t count = 0;
+        size_t run = 0;
+        bool in_run = false;
+        for (size_t off = 0; off < size; off += Heap::PageSize) {
+            const bool used = Heap::page_of_checked(reinterpret_cast<const void*>(base + off)) != nullptr;
+            if (used && !in_run) {
+                run = off;
+                in_run = true;
+            } else if (!used && in_run) {
+                count += count_range(reinterpret_cast<const uint8_t*>(base + run), reinterpret_cast<const uint8_t*>(base + off), pattern.data(), pattern.size());
+                in_run = false;
+            }
+        }
+        if (in_run) {
+            count += count_range(reinterpret_cast<const uint8_t*>(base + run), reinterpret_cast<const uint8_t*>(base + size), pattern.data(), pattern.size());
+        }
+        return count;
     }
 
     // How many of the patterns (each searched whole; a pattern across two
@@ -147,6 +187,26 @@ namespace managed_scan {
             s.advance_to(collector::stepper::phase::start);
             off_frame([&] { f(); });
             n = patterns_found(patterns, which);
+            s.finish_cycle();
+            s.finish_cycle();
+        }
+        collector::clear_stack();
+        collector::force_collect(true);
+        return n;
+    }
+
+    // occurrences of `pattern` after `f`, the collector parked as found_after has it
+    template<class F>
+    size_t occurrences_after(const bytes_t& pattern, F&& f) {
+        collector::clear_stack();
+        collector::force_collect(true);
+        collector::force_collect(true);
+        size_t n = 0;
+        {
+            collector::stepper s(true);
+            s.advance_to(collector::stepper::phase::start);
+            off_frame([&] { f(); });
+            n = occurrences(pattern);
             s.finish_cycle();
             s.finish_cycle();
         }

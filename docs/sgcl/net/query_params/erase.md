@@ -3,7 +3,7 @@
 # sgcl::net::query_params::erase
 
 ```cpp
-query_params& erase(const string& name) noexcept;
+query_params& erase(string_view name) noexcept;
 ```
 
 Removes every pair of the name, keeping the order of the others; Go's `Values.Del`.
@@ -30,8 +30,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

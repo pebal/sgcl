@@ -3,9 +3,8 @@
 # sgcl::net::acme::client::update_account, async_update_account
 
 ```cpp
-expected<acme::account, io::error> update_account(const vector<string>& contact) const;    // (1)
-async::task<expected<acme::account, io::error>>                                            // (2)
-    async_update_account(vector<string> contact) const noexcept;
+expected<acme::account, io::error> update_account(const vector<string>& contact) const;                         // (1)
+async::task<expected<acme::account, io::error>> async_update_account(vector<string> contact) const noexcept;    // (2)
 ```
 
 The account's contact replaced (RFC 8555 §7.3.2): the URLs the CA reaches its holder at.
@@ -36,8 +35,8 @@ One request to the CA, and its waits.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/acme.h"
+#include <sgcl/io.h>
+#include <sgcl/net/acme.h>
 
 using namespace sgcl;
 

@@ -3,15 +3,15 @@
 # sgcl::txt::format_to
 
 ```cpp
-#include "sgcl/txt/format.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/format.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     template<class... A>
-    size_t format_to(const slice<char>& buffer,                                              // (1)
+    size_t format_to(span<char> buffer,                                              // (1)
                      const format_pattern<std::type_identity_t<A>...>& pattern,
                      const A&... args) noexcept(/* see below */);
     template<class... A>
-    optional<size_t> format_to(const slice<char>& buffer, const runtime_pattern& pattern,    // (2)
+    optional<size_t> format_to(span<char> buffer, const runtime_pattern& pattern,    // (2)
                                const A&... args) noexcept(/* see below */);
 }
 ```
@@ -63,8 +63,8 @@ None when the values' writing is `noexcept`.
 Into memory the caller lends, with what the whole text takes:
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 
@@ -90,8 +90,8 @@ Output:
 A buffer too small, and a pattern read where the program runs:
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

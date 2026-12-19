@@ -3,14 +3,14 @@
 # sgcl::net::acme::test_server
 
 ```cpp
-#include "sgcl/net/acme/test_server.h"   // or "sgcl/net/acme.h"
+#include <sgcl/net/acme/test_server.h>   // or <sgcl/net/acme.h>
 
 namespace sgcl::net::acme {
     class test_server;
 }
 ```
 
-**Requires [rooted](../../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::acme::test_server` is an ACME server on the loopback for tests, what Pebble is to Let's Encrypt, written
 from RFC 8555 as the [client](../client/README.md) is: the directory and the nonces, accounts (External Account
@@ -27,7 +27,13 @@ validation from several places, a certificate transparency log, an OCSP responde
 ## Rules
 
 - **The object is the server.** It listens when it is made and stops when it is destroyed or [close](close.md)d; it is
-  not copied, and a move hands it on (a moved-from server is only destroyed or assigned).
+  not copied, and a move hands it on. A moved-from server is a closed one with nothing in it:
+  [directory_url](directory_url.md) is empty, [roots](roots.md) an empty pool, [orders](orders.md) and
+  [certificates](certificates.md) 0, [revoked](revoked.md) `false`, [close](close.md) does nothing;
+  [fail_next](fail_next.md) and [set_renewal_window](set_renewal_window.md) throw `invalid_argument`. A live server may
+  be assigned to it.
+- **Held by a managed object** that becomes garbage, a server still serving is closed by the sweep that collects it;
+  one closed already goes with it.
 - **Plain HTTP by default**, the API at `http://127.0.0.1:port/acme/directory`; `options::tls` serves it over https with
   a certificate of its CA, which [roots](roots.md) gives the client to trust.
 - **Validation** at `options::validation_host` (the loopback): http-01 at `http_port`, tls-alpn-01 at `tls_port` with
@@ -49,6 +55,7 @@ validation from several places, a certificate transparency log, an OCSP responde
 |---|---|
 | [(constructor)](test_server.md) | a server listening at once |
 | `(destructor)` | stops it |
+| [operator=](operator_assign.md) | moves another server in, stopping this one |
 | [directory_url](directory_url.md) | the URL of its directory |
 | [roots](roots.md) | the roots of its CA |
 | [fail_next](fail_next.md) | the next requests answered with a problem |

@@ -3,7 +3,7 @@
 # sgcl::encoding::asn1::octet_string
 
 ```cpp
-static asn1 octet_string(const slice<const byte>& bytes) noexcept;
+static asn1 octet_string(span<const byte> bytes) noexcept;
 ```
 
 An OCTET STRING of the bytes, copied: a digest, a nonce, an encrypted content. A string of any
@@ -30,13 +30,13 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    encoding::asn1 e = encoding::asn1::octet_string(string("abc"));
+    encoding::asn1 e = encoding::asn1::octet_string(string("abc").as_span());
     println(encoding::hex::encode(e.bytes()));
     println("{} bytes", e.as_bytes()->size());
 }

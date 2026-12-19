@@ -3,7 +3,7 @@
 # sgcl::make_any\<T\>
 
 ```cpp
-#include "sgcl/core/any.h"   // or "sgcl/core.h"
+#include <sgcl/core/any.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     template<class T, class... A>
@@ -48,8 +48,8 @@ With `using namespace sgcl` and a `std` type among the arguments, the call needs
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <string>
 
 using namespace sgcl;

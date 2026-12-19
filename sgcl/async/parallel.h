@@ -12,30 +12,29 @@
 // end only for the chunks other lanes have under way.
 #pragma once
 
-#include "../core/aliases.h"
-#include "../core/config.h"
-#include "../core/detail/backoff.h"
-#include "../core/detail/ticks.h"
-#include "../core/dynamic_array.h"
-#include "../core/make_tracked.h"
-#include "../core/tracked_ptr.h"
-#include "coroutine.h"
-#include "scheduler.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/detail/stored_exception.h>   // traced store of a caught exception (fix-x X1)
+#include <sgcl/core/dynamic_array.h>
+#include <sgcl/core/make_tracked.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/async/coroutine.h>
 
 #include <algorithm>
 #include <atomic>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
-#include <exception>
 #include <functional>
 #include <iterator>
 #include <ranges>
-#include <system_error>
 #include <type_traits>
 #include <utility>
 
-namespace sgcl::async {
+namespace sgcl::inline v1::async {
     // How a parallel loop is spread: the number of lanes (the caller and
     // the tasks it starts on the workers; 0: scheduler::workers()) and the
     // number of indices a lane claims at a time (0: about eight claims per
@@ -90,35 +89,9 @@ namespace sgcl::async {
 
         // The lanes asked for, or the workers; a scheduler that cannot
         // start its workers (std::system_error) leaves the caller alone
-        inline unsigned parallel_lanes(const parallel_options& o) noexcept {
-            if (o.lanes) {
-                return o.lanes;
-            }
-            try {
-                return scheduler_instance().workers();
-            } catch (const std::system_error&) {
-                return 1;
-            }
-        }
+        SGCL_API unsigned parallel_lanes(const parallel_options& o) noexcept;
 
-        inline ParallelSpace parallel_space(uint64_t count, const parallel_options& o) noexcept {
-            ParallelSpace s;
-            s.count = count;
-            if (count <= 1) {
-                s.chunks = count;
-                return s;
-            }
-            const unsigned lanes = parallel_lanes(o);
-            uint64_t g = o.grain;
-            if (g == 0) {
-                g = std::max<uint64_t>(1, count / (uint64_t(lanes) * ParallelClaimsPerLane));
-            }
-            g = std::max(g, (count - 1) / ParallelMaxChunks + 1);
-            s.grain = g;
-            s.chunks = (count - 1) / g + 1;
-            s.lanes = (unsigned)std::min<uint64_t>(lanes, s.chunks);
-            return s;
-        }
+        SGCL_API ParallelSpace parallel_space(uint64_t count, const parallel_options& o) noexcept;
 
         // The number of indices from begin towards end by step (step not
         // zero): up from begin below end for a positive step, down from
@@ -179,32 +152,7 @@ namespace sgcl::async {
 
             // Chunks claimed and run until none is left; the chunks this
             // lane ran, and those it gave up for everyone after a throw
-            uint64_t claim(unsigned lane) noexcept {
-                uint64_t done = 0;
-                for (;;) {
-                    if (_stopped.load(std::memory_order_relaxed)) [[unlikely]] {
-                        // a lane threw: the chunks nobody claimed yet are
-                        // given up, by the one lane whose exchange gets them
-                        auto left = _next.exchange(_chunks, std::memory_order_relaxed);
-                        if (left < _chunks) {
-                            done += _chunks - left;
-                        }
-                        return done;
-                    }
-                    auto c = _next.fetch_add(1, std::memory_order_relaxed);
-                    if (c >= _chunks) {
-                        return done;
-                    }
-                    const uint64_t first = c * _grain;
-                    const uint64_t last = first + std::min(_grain, _count - first);
-                    try {
-                        _run(_job, c, first, last, lane);
-                    } catch (...) {
-                        _fail();
-                    }
-                    ++done;
-                }
-            }
+            SGCL_API uint64_t claim(unsigned lane) noexcept;
 
             // The caller, its chunks run and none left to claim: its count
             // and its one off, then a wait for the chunks other lanes still
@@ -215,39 +163,14 @@ namespace sgcl::async {
             // near their end, then sleeps on it. On a worker the sleep holds
             // the worker only until those chunks end, as the computation
             // before it held it
-            void wait(uint64_t done) noexcept {
-                const uint64_t mine = done + 1;
-                if (_pending.fetch_sub(mine, std::memory_order_seq_cst) == mine) {
-                    return;
-                }
-                const uint64_t until = spin_until();
-                detail::Backoff<32> backoff;
-                do {
-                    if (_pending.load(std::memory_order_acquire) == 0) {
-                        return;
-                    }
-                    backoff();
-                } while (cpu_ticks() < until);
-                _sleeping.store(true, std::memory_order_seq_cst);
-                for (auto v = _pending.load(std::memory_order_seq_cst); v != 0; v = _pending.load(std::memory_order_seq_cst)) {
-                    _pending.wait(v, std::memory_order_seq_cst);
-                }
-            }
+            SGCL_API void wait(uint64_t done) noexcept;
 
             // What a lane threw first, rethrown in the caller once all ended
-            void rethrow() {
-                if (_error) {
-                    std::rethrow_exception(std::exchange(_error, nullptr));
-                }
-            }
+            SGCL_API void rethrow();
 
         private:
             // The first exception kept, and every lane told to claim no more
-            void _fail() noexcept {
-                if (!_stopped.exchange(true, std::memory_order_acq_rel)) {
-                    _error = std::current_exception();
-                }
-            }
+            SGCL_API void _fail() noexcept;
 
             // A lane's chunks counted off; the last one wakes the caller
             // if it sleeps (this object is the lane's frame's, so it is
@@ -270,27 +193,16 @@ namespace sgcl::async {
             [[maybe_unused]] unsigned char _pad[config::cache_line_size] = {};
             std::atomic<uint64_t> _pending;
             std::atomic<bool> _sleeping = {false};
-            std::exception_ptr _error;
+            sgcl::detail::StoredException _error;   // traced (core/detail/stored_exception.h)
         };
 
         // A lane on the workers: a task of its own, let go of (go)
-        inline task<> parallel_lane(tracked_ptr<ParallelState> state, unsigned lane) {
-            state->lane(lane);
-            co_return;
-        }
+        SGCL_API task<> parallel_lane(tracked_ptr<ParallelState> state, unsigned lane);
 
         // The lanes past the caller's started, lane 1 to lanes - 1; a
         // scheduler that cannot start its workers ends the starting (what
         // was queued runs at its next start, and finds nothing to claim)
-        inline void parallel_start(const tracked_ptr<ParallelState>& state, unsigned lanes) noexcept {
-            for (unsigned lane = 1; lane < lanes; ++lane) {
-                try {
-                    go(parallel_lane(state, lane));
-                } catch (const std::system_error&) {
-                    return;
-                }
-            }
-        }
+        SGCL_API void parallel_start(const tracked_ptr<ParallelState>& state, unsigned lanes) noexcept;
 
         template<class Job>
         SGCL_INLINE_HOT void parallel_run_chunk(void* job, uint64_t chunk, uint64_t first, uint64_t last, unsigned lane) {
@@ -449,6 +361,7 @@ namespace sgcl::async {
     SGCL_INLINE_HOT void parallel_for(T count, F f, const parallel_options& options = {}) noexcept(detail::NothrowParallelBody<F, T>) {
         const uint64_t n = count > 0 ? uint64_t(count) : 0;
         detail::ForJob<T, true, F> job{f, {0, 1}, n};
+        // rules-lint: ok E7: rethrow() gives back only what a chunk's call threw (claim's handler, _fail), and under this noexcept the body throws nothing (DESIGN 1151)
         detail::parallel_run(job, options);
     }
 

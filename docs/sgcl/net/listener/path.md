@@ -3,7 +3,7 @@
 # sgcl::net::listener::path
 
 ```cpp
-string path() const noexcept;
+string path() const;
 ```
 
 Returns the path of a unix listener, the one [unix_domain::listen](../unix_domain/listen.md) was given; empty for
@@ -23,20 +23,20 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
 int main() {
     net::listener l = net::unix_domain::listen("app.sock");
     println("{} {}", l.path(), io::exists("app.sock"));
-    l.close();  // removes the file
+    if (auto done = l.close(); !done) println("{}", done.error().message());  // removes the file
     println("{}", io::exists("app.sock"));
 
     net::listener t = net::tcp::listen("127.0.0.1:0");

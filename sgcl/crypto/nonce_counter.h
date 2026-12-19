@@ -5,13 +5,16 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/aliases.h"
-#include "../core/array.h"
-#include "detail/words.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/array.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/crypto/detail/bytes.h>
 
 #include <cstddef>
 #include <cstdint>
-#include <stdexcept>
 
 // The nonces of one key, never twice the same: a 96-bit counter, each
 // next() the one after the last, big-endian. The safe way to give aes_gcm
@@ -23,7 +26,7 @@
 //
 // Move-only, and the counter moved from is spent: a copy would hand out the
 // same nonces twice, which is the one thing the type is there to prevent.
-namespace sgcl::crypto {
+namespace sgcl::inline v1::crypto {
     class nonce_counter {
     public:
         static constexpr size_t nonce_size = 12;
@@ -59,18 +62,7 @@ namespace sgcl::crypto {
 
         // The next nonce. After 2^96 of them (or on a counter moved from)
         // std::out_of_range: the key must be replaced.
-        array<byte, 12> next() {
-            if (_spent) {
-                throw out_of_range("sgcl::crypto::nonce_counter: every nonce has been used (or the counter was moved from)");
-            }
-            array<byte, 12> n;
-            detail::store_be32(detail::bytes(n.data()), _high);
-            detail::store_be64(detail::bytes(n.data()) + 4, _low);
-            if (++_low == 0 && ++_high == 0) {
-                _spent = true;
-            }
-            return n;
-        }
+        SGCL_API array<byte, 12> next();
 
     private:
         uint32_t _high = 0;
@@ -78,3 +70,12 @@ namespace sgcl::crypto {
         bool _spent = false;
     };
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::crypto::nonce_counter) == 24);
+    static_assert(alignof(sgcl::crypto::nonce_counter) == 8);
+}
+#endif
+// ABI layout end

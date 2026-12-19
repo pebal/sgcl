@@ -3,7 +3,7 @@
 # sgcl::collector::retained
 
 ```cpp
-#include "sgcl/core/collector.h"   // or "sgcl/core.h"
+#include <sgcl/core/collector.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     class collector {
@@ -29,8 +29,8 @@ the objects reachable from it and from nowhere else, itself included, and their 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

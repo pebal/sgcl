@@ -8,8 +8,11 @@ constexpr date(int year, int month, int day) noexcept;            // (2)
 constexpr date(int year, time::month month, int day) noexcept;    // (3)
 constexpr date(std::chrono::year_month_day ymd) noexcept;         // (4)
 constexpr date(std::chrono::sys_days days) noexcept;              // (5)
-explicit date(const string& text);                                // (6)
-explicit date(const string& text, const string& pattern);         // (7)
+explicit date(string_view text);                                  // (6)
+explicit date(string_view text, string_view pattern);             // (7)
+date(std::nullptr_t) = delete;                                    // (8)
+date(std::nullptr_t, string_view) = delete;                       // (9)
+date(string_view, std::nullptr_t) = delete;                       // (10)
 ```
 
 Constructs a date.
@@ -29,6 +32,10 @@ Constructs a date.
    `bad_expected_access<time::error>` with `parse`'s message.
 7. From a literal in a [pattern](../README.md#patterns) of `%` (`date("24.09.2026", "%d.%m.%Y")`): what
    `parse(text, pattern)` reads, or `bad_expected_access<time::error>` with its message.
+
+- (8–10) Deleted: `date(nullptr)` and `date(0)`, with a pattern or without, do not compile, nor do
+  `date("01.02.2026", nullptr)` and `date("01.02.2026", 0)`; a null pointer, which a literal `0` also is, would
+  otherwise reach the view of the text or of the pattern.
 
 A text from outside the program (a setting, the user, a file) is parsed, and its error is a value; a text the
 program itself writes is constructed. The conversions back to `year_month_day` and `sys_days` are explicit
@@ -60,8 +67,8 @@ program itself writes is constructed. The conversions back to `year_month_day` a
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/time.h"
+#include <sgcl/io.h>
+#include <sgcl/time.h>
 #include <chrono>
 
 using namespace sgcl;

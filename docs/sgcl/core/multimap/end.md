@@ -45,8 +45,8 @@ a rehash, by `rehash`, `reserve` or an insertion that grows the table, invalidat
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

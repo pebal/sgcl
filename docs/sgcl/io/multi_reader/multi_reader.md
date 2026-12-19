@@ -3,7 +3,7 @@
 # sgcl::io::multi_reader::multi_reader
 
 ```cpp
-explicit multi_reader(vector<io::reader> readers) noexcept;
+explicit multi_reader(vector<io::reader> readers);
 ```
 
 Constructs a reader of `readers`, one after another, the first one first. The vector is taken by value and moved
@@ -23,12 +23,13 @@ Constant: the vector is moved in.
 
 ## Exceptions
 
-None.
+`std::invalid_argument` when an element of `readers` is an empty reader (default-constructed, or made of an empty
+stream or a null pointer); nothing is made.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

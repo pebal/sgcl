@@ -5,9 +5,11 @@
 //------------------------------------------------------------------------------
 #pragma once
 
+#include <sgcl/core/detail/settings.h>
+
 #include <cstdint>
 
-namespace sgcl::compress {
+namespace sgcl::inline v1::compress {
     // A limit on what a decompression of data in memory makes: data from
     // outside may decompress a thousand times over (a "bomb"), so the
     // functions of the module stop at max_size bytes with errc::too_large.
@@ -24,3 +26,12 @@ namespace sgcl::compress {
         uint64_t max_entries = 1000000;
     };
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::compress::limits) == 24);
+    static_assert(alignof(sgcl::compress::limits) == 8);
+}
+#endif
+// ABI layout end

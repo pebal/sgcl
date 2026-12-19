@@ -11,7 +11,7 @@ offset = float(sys.argv[1])
 s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 s.bind(("127.0.0.1", 0))
 print(s.getsockname()[1], flush=True)
-s.settimeout(10)
+s.settimeout(30)   # a net (RULES, tests under load), not a measure
 data, addr = s.recvfrom(1024)
 recv = time.time() + offset
 

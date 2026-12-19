@@ -2,7 +2,7 @@
 # The codec module against libpng, libjpeg-turbo, libwebp and giflib, and Go,
 # on two images of 2400x2400 (docs/sgcl/codec/benchmarks.md):
 #   sonoma  the system's wallpaper Sonoma.heic (macOS) scaled down: smooth
-#   detail  libjpeg-turbo's testorig (the tests' seed) tiled with mirroring: a photo's detail
+#   detail  the tests' photo (the seed photo.jpg, tools/test_photo.py) tiled with mirroring: a photo's detail
 # Every input made here (bench_codec prep, jpegtran, cwebp, Go's GIF
 # encoder), then five rounds, the sides' order rotated, one case and one
 # side a process; the medians and the smallest and largest of the five.
@@ -31,7 +31,7 @@ BREW=${SGCL_CODEC_LIBS_ROOT:-/opt/homebrew/opt}
 
 mkdir -p $DATA/sonoma $DATA/detail
 sips -s format png -Z 2400 "/System/Library/Desktop Pictures/Sonoma.heic" --out $DATA/sonoma/src.png > /dev/null
-$BIN/codec_go prep-detail $ROOT/tests/codec/fuzz/seeds/jpeg_decode/testorig.jpg $DATA/detail/src.png
+$BIN/codec_go prep-detail $ROOT/tests/codec/fuzz/seeds/jpeg_decode/photo.jpg $DATA/detail/src.png
 for d in sonoma detail; do
     $BIN/bench_codec prep $DATA/$d > /dev/null
     $BREW/jpeg-turbo/bin/jpegtran -progressive -copy none -outfile $DATA/$d/prog.jpg $DATA/$d/base.jpg
@@ -47,7 +47,9 @@ fi
 
 CASES=(png-rgb8 png-rgba8 png-rgb16 png-rgba16 png-paeth-rgb8 png-paeth-rgba8 png-adam7-rgb8 png-enc
        jpeg-base jpeg-prog jpeg-enc jpeg-enc-opt webp-lossy webp-lossless gif gif-enc gif-enc-nodither gif-enc-exact webp-enc webp-enc-lossless
-       tiff-dec tiff-enc tiff-enc-deflate bmp-dec bmp-enc qoi-dec qoi-enc jxl-dec qr-enc meta-read)
+       tiff-dec tiff-enc tiff-enc-deflate bmp-dec bmp-enc qoi-dec qoi-enc jxl-dec qr-enc meta-read hdr-dec hdr-enc float-up float-down
+       exr-zip exr-piz exr-b44 exr-zip-enc exr-piz-enc exr-dwaa exr-dwab exr-dwaa-enc jpeg-enc-prog jpeg-half jpeg-eighth png-palette-enc apng-enc apng-dec
+       barcode-code128 barcode-datamatrix barcode-aztec barcode-pdf417)
 ORDERS=("sgcl c go" "c go sgcl" "go sgcl c" "sgcl go c" "c sgcl go")
 OUT=$(mktemp)
 for round in 1 2 3 4 5; do
@@ -55,11 +57,11 @@ for round in 1 2 3 4 5; do
         for side in ${=ORDERS[$round]}; do
             for c in $CASES; do
                 [ $side = c ] && [ $c = gif-enc ] && continue   # giflib has no dithering
-                [ $side = c ] && case $c in bmp-*|qoi-*) true;; *) false;; esac && continue   # no C library of these here
+                [ $side = c ] && case $c in bmp-*|qoi-*|hdr-*|float-*|exr-*|png-palette-enc|apng-*|barcode-datamatrix) true;; *) false;; esac && continue   # no C library of these here
                 if [ $side = go ]; then
                     [ $c = jpeg-enc-opt ] && continue
                     [ $c = webp-enc ] || [ $c = webp-enc-lossless ] && continue   # Go has no WebP encoder
-                    case $c in tiff-enc|qoi-*|jxl-dec|qr-enc|meta-read) continue;; esac   # Go has no TIFF LZW encoder, no QOI, no JPEG XL, no QR, no EXIF reader
+                    case $c in tiff-enc|qoi-*|jxl-dec|qr-enc|meta-read|hdr-*|float-*|exr-*|jpeg-enc-prog|jpeg-half|jpeg-eighth|apng-*|barcode-*) continue;; esac   # Go has no TIFF LZW encoder, no QOI, no JPEG XL, no QR, no EXIF reader, no HDR, no float pixels
                     line=$($BIN/codec_go $c $DATA/$set)
                 else
                     line=$($BIN/bench_codec $c $side $DATA/$set)

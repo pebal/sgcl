@@ -8,8 +8,8 @@ pty(const pty& other) noexcept;    // (2), implicitly declared
 pty(pty&& other) noexcept;         // (3), implicitly declared
 ```
 
-1. A handle that holds no pseudo-terminal: `!p`. An operation on it is a contract violation (debug builds assert);
-   it is given one by an assignment.
+1. A handle that holds no pseudo-terminal: `!p`. `operator bool` and `==` work on it, and every other operation throws
+   `std::logic_error`; it is given one by an assignment.
 2. A handle of the same pseudo-terminal as `other`: one master, one terminal end, shared.
 3. The same; `other` keeps holding it, a move of the word being a copy.
 
@@ -32,7 +32,7 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -41,7 +41,7 @@ int main() {
     println("{}", static_cast<bool>(none));
     io::pty term = io::open_pty().value();
     io::pty same = term;
-    same.close();
+    if (auto done = same.close(); !done) println("{}", done.error().message());
     println("{} {}", term.is_closed(), same == term);
 }
 ```

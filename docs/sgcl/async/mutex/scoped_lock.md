@@ -17,6 +17,16 @@ does nothing yet; it returns an [operation](../operation/README.md), carried out
 
 Either way the guard holds the mutex locked and unlocks it when it is destroyed.
 
+## How it works
+
+On a thread, `.wait()` is the receive of [lock](lock.md) followed by the guard. A free mutex is one receive of the
+channel's signal through its ring: no waiter, no allocation, no system call. A locked one registers the thread's
+waiter on the channel's list, two managed objects (the waiter and its node in the list) each time it registers, and
+parks the thread until an [unlock](unlock.md) hands it the signal. The guard then costs, beyond `lock`, one store of
+a tracked word and at most one read of a thread-local, and allocates nothing
+([mutex::guard](../mutex-guard/README.md#how-it-works)); a thread that does not need the guard locks with
+`std::lock_guard<sgcl::async::mutex>`.
+
 ## Parameters
 
 None.
@@ -33,15 +43,15 @@ channel's list until an unlock hands the mutex over.
 
 ## Exceptions
 
-The call: none. Carried out: the receive of the channel's signal, not `noexcept` for the reason given on
-[lock](lock.md#exceptions).
+None, by `co_await` and by `.wait()` alike, both declared `noexcept`: the receive of a channel of signals throws
+nothing, as on [lock](lock.md#exceptions), and the guard is made without throwing.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -10,8 +10,13 @@
 // tests of ES256 and RS256 against the verifier the test server uses
 // (~/Programming/oracles/wycheproof, when it is there); the JWK of each
 // kind, PEM both ways, the requests the client signs read back.
-#include "acme_test.h"
-#include "sgcl/net/acme/detail/jws_verify.h"
+#include <tests/net/acme/acme_test.h>
+#include <tests/net/acme/rsa2047_key.h>
+#include <tests/net/tls_server_identities.h>
+#include <src/net/acme/detail/jws_verify.h>
+// the library's own states the test reads (DESIGN 571 point 2: src/, never installed)
+#include <src/net/acme/key_state.h>
+#include <tests/common/text_bytes.h>
 
 #include <cstdlib>
 #include <fstream>
@@ -53,7 +58,7 @@ TEST(AcmeJws, Rfc7515HmacSha256) {
     const char* k = "AyM1SysPpbyDfgZld3umj1qzKObwVMkoqQ-EstJQLr_T-1qS0gZH75aKtMN3Yj0iPS4hcgUuTwjAzZr1Z9CAow";
     std::string input = "eyJ0eXAiOiJKV1QiLA0KICJhbGciOiJIUzI1NiJ9.eyJpc3MiOiJqb2UiLA0KICJleHAiOjEzMDA4MTkzODAsDQogImh0dHA6Ly9leGFtcGxlLmNvbS9pc19yb290Ijp0cnVlfQ";
     auto key = b64d(k);
-    auto tag = crypto::hmac<crypto::sha256>::of(slice<const byte>(reinterpret_cast<const byte*>(input.data()), input.size()), key.as_slice());
+    auto tag = crypto::hmac<crypto::sha256>::of(span<const byte>(reinterpret_cast<const byte*>(input.data()), input.size()), key.as_slice());
     EXPECT_EQ(text(encoding::base64::raw_url.encode(tag)), "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk");
 }
 
@@ -65,7 +70,7 @@ TEST(AcmeJws, Rfc7515EcdsaP256Verified) {
     ASSERT_TRUE(key.has_value());
     std::string input = "eyJhbGciOiJFUzI1NiJ9.eyJpc3MiOiJqb2UiLA0KICJleHAiOjEzMDA4MTkzODAsDQogImh0dHA6Ly9leGFtcGxlLmNvbS9pc19yb290Ijp0cnVlfQ";
     auto sig = b64d("DtEhU3ljbEg8L38VWAfUAqOyKAM6-Xx-F4GawxaepmXFCgfTjDxw5djxLa8ISlSApmWQxfKTUJqPP3-Kg6NU1Q");
-    auto in = slice<const byte>(reinterpret_cast<const byte*>(input.data()), input.size());
+    auto in = span<const byte>(reinterpret_cast<const byte*>(input.data()), input.size());
     EXPECT_TRUE(jd::jws_verify(*key, "ES256", in, sig.as_slice()));
     EXPECT_FALSE(jd::jws_verify(*key, "ES384", in, sig.as_slice()));
     sig[5] ^= byte(1);
@@ -77,7 +82,7 @@ TEST(AcmeJws, Rfc8037Ed25519) {
     auto seed = b64d("nWGxne_9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A");
     auto der = ed25519_pkcs8(seed);
     auto pem = encoding::pem("PRIVATE KEY", der).to_string();
-    auto key = net::acme::account_key::from_pem(slice<const byte>(reinterpret_cast<const byte*>(pem.data()), pem.size()));
+    auto key = net::acme::account_key::from_pem(span<const byte>(reinterpret_cast<const byte*>(pem.data()), pem.size()));
     ASSERT_TRUE(key.has_value()) << text(key.error().message());
     EXPECT_EQ(key->algorithm(), net::acme::key_algorithm::eddsa);
     EXPECT_EQ(text(key->jwk()), R"({"crv":"Ed25519","kty":"OKP","x":"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"})");
@@ -86,9 +91,9 @@ TEST(AcmeJws, Rfc8037Ed25519) {
     string jws = jd::jws(st, encoding::json(), string("Example of Ed25519 signing"));
     auto j = encoding::json::parse(jws);
     ASSERT_TRUE(j.has_value());
-    EXPECT_EQ(text((*j)["protected"].as_string(string())), "eyJhbGciOiJFZERTQSJ9");
-    EXPECT_EQ(text((*j)["payload"].as_string(string())), "RXhhbXBsZSBvZiBFZDI1NTE5IHNpZ25pbmc");
-    EXPECT_EQ(text((*j)["signature"].as_string(string())), "hgyY0il_MGCjP0JzlnLWG1PPOt7-09PGcvMg3AIbQR6dWbhijcNR4ki4iylGjg5BhVsPt9g7sVvpAr_MuM0KAg");
+    EXPECT_EQ(text((*j)["protected"].as_string()), "eyJhbGciOiJFZERTQSJ9");
+    EXPECT_EQ(text((*j)["payload"].as_string()), "RXhhbXBsZSBvZiBFZDI1NTE5IHNpZ25pbmc");
+    EXPECT_EQ(text((*j)["signature"].as_string()), "hgyY0il_MGCjP0JzlnLWG1PPOt7-09PGcvMg3AIbQR6dWbhijcNR4ki4iylGjg5BhVsPt9g7sVvpAr_MuM0KAg");
 }
 
 TEST(AcmeJws, Rfc7638Thumbprint) {
@@ -110,7 +115,7 @@ TEST(AcmeJws, WycheproofSignatures) {
     size_t cases = 0;
     for (const auto& g : (*j)["testGroups"].elements()) {
         const auto& pub = g["public"];
-        std::string alg = text(pub["alg"].as_string(string()));
+        std::string alg = text(pub["alg"].as_string());
         if (alg != "ES256" && alg != "RS256") {
             continue;
         }
@@ -118,8 +123,8 @@ TEST(AcmeJws, WycheproofSignatures) {
         ASSERT_TRUE(key.has_value());
         EXPECT_EQ(std::string(key->alg()), alg);
         for (const auto& t : g["tests"].elements()) {
-            std::string compact = text(t["jws"].as_string(string()));
-            std::string result = text(t["result"].as_string(string()));
+            std::string compact = text(t["jws"].as_string());
+            std::string result = text(t["result"].as_string());
             size_t d1 = compact.find('.'), d2 = compact.rfind('.');
             bool valid = false;
             if (d1 != std::string::npos && d2 != d1) {
@@ -127,13 +132,13 @@ TEST(AcmeJws, WycheproofSignatures) {
                 auto sig = encoding::base64::raw_url.decode(string(compact.substr(d2 + 1)));
                 if (header && sig) {
                     auto h = encoding::json::parse(string(std::string_view(reinterpret_cast<const char*>(header->data()), header->size())));
-                    if (h && h->is_object() && text((*h)["alg"].as_string(string())) == alg && (*h)["crit"].is_null()) {
+                    if (h && h->is_object() && text((*h)["alg"].as_string()) == alg && (*h)["crit"].is_null()) {
                         std::string input = compact.substr(0, d2);
-                        valid = jd::jws_verify(*key, alg, slice<const byte>(reinterpret_cast<const byte*>(input.data()), input.size()), sig->as_slice());
+                        valid = jd::jws_verify(*key, alg, span<const byte>(reinterpret_cast<const byte*>(input.data()), input.size()), sig->as_slice());
                     }
                 }
             }
-            EXPECT_EQ(valid, result == "valid") << "tcId " << t["tcId"].as_int(0) << " " << text(t["comment"].as_string(string()));
+            EXPECT_EQ(valid, result == "valid") << "tcId " << t["tcId"].as_int(0) << " " << text(t["comment"].as_string());
             ++cases;
         }
     }
@@ -163,7 +168,7 @@ TEST(AcmeJws, EveryKindSignsAndVerifies) {
         EXPECT_FALSE(p->jwk.is_null());
         EXPECT_EQ(text(p->payload), R"({"termsOfServiceAgreed":true})");
         string input = p->signing_input();
-        EXPECT_TRUE(jd::jws_verify(*parsed, p->alg.view(), slice<const byte>(reinterpret_cast<const byte*>(input.data()), input.size()), p->signature.as_slice()));
+        EXPECT_TRUE(jd::jws_verify(*parsed, p->alg.as_string_view(), span<const byte>(reinterpret_cast<const byte*>(input.data()), input.size()), p->signature.as_slice()));
         // with a kid, and a POST-as-GET's empty payload
         encoding::json h2 = jd::header(st, string("https://ca.test/acme/acct/1"), string("n2"), string("https://ca.test/acme/order/1"));
         auto p2 = jd::parse_jws(jd::jws(st, h2, string()));
@@ -174,11 +179,95 @@ TEST(AcmeJws, EveryKindSignsAndVerifies) {
         EXPECT_EQ(text(p2->payload_b64), "");
         // PEM both ways: the same key
         auto pem = key.to_pem();
-        auto back = net::acme::account_key::from_pem(pem.as_slice());
+        auto back = net::acme::account_key::from_pem(pem.as_span());
         ASSERT_TRUE(back.has_value());
         EXPECT_TRUE(*back == key);
         EXPECT_EQ(back->algorithm(), alg);
     }
+}
+
+// account_key::from_key (DESIGN 647): a key the program holds, of the four
+// kinds ACME signs with, the same key as its PEM gives (==, the JWK and
+// the thumbprint); RSA under 2048 bits refused as from_pem refuses it; a
+// key moved from is logic_error; a key of another kind does not compile
+namespace {
+    template<class K>
+    constexpr bool acme_takes = requires(const K& k) { net::acme::account_key::from_key(k); };
+}
+
+TEST(AcmeJws, FromAKeyObject) {
+    static_assert(acme_takes<crypto::p256::private_key> && acme_takes<crypto::p384::private_key> && acme_takes<crypto::ed25519::private_key>
+                  && acme_takes<crypto::rsa::private_key>);
+    static_assert(!acme_takes<crypto::p521::private_key> && !acme_takes<crypto::x25519::private_key> && !acme_takes<crypto::ed448::private_key>
+                  && !acme_takes<crypto::mldsa65::private_key> && !acme_takes<int>);
+    auto check = [](const auto& k, net::acme::key_algorithm alg) {
+        auto a = net::acme::account_key::from_key(k);
+        ASSERT_TRUE(a.has_value()) << text(a.error().message());
+        auto b = net::acme::account_key::from_pem(k.to_pem().as_span());
+        ASSERT_TRUE(b.has_value());
+        EXPECT_TRUE(*a == *b);
+        EXPECT_EQ(text(a->jwk()), text(b->jwk()));
+        EXPECT_EQ(text(a->thumbprint()), text(b->thumbprint()));
+        EXPECT_EQ(a->algorithm(), alg);
+    };
+    check(crypto::p256::private_key::generate(), net::acme::key_algorithm::es256);
+    check(crypto::p384::private_key::generate(), net::acme::key_algorithm::es384);
+    check(crypto::ed25519::private_key::generate(), net::acme::key_algorithm::eddsa);
+    check(crypto::rsa::private_key::generate(2048), net::acme::key_algorithm::rs256);
+    // the program's key stays the program's: still usable after
+    auto k = crypto::ed25519::private_key::generate();
+    auto a = net::acme::account_key::from_key(k);
+    ASSERT_TRUE(a.has_value());
+    EXPECT_TRUE(k.public_key().verify(text_bytes("still mine"), k.sign(text_bytes("still mine"))));
+    // RSA under 2048 bits: the 1024-bit key of the TLS tests' identities (OpenSSL's)
+    std::string hex_key;
+    for (const auto& i : tls_identities::all) {
+        if (std::string(i.name) == "rsa1024") {
+            hex_key = i.key;
+        }
+    }
+    ASSERT_FALSE(hex_key.empty());
+    std::vector<byte> der(hex_key.size() / 2);
+    for (size_t i = 0; i < der.size(); ++i) {
+        der[i] = byte(std::stoi(hex_key.substr(2 * i, 2), nullptr, 16));
+    }
+    auto small = crypto::rsa::private_key::from_pkcs8_der(span<const byte>(der.data(), der.size()));
+    ASSERT_TRUE(small.has_value());
+    EXPECT_EQ(small->bits(), 1024u);
+    auto refused = net::acme::account_key::from_key(*small);
+    ASSERT_FALSE(refused.has_value());
+    EXPECT_EQ(refused.error().code(), crypto::errc::unsupported);   // a well-formed key the account does not take (package 1349)
+    EXPECT_EQ(text(refused.error().message()), text(net::acme::account_key::from_pem(small->to_pem().as_span()).error().message()));
+    auto gone = std::move(k);
+    EXPECT_THROW((void)net::acme::account_key::from_key(k), std::logic_error);
+}
+
+// The bound of an RSA account key (RFC 8555 leaves it to the CA; the
+// library's, 2048 bits, as Let's Encrypt's): a key of 2047 bits (made by
+// OpenSSL, tests/net/acme/rsa2047_key.h) refused by both entries with
+// crypto::errc::unsupported and the same message, one of 2048 taken by
+// both (package 1349)
+TEST(AcmeJws, RsaKeysAtTheBound) {
+    const auto under = acme_test::rsa2047_key();
+    ASSERT_EQ(under.bits(), 2047u);
+    auto by_key = net::acme::account_key::from_key(under);
+    auto by_pem = net::acme::account_key::from_pem(under.to_pem().as_span());
+    ASSERT_FALSE(by_key.has_value());
+    ASSERT_FALSE(by_pem.has_value());
+    EXPECT_EQ(by_key.error().code(), crypto::errc::unsupported);
+    EXPECT_EQ(by_pem.error().code(), crypto::errc::unsupported);
+    EXPECT_EQ(text(by_key.error().message()), text(by_pem.error().message()));
+    EXPECT_NE(text(by_key.error().message()).find("an RSA key under 2048 bits"), std::string::npos) << text(by_key.error().message());
+    const auto at = crypto::rsa::private_key::generate(2048);
+    ASSERT_EQ(at.bits(), 2048u);
+    auto key = net::acme::account_key::from_key(at);
+    auto pem = net::acme::account_key::from_pem(at.to_pem().as_span());
+    ASSERT_TRUE(key.has_value()) << text(key.error().message());
+    ASSERT_TRUE(pem.has_value()) << text(pem.error().message());
+    EXPECT_TRUE(*key == *pem);
+    EXPECT_EQ(key->algorithm(), net::acme::key_algorithm::rs256);
+    key->close();
+    pem->close();
 }
 
 TEST(AcmeJws, ExternalAccountBindingMac) {
@@ -193,7 +282,7 @@ TEST(AcmeJws, ExternalAccountBindingMac) {
     EXPECT_TRUE(p->nonce.empty());
     EXPECT_EQ(text(p->payload), text(key.jwk()));
     string input = p->signing_input();
-    auto tag = crypto::hmac<crypto::sha256>::of(slice<const byte>(reinterpret_cast<const byte*>(input.data()), input.size()), mac.as_slice());
+    auto tag = crypto::hmac<crypto::sha256>::of(span<const byte>(reinterpret_cast<const byte*>(input.data()), input.size()), mac.as_slice());
     EXPECT_TRUE(crypto::constant_time::equal(tag, p->signature.as_slice()));
 }
 
@@ -203,9 +292,21 @@ TEST(AcmeJws, KeysThatAreRefused) {
     ASSERT_FALSE(none.has_value());
     auto x = crypto::x25519::private_key::generate();
     auto xpem = x.to_pem();
-    auto x25519 = net::acme::account_key::from_pem(xpem.as_slice());
+    auto x25519 = net::acme::account_key::from_pem(xpem.as_span());
     ASSERT_FALSE(x25519.has_value());
-    EXPECT_EQ(x25519.error().code(), crypto::errc::malformed);
+    EXPECT_EQ(x25519.error().code(), crypto::errc::unsupported);   // well-formed, of a kind the account does not take (package 1349)
+    // keys of a kind from_key does not take either (package 1349: P-521 and
+    // Ed448 were taken, and labelled ES256 and EdDSA): the page's kinds alone
+    // P-256, P-384, Ed25519 and RSA; a well-formed key refused for its kind
+    // is crypto::errc::unsupported, malformed is for text that is no key
+    const auto p521 = crypto::p521::private_key::generate().to_pem();
+    const auto ed448 = crypto::ed448::private_key::generate().to_pem();
+    const auto x448 = crypto::x448::private_key::generate().to_pem();
+    for (const auto* pem : {&p521, &ed448, &x448}) {
+        auto k = net::acme::account_key::from_pem(pem->as_span());
+        ASSERT_FALSE(k.has_value()) << k->jwk().as_string_view();
+        EXPECT_EQ(k.error().code(), crypto::errc::unsupported);
+    }
     // JWKs refused by the verifier
     for (const char* jwk : {R"({"kty":"EC","crv":"P-521","x":"AA","y":"AA"})", R"({"kty":"EC","crv":"P-256","x":"AA","y":"AA"})", R"({"kty":"OKP","crv":"X25519","x":"AA"})",
                             R"({"kty":"RSA","n":"AQAB","e":"AQAB"})", R"({"kty":"oct","k":"AA"})", R"([])", R"({"kty":7})"}) {

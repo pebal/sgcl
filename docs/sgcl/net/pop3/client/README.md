@@ -3,14 +3,17 @@
 # sgcl::net::pop3::client
 
 ```cpp
-#include "sgcl/net/pop3/client.h"   // or "sgcl/net/pop3.h"
+#include <sgcl/net/pop3/client.h>   // or <sgcl/net/pop3.h>
 
 namespace sgcl::net::pop3 {
-    class client;
+    class client {
+    public:
+        struct options;
+    };
 }
 ```
 
-**Requires [rooted](../../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::pop3::client` is a session with a POP3 server: [connect](connect.md) dials, takes TLS as the
 [options](../client-options.md) say and logs in; then the maildrop's messages are [listed](list.md) with their sizes
@@ -19,10 +22,28 @@ removed at [quit](quit.md). Python's `poplib.POP3` in one object, the replies pa
 
 ## Rules
 
-- A handle of one word, as a connection is: a copy is the same session.
+- A handle of one word, as a [connection](../../connection/README.md) is: a copy, or a client moved from, is the same
+  session, and [operator==](operator_cmp.md) compares that identity. A client made by the default constructor holds
+  none (`!c`), nor does a copy of one: `operator bool` and `==` work on it, two of them are equal, and every other
+  operation throws `std::logic_error` at the call, an async form before its task is made.
+- A client takes part in the atomics by its word: an [atomic](../../../core/atomic-handle/README.md) of a client, or an
+  [atomic_ref](../../../core/atomic_ref-handle/README.md) over one, loads, stores, exchanges and compares sessions by
+  identity.
 - One call at a time: a session is a conversation in turn. A batch of [retrieve](retrieve.md) is pipelined when
   the server says PIPELINING, and [list](list.md) sends LIST and UIDL together.
 - After [quit](quit.md) or [close](close.md), or a failure of the connection, every call is `io::errc::closed`.
+- A reply's first line (`+OK`, `-ERR`, a SASL challenge) holds at most 8192 bytes without its CRLF: a longer one is
+  `errc::malformed_response`, `pop3 greeting a reply line too long: malformed POP3 response` for the greeting, and
+  ends the session, whether one read brings it whole or the network cuts it; a line of 8192 bytes is taken however
+  it is cut, between its CR and its LF too. The length is checked after each read: a line whose LF has come is
+  refused past 8192 bytes, one without it past 8193 (the line and its CR), so of a line too long the session holds
+  at most 8193 bytes and what one read brought.
+
+## How it works
+
+Every operation reaches the session through the handle's one word, and its test for an empty handle is one
+comparison of that word with null, on the word the call loads anyway. The throw is a call out of line, which an
+operation on a client that holds a session never makes.
 
 ## Member types
 
@@ -52,16 +73,21 @@ removed at [quit](quit.md). Python's `poplib.POP3` in one object, the replies pa
 | [quit, async_quit](quit.md) | QUIT: the marked messages removed, the session ended |
 | [close](close.md) | the connection closed without QUIT |
 | [operator bool](operator_bool.md) | whether the handle holds a session |
+
+## Non-member functions
+
+| Function | Description |
+|---|---|
 | [operator==](operator_cmp.md) | whether two handles are the same session |
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/imap.h"
-#include "sgcl/net/pop3.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/imap.h>
+#include <sgcl/net/pop3.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

@@ -12,7 +12,7 @@
 // fault, and diff turns the document into the merged value too.
 // Built with libFuzzer (tests/fuzz/run.sh tests/encoding/fuzz/json_patch_fuzz.cpp)
 // or replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/encoding/encoding.h"
+#include <sgcl/encoding/encoding.h>
 
 #include <cstdint>
 #include <cstring>
@@ -30,7 +30,7 @@ namespace {
 }
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
-    if (size > 65536) {
+    if (size > (size_t(1) << 20)) {   // inputs up to 1 MiB (DESIGN 566 point 3: SGCL_FUZZ_MAX_LEN reaches them)
         return 0;
     }
     std::string in(reinterpret_cast<const char*>(data), size);
@@ -58,10 +58,11 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     auto back = doc->patch(json::diff(*doc, merged));
     check(back && *back == merged);
     for (const auto& op : ops->elements()) {
-        if (auto p = op["path"].as_string()) {
-            (void)doc->erase_path(*p);
-            (void)doc->at_path(*p);
-            (void)doc->set_path(*p, op["value"]);
+        if (op["path"].is_string()) {
+            string p = op["path"].as_string();
+            (void)doc->erase_path(p);
+            (void)doc->at_path(p);
+            (void)doc->set_path(p, op["value"]);
         }
     }
     return 0;

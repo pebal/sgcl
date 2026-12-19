@@ -3,7 +3,7 @@
 # sgcl::time::iso_week
 
 ```cpp
-#include "sgcl/time/date.h"   // or "sgcl/time.h"
+#include <sgcl/time/date.h>   // or <sgcl/time.h>
 
 namespace sgcl::time {
     struct iso_week {
@@ -43,8 +43,8 @@ Wednesday in a leap year: 2026 has 53. The two fields are taken apart as Go's tw
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/time.h"
+#include <sgcl/io.h>
+#include <sgcl/time.h>
 #include <type_traits>
 
 using namespace sgcl;

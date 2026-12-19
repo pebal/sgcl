@@ -3,14 +3,16 @@
 # sgcl::net::connection::read_all, async_read_all
 
 ```cpp
-expected<vector<byte>, io::error> read_all() const;                                // (1)
-async::task<expected<vector<byte>, io::error>> async_read_all() const noexcept;    // (2)
+expected<vector<byte>, io::error> read_all() const;                       // (1)
+async::task<expected<vector<byte>, io::error>> async_read_all() const;    // (2)
 ```
 
 Reads everything to the end of the stream, until the peer closes its writing half: Go's `io.ReadAll(c)`. It is
 [io::read_all](../../io/read_all.md) over the connection.
 
-1. On the calling thread.
+1. On the calling thread. Not for a task on a worker, which awaits (2): where the call waits for the socket, a build
+   with assertions says so ([The rules of net](../README.md#the-rules), 2); a call that finds the socket ready waits
+   for nothing and is not asserted.
 2. The same for a task, which holds no worker while it waits.
 
 ## Parameters
@@ -28,9 +30,10 @@ Linear in the bytes read.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task
+  is made.
 - (1) `std::system_error` when a read has to wait and the thread of the reactor, or of the timers, which its first
   use starts, cannot be made.
-- (2) None.
 
 ## Notes
 
@@ -41,9 +44,9 @@ connection bounds the bytes.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

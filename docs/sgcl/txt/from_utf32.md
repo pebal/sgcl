@@ -3,10 +3,10 @@
 # sgcl::txt::from_utf32
 
 ```cpp
-#include "sgcl/txt/encoding.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/encoding.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
-    string from_utf32(const slice<const char32_t>& points);
+    string from_utf32(span<const char32_t> points);
 }
 ```
 
@@ -33,8 +33,8 @@ Linear in the number of code points: the widths summed, then the text written on
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

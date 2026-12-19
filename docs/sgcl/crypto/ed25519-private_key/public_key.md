@@ -28,9 +28,9 @@ Constant.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -40,7 +40,8 @@ int main() {
         encoding::hex::decode("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"));
     crypto::ed25519::public_key published = key->public_key();
     println("{}", encoding::hex::encode(published.bytes()));
-    println("{}", published.verify("a message", key->sign("a message")));
+    println("{}", published.verify(string("a message").as_span(),
+                                   key->sign(string("a message").as_span())));
 }
 ```
 

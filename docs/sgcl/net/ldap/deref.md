@@ -3,7 +3,7 @@
 # sgcl::net::ldap::deref
 
 ```cpp
-#include "sgcl/net/ldap/types.h"   // or "sgcl/net/ldap.h"
+#include <sgcl/net/ldap/types.h>   // or <sgcl/net/ldap.h>
 
 namespace sgcl::net::ldap {
     enum class deref : uint8_t { never = 0, searching = 1, finding = 2, always = 3 };
@@ -22,8 +22,8 @@ When a [search](client/search.md) follows an alias entry to the entry it names (
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/ldap.h"
+#include <sgcl/io.h>
+#include <sgcl/net/ldap.h>
 
 using namespace sgcl;
 

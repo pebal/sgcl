@@ -5,10 +5,19 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "rooted.h"
-#include "variant.h"
+#include <sgcl/core/detail/api.h>   // SGCL_TYPE_VISIBLE
+#include <sgcl/core/detail/stored_exception.h>   // detail::StoredException, the store of an exception in managed memory
+
+#include <sgcl/core/box_ptr.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/make_tracked.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/core/variant.h>
 
 #include <atomic>
+#include <cassert>
+#include <concepts>
+#include <cstddef>
 #include <exception>
 #include <functional>
 #include <initializer_list>
@@ -16,7 +25,7 @@
 #include <type_traits>
 #include <utility>
 
-namespace sgcl {
+namespace sgcl::inline v1 {
     template<class E>
     class unexpected;
 
@@ -35,6 +44,13 @@ namespace sgcl {
 
         template<class T, class E>
         struct IsExpected<expected<T, E>> : std::true_type {};
+
+        // Whether == of the two is there and answers as a bool: what the
+        // comparisons of expected and unexpected ask of the values and the
+        // errors, so that a requires-expression over them answers false
+        // where it is not (DESIGN 1650)
+        template<class A, class B>
+        concept ExpectedComparable = requires(const A& a, const B& b) { { a == b } -> std::convertible_to<bool>; };
     }
 
     // The error of an expected, as std::unexpected: the wrapper that tells
@@ -80,6 +96,7 @@ namespace sgcl {
         }
 
         template<class E2>
+        requires detail::ExpectedComparable<E, E2>
         SGCL_INLINE_HOT friend bool operator==(const unexpected& x, const unexpected<E2>& y) noexcept(noexcept(bool(x.error() == y.error()))) {
             return x.error() == y.error();
         }
@@ -102,15 +119,34 @@ namespace sgcl {
 
     inline constexpr unexpect_t unexpect{};
 
+    // Of default type visibility (detail/api.h: SGCL_TYPE_VISIBLE), as every
+    // error type E of the library: one thrown in the shared library, built
+    // with hidden visibility, is caught by a program's catch by type only
+    // when the template and E both have it (a hidden type has a typeinfo of
+    // its own in each image; DESIGN 580, ctest shared_exceptions)
     template<class E>
     class bad_expected_access;
 
+    namespace detail {
+        template<class E>
+        struct StoredExpectedError;   // below: a bad_expected_access<E> kept in managed memory (detail/stored_exception.h)
+    }
+
     template<>
-    class bad_expected_access<void>
+    class SGCL_TYPE_VISIBLE bad_expected_access<void>
     : public std::exception {
     public:
         const char* what() const noexcept override {
             return "bad access to sgcl::expected without a value";
+        }
+
+    private:
+        friend class detail::StoredException;
+
+        // The error as a traced object, for detail::StoredException: none
+        // here, bad_expected_access<E>'s own
+        virtual tracked_ptr<detail::StoredError> _stored() const noexcept {
+            return nullptr;
         }
 
     protected:
@@ -122,20 +158,32 @@ namespace sgcl {
         ~bad_expected_access() = default;
     };
 
-    // The error the exception carries is a rooted value (rooted.h): an
-    // exception object is unmanaged memory (the runtime allocates it), so
-    // an error holding a tracked pointer (a string, a tracked_ptr) could
-    // not lie in it directly; rooted keeps it in a managed object of its
-    // own, alive for as long as the exception exists, through the copies
-    // the runtime makes of it. One managed allocation per throw: the
-    // error's message, a managed string, is made when what() asks for it
-    // (an uncaught exception, a log), not at every throw.
+    namespace detail {
+        // The tag of bad_expected_access's constructor that shares an error
+        // made before (detail::StoredExpectedError: a stored error thrown
+        // again, fix-x X1)
+        struct ShareError {
+            explicit ShareError() = default;
+        };
+    }
+
+    // The error the exception carries is a managed object of its own, held
+    // by a box_ptr (box_ptr.h): an exception object is unmanaged memory
+    // (the runtime allocates it), so an error holding a tracked pointer (a
+    // string, a tracked_ptr) could not lie in it directly; the box_ptr
+    // holds it there through a root, and traced where the exception is
+    // copied into memory the collector reads (a catch parameter in a
+    // coroutine's frame). The copies the runtime makes of the exception
+    // share the error: a copy is a pointer's, cheap and noexcept, and E is
+    // never copied. One managed allocation per throw: the error's message,
+    // a managed string, is made when what() asks for it (an uncaught
+    // exception, a log), not at every throw.
     template<class E>
-    class bad_expected_access
+    class SGCL_TYPE_VISIBLE bad_expected_access
     : public bad_expected_access<void> {
     public:
         explicit bad_expected_access(E e) noexcept(std::is_nothrow_move_constructible_v<E>)
-        : _error(std::move(e)) {
+        : _error(make_tracked<E>(std::move(e))) {
         }
 
         // The text is the exception's own: a copy asks for it again
@@ -204,9 +252,46 @@ namespace sgcl {
         SGCL_INLINE_HOT E&& error() && noexcept { return std::move(*_error); }
 
     private:
-        rooted<E> _error;
+        template<class> friend struct detail::StoredExpectedError;
+
+        // The error of a stored exception thrown again (detail::
+        // StoredException): the same object, shared; the library's alone
+        // (RULES 4: a constructor from a detail tag is private)
+        SGCL_INLINE_HOT bad_expected_access(detail::ShareError, const tracked_ptr<E>& error) noexcept
+        : _error(error) {
+            assert(error && "a bad_expected_access always carries an error");
+        }
+
+        // Kept traced only as itself: a program's class derived from it
+        // comes back as itself only kept whole (an exception_ptr), and a
+        // moved-from one holds no error to share
+        tracked_ptr<detail::StoredError> _stored() const noexcept final {
+            if (typeid(*this) != typeid(bad_expected_access) || !_error.get()) {
+                return nullptr;
+            }
+            return make_tracked<detail::StoredExpectedError<E>>(_error.ptr());
+        }
+
+        box_ptr<E> _error;   // the error, shared by the copies (null once moved from)
         mutable std::atomic<std::string*> _what = {nullptr};
     };
+
+    namespace detail {
+        // A bad_expected_access<E> kept: its error traced, thrown again as
+        // a new exception that roots the same object while it is in flight
+        template<class E>
+        struct StoredExpectedError final : StoredError {
+            explicit StoredExpectedError(tracked_ptr<E> e) noexcept
+            : error(std::move(e)) {
+            }
+
+            std::exception_ptr get() const noexcept override {
+                return std::make_exception_ptr(bad_expected_access<E>(ShareError(), error));
+            }
+
+            tracked_ptr<E> error;
+        };
+    }
 
     // An expected with the interface of std::expected, safe to hold a
     // tracked pointer as its value or its error: std::expected keeps the
@@ -259,6 +344,10 @@ namespace sgcl {
 
         expected(const expected&) = default;
         expected(expected&&) = default;
+        // inline by decision: the implicit one was a call per result once
+        // the caller grew (io.buf: ~expected<size_t, io::error> out of line
+        // in the benchmark's loop, +11%)
+        SGCL_INLINE_HOT ~expected() = default;
 
         template<class U, class G>
         requires std::is_constructible_v<T, const U&> && std::is_constructible_v<E, const G&> && (!converts_from_other<U, G>)
@@ -557,7 +646,7 @@ namespace sgcl {
         template<class F> SGCL_INLINE_HOT auto transform_error(F&& f) const&& noexcept(noexcept(_transform_error(std::move(*this), std::forward<F>(f)))) { return _transform_error(std::move(*this), std::forward<F>(f)); }
 
         template<class T2, class E2>
-        requires (!std::is_void_v<T2>)
+        requires (!std::is_void_v<T2>) && detail::ExpectedComparable<T, T2> && detail::ExpectedComparable<E, E2>
         SGCL_INLINE_HOT friend bool operator==(const expected& x, const expected<T2, E2>& y) noexcept(noexcept(bool(std::declval<const T&>() == std::declval<const T2&>())) && noexcept(bool(x.error() == y.error()))) {
             if (x.has_value() != y.has_value()) {
                 return false;
@@ -572,6 +661,7 @@ namespace sgcl {
         }
 
         template<class E2>
+        requires detail::ExpectedComparable<E, E2>
         SGCL_INLINE_HOT friend bool operator==(const expected& x, const unexpected<E2>& e) noexcept(noexcept(bool(x.error() == e.error()))) {
             return !x.has_value() && x.error() == e.error();
         }
@@ -695,6 +785,10 @@ namespace sgcl {
 
         expected(const expected&) = default;
         expected(expected&&) = default;
+        // inline by decision: the implicit one was a call per result once
+        // the caller grew (io.buf: ~expected<size_t, io::error> out of line
+        // in the benchmark's loop, +11%)
+        SGCL_INLINE_HOT ~expected() = default;
 
         template<class U, class G>
         requires std::is_void_v<U> && std::is_constructible_v<E, const G&>
@@ -871,7 +965,7 @@ namespace sgcl {
         template<class F> SGCL_INLINE_HOT auto transform_error(F&& f) const&& noexcept(noexcept(_transform_error(std::move(*this), std::forward<F>(f)))) { return _transform_error(std::move(*this), std::forward<F>(f)); }
 
         template<class T2, class E2>
-        requires std::is_void_v<T2>
+        requires std::is_void_v<T2> && detail::ExpectedComparable<E, E2>
         SGCL_INLINE_HOT friend bool operator==(const expected& x, const expected<T2, E2>& y) noexcept(noexcept(bool(x.error() == y.error()))) {
             if (x.has_value() != y.has_value()) {
                 return false;
@@ -880,6 +974,7 @@ namespace sgcl {
         }
 
         template<class E2>
+        requires detail::ExpectedComparable<E, E2>
         SGCL_INLINE_HOT friend bool operator==(const expected& x, const unexpected<E2>& e) noexcept(noexcept(bool(x.error() == e.error()))) {
             return !x.has_value() && x.error() == e.error();
         }

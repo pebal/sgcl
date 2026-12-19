@@ -3,10 +3,14 @@
 # sgcl::compress::zlib
 
 ```cpp
-#include "sgcl/compress/zlib.h"   // or "sgcl/compress.h"
+#include <sgcl/compress/zlib.h>   // or <sgcl/compress.h>
 
 namespace sgcl::compress {
-    class zlib;
+    class zlib
+    : public mixin::compressor<zlib> {
+    public:
+        using families = sgcl::families<family::compressor>;
+    };
 }
 ```
 
@@ -51,12 +55,22 @@ read the header, so that a program with several dictionaries picks the right one
 | [decompress](decompress.md) | the whole of the data decompressed, checked against the limits (static) |
 | [dictionary_id](dictionary_id.md) | the Adler-32 of the dictionary a stream in memory was made with (static) |
 
+#### From compress::mixin::compressor
+
+The form of compress for any text, the same in every compressor of the module
+([mixin::compressor](../mixin/compressor/README.md)), the provider of the family the class declares,
+[family::compressor](../family/compressor.md).
+
+| Function | Description |
+|---|---|
+| [compress](../mixin/compressor/compress.md) | a text compressed, taken as a `string_view` (a string or a piece of one, a `std::string`, a literal), with the options or without (static) |
+
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/hash.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/hash.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -85,4 +99,5 @@ true
 
 - [flate](../flate/README.md): DEFLATE alone; [gzip](../gzip/README.md): DEFLATE with a header and a CRC-32
 - [hash::adler32](../../hash/README.md): the checksum
+- [family::compressor](../family/compressor.md): the family it declares
 - [sgcl::compress](../README.md)

@@ -3,14 +3,14 @@
 # sgcl::net::http::basic_auth
 
 ```cpp
-#include "sgcl/net/http/auth.h"   // or "sgcl/net/http.h"
+#include <sgcl/net/http/auth.h>   // or <sgcl/net/http.h>
 
 namespace sgcl::net::http {
     class basic_auth;
 }
 ```
 
-**Requires [rooted](../../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../../core/box/README.md) outside a stack or a managed object.**
 
 Basic authentication of a server (RFC 7617), a [middleware](../middleware.md): a request whose
 `Authorization: Basic` the program's verify takes goes on to the handler, its user the request's
@@ -24,6 +24,12 @@ charset="UTF-8"`, which makes a browser ask for a name and a password. Go's stan
   [digest_auth](../digest_auth/README.md).
 - verify runs on the worker, as a plain handler would; a slow hash of the password (bcrypt, Argon2) is the program's
   to call there. A comparison of its own is best made in constant time (`crypto::constant_time::equal`).
+- verify reads the password as a `string_view` of the decoded bytes, which the server holds in a
+  [crypto::secret_text](../../../crypto/secret_text/README.md) for the time of the call and zeroes as it answers: a
+  function that keeps the password past the call copies it, `crypto::secret_text(password)`. A function written
+  `(const string& user, const string& password)` does not compile, since a `string` is made of a view only
+  explicitly; it would make a managed copy of the password on every call, which nobody zeroes: the `string_view`
+  form is the one to write.
 - A handle of one word: copies share the realm and the function.
 
 ## Member functions
@@ -36,14 +42,14 @@ charset="UTF-8"`, which makes a browser ask for a name and a password. Go's stan
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 
 int main() {
     net::http::server srv;
-    srv.use(net::http::basic_auth("admin", [](const string& user, const string& password) {
+    srv.use(net::http::basic_auth("admin", [](const string& user, string_view password) {
         return user == "ann" && password == "open sesame";
     }));
     srv.route("GET /panel", [](net::http::request req, net::http::response_writer w) {

@@ -42,8 +42,8 @@ always-inline, so that no frame of its own lies between the caller and the stack
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <algorithm>
 
 using namespace sgcl;

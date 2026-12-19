@@ -26,6 +26,11 @@ make() {
     printf '    {"%s", "%s", "%s"},\n' "$name" "$(xxd -p "$dir/$name.key.der" | tr -d '\n')" "$(xxd -p "$dir/$name.cert.der" | tr -d '\n')"
 }
 cat <<'EOF'
+//------------------------------------------------------------------------------
+// SGCL: a C++20 application platform
+// Copyright (c) 2022-2026 Sebastian Nibisz
+// SPDX-License-Identifier: Apache-2.0
+//------------------------------------------------------------------------------
 // Made by tools/tls_server_identities.sh (OpenSSL 3): do not edit.
 #pragma once
 

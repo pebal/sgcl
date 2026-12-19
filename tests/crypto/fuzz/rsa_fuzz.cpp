@@ -32,7 +32,7 @@
 //
 // sgcl_rsa_fuzz_seeds(dir), called from a main of one line linked with this
 // file instead of the driver, writes a valid input of each kind into dir.
-#include "sgcl/crypto/crypto.h"
+#include <sgcl/crypto/crypto.h>
 
 #include <openssl/bn.h>
 #include <openssl/core_names.h>
@@ -53,12 +53,12 @@ namespace {
     using bytes_t = std::vector<unsigned char>;
     using crypto::hash_id;
 
-    slice<const byte> view(const uint8_t* p, size_t n) {
-        return slice<const byte>(reinterpret_cast<const byte*>(p), n);
+    span<const byte> view(const uint8_t* p, size_t n) {
+        return span<const byte>(reinterpret_cast<const byte*>(p), n);
     }
 
     inline bytes_t to_bytes(const crypto::secret_bytes& s) {
-        auto v = s.as_slice();
+        auto v = s.as_span();
         return bytes_t(reinterpret_cast<const unsigned char*>(v.data()), reinterpret_cast<const unsigned char*>(v.data()) + v.size());
     }
 
@@ -181,7 +181,7 @@ namespace {
         EVP_PKEY* o = d2i_AutoPrivateKey(nullptr, &q, long(n));
         check(o != nullptr, "from_pkcs8_der took what OpenSSL refuses");
         EVP_PKEY_free(o);
-        auto again = crypto::rsa::private_key::from_pkcs8_der(k->to_pkcs8_der().as_slice());
+        auto again = crypto::rsa::private_key::from_pkcs8_der(k->to_pkcs8_der().as_span());
         check(again.has_value() && to_bytes(again->to_pkcs1_der()) == to_bytes(k->to_pkcs1_der()), "a PKCS#8 key does not read back");
     }
 

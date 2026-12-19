@@ -29,9 +29,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -40,8 +40,8 @@ int main() {
         "0360fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb6"));
     auto point = key->bytes();
     println("{} bytes", point.size());
-    println("X {}", encoding::hex::encode(point.as_slice(1, 32)));
-    println("Y {}", encoding::hex::encode(point.as_slice(33, 32)));
+    println("X {}", encoding::hex::encode(point.as_span().subspan(1, 32)));
+    println("Y {}", encoding::hex::encode(point.as_span().subspan(33, 32)));
 }
 ```
 

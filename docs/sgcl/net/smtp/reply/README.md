@@ -3,7 +3,7 @@
 # sgcl::net::smtp::reply
 
 ```cpp
-#include "sgcl/net/smtp/envelope.h"   // or "sgcl/net/smtp.h"
+#include <sgcl/net/smtp/envelope.h>   // or <sgcl/net/smtp.h>
 
 namespace sgcl::net::smtp {
     struct reply {
@@ -14,7 +14,7 @@ namespace sgcl::net::smtp {
 }
 ```
 
-**Requires [rooted](../../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::smtp::reply` is a reply of an SMTP server (RFC 5321 §4.2): the three digits, the enhanced status code
 of RFC 3463 (`"5.1.1"`) when the server gives one, the text of its lines without the codes, joined by `"\n"`. What
@@ -46,11 +46,11 @@ the server's own acceptance.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
-#include "sgcl/net/smtp.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
+#include <sgcl/net/smtp.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

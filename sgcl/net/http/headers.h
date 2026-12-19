@@ -5,19 +5,27 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../../core/aliases.h"
-#include "../../core/slice.h"
-#include "../../core/string.h"
-#include "../../core/vector.h"
-#include "../../time/datetime.h"
-#include "../../time/layout.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
 
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/family.h>
+#include <sgcl/net/family.h>
+#include <sgcl/net/mixin/field_map.h>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/string.h>
+#include <sgcl/core/vector.h>
+#include <sgcl/time/datetime.h>
+#include <sgcl/time/layout.h>
+
+#include <cstddef>
 #include <cstdint>
 #include <iterator>
 #include <string>
 #include <string_view>
+#include <utility>
 
-namespace sgcl::net::http {
+namespace sgcl::inline v1::net::http {
     namespace detail {
         using namespace sgcl::detail;
 
@@ -36,7 +44,7 @@ namespace sgcl::net::http {
             }
         }
 
-        inline constexpr bool is_token(std::string_view s) noexcept {
+        inline constexpr bool is_token(string_view s) noexcept {
             if (s.empty()) {
                 return false;
             }
@@ -52,7 +60,7 @@ namespace sgcl::net::http {
             return c >= 'A' && c <= 'Z' ? char(c + 32) : c;
         }
 
-        inline constexpr bool iequal(std::string_view a, std::string_view b) noexcept {
+        inline constexpr bool iequal(string_view a, string_view b) noexcept {
             if (a.size() != b.size()) {
                 return false;
             }
@@ -65,7 +73,7 @@ namespace sgcl::net::http {
         }
 
         // OWS (SP and HTAB) off both ends
-        inline constexpr std::string_view trim_ows(std::string_view s) noexcept {
+        inline constexpr string_view trim_ows(string_view s) noexcept {
             while (!s.empty() && (s.front() == ' ' || s.front() == '\t')) {
                 s.remove_prefix(1);
             }
@@ -86,20 +94,7 @@ namespace sgcl::net::http {
         // The name and the value as a program gave them, the bytes that
         // are not printable shown as \xHH: a message naming a field must
         // not carry the line break that made it wrong into a log
-        inline std::string printable(std::string_view s) noexcept {
-            std::string out;
-            for (unsigned char c : s) {
-                if (c >= 0x20 && c < 0x7F) {
-                    out += char(c);
-                } else {
-                    static const char digits[] = "0123456789ABCDEF";
-                    out += "\\x";
-                    out += digits[c >> 4];
-                    out += digits[c & 15];
-                }
-            }
-            return out;
-        }
+        SGCL_API std::string printable(string_view s) noexcept;
 
         struct HeadersAccess;
     }
@@ -124,69 +119,29 @@ namespace sgcl::net::http {
     // named) before a byte is sent, and a handler's response a 500 (see
     // response_writer), since values often come from users and neither a
     // split message nor an exception in the path of a request will do.
-    class headers {
+    class headers
+    : public net::mixin::field_map<headers> {
     public:
+        using families = sgcl::families<net::family::field_map>;
+
         headers() noexcept = default;
 
         // The first value of the name, or "" when there is none (contains()
-        // tells the two apart)
-        string get(const string& name) const noexcept {
-            for (auto& f : _fields) {
-                if (detail::iequal(f.first.view(), name.view())) {
-                    return string(f.second);
-                }
-            }
-            return string();
-        }
+        // tells the two apart). The lookups read the name where it lies, a
+        // view (DESIGN 973): a literal, a string, a piece of one, a
+        // std::string; what keeps a name (set, add) takes the string
+        SGCL_API string get(string_view name) const noexcept;
 
         // Every value of the name, in their order (Set-Cookie)
-        vector<string> get_all(const string& name) const noexcept {
-            vector<string> out;
-            for (auto& f : _fields) {
-                if (detail::iequal(f.first.view(), name.view())) {
-                    out.push_back(string(f.second));
-                }
-            }
-            return out;
-        }
+        SGCL_API vector<string> get_all(string_view name) const noexcept;
 
-        bool contains(const string& name) const noexcept {
-            for (auto& f : _fields) {
-                if (detail::iequal(f.first.view(), name.view())) {
-                    return true;
-                }
-            }
-            return false;
-        }
+        SGCL_API bool contains(string_view name) const noexcept;
 
         // The value in the place of the first field of the name, the
         // others of the name gone; a field at the end when there was none
         // (in place: the fields kept moved down over the ones dropped, no
         // list made)
-        headers& set(const string& name, const string& value) noexcept {
-            const string& v = value;
-            bool found = false;
-            size_t kept = 0;
-            for (size_t i = 0; i < _fields.size(); ++i) {
-                if (detail::iequal(_fields[i].first.view(), name.view())) {
-                    if (found) {
-                        continue;
-                    }
-                    found = true;
-                    _fields[i].second = v.as_slice();
-                }
-                if (kept != i) {
-                    _fields[kept] = _fields[i];
-                }
-                ++kept;
-            }
-            if (found) {
-                _fields.resize(kept);
-            } else {
-                _push(Field(name.as_slice(), v.as_slice()));
-            }
-            return *this;
-        }
+        SGCL_API headers& set(const string& name, const string& value) noexcept;
 
         // A field at the end
         SGCL_INLINE_HOT headers& add(const string& name, const string& value) noexcept {
@@ -195,49 +150,22 @@ namespace sgcl::net::http {
         }
 
         // Every field of the name
-        headers& erase(const string& name) noexcept {
-            size_t kept = 0;
-            for (size_t i = 0; i < _fields.size(); ++i) {
-                if (detail::iequal(_fields[i].first.view(), name.view())) {
-                    continue;
-                }
-                if (kept != i) {
-                    _fields[kept] = _fields[i];
-                }
-                ++kept;
-            }
-            _fields.resize(kept);
-            return *this;
-        }
+        SGCL_API headers& erase(string_view name) noexcept;
 
         // The first value of the name as a date of HTTP (RFC 9110 §5.6.7:
         // IMF-fixdate, and the obsolete RFC 850 and asctime forms a
         // recipient must take), in UTC; nullopt when there is none or it is
         // not a date (Last-Modified, If-Modified-Since, Expires, Date)
-        optional<time::datetime> date(const string& name) const noexcept {
-            for (auto& f : _fields) {
-                if (detail::iequal(f.first.view(), name.view())) {
-                    auto t = time::datetime::parse(string(f.second), time::http);
-                    if (!t) {
-                        return nullopt;
-                    }
-                    return *t;
-                }
-            }
-            return nullopt;
-        }
+        SGCL_API optional<time::datetime> date(string_view name) const noexcept;
 
         // The instant as IMF-fixdate, always GMT: "Sun, 06 Nov 1994 08:49:37 GMT"
         SGCL_INLINE_HOT headers& set_date(const string& name, const time::datetime& t) noexcept {
             return set(name, t.format(time::http));
         }
 
+        // empty(): mixin::field_map
         SGCL_INLINE_HOT size_t size() const noexcept {
             return _fields.size();
-        }
-
-        SGCL_INLINE_HOT bool empty() const noexcept {
-            return _fields.empty();
         }
 
         // The fields in their order, each a pair<string, string> made as
@@ -271,7 +199,7 @@ namespace sgcl::net::http {
 
         private:
             friend class headers;
-            using Base = const pair<slice<const char>, slice<const char>>*;
+            using Base = const pair<string_slice, string_slice>*;
 
             SGCL_INLINE_HOT explicit iterator(Base at) noexcept
             : _at(at) {
@@ -290,7 +218,7 @@ namespace sgcl::net::http {
 
     private:
         friend struct detail::HeadersAccess;
-        using Field = pair<slice<const char>, slice<const char>>;
+        using Field = pair<string_slice, string_slice>;
 
         // A field appended: room for eight at the first (a response's
         // fields, set one at a time, grew by 1, 2, 4, 8)
@@ -307,7 +235,7 @@ namespace sgcl::net::http {
     namespace detail {
         // What the library reads a head by without making a string a field
         struct HeadersAccess {
-            using Field = pair<slice<const char>, slice<const char>>;
+            using Field = pair<string_slice, string_slice>;
 
             SGCL_INLINE_HOT static vector<Field>& fields(headers& h) noexcept {
                 return h._fields;
@@ -318,48 +246,16 @@ namespace sgcl::net::http {
             }
 
             // The first value of the name as a view (valid while h is)
-            static optional<std::string_view> find(const headers& h, std::string_view name) noexcept {
-                for (auto& f : h._fields) {
-                    if (iequal(f.first.view(), name)) {
-                        return f.second.view();
-                    }
-                }
-                return nullopt;
-            }
+            SGCL_API static optional<string_view> find(const headers& h, string_view name) noexcept;
 
-            static size_t count(const headers& h, std::string_view name) noexcept {
-                size_t n = 0;
-                for (auto& f : h._fields) {
-                    n += iequal(f.first.view(), name) ? 1 : 0;
-                }
-                return n;
-            }
+            SGCL_API static size_t count(const headers& h, string_view name) noexcept;
 
             // Whether a list-valued field (Connection, Transfer-Encoding)
             // holds the token, in any of its fields, ASCII case aside
-            static bool has_token(const headers& h, std::string_view name, std::string_view token) noexcept {
-                for (auto& f : h._fields) {
-                    if (!iequal(f.first.view(), name)) {
-                        continue;
-                    }
-                    std::string_view v = f.second.view();
-                    while (!v.empty()) {
-                        auto comma = v.find(',');
-                        auto item = trim_ows(v.substr(0, comma));
-                        if (iequal(item, token)) {
-                            return true;
-                        }
-                        if (comma == std::string_view::npos) {
-                            break;
-                        }
-                        v.remove_prefix(comma + 1);
-                    }
-                }
-                return false;
-            }
+            SGCL_API static bool has_token(const headers& h, string_view name, string_view token) noexcept;
 
             // A field the library itself adds, its name trusted
-            SGCL_INLINE_HOT static void add(headers& h, const slice<const char>& name, const slice<const char>& value) noexcept {
+            SGCL_INLINE_HOT static void add(headers& h, const string_slice& name, const string_slice& value) noexcept {
                 h._fields.push_back(Field(name, value));
             }
         };
@@ -367,18 +263,22 @@ namespace sgcl::net::http {
         // What makes the fields unfit to be written, "invalid header name:
         // Bad Name" or "invalid header value: X-Foo"; nullopt when every
         // name is a token and no value holds a byte a field may not
-        inline optional<string> invalid_field(const headers& h) {
-            for (auto& f : HeadersAccess::fields(h)) {
-                if (!is_token(f.first.view())) {
-                    return string("invalid header name: " + printable(f.first.view()));
-                }
-                for (unsigned char c : f.second.view()) {
-                    if (!field_value_char(c)) {
-                        return string("invalid header value: " + printable(f.first.view()));
-                    }
-                }
-            }
-            return nullopt;
-        }
+        SGCL_API optional<string> invalid_field(const headers& h);
+
+        // Vary naming the field (a token), added unless a Vary field names
+        // it already or is "*" (RFC 9110 §12.5.5): a handler's own Vary, or
+        // another middleware's, is not repeated
+        SGCL_API void add_vary(headers& h, string_view name) noexcept;
     }
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::net::http::headers) == 24);
+    static_assert(alignof(sgcl::net::http::headers) == 8);
+    static_assert(sizeof(sgcl::net::http::headers::iterator) == 8);
+    static_assert(alignof(sgcl::net::http::headers::iterator) == 8);
+}
+#endif
+// ABI layout end

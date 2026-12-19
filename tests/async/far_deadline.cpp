@@ -6,7 +6,8 @@
 // A span too long for the clock: now() + duration::max() saturates at
 // time_point::max(), which the timers never fire, where the point used to
 // overflow into the past and fire at once. Go's when() cuts the same way.
-#include "tests/types.h"
+#include <tests/types.h>
+#include <src/async/timer_state.h>   // timers_instance().shard_sizes()
 
 using namespace sgcl::async;
 

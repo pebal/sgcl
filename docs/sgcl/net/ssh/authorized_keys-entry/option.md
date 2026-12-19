@@ -6,7 +6,9 @@
 string option(std::string_view name) const noexcept;
 ```
 
-The value of the option `name`: its text without the quotes, empty for an option without a value or one the line does not have ([has](has.md) tells them apart).
+The value of the option `name`: its text without the quotes, empty for an option without a value or one the line does
+not have ([has](has.md) tells them apart). The name is read without case, as sshd reads it; of two options of the
+name, the first.
 
 ## Parameters
 
@@ -29,8 +31,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/ssh.h"
+#include <sgcl/io.h>
+#include <sgcl/net/ssh.h>
 
 using namespace sgcl;
 

@@ -10,11 +10,12 @@
 // would return a 'B'. Ten thousand rounds; run under the thread sanitizer
 // as well. As net's sockets (net/race.cpp), the file holds its descriptor
 // for every operation, and the last one out makes the ::close.
-#include "tests/types.h"
+#include <tests/types.h>
 
 using namespace sgcl::async;
 
 #include <atomic>
+#include <chrono>
 #include <thread>
 #include <unistd.h>
 #include <vector>
@@ -26,9 +27,9 @@ namespace {
     };
 
     task<> read_until_closed(io::file f, Round* round) {
-        byte b[1];
+        vector<byte> b(1);   // an async read keeps its buffer: a managed one
         for (;;) {
-            auto r = co_await f.async_read(b);
+            auto r = co_await f.async_read(b.as_slice());
             if (!r || *r == 0) {
                 co_return;
             }
@@ -62,6 +63,17 @@ TEST(IoRace_Tests, CloseAgainstAReadInProgress) {
         fill(w.fd(), 'A', 512);   // enough for the reader to be inside its loop when the close comes
         Round round;
         auto reader = spawn(read_until_closed(r, &round));
+        // every second round, the close waits for the reader's first byte:
+        // a task spawned may not have run at all within the yields below
+        // (under TSan the close came first in every one of 10 000 rounds),
+        // and the race of a close with a read in progress is then never
+        // run. A reader that has not read within 10 s is left as it is
+        if (i % 2) {
+            const auto give_up = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+            while (round.read.load(std::memory_order_relaxed) == 0 && std::chrono::steady_clock::now() < give_up) {
+                std::this_thread::yield();
+            }
+        }
         for (int spin = 0; spin < (i % 64); ++spin) {
             std::this_thread::yield();
         }
@@ -83,5 +95,5 @@ TEST(IoRace_Tests, CloseAgainstAReadInProgress) {
     }
     EXPECT_EQ(foreign, 0u);
     EXPECT_GT(closed_while_reading, size_t(rounds / 10));   // the close did land inside the reads, often
-    EXPECT_GT(read, 0u);
+    EXPECT_GE(read, size_t(rounds / 2));   // a byte at least in each round that waited for it
 }

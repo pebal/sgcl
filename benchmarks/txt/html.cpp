@@ -12,8 +12,8 @@
 // here (articles, links, a table, entities, a script); the reference is
 // gumbo-parser, a C program over the same file, in a scratch directory: it
 // is not in the tree.
-#include "benchmarks/common.h"
-#include "sgcl/txt.h"
+#include <benchmarks/common.h>
+#include <sgcl/txt.h>
 
 #include <cstdio>
 #include <cstring>

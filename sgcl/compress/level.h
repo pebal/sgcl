@@ -5,11 +5,12 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/detail/os.h"
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
 
 #include <stdexcept>
 
-namespace sgcl::compress {
+namespace sgcl::inline v1::compress {
     // How hard a compressor works: 0 stores the data as it is, 1 is the
     // fastest, 9 the smallest, 6 the default of every format of the module
     // (and of zlib and Go); huffman_only codes the bytes with no search for
@@ -45,3 +46,12 @@ namespace sgcl::compress {
         int _value;
     };
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::compress::level) == 4);
+    static_assert(alignof(sgcl::compress::level) == 4);
+}
+#endif
+// ABI layout end

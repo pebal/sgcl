@@ -19,7 +19,7 @@ The number of occurrences; 0 for an empty pattern and a range made by the defaul
 
 ## Complexity
 
-A scan of the mapped text: linear on ordinary text, the text times the pattern at worst.
+A scan of the mapped text: linear in the text and the pattern, as [fold_matches](README.md) says.
 
 ## Exceptions
 
@@ -28,8 +28,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

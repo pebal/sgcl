@@ -3,7 +3,7 @@
 # sgcl::encoding::email::set_message_id
 
 ```cpp
-email& set_message_id(const string& id);
+email& set_message_id(string_view id);
 ```
 
 The Message-ID, given with or without its angle brackets. From then on it does not move with From.
@@ -29,8 +29,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

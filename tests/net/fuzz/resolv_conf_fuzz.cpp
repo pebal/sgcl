@@ -3,7 +3,7 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-// /etc/resolv.conf as net::dns reads it (sgcl/net/detail/resolv_conf.h) on
+// /etc/resolv.conf as net::dns reads it (src/net/detail/resolv_conf.h) on
 // any text, without an oracle. The input's first line is the host's name,
 // the rest the file. What must hold:
 //   - the limits: one to three servers (or the two local ones), at most six
@@ -15,8 +15,8 @@
 //     holds the name itself once and every search domain once.
 // Built with libFuzzer (tests/fuzz/run.sh tests/net/fuzz/resolv_conf_fuzz.cpp)
 // or replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/net/detail/dns_message.h"
-#include "sgcl/net/detail/resolv_conf.h"
+#include <src/net/detail/dns_message.h>
+#include <src/net/detail/resolv_conf.h>
 
 #include <cstdint>
 #include <string>
@@ -52,7 +52,7 @@ namespace {
         t += "port " + std::to_string(c.servers.front().port()) + "\n";
         if (!c.default_servers) {
             for (auto& e : c.servers) {
-                t += "nameserver " + std::string(e.address().to_string().view()) + "\n";
+                t += "nameserver " + std::string(e.address().to_string().as_string_view()) + "\n";
             }
         }
         t += "search";
@@ -71,7 +71,7 @@ namespace {
 }
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
-    if (size > 65536) {
+    if (size > (size_t(1) << 20)) {   // inputs up to 1 MiB (DESIGN 566 point 3: SGCL_FUZZ_MAX_LEN reaches them)
         return 0;
     }
     std::string_view all(reinterpret_cast<const char*>(data), size);

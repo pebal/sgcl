@@ -3,13 +3,13 @@
 # sgcl::net::dns::lookup_srv, async_lookup_srv
 
 ```cpp
-static expected<vector<srv>, io::error> lookup_srv(const string& service, const string& proto,                                      // (1)
+static expected<vector<srv>, io::error> lookup_srv(string_view service, string_view proto,                                          // (1)
                                                    const string& name);
-static expected<vector<srv>, io::error> lookup_srv(const string& service, const string& proto,                                      // (2)
+static expected<vector<srv>, io::error> lookup_srv(string_view service, string_view proto,                                          // (2)
                                                    const string& name, const options& o);
-static async::task<expected<vector<srv>, io::error>> async_lookup_srv(const string& service, const string& proto,                   // (3)
+static async::task<expected<vector<srv>, io::error>> async_lookup_srv(string_view service, string_view proto,                       // (3)
                                                                       const string& name, async::stop_token stop = {}) noexcept;
-static async::task<expected<vector<srv>, io::error>> async_lookup_srv(const string& service, const string& proto,                   // (4)
+static async::task<expected<vector<srv>, io::error>> async_lookup_srv(string_view service, string_view proto,                       // (4)
                                                                       const string& name, const options& o,
                                                                       async::stop_token stop = {}) noexcept;
 ```
@@ -18,6 +18,9 @@ Returns the servers of a service (RFC 2782): the SRV records of `_service._proto
 with `service` and `proto` both empty, those of `name` itself. They come in the RFC's order: by priority, the lowest
 first, and within one priority by weight, at random, each record as likely to come first as its weight's share of
 the priority's, the records of weight 0 a chance only when nothing else weighs. A client tries them in that order.
+`service` and `proto` are each a [string_view](../../core/aliases.md), which every text converts to, read in the call
+itself: it builds the name `_service._proto.name` before any task starts, so (3–4) keep no view of them. `name` is a
+`const string&`, the name asked for as it is when `service` and `proto` are empty.
 
 - (1, 3) The servers of `/etc/resolv.conf`, its search list, `ndots`, `timeout` and `attempts`; (2, 4) the same with
   `o` in their place where it says so ([dns::options](../dns-options.md)): servers of its own over UDP, TCP, TLS or
@@ -80,9 +83,9 @@ A target `"."` means the service is decidedly not offered at the domain (RFC 278
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -107,9 +110,9 @@ Sample output:
 Without the network, the failures a program meets first:
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -123,7 +126,8 @@ int main() {
     net::udp::socket gone = net::udp::bind("127.0.0.1:0");
     net::dns::options closed;
     closed.servers = {gone.local_endpoint().to_string()};
-    gone.close();  // nobody at that port: refused at once
+    // nobody at that port: refused at once
+    if (auto done = gone.close(); !done) println("{}", done.error().message());
     println("{}", net::dns::lookup_srv("sip", "tcp", "example.com", closed).error().message());
 
     async::stop_source source;

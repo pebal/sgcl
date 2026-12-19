@@ -5,32 +5,44 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "level.h"
-#include "detail/owned.h"
-#include "../core/aliases.h"
-#include "../core/make_tracked.h"
-#include "../core/slice.h"
-#include "../core/string.h"
-#include "../core/tracked_ptr.h"
-#include "../time/datetime.h"
-#include "../time/zone.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
 
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/value_ops.h>
+#include <sgcl/core/duration.h>
+#include <sgcl/core/mapper.h>
+#include <sgcl/slog/detail/render.h>
+#include <sgcl/slog/detail/text.h>
+#include <sgcl/slog/detail/value.h>
+#include <sgcl/slog/level.h>
+#include <sgcl/slog/detail/owned.h>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/make_tracked.h>
+#include <sgcl/core/string.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/time/datetime.h>
+#include <sgcl/time/zone.h>
+
+#include <chrono>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <iterator>
-#include <source_location>
 #include <stdexcept>
+#include <string>
 #include <string_view>
+#include <type_traits>
 
-namespace sgcl::slog {
+namespace sgcl::inline v1::slog {
     class attr;
     class attrs;
     class record;
 
     // The message of a record and where in the code it was written: a
-    // string literal, a const char*, a string, a std::string or a text
-    // slice, and the std::source_location of the call, which the
+    // string literal, a const char*, a string, a std::string, a
+    // std::string_view or a text slice (a text built per call gives its
+    // .as_string() at the call: DESIGN 963), and the source_location of the call, which the
     // constructor's default argument takes where the call is (a pack of
     // attributes after the message leaves no place for a default
     // argument of the verb itself). Refers to the text, as the call does.
@@ -38,41 +50,46 @@ namespace sgcl::slog {
     public:
         template<class C>
         requires std::same_as<C, const char*> || std::same_as<C, char*>
-        SGCL_INLINE_HOT message(C text, std::source_location where = std::source_location::current()) noexcept
+        SGCL_INLINE_HOT message(C text, source_location where = source_location::current()) noexcept
         : _p(text ? text : ""), _n(text ? std::strlen(text) : 0), _where(where) {
         }
 
         template<size_t N>
-        SGCL_INLINE_HOT message(const char (&text)[N], std::source_location where = std::source_location::current()) noexcept
+        SGCL_INLINE_HOT message(const char (&text)[N], source_location where = source_location::current()) noexcept
         : _p(text), _n(detail::array_length(text)), _where(where) {
         }
 
-        SGCL_INLINE_HOT message(const string& text, std::source_location where = std::source_location::current()) noexcept
-        : _p(text.data()), _n(text.size()), _where(where) {
+        // Every other text read where it lies, through its view: one form
+        // for a string, a std::string, a view and a text slice (DESIGN 963);
+        // a template, as the message is made at the verb's call by one
+        // conversion from what the call gives
+        template<class T>
+        requires std::is_convertible_v<const T&, string_view> && (!std::is_pointer_v<T>) && (!std::is_array_v<T>)
+              && (!std::is_same_v<T, std::nullptr_t>)
+        SGCL_INLINE_HOT message(const T& text, source_location where = source_location::current()) noexcept(std::is_nothrow_convertible_v<const T&, string_view>)
+        : message(static_cast<string_view>(text), where, Viewed{}) {
         }
 
-        SGCL_INLINE_HOT message(const std::string& text, std::source_location where = std::source_location::current()) noexcept
-        : _p(text.data()), _n(text.size()), _where(where) {
+        SGCL_INLINE_HOT string_view text() const noexcept {
+            return string_view(_p, _n);
         }
 
-        SGCL_INLINE_HOT message(const slice<const char>& text, std::source_location where = std::source_location::current()) noexcept
-        : _p(text.data()), _n(text.size()), _where(where) {
-        }
-
-        SGCL_INLINE_HOT slice<const char> text() const noexcept {
-            return slice<const char>(_p, _n);
-        }
-
-        SGCL_INLINE_HOT const std::source_location& where() const noexcept {
+        SGCL_INLINE_HOT const source_location& where() const noexcept {
             return _where;
         }
 
     private:
         friend struct detail::Access;
 
+        struct Viewed {};
+
+        SGCL_INLINE_HOT message(string_view text, source_location where, Viewed) noexcept
+        : _p(text.data()), _n(text.size()), _where(where) {
+        }
+
         const char* _p;
         size_t _n;
-        std::source_location _where;
+        source_location _where;
     };
 
     namespace detail {
@@ -87,16 +104,28 @@ namespace sgcl::slog {
             slog::level lvl = slog::level::info;
             const char* msg = "";
             size_t msg_n = 0;
-            std::source_location where;
+            source_location where;
             const Attr* attrs = nullptr;
             size_t n = 0;
             Tail tail;
         };
 
-        // A record's copy: its data and the memory it points into
+        // A record's copy: its data and the memory it points into, the
+        // first block of it inside the copy. First holds a record of five
+        // attributes whole (about 300 bytes: the message, five attributes
+        // of 48 bytes, their keys and texts, what the redaction writes),
+        // so such a copy is this one managed object; a larger one goes on
+        // into blocks sized to it (owned.h: Arena)
         struct RecordCopy {
+            static constexpr size_t First = 448;
+
             Arena arena;
             RecordData data;
+            alignas(16) char first[First];
+
+            RecordCopy() noexcept {
+                arena.start(first, First);
+            }
         };
     }
 
@@ -124,25 +153,32 @@ namespace sgcl::slog {
 
         value() noexcept = default;
 
-        kind type() const noexcept {
-            switch (_v->kind) {
-                case detail::Kind::Null: return kind::null;
-                case detail::Kind::Bool: return kind::boolean;
-                case detail::Kind::Int: return kind::int64;
-                case detail::Kind::Uint: return kind::uint64;
-                case detail::Kind::Float: return kind::float64;
-                case detail::Kind::String:
-                case detail::Kind::Formatted: return kind::string;
-                case detail::Kind::Duration: return kind::duration;
-                case detail::Kind::Time: return kind::time;
-                case detail::Kind::Group:
-                case detail::Kind::Record: return kind::group;
-                case detail::Kind::Any:
-                case detail::Kind::Owned: return kind::any;
-                case detail::Kind::Splice: return kind::null;
-            }
-            return kind::null;
-        }
+        // A value of the program written through a view of its type, an
+        // argument of a call ("user", slog::value(u, public_view)): a group
+        // of the view's readable entries, every T it holds through the
+        // view too, at any depth; a view of one value (its unnamed entry
+        // alone) gives that value's text. It refers to v, as the call's
+        // own arguments do: valid while v is. The program's code the walk
+        // runs (a getter, a value form, a to_text, a describe, an empty(),
+        // a map key's text, a replace_attr hook) may change v: a change of
+        // what holds the element being written, or of a holder above it,
+        // writes the value as "!ERROR:slog: the program's code changed the
+        // value while it was written", nothing thrown. A getter's value
+        // that is not plain is written where it lies when the getter made
+        // it, else from a copy the walk holds (the getter called once more),
+        // the place it gave looked at first: one on the way down is a cycle
+        // ("...", in JSON json.Marshal's cycle error). What it does not
+        // catch: an entry erased by its own code, an erase and an
+        // insert that leave a vector's count and first element as they
+        // were, the program's own sequence type whose begin(), size() or
+        // iterator changes what holds it, and a getter returning a
+        // reference to an object that cannot be copied, below a holder the
+        // walk does not note (read across the program's code; core's mark
+        // lifts it)
+        template<class T>
+        value(const T& v, const mapper_view<T>& view);
+
+        SGCL_API kind type() const noexcept;
 
         SGCL_INLINE_HOT bool as_bool() const {
             _want(kind::boolean, "as_bool");
@@ -184,6 +220,9 @@ namespace sgcl::slog {
                 auto t = detail::formatted(tmp, *_v);
                 return string(t.data(), t.size());
             }
+            if (_v->kind == detail::Kind::Document) {
+                return detail::document_text(*_v, _tail.redact);
+            }
             return string(_v->s.p, _v->s.n);
         }
 
@@ -192,10 +231,10 @@ namespace sgcl::slog {
 
         // The value as the text handler writes it, not quoted: 5, 1.5s,
         // [a b]; a group [k=v k2=v2]
-        string text() const;
+        SGCL_API string text() const;
 
         // The value as the JSON handler writes it: "a", 5, {"k":1}
-        string json() const;
+        SGCL_API string json() const;
 
     private:
         friend class attr;
@@ -212,18 +251,38 @@ namespace sgcl::slog {
             }
         }
 
-        static inline const detail::Value Null{};
+        static inline constinit const detail::Value Null{};
 
         const detail::Value* _v = &Null;
         detail::Tail _tail;
         tracked_ptr<const void> _owner;   // what keeps a group made of a described type
     };
 
-    // An attribute of a record (slog.Attr): its key and value
+    // An attribute of a record (slog.Attr): its key and value. A view of
+    // the record's as a handler reads it; one made by a program (a hook's
+    // replacement, options::replace_attr) owns a copy of its key and value
     class attr {
     public:
-        SGCL_INLINE_HOT slice<const char> key() const noexcept {
-            return slice<const char>(_a->key, _a->key_n);
+        // Empty key, null value (decision<attr>'s T{}): an attribute that
+        // writes nothing
+        SGCL_INLINE_HOT attr() noexcept
+        : _a(&Empty) {
+        }
+
+        // An attribute that owns a copy of its value: any loggable V (a
+        // number, a text, a duration, an error, a described type made a
+        // group of its fields, ...), or a group by slog::group(...) (the
+        // key, when not empty, its name)
+        template<class V>
+        attr(string_view key, const V& value);
+
+        // No key from a null pointer: nullptr and the literal 0, which a
+        // string_view takes in C++20, refused (DESIGN 962, 963)
+        template<class V>
+        attr(std::nullptr_t, const V&) = delete;
+
+        SGCL_INLINE_HOT string_view key() const noexcept {
+            return string_view(_a->key, _a->key_n);
         }
 
         SGCL_INLINE_HOT slog::value value() const noexcept {
@@ -238,9 +297,68 @@ namespace sgcl::slog {
         : _a(a), _tail(t), _owner(owner) {
         }
 
+        // The attribute made of a call's (on its stack) copied into memory
+        // of its own, which this keeps; the key given in its place when not empty
+        // redact: the logger's list the copy looks with (a record's value
+        // given to it, DESIGN 1005)
+        SGCL_API void _own(const detail::Attr& made, std::string_view key, const detail::Redact* redact = nullptr);
+
+        // The logger's list a value made of a record's values carries (a
+        // slog::value read from a record, a group of them at any depth): an
+        // attribute the program makes of them (a hook's key renamed over
+        // a.value()) copies them with the look, as the record's own are read
+        template<class V>
+        static const detail::Redact* _list_of(const V& v) noexcept {
+            if constexpr (std::is_same_v<std::remove_cv_t<V>, slog::value>) {
+                return v._tail.redact;
+            } else if constexpr (detail::IsGroup<std::remove_cv_t<V>>) {
+                return std::apply([](const auto&... a) noexcept {
+                    const detail::Redact* r = nullptr;
+                    ((r = r ? r : _list_of(a)), ...);
+                    return r;
+                }, v._args);
+            } else {
+                return nullptr;
+            }
+        }
+
+        static inline constinit const detail::Attr Empty{};
+
         const detail::Attr* _a;
         detail::Tail _tail;
         tracked_ptr<const void> _owner;
+    };
+
+    // Where an attribute stands when options::replace_attr sees it: the
+    // groups it is in, outermost first (a logger's group(), a
+    // slog::group, a described type's field). A view of the writing's
+    // own stack of names: valid for the call of the hook, kept by nothing
+    class attr_path {
+    public:
+        attr_path() noexcept = default;
+
+        SGCL_INLINE_HOT size_t size() const noexcept {
+            return _n;
+        }
+
+        SGCL_INLINE_HOT bool empty() const noexcept {
+            return _n == 0;
+        }
+
+        // The i-th group's name; i < size()
+        SGCL_INLINE_HOT string_view operator[](size_t i) const noexcept {
+            return string_view(_g[i].p, _g[i].n);
+        }
+
+    private:
+        friend struct detail::Access;
+
+        SGCL_INLINE_HOT attr_path(const detail::GroupName* g, size_t n) noexcept
+        : _g(g), _n(n) {
+        }
+
+        const detail::GroupName* _g = nullptr;
+        size_t _n = 0;
     };
 
     // The attributes of a group or of a record, in order (the []Attr of
@@ -322,13 +440,7 @@ namespace sgcl::slog {
 
         // Walked and counted: the call's attributes stand in the list
         // in place of one entry
-        size_t size() const noexcept {
-            size_t k = 0;
-            for (auto i = begin(); i != end(); ++i) {
-                ++k;
-            }
-            return k;
-        }
+        SGCL_API size_t size() const noexcept;
 
         SGCL_INLINE_HOT bool empty() const noexcept {
             return begin() == end();
@@ -345,7 +457,7 @@ namespace sgcl::slog {
 
         // A group's attributes, a described type's made into a copy of
         // their own first, which the range keeps
-        static attrs _group(const detail::Value& v, const detail::Tail& t, const tracked_ptr<const void>& owner);
+        SGCL_API static attrs _group(const detail::Value& v, const detail::Tail& t, const tracked_ptr<const void>& owner);
 
         const detail::Attr* _a = nullptr;
         size_t _n = 0;
@@ -366,6 +478,10 @@ namespace sgcl::slog {
                 return a._a;
             }
 
+            SGCL_INLINE_HOT static const Value* of(const slog::value& v) noexcept {
+                return v._v;
+            }
+
             SGCL_INLINE_HOT static const char* text(const message& m) noexcept {
                 return m._p;
             }
@@ -373,22 +489,43 @@ namespace sgcl::slog {
             SGCL_INLINE_HOT static size_t size(const message& m) noexcept {
                 return m._n;
             }
+
+            // redact: the logger's list a read of its value looks with (a hook's attribute, DESIGN 1005)
+            SGCL_INLINE_HOT static attr view(const Attr* a, const tracked_ptr<const void>& owner, const Redact* redact = nullptr) noexcept {
+                return attr(a, Tail{nullptr, 0, redact}, owner);
+            }
+
+            SGCL_INLINE_HOT static const tracked_ptr<const void>& owner(const attr& a) noexcept {
+                return a._owner;
+            }
+
+            // A copy of an attribute that owns its key and value, as
+            // slog::attr(key, value) makes one (a hook's replace(a)); its
+            // body in src/slog/redact.cpp, its one caller's unit
+            SGCL_API static attr own(const Attr& a, const Redact* redact);
+
+            SGCL_INLINE_HOT static attr_path path(const GroupName* g, size_t n) noexcept {
+                return attr_path(g, n);
+            }
+
+            static const tracked_ptr<const void>& owner_of(const record& r) noexcept;
         };
 
     }
 
-    inline attrs attrs::_group(const detail::Value& v, const detail::Tail& t, const tracked_ptr<const void>& owner) {
-        if (v.kind == detail::Kind::Group) {
-            return attrs(v.g, v.count, t, owner);
+
+
+    template<class V>
+    attr::attr(string_view key, const V& value)
+    : _a(&Empty) {
+        if constexpr (detail::IsGroup<std::remove_cv_t<V>>) {
+            detail::Pack<V> pack(value);
+            _own(pack.attrs[0], key, _list_of(value));
+        } else {
+            const char* k = "";
+            detail::Pack<const char*, V> pack(k, value);
+            _own(pack.attrs[0], key, _list_of(value));
         }
-        if (v.kind == detail::Kind::Record) {
-            tracked_ptr<detail::RecordCopy> copy = make_tracked<detail::RecordCopy>();
-            detail::Lines w;
-            detail::Value g;
-            detail::copy_children(copy->arena, w, v, g, t, 0);
-            return attrs(g.g, g.count, detail::Tail{}, tracked_ptr<const void>(copy));
-        }
-        return attrs();
     }
 
     SGCL_INLINE_HOT attrs value::as_group() const {
@@ -396,62 +533,47 @@ namespace sgcl::slog {
         return attrs::_group(*_v, _tail, _owner);
     }
 
-    inline string value::text() const {
-        detail::Lines w;
-        detail::Buf& b = w.line;
-        switch (_v->kind) {
-            case detail::Kind::String:
-                b.put(_v->s.p, _v->s.n);
-                break;
-            case detail::Kind::Formatted: {
-                auto t = detail::formatted(w.tmp, *_v);
-                b.put(t);
-                break;
+    namespace detail {
+        // A value made through a view, and what keeps the view: the link
+        // of its views (the call's view of the value's type) and the view's
+        // state
+        struct ViewedValue {
+            Value v;
+            string keep;
+            sgcl::detail::ViewLink link{};
+            tracked_ptr<const void> state;
+        };
+
+        // slog::value(v, view) as an argument of a call
+        template<class T>
+        struct Holder<T, Category::Value> {
+            SGCL_INLINE_HOT Holder(const T& x) noexcept
+            : p(&x) {
             }
-            case detail::Kind::Any:
-                detail::go_text(b, _v->obj.p, _v->obj.ops, nullptr, nullptr, 0);
-                break;
-            case detail::Kind::Owned:
-                b.put(_v->s.p + _v->s.n, _v->count);
-                break;
-            case detail::Kind::Group:
-            case detail::Kind::Record: {
-                b.put('[');
-                bool first = true;
-                for (attr a : as_group()) {
-                    if (!first) {
-                        b.put(' ');
-                    }
-                    first = false;
-                    b.put(a.key().data(), a.key().size());
-                    b.put('=');
-                    string t = a.value().text();
-                    b.put(t.data(), t.size());
-                }
-                b.put(']');
-                break;
+
+            SGCL_INLINE_HOT void fill(Value& v) const noexcept {
+                v = *Access::of(*p);
             }
-            default:
-                detail::text_value(w, *_v);
-        }
-        return string(b.data(), b.size());
+
+            const T* p;
+        };
     }
 
-    inline string value::json() const {
-        detail::Lines w;
-        detail::Buf& b = w.line;
-        if (_v->kind == detail::Kind::Group || _v->kind == detail::Kind::Record) {
-            b.put('{');
-            bool first = true;
-            detail::for_each_child(*_v, _tail, [&](const detail::Attr& c) {
-                detail::json_attr(w, c, first, _tail, detail::child_depth(*_v, 0));
-            });
-            b.put('}');
-        } else {
-            detail::json_value(w, *_v);
-        }
-        return string(b.data(), b.size());
+    template<class T>
+    value::value(const T& v, const mapper_view<T>& view) {
+        static_assert(sgcl::detail::WholeCallView<T>, "slog::value: a view of a number, a bool or an enum is given at an entry, never to a whole value");
+        tracked_ptr<detail::ViewedValue> held = make_tracked<detail::ViewedValue>();
+        held->state = sgcl::detail::MapperAccess::state(view);
+        const sgcl::detail::MapperTable* t = sgcl::detail::MapperAccess::table(view);
+        held->link = sgcl::detail::ViewLink{sgcl::detail::value_ops<T>(), t, nullptr};
+        detail::field_value(held->v, std::addressof(v), sgcl::detail::value_ops<T>(), nullptr, nullptr, held->keep, t ? &held->link : nullptr);
+        _v = &held->v;
+        _owner = static_pointer_cast<const void>(held);
     }
+
+
+
+
 
     // A record as a handler of the program gets it (slog.Record): the
     // time, the level, the message, where it was written, and the
@@ -473,13 +595,13 @@ namespace sgcl::slog {
             return _d.lvl;
         }
 
-        SGCL_INLINE_HOT slice<const char> message() const noexcept {
-            return slice<const char>(_d.msg, _d.msg_n);
+        SGCL_INLINE_HOT string_view message() const noexcept {
+            return string_view(_d.msg, _d.msg_n);
         }
 
         // Where the call is; the logger's .source() makes the handlers
         // write it
-        SGCL_INLINE_HOT const std::source_location& source() const noexcept {
+        SGCL_INLINE_HOT const source_location& source() const noexcept {
             return _d.where;
         }
 
@@ -507,29 +629,7 @@ namespace sgcl::slog {
         // A copy that owns everything: the texts, the attributes, the
         // values of the program made data (a described type a group, a
         // container its two texts)
-        record clone() const {
-            tracked_ptr<detail::RecordCopy> copy = make_tracked<detail::RecordCopy>();
-            detail::Lines w;
-            detail::RecordData& d = copy->data;
-            d = _d;
-            d.msg = copy->arena.copy(_d.msg, _d.msg_n);
-            size_t n = 0;
-            for (auto i = begin(); i != end(); ++i) {
-                ++n;
-            }
-            detail::Attr* a = copy->arena.attrs(n);
-            size_t k = 0;
-            for (auto i = begin(); i != end() && k < n; ++i, ++k) {
-                detail::copy_attr(copy->arena, w, *detail::Access::of(*i), a[k], _d.tail, 0);
-            }
-            d.attrs = a;
-            d.n = n;
-            d.tail = detail::Tail{};
-            record r;
-            r._d = d;
-            r._owner = tracked_ptr<const void>(copy);
-            return r;
-        }
+        SGCL_API record clone() const;
 
     private:
         friend struct detail::Access;
@@ -552,5 +652,14 @@ namespace sgcl::slog {
             r._d = d;
             return r;
         }
+
+        SGCL_INLINE_HOT const tracked_ptr<const void>& Access::owner_of(const record& r) noexcept {
+            return r._owner;
+        }
+
+        // r's copy into `ar` (what clone() makes, and the copy a handler of
+        // the program gets with the redaction and the hook applied): its
+        // data in `to`, everything it points at in the arena
+        SGCL_API void copy_record(const record& r, Arena& ar, RecordData& to);
     }
 }

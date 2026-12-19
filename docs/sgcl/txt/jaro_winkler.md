@@ -3,9 +3,9 @@
 # sgcl::txt::jaro_winkler
 
 ```cpp
-#include "sgcl/txt/distance.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/distance.h>   // or <sgcl/txt.h>
 
-double jaro_winkler(const string& a, const string& b, const jaro_options& o = {});
+double jaro_winkler(string_view a, string_view b, const jaro_options& o = {});
 ```
 
 Returns the Jaro-Winkler similarity: Jaro's (see [jaro](jaro.md)), raised for a common prefix, which names that are
@@ -35,8 +35,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

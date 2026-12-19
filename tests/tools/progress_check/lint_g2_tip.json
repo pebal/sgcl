@@ -1,0 +1,5 @@
+[
+{"code": "G2", "file": "src/core/answers.cpp", "line": 3, "details": ["sgcl::detail::parse_old"], "state": "baselined"},
+{"code": "G2", "file": "src/core/answers.cpp", "line": 5, "details": ["sgcl::detail::seen_count"], "state": "NEW"},
+{"code": "G2", "file": "src/core/answers.cpp", "line": 10, "details": ["sgcl::detail::first_word"], "state": "marked"}
+]

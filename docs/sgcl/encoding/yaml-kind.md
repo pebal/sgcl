@@ -3,7 +3,7 @@
 # sgcl::encoding::yaml::kind
 
 ```cpp
-#include "sgcl/encoding/yaml.h"   // or "sgcl/encoding.h"
+#include <sgcl/encoding/yaml.h>   // or <sgcl/encoding.h>
 
 namespace sgcl::encoding {
     class yaml {
@@ -37,8 +37,8 @@ of YAML 1.2's core schema (§10.3) and the two collections.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

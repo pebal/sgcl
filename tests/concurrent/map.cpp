@@ -3,8 +3,8 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-#include "tests/types.h"
-#include "tests/concurrent/together.h"
+#include <tests/types.h>
+#include <tests/concurrent/together.h>
 
 #include <algorithm>
 #include <atomic>
@@ -264,8 +264,8 @@ TEST(ConcurrentMap_Test, ElementsDieWithTheirNodes) {
 TEST(ConcurrentMap_Test, NodesAndObjectsReclaimed) {
     const size_t before = collector::get_live_object_count();
     sgcl::concurrent::map<int, tracked_ptr<Baz>> m;
-    const size_t empty = collector::get_live_object_count();   // the head, the bucket array and its buffer (the counters are plain memory)
-    EXPECT_EQ(empty, before + 3u);
+    const size_t empty = collector::get_live_object_count();   // the head, the bucket array and its buffer, the counters (DESIGN 1008)
+    EXPECT_EQ(empty, before + 4u);
     off_frame([&] {
         for (int i = 0; i < 100; ++i) {
             m.try_emplace(i, make_tracked<Baz>(i));
@@ -529,10 +529,11 @@ namespace {
 }
 
 // The order of a build from a range is scratch of the constructor, plain
-// memory; the striped count is plain memory the map owns: neither a
-// managed object (the order 240 KB for 10 000 elements, the count 2 KB
-// for every map before)
-TEST(ConcurrentMap_Test, TheOrderOfABuildAndTheCountAreOffTheManagedHeap) {
+// memory freed before it returns (240 KB for 10 000 elements as a managed
+// object before); the striped count is a managed object of the map's own
+// (DESIGN 1008: plain, a map let go of kept its 2176 bytes from the
+// collector's trigger until the sweep)
+TEST(ConcurrentMap_Test, TheOrderOfABuildIsOffTheManagedHeapAndTheCountOnIt) {
     std::vector<std::pair<long, long>> items;
     for (long i = 0; i < 10000; ++i) {
         items.emplace_back(i, i);
@@ -546,7 +547,7 @@ TEST(ConcurrentMap_Test, TheOrderOfABuildAndTheCountAreOffTheManagedHeap) {
     EXPECT_EQ(m.size(), 10000u);
     EXPECT_EQ(m.find(7)->second, 7);
     sgcl::concurrent::map<int, int> empty;
-    EXPECT_EQ(live_objects_named("8Counters"), 0u);
+    EXPECT_GE(live_objects_named("8Counters"), 2u);   // m's and empty's at least (the default intern pool's too, when a test made it)
     EXPECT_TRUE(empty.try_emplace(1, 1).second);
     EXPECT_EQ(empty.size(), 1u);
     EXPECT_EQ(m.erase(7), 1u);

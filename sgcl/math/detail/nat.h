@@ -5,9 +5,12 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../../core/detail/bytes.h"
-#include "limb.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
 
+#include <sgcl/core/detail/os.h>
+#include <sgcl/math/detail/limb.h>
+
+#include <bit>
 #include <cstring>
 #include <memory>
 
@@ -19,9 +22,9 @@
 // buffer it has just allocated and nobody else sees yet. "Normalized"
 // means the top limb is not zero; a length of zero is the number zero.
 // Nothing here allocates on the managed heap, and nothing throws.
-namespace sgcl::math::detail {
+namespace sgcl::inline v1::math::detail {
     // The length once the zero limbs at the top are dropped
-    inline size_t normalized(const Limb* a, size_t n) noexcept {
+    SGCL_INLINE_HOT size_t normalized(const Limb* a, size_t n) noexcept {
         while (n && !a[n - 1]) {
             --n;
         }
@@ -29,7 +32,7 @@ namespace sgcl::math::detail {
     }
 
     // -1, 0, 1 as |a| is below, equal to or above |b|; both normalized
-    inline int compare(const Limb* a, size_t an, const Limb* b, size_t bn) noexcept {
+    SGCL_INLINE_HOT int compare(const Limb* a, size_t an, const Limb* b, size_t bn) noexcept {
         if (an != bn) {
             return an < bn ? -1 : 1;
         }
@@ -46,7 +49,7 @@ namespace sgcl::math::detail {
     inline Limb add_n(Limb* r, const Limb* a, const Limb* b, size_t n) noexcept;
     inline Limb sub_n(Limb* r, const Limb* a, const Limb* b, size_t n) noexcept;
 
-    inline void add(Limb* r, const Limb* a, size_t an, const Limb* b, size_t bn) noexcept {
+    SGCL_INLINE_HOT void add(Limb* r, const Limb* a, size_t an, const Limb* b, size_t bn) noexcept {
         Limb carry = add_n(r, a, b, bn);
         size_t i = bn;
         for (; i < an; ++i) {
@@ -59,7 +62,7 @@ namespace sgcl::math::detail {
 
     // r = a - b for |a| >= |b| (an >= bn); r has room for an limbs. r
     // may be a or b.
-    inline void sub(Limb* r, const Limb* a, size_t an, const Limb* b, size_t bn) noexcept {
+    SGCL_INLINE_HOT void sub(Limb* r, const Limb* a, size_t an, const Limb* b, size_t bn) noexcept {
         Limb borrow = sub_n(r, a, b, bn);
         size_t i = bn;
         for (; i < an; ++i) {
@@ -81,14 +84,7 @@ namespace sgcl::math::detail {
     }
 
     // r = a - 1 for a nonzero a; r has room for n limbs
-    inline void sub_one(Limb* r, const Limb* a, size_t n) noexcept {
-        Limb borrow = 1;
-        for (size_t i = 0; i < n; ++i) {
-            Limb d = a[i] - borrow;
-            borrow = a[i] < borrow;
-            r[i] = d;
-        }
-    }
+    SGCL_API void sub_one(Limb* r, const Limb* a, size_t n) noexcept;
 
     // The loops of a number by one limb go eight limbs a step: the eight
     // products first, each on its own, then the sums in one chain of
@@ -101,144 +97,23 @@ namespace sgcl::math::detail {
     constexpr size_t LimbStep = 8;
 
     // r = a * m, the limb carried out returned; r may be a
-    inline Limb mul_1(Limb* r, const Limb* a, size_t n, Limb m) noexcept {
-        Limb carry = 0;
-        size_t i = 0;
-        for (; i + LimbStep <= n; i += LimbStep) {
-            Limb lo[LimbStep];
-            Limb hi[LimbStep];
-            for (size_t k = 0; k < LimbStep; ++k) {
-                hi[k] = mul_wide(a[i + k], m, lo[k]);
-            }
-            Limb c = 0;
-            for (size_t k = 0; k < LimbStep; ++k) {
-                r[i + k] = add_carry(lo[k], carry, c);
-                carry = hi[k];
-            }
-            carry += c;
-        }
-        for (; i < n; ++i) {
-            Limb lo;
-            Limb hi = mul_wide(a[i], m, lo);
-            lo += carry;
-            carry = hi + (lo < carry);
-            r[i] = lo;
-        }
-        return carry;
-    }
+    SGCL_API Limb mul_1(Limb* r, const Limb* a, size_t n, Limb m) noexcept;
 
     // r += a * m over n limbs of r, the limb carried out returned
-    inline Limb mul_add_1(Limb* r, const Limb* a, size_t n, Limb m) noexcept {
-        Limb carry = 0;
-        size_t i = 0;
-        for (; i + LimbStep <= n; i += LimbStep) {
-            Limb lo[LimbStep];
-            Limb hi[LimbStep];
-            for (size_t k = 0; k < LimbStep; ++k) {
-                hi[k] = mul_wide(a[i + k], m, lo[k]);
-            }
-            Limb ca = 0;
-            Limb cb = 0;
-            for (size_t k = 0; k < LimbStep; ++k) {
-                Limb p = add_carry(lo[k], carry, ca);
-                carry = hi[k];
-                r[i + k] = add_carry(r[i + k], p, cb);
-            }
-            carry += ca + cb;
-        }
-        for (; i < n; ++i) {
-            Wide p = Wide(a[i]) * m + r[i] + carry;
-            r[i] = Limb(p);
-            carry = Limb(p >> 64);
-        }
-        return carry;
-    }
+    SGCL_API Limb mul_add_1(Limb* r, const Limb* a, size_t n, Limb m) noexcept;
 
     // r -= a * m over n limbs of r, the limb borrowed out returned
-    inline Limb mul_sub_1(Limb* r, const Limb* a, size_t n, Limb m) noexcept {
-        Limb borrow = 0;
-        size_t i = 0;
-        for (; i + LimbStep <= n; i += LimbStep) {
-            Limb lo[LimbStep];
-            Limb hi[LimbStep];
-            for (size_t k = 0; k < LimbStep; ++k) {
-                hi[k] = mul_wide(a[i + k], m, lo[k]);
-            }
-            Limb ca = 0;
-            Limb cb = 0;
-            for (size_t k = 0; k < LimbStep; ++k) {
-                Limb p = add_carry(lo[k], borrow, ca);
-                borrow = hi[k];
-                r[i + k] = sub_borrow(r[i + k], p, cb);
-            }
-            borrow += ca + cb;
-        }
-        for (; i < n; ++i) {
-            Limb lo;
-            Limb hi = mul_wide(a[i], m, lo);
-            lo += borrow;
-            hi += lo < borrow;
-            Limb d = r[i] - lo;
-            hi += d > r[i];
-            r[i] = d;
-            borrow = hi;
-        }
-        return borrow;
-    }
+    SGCL_API Limb mul_sub_1(Limb* r, const Limb* a, size_t n, Limb m) noexcept;
 
     // r = a * b, the schoolbook way; r has room for an + bn limbs, all
     // written, and is neither a nor b. The fast multiplications (mul.h)
     // come down to this below their thresholds.
-    inline void mul_basecase(Limb* r, const Limb* a, size_t an, const Limb* b, size_t bn) noexcept {
-        if (an < bn) {
-            std::swap(a, b);
-            std::swap(an, bn);
-        }
-        if (!bn) {
-            sgcl::detail::fill_bytes(r, 0, an * sizeof(Limb));
-            return;
-        }
-        r[an] = mul_1(r, a, an, b[0]);
-        for (size_t j = 1; j < bn; ++j) {
-            r[an + j] = mul_add_1(r + j, a, an, b[j]);
-        }
-    }
+    SGCL_API void mul_basecase(Limb* r, const Limb* a, size_t an, const Limb* b, size_t bn) noexcept;
 
     // r = a * a, the schoolbook way but each product of two different
     // limbs taken once and doubled: about half the multiplications of
     // mul_basecase. r has room for 2n limbs, all written, and is not a.
-    inline void sqr_basecase(Limb* r, const Limb* a, size_t n) noexcept {
-        if (!n) {
-            return;
-        }
-        if (n == 1) {
-            r[1] = mul_wide(a[0], a[0], r[0]);
-            return;
-        }
-        // The products below the diagonal, a[i]·a[j] for i < j, row by row:
-        // row i starts at limb 2i + 1 and carries out into limb n + i
-        r[0] = 0;
-        r[n] = mul_1(r + 1, a + 1, n - 1, a[0]);
-        for (size_t i = 1; i + 1 < n; ++i) {
-            r[n + i] = mul_add_1(r + 2 * i + 1, a + i + 1, n - i - 1, a[i]);
-        }
-        r[2 * n - 1] = 0;
-        // Twice that (it is below a²/2, so nothing leaves the top), and the
-        // squares of the diagonal
-        Limb top = 0;
-        Limb carry = 0;
-        for (size_t i = 0; i < n; ++i) {
-            Limb lo;
-            Limb hi = mul_wide(a[i], a[i], lo);
-            Limb x0 = r[2 * i];
-            Limb x1 = r[2 * i + 1];
-            Limb d0 = (x0 << 1) | top;
-            Limb d1 = (x1 << 1) | (x0 >> 63);
-            top = x1 >> 63;
-            r[2 * i] = add_carry(d0, lo, carry);
-            r[2 * i + 1] = add_carry(d1, hi, carry);
-        }
-    }
+    SGCL_API void sqr_basecase(Limb* r, const Limb* a, size_t n) noexcept;
 
     // r[0..n) = a + b over n limbs each, the carry out returned; r may be
     // a or b. Nothing is written past n.
@@ -287,24 +162,10 @@ namespace sgcl::math::detail {
     }
 
     // r[0..rn) += x, the carry out of limb rn - 1 returned
-    inline Limb add_1_in(Limb* r, size_t rn, Limb x) noexcept {
-        for (size_t i = 0; x && i < rn; ++i) {
-            Limb s = r[i] + x;
-            x = s < x;
-            r[i] = s;
-        }
-        return x;
-    }
+    SGCL_API Limb add_1_in(Limb* r, size_t rn, Limb x) noexcept;
 
     // r[0..rn) -= x, the borrow out returned
-    inline Limb sub_1_in(Limb* r, size_t rn, Limb x) noexcept {
-        for (size_t i = 0; x && i < rn; ++i) {
-            Limb d = r[i] - x;
-            x = r[i] < x;
-            r[i] = d;
-        }
-        return x;
-    }
+    SGCL_API Limb sub_1_in(Limb* r, size_t rn, Limb x) noexcept;
 
     // r[0..rn) += a[0..an) for an <= rn, the carry going on through r; the
     // carry out of the top returned
@@ -322,14 +183,7 @@ namespace sgcl::math::detail {
 
     // -1, 0, 1 as a[0..n) is below, equal to or above b[0..n), both of n
     // limbs and either with zeros at the top
-    inline int compare_n(const Limb* a, const Limb* b, size_t n) noexcept {
-        for (size_t i = n; i-- > 0;) {
-            if (a[i] != b[i]) {
-                return a[i] < b[i] ? -1 : 1;
-            }
-        }
-        return 0;
-    }
+    SGCL_API int compare_n(const Limb* a, const Limb* b, size_t n) noexcept;
 
     // r = a << s for 0 < s < 64, the bits shifted out of the top returned;
     // r may be a
@@ -355,40 +209,10 @@ namespace sgcl::math::detail {
     // q = a / d for a single limb d != 0, the remainder returned; q may
     // be a. The dividend is shifted by the divisor's normalization as it
     // is read, one limb at a time, so neither is copied.
-    inline Limb div_1(Limb* q, const Limb* a, size_t n, const Divisor& dv) noexcept {
-        if (!n) {
-            return 0;
-        }
-        unsigned s = dv.shift;
-        Limb r;
-        if (!s) {
-            r = 0;
-            for (size_t i = n; i-- > 0;) {
-                q[i] = dv.divide(r, a[i], r);
-            }
-            return r;
-        }
-        r = a[n - 1] >> (64 - s);
-        for (size_t i = n; i-- > 0;) {
-            Limb u0 = (a[i] << s) | (i ? a[i - 1] >> (64 - s) : 0);
-            q[i] = dv.divide(r, u0, r);
-        }
-        return r >> s;
-    }
+    SGCL_API Limb div_1(Limb* q, const Limb* a, size_t n, const Divisor& dv) noexcept;
 
     // The remainder of a / d alone
-    inline Limb mod_1(const Limb* a, size_t n, const Divisor& dv) noexcept {
-        if (!n) {
-            return 0;
-        }
-        unsigned s = dv.shift;
-        Limb r = s ? a[n - 1] >> (64 - s) : 0;
-        for (size_t i = n; i-- > 0;) {
-            Limb u0 = s ? (a[i] << s) | (i ? a[i - 1] >> (64 - s) : 0) : a[i];
-            dv.divide(r, u0, r);
-        }
-        return r >> s;
-    }
+    SGCL_API Limb mod_1(const Limb* a, size_t n, const Divisor& dv) noexcept;
 
     // How many zero bits are below the lowest one; n must be above zero
     // and the number nonzero

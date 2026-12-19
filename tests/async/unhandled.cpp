@@ -9,8 +9,9 @@
 // test's; the exceptions somebody took (wait, co_await) and those of a
 // race's loser (when_any, with_timeout), which are never the handler's; and
 // the default, which prints one line and ends the program (death tests).
-#include "tests/types.h"
-#include "sgcl/async/async.h"
+#include <tests/types.h>
+#include <tests/common/eventually.h>
+#include <sgcl/async/async.h>
 
 #include <atomic>
 #include <chrono>
@@ -51,20 +52,18 @@ namespace {
         return last_what;
     }
 
-    // Until the handler was called n times, or two seconds passed
+    // Until the handler was called n times, or the hang net passed
     bool wait_calls(int n) {
-        for (int i = 0; i < 2000 && calls < n; ++i) {
-            std::this_thread::sleep_for(1ms);
-        }
+        (void)test_wait::eventually([&] { return calls >= n; });
         return calls >= n;
     }
 
-    // Past every end still to come, and every race object collected
-    void settle() {
+    // Past every end still to come, and every race object collected: the
+    // shared settle_heap() between two waits for the tasks' ends. Forced
+    // inline, as settle_heap is (rules_lint W3, DESIGN 1121)
+    SGCL_ALWAYS_INLINE void settle_after_ends() {
         std::this_thread::sleep_for(100ms);
-        for (int i = 0; i < 3; ++i) {
-            collector::force_collect(true);
-        }
+        settle_heap();
         std::this_thread::sleep_for(20ms);
     }
 
@@ -83,8 +82,15 @@ namespace {
         co_return n;
     }
 
-    task<int> late_int_thrower(std::chrono::milliseconds d) {
-        co_await sgcl::async::sleep(d);
+    // A race's loser that throws once the test lets it, after the race is
+    // decided: the race is not one against the clock (a loser of 40 ms
+    // against a winner of 5 ms before, which a stalled timer thread fired
+    // in one pass), and `thrown` says when the throw has happened
+    std::atomic<int> thrown = 0;
+
+    task<int> gated_thrower(event go_on) {
+        co_await go_on;
+        ++thrown;
         throw std::runtime_error("loser");
     }
 
@@ -96,7 +102,7 @@ namespace {
         }
 
         void TearDown() override {
-            settle();
+            settle_after_ends();
             on_unhandled(_previous);
         }
 
@@ -114,7 +120,7 @@ TEST_F(Unhandled_Tests, Go) {
     go(thrower("go"));
     ASSERT_TRUE(wait_calls(1));
     EXPECT_EQ(what(), "go");
-    settle();
+    settle_after_ends();
     EXPECT_EQ(calls, 1);
 }
 
@@ -129,9 +135,7 @@ TEST_F(Unhandled_Tests, GoOfAFunction) {
 
 TEST_F(Unhandled_Tests, DetachOfAFinishedTask) {
     auto t = spawn(thrower("finished"));
-    for (int i = 0; i < 2000 && !t.done(); ++i) {
-        std::this_thread::sleep_for(1ms);
-    }
+    (void)test_wait::eventually([&] { return t.done(); });
     ASSERT_TRUE(t.done());
     EXPECT_EQ(calls, 0);   // held: its exception may still be read
     t.detach();
@@ -159,9 +163,7 @@ TEST_F(Unhandled_Tests, DroppedWhileRunning) {
 TEST_F(Unhandled_Tests, DroppedAfterItsEnd) {
     {
         auto t = spawn(thrower("ended"));
-        for (int i = 0; i < 2000 && !t.done(); ++i) {
-            std::this_thread::sleep_for(1ms);
-        }
+        (void)test_wait::eventually([&] { return t.done(); });
         ASSERT_TRUE(t.done());
         EXPECT_EQ(calls, 0);
     }
@@ -171,9 +173,7 @@ TEST_F(Unhandled_Tests, DroppedAfterItsEnd) {
 
 TEST_F(Unhandled_Tests, AssignedOverAfterItsEnd) {
     auto t = spawn(thrower("assigned over"));
-    for (int i = 0; i < 2000 && !t.done(); ++i) {
-        std::this_thread::sleep_for(1ms);
-    }
+    (void)test_wait::eventually([&] { return t.done(); });
     t = task<>();
     EXPECT_EQ(calls, 1);
     EXPECT_EQ(what(), "assigned over");
@@ -183,7 +183,7 @@ TEST_F(Unhandled_Tests, NeverStartedIsNotReported) {
     {
         auto t = thrower("never");
     }
-    settle();
+    settle_after_ends();
     EXPECT_EQ(calls, 0);
 }
 
@@ -192,7 +192,7 @@ TEST_F(Unhandled_Tests, TakenByWaitIsNotReported) {
         auto t = spawn(thrower("taken"));
         EXPECT_THROW(t.wait(), std::runtime_error);
     }
-    settle();
+    settle_after_ends();
     EXPECT_EQ(calls, 0);
 }
 
@@ -206,20 +206,28 @@ TEST_F(Unhandled_Tests, TakenByCoAwaitIsNotReported) {
         co_return 0;
     };
     EXPECT_EQ(spawn(outer()).wait(), 1);
-    settle();
+    settle_after_ends();
     EXPECT_EQ(calls, 0);
 }
 
 TEST_F(Unhandled_Tests, TimeoutLoserIsNotReported) {
-    auto r = with_timeout(late_int_thrower(40ms), 5ms).wait();
+    thrown = 0;
+    event go_on;
+    auto r = with_timeout(gated_thrower(go_on), 5ms).wait();
     EXPECT_FALSE(r.has_value());
-    settle();   // the loser threw, the race collected
+    go_on.set();
+    ASSERT_TRUE(test_wait::eventually([] { return thrown.load() == 1; }));
+    settle_after_ends();   // the loser threw, the race collected
     EXPECT_EQ(calls, 0);
 }
 
 TEST_F(Unhandled_Tests, WhenAnyLoserIsNotReported) {
-    EXPECT_EQ(when_any(late_number(5ms, 1), late_int_thrower(40ms)).wait(), 0u);
-    settle();
+    thrown = 0;
+    event go_on;
+    EXPECT_EQ(when_any(late_number(5ms, 1), gated_thrower(go_on)).wait(), 0u);
+    go_on.set();
+    ASSERT_TRUE(test_wait::eventually([] { return thrown.load() == 1; }));
+    settle_after_ends();
     EXPECT_EQ(calls, 0);
 }
 
@@ -237,7 +245,7 @@ TEST_F(Unhandled_DeathTest, DefaultOnAWorker) {
             co_await sgcl::async::sleep(1ms);
             throw unhandled_test::custom_error("connection reset");
         });
-        std::this_thread::sleep_for(5s);
+        std::this_thread::sleep_for(test_wait::hang_net());   // the child dies long before (5 s before, a bound a sanitizer's child could reach)
     }, "sgcl::async: unhandled exception in a detached task on worker [0-9]+: unhandled_test::custom_error: connection reset\n");
 }
 
@@ -246,7 +254,7 @@ TEST_F(Unhandled_DeathTest, DefaultNamesTheStandardType) {
     EXPECT_DEATH({
         on_unhandled(nullptr);
         go(late_thrower(1ms, "boom"));
-        std::this_thread::sleep_for(5s);
+        std::this_thread::sleep_for(test_wait::hang_net());
     }, "sgcl::async: unhandled exception in a detached task on worker [0-9]+: std::runtime_error: boom\n");
 }
 
@@ -270,6 +278,6 @@ TEST_F(Unhandled_DeathTest, DefaultOfANonStandardException) {
             co_await sgcl::async::sleep(1ms);
             throw 42;
         });
-        std::this_thread::sleep_for(5s);
+        std::this_thread::sleep_for(test_wait::hang_net());
     }, "sgcl::async: unhandled exception in a detached task on worker [0-9]+: unknown exception\n");
 }

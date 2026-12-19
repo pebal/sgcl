@@ -3,14 +3,14 @@
 # sgcl::net::ssh::agent
 
 ```cpp
-#include "sgcl/net/ssh/agent.h"   // or "sgcl/net/ssh.h"
+#include <sgcl/net/ssh/agent.h>   // or <sgcl/net/ssh.h>
 
 namespace sgcl::net::ssh {
     class agent;
 }
 ```
 
-**Requires [rooted](../../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../../core/box/README.md) outside a stack or a managed object.**
 
 `net::ssh::agent` is a connection to an SSH agent (draft-miller-ssh-agent): `ssh-agent`, a password manager's agent,
 the agent a server forwards from the client ([server_session::agent](../server_session/agent.md)). The agent holds
@@ -22,6 +22,12 @@ private keys and never gives them out: it lists their public halves ([list](list
 
 A handle of one word over its connection: copies are the same connection, which takes a request and its answer at a
 time.
+
+## Rules
+
+- A agent made by the default constructor holds none (`!a`), nor does a copy of one: `operator bool` works on it, and
+  every other operation throws `std::logic_error` at the call, an async form before its task is made. So do
+  [add](add.md) and its task form given an empty [private_key](../private_key/README.md), at the call.
 
 ## Member functions
 
@@ -42,9 +48,9 @@ time.
 A private agent of the program's own, started for it and stopped after.
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/ssh.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/ssh.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;
@@ -61,7 +67,7 @@ int main() {
     for (net::ssh::public_key& key : keys) {
         println("{} {}", key.fingerprint(), key.comment());
     }
-    a.close();
+    if (auto done = a.close(); !done) println("{}", done.error().message());
     agent.process.kill();
     agent.wait();
 }

@@ -33,8 +33,8 @@ equal to it. A change of contents loads, decides, and exchanges against what it 
 |---|---|
 | `expected` | the handle expected; on a failure, the handle there now |
 | `desired` | the handle stored on a success |
-| `m` | the memory order of the operation |
-| `s`, `f` | the memory orders of the success and of the failure |
+| `m` | the memory order of the operation; one weaker than release: see Notes |
+| `s`, `f` | the memory orders of the success and of the failure; a success weaker than release: see Notes |
 
 ## Return value
 
@@ -48,11 +48,21 @@ Constant; on a failure, a [load](load.md) as well.
 
 None.
 
+## Notes
+
+A success order weaker than `std::memory_order_release` is kept as given: it is the caller's deliberate choice, and the
+caller orders the store itself. Such a successful exchange may reach other threads, the collector among them, after the caller's
+later stores, so the caller's stores are followed by a release fence,
+`std::atomic_thread_fence(std::memory_order_release)`, before the last other holder of the stored object goes (a
+local leaving its scope, a temporary destroyed) and before the word, or the object holding it, is published. Without
+the fence a collection may find the object neither in the word, not yet visible, nor in its holder, already gone, and
+reclaim it while the word points to it.
+
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

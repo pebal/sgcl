@@ -3,7 +3,7 @@
 # sgcl::net::ldap::entry::get
 
 ```cpp
-string get(const string& name) const;
+string get(string_view name) const;
 ```
 
 The first value of the attribute, its name compared without case ("CN" finds "cn").
@@ -29,8 +29,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/ldap.h"
+#include <sgcl/io.h>
+#include <sgcl/net/ldap.h>
 
 using namespace sgcl;
 

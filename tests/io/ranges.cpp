@@ -5,7 +5,7 @@
 //------------------------------------------------------------------------------
 // The ranges of io (tests/ranges.h): the lines of a buffered reader, a
 // generator that reads the stream as it is looked at
-#include "tests/types.h"
-#include "tests/ranges.h"
+#include <tests/types.h>
+#include <tests/ranges.h>
 
 SGCL_CHECK_RANGE(std::ranges::input_range, decltype(std::declval<io::buffered_reader&>().lines()));

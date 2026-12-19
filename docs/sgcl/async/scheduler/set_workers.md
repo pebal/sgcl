@@ -38,8 +38,8 @@ quiet moment. The same from the shell, with no change to the program: `SGCL_WORK
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -29,13 +29,13 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     auto ends = io::pipe();
-    ends->read.close();
+    if (auto done = ends->read.close(); !done) println("{}", done.error().message());
     vector<byte> block(16);
     auto r = ends->read.read(block);
     println("{}: closed? {}", r.error().message(), r.error().is_closed());

@@ -26,8 +26,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -36,7 +36,7 @@ int main() {
     auto s = crypto::hpke::sender::setup(key.public_key(), {});
     auto made = crypto::hpke::recipient::setup(s->enc(), key, {});
     crypto::hpke::recipient r(std::move(made.value()));
-    println("{}", string(r.open(s->seal("moved")).value()));
+    println("{}", string(r.open(s->seal(string("moved").as_span())).value()));
 }
 ```
 

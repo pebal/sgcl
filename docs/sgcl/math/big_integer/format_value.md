@@ -42,9 +42,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/math.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/math.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

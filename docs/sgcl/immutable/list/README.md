@@ -3,15 +3,18 @@
 # sgcl::immutable::list\<T\>
 
 ```cpp
-#include "sgcl/immutable/list.h"   // or "sgcl/immutable.h"
+#include <sgcl/immutable/list.h>   // or <sgcl/immutable.h>
 
 namespace sgcl::immutable {
     template<class T>
-    class list;
+    class list {
+    public:
+        using families = sgcl::families<sgcl::family::immutable<T>, sgcl::family::ordered<T>>;
+    };
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::immutable::list<T>` is the immutable list, the list of Lisp, ML and Elm: a sequence read from the front,
 every change of which returns a new list and leaves the old one as it was. It is a chain of cells, each holding
@@ -95,6 +98,7 @@ rest of the arguments"; for a sequence read by position, [vector](../vector/READ
 |---|---|
 | [empty](empty.md) | checks whether the list is empty |
 | [size](size.md) | the number of elements |
+| [max_size](max_size.md) | the largest number of elements |
 
 #### New versions
 
@@ -104,36 +108,31 @@ rest of the arguments"; for a sequence read by position, [vector](../vector/READ
 | [emplace_front](emplace_front.md) | the same, the element constructed from arguments |
 | [pop_front](pop_front.md) | the list without its first element |
 | [reverse](reverse.md) | the list of the elements in the reverse order |
+| [filter](filter.md) | the elements a predicate accepts, the cells after the last one left out shared |
+| [update_if](update_if.md) | new elements in place of those a predicate accepts |
 
-#### From mixin::enumerable
+#### From mixin::container_ops
 
-The questions asked of the elements, carried by every container of the library
-([mixin::enumerable](../../core/mixin/enumerable/README.md)).
-
-| Function | Description |
-|---|---|
-| [contains](../../core/mixin/enumerable/contains.md) | checks whether an element is equal to a value |
-| `index_of` | the position of the first element equal to a value |
-| `last_index_of` | the position of the last element equal to a value |
-| `find_if` | a pointer to the first element the predicate accepts |
-| `find_index` | the position of the first element the predicate accepts |
-| `exists` | checks whether the predicate accepts some element |
-| `all` | checks whether the predicate accepts every element |
-| `count_of` | the number of elements the predicate accepts |
-| `min`, `max` | the smallest, the largest element |
-| `for_each` | calls a function with every element |
-
-#### From mixin::ordered
-
-The order of the elements ([mixin::ordered](../../core/mixin/ordered/README.md)). The sorts are not here: nothing is
+The questions asked of the elements and the order of the whole range, carried by every container of the library
+([mixin::container_ops](../../core/mixin/container_ops/README.md)). The sorts, `fill` and `reverse` are not here: nothing is
 written in place.
 
 | Function | Description |
 |---|---|
-| `is_sorted` | checks whether the elements are sorted |
-| `binary_search` | checks whether a sorted list holds a value, in linear steps |
-| `lower_bound`, `upper_bound` | the first element not less than, greater than a value, in a sorted list |
-| `sorted_index_of` | the position of a value in a sorted list |
+| [contains](../../core/mixin/container_ops/contains.md) | checks whether an element is equal to a value |
+| [index_of](../../core/mixin/container_ops/index_of.md) | the position of the first element equal to a value |
+| [last_index_of](../../core/mixin/container_ops/last_index_of.md) | the position of the last element equal to a value |
+| [find_if](../../core/mixin/container_ops/find_if.md) | a pointer to the first element the predicate accepts |
+| [find_index](../../core/mixin/container_ops/find_index.md) | the position of the first element the predicate accepts |
+| [exists](../../core/mixin/container_ops/exists.md) | checks whether the predicate accepts some element |
+| [all](../../core/mixin/container_ops/all.md) | checks whether the predicate accepts every element |
+| [count_of](../../core/mixin/container_ops/count_of.md) | the number of elements the predicate accepts |
+| [min](../../core/mixin/container_ops/min.md), [max](../../core/mixin/container_ops/max.md) | the smallest, the largest element |
+| [for_each](../../core/mixin/container_ops/for_each.md) | calls a function with every element |
+| [is_sorted](../../core/mixin/container_ops/is_sorted.md) | checks whether the elements are sorted |
+| [binary_search](../../core/mixin/container_ops/binary_search.md) | checks whether a sorted list holds a value, in linear steps |
+| [lower_bound](../../core/mixin/container_ops/lower_bound.md), [upper_bound](../../core/mixin/container_ops/upper_bound.md) | the first element not less than, greater than a value, in a sorted list |
+| [sorted_index_of](../../core/mixin/container_ops/sorted_index_of.md) | the position of a value in a sorted list |
 
 ## Non-member functions
 
@@ -147,6 +146,9 @@ written in place.
 ```cpp
 template<std::input_iterator It>
 list(It, It) -> list<std::iter_value_t<It>>;
+
+template<std::ranges::input_range R>
+list(from_range_t, R&&) -> list<std::ranges::range_value_t<R>>;
 ```
 
 ## Complexity
@@ -168,8 +170,8 @@ cell is still valid, since `l` holds it; an iterator to the first is valid while
 ## Example
 
 ```cpp
-#include "sgcl/immutable.h"
-#include "sgcl/io.h"
+#include <sgcl/immutable.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

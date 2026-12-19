@@ -12,7 +12,7 @@
 // without a throw gives the new version. A builder holds after a throw
 // what it held before the call, and the container it was thawed from is
 // untouched.
-#include "tests/throwing.h"
+#include <tests/throwing.h>
 
 #include <forward_list>
 #include <map>
@@ -349,7 +349,7 @@ TEST(ImExceptions_Tests, List) {
         EXPECT_EQ(forward, iota(5, 100));
     });
     throwing::each_kind("list(range)", setup, [](ListState& s) {
-        s.out = L(s.source);
+        s.out = L(sgcl::from_range, s.source);
     }, check);
 }
 

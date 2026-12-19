@@ -3,7 +3,7 @@
 # sgcl::txt::punycode
 
 ```cpp
-#include "sgcl/txt/idna.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/idna.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt::punycode {
 }
@@ -39,8 +39,8 @@ on by [idna](../idna/README.md), which is what a program that looks names up cal
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

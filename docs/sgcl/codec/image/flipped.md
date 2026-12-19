@@ -31,15 +31,16 @@ None.
 
 ## Notes
 
-On arm64 a row is reversed in NEON registers (for pixels of 1 to 4 bytes) and the vertical flip copies whole rows;
-elsewhere, and under `SGCL_CODEC_PORTABLE`, pixel by pixel. Both give the same bytes.
+A row is reversed in vector registers, NEON on arm64 (pixels of 1 to 4 bytes) and SSE2 on x86-64 (pixels of 1, 2
+and 4 bytes), and the vertical flip copies whole rows; other pixels, other processors and `SGCL_CODEC_PORTABLE` go
+pixel by pixel. Both give the same bytes.
 
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

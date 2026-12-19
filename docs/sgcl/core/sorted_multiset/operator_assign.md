@@ -42,7 +42,7 @@ Replaces the contents of the multiset.
 - (3) What the copy of an element throws.
 
 If the copy of `Compare` throws in (1), the multiset is as it was. If the copy of an element throws, (1) leaves the
-multiset empty and (3) leaves the elements inserted before it.
+multiset empty, as a default-constructed one, and (3) leaves the elements inserted before it.
 
 ## Notes
 
@@ -52,8 +52,8 @@ Their nodes are left to the collector.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

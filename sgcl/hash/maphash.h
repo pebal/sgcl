@@ -5,11 +5,19 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/detail/hash_bytes.h"
-#include "detail/bytes.h"
-#include "detail/xxh3.h"
-#include "mixin/hasher.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
 
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/array.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/family.h>
+#include <sgcl/hash/detail/bytes.h>
+#include <sgcl/hash/detail/xxh3.h>
+#include <sgcl/hash/family.h>
+#include <sgcl/hash/mixin/hasher.h>
+
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -34,22 +42,22 @@
 // hard to guess from outside, as Go's and Rust's tables are seeded, but
 // its values can give the seed away to whoever sees them next to their
 // keys. Keys from an adversary who may see hashes take siphash.
-namespace sgcl::hash {
+namespace sgcl::inline v1::hash {
     namespace detail {
         struct MaphashSeed {
             uint64_t seed;
             unsigned char secret[Xxh3SecretSize];   // the seed's, made once
         };
 
-        inline const MaphashSeed& maphash_seed() noexcept {
-            static const MaphashSeed process = [] {
-                const auto& key = sgcl::detail::hash_key();
-                MaphashSeed s;
-                s.seed = fold_product(key.k[1] ^ 0x243F6A8885A308D3ull, key.k[3] ^ 0x13198A2E03707344ull);
-                xxh3_derive_secret(s.secret, s.seed);
-                return s;
-            }();
-            return process;
+        // The process's seed once it is made: every of() reads it inline,
+        // one acquire load, and only the first use goes out of line
+        SGCL_API extern constinit std::atomic<const MaphashSeed*> maphash_process_seed;
+
+        SGCL_API const MaphashSeed& maphash_seed_slow() noexcept;
+
+        SGCL_INLINE_HOT const MaphashSeed& maphash_seed() noexcept {
+            const MaphashSeed* s = maphash_process_seed.load(std::memory_order_acquire);
+            return s ? *s : maphash_seed_slow();
         }
     }
 
@@ -57,6 +65,7 @@ namespace sgcl::hash {
         friend class mixin::hasher<maphash>;
 
     public:
+        using families = sgcl::families<hash::family::hasher>;
         using hasher::update;
 
         static constexpr size_t digest_size = 8;
@@ -72,7 +81,7 @@ namespace sgcl::hash {
         : _state(seed) {
         }
 
-        SGCL_INLINE_HOT void update(const slice<const byte>& data) noexcept {
+        SGCL_INLINE_HOT void update(span<const byte> data) noexcept {
             _state.update(detail::bytes(data.data()), data.size());
         }
 
@@ -105,13 +114,22 @@ namespace sgcl::hash {
         detail::Xxh3Stream _state;
 
         // the one-shot form of() calls: `maphash::of(key)`, `maphash::of(key, seed)`
-        SGCL_INLINE_HOT static uint64_t _of(const slice<const byte>& data) noexcept {
+        SGCL_INLINE_HOT static uint64_t _of(span<const byte> data) noexcept {
             const auto& process = detail::maphash_seed();
             return detail::xxh3_64(detail::bytes(data.data()), data.size(), process.seed, process.secret);
         }
 
-        SGCL_INLINE_HOT static uint64_t _of(const slice<const byte>& data, uint64_t seed) noexcept {
+        SGCL_INLINE_HOT static uint64_t _of(span<const byte> data, uint64_t seed) noexcept {
             return detail::xxh3_64(detail::bytes(data.data()), data.size(), seed);
         }
     };
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::hash::maphash) == 552);
+    static_assert(alignof(sgcl::hash::maphash) == 8);
+}
+#endif
+// ABI layout end

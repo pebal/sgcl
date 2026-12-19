@@ -3,10 +3,10 @@
 # sgcl::txt::hash_normalized
 
 ```cpp
-#include "sgcl/txt/normalize.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/normalize.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
-    size_t hash_normalized(const string& text) noexcept;
+    size_t hash_normalized(string_view text) noexcept;
 }
 ```
 
@@ -35,9 +35,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

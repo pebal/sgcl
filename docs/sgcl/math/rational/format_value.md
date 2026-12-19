@@ -43,9 +43,9 @@ As [to_string](to_string.md), or [to_decimal](to_decimal.md) with a precision or
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/math.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/math.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

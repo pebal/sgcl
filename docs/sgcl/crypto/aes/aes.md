@@ -3,9 +3,9 @@
 # sgcl::crypto::aes::aes
 
 ```cpp
-explicit aes(const slice<const byte>& key);    // (1)
-aes(aes&& other) noexcept;                     // (2)
-aes(const aes&) = delete;                      // (3)
+explicit aes(span<const byte> key);    // (1)
+aes(aes&& other) noexcept;             // (2)
+aes(const aes&) = delete;              // (3)
 ```
 
 1. Sets up the key schedule of `key`: AES-128, AES-192 or AES-256 by its length, the round keys of encryption and
@@ -39,10 +39,10 @@ through [from_key](from_key.md), which gives an error instead of throwing.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

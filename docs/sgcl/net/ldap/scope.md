@@ -3,7 +3,7 @@
 # sgcl::net::ldap::scope
 
 ```cpp
-#include "sgcl/net/ldap/types.h"   // or "sgcl/net/ldap.h"
+#include <sgcl/net/ldap/types.h>   // or <sgcl/net/ldap.h>
 
 namespace sgcl::net::ldap {
     enum class scope : uint8_t {
@@ -25,8 +25,8 @@ How far a [search](client/search.md) looks under its base (RFC 4511 §4.5.1.2).
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/ldap.h"
+#include <sgcl/io.h>
+#include <sgcl/net/ldap.h>
 
 using namespace sgcl;
 

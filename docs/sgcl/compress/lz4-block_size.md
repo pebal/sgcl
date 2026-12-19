@@ -3,7 +3,7 @@
 # sgcl::compress::lz4::block_size
 
 ```cpp
-#include "sgcl/compress/lz4.h"   // or "sgcl/compress.h"
+#include <sgcl/compress/lz4.h>   // or <sgcl/compress.h>
 
 namespace sgcl::compress {
     class lz4 {
@@ -33,8 +33,8 @@ more memory; a stream that must be decodable soon after each write flushes rathe
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

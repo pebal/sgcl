@@ -3,7 +3,7 @@
 # sgcl::encoding::csv::reader::last_error
 
 ```cpp
-const optional<error>& last_error() const noexcept;
+const optional<error>& last_error() const;
 ```
 
 The mistake the reader stopped at, Go's `ParseError`: empty while the reader reads well and when it has reached the
@@ -16,7 +16,7 @@ went wrong, its [line](../error/line.md) and [column](../error/column.md) where,
 | `syntax` | a quote in a field without quotes; a character after a closing quote | `ErrBareQuote`, `ErrQuote` |
 | `unexpected_end` | a quoted field the input ends in | `ErrQuote` |
 | `field_count` | a record of another length than the first, with [options](../csv-options.md)`::same_field_count` | `ErrFieldCount`; Go also returns the record |
-| `out_of_range` | a record of a stream past `options::max_record_size`; a number past its field's type ([read\<T\>](read.md)) | none |
+| `out_of_range` | a record of a stream past `options::max_record_size`; a record of a text of 4 GiB or more; a number past its field's type ([read\<T\>](read.md)) | none |
 | `type_mismatch`, `missing_field`, `unsupported_value` | a field of a type ([read\<T\>](read.md)) | none |
 | `io` | a read of the stream failed: the stream's error is in [io_error()](../error/io_error.md) | the stream's error |
 
@@ -34,13 +34,13 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

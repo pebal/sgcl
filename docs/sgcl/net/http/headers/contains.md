@@ -3,7 +3,7 @@
 # sgcl::net::http::headers::contains
 
 ```cpp
-bool contains(const string& name) const noexcept;
+bool contains(string_view name) const noexcept;
 ```
 
 Checks whether a field named `name` is in the list, in any ASCII case: what tells a field with an empty value from no
@@ -30,8 +30,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 

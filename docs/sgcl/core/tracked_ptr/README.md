@@ -3,7 +3,7 @@
 # sgcl::tracked_ptr\<T\>
 
 ```cpp
-#include "sgcl/core/tracked_ptr.h"   // or "sgcl/core.h"
+#include <sgcl/core/tracked_ptr.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     template<class T>
@@ -11,7 +11,7 @@ namespace sgcl {
 }
 ```
 
-**Requires [rooted](../rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../box/README.md) outside a stack or a managed object.**
 
 `sgcl::tracked_ptr<T>` is the pointer the collector follows. It is one word, the address of the object; copying it
 is a store of that word and the write barrier, a byte of state on the target. There is no reference count and no
@@ -24,8 +24,10 @@ pointer is in Go or a reference in Java, with the interface of a `std` smart poi
 The object comes from [make_tracked](../make_tracked.md) as a `unique_ptr`; moving that into a `tracked_ptr` hands the
 object to the collector. A `tracked_ptr` converts to a base class, points into the middle of an object (a member,
 a base subobject: an alias that keeps the whole object), knows the dynamic type of its object without virtual
-functions (`type()`, `is<U>()`, `as<U>()`), and `tracked_ptr<void>` holds any of them. A move is a copy: the
-moved-from pointer keeps its value.
+functions (`type()`, `is<U>()`, `as<U>()`), and `tracked_ptr<void>` holds any of them; a function that reads
+pointers of every type takes `const tracked_ptr<const void>&`, which a `tracked_ptr<T>` binds as itself, the same
+word with no pointer made for the call ([operator tracked_ptr\<const void\>&](operator_conv.md)). A move is a copy:
+the moved-from pointer keeps its value.
 
 ## Rules
 
@@ -44,9 +46,23 @@ moved-from pointer keeps its value.
 - A destructor reads the `tracked_ptr` members of its object only through [if_alive](if_alive.md): the
   object dies with everything reachable only from it, in no particular order, on a collector thread
   ([Pointer maps](../../../garbage_collector/overview.md#pointer-maps), [Threads](../../async/README.md#threads)).
+- A build with assertions checks that rule ([The rules](../README.md#the-rules), 5). In a destructor the collector
+  runs, a construction from a `tracked_ptr` or a raw pointer, an [assignment](operator_assign.md), a
+  [reset](reset.md) to a pointer and a [shade](shade.md) assert when the target dies in the same sweep, a store with
+  the barrier (an assignment from a `unique_ptr` too) when the word itself lies in a managed object that dies in the
+  same sweep, and [operator\*, operator->](operator_deref.md) when the target dies in the same sweep. On every
+  thread, the same constructions, assignments, `reset` and `shade`, and [store](store.md) and the constructor with
+  `barrier::off`, assert when the target dangles: its object destroyed or its slot free. [get](get.md),
+  [operator bool](operator_bool.md) and the [comparisons](operator_cmp.md) are not checked: they raise no state, the
+  memory of a child that dies in the same sweep stays valid until the sweep ends, so a destructor may read through
+  `get()` a child that nothing else destroys, and [if_alive](if_alive.md) is built on `get()`; `store` and the
+  constructor with `barrier::off` raise no state either, so they check only the dangling target.
 - A `tracked_ptr` written by one thread and read by another needs [atomic](../atomic.md) or
   [atomic_ref](../atomic_ref.md), or the program's own synchronization. The word itself is atomic: a race is never a
-  torn pointer, and the collector is correct under any interleaving ([The rules](../README.md#the-rules), 6).
+  torn pointer; but a plain copy that races with a store may copy an object the store left unreferenced, which the
+  collector may free before the copy's barrier runs (a build with assertions stops at "a copy of a dangling pointer"):
+  a word another thread writes is read through `atomic` or `atomic_ref`, whose load holds the object by the thread's
+  hazard pointer ([The rules](../README.md#the-rules), 6).
 
 ## Template parameters
 
@@ -84,7 +100,8 @@ moved-from pointer keeps its value.
 | [get](get.md) | the raw pointer |
 | [operator\*, operator->](operator_deref.md) | the object |
 | [operator bool](operator_bool.md) | checks whether the pointer is not null |
-| [operator tracked_ptr\<void\>&](operator_conv.md) | the same word without its type |
+| [operator tracked_ptr\<void\>&](operator_conv.md) | the same word without its type: what the containers of pointers store |
+| [operator tracked_ptr\<const void\>&](operator_conv.md) | the same word as a `tracked_ptr<const void>`: what a parameter `const tracked_ptr<const void>&` binds, no pointer constructed |
 | [if_alive](if_alive.md) | the pointer, or null when its target dies in the same sweep: for destructors |
 | [to_shared](to_shared.md) | the object as a `std::shared_ptr`, held from unmanaged memory |
 
@@ -136,13 +153,18 @@ deduction would pick another type, a base class or a null initializer, or for a 
 
 Every operation is constant. A construction registers the calling thread with the collector on first contact (one
 thread-local load), stores the word with the barrier, and checks, in a debug build, that the pointer lives where
-the rules allow and addresses what they allow. An assignment is one store with the barrier, no temporary.
+the rules allow and addresses what they allow. An assignment is one store with the barrier, no temporary. A debug
+build also checks a construction from a pointer, an assignment, a `reset` to a pointer and a `shade` against the
+sweep and against a dangling target, and a store with `barrier::off` against a dangling target ([Rules](#rules)):
+the sweep costs a relaxed load of one global count while no sweep runs destructors, the dangling test a read of the
+target's page and slot state; `*` and `->` cost the load of the count. A build without assertions has none of these
+checks: its code is the same as without them.
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

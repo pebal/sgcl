@@ -3,12 +3,12 @@
 # sgcl::net::mqtt::client::subscribe, async_subscribe
 
 ```cpp
-expected<mqtt::qos, io::error> subscribe(const string& filter,                                                        // (1)
+expected<mqtt::qos, io::error> subscribe(const string& filter,                                               // (1)
                                          mqtt::qos q = mqtt::qos::at_most_once) const;
-async::task<expected<mqtt::qos, io::error>> async_subscribe(const string& filter,                                     // (2)
-                                                            mqtt::qos q = mqtt::qos::at_most_once) const noexcept;
-expected<vector<mqtt::qos>, io::error> subscribe(const vector<subscription>& s) const;                                // (3)
-async::task<expected<vector<mqtt::qos>, io::error>> async_subscribe(vector<subscription> s) const noexcept;           // (4)
+async::task<expected<mqtt::qos, io::error>> async_subscribe(const string& filter,                            // (2)
+                                                            mqtt::qos q = mqtt::qos::at_most_once) const;
+expected<vector<mqtt::qos>, io::error> subscribe(const vector<subscription>& s) const;                       // (3)
+async::task<expected<vector<mqtt::qos>, io::error>> async_subscribe(vector<subscription> s) const;           // (4)
 ```
 
 Subscriptions (MQTT 5 §3.8): the messages of topics that match the filters come to [receive](receive.md), at the
@@ -39,22 +39,23 @@ One round trip per subscription identifier.
 
 ## Exceptions
 
+- (1–4) `std::logic_error` when the client has no session (default-constructed); (2) and (4) throw it at the call, before a task exists.
 - (1), (3) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- (2), (4) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net/mqtt.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net/mqtt.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
 int main() {
     net::mqtt::broker b;
+    b.allow_anonymous = true;  // every client: this program's own, on the loopback
     net::listener l = net::tcp::listen("127.0.0.1:0");
     auto serving = async::spawn(b.async_serve(l));
     string url = string::concat("mqtt://", l.local_endpoint().to_string());

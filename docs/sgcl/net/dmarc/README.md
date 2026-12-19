@@ -3,7 +3,7 @@
 # sgcl::net::dmarc
 
 ```cpp
-#include "sgcl/net/dmarc.h"   // namespace sgcl::net::dmarc; or "sgcl/net/smtp.h"
+#include <sgcl/net/dmarc.h>   // namespace sgcl::net::dmarc; or <sgcl/net/smtp.h>
 ```
 
 Domain-based Message Authentication, Reporting and Conformance (RFC 7489): what the domain of a message's From asks
@@ -27,7 +27,8 @@ domain that do not exist.
    `np=` for those that do not exist); the disposition is what to do with this message: the policy, one step milder
    for a failing message outside `pct=`'s sample, `none` for a pass.
 3. The records are asked of DNS through the module's own resolver ([options](options.md); its servers empty:
-   `/etc/resolv.conf`'s).
+   `/etc/resolv.conf`'s), never of the link by multicast DNS: the From domain is the sender's to write, and one under
+   `.local` has no record.
 
 ## Functions
 

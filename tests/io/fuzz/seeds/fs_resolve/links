@@ -1,0 +1,11 @@
+dhome/ann
+fhome/ann/file
+l/home|home/ann/abs
+l../../..|home/ann/up
+lloop2|home/ann/loop1
+lloop1|home/ann/loop2
+rhome/ann/abs/ann/file
+rhome/ann/up/top
+nhome/ann/loop1
+rhome/ann/loop1
+R/../x

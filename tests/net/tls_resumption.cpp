@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
 // The pieces of resumption and of client certificates below the connection
-// (sgcl/net/tls/detail/session.h, schedule.h, both handshake machines):
+// (src/net/tls/detail/session.h, schedule.h, both handshake machines):
 //
 //   - RFC 8448 §3 and §4: the PSK of the ticket's nonce from the resumption
 //     master secret, the early secret of the PSK, the binder of §4's
@@ -26,12 +26,16 @@
 //   - client certificates: the chain verified at the server's time (an
 //     expired one is certificate_expired), a CertificateVerify that does
 //     not verify, of a scheme not asked for, a Certificate with a context.
-#include "tests/types.h"
-#include "tests/source_root.h"
+#include <tests/types.h>
+#include <tests/source_root.h>
 
-#include "sgcl/net/tls/detail/server_handshake.h"
-#include "tls_rfc8448.h"
-#include "tls_server_identities.h"
+#include <src/net/tls/detail/server_handshake.h>
+#include <sgcl/net/tls.h>
+#include <tests/net/tls_rfc8448.h>
+#include <tests/net/tls_server_identities.h>
+// the library's own states the test reads (DESIGN 571 point 2: src/, never installed)
+#include <src/net/tls/detail/session_state.h>
+#include <tests/common/text_bytes.h>
 
 #include <fstream>
 #include <functional>
@@ -47,11 +51,11 @@ namespace {
     using tls::Action;
     using tls::AlertDescription;
 
-    sgcl::slice<const sgcl::byte> view(const bytes_t& v) {
-        return sgcl::slice<const sgcl::byte>(reinterpret_cast<const sgcl::byte*>(v.data()), v.size());
+    sgcl::span<const sgcl::byte> view(const bytes_t& v) {
+        return sgcl::span<const sgcl::byte>(reinterpret_cast<const sgcl::byte*>(v.data()), v.size());
     }
 
-    bytes_t of(const sgcl::slice<const sgcl::byte>& s) {
+    bytes_t of(sgcl::span<const sgcl::byte> s) {
         auto p = reinterpret_cast<const uint8_t*>(s.data());
         return bytes_t(p, p + s.size());
     }
@@ -144,6 +148,7 @@ namespace {
                     s->age_add = a.age_add;
                     if (client) {
                         s->peer_certificates = client->peer_certificates;
+                        s->verified = client->verified;   // as the connection keeps it (impl.h, _keep_session)
                     }
                     sessions.push_back(s);
                     kinds.push_back("new ticket");
@@ -190,7 +195,7 @@ namespace {
 
         Keys()
         : server_key(sgcl::crypto::p256::private_key::from_pkcs8_der(view(unhex(find("p256").key))).value())
-        , client_key(sgcl::crypto::p256::private_key::from_pem(sgcl::slice<const std::byte>(std::string_view(slurp(testdata("client_ecdsa.key"))))).value()) {
+        , client_key(sgcl::crypto::p256::private_key::from_pem(text_bytes(slurp(testdata("client_ecdsa.key")))).value()) {
             server_chain = {bytes(unhex(find("p256").certificate))};
             auto pool = sgcl::crypto::x509::certificate_pool::from_pem(sgcl::string(slurp(testdata("client_ecdsa.pem"))));
             auto der = pool.certificates()[0].raw();
@@ -423,10 +428,17 @@ TEST(TlsResumptionPieces, TheCache) {
     e.clear();
     EXPECT_EQ(e.size(), 0u);
     EXPECT_TRUE(y->psk->empty());
-    // the key: name, port, protocols
-    EXPECT_EQ(tls::session_key("a.test", 443, {}), "a.test:443");
-    EXPECT_EQ(tls::session_key("a.test", 443, {sgcl::string("h2"), sgcl::string("http/1.1")}), "a.test:443\nh2\nhttp/1.1");
-    EXPECT_NE(tls::session_key("a.test", 443, {sgcl::string("h2")}), tls::session_key("a.test", 443, {sgcl::string("http/1.1")}));
+    // the key: name, port, protocols, trust, each part with its length
+    // before it (compose_key)
+    EXPECT_EQ(tls::session_key("a.test", 443, {}, ""), "6:a.test3:4431:00:");
+    EXPECT_EQ(tls::session_key("a.test", 443, {sgcl::string("h2"), sgcl::string("http/1.1")}, "t"), "6:a.test3:4431:22:h28:http/1.11:t");
+    EXPECT_NE(tls::session_key("a.test", 443, {sgcl::string("h2")}, ""), tls::session_key("a.test", 443, {sgcl::string("http/1.1")}, ""));
+    // no part runs into the next (net-tls 1): protocols joined or split,
+    // a name holding what a port looks like, a trust of other bytes
+    EXPECT_NE(tls::session_key("a.test", 443, {sgcl::string("a"), sgcl::string("b")}, ""), tls::session_key("a.test", 443, {sgcl::string("a\nb")}, ""));
+    EXPECT_NE(tls::session_key("a.test:443", 1, {}, ""), tls::session_key("a.test", 443, {sgcl::string("1")}, ""));
+    EXPECT_NE(tls::session_key("a.test", 443, {}, "verify"), tls::session_key("a.test", 443, {}, "insecure"));
+    EXPECT_NE(tls::session_key("", 0, {}, std::string_view("\0", 1)), tls::session_key("", 0, {}, ""));
 }
 
 TEST(TlsResumptionPieces, TheTicketKeys) {
@@ -488,7 +500,11 @@ TEST(TlsResumptionPieces, TheTicketsContent) {
     std::memset(psk.bytes, 7, 32);
     sgcl::crypto::x509::chain chain;
     chain.push_back(ca().certificates()[0]);
-    tls::write_ticket_content(w, 0x1302, 123456789012345, 3600, 0xDEADBEEF, psk, chain);
+    uint8_t trust[tls::TicketTrustSize];
+    for (size_t i = 0; i < sizeof trust; ++i) {
+        trust[i] = uint8_t(i * 3 + 1);
+    }
+    tls::write_ticket_content(w, 0x1302, 123456789012345, 3600, 0xDEADBEEF, psk, chain, trust);
     auto t = tls::read_ticket_content(tls::bytes_of(out.data(), out.size()));
     ASSERT_TRUE(t);
     EXPECT_EQ(t->cipher, 0x1302);
@@ -497,6 +513,8 @@ TEST(TlsResumptionPieces, TheTicketsContent) {
     EXPECT_EQ(t->age_add, 0xDEADBEEFu);
     EXPECT_EQ(of(t->psk), of(psk));
     EXPECT_EQ(t->certificates.size(), 3 + chain[0].raw().size());
+    ASSERT_EQ(t->trust.size(), tls::TicketTrustSize);
+    EXPECT_EQ(std::memcmp(t->trust.data(), trust, sizeof trust), 0);
     // every prefix refused, a byte more refused, another version refused
     for (size_t n = 0; n < out.size(); ++n) {
         EXPECT_FALSE(tls::read_ticket_content(tls::bytes_of(out.data(), n))) << n;
@@ -504,9 +522,57 @@ TEST(TlsResumptionPieces, TheTicketsContent) {
     auto longer = out;
     longer.push_back(sgcl::byte(0));
     EXPECT_FALSE(tls::read_ticket_content(tls::bytes_of(longer.data(), longer.size())));
-    auto version = out;
-    version[0] = sgcl::byte(2);
-    EXPECT_FALSE(tls::read_ticket_content(tls::bytes_of(version.data(), version.size())));
+    for (uint8_t v : {uint8_t(1), uint8_t(3)}) {   // version 1, without the trust, among them
+        auto version = out;
+        version[0] = sgcl::byte(v);
+        EXPECT_FALSE(tls::read_ticket_content(tls::bytes_of(version.data(), version.size()))) << int(v);
+    }
+}
+
+// The size a server reserves a ticket's content at (package 1349: the
+// buffer that takes the PSK or the master secret never grows, so no freed
+// block holds a piece of it) equals the bytes written, for both versions,
+// a chain of none, one and three certificates, a PSK of either hash, a
+// server name of none and of 255 bytes; the buffer reserved at it keeps
+// its first block
+TEST(TlsResumptionPieces, TheTicketsContentSize) {
+    uint8_t trust[tls::TicketTrustSize] = {};
+    tls::Secret secret;
+    const auto certificates = ca().certificates();
+    ASSERT_FALSE(certificates.empty());
+    const std::string long_name(255, 'n');
+    for (size_t count : {size_t(0), size_t(1), size_t(3)}) {
+        sgcl::crypto::x509::chain chain;
+        for (size_t i = 0; i < count; ++i) {
+            chain.push_back(certificates[0]);
+        }
+        for (size_t psk : {size_t(32), size_t(48)}) {
+            secret.size = psk;
+            std::memset(secret.bytes, 5, psk);
+            const size_t size = tls::ticket_content_size(psk, chain);
+            std::vector<sgcl::byte> out;
+            out.reserve(size);
+            const void* first = out.data();
+            tls::Builder w(out);
+            tls::write_ticket_content(w, 0x1302, 1, 2, 3, secret, chain, trust);
+            EXPECT_EQ(out.size(), size) << count << " " << psk;
+            EXPECT_EQ(static_cast<const void*>(out.data()), first);
+            EXPECT_TRUE(tls::read_ticket_content(tls::bytes_of(out.data(), out.size())));
+        }
+        secret.size = tls::MasterSize12;
+        for (size_t name : {size_t(0), long_name.size()}) {
+            const size_t size = tls::ticket_content_size12(chain, name);
+            std::vector<sgcl::byte> out;
+            out.reserve(size);
+            const void* first = out.data();
+            tls::Builder w(out);
+            tls::write_ticket_content12(w, 0xC02F, 1, 2, secret, chain, trust, 0x001D, tls::bytes_of(long_name.data(), name));
+            EXPECT_EQ(out.size(), size) << count << " " << name;
+            EXPECT_EQ(static_cast<const void*>(out.data()), first);
+            EXPECT_TRUE(tls::read_ticket_content12(tls::bytes_of(out.data(), out.size())));
+        }
+    }
+    secret.wipe();
 }
 
 // --- the machines ----------------------------------------------------------------
@@ -938,4 +1004,136 @@ TEST(TlsClientAuthMachines, AResumedSessionKeepsTheChainAndAsksNothing) {
     Pair late(c2, mtls_server(&keys), 1'800'000'000'000, 5'000'000'000'000);
     late.run();
     EXPECT_FALSE(late.server.result().resumed);
+}
+
+// --- the trust of a session (net-tls 1 of the audit) -------------------------------
+
+// A session whose chain was not verified (made under insecure_skip_verify)
+// is offered only under insecure_skip_verify: a resumed handshake checks no
+// certificate. Under a config that verifies, a session is offered when its
+// chain was verified and its leaf is still valid, as Go's loadSession
+TEST(TlsResumptionMachines, ASessionIsOfferedOnlyUnderItsTrust) {
+    tls::TicketKeys keys;
+    const int64_t now = 1'800'000'000'000 + 1000;
+    auto offered = [&](const sgcl::tracked_ptr<tls::Session>& session, bool insecure, int64_t at_ms) {
+        tls::ClientSettings c = client_settings();
+        c.insecure_skip_verify = insecure;
+        c.session = session;
+        TestClock clock{at_ms};
+        tls::ClientHandshake client(c, tls::Entropy(), clock.clock());
+        Log log;
+        log.take(client.start());
+        EXPECT_TRUE(log.alerts.empty());
+        if (log.sent.empty()) {
+            return false;
+        }
+        auto ch = tls::read_client_hello(tls::read_handshake(view(log.sent[0]))->body);
+        EXPECT_TRUE(ch);
+        EXPECT_TRUE(session->psk->empty());   // offered or not, its secret zeroed
+        return ch && ch->extensions.has(tls::ExtensionType::pre_shared_key);
+    };
+    auto made = first_session(keys);
+    ASSERT_TRUE(made);
+    EXPECT_FALSE(made->verified);   // the machines' client takes the chain unchecked
+    EXPECT_TRUE(offered(made, true, now));
+    EXPECT_FALSE(offered(first_session(keys), false, now));
+    auto verified = first_session(keys);
+    verified->verified = true;
+    EXPECT_TRUE(offered(verified, false, now));
+    // a leaf past its time: not under a config that verifies, as before under one that does not
+    auto late = first_session(keys);
+    ASSERT_FALSE(late->peer_certificates.empty());
+    const int64_t after = late->peer_certificates[0].not_after().unix_milli() + 1000;
+    late->verified = true;
+    late->received_ms = after;
+    EXPECT_FALSE(offered(late, false, after));
+    auto late_insecure = first_session(keys);
+    late_insecure->received_ms = after;
+    EXPECT_TRUE(offered(late_insecure, true, after));
+    // verified, but without a chain (no session of a handshake is so): not offered
+    auto chainless = first_session(keys);
+    chainless->verified = true;
+    chainless->peer_certificates = sgcl::crypto::x509::chain();
+    EXPECT_FALSE(offered(chainless, false, now));
+}
+
+// §4.2.9 (net-tls 8 of the audit): a NewSessionTicket only for a client
+// whose psk_key_exchange_modes lists psk_dhe_ke, the one mode the server
+// resumes; a client with psk_ke alone or none gets none (as Go)
+TEST(TlsResumptionMachines, ATicketOnlyForAClientOfPskDheKe) {
+    struct Case {
+        uint8_t modes;   // bit m: mode m offered (psk_ke 0, psk_dhe_ke 1)
+        bool ticket;
+    };
+    for (const Case& k : {Case{0b10, true}, Case{0b11, true}, Case{0b01, false}, Case{0, false}, Case{0b10000100, false}}) {
+        SCOPED_TRACE(int(k.modes));
+        tls::TicketKeys keys;
+        tls::ClientSettings c = client_settings();
+        c.psk_modes = k.modes;
+        Pair p(c, server_settings(&keys));
+        p.run();
+        EXPECT_TRUE(p.client.established());
+        EXPECT_TRUE(p.server.established());
+        EXPECT_EQ(!message_of(p.server_log, tls::HandshakeType::new_session_ticket).empty(), k.ticket);
+        EXPECT_EQ(p.client_log.sessions.size(), k.ticket ? 1u : 0u);
+    }
+    // the modes read whether a pre_shared_key comes or not: a list that
+    // does not read is decode_error
+    tls::TicketKeys keys;
+    for (const bytes_t& body : {bytes_t{0}, bytes_t{}, bytes_t{2, 1}}) {
+        auto hello = own_hello([&](tls::Builder& w) {
+            auto e = w.extension(tls::ExtensionType::psk_key_exchange_modes);
+            w.bytes(body.data(), body.size());
+        });
+        tls::ServerHandshake server(server_settings(&keys));
+        Log log;
+        log.take(server.feed(view(hello)));
+        ASSERT_EQ(log.alerts.size(), 1u) << body.size();
+        EXPECT_EQ(log.alerts[0], AlertDescription::decode_error);
+    }
+}
+
+// ticket_keys::close() (DESIGN 1101, RULES 3.17): both keys zeroed under
+// the keys' lock, for every copy of the handle; then no ticket is sealed
+// (seal answers false and appends nothing) and none opens, rotate() makes
+// no key again; a server of them issues no NewSessionTicket and resumes
+// nothing (a full handshake, established); a second close() does nothing.
+// The handle's close() reaches the keys the configs share. On 347bf2d48
+// there was no close() (a compile failure)
+TEST(TlsResumptionMachines, ClosedTicketKeysSealAndResumeNothing) {
+    tls::TicketKeys keys;
+    auto s = first_session(keys);
+    ASSERT_TRUE(s);
+    const bytes_t content = {1, 2, 3, 4, 5, 6, 7, 8, 9};
+    std::vector<sgcl::byte> ticket;
+    ASSERT_TRUE(keys.seal(ticket, view(content), 1000, 60'000, tls::Entropy()));
+    keys.close();
+    keys.close();
+    bytes_t out(content.size());
+    EXPECT_FALSE(keys.open(tls::bytes_of(ticket.data(), ticket.size()), out.data()));
+    std::vector<sgcl::byte> after;
+    EXPECT_FALSE(keys.seal(after, view(content), 2000, 60'000, tls::Entropy()));
+    EXPECT_TRUE(after.empty());
+    keys.rotate();
+    EXPECT_FALSE(keys.seal(after, view(content), 3000, 60'000, tls::Entropy()));
+    EXPECT_TRUE(after.empty());
+    // the server: the session offered, a full handshake, no ticket
+    tls::ClientSettings c = client_settings();
+    c.session = s;
+    Pair p(c, server_settings(&keys));
+    p.run();
+    ASSERT_TRUE(p.client.established());
+    ASSERT_TRUE(p.server.established());
+    EXPECT_FALSE(p.server.result().resumed);
+    EXPECT_TRUE(p.client_log.sessions.empty());
+    EXPECT_TRUE(message_of(p.server_log, tls::HandshakeType::new_session_ticket).empty());
+    // the public handle: its close() is the keys' (a copy shares them)
+    sgcl::net::tls::ticket_keys handle;
+    const sgcl::net::tls::ticket_keys shared = handle;
+    tls::TicketKeys& inner = tls::TicketKeysAccess::keys(shared);
+    ASSERT_TRUE(inner.seal(ticket, view(content), 1000, 60'000, tls::Entropy()));
+    handle.close();
+    handle.close();
+    std::vector<sgcl::byte> none;
+    EXPECT_FALSE(inner.seal(none, view(content), 1000, 60'000, tls::Entropy()));
 }

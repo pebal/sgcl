@@ -3,8 +3,8 @@
 # sgcl::io::buffered_reader::close, async_close
 
 ```cpp
-expected<void, error> close() const;                                // (1)
-async::task<expected<void, error>> async_close() const noexcept;    // (2)
+expected<void, error> close() const;                       // (1)
+async::task<expected<void, error>> async_close() const;    // (2)
 ```
 
 Drops what the block holds and closes the stream underneath, when it has a close (a [file](../file/README.md), a
@@ -30,13 +30,16 @@ Constant: the close of the stream.
 
 ## Exceptions
 
-- (1) What the close of the stream underneath throws.
-- (2) None: what the close throws is the task's, its `co_await` rethrows it.
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task is made.
+- (1–2) What the close of the stream underneath throws: nothing for a stream of the library's, whose close fails
+  through the result; for one of the program's, what its own `close` or `async_close` throws, (2) where that
+  `async_close` throws it — at the call or in its task. The stream underneath is never empty: the
+  [constructor](buffered_reader.md) refuses an empty one.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -7,7 +7,8 @@
 // path_of and diff. The examples of RFC 6902's appendix A and RFC 7396's,
 // cases in the shape of the json-patch-tests suite (a document, a patch, the
 // result or the error), and diff checked by patch over random pairs.
-#include "common.h"
+#include <tests/encoding/common.h>
+#include <tests/encoding/document_values.h>
 
 #include <functional>
 #include <random>
@@ -159,7 +160,7 @@ TEST(JsonPatch_Tests, AllOrNothing) {
     auto many = big.patch(json::array(ops));
     ASSERT_TRUE(many);
     EXPECT_EQ(many->size(), 2000u);
-    EXPECT_EQ(many->at_path("/k1999")->as_int(), 1999);
+    EXPECT_EQ(exact_int(*many->at_path("/k1999")), 1999);
 }
 
 TEST(JsonPatch_Tests, MergePatchRfc7396) {
@@ -220,7 +221,7 @@ TEST(JsonPatch_Tests, ErasePathAndPathOf) {
     EXPECT_EQ(json::path_of({"a/b", "~", "0"}), "/a~1b/~0/0");
     EXPECT_EQ(json::path_of({}), "");
     EXPECT_EQ(json::path_of({""}), "/");
-    EXPECT_EQ(doc.at_path(json::path_of({"c/d"}))->as_int(), 4);
+    EXPECT_EQ(exact_int(*doc.at_path(json::path_of({"c/d"}))), 4);
 }
 
 TEST(JsonPatch_Tests, DiffAppliedGivesTheOther) {

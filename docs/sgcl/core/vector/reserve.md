@@ -35,16 +35,18 @@ If an exception is thrown, the vector is as it was before the call.
 
 The capacity after `reserve` is what the buffer's size class holds, which may be more than was asked for, as the
 standard allows: `reserve(100)` of `int`s gives 124. Past a page it is what the pages hold next to the
-buffer's header, so that a doubling fills whole pages again: `reserve(131072)` of `int`s gives 147 452.
+buffer's header, so that a doubling fills whole pages again: `reserve(131072)` of `int`s gives 147 452. These are
+the figures of a build without the address sanitizer: under it a buffer holds exactly what was asked for,
+`reserve(100)` 100 and `reserve(131072)` 131 072, so a program never asserts the rounded ones.
 
-The old buffer is left to the collector, as after any reallocation: a [slice](../slice/README.md) taken before still
-reads the elements as they were.
+The old buffer is left to the collector, as after any reallocation: a [slice](../slice/README.md) taken before keeps
+it, and what it reads there depends on the type of the elements ([as_slice](as_slice.md)).
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

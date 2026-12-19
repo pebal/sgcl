@@ -3,7 +3,7 @@
 # sgcl::txt::number_format
 
 ```cpp
-#include "sgcl/txt/number.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/number.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     class number_format;
@@ -50,8 +50,8 @@ ICU's: held against ICU 78 over thousands of cases, the differences those of its
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

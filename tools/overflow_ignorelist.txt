@@ -1,0 +1,108 @@
+# SGCL: a C++20 application platform
+# Copyright (c) 2022-2026 Sebastian Nibisz
+# SPDX-License-Identifier: Apache-2.0
+#
+# The places that wrap on purpose, left out of the integer-overflow checks
+# (tools/overflow_checks.cmake, the preset agent-overflow, tests/fuzz/run.sh's
+# SGCL_FUZZ_SANITIZER=overflow; docs/tools/overflow_checks.md): clang's
+# sanitizer special case list, given to every compile by
+# -fsanitize-ignorelist. A line `src:<glob>` leaves out the functions defined
+# in the files the glob names (a header's inline functions too, by the file
+# that defines them); `fun:<glob>` the functions whose mangled names it
+# matches (`*Name*` reads a plain name inside them).
+#
+# What an entry needs: the comment above it says what wraps there and why the
+# wrap is the code's meaning (a hash, a checksum, a cipher's or a big number's
+# limb, a random generator, an engine counter or tagged word, a protocol's
+# modular sequence number, a `0 - x` idiom). Never a whole module without a
+# reason, never a file or function whose size arithmetic (of a parser, a
+# decoder, a container, a buffer) the entry would hide: where a file holds
+# both, the entry names the function. Core's deliberate wraps are entries here;
+# no file of sgcl/core/ or src/core/ changes for this build.
+#
+# The section names the checks the entries hold for: only the integer checks,
+# so that a run under the address sanitizer beside them (the fuzz harnesses)
+# keeps it everywhere. The brace form is the one this clang reads (a `|`
+# between two names matches nothing, silently).
+
+[{unsigned-integer-overflow,signed-integer-overflow,implicit-*}]
+
+# Foreign code, not the library's: libc++ (its std::hash, the random engines,
+# its own size checks) and googletest. Their wraps are their authors' to judge.
+# A std function the library calls runs unchecked; the sizes the library
+# computes and hands it are checked in the library's code. The glob takes both
+# libc++ builds read: the SDK's (/usr/include/c++/v1 under the SDK, the preset
+# agent-overflow, tools/brew_clang.cmake) and Homebrew llvm's own
+# (.../include/c++/v1 beside its clang, the fuzz builds of tests/fuzz/run.sh);
+# the tree holds no directory of that name. A function of the library defined
+# inside a libc++ template (a lambda, a comparator) stays checked: `src:` is
+# decided by where the function is defined.
+src:*/include/c++/v1/*
+src:*/external/googletest/*
+
+# What follows: functions that wrap on purpose and hold no arithmetic of a size,
+# a count, an offset or a position besides (package 1272a, from the census of
+# its trial). A wrap written inline in a function that also computes sizes is
+# no entry here: it stands in tools/overflow_known.txt, which the reader of a
+# run's reports (tools/overflow_reports.py) reads and the compiler does not.
+
+# core: the one-compare range test `p - base < size`, whose wrap below base
+# is the test's "outside" (an address below the range wraps to a value past
+# any size); the functions hold that test alone
+fun:*4Heap8containsEPKv*
+fun:*4Heap16contains_acquireEPKv*
+fun:*4Heap16_page_of_checkedEPKvm*
+# the zeroing of a long run (src/core/detail/bytes.cpp): `n - ZeroLinesFrom <
+# ZeroLinesBelow - ZeroLinesFrom` chooses the line-wise path for
+# ZeroLinesFrom <= n < ZeroLinesBelow; n is otherwise only compared and passed on
+fun:*9zero_longEPhm*
+# vector::_inside: the same test, `size() * sizeof(T)` beside it bounded by
+# max_size() (a difference_type's maximum over sizeof(T)), never wrapping;
+# anchored to sgcl::vector<T> itself (an unanchored glob also took
+# deque<vector<T>>::_inside, whose block index arithmetic must stay checked)
+fun:_ZNK4sgcl2v16vectorI*E7_insideEPKv
+# splitmix64 of the keyed hashes (sgcl/core/detail/hash_bytes.h)
+fun:*13hash_key_step*
+# the multiply-gather of one bit of every byte (sgcl/core/detail/states.h)
+fun:*7States84bitsEy*
+
+# hash: xxHash's rounds, avalanches, seeds and joins, arithmetic modulo 2^32
+# and 2^64 by the specification (sgcl/hash/detail/xxhash.h); its tails, which
+# step through the input's length, are not listed
+fun:*15xxh32_avalanche*
+fun:*15xxh64_avalanche*
+fun:*11xxh32_round*
+fun:*11xxh64_round*
+fun:*11xxh64_merge*
+fun:*11xxh32_start*
+fun:*11xxh64_start*
+fun:*10xxh32_join*
+fun:*10xxh64_join*
+
+# compress: the multiplicative hashes of the match finders (a product taken
+# modulo 2^32 or 2^64, its top bits the bucket)
+fun:*11BrotliWords4hashEPKh*
+fun:*8Deflater6_hash4Ej*
+fun:*8Deflater6_hash7Ey*
+fun:*9lz4_hash4EPKh*
+fun:*7lz_hashEyjj*
+fun:*11snappy_hashEjj*
+fun:*11ZstdMatcher9_row_hashEPKh*
+# snappy's masked CRC (the framing format's rotate-and-add, modulo 2^32)
+fun:*11snappy_maskEj*
+# the range coders: the all-ones mask `0 - bit` and the coder's own modular
+# range arithmetic (LZMA's specification), and `while (bits--)` over a
+# count of bits whose last decrement is not used (LzmaDecoder::Real::direct,
+# whose `--bits` would wrap only on a call with 0 bits, a decoder defect, is no
+# entry: its modular steps stand in tools/overflow_known.txt)
+fun:*11LzmaDecoder4Real11literal_bitERt*
+fun:*12RangeEncoder6directEjj*
+fun:*12RangeEncoder4treeEPtjj*
+fun:*12RangeEncoder12reverse_treeEPtjj*
+# the BCJ filters' previous position, kept modulo 2^32 as the filters'
+# positions are (xz's specification: `start - 5`)
+fun:*12SimpleFilter4initENS*
+
+# tests: the memory mode's table of held blocks, a Fibonacci hash of the
+# block's address (tests/fuzz/memory.cpp, test infrastructure)
+fun:*9held_homeEPVKvm*

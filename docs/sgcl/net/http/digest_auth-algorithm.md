@@ -3,7 +3,7 @@
 # sgcl::net::http::digest_auth::algorithm
 
 ```cpp
-#include "sgcl/net/http/auth.h"   // or "sgcl/net/http.h"
+#include <sgcl/net/http/auth.h>   // or <sgcl/net/http.h>
 
 namespace sgcl::net::http {
     class digest_auth {
@@ -37,16 +37,18 @@ no other.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 
 int main() {
     using algorithm = net::http::digest_auth::algorithm;
     net::http::server srv;
-    srv.use(net::http::digest_auth("r", [](const string&) -> optional<string> { return nullopt; },
-                                   {.algorithms = {algorithm::sha512_256, algorithm::sha256, algorithm::md5}}));
+    auto nobody = [](const string&) -> optional<crypto::secret_text> { return nullopt; };
+    vector<algorithm> all = {algorithm::sha512_256, algorithm::sha256, algorithm::md5};
+    srv.use(net::http::digest_auth("r", nobody, {.algorithms = all}));
     srv.route("GET /", [](net::http::request, net::http::response_writer w) { w.write("in"); });
     net::http::response_recorder rec;
     rec.serve(srv, net::http::test_request("GET", "/"));

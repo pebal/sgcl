@@ -3,7 +3,7 @@
 # sgcl::txt::distance_options
 
 ```cpp
-#include "sgcl/txt/distance.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/distance.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     struct distance_options {
@@ -26,8 +26,8 @@ namespace sgcl::txt {
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

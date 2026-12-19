@@ -3,7 +3,7 @@
 # sgcl::txt::format_list
 
 ```cpp
-string format_list(const slice<const string>& items, const locale& l = {},          // (1)
+string format_list(span<const string> items, const locale& l = {},                  // (1)
                    list_type t = list_type::conjunction, width w = width::wide);
 string format_list(std::initializer_list<string> items, const locale& l = {},       // (2)
                    list_type t = list_type::conjunction, width w = width::wide);
@@ -15,7 +15,7 @@ one, more the patterns of the start, the middle and the end. Spanish writes "e" 
 Irene") and "u" for "o" before the sound o ("uno u otro", "7 u 8"), Hebrew a hyphen after "ו" before a word not in
 Hebrew, as ICU does.
 
-1. Items in a slice: a `vector<string>`, an array.
+1. Items in contiguous memory, read where they lie: a `vector<string>`, an array, a slice.
 2. Items written in the call: `format_list({"a", "b"}, l)`.
 
 ## Parameters
@@ -42,8 +42,8 @@ Linear in the total length of the items.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

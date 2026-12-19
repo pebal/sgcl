@@ -37,8 +37,8 @@ What comes back is bytes and not text. An escape can spell a byte no UTF-8 has: 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

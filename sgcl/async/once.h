@@ -5,15 +5,20 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "channel.h"
-#include "coroutine.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+#include <sgcl/core/detail/stored_exception.h>   // traced store of a caught exception (fix-x X1)
+
+#include <sgcl/async/channel.h>
+#include <sgcl/async/coroutine.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
 
 #include <atomic>
 #include <cassert>
-#include <exception>
+#include <cstddef>
 #include <utility>
 
-namespace sgcl::async {
+namespace sgcl::inline v1::async {
     namespace detail { using namespace sgcl::detail; }
     // A once: the first caller runs the function, the others wait for it
     // to finish. An operation, as every wait of the module: `co_await
@@ -23,7 +28,24 @@ namespace sgcl::async {
     // throws has been made all the same, as a promise set with an
     // exception is set: the first caller gets the exception, every other
     // caller, then and later, gets it again, and called() is true
+    // rules-lint: ok neither copied nor moved (its page): call(t) of a task or of a coroutine
+    // function with captures runs from a task on a once in its frame, or on a once make_tracked
+    // made or a managed object holds; a thread calls call(f).wait() (H1, DESIGN 866, 873)
     class once {
+        // ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+        static void _abi_layout() noexcept {
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Winvalid-offsetof"
+            static_assert(sizeof(once) == 744);
+            static_assert(alignof(once) == 8);
+            static_assert(offsetof(once, _state) == 0);
+            static_assert(offsetof(once, _error) == 8);
+            static_assert(offsetof(once, _done) == 16);
+#pragma GCC diagnostic pop
+        }
+#endif
+        // ABI layout end
     public:
         once() noexcept = default;
         once(const once&) = delete;
@@ -105,16 +127,9 @@ namespace sgcl::async {
 
         // f threw: kept for the others, and the once done (the close is
         // the release the waiters' receive pairs with)
-        void _fail() noexcept {
-            _error = std::current_exception();
-            _done.close();
-        }
+        SGCL_API void _fail() noexcept;
 
-        void _rethrow() const {
-            if (_error) {
-                std::rethrow_exception(_error);
-            }
-        }
+        SGCL_API void _rethrow() const;
 
         SGCL_INLINE_HOT bool _claim() noexcept {
             int e = 0;
@@ -122,7 +137,7 @@ namespace sgcl::async {
         }
 
         std::atomic<int> _state = {0};
-        std::exception_ptr _error;
+        sgcl::detail::StoredException _error;   // traced (core/detail/stored_exception.h)
         detail::ChannelState<void> _done;
     };
 }

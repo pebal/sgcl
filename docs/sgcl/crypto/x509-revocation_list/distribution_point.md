@@ -6,7 +6,7 @@
 const vector<string>& distribution_point() const noexcept;
 ```
 
-Returns the URIs of the full name of the list's issuingDistributionPoint (RFC 5280 §5.2.5): the distribution point it is the list of. A certificate whose own points are none of them is not covered by it ([status_of](status_of.md)).
+Returns the URIs of the full name of the list's issuingDistributionPoint (RFC 5280 §5.2.5): the distribution point it is the list of. A certificate whose own points are none of them, or that names no point by a URI, is not covered by it, and neither is any certificate when the point is not named by a URI ([status_of](status_of.md)).
 
 ## Parameters
 
@@ -14,7 +14,8 @@ None.
 
 ## Return value
 
-The URIs; empty for a list without the extension, or with a point of no URI.
+The URIs; empty for a list whose issuingDistributionPoint names no point (or that has none), and for a point not
+named by a URI.
 
 ## Complexity
 
@@ -27,8 +28,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

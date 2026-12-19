@@ -3,7 +3,7 @@
 # sgcl::net::http::session::erase
 
 ```cpp
-void erase(const string& key);
+void erase(string_view key);
 ```
 
 The value of `key` gone; nothing happens when there is none.
@@ -29,8 +29,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 

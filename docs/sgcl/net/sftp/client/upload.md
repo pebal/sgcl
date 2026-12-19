@@ -3,9 +3,9 @@
 # sgcl::net::sftp::client::upload, async_upload
 
 ```cpp
-expected<uint64_t, io::error> upload(const string& local, const string& remote) const;           // (1)
-async::task<expected<uint64_t, io::error>> async_upload(const string& local,                     // (2)
-                                                        const string& remote) const noexcept;
+expected<uint64_t, io::error> upload(const string& local, const string& remote) const;    // (1)
+async::task<expected<uint64_t, io::error>> async_upload(const string& local,              // (2)
+                                                        const string& remote) const;
 ```
 
 Sends the local file `local` to the path `remote` on the server, made or emptied, what `sftp`'s `put` does:
@@ -32,28 +32,31 @@ Linear in the file's size.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task
+  is made.
 - (1) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- (2) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/sftp.h"
-#include "sgcl/net/ssh.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/sftp.h>
+#include <sgcl/net/ssh.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::mkdir_all("files");  // the directory the server serves
+    io::mkdir_all("files");  // the directory the server serves
     net::ssh::server srv;
     srv.host_keys = {net::ssh::private_key::generate()};
-    srv.check_password = [](const string& user, const string& password) { return password == "secret"; };
+    srv.check_password = [](const string& user, string_view password) {
+        return password == "secret";
+    };
     srv.handle([](net::ssh::server_session s) {
         if (s.subsystem() == "sftp") {
-            (void)net::sftp::serve(s, "files");
+            net::sftp::serve(s, "files");
         }
     });
     net::listener l = net::tcp::listen("127.0.0.1:0");
@@ -64,7 +67,7 @@ int main() {
     o.password = "secret";
     o.insecure_ignore_host_key = true;  // the server's key was made just now
     net::sftp::client fs = net::sftp::client::connect(l.local_endpoint().to_string(), o);
-    (void)io::write_file("backup.tar", string(100000, 'x'));
+    io::write_file("backup.tar", string(100000, 'x'));
     println("{}", fs.upload("backup.tar", "/backup.tar").value());
     println("{}", fs.stat("/backup.tar")->size);
     srv.close();

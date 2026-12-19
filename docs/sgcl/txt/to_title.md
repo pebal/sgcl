@@ -3,10 +3,10 @@
 # sgcl::txt::to_title
 
 ```cpp
-#include "sgcl/txt/case.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/case.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
-    string to_title(const string& text, locale where = {});
+    string to_title(string_view text, locale where = {});
 }
 ```
 
@@ -37,8 +37,8 @@ Linear in the length of the text.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

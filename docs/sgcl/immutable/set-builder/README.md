@@ -3,7 +3,7 @@
 # sgcl::immutable::set\<Key, Hash, KeyEqual\>::builder
 
 ```cpp
-#include "sgcl/immutable/set.h"   // or "sgcl/immutable.h"
+#include <sgcl/immutable/set.h>   // or <sgcl/immutable.h>
 
 namespace sgcl::immutable {
     template<class Key, class Hash = std::hash<Key>, class KeyEqual = std::equal_to<Key>>
@@ -14,7 +14,7 @@ namespace sgcl::immutable {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::immutable::set<Key, Hash, KeyEqual>::builder` is a set changed in place, one element at a time, and frozen
 into a [set](../set/README.md) when it is done, as the [map's builder](../map-builder/README.md) is for a map. [thaw()](../set/thaw.md)
@@ -74,9 +74,9 @@ Those of [set](../set/README.md#template-parameters).
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/immutable.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/immutable.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

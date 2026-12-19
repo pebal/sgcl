@@ -3,7 +3,7 @@
 # sgcl::net::dmarc::report
 
 ```cpp
-#include "sgcl/net/dmarc.h"   // or "sgcl/net/smtp.h"
+#include <sgcl/net/dmarc.h>   // or <sgcl/net/smtp.h>
 
 namespace sgcl::net::dmarc {
     struct report {
@@ -22,7 +22,7 @@ namespace sgcl::net::dmarc {
 }
 ```
 
-**Requires [rooted](../../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::dmarc::report` is an aggregate report (RFC 7489 §7.2, Appendix C), what a receiver mails to the
 addresses of a record's `rua=` once a day: who sent it and for which period, the policy it saw published, and a
@@ -50,9 +50,9 @@ and DKIM found. Reports come zipped or gzipped in mail ([compress](../../../comp
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net/smtp.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net/smtp.h>
 
 using namespace sgcl;
 

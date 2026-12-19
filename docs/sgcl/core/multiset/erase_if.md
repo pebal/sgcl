@@ -3,7 +3,7 @@
 # sgcl::erase_if (sgcl::multiset)
 
 ```cpp
-#include "sgcl/core/multiset.h"   // or "sgcl/core.h"
+#include <sgcl/core/multiset.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     template<class Key, class Hash, class KeyEqual, class Pred>
@@ -46,8 +46,8 @@ calls it, and so does `erase_if(c, pred)` written without a namespace, found by 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

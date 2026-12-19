@@ -27,8 +27,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/amqp.h"
+#include <sgcl/io.h>
+#include <sgcl/net/amqp.h>
 
 using namespace sgcl;
 
@@ -46,4 +46,5 @@ quorum
 ## See also
 
 - [bytes](bytes.md)
+- [as_bytes](as_bytes.md)
 - [field](README.md)

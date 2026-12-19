@@ -49,13 +49,33 @@
 //             piece, where this hands back slices of the text; again not
 //             the same question.
 //
+// And two with Go on the other side (benchmarks/go/regex, the same bytes,
+// drawn by splitmix64 from the same words, `go` variant there):
+//   replace_func  every [a-z]+ of the 4000 bytes wrapped in <> by a function
+//                 (Go: ReplaceAllStringFunc), a string made for each word
+//   set           sixteen patterns of a log's lines asked of 64 lines of some
+//                 120 bytes, the indices of those that match (regex_set; Go:
+//                 the sixteen regexps' MatchString one after another, which
+//                 is what Go has)
+//   build_large   a{1000} nineteen times compiled, 133 bytes spelled out to
+//                 19 003 instructions, near the engine's ceiling of 20 000
+//                 (Go: regexp.Compile of the same; Go refuses the nested
+//                 form below, a repeat of a repeat past 1000)
+//   letgo         (?:a{1000}){19}, 18 bytes and the same 19 003
+//                 instructions, compiled and let go of a thousand times: the
+//                 loop of DESIGN 1378, whose peak resident size is the
+//                 figure (a program the collector does not count piles up;
+//                 Go: the flat form of build_large, as Go has no nested one)
+//
 // Every op walks its road a few thousand times before the clock starts,
 // the first case in a process reading about twice high, and every op that
 // takes a text takes it from a ring of sixty-four different ones rather
 // than one repeated. Prints nanoseconds per call.
-#include "benchmarks/common.h"
-#include "sgcl/sgcl.h"
-#include "sgcl/txt/regex.h"
+#include <benchmarks/common.h>
+#include <sgcl/core.h>
+#include <sgcl/txt.h>
+#include <sgcl/txt/regex.h>
+#include <sgcl/txt/regex_set.h>
 
 #include <random>
 #include <regex>
@@ -115,10 +135,71 @@ namespace {
         {"all",      "[a-z]+",                     "[a-z]+"},
         {"replace",  "[a-z]+",                     "[a-z]+"},
         {"build",    "(\\d{4})-(\\d{2})-(\\d{2})", "(\\d{4})-(\\d{2})-(\\d{2})"},
+        {"build_large", "a{1000}a{1000}a{1000}a{1000}a{1000}a{1000}a{1000}a{1000}a{1000}a{1000}"
+                        "a{1000}a{1000}a{1000}a{1000}a{1000}a{1000}a{1000}a{1000}a{1000}", nullptr},
+        {"letgo",    "(?:a{1000}){19}",            nullptr},
         {"blowup",   "(a+)+b",                     "(a+)+b"},
         {"unicode",  "\\p{Script=Greek}+",         nullptr},
         {"split",    "[a-z]+",                     nullptr},
+        {"replace_func", "[a-z]+",                 nullptr},
+        {"set",      "",                           nullptr},
     };
+
+    // The texts the ops beside Go take, made the same way in
+    // benchmarks/go/regex: words drawn by splitmix64
+    uint64_t splitmix(uint64_t& s) {
+        s += 0x9e3779b97f4a7c15ull;
+        uint64_t z = s;
+        z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull;
+        z = (z ^ (z >> 27)) * 0x94d049bb133111ebull;
+        return z ^ (z >> 31);
+    }
+
+    std::vector<std::string> go_corpus() {
+        static const char* words[] = {
+            "ala", "ma", "trawa", "a", "dom", "przy", "ale", "zielona", "rosnie", "tam",
+            "obok", "domu", "numer", "email", "biuro", "firma", "pl", "com", "org", "sam",
+        };
+        uint64_t seed = 7;
+        std::vector<std::string> out;
+        for (size_t k = 0; k < Texts; ++k) {
+            std::string t;
+            while (t.size() < Bytes) {
+                t += words[splitmix(seed) % 20];
+                t += splitmix(seed) % 8 ? " " : "\n";
+            }
+            out.push_back(t);
+        }
+        return out;
+    }
+
+    const char* const SetPatterns[] = {
+        "^GET ", "^POST ", "error", "(?i)timeout", "\\d{3} \\d+$", "(?i)warn", "user=\\w+", "/api/v\\d+/",
+        "\\b5\\d\\d\\b", "ms$", "panic:", "retry", "Mozilla", "\\.png ", "x-request-id", "(?i)denied",
+    };
+
+    std::vector<std::string> go_lines() {
+        static const char* methods[] = {"GET", "POST", "PUT", "DELETE"};
+        static const char* paths[] = {"/api/v1/users", "/static/logo.png", "/api/v2/orders", "/health", "/login"};
+        static const char* tails[] = {"ok", "error: database timeout", "warn slow", "user=jan retry", "denied", "panic: nil"};
+        uint64_t seed = 11;
+        std::vector<std::string> out;
+        for (size_t k = 0; k < Texts; ++k) {
+            std::string line = methods[splitmix(seed) % 4];
+            line += " ";
+            line += paths[splitmix(seed) % 5];
+            line += " HTTP/1.1 ";
+            line += tails[splitmix(seed) % 6];
+            line += " agent=Mozilla/5.0 x-request-id=";
+            line += std::to_string(splitmix(seed) % 1000000);
+            line += " ";
+            line += std::to_string(200 + splitmix(seed) % 400);
+            line += " ";
+            line += std::to_string(splitmix(seed) % 5000);
+            out.push_back(line);
+        }
+        return out;
+    }
 
     const Shape* shape_of(const char* op) {
         for (const auto& s : Shapes) {
@@ -142,13 +223,22 @@ namespace {
         if (!std::strcmp(op, "build")) {
             return 100'000;
         }
+        if (!std::strcmp(op, "build_large")) {
+            return 2'000;
+        }
+        if (!std::strcmp(op, "letgo")) {
+            return 1'000;
+        }
         if (!std::strcmp(op, "blowup")) {
             return ours ? 100'000 : 1'000;
         }
         if (!std::strcmp(op, "line")) {
             return ours ? 2'000'000 : 20'000;
         }
-        if (!std::strcmp(op, "all") || !std::strcmp(op, "replace") || !std::strcmp(op, "split")
+        if (!std::strcmp(op, "set")) {
+            return ours ? 200'000 : 1;
+        }
+        if (!std::strcmp(op, "all") || !std::strcmp(op, "replace") || !std::strcmp(op, "split") || !std::strcmp(op, "replace_func")
             || !std::strcmp(op, "find")) {
             return ours ? 20'000 : 2'000;
         }
@@ -185,10 +275,37 @@ namespace {
         }
         auto ring = [&](long i) -> const string& { return texts[size_t(i) % Texts]; };
 
-        if (!std::strcmp(shape.op, "build")) {
+        if (!std::strcmp(shape.op, "build") || !std::strcmp(shape.op, "build_large") || !std::strcmp(shape.op, "letgo")) {
             return timed(count, [&](long) {
                 auto re = txt::regex::compile(of(shape.ours));
                 sink += re ? re->program_size() : 0;
+            });
+        }
+        if (!std::strcmp(shape.op, "set")) {
+            sgcl::vector<string> patterns;
+            for (const char* p : SetPatterns) {
+                patterns.push_back(of(p));
+            }
+            auto set = *txt::regex_set::compile(patterns);
+            sgcl::vector<string> logs;
+            for (auto& l : go_lines()) {
+                logs.push_back(of(l));
+            }
+            return timed(count, [&](long i) { sink += set.matches(logs[size_t(i) % Texts]).size(); });
+        }
+        if (!std::strcmp(shape.op, "replace_func")) {
+            auto re = *txt::regex::compile(of(shape.ours));
+            sgcl::vector<string> words;
+            for (auto& t : go_corpus()) {
+                words.push_back(of(t));
+            }
+            return timed(count, [&](long i) {
+                sink += re.replace(words[size_t(i) % Texts], [](const txt::match& m) {
+                    std::string out = "<";
+                    out.append(m.text().data(), m.text().size());
+                    out += ">";
+                    return out;
+                }).size();
             });
         }
         if (!std::strcmp(shape.op, "blowup")) {
@@ -278,7 +395,7 @@ int main(int argc, char** argv) {
     if (!bench::has_variant(variant, {"sgcl", "std"})) {
         std::fprintf(stderr,
                      "usage: regex <sgcl|std> [literal|boundary|class|alt|date|address|dotstar|"
-                     "upper|hit|line|find|all|replace|build|blowup|unicode|split] [count]\n");
+                     "upper|hit|line|find|all|replace|build|build_large|letgo|blowup|unicode|split|replace_func|set] [count]\n");
         return 2;
     }
     const char* op = argc > 2 ? argv[2] : "literal";

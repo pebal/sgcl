@@ -7,7 +7,7 @@ bool shifts_punctuation() const noexcept;
 ```
 
 Returns whether the collator settled on [punctuation::shifted](../punctuation.md), CLDR's `alternate` (`ka`):
-punctuation, spaces and symbols moved to the fourth level. It is the caller's answer where the
+punctuation and spaces moved to the fourth level (not the symbols: CLDR's root). It is the caller's answer where the
 [options](../collator-options.md) gave one, the language's where they did not — Thai asks for it.
 
 The `optional` of the options says "not given, so take the language's", which is a question about what was asked
@@ -33,8 +33,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

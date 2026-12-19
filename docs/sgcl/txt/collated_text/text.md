@@ -3,7 +3,7 @@
 # sgcl::txt::collated_text::text
 
 ```cpp
-slice<const char> text() const noexcept;
+string_slice text() const noexcept;
 ```
 
 Returns the text the object was built from, the positions of its matches being bytes of it: a slice made of the
@@ -28,8 +28,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

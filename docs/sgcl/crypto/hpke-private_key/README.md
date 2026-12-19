@@ -3,10 +3,14 @@
 # sgcl::crypto::hpke::private_key
 
 ```cpp
-#include "sgcl/crypto/hpke.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/hpke.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::hpke {
-    class private_key;
+    class private_key
+    : public mixin::private_key<private_key> {
+    public:
+        using families = sgcl::families<family::private_key>;
+    };
 }
 ```
 
@@ -32,17 +36,24 @@ DeriveKeyPair, the same key every time), or read from its bytes. Go's `hpke.Priv
 | [bytes](bytes.md) | the key's bytes, in a secret_bytes |
 | [public_key](public_key.md) | the public half |
 
+#### From crypto::mixin::private_key
+
+The key derives the provider [mixin::private_key](../mixin/private_key/README.md) and gets none of its PEM forms: RFC
+9180 gives it no PKCS #8 form. It declares [family::private_key](../family/private_key.md) in its own line, and a
+function over any member takes it.
+
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     auto key = crypto::hpke::private_key::generate(crypto::hpke::kem::dhkem_p256);
-    auto sealed = crypto::hpke::seal(key.public_key(), "to the holder of the key");
+    auto sealed =
+        crypto::hpke::seal(key.public_key(), string("to the holder of the key").as_span());
     println("{}", string(crypto::hpke::open(key, sealed.value()).value()));
 }
 ```
@@ -56,4 +67,5 @@ to the holder of the key
 ## See also
 
 - [public_key](../hpke-public_key/README.md)
+- [family::private_key](../family/private_key.md): the private keys, and a function over any of them
 - [sgcl::crypto::hpke](../hpke.md)

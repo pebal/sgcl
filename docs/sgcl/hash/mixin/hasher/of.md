@@ -1,26 +1,25 @@
-[sgcl](../../../README.md) › [hash](../../README.md) › mixin › [hasher](README.md)
+[sgcl](../../../README.md) › [hash](../../README.md) › [mixin](../README.md) › [hasher](README.md)
 
-# sgcl::hash::mixin::hasher\<Derived\>::of
+# sgcl::hash::mixin::hasher\<D\>::of
 
 ```cpp
 template<class... Args>
-requires (sizeof...(Args) == 0 ? std::default_initializable<Derived>
-                               : requires(const Args&... args) {
-                                     Derived::_of(std::declval<const slice<const byte>&>(), args...);
-                                 })
-static auto of(const slice<const byte>& data, const Args&... args) noexcept;                             // (1)
+static auto of(span<const byte> data, const Args&... args) noexcept(/* see below */);    // (1)
 template<class Data, class... Args>
-static auto of(const Data& data, const Args&... args) noexcept;                                          // (2)
+static auto of(const Data& data, const Args&... args) noexcept(/* see below */);         // (2)
 ```
 
 The hash of `data` in one call: `crc32::of(data)` is `crc32 h; h.update(data); return h.value();`, the value in the
-type `value()` has.
+type `value()` has, always as a value: a reference that `value()` returns is copied. A class whose `value()` returns a
+C array, which no function returns by value, has `of` only for the arguments its own one-shot takes.
 
-1. Bytes: a `slice<const byte>` or anything one is made from, a `vector<byte>`, a `std::vector<std::byte>`, an
-   array of `uint8_t`.
-2. The other forms [update](update.md) takes, each as it takes them: a [string](../../../core/string/README.md), a slice
-   of characters, a literal or an array of `char` (up to its first NUL), a C string, a `std::string_view` (and a
-   `std::string` through it), a digest, a `std::span` of bytes. Takes part only for those forms, and only where (1)
+1. Bytes: a `span<const byte>` or anything one is made from, a `vector<byte>`, a slice of bytes, a
+   `std::vector<std::byte>`, a [secret_bytes](../../../crypto/secret_bytes/README.md); an array of `uint8_t` through
+   `std::as_bytes`.
+2. The other forms [update](update.md) takes, each as it takes them: a text through its view — a
+   [string](../../../core/string/README.md), a slice of characters, a `std::string`, a `std::string_view`, a literal,
+   an array of `char`, a `char*` or a `const char*`, the last three up to their first NUL
+   ([the rules](README.md#rules)) —, a digest, a `span<byte>`. Takes part only for those forms, and only where (1)
    takes `args`.
 
 - (1–2) With arguments after the data, a seed or a key, for a class whose hash takes one and which declares a
@@ -42,7 +41,9 @@ It is the only one-shot form: no free function per algorithm, as Go has `crc32.C
 
 ## Return value
 
-The hash, in the type of the class's `value()`: `uint32_t`, `uint64_t` or `array<byte, 16>`.
+The hash: in the type of the class's own one-shot where it has one for `args`, else in the type of its `value()` —
+`uint32_t`, `uint64_t` or `array<byte, 16>` — as a value, a reference copied (a C array, which no function returns
+by value, is refused); the type is named at the call, where `D` is complete.
 
 ## Complexity
 
@@ -50,15 +51,17 @@ Linear in the size of `data`.
 
 ## Exceptions
 
-None.
+None, but what the class's own one-shot throws: [crc](../../crc/README.md)'s `of(data, model)` throws
+`std::invalid_argument` for a model out of its range. The call is `noexcept` where that one-shot is, and always
+without arguments.
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/encoding.h"
-#include "sgcl/hash.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/encoding.h>
+#include <sgcl/hash.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -89,4 +92,4 @@ d8438def21bbdcc3
 
 - [update](update.md): the same forms, in pieces
 - [of_file](of_file.md): the hash of a whole file
-- [sgcl::hash::mixin::hasher\<Derived\>](README.md)
+- [sgcl::hash::mixin::hasher\<D\>](README.md)

@@ -5,7 +5,8 @@
 //------------------------------------------------------------------------------
 // sgcl::clock, sleep_until, at, the aligned tick, and the manual clock of
 // a test: time moved by advance, every timer due fired with no real waiting
-#include "tests/types.h"
+#include <tests/types.h>
+#include <tests/common/eventually.h>
 
 using namespace sgcl::async;
 
@@ -41,17 +42,30 @@ TEST(Clock_Test, TheSteadyClockUnlessAManualOneIsInstalled) {
     EXPECT_LT(sgcl::clock::now(), c + 1h);        // uninstalled by the destructor: the steady clock again
 }
 
+// "At once" told by a manual clock, not by the real one (RULES,
+// tests under load; a bound of 500 ms before): its time moves only by an
+// advance, which this test never makes, so a sleep that waited for any
+// time at all would never end, and the hang net says so
 TEST(Clock_Test, SleepUntilAPointInThePastReturnsAtOnce) {
-    auto t0 = Steady::now();
+    sgcl::async::manual_clock clock;
+    clock.install();
     auto t = sgcl::async::spawn([]() -> sgcl::async::task<int> {
         co_await sgcl::async::sleep_until(sgcl::clock::now() - 1s);
         co_return 1;
     }());
+    ASSERT_TRUE(test_wait::eventually([&] { return t.done(); }));
     EXPECT_EQ(t.wait(), 1);
-    EXPECT_LT(Steady::now() - t0, 500ms);
-    sgcl::async::sleep_until(sgcl::clock::now() - 1s).wait();   // a thread's, the same
-    sgcl::async::sleep(-1s).wait();
-    EXPECT_LT(Steady::now() - t0, 500ms);
+    std::atomic<bool> returned = {false};
+    std::thread waiter([&] {
+        sgcl::async::sleep_until(sgcl::clock::now() - 1s).wait();   // a thread's, the same
+        sgcl::async::sleep(-1s).wait();
+        returned = true;
+    });
+    EXPECT_TRUE(test_wait::eventually([&] { return returned.load(); }));
+    if (!returned.load()) {
+        clock.advance(2s);   // what it waited for, so that it can be joined
+    }
+    waiter.join();
     sgcl::async::scheduler::stop();
 }
 
@@ -107,22 +121,27 @@ TEST(Clock_Test, TickAlignedToAPoint) {
     sgcl::async::scheduler::stop();
 }
 
-TEST(Clock_Test, ASleepOfThirtySecondsCompletesOnAdvance) {
+// An hour, not thirty seconds as before: an advance that waited in real
+// time would take the hour, which the hang net (30 s, times the
+// sanitizer's slowdown) tells apart from the milliseconds it takes on any
+// machine, where the bound of a second against thirty did not hold for
+// sure under load
+TEST(Clock_Test, ASleepOfAnHourCompletesOnAdvance) {
     sgcl::async::manual_clock clock;
     clock.install();
     std::atomic<bool> woke = {false};
     auto t = sgcl::async::spawn([](std::atomic<bool>& woke) -> sgcl::async::task<int> {
-        co_await sgcl::async::sleep(30s);
+        co_await sgcl::async::sleep(1h);
         woke = true;
         co_return 30;
     }(woke));
     auto w0 = Steady::now();
-    clock.advance(29s);
+    clock.advance(1h - 1s);
     EXPECT_FALSE(woke);                          // not yet
     clock.advance(1s);
     EXPECT_TRUE(woke);                           // advance returned with the task run to its end
     EXPECT_EQ(t.wait(), 30);
-    EXPECT_LT(Steady::now() - w0, 1s);           // the whole thing in wall time: milliseconds at the most
+    EXPECT_LT(Steady::now() - w0, test_wait::hang_net());   // no real waiting: a net, the defect being the hour
     // a chain of sleeps: each advance runs the task to its next sleep before it returns
     std::atomic<int> laps = {0};
     auto u = sgcl::async::spawn([](std::atomic<int>& laps) -> sgcl::async::task<> {

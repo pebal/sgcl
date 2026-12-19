@@ -3,7 +3,7 @@
 # sgcl::compress::make_error_code
 
 ```cpp
-#include "sgcl/compress/error.h"   // or "sgcl/compress.h"
+#include <sgcl/compress/error.h>   // or <sgcl/compress.h>
 
 namespace sgcl::compress {
     error_code make_error_code(errc e) noexcept;
@@ -35,8 +35,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

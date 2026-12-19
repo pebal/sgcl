@@ -22,7 +22,7 @@
 //
 // Built with libFuzzer (tests/fuzz/run.sh tests/async/fuzz/retry_policy_fuzz.cpp)
 // or replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/async/retry.h"
+#include <sgcl/async/retry.h>
 
 #include <cmath>
 #include <cstdint>

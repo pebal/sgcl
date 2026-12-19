@@ -5,14 +5,15 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../config.h"
-#include "os.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/detail/os.h>
 
 #include <cstddef>
-#include <mutex>
-#include <new>
+#include <mutex>   // HeaderSlab::_mutex (member), taken inline
 
-namespace sgcl::detail {
+namespace sgcl::inline v1::detail {
     // Fixed-size allocator for page headers of one type. Headers are taken by
     // mutator threads once per page and returned by the collector, so a mutex
     // is fine here; headers of one type end up in adjacent cache lines, which
@@ -31,24 +32,20 @@ namespace sgcl::detail {
         // functions inlined into each type's allocator were its code once
         // per type (the batch loop unrolled), 93 KB in a program of 117
         // managed types; they take a mutex once per page or per batch.
-        SGCL_NOINLINE void* alloc() {
-            std::lock_guard<std::mutex> lock(_mutex);
-            return _alloc_locked();
-        }
+        SGCL_API SGCL_NOINLINE void* alloc();
 
         // Several at once for the per-thread caches: one lock per batch.
-        SGCL_NOINLINE void alloc(void** out, unsigned count) {
-            std::lock_guard<std::mutex> lock(_mutex);
-            for (unsigned i = 0; i < count; ++i) {
-                out[i] = _alloc_locked();
-            }
-        }
+        SGCL_API SGCL_NOINLINE void alloc(void** out, unsigned count);
 
-        SGCL_NOINLINE void free(void* p) noexcept {
-            std::lock_guard<std::mutex> lock(_mutex);
-            auto node = (Node*)p;
-            node->next = _free;
-            _free = node;
+        SGCL_API SGCL_NOINLINE void free(void* p) noexcept;
+
+        // A chain of headers linked through their first word, first to
+        // last, under one lock (the collector: the headers of the pages a
+        // cycle gave back, Page::release_all)
+        SGCL_API SGCL_NOINLINE void free_chain(void* first, void* last) noexcept;
+
+        static void link(void* p, void* next) noexcept {
+            ((Node*)p)->next = (Node*)next;
         }
 
     private:
@@ -56,22 +53,18 @@ namespace sgcl::detail {
             Node* next;
         };
 
-        void* _alloc_locked() {
-            if (_free) {
-                auto node = _free;
-                _free = node->next;
-                return node;
-            }
-            if (_left < _size) {
-                auto bytes = _size > BlockSize ? _size : BlockSize;
-                _next = (char*)::operator new(bytes, std::align_val_t(Alignment));
-                _left = bytes;
-            }
-            auto p = _next;
-            _next += _size;
-            _left -= _size;
-            return p;
+        // Under the address sanitizer a header given back is unaddressable
+        // past its link word until it is taken again: a read of a page's
+        // header after the collector gave it back reads as a use after
+        // free (tests/core/release.cpp), but for its first word, the
+        // link, which overlays Page::metadata. Nothing in other builds.
+        SGCL_INLINE_HOT void _poison([[maybe_unused]] Node* node) noexcept {
+#if defined(SGCL_ASAN)
+            SGCL_ASAN_POISON_FREED((char*)node + sizeof(Node), _size - sizeof(Node));
+#endif
         }
+
+        SGCL_API void* _alloc_locked();
 
         const size_t _size;
         std::mutex _mutex;

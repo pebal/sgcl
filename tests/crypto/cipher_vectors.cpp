@@ -9,7 +9,7 @@
 // the edge cases of A.3, the AEAD) and draft-irtf-cfrg-xchacha-03. Every
 // vector runs on the path this build compiles: the tests are built twice,
 // tests_crypto_portable with SGCL_CRYPTO_PORTABLE (tests/CMakeLists.txt).
-#include "cipher_test.h"
+#include <tests/crypto/cipher_test.h>
 
 #include <random>
 
@@ -349,7 +349,7 @@ TEST(CryptoVectors_Tests, XChachaStreamIsHChachaThenChacha) {
     bytes out2(64);
     for (size_t i = 0; i < 64; i += 7) {
         size_t n = std::min<size_t>(7, 64 - i);
-        d.xor_key_stream(slice<std::byte>(out2.data() + i, n), slice<const std::byte>(in.data() + i, n));
+        d.xor_key_stream(span<byte>(out2.data() + i, n), span<const byte>(in.data() + i, n));
     }
     EXPECT_EQ(to_hex(out), to_hex(out2));
     // and that it is the keystream of HChaCha20's key with the nonce's tail

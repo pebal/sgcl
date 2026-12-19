@@ -3,7 +3,7 @@
 # sgcl::net::imap::maildir_backend::create
 
 ```cpp
-expected<void, io::error> create(const string& user, const string& name, const string& special_use) const;
+expected<void, io::error> create(string_view user, string_view name, string_view special_use) const;
 ```
 
 Makes a folder: its directory with `cur/`, `new/` and `tmp/`, the `maildirfolder` file, and `sgcl-special-use` with
@@ -33,16 +33,17 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/imap.h"
+#include <sgcl/io.h>
+#include <sgcl/net/imap.h>
 
 using namespace sgcl;
 
 int main() {
-    net::imap::maildir_backend mail("mail");   // a directory of the program's
+    net::imap::maildir_backend mail("mail");  // a directory of the program's
     mail.add_user("alice", "secret");
     mail.create("alice", "Archive", net::imap::special_use::archive);
-    println("{}", mail.create("alice", "Archive", "").error().code() == net::imap::errc::already_exists);
+    println("{}",
+            mail.create("alice", "Archive", "").error().code() == net::imap::errc::already_exists);
 }
 ```
 

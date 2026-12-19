@@ -3,7 +3,7 @@
 # sgcl::net::amqp::properties
 
 ```cpp
-#include "sgcl/net/amqp/types.h"   // or "sgcl/net/amqp.h"
+#include <sgcl/net/amqp/types.h>   // or <sgcl/net/amqp.h>
 
 namespace sgcl::net::amqp {
     struct properties {
@@ -26,7 +26,7 @@ namespace sgcl::net::amqp {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::amqp::properties` is what a message carries beside its body (0-9-1 §4.2.6, the basic class's properties). Empty, zero and none are not sent.
 
@@ -51,8 +51,8 @@ namespace sgcl::net::amqp {
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/amqp.h"
+#include <sgcl/io.h>
+#include <sgcl/net/amqp.h>
 
 using namespace sgcl;
 

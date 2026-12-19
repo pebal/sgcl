@@ -17,10 +17,12 @@
 //   - rel(a, b), where it answers, joined to a is clean(b);
 //   - split_list gives the non-empty elements between the separators;
 //   - match answers or refuses a pattern without a crash, and a name
-//     matches itself when its bytes are no pattern's characters.
+//     matches itself when its bytes are no pattern's characters; its
+//     answer is that of the elements matched in place
+//     (match_element_linear), the backtracking's share passed or not.
 // Built with libFuzzer (tests/fuzz/run.sh tests/io/fuzz/path_fuzz.cpp) or
 // replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/io/path.h"
+#include <sgcl/io/path.h>
 
 #include <cstdint>
 #include <string>
@@ -41,7 +43,7 @@ namespace {
         string c = path::clean(p);
         check(!c.empty());
         check(path::clean(c) == c);
-        auto v = c.view();
+        auto v = c.as_string_view();
         check(v.find("//") == std::string_view::npos);
         check(v == "/" || v.back() != '/');
         // elements: no ".", and ".." only before every other
@@ -67,23 +69,23 @@ namespace {
         string c = path::clean(p);
         string d = path::dir(p);
         string b = path::base(p);
-        if (!p.empty() && p.view().back() != '/' && b.view() != "/" && b.view() != ".") {
+        if (!p.empty() && p.as_string_view().back() != '/' && b.as_string_view() != "/" && b.as_string_view() != ".") {
             check(path::join(d, b) == c);
         }
         auto [head, tail] = path::split(p);
-        check(std::string(head.view()) + std::string(tail.view()) == std::string(p.view()));
+        check(std::string(head.as_string_view()) + std::string(tail.as_string_view()) == std::string(p.as_string_view()));
         string e = path::ext(p);
         string s = path::stem(p);
         // ext reads the path as written and base drops a trailing
         // separator (Go's Ext and Base): the two meet where there is none
-        if (!p.empty() && p.view().back() != '/' && b.view() != "." && b.view() != "/" && b.view() != "..") {
-            check(std::string(s.view()) + std::string(e.view()) == std::string(b.view()));
+        if (!p.empty() && p.as_string_view().back() != '/' && b.as_string_view() != "." && b.as_string_view() != "/" && b.as_string_view() != "..") {
+            check(std::string(s.as_string_view()) + std::string(e.as_string_view()) == std::string(b.as_string_view()));
         }
     }
 }
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
-    if (size > 4096) {
+    if (size > (size_t(1) << 20)) {   // inputs up to 1 MiB (DESIGN 566 point 3: SGCL_FUZZ_MAX_LEN reaches them)
         return 0;
     }
     std::string_view in(reinterpret_cast<const char*>(data), size);
@@ -112,7 +114,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         if (!joined.empty()) {
             joined += '/';
         }
-        joined += p.view();
+        joined += p.as_string_view();
     }
     string j = path::join(parts);
     check(joined.empty() ? j.empty() : j == path::clean(string(joined)));
@@ -122,12 +124,46 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
             check(path::join(parts[0], *r) == path::clean(parts[1]));
         }
         auto m = path::match(parts[0], parts[1]);
-        (void)m;
+        // the same answer element by element from the matching in place
+        // (match_element_linear), whether the backtracking answered or
+        // passed its share (fix-glob-dos), where every element of the
+        // pattern is well formed by itself: valid_pattern reads the pattern
+        // whole, so a class or an escape across a separator ("b[/]", "a\\/b")
+        // passes it and splits into a malformed element, which the
+        // backtracking may answer before it reaches the bad byte and the
+        // matching in place refuses (review B2)
+        bool elements_valid = true;
+        for (std::string_view pv = parts[0].as_string_view();;) {
+            const size_t pe = pv.find('/');
+            elements_valid = elements_valid && path::detail::valid_pattern(pv.substr(0, pe));
+            if (pe == std::string_view::npos) {
+                break;
+            }
+            pv.remove_prefix(pe + 1);
+        }
+        if (m && parts[1].size() > path::detail::MaxMatchSubject) {
+            check(!*m);   // a name past 64 KiB is not a path: it matches nothing (DESIGN 603)
+        } else if (m && elements_valid) {
+            std::string_view pv = parts[0].as_string_view(), nv = parts[1].as_string_view();
+            bool linear = true;
+            for (;;) {
+                const size_t pe = pv.find('/'), ne = nv.find('/');
+                auto e = path::detail::match_element_linear(pv.substr(0, pe), nv.substr(0, ne));
+                check(e.has_value());
+                if (!*e || pe == std::string_view::npos || ne == std::string_view::npos) {
+                    linear = *e && pe == ne;
+                    break;
+                }
+                pv.remove_prefix(pe + 1);
+                nv.remove_prefix(ne + 1);
+            }
+            check(linear == *m);
+        }
         bool plain = true;
-        for (char c : parts[1].view()) {
+        for (char c : parts[1].as_string_view()) {
             plain = plain && c != '*' && c != '?' && c != '[' && c != '\\' && c != '/';
         }
-        if (plain && !parts[1].empty()) {
+        if (plain && !parts[1].empty() && parts[1].size() <= path::detail::MaxMatchSubject) {
             auto self = path::match(parts[1], parts[1]);
             check(self.has_value() && *self);
         }
@@ -136,7 +172,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     auto list = path::split_list(string(in));
     size_t total = 0;
     for (auto& e : list) {
-        check(!e.empty() && e.view().find(':') == std::string_view::npos);
+        check(!e.empty() && e.as_string_view().find(':') == std::string_view::npos);
         total += e.size();
     }
     check(total <= in.size());

@@ -3,7 +3,7 @@
 # sgcl::net::dns::svcb
 
 ```cpp
-#include "sgcl/net/dns.h"   // or "sgcl/net.h"
+#include <sgcl/net/dns.h>   // or <sgcl/net.h>
 
 namespace sgcl::net {
     struct dns {
@@ -26,7 +26,7 @@ namespace sgcl::net {
 }
 ```
 
-**Requires [rooted](../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::dns::svcb` is a service binding (RFC 9460), what [lookup_https](dns/lookup_https.md) and
 [lookup_svcb](dns/lookup_svcb.md) give one of: an endpoint of a service, an HTTPS or SVCB record in ServiceMode, with
@@ -53,8 +53,8 @@ field for kept as they came.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

@@ -57,3 +57,11 @@
 "loop.self.self"
 "key"
 "value"
+# define, template and block (DESIGN 614)
+"define "
+"template "
+"block "
+"{{ define \"x\" }}"
+"{{ template \"x\" . }}"
+"{{ block \"x\" . }}"
+"\"x\""

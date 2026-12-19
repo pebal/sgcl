@@ -5,11 +5,11 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../../core/detail/os.h"
+#include <sgcl/core/detail/os.h>
 
 #include <cstdint>
 
-namespace sgcl::hash::detail {
+namespace sgcl::inline v1::hash::detail {
     // A 128-bit number as two words
     struct Wide {
         uint64_t low;

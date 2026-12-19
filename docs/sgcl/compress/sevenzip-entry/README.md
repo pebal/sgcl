@@ -3,7 +3,7 @@
 # sgcl::compress::sevenzip::entry
 
 ```cpp
-#include "sgcl/compress/sevenzip.h"   // or "sgcl/compress.h"
+#include <sgcl/compress/sevenzip.h>   // or <sgcl/compress.h>
 
 namespace sgcl::compress::sevenzip {
     struct entry {
@@ -26,7 +26,7 @@ namespace sgcl::compress::sevenzip {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::compress::sevenzip::entry` is one entry of a 7z archive: what the archive's header says of it. The
 [archive](../sevenzip-archive/README.md) lists them ([entries](../sevenzip-archive/entries.md)) and gives one with a reader of
@@ -66,18 +66,18 @@ its data in a [walk](../sevenzip-archive/walk.md).
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     io::buffer archive;
     compress::sevenzip::writer w(archive);
-    w.add("notes.txt", "remember the milk\n");
+    w.add("notes.txt", string("remember the milk\n").as_span());
     w.add_directory("logs");
-    w.add("logs/app.log", "started\n");
-    (void)w.close();
+    w.add("logs/app.log", string("started\n").as_span());
+    if (auto done = w.close(); !done) println("{}", done.error().message());
 
     for (auto& e : compress::sevenzip::archive::from(archive.data())->entries()) {
         println("{}: {} bytes, directory {}, folder {}, offset {}", e.name, e.size, e.is_directory,

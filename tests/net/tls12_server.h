@@ -8,12 +8,14 @@
 // fuzzing harness (tls_fuzz_seeds.cpp): at the level of handshake messages,
 // the identities of tls_server_identities.h, sessions resumed by ticket or
 // session id from a Store the test keeps (the abbreviated handshake of
-// RFC 5246 §7.3), knobs for what it does wrong. Not a server of the library
-// (the library's server speaks 1.3 alone).
+// RFC 5246 §7.3), knobs for what it does wrong. Not the library's server of
+// 1.2 (server_handshake.h, tested in tls12_server.cpp): a test's own, which
+// does what the library's never would (session ids resumed, a downgrade, the
+// faults the knobs make).
 #pragma once
 
-#include "sgcl/net/tls/detail/handshake.h"
-#include "tls_server_identities.h"
+#include <src/net/tls/detail/handshake.h>
+#include <tests/net/tls_server_identities.h>
 
 #include <algorithm>
 #include <map>
@@ -34,11 +36,11 @@ namespace tls12_server {
         return v;
     }
 
-    inline sgcl::slice<const sgcl::byte> view(const bytes_t& v) {
-        return sgcl::slice<const sgcl::byte>(reinterpret_cast<const sgcl::byte*>(v.data()), v.size());
+    inline sgcl::span<const sgcl::byte> view(const bytes_t& v) {
+        return sgcl::span<const sgcl::byte>(reinterpret_cast<const sgcl::byte*>(v.data()), v.size());
     }
 
-    inline bytes_t of(const sgcl::slice<const sgcl::byte>& s) {
+    inline bytes_t of(sgcl::span<const sgcl::byte> s) {
         auto p = reinterpret_cast<const uint8_t*>(s.data());
         return bytes_t(p, p + s.size());
     }
@@ -257,13 +259,7 @@ namespace tls12_server {
             out.push_back(of(buf));
             buf.clear();
             tls::ServerIdentity id = keys().identity(leaf);
-            {
-                std::vector<tls::Bytes> ders;   // lint-handles: ok views of unmanaged bytes (bytes_of): no owner, no word
-                for (auto& d : id.chain) {
-                    ders.push_back(tls::bytes_of(d.data(), d.size()));
-                }
-                tls::write_certificate12(w, ders);
-            }
+            tls::write_certificate12(w, id.chain);
             out.push_back(of(buf));
             buf.clear();
             if (tls::Group(group) != tls::Group::x25519_mlkem768) {

@@ -5,7 +5,7 @@
 //------------------------------------------------------------------------------
 // Adler-32 and the six FNVs: the published values, Adler-32's combine and
 // its sums at their largest.
-#include "common.h"
+#include <tests/hash/common.h>
 
 #include <random>
 
@@ -50,6 +50,28 @@ TEST(Hash_Adler, BlocksAgainstTheDefinition) {
             h.update(bytes(data.data(), n));
             ASSERT_EQ(text(h.value()), text(adler_by_definition(start, data.data(), n))) << "pattern " << kind << " n " << n;
         }
+    }
+}
+
+// The vector blocks (NEON, SSE2) at every length to 300 from unaligned
+// starts, and over all-0xFF runs from the largest sums: the worst case of
+// a run's 16-bit column sums and 32-bit totals, several runs long
+TEST(Hash_Adler, EveryLengthAndTheLargestRuns) {
+    std::mt19937 rng(21);
+    auto data = pattern(0, 400);
+    for (size_t n = 0; n <= 300; ++n) {
+        const unsigned char* p = data.data() + rng() % 32;
+        const uint32_t start = (rng() % 65521) << 16 | (rng() % 65521);
+        hash::adler32 h = hash::adler32::resume(start);
+        h.update(bytes(p, n));
+        ASSERT_EQ(text(h.value()), text(adler_by_definition(start, p, n))) << n;
+    }
+    std::vector<unsigned char> ff(5536 * 3 + 77, 0xFF);
+    for (size_t n : {size_t(4096), size_t(5536), size_t(5536 + 32), ff.size()}) {
+        const uint32_t start = 65520u << 16 | 65520u;
+        hash::adler32 h = hash::adler32::resume(start);
+        h.update(bytes(ff.data(), n));
+        ASSERT_EQ(text(h.value()), text(adler_by_definition(start, ff.data(), n))) << n;
     }
 }
 

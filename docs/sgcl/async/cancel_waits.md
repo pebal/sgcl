@@ -3,7 +3,7 @@
 # sgcl::async::cancel_waits
 
 ```cpp
-#include "sgcl/async/reactor.h"   // or "sgcl/async.h"
+#include <sgcl/async/reactor.h>   // or <sgcl/async.h>
 
 namespace sgcl::async {
     void cancel_waits(int fd);
@@ -43,8 +43,8 @@ release their slot on the reactor themselves when they are closed.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 #include <cerrno>
 #include <fcntl.h>
 #include <unistd.h>

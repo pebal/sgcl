@@ -5,13 +5,22 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../aliases.h"
-#include "heap.h"
-#include "memory_counters.h"
-#include "object_allocator_base.h"
-#include "type_info.h"
+#include <sgcl/core/detail/heap.h>
+#include <sgcl/core/detail/memory_counters.h>
+#include <sgcl/core/detail/object_allocator_base.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/page.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/detail/type_info.h>
+#include <sgcl/core/detail/types.h>
 
-namespace sgcl::detail {
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <new>
+#include <type_traits>
+
+namespace sgcl::inline v1::detail {
     // Objects larger than a page: each one gets its own range of pages and its
     // own header; every page of the range maps to that header in the heap
     // table, so interior pointers anywhere in the object resolve correctly.
@@ -53,7 +62,12 @@ namespace sgcl::detail {
                 data = _alloc_after_collection(pages);
             }
             auto since = MemoryCounters::add_alloc(pages);   // page_allocator.h: the same rule
-            bool wake = since * 4 > MemoryCounters::live_after_cycle() + 64 || Heap::instance().under_pressure();
+#if !defined(NDEBUG)
+            debug_thread_allocations.bytes += pages * config::page_size;   // memory_counters.h: Debug only
+            ++debug_thread_allocations.count;
+            debug_process_allocated_bytes.fetch_add(pages * config::page_size, std::memory_order_relaxed);
+#endif
+            bool wake = MemoryCounters::wake_due(since) || Heap::instance().under_pressure();
             auto hmem = TypeInfo<T>::header_slab().alloc();
             auto page = new(hmem) Page(data);
             page->page_count = pages;
@@ -72,9 +86,12 @@ namespace sgcl::detail {
             page->states()[0].store(Page::unique_state(), std::memory_order_release);
             page->object_created.store(true, std::memory_order_release);
             Heap::set_pages(data, pages, page);
-            // publish: the collector may exchange the list away at any time
+            // publish: the collector may exchange the list away at any time;
+            // acq_rel as a pool's page (object_pool_allocator_base.cpp,
+            // DESIGN 1184): the flip before the take is ordered before every
+            // later read of this thread
             page->next = _pages.load(std::memory_order_relaxed);
-            while (!_pages.compare_exchange_weak(page->next, page, std::memory_order_release, std::memory_order_relaxed)) {
+            while (!_pages.compare_exchange_weak(page->next, page, std::memory_order_acq_rel, std::memory_order_relaxed)) {
             }
             if (wake) {
                 waking_up_collector();
@@ -82,20 +99,13 @@ namespace sgcl::detail {
             return data;
         }
 
-        // GC thread. The headers stay valid until the collector unlinks and
-        // deletes them; only the pages go back to the heap here.
+        // The releaser's thread (collector.h: PageReleaser): the pages,
+        // detached by the collector, back to the heap. The headers stay
+        // valid until the collector deletes them, at its next release; the
+        // pages were counted free when the collector detached them.
         static void free(Page* pages) noexcept {
-            size_t count = 0;
             for (auto page = pages; page; page = page->next_empty) {
                 Heap::instance().free_range((void*)page->data, page->page_count);
-                count += page->page_count;
-                page->is_used = false;
-            }
-            if (count) {
-                MemoryCounters::add_free(count);
-                if (count * 4 > MemoryCounters::last_alloc() + 64) {
-                    force_short_sleep();
-                }
             }
         }
 

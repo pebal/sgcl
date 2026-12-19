@@ -7,7 +7,8 @@ explicit operator bool() const noexcept;
 ```
 
 Checks whether a handler is held: `false` for a default-constructed one, which is what
-[options](../options.md)`::handler` is when the lines go to `out`.
+[options](../options.md)`::handler` is when the lines go to `out`, and for one made of a null `tracked_ptr` or of an
+empty handle.
 
 ## Parameters
 
@@ -28,8 +29,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/slog.h"
+#include <sgcl/io.h>
+#include <sgcl/slog.h>
 
 using namespace sgcl;
 
@@ -50,4 +51,5 @@ false true
 ## See also
 
 - [(constructor)](handler.md)
+- [operator==](operator_cmp.md)
 - [sgcl::slog::handler](README.md)

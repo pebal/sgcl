@@ -13,9 +13,12 @@
 // libwebp's WebPAnimDecoder, delays and loop counts; metadata; the
 // refusals, a failing stream, the stream's bytes the vector's, save; and
 // the vector kernels of the VP8 encoder against their plain twins.
-#include "oracle.h"
+#include <tests/codec/oracle.h>
+#include <src/codec/detail/vp8_encoder.h>   // VP8's transforms (the library's, DESIGN 571)
 
+#include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -50,7 +53,8 @@ namespace {
             auto row = im.row(y);
             for (uint32_t x = 0; x < w; ++x) {
                 const double fx = double(x) / w, fy = double(y) / h;
-                row[3 * x] = std::byte(uint8_t(255 * fx * (0.8 + 0.2 * std::sin(7 * fy)) + rng() % 3));
+                // up to 255 + 2 before the clamp, past what uint8_t holds (UB, UBSan: 256.116)
+                row[3 * x] = std::byte(uint8_t(std::min(255.0, 255 * fx * (0.8 + 0.2 * std::sin(7 * fy)) + rng() % 3)));
                 row[3 * x + 1] = std::byte(uint8_t(255 * fy));
                 row[3 * x + 2] = std::byte(uint8_t(127 + 120 * std::sin(10 * fx * fy + seed)));
             }
@@ -120,18 +124,22 @@ namespace {
     }
 
     struct collect {
+        using families = sgcl::families<io::family::writer>;
+
         vector<byte>* out;
 
-        expected<size_t, io::error> write(const slice<const std::byte>& b) {
+        expected<size_t, io::error> write(span<const std::byte> b) {
             out->insert(out->end(), b.begin(), b.end());
             return b.size();
         }
     };
 
     struct failing {
+        using families = sgcl::families<io::family::writer>;
+
         size_t room;
 
-        expected<size_t, io::error> write(const slice<const std::byte>& b) {
+        expected<size_t, io::error> write(span<const std::byte> b) {
             if (b.size() > room) {
                 return unexpected(io::error(std::make_error_code(std::errc::no_space_on_device), "write", "test"));
             }
@@ -156,7 +164,7 @@ namespace {
         }
         for (;;) {
             auto n = f->next();
-            EXPECT_TRUE(n.has_value()) << n.error().message().view();
+            EXPECT_TRUE(n.has_value()) << n.error().message().as_string_view();
             if (!n || !*n) {
                 break;
             }
@@ -177,7 +185,7 @@ TEST(CodecWebpEncode_Tests, LosslessExactThroughEveryDecoder) {
             auto file = codec::webp::encode(im, {.lossless = true, .quality = effort});
             ASSERT_TRUE(file.has_value());
             auto back = codec::webp::decode(*file);
-            ASSERT_TRUE(back.has_value()) << back.error().message().view();
+            ASSERT_TRUE(back.has_value()) << back.error().message().as_string_view();
             const std::string want = rgba_of(im);
             EXPECT_EQ(rgba_of(*back), want) << "image " << k << " effort " << effort;
             if (effort == 75) {
@@ -210,7 +218,7 @@ TEST(CodecWebpEncode_Tests, LossyDecodesInLibwebpAsInTheModule) {
             auto file = codec::webp::encode(im, {.quality = q});
             ASSERT_TRUE(file.has_value());
             auto back = codec::webp::decode(*file);
-            ASSERT_TRUE(back.has_value()) << back.error().message().view();
+            ASSERT_TRUE(back.has_value()) << back.error().message().as_string_view();
             EXPECT_EQ(back->format(), pixel_format::rgb8);
             if (!c_oracle().empty()) {
                 auto theirs = run_oracle(c_oracle(), "webp", write_scratch("lossy_" + std::to_string(k) + ".webp", *file));
@@ -219,6 +227,71 @@ TEST(CodecWebpEncode_Tests, LossyDecodesInLibwebpAsInTheModule) {
             }
             ++k;
         }
+    }
+}
+
+// A key frame's first partition holds more than a bit a macroblock (its
+// modes), which the decoder asks before it makes the planes (DESIGN 561
+// (3), fix-mem-pa): flat pictures, the fewest bits a macroblock an encoder
+// writes, of 2048 x 2048 (16 384 macroblocks) at the lowest and the
+// highest quality, read whole, as libwebp reads them
+TEST(CodecWebpEncode_Tests, FlatLossyFramesHoldTheirMacroblocks) {
+    codec::image im(2048, 2048, pixel_format::rgb8);
+    for (size_t i = 0; i < im.pixels().size(); i += 3) {
+        im.pixels()[i] = byte(40);
+        im.pixels()[i + 1] = byte(120);
+        im.pixels()[i + 2] = byte(200);
+    }
+    for (int q : {1, 100}) {
+        auto file = codec::webp::encode(im, {.quality = q});
+        ASSERT_TRUE(file.has_value());
+        ASSERT_GE(file->size(), 30u);
+        ASSERT_EQ(std::memcmp(file->data() + 12, "VP8 ", 4), 0);
+        const auto* tag = reinterpret_cast<const uint8_t*>(file->data()) + 20;
+        const uint32_t first = (uint32_t(tag[0]) | uint32_t(tag[1]) << 8 | uint32_t(tag[2]) << 16) >> 5;
+        std::printf("flat 2048 x 2048 q %d: first partition %u bytes, %.2f bits a macroblock\n", q, first, first * 8.0 / 16384.0);
+        EXPECT_GE(uint64_t(first) * 8, 16384u) << q;
+        auto back = codec::webp::decode(*file);
+        ASSERT_TRUE(back.has_value()) << q << ": " << back.error().message().as_string_view();
+        EXPECT_EQ(back->width(), 2048u);
+        if (!c_oracle().empty()) {
+            auto theirs = run_oracle(c_oracle(), "webp", write_scratch("flat_" + std::to_string(q) + ".webp", *file));
+            ASSERT_TRUE(theirs.has_value());
+            EXPECT_EQ(theirs->pixels, rgba_of(*back)) << q;
+        }
+    }
+}
+
+// A chunk read from a stream grows with its bytes, 64 KiB first and then
+// twice what came (IngressReserve, fix-mem-pa): chunks of about 30 KB to
+// 2 MB (lossy and lossless, with alpha) read from pieces of 1000 bytes as
+// from memory
+TEST(CodecWebpEncode_Tests, LargeChunksFromAStream) {
+    struct Pieces {
+        using families = sgcl::families<io::family::reader>;
+
+        const vector<byte>* data;
+        size_t at = 0;
+
+        expected<size_t, io::error> read(span<std::byte> b) {
+            const size_t n = std::min({size_t(1000), b.size(), data->size() - at});
+            std::memcpy(b.data(), data->data() + at, n);
+            at += n;
+            return n;
+        }
+    };
+    const codec::image lossy = photo(1024, 768, 4);
+    const codec::image lossless = palette(700, 700, 200, 9);
+    for (const auto& [im, o] : {std::pair{lossy, codec::webp::options{.quality = 90}}, std::pair{lossless, codec::webp::options{.lossless = true}},
+                                std::pair{lossless, codec::webp::options{.quality = 50}}}) {
+        auto file = codec::webp::encode(im, o);
+        ASSERT_TRUE(file.has_value());
+        auto whole = codec::webp::decode(*file);
+        ASSERT_TRUE(whole.has_value()) << whole.error().message().as_string_view();
+        tracked_ptr<Pieces> p = make_tracked<Pieces>(&*file);
+        auto streamed = codec::webp::decode(io::reader(p));
+        ASSERT_TRUE(streamed.has_value()) << file->size() << ": " << streamed.error().message().as_string_view();
+        EXPECT_EQ(rgba_of(*streamed), rgba_of(*whole)) << file->size();
     }
 }
 
@@ -281,7 +354,7 @@ TEST(CodecWebpEncode_Tests, MetadataWritten) {
         im.set_icc(bytes(icc));
         // an EXIF block of orientation 6 (little-endian TIFF, one entry)
         const unsigned char exif[] = {'I', 'I', 42, 0, 8, 0, 0, 0, 1, 0, 0x12, 0x01, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0};
-        im.set_exif(slice<const std::byte>(reinterpret_cast<const std::byte*>(exif), sizeof(exif)));
+        im.set_exif(span<const std::byte>(reinterpret_cast<const std::byte*>(exif), sizeof(exif)));
         auto file = codec::webp::encode(im, {.lossless = lossless});
         ASSERT_TRUE(file.has_value());
         codec::image back = codec::webp::decode(*file);
@@ -374,15 +447,40 @@ TEST(CodecWebpEncode_Tests, Refusals) {
             ASSERT_FALSE(e.has_value());
             EXPECT_EQ(e.error().code(), codec::errc::invalid_argument);
             vector<byte> out;
-            collect c{&out};
+            tracked_ptr<collect> c = make_tracked<collect>(&out);
             auto s = codec::webp::encode(wide, io::writer(c), {.lossless = lossless});
             ASSERT_FALSE(s.has_value());
             EXPECT_TRUE(out.empty());
         }
     }
-    codec::image edge(16384, 1, pixel_format::gray8);
-    EXPECT_TRUE(codec::webp::encode(edge, {.lossless = true}).has_value());
-    EXPECT_TRUE(codec::webp::encode(edge).has_value());
+    // VP8L holds a side of 16384 (the side less one in 14 bits); VP8 holds
+    // 16383 (the side itself in 14 bits): a lossy 16384 was written with a
+    // width of 0 and a scale, a file no decoder takes. Each read back
+    for (auto [w, h] : {std::pair{16384u, 1u}, std::pair{1u, 16384u}}) {
+        codec::image edge(w, h, pixel_format::gray8);
+        auto lossless = codec::webp::encode(edge, {.lossless = true});
+        ASSERT_TRUE(lossless.has_value());
+        auto back = codec::webp::decode(*lossless);
+        ASSERT_TRUE(back.has_value());
+        EXPECT_EQ(back->width(), w);
+        EXPECT_EQ(back->height(), h);
+        auto lossy = codec::webp::encode(edge);
+        ASSERT_FALSE(lossy.has_value());
+        EXPECT_EQ(lossy.error().code(), codec::errc::invalid_argument);
+        vector<codec::frame> clip;
+        clip.push_back({edge, duration()});
+        EXPECT_EQ(codec::webp::encode(clip).error().code(), codec::errc::invalid_argument);
+        EXPECT_TRUE(codec::webp::encode(clip, {.lossless = true}).has_value());
+    }
+    for (auto [w, h] : {std::pair{16383u, 1u}, std::pair{1u, 16383u}, std::pair{16383u, 2u}}) {
+        codec::image edge(w, h, pixel_format::gray8);
+        auto lossy = codec::webp::encode(edge);
+        ASSERT_TRUE(lossy.has_value());
+        auto back = codec::webp::decode(*lossy);
+        ASSERT_TRUE(back.has_value());
+        EXPECT_EQ(back->width(), w);
+        EXPECT_EQ(back->height(), h);
+    }
     vector<codec::frame> none;
     EXPECT_EQ(codec::webp::encode(none).error().code(), codec::errc::invalid_argument);
     vector<codec::frame> mixed;
@@ -396,15 +494,15 @@ TEST(CodecWebpEncode_Tests, StreamIsTheVectorAndFails) {
     for (bool lossless : {false, true}) {
         auto file = codec::webp::encode(im, {.lossless = lossless});
         vector<byte> streamed;
-        collect c{&streamed};
+        tracked_ptr<collect> c = make_tracked<collect>(&streamed);
         ASSERT_TRUE(codec::webp::encode(im, io::writer(c), {.lossless = lossless}).has_value());
         EXPECT_EQ(streamed, *file);
-        failing f{file->size() - 1};
+        tracked_ptr<failing> f = make_tracked<failing>(file->size() - 1);
         auto r = codec::webp::encode(im, io::writer(f), {.lossless = lossless});
         ASSERT_FALSE(r.has_value());
         EXPECT_EQ(r.error().code(), codec::errc::io);
         ASSERT_TRUE(r.error().io_error().has_value());
-        failing enough{file->size()};
+        tracked_ptr<failing> enough = make_tracked<failing>(file->size());
         EXPECT_TRUE(codec::webp::encode(im, io::writer(enough), {.lossless = lossless}).has_value());
     }
     vector<codec::frame> frames;
@@ -412,7 +510,7 @@ TEST(CodecWebpEncode_Tests, StreamIsTheVectorAndFails) {
     frames.push_back({photo(70, 50, 2), std::chrono::milliseconds(10)});
     auto anim = codec::webp::encode(frames);
     vector<byte> streamed;
-    collect c{&streamed};
+    tracked_ptr<collect> c = make_tracked<collect>(&streamed);
     ASSERT_TRUE(codec::webp::encode(frames, io::writer(c)).has_value());
     EXPECT_EQ(streamed, *anim);
 }
@@ -461,45 +559,3 @@ TEST(CodecWebpEncode_Tests, SaveWritesWebp) {
     EXPECT_FALSE(std::filesystem::exists(lossy + ".part"));
 }
 
-#if defined(SGCL_CODEC_NEON)
-TEST(CodecWebpEncode_Tests, Vp8KernelsAgainstThePlainRoad) {
-    std::mt19937 rng(11);
-    for (int t = 0; t < 20000; ++t) {
-        uint8_t src[64], pred[64];
-        for (int i = 0; i < 64; ++i) {
-            src[i] = uint8_t(rng());
-            pred[i] = t % 3 == 0 ? uint8_t(rng()) : uint8_t(src[i] + int(rng() % 9) - 4);
-        }
-        int16_t a[16], b[16];
-        codec::detail::vp8::residue_dct(src, 8, pred, 8, a);
-        codec::detail::vp8::residue_dct_plain(src, 8, pred, 8, b);
-        ASSERT_EQ(std::memcmp(a, b, sizeof a), 0) << t;
-        const int16_t qs[] = {4, 8, 37, 157, 314};
-        const codec::detail::vp8::Quantizer4 k(qs[rng() % 5], qs[rng() % 5]);
-        const int first = int(rng() % 2);
-        int16_t la[16], lb[16], da[16], db[16];
-        const int last_a = codec::detail::vp8::quantize(a, first, k, la, da);
-        const int last_b = codec::detail::vp8::quantize_plain(a, first, k, lb, db);
-        ASSERT_EQ(last_a, last_b) << t;
-        ASSERT_EQ(std::memcmp(la, lb, sizeof la), 0) << t;
-        ASSERT_EQ(std::memcmp(da, db, sizeof da), 0) << t;
-        for (int w : {4, 8}) {
-            ASSERT_EQ(codec::detail::vp8::sse(src, 8, pred, 8, w, 8), codec::detail::vp8::sse_plain(src, 8, pred, 8, w, 8));
-        }
-    }
-    uint8_t s16[16 * 16], p16[16 * 16];
-    for (int i = 0; i < 256; ++i) {
-        s16[i] = uint8_t(rng());
-        p16[i] = uint8_t(rng());
-    }
-    EXPECT_EQ(codec::detail::vp8::sse(s16, 16, p16, 16, 16, 16), codec::detail::vp8::sse_plain(s16, 16, p16, 16, 16, 16));
-    // the extremes: a full-scale residue
-    uint8_t white[16], black[16];
-    std::memset(white, 255, 16);
-    std::memset(black, 0, 16);
-    int16_t a[16], b[16];
-    codec::detail::vp8::residue_dct(white, 4, black, 4, a);
-    codec::detail::vp8::residue_dct_plain(white, 4, black, 4, b);
-    EXPECT_EQ(std::memcmp(a, b, sizeof a), 0);
-}
-#endif

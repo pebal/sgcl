@@ -5,23 +5,26 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../../core/aliases.h"
-#include "../../core/string.h"
-#include "../../encoding/json.h"
-#include "../../io/error.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API, SGCL_TYPE_VISIBLE
+
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/string.h>
+#include <sgcl/encoding/json.h>
+#include <sgcl/io/error.h>
 
 #include <string>
-#include <string_view>
 #include <system_error>
+#include <type_traits>
 
-namespace sgcl::net::jsonrpc {
+namespace sgcl::inline v1::net::jsonrpc {
     using encoding::json;
 
     // The error codes of JSON-RPC 2.0 (§5.1) by their values, and LSP's
     // request_cancelled; a code a handler gives of its own is kept as it
     // is in the error's value. malformed is the client's: a response that
     // breaks the specification.
-    enum class errc {
+    enum class SGCL_TYPE_VISIBLE errc {
         parse_error = -32700,
         invalid_request = -32600,
         method_not_found = -32601,
@@ -39,29 +42,12 @@ namespace sgcl::net::jsonrpc {
                 return "jsonrpc";
             }
 
-            std::string message(int c) const noexcept override {
-                switch (c) {
-                    case -32700: return "parse error";
-                    case -32600: return "invalid request";
-                    case -32601: return "method not found";
-                    case -32602: return "invalid params";
-                    case -32603: return "internal error";
-                    case -32800: return "request cancelled";
-                    case 1: return "malformed JSON-RPC message";
-                }
-                if (c <= -32000 && c >= -32099) {
-                    return "server error";
-                }
-                return "JSON-RPC error";
-            }
+            SGCL_API std::string message(int c) const noexcept override;
         };
     }
 
     // The category of errc, named "jsonrpc"
-    inline const std::error_category& category() noexcept {
-        static const detail::JsonrpcCategory instance;
-        return instance;
-    }
+    SGCL_API const std::error_category& category() noexcept;
 
     inline error_code make_error_code(errc e) noexcept {
         return error_code(static_cast<int>(e), category());
@@ -69,62 +55,42 @@ namespace sgcl::net::jsonrpc {
 
     // An error object (§5.1): what a handler returns to refuse a call, and
     // what error_of reads back from a call's error
-    struct error {
+    struct SGCL_TYPE_VISIBLE error {
         int code = 0;
         string message;
         optional<json> data;    // none: no data member
 
         error() = default;
 
-        error(int code, const string& message, optional<json> data = nullopt)
-        : code(code), message(message), data(std::move(data)) {
-        }
+        SGCL_API error(int code, const string& message, optional<json> data = nullopt);
 
-        error(errc code, const string& message, optional<json> data = nullopt)
-        : code(int(code)), message(message), data(std::move(data)) {
-        }
+        SGCL_API error(errc code, const string& message, optional<json> data = nullopt);
     };
 }
 
 template<>
 struct std::is_error_code_enum<sgcl::net::jsonrpc::errc> : std::true_type {};
 
-namespace sgcl::net::jsonrpc {
+namespace sgcl::inline v1::net::jsonrpc {
     namespace detail {
         // An error object as an io::error: its code the value, the path its
         // message, then a line of its data's JSON when it has data
-        inline io::error rpc_error(const error& e, const string& op) noexcept {
-            std::string p(e.message.view());
-            if (e.data) {
-                p += '\n';
-                p.append(e.data->to_string().view());
-            }
-            return io::error(error_code(e.code, category()), op, string(p));
-        }
+        SGCL_API io::error rpc_error(const error& e, const string& op) noexcept;
 
-        inline io::error rpc_error(errc e, const string& op, const string& what = {}) noexcept {
-            return io::error(make_error_code(e), op, what);
-        }
+        SGCL_API io::error rpc_error(errc e, const string& op, const string& what = {}) noexcept;
     }
 
     // The error object a call's error carries: the code, the message, the
     // data; none for an error of another category, or the client's own
     // (errc::malformed)
-    inline optional<error> error_of(const io::error& e) {
-        if (e.code().category() != category() || e.code().value() == int(errc::malformed)) {
-            return nullopt;
-        }
-        error r;
-        r.code = e.code().value();
-        std::string_view p = e.path().view();
-        size_t nl = p.find('\n');
-        r.message = string(p.substr(0, nl));
-        if (nl != std::string_view::npos) {
-            auto d = json::parse(string(p.substr(nl + 1)));
-            if (d) {
-                r.data = *d;
-            }
-        }
-        return r;
-    }
+    SGCL_API optional<error> error_of(const io::error& e);
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::net::jsonrpc::error) == 48);
+    static_assert(alignof(sgcl::net::jsonrpc::error) == 8);
+}
+#endif
+// ABI layout end

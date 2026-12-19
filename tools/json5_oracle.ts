@@ -1,0 +1,178 @@
+// SGCL: a C++20 application platform
+// Copyright (c) 2022-2026 Sebastian Nibisz
+// SPDX-License-Identifier: Apache-2.0
+//
+// The oracle for the JSON5 reading of sgcl/encoding (json.h, json::options::json5):
+// JavaScript itself. A JSON5 text is an ECMAScript 5.1 expression, so the
+// value a text stands for is what the engine makes of it, written by
+// JSON.stringify. Run with Deno (nothing is downloaded):
+//
+//     deno run tools/json5_oracle.ts > tests/encoding/json5_tests.h
+//
+// Asked: three thousand texts generated (splitmix64, the same at every run)
+// from every construct of JSON5 1.0.0 — comments of both kinds, single and
+// double quotes, the escapes \' \" \\ \b \f \n \r \t \v \0 \xHH \uHHHH and of
+// any other character, line continuations, unquoted keys of ASCII, of
+// letters past ASCII and of \u escapes, keys that are reserved words,
+// hexadecimal numbers, a leading +, a point with no digits on a side,
+// exponents, trailing commas, and the white space of JSON5 (VT, FF, NBSP,
+// BOM, U+2028, U+2029, the spaces of Zs). The keys never look like array
+// indexes, whose order JavaScript changes, and the numbers stay where
+// JSON.stringify and the JSON writer write the same digits.
+
+let state = 5n;
+const mask = (1n << 64n) - 1n;
+function next(): bigint {
+  state = (state + 0x9E3779B97F4A7C15n) & mask;
+  let z = state;
+  z = ((z ^ (z >> 30n)) * 0xBF58476D1CE4E5B9n) & mask;
+  z = ((z ^ (z >> 27n)) * 0x94D049BB133111EBn) & mask;
+  return z ^ (z >> 31n);
+}
+function n(k: number): number {
+  return Number(next() % BigInt(k));
+}
+function pick<T>(a: T[]): T {
+  return a[n(a.length)];
+}
+
+const spaces = [" ", "  ", "\n", "\t", "\r\n", "\v", "\f", " ", "﻿", " ", " ", "　", " "];
+function ws(): string {
+  let s = "";
+  for (let k = n(3); k > 0; --k) {
+    switch (n(6)) {
+      case 0:
+        s += "// a comment" + pick(["\n", "\r\n", " "]);
+        break;
+      case 1:
+        s += "/* a * comment\n of / lines */";
+        break;
+      default:
+        s += pick(spaces);
+    }
+  }
+  return s;
+}
+
+const keys = ["a", "b_c", "$d", "_", "żółw", "Δx", "k\\u0041", "true", "null", "NaN", "Infinity", "x1", "été"];
+function key(): string {
+  switch (n(3)) {
+    case 0:
+      return pick(keys);
+    case 1:
+      return "'" + pick(["s q", "it\\'s", "\"", "a\\nb", " "]) + "'";
+    default:
+      return '"' + pick(["d q", "its", "q\\\"q", "t\\tb"]) + '"';
+  }
+}
+
+function number(): string {
+  const sign = pick(["", "", "+", "-"]);
+  switch (n(7)) {
+    case 0:
+      return sign + "0x" + pick(["1F", "ff", "0", "DEAD", "7fffffff"]);
+    case 1:
+      return sign + "." + pick(["5", "25", "125"]);
+    case 2:
+      return sign + pick(["5", "12", "0"]) + ".";
+    case 3:
+      return sign + pick(["1e3", "2.5E-2", "3e+2", "7.e2", ".5e1"]);
+    default:
+      return sign + pick(["0", "1", "42", "3.75", "1000", "0.5"]);
+  }
+}
+
+function str(): string {
+  const q = pick(["'", '"']);
+  let s = q;
+  for (let k = n(6); k > 0; --k) {
+    s += pick([
+      "a", "b c", "\\'", '\\"', "\\\\", "\\b", "\\f", "\\n", "\\r", "\\t", "\\v", "\\0", "\\x41", "\\xff", "\\u00e9",
+      "\\uD83D\\uDE00", "\\q", "\\\n", "\\\r\n", "\\ ", " ", "é", "\u{1F600}", q === "'" ? '"' : "'", "/", "//", "/*",
+    ]);
+  }
+  return s + q;
+}
+
+function value(depth: number): string {
+  const r = n(depth > 3 ? 4 : 7);
+  switch (r) {
+    case 0:
+      return pick(["true", "false", "null"]);
+    case 1:
+    case 2:
+      return number();
+    case 3:
+      return str();
+    case 4: {
+      let s = "[" + ws();
+      const k = n(4);
+      for (let i = 0; i < k; ++i) {
+        s += value(depth + 1) + ws();
+        if (i + 1 < k || n(2)) {
+          s += "," + ws();
+        }
+      }
+      return s + "]";
+    }
+    default: {
+      let s = "{" + ws();
+      const k = n(4);
+      const used = new Set<string>();
+      for (let i = 0; i < k; ++i) {
+        let kk = key();
+        while (used.has(kk)) {
+          kk = key();
+        }
+        used.add(kk);
+        s += kk + ws() + ":" + ws() + value(depth + 1) + ws();
+        if (i + 1 < k || n(2)) {
+          s += "," + ws();
+        }
+      }
+      return s + "}";
+    }
+  }
+}
+
+function quote(s: string): string {
+  const b = new TextEncoder().encode(s);
+  let out = '"';
+  for (const c of b) {
+    if (c === 0x22 || c === 0x5c) {
+      out += "\\" + String.fromCharCode(c);
+    } else if (c >= 0x20 && c < 0x7f && c !== 0x3f) {
+      out += String.fromCharCode(c);
+    } else {
+      out += "\\x" + c.toString(16).padStart(2, "0") + '""';
+    }
+  }
+  return out + '"';
+}
+
+const lines: string[] = [];
+lines.push("//------------------------------------------------------------------------------");
+lines.push("// SGCL: a C++20 application platform");
+lines.push("// Copyright (c) 2022-2026 Sebastian Nibisz");
+lines.push("// SPDX-License-Identifier: Apache-2.0");
+lines.push("//------------------------------------------------------------------------------");
+lines.push("// Generated by tools/json5_oracle.ts (JavaScript's own reading of JSON5): do not edit.");
+lines.push("#pragma once");
+lines.push("#include <string_view>");
+lines.push("namespace json5_oracle {");
+lines.push("struct read_case { std::string_view text; std::string_view json; };");
+lines.push("inline constexpr read_case reads[] = {");
+const seen = new Set<string>();
+while (seen.size < 3000) {
+  const t = ws() + value(0) + ws();
+  if (seen.has(t)) {
+    continue;
+  }
+  seen.add(t);
+  // deno-lint-ignore no-eval
+  const v = (0, eval)("(" + t + ")");
+  lines.push(`    {${quote(t)}, ${quote(JSON.stringify(v))}},`);
+}
+lines.push("};");
+lines.push("}");
+console.log(lines.join("\n"));

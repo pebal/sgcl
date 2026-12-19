@@ -3,11 +3,11 @@
 # sgcl::io::symlink, async_symlink
 
 ```cpp
-#include "sgcl/io/fs.h"   // or "sgcl/io.h"
+#include <sgcl/io/fs.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
-    expected<void, error> symlink(const string& target, const string& link) noexcept;    // (1)
-    async::task<expected<void, error>> async_symlink(const string& target,               // (2)
+    expected<void, error> symlink(string_view target, string_view link) noexcept;    // (1)
+    async::task<expected<void, error>> async_symlink(const string& target,           // (2)
                                                    const string& link) noexcept;
 }
 ```
@@ -42,13 +42,13 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::mkdir("releases");
-    (void)io::write_file("releases/v2.txt", "the second");
+    io::mkdir("releases");
+    io::write_file("releases/v2.txt", "the second");
     println("{}", io::symlink("releases/v2.txt", "current").has_value());
     println("{}", io::read_text("current").value_or(""));
     println("{}", io::symlink("x", "current").error().is_exists());

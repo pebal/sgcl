@@ -11,8 +11,10 @@
 // containers moved onto themselves; the random generator at the sizes
 // where it changes its way; ML-KEM's lengths and coefficients at q.
 // What another suite covers is named where it would go.
-#include "cipher_test.h"
-#include "sgcl/io/io.h"
+#include <tests/common/text_bytes.h>
+#include <tests/crypto/cipher_test.h>
+#include <tests/common/temp_dir.h>
+#include <sgcl/io/io.h>
 
 #include <cstdint>
 #include <limits>
@@ -29,12 +31,20 @@ using sgcl::slice;
 namespace {
     // A slice that claims n bytes at p: for the length checks that come
     // before any byte is read or written, so that 64 GiB need not exist
-    slice<const std::byte> claimed(const std::byte* p, uint64_t n) {
-        return slice<const std::byte>(p, size_t(n));
+    // (the end made as an address, not by pointer arithmetic past the
+    // buffer, which is undefined and which UBSan's pointer-overflow check
+    // stops at when the length wraps the address space)
+    template<class B>
+    B* claimed_end(B* p, uint64_t n) {
+        return reinterpret_cast<B*>(reinterpret_cast<uintptr_t>(p) + uintptr_t(n));
     }
 
-    slice<std::byte> claimed_out(std::byte* p, uint64_t n) {
-        return slice<std::byte>(p, size_t(n));
+    span<const std::byte> claimed(const std::byte* p, uint64_t n) {
+        return span<const byte>(p, claimed_end(p, n));
+    }
+
+    span<std::byte> claimed_out(std::byte* p, uint64_t n) {
+        return span<byte>(p, claimed_end(p, n));
     }
 
     // Moves an object onto itself through a reference, as a container's
@@ -103,7 +113,7 @@ namespace {
         // a tag of the empty message under additional data is another tag
         EXPECT_NE(to_hex(a.seal(nonce, bytes(), bytes(1))), to_hex(tag));
         // the tag alone, one byte short: authentication, nothing written
-        EXPECT_EQ(error_of(a.open(nonce, slice<const std::byte>(tag.data(), Aead::tag_size - 1))).code(), crypto::errc::authentication);
+        EXPECT_EQ(error_of(a.open(nonce, span<const byte>(tag.data(), Aead::tag_size - 1))).code(), crypto::errc::authentication);
         EXPECT_EQ(error_of(a.open(nonce, slice<const std::byte>())).code(), crypto::errc::authentication);
         // opened into a larger buffer: only the plaintext's bytes are written
         bytes pt = {std::byte(1), std::byte(2), std::byte(3)};
@@ -182,10 +192,10 @@ TEST(CryptoBoundary_Tests, StreamsMovedOntoThemselvesAndOverNothing) {
         bytes ref(100), got(100);
         auto run = [&](auto& s) {
             s.xor_key_stream(slice<std::byte>(), slice<const std::byte>());
-            s.xor_key_stream(slice<std::byte>(got.data(), 30), slice<const std::byte>(got.data(), 30));
+            s.xor_key_stream(span<byte>(got.data(), 30), span<const byte>(got.data(), 30));
             s.xor_key_stream(slice<std::byte>(), slice<const std::byte>());
             move_onto_itself(s);
-            s.xor_key_stream(slice<std::byte>(got.data() + 30, 70), slice<const std::byte>(got.data() + 30, 70));
+            s.xor_key_stream(span<byte>(got.data() + 30, 70), span<const byte>(got.data() + 30, 70));
         };
         if (kind == 0) {
             crypto::aes_ctr s(bytes(16, std::byte(2)), bytes(16, std::byte(3)));
@@ -270,35 +280,35 @@ TEST(CryptoBoundary_Tests, KdfOutputOverItsInput) {
     bytes expected(70);
     K::expand_to(expected, key, info);
     bytes before = buffer;
-    EXPECT_THROW(K::expand_to(slice<std::byte>(buffer.data() + 10, 70), key, slice<const std::byte>(buffer.data(), 40)), std::invalid_argument);
+    EXPECT_THROW(K::expand_to(span<byte>(buffer.data() + 10, 70), key, span<const byte>(buffer.data(), 40)), std::invalid_argument);
     EXPECT_EQ(to_hex(buffer), to_hex(before));
-    EXPECT_THROW(K::expand_to(slice<std::byte>(buffer.data(), 70), key, slice<const std::byte>(buffer.data(), 40)), std::invalid_argument);
-    EXPECT_THROW(K::derive_to(slice<std::byte>(buffer.data(), 70), bytes(), key, slice<const std::byte>(buffer.data() + 69, 1)), std::invalid_argument);
+    EXPECT_THROW(K::expand_to(span<byte>(buffer.data(), 70), key, span<const byte>(buffer.data(), 40)), std::invalid_argument);
+    EXPECT_THROW(K::derive_to(span<byte>(buffer.data(), 70), bytes(), key, span<const byte>(buffer.data() + 69, 1)), std::invalid_argument);
     auto prk = K::extract(bytes(), key);
-    EXPECT_THROW(K::expand_to(slice<std::byte>(buffer.data(), 70), prk, slice<const std::byte>(buffer.data() + 60, 20)), std::invalid_argument);
+    EXPECT_THROW(K::expand_to(span<byte>(buffer.data(), 70), prk, span<const byte>(buffer.data() + 60, 20)), std::invalid_argument);
     EXPECT_EQ(to_hex(buffer), to_hex(before));
     // touching but not overlapping: fine
-    K::expand_to(slice<std::byte>(buffer.data() + 40, 60), key, slice<const std::byte>(buffer.data(), 40));
+    K::expand_to(span<byte>(buffer.data() + 40, 60), key, span<const byte>(buffer.data(), 40));
     EXPECT_EQ(to_hex(buffer.data() + 40, 60), to_hex(expected.data(), 60));
     // over the key: read before anything is written
     bytes k2 = key;
     bytes out_over_key(70);
     std::memcpy(out_over_key.data(), key.data(), key.size());
-    K::expand_to(out_over_key, slice<const std::byte>(out_over_key.data(), 32), info);
+    K::expand_to(out_over_key, span<const byte>(out_over_key.data(), 32), info);
     EXPECT_EQ(to_hex(out_over_key), to_hex(expected));
 
     using P = crypto::pbkdf2<crypto::sha256>;
     bytes salt_buffer(100, std::byte(3));
     bytes pexpected(64);
-    P::derive_to(pexpected, text("password"), slice<const std::byte>(salt_buffer.data(), 16), 2);
+    P::derive_to(pexpected, text("password"), span<const byte>(salt_buffer.data(), 16), 2);
     bytes pbefore = salt_buffer;
-    EXPECT_THROW(P::derive_to(slice<std::byte>(salt_buffer.data(), 64), text("password"), slice<const std::byte>(salt_buffer.data(), 16), 2), std::invalid_argument);
+    EXPECT_THROW(P::derive_to(span<byte>(salt_buffer.data(), 64), text("password"), span<const byte>(salt_buffer.data(), 16), 2), std::invalid_argument);
     EXPECT_EQ(to_hex(salt_buffer), to_hex(pbefore));
-    P::derive_to(slice<std::byte>(salt_buffer.data() + 16, 64), text("password"), slice<const std::byte>(salt_buffer.data(), 16), 2);
+    P::derive_to(span<byte>(salt_buffer.data() + 16, 64), text("password"), span<const byte>(salt_buffer.data(), 16), 2);
     EXPECT_EQ(to_hex(salt_buffer.data() + 16, 64), to_hex(pexpected));
     bytes over_password = text("password");
     over_password.resize(64);
-    P::derive_to(over_password, slice<const std::byte>(over_password.data(), 8), slice<const std::byte>(salt_buffer.data(), 16), 2);
+    P::derive_to(over_password, span<const byte>(over_password.data(), 8), span<const byte>(salt_buffer.data(), 16), 2);
     EXPECT_EQ(to_hex(over_password), to_hex(pexpected));
 }
 
@@ -308,15 +318,15 @@ TEST(CryptoBoundary_Tests, KdfOutputOverItsInput) {
 TEST(CryptoBoundary_Tests, Pbkdf2PastTheLongestOutput) {
     using P = crypto::pbkdf2<crypto::sha256>;
     const size_t largest = std::numeric_limits<size_t>::max();
-    EXPECT_THROW((void)P::derive("p", "s", 1, largest), std::invalid_argument);
-    EXPECT_THROW((void)P::derive("p", "s", 1, largest - 30), std::invalid_argument);
+    EXPECT_THROW((void)P::derive(crypto::secret_text("p").as_span(), text_bytes("s"), 1, largest), std::invalid_argument);
+    EXPECT_THROW((void)P::derive(crypto::secret_text("p").as_span(), text_bytes("s"), 1, largest - 30), std::invalid_argument);
     const uint64_t longest = uint64_t(0xffffffffu) * 32;
-    EXPECT_THROW((void)P::derive("p", "s", 1, size_t(longest + 1)), std::invalid_argument);
+    EXPECT_THROW((void)P::derive(crypto::secret_text("p").as_span(), text_bytes("s"), 1, size_t(longest + 1)), std::invalid_argument);
     std::byte any {};
-    EXPECT_THROW(P::derive_to(claimed_out(&any, largest), "p", "s", 1), std::invalid_argument);
-    EXPECT_THROW(P::derive_to(claimed_out(&any, longest + 1), "p", "s", 1), std::invalid_argument);
+    EXPECT_THROW(P::derive_to(claimed_out(&any, largest), crypto::secret_text("p").as_span(), text_bytes("s"), 1), std::invalid_argument);
+    EXPECT_THROW(P::derive_to(claimed_out(&any, longest + 1), crypto::secret_text("p").as_span(), text_bytes("s"), 1), std::invalid_argument);
     using P512 = crypto::pbkdf2<crypto::sha512>;
-    EXPECT_THROW((void)P512::derive("p", "s", 1, largest - 62), std::invalid_argument);
+    EXPECT_THROW((void)P512::derive(crypto::secret_text("p").as_span(), text_bytes("s"), 1, largest - 62), std::invalid_argument);
     // HKDF's limit, at the largest size_t (covered: max_size and one past it,
     // Crypto_Hkdf.AgainstOpenSsl)
     EXPECT_THROW((void)crypto::hkdf_sha256::expand(bytes(32), bytes(), largest), std::invalid_argument);
@@ -328,12 +338,12 @@ TEST(CryptoBoundary_Tests, Pbkdf2PastTheLongestOutput) {
 TEST(CryptoBoundary_Tests, SecretsMovedOntoThemselves) {
     for (size_t n : {size_t(0), size_t(64), size_t(65)}) {
         crypto::secret_bytes s(n);
-        for (auto& b : s.as_slice()) {
+        for (auto& b : s.as_span()) {
             b = std::byte(0x3c);
         }
         move_onto_itself(s);
         ASSERT_EQ(s.size(), n);
-        for (auto b : s.as_slice()) {
+        for (auto b : s.as_span()) {
             ASSERT_EQ(b, std::byte(0x3c));
         }
         crypto::secret_bytes t = std::move(s);
@@ -347,7 +357,7 @@ TEST(CryptoBoundary_Tests, SecretsMovedOntoThemselves) {
     crypto::secret_bytes empty;
     EXPECT_TRUE(empty == crypto::secret_bytes());
     EXPECT_TRUE(empty.clone().empty());
-    EXPECT_EQ(empty.as_slice().size(), 0u);
+    EXPECT_EQ(empty.as_span().size(), 0u);
 
     auto dk = crypto::mlkem768::decapsulation_key::generate();
     auto e = dk.encapsulation_key().encapsulate();
@@ -393,7 +403,7 @@ TEST(CryptoBoundary_Tests, ComparisonAndZeroingOfNothing) {
     bytes x(5, std::byte(1));
     EXPECT_TRUE(crypto::constant_time::equal(x, x));   // a slice against itself
     crypto::secure_zero(slice<std::byte>());
-    crypto::secure_zero(slice<std::byte>(x.data(), size_t(0)));
+    crypto::secure_zero(span<byte>(x.data(), size_t(0)));
     EXPECT_EQ(to_hex(x), "0101010101");
 }
 
@@ -454,8 +464,8 @@ TEST(CryptoBoundary_Tests, CurveKeysMovedOntoThemselvesAndEmptyMessages) {
     auto sig = ed.sign(slice<const std::byte>());
     EXPECT_EQ(to_hex(ed.sign(bytes())), to_hex(sig.data(), 64));
     move_onto_itself(ed);
-    EXPECT_TRUE(ed.public_key().verify(slice<const std::byte>(), slice<const std::byte>(sig.data(), 64)));
-    EXPECT_FALSE(ed.public_key().verify(bytes(1), slice<const std::byte>(sig.data(), 64)));
+    EXPECT_TRUE(ed.public_key().verify(span<const byte>(), span<const byte>(sig.data(), 64)));
+    EXPECT_FALSE(ed.public_key().verify(bytes(1), span<const byte>(sig.data(), 64)));
     EXPECT_FALSE(ed.public_key().verify(slice<const std::byte>(), slice<const std::byte>()));
 
     auto x = crypto::x25519::private_key::generate();
@@ -480,7 +490,7 @@ TEST(CryptoBoundary_Tests, CurveKeysMovedOntoThemselvesAndEmptyMessages) {
 // not left for the collector (covered: 0, 10, 64, 65 and 5000 bytes, a
 // missing file: Crypto_SecretBytes.ReadSecret)
 TEST(CryptoBoundary_Tests, ReadSecretAtItsEdges) {
-    auto dir = sgcl::io::make_temp_dir({}, "crypto-test-*");
+    auto dir = sgcl::io::make_temp_dir(sgcl_test::temp_root_str(), "crypto-test-*");
     ASSERT_TRUE(dir);
     sgcl::string path = sgcl::io::path::join(*dir, "key");
     for (size_t n : {size_t(127), size_t(128), size_t(129), size_t(256), size_t(257)}) {
@@ -541,13 +551,13 @@ TEST(CryptoBoundary_Tests, ErrorAtItsEdges) {
     EXPECT_EQ(none.code(), crypto::errc::malformed);
     EXPECT_EQ(none.offset(), 0u);
     EXPECT_EQ(none.reason(), crypto::x509::reason::none);
-    EXPECT_EQ(std::string(none.message().view()), "malformed data");
+    EXPECT_EQ(std::string(none.message().as_string_view()), "malformed data");
     EXPECT_TRUE(none == crypto::error(crypto::errc::malformed));
     crypto::error far(crypto::errc::malformed, std::numeric_limits<uint64_t>::max());
-    EXPECT_EQ(std::string(far.message().view()), "offset 18446744073709551615: malformed data");
+    EXPECT_EQ(std::string(far.message().as_string_view()), "offset 18446744073709551615: malformed data");
     EXPECT_FALSE(far == none);
-    EXPECT_EQ(std::string(crypto::error(crypto::errc(0)).message().view()), "unknown crypto error");
-    EXPECT_EQ(std::string(crypto::error(crypto::errc(200), sgcl::string()).message().view()), "unknown crypto error");
+    EXPECT_EQ(std::string(crypto::error(crypto::errc(0)).message().as_string_view()), "unknown crypto error");
+    EXPECT_EQ(std::string(crypto::error(crypto::errc(200), sgcl::string()).message().as_string_view()), "unknown crypto error");
     EXPECT_EQ(crypto::make_error_code(crypto::errc(0)).message(), "unknown crypto error");
 }
 

@@ -7,7 +7,7 @@ array<byte, 8> digest() const noexcept;
 ```
 
 `value()` as eight bytes, the most significant first, as every digest of the module, and the form a function
-written over any hasher ([req::hasher](../req/hasher.md)) takes. The reference implementation and Go's
+written over any hasher ([family::hasher](../family/hasher.md)) takes. The reference implementation and Go's
 `dchest/siphash` (`h.Sum(nil)`) write the same number the least significant byte first: to compare with their
 bytes, compare [value](value.md).
 
@@ -30,10 +30,10 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/encoding.h"
-#include "sgcl/hash.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/encoding.h>
+#include <sgcl/hash.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

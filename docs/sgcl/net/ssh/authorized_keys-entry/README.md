@@ -3,7 +3,7 @@
 # sgcl::net::ssh::authorized_keys::entry
 
 ```cpp
-#include "sgcl/net/ssh/authorized_keys.h"   // or "sgcl/net/ssh.h"
+#include <sgcl/net/ssh/authorized_keys.h>   // or <sgcl/net/ssh.h>
 
 namespace sgcl::net::ssh {
     class authorized_keys {
@@ -19,7 +19,7 @@ namespace sgcl::net::ssh {
 }
 ```
 
-**Requires [rooted](../../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../../core/box/README.md) outside a stack or a managed object.**
 
 `net::ssh::authorized_keys::entry` is a line of authorized_keys as [find](../authorized_keys/find.md) gives it: its key
 and its options in their order, names and values (`command="uptime"` is `{"command", "uptime"}`, `no-pty` is
@@ -42,8 +42,8 @@ and its options in their order, names and values (`command="uptime"` is `{"comma
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/ssh.h"
+#include <sgcl/io.h>
+#include <sgcl/net/ssh.h>
 
 using namespace sgcl;
 

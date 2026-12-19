@@ -10,7 +10,7 @@
 // of ecc_common.h.
 #pragma once
 
-#include "ecc_common.h"
+#include <tests/crypto/ecc_common.h>
 
 #include <openssl/err.h>
 #include <openssl/rsa.h>

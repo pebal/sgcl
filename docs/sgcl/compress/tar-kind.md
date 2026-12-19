@@ -3,7 +3,7 @@
 # sgcl::compress::tar::kind
 
 ```cpp
-#include "sgcl/compress/tar.h"   // or "sgcl/compress.h"
+#include <sgcl/compress/tar.h>   // or <sgcl/compress.h>
 
 namespace sgcl::compress::tar {
     enum class kind : uint8_t {
@@ -36,8 +36,8 @@ incremental dump as its data) is a directory, the listing stepped over. Only a `
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -46,8 +46,8 @@ int main() {
     compress::tar::writer w(archive);
     compress::tar::entry link{.name = "latest", .link_name = "v2/",
                               .type = compress::tar::kind::symlink};
-    (void)w.write_header(link);
-    (void)w.close();
+    w.write_header(link);
+    if (auto done = w.close(); !done) println("{}", done.error().message());
 
     compress::tar::reader r(archive);
     auto e = r.next();

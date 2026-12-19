@@ -7,7 +7,8 @@ slice subslice(size_type pos, size_type n = npos) const;
 ```
 
 The elements `[pos, pos + n)` as a slice of the same owner, `n` cut to what is left after `pos`: `subslice(pos)` is
-every element from `pos` on. Nothing is copied; the piece holds the owner as the slice does.
+every element from `pos` on. Nothing is copied; the piece holds the owner as the slice does. A piece of no elements
+is the empty slice, without an owner ([owner](owner.md) null, `data()` null): an empty piece keeps nothing alive.
 
 ## Parameters
 
@@ -18,7 +19,7 @@ every element from `pos` on. Nothing is copied; the piece holds the owner as the
 
 ## Return value
 
-A slice of the elements, with the same owner.
+A slice of the elements, with the same owner; the empty slice, without one, when there are none.
 
 ## Complexity
 
@@ -31,8 +32,8 @@ Constant.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

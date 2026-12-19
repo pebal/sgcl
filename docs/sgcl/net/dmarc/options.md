@@ -3,7 +3,7 @@
 # sgcl::net::dmarc::options
 
 ```cpp
-#include "sgcl/net/dmarc.h"   // or "sgcl/net/smtp.h"
+#include <sgcl/net/dmarc.h>   // or <sgcl/net/smtp.h>
 
 namespace sgcl::net::dmarc {
     struct options {
@@ -12,7 +12,7 @@ namespace sgcl::net::dmarc {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::dmarc::options` is how [check](check.md) and [lookup](lookup.md) ask for the records: the resolver.
 
@@ -25,9 +25,9 @@ namespace sgcl::net::dmarc {
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net/smtp.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net/smtp.h>
 
 using namespace sgcl;
 

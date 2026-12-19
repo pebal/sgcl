@@ -33,8 +33,9 @@ The element and `true`, or the element already under the key and `false`.
 
 ## Complexity
 
-Constant on average: one search of the key's bucket and one compare-exchange; amortized over the doublings of the
-array.
+Constant on average: one search of the key's bucket and one compare-exchange, and a read of the start of the walks
+of [begin](begin.md), written only when it lies past the key's bucket or a walk is moving it
+([How it works](README.md#how-it-works)); amortized over the doublings of the array.
 
 ## Exceptions
 
@@ -56,9 +57,9 @@ the key is there.
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -98,5 +99,5 @@ Output:
 
 - [emplace](emplace.md): builds the element first
 - [insert](insert.md): inserts a built element
-- [value_or](value_or.md): a copy of the value under a key
+- [value_or](../mixin/lookup/value_or.md): a copy of the value under a key
 - [sgcl::concurrent::map\<Key, T, Hash, KeyEqual\>](README.md)

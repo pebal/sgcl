@@ -7,8 +7,8 @@ const string& algorithm() const noexcept;
 ```
 
 Returns the OID of the SubjectPublicKeyInfo's algorithm as dotted text, whatever the kind: `"1.2.840.113549.1.1.1"`
-(rsaEncryption), `"1.2.840.10045.2.1"` (id-ecPublicKey, the curve in its parameters), `"1.3.101.112"` (Ed25519). For a
-key of `key_kind::none` it is the one name of the algorithm there is.
+(rsaEncryption), `"1.2.840.10045.2.1"` (id-ecPublicKey, the curve in its parameters), `"1.3.101.112"` (Ed25519),
+`"1.3.101.113"` (Ed448). For a key of `key_kind::none` it is the one name of the algorithm there is.
 
 ## Parameters
 
@@ -29,8 +29,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

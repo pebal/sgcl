@@ -3,7 +3,7 @@
 # sgcl::crypto::x509::certificate_template
 
 ```cpp
-#include "sgcl/crypto/x509.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/x509.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::x509 {
     struct certificate_template {
@@ -21,11 +21,12 @@ namespace sgcl::crypto::x509 {
         optional<x509::key_usage> key_usage;
         vector<ext_key_usage> ext_key_usages;
         vector<extension> extensions;
+        bool critical_ext_key_usage = false;
     };
 }
 ```
 
-**Requires [rooted](../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../core/box/README.md) outside a stack or a managed object.**
 
 The fields of a certificate to make, what [create_certificate](x509-create_certificate.md) writes: Go's
 `x509.Certificate` used as a template. Every field has a default that makes a certificate: an empty template is a
@@ -54,13 +55,14 @@ serial past 20 bytes — makes [create_certificate](x509-create_certificate.md) 
 | `key_usage` | the bits of keyUsage, critical; none: digitalSignature (and keyEncipherment for an RSA key) for a leaf, keyCertSign, cRLSign and digitalSignature for a CA |
 | `ext_key_usages` | the purposes of extKeyUsage; empty: none written |
 | `extensions` | more extensions, written after the module's own; one of the OID of an extension the module writes replaces it |
+| `critical_ext_key_usage` | extKeyUsage marked critical: what a time-stamping authority's certificate needs (RFC 3161 §2.3, [tsp](tsp.md)); false by default |
 
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
-#include "sgcl/time.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 
@@ -73,7 +75,7 @@ int main() {
     t.max_path_length = 0;
     t.not_before = time::datetime::from_unix(1800000000, time::zone::utc());
     t.not_after = time::datetime::from_unix(2115000000, time::zone::utc());
-    auto root = crypto::x509::create_certificate(t, key);
+    auto root = crypto::x509::create_certificate(t, key).value();
     println("{}, CA {}, path length {}", root.subject().common_name(), root.is_ca(),
             *root.max_path_length());
     println("{} to {}", root.not_before(), root.not_after());

@@ -21,7 +21,9 @@ Inserts elements before `pos`.
 1. Inserts a copy of `value`.
 2. Inserts `value`, moved.
 3. Inserts `count` copies of `value`.
-4. Inserts the elements of the range `[first, last)`. `first` and `last` may not be iterators into this vector.
+4. Inserts the elements of the range `[first, last)`. `first` and `last` may not point into this vector's buffer:
+   neither its iterators nor those of a `slice` or a `span` of it, which after a `clear()` still view the room past
+   `size()` that the new elements take.
 5. Inserts the elements of `ilist`.
 
 Within the capacity the elements from `pos` on move up to make room. Above it the new elements are constructed
@@ -65,13 +67,14 @@ element is destroyed exactly once, but the values, and after an assignment the s
 ## Notes
 
 A reallocation leaves the old buffer to the collector instead of freeing it: a [slice](../slice/README.md) taken
-before the call still reads the old elements. The capacity of a growth is at least twice the old one.
+before the call keeps the old buffer, and what it reads there depends on the type of the elements
+([as_slice](as_slice.md)). The capacity of a growth is at least twice the old one.
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <list>
 
 using namespace sgcl;

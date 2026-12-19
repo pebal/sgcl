@@ -3,14 +3,14 @@
 # sgcl::net::dns_sd::txt_record
 
 ```cpp
-#include "sgcl/net/mdns.h"   // or "sgcl/net.h"
+#include <sgcl/net/mdns.h>   // or <sgcl/net.h>
 
 namespace sgcl::net::dns_sd {
     class txt_record;
 }
 ```
 
-**Requires [rooted](../../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::dns_sd::txt_record` is the TXT record of a DNS-SD service (RFC 6763 §6): its settings as keys, each with
 a value (`"path=/api"`) or alone (`"secure"`, an attribute present, §6.4), in the order they were set, the way a
@@ -65,8 +65,8 @@ TXTRecordRef; here a small value type, a copy of which copies the entries.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

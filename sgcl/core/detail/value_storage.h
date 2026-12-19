@@ -5,16 +5,26 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../make_tracked.h"
-#include "pointer_word.h"
-#include "slot.h"
+#include <sgcl/core/detail/array.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/page_info.h>
+#include <sgcl/core/detail/pointer.h>
+#include <sgcl/core/detail/type_info.h>
+#include <sgcl/core/make_tracked.h>
+#include <sgcl/core/detail/pointer_word.h>
+#include <sgcl/core/detail/slot.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/core/weak_ptr.h>
 
+#include <cstddef>
 #include <cstring>
 #include <functional>
+#include <new>
+#include <type_traits>
 #include <typeinfo>
 #include <utility>
 
-namespace sgcl::detail {
+namespace sgcl::inline v1::detail {
     template<class T>
     struct IsReferenceWrapper : std::false_type {};
 
@@ -26,8 +36,8 @@ namespace sgcl::detail {
     // (tracked_ptr, weak_ptr) is constructed in the word of the storage
     // itself; a small value that cannot hold a pointer in a buffer of 16
     // bytes; anything else, an object with tracked pointers among its
-    // data first of all, in a managed node of its own (a Slot<T>, as the
-    // containers keep their elements), held by a tracked_ptr<Slot<T>>
+    // data first of all, in a managed node of its own (a ValueNode<T>, as the
+    // containers keep their elements), held by a tracked_ptr<ValueNode<T>>
     // constructed in the same word. So the word holds null or an address
     // and nothing else, and what it holds is traced: a
     // value that points back at the object holding the storage is a
@@ -131,7 +141,7 @@ namespace sgcl::detail {
         // storage's word
         template<class T, bool Copyable, Extra X>
         struct NodeOps {
-            using Node = Slot<T>;
+            using Node = ValueNode<T>;   // no destroy function: the storage destroys the value (slot.h)
             using NodePtr = tracked_ptr<Node>;
 
             SGCL_INLINE_HOT static NodePtr& node(const ValueStorage& s) noexcept {
@@ -140,11 +150,12 @@ namespace sgcl::detail {
             // The node made and the value constructed in it first, the
             // node placed in the word only then: a constructor that throws
             // leaves the word as it was (null, with no manager), the node
-            // let go by its unique_ptr (the slot's destructor skips the
-            // value that was never made: slot.h)
+            // let go by its unique_ptr (it has no destroy function: nothing
+            // runs on the value that was never made, slot.h)
             template<class... A>
             SGCL_INLINE_HOT static T& make(ValueStorage& s, A&&... a) noexcept(std::is_nothrow_constructible_v<T, A...>) {
                 static_assert(sizeof(detail::Array<sizeof(Node)>) <= detail::PageDataSize, "a value larger than a page is not supported");
+                static_assert(NoDestroyFunction<Node>, "a value's node has no destructor (slot.h)");
                 auto node = make_tracked<Node>();
                 T& v = node->construct(std::forward<A>(a)...);
                 ::new(s._word) NodePtr(std::move(node));
@@ -163,20 +174,20 @@ namespace sgcl::detail {
                 from._manager = nullptr;
             }
             SGCL_INLINE_HOT static void destroy(ValueStorage& s) noexcept {
-                // The value now, the node to the collector. Not in a sweep:
-                // the storage dying inside a dying managed object has a
-                // node that is garbage of the same sweep, whose slot
-                // destroys the value itself when the sweep reaches it (or
-                // has already: a second destruction would run on a value
-                // that is gone), as the containers' nodes do (list.h)
-                if (!sweeping) {
-                    node(s)->destroy();
-                }
+                // The value now, by the storage, its owner; the node to the
+                // collector, which runs nothing on it. Also in a sweep: the
+                // storage dying inside a dying managed object has a node
+                // that may be garbage of the same sweep, whose memory stays
+                // until the sweep's end (slot.h, as the containers' nodes)
+                // (through get(): a dereference of a dying target is the
+                // Debug check of DESIGN 636, for the program's peers)
+                acquire_dying(node(s).get());
+                node(s).get()->destroy();
                 node(s).~NodePtr();
                 s._manager = nullptr;
             }
             SGCL_INLINE_HOT static void* get(const ValueStorage& s) noexcept {
-                return &node(s)->value;
+                return &node(s).get()->value;   // the value's own node, never shared: unchecked, as in destroy
             }
             static constexpr Manager manager = {typeid(T), Copyable ? copy : nullptr, move, destroy, get, X};
         };

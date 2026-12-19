@@ -3,12 +3,26 @@
 # sgcl::crypto::sha512
 
 ```cpp
-#include "sgcl/crypto/sha512.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/sha512.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto {
-    class sha512;
-    class sha384;
-    class sha512_256;
+    class sha512
+    : public hash::mixin::hasher<sha512> {
+    public:
+        using families = sgcl::families<hash::family::hasher>;
+    };
+
+    class sha384
+    : public hash::mixin::hasher<sha384> {
+    public:
+        using families = sgcl::families<hash::family::hasher>;
+    };
+
+    class sha512_256
+    : public hash::mixin::hasher<sha512_256> {
+    public:
+        using families = sgcl::families<hash::family::hasher>;
+    };
 }
 ```
 
@@ -27,10 +41,13 @@ The three have the shape of every hasher of the [hash module](../../hash/README.
 ## Rules
 
 - **The shape of a hasher** of the [hash module](../../hash/README.md), as [sha256](../sha256/README.md) has it: `update`,
-  `value()`, `digest()`, `reset()`, `of`, `copy_from`. Each goes wherever a `hash::req::hasher` is asked for.
+  `value()`, `digest()`, `reset()`, `of`, `copy_from`. Each declares
+  [hash::family::hasher](../../hash/family/hasher.md) and goes wherever a function over any hasher takes one.
 - **A copy is a branch.** A hasher is about 210 bytes (eight words of 64 bits, a block of 128 bytes, the length),
-  trivially copyable and nothing for the collector, so it lives anywhere a plain struct does. Its state is not zeroed
-  when it dies.
+  trivially copyable and nothing for the collector, so it lives anywhere a plain struct does.
+- **A secret hashed here is left behind**, as [sha256](../sha256/README.md) says: neither the state nor the copy
+  `value()` finishes on the stack is zeroed, and [secure_zero](../secure_zero.md) reaches only the first; the forms made
+  for a secret are [hmac](../hmac/README.md), [hkdf](../hkdf/README.md) and [pbkdf2](../pbkdf2/README.md).
 - **The length** is counted in bytes in 64 bits: up to 2^64 bytes a message, where the standard allows 2^128 bits.
 - **Not a MAC** standing alone for `sha512` (a tag is [hmac_sha512](../hmac/README.md)), and **not for passwords**
   ([pbkdf2](../pbkdf2/README.md)).
@@ -60,16 +77,16 @@ The three have the shape of every hasher of the [hash module](../../hash/README.
 | [digest](digest.md) | the same bytes, under the name every hasher has |
 | [reset](reset.md) | as new |
 
-#### From mixin::hasher
+#### From hash::mixin::hasher
 
 The forms every hasher has ([hash::mixin::hasher](../../hash/mixin/hasher/README.md)).
 
 | Function | Description |
 |---|---|
-| `update` | text (a `string`, a text slice, a literal, a C string, a `std::string_view`), a digest, a `std::span` of bytes |
-| `of` | the digest of data in one call (static) |
-| `copy_from`, `async_copy_from` | a stream read to its end into the hasher |
-| `of_file`, `async_of_file` | the digest of a whole file, or the file's error (static) |
+| [update](../../hash/mixin/hasher/update.md) | text (a `string`, a text slice, a literal, a C string, a `std::string_view`), a digest, a `span<byte>` |
+| [of](../../hash/mixin/hasher/of.md) | the digest of data in one call (static) |
+| [copy_from, async_copy_from](../../hash/mixin/hasher/copy_from.md) | a stream read to its end into the hasher |
+| [of_file, async_of_file](../../hash/mixin/hasher/of_file.md) | the digest of a whole file, or the file's error (static) |
 
 ## Complexity
 
@@ -79,15 +96,16 @@ by the protocol, not by speed.
 
 On arm64 the blocks go through the SHA-512 instructions of ARMv8.2 (`SHA512H`, `SHA512H2`, `SHA512SU0`, `SHA512SU1`),
 two steps an instruction pair, the state in five registers whose names rotate. The processor is asked for
-`FEAT_SHA512` (`HWCAP_SHA512`), apart from SHA-3's feature: the architecture makes them two options. Elsewhere, and
-with `SGCL_CRYPTO_PORTABLE`, the compression is plain C++; both paths run every vector in the tests.
+`FEAT_SHA512` (`HWCAP_SHA512`), apart from SHA-3's feature: the architecture makes them two options. On x86-64 with
+AVX2 and BMI2 the message schedule is made four words a vector and the steps rotate with `RORX`. Elsewhere, and with
+`SGCL_CRYPTO_PORTABLE`, the compression is plain C++; both paths run every vector in the tests.
 
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -112,4 +130,5 @@ cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc23
 - [hmac](../hmac/README.md): `hmac_sha512`, a tag under a key
 - [hash_id](../hash_id.md): a digest chosen at run time
 - [hash::mixin::hasher](../../hash/mixin/hasher/README.md): the shape every hasher shares
+- [hash::family::hasher](../../hash/family/hasher.md): the family they declare
 - [The module](../README.md)

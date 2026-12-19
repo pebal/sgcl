@@ -8,7 +8,9 @@ async::task<> async_serve(http::request r, http::response_writer w) const noexce
 
 The methods as an HTTP handler: a POST's body handled, the response written as `application/json`, 204 when there
 is nothing to answer (notifications only), 405 for another HTTP method. The request's stop token is the waiting
-methods' (a client that goes away stops them).
+methods' (a client that goes away stops them). A batch is limited by the table's [options](../methods-options.md):
+past `max_batch` elements it is answered by one Invalid Request error object, and at most `batch_concurrency` of its
+requests to methods that wait run at once.
 
 ## Parameters
 
@@ -33,12 +35,12 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net/jsonrpc.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net/jsonrpc.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

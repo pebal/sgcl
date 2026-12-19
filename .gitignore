@@ -1,5 +1,8 @@
 # Prerequisites
 *.d
+# not the mover's tables (tools/move_bodies.py)
+!/tools/move_bodies.d
+!/tools/header_budget.d
 
 # Compiled Object files
 *.slo
@@ -18,6 +21,7 @@
 
 # Fortran module files
 *.mod
+!benchmarks/go/go.mod
 *.sum
 *.smod
 
@@ -43,3 +47,8 @@ build*/
 # open questions. They are folded into DESIGN.md and the pages; the
 # notes themselves are not part of the library.
 .agent/
+
+# What Python and the Finder leave beside the sources: never part of a
+# package's files (the build seat carries every untracked file not ignored).
+__pycache__/
+.DS_Store

@@ -3,7 +3,7 @@
 # sgcl::encoding::cbor::kind
 
 ```cpp
-#include "sgcl/encoding/cbor.h"   // or "sgcl/encoding.h"
+#include <sgcl/encoding/cbor.h>   // or <sgcl/encoding.h>
 
 namespace sgcl::encoding {
     class cbor {
@@ -47,8 +47,8 @@ data model (RFC 8949 §2), and MessagePack's extension beside it.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

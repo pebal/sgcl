@@ -3,7 +3,7 @@
 # sgcl::net::acme::challenge
 
 ```cpp
-#include "sgcl/net/acme/types.h"   // or "sgcl/net/acme.h"
+#include <sgcl/net/acme/types.h>   // or <sgcl/net/acme.h>
 
 namespace sgcl::net::acme {
     struct challenge {
@@ -17,7 +17,7 @@ namespace sgcl::net::acme {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 A challenge of an authorization (RFC 8555 §7.1.5, §8): one way to prove control of the name. `http-01` serves the key
 authorization of `token` at [http01_path](client/http01_path.md) on port 80, `dns-01` publishes
@@ -29,18 +29,18 @@ authorization of `token` at [http01_path](client/http01_path.md) on port 80, `dn
 
 | Object | Description |
 |---|---|
-| `type` | `"http-01"`, `"dns-01"`, `"tls-alpn-01"`, or another type the CA has |
-| `url` | its URL |
+| `type` | `"http-01"`, `"dns-01"`, `"tls-alpn-01"`, or another type the CA has; never empty: a challenge without one is a malformed answer, and so is the [authorization](authorization.md) holding it |
+| `url` | its URL; never empty, as `type` |
 | `status` | `pending`, `processing`, `valid` or `invalid` ([status](status.md)) |
-| `token` | the token the key authorization is made of (`http-01`, `dns-01`, `tls-alpn-01` have one) |
+| `token` | the token the key authorization is made of (`http-01`, `dns-01`, `tls-alpn-01` have one): base64url, 22 characters at least (RFC 8555 §8.3): a challenge with another one is left out of its [authorization](authorization.md), and one read alone ([challenge](client/challenge.md), [accept](client/accept.md)) is malformed |
 | `validated` | when the CA found it valid |
 | `error` | why the CA found it invalid ([problem](problem/README.md)) |
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/acme.h"
+#include <sgcl/io.h>
+#include <sgcl/net/acme.h>
 
 using namespace sgcl;
 

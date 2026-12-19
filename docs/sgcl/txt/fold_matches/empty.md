@@ -20,7 +20,7 @@ otherwise.
 
 ## Complexity
 
-A scan of the mapped text to the first occurrence: linear on ordinary text, the text times the pattern at worst.
+A scan of the mapped text to the first occurrence: linear in the text and the pattern, as [fold_matches](README.md) says.
 
 ## Exceptions
 
@@ -29,8 +29,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

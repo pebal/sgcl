@@ -12,7 +12,7 @@ ecdh_key(const ecdh_key&) = delete;     // (2)
 2. There is no copy: a second key of the same scalar is made by name, [clone](clone.md).
 
 A key is made by [generate](generate.md), [from_bytes](from_bytes.md), [from_pkcs8_der](from_pkcs8_der.md),
-[from_pem](from_pem.md) or an ECDSA key's [to_ecdh](../p256-private_key/to_ecdh.md); there is no other public
+[from_pem](../mixin/private_key/from_pem.md) or an ECDSA key's [to_ecdh](../p256-private_key/to_ecdh.md); there is no other public
 constructor.
 
 ## Parameters
@@ -32,8 +32,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

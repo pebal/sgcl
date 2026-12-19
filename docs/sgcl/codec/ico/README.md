@@ -3,10 +3,13 @@
 # sgcl::codec::ico
 
 ```cpp
-#include "sgcl/codec/ico.h"   // or "sgcl/codec.h"
+#include <sgcl/codec/ico.h>   // or <sgcl/codec.h>
 
 namespace sgcl::codec {
-    class ico;
+    class ico {
+    public:
+        using families = sgcl::families<family::image_format>;
+    };
 }
 ```
 
@@ -45,9 +48,9 @@ by its [options](../ico-options.md). Every member is static. [codec::decode](../
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -73,4 +76,5 @@ Output:
 
 - [bmp](../bmp/README.md), [png](../png/README.md): the formats of the entries
 - [decode](../decode.md), [save](../save.md): any format, told by the signature or by the extension
+- [family::image_format](../family/image_format.md): the family it declares
 - [image](../image/README.md), [error](../error/README.md)

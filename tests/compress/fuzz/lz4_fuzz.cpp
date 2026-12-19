@@ -20,7 +20,8 @@
 //
 //   SGCL_FUZZ_LIBS="-I/opt/homebrew/opt/lz4/include -L/opt/homebrew/opt/lz4/lib -llz4" \
 //       tests/fuzz/run.sh tests/compress/fuzz/lz4_fuzz.cpp 300
-#include "sgcl/compress/compress.h"
+#include <sgcl/compress/compress.h>
+#include <tests/fuzz/memory.h>
 
 #include <lz4.h>
 #include <lz4frame.h>
@@ -40,12 +41,15 @@ namespace {
     }
 
     struct pieces {
+    public:
+        using families = sgcl::families<io::family::reader>;
+
         const uint8_t* data;
         size_t size;
         size_t step;
         size_t at = 0;
 
-        expected<size_t, io::error> read(slice<std::byte> b) {
+        expected<size_t, io::error> read(span<std::byte> b) {
             size_t n = std::min({step, b.size(), size - at});
             std::memcpy(b.data(), data + at, n);
             at += n;
@@ -56,6 +60,7 @@ namespace {
     constexpr size_t Cap = size_t(1) << 22;
 
     std::string lz4f(const uint8_t* data, size_t size, bool& ok) {
+        sgcl_fuzz::unmetered off;   // liblz4's memory is not the library's (tests/fuzz/memory.h)
         LZ4F_dctx* d = nullptr;
         LZ4F_createDecompressionContext(&d, LZ4F_VERSION);
         std::string out;
@@ -89,11 +94,11 @@ namespace {
     }
 
     bool offset_zero(const compress::error& e) {
-        return std::string(e.message().view()).find("a match of offset 0") != std::string::npos;
+        return std::string(e.message().as_string_view()).find("a match of offset 0") != std::string::npos;
     }
 
-    slice<const std::byte> view(const uint8_t* p, size_t n) {
-        return slice<const std::byte>(reinterpret_cast<const std::byte*>(p), n);
+    span<const std::byte> view(const uint8_t* p, size_t n) {
+        return span<const std::byte>(reinterpret_cast<const std::byte*>(p), n);
     }
 }
 
@@ -106,13 +111,14 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
 
     // as frames
     auto whole = lz4::decompress(view(data, size), l);
+    sgcl_fuzz::output(whole ? whole->size() : 0);   // what the library produced (tests/fuzz/memory.h)
     {
         lz4::reader r(pieces {data, size, step}, l);
         std::byte buf[4096];
         std::string got;
         bool failed = false;
         for (;;) {
-            auto n = r.read(slice<std::byte>(buf, sizeof buf));
+            auto n = r.read(span<std::byte>(buf, sizeof buf));
             if (!n) {
                 failed = true;
                 break;
@@ -121,6 +127,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
                 break;
             }
             got.append(reinterpret_cast<const char*>(buf), *n);
+            sgcl_fuzz::output(*n);
             if (got.size() > Cap) {
                 failed = true;
                 break;
@@ -143,9 +150,15 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     // as a raw block
     {
         const size_t room = size * 8 + 64;
-        std::string out(room, 0);
-        int n = LZ4_decompress_safe(reinterpret_cast<const char*>(data), out.data(), int(size), int(room));
+        std::string out;
+        int n;
+        {
+            sgcl_fuzz::unmetered off;
+            out.assign(room, 0);
+            n = LZ4_decompress_safe(reinterpret_cast<const char*>(data), out.data(), int(size), int(room));
+        }
         auto ours = lz4::decompress_block(view(data, size), room);
+        sgcl_fuzz::output(ours ? ours->size() : 0);
         if (n >= 0 && !(!ours && offset_zero(ours.error()))) {
             check(ours && str(*ours) == out.substr(0, size_t(n)));
         }
@@ -161,11 +174,15 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
                         .linked_blocks = bool(flags & 4),
                         .block_checksum = bool(flags & 8),
                         .content_checksum = bool(flags & 16)};
-        const uint8_t* p = data + 2;
+        // data of no bytes is an empty span, its data() null, as a
+        // program's empty vector gives it: no arithmetic on that pointer
+        // (an input of two bytes; DESIGN 942)
+        const uint8_t* p = size > 2 ? data + 2 : nullptr;
         const size_t n = size - 2;
-        const std::string plain(reinterpret_cast<const char*>(p), n);
+        const std::string plain(n ? reinterpret_cast<const char*>(p) : "", n);
         auto c = lz4::compress(view(p, n), o);
         auto back = lz4::decompress(c, l);
+        sgcl_fuzz::output(c.size() + (back ? back->size() : 0));
         check(back && str(*back) == plain);
         bool lok = false;
         check(lz4f(reinterpret_cast<const uint8_t*>(c.data()), c.size(), lok) == plain && lok);
@@ -184,10 +201,17 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
             check(bool(w.close()));
         }
         auto streamed = lz4::decompress(sink.data(), l);
+        sgcl_fuzz::output(sink.size() + (streamed ? streamed->size() : 0));
         check(streamed && str(*streamed) == plain);
         auto raw = lz4::compress_block(view(p, n), o);
-        std::string out(n + 1, 0);
-        int k = LZ4_decompress_safe(reinterpret_cast<const char*>(raw.data()), out.data(), int(raw.size()), int(n));
+        sgcl_fuzz::output(raw.size());
+        std::string out;
+        int k;
+        {
+            sgcl_fuzz::unmetered off;
+            out.assign(n + 1, 0);
+            k = LZ4_decompress_safe(reinterpret_cast<const char*>(raw.data()), out.data(), int(raw.size()), int(n));
+        }
         check(k == int(n) && out.substr(0, n) == plain);
     }
     return 0;

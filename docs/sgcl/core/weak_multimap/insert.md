@@ -31,8 +31,8 @@ An iterator to the inserted entry.
 
 ## Complexity
 
-Constant on average, plus, every so many insertions, a [sweep](sweep.md) linear in the number of entries:
-amortized constant, as [emplace](emplace.md).
+Constant on average, plus linear in the entries of at most 8 dead objects, which the call erases after its insertion,
+as [emplace](emplace.md).
 
 ## Exceptions
 
@@ -42,14 +42,15 @@ When it throws, nothing is inserted and the map is as it was.
 
 ## Notes
 
-The call is not `noexcept`, even for a value whose copy or move is, as [emplace](emplace.md) is not. Every
-insertion counts towards the next sweep.
+The call is not `noexcept`, even for a value whose copy or move is, as [emplace](emplace.md) is not. After it has
+inserted, it erases the entries of at most 8 dead objects whose keys have come: the value is copied or moved before
+anything is erased, so it may be the value of an entry whose object is gone and whose key has come.
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

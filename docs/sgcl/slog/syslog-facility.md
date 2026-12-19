@@ -3,7 +3,7 @@
 # sgcl::slog::syslog::facility
 
 ```cpp
-#include "sgcl/slog/syslog.h"   // or "sgcl/slog.h"
+#include <sgcl/slog/syslog.h>   // or <sgcl/slog.h>
 
 namespace sgcl::slog {
     class syslog {
@@ -57,8 +57,8 @@ a message is the facility times 8 plus the severity. A program of one's own take
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/slog.h"
+#include <sgcl/io.h>
+#include <sgcl/slog.h>
 
 using namespace sgcl;
 

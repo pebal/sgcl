@@ -3,14 +3,17 @@
 # sgcl::codec::error
 
 ```cpp
-#include "sgcl/codec/error.h"   // or "sgcl/codec.h"
+#include <sgcl/codec/error.h>   // or <sgcl/codec.h>
 
 namespace sgcl::codec {
-    class error;
+    class error {
+    public:
+        using families = sgcl::families<sgcl::family::error>;
+    };
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::codec::error` is why an image file is not an image, or an image not a file: the [code](code.md) from
 the one list of every format ([errc](../errc.md)), the [byte](offset.md) of the input where the failure was
@@ -26,6 +29,9 @@ the error, its `what()` the error's message.
 
 ## Rules
 
+- Declares [family::error](../../core/family/error.md), the family of the library's errors: a function over any of them,
+  `const req::declares<family::error> auto&`, takes it, and the text they share is the error's own
+  [message](message.md).
 - An error is a value: it is copied (never with a throw), compared and held in an `expected`.
 - The codes start at 1, so that a `std::error_code` of 0 is success; an `errc` converts to one of
   [codec_category](../codec_category.md).
@@ -51,8 +57,8 @@ the error, its `what()` the error's message.
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -82,3 +88,4 @@ offset 40: png: the data ends in the middle
 - [expected](../../core/expected/README.md): the value or the error
 - [io::error](../../io/error/README.md): the error of a stream
 - [sgcl::codec](../README.md)
+- [family::error](../../core/family/error.md): the family of the library's errors, taken by `const req::declares<family::error> auto&`

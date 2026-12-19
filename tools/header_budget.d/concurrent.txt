@@ -1,0 +1,41 @@
+# The concurrent module's headers (tools/header_budget.py; DESIGN 571 addendum, 572)
+check sgcl/concurrent.h sgcl/concurrent/**.h
+
+# Budget rows (Apple clang 21, libc++, arm64; -std=c++20, nothing defined): tools/header_budget.py --rows after the include
+# diet of the module, 2026-10-13 (the most preprocessed lines: measured + 5%; the most CPU milliseconds of a parse:
+# measured x1.5, the least of three runs, on a loaded machine). A row is raised only with the reason in the commit
+sgcl/concurrent.h                                 103500   1150
+sgcl/concurrent/bloom_filter.h                     93600   1000
+sgcl/concurrent/bounded_queue.h                    94800   1000
+sgcl/concurrent/cache.h                            98000   1050
+sgcl/concurrent/concurrent.h                      103500   1100
+sgcl/concurrent/copy_on_write.h                    91200    900
+sgcl/concurrent/count_min_sketch.h                 93300    950
+sgcl/concurrent/counter.h                          96000   1000
+sgcl/concurrent/detail/concurrent_weak_table.h     93000    950
+sgcl/concurrent/detail/pair_of_key.h                51500   700   # DESIGN 744 (fix round 2026-10-26): <span> through core/aliases.h (the `span` alias), which this header includes alone; 48991 lines measured (34971 before), 700 ms = the parse measured x2 under load 26-33
+sgcl/concurrent/detail/sketch.h                    92900    950
+sgcl/concurrent/detail/skip_list.h                 92800    900
+sgcl/concurrent/detail/split_list.h                96700   1000
+sgcl/concurrent/detail/thread_state.h              46900    700   # DESIGN 1008 (fix-concurrent-immutable-module-review): the striped counters' and the skip list's thread_local state, one definition in the library (44596 lines, 450 ms measured 2026-11-06 under load 34, + 5%, x1.5 rounded up)
+sgcl/concurrent/error.h                            90900    950
+sgcl/concurrent/family.h                           51900    450   # DESIGN 797 (families-concurrent): the five tags of concurrent; core/aliases.h, core/family.h for what the contracts name (49359 lines, 274 ms measured 2026-10-28, + 5%, x1.5 rounded up)
+sgcl/concurrent/hyperloglog.h                      93200    950
+sgcl/concurrent/intern.h                           98700   1000
+sgcl/concurrent/map.h                              96700    950
+sgcl/concurrent/mixin/bounded_queue.h              46900    500
+sgcl/concurrent/mixin/lookup.h                     46900    500
+sgcl/concurrent/priority_queue.h                   92400    850
+sgcl/concurrent/queue.h                            95000    950
+sgcl/concurrent/set.h                              96700    950
+sgcl/concurrent/sorted_map.h                       92800    900
+sgcl/concurrent/sorted_set.h                       92800    950
+sgcl/concurrent/spsc_queue.h                       94800   1000
+sgcl/concurrent/stack.h                            94700   1000
+sgcl/concurrent/weak_map.h                         98800   1050
+sgcl/concurrent/weak_set.h                         98700   1000
+# std::this_thread::yield (queue.h's spin) and std::thread::hardware_concurrency (counter.h): the headers <thread>
+# brings (<sstream>, <ostream>, <istream>, <locale>) were in their closure before as well, first reached through
+# core/config.h's chrono edge, until the include cleaning (DESIGN 1097) removed config.h, which neither uses
+via sgcl/concurrent/queue.h thread      # std::this_thread::yield, the spin of a full queue
+via sgcl/concurrent/counter.h thread    # std::thread::hardware_concurrency, the number of the counter's cells

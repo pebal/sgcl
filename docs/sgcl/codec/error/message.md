@@ -13,6 +13,11 @@ the format's own when it gave them (`"offset 8: png: CRC-32 of chunk IHDR"`) and
 `"no error"`. It is also what `what()` of a [bad_expected_access](../../core/bad_expected_access/README.md)`<codec::error>`
 says.
 
+The format's detail, which may quote the file (a chunk's name), goes in escaped: valid UTF-8 is kept as it is, and
+what a terminal or a log would act on — the C0 controls, DEL, the C1 controls, U+2028 and U+2029, the controls of
+bidirectional text — and bytes that are not UTF-8 are written as `\xHH`, each byte in two upper-case hex digits. The
+stream's message is [io::error](../../io/error/message.md)'s own, which escapes its path too.
+
 ## Parameters
 
 None.
@@ -32,8 +37,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

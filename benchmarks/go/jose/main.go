@@ -177,6 +177,67 @@ func verifyJWT(s signer, token string, now float64) (map[string]any, error) {
 	return c, nil
 }
 
+// A compact JWS verified: its header's alg, the signature over its first two
+// parts, the payload decoded
+func verifyJWS(s signer, token string) ([]byte, error) {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return nil, errors.New("parts")
+	}
+	hb, err := b64.DecodeString(parts[0])
+	if err != nil {
+		return nil, err
+	}
+	var h map[string]any
+	if err := json.Unmarshal(hb, &h); err != nil {
+		return nil, err
+	}
+	if h["alg"] != s.alg {
+		return nil, errors.New("alg")
+	}
+	sig, err := b64.DecodeString(parts[2])
+	if err != nil || !s.verify([]byte(parts[0]+"."+parts[1]), sig) {
+		return nil, errors.New("signature")
+	}
+	return b64.DecodeString(parts[1])
+}
+
+// A flattened JSON JWS verified: the protected and the unprotected header
+// merged (a member in both refused), its alg, the signature, the payload
+func verifyFlat(s signer, text string) ([]byte, error) {
+	var j struct {
+		Payload   string         `json:"payload"`
+		Protected string         `json:"protected"`
+		Header    map[string]any `json:"header"`
+		Signature string         `json:"signature"`
+	}
+	if err := json.Unmarshal([]byte(text), &j); err != nil {
+		return nil, err
+	}
+	hb, err := b64.DecodeString(j.Protected)
+	if err != nil {
+		return nil, err
+	}
+	var h map[string]any
+	if err := json.Unmarshal(hb, &h); err != nil {
+		return nil, err
+	}
+	for k, v := range j.Header {
+		if _, ok := h[k]; ok {
+			return nil, errors.New("member in both")
+		}
+		h[k] = v
+	}
+	if h["alg"] != s.alg {
+		return nil, errors.New("alg")
+	}
+	sig, err := b64.DecodeString(j.Signature)
+	if err != nil || !s.verify([]byte(j.Protected+"."+j.Payload), sig) {
+		return nil, errors.New("signature")
+	}
+	return b64.DecodeString(j.Payload)
+}
+
 func concatKdf(z []byte, algID string, size int) []byte {
 	h := sha256.New()
 	var be [4]byte
@@ -213,7 +274,7 @@ func main() {
 		s := keyOf(what)
 		c := claims()
 		measure(what, func() int { return len(signJWT(s, c)) })
-	case strings.HasPrefix(what, "jwt_"):
+	case strings.HasPrefix(what, "jwt_"): // jwt_hs256_verify_cstr too: a Go string is the one form of text
 		s := keyOf(what)
 		token := signJWT(s, claims())
 		measure(what, func() int {
@@ -222,6 +283,38 @@ func main() {
 				panic(err)
 			}
 			return len(c["sub"].(string))
+		})
+	case what == "jws_hs256_verify_flat":
+		s := keyOf(what)
+		payload := bytes.Repeat([]byte("p"), 64)
+		h, _ := json.Marshal(map[string]any{"alg": s.alg})
+		input := b64.EncodeToString(h) + "." + b64.EncodeToString(payload)
+		parts := strings.Split(input, ".")
+		flat := `{"payload":"` + parts[1] + `","protected":"` + parts[0] + `","header":{"kid":"k1","x5t":"AAAA","cty":"text","n":1},"signature":"` +
+			b64.EncodeToString(s.sign([]byte(input))) + `"}`
+		measure(what, func() int {
+			p, err := verifyFlat(s, flat)
+			if err != nil {
+				panic(err)
+			}
+			return len(p)
+		})
+	case strings.HasPrefix(what, "jws_") && strings.Contains(what, "_verify_"):
+		s := keyOf(what)
+		n := 64
+		if strings.HasSuffix(what, "_1m") {
+			n = 1 << 20
+		}
+		payload := bytes.Repeat([]byte("p"), n)
+		h, _ := json.Marshal(map[string]any{"alg": s.alg})
+		input := b64.EncodeToString(h) + "." + b64.EncodeToString(payload)
+		token := input + "." + b64.EncodeToString(s.sign([]byte(input)))
+		measure(what, func() int {
+			p, err := verifyJWS(s, token)
+			if err != nil {
+				panic(err)
+			}
+			return len(p)
 		})
 	case what == "jwe_dir_a256gcm":
 		key := make([]byte, 32)

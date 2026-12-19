@@ -5,8 +5,14 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/aliases.h"
-#include "../core/detail/os.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/family.h>
+#include <sgcl/math/family.h>
+#include <sgcl/math/mixin/rectangle.h>
 
 #include <algorithm>
 #include <cmath>
@@ -27,7 +33,7 @@
 // The transforms compose as matrices do: (l * r).apply(p) is
 // l.apply(r.apply(p)), r first — so SVG's transform="translate(…) rotate(…)"
 // is translation(…) * rotation(…), read in the order it is written.
-namespace sgcl::math {
+namespace sgcl::inline v1::math {
     struct int_point;
     struct int_size;
     struct int_rect;
@@ -130,7 +136,9 @@ namespace sgcl::math {
     };
 
     // A rectangle of the plane, its sides along the axes
-    struct rect {
+    struct rect : public mixin::rectangle<rect> {
+        using families = sgcl::families<family::rectangle>;
+
         float x = 0;
         float y = 0;
         float width = 0;
@@ -200,16 +208,9 @@ namespace sgcl::math {
             return p.x >= x && p.x < x + width && p.y >= y && p.y < y + height;
         }
 
-        // Whether the other lies wholly inside; an empty one lies inside
-        // none, and none inside an empty one
-        SGCL_INLINE_HOT constexpr bool contains(const rect& r) const noexcept {
-            return !is_empty() && !r.is_empty() && r.x >= x && r.y >= y && r.right() <= right() && r.bottom() <= bottom();
-        }
-
-        // Whether the two share any point; an empty one shares none
-        SGCL_INLINE_HOT constexpr bool intersects(const rect& r) const noexcept {
-            return !is_empty() && !r.is_empty() && r.x < right() && x < r.right() && r.y < bottom() && y < r.bottom();
-        }
+        // contains(const rect&): whether the other lies wholly inside
+        // (mixin::rectangle)
+        using rectangle::contains;
 
         // The part both cover, an empty rectangle (all zero) when they do
         // not meet
@@ -247,12 +248,34 @@ namespace sgcl::math {
 
         // The smallest rectangle of whole pixels holding it: the edges
         // rounded outwards
-        int_rect rounded_out() const noexcept;
+        SGCL_API int_rect rounded_out() const noexcept;
 
         friend constexpr bool operator==(const rect&, const rect&) noexcept = default;
     };
 
-    // A point of whole numbers: a pixel, a cell of a grid
+    namespace detail {
+        // int32_t's arithmetic with its overflow defined: the sum or the
+        // difference wraps (through uint32_t, and the conversion back is
+        // modular since C++20), as Go's image.Point wraps, where a signed
+        // overflow of the plain operators is undefined
+        SGCL_INLINE_HOT constexpr int32_t wrapping_add(int32_t a, int32_t b) noexcept {
+            return int32_t(uint32_t(a) + uint32_t(b));
+        }
+
+        SGCL_INLINE_HOT constexpr int32_t wrapping_sub(int32_t a, int32_t b) noexcept {
+            return int32_t(uint32_t(a) - uint32_t(b));
+        }
+
+        // A width or a height computed in 64 bits, held to int32_t's range:
+        // a rectangle wider than INT32_MAX keeps INT32_MAX (as
+        // rect::rounded_out does), never a cut that would make it empty
+        SGCL_INLINE_HOT constexpr int32_t saturated_extent(int64_t v) noexcept {
+            return int32_t(v > INT32_MAX ? INT32_MAX : v < INT32_MIN ? INT32_MIN : v);
+        }
+    }
+
+    // A point of whole numbers: a pixel, a cell of a grid. Its arithmetic
+    // is int32_t's, an overflow wrapping
     struct int_point {
         int32_t x = 0;
         int32_t y = 0;
@@ -265,15 +288,15 @@ namespace sgcl::math {
         }
 
         SGCL_INLINE_HOT friend constexpr int_point operator+(const int_point& a, const int_point& b) noexcept {
-            return {a.x + b.x, a.y + b.y};
+            return {detail::wrapping_add(a.x, b.x), detail::wrapping_add(a.y, b.y)};
         }
 
         SGCL_INLINE_HOT friend constexpr int_point operator-(const int_point& a, const int_point& b) noexcept {
-            return {a.x - b.x, a.y - b.y};
+            return {detail::wrapping_sub(a.x, b.x), detail::wrapping_sub(a.y, b.y)};
         }
 
         SGCL_INLINE_HOT constexpr int_point operator-() const noexcept {
-            return {-x, -y};
+            return {detail::wrapping_sub(0, x), detail::wrapping_sub(0, y)};
         }
 
         SGCL_INLINE_HOT constexpr int_point& operator+=(const int_point& b) noexcept {
@@ -306,8 +329,12 @@ namespace sgcl::math {
     };
 
     // A rectangle of whole pixels. The edges are computed in 64 bits, so a
-    // rectangle reaching past INT32_MAX still compares right
-    struct int_rect {
+    // rectangle reaching past INT32_MAX still compares right; a width or a
+    // height made from edges is held to INT32_MAX, the position moved by
+    // translated and inflated wraps as int_point's arithmetic
+    struct int_rect : public mixin::rectangle<int_rect> {
+        using families = sgcl::families<family::rectangle>;
+
         int32_t x = 0;
         int32_t y = 0;
         int32_t width = 0;
@@ -333,7 +360,8 @@ namespace sgcl::math {
         SGCL_INLINE_HOT static constexpr int_rect from_points(const int_point& a, const int_point& b) noexcept {
             int32_t l = std::min(a.x, b.x);
             int32_t t = std::min(a.y, b.y);
-            return {l, t, int32_t(int64_t(std::max(a.x, b.x)) - l), int32_t(int64_t(std::max(a.y, b.y)) - t)};
+            return {l, t, detail::saturated_extent(int64_t(std::max(a.x, b.x)) - l),
+                    detail::saturated_extent(int64_t(std::max(a.y, b.y)) - t)};
         }
 
         SGCL_INLINE_HOT constexpr int64_t left() const noexcept {
@@ -368,13 +396,8 @@ namespace sgcl::math {
             return p.x >= x && p.x < right() && p.y >= y && p.y < bottom();
         }
 
-        SGCL_INLINE_HOT constexpr bool contains(const int_rect& r) const noexcept {
-            return !is_empty() && !r.is_empty() && r.x >= x && r.y >= y && r.right() <= right() && r.bottom() <= bottom();
-        }
-
-        SGCL_INLINE_HOT constexpr bool intersects(const int_rect& r) const noexcept {
-            return !is_empty() && !r.is_empty() && r.x < right() && x < r.right() && r.y < bottom() && y < r.bottom();
-        }
+        // contains(const int_rect&) (mixin::rectangle)
+        using rectangle::contains;
 
         SGCL_INLINE_HOT constexpr int_rect intersection(const int_rect& r) const noexcept {
             if (!intersects(r)) {
@@ -394,15 +417,17 @@ namespace sgcl::math {
             }
             int32_t l = std::min(x, r.x);
             int32_t t = std::min(y, r.y);
-            return {l, t, int32_t(std::max(right(), r.right()) - l), int32_t(std::max(bottom(), r.bottom()) - t)};
+            return {l, t, detail::saturated_extent(std::max(right(), r.right()) - l),
+                    detail::saturated_extent(std::max(bottom(), r.bottom()) - t)};
         }
 
         SGCL_INLINE_HOT constexpr int_rect translated(int32_t dx, int32_t dy) const noexcept {
-            return {x + dx, y + dy, width, height};
+            return {detail::wrapping_add(x, dx), detail::wrapping_add(y, dy), width, height};
         }
 
         SGCL_INLINE_HOT constexpr int_rect inflated(int32_t dx, int32_t dy) const noexcept {
-            return {x - dx, y - dy, width + 2 * dx, height + 2 * dy};
+            return {detail::wrapping_sub(x, dx), detail::wrapping_sub(y, dy), detail::saturated_extent(int64_t(width) + 2 * int64_t(dx)),
+                    detail::saturated_extent(int64_t(height) + 2 * int64_t(dy))};
         }
 
         friend constexpr bool operator==(const int_rect&, const int_rect&) noexcept = default;
@@ -425,17 +450,7 @@ namespace sgcl::math {
     , height(float(r.height)) {
     }
 
-    inline int_rect rect::rounded_out() const noexcept {
-        auto edge = [](float v, bool up) {
-            double e = up ? std::ceil(double(v)) : std::floor(double(v));
-            return int64_t(std::clamp(e, double(INT32_MIN), double(INT32_MAX)));
-        };
-        int64_t l = edge(x, false);
-        int64_t t = edge(y, false);
-        int64_t r = std::max(edge(x + width, true), l);
-        int64_t b = std::max(edge(y + height, true), t);
-        return {int32_t(l), int32_t(t), int32_t(std::min<int64_t>(r - l, INT32_MAX)), int32_t(std::min<int64_t>(b - t, INT32_MAX))};
-    }
+
 
     // An affine transform of the plane: x' = a·x + c·y + e, y' = b·x + d·y
     // + f, the six numbers of SVG's matrix(a, b, c, d, e, f) and of a
@@ -525,15 +540,7 @@ namespace sgcl::math {
         // The smallest rectangle holding the rectangle transformed: the box
         // of its four corners (the rectangle itself for a translation and a
         // scaling)
-        rect apply(const rect& r) const noexcept {
-            point p[4] = {apply(point(r.x, r.y)), apply(point(r.right(), r.y)), apply(point(r.x, r.bottom())),
-                          apply(point(r.right(), r.bottom()))};
-            float l = std::min({p[0].x, p[1].x, p[2].x, p[3].x});
-            float t = std::min({p[0].y, p[1].y, p[2].y, p[3].y});
-            float rr = std::max({p[0].x, p[1].x, p[2].x, p[3].x});
-            float bb = std::max({p[0].y, p[1].y, p[2].y, p[3].y});
-            return {l, t, rr - l, bb - t};
-        }
+        SGCL_API rect apply(const rect& r) const noexcept;
 
         SGCL_INLINE_HOT constexpr bool is_identity() const noexcept {
             return *this == affine{};
@@ -542,3 +549,44 @@ namespace sgcl::math {
         friend constexpr bool operator==(const affine&, const affine&) noexcept = default;
     };
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+#include <cstddef>
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Winvalid-offsetof"
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::math::point) == 8);
+    static_assert(alignof(sgcl::math::point) == 4);
+    static_assert(offsetof(sgcl::math::point, x) == 0);
+    static_assert(offsetof(sgcl::math::point, y) == 4);
+    static_assert(sizeof(sgcl::math::size) == 8);
+    static_assert(alignof(sgcl::math::size) == 4);
+    static_assert(offsetof(sgcl::math::size, width) == 0);
+    static_assert(offsetof(sgcl::math::size, height) == 4);
+    static_assert(sizeof(sgcl::math::rect) == 16);
+    static_assert(alignof(sgcl::math::rect) == 4);
+    static_assert(offsetof(sgcl::math::rect, x) == 0);
+    static_assert(offsetof(sgcl::math::rect, y) == 4);
+    static_assert(offsetof(sgcl::math::rect, width) == 8);
+    static_assert(offsetof(sgcl::math::rect, height) == 12);
+    static_assert(sizeof(sgcl::math::int_point) == 8);
+    static_assert(alignof(sgcl::math::int_point) == 4);
+    static_assert(offsetof(sgcl::math::int_point, x) == 0);
+    static_assert(offsetof(sgcl::math::int_point, y) == 4);
+    static_assert(sizeof(sgcl::math::int_size) == 8);
+    static_assert(alignof(sgcl::math::int_size) == 4);
+    static_assert(offsetof(sgcl::math::int_size, width) == 0);
+    static_assert(offsetof(sgcl::math::int_size, height) == 4);
+    static_assert(sizeof(sgcl::math::int_rect) == 16);
+    static_assert(alignof(sgcl::math::int_rect) == 4);
+    static_assert(offsetof(sgcl::math::int_rect, x) == 0);
+    static_assert(offsetof(sgcl::math::int_rect, y) == 4);
+    static_assert(offsetof(sgcl::math::int_rect, width) == 8);
+    static_assert(offsetof(sgcl::math::int_rect, height) == 12);
+    static_assert(sizeof(sgcl::math::affine) == 24);
+    static_assert(alignof(sgcl::math::affine) == 4);
+}
+#pragma GCC diagnostic pop
+#endif
+// ABI layout end

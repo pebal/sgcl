@@ -3,7 +3,7 @@
 # sgcl::crypto::hkdf\<H\>::prk
 
 ```cpp
-#include "sgcl/crypto/hkdf.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/hkdf.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto {
     template<class H>
@@ -50,9 +50,9 @@ Only `extract` makes one; a PRK a protocol computed otherwise goes to `expand` a
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -62,8 +62,10 @@ int main() {
     auto salt = encoding::hex::decode("000102030405060708090a0b0c");
     crypto::hkdf_sha256::prk master = crypto::hkdf_sha256::extract(salt, ikm);
     println("{} {}", master.size, encoding::hex::encode(master.bytes()));
-    println(encoding::hex::encode(crypto::hkdf_sha256::expand(master, "key", 16)));
-    println(encoding::hex::encode(crypto::hkdf_sha256::expand(master, "iv", 12)));
+    println(encoding::hex::encode(
+        crypto::hkdf_sha256::expand(master, string("key").as_span(), 16).as_span()));
+    println(encoding::hex::encode(
+        crypto::hkdf_sha256::expand(master, string("iv").as_span(), 12).as_span()));
 }
 ```
 

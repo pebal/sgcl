@@ -5,13 +5,14 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "array_base.h"
-#include "page_info.h"
+#include <sgcl/core/detail/array_base.h>
+#include <sgcl/core/detail/page_info.h>
+#include <sgcl/core/detail/types.h>
 
 #include <cstddef>
 #include <type_traits>
 
-namespace sgcl::detail {
+namespace sgcl::inline v1::detail {
     // Trivially destructible on purpose: a page of buffers has no destroy
     // function, the collector frees a dead buffer without looking inside.
     template<size_t Size = 1>

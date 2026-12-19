@@ -3,7 +3,7 @@
 # sgcl::net::dkim::algorithm
 
 ```cpp
-#include "sgcl/net/dkim.h"   // or "sgcl/net/smtp.h"
+#include <sgcl/net/dkim.h>   // or <sgcl/net/smtp.h>
 
 namespace sgcl::net::dkim {
     enum class algorithm : uint8_t { rsa_sha256, ed25519_sha256 };
@@ -22,16 +22,17 @@ signers, a message signed twice.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net/smtp.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net/smtp.h>
 
 using namespace sgcl;
 
 int main() {
-    auto s = net::dkim::signer::generate("example.com", "s2026", net::dkim::algorithm::ed25519_sha256);
+    auto s = net::dkim::signer::generate({.domain = "example.com", .selector = "s2026"},
+                                         net::dkim::algorithm::ed25519_sha256);
     println("{}", s.algorithm() == net::dkim::algorithm::ed25519_sha256);
-    println("{}", s.record().view().substr(0, 22));
+    println("{}", s.record().as_string_view().substr(0, 22));
 }
 ```
 

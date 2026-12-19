@@ -3,9 +3,9 @@
 # sgcl::crypto::xchacha20_poly1305::seal_random
 
 ```cpp
-vector<byte> seal_random(const slice<const byte>& plaintext) const;    // (1)
-vector<byte> seal_random(const slice<const byte>& plaintext,           // (2)
-                         const slice<const byte>& aad) const;
+vector<byte> seal_random(span<const byte> plaintext) const;    // (1)
+vector<byte> seal_random(span<const byte> plaintext,           // (2)
+                         span<const byte> aad) const;
 ```
 
 Draws a nonce of 24 bytes from the system's generator and seals `plaintext` under it, the nonce written before
@@ -46,8 +46,8 @@ generator ends the program, as Go's `crypto/rand` does.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -55,10 +55,10 @@ int main() {
     crypto::xchacha20_poly1305 aead(vector<byte>(32));
     string text = "attack at dawn";
     string header = "to: hq";
-    auto a = aead.seal_random(text, header);
-    auto b = aead.seal_random(text, header);
+    auto a = aead.seal_random(text.as_span(), header.as_span());
+    auto b = aead.seal_random(text.as_span(), header.as_span());
     println("{} bytes, the same nonce twice: {}", a.size(), a.as_slice(0, 24) == b.as_slice(0, 24));
-    println("{}", string(aead.open_random(b, header)));
+    println("{}", string(aead.open_random(b, header.as_span())));
 }
 ```
 

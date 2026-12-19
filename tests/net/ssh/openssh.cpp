@@ -12,7 +12,13 @@
 // ways, the agent and its forwarding); /usr/bin/ssh against the module's
 // server (the same algorithms, -L, -R, -C, RekeyLimit); the agent client
 // against /usr/bin/ssh-agent. Skipped where OpenSSH is not installed.
-#include "tests/net/ssh/helpers.h"
+#include <tests/net/ssh/helpers.h>
+// the library's own states the test reads (DESIGN 571 point 2: src/, never installed)
+#include <src/net/connection_state.h>
+#include <src/net/ssh/agent_state.h>
+#include <src/net/ssh/detail/channel_io_state.h>
+#include <src/net/ssh/client_state.h>
+#include <tests/common/text_bytes.h>
 
 #include <atomic>
 #include <chrono>
@@ -40,27 +46,6 @@ namespace {
     bool openssh() {
         return have("/usr/sbin/sshd") && have("/usr/bin/ssh") && have("/usr/bin/ssh-keygen");
     }
-
-    // Environment variables set for a test, restored after it
-    struct Env {
-        std::vector<std::pair<std::string, std::optional<std::string>>> saved;
-
-        void set(const char* name, const std::string& value) {
-            const char* old = std::getenv(name);
-            saved.emplace_back(name, old ? std::optional<std::string>(old) : std::nullopt);
-            ::setenv(name, value.c_str(), 1);
-        }
-
-        ~Env() {
-            for (auto it = saved.rbegin(); it != saved.rend(); ++it) {
-                if (it->second) {
-                    ::setenv(it->first.c_str(), it->second->c_str(), 1);
-                } else {
-                    ::unsetenv(it->first.c_str());
-                }
-            }
-        }
-    };
 }
 
 TEST(SshOpenSsh, ClientAgainstSshdAlgorithms) {
@@ -101,15 +86,15 @@ TEST(SshOpenSsh, ClientAgainstSshdAlgorithms) {
     auto o = sshd_options();
     o.insecure_ignore_host_key = false;
     o.host_key_algorithms = {sgcl::string("ecdsa-sha2-nistp256-cert-v01@openssh.com")};
-    o.known_hosts = net::ssh::known_hosts::parse(sgcl::string("@cert-authority [127.0.0.1]:* " + read_data("ca.pub")));
+    o.known_hosts = net::ssh::known_hosts::parse(sgcl::string("@cert-authority [127.0.0.1]:* " + read_data("ca.pub"))).value();
     auto c = net::ssh::client::connect(sshd.address(), o);
     ASSERT_TRUE(c) << text(c.error().message());
     EXPECT_TRUE(c->host_key().is_certificate());
     // and known_hosts with the plain key
     o.host_key_algorithms = {sgcl::string("ssh-ed25519")};
-    o.known_hosts = net::ssh::known_hosts::parse(sgcl::string("[127.0.0.1]:" + std::to_string(sshd.port) + " " + read_data("ed25519.pub")));
+    o.known_hosts = net::ssh::known_hosts::parse(sgcl::string("[127.0.0.1]:" + std::to_string(sshd.port) + " " + read_data("ed25519.pub"))).value();
     EXPECT_TRUE(net::ssh::client::connect(sshd.address(), o));
-    o.known_hosts = net::ssh::known_hosts::parse(sgcl::string("[127.0.0.1]:" + std::to_string(sshd.port) + " " + read_data("p256.pub")));
+    o.known_hosts = net::ssh::known_hosts::parse(sgcl::string("[127.0.0.1]:" + std::to_string(sshd.port) + " " + read_data("p256.pub"))).value();
     o.host_key_algorithms = {sgcl::string("ssh-ed25519")};
     auto mismatch = net::ssh::client::connect(sshd.address(), o);
     EXPECT_FALSE(mismatch);
@@ -278,17 +263,24 @@ TEST(SshOpenSsh, ClientAgainstSshdForwarding) {
     EXPECT_TRUE(l->close());
 }
 
+namespace {
+    template<class B>
+    concept AsyncSignTakes = requires(const net::ssh::agent& g, const net::ssh::public_key& k, B d) { g.async_sign(k, d); };
+    template<class B>
+    concept SignTakes = requires(const net::ssh::agent& g, const net::ssh::public_key& k, B d) { g.sign(k, d); };
+}
+
 TEST(SshOpenSsh, AgentClientAgainstSshAgent) {
     if (!have("/usr/bin/ssh-agent")) {
         GTEST_SKIP() << "no ssh-agent";
     }
-    auto dir = temp_dir("agent");
-    auto sock = (dir / "agent.sock").string();
-    io::command agent(sgcl::string("/usr/bin/ssh-agent"), sgcl::string("-D"), sgcl::string("-a"), sgcl::string(sock));
-    ASSERT_TRUE(agent.start());
-    for (int i = 0; i < 300 && !std::filesystem::exists(sock); ++i) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
+    // the agent listening (a connect succeeds) within the hang net (RULES,
+    // tests under load), and ended with its directory on every path out of
+    // the test
+    SshAgent agent("agent");
+    ASSERT_TRUE(agent.running) << "ssh-agent did not listen on " << agent.sock;
+    const auto& dir = agent.dir;
+    const auto& sock = agent.sock;
     {
         auto a = net::ssh::agent::connect(sgcl::string(sock));
         ASSERT_TRUE(a) << text(a.error().message());
@@ -304,14 +296,36 @@ TEST(SshOpenSsh, AgentClientAgainstSshAgent) {
         EXPECT_EQ((*listed)[0].comment(), "test-ed25519");
         EXPECT_EQ((*listed)[4].comment(), "short-lived");
         for (auto& k : *listed) {
-            auto sig = a->sign(k, slice<const byte>("signed by the agent"));
+            auto sig = a->sign(k, text_bytes("signed by the agent"));
             ASSERT_TRUE(sig) << text(k.type_name());
-            EXPECT_TRUE(k.verify(slice<const byte>("signed by the agent"), sig->as_slice())) << text(k.type_name());
+            EXPECT_TRUE(k.verify(text_bytes("signed by the agent"), sig->as_slice())) << text(k.type_name());
+        }
+        // the data's forms (module review D3): the synchronous sign reads a
+        // span where it lies (empty, a piece of a larger buffer), the task
+        // holds a slice with its owner; a span does not reach the task form
+        static_assert(AsyncSignTakes<slice<const byte>>);
+        static_assert(!AsyncSignTakes<span<const byte>>);
+        static_assert(SignTakes<span<const byte>>);
+        {
+            const net::ssh::public_key& k = (*listed)[0];
+            const unsigned char raw[] = {'p', 'i', 'e', 'c', 'e', '!', '!'};
+            const span<const byte> all(reinterpret_cast<const byte*>(raw), sizeof raw);
+            auto piece = a->sign(k, all.first(5));
+            ASSERT_TRUE(piece);
+            EXPECT_TRUE(k.verify(text_bytes("piece"), piece->as_slice()));
+            auto none = a->sign(k, all.first(0));
+            ASSERT_TRUE(none);
+            EXPECT_TRUE(k.verify(all.first(0), none->as_slice()));
+            const sgcl::string owner("a task's piece of text");
+            const slice<const byte> whole(owner);
+            auto in_task = a->async_sign(k, whole.subslice(2, 4)).wait();
+            ASSERT_TRUE(in_task);
+            EXPECT_TRUE(k.verify(text_bytes("task"), in_task->as_slice()));
         }
         ASSERT_TRUE(a->remove(key("p256").public_key()));
         EXPECT_EQ(a->list()->size(), 4u);
         EXPECT_EQ(a->remove(key("p256").public_key()).error().code(), net::errc::ssh_request_refused);
-        EXPECT_FALSE(a->sign(key("p256").public_key(), slice<const byte>("x")));
+        EXPECT_FALSE(a->sign(key("p256").public_key(), text_bytes("x")));
         // the client authenticating with the agent's keys alone, against sshd
         if (openssh()) {
             Sshd sshd;
@@ -371,14 +385,11 @@ TEST(SshOpenSsh, AgentClientAgainstSshAgent) {
     EXPECT_FALSE(net::ssh::agent::connect(sgcl::string((dir / "none.sock").string())));
     {
         Env env;
-        ::unsetenv("SSH_AUTH_SOCK");
+        env.unset("SSH_AUTH_SOCK");   // put back at the block's end, for the tests after this one
         auto none = net::ssh::agent::connect();
         ASSERT_FALSE(none);
         EXPECT_TRUE(none.error().is_not_found());
     }
-    (void)agent.process.kill();
-    (void)agent.wait();
-    std::filesystem::remove_all(dir);
 }
 
 namespace {
@@ -461,13 +472,14 @@ TEST(SshOpenSsh, SshForwardingThroughOurServer) {
     srv.allow_tcpip_forward = [](const sgcl::string&, const sgcl::string&, uint16_t) { return true; };
     OurServer o(srv);
     const uint16_t lport = free_port(), rport = free_port();
-    io::command ssh(sgcl::string("/usr/bin/ssh"));
-    ssh.args = {sgcl::string("-F"), sgcl::string("/dev/null"), sgcl::string("-N"), sgcl::string("-o"), sgcl::string("BatchMode=yes"), sgcl::string("-o"),
+    // ssh -N serves the forwards while the test runs: under the cap of a program that serves
+    io::command ssh = test_helpers::capped(test_helpers::ServeCap, "/usr/bin/ssh", {sgcl::string("-F"), sgcl::string("/dev/null"), sgcl::string("-N"), sgcl::string("-o"), sgcl::string("BatchMode=yes"), sgcl::string("-o"),
                 sgcl::string("StrictHostKeyChecking=no"), sgcl::string("-o"), sgcl::string("UserKnownHostsFile=/dev/null"), sgcl::string("-o"),
                 sgcl::string("ExitOnForwardFailure=yes"), sgcl::string("-i"), sgcl::string((o.dir / "ed25519").string()), sgcl::string("-p"),
                 sgcl::string(std::to_string(o.s.port)), sgcl::string("-L"), sgcl::string(std::to_string(lport) + ":127.0.0.1:" + std::to_string(echo.port)),
-                sgcl::string("-R"), sgcl::string("127.0.0.1:" + std::to_string(rport) + ":127.0.0.1:" + std::to_string(echo.port)), sgcl::string("user@127.0.0.1")};
+                sgcl::string("-R"), sgcl::string("127.0.0.1:" + std::to_string(rport) + ":127.0.0.1:" + std::to_string(echo.port)), sgcl::string("user@127.0.0.1")});
     ASSERT_TRUE(ssh.start());
+    const EndsChild ends{ssh};   // ssh ended on every path out of the test
     ASSERT_TRUE(wait_port(lport));
     ASSERT_TRUE(wait_port(rport));
     auto a = *net::tcp::connect(net::endpoint(*net::ip_address::parse(sgcl::string("127.0.0.1")), lport));
@@ -476,6 +488,4 @@ TEST(SshOpenSsh, SshForwardingThroughOurServer) {
     auto b = *net::tcp::connect(net::endpoint(*net::ip_address::parse(sgcl::string("127.0.0.1")), rport));
     EXPECT_EQ(round_trip(b, "via -R"), "via -R");
     (void)b.close();
-    (void)ssh.process.kill();
-    (void)ssh.wait();
 }

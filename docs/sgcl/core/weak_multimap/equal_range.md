@@ -37,15 +37,16 @@ None.
 ## Notes
 
 `last` stands on the entry after the object's run, which may be a dead one. A walk from `first` does not reach it
-by following the table: it ends at `last` on the first entry that is not the object's. So a sweep that drops the
-entry `last` stands on, the one an insertion runs included, or a growth of the table that puts another entry
+by following the table: it ends at `last` on the first entry that is not the object's. So an erasure of the dead
+entry `last` stands on, by [sweep](sweep.md) or by any call that changes the map, an erasure through this range
+included, or a growth of the table that puts another entry
 after the run, does not let the walk run on into the entries of other objects.
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

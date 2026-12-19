@@ -3,7 +3,7 @@
 # sgcl::crypto::jose::jws::parse
 
 ```cpp
-static expected<jws, error> parse(const string& text) noexcept;
+static expected<jws, error> parse(string_view text) noexcept;
 ```
 
 A JWS read, nothing verified: the compact serialization, or JSON (white space before `{`), flattened or general. Each
@@ -20,11 +20,14 @@ it reads is to choose a key by ([kid](kid.md), [header](header.md)), never to ac
 
 The JWS, or an error: `errc::malformed` for anything that is not one (a compact form of other than three parts, a
 part that is not base64url, a header that is not a JSON object or has no `alg`, a JSON form without its members or
-with a member in both headers), `errc::unsupported` for a header with `crit` or `b64` false.
+with a member in both headers, `crit` in the unprotected header); `errc::unsupported` for a general serialization of
+more than 64 signatures (refused once the JSON is read, before any signature is decoded), for `crit` in the protected
+header, and for `b64` other than true (RFC 7797).
 
 ## Complexity
 
-Linear in the length of the text.
+Linear in the length of the text: the JSON read once, the payload decoded once, each signature's protected header
+parsed once and merged with its unprotected header once, each member costing its own bytes.
 
 ## Exceptions
 
@@ -33,8 +36,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

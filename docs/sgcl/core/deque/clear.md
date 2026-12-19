@@ -28,14 +28,14 @@ None.
 ## Notes
 
 The blocks and the map are left to the collector, never freed at once. Called from the destructor of a managed
-object dying in a sweep, `clear` destroys nothing: the blocks are garbage of the same sweep and destroy the
-elements they still hold themselves.
+object dying in a sweep, `clear` destroys the elements there and then, on the collector's thread, as the `clear` of
+a `vector` or a `list` does: the blocks have nothing to destroy, and the collector frees them later.
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

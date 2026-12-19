@@ -3,14 +3,11 @@
 # sgcl::io::read_all_text, async_read_all_text
 
 ```cpp
-#include "sgcl/io/functions.h"   // or "sgcl/io.h"
+#include <sgcl/io/functions.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
-    template<req::reader R>
-    expected<string, error> read_all_text(R&& r);                      // (1)
-    template<req::async_reader R>
-    async::task<expected<string, error>> async_read_all_text(R&& r)    // (2)
-        noexcept(/* see below */);
+    expected<string, error> read_all_text(const reader& r);                // (1)
+    async::task<expected<string, error>> async_read_all_text(reader r);    // (2)
 }
 ```
 
@@ -19,13 +16,15 @@ is UTF-8 by convention and nothing is checked or converted.
 
 1. Reads on the calling thread, with the stream's `read`. The bytes are gathered in unmanaged memory, as
    [read_all](read_all.md) gathers them, and copied once into a string of their size: one managed allocation, the
-   result, and no vector between.
+   result, and no vector between. Over a class with `async_read` alone, or one of the library's wrappers over such
+   a stream, it runs (2) once and waits for it on the calling thread, as [read_all](read_all.md) does.
 2. The same for a task, with the stream's `async_read`: read as [async_read_all](read_all.md) reads, into managed
-   blocks, then made a string. A stream given as a temporary is moved into the task's frame; one given by reference
-   is the caller's to keep alive until the task is done.
+   blocks, then made a string. The task holds the value for its life, so its owner keeps the stream.
 
-`r` is any [reader](req/reader.md) (2: async reader). A class that carries
-[mixin::reader](mixin/reader/README.md) has the same as a member, [r.read_all_text()](mixin/reader/read_all_text.md).
+`r` is the value [reader](reader/README.md), to which a stream of the library, a `tracked_ptr`, a temporary, a
+callable and `io::stdin` convert at the call; the body is compiled once in the library, and the value's table calls
+the class's own `read_all_text` where the class declares one itself. A class that derives
+[mixin::reader](mixin/reader/README.md) has the same by name, [r.read_all_text()](mixin/reader/read_all_text.md).
 
 ## Parameters
 
@@ -44,16 +43,17 @@ Linear in the number of bytes read.
 
 ## Exceptions
 
-- (1) `length_error` when the text passes 4 294 967 295 bytes, the most a string holds; what the read of `r` throws.
-- (2) What the move of a stream given as a temporary into the task's frame throws; none for a stream given by
-  reference. What is thrown while it runs, a read's exception or the string's `length_error`, is the task's: its
+- (1–2) `std::logic_error` when `r` is empty (default-constructed); (2) throws it at the call, before a task is made.
+- (1) `length_error` when the text passes 4 294 967 295 bytes, the most a string holds; what the read of `r` throws;
+  over a class with `async_read` alone, what its task throws, rethrown by the wait.
+- (2) What is thrown while it runs, a read's exception or the string's `length_error`, is the task's: its
   `co_await` rethrows it.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -79,6 +79,7 @@ from a task
 ## See also
 
 - [read_all](read_all.md): the same as bytes
-- [mixin::reader::read_all_text](mixin/reader/read_all_text.md): the same as a member of a stream
+- [reader::read_all_text](reader/read_all_text.md): the same as a member of the value;
+  [mixin::reader::read_all_text](mixin/reader/read_all_text.md): by name on a class
 - [read_text](read_text.md): a whole file by its path
 - [string](../core/string/README.md)

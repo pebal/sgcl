@@ -5,26 +5,33 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/aliases.h"
-#include "../core/atomic.h"
-#include "../core/config.h"
-#include "../core/detail/maker.h"
-#include "../core/detail/os.h"
-#include "../core/tracked_ptr.h"
-#include "../core/detail/backoff.h"
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/atomic.h>
+#include <sgcl/core/detail/maker.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/family.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/core/detail/backoff.h>
+#include <sgcl/core/detail/park.h>
+#include <sgcl/concurrent/family.h>
+#include <sgcl/concurrent/mixin/bounded_queue.h>
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
+#include <cstddef>
 #include <cstdint>
 #include <new>
+#include <ranges>
 #include <type_traits>
 #include <utility>
 
-namespace sgcl::concurrent {
+namespace sgcl::inline v1::concurrent {
     namespace detail { using namespace sgcl::detail; }
-    // A bounded lock-free FIFO queue shared by any number of producers
-    // and consumers: the bounded MPMC queue of Dmitry Vyukov, the ring
-    // of Go's buffered channel and of Java's ArrayBlockingQueue without
+    // A bounded FIFO queue shared by any number of producers and
+    // consumers: the bounded MPMC queue of Dmitry Vyukov, the ring of
+    // Go's buffered channel and of Java's ArrayBlockingQueue without
     // the lock. The elements live in a ring of cells, a power of two of
     // them, fixed at construction; each cell carries a sequence number,
     // and two counters, the enqueue and the dequeue position, count up
@@ -42,18 +49,35 @@ namespace sgcl::concurrent {
     // once. A cell reserved and not yet published is nothing to a
     // consumer, and a cell taken and not yet released is nothing to a
     // producer: the sequence says so, and a thread that finds its
-    // position stale reloads it, so no thread ever waits for another.
+    // position stale reloads it. Producers do not hold up producers nor
+    // consumers consumers: a lost exchange is another's won position.
+    // But the other side waits at that cell: until the producer that won
+    // a position publishes it, try_pop at that position answers nothing,
+    // although pushes at later positions may have returned, and no pop
+    // gets past it; until the consumer that won a position releases it,
+    // try_push at the position a lap later answers full, although later
+    // pops may have returned. The window is the producer's construction
+    // of the element and a store, or the consumer's move of the element
+    // out, its destruction in the cell and a store (the element's own
+    // code), or as long as that thread is off its processor (ConcurrentBoundedQueue_Test: APopStopsAtACellWhosePush
+    // HasNotEnded, APushStopsAtACellWhosePopHasNotEnded).
     // The buffer is raw storage that the queue constructs elements in
     // and destroys them in, at push and pop time, as the vector does in
     // its buffer: the collector traces every cell (an unconstructed or
     // destroyed element holds null pointers only) and never destroys
     // one. The queue holds the buffer by a tracked_ptr, so it lives
     // where one may: on a stack or inside a managed object. try_push
-    // and try_pop are lock-free and linearizable at their exchange on
-    // a position; push() waits while the queue is full and pop() while
-    // it is empty, each on the sequence of the cell at its position,
-    // which the other side's store to that cell notifies. The two
-    // positions are kept a cache line apart (config::cache_line_size).
+    // and try_pop never wait: each returns after its own steps and the
+    // retries of exchanges other threads won. An element pushed and
+    // popped takes effect at the exchange on its position, and the
+    // elements come out in the order of their positions; an answer of
+    // full or nothing is the state of the cell at the position, which
+    // in the window above is not the state of the queue, so those
+    // answers are not linearizable. push() waits while the cell at its
+    // position is not free and pop() while it is not published, each on
+    // that cell's sequence, which the other side's store to that cell
+    // notifies. The two positions are kept a cache line apart
+    // (config::cache_line_size).
     // An element's constructor may throw: a producer that won a
     // position has to publish its cell, or the consumers would stop at
     // it for good, so it publishes the cell empty, the top bit of the
@@ -61,7 +85,8 @@ namespace sgcl::concurrent {
     // releases the cell and goes on to the next; the exception reaches
     // the caller of the push with the queue as it was.
     template<class T>
-    class bounded_queue {
+    class bounded_queue
+    : public mixin::bounded_queue<bounded_queue<T>> {
         // A cell: the sequence and the storage of one element. A union
         // with the element as its only member (the rules, 2: one member,
         // so the element's pointers keep offsets of their own), never
@@ -89,6 +114,8 @@ namespace sgcl::concurrent {
         static constexpr size_t MaxCells = std::bit_floor(size_t(PTRDIFF_MAX) / sizeof(Cell));
 
     public:
+        using families = sgcl::families<family::bounded_queue<T>>;
+
         using value_type = T;
         using size_type = size_t;
 
@@ -104,6 +131,21 @@ namespace sgcl::concurrent {
         , _cells(unique_ptr<Cell>(detail::Maker<Cell[]>::make_tracked_data(_mask + 1))) {
             for (size_type i = 0; i <= _mask; ++i) {
                 _cell(i).sequence.store(i, std::memory_order_relaxed);
+            }
+        }
+
+        // The elements of a range enqueued in its order, on the thread that
+        // makes the queue, before anyone shares it; length_error when they
+        // are more than the ring holds (its capacity rounded up to a power
+        // of two), the ones before it left in the queue being destroyed
+        template<std::ranges::input_range R>
+        requires std::is_constructible_v<T, std::ranges::range_reference_t<R>>
+        bounded_queue(R&& r, size_type capacity)
+        : bounded_queue(capacity) {
+            for (auto&& e : r) {
+                if (!try_emplace(std::forward<decltype(e)>(e))) {
+                    throw length_error("sgcl::concurrent::bounded_queue: the range is longer than the capacity");
+                }
             }
         }
 
@@ -127,17 +169,9 @@ namespace sgcl::concurrent {
             }
         }
 
-        // The element appended, or false when the queue is full at the
-        // moment of the exchange
-        SGCL_INLINE_HOT bool try_push(const T& value) noexcept(std::is_nothrow_copy_constructible_v<T>) {
-            return try_emplace(value);
-        }
-
-        SGCL_INLINE_HOT bool try_push(T&& value) noexcept(std::is_nothrow_move_constructible_v<T>) {
-            return try_emplace(std::move(value));
-        }
-
-        // The element constructed from the arguments in its cell
+        // The element constructed from the arguments in its cell, or false
+        // when the queue is full at the moment of the exchange (try_push
+        // is mixin::bounded_queue's, over this)
         template<class... A>
         SGCL_INLINE_HOT bool try_emplace(A&&... a) noexcept(std::is_nothrow_constructible_v<T, A...>) {
             size_type pos, seq;
@@ -183,20 +217,13 @@ namespace sgcl::concurrent {
 
         // The number of elements at some moment: the enqueue position
         // less the dequeue one, a cell reserved by a push or a pop in
-        // progress counted with the side that reserved it
+        // progress counted with the side that reserved it (empty and full
+        // are mixin::bounded_queue's, over this)
         SGCL_INLINE_HOT size_type size() const noexcept {
             auto head = _dequeue_pos.load(std::memory_order_acquire);
             auto tail = _enqueue_pos.load(std::memory_order_acquire);
             auto n = tail - head;
             return n < capacity() ? n : capacity();
-        }
-
-        SGCL_INLINE_HOT bool empty() const noexcept {
-            return size() == 0;
-        }
-
-        SGCL_INLINE_HOT bool full() const noexcept {
-            return size() == capacity();
         }
 
     private:
@@ -233,7 +260,8 @@ namespace sgcl::concurrent {
         // sequence the position) and the position won, the element
         // constructed and the cell published; or false, with the
         // position and the sequence seen, when the cell still holds the
-        // element of the previous lap (the queue full). A sequence ahead
+        // element of the previous lap (the queue full, or that lap's
+        // consumer not yet done with it: the window above). A sequence ahead
         // of the position is a position another producer won meanwhile:
         // reloaded.
         template<class... A>
@@ -345,7 +373,7 @@ namespace sgcl::concurrent {
                 detail::os::spin_pause();
             }
             _waiters.fetch_add(1, std::memory_order_seq_cst);
-            cell.sequence.wait(seen, std::memory_order_seq_cst);
+            sgcl::detail::parked([&] { cell.sequence.wait(seen, std::memory_order_seq_cst); });
             _waiters.fetch_sub(1, std::memory_order_relaxed);
         }
 
@@ -371,3 +399,12 @@ namespace sgcl::concurrent {
         atomic<size_type> _dequeue_pos = {0};
     };
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::concurrent::bounded_queue<int>) == 296);
+    static_assert(alignof(sgcl::concurrent::bounded_queue<int>) == 8);
+}
+#endif
+// ABI layout end

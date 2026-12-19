@@ -3,11 +3,12 @@
 # sgcl::encoding::uuid::parse
 
 ```cpp
-static expected<uuid, error> parse(const string& text) noexcept;
+static expected<uuid, error> parse(string_view text) noexcept;
 ```
 
 A UUID of a text from outside, in the forms Go's google/uuid and Python's `uuid` read: `8-4-4-4-12`, the same
-in braces `{}`, after `urn:uuid:`, and 32 hex digits without hyphens; the digits in either case.
+in braces `{}`, after `urn:uuid:` in any case (`Urn:UUID:`, as a URN's scheme and namespace are not case-sensitive,
+RFC 8141, RFC 9562 §4), and 32 hex digits without hyphens; the digits in either case.
 
 ## Parameters
 
@@ -31,13 +32,14 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     for (const char* text : {"F81D4FAE-7DEC-11D0-A765-00A0C91E6BF6", "{f81d4fae-7dec-11d0-a765-00a0c91e6bf6}",
+                             "Urn:UUID:f81d4fae-7dec-11d0-a765-00a0c91e6bf6",
                              "f81d4fae7dec11d0a76500a0c91e6bf6", "f81d4fae-7dec-11d0-a765-00a0c91e6bfg",
                              "f81d4fae-7dec"}) {
         auto id = encoding::uuid::parse(text);
@@ -53,6 +55,7 @@ int main() {
 Output:
 
 ```text
+f81d4fae-7dec-11d0-a765-00a0c91e6bf6
 f81d4fae-7dec-11d0-a765-00a0c91e6bf6
 f81d4fae-7dec-11d0-a765-00a0c91e6bf6
 f81d4fae-7dec-11d0-a765-00a0c91e6bf6

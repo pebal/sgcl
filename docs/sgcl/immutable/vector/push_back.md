@@ -3,10 +3,8 @@
 # sgcl::immutable::vector\<T\>::push_back
 
 ```cpp
-vector push_back(const T& value) const noexcept(std::is_nothrow_copy_constructible_v<T>);    // (1)
-vector push_back(T&& value) const                                                            // (2)
-    noexcept(std::is_nothrow_copy_constructible_v<T> &&
-             std::is_nothrow_move_constructible_v<T>);
+vector push_back(const T& value) const;    // (1)
+vector push_back(T&& value) const;         // (2)
 ```
 
 Returns the vector with one more element at the end. This vector is unchanged.
@@ -35,7 +33,8 @@ branches, logarithmic in `size()`, base 32.
 
 ## Exceptions
 
-What the copy constructor of `T`, and (2) its move constructor, throw; none when they are noexcept.
+- `length_error` when the vector holds [max_size](max_size.md) elements already, checked before anything is made.
+- What the copy constructor of `T`, and (2) its move constructor, throw.
 
 This vector is never changed, so an exception leaves it as it was; no new vector is made.
 
@@ -49,8 +48,8 @@ the pages of the leaves that stay ([Benchmarks: Memory of a version](../benchmar
 ## Example
 
 ```cpp
-#include "sgcl/immutable.h"
-#include "sgcl/io.h"
+#include <sgcl/immutable.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

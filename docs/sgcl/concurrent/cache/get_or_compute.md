@@ -16,6 +16,10 @@ so `f` is a function of the key alone, called once or more, and never while anyt
 `get(key, loader)` blocks the second thread instead; this one blocks nothing, at the price of the second
 computation. When the entry another thread put meanwhile is stale already, the value computed replaces it.
 
+With a weight function in the [options](../cache-options.md), a value computed that is heavier than the whole
+capacity is returned and not put: the entry under `key`, one another thread put meanwhile or a stale one, is erased,
+as [put](put.md) does it, and nothing else changes.
+
 ## Parameters
 
 | Parameter | Description |
@@ -25,7 +29,8 @@ computation. When the entry another thread put meanwhile is stale already, the v
 
 ## Return value
 
-A copy of the value under `key`: the one found, the one computed, or the one another thread put meanwhile.
+A copy of the value under `key`: the one found, the one computed, or the one another thread put meanwhile; the one
+computed, not put, when it is heavier than the capacity.
 
 ## Complexity
 
@@ -41,15 +46,15 @@ returned may throw after the value is put: the value is then in the cache.
 
 ## Notes
 
-Lock-free as `get` and `put` are, and `f` is called outside of every exchange: a slow computation holds no other
-thread back.
+Lock-free or not as `get` and `put` are (lock-free without a weight function), and `f` is called outside of every
+exchange: a slow computation holds no other thread back.
 
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

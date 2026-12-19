@@ -3,14 +3,17 @@
 # sgcl::compress::error
 
 ```cpp
-#include "sgcl/compress/error.h"   // or "sgcl/compress.h"
+#include <sgcl/compress/error.h>   // or <sgcl/compress.h>
 
 namespace sgcl::compress {
-    class error;
+    class error {
+    public:
+        using families = sgcl::families<sgcl::family::error>;
+    };
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::compress::error` is what went wrong in compressed data or in an archive: the [code](../errc.md), the byte of the
 compressed input (of the archive) where it was found, the error of the stream underneath when one failed, and a
@@ -25,6 +28,9 @@ or the error that says why not. A reader of the module is an [io stream](../../i
 
 ## Rules
 
+- Declares [family::error](../../core/family/error.md), the family of the library's errors: a function over any of them,
+  `const req::declares<family::error> auto&`, takes it, and the text they share is the error's own
+  [message](message.md).
 - A value: copied, compared, held in an `expected`.
 - The offset counts bytes from the start of the compressed input or of the archive.
 - An error that did not come from the data has no place: a file that does not open, cannot be made, written or
@@ -32,7 +38,9 @@ or the error that says why not. A reader of the module is an [io stream](../../i
   hold, a limit the caller set on what is extracted. Its offset is 0, and its message is the words alone
   (`"zip: no entry none.txt"`, `"input/output error: open missing.zip: No such file or directory"`).
 - A format that knows more says it in the message: a zip or tar error names its entry
-  (`"zip: entry a/b.txt: CRC-32 mismatch"`), a gzip error what failed (`"gzip: CRC-32 mismatch"`).
+  (`"zip: entry a/b.txt: CRC-32 mismatch"`), a gzip error what failed (`"gzip: CRC-32 mismatch"`). A name from the
+  data or from the caller goes in escaped: valid UTF-8 kept, controls and bytes that are not UTF-8 written as
+  `\xHH` ([message](message.md)).
 - A default-constructed error is `errc::corrupt` at offset 0.
 
 ## Member functions
@@ -59,8 +67,8 @@ or the error that says why not. A reader of the module is an [io stream](../../i
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -90,3 +98,4 @@ at byte 20 of 28
 - [compress_category](../compress_category.md), [make_error_code](../make_error_code.md): the code inside an `io::error`
 - [io::error](../../io/error/README.md): the error of the streams
 - [sgcl::compress](../README.md)
+- [family::error](../../core/family/error.md): the family of the library's errors, taken by `const req::declares<family::error> auto&`

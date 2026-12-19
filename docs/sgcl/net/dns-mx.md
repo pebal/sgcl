@@ -3,7 +3,7 @@
 # sgcl::net::dns::mx
 
 ```cpp
-#include "sgcl/net/dns.h"   // or "sgcl/net.h"
+#include <sgcl/net/dns.h>   // or <sgcl/net.h>
 
 namespace sgcl::net {
     struct dns {
@@ -17,7 +17,7 @@ namespace sgcl::net {
 }
 ```
 
-**Requires [rooted](../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::dns::mx` is a mail exchanger of a domain, what [lookup_mx](dns/lookup_mx.md) gives one of: the host that
 takes the domain's mail and its preference, the lower the sooner it is tried (RFC 1035 §3.3.9, RFC 5321 §5.1). Go's
@@ -34,8 +34,8 @@ two fields, compared field by field.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

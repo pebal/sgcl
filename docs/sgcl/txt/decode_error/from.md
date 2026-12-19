@@ -27,15 +27,15 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 
 int main() {
-    byte bytes[] = {byte(0x98)};
-    auto e = txt::decode(bytes, txt::encoding::windows1251, txt::strict).error();
-    println("{}", e.from() == txt::encoding::windows1251);
+    byte bytes[] = {byte(0xAA)};
+    auto e = txt::decode(bytes, txt::encoding::windows1253, txt::strict).error();
+    println("{}", e.from() == txt::encoding::windows1253);
 }
 ```
 

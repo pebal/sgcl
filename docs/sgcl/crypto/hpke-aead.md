@@ -3,7 +3,7 @@
 # sgcl::crypto::hpke::aead
 
 ```cpp
-#include "sgcl/crypto/hpke.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/hpke.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::hpke {
     enum class aead : uint16_t {
@@ -29,15 +29,15 @@ tag of 16 bytes. `export_only` seals nothing: a context of it only exports secre
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     auto key = crypto::hpke::private_key::generate(crypto::hpke::kem::dhkem_x25519);
     crypto::hpke::suite s{.aead = crypto::hpke::aead::chacha20_poly1305};
-    auto sealed = crypto::hpke::seal(key.public_key(), "four", s);
+    auto sealed = crypto::hpke::seal(key.public_key(), string("four").as_span(), s);
     println("{}", sealed->size());
 }
 ```

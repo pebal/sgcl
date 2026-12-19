@@ -3,7 +3,7 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-// The key shares of TLS 1.3 (sgcl/net/tls/detail/key_share.h) against:
+// The key shares of TLS 1.3 (src/net/tls/detail/key_share.h) against:
 //
 //   - RFC 8448: the X25519 key pairs of §3 and the P-256 ones of §5 (the
 //     HelloRetryRequest), each side's share from its private key and the
@@ -15,11 +15,11 @@
 //     of both shares and of the secret;
 //   - each other, both sides of every group, and the shares that are not
 //     valid ones.
-#include "tests/types.h"
+#include <tests/types.h>
 
-#include "sgcl/net/tls/detail/key_share.h"
-#include "tls_key_share_vectors.h"
-#include "tls_rfc8448.h"
+#include <src/net/tls/detail/key_share.h>
+#include <tests/net/tls_key_share_vectors.h>
+#include <tests/net/tls_rfc8448.h>
 
 #include <string>
 #include <vector>
@@ -38,11 +38,11 @@ namespace {
         return v;
     }
 
-    sgcl::slice<const sgcl::byte> view(const bytes_t& v) {
-        return sgcl::slice<const sgcl::byte>(reinterpret_cast<const sgcl::byte*>(v.data()), v.size());
+    sgcl::span<const sgcl::byte> view(const bytes_t& v) {
+        return sgcl::span<const sgcl::byte>(reinterpret_cast<const sgcl::byte*>(v.data()), v.size());
     }
 
-    bytes_t of(const sgcl::slice<const sgcl::byte>& s) {
+    bytes_t of(sgcl::span<const sgcl::byte> s) {
         auto p = reinterpret_cast<const uint8_t*>(s.data());
         return bytes_t(p, p + s.size());
     }
@@ -214,6 +214,36 @@ TEST(TlsKeyShare, RoundTrip) {
     }
 }
 
+// X448 (RFC 8446 §4.2.8.2, §7.4.2) with RFC 7748 §6.2's keys drawn: Alice
+// the client, Bob the server, the shares and the secret the RFC's; a share
+// of small order (u = 0: the all-zero secret) refused from either side
+TEST(TlsKeyShare, X448Rfc7748) {
+    const bytes_t a = unhex("9a8f4925d1519f5775cf46b04b5800d4ee9ee8bae8bc5565d498c28dd9c9baf574a9419744897391006382a6f127ab1d9ac2d8c0a598726b");
+    const bytes_t a_pub = unhex("9b08f7cc31b7e3e67d22d5aea121074a273bd2b83de09c63faa73d2c22c5d9bbc836647241d953d40c5b12da88120d53177f80e532c41fa0");
+    const bytes_t b = unhex("1c306a7ac2a0e2e0990b294470cba339e6453772b075811d8fad0d1d6927c120bb5ee8972b0d3e21374c9c921b09d1b0366f10b65173992d");
+    const bytes_t b_pub = unhex("3eb7a829b0cd20f5bcfc0b599b6feccf6da4627107bdb0d4f345b43027d8b972fc3e34fb4232a13ca706dcb57aec3dae07bdc1c67bf33609");
+    const bytes_t k = unhex("07fff4181ac6cc95ec1c16a94a0f74d12da232ce40a77552281d282bb60c0b56fd2464c335543936521c24403085d59a449a5037514a879d");
+    Queue q{a};
+    tls::ClientShares shares;
+    shares.add(Group::x448, q.entropy());
+    EXPECT_TRUE(q.all_used());
+    EXPECT_EQ(of(shares.public_share(0)), a_pub);
+    EXPECT_EQ(tls::client_share_size(Group::x448), 56u);
+    auto s = shares.shared(Group::x448, view(b_pub));
+    ASSERT_TRUE(s.has_value());
+    EXPECT_EQ(of(*s), k);
+    Queue sq{b};
+    auto ss = tls::server_share(Group::x448, view(a_pub), sq.entropy());
+    ASSERT_TRUE(ss.has_value());
+    EXPECT_EQ(ss->public_share, b_pub);
+    EXPECT_EQ(of(ss->secret), k);
+    tls::Entropy system;
+    const bytes_t zero(56, 0);
+    EXPECT_EQ(alert_of(shares.shared(Group::x448, view(zero))), tls::AlertDescription::illegal_parameter);
+    EXPECT_EQ(alert_of(tls::server_share(Group::x448, view(zero), system)), tls::AlertDescription::illegal_parameter);
+    EXPECT_EQ(alert_of(shares.shared(Group::x448, view(bytes_t(32, 9)))), tls::AlertDescription::illegal_parameter);   // the wrong length
+}
+
 // The server's X25519MLKEM768 draws its message m, then its X25519 key
 TEST(TlsKeyShare, HybridServerDraws) {
     tls::Entropy system;
@@ -336,5 +366,5 @@ TEST(TlsKeyShare, InvalidShares) {
     EXPECT_TRUE(tls::server_share(Group::x25519_mlkem768, view(ek), system).has_value());
     // contracts
     EXPECT_THROW(only.add(Group::x25519, system), std::logic_error);
-    EXPECT_THROW(only.add(Group(0x001E), system), std::logic_error);   // X448: not a group here
+    EXPECT_THROW(only.add(Group(0x0100), system), std::logic_error);   // ffdhe2048: not a group here
 }

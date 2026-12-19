@@ -3,13 +3,17 @@
 # sgcl::codec::image::set_icc
 
 ```cpp
-void set_icc(const slice<const byte>& bytes) noexcept;
+void set_icc(span<const byte> bytes) noexcept;
 ```
 
 Sets the ICC profile of the image to a copy of `bytes`, which [icc](icc.md) then gives: the profile that says what
-colors the pixels mean. An empty slice removes it. The module does not read or check the profile: it is the
-program's, and [png::encode](../png/encode.md), [jpeg::encode](../jpeg/encode.md) and
-[heif::encode](../heif/encode.md) write it into the file with the pixels as they are.
+colors the pixels mean. Empty bytes remove it. The module does not check the profile: it is the program's, and
+[png::encode](../png/encode.md), [jpeg::encode](../jpeg/encode.md), [webp::encode](../webp/encode.md) and
+[tiff::encode](../tiff/encode.md) write it into the file with the pixels as they are. The one thing they read is the
+color space its header names (bytes 16 to 19, `RGB `, `GRAY`, `CMYK`, …): a profile of a color space other than the
+pixels written is left out (a CMYK profile of a `cmyk8` image written as RGB, a gray one over a palette of RGB), and
+a profile without a header they can read is written as it is. [heif::encode](../heif/encode.md) keeps only a profile
+the system reads as one of the image's own color model.
 
 The image is a handle: every copy of the handle sees the new profile.
 
@@ -17,7 +21,7 @@ The image is a handle: every copy of the handle sees the new profile.
 
 | Parameter | Description |
 |---|---|
-| `bytes` | the ICC profile, or an empty slice for none |
+| `bytes` | the ICC profile, or empty for none |
 
 ## Return value
 
@@ -34,14 +38,14 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     codec::image photo(9, 7, codec::pixel_format::rgb8);
-    vector<byte> profile(300, byte('p'));  // the bytes of a profile, which the module does not read
+    vector<byte> profile(300, byte('p'));  // bytes no ICC color space names
     photo.set_icc(profile);
     codec::image kept = codec::png::decode(codec::png::encode(photo));
     println("{} bytes, {} through PNG", photo.icc().size(), kept.icc().size());

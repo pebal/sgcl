@@ -3,7 +3,7 @@
 # sgcl::net::imap::criteria::keyword
 
 ```cpp
-static criteria keyword(const string& k) noexcept;
+static criteria keyword(string_view k) noexcept;
 ```
 
 Returns the search key of the messages with the keyword `k` (`$Forwarded`, `$Work`); a system flag given is its key
@@ -30,8 +30,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/imap.h"
+#include <sgcl/io.h>
+#include <sgcl/net/imap.h>
 
 using namespace sgcl;
 

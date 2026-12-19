@@ -3,7 +3,7 @@
 # sgcl::crypto::x509::certificate::parse
 
 ```cpp
-[[nodiscard]] static expected<certificate, error> parse(const slice<const byte>& der) noexcept;
+[[nodiscard]] static expected<certificate, error> parse(span<const byte> der) noexcept;
 ```
 
 Reads a certificate from its DER. Anything that is not a certificate in **strict DER** is refused: lengths in their
@@ -11,7 +11,10 @@ shortest form, no indefinite length, no string cut in pieces, a BOOLEAN of `00` 
 shortest form, nothing after the last field of a structure (a TBSCertificate, an extension, a name's attribute), the
 times only as `YYMMDDHHMMSSZ` (UTCTime, 1950 to 2049) and `YYYYMMDDHHMMSSZ` (GeneralizedTime) with every field in
 range, a version 1 or 2 certificate without extensions, no extension twice. A certificate this function reads is one
-OpenSSL reads too (the fuzzer holds it to that); a few that Go and OpenSSL read are refused as not DER.
+OpenSSL reads too (the fuzzer holds it to that); a few that Go and OpenSSL read are refused as not DER. One rule of DER
+is read leniently, as Go and OpenSSL read it: the attributes of a multi-valued RDN (`CN=a+O=b`), a SET OF, are taken in
+any order, not only in DER's (X.690 §11.6), and kept in the order of the encoding, so that the name compares and is
+written again as read. What [create_certificate](../x509-create_certificate.md) writes is in DER's order.
 
 What a certificate may hold is bounded (§11 A7 of the design): at most 128 KiB, checked before anything is copied, 64
 extensions, 1024 names in its SAN, 256 subtrees of name constraints, 64 extended key usages, 64 policies, 64
@@ -50,12 +53,17 @@ for a key of the module's algorithms, and read with `key_kind::none` for any oth
 `subjectKeyIdentifier`, `authorityKeyIdentifier` or `authorityInfoAccess` is `malformed`: RFC 5280 has them
 non-critical.
 
+An `extKeyUsage` that lists no usage, and a `nameConstraints` whose permitted or excluded subtrees are present and
+empty, are `malformed`: RFC 5280 gives each list SIZE (1..MAX) (§4.2.1.12, §4.2.1.10), and read as if absent the
+first would allow every usage and the second lift the constraint. Go reads both as if absent; OpenSSL reads the
+first as allowing no usage and the second as no constraint.
+
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

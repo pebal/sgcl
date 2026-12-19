@@ -3,22 +3,27 @@
 # sgcl::codec::jpeg
 
 ```cpp
-#include "sgcl/codec/jpeg.h"   // or "sgcl/codec.h"
+#include <sgcl/codec/jpeg.h>   // or <sgcl/codec.h>
 
 namespace sgcl::codec {
-    class jpeg;
+    class jpeg {
+    public:
+        using families = sgcl::families<family::image_format>;
+    };
 }
 ```
 
 `sgcl::codec::jpeg` reads and writes JPEG as T.81 has it, with JFIF 1.02 and Adobe's APP14.
 [decode](decode.md) reads the DCT modes with Huffman coding of 8-bit samples: baseline, extended sequential and
-progressive, successive approximation included. [encode](encode.md) writes baseline JPEG at the quality and the
-chroma [subsampling](../jpeg-subsampling.md) of its [options](../jpeg-options.md). Every member is static.
-[codec::decode](../decode.md) reads a JPEG too, told by its signature.
+progressive, successive approximation included. [encode](encode.md) writes baseline or progressive JPEG at the
+quality and the chroma [subsampling](../jpeg-subsampling.md) of its [options](../jpeg-options.md). Every member is static.
+[codec::decode](../decode.md) reads a JPEG too, told by its signature. With
+[decode_options](../decode_options.md)`::max_size`, `decode` gives the thumbnail of the file's EXIF or the image at 1/2,
+1/4 or 1/8 of its size, decoded by a reduced IDCT, the smallest that still has `max_size` on its longer side.
 
 Both sides are libjpeg-turbo's to the bit: the pixels decoded are those of `djpeg -dct int`, its integer IDCT, its
 "fancy" upsampling and its YCbCr conversion; the file encoded is, byte for byte, what `cjpeg -dct int -baseline`
-writes with the same quality, sampling and `-optimize`.
+(or `-progressive`) writes with the same quality, sampling and `-optimize`.
 
 ## Rules
 
@@ -50,14 +55,14 @@ writes with the same quality, sampling and `-optimize`.
 | Function | Description |
 |---|---|
 | [decode](decode.md) | the image of a JPEG file, from its bytes or from a stream (static) |
-| [encode](encode.md) | a baseline JPEG of an image, as bytes or into a stream (static) |
+| [encode](encode.md) | a baseline or progressive JPEG of an image, as bytes or into a stream (static) |
 
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -93,4 +98,5 @@ quality 95: 1527 bytes
 - [png](../png/README.md): the lossless format
 - [heif](../heif/README.md): HEIC, through the system's codec
 - [decode](../decode.md), [save](../save.md): any format, told by the signature or by the extension
+- [family::image_format](../family/image_format.md): the family it declares
 - [image](../image/README.md), [error](../error/README.md)

@@ -3,7 +3,7 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-#include "tests/types.h"
+#include <tests/types.h>
 
 #include <atomic>
 #include <thread>
@@ -68,7 +68,7 @@ static_assert(sgcl::req::handle<counter>);
 static_assert(sgcl::req::handle<sgcl::string>);
 static_assert(!sgcl::req::handle<sgcl::tracked_ptr<int>>);
 static_assert(!sgcl::req::handle<int>);
-static_assert(!sgcl::req::handle<sgcl::slice<const char>>);
+static_assert(!sgcl::req::handle<sgcl::string_slice>);
 static_assert(std::is_same_v<sgcl::atomic<counter>::value_type, counter>);
 static_assert(std::is_same_v<sgcl::atomic_ref<counter>::value_type, counter>);
 
@@ -107,7 +107,7 @@ TEST(AtomicHandle_Test, CompareExchangeByIdentity) {
     EXPECT_EQ(a.load(), one);
 }
 
-TEST(AtomicHandle_Test, AtomicRefOverAMemberAndARooted) {
+TEST(AtomicHandle_Test, AtomicRefOverAMemberAndABox) {
     sgcl::tracked_ptr holder = sgcl::make_tracked<Holder>();
     counter one(1), two(2);
     sgcl::atomic_ref view(holder->current);
@@ -118,8 +118,8 @@ TEST(AtomicHandle_Test, AtomicRefOverAMemberAndARooted) {
     EXPECT_TRUE(view.compare_exchange_strong(expected, two));
     EXPECT_EQ(holder->current, two);
     EXPECT_EQ(view.load(), two);
-    // a global's handle: in a rooted, the view over the handle it holds
-    sgcl::rooted<counter> root(one);
+    // a handle in a box, the view over the handle it holds
+    sgcl::box<counter> root(one);
     sgcl::atomic_ref r(*root);
     r.store(two);
     EXPECT_EQ(*root, two);

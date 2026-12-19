@@ -3,21 +3,21 @@
 # sgcl::crypto::hmac\<H\>::of
 
 ```cpp
-static array<byte, digest_size> of(const slice<const byte>& data,
-                                   const slice<const byte>& key) noexcept;
+static array<byte, digest_size> of(span<const byte> data,
+                                   span<const byte> key) noexcept;
 ```
 
 The tag of `data` under `key` in one call: an hmac made with the key, updated with the data, asked its value. The
 data comes first and the key after it, as every keyed type of the hash module has it (`siphash::of(data, key)`); the
-constructor takes the key alone. Both are bytes or text, which the slice takes both. The hmac made inside zeroes its
+constructor takes the key alone. Both are bytes, a text through its `as_span()`. The hmac made inside zeroes its
 states when the call returns.
 
 ## Parameters
 
 | Parameter | Description |
 |---|---|
-| `data` | the message, bytes or text |
-| `key` | the secret key, bytes or text, of any length |
+| `data` | the message, bytes (a text through `as_span()`) |
+| `key` | the secret key, bytes (a text through `as_span()`), of any length |
 
 ## Return value
 
@@ -34,15 +34,16 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     // RFC 4231, test case 2
-    auto tag = crypto::hmac_sha512::of("what do ya want for nothing?", "Jefe");
+    auto tag = crypto::hmac_sha512::of(string("what do ya want for nothing?").as_span(),
+                                       crypto::secret_text("Jefe").as_span());
     println(encoding::hex::encode(tag));
 }
 ```

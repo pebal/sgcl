@@ -38,13 +38,13 @@ it, and is the collector's when nothing does.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    priority_queue<int> pq(std::less<int>(), vector{5, 1, 4, 1, 3});
+    priority_queue<int> pq(less<int>(), vector{5, 1, 4, 1, 3});
     vector<int> sorted;
     while (!pq.empty()) {
         sorted.push_back(pq.top());

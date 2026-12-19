@@ -11,7 +11,8 @@
 // local tables, interlacing and loop count. The loop count and delays; a
 // stream in pieces as memory; negatives of the right code; frames sharing
 // their reading, ending and failing for good.
-#include "oracle.h"
+#include <tests/codec/oracle.h>
+#include <sgcl/compress/lzw.h>
 
 #include <algorithm>
 #include <cstring>
@@ -53,11 +54,8 @@ namespace {
                 }
             }
         }
-        FILE* p = popen("go env GOROOT 2>/dev/null", "r");
-        if (p) {
-            char buf[512] = {};
-            std::string root = fgets(buf, sizeof(buf), p) ? std::string(buf) : "";
-            pclose(p);
+        if (std::optional<std::string> found = output_of("go env GOROOT", probe_cap)) {
+            std::string root = *found;
             while (!root.empty() && (root.back() == '\n' || root.back() == '\r')) {
                 root.pop_back();
             }
@@ -75,11 +73,13 @@ namespace {
     }
 
     struct pieces {
+        using families = sgcl::families<io::family::reader>;
+
         const std::string* data;
         size_t step;
         size_t at = 0;
 
-        expected<size_t, io::error> read(const slice<std::byte>& b) {
+        expected<size_t, io::error> read(span<std::byte> b) {
             size_t n = std::min({step, b.size(), data->size() - at});
             std::memcpy(b.data(), data->data() + at, n);
             at += n;
@@ -99,7 +99,7 @@ namespace {
     Read read_all(expected<codec::frames, codec::error> f) {
         Read r;
         if (!f) {
-            r.failure = std::string(f.error().message().view());
+            r.failure = std::string(f.error().message().as_string_view());
             return r;
         }
         r.width = f->width();
@@ -107,7 +107,7 @@ namespace {
         for (;;) {
             auto n = f->next();
             if (!n) {
-                r.failure = std::string(n.error().message().view());
+                r.failure = std::string(n.error().message().as_string_view());
                 return r;
             }
             if (!*n) {
@@ -128,22 +128,20 @@ namespace {
     };
 
     std::optional<Meta> meta_of(const std::string& exe, const std::string& path) {
-        FILE* p = popen(("'" + exe + "' gifmeta '" + path + "' 2>/dev/null").c_str(), "r");
-        if (!p) {
+        const std::optional<std::string> out = output_of("'" + exe + "' gifmeta '" + path + "'", query_cap);
+        if (!out) {
             return std::nullopt;
         }
         Meta m;
-        char line[128];
-        while (fgets(line, sizeof(line), p)) {
+        std::istringstream lines(*out);
+        std::string line;
+        while (std::getline(lines, line)) {
             unsigned v;
-            if (std::sscanf(line, "plays %u", &v) == 1) {
+            if (std::sscanf(line.c_str(), "plays %u", &v) == 1) {
                 m.plays = v;
-            } else if (std::sscanf(line, "delay %u", &v) == 1) {
+            } else if (std::sscanf(line.c_str(), "delay %u", &v) == 1) {
                 m.delays_ms.push_back(int64_t(v) * 10);
             }
-        }
-        if (pclose(p) != 0) {
-            return std::nullopt;
         }
         return m;
     }
@@ -171,7 +169,7 @@ namespace {
         for (size_t i = 0; i < indices.size(); ++i) {
             raw[i] = std::byte(indices[i]);
         }
-        auto z = compress::lzw::compress(slice<const std::byte>(raw.data(), raw.size()), compress::lzw::order::lsb, width);
+        auto z = compress::lzw::compress(span<const std::byte>(raw.data(), raw.size()), compress::lzw::order::lsb, width);
         std::string out;
         for (size_t i = 0; i < z.size(); i += 255) {
             const size_t n = std::min<size_t>(255, z.size() - i);
@@ -339,18 +337,18 @@ TEST(CodecGif_Tests, AStreamInPiecesIsMemory) {
     for (const auto& path : corpus()) {
         const std::string data = read_file(path);
         const Read whole = read_all(codec::gif::frames(bytes(data)));
-        pieces p{&data, step};
+        tracked_ptr<pieces> p = make_tracked<pieces>(&data, step);
         const Read streamed = read_all(codec::gif::frames(io::reader(p)));
         step = step % 61 + 3;
         EXPECT_EQ(whole.failure, "") << path;
         EXPECT_EQ(streamed.failure, "") << path;
         EXPECT_TRUE(whole.pixels == streamed.pixels) << path;
         EXPECT_EQ(whole.plays, streamed.plays) << path;
-        pieces q{&data, 100};
+        tracked_ptr<pieces> q = make_tracked<pieces>(&data, 100);
         auto first = codec::gif::decode(io::reader(q));
         ASSERT_TRUE(first) << path;
         EXPECT_EQ(std::memcmp(first->pixels().data(), whole.pixels.data(), first->pixels().size()), 0) << path;
-        pieces r{&data, 777};
+        tracked_ptr<pieces> r = make_tracked<pieces>(&data, 777);
         EXPECT_TRUE(codec::decode(io::reader(r))) << path;
     }
 }
@@ -509,5 +507,16 @@ TEST(CodecGif_Tests, AStringAcrossTheLastPixel) {
         auto theirs = run_oracle(c_oracle(), "gif", path);
         ASSERT_TRUE(theirs);
         EXPECT_EQ(theirs->pixels, std::string(reinterpret_cast<const char*>(px.data()), px.size()));
+    }
+}
+
+// An empty reader is refused at the call with the function's own message
+// (DESIGN 782; on 3877f085c the empty value's logic_error at the first read)
+TEST(CodecGif_Tests, FramesOfAnEmptyReaderAreRefusedAtTheCall) {
+    try {
+        (void)codec::gif::frames(io::reader{});
+        ADD_FAILURE() << "nothing thrown";
+    } catch (const std::invalid_argument& e) {
+        EXPECT_STREQ(e.what(), "sgcl::codec::gif::frames: an empty reader");
     }
 }

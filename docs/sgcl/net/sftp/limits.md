@@ -3,7 +3,7 @@
 # sgcl::net::sftp::limits
 
 ```cpp
-#include "sgcl/net/sftp/types.h"   // or "sgcl/net/sftp.h"
+#include <sgcl/net/sftp/types.h>   // or <sgcl/net/sftp.h>
 
 namespace sgcl::net::sftp {
     struct limits {
@@ -30,24 +30,26 @@ gives it: the client keeps its requests within them. A zero is a limit the serve
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/sftp.h"
-#include "sgcl/net/ssh.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/sftp.h>
+#include <sgcl/net/ssh.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::mkdir_all("files");  // the directory the server serves
+    io::mkdir_all("files");  // the directory the server serves
     net::ssh::server srv;
     srv.host_keys = {net::ssh::private_key::generate()};
-    srv.check_password = [](const string& user, const string& password) { return password == "secret"; };
+    srv.check_password = [](const string& user, string_view password) {
+        return password == "secret";
+    };
     srv.handle([](net::ssh::server_session s) {
         if (s.subsystem() == "sftp") {
             net::sftp::server_options so;
             so.max_handles = 16;
-            (void)net::sftp::serve(s, "files", so);
+            net::sftp::serve(s, "files", so);
         }
     });
     net::listener l = net::tcp::listen("127.0.0.1:0");

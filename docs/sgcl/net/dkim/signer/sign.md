@@ -3,8 +3,8 @@
 # sgcl::net::dkim::signer::sign
 
 ```cpp
-expected<string, io::error> sign(const string& message) const;                           // (1)
-expected<string, io::error> sign(const string& message, const sign_options& o) const;    // (2)
+expected<string, io::error> sign(string_view message) const;                           // (1)
+expected<string, io::error> sign(string_view message, const sign_options& o) const;    // (2)
 ```
 
 The message with a `DKIM-Signature` field put at its head (RFC 6376 §5): the body canonicalized and hashed, the
@@ -30,30 +30,32 @@ The field is folded at 76 columns. A message of LF lines is signed as its CRLF f
 
 The signed message; `net::errc::malformed_message` for a message without a head, without From, with a line of the
 head that is no field, or a body shorter than `l=`; `net::errc::invalid_address` for an identity outside the
-signer's domain.
+signer's domain; for a key on a token ([from_key](from_key.md)), the token's error, of operation `"dkim sign"`, with
+the token's code (`crypto::errc::unavailable` for a token removed, a closed session or a device error) and its
+message; `io::errc::closed` after [close](close.md).
 
 ## Complexity
 
-Linear in the message, and one signature by the key.
+Linear in the message, and one signature by the key: a key on a token signs there, on the calling thread.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the signer is an empty handle (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
-#include "sgcl/net/smtp.h"
-#include "sgcl/time.h"
+#include <sgcl/core.h>
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
+#include <sgcl/net/smtp.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 
 int main() {
     auto key = crypto::ed25519::private_key::from_seed(crypto::sha256::of("the example's key"));
-    net::dkim::signer s("example.com", "s2026", key->to_pem());
+    net::dkim::signer s({.domain = "example.com", .selector = "s2026", .key_pem = key->to_pem()});
     net::dkim::sign_options o;
     o.time = time::datetime::from_unix(1791244800, time::zone::utc());
     string m = "From: alice@example.com\r\nTo: bob@example.org\r\nSubject: Hi\r\n\r\nHello, Bob.\r\n";

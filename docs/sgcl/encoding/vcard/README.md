@@ -3,19 +3,24 @@
 # sgcl::encoding::vcard
 
 ```cpp
-#include "sgcl/encoding/vcard.h"   // or "sgcl/encoding.h"
+#include <sgcl/encoding/vcard.h>   // or <sgcl/encoding.h>
 
 namespace sgcl::encoding {
-    class vcard;
+    class vcard
+    : public mixin::file_format<vcard> {
+    public:
+        using families = sgcl::families<encoding::family::file_format>;
+    };
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::encoding::vcard` is one vCard — a contact of [RFC 6350](https://www.rfc-editor.org/rfc/rfc6350)'s version
 4.0, and of RFC 2426's 3.0 as address books still hold them — its properties
 ([content_line](../content_line/README.md)s) in order, groups and parameters kept. Immutable, one word shared by
-copying. [parse](parse.md) reads one card, [parse_all](parse_all.md) an address book, [to_string](to_string.md)
+copying and by moving (the card moved from is the same), never empty (the default constructor makes a card of
+VERSION:4.0 alone). [parse](parse.md) reads one card, [parse_all](parse_all.md) an address book, [to_string](to_string.md)
 writes one.
 
 ## Rules
@@ -45,8 +50,7 @@ writes one.
 | [parse, async_parse](parse.md) | a card of a text or a stream (static) |
 | [parse_all](parse_all.md) | every card of a text (static) |
 | [to_string](to_string.md) | the card as a file holds it |
-| [load, load_all, async_load](load.md) | the cards of a file (static) |
-| [save, async_save](save.md) | the card into a file |
+| [load_all](load_all.md) | every card of a file (static) |
 
 #### Observers
 
@@ -64,6 +68,17 @@ writes one.
 | [set](set.md) | with a property replacing those of its name |
 | [erase](erase.md) | without the properties of a name |
 
+#### From encoding::mixin::file_format
+
+The file's forms, the same in every format of the module kept in a file
+([mixin::file_format](../mixin/file_format/README.md)); a function over
+[family::file_format](../family/file_format.md) takes the class.
+
+| Function | Description |
+|---|---|
+| [load, async_load](../mixin/file_format/load.md) | the value of a file, and in a task (static) |
+| [save, async_save](../mixin/file_format/save.md) | the value into a file, and in a task |
+
 ## Non-member functions
 
 | Function | Description |
@@ -73,8 +88,8 @@ writes one.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -101,4 +116,5 @@ home: jan@home.example
 ## See also
 
 - [content_line](../content_line/README.md), [icalendar](../icalendar/README.md)
+- [family::file_format](../family/file_format.md): the family it declares
 - [sgcl::encoding](../README.md)

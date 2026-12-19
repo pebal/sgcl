@@ -3,7 +3,7 @@
 # sgcl::codec::qr::options
 
 ```cpp
-#include "sgcl/codec/qr.h"   // or "sgcl/codec.h"
+#include <sgcl/codec/qr.h>   // or <sgcl/codec.h>
 
 namespace sgcl::codec {
     class qr {
@@ -16,6 +16,7 @@ namespace sgcl::codec {
             bool boost_level = true;
             bool kanji = true;
             bool eci = true;
+            bool micro = false;
         };
     };
 }
@@ -36,12 +37,13 @@ readers take.
 | `boost_level` | a higher level where the version chosen still holds the data; true unless told |
 | `kanji` | Kanji mode for characters of Shift JIS's Kanji ranges, 13 bits for what UTF-8 takes 24; true unless told |
 | `eci` | an ECI of UTF-8 in front of a byte segment that is not ASCII; true unless told (off writes the bytes bare, as some old generators do) |
+| `micro` | a Micro QR symbol (M1 to M4): the versions then 1 to 4, the levels `detection` (M1 only), `low`, `medium` and `quartile` (M4 only), the mask 0 to 3; no ECI (UTF-8 bytes are written bare, and readers take valid UTF-8 as UTF-8); false unless told |
 
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

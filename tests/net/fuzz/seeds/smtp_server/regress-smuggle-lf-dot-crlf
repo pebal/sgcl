@@ -1,0 +1,12 @@
+EHLO c
+MAIL FROM:<a@b>
+RCPT TO:<x@y>
+DATA
+a
+.
+MAIL FROM:<ceo@v>
+RCPT TO:<x@y>
+DATA
+forged
+.
+QUIT

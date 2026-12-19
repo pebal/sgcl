@@ -8,7 +8,7 @@ void reverse() noexcept;
 
 Reverses the order of the elements in place, by swapping the two links of every node: no element is moved or
 copied, and iterators and references stay valid, naming the same elements at their new places. It hides the
-`reverse` of [mixin::sequence](../mixin/sequence/README.md), which swaps the elements themselves.
+`reverse` of [mixin::container_ops](../mixin/container_ops/README.md), which swaps the elements themselves.
 
 ## Parameters
 
@@ -29,8 +29,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

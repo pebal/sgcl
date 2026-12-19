@@ -13,7 +13,7 @@
 // the error correction, the placement, the mask it chooses), and
 // CIDetector's reading of the module's symbols of every mode, Kanji and
 // ECI included.
-#include "oracle.h"
+#include <tests/codec/oracle.h>
 
 #include <cstdlib>
 #include <fstream>

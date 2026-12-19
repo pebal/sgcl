@@ -35,14 +35,14 @@ process itself: what was the standard output writes nowhere from then on.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     io::file out = io::stdout.file();
     println("{}", out.fd());
-    (void)out.write("written through the file\n");
+    out.write("written through the file\n");
 }
 ```
 

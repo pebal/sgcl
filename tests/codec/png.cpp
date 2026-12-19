@@ -10,10 +10,11 @@
 // oracles made to round the same way); its x*.png files each an error of
 // the right code; memory and a stream in pieces alike; and files made here
 // for what the suite has none of.
-#include "oracle.h"
-#include "png_builder.h"
+#include <tests/codec/oracle.h>
+#include <tests/codec/png_builder.h>
 
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <filesystem>
 #include <vector>
@@ -25,11 +26,13 @@ using namespace codec_test;
 namespace {
     // A stream handing out at most `step` bytes a read
     struct pieces {
+        using families = sgcl::families<io::family::reader>;
+
         const std::string* data;
         size_t step;
         size_t at = 0;
 
-        expected<size_t, io::error> read(const slice<std::byte>& b) {
+        expected<size_t, io::error> read(span<std::byte> b) {
             size_t n = std::min({step, b.size(), data->size() - at});
             std::memcpy(b.data(), data->data() + at, n);
             at += n;
@@ -39,11 +42,13 @@ namespace {
 
     // A stream that fails after `good` bytes
     struct failing {
+        using families = sgcl::families<io::family::reader>;
+
         const std::string* data;
         size_t good;
         size_t at = 0;
 
-        expected<size_t, io::error> read(const slice<std::byte>& b) {
+        expected<size_t, io::error> read(span<std::byte> b) {
             if (at >= good) {
                 return unexpected(io::error(std::make_error_code(std::errc::io_error), "read", "test"));
             }
@@ -135,7 +140,7 @@ TEST(CodecPng_Tests, AStreamInPiecesIsMemory) {
     for (const auto& name : files) {
         CODEC_ORACLE(data, "pngsuite/" + name);
         auto whole = codec::png::decode(bytes(data));
-        pieces p{&data, step};
+        tracked_ptr<pieces> p = make_tracked<pieces>(&data, step);
         auto streamed = codec::png::decode(io::reader(p));
         step = step % 97 + 7;
         ASSERT_EQ(bool(whole), bool(streamed)) << name;
@@ -147,7 +152,7 @@ TEST(CodecPng_Tests, AStreamInPiecesIsMemory) {
         }
         // through codec::decode, both ways
         auto any = codec::decode(bytes(data));
-        pieces q{&data, 4096};
+        tracked_ptr<pieces> q = make_tracked<pieces>(&data, 4096);
         auto any_streamed = codec::decode(io::reader(q));
         ASSERT_EQ(bool(any), bool(whole)) << name;
         ASSERT_EQ(bool(any_streamed), bool(whole)) << name;
@@ -181,7 +186,7 @@ TEST(CodecPng_Tests, PngSuiteNegatives) {
         auto r = codec::png::decode(bytes(data));
         ASSERT_FALSE(r) << c.file;
         EXPECT_EQ(r.error().code(), c.code) << c.file << ": " << r.error().message();
-        pieces p{&data, 3};
+        tracked_ptr<pieces> p = make_tracked<pieces>(&data, 3);
         auto s = codec::png::decode(io::reader(p));
         ASSERT_FALSE(s) << c.file;
         EXPECT_EQ(s.error().code(), c.code) << c.file;
@@ -217,11 +222,31 @@ TEST(CodecPng_Tests, TheNativeFormats) {
     // every format asked for: the native image converted
     CODEC_ORACLE(data, "pngsuite/basi6a16.png");
     codec::image native = *codec::png::decode(bytes(data));
-    for (int f = 0; f < 9; ++f) {
+    for (int f = 0; f <= int(pixel_format::rgba_f32); ++f) {
         auto want = static_cast<pixel_format>(f);
         auto r = codec::png::decode(bytes(data), {.want = want});
         ASSERT_TRUE(r);
         EXPECT_TRUE(same(*r, native.convert(want))) << f;
+    }
+}
+
+// An interlaced image asked for in every format: the passes were placed
+// 8 bytes a pixel for rgb_f32 and rgba_f32 (12 and 16), every pixel wrong
+// and part of each row left zero. The image as converted from the native
+// one, the same as the image not interlaced gives.
+TEST(CodecPng_Tests, Adam7IntoEveryFormat) {
+    for (auto [color, depth, channels] : {std::array<int, 3>{2, 8, 3}, {6, 16, 4}, {0, 8, 1}}) {
+        const uint32_t w = 19, h = 13;
+        const std::string rows = random_interlaced_rows(w, h, unsigned(depth * channels), 40 + color);
+        const std::string file = png_file(w, h, depth, color, rows, "", 1);
+        auto native = codec::png::decode(bytes(file));
+        ASSERT_TRUE(native) << native.error().message();
+        for (int f = 0; f <= int(pixel_format::rgba_f32); ++f) {
+            const auto want = static_cast<pixel_format>(f);
+            auto r = codec::png::decode(bytes(file), {.want = want});
+            ASSERT_TRUE(r) << f;
+            EXPECT_TRUE(same(*r, native->convert(want))) << "color " << color << " want " << f;
+        }
     }
 }
 
@@ -273,15 +298,15 @@ TEST(CodecPng_Tests, Limits) {
 TEST(CodecPng_Tests, ASizePastAnAddressIsTooLarge) {
     // sides of 2^31 - 1, which PNG allows, with the limit lifted: too_large at
     // IHDR, not the image's length_error, from memory, a stream and decode
-    static_assert(noexcept(codec::png::decode(slice<const byte>())));
-    static_assert(noexcept(codec::png::decode(slice<const byte>(), codec::decode_options())));
+    static_assert(noexcept(codec::png::decode(span<const byte>())));
+    static_assert(noexcept(codec::png::decode(span<const byte>(), codec::decode_options())));
     const auto file = png_signature() + png_ihdr(0x7FFFFFFF, 0x7FFFFFFF, 8, 6) + png_chunk("IDAT", zlib_of(std::string(1, '\0'))) + png_chunk("IEND", "");
     const codec::decode_options o{.limits = {.max_pixels = UINT64_MAX}};
     auto r = codec::png::decode(bytes(file), o);
     ASSERT_FALSE(r);
     EXPECT_EQ(r.error().code(), codec::errc::too_large);
     EXPECT_EQ(r.error().offset(), 8u);
-    pieces p{&file, 7};
+    tracked_ptr<pieces> p = make_tracked<pieces>(&file, 7);
     EXPECT_EQ(code_of(codec::png::decode(io::reader(p), o)), codec::errc::too_large);
     EXPECT_EQ(code_of(codec::decode(bytes(file), o)), codec::errc::too_large);
 }
@@ -293,7 +318,7 @@ TEST(CodecPng_Tests, EveryCutIsUnexpectedEnd) {
         auto r = codec::png::decode(bytes(cut));
         ASSERT_FALSE(r) << n;
         EXPECT_EQ(r.error().code(), codec::errc::unexpected_end) << n << ": " << r.error().message();
-        pieces p{&cut, 5};
+        tracked_ptr<pieces> p = make_tracked<pieces>(&cut, 5);
         auto s = codec::png::decode(io::reader(p));
         ASSERT_FALSE(s) << n;
         EXPECT_EQ(s.error().code(), codec::errc::unexpected_end) << n;
@@ -302,13 +327,13 @@ TEST(CodecPng_Tests, EveryCutIsUnexpectedEnd) {
 
 TEST(CodecPng_Tests, AStreamThatFails) {
     CODEC_ORACLE(data, "pngsuite/basn2c08.png");
-    failing f{&data, 100};
+    tracked_ptr<failing> f = make_tracked<failing>(&data, 100);
     auto r = codec::png::decode(io::reader(f));
     ASSERT_FALSE(r);
     EXPECT_EQ(r.error().code(), codec::errc::io);
     ASSERT_TRUE(r.error().io_error());
     EXPECT_EQ(r.error().offset(), 100u);
-    failing g{&data, 5};
+    tracked_ptr<failing> g = make_tracked<failing>(&data, 5);
     EXPECT_EQ(code_of(codec::decode(io::reader(g))), codec::errc::io);
 }
 
@@ -436,13 +461,13 @@ TEST(CodecPng_Tests, UnknownAndBroken) {
     EXPECT_EQ(code_of(codec::decode(bytes(std::string("hello, world")))), codec::errc::unsupported);
     EXPECT_EQ(code_of(codec::decode(bytes(std::string()))), codec::errc::unsupported);
     const std::string empty;
-    pieces p{&empty, 1};
+    tracked_ptr<pieces> p = make_tracked<pieces>(&empty, 1);
     EXPECT_EQ(code_of(codec::decode(io::reader(p))), codec::errc::unsupported);
 }
 
 TEST(CodecPng_Tests, TheExampleOfTheDocs) {
     CODEC_ORACLE(data, "pngsuite/basn2c08.png");
-    vector<byte> file(bytes(data).begin(), bytes(data).end());
+    vector<byte> file = bytes(data);
     codec::image photo = codec::decode(file, {.want = codec::pixel_format::rgba8});
     EXPECT_EQ(photo.width(), 32u);
     EXPECT_EQ(photo.format(), codec::pixel_format::rgba8);

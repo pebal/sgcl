@@ -5,19 +5,26 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../hmac.h"
-#include "../secure_zero.h"
-#include "../sha256.h"
-#include "../sha512.h"
-#include "bytes.h"
-#include "keccak.h"
-#include "md.h"
-#include "sha256.h"
-#include "sha512.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/bytes.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/crypto/detail/paths.h>
+#include <sgcl/crypto/hmac.h>
+#include <sgcl/crypto/secure_zero.h>
+#include <sgcl/crypto/sha256.h>
+#include <sgcl/crypto/sha512.h>
+#include <sgcl/crypto/detail/bytes.h>
+#include <sgcl/crypto/detail/keccak.h>
+#include <sgcl/crypto/detail/md.h>
+#include <sgcl/crypto/detail/sha256.h>
+#include <sgcl/crypto/detail/sha512.h>
 
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <type_traits>
 
 // SLH-DSA's algorithms (FIPS 205 §4–§9) for the twelve parameter sets: the
 // addresses (§4.2), WOTS+ (§5), XMSS (§6), the hypertree (§7), FORS (§8)
@@ -31,7 +38,7 @@
 // values derived of them) only go through the hash functions, whose time
 // does not depend on the bytes; every index, chain length and branch comes
 // from the message's digest, which the signature makes public.
-namespace sgcl::crypto::detail::slhdsa {
+namespace sgcl::inline v1::crypto::detail::slhdsa {
     // The parameter sets of Table 2: n, h, d, h', a, k, m, and SHA-2 or SHAKE
     template<unsigned N, unsigned H, unsigned D, unsigned HP, unsigned A, unsigned K, unsigned M, bool Sha2>
     struct Params {
@@ -162,16 +169,7 @@ namespace sgcl::crypto::detail::slhdsa {
                 // one block, every piece lane-aligned: the lanes XORed in
                 // place of the sponge's byte loop
                 uint64_t a[25];
-                std::memcpy(a, lanes, sizeof a);
-                constexpr unsigned at = P::n / 8;
-                for (unsigned i = 0; i < 4; ++i) {
-                    a[at + i] ^= load_le64(adrs.b + 8 * i);
-                }
-                for (size_t i = 0; i < size / 8; ++i) {
-                    a[at + 4 + i] ^= load_le64(m + 8 * i);
-                }
-                a[at + 4 + size / 8] ^= 0x1F;
-                a[16] ^= uint64_t(0x80) << 56;
+                one_block(a, adrs, m, size);
                 keccak_permute(a);
                 for (unsigned i = 0; i < P::n / 8; ++i) {
                     store_le64(out + 8 * i, a[i]);
@@ -189,8 +187,49 @@ namespace sgcl::crypto::detail::slhdsa {
             }
         }
 
+        // SHAKE's one block of PK.seed ‖ ADRS ‖ M, padded (M lane-aligned
+        // and short enough), in a state of its own
+        SGCL_INLINE_HOT void one_block(uint64_t* a, const Adrs& adrs, const uint8_t* m, size_t size) const noexcept {
+            std::memcpy(a, lanes, sizeof lanes);
+            constexpr unsigned at = P::n / 8;
+            for (unsigned i = 0; i < 4; ++i) {
+                a[at + i] ^= load_le64(adrs.b + 8 * i);
+            }
+            for (size_t i = 0; i < size / 8; ++i) {
+                a[at + 4 + i] ^= load_le64(m + 8 * i);
+            }
+            a[at + 4 + size / 8] ^= 0x1F;
+            a[16] ^= uint64_t(0x80) << 56;
+        }
+
         SGCL_INLINE_HOT void f(uint8_t* out, const Adrs& adrs, const uint8_t* m) const noexcept {
             tweak(out, adrs, m, P::n, false);
+        }
+
+        // F of `count` inputs (count <= 4; each out may be its m): on SHAKE
+        // the permutations side by side (keccak_permute_n), on SHA-2 one
+        // after another
+        template<size_t Count>
+        SGCL_INLINE_HOT void f_many(uint8_t* const* out, const Adrs* const* adrs, const uint8_t* const* m) const noexcept {
+            constexpr size_t count = Count;
+            if constexpr (P::sha2) {
+                for (size_t k = 0; k < count; ++k) {
+                    tweak(out[k], *adrs[k], m[k], P::n, false);
+                }
+            } else {
+                uint64_t a[4][25];
+                uint64_t* states[4] = {a[0], a[1], a[2], a[3]};
+                for (size_t k = 0; k < count; ++k) {
+                    one_block(a[k], *adrs[k], m[k], P::n);
+                }
+                keccak_permute_n(states, count);
+                for (size_t k = 0; k < count; ++k) {
+                    for (unsigned i = 0; i < P::n / 8; ++i) {
+                        store_le64(out[k] + 8 * i, a[k][i]);
+                    }
+                }
+                secure_zero_object(a);
+            }
         }
 
         SGCL_INLINE_HOT void h(uint8_t* out, const Adrs& adrs, const uint8_t* m, size_t size) const noexcept {
@@ -217,7 +256,7 @@ namespace sgcl::crypto::detail::slhdsa {
     template<class P>
     inline void prf_msg(uint8_t* out, const uint8_t* sk_prf, const uint8_t* opt_rand, const Message& msg) noexcept {
         const auto bytes = [](const uint8_t* p, size_t n) {
-            return slice<const byte>(reinterpret_cast<const byte*>(p), n);
+            return span<const byte>(reinterpret_cast<const byte*>(p), n);
         };
         if constexpr (P::sha2) {
             if constexpr (P::n == 16) {
@@ -290,7 +329,7 @@ namespace sgcl::crypto::detail::slhdsa {
                 g.update(c, 4);
                 g.finish(block);
                 const size_t take = P::m - done < hlen ? P::m - done : hlen;
-                std::memcpy(out + done, block, take);
+                sgcl::detail::copy_bytes(out + done, block, take);
                 done += take;
             }
         } else {
@@ -308,19 +347,7 @@ namespace sgcl::crypto::detail::slhdsa {
     }
 
     // base_2b (Algorithm 4): out_len values of b bits, big-endian bit order
-    inline void base_2b(uint32_t* out, const uint8_t* x, unsigned b, size_t out_len) noexcept {
-        size_t in = 0;
-        unsigned bits = 0;
-        uint64_t total = 0;
-        for (size_t i = 0; i < out_len; ++i) {
-            while (bits < b) {
-                total = (total << 8) | x[in++];
-                bits += 8;
-            }
-            bits -= b;
-            out[i] = uint32_t(total >> bits) & ((1u << b) - 1);
-        }
-    }
+    SGCL_API void base_2b(uint32_t* out, const uint8_t* x, unsigned b, size_t out_len) noexcept;
 
     // chain (Algorithm 5): s steps of F from step i
     template<class P>
@@ -332,6 +359,29 @@ namespace sgcl::crypto::detail::slhdsa {
             hs.f(tmp, adrs, tmp);
         }
         std::memcpy(out, tmp, P::n);
+    }
+
+    // `count` chains of the same steps at once (Hash::f_many), x[k] under
+    // adrs[k], into out[k]
+    template<class P, size_t Count>
+    inline void chain_many(uint8_t* const* out, const uint8_t* const* x, unsigned i, unsigned s, const Hash<P>& hs,
+                           Adrs* const* adrs) noexcept {
+        constexpr size_t count = Count;
+        uint8_t t[4][P::n];
+        uint8_t* tp[4] = {t[0], t[1], t[2], t[3]};
+        const uint8_t* tc[4] = {t[0], t[1], t[2], t[3]};
+        for (size_t k = 0; k < count; ++k) {
+            std::memcpy(t[k], x[k], P::n);
+        }
+        for (unsigned j = i; j < i + s; ++j) {
+            for (size_t k = 0; k < count; ++k) {
+                adrs[k]->hash(j);
+            }
+            hs.template f_many<Count>(tp, adrs, tc);
+        }
+        for (size_t k = 0; k < count; ++k) {
+            std::memcpy(out[k], t[k], P::n);
+        }
     }
 
     // The message's base-16 digits and its checksum's (Algorithms 7 and 8)
@@ -355,7 +405,45 @@ namespace sgcl::crypto::detail::slhdsa {
         sk_adrs.key_pair(adrs.key_pair());
         uint8_t tmp[P::len * P::n];
         uint8_t sk[P::n];
-        for (unsigned i = 0; i < P::len; ++i) {
+        unsigned i = 0;
+        if constexpr (!P::sha2) {
+            // SHAKE: the chains four at a time, their permutations side by
+            // side; the last ones (len is 3 more than a multiple of 4) three
+            // together, the very last on adrs itself
+            Adrs ska[4], ca[4];
+            uint8_t sks[4][P::n];
+            const auto group = [&]<size_t N>(std::integral_constant<size_t, N>) SGCL_CRYPTO_LAMBDA_INLINE {
+                Adrs* skp[N];
+                Adrs* cp[N];
+                uint8_t* sk_out[N];
+                const uint8_t* sk_in[N];
+                const uint8_t* seeds[N];
+                uint8_t* chain_out[N];
+                for (size_t k = 0; k < N; ++k) {
+                    ska[k] = sk_adrs;
+                    ska[k].chain(uint32_t(i + k));
+                    ca[k] = adrs;
+                    ca[k].chain(uint32_t(i + k));
+                    skp[k] = &ska[k];
+                    cp[k] = &ca[k];
+                    sk_out[k] = sks[k];
+                    sk_in[k] = sks[k];
+                    seeds[k] = sk_seed;
+                    chain_out[k] = tmp + (i + k) * P::n;
+                }
+                hs.template f_many<N>(sk_out, skp, seeds);
+                chain_many<P, N>(chain_out, sk_in, 0, 15, hs, cp);
+                i += unsigned(N);
+            };
+            for (unsigned g = 0; g < (P::len - 1) / 4; ++g) {
+                group(std::integral_constant<size_t, 4>());
+            }
+            if constexpr ((P::len - 1) % 4 != 0) {
+                group(std::integral_constant<size_t, (P::len - 1) % 4>());
+            }
+            secure_zero_object(sks);
+        }
+        for (; i < P::len; ++i) {
             sk_adrs.chain(i);
             hs.prf(sk, sk_adrs, sk_seed);
             adrs.chain(i);

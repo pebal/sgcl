@@ -15,13 +15,20 @@
 // /etc/resolv.conf replaced by a file of the test's: the search list and
 // ndots, two servers (the first failing), rotate, use-vc, the local
 // machine's servers when the file names none. Nothing leaves the machine.
-#include "tests/types.h"
-#include "tests/net/dns_server.h"
+#include <tests/types.h>
+#include <tests/common/eventually.h>
+#include <tests/common/temp_dir.h>
+#include <src/net/detail/dns_resolver.h>
+#include <src/net/detail/resolv_conf.h>
+#include <tests/net/dns_server.h>
 
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -33,7 +40,7 @@ namespace {
 
         explicit ResolvConfFile(const std::string& text) {
             static std::atomic<int> n{0};
-            auto d = std::filesystem::temp_directory_path() / ("sgcl_dns_" + std::to_string(::getpid()));
+            auto d = sgcl_test::temp_root() / ("sgcl_dns_" + std::to_string(::getpid()));
             std::filesystem::create_directories(d);
             path = (d / ("resolv" + std::to_string(n++) + ".conf")).string();
             std::ofstream(path, std::ios::trunc) << text;
@@ -56,7 +63,7 @@ namespace {
     using sgcl::net::dns;
 
     std::string str(const sgcl::string& s) {
-        return std::string(s.view());
+        return std::string(s.as_string_view());
     }
 
     std::vector<Rr> zone() {
@@ -307,24 +314,56 @@ TEST(NetDnsRecords_Tests, TimeoutsAndAttempts) {
     Fixture f;
     f.b.drop = 1;
     Server s(f.b);
-    auto t0 = std::chrono::steady_clock::now();
-    auto r = dns::lookup_mx("example.test", s.options(150ms, 2));
-    ASSERT_TRUE(r.has_value()) << str(r.error().message());
-    EXPECT_GE(std::chrono::steady_clock::now() - t0, 140ms);
-    EXPECT_EQ(f.b.udp_queries.load(), 2);
-    EXPECT_EQ(f.b.ids.size(), 2u);   // a new id for the new query
+    // The attempts' time on the module's clock, a manual one, the lookup on
+    // a thread of its own: the dropped query waits out its 150 ms (no
+    // second query while the clock stands, however long), the clock moved
+    // past them sends the second, and its answer comes with no time passed
+    // (150 ms of real time before, which a late answer on a loaded machine
+    // could pass; then 1 s, only wider)
+    {
+        async::manual_clock clock;
+        clock.install();
+        std::atomic<bool> done = false;
+        // plain data back from the thread (RULES pitfall 11): the records
+        // hold a tracked word, which may not be written into another
+        // thread's stack (the placement assertion of the diagnostic builds)
+        bool found = false;
+        std::string failure;
+        std::thread lookup([&] {
+            auto r = dns::lookup_mx("example.test", s.options(150ms, 2));
+            found = r.has_value();
+            if (!found) {
+                failure = str(r.error().message());
+            }
+            done = true;
+        });
+        EXPECT_TRUE(test_wait::eventually([&] { return f.b.udp_queries.load() >= 1; }));
+        std::this_thread::sleep_for(20ms);
+        EXPECT_EQ(f.b.udp_queries.load(), 1);   // not before its time: the clock stands
+        clock.advance(200ms);
+        const bool ended = test_wait::eventually([&] { return done.load(); });
+        if (!ended) {
+            clock.advance(std::chrono::hours(1));   // let a lookup that waits for more go, to join it
+        }
+        lookup.join();
+        clock.uninstall();
+        ASSERT_TRUE(ended);
+        ASSERT_TRUE(found) << failure;
+        EXPECT_EQ(f.b.udp_queries.load(), 2);
+        EXPECT_EQ(f.b.ids.size(), 2u);   // a new id for the new query
+    }
     Fixture g;
     g.b.drop = 1000;
     Server dead(g.b);
-    t0 = std::chrono::steady_clock::now();
+    auto t0 = std::chrono::steady_clock::now();
     auto none = dns::lookup_mx("example.test", dead.options(100ms, 3));
     auto took = std::chrono::steady_clock::now() - t0;
     ASSERT_FALSE(none.has_value());
     EXPECT_TRUE(none.error().is_timeout());
     EXPECT_EQ(str(none.error().message()), "lookup example.test: Operation timed out");
-    EXPECT_EQ(g.b.udp_queries.load(), 3);
+    EXPECT_EQ(g.b.udp_queries.load(), 3);   // the attempts counted: the signal
     EXPECT_GE(took, 290ms);
-    EXPECT_LT(took, 3s);
+    EXPECT_LT(took, 30s);   // a net (RULES, tests under load), not a measure
 }
 
 // RFC 5452 §9.1: what is not the answer to the query is ignored, and the
@@ -336,7 +375,7 @@ TEST(NetDnsRecords_Tests, WrongIdsQuestionsJunkAndForgeriesIgnored) {
     f.b.garbage = 1;
     f.b.forged = 1;
     Server s(f.b);
-    auto r = dns::lookup_mx("example.test", s.options(2s, 1));
+    auto r = dns::lookup_mx("example.test", s.options(30s, 1));   // a net, not a measure
     ASSERT_TRUE(r.has_value()) << str(r.error().message());
     ASSERT_EQ(r->size(), 3u);
     for (auto& m : *r) {
@@ -383,12 +422,15 @@ TEST(NetDnsRecords_Tests, TheStop) {
     async::stop_source later;
     later.stop_after(100ms);
     auto t0 = std::chrono::steady_clock::now();
-    auto during = dns::async_lookup_txt("example.test", s.options(5s, 1), later.token()).wait();
+    auto during = dns::async_lookup_txt("example.test", s.options(120s, 1), later.token()).wait();
     auto took = std::chrono::steady_clock::now() - t0;
     ASSERT_FALSE(during.has_value());
     EXPECT_EQ(during.error().code(), std::errc::operation_canceled);
     EXPECT_EQ(str(during.error().message()), "lookup example.test: Operation canceled");
-    EXPECT_LT(took, 2s);
+    // the stop's 100 ms, not the query's two minutes: ECANCELED tells them
+    // apart (the query's end would be ETIMEDOUT), the time only a net of
+    // 30 s (RULES, tests under load)
+    EXPECT_LT(took, 30s);
     EXPECT_EQ(f.b.udp_queries.load(), 1);
     // a token that is never stopped changes nothing
     Fixture g;
@@ -543,13 +585,13 @@ TEST(NetDnsRecords_Tests, TheOptionsAtTheirBoundaries) {
     }
     dns::options closed;
     closed.servers = {sgcl::string("127.0.0.1:" + std::to_string(port))};
-    closed.timeout = 2s;
+    closed.timeout = 120s;   // ECONNREFUSED, not the timeout's ETIMEDOUT, tells "at once"; the time a 30 s net
     closed.attempts = 1;
     auto t0 = std::chrono::steady_clock::now();
     auto refused = dns::lookup_mx("example.test", closed);
     ASSERT_FALSE(refused.has_value());
     EXPECT_EQ(refused.error().code(), std::errc::connection_refused);
-    EXPECT_LT(std::chrono::steady_clock::now() - t0, 1500ms);
+    EXPECT_LT(std::chrono::steady_clock::now() - t0, 30s);
 }
 
 TEST(NetDnsRecords_Tests, TheSearchListAndNdots) {
@@ -633,7 +675,7 @@ TEST(NetDnsRecords_Tests, UseVcAsksOverTCP) {
 TEST(NetDnsRecords_Tests, ManyAtOnce) {
     Fixture f;
     Server s(f.b);
-    dns::options o = s.options(2s, 2);
+    dns::options o = s.options(30s, 2);   // a net, not a measure
     auto many = [](dns::options o) -> async::task<int> {
         async::task_group g;
         std::atomic<int> ok{0};

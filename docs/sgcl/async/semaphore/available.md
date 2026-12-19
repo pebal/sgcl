@@ -6,7 +6,7 @@
 size_t available() const noexcept;
 ```
 
-Returns the permits free now: the signals in the channel's ring. Other threads and tasks may take or give back
+Returns the permits free now. Other threads and tasks may take or give back
 permits at the same moment, so the count is a look, not a promise: an [acquire](acquire.md) after it may still
 wait, and a [try_acquire](try_acquire.md) may still fail.
 
@@ -26,19 +26,25 @@ Constant.
 
 None.
 
+## Notes
+
+In a destructor the collector runs (a member of garbage, a local of an abandoned task), on a semaphore that dies in
+the same sweep, `available()` gives 0: nothing of its state is read ([the rules of
+core](../../core/README.md#the-rules), rule 5).
+
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     async::semaphore slots(3);
     println("{}", slots.available());
-    (void)slots.try_acquire();
-    (void)slots.try_acquire();
+    slots.try_acquire();
+    slots.try_acquire();
     println("{}", slots.available());
 }
 ```

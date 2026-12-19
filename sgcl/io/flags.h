@@ -5,27 +5,32 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "detail/go_text.h"
-#include "error.h"
-#include "os.h"
-#include "../core/aliases.h"
-#include "../core/duration.h"
-#include "../core/expected.h"
-#include "../core/make_tracked.h"
-#include "../core/string.h"
-#include "../core/tracked_ptr.h"
-#include "../core/vector.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/detail/os.h>
+#include <sgcl/io/detail/go_text.h>
+#include <sgcl/io/error.h>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/duration.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/core/make_tracked.h>
+#include <sgcl/core/string.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/core/vector.h>
 
 #include <algorithm>
-#include <concepts>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
 #include <initializer_list>
-#include <stdexcept>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <type_traits>
 #include <vector>
 
-namespace sgcl::io {
+namespace sgcl::inline v1::io {
     class flags;
 
     namespace detail {
@@ -255,6 +260,115 @@ namespace sgcl::io {
         };
     }
 
+    // The shells completion_script writes for
+    enum class completion_shell { bash, zsh, fish, powershell };
+
+    namespace detail {
+        // What the generated scripts and pages say of a description: its
+        // flags sorted by name, its positional list, its commands (each
+        // the same, recursively), as plain text
+        struct FlagInfo {
+            std::string name;
+            std::string short_name;
+            std::string help;
+            std::string type;          // empty for a bool
+            std::string default_text;  // empty when it is the zero value
+            std::string env;
+            bool required = false;
+            bool list = false;
+        };
+
+        struct CommandInfo {
+            std::string name;          // empty for the program itself
+            std::string description;
+            std::vector<FlagInfo> flags;
+            std::string positional;    // the positional list's name, empty when none
+            std::string positional_help;
+            std::vector<CommandInfo> commands;
+        };
+
+        // A word for a shell's single quotes (bash, zsh: nothing is an
+        // escape inside them)
+        SGCL_API std::string completion_quote(std::string_view s) noexcept;
+
+        // Whether a name is a word every shell here reads as it is: letters,
+        // digits and _ - . / + of ASCII; another (a space, a quote, $, a
+        // byte past ASCII) is quoted where a script puts it
+        SGCL_API bool plain_word(std::string_view s) noexcept;
+
+        // A name as a word of bash or zsh: as it is when plain, else quoted
+        inline std::string shell_word(std::string_view s) noexcept {
+            return plain_word(s) ? std::string(s) : completion_quote(s);
+        }
+
+        // A word for fish's single quotes, where \\ and \' are escapes: a
+        // backslash doubled, a quote after one (audit io-rest 8: a help
+        // ending in "C:\" turned the closing quote into \' and the rest of
+        // the script into the string)
+        SGCL_API std::string fish_quote(std::string_view s) noexcept;
+
+        // A word for PowerShell's single quotes: its tokenizer takes the
+        // typographic single quotes U+2018, U+2019, U+201A and U+201B for
+        // ' too, so each of them is doubled as ' is (audit io-rest 8: a
+        // help with "don’t" ended the string and ran the rest as code)
+        SGCL_API std::string powershell_quote(std::string_view s) noexcept;
+
+        // The first line of a help, its tabs and quotes plain, for a
+        // description next to a completion
+        SGCL_API std::string completion_help(std::string_view help) noexcept;
+
+        // A name fit for a shell function: the program's name with every
+        // byte but a letter, a digit and _ made _
+        SGCL_API std::string completion_function(std::string_view program) noexcept;
+
+        // Every description under the program's with its path of commands
+        // (" serve", " serve run"), the program's first
+        SGCL_API void completion_paths(const CommandInfo& c, const std::string& path, std::vector<pair<std::string, const CommandInfo*>>& out) noexcept;
+
+        SGCL_API std::string flag_words(const CommandInfo& c) noexcept;
+
+        SGCL_API std::string command_words(const CommandInfo& c) noexcept;
+
+        // bash: the words before the cursor walked to the command they are
+        // in (a value of a flag skipped), then its flags after a -, a file
+        // after a flag that takes a value, else its commands (and files
+        // where it takes positional arguments)
+        SGCL_API std::string bash_completion(const CommandInfo& root, std::string_view program) noexcept;
+
+        // zsh's: the same walk over $words, the candidates with their help
+        // by _describe, files by _files
+        SGCL_API std::string zsh_completion(const CommandInfo& root, std::string_view program) noexcept;
+
+        // fish's: a complete line per flag and per command, under the
+        // condition of the commands seen before it; -o, fish's single-dash
+        // long option, as Go writes a flag
+        SGCL_API std::string fish_completion(const CommandInfo& root, std::string_view program) noexcept;
+
+        // PowerShell's: Register-ArgumentCompleter -Native, the words of
+        // the command walked as bash's are, the candidates that begin with
+        // the word as CompletionResult
+        SGCL_API std::string powershell_completion(const CommandInfo& root, std::string_view program) noexcept;
+
+        // roff of man(7): a text line escaped (a backslash as \e, a line
+        // that begins with . or ' as \&)
+        SGCL_API std::string roff(std::string_view t) noexcept;
+
+        SGCL_API std::string upper(std::string_view t) noexcept;
+
+        SGCL_API void man_flags(std::string& s, const CommandInfo& c) noexcept;
+
+        // man(7): NAME, SYNOPSIS, DESCRIPTION, OPTIONS, the positional
+        // arguments, COMMANDS with a section of each command's flags
+        SGCL_API std::string man_page(const CommandInfo& root, std::string_view program, std::string_view date) noexcept;
+
+        // Markdown: a cell's | and new lines made safe
+        SGCL_API std::string md_cell(std::string_view t) noexcept;
+
+        SGCL_API void md_section(std::string& s, const CommandInfo& c, const std::string& title, int level) noexcept;
+
+        SGCL_API std::string markdown_page(const CommandInfo& root, std::string_view program) noexcept;
+    }
+
     // What a flag may have beyond its name, its variable and its help
     struct flag_options {
         string short_name;        // a second name, one letter by convention: "p" beside "port" (-p 80, --p=80)
@@ -329,18 +443,9 @@ namespace sgcl::io {
         }
 
         // The flags given at once: io::flags({{"port", port, "the port"}, ...})
-        flags(std::initializer_list<flag> list) {
-            for (const flag& f : list) {
-                add(f);
-            }
-        }
+        SGCL_API flags(std::initializer_list<flag> list);
 
-        flags(const string& description, std::initializer_list<flag> list)
-        : _description(description) {
-            for (const flag& f : list) {
-                add(f);
-            }
-        }
+        SGCL_API flags(const string& description, std::initializer_list<flag> list);
 
         // A flag tied to a variable: bool, an integer, a floating-point
         // number, string, duration, or a type with T::parse(const
@@ -386,22 +491,9 @@ namespace sgcl::io {
         // its own (its flags, its positional list, its own commands), held
         // by address as the variables are; command.chosen() tells it was.
         // Its description is its line in the usage. A name that is empty or
-        // begins with - , or one added twice, is std::invalid_argument
-        void add_command(const string& name, flags& command) {
-            std::string_view n = name.view();
-            if (n.empty() || n[0] == '-') {
-                throw std::invalid_argument("sgcl::io::flags: a command's name may be neither empty nor begin with -: " + std::string(n));
-            }
-            if (_find_command(n)) {
-                throw std::invalid_argument("sgcl::io::flags: command redefined: " + std::string(n));
-            }
-            tracked_ptr<detail::CommandNode> node = make_tracked<detail::CommandNode>();
-            node->prev = _commands;
-            node->name = name;
-            node->set = &command;
-            _commands = node;
-            command._path = string(std::string(_path.view()) + " " + std::string(n));
-        }
+        // begins with - , holds anything but letters, digits and _ - . / +
+        // of ASCII, or is added twice, is std::invalid_argument
+        SGCL_API void add_command(const string& name, flags& command);
 
         // Whether the last parse of the description this one was added to
         // chose it (a -h of it included); false for a description parsed on
@@ -415,268 +507,82 @@ namespace sgcl::io {
         // the flags do not take prints Go's message and the usage there and
         // ends it with 2 (flag.ExitOnError). A command's -h and errors print
         // the command's usage
-        void parse(int argc, char** argv) const {
-            std::vector<std::string_view> args;
-            for (int i = 1; i < argc; ++i) {
-                args.push_back(argv[i]);
-            }
-            std::string program = argc > 0 && argv[0] ? argv[0] : "program";
-            auto r = _parse(args);
-            if (r.what == detail::FlagOutcome::kind::ok) {
-                return;
-            }
-            std::string text;
-            if (r.what == detail::FlagOutcome::kind::failed) {
-                text = r.message + "\n";
-            }
-            text += (r.who ? r.who : this)->_usage(program);
-            (void)io::stderr.write(string(text));
-            io::exit(r.what == detail::FlagOutcome::kind::help ? 0 : 2);
-        }
+        SGCL_API void parse(int argc, char** argv) const;
 
         // The same with the arguments given (without the program's name),
         // nothing printed and the process left running: io::errc::
         // help_requested for -h, io::errc::invalid_argument with Go's
         // message as the error's path for a command line refused
-        expected<void, error> parse(const vector<string>& args) const {
-            std::vector<std::string_view> list;
-            for (auto& a : args) {
-                list.push_back(a.view());
-            }
-            auto r = _parse(list);
-            if (r.what == detail::FlagOutcome::kind::help) {
-                return unexpected(error(errc::help_requested, "flag"));
-            }
-            if (r.what == detail::FlagOutcome::kind::failed) {
-                return unexpected(error(errc::invalid_argument, "flag", string(r.message)));
-            }
-            return {};
-        }
+        SGCL_API expected<void, error> parse(const vector<string>& args) const;
 
         // The usage parse prints: "Usage of <program>:" ("Usage of
         // <program> <command>:" for a command), the description, then the
         // flags as Go's PrintDefaults writes them, the positional arguments
         // and the commands last
-        SGCL_INLINE_HOT string usage() const noexcept {
-            auto a = io::args();
-            return string(_usage(a.empty() ? std::string("program") : std::string(a[0].data(), a[0].size())));
+        SGCL_API string usage() const noexcept;
+
+        // A completion script for a shell, of the flags, the positional
+        // arguments and the commands (cobra's, clap_complete's): bash's and
+        // zsh's walk the words before the cursor to the command they are in
+        // and offer its flags after a -, a file after a flag that takes a
+        // value, its commands (and files where it takes arguments) else;
+        // fish's and PowerShell's the same in their terms. Static: nothing
+        // in it calls the program. The program's name is the base name of
+        // argv[0] when not given
+        SGCL_API string completion_script(completion_shell shell, string_view program = {}) const noexcept;
+
+        // The manual page of the program, man(7) of section 1: NAME,
+        // SYNOPSIS, DESCRIPTION, OPTIONS, ARGUMENTS, COMMANDS with a
+        // section of each command's flags; `date` in its title line when
+        // given
+        string man_page(string_view program = {}, string_view date = {}) const noexcept {
+            return string(detail::man_page(_info(), _program_name(program), date));
+        }
+
+        // The same as Markdown: a section per command, a table of its flags
+        string markdown(string_view program = {}) const noexcept {
+            return string(detail::markdown_page(_info(), _program_name(program)));
         }
 
     private:
-        static void _check_name(std::string_view n) {
-            if (n.empty() || n[0] == '-' || n.find('=') != std::string_view::npos) {
-                throw std::invalid_argument("sgcl::io::flags: a flag's name may be neither empty nor begin with - nor hold =: " + std::string(n));
-            }
-        }
+        SGCL_API static std::string _program_name(std::string_view program) noexcept;
 
-        void _link(const string& name, const string& help, const flag_options& options, tracked_ptr<detail::FlagNode> node) {
-            _check_name(name.view());
-            if (_find(name.view())) {
-                throw std::invalid_argument("sgcl::io::flags: flag redefined: " + std::string(name.view()));
-            }
-            if (!options.short_name.empty()) {
-                _check_name(options.short_name.view());
-                if (_find(options.short_name.view()) || options.short_name == name) {
-                    throw std::invalid_argument("sgcl::io::flags: flag redefined: " + std::string(options.short_name.view()));
-                }
-            }
-            node->prev = _last;
-            node->name = name;
-            node->help = help;
-            node->short_name = options.short_name;
-            node->env = options.env;
-            node->required = options.required;
-            _last = node;
-        }
+        // What the scripts and pages say of this description and its
+        // commands, sorted by name
+        SGCL_API detail::CommandInfo _info() const noexcept;
 
-        SGCL_INLINE_HOT void _positional(const string& name, vector<string>& target, const string& help) noexcept {
-            _pos_name = name;
-            _pos_help = help;
-            _pos_target = &target;
-        }
+        SGCL_API static void _check_name(std::string_view n);
 
-        const detail::FlagNode* _find(std::string_view name) const noexcept {
-            for (auto n = _last; n; n = n->prev) {
-                if (n->name.view() == name || (!n->short_name.empty() && n->short_name.view() == name)) {
-                    return n.get();
-                }
-            }
-            return nullptr;
-        }
+        SGCL_API void _link(const string& name, const string& help, const flag_options& options, tracked_ptr<detail::FlagNode> node);
 
-        const detail::CommandNode* _find_command(std::string_view name) const noexcept {
-            for (auto c = _commands; c; c = c->prev) {
-                if (c->name.view() == name) {
-                    return c.get();
-                }
-            }
-            return nullptr;
-        }
+        SGCL_API void _positional(const string& name, vector<string>& target, const string& help) noexcept;
+
+        SGCL_API const detail::FlagNode* _find(std::string_view name) const noexcept;
+
+        SGCL_API const detail::CommandNode* _find_command(std::string_view name) const noexcept;
 
         // Combined one-letter bools: -vx is -v -x when no flag is called
         // vx and every letter is a one-letter bool (a token Go refuses)
-        bool _combined(std::string_view letters) const noexcept {
-            if (letters.size() < 2) {
-                return false;
-            }
-            for (char c : letters) {
-                const detail::FlagNode* f = _find(std::string_view(&c, 1));
-                if (!f || !f->boolean) {
-                    return false;
-                }
-            }
-            return true;
-        }
+        SGCL_API bool _combined(std::string_view letters) const noexcept;
 
         // Go's FlagSet.Parse with parseOne, the arguments after the flags
         // into the positional list or to the command they name; the
-        // environment read first, the required flags checked last
-        detail::FlagOutcome _parse(const std::vector<std::string_view>& args) const {
-            using kind = detail::FlagOutcome::kind;
-            auto fail = [this](std::string m) { return detail::FlagOutcome{kind::failed, std::move(m), this}; };
-            std::vector<const detail::FlagNode*> given;   // by the environment or the command line
-            auto was_given = [&given](const detail::FlagNode* f) {
-                return std::find(given.begin(), given.end(), f) != given.end();
-            };
-            // a list's first value of the parse replaces its default
-            auto set = [&](const detail::FlagNode* f, std::string_view value) {
-                if (f->list && !was_given(f)) {
-                    f->clear(f->target);
-                }
-                if (!was_given(f)) {
-                    given.push_back(f);
-                }
-                return f->set(f->target, value);
-            };
-            for (auto n = _last; n; n = n->prev) {
-                if (n->env.empty()) {
-                    continue;
-                }
-                const char* v = ::getenv(n->env.c_str());
-                if (!v || !*v) {
-                    continue;
-                }
-                std::string_view text(v);
-                std::vector<std::string_view> values;
-                if (n->list) {
-                    for (size_t at = 0;;) {
-                        size_t comma = text.find(',', at);
-                        values.push_back(text.substr(at, comma == std::string_view::npos ? std::string_view::npos : comma - at));
-                        if (comma == std::string_view::npos) {
-                            break;
-                        }
-                        at = comma + 1;
-                    }
-                } else {
-                    values.push_back(text);
-                }
-                for (auto value : values) {
-                    if (auto why = set(n.get(), value); !why.empty()) {
-                        std::string m = "invalid value ";
-                        detail::go_quote(m, value);
-                        return fail(m + " for $" + std::string(n->env.view()) + " (flag -" + std::string(n->name.view()) + "): " + why);
-                    }
-                }
-            }
-            size_t i = 0;
-            while (i < args.size()) {
-                std::string_view s = args[i];
-                if (s.size() < 2 || s[0] != '-') {
-                    break;
-                }
-                size_t minuses = 1;
-                if (s[1] == '-') {
-                    minuses = 2;
-                    if (s.size() == 2) {
-                        ++i;
-                        break;
-                    }
-                }
-                std::string_view name = s.substr(minuses);
-                if (name.empty() || name[0] == '-' || name[0] == '=') {
-                    return fail("bad flag syntax: " + std::string(s));
-                }
-                ++i;
-                bool has_value = false;
-                std::string_view value;
-                for (size_t k = 1; k < name.size(); ++k) {
-                    if (name[k] == '=') {
-                        value = name.substr(k + 1);
-                        has_value = true;
-                        name = name.substr(0, k);
-                        break;
-                    }
-                }
-                const detail::FlagNode* f = _find(name);
-                if (!f) {
-                    if (name == "help" || name == "h") {
-                        return detail::FlagOutcome{kind::help, {}, this};
-                    }
-                    if (!has_value && _combined(name)) {
-                        for (char c : name) {
-                            (void)set(_find(std::string_view(&c, 1)), "true");
-                        }
-                        continue;
-                    }
-                    return fail("flag provided but not defined: -" + std::string(name));
-                }
-                if (f->boolean) {
-                    if (has_value) {
-                        if (auto why = set(f, value); !why.empty()) {
-                            std::string m = "invalid boolean value ";
-                            detail::go_quote(m, value);
-                            return fail(m + " for -" + std::string(name) + ": " + why);
-                        }
-                    } else {
-                        (void)set(f, "true");
-                    }
-                    continue;
-                }
-                if (!has_value && i < args.size()) {
-                    has_value = true;
-                    value = args[i++];
-                }
-                if (!has_value) {
-                    return fail("flag needs an argument: -" + std::string(name));
-                }
-                if (auto why = set(f, value); !why.empty()) {
-                    std::string m = "invalid value ";
-                    detail::go_quote(m, value);
-                    return fail(m + " for flag -" + std::string(name) + ": " + why);
-                }
-            }
-            for (auto n = _last; n; n = n->prev) {
-                if (n->required && !was_given(n.get())) {
-                    return fail("flag is required: -" + std::string(n->name.view()));
-                }
-            }
-            for (auto c = _commands; c; c = c->prev) {
-                c->set->_chosen = false;
-            }
-            if (_commands && i < args.size()) {
-                if (const detail::CommandNode* c = _find_command(args[i])) {
-                    c->set->_chosen = true;
-                    std::vector<std::string_view> rest(args.begin() + ptrdiff_t(i) + 1, args.end());
-                    auto r = c->set->_parse(rest);
-                    if (!r.who) {
-                        r.who = c->set;
-                    }
-                    return r;
-                }
-                if (!_pos_target) {
-                    return fail("unknown command: " + std::string(args[i]));
-                }
-            }
-            if (_pos_target) {
-                _pos_target->clear();
-                for (; i < args.size(); ++i) {
-                    _pos_target->push_back(string(args[i]));
-                }
-            } else if (i < args.size()) {
-                return fail("unexpected argument: " + std::string(args[i]));
-            }
-            return {};
-        }
+        // environment applied after the command line, to the flags it did
+        // not give, and the required flags checked last.
+        //
+        // The command line wins over the environment for a list as for a
+        // value: the environment's values are read only for a flag the
+        // command line left out (before, they were the list's first values
+        // and the command line's were added to them: APP_TAG=a,b with
+        // -tag c gave [a b c]), and a value of the environment that does
+        // not parse fails only when it would be used (PORT=abc failed
+        // -port 80; audit io-rest 3). After "--" every argument is a
+        // positional one, a command's name too; a command's -h is its own
+        // help whatever the parent requires, the parent's required flags
+        // checked after the command parsed; chosen() of the commands
+        // cleared first, so that a parse that fails leaves none chosen
+        // (audit io-rest 7)
+        SGCL_API detail::FlagOutcome _parse(const std::vector<std::string_view>& args) const;
 
         // "Usage of <program>:", the description, Go's PrintDefaults (the
         // flags by name; "  -name type", the help on the same line after a
@@ -685,97 +591,7 @@ namespace sgcl::io {
         // unless it is the type's zero, a string's quoted), the positional;
         // beyond Go: "-s, -name" for a second name, "type..." for a list,
         // "[$VAR]" and "(required)" after the help, the commands last
-        std::string _usage(const std::string& program) const noexcept {
-            std::string out = "Usage of " + program + std::string(_path.view()) + ":\n";
-            if (!_description.empty()) {
-                out.append(_description.data(), _description.size());
-                out += '\n';
-            }
-            std::vector<const detail::FlagNode*> all;
-            for (auto n = _last; n; n = n->prev) {
-                all.push_back(n.get());
-            }
-            std::sort(all.begin(), all.end(), [](auto a, auto b) { return a->name.view() < b->name.view(); });
-            for (auto f : all) {
-                std::string line = "  -";
-                if (!f->short_name.empty()) {
-                    line.append(f->short_name.data(), f->short_name.size());
-                    line += ", -";
-                }
-                line.append(f->name.data(), f->name.size());
-                std::string help(f->help.data(), f->help.size());
-                std::string type(f->type_name.data(), f->type_name.size());
-                if (auto open = help.find('`'); open != std::string::npos) {   // UnquoteUsage
-                    if (auto close = help.find('`', open + 1); close != std::string::npos) {
-                        type = help.substr(open + 1, close - open - 1);
-                        help = help.substr(0, open) + type + help.substr(close + 1);
-                    }
-                }
-                if (!type.empty()) {
-                    line += ' ';
-                    line += type;
-                    if (f->list) {
-                        line += "...";
-                    }
-                }
-                line += line.size() <= 4 ? "\t" : "\n    \t";
-                for (char c : help) {
-                    line += c;
-                    if (c == '\n') {
-                        line += "    \t";
-                    }
-                }
-                if (f->default_text.view() != f->zero_text.view()) {
-                    if (f->quoted) {
-                        line += " (default ";
-                        detail::go_quote(line, f->default_text.view());
-                        line += ')';
-                    } else {
-                        line += " (default ";
-                        line.append(f->default_text.data(), f->default_text.size());
-                        line += ')';
-                    }
-                }
-                if (!f->env.empty()) {
-                    line += " [$";
-                    line.append(f->env.data(), f->env.size());
-                    line += ']';
-                }
-                if (f->required) {
-                    line += " (required)";
-                }
-                out += line;
-                out += '\n';
-            }
-            if (_pos_target) {
-                out += "  ";
-                out.append(_pos_name.data(), _pos_name.size());
-                out += "...\n    \t";
-                out.append(_pos_help.data(), _pos_help.size());
-                out += '\n';
-            }
-            if (_commands) {
-                std::vector<const detail::CommandNode*> commands;
-                for (auto c = _commands; c; c = c->prev) {
-                    commands.push_back(c.get());
-                }
-                std::sort(commands.begin(), commands.end(), [](auto a, auto b) { return a->name.view() < b->name.view(); });
-                out += "Commands:\n";
-                for (auto c : commands) {
-                    out += "  ";
-                    out.append(c->name.data(), c->name.size());
-                    out += "\n    \t";
-                    for (char ch : c->set->_description.view()) {
-                        out += ch;
-                        if (ch == '\n') {
-                            out += "    \t";
-                        }
-                    }
-                    out += '\n';
-                }
-            }
-            return out;
-        }
+        SGCL_API std::string _usage(const std::string& program) const noexcept;
 
         string _description;
         tracked_ptr<detail::FlagNode> _last;
@@ -791,8 +607,5 @@ namespace sgcl::io {
     // given, as flags::parse(argc, argv) reads it (the usage and 0 after
     // -h, Go's message, the usage and 2 for a command line refused):
     //   io::parse_flags(argc, argv, {{"port", port, "the port"}, {"v", verbose, "verbose"}});
-    inline void parse_flags(int argc, char** argv, std::initializer_list<flag> list, const string& description = {}) {
-        flags f(description, list);
-        f.parse(argc, argv);
-    }
+    SGCL_API void parse_flags(int argc, char** argv, std::initializer_list<flag> list, const string& description = {});
 }

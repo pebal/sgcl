@@ -3,10 +3,10 @@
 # sgcl::net::interface_by_name
 
 ```cpp
-#include "sgcl/net/interface.h"   // or "sgcl/net.h"
+#include <sgcl/net/interface.h>   // or <sgcl/net.h>
 
 namespace sgcl::net {
-    expected<network_interface, io::error> interface_by_name(const string& name) noexcept;
+    expected<network_interface, io::error> interface_by_name(string_view name) noexcept;
 }
 ```
 
@@ -35,8 +35,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

@@ -6,7 +6,8 @@
 part& add(const part& p);
 ```
 
-A part after the others of a multipart: `p` itself, not a copy.
+A part after the others of a multipart: `p` itself, not a copy. A part may stand in several places; one that is this
+part or holds it at any depth is refused, since the tree would hold itself.
 
 ## Parameters
 
@@ -20,17 +21,18 @@ A part after the others of a multipart: `p` itself, not a copy.
 
 ## Complexity
 
-Constant, amortized.
+Linear in the parts inside `p` (each counted once, however many places it stands in); constant, amortized, for a `p`
+without parts.
 
 ## Exceptions
 
-None.
+`invalid_argument` when `p` is this part or holds it; the part is left unchanged.
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -3,10 +3,13 @@
 # sgcl::crypto::chacha20
 
 ```cpp
-#include "sgcl/crypto/chacha20.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/chacha20.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto {
-    class chacha20;
+    class chacha20 {
+    public:
+        using families = sgcl::families<family::stream_cipher>;
+    };
 }
 ```
 
@@ -36,7 +39,9 @@ other means and for tests.
 - **The state lives in the object.** The key, the counter and the unused keystream of a block begun are in the
   object's own memory, and zeroed by the destructor and by a move out of it. Move-only, and a copy is
   [clone](clone.md), which goes on from the same place. As with every key object: on the stack or in a
-  `unique_ptr`, not in a managed object, where it would stay in memory until the collector's cycle.
+  `unique_ptr`, not in a managed object, where it would stay in memory until the collector's cycle. On arm64 a
+  call over 256 bytes may leave the last round's words of some blocks on the thread's stack until the stack is
+  overwritten: part of the keystream and, with known plaintext, two of the key's eight words.
 - **A key from data is a value, a key in the program a contract**: [from_key](from_key.md) gives
   `errc::invalid_key` for a key of the wrong length, which may come with data; a nonce of the wrong length is
   still `invalid_argument`, thrown, since the nonce is the program's to make (the same split as
@@ -45,6 +50,18 @@ other means and for tests.
 - **Constant time on every machine**: nothing but additions, XORs and rotations of values. On arm64 eight blocks
   go at once in NEON registers and a ninth in general registers; on x86-64 four blocks in SSE2 registers, eight in
   AVX2 ones where the processor has them; elsewhere, and under `SGCL_CRYPTO_PORTABLE`, a block at a time in C++.
+
+## How it works
+
+`xor_key_stream` allocates nothing. It first spends what is left of a block begun, then XORs whole blocks from the
+input into the output, and makes a last block begun into the object, whose unused rest the next call spends. On
+arm64 a step is nine blocks (576 bytes): eight in NEON registers, four "vertically" in each of two groups
+(register *i* holding word *i* of the four), and a ninth in general registers in the same loop, so that the integer
+units work while the vector units are full; then a step of eight. A tail of more than four blocks goes through two
+groups on a zeroed copy, one of three or four through one group whose stores stop at the end, one or two blocks in
+general registers. The initial state is added after the rounds by reading it from the object again, so that no copy
+of the key's words is kept across the rounds. On an Apple M2 Ultra an object made and a call cost about 0.10 µs at
+64 bytes and 0.18 µs at 256 bytes, and a call about 0.38 ns a byte from 16 KiB.
 
 ## Member objects
 
@@ -75,9 +92,9 @@ other means and for tests.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -91,7 +108,7 @@ int main() {
     crypto::chacha20 cipher(key, nonce);
     cipher.seek(1);
     vector<byte> data(text.size());
-    cipher.xor_key_stream(data, text);
+    cipher.xor_key_stream(data, text.as_span());
     println("{}", encoding::hex::encode(data));
 
     cipher.seek(1);  // back, to decrypt
@@ -112,4 +129,5 @@ Ladies and Gentlemen of the class of '99
 - [chacha20_poly1305](../chacha20_poly1305/README.md): the cipher with its authenticator;
   [xchacha20_poly1305](../xchacha20_poly1305/README.md), with a nonce of 24 bytes
 - [aes_ctr](../aes_ctr/README.md): the other stream cipher
+- [family::stream_cipher](../family/stream_cipher.md): the stream ciphers, and a function over any of them
 - [The module](../README.md)

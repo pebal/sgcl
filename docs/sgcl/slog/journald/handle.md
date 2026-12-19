@@ -6,8 +6,10 @@
 void handle(const record& r) const;
 ```
 
-Sends the record as one entry of the journal: its fields in one datagram, from the calling thread. What a
-[logger](../logger/README.md) calls for every record at its level.
+Sends the record as one entry of the journal: its fields in one datagram, from the calling thread. A field's value is
+read with the list the record carries: a container or a document in it with a key on the logger's
+[options](../options.md)`::redact` is written with `[REDACTED]` under it. What a [logger](../logger/README.md) calls
+for every record at its level. After [close](close.md) the record is not sent: it is counted in [dropped](dropped.md).
 
 ## Parameters
 
@@ -30,8 +32,8 @@ None: a send that fails is counted in [dropped](dropped.md).
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/slog.h"
+#include <sgcl/io.h>
+#include <sgcl/slog.h>
 
 using namespace sgcl;
 

@@ -3,7 +3,7 @@
 # sgcl::io::buffered_reader::set_max_line
 
 ```cpp
-void set_max_line(size_t n) const noexcept;
+void set_max_line(size_t n) const;
 ```
 
 Sets the longest line [read_line](read_line.md), [read_until](read_until.md) and [lines](lines.md) accept, in bytes:
@@ -29,7 +29,7 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Notes
 
@@ -40,8 +40,8 @@ the end of the stream. A read of the stream that fails on the way is the error r
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

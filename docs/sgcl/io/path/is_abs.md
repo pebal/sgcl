@@ -3,7 +3,7 @@
 # sgcl::io::path::is_abs
 
 ```cpp
-bool is_abs(const string& p) noexcept;
+bool is_abs(string_view p) noexcept;
 ```
 
 Checks whether the path is absolute, Go's `filepath.IsAbs`: on POSIX, whether it begins with the separator.
@@ -29,7 +29,7 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

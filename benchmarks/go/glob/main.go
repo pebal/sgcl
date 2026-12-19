@@ -6,6 +6,7 @@ package main
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -59,7 +60,7 @@ func tree() string {
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: glob <globmatch|globwalk> [n]")
+		fmt.Fprintln(os.Stderr, "usage: glob <globmatch|globwalk|walkdir> [n]")
 		os.Exit(2)
 	}
 	what := os.Args[1]
@@ -94,6 +95,31 @@ func main() {
 		for i := int64(0); i < n; i++ {
 			m, err := filepath.Glob(filepath.Join(root, "*/*/*.txt"))
 			if err == nil && len(m) == 4000 {
+				ok++
+			}
+		}
+		report(what, time.Since(t0).Seconds(), n)
+		os.RemoveAll(root)
+		if ok != n {
+			os.Exit(1)
+		}
+	case "walkdir":
+		// every entry under the root counted, the root itself not (SGCL: io walkdir, 6420)
+		if n == 0 {
+			n = 200
+		}
+		root := tree()
+		ok := int64(0)
+		t0 := time.Now()
+		for i := int64(0); i < n; i++ {
+			entries := 0
+			err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+				if path != root {
+					entries++
+				}
+				return nil
+			})
+			if err == nil && entries == 20+400+6000 {
 				ok++
 			}
 		}

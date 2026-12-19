@@ -3,9 +3,8 @@
 # sgcl::encoding::email::embed
 
 ```cpp
-expected<string, io::error> embed(const string& path);                 // (1)
-string embed(const string& filename, const slice<const byte>& data,    // (2)
-             const string& content_type = string());
+expected<string, io::error> embed(string_view path);                                         // (1)
+string embed(string_view filename, span<const byte> data, string_view content_type = {});    // (2)
 ```
 
 A part the HTML shows by its Content-ID, `<img src="cid:...">`: Content-Disposition inline, a Content-ID of random
@@ -33,19 +32,21 @@ Linear in the size of the content.
 
 ## Exceptions
 
-None.
+- (1) None.
+- (2) `invalid_argument` for a `content_type` holding a control character — any C0 control but tab, CR and LF among
+  them, and DEL: the type is written as it is into the part's head. The message is then unchanged.
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 
 int main() {
-    encoding::email m("a@example.com", "b@example.com", "Logo", "text");
+    encoding::email m("a@example.com", {"b@example.com"}, "Logo", "text");
     vector<byte> png(16, byte(0x89));
     string cid = m.embed("logo.png", png);
     m.set_html(string::concat("<img src=\"cid:", cid, "\">"));

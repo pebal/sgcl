@@ -30,10 +30,10 @@ None.
 A ticket comes with the server's first write: the cache has it once the client has read.
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
-#include "sgcl/net/tls.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
+#include <sgcl/net/tls.h>
 
 using namespace sgcl;
 
@@ -49,15 +49,15 @@ int main() {
     cfg.roots = crypto::x509::certificate_pool::from_pem(
         io::read_text("tests/net/tls_testdata/ca.pem"));
     cfg.session_cache = sessions;
-    auto c = net::tls::connect("localhost:" + to_string(incoming.local_endpoint().port()), cfg);
+    auto c = net::tls::connect(incoming.local_endpoint().to_string(), cfg);
     net::connection served = incoming.accept().value();
     println("{}", sessions.size());
     served.write("hello\n");
     c->read_line();
     println("{}", sessions.size());
-    c->close();
-    served.close();
-    incoming.close();
+    if (auto done = c->close(); !done) println("{}", done.error().message());
+    if (auto done = served.close(); !done) println("{}", done.error().message());
+    if (auto done = incoming.close(); !done) println("{}", done.error().message());
 }
 ```
 

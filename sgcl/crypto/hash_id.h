@@ -5,13 +5,19 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "detail/bytes.h"
-#include "sha1.h"
-#include "sha256.h"
-#include "sha3.h"
-#include "sha512.h"
-#include "../core/aliases.h"
-#include "../core/vector.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/async/coroutine.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/core/string.h>
+#include <sgcl/crypto/sha1.h>
+#include <sgcl/crypto/sha256.h>
+#include <sgcl/crypto/sha3.h>
+#include <sgcl/crypto/sha512.h>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/vector.h>
+#include <sgcl/io/error.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -23,7 +29,7 @@
 // chosen. RSA-PSS, OAEP and ECDSA over a digest the data names take one;
 // where the digest is known in the code, its type is simpler and costs
 // nothing (sha256::of, hmac<sha256>).
-namespace sgcl::crypto {
+namespace sgcl::inline v1::crypto {
     enum class hash_id : uint8_t {
         sha1 = 1,
         sha224,
@@ -73,14 +79,7 @@ namespace sgcl::crypto {
     // The digest of data (bytes or text, which a slice of bytes takes both)
     // by the algorithm id names: sha256::of(data) when id is
     // hash_id::sha256, as a vector of digest_size(id) bytes
-    SGCL_INLINE_HOT vector<byte> digest(hash_id id, const slice<const byte>& data) {
-        return detail::visit_hash(id, [&](auto t) {
-            typename decltype(t)::type h;
-            h.update(data);
-            auto d = h.value();
-            return vector<byte>(d.begin(), d.end());
-        });
-    }
+    SGCL_API vector<byte> digest(hash_id id, span<const byte> data);
 
     namespace detail {
         // H::async_of_file's digest as the bytes digest_file gives
@@ -93,12 +92,7 @@ namespace sgcl::crypto {
             co_return vector<byte>(d->begin(), d->end());
         }
 
-        inline async::task<expected<vector<byte>, io::error>> co_digest_file(hash_id id, string path) noexcept {
-            // inside the task: an unknown id throws out of its co_await, not out of a noexcept call
-            co_return co_await visit_hash(id, [&](auto t) {
-                return co_digest_file<typename decltype(t)::type>(path);
-            });
-        }
+        SGCL_API async::task<expected<vector<byte>, io::error>> co_digest_file(hash_id id, string path) noexcept;
     }
 
     // The digest of the whole file at path by the algorithm id names, what
@@ -107,17 +101,7 @@ namespace sgcl::crypto {
     // in memory — as a vector of digest_size(id) bytes, or the error of the
     // open or of a read.
     // `digest_file(...)` on this thread, `co_await async_digest_file(...)` in a task
-    SGCL_INLINE_HOT expected<vector<byte>, io::error> digest_file(hash_id id, const string& path) {
-        return detail::visit_hash(id, [&](auto t) -> expected<vector<byte>, io::error> {
-            auto d = decltype(t)::type::of_file(path);
-            if (!d) {
-                return io::detail::fail(d);
-            }
-            return vector<byte>(d->begin(), d->end());
-        });
-    }
+    SGCL_API expected<vector<byte>, io::error> digest_file(hash_id id, string_view path);
 
-    SGCL_INLINE_HOT async::task<expected<vector<byte>, io::error>> async_digest_file(hash_id id, const string& path) noexcept {
-        return detail::co_digest_file(id, path);
-    }
+    SGCL_API async::task<expected<vector<byte>, io::error>> async_digest_file(hash_id id, const string& path) noexcept;
 }

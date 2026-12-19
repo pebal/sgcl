@@ -3,14 +3,14 @@
 # sgcl::net::imap::criteria
 
 ```cpp
-#include "sgcl/net/imap/criteria.h"   // or "sgcl/net/imap.h"
+#include <sgcl/net/imap/criteria.h>   // or <sgcl/net/imap.h>
 
 namespace sgcl::net::imap {
     class criteria;
 }
 ```
 
-**Requires [rooted](../../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../../core/box/README.md) outside a stack or a managed object.**
 
 What a [search](../client/search.md) looks for (RFC 9051 §6.4.4): a search key made by a static function, or keys
 combined with `&&` (both), `||` (either) and `!` (not): `net::imap::criteria::unseen() &&
@@ -23,7 +23,8 @@ the default is every message. [count](../client/count.md), [sort](../client/sort
 
 - **Strings** are written as the connection allows: quoted, or as a literal, with CHARSET UTF-8 for 8-bit text to a
   server without UTF-8 of its own. A NUL cannot be searched for and is left out. The server matches them as
-  substrings without regard to case.
+  substrings without regard to case. A function's text is a [string_view](../../../core/aliases.md), which every text
+  converts to, copied into the keys' text, so a literal or a `std::string` is not made a `string` at the call.
 - **Dates** are days of the calendar ([time::date](../../../time/date/README.md)): RFC 9051 compares dates without
   their times and zones.
 - **Combinations.** `a && b` is the keys one after the other; `a || b` is OR of the two, `!a` NOT, each of a
@@ -84,8 +85,8 @@ the default is every message. [count](../client/count.md), [sort](../client/sort
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/imap.h"
+#include <sgcl/io.h>
+#include <sgcl/net/imap.h>
 
 using namespace sgcl;
 

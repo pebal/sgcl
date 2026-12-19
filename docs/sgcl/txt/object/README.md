@@ -3,14 +3,14 @@
 # sgcl::txt::object
 
 ```cpp
-#include "sgcl/txt/stencil.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/stencil.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     class object : public value;
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 A mapping of names to [values](../value/README.md) written as data: `txt::object{{"name", "Ada"}, {"admin", true}}`. It is a
 `value` and adds nothing to its data — no member, nothing virtual — so it is a value wherever one is wanted. A
@@ -36,8 +36,8 @@ the mapping with `range`, `.` a row of `key` and `value`; `format` writes it in 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

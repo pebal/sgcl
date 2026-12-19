@@ -13,13 +13,14 @@
 //   - it is done only for an answer RFC 1928 allows: VER 5 and a method it
 //     offered, RFC 1929's status 0 after username/password, VER 5 and REP 0,
 //     an ATYP of 1, 3 or 4 with its address's length; what it sends after
-//     the method is the request (or the authentication, then the request);
+//     the method is the request (or the authentication, then the request),
+//     and once sent() nothing is left to send;
 //   - a failure has an error, one of the codes the module documents;
 //   - a target encoded is a CONNECT whose fields read back to the target's
 //     host and port.
 // Built with libFuzzer (tests/fuzz/run.sh tests/net/fuzz/socks5_fuzz.cpp) or
 // replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/net/socks5.h"
+#include <sgcl/net/socks5.h>
 
 #include <cstdint>
 #include <string>
@@ -48,7 +49,6 @@ namespace {
         std::string greeting = h.greeting();
         check(greeting.size() == (with_credentials ? 4u : 3u) && greeting[0] == 5);
         size_t at = 0;
-        std::string out;
         int sent_requests = 0;
         bool sent_auth = false;
         for (;;) {
@@ -57,8 +57,12 @@ namespace {
             if (n - at < want) {
                 return;   // the connection would wait: nothing more to say
             }
-            auto s = h.feed(p + at, want, out);
+            auto s = h.feed(p + at, want);
             at += want;
+            const span<const byte> sent = h.to_send();
+            const std::string out(reinterpret_cast<const char*>(sent.data()), sent.size());
+            h.sent();
+            check(h.to_send().empty());
             if (s == Socks5Handshake::step::failed) {
                 check(documented(h.error()));
                 check(h.want() == 0);

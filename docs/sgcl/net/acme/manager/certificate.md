@@ -7,10 +7,12 @@ expected<tls::identity, io::error> certificate(const string& name) const;       
 async::task<expected<tls::identity, io::error>> async_certificate(string name) const noexcept;    // (2)
 ```
 
-The identity of a name, what each handshake of [tls_config](tls_config.md) gets: the certificate of the name (or of the
-wildcard among the names one label above it), from memory when it holds one that has not expired, else from the cache,
-else from the CA — one order at a time per name, the other callers waiting for it — and its renewal started. A name
-neither the names nor the host policy allow is refused before a request; a failure is kept for its backoff.
+The identity of a name, what each handshake of [tls_config](tls_config.md) gets: the certificate of the name (or of
+the wildcard among the names one label above it), from memory when it holds one that has not expired, else from the
+cache when its certificate's notBefore is at most 5 minutes ahead and it has not expired (one due for renewal served
+while the renewal runs), else from the CA — one order at a time per name, the other callers waiting for it — and its
+renewal started. A name neither the names nor the host policy allow is refused before a request; a failure is kept for
+its backoff.
 
 1. Blocks the calling thread: for a thread of the program, never a worker. What warms the certificates before a
    server starts.
@@ -36,11 +38,18 @@ From memory, a lookup; else a file read, or a whole order.
 - (1) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
 - (2) None.
 
+## Notes
+
+The identity returned is the program's: the manager never closes it, not when a renewal replaces it either; the
+program [closes](../../tls/identity/close.md) it where its work ends, else its key is zeroed when the collector takes
+it. While the manager still serves it (until it is replaced), a close ends the handshakes that choose it. The
+identities the manager serves alone it closes itself when it replaces them ([Rules](README.md#rules)).
+
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/acme.h"
+#include <sgcl/io.h>
+#include <sgcl/net/acme.h>
 
 using namespace sgcl;
 

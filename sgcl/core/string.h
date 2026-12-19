@@ -5,28 +5,47 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "aliases.h"
-#include "expected.h"
-#include "detail/handle_word.h"
-#include "detail/hash_bytes.h"
-#include "detail/string_data.h"
-#include "mixin/text.h"
-#include "slice.h"
-#include "tracked_ptr.h"
+#include <sgcl/core/detail/api.h>   // SGCL_TYPE_VISIBLE
+
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/bytes.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/detail/unicode_tables.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/core/detail/from_range.h>
+#include <sgcl/core/detail/handle_word.h>
+#include <sgcl/core/detail/hash_bytes.h>
+#include <sgcl/core/detail/string_data.h>
+#include <sgcl/core/mixin/text.h>
+#include <sgcl/core/slice.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/core/family.h>
+#include <sgcl/core/unicode.h>
+#include <sgcl/core/unique_ptr.h>
+#include <sgcl/core/utf8.h>
 
 #include <algorithm>
+#include <atomic>
+#include <cassert>
 #include <charconv>
 #include <compare>
+#include <concepts>
+#include <cstddef>
+#include <cstdint>
 #include <functional>
+#include <initializer_list>
 #include <iosfwd>
 #include <iterator>
 #include <ranges>
-#include <stdexcept>
+#include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <type_traits>
+#include <utility>
 
-namespace sgcl {
+namespace sgcl::inline v1 {
     // An immutable string on the managed heap, one word: a pointer to an
     // object holding the length, the characters and a terminator, and the
     // hash once asked for, of exactly that size (detail/string_data.h).
@@ -73,6 +92,14 @@ namespace sgcl {
                 return S(word);
             }
 
+            // The same into a string there is: one store of the word, no
+            // string made and dropped (intern's lookup, which locks an
+            // entry into the string it hands out)
+            template<class S>
+            SGCL_INLINE_HOT static void assign(S& s, const tracked_ptr<const void>& word) noexcept {
+                s._word = word;
+            }
+
             // A string of `n` characters that `fill(CharT* chars)` writes
             // in place, and one of at most `bound` whose fill returns how
             // many it wrote (StringMaker::make_bounded: one object, each
@@ -108,6 +135,14 @@ namespace sgcl {
                 return u;
             }
 
+            // A string of an unfilled object its builder sealed
+            // (StringMaker::seal): the slot released straight into the
+            // string's word, with no word made between (StringBuilder)
+            template<class S>
+            SGCL_INLINE_HOT static S adopt(unique_ptr<void>&& slot) noexcept {
+                return S(SealedSlot(), std::move(slot));
+            }
+
             template<class S>
             SGCL_INLINE_HOT static S finish(Unfilled<S>&& u, size_t used) noexcept {
                 if (!u.bound) {
@@ -140,8 +175,18 @@ namespace sgcl {
         using const_iterator = const CharT*;
         using reverse_iterator = std::reverse_iterator<const_iterator>;
         using const_reverse_iterator = std::reverse_iterator<const_iterator>;
-        using view_type = std::basic_string_view<CharT, Traits>;
+        // The iterator of the kind K begin<K>() walks: iterator for the
+        // default kind, runes::iterator for char32_t on a string of bytes
+        template<class K = CharT>
+        using basic_iterator = detail::TextIterator<K, const CharT>;
+        using view_type = basic_string_view<CharT, Traits>;   // sgcl/core/aliases.h
         using slice_type = slice<const CharT>;   // a piece of this string that holds it
+        // The families (DESIGN 744): a string of char is text (and so bytes)
+        // and a contiguous range of char; the wide strings are contiguous
+        // ranges of their units, no text of the family (UTF-8 is the
+        // library's text), with the provider's read side and operators
+        using families = std::conditional_t<std::is_same_v<CharT, char> && std::is_same_v<Traits, std::char_traits<char>>,
+            sgcl::families<family::text, family::contiguous<char>>, sgcl::families<family::contiguous<CharT>>>;
 
         static constexpr size_type npos = view_type::npos;
 
@@ -157,9 +202,10 @@ namespace sgcl {
         // From an array of characters (a literal): up to its first NUL or
         // its end, whichever comes first — an array filled to the brim has
         // no NUL and is not read past its end. From a pointer (CharT* or
-        // const CharT*, no other pointer converts): up to its NUL. Of the
-        // pair, the array's overload is the better match, so an array
-        // never decays into the pointer's strlen
+        // const CharT*, no other pointer converts): up to its NUL, a null
+        // pointer the empty string. Of the pair, the
+        // array's overload is the better match, so an array never decays
+        // into the pointer's strlen
         template<size_t N>
         SGCL_INLINE_HOT basic_string(const CharT (&s)[N])
         : basic_string(detail::array_text<CharT, Traits>(s)) {
@@ -168,23 +214,51 @@ namespace sgcl {
         template<class P>
         requires std::same_as<P, const CharT*> || std::same_as<P, CharT*>
         SGCL_INLINE_HOT basic_string(P s)
-        : basic_string(view_type(s)) {
+        : basic_string(s ? view_type(s) : view_type()) {
         }
 
         SGCL_INLINE_HOT basic_string(const CharT* s, size_type n)
         : basic_string(view_type(s, n)) {
         }
 
-        SGCL_INLINE_HOT basic_string(view_type s)
+        // From a view: explicit, as std::string's is (DESIGN 985), so the
+        // copy of text that has no owner is spelled at the call, string(sv),
+        // and a view never becomes a string unseen (a hook's zeroed secret
+        // given to a lambda taking const string&); the assignment from a
+        // view stays, as std's
+        SGCL_INLINE_HOT explicit basic_string(view_type s)
         : _word(s.empty() ? Word() : Maker::make(s)) {
         }
 
-        // From any type a string_view is made of (a std::string, a
-        // std::string_view), as std::string does
+        // From a std::basic_string: the characters copied, implicitly (the
+        // one place a std string enters the library's text)
+        template<class A>
+        // rules-lint: ok the one place a std::string enters a string (RULES 4 Types: the constructors of sgcl types)
+        SGCL_INLINE_HOT basic_string(const std::basic_string<CharT, Traits, A>& s)
+        : basic_string(view_type(s)) {
+        }
+
+        // From any other type a string_view is made of (a type of the
+        // program's that converts to a view), as std::string does: explicit;
+        // a text of the family has the constructor below instead
         template<class V>
         requires std::is_convertible_v<const V&, view_type> && (!std::is_convertible_v<const V&, const CharT*>) && (!std::is_same_v<std::remove_cvref_t<V>, basic_string>)
+              && (!detail::IsStdString<std::remove_cvref_t<V>>) && (!detail::TextMember<V>)
         SGCL_INLINE_HOT explicit basic_string(const V& v)
         : basic_string(view_type(v)) {
+        }
+
+        // From any text of the library or of the program (family::text,
+        // DESIGN 744), implicitly: its own string where it has as_string()
+        // (a string: itself, one word; a slice of the whole of a string: the
+        // same object; else what the class builds), else a string of its
+        // slice (the same object for the whole of a string, a copy of a
+        // piece). A string and a text slice have constructors of their own
+        template<class X>
+        requires std::is_same_v<CharT, char> && detail::TextMember<X>
+              && (!std::is_same_v<X, basic_string>) && (!std::is_same_v<X, slice_type>)
+        SGCL_INLINE_HOT basic_string(const X& x) noexcept(noexcept(_text_word(x)))
+        : _word(_text_word(x)) {
         }
 
         SGCL_INLINE_HOT basic_string(size_type n, CharT c)
@@ -206,25 +280,47 @@ namespace sgcl {
         : basic_string(view_type(il.begin(), il.size())) {
         }
 
-        // From a slice: the string's own object when the slice is the
-        // whole of a string (no copy), a new string of the characters
-        // otherwise
-        SGCL_INLINE_HOT explicit basic_string(const slice_type& v)
-        : _word(_whole_string(v) ? Word(static_pointer_cast<const void>(v.owner())) : (v.empty() ? Word() : Maker::make(v.view()))) {
+        // From a range of characters (a view of them, a vector<char>), as
+        // C++23's from_range, its one form (DESIGN 1021, 1025): text is
+        // copied by the constructors above, never through this one. The end
+        // may be a sentinel; a forward range is counted first and written in
+        // place
+        template<detail::CompatibleRange<CharT> R> SGCL_INLINE_HOT basic_string(from_range_t, R&& r) : _word(_range_word(std::ranges::begin(r), std::ranges::end(r))) {}
+
+        // From a slice, implicitly: the string's own object when the slice
+        // is the whole of a string (no copy), a new string of the
+        // characters otherwise (a piece of a string, a slice of anything
+        // else)
+        SGCL_INLINE_HOT basic_string(const slice_type& v)
+        : _word(_whole_string(v) ? Word(v.owner()) : (v.empty() ? Word() : Maker::make(v.as_string_view()))) {
         }
 
-        // From bytes — a slice of bytes, a vector<byte>, an array<byte, N>,
-        // whatever converts to slice<const byte> — as the same bytes taken
+        // From bytes — a member of family::bytes that is not a text (a slice
+        // of bytes, a vector<byte>, an array<byte, N>, a class of the
+        // program), or a span of bytes read for the call: the keep pair of
+        // bytes (RULES 4 "Bytes and elements in") — as the same bytes taken
         // for characters: what a decryption, a decoding or a file read gave
         // back, when it is text. Nothing checks that they are UTF-8
         // (txt::decode with the strict policy does that). Explicit, since
         // bytes are not always text: string text(opened)
         template<class B>
-        requires (sizeof(CharT) == 1) && std::is_convertible_v<const B&, slice<const byte>>
-              && (!std::is_convertible_v<const B&, view_type>) && (!std::is_convertible_v<const B&, const CharT*>)
-              && (!std::is_same_v<std::remove_cvref_t<B>, basic_string>) && (!std::is_same_v<std::remove_cvref_t<B>, slice_type>)
+        requires (sizeof(CharT) == 1) && detail::ListsFamilies<B> && req::declares<B, family::bytes> && (!detail::TextMember<B>)
         SGCL_INLINE_HOT explicit basic_string(const B& bytes)
-        : basic_string(_bytes_view(slice<const byte>(bytes))) {
+        : basic_string(_bytes_view(bytes.as_span())) {
+        }
+
+        // An expected of such an object, passed whole
+        // (string(io::read_file(p))), is taken as its value: copied as the
+        // object is; without a value, bad_expected_access<E> with the error's
+        // message, as string(*e) throws (DESIGN 1079)
+        template<class B, class E>
+        requires (sizeof(CharT) == 1) && detail::ListsFamilies<B> && req::declares<B, family::bytes> && (!detail::TextMember<B>)
+        explicit basic_string(const expected<B, E>& bytes)
+        : basic_string(bytes.value()) {
+        }
+
+        SGCL_INLINE_HOT explicit basic_string(span<const byte> bytes) requires (sizeof(CharT) == 1)
+        : basic_string(_bytes_view(bytes)) {
         }
 
         basic_string(const basic_string&) noexcept = default;
@@ -281,16 +377,30 @@ namespace sgcl {
 
         // The string as a slice that holds the object (slice.h): the
         // whole of it, or the characters [pos, pos + n), shared, nothing
-        // copied
+        // copied; an empty piece has no owner and keeps nothing alive, as
+        // every piece of a string and of a text slice (DESIGN 1025)
         SGCL_INLINE_HOT slice_type as_slice() const noexcept {
-            return slice_type(_word, data(), data() + size());
+            return sgcl::detail::SliceAccess::held(_word, data(), data() + size());
         }
 
         SGCL_INLINE_HOT slice_type as_slice(size_type pos, size_type n = npos) const {
             if (pos > size()) {
                 throw out_of_range("sgcl::basic_string::as_slice");
             }
-            return slice_type(_word, data() + pos, data() + pos + std::min(n, size() - pos));
+            return _part(pos, pos + std::min(n, size() - pos));
+        }
+
+        // The string as a string (family::text's as_string()): itself, the
+        // handle copied, one word, the same object
+        SGCL_INLINE_HOT basic_string as_string() const noexcept {
+            return *this;
+        }
+
+        // The characters as the std view, which lives as long as the string
+        // (family::text's optional as_string_view(), read by mixin::text
+        // instead of a copy)
+        SGCL_INLINE_HOT view_type as_string_view() const noexcept {
+            return view_type(data(), size());
         }
 
         SGCL_INLINE_HOT operator slice_type() const noexcept {
@@ -312,8 +422,30 @@ namespace sgcl {
             return data()[size() - 1];
         }
 
-        SGCL_INLINE_HOT const_iterator begin() const noexcept { return data(); }
-        SGCL_INLINE_HOT const_iterator end() const noexcept { return data() + size(); }
+        // The iterators: the characters, const CharT*. A string of bytes
+        // (char, char8_t: UTF-8) has a second kind, begin<char32_t>(): its
+        // code points decoded as they are walked (runes::iterator,
+        // bidirectional; the same iterator runes() hands out), DESIGN 716
+        template<class K = CharT>
+        requires std::same_as<K, CharT> || (detail::HasRunes<CharT> && std::same_as<K, char32_t>)
+        SGCL_INLINE_HOT basic_iterator<K> begin() const noexcept {
+            if constexpr (std::same_as<K, CharT>) {
+                return data();
+            } else {
+                return detail::TextIteratorOf<K, const CharT>::at(std::string_view(reinterpret_cast<const char*>(data()), size()), 0);
+            }
+        }
+
+        template<class K = CharT>
+        requires std::same_as<K, CharT> || (detail::HasRunes<CharT> && std::same_as<K, char32_t>)
+        SGCL_INLINE_HOT basic_iterator<K> end() const noexcept {
+            if constexpr (std::same_as<K, CharT>) {
+                return data() + size();
+            } else {
+                return detail::TextIteratorOf<K, const CharT>::at(std::string_view(reinterpret_cast<const char*>(data()), size()), size());
+            }
+        }
+
         SGCL_INLINE_HOT const_iterator cbegin() const noexcept { return begin(); }
         SGCL_INLINE_HOT const_iterator cend() const noexcept { return end(); }
         SGCL_INLINE_HOT const_reverse_iterator rbegin() const noexcept { return const_reverse_iterator(end()); }
@@ -321,16 +453,14 @@ namespace sgcl {
         SGCL_INLINE_HOT const_reverse_iterator crbegin() const noexcept { return rbegin(); }
         SGCL_INLINE_HOT const_reverse_iterator crend() const noexcept { return rend(); }
 
-        // A new string of the characters [pos, pos + n): a copy, the
-        // whole string when the range is the whole string
-        SGCL_INLINE_HOT basic_string substr(size_type pos = 0, size_type n = npos) const {
+        // The characters [pos, pos + n), `n` cut to the size: a slice of
+        // this string's object, nothing copied (string(s.substr(...)) for
+        // a string of its own)
+        SGCL_INLINE_HOT slice_type substr(size_type pos = 0, size_type n = npos) const {
             if (pos > size()) {
                 throw out_of_range("sgcl::basic_string::substr");
             }
-            if (pos == 0 && n >= size()) {
-                return *this;
-            }
-            return basic_string(this->view().substr(pos, n));
+            return _part(pos, pos + std::min(n, size() - pos));
         }
 
         // The pieces between the occurrences of `sep`, in order: an empty
@@ -338,41 +468,44 @@ namespace sgcl {
         // whole string when `sep` does not occur; every character on its
         // own for an empty `sep` (a code point a piece, as Go's Split with
         // ""); no piece for an empty string. With `max_parts`, at most that
-        // many, the last holding the rest of the string; 0 is no limit. A range of views into this string (the
-        // class `pieces`, below), computed as it is walked: nothing is
-        // copied, `for (std::string_view piece : s.split(','))` allocates
+        // many, the last holding the rest of the string; 0 is no limit.
+        // The separator is a text (a string, a slice, a literal, a view, a
+        // std::string) or a character. A range of slices of this string
+        // (the class `pieces`, below), computed as it is walked: nothing is
+        // copied, `for (string_slice piece : s.split(','))` allocates
         // nothing, and a container of strings is built from it when the
-        // pieces are to be kept: `vector<string> parts(s.split(','))`.
-        SGCL_INLINE_HOT pieces split(view_type sep, size_type max_parts = 0) const {
+        // pieces are to be kept: `vector<string> parts(from_range, s.split(','))`.
+        // The separator is kept (it lives in the pieces object), so it is
+        // taken as kept text is, `const basic_string&` (RULES 4, Text in;
+        // DESIGN 962, 1025): a string's own object shared, one word; a
+        // slice, a std::string, a text of the family or a pointer made a
+        // string once at the call; a std::string_view only as `string(sv)`
+        SGCL_INLINE_HOT pieces split(const basic_string& sep, size_type max_parts = 0) const noexcept {
             return pieces(*this, sep, max_parts, sep.empty() ? pieces::Characters : pieces::Separator);
+        }
+
+        // An array of characters (a literal): up to its first NUL or its
+        // end, never past it, as every member reads one; kept inline in the
+        // pieces up to 16 bytes, into a string past that, with no string
+        // made at the call
+        template<size_t N>
+        SGCL_INLINE_HOT pieces split(const CharT (&sep)[N], size_type max_parts = 0) const {
+            const view_type v = detail::array_text<CharT, Traits>(sep);
+            return pieces(*this, v, max_parts, v.empty() ? pieces::Characters : pieces::Separator);
         }
 
         SGCL_INLINE_HOT pieces split(CharT sep, size_type max_parts = 0) const noexcept {
             return pieces(*this, sep, max_parts);
         }
 
-        template<size_t N>
-        SGCL_INLINE_HOT pieces split(const CharT (&sep)[N], size_type max_parts = 0) const {
-            return split(detail::array_text<CharT, Traits>(sep), max_parts);
-        }
-
-        template<class P>
-        requires std::same_as<P, const CharT*> || std::same_as<P, CharT*>
-        SGCL_INLINE_HOT pieces split(P sep, size_type max_parts = 0) const {
-            return split(view_type(sep), max_parts);
-        }
-
-        SGCL_INLINE_HOT pieces split(const basic_string& sep, size_type max_parts = 0) const noexcept {
-            return pieces(*this, sep, max_parts, sep.empty() ? pieces::Characters : pieces::Separator);
-        }
-
         // A value that is no code point (a surrogate, past U+10FFFF) occurs
         // nowhere: the whole string is one piece
         SGCL_INLINE_HOT pieces split(char32_t sep, size_type max_parts = 0) const noexcept requires (!std::same_as<CharT, char32_t>) {
-            return utf8::valid(sep) ? split(view_type(_encoded_of(sep)), max_parts) : pieces(*this, basic_string(), 1, pieces::Separator);
+            return utf8::valid(sep) ? pieces(*this, view_type(_encoded_of(sep)), max_parts, pieces::Separator) : pieces(*this, basic_string(), 1, pieces::Separator);
         }
 
         pieces split(int, size_type = 0) const = delete;   // 'ż' is an int: write U'ż'
+        pieces split(std::nullptr_t, size_type = 0) const = delete;   // no text: not a null C string (DESIGN 985)
 
         // The words: the pieces between runs of white space (Unicode's:
         // space, tab, newline and the rest of the C locale's six, and the
@@ -426,18 +559,29 @@ namespace sgcl {
                 } else {
                     total += seps * sep.size();
                 }
-                return _filled(total, [&](CharT* at) {
+                // The second walk writes at most the length the first
+                // counted: a range whose second walk gives longer parts (an
+                // impure views::transform, against the equality the range
+                // promises) is cut at it, never written past the string's
+                // object; shorter, the string is what it gave. A min a
+                // part, no branch
+                return _bounded(total, [&](CharT* at) {
+                    CharT* const begin = at;
+                    CharT* const end = at + total;
                     bool first = true;
                     for (auto&& part : parts) {
                         if (!first) {
-                            detail::copy_bytes(at, sep.data(), sep.size() * sizeof(CharT));
-                            at += sep.size();
+                            const size_t n = std::min(sep.size(), size_t(end - at));
+                            detail::copy_bytes(at, sep.data(), n * sizeof(CharT));
+                            at += n;
                         }
                         view_type v(part);
-                        detail::copy_bytes(at, v.data(), v.size() * sizeof(CharT));
-                        at += v.size();
+                        const size_t n = std::min(v.size(), size_t(end - at));
+                        detail::copy_bytes(at, v.data(), n * sizeof(CharT));
+                        at += n;
                         first = false;
                     }
+                    return size_t(at - begin);
                 });
             } else {
                 // a single pass: gathered, as its length is not known
@@ -482,13 +626,16 @@ namespace sgcl {
         template<std::ranges::input_range R>
         static basic_string join(R&&, int) = delete;   // 'ż' is an int: write U'ż'
 
+        template<std::ranges::input_range R>
+        static basic_string join(R&&, std::nullptr_t) = delete;   // no text: not a null C string (DESIGN 985)
+
         // One string of the pieces in order — strings, slices, views,
         // literals, characters — their lengths summed first and each
         // written once into a string of that size: a text made of a few
         // known parts, without the steps of a+b+c (each + a string of its
         // own) or of appending
         template<class... A>
-        requires (sizeof...(A) > 0) && ((std::is_convertible_v<const A&, view_type> || std::is_same_v<A, CharT>) && ...)
+        requires (sizeof...(A) > 0) && (((std::is_convertible_v<const A&, view_type> && !std::is_same_v<A, std::nullptr_t>) || std::is_same_v<A, CharT>) && ...)
         SGCL_INLINE_HOT static basic_string concat(const A&... pieces) {
             const size_type total = (size_type(0) + ... + _piece(pieces).size());
             return _filled(total, [&](CharT* at) {
@@ -499,101 +646,105 @@ namespace sgcl {
         // Without the characters of `chars` (Unicode white space by
         // default, unicode::is_space; a set of code points as a
         // std::u32string_view, trim(U"«»")) at both ends, at the start, at
-        // the end: the same object when there are none
-        SGCL_INLINE_HOT basic_string trim() const noexcept {
-            auto from = this->_find_space(0, false);
-            return from == npos ? basic_string() : _part(from, this->_end_without_spaces());
+        // the end: a slice of this string's object, nothing copied (the
+        // whole of it when there are none, so that a string made of it is
+        // the same object; an empty slice without an owner when nothing is
+        // left)
+        SGCL_INLINE_HOT slice_type trim() const noexcept {
+            return _part(this->_trimmed(detail::TrimEnds::Both));
         }
 
-        SGCL_INLINE_HOT basic_string trim(view_type chars) const noexcept {
-            auto v = this->view();
-            auto from = v.find_first_not_of(chars);
-            if (from == npos) {
-                return basic_string();
-            }
-            auto to = v.find_last_not_of(chars) + 1;
-            return _part(from, to);
+        SGCL_INLINE_HOT slice_type trim(view_type chars) const noexcept {
+            return _part(this->_trimmed(detail::TrimEnds::Both, chars));
         }
 
         template<size_t N>
-        SGCL_INLINE_HOT basic_string trim(const CharT (&chars)[N]) const noexcept {
+        SGCL_INLINE_HOT slice_type trim(const CharT (&chars)[N]) const noexcept {
             return trim(detail::array_text<CharT, Traits>(chars));
         }
 
-        SGCL_INLINE_HOT basic_string trim(std::u32string_view set) const noexcept requires (!std::same_as<CharT, char32_t>) {
-            auto from = this->find_first_not_of(set);
-            if (from == npos) {
-                return basic_string();
-            }
-            auto last = this->find_last_not_of(set);
-            return _part(from, last + this->_width_at(last));
+        // rules-lint: ok the view parameter of the text mixin's readers (find, starts_with); only the result became a slice (DESIGN 642)
+        SGCL_INLINE_HOT slice_type trim(std::u32string_view set) const noexcept requires (!std::same_as<CharT, char32_t>) {
+            return _part(this->_trimmed(detail::TrimEnds::Both, set));
         }
 
-        SGCL_INLINE_HOT basic_string trim_left() const noexcept {
-            auto from = this->_find_space(0, false);
-            return from == npos ? basic_string() : _part(from, size());
+        SGCL_INLINE_HOT slice_type trim_left() const noexcept {
+            return _part(this->_trimmed(detail::TrimEnds::Left));
         }
 
-        SGCL_INLINE_HOT basic_string trim_left(std::u32string_view set) const noexcept requires (!std::same_as<CharT, char32_t>) {
-            auto from = this->find_first_not_of(set);
-            return from == npos ? basic_string() : _part(from, size());
+        // rules-lint: ok the view parameter of the text mixin's readers (find, starts_with); only the result became a slice (DESIGN 642)
+        SGCL_INLINE_HOT slice_type trim_left(std::u32string_view set) const noexcept requires (!std::same_as<CharT, char32_t>) {
+            return _part(this->_trimmed(detail::TrimEnds::Left, set));
         }
 
-        SGCL_INLINE_HOT basic_string trim_left(view_type chars) const noexcept {
-            auto from = this->view().find_first_not_of(chars);
-            return from == npos ? basic_string() : _part(from, size());
+        SGCL_INLINE_HOT slice_type trim_left(view_type chars) const noexcept {
+            return _part(this->_trimmed(detail::TrimEnds::Left, chars));
         }
 
         template<size_t N>
-        SGCL_INLINE_HOT basic_string trim_left(const CharT (&chars)[N]) const noexcept {
+        SGCL_INLINE_HOT slice_type trim_left(const CharT (&chars)[N]) const noexcept {
             return trim_left(detail::array_text<CharT, Traits>(chars));
         }
 
-        SGCL_INLINE_HOT basic_string trim_right() const noexcept {
-            return _part(0, this->_end_without_spaces());
+        SGCL_INLINE_HOT slice_type trim_right() const noexcept {
+            return _part(this->_trimmed(detail::TrimEnds::Right));
         }
 
-        SGCL_INLINE_HOT basic_string trim_right(std::u32string_view set) const noexcept requires (!std::same_as<CharT, char32_t>) {
-            auto last = this->find_last_not_of(set);
-            return last == npos ? basic_string() : _part(0, last + this->_width_at(last));
+        // rules-lint: ok the view parameter of the text mixin's readers (find, starts_with); only the result became a slice (DESIGN 642)
+        SGCL_INLINE_HOT slice_type trim_right(std::u32string_view set) const noexcept requires (!std::same_as<CharT, char32_t>) {
+            return _part(this->_trimmed(detail::TrimEnds::Right, set));
         }
 
-        SGCL_INLINE_HOT basic_string trim_right(view_type chars) const noexcept {
-            auto to = this->view().find_last_not_of(chars);
-            return to == npos ? basic_string() : _part(0, to + 1);
+        SGCL_INLINE_HOT slice_type trim_right(view_type chars) const noexcept {
+            return _part(this->_trimmed(detail::TrimEnds::Right, chars));
         }
 
         template<size_t N>
-        SGCL_INLINE_HOT basic_string trim_right(const CharT (&chars)[N]) const noexcept {
+        SGCL_INLINE_HOT slice_type trim_right(const CharT (&chars)[N]) const noexcept {
             return trim_right(detail::array_text<CharT, Traits>(chars));
         }
 
         // Without `prefix` at the start (`suffix` at the end) when it is
-        // there; the same object when it is not
-        SGCL_INLINE_HOT basic_string trim_prefix(view_type prefix) const noexcept {
-            return this->starts_with(prefix) ? _part(prefix.size(), size()) : *this;
+        // there; the whole string when it is not: a slice of this string's
+        // object, as trim (empty, without an owner, when nothing is left)
+        SGCL_INLINE_HOT slice_type trim_prefix(view_type prefix) const noexcept {
+            return _part(this->_without_prefix(prefix));
         }
 
-        SGCL_INLINE_HOT basic_string trim_suffix(view_type suffix) const noexcept {
-            return this->ends_with(suffix) ? _part(0, size() - suffix.size()) : *this;
+        SGCL_INLINE_HOT slice_type trim_suffix(view_type suffix) const noexcept {
+            return _part(this->_without_suffix(suffix));
         }
 
         template<size_t N>
-        SGCL_INLINE_HOT basic_string trim_prefix(const CharT (&prefix)[N]) const noexcept {
+        SGCL_INLINE_HOT slice_type trim_prefix(const CharT (&prefix)[N]) const noexcept {
             return trim_prefix(detail::array_text<CharT, Traits>(prefix));
         }
 
         template<size_t N>
-        SGCL_INLINE_HOT basic_string trim_suffix(const CharT (&suffix)[N]) const noexcept {
+        SGCL_INLINE_HOT slice_type trim_suffix(const CharT (&suffix)[N]) const noexcept {
             return trim_suffix(detail::array_text<CharT, Traits>(suffix));
         }
+
+        // nullptr and a literal 0 (or NULL, an integer) are no text: deleted
+        // rather than read as a null C string through the view (DESIGN 985).
+        // Templates, so that {} still takes the view, as it did
+        slice_type trim(std::same_as<std::nullptr_t> auto) const = delete;
+        slice_type trim(std::integral auto) const = delete;
+        slice_type trim_left(std::same_as<std::nullptr_t> auto) const = delete;
+        slice_type trim_left(std::integral auto) const = delete;
+        slice_type trim_right(std::same_as<std::nullptr_t> auto) const = delete;
+        slice_type trim_right(std::integral auto) const = delete;
+        slice_type trim_prefix(std::same_as<std::nullptr_t> auto) const = delete;
+        slice_type trim_prefix(std::integral auto) const = delete;
+        slice_type trim_suffix(std::same_as<std::nullptr_t> auto) const = delete;
+        slice_type trim_suffix(std::integral auto) const = delete;
 
         // With every occurrence of `from` (the first `count` of them, when
         // given; 0 is every one) replaced by `to`, left to right without
         // overlapping; the same object when `from` is empty or does not
         // occur
         basic_string replace(view_type from, view_type to, size_type count = 0) const {
-            auto v = this->view();
+            auto v = this->as_string_view();
             auto at = from.empty() ? npos : v.find(from);
             if (at == npos) {
                 return *this;
@@ -662,6 +813,17 @@ namespace sgcl {
 
         basic_string replace(int, int, size_type = 0) const = delete;   // 'ż' is an int: write U'ż'
 
+        // nullptr or a literal 0 (or NULL, an integer) beside a text is no
+        // text: deleted rather than read as a null C string through the view
+        // (DESIGN 985); two characters keep their forms above, and {} still
+        // takes the view (the deleted forms deduce, {} does not)
+        basic_string replace(std::same_as<std::nullptr_t> auto, const auto&, size_type = 0) const = delete;
+        basic_string replace(const auto&, std::same_as<std::nullptr_t> auto, size_type = 0) const = delete;
+        template<class T> requires (!std::integral<T>)
+        basic_string replace(std::integral auto, const T&, size_type = 0) const = delete;
+        template<class F> requires (!std::integral<F>)
+        basic_string replace(const F&, std::integral auto, size_type = 0) const = delete;
+
         // The string `count` times over: empty for 0, the same object for 1
         basic_string repeat(size_type count) const {
             if (count == 0 || empty()) {
@@ -670,7 +832,7 @@ namespace sgcl {
             if (count == 1) {
                 return *this;
             }
-            auto v = this->view();
+            auto v = this->as_string_view();
             if (v.size() > max_size() / count) {
                 throw length_error("sgcl::basic_string::repeat");
             }
@@ -728,7 +890,7 @@ namespace sgcl {
                     return false;
                 }
             }
-            return this->view() == o.view();
+            return this->as_string_view() == o.as_string_view();
         }
 
     public:
@@ -755,6 +917,12 @@ namespace sgcl {
             return s.empty() ? HashMultiplier : (size_t)_fold(detail::hash_bytes(s.data(), s.size() * sizeof(CharT))) * HashMultiplier;
         }
 
+        // nullptr and an integer (a literal 0, NULL) are no text: deleted
+        // rather than read as a null C string (DESIGN 985); {} is the empty
+        // view's hash, as it was
+        static size_t hash_of(std::same_as<std::nullptr_t> auto) = delete;
+        static size_t hash_of(std::integral auto) = delete;
+
         // The address of the string's object: its identity (two strings
         // made from the same characters are two objects); null when empty
         SGCL_INLINE_HOT const void* object() const noexcept {
@@ -779,9 +947,14 @@ namespace sgcl {
             return reinterpret_cast<const CharT*>(static_cast<const unsigned char*>(_word.get()) + sizeof(detail::StringHeader));
         }
 
-        // The characters [from, to): the same object for the whole string
-        SGCL_INLINE_HOT basic_string _part(size_type from, size_type to) const noexcept {
-            return (from == 0 && to == size()) ? *this : basic_string(this->view().substr(from, to - from));
+        // The characters [from, to) as a slice of this string's object; an
+        // empty one without an owner, which keeps nothing alive
+        SGCL_INLINE_HOT slice_type _part(size_type from, size_type to) const noexcept {
+            return from == to ? slice_type() : sgcl::detail::SliceAccess::held(_word, data() + from, data() + to);
+        }
+
+        SGCL_INLINE_HOT slice_type _part(detail::TrimRange r) const noexcept {
+            return _part(r.from, r.to);
         }
 
         // A Latin letter changes case by one bit, and no letter of ASCII
@@ -790,7 +963,7 @@ namespace sgcl {
         // the general path below decodes a code point at a time and asks
         // a table about each
         basic_string _ascii_cased(char lo, char hi, int by) const noexcept {
-            auto v = this->view();
+            auto v = this->as_string_view();
             // Without a branch, because one here costs twelve times what
             // the work does: the letters of a text do not alternate in
             // any way a processor can predict, and a branch is also what
@@ -850,7 +1023,7 @@ namespace sgcl {
         template<const detail::CaseTable& Table>
         basic_string _cased() const {
             auto map = [](char32_t c) { return detail::unicode_mapped(c, Table); };
-            auto v = this->view();
+            auto v = this->as_string_view();
             if constexpr (sizeof(CharT) == 1) {
                 auto bytes = this->_bytes();
                 size_type first = 0;
@@ -951,26 +1124,55 @@ namespace sgcl {
         }
 
         // Whether the slice is the whole of a string: its owner a string
-        // object holding exactly its characters
+        // object holding exactly its characters, of a size class or a
+        // buffer past them (string_data.h: string_storage; the header of
+        // the characters, StringHeader, starts either object)
         SGCL_INLINE_HOT static bool _whole_string(const slice_type& v) noexcept {
             auto o = v.owner().get();
             if (!o) {
                 return false;
             }
             auto chars = reinterpret_cast<const CharT*>(static_cast<const unsigned char*>(o) + sizeof(detail::StringHeader));
-            return v.data() == chars && v.size() == static_cast<const detail::StringHeader*>(o)->size && detail::Page::metadata_of(o).is_string;
+            return v.data() == chars && v.size() == static_cast<const detail::StringHeader*>(o)->size && detail::string_storage(o);
         }
 
         inline static constexpr CharT _empty = CharT();
 
-        // A string over the word of its object (detail::StringAccess:
-        // atomic.h, intern.h)
-        SGCL_INLINE_HOT static view_type _bytes_view(const slice<const byte>& b) noexcept {
+        SGCL_INLINE_HOT static view_type _bytes_view(std::span<const byte> b) noexcept {
             return view_type(reinterpret_cast<const CharT*>(b.data()), b.size());
         }
 
+        // The word of a string made of a text member: its own string, else
+        // a string of its slice
+        template<class X>
+        SGCL_INLINE_HOT static Word _text_word(const X& x) noexcept(requires { { x.as_string() } noexcept; } || (!requires { x.as_string(); } && requires { { x.as_slice() } noexcept; })) {
+            if constexpr (requires { x.as_string(); }) {
+                return x.as_string()._word;
+            } else {
+                return basic_string(x.as_slice())._word;
+            }
+        }
+
+        // A string over the word of its object (detail::StringAccess:
+        // atomic.h, intern.h)
+
         SGCL_INLINE_HOT explicit basic_string(const tracked_ptr<const void>& w) noexcept
         : _word(w) {
+        }
+
+        // The object of the characters of a range (the range constructors)
+        template<class It, class S>
+        static Word _range_word(It first, S last) {
+            if constexpr (std::forward_iterator<It>) {
+                auto n = size_t(std::ranges::distance(first, last));
+                return Maker::template make_filled<CharT>(n, [&](CharT* chars) { std::ranges::copy(std::move(first), last, chars); });
+            } else {
+                std::basic_string<CharT, Traits> collected;
+                for (; first != last; ++first) {
+                    collected.push_back(*first);
+                }
+                return collected.empty() ? Word() : Maker::make(view_type(collected));
+            }
         }
 
         // A piece of concat as a view: a character as one of itself
@@ -1011,6 +1213,11 @@ namespace sgcl {
         template<class Fill>
         SGCL_INLINE_HOT static basic_string _bounded(size_type bound, Fill&& fill) {
             return basic_string(Maker::template make_bounded<CharT>(bound, std::forward<Fill>(fill)));
+        }
+
+        // The string of a sealed slot (detail::StringAccess::adopt)
+        SGCL_INLINE_HOT basic_string(detail::SealedSlot, unique_ptr<void>&& slot) noexcept
+        : _word(std::move(slot)) {
         }
 
         // The handle's word, for the atomics (detail/handle_word.h)
@@ -1105,7 +1312,7 @@ namespace sgcl {
                     _done = true;
                     return;
                 }
-                auto text = _owner->_text.view();
+                auto text = _owner->_text.as_string_view();
                 switch (_owner->_mode) {
                 case Fields: {
                     auto from = _owner->_text._find_space(_next, false);
@@ -1193,9 +1400,9 @@ namespace sgcl {
         size_type _max_parts;
         Mode _mode;
 
-        SGCL_INLINE_HOT pieces(const basic_string& text, basic_string sep, size_type max_parts, Mode mode) noexcept
+        SGCL_INLINE_HOT pieces(const basic_string& text, const basic_string& sep, size_type max_parts, Mode mode) noexcept
         : _text(text)
-        , _sep(std::move(sep))
+        , _sep(sep)
         , _max_parts(max_parts)
         , _mode(mode) {
         }
@@ -1222,18 +1429,19 @@ namespace sgcl {
 
         // The separator as a view: the characters kept inline, or the string
         SGCL_INLINE_HOT view_type _separator() const noexcept {
-            return _sep_size ? view_type(_sep_chars, _sep_size) : _sep.view();
+            return _sep_size ? view_type(_sep_chars, _sep_size) : _sep.as_string_view();
         }
 
         friend class basic_string;
     };
 
     using string = basic_string<char>;
+    template<std::ranges::input_range R> basic_string(from_range_t, R&&) -> basic_string<std::ranges::range_value_t<R>>;
+
     using wstring = basic_string<wchar_t>;
     using u8string = basic_string<char8_t>;
     using u16string = basic_string<char16_t>;
     using u32string = basic_string<char32_t>;
-    using string_slice = slice<const char>;   // a piece of a string that holds it (slice.h); the same for the other character types by slice<const CharT>
 
     template<class CharT, class Traits>
     SGCL_INLINE_HOT void swap(basic_string<CharT, Traits>& l, basic_string<CharT, Traits>& r) noexcept {
@@ -1248,18 +1456,6 @@ namespace sgcl {
     template<class CharT, class Traits>
     SGCL_INLINE_HOT std::strong_ordering operator<=>(const basic_string<CharT, Traits>& a, const basic_string<CharT, Traits>& b) noexcept {
         return std::basic_string_view<CharT, Traits>(a) <=> std::basic_string_view<CharT, Traits>(b);
-    }
-
-    // A string against a slice of characters: by the characters (the
-    // conversions of each to a std view would tie otherwise)
-    template<class CharT, class Traits>
-    SGCL_INLINE_HOT bool operator==(const basic_string<CharT, Traits>& a, const slice<const CharT>& b) noexcept {
-        return a.view() == b.view();
-    }
-
-    template<class CharT, class Traits>
-    SGCL_INLINE_HOT std::strong_ordering operator<=>(const basic_string<CharT, Traits>& a, const slice<const CharT>& b) noexcept {
-        return a.view() <=> b.view();
     }
 
     // Concatenation: a new string of the two, built once
@@ -1322,6 +1518,69 @@ namespace sgcl {
         return detail::string_concat<basic_string<CharT, Traits>>(std::basic_string_view<CharT, Traits>(&a, 1), std::basic_string_view<CharT, Traits>(b));
     }
 
+    // No text: nullptr and a literal 0, which would reach the view forms
+    // through const char* and be read as a C string
+    template<class CharT, class Traits>
+    basic_string<CharT, Traits> operator+(const basic_string<CharT, Traits>&, std::nullptr_t) = delete;
+    template<class CharT, class Traits>
+    basic_string<CharT, Traits> operator+(std::nullptr_t, const basic_string<CharT, Traits>&) = delete;
+
+    // A piece of text (string_slice for char, DESIGN 984) with a string, a
+    // piece, an array, a pointer or a character, either side first: read
+    // through its view, its owner not kept; the result is a new string built
+    // once, as above. Without a string the result has the default traits
+    template<class CharT, class Traits>
+    SGCL_INLINE_HOT basic_string<CharT, Traits> operator+(const basic_string<CharT, Traits>& a, const slice<const CharT>& b) {
+        return detail::string_concat<basic_string<CharT, Traits>>(std::basic_string_view<CharT, Traits>(a), std::basic_string_view<CharT, Traits>(b.data(), b.size()));
+    }
+
+    template<class CharT, class Traits>
+    SGCL_INLINE_HOT basic_string<CharT, Traits> operator+(const slice<const CharT>& a, const basic_string<CharT, Traits>& b) {
+        return detail::string_concat<basic_string<CharT, Traits>>(std::basic_string_view<CharT, Traits>(a.data(), a.size()), std::basic_string_view<CharT, Traits>(b));
+    }
+
+    template<class CharT>
+    requires detail::IsCharacter<CharT>
+    SGCL_INLINE_HOT basic_string<CharT> operator+(const slice<const CharT>& a, const slice<const CharT>& b) {
+        return detail::string_concat<basic_string<CharT>>(a.as_string_view(), b.as_string_view());
+    }
+
+    template<class CharT, size_t N>
+    requires detail::IsCharacter<CharT>
+    SGCL_INLINE_HOT basic_string<CharT> operator+(const slice<const CharT>& a, const CharT (&b)[N]) {
+        return detail::string_concat<basic_string<CharT>>(a.as_string_view(), detail::array_text<CharT, std::char_traits<CharT>>(b));
+    }
+
+    template<class CharT, size_t N>
+    requires detail::IsCharacter<CharT>
+    SGCL_INLINE_HOT basic_string<CharT> operator+(const CharT (&a)[N], const slice<const CharT>& b) {
+        return detail::string_concat<basic_string<CharT>>(detail::array_text<CharT, std::char_traits<CharT>>(a), b.as_string_view());
+    }
+
+    template<class CharT, class P>
+    requires detail::IsCharacter<CharT> && (std::same_as<P, const CharT*> || std::same_as<P, CharT*>)
+    SGCL_INLINE_HOT basic_string<CharT> operator+(const slice<const CharT>& a, P b) {
+        return detail::string_concat<basic_string<CharT>>(a.as_string_view(), std::basic_string_view<CharT>(b));
+    }
+
+    template<class CharT, class P>
+    requires detail::IsCharacter<CharT> && (std::same_as<P, const CharT*> || std::same_as<P, CharT*>)
+    SGCL_INLINE_HOT basic_string<CharT> operator+(P a, const slice<const CharT>& b) {
+        return detail::string_concat<basic_string<CharT>>(std::basic_string_view<CharT>(a), b.as_string_view());
+    }
+
+    template<class CharT>
+    requires detail::IsCharacter<CharT>
+    SGCL_INLINE_HOT basic_string<CharT> operator+(const slice<const CharT>& a, CharT b) {
+        return detail::string_concat<basic_string<CharT>>(a.as_string_view(), std::basic_string_view<CharT>(&b, 1));
+    }
+
+    template<class CharT>
+    requires detail::IsCharacter<CharT>
+    SGCL_INLINE_HOT basic_string<CharT> operator+(CharT a, const slice<const CharT>& b) {
+        return detail::string_concat<basic_string<CharT>>(std::basic_string_view<CharT>(&a, 1), b.as_string_view());
+    }
+
     template<class CharT, class Traits>
     SGCL_INLINE_HOT std::basic_ostream<CharT, Traits>& operator<<(std::basic_ostream<CharT, Traits>& os, const basic_string<CharT, Traits>& s) {
         return os << std::basic_string_view<CharT, Traits>(s);
@@ -1330,7 +1589,7 @@ namespace sgcl {
     template<class CharT, class Traits>
     requires detail::IsCharacter<CharT>
     SGCL_INLINE_HOT std::basic_ostream<CharT, Traits>& operator<<(std::basic_ostream<CharT, Traits>& os, const slice<const CharT>& v) {
-        return os << v.view();
+        return os << v.as_string_view();
     }
 
     // A number as a string: to_string(42), to_string(2.5); "true"/"false"
@@ -1355,8 +1614,9 @@ namespace sgcl {
     // number out of the type's range). The
     // code is what std::from_chars reports: invalid_argument, or
     // result_out_of_range for a number that does not fit the type.
-    class number_error {
+    class SGCL_TYPE_VISIBLE number_error {
     public:
+        using families = sgcl::families<family::error>;
         enum class reason : uint8_t {
             empty,          // no text
             not_a_number,   // the text does not begin as a number of the type
@@ -1399,18 +1659,7 @@ namespace sgcl {
     };
 
     namespace detail {
-        inline number_error number_failure(std::string_view text, const char* end, std::errc ec) noexcept {
-            if (text.empty()) {
-                return number_error(number_error::reason::empty, 0);
-            }
-            if (ec == std::errc::result_out_of_range) {
-                return number_error(number_error::reason::out_of_range, size_t(end - text.data()));   // from_chars gives where the number ends
-            }
-            if (ec != std::errc()) {
-                return number_error(number_error::reason::not_a_number, 0);
-            }
-            return number_error(number_error::reason::trailing, size_t(end - text.data()));
-        }
+        SGCL_API number_error number_failure(std::string_view text, const char* end, std::errc ec) noexcept;
     }
 
     // A number from its text, the reverse of to_string: parse<int>("42"),
@@ -1461,33 +1710,53 @@ namespace sgcl {
     }
 }
 
+namespace sgcl::inline v1::detail {
+    // The texts std::hash of a string and of a text slice take: a string, a
+    // text slice, an array of characters (a literal), a CharT* or const
+    // CharT*, and whatever converts to the view (a std::string, a
+    // std::string_view); nullptr is none (DESIGN 985)
+    template<class V, class CharT, class Traits>
+    concept HashedText = (!std::same_as<V, std::nullptr_t>) && (std::same_as<V, basic_string<CharT, Traits>> || std::same_as<V, slice<const CharT>>
+                      || (std::is_array_v<V> && std::same_as<std::remove_cv_t<std::remove_extent_t<V>>, CharT>)
+                      || std::same_as<V, const CharT*> || std::same_as<V, CharT*>
+                      || std::is_convertible_v<const V&, std::basic_string_view<CharT, Traits>>);
+
+    template<class S, class V>
+    SGCL_INLINE_HOT size_t text_hash(const V& s) noexcept {
+        using View = typename S::view_type;
+        if constexpr (std::is_same_v<V, S>) {
+            return s.hash();
+        } else if constexpr (std::is_array_v<V>) {
+            return S::hash_of(array_text<typename S::value_type, typename S::traits_type>(s));
+        } else if constexpr (std::is_pointer_v<V>) {
+            return S::hash_of(View(s));
+        } else if constexpr (requires { s.as_string_view(); }) {
+            return S::hash_of(View(s.data(), s.size()));
+        } else {
+            return S::hash_of(View(s));
+        }
+    }
+}
+
 // A map keyed by strings is searched with a string_view or a literal as
 // with a string, and no string is made for the search: the hash, the
 // equality and the order of a string are transparent (the containers
 // take a key of any type they accept, given that), and the hash of a
 // view is the hash the string keeps.
 namespace std {
+    // One operator for every text, so that no argument has two
+    // conversions to choose from (a slice and a std::string convert to a
+    // string and to a view alike): a string's own hash, kept in its object;
+    // for any other text the hash a string of its characters has, an
+    // array (a literal) read to its first NUL or its end
     template<class CharT, class Traits>
     struct hash<sgcl::basic_string<CharT, Traits>> {
         using is_transparent = void;
 
-        SGCL_INLINE_HOT size_t operator()(const sgcl::basic_string<CharT, Traits>& s) const noexcept {
-            return s.hash();
-        }
-
-        SGCL_INLINE_HOT size_t operator()(std::basic_string_view<CharT, Traits> s) const noexcept {
-            return sgcl::basic_string<CharT, Traits>::hash_of(s);
-        }
-
-        template<size_t N>
-        SGCL_INLINE_HOT size_t operator()(const CharT (&s)[N]) const noexcept {
-            return sgcl::basic_string<CharT, Traits>::hash_of(sgcl::detail::array_text<CharT, Traits>(s));
-        }
-
-        template<class P>
-        requires std::same_as<P, const CharT*> || std::same_as<P, CharT*>
-        SGCL_INLINE_HOT size_t operator()(P s) const noexcept {
-            return sgcl::basic_string<CharT, Traits>::hash_of(s);
+        template<class V>
+        requires sgcl::detail::HashedText<V, CharT, Traits>
+        SGCL_INLINE_HOT size_t operator()(const V& s) const noexcept {
+            return sgcl::detail::text_hash<sgcl::basic_string<CharT, Traits>>(s);
         }
     };
 
@@ -1496,27 +1765,10 @@ namespace std {
     struct hash<sgcl::slice<const CharT>> {
         using is_transparent = void;
 
-        SGCL_INLINE_HOT size_t operator()(const sgcl::slice<const CharT>& v) const noexcept {
-            return sgcl::basic_string<CharT>::hash_of(v.view());
-        }
-
-        SGCL_INLINE_HOT size_t operator()(const sgcl::basic_string<CharT>& s) const noexcept {
-            return s.hash();
-        }
-
-        SGCL_INLINE_HOT size_t operator()(std::basic_string_view<CharT> s) const noexcept {
-            return sgcl::basic_string<CharT>::hash_of(s);
-        }
-
-        template<size_t N>
-        SGCL_INLINE_HOT size_t operator()(const CharT (&s)[N]) const noexcept {
-            return sgcl::basic_string<CharT>::hash_of(sgcl::detail::array_text<CharT, std::char_traits<CharT>>(s));
-        }
-
-        template<class P>
-        requires std::same_as<P, const CharT*> || std::same_as<P, CharT*>
-        SGCL_INLINE_HOT size_t operator()(P s) const noexcept {
-            return sgcl::basic_string<CharT>::hash_of(s);
+        template<class V>
+        requires sgcl::detail::HashedText<V, CharT, std::char_traits<CharT>>
+        SGCL_INLINE_HOT size_t operator()(const V& s) const noexcept {
+            return sgcl::detail::text_hash<sgcl::basic_string<CharT>>(s);
         }
     };
 
@@ -1562,3 +1814,12 @@ namespace std {
         }
     };
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::string) == 8);
+    static_assert(alignof(sgcl::string) == 8);
+}
+#endif
+// ABI layout end

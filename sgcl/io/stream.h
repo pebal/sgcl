@@ -5,45 +5,57 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/detail/handle_word.h"
-#include "error.h"
-#include "functions.h"
-#include "req.h"
-#include "mixin/reader.h"
-#include "mixin/seeker.h"
-#include "mixin/writer.h"
-#include "detail/bytes.h"
-#include "../async/blocking.h"
-#include "../async/coroutine.h"
-#include "../core/aliases.h"
-#include "../core/config.h"
-#include "../core/detail/bytes.h"
-#include "../core/detail/heap.h"
-#include "../core/make_tracked.h"
-#include "../core/slice.h"
-#include "../core/tracked_ptr.h"
-#include "../core/vector.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/detail/handle_word.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/core/family.h>
+#include <sgcl/core/root_ptr.h>
+#include <sgcl/core/string.h>
+#include <sgcl/core/unique_ptr.h>
+#include <sgcl/io/detail/tables.h>
+#include <sgcl/io/error.h>
+#include <sgcl/io/family.h>
+#include <sgcl/io/reader.h>
+#include <sgcl/io/writer.h>
+#include <sgcl/io/mixin/reader.h>
+#include <sgcl/io/mixin/seeker.h>
+#include <sgcl/io/mixin/writer.h>
+#include <sgcl/io/detail/bind.h>
+#include <sgcl/io/detail/bytes.h>
+#include <sgcl/async/coroutine.h>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/bytes.h>
+#include <sgcl/core/make_tracked.h>
+#include <sgcl/core/slice.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/core/vector.h>
 
 #include <algorithm>
 #include <cassert>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
-#include <memory>
+#include <string>
 #include <string_view>
-#include <type_traits>
+#include <utility>
 
-namespace sgcl::io {
-    // The streams of io. A stream is whatever has the primitive (req.h):
-    // read(slice<byte>) and write(slice<const byte>), which do
-    // their work now, on the calling thread, and where a stream can wait
-    // without holding a thread, async_read and async_write, which return a
-    // task. No base class and nothing virtual on the side of the stream:
-    // the functions of io (functions.h) take any of them, a lambda too, and
-    // the handles below hold any of them where a stream must be kept (the
-    // source of a buffered_reader, the output of an encoder). Errors are
-    // values: expected<T, error> (error.h), never exceptions; the end of a stream
-    // is not an error, a read returns 0.
+namespace sgcl::inline v1::io {
+    // The streams of io. A stream is whatever declares a family of io
+    // (family.h) and has its primitive: read(span<byte>) and
+    // write(span<const byte>), which do their work now, on the calling
+    // thread, on the caller's memory, and keep nothing of it; and where a
+    // stream can wait without holding a thread, async_read(slice<byte>) and
+    // async_write(slice<const byte>), which return a task that holds the
+    // slice, and with it its owner, until it ends. No base class and
+    // nothing virtual on the side of the stream: the functions of io
+    // (functions.h) take any of them as a value (reader.h, writer.h), a
+    // lambda too, and the values hold any of them where a stream must be
+    // kept (the source of a buffered_reader, the output of an encoder).
+    // Errors are values: expected<T, error> (error.h), never exceptions;
+    // the end of a stream is not an error, a read returns 0.
     //
     // A stream's destructor runs on the collector's thread, after the
     // sweep that finds the object dead, which may be long after the last
@@ -51,238 +63,207 @@ namespace sgcl::io {
     // until then. A stream that is done is close()d, which releases what
     // it holds now and reports the error a deferred close cannot.
 
-    class reader;
-    class writer;
+    class stream;
+    class random_source;
 
     namespace detail {
-        // The managed object a raw pointer lies in, or none: a stack
-        // object, a global such as io::stdout, and an object a unique_ptr
-        // owns, which no tracked_ptr may address (its unique_ptr keeps it,
-        // as a scope keeps a stack object)
-        SGCL_INLINE_HOT tracked_ptr<const void> owner_of(const void* p) noexcept {
-            if (p && Heap::page_of_checked(p) && Page::is_object(p) && !Page::is_unique(p)) {
-                return tracked_ptr<const void>(p);
-            }
-            return tracked_ptr<const void>();
+        template<>
+        inline constexpr bool IsValue<io::stream> = true;
+
+        template<>
+        inline constexpr bool IsValue<io::random_source> = true;
+
+        // A stream's table: the reader's and the writer's of its type
+        struct StreamTable {
+            const ReaderTable* reader;
+            const WriterTable* writer;
+        };
+
+        template<class T>
+        const StreamTable& stream_table() noexcept {
+            static const StreamTable table{&reader_table<T>(), &writer_table<T>()};
+            return table;
         }
 
-        // A callable, or a stream given as a temporary, kept where a handle
-        // can hold it: in a managed object of its own
-        template<class T>
-        struct Boxed {
-            template<class U>
-            SGCL_INLINE_HOT explicit Boxed(U&& u) noexcept(std::is_nothrow_constructible_v<T, U&&>)
-            : value(std::forward<U>(u)) {
-            }
-
-            T value;
+        // The operations of a random source's type: read_at (and
+        // async_read_at, the class's own or read_at on the pool), seek and
+        // stream_size, each through the object
+        struct RandomTable {
+            expected<size_t, error> (*read_at)(const random_source& self, void* object, span<byte> buffer, uint64_t offset);
+            async::task<expected<size_t, error>> (*async_read_at)(const random_source& self, void* object, slice<byte> buffer, uint64_t offset);
+            expected<uint64_t, error> (*seek)(const random_source& self, void* object, int64_t offset, seek_from from);
+            expected<uint64_t, error> (*stream_size)(const random_source& self, void* object);
+            bool has_async_read_at;
         };
 
         template<class T>
-        inline constexpr bool IsTrackedPtr = false;
+        const RandomTable& random_table() noexcept;
 
-        // The handles of io (file, buffer, buffered_reader, buffered_writer):
-        // one tracked word to a state that the copies share. A stream made
-        // of a handle binds the state, not the handle, so that the handle
-        // may be a temporary or a local that goes before the stream does.
-        template<class T>
-        inline constexpr bool IsStreamHandle = false;
+        SGCL_API async::task<expected<size_t, error>> read_at_on_pool(random_source self, slice<byte> buffer, uint64_t offset) noexcept;
 
-        struct HandleAccess {
-            // The state of a handle, the word it holds its object by
-            template<class H>
-            SGCL_INLINE_HOT static decltype(auto) state(const H& h) noexcept {
-                return h._stream_state();
-            }
-        };
-
-        template<class T, bool = IsStreamHandle<T>>
-        struct StreamOf {
-            using type = T;
-        };
-
-        template<class T>
-        struct StreamOf<T, true> {
-            using type = typename std::remove_cvref_t<decltype(HandleAccess::state(std::declval<const T&>()))>::element_type;
-        };
-
-        // What a stream argument's table is made for: the state of a handle
-        // (given as it is, or through a pointer to it), else the target
-        template<class R>
-        using Stream = typename StreamOf<std::remove_cv_t<Target<R>>>::type;
-
-        template<class T>
-        inline constexpr bool IsTrackedPtr<tracked_ptr<T>> = true;
-
-        // Where a handle's object is and what keeps it: a tracked_ptr and
-        // what it points at; a reference to an object with the methods, the
-        // object itself (its managed object, if it lies in one, kept); a
-        // callable or a temporary, a copy in a box of its own
-        struct Bound {
-            tracked_ptr<const void> owner;
-            void* object;
-        };
-
-        // Whether bind cannot throw: only the copy of a callable or a
-        // temporary into its box can, the copy being the program's
-        template<class R>
-        constexpr bool nothrow_bind() noexcept {
-            using S = std::remove_cvref_t<R>;
-            using T = Target<R>;
-            if constexpr (IsStreamHandle<std::remove_cv_t<T>> || IsTrackedPtr<S> || PointerLike<R>) {
-                return true;
-            } else if constexpr (requires { typename S::element_type; requires std::is_rvalue_reference_v<R&&>; requires std::is_constructible_v<tracked_ptr<typename S::element_type>, S&&>; }) {
-                return true;
-            } else if constexpr (HasMembers<T> && std::is_lvalue_reference_v<R>) {
-                return true;
-            } else {
-                return std::is_nothrow_constructible_v<S, R&&>;
-            }
-        }
-
-        // A null pointer binds nothing: the handle made of it is empty
-        template<class R>
-        Bound bind(R&& r) noexcept(nothrow_bind<R>()) {
-            using S = std::remove_cvref_t<R>;
-            using T = Target<R>;
-            if constexpr (PointerLike<R>) {
-                if (!r.get()) {
-                    return Bound{};
-                }
-            }
-            if constexpr (IsStreamHandle<std::remove_cv_t<T>>) {
-                const auto& state = HandleAccess::state(target(r));
-                return Bound{tracked_ptr<const void>(state), const_cast<void*>(static_cast<const void*>(state.get()))};
-            } else if constexpr (IsTrackedPtr<S>) {
-                return Bound{tracked_ptr<const void>(r), const_cast<void*>(static_cast<const void*>(r.get()))};
-            } else if constexpr (requires { typename S::element_type; requires std::is_rvalue_reference_v<R&&>; requires std::is_constructible_v<tracked_ptr<typename S::element_type>, S&&>; }) {
-                tracked_ptr<typename S::element_type> p(std::move(r));   // a unique_ptr from make_tracked: held from now on
-                return Bound{tracked_ptr<const void>(p), const_cast<void*>(static_cast<const void*>(p.get()))};
-            } else if constexpr (PointerLike<R>) {
-                void* p = const_cast<void*>(static_cast<const void*>(std::addressof(*r)));
-                return Bound{owner_of(p), p};
-            } else if constexpr (HasMembers<T> && std::is_lvalue_reference_v<R>) {
-                void* p = const_cast<void*>(static_cast<const void*>(std::addressof(r)));
-                return Bound{owner_of(p), p};
-            } else {
-                tracked_ptr<Boxed<S>> box = make_tracked<Boxed<S>>(std::forward<R>(r));
-                void* p = std::addressof(box->value);
-                return Bound{tracked_ptr<const void>(box), p};
-            }
-        }
-
-        // The close of a stream that has none, or of an empty handle
-        inline async::task<expected<void, error>> closed_now() noexcept {
-            co_return expected<void, error>();
-        }
-
-        struct ReaderTable {
-            expected<size_t, error> (*read)(const reader& self, void* object, const slice<byte>& buffer);   // by reference: a slice passed on by value is a tracked_ptr made at every step
-            async::task<expected<size_t, error>> (*async_read)(const reader& self, void* object, slice<byte> buffer);
-            expected<void, error> (*close)(const reader& self, void* object);
-            async::task<expected<void, error>> (*async_close)(const reader& self, void* object);
-            int (*fd)(void* object);
-            bool has_read;
-            bool has_async_read;
-            bool has_close;
-        };
-
-        struct WriterTable {
-            expected<size_t, error> (*write)(const writer& self, void* object, const slice<const byte>& data);
-            async::task<expected<size_t, error>> (*async_write)(const writer& self, void* object, slice<const byte> data);
-            expected<void, error> (*close)(const writer& self, void* object);
-            async::task<expected<void, error>> (*async_close)(const writer& self, void* object);
-            int (*fd)(void* object);
-            bool has_write;
-            bool has_async_write;
-            bool has_close;
-        };
-
-        // The descriptor under a stream that has one (a file, a standard
-        // stream, a socket), which a child process can take as it is
-        template<class T>
-        SGCL_INLINE_HOT int fd_of(void* object) noexcept {
-            if constexpr (requires(T& t) { { t.fd() } -> std::convertible_to<int>; }) {
-                return static_cast<T*>(object)->fd();
-            } else {
-                (void)object;
-                return -1;
-            }
-        }
-
-        template<class T>
-        const ReaderTable& reader_table() noexcept;
-
-        template<class T>
-        const WriterTable& writer_table() noexcept;
+        SGCL_API expected<uint64_t, error> stream_size_by_seek(const random_source& self);
     }
 
-    // Any reader, as a value: whatever meets req::reader or
-    // req::async_reader, held as a tracked_ptr of the object that keeps it,
-    // a pointer to it and a table of its methods (Go's interface value).
-    // A stream given by reference is referenced, its managed object kept
-    // if it lies in one (an object on a stack, a global or one a unique_ptr
-    // owns is the caller's to keep alive), one given by tracked_ptr held by
-    // it, a unique_ptr given as a temporary taken over; a callable or a temporary is copied into a
-    // managed object of its own. The half the stream lacks is made from
-    // the other, and only here: read of a stream that has only async_read
-    // waits for its task on this thread, async_read of a stream that has
-    // only read runs it on the blocking pool (async/blocking.h), which a
-    // socket read waiting for data would hold; has_read() and
-    // has_async_read() tell which halves are the stream's own. close and
-    // async_close are the stream's when it has them, as a writer's are
-    // (Go's ReadCloser): a file held as an io::reader is closed through it.
-    class reader : public mixin::reader<reader> {
+    // A stream read, written and closed, as one value (a pty, a serial
+    // port, a net::connection, a stream of the program's that declares the
+    // three families): reader + writer + closer (DESIGN 734, 763), made
+    // from what io::reader is made from, of a type that declares all three
+    // and meets their contracts. Its halves are values of their own
+    // (as_reader, as_writer), sharing the owner; every operation of either
+    // half is here, through them. An empty stream: operator bool is false
+    // and == compares, and it converts to an empty io::reader or io::writer;
+    // every other operation, close, the observers and as_reader/as_writer
+    // included, throws std::logic_error at the call, an async form before a
+    // task is made (DESIGN 781).
+    class stream {
     public:
-        reader() noexcept = default;
+        using families = sgcl::families<family::reader, family::writer, family::closer>;
 
-        template<class R>
-        requires (!std::same_as<std::remove_cvref_t<R>, reader>) && (req::reader<R> || req::async_reader<R>)
-        SGCL_INLINE_HOT reader(R&& r) noexcept(detail::nothrow_bind<R>())
-        : reader(detail::bind(std::forward<R>(r)), &detail::reader_table<detail::Stream<R>>()) {
+        stream() noexcept = default;
+        stream(const stream&) noexcept = default;
+        stream(stream&&) noexcept = default;
+        stream& operator=(const stream&) noexcept = default;
+        stream& operator=(stream&&) noexcept = default;
+
+        template<class H>
+        requires detail::Handle<H> && detail::Lists<H> && req::declares<H, family::reader> && req::declares<H, family::writer> && req::declares<H, family::closer>
+        SGCL_INLINE_HOT stream(const H& h) noexcept
+        : stream(detail::bind_handle(h), &detail::stream_table<detail::TableType<H>>()) {
         }
 
-        // const, as a call through a pointer is: the handle is not what a
-        // read changes
-        SGCL_INLINE_HOT expected<size_t, error> read(const slice<byte>& buffer) const {
-            assert(_table && "a read of an empty io::reader");
-            return _table->read(*this, _object, buffer);
+        template<class T>
+        requires detail::Lists<T> && req::declares<T, family::reader> && req::declares<T, family::writer> && req::declares<T, family::closer> && detail::ReaderPointee<T> && detail::WriterPointee<T>
+        SGCL_INLINE_HOT stream(const tracked_ptr<T>& p) noexcept
+        : stream(detail::bind(p), &detail::stream_table<T>()) {
         }
 
-        SGCL_INLINE_HOT async::task<expected<size_t, error>> async_read(const slice<byte>& buffer) const noexcept {
-            assert(_table && "a read of an empty io::reader");
-            return _table->async_read(*this, _object, buffer);
+        template<class T>
+        requires detail::Lists<T> && req::declares<T, family::reader> && req::declares<T, family::writer> && req::declares<T, family::closer> && detail::ReaderPointee<T> && detail::WriterPointee<T>
+        SGCL_INLINE_HOT stream(const root_ptr<T>& p) noexcept
+        : stream(detail::bind(p), &detail::stream_table<T>()) {
         }
 
-        // The stream's close; of a stream that has none, nothing closed
-        // and success. async_close of a stream that has only close runs it
-        // on the blocking pool.
+        template<class T>
+        requires detail::Lists<T> && req::declares<T, family::reader> && req::declares<T, family::writer> && req::declares<T, family::closer> && detail::ReaderPointee<T> && detail::WriterPointee<T>
+        SGCL_INLINE_HOT stream(sgcl::unique_ptr<T>&& u) noexcept
+        : stream(detail::bind(std::move(u)), &detail::stream_table<T>()) {
+        }
+
+        template<class S>
+        requires detail::Temporary<S> && detail::Lists<S> && req::declares<S, family::reader> && req::declares<S, family::writer> && req::declares<S, family::closer>
+        SGCL_INLINE_HOT stream(S&& s) noexcept(detail::nothrow_bind<S>())
+        : stream(detail::bind_temporary(std::forward<S>(s)), &detail::stream_table<detail::Plain<S>>()) {
+        }
+
+        template<class S>
+        requires detail::Static<S> && detail::Lists<S> && req::declares<S, family::reader> && req::declares<S, family::writer> && req::declares<S, family::closer>
+        SGCL_INLINE_HOT stream(S& s) noexcept
+        : stream(detail::bind_static(s), &detail::stream_table<S>()) {
+        }
+
+        // An lvalue of a plain object does not bind: make it with
+        // make_tracked and pass the tracked_ptr, or give it as a temporary
+        template<class S>
+        requires detail::PlainLvalue<S&> && detail::Lists<S> && req::declares<S, family::reader> && req::declares<S, family::writer> && req::declares<S, family::closer>
+        stream(S&) = delete;
+
+        SGCL_INLINE_HOT ~stream() {
+            *const_cast<void* volatile*>(&_object) = nullptr;
+        }
+
+        // The halves, sharing the owner
+        SGCL_INLINE_HOT reader as_reader() const {
+            return reader(_owner, _object, _ops().reader);
+        }
+
+        SGCL_INLINE_HOT writer as_writer() const {
+            return writer(_owner, _object, _ops().writer);
+        }
+
+        SGCL_INLINE_HOT expected<size_t, error> read(span<byte> buffer) const {
+            return as_reader().read(buffer);
+        }
+
+        SGCL_INLINE_HOT async::task<expected<size_t, error>> async_read(const slice<byte>& buffer) const {
+            return as_reader().async_read(buffer);
+        }
+
+        SGCL_INLINE_HOT expected<size_t, error> write(span<const byte> data) const {
+            return as_writer().write(data);
+        }
+
+        SGCL_INLINE_HOT async::task<expected<size_t, error>> async_write(const slice<const byte>& data) const {
+            return as_writer().async_write(data);
+        }
+
+        template<detail::Text D>
+        SGCL_INLINE_HOT expected<size_t, error> write(const D& text) const {
+            return as_writer().write(text);
+        }
+
+        template<std::same_as<byte> B>
+        SGCL_INLINE_HOT expected<size_t, error> write(B b) const {
+            return as_writer().write(b);
+        }
+
+        template<detail::Text D>
+        SGCL_INLINE_HOT async::task<expected<size_t, error>> async_write(const D& text) const {
+            return as_writer().async_write(text);
+        }
+
+        template<std::same_as<byte> B>
+        SGCL_INLINE_HOT async::task<expected<size_t, error>> async_write(B b) const {
+            return as_writer().async_write(b);
+        }
+
         SGCL_INLINE_HOT expected<void, error> close() const {
-            return _table ? _table->close(*this, _object) : expected<void, error>();
+            return as_reader().close();
         }
 
-        SGCL_INLINE_HOT async::task<expected<void, error>> async_close() const noexcept {
-            if (!_table) {
-                return detail::closed_now();
-            }
-            return _table->async_close(*this, _object);
+        SGCL_INLINE_HOT async::task<expected<void, error>> async_close() const {
+            return as_reader().async_close();
         }
 
-        SGCL_INLINE_HOT bool has_read() const noexcept {
-            return _table && _table->has_read;
+        // The derived operations of the two halves (reader.h, writer.h)
+        SGCL_API expected<size_t, error> read_full(span<byte> buffer) const;
+
+        SGCL_API async::task<expected<size_t, error>> async_read_full(const slice<byte>& buffer) const;
+
+        SGCL_API expected<vector<byte>, error> read_all() const;
+
+        SGCL_API async::task<expected<vector<byte>, error>> async_read_all() const;
+
+        SGCL_API expected<string, error> read_all_text() const;
+
+        SGCL_API async::task<expected<string, error>> async_read_all_text() const;
+
+        SGCL_API expected<size_t, error> copy_to(const writer& w) const;
+
+        SGCL_API async::task<expected<size_t, error>> async_copy_to(writer w) const;
+
+        SGCL_API expected<size_t, error> copy_from(const reader& r) const;
+
+        SGCL_API async::task<expected<size_t, error>> async_copy_from(reader r) const;
+
+        SGCL_INLINE_HOT bool has_read() const {
+            return _ops().reader->has_read;
         }
 
-        SGCL_INLINE_HOT bool has_async_read() const noexcept {
-            return _table && _table->has_async_read;
+        SGCL_INLINE_HOT bool has_async_read() const {
+            return _ops().reader->has_async_read;
         }
 
-        SGCL_INLINE_HOT bool has_close() const noexcept {
-            return _table && _table->has_close;
+        SGCL_INLINE_HOT bool has_write() const {
+            return _ops().writer->has_write;
+        }
+
+        SGCL_INLINE_HOT bool has_async_write() const {
+            return _ops().writer->has_async_write;
         }
 
         // The descriptor under the stream, -1 for a stream without one
-        SGCL_INLINE_HOT int fd() const noexcept {
-            return _table ? _table->fd(_object) : -1;
+        SGCL_INLINE_HOT int fd() const {
+            return _ops().reader->fd(_object);
         }
 
         SGCL_INLINE_HOT explicit operator bool() const noexcept {
@@ -290,262 +271,213 @@ namespace sgcl::io {
         }
 
         // The same stream: the same object
-        SGCL_INLINE_HOT friend bool operator==(const reader& a, const reader& b) noexcept {
+        SGCL_INLINE_HOT friend bool operator==(const stream& a, const stream& b) noexcept {
             return a._object == b._object;
         }
 
     private:
-        // an empty handle, or a null pointer, makes an empty reader
-        SGCL_INLINE_HOT reader(detail::Bound b, const detail::ReaderTable* table) noexcept
+        friend struct detail::ValueAccess;
+        friend class reader;
+        friend class writer;
+
+        SGCL_INLINE_HOT stream(detail::Bound b, const detail::StreamTable* table) noexcept
         : _owner(std::move(b.owner)), _object(b.object), _table(b.object ? table : nullptr) {
+        }
+
+        // The table, or the logic_error of an empty stream at the call
+        SGCL_INLINE_HOT const detail::StreamTable& _ops() const {
+            if (!_table) [[unlikely]] {
+                detail::used_empty_value("io::stream");
+            }
+            return *_table;
         }
 
         tracked_ptr<const void> _owner;
         void* _object = nullptr;
-        const detail::ReaderTable* _table = nullptr;
+        const detail::StreamTable* _table = nullptr;
     };
 
-    // Any writer, as a value, as reader is; with the stream's close and
-    // async_close when it has them (close of a stream that has none
-    // closes nothing and succeeds, and so does its async_close, touching
-    // no pool; async_close of a stream that has only close runs it on the
-    // blocking pool)
-    class writer : public mixin::writer<writer> {
+    // an empty stream makes an empty half
+    SGCL_INLINE_HOT reader::reader(const stream& s) noexcept
+    : reader(s._owner, s._object, s._table ? s._table->reader : nullptr) {
+    }
+
+    SGCL_INLINE_HOT writer::writer(const stream& s) noexcept
+    : writer(s._owner, s._object, s._table ? s._table->writer : nullptr) {
+    }
+
+    // A source read at positions that knows its size, as one value (what
+    // opening an archive from any source needs: DESIGN 732, 734): reader_at
+    // + seeker, made from what io::reader is made from, of a type that
+    // declares both (io::file, net::sftp::file, a type of the program's);
+    // io::fs_file reads at positions but does not seek, and a pread-only
+    // type of the program's is refused the same way. An empty random
+    // source: operator bool is false and == compares; every other
+    // operation throws std::logic_error at the call, an async form before a
+    // task is made (DESIGN 781).
+    class random_source {
     public:
-        using mixin::writer<writer>::write;
-        using mixin::writer<writer>::async_write;
+        using families = sgcl::families<family::reader_at, family::seeker>;
 
-        writer() noexcept = default;
+        random_source() noexcept = default;
+        random_source(const random_source&) noexcept = default;
+        random_source(random_source&&) noexcept = default;
+        random_source& operator=(const random_source&) noexcept = default;
+        random_source& operator=(random_source&&) noexcept = default;
 
-        template<class W>
-        requires (!std::same_as<std::remove_cvref_t<W>, writer>) && (req::writer<W> || req::async_writer<W>)
-        SGCL_INLINE_HOT writer(W&& w) noexcept(detail::nothrow_bind<W>())
-        : writer(detail::bind(std::forward<W>(w)), &detail::writer_table<detail::Stream<W>>()) {
+        template<class H>
+        requires detail::Handle<H> && detail::Lists<H> && req::declares<H, family::reader_at> && req::declares<H, family::seeker>
+        SGCL_INLINE_HOT random_source(const H& h) noexcept
+        : random_source(detail::bind_handle(h), &detail::random_table<detail::TableType<H>>()) {
         }
 
-        SGCL_INLINE_HOT expected<size_t, error> write(const slice<const byte>& data) const {
-            assert(_table && "a write to an empty io::writer");
-            return _table->write(*this, _object, data);
+        template<class T>
+        requires detail::Lists<T> && req::declares<T, family::reader_at> && req::declares<T, family::seeker> && detail::RandomPointee<T>
+        SGCL_INLINE_HOT random_source(const tracked_ptr<T>& p) noexcept
+        : random_source(detail::bind(p), &detail::random_table<T>()) {
         }
 
-        SGCL_INLINE_HOT async::task<expected<size_t, error>> async_write(const slice<const byte>& data) const noexcept {
-            assert(_table && "a write to an empty io::writer");
-            return _table->async_write(*this, _object, data);
+        template<class T>
+        requires detail::Lists<T> && req::declares<T, family::reader_at> && req::declares<T, family::seeker> && detail::RandomPointee<T>
+        SGCL_INLINE_HOT random_source(const root_ptr<T>& p) noexcept
+        : random_source(detail::bind(p), &detail::random_table<T>()) {
         }
 
-        SGCL_INLINE_HOT expected<void, error> close() const {
-            return _table ? _table->close(*this, _object) : expected<void, error>();
+        template<class T>
+        requires detail::Lists<T> && req::declares<T, family::reader_at> && req::declares<T, family::seeker> && detail::RandomPointee<T>
+        SGCL_INLINE_HOT random_source(sgcl::unique_ptr<T>&& u) noexcept
+        : random_source(detail::bind(std::move(u)), &detail::random_table<T>()) {
         }
 
-        SGCL_INLINE_HOT async::task<expected<void, error>> async_close() const noexcept {
-            if (!_table) {
-                return detail::closed_now();
-            }
-            return _table->async_close(*this, _object);
+        template<class S>
+        requires detail::Temporary<S> && detail::Lists<S> && req::declares<S, family::reader_at> && req::declares<S, family::seeker>
+        SGCL_INLINE_HOT random_source(S&& s) noexcept(detail::nothrow_bind<S>())
+        : random_source(detail::bind_temporary(std::forward<S>(s)), &detail::random_table<detail::Plain<S>>()) {
         }
 
-        SGCL_INLINE_HOT bool has_write() const noexcept {
-            return _table && _table->has_write;
+        template<class S>
+        requires detail::Static<S> && detail::Lists<S> && req::declares<S, family::reader_at> && req::declares<S, family::seeker>
+        SGCL_INLINE_HOT random_source(S& s) noexcept
+        : random_source(detail::bind_static(s), &detail::random_table<S>()) {
         }
 
-        SGCL_INLINE_HOT bool has_async_write() const noexcept {
-            return _table && _table->has_async_write;
+        template<class S>
+        requires detail::PlainLvalue<S&> && detail::Lists<S> && req::declares<S, family::reader_at> && req::declares<S, family::seeker>
+        random_source(S&) = delete;
+
+        SGCL_INLINE_HOT ~random_source() {
+            *const_cast<void* volatile*>(&_object) = nullptr;
         }
 
-        SGCL_INLINE_HOT bool has_close() const noexcept {
-            return _table && _table->has_close;
+        // pread: at most buffer.size() bytes from offset, 0 at the end, the
+        // source's own position untouched; the async form the class's own,
+        // else read_at on the blocking pool
+        SGCL_INLINE_HOT expected<size_t, error> read_at(span<byte> buffer, uint64_t offset) const {
+            return _ops().read_at(*this, _object, buffer, offset);
         }
 
-        // The descriptor under the stream, -1 for a stream without one
-        SGCL_INLINE_HOT int fd() const noexcept {
-            return _table ? _table->fd(_object) : -1;
+        SGCL_INLINE_HOT async::task<expected<size_t, error>> async_read_at(const slice<byte>& buffer, uint64_t offset) const {
+            return _ops().async_read_at(*this, _object, buffer, offset);
+        }
+
+        SGCL_INLINE_HOT expected<uint64_t, error> seek(int64_t offset, seek_from from = seek_from::begin) const {
+            return _ops().seek(*this, _object, offset, from);
+        }
+
+        // The size, the position kept (the class's: fstat, the tree's stat,
+        // the server's)
+        SGCL_INLINE_HOT expected<uint64_t, error> stream_size() const {
+            return _ops().stream_size(*this, _object);
+        }
+
+        // The position; the position put back at the start
+        SGCL_API expected<uint64_t, error> tell() const;
+
+        SGCL_API expected<void, error> rewind() const;
+
+        SGCL_INLINE_HOT bool has_async_read_at() const {
+            return _ops().has_async_read_at;
         }
 
         SGCL_INLINE_HOT explicit operator bool() const noexcept {
             return _table != nullptr;
         }
 
-        // The same stream: the same object
-        SGCL_INLINE_HOT friend bool operator==(const writer& a, const writer& b) noexcept {
+        SGCL_INLINE_HOT friend bool operator==(const random_source& a, const random_source& b) noexcept {
             return a._object == b._object;
         }
 
     private:
-        SGCL_INLINE_HOT writer(detail::Bound b, const detail::WriterTable* table) noexcept
+        friend struct detail::ValueAccess;
+
+        SGCL_INLINE_HOT random_source(detail::Bound b, const detail::RandomTable* table) noexcept
         : _owner(std::move(b.owner)), _object(b.object), _table(b.object ? table : nullptr) {
+        }
+
+        // The table, or the logic_error of an empty random source at the call
+        SGCL_INLINE_HOT const detail::RandomTable& _ops() const {
+            if (!_table) [[unlikely]] {
+                detail::used_empty_value("io::random_source");
+            }
+            return *_table;
         }
 
         tracked_ptr<const void> _owner;
         void* _object = nullptr;
-        const detail::WriterTable* _table = nullptr;
+        const detail::RandomTable* _table = nullptr;
     };
 
     namespace detail {
-        // The halves a stream lacks, made from the other: a task waited for
-        // on this thread, or the blocking call on the pool (the handle
-        // copied into the job, so the stream lives while it runs)
-        // The blocking pool is never given a slice without an owner into
-        // plain memory: its job may outlive the frame of a task let go of,
-        // and the memory with it. Data to write: the slice as it is when it
-        // holds its owner (the job holds it too), else a copy in a managed
-        // block, made now, while the caller waits
-        SGCL_INLINE_HOT slice<const byte> owned_for_pool(const slice<const byte>& data) noexcept {
-            if (data.owner() || data.empty()) {
-                return data;
-            }
-            slice<byte> b = AsyncStage::room(data.size());
-            sgcl::detail::copy_bytes(b.data(), data.data(), data.size());
-            return slice<const byte>(b.owner(), b.data(), data.size());
-        }
-
-        // A read on the pool into buffer (read(slice<byte>) run there): into
-        // it when it holds its owner, else into a managed block copied into
-        // it after, in the task, which resumes only when its caller is
-        // alive; a task let go of leaves the block to the job alone
-        template<class Read>
-        async::task<expected<size_t, error>> read_via_pool(slice<byte> buffer, Read read) noexcept(std::is_nothrow_move_constructible_v<Read>) {
-            if (buffer.owner() || buffer.empty()) {
-                co_return co_await async::spawn_blocking([read, buffer]() mutable { return read(buffer); });
-            }
-            slice<byte> b = AsyncStage::room(buffer.size());
-            b = slice<byte>(b.owner(), b.data(), buffer.size());
-            auto r = co_await async::spawn_blocking([read, b]() mutable { return read(b); });
-            if (r && *r) {
-                sgcl::detail::copy_bytes(buffer.data(), b.data(), *r);
-            }
-            co_return r;
-        }
-
-        inline async::task<expected<size_t, error>> read_on_pool(reader self, slice<byte> buffer) noexcept {
-            co_return co_await read_via_pool(buffer, [self](const slice<byte>& b) mutable { return self.read(b); });
-        }
-
-        inline async::task<expected<size_t, error>> write_on_pool(writer self, slice<const byte> data) noexcept {
-            data = owned_for_pool(data);
-            co_return co_await async::spawn_blocking([self, data]() mutable { return self.write(data); });
-        }
-
-        inline async::task<expected<void, error>> close_on_pool(writer self) noexcept {
-            co_return co_await async::spawn_blocking([self]() mutable { return self.close(); });
-        }
-
-        inline async::task<expected<void, error>> close_on_pool(reader self) noexcept {
-            co_return co_await async::spawn_blocking([self]() mutable { return self.close(); });
-        }
-
         template<class T>
-        const ReaderTable& reader_table() noexcept {
-            static constexpr ReaderTable table = {
-                [](const reader& self, void* object, const slice<byte>& buffer) -> expected<size_t, error> {
-                    if constexpr (MemberRead<T> || CalledRead<T>) {
-                        (void)self;
-                        return call_read(*static_cast<T*>(object), buffer);
-                    } else {
-                        return async::spawn(self.async_read(buffer)).wait();
-                    }
+        const RandomTable& make_random_table() noexcept {
+            static_assert(sizeof(T) > 0, "a hidden state's table is the library's: declare its specialization beside the handle");
+            static constexpr RandomTable table = {
+                [](const random_source&, void* object, span<byte> buffer, uint64_t offset) -> expected<size_t, error> {
+                    return static_cast<T*>(object)->read_at(buffer, offset);
                 },
-                [](const reader& self, void* object, slice<byte> buffer) -> async::task<expected<size_t, error>> {
-                    if constexpr (MemberAsyncRead<T> || CalledAsyncRead<T>) {
+                [](const random_source& self, void* object, slice<byte> buffer, uint64_t offset) -> async::task<expected<size_t, error>> {
+                    if constexpr (HasAsyncReadAt<T>) {
                         (void)self;
-                        return call_async_read(*static_cast<T*>(object), std::move(buffer));
+                        return static_cast<T*>(object)->async_read_at(buffer, offset);
                     } else {
                         (void)object;
-                        return read_on_pool(self, std::move(buffer));
+                        return read_at_on_pool(self, std::move(buffer), offset);
                     }
                 },
-                [](const reader& self, void* object) -> expected<void, error> {
-                    (void)self;
-                    if constexpr (req::closer<T&>) {
-                        return static_cast<T*>(object)->close();
-                    } else if constexpr (req::async_closer<T&>) {
-                        return async::spawn(static_cast<T*>(object)->async_close()).wait();
+                [](const random_source&, void* object, int64_t offset, seek_from from) -> expected<uint64_t, error> {
+                    return static_cast<T*>(object)->seek(offset, from);
+                },
+                [](const random_source& self, void* object) -> expected<uint64_t, error> {
+                    if constexpr (HasStreamSize<T>) {
+                        (void)self;
+                        return static_cast<T*>(object)->stream_size();
                     } else {
                         (void)object;
-                        return expected<void, error>();
+                        return stream_size_by_seek(self);   // a hidden state without one: the end, the position, back
                     }
                 },
-                [](const reader& self, void* object) -> async::task<expected<void, error>> {
-                    if constexpr (req::async_closer<T&>) {
-                        (void)self;
-                        return static_cast<T*>(object)->async_close();
-                    } else if constexpr (req::closer<T&>) {
-                        (void)object;
-                        return close_on_pool(self);
-                    } else {
-                        (void)self;
-                        (void)object;
-                        return closed_now();
-                    }
-                },
-                &fd_of<T>,
-                MemberRead<T> || CalledRead<T>,
-                MemberAsyncRead<T> || CalledAsyncRead<T>,
-                req::closer<T&> || req::async_closer<T&>
+                HasAsyncReadAt<T>
             };
             return table;
         }
 
         template<class T>
-        const WriterTable& writer_table() noexcept {
-            static constexpr WriterTable table = {
-                [](const writer& self, void* object, const slice<const byte>& data) -> expected<size_t, error> {
-                    if constexpr (MemberWrite<T> || CalledWrite<T> || CalledVoidWrite<T>) {
-                        (void)self;
-                        return call_write(*static_cast<T*>(object), data);
-                    } else {
-                        return async::spawn(self.async_write(data)).wait();
-                    }
-                },
-                [](const writer& self, void* object, slice<const byte> data) -> async::task<expected<size_t, error>> {
-                    if constexpr (MemberAsyncWrite<T> || CalledAsyncWrite<T>) {
-                        (void)self;
-                        return call_async_write(*static_cast<T*>(object), std::move(data));
-                    } else {
-                        (void)object;
-                        return write_on_pool(self, std::move(data));
-                    }
-                },
-                [](const writer& self, void* object) -> expected<void, error> {
-                    (void)self;
-                    if constexpr (req::closer<T&>) {
-                        return static_cast<T*>(object)->close();
-                    } else if constexpr (req::async_closer<T&>) {
-                        return async::spawn(static_cast<T*>(object)->async_close()).wait();
-                    } else {
-                        (void)object;
-                        return expected<void, error>();
-                    }
-                },
-                [](const writer& self, void* object) -> async::task<expected<void, error>> {
-                    if constexpr (req::async_closer<T&>) {
-                        (void)self;
-                        return static_cast<T*>(object)->async_close();
-                    } else if constexpr (req::closer<T&>) {
-                        (void)object;
-                        return close_on_pool(self);
-                    } else {
-                        (void)self;
-                        (void)object;
-                        return closed_now();
-                    }
-                },
-                &fd_of<T>,
-                MemberWrite<T> || CalledWrite<T> || CalledVoidWrite<T>,
-                MemberAsyncWrite<T> || CalledAsyncWrite<T>,
-                req::closer<T&> || req::async_closer<T&>
-            };
-            return table;
+        const RandomTable& random_table() noexcept {
+            return make_random_table<T>();
         }
     }
 
     // A reader of the first n bytes of r, then the end
     class limit_reader final : public mixin::reader<limit_reader> {
     public:
-        SGCL_INLINE_HOT limit_reader(const io::reader& r, uint64_t n) noexcept
-        : _reader(r), _remaining(n) {
+        using families = sgcl::families<family::reader>;
+
+        // An empty r is refused at the call (std::invalid_argument, DESIGN 782)
+        SGCL_INLINE_HOT limit_reader(const io::reader& r, uint64_t n)
+        : _reader(detail::kept(r, "io::limit_reader", "reader")), _remaining(n) {
         }
 
-        SGCL_INLINE_HOT expected<size_t, error> read(const slice<byte>& buffer) {
+        SGCL_INLINE_HOT expected<size_t, error> read(span<byte> buffer) {
             if (_remaining == 0 || buffer.empty()) {
                 return 0;
             }
@@ -556,22 +488,21 @@ namespace sgcl::io {
             return r;
         }
 
-        async::task<expected<size_t, error>> async_read(slice<byte> buffer) noexcept {
-            if (_remaining == 0 || buffer.empty()) {
-                co_return 0;
-            }
-            auto r = co_await _reader.async_read(buffer.first(static_cast<size_t>(std::min<uint64_t>(buffer.size(), _remaining))));
-            if (r) {
-                _remaining -= *r;
-            }
-            co_return r;
-        }
+        SGCL_API async::task<expected<size_t, error>> async_read(slice<byte> buffer) noexcept;
 
         SGCL_INLINE_HOT uint64_t remaining() const noexcept {
             return _remaining;
         }
 
     private:
+        friend struct detail::SourceBounce;
+
+        // read hands the caller's span on to r, cut to what remains
+        // (reader.h: SourceBounce); nothing remaining is the end, no read
+        SGCL_INLINE_HOT bool _reads_through_async(size_t request) const noexcept {
+            return _remaining != 0 && detail::reads_through_async(_reader, static_cast<size_t>(std::min<uint64_t>(request, _remaining)));
+        }
+
         io::reader _reader;
         uint64_t _remaining;
     };
@@ -580,11 +511,14 @@ namespace sgcl::io {
     // error of the write is the read's error
     class tee_reader final : public mixin::reader<tee_reader> {
     public:
-        SGCL_INLINE_HOT tee_reader(const io::reader& r, const io::writer& w) noexcept
-        : _reader(r), _writer(w) {
+        using families = sgcl::families<family::reader>;
+
+        // An empty r or w is refused at the call (DESIGN 782)
+        SGCL_INLINE_HOT tee_reader(const io::reader& r, const io::writer& w)
+        : _reader(detail::kept(r, "io::tee_reader", "reader")), _writer(detail::kept(w, "io::tee_reader", "writer")) {
         }
 
-        SGCL_INLINE_HOT expected<size_t, error> read(const slice<byte>& buffer) {
+        SGCL_INLINE_HOT expected<size_t, error> read(span<byte> buffer) {
             auto r = _reader.read(buffer);
             if (r && *r) {
                 auto w = _writer.write(buffer.first(*r));
@@ -595,18 +529,15 @@ namespace sgcl::io {
             return r;
         }
 
-        async::task<expected<size_t, error>> async_read(slice<byte> buffer) noexcept {
-            auto r = co_await _reader.async_read(buffer);
-            if (r && *r) {
-                auto w = co_await _writer.async_write(buffer.first(*r));
-                if (!w) {
-                    co_return detail::fail(w);
-                }
-            }
-            co_return r;
-        }
+        SGCL_API async::task<expected<size_t, error>> async_read(slice<byte> buffer) noexcept;
 
     private:
+        friend struct detail::SourceBounce;
+
+        SGCL_INLINE_HOT bool _reads_through_async(size_t request) const noexcept {
+            return detail::reads_through_async(_reader, request);
+        }
+
         io::reader _reader;
         io::writer _writer;
     };
@@ -614,33 +545,25 @@ namespace sgcl::io {
     // The readers one after another, as one stream
     class multi_reader final : public mixin::reader<multi_reader> {
     public:
-        SGCL_INLINE_HOT explicit multi_reader(vector<io::reader> readers) noexcept   // by value: a vector's copy copies the elements, its move does not
-        : _readers(std::move(readers)) {
+        using families = sgcl::families<family::reader>;
+
+        // An empty reader among them is refused at the call (DESIGN 782)
+        SGCL_INLINE_HOT explicit multi_reader(vector<io::reader> readers)   // by value: a vector's copy copies the elements, its move does not
+        : _readers(detail::every_kept(std::move(readers), "io::multi_reader", "reader")) {
         }
 
-        expected<size_t, error> read(const slice<byte>& buffer) {
-            while (_current < _readers.size()) {
-                auto r = _readers[_current].read(buffer);
-                if (!r || *r || buffer.empty()) {
-                    return r;
-                }
-                ++_current;
-            }
-            return 0;
-        }
+        SGCL_API expected<size_t, error> read(span<byte> buffer);
 
-        async::task<expected<size_t, error>> async_read(slice<byte> buffer) noexcept {
-            while (_current < _readers.size()) {
-                auto r = co_await _readers[_current].async_read(buffer);
-                if (!r || *r || buffer.empty()) {
-                    co_return r;
-                }
-                ++_current;
-            }
-            co_return 0;
-        }
+        SGCL_API async::task<expected<size_t, error>> async_read(slice<byte> buffer) noexcept;
 
     private:
+        friend struct detail::SourceBounce;
+
+        // any reader still to be read (its read gets the caller's span)
+        SGCL_INLINE_HOT bool _reads_through_async(size_t request) const noexcept {
+            return std::any_of(_readers.begin() + static_cast<std::ptrdiff_t>(_current), _readers.end(), [request](const io::reader& r) noexcept { return detail::reads_through_async(r, request); });
+        }
+
         vector<io::reader> _readers;
         size_t _current = 0;
     };
@@ -649,48 +572,39 @@ namespace sgcl::io {
     // stops it
     class multi_writer final : public mixin::writer<multi_writer> {
     public:
+        using families = sgcl::families<family::writer>;
+
         using mixin::writer<multi_writer>::write;
         using mixin::writer<multi_writer>::async_write;
 
-        SGCL_INLINE_HOT explicit multi_writer(vector<io::writer> writers) noexcept
-        : _writers(std::move(writers)) {
+        // An empty writer among them is refused at the call (DESIGN 782)
+        SGCL_INLINE_HOT explicit multi_writer(vector<io::writer> writers)
+        : _writers(detail::every_kept(std::move(writers), "io::multi_writer", "writer")) {
         }
 
-        expected<size_t, error> write(const slice<const byte>& data) {
-            for (auto& w : _writers) {
-                auto r = w.write(data);
-                if (!r) {
-                    return r;
-                }
-            }
-            return data.size();
-        }
+        SGCL_API expected<size_t, error> write(span<const byte> data);
 
-        async::task<expected<size_t, error>> async_write(slice<const byte> data) noexcept {
-            for (auto& w : _writers) {
-                auto r = co_await w.async_write(data);
-                if (!r) {
-                    co_return r;
-                }
-            }
-            co_return data.size();
-        }
+        SGCL_API async::task<expected<size_t, error>> async_write(slice<const byte> data) noexcept;
 
     private:
         vector<io::writer> _writers;
     };
 
     // A reader that hands on what r reads after f has changed it in place
-    // (f(slice<byte>) with the bytes just read): the most common
-    // wrapper, in both forms, each over the source's own
+    // (f(span<byte>) with the bytes just read, the caller's memory, of which
+    // f keeps nothing past its call): the most common wrapper, in both
+    // forms, each over the source's own
     template<class F>
     class transform_reader final : public mixin::reader<transform_reader<F>> {
     public:
-        SGCL_INLINE_HOT transform_reader(const io::reader& r, F f) noexcept(std::is_nothrow_move_constructible_v<F>)
-        : _reader(r), _f(std::move(f)) {
+        using families = sgcl::families<family::reader>;
+
+        // An empty r is refused at the call (DESIGN 782)
+        SGCL_INLINE_HOT transform_reader(const io::reader& r, F f)
+        : _reader(detail::kept(r, "io::transform_reader", "reader")), _f(std::move(f)) {
         }
 
-        SGCL_INLINE_HOT expected<size_t, error> read(const slice<byte>& buffer) {
+        SGCL_INLINE_HOT expected<size_t, error> read(span<byte> buffer) {
             auto r = _reader.read(buffer);
             if (r && *r) {
                 _f(buffer.first(*r));
@@ -701,12 +615,18 @@ namespace sgcl::io {
         async::task<expected<size_t, error>> async_read(slice<byte> buffer) noexcept {
             auto r = co_await _reader.async_read(buffer);
             if (r && *r) {
-                _f(buffer.first(*r));
+                _f(span<byte>(buffer.first(*r)));
             }
             co_return r;
         }
 
     private:
+        friend struct detail::SourceBounce;
+
+        SGCL_INLINE_HOT bool _reads_through_async(size_t request) const noexcept {
+            return detail::reads_through_async(_reader, request);
+        }
+
         io::reader _reader;
         F _f;
     };
@@ -714,23 +634,29 @@ namespace sgcl::io {
     template<class F>
     transform_reader(reader, F) -> transform_reader<F>;
 
-    // The writer that drops everything (io.Discard): an object, as io::stdout
-    // is, written to by reference: io::copy(io::discard, r)
+    // The writer that drops everything (io.Discard): an object the library
+    // keeps for the life of the process, as io::stdout is, written to as it
+    // stands: io::copy(io::discard, r)
     class discard_writer final : public mixin::writer<discard_writer> {
     public:
+        using families = sgcl::families<family::writer>;
+
         using mixin::writer<discard_writer>::write;
         using mixin::writer<discard_writer>::async_write;
 
-        SGCL_INLINE_HOT expected<size_t, error> write(const slice<const byte>& data) noexcept {
+        SGCL_INLINE_HOT expected<size_t, error> write(span<const byte> data) noexcept {
             return data.size();
         }
 
-        async::task<expected<size_t, error>> async_write(slice<const byte> data) noexcept {
-            co_return data.size();
-        }
+        SGCL_API async::task<expected<size_t, error>> async_write(slice<const byte> data) noexcept;
     };
 
-    inline discard_writer discard;
+    SGCL_API extern constinit discard_writer discard;
+
+    namespace detail {
+        template<>
+        inline constexpr bool ProcessLifetime<discard_writer> = true;
+    }
 
     // A growing block of bytes in memory that is read from the front and
     // written at the back (bytes.Buffer), a vector inside the managed
@@ -750,14 +676,29 @@ namespace sgcl::io {
     // below): the bytes and the two positions.
     namespace detail {
     class BufferState final {
+        // ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+        static void _abi_layout() noexcept {
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Winvalid-offsetof"
+            static_assert(sizeof(BufferState) == 48);
+            static_assert(alignof(BufferState) == 8);
+            static_assert(offsetof(BufferState, _data) == 0);
+            static_assert(offsetof(BufferState, _read) == 24);
+            static_assert(offsetof(BufferState, _put) == 32);
+            static_assert(offsetof(BufferState, _at_end) == 40);
+#pragma GCC diagnostic pop
+        }
+#endif
+        // ABI layout end
     public:
         BufferState() noexcept = default;
 
-        SGCL_INLINE_HOT explicit BufferState(const slice<const byte>& initial) noexcept
+        SGCL_INLINE_HOT explicit BufferState(span<const byte> initial) noexcept
         : _data(initial.begin(), initial.end()) {
         }
 
-        expected<size_t, error> read(const slice<byte>& out) noexcept {
+        SGCL_INLINE_HOT expected<size_t, error> read(span<byte> out) noexcept {
             if (out.empty()) {
                 return 0;
             }
@@ -779,12 +720,36 @@ namespace sgcl::io {
             return n;
         }
 
-        async::task<expected<size_t, error>> async_read(slice<byte> out) noexcept {
-            co_return read(out);
-        }
+        SGCL_API async::task<expected<size_t, error>> async_read(slice<byte> out) noexcept;
 
-        SGCL_INLINE_HOT expected<size_t, error> write(const slice<const byte>& in) {
+        SGCL_INLINE_HOT expected<size_t, error> write(span<const byte> in) {
             if (_at_end) {
+                const size_t held = _data.size();
+                if (in.size() == 1 && held < _data.capacity()) {   // io::write(w, byte): a store, no range insert (io.buf, regress-modules 2)
+                    _data.push_back(in[0]);
+                    return 1;
+                }
+                // an append that fits the capacity: the bytes copied into the
+                // tail and the count raised, what the vector's range insert
+                // does there, without its call (a 24-byte text through
+                // io::writer, bench_io writetext); from 32 bytes copy_bytes
+                // makes its one call, detail::copy_long. A source that starts
+                // inside the vector's own block (a slice data() gave before a
+                // clear(), whose bytes now lie past the size, where this
+                // copy writes) is moved instead: one subtraction and one
+                // compare, the address unsigned
+                if (in.size() <= _data.capacity() - held) [[likely]] {
+                    sgcl::detail::VectorOverwrite::grow_within_capacity(_data, held + in.size());   // every new byte written below
+                    if (uintptr_t(in.data()) - uintptr_t(_data.data()) < _data.capacity()) [[unlikely]] {
+                        _move_within(held, in);
+                    } else {
+                        sgcl::detail::copy_bytes(_data.data() + held, in.data(), in.size());
+                    }
+                    return in.size();
+                }
+                if (_read) [[unlikely]] {   // the capacity first: the test insert makes too
+                    return _slide_append(in);
+                }
                 _data.insert(_data.end(), in.begin(), in.end());
                 return in.size();
             }
@@ -795,49 +760,29 @@ namespace sgcl::io {
         // the position, or from the end; the new position. One before the
         // first byte is invalid_argument, one past what int64_t holds
         // value_too_large, and the position stays
-        expected<uint64_t, error> seek(int64_t offset, seek_from from = seek_from::begin) noexcept {
-            int64_t base = from == seek_from::begin ? 0 : from == seek_from::current ? int64_t(_at_end ? size() : _put) : int64_t(size());
-            int64_t at;
-            if (__builtin_add_overflow(base, offset, &at)) {
-                return detail::fail(error(std::make_error_code(std::errc::value_too_large), "seek", "buffer"));
-            }
-            if (at < 0) {
-                return detail::fail(error(std::make_error_code(std::errc::invalid_argument), "seek", "buffer"));
-            }
-            _put = size_t(at);
-            _at_end = _put == size();
-            return uint64_t(at);
-        }
+        SGCL_API expected<uint64_t, error> seek(int64_t offset, seek_from from = seek_from::begin) noexcept;
 
-        async::task<expected<size_t, error>> async_write(slice<const byte> in) noexcept {
-            co_return write(in);
-        }
+        SGCL_API async::task<expected<size_t, error>> async_write(slice<const byte> in) noexcept;
 
-        // What io::copy calls with a buffer as the source: what it holds,
-        // in one write; the bytes written are taken from the front, as a
+        // What io::copy calls with a buffer as the source (the table's
+        // write_to entry, reader.h): what it holds, in one write to any
+        // writer as a value; the bytes written are taken from the front, as a
         // read takes them (the buffer itself as the writer appends a copy
         // and keeps it, as Go's io.Copy(b, b) does)
-        template<class W>
-        SGCL_INLINE_HOT expected<size_t, error> write_to(W& w) noexcept(detail::nothrow_write<W>()) {
-            auto r = detail::call_write(w, data());
+        SGCL_INLINE_HOT expected<size_t, error> write_to(const io::writer& w) {
+            auto r = w.write(data());
             if (r) {
                 _consume(*r);
             }
             return r;
         }
 
-        // The same in a task, what io::async_copy calls: the writer is the
-        // caller's to keep alive across the wait (async_copy's frame holds it)
-        template<class W>
-        async::task<expected<size_t, error>> async_write_to(W& w) noexcept {
-            auto r = co_await detail::call_async_write(w, data());
-            if (r) {
-                _consume(*r);
-            }
-            co_return r;
-        }
+        // The same in a task, what io::async_copy calls: the writer's value
+        // in the frame, its owner holding the writer across the wait
+        SGCL_API async::task<expected<size_t, error>> async_write_to(io::writer w) noexcept;
 
         SGCL_INLINE_HOT slice<const byte> data() const noexcept {
+            // rules-lint: ok E5: _read never passes _data.size(): _consume clamps it, and every rebuild sets it to 0
             return _data.as_slice(_read);
         }
 
@@ -861,8 +806,13 @@ namespace sgcl::io {
             _at_end = true;
         }
 
+        // Room for n bytes from the first byte not yet read: the vector's
+        // reserve counts from its front, so the sum with what reads left
+        // there is tested first (a count near SIZE_MAX wrapped it into a
+        // small reserve that threw nothing); past the largest vector, the
+        // vector's own length_error (SIZE_MAX), the buffer as it was
         SGCL_INLINE_HOT void reserve(size_t n) {
-            _data.reserve(_read + n);
+            _data.reserve(n <= _data.max_size() - _read ? _read + n : SIZE_MAX);
         }
 
         // Takes the bytes out, leaving the buffer empty
@@ -876,46 +826,28 @@ namespace sgcl::io {
         // A write at the position a seek set: over what is held from there
         // and on past the end, a gap filled with zeros first. A size past
         // the largest vector is length_error before anything changes; bytes
-        // of the buffer itself are copied aside first, since the overwrite
-        // would change them under the copy (pwrite writes what it was given)
-        expected<size_t, error> _write_at(const slice<const byte>& in) {
-            size_t at = _read + _put;
-            if (at > _data.max_size() || in.size() > _data.max_size() - at) {
-                throw length_error("sgcl::io::buffer");
-            }
-            const auto first = reinterpret_cast<uintptr_t>(_data.data());
-            const auto from = reinterpret_cast<uintptr_t>(in.data());
-            if (!in.empty() && from < first + _data.size() && from + in.size() > first) {
-                vector<byte> aside(in.begin(), in.end());
-                return _write_at(slice<const byte>(aside.as_slice()));
-            }
-            if (at > _data.size()) {
-                _data.resize(at);   // the gap a seek past the end left: zeros
-            }
-            size_t over = std::min(in.size(), _data.size() - at);
-            if (over) {
-                sgcl::detail::copy_bytes(_data.data() + at, in.data(), over);
-            }
-            _data.insert(_data.end(), in.begin() + over, in.end());
-            _put += in.size();
-            return in.size();
-        }
+        // of the buffer's own block (what it holds, and past it what a slice
+        // taken before a clear() still views) are copied aside first, since
+        // the overwrite would change them under the copy (pwrite writes what
+        // it was given)
+        SGCL_API expected<size_t, error> _write_at(span<const byte> in);
+
+        // An append that would grow the vector while reads have consumed
+        // its front: the live bytes and the new ones into a new vector,
+        // with room for one more of the larger of the two, the consumed
+        // front left behind. Else a queue
+        // that is never read empty (a reader that leaves a byte behind
+        // each time) would keep every byte ever written: 4096 rounds of a
+        // 4 KiB write held 33.5 MB for 4 KiB live. A slice that data()
+        // gave keeps the old vector, its bytes unchanged
+        SGCL_API expected<size_t, error> _slide_append(span<const byte> in);
+
+        // The append's copy where its source lies in the vector's own
+        // block: a move, out of line, so the common path stays as short
+        SGCL_API void _move_within(size_t held, span<const byte> in) noexcept;
 
         // n bytes taken from the front, as a read takes them
-        void _consume(size_t n) noexcept {
-            n = std::min(n, size());
-            _read += n;
-            if (!_at_end) {
-                _put = _put > n ? _put - n : 0;
-            }
-            if (_read == _data.size()) {
-                bool at_end = _at_end;
-                size_t put = _put;
-                clear();
-                _at_end = at_end;
-                _put = put;
-            }
-        }
+        SGCL_API void _consume(size_t n) noexcept;
 
         vector<byte> _data;
         size_t _read = 0;   // the front: consumed up to here
@@ -931,8 +863,13 @@ namespace sgcl::io {
     // constructors and the assignments, as any tracked_ptr's. A handle is a
     // tracked word: on a stack, in a task, in a managed object; in a global
     // or a std container, a root_ptr to it, as to any managed object.
-    class buffer final : public mixin::reader<buffer>, public mixin::writer<buffer>, public mixin::seeker<buffer> {
+    class buffer final
+    : public mixin::reader<buffer>
+    , public mixin::seeker<buffer>
+    , public mixin::writer<buffer> {
     public:
+        using families = sgcl::families<family::reader, family::seeker, family::writer>;
+
         using mixin::writer<buffer>::write;
         using mixin::writer<buffer>::async_write;
 
@@ -945,23 +882,29 @@ namespace sgcl::io {
         buffer& operator=(const buffer&) noexcept = default;
         buffer& operator=(buffer&&) noexcept = default;
 
-        SGCL_INLINE_HOT explicit buffer(const slice<const byte>& initial) noexcept
+        SGCL_INLINE_HOT explicit buffer(span<const byte> initial) noexcept
         : _state(make_tracked<detail::BufferState>(initial)) {
         }
 
-        SGCL_INLINE_HOT explicit buffer(const string& initial) noexcept
+        // A text's bytes copied in: a string, a literal, a std::string, a
+        // text slice, read as a view beside the bytes' span (DESIGN 963)
+        SGCL_INLINE_HOT explicit buffer(string_view initial) noexcept
         : buffer(detail::bytes_of(initial)) {
         }
 
-        // A literal, a character array, a std::string_view: as a string
-        // (an exact match, else the conversions to a string and to bytes tie)
-        template<sgcl::detail::TextArgument T>
-        SGCL_INLINE_HOT explicit buffer(const T& initial) noexcept
-        : buffer(slice<const byte>(initial)) {
+        // A char array is read up to its first NUL or its end, never past
+        // (RULES 4, DESIGN 980): the better match for an array, which never
+        // decays into the view's strlen
+        template<size_t N>
+        SGCL_INLINE_HOT explicit buffer(const char (&initial)[N]) noexcept
+        : buffer(sgcl::detail::array_text<char, std::char_traits<char>>(initial)) {
         }
 
+        // A null pointer is no text (a string_view would take it, C++20)
+        buffer(std::nullptr_t) = delete;
+
         // A read consumes from the front; of an empty buffer, 0
-        SGCL_INLINE_HOT expected<size_t, error> read(const slice<byte>& out) const noexcept {
+        SGCL_INLINE_HOT expected<size_t, error> read(span<byte> out) const noexcept {
             return _get()->read(out);
         }
 
@@ -969,7 +912,7 @@ namespace sgcl::io {
             return _get()->async_read(out);
         }
 
-        SGCL_INLINE_HOT expected<size_t, error> write(const slice<const byte>& in) const {
+        SGCL_INLINE_HOT expected<size_t, error> write(span<const byte> in) const {
             return _get()->write(in);
         }
 
@@ -984,17 +927,14 @@ namespace sgcl::io {
         }
 
         // What io::copy calls with a buffer as the source: what it holds,
-        // in one write
-        template<class W>
-        SGCL_INLINE_HOT expected<size_t, error> write_to(W& w) const noexcept(detail::nothrow_write<W>()) {
+        // in one write to any writer as a value
+        SGCL_INLINE_HOT expected<size_t, error> write_to(const io::writer& w) const {
             return _get()->write_to(w);
         }
 
-        // The same in a task, what io::async_copy calls: the writer is the
-        // caller's to keep alive across the wait (async_copy's frame holds it)
-        template<class W>
-        SGCL_INLINE_HOT async::task<expected<size_t, error>> async_write_to(W& w) const noexcept {
-            return _get()->async_write_to(w);
+        // The same in a task, what io::async_copy calls
+        SGCL_INLINE_HOT async::task<expected<size_t, error>> async_write_to(io::writer w) const noexcept {
+            return _get()->async_write_to(std::move(w));
         }
 
         // What remains: a view valid until the next write; as a string (a copy)
@@ -1023,7 +963,7 @@ namespace sgcl::io {
         }
 
         // Takes the bytes out, leaving the buffer empty
-        SGCL_INLINE_HOT vector<byte> release() const noexcept {
+        [[nodiscard]] SGCL_INLINE_HOT vector<byte> release() const noexcept {
             return _get()->release();
         }
 

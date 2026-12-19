@@ -3,7 +3,7 @@
 # sgcl::encoding::recurrence::weekday_rule
 
 ```cpp
-#include "sgcl/encoding/recurrence.h"   // or "sgcl/encoding.h"
+#include <sgcl/encoding/recurrence.h>   // or <sgcl/encoding.h>
 
 namespace sgcl::encoding {
     class recurrence {
@@ -34,9 +34,9 @@ BYMONTH, of the year otherwise).
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/time.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/time.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

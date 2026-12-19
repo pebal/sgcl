@@ -9,7 +9,7 @@
 // ciphers the same keystream whatever the pieces it is asked in (1, 2, 3
 // and 7 bytes, and random ones); Poly1305 the same tags on random keys and
 // on messages near the edges of its arithmetic.
-#include "cipher_test.h"
+#include <tests/crypto/cipher_test.h>
 
 using namespace cipher_test;
 
@@ -47,7 +47,7 @@ namespace {
             // room for the tag
             bytes buffer = pt;
             buffer.resize(n + 16);
-            EXPECT_EQ(a.seal_to(buffer, nonce, slice<const std::byte>(buffer.data(), n), aad), n + 16);
+            EXPECT_EQ(a.seal_to(buffer, nonce, span<const byte>(buffer.data(), n), aad), n + 16);
             ASSERT_EQ(buffer, theirs);
         }
     }
@@ -61,7 +61,7 @@ namespace {
         while (at < in.size()) {
             size_t k = step ? step : 1 + rng() % 200;
             k = std::min(k, in.size() - at);
-            c.xor_key_stream(slice<std::byte>(out.data() + at, k), slice<const std::byte>(in.data() + at, k));
+            c.xor_key_stream(span<byte>(out.data() + at, k), span<const byte>(in.data() + at, k));
             at += k;
         }
         ASSERT_EQ(to_hex(out), to_hex(want));
@@ -82,6 +82,35 @@ TEST(CryptoOpenssl_Tests, AesGcm256) {
 
 TEST(CryptoOpenssl_Tests, ChachaPoly) {
     aead_against_openssl<crypto::chacha20_poly1305>(EVP_chacha20_poly1305(), 32, 4);
+}
+
+// The lengths around arm64's seal steps (512 bytes past the first batch's
+// 512, Poly1305 one step behind) and the vector Poly1305's groups of eight
+// blocks, sealed and opened against OpenSSL, the aad 0 to 300 bytes
+TEST(CryptoOpenssl_Tests, ChachaPolyAroundTheSteps) {
+    std::mt19937_64 rng(14);
+    std::vector<size_t> lengths = {1350, 16384, 16384 + 13, 65536};
+    for (size_t step = 512; step <= 4096; step += 512) {
+        for (size_t d = 0; d <= 130; ++d) {
+            lengths.push_back(step + d);
+            lengths.push_back(step - d);
+        }
+    }
+    for (size_t n : lengths) {
+        SCOPED_TRACE(n);
+        bytes key = random_bytes(rng, 32), nonce = random_bytes(rng, 12), pt = random_bytes(rng, n), aad = random_bytes(rng, rng() % 301);
+        crypto::chacha20_poly1305 c(key);
+        const bytes theirs = ossl_seal(EVP_chacha20_poly1305(), key, nonce, pt, aad);
+        auto sealed = c.seal(nonce, pt, aad);
+        ASSERT_EQ(sealed.size(), theirs.size());
+        ASSERT_EQ(std::memcmp(sealed.data(), theirs.data(), theirs.size()), 0);
+        bytes back;
+        bytes ours(sealed.begin(), sealed.end());
+        ASSERT_TRUE(ossl_open(EVP_chacha20_poly1305(), key, nonce, ours, aad, back));
+        auto opened = c.open(nonce, theirs, aad);
+        ASSERT_TRUE(opened.has_value());
+        ASSERT_EQ(std::memcmp(opened->data(), pt.data(), n), 0);
+    }
 }
 
 // Additional data long enough for GHASH's groups of eight and Poly1305's
@@ -227,6 +256,29 @@ TEST(CryptoOpenssl_Tests, Poly1305RandomAndEdges) {
             p.update(u8(msg) + at, k);
             at += k;
         }
+        p.finish(u8(tag));
+        ASSERT_EQ(to_hex(tag), to_hex(ossl_poly1305(key, msg))) << i;
+    }
+}
+
+// Long messages in one update (the four-lane AVX2 blocks on x86 from 16
+// blocks on), the accumulator near p by keys and messages of all ones
+TEST(CryptoOpenssl_Tests, Poly1305LongMessagesInOneUpdate) {
+    std::mt19937_64 rng(13);
+    for (int i = 0; i < 600; ++i) {
+        bytes key = random_bytes(rng, 32);
+        const size_t n = i < 300 ? 200 + size_t(i) * 3 : size_t(rng() % 6000);
+        bytes msg = random_bytes(rng, n);
+        if (i % 7 == 0) {
+            std::fill(key.begin(), key.end(), std::byte(0xff));
+        }
+        if (i % 11 == 0) {
+            std::fill(msg.begin(), msg.end(), std::byte(0xff));
+        }
+        bytes tag(16);
+        crypto::detail::Poly1305 p;
+        p.init(u8(key));
+        p.update(u8(msg), n);
         p.finish(u8(tag));
         ASSERT_EQ(to_hex(tag), to_hex(ossl_poly1305(key, msg))) << i;
     }

@@ -15,10 +15,12 @@
 // no other implementation of AMQP is installed on this machine.
 #pragma once
 
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/net.h"
-#include "sgcl/net/amqp.h"
+#include <sgcl/async.h>
+#include <src/net/amqp/detail/codec.h>
+#include <sgcl/core.h>
+#include <sgcl/net.h>
+#include <sgcl/net/amqp.h>
+#include <tests/common/eventually.h>
 
 #include <atomic>
 #include <chrono>
@@ -37,7 +39,7 @@ namespace amqp_test {
     namespace amqp = sgcl::net::amqp;
 
     inline std::string str(const sgcl::string& s) {
-        return std::string(s.view());
+        return std::string(s.as_string_view());
     }
 
     struct Msg {
@@ -97,6 +99,8 @@ namespace amqp_test {
         std::map<uint16_t, ChannelState> channels;
         std::string user;
         bool open = false;
+        std::map<uint16_t, std::string> held;   // a channel's answers held back (hold_declare), in order
+        std::atomic<bool> written{false};       // the writer ended: what was queued is on the wire
     };
 
     struct Consumer {
@@ -172,10 +176,29 @@ namespace amqp_test {
         uint16_t heartbeat = 0;                  // offered in tune
         uint32_t frame_max = 131072;
         std::atomic<bool> silent{false};         // nothing read or written any more: a dead peer
+        // a connection's reads end after the read that finds it set: a peer
+        // that takes nothing more, whose socket fills (the client's writes
+        // then wait); the connection's task waits for `hear`, which the
+        // broker's end sets (DESIGN 1413)
+        std::atomic<bool> deaf{false};
+        async::event hear;
         std::atomic<bool> block_on_open{false};  // connection.blocked right after open-ok
         std::atomic<bool> nack_publications{false};   // confirms nack instead of ack
         std::atomic<int> connections{0};
         std::atomic<long> published{0};
+        // the next queue.declare-ok held back until let_go_held(), with every later
+        // answer on its channel behind it (a slow broker, as under a memory alarm);
+        // one-shot. A gate, not a time: the answer never comes before the test
+        // lets it go, however slow the machine
+        std::atomic<bool> hold_declare{false};
+        std::atomic<bool> hold_get{false};       // the same for the next basic.get's answer (get-ok or get-empty)
+        std::atomic<bool> hold_close{false};     // the same for the next channel.close's close-ok
+        std::atomic<bool> hold_confirm{false};   // the same for the next confirmed publication's ack or nack (DESIGN 1427)
+        std::atomic<int> held_released{0};       // held answers let go and queued for the writer
+        async::channel<int> held_gate{1};
+        std::atomic<int> declares{0};            // queue.declare methods read
+        std::atomic<int> gets{0};                // basic.get methods read
+        std::atomic<uint32_t> tune_frame_max{0}; // offered in tune in place of frame_max when not 0 (a broker that asks too little)
 
         Broker() {
             for (auto [name, type] : std::vector<std::pair<std::string, std::string>>{
@@ -187,6 +210,8 @@ namespace amqp_test {
         }
 
         ~Broker() {
+            held_gate.close();   // a hold never let go ends without touching the broker
+            hear.set();          // the deaf connections' tasks end
             (void)listener.close();
             serving.wait();
             {
@@ -196,9 +221,23 @@ namespace amqp_test {
                     c->out.close();
                 }
             }
-            for (int i = 0; i < 500 && connections.load() > 0; ++i) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            // every connection's task ended before the broker they point to goes;
+            // a net (RULES, tests under load), not a measure
+            (void)test_wait::eventually([&] { return connections.load() == 0; });
+        }
+
+        // Every client's socket closed under it, no connection.close: a
+        // connection dropped (the client reads the end of the stream)
+        void drop_all() {
+            std::lock_guard g(mu);
+            for (auto& [id, c] : conns) {
+                (void)c->c.close();
             }
+        }
+
+        // The held answers let go (hold_declare, hold_get, hold_close, hold_confirm)
+        void let_go_held() {
+            (void)held_gate.try_send(1);
         }
 
         uint16_t port() const {
@@ -223,6 +262,33 @@ namespace amqp_test {
                 ad::amqp_frame_end(out, at);
                 (void)c->out.try_send(std::move(out));
             }
+        }
+
+        // Bytes sent as they are to every client (a frame the test makes by hand)
+        void send_raw(const std::string& bytes) {
+            std::lock_guard g(mu);
+            for (auto& [id, c] : conns) {
+                (void)c->out.try_send(std::string(bytes));
+            }
+        }
+
+        // A channel's held answers let go when the test opens the gate, in the
+        // order they were made. Queued under the lock that frame() takes, so an
+        // answer of the channel made after the release goes behind them; a gate
+        // closed by the broker's end lets nothing go
+        static async::task<> release(Broker* self, tracked_ptr<Conn> conn, uint16_t ch, async::channel<int> gate) {
+            if (!co_await gate.receive()) {
+                co_return;
+            }
+            std::lock_guard g(self->mu);
+            auto it = conn->held.find(ch);
+            if (it != conn->held.end()) {
+                if (!it->second.empty()) {
+                    (void)conn->out.try_send(std::move(it->second));
+                }
+                conn->held.erase(it);
+            }
+            ++self->held_released;
         }
 
         size_t queue_depth(const std::string& q) {
@@ -253,15 +319,16 @@ namespace amqp_test {
                 async::go(writer(self, conn));
                 async::go(serve(self, conn));
                 if (self->heartbeat) {
-                    async::go(beats(self, conn));
+                    async::go(beats(self->heartbeat, conn));
                 }
             }
         }
 
-        // A heartbeat every half of the interval offered
-        static async::task<> beats(Broker* self, tracked_ptr<Conn> conn) {
+        // A heartbeat every half of the interval offered (the interval a copy:
+        // the task may wake once more after the broker is gone)
+        static async::task<> beats(uint16_t heartbeat, tracked_ptr<Conn> conn) {
             for (;;) {
-                co_await async::sleep_until(sgcl::clock::now() + std::chrono::milliseconds(int64_t(self->heartbeat) * 500));
+                co_await async::sleep_until(sgcl::clock::now() + std::chrono::milliseconds(int64_t(heartbeat) * 500));
                 std::string hb;
                 ad::amqp_heartbeat(hb);
                 if (conn->out.closed() || !conn->out.try_send(std::move(hb))) {
@@ -271,6 +338,11 @@ namespace amqp_test {
         }
 
         static async::task<> writer(Broker* self, tracked_ptr<Conn> conn) {
+            co_await write_all(self, conn);
+            conn->written.store(true);
+        }
+
+        static async::task<> write_all(Broker* self, tracked_ptr<Conn> conn) {
             for (;;) {
                 auto b = co_await conn->out.receive();
                 if (!b) {
@@ -283,7 +355,7 @@ namespace amqp_test {
                 if (self->silent.load()) {
                     continue;
                 }
-                if (!co_await conn->c.async_write(slice<const byte>(reinterpret_cast<const byte*>(all.data()), all.size()))) {
+                if (!co_await conn->c.async_write(all)) {
                     co_return;
                 }
             }
@@ -490,14 +562,18 @@ namespace amqp_test {
 
         static async::task<> serve(Broker* self, tracked_ptr<Conn> conn) {
             std::string buf;
-            std::vector<char> block(65536);
+            vector<byte> block(65536);   // managed: an async read keeps its buffer (DESIGN 825)
             auto read_more = [&]() -> async::task<bool> {
-                auto r = co_await conn->c.async_read(slice<byte>(reinterpret_cast<byte*>(block.data()), block.size()));
+                auto r = co_await conn->c.async_read(block.as_slice());
                 if (!r || *r == 0) {
                     co_return false;
                 }
+                if (self->deaf.load()) {
+                    co_await self->hear;   // nothing read any more, to the broker's end
+                    co_return false;
+                }
                 if (!self->silent.load()) {
-                    buf.append(block.data(), *r);
+                    buf.append(reinterpret_cast<const char*>(block.data()), *r);
                 }
                 co_return true;
             };
@@ -508,7 +584,7 @@ namespace amqp_test {
                 }
             }
             if (buf.compare(0, 8, std::string(ad::ProtocolHeader)) != 0) {
-                (void)co_await conn->c.async_write(slice<const byte>(reinterpret_cast<const byte*>(ad::ProtocolHeader.data()), 8));
+                (void)co_await conn->c.async_write(std::string_view(ad::ProtocolHeader.data(), 8));
                 goto done;
             }
             buf.erase(0, 8);
@@ -573,13 +649,33 @@ namespace amqp_test {
                 self->conns.erase(conn->id);
             }
             conn->out.close();   // the writer sends what is queued (close-ok), then ends
-            co_await async::sleep_until(sgcl::clock::now() + std::chrono::milliseconds(20));
+            // the socket closed once the writer ended, never before: a fixed
+            // pause of 20 ms here lost the broker's connection.close under load
+            // (the client saw an end of stream, not the broker's code). The
+            // writer ends at once when the peer is gone; the cap is a net
+            // (RULES, tests under load), not a measure
+            const auto until = sgcl::clock::now() + test_wait::hang_net();
+            while (!conn->written.load() && sgcl::clock::now() < until) {
+                co_await async::sleep_until(sgcl::clock::now() + std::chrono::milliseconds(1));
+            }
             (void)conn->c.close();
             --self->connections;
         }
 
-        // One frame: false ends the connection
+        // One frame: false ends the connection. The answers of a channel held
+        // back (hold_declare) go behind its held ones
         bool frame(Conn& c, uint8_t type, uint16_t ch, const std::string& payload, std::string& out) {
+            std::string mine;
+            bool go_on = frame_of(c, type, ch, payload, mine);
+            if (ch != 0 && c.held.count(ch)) {
+                c.held[ch] += mine;
+            } else {
+                out += mine;
+            }
+            return go_on;
+        }
+
+        bool frame_of(Conn& c, uint8_t type, uint16_t ch, const std::string& payload, std::string& out) {
             auto& st = c.channels[ch];
             if (type == ad::FrameHeader || type == ad::FrameBody) {
                 if (st.closing || !st.open) {
@@ -645,6 +741,12 @@ namespace amqp_test {
             }
             switch (m) {
                 case ad::m::channel_close:
+                    if (hold_close.exchange(false)) {
+                        if (auto it = conns.find(c.id); it != conns.end()) {
+                            c.held[ch];   // the close-ok held back
+                            async::go(release(this, it->second, ch, held_gate));
+                        }
+                    }
                     drop_channel(c, ch);
                     c.channels.erase(ch);
                     method(out, ch, ad::m::channel_close_ok);
@@ -696,6 +798,13 @@ namespace amqp_test {
                     return true;
                 }
                 case ad::m::queue_declare: {
+                    ++declares;
+                    if (hold_declare.exchange(false)) {
+                        if (auto it = conns.find(c.id); it != conns.end()) {
+                            c.held[ch];   // this answer and the channel's later ones held back
+                            async::go(release(this, it->second, ch, held_gate));
+                        }
+                    }
                     (void)r.u16();
                     std::string name(r.shortstr());
                     bool passive = r.bit(), durable = r.bit(), exclusive = r.bit(), auto_del = r.bit();
@@ -862,6 +971,13 @@ namespace amqp_test {
                     return true;
                 }
                 case ad::m::basic_get: {
+                    ++gets;
+                    if (hold_get.exchange(false)) {
+                        if (auto it = conns.find(c.id); it != conns.end()) {
+                            c.held[ch];   // this answer and the channel's later ones held back
+                            async::go(release(this, it->second, ch, held_gate));
+                        }
+                    }
                     (void)r.u16();
                     std::string queue(r.shortstr());
                     bool no_ack = r.bit();
@@ -954,6 +1070,12 @@ namespace amqp_test {
                 });
                 content(out, ch, msg);
             }
+            if (st.confirms && hold_confirm.exchange(false)) {
+                if (auto it = conns.find(c.id); it != conns.end()) {
+                    c.held[ch];   // this ack and the channel's later answers held back
+                    async::go(release(this, it->second, ch, held_gate));
+                }
+            }
             if (st.confirms) {
                 uint64_t seq = st.publish_seq;
                 method(out, ch, nack_publications.load() ? ad::m::basic_nack : ad::m::basic_ack, [&](ad::AmqpWriter& w) {
@@ -965,7 +1087,11 @@ namespace amqp_test {
                 });
             }
             if (!out.empty()) {
-                (void)c.out.try_send(std::move(out));
+                if (auto h = c.held.find(ch); h != c.held.end()) {
+                    h->second += out;   // behind the channel's held answers
+                } else {
+                    (void)c.out.try_send(std::move(out));
+                }
                 out.clear();
             }
             for (size_t i = 0; i < targets.size(); ++i) {
@@ -998,7 +1124,7 @@ namespace amqp_test {
                     c.user = user;
                     method(out, 0, ad::m::connection_tune, [&](ad::AmqpWriter& w) {
                         w.u16(2047);
-                        w.u32(frame_max);
+                        w.u32(tune_frame_max ? tune_frame_max.load() : frame_max);
                         w.u16(heartbeat);
                     });
                     return true;

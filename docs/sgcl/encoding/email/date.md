@@ -28,15 +28,15 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 
 int main() {
     auto m = encoding::email::parse("Date: 21 Nov 97 09:55:06 GMT\r\n\r\n").value();
-    println("{}", m.date()->unix());
+    println("{}", m.date()->unix_seconds());
 }
 ```
 

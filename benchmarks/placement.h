@@ -16,7 +16,7 @@
 // never pads.
 #pragma once
 
-#include "sgcl/sgcl.h"
+#include <sgcl/core.h>
 
 #include <cstdlib>
 

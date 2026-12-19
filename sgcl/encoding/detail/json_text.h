@@ -5,18 +5,19 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "json_number.h"
-#include "text_scan.h"
-#include "../error.h"
+#include <sgcl/core/detail/json_number.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/encoding/detail/text_scan.h>
+#include <sgcl/encoding/error.h>
+#include <sgcl/core/utf8.h>
 
 #include <cstddef>
 #include <cstdint>
-#include <string>
 #include <string_view>
 
-namespace sgcl::detail {}
+namespace sgcl::inline v1::detail {}
 
-namespace sgcl::encoding::detail {
+namespace sgcl::inline v1::encoding::detail {
     using namespace sgcl::detail;
     // The strings of JSON (RFC 8259 section 7) both ways: a string read,
     // its escapes decoded and its UTF-8 checked, in pieces when the text
@@ -28,7 +29,7 @@ namespace sgcl::encoding::detail {
 
     // Past the white space: byte by byte, which measured faster on the
     // indented corpora than eight at a time (the runs are short)
-    inline const char* skip_space(const char* p, const char* end) noexcept {
+    SGCL_INLINE_HOT const char* skip_space(const char* p, const char* end) noexcept {
         while (p != end && is_json_space(*p)) {
             ++p;
         }
@@ -140,6 +141,7 @@ namespace sgcl::encoding::detail {
                 scratch.append(start, size_t(p - start));
             }
         };
+        const char* unchecked = p;   // the end of the last run the whole-run check refused
         for (;;) {
             const char* q = json_string_stop(p, end);
             if (state.decoded) {
@@ -267,7 +269,25 @@ namespace sgcl::encoding::detail {
                 code = errc::syntax;
                 return ScanStatus::failed;
             }
-            // UTF-8: whole sequences, as many as there are in a row
+            // UTF-8: the rest of the plain part (to a quote, a backslash or
+            // a control character) checked whole by the validator, without
+            // a sequence the data's end cuts; one sequence at a time when
+            // it is not UTF-8 (the place of the error, the byte replaced)
+            // or for the cut sequence (the step that waits for more). A run
+            // the check refused is taken a sequence at a time to its end,
+            // never checked again from a later byte (that is quadratic)
+            if (p >= unchecked) {
+                const char* r = json_string_end(p, end);
+                const char* w = r == end ? utf8_whole_end(p, r) : r;
+                if (w != p && sgcl::detail::utf8_valid(p, size_t(w - p))) {
+                    if (state.decoded) {
+                        scratch.append(p, size_t(w - p));
+                    }
+                    p = w;
+                    continue;
+                }
+                unchecked = r;
+            }
             for (;;) {
                 int n = utf8_sequence(p, end);
                 if (n < 0) {
@@ -300,7 +320,7 @@ namespace sgcl::encoding::detail {
     // One of the words true, false and null at p, whose first letter is
     // there: done with p past it, more when the text so far is its start,
     // failed with p at the first letter that is wrong
-    inline ScanStatus scan_word(const char*& p, const char* end, bool last, std::string_view word) noexcept {
+    SGCL_INLINE_HOT ScanStatus scan_word(const char*& p, const char* end, bool last, std::string_view word) noexcept {
         size_t i = 0;
         for (; i < word.size(); ++i) {
             if (p + i == end) {
@@ -333,6 +353,7 @@ namespace sgcl::encoding::detail {
         out.push_back('"');
         const char* p = s.data();
         const char* end = p + s.size();
+        const char* unchecked = p;   // the end of the last run the whole-run check refused
         while (p != end) {
             const char* q = json_string_stop(p, end);
             if (escape_html) {
@@ -349,6 +370,25 @@ namespace sgcl::encoding::detail {
             }
             auto c = uint8_t(*p);
             if (c >= 0x80) {
+                // the run of UTF-8 to the next byte to escape, whole when
+                // the validator takes it; else one sequence at a time to
+                // the run's end, never checked again from a later byte
+                if (p >= unchecked) {
+                    const char* r = json_string_end(p, end);
+                    if (escape_html) {
+                        const char* h = p;
+                        while (h != r && *h != '<' && *h != '>' && *h != '&') {
+                            ++h;
+                        }
+                        r = h;
+                    }
+                    if (sgcl::detail::utf8_valid(p, size_t(r - p))) {
+                        out.append(p, size_t(r - p));
+                        p = r;
+                        continue;
+                    }
+                    unchecked = r;
+                }
                 int n = utf8_sequence(p, end);
                 if (n <= 0) {
                     out.append(Replacement.data(), Replacement.size());

@@ -3,7 +3,7 @@
 # sgcl::atomic_ref\<tracked_ptr\<T\>\>
 
 ```cpp
-#include "sgcl/core/atomic_ref.h"   // or "sgcl/core.h"
+#include <sgcl/core/atomic_ref.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     template<class T>
@@ -30,12 +30,18 @@ global holding an object that other threads share and that is replaced at run ti
   it: it must not be moved or destroyed while a view of it exists, as with any `atomic_ref`. The `atomic_ref` itself
   is a plain reference and may live anywhere, like `std::atomic_ref`.
 - As with `std::atomic_ref`, while any `atomic_ref` to a `tracked_ptr` exists, the pointer is accessed only through
-  `atomic_ref`s: a plain copy or assignment of the pointer at the same time is a data race in the program's terms
-  (the word itself is atomic, so it is never torn, and the collector is correct under any interleaving:
-  [The rules](../README.md#the-rules), 6).
+  `atomic_ref`s: a plain copy or assignment of the pointer at the same time is a data race in the program's terms (the
+  word itself is atomic, so it is never torn, but a plain copy that races with a store may copy an object the
+  collector frees before the copy's barrier runs: [The rules](../README.md#the-rules), 6).
 - Copyable (the copy refers to the same pointer), not assignable.
 - Every operation is lock-free (`is_always_lock_free`) and may be called from any thread. Every `tracked_ptr` has
   the alignment the operations need, since its word is that atomic.
+- A pointer stored, exchanged in or compared against (`store`, `exchange`, the new value of a compare-exchange,
+  `wait`, `operator=`) is taken by `const&` and read once, at the call, and holds its object until the word does: it
+  is the caller's own (a local, a parameter, a temporary, a member of an object the caller holds, a value loaded from
+  an atomic), never a pointer another thread may write meanwhile, which is loaded first. The source of a `store` or
+  an `exchange` may be the very `tracked_ptr` the view refers to while no other thread writes it meanwhile: what it
+  held at the call is stored; a word other threads write is loaded first: `r.store(r.load())`.
 - In a destructor the referred `tracked_ptr` is a member of a dying object: its target may be dying in the same
   sweep, so a destructor does not `load()` it ([The rules](../README.md#the-rules), 5).
 
@@ -90,8 +96,8 @@ atomic_ref(root_ptr<T>) -> atomic_ref<tracked_ptr<T>>;
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

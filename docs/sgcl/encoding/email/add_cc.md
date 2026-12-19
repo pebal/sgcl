@@ -3,8 +3,8 @@
 # sgcl::encoding::email::add_cc
 
 ```cpp
-email& add_cc(const address& a);      // (1)
-email& add_cc(const string& list);    // (2)
+email& add_cc(const address& a);    // (1)
+email& add_cc(string_view list);    // (2)
 ```
 
 Addresses added to the Cc field (made when there is none).
@@ -35,8 +35,8 @@ Constant.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

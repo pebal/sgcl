@@ -3,14 +3,14 @@
 # sgcl::crypto::x509::revocation_list
 
 ```cpp
-#include "sgcl/crypto/x509_revocation.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/x509_revocation.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::x509 {
     class revocation_list;
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::crypto::x509::revocation_list` is a certificate revocation list (RFC 5280 §5): a CA's signed list of the
 certificates it revoked, read from DER or PEM, with the status of a certificate by it. Go's `x509.RevocationList` of
@@ -22,7 +22,8 @@ says anything: its signature, its issuer, its times, its scope, a delta over it.
 ## Rules
 
 - **A value that costs a pointer.** The parse is one managed object, never changed: copies share it, and it is read
-  from many threads at once without a lock.
+  from many threads at once without a lock. Its entries are managed memory too, so a list let go of is counted by the
+  collector's trigger.
 - **Never an exception from data.** A list that cannot be read is `errc::malformed` from [parse](parse.md); one that
   cannot say, `errc::verification` with a [reason](../x509-reason.md) from [status_of](status_of.md). Only an index
   past the end, the program's, throws.
@@ -89,8 +90,8 @@ says anything: its signature, its issuer, its times, its scope, a delta over it.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

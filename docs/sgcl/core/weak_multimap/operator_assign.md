@@ -9,8 +9,9 @@ weak_multimap& operator=(const weak_multimap&) = delete;     // (2)
 
 Replaces the entries of the map.
 
-1. Destroys the values of this map at once and takes the table of `other` over, no entry copied or moved; `other`
-   is empty after. Assigning a map to itself changes nothing.
+1. Destroys the values of this map at once and takes the table of `other` over, with its queue, no entry copied
+   or moved; `other` is empty after, with a new queue of its own. The nodes that watched this map's objects are
+   freed by the cycle that frees the queue they watched for. Assigning a map to itself changes nothing.
 2. The map is not copyable, as its [constructor](weak_multimap.md) says.
 
 ## Parameters
@@ -38,8 +39,8 @@ Every iterator to this map is invalid after the assignment.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

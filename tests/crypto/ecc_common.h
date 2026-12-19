@@ -10,8 +10,8 @@
 // points, PKCS#8, SEC 1 and SPKI DER), linked to the test program alone.
 #pragma once
 
-#include "tests/types.h"
-#include "sgcl/crypto/crypto.h"
+#include <tests/types.h>
+#include <sgcl/crypto/crypto.h>
 
 #include <openssl/bn.h>
 #include <openssl/core_names.h>
@@ -33,12 +33,12 @@ namespace ecc_test {
     namespace crypto = sgcl::crypto;
     using bytes_t = std::vector<unsigned char>;
 
-    inline sgcl::slice<const byte> view(const bytes_t& v) {
-        return sgcl::slice<const byte>(reinterpret_cast<const byte*>(v.data()), v.size());
+    inline sgcl::span<const byte> view(const bytes_t& v) {
+        return sgcl::span<const byte>(reinterpret_cast<const byte*>(v.data()), v.size());
     }
 
     inline bytes_t to_bytes(const crypto::secret_bytes& s) {
-        auto v = s.as_slice();
+        auto v = s.as_span();
         return bytes_t(reinterpret_cast<const unsigned char*>(v.data()), reinterpret_cast<const unsigned char*>(v.data()) + v.size());
     }
 

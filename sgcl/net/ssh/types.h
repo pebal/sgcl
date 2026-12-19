@@ -5,16 +5,17 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../../core/aliases.h"
-#include "../../core/string.h"
-#include "../../core/vector.h"
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/string.h>
+#include <sgcl/core/vector.h>
 
 #include <cstdint>
 
 // The values SSH's client and server share: a terminal asked for, a
 // question of keyboard-interactive authentication, how a remote program
 // ended, what a command run in one line gave.
-namespace sgcl::net::ssh {
+namespace sgcl::inline v1::net::ssh {
     // A pseudo-terminal (RFC 4254 §6.2): the terminal's type, its size in
     // characters and pixels, its modes (RFC 4254 §8: an opcode and its
     // value, ECHO = 53, ISIG = 50 …)
@@ -53,3 +54,18 @@ namespace sgcl::net::ssh {
         ssh::exit_status status;
     };
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::net::ssh::pty) == 48);
+    static_assert(alignof(sgcl::net::ssh::pty) == 8);
+    static_assert(sizeof(sgcl::net::ssh::prompt) == 16);
+    static_assert(alignof(sgcl::net::ssh::prompt) == 8);
+    static_assert(sizeof(sgcl::net::ssh::exit_status) == 32);
+    static_assert(alignof(sgcl::net::ssh::exit_status) == 8);
+    static_assert(sizeof(sgcl::net::ssh::run_result) == 48);
+    static_assert(alignof(sgcl::net::ssh::run_result) == 8);
+}
+#endif
+// ABI layout end

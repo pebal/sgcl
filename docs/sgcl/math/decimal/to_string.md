@@ -37,8 +37,8 @@ The conversion of the unscaled part to decimal, and the length of the text.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 #include <iostream>
 

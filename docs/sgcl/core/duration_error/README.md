@@ -3,10 +3,13 @@
 # sgcl::duration_error
 
 ```cpp
-#include "sgcl/core/duration.h"   // or "sgcl/core.h"
+#include <sgcl/core/duration.h>   // or <sgcl/core.h>
 
 namespace sgcl {
-    class duration_error;
+    class duration_error {
+    public:
+        using families = sgcl::families<family::error>;
+    };
 }
 ```
 
@@ -17,6 +20,9 @@ sentence is a literal, so the error is two words and costs nothing to make or to
 
 ## Rules
 
+- Declares [family::error](../family/error.md), the family of the library's errors: a function over any of them,
+  `const req::declares<family::error> auto&`, takes it, and the text they share is the error's own
+  [message](message.md).
 - A plain value of two words, trivially copyable: it lives anywhere.
 - The sentences are the library's: `"a number expected"`, `"a unit expected: ns, us, ms, s, m or h"`,
   `"an unknown unit: ns, us, ms, s, m or h expected"`, `"out of range: a duration is at most about 292 years"`.
@@ -32,8 +38,8 @@ sentence is a literal, so the error is two words and costs nothing to make or to
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -58,3 +64,4 @@ Output:
 - [duration::parse](../duration/parse.md): what returns it
 - [expected](../expected/README.md): the value or the error
 - [sgcl::duration](../duration/README.md)
+- [family::error](../family/error.md): the family of the library's errors, taken by `const req::declares<family::error> auto&`

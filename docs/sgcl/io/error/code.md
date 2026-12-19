@@ -32,7 +32,7 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -41,7 +41,8 @@ int main() {
     println("{} {}", code == std::errc::no_such_file_or_directory, code.category().name());
     println("{}", code == std::make_error_code(std::errc::no_such_file_or_directory));
 
-    error_code eof = io::read_full(io::buffer("ab"), vector<byte>(4)).error().code();
+    byte room[4];
+    error_code eof = io::read_full(io::buffer("ab"), room).error().code();
     println("{} {}", eof == io::errc::unexpected_eof, eof.category().name());
 }
 ```

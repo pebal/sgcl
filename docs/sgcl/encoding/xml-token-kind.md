@@ -3,7 +3,7 @@
 # sgcl::encoding::xml::token::kind
 
 ```cpp
-#include "sgcl/encoding/xml.h"   // or "sgcl/encoding.h"
+#include <sgcl/encoding/xml.h>   // or <sgcl/encoding.h>
 
 namespace sgcl::encoding {
     class xml {
@@ -33,8 +33,8 @@ Go's `StartElement`, `EndElement`, `CharData`, `Comment`, `ProcInst` and `Direct
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

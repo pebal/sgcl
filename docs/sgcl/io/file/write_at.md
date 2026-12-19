@@ -3,16 +3,16 @@
 # sgcl::io::file::write_at, async_write_at
 
 ```cpp
-expected<size_t, error> write_at(const slice<const byte>& data,                         // (1)
-                                uint64_t offset) const noexcept;
-async::task<expected<size_t, error>> async_write_at(const slice<const byte>& data,      // (2)
-                                                    uint64_t offset) const noexcept;
+expected<size_t, error> write_at(span<const byte> data, uint64_t offset) const;       // (1)
+async::task<expected<size_t, error>> async_write_at(const slice<const byte>& data,    // (2)
+                                                    uint64_t offset) const;
 ```
 
 Writes the whole of `data` at `offset` bytes from the beginning of the file: the `pwrite(2)` of the descriptor, made
-again for the rest after a short write and when a signal interrupts it. The file's own position is untouched, so
-that any number of threads and tasks write one file at once without a seek between them. A write past the end
-leaves a hole of zeros before it.
+again for the rest after a short write and when a signal interrupts it. One call is given at most `INT_MAX` bytes
+(0x7ffff000 on Linux; macOS refuses more with `EINVAL`), so larger `data` is written in as many calls as it takes.
+The file's own position is untouched, so that any number of threads and tasks write one file at once without a seek
+between them. A write past the end leaves a hole of zeros before it.
 
 1. On the calling thread.
 2. The same for a task, on the [blocking pool](../../async/spawn_blocking.md), whatever the descriptor.
@@ -21,7 +21,7 @@ leaves a hole of zeros before it.
 
 | Parameter | Description |
 |---|---|
-| `data` | the bytes to write |
+| `data` | the bytes to write: (1) the caller's memory, any contiguous bytes (an array on the stack, a `vector<byte>`, a `std::vector`, a slice), nothing of it kept once the call returns; (2) a slice, which the task holds, and its owner with it, until it ends |
 | `offset` | where the write starts, from the beginning of the file |
 
 ## Return value
@@ -32,22 +32,23 @@ reading, `ESPIPE` for a pipe).
 
 ## Complexity
 
-Linear in the size of `data`: one system call, more after a short write.
+Linear in the size of `data`: one system call for each `INT_MAX` bytes (0x7ffff000 on Linux), more after a short
+write.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task is made.
 
 ## Notes
 
-The data of (2) stays alive while the task awaits. Given without an owner (a plain array, a `std::span`), it is
-copied into a managed block before the write starts, since the pool's thread may outlive the frame of a task let go
-of; a slice with an owner (a `string`, a `vector`) is written as it is.
+The data of (2) stays alive while the task awaits: it is a slice with its owner (a `string`, a `vector`), written as
+it is, and the owner keeps it alive however long the pool's thread, which may outlive the frame of a task let go of,
+runs.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -57,10 +58,10 @@ int main() {
     vector<byte> header(6);
     data.read_full(header);
     uint64_t size = data.size().value();  // the end, the position kept
-    data.write_at(string("footer"), size - 8);
+    data.write_at(string("footer").as_span(), size - 8);
     println("{}", *data.tell());  // still after the header
     data.sync();
-    data.close();
+    if (auto done = data.close(); !done) println("{}", done.error().message());
     println("{}", *io::read_text("data.bin"));
 }
 ```

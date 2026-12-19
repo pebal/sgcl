@@ -5,11 +5,17 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../aliases.h"
-#include "heap.h"
-#include "memory_counters.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
 
-namespace sgcl::detail {
+#include <sgcl/core/detail/heap.h>
+#include <sgcl/core/detail/memory_counters.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/detail/types.h>
+
+#include <cstddef>
+
+namespace sgcl::inline v1::detail {
     // Per-thread cache of pages taken from the heap 8 at a time (one heap
     // mutex per 512 KB). Not a whole 2 MB chunk: a thread that takes all 32
     // pages drains the pool, so its next refill reaches for a fresh chunk
@@ -18,6 +24,19 @@ namespace sgcl::detail {
     // and the thread keeps cycling inside already-touched memory (measured:
     // +1 ns per 32-byte allocation for 32 pages; 4, 8 and 16 are equal).
     class PageAllocator {
+        // ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+        static void _abi_layout() noexcept {
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Winvalid-offsetof"
+            static_assert(sizeof(PageAllocator) == 72);
+            static_assert(alignof(PageAllocator) == 8);
+            static_assert(offsetof(PageAllocator, _cache) == 0);
+            static_assert(offsetof(PageAllocator, _count) == 64);
+#pragma GCC diagnostic pop
+        }
+#endif
+        // ABI layout end
     public:
         static constexpr unsigned CacheSize = 8;
 
@@ -33,9 +52,10 @@ namespace sgcl::detail {
         // that fails too (heap.h: out_of_managed_memory, DESIGN 356): one of
         // the two places memory can run out, so that nothing above checks.
         // The collector is woken by the allocation that crosses the wake rule:
-        // a cycle once the pages allocated since the last one reach a
-        // quarter of what the last one left in use (at least 1 MB), or
-        // when the heap is near its ceiling.
+        // a cycle once the pages allocated since the last one, with the
+        // counted plain bytes taken and not given back since, pass a quarter
+        // of what the last one left in use, pages and counted plain bytes,
+        // plus 16 pages (1 MB), or when the heap is near its ceiling.
         void* alloc() noexcept {
             auto& heap = Heap::instance();
             if (!_count) {
@@ -45,7 +65,7 @@ namespace sgcl::detail {
                 }
             }
             auto since = MemoryCounters::add_alloc(1);
-            bool wake = since * 4 > MemoryCounters::live_after_cycle() + 64 || heap.under_pressure();
+            bool wake = MemoryCounters::wake_due(since) || heap.under_pressure();   // memory_counters.h: wake_rule
             auto page = _cache[--_count];
             if (wake) {
                 waking_up_collector();
@@ -54,14 +74,7 @@ namespace sgcl::detail {
         }
 
     private:
-        SGCL_COLD unsigned _alloc_after_collection() noexcept {
-            collect_for_allocation();
-            auto count = Heap::instance().alloc_pages(_cache, CacheSize);
-            if (!count) {
-                out_of_managed_memory();
-            }
-            return count;
-        }
+        SGCL_API SGCL_COLD unsigned _alloc_after_collection() noexcept;
 
         void* _cache[CacheSize];
         unsigned _count = 0;

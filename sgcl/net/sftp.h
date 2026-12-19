@@ -5,4 +5,4 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "sftp/sftp.h"
+#include <sgcl/net/sftp/sftp.h>   // IWYU pragma: export (the short form of the module's umbrella)

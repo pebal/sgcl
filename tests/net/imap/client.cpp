@@ -13,9 +13,11 @@
 // timeout, namespaces, quota, command, fetch_unseen), COMPRESS, the
 // updates pushed, pipelined commands from several tasks, errors as codes,
 // a closed client, the async forms.
-#include "tests/net/imap/helpers.h"
+#include <tests/net/imap/helpers.h>
+#include <sgcl/core/atomic.h>
 
 #include <atomic>
+#include <concepts>
 #include <string>
 #include <thread>
 
@@ -29,7 +31,7 @@ namespace {
         o.security = imap::security::none;
         o.user = "alice";
         o.password = "secret";
-        o.timeout = 10s;
+        o.timeout = 30s;   // a net (RULES, tests under load), not a measure
         return o;
     }
 
@@ -94,6 +96,78 @@ TEST(ImapClient, ConnectForms) {
     EXPECT_FALSE(bool(empty));
 }
 
+// A handle compares == by its state's identity (RULES §4 "Shape of types";
+// DESIGN 1006 item 2): a copy and a moved-from client are the same session,
+// two connections are two sessions, an empty client equals only an empty
+// one. The old client had no ==: this unit did not compile
+static_assert(sgcl::req::handle<imap::client>);
+static_assert(std::equality_comparable<imap::client>);
+
+TEST(ImapClient, EqualsBySession) {
+    Server s(standard_mail());
+    auto a = imap::client::connect(sgcl::string(s.address()), plain());
+    ASSERT_TRUE(a) << text(a.error().message());
+    auto b = imap::client::connect(sgcl::string(s.address()), plain());
+    ASSERT_TRUE(b) << text(b.error().message());
+    const imap::client copy = *a;
+    imap::client moved = *a;
+    const imap::client taken = std::move(moved);
+    EXPECT_TRUE(copy == *a);
+    EXPECT_TRUE(taken == *a);
+    EXPECT_TRUE(moved == *a);   // a moved handle keeps its word: the same session
+    EXPECT_FALSE(*a == *b);
+    EXPECT_TRUE(*a != *b);
+    const imap::client empty, other_empty;
+    EXPECT_FALSE(empty == *a);
+    EXPECT_TRUE(empty == other_empty);
+    EXPECT_TRUE(a->logout());
+    EXPECT_TRUE(copy == *a);   // a closed session is still the same one
+    EXPECT_TRUE(b->logout());
+}
+
+// The client and the memory store take part in the atomics by their word
+// (core/detail/handle_word.h; RULES 4 "Shape of types"): store, load,
+// exchange and compare_exchange by the state's identity
+static_assert(sgcl::req::handle<imap::memory_backend>);
+static_assert(std::equality_comparable<imap::memory_backend>);
+
+TEST(ImapClient, AnAtomicClientByIdentity) {
+    Server s(standard_mail());
+    auto a = imap::client::connect(sgcl::string(s.address()), plain());
+    ASSERT_TRUE(a) << text(a.error().message());
+    auto b = imap::client::connect(sgcl::string(s.address()), plain());
+    ASSERT_TRUE(b) << text(b.error().message());
+    sgcl::atomic<imap::client> current;
+    EXPECT_TRUE(current.load() == imap::client());
+    current.store(*a);
+    imap::client expected = *b;
+    EXPECT_FALSE(current.compare_exchange_strong(expected, *b));
+    EXPECT_TRUE(expected == *a);
+    EXPECT_TRUE(current.load().noop());   // the session itself, through the loaded handle
+    EXPECT_TRUE(current.compare_exchange_strong(expected, *b));
+    EXPECT_TRUE(current.exchange(*a) == *b);
+    EXPECT_TRUE(current.load().logout());
+    EXPECT_TRUE(b->logout());
+}
+
+TEST(ImapClient, AMemoryBackendEqualsByStoreAndIsAtomic) {
+    imap::memory_backend a, b;
+    const imap::memory_backend copy = a;
+    EXPECT_TRUE(copy == a);
+    EXPECT_FALSE(a == b);   // two stores made apart
+    copy.add_user("alice", "pw");
+    EXPECT_TRUE(a.authenticate("alice", "pw"));   // the copy's user is the store's
+    EXPECT_FALSE(b.authenticate("alice", "pw"));
+    sgcl::atomic<imap::memory_backend> current;
+    current.store(a);
+    imap::memory_backend expected = b;
+    EXPECT_FALSE(current.compare_exchange_strong(expected, b));
+    EXPECT_TRUE(expected == a);
+    EXPECT_TRUE(current.load().authenticate("alice", "pw"));
+    EXPECT_TRUE(current.compare_exchange_strong(expected, b));
+    EXPECT_TRUE(current.exchange(a) == b);
+}
+
 TEST(ImapClient, StartTlsAndImplicitTls) {
     Server s(standard_mail(), false, [](imap::server& srv) { srv.tls = server_tls(); });
     imap::client::options o;
@@ -113,7 +187,7 @@ TEST(ImapClient, StartTlsAndImplicitTls) {
     Server s2(standard_mail(), true);
     imap::client::options o3;
     o3.tls = client_tls();
-    auto c3 = imap::client::connect(sgcl::string("imaps://alice:secret@localhost:" + std::to_string(s2.port)), o3);
+    auto c3 = imap::client::connect(sgcl::string("imaps://alice:secret@" + s2.address()), o3);   // the address s2 listens on, the name checked by client_tls() (DESIGN 1482)
     ASSERT_TRUE(c3) << text(c3.error().message());
     EXPECT_TRUE(c3->is_tls());
     EXPECT_TRUE(c3->noop());
@@ -121,7 +195,7 @@ TEST(ImapClient, StartTlsAndImplicitTls) {
 
 TEST(ImapClient, Mechanisms) {
     Server s(standard_mail(), false, [](imap::server& srv) {
-        srv.check_token = [](const sgcl::string& u, const sgcl::string& t) { return u == "alice" && t == "token-1"; };
+        srv.check_token = [](const sgcl::string& u, sgcl::string_view t) { return u == "alice" && t == "token-1"; };
     });
     for (auto m : {imap::mechanism::automatic, imap::mechanism::plain, imap::mechanism::login, imap::mechanism::login_command}) {
         auto o = plain();
@@ -247,7 +321,7 @@ TEST_P(ImapClientBoth, Messages) {
     const auto& m2 = (*ms)[1];
     EXPECT_TRUE(m2.has_flag(imap::flag::flagged));
     EXPECT_TRUE(m2.has_flag("$Work"));
-    EXPECT_EQ(m2.internal_date->unix(), 1791190800);
+    EXPECT_EQ(m2.internal_date->unix_seconds(), 1791190800);
     const auto& m3 = (*ms)[2];
     ASSERT_TRUE(m3.body_structure);
     ASSERT_EQ(m3.body_structure->parts.size(), 2u);
@@ -330,11 +404,11 @@ TEST_P(ImapClientBoth, Messages) {
     ASSERT_TRUE(c->create("Done"));
     auto cp = c->copy(imap::sequence_set(1, 2), "Done");
     ASSERT_TRUE(cp) << text(cp.error().message());
-    EXPECT_EQ(cp->source, (sgcl::vector<uint32_t>{1, 2}));
-    EXPECT_EQ(cp->destination, (sgcl::vector<uint32_t>{1, 2}));
+    EXPECT_EQ(uids_in_order(cp->source), (std::vector<uint32_t>{1, 2}));
+    EXPECT_EQ(uids_in_order(cp->destination), (std::vector<uint32_t>{1, 2}));
     auto mv = c->move(3, "Done");
     ASSERT_TRUE(mv);
-    EXPECT_EQ(mv->destination, (sgcl::vector<uint32_t>{3}));
+    EXPECT_EQ(uids_in_order(mv->destination), (std::vector<uint32_t>{3}));
     EXPECT_EQ(c->mailbox().exists, 2u);
     auto nowhere = c->copy(1, "Nowhere");
     ASSERT_FALSE(nowhere);
@@ -391,7 +465,7 @@ TEST(ImapClient, IdleAndUpdates) {
         std::this_thread::sleep_for(200ms);
         mail.append("alice", "INBOX", message("new"));
     });
-    auto u = c->idle(5s);
+    auto u = c->idle(30s);   // ended by the delivery; 30 s a net (RULES, tests under load), not a measure
     deliver.join();
     ASSERT_TRUE(u) << text(u.error().message());
     ASSERT_FALSE(u->empty());
@@ -570,4 +644,53 @@ TEST(ImapClient, AsyncForms) {
         co_return text(*m);
     };
     EXPECT_EQ(flow(s.address()).wait(), "Subject: a\r\n\r\nb\r\n");
+}
+
+// The password and the token are crypto::secret_text (DESIGN 770): a literal
+// sets them as before, a string by name, the URL's userinfo percent-decoded
+// into one; the server sees the bytes the client sent — a colon and
+// non-ASCII bytes among them — and refuses an empty, a wrong and a moved-from
+// (empty) one. The client keeps no string of either: both are zeroed when
+// the login ends, whatever its outcome
+TEST(ImapClient, SecretTextPasswordForms) {
+    auto mail = standard_mail();
+    mail.add_user("carol", "p:\xC3\xA4$s");
+    Server s(mail);
+    const sgcl::string typed("p:\xC3\xA4$s");
+    imap::client::options o;
+    o.security = imap::security::none;
+    o.timeout = 30s;   // a net (RULES, tests under load), not a measure
+    o.user = "carol";
+    o.password = crypto::secret_text(typed);   // a string variable, by name
+    auto c = imap::client::connect(sgcl::string(s.address()), o);
+    ASSERT_TRUE(c) << text(c.error().message());
+    EXPECT_TRUE(c->logout());
+    imap::client::options copy = o;   // the options copy their secret with themselves
+    EXPECT_TRUE(copy.password == o.password);
+    ASSERT_TRUE(imap::client::connect(sgcl::string(s.address()), copy));
+    // the URL's user:password@ form, percent-encoded
+    imap::client::options bare;
+    bare.security = imap::security::none;
+    bare.timeout = 30s;
+    auto by_url = imap::client::connect(s.url("carol:p%3A%C3%A4%24s"), bare);
+    ASSERT_TRUE(by_url) << text(by_url.error().message());
+    // a wrong one, an empty one, a moved-from one: refused by the server
+    o.password = "p:\xC3\xA4$";
+    auto wrong = imap::client::connect(sgcl::string(s.address()), o);
+    ASSERT_FALSE(wrong);
+    EXPECT_EQ(wrong.error().code(), imap::errc::authentication_failed);
+    o.password = crypto::secret_text();
+    auto empty = imap::client::connect(sgcl::string(s.address()), o);
+    ASSERT_FALSE(empty);
+    EXPECT_EQ(empty.error().code(), imap::errc::authentication_failed);
+    crypto::secret_text once(typed);
+    o.password = std::move(once);
+    ASSERT_TRUE(imap::client::connect(sgcl::string(s.address()), o));
+    o.password = std::move(once);   // moved-from: an empty secret
+    EXPECT_TRUE(o.password.empty());
+    auto moved = imap::client::connect(sgcl::string(s.address()), o);
+    ASSERT_FALSE(moved);
+    EXPECT_EQ(moved.error().code(), imap::errc::authentication_failed);
+    static_assert(std::is_same_v<decltype(imap::client::options::password), crypto::secret_text>);
+    static_assert(std::is_same_v<decltype(imap::client::options::token), crypto::secret_text>);
 }

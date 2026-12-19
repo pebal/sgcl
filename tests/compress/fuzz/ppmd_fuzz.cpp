@@ -13,7 +13,7 @@
 // Under ASan and UBSan every step of the model runs on bytes from outside.
 //
 //   tests/fuzz/run.sh tests/compress/fuzz/ppmd_fuzz.cpp 300
-#include "sgcl/compress/detail/ppmd7.h"
+#include <sgcl/compress/detail/ppmd7.h>
 
 #include <cstring>
 #include <memory>

@@ -5,24 +5,31 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "aliases.h"
-#include "detail/rb_tree.h"
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/from_range.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/rb_tree.h>
+#include <sgcl/core/family.h>
+#include <sgcl/core/less.h>
+#include <sgcl/core/mixin/comparable.h>
+#include <sgcl/core/mixin/container_ops.h>
+#include <sgcl/core/mixin/lookup.h>
 
-#include <functional>
+#include <initializer_list>
+#include <iterator>
+#include <ranges>
 
-namespace sgcl {
+namespace sgcl::inline v1 {
     // std::multimap on a garbage-collected red-black tree (detail/rb_tree.h).
     // The container holds a tracked pointer, so it lives on the stack or
     // inside a managed object only; its iterators are raw node pointers
     // (trivially copyable, storable anywhere) that stay valid for as long
     // as the element is in the container, exactly as in std.
-    template<class Key, class T, class Compare = std::less<Key>>
+    template<class Key, class T, class Compare = sgcl::less<Key>>
     class sorted_multimap
     : public detail::RbTree<detail::MapTraits<Key, T, Compare, true>>
-    , public mixin::bidirectional<sorted_multimap<Key, T, Compare>>
-    , public mixin::comparable<sorted_multimap<Key, T, Compare>>
-    , public mixin::enumerable<sorted_multimap<Key, T, Compare>>
-    , public mixin::equatable<sorted_multimap<Key, T, Compare>>
+    , public mixin::comparable<sorted_multimap<Key, T, Compare>, pair<const Key, T>>
+    , public mixin::container_ops<sorted_multimap<Key, T, Compare>, pair<const Key, T>>
     , public mixin::lookup<sorted_multimap<Key, T, Compare>> {
         using Base = detail::RbTree<detail::MapTraits<Key, T, Compare, true>>;
 
@@ -32,16 +39,19 @@ namespace sgcl {
         using key_type = Key;
         using mapped_type = T;
         using typename Base::value_type;
+        using families = sgcl::families<family::bidirectional<value_type>, family::lookup<value_type>>;
         using typename Base::iterator;
         using typename Base::const_iterator;
 
         using Base::Base;
 
-        // By the key, the container's own, in place of mixin::enumerable's walk
+        // By the key, the container's own, in place of mixin::container_ops's walk
         using Base::contains;
+        using Base::lower_bound;   // by the key, O(log n): the container's own, in place of mixin::container_ops's over the walk
+        using Base::upper_bound;
 
         // The smallest and the largest element are the ends of the order,
-        // O(1), in place of mixin::enumerable's walk (hidden, the overloads with
+        // O(1), in place of mixin::container_ops's walk (hidden, the overloads with
         // a comparator too: the container orders by its own comparator)
 
         SGCL_INLINE_HOT const value_type& min() const noexcept {
@@ -75,13 +85,11 @@ namespace sgcl {
         }
     };
 
-    template<std::input_iterator InputIt,
-             class Compare = std::less<std::remove_const_t<typename std::iterator_traits<InputIt>::value_type::first_type>>>
-    sorted_multimap(InputIt, InputIt, Compare = Compare())
-        -> sorted_multimap<std::remove_const_t<typename std::iterator_traits<InputIt>::value_type::first_type>,
-                    typename std::iterator_traits<InputIt>::value_type::second_type, Compare>;
+    template<std::input_iterator InputIt, class Compare = sgcl::less<detail::IterKey<InputIt>>> sorted_multimap(InputIt, InputIt, Compare = Compare()) -> sorted_multimap<detail::IterKey<InputIt>, detail::IterMapped<InputIt>, Compare>;
 
-    template<class Key, class T, class Compare = std::less<Key>>
+    template<std::ranges::input_range R, class Compare = sgcl::less<detail::RangeKey<R>>> sorted_multimap(from_range_t, R&&, Compare = Compare()) -> sorted_multimap<detail::RangeKey<R>, detail::RangeMapped<R>, Compare>;
+
+    template<class Key, class T, class Compare = sgcl::less<Key>>
     sorted_multimap(std::initializer_list<pair<Key, T>>, Compare = Compare()) -> sorted_multimap<Key, T, Compare>;
 
     template<class Key, class T, class Compare>

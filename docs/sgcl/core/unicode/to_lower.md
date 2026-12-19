@@ -45,8 +45,8 @@ the number of code points, and the rules of a language are [txt::to_lower_full](
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

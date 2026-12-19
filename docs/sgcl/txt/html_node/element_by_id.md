@@ -3,7 +3,7 @@
 # sgcl::txt::html_node::element_by_id
 
 ```cpp
-html_node element_by_id(const string& id) const noexcept;
+html_node element_by_id(string_view id) const noexcept;
 ```
 
 Returns the first descendant element, in document order, whose `id` is `id`.
@@ -29,8 +29,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

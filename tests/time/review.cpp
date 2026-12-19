@@ -8,8 +8,8 @@
 // that is no date, durations of no time of day, the rule of a TZif footer
 // from the file's last transition, offsets past RFC 9636's range, names
 // that are another name's, the keys of the registry, fields read twice.
-#include "sgcl/time/time.h"
-#include "tests/types.h"
+#include <sgcl/time/time.h>
+#include <tests/types.h>
 
 #include <chrono>
 #include <cmath>
@@ -73,8 +73,8 @@ namespace {
         return b;
     }
 
-    slice<const byte> bytes_of(const std::string& s) {
-        return slice<const byte>(reinterpret_cast<const byte*>(s.data()), s.size());
+    span<const byte> bytes_of(const std::string& s) {
+        return span<const byte>(reinterpret_cast<const byte*>(s.data()), s.size());
     }
 }
 
@@ -156,7 +156,7 @@ TEST(Review_Tests, OffsetsAndManyChanges) {
     ASSERT_TRUE(busy);
     auto t = datetime::from_unix(start + 86400, *busy);
     for (auto r : {t.date().at(t.hour(), t.minute(), *busy), t.date().at(t.hour(), t.minute(), *busy, time::earlier), t.date().at(t.hour(), t.minute(), *busy, time::later)}) {
-        EXPECT_LT(std::abs(r.unix() - t.unix()), 3600) << r;
+        EXPECT_LT(std::abs(r.unix_seconds() - t.unix_seconds()), 3600) << r;
     }
 }
 

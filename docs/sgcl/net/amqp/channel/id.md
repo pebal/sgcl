@@ -3,7 +3,7 @@
 # sgcl::net::amqp::channel::id
 
 ```cpp
-uint16_t id() const noexcept;
+uint16_t id() const;
 ```
 
 The channel's number on its connection, 1 for the first.
@@ -22,13 +22,13 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/amqp.h"
+#include <sgcl/io.h>
+#include <sgcl/net/amqp.h>
 
 using namespace sgcl;
 

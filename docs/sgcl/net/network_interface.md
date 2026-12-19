@@ -3,7 +3,7 @@
 # sgcl::net::network_interface
 
 ```cpp
-#include "sgcl/net/interface.h"   // or "sgcl/net.h"
+#include <sgcl/net/interface.h>   // or <sgcl/net.h>
 
 namespace sgcl::net {
     struct network_interface {
@@ -17,7 +17,7 @@ namespace sgcl::net {
 }
 ```
 
-**Requires [rooted](../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::network_interface` is a network interface of this machine as [interfaces](interfaces.md) found it: its
 name, its index, its addresses and three of its flags. Go's `net.Interface` with the result of its `Addrs()`; the name
@@ -41,9 +41,9 @@ names it as `%en0` does), the interface a multicast group is joined on ([join_gr
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

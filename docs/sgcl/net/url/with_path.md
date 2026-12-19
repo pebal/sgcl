@@ -3,7 +3,7 @@
 # sgcl::net::url::with_path
 
 ```cpp
-expected<url, io::error> with_path(const string& path) const noexcept;
+expected<url, io::error> with_path(string_view path) const noexcept;
 ```
 
 The URL with the path given, by the standard's pathname setter: the path is read as the parser reads one, escaped and
@@ -32,8 +32,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

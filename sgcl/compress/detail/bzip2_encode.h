@@ -5,12 +5,16 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "block.h"
-#include "bzip2.h"
-#include "stream.h"
-#include "zstd_entropy.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/compress/detail/block.h>
+#include <sgcl/compress/detail/bzip2.h>
+#include <sgcl/compress/detail/deflate.h>   // IWYU pragma: keep (append_bytes(std::vector<uint8_t>&, ...): the template's call over its output type finds it only where it is visible at the definition)
+#include <sgcl/compress/detail/zstd_entropy.h>
+#include <sgcl/core/detail/os.h>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -28,149 +32,16 @@
 // Huffman tables chosen for each 50 of them, refined four times. A stream
 // is "BZh" and the level, the blocks (each with the CRC of its bytes), the
 // end marker and the CRC of the blocks' CRCs.
-namespace sgcl::compress::detail {
+namespace sgcl::inline v1::compress::detail {
     // ---- suffix sorting --------------------------------------------------------
 
     // SA-IS (Nong, Zhang and Chan, 2009): the suffix array of s[0, n), its
     // last symbol a unique 0, the others in [1, k); sa gets n entries
-    inline void bzip2_sais(const int32_t* s, int32_t* sa, int32_t n, int32_t k) noexcept {
-        std::vector<uint8_t> stype(static_cast<size_t>(n));   // 1: S, 0: L
-        stype[size_t(n - 1)] = 1;
-        for (int32_t i = n - 2; i >= 0; --i) {
-            stype[size_t(i)] = s[i] < s[i + 1] || (s[i] == s[i + 1] && stype[size_t(i + 1)]);
-        }
-        auto lms = [&](int32_t i) noexcept { return i > 0 && stype[size_t(i)] && !stype[size_t(i - 1)]; };
-        std::vector<int32_t> count(size_t(k) + 1, 0);
-        for (int32_t i = 0; i < n; ++i) {
-            ++count[size_t(s[i])];
-        }
-        std::vector<int32_t> bucket(static_cast<size_t>(k));
-        auto starts = [&]() noexcept {
-            int32_t sum = 0;
-            for (int32_t c = 0; c < k; ++c) {
-                bucket[size_t(c)] = sum;
-                sum += count[size_t(c)];
-            }
-        };
-        auto ends = [&]() noexcept {
-            int32_t sum = 0;
-            for (int32_t c = 0; c < k; ++c) {
-                sum += count[size_t(c)];
-                bucket[size_t(c)] = sum;
-            }
-        };
-        auto induce = [&]() noexcept {
-            starts();
-            for (int32_t i = 0; i < n; ++i) {
-                const int32_t j = sa[i] - 1;
-                if (sa[i] > 0 && !stype[size_t(j)]) {
-                    sa[bucket[size_t(s[j])]++] = j;
-                }
-            }
-            ends();
-            for (int32_t i = n - 1; i >= 0; --i) {
-                const int32_t j = sa[i] - 1;
-                if (sa[i] > 0 && stype[size_t(j)]) {
-                    sa[--bucket[size_t(s[j])]] = j;
-                }
-            }
-        };
-        // the LMS suffixes at their buckets' ends, induced: the LMS substrings sorted
-        std::fill(sa, sa + n, -1);
-        ends();
-        for (int32_t i = 1; i < n; ++i) {
-            if (lms(i)) {
-                sa[--bucket[size_t(s[i])]] = i;
-            }
-        }
-        induce();
-        // the sorted LMS substrings to the front, named
-        int32_t n1 = 0;
-        for (int32_t i = 0; i < n; ++i) {
-            if (lms(sa[i])) {
-                sa[n1++] = sa[i];
-            }
-        }
-        std::fill(sa + n1, sa + n, -1);
-        int32_t names = 0;
-        int32_t prev = -1;
-        for (int32_t i = 0; i < n1; ++i) {
-            const int32_t pos = sa[i];
-            bool differ = false;
-            for (int32_t d = 0; d < n; ++d) {
-                if (prev == -1 || s[pos + d] != s[prev + d] || stype[size_t(pos + d)] != stype[size_t(prev + d)]) {
-                    differ = true;
-                    break;
-                }
-                if (d > 0 && (lms(pos + d) || lms(prev + d))) {
-                    break;
-                }
-            }
-            if (differ) {
-                ++names;
-                prev = pos;
-            }
-            sa[n1 + pos / 2] = names - 1;
-        }
-        for (int32_t i = n - 1, j = n - 1; i >= n1; --i) {
-            if (sa[i] >= 0) {
-                sa[j--] = sa[i];
-            }
-        }
-        // the reduced string's suffixes sorted: by recursion, or at once
-        int32_t* const s1 = sa + n - n1;
-        if (names < n1) {
-            std::vector<int32_t> copy(s1, s1 + n1);
-            bzip2_sais(copy.data(), sa, n1, names);
-        } else {
-            for (int32_t i = 0; i < n1; ++i) {
-                sa[s1[i]] = i;
-            }
-        }
-        // the LMS suffixes in their order, induced into the whole
-        for (int32_t i = 1, j = 0; i < n; ++i) {
-            if (lms(i)) {
-                s1[j++] = i;
-            }
-        }
-        for (int32_t i = 0; i < n1; ++i) {
-            sa[i] = s1[sa[i]];
-        }
-        std::fill(sa + n1, sa + n, -1);
-        ends();
-        for (int32_t i = n1 - 1; i >= 0; --i) {
-            const int32_t j = sa[i];
-            sa[i] = -1;
-            sa[--bucket[size_t(s[j])]] = j;
-        }
-        induce();
-    }
+    SGCL_API void bzip2_sais(const int32_t* s, int32_t* sa, int32_t n, int32_t k) noexcept;
 
     // The start of the least rotation of the block t (given twice, tt =
     // t t: Booth's algorithm by the failure function, no index wrapped)
-    inline int32_t bzip2_least_rotation(const uint8_t* tt, int32_t n, std::vector<int32_t>& f) noexcept {
-        f.assign(size_t(2 * n), -1);
-        int32_t k = 0;
-        for (int32_t j = 1; j < 2 * n; ++j) {
-            const uint8_t sj = tt[j];
-            int32_t i = f[size_t(j - k - 1)];
-            while (i != -1 && sj != tt[k + i + 1]) {
-                if (sj < tt[k + i + 1]) {
-                    k = j - i - 1;
-                }
-                i = f[size_t(i)];
-            }
-            if (sj != tt[k + i + 1]) {   // i == -1
-                if (sj < tt[k]) {
-                    k = j;
-                }
-                f[size_t(j - k)] = -1;
-            } else {
-                f[size_t(j - k)] = i + 1;
-            }
-        }
-        return k % n;
-    }
+    SGCL_API int32_t bzip2_least_rotation(const uint8_t* tt, int32_t n, std::vector<int32_t>& f) noexcept;
 
     // The block's rotations sorted: the last column into last and the place
     // of the rotation from 0 (the format's origPtr). The block turned to its
@@ -178,59 +49,8 @@ namespace sgcl::compress::detail {
     // Lyndon word sort as its suffixes do, so its suffixes are sorted (with
     // an end smaller than every byte) and turned back. A power of a shorter
     // word (a periodic block) sorts as the block written twice.
-    inline uint32_t bzip2_bwt(const uint8_t* block, int32_t n, uint8_t* last, std::vector<int32_t>& s, std::vector<int32_t>& sa,
-                              std::vector<uint8_t>& tt) noexcept {
-        tt.resize(size_t(2 * n) + 1);
-        std::copy(block, block + n, tt.data());
-        std::copy(block, block + n, tt.data() + n);
-        const int32_t r = bzip2_least_rotation(tt.data(), n, sa);
-        const uint8_t* const w = tt.data() + r;   // the turned block, w[0, n) (and on, for the doubled form)
-        // whether the turned block is a power of a shorter word: its least
-        // period (the length less its longest border, by the prefix
-        // function) divides it
-        bool periodic = false;
-        {
-            std::vector<int32_t>& pi = s;   // borrowed before it holds the string
-            pi.assign(size_t(n), 0);
-            for (int32_t i = 1; i < n; ++i) {
-                int32_t k = pi[size_t(i - 1)];
-                const uint8_t c = w[i];
-                while (k > 0 && c != w[k]) {
-                    k = pi[size_t(k - 1)];
-                }
-                if (c == w[k]) {
-                    ++k;
-                }
-                pi[size_t(i)] = k;
-            }
-            const int32_t period = n - pi[size_t(n - 1)];
-            periodic = period < n && n % period == 0;
-        }
-        const int32_t copies = periodic ? 2 : 1;
-        const int32_t m = copies * n + 1;
-        s.resize(size_t(m));
-        sa.resize(size_t(m));
-        for (int32_t c = 0; c < copies; ++c) {
-            for (int32_t i = 0; i < n; ++i) {
-                s[size_t(c * n + i)] = int32_t(w[i]) + 1;
-            }
-        }
-        s[size_t(m - 1)] = 0;
-        bzip2_sais(s.data(), sa.data(), m, 257);
-        uint32_t orig = 0;
-        int32_t k = 0;
-        const int32_t back = n - r;   // the rotation from 0 of the block is w's from back (mod n)
-        for (int32_t i = 0; i < m; ++i) {
-            const int32_t q = sa[size_t(i)];
-            if (q < n) {
-                if (q == back % n) {
-                    orig = uint32_t(k);
-                }
-                last[k++] = w[q == 0 ? n - 1 : q - 1];
-            }
-        }
-        return orig;
-    }
+    SGCL_API uint32_t bzip2_bwt(const uint8_t* block, int32_t n, uint8_t* last, std::vector<int32_t>& s, std::vector<int32_t>& sa,
+                              std::vector<uint8_t>& tt) noexcept;
 
     // ---- the bit writer ----------------------------------------------------------
 
@@ -256,17 +76,7 @@ namespace sgcl::compress::detail {
         }
 
         // The last partial byte padded with zeros
-        void align() noexcept {
-            while (bits >= 8) {
-                bits -= 8;
-                buf.push_back(uint8_t(acc >> bits));
-            }
-            if (bits) {
-                buf.push_back(uint8_t(acc << (8 - bits)));
-                bits = 0;
-            }
-            acc = 0;
-        }
+        SGCL_API void align() noexcept;
 
         // The whole bytes made, taken by the caller (the partial one waits)
         template<class Out>
@@ -296,8 +106,6 @@ namespace sgcl::compress::detail {
                 return;
             }
             _max = size_t(_level) * 100000 - 19;
-            _block.reset(new uint8_t[_max + 8]);
-            _last.reset(new uint8_t[_max + 8]);
             reset();
         }
 
@@ -354,17 +162,14 @@ namespace sgcl::compress::detail {
             }
         }
 
-        void reset() noexcept {
-            if (_error) {
-                return;
-            }
-            _w = Bzip2BitWriter {};
-            _size = 0;
-            _run = 0;
-            _crc = 0xFFFFFFFFu;
-            _open = false;
-            _any = false;
-            _stream_crc = 0;
+        SGCL_API void reset() noexcept;
+
+        // The plain memory the encoder holds besides its object: the block,
+        // the transform's last column, the bit writer's bytes and the
+        // sort's and the coding's working arrays
+        SGCL_INLINE_HOT size_t held_bytes() const noexcept {
+            return (_room ? _room + 8 : 0) + (_last ? _last_room + 8 : 0) + _w.buf.capacity()
+                   + (_s.capacity() + _sa.capacity()) * sizeof(int32_t) + _tt.capacity() + _mtf.capacity() * sizeof(uint16_t);
         }
 
     private:
@@ -384,8 +189,12 @@ namespace sgcl::compress::detail {
                 return;
             }
             const unsigned bytes = _run < 4 ? _run : 5;
-            if (_size + bytes > _max) {
-                _compress_block(out);   // the block is full: the run begins the next
+            if (_size + bytes > _room) {
+                if (_size + bytes > _max) {
+                    _compress_block(out);   // the block is full: the run begins the next
+                } else {
+                    _grow();
+                }
             }
             // the block's CRC over the bytes of the run
             for (unsigned i = 0; i < _run; ++i) {
@@ -404,15 +213,7 @@ namespace sgcl::compress::detail {
             _run = 0;
         }
 
-        void _begin_stream() noexcept {
-            _w.add('B', 8);
-            _w.add('Z', 8);
-            _w.add('h', 8);
-            _w.add(uint32_t('0' + _level), 8);
-            _open = true;
-            _any = true;
-            _stream_crc = 0;
-        }
+        SGCL_API void _begin_stream() noexcept;
 
         template<class Out>
         void _end_stream(Out& out) noexcept {
@@ -427,9 +228,16 @@ namespace sgcl::compress::detail {
         template<class Out>
         void _compress_block(Out& out) noexcept;
 
+        // The block's room grown with its input: twice what it held, at
+        // least 4 KB, at most the level's block (a short input's block is
+        // short)
+        SGCL_API void _grow() noexcept;
+
         int _level = 9;
         const char* _error = nullptr;
         size_t _max = 0;
+        size_t _room = 0;        // the block's bytes so far allocated (up to _max)
+        size_t _last_room = 0;
         std::unique_ptr<uint8_t[]> _block;
         std::unique_ptr<uint8_t[]> _last;
         size_t _size = 0;
@@ -455,6 +263,11 @@ namespace sgcl::compress::detail {
         const uint32_t block_crc = ~_crc;
         _stream_crc = ((_stream_crc << 1) | (_stream_crc >> 31)) ^ block_crc;
         const int32_t n = int32_t(_size);
+        if (_last_room < _size) {
+            _last.reset();
+            _last.reset(new uint8_t[_room + 8]);   // the transform's last column: as long as the block
+            _last_room = _room;
+        }
         const uint32_t orig = bzip2_bwt(_block.get(), n, _last.get(), _s, _sa, _tt);
         const uint8_t* const last = _last.get();
         // the bytes in use, numbered in order

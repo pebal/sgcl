@@ -3,20 +3,22 @@
 # sgcl::txt::fold_matches, normalized_matches
 
 ```cpp
-#include "sgcl/txt/search.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/search.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     using fold_matches = /* every occurrence without regard to case */;
     using normalized_matches = /* every occurrence without regard to how the text was written */;
+    // each a class: public sgcl::mixin::container_ops<…, string_slice>, with
+    // using families = sgcl::families<family::occurrences>;
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::txt::fold_matches` is every occurrence of a pattern in a text without regard to case, the text folded a
 single time for all of them; `sgcl::txt::normalized_matches` is the same without regard to the way either side was
 written, the text decomposed once. The two are one class over two mappings, with one interface. They are ranges of
-the library ([mixin::enumerable](../../core/mixin/enumerable/README.md)), like [words](../words/README.md) and
+the library ([mixin::container_ops](../../core/mixin/container_ops/README.md)), like [words](../words/README.md) and
 [graphemes](../graphemes/README.md): constructed from the text and the pattern, allocating nothing per element, deciding as
 they walk.
 
@@ -33,6 +35,10 @@ slice with something in it.
 - The mapped text is too large to copy into an iterator, so the range holds it, the text and the pattern in one tracked
   object, and the iterator points at that. A loop over a temporary is safe, and so is an iterator that outlives the
   range it came from.
+- The text is held as it was given, a slice with the object its bytes lie in, never a copy of a piece: a string is held
+  whole, a piece of one as that piece of that string, so the elements are slices of the caller's object, and that
+  object lives as long as the range or an element does. A literal, a pointer or a `std::string` is held as the string
+  made of it at the call.
 - An empty pattern matches nowhere: a range of every position is not what anyone asking this question wants, and it
   would not end.
 - Nothing in a range changes after it is built: it may be walked by any number of threads at once.
@@ -44,7 +50,7 @@ slice with something in it.
 | Type | Definition |
 |---|---|
 | `searcher_type` | [fold_searcher](../fold_searcher/README.md) for `fold_matches`, [normalized_searcher](../fold_searcher/README.md) for `normalized_matches` |
-| `value_type` | `slice<const char>` |
+| `value_type` | `string_slice` |
 | `size_type` | `size_t` |
 | [iterator](../fold_matches-iterator/README.md) | a forward iterator whose `*` is the slice of a match, with its byte position and size |
 | `const_iterator` | `iterator` |
@@ -78,33 +84,35 @@ slice with something in it.
 | [pattern](pattern.md) | the pattern, mapped |
 | [points](points.md) | the mapped text: its code points and the byte each came from |
 
-#### From mixin::enumerable
+#### From mixin::container_ops
 
 The questions asked of the matches, carried by every range of the library
-([mixin::enumerable](../../core/mixin/enumerable/README.md)).
+([mixin::container_ops](../../core/mixin/container_ops/README.md)).
 
 | Function | Description |
 |---|---|
-| [contains](../../core/mixin/enumerable/contains.md) | checks whether a match is equal to a text |
-| `index_of` | the position, in matches, of the first one equal to a text |
-| `find_index` | the position, in matches, of the first one the predicate accepts |
-| `exists` | checks whether the predicate accepts some match |
-| `all` | checks whether the predicate accepts every match |
-| `count_of` | the number of matches the predicate accepts |
-| `for_each` | calls a function with every match |
+| [contains](../../core/mixin/container_ops/contains.md) | checks whether a match is equal to a text |
+| [index_of](../../core/mixin/container_ops/index_of.md) | the position, in matches, of the first one equal to a text |
+| [find_index](../../core/mixin/container_ops/find_index.md) | the position, in matches, of the first one the predicate accepts |
+| [exists](../../core/mixin/container_ops/exists.md) | checks whether the predicate accepts some match |
+| [all](../../core/mixin/container_ops/all.md) | checks whether the predicate accepts every match |
+| [count_of](../../core/mixin/container_ops/count_of.md) | the number of matches the predicate accepts |
+| [for_each](../../core/mixin/container_ops/for_each.md) | calls a function with every match |
 
 ## Complexity
 
-Building maps the text and the pattern, linear in their lengths. A whole walk is a scan of the mapped text, linear
-in it on ordinary text and the text times the pattern at worst: one pass, where a loop over
-[find_fold](../find_fold.md) maps the text again for every occurrence and is quadratic
-([Benchmarks: search](../benchmarks.md#search)).
+Building maps the text and the pattern, linear in their lengths. A whole walk is one scan of the mapped text, linear in
+the text and the pattern: a pattern of up to eight code points is compared whole at each place its first code point
+stands, at most eight comparisons a place; a longer one the same way while those comparisons stay within twice the
+places passed and four times the pattern, and from there on by the failure function of Knuth, Morris and Pratt, which
+reads each place once. It is one pass, where a loop over [find_fold](../find_fold.md) maps the text again for every
+occurrence and is quadratic ([Benchmarks: search](../benchmarks.md#search)).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 
@@ -130,3 +138,4 @@ Output:
 - [fold_searcher, normalized_searcher](../fold_searcher/README.md): the pattern mapped once
 - [folded_text, normalized_text](../folded_text/README.md): a text mapped once and asked many questions
 - [collated_matches](../collated_matches/README.md): every occurrence by a collator
+- [family::occurrences](../family/occurrences.md): the family it declares

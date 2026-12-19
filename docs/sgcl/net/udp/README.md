@@ -3,7 +3,7 @@
 # sgcl::net::udp
 
 ```cpp
-#include "sgcl/net/socket.h"   // or "sgcl/net.h"
+#include <sgcl/net/socket.h>   // or <sgcl/net.h>
 
 namespace sgcl::net {
     struct udp {
@@ -61,9 +61,9 @@ source, and what it sends to groups (the interface, the TTL, the loopback) are i
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -81,13 +81,14 @@ int main() {
     auto serving = async::spawn(echo(server));
 
     net::udp::socket client = net::udp::connect(server.local_endpoint().to_string());
-    client.send("ping");
+    client.send(string("ping").as_span());
     vector<byte> answer(64);
     size_t n = client.receive(answer).value();
     answer.resize(n);
     println("{}", string(answer));
 
-    server.close();  // the receive in progress ends, and so does the loop
+    // the receive in progress ends, and so does the loop
+    if (auto done = server.close(); !done) println("{}", done.error().message());
     serving.wait();
 }
 ```

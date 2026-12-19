@@ -8,8 +8,13 @@
 
 Checks that `parent` signed this certificate, Go's `CheckSignatureFrom`: `parent` is a CA (a version 3 parent needs
 a basicConstraints with cA, and its keyUsage, where there is one, keyCertSign), the signature is of an algorithm the
-module verifies (RSA PKCS #1 v1.5 and PSS, ECDSA on P-256, P-384 and P-521, Ed25519; over SHA-256, SHA-384 and SHA-512),
+module verifies (RSA PKCS #1 v1.5 and PSS, ECDSA on P-256, P-384 and P-521, Ed25519, Ed448; over SHA-256, SHA-384 and SHA-512),
 and it is valid under `parent`'s key. Nothing else is checked: not the names, not the times.
+
+A parent of version 1 or 2 has no basicConstraints to say it is a CA and is taken as one, as Go takes it; RFC 5280
+§6.1.4 (k) asks that such a certificate in a path be known as a CA by other means, or refused. [verify](verify.md)
+refuses it as an intermediate and trusts it only as a root; a program that checks a parent outside a chain decides
+whether it trusts it.
 
 ## Parameters
 
@@ -33,8 +38,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

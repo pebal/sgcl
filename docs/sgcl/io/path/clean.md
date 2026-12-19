@@ -24,7 +24,9 @@ The cleaned path; `.` when nothing is left.
 
 ## Complexity
 
-Linear in the length of `path`.
+Linear in the length of `path`; a path clean already is given back as it is, the same string, nothing made. Any
+other path is made once, at most as long as `path`, and cleaned where it lies: the result is the one string the
+call makes.
 
 ## Exceptions
 
@@ -33,7 +35,7 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

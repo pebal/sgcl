@@ -3,7 +3,7 @@
 # sgcl::time::date_format::from_skeleton
 
 ```cpp
-static date_format from_skeleton(const txt::locale& l, const string& skeleton);
+static date_format from_skeleton(const txt::locale& l, string_view skeleton);
 ```
 
 Returns the locale's format for the fields of a skeleton: the letters of the fields wanted, in any order and in the
@@ -40,9 +40,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/time.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/time.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

@@ -9,15 +9,17 @@
 // them.
 #pragma once
 
-#include "tests/types.h"
-#include "sgcl/async.h"
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
-#include "sgcl/net/acme.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net/tls.h"
+#include <tests/expected_access.h>
+#include <tests/types.h>
+#include <sgcl/async.h>
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
+#include <sgcl/net/acme.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net/tls.h>
+#include <tests/common/text_bytes.h>
 
 #include <mutex>
 #include <string>
@@ -167,7 +169,7 @@ namespace acme_test {
                 t.dns_names.push_back(string(n));
             }
         }
-        return crypto::x509::create_certificate_request(t, key);
+        return value_of(crypto::x509::create_certificate_request(t, key));
     }
 
     // A client with an account registered at the server
@@ -231,7 +233,7 @@ namespace acme_test {
         if (auto ip = net::ip_address::parse(string(name))) {
             b = ip->bytes();
             from = ip->is_v4() ? 12 : 0;
-            o.ip = slice<const byte>(reinterpret_cast<const byte*>(b.data()) + from, 16 - from);
+            o.ip = kept_bytes(span<const byte>(reinterpret_cast<const byte*>(b.data()) + from, 16 - from));
         } else {
             o.dns_name = string(name);
         }

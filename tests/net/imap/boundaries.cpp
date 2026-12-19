@@ -9,7 +9,7 @@
 // methods on users and mailboxes that are not there, a connect stopped by
 // its token and by its timeout, a server serving after its shutdown, an
 // empty fetch, store, copy and expunge, a mailbox name at its limits.
-#include "tests/net/imap/helpers.h"
+#include <tests/net/imap/helpers.h>
 
 #include <string>
 #include <thread>
@@ -78,7 +78,7 @@ TEST(ImapBoundaries, BackendsOnWhatIsNotThere) {
     ASSERT_TRUE(before);
     auto st = m.store("nobody", "INBOX", {});
     ASSERT_TRUE(st);
-    EXPECT_GT(*st, before->highest_modseq);
+    EXPECT_GT(st->modseq, before->highest_modseq);
     auto cp = m.copy("nobody", "INBOX", {99}, "INBOX");
     ASSERT_TRUE(cp);
     EXPECT_TRUE(cp->empty());
@@ -103,8 +103,8 @@ TEST(ImapBoundaries, ConnectStoppedAndTimedOut) {
     auto t0 = sgcl::clock::now();
     auto r = imap::client::connect(sgcl::string(address), o);
     ASSERT_FALSE(r);
-    EXPECT_TRUE(r.error().is_timeout()) << text(r.error().message());
-    EXPECT_LT(sgcl::clock::now() - t0, std::chrono::seconds(5));
+    EXPECT_TRUE(r.error().is_timeout()) << text(r.error().message());   // the 300 ms ended it: the signal
+    EXPECT_LT(sgcl::clock::now() - t0, std::chrono::seconds(30));   // a net (RULES, tests under load), not a measure
     // a stop before the dial: refused at once
     async::stop_source stop;
     stop.request_stop();

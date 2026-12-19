@@ -30,14 +30,14 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    crypto::hmac_sha256 mac("Jefe");
+    crypto::hmac_sha256 mac(crypto::secret_text("Jefe").as_span());
     mac.update("what do ya want ");
     crypto::hmac_sha256 other = mac.clone();  // the prefix hashed once
     mac.update("for nothing?");

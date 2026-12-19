@@ -3,7 +3,7 @@
 # sgcl::compress::zstd::dictionary_id
 
 ```cpp
-static uint32_t dictionary_id(const slice<const byte>& data) noexcept;
+static uint32_t dictionary_id(span<const byte> data) noexcept;
 ```
 
 Returns the id of the dictionary the first frame of `data` names in its header, without decoding anything: which of an
@@ -32,8 +32,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

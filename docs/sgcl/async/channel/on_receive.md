@@ -48,11 +48,15 @@ The body runs on the thread that called the select or on the worker that resumed
 operation: it may do anything, another select included. A task's body is a plain function: a `co_await` belongs in
 the task after the select, not in the body.
 
+In a destructor the collector runs (a member of garbage, a local of an abandoned task), on a channel that dies in the
+same sweep, a select serves the case at once, as a closed channel's: `f` gets nothing, or is not called when it takes
+a `T`: nothing of its state is read ([the rules of core](../../core/README.md#the-rules), rule 5).
+
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

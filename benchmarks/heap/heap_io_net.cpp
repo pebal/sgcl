@@ -18,14 +18,14 @@
 // The time of a case is its own warm run: each case runs a tenth of n first.
 // Arguments: n (1000 by default), and a part of a case's name to run only
 // the cases that hold it.
-#include "sgcl/core/collector.h"
-#include "sgcl/core/make_tracked.h"
-#include "sgcl/io/io.h"
-#include "sgcl/crypto/sha256.h"
-#include "sgcl/compress/compress.h"
-#include "sgcl/net/net.h"
-#include "sgcl/net/http/http.h"
-#include "sgcl/net/http/detail/parser.h"
+#include <sgcl/core/collector.h>
+#include <sgcl/core/make_tracked.h>
+#include <sgcl/io/io.h>
+#include <sgcl/crypto/sha256.h>
+#include <sgcl/compress/compress.h>
+#include <sgcl/net/net.h>
+#include <sgcl/net/http/http.h>
+#include <src/net/http/detail/parser.h>
 
 #include <chrono>
 #include <cstdio>
@@ -43,11 +43,13 @@ namespace {
     // A reader over plain memory: no write_to, so io::copy goes through its
     // block; no async_read, so an async form runs it on the pool
     struct MemReader {
+        using families = sgcl::families<io::family::reader>;
+
         const unsigned char* p;
         size_t n;
         size_t at = 0;
 
-        expected<size_t, io::error> read(const slice<byte>& out) {
+        expected<size_t, io::error> read(span<byte> out) {
             size_t k = std::min(out.size(), n - at);
             std::memcpy(out.data(), p + at, k);
             at += k;
@@ -57,11 +59,13 @@ namespace {
 
     // The same with an async_read of its own, which never waits
     struct AsyncMemReader {
+        using families = sgcl::families<io::family::reader>;
+
         const unsigned char* p;
         size_t n;
         size_t at = 0;
 
-        expected<size_t, io::error> read(const slice<byte>& out) {
+        expected<size_t, io::error> read(span<byte> out) {
             size_t k = std::min(out.size(), n - at);
             std::memcpy(out.data(), p + at, k);
             at += k;
@@ -75,6 +79,8 @@ namespace {
 
     // A writer that drops what it is given, with an async_write that never waits
     struct AsyncDiscard {
+        using families = sgcl::families<io::family::writer>;
+
         expected<size_t, io::error> write(const slice<const byte>& d) {
             return d.size();
         }
@@ -141,7 +147,7 @@ int main(int argc, char** argv) {
     const size_t N = argc > 1 ? size_t(std::atol(argv[1])) : 1000;
     only = argc > 2 ? argv[2] : nullptr;
     std::vector<unsigned char> mb(1 << 20, 'x');
-    const slice<const byte> mb_bytes(reinterpret_cast<const byte*>(mb.data()), mb.size());
+    const span<const byte> mb_bytes(reinterpret_cast<const byte*>(mb.data()), mb.size());
 
     string path_100k(temp_path("sgcl_heap_100k_"));
     string path_small(temp_path("sgcl_heap_small_"));
@@ -152,32 +158,32 @@ int main(int argc, char** argv) {
 
     // io
     measure("io::copy(discard, MemReader 1 MB)", N, [&] {
-        MemReader r{mb.data(), mb.size()};
+        tracked_ptr<MemReader> r = make_tracked<MemReader>(mb.data(), mb.size());
         auto n = io::copy(io::discard, r);
         if (!n || *n != mb.size()) std::printf("copy failed\n");
     });
     measure("io::async_copy(AsyncDiscard, AsyncMemReader 1 MB)", N, [&] {
         auto run = [&]() -> async::task<size_t> {
-            AsyncMemReader r{mb.data(), mb.size()};
-            AsyncDiscard d;
+            tracked_ptr<AsyncMemReader> r = make_tracked<AsyncMemReader>(mb.data(), mb.size());
+            tracked_ptr<AsyncDiscard> d = make_tracked<AsyncDiscard>();
             auto n = co_await io::async_copy(d, r);
             co_return n ? *n : 0;
         };
         if (async::spawn(run()).wait() != mb.size()) std::printf("async_copy failed\n");
     });
     measure("io::read_all(MemReader 100 KB)", N, [&] {
-        MemReader r{mb.data(), 100 * 1024};
+        tracked_ptr<MemReader> r = make_tracked<MemReader>(mb.data(), 100 * 1024);
         auto v = io::read_all(r);
         if (!v || v->size() != 100 * 1024) std::printf("read_all failed\n");
     });
     measure("io::read_all(MemReader 1 KB)", N, [&] {
-        MemReader r{mb.data(), 1024};
+        tracked_ptr<MemReader> r = make_tracked<MemReader>(mb.data(), 1024);
         auto v = io::read_all(r);
         if (!v || v->size() != 1024) std::printf("read_all failed\n");
     });
     measure("io::async_read_all(AsyncMemReader 100 KB)", N, [&] {
         auto run = [&]() -> async::task<size_t> {
-            AsyncMemReader r{mb.data(), 100 * 1024};
+            tracked_ptr<AsyncMemReader> r = make_tracked<AsyncMemReader>(mb.data(), 100 * 1024);
             auto v = co_await io::async_read_all(r);
             co_return v ? v->size() : 0;
         };
@@ -203,7 +209,7 @@ int main(int argc, char** argv) {
         lines.push_back('\n');
     }
     measure("io::buffered_reader: 1000 read_line of 64 B", N, [&] {
-        MemReader r{lines.data(), lines.size()};
+        tracked_ptr<MemReader> r = make_tracked<MemReader>(lines.data(), lines.size());
         io::buffered_reader br{io::reader(r)};
         size_t n = 0;
         while (auto l = br.read_line()) {
@@ -217,14 +223,14 @@ int main(int argc, char** argv) {
 
     // hash
     measure("sha256 copy_from(MemReader 1 MB)", N, [&] {
-        MemReader r{mb.data(), mb.size()};
+        tracked_ptr<MemReader> r = make_tracked<MemReader>(mb.data(), mb.size());
         crypto::sha256 h;
         auto n = h.copy_from(io::reader(r));
         if (!n || *n != mb.size()) std::printf("copy_from failed\n");
     });
     measure("sha256 async_copy_from(AsyncMemReader 1 MB)", N, [&] {
         auto run = [&]() -> async::task<size_t> {
-            AsyncMemReader r{mb.data(), mb.size()};
+            tracked_ptr<AsyncMemReader> r = make_tracked<AsyncMemReader>(mb.data(), mb.size());
             crypto::sha256 h;
             auto n = co_await h.async_copy_from(io::reader(r));
             co_return n ? *n : 0;

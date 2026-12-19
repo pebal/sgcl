@@ -30,15 +30,15 @@ This list is never changed, so an exception leaves it as it was; no new list is 
 
 ## Notes
 
-`reverse` is a member of its own, not the `reverse` of [mixin::sequence](../../core/mixin/sequence/README.md), which
+`reverse` is a member of its own, not the `reverse` of [mixin::container_ops](../../core/mixin/container_ops/README.md), which
 writes in place: the list returns the reversed list. It is how a list built by `push_front`, newest first, is
 read oldest first.
 
 ## Example
 
 ```cpp
-#include "sgcl/immutable.h"
-#include "sgcl/io.h"
+#include <sgcl/immutable.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

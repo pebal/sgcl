@@ -5,17 +5,20 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../../core/detail/os.h"
-#include "../../core/aliases.h"
-#include "../../core/utf8.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/utf8.h>
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <string_view>
 
-namespace sgcl::detail {}
+namespace sgcl::inline v1::detail {}
 
-namespace sgcl::encoding::detail {
+namespace sgcl::inline v1::encoding::detail {
     using namespace sgcl::detail;
 
     // The characters of XML 1.0 (fifth edition), section 2.2 and 2.3: what
@@ -183,48 +186,7 @@ namespace sgcl::encoding::detail {
     // prefix xmlns. The first character is taken before the loop: its
     // test of 'x' is made in the register it was read to, and the rest go
     // through the test of a NameChar alone
-    inline uint8_t xml_qname_kind(std::string_view s) noexcept {
-        if (s.empty()) {
-            return XmlNameWrong;
-        }
-        const char* p = s.data();
-        const char* e = p + s.size();
-        uint8_t kind = XmlNamePlain;
-        if (uint8_t(*p) < 0x80) {
-            char32_t c = char32_t(uint8_t(*p));
-            if (!xml_name_start(c)) {
-                return XmlNameWrong;
-            }
-            kind = c == 'x' ? XmlNameX : XmlNamePlain;
-            ++p;
-        } else {
-            auto r = xml_rune(p, e);
-            if (!r.width || !xml_name_start(r.c)) {
-                return XmlNameWrong;
-            }
-            p += r.width;
-        }
-        while (p < e) {
-            char32_t c;
-            uint32_t w;
-            if (uint8_t(*p) < 0x80) {
-                c = char32_t(uint8_t(*p));
-                w = 1;
-            } else {
-                auto r = xml_rune(p, e);
-                if (!r.width) {
-                    return XmlNameWrong;
-                }
-                c = r.c;
-                w = r.width;
-            }
-            if (!xml_name_char(c)) {
-                return XmlNameWrong;
-            }
-            p += w;
-        }
-        return xml_qname_of_name(s) ? kind : uint8_t(XmlNameWrong);
-    }
+    SGCL_API uint8_t xml_qname_kind(std::string_view s) noexcept;
 
     // The two namespaces a document never declares (Namespaces in XML
     // 1.0, section 3)
@@ -235,29 +197,7 @@ namespace sgcl::encoding::detail {
     // words of the error; nullptr for a declaration a document may hold
     // and for an attribute that is no declaration. The reader, a node made
     // by hand and the writer hold to the same rule.
-    inline const char* xml_declaration_wrong(std::string_view name, std::string_view uri) noexcept {
-        bool default_declaration = name == "xmlns";
-        if (!default_declaration && !name.starts_with("xmlns:")) {
-            return nullptr;
-        }
-        std::string_view prefix = default_declaration ? std::string_view() : name.substr(6);
-        if (prefix == "xmlns") {
-            return "the prefix xmlns cannot be declared";
-        }
-        if (prefix == "xml" && uri != XmlNamespace) {
-            return "the prefix xml is bound to its own namespace alone";
-        }
-        if (prefix != "xml" && uri == XmlNamespace) {
-            return "only the prefix xml is bound to the XML namespace";
-        }
-        if (uri == XmlnsNamespace) {
-            return "nothing is bound to the xmlns namespace";
-        }
-        if (!default_declaration && uri.empty()) {
-            return "a prefix cannot be undeclared in XML 1.0 (xmlns:p=\"\")";
-        }
-        return nullptr;
-    }
+    SGCL_API const char* xml_declaration_wrong(std::string_view name, std::string_view uri) noexcept;
 
     // An element's name of the prefix xmlns, which no element has (section 3)
     SGCL_INLINE_HOT bool xml_xmlns_element(std::string_view qname) noexcept {

@@ -41,8 +41,8 @@ This set is never changed, so an exception leaves it as it was; no new set is ma
 ## Example
 
 ```cpp
-#include "sgcl/immutable.h"
-#include "sgcl/io.h"
+#include <sgcl/immutable.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

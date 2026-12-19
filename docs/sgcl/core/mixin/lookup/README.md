@@ -1,28 +1,31 @@
 [sgcl](../../../README.md) › [core](../../README.md) › [mixin](../README.md)
 
-# sgcl::mixin::lookup\<Derived\>
+# sgcl::mixin::lookup\<D\>
 
 ```cpp
-#include "sgcl/core/mixin/lookup.h"   // or "sgcl/core.h"
+#include <sgcl/core/mixin/lookup.h>   // or <sgcl/core.h>
 
 namespace sgcl::mixin {
-    template<class Derived>
+    template<class D>
     class lookup;
 }
 ```
 
-`sgcl::mixin::lookup<Derived>` gives a map the reads by its key that `std::map` makes a program write by hand —
-the value as a copy in an optional, as a pointer into the map, or a default when the key is absent, one search
-each and no exception — and declares the class a map: `req::lookup<R>` is "R carries `mixin::lookup`"
-([the mixins](../README.md)). [sorted_map](../../sorted_map/README.md), [sorted_multimap](../../sorted_multimap/README.md),
-[map](../../map/README.md), [multimap](../../multimap/README.md), [ordered_map](../../ordered_map/README.md) and
-[immutable::map](../../../immutable/map/README.md) carry it.
+`sgcl::mixin::lookup<D>` is the provider of [family::lookup](../../family/lookup.md): it gives a map the reads by
+its key that `std::map` makes a program write by hand — the value as a copy in an optional, as a pointer into the
+map, or a default when the key is absent, one search each and no exception. It declares nothing: a class says it is
+a map in its `families` line, and [the family's page](../../family/lookup.md) says how a function takes it ([the
+mixins](../README.md)). [sorted_map](../../sorted_map/README.md),
+[sorted_multimap](../../sorted_multimap/README.md), [map](../../map/README.md),
+[multimap](../../multimap/README.md), [ordered_map](../../ordered_map/README.md),
+[flat_map](../../flat_map/README.md), [flat_multimap](../../flat_multimap/README.md) and
+[immutable::map](../../../immutable/map/README.md) derive it.
 
-The reads go through `Derived::find(key)`, an iterator, `end()` when absent, as every `find` of the library. A map
+The reads go through `D::find(key)`, an iterator, `end()` when absent, as every `find` of the library. A map
 whose iterator costs more than a pointer to the value (immutable's carries a path of nodes) gives the mixin a
 private `_value_of(key)`, the pointer, null when absent, and the reads go through that. The keys and the values
 are views over the map's own range of pairs; `for_each` over the pairs is
-[mixin::enumerable](../enumerable/README.md)'s.
+[mixin::container_ops](../container_ops/README.md)'s.
 
 ## Rules
 
@@ -31,18 +34,23 @@ are views over the map's own range of pairs; `for_each` over the pairs is
 - A map with several values per key (a multimap) gives the first by `get`, `try_get` and `value_or`, and all of
   them by [values_of](values_of.md), which exists where `equal_range` does.
 - Thread safety is the map's: the members read it as its `find` does.
+- **Copied only with its class.** The provider holds no state. Its default constructor is public, so an aggregate
+  class of the program initializes its base with braces; its copy constructor and assignment are protected, so it is
+  never taken by value, and a map copies as a whole.
+- **The families it looks at.** None: it calls the class's own members by name, whatever else the class declares.
 
 ## Template parameters
 
 | Parameter | Description |
 |---|---|
-| `Derived` | The map that carries the mixin and names itself as the argument (`class map : public mixin::lookup<map<Key, T, Hash, KeyEqual>>`): it gives `find(key)` and `end()`, or a private `_value_of(key)`, its `mapped_type`, and iterates over its pairs. Its types are named in the bodies of the members only, so the mixin is instantiated while `Derived` is not yet complete. |
+| `D` | The final class, which derives the provider and names itself as the argument (`class map : public mixin::lookup<map<Key, T, Hash, KeyEqual>>`): it gives `find(key)` and `end()`, or a private `_value_of(key)`, its `mapped_type`, and iterates over its pairs. Its types name the members' results, each through a parameter of the member's own (the key's type, or one that defaults to `D`), so a signature is read at the call, when `D` is complete, and the provider is instantiated while `D` is not yet complete. |
 
 ## Member functions
 
 | Function | Description |
 |---|---|
-| `(constructor)`, `(destructor)` | protected: the mixin exists only as a base |
+| `(constructor)` | the default constructor, public: a class of the program initializes its base with braces |
+| `(copy constructor)`, `operator=` | protected: the provider is never taken by value |
 
 #### Lookup
 
@@ -64,35 +72,63 @@ are views over the map's own range of pairs; `for_each` over the pairs is
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/immutable.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
-// Any map of the library: what the function asks for is what the parameter says
-int port_of(const req::lookup auto& ports, const char* name) {
-    return ports.value_or(name, 0);
-}
+// A map of the program: its pairs in a vector, found by a walk; get,
+// value_or, contains_key and keys come from the provider over find and end
+class port_table
+: public mixin::lookup<port_table> {
+public:
+    using key_type = string;
+    using mapped_type = int;
+    using value_type = pair<string, int>;
+    using families = sgcl::families<family::lookup<value_type>>;
+
+    void add(const string& name, int port) {
+        _ports.push_back({name, port});
+    }
+
+    auto begin() const { return _ports.begin(); }
+    auto end() const { return _ports.end(); }
+
+    auto find(const string& name) const {
+        auto it = _ports.begin();
+        while (it != _ports.end() && it->first != name) {
+            ++it;
+        }
+        return it;
+    }
+
+private:
+    vector<value_type> _ports;
+};
 
 int main() {
-    sorted_map<string, int> ports = {{"http", 80}, {"https", 443}};
-    immutable::map<string, int> fixed = immutable::map<string, int>().insert("ssh", 22);
-    println("{} {} {}", port_of(ports, "https"), port_of(fixed, "ssh"), port_of(fixed, "ftp"));
-    println("{} {}", req::lookup<sorted_map<string, int>>, req::lookup<sorted_set<string>>);
+    port_table ports;
+    ports.add("http", 80);
+    ports.add("https", 443);
+    println("{} {} {}", *ports.get("https"), ports.value_or("ftp", 0), ports.contains_key("http"));
+    for (const string& name : ports.keys()) {
+        print("{} ", name);
+    }
+    println();
 }
 ```
 
 Output:
 
 ```text
-443 22 0
-true false
+443 0 true
+http https 
 ```
 
 ## See also
 
-- [req::lookup](../../req/lookup.md): a map read by its key: what a function asks for to call these members
-- [the mixins and the requirements](../README.md); the maps' own `find`, `at`, `contains`, which `mixin::lookup`
-  builds on
+- [family::lookup](../../family/lookup.md): the family, whose members a function takes to call these members;
+  [req::declares](../../req/declares.md)
+- [the mixins](../README.md), [the families](../../family/README.md); the maps' own `find`, `at`, `contains`, which
+  `mixin::lookup` builds on
 - `tests/core/mixin.cpp`

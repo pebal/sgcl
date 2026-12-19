@@ -10,8 +10,8 @@
 // until it is killed.
 //
 //   run_blocks_servers amqp | nats
-#include "tests/net/amqp/server.h"
-#include "tests/net/nats/server.h"
+#include <tests/net/amqp/server.h>
+#include <tests/net/nats/server.h>
 
 #include <cstdio>
 #include <string>

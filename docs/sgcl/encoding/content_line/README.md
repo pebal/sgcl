@@ -3,19 +3,20 @@
 # sgcl::encoding::content_line
 
 ```cpp
-#include "sgcl/encoding/content_line.h"   // or "sgcl/encoding.h"
+#include <sgcl/encoding/content_line.h>   // or <sgcl/encoding.h>
 
 namespace sgcl::encoding {
     class content_line;
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::encoding::content_line` is one line of iCalendar ([RFC 5545](https://www.rfc-editor.org/rfc/rfc5545) §3.1) and
 vCard ([RFC 6350](https://www.rfc-editor.org/rfc/rfc6350) §3.3): a name, its parameters and a value,
 `DTSTART;TZID=Europe/Warsaw:20261006T090000`, and in a vCard a group before the name (`item1.EMAIL`). Immutable, one
-word shared by copying: what [icalendar::property](../icalendar/README.md) and [vcard::property](../vcard/README.md)
+word shared by copying and by moving (the line moved from is the same line), never empty (the default constructor
+makes a line of no name and no value): what [icalendar::property](../icalendar/README.md) and [vcard::property](../vcard/README.md)
 name. The value is kept as a file writes it; [text](text.md) reads its escapes and the `as_*` functions its other
 types, so one line of any type is held the same way.
 
@@ -74,8 +75,8 @@ types, so one line of any type is held the same way.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -3,7 +3,7 @@
 # sgcl::io::working_dir
 
 ```cpp
-#include "sgcl/io/os.h"   // or "sgcl/io.h"
+#include <sgcl/io/os.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
     expected<string, error> working_dir() noexcept;
@@ -33,13 +33,13 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::mkdir("work");
-    (void)io::chdir("work");
+    io::mkdir("work");
+    io::chdir("work");
     if (auto dir = io::working_dir()) {
         println("{}", io::path::base(*dir));
     }

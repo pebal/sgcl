@@ -39,15 +39,16 @@ erasure of its element or in the middle ([Iterator invalidation](README.md#itera
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/core/ranges.h>
+#include <sgcl/io.h>
 #include <algorithm>
 
 using namespace sgcl;
 
 int main() {
     deque d = {3, 1, 2};
-    std::ranges::sort(d);
+    ranges::sort(d);
     println("{}", d);
 
     for (auto it = d.begin(); it != d.end(); ++it) {

@@ -5,25 +5,31 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "client.h"
-#include "response.h"
-#include "response_writer.h"
-#include "status.h"
-#include "../../async/coroutine.h"
-#include "../../async/select.h"
-#include "../../async/stop_token.h"
-#include "../../async/timeout.h"
-#include "../../core/aliases.h"
-#include "../../core/array.h"
-#include "../../core/make_tracked.h"
-#include "../../core/string.h"
-#include "../../core/tracked_ptr.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
 
-#include <charconv>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/duration.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/core/family.h>
+#include <sgcl/net/family.h>
+#include <sgcl/net/http/client.h>
+#include <sgcl/net/http/headers.h>
+#include <sgcl/net/http/response.h>
+#include <sgcl/net/http/response_writer.h>
+#include <sgcl/async/coroutine.h>
+#include <sgcl/async/stop_token.h>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/handle_word.h>
+#include <sgcl/core/string.h>
+#include <sgcl/core/tracked_ptr.h>
+
+#include <cstddef>
 #include <cstdint>
-#include <deque>
 #include <string>
 #include <string_view>
+#include <system_error>
+#include <utility>
 
 // Server-Sent Events, the event stream of the WHATWG HTML Standard (§9.2):
 // a server's stream of events over a response (event_stream: text/event-
@@ -31,7 +37,7 @@
 // stream read on a client (event_reader, over any body), and a client that
 // reconnects as a browser's EventSource does (event_source: the stream's
 // retry, Last-Event-ID).
-namespace sgcl::net::http {
+namespace sgcl::inline v1::net::http {
     // An event: its type (the "event" field; "message" when a stream gives
     // none), its data (lines joined by LF), its id (the stream's last event
     // id when it was dispatched) and a retry, the reconnection time a
@@ -46,288 +52,40 @@ namespace sgcl::net::http {
     namespace detail {
         using namespace sgcl::detail;
 
+        // An event as the parser dispatched it; its id the stream's last
+        // event ID string at its dispatch, shared (one word, never copied
+        // per event). One with an empty type is no event but a marker: the
+        // reconnection time a block without data set (or a block the end
+        // cut), at its place in the stream, with the last event ID string
+        // there; a reader takes them in order and gives no event for it.
+        // The parser appends them to the vector it is given; the reader
+        // gives them in order and clears the vector once all are given,
+        // keeping its room for the next block's (DESIGN 756)
         struct ParsedEvent {
             std::string type;
             std::string data;
-            std::string id;
+            string id;
             optional<int64_t> retry;
-        };
 
-        // The event stream's interpretation (WHATWG HTML §9.2.6): bytes in,
-        // events out, as the bytes come. Lines end in CRLF, LF or CR alone
-        // (a CR at a piece's end waits to see whether an LF follows); a
-        // byte order mark at the stream's start is dropped; a line that
-        // starts with ':' is a comment; a field without a colon has an
-        // empty value; one space after the colon is dropped. The fields:
-        // event, data (appended with an LF), id (unless it holds NUL; kept
-        // across events, as the last event id), retry (ASCII digits alone).
-        // An empty line dispatches the event, unless its data is empty. An
-        // event or a line past `limit` bytes is too large
-        class EventParser {
-        public:
-            SGCL_INLINE_HOT explicit EventParser(size_t limit) noexcept
-            : _limit(limit) {
+            SGCL_INLINE_HOT bool marker() const noexcept {
+                return type.empty();
             }
-
-            // false when an event or a line passed the limit
-            bool feed(const char* p, size_t n, std::deque<ParsedEvent>& out) noexcept {
-                size_t i = 0;
-                if (!_started) {
-                    // the BOM, which may come cut over pieces
-                    while (i < n && _bom < 3) {
-                        static constexpr char bom[3] = {char(0xEF), char(0xBB), char(0xBF)};
-                        if (p[i] != bom[_bom]) {
-                            break;
-                        }
-                        ++_bom;
-                        ++i;
-                    }
-                    if (_bom == 3 || (i < n)) {
-                        if (_bom != 3 && _bom > 0) {
-                            // a partial BOM: the bytes were the stream's own
-                            _line.assign("\xEF\xBB\xBF", _bom);
-                        }
-                        _started = true;
-                    } else {
-                        return true;   // all of it a prefix of the BOM: wait
-                    }
-                }
-                while (i < n) {
-                    if (_after_cr) {
-                        _after_cr = false;
-                        if (p[i] == '\n') {
-                            ++i;
-                            continue;
-                        }
-                    }
-                    // the bytes up to the next line end, at once
-                    size_t j = i;
-                    while (j < n && p[j] != '\n' && p[j] != '\r') {
-                        ++j;
-                    }
-                    if (_line.size() + (j - i) > _limit) {
-                        return false;
-                    }
-                    _line.append(p + i, j - i);
-                    if (j == n) {
-                        break;
-                    }
-                    _after_cr = p[j] == '\r';
-                    i = j + 1;
-                    if (!_process(out)) {
-                        return false;
-                    }
-                    _line.clear();
-                }
-                return true;
-            }
-
-            // The stream's end: an event without its empty line is dropped
-            SGCL_INLINE_HOT void finish() noexcept {
-                _line.clear();
-                _data.clear();
-                _type.clear();
-                _retry.reset();
-            }
-
-            SGCL_INLINE_HOT const std::string& last_id() const noexcept {
-                return _id;
-            }
-
-            SGCL_INLINE_HOT void set_last_id(std::string_view id) noexcept {
-                _id.assign(id);
-            }
-
-        private:
-            bool _process(std::deque<ParsedEvent>& out) noexcept {
-                std::string_view line = _line;
-                if (line.empty()) {
-                    // dispatch
-                    if (_data.empty()) {
-                        _type.clear();
-                        _retry.reset();
-                        return true;
-                    }
-                    ParsedEvent e;
-                    _data.pop_back();   // the last LF
-                    e.data = std::move(_data);
-                    e.type = _type.empty() ? std::string("message") : std::move(_type);
-                    e.id = _id;
-                    e.retry = _retry;
-                    out.push_back(std::move(e));
-                    _data.clear();
-                    _type.clear();
-                    _retry.reset();
-                    return true;
-                }
-                if (line.front() == ':') {
-                    return true;   // a comment
-                }
-                std::string_view field = line, value;
-                auto colon = line.find(':');
-                if (colon != std::string_view::npos) {
-                    field = line.substr(0, colon);
-                    value = line.substr(colon + 1);
-                    if (!value.empty() && value.front() == ' ') {
-                        value.remove_prefix(1);
-                    }
-                }
-                if (field == "data") {
-                    if (_data.size() + value.size() + 1 > _limit) {
-                        return false;
-                    }
-                    _data.append(value);
-                    _data += '\n';
-                } else if (field == "event") {
-                    _type.assign(value);
-                } else if (field == "id") {
-                    if (value.find('\0') == std::string_view::npos) {
-                        _id.assign(value);
-                    }
-                } else if (field == "retry") {
-                    bool digits = !value.empty();
-                    for (char c : value) {
-                        digits &= c >= '0' && c <= '9';
-                    }
-                    if (digits) {
-                        int64_t ms = 0;
-                        auto r = std::from_chars(value.data(), value.data() + value.size(), ms);
-                        _retry = r.ec == std::errc() ? ms : INT64_MAX / 1000000;   // past int64's milliseconds: as long as a duration can be
-                    }
-                }
-                return true;
-            }
-
-            size_t _limit;
-            bool _started = false;
-            uint8_t _bom = 0;
-            bool _after_cr = false;
-            std::string _line;
-            std::string _data;
-            std::string _type;
-            std::string _id;
-            optional<int64_t> _retry;
         };
 
         // An event's text (WHATWG HTML §9.2.6 read backwards): "event:",
         // "id:", "retry:" when set, a "data:" line for each line of the
         // data (CRLF, LF and CR all ending one), the empty line; nullopt
         // for a type or an id that would end its line, or an id with NUL
-        inline optional<std::string> event_text(const event& e) noexcept {
-            auto one_line = [](std::string_view v) { return v.find_first_of(std::string_view("\r\n", 2)) == std::string_view::npos; };
-            if (!one_line(e.type.view()) || !one_line(e.id.view()) || e.id.view().find('\0') != std::string_view::npos) {
-                return nullopt;
-            }
-            std::string s;
-            s.reserve(e.data.size() + e.type.size() + e.id.size() + 32);
-            if (!e.type.empty()) {
-                s += "event: ";
-                s += e.type.view();
-                s += '\n';
-            }
-            if (!e.id.empty()) {
-                s += "id: ";
-                s += e.id.view();
-                s += '\n';
-            }
-            if (e.retry) {
-                int64_t ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::nanoseconds(*e.retry)).count();
-                s += "retry: ";
-                s += std::to_string(ms < 0 ? 0 : ms);
-                s += '\n';
-            }
-            std::string_view d = e.data.view();
-            for (;;) {
-                size_t end = d.find_first_of(std::string_view("\r\n", 2));
-                s += "data: ";
-                s += d.substr(0, end);
-                s += '\n';
-                if (end == std::string_view::npos) {
-                    break;
-                }
-                d.remove_prefix(end + (d[end] == '\r' && end + 1 < d.size() && d[end + 1] == '\n' ? 2 : 1));
-            }
-            s += '\n';
-            return s;
-        }
+        SGCL_API optional<std::string> event_text(const event& e) noexcept;
 
         // A comment's lines: ": text" each
-        inline std::string comment_text(std::string_view text) noexcept {
-            std::string s;
-            for (;;) {
-                size_t end = text.find_first_of(std::string_view("\r\n", 2));
-                s += ':';
-                if (!text.empty()) {
-                    s += ' ';
-                }
-                s += text.substr(0, end);
-                s += '\n';
-                if (end == std::string_view::npos) {
-                    break;
-                }
-                text.remove_prefix(end + (text[end] == '\r' && end + 1 < text.size() && text[end + 1] == '\n' ? 2 : 1));
-            }
-            s += '\n';
-            return s;
-        }
+        SGCL_API std::string comment_text(std::string_view text) noexcept;
 
-        inline event to_event(ParsedEvent&& p) noexcept {
-            event e;
-            e.type = string(std::string_view(p.type));
-            e.data = string(std::string_view(p.data));
-            e.id = string(std::string_view(p.id));
-            if (p.retry) {
-                e.retry = duration(std::chrono::milliseconds(*p.retry));
-            }
-            return e;
-        }
+        SGCL_API event to_event(ParsedEvent&& p) noexcept;
 
         struct EventSourceAccess;
 
-        struct EventReaderState {
-            io::reader body;
-            EventParser parser;
-            std::deque<ParsedEvent> ready;
-            tracked_ptr<array<byte, 16384>> block = make_tracked<array<byte, 16384>>();
-            bool ended = false;
-            optional<io::error> failure;
-            optional<duration> retry;   // the last retry the stream set
-
-            SGCL_INLINE_HOT EventReaderState(const io::reader& b, size_t limit) noexcept
-            : body(b)
-            , parser(limit) {
-            }
-
-            // the bytes read handed to the parser: false at the end or a failure
-            bool took(const expected<size_t, io::error>& n) noexcept {
-                if (!n) {
-                    failure = n.error();
-                    return false;
-                }
-                if (*n == 0) {
-                    parser.finish();
-                    ended = true;
-                    return false;
-                }
-                if (!parser.feed(reinterpret_cast<const char*>(block->data()), *n, ready)) {
-                    failure = net::detail::net_error(net::errc::body_too_large, "events", "an event");
-                    return false;
-                }
-                return true;
-            }
-
-            SGCL_INLINE_HOT optional<event> pop() noexcept {
-                if (ready.empty()) {
-                    return nullopt;
-                }
-                ParsedEvent p = std::move(ready.front());
-                ready.pop_front();
-                if (p.retry) {
-                    retry = duration(std::chrono::milliseconds(*p.retry));
-                }
-                return to_event(std::move(p));
-            }
-        };
+        struct EventReaderState;   // src/net/http/events_state.h (the library's alone)
     }
 
     // A server's event stream over a response (WHATWG HTML §9.2): the
@@ -351,9 +109,7 @@ namespace sgcl::net::http {
         // An event, written and flushed; EINVAL for a type or an id with a
         // line break (or an id with NUL), nothing written
         // `send(...)` on this thread, `co_await async_send(...)` in a task
-        SGCL_INLINE_HOT expected<void, io::error> send(const event& e) const {
-            return async_send(e).wait();
-        }
+        SGCL_API expected<void, io::error> send(const event& e) const;
 
         SGCL_INLINE_HOT async::task<expected<void, io::error>> async_send(const event& e) const noexcept {
             auto text = detail::event_text(e);
@@ -364,9 +120,7 @@ namespace sgcl::net::http {
         }
 
         // An event of data alone (the type "message")
-        SGCL_INLINE_HOT expected<void, io::error> send(const string& data) const {
-            return async_send(data).wait();
-        }
+        SGCL_API expected<void, io::error> send(const string& data) const;
 
         SGCL_INLINE_HOT async::task<expected<void, io::error>> async_send(const string& data) const noexcept {
             event e;
@@ -377,13 +131,9 @@ namespace sgcl::net::http {
         // A comment, which a reader drops: a heartbeat that keeps the
         // connection and the proxies on its way from closing it idle
         // `comment(...)` on this thread, `co_await async_comment(...)` in a task
-        SGCL_INLINE_HOT expected<void, io::error> comment(const string& text) const {
-            return async_comment(text).wait();
-        }
+        SGCL_API expected<void, io::error> comment(string_view text) const;
 
-        SGCL_INLINE_HOT async::task<expected<void, io::error>> async_comment(const string& text) const noexcept {
-            return _co_write(_w, detail::comment_text(text.view()));
-        }
+        SGCL_API async::task<expected<void, io::error>> async_comment(string_view text) const noexcept;
 
         // The head sent now, before any event: a client sees the stream
         // open
@@ -400,18 +150,9 @@ namespace sgcl::net::http {
         // The text written and flushed in this one frame: the flush begun
         // without one of its own (a task only for the rest of a write that
         // would wait), the text in the frame, no managed copy of it
-        static async::task<expected<void, io::error>> _co_write(response_writer w, std::string text) noexcept {
-            w.write(std::string_view(text));
-            expected<void, io::error> now;
-            if (auto rest = detail::WriterAccess::flush_start(w, now)) {
-                co_return co_await *rest;
-            }
-            co_return now;
-        }
+        SGCL_API static async::task<expected<void, io::error>> _co_write(response_writer w, std::string text) noexcept;
 
-        static async::task<expected<void, io::error>> _co_error(io::error e) noexcept {
-            co_return unexpected(e);
-        }
+        SGCL_API static async::task<expected<void, io::error>> _co_error(io::error e) noexcept;
 
         response_writer _w;
     };
@@ -423,70 +164,64 @@ namespace sgcl::net::http {
     // max_event_bytes (1 MB by default) is net::errc::body_too_large
     class event_reader {
     public:
+        using families = sgcl::families<net::family::event_stream_reader>;
+
         static constexpr size_t default_max_event_bytes = size_t(1) << 20;
 
+        // No stream: operator bool is false and == compares; every other
+        // operation throws std::logic_error at the call, an async form
+        // before a task is made (DESIGN 1002)
         event_reader() noexcept = default;
 
-        SGCL_INLINE_HOT explicit event_reader(const io::reader& body, size_t max_event_bytes = default_max_event_bytes) noexcept
-        : _s(make_tracked<detail::EventReaderState>(body, max_event_bytes)) {
-        }
+        SGCL_API explicit event_reader(const io::reader& body, size_t max_event_bytes = event_reader::default_max_event_bytes);
 
-        SGCL_INLINE_HOT explicit event_reader(const response& r, size_t max_event_bytes = default_max_event_bytes) noexcept
-        : event_reader(r.body(), max_event_bytes) {
-        }
+        SGCL_API explicit event_reader(const response& r, size_t max_event_bytes = event_reader::default_max_event_bytes) noexcept;
 
         // `next(...)` on this thread, `co_await async_next(...)` in a task
-        expected<optional<event>, io::error> next() const {
-            detail::EventReaderState& s = *_s;
-            for (;;) {
-                if (auto e = s.pop()) {
-                    return e;
-                }
-                if (s.failure) {
-                    return unexpected(*s.failure);
-                }
-                if (s.ended) {
-                    return optional<event>();
-                }
-                (void)s.took(s.body.read(slice<byte>(s.block, s.block->data(), s.block->size())));
-            }
-        }
+        SGCL_API expected<optional<event>, io::error> next() const;
 
-        SGCL_INLINE_HOT async::task<expected<optional<event>, io::error>> async_next() const noexcept {
-            return _co_next(_s);
-        }
+        SGCL_API async::task<expected<optional<event>, io::error>> async_next() const;
 
-        // The stream's last event id: the last id field, kept across events
-        SGCL_INLINE_HOT string last_event_id() const noexcept {
-            return string(std::string_view(_s->parser.last_id()));
-        }
+        // The stream's last event id as of the events next() gave (WHATWG
+        // HTML §9.2.6: the last event ID string, set at each dispatch): the
+        // id of the last one; once next() gave the end or a failure, the
+        // string there, a block of an id without data after the last event
+        // included (an empty id clears it); never the id of an event not
+        // given yet, or of one the end cut
+        SGCL_API string last_event_id() const;
 
-        // The last reconnection time the stream set (a retry field), none
-        // when it set none
-        SGCL_INLINE_HOT optional<duration> retry() const noexcept {
-            return _s->retry;
-        }
+        // The last reconnection time the stream set (a retry field) as of
+        // the events next() gave, a block without data and one the end or a
+        // failure cut included; none when it set none
+        SGCL_API optional<duration> retry() const;
 
         SGCL_INLINE_HOT explicit operator bool() const noexcept {
             return (bool)_s;
         }
 
+        // The same stream: copies of one handle (DESIGN 1002)
+        SGCL_INLINE_HOT friend bool operator==(const event_reader& a, const event_reader& b) noexcept {
+            return a._s == b._s;
+        }
+
     private:
         friend struct detail::EventSourceAccess;
 
-        static async::task<expected<optional<event>, io::error>> _co_next(tracked_ptr<detail::EventReaderState> s) noexcept {
-            for (;;) {
-                if (auto e = s->pop()) {
-                    co_return e;
-                }
-                if (s->failure) {
-                    co_return unexpected(*s->failure);
-                }
-                if (s->ended) {
-                    co_return optional<event>();
-                }
-                (void)s->took(co_await s->body.async_read(slice<byte>(s->block, s->block->data(), s->block->size())));
-            }
+        SGCL_API static async::task<expected<optional<event>, io::error>> _co_next(tracked_ptr<detail::EventReaderState> s) noexcept;
+
+        // The handle's word, for the atomics (core/detail/handle_word.h)
+        friend struct sgcl::detail::HandleWord;
+
+        SGCL_INLINE_HOT event_reader(sgcl::detail::FromWord, const tracked_ptr<detail::EventReaderState>& w) noexcept
+        : _s(w) {
+        }
+
+        SGCL_INLINE_HOT tracked_ptr<detail::EventReaderState>& _handle_word() noexcept {
+            return _s;
+        }
+
+        SGCL_INLINE_HOT const tracked_ptr<detail::EventReaderState>& _handle_word() const noexcept {
+            return _s;
         }
 
         tracked_ptr<detail::EventReaderState> _s;
@@ -495,39 +230,29 @@ namespace sgcl::net::http {
     namespace detail {
         struct EventSourceAccess {
             // A reconnection's reader starts from the last event id there was
-            SGCL_INLINE_HOT static void seed(const event_reader& r, const string& id) noexcept {
-                r._s->parser.set_last_id(id.view());
-            }
+            SGCL_API static void seed(const event_reader& r, const string& id) noexcept;
+
+            // The reading ended by its source (close()): the parser's room given back
+            SGCL_API static void finish(const event_reader& r) noexcept;
         };
 
-        struct EventSourceState {
-            http::client client;
-            string url;
-            http::headers headers;
-            duration retry;
-            int max_reconnects = -1;
-            size_t max_event_bytes = 0;
-            async::stop_token stop;
-            optional<event_reader> reader;
-            optional<response> current;
-            int reconnects = 0;
-            bool connected_once = false;
-            string last_id;
-            optional<io::error> done;   // given up: every next gives it
-        };
+        struct EventSourceState;   // src/net/http/events_state.h (the library's alone)
     }
 
     // A client of an event stream that reconnects, as a browser's
     // EventSource does (WHATWG HTML §9.2.2-§9.2.3): a GET with Accept:
     // text/event-stream, and when the stream ends or the connection fails
     // another one after the reconnection time (the stream's retry field, or
-    // options::retry), with Last-Event-ID the last id it gave. It gives up
-    // for good, as EventSource fails the connection, on a status other than
+    // options::retry), with Last-Event-ID the stream's last event id as of
+    // the events it gave (last_event_id). It gives up for good, as
+    // EventSource fails the connection, on a status other than
     // 200 (204 is the server's way to stop it), a Content-Type other than
     // text/event-stream, max_reconnects reconnections in a row with no
     // event, or the stop. A handle of one word: copies are the same source
     class event_source {
     public:
+        using families = sgcl::families<net::family::event_stream_reader>;
+
         struct options {
             http::headers headers;                     // the request's fields
             duration retry = 3 * second;               // the reconnection time until the stream sets one
@@ -536,6 +261,9 @@ namespace sgcl::net::http {
             async::stop_token stop;
         };
 
+        // No source: operator bool is false and == compares; every other
+        // operation throws std::logic_error at the call, an async form
+        // before a task is made (DESIGN 1002)
         event_source() noexcept = default;
 
         // The stream at url, through a client of default settings (the
@@ -549,143 +277,75 @@ namespace sgcl::net::http {
         : event_source(http::client(), url, o) {
         }
 
-        event_source(const http::client& via, const string& url, const options& o) noexcept
-        : _s(make_tracked<detail::EventSourceState>()) {
-            _s->client = via;
-            _s->url = url;
-            _s->headers = o.headers;
-            _s->retry = o.retry;
-            _s->max_reconnects = o.max_reconnects;
-            _s->max_event_bytes = o.max_event_bytes;
-            _s->stop = o.stop;
-        }
+        SGCL_API event_source(const http::client& via, const string& url, const options& o) noexcept;
 
         // The next event, connecting and reconnecting as needed; the error
         // it gave up with
         // `next(...)` on this thread, `co_await async_next(...)` in a task
-        SGCL_INLINE_HOT expected<event, io::error> next() const {
-            return async_next().wait();
-        }
+        SGCL_API expected<event, io::error> next() const;
 
-        SGCL_INLINE_HOT async::task<expected<event, io::error>> async_next() const noexcept {
-            return _co_next(_s);
-        }
+        SGCL_API async::task<expected<event, io::error>> async_next() const;
 
-        // The last event id the stream gave: Last-Event-ID of a reconnection
-        SGCL_INLINE_HOT string last_event_id() const noexcept {
-            return _s->last_id;
-        }
+        // The stream's last event id as of the events it gave, as its
+        // reader's last_event_id (an id-only block at a stream's end
+        // included, the id of an event the end cut never): Last-Event-ID of
+        // a reconnection
+        SGCL_API string last_event_id() const;
 
         // The reconnection time now: the stream's retry, or options::retry
-        SGCL_INLINE_HOT duration retry() const noexcept {
-            return _s->retry;
-        }
+        SGCL_API duration retry() const;
 
         // The connection closed, no more reconnections: next gives
         // io::errc::closed
-        SGCL_INLINE_HOT void close() const noexcept {
-            _s->done = io::error(io::errc::closed, "events", _s->url);
-            if (_s->current) {
-                _s->current->close();
-            }
-        }
+        SGCL_API void close() const;
 
         SGCL_INLINE_HOT explicit operator bool() const noexcept {
             return (bool)_s;
         }
 
-    private:
-        // The stream (re)opened: its status and type checked
-        static async::task<optional<io::error>> _open(tracked_ptr<detail::EventSourceState> s) noexcept {
-            request req("GET", s->url);
-            for (auto f : s->headers) {
-                req.add_header(f.first, f.second);
-            }
-            req.set_header("Accept", "text/event-stream");
-            req.set_header("Cache-Control", "no-cache");
-            if (!s->last_id.empty()) {
-                req.set_header("Last-Event-ID", s->last_id);
-            }
-            auto r = co_await s->client.async_send(req);
-            if (!r) {
-                co_return r.error();   // a network failure: another try
-            }
-            if (r->status() != 200) {
-                int st = r->status();
-                r->close();
-                s->done = net::detail::net_error(net::errc::http_status, "events", string::concat(s->url, " (", std::to_string(st), ')'));
-                co_return s->done;
-            }
-            auto type = detail::media_type(r->header("Content-Type").view());
-            if (type != "text/event-stream") {
-                r->close();
-                s->done = net::detail::net_error(net::errc::malformed_response, "events", string::concat(s->url, " (Content-Type ", r->header("Content-Type"), ')'));
-                co_return s->done;
-            }
-            s->current = *r;
-            event_reader reader(*r, s->max_event_bytes);
-            if (!s->last_id.empty()) {
-                detail::EventSourceAccess::seed(reader, s->last_id);
-            }
-            s->reader = reader;
-            co_return nullopt;
+        // The same stream: copies of one handle (DESIGN 1002)
+        SGCL_INLINE_HOT friend bool operator==(const event_source& a, const event_source& b) noexcept {
+            return a._s == b._s;
         }
 
-        static async::task<expected<event, io::error>> _co_next(tracked_ptr<detail::EventSourceState> s) noexcept {
-            for (;;) {
-                if (s->done) {
-                    co_return unexpected(*s->done);
-                }
-                if (s->stop.stop_requested()) {
-                    s->done = io::error(error_code(ECANCELED, std::system_category()), "events", s->url);
-                    continue;
-                }
-                if (!s->reader) {
-                    if (s->connected_once) {
-                        // the reconnection time, the stop heeded
-                        if (s->max_reconnects >= 0 && s->reconnects >= s->max_reconnects) {
-                            s->done = io::error(io::errc::unexpected_eof, "events", string::concat(s->url, " (no more reconnections)"));
-                            continue;
-                        }
-                        ++s->reconnects;
-                        bool stopped = false;
-                        if (s->stop.stop_possible()) {
-                            co_await sgcl::async::select(s->stop.on_stop([&] { stopped = true; }), sgcl::async::timeout(sgcl::clock::now() + s->retry, [] {}));
-                        } else {
-                            co_await sgcl::async::select(sgcl::async::timeout(sgcl::clock::now() + s->retry, [] {}));
-                        }
-                        if (stopped) {
-                            continue;
-                        }
-                    }
-                    s->connected_once = true;
-                    auto failed = co_await _open(s);
-                    if (failed) {
-                        continue;   // given up (done set), or another try
-                    }
-                }
-                auto e = co_await s->reader->async_next();
-                if (auto r = s->reader->retry()) {
-                    s->retry = *r;
-                }
-                if (e && *e) {
-                    s->reconnects = 0;
-                    s->last_id = (*e)->id;
-                    co_return std::move(**e);
-                }
-                // the stream ended, or failed: reconnect
-                s->last_id = s->reader->last_event_id();
-                if (s->current) {
-                    s->current->close();
-                }
-                s->reader.reset();
-                s->current.reset();
-                if (!e && e.error().code() == net::errc::body_too_large) {
-                    s->done = e.error();
-                }
-            }
+    private:
+        // The stream (re)opened: its status and type checked
+        SGCL_API static async::task<optional<io::error>> _open(tracked_ptr<detail::EventSourceState> s) noexcept;
+
+        SGCL_API static async::task<expected<event, io::error>> _co_next(tracked_ptr<detail::EventSourceState> s) noexcept;
+
+        // The handle's word, for the atomics (core/detail/handle_word.h)
+        friend struct sgcl::detail::HandleWord;
+
+        SGCL_INLINE_HOT event_source(sgcl::detail::FromWord, const tracked_ptr<detail::EventSourceState>& w) noexcept
+        : _s(w) {
+        }
+
+        SGCL_INLINE_HOT tracked_ptr<detail::EventSourceState>& _handle_word() noexcept {
+            return _s;
+        }
+
+        SGCL_INLINE_HOT const tracked_ptr<detail::EventSourceState>& _handle_word() const noexcept {
+            return _s;
         }
 
         tracked_ptr<detail::EventSourceState> _s;
     };
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::net::http::event) == 40);
+    static_assert(alignof(sgcl::net::http::event) == 8);
+    static_assert(sizeof(sgcl::net::http::event_stream) == 8);
+    static_assert(alignof(sgcl::net::http::event_stream) == 8);
+    static_assert(sizeof(sgcl::net::http::event_reader) == 8);
+    static_assert(alignof(sgcl::net::http::event_reader) == 8);
+    static_assert(sizeof(sgcl::net::http::event_source) == 8);
+    static_assert(alignof(sgcl::net::http::event_source) == 8);
+    static_assert(sizeof(sgcl::net::http::event_source::options) == 56);
+    static_assert(alignof(sgcl::net::http::event_source::options) == 8);
+}
+#endif
+// ABI layout end

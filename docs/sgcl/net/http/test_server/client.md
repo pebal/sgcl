@@ -9,7 +9,10 @@ http::client client() const;
 Returns a [client](../client/README.md) made for the server, Go's `ts.Client()`: no proxy (not the environment's),
 TLS that trusts the server's test CA, HTTP/2 when the server speaks it (h2 offered by ALPN, or h2c). The same client
 each time: a copy shares its pool, so the requests of a test reuse its connections, and its idle connections are
-closed with the server. Its settings are a copy's own, changed on the copy without reaching the next call's.
+closed with the server by [close](close.md) or the destructor on a thread of the program. A server the sweep closes
+(held by garbage [unclosed](README.md#rules)) leaves them: a copy finds each one ended at its next use and dials
+anew, or closes them by [close_idle_connections](../client/close_idle_connections.md). Its settings are a copy's
+own, changed on the copy without reaching the next call's.
 
 ## Parameters
 
@@ -30,8 +33,8 @@ Constant.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 

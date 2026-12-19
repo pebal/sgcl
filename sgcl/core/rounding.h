@@ -9,7 +9,7 @@
 
 #include <cstdint>
 
-namespace sgcl {
+namespace sgcl::inline v1 {
     enum class rounding : uint8_t {
         half_even,     // to the nearest, a tie to the even digit (the default: IEEE 754, CLDR)
         half_up,       // to the nearest, a tie away from zero

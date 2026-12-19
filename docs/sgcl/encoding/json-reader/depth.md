@@ -3,12 +3,13 @@
 # sgcl::encoding::json::reader::depth
 
 ```cpp
-uint32_t depth() const noexcept;
+uint32_t depth() const;
 ```
 
 The number of arrays and objects open: 0 at the top level, one more after each opening bracket, one less after
 each closing one. A depth past [options](../json-options.md)`::max_depth` (512) is never reached: the bracket
-that would open it is `depth_limit`. Go's v2 `Decoder.StackDepth`.
+that would open it is `depth_limit`. After an error, the arrays and objects open where it stopped the reader. Go's v2
+`Decoder.StackDepth`.
 
 ## Parameters
 
@@ -24,13 +25,13 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 #include <algorithm>
 

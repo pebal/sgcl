@@ -3,8 +3,8 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-#include "tests/throwing.h"
-#include "tests/concurrent/together.h"
+#include <tests/throwing.h>
+#include <tests/concurrent/together.h>
 
 #include <atomic>
 #include <chrono>

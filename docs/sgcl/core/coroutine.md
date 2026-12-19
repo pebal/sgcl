@@ -3,7 +3,7 @@
 # sgcl::managed_frame, sgcl::frame_ptr\<Promise\>
 
 ```cpp
-#include "sgcl/core/coroutine.h"   // or "sgcl/core.h"
+#include <sgcl/core/coroutine.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     struct managed_frame;
@@ -79,8 +79,8 @@ Everything else about the promise is ordinary C++20, `tracked_ptr` members inclu
 frame.
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <coroutine>
 
 using namespace sgcl;

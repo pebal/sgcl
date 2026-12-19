@@ -3,20 +3,20 @@
 # sgcl::crypto::jose::jwe
 
 ```cpp
-#include "sgcl/crypto/jose.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/jose.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::jose {
     class jwe;
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::crypto::jose::jwe` is a JSON Web Encryption (RFC 7516) in the compact serialization: a protected header, the
 content key encrypted to the recipient, an IV, the ciphertext and the tag, five parts in base64url joined by dots. A
 random content key encrypts the content (AES-GCM, or AES-CBC with HMAC); the key reaches the recipient by the
 algorithm the header names: encrypted to an RSA key (RSA-OAEP), agreed with an ephemeral key (ECDH-ES on P-256,
-P-384, P-521 or X25519, alone or wrapping the content key), wrapped under a shared key (AES key wrap, AES-GCM key
+P-384, P-521, X25519 or X448, alone or wrapping the content key), wrapped under a shared key (AES key wrap, AES-GCM key
 wrap), or the shared key itself (`dir`). It is made by
 [encrypt](encrypt.md), which returns the text, and read by [parse](parse.md); [decrypt](decrypt.md) opens it, and the
 one-line `jwe::decrypt(text, key)` does both.
@@ -52,14 +52,15 @@ one-line `jwe::decrypt(text, key)` does both.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     auto recipient = crypto::jose::jwk(crypto::x25519::private_key::generate(), {.kid = "inbox"});
-    auto token = crypto::jose::jwe::encrypt("meet at noon", recipient.public_key());
+    auto token =
+        crypto::jose::jwe::encrypt(string("meet at noon").as_span(), recipient.public_key());
     println("{}", crypto::jose::jwe::parse(token)->alg() == crypto::jose::algorithm::ecdh_es);
     println("{}", string(crypto::jose::jwe::decrypt(token, recipient).value()));
 }

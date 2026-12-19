@@ -5,35 +5,55 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "error.h"
-#include "bzip2.h"
-#include "gzip.h"
-#include "xz.h"
-#include "detail/block.h"
-#include "detail/copy.h"
-#include "detail/files.h"
-#include "../io/detail/path.h"
-#include "../io/path.h"
-#include "../async/scheduler.h"
-#include "../core/aliases.h"
-#include "../core/expected.h"
-#include "../core/slice.h"
-#include "../core/string.h"
-#include "../core/vector.h"
-#include "../io/fs.h"
-#include "../io/stream.h"
-#include "../time/datetime.h"
-#include "../core/detail/bytes.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
 
-#include <algorithm>
+#include <sgcl/async/blocking.h>
+#include <sgcl/async/coroutine.h>
+#include <sgcl/compress/error.h>
+#include <sgcl/compress/bzip2.h>
+#include <sgcl/compress/gzip.h>
+#include <sgcl/compress/level.h>
+#include <sgcl/compress/limits.h>
+#include <sgcl/compress/lz4.h>
+#include <sgcl/compress/xz.h>
+#include <sgcl/compress/zstd.h>
+#include <sgcl/compress/detail/files.h>
+#include <sgcl/compress/family.h>
+#include <sgcl/core/detail/handle_word.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/family.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/io/detail/bind.h>
+#include <sgcl/io/detail/path.h>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/core/slice.h>
+#include <sgcl/core/string.h>
+#include <sgcl/core/vector.h>
+#include <sgcl/io/error.h>
+#include <sgcl/io/file.h>
+#include <sgcl/io/fs.h>
+#include <sgcl/io/family.h>
+#include <sgcl/io/functions.h>
+#include <sgcl/io/mixin/reader.h>
+#include <sgcl/io/mixin/writer.h>
+#include <sgcl/io/reader.h>
+#include <sgcl/io/stream.h>
+#include <sgcl/io/writer.h>
+#include <sgcl/time/datetime.h>
+#include <sgcl/core/detail/keyed_hash.h>
+#include <sgcl/time/zone.h>
+
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <string>
 #include <string_view>
-#include <utility>
+#include <unordered_map>
 #include <vector>
 
-namespace sgcl::compress::tar {
+namespace sgcl::inline v1::compress::tar {
     using error = compress::error;
 
     // What an entry of the archive is. A type flag the list has no name
@@ -81,7 +101,7 @@ namespace sgcl::compress::tar {
         // empty, not absolute, no ".." that climbs out of it, no backslash
         // (a separator on Windows). A symlink's target is taken from the
         // directory of the link, a hard link's from the archive's root.
-        bool is_local() const noexcept;
+        SGCL_API bool is_local() const noexcept;
 
         friend bool operator==(const entry& a, const entry& b) = default;
     };
@@ -90,7 +110,12 @@ namespace sgcl::compress::tar {
     class writer;
 }
 
-namespace sgcl::compress::detail {
+namespace sgcl::inline v1::compress::detail {
+    struct TarReaderState;
+    struct TarWriterState;
+}
+
+namespace sgcl::inline v1::compress::detail {
     using namespace sgcl::detail;
 
     inline constexpr size_t TarBlock = 512;
@@ -110,80 +135,15 @@ namespace sgcl::compress::detail {
 
     // An octal field: spaces and NULs around the digits, as every tar
     // writes some; false for anything else. An empty field is 0.
-    inline bool tar_octal(const uint8_t* p, size_t n, int64_t& out) noexcept {
-        size_t b = 0, e = n;
-        while (b < e && (p[b] == ' ' || p[b] == 0)) {
-            ++b;
-        }
-        while (e > b && (p[e - 1] == ' ' || p[e - 1] == 0)) {
-            --e;
-        }
-        uint64_t x = 0;
-        for (size_t i = b; i < e; ++i) {
-            if (p[i] == 0) {
-                break;   // the digits end at a NUL inside, as a string field would
-            }
-            if (p[i] < '0' || p[i] > '7' || (x >> 61)) {
-                return false;
-            }
-            x = x << 3 | uint64_t(p[i] - '0');
-        }
-        out = int64_t(x);
-        return true;
-    }
+    SGCL_API bool tar_octal(const uint8_t* p, size_t n, int64_t& out) noexcept;
 
     // A numeric field: octal, or base-256 (GNU, star) when the first
     // byte's top bit is set, the next bit the sign of a two's complement
     // number; false for a number past 64 bits
-    inline bool tar_numeric(const uint8_t* p, size_t n, int64_t& out) noexcept {
-        if (n && (p[0] & 0x80)) {
-            uint8_t inv = (p[0] & 0x40) ? 0xFF : 0;
-            uint64_t x = 0;
-            for (size_t i = 0; i < n; ++i) {
-                uint8_t c = uint8_t(p[i] ^ inv);
-                if (i == 0) {
-                    c &= 0x7F;
-                }
-                if (x >> 56) {
-                    return false;
-                }
-                x = x << 8 | c;
-            }
-            if (x >> 63) {
-                return false;
-            }
-            out = inv ? ~int64_t(x) : int64_t(x);
-            return true;
-        }
-        return tar_octal(p, n, out);
-    }
+    SGCL_API bool tar_numeric(const uint8_t* p, size_t n, int64_t& out) noexcept;
 
     // A decimal of a pax record: an optional sign and digits, in 64 bits
-    inline bool tar_decimal(std::string_view s, int64_t& out) noexcept {
-        bool negative = false;
-        if (!s.empty() && (s[0] == '-' || s[0] == '+')) {
-            negative = s[0] == '-';
-            s.remove_prefix(1);
-        }
-        if (s.empty()) {
-            return false;
-        }
-        uint64_t x = 0;
-        for (char c : s) {
-            if (c < '0' || c > '9') {
-                return false;
-            }
-            if (x > (uint64_t(INT64_MAX) + 1 - uint64_t(c - '0')) / 10) {
-                return false;
-            }
-            x = x * 10 + uint64_t(c - '0');
-        }
-        if (!negative && x > uint64_t(INT64_MAX)) {
-            return false;
-        }
-        out = negative ? int64_t(0 - x) : int64_t(x);
-        return true;
-    }
+    SGCL_API bool tar_decimal(std::string_view s, int64_t& out) noexcept;
 
     // Seconds and a part of one, saturated at the ends of a datetime
     SGCL_INLINE_HOT time::datetime tar_time(int64_t seconds, int64_t nanos) noexcept {
@@ -195,36 +155,7 @@ namespace sgcl::compress::detail {
     // A pax time: seconds, and a fraction of any length after a dot (the
     // digits past the ninth dropped); the fraction of "-1.5" is taken
     // away, as the seconds are negative
-    inline bool tar_pax_time(std::string_view s, time::datetime& out) noexcept {
-        auto dot = s.find('.');
-        std::string_view whole = s.substr(0, dot);
-        int64_t seconds;
-        if (!tar_decimal(whole, seconds)) {
-            return false;
-        }
-        int64_t nanos = 0;
-        if (dot != std::string_view::npos) {
-            std::string_view frac = s.substr(dot + 1);
-            int digits = 0;
-            for (char c : frac) {
-                if (c < '0' || c > '9') {
-                    return false;
-                }
-                if (digits < 9) {
-                    nanos = nanos * 10 + (c - '0');
-                    ++digits;
-                }
-            }
-            for (; digits < 9; ++digits) {
-                nanos *= 10;
-            }
-            if (whole[0] == '-') {
-                nanos = -nanos;
-            }
-        }
-        out = tar_time(seconds, nanos);
-        return true;
-    }
+    SGCL_API bool tar_pax_time(std::string_view s, time::datetime& out) noexcept;
 
     SGCL_INLINE_HOT int64_t tar_floor_div(int64_t a, int64_t b) noexcept {
         int64_t q = a / b;
@@ -233,32 +164,9 @@ namespace sgcl::compress::detail {
 
     // A time as a pax record writes it: the seconds, and the fraction
     // without its trailing zeros; before 1970 the sign in front of both
-    inline std::string tar_format_pax_time(int64_t ns) noexcept {
-        int64_t seconds = tar_floor_div(ns, 1000000000);
-        // the fraction as the remainder brought into [0, 1e9): no product
-        // of the seconds that could overflow near the ends of the range
-        int64_t frac = ((ns % 1000000000) + 1000000000) % 1000000000;
-        if (frac == 0) {
-            return std::to_string(seconds);
-        }
-        std::string s;
-        if (seconds < 0) {
-            s = "-";
-            seconds = -(seconds + 1);
-            frac = 1000000000 - frac;
-        }
-        s += std::to_string(seconds);
-        std::string f = std::to_string(frac);
-        s += '.';
-        s.append(9 - f.size(), '0');
-        s += f;
-        while (s.back() == '0') {
-            s.pop_back();
-        }
-        return s;
-    }
+    SGCL_API std::string tar_format_pax_time(int64_t ns) noexcept;
 
-    using TarRecords = std::vector<std::pair<std::string, std::string>>;
+    using TarRecords = std::vector<pair<std::string, std::string>>;
 
     SGCL_INLINE_HOT bool tar_known_key(std::string_view k) noexcept {
         return k == "path" || k == "linkpath" || k == "size" || k == "uid" || k == "gid" || k == "uname" || k == "gname" || k == "mtime" || k == "atime" || k == "ctime";
@@ -278,63 +186,44 @@ namespace sgcl::compress::detail {
     }
 
     // The records of an extended header, "%d %s=%s\n" each, the length
-    // counting itself; false for anything else. A key again is the last
-    // one's value, in the place of the first.
-    inline bool tar_parse_records(const uint8_t* p, size_t n, TarRecords& out) noexcept {
-        std::string_view s(reinterpret_cast<const char*>(p), n);
-        while (!s.empty()) {
-            auto space = s.find(' ');
-            // at most 19 digits: a longer number could wrap in 64 bits (Go and Python refuse it too)
-            if (space == std::string_view::npos || space == 0 || space > 19) {
-                return false;
-            }
-            uint64_t len = 0;
-            for (size_t i = 0; i < space; ++i) {
-                if (s[i] < '0' || s[i] > '9') {
-                    return false;
-                }
-                len = len * 10 + uint64_t(s[i] - '0');
-            }
-            if (len < 5 || len > s.size() || len <= space + 1) {
-                return false;
-            }
-            std::string_view record = s.substr(space + 1, size_t(len) - space - 2);
-            if (s[size_t(len) - 1] != '\n') {
-                return false;
-            }
-            auto eq = record.find('=');
-            if (eq == std::string_view::npos) {
-                return false;
-            }
-            std::string_view k = record.substr(0, eq), v = record.substr(eq + 1);
-            if (!tar_valid_record(k, v)) {
-                return false;
-            }
-            auto at = std::find_if(out.begin(), out.end(), [&](const auto& r) { return r.first == k; });
-            if (at != out.end()) {
-                at->second = std::string(v);
-            } else {
-                out.emplace_back(std::string(k), std::string(v));
-            }
-            s.remove_prefix(size_t(len));
-        }
-        return true;
-    }
+    // counting itself, into an empty `out`; false for anything else. A key
+    // again is the last one's value, in the place of the first: found by
+    // an index of the keys (views of p's bytes), so that a header of k
+    // keys costs O(k), not O(k²) (audit compress-a 2)
+    SGCL_API bool tar_parse_records(const uint8_t* p, size_t n, TarRecords& out) noexcept;
 
-    inline void tar_append_record(std::string& out, std::string_view k, std::string_view v) noexcept {
-        size_t size = k.size() + v.size() + 3;   // ' ', '=', '\n'
-        size_t digits = std::to_string(size).size();
-        size_t total = size + digits;
-        if (std::to_string(total).size() != digits) {
-            ++total;
+    // The global records ('g' headers) apply to every entry after them, so
+    // each such entry gets a copy of them: what the copies take altogether
+    // is held to the archive's bytes read times this, plus TarMaxSpecial,
+    // so that one global header of 1 MiB before many entries of 512 bytes
+    // costs a bounded multiple of the archive and not 1 MiB an entry (a
+    // git archive's comment, 60 bytes an entry, stays far below)
+    inline constexpr uint64_t TarGlobalCopyRatio = 16;
+    inline constexpr uint64_t TarRecordCost = 8;   // a record's own cost in that count, past its key and value
+
+    // The archive's global records: in the order they were first given,
+    // indexed by key. A record taken away (an empty value) is left in its
+    // place with an empty value and out of the index, and the list is made
+    // anew when such records outnumber the live ones, so that a header
+    // costs its own records, not the whole list (audit compress-a 2).
+    struct TarGlobals {
+        TarRecords records;
+        std::unordered_map<std::string, size_t, KeyedHash, std::equal_to<>> index;
+        uint64_t bytes = 0;   // the keys and values of the live records
+        size_t live = 0;
+        size_t heap = 0;      // the blocks of the strings past their inline room: the list's keys and values, the index's keys (a figure, DESIGN 1417)
+
+        // The records of one 'g' header over them: a key again takes the
+        // new value in its place, an empty value takes the record away
+        SGCL_API void merge(TarRecords& r);
+
+        // What a copy of them into an entry costs (TarGlobalCopyRatio)
+        SGCL_INLINE_HOT uint64_t cost() const noexcept {
+            return bytes + TarRecordCost * live;
         }
-        out += std::to_string(total);
-        out += ' ';
-        out.append(k);
-        out += '=';
-        out.append(v);
-        out += '\n';
-    }
+    };
+
+    SGCL_API void tar_append_record(std::string& out, std::string_view k, std::string_view v) noexcept;
 
     // Whether a path stays below the directory it is joined to: its
     // elements walked, a ".." one level up, climbing out of the start
@@ -344,14 +233,7 @@ namespace sgcl::compress::detail {
         return sgcl::io::detail::is_local_path(p);
     }
 
-    inline bool tar_is_ascii(std::string_view s) noexcept {
-        for (char c : s) {
-            if (uint8_t(c) >= 0x80) {
-                return false;
-            }
-        }
-        return true;
-    }
+    SGCL_API bool tar_is_ascii(std::string_view s) noexcept;
 
     SGCL_INLINE_HOT std::string tar_entry_text(std::string_view name) noexcept {
         std::string s = "tar: entry ";
@@ -361,33 +243,8 @@ namespace sgcl::compress::detail {
     }
 }
 
-namespace sgcl::compress::tar {
-    inline bool entry::is_local() const noexcept {
-        std::string_view n = name.view();
-        if (!detail::tar_is_local(n)) {
-            return false;
-        }
-        std::string_view l = link_name.view();
-        if (type == tar::kind::symlink) {
-            if (l.empty() || l[0] == '/') {
-                return false;
-            }
-            // the target is found from the link's directory ("a/link/" is
-            // the link "a/link")
-            std::string_view link = n;
-            while (!link.empty() && link.back() == '/') {
-                link.remove_suffix(1);
-            }
-            auto slash = link.rfind('/');
-            std::string joined(slash == std::string_view::npos ? std::string_view() : link.substr(0, slash + 1));
-            joined.append(l);
-            return detail::tar_is_local(joined);
-        }
-        if (type == tar::kind::hardlink) {
-            return detail::tar_is_local(l);
-        }
-        return true;
-    }
+namespace sgcl::inline v1::compress::tar {
+
 
     // Reads an archive entry by entry, as Go's tar.Reader: next() goes to
     // the next entry's header, past whatever of the current one's data
@@ -409,635 +266,74 @@ namespace sgcl::compress::tar {
     // 'S', a pax GNU.sparse record) and a GNU multi-volume part are
     // errc::unsupported, which stops only that entry: next() goes on to
     // the one after it.
+    // A handle of one word (DESIGN 872): a copy is the same reader (the same
+    // place in the archive), a moved-from reader the same reader; a
+    // default-constructed one is empty: every operation but operator bool
+    // and == throws std::logic_error at the call, an async form before a
+    // task is made. The buffer and the records are let go of at the end of
+    // the archive, a failure that stops the reader, or the close.
     class reader final
     : public io::mixin::reader<tar::reader> {
     public:
-    private:
-        static constexpr size_t BufferBytes = size_t(64) << 10;
-        static constexpr size_t ManagedBufferBytes = size_t(32) << 10;   // a task's: the largest block of whole pages
+        using families = sgcl::families<io::family::closer, io::family::reader>;
 
-    public:
+        reader() noexcept = default;
 
-        SGCL_INLINE_HOT explicit reader(const io::reader& in) noexcept
-        : _in(in)
-        , _buf(BufferBytes) {
-        }
-
-        reader(const reader&) = delete;
-        reader& operator=(const reader&) = delete;
-
-        // The other left without a stream, its buffer gone with the move:
-        // its next() and its reads give io::errc::closed, its close closes
-        // nothing
-        reader(reader&& o) noexcept
-        : _in(std::move(o._in))
-        , _buf(std::move(o._buf))
-        , _b(o._b)
-        , _e(o._e)
-        , _at(o._at)
-        , _remaining(o._remaining)
-        , _padding(o._padding)
-        , _special_size(o._special_size)
-        , _special_flag(o._special_flag)
-        , _zero_block(o._zero_block)
-        , _source_ended(o._source_ended)
-        , _stopped(o._stopped)
-        , _phase(o._phase)
-        , _name(std::move(o._name))
-        , _long_name(std::move(o._long_name))
-        , _long_link(std::move(o._long_link))
-        , _local(std::move(o._local))
-        , _globals(std::move(o._globals))
-        , _found(std::move(o._found))
-        , _error(std::move(o._error)) {
-            o._in = io::reader();
-            o._buf = detail::InputBuffer<ManagedBufferBytes>(BufferBytes);
-            o._b = o._e = 0;
-            o._remaining = o._padding = 0;
-            o._phase = Phase::ended;
-            o._name.clear();
-            o._stopped = true;
-            o._error = compress::detail::moved_from_error("tar");
-        }
-
-        SGCL_INLINE_HOT reader& operator=(reader&& o) noexcept {
-            return compress::detail::move_into(*this, std::move(o));
-        }
+        SGCL_API explicit reader(const io::reader& in);
 
         // The next entry, nullopt at the end of the archive
-        expected<optional<entry>, error> next() {
-            for (;;) {
-                switch (_step()) {
-                    case Step::need:
-                        _fill();
-                        break;
-                    case Step::found:
-                        return optional<entry>(std::move(_found));
-                    case Step::end:
-                        return optional<entry>();
-                    case Step::failed:
-                        return unexpected<error>(*_error);
-                }
-            }
-        }
+        SGCL_API expected<optional<entry>, error> next() const;
 
-        async::task<expected<optional<entry>, error>> async_next() noexcept {
-            for (;;) {
-                switch (_step()) {
-                    case Step::need:
-                        co_await _async_fill();
-                        break;
-                    case Step::found:
-                        co_return optional<entry>(std::move(_found));
-                    case Step::end:
-                        co_return optional<entry>();
-                    case Step::failed:
-                        co_return unexpected<error>(*_error);
-                }
-            }
-        }
+        SGCL_API async::task<expected<optional<entry>, error>> async_next() const;
 
         // The current entry's data; 0 at its end, and before the first
         // entry or after the last
-        expected<size_t, io::error> read(const slice<byte>& out) {
-            if (_stopped) {
-                return io::detail::fail(_stream_error());
-            }
-            if (_phase != Phase::data || _remaining == 0 || out.empty()) {
-                return size_t(0);
-            }
-            size_t want = size_t(std::min<uint64_t>(out.size(), _remaining));
-            if (size_t n = _hand_out(out, want)) {
-                return n;
-            }
-            if (_source_ended) {
-                _truncated();
-                return io::detail::fail(_stream_error());
-            }
-            auto r = _in.read(out.first(want));
-            return _took_data(r);
-        }
+        SGCL_API expected<size_t, io::error> read(span<byte> out) const;
 
-        async::task<expected<size_t, io::error>> async_read(slice<byte> out) noexcept {
-            if (_stopped) {
-                co_return io::detail::fail(_stream_error());
-            }
-            if (_phase != Phase::data || _remaining == 0 || out.empty()) {
-                co_return size_t(0);
-            }
-            size_t want = size_t(std::min<uint64_t>(out.size(), _remaining));
-            if (size_t n = _hand_out(out, want)) {
-                co_return n;
-            }
-            if (_source_ended) {
-                _truncated();
-                co_return io::detail::fail(_stream_error());
-            }
-            auto r = co_await _in.async_read(out.first(want));
-            co_return _took_data(r);
-        }
+        SGCL_API async::task<expected<size_t, io::error>> async_read(slice<byte> out) const;
 
-        // Closes in, as buffered_reader's close does
-        SGCL_INLINE_HOT expected<void, io::error> close() {
-            return _in.close();
-        }
+        // Closes in, as buffered_reader's close does; the buffer and the
+        // records let go of, every later next() and read io::errc::closed
+        SGCL_API expected<void, io::error> close() const;
 
-        SGCL_INLINE_HOT async::task<expected<void, io::error>> async_close() noexcept {
-            return _in.async_close();
-        }
+        SGCL_API async::task<expected<void, io::error>> async_close() const;
 
         // The whole of the last failure: its code, the byte of the archive
         // where it was found, the entry it was in
-        SGCL_INLINE_HOT const optional<error>& last_error() const noexcept {
-            return _error;
+        SGCL_API const optional<error>& last_error() const;
+
+        // Whether this handle holds a reader
+        SGCL_INLINE_HOT explicit operator bool() const noexcept {
+            return bool(_s);
+        }
+
+        // The same reader: the same state
+        SGCL_INLINE_HOT friend bool operator==(const reader& a, const reader& b) noexcept {
+            return a._s == b._s;
         }
 
     private:
-        enum class Step : uint8_t { need, found, end, failed };
+        friend struct io::detail::HandleAccess;
+        friend struct sgcl::detail::HandleWord;
 
-        enum class Phase : uint8_t {
-            header,    // a header next
-            special,   // the data of an extended header or a GNU long name
-            sparse,    // the extension blocks of a GNU sparse header, then its data skipped
-            data,      // an entry given: its data read by read(), or skipped by next()
-            skip,      // the rest of the data and the padding skipped
-            ended
-        };
-
-        SGCL_INLINE_HOT size_t _avail() const noexcept {
-            return _e - _b;
+        // The handle's word, for the atomics (core/detail/handle_word.h)
+        SGCL_INLINE_HOT reader(sgcl::detail::FromWord, const tracked_ptr<compress::detail::TarReaderState>& w) noexcept
+        : _s(w) {
         }
 
-        SGCL_INLINE_HOT void _take(size_t n) noexcept {
-            _b += n;
-            _at += n;
+        SGCL_INLINE_HOT tracked_ptr<compress::detail::TarReaderState>& _handle_word() noexcept {
+            return _s;
         }
 
-        Step _fail(errc code, std::string text, bool stop = true) noexcept {
-            _error = error(code, _at, string(text));
-            _stopped = stop;
-            return Step::failed;
+        SGCL_INLINE_HOT const tracked_ptr<compress::detail::TarReaderState>& _handle_word() const noexcept {
+            return _s;
         }
 
-        // What a read of the stream reports: the source's error as it was,
-        // or the code of the module's category and the entry it was in
-        io::error _stream_error() const noexcept {
-            if (_error && _error->io_error()) {
-                return *_error->io_error();
-            }
-            std::string where = "tar";
-            if (!_name.empty()) {
-                where += " entry ";
-                where += _name;
-            }
-            return io::error(make_error_code(_error ? _error->code() : errc::corrupt), "read", string(where));
+        SGCL_INLINE_HOT const tracked_ptr<compress::detail::TarReaderState>& _stream_state() const noexcept {
+            return _s;
         }
 
-        void _truncated() noexcept {
-            _fail(errc::unexpected_end, detail::tar_entry_text(_name) + "unexpected end of data");
-        }
-
-        SGCL_INLINE_HOT size_t _hand_out(const slice<byte>& out, size_t want) noexcept {
-            size_t n = std::min(want, _avail());
-            if (n) {
-                detail::copy_out(out.data(), _buf.data() + _b, n);
-                _take(n);
-                _remaining -= n;
-            }
-            return n;
-        }
-
-        expected<size_t, io::error> _took_data(const expected<size_t, io::error>& r) noexcept {
-            if (!r) {
-                _error = error(r.error(), _at);
-                _stopped = true;
-                return io::detail::fail(r.error());
-            }
-            if (*r == 0) {
-                _source_ended = true;
-                _truncated();
-                return io::detail::fail(_stream_error());
-            }
-            _at += *r;
-            _remaining -= *r;
-            return *r;
-        }
-
-        // Room at the end of the buffer: what is left moved to the front,
-        // the buffer grown for the data of an extended header, and back to
-        // its size after one
-        size_t _make_room() noexcept {
-            if (_b) {
-                sgcl::detail::move_bytes(_buf.data(), _buf.data() + _b, _e - _b);
-                _e -= _b;
-                _b = 0;
-            }
-            size_t base = _buf.managed() ? ManagedBufferBytes : BufferBytes;
-            size_t want = std::max(base, _phase == Phase::special ? size_t(_special_size) : size_t(0));
-            if (_buf.size() < want || (_buf.size() > want && _e <= want)) {
-                _buf.resize(want, _e);
-            }
-            return _buf.size() - _e;
-        }
-
-        SGCL_INLINE_HOT void _fill() {
-            size_t room = _make_room();
-            _took(_in.read(_buf.room(_e, room)));
-        }
-
-        async::task<void> _async_fill() noexcept {
-            _buf.to_managed(_e);   // the read may run on the pool: into managed memory, which the slice holds
-            size_t room = _make_room();
-            _took(co_await _in.async_read(_buf.room(_e, room)));
-        }
-
-        SGCL_INLINE_HOT void _took(const expected<size_t, io::error>& r) noexcept {
-            if (!r) {
-                _error = error(r.error(), _at + _avail());
-                _stopped = true;
-                return;
-            }
-            if (*r == 0) {
-                _source_ended = true;
-            }
-            _e += *r;
-        }
-
-        // Works on the bytes held until an entry is found, the archive
-        // ends, it fails, or more bytes are needed
-        Step _step() noexcept {
-            for (;;) {
-                if (_stopped) {
-                    return Step::failed;
-                }
-                switch (_phase) {
-                    case Phase::ended:
-                        return Step::end;
-                    case Phase::data:
-                        _phase = Phase::skip;
-                        break;
-                    case Phase::sparse: {
-                        if (_avail() < detail::TarBlock) {
-                            if (_source_ended) {
-                                return _fail(errc::unexpected_end, detail::tar_entry_text(_name) + "unexpected end in its sparse map");
-                            }
-                            return Step::need;
-                        }
-                        bool more = _buf.data()[_b + 504] != 0;
-                        _take(detail::TarBlock);
-                        if (!more) {
-                            _phase = Phase::skip;
-                        }
-                        break;
-                    }
-                    case Phase::skip: {
-                        size_t n = size_t(std::min<uint64_t>(_avail(), _remaining));
-                        _take(n);
-                        _remaining -= n;
-                        if (_remaining) {
-                            if (_source_ended) {
-                                return _fail(errc::unexpected_end, detail::tar_entry_text(_name) + "unexpected end of data");
-                            }
-                            return Step::need;
-                        }
-                        n = size_t(std::min<uint64_t>(_avail(), _padding));
-                        _take(n);
-                        _padding -= n;
-                        if (_padding) {
-                            if (_source_ended) {
-                                // the padding cut short: the end of the archive, as Go takes it
-                                _phase = Phase::ended;
-                                return Step::end;
-                            }
-                            return Step::need;
-                        }
-                        _phase = Phase::header;
-                        break;
-                    }
-                    case Phase::header: {
-                        if (_avail() < detail::TarBlock) {
-                            if (!_source_ended) {
-                                return Step::need;
-                            }
-                            if (_avail() == 0) {
-                                _phase = Phase::ended;
-                                return Step::end;
-                            }
-                            return _fail(errc::unexpected_end, "tar: unexpected end in a header");
-                        }
-                        if (auto s = _header(_buf.data() + _b)) {
-                            return *s;
-                        }
-                        break;
-                    }
-                    case Phase::special: {
-                        if (_avail() < _special_size) {
-                            if (_source_ended) {
-                                return _fail(errc::unexpected_end, "tar: unexpected end in an extended header");
-                            }
-                            return Step::need;
-                        }
-                        if (auto s = _special(_buf.data() + _b, size_t(_special_size))) {
-                            return *s;
-                        }
-                        _take(size_t(_special_size));
-                        _remaining = 0;
-                        _padding = detail::tar_padding(_special_size);
-                        _phase = Phase::skip;
-                        break;
-                    }
-                }
-            }
-        }
-
-        // The data of an extended header or a GNU long name, whole in the buffer
-        optional<Step> _special(const uint8_t* p, size_t n) noexcept {
-            switch (_special_flag) {
-                case 'x': {
-                    detail::TarRecords r;
-                    if (!detail::tar_parse_records(p, n, r)) {
-                        return _fail(errc::invalid_header, "tar: malformed pax record");
-                    }
-                    _local = std::move(r);   // a second extended header before an entry replaces the first, as Go takes it
-                    return nullopt;
-                }
-                case 'g': {
-                    detail::TarRecords r;
-                    if (!detail::tar_parse_records(p, n, r)) {
-                        return _fail(errc::invalid_header, "tar: malformed pax record in a global header");
-                    }
-                    // an empty value takes the global record away
-                    for (auto& [k, v] : r) {
-                        auto at = std::find_if(_globals.begin(), _globals.end(), [&](const auto& g) { return g.first == k; });
-                        if (v.empty()) {
-                            if (at != _globals.end()) {
-                                _globals.erase(at);
-                            }
-                        } else if (at != _globals.end()) {
-                            at->second = v;
-                        } else {
-                            _globals.emplace_back(k, v);
-                        }
-                    }
-                    size_t total = 0;
-                    for (auto& [k, v] : _globals) {
-                        total += k.size() + v.size();
-                    }
-                    if (total > detail::TarMaxSpecial) {
-                        return _fail(errc::too_large, "tar: global pax records longer than 1 MiB");
-                    }
-                    return nullopt;
-                }
-                case 'L':
-                    _long_name = std::string(detail::tar_string(p, n));
-                    return nullopt;
-                default:
-                    _long_link = std::string(detail::tar_string(p, n));
-                    return nullopt;
-            }
-        }
-
-        enum class Format : uint8_t { v7, ustar, gnu, star };
-
-        // A header block: an extended header or a long name to read, or
-        // an entry with everything before it merged in
-        optional<Step> _header(const uint8_t* h) noexcept {
-            if (std::all_of(h, h + detail::TarBlock, [](uint8_t c) { return c == 0; })) {
-                _take(detail::TarBlock);
-                if (_zero_block) {
-                    _phase = Phase::ended;
-                    return Step::end;
-                }
-                _zero_block = true;
-                return nullopt;
-            }
-            if (_zero_block) {
-                return _fail(errc::invalid_header, "tar: a header after a block of zeros");
-            }
-            int64_t sum;
-            if (!detail::tar_octal(h + 148, 8, sum)) {
-                return _fail(errc::invalid_header, "tar: header checksum not a number");
-            }
-            int64_t unsigned_sum = 0, signed_sum = 0;
-            for (size_t i = 0; i < detail::TarBlock; ++i) {
-                uint8_t c = i >= 148 && i < 156 ? uint8_t(' ') : h[i];
-                unsigned_sum += c;
-                signed_sum += int8_t(c);
-            }
-            if (sum != unsigned_sum && sum != signed_sum) {
-                return _fail(errc::invalid_header, "tar: header checksum mismatch");
-            }
-            Format format = Format::v7;
-            if (std::memcmp(h + 257, "ustar\0", 6) == 0) {
-                format = std::memcmp(h + 508, "tar\0", 4) == 0 ? Format::star : Format::ustar;
-            } else if (std::memcmp(h + 257, "ustar  \0", 8) == 0) {
-                format = Format::gnu;
-            }
-            uint8_t flag = h[156];
-            int64_t size;
-            if (!detail::tar_numeric(h + 124, 12, size)) {
-                return _fail(errc::invalid_header, "tar: size not a number");
-            }
-            if (size < 0) {
-                return _fail(errc::invalid_header, "tar: negative size");
-            }
-            if (flag == 'x' || flag == 'g' || flag == 'L' || flag == 'K') {
-                if (uint64_t(size) > detail::TarMaxSpecial) {
-                    return _fail(errc::too_large, flag == 'L' || flag == 'K' ? "tar: GNU long name longer than 1 MiB" : "tar: pax header longer than 1 MiB");
-                }
-                _take(detail::TarBlock);
-                _special_flag = flag;
-                _special_size = uint64_t(size);
-                _phase = Phase::special;
-                return nullopt;
-            }
-            return _entry(h, format, flag, size);
-        }
-
-        optional<Step> _entry(const uint8_t* h, Format format, uint8_t flag, int64_t size) noexcept {
-            entry e;
-            std::string name(detail::tar_string(h, 100));
-            std::string link(detail::tar_string(h + 157, 100));
-            std::string uname, gname;
-            int64_t mode, uid, gid, mtime, major = 0, minor = 0;
-            if (!detail::tar_numeric(h + 100, 8, mode) || !detail::tar_numeric(h + 108, 8, uid) || !detail::tar_numeric(h + 116, 8, gid) || !detail::tar_numeric(h + 136, 12, mtime)) {
-                return _fail(errc::invalid_header, detail::tar_entry_text(name) + "a numeric field of its header not a number");
-            }
-            e.modified = detail::tar_time(mtime, 0);
-            if (format != Format::v7) {
-                uname = detail::tar_string(h + 265, 32);
-                gname = detail::tar_string(h + 297, 32);
-                if (!detail::tar_numeric(h + 329, 8, major) || !detail::tar_numeric(h + 337, 8, minor)) {
-                    return _fail(errc::invalid_header, detail::tar_entry_text(name) + "a device number not a number");
-                }
-                std::string prefix;
-                if (format == Format::ustar) {
-                    prefix = detail::tar_string(h + 345, 155);
-                } else if (format == Format::star) {
-                    prefix = detail::tar_string(h + 345, 131);
-                    int64_t a = 0, c = 0;
-                    if ((h[476] && !detail::tar_numeric(h + 476, 12, a)) || (h[488] && !detail::tar_numeric(h + 488, 12, c))) {
-                        return _fail(errc::invalid_header, detail::tar_entry_text(name) + "a time of its star header not a number");
-                    }
-                    if (h[476]) {
-                        e.accessed = detail::tar_time(a, 0);
-                    }
-                    if (h[488]) {
-                        e.changed = detail::tar_time(c, 0);
-                    }
-                } else {
-                    // GNU's times, when there are any. Go before 1.8 wrote
-                    // a ustar prefix there in a GNU header: text that is no
-                    // number is taken as that prefix, as Go takes it now.
-                    int64_t a = 0, c = 0;
-                    bool ok = (!h[345] || detail::tar_numeric(h + 345, 12, a)) && (!h[357] || detail::tar_numeric(h + 357, 12, c));
-                    if (ok && h[345]) {
-                        e.accessed = detail::tar_time(a, 0);
-                    }
-                    if (ok && h[357]) {
-                        e.changed = detail::tar_time(c, 0);
-                    }
-                    if (!ok && detail::tar_is_ascii(detail::tar_string(h + 345, 155))) {
-                        prefix = detail::tar_string(h + 345, 155);
-                    }
-                }
-                if (!prefix.empty()) {
-                    name = prefix + "/" + name;
-                }
-            }
-            if (major < 0 || major > int64_t(UINT32_MAX) || minor < 0 || minor > int64_t(UINT32_MAX)) {
-                return _fail(errc::invalid_header, detail::tar_entry_text(name) + "a device number out of range");
-            }
-
-            // the pax records: the global ones, the entry's over them; an
-            // empty value leaves the header's field as it is
-            detail::TarRecords records = _globals;
-            for (auto& [k, v] : _local) {
-                auto at = std::find_if(records.begin(), records.end(), [&](const auto& r) { return r.first == k; });
-                if (at != records.end()) {
-                    at->second = v;
-                } else {
-                    records.emplace_back(k, v);
-                }
-            }
-            _local.clear();
-            bool sparse = false;
-            std::string sparse_name;
-            for (auto& [k, v] : records) {
-                if (v.empty()) {
-                    continue;
-                }
-                bool ok = true;
-                if (k == "path") {
-                    name = v;
-                } else if (k == "linkpath") {
-                    link = v;
-                } else if (k == "uname") {
-                    uname = v;
-                } else if (k == "gname") {
-                    gname = v;
-                } else if (k == "uid") {
-                    ok = detail::tar_decimal(v, uid);
-                } else if (k == "gid") {
-                    ok = detail::tar_decimal(v, gid);
-                } else if (k == "size") {
-                    ok = detail::tar_decimal(v, size) && size >= 0;
-                } else if (k == "mtime") {
-                    ok = detail::tar_pax_time(v, e.modified);
-                } else if (k == "atime") {
-                    time::datetime t;
-                    ok = detail::tar_pax_time(v, t);
-                    e.accessed = t;
-                } else if (k == "ctime") {
-                    time::datetime t;
-                    ok = detail::tar_pax_time(v, t);
-                    e.changed = t;
-                } else if (k.starts_with("GNU.sparse.")) {
-                    sparse = true;
-                    if (k == "GNU.sparse.name") {
-                        sparse_name = v;   // the file's name, the header's being GNUSparseFile.0/...
-                    }
-                } else {
-                    e.pax.push_back(pair<string, string>(string(k), string(v)));
-                }
-                if (!ok) {
-                    return _fail(errc::invalid_header, detail::tar_entry_text(name) + "pax record " + k + " not a valid value");
-                }
-            }
-            // GNU's long names over everything
-            if (!_long_name.empty()) {
-                name = std::move(_long_name);
-            }
-            if (!_long_link.empty()) {
-                link = std::move(_long_link);
-            }
-            _long_name.clear();
-            _long_link.clear();
-
-            _take(detail::TarBlock);
-            _name = name;
-            switch (flag) {
-                case '1': e.type = tar::kind::hardlink; break;
-                case '2': e.type = tar::kind::symlink; break;
-                case '3': e.type = tar::kind::char_device; break;
-                case '4': e.type = tar::kind::block_device; break;
-                case '5': case 'D': e.type = tar::kind::directory; break;
-                case '6': e.type = tar::kind::fifo; break;
-                case 0: e.type = !name.empty() && name.back() == '/' ? tar::kind::directory : tar::kind::file; break;   // v7 marks a directory by its slash
-                default: e.type = tar::kind::file; break;
-            }
-            // the types that are a header alone have no data, whatever their size says
-            bool header_only = flag >= '1' && flag <= '6';
-            _remaining = header_only ? 0 : uint64_t(size);
-            _padding = detail::tar_padding(_remaining);
-            if (flag == 'S' || flag == 'M' || sparse) {
-                // stepped over by the next call: the extension blocks of a
-                // GNU sparse map first, then the data
-                if (!sparse_name.empty()) {
-                    _name = sparse_name;
-                }
-                _phase = format == Format::gnu && flag == 'S' && h[482] ? Phase::sparse : Phase::skip;
-                return _fail(errc::unsupported, detail::tar_entry_text(_name) + (flag == 'M' ? "GNU multi-volume parts are not supported" : "sparse files are not supported"), false);
-            }
-            // a GNU dump directory's data (the names in it, for an
-            // incremental dump) is no file's: stepped over, as a
-            // directory has none
-            bool dump_dir = flag == 'D';
-            e.name = string(name);
-            e.link_name = string(link);
-            e.size = dump_dir ? 0 : _remaining;
-            e.mode = io::permissions(unsigned(uint64_t(mode) & 07777));
-            e.uid = uid;
-            e.gid = gid;
-            e.user_name = string(uname);
-            e.group_name = string(gname);
-            e.dev_major = uint32_t(major);
-            e.dev_minor = uint32_t(minor);
-            _found = std::move(e);
-            _phase = dump_dir ? Phase::skip : Phase::data;
-            return Step::found;
-        }
-
-        io::reader _in;
-        detail::InputBuffer<ManagedBufferBytes> _buf;   // plain until a task's first read, managed from then on (detail/block.h)
-        size_t _b = 0;               // the bytes held and not yet used: [_b, _e)
-        size_t _e = 0;
-        uint64_t _at = 0;            // the archive's offset of _buf[_b]
-        uint64_t _remaining = 0;     // of the current entry's data
-        uint64_t _padding = 0;       // after it, to the block's end
-        uint64_t _special_size = 0;
-        uint8_t _special_flag = 0;
-        bool _zero_block = false;
-        bool _source_ended = false;
-        bool _stopped = false;
-        Phase _phase = Phase::header;
-        std::string _name;           // of the current entry, for the messages
-        std::string _long_name;
-        std::string _long_link;
-        detail::TarRecords _local;
-        detail::TarRecords _globals;
-        entry _found;
-        optional<error> _error;
+        tracked_ptr<compress::detail::TarReaderState> _s;
     };
 
     // Writes an archive entry by entry, as Go's tar.Writer: write_header
@@ -1065,81 +361,34 @@ namespace sgcl::compress::tar {
     // error at once and writes nothing, so an archive may be written
     // freely and checked once, at the close. None of these errors comes
     // from data read, so none has a place: the message is the words alone.
+    // A handle of one word, as the reader; the names written are let go
+    // of at the close or the first error.
     class writer final
     : public io::mixin::writer<tar::writer> {
     public:
+        // An archive writer, and an io writer of the current entry's data;
+        // not io's closer: its close() is the archive's, with the archive's
+        // error, as zip's and 7z's (DESIGN 1023). An io::writer made of it
+        // binds its state and closes it the same way, the error in io's
+        // type (the compress category)
+        using families = sgcl::families<family::archive_writer, io::family::writer>;
+
         using io::mixin::writer<tar::writer>::write;
         using io::mixin::writer<tar::writer>::async_write;
 
-        SGCL_INLINE_HOT explicit writer(const io::writer& out) noexcept
-        : _out(out) {
-        }
+        writer() noexcept = default;
 
-        writer(const writer&) = delete;
-        writer& operator=(const writer&) = delete;
+        SGCL_API explicit writer(const io::writer& out);
 
-        // The other left closed, its stream gone with the move: its
-        // write_header and writes give io::errc::closed, its close does
-        // nothing
-        writer(writer&& o) noexcept
-        : _out(std::move(o._out))
-        , _pending(std::move(o._pending))
-        , _stage(std::move(o._stage))
-        , _remaining(o._remaining)
-        , _padding(o._padding)
-        , _name(std::move(o._name))
-        , _error(std::move(o._error))
-        , _stream_error(std::move(o._stream_error))
-        , _closed(o._closed) {
-            o._out = io::writer();
-            o._pending = std::vector<uint8_t>();
-            o._stage = detail::OutputStage();
-            o._remaining = o._padding = 0;
-            o._name.clear();
-            o._error = nullopt;
-            o._stream_error = nullopt;
-            o._closed = true;
-        }
+        SGCL_API expected<void, error> write_header(const entry& e) const;
 
-        SGCL_INLINE_HOT writer& operator=(writer&& o) noexcept {
-            return compress::detail::move_into(*this, std::move(o));
-        }
-
-        SGCL_INLINE_HOT expected<void, error> write_header(const entry& e) {
-            if (_header_kept(e) || _drain()) {
-                return unexpected<error>(*_error);
-            }
-            return {};
-        }
-
-        async::task<expected<void, error>> async_write_header(entry e) noexcept {
-            if (_header_kept(e) || co_await _async_drain()) {
-                co_return unexpected<error>(*_error);
-            }
-            co_return expected<void, error>();
-        }
+        SGCL_API async::task<expected<void, error>> async_write_header(entry e) const;
 
         // The current entry's data: all of it, or nothing when it goes
         // past the entry's size
-        SGCL_INLINE_HOT expected<size_t, io::error> write(const slice<const byte>& data) {
-            if (auto x = _check_write(data.size())) {
-                return io::detail::fail(*x);
-            }
-            if (data.empty()) {
-                return size_t(0);
-            }
-            return _wrote(_out.write(data), data.size());
-        }
+        SGCL_API expected<size_t, io::error> write(span<const byte> data) const;
 
-        async::task<expected<size_t, io::error>> async_write(slice<const byte> data) noexcept {
-            if (auto x = _check_write(data.size())) {
-                co_return io::detail::fail(*x);
-            }
-            if (data.empty()) {
-                co_return size_t(0);
-            }
-            co_return _wrote(co_await _out.async_write(data), data.size());
-        }
+        SGCL_API async::task<expected<size_t, io::error>> async_write(slice<const byte> data) const;
 
         // The file at path as a whole entry, its header and its data, with
         // its mode, its time and its size, read a block at a time: named
@@ -1150,523 +399,277 @@ namespace sgcl::compress::tar {
         // alone, the archive going on. Once the header is written, a read
         // that fails or a file that changed size leaves the entry short of
         // its header's size: kept, as every error of the archive
-        SGCL_INLINE_HOT expected<void, error> add_file(const string& path) {
-            return add_file(path, io::path::base(path));
-        }
+        SGCL_API expected<void, error> add_file(string_view path) const;
 
-        expected<void, error> add_file(const string& path, const string& name) {
-            if (_error || _closed || _remaining) {
-                entry refused;
-                refused.name = name;
-                return write_header(refused);   // the kept error, or the one this header is refused with
-            }
-            auto source = compress::detail::open_source(path, name, "tar");
-            if (!source) {
-                return unexpected<error>(source.error());
-            }
-            entry e;
-            e.name = name;
-            e.size = source->info.size;
-            e.mode = io::permissions(unsigned(source->info.mode) & 07777);
-            e.modified = compress::detail::datetime_of(source->info.modified);
-            if (auto h = write_header(e); !h) {
-                (void)source->file.close();
-                return h;
-            }
-            auto copied = io::copy(*this, source->file);
-            (void)source->file.close();
-            if (!copied && !_error) {
-                _keep(copied.error());   // the read failed
-            } else if (copied && !_error && uint64_t(*copied) != e.size) {
-                _keep(compress::detail::no_place(errc::invalid_argument, string("tar: a file changed size while it was archived: " + std::string(path.view()))),
-                      io::error(make_error_code(errc::invalid_argument), "add_file", path));
-            }
-            if (_error) {
-                return unexpected<error>(*_error);
-            }
-            return {};
-        }
+        SGCL_API expected<void, error> add_file(string_view path, const string& name) const;
+
+        // The task's forms: the file's stat, open and close on the blocking
+        // pool, its data read by the file's async_read
+        SGCL_API async::task<expected<void, error>> async_add_file(string path) const;
+
+        SGCL_API async::task<expected<void, error>> async_add_file(string path, string name) const;
+
+        // A whole entry: its header (a file of the data's size, mode 0644,
+        // modified now; a name ending in '/' a directory, 0755, which takes
+        // no data: errc::invalid_argument, kept) and its data. The writer's
+        // kept error, of this call or of one before it
+        SGCL_API expected<void, error> add(const string& name, span<const byte> data) const;
+
+        SGCL_API async::task<expected<void, error>> async_add(string name, slice<const byte> data) const;
 
         // The last entry's padding and two blocks of zeros; out stays
         // open. A second close does nothing; the kept error is the result
         // of every close after it.
-        SGCL_INLINE_HOT expected<void, io::error> close() {
-            if (auto x = _check_close()) {
-                return x->ok ? expected<void, io::error>() : io::detail::fail(x->e);
-            }
-            if (auto x = _drain()) {
-                return io::detail::fail(*x);
-            }
-            _closed = true;
-            return {};
-        }
+        SGCL_API expected<void, error> close() const;
 
-        async::task<expected<void, io::error>> async_close() noexcept {
-            if (auto x = _check_close()) {
-                co_return x->ok ? expected<void, io::error>() : io::detail::fail(x->e);
-            }
-            if (auto x = co_await _async_drain()) {
-                co_return io::detail::fail(*x);
-            }
-            _closed = true;
-            co_return expected<void, io::error>();
-        }
+        SGCL_API async::task<expected<void, error>> async_close() const;
+
+        // Whether close() was called (it ran, whether or not it succeeded)
+        SGCL_API bool is_closed() const;
 
         // The first error the writer gave, kept (as the reader's
         // last_error): what every header, write and close after it gives
-        SGCL_INLINE_HOT const optional<error>& last_error() const noexcept {
-            return _error;
+        SGCL_API const optional<error>& last_error() const;
+
+        // Whether this handle holds a writer
+        SGCL_INLINE_HOT explicit operator bool() const noexcept {
+            return bool(_s);
+        }
+
+        // The same writer: the same state
+        SGCL_INLINE_HOT friend bool operator==(const writer& a, const writer& b) noexcept {
+            return a._s == b._s;
         }
 
     private:
-        struct Closing {
-            bool ok;
-            io::error e;
-        };
+        friend struct io::detail::HandleAccess;
+        friend struct sgcl::detail::HandleWord;
 
-        SGCL_INLINE_HOT std::string _where() const noexcept {
-            return _name.empty() ? std::string("tar") : "tar entry " + _name;
+        // The handle's word, for the atomics (core/detail/handle_word.h)
+        SGCL_INLINE_HOT writer(sgcl::detail::FromWord, const tracked_ptr<compress::detail::TarWriterState>& w) noexcept
+        : _s(w) {
         }
 
-        // The first error kept, in the two forms the writer gives it: the
-        // archive's (write_header, last_error) and the stream's (write, close)
-        SGCL_INLINE_HOT const io::error& _keep(const error& e, const io::error& stream) noexcept {
-            if (!_error) {
-                _error = e;
-                _stream_error = stream;
-            }
-            return *_stream_error;
+        SGCL_INLINE_HOT tracked_ptr<compress::detail::TarWriterState>& _handle_word() noexcept {
+            return _s;
         }
 
-        SGCL_INLINE_HOT const io::error& _keep(const io::error& stream) noexcept {
-            return _keep(compress::detail::no_place(stream), stream);
+        SGCL_INLINE_HOT const tracked_ptr<compress::detail::TarWriterState>& _handle_word() const noexcept {
+            return _s;
         }
 
-        optional<io::error> _check_write(size_t n) noexcept {
-            if (_error) {
-                return _stream_error;
-            }
-            if (_closed) {
-                return _keep(io::error(io::errc::closed, "write", "tar"));
-            }
-            if (n > _remaining) {
-                // before any header there is no entry to name ("tar: entry : ..." it said)
-                std::string what = _name.empty() ? std::string("tar: a write before any header") : detail::tar_entry_text(_name) + "a write past its size";
-                return _keep(compress::detail::no_place(errc::invalid_argument, string(what)),
-                             io::error(make_error_code(errc::invalid_argument), "write", string(_where())));
-            }
-            return nullopt;
+        SGCL_INLINE_HOT const tracked_ptr<compress::detail::TarWriterState>& _stream_state() const noexcept {
+            return _s;
         }
 
-        // The header of e made into _pending, or its error kept
-        SGCL_INLINE_HOT bool _header_kept(const entry& e) noexcept {
-            if (_error) {
-                return true;
-            }
-            if (auto x = _header(e)) {
-                _keep(*x, x->io_error() ? *x->io_error() : io::error(make_error_code(x->code()), "write_header", string(_where())));
-                return true;
-            }
-            return false;
-        }
+        // The task's forms: the state held by value for the whole of the
+        // task, never this (DESIGN 866)
+        SGCL_API static async::task<expected<void, error>> _co_add(tracked_ptr<compress::detail::TarWriterState> s, string name, slice<const byte> data) noexcept;
 
-        SGCL_INLINE_HOT expected<size_t, io::error> _wrote(const expected<size_t, io::error>& w, size_t n) noexcept {
-            if (!w) {
-                return io::detail::fail(_keep(w.error()));
-            }
-            _remaining -= n;
-            return n;
-        }
+        SGCL_API static async::task<expected<void, error>> _co_add_file(tracked_ptr<compress::detail::TarWriterState> s, string path, string name) noexcept;
 
-        // A close that ends here (done before, or failing), or nullopt with
-        // the padding and the two blocks of zeros made into _pending
-        optional<Closing> _check_close() noexcept {
-            if (_error) {
-                return Closing{false, *_stream_error};
-            }
-            if (_closed) {
-                return Closing{true, {}};
-            }
-            if (_remaining) {
-                return Closing{false, _keep(compress::detail::no_place(errc::invalid_argument, string(detail::tar_entry_text(_name) + std::to_string(_remaining) + " bytes of its data not written")),
-                                            io::error(make_error_code(errc::invalid_argument), "close", string(_where())))};
-            }
-            _pending.assign(size_t(_padding) + 2 * detail::TarBlock, 0);
-            _padding = 0;
-            return nullopt;
-        }
-
-        SGCL_INLINE_HOT optional<io::error> _drain() {
-            auto w = _out.write(slice<const byte>(reinterpret_cast<const byte*>(_pending.data()), _pending.size()));
-            return _drained(w);
-        }
-
-        async::task<optional<io::error>> _async_drain() noexcept {
-            auto w = co_await _out.async_write(_stage.stage(_pending));   // a task's write may run on the pool: the bytes it is given are managed
-            co_return _drained(w);
-        }
-
-        SGCL_INLINE_HOT optional<io::error> _drained(const expected<size_t, io::error>& w) noexcept {
-            _pending.clear();
-            if (!w) {
-                return _keep(w.error());
-            }
-            return nullopt;
-        }
-
-        static void _octal(uint8_t* field, size_t width, uint64_t v) noexcept {
-            // width - 1 digits and a NUL
-            for (size_t i = width - 1; i-- > 0;) {
-                field[i] = uint8_t('0' + (v & 7));
-                v >>= 3;
-            }
-            field[width - 1] = 0;
-        }
-
-        SGCL_INLINE_HOT static void _text(uint8_t* field, size_t width, std::string_view s) noexcept {
-            sgcl::detail::copy_bytes(field, s.data(), std::min(width, s.size()));
-        }
-
-        // A name that ustar holds as a prefix and a name split at a slash:
-        // the position of the slash, 0 for none
-        static size_t _split(std::string_view s) noexcept {
-            if (s.size() <= 100) {
-                return 0;
-            }
-            size_t i = std::min<size_t>(155, s.size() - 2);
-            for (; i > 0 && s[i] != '/'; --i) {
-            }
-            return i > 0 && s.size() - i - 1 <= 100 ? i : 0;
-        }
-
-        // A string field: what a reader of ustar alone sees of a name only
-        // pax holds, as Go's writer makes it — the ASCII characters, cut to
-        // the field, and a cut name that would end in a slash (a directory
-        // to such a reader) cut before its slashes. A string that fits is
-        // written as it is.
-        static void _plain(uint8_t* field, size_t width, std::string_view s) noexcept {
-            std::string t;
-            for (char c : s) {
-                if (uint8_t(c) < 0x80 && c != 0) {
-                    t += c;
-                }
-            }
-            if (t.size() > width) {
-                t.resize(width);
-                if (t.back() == '/') {
-                    while (!t.empty() && t.back() == '/') {
-                        t.pop_back();
-                    }
-                }
-            }
-            _text(field, width, t);
-        }
-
-        static void _checksum(uint8_t* h) noexcept {
-            std::memset(h + 148, ' ', 8);
-            unsigned sum = 0;
-            for (size_t i = 0; i < detail::TarBlock; ++i) {
-                sum += h[i];
-            }
-            _octal(h + 148, 7, sum);
-            h[155] = ' ';
-        }
-
-        SGCL_INLINE_HOT static void _magic(uint8_t* h) noexcept {
-            std::memcpy(h + 257, "ustar\0" "00", 8);
-        }
-
-        optional<error> _invalid(std::string_view name, const char* text) const noexcept {
-            return compress::detail::no_place(errc::invalid_argument, string(detail::tar_entry_text(name) + text));
-        }
-
-        // The header of e, and a pax header before it when needed, made
-        // into _pending after the last entry's padding
-        optional<error> _header(const entry& e) noexcept {
-            if (_closed) {
-                return compress::detail::no_place(io::error(io::errc::closed, "write_header", "tar"));
-            }
-            if (_remaining) {
-                return compress::detail::no_place(errc::invalid_argument, string(detail::tar_entry_text(_name) + std::to_string(_remaining) + " bytes of its data not written"));
-            }
-            std::string_view name = e.name.view(), link = e.link_name.view(), uname = e.user_name.view(), gname = e.group_name.view();
-            if (name.empty()) {
-                return compress::detail::no_place(errc::invalid_argument, string("tar: an entry with no name"));
-            }
-            for (auto s : {name, link, uname, gname}) {
-                if (s.find('\0') != std::string_view::npos) {
-                    return _invalid(name, "a NUL in a name");
-                }
-            }
-            bool has_data = e.type == tar::kind::file;
-            if (!has_data && e.size) {
-                return _invalid(name, "a size for a type that has no data");
-            }
-            if (e.size > uint64_t(INT64_MAX)) {
-                return _invalid(name, "a size past 2^63 - 1");
-            }
-            if (e.dev_major > detail::TarMaxOctal7 || e.dev_minor > detail::TarMaxOctal7) {
-                return _invalid(name, "a device number past 2097151");
-            }
-            for (size_t i = 0; i < e.pax.size(); ++i) {
-                auto k = e.pax[i].first.view();
-                if (!detail::tar_valid_record(k, e.pax[i].second.view()) || detail::tar_known_key(k) || k.starts_with("GNU.sparse.")) {
-                    return _invalid(name, "a pax record that is malformed or one of the entry's fields");
-                }
-                for (size_t j = 0; j < i; ++j) {
-                    if (e.pax[j].first.view() == k) {
-                        return _invalid(name, "a pax record given twice");
-                    }
-                }
-            }
-
-            uint8_t h[detail::TarBlock] = {};
-            detail::TarRecords records;
-            if (!detail::tar_is_ascii(link) || link.size() > 100) {
-                records.emplace_back("linkpath", link);
-            }
-            _plain(h + 157, 100, link);
-            if (e.size > uint64_t(detail::TarMaxOctal11)) {
-                records.emplace_back("size", std::to_string(e.size));
-            }
-            for (auto [key, id] : {std::pair<const char*, int64_t>("uid", e.uid), std::pair<const char*, int64_t>("gid", e.gid)}) {
-                if (id < 0 || id > detail::TarMaxOctal7) {
-                    records.emplace_back(key, std::to_string(id));
-                }
-            }
-            for (auto [key, s] : {std::pair<const char*, std::string_view>("uname", uname), std::pair<const char*, std::string_view>("gname", gname)}) {
-                if (!detail::tar_is_ascii(s) || s.size() > 32) {
-                    records.emplace_back(key, s);
-                }
-            }
-            int64_t mtime_ns = e.modified.unix_nano();
-            int64_t mtime = detail::tar_floor_div(mtime_ns, 1000000000);
-            bool mtime_fits = mtime_ns % 1000000000 == 0 && mtime >= 0 && mtime <= detail::TarMaxOctal11;
-            if (!mtime_fits) {
-                records.emplace_back("mtime", detail::tar_format_pax_time(mtime_ns));
-            }
-            if (e.accessed) {
-                records.emplace_back("atime", detail::tar_format_pax_time(e.accessed->unix_nano()));
-            }
-            if (e.changed) {
-                records.emplace_back("ctime", detail::tar_format_pax_time(e.changed->unix_nano()));
-            }
-            for (auto& [k, v] : e.pax) {
-                records.emplace_back(k.view(), v.view());
-            }
-            // The name: in the name field, or split into the prefix and
-            // the name at a slash when there is no extended header anyway;
-            // with one, a long name goes into a record, as Go writes it
-            size_t split = detail::tar_is_ascii(name) && records.empty() ? _split(name) : 0;
-            if (detail::tar_is_ascii(name) && name.size() <= 100) {
-                _text(h, 100, name);
-            } else if (split) {
-                _text(h + 345, 155, name.substr(0, split));
-                _text(h, 100, name.substr(split + 1));
-            } else {
-                records.emplace_back("path", name);
-                _plain(h, 100, name);
-            }
-            // in the order of the keys, as Go writes them
-            std::sort(records.begin(), records.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-            std::string pax;
-            for (auto& [k, v] : records) {
-                detail::tar_append_record(pax, k, v);
-            }
-            if (pax.size() > detail::TarMaxSpecial) {
-                return _invalid(name, "pax records longer than 1 MiB");
-            }
-
-            int64_t field_mtime = mtime >= 0 && mtime <= detail::TarMaxOctal11 ? mtime : 0;
-            _octal(h + 100, 8, unsigned(e.mode) & 07777);
-            _octal(h + 108, 8, uint64_t(e.uid >= 0 && e.uid <= detail::TarMaxOctal7 ? e.uid : 0));
-            _octal(h + 116, 8, uint64_t(e.gid >= 0 && e.gid <= detail::TarMaxOctal7 ? e.gid : 0));
-            _octal(h + 124, 12, e.size <= uint64_t(detail::TarMaxOctal11) ? e.size : 0);
-            _octal(h + 136, 12, uint64_t(field_mtime));
-            static constexpr char flags[] = {'0', '5', '2', '1', '3', '4', '6'};
-            h[156] = uint8_t(flags[size_t(e.type)]);
-            _magic(h);
-            _plain(h + 265, 32, uname);
-            _plain(h + 297, 32, gname);
-            _octal(h + 329, 8, e.dev_major);
-            _octal(h + 337, 8, e.dev_minor);
-            _checksum(h);
-
-            _pending.assign(size_t(_padding), 0);
-            if (!pax.empty()) {
-                // the extended header: named after the entry, in a
-                // directory of its own (what a reader of ustar alone
-                // unpacks), everything else zero, as Go writes it
-                std::string base(name);
-                while (base.size() > 1 && base.back() == '/') {
-                    base.pop_back();
-                }
-                auto slash = base.find_last_of('/');
-                std::string xname = (slash == std::string::npos ? std::string() : base.substr(0, slash + 1)) + "PaxHeaders.0/" + (slash == std::string::npos ? base : base.substr(slash + 1));
-                uint8_t x[detail::TarBlock] = {};
-                _plain(x, 100, xname);
-                _octal(x + 100, 8, 0);
-                _octal(x + 108, 8, 0);
-                _octal(x + 116, 8, 0);
-                _octal(x + 124, 12, pax.size());
-                _octal(x + 136, 12, 0);
-                x[156] = 'x';
-                _magic(x);
-                _checksum(x);
-                _pending.insert(_pending.end(), x, x + detail::TarBlock);
-                _pending.insert(_pending.end(), pax.begin(), pax.end());
-                _pending.resize(_pending.size() + size_t(detail::tar_padding(pax.size())), 0);
-            }
-            _pending.insert(_pending.end(), h, h + detail::TarBlock);
-            _name = std::string(name);
-            _remaining = e.size;
-            _padding = detail::tar_padding(e.size);
-            return nullopt;
-        }
-
-        io::writer _out;
-        std::vector<uint8_t> _pending;
-        detail::OutputStage _stage;   // the pending bytes for a task's write (detail/block.h)
-        uint64_t _remaining = 0;    // of the current entry's data
-        uint64_t _padding = 0;      // after it
-        std::string _name;
-        optional<error> _error;               // the first error given, kept
-        optional<io::error> _stream_error;    // the same, as write and close give it
-        bool _closed = false;
+        tracked_ptr<compress::detail::TarWriterState> _s;
     };
 }
 
-namespace sgcl::compress::detail {
+// The streams are handles: a stream made of one binds its state (io/detail/bind.h)
+namespace sgcl::inline v1::io::detail {
+    template<>
+    inline constexpr bool IsStreamHandle<compress::tar::reader> = true;
+
+    template<>
+    struct EmptyHandle<compress::tar::reader> {
+        static constexpr const char* name = "compress::tar::reader";
+    };
+
+    template<>
+    inline constexpr bool IsStreamHandle<compress::tar::writer> = true;
+
+    template<>
+    struct EmptyHandle<compress::tar::writer> {
+        static constexpr const char* name = "compress::tar::writer";
+    };
+
+    // the states' tables, made by the library where the states are complete (src/compress/tar.cpp)
+    template<>
+    SGCL_API const ReaderTable& reader_table<compress::detail::TarReaderState>() noexcept;
+
+    template<>
+    SGCL_API const WriterTable& writer_table<compress::detail::TarWriterState>() noexcept;
+}
+
+namespace sgcl::inline v1::compress::detail {
     // What a tar file is wrapped in, by its first bytes: gzip (1f 8b),
-    // xz (fd 37 7a 58 5a 00), bzip2 ("BZh"), or nothing
+    // xz (fd 37 7a 58 5a 00), bzip2 ("BZh"), zstd (28 b5 2f fd), lz4
+    // (04 22 4d 18, the legacy 02 21 4c 18), or nothing. A skippable frame
+    // (5? 2a 4d 18), which zstd and lz4 share, is a sign of neither.
     enum class TarWrap : uint8_t {
         none,
         gzip,
         xz,
-        bzip2
+        bzip2,
+        zstd,
+        lz4
     };
 
-    inline expected<TarWrap, error> tar_wrap_of(const string& path) {
-        auto f = io::open(path);
-        if (!f) {
-            return unexpected(no_place(f.error()));
-        }
-        unsigned char head[6] = {};
-        size_t got = 0;
-        while (got < sizeof head) {
-            auto n = f->read(slice<byte>(reinterpret_cast<byte*>(head + got), sizeof head - got));
-            if (!n) {
-                (void)f->close();
-                return unexpected(error(n.error(), got));
-            }
-            if (*n == 0) {
-                break;
-            }
-            got += *n;
-        }
-        (void)f->close();
-        if (got >= 2 && head[0] == 0x1f && head[1] == 0x8b) {
-            return TarWrap::gzip;
-        }
-        if (got >= 6 && head[0] == 0xfd && head[1] == '7' && head[2] == 'z' && head[3] == 'X' && head[4] == 'Z' && head[5] == 0) {
-            return TarWrap::xz;
-        }
-        if (got >= 3 && head[0] == 'B' && head[1] == 'Z' && head[2] == 'h') {
-            return TarWrap::bzip2;
-        }
-        return TarWrap::none;
-    }
+    SGCL_API TarWrap tar_wrap_of(const unsigned char* head, size_t got) noexcept;
+
+    // By the first bytes of an open file, read from its start
+    SGCL_API expected<TarWrap, error> tar_wrap_of(const io::file& f);
 
     // The archive's bytes as a stream, unwrapped
-    SGCL_INLINE_HOT io::reader tar_input(const io::file& f, TarWrap w) noexcept {
+    SGCL_INLINE_HOT io::reader tar_input(const io::reader& f, TarWrap w) noexcept {
         switch (w) {
             case TarWrap::gzip: return io::reader(gzip::reader(f));
             case TarWrap::xz: return io::reader(xz::reader(f));
             case TarWrap::bzip2: return io::reader(bzip2::reader(f));
-            default: return io::reader(f);
+            case TarWrap::zstd: return io::reader(zstd::reader(f));
+            case TarWrap::lz4: return io::reader(lz4::reader(f));
+            default: return f;
         }
     }
 
     // What a tar file is to be wrapped in, by its name: .tar.gz and .tgz
-    // gzip, .tar.xz and .txz xz; .tar.bz2 and .tbz2 have no writer here
-    inline TarWrap tar_wrap_by_name(std::string_view name) noexcept {
-        auto ends = [&](std::string_view s) { return name.size() >= s.size() && name.substr(name.size() - s.size()) == s; };
-        if (ends(".tar.gz") || ends(".tgz")) {
-            return TarWrap::gzip;
+    // gzip, .tar.xz and .txz xz, .tar.bz2, .tbz2 and .tbz bzip2, .tar.zst
+    // and .tzst zstd, .tar.lz4 lz4
+    SGCL_API TarWrap tar_wrap_by_name(std::string_view name) noexcept;
+
+    // The level of a tool's -N for zstd, lz4 and bzip2, which have no 0
+    // (and no huffman_only): their 1
+    SGCL_INLINE_HOT int tar_tool_level(const optional<compress::level>& l, int fallback) noexcept {
+        if (!l) {
+            return fallback;
         }
-        if (ends(".tar.xz") || ends(".txz")) {
-            return TarWrap::xz;
-        }
-        if (ends(".tar.bz2") || ends(".tbz2") || ends(".tbz")) {
-            return TarWrap::bzip2;
-        }
-        return TarWrap::none;
+        return l->value() < 1 ? 1 : l->value();
     }
+
+    // The bytes of one pass over an archive: the stream unwrapped, and
+    // whether it was wrapped (a wrapped one is read to its end)
+    struct TarPass {
+        io::reader input;
+        bool wrapped = false;
+    };
 
     // One pass over the archive: every entry given to f with the reader
     // standing at its data; the reader's error, or f's, ends it
     template<class F>
-    expected<void, error> tar_each(const string& path, TarWrap w, F f) {
-        auto file = io::open(path);
-        if (!file) {
-            return unexpected(no_place(file.error()));
-        }
-        tar::reader r(tar_input(*file, w));
+    expected<void, error> tar_each(TarPass& pass, F f) {
+        tar::reader r(pass.input);
         for (;;) {
             auto e = r.next();
             if (!e) {
-                (void)file->close();
                 return unexpected(e.error());
             }
             if (!*e) {
                 break;
             }
             if (auto done = f(**e, r); !done) {
-                (void)file->close();
                 return done;
             }
         }
-        (void)file->close();
+        // the compressed stream read to its end past the archive's end
+        // blocks: its checksum (zstd's XXH64, lz4's XXH32, gzip's and
+        // bzip2's CRC, xz's check) is at the end, and is what finds a
+        // byte changed in a file's data
+        if (pass.wrapped) {
+            if (auto rest = io::copy(io::discard, pass.input); !rest) {
+                return unexpected(archive_error(rest.error()));
+            }
+        }
         return {};
     }
 
-    inline expected<void, error> tar_extract(const string& archive_path, const string& directory, uint64_t max_size) {
-        auto w = tar_wrap_of(archive_path);
-        if (!w) {
-            return unexpected(w.error());
-        }
-        // every name checked, and the sizes summed, before anything is written
+    // What both passes check of every entry, in the order of the archive:
+    // its name and link stay inside (is_local), a symbolic link's target is
+    // at most 4096 bytes (as zip's and 7z's are: what symlink takes on
+    // Linux, and the bound of its resolution on disk), it goes through none
+    // of the archive's symbolic links listed before it, the entries are at
+    // most max_entries and their sizes at most max_size together (0: no
+    // bound)
+    struct TarExtractCheck {
+        static constexpr size_t MaxTarget = 4096;
+
+        uint64_t max_size;
+        uint64_t max_entries;
         uint64_t total = 0;
-        auto checked = tar_each(archive_path, *w, [&](const tar::entry& e, tar::reader&) -> expected<void, error> {
-            if (!e.is_local()) {
-                return unexpected(no_place(errc::insecure_path, string("tar: an entry's name or link leaves the directory: ") + e.name));
+        uint64_t count = 0;
+
+        SGCL_API expected<void, error> operator()(const tar::entry& e, const ArchiveLinks& links) noexcept;
+    };
+
+    // The archive under the directory in two passes over the bytes
+    // open(0) and open(1) give, the same archive read twice: the first
+    // checks every entry and the chains of its links before anything is
+    // written (a name against the links listed before it, a symbolic link
+    // against the names listed before it: every name against every link,
+    // in one reading), the second writes, checking every entry again (the
+    // bytes of the second pass are not trusted to be the first's: a file
+    // changed between the passes is caught where it differs). TreeWriter
+    // makes every entry under the directory's descriptor, links never
+    // followed, and the links last.
+    template<class Open>
+    expected<void, error> tar_extract_passes(Open open, string_view directory, uint64_t max_size, uint64_t max_entries) {
+        auto first = open(0);
+        if (!first) {
+            return unexpected(first.error());
+        }
+        ArchiveLinks seen;
+        TarExtractCheck check{max_size, max_entries};
+        auto checked = tar_each(*first, [&](const tar::entry& e, const tar::reader&) -> expected<void, error> {
+            if (auto ok = check(e, seen); !ok) {
+                return ok;
             }
-            // against what is left of the bound: a sum past 2^64 would wrap below it
-            if (max_size && e.size > max_size - total) {
-                return unexpected(no_place(errc::too_large, string("tar: the files are larger than max_size")));
+            // a link that a name listed before it goes through ("t/f", then
+            // t -> ...), or the link's own name ("d/l/.." is the link d, and
+            // goes through d): its name listed first, as zip and 7z check
+            // every name against every link, the link's own among them
+            seen.name(e.name.as_string_view());
+            if (e.type == tar::kind::symlink && seen.named_through(e.name.as_string_view())) {
+                return unexpected(no_place(errc::insecure_path, string("tar: an entry's name goes through a symbolic link of the archive listed after it: ") + e.name));
             }
-            total += e.size;
+            if (e.type == tar::kind::symlink) {
+                seen.symlink(e.name.as_string_view(), e.link_name.as_string_view());
+            } else if (e.type == tar::kind::hardlink) {
+                seen.hardlink(e.name.as_string_view(), e.link_name.as_string_view());
+            }
             return {};
         });
         if (!checked) {
             return checked;
         }
+        if (const std::string* bad = seen.escaping()) {
+            return unexpected(no_place(errc::insecure_path, string("tar: a link's target goes through a symbolic link of the archive: " + *bad)));
+        }
+        auto second = open(1);
+        if (!second) {
+            return unexpected(second.error());
+        }
         TreeWriter out;
         if (auto started = out.start(directory); !started) {
             return started;
         }
-        auto written = tar_each(archive_path, *w, [&](const tar::entry& e, tar::reader& r) -> expected<void, error> {
-            std::string_view name = e.name.view();
+        TarExtractCheck again{max_size, max_entries};
+        auto written = tar_each(*second, [&](const tar::entry& e, const tar::reader& r) -> expected<void, error> {
+            if (auto ok = again(e, out.links()); !ok) {
+                return ok;
+            }
+            // and against every symbolic link of the first pass (which
+            // refused a name listed before its link already: here for the
+            // bytes of a second pass that differ)
+            if (seen.through_link(e.name.as_string_view())) {
+                return unexpected(no_place(errc::insecure_path, string("tar: an entry's name goes through a symbolic link of the archive: ") + e.name));
+            }
+            std::string_view name = e.name.as_string_view();
             switch (e.type) {
                 case tar::kind::directory:
                     return out.directory(name, e.mode);
                 case tar::kind::file:
                     return out.file(name, e.mode, optional<time::datetime>(e.modified), r, 0);
                 case tar::kind::symlink:
-                    out.symlink(name, e.link_name.view());
+                    out.symlink(name, e.link_name.as_string_view());
                     return {};
                 case tar::kind::hardlink:
-                    out.hardlink(name, e.link_name.view());
+                    out.hardlink(name, e.link_name.as_string_view());
                     return {};
                 default:
                     return {};   // a device or a fifo: made by root only, left out as Go's tools leave them
@@ -1678,134 +681,91 @@ namespace sgcl::compress::detail {
         return out.finish();
     }
 
-    inline expected<void, error> tar_create(const string& directory, const string& archive_path, compress::level level) {
-        const TarWrap w = tar_wrap_by_name(archive_path.view());
-        if (w == TarWrap::bzip2) {
-            return unexpected(no_place(errc::unsupported, string("tar: bzip2 is read, not written: ") + archive_path));
-        }
-        auto tree = list_tree(directory);
-        if (!tree) {
-            return unexpected(tree.error());
-        }
-        auto file = io::create(archive_path);
-        if (!file) {
-            return unexpected(no_place(file.error()));
-        }
-        auto write_all = [&](const io::writer& sink) -> expected<void, error> {
-            tar::writer tw(sink);
-            for (const auto& t : *tree) {
-                tar::entry e;
-                e.mode = io::permissions(unsigned(t.mode) & 07777);
-                e.modified = datetime_of(t.modified);
-                if (t.type == io::file_type::directory) {
-                    e.name = string(t.name + "/");
-                    e.type = tar::kind::directory;
-                } else if (t.type == io::file_type::symlink) {
-                    e.name = string(t.name);
-                    e.type = tar::kind::symlink;
-                    e.link_name = string(t.target);
-                } else {
-                    e.name = string(t.name);
-                    e.size = t.size;
-                }
-                if (auto h = tw.write_header(e); !h) {
-                    return h;
-                }
-                if (t.type == io::file_type::regular) {
-                    auto in = io::open(string(t.path));
-                    if (!in) {
-                        return unexpected(no_place(in.error()));
-                    }
-                    auto copied = io::copy(tw, *in);
-                    (void)in->close();
-                    if (!copied) {
-                        return unexpected(archive_error(copied.error()));
-                    }
-                    if (uint64_t(*copied) != t.size) {   // the file changed while it was read
-                        return unexpected(no_place(errc::invalid_argument, string("tar: a file changed size while it was archived: ") + string(t.name)));
-                    }
-                }
-            }
-            if (auto c = tw.close(); !c) {
-                return unexpected(archive_error(c.error()));
-            }
-            return {};
-        };
-        expected<void, error> r;
-        if (w == TarWrap::gzip) {
-            gzip::writer z(*file, gzip::options{level, {}});
-            r = write_all(io::writer(z));
-            if (auto c = z.close(); r && !c) {
-                r = unexpected(archive_error(c.error()));
-            }
-        } else if (w == TarWrap::xz) {
-            xz::writer z(*file, xz::options{.level = level});
-            r = write_all(io::writer(z));
-            if (auto c = z.close(); r && !c) {
-                r = unexpected(archive_error(c.error()));
-            }
-        } else {
-            r = write_all(io::writer(*file));
-        }
-        if (auto c = file->close(); r && !c) {
-            r = unexpected(no_place(c.error()));
-        }
-        if (!r) {
-            (void)io::remove(archive_path);   // no half archive left behind
-        }
-        return r;
-    }
+    // The archive file opened once: both passes read that open file from
+    // its start, never the path again (another file put at the path
+    // between the passes is not read)
+    SGCL_API expected<void, error> tar_extract(string_view archive_path, string_view directory, uint64_t max_size, uint64_t max_entries);
+
+    SGCL_API expected<void, error> tar_create(string_view directory, string_view archive_path, const optional<compress::level>& level);
 }
 
-namespace sgcl::compress::tar {
+namespace sgcl::inline v1::compress::tar {
     // What extract and create take besides the paths
     struct options {
-        compress::level level;                    // create: the level of gzip or xz around the archive, 6 by default
+        // create: the level of the compressor around the archive. Unset,
+        // each format's own tool's default: gzip 6, xz 6, bzip2 9, zstd 3,
+        // lz4 1. Set, 0..9 as the tool's -N: gzip's and xz's as they are,
+        // zstd -N, lz4 -N (2..9 its HC levels), bzip2 -N (blocks of N x 100
+        // KB); 0 and huffman_only are zstd's, lz4's and bzip2's 1, and
+        // huffman_only is xz's 0
+        optional<compress::level> level;
         uint64_t max_size = limits{}.max_size;    // extract: the files' bytes together past which nothing is written (errc::too_large); 1 GiB, 0: none
+        uint64_t max_entries = limits{}.max_entries;   // extract: the entries past which nothing is written (errc::too_large); 1 000 000, 0: none
     };
 
     namespace detail {
-        inline async::task<expected<void, error>> tar_extract_task(string archive_path, string directory, uint64_t max) noexcept {
-            co_return co_await async::spawn_blocking([archive_path, directory, max] { return compress::detail::tar_extract(archive_path, directory, max); });
+        inline async::task<expected<void, error>> tar_extract_task(string archive_path, string directory, uint64_t max, uint64_t entries) noexcept {
+            co_return co_await async::spawn_blocking([archive_path, directory, max, entries] { return compress::detail::tar_extract(archive_path, directory, max, entries); });
         }
 
-        inline async::task<expected<void, error>> tar_create_task(string directory, string archive_path, compress::level l) noexcept {
+        inline async::task<expected<void, error>> tar_create_task(string directory, string archive_path, optional<compress::level> l) noexcept {
             co_return co_await async::spawn_blocking([directory, archive_path, l] { return compress::detail::tar_create(directory, archive_path, l); });
         }
     }
 
     // The archive unpacked under the directory: tar::extract("site.tar.gz",
-    // "site"). gzip, xz and bzip2 around the archive are read by its first
-    // bytes, whatever its name. Every name is checked before anything is
+    // "site"). gzip, xz, bzip2, zstd and lz4 around the archive are read by
+    // its first bytes, whatever its name. Every name is checked before anything is
     // written: one that would leave the directory, or a link whose target
-    // would, is errc::insecure_path and nothing is written; so is a total
-    // past options::max_size (errc::too_large; 1 GiB by default, as
-    // decompress has it: an archive comes from outside, tar -x has no
-    // bound, this one has). Directories, files with their mode and time,
-    // symbolic and hard links (made last); a device or a fifo is left out.
-    // A file there already is written over.
-    SGCL_INLINE_HOT expected<void, error> extract(const string& archive_path, const string& directory, const options& o = {}) {
-        return compress::detail::tar_extract(archive_path, directory, o.max_size);
-    }
+    // would, or a name or a target that goes through a symbolic link of the
+    // archive (a chain such as "a" -> "." and "t" -> "a/.."), is
+    // errc::insecure_path and nothing is written, in whatever order the
+    // archive lists a name and the link it goes through; so is a total past
+    // options::max_size (errc::too_large; 1 GiB by default, as decompress
+    // has it: an archive comes from outside, tar -x has no bound, this one
+    // has), more entries than options::max_entries (errc::too_large; a
+    // million by default), and a symbolic link's target of more than 4096
+    // bytes (errc::too_large). A name longer than the system's PATH_MAX is
+    // the system's ENAMETOOLONG when it is reached. Directories, files with
+    // their mode and time, symbolic and hard links (made last); a device or
+    // a fifo is left out.
+    // The mode without setuid and setgid (a directory keeps its sticky bit):
+    // the owner is not restored, so the file is the unpacking user's. The
+    // archive file is opened once and read twice, the second reading checked
+    // again. Every entry is made with no link followed under the directory:
+    // a link there already on the way is errc::insecure_path, and so is a
+    // new link whose target would leave the directory through one. A file
+    // there already is replaced.
+    SGCL_API expected<void, error> extract(string_view archive_path, string_view directory, const options& o = {});
 
     // The same in a task, on the blocking pool
-    SGCL_INLINE_HOT async::task<expected<void, error>> async_extract(string archive_path, string directory, options o = {}) noexcept {
-        return detail::tar_extract_task(std::move(archive_path), std::move(directory), o.max_size);
-    }
+    SGCL_API async::task<expected<void, error>> async_extract(string archive_path, string directory, options o = {}) noexcept;
 
     // The directory packed into the archive: tar::create("site",
     // "site.tar.gz"). The name says what wraps the archive: .tar.gz and
-    // .tgz gzip, .tar.xz and .txz xz (at options::level), anything else
-    // none (.tar.bz2 is errc::unsupported: bzip2 is read, not written).
+    // .tgz gzip, .tar.xz and .txz xz, .tar.bz2, .tbz2 and .tbz bzip2,
+    // .tar.zst and .tzst zstd, .tar.lz4 lz4 (at options::level), anything
+    // else none.
     // The entries are named from the directory ("index.html", "css/",
     // "css/site.css"), as Go's AddFS names them, in lexical order, with
     // their mode and time; symbolic links as links, not followed; a
     // socket, a device or a fifo left out. A failure removes the file.
-    SGCL_INLINE_HOT expected<void, error> create(const string& directory, const string& archive_path, const options& o = {}) {
-        return compress::detail::tar_create(directory, archive_path, o.level);
-    }
+    SGCL_API expected<void, error> create(string_view directory, string_view archive_path, const options& o = {});
 
-    SGCL_INLINE_HOT async::task<expected<void, error>> async_create(string directory, string archive_path, options o = {}) noexcept {
-        return detail::tar_create_task(std::move(directory), std::move(archive_path), o.level);
-    }
+    SGCL_API async::task<expected<void, error>> async_create(string directory, string archive_path, options o = {}) noexcept;
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::compress::tar::entry) == 168);
+    static_assert(alignof(sgcl::compress::tar::entry) == 8);
+    static_assert(sizeof(sgcl::compress::tar::reader) == 8);
+    static_assert(alignof(sgcl::compress::tar::reader) == 8);
+    static_assert(sizeof(sgcl::compress::tar::writer) == 8);
+    static_assert(alignof(sgcl::compress::tar::writer) == 8);
+    static_assert(sizeof(sgcl::compress::tar::options) == 24);
+    static_assert(alignof(sgcl::compress::tar::options) == 8);
+}
+#endif
+// ABI layout end

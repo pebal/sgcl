@@ -1,0 +1,36 @@
+# The codec module's lines of the headers' budget (tools/header_budget.py; DESIGN 571 addendum, 572)
+check sgcl/codec.h sgcl/codec/**.h
+
+# Budget rows (Apple clang 21, libc++, arm64; -std=c++20, nothing defined): the most preprocessed lines
+# and parse milliseconds, as tools/header_budget.py --rows printed them 2026-10-13 after the include
+# diet of codec (measured + 5%, x1.5; a loaded machine). A row is raised only with the reason in the commit.
+sgcl/codec.h                                      111100   1600
+sgcl/codec/barcode.h                               93900   1000
+sgcl/codec/bmp.h                                  106400   1400
+sgcl/codec/codec.h                                111100   1600
+sgcl/codec/decode.h                               106500   1450
+sgcl/codec/detail/exif.h                           46900    450
+sgcl/codec/detail/float_pixels.h                   61800    600
+sgcl/codec/detail/pixels.h                         62100    600
+sgcl/codec/detail/simd.h                           14900    150
+sgcl/codec/error.h                                 91100    950
+sgcl/codec/exr.h                                  106400   1400
+sgcl/codec/family.h                                81400    850   # DESIGN 790 (families-compress-codec): the two tags of codec; core/family.h, slice.h, string.h, vector.h for the results they name (77503 lines, 559 ms measured 2026-10-28, + 5%, x1.5)
+sgcl/codec/files.h                                106500   1400
+sgcl/codec/format.h                                72600    800
+sgcl/codec/frames.h                                97600   1100
+sgcl/codec/gif.h                                  106500   1450
+sgcl/codec/hdr.h                                  106400   1450
+sgcl/codec/heif.h                                 106400   1400
+sgcl/codec/ico.h                                  106400   1400
+sgcl/codec/image.h                                 93800   1000
+sgcl/codec/jpeg.h                                 106400   1450
+sgcl/codec/jxl.h                                  106400   1450
+sgcl/codec/metadata.h                             110400   1600
+sgcl/codec/options.h                               91600    950
+sgcl/codec/png.h                                  106500   1450
+sgcl/codec/pnm.h                                  106400   1400
+sgcl/codec/qoi.h                                  106400   1400
+sgcl/codec/qr.h                                    93900   1000
+sgcl/codec/tiff.h                                 106400   1450
+sgcl/codec/webp.h                                 106500   1450

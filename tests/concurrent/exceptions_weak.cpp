@@ -11,7 +11,7 @@
 // lost, the argument as it was. Nothing else has a throw point: a managed
 // allocation throws nothing and the hash and the equality are noexcept,
 // so weak_set, the erasures and the sweeps throw nothing.
-#include "tests/throwing.h"
+#include <tests/throwing.h>
 
 #include <algorithm>
 #include <utility>
@@ -44,16 +44,6 @@ namespace {
 
         sgcl::vector<tracked_ptr<Obj>> all;
     };
-
-    // Inlined into the caller's frame, as weak_map.cpp's: the dead frames
-    // zeroed, then full cycles, so that the objects dropped are found
-    // unreachable and their cells cleared
-    SGCL_ALWAYS_INLINE void settle() {
-        collector::clear_stack();
-        for (int i = 0; i < 3; ++i) {
-            collector::force_collect(true);
-        }
-    }
 
     std::vector<int> ids(std::initializer_list<int> extra = {}) {
         std::vector<int> v = {0, 1, 2, 3, 4, 5, 6, 7};
@@ -122,7 +112,7 @@ namespace {
     tracked_ptr<WeakMapState> weak_map_state(const Objects& objects, int dead = 0, int value = 80) {
         tracked_ptr<WeakMapState> s = make_tracked<WeakMapState>(objects, value);
         add_dead(s->m, dead);
-        settle();
+        settle_heap();
         s->total = s->m.size();
         return s;
     }
@@ -196,7 +186,7 @@ namespace {
     tracked_ptr<InternState> intern_state(int value, int dead = 0) {
         tracked_ptr<InternState> s = make_tracked<InternState>(value);
         add_dead_values(s->pool, dead);
-        settle();
+        settle_heap();
         s->total = s->pool.size();
         return s;
     }

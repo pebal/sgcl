@@ -3,10 +3,8 @@
 # sgcl::txt::best_match
 
 ```cpp
-locale best_match(const slice<const locale>& desired,                // (1)
-                  const slice<const locale>& supported) noexcept;
-locale best_match(const string& accept_language,                     // (2)
-                  const slice<const locale>& supported) noexcept;
+locale best_match(span<const locale> desired, span<const locale> supported) noexcept;     // (1)
+locale best_match(string_view accept_language, span<const locale> supported) noexcept;    // (2)
 ```
 
 Returns the supported locale closest to what the user wants, by CLDR's language matching (TR35 §4.4, the distances
@@ -19,7 +17,9 @@ that close the first supported locale is the answer, the program's default.
 
 1. The desired locales in the user's order.
 2. The value of an Accept-Language header (RFC 9110 §12.5.4): its languages in the order of their weights, those of
-   weight 0 and `*` left out, the first 32 read; a header with none of them is the default.
+   weight 0 and `*` left out, the first 32 read; a header with none of them is the default. Only the parameter `q`
+   (in either case) is a weight, and a weight above 1 counts as 1: `de;q=1.5` does not outrank a language before it,
+   and `de;level=0` is a language of weight 1.
 
 ## Parameters
 
@@ -44,8 +44,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

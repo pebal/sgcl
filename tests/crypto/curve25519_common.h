@@ -12,9 +12,9 @@
 // are on disk and skipped when not.
 #pragma once
 
-#include "tests/types.h"
-#include "sgcl/crypto/crypto.h"
-#include "sgcl/math/big_integer.h"
+#include <tests/types.h>
+#include <sgcl/crypto/crypto.h>
+#include <sgcl/math/big_integer.h>
 
 #include <openssl/evp.h>
 #include <openssl/x509.h>
@@ -34,11 +34,11 @@ namespace curve_test {
     namespace crypto = sgcl::crypto;
     using bytes_t = std::vector<unsigned char>;
 
-    inline sgcl::slice<const byte> view(const unsigned char* p, size_t n) {
-        return sgcl::slice<const byte>(reinterpret_cast<const byte*>(p), n);
+    inline sgcl::span<const byte> view(const unsigned char* p, size_t n) {
+        return sgcl::span<const byte>(reinterpret_cast<const byte*>(p), n);
     }
 
-    inline sgcl::slice<const byte> view(const bytes_t& v) {
+    inline sgcl::span<const byte> view(const bytes_t& v) {
         return view(v.data(), v.size());
     }
 
@@ -67,7 +67,7 @@ namespace curve_test {
 
     // a secret<N> read through its view
     inline bytes_t to_bytes(const crypto::secret_bytes& s) {
-        auto v = s.as_slice();
+        auto v = s.as_span();
         return bytes_t(reinterpret_cast<const unsigned char*>(v.data()), reinterpret_cast<const unsigned char*>(v.data()) + v.size());
     }
 
@@ -77,7 +77,7 @@ namespace curve_test {
     }
 
     inline std::string hex(const crypto::secret_bytes& s) {
-        auto v = s.as_slice();
+        auto v = s.as_span();
         return hex(reinterpret_cast<const unsigned char*>(v.data()), v.size());
     }
 

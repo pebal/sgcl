@@ -7,7 +7,8 @@ agent() noexcept;                 // (1)
 agent(const agent&) = default;    // (2), implicitly declared
 ```
 
-1. No agent: an operation on it is a contract violation; `operator bool` is `false`.
+1. A handle that holds no agent: `!a`. `operator bool` works on it, and every other operation throws
+   `std::logic_error` at the call, an async form before its task is made; it is given an agent by an assignment.
 2. The same connection: a copy shares it.
 
 ## Parameters
@@ -25,9 +26,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/ssh.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/ssh.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;
@@ -42,7 +43,7 @@ int main() {
     net::ssh::agent none;
     net::ssh::agent copy = a;
     println("{} {}", (bool)none, copy.list()->size());
-    a.close();
+    if (auto done = a.close(); !done) println("{}", done.error().message());
     agent.process.kill();
     agent.wait();
 }

@@ -3,8 +3,9 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-#include "tests/types.h"
-#include "tests/concurrent/together.h"
+#include <tests/types.h>
+#include <tests/concurrent/together.h>
+#include <sgcl/async/timer.h>   // async::manual_clock
 
 #include <atomic>
 #include <cstdint>
@@ -127,19 +128,24 @@ TEST(ConcurrentCache_Test, RecentlyUsedSurvive) {
     EXPECT_LT(cold, (capacity - hot) / 10) << cold << " untouched keys of the first fill survived";
 }
 
+// Under a manual clock: fresh and stale by the module's time, which only
+// an advance moves (on the real clock, an entry "fresh" for 30 ms went
+// stale before a get on a loaded machine)
 TEST(ConcurrentCache_Test, TimeToLive) {
+    sgcl::async::manual_clock manual;
+    manual.install();
     sgcl::concurrent::cache<int, int> c(10, 30ms);
     EXPECT_EQ(c.ttl(), 30ms);
     c.put(1, 1);
     c.put(2, 2);
     EXPECT_EQ(*c.get(1), 1);
-    std::this_thread::sleep_for(50ms);
+    manual.advance(50ms);
     EXPECT_FALSE(c.get(1));               // stale: absent, and erased by the get
     EXPECT_EQ(c.size(), 1u);
     c.put(2, 22);                         // a put renews the entry
     EXPECT_EQ(*c.get(2), 22);
     EXPECT_EQ(c.get_or_compute(3, [] { return 3; }), 3);
-    std::this_thread::sleep_for(50ms);
+    manual.advance(50ms);
     EXPECT_EQ(c.get_or_compute(3, [] { return 33; }), 33);   // stale: computed again
     EXPECT_EQ(*c.get(3), 33);
 
@@ -147,7 +153,7 @@ TEST(ConcurrentCache_Test, TimeToLive) {
     for (int i = 0; i < 4; ++i) {
         e.put(i, i);
     }
-    std::this_thread::sleep_for(50ms);
+    manual.advance(50ms);
     e.put(4, 4);
     e.put(5, 5);
     EXPECT_LE(e.size(), 4u);
@@ -464,4 +470,34 @@ TEST(ConcurrentCache_Test, ThreadsAtOneEntry) {
         one.clear();
         EXPECT_TRUE(one.empty());
     }
+}
+
+// A cache dying in a sweep (DESIGN 636 FIX 1): inside a managed object nothing
+// refers to any more, its counters die in the same sweep, and the Debug
+// destructor reads them through get(). With operator-> it was the Debug
+// assertion on a dereference of a dying target (the whole program ended);
+// in Release the test checks only that both holders were destroyed.
+namespace {
+    struct CacheHolder {
+        sgcl::concurrent::cache<int, std::string> c{8};
+        inline static std::atomic<int> destroyed = {0};
+        ~CacheHolder() { ++destroyed; }
+    };
+}
+
+TEST(ConcurrentCache_Test, ACacheDyingInASweepReadsItsCountersWithoutAnAssertion) {
+    CacheHolder::destroyed = 0;
+    off_frame([] {
+        for (int n = 0; n < 2; ++n) {
+            tracked_ptr<CacheHolder> h = make_tracked<CacheHolder>();
+            h->c.put(1, "one");
+            h->c.put(2, "two");
+            EXPECT_TRUE(h->c.get(1).has_value());
+        }
+    });
+    sgcl::collector::clear_stack(SIZE_MAX);
+    for (int i = 0; i < 4 && CacheHolder::destroyed.load() < 2; ++i) {
+        sgcl::collector::force_collect(true);
+    }
+    EXPECT_EQ(CacheHolder::destroyed.load(), 2);
 }

@@ -7,16 +7,20 @@
 // exports as secret_bytes. For every type of key: OpenSSL's PEM (PKCS #8,
 // and the traditional SEC 1 and PKCS #1) read; to_pem byte for byte the
 // PKCS #8 PEM OpenSSL writes of the same key; a round trip; text around the
-// block and another block before it passed over; encrypted keys and bad
+// block and another block before it passed over; encrypted keys (without
+// their password: errc::authentication) and bad
 // base64 refused. And what they leave: nothing in managed memory (no page
 // taken over thousands of calls), every block they free zeroed.
-#include "digest_common.h"
-#include "tests/managed_pages.h"
+#include <tests/crypto/digest_common.h>
+#include <tests/common/linearity.h>
+#include <tests/managed_pages.h>
+#include <tests/crypto/wiping_probe.h>
 
 #include <openssl/bio.h>
 #include <openssl/pem.h>
 
 #include <cstring>
+#include <mutex>
 #include <string>
 
 using namespace crypto_test;
@@ -45,13 +49,17 @@ namespace {
         return s;
     }
 
-    slice<const std::byte> text_of(const std::string& s) {
-        return slice<const std::byte>(reinterpret_cast<const std::byte*>(s.data()), s.size());
+    span<const std::byte> text_of(const std::string& s) {
+        return span<const byte>(reinterpret_cast<const std::byte*>(s.data()), s.size());
     }
 
     std::string text_of(const crypto::secret_bytes& s) {
-        auto v = s.as_slice();
+        auto v = s.as_span();
         return std::string(reinterpret_cast<const char*>(v.data()), v.size());
+    }
+
+    std::string text_of(const crypto::secret_text& t) {
+        return std::string(t.as_string_view());
     }
 
     // What the allocator's probe saw
@@ -59,6 +67,7 @@ namespace {
     bool freed_zero = true;
 
     void record(const void* block, size_t n) noexcept {
+        const std::lock_guard<std::mutex> g(wiping_probe::lock());
         ++blocks_freed;
         const auto* p = static_cast<const unsigned char*>(block);
         for (size_t i = 0; i < n; ++i) {
@@ -75,7 +84,7 @@ namespace {
         auto ours = K::from_pem(text_of(pkcs8));
         ASSERT_TRUE(ours) << name << ": " << ours.error().message();
         EXPECT_EQ(text_of(ours->to_pem()), pkcs8) << name << ": to_pem is not OpenSSL's PKCS #8 PEM";
-        auto again = K::from_pem(ours->to_pem());
+        auto again = K::from_pem(ours->to_pem().as_span());
         ASSERT_TRUE(again) << name;
         EXPECT_TRUE(text_of(again->to_pkcs8_der()) == text_of(ours->to_pkcs8_der())) << name;
         if (has_traditional) {
@@ -89,18 +98,21 @@ namespace {
                                    pkcs8 + "and after it\n";
         EXPECT_TRUE(K::from_pem(text_of(around))) << name;
         // what it leaves: no managed memory, every freed block zeroed
-        blocks_freed = 0;
-        freed_zero = true;
-        crypto::detail::WipingPolicy::probe = record;
-        const size_t pages = heap_count::pages_of(2000, [&] {
-            auto pem = ours->to_pem();
-            auto k2 = K::from_pem(pem);
-            (void)k2;
-        });
-        crypto::detail::WipingPolicy::probe = nullptr;
+        size_t pages = 0;
+        {
+            const wiping_probe::Hold hold(crypto::detail::WipingPolicy::probe, record, [] {
+                blocks_freed = 0;
+                freed_zero = true;
+            });
+            pages = heap_count::pages_of(2000, [&] {
+                auto pem = ours->to_pem();
+                auto k2 = K::from_pem(pem.as_span());
+                (void)k2;
+            });
+        }
         EXPECT_EQ(pages, 0u) << name << ": managed pages taken by to_pem and from_pem";
-        EXPECT_GT(blocks_freed, 0u) << name;
-        EXPECT_TRUE(freed_zero) << name << ": a block freed with bytes left in it";
+        EXPECT_GT(wiping_probe::read(blocks_freed), 0u) << name;
+        EXPECT_TRUE(wiping_probe::read(freed_zero)) << name << ": a block freed with bytes left in it";
     }
 }
 
@@ -142,9 +154,10 @@ TEST(Crypto_KeyPem, WhatIsRefused) {
     long n = BIO_get_mem_data(b, &p);
     const std::string encrypted(p, size_t(n));
     BIO_free(b);
-    EXPECT_EQ(code(crypto::ed25519::private_key::from_pem(text_of(encrypted))), crypto::errc::unsupported);
+    // (read with their password: pkcs8.cpp)
+    EXPECT_EQ(code(crypto::ed25519::private_key::from_pem(text_of(encrypted))), crypto::errc::authentication);
     const std::string headers = "-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,00\n\nAAAA\n-----END RSA PRIVATE KEY-----\n";
-    EXPECT_EQ(code(crypto::rsa::private_key::from_pem(text_of(headers))), crypto::errc::unsupported);
+    EXPECT_EQ(code(crypto::rsa::private_key::from_pem(text_of(headers))), crypto::errc::authentication);
     // base64 that is not
     std::string bad = pem;
     bad[40] = '*';
@@ -156,7 +169,7 @@ TEST(Crypto_KeyPem, WhatIsRefused) {
 // The PEM errors of RSA and the NIST curves start as their other errors
 // do, with the type's namespace (they once began "PEM:" alone)
 TEST(Crypto_KeyPem, MessagesNameTheKeyType) {
-    auto message = [](const auto& r) { return r ? std::string() : std::string(r.error().message().view()); };
+    auto message = [](const auto& r) { return r ? std::string() : std::string(r.error().message().as_string_view()); };
     const std::string none = "no key here";
     EXPECT_EQ(message(crypto::rsa::private_key::from_pem(text_of(none))), "sgcl::crypto::rsa: PEM: no private key block");
     EXPECT_EQ(message(crypto::p256::private_key::from_pem(text_of(none))), "sgcl::crypto::p256: PEM: no private key block");
@@ -167,7 +180,7 @@ TEST(Crypto_KeyPem, MessagesNameTheKeyType) {
     EXPECT_EQ(message(crypto::p256::ecdh_key::from_pem(text_of(sec1))), "sgcl::crypto::p256: PEM: a block of another key's type");
     const std::string headers = "-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,00\n\nAAAA\n-----END RSA PRIVATE KEY-----\n";
     EXPECT_EQ(message(crypto::rsa::private_key::from_pem(text_of(headers))),
-              "sgcl::crypto::rsa: PEM: a key encrypted with RFC 1421 headers (Proc-Type, DEK-Info)");
+              "sgcl::crypto::rsa: the key is encrypted: from_pem(text, password)");
     // X25519 and Ed25519 name no type in any of their errors
     EXPECT_EQ(message(crypto::ed25519::private_key::from_pem(text_of(none))), "PEM: no private key block");
 }
@@ -226,4 +239,48 @@ TEST(Crypto_KeyPem, TheEdgesOfTheText) {
     ASSERT_TRUE(unterminated);
     EXPECT_TRUE(*unterminated == *want);
     EXPECT_EQ(code(K::from_pem(text_of(flat.substr(0, flat.size() - 1)))), crypto::errc::malformed);
+}
+
+// A block of another label cut short before the key's (a certificate cut
+// off in a bundle, a BEGIN line cut before its dashes) stopped the search
+// with "no END line" (audit crypto-asym 8): another label's block is passed
+// over by its BEGIN line, and the key after it loads. A key's own block
+// cut short is still malformed. Many such BEGIN lines cost linear time
+TEST(Crypto_KeyPem, AnotherBlockCutShortBeforeTheKey) {
+    auto code = [](const auto& r) { return r ? crypto::errc{} : r.error().code(); };
+    using K = crypto::ed25519::private_key;
+    Key k{EVP_PKEY_Q_keygen(nullptr, nullptr, "ED25519")};
+    const std::string pem = ossl_pem(k.p, false);
+    auto want = K::from_pem(text_of(pem));
+    ASSERT_TRUE(want);
+    for (const std::string& before : {std::string("-----BEGIN CERTIFICATE-----\nAAAA\n"),
+                                      std::string("-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIF"),
+                                      std::string("-----BEGIN CERTIF\n"),
+                                      std::string("-----BEGIN CERTIF\r\n"),
+                                      std::string("-----BEGIN EC PARAMETERS-----\nBggqhkjOPQMBBw==\n")}) {
+        auto r = K::from_pem(text_of(before + pem));
+        ASSERT_TRUE(r) << before;
+        EXPECT_TRUE(*r == *want) << before;
+    }
+    // after the key's block, a block cut short changes nothing
+    auto r = K::from_pem(text_of(pem + "-----BEGIN CERTIFICATE-----\nAAAA\n"));
+    ASSERT_TRUE(r);
+    // a private key's block cut short is malformed, a later whole one notwithstanding
+    const std::string cut = "-----BEGIN PRIVATE KEY-----\nAAAA\n";
+    EXPECT_EQ(code(K::from_pem(text_of(cut))), crypto::errc::malformed);
+    EXPECT_EQ(code(K::from_pem(text_of(cut + "-----END CERTIFICATE-----\n"))), crypto::errc::malformed);
+    EXPECT_EQ(code(K::from_pem(text_of(cut + pem))), crypto::errc::malformed);
+    // an encrypted key's block cut short too
+    EXPECT_EQ(code(K::from_pem(text_of(std::string("-----BEGIN ENCRYPTED PRIVATE KEY-----\nAAAA\n")))), crypto::errc::malformed);
+    // n BEGIN lines of no END before the key: linear in n
+    EXPECT_LINEAR(
+        [&](size_t n) {
+            std::string t;
+            t.reserve(n * 32 + pem.size());
+            for (size_t i = 0; i < n; ++i) {
+                t += "-----BEGIN CERTIFICATE-----\nAA\n";
+            }
+            return t + pem;
+        },
+        [](const std::string& t) { return bool(K::from_pem(text_of(t))); });
 }

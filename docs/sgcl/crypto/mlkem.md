@@ -3,12 +3,12 @@
 # sgcl::crypto::mlkem512, mlkem768, mlkem1024
 
 ```cpp
-#include "sgcl/crypto/mlkem.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/mlkem.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::mlkem768 {
     class encapsulation_key;
     class decapsulation_key;
-    using encapsulation = /* unspecified */;
+    struct encapsulation;
 
     inline constexpr size_t encapsulation_key_size = 1184;
     inline constexpr size_t ciphertext_size = 1088;
@@ -19,7 +19,7 @@ namespace sgcl::crypto::mlkem768 {
 namespace sgcl::crypto::mlkem512 {
     class encapsulation_key;
     class decapsulation_key;
-    using encapsulation = /* unspecified */;
+    struct encapsulation;
 
     inline constexpr size_t encapsulation_key_size = 800;
     inline constexpr size_t ciphertext_size = 768;
@@ -30,7 +30,7 @@ namespace sgcl::crypto::mlkem512 {
 namespace sgcl::crypto::mlkem1024 {
     class encapsulation_key;
     class decapsulation_key;
-    using encapsulation = /* unspecified */;
+    struct encapsulation;
 
     inline constexpr size_t encapsulation_key_size = 1568;
     inline constexpr size_t ciphertext_size = 1568;
@@ -50,7 +50,11 @@ same shared key. TLS 1.3 pairs ML-KEM-768 with [X25519](x25519.md) (X25519MLKEM7
 There are three parameter sets, each a namespace of the same three types and four constants: `mlkem512` (security
 category 1), `mlkem768` (category 3, the one to use) and `mlkem1024` (category 5). The types are documented once,
 under `mlkem768`; the sets differ in their sizes alone. A type of one set is never taken for another's:
-`mlkem512::encapsulation` and `mlkem768::encapsulation` are different types, and so are the keys.
+`mlkem512::encapsulation` and `mlkem768::encapsulation` are different types, and so are the keys. The keys of the
+three sets form two families, each declared by the keys' own line: the encapsulation keys
+[family::encapsulator](family/encapsulator.md), the decapsulation keys [family::decapsulator](family/decapsulator.md);
+every form of the keys is written once for the three sets, and a function over any set takes
+`const req::declares<crypto::family::encapsulator> auto&` or `const req::declares<crypto::family::decapsulator> auto&`.
 
 Written from FIPS 203, tested against Wycheproof's vectors of the three sets (key generation from a seed,
 encapsulation with a given message, decapsulation with the implicit rejection, expanded keys), against OpenSSL on
@@ -99,9 +103,9 @@ independent cryptographic audit.**
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -154,6 +158,8 @@ sgcl::crypto::mlkem768: a ciphertext of the wrong length
 - [mlkem768::decapsulation_key](mlkem768-decapsulation_key/README.md): the owner's secret key
 - [mlkem768::encapsulation_key](mlkem768-encapsulation_key/README.md): the published key
 - [mlkem768::encapsulation](mlkem768-encapsulation.md): the shared key and the ciphertext
+- [family::encapsulator](family/encapsulator.md), [family::decapsulator](family/decapsulator.md): the families of
+  the keys
 - [x25519](x25519.md): the classical exchange TLS pairs it with
 - [hkdf](hkdf/README.md), [random](random/README.md), [secret](secret/README.md), [error](error/README.md)
 - [README: The rules](README.md#the-rules)

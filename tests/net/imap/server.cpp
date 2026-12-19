@@ -12,7 +12,11 @@
 // expunge while the other fetches), CONDSTORE, QRESYNC, ESEARCH,
 // SEARCHRES, LIST-EXTENDED and LIST-STATUS, SPECIAL-USE, MOVE, BINARY,
 // SORT, THREAD, QUOTA, COMPRESS=DEFLATE, the shutdown.
-#include "tests/net/imap/helpers.h"
+#include <tests/net/imap/helpers.h>
+#include <src/net/imap/detail/deflate_conn.h>
+#include <src/net/imap/detail/server_state_state.h>   // server_close_test_hook, server_link_test_hook
+#include <tests/net/late_link.h>
+#include <sgcl/encoding/base64.h>
 
 #include <string>
 #include <thread>
@@ -52,6 +56,28 @@ TEST(ImapServer, Rfc9051Session) {
     EXPECT_TRUE(contains(r, "* BYE")) << r;
     EXPECT_TRUE(contains(r, "a006 OK")) << r;
     EXPECT_EQ(c.line(), "<eof>");
+}
+
+// A connection accepted before close() whose task enters the list only
+// after close() has collected it: refused and closed, no greeting. The old
+// code entered it and greeted it ("* OK ..."): a closed server spoke. The
+// hooks fix the order (tests/net/late_link.h)
+TEST(ImapServer, ALateLinkIsNeverGreeted) {
+    namespace late = sgcl_test::late_link;
+    late::reset();
+    auto mail = standard_mail();
+    Server s(mail);
+    imap::detail::server_link_test_hook.store(&late::hold);
+    auto c = *net::tcp::connect(sgcl::string(s.address()));
+    ASSERT_TRUE(late::wait_held());   // accepted, its task at the link
+    imap::detail::server_close_test_hook.store(&late::release);
+    s.srv.close();
+    imap::detail::server_close_test_hook.store(nullptr);
+    imap::detail::server_link_test_hook.store(nullptr);
+    auto end = late::read_to_end(c);
+    EXPECT_EQ(end.bytes, "");
+    EXPECT_TRUE(end.ended);
+    (void)c.close();
 }
 
 TEST(ImapServer, CommandsByState) {
@@ -176,7 +202,7 @@ TEST(ImapServer, LoginTimeout) {
     Server s(mail, false, [](net::imap::server& srv) { srv.login_timeout = 300ms; });
     Raw a(s.port);
     a.line();
-    EXPECT_EQ(a.line(3000ms), "<eof>");
+    EXPECT_EQ(a.line(), "<eof>");   // the 300 ms ended it, not the wait (a net of 30 s)
 }
 
 TEST(ImapServer, LoginFailures) {
@@ -195,12 +221,10 @@ TEST(ImapServer, LoginFailures) {
 TEST(ImapServer, AuthenticateMechanisms) {
     auto mail = standard_mail();
     Server s(mail, false, [](net::imap::server& srv) {
-        srv.check_token = [](const sgcl::string& user, const sgcl::string& token) { return user == "alice" && token == "tok"; };
+        srv.check_token = [](const sgcl::string& user, sgcl::string_view token) { return user == "alice" && token == "tok"; };
     });
     auto b64 = [](const std::string& v) {
-        std::string out;
-        net::imap::detail::encode_base64(v, out);
-        return out;
+        return std::string(encoding::base64::standard.encode(std::string_view(v)).as_string_view());
     };
     {
         Raw c(s.port);
@@ -255,6 +279,58 @@ TEST(ImapServer, AuthenticateMechanisms) {
         EXPECT_TRUE(contains(c.cmd("u1", "AUTHENTICATE CRAM-MD5"), "u1 NO"));
         EXPECT_TRUE(contains(c.cmd("u2", "AUTHENTICATE PLAIN !!!"), "u2 BAD"));
     }
+}
+
+// An AUTHENTICATE line's base64 is read strictly, as RFC 9051's grammar
+// (base64 = *(4base64-char) [base64-terminal]) and smtp's and pop3's
+// servers read it (DESIGN 1582): (1) a text without its padding, (2)
+// anything after the padding and (3) bits past the data in the last
+// character are refused, in the initial response and in an answer, where
+// the server's own decoder took all three; (4) "=" stays the empty response
+// in both. The PLAIN response of alice's password is "AGFsaWNlAHNlY3JldA=="
+TEST(ImapServer, AuthenticateBase64IsStrict) {
+    auto mail = standard_mail();
+    Server s(mail);
+    Raw c(s.port);
+    c.line();
+    const char* refused[] = {
+        "AGFsaWNlAHNlY3JldA",         // (1) no padding
+        "AGFsaWNlAHNlY3JldA==QUJD",   // (2) data after the padding
+        "AGFsaWNlAHNlY3JldA=x",       // (2) after a padding cut short
+        "AGFsaWNlAHNlY3JldB==",       // (3) bits past the data
+    };
+    int n = 0;
+    for (const char* text : refused) {
+        const std::string tag = "i" + std::to_string(++n);
+        std::string r = c.cmd(tag, std::string("AUTHENTICATE PLAIN ") + text);
+        EXPECT_TRUE(contains(r, tag + " BAD Invalid initial response")) << text << ": " << r;
+        const std::string ctag = "c" + std::to_string(n);
+        c.send(ctag + " AUTHENTICATE PLAIN\r\n");
+        EXPECT_EQ(c.line(), "+ ");
+        c.send(std::string(text) + "\r\n");
+        r = c.until(ctag);
+        EXPECT_TRUE(contains(r, ctag + " BAD Invalid base64")) << text << ": " << r;
+    }
+    // a space ends the initial response where the command's grammar ends it (its first group decodes): the rest
+    // is the command's, answered as its arguments (the page's third answer)
+    const std::string a = c.cmd("a1", "AUTHENTICATE PLAIN AGFs aWNlAHNlY3JldA==");
+    EXPECT_TRUE(contains(a, "a1 BAD Invalid AUTHENTICATE arguments")) << a;
+    // the strict form itself is taken
+    std::string r = c.cmd("ok", "AUTHENTICATE PLAIN AGFsaWNlAHNlY3JldA==");
+    EXPECT_TRUE(contains(r, "ok OK")) << r;
+    // (4) "=", the empty response, as before: the initial response and an answer
+    Raw d(s.port);
+    d.line();
+    d.send("e1 AUTHENTICATE LOGIN =\r\n");
+    EXPECT_EQ(d.line(), "+ UGFzc3dvcmQ6");   // the empty user taken, the password asked
+    d.send("c2VjcmV0\r\n");
+    EXPECT_TRUE(contains(d.until("e1"), "e1 NO")) << "an empty user is no user";
+    d.send("e2 AUTHENTICATE LOGIN\r\n");
+    EXPECT_EQ(d.line(), "+ VXNlcm5hbWU6");
+    d.send("=\r\n");
+    EXPECT_EQ(d.line(), "+ UGFzc3dvcmQ6");
+    d.send("c2VjcmV0\r\n");
+    EXPECT_TRUE(contains(d.until("e2"), "e2 NO"));
 }
 
 TEST(ImapServer, StartTlsDropsWhatWasInjected) {
@@ -375,6 +451,36 @@ TEST(ImapServer, ExpungeWhileTheOtherFetches) {
     EXPECT_TRUE(contains(r, "* 2 FETCH (UID 3)")) << r;
 }
 
+// "*" of a UID FETCH's VANISHED and of a QRESYNC SELECT's known UIDs is
+// the last message's UID (RFC 9051 §9): UIDs 1 and 2 left of four, UIDNEXT
+// 5, "3:*" is 2:3 and only 3 is gone of it (the old server took "*" for
+// UIDNEXT - 1 and reported 3:4)
+TEST(ImapServer, VanishedStarIsTheLastMessage) {
+    auto mail = standard_mail();
+    for (int i = 1; i <= 4; ++i) {
+        mail.append("alice", "INBOX", message("m" + std::to_string(i)));
+    }
+    Server s(mail);
+    Raw c(s.port);
+    c.login();
+    c.cmd("e", "ENABLE QRESYNC");
+    std::string r = c.cmd("s", "SELECT INBOX");
+    std::string validity = r.substr(r.find("[UIDVALIDITY ") + 13);
+    validity = validity.substr(0, validity.find(']'));
+    c.cmd("d", "UID STORE 3:4 +FLAGS.SILENT (\\Deleted)");
+    r = c.cmd("x", "EXPUNGE");
+    EXPECT_TRUE(contains(r, "* VANISHED 3:4")) << r;
+    r = c.cmd("v", "UID FETCH 3:* (FLAGS) (CHANGEDSINCE 1 VANISHED)");
+    EXPECT_TRUE(contains(r, "* VANISHED (EARLIER) 3\n")) << r;
+    EXPECT_TRUE(contains(r, "v OK")) << r;
+    Raw c2(s.port);
+    c2.login();
+    c2.cmd("e", "ENABLE QRESYNC");
+    r = c2.cmd("s2", "SELECT INBOX (QRESYNC (" + validity + " 1 3:*))");
+    EXPECT_TRUE(contains(r, "* VANISHED (EARLIER) 3\n")) << r;
+    EXPECT_TRUE(contains(r, "s2 OK")) << r;
+}
+
 TEST(ImapServer, CondstoreAndQresync) {
     auto mail = standard_mail();
     for (int i = 1; i <= 4; ++i) {
@@ -406,6 +512,10 @@ TEST(ImapServer, CondstoreAndQresync) {
     r = c.cmd("v", "UID FETCH 1:* (FLAGS) (CHANGEDSINCE 5 VANISHED)");
     EXPECT_TRUE(contains(r, "* VANISHED (EARLIER) 3")) << r;
     EXPECT_FALSE(contains(r, "UID 4")) << r;   // unchanged since 5
+    // the set's ranges merged before the mailbox is walked: overlapping,
+    // descending and "*" ranges give each UID gone once
+    r = c.cmd("v2", "UID FETCH 1:*,1:*,4:2,*:3 (FLAGS) (CHANGEDSINCE 5 VANISHED)");
+    EXPECT_TRUE(contains(r, "* VANISHED (EARLIER) 3\n")) << r;   // 3 alone, not 3,3
     // a new session resyncs: the UIDs gone and the messages changed
     Raw c2(s.port);
     c2.login();
@@ -509,6 +619,7 @@ TEST(ImapServer, AppendCopyMove) {
     r = c.cmd("m1", "UID MOVE 1 Archive");
     EXPECT_TRUE(contains(r, "* OK [COPYUID ")) << r;
     EXPECT_TRUE(contains(r, "* 1 EXPUNGE")) << r;
+    EXPECT_LT(r.find("* OK [COPYUID "), r.find("* 1 EXPUNGE")) << r;   // RFC 6851 §4.3
     EXPECT_TRUE(contains(r, "m1 OK")) << r;
     r = c.cmd("st", "STATUS Archive (MESSAGES UIDNEXT UNSEEN SIZE DELETED)");
     EXPECT_TRUE(contains(r, "MESSAGES 3")) << r;

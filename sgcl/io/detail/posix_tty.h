@@ -5,8 +5,6 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include <cstdint>
-
 // The terminal calls io's pty, terminal and exec make (tcgetattr, tcsetattr,
 // ioctl with TIOCGWINSZ, TIOCSWINSZ and TIOCSCTTY), declared here under
 // names of their own and bound to the C library's symbols by asm labels,
@@ -21,10 +19,11 @@
 // copies of the system's layout, the values the system's constants
 // (tests/io/tty_platform.cpp holds all of them, and the declarations,
 // against the real headers: macOS 26 SDK on arm64 and x86-64; glibc on
-// x86-64 and AArch64, written from glibc's and the kernel's asm-generic
-// headers and checked there by the same test on the Linux machine; another
-// Linux architecture is an #error until its values are written).
-namespace sgcl::io::detail::tty {
+// x86-64 and AArch64, the kernel's terminal interface and the C library's
+// ABI as termios(3) and ioctl_tty(2) document them, checked there by the
+// same test on the Linux machine; another Linux architecture is an #error
+// until its values are written).
+namespace sgcl::inline v1::io::detail::tty {
 #if defined(__APPLE__)
     using Flag = unsigned long;                         // tcflag_t
     using Speed = unsigned long;                        // speed_t
@@ -74,9 +73,9 @@ namespace sgcl::io::detail::tty {
     inline constexpr unsigned long SetControlling = 0x20007461; // TIOCSCTTY
 
     extern "C" {
-        int tty_get_attributes(int fd, Termios* t) noexcept __asm__("_tcgetattr");
-        int tty_set_attributes(int fd, int when, const Termios* t) noexcept __asm__("_tcsetattr");
-        int tty_ioctl(int fd, unsigned long request, ...) noexcept __asm__("_ioctl");   // variadic, as the system's: arm64 passes the argument on the stack
+        int sgcl_tcgetattr(int fd, Termios* t) noexcept __asm__("_tcgetattr");
+        int sgcl_tcsetattr(int fd, int when, const Termios* t) noexcept __asm__("_tcsetattr");
+        int sgcl_ioctl(int fd, unsigned long request, ...) noexcept __asm__("_ioctl");   // variadic, as the system's: arm64 passes the argument on the stack
     }
 #elif defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
     using Flag = unsigned int;                          // tcflag_t
@@ -127,9 +126,9 @@ namespace sgcl::io::detail::tty {
     inline constexpr unsigned long SetControlling = 0x540E;     // TIOCSCTTY
 
     extern "C" {
-        int tty_get_attributes(int fd, Termios* t) noexcept __asm__("tcgetattr");
-        int tty_set_attributes(int fd, int when, const Termios* t) noexcept __asm__("tcsetattr");
-        int tty_ioctl(int fd, unsigned long request, ...) noexcept __asm__("ioctl");
+        int sgcl_tcgetattr(int fd, Termios* t) noexcept __asm__("tcgetattr");
+        int sgcl_tcsetattr(int fd, int when, const Termios* t) noexcept __asm__("tcsetattr");
+        int sgcl_ioctl(int fd, unsigned long request, ...) noexcept __asm__("ioctl");
     }
 #elif !defined(_WIN32)
 #error "sgcl/io/detail/posix_tty.h: the terminal declarations of this system are not written yet"

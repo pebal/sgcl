@@ -12,7 +12,7 @@ csrf(const crypto::secret_bytes& key, const options& o);    // (3)
 2. The options; double-submit cookies signed under a key drawn now, so that they do not outlive the process, nor pass to
    another process of the same site.
 3. The options; double-submit cookies signed under `key` (HMAC-SHA256), for several processes behind one name. The key
-   is copied into plain memory, zeroed when the middleware goes.
+   is copied into plain memory, zeroed by [close](close.md), after which the middleware fails closed.
 
 ## Parameters
 
@@ -32,9 +32,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 

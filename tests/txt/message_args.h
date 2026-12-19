@@ -9,7 +9,7 @@
 // and tools/message_driver.cpp.
 #pragma once
 
-#include "sgcl/txt.h"
+#include <sgcl/txt.h>
 
 #include <cstdlib>
 #include <string>

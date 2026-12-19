@@ -1,6 +1,6 @@
 [sgcl](../../../README.md) › [core](../../README.md) › [mixin](../README.md) › [text](README.md)
 
-# sgcl::mixin::text\<Derived, CharT, Traits\>::copy
+# sgcl::mixin::text\<D, CharT, Traits\>::copy
 
 ```cpp
 size_type copy(CharT* dest, size_type n, size_type pos = 0) const;
@@ -27,13 +27,13 @@ Linear in the number of characters copied.
 
 ## Exceptions
 
-`out_of_range` when `pos > size()`.
+`out_of_range` when `pos > size()`; what the class's `as_string()` throws, for a text built on each call.
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <string_view>
 
 using namespace sgcl;
@@ -66,5 +66,5 @@ out of range
 ## See also
 
 - [str](str.md): the characters as a `std::basic_string`
-- [view, operator view_type](view.md): the characters as a view, nothing copied
-- [sgcl::mixin::text\<Derived, CharT, Traits\>](README.md)
+- [as_string_view, operator view_type](as_string_view.md): the characters as a view, nothing copied
+- [sgcl::mixin::text\<D, CharT, Traits\>](README.md)

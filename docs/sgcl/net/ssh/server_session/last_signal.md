@@ -3,7 +3,7 @@
 # sgcl::net::ssh::server_session::last_signal
 
 ```cpp
-string last_signal() const noexcept;
+string last_signal() const;
 ```
 
 The last signal the client sent to the program ([session::signal](../session/signal.md)), by its name without `SIG`; empty when none came. The handler decides what a signal does.
@@ -22,15 +22,15 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/ssh.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/ssh.h>
+#include <sgcl/net.h>
 #include <string>
 
 using namespace sgcl;
@@ -38,10 +38,12 @@ using namespace sgcl;
 int main() {
     net::ssh::server srv;
     srv.host_keys = {net::ssh::private_key::generate()};
-    srv.check_password = [](const string& user, const string& password) { return password == "secret"; };
+    srv.check_password = [](const string& user, string_view password) {
+        return password == "secret";
+    };
     srv.handle([](net::ssh::server_session s) {
-        (void)s.input().read_all();  // until the client's EOF
-        (void)s.output().write("signal: " + s.last_signal());
+        s.input().read_all();  // until the client's EOF
+        s.output().write("signal: " + s.last_signal());
     });
     net::listener l = net::tcp::listen("127.0.0.1:0");
     async::go(srv.async_serve(l));

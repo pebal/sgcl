@@ -3,21 +3,23 @@
 # sgcl::txt::regex::find
 
 ```cpp
-optional<match> find(const slice<const char>& text, size_t from = 0) const noexcept;      // (1)
-optional<match> find(const string& text, size_t from = 0) const noexcept;                 // (2)
-template<size_t N> optional<match> find(const char (&text)[N], size_t from = 0) const;    // (3)
-template<class P> requires std::same_as<P, const char*> || std::same_as<P, char*>
-optional<match> find(P text, size_t from = 0) const;                                      // (4)
+optional<match> find(const string& text, size_t from = 0) const;          // (1)
+optional<match> find(const string_slice& text, size_t from = 0) const;    // (2)
 ```
 
 Finds the first match that begins at or after the byte `from`: the leftmost one, and of those beginning there the
 one the order of the pattern prefers — the first branch of an alternation, a greedy quantifier taking what it can, a
 lazy one what it must.
 
-1. The text as a slice; the match holds it.
-2. The text as a string; the match holds it.
-3. An array of `char` up to its first NUL or its end, copied into a string the match holds.
-4. The characters at a pointer up to their NUL, copied into a string the match holds.
+1. The text is a [string](../../core/string/README.md), taken whole as a slice of itself and searched as (2) searches
+   it: the same object, nothing copied. A literal, a pointer up to its NUL, a `std::string` or a text with only an
+   `as_string()` comes here as a string made once at the call, which a match then holds; a `std::string_view` comes
+   as the copy the call spells, `string(view)`.
+2. The text is a [slice](../../core/slice/README.md), a string or a piece of one, and the match holds it with the
+   object the characters lie in: nothing is copied, whether a match is found or not.
+
+- (1–2) A text of [family::text](../../core/family/text.md) with an `as_slice()` of its own converts to both and makes
+  the call ambiguous: it is written `re.find(x.as_slice())`.
 
 ## Parameters
 
@@ -36,21 +38,19 @@ Linear in the length of the text after `from` times the length of the pattern.
 
 ## Exceptions
 
-- (1–2) None.
-- (3–4) `length_error` when the text is longer than 4294967295 bytes, the most a [string](../../core/string/README.md)
-  holds.
+`std::logic_error` on an empty regex (default-constructed).
 
 ## Notes
 
-A match holds the text it was found in, so it outlives the string it came from and a match of a temporary is safe
-to keep — which a `std::smatch` over a `std::string_view` is not. A loop over every match is [all](all.md), which
-keeps one machine for the whole walk.
+A match holds the text it was found in, so it outlives the string it came from and a match of a temporary string
+is safe to keep, which a `std::smatch` over a `std::string_view` is not. A loop over every match is [all](all.md),
+which keeps one machine for the whole walk.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

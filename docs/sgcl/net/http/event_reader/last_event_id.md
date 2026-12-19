@@ -3,11 +3,16 @@
 # sgcl::net::http::event_reader::last_event_id
 
 ```cpp
-string last_event_id() const noexcept;
+string last_event_id() const;
 ```
 
-The stream's last event id: the value of the last `id` field read (empty after an `id` without a value), kept across
-events. What a reconnection sends as `Last-Event-ID`.
+The stream's last event id as of the events [next](next.md) gave: the last event ID string of the WHATWG HTML
+Standard (§9.2.6), which every empty line sets from the last `id` field read, whether the block had data or not. After
+next gives an event, that event's id; once next gave the end or a failure, the string there, so a block of an `id`
+without data after the last event counts (`id: 41`, `data: a`, an empty line, `id: 50`, an empty line: 41 after the
+event, 50 at the end). An `id` without a value clears it; one holding NUL is ignored. It is never the id of an event
+next has not given yet, though the reader parses up to 16 KiB of the stream ahead, nor of an event the end cut
+(`id: 41` … `id: 42`, `data: cu`, then the end: 41). What a reconnection sends as `Last-Event-ID`.
 
 ## Parameters
 
@@ -15,7 +20,7 @@ None.
 
 ## Return value
 
-The last event id; empty when the stream gave none.
+The last event id; empty while the stream has set none.
 
 ## Complexity
 
@@ -23,16 +28,16 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -48,9 +53,9 @@ int main() {
             co_await events.async_send(e);
         }
     });
-    net::listener listener = net::tcp::listen("127.0.0.1:0");
-    auto serving = async::spawn(srv.async_serve(listener));
-    string url = "http://127.0.0.1:" + to_string(listener.local_endpoint().port()) + "/events";
+    net::listener l = net::tcp::listen("127.0.0.1:0");
+    auto serving = async::spawn(srv.async_serve(l));
+    string url = "http://127.0.0.1:" + to_string(l.local_endpoint().port()) + "/events";
     net::http::client web;
     web.proxy = net::http::proxy();
 

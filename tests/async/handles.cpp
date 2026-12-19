@@ -6,14 +6,16 @@
 // The primitives of async as handles: one word, a tracked_ptr to a state
 // the copies share, made by the constructor. A task takes them by value;
 // a state nobody holds is garbage, a task waiting on it with it; a global
-// holds one through rooted<H>.
-#include "tests/types.h"
+// holds one through box<H>.
+#include <tests/types.h>
+#include <tests/common/eventually.h>
 
 #include <atomic>
 #include <chrono>
 #include <optional>
 #include <thread>
 #include <type_traits>
+#include <vector>
 
 namespace {
     using namespace std::chrono_literals;
@@ -39,18 +41,11 @@ namespace {
     static_assert(sgcl::req::handle<sgcl::async::promise<int>>);
     static_assert(sgcl::req::handle<sgcl::async::promise<>>);
 
-    SGCL_ALWAYS_INLINE void settle() {
-        collector::clear_stack();
-        for (int i = 0; i < 3; ++i) {
-            collector::force_collect(true);
-        }
-    }
-
     // The worker of the example in the docs: the channels by value, from a
     // caller that returns before the task ends
     sgcl::async::task<> doubler(sgcl::async::channel<int> jobs, sgcl::async::channel<int> results) {
-        for (int v : jobs) {
-            co_await results.send(2 * v);
+        while (auto v = co_await jobs.receive()) {   // a range-for here would block the worker (asserted in Debug)
+            co_await results.send(2 * *v);
         }
         results.close();
     }
@@ -76,7 +71,7 @@ namespace {
     }
 
     // A global: static memory, which the collector does not trace
-    std::optional<rooted<sgcl::async::mutex>> global_lock;
+    std::optional<box<sgcl::async::mutex>> global_lock;
 }
 
 TEST(AsyncHandles_Test, ACopySharesTheChannel) {
@@ -146,22 +141,24 @@ TEST(AsyncHandles_Test, ACopySharesTheOthers) {
 // waiter and the frame are one garbage cycle, collected. A handle holding
 // a root (a root_ptr in the word) would keep the three for good.
 TEST(AsyncHandles_Test, ATaskWaitingOnAnUnheldChannelIsCollected) {
-    settle();
+    settle_heap();
     size_t channels = live_objects_named("12ChannelStateIiE");
     std::atomic<bool> waiting = false;
     off_frame([&] {
         sgcl::async::go(wait_forever(sgcl::async::channel<int>(), &waiting));
     });
-    for (int i = 0; i < 2000 && !waiting.load(); ++i) {
-        std::this_thread::sleep_for(1ms);
-    }
+    (void)test_wait::eventually([&] { return waiting.load(); });
     ASSERT_TRUE(waiting.load());
-    std::this_thread::sleep_for(20ms);                        // suspended on the receive
-    for (int i = 0; i < 16; ++i) {                            // the workers' stacks written over by other tasks
-        sgcl::async::spawn([]() -> sgcl::async::task<int> { co_return 1; }()).wait();
-    }
-    settle();
-    EXPECT_EQ(Probe::alive.load(), 0);                        // the frame collected: its local with it
+    // suspended on the receive a moment later: the collections the test
+    // waits by, with a hang net (one after a sleep of 20 ms before, which
+    // a task not yet suspended outlasted)
+    EXPECT_TRUE(test_wait::eventually([&] {
+        for (int i = 0; i < 16; ++i) {                        // the workers' stacks written over by other tasks
+            sgcl::async::spawn([]() -> sgcl::async::task<int> { co_return 1; }()).wait();
+        }
+        settle_heap();
+        return Probe::alive.load() == 0;                      // the frame collected: its local with it
+    }));
     EXPECT_EQ(live_objects_named("12ChannelStateIiE"), channels);
     sgcl::async::scheduler::stop();
 }
@@ -170,7 +167,7 @@ TEST(AsyncHandles_Test, ATaskWaitingOnAnUnheldChannelIsCollected) {
 // scanned conservatively, so the guard's word keeps the mutex's state after
 // the last handle is gone, and the guard's end unlocks it
 TEST(AsyncHandles_Test, AGuardInATaskFrameThroughACollection) {
-    settle();
+    settle_heap();
     size_t states = live_objects_named("10MutexState");
     sgcl::async::event proceed;
     std::atomic<bool> locked = false;
@@ -189,27 +186,25 @@ TEST(AsyncHandles_Test, AGuardInATaskFrameThroughACollection) {
         owner.unlock();
         co_return was_locked && unlocked;
     }(proceed, &locked));
-    for (int i = 0; i < 2000 && !locked.load(); ++i) {
-        std::this_thread::sleep_for(1ms);
-    }
+    (void)test_wait::eventually([&] { return locked.load(); });
     ASSERT_TRUE(locked.load());
     std::this_thread::sleep_for(10ms);
-    settle();
+    settle_heap();
     EXPECT_EQ(live_objects_named("10MutexState"), states + 1);   // kept by the guard's word in the frame
     proceed.set();
     EXPECT_TRUE(t.wait());
     sgcl::async::scheduler::stop();
 }
 
-// A global holds a primitive through rooted<H>: one state, alive through
+// A global holds a primitive through box<H>: one state, alive through
 // collections, the same state as a copy of the handle
-TEST(AsyncHandles_Test, AGlobalRootedMutex) {
-    settle();
+TEST(AsyncHandles_Test, AGlobalBoxedMutex) {
+    settle_heap();
     size_t states = live_objects_named("10MutexState");
     off_frame([] {
         global_lock.emplace(std::in_place);
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(live_objects_named("10MutexState"), states + 1);
     off_frame([] {
         sgcl::async::mutex copy = **global_lock;
@@ -219,8 +214,32 @@ TEST(AsyncHandles_Test, AGlobalRootedMutex) {
         copy.unlock();
     });
     global_lock.reset();
-    settle();
+    settle_heap();
     EXPECT_EQ(live_objects_named("10MutexState"), states);
+}
+
+// A channel in a std container through box<H>: the handle in a managed
+// object of its own, its state kept through collections, the values sent
+// through one copy received through another (DESIGN 600)
+TEST(AsyncHandles_Test, ChannelsInAStdContainer) {
+    std::vector<box<sgcl::async::channel<int>>> chans;
+    off_frame([&] {
+        for (int i = 0; i < 3; ++i) {
+            chans.emplace_back(std::in_place, 4);
+        }
+    });
+    settle_heap();
+    off_frame([&] {
+        for (int i = 0; i < 3; ++i) {
+            EXPECT_TRUE(chans[i]->try_send(i));
+        }
+        sgcl::async::channel<int> copy = *chans[2];
+        EXPECT_EQ(copy.try_receive(), sgcl::optional<int>(2));
+    });
+    settle_heap();
+    off_frame([&] {
+        EXPECT_EQ(chans[0]->try_receive(), sgcl::optional<int>(0));
+    });
 }
 
 // An atomic of a handle: load, store and exchange by identity, the object

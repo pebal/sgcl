@@ -12,10 +12,10 @@
 // bsdtar writes unencoded — decodes it and compares with the file, and
 // codes the file itself and compares with libarchive's stream byte for
 // byte. The rest is our encoder against our decoder.
-#include "common.h"
-#include "tests/source_root.h"
+#include <tests/compress/common.h>
+#include <tests/source_root.h>
 
-#include "sgcl/compress/detail/ppmd7.h"
+#include <sgcl/compress/detail/ppmd7.h>
 
 #include <cstdlib>
 #include <filesystem>
@@ -206,8 +206,8 @@ TEST(Ppmd_Tests, LibarchiveStreamsBothWays) {
         std::ofstream(file, std::ios::binary).write(t.data(), std::streamsize(t.size()));
         auto archive = dir / (name + ".7z");
         std::filesystem::remove(archive);
-        std::string cmd = "cd '" + dir.string() + "' && bsdtar --format 7zip --options 7zip:compression=ppmd -cf '" + archive.string() + "' '" + name + "'";
-        ASSERT_EQ(std::system(cmd.c_str()), 0) << cmd;
+        const std::string cmd = "bsdtar --format 7zip --options 7zip:compression=ppmd -cf '" + archive.string() + "' '" + name + "'";
+        ASSERT_EQ(run_status(cmd, convert_cap, {.dir = dir}), 0) << cmd;
         Packed p;
         ASSERT_TRUE(unpack_7z(slurp(archive), p)) << name;
         EXPECT_EQ(p.order, 6u);

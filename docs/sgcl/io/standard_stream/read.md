@@ -3,7 +3,7 @@
 # sgcl::io::standard_stream::read, async_read
 
 ```cpp
-expected<size_t, error> read(const slice<byte>& buffer);                                // (1)
+expected<size_t, error> read(span<byte> buffer);                                        // (1)
 async::task<expected<size_t, error>> async_read(const slice<byte>& buffer) noexcept;    // (2)
 ```
 
@@ -12,13 +12,14 @@ Reads what is available into `buffer`, at most its size, through the [file](../f
 
 1. Waits on the calling thread until some bytes come, or the end.
 2. The same as a task: a terminal, a redirected file or a pipe from the shell is read on the
-   [blocking pool](../../async/spawn_blocking.md), a non-blocking descriptor on the [reactor](../../async/readable.md).
+   [blocking pool](../../async/spawn_blocking.md), a non-blocking descriptor on the [reactor](../../async/readable.md)
+   (on macOS a non-blocking FIFO or pipe on the pool, as [from_fd](../from_fd.md) serves it).
 
 ## Parameters
 
 | Parameter | Description |
 |---|---|
-| `buffer` | where the bytes go |
+| `buffer` | where the bytes go: (1) the caller's memory, any contiguous bytes (an array on the stack, a `vector<byte>`, a `std::vector`, a slice), nothing of it kept once the call returns; (2) a slice, which the task holds, and its owner with it, until it ends |
 
 ## Return value
 
@@ -31,14 +32,14 @@ One read of the descriptor, linear in the bytes read.
 
 ## Exceptions
 
-- (1) `std::system_error` when the descriptor is non-blocking and the thread of the reactor, or of the timers, which
-  its first use starts, cannot be made.
+- (1) `std::system_error` when the descriptor is served by the reactor (non-blocking, and on macOS not a FIFO or
+  pipe) and the thread of the reactor, or of the timers, which its first use starts, cannot be made.
 - (2) None: the task's own exceptions are the task's.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -8,7 +8,9 @@
 // tests is a pseudo-terminal's end (io::pty), and the termios flags are read
 // back from it. (crypto::read_password, a password read under
 // disable_echo, is tests/crypto/read_password.cpp's.)
-#include "tests/types.h"
+#include <sgcl/async/timeout.h>
+#include <tests/types.h>
+#include <tests/common/eventually.h>
 
 #include <chrono>
 #include <csignal>
@@ -73,16 +75,28 @@ TEST(IoTerminal_Tests, RawModeAndItsGuard) {
         EXPECT_EQ(now.c_cc[VMIN], 1);
         EXPECT_EQ(now.c_cc[VTIME], 0);
         // a byte without a line end is there at once, ^C is a byte, nothing echoed
+        // (read until both are there, not after a sleep of 20 ms: the
+        // terminal's side may hand them over in two reads)
         ASSERT_TRUE(p.write("a\x03"));
-        char got[4] = {};
-        std::this_thread::sleep_for(20ms);
-        EXPECT_EQ(::read(t, got, sizeof got), 2);
-        EXPECT_EQ(std::string(got, 2), "a\x03");
+        std::string got;
+        EXPECT_TRUE(test_wait::eventually([&] {
+            char b[4] = {};
+            const ssize_t n = ::read(t, b, sizeof b - got.size());
+            if (n > 0) {
+                got.append(b, size_t(n));
+            }
+            return got.size() >= 2;
+        }));
+        EXPECT_EQ(got, "a\x03");
         EXPECT_EQ(drain(p), "");
         // and "\n" goes out as it is, no "\r" added
         EXPECT_EQ(::write(t, "x\n", 2), 2);
-        std::this_thread::sleep_for(20ms);
-        EXPECT_EQ(drain(p), "x\n");
+        std::string out;
+        EXPECT_TRUE(test_wait::eventually([&] {
+            out += drain(p);
+            return out.size() >= 2;
+        }));
+        EXPECT_EQ(out, "x\n");
     }   // the guard's end gives the terminal back
     auto after = modes_of(t);
     EXPECT_EQ(after.c_lflag, before.c_lflag);
@@ -188,26 +202,45 @@ TEST(IoTerminal_Tests, SizeChangesBySigwinch) {
     sgcl::async::channel<terminal_size> sizes = io::size_changes(t, stop.token());
     ASSERT_TRUE(io::set_terminal_size(t, {.rows = 30, .columns = 100}));
     ::kill(::getpid(), SIGWINCH);
-    auto first = sgcl::async::spawn(sgcl::async::with_timeout(next_size(sizes), 5s)).wait();
+    auto first = sgcl::async::spawn(sgcl::async::with_timeout(next_size(sizes), sgcl::duration(test_wait::hang_net()))).wait();
     ASSERT_TRUE(first && *first);
     EXPECT_EQ(**first, (terminal_size{30, 100, 0, 0}));
-    // two changes before a receive: the newer replaces the older
+    // the stop ends it: the channel closed
+    stop.request_stop();
+    auto end = sgcl::async::spawn(sgcl::async::with_timeout(next_size(sizes), sgcl::duration(test_wait::hang_net()))).wait();
+    ASSERT_TRUE(end);         // not timed out
+    EXPECT_FALSE(*end);       // closed
+    EXPECT_TRUE(sizes.closed());
+}
+
+// Two changes before a receive: the newer replaces the size not received
+// yet. The follower is driven through a channel of the test's own in
+// place of the signal's (the same detail::follow_sizes that size_changes
+// runs), a rendezvous, so that each send returns once the follower took
+// it; the stop is seen only at the top of its loop, after the second
+// change was offered, and it closes the channel then. So when the channel
+// is closed both changes are in it, with no time between: one receive
+// gives the newer, and nothing is behind it. A channel that kept the
+// older gives {31, 101}; one that blocked on it never closes (the hang
+// net). (Two real SIGWINCHes 100 ms apart before, then a receive)
+TEST(IoTerminal_Tests, ANewerSizeReplacesOneNotReceived) {
+    io::pty p = io::open_pty({.rows = 24, .columns = 80}).value();
+    int t = p.terminal().fd();
+    sgcl::async::stop_source stop;
+    sgcl::async::channel<int> winch;   // capacity 0: a send ends at the follower's receive
+    sgcl::async::channel<terminal_size> sizes(1);
+    sgcl::async::go(io::detail::follow_sizes(t, winch, sizes, stop.token()));
     ASSERT_TRUE(io::set_terminal_size(t, {.rows = 31, .columns = 101}));
-    ::kill(::getpid(), SIGWINCH);
-    std::this_thread::sleep_for(100ms);
+    ASSERT_TRUE(winch.send(SIGWINCH).wait());
     ASSERT_TRUE(io::set_terminal_size(t, {.rows = 32, .columns = 102}));
-    ::kill(::getpid(), SIGWINCH);
-    std::this_thread::sleep_for(100ms);
+    ASSERT_TRUE(winch.send(SIGWINCH).wait());
+    stop.request_stop();
+    ASSERT_TRUE(test_wait::eventually([&] { return sizes.closed(); }));
     auto newest = sizes.try_receive();
     ASSERT_TRUE(newest);
     EXPECT_EQ(*newest, (terminal_size{32, 102, 0, 0}));
     EXPECT_FALSE(sizes.try_receive());
-    // the stop ends it: the channel closed
-    stop.request_stop();
-    auto end = sgcl::async::spawn(sgcl::async::with_timeout(next_size(sizes), 5s)).wait();
-    ASSERT_TRUE(end);         // not timed out
-    EXPECT_FALSE(*end);       // closed
-    EXPECT_TRUE(sizes.closed());
+    sgcl::async::scheduler::stop();
 }
 
 TEST(IoTerminal_Tests, SizeChangesEndWithTheirChannel) {

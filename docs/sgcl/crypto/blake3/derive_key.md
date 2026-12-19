@@ -3,7 +3,7 @@
 # sgcl::crypto::blake3::derive_key
 
 ```cpp
-static secret_bytes derive_key(const slice<const byte>& context, const slice<const byte>& key_material,
+static secret_bytes derive_key(span<const byte> context, span<const byte> key_material,
                                size_t n = 32) noexcept;
 ```
 
@@ -17,7 +17,7 @@ of a key agreement, a master key. Where a protocol names HKDF, [hkdf](../hkdf/RE
 
 | Parameter | Description |
 |---|---|
-| `context` | the context string, bytes or text |
+| `context` | the context string, bytes (a text through `as_span()`) |
 | `key_material` | the secret the key is derived from |
 | `n` | the bytes of key, 32 by default; any number |
 
@@ -36,15 +36,16 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    crypto::secret_bytes key = crypto::blake3::derive_key("example.com 2026-10-05 session tokens v1",
-                                                          "input key material");
+    crypto::secret_bytes key =
+        crypto::blake3::derive_key(string("example.com 2026-10-05 session tokens v1").as_span(),
+                                   string("input key material").as_span());
     println(encoding::hex::encode(key));
 }
 ```

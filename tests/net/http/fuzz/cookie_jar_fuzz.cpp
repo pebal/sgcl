@@ -21,7 +21,8 @@
 // jar, which then sends what the first sends.
 // Built with libFuzzer (tests/fuzz/run.sh tests/net/http/fuzz/cookie_jar_fuzz.cpp)
 // or replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/net/http/cookie_jar.h"
+#include <sgcl/net/http/cookie_jar.h>
+#include <sgcl/net/http/public_suffix.h>
 
 #include <cstdint>
 #include <string>
@@ -51,14 +52,14 @@ namespace {
             if (!want.empty()) {
                 want += "; ";
             }
-            want += c.name.view();
+            want += c.name.as_string_view();
             want += '=';
-            bool quote = c.value.view().find_first_of(" ,") != std::string_view::npos;
+            bool quote = c.value.as_string_view().find_first_of(" ,") != std::string_view::npos;
             want += quote ? "\"" : "";
-            want += c.value.view();
+            want += c.value.as_string_view();
             want += quote ? "\"" : "";
         }
-        check(field.view() == want);
+        check(field.as_string_view() == want);
         auto t = net::http::detail::jar_target(u);
         if (!t) {
             check(list.empty());
@@ -66,18 +67,18 @@ namespace {
         }
         size_t last_path = SIZE_MAX;
         for (auto& c : list) {
-            auto d = c.domain.view();
+            auto d = c.domain.as_string_view();
             bool host_only = d.empty() || d.front() != '.';
             if (!host_only) {
                 d.remove_prefix(1);
                 check(!t->is_ip && net::http::detail::public_suffix_length(d) < d.size());
             }
             check(host_only ? d == t->host : net::http::detail::domain_match(t->host, d, false));
-            check(net::http::detail::path_match(t->path.view(), c.path.view()));
+            check(net::http::detail::path_match(t->path.as_string_view(), c.path.as_string_view()));
             check(!c.secure || t->secure);
             check(!c.expires || c.expires->unix_nano() > time::detail::now_nanos() - 1000000000);
-            check(c.name.size() + c.value.size() <= 4096 && !net::http::detail::jar_has_control(c.name.view())
-                  && !net::http::detail::jar_has_control(c.value.view()));
+            check(c.name.size() + c.value.size() <= 4096 && !net::http::detail::jar_has_control(c.name.as_string_view())
+                  && !net::http::detail::jar_has_control(c.value.as_string_view()));
             check(c.path.size() <= last_path);
             last_path = c.path.size();
         }
@@ -105,7 +106,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
             case 0:
             case 1:
             case 2:
-                if (auto c = net::http::cookie::parse(string(arg))) {
+                if (auto c = net::http::cookie::parse(arg)) {
                     jar.set_cookies(u, {*c});
                 }
                 break;
@@ -120,7 +121,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
                 }
                 break;
             case 5:
-                if (auto c = net::http::cookie::parse(string(arg))) {
+                if (auto c = net::http::cookie::parse(arg)) {
                     (void)jar.remove(c->domain, c->path, c->name);
                     (void)jar.remove(c->domain);
                 }

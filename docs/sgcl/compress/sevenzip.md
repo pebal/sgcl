@@ -3,7 +3,7 @@
 # sgcl::compress::sevenzip
 
 ```cpp
-#include "sgcl/compress/sevenzip.h"   // or "sgcl/compress.h"
+#include <sgcl/compress/sevenzip.h>   // or <sgcl/compress.h>
 
 namespace sgcl::compress::sevenzip {
     using error = compress::error;
@@ -14,11 +14,11 @@ namespace sgcl::compress::sevenzip {
     class archive;
     class writer;
 
-    expected<void, error> extract(const string& archive_path, const string& directory,
+    expected<void, error> extract(string_view archive_path, string_view directory,
                                   const options& o = {});
     async::task<expected<void, error>> async_extract(string archive_path, string directory,
                                                      options o = {}) noexcept;
-    expected<void, error> create(const string& directory, const string& archive_path,
+    expected<void, error> create(string_view directory, string_view archive_path,
                                  const options& o = {});
     async::task<expected<void, error>> async_create(string directory, string archive_path,
                                                     options o = {}) noexcept;
@@ -29,7 +29,7 @@ namespace sgcl::compress::sevenzip {
 write — LZMA, LZMA2, PPMd, BZip2, Deflate, Deflate64, Copy — with the filters before them: the branch converters of
 x86 (BCJ and BCJ2), ARM, ARM-Thumb, ARM64, PowerPC, SPARC, IA-64 and RISC-V, and Delta; solid and non-solid archives,
 headers plain and packed, empty files, directories, symbolic links, anti-items, times and attributes, and passwords
-(7zAES), the header encrypted too or not. Writing makes what 7-Zip makes: LZMA2 (or LZMA, PPMd, Deflate, Copy),
+(7zAES), the header encrypted too or not. Writing makes what 7-Zip makes: LZMA2 (or LZMA, PPMd, BZip2, Deflate, Copy),
 solid, the filters chosen by what each file is, the header packed with LZMA, and with a password everything
 encrypted; Deflate64 is read, not written.
 
@@ -39,8 +39,8 @@ none with a password — so the reference for what an archive holds is 7-Zip. Th
 [archive](sevenzip-archive/README.md) to read, its entries in any order or all of them in order, a
 [writer](sevenzip-writer/README.md) that writes entry after entry, and what `7zz x` and `7zz a` do to a directory
 ([extract](sevenzip-extract.md), [create](sevenzip-create.md)). With a password,
-`compress::sevenzip::archive::open("backup.7z", {.password = secret})` reads an archive and
-`compress::sevenzip::extract("backup.7z", "restored", {.password = secret})` unpacks one.
+`compress::sevenzip::archive::open("backup.7z", {.password = "correct horse"})` reads an archive and
+`compress::sevenzip::extract("backup.7z", "restored", {.password = "correct horse"})` unpacks one.
 
 ## Rules
 
@@ -51,19 +51,29 @@ none with a password — so the reference for what an archive holds is 7-Zip. Th
 - **Checked.** The signature header, the header and a packed header have CRC-32s; every entry's data is counted to
   its size and checked against its CRC-32, and a folder with a CRC of its own is checked at its end
   (`errc::checksum`). Every coder of a folder must end where the header says its output ends — LZMA's and PPMd's
-  range coders at zero, LZMA2's end byte, Deflate's last block, BZip2's end of stream, every stream of BCJ2 used up —
-  as 7-Zip checks it, so a damaged stream that decodes to the right bytes and goes on is `errc::corrupt`.
+  range coders at zero, LZMA2's end byte, Deflate's last block, BZip2's end of stream, every stream of BCJ2 used up,
+  a branch converter's or Delta's input at its own end with nothing left over — so a damaged stream that decodes to
+  the right bytes and goes on is `errc::corrupt`, also when it ends in the piece that reached the size. (7-Zip
+  checks LZMA's, LZMA2's and BCJ2's ends this way; it takes Deflate and filter data that goes on.)
 - **Refused before anything is allocated:** a count in the header (files, folders, coders, bind pairs, streams)
-  larger than the bytes of the header can hold, more entries than the [limits](limits.md)' `max_entries`
-  (1 000 000), a header past 64 MiB (packed or not), a folder whose decoders need more than `max_memory` (1 GiB;
-  LZMA's and LZMA2's dictionaries are counted as large as the folder's output when that is smaller, PPMd's memory as
-  its properties say), and in a whole read an entry larger than `max_size`.
-- **Passwords** are the [options](sevenzip-options.md)' `password`: the caller's bytes, read when the archive is
-  opened or the writer made. 7zAES is AES-256 in CBC mode, its key made from the password — given in UTF-8, hashed in
-  UTF-16LE as 7-Zip hashes it — by 2^k rounds of SHA-256 over a salt, the password and the round's number. Without a
-  password an encrypted entry is listed, with `encrypted`, and reading it is `errc::password_required`; when the
-  header is encrypted too (7-Zip's `-mhe=on`), opening the archive is. A wrong password is `errc::wrong_password`,
-  from `open` (an encrypted header), `read`, `reader` and `walk` alike ([sevenzip::archive](sevenzip-archive/README.md)).
+  larger than the bytes of the header can hold, more folders than packed streams (each takes one at least), more
+  entries or folders than the [limits](limits.md)' `max_entries` (1 000 000), a header past 64 MiB (packed or not), a
+  folder whose decoders need more than `max_memory` (1 GiB; LZMA's and LZMA2's dictionaries are counted as large as
+  the folder's output when that is smaller, PPMd's memory as its properties say; [extract](sevenzip-extract.md)
+  holds every folder to it before anything is written), and in `read`, `reader` and `walk` an entry whose end in its
+  folder passes `max_size`: the folder is decoded from its start to there. The limits are those the archive is
+  opened with wherever a read gives none.
+- **Passwords** are the [options](sevenzip-options.md)' `password`, a
+  [crypto::secret_text](../crypto/secret_text/README.md) of their own, read when the archive is opened or the writer
+  made; the library keeps no copy of it in managed memory. 7zAES is AES-256 in CBC mode, its key made from the
+  password — given in UTF-8, hashed in UTF-16LE as 7-Zip hashes it — by 2^k rounds of SHA-256 over a salt, the
+  password and the round's number. Without a password an encrypted entry is listed, with `encrypted`, and reading it
+  is `errc::password_required`; when the header is encrypted too (7-Zip's `-mhe=on`), opening the archive is. A wrong
+  password is `errc::wrong_password`, from `open` (an encrypted header), `read`, `reader` and `walk` alike
+  ([sevenzip::archive](sevenzip-archive/README.md)). A folder's key is made at the first read of its data, once for
+  each salt and k, and the rounds of all of an archive's keys together may be at most 2^26 (four keys of k = 24;
+  7-Zip's archives share one key of k = 19): a key past that is `errc::too_large`, so that an archive of many folders
+  with salts of their own costs no hour.
 - Methods the library does not know (Rar, ARJ, 7-Zip's own external codecs) are `errc::unsupported`, named in the
   error with their ID.
 - The writer keeps its first error, as every stream of the module does: an archive is written freely and checked
@@ -91,24 +101,24 @@ none with a password — so the reference for what an archive holds is 7-Zip. Th
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     {
         compress::sevenzip::writer w("secret.7z", {.password = "correct horse"});
-        w.add("plan.txt", "meet at noon\n");
+        w.add("plan.txt", string("meet at noon\n").as_span());
         if (auto done = w.close(); !done) {
             println("{}", done.error().message());
             return 1;
         }
     }
-    (void)compress::sevenzip::extract("secret.7z", "restored", {.password = "correct horse"});
+    compress::sevenzip::extract("secret.7z", "restored", {.password = "correct horse"});
     print("{}", io::read_text("restored/plan.txt").value_or(string("?")));
-    (void)io::remove_all("restored");
-    (void)io::remove("secret.7z");
+    io::remove_all("restored");
+    io::remove("secret.7z");
 }
 ```
 
@@ -120,9 +130,10 @@ meet at noon
 
 ## See also
 
-- [xz](xz/README.md), [lzma](lzma/README.md): the methods; [bzip2](bzip2/README.md), [flate](flate/README.md): the others read
+- [xz](xz/README.md), [lzma](lzma/README.md), [bzip2](bzip2/README.md), [flate](flate/README.md): the methods
 - [zip](zip.md), [tar](tar.md): the other archives
-- [crypto::secret](../crypto/secret/README.md): a password kept in memory the collector does not copy
+- [crypto::secret_text](../crypto/secret_text/README.md): the form of the password
+- [crypto::secret](../crypto/secret/README.md): the form of its key
 - `tests/compress/sevenzip.cpp`: archives of every method made by 7-Zip and libarchive, read and compared with the
   files; passwords both ways, AES-256-CBC on NIST SP 800-38A, the key against one computed apart;
   `tests/compress/files.cpp`: `extract` and `create` both ways against 7-Zip's `7zz`;

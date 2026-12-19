@@ -3,7 +3,7 @@
 # sgcl::txt::normalize
 
 ```cpp
-#include "sgcl/txt/normalize.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/normalize.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     template<class Form>
@@ -41,8 +41,9 @@ The text in the form; `text` itself, the same object, when it is in the form alr
 
 ## Complexity
 
-Linear in the length of the text. The marks of one character are put in canonical order by an insertion sort,
-quadratic in their number, which is a handful.
+Linear in the length of the text. The marks of one character are put in canonical order by an insertion sort
+while they are a handful, as they are in honest text, and by a counting sort over the 256 classes past 32 of them:
+a text of one letter and a hundred thousand marks out of order is normalized in linear time too.
 
 ## Exceptions
 
@@ -62,8 +63,8 @@ quadratic in their number, which is a handful.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

@@ -3,7 +3,7 @@
 # sgcl::math::random
 
 ```cpp
-#include "sgcl/math/random.h"   // or "sgcl/math.h"
+#include <sgcl/math/random.h>   // or <sgcl/math.h>
 
 namespace sgcl::math {
     class random;
@@ -11,7 +11,8 @@ namespace sgcl::math {
 ```
 
 `sgcl::math::random` is a generator of random numbers and the questions a program asks of one: a number below a
-bound, a die, a coin, a double, a normal or an exponential variate, a shuffle, one element of a list. It is what
+bound, a die, a coin, a double, a normal, exponential, Poisson, binomial or Zipf variate, an index by weights, a
+shuffle, one element of a list, a sample of k of them. It is what
 Go's `math/rand/v2` is, as one type, with nothing global and no second road: where Go has `rand.IntN` on a global
 source and `rand.New(src).IntN` on a source of one's own, here a program makes a `random` and asks it,
 `math::random r; r.next_int(n)`.
@@ -38,7 +39,7 @@ library's `random()`.
   and `Perm`, which are computed from them as here. `random()` takes its key from a generator of the thread, which
   takes its own from the system (`std::random_device`) the first time the thread asks, and again in the child of a
   `fork()`; two defaults never repeat each other, in two threads or across a fork.
-- **A value of 304 bytes, no pointer in it**, trivially copyable. It goes anywhere, a `std::vector` and a global
+- **A value of 592 bytes, no pointer in it**, trivially copyable. It goes anywhere, a `std::vector` and a global
   included. A copy copies the stream: both draw the same numbers after. It is not for sharing between threads:
   one to a thread or a task, as any value.
 - **An error of the program throws.** A bound of zero or below, an empty range, a negative standard deviation, a
@@ -68,6 +69,10 @@ library's `random()`.
 | [next_bool](next_bool.md) | a coin |
 | [next_normal](next_normal.md) | a normal variate of a mean and a standard deviation |
 | [next_exponential](next_exponential.md) | an exponential variate of a rate |
+| [next_poisson](next_poisson.md) | a Poisson variate of a mean (Knuth's below 10, Hörmann's PTRS from 10) |
+| [next_binomial](next_binomial.md) | a binomial variate of n trials of probability p (inversion, BTRS) |
+| [next_weighted](next_weighted.md) | an index in proportion to weights, by a walk or a [weighted_index](../weighted_index/README.md) |
+| [next_zipf](next_zipf.md) | a variate of a [zipf](../zipf/README.md) distribution, Go's `rand.Zipf` |
 | [next_bytes](next_bytes.md) | fills bytes from the stream |
 | [operator()](operator_call.md) | the next draw, for the distributions of `<random>` |
 
@@ -78,6 +83,7 @@ library's `random()`.
 | [shuffle](shuffle.md) | the elements of a range in a random order |
 | [pick](pick.md) | one element of a range, each as likely |
 | [permutation](permutation.md) | `0 … n - 1` in a random order |
+| [sample](sample.md) | k distinct indexes or elements in a random order, Python's `random.sample` |
 
 #### Characteristics
 
@@ -97,9 +103,9 @@ of ChaCha8, a call to the system only the first time in a thread. The times agai
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 using namespace sgcl;
 

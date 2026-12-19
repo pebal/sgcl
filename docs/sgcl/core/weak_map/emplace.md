@@ -32,9 +32,7 @@ already there and `false`.
 
 ## Complexity
 
-Constant on average, plus, when the insertion brings the count since the last sweep past the threshold, a
-[sweep](sweep.md), linear in the number of entries: amortized constant, as the threshold is the number of entries
-the map had after the last sweep, 16 at least.
+Constant on average, the erasure of the entries of at most 8 dead objects included.
 
 ## Exceptions
 
@@ -44,14 +42,16 @@ When the constructor of `T` throws, nothing is inserted and the map is as it was
 
 ## Notes
 
-Every entry added counts towards the next sweep, which the insertion that brings the count past the threshold runs
-before it returns.
+After its search, and its insertion when it inserts, the call erases the entries of at most 8 dead objects whose keys
+have come, as every call that changes the map does ([sweep](sweep.md)): the arguments are read before anything is
+erased. An object that gets its entry is watched by the
+map's expiry queue, one node of 16 bytes, unless the map has it already from an entry erased while the object lived.
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

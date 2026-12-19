@@ -3,7 +3,7 @@
 # sgcl::net::acme::client::dns01_value
 
 ```cpp
-string dns01_value(const string& token) const;
+string dns01_value(string_view token) const;
 ```
 
 The value of dns-01's TXT record for a token (RFC 8555 §8.4): the SHA-256 of the
@@ -26,13 +26,13 @@ Linear in the length of the token.
 
 ## Exceptions
 
-None but running out of memory.
+None.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/acme.h"
+#include <sgcl/io.h>
+#include <sgcl/net/acme.h>
 
 using namespace sgcl;
 

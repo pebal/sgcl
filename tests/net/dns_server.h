@@ -17,9 +17,10 @@
 // name; a delay. It counts what it saw.
 #pragma once
 
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <src/net/detail/dns_message.h>
+#include <sgcl/core.h>
+#include <sgcl/net.h>
 
 #include <algorithm>
 #include <atomic>
@@ -499,7 +500,10 @@ namespace dns_test {
             return host + ":" + std::to_string(port);
         }
 
-        net::dns::options options(std::chrono::milliseconds timeout = std::chrono::milliseconds(500), int attempts = 1) const {
+        // The default timeout is a net for a server that never answers
+        // (RULES, tests under load), not a measure: a test of a
+        // timeout passes its own
+        net::dns::options options(std::chrono::milliseconds timeout = std::chrono::milliseconds(30000), int attempts = 1) const {
             net::dns::options o;
             o.servers = {string(address())};
             o.timeout = timeout;

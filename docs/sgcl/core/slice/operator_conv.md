@@ -29,8 +29,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <numeric>
 #include <span>
 
@@ -56,5 +56,5 @@ Output:
 ## See also
 
 - [data](data.md): the elements as a plain pointer
-- [(constructor)](slice.md): a slice of a `std::span`
+- [(constructor)](slice.md): a slice of an owner
 - [sgcl::slice\<T\>](README.md)

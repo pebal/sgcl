@@ -20,9 +20,10 @@ big_float(const big_float& value, uint32_t precision, rounding mode);           
 template<std::same_as<bool> B>
 big_float(B) = delete;                                                                           // (11)
 explicit big_float(long double) = delete;                                                        // (12)
-explicit big_float(const string& text);                                                          // (13)
-big_float(const big_float&) noexcept = default;                                                  // (14)
-big_float(big_float&& other) noexcept;                                                           // (15)
+explicit big_float(string_view text);                                                            // (13)
+big_float(std::nullptr_t) = delete;                                                              // (14)
+big_float(const big_float&) noexcept = default;                                                  // (15)
+big_float(big_float&& other) noexcept;                                                           // (16)
 ```
 
 Constructs a binary floating-point number. A precision is the number of bits of the mantissa, from 1 to 2³² − 1;
@@ -42,8 +43,10 @@ the mode is how the value is rounded to it ([rounding](../../core/rounding.md)).
 - (12) Deleted: a `long double` would arrive rounded to a double.
 - (13) The number a literal in the program writes, at 64 bits: the value [parse](parse.md) reads, or
     `bad_expected_access<parse_error>`.
-- (14) A copy: the mantissa's object is shared.
-- (15) A move, which is the copy (14): the value moved from keeps its value.
+- (14) Deleted: `big_float(nullptr)` does not compile; a null pointer would otherwise reach the text's view. A literal
+  `0` is the whole number zero, (2).
+- (15) A copy: the mantissa's object is shared.
+- (16) A move, which is the copy (15): the value moved from keeps its value.
 
 ## Parameters
 
@@ -57,7 +60,7 @@ the mode is how the value is rounded to it ([rounding](../../core/rounding.md)).
 
 ## Complexity
 
-- (1–2), (14–15) Constant.
+- (1–2), (15–16) Constant.
 - (3–10) Linear in the value's length; a fraction one division of its parts.
 - (13) As [parse](parse.md).
 
@@ -72,8 +75,8 @@ the mode is how the value is rounded to it ([rounding](../../core/rounding.md)).
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 using namespace sgcl;
 

@@ -3,7 +3,7 @@
 # sgcl::crypto::aes_ctr::xor_key_stream
 
 ```cpp
-void xor_key_stream(const slice<byte>& out, const slice<const byte>& in);
+void xor_key_stream(span<byte> out, span<const byte> in);
 ```
 
 XORs `in` with the next `in.size()` bytes of the keystream into `out`: encrypts a plaintext, or decrypts a
@@ -39,9 +39,9 @@ Nothing is written and the place in the keystream does not move then.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

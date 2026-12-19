@@ -5,16 +5,11 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../../core/aliases.h"
-#include "../../core/slice.h"
-#include "bytes.h"
-#include "paths.h"
+#include <sgcl/core/detail/os.h>
 
-#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
-#include <stdexcept>
 
 #if defined(_MSC_VER) && !defined(__clang__)
 #include <intrin.h>
@@ -22,7 +17,7 @@
 
 // The product of two 64-bit words (the module's paths: paths.h)
 
-namespace sgcl::crypto::detail {
+namespace sgcl::inline v1::crypto::detail {
     SGCL_INLINE_HOT uint32_t rotl32(uint32_t v, int n) noexcept {
         return v << n | v >> (32 - n);
     }

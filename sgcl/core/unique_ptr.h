@@ -5,11 +5,24 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "detail/pointer.h"
-#include "detail/unique_ptr.h"
-#include "types.h"
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/pointer.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/detail/unique_ptr.h>
+#include <sgcl/core/types.h>
 
-namespace sgcl {
+#include <cstddef>
+#include <memory>   // std::unique_ptr, std::hash
+#include <type_traits>
+#include <typeinfo>
+#include <utility>
+// IWYU pragma: no_include <functional> (std::hash comes with <memory>: <functional> is 4000 lines more)
+
+namespace sgcl::inline v1 {
+    namespace detail {
+        class MakerBase;   // maker.h: make_tracked's adopt
+    }
+
     template<class T>
     class unique_ptr
     : public detail::UniquePtr<T> {
@@ -71,7 +84,7 @@ namespace sgcl {
         // and nothing moved, when empty or the object is not a U)
         template<class U>
         SGCL_INLINE_HOT bool is() const noexcept {
-            return detail::Pointer::type_info<detail::NoObject>(this->get()) == typeid(U);
+            return detail::same_type(detail::Pointer::type_info<detail::NoObject>(this->get()), typeid(U));
         }
 
         template<class U>
@@ -95,6 +108,7 @@ namespace sgcl {
 
         template<class> friend class tracked_ptr;
         template<class> friend class unique_ptr;
+        friend class detail::MakerBase;
         template<class U, class V> friend unique_ptr<U> static_pointer_cast(unique_ptr<V>&&) noexcept;
         template<class U, class V> friend unique_ptr<U> dynamic_pointer_cast(unique_ptr<V>&&) noexcept;
         template<class U, class V> friend unique_ptr<U> const_pointer_cast(unique_ptr<V>&&) noexcept;
@@ -129,3 +143,12 @@ namespace std {
         }
     };
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::unique_ptr<int>) == 8);
+    static_assert(alignof(sgcl::unique_ptr<int>) == 8);
+}
+#endif
+// ABI layout end

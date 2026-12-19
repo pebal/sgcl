@@ -3,7 +3,7 @@
 # sgcl::crypto::x25519::public_key::from_bytes
 
 ```cpp
-static expected<public_key, error> from_bytes(const slice<const byte>& bytes) noexcept;
+static expected<public_key, error> from_bytes(span<const byte> bytes) noexcept;
 ```
 
 Makes the key of 32 bytes, as the peer sent them. Any 32 bytes are a key, as RFC 7748 §5 and Go have it: bit 255
@@ -31,9 +31,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -3,7 +3,7 @@
 # sgcl::async::rate_limiter::reservation
 
 ```cpp
-#include "sgcl/async/rate_limiter.h"   // or "sgcl/async.h"
+#include <sgcl/async/rate_limiter.h>   // or <sgcl/async.h>
 
 namespace sgcl::async {
     class rate_limiter {
@@ -13,7 +13,7 @@ namespace sgcl::async {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::async::rate_limiter::reservation` is what [reserve](../rate_limiter/reserve.md) gives: tokens taken for the
 moment they come, Go's `rate.Reservation`. It says whether the tokens were taken ([ok](ok.md)), when the caller may
@@ -53,8 +53,8 @@ come after it, whether its caller acts or not, until it is cancelled.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;
@@ -63,7 +63,7 @@ int main() {
     async::manual_clock clock;
     clock.install();
     async::rate_limiter lim(2, 1);
-    (void)lim.allow();
+    lim.allow();
     auto r = lim.reserve();
     if (r.delay() > 100ms) {  // too long to wait: not now
         r.cancel();

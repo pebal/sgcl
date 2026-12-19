@@ -3,7 +3,7 @@
 # sgcl::txt::direction
 
 ```cpp
-#include "sgcl/txt/bidi.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/bidi.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     enum class direction : uint8_t {
@@ -34,8 +34,8 @@ or `right_to_left`.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

@@ -10,11 +10,12 @@
 // lengths, and the edges: every length at its limit, a padding wrong in
 // each way, a check register wrong in each way, the chain carried across
 // calls and pieces, in-place use, overlaps, keys moved from.
-#include "digest_common.h"
+#include <tests/crypto/digest_common.h>
+#include <tests/encoding/document_values.h>
 
-#include "sgcl/crypto/cbc.h"
-#include "sgcl/crypto/kw.h"
-#include "sgcl/encoding/json.h"
+#include <sgcl/crypto/cbc.h>
+#include <sgcl/crypto/kw.h>
+#include <sgcl/encoding/json.h>
 
 #include <gtest/gtest.h>
 
@@ -41,7 +42,7 @@ namespace {
     }
 
     std::string field(const sgcl::encoding::json& j, const char* name) {
-        auto s = j[sgcl::string(name)].as_string();
+        auto s = exact_string(j[sgcl::string(name)]);
         return s ? std::string(s->data(), s->size()) : std::string();
     }
 
@@ -63,7 +64,7 @@ namespace {
             const auto& tests = groups[g]["tests"];
             for (size_t t = 0; t < tests.size(); ++t) {
                 const auto& c = tests[t];
-                cases.push_back({c["tcId"].as_int().value_or(-1), unhex(field(c, "key")), unhex(field(c, "iv")), unhex(field(c, "msg")),
+                cases.push_back({exact_int(c["tcId"]).value_or(-1), unhex(field(c, "key")), unhex(field(c, "iv")), unhex(field(c, "msg")),
                                  unhex(field(c, "ct")), field(c, "result")});
             }
         }
@@ -102,12 +103,12 @@ namespace {
     }
 
     bytes_t vec(const crypto::secret_bytes& v) {
-        auto s = v.as_slice();
+        auto s = v.as_span();
         return bytes_t(reinterpret_cast<const unsigned char*>(s.data()), reinterpret_cast<const unsigned char*>(s.data()) + s.size());
     }
 
-    sgcl::slice<const byte> view(const sgcl::vector<byte>& v) {
-        return sgcl::slice<const byte>(v.data(), v.size());
+    sgcl::span<const byte> view(const sgcl::vector<byte>& v) {
+        return sgcl::span<const byte>(v.data(), v.size());
     }
 
     using crypto_test::view;
@@ -137,9 +138,9 @@ TEST(Crypto_AesCbc, Sp800_38aVectors) {
         // in pieces of one, two and one block: the chain carried on
         crypto::aes_cbc pieces(view(key), view(iv));
         bytes_t p = plain;
-        pieces.encrypt_blocks(out_view(p).subslice(0, 16), view(p.data(), 16));
-        pieces.encrypt_blocks(sgcl::slice<byte>(reinterpret_cast<byte*>(p.data() + 16), 32), view(p.data() + 16, 32));
-        pieces.encrypt_blocks(sgcl::slice<byte>(reinterpret_cast<byte*>(p.data() + 48), 16), view(p.data() + 48, 16));
+        pieces.encrypt_blocks(out_view(p).subspan(0, 16), view(p.data(), 16));
+        pieces.encrypt_blocks(sgcl::span<byte>(reinterpret_cast<byte*>(p.data() + 16), 32), view(p.data() + 16, 32));
+        pieces.encrypt_blocks(sgcl::span<byte>(reinterpret_cast<byte*>(p.data() + 48), 16), view(p.data() + 48, 16));
         EXPECT_EQ(hex(p), ct_hex);
     }
 }
@@ -235,7 +236,7 @@ TEST(Crypto_AesCbc, Contracts) {
     bytes_t buf(32), small(16), odd(20);
     EXPECT_THROW(c.encrypt_blocks(out_view(odd), view(odd)), std::invalid_argument);
     EXPECT_THROW(c.encrypt_blocks(out_view(small), view(buf)), std::length_error);
-    EXPECT_THROW(c.decrypt_blocks(sgcl::slice<byte>(reinterpret_cast<byte*>(buf.data() + 1), 16), view(buf.data(), 16)),
+    EXPECT_THROW(c.decrypt_blocks(sgcl::span<byte>(reinterpret_cast<byte*>(buf.data() + 1), 16), view(buf.data(), 16)),
                  std::invalid_argument);
     EXPECT_THROW(c.reset(view(iv15)), std::invalid_argument);
     c.encrypt_blocks(sgcl::slice<byte>(), sgcl::slice<const byte>());   // nothing: nothing

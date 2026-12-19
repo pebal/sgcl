@@ -3,12 +3,12 @@
 # sgcl::io::set_modified
 
 ```cpp
-#include "sgcl/io/fs.h"   // or "sgcl/io.h"
+#include <sgcl/io/fs.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
     using file_time = std::chrono::time_point<std::chrono::system_clock, std::chrono::nanoseconds>;
 
-    expected<void, error> set_modified(const string& path, file_time t) noexcept;
+    expected<void, error> set_modified(string_view path, file_time t) noexcept;
 }
 ```
 
@@ -39,14 +39,14 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::write_file("stamp", "");
+    io::write_file("stamp", "");
     io::file_time t(std::chrono::seconds(1700000000));
-    (void)io::set_modified("stamp", t);
+    io::set_modified("stamp", t);
     println("{}", io::stat("stamp")->modified == t);
     println("{}", io::set_modified("none", t).error().message());
 }

@@ -3,7 +3,7 @@
 # sgcl::compress::zlib::dictionary_id
 
 ```cpp
-static optional<uint32_t> dictionary_id(const slice<const byte>& data) noexcept;
+static optional<uint32_t> dictionary_id(span<const byte> data) noexcept;
 ```
 
 Reads the name of the preset dictionary a zlib stream in memory was made with: the Adler-32 of the dictionary, from
@@ -31,9 +31,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/hash.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/hash.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

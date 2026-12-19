@@ -30,12 +30,12 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
-string verdict(const codec::error& e) {
+string explain(const codec::error& e) {
     switch (e.code()) {
         case codec::errc::unexpected_end: return "cut short, try again";
         case codec::errc::corrupt:
@@ -47,10 +47,10 @@ string verdict(const codec::error& e) {
 int main() {
     codec::image picture(4, 4, codec::pixel_format::rgb8);
     vector<byte> file = codec::png::encode(picture);
-    println(verdict(codec::png::decode(file.as_slice(0, 40)).error()));
+    println(explain(codec::png::decode(file.as_slice(0, 40)).error()));
     file[29] = byte(std::to_integer<int>(file[29]) ^ 1);  // a byte of IHDR's CRC-32
-    println(verdict(codec::png::decode(file).error()));
-    println(verdict(codec::decode(file.as_slice(4, 10)).error()));
+    println(explain(codec::png::decode(file).error()));
+    println(explain(codec::decode(file.as_slice(4, 10)).error()));
 }
 ```
 

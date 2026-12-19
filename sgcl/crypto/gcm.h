@@ -5,15 +5,18 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/expected.h"
-#include "../core/slice.h"
-#include "../core/string.h"
-#include "aes.h"
-#include "constant_time.h"
-#include "detail/gcm_core.h"
-#include "detail/keys.h"
-#include "error.h"
-#include "mixin/aead.h"
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/core/family.h>
+#include <sgcl/core/string.h>
+#include <sgcl/crypto/detail/bytes.h>
+#include <sgcl/crypto/detail/gcm_core.h>
+#include <sgcl/crypto/detail/keys.h>
+#include <sgcl/crypto/error.h>
+#include <sgcl/crypto/family.h>
+#include <sgcl/crypto/mixin/aead.h>
+#include <sgcl/crypto/secure_zero.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -37,12 +40,14 @@
 // under SGCL_CRYPTO_PORTABLE) both are constant-time C++: bitsliced AES,
 // GHASH on integer products with holes. See detail/aes_core.h and
 // detail/ghash.h.
-namespace sgcl::crypto {
+namespace sgcl::inline v1::crypto {
     class aes_gcm
     : public mixin::aead<aes_gcm> {
         friend class mixin::aead<aes_gcm>;
 
     public:
+        using families = sgcl::families<family::aead>;
+
         static constexpr size_t nonce_size = 12;
         static constexpr size_t tag_size = 16;
         static constexpr size_t overhead = 16;
@@ -54,7 +59,7 @@ namespace sgcl::crypto {
         // The key, 16, 24 or 32 bytes; any other length is a broken
         // contract, std::invalid_argument. A key read from data goes
         // through from_key instead.
-        SGCL_INLINE_HOT explicit aes_gcm(const slice<const byte>& key) {
+        SGCL_INLINE_HOT explicit aes_gcm(span<const byte> key) {
             if (!detail::is_aes_key_size(key.size())) {
                 throw invalid_argument(detail::key_size_message("sgcl::crypto::aes_gcm", key.size()));
             }
@@ -63,7 +68,7 @@ namespace sgcl::crypto {
         }
 
         // The key from data: a wrong length is errc::invalid_key
-        SGCL_INLINE_HOT static expected<aes_gcm, error> from_key(const slice<const byte>& key) noexcept {
+        SGCL_INLINE_HOT static expected<aes_gcm, error> from_key(span<const byte> key) noexcept {
             if (!detail::is_aes_key_size(key.size())) {
                 return unexpected(error(errc::invalid_key, 0, string(detail::key_size_message("aes_gcm", key.size()))));
             }

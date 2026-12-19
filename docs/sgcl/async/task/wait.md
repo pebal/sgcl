@@ -19,8 +19,9 @@ task that was never spawned.
    would hold the worker and every task it would run (debug builds assert it).
 2. `co_await t`: suspends the awaiting coroutine until the task is done, with no thread held, and gives the value,
    moved out of the frame. A task that is done already does not suspend. A task nobody started is started where the
-   awaiting task runs (its executor or its strand, the pool otherwise), as a call would run it, so that what the
-   awaiter is guaranteed holds for what it awaits.
+   awaiting task runs (its executor or its strand; on a worker of the pool, at once on the same worker where the
+   scheduler makes a transfer), as a call would run it, so that what the awaiter is guaranteed holds for what it
+   awaits.
 3. `task<void>`: as (1), with no value.
 4. `task<void>`: as (2), with no value.
 
@@ -39,7 +40,9 @@ None.
 
 - (1), (3) The time the task takes to end; one load for a task that is done.
 - (2), (4) Nothing for a task that is done. Otherwise one compare-exchange installs the awaiting coroutine, and the
-  end of the task hands it to the scheduler, to run next on the worker that ended the task.
+  end of the task resumes it at once on the worker that ended the task, by a tail call, or hands it to the scheduler
+  where no transfer is made ([scheduler](../scheduler/README.md#how-it-works)). A task nobody started is started on
+  a worker by a tail call, with no push.
 
 ## Exceptions
 
@@ -59,9 +62,9 @@ task needs a managed frame: a task, or a coroutine whose promise derives from
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <stdexcept>
 
 using namespace sgcl;

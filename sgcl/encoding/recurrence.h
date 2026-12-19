@@ -5,18 +5,23 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "error.h"
-#include "../core/aliases.h"
-#include "../core/duration.h"
-#include "../core/expected.h"
-#include "../core/make_tracked.h"
-#include "../core/slice.h"
-#include "../core/string.h"
-#include "../core/tracked_ptr.h"
-#include "../core/vector.h"
-#include "../time/date.h"
-#include "../time/datetime.h"
-#include "../time/zone.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/encoding/error.h>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/work_budget.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/core/make_tracked.h>
+#include <sgcl/core/slice.h>
+#include <sgcl/core/mixin/text.h>   // detail::array_text
+#include <sgcl/core/string.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/core/vector.h>
+#include <sgcl/time/date.h>
+#include <sgcl/time/datetime.h>
+#include <sgcl/time/zone.h>
 
 #include <algorithm>
 #include <chrono>
@@ -27,7 +32,7 @@
 #include <string_view>
 #include <vector>
 
-namespace sgcl::encoding {
+namespace sgcl::inline v1::encoding {
     namespace detail {
         struct RecurrenceData;
         struct RecurrenceAccess;
@@ -66,20 +71,30 @@ namespace sgcl::encoding {
 
         // The rule of the text; bad_expected_access<encoding::error> for one
         // that is not one (a rule written in the program)
-        explicit recurrence(const string& text)
-        : recurrence(parse(text).value()) {
+        SGCL_API explicit recurrence(string_view text);
+
+        // A char array is read up to its first NUL or its end, never past
+        // (RULES 4, DESIGN 980): the better match for an array, which never
+        // decays into the view's strlen
+        template<size_t N>
+        explicit recurrence(const char (&text)[N])
+        : recurrence(sgcl::detail::array_text<char, std::char_traits<char>>(text)) {
         }
+
+        // A null pointer is no text (a std::string_view would take it and
+        // read address 0): refused at compile time, as a literal 0 is
+        recurrence(std::nullptr_t) = delete;
 
         // A rule's text: FREQ first or not, its parts in any order, each
         // once; the parts RFC 5545 forbids for a frequency (BYWEEKNO but in
         // YEARLY, BYYEARDAY in DAILY, WEEKLY and MONTHLY, BYMONTHDAY in
         // WEEKLY, a numbered BYDAY but in MONTHLY and YEARLY or with
         // BYWEEKNO) refused, COUNT and UNTIL together refused
-        static expected<recurrence, error> parse(const string& text) noexcept;
+        SGCL_API static expected<recurrence, error> parse(string_view text) noexcept;
 
         // The parts in RFC 5545's order: FREQ, UNTIL or COUNT, INTERVAL when
         // not 1, the BYs, WKST when not MO
-        string to_string() const;
+        SGCL_API string to_string() const;
 
         frequency freq() const noexcept;
         int interval() const noexcept;
@@ -103,8 +118,8 @@ namespace sgcl::encoding {
         // from start, whatever from is; UNTIL in UTC (a Z) is an instant, a
         // local one the start zone's clock. A time the zone skips moves on
         // by the skip, one it shows twice is the first (RFC 5545 §3.3.5)
-        vector<time::datetime> occurrences(const time::datetime& start, const time::datetime& from, const time::datetime& to) const;
-        vector<time::datetime> occurrences(const time::datetime& start, const time::datetime& from, const time::datetime& to, size_t limit) const;
+        SGCL_API vector<time::datetime> occurrences(const time::datetime& start, const time::datetime& from, const time::datetime& to) const;
+        SGCL_API vector<time::datetime> occurrences(const time::datetime& start, const time::datetime& from, const time::datetime& to, size_t limit) const;
 
         // The same parts with the same values (UNTIL by its text)
         friend bool operator==(const recurrence& a, const recurrence& b) noexcept;
@@ -169,67 +184,33 @@ namespace sgcl::encoding {
 
         // The first day of week 1 of a year: the week (starting on wkst)
         // with at least four days of the year (RFC 5545's BYWEEKNO)
-        inline int64_t rec_week1(int y, int wkst) noexcept {
-            int64_t jan4 = rec_days(y, 1, 4);
-            return jan4 - ((rec_weekday(jan4) - wkst + 7) % 7);
-        }
+        SGCL_API int64_t rec_week1(int y, int wkst) noexcept;
 
         // A wall clock's instant: the clock's seconds since 1970 to Unix seconds
         using RecResolve = std::function<int64_t(int64_t)>;
 
         class RecurrenceEngine {
         public:
-            RecurrenceEngine(const RecurrenceData& r, int64_t start_wall, bool date_only) noexcept
-            : _r(r), _start(start_wall), _date_only(date_only) {
-                RecCivil c = rec_civil(rec_floor_div(start_wall, 86400));
-                int64_t sod = start_wall - rec_floor_div(start_wall, 86400) * 86400;
-                _sy = c.y;
-                _sm = c.m;
-                _sd = c.d;
-                _sh = int(sod / 3600);
-                _smi = int(sod / 60 % 60);
-                _ss = int(sod % 60);
-                _wkst = int(r.wkst);
-                // the defaults of the day (RFC 5545 §3.3.10: what DTSTART gives
-                // when no BY part says)
-                bool day_parts = !r.by_week_no.empty() || !r.by_year_day.empty() || !r.by_month_day.empty() || !r.by_day.empty();
-                if (!day_parts) {
-                    if (r.freq == recurrence::frequency::yearly) {
-                        if (r.by_month.empty()) {
-                            _months.push_back(_sm);
-                        }
-                        _month_days.push_back(_sd);
-                    } else if (r.freq == recurrence::frequency::monthly) {
-                        _month_days.push_back(_sd);
-                    } else if (r.freq == recurrence::frequency::weekly) {
-                        _weekdays.push_back({rec_weekday(rec_days(_sy, _sm, _sd)), 0});
-                    }
-                }
-                for (int m : r.by_month) {
-                    _months.push_back(m);
-                }
-                for (int d : r.by_month_day) {
-                    _month_days.push_back(d);
-                }
-                for (auto& w : r.by_day) {
-                    _weekdays.push_back({int(w.day), w.ordinal});
-                }
-                _hours = r.by_hour.empty() ? std::vector<int>{_sh} : std::vector<int>(r.by_hour.begin(), r.by_hour.end());
-                _minutes = r.by_minute.empty() ? std::vector<int>{_smi} : std::vector<int>(r.by_minute.begin(), r.by_minute.end());
-                _seconds = r.by_second.empty() ? std::vector<int>{_ss} : std::vector<int>(r.by_second.begin(), r.by_second.end());
-                std::sort(_hours.begin(), _hours.end());
-                std::sort(_minutes.begin(), _minutes.end());
-                std::sort(_seconds.begin(), _seconds.end());
-                _hours.erase(std::unique(_hours.begin(), _hours.end()), _hours.end());
-                _minutes.erase(std::unique(_minutes.begin(), _minutes.end()), _minutes.end());
-                _seconds.erase(std::unique(_seconds.begin(), _seconds.end()), _seconds.end());
-            }
+            SGCL_API RecurrenceEngine(const RecurrenceData& r, int64_t start_wall, bool date_only) noexcept;
+
+            // Whether every period makes one instance (its candidate after
+            // start): a rule of SECONDLY to WEEKLY without a BY part, whose
+            // instances are counted by the periods alone
+            SGCL_API bool uniform() const noexcept;
 
             // The rule's wall times after start (not start itself), in order:
             // f(wall) false stops. Periods with no candidate in a row past
-            // 10^7 stop it too (a rule that makes nothing, FEB 30)
+            // 10^7 stop it too (a rule that makes nothing, FEB 30). Every
+            // period and every candidate is a step of budget, and the walk
+            // stops when it is spent (a rule of a few bytes walked for hours
+            // otherwise). A period's candidates go to f as they are made,
+            // in order, none held (a YEARLY rule with every hour, minute and
+            // second is 31.6 million of them); with BYSETPOS the first and
+            // the last 366 of a period are held, which every position
+            // reaches. first_period, when given, is the index of the period
+            // the walk began at (0: start's own)
             template<class F>
-            void run(int64_t skip_before_wall, int64_t stop_after_wall, F&& f) {
+            void run(int64_t skip_before_wall, int64_t stop_after_wall, F&& f, sgcl::detail::WorkBudget& budget, int64_t* first_period = nullptr) {
                 using fr = recurrence::frequency;
                 int64_t interval = _r.interval;
                 int64_t start_day = rec_floor_div(_start, 86400);
@@ -252,10 +233,49 @@ namespace sgcl::encoding {
                     int64_t unit = _r.freq == fr::weekly ? 7 : _r.freq == fr::hourly ? 3600 : _r.freq == fr::minutely ? 60 : 1;
                     k = std::max<int64_t>(0, rec_floor_div(target - base, unit * interval) - 1);
                 }
+                if (first_period) {
+                    *first_period = k;
+                }
+                // BYSETPOS: the first and the last `keep` candidates of a period
+                _budget = &budget;
+                _spent = false;
+                const bool set_pos = !_set_positions.empty();
+                size_t keep = 0;
+                for (int pos : _set_positions) {
+                    keep = std::max(keep, size_t(pos < 0 ? -int64_t(pos) : int64_t(pos)));
+                }
+                keep = std::max<size_t>(keep, 1);
+                std::vector<int64_t> head, ring(set_pos ? keep : 0), kept;
+                size_t total = 0;
+                bool stopped = false;
+                bool any = false;
+                auto emit = [&](int64_t c) -> bool {
+                    if (set_pos) {
+                        if (head.size() < keep) {
+                            head.push_back(c);
+                        }
+                        ring[total % keep] = c;
+                        ++total;
+                        return true;
+                    }
+                    if (c <= _start) {
+                        return true;
+                    }
+                    any = true;
+                    if (!f(c)) {
+                        stopped = true;
+                        return false;
+                    }
+                    return true;
+                };
                 int64_t empty = 0;
-                std::vector<int64_t> cand;
                 for (;; ++k) {
-                    cand.clear();
+                    if (!budget.spend()) {
+                        return;
+                    }
+                    head.clear();
+                    total = 0;
+                    any = false;
                     bool past = false;
                     switch (_r.freq) {
                         case fr::yearly: {
@@ -263,7 +283,7 @@ namespace sgcl::encoding {
                             if (y > 9999 || (y - 1 > -32767 && rec_days(int(y - 1), 12, 20) * 86400 > stop_after_wall)) {
                                 return;
                             }
-                            _year(int(y), cand);
+                            _year(int(y), emit);
                             break;
                         }
                         case fr::monthly: {
@@ -272,7 +292,7 @@ namespace sgcl::encoding {
                             if (y > 9999 || rec_days(int(y), int(mi % 12) + 1, 1) * 86400 > stop_after_wall) {
                                 return;
                             }
-                            _month(int(y), int(mi % 12) + 1, cand);
+                            _month(int(y), int(mi % 12) + 1, emit);
                             break;
                         }
                         case fr::weekly: {
@@ -280,9 +300,12 @@ namespace sgcl::encoding {
                             if (w > rec_days(9999, 12, 31) || w * 86400 > stop_after_wall) {
                                 return;
                             }
+                            if (!_charge(7)) {   // its days, tested in turn
+                                return;
+                            }
                             for (int64_t d = w; d < w + 7; ++d) {
-                                if (_day_ok(d)) {
-                                    _times(d, cand);
+                                if (_day_ok(d) && !_times(d, emit)) {
+                                    break;
                                 }
                             }
                             break;
@@ -293,7 +316,7 @@ namespace sgcl::encoding {
                                 return;
                             }
                             if (_day_ok(d)) {
-                                _times(d, cand);
+                                _times(d, emit);
                             }
                             break;
                         }
@@ -304,30 +327,52 @@ namespace sgcl::encoding {
                             if (d > rec_days(9999, 12, 31) || p > stop_after_wall) {
                                 return;
                             }
-                            if (!_day_ok(d)) {
-                                // to the first period of the next day
-                                int64_t next = (d + 1) * 86400;
+                            // a period whose day, hour or minute the rule
+                            // does not take makes nothing: on to the first
+                            // period of the next day, hour or minute it may
+                            // take (the same instances; a rule of one minute
+                            // a day walked the 1439 others a period each)
+                            const int64_t next = _next_allowed(p, d);
+                            if (next > p) {
                                 int64_t base = _period_floor(_start);
                                 int64_t nk = rec_floor_div(next - base + unit * interval - 1, unit * interval);
                                 k = std::max(k, nk - 1);
                                 past = true;
                                 break;
                             }
-                            _sub_daily(p, cand);
+                            _sub_daily(p, emit);
                             break;
                         }
                     }
-                    if (!past) {
-                        _set_pos(cand);
+                    if (stopped || _spent) {
+                        return;
                     }
-                    bool any = false;
-                    for (int64_t c : cand) {
-                        if (c <= _start) {
-                            continue;
+                    if (set_pos && !past && total) {
+                        // the positions of the period's candidates, in order
+                        const int64_t n = int64_t(total);
+                        const size_t held = std::min(total, keep);
+                        kept.clear();
+                        for (int pos : _set_positions) {
+                            const int64_t i = pos > 0 ? pos - 1 : n + pos;
+                            if (i < 0 || i >= n) {
+                                continue;
+                            }
+                            if (size_t(i) < head.size()) {
+                                kept.push_back(head[size_t(i)]);
+                            } else if (size_t(i) >= total - held) {
+                                kept.push_back(ring[size_t(i) % keep]);
+                            }
                         }
-                        any = true;
-                        if (!f(c)) {
-                            return;
+                        std::sort(kept.begin(), kept.end());
+                        kept.erase(std::unique(kept.begin(), kept.end()), kept.end());
+                        for (int64_t c : kept) {
+                            if (c <= _start) {
+                                continue;
+                            }
+                            any = true;
+                            if (!f(c)) {
+                                return;
+                            }
                         }
                     }
                     if (any) {
@@ -349,134 +394,78 @@ namespace sgcl::encoding {
             bool _date_only;
             int _sy, _sm, _sd, _sh, _smi, _ss, _wkst;
             std::vector<int> _months, _month_days, _hours, _minutes, _seconds;
+            std::vector<int> _year_days, _week_nos, _set_positions;   // the rule's lists, each value once
             std::vector<Weekday> _weekdays;
+            uint32_t _hour_mask = 0;      // BYHOUR as bits, 0 for none
+            uint64_t _minute_mask = 0;    // BYMINUTE
+            uint64_t _second_mask = 0;    // BYSECOND (60 a bit of its own)
+            uint16_t _month_mask = 0;     // _months: month m bit m
+            uint32_t _month_day_pos = 0, _month_day_neg = 0;      // _month_days: d bit d, -d bit d
+            uint64_t _year_day_pos[6] = {}, _year_day_neg[6] = {};   // _year_days: 1 to 366, bit n of the 384
+            uint64_t _week_no_pos = 0, _week_no_neg = 0;          // _week_nos: 1 to 53
+            uint8_t _weekday_any = 0;                             // _weekdays of ordinal 0: weekday w (1 to 7) bit w
+            uint64_t _weekday_pos[8] = {}, _weekday_neg[8] = {};  // _weekdays of an ordinal, by weekday: n bit n
+            sgcl::detail::WorkBudget* _budget = nullptr;   // the walk's, while run walks
+            mutable bool _spent = false;  // the budget gone: the walk stops
+
+            // n candidates charged at once, before the loop that makes them
+            // (the budget charged per batch, not per candidate)
+            SGCL_API bool _charge(uint64_t n) const noexcept;
 
             int64_t _week_start(int64_t day) const noexcept {
                 return day - ((rec_weekday(day) - _wkst + 7) % 7);
             }
 
-            int64_t _period_floor(int64_t wall) const noexcept {
-                using fr = recurrence::frequency;
-                int64_t unit = _r.freq == fr::hourly ? 3600 : _r.freq == fr::minutely ? 60 : 1;
-                return rec_floor_div(wall, unit) * unit;
-            }
+            SGCL_API int64_t _period_floor(int64_t wall) const noexcept;
 
-            static bool _has(const std::vector<int>& v, int x) noexcept {
-                return std::find(v.begin(), v.end(), x) != v.end();
-            }
-
-            static bool _has(const vector<int>& v, int x) noexcept {
-                return std::find(v.begin(), v.end(), x) != v.end();
+            SGCL_INLINE_HOT static bool _bit(const uint64_t (&words)[6], int n) noexcept {
+                return (words[n >> 6] >> (n & 63)) & 1;
             }
 
             // Whether the day passes every BY part of a day (with the
             // defaults); the numbered BYDAY counted in the month (MONTHLY,
             // YEARLY with BYMONTH) or the year
-            bool _day_ok(int64_t day) const noexcept {
-                RecCivil c = rec_civil(day);
-                if (!_months.empty() && !_has(_months, c.m)) {
+            SGCL_API bool _day_ok(int64_t day) const noexcept;
+
+            // For a period of a sub-daily rule starting at p (of day d): p when
+            // its day, hour and minute may make a candidate; else the start of
+            // the next day, hour or minute that may (the next day when none of
+            // the day is left)
+            SGCL_API int64_t _next_allowed(int64_t p, int64_t d) const noexcept;
+
+            // The candidates of a day, of a year, of a month, of a period
+            // shorter than a day, in order, to emit; false once emit has
+            // stopped the walk
+            template<class E>
+            bool _times(int64_t day, E& emit) const {
+                if (_date_only) {
+                    return _charge(1) && emit(day * 86400);
+                }
+                if (!_charge(uint64_t(_hours.size()) * _minutes.size() * _seconds.size())) {
                     return false;
                 }
-                if (!_month_days.empty()) {
-                    int md = rec_month_days(c.y, c.m);
-                    bool ok = false;
-                    for (int x : _month_days) {
-                        ok = ok || x == c.d || x == c.d - md - 1;
-                    }
-                    if (!ok) {
-                        return false;
-                    }
-                }
-                if (!_r.by_year_day.empty()) {
-                    int yd = int(day - rec_days(c.y, 1, 1)) + 1;
-                    int yl = rec_leap(c.y) ? 366 : 365;
-                    bool ok = false;
-                    for (int x : _r.by_year_day) {
-                        ok = ok || x == yd || x == yd - yl - 1;
-                    }
-                    if (!ok) {
-                        return false;
-                    }
-                }
-                if (!_r.by_week_no.empty()) {
-                    int wy = c.y;
-                    int64_t w1 = rec_week1(wy, _wkst);
-                    if (day < w1) {
-                        w1 = rec_week1(--wy, _wkst);
-                    } else if (day >= rec_week1(wy + 1, _wkst)) {
-                        w1 = rec_week1(++wy, _wkst);
-                    }
-                    int wn = int((day - w1) / 7) + 1;
-                    int weeks = int((rec_week1(wy + 1, _wkst) - w1) / 7);
-                    // the period of a YEARLY rule is the week-year
-                    bool ok = false;
-                    for (int x : _r.by_week_no) {
-                        ok = ok || x == wn || x == wn - weeks - 1;
-                    }
-                    if (!ok) {
-                        return false;
-                    }
-                }
-                if (!_weekdays.empty()) {
-                    int wd = rec_weekday(day);
-                    bool in_month = _r.freq == recurrence::frequency::monthly || (_r.freq == recurrence::frequency::yearly && !_r.by_month.empty());
-                    bool ok = false;
-                    for (const Weekday& w : _weekdays) {
-                        if (w.day != wd) {
-                            continue;
+                for (int h : _hours) {
+                    for (int m : _minutes) {
+                        for (int s : _seconds) {
+                            if (s < 60 && !emit(day * 86400 + h * 3600 + m * 60 + s)) {
+                                return false;
+                            }
                         }
-                        if (w.ordinal == 0) {
-                            ok = true;
-                            break;
-                        }
-                        int n, last;
-                        if (in_month) {
-                            n = (c.d - 1) / 7 + 1;
-                            last = (rec_month_days(c.y, c.m) - c.d) / 7 + 1;
-                        } else {
-                            int yd = int(day - rec_days(c.y, 1, 1)) + 1;
-                            int yl = rec_leap(c.y) ? 366 : 365;
-                            n = (yd - 1) / 7 + 1;
-                            last = (yl - yd) / 7 + 1;
-                        }
-                        if (w.ordinal == n || w.ordinal == -last) {
-                            ok = true;
-                            break;
-                        }
-                    }
-                    if (!ok) {
-                        return false;
                     }
                 }
                 return true;
             }
 
-            void _times(int64_t day, std::vector<int64_t>& out) const {
-                if (_date_only) {
-                    out.push_back(day * 86400);
-                    return;
-                }
-                for (int h : _hours) {
-                    for (int m : _minutes) {
-                        for (int s : _seconds) {
-                            if (s < 60) {
-                                out.push_back(day * 86400 + h * 3600 + m * 60 + s);
-                            }
+            template<class E>
+            bool _year(int y, E& emit) const {
+                if (!_months.empty() && _r.by_week_no.empty() && _r.by_year_day.empty()) {
+                    // only the months the rule names: their days in order (sorted, each once)
+                    for (int m : _months) {
+                        if (!_month(y, m, emit)) {
+                            return false;
                         }
                     }
-                }
-            }
-
-            void _year(int y, std::vector<int64_t>& out) const {
-                if (!_months.empty() && _r.by_week_no.empty() && _r.by_year_day.empty()) {
-                    // only the months the rule names: their days in order
-                    std::vector<int> months(_months.begin(), _months.end());
-                    std::sort(months.begin(), months.end());
-                    months.erase(std::unique(months.begin(), months.end()), months.end());
-                    for (int m : months) {
-                        _month(y, m, out);
-                    }
-                    return;
+                    return true;
                 }
                 int64_t first = rec_days(y, 1, 1), last = rec_days(y, 12, 31);
                 if (!_r.by_week_no.empty()) {
@@ -484,73 +473,72 @@ namespace sgcl::encoding {
                     first = rec_week1(y, _wkst);
                     last = rec_week1(y + 1, _wkst) - 1;
                 }
+                if (!_charge(uint64_t(last - first + 1))) {   // its days, tested in turn: a step each
+                    return false;
+                }
                 for (int64_t d = first; d <= last; ++d) {
-                    if (_day_ok(d)) {
-                        _times(d, out);
+                    if (_day_ok(d) && !_times(d, emit)) {
+                        return false;
                     }
                 }
+                return true;
             }
 
-            void _month(int y, int m, std::vector<int64_t>& out) const {
+            template<class E>
+            bool _month(int y, int m, E& emit) const {
                 int64_t first = rec_days(y, m, 1);
                 int n = rec_month_days(y, m);
+                if (!_charge(uint64_t(n))) {   // its days, tested in turn
+                    return false;
+                }
                 for (int64_t d = first; d < first + n; ++d) {
-                    if (_day_ok(d)) {
-                        _times(d, out);
+                    if (_day_ok(d) && !_times(d, emit)) {
+                        return false;
                     }
                 }
+                return true;
             }
 
-            void _sub_daily(int64_t p, std::vector<int64_t>& out) const {
+            template<class E>
+            bool _sub_daily(int64_t p, E& emit) const {
                 using fr = recurrence::frequency;
                 int64_t day = rec_floor_div(p, 86400);
                 int64_t sod = p - day * 86400;
                 int h = int(sod / 3600), mi = int(sod / 60 % 60), s = int(sod % 60);
-                if (!_r.by_hour.empty() && !_has(_r.by_hour, h)) {
-                    return;
+                if (_hour_mask && !((_hour_mask >> h) & 1)) {
+                    return true;
                 }
                 if (_r.freq == fr::hourly) {
+                    if (!_charge(uint64_t(_minutes.size()) * _seconds.size())) {
+                        return false;
+                    }
                     for (int m : _minutes) {
                         for (int x : _seconds) {
-                            if (x < 60) {
-                                out.push_back(day * 86400 + h * 3600 + m * 60 + x);
+                            if (x < 60 && !emit(day * 86400 + h * 3600 + m * 60 + x)) {
+                                return false;
                             }
                         }
                     }
-                    return;
+                    return true;
                 }
-                if (!_r.by_minute.empty() && !_has(_r.by_minute, mi)) {
-                    return;
+                if (_minute_mask && !((_minute_mask >> mi) & 1)) {
+                    return true;
                 }
                 if (_r.freq == fr::minutely) {
+                    if (!_charge(_seconds.size())) {
+                        return false;
+                    }
                     for (int x : _seconds) {
-                        if (x < 60) {
-                            out.push_back(day * 86400 + h * 3600 + mi * 60 + x);
+                        if (x < 60 && !emit(day * 86400 + h * 3600 + mi * 60 + x)) {
+                            return false;
                         }
                     }
-                    return;
+                    return true;
                 }
-                if (!_r.by_second.empty() && !_has(_r.by_second, s)) {
-                    return;
+                if (_second_mask && !((_second_mask >> s) & 1)) {
+                    return true;
                 }
-                out.push_back(p);
-            }
-
-            void _set_pos(std::vector<int64_t>& cand) const {
-                if (_r.by_set_pos.empty() || cand.empty()) {
-                    return;
-                }
-                std::vector<int64_t> kept;
-                int64_t n = int64_t(cand.size());
-                for (int pos : _r.by_set_pos) {
-                    int64_t i = pos > 0 ? pos - 1 : n + pos;
-                    if (i >= 0 && i < n) {
-                        kept.push_back(cand[size_t(i)]);
-                    }
-                }
-                std::sort(kept.begin(), kept.end());
-                kept.erase(std::unique(kept.begin(), kept.end()), kept.end());
-                cand.swap(kept);
+                return emit(p);   // one candidate: the period's step pays it
             }
         };
 
@@ -562,97 +550,43 @@ namespace sgcl::encoding {
             bool date = false;
         };
 
-        inline bool rec_moment(std::string_view s, RecMoment& m) noexcept {
-            auto digits = [&](size_t at, size_t n) {
-                if (at + n > s.size()) {
-                    return -1;
-                }
-                int v = 0;
-                for (size_t i = 0; i < n; ++i) {
-                    char c = s[at + i];
-                    if (c < '0' || c > '9') {
-                        return -1;
-                    }
-                    v = v * 10 + (c - '0');
-                }
-                return v;
-            };
-            int y = digits(0, 4), mo = digits(4, 2), d = digits(6, 2);
-            if (y < 0 || mo < 1 || mo > 12 || d < 1 || d > rec_month_days(y, mo)) {
-                return false;
-            }
-            int64_t days = rec_days(y, mo, d);
-            if (s.size() == 8) {
-                m = {days * 86400, false, true};
-                return true;
-            }
-            if (s.size() < 15 || s[8] != 'T') {
-                return false;
-            }
-            int h = digits(9, 2), mi = digits(11, 2), sec = digits(13, 2);
-            if (h < 0 || h > 23 || mi < 0 || mi > 59 || sec < 0 || sec > 60) {
-                return false;
-            }
-            bool z = s.size() == 16 && s[15] == 'Z';
-            if (s.size() != 15 && !z) {
-                return false;
-            }
-            m = {days * 86400 + h * 3600 + mi * 60 + std::min(sec, 59), z, false};
-            return true;
-        }
+        SGCL_API bool rec_moment(std::string_view s, RecMoment& m) noexcept;
+
+        // The most instances one call returns, whatever limit asks: a limit
+        // of SIZE_MAX ("all in the range") was a budget of 2^64 and every
+        // second of the range kept
+        inline constexpr size_t RecMostInstances = size_t(1) << 22;
+
+        // The steps a call that expands rules may walk (the periods, the
+        // days and the candidates of RecurrenceEngine::run): four million,
+        // and sixteen for each instance asked (limit), counted up to
+        // RecMostInstances. A rule of a few bytes made a walk of hours
+        // without it (FREQ=SECONDLY with BYHOUR from 1900)
+        SGCL_API sgcl::detail::WorkBudget rec_budget(size_t limit) noexcept;
+
+        // An instant the caller leaves out (an EXDATE's)
+        using RecExcluded = std::function<bool(int64_t)>;
 
         // The rule over a start's wall clock: the walls of the instances,
-        // start first, from <= instant < to, at most limit
-        inline std::vector<int64_t> rec_expand(const RecurrenceData& r, int64_t start_wall, bool date_only, const RecResolve& resolve, int64_t from,
-                                               int64_t to, size_t limit) {
-            std::vector<int64_t> out;
-            if (limit == 0) {
-                return out;
-            }
-            RecMoment until;
-            bool has_until = !r.until.empty() && rec_moment(r.until.view(), until);
-            int64_t n = 0;
-            auto take = [&](int64_t wall) {
-                if (has_until) {
-                    if (until.utc && !date_only) {
-                        if (resolve(wall) > until.wall) {
-                            return false;
-                        }
-                    } else if (until.date) {
-                        if (rec_floor_div(wall, 86400) > rec_floor_div(until.wall, 86400)) {
-                            return false;
-                        }
-                    } else if (wall > until.wall) {
-                        return false;
-                    }
-                }
-                ++n;
-                if (r.count >= 0 && n > r.count) {
-                    return false;
-                }
-                int64_t at = resolve(wall);
-                if (at >= to) {
-                    return false;
-                }
-                if (at >= from) {
-                    out.push_back(wall);
-                    if (out.size() >= limit) {
-                        return false;
-                    }
-                }
-                return true;
-            };
-            if (!take(start_wall)) {
-                return out;
-            }
-            RecurrenceEngine e(r, start_wall, date_only);
-            // with no COUNT, the periods before from need not be made: the
-            // wall a day and more before the instant (no offset is a day)
-            int64_t skip = r.count < 0 && from > INT64_MIN / 2 ? from - 2 * 86400 : INT64_MIN;
-            // the periods past to make nothing in it: the wall a day and more after the instant
-            e.run(skip, to < INT64_MAX / 2 ? to + 2 * 86400 : INT64_MAX, take);
-            return out;
-        }
+        // start first, from <= instant < to, in the walls' order (a skip's
+        // walls may give instants out of it: the caller sorts them): the
+        // walk goes limit walls and a day on past them (an earlier instant
+        // may be among those), and keeps of them only the walls that may
+        // give the limit earliest instants, at most twice limit at once (a
+        // wall a day on whose instant is later than limit distinct ones
+        // kept is walked, not kept: FREQ=SECONDLY kept the 86 400 walls of
+        // the day for a limit of 300, 1.7 MB); the walk paid
+        // from budget (the instances found until it is spent). before, when
+        // given, gets the wall of the last instance the walk passed before
+        // from (unchanged when it passed none: the walk starts a period
+        // before from less margin when it may skip). margin: how far a wall
+        // may lie before its instant, two days for any zone (no offset is a
+        // day); a resolver of one fixed offset needs only that offset.
+        // excluded, when given: the instants the caller leaves out, counted
+        // by the walk as any other (limit and COUNT) and never kept
+        SGCL_API std::vector<int64_t> rec_expand(const RecurrenceData& r, int64_t start_wall, bool date_only, const RecResolve& resolve, int64_t from,
+                                               int64_t to, size_t limit, sgcl::detail::WorkBudget& budget, int64_t* before = nullptr,
+                                               int64_t margin = 2 * 86400, const RecExcluded* excluded = nullptr);
 
         struct RecurrenceAccess {
             static const RecurrenceData& data(const recurrence& r) noexcept {
@@ -725,338 +659,24 @@ namespace sgcl::encoding {
         return _d().wkst;
     }
 
-    inline bool operator==(const recurrence& a, const recurrence& b) noexcept {
-        const auto& x = a._d();
-        const auto& y = b._d();
-        auto same = [](const vector<int>& p, const vector<int>& q) { return p.size() == q.size() && std::equal(p.begin(), p.end(), q.begin()); };
-        return x.freq == y.freq && x.interval == y.interval && x.count == y.count && x.until == y.until && same(x.by_second, y.by_second) &&
-               same(x.by_minute, y.by_minute) && same(x.by_hour, y.by_hour) && same(x.by_month_day, y.by_month_day) &&
-               same(x.by_year_day, y.by_year_day) && same(x.by_week_no, y.by_week_no) && same(x.by_month, y.by_month) &&
-               same(x.by_set_pos, y.by_set_pos) && x.by_day.size() == y.by_day.size() && std::equal(x.by_day.begin(), x.by_day.end(), y.by_day.begin()) &&
-               x.wkst == y.wkst;
-    }
+    SGCL_API bool operator==(const recurrence& a, const recurrence& b) noexcept;
 
     namespace detail {
         inline const char* const RecWeekdays[] = {"MO", "TU", "WE", "TH", "FR", "SA", "SU"};
         inline const char* const RecFreqs[] = {"SECONDLY", "MINUTELY", "HOURLY", "DAILY", "WEEKLY", "MONTHLY", "YEARLY"};
 
-        inline int rec_weekday_of(std::string_view s) noexcept {
-            for (int i = 0; i < 7; ++i) {
-                if (s == RecWeekdays[i]) {
-                    return i + 1;
-                }
-            }
-            return 0;
-        }
+        SGCL_API int rec_weekday_of(std::string_view s) noexcept;
 
         // A signed integer of 1 to digits digits; the sign only where allowed
-        inline bool rec_int(std::string_view s, bool sign, int& out) noexcept {
-            size_t i = 0;
-            bool neg = false;
-            if (sign && !s.empty() && (s[0] == '+' || s[0] == '-')) {
-                neg = s[0] == '-';
-                i = 1;
-            }
-            if (i == s.size() || s.size() - i > 9) {
-                return false;
-            }
-            int v = 0;
-            for (; i < s.size(); ++i) {
-                if (s[i] < '0' || s[i] > '9') {
-                    return false;
-                }
-                v = v * 10 + (s[i] - '0');
-            }
-            out = neg ? -v : v;
-            return true;
-        }
-    }
-
-    inline expected<recurrence, recurrence::error> recurrence::parse(const string& text) noexcept {
-        using detail::rec_int;
-        auto fail = [&](size_t at, const std::string& why) {
-            error e(errc::syntax, at, string(why));
-            return expected<recurrence, error>(unexpected<error>(std::move(e.locate(text))));
-        };
-        auto d = make_tracked<detail::RecurrenceData>();
-        std::string_view s = text.view();
-        bool seen[14] = {};
-        bool freq_seen = false;
-        size_t at = 0;
-        while (at <= s.size()) {
-            size_t end = s.find(';', at);
-            if (end == std::string_view::npos) {
-                end = s.size();
-            }
-            std::string_view part = s.substr(at, end - at);
-            size_t eq = part.find('=');
-            if (eq == std::string_view::npos || eq == 0) {
-                return fail(at, "a rule part that is no NAME=value");
-            }
-            std::string key(part.substr(0, eq));
-            for (char& c : key) {
-                c = c >= 'a' && c <= 'z' ? char(c - 32) : c;
-            }
-            std::string_view value = part.substr(eq + 1);
-            std::string up(value);
-            for (char& c : up) {
-                c = c >= 'a' && c <= 'z' ? char(c - 32) : c;
-            }
-            static const char* const names[] = {"FREQ", "UNTIL", "COUNT", "INTERVAL", "BYSECOND", "BYMINUTE", "BYHOUR", "BYDAY",
-                                                "BYMONTHDAY", "BYYEARDAY", "BYWEEKNO", "BYMONTH", "BYSETPOS", "WKST"};
-            int which = -1;
-            for (int i = 0; i < 14; ++i) {
-                if (key == names[i]) {
-                    which = i;
-                }
-            }
-            size_t vat = at + eq + 1;
-            if (which < 0) {
-                if (key.size() > 2 && key[0] == 'X' && key[1] == '-') {
-                    at = end + 1;   // an extension: passed over
-                    continue;
-                }
-                return fail(at, "an unknown rule part " + key);
-            }
-            if (seen[which]) {
-                return fail(at, "the rule part " + key + " given twice");
-            }
-            seen[which] = true;
-            auto list = [&](vector<int>& out, int lo, int hi, bool sign) -> bool {
-                size_t p = 0;
-                while (p <= value.size()) {
-                    size_t c = value.find(',', p);
-                    if (c == std::string_view::npos) {
-                        c = value.size();
-                    }
-                    int v;
-                    if (!rec_int(value.substr(p, c - p), sign, v) || (v < 0 ? -v : v) < lo || (v < 0 ? -v : v) > hi || (!sign && v < 0)) {
-                        return false;
-                    }
-                    out.push_back(v);
-                    p = c + 1;
-                }
-                return true;
-            };
-            switch (which) {
-                case 0: {
-                    int f = -1;
-                    for (int i = 0; i < 7; ++i) {
-                        if (up == detail::RecFreqs[i]) {
-                            f = i;
-                        }
-                    }
-                    if (f < 0) {
-                        return fail(vat, "an unknown FREQ");
-                    }
-                    d->freq = frequency(f);
-                    freq_seen = true;
-                    break;
-                }
-                case 1: {
-                    detail::RecMoment m;
-                    if (!detail::rec_moment(up, m)) {
-                        return fail(vat, "an UNTIL that is no DATE or DATE-TIME");
-                    }
-                    d->until = string(up);
-                    break;
-                }
-                case 2: {
-                    int v;
-                    if (!rec_int(value, false, v) || v < 0) {
-                        return fail(vat, "a COUNT that is no number");
-                    }
-                    d->count = v;
-                    break;
-                }
-                case 3: {
-                    int v;
-                    if (!rec_int(value, false, v) || v < 1) {
-                        return fail(vat, "an INTERVAL that is no positive number");
-                    }
-                    d->interval = v;
-                    break;
-                }
-                case 4:
-                    if (!list(d->by_second, 0, 60, false)) {
-                        return fail(vat, "a BYSECOND past 0 to 60");
-                    }
-                    break;
-                case 5:
-                    if (!list(d->by_minute, 0, 59, false)) {
-                        return fail(vat, "a BYMINUTE past 0 to 59");
-                    }
-                    break;
-                case 6:
-                    if (!list(d->by_hour, 0, 23, false)) {
-                        return fail(vat, "a BYHOUR past 0 to 23");
-                    }
-                    break;
-                case 7: {
-                    size_t p = 0;
-                    std::string_view u(up);
-                    while (p <= u.size()) {
-                        size_t c = u.find(',', p);
-                        if (c == std::string_view::npos) {
-                            c = u.size();
-                        }
-                        std::string_view item = u.substr(p, c - p);
-                        if (item.size() < 2) {
-                            return fail(vat + p, "a BYDAY that is no weekday");
-                        }
-                        int wd = detail::rec_weekday_of(item.substr(item.size() - 2));
-                        int ord = 0;
-                        if (!wd || (item.size() > 2 && (!rec_int(item.substr(0, item.size() - 2), true, ord) || ord == 0 || ord > 53 || ord < -53))) {
-                            return fail(vat + p, "a BYDAY that is no [+-n]weekday");
-                        }
-                        d->by_day.push_back(weekday_rule{time::weekday(wd), ord});
-                        p = c + 1;
-                    }
-                    break;
-                }
-                case 8:
-                    if (!list(d->by_month_day, 1, 31, true)) {
-                        return fail(vat, "a BYMONTHDAY past -31 to 31 or 0");
-                    }
-                    break;
-                case 9:
-                    if (!list(d->by_year_day, 1, 366, true)) {
-                        return fail(vat, "a BYYEARDAY past -366 to 366 or 0");
-                    }
-                    break;
-                case 10:
-                    if (!list(d->by_week_no, 1, 53, true)) {
-                        return fail(vat, "a BYWEEKNO past -53 to 53 or 0");
-                    }
-                    break;
-                case 11:
-                    if (!list(d->by_month, 1, 12, false)) {
-                        return fail(vat, "a BYMONTH past 1 to 12");
-                    }
-                    break;
-                case 12:
-                    if (!list(d->by_set_pos, 1, 366, true)) {
-                        return fail(vat, "a BYSETPOS past -366 to 366 or 0");
-                    }
-                    break;
-                default: {
-                    int wd = detail::rec_weekday_of(up);
-                    if (!wd) {
-                        return fail(vat, "a WKST that is no weekday");
-                    }
-                    d->wkst = time::weekday(wd);
-                    break;
-                }
-            }
-            at = end + 1;
-        }
-        if (!freq_seen) {
-            return fail(0, "a rule without FREQ");
-        }
-        if (seen[1] && seen[2]) {
-            return fail(0, "a rule of both UNTIL and COUNT");
-        }
-        using fr = frequency;
-        if (!d->by_week_no.empty() && d->freq != fr::yearly) {
-            return fail(0, "BYWEEKNO in a rule but YEARLY");
-        }
-        if (!d->by_year_day.empty() && (d->freq == fr::daily || d->freq == fr::weekly || d->freq == fr::monthly)) {
-            return fail(0, "BYYEARDAY in a DAILY, WEEKLY or MONTHLY rule");
-        }
-        if (!d->by_month_day.empty() && d->freq == fr::weekly) {
-            return fail(0, "BYMONTHDAY in a WEEKLY rule");
-        }
-        for (auto& w : d->by_day) {
-            if (w.ordinal != 0 && ((d->freq != fr::monthly && d->freq != fr::yearly) || !d->by_week_no.empty())) {
-                return fail(0, "a numbered BYDAY in a rule but MONTHLY and YEARLY, or with BYWEEKNO");
-            }
-        }
-        if (!d->by_set_pos.empty() && !(seen[4] || seen[5] || seen[6] || seen[7] || seen[8] || seen[9] || seen[10] || seen[11])) {
-            return fail(0, "BYSETPOS without another BY part");
-        }
-        recurrence r;
-        r._data = std::move(d);
-        return r;
-    }
-
-    inline string recurrence::to_string() const {
-        const auto& d = _d();
-        std::string out = "FREQ=";
-        out += detail::RecFreqs[int(d.freq)];
-        if (!d.until.empty()) {
-            out += ";UNTIL=";
-            out.append(d.until.view());
-        }
-        if (d.count >= 0) {
-            out += ";COUNT=" + std::to_string(d.count);
-        }
-        if (d.interval != 1) {
-            out += ";INTERVAL=" + std::to_string(d.interval);
-        }
-        auto list = [&](const char* name, const vector<int>& v) {
-            if (v.empty()) {
-                return;
-            }
-            out += ';';
-            out += name;
-            out += '=';
-            for (size_t i = 0; i < v.size(); ++i) {
-                out += (i ? "," : "") + std::to_string(v[i]);
-            }
-        };
-        list("BYSECOND", d.by_second);
-        list("BYMINUTE", d.by_minute);
-        list("BYHOUR", d.by_hour);
-        if (!d.by_day.empty()) {
-            out += ";BYDAY=";
-            for (size_t i = 0; i < d.by_day.size(); ++i) {
-                if (i) {
-                    out += ',';
-                }
-                if (d.by_day[i].ordinal) {
-                    out += std::to_string(d.by_day[i].ordinal);
-                }
-                out += detail::RecWeekdays[int(d.by_day[i].day) - 1];
-            }
-        }
-        list("BYMONTHDAY", d.by_month_day);
-        list("BYYEARDAY", d.by_year_day);
-        list("BYWEEKNO", d.by_week_no);
-        list("BYMONTH", d.by_month);
-        list("BYSETPOS", d.by_set_pos);
-        if (d.wkst != time::weekday::monday) {
-            out += ";WKST=";
-            out += detail::RecWeekdays[int(d.wkst) - 1];
-        }
-        return string(out);
-    }
-
-    inline vector<time::datetime> recurrence::occurrences(const time::datetime& start, const time::datetime& from, const time::datetime& to) const {
-        return occurrences(start, from, to, 100000);
-    }
-
-    inline vector<time::datetime> recurrence::occurrences(const time::datetime& start, const time::datetime& from, const time::datetime& to, size_t limit) const {
-        time::zone z = start.zone();
-        int64_t wall = start.unix() + start.offset().nanoseconds() / 1000000000;
-        int64_t frac = start.nanosecond();
-        int64_t start_unix = start.unix();
-        detail::RecResolve resolve = [&z, wall, start_unix](int64_t w) {
-            if (w == wall) {
-                return start_unix;   // the start as it is: the second of a time shown twice too
-            }
-            int64_t day = detail::rec_floor_div(w, 86400);
-            int64_t sod = w - day * 86400;
-            return time::date(std::chrono::sys_days(std::chrono::days(day))).at(int(sod / 3600), int(sod / 60 % 60), int(sod % 60), z).unix();
-        };
-        // whole seconds a second wider on each side, the exact bounds after
-        auto walls = detail::rec_expand(_d(), wall, false, resolve, from.unix() - 1, to.unix() + 1, limit > SIZE_MAX - 4 ? limit : limit + 4);
-        vector<time::datetime> out;
-        for (int64_t w : walls) {
-            time::datetime t = time::datetime::from_unix_nano(resolve(w) * 1000000000 + frac, z);
-            if (t >= from && t < to && out.size() < limit) {
-                out.push_back(t);
-            }
-        }
-        return out;
+        SGCL_API bool rec_int(std::string_view s, bool sign, int& out) noexcept;
     }
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::encoding::recurrence) == 8);
+    static_assert(alignof(sgcl::encoding::recurrence) == 8);
+}
+#endif
+// ABI layout end

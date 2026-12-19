@@ -3,7 +3,7 @@
 # sgcl::math::random::next_bytes
 
 ```cpp
-void next_bytes(const slice<byte>& out) noexcept;
+void next_bytes(span<byte> out) noexcept;
 ```
 
 Fills `out` from the stream, eight bytes from each draw, little-endian. The bytes of a last draw that are not
@@ -34,9 +34,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 using namespace sgcl;
 

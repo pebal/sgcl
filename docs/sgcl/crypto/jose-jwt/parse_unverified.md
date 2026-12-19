@@ -3,7 +3,7 @@
 # sgcl::crypto::jose::jwt::parse_unverified
 
 ```cpp
-static expected<jwt, error> parse_unverified(const string& token) noexcept;
+static expected<jwt, error> parse_unverified(string_view token) noexcept;
 ```
 
 A token read without verifying its signature or checking a claim: to look at its issuer or its header before the key
@@ -18,8 +18,8 @@ program acts on.
 
 ## Return value
 
-The token, or an error: what [jws::parse](../jose-jws/parse.md) refuses, a JSON form, claims that are not a JSON
-object (`errc::malformed`).
+The token, or an error: what [jws::parse](../jose-jws/parse.md) refuses, a JSON form or text around the token, claims
+that are not a JSON object (`errc::malformed`).
 
 ## Complexity
 
@@ -32,15 +32,16 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     auto key = crypto::jose::jwk::generate(crypto::jose::algorithm::hs256);
-    auto token = crypto::jose::jwt::sign(encoding::json::object({{"iss", "https://tenant-7.example"}}), key);
+    auto claims = encoding::json::object({{"iss", "https://tenant-7.example"}});
+    auto token = crypto::jose::jwt::sign(claims, key);
     println("{}", crypto::jose::jwt::parse_unverified(token)->issuer());
 }
 ```

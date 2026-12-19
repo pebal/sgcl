@@ -3,10 +3,10 @@
 # sgcl::txt::is_moderately_restrictive
 
 ```cpp
-#include "sgcl/txt/identifier.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/identifier.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
-    bool is_moderately_restrictive(const string& text) noexcept;
+    bool is_moderately_restrictive(string_view text) noexcept;
 }
 ```
 
@@ -37,8 +37,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

@@ -3,7 +3,7 @@
 # sgcl::encoding::ascii85::encoder_to
 
 ```cpp
-static encoder encoder_to(const io::writer& out) noexcept;
+static encoder encoder_to(const io::writer& out);
 ```
 
 A writer that writes the Ascii85 text of what it is given to `out`: Go's `ascii85.NewEncoder`. Whole groups of
@@ -28,13 +28,14 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::invalid_argument` when `out` is an empty writer (default-constructed, or made of an empty stream or a null
+pointer); nothing is made.
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -44,7 +45,7 @@ int main() {
     encoding::ascii85::encoder a85 = encoding::ascii85::encoder_to(out);
     a85.write("Hel");
     a85.write("lo");
-    a85.close();
+    if (auto done = a85.close(); !done) println("{}", done.error().message());
     out.write("~>");
     println(out.text());
 }

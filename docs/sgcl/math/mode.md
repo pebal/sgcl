@@ -3,7 +3,7 @@
 # sgcl::math::mode
 
 ```cpp
-double mode(const slice<const double>& values);
+double mode(span<const double> values);
 ```
 
 The most common value; of several equally common, the first of them in the sequence — Python's `statistics.mode`. Values are compared as numbers: −0 and +0 are one value. The header is `sgcl/math/statistics.h`.
@@ -29,9 +29,9 @@ Linear on average (a hash table of the values).
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 using namespace sgcl;
 

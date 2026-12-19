@@ -5,9 +5,13 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "copy.h"
-#include "lzma_encoder.h"
-#include "../../core/detail/bytes.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/compress/detail/lzma_decoder.h>
+#include <sgcl/compress/detail/lzma_encoder.h>
+#include <sgcl/compress/error.h>
+#include <sgcl/core/detail/bytes.h>
+#include <sgcl/core/detail/os.h>
 
 #include <algorithm>
 #include <cstddef>
@@ -15,7 +19,7 @@
 #include <cstring>
 #include <vector>
 
-namespace sgcl::compress::detail {
+namespace sgcl::inline v1::compress::detail {
     // LZMA2, the data of .xz and of 7z's default method: LZMA in chunks,
     // each with a header. A control byte of 0 ends the data; 1 and 2 are a
     // chunk stored as it is (up to 64 KiB, 1 resetting the dictionary
@@ -37,36 +41,23 @@ namespace sgcl::compress::detail {
     }
 
     // The smallest byte whose dictionary holds n
-    inline uint8_t lzma2_dictionary_byte(uint32_t n) noexcept {
-        for (uint8_t b = 0; b < 40; ++b) {
-            uint32_t size;
-            lzma2_dictionary(b, size);
-            if (size >= n) {
-                return b;
-            }
-        }
-        return 40;
-    }
+    SGCL_API uint8_t lzma2_dictionary_byte(uint32_t n) noexcept;
 
     class Lzma2Decoder {
     public:
         errc error = errc::corrupt;
         const char* error_text = nullptr;
 
-        void reset(uint32_t dictionary) noexcept {
-            _lzma.lzma2_init(dictionary);
-            _phase = Phase::header;
-            _header_size = 0;
-            _need_dictionary_reset = true;
-            _need_properties = true;
-            _taken = 0;
-            _failed = false;
-            _left = 0;
-        }
+        SGCL_API void reset(uint32_t dictionary) noexcept;
 
         // Input bytes taken so far
         SGCL_INLINE_HOT uint64_t taken() const noexcept {
             return _taken;
+        }
+
+        // The plain memory the decoder holds besides its object
+        SGCL_INLINE_HOT size_t held_bytes() const noexcept {
+            return _lzma.held_bytes();
         }
 
         // As LzmaDecoder::decode, to the control byte that ends the data
@@ -118,10 +109,7 @@ namespace sgcl::compress::detail {
                         if (n == 0) {
                             return _starve(input_ended);
                         }
-                        // A stored chunk, up to 64 KB, into a result perhaps not in
-                        // the cache: libc's copy, as copy.h says why (xz of
-                        // stored chunks 9.2 GB/s, 8.7 by copy_bytes)
-                        std::memcpy(window + pos, in, n);
+                        sgcl::detail::copy_bytes(window + pos, in, n);
                         pos += n;
                         in += n;
                         _taken += n;
@@ -170,62 +158,9 @@ namespace sgcl::compress::detail {
             return input_ended ? _fail(errc::unexpected_end, "lzma2: unexpected end of the compressed data") : LzmaStatus::need_input;
         }
 
-        LzmaStatus _fail(errc code, const char* text) noexcept {
-            _failed = true;
-            error = code;
-            error_text = text;
-            return LzmaStatus::failed;
-        }
+        SGCL_API LzmaStatus _fail(errc code, const char* text) noexcept;
 
-        bool _start_chunk() noexcept {
-            // a dictionary reset asks for new properties (and with them a
-            // state reset) before the next LZMA chunk: no repeated distance
-            // reaches back past it
-            uint8_t c = _header[0];
-            if (c < 0x80) {
-                if (c == 1) {
-                    _lzma.lzma2_dictionary_reset();
-                    _need_dictionary_reset = false;
-                    _need_properties = true;
-                } else if (_need_dictionary_reset) {
-                    _fail(errc::corrupt, "lzma2: the first chunk does not reset the dictionary");
-                    return false;
-                }
-                _left = ((uint32_t(_header[1]) << 8) | _header[2]) + 1;
-                _phase = Phase::stored;
-                return true;
-            }
-            uint32_t reset = (c >> 5) & 3;
-            if (reset == 3) {
-                _lzma.lzma2_dictionary_reset();
-                _need_dictionary_reset = false;
-                _need_properties = true;
-            } else if (_need_dictionary_reset) {
-                _fail(errc::corrupt, "lzma2: the first chunk does not reset the dictionary");
-                return false;
-            }
-            if (reset >= 2) {
-                LzmaProperties p;
-                if (!LzmaProperties::from_byte(_header[5], p) || p.lc + p.lp > 4) {
-                    _fail(errc::corrupt, "lzma2: invalid properties (lc + lp past 4)");
-                    return false;
-                }
-                _lzma.lzma2_properties(p);
-                _need_properties = false;
-            } else if (_need_properties) {
-                _fail(errc::corrupt, "lzma2: an LZMA chunk before any properties");
-                return false;
-            }
-            if (reset >= 1) {
-                _lzma.lzma2_state_reset();
-            }
-            uint32_t unpacked = ((uint32_t(c) & 0x1F) << 16 | uint32_t(_header[1]) << 8 | _header[2]) + 1;
-            _packed = ((uint32_t(_header[3]) << 8) | _header[4]) + 1;
-            _left = _packed;
-            _lzma.lzma2_chunk(unpacked);
-            _phase = Phase::lzma;
-            return true;
-        }
+        SGCL_API bool _start_chunk() noexcept;
 
         LzmaDecoder _lzma;
         Phase _phase = Phase::header;
@@ -256,6 +191,12 @@ namespace sgcl::compress::detail {
             return _lzma.dictionary();
         }
 
+        // The plain memory the encoder holds besides its object: the LZMA
+        // encoder's and the chunk being gathered
+        SGCL_INLINE_HOT size_t held_bytes() const noexcept {
+            return _lzma.held_bytes() + _chunk.capacity();
+        }
+
         SGCL_INLINE_HOT void attach(const uint8_t* p, size_t n) noexcept {
             _lzma.attach(p, n);
         }
@@ -265,24 +206,7 @@ namespace sgcl::compress::detail {
         }
 
         // As LzmaEncoder::run, the chunks written into out as they fill
-        LzmaRun run(bool finish, std::vector<uint8_t>& out, uint64_t budget = 0) noexcept {
-            for (;;) {
-                if (!_in_chunk) {
-                    _chunk.clear();
-                    _lzma.chunk_begin();
-                    _in_chunk = true;
-                }
-                auto st = _lzma.run(finish, _chunk, budget);
-                if (st == LzmaRun::chunk) {
-                    _end_chunk(out);
-                    continue;
-                }
-                if (st == LzmaRun::done && finish) {
-                    _end_chunk(out);
-                }
-                return st;
-            }
-        }
+        SGCL_API LzmaRun run(bool finish, std::vector<uint8_t>& out, uint64_t budget = 0) noexcept;
 
         // The end of the data, after run(true)
         SGCL_INLINE_HOT void finish(std::vector<uint8_t>& out) noexcept {
@@ -290,58 +214,10 @@ namespace sgcl::compress::detail {
         }
 
         // A new stream: the window and the tables kept
-        void restart() noexcept {
-            _lzma.restart();
-            _chunk.clear();
-            _in_chunk = false;
-            _need_dictionary_reset = true;
-            _need_properties = true;
-            _need_state_reset = false;
-        }
+        SGCL_API void restart() noexcept;
 
     private:
-        void _end_chunk(std::vector<uint8_t>& out) noexcept {
-            uint32_t unpacked = _lzma.chunk_end(_chunk);
-            _in_chunk = false;
-            if (unpacked == 0) {
-                return;
-            }
-            size_t packed = _chunk.size();
-            if (packed >= unpacked || packed > LzmaEncoder::ChunkPacked) {
-                const uint8_t* data = _lzma.chunk_data();
-                for (uint32_t at = 0; at < unpacked; at += StoredMax) {
-                    uint32_t k = std::min(unpacked - at, StoredMax);
-                    out.push_back(_need_dictionary_reset ? 1 : 2);
-                    out.push_back(uint8_t((k - 1) >> 8));
-                    out.push_back(uint8_t(k - 1));
-                    out.insert(out.end(), data + at, data + at + k);
-                    _need_dictionary_reset = false;
-                }
-                _lzma.reset_state();
-                _need_state_reset = true;
-                return;
-            }
-            uint8_t control = uint8_t(0x80 | ((unpacked - 1) >> 16));
-            if (_need_dictionary_reset) {
-                control |= 0x60;
-            } else if (_need_properties) {
-                control |= 0x40;
-            } else if (_need_state_reset) {
-                control |= 0x20;
-            }
-            out.push_back(control);
-            out.push_back(uint8_t((unpacked - 1) >> 8));
-            out.push_back(uint8_t(unpacked - 1));
-            out.push_back(uint8_t((packed - 1) >> 8));
-            out.push_back(uint8_t(packed - 1));
-            if (control >= 0xC0) {
-                out.push_back(_props.to_byte());
-            }
-            out.insert(out.end(), _chunk.begin(), _chunk.end());
-            _need_dictionary_reset = false;
-            _need_properties = false;
-            _need_state_reset = false;
-        }
+        SGCL_API void _end_chunk(std::vector<uint8_t>& out) noexcept;
 
         static constexpr uint32_t StoredMax = uint32_t(1) << 16;
 

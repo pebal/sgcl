@@ -3,7 +3,7 @@
 # sgcl::io::pipe_ends
 
 ```cpp
-#include "sgcl/io/file.h"   // or "sgcl/io.h"
+#include <sgcl/io/file.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
     struct pipe_ends {
@@ -13,7 +13,7 @@ namespace sgcl::io {
 }
 ```
 
-**Requires [rooted](../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::io::pipe_ends` is the two ends of a pipe, by name, as [pipe](pipe.md) returns them: `ends.read` and
 `ends.write`, or `auto [r, w] = io::pipe().value();`. Each is a [file](file/README.md), a handle: copied into a task, it
@@ -29,14 +29,14 @@ is the same end.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     io::pipe_ends ends = io::pipe().value();
     ends.write.write("through the pipe");
-    ends.write.close();
+    if (auto done = ends.write.close(); !done) println("{}", done.error().message());
     println("{}", *ends.read.read_all_text());
 }
 ```

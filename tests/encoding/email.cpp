@@ -8,17 +8,19 @@
 // encodings each content gets, the folding, the boundary against the
 // content, the address grammar with its obsolete forms, the limits, and the
 // boundaries of every public call.
-#include "common.h"
+#include <tests/encoding/common.h>
+#include <tests/common/temp_dir.h>
 
 #include <filesystem>
 #include <string>
+#include <type_traits>
 
 using namespace sgcl::encoding;
 using namespace enc_test;
 
 namespace {
     std::string s(const sgcl::string& t) {
-        return std::string(t.view());
+        return std::string(t.as_string_view());
     }
 
     std::string s(const sgcl::vector<byte>& v) {
@@ -95,7 +97,7 @@ TEST(Email_Tests, Rfc5322A11SimpleAddressing) {
     EXPECT_EQ(addrs(m.to()), "Mary Smith <mary@example.net>");
     EXPECT_EQ(s(m.subject()), "Saying Hello");
     ASSERT_TRUE(m.date());
-    EXPECT_EQ(m.date()->unix(), 880127706);
+    EXPECT_EQ(m.date()->unix_seconds(), 880127706);
     EXPECT_EQ(s(m.message_id()), "<1234@local.machine.example>");
     EXPECT_EQ(s(m.text()), "This is a message just to say hello.\nSo, \"Hello\".\n");
     EXPECT_EQ(s(m.html()), "");
@@ -114,7 +116,7 @@ TEST(Email_Tests, Rfc5322A12DifferentTypesOfMailboxes) {
     EXPECT_EQ(s(m.from()->name()), "Joe Q. Public");
     EXPECT_EQ(addrs(m.to()), "Mary Smith <mary@x.test> |  <jdoe@example.org> | Who? <one@y.test>");
     EXPECT_EQ(addrs(m.cc()), " <boss@nil.test> | Giant; \"Big\" Box <sysservices@example.net>");
-    EXPECT_EQ(m.date()->unix(), 1057049557);
+    EXPECT_EQ(m.date()->unix_seconds(), 1057049557);
 }
 
 TEST(Email_Tests, Rfc5322A13GroupAddresses) {
@@ -127,7 +129,7 @@ TEST(Email_Tests, Rfc5322A13GroupAddresses) {
         "Testing.\r\n");
     EXPECT_EQ(addrs(m.to()), "Ed Jones <c@a.test> |  <joe@where.test> | John <jdoe@one.test>");
     EXPECT_TRUE(m.cc().empty());
-    EXPECT_EQ(m.date()->unix(), -27723426);
+    EXPECT_EQ(m.date()->unix_seconds(), -27723426);
 }
 
 TEST(Email_Tests, Rfc5322A5WhiteSpaceCommentsAndOtherOddities) {
@@ -152,7 +154,7 @@ TEST(Email_Tests, Rfc5322A5WhiteSpaceCommentsAndOtherOddities) {
     EXPECT_EQ(addrs(m.to()), "Chris Jones <c@public.example> |  <joe@example.org> | John <jdoe@one.test>");
     EXPECT_TRUE(m.cc().empty());
     ASSERT_TRUE(m.date());
-    EXPECT_EQ(m.date()->unix(), -27723480);
+    EXPECT_EQ(m.date()->unix_seconds(), -27723480);
     EXPECT_EQ(s(m.message_id()), "<testabcd.1234@silly.test>");
 }
 
@@ -178,7 +180,7 @@ TEST(Email_Tests, Rfc5322A62ObsoleteDates) {
         "\r\n"
         "This is a message just to say hello.\r\n");
     ASSERT_TRUE(m.date());
-    EXPECT_EQ(m.date()->unix(), 880106106);
+    EXPECT_EQ(m.date()->unix_seconds(), 880106106);
 }
 
 TEST(Email_Tests, Rfc5322A63ObsoleteWhiteSpaceAndComments) {
@@ -196,7 +198,7 @@ TEST(Email_Tests, Rfc5322A63ObsoleteWhiteSpaceAndComments) {
     EXPECT_EQ(addrs(m.to()), "Mary Smith <mary@example.net>");
     EXPECT_EQ(s(m.subject()), "Saying Hello");
     ASSERT_TRUE(m.date());
-    EXPECT_EQ(m.date()->unix(), 880127706);
+    EXPECT_EQ(m.date()->unix_seconds(), 880127706);
 }
 
 TEST(Email_Tests, Rfc5322A4TraceFieldsKeepTheirOrder) {
@@ -260,7 +262,7 @@ TEST(Email_Tests, Rfc2046MultipartExample) {
     EXPECT_EQ(s(parts[1].charset()), "us-ascii");
     EXPECT_EQ(s(parts[1].content()), "This is explicitly typed plain US-ASCII text.\r\nIt DOES end with a linebreak.\r\n");
     EXPECT_EQ(s(m.text()), "This is implicitly typed plain US-ASCII text.\nIt does NOT end with a linebreak.");
-    EXPECT_EQ(m.date()->unix(), 732787008);
+    EXPECT_EQ(m.date()->unix_seconds(), 732787008);
 }
 
 TEST(Email_Tests, Rfc2047Examples) {
@@ -335,13 +337,13 @@ TEST(Email_Tests, Rfc2231Parameters) {
 // ---- building
 
 TEST(Email_Tests, TheOneLineFormAndItsHead) {
-    email m("Alice <alice@example.com>", "bob@example.org, \"Doe, John\" <john@example.net>", "Hi", "Hello, Bob.\n");
+    email m("Alice <alice@example.com>", {"bob@example.org", "\"Doe, John\" <john@example.net>"}, "Hi", "Hello, Bob.\n");
     EXPECT_EQ(s(m.from()->name()), "Alice");
     EXPECT_EQ(addrs(m.to()), " <bob@example.org> | Doe, John <john@example.net>");
     EXPECT_EQ(s(m.subject()), "Hi");
     EXPECT_EQ(s(m.text()), "Hello, Bob.\n");
     ASSERT_TRUE(m.date());
-    EXPECT_LE(std::abs(m.date()->unix() - time::now().unix()), 5);
+    EXPECT_LE(std::abs(m.date()->unix_seconds() - time::now().unix_seconds()), 5);
     auto id = s(m.message_id());
     EXPECT_EQ(id.front(), '<');
     EXPECT_NE(id.find("@example.com>"), std::string::npos) << id;   // the domain of From
@@ -352,8 +354,8 @@ TEST(Email_Tests, TheOneLineFormAndItsHead) {
     EXPECT_NE(out.find("MIME-Version: 1.0\r\n"), std::string::npos);
     EXPECT_NE(out.find("Content-Type: text/plain; charset=utf-8\r\n\r\nHello, Bob.\r\n"), std::string::npos) << out;
     EXPECT_EQ(out.find("Content-Transfer-Encoding"), std::string::npos);   // 7bit, the default, not written
-    EXPECT_THROW(email("not an address", "b@x", "s", "t"), sgcl::invalid_argument);
-    EXPECT_THROW(email("a@x", "b@x,,,<", "s", "t"), sgcl::invalid_argument);
+    EXPECT_THROW(email("not an address", {"b@x"}, "s", "t"), sgcl::invalid_argument);
+    EXPECT_THROW(email("a@x", {"b@x,,,<"}, "s", "t"), sgcl::invalid_argument);
 }
 
 TEST(Email_Tests, MessageIdFollowsFromUntilSet) {
@@ -375,7 +377,7 @@ TEST(Email_Tests, MessageIdFollowsFromUntilSet) {
 }
 
 TEST(Email_Tests, NonAsciiHeadIsEncodedAndReadBack) {
-    email m("Łucja Żółć <lucja@example.pl>", "Zoë <zoe@example.fr>", "Zażółć gęślą jaźń — and some ASCII words after it that go on and on past the line", "x");
+    email m("Łucja Żółć <lucja@example.pl>", {"Zoë <zoe@example.fr>"}, "Zażółć gęślą jaźń — and some ASCII words after it that go on and on past the line", "x");
     m.add_cc("\"Nowak, Jan\" <jan@example.pl>");
     m.set_header("X-Note", "café\r\ninjected: header");
     auto out = s(m.to_string());
@@ -393,7 +395,7 @@ TEST(Email_Tests, NonAsciiHeadIsEncodedAndReadBack) {
 }
 
 TEST(Email_Tests, Utf8HeadWhenAllowed) {
-    email m("Łucja <łucja@example.pl>", "zoë@exämple.fr", "Zażółć", "treść");
+    email m("Łucja <łucja@example.pl>", {"zoë@exämple.fr"}, "Zażółć", "treść");
     email::write_options o;
     o.allow_utf8 = true;
     o.allow_8bit = true;
@@ -411,7 +413,7 @@ TEST(Email_Tests, Utf8HeadWhenAllowed) {
 }
 
 TEST(Email_Tests, TextAndHtmlMakeAnAlternative) {
-    email m("a@example.com", "b@example.com", "s", "plain");
+    email m("a@example.com", {"b@example.com"}, "s", "plain");
     m.set_html("<p>rich</p>");
     EXPECT_EQ(s(m.body().content_type()), "multipart/alternative");
     auto parts = m.body().parts();
@@ -431,7 +433,7 @@ TEST(Email_Tests, TextAndHtmlMakeAnAlternative) {
 }
 
 TEST(Email_Tests, AttachmentsAndInlineParts) {
-    email m("a@example.com", "b@example.com", "files", "see");
+    email m("a@example.com", {"b@example.com"}, "files", "see");
     m.set_html("<img src=\"cid:x\">");
     auto bytes = input(100000);
     sgcl::vector<byte> data(bytes.begin(), bytes.end());
@@ -470,11 +472,11 @@ TEST(Email_Tests, AttachmentsAndInlineParts) {
 }
 
 TEST(Email_Tests, AttachFromAFile) {
-    auto dir = std::filesystem::temp_directory_path() / "sgcl_email_attach";
+    auto dir = sgcl_test::temp_root() / "sgcl_email_attach";
     std::filesystem::create_directories(dir);
     auto path = (dir / "report.pdf").string();
     ASSERT_TRUE(io::write_file(sgcl::string(path), sgcl::string("%PDF-1.7 ...")));
-    email m("a@example.com", "b@example.com", "s", "t");
+    email m("a@example.com", {"b@example.com"}, "s", "t");
     ASSERT_TRUE(m.attach(sgcl::string(path)));
     auto a = m.attachments();
     ASSERT_EQ(a.size(), 1u);
@@ -498,10 +500,10 @@ TEST(Email_Tests, TransferEncodingsByContent) {
         auto at = out.find("Content-Transfer-Encoding: ");
         return at == std::string::npos ? std::string("none") : out.substr(at + 27, out.find('\r', at) - at - 27);
     };
-    EXPECT_EQ(cte(email("a@x.test", "b@x.test", "s", "ascii only")), "none");
-    EXPECT_EQ(cte(email("a@x.test", "b@x.test", "s", "mostly ascii with one ą")), "quoted-printable");
-    EXPECT_EQ(cte(email("a@x.test", "b@x.test", "s", "ąęśćżźółń ąęśćżźółń")), "base64");
-    EXPECT_EQ(cte(email("a@x.test", "b@x.test", "s", sgcl::string(std::string(2000, 'x')))), "quoted-printable");   // a line past 998
+    EXPECT_EQ(cte(email("a@x.test", {"b@x.test"}, "s", "ascii only")), "none");
+    EXPECT_EQ(cte(email("a@x.test", {"b@x.test"}, "s", "mostly ascii with one ą")), "quoted-printable");
+    EXPECT_EQ(cte(email("a@x.test", {"b@x.test"}, "s", "ąęśćżźółń ąęśćżźółń")), "base64");
+    EXPECT_EQ(cte(email("a@x.test", {"b@x.test"}, "s", sgcl::string(std::string(2000, 'x')))), "quoted-printable");   // a line past 998
     email bin;
     bin.set_body(email::part("application/octet-stream", sgcl::vector<byte>(5000, byte(0))));
     EXPECT_EQ(cte(bin), "base64");
@@ -670,7 +672,9 @@ TEST(EmailAddress_Tests, Refusals) {
         if (!r) {
             EXPECT_EQ(r.error().code(), errc::syntax);
         }
-        EXPECT_THROW(email::address{sgcl::string(bad)}, sgcl::invalid_argument) << bad;
+        // the literal form throws parse's error (RULES 4 "Literals construct"; on 7348e34ea
+        // std::invalid_argument, the module review's D1); the setters keep invalid_argument
+        EXPECT_THROW(email::address{sgcl::string(bad)}, sgcl::bad_expected_access<error>) << bad;
     }
     auto r = email::address::parse("a@x, b@y");
     EXPECT_EQ(s(r.error().message()), "offset 0: more than one address");
@@ -694,7 +698,7 @@ TEST(EmailAddress_Tests, Lists) {
 // ---- parts and the head
 
 TEST(EmailPart_Tests, BuildAShapeOfOnesOwn) {
-    email m("a@x.test", "b@x.test", "invite", "unused");
+    email m("a@x.test", {"b@x.test"}, "invite", "unused");
     email::part alt("multipart/alternative");
     alt.add(email::part("text/plain", "You are invited."));
     alt.add(email::part("text/calendar; method=REQUEST", "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n"));
@@ -770,7 +774,7 @@ TEST(Email_Tests, HeadCalls) {
     auto t = time::datetime::from_unix(1791203400, time::zone::utc());
     m.set_date(t);
     EXPECT_EQ(s(m.header("date")), "Mon, 05 Oct 2026 12:30:00 +0000");
-    EXPECT_EQ(m.date()->unix(), 1791203400);
+    EXPECT_EQ(m.date()->unix_seconds(), 1791203400);
     m.add_bcc("hidden@x.test").add_reply_to("Reply <r@x.test>");
     EXPECT_EQ(addrs(m.bcc()), " <hidden@x.test>");
     EXPECT_EQ(addrs(m.reply_to()), "Reply <r@x.test>");
@@ -789,7 +793,7 @@ TEST(Email_Tests, HeadCalls) {
 }
 
 TEST(Email_Tests, FoldingKeepsLinesShort) {
-    email m("a@x.test", "b@x.test", "s", "t");
+    email m("a@x.test", {"b@x.test"}, "s", "t");
     std::string list;
     for (int i = 0; i < 30; ++i) {
         list += (i ? ", " : "") + std::string("Person Number ") + std::to_string(i) + " <person" + std::to_string(i) + "@example.com>";
@@ -804,17 +808,17 @@ TEST(Email_Tests, FoldingKeepsLinesShort) {
 }
 
 TEST(Email_Tests, ReadersFilesAndStreams) {
-    email m("a@x.test", "b@x.test", "stream", "body");
+    email m("a@x.test", {"b@x.test"}, "stream", "body");
     sgcl::tracked_ptr buf = sgcl::make_tracked<io::buffer>();
     ASSERT_TRUE(m.write_to(io::writer(buf)));
     auto back = email::parse(io::reader(buf));
     ASSERT_TRUE(back);
     EXPECT_EQ(s(back->subject()), "stream");
     auto bytes = m.to_string();
-    auto b2 = email::parse(slice<const byte>(bytes));
+    auto b2 = email::parse(bytes.as_span());
     ASSERT_TRUE(b2);
     EXPECT_EQ(s(b2->text()), "body");
-    auto dir = std::filesystem::temp_directory_path() / "sgcl_email_files";
+    auto dir = sgcl_test::temp_root() / "sgcl_email_files";
     std::filesystem::create_directories(dir);
     auto path = sgcl::string((dir / "m.eml").string());
     ASSERT_TRUE(m.save(path));
@@ -836,7 +840,7 @@ TEST(Email_Tests, ReadersFilesAndStreams) {
     ASSERT_TRUE(email::load(path, lim));
     ASSERT_TRUE(email::async_load(path, lim).wait());
     ASSERT_TRUE(email::parse(bytes, lim));
-    ASSERT_TRUE(email::parse(slice<const byte>(bytes), lim));
+    ASSERT_TRUE(email::parse(bytes.as_span(), lim));
     sgcl::tracked_ptr buf2 = sgcl::make_tracked<io::buffer>(bytes);
     ASSERT_TRUE(email::parse(io::reader(buf2), lim));
     sgcl::tracked_ptr sink = sgcl::make_tracked<io::buffer>();
@@ -846,4 +850,230 @@ TEST(Email_Tests, ReadersFilesAndStreams) {
     EXPECT_EQ(s(email::parse(std::string_view("Subject: view\r\n\r\n"), lim)->subject()), "view");
     EXPECT_FALSE(email::parse("Subject: too long for the limit\r\n\r\n", email::limits{4, 32, 10}));
     std::filesystem::remove_all(dir);
+}
+
+// ---- email(const fields&): the parts of a message by name
+
+namespace {
+    // The recipients are lists: braces without names, which would put the
+    // third string (a subject) where cc stands, do not compile, nor does a
+    // fields made of bare strings in parentheses
+    template<class E>
+    concept from_three_strings = requires { E({"a@x.test", "b@x.test", "Hello"}); };
+
+    // {} ties email() with fields{}; email(email::fields{}) names it
+    template<class E>
+    concept from_empty_braces = requires { E({}); };
+}
+static_assert(!from_three_strings<email>);
+static_assert(!std::is_constructible_v<email::fields, const char*, const char*>);
+static_assert(!std::is_constructible_v<email::fields, const char*, const char*, const char*>);
+static_assert(!from_empty_braces<email>);
+static_assert(std::is_constructible_v<email, const email::fields&>);
+static_assert(!std::is_convertible_v<email::fields, email>);  // explicit
+
+namespace {
+    std::string names_of(const email& m) {
+        std::string out;
+        for (auto& h : m.headers()) {
+            out += s(h.first) + ";";
+        }
+        return out;
+    }
+}
+
+TEST(EmailFields_Tests, AllFields) {
+    email m({
+        .from    = "Alice <alice@example.com>",
+        .to      = {"bob@example.org"},
+        .cc      = {"carol@example.net"},
+        .bcc     = {"archive@example.com"},
+        .subject = "Hello",
+        .text    = "Straight to your server.",
+        .html    = "<p>Straight to your server.</p>"
+    });
+    ASSERT_TRUE(m.from());
+    EXPECT_EQ(s(m.from()->to_string()), "Alice <alice@example.com>");
+    EXPECT_EQ(addrs(m.to()), " <bob@example.org>");
+    EXPECT_EQ(addrs(m.cc()), " <carol@example.net>");
+    EXPECT_EQ(addrs(m.bcc()), " <archive@example.com>");
+    EXPECT_EQ(s(m.subject()), "Hello");
+    EXPECT_EQ(s(m.text()), "Straight to your server.");
+    EXPECT_EQ(s(m.html()), "<p>Straight to your server.</p>");
+    EXPECT_EQ(s(m.body().content_type()), "multipart/alternative");
+    // the head in the order of the fields, after the constructor's Date and Message-ID
+    EXPECT_EQ(names_of(m), "Date;Message-ID;From;To;Cc;Bcc;Subject;Content-Type;");
+    // From moves the Message-ID the constructor made to its domain
+    EXPECT_TRUE(m.message_id().as_string_view().ends_with("@example.com>"));
+    // Bcc goes the way add_bcc's does: written unless the options say otherwise
+    EXPECT_NE(s(m.to_string()).find("Bcc: archive@example.com"), std::string::npos);
+    email::write_options o;
+    o.write_bcc = false;
+    EXPECT_EQ(s(m.to_string(o)).find("Bcc:"), std::string::npos);
+    well_formed(s(m.to_string()));
+    auto back = parse(s(m.to_string()));
+    EXPECT_EQ(s(back.html()), "<p>Straight to your server.</p>");
+    EXPECT_EQ(addrs(back.bcc()), " <archive@example.com>");
+}
+
+TEST(EmailFields_Tests, OnlyFromAndTo) {
+    email m({.from = "alice@example.com", .to = {"bob@example.org"}});
+    EXPECT_EQ(s(m.from()->addr()), "alice@example.com");
+    EXPECT_EQ(addrs(m.to()), " <bob@example.org>");
+    EXPECT_TRUE(m.cc().empty());
+    EXPECT_TRUE(m.bcc().empty());
+    EXPECT_FALSE(m.has_header("Subject"));
+    EXPECT_FALSE(m.has_header("Cc"));
+    EXPECT_FALSE(m.has_header("Bcc"));
+    EXPECT_EQ(s(m.text()), "");
+    EXPECT_EQ(s(m.html()), "");
+    EXPECT_EQ(s(m.body().content_type()), "text/plain");
+    // the constructor's Content-Type stays where it was put; the writer puts it after the others
+    EXPECT_EQ(names_of(m), "Date;Message-ID;Content-Type;From;To;");
+}
+
+TEST(EmailFields_Tests, EmptyFieldsAreTheDefaultMessage) {
+    email m(email::fields{});
+    email d;
+    EXPECT_EQ(names_of(m), names_of(d));
+    EXPECT_FALSE(m.from());
+    EXPECT_TRUE(m.to().empty());
+    EXPECT_EQ(s(m.text()), "");
+    EXPECT_EQ(s(m.body().content_type()), "text/plain");
+    EXPECT_TRUE(m.message_id().as_string_view().ends_with("@localhost>"));
+    // a new message, not a shared one; the same text once the date and the id agree
+    EXPECT_FALSE(m == d);
+    auto t = sgcl::time::datetime::from_unix(1791203400, sgcl::time::zone::utc());
+    m.set_date(t).set_message_id("1@x.test");
+    d.set_date(t).set_message_id("1@x.test");
+    EXPECT_EQ(s(m.to_string()), s(d.to_string()));
+    // empty elements of the lists are not set either
+    email blanks({.to = {"", ""}, .cc = {""}, .bcc = {}});
+    EXPECT_FALSE(blanks.has_header("To"));
+    EXPECT_FALSE(blanks.has_header("Cc"));
+    EXPECT_FALSE(blanks.has_header("Bcc"));
+}
+
+TEST(EmailFields_Tests, OneFieldOnly) {
+    email m({.to = {"bob@example.org"}});
+    EXPECT_FALSE(m.from());
+    EXPECT_FALSE(m.has_header("From"));
+    EXPECT_EQ(addrs(m.to()), " <bob@example.org>");
+    EXPECT_EQ(names_of(m), "Date;Message-ID;Content-Type;To;");
+    // no From: the Message-ID keeps the domain the constructor gave it
+    EXPECT_TRUE(m.message_id().as_string_view().ends_with("@localhost>"));
+    // written without From, as the setters leave it (RFC 5322 wants one before sending)
+    EXPECT_EQ(s(m.to_string()).find("From:"), std::string::npos);
+    email subject({.subject = "only"});
+    EXPECT_EQ(s(subject.subject()), "only");
+    EXPECT_TRUE(subject.to().empty());
+}
+
+TEST(EmailFields_Tests, TwoAndThreeRecipients) {
+    email m({
+        .from = "a@x.test",
+        .to   = {"bob@example.org", "\"Doe, Carol\" <carol@example.net>"},
+        .cc   = {"c1@x.test", "c2@x.test", "c3@x.test"},
+        .bcc  = {"b1@x.test", "b2@x.test", "b3@x.test"}
+    });
+    EXPECT_EQ(addrs(m.to()), " <bob@example.org> | Doe, Carol <carol@example.net>");
+    EXPECT_EQ(addrs(m.cc()), " <c1@x.test> |  <c2@x.test> |  <c3@x.test>");
+    EXPECT_EQ(m.bcc().size(), 3u);
+    // one field of each name holding them all, as add_to writes them
+    EXPECT_EQ(m.header_all("To").size(), 1u);
+    EXPECT_EQ(m.header_all("Cc").size(), 1u);
+    EXPECT_EQ(m.header_all("Bcc").size(), 1u);
+    // an element may itself be a list, as add_to takes one
+    email lists({.to = {"a@x.test, b@x.test", "c@x.test"}});
+    EXPECT_EQ(lists.to().size(), 3u);
+}
+
+TEST(EmailFields_Tests, TextAndHtml) {
+    email both({.text = "plain", .html = "<b>rich</b>"});
+    EXPECT_EQ(s(both.body().content_type()), "multipart/alternative");
+    EXPECT_EQ(s(both.text()), "plain");
+    EXPECT_EQ(s(both.html()), "<b>rich</b>");
+    // HTML alone: the shape set_html gives a default message
+    email html({.html = "<b>only</b>"});
+    email by_setter;
+    by_setter.set_html("<b>only</b>");
+    EXPECT_EQ(s(html.body().content_type()), s(by_setter.body().content_type()));
+    EXPECT_EQ(s(html.html()), "<b>only</b>");
+    EXPECT_EQ(s(html.text()), s(by_setter.text()));
+    // text alone: the single text/plain body
+    email text({.text = "only"});
+    EXPECT_EQ(s(text.body().content_type()), "text/plain");
+    EXPECT_EQ(s(text.text()), "only");
+}
+
+TEST(EmailFields_Tests, FieldByField) {
+    email::fields draft;
+    draft.from = "alice@example.com";
+    draft.to = {"bob@example.org", "carol@example.net"};
+    draft.cc.push_back(sgcl::string("dave@example.com"));
+    draft.subject = "Report";
+    draft.text = "The numbers are in.";
+    email m(draft);
+    EXPECT_EQ(s(m.from()->addr()), "alice@example.com");
+    EXPECT_EQ(m.to().size(), 2u);
+    EXPECT_EQ(addrs(m.cc()), " <dave@example.com>");
+    EXPECT_EQ(s(m.subject()), "Report");
+    EXPECT_EQ(s(m.text()), "The numbers are in.");
+    // the fields are a value: changed later, the message made from them stays
+    draft.subject = "Changed";
+    EXPECT_EQ(s(m.subject()), "Report");
+    email again(draft);
+    EXPECT_EQ(s(again.subject()), "Changed");
+    EXPECT_FALSE(again == m);
+}
+
+TEST(EmailFields_Tests, SameAsThePositionalConstructorAndTheSetters) {
+    auto t = sgcl::time::datetime::from_unix(1791203400, sgcl::time::zone::utc());
+    email named({.from = "Alice <alice@example.com>", .to = {"bob@example.org"}, .subject = "Hi", .text = "Hello.\n"});
+    email positional("Alice <alice@example.com>", {"bob@example.org"}, "Hi", "Hello.\n");
+    email setters;
+    setters.set_from("Alice <alice@example.com>").add_to("bob@example.org").add_to("c@x.test").add_cc("d@x.test").set_subject("Hi").set_text("Hello.\n");
+    email named_cc({.from = "Alice <alice@example.com>", .to = {"bob@example.org", "c@x.test"}, .cc = {"d@x.test"}, .subject = "Hi", .text = "Hello.\n"});
+    for (email* m : {&named, &positional, &setters, &named_cc}) {
+        m->set_date(t).set_message_id("1@example.com");
+    }
+    EXPECT_EQ(s(named.to_string()), s(positional.to_string()));
+    EXPECT_EQ(s(named_cc.to_string()), s(setters.to_string()));
+}
+
+TEST(EmailFields_Tests, ThePositionalConstructorTakesAList) {
+    email one("a@x.test", {"bob@example.org"}, "s", "t");
+    EXPECT_EQ(addrs(one.to()), " <bob@example.org>");
+    email two("a@x.test", {"bob@example.org", "Carol <carol@example.net>"}, "s", "t");
+    EXPECT_EQ(addrs(two.to()), " <bob@example.org> | Carol <carol@example.net>");
+    EXPECT_EQ(two.header_all("To").size(), 1u);
+    // an element may itself be a list, as add_to takes one
+    email listed("a@x.test", {"b@x.test, c@x.test", "d@x.test"}, "s", "t");
+    EXPECT_EQ(listed.to().size(), 3u);
+    // none: no To, as the fields with an empty list
+    email none("a@x.test", {}, "s", "t");
+    EXPECT_FALSE(none.has_header("To"));
+    // an element that is no address list: the error add_to gives
+    EXPECT_THROW(email("a@x.test", {"b@x.test", "b@x,,,<"}, "s", "t"), sgcl::invalid_argument);
+    EXPECT_THROW(email().add_to("b@x,,,<"), sgcl::invalid_argument);
+    // a bare string is not a list: the four strings of the old form do not compile
+    static_assert(!std::is_constructible_v<email, const char*, const char*, const char*, const char*>);
+    static_assert(std::is_constructible_v<email, const char*, sgcl::vector<sgcl::string>, const char*, const char*>);
+}
+
+TEST(EmailFields_Tests, InvalidAddressAsTheSetters) {
+    EXPECT_THROW(email({.from = "no address", .to = {"b@x.test"}}), sgcl::invalid_argument);
+    EXPECT_THROW(email().set_from("no address"), sgcl::invalid_argument);
+    // a blank field is not empty: it goes to the setter, which refuses it
+    EXPECT_THROW(email({.from = " "}), sgcl::invalid_argument);
+    EXPECT_THROW(email().set_from(" "), sgcl::invalid_argument);
+    EXPECT_THROW(email({.to = {"b@x,,,<"}}), sgcl::invalid_argument);
+    EXPECT_THROW(email({.to = {"ok@x.test", "b@x,,,<"}}), sgcl::invalid_argument);
+    EXPECT_THROW(email({.cc = {"b@x,,,<"}}), sgcl::invalid_argument);
+    EXPECT_THROW(email({.bcc = {"b@x,,,<"}}), sgcl::invalid_argument);
+    EXPECT_THROW(email().add_to("b@x,,,<"), sgcl::invalid_argument);
+    // the subject and the body take any text
+    email any({.subject = "a\r\nb: c", .text = "\r\n", .html = "<"});
+    well_formed(s(any.to_string()));
+    EXPECT_EQ(s(any.html()), "<");
 }

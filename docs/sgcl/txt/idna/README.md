@@ -3,7 +3,7 @@
 # sgcl::txt::idna
 
 ```cpp
-#include "sgcl/txt/idna.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/idna.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt::idna {
     enum class error : uint8_t;
@@ -116,8 +116,8 @@ lookup answered. The other half of the text of a URL, the bytes of a path escape
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

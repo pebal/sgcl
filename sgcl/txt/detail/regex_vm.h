@@ -5,11 +5,19 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "lent.h"
-#include "regex_program.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
 
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/utf8.h>
+#include <sgcl/txt/detail/lent.h>
+#include <sgcl/txt/detail/regex_ast.h>
+#include <sgcl/txt/detail/regex_program.h>
+
+#include <cstddef>
+#include <cstdint>
 #include <memory>
-#include <utility>
+#include <string_view>
 
 // Pike's machine: the program of regex_program.h run over the text with
 // every alternative alive at once, in one pass, left to right.
@@ -44,19 +52,19 @@
 // occurrences, replace and split all do — allocates once for all of them.
 // The lists are the exception: they start small and a search that keeps
 // more threads alive than they hold moves them out to blocks of their own.
-namespace sgcl::txt::detail {
+namespace sgcl::inline v1::txt::detail {
     inline constexpr size_t NoPos = size_t(-1);
 
     // What asks a matcher for a block the thread lends
     struct LentBlock {};
 
-    class matcher {
+    class Matcher {
     public:
         // `stamp` is where the visit marks start counting. Nothing but the
         // test that has to reach the wrap of a 32-bit counter without two
         // billion positions of text ever passes it.
-        SGCL_INLINE_HOT matcher(const program& p, std::string_view text, size_t ncap, uint32_t stamp = 0) noexcept
-        : matcher(p, text, ncap, stamp, false) {
+        SGCL_INLINE_HOT Matcher(const KeptProgram& p, std::string_view text, size_t ncap, uint32_t stamp = 0) noexcept
+        : Matcher(p, text, ncap, stamp, false) {
         }
 
         // The same machine on a block the thread lends rather than one
@@ -65,73 +73,23 @@ namespace sgcl::txt::detail {
         // within one call: the one regex_matches keeps lives in an
         // iterator that may outlast the call or die on another thread,
         // and a lent slot goes back to the thread that took it.
-        SGCL_INLINE_HOT matcher(LentBlock, const program& p, std::string_view text, size_t ncap) noexcept
-        : matcher(p, text, ncap, 0, true) {
+        SGCL_INLINE_HOT Matcher(LentBlock, const KeptProgram& p, std::string_view text, size_t ncap) noexcept
+        : Matcher(p, text, ncap, 0, true) {
+        }
+
+        // The raw words into the program's blocks nulled by volatile stores
+        // (RULES 3.5): a dead machine's words, left in its frame or in the
+        // plain block an iterator keeps it in, would otherwise read as
+        // addresses into the blocks for as long as they lie there
+        SGCL_INLINE_HOT ~Matcher() noexcept {
+            *(const Inst* volatile*)&_code = nullptr;
+            *(const KeptClass* volatile*)&_classes = nullptr;
+            *(const ClassItem* volatile*)&_items = nullptr;
         }
 
     private:
-        matcher(const program& p, std::string_view text, size_t ncap, uint32_t stamp, bool lend) noexcept
-        : _p(p)
-        , _text(text)
-        , _ncap(ncap)
-        , _insts(p.insts.size())
-        , _stamp(stamp) {
-            // in words of eight bytes, every piece aligned by being a
-            // whole number of them
-            size_t stamps = (_insts + 1) / 2;
-            // Every instruction is taken off the stack at most once, and
-            // taking one off puts at most two back (a split's two
-            // branches, a save's slot and what follows it), so twice the
-            // program plus the one it starts with is a bound nothing can
-            // pass
-            size_t stack = _stack_words * (2 * _insts + 4);
-            // The two lists are the one piece whose size is not the program's.
-            // program::listed is what a list COULD reach, and sizing the rows
-            // by it multiplied the program by 2*(groups+1) words a row: 146
-            // MB for a pattern of 250 groups spelled out to 19003
-            // instructions, asked for by every find() over five bytes. What a
-            // list reaches is another number — the instructions reachable at
-            // one position without reading a code point, which for nearly
-            // every pattern is a handful: over the module's own benchmark the
-            // widest was 16 rows, the rest between 1 and 5. So the lists
-            // start at that many rows, carved out of the same block so that
-            // a short search still allocates once, and a list that runs out
-            // moves to a block of its own of program::listed rows — see
-            // _grow for why all of them at once.
-            size_t rows = _start_rows();
-            size_t caps = rows * _ncap;
-            size_t pcs = (rows + 1) / 2;
-            // for_overwrite, because make_unique would zero the whole block
-            // and only the stamps need it: the stack, the slots being
-            // written and both lists are written before they are read, the
-            // lists only ever below the size each one carries. A lent block
-            // is the room reserve() leaves, which is not zeroed either; its
-            // size stays nought, so nothing reads it as elements.
-            size_t words = stamps + _ncap + stack + 2 * (caps + pcs);
-            uint64_t* at;
-            if (lend) {
-                scratch_vector<uint64_t>& block = *_lent.emplace();
-                block.reserve(words);
-                at = block.data();
-            } else {
-                _block = std::make_unique_for_overwrite<uint64_t[]>(words);
-                at = _block.get();
-            }
-            _gen = reinterpret_cast<uint32_t*>(at);
-            at += stamps;
-            _scratch = reinterpret_cast<size_t*>(at);
-            at += _ncap;
-            _stack = reinterpret_cast<step*>(at);
-            at += stack;
-            for (thread_list* list : {&_clist, &_nlist}) {
-                list->caps = reinterpret_cast<size_t*>(at);
-                at += caps;
-                list->pc = reinterpret_cast<uint32_t*>(at);
-                at += pcs;
-                list->rows = rows;
-            }
-            _clear_gen();
-        }
+        SGCL_API Matcher(const KeptProgram& p, std::string_view text, size_t ncap, uint32_t stamp, bool lend,
+                         size_t slot_lo = 0) noexcept;
 
     public:
         // The first match at or after `from`, leftmost and then by the
@@ -145,130 +103,52 @@ namespace sgcl::txt::detail {
         // the first match a backtracking engine would have preferred,
         // which may be shorter — so instead a thread that reaches `match`
         // anywhere but at the end of the text is simply not one.
-        bool run(size_t from, size_t* caps, bool whole = false) noexcept {
-            bool matched = false;
-            const bool anchored = _p.anchored || whole;
-            // A run of bytes every match must contain, and no such run
-            // in the text: there is nothing to find and no reason to
-            // start the machine at all. Remembered rather than asked
-            // again, because a walk over the occurrences calls this from
-            // one position after another and a fresh search from each
-            // would make the whole walk cost the square of the text.
-            if (!_p.required.empty()) {
-                if (!_literal_known || from < _literal_from || from > _literal_at) {
-                    _literal_at = _p.required_skip.find(_text, _p.required, from);
-                    _literal_from = from;
-                    _literal_known = true;
-                }
-                if (_literal_at == NoPos) {
-                    return false;
-                }
-            }
-            _clist.size = 0;
-            _clist.stamp = _next_stamp();
-            size_t pos = from;
-            for (;;) {
-                if (!_clist.size) {
-                    if (matched) {
-                        break;
-                    }
-                    if (anchored && pos != from) {
-                        break;
-                    }
-                    // Nothing is alive, so no position before the next
-                    // byte a match could begin with is worth a step.
-                    // This is where the time of a search that finds
-                    // nothing goes, and skipping it is most of what
-                    // makes such a search quick.
-                    if (!anchored && _p.required_at_start) {
-                        // Every match begins with those bytes, so the
-                        // next place one could begin is the next place
-                        // they stand — found by the same skip table
-                        // txt::searcher uses, in about a step for every
-                        // byte of the run rather than one for every byte
-                        // of the text
-                        pos = _p.required_skip.find(_text, _p.required, pos);
-                        if (pos == NoPos) {
-                            break;
-                        }
-                    } else if (!anchored && _p.first_known) {
-                        while (pos < _text.size() && !_p.may_begin_with(uint8_t(_text[pos]))) {
-                            ++pos;
-                        }
-                    }
-                }
-                if (!matched && (!anchored || pos == from)) {
-                    for (size_t k = 0; k < _ncap; ++k) {
-                        _scratch[k] = NoPos;
-                    }
-                    _add(_clist, _p.start, pos);
-                }
-                if (!_clist.size && pos >= _text.size()) {
-                    break;
-                }
-                char32_t c = 0;
-                size_t width = 1;
-                if (pos < _text.size()) {
-                    auto decoded = utf8::decode(_text, pos);
-                    c = decoded.first;
-                    width = decoded.second;
-                }
-                _nlist.size = 0;
-                _nlist.stamp = _next_stamp();
-                size_t live = _clist.size;
-                for (size_t t = 0; t < live; ++t) {
-                    uint32_t pc = _clist.pc[t];
-                    const inst& i = _p.insts[pc];
-                    if (i.op == opcode::match) {
-                        if (whole && pos != _text.size()) {
-                            continue;
-                        }
-                        matched = true;
-                        const size_t* held = _clist.caps + t * _ncap;
-                        for (size_t k = 0; k < _ncap; ++k) {
-                            caps[k] = held[k];
-                        }
-                        // every thread after this one carries a branch
-                        // the writer of the pattern put second
-                        break;
-                    }
-                    bool go = false;
-                    if (pos < _text.size()) {
-                        switch (i.op) {
-                        case opcode::literal:
-                            go = i.fold ? unicode::equal_fold(c, i.ch) : c == i.ch;
-                            break;
-                        case opcode::klass:
-                            go = _p.classes[i.x].holds(c);
-                            break;
-                        case opcode::any:
-                            go = i.newline || c != U'\n';
-                            break;
-                        default:
-                            break;
-                        }
-                    }
-                    if (go) {
-                        const size_t* held = _clist.caps + t * _ncap;
-                        for (size_t k = 0; k < _ncap; ++k) {
-                            _scratch[k] = held[k];
-                        }
-                        _add(_nlist, pc + 1, pos + width);
-                    }
-                }
-                std::swap(_clist, _nlist);
-                if (pos >= _text.size()) {
-                    break;
-                }
-                pos += width;
-            }
-            return matched;
+        //
+        // The threads' group positions are held within a budget, max(1 MiB,
+        // 64 bytes a byte of the text and an instruction of the program):
+        // a search whose lists would pass it (many groups, many threads
+        // alive) finds the match's ends first with no groups, then the
+        // groups from the match's start in as many passes as the budget
+        // asks, each carrying some of them. The winning thread is the same
+        // whatever groups are carried, so the answer is too.
+        SGCL_API bool run(size_t from, size_t* caps, bool whole = false) noexcept;
+
+        // Whether a search went past the budget and this matcher now
+        // searches in passes. Nothing but the tests asks it.
+        SGCL_INLINE_HOT bool staged() const noexcept {
+            return _staged;
         }
 
         // How many threads the longer of the two lists has room for. Nothing
         // but the test that holds the lists to what a search reaches asks it.
         SGCL_INLINE_HOT size_t list_rows() const noexcept {
             return _clist.rows > _nlist.rows ? _clist.rows : _nlist.rows;
+        }
+
+        // The searches that follow count their steps (steps()), and stop,
+        // with no match, once the steps pass `cap`: checked a position, so a
+        // search goes past it by one position's work at most (the program's
+        // instructions and the threads of one list); whether one stopped so,
+        // cut(). A search not asked to count is compiled without the
+        // counting (_search<false>): it costs nothing there
+        SGCL_INLINE_HOT void count_steps(uint64_t cap) noexcept {
+            _counted = true;
+            _work_cap = cap;
+        }
+
+        // The steps the counted searches took, summed: each instruction _add
+        // stands on (stamped at a position), each thread a position steps,
+        // and above ASCII a class's items asked, five times under the fold
+        // (what Program::work counts at most a code point). The scans that
+        // skip to where a match may begin are not steps. What a caller
+        // budgeting runs over texts charges (RegexAccess::contains, DESIGN
+        // 955)
+        SGCL_INLINE_HOT uint64_t steps() const noexcept {
+            return _work;
+        }
+
+        SGCL_INLINE_HOT bool cut() const noexcept {
+            return _cut;
         }
 
     private:
@@ -291,28 +171,25 @@ namespace sgcl::txt::detail {
         struct step {
             size_t old = 0;
             uint32_t pc = 0;
-            uint32_t slot = 0;
-            bool undo = false;
+            uint32_t slot = 0;   // an undo's slot with Undo set; 0 for an instruction
         };
+        static constexpr uint32_t Undo = uint32_t(1) << 31;
+        static_assert(sizeof(step) == 16, "a step is two words");
 
         static constexpr size_t _stack_words = (sizeof(step) + 7) / 8;
 
-        void _clear_gen() noexcept {
-            for (size_t i = 0; i < _insts; ++i) {
-                _gen[i] = 0;
-            }
-        }
+        SGCL_API void _clear_gen() noexcept;
 
         // Where a list starts. Sixteen covers every pattern of the module's
         // benchmark — the widest of them reaches 16 — and a list can never
-        // want more rows than program::listed, so a small program asks for
+        // want more rows than Program::listed, so a small program asks for
         // no more than it could use.
         SGCL_INLINE_HOT size_t _start_rows() const noexcept {
             size_t want = _p.listed < 16 ? size_t(_p.listed) : size_t(16);
             return want ? want : 1;
         }
 
-        // All the rows a list can ever want, program::listed, carrying over
+        // All the rows a list can ever want, Program::listed, carrying over
         // the ones already there — so a list moves once and never again.
         //
         // Doubling was tried first and measured worse. The pattern of 250
@@ -330,24 +207,19 @@ namespace sgcl::txt::detail {
         //
         // The group slots come first so that they keep the alignment of a
         // size_t without a word being wasted on it.
-        void _grow(thread_list& list) noexcept {
-            size_t want = _p.listed;
-            size_t caps = want * _ncap;
-            size_t pcs = (want + 1) / 2;
-            auto block = std::make_unique_for_overwrite<uint64_t[]>(caps + pcs);
-            size_t* new_caps = reinterpret_cast<size_t*>(block.get());
-            uint32_t* new_pc = reinterpret_cast<uint32_t*>(block.get() + caps);
-            for (size_t i = 0; i < list.size; ++i) {
-                new_pc[i] = list.pc[i];
-            }
-            for (size_t i = 0; i < list.size * _ncap; ++i) {
-                new_caps[i] = list.caps[i];
-            }
-            list.block = std::move(block);
-            list.caps = new_caps;
-            list.pc = new_pc;
-            list.rows = want;
-        }
+        SGCL_API void _grow(thread_list& list) noexcept;
+
+        // One search, the slots [_slot_lo, _slot_lo + _ncap) carried; -1
+        // when the lists would pass the budget. Inlined into run (the
+        // library's alone: src/txt/detail/regex_vm.cpp defines it)
+        template<bool Counted>
+        SGCL_INLINE_HOT int _search(size_t from, size_t* caps, bool whole, bool anchored) noexcept;
+
+        // _search, counted or not as count_steps() asked (src/txt/detail/regex_vm.cpp)
+        SGCL_INLINE_HOT int _search_as_asked(size_t from, size_t* caps, bool whole, bool anchored) noexcept;
+
+        // The search in passes (run)
+        SGCL_API bool _search_staged(size_t from, size_t* caps, bool whole) noexcept;
 
         // The next visit stamp, which is where a 32-bit counter has to be
         // told what to do when it runs out.
@@ -376,73 +248,14 @@ namespace sgcl::txt::detail {
         // group positions written down on the way. An instruction already
         // in this list is skipped, which both keeps the list short and
         // makes a loop over something that matches nothing terminate.
-        void _add(thread_list& list, uint32_t pc, size_t pos) noexcept {
-            size_t top = 0;
-            _stack[top++] = step{0, pc, 0, false};
-            while (top) {
-                step e = _stack[--top];
-                if (e.undo) {
-                    _scratch[e.slot] = e.old;
-                    continue;
-                }
-                if (e.pc >= _insts || _gen[e.pc] == list.stamp) {
-                    continue;
-                }
-                _gen[e.pc] = list.stamp;
-                const inst& i = _p.insts[e.pc];
-                switch (i.op) {
-                case opcode::jump:
-                    _stack[top++] = step{0, i.x, 0, false};
-                    break;
-                case opcode::split:
-                    // y goes on first so that x comes off first: that
-                    // order is the whole of the leftmost-first rule
-                    _stack[top++] = step{0, i.y, 0, false};
-                    _stack[top++] = step{0, i.x, 0, false};
-                    break;
-                case opcode::save:
-                    if (i.x < _ncap) {
-                        _stack[top++] = step{_scratch[i.x], 0, i.x, true};
-                        _scratch[i.x] = pos;
-                    }
-                    _stack[top++] = step{0, e.pc + 1, 0, false};
-                    break;
-                case opcode::check:
-                    if (_holds(i.assertion, pos)) {
-                        _stack[top++] = step{0, e.pc + 1, 0, false};
-                    }
-                    break;
-                default:
-                    if (list.size == list.rows) [[unlikely]] {
-                        _grow(list);
-                    }
-                    list.pc[list.size] = e.pc;
-                    for (size_t k = 0; k < _ncap; ++k) {
-                        list.caps[list.size * _ncap + k] = _scratch[k];
-                    }
-                    ++list.size;
-                    break;
-                }
-            }
-        }
+        // Inline into the search, its one user (src/txt/detail/regex_vm.cpp,
+        // where it is defined): it runs for every thread at every position,
+        // and as a call it cost regex all 4 % and line 3.6 % against the
+        // base, where it was a member defined in the class
+        template<bool Counted>
+        SGCL_INLINE_HOT void _add(thread_list& list, uint32_t pc, size_t pos) noexcept;
 
-        bool _holds(assertion_kind kind, size_t pos) const noexcept {
-            switch (kind) {
-            case assertion_kind::begin_text:
-                return pos == 0;
-            case assertion_kind::end_text:
-                return pos == _text.size();
-            case assertion_kind::begin_line:
-                return pos == 0 || _text[pos - 1] == '\n';
-            case assertion_kind::end_line:
-                return pos == _text.size() || _text[pos] == '\n';
-            case assertion_kind::word:
-                return _word_edge(pos);
-            case assertion_kind::not_word:
-                return !_word_edge(pos);
-            }
-            return false;
-        }
+        SGCL_API bool _holds(AssertionKind kind, size_t pos) const noexcept;
 
         // A word boundary is where a word character stands on one side
         // and something else on the other, the edges of the text
@@ -463,20 +276,44 @@ namespace sgcl::txt::detail {
             return before != after;
         }
 
-        const program& _p;
+        // The program a compiled regex keeps, and its blocks read through raw
+        // pointers for the length of the matcher: the instructions per code
+        // point, the classes and their items at a class instruction. Their
+        // owner is the regex's state, which the caller holds for the whole
+        // use (the regex for a call, the iterator's _state for its machine;
+        // RULES 3.5, an array stepped through)
+        const KeptProgram& _p;
+        const Inst* _code;
+        const KeptClass* _classes;
+        const ClassItem* _items;
         std::string_view _text;
         size_t _ncap;
+        size_t _slot_lo = 0;      // the first slot carried: a save of slot x lands at x - _slot_lo
         size_t _insts;
+        size_t _budget_words = 0; // the lists' words at the most (run)
+        size_t _most_rows = 0;    // the most threads a list held
+        bool _over = false;       // a list wanted more than the budget
+        bool _staged = false;
+        bool _counted = false;    // count_steps
+        bool _cut = false;        // stopped past _work_cap
+        uint64_t _work = 0;       // the steps taken (steps())
+        uint64_t _work_cap = UINT64_MAX;
         uint32_t _stamp = 0;
         size_t _literal_from = 0;
         size_t _literal_at = NoPos;
         bool _literal_known = false;
         std::unique_ptr<uint64_t[]> _block;
-        optional<lent<scratch_vector<uint64_t>>> _lent;
+        optional<Lent<ScratchVector<uint64_t>>> _lent;
         uint32_t* _gen = nullptr;
         size_t* _scratch = nullptr;
         step* _stack = nullptr;
         thread_list _clist;
         thread_list _nlist;
+        struct carved {
+            uint32_t* pc = nullptr;
+            size_t* caps = nullptr;
+            size_t rows = 0;
+        };
+        carved _first[2];         // the lists as the block carved them, before any grew
     };
 }

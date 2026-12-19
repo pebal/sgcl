@@ -3,10 +3,10 @@
 # sgcl::net::jsonrpc::peer::batch, async_batch
 
 ```cpp
-expected<vector<expected<json, io::error>>, io::error> batch(const vector<batch_entry>& entries,                        // (1)
-                                                           const call_options& o = {}) const;
-async::task<expected<vector<expected<json, io::error>>, io::error>> async_batch(vector<batch_entry> entries,            // (2)
-                                                                                call_options o = {}) const noexcept;
+expected<vector<expected<json, io::error>>, io::error> batch(const vector<batch_entry>& entries,                // (1)
+                                                             const call_options& o = {}) const;
+async::task<expected<vector<expected<json, io::error>>, io::error>> async_batch(vector<batch_entry> entries,    // (2)
+                                                                                call_options o = {}) const;
 ```
 
 A batch (§6): the calls and notifications in one message, the calls' outcomes in their order (the notifications
@@ -24,7 +24,9 @@ have none). The batch's own failure — the connection, the timeout — is the e
 
 ## Return value
 
-The calls' outcomes; the connection's end, `ETIMEDOUT`.
+The calls' outcomes; the connection's end, `ETIMEDOUT`. A batch the other side refuses whole (one error object
+without an id: past its limit of a batch, §6) gives each call that error, when it is the one batch this side awaits;
+with more batches awaited the error cannot be matched, and the calls end at the timeout.
 
 ## Complexity
 
@@ -32,17 +34,18 @@ A round trip.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task
+  is made.
 - (1) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- (2) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
-#include "sgcl/net/jsonrpc.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
+#include <sgcl/net/jsonrpc.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

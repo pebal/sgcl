@@ -6,7 +6,7 @@
 key_kind kind() const noexcept;
 ```
 
-The kind of the key the view is of: `key_kind::p256`, `p384`, `p521`, `ed25519` or `rsa` ([key_kind](../x509-key_kind.md)).
+The kind of the key: `key_kind::p256`, `p384`, `p521`, `ed25519`, `ed448` or `rsa` ([key_kind](../x509-key_kind.md)).
 
 ## Parameters
 
@@ -27,8 +27,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

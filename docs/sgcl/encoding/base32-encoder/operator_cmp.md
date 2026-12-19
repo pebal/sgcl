@@ -6,9 +6,9 @@
 friend bool operator==(const encoder& a, const encoder& b) noexcept;
 ```
 
-Whether two handles share one stream: a copy and the encoder it was copied from are equal, two encoders made by
-two calls of [encoder_to](../base32/encoder_to.md) are not, even over one writer. Two that hold none are equal.
-`!=` is made from it by the compiler.
+Whether two handles share one stream: a copy and the encoder it was copied from are equal, two encoders made by two
+calls of [encoder_to](../mixin/binary_text/encoder_to.md) are not, even over one writer. Two that hold none are
+equal. `!=` is made from it by the compiler.
 
 ## Parameters
 
@@ -31,8 +31,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

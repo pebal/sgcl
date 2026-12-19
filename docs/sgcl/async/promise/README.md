@@ -3,18 +3,24 @@
 # sgcl::async::promise\<T\>
 
 ```cpp
-#include "sgcl/async/promise.h"   // or "sgcl/async.h"
+#include <sgcl/async/promise.h>   // or <sgcl/async.h>
 
 namespace sgcl::async {
     template<class T = void>
-    class promise;
+    class promise {
+    public:
+        using families = sgcl::families<family::completion>;
+    };
 
     template<>
-    class promise<void>;
+    class promise<void> {
+    public:
+        using families = sgcl::families<family::completion>;
+    };
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::async::promise<T>` is a one-shot completion: a value, or an exception, that one side sets once and any number
 of others wait for. It is the adapter between the callback APIs of a platform and `co_await`: an I/O completion
@@ -26,12 +32,12 @@ all report on a thread of their own, and a task cannot wait for a callback. It w
 completion is bounded by a [timeout](../timeout.md) or cancelled by a [stop token](../stop_token/README.md) like any other wait.
 What Java has as `CompletableFuture`, Kotlin as `CompletableDeferred`, Rust as a `oneshot` channel.
 
-Under it an [event](../event/README.md) with a value: a channel of signals closed by the set, so that the three forms of the
-wait are the channel's, lock-free, the waiters reclaimed by the collector; the value lives in the promise's state
-next to the channel. The shape is one state behind a handle, not `std::promise` and `std::future` apart: a completion
-has one home, and whoever has a copy of the handle may set it or wait for it, any number of times for the waiting.
-Exactly one setter wins, by a compare-exchange: a second `set_value` or `set_exception` is an error, asserted in debug
-builds and ignored in release builds, where the first value stands.
+Under it an [event](../event/README.md) with a value: a channel of signals closed by the set, so that the three forms
+of the wait are the channel's, without a lock, the waiters reclaimed by the collector; the value lives in the
+promise's state next to the channel. The shape is one state behind a handle, not `std::promise` and `std::future`
+apart: a completion has one home, and whoever has a copy of the handle may set it or wait for it, any number of times
+for the waiting. Exactly one setter wins, by a compare-exchange: a second `set_value` or `set_exception` is an error,
+asserted in debug builds and ignored in release builds, where the first value stands.
 
 ## Rules
 
@@ -50,6 +56,10 @@ builds and ignored in release builds, where the first value stands.
   from a task on a worker, which writes `co_await p` (a debug build asserts).
 - A promise nobody sets is a wait that never ends: the setter's side owns the obligation, as with a channel nobody
   closes. A select with a `timeout` case bounds the wait.
+- In a destructor the collector runs (a member of garbage, a local of an abandoned task), on a promise that dies in
+  the same sweep, every operation touches nothing of its state and wakes no one: a set sets nothing, `done()` gives
+  `true`, a select's case is served at once, and `result()` and `wait()` throw `std::future_error` with
+  `std::future_errc::broken_promise` ([the rules of core](../../core/README.md#the-rules), rule 5).
 
 ## Template parameters
 
@@ -119,9 +129,9 @@ object with the channel's lists in it.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -134,7 +144,7 @@ void c_compute_async(int input, completion done, void* context) {
 }
 
 struct Context {
-    rooted<async::promise<int>> done;  // unmanaged memory: the promise under a root
+    box<async::promise<int>> done;  // unmanaged memory: a copy of the handle in a box
 };
 
 void on_computed(void* context, int result) {
@@ -144,7 +154,7 @@ void on_computed(void* context, int result) {
 }
 
 async::task<int> compute(int input) {
-    async::promise<int> done;  // the frame holds it, the context a copy under a root
+    async::promise<int> done;  // the frame holds it, the context a copy in a box
     c_compute_async(input, on_computed, new Context{done});
     co_return co_await done;  // suspended until on_computed, no thread held
 }
@@ -166,5 +176,6 @@ Output:
 - [spawn_blocking](../spawn_blocking.md): a blocking call off the workers, its result back the same way
 - [channel](../channel/README.md): what the wait is made of
 - [select](../select.md), [timeout](../timeout.md): a wait bounded in time
-- [rooted](../../core/rooted/README.md): the promise held from unmanaged memory
+- [box](../../core/box/README.md): the promise held from unmanaged memory
 - [README: Handles](../README.md#handles)
+- [family::completion](../family/completion.md): the family it declares

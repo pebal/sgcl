@@ -6,11 +6,15 @@
 // txt::message_format against ICU 78's MessageFormat: the messages of
 // tests/txt/message_vectors.h (tools/message_vectors.py), answered as ICU
 // answers them, refused where ICU refuses them; then the boundaries.
-#include "tests/types.h"
-#include "tests/txt/message_args.h"
-#include "tests/txt/message_vectors.h"
+#include <sgcl/time/message_dates.h>
+#include <tests/types.h>
+#include <tests/txt/message_args.h>
+#include <tests/txt/message_vectors.h>
 
 #include <atomic>
+#include <clocale>
+#include <cmath>
+#include <limits>
 #include <string>
 #include <thread>
 #include <vector>
@@ -37,7 +41,7 @@ TEST(MessageFormat_Tests, IcuVectors) {
         bool ok = v.answer ? (r && *r == s(v.answer)) : !r;
         if (!ok && ++bad <= 20) {
             ADD_FAILURE() << v.locale << " | " << v.pattern << " | " << v.args << "\n  got "
-                          << (r ? std::string(r->view()) : "ERROR " + std::string(r.error().message().view()))
+                          << (r ? std::string(r->as_string_view()) : "ERROR " + std::string(r.error().message().as_string_view()))
                           << "\n  want " << (v.answer ? v.answer : "ERROR");
         }
     }
@@ -171,4 +175,40 @@ TEST(MessageFormat_Tests, SharedAcrossThreads) {
         t.join();
     }
     EXPECT_EQ(wrong.load(), 0u);
+}
+
+// An infinity and NaN take the form other, as ICU has them: their text, ∞ or
+// NaN, read as 0, the form one of French and zero of Latvian
+TEST(MessageFormat_Tests, InfinityIsOther) {
+    double inf = std::numeric_limits<double>::infinity();
+    EXPECT_EQ(fmt("fr", "{n, plural, one {1} other {o}}", txt::object{{"n", inf}}), s("o"));
+    EXPECT_EQ(fmt("fr", "{n, plural, one {1} other {o}}", txt::object{{"n", -inf}}), s("o"));
+    EXPECT_EQ(fmt("lv", "{n, plural, zero {z} one {1} other {o}}", txt::object{{"n", inf}}), s("o"));
+    EXPECT_EQ(fmt("fr", "{n, plural, offset:1 one {1} other {o}}", txt::object{{"n", inf}}), s("o"));
+    EXPECT_EQ(fmt("fr", "{n, plural, one {1} other {o}}", txt::object{{"n", std::nan("")}}), s("o"));
+    EXPECT_EQ(fmt("fr", "{n, selectordinal, one {1} other {o}}", txt::object{{"n", inf}}), s("o"));
+    // a finite number still takes its form
+    EXPECT_EQ(fmt("fr", "{n, plural, one {1} other {o}}", txt::object{{"n", 0}}), s("1"));
+    EXPECT_EQ(fmt("lv", "{n, plural, zero {z} one {1} other {o}}", txt::object{{"n", 10}}), s("z"));
+}
+
+// The numbers of =n and offset:, and of a text argument, read whatever the C
+// locale's LC_NUMERIC: strtod under pl_PL reads "1.5" as 1, so =1.5 matched 1
+// and offset:1.5 subtracted 1
+TEST(MessageFormat_Tests, NumbersIgnoreCLocale) {
+    const char* before = std::setlocale(LC_NUMERIC, nullptr);
+    std::string saved = before ? before : "C";
+    bool polish = std::setlocale(LC_NUMERIC, "pl_PL.UTF-8") || std::setlocale(LC_NUMERIC, "pl_PL.utf8");
+    if (polish) {
+        ASSERT_EQ(std::string(std::localeconv()->decimal_point), ",");   // strtod("1.5") is 1 now
+    }
+    EXPECT_EQ(fmt("en", "{n, plural, =1.5 {x} other {y}}", txt::object{{"n", 1}}), s("y"));
+    EXPECT_EQ(fmt("en", "{n, plural, =1.5 {x} other {y}}", txt::object{{"n", 1.5}}), s("x"));
+    EXPECT_EQ(fmt("en", "{n, plural, offset:1.5 other {#}}", txt::object{{"n", 3}}), s("1.5"));
+    EXPECT_EQ(fmt("en", "{n, plural, =2.5 {x} other {y}}", txt::object{{"n", "2.5"}}), s("x"));
+    EXPECT_EQ(fmt("en", "{n, plural, offset:1 other {#}}", txt::object{{"n", "2.5"}}), s("1.5"));
+    std::setlocale(LC_NUMERIC, saved.c_str());
+    if (!polish) {
+        GTEST_SKIP() << "no pl_PL locale on this machine: checked under the C locale only";
+    }
 }

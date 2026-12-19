@@ -5,13 +5,19 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "detail/atomic_word.h"
-#include "detail/handle_word.h"
-#include "tracked_ptr.h"
+#include <sgcl/core/detail/atomic_word.h>
+#include <sgcl/core/detail/handle_word.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/pointer.h>
+#include <sgcl/core/detail/thread.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/core/types.h>
+#include <sgcl/core/unique_ptr.h>
 
 #include <atomic>
+#include <cstddef>
 
-namespace sgcl {
+namespace sgcl::inline v1 {
     // sgcl::atomic_ref<T> is std::atomic_ref<T> for every T but a
     // tracked_ptr and a handle (req::handle), as sgcl::atomic<T> is
     // std::atomic<T> (atomic.h)
@@ -54,13 +60,19 @@ namespace sgcl {
             return nullptr;
         }
 
+        // The store of the tracked_ptr p converts to: its object released
+        // on that word, which no other thread reaches (DESIGN 1377)
         SGCL_INLINE_HOT void operator=(unique_ptr<T>&& p) noexcept {
             this->store(std::move(p));
         }
 
-        SGCL_INLINE_HOT value_type operator=(value_type p) noexcept {
-            this->store(p);
-            return p;
+        // The value read once: the copy made first holds the target as the
+        // result, then the copy is stored (the source may lie in the object
+        // the store itself unlinks; DESIGN 1137)
+        SGCL_INLINE_HOT value_type operator=(const value_type& p) noexcept {
+            value_type r(p);
+            this->store(r);
+            return r;
         }
 
         value_type& ref;
@@ -79,8 +91,8 @@ namespace sgcl {
 
     // The atomic view of a handle (req::handle, detail/handle_word.h): the
     // operations of detail::AtomicWord on the word of a handle that lives
-    // elsewhere — a member of a managed object, or the one a rooted<H>
-    // holds (`atomic_ref a(*rooted)`). The handle must not be moved or
+    // elsewhere — a member of a managed object, or the one a box<H>
+    // holds (`atomic_ref a(*b)`). The handle must not be moved or
     // destroyed while a view of it exists. Identity, as atomic<H>: the
     // compare-exchanges compare the object, not its contents.
     // The word's operations are a private base, as atomic<H>'s.
@@ -117,21 +129,23 @@ namespace sgcl {
         }
 
         SGCL_INLINE_HOT void store(const H& h, const std::memory_order m = std::memory_order_seq_cst) noexcept {
-            Base::store(_word(h), m);
+            Base::_store(_word(h), m);
         }
 
+        // The handle read once, as the tracked_ptr form (DESIGN 1137)
         SGCL_INLINE_HOT H operator=(const H& h) noexcept {
-            store(h);
-            return h;
+            H r(h);
+            store(r);
+            return r;
         }
 
         SGCL_INLINE_HOT H exchange(const H& h, const std::memory_order m = std::memory_order_seq_cst) noexcept {
-            return _handle(Base::exchange(_word(h), m));
+            return _handle(Base::_exchange(_word(h), m));
         }
 
         SGCL_INLINE_HOT bool compare_exchange_strong(H& expected, const H& desired, const std::memory_order m = std::memory_order_seq_cst) noexcept {
-            Word e = _word(expected);
-            bool done = Base::compare_exchange_strong(e, _word(desired), m);
+            Word e = _expected(expected);
+            bool done = Base::_compare_exchange_strong(e, _word(desired), m);
             if (!done) {
                 expected = _handle(e);
             }
@@ -139,8 +153,8 @@ namespace sgcl {
         }
 
         SGCL_INLINE_HOT bool compare_exchange_strong(H& expected, const H& desired, const std::memory_order s, const std::memory_order f) noexcept {
-            Word e = _word(expected);
-            bool done = Base::compare_exchange_strong(e, _word(desired), s, f);
+            Word e = _expected(expected);
+            bool done = Base::_compare_exchange_strong(e, _word(desired), s, f);
             if (!done) {
                 expected = _handle(e);
             }
@@ -148,8 +162,8 @@ namespace sgcl {
         }
 
         SGCL_INLINE_HOT bool compare_exchange_weak(H& expected, const H& desired, const std::memory_order m = std::memory_order_seq_cst) noexcept {
-            Word e = _word(expected);
-            bool done = Base::compare_exchange_weak(e, _word(desired), m);
+            Word e = _expected(expected);
+            bool done = Base::_compare_exchange_weak(e, _word(desired), m);
             if (!done) {
                 expected = _handle(e);
             }
@@ -157,8 +171,8 @@ namespace sgcl {
         }
 
         SGCL_INLINE_HOT bool compare_exchange_weak(H& expected, const H& desired, const std::memory_order s, const std::memory_order f) noexcept {
-            Word e = _word(expected);
-            bool done = Base::compare_exchange_weak(e, _word(desired), s, f);
+            Word e = _expected(expected);
+            bool done = Base::_compare_exchange_weak(e, _word(desired), s, f);
             if (!done) {
                 expected = _handle(e);
             }
@@ -166,7 +180,7 @@ namespace sgcl {
         }
 
         SGCL_INLINE_HOT void wait(const H& h, std::memory_order m = std::memory_order_seq_cst) const noexcept {
-            Base::wait(_word(h), m);
+            Base::_wait(_word(h), m);
         }
 
         H& ref;
@@ -174,8 +188,20 @@ namespace sgcl {
     private:
         friend Base;
 
-        SGCL_INLINE_HOT static Word _word(const H& h) noexcept {
-            return const_pointer_cast<State>(detail::HandleWord::word(h));
+        // The handle's own word as the value an operation stores or
+        // compares, read once, nothing constructed (AtomicWord: _store);
+        // the expected value of a compare-exchange is a word the exchange
+        // writes, made from the handle's own word with its const dropped,
+        // never through the raw constructor (const_pointer_cast), which
+        // refuses the start of a buffer, the object of a string past the
+        // size classes (DESIGN 673)
+        SGCL_INLINE_HOT static const void* _word(const H& h) noexcept {
+            return detail::HandleWord::word(h).get();
+        }
+
+        SGCL_INLINE_HOT static Word _expected(const H& h) noexcept {
+            detail::ensure_thread_registered();
+            return Word(const_cast<State*>(detail::HandleWord::word(h).get()), detail::OnRegisteredThread{});
         }
 
         SGCL_INLINE_HOT static H _handle(const Word& w) noexcept {

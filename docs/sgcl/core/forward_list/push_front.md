@@ -42,8 +42,8 @@ Every insertion allocates the node alone: the sentinel is in the list object
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -1,17 +1,19 @@
 [sgcl](../../../README.md) › [core](../../README.md) › [mixin](../README.md) › [text](README.md)
 
-# sgcl::mixin::text\<Derived, CharT, Traits\>::find
+# sgcl::mixin::text\<D, CharT, Traits\>::find
 
 ```cpp
-size_type find(view_type s, size_type pos = 0) const noexcept;                               // (1)
-size_type find(CharT c, size_type pos = 0) const noexcept;                                   // (2)
-size_type find(const CharT* s, size_type pos, size_type n) const noexcept;                   // (3)
-template<size_t N> size_type find(const CharT (&s)[N], size_type pos = 0) const noexcept;    // (4)
+size_type find(view_type s, size_type pos = 0) const noexcept(/* see below */);                // (1)
+size_type find(CharT c, size_type pos = 0) const noexcept(/* see below */);                    // (2)
+size_type find(const CharT* s, size_type pos, size_type n) const noexcept(/* see below */);    // (3)
+template<size_t N> size_type find(const CharT (&s)[N],                                         // (4)
+                                  size_type pos = 0) const noexcept(/* see below */);
 template<class P> requires std::same_as<P, const CharT*> || std::same_as<P, CharT*>
-size_type find(P s, size_type pos = 0) const noexcept;                                       // (5)
-size_type find(char32_t c, size_type pos = 0) const noexcept                                 // (6)
+size_type find(P s, size_type pos = 0) const noexcept(/* see below */);                        // (5)
+size_type find(char32_t c, size_type pos = 0) const noexcept(/* see below */)                  // (6)
     requires (!std::same_as<CharT, char32_t>);
-size_type find(int, size_type = 0) const = delete;                                           // (7)
+size_type find(int, size_type = 0) const = delete;                                             // (7)
+size_type find(std::nullptr_t, size_type = 0) const = delete;                                  // (8)
 ```
 
 Finds the first occurrence of a substring or a character at or after `pos`, as `std::basic_string_view::find`.
@@ -28,6 +30,8 @@ Finds the first occurrence of a substring or a character at or after `pos`, as `
    the character of (2).
 7. Deleted: `'ż'` in a UTF-8 source is a multi-character literal of type `int`, which would be cut to one byte. The
    call does not compile; the character is written `U'ż'`, or as text, `"ż"`.
+8. Deleted: `find(nullptr)` does not compile, which would otherwise reach (1) through a null `const CharT*` and be
+   read as a C string; `find(0)` is refused by (7).
 
 ## Parameters
 
@@ -49,13 +53,15 @@ Linear in the size of the text, times the length of the substring at worst.
 
 ## Exceptions
 
-None.
+None for a string, a text slice and a class with `as_string_view()` or an own `as_slice()`, where the member is
+`noexcept`; what the class's `as_string()` throws for a text built on each call, the member `noexcept` when that
+`as_string()` is.
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -64,7 +70,7 @@ int main() {
     println("{} {} {}", s.find(U'Ó'), s.find(U'Ź'), s.find("nad"));
     println("{} {}", s.find('a', 10), s.find(U'x') == string::npos);
 
-    slice<const char> rest = s.as_slice(8);
+    string_slice rest = s.as_slice(8);
     println("{} {}", rest.find("Wis"), rest.find(U'ł'));
 
     u16string u = u"a😀b";  // the emoji a surrogate pair, at 1 and 2
@@ -86,4 +92,4 @@ Output:
 - [rfind](rfind.md): the last occurrence
 - [find_first_of](find_first_of.md): the first character that is in a set
 - [contains](contains.md): whether there is an occurrence
-- [sgcl::mixin::text\<Derived, CharT, Traits\>](README.md)
+- [sgcl::mixin::text\<D, CharT, Traits\>](README.md)

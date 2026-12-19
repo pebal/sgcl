@@ -36,8 +36,8 @@ If an exception is thrown, the container's `push_back` leaves the queue as it wa
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

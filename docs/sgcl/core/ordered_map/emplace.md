@@ -43,8 +43,8 @@ when the value is expensive to build or is not to be touched on a duplicate.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <tuple>
 
 using namespace sgcl;

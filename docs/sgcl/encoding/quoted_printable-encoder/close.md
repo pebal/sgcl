@@ -3,8 +3,8 @@
 # sgcl::encoding::quoted_printable::encoder::close, async_close
 
 ```cpp
-expected<void, io::error> close() const;                                // (1)
-async::task<expected<void, io::error>> async_close() const noexcept;    // (2)
+expected<void, io::error> close() const;                       // (1)
+async::task<expected<void, io::error>> async_close() const;    // (2)
 ```
 
 Writes what waits — a space or a tab at the end of the text, escaped, a CR alone — and closes the encoder; the
@@ -27,14 +27,15 @@ Constant.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task
+  is made.
 - (1) What the write of the writer under it throws; the writers of the library throw nothing.
-- (2) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -43,7 +44,7 @@ int main() {
     io::buffer out;
     auto enc = encoding::quoted_printable::standard.encoder_to(out);
     enc.write("tab\t");
-    enc.close();
+    if (auto done = enc.close(); !done) println("{}", done.error().message());
     println("{} {}", out.text(), enc.is_closed());
     println("{}", bool(enc.close()));
 }

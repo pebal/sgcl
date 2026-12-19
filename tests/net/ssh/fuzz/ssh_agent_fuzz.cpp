@@ -8,7 +8,8 @@
 // What must hold:
 //   - a list read holds keys whose blobs parse, their comments printable;
 //   - a signature read lies within the answer.
-#include "sgcl/net/ssh/agent.h"
+#include <sgcl/net/ssh/agent.h>
+#include <src/net/ssh/agent_state.h>
 
 #include <cstdint>
 
@@ -27,7 +28,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     if (net::ssh::detail::read_identities(data, size, keys)) {
         for (auto& k : keys) {
             check(net::ssh::public_key::from_bytes(k.bytes().as_slice()).has_value());
-            for (char c : k.comment().view()) {
+            for (char c : k.comment().as_string_view()) {
                 check(uint8_t(c) >= 0x20 && uint8_t(c) < 0x7F);
             }
         }

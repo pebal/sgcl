@@ -3,7 +3,7 @@
 # sgcl::unique_ptr\<T\>
 
 ```cpp
-#include "sgcl/core/unique_ptr.h"   // or "sgcl/core.h"
+#include <sgcl/core/unique_ptr.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     template<class T>
@@ -19,11 +19,25 @@ reachable from it; and the `unique_ptr` converts into a [tracked_ptr](../tracked
 belongs to the collector, destroyed when nothing reaches it any more. Go has no such owner: there every object is
 the collector's, as here every object handed to a `tracked_ptr` is.
 
+In the collector's terms a `unique_ptr` is an owner, as a `std::unique_ptr` is, and not a `tracked_ptr` with one
+owner. It alone decides when its object dies, so the collector never destroys the object while a `unique_ptr` owns
+it: that is what being a root means, and it holds wherever the `unique_ptr` lies, inside a managed object too. The
+object is reachable by its own state, whatever points at it, or nothing; the collector does not take the
+`unique_ptr` for a reference that may turn out unreachable. For a `unique_ptr` member this works both ways. A holder
+that nothing reaches is collected as usual, and its destructor destroys the member's object ([Rules](#rules)). But
+an object owned by a member that reaches back to its holder, by a `tracked_ptr` directly or through other objects,
+keeps the holder alive: the owned object is a root and the holder is reachable from it, so the holder's destructor
+never runs to end it. A `unique_ptr` member is therefore for a part that is the holder's alone and never reaches
+back to it; anything that may point back, or be shared, is held by a `tracked_ptr` member. The one deliberate
+cycle is an object holding its own `unique_ptr` in a field of its own, to stay alive with nobody else referring
+to it until it clears the field ([root_ptr: Rules](../root_ptr/README.md#rules)).
+
 The class derives publicly from `std::unique_ptr` with a deleter of the library's own (`deleter_type`), so `get()`,
 `release()`, `reset()`, `swap()`, `operator*`, `operator->`, `operator bool`, the comparisons and `std::hash` are the
 standard ones. On top it has the dynamic type of its object (`type()`, `is<U>()`, `as<U>()`), a conversion to
 `unique_ptr<void>&`, and the three pointer casts as free functions. There is no constructor from a raw pointer: an
-object enters a `unique_ptr` through `make_tracked` only.
+object enters a `unique_ptr` through `make_tracked`, and leaves it for another only through a pointer an earlier
+`release()` gave back ([Rules](#rules)).
 
 ## Rules
 
@@ -35,9 +49,24 @@ object enters a `unique_ptr` through `make_tracked` only.
   reverse order of their construction: one constructed before the thread's first contact with the library outlives
   the thread's registration, and its object's destructor may not use the library any more (destroy the object,
   copy no pointer, make none).
+- The collector never breaks a cycle through a `unique_ptr`: a member whose object points back at its holder keeps
+  the holder alive, as a [root_ptr](../root_ptr/README.md) does, until the member is reset or its object stops
+  pointing back (the description says why). Meant, that is an object keeping itself alive while its work lasts, let
+  go at every end of the work ([root_ptr: Rules](../root_ptr/README.md#rules)); not meant, it is a leak, and the
+  member is a `tracked_ptr`.
 - The object a `unique_ptr` owns may not be addressed by a `tracked_ptr` or a [weak_ptr](../weak_ptr/README.md): the owner's
   delete would leave them dangling. Debug builds assert it. Hand the object to the collector first (move the
   `unique_ptr` into a `tracked_ptr`), then take as many pointers as needed ([The rules](../README.md#the-rules), 4).
+- A `unique_ptr` adopts a raw pointer, by [reset](reset.md)`(p)` or from a `std::unique_ptr<U, deleter_type>`
+  made of one, only when an earlier [release](release.md) of a `unique_ptr` gave it back: that is how ownership
+  crosses a raw pointer, a C callback's `void*`. Neither build checks the pointer when it is adopted, and another
+  pointer is undefined behaviour when the owner destroys it. The address of an object `tracked_ptr`s hold gets
+  its destructor run under them: a build with assertions stops at a copy of one of them made before the slot is
+  reused ("a copy of a dangling pointer"); in an optimized build such a copy stores the reachable state over the
+  destroyed one, so the object is taken for a live one and a later sweep runs its destructor a second time. For a
+  pointer outside the managed heap the page is looked up with no range check, and a destroy function is run and a
+  state stored through what that lookup finds, in every build: a crash, or a write into memory that is not the
+  library's.
 - The destructor destroys the object at once, on the calling thread, like `std::unique_ptr`: its destructor runs,
   and its slot goes back to the managed heap. Anything the object reached through `tracked_ptr`s lives on if
   something else reaches it, and becomes garbage otherwise. A `unique_ptr` member
@@ -122,8 +151,8 @@ Every operation is constant; a destruction is what the destructor of `T` costs.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -162,6 +191,64 @@ Output:
 Node 1 destroyed
 registry -> 3
 Node 0 destroyed
+```
+
+```cpp
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+
+using namespace sgcl;
+
+struct Holder;
+
+struct Part {
+    tracked_ptr<Holder> back;
+};
+
+struct Holder {
+    explicit Holder(const char* kind) : kind(kind) {}
+    ~Holder() { println("{} destroyed", kind); }  // run by a sweep
+    const char* kind;  // a literal: a destructor the collector runs reads no string
+    unique_ptr<Part> owned;   // a root: its object keeps what it reaches
+    tracked_ptr<Part> shared;  // a reference the collector may find unreachable
+};
+
+// two holders nothing points to, each with a part that points back at it
+weak_ptr<Holder> drop_holder(bool own) {
+    tracked_ptr h = make_tracked<Holder>(own ? "unique" : "tracked");
+    if (own) {
+        h->owned = make_tracked<Part>();
+        h->owned->back = h;
+    } else {
+        h->shared = make_tracked<Part>();
+        h->shared->back = h;
+    }
+    return h;
+}
+
+int main() {
+    weak_ptr<Holder> unique_held = drop_holder(true);
+    weak_ptr<Holder> tracked_held = drop_holder(false);
+    collector::clear_stack();  // no word of the holders left on the stack
+    collector::force_collect(true);  // optional, for the demonstration
+    println("alive: {} {}", !unique_held.expired(), !tracked_held.expired());
+
+    if (tracked_ptr h = unique_held.lock()) {
+        h->owned.reset();  // the part dies here, and the cycle with it
+    }
+    collector::clear_stack();
+    collector::force_collect(true);  // optional, for the demonstration
+    println("alive: {}", !unique_held.expired());
+}
+```
+
+Output:
+
+```text
+tracked destroyed
+alive: true false
+unique destroyed
+alive: false
 ```
 
 ## See also

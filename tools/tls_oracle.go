@@ -17,17 +17,26 @@
 // 1.2 (MinVersion and MaxVersion 1.2; -ciphers then names the suites by
 // their decimal ids, Go's default otherwise), and
 // STATE ends with "version=<hex>". Built by the test with `go build`.
+//
+// In client mode -export LABEL prints "EXPORT <hex>" after STATE, 32 bytes
+// of ConnectionState.ExportKeyingMaterial(LABEL, nil, 32), and -keylog FILE
+// writes the NSS key log (Config.KeyLogWriter). -http URL is a client of
+// Go's net/http instead: one GET of URL (-ca, -servername, -tls12 as above;
+// -h2 lets it speak HTTP/2, ForceAttemptHTTP2), printing "HTTP <proto>
+// <status> version=<hex> <body>".
 package main
 
 import (
 	"bufio"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"strings"
 )
@@ -37,7 +46,7 @@ import (
 // id> <alpn> resumed=<bool>", writes "hello go", prints "GOT <the line read
 // back>", closes (close_notify); "CLOSED" at the end. -cert and -key: a
 // client certificate for a server that asks
-func client(addr, ca, name, curves, alpn, cert, key string, n int, v12 bool, ciphers string) {
+func client(addr, ca, name, curves, alpn, cert, key string, n int, v12 bool, ciphers, export, keylog string) {
 	pem, err := os.ReadFile(ca)
 	if err != nil {
 		fmt.Println("ERROR", err)
@@ -65,6 +74,15 @@ func client(addr, ca, name, curves, alpn, cert, key string, n int, v12 bool, cip
 		}
 		cfg.Certificates = []tls.Certificate{pair}
 	}
+	if keylog != "" {
+		f, err := os.Create(keylog)
+		if err != nil {
+			fmt.Println("ERROR", err)
+			os.Exit(1)
+		}
+		defer f.Close()
+		cfg.KeyLogWriter = f
+	}
 	cfg.ClientSessionCache = tls.NewLRUClientSessionCache(8)
 	for i := 0; i < n; i++ {
 		c, err := tls.Dial("tcp", addr, cfg)
@@ -74,6 +92,14 @@ func client(addr, ca, name, curves, alpn, cert, key string, n int, v12 bool, cip
 		}
 		st := c.ConnectionState()
 		fmt.Printf("STATE %d %d %s resumed=%t version=%x\n", st.CipherSuite, st.CurveID, st.NegotiatedProtocol, st.DidResume, st.Version)
+		if export != "" {
+			km, err := st.ExportKeyingMaterial(export, nil, 32)
+			if err != nil {
+				fmt.Println("ERROR", err)
+				os.Exit(1)
+			}
+			fmt.Printf("EXPORT %s\n", hex.EncodeToString(km))
+		}
 		c.Write([]byte("hello go\n"))
 		line, err := bufio.NewReader(c).ReadString('\n')
 		if err != nil {
@@ -99,9 +125,17 @@ func main() {
 	clientca := flag.String("clientca", "", "server mode: the client roots (PEM)")
 	v12 := flag.Bool("tls12", false, "TLS 1.2 alone")
 	ciphers := flag.String("ciphers", "", "with -tls12: comma-separated TLS 1.2 cipher suite ids (decimal)")
+	export := flag.String("export", "", "client mode: print 32 bytes of ExportKeyingMaterial(label, nil)")
+	keylog := flag.String("keylog", "", "client mode: the NSS key log's file")
+	get := flag.String("http", "", "net/http client mode: the URL to GET")
+	h2 := flag.Bool("h2", false, "net/http client mode: HTTP/2 allowed (ForceAttemptHTTP2)")
 	flag.Parse()
+	if *get != "" {
+		httpClient(*get, *ca, *name, *v12, *h2)
+		return
+	}
 	if *connect != "" {
-		client(*connect, *ca, *name, *curves, *alpn, *cert, *key, *n, *v12, *ciphers)
+		client(*connect, *ca, *name, *curves, *alpn, *cert, *key, *n, *v12, *ciphers, *export, *keylog)
 		return
 	}
 	pair, err := tls.LoadX509KeyPair(*cert, *key)
@@ -201,4 +235,34 @@ func limit(cfg *tls.Config, v12 bool, ciphers string) {
 			cfg.CipherSuites = append(cfg.CipherSuites, uint16(id))
 		}
 	}
+}
+
+// One GET by Go's net/http client over TLS
+func httpClient(url, ca, name string, v12, h2 bool) {
+	pem, err := os.ReadFile(ca)
+	if err != nil {
+		fmt.Println("ERROR", err)
+		os.Exit(1)
+	}
+	roots := x509.NewCertPool()
+	roots.AppendCertsFromPEM(pem)
+	cfg := &tls.Config{RootCAs: roots, ServerName: name}
+	limit(cfg, v12, "")
+	tr := &http.Transport{TLSClientConfig: cfg, ForceAttemptHTTP2: h2}
+	resp, err := (&http.Client{Transport: tr}).Get(url)
+	if err != nil {
+		fmt.Println("ERROR", err)
+		os.Exit(1)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		fmt.Println("ERROR", err)
+		os.Exit(1)
+	}
+	version := uint16(0)
+	if resp.TLS != nil {
+		version = resp.TLS.Version
+	}
+	fmt.Printf("HTTP %s %d version=%x %s\n", resp.Proto, resp.StatusCode, version, strings.TrimSpace(string(body)))
 }

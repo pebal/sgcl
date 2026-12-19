@@ -18,7 +18,7 @@ The URL is not read here: a request that uses it reads it, and fails with `net::
 
 | Parameter | Description |
 |---|---|
-| `url` | the proxy's URL: `http://`, `https://`, `socks5://`, `socks5h://`, with `user:password@` for its credentials |
+| `url` | the proxy's URL: `http://`, `https://`, `socks5://`, `socks5h://`, with `user:password@` for its credentials (the password read by each request into a [crypto::secret_text](../../../crypto/secret_text/README.md), and never part of the pool's key: [the pool](README.md#rules)) |
 
 ## Complexity
 
@@ -31,9 +31,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

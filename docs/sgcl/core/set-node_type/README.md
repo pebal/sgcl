@@ -3,7 +3,7 @@
 # sgcl::set\<Key, Hash, KeyEqual\>::node_type
 
 ```cpp
-#include "sgcl/core/set.h"   // or "sgcl/core.h"
+#include <sgcl/core/set.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     template<class Key, class Hash, class KeyEqual>
@@ -14,7 +14,7 @@ namespace sgcl {
 }
 ```
 
-**Requires [rooted](../rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../box/README.md) outside a stack or a managed object.**
 
 `set<Key, Hash, KeyEqual>::node_type` is the node handle of `std::unordered_set`: it owns one node taken out of a
 set by [extract](../set/extract.md), the element in it untouched, and hands it to [insert](../set/insert.md) of a set,
@@ -29,8 +29,9 @@ The type depends on `Key` alone: it is the node handle of every set and every [m
 ## Rules
 
 - It is movable and not copyable: one handle owns a node.
-- A handle dying in a sweep, inside a managed object nobody refers to any more, leaves its element to the same
-  sweep, which destroys it with the node.
+- A handle dying in a sweep, inside a managed object nobody refers to any more, destroys its element there, on a
+  collector thread, as anywhere else. The node has no destructor: the collector frees it later and runs nothing on
+  it.
 
 ## Member types
 
@@ -59,8 +60,8 @@ The type depends on `Key` alone: it is the node handle of every set and every [m
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <type_traits>
 
 using namespace sgcl;

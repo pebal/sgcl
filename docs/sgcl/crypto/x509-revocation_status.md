@@ -3,7 +3,7 @@
 # sgcl::crypto::x509::revocation_status
 
 ```cpp
-#include "sgcl/crypto/x509_revocation.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/x509_revocation.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::x509 {
     enum class revocation_status : uint8_t {
@@ -28,8 +28,8 @@ What is known of a certificate's revocation: OCSP's CertStatus (RFC 6960 §4.2.1
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

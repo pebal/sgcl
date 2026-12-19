@@ -3,21 +3,21 @@
 # sgcl::net::url
 
 ```cpp
-#include "sgcl/net/url.h"   // or "sgcl/net.h"
+#include <sgcl/net/url.h>   // or <sgcl/net.h>
 
 namespace sgcl::net {
     class url;
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::url` is a URL read the way a browser reads one, by the [WHATWG URL
 Standard](https://url.spec.whatwg.org/), as curl, Node and Deno read it. The whole of the standard's test data from
 the web platform tests is the oracle, and all of it passes: `urltestdata.json` (every input with and without a base,
 and every part after it), `setters_tests.json` (every setter) and `toascii.json` (the host parser). The host goes
 through IDNA ([txt::idna](../../txt/idna/README.md), with the standard's profile), and the parts are escaped with the standard's
-sets ([txt::percent](../../txt/percent/README.md)). `#include "sgcl/net/url.h"` alone brings the URL without the reactor or
+sets ([txt::percent](../../txt/percent/README.md)). `#include <sgcl/net/url.h>` alone brings the URL without the reactor or
 sockets: with it come only core, the [address types](../ip_address/README.md), [io::error](../../io/error/README.md) and
 txt's IDNA, escaping and [format](../../txt/format.md).
 
@@ -164,8 +164,8 @@ part is a substring of the serialization, linear in its length; the predicates a
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

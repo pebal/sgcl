@@ -8,7 +8,9 @@
 // one inside an object and one into garbage; the settings at 0 and at
 // SIZE_MAX; a stepper asked for the gate it stands at; the constants the
 // config page lists; durations at the ends of their range.
-#include "tests/types.h"
+#include <tests/types.h>
+
+#include <sgcl/core/generator.h>
 
 #include <chrono>
 #include <cstdlib>
@@ -84,6 +86,56 @@ TEST(CollectorBoundaries_Tests, ClearStackAtItsEnds) {
     collector::clear_stack(config::stack_clear_size);
     EXPECT_TRUE(collector::force_collect(false));
     EXPECT_TRUE(collector::force_collect(true));
+}
+
+// clear_stack() called in a coroutine's body (engine-sp-probe, 2026-10-19).
+// The limit of the clearing was taken below the address of a local, and in
+// a coroutine whose loop suspends clang keeps that local in the frame, a
+// managed object: on macOS the heap lies above the stack, the limit was
+// above the stack pointer and nothing was cleared. The words a call left
+// below the coroutine's frame are read back from the dead stack: the lower
+// half of its array, below any frame the clearing's own calls or the
+// reading's take (a signal handler's frame there can only lower the count)
+namespace {
+    constexpr size_t LeftWords = 512;
+    constexpr uintptr_t LeftPattern = 0x5a5a5a5a5a5a5a5au;
+    uintptr_t left_at = 0;   // the lowest of the words below
+
+    SGCL_NOINLINE void leave_words() {
+        volatile uintptr_t words[LeftWords];
+        for (auto& w : words) {
+            w = LeftPattern;
+        }
+        left_at = (uintptr_t)&words[0];
+    }
+
+    SGCL_NOINLINE int words_left() {
+        int n = 0;
+        for (size_t i = 0; i < LeftWords / 2; ++i) {
+            n += detail::os::load_word((const void*)(left_at + i * sizeof(uintptr_t))) == LeftPattern;
+        }
+        return n;
+    }
+
+    generator<int> clears_in_a_loop(int rounds) {
+        for (int i = 0; i < rounds; ++i) {
+            leave_words();
+            collector::clear_stack();
+            co_yield words_left();
+        }
+    }
+}
+
+TEST(CollectorBoundaries_Tests, ClearStackInsideACoroutine) {
+    leave_words();
+    collector::clear_stack();
+    EXPECT_EQ(words_left(), 0);   // the control: a plain function's frame
+    int rounds = 0;
+    for (int left : clears_in_a_loop(3)) {
+        EXPECT_EQ(left, 0) << "round " << rounds;
+        ++rounds;
+    }
+    EXPECT_EQ(rounds, 3);
 }
 
 TEST(CollectorBoundaries_Tests, MemoryLimitAtZeroAndAtTheMaximum) {
@@ -181,23 +233,32 @@ TEST(CollectorBoundaries_Tests, ConfigAsThePageSays) {
     static_assert(config::full_cycle_growth_percent == 100);
     static_assert(config::io_buffer_size == 0x2000);
     static_assert(config::io_copy_buffer_size == 0x8000);
-    // The defaults of the settings a build may change (-D), as the page gives them
-    static_assert(config::heap_free_chunk_reserve == 32);
-    static_assert(config::sweep_threads_max == 0);
-    static_assert(config::mark_object_threshold == 1024 * 1024);
-    static_assert(config::mark_prefetch_window == 8);
-    static_assert(config::helpers_growth_threshold == size_t(16) << 20);
     static_assert(config::generational);
-#if defined(__aarch64__)
-    static_assert(config::backoff_max == 4096);
-#elif defined(__x86_64__)
-    static_assert(config::backoff_max == 1024);
+    // The defaults of the settings of the library's build (-D given to the
+    // library: SGCL_DEFINITIONS), as the page gives them: values the
+    // library defines (DESIGN 573), read at run time
+    EXPECT_EQ(config::heap_free_chunk_reserve, 32u);
+#if defined(__APPLE__)
+    EXPECT_EQ(config::heap_trim_idle_cycles, 2u);   // DESIGN 1072: two free rooms rotate beside the live one
+#else
+    EXPECT_EQ(config::heap_trim_idle_cycles, 1u);   // until the Linux machine measures it (DESIGN 1071)
 #endif
-    static_assert(config::workers == 0);
-    static_assert(config::worker_spin_microseconds == 20);
-    static_assert(config::blocking_threads == 0);
-    static_assert(config::blocking_idle_milliseconds == 10000);
-    SUCCEED();
+    EXPECT_EQ(config::release_thread_pages, 1024u);
+    EXPECT_EQ(config::sweep_threads_max, 0u);
+    EXPECT_EQ(config::mark_object_threshold, 64u * 1024);   // DESIGN 595 (1 M before)
+    EXPECT_EQ(config::mark_prefetch_window, 8u);
+    EXPECT_EQ(config::helpers_growth_threshold, size_t(16) << 20);
+    EXPECT_EQ(config::helpers_budget_start, 2u);
+    EXPECT_EQ(config::stack_sp_tag_mask, ~uint64_t(0));
+#if defined(__aarch64__)
+    EXPECT_EQ(config::backoff_max, 4096u);
+#elif defined(__x86_64__)
+    EXPECT_EQ(config::backoff_max, 1024u);
+#endif
+    EXPECT_EQ(config::workers, 0u);
+    EXPECT_EQ(config::worker_spin_microseconds, 20u);
+    EXPECT_EQ(config::blocking_threads, 0u);
+    EXPECT_EQ(config::blocking_idle_milliseconds, 10000u);
 }
 
 // clock

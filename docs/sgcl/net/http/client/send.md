@@ -25,12 +25,23 @@ builds. What is sent, what is refused before a byte goes out, the redirects, the
 
 ## Return value
 
-The response, its body not read yet; a 4xx or a 5xx is a response. Or the [error](../../../io/error/README.md), naming the
+The response, its body not read yet; a 4xx or a 5xx is a response, also one that came before the body went out whole.
+A refusal (300 or above, the 413 or the 503 of a server that does not take the body) stops the body, within the
+bytes already on their way; a 2xx sent during the body lets it go on to its end, and the response is returned after
+it ([an answer while the body goes out](README.md#rules)). Or the [error](../../../io/error/README.md), naming the
 method and the URL: the connection's (`ECONNREFUSED`, a TLS error), `ETIMEDOUT` past a timeout,
 `std::errc::invalid_argument` for a request that cannot be sent (a method, a field or a target that is not valid on
 the wire), the error of a body's stream that fails to be read (`io::errc::unexpected_eof` for one that ends before its
 length), over HTTP/1.1 and HTTP/2 alike, or one of [net::errc](../../errc.md): `invalid_url`, `unsupported_scheme`,
 `malformed_response`, `header_too_large`, `too_many_redirects`.
+
+An error quotes the URL without its user and password. A URL that parses with a host loses exactly the user, the
+password and the `@` its parse found, and where it had them the rest is shown as its `to_string()` writes it, so
+`https://joe:s3cret@example.com/` reads `https://example.com/`; an `@` of its path, query or fragment stays. A text
+that does not parse, or parses without a host, loses everything from after the scheme's `://` (from its start
+without one) through its last `@`, so there an `@` of a path or query takes the host with it. The error drops what
+the URL's form marks as user information, nothing else: a URL mistyped so that its password parses as a path,
+`http://u://x:pw@host/`, is shown whole, the password in it.
 
 ## Complexity
 
@@ -46,10 +57,10 @@ One exchange for each redirect, on a connection of the pool or a new one.
 A request built by hand: a method of its own, a field and a body:
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -61,9 +72,9 @@ int main() {
         w.write("note " + req.path_value("id") + " (" + req.header("Content-Type") + "): " +
                 text.value() + "\n");
     });
-    net::listener listener = net::tcp::listen("127.0.0.1:0");
-    auto serving = async::spawn(srv.async_serve(listener));
-    string base = "http://127.0.0.1:" + to_string(listener.local_endpoint().port());
+    net::listener l = net::tcp::listen("127.0.0.1:0");
+    auto serving = async::spawn(srv.async_serve(l));
+    string base = "http://127.0.0.1:" + to_string(l.local_endpoint().port());
 
     net::http::request note("PUT", base + "/notes/7");
     note.set_header("Content-Type", "text/plain");
@@ -84,10 +95,10 @@ Output:
 `timeout` bounds the whole exchange; past it the send is `ETIMEDOUT`:
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;
@@ -98,9 +109,9 @@ int main() {
         co_await async::sleep(1s);
         w.write("late\n");
     });
-    net::listener listener = net::tcp::listen("127.0.0.1:0");
-    auto serving = async::spawn(srv.async_serve(listener));
-    string base = "http://127.0.0.1:" + to_string(listener.local_endpoint().port());
+    net::listener l = net::tcp::listen("127.0.0.1:0");
+    auto serving = async::spawn(srv.async_serve(l));
+    string base = "http://127.0.0.1:" + to_string(l.local_endpoint().port());
 
     net::http::client web;
     web.timeout = 200ms;
@@ -114,6 +125,42 @@ Output:
 
 ```text
 true
+```
+
+A server that refuses an upload before it has read the body: its answer is the response, and the client stops the
+body of 4 MiB there:
+
+```cpp
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net.h>
+
+using namespace sgcl;
+
+int main() {
+    net::http::server srv;
+    srv.route("PUT /upload", [](net::http::request, net::http::response_writer w) {
+        w.set_status(413);
+        w.write("uploads are closed\n");
+    });
+    net::listener l = net::tcp::listen("127.0.0.1:0");
+    auto serving = async::spawn(srv.async_serve(l));
+    string base = "http://127.0.0.1:" + to_string(l.local_endpoint().port());
+
+    net::http::request upload("PUT", base + "/upload");
+    upload.set_body(string(size_t(4) << 20, 'x'));
+    net::http::client web;
+    net::http::response res = web.send(upload);
+    print("{} {}", res.status(), res.text().value());
+    srv.close();
+}
+```
+
+Output:
+
+```text
+413 uploads are closed
 ```
 
 ## See also

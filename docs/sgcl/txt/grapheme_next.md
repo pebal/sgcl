@@ -3,16 +3,10 @@
 # sgcl::txt::grapheme_next
 
 ```cpp
-#include "sgcl/txt/segment.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/segment.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
-    size_t grapheme_next(const slice<const char>& text, size_t pos) noexcept;    // (1)
-    size_t grapheme_next(const string& text, size_t pos) noexcept;               // (2)
-    template<size_t N>
-    size_t grapheme_next(const char (&text)[N], size_t pos) noexcept;            // (3)
-    template<class P>
-    requires std::same_as<P, const char*> || std::same_as<P, char*>
-    size_t grapheme_next(P text, size_t pos) noexcept;                           // (4)
+    size_t grapheme_next(string_view text, size_t pos) noexcept;
 }
 ```
 
@@ -21,10 +15,10 @@ a caret and a right arrow move by, never half a character, however many code poi
 grapheme it goes to that grapheme's end, so a cursor that starts astray is put right. A position at or past the end is
 the end.
 
-1. In a slice of UTF-8 bytes.
-2. In a string.
-3. In an array of `char`, a literal among them, read where it lies up to its first NUL or its end.
-4. In a C text, `const char*` or `char*`, read where it lies up to its NUL.
+The text is only read, so it is taken as a [string_view](../core/aliases.md), the standard's view, and read where it
+lies, with nothing copied: a string or a piece of one, a `std::string`, a literal, a `char*` or a `const char*`,
+each up to its NUL. A null pointer and an array without a NUL are not texts here, as for `std::string_view`. A
+string or a slice passed costs no barrier at the call: its data and size are read.
 
 ## Parameters
 
@@ -39,7 +33,7 @@ The byte position of the end of the grapheme that holds `pos`; the size of the t
 
 ## Complexity
 
-Linear in `pos` and the grapheme after it: the boundaries are found from the start of the text.
+As [grapheme_start](grapheme_start.md)'s, and linear in the grapheme after `pos`.
 
 ## Exceptions
 
@@ -48,8 +42,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

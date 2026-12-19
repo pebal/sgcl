@@ -7,7 +7,7 @@ vector() noexcept;                                                            //
 explicit vector(size_type count);                                             // (2)
 vector(size_type count, const T& value);                                      // (3)
 template<std::input_iterator InputIt> vector(InputIt first, InputIt last);    // (4)
-template<std::ranges::input_range R> explicit vector(R&& r);                  // (5)
+template<std::ranges::input_range R> vector(from_range_t, R&& r);             // (5)
 vector(std::initializer_list<T> ilist);                                       // (6)
 vector(const vector& other);                                                  // (7)
 vector(vector&& other) noexcept;                                              // (8)
@@ -22,8 +22,12 @@ Constructs a vector from one of the sources below.
 4. The elements of the range `[first, last)`. A forward range is counted first and the buffer allocated once; a
    single-pass range is appended element by element.
 5. The elements of the range `r`, each made from what the range gives: the pieces of a string, a view, another
-   container. Takes part only when `T` is constructible from the elements of `r` and `r` is not a vector of the
-   same type, which is the copy (7). The counterpart of `std::from_range` of C++23.
+   container. Its one spelling is C++23's, `vector(from_range, r)`: a range given without the tag does not compile.
+   Takes part when the elements of `r` convert to `T` implicitly, so a `vector<int>` makes no `vector<vector<int>>`,
+   which the explicit constructor from a count would take element by element; a container of the same type is a range
+   like another here, its elements copied. The end of `r` may be a sentinel of another type than its iterator (a
+   [generator](../generator/README.md), `views::take` of an unbounded range): a sized or forward range is counted
+   first and taken at once, any other appended element by element.
 6. The elements of `ilist`.
 7. A copy of `other`, in a buffer of its own.
 8. Takes the buffer of `other` over; `other` is empty after.
@@ -69,8 +73,8 @@ The capacity after (2)–(7) may be above the number of elements: it is what the
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <list>
 
 using namespace sgcl;
@@ -84,7 +88,7 @@ int main() {
     std::list<double> halves = {0.5, 1.5};
     vector from_list(halves.begin(), halves.end());  // deduced: vector<double>
 
-    vector<string> pieces(string("a,b,c").split(','));
+    vector<string> pieces(from_range, string("a,b,c").split(','));
     vector copy = digits;
     vector taken = std::move(digits);
 

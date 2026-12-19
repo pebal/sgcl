@@ -3,7 +3,7 @@
 # sgcl::async::ignore_signals
 
 ```cpp
-#include "sgcl/async/signal.h"   // or "sgcl/async.h"
+#include <sgcl/async/signal.h>   // or <sgcl/async.h>
 
 namespace sgcl::async {
     void ignore_signals(std::initializer_list<int> numbers) noexcept;
@@ -37,8 +37,8 @@ None. The module's `std::mutex` fails only on a lock the caller holds already, w
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 #include <csignal>
 
 using namespace sgcl;

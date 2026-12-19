@@ -41,8 +41,8 @@ on from there, and a `wait()` sees its end.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 #include <coroutine>
 
 using namespace sgcl;

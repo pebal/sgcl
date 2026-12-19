@@ -3,7 +3,7 @@
 # sgcl::net::acme::account_key::key_authorization
 
 ```cpp
-string key_authorization(const string& token) const;
+string key_authorization(string_view token) const;
 ```
 
 The key authorization of a challenge's token (RFC 8555 §8.1): the token, a dot, the [thumbprint](thumbprint.md). What
@@ -25,20 +25,21 @@ Linear in the length of the token.
 
 ## Exceptions
 
-None but running out of memory.
+None.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/acme.h"
+#include <sgcl/io.h>
+#include <sgcl/net/acme.h>
 
 using namespace sgcl;
 
 int main() {
     net::acme::account_key key;
     string ka = key.key_authorization("evaGxfADs6pSRb2LAv9IZf17Dt3juxGJ-PCt92wr-oA");
-    println("{} {}", ka.size(), ka.view().substr(44) == key.thumbprint().view());
+    println("{} {}", ka.size(),
+            ka.as_string_view().substr(44) == key.thumbprint().as_string_view());
 }
 ```
 

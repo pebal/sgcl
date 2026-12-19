@@ -31,19 +31,19 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     io::command seq("sh", "-c", "echo one; echo two; echo three");
     io::file from = seq.stdout_pipe().value();
-    (void)seq.start();
+    seq.start();
     io::buffered_reader lines(from);
     for (string_slice line : lines.lines()) {
         println("[{}]", line);
     }
-    (void)seq.wait();
+    seq.wait();
 }
 ```
 

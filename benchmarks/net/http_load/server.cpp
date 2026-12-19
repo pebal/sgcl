@@ -16,9 +16,9 @@
 // TLS 1.3 by net::tls::listen, ALPN h2 and http/1.1.
 //
 //   SGCL_WORKERS=N bench_http_hello [address=:18080 [certificate.pem key.pem]]
-#include "sgcl/net/http/http.h"
-#include "sgcl/io/print.h"
-#include "benchmarks/placement.h"
+#include <sgcl/net/http/http.h>
+#include <sgcl/io/print.h>
+#include <benchmarks/placement.h>
 
 #include <cstdlib>
 #include <string>
@@ -47,17 +47,17 @@ int main(int argc, char** argv) {
     srv.route("POST /resp", [](net::http::request r, net::http::response_writer w) -> async::task<> {
         (void)co_await r.async_bytes();
         size_t n = 1024;
-        std::string q(r.url().query().view());
+        std::string q(r.url().query().as_string_view());
         if (auto at = q.find("size="); at != std::string::npos) {
             n = std::min<size_t>(std::strtoull(q.c_str() + at + 5, nullptr, 10), filler.size());
         }
-        w.write(slice<const byte>(reinterpret_cast<const byte*>(filler.data()), n));
+        w.write(span<const byte>(reinterpret_cast<const byte*>(filler.data()), n));
     });
     // GET /stream?size=N&parts=K: N bytes (64 KB unless given) in K pieces
     // (4), each flushed: a response that goes chunked
     srv.route("GET /stream", [](net::http::request r, net::http::response_writer w) -> async::task<> {
         size_t n = 65536, parts = 4;
-        std::string q(r.url().query().view());
+        std::string q(r.url().query().as_string_view());
         if (auto at = q.find("size="); at != std::string::npos) {
             n = std::min<size_t>(std::strtoull(q.c_str() + at + 5, nullptr, 10), filler.size());
         }
@@ -67,7 +67,7 @@ int main(int argc, char** argv) {
         w.set_header("Content-Type", "application/octet-stream");
         for (size_t k = 0, at = 0; k < parts; ++k) {
             const size_t piece = k + 1 < parts ? n / parts : n - at;
-            w.write(slice<const byte>(reinterpret_cast<const byte*>(filler.data()) + at, piece));
+            w.write(span<const byte>(reinterpret_cast<const byte*>(filler.data()) + at, piece));
             at += piece;
             if (!co_await w.async_flush()) {
                 co_return;
@@ -91,7 +91,8 @@ int main(int argc, char** argv) {
     expected<void, io::error> r;
     if (argc > 3) {
         net::tls::config tls;
-        tls.identities = {net::tls::identity(io::read_text(argv[2]), io::read_text(argv[3]))};
+        tls.identities = {net::tls::identity(io::read_text(argv[2]), string(io::read_text(argv[3])).as_span())};
+        tls.max_handshakes_per_address = 0;   // 100 by default, and the load's connections, dialed at once, come from one address
         r = srv.serve_tls(address, tls);
     } else {
         r = srv.serve(address);

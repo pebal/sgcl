@@ -35,7 +35,12 @@ index, `-` where no element is; `type_mismatch` for a test whose value differs.
 
 ## Complexity
 
-Linear in the size of the value for each operation, which copies the containers on its path.
+Linear in the size of the patch and of the containers its operations go into: the value is changed in place, each
+container an operation goes into opened once and made a value again at the end, a member found by its key in
+constant time on average, a `test` compared with what is there without making it a value. What costs more: an
+element inserted or removed inside an array moves the elements after it; a `copy` or a `move` from a container
+changed since makes it a value again; a container an operation put in place (`add`, `replace`, `copy`, `move`) is
+opened again by the next operation into it.
 
 ## Exceptions
 
@@ -44,8 +49,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -41,16 +41,16 @@ comes out of the select.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     async::channel<int> numbers(2);
-    async::stop_source source;
+    async::channel<void> done;
     async::receive_channel<int> in = numbers;
-    async::receive_channel<void> stop = source.token().channel();
+    async::receive_channel<void> stop = done;
     auto next = [&] {
         async::select(in.on_receive([](int n) { println("got {}", n); }),
                       stop.on_receive([] { println("stopped"); }))
@@ -58,7 +58,7 @@ int main() {
     };
     numbers.send(4).wait();
     next();
-    source.request_stop();
+    done.close();
     next();
 }
 ```

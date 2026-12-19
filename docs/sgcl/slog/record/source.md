@@ -3,7 +3,7 @@
 # sgcl::slog::record::source
 
 ```cpp
-const std::source_location& source() const noexcept;
+const source_location& source() const noexcept;
 ```
 
 Returns where the call that made the record is, the [message](../message/README.md)'s place: there whether or not the
@@ -15,7 +15,7 @@ None.
 
 ## Return value
 
-The `std::source_location` of the call.
+The [source_location](../../core/aliases.md) of the call.
 
 ## Complexity
 
@@ -28,8 +28,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/slog.h"
+#include <sgcl/io.h>
+#include <sgcl/slog.h>
 
 using namespace sgcl;
 

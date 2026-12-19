@@ -32,16 +32,16 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     vector<byte> ikm(22, byte(0x0b));
-    auto current = crypto::hkdf_sha256::extract("an old salt", ikm);
-    current = crypto::hkdf_sha256::extract("", ikm);  // RFC 5869, test case 3
+    auto current = crypto::hkdf_sha256::extract(string("an old salt").as_span(), ikm);
+    current = crypto::hkdf_sha256::extract({}, ikm);  // RFC 5869, test case 3
     println(encoding::hex::encode(current.bytes()));
 }
 ```

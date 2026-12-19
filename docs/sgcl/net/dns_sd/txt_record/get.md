@@ -3,7 +3,7 @@
 # sgcl::net::dns_sd::txt_record::get
 
 ```cpp
-optional<string> get(const string& key) const noexcept;
+optional<string> get(string_view key) const noexcept;
 ```
 
 Returns the value of a key, found without regard to case: what follows its first `=`. A key set alone, an attribute
@@ -30,8 +30,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

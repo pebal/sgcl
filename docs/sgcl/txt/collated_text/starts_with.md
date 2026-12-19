@@ -4,7 +4,7 @@
 
 ```cpp
 bool starts_with(const searcher_type& pattern) const noexcept;    // (1)
-bool starts_with(const string& pattern) const noexcept;           // (2)
+bool starts_with(string_view pattern) const noexcept;             // (2)
 ```
 
 Checks whether the text begins with a pattern, by the same equality and the same boundaries as [find](find.md),
@@ -13,7 +13,7 @@ because that is a question about the bytes: with the punctuation shifted a hyphe
 and not at the ends either, so `"-resume"` starts with `"resume"` as it contains it.
 
 1. A pattern weighed once; one of another collator is weighed again with the text's own.
-2. A pattern as text, weighed on the call.
+2. A pattern as text, only read: weighed on the call into memory the thread lends, and not kept.
 
 ## Parameters
 
@@ -37,8 +37,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

@@ -3,15 +3,18 @@
 # sgcl::sorted_set\<Key, Compare\>
 
 ```cpp
-#include "sgcl/core/sorted_set.h"   // or "sgcl/core.h"
+#include <sgcl/core/sorted_set.h>   // or <sgcl/core.h>
 
 namespace sgcl {
-    template<class Key, class Compare = std::less<Key>>
-    class sorted_set;
+    template<class Key, class Compare = sgcl::less<Key>>
+    class sorted_set {
+    public:
+        using families = sgcl::families<family::bidirectional<value_type>>;
+    };
 }
 ```
 
-**Requires [rooted](../rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../box/README.md) outside a stack or a managed object.**
 
 `sgcl::sorted_set<Key, Compare>` is `std::set` on a red-black tree whose nodes are managed objects: the same tree
 as [sorted_map](../sorted_map/README.md), holding keys alone. The interface is the one of `std::set` (the constructors,
@@ -35,9 +38,11 @@ nothing.
 
 - The elements may be, or hold, tracked pointers: the nodes are managed objects, so those pointers are traced.
 - An element is destroyed the moment it is erased, cleared or assigned over, or when the set is destroyed, exactly
-  as in `std`. The one exception is a set dying in a sweep, inside a managed object nobody refers to any more: its
-  nodes are garbage of the same sweep, and each destroys its element when the sweep reaches it, on a collector
-  thread.
+  as in `std`. A set dying in a sweep, inside a managed object nobody refers to any more, is no exception: its
+  destructor destroys the elements there, on a collector thread; a destructor the collector runs may clear a member
+  set or leave it to die, but never erase from it, extract from it or merge it ([The rules](../README.md#the-rules),
+  5). The nodes are the collector's: it frees them running nothing, and an erased node's memory stays until the next
+  cycle, one cycle longer when the node is erased while a cycle runs.
 - An iterator, a reference or a pointer to an element is valid while the element is in the set, across insertions,
   erasures of other elements, `swap`, `merge` and a move of the set. An iterator to an erased element is invalid,
   as in `std`.
@@ -50,7 +55,7 @@ nothing.
 | Parameter | Description |
 |---|---|
 | `Key` | The type of the elements, the keys: any object type `Compare` orders. |
-| `Compare` | A function object ordering two keys, a strict weak order. Its call must be noexcept: one that is not is rejected at compile time, but for the function objects of `std` (`std::hash`, `std::equal_to`, `std::less`, …), taken as they are. With `is_transparent` declared, as by `std::less` of a [string](../string/README.md), the lookups, `erase` and `extract` take a key of another type. |
+| `Compare` | A function object ordering two keys, a strict weak order; [sgcl::less](../less/README.md)`<Key>` by default, `char` keys in unsigned order (`std::less<char>` for the platform's). Its call must be noexcept: one that is not is rejected at compile time, but for the function objects of `std` (`std::hash`, `std::equal_to`, `std::less`, …), taken as they are. With `is_transparent` declared, as by `std::less` of a [string](../string/README.md), the lookups, `erase` and `extract` take a key of another type. |
 
 ## Member types
 
@@ -78,7 +83,7 @@ nothing.
 | Function | Description |
 |---|---|
 | [(constructor)](sorted_set.md) | constructs the set |
-| `(destructor)` | destroys the elements, unless the set dies in a sweep, which destroys them itself; the nodes are left to the collector |
+| `(destructor)` | destroys the elements, wherever the set dies, a sweep included; the nodes are left to the collector |
 | [operator=](operator_assign.md) | assigns another set or a list |
 
 #### Element access
@@ -111,6 +116,7 @@ nothing.
 |---|---|
 | [clear](clear.md) | destroys every element |
 | [insert](insert.md) | inserts elements or nodes |
+| [insert_range](insert_range.md) | inserts the elements of a range (C++23) |
 | [emplace](emplace.md) | constructs an element in place |
 | [emplace_hint](emplace_hint.md) | constructs an element in place, with a hint |
 | [erase](erase.md) | erases elements |
@@ -136,30 +142,31 @@ nothing.
 | [key_comp](key_comp.md) | the comparison of the keys |
 | [value_comp](value_comp.md) | the comparison of the elements, the same |
 
-#### From mixin::enumerable
+#### From mixin::container_ops
 
 The questions asked of the elements, carried by every container of the library
-([mixin::enumerable](../mixin/enumerable/README.md)); `contains` is the set's own, by the key, and so are `min` and `max`,
-the ends of the order. The set carries [mixin::equatable](../mixin/equatable/README.md),
-[mixin::comparable](../mixin/comparable/README.md) and the bidirectional category too ([the mixins](../mixin/README.md)); not
-[mixin::ordered](../mixin/ordered/README.md), the order being the set's own, nor [mixin::sequence](../mixin/sequence/README.md).
+([mixin::container_ops](../mixin/container_ops/README.md)); `contains` is the set's own, by the key, and so are `min` and `max`,
+the ends of the order. The set derives [mixin::comparable](../mixin/comparable/README.md) too ([the mixins](../mixin/README.md)); `lower_bound` and
+`upper_bound` are the set's own, by the key, and the sorts, `fill` and `reverse` are not here: the order is the set's,
+nothing is written in place.
 
 | Function | Description |
 |---|---|
-| `index_of` | the position of the first element equal to a value, in the order |
-| `last_index_of` | the position of the last element equal to a value |
-| `find_if` | a pointer to the first element the predicate accepts |
-| `find_index` | the position of the first element the predicate accepts |
-| `exists` | checks whether the predicate accepts some element |
-| `all` | checks whether the predicate accepts every element |
-| `count_of` | the number of elements the predicate accepts |
-| `for_each` | calls a function with every element |
+| [index_of](../mixin/container_ops/index_of.md) | the position of the first element equal to a value, in the order |
+| [last_index_of](../mixin/container_ops/last_index_of.md) | the position of the last element equal to a value |
+| [find_if](../mixin/container_ops/find_if.md) | a pointer to the first element the predicate accepts |
+| [find_index](../mixin/container_ops/find_index.md) | the position of the first element the predicate accepts |
+| [exists](../mixin/container_ops/exists.md) | checks whether the predicate accepts some element |
+| [all](../mixin/container_ops/all.md) | checks whether the predicate accepts every element |
+| [count_of](../mixin/container_ops/count_of.md) | the number of elements the predicate accepts |
+| [for_each](../mixin/container_ops/for_each.md) | calls a function with every element |
+| [is_sorted](../mixin/container_ops/is_sorted.md), [binary_search](../mixin/container_ops/binary_search.md), [sorted_index_of](../mixin/container_ops/sorted_index_of.md) | the questions of a sorted range over the walk, by `sgcl::less` or a comparator given; the container's own `find`, `count`, `lower_bound` and `upper_bound` answer by the key in O(log n) |
 
 ## Non-member functions
 
 | Function | Description |
 |---|---|
-| `operator==`, `operator<=>` | compare the elements in order, as for `std::set`: `==` one by one, `<=>` lexicographically (through `<` for elements without `<=>`), and `!=`, `<`, `<=`, `>`, `>=` follow ([mixin::equatable](../mixin/equatable/README.md), [mixin::comparable](../mixin/comparable/README.md)) |
+| `operator==`, `operator<=>` | compare the elements in order, as for `std::set`: `==` one by one, `<=>` lexicographically (through `<` for elements without `<=>`), and `!=`, `<`, `<=`, `>`, `>=` follow ([mixin::comparable](../mixin/comparable/README.md)) |
 | [swap](swap.md) | swaps the contents of two sets |
 | [erase_if](erase_if.md) | erases the elements a predicate accepts |
 
@@ -167,13 +174,17 @@ the ends of the order. The set carries [mixin::equatable](../mixin/equatable/REA
 
 ```cpp
 template<std::input_iterator InputIt,
-         class Compare = std::less<typename std::iterator_traits<InputIt>::value_type>>
+         class Compare = sgcl::less<typename std::iterator_traits<InputIt>::value_type>>
 sorted_set(InputIt, InputIt, Compare = Compare())
     -> sorted_set<typename std::iterator_traits<InputIt>::value_type, Compare>;
 
-template<class Key, class Compare = std::less<Key>>
+template<class Key, class Compare = sgcl::less<Key>>
 sorted_set(std::initializer_list<Key>, Compare = Compare())
     -> sorted_set<Key, Compare>;
+
+template<std::ranges::input_range R, class Compare = sgcl::less<std::ranges::range_value_t<R>>>
+sorted_set(from_range_t, R&&, Compare = Compare())
+    -> sorted_set<std::ranges::range_value_t<R>, Compare>;
 ```
 
 ## Complexity
@@ -200,8 +211,8 @@ iterators, and an `end()` taken then does not compare equal to `end()` after the
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -258,6 +269,8 @@ b's neighbourhood: a b c
 
 ## See also
 
+- [flat_set](../flat_set/README.md): the same interface over one sorted vector, for a set read much more often than it
+  is changed
 - [sorted_multiset](../sorted_multiset/README.md) for equal keys, [sorted_map](../sorted_map/README.md) and
   [sorted_multimap](../sorted_multimap/README.md) for key-value pairs, [set](../set/README.md) for a hash table
 - [tracked_ptr](../tracked_ptr/README.md), [make_tracked](../make_tracked.md)

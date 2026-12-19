@@ -3,7 +3,7 @@
 # sgcl::net::jsonrpc::call_options
 
 ```cpp
-#include "sgcl/net/jsonrpc/peer.h"   // or "sgcl/net/jsonrpc.h"
+#include <sgcl/net/jsonrpc/peer.h>   // or <sgcl/net/jsonrpc.h>
 
 namespace sgcl::net::jsonrpc {
     struct call_options {
@@ -13,7 +13,7 @@ namespace sgcl::net::jsonrpc {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::jsonrpc::call_options` is a [call](peer/call.md)'s waits.
 
@@ -27,11 +27,11 @@ namespace sgcl::net::jsonrpc {
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
-#include "sgcl/net/jsonrpc.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
+#include <sgcl/net/jsonrpc.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -53,8 +53,9 @@ int main() {
     });
     auto r = client.call("forever", encoding::json(), {.timeout = std::chrono::milliseconds(50)});
     println("{}", r.error().is_timeout());
-    client.close();
-    server.close();  // the handler's stop token stopped
+    if (auto done = client.close(); !done) println("{}", done.error().message());
+    // the handler's stop token stopped
+    if (auto done = server.close(); !done) println("{}", done.error().message());
 }
 ```
 

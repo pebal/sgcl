@@ -3,15 +3,15 @@
 # sgcl::io::lock_file, async_lock_file
 
 ```cpp
-#include "sgcl/io/lock.h"   // or "sgcl/io.h"
+#include <sgcl/io/lock.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
-    expected<file_lock, error> lock_file(const file& f, const lock_options& options = {}) noexcept;    // (1)
-    expected<file_lock, error> lock_file(const string& path,                                           // (2)
+    expected<file_lock, error> lock_file(const file& f, const lock_options& options = {});          // (1)
+    expected<file_lock, error> lock_file(const string& path,                                        // (2)
                                          const lock_options& options = {}) noexcept;
-    async::task<expected<file_lock, error>> async_lock_file(const file& f,                             // (3)
-                                                            lock_options options = {}) noexcept;
-    async::task<expected<file_lock, error>> async_lock_file(const string& path,                        // (4)
+    async::task<expected<file_lock, error>> async_lock_file(const file& f,                          // (3)
+                                                            lock_options options = {});
+    async::task<expected<file_lock, error>> async_lock_file(const string& path,                     // (4)
                                                             lock_options options = {}) noexcept;
 }
 ```
@@ -34,6 +34,13 @@ descriptor of the file drops nothing, which the classic `fcntl` locks of POSIX (
 Go has no file lock in its standard library (`syscall.Flock` by hand); Rust's `File::lock` and `try_lock` are the
 nearest. `flock` and `fcntl` locks are separate families, which one system lets see each other and another does not:
 a file is locked one way.
+
+## How it works
+
+The thread blocked in the system's wait for the lock (`flock`, `F_OFD_SETLKW`) is read by the collector only down to
+the stack pointer it published as the call began, so what its earlier, deeper calls left lower on its stack keeps
+nothing alive for the length of the wait ([the rules of core](../core/README.md#the-rules), rule 1). The sleeps
+between the tries of a timeout publish it the same way.
 
 ## Parameters
 
@@ -61,13 +68,15 @@ One system call when the lock is free; the wait is the holder's.
 
 ## Exceptions
 
-- (1–2) None.
-- (3–4) None: the task's own exceptions are the task's.
+- (1) `std::logic_error` when `f` is empty (default-constructed).
+- (2) None.
+- (3) `std::logic_error` when `f` is empty (default-constructed), thrown at the call, before a task is made.
+- (3–4) The task's own exceptions are the task's: its `co_await` rethrows them.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

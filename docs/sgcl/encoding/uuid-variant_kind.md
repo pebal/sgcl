@@ -3,7 +3,7 @@
 # sgcl::encoding::uuid::variant_kind
 
 ```cpp
-#include "sgcl/encoding/uuid.h"   // or "sgcl/encoding.h"
+#include <sgcl/encoding/uuid.h>   // or <sgcl/encoding.h>
 
 namespace sgcl::encoding {
     class uuid {
@@ -31,8 +31,8 @@ of its ninth byte, as [variant](uuid/variant.md) gives it: which layout the rest
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

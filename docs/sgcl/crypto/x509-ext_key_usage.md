@@ -3,7 +3,7 @@
 # sgcl::crypto::x509::ext_key_usage
 
 ```cpp
-#include "sgcl/crypto/x509.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/x509.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::x509 {
     enum class ext_key_usage : uint8_t {
@@ -49,8 +49,8 @@ verification asks for some of them in [verify_options](x509-verify_options.md), 
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

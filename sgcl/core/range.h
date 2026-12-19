@@ -9,7 +9,8 @@
 // step better, and the reverse walk is a view's job).
 #pragma once
 
-#include "mixin/mixin.h"
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/mixin/mixin.h>
 
 #include <concepts>
 #include <cstddef>
@@ -18,7 +19,7 @@
 #include <type_traits>
 #include <utility>
 
-namespace sgcl {
+namespace sgcl::inline v1 {
     // The iterator of range(n) and range(first, last): an integer as a
     // random-access iterator, *i is the number, ++i the next one; a
     // difference is a subtraction, so a range of them has its size in
@@ -113,23 +114,31 @@ namespace sgcl {
         T _value = {};
     };
 
-    // A range of the library over any pair of iterators (mixin/): what
-    // the iterator can do, the range declares — bidirectional, random
-    // access, contiguous by the iterator's concept, writable when the
-    // iterator writes — so `range(v.begin(), v.end())` is how a std
-    // container enters a function that asks for req::enumerable, req::ordered
-    // or req::sequence.
+    namespace detail {
+        // The families of a range<It>: the walk the iterator's concept
+        // allows (contiguous ⇒ random_access ⇒ bidirectional ⇒
+        // enumerable), ordered, and sequence when the iterator writes
+        template<class It, class V = std::iter_value_t<It>>
+        using RangeWalk = std::conditional_t<std::contiguous_iterator<It>, families<family::contiguous<V>>,
+                          std::conditional_t<std::random_access_iterator<It>, families<family::random_access<V>>,
+                          std::conditional_t<std::bidirectional_iterator<It>, families<family::bidirectional<V>>, families<family::enumerable<V>>>>>;
+
+        template<class It, class V = std::iter_value_t<It>>
+        using RangeFamilies = JoinFamilies<RangeWalk<It, V>, std::conditional_t<std::indirectly_writable<It, V>, families<family::sequence<V>, family::ordered<V>>, families<family::ordered<V>>>>;
+    }
+
+    // A range of the library over any pair of iterators (family.h,
+    // mixin/): what the iterator can do, the range declares —
+    // bidirectional, random access, contiguous by the iterator's concept,
+    // writable when the iterator writes — so `range(v.begin(), v.end())`
+    // is how a std container enters a function that asks for
+    // family::enumerable, family::ordered or family::sequence.
     template<class It>
     class range
-    : public detail::MixinIf<std::bidirectional_iterator<It>, mixin::bidirectional, range<It>>
-    , public mixin::comparable<range<It>>
-    , public detail::MixinIf<std::contiguous_iterator<It>, mixin::contiguous, range<It>>
-    , public mixin::enumerable<range<It>>
-    , public mixin::equatable<range<It>>
-    , public mixin::ordered<range<It>>
-    , public detail::MixinIf<std::random_access_iterator<It>, mixin::random_access, range<It>>
-    , public detail::MixinIf<std::indirectly_writable<It, std::iter_value_t<It>>, mixin::sequence, range<It>> {
+    : public mixin::comparable<range<It>, std::iter_value_t<It>>
+    , public mixin::container_ops<range<It>, std::iter_value_t<It>> {
     public:
+        using families = detail::RangeFamilies<It>;
         using iterator = It;
         using value_type = typename std::iterator_traits<It>::value_type;
 
@@ -216,3 +225,8 @@ namespace sgcl {
 // temporary
 template<class It>
 inline constexpr bool std::ranges::enable_borrowed_range<sgcl::range<It>> = true;
+
+// And it is a view (DESIGN 528), as subrange is: copied in O(1), so
+// views::all takes it as it is and ranges::to does not build one
+template<class It>
+inline constexpr bool std::ranges::enable_view<sgcl::range<It>> = true;

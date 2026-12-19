@@ -5,7 +5,7 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../../core/detail/os.h"
+#include <sgcl/core/detail/os.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -34,7 +34,7 @@
 // What is read once rather than per character keeps its ranges: the
 // decimal digits, the decompositions, the case mappings, the encodings.
 
-namespace sgcl::txt::detail {
+namespace sgcl::inline v1::txt::detail {
     struct Range16 {
         uint16_t lo;
         uint16_t hi;

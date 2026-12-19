@@ -41,8 +41,9 @@ Inserts keys unless they are there, as `std::unordered_set::insert` does.
 
 ## Complexity
 
-- (1–2) Constant on average: one search of the key's bucket and one compare-exchange; amortized over the doublings
-  of the array.
+- (1–2) Constant on average: one search of the key's bucket and one compare-exchange, and a read of the start of the
+  walks of [begin](begin.md), written only when it lies past the key's bucket or a walk is moving it
+  ([How it works](README.md#how-it-works)); amortized over the doublings of the array.
 - (3–4) Linear in the number of keys, a search each.
 
 ## Exceptions
@@ -65,9 +66,9 @@ insertion per key into an empty set ([(constructor)](set.md)).
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

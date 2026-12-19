@@ -3,7 +3,7 @@
 # sgcl::net::smtp::client::is_tls
 
 ```cpp
-bool is_tls() const noexcept;
+bool is_tls() const;
 ```
 
 Whether the session runs over TLS: `smtps://`, or after STARTTLS.
@@ -22,16 +22,16 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
-#include "sgcl/net/smtp.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
+#include <sgcl/net/smtp.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

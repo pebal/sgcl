@@ -16,6 +16,9 @@
 //	                protected header (alg, kid, nonce, url) by encoding/json, the
 //	                payload {"csr":...} of 410 bytes, both base64url, ECDSA P-256
 //	                over SHA-256 as R || S, the flattened JSON: per request
+//	acme_keyauth_ctext [n]  Client.HTTP01ChallengeResponse of RFC 8555's token: the key
+//	                authorization, token "." the JWK thumbprint (computed each call): per call
+//	acme_keyauth_kept [n]   the same (a Go text is a string either way)
 package main
 
 import (
@@ -108,7 +111,7 @@ func jws(key *ecdsa.PrivateKey, kid, nonce, url string, payload []byte) []byte {
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: acme <acme_order|acme_jws> [n]")
+		fmt.Fprintln(os.Stderr, "usage: acme <acme_order|acme_jws|acme_keyauth_ctext|acme_keyauth_kept> [n]")
 		os.Exit(2)
 	}
 	what := os.Args[1]
@@ -156,6 +159,24 @@ func main() {
 		}
 		report("acme_jws", time.Since(t0).Seconds(), float64(n), "")
 		ok = check > 0
+	case "acme_keyauth_ctext", "acme_keyauth_kept":
+		if n == 0 {
+			n = 2000000
+		}
+		key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		c := &acme.Client{Key: crypto.Signer(key)}
+		token := "evaGxfADs6pSRb2LAv9IZf17Dt3juxGJ-PCt92wr-oA"
+		check := 0
+		t0 := time.Now()
+		for i := int64(0); i < n; i++ {
+			r, err := c.HTTP01ChallengeResponse(token)
+			if err != nil {
+				os.Exit(1)
+			}
+			check += len(r)
+		}
+		report(what, time.Since(t0).Seconds(), float64(n), "")
+		ok = check == int(n)*(43+1+43)
 	default:
 		fmt.Fprintln(os.Stderr, "unknown case", what)
 		os.Exit(2)

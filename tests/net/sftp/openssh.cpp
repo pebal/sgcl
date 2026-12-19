@@ -9,8 +9,10 @@
 // against OpenSSH's sftp-server behind /usr/sbin/sshd run unprivileged on a
 // loopback port (every operation, its extensions, large files). Skipped
 // where OpenSSH is not installed.
-#include "tests/net/ssh/helpers.h"
-#include "sgcl/net/sftp.h"
+#include <tests/net/ssh/helpers.h>
+#include <tests/common/text_bytes.h>
+#include <sgcl/io/os.h>
+#include <sgcl/net/sftp.h>
 
 #include <filesystem>
 #include <fstream>
@@ -108,7 +110,7 @@ TEST(SftpOpenSsh, OurClientAgainstSftpServer) {
     const std::string d = fsys::canonical(base).string();
     auto at = [&](const std::string& rel) { return sgcl::string(d + "/" + rel); };
     ASSERT_TRUE(fs->mkdir_all(at("a/b")));
-    ASSERT_TRUE(fs->write_file(at("a/f.txt"), slice<const byte>("from the module")));
+    ASSERT_TRUE(fs->write_file(at("a/f.txt"), slice<const byte>(sgcl::string("from the module"))));
     EXPECT_EQ(read_file(d + "/a/f.txt"), "from the module");
     EXPECT_EQ(text(*fs->read_text(at("a/f.txt"))), "from the module");
     auto st = fs->stat(at("a/f.txt"));
@@ -121,7 +123,7 @@ TEST(SftpOpenSsh, OurClientAgainstSftpServer) {
     vector<byte> buf(3);
     ASSERT_EQ(*f->read(buf.as_slice()), 3u);
     EXPECT_EQ(std::string(reinterpret_cast<const char*>(buf.data()), 3), "the");
-    ASSERT_TRUE(f->write_at(slice<const byte>("FROM"), 0));
+    ASSERT_TRUE(f->write_at(text_bytes("FROM"), 0));
     ASSERT_TRUE(f->truncate(8));
     ASSERT_TRUE(f->sync());
     EXPECT_EQ(f->stat()->size, 8u);
@@ -134,7 +136,7 @@ TEST(SftpOpenSsh, OurClientAgainstSftpServer) {
     ASSERT_TRUE(fs->hard_link(at("a/f.txt"), at("a/h")));
     EXPECT_EQ(read_file(d + "/a/h"), "FROM the");
     ASSERT_TRUE(fs->remove(at("a/h")));
-    ASSERT_TRUE(fs->write_file(at("a/other"), slice<const byte>("other")));
+    ASSERT_TRUE(fs->write_file(at("a/other"), slice<const byte>(sgcl::string("other"))));
     ASSERT_TRUE(fs->rename(at("a/other"), at("a/f.txt")));   // posix-rename: replaced
     EXPECT_EQ(read_file(d + "/a/f.txt"), "other");
     ASSERT_TRUE(fs->chmod(at("a/f.txt"), io::permissions(0640)));

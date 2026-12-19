@@ -3,7 +3,7 @@
 # sgcl::io::glob_options
 
 ```cpp
-#include "sgcl/io/glob.h"   // or "sgcl/io.h"
+#include <sgcl/io/glob.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
     struct glob_options {
@@ -24,7 +24,7 @@ namespace sgcl::io {
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

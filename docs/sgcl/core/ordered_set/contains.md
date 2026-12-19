@@ -8,7 +8,7 @@ template<class K> bool contains(const K& key) const noexcept(/* see below */);  
 ```
 
 Checks whether an element equal to `key` is there: a lookup by the hash, in place of the walk of every element
-that [mixin::enumerable](../mixin/enumerable/README.md)'s `contains` would be.
+that [mixin::container_ops](../mixin/container_ops/README.md)'s `contains` would be.
 
 1. The key is of the key type.
 2. The key is of any type the hash and the equality take. Takes part only when `Hash` and `KeyEqual` both
@@ -37,8 +37,8 @@ Constant on average, linear in `size()` in the worst case.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

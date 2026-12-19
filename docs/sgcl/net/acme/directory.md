@@ -3,7 +3,7 @@
 # sgcl::net::acme::directory
 
 ```cpp
-#include "sgcl/net/acme/types.h"   // or "sgcl/net/acme.h"
+#include <sgcl/net/acme/types.h>   // or <sgcl/net/acme.h>
 
 namespace sgcl::net::acme {
     struct directory {
@@ -23,7 +23,7 @@ namespace sgcl::net::acme {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 The resources of a CA and what it says of itself (RFC 8555 §7.1.1), what [directory](client/directory.md) reads once:
 Go's `acme.Directory`. The URLs are absolute, resolved against the directory's own.
@@ -45,8 +45,8 @@ Go's `acme.Directory`. The URLs are absolute, resolved against the directory's o
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/acme.h"
+#include <sgcl/io.h>
+#include <sgcl/net/acme.h>
 
 using namespace sgcl;
 

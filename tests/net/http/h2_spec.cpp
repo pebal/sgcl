@@ -7,10 +7,15 @@
 // the module's server, by prior knowledge (h2c) and over TLS. h2spec is an
 // oracle outside the tree (/opt/homebrew/bin/h2spec, or H2SPEC): without it
 // the tests are skipped. Each run is bounded by h2spec's own timeout per
-// case (-o 2) and by `timeout` around it.
-#include "tests/types.h"
-#include "tests/source_root.h"
-#include "sgcl/net/http/http.h"
+// case (-o 2) and by a time cap of 600 s around it, which ends h2spec, a
+// Go program, and what it started (tests/common/capped_run.h): a run the
+// cap ends fails the test as a dropped query.
+#include <tests/types.h>
+#if !defined(_WIN32)
+#include <tests/common/capped_run.h>   // POSIX only
+#endif
+#include <tests/source_root.h>
+#include <sgcl/net/http/http.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -41,21 +46,6 @@ namespace {
         return std::filesystem::exists("/opt/homebrew/bin/h2spec") ? "/opt/homebrew/bin/h2spec" : "";
     }
 
-    std::string run(const std::string& cmd) {
-        std::string out;
-        FILE* p = popen(cmd.c_str(), "r");
-        if (!p) {
-            return out;
-        }
-        char buf[4096];
-        size_t n;
-        while ((n = fread(buf, 1, sizeof(buf), p)) > 0) {
-            out.append(buf, n);
-        }
-        pclose(p);
-        return out;
-    }
-
     net::http::server server() {
         net::http::server s;
         s.h2c = true;
@@ -72,15 +62,17 @@ namespace {
         int tests = -1;
         int passed = -1;
         int failed = -1;
+        bool capped = false;
         std::string report;
     };
 
+#if !defined(_WIN32)
     Summary spec(bool secure) {
         net::http::server s = server();
         net::listener l;
         if (secure) {
             net::tls::config c;
-            c.identities = {net::tls::identity(sgcl::string(slurp(testdata("ecdsa.pem"))), sgcl::string(slurp(testdata("ecdsa.key"))))};
+            c.identities = {net::tls::identity(sgcl::string(slurp(testdata("ecdsa.pem"))), sgcl::string(slurp(testdata("ecdsa.key"))).as_span())};
             c.alpn = {sgcl::string("h2"), sgcl::string("http/1.1")};
             l = *net::tls::listen("127.0.0.1:0", c);
         } else {
@@ -88,9 +80,11 @@ namespace {
         }
         const uint16_t port = l.local_endpoint().port();
         auto serving = async::spawn(s.async_serve(l));
-        std::string cmd = "perl -e 'alarm 600; exec @ARGV' '" + h2spec() + "' -o 2 -h 127.0.0.1 -p " + std::to_string(port) + (secure ? " -t -k" : "") + (std::getenv("H2SPEC_STRICT") ? " -S" : "") + " 2>&1";
+        const std::string cmd = "'" + h2spec() + "' -o 2 -h 127.0.0.1 -p " + std::to_string(port) + (secure ? " -t -k" : "") + (std::getenv("H2SPEC_STRICT") ? " -S" : "");
         Summary r;
-        r.report = run(cmd);
+        const sgcl_test::capped_run run = sgcl_test::run_capped(cmd, 600, {.merge_err = true});
+        r.report = run.out;
+        r.capped = run.capped;
         s.close();
         (void)serving.wait();
         std::smatch m;
@@ -101,6 +95,7 @@ namespace {
         }
         return r;
     }
+#endif
 }
 
 // By prior knowledge on a port shared with HTTP/1.1 (sketch-http2.md, 2):
@@ -109,20 +104,30 @@ namespace {
 // preface" is the one case that differs, by design; over TLS, where ALPN
 // said h2 and the machine reads the preface, it passes
 TEST(H2Spec_Tests, H2c) {
+#if defined(_WIN32)
+    GTEST_SKIP() << "the capped run of a reference program is POSIX-only (tests/common/capped_run.h)";
+#else
     if (h2spec().empty()) {
         GTEST_SKIP() << "no h2spec (H2SPEC or /opt/homebrew/bin/h2spec)";
     }
     auto r = spec(false);
+    ASSERT_FALSE(r.capped) << "a dropped query: h2spec past its cap of 600 s\n" << r.report;
     ASSERT_GT(r.tests, 0) << r.report;
     EXPECT_EQ(r.failed, 1) << r.report;
     EXPECT_NE(r.report.find("× 2: Sends invalid connection preface"), std::string::npos) << r.report;
+#endif
 }
 
 TEST(H2Spec_Tests, Tls) {
+#if defined(_WIN32)
+    GTEST_SKIP() << "the capped run of a reference program is POSIX-only (tests/common/capped_run.h)";
+#else
     if (h2spec().empty()) {
         GTEST_SKIP() << "no h2spec (H2SPEC or /opt/homebrew/bin/h2spec)";
     }
     auto r = spec(true);
+    ASSERT_FALSE(r.capped) << "a dropped query: h2spec past its cap of 600 s\n" << r.report;
     ASSERT_GT(r.tests, 0) << r.report;
     EXPECT_EQ(r.failed, 0) << r.report;
+#endif
 }

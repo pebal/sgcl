@@ -3,7 +3,7 @@
 # sgcl::txt::number_style
 
 ```cpp
-#include "sgcl/txt/number.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/number.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     enum class number_style : uint8_t {
@@ -38,8 +38,8 @@ percent, scientific, currency and accounting patterns and its compact forms) it 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

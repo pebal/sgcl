@@ -3,14 +3,14 @@
 # sgcl::txt::list
 
 ```cpp
-#include "sgcl/txt/stencil.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/stencil.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     class list : public value;
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 A list of [values](../value/README.md) written as data: `txt::list{1, 2, 3}`, `txt::list{91.5, "n/a", true}`. It is a `value`
 and adds nothing to it — no member, nothing virtual — so it is a value wherever one is wanted and the slicing that
@@ -34,8 +34,8 @@ elements in quotes, as C++23 writes a range.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

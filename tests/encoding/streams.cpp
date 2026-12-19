@@ -7,7 +7,7 @@
 // the dumper. The class of bug a stream always meets is the edge of a
 // block, so everything here is fed and read in pieces of 1, 2, 3 and 7
 // bytes as well as whole, and must come out as the whole-text codec says.
-#include "common.h"
+#include <tests/encoding/common.h>
 
 using namespace sgcl::encoding;
 
@@ -25,7 +25,7 @@ namespace {
         auto enc = make(out);
         for (size_t at = 0; at < in.size(); at += piece) {
             size_t k = std::min(piece, in.size() - at);
-            auto w = enc.write(slice<const byte>(in.data() + at, k));
+            auto w = enc.write(span<const byte>(in.data() + at, k));
             EXPECT_TRUE(w.has_value());
             EXPECT_EQ(value_of(w), k);   // a function with a result: no ASSERT here
         }
@@ -45,11 +45,11 @@ TEST(CodecStreams_Tests, EncodersWrittenInPieces) {
     for (size_t n : {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 29, 64, 100, 300, 10000, 30000}) {
         auto in = input(n);
         for (size_t piece : Pieces) {
-            EXPECT_EQ(encoded_in_pieces([](auto out) { return base64::standard.encoder_to(out); }, in, piece), base64::standard.encode(as_slice(in)).view()) << n << " by " << piece;
-            EXPECT_EQ(encoded_in_pieces([](auto out) { return base64::raw_url.encoder_to(out); }, in, piece), base64::raw_url.encode(as_slice(in)).view()) << n << " by " << piece;
-            EXPECT_EQ(encoded_in_pieces([](auto out) { return base32::standard.encoder_to(out); }, in, piece), base32::standard.encode(as_slice(in)).view()) << n << " by " << piece;
-            EXPECT_EQ(encoded_in_pieces([](auto out) { return base32::hex.without_padding().encoder_to(out); }, in, piece), base32::hex.without_padding().encode(as_slice(in)).view()) << n << " by " << piece;
-            EXPECT_EQ(encoded_in_pieces([](auto out) { return ascii85::encoder_to(out); }, in, piece), ascii85::encode(as_slice(in)).view()) << n << " by " << piece;
+            EXPECT_EQ(encoded_in_pieces([](auto out) { return base64::standard.encoder_to(out); }, in, piece), base64::standard.encode(as_span(in)).as_string_view()) << n << " by " << piece;
+            EXPECT_EQ(encoded_in_pieces([](auto out) { return base64::raw_url.encoder_to(out); }, in, piece), base64::raw_url.encode(as_span(in)).as_string_view()) << n << " by " << piece;
+            EXPECT_EQ(encoded_in_pieces([](auto out) { return base32::standard.encoder_to(out); }, in, piece), base32::standard.encode(as_span(in)).as_string_view()) << n << " by " << piece;
+            EXPECT_EQ(encoded_in_pieces([](auto out) { return base32::hex.without_padding().encoder_to(out); }, in, piece), base32::hex.without_padding().encode(as_span(in)).as_string_view()) << n << " by " << piece;
+            EXPECT_EQ(encoded_in_pieces([](auto out) { return ascii85::encoder_to(out); }, in, piece), ascii85::encode(as_span(in)).as_string_view()) << n << " by " << piece;
         }
     }
 }
@@ -58,11 +58,11 @@ TEST(CodecStreams_Tests, DecodersReadInPieces) {
     for (size_t n : {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 29, 64, 100, 300, 10000, 30000}) {
         auto in = input(n);
         auto want = std::string(view_of(in));
-        auto t64 = std::string(base64::standard.encode(as_slice(in)).view());
-        auto t64r = std::string(base64::raw_url.encode(as_slice(in)).view());
-        auto t32 = std::string(base32::standard.encode(as_slice(in)).view());
-        auto t32r = std::string(base32::hex.without_padding().encode(as_slice(in)).view());
-        auto t85 = std::string(ascii85::encode(as_slice(in)).view());
+        auto t64 = std::string(base64::standard.encode(as_span(in)).as_string_view());
+        auto t64r = std::string(base64::raw_url.encode(as_span(in)).as_string_view());
+        auto t32 = std::string(base32::standard.encode(as_span(in)).as_string_view());
+        auto t32r = std::string(base32::hex.without_padding().encode(as_span(in)).as_string_view());
+        auto t85 = std::string(ascii85::encode(as_span(in)).as_string_view());
         for (size_t piece : Pieces) {
             for (size_t buffer : Pieces) {
                 auto where = std::to_string(n) + " fed by " + std::to_string(piece) + " read by " + std::to_string(buffer);
@@ -80,7 +80,7 @@ TEST(CodecStreams_Tests, DecodersReadInPieces) {
 // cuts them, as MIME wraps its lines at 76
 TEST(CodecStreams_Tests, LenientDecoderAcrossLines) {
     auto in = input(1000);
-    auto text = std::string(base64::standard.encode(as_slice(in)).view());
+    auto text = std::string(base64::standard.encode(as_span(in)).as_string_view());
     std::string wrapped;
     for (size_t i = 0; i < text.size(); i += 76) {
         wrapped += text.substr(i, 76) + "\r\n";
@@ -116,7 +116,7 @@ TEST(CodecStreams_Tests, ErrorsOfAStreamAreTheErrorsOfTheText) {
                 std::vector<byte> buf(buffer);
                 expected<size_t, io::error> r;
                 do {
-                    r = dec.read(slice<byte>(buf.data(), buf.size()));
+                    r = dec.read(span<byte>(buf.data(), buf.size()));
                     if (r) {
                         got.append(reinterpret_cast<const char*>(buf.data()), *r);
                     }
@@ -134,7 +134,7 @@ TEST(CodecStreams_Tests, ErrorsOfAStreamAreTheErrorsOfTheText) {
                     EXPECT_EQ(got.substr(0, good->size()), view_of(bytes_of(*good))) << text;
                 }
                 // and the error stays
-                auto again = dec.read(slice<byte>(buf.data(), buf.size()));
+                auto again = dec.read(span<byte>(buf.data(), buf.size()));
                 EXPECT_FALSE(again.has_value());
             }
         }
@@ -180,12 +180,12 @@ TEST(CodecStreams_Tests, AFailureOfTheWriterUnderneathIsKept) {
     auto check = [](auto make, const char* what) {
         sgcl::tracked_ptr out = make_tracked<flaky>();
         auto enc = make(out);
-        ASSERT_TRUE(enc.write(as_slice(input(1))).has_value()) << what;   // carried
+        ASSERT_TRUE(enc.write(as_span(input(1))).has_value()) << what;   // carried
         out->fail_next = 1;
-        auto w = enc.write(as_slice(input(40)));
+        auto w = enc.write(as_span(input(40)));
         ASSERT_FALSE(w.has_value()) << what;
         EXPECT_EQ(w.error().path(), "flaky") << what;
-        auto again = enc.write(as_slice(input(40)));   // the writer works again; the encoder does not pretend
+        auto again = enc.write(as_span(input(40)));   // the writer works again; the encoder does not pretend
         ASSERT_FALSE(again.has_value()) << what;
         EXPECT_EQ(again.error().path(), "flaky") << what;
         auto c = enc.close();
@@ -240,11 +240,11 @@ TEST(CodecStreams_Tests, AsyncFailures) {
         }
         // a text that goes wrong, read in a task
         auto dec = base64::standard.decoder_from(make_tracked<dribble>("QUJDRA==QUJD", 3));
-        std::vector<byte> buf(2);
+        sgcl::vector<byte> buf(2);   // an async read keeps its buffer: a managed one
         std::string got;
         expected<size_t, io::error> r;
         for (;;) {
-            r = co_await dec.async_read(slice<byte>(buf.data(), buf.size()));
+            r = co_await dec.async_read(buf.as_slice());
             if (!r || *r == 0) {
                 break;
             }
@@ -253,14 +253,14 @@ TEST(CodecStreams_Tests, AsyncFailures) {
         if (r || got != "ABCD" || !dec.last_error() || dec.last_error()->offset() != 8) {
             co_return -6;
         }
-        if (co_await dec.async_read(slice<byte>(buf.data(), buf.size()))) {
+        if (co_await dec.async_read(buf.as_slice())) {
             co_return -7;
         }
         // the reader underneath failing
         auto broken_in = ascii85::decoder_from(make_tracked<failing>("87cUR"));
-        auto e = co_await broken_in.async_read(slice<byte>(buf.data(), buf.size()));
+        auto e = co_await broken_in.async_read(buf.as_slice());
         while (e && *e) {
-            e = co_await broken_in.async_read(slice<byte>(buf.data(), buf.size()));
+            e = co_await broken_in.async_read(buf.as_slice());
         }
         if (e || broken_in.last_error()->code() != encoding::errc::io) {
             co_return -8;
@@ -295,10 +295,10 @@ TEST(CodecStreams_Tests, DumperInPieces) {
             auto d = hex::dumper_to(out);
             for (size_t at = 0; at < in.size(); at += piece) {
                 size_t k = std::min(piece, in.size() - at);
-                ASSERT_TRUE(d.write(slice<const byte>(in.data() + at, k)).has_value());
+                ASSERT_TRUE(d.write(span<const byte>(in.data() + at, k)).has_value());
             }
             ASSERT_TRUE(d.close().has_value());
-            EXPECT_EQ(out->text, hex::dump(as_slice(in)).view()) << n << " by " << piece;
+            EXPECT_EQ(out->text, hex::dump(as_span(in)).as_string_view()) << n << " by " << piece;
         }
     }
 }
@@ -306,10 +306,11 @@ TEST(CodecStreams_Tests, DumperInPieces) {
 TEST(CodecStreams_Tests, AsyncForms) {
     auto t = sgcl::async::spawn([]() -> async::task<int> {
         auto in = input(5000);
+        const sgcl::vector<byte> held(in.begin(), in.end());   // an async write keeps its bytes: a managed copy
         sgcl::tracked_ptr out = make_tracked<sink>();
         auto enc = base64::standard.encoder_to(out);
         for (size_t at = 0; at < in.size(); at += 7) {
-            auto w = co_await enc.async_write(slice<const byte>(in.data() + at, std::min<size_t>(7, in.size() - at)));
+            auto w = co_await enc.async_write(held.as_slice(at, std::min<size_t>(7, in.size() - at)));
             if (!w) {
                 co_return -1;
             }
@@ -317,14 +318,14 @@ TEST(CodecStreams_Tests, AsyncForms) {
         if (!(enc.close())) {
             co_return -2;
         }
-        if (out->text != base64::standard.encode(as_slice(in)).view()) {
+        if (out->text != base64::standard.encode(as_span(in)).as_string_view()) {
             co_return -3;
         }
         auto dec = base64::standard.decoder_from(make_tracked<dribble>(out->text, 3));
         std::string got;
-        std::vector<byte> buf(5);
+        sgcl::vector<byte> buf(5);   // an async read keeps its buffer: a managed one
         for (;;) {
-            auto r = co_await dec.async_read(slice<byte>(buf.data(), buf.size()));
+            auto r = co_await dec.async_read(buf.as_slice());
             if (!r) {
                 co_return -4;
             }
@@ -338,13 +339,13 @@ TEST(CodecStreams_Tests, AsyncForms) {
         }
         sgcl::tracked_ptr dumped = make_tracked<sink>();
         auto d = hex::dumper_to(dumped);
-        co_await d.async_write(slice<const byte>(in.data(), 40));
+        co_await d.async_write(held.as_slice(0, 40));
         d.close();
-        if (dumped->text != hex::dump(slice<const byte>(in.data(), 40)).view()) {
+        if (dumped->text != hex::dump(span<const byte>(in.data(), 40)).as_string_view()) {
             co_return -6;
         }
         auto a85 = ascii85::encoder_to(dumped);
-        co_await a85.async_write(slice<const byte>(in.data(), 3));
+        co_await a85.async_write(held.as_slice(0, 3));
         a85.close();
         co_return 1;
     }());
@@ -357,13 +358,13 @@ TEST(CodecStreams_Tests, AsyncForms) {
 // runs keeps both
 TEST(CodecStreams_Tests, SurvivesACollection) {
     auto in = input(20000);
-    auto text = std::string(base64::standard.encode(as_slice(in)).view());
+    auto text = std::string(base64::standard.encode(as_span(in)).as_string_view());
     auto dec = base64::standard.decoder_from(make_tracked<dribble>(text, 1000));
     std::string got;
     std::vector<byte> buf(333);
     for (;;) {
         sgcl::collector::force_collect(true);
-        auto r = dec.read(slice<byte>(buf.data(), buf.size()));
+        auto r = dec.read(span<byte>(buf.data(), buf.size()));
         ASSERT_TRUE(r.has_value());
         if (*r == 0) {
             break;

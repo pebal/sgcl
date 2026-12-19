@@ -6,8 +6,9 @@
 size_type size() const noexcept;
 ```
 
-Returns the number of entries, the dead ones not yet swept included: the table's count, which a sweep brings down
-to the entries of the live objects.
+Returns the number of entries, the dead ones not yet erased included: the table's count, which the calls that
+change the map and a [sweep](sweep.md) bring down to the entries of the live objects as the keys of the dead ones
+come.
 
 ## Parameters
 
@@ -27,14 +28,15 @@ None.
 
 ## Notes
 
-The number is exact for the live objects right after a [sweep](sweep.md); between the sweeps it counts too the
-entries whose objects have gone since. The number of live entries is what a walk from [begin](begin.md) counts.
+The number is exact for the live objects right after a [sweep](sweep.md) that follows the cycles which swept the
+dead ones; it counts too the entries whose objects have gone since, and those of objects a cycle has not yet swept
+(an object made before a cycle began, and marked by it, waits for the next full cycle). The number of live entries is what a walk from [begin](begin.md) counts.
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

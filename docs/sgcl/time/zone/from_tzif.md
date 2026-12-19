@@ -3,7 +3,7 @@
 # sgcl::time::zone::from_tzif
 
 ```cpp
-static expected<zone, error> from_tzif(const slice<const byte>& data, const string& name) noexcept;
+static expected<zone, error> from_tzif(span<const byte> data, const string& name) noexcept;
 ```
 
 A zone from the bytes of a TZif file of any origin, versions 1 to 4 (RFC 9636, which replaced RFC 8536): a
@@ -17,9 +17,14 @@ year. A file of the `right/` kind, with leap seconds counted in its times, is re
 records checked and passed over, as Go and `std::chrono::sys_time` treat time.
 
 The zone lives while a zone or a datetime has it, and while it lives the same bytes under the same name give the
-same zone. Once nothing has it, it is gone, and its entry in the registry with it (swept by the threads that make
-zones, a pass spread over the insertions that made the dead entries): a server that makes a zone of every file a
-client sends keeps only the ones still in use.
+same zone, as long as no cycle has found it unreachable between. Once nothing has it, it is gone, and its entry in
+the registry with it (swept by the threads that make zones, a pass spread over the insertions that made the dead
+entries): a server that makes a zone of every file a client sends keeps only the ones still in use. A zone a cycle
+found unreachable may still be brought back in that cycle, by a `lock()` of a
+[weak_ptr](../../core/weak_ptr/README.md) to an object that holds it, after the registry let it go: it lives on, and
+the same bytes under the same name then give a new zone, unequal to it. The registry finds a zone by its name, the file's size and a digest
+of 128 bits of its bytes under keys secret to the process (SipHash), never by a copy of the bytes: a zone costs its
+transitions and types, not its file again.
 
 ## Parameters
 
@@ -46,8 +51,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/time.h"
+#include <sgcl/io.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 
@@ -58,7 +63,7 @@ int main() {
     println("{} {} {}", warsaw.name(), summer, warsaw.abbreviation_at(summer));
     println("{}", time::zone::from_tzif(bytes, "Warsaw").value() == warsaw);
 
-    auto cut = time::zone::from_tzif(slice<const byte>(bytes.data(), 30), "Warsaw");
+    auto cut = time::zone::from_tzif(span<const byte>(bytes.data(), 30), "Warsaw");
     println("{} (byte {})", cut.error().message(), cut.error().offset());
 }
 ```

@@ -5,10 +5,19 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "sgcl/sgcl.h"
-#include "tests/expected_access.h"
+// Only core and the program's own module (SGCL_TEST_MODULE_HEADER, set per
+// program in tests/CMakeLists.txt): a test of the collector does not parse
+// the whole platform. A test that uses another module includes it itself.
+#include <sgcl/core.h>
+#if defined(SGCL_TEST_MODULE_HEADER)
+#include SGCL_TEST_MODULE_HEADER
+#endif
+#include <tests/expected_access.h>
 
 #include <gtest/gtest.h>
+
+#include <atomic>
+#include <string>
 
 using namespace sgcl;
 
@@ -16,9 +25,31 @@ using namespace sgcl;
 // in the test's own frame keeps its target alive. Code that must not leave
 // such words behind runs in a frame of its own; collector::clear_stack() then
 // overwrites it before a count. A pointer kept across a count is hidden.
+// Every member access through a handle (p->next->value, get<T>(v)->x, a
+// comparison of two containers) leaves such words: UBSan's frames keep each
+// pointer its checks read in a slot of its own that nothing overwrites, so
+// a test that counts reads through its objects in a frame of its own too.
 template<class F>
 SGCL_NOINLINE void off_frame(F&& f) {
     f();
+}
+
+// Everything unreachable swept before a count: the dead stack below the
+// caller's frame cleared, then three full cycles, each waited for. Forced
+// inline, so that the clearing and the collections run from the caller's
+// own frame: clear_stack and force_collect zero only below the frame that
+// calls them, and a helper with a frame of its own lies on the dead frames
+// of the caller's earlier calls and keeps every word of theirs it never
+// writes, a stale pointer that holds its object through the collections
+// (under the thread sanitizer at -O0: TheOwnerIsKeptAlive of slice.cpp,
+// DESIGN 752; ImList_Tests.TrackedElements, DESIGN 1115).
+// rules_lint W3 lists a helper of the tests that settles in a frame of its
+// own for a caller that counts (DESIGN 1121).
+SGCL_ALWAYS_INLINE void settle_heap() {
+    collector::clear_stack();
+    for (int i = 0; i < 3; ++i) {
+        collector::force_collect(true);
+    }
 }
 
 inline uintptr_t hide(const void* p) noexcept {
@@ -85,11 +116,43 @@ namespace sgcl::detail {
         static bool of(const auto& tree) {
             return tree._check();
         }
+
+        // The tree's shape in preorder: key, colour (R/B), and the two
+        // subtrees in parentheses ("." for a missing child) when the node
+        // has any: "2B(1R,3R)". Small trees only (recursive)
+        static std::string shape(const auto& tree) {
+            if (!tree._header || !tree._root()) {
+                return "";
+            }
+            std::string out;
+            _shape(tree, tree._root(), out);
+            return out;
+        }
+
+        static void _shape(const auto& tree, sgcl::detail::RbNodeBase* n, std::string& out) {
+            if (!n) {
+                out += '.';
+                return;
+            }
+            out += std::to_string(tree._key(n));
+            out += n->red ? 'R' : 'B';
+            if (n->left || n->right) {
+                out += '(';
+                _shape(tree, n->left.get(), out);
+                out += ',';
+                _shape(tree, n->right.get(), out);
+                out += ')';
+            }
+        }
     };
 }
 
 inline bool tree_is_valid(const auto& tree) {
     return sgcl::detail::RbTreeCheck::of(tree);
+}
+
+inline std::string tree_shape(const auto& tree) {
+    return sgcl::detail::RbTreeCheck::shape(tree);
 }
 
 struct Bar {
@@ -175,21 +238,21 @@ struct Foo : Far, Bar, Faz {
 struct Int {
     Int() noexcept
     : _value(0) {
-        ++counter;
+        counter.fetch_add(1, std::memory_order_relaxed);
     }
 
     Int(int value) noexcept
     : _value(value) {
-        ++counter;
+        counter.fetch_add(1, std::memory_order_relaxed);
     }
 
     Int(const Int& other) noexcept
     : _value(other._value) {
-        ++counter;
+        counter.fetch_add(1, std::memory_order_relaxed);
     }
 
     ~Int() {
-        --counter;
+        counter.fetch_sub(1, std::memory_order_relaxed);
     }
 
     Int operator=(Int other) noexcept {
@@ -220,7 +283,11 @@ struct Int {
         return _value <=> value;
     }
 
-    inline static size_t counter = 0;
+    // The objects alive. Atomic: the collector's thread runs the destructors
+    // of the objects it reclaims while the test's threads make others (a
+    // plain counter raced, which the sanitizer's broad view of the collector
+    // hid); relaxed, a count. Read as a size_t by the tests (a seq_cst load).
+    inline static std::atomic<size_t> counter = 0;
 
 private:
     int _value;

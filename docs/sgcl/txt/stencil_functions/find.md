@@ -3,7 +3,7 @@
 # sgcl::txt::stencil_functions::find
 
 ```cpp
-const stencil_function* find(const string& name) const noexcept;
+const stencil_function* find(string_view name) const noexcept;
 ```
 
 The function of `name`, or null when the table has none of that name: the question [parse](../stencil/parse.md)
@@ -30,8 +30,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

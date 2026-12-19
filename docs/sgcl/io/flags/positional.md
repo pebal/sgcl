@@ -34,7 +34,7 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -44,9 +44,9 @@ int main() {
     io::flags f;
     f.add("v", verbose, "verbose");
     f.positional("files", files, "the files to serve");
-    (void)f.parse(vector<string>{"-v", "a.txt", "-b.txt", "c.txt"});
+    f.parse(vector<string>{"-v", "a.txt", "-b.txt", "c.txt"});
     println("{} {}", verbose, files);
-    (void)f.parse(vector<string>{"--", "-v"});
+    f.parse(vector<string>{"--", "-v"});
     println("{}", files);
 
     io::flags strict;

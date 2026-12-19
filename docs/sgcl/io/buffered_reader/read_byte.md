@@ -24,13 +24,14 @@ Constant; a read of the stream when the block is empty.
 
 ## Exceptions
 
-What the read of the stream underneath throws: a [file](../file/read.md)'s `std::system_error` when the reactor's
-thread cannot be started.
+- `std::logic_error` when the handle is empty (default-constructed).
+- What the read of the stream underneath throws: a [file](../file/read.md)'s
+  `std::system_error` when the reactor's thread cannot be started.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

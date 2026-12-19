@@ -3,13 +3,13 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-#include "tests/types.h"
-#include "tests/containers/boundary.h"
+#include <tests/types.h>
+#include <tests/containers/boundary.h>
 
-#include "sgcl/core/sorted_map.h"
-#include "sgcl/core/sorted_multimap.h"
-#include "sgcl/core/sorted_multiset.h"
-#include "sgcl/core/sorted_set.h"
+#include <sgcl/core/sorted_map.h>
+#include <sgcl/core/sorted_multimap.h>
+#include <sgcl/core/sorted_multiset.h>
+#include <sgcl/core/sorted_set.h>
 
 #include <algorithm>
 #include <climits>
@@ -683,7 +683,13 @@ TEST(SortedMultimap_Test, StressAgainstStdMultimap) {
             ASSERT_EQ(m.erase(k), oracle.erase(k));
         } else if (o < 8) {
             auto it = m.find(k);
-            auto oit = oracle.find(k);
+            // the oracle's find returns any element under the key (libc++ 23
+            // another one than libc++ 21); lower_bound is the first, which
+            // sgcl's find promises (sorted_multimap/find.md)
+            auto oit = oracle.lower_bound(k);
+            if (oit != oracle.end() && oit->first != k) {
+                oit = oracle.end();
+            }
             ASSERT_EQ(it == m.end(), oit == oracle.end());
             if (oit != oracle.end()) {
                 ASSERT_EQ(it->second, oit->second);
@@ -812,7 +818,7 @@ TEST(SortedContainers_Test, NodeHandleSwapEdges) {
     EXPECT_TRUE(a.empty());
     EXPECT_TRUE(b.empty());
 
-    auto before = Int::counter;
+    size_t before = Int::counter;
     {
         sgcl::sorted_map<int, Int> m = {{1, 10}, {2, 20}};
         Handle c = m.extract(1);

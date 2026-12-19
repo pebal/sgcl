@@ -22,13 +22,13 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/amqp.h"
+#include <sgcl/io.h>
+#include <sgcl/net/amqp.h>
 
 using namespace sgcl;
 
@@ -37,7 +37,7 @@ int main() {
     net::amqp::channel ch = c.open_channel().value();
     ch.declare_queue("q").value();
     net::amqp::consumer in = ch.consume("q").value();
-    println("{}", in.tag().view().starts_with("amq.ctag-"));
+    println("{}", in.tag().as_string_view().starts_with("amq.ctag-"));
 }
 ```
 

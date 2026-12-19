@@ -7,12 +7,14 @@
 // 3492 section 7.1, every one of them; and IdnaTestV2.txt of the UCD,
 // whole, which gives for every name what toUnicode and the two toASCII
 // operations must answer and whether they must report an error.
-#include "tests/types.h"
-#include "tests/txt/idna_tests.h"
-#include "sgcl/txt/idna.h"
-#include "sgcl/txt/identifier.h"   // the other implementation of NFKC_Casefold
+#include <tests/common/linearity.h>
+#include <tests/types.h>
+#include <tests/txt/idna_tests.h>
+#include <sgcl/txt/idna.h>
+#include <sgcl/txt/identifier.h>   // the other implementation of NFKC_Casefold
 
 #include <chrono>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -32,7 +34,7 @@ namespace {
     }
 
     std::string lowered(const string& s) {
-        std::string out(s.view());
+        std::string out(s.as_string_view());
         for (auto& c : out) {
             if (c >= 'A' && c <= 'Z') {
                 c = char(c + 32);
@@ -211,7 +213,7 @@ TEST(Punycode_Tests, Overflow) {
 // boundary at sixty-four and is held to its own round trip.
 TEST(Punycode_Tests, BothRoadsAgree) {
     for (size_t n = 1; n <= 200; ++n) {
-        sgcl::txt::detail::code_points points;   // what detail::encoded takes
+        sgcl::txt::detail::CodePoints points;   // what detail::encoded takes
         for (size_t k = 0; k < n; ++k) {
             // Polish, Greek and Han in turn, so the decoder meets code
             // points of one, two and three bytes and of every plane
@@ -233,9 +235,7 @@ TEST(Punycode_Tests, BothRoadsAgree) {
 // comes from whoever is asking. A label of forty thousand points cost
 // seventy milliseconds and four times that at every doubling. The body
 // below is RFC 3492's digit emission run backwards so that every number
-// decodes to an insertion at the front, which is the worst case; the
-// bound is generous on purpose — it is there to catch a return of the
-// old shape, not to measure this machine.
+// decodes to an insertion at the front, which is the worst case.
 TEST(Punycode_Tests, ALabelThatInsertsAtTheFrontIsNotQuadratic) {
     auto digit = [](uint32_t d) { return char(d < 26 ? 'a' + d : '0' + (d - 26)); };
     auto threshold = [](uint32_t k, uint32_t bias) -> uint32_t {
@@ -248,27 +248,29 @@ TEST(Punycode_Tests, ALabelThatInsertsAtTheFrontIsNotQuadratic) {
         while (delta > ((36 - 1) * 26) / 2) { delta /= 36 - 1; k += 36; }
         return k + uint32_t(((36 - 1 + 1) * delta) / (delta + 38));
     };
-    std::string body;
-    uint32_t bias = 72;
-    for (size_t r = 0, size = 0; r < 20000; ++r, ++size) {
-        uint64_t want = uint64_t(size + 1);
-        uint64_t q = want;
-        for (uint32_t k = 36; ; k += 36) {
-            uint32_t t = threshold(k, bias);
-            if (q < t) break;
-            body.push_back(digit(uint32_t(t + (q - t) % (36 - t))));
-            q = (q - t) / (36 - t);
+    auto label_of = [&](size_t n) {
+        std::string body;
+        uint32_t bias = 72;
+        for (size_t r = 0, size = 0; r < n; ++r, ++size) {
+            uint64_t want = uint64_t(size + 1);
+            uint64_t q = want;
+            for (uint32_t k = 36; ; k += 36) {
+                uint32_t t = threshold(k, bias);
+                if (q < t) break;
+                body.push_back(digit(uint32_t(t + (q - t) % (36 - t))));
+                q = (q - t) / (36 - t);
+            }
+            body.push_back(digit(uint32_t(q)));
+            bias = adapt(want, uint32_t(size + 1), size == 0);
         }
-        body.push_back(digit(uint32_t(q)));
-        bias = adapt(want, uint32_t(size + 1), size == 0);
-    }
-    sgcl::string label(body.data(), body.size());
-    auto started = std::chrono::steady_clock::now();
-    auto out = sgcl::txt::punycode::decode(label);
-    auto took = std::chrono::duration<double, std::milli>(
-        std::chrono::steady_clock::now() - started).count();
-    EXPECT_TRUE(out);
-    EXPECT_LT(took, 200.0) << "twenty thousand front insertions took " << took << " ms";
+        return sgcl::string(body.data(), body.size());
+    };
+    EXPECT_TRUE(sgcl::txt::punycode::decode(label_of(20000)));
+    // as growth in one run, not against the clock (RULES, tests
+    // under load): 4 times the insertions, about 4 times the time; 16 times
+    // the moves before
+    EXPECT_LINEAR(label_of, [](const sgcl::string& l) { return sgcl::txt::punycode::decode(l).has_value(); },
+                  linearity::Options{.n = 5000, .max_n = 20000, .repeats = 3});   // a longer label is refused
 }
 
 TEST(Idna_Tests, ConformanceIdnaTestV2) {
@@ -400,7 +402,7 @@ TEST(Idna_Tests, Names) {
 // against the module's other implementation of the same idea, over every
 // code point the standard maps, so that the two cannot drift apart.
 TEST(Idna_Tests, TheMappingIsNfkcCasefold) {
-    txt::detail::code_points out, taken, folded;
+    txt::detail::CodePoints out, taken, folded;
     std::vector<char32_t> differ;
     size_t mapped = 0;
     char buf[utf8::max_width];
@@ -409,8 +411,8 @@ TEST(Idna_Tests, TheMappingIsNfkcCasefold) {
             continue;
         }
         auto status = txt::detail::idna_status_of(c);
-        if (status != txt::detail::idna_status::mapped
-            && status != txt::detail::idna_status::deviation) {
+        if (status != txt::detail::IdnaStatus::mapped
+            && status != txt::detail::IdnaStatus::deviation) {
             continue;
         }
         ++mapped;
@@ -433,7 +435,7 @@ TEST(Idna_Tests, TheMappingIsNfkcCasefold) {
     // above it
     for (char32_t c = 0; c < 0x80; ++c) {
         bool capital = c >= U'A' && c <= U'Z';
-        EXPECT_EQ(txt::detail::idna_status_of(c) == txt::detail::idna_status::mapped, capital)
+        EXPECT_EQ(txt::detail::idna_status_of(c) == txt::detail::IdnaStatus::mapped, capital)
             << "U+" << std::hex << uint32_t(c);
     }
     EXPECT_EQ(value_of(txt::idna::to_ascii(string("WWW.EXAMPLE.COM"))), string("www.example.com"));
@@ -620,7 +622,7 @@ TEST(Idna_Tests, TheEdges) {
             EXPECT_EQ(made.reason.label, 0u);
             break;
         }
-        EXPECT_TRUE(bool(made)) << made.text.view();
+        EXPECT_TRUE(bool(made)) << made.text.as_string_view();
         last_good = made.text.size();
     }
     EXPECT_GE(last_good, 58u);
@@ -637,11 +639,175 @@ TEST(Idna_Tests, TheEdges) {
     // bool is the absence of one
     for (auto e : {none, disallowed, not_normalized, hyphen, label_prefix, label_separator, leading_combining,
                    joiner, bidi, std3, punycode, empty_label, label_too_long, name_too_long}) {
-        txt::idna::failure f{e};
+        txt::idna::failure f{.rule = e};
         EXPECT_FALSE(f.message().empty()) << int(e);
         EXPECT_EQ(bool(txt::idna::outcome{string(), f}), e == none);
     }
     EXPECT_EQ(txt::idna::failure{}.message(), string("no error"));
     static_assert(txt::idna::options::standard().check_hyphens && !txt::idna::options::whatwg().check_hyphens);
     static_assert(!txt::idna::options::whatwg().verify_dns_length);
+}
+
+//------------------------------------------------------------------------------
+// The audit of 2026-10-09, txt-unicode 9 (and 1 through IDNA): the encoder
+// made a pass over the label for every distinct code point in it, and
+// to_ascii encoded a label of any length before it asked about the 63
+// bytes. A long label is now encoded in O(L log L), and to_ascii refuses a
+// label past 1024 code points, any of them above ASCII, before encoding it;
+// one past 59 is refused after it is encoded, as UTS #46 writes its text.
+//------------------------------------------------------------------------------
+namespace {
+    std::string utf8_points(const std::vector<char32_t>& points) {
+        std::string out;
+        char buf[utf8::max_width];
+        for (char32_t c : points) {
+            out.append(buf, utf8::encode(c, buf));
+        }
+        return out;
+    }
+
+    // n ideographs, distinct for the first 20 000: letters IDNA lets through
+    string han_label(size_t n) {
+        std::vector<char32_t> points;
+        for (size_t k = 0; k < n; ++k) {
+            points.push_back(char32_t(0x4E00 + k % 20000));
+        }
+        std::string text = utf8_points(points);
+        return string(text.data(), text.size());
+    }
+
+    // n distinct code points above ASCII, every one a scalar value
+    string distinct_label(size_t n) {
+        std::vector<char32_t> points;
+        for (size_t k = 0; k < n; ++k) {
+            char32_t c = char32_t(0x00C0 + k);
+            if (c >= 0xD800) {
+                c += 0x800;                // past the surrogates
+            }
+            points.push_back(c);
+        }
+        std::string text = utf8_points(points);
+        return string(text.data(), text.size());
+    }
+}
+
+// Python's codec (RFC 3492 as written) on labels past the 64 code points
+// where the encoder takes the counted road: a cycle of five with repeats,
+// 300 distinct ideographs, and a basic-heavy label with one letter thrice
+TEST(Punycode_Tests, LongLabelsAsTheRfcEncodesThem) {
+    std::vector<char32_t> cycle;
+    const char32_t five[] = {U'\u017c', U'\u03b1', U'\u4e2d', U'a', U'\U0001f600'};
+    for (size_t k = 0; k < 120; ++k) {
+        cycle.push_back(five[k % 5]);
+    }
+    std::vector<char32_t> han;
+    for (size_t k = 0; k < 300; ++k) {
+        han.push_back(char32_t(0x4E00 + 7 * k));
+    }
+    std::vector<char32_t> basic(100, U'a');
+    basic.push_back(U'\u00fc');
+    basic.insert(basic.end(), 50, U'b');
+    basic.push_back(U'\u00fc');
+    basic.insert(basic.end(), {U'c', U'-', U'd', U'\u00fc'});
+    struct Case {
+        std::vector<char32_t> points;
+        const char* punycode;
+    };
+    const Case cases[] = {
+        {cycle, "aaaaaaaaaaaaaaaaaaaaaaaa-9efbbbbbbbbbbbbbbbbbbbbbbb357ycacccccccccccccccccccccc90030ldadddddddddddddddddddddd624536heaeeeeeeeeeeeeeeeeeeeeee"},
+        {han, "4gqov2a9a4bxc2c5ctdxd4d8dseze2e9eqfxfzf6f8frgygzg6gohvhvh2h9hqipiwi3ijjqjxjvj2j9jokvk2k9k6kklrlyl5ljmqmxm4mzm6mjnqnxn4nhooovo2o9omptplpspzp6piqpqwq3qfrmrtr0r7rjsqsxs4sgtnt7sitptwt3teulusuzu6uhvovvv2v9vkwrwyw5wgxnxux1x8xjyqyxy4yfzmztz0z7zpzwz3zd0ak0ar0ay0a50af1am1at1ah0ao0av0a20a90ah1ao1av1a21a91ah2ao2av2a22a92ah3ao3av3a23a93ah4ao4av4a24a94ah5ao5av5a25a95ah6ao6av6a26a96ah7ao7av7a27a97ah8ao8av8a28a98ah9ao9av9a29a99ahzbozbvzb2zb9zbh0bo0bv0b20b90bh0bo0bv0b20b90bh1bo1bv1b21b91bh2bo2bv2b22b92bh3bo3bv3b23b93bh4bo4bv4b24b94bh5bo5bv5b25b95bh5bo5bv5b25b95bh6bo6bv6b26b96bh7bo7bv7b27b97bh8bo8bv8b28b98bh9bo9bv9b29b99bhxcoxcvxc2xc9xchwcowcvwc2wc9wchxcoxcvxc2xc9xchycoycvyc2yc9ychzcozcvzc2zc9zch0co0cv0c20c90ch1co1cv1c21c91ch0co0cv0c20c90ch1co1cv1c21c91ch2co2cv2c22c92ch3co3cv3c23c93c"},
+        {basic, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbc-d-qxpwcd"},
+    };
+    for (const auto& c : cases) {
+        std::string text = utf8_points(c.points);
+        auto encoded = txt::punycode::encode(string(text.data(), text.size()));
+        ASSERT_TRUE(encoded.has_value());
+        EXPECT_EQ(std::string(encoded->as_string_view()), std::string(c.punycode));
+        auto back = txt::punycode::decode(*encoded);
+        ASSERT_TRUE(back.has_value());
+        EXPECT_EQ(std::string(back->as_string_view()), text);
+    }
+    // random labels of every length around the road's bound and past it,
+    // through the decoder, which is the other implementation
+    std::mt19937 random(9);
+    const char32_t pool[] = {U'a', U'z', U'-', U'0', U'\u00e9', U'\u0105', U'\u4e2d', U'\u4e00',
+                             U'\U0001f600', U'\U0010fffd', U'\u0080', U'\uffff'};
+    for (size_t n = 60; n <= 140; ++n) {
+        std::vector<char32_t> points;
+        for (size_t k = 0; k < n; ++k) {
+            points.push_back(pool[random() % std::size(pool)]);
+        }
+        std::string text = utf8_points(points);
+        auto encoded = txt::punycode::encode(string(text.data(), text.size()));
+        ASSERT_TRUE(encoded.has_value()) << n;
+        auto back = txt::punycode::decode(*encoded);
+        ASSERT_TRUE(back.has_value()) << n;
+        EXPECT_EQ(std::string(back->as_string_view()), text) << n;
+    }
+}
+
+TEST(Punycode_Tests, ALabelOfManyDistinctCodePointsEncodesInLinearTime) {
+    EXPECT_LINEAR([](size_t n) { return distinct_label(n); },
+                  [](const string& s) { return txt::punycode::encode(s); },
+                  linearity::Options{.n = 500, .max_n = size_t(1) << 18});
+}
+
+TEST(Idna_Tests, ALongLabelIsRefusedBeforeItIsEncoded) {
+    using txt::idna::error;
+    // 59 code points above ASCII may still fit (they do not here: each is
+    // more than a byte of punycode), 60 cannot: refused either way
+    auto sixty = txt::idna::ascii_form(han_label(60));
+    EXPECT_EQ(sixty.reason.rule, error::label_too_long);
+    // every code point of the label counts once one is above ASCII: 59
+    // letters and an ideograph are 60
+    auto mixed = txt::idna::ascii_form(string(std::string(59, 'a') + utf8_points({0x4E00})));
+    EXPECT_EQ(mixed.reason.rule, error::label_too_long);
+    // up to 1024 code points a refused label is encoded first, and stands
+    // in the text as xn--, as UTS #46 writes it (IdnaTestV2 lines 339, 340)
+    EXPECT_EQ(std::string(mixed.text.as_string_view()).substr(0, 4 + 59), "xn--" + std::string(59, 'a'));
+    // 100 000 distinct code points: refused at once, under the default
+    // options and under whatwg()'s ceiling of 1024
+    string huge = han_label(100000);
+    auto strict = txt::idna::to_ascii(huge);
+    auto loose = txt::idna::to_ascii(huge, txt::idna::options::whatwg());
+    ASSERT_FALSE(strict.has_value());
+    EXPECT_EQ(strict.error().rule, error::label_too_long);
+    ASSERT_FALSE(loose.has_value());
+    EXPECT_EQ(loose.error().rule, error::label_too_long);
+    // "at once" as growth, not against the clock (RULES, tests under
+    // load): 4 times the points, about 4 times the time (the label read
+    // once); the old encoder was quadratic, 8·10⁹ steps at 100 000, 16 times
+    EXPECT_LINEAR([](size_t n) { return han_label(n); },
+                  [](const string& h) {
+                      return txt::idna::to_ascii(h).has_value() || txt::idna::to_ascii(h, txt::idna::options::whatwg()).has_value();
+                  },
+                  linearity::Options{.n = 6250, .max_n = 100000, .repeats = 3});
+    // under whatwg() a label up to the ceiling is encoded as before
+    auto under = txt::idna::to_ascii(han_label(1024), txt::idna::options::whatwg());
+    EXPECT_TRUE(under.has_value());
+    auto over = txt::idna::to_ascii(han_label(1025), txt::idna::options::whatwg());
+    ASSERT_FALSE(over.has_value());
+    EXPECT_EQ(over.error().rule, error::label_too_long);
+    // and the label refused past the ceiling stands in the outcome's text
+    // as it was mapped
+    auto made = txt::idna::ascii_form(string("ok.") + han_label(70));
+    EXPECT_EQ(std::string(made.text.as_string_view()).substr(0, 7), "ok.xn--");
+    auto past = txt::idna::ascii_form(string("ok.") + han_label(1025));
+    EXPECT_EQ(past.reason.rule, error::label_too_long);
+    EXPECT_EQ(std::string(past.text.as_string_view()), "ok." + std::string(han_label(1025).as_string_view()));
+    EXPECT_EQ(made.reason.rule, error::label_too_long);
+    EXPECT_EQ(made.reason.label, 1u);
+}
+
+// The label of a host name taken out of a URL: a base letter and a long run
+// of marks out of order, normalized on the way in (txt-unicode 1)
+TEST(Idna_Tests, ALongRunOfMarksInALabelIsLinear) {
+    EXPECT_LINEAR([](size_t n) {
+                      std::vector<char32_t> points{U'a'};
+                      points.insert(points.end(), n, char32_t(0x0301));
+                      points.insert(points.end(), n, char32_t(0x0316));
+                      std::string text = utf8_points(points);
+                      return string(text.data(), text.size());
+                  },
+                  [](const string& s) { return txt::idna::to_ascii(s); });
 }

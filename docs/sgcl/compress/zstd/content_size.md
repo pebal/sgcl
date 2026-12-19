@@ -3,7 +3,7 @@
 # sgcl::compress::zstd::content_size
 
 ```cpp
-static optional<uint64_t> content_size(const slice<const byte>& data) noexcept;
+static optional<uint64_t> content_size(span<const byte> data) noexcept;
 ```
 
 Returns the size of the content the first frame of `data` holds, as its header gives it, without decoding anything:
@@ -33,8 +33,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -45,7 +45,7 @@ int main() {
     io::buffer sink;
     compress::zstd::writer w(sink);
     w.write("streamed");
-    (void)w.close();
+    if (auto done = w.close(); !done) println("{}", done.error().message());
     println("{}", compress::zstd::content_size(sink.data()).has_value());
 }
 ```

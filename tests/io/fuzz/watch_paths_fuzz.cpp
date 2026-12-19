@@ -17,7 +17,8 @@
 // files); this is the part the library computes. Built with libFuzzer
 // (tests/fuzz/run.sh tests/io/fuzz/watch_paths_fuzz.cpp) or replayed by the
 // library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/io/watch.h"
+#include <sgcl/io/watch.h>
+#include <src/io/watch.h>
 
 #include <cstdint>
 #include <string>
@@ -35,7 +36,7 @@ namespace {
 }
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
-    if (size < 1 || size > 4096) {
+    if (size < 1 || size > (size_t(1) << 20)) {   // inputs up to 1 MiB (DESIGN 566 point 3: SGCL_FUZZ_MAX_LEN reaches them)
         return 0;
     }
     const uint8_t flags = data[0];

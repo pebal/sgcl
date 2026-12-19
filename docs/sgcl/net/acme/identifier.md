@@ -3,7 +3,7 @@
 # sgcl::net::acme::identifier
 
 ```cpp
-#include "sgcl/net/acme/types.h"   // or "sgcl/net/acme.h"
+#include <sgcl/net/acme/types.h>   // or <sgcl/net/acme.h>
 
 namespace sgcl::net::acme {
     struct identifier {
@@ -15,7 +15,7 @@ namespace sgcl::net::acme {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 What a certificate is asked for: a DNS name (RFC 8555 §9.7.7), a wildcard among them, or an IP address (RFC 8738).
 The client makes one of each name it is given ([new_order](client/new_order.md)); equal when both fields are.
@@ -30,8 +30,8 @@ The client makes one of each name it is given ([new_order](client/new_order.md))
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/acme.h"
+#include <sgcl/io.h>
+#include <sgcl/net/acme.h>
 
 using namespace sgcl;
 

@@ -3,8 +3,8 @@
 # sgcl::crypto::pbkdf2\<H\>::derive_to
 
 ```cpp
-static void derive_to(const slice<byte>& out, const slice<const byte>& password,
-                      const slice<const byte>& salt, uint32_t iterations);
+static void derive_to(span<byte> out, span<const byte> password,
+                      span<const byte> salt, uint32_t iterations);
 ```
 
 [derive](derive.md) into a buffer of the caller's: `out.size()` bytes derived from `password` and `salt` in
@@ -20,7 +20,7 @@ is written, so `out` may lie over it.
 | Parameter | Description |
 |---|---|
 | `out` | the buffer to fill, at most 2^32 − 1 blocks of `H::digest_size` |
-| `password` | the password, bytes or text |
+| `password` | the password's bytes: a `secret_bytes`, or a `secret_text` through `as_span()` |
 | `salt` | the salt, random and stored beside the result |
 | `iterations` | the rounds per block, at least 1: the work factor |
 
@@ -40,20 +40,18 @@ size, or when `out` overlaps `salt`; nothing is written.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
-
-#include <string_view>
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     // RFC 6070, HMAC-SHA-1: a password and a salt with a NUL inside
-    std::string_view password("pass\0word", 9);
-    std::string_view salt("sa\0lt", 5);
+    const crypto::secret_text password(string_view("pass\0word", 9));
+    const string salt(string_view("sa\0lt", 5));
     byte key[16];
-    crypto::pbkdf2<crypto::sha1>::derive_to(key, password, salt, 4096);
+    crypto::pbkdf2<crypto::sha1>::derive_to(key, password.as_span(), salt.as_span(), 4096);
     println(encoding::hex::encode(key));
     crypto::secure_zero(key);
 }

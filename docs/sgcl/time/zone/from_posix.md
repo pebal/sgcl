@@ -11,9 +11,12 @@ The string is POSIX's, with the two extensions of RFC 9636: hours of a change fr
 saving time all year (`"EST5EDT,0/0,J365/25"`). A name of daylight saving time with no rule after it takes
 tzcode's default, the rule of the United States since 2007.
 
-The zone lives while a zone or a datetime has it, and while it lives the same string gives the same zone. Once
-nothing has it, it is gone, and its entry in the registry with it: a server that makes a zone of every string a
-client sends keeps only the ones still in use.
+The zone lives while a zone or a datetime has it, and while it lives the same string gives the same zone, as long as
+no cycle has found it unreachable between. Once nothing has it, it is gone, and its entry in the registry with it: a
+server that makes a zone of every string a client sends keeps only the ones still in use. A zone a cycle found
+unreachable may still be brought back in that cycle, by a `lock()` of a
+[weak_ptr](../../core/weak_ptr/README.md) to an object that holds it, after the registry let it go: it lives on, and
+the same string then gives a new zone, unequal to it.
 
 ## Parameters
 
@@ -46,8 +49,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/time.h"
+#include <sgcl/io.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 

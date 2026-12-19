@@ -3,8 +3,8 @@
 # sgcl::net::sftp::file::close, async_close
 
 ```cpp
-expected<void, io::error> close() const;                                // (1)
-async::task<expected<void, io::error>> async_close() const noexcept;    // (2)
+expected<void, io::error> close() const;                       // (1)
+async::task<expected<void, io::error>> async_close() const;    // (2)
 ```
 
 Lets go of the server's handle (`CLOSE`): no operation starts after it, and they end with
@@ -28,28 +28,31 @@ One round trip.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task
+  is made.
 - (1) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- (2) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/sftp.h"
-#include "sgcl/net/ssh.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/sftp.h>
+#include <sgcl/net/ssh.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::mkdir_all("files");  // the directory the server serves
+    io::mkdir_all("files");  // the directory the server serves
     net::ssh::server srv;
     srv.host_keys = {net::ssh::private_key::generate()};
-    srv.check_password = [](const string& user, const string& password) { return password == "secret"; };
+    srv.check_password = [](const string& user, string_view password) {
+        return password == "secret";
+    };
     srv.handle([](net::ssh::server_session s) {
         if (s.subsystem() == "sftp") {
-            (void)net::sftp::serve(s, "files");
+            net::sftp::serve(s, "files");
         }
     });
     net::listener l = net::tcp::listen("127.0.0.1:0");
@@ -61,7 +64,7 @@ int main() {
     o.insecure_ignore_host_key = true;  // the server's key was made just now
     net::sftp::client fs = net::sftp::client::connect(l.local_endpoint().to_string(), o);
     net::sftp::file f = fs.create("/once.txt");
-    f.close();
+    if (auto done = f.close(); !done) println("{}", done.error().message());
     println("{} {}", f.is_closed(), f.write("late").error().code() == io::errc::closed);
     srv.close();
 }

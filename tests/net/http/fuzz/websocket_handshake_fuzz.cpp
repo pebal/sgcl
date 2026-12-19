@@ -18,7 +18,9 @@
 //     server's choice is never an offer asking it for less than 15 bits.
 // Built with libFuzzer (tests/fuzz/run.sh tests/net/http/fuzz/websocket_handshake_fuzz.cpp)
 // or replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/net/http/http.h"
+#include <sgcl/net/http/http.h>
+#include <src/net/http/detail/websocket.h>
+#include <src/net/http/detail/parser.h>
 
 #include <cstdint>
 #include <string>
@@ -78,7 +80,7 @@ namespace {
         if (check_request_head(head, line, h, framing)) {
             return;
         }
-        std::string_view method = head.view().substr(line.method_at, line.method_size);
+        std::string_view method = head.as_string_view().substr(line.method_at, line.method_size);
         const char* why = "";
         int status = check_ws_request(method, line.minor, h, why);
         if (status) {

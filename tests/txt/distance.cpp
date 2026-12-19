@@ -7,12 +7,19 @@
 // tests/txt/distance_vectors.h (tools/distance_vectors.py) measured by the
 // tables of the definitions; then the published examples, the cutoff, the
 // units, the metric properties and the boundaries.
-#include "tests/types.h"
-#include "tests/txt/distance_vectors.h"
+#include <tests/types.h>
+#include <tests/txt/distance_vectors.h>
 
+#if !defined(_WIN32)
+#include <sys/resource.h>
+#endif
+
+#include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <random>
 #include <string>
+#include <vector>
 
 namespace {
     string s(const char* t) {
@@ -153,4 +160,159 @@ TEST(Distance_Tests, Long) {
     std::string c = random_text(g, 5000, "ab");
     EXPECT_EQ(txt::levenshtein(string(c.c_str()), s("")), 5000u);
     EXPECT_EQ(txt::levenshtein(string(c.c_str()), string(c.c_str())), 0u);
+}
+
+//------------------------------------------------------------------------------
+// The audit of 2026-10-09, txt-unicode 8: of code points the masks of the
+// pattern were a row for every slot of a hash table, (2m)·⌈m/64⌉ words —
+// 820 MB zero-filled for two Polish texts of 50 000 code points. Rows go
+// to the most frequent units within a budget now, the rest laid into a row
+// when the text asks for them.
+//------------------------------------------------------------------------------
+namespace {
+    // the most memory the process has held, in bytes (macOS counts bytes,
+    // Linux kilobytes)
+    size_t peak_bytes() {
+#if defined(_WIN32)
+        return 0;                      // not asked on Windows: the test is skipped there
+#else
+        rusage u{};
+        getrusage(RUSAGE_SELF, &u);
+#if defined(__APPLE__)
+        return size_t(u.ru_maxrss);
+#else
+        return size_t(u.ru_maxrss) * 1024;
+#endif
+#endif
+    }
+
+    std::vector<char32_t> random_points(std::mt19937& g, size_t n, size_t distinct) {
+        std::vector<char32_t> out;
+        for (size_t i = 0; i < n; ++i) {
+            out.push_back(char32_t(0x4E00 + g() % distinct));
+        }
+        return out;
+    }
+
+    string text_of(const std::vector<char32_t>& points) {
+        std::string out;
+        char buf[utf8::max_width];
+        for (char32_t c : points) {
+            out.append(buf, utf8::encode(c, buf));
+        }
+        return string(out.data(), out.size());
+    }
+
+    // the three measures by their tables, two rows each
+    size_t levenshtein_rows(const std::vector<char32_t>& a, const std::vector<char32_t>& b) {
+        std::vector<size_t> prev(b.size() + 1), row(b.size() + 1);
+        for (size_t j = 0; j <= b.size(); ++j) {
+            prev[j] = j;
+        }
+        for (size_t i = 1; i <= a.size(); ++i) {
+            row[0] = i;
+            for (size_t j = 1; j <= b.size(); ++j) {
+                row[j] = std::min({prev[j] + 1, row[j - 1] + 1, prev[j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1)});
+            }
+            std::swap(prev, row);
+        }
+        return prev[b.size()];
+    }
+
+    size_t osa_rows(const std::vector<char32_t>& a, const std::vector<char32_t>& b) {
+        std::vector<size_t> before(b.size() + 1), prev(b.size() + 1), row(b.size() + 1);
+        for (size_t j = 0; j <= b.size(); ++j) {
+            prev[j] = j;
+        }
+        for (size_t i = 1; i <= a.size(); ++i) {
+            row[0] = i;
+            for (size_t j = 1; j <= b.size(); ++j) {
+                row[j] = std::min({prev[j] + 1, row[j - 1] + 1, prev[j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1)});
+                if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1]) {
+                    row[j] = std::min(row[j], before[j - 2] + 1);
+                }
+            }
+            std::swap(before, prev);
+            std::swap(prev, row);
+        }
+        return prev[b.size()];
+    }
+
+    size_t lcs_rows(const std::vector<char32_t>& a, const std::vector<char32_t>& b) {
+        std::vector<size_t> prev(b.size() + 1, 0), row(b.size() + 1, 0);
+        for (size_t i = 1; i <= a.size(); ++i) {
+            for (size_t j = 1; j <= b.size(); ++j) {
+                row[j] = a[i - 1] == b[j - 1] ? prev[j - 1] + 1 : std::max(prev[j], row[j - 1]);
+            }
+            std::swap(prev, row);
+        }
+        return prev[b.size()];
+    }
+}
+
+namespace {
+    // 50 000 code points of Polish each, and how far the peak of the process
+    // grows while their distance is asked: 0 when it stays within 64 MB
+    // (a row a slot was 820 MB), 1 when it does not, 2 for no distance
+    int polish_distance_within_bound() {
+        const char* letters[] = {"a", "\u0105", "c", "\u0107", "e", "\u0119", "l", "\u0142", "n", "\u0144", "o",
+                                 "\u00f3", "s", "\u015b", "z", "\u017a", "\u017c", " "};
+        std::mt19937 g(50000);
+        std::string one, two;
+        for (int i = 0; i < 50000; ++i) {
+            one += letters[g() % std::size(letters)];
+            two += letters[g() % std::size(letters)];
+        }
+        size_t before = peak_bytes();
+        size_t d = txt::levenshtein(string(one.data(), one.size()), string(two.data(), two.size()));
+        size_t grown = peak_bytes() - before;
+        if (d == 0) {
+            return 2;
+        }
+        return grown < (size_t(64) << 20) ? 0 : 1;
+    }
+}
+
+TEST(Distance_Tests, TwoLongTextsOfCodePointsInBoundedMemory) {
+#if defined(SGCL_ASAN) || defined(SGCL_TSAN)
+    GTEST_SKIP() << "a sanitizer's shadow memory counts in the resident memory measured";
+#endif
+#if defined(_WIN32)
+    GTEST_SKIP() << "the peak of the process is read by getrusage";
+#else
+    // in a process of its own (the program run again for this test alone):
+    // the peak of this one is that of every test before it, and an earlier
+    // test that peaked higher hid any growth (the review of 2026-10-11)
+    GTEST_FLAG_SET(death_test_style, "threadsafe");   // a forked child may not allocate managed memory (os.h)
+    EXPECT_EXIT(std::exit(polish_distance_within_bound()), ::testing::ExitedWithCode(0), "");
+#endif
+}
+
+// The rows within the budget and the units laid when asked answer as the
+// tables do: a pattern of more distinct units than the budget holds rows
+// for (6000 code points, 3000 distinct: 1394 rows), the transpositions of
+// OSA reading the row of the column before while the next one is laid
+TEST(Distance_Tests, TheLaidRowsAnswerAsTheTables) {
+    std::mt19937 g(6000);
+    for (size_t distinct : {3000u, 60u}) {
+        auto a = random_points(g, 6000, distinct);
+        auto b = a;
+        // edits enough to keep the distance well inside the text
+        for (int k = 0; k < 400; ++k) {
+            size_t at = g() % b.size();
+            switch (g() % 4) {
+                case 0: b[at] = char32_t(0x4E00 + g() % distinct); break;
+                case 1: b.erase(b.begin() + ptrdiff_t(at)); break;
+                case 2: b.insert(b.begin() + ptrdiff_t(at), char32_t(0x4E00 + g() % distinct)); break;
+                default:
+                    if (at + 1 < b.size()) {
+                        std::swap(b[at], b[at + 1]);
+                    }
+            }
+        }
+        string ta = text_of(a), tb = text_of(b);
+        EXPECT_EQ(txt::levenshtein(ta, tb), levenshtein_rows(a, b)) << distinct;
+        EXPECT_EQ(txt::osa_distance(ta, tb), osa_rows(a, b)) << distinct;
+        EXPECT_EQ(txt::lcs_length(ta, tb), lcs_rows(a, b)) << distinct;
+    }
 }

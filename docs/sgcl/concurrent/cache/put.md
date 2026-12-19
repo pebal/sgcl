@@ -24,6 +24,12 @@ the entry that won. A replacement puts the value in a box of its own that the en
 is no moment of absence, and a `get` in flight reads the old value whole. Either way the entry is stamped with the
 tick of the `put`, newer than every use before it, and its time to live runs from now.
 
+With a weight function in the [options](../cache-options.md), a value heavier than the whole capacity is not put: the
+entry under `key`, if there is one, is erased and its weight given back, so that a `get` does not find a value older
+than the one put, and nothing else changes: no other entry is evicted and the clock does not advance. Put, it would
+be the newest entry, the last the evictions reach, and they would empty the cache before it went. A value of exactly
+the capacity is put, and evicts every other entry.
+
 ## Parameters
 
 | Parameter | Description |
@@ -38,7 +44,8 @@ None.
 ## Complexity
 
 Constant on average for the insertion or the replacement. An insertion past the capacity adds the eviction: a walk
-of `sample` entries on from the stripe's cursor and an erasure, for each entry over.
+of `sample` entries on from the stripe's cursor and an erasure, for each entry over. A value heavier than the
+capacity: the weight function's call, one comparison and the erasure of the key's entry, constant on average.
 
 ## Exceptions
 
@@ -50,8 +57,12 @@ If an exception is thrown, the entry is not linked and no box is stored: the cac
 
 ## Notes
 
-Lock-free: the map's `try_emplace`, linearizable at the compare-exchange that links the node, or a store of the box
-into an entry already there; then the eviction, the map's lock-free erasures. A `put` that replaces the value of an
+Without a weight function, lock-free: the map's `try_emplace`, linearizable at the compare-exchange that links the
+node, or a store of the box into an entry already there; then the eviction, the map's lock-free erasures. With one,
+not lock-free: the replacement of a key's value takes that entry's lock, each eviction's erasure takes the evicted
+entry's lock, and a `put` that finds no room in the weights' total (past 2^63, above any capacity) evicts an entry or
+pauses until the `put`s that counted before it link their entries, a wait one thread alone never meets
+([Rules](README.md#rules)). A `put` that replaces the value of an
 entry another thread is erasing at that moment puts it again, as a new entry: a `put` is never lost under an
 erasure. Two shared words are written by every `put`, the tick and, for a new entry, the count, each on a cache
 line of its own.
@@ -59,9 +70,9 @@ line of its own.
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

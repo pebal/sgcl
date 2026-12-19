@@ -29,7 +29,7 @@
 // sgcl_ec_fuzz_seeds(dir), called from a main of one line linked with this
 // file instead of the driver, writes a valid input of each kind for the
 // three curves into dir: the seeds a run starts from.
-#include "sgcl/crypto/crypto.h"
+#include <sgcl/crypto/crypto.h>
 
 #include <openssl/ec.h>
 #include <openssl/evp.h>
@@ -47,8 +47,8 @@ namespace {
     using namespace sgcl;
     using bytes_t = std::vector<unsigned char>;
 
-    slice<const byte> view(const uint8_t* p, size_t n) {
-        return slice<const byte>(reinterpret_cast<const byte*>(p), n);
+    span<const byte> view(const uint8_t* p, size_t n) {
+        return span<const byte>(reinterpret_cast<const byte*>(p), n);
     }
 
     template<class R>
@@ -59,7 +59,7 @@ namespace {
 
     // a private key's DER comes in a secret_bytes
     bytes_t to_bytes(const crypto::secret_bytes& s) {
-        return to_bytes(s.as_slice());
+        return to_bytes(s.as_span());
     }
 
     void check(bool ok, const char* what) {
@@ -141,7 +141,7 @@ namespace {
                 } else {
                     check(std::memcmp(c.data(), p, n) == 0, "a compressed point does not give back its bytes");
                 }
-                auto again = PK::from_bytes(c.as_slice());
+                auto again = PK::from_bytes(c.as_span());
                 check(again.has_value() && *again == *k, "the compressed form does not decode to the point");
             }
         }
@@ -179,7 +179,7 @@ namespace {
             auto k = sec1 ? SK::from_sec1_der(view(p, n)) : SK::from_pkcs8_der(view(p, n));
             if (k) {
                 auto der = sec1 ? k->to_sec1_der() : k->to_pkcs8_der();
-                auto again = sec1 ? SK::from_sec1_der(der.as_slice()) : SK::from_pkcs8_der(der.as_slice());
+                auto again = sec1 ? SK::from_sec1_der(der.as_span()) : SK::from_pkcs8_der(der.as_span());
                 check(again.has_value(), "a private key does not read back");
                 auto a = k->bytes();
                 auto b = again->bytes();

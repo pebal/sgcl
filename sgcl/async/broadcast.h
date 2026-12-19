@@ -5,16 +5,22 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/detail/backoff.h"
-#include "../core/aliases.h"
-#include "../core/atomic.h"
-#include "../core/dynamic_array.h"
-#include "../core/make_tracked.h"
-#include "../core/tracked_ptr.h"
-#include "channel.h"
-#include "operation.h"
-#include "coroutine.h"
-#include "scheduler.h"
+#include <sgcl/core/detail/backoff.h>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/atomic.h>
+#include <sgcl/core/detail/frame_word.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/detail/thread.h>
+#include <sgcl/core/dynamic_array.h>
+#include <sgcl/core/family.h>
+#include <sgcl/core/make_tracked.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/async/channel.h>
+#include <sgcl/async/operation.h>
+#include <sgcl/async/family.h>
+#include <sgcl/async/scheduler.h>
+#include <sgcl/core/detail/park.h>
 
 #include <algorithm>
 #include <atomic>
@@ -23,11 +29,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
-#include <stdexcept>
 #include <type_traits>
+#include <thread>
 #include <utility>
 
-namespace sgcl::async {
+namespace sgcl::inline v1::async {
     namespace detail { using namespace sgcl::detail; }
     // A broadcast channel: every subscriber receives every value sent
     // (tokio's broadcast, Kotlin's SharedFlow; an event bus). A channel
@@ -52,9 +58,10 @@ namespace sgcl::async {
     // How it is made: one word holds the positions reserved so far and
     // the number of subscriptions, together, so that a send takes the
     // next position and the count of the subscriptions that will read it
-    // in one atomic add, and a subscription takes its cursor and counts
-    // itself in with another: the count on a value is exact, and the
-    // value's node lets the value go when it reaches zero. The slots of
+    // in one compare-exchange of that word, and a subscription takes its
+    // cursor and counts itself in with another: the count on a value is
+    // exact, and the value's node lets the value go when it reaches
+    // zero. The slots of
     // the ring hold the values' nodes by atomic tracked pointers: a
     // reader loads the node, copies the value out of it and counts
     // itself off, and a sender overwriting the slot meanwhile frees
@@ -66,11 +73,15 @@ namespace sgcl::async {
     // that a reader waits for a position by its commit alone. A receive
     // that waits registers in its subscription's own record (Sub: the
     // position it waits for, its task's frame or its thread's park word),
-    // and the sender that commits past the position claims the record
-    // and wakes that one subscriber, its tasks handed to the scheduler
-    // together at the end of the walk (_wake); nothing is allocated per
-    // wait. A select case, which waits on channels, waits on a round
-    // instead: a channel of signals made by the first case to wait for a
+    // and the sender that commits past the position claims the record:
+    // the tasks it claimed are handed to the scheduler together at the
+    // end of the walk, and the threads it claimed are linked into a chain
+    // of which it wakes the heads of up to four parts, each thread woken
+    // waking half of the part it was given, again and again (_wake,
+    // _wake_threads, subscription::_pass_wakes);
+    // nothing is allocated per wait. A select case, which waits on
+    // channels, waits on a round instead: a channel of signals made by
+    // the first case to wait for a
     // position and closed by the commit past it. The value is taken after
     // the wake. A send costs the node's allocation, a few atomic
     // operations and, when someone waits, the walk of the subscriptions.
@@ -111,8 +122,9 @@ namespace sgcl::async {
         // waits for, its task's frame or its thread's park word, and a
         // link in the list of them the senders walk. A wait registers
         // the position; the sender that commits past it claims the
-        // registration with a compare-exchange and wakes the one
-        // subscriber, once; nothing is allocated and no list shared by
+        // registration with a compare-exchange; the subscriber is woken
+        // once, a task by the sender, a thread by the sender or by a
+        // thread of its chain (_wake_threads); nothing is allocated and no list shared by
         // every waiter is pushed on per value. Unsubscribed: dead, and
         // unlinked by the next walk that passes it.
         struct Sub {
@@ -123,6 +135,12 @@ namespace sgcl::async {
             atomic<uint32_t> park = {0};            // a thread's: 1 = woken
             atomic<bool> alive = {true};
             atomic<tracked_ptr<Sub>> next;
+            // The threads one walk claimed, in a chain (the heads of up to
+            // four parts woken by the sender, _wake_threads), and the count
+            // of the chain's part this one wakes, itself first: written
+            // before its wake by whoever wakes it, read after (_pass_wakes)
+            atomic<tracked_ptr<Sub>> wake_next;
+            atomic<size_t> wake_span = {0};
         };
 
         // The ring and its words, shared by the broadcast and its subscriptions
@@ -150,6 +168,32 @@ namespace sgcl::async {
         };
 
         static constexpr unsigned SpinBeforeWait = 1024;   // about 10 us on arm64 (isb: 9 ns), 40 on x86: the queues' window (spsc_queue.h)
+        // The wait for another thread between two of its steps (a sender
+        // between its reservation and its store, a commit a few
+        // instructions off): the backoff's pauses for StepSpins rounds,
+        // then the core given up to the system at every round, for a thread
+        // the system took off its core in the middle, as the channel waits
+        // for a taker (channel.h: _close_claimed_case). With pauses alone,
+        // the senders a lap ahead and the readers spent whole quanta on
+        // them while that thread waited for a core: 17 threads sending into
+        // a ring of 16 under load made a few thousand sends a second
+        // (DESIGN 1123)
+        struct StepWait {
+            detail::Backoff<> backoff;
+            unsigned round = 0;
+
+            void operator()() noexcept {
+                if (round < StepSpins) {
+                    ++round;
+                    backoff();
+                } else {
+                    std::this_thread::yield();
+                }
+            }
+        };
+
+        static constexpr unsigned StepSpins = 16;
+        static constexpr size_t WakeFanout = 4;   // the parked threads a walk wakes itself, each with its part of the chain (_wake_threads)
         static constexpr unsigned PositionBits = 52;
         static constexpr uint64_t PositionMask = (uint64_t(1) << PositionBits) - 1;
         static constexpr uint64_t Subscriber = uint64_t(1) << PositionBits;
@@ -186,6 +230,8 @@ namespace sgcl::async {
         // ring, starting at the next value sent
         class subscription {
         public:
+            using families = sgcl::families<family::receiver>;
+
             subscription() noexcept = default;
 
             SGCL_INLINE_HOT subscription(subscription&& o) noexcept
@@ -200,7 +246,9 @@ namespace sgcl::async {
 
             subscription& operator=(subscription&& o) noexcept {
                 if (this != &o) {
-                    _unsubscribe();
+                    if (!detail::dies_in_sweep(_s.get())) {   // a destructor the sweep runs, on a broadcast that dies with it: nothing of it touched (README of core, rule 5)
+                        _unsubscribe();
+                    }
                     _s = std::move(o._s);
                     _sub = std::move(o._sub);
                     _cursor = o._cursor;
@@ -215,9 +263,12 @@ namespace sgcl::async {
             subscription(const subscription&) = delete;
             subscription& operator=(const subscription&) = delete;
 
-            // Counts itself off the values it has not passed
+            // Counts itself off the values it has not passed; run by the
+            // sweep, nothing for a broadcast that dies with it (README, rule 5)
             SGCL_INLINE_HOT ~subscription() {
-                _unsubscribe();
+                if (!detail::dies_in_sweep(_s.get())) {   // if_alive() without the copy
+                    _unsubscribe();
+                }
             }
 
             // The next value, waiting for one: nothing once the broadcast
@@ -225,7 +276,7 @@ namespace sgcl::async {
             // `s.receive().wait()` on a thread
             SGCL_INLINE_HOT auto receive() noexcept {
                 return detail::make_operation([this](auto how) -> decltype(auto) {
-                    if constexpr (std::is_same_v<decltype(how), detail::awaited_t>) {
+                    if constexpr (std::is_same_v<decltype(how), detail::Awaited>) {
                         return receive_op(*this);
                     } else {
                         return _receive();
@@ -235,33 +286,40 @@ namespace sgcl::async {
 
         private:
             optional<T> _receive() noexcept(NothrowValue) {
+                if (detail::dies_in_sweep(_s.get())) [[unlikely]] {   // a destructor the sweep runs, on a state that dies with it: nothing, as from a closed and drained broadcast, at once, nothing read (README of core, rule 5)
+                    return nullopt;
+                }
                 for (;;) {
                     if (auto v = _take()) {
                         return v;
                     }
-                    if (_s->closed.load(std::memory_order_seq_cst)) {
+                    if (::sgcl::detail::nonnull(_s)->closed.load(std::memory_order_seq_cst)) {
                         return _drain();
                     }
                     for (unsigned i = 0; i < SpinBeforeWait; ++i) {   // a sender at work is nanoseconds from the next commit: looked for before the park, which costs both sides a system call
-                        if (_cursor < _s->committed.load(std::memory_order_acquire) || _s->closed.load(std::memory_order_acquire)) {
+                        if (_cursor < ::sgcl::detail::nonnull(_s)->committed.load(std::memory_order_acquire) || ::sgcl::detail::nonnull(_s)->closed.load(std::memory_order_acquire)) {
                             break;
                         }
                         detail::os::spin_pause();
                     }
-                    if (_cursor < _s->committed.load(std::memory_order_seq_cst)) {
+                    if (_cursor < ::sgcl::detail::nonnull(_s)->committed.load(std::memory_order_seq_cst)) {
                         continue;
                     }
                     _sub->park.store(0, std::memory_order_relaxed);
                     if (_register()) {
                         continue;   // a value or the close came: taken back, round again
                     }
-                    _sub->park.wait(0, std::memory_order_acquire);   // the sender that commits the position wakes this thread, once
+                    sgcl::detail::parked([&] { _sub->park.wait(0, std::memory_order_acquire); });   // the sender that commits the position wakes this thread, once, or a thread it woke
+                    _pass_wakes(_sub.get());
                 }
             }
 
         public:
             // The next value if one is there, waiting for nothing
             SGCL_INLINE_HOT optional<T> try_receive() noexcept(NothrowValue) {
+                if (detail::dies_in_sweep(_s.get())) [[unlikely]] {   // a destructor the sweep runs, on a state that dies with it: nothing, as from a closed and drained broadcast, nothing read (README of core, rule 5)
+                    return nullopt;
+                }
                 return _take();
             }
 
@@ -275,7 +333,7 @@ namespace sgcl::async {
                     if (_value) {
                         return true;
                     }
-                    if (_sub->_s->closed.load(std::memory_order_seq_cst)) {
+                    if (::sgcl::detail::nonnull(_sub->_s)->closed.load(std::memory_order_seq_cst)) {
                         _value = _sub->_drain();
                         _done = true;
                         return true;
@@ -330,15 +388,19 @@ namespace sgcl::async {
             : public decltype(std::declval<detail::ChannelState<void>&>().on_receive(std::declval<F>())) {
                 using Base = decltype(std::declval<detail::ChannelState<void>&>().on_receive(std::declval<F>()));
 
-            public:
-                SGCL_INLINE_HOT receive_case(subscription& s, tracked_ptr<Round> round, F f) noexcept(std::is_nothrow_move_constructible_v<F>)
+            private:
+                friend class subscription;   // on_receive makes it: a constructor from internal state (RULES §4 "Types")
+
+                // `round` kept by a copy: a tracked_ptr's move is a copy, so
+                // const& and the copy into _keep are one construction where by
+                // value and a move are two (RULES §4 "Parameters", DESIGN 219)
+                SGCL_INLINE_HOT receive_case(subscription& s, const tracked_ptr<Round>& round, F f) noexcept(std::is_nothrow_move_constructible_v<F>)
                 : Base(_channel(s, round.get()).on_receive(std::move(f)))
-                , _keep(std::move(round)) {
+                , _keep(round) {
                 }
 
-            private:
                 SGCL_INLINE_HOT static detail::ChannelState<void>& _channel(subscription& s, Round* round) noexcept {   // read only, and may be null
-                    return round ? round->ch : s._s->ready;
+                    return round ? round->ch : ::sgcl::detail::nonnull(s._s)->ready;
                 }
 
                 tracked_ptr<Round> _keep;   // the round lives while the case does
@@ -346,16 +408,17 @@ namespace sgcl::async {
 
             template<class F>
             auto on_receive(F f) {
-                tracked_ptr<Round> round = _ready_or_round();
+                const bool dying = detail::dies_in_sweep(_s.get());   // a destructor the sweep runs, on a broadcast that dies with it: the case over its ready channel, which a select serves as closed (select.h: _try), with nothing; nothing of it read (README of core, rule 5)
+                tracked_ptr<Round> round = dying ? nullptr : _ready_or_round();
                 auto body = [this, f = std::move(f)]() mutable {
-                    optional<T> v = _after_wake();
+                    optional<T> v = detail::dies_in_sweep(_s.get()) ? nullopt : _after_wake();
                     if constexpr (std::is_invocable_v<F&, optional<T>>) {
                         f(std::move(v));
                     } else if (v) {
                         f(std::move(*v));
                     }
                 };
-                return receive_case<decltype(body)>(*this, std::move(round), std::move(body));
+                return receive_case<decltype(body)>(*this, round, std::move(body));
             }
 
             // The values lost before the last one received: the ring
@@ -365,7 +428,10 @@ namespace sgcl::async {
             }
 
             SGCL_INLINE_HOT bool closed() const noexcept {
-                return _s->closed.load(std::memory_order_acquire);
+                if (detail::dies_in_sweep(_s.get())) [[unlikely]] {   // a destructor the sweep runs, on a state that dies with it: the empty answer, nothing read (README of core, rule 5)
+                    return true;
+                }
+                return ::sgcl::detail::nonnull(_s)->closed.load(std::memory_order_acquire);
             }
 
             SGCL_INLINE_HOT explicit operator bool() const noexcept {
@@ -394,10 +460,10 @@ namespace sgcl::async {
             // share with the senders while they wait.
             optional<T> _take() noexcept(NothrowValue) {
                 for (;;) {
-                    if (_cursor >= _s->committed.load(std::memory_order_seq_cst)) {
+                    if (_cursor >= ::sgcl::detail::nonnull(_s)->committed.load(std::memory_order_seq_cst)) {
                         return nullopt;
                     }
-                    tracked_ptr<Node> n = _s->slot(_cursor).node.load(std::memory_order_acquire);
+                    tracked_ptr<Node> n = ::sgcl::detail::nonnull(_s)->slot(_cursor).node.load(std::memory_order_acquire);
                     if (n->pos == _cursor) {
                         optional<T> v(std::in_place, *n->value);
                         ++_cursor;
@@ -407,7 +473,7 @@ namespace sgcl::async {
                         }
                         return v;
                     }
-                    size_t oldest = _s->reserved() - _s->ring.size();   // lapped: the slot holds a later lap
+                    size_t oldest = ::sgcl::detail::nonnull(_s)->reserved() - ::sgcl::detail::nonnull(_s)->ring.size();   // lapped: the slot holds a later lap
                     _pending += oldest - _cursor;
                     _cursor = oldest;
                 }
@@ -444,13 +510,42 @@ namespace sgcl::async {
                 return false;
             }
 
+            // A thread woken with a part of a walk's chain of threads (Sub:
+            // wake_next, wake_span) wakes the second half of the part, which
+            // goes on the same way, then the second half of what is left,
+            // to itself: the wakes of n threads, a system call each and the
+            // longest step of a send that wakes threads (2 to 3.5 us a
+            // thread here), are made by the threads woken, log2(n) at most
+            // each, not by the sender (DESIGN 807). The links walked are of
+            // threads of this part not woken yet, which nothing else reads
+            // or writes (the last one's link, to the next part, is read by
+            // nobody but the walk, before the wake); the part handed on is
+            // its waker's no more.
+            static void _pass_wakes(Sub* me) noexcept {
+                size_t span = me->wake_span.load(std::memory_order_relaxed);
+                while (span > 1) {
+                    size_t keep = span / 2;
+                    tracked_ptr<Sub> d = me->wake_next.load(std::memory_order_relaxed);
+                    for (size_t i = 1; i < keep; ++i) {
+                        d = d->wake_next.load(std::memory_order_relaxed);
+                    }
+                    d->wake_span.store(span - keep, std::memory_order_relaxed);
+                    d->park.store(1, std::memory_order_release);
+                    d->park.notify_one();
+                    span = keep;
+                }
+                if (me->wake_next.load(std::memory_order_relaxed)) {   // a link into the chain dropped before the next registration: a registered thread's is null
+                    me->wake_next.store(nullptr, std::memory_order_relaxed);
+                }
+            }
+
             // Whether a value is there or the broadcast is closed (a
             // select case served at once), else the round to wait on
             tracked_ptr<Round> _ready_or_round() {
-                detail::Backoff<> backoff;
+                StepWait backoff;
                 for (;;) {
-                    auto committed = _s->committed.load(std::memory_order_seq_cst);
-                    if (_cursor < committed || _s->closed.load(std::memory_order_seq_cst)) {
+                    auto committed = ::sgcl::detail::nonnull(_s)->committed.load(std::memory_order_seq_cst);
+                    if (_cursor < committed || ::sgcl::detail::nonnull(_s)->closed.load(std::memory_order_seq_cst)) {
                         return nullptr;
                     }
                     if (_cursor > committed) {
@@ -459,7 +554,7 @@ namespace sgcl::async {
                     }
                     tracked_ptr<Round> round = _round_for(_cursor);
                     std::atomic_thread_fence(std::memory_order_seq_cst);
-                    if (_cursor < _s->committed.load(std::memory_order_seq_cst) || _s->closed.load(std::memory_order_seq_cst)) {
+                    if (_cursor < ::sgcl::detail::nonnull(_s)->committed.load(std::memory_order_seq_cst) || ::sgcl::detail::nonnull(_s)->closed.load(std::memory_order_seq_cst)) {
                         return nullptr;
                     }
                     return round;
@@ -472,7 +567,7 @@ namespace sgcl::async {
             // reached it yet: closed here, for the readers on it, since
             // the committer that finds the new one leaves it alone)
             tracked_ptr<Round> _round_for(size_t position) {
-                tracked_ptr<Round> round = _s->round.load(std::memory_order_seq_cst);
+                tracked_ptr<Round> round = ::sgcl::detail::nonnull(_s)->round.load(std::memory_order_seq_cst);
                 tracked_ptr<Round> fresh;   // made once: a lost exchange keeps it for the next try
                 for (;;) {
                     if (round && round->position >= position) {
@@ -481,7 +576,7 @@ namespace sgcl::async {
                     if (!fresh) {
                         fresh = make_tracked<Round>(position);
                     }
-                    if (_s->round.compare_exchange_strong(round, fresh, std::memory_order_seq_cst, std::memory_order_seq_cst)) {
+                    if (::sgcl::detail::nonnull(_s)->round.compare_exchange_strong(round, fresh, std::memory_order_seq_cst, std::memory_order_seq_cst)) {
                         if (round) {
                             round->ch.close();
                         }
@@ -495,12 +590,12 @@ namespace sgcl::async {
             // lapped the cursor, whose jump may land ahead of the commits:
             // a spin of a few instructions), or by the close
             optional<T> _after_wake() noexcept(NothrowValue) {
-                detail::Backoff<> backoff;
+                StepWait backoff;
                 for (;;) {
                     if (auto v = _take()) {
                         return v;
                     }
-                    if (_s->closed.load(std::memory_order_seq_cst)) {
+                    if (::sgcl::detail::nonnull(_s)->closed.load(std::memory_order_seq_cst)) {
                         return _drain();
                     }
                     backoff();
@@ -510,8 +605,8 @@ namespace sgcl::async {
             // Closed: what was reserved before is published (a sender
             // still storing finishes: a few instructions), then what is there
             optional<T> _drain() noexcept(NothrowValue) {
-                detail::Backoff<> backoff;
-                while (_s->committed.load(std::memory_order_seq_cst) != _s->reserved()) {
+                StepWait backoff;
+                while (::sgcl::detail::nonnull(_s)->committed.load(std::memory_order_seq_cst) != ::sgcl::detail::nonnull(_s)->reserved()) {
                     backoff();
                 }
                 return _take();
@@ -524,12 +619,12 @@ namespace sgcl::async {
                 if (!_s) {
                     return;
                 }
-                auto w = _s->word.fetch_sub(Subscriber, std::memory_order_seq_cst);
+                auto w = ::sgcl::detail::nonnull(_s)->word.fetch_sub(Subscriber, std::memory_order_seq_cst);
                 size_t end = w & PositionMask;
-                size_t from = std::max(_cursor, end > _s->ring.size() ? end - _s->ring.size() : 0);   // the positions the ring lapped need nothing (their nodes went with their slots): the walk is the ring at most, not the lag
+                size_t from = std::max(_cursor, end > ::sgcl::detail::nonnull(_s)->ring.size() ? end - ::sgcl::detail::nonnull(_s)->ring.size() : 0);   // the positions the ring lapped need nothing (their nodes went with their slots): the walk is the ring at most, not the lag
                 for (size_t pos = from; pos < end; ++pos) {
-                    auto& slot = _s->slot(pos);
-                    detail::Backoff<> backoff;
+                    auto& slot = ::sgcl::detail::nonnull(_s)->slot(pos);
+                    StepWait backoff;
                     for (;;) {
                         tracked_ptr<Node> n = slot.node.load(std::memory_order_acquire);
                         if (n && n->pos >= pos) {
@@ -555,22 +650,25 @@ namespace sgcl::async {
 
         // A subscription starting at the next value sent
         subscription subscribe() {
+            if (detail::dies_in_sweep(_s.get())) [[unlikely]] {   // a destructor the sweep runs, on a state that dies with it: the empty answer, nothing read (README of core, rule 5)
+                return subscription();
+            }
             detail::Backoff<> backoff;   // after a lost exchange, as at every contended word of the module
-            auto w = _s->word.load(std::memory_order_seq_cst);
+            auto w = ::sgcl::detail::nonnull(_s)->word.load(std::memory_order_seq_cst);
             for (;;) {
                 if ((w >> PositionBits) >= MaxSubscriptions) {
                     throw length_error("sgcl::async::broadcast::subscribe");
                 }
-                if (_s->word.compare_exchange_weak(w, w + Subscriber, std::memory_order_seq_cst, std::memory_order_seq_cst)) {
+                if (::sgcl::detail::nonnull(_s)->word.compare_exchange_weak(w, w + Subscriber, std::memory_order_seq_cst, std::memory_order_seq_cst)) {
                     break;
                 }
                 backoff();
             }
             tracked_ptr<Sub> sub = make_tracked<Sub>();
-            tracked_ptr<Sub> head = _s->subs.load(std::memory_order_acquire);
+            tracked_ptr<Sub> head = ::sgcl::detail::nonnull(_s)->subs.load(std::memory_order_acquire);
             for (;;) {
                 sub->next.store(head, std::memory_order_relaxed);
-                if (_s->subs.compare_exchange_weak(head, sub, std::memory_order_acq_rel, std::memory_order_acquire)) {
+                if (::sgcl::detail::nonnull(_s)->subs.compare_exchange_weak(head, sub, std::memory_order_acq_rel, std::memory_order_acquire)) {
                     break;
                 }
                 backoff();
@@ -591,32 +689,78 @@ namespace sgcl::async {
 
         // No more sends: every subscription receives what was sent, then nothing
         SGCL_INLINE_HOT void close() {
-            if (_s->closed.exchange(true, std::memory_order_seq_cst)) {
+            if (detail::dies_in_sweep(_s.get())) {   // run by the sweep (a destructor of garbage, a local of an abandoned frame): nothing on a state that dies in the same sweep, whose waiters may be dying or destroyed (README of core, rule 5)
+                return;
+            }
+            if (::sgcl::detail::nonnull(_s)->closed.exchange(true, std::memory_order_seq_cst)) {
                 return;
             }
             _wake(SIZE_MAX);
         }
 
         SGCL_INLINE_HOT bool closed() const noexcept {
-            return _s->closed.load(std::memory_order_acquire);
+            if (detail::dies_in_sweep(_s.get())) [[unlikely]] {   // a destructor the sweep runs, on a state that dies with it: the empty answer, nothing read (README of core, rule 5)
+                return true;
+            }
+            return ::sgcl::detail::nonnull(_s)->closed.load(std::memory_order_acquire);
         }
 
         SGCL_INLINE_HOT size_type capacity() const noexcept {
-            return _s->ring.size();
+            if (detail::dies_in_sweep(_s.get())) [[unlikely]] {   // a destructor the sweep runs, on a state that dies with it: the empty answer, nothing read (README of core, rule 5)
+                return 0;
+            }
+            return ::sgcl::detail::nonnull(_s)->ring.size();
         }
 
         // The subscriptions alive
         SGCL_INLINE_HOT size_type subscribers() const noexcept {
-            return _s->word.load(std::memory_order_acquire) >> PositionBits;
+            if (detail::dies_in_sweep(_s.get())) [[unlikely]] {   // a destructor the sweep runs, on a state that dies with it: the empty answer, nothing read (README of core, rule 5)
+                return 0;
+            }
+            return ::sgcl::detail::nonnull(_s)->word.load(std::memory_order_acquire) >> PositionBits;
         }
 
     private:
         bool _send(T v) {
-            if (_s->closed.load(std::memory_order_seq_cst)) {
+            if (detail::dies_in_sweep(_s.get())) [[unlikely]] {   // a destructor the sweep runs, on a broadcast that dies with it: false, as on a closed broadcast, nothing read (README of core, rule 5)
+                return false;
+            }
+            if (::sgcl::detail::nonnull(_s)->closed.load(std::memory_order_seq_cst)) {
                 return false;
             }
             tracked_ptr<Node> node = make_tracked<Node>(std::move(v));
-            auto w = _s->word.fetch_add(1, std::memory_order_seq_cst);
+            // A position is taken only when its slot is free for this lap:
+            // the position of the lap before committed (the commits are in
+            // order, so the slot then holds that position's node; a slot
+            // overwritten while its position was stored and not yet
+            // committed stopped the commits for good, the committer finding
+            // a later lap where it looked for the position). So the senders
+            // run at most a ring ahead of the commit point, and a sender
+            // between its reservation and its store holds up the others
+            // for those few instructions alone. A sender that finds the
+            // ring a lap ahead waits holding no position: one that took its
+            // position first and waited after (a fetch_add) held up every
+            // commit behind it while it waited, so with more senders than
+            // the ring every commit waited for one given thread to get a
+            // core: 48 threads into a ring of 16 under load made 2 600 sends
+            // a second and a sender of a pause-only wait burned whole quanta
+            // (DESIGN 1123)
+            const size_t ring = ::sgcl::detail::nonnull(_s)->ring.size();
+            StepWait wait;
+            detail::Backoff<> backoff;   // after a lost exchange, as at every contended word of the module
+            auto w = ::sgcl::detail::nonnull(_s)->word.load(std::memory_order_seq_cst);
+            for (;;) {
+                size_t ahead = w & PositionMask;
+                if (ahead >= ring && ::sgcl::detail::nonnull(_s)->committed.load(std::memory_order_seq_cst) <= ahead - ring) {
+                    wait();
+                    w = ::sgcl::detail::nonnull(_s)->word.load(std::memory_order_seq_cst);
+                    continue;
+                }
+                if (::sgcl::detail::nonnull(_s)->word.compare_exchange_weak(w, w + 1, std::memory_order_seq_cst, std::memory_order_seq_cst)) {
+                    break;
+                }
+                backoff();
+            }
             size_t pos = w & PositionMask;
             size_t subscribers = w >> PositionBits;
             node->pos = pos;
@@ -624,23 +768,7 @@ namespace sgcl::async {
             if (!subscribers) {
                 node->value.reset();   // nobody to read it: not held
             }
-            auto& slot = _s->slot(pos);
-            if (pos >= _s->ring.size()) {
-                // The slot is taken for this lap only once the position of
-                // the lap before is committed (the commits are in order, so
-                // the slot then holds that position's node): a slot
-                // overwritten while its position was stored and not yet
-                // committed stopped the commits for good, the committer
-                // finding a later lap where it looked for the position. So
-                // the senders run at most a ring ahead of the commit point,
-                // and a sender between its reservation and its store holds
-                // up the ones a lap behind it for those few instructions.
-                auto before = pos - _s->ring.size();
-                detail::Backoff<> backoff;
-                while (_s->committed.load(std::memory_order_seq_cst) <= before) {
-                    backoff();
-                }
-            }
+            auto& slot = ::sgcl::detail::nonnull(_s)->slot(pos);
             slot.node.store(node, std::memory_order_seq_cst);
             _commit();
             return true;
@@ -650,19 +778,41 @@ namespace sgcl::async {
         // whichever sender gets there; then the readers waiting for a
         // position now committed woken
         void _commit() {
-            auto c = _s->committed.load(std::memory_order_seq_cst);
+            auto c = ::sgcl::detail::nonnull(_s)->committed.load(std::memory_order_seq_cst);
             auto from = c;
             for (;;) {
-                tracked_ptr<Node> n = _s->slot(c).node.load(std::memory_order_seq_cst);
+                tracked_ptr<Node> n = ::sgcl::detail::nonnull(_s)->slot(c).node.load(std::memory_order_seq_cst);
                 if (!n || n->pos != c) {
                     break;   // not stored yet: its sender commits it, and what follows
                 }
-                if (_s->committed.compare_exchange_weak(c, c + 1, std::memory_order_seq_cst, std::memory_order_seq_cst)) {
+                if (::sgcl::detail::nonnull(_s)->committed.compare_exchange_weak(c, c + 1, std::memory_order_seq_cst, std::memory_order_seq_cst)) {
                     ++c;
                 }
             }
             if (c != from) {
                 _wake(c);
+            }
+        }
+
+        // The chain of the threads one walk claimed (Sub::wake_next), n of
+        // them, woken: the walk wakes the heads of up to WakeFanout parts of
+        // it itself, as even as they come, and each head wakes the rest of
+        // its part (subscription::_pass_wakes). A part's links are read
+        // before its head is woken, the next part's head with them: after
+        // the wake they are the woken thread's.
+        static void _wake_threads(tracked_ptr<Sub> head, size_t n) noexcept {
+            size_t parts = n < WakeFanout ? n : WakeFanout;
+            for (size_t left = n; parts > 0; --parts) {
+                size_t span = left / parts;
+                tracked_ptr<Sub> next = head;
+                for (size_t i = 0; i < span; ++i) {
+                    next = next->wake_next.load(std::memory_order_relaxed);
+                }
+                head->wake_span.store(span, std::memory_order_relaxed);
+                head->park.store(1, std::memory_order_release);   // the chain's links before the wake (the woken thread's acquire)
+                head->park.notify_one();
+                head = std::move(next);
+                left -= span;
             }
         }
 
@@ -681,12 +831,24 @@ namespace sgcl::async {
         // by a thread that never waits 0.8, 4.0 and 3.3 where it cost
         // 1.2, 6.5 and 23.9, the subscribers of a quicker sender finding
         // more values there when they look and being woken less often
-        // (measured, bench_async bcast and bcastth).
+        // (measured, bench_async bcast and bcastth). The threads among them
+        // are linked into a chain (Sub::wake_next) and woken by
+        // _wake_threads, not one system call each from here: a send that
+        // found 64 threads parked cost its sender 284 us of wakes and 64
+        // for 16, and costs it 23 and 13, the threads woken making the
+        // rest of the wakes in parallel; the last thread has the value
+        // about as soon as before (298 and 89 us, now 264 and 94;
+        // medians). The walk wakes up to four itself: with one head alone
+        // four threads had their value 8 us later than when the sender
+        // woke each (DESIGN 807; under a load of 18 to 28 on 24 cores).
         void _wake(size_t committed) {
             std::atomic_thread_fence(std::memory_order_seq_cst);   // the commit before the look at the registrations (_register: the registration before the look at the commit)
             detail::WakeBatch batch;
+            tracked_ptr<Sub> threads;   // the threads claimed, a chain (Sub::wake_next) woken by _wake_threads
+            tracked_ptr<Sub> last;
+            size_t claimed = 0;
             tracked_ptr<Sub> pred;
-            tracked_ptr<Sub> sub = _s->subs.load(std::memory_order_acquire);
+            tracked_ptr<Sub> sub = ::sgcl::detail::nonnull(_s)->subs.load(std::memory_order_acquire);
             while (sub) {
                 tracked_ptr<Sub> next = sub->next.load(std::memory_order_acquire);
                 if (!sub->alive.load(std::memory_order_acquire)) {   // unsubscribed: unlinked here (a lost exchange leaves it to the next walk)
@@ -694,7 +856,7 @@ namespace sgcl::async {
                     if (pred) {
                         pred->next.compare_exchange_strong(e, next, std::memory_order_acq_rel, std::memory_order_acquire);
                     } else {
-                        _s->subs.compare_exchange_strong(e, next, std::memory_order_acq_rel, std::memory_order_acquire);
+                        ::sgcl::detail::nonnull(_s)->subs.compare_exchange_strong(e, next, std::memory_order_acq_rel, std::memory_order_acquire);
                     }
                     sub = std::move(next);
                     continue;
@@ -705,20 +867,43 @@ namespace sgcl::async {
                         sub->frame = nullptr;   // before the frame is handed over, not after: the task resumed may register again, with its frame, while this walk is still here (a frame nulled after the enqueue once wiped that registration's, and the next claim woke nobody: a hang in one run of four)
                         batch.add(std::move(frame));
                     } else {
-                        sub->park.store(1, std::memory_order_release);
-                        sub->park.notify_one();
+                        if (last) {   // sub's own link is null: a thread clears it after its wake, before it registers again (_pass_wakes)
+                            // rules-lint: ok the subscriber stored is held by its waiting thread's subscription and by the list the walk found it on; the chain is read only after the release of its head's park (_wake_threads)
+                            last->wake_next.store(sub, std::memory_order_relaxed);
+                        } else {
+                            threads = sub;
+                        }
+                        last = sub;
+                        ++claimed;
                     }
                 }
                 pred = std::move(sub);
                 sub = std::move(next);
             }
-            batch.flush();
+            try {
+                batch.flush();
+            } catch (...) {   // a start of the workers refused, the tasks queued: the threads claimed and the round's selects woken all the same, the first error the sender's (DESIGN 1119)
+                try {
+                    _wake_rest(std::move(threads), claimed, committed);
+                } catch (...) {
+                }
+                throw;
+            }
+            _wake_rest(std::move(threads), claimed, committed);
+        }
+
+        // _wake's end: the threads claimed, then the round of the selects
+        // waiting before the commit closed
+        void _wake_rest(tracked_ptr<Sub> threads, size_t claimed, size_t committed) {
+            if (threads) {
+                _wake_threads(std::move(threads), claimed);
+            }
             for (;;) {
-                tracked_ptr<Round> round = _s->round.load(std::memory_order_seq_cst);
+                tracked_ptr<Round> round = ::sgcl::detail::nonnull(_s)->round.load(std::memory_order_seq_cst);
                 if (!round || round->position >= committed) {
                     return;
                 }
-                if (_s->round.compare_exchange_strong(round, nullptr, std::memory_order_seq_cst, std::memory_order_seq_cst)) {
+                if (::sgcl::detail::nonnull(_s)->round.compare_exchange_strong(round, nullptr, std::memory_order_seq_cst, std::memory_order_seq_cst)) {
                     round->ch.close();
                     return;
                 }
@@ -728,3 +913,12 @@ namespace sgcl::async {
         tracked_ptr<State> _s;
     };
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::async::broadcast<int>) == 8);
+    static_assert(alignof(sgcl::async::broadcast<int>) == 8);
+}
+#endif
+// ABI layout end

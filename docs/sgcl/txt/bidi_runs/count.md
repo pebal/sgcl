@@ -26,21 +26,21 @@ None.
 
 ## Notes
 
-`count()` counts every piece; `count_of(pred)` of [mixin::enumerable](../../core/mixin/enumerable/README.md) counts those a
+`count()` counts every piece; `count_of(pred)` of [mixin::container_ops](../../core/mixin/container_ops/README.md) counts those a
 predicate accepts.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 
 int main() {
     txt::bidi_runs pieces("Nazwa: שלום 123 OK");
     println("{} pieces, {} right to left", pieces.count(),
-            pieces.count_of([](const txt::bidi_runs::run& r) { return r.right_to_left(); }));
+            pieces.count_of([](const txt::bidi_run& r) { return r.right_to_left(); }));
 }
 ```
 

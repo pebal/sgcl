@@ -3,7 +3,7 @@
 # sgcl::duration
 
 ```cpp
-#include "sgcl/core/duration.h"   // or "sgcl/core.h"
+#include <sgcl/core/duration.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     class duration;
@@ -152,8 +152,8 @@ at its type's `max()` and `min()`: `now() + duration::max()` is `time_point::max
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <chrono>
 
 using namespace sgcl;

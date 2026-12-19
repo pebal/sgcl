@@ -3,10 +3,10 @@
 # sgcl::concurrent::intern_string
 
 ```cpp
-#include "sgcl/concurrent/intern.h"   // or "sgcl/concurrent.h"
+#include <sgcl/concurrent/intern.h>   // or <sgcl/concurrent.h>
 
 namespace sgcl::concurrent {
-    string intern_string(std::string_view s);
+    string intern_string(string_view s);
 }
 ```
 
@@ -14,6 +14,14 @@ Returns the string of the characters of `s`, interned in the default pool of str
 holds for them. It is `intern<string>::make(s)` under a name that reads ([intern](intern/README.md)). A `string_view`, a
 literal or a slice of another string is looked up as it is: no string is made when the value is known, and one is
 made, and entered, when it is new.
+
+## How it works
+
+[of](intern/of.md#how-it-works) on the default pool of strings, which the first call of the program makes: the
+characters are hashed once and compared in place with the live strings of their hash, each entry of that hash
+locked once into the string handed back, nothing allocated when the value is known but a bucket's first dummy
+node. When it is new, the string of the characters, the weak cell of its entry and the entry's node are made and
+the entry inserted.
 
 ## Parameters
 
@@ -24,7 +32,8 @@ made, and entered, when it is new.
 ## Return value
 
 The interned string: equal strings interned anywhere in the program are the same object, compared in one word by
-`object()`. The empty string, which is null, for an empty `s`.
+`object()`, while no cycle has found that object unreachable between ([intern](intern/README.md#rules)). The empty
+string, which is null, for an empty `s`.
 
 ## Complexity
 
@@ -46,9 +55,9 @@ compared or hashed often: one copy of each, and a comparison of two by identity.
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -5,11 +5,14 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../secure_zero.h"
-#include "keccak.h"
-#include "mldsa_poly.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
 
-#include <algorithm>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/crypto/detail/paths.h>
+#include <sgcl/crypto/secure_zero.h>
+#include <sgcl/crypto/detail/keccak.h>
+#include <sgcl/crypto/detail/mldsa_poly.h>
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -32,7 +35,7 @@
 // part of the signature), the rejection sampling of Â (public ρ), and the
 // rejection sampling of s1 and s2 from ρ', whose count of rejected bytes,
 // as in every implementation of the standard, depends on the seed.
-namespace sgcl::crypto::detail::mldsa {
+namespace sgcl::inline v1::crypto::detail::mldsa {
     // The parameter sets of §4 (Table 1)
     struct Params44 {
         static constexpr unsigned k = 4, l = 4, eta = 2, tau = 39, lambda = 128, gamma1_bits = 17, beta = 78, omega = 80;
@@ -108,36 +111,25 @@ namespace sgcl::crypto::detail::mldsa {
 
     // Algorithm 30 (RejNTTPoly) for Â[r][s]: SHAKE128(ρ‖s‖r), three bytes a
     // candidate (the top bit dropped), kept below q
-    inline void rej_ntt_poly(Poly& a, const uint8_t rho[32], uint8_t s, uint8_t r) noexcept {
-        Shake128 h;
-        h.init();
-        h.absorb(rho, 32);
-        const uint8_t sr[2] = {s, r};
-        h.absorb(sr, 2);
-        h.pad(0x1F);
-        uint8_t block[168 * 5];             // five blocks: about 853 bytes are needed on average
-        h.squeeze(block, sizeof block);
-        size_t at = 0, have = sizeof block;
-        size_t j = 0;
-        while (j < N) {
-            if (at + 3 > have) {
-                h.squeeze(block, 168);
-                at = 0;
-                have = 168;
-            }
-            const int32_t z = int32_t(block[at]) | int32_t(block[at + 1]) << 8 | int32_t(block[at + 2] & 0x7F) << 16;
-            at += 3;
-            a[j] = z;
-            j += z < Q;
-        }
-    }
+    SGCL_API void rej_ntt_poly(Poly& a, const uint8_t rho[32], uint8_t s, uint8_t r) noexcept;
 
+    // `count` of them (count <= 4), a[k] from ρ‖s[k]‖r[k], the SHAKE128
+    // permutations of those that still need blocks side by side
+    // (keccak_permute_n)
+    SGCL_API void rej_ntt_poly_many(Poly* a, const uint8_t* s, const uint8_t* r, size_t count, const uint8_t rho[32]) noexcept;
+
+    // Â[r][s] at a[r·l + s], four at a time
     template<class P>
     inline void expand_a(Poly* a, const uint8_t rho[32]) noexcept {
-        for (unsigned r = 0; r < P::k; ++r) {
-            for (unsigned s = 0; s < P::l; ++s) {
-                rej_ntt_poly(a[r * P::l + s], rho, uint8_t(s), uint8_t(r));
+        constexpr unsigned count = P::k * P::l;
+        for (unsigned e = 0; e < count; e += 4) {
+            const size_t n = count - e < 4 ? count - e : 4;
+            uint8_t s[4], r[4];
+            for (size_t k = 0; k < n; ++k) {
+                s[k] = uint8_t((e + k) % P::l);
+                r[k] = uint8_t((e + k) / P::l);
             }
+            rej_ntt_poly_many(a + e, s, r, n, rho);
         }
     }
 
@@ -241,19 +233,34 @@ namespace sgcl::crypto::detail::mldsa {
     template<class P>
     inline void expand_mask(VecL<P>& y, const uint8_t rho[64], uint16_t kappa) noexcept {
         constexpr size_t bytes = 32 * Sizes<P>::z_bits;
-        uint8_t v[bytes];
-        for (unsigned r = 0; r < P::l; ++r) {
-            Shake256 h;
-            h.init();
-            h.absorb(rho, 64);
+        const auto start = [&](Shake256& g, unsigned r) SGCL_CRYPTO_LAMBDA_INLINE {
+            g.init();
+            g.absorb(rho, 64);
             const uint16_t kr = uint16_t(kappa + r);
             const uint8_t kb[2] = {uint8_t(kr), uint8_t(kr >> 8)};
-            h.absorb(kb, 2);
-            h.pad(0x1F);
-            h.squeeze(v, bytes);
-            unpack_offset<Sizes<P>::z_bits>(y[r], v, Sizes<P>::gamma1);
-            secure_zero_object(h);
+            g.absorb(kb, 2);
+            g.pad_bits(0x1F);
+            g.pos = Shake256::rate;         // the first squeeze permutes
+        };
+        // the l polynomials four at a time: their sponges side by side
+        // (keccak_permute_n), every one the same number of blocks
+        uint8_t v[4][bytes];
+        Shake256 h[4];
+        for (unsigned r = 0; r < P::l; r += 4) {
+            const size_t n = P::l - r < 4 ? P::l - r : 4;
+            Shake256* sponges[4];
+            unsigned char* to[4];
+            for (size_t k = 0; k < n; ++k) {
+                start(h[k], unsigned(r + k));
+                sponges[k] = &h[k];
+                to[k] = v[k];
+            }
+            Shake256::squeeze_n(sponges, to, n, bytes);
+            for (size_t k = 0; k < n; ++k) {
+                unpack_offset<Sizes<P>::z_bits>(y[r + k], v[k], Sizes<P>::gamma1);
+            }
         }
+        secure_zero_object(h);
         secure_zero_object(v);
     }
 
@@ -306,7 +313,7 @@ namespace sgcl::crypto::detail::mldsa {
         constexpr int32_t m = (Q - 1) / (2 * P::gamma2);
         int32_t a1 = int32_t((uint32_t(r) + uint32_t(P::gamma2) - 1) / two_gamma2);
         int32_t a0 = r - a1 * int32_t(two_gamma2);
-        const int32_t top = -int32_t((uint32_t(a1 ^ m) - 1) >> 31);  // all ones where a1 == m
+        const int32_t top = barrier(-int32_t((uint32_t(a1 ^ m) - 1) >> 31));  // all ones where a1 == m
         a1 &= ~top;
         a0 += top;                                                   // − 1 there
         r1 = a1;
@@ -349,18 +356,8 @@ namespace sgcl::crypto::detail::mldsa {
 
     // The message representative μ = H(tr ‖ M', 64), M' = 0 ‖ |ctx| ‖ ctx ‖ M
     // (ML-DSA.Sign and Verify, Algorithms 2 and 3)
-    inline void message_representative(uint8_t mu[64], const uint8_t tr[64], const uint8_t* context, size_t context_size, const uint8_t* m,
-                                       size_t m_size) noexcept {
-        Shake256 h;
-        h.init();
-        h.absorb(tr, 64);
-        const uint8_t prefix[2] = {0, uint8_t(context_size)};
-        h.absorb(prefix, 2);
-        h.absorb(context, context_size);
-        h.absorb(m, m_size);
-        h.pad(0x1F);
-        h.squeeze(mu, 64);
-    }
+    SGCL_API void message_representative(uint8_t mu[64], const uint8_t tr[64], const uint8_t* context, size_t context_size, const uint8_t* m,
+                                       size_t m_size) noexcept;
 
     // The public state of pk's bytes (pkDecode, Algorithm 23): ρ, t1, and
     // what is made of them
@@ -565,7 +562,7 @@ namespace sgcl::crypto::detail::mldsa {
                     r.cs2[i][j] = freeze(r.w[i][j] - r.cs2[i][j]);     // now w − c·s2
                     int32_t r1, r0;
                     decompose<P>(r.cs2[i][j], r1, r0);
-                    const int32_t s0 = r0 >> 31;
+                    const int32_t s0 = barrier(r0 >> 31);   // the sign of a secret coefficient (in a rejected round)
                     bad |= uint32_t(int32_t(P::gamma2 - P::beta) - 1 - ((r0 ^ s0) - s0)) >> 31;
                 }
             }

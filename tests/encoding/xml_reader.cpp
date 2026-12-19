@@ -8,10 +8,12 @@
 // declaration or a byte order mark names, the attacks a reader of
 // someone else's input must survive, the limits, and a stream cut into
 // pieces of every small size giving what the whole document gives.
-#include "xml_common.h"
-#include "sgcl/txt/encoding.h"
+#include <tests/encoding/xml_common.h>
+#include <sgcl/txt/encoding.h>
+#include <tests/common/linearity.h>
 
 #include <chrono>
+#include <cstring>
 #include <string>
 
 using namespace sgcl::encoding;
@@ -145,7 +147,7 @@ namespace {
 TEST(XmlReader_Tests, NamedDocuments) {
     for (auto& c : Tokens) {
         auto d = dump(c.doc);
-        EXPECT_TRUE(d.ok) << shown(c.doc) << ": " << (d.error ? std::string(d.error->message().view()) : "");
+        EXPECT_TRUE(d.ok) << shown(c.doc) << ": " << (d.error ? std::string(d.error->message().as_string_view()) : "");
         EXPECT_EQ(d.tokens, c.tokens) << shown(c.doc);
     }
 }
@@ -155,11 +157,11 @@ TEST(XmlReader_Tests, Failures) {
         auto d = dump(c.doc);
         ASSERT_FALSE(d.ok) << shown(c.doc);
         auto& e = *d.error;
-        EXPECT_EQ(e.code(), c.code) << shown(c.doc) << ": " << e.message().view();
-        EXPECT_EQ(e.offset(), c.offset) << shown(c.doc) << ": " << e.message().view();
+        EXPECT_EQ(e.code(), c.code) << shown(c.doc) << ": " << e.message().as_string_view();
+        EXPECT_EQ(e.offset(), c.offset) << shown(c.doc) << ": " << e.message().as_string_view();
         EXPECT_EQ(e.line(), c.line) << shown(c.doc);
         EXPECT_EQ(e.column(), c.column) << shown(c.doc);
-        EXPECT_EQ(std::string(e.path().view()), c.path) << shown(c.doc);
+        EXPECT_EQ(std::string(e.path().as_string_view()), c.path) << shown(c.doc);
     }
 }
 
@@ -191,12 +193,12 @@ TEST(XmlReader_Tests, AStreamInPiecesIsTheWholeDocument) {
             EXPECT_EQ(cut.ok, whole.ok) << shown(doc) << " in pieces of " << piece;
             if (whole.error && cut.error) {
                 EXPECT_EQ(*cut.error, *whole.error) << shown(doc) << " in pieces of " << piece << ": "
-                    << cut.error->message().view() << " / " << whole.error->message().view();
+                    << cut.error->message().as_string_view() << " / " << whole.error->message().as_string_view();
             }
         }
     }
     auto checked = dump(big);
-    EXPECT_TRUE(checked.ok) << (checked.error ? std::string(checked.error->message().view()) : "");
+    EXPECT_TRUE(checked.ok) << (checked.error ? std::string(checked.error->message().as_string_view()) : "");
 }
 
 // Text in an attribute's value is normalized (XML 1.0, 3.3.3): each
@@ -360,7 +362,7 @@ TEST(XmlReader_Tests, Encodings) {
         std::string expected = "P xml " + shown(decl) + "\n" + utf8.tokens.substr(utf8.tokens.find('\n') + 1);
         for (size_t piece : {1, 3, 7, 4096}) {
             auto d = dump_stream(doc, piece);
-            EXPECT_TRUE(d.ok) << what << " in pieces of " << piece << ": " << (d.error ? std::string(d.error->message().view()) : "");
+            EXPECT_TRUE(d.ok) << what << " in pieces of " << piece << ": " << (d.error ? std::string(d.error->message().as_string_view()) : "");
             EXPECT_EQ(d.tokens, expected) << what << " in pieces of " << piece;
         }
         auto d = dump(doc);
@@ -433,7 +435,7 @@ TEST(XmlReader_Tests, Encodings) {
     for (auto& [doc, code] : refused) {
         auto d = dump(doc);
         ASSERT_FALSE(d.ok) << shown(doc);
-        EXPECT_EQ(d.error->code(), code) << shown(doc) << ": " << d.error->message().view();
+        EXPECT_EQ(d.error->code(), code) << shown(doc) << ": " << d.error->message().as_string_view();
     }
     // UTF-16 declaring another encoding
     auto mismatch = std::string("\xFF\xFE") + bytes(txt::encode(string("<?xml version='1.0' encoding='ISO-8859-1'?><a/>"), txt::encoding::utf16le));
@@ -461,14 +463,18 @@ TEST(XmlReader_Tests, Attacks) {
         {"<!DOCTYPE foo [<!ENTITY a \"" + std::string(100000, 'a') + "\">]><foo>" + [] { std::string s; for (int i = 0; i < 1000; ++i) s += "&a;"; return s; }() + "</foo>", "quadratic blowup"},
     };
     for (auto& [doc, what] : attacks) {
-        auto t0 = std::chrono::steady_clock::now();
         auto d = dump(doc);
-        auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
         ASSERT_FALSE(d.ok) << what;
-        EXPECT_EQ(d.error->code(), errc::undefined_entity) << what << ": " << d.error->message().view();
-        EXPECT_LT(ms, 1000) << what;
+        EXPECT_EQ(d.error->code(), errc::undefined_entity) << what << ": " << d.error->message().as_string_view();
         auto tree = xml::parse(string(doc));
         EXPECT_FALSE(tree.has_value());
+        // nothing expanded, against a plain document of the same length, not
+        // the clock (RULES, tests under load): read once at most; an
+        // expansion is 10^9 "lol"s or 100 MB of a's (1000 times the text).
+        // Times under 0.1 ms count as 0.1 ms
+        const std::string plain = "<foo>" + std::string(doc.size(), 'x') + "</foo>";
+        EXPECT_TIME_RATIO([&] { return dump(plain).ok; }, [&] { return dump(doc).ok; }, 10.0,
+                          linearity::Options{.repeats = 3, .resolution = 1e-4});
     }
     // a parameter entity is never interpreted: the subset is skipped, the
     // document is what it is
@@ -515,7 +521,7 @@ TEST(XmlReader_Tests, TokenSizeLimit) {
                             "<a><!--" + std::string(100000, 'x') + "--></a>"}) {
         auto d = dump_stream(doc, 4096, o);
         ASSERT_FALSE(d.ok);
-        EXPECT_EQ(d.error->code(), errc::out_of_range) << d.error->message().view();
+        EXPECT_EQ(d.error->code(), errc::out_of_range) << d.error->message().as_string_view();
         EXPECT_TRUE(dump(doc, o).ok);
     }
     std::string fits = "<a>" + std::string(60000, 'x') + "</a>";
@@ -526,36 +532,86 @@ TEST(XmlReader_Tests, TokenSizeLimit) {
 // and the token is read once, not once a byte — linear, where a reader
 // that reads again from the token's start on each byte takes 10^10 steps
 TEST(XmlReader_Tests, ALargeTokenFedSlowlyIsReadOnce) {
-    const size_t n = 200000;
-    std::string docs[] = {
-        "<a>" + std::string(n, 'x') + "</a>",
-        "<a b='" + std::string(n, 'x') + "'/>",
-        "<a b=\"" + std::string(n, '>') + "\"/>",
-        "<a><!--" + [&] { std::string s; for (size_t i = 0; i < n / 2; ++i) s += "-x"; return s; }() + "--></a>",
-        "<a><![CDATA[" + std::string(n, ']') + "x]]></a>",
-        "<a><?p " + std::string(n, '?') + "x?></a>",
-        "<!DOCTYPE a [<!ENTITY e '" + std::string(n, '>') + "'>]><a/>",
+    auto doc_of = [](int kind, size_t n) -> std::string {
+        switch (kind) {
+            case 0: return "<a>" + std::string(n, 'x') + "</a>";
+            case 1: return "<a b='" + std::string(n, 'x') + "'/>";
+            case 2: return "<a b=\"" + std::string(n, '>') + "\"/>";
+            case 3: return "<a><!--" + [&] { std::string s; for (size_t i = 0; i < n / 2; ++i) s += "-x"; return s; }() + "--></a>";
+            case 4: return "<a><![CDATA[" + std::string(n, ']') + "x]]></a>";
+            case 5: return "<a><?p " + std::string(n, '?') + "x?></a>";
+            default: return "<!DOCTYPE a [<!ENTITY e '" + std::string(n, '>') + "'>]><a/>";
+        }
     };
-    for (auto& doc : docs) {
-        auto t0 = std::chrono::steady_clock::now();
+    for (int kind = 0; kind < 7; ++kind) {
+        const std::string doc = doc_of(kind, 200000);
         auto d = dump_stream(doc, 1);
-        auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
-        EXPECT_TRUE(d.ok) << doc.substr(0, 20) << ": " << (d.error ? std::string(d.error->message().view()) : "");
-        EXPECT_LT(ms, 3000) << doc.substr(0, 20);
+        EXPECT_TRUE(d.ok) << doc.substr(0, 20) << ": " << (d.error ? std::string(d.error->message().as_string_view()) : "");
+        // linear as growth, not against the clock (RULES, tests under
+        // load): a token 4 times longer, about 4 times the time; 16 before
+        EXPECT_LINEAR([&](size_t n) { return doc_of(kind, n); }, [](const std::string& t) { return dump_stream(t, 1).ok; },
+                      linearity::Options{.n = 12500, .max_n = 200000, .repeats = 3});
     }
 }
 
-TEST(XmlReader_Tests, ManyAttributesAndNamespaces) {
-    std::string doc = "<a";
-    for (int i = 0; i < 20000; ++i) {
-        doc += " a" + std::to_string(i) + "='" + std::to_string(i) + "'";
+// An XML declaration whose value has no closing quote before the "?>"
+// (fix-fuzz-five 2, the fuzz's input of 523 926 bytes timed out): the
+// declaration ends at its first "?>" (no value of it may hold a '?':
+// version 1.x, an encoding's name, yes or no), so the open quote is a
+// syntax error there, at the quote, in memory and in a stream alike. The
+// reading asked for more instead, while the finder had found the "?>":
+// a stream had the token read again from its start, its value searched
+// to the end of the buffer, on every read
+TEST(XmlReader_Tests, ADeclarationWithAnOpenQuoteEndsAtItsQuestionMark) {
+    auto doc_of = [](size_t n) { return "<?xml version=\"1.0?>" + std::string(n, 'x'); };
+    // the quote closed nowhere, and closed past the "?>" by a second one
+    for (const std::string& doc : {doc_of(1000), doc_of(1000) + "\"?><a/>"}) {
+        for (auto d : {dump(doc), dump_stream(doc, 1), dump_stream(doc, 7)}) {
+            ASSERT_FALSE(d.ok);
+            EXPECT_EQ(d.error->code(), errc::syntax) << d.error->message().as_string_view();
+            EXPECT_EQ(d.error->offset(), 14u);   // the quote: "<?xml version=" is 14 bytes
+        }
     }
-    auto t0 = std::chrono::steady_clock::now();
+    // read once: the stream a byte a read, a tail 4 times longer about 4
+    // times the work (16 before: the tail searched for the quote at each byte)
+    EXPECT_LINEAR([&](size_t n) { return doc_of(n); }, [](const std::string& t) { return !dump_stream(t, 1).ok; },
+                  linearity::Options{.n = 12500, .max_n = 200000, .repeats = 3});
+}
+
+// A tag of 20 000 attributes, and of 20 000 namespace prefixes: a repeated
+// name and two attributes of one namespace under two prefixes found
+// through tables, not by comparing each with all before it. The cost
+// checked as growth (tests/common/linearity.h: n and 4n timed in one run,
+// the least of repeats), not against the clock: a wall-clock bound read
+// 7.1 s under TSan (cm-test, 2026-10-13) for what is linear there too
+TEST(XmlReader_Tests, ManyAttributesAndNamespaces) {
+    auto attributes = [](size_t n) {
+        std::string doc = "<a";
+        for (size_t i = 0; i < n; ++i) {
+            doc += " a" + std::to_string(i) + "='" + std::to_string(i) + "'";
+        }
+        return doc;
+    };
+    auto prefixes = [](size_t n) {
+        std::string ns = "<a";
+        for (size_t i = 0; i < n; ++i) {
+            ns += " xmlns:p" + std::to_string(i) + "='urn:" + std::to_string(i) + "'";
+        }
+        ns += " xmlns:same='urn:0'";
+        return ns;
+    };
+    std::string doc = attributes(20000);
     EXPECT_TRUE(dump(doc + "/>").ok);
     auto dup = dump(doc + " a19999='x'/>");
     ASSERT_FALSE(dup.ok);
     EXPECT_EQ(dup.error->code(), errc::duplicate_key);
     EXPECT_EQ(dup.error->offset(), doc.size() + 1);
+    // two names repeated: the one reported is the first attribute, in the
+    // document's order, whose name came before (a5 here, not a19999)
+    auto two = dump(doc + " a5='x' a19999='x'/>");
+    ASSERT_FALSE(two.ok);
+    EXPECT_EQ(two.error->code(), errc::duplicate_key);
+    EXPECT_EQ(two.error->offset(), doc.size() + 1);
     // 20000 prefixes, and two attributes of one namespace under two of them
     std::string ns = "<a";
     for (int i = 0; i < 20000; ++i) {
@@ -569,8 +625,11 @@ TEST(XmlReader_Tests, ManyAttributesAndNamespaces) {
     auto clash = dump(ns + " same:x='2'/>");
     ASSERT_FALSE(clash.ok);
     EXPECT_EQ(clash.error->code(), errc::duplicate_key);
-    auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
-    EXPECT_LT(ms, 3000);
+    // the growth: the repeated name at the end, the clash of the last prefix's
+    EXPECT_LINEAR([&](size_t n) { return attributes(n) + " a" + std::to_string(n - 1) + "='x'/>"; },
+                  [](const std::string& d) { return dump(d).ok; }, linearity::Options{.n = 2000, .max_n = size_t(1) << 18, .repeats = 3});
+    EXPECT_LINEAR([&](size_t n) { return prefixes(n) + " p0:x='1' same:x='2'/>"; },
+                  [](const std::string& d) { return dump(d).ok; }, linearity::Options{.n = 2000, .max_n = size_t(1) << 18, .repeats = 3});
     // a prefix bound on every level of a deep document, and dropped with it
     std::string deep;
     for (int i = 0; i < 500; ++i) {
@@ -766,7 +825,7 @@ TEST(XmlReader_Tests, Mutations) {
             ASSERT_EQ(cut.ok, whole.ok) << shown(d) << " in pieces of " << piece;
             if (whole.error) {
                 ASSERT_EQ(*cut.error, *whole.error) << shown(d) << " in pieces of " << piece << ": "
-                    << cut.error->message().view() << " / " << whole.error->message().view();
+                    << cut.error->message().as_string_view() << " / " << whole.error->message().as_string_view();
             }
         }
         if (whole.ok) {
@@ -802,10 +861,70 @@ TEST(XmlReader_Tests, PositionsAfterTheBufferMoves) {
         for (size_t piece : {1, 7, 4096, 5000}) {
             auto cut = dump_stream(doc, piece);
             ASSERT_FALSE(cut.ok);
-            EXPECT_EQ(*cut.error, *whole.error) << piece << ": " << cut.error->message().view() << " / " << whole.error->message().view();
+            EXPECT_EQ(*cut.error, *whole.error) << piece << ": " << cut.error->message().as_string_view() << " / " << whole.error->message().as_string_view();
         }
     }
     EXPECT_EQ(dump(wide).error->column(), 9u + 30000 + 3000 * 5 + 1);
     EXPECT_EQ(dump(tall).error->line(), 5002u);
     EXPECT_EQ(dump(tall).error->column(), 6u);
+}
+
+// The buffer a stream is read into takes all the room it holds (fix-xml-m,
+// as encoding's TextBuffer in later-perf L12): a token longer than the
+// buffer grows it, and the room room() gives is the buffer's whole
+// capacity, not the size the growth asked for. One attribute value is
+// left open while the room is filled to its last byte six times; the
+// buffer is what was fed plus the room given (the token starts at the
+// front, so nothing is dropped). The expected sizes come from the maker's
+// rules (core/detail/maker.h): the first asks for the io block
+// (config::io_buffer_size, 8192); a growth asks for the end plus half a
+// block, which vector raises to twice its capacity; a request up to the
+// last class (65520 bytes) takes the smallest class that holds it
+// (buffer_classes: 8176 < 8192 <= 10896, 16368 < 21792 <= 21824,
+// 32752 < 43648 <= 65520), and past it a range of 64 KiB pages less the
+// 16-byte header (ArrayBase): 131040 + 16 -> 2 pages, 131056;
+// 262112 + 16 -> 4 pages, 262128; 524256 + 16 -> 8 pages, 524272. Taken
+// by its size, the room was the size asked for (8192, 16384, 32768,
+// 65536, 131072, 262144): the class's rest and half of each range's pages
+// unused. Under the address sanitizer a buffer is the capacity asked for
+// (maker.h).
+TEST(XmlReader_Tests, AStreamBufferGrowsIntoAllTheRoomItHolds) {
+    using Scanner = sgcl::encoding::detail::XmlScanner<xml>;
+    Scanner s{xml::options()};
+    xml::token t;
+    std::string fed;
+    std::vector<size_t> sizes;
+    auto feed = [&](const std::string& bytes) {
+        auto room = s.room();
+        EXPECT_GE(room.size(), bytes.size());
+        std::memcpy(room.data(), bytes.data(), bytes.size());
+        s.received(sgcl::expected<size_t, sgcl::io::error>(bytes.size()));
+        fed += bytes;
+    };
+    for (int i = 0; i < 6; ++i) {
+        auto room = s.room();
+        sizes.push_back(fed.size() + room.size());
+        // every byte of the room written and kept through the next growth
+        std::string bytes = fed.empty() ? "<a b=\"" : "";
+        while (bytes.size() < room.size()) {
+            bytes.push_back(char('a' + (fed.size() + bytes.size()) % 23));
+        }
+        feed(bytes);
+        ASSERT_EQ(s.step(t), Scanner::Step::more);
+    }
+#if defined(SGCL_ASAN)
+    const std::vector<size_t> expected = {8192, 16384, 32768, 65536, 131072, 262144};
+#else
+    const std::vector<size_t> expected = {10896, 21824, 65520, 131056, 262128, 524272};
+#endif
+    EXPECT_EQ(sizes, expected);
+    feed("\"/>");
+    s.received(sgcl::expected<size_t, sgcl::io::error>(size_t(0)));
+    ASSERT_EQ(s.step(t), Scanner::Step::token);
+    ASSERT_EQ(t.type(), xml::token::kind::start_element);
+    ASSERT_EQ(t.attributes().size(), 1u);
+    EXPECT_TRUE(t.attributes()[0].value.as_string_view() == std::string_view(fed).substr(6, fed.size() - 9));
+    ASSERT_EQ(s.step(t), Scanner::Step::token);
+    EXPECT_EQ(t.type(), xml::token::kind::end_element);
+    EXPECT_EQ(s.step(t), Scanner::Step::end);
 }

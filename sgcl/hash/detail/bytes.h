@@ -5,14 +5,16 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../../core/array.h"
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/array.h>
+#include <sgcl/core/detail/os.h>
 
 #include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 
-namespace sgcl::hash::detail {
+namespace sgcl::inline v1::hash::detail {
     // Eight bytes as a little-endian word, from any address: a memcpy of a
     // known length is one load; a big-endian machine, where the result of a
     // hash must not change, puts the word together byte by byte

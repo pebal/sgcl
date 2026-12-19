@@ -3,11 +3,14 @@
 # sgcl::net::sftp::file::set_stat, async_set_stat
 
 ```cpp
-expected<void, io::error> set_stat(const attributes& a) const;                                // (1)
-async::task<expected<void, io::error>> async_set_stat(const attributes& a) const noexcept;    // (2)
+expected<void, io::error> set_stat(const attributes& a) const;                       // (1)
+async::task<expected<void, io::error>> async_set_stat(const attributes& a) const;    // (2)
 ```
 
-Changes the attributes of the open file (`FSETSTAT`): what `a` holds is sent, the rest left as it is.
+Changes the attributes of the open file (`FSETSTAT`): what `a` holds is sent, the rest left as it is. SFTP version 3
+carries the times in whole seconds since 1970 in 32 bits: a time the field cannot carry — before
+1970-01-01T00:00:00Z or after 2106-02-07T06:28:15Z, taken to the second below — is refused at the call, never sent as
+another time.
 
 1. On a thread, as [task::wait](../../../async/task/wait.md) is.
 2. In a task, which holds no worker while it waits.
@@ -28,28 +31,33 @@ One round trip; two when one time is set alone.
 
 ## Exceptions
 
+- (1–2) `std::invalid_argument` for a time of `a` outside what SFTP version 3 carries, at the call, before anything is
+  sent: "sftp::file::set_stat: a time outside what SFTP version 3 carries (1970-01-01 to 2106-02-07T06:28:15Z)".
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task
+  is made.
 - (1) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- (2) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/sftp.h"
-#include "sgcl/net/ssh.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/sftp.h>
+#include <sgcl/net/ssh.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::mkdir_all("files");  // the directory the server serves
+    io::mkdir_all("files");  // the directory the server serves
     net::ssh::server srv;
     srv.host_keys = {net::ssh::private_key::generate()};
-    srv.check_password = [](const string& user, const string& password) { return password == "secret"; };
+    srv.check_password = [](const string& user, string_view password) {
+        return password == "secret";
+    };
     srv.handle([](net::ssh::server_session s) {
         if (s.subsystem() == "sftp") {
-            (void)net::sftp::serve(s, "files");
+            net::sftp::serve(s, "files");
         }
     });
     net::listener l = net::tcp::listen("127.0.0.1:0");

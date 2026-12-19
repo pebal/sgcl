@@ -7,7 +7,8 @@
 // shortest format for each length and value) and read back, every format
 // read where it is not the shortest, the timestamp extension in its three
 // forms, the errors, the limits, and what MessagePack has no format for.
-#include "common.h"
+#include <tests/encoding/common.h>
+#include <tests/encoding/document_values.h>
 
 #include <cmath>
 #include <string>
@@ -32,7 +33,7 @@ namespace {
     }
 
     std::string diag(const cbor& c) {
-        return std::string(c.to_string().view());
+        return std::string(c.to_string().as_string_view());
     }
 }
 
@@ -64,10 +65,10 @@ TEST(Msgpack_Tests, TheFormatsAtTheirEdges) {
         std::string want = n <= 31 ? std::string(1, "0123456789abcdef"[(0xA0 | n) >> 4]) + "0123456789abcdef"[(0xA0 | n) & 15]
                          : n <= 255 ? "d9" : n <= 65535 ? "da" : "db";
         EXPECT_EQ(head.substr(0, 2), want.substr(0, 2)) << n;
-        EXPECT_EQ(*msgpack::parse(t)->as_string(), sgcl::string(s));
+        EXPECT_EQ(*exact_string(*msgpack::parse(t)), sgcl::string(s));
         auto b = msgpack::encode(cbor::bytes(sgcl::vector<byte>(n)));
         EXPECT_EQ(hexs(b).substr(0, 2), n <= 255 ? "c4" : n <= 65535 ? "c5" : "c6") << n;
-        EXPECT_EQ(msgpack::parse(b)->as_bytes()->size(), n);
+        EXPECT_EQ(exact_bytes(*msgpack::parse(b))->size(), n);
         sgcl::vector<cbor> items(n, cbor(1));
         auto a = msgpack::encode(cbor::array(items));
         EXPECT_EQ(hexs(a).substr(0, 2), n <= 15 ? hexs(sgcl::vector<byte>{byte(0x90 | n)}) : n <= 65535 ? "dc" : "dd") << n;
@@ -85,7 +86,7 @@ TEST(Msgpack_Tests, TheFormatsAtTheirEdges) {
         auto eb = msgpack::parse(e);
         ASSERT_TRUE(eb);
         EXPECT_EQ(eb->tag(), 9u);
-        EXPECT_EQ(eb->as_bytes()->size(), n);
+        EXPECT_EQ(exact_bytes(*eb)->size(), n);
     }
     for (size_t n : {2, 4, 8, 16}) {
         auto e = msgpack::encode(cbor::extension(-2, sgcl::vector<byte>(n)));
@@ -146,12 +147,12 @@ TEST(Msgpack_Tests, Timestamps) {
         ASSERT_TRUE(back->as_time()) << c.seconds;
         EXPECT_EQ(back->as_time()->unix_nano(), t.unix_nano()) << c.seconds;
         // a CBOR instant (tag 1) is written as the timestamp
-        EXPECT_EQ(msgpack::parse(msgpack::encode(cbor::epoch_time(datetime::from_unix(c.seconds, zone::utc()))))->as_time()->unix(), c.seconds);
+        EXPECT_EQ(msgpack::parse(msgpack::encode(cbor::epoch_time(datetime::from_unix(c.seconds, zone::utc()))))->as_time()->unix_seconds(), c.seconds);
     }
     EXPECT_EQ(hexs(msgpack::encode(msgpack::timestamp(datetime::from_unix_nano(1700000000500000000, zone::utc())))), "d7ff" "77359400" "6553f100");
     // the instants past a datetime's years: the end of them
-    EXPECT_EQ(msgpack::parse(bytes("d7ffee6b27ffffffffff"))->as_time()->unix(), datetime::from_unix(INT64_MAX).unix());
-    EXPECT_EQ(msgpack::parse(bytes("c70cff000000000000000400000000"))->as_time()->unix(), datetime::from_unix(INT64_MAX).unix());
+    EXPECT_EQ(msgpack::parse(bytes("d7ffee6b27ffffffffff"))->as_time()->unix_seconds(), datetime::from_unix(INT64_MAX).unix_seconds());
+    EXPECT_EQ(msgpack::parse(bytes("c70cff000000000000000400000000"))->as_time()->unix_seconds(), datetime::from_unix(INT64_MAX).unix_seconds());
     // a timestamp of a wrong length or past 999999999 ns
     EXPECT_EQ(msgpack::parse(bytes("d5ff0000")).error().code(), errc::syntax);
     EXPECT_EQ(msgpack::parse(bytes("d7ffee6b2800ffffffff")).error().code(), errc::out_of_range);
@@ -198,10 +199,10 @@ TEST(Msgpack_Tests, Errors) {
     EXPECT_EQ(msgpack::parse(bytes("919191c0"), o).error().code(), errc::depth_limit);
     std::string deep(300000, '\x91');
     deep += '\xc0';
-    auto d = msgpack::parse(sgcl::slice<const byte>(reinterpret_cast<const byte*>(deep.data()), deep.size()));
+    auto d = msgpack::parse(sgcl::span<const byte>(reinterpret_cast<const byte*>(deep.data()), deep.size()));
     EXPECT_EQ(d.error().code(), errc::depth_limit);
     o.max_depth = 400000;
-    auto dd = msgpack::parse(sgcl::slice<const byte>(reinterpret_cast<const byte*>(deep.data()), deep.size()), o);
+    auto dd = msgpack::parse(sgcl::span<const byte>(reinterpret_cast<const byte*>(deep.data()), deep.size()), o);
     ASSERT_TRUE(dd);
     EXPECT_EQ(msgpack::encode(*dd).size(), deep.size());
     // what MessagePack has no format for
@@ -281,6 +282,51 @@ TEST(Msgpack_Tests, ValuesOfAStream) {
         auto y = co_await msgpack::async_parse(in, cbor::options());
         co_return x && y && y->size() == 2 ? 1 : -1;
     }(seq));
+    EXPECT_EQ(t.wait(), 1);
+    sgcl::async::scheduler::stop();
+}
+
+// Strings past 64 KiB read from a stream: a declared length is read in
+// pieces as the bytes come (64 KiB, then as much as is held: fix-mem-pa,
+// DESIGN 564), never set aside at once. An array of a byte string of 1 MiB
+// + 17 (bin 32), a text of 200 000 and a byte string of
+// 70 000, then a small item, read as they were written in pieces of 4096
+// and of 65 537 bytes, in a task too; cut inside the long string, the
+// stream's end
+TEST(Msgpack_Tests, LongStringsOfAStream) {
+    sgcl::vector<byte> big((size_t(1) << 20) + 17), mid(70000);
+    for (size_t i = 0; i < big.size(); ++i) {
+        big[i] = byte(i * 7 + (i >> 9));
+    }
+    for (size_t i = 0; i < mid.size(); ++i) {
+        mid[i] = byte(i * 13);
+    }
+    const cbor value = cbor::array({cbor::bytes(big), cbor(sgcl::string(std::string(200000, 'q'))), cbor::bytes(mid)});
+    const auto first = msgpack::encode(value);
+    std::string seq(reinterpret_cast<const char*>(first.data()), first.size());
+    seq += "\x2a";   // 42
+    for (size_t piece : {size_t(4096), size_t(65537)}) {
+        sgcl::io::reader in(make_tracked<dribble>(seq, piece));
+        auto a = msgpack::parse(in);
+        ASSERT_TRUE(a) << piece << ": " << a.error().message().c_str();
+        EXPECT_EQ(*a, value) << piece;
+        auto b = msgpack::parse(in);
+        ASSERT_TRUE(b) << piece;
+        EXPECT_EQ(*exact_int(*b), 42);
+    }
+    sgcl::io::reader cut(make_tracked<dribble>(seq.substr(0, 300000), 4096));
+    auto c = msgpack::parse(cut);
+    ASSERT_FALSE(c);
+    EXPECT_EQ(c.error().code(), errc::unexpected_end);
+    auto t = sgcl::async::spawn([](std::string seq, cbor value) -> sgcl::async::task<int> {
+        sgcl::io::reader in(make_tracked<dribble>(seq, 5000));
+        auto x = co_await msgpack::async_parse(in);
+        if (!x || *x != value) {
+            co_return -1;
+        }
+        auto y = co_await msgpack::async_parse(in);
+        co_return y && *exact_int(*y) == 42 ? 1 : -2;
+    }(seq, value));
     EXPECT_EQ(t.wait(), 1);
     sgcl::async::scheduler::stop();
 }

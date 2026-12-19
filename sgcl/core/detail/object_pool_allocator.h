@@ -5,9 +5,13 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "object_pool_allocator_base.h"
+#include <sgcl/core/detail/object_pool_allocator_base.h>
+#include <sgcl/core/detail/page.h>
+#include <sgcl/core/detail/types.h>
 
-namespace sgcl::detail {
+#include <type_traits>
+
+namespace sgcl::inline v1::detail {
     // The pool of T: its value type and free function. Never constructed:
     // a thread makes the pool's allocator as an ObjectPoolAllocatorBase
     // from T's Metadata (thread.h: _make_pool_allocator).

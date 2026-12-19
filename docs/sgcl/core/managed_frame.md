@@ -3,7 +3,7 @@
 # sgcl::managed_frame
 
 ```cpp
-#include "sgcl/core/coroutine.h"   // or "sgcl/core.h"
+#include <sgcl/core/coroutine.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     struct managed_frame {
@@ -17,7 +17,7 @@ namespace sgcl {
 }
 ```
 
-**Requires [rooted](rooted/README.md) outside a stack or a managed object.**
+**Requires [box](box/README.md) outside a stack or a managed object.**
 
 `sgcl::managed_frame` is the base of a promise type whose coroutines get their frames from the managed heap. The
 compiler looks the allocation function of a coroutine up in the scope of its promise type, so a promise that derives
@@ -34,13 +34,16 @@ counterpart: a C++ frame is the program's to allocate, a Go goroutine's stack is
 
 ## Rules
 
-- The frame is allocated as a managed buffer: the size rounded up to whole words, four words of header in front of
-  it, all zeroed, in the state of an object a `unique_ptr` owns until a `frame_ptr` takes it over. Out of managed
+- The frame is allocated as a managed buffer, on pages of the frames' own: the size rounded up to whole words, four
+  words of header in front of it, all zeroed, in the state of an object a `unique_ptr` owns until a `frame_ptr` takes
+  it over. Out of managed
   memory, the program ends with a diagnostic, as every managed allocation does
   ([collector](collector/README.md#the-memory-limit)).
 - `operator delete` runs when the coroutine is destroyed, after the destructors of its locals and promise. It frees
   a frame that no `frame_ptr` took over (an exception thrown before `get_return_object`) and does nothing for a frame
-  taken over, which the collector reclaims once nothing refers to it.
+  taken over, which the collector reclaims once nothing refers to it. A frame taken over whose coroutine nobody
+  destroyed by then (abandoned, never started) has its coroutine destroyed by the sweep that frees it: the
+  destructors of its locals and promise run on a collector's thread ([frame_ptr](frame_ptr/README.md)).
 - `self` is set by the `frame_ptr` that takes the frame over: the frame's own tracked pointer, a cycle of one that
   holds nothing alive. An awaiter copies it to hold the frame while the coroutine waits.
 - A coroutine that waits on the library's primitives (a channel, a task, the scheduler) must have a promise derived
@@ -68,8 +71,8 @@ counterpart: a C++ frame is the program's to allocate, a Go goroutine's stack is
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <coroutine>
 #include <type_traits>
 

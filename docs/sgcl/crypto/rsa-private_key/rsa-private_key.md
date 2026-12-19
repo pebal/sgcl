@@ -8,7 +8,7 @@ private_key(const private_key& other) = delete;    // (2)
 ```
 
 Moves a key. There is no other constructor: a key is made by [generate](generate.md), read by
-[from_pkcs1_der](from_pkcs1_der.md), [from_pkcs8_der](from_pkcs8_der.md) or [from_pem](from_pem.md), or copied by
+[from_pkcs1_der](from_pkcs1_der.md), [from_pkcs8_der](from_pkcs8_der.md) or [from_pem](../mixin/private_key/from_pem.md), or copied by
 [clone](clone.md).
 
 1. Takes the numbers of `other` over and leaves `other` empty: a call on it that uses the numbers is `logic_error`.
@@ -32,8 +32,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

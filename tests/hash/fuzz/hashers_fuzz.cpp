@@ -8,7 +8,10 @@
 // the pieces (empty ones included) and wherever value() was asked on the
 // way; a copy taken half way must go on as the original does; reset() must
 // give a fresh hasher; digest() must be value() in big-endian bytes. The
-// CRCs' resume() and combine() must give the CRC of the whole. The input:
+// CRCs' resume() and combine() must give the CRC of the whole. MurmurHash3
+// x86_32 and x64_128 seeded; hash::crc of a named model (picked by the seed)
+// and of the same parameters as a model of one's own (the two paths must
+// agree), and of a random model made of the seed's bytes. The input:
 // four bytes of piece sizes (each 0..765), eight of a seed (xxh3, xxh32, xxh64, maphash),
 // sixteen of a SipHash key, then the message. No oracle outside the
 // library: the vectors of tests/hash hold the one-shot forms to the
@@ -16,7 +19,7 @@
 //
 // Built with libFuzzer (tests/fuzz/run.sh tests/hash/fuzz/hashers_fuzz.cpp)
 // or replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/hash/hash.h"
+#include <sgcl/hash/hash.h>
 
 #include <cstdint>
 #include <cstring>
@@ -31,8 +34,8 @@ namespace {
         }
     }
 
-    slice<const byte> view(const uint8_t* p, size_t n) {
-        return slice<const byte>(reinterpret_cast<const byte*>(p), n);
+    span<const byte> view(const uint8_t* p, size_t n) {
+        return span<const byte>(reinterpret_cast<const byte*>(p), n);
     }
 
     struct Pieces {
@@ -46,7 +49,7 @@ namespace {
 
     template<class V>
     bool equal(const V& a, const V& b) {
-        if constexpr (std::is_integral_v<V>) {
+        if constexpr (std::is_integral_v<V> || requires { a.first; }) {
             return a == b;
         } else {
             return std::memcmp(a.data(), b.data(), a.size()) == 0;
@@ -58,7 +61,17 @@ namespace {
     void check_digest(const H& h) {
         auto v = h.value();
         auto d = h.digest();
-        if constexpr (std::is_integral_v<decltype(v)>) {
+        if constexpr (requires { v.first; }) {
+            // murmur3_128: h1 then h2, each little-endian
+            for (size_t i = 0; i < 8; ++i) {
+                check(uint8_t(d[i]) == uint8_t(v.first >> (8 * i)));
+                check(uint8_t(d[8 + i]) == uint8_t(v.second >> (8 * i)));
+            }
+        } else if constexpr (std::is_same_v<H, hash::crc>) {
+            for (size_t i = 0; i < 8; ++i) {
+                check(uint8_t(d[i]) == uint8_t(v >> (8 * (7 - i))));
+            }
+        } else if constexpr (std::is_integral_v<decltype(v)>) {
             check(d.size() == sizeof v);
             for (size_t i = 0; i < d.size(); ++i) {
                 check(uint8_t(d[i]) == uint8_t(v >> (8 * (d.size() - 1 - i))));
@@ -162,6 +175,30 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     streamed(hash::maphash(seed), p, n, pz, hash::maphash::of(view(p, n), seed));
     streamed(hash::siphash(key), p, n, pz, hash::siphash::of(view(p, n), key));
 
+    streamed(hash::murmur3_32(uint32_t(seed)), p, n, pz, hash::murmur3_32::of(view(p, n), uint32_t(seed)));
+    streamed(hash::murmur3_128(uint32_t(seed >> 32)), p, n, pz, hash::murmur3_128::of(view(p, n), uint32_t(seed >> 32)));
+    // a named model, the same parameters on the path of one's own, and a random model
+    static const hash::crc_model* const models[] = {&hash::crc_model::crc8_autosar, &hash::crc_model::crc16_modbus, &hash::crc_model::crc16_xmodem,
+                                                    &hash::crc_model::crc24_openpgp, &hash::crc_model::crc32_mpeg_2, &hash::crc_model::crc32_autosar,
+                                                    &hash::crc_model::crc32_iso_hdlc, &hash::crc_model::crc64_nvme, &hash::crc_model::crc64_ecma_182,
+                                                    &hash::crc_model::crc5_usb, &hash::crc_model::crc15_can, &hash::crc_model::crc64_redis};
+    const hash::crc_model& named = *models[seed % (sizeof models / sizeof models[0])];
+    hash::crc_model own = named;
+    own.catalogue = 0;
+    const uint64_t want = hash::crc::of(view(p, n), named);
+    check(hash::crc::of(view(p, n), own) == want);
+    streamed(hash::crc(named), p, n, pz, want);
+    hash::crc_model any;
+    any.width = 1 + unsigned(uint8_t(key[0])) % 64;
+    const uint64_t mask = any.width == 64 ? ~uint64_t(0) : (uint64_t(1) << any.width) - 1;
+    uint64_t words[2];
+    std::memcpy(words, key.data(), 16);
+    any.poly = (words[0] & mask) | 1;
+    any.init = words[1] & mask;
+    any.xorout = (words[0] >> 7) & mask;
+    any.refin = uint8_t(key[1]) & 1;
+    any.refout = uint8_t(key[1]) & 2;
+    streamed(hash::crc(any), p, n, pz, hash::crc::of(view(p, n), any));
     crc_parts<hash::crc32>(p, n, size_t(seed));
     crc_parts<hash::crc32c>(p, n, size_t(seed >> 32));
     return 0;

@@ -3,7 +3,7 @@
 # sgcl::txt::tab_options
 
 ```cpp
-#include "sgcl/txt/tab_writer.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/tab_writer.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     struct tab_options {
@@ -42,8 +42,8 @@ columns: Go's `tabwriter.NewWriter` arguments and flags.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

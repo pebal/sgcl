@@ -9,8 +9,8 @@
 // pieces of a chosen size.
 #pragma once
 
-#include "tests/types.h"
-#include "sgcl/encoding/encoding.h"
+#include <tests/types.h>
+#include <sgcl/encoding/encoding.h>
 
 #include <cstring>
 #include <functional>
@@ -65,13 +65,19 @@ namespace enc_test {
         return std::vector<byte>(p, p + s.size());
     }
 
-    inline sgcl::slice<const byte> as_slice(const std::vector<byte>& v) {
-        return sgcl::slice<const byte>(v.data(), v.size());
+    inline sgcl::span<const byte> as_span(const std::vector<byte>& v) {
+        return sgcl::span<const byte>(v.data(), v.size());
+    }
+
+    // A copy with its owner, for a function that keeps the bytes (a
+    // parser whose result points into them)
+    inline sgcl::vector<byte> owned(const std::vector<byte>& v) {
+        return sgcl::vector<byte>(sgcl::from_range, as_span(v));
     }
 
     // A codec by the oracle's name, strict or lenient, as two functions
     struct AnyCodec {
-        std::function<sgcl::string(sgcl::slice<const byte>)> encode;
+        std::function<sgcl::string(sgcl::span<const byte>)> encode;
         std::function<sgcl::expected<sgcl::vector<byte>, sgcl::encoding::error>(const sgcl::string&)> decode;
         bool base32 = false;
         bool padded = false;
@@ -80,7 +86,7 @@ namespace enc_test {
     template<class C>
     AnyCodec any_of(const C& c, bool b32) {
         AnyCodec a;
-        a.encode = [c](sgcl::slice<const byte> d) { return c.encode(d); };
+        a.encode = [c](sgcl::span<const byte> d) { return c.encode(d); };
         a.decode = [c](const sgcl::string& t) { return c.decode(t); };
         a.base32 = b32;
         a.padded = c.padded();
@@ -102,13 +108,13 @@ namespace enc_test {
         if (name == "base32::hex.without_padding()") return pick32(base32::hex.without_padding());
         if (name == "hex::encode" || name == "hex") {
             AnyCodec a;
-            a.encode = [](sgcl::slice<const byte> d) { return sgcl::encoding::hex::encode(d); };
+            a.encode = [](sgcl::span<const byte> d) { return sgcl::encoding::hex::encode(d); };
             a.decode = [](const sgcl::string& t) { return sgcl::encoding::hex::decode(t); };
             return a;
         }
         if (name == "ascii85::encode" || name == "ascii85") {
             AnyCodec a;
-            a.encode = [](sgcl::slice<const byte> d) { return sgcl::encoding::ascii85::encode(d); };
+            a.encode = [](sgcl::span<const byte> d) { return sgcl::encoding::ascii85::encode(d); };
             a.decode = [](const sgcl::string& t) { return sgcl::encoding::ascii85::decode(t); };
             return a;
         }
@@ -118,9 +124,12 @@ namespace enc_test {
     // A reader that hands out its bytes in pieces of at most n
     class dribble final : public io::mixin::reader<dribble> {
     public:
+        using families = sgcl::families<io::family::reader>;
+
+    public:
         dribble(std::string s, size_t n) : _s(std::move(s)), _n(n) {}
 
-        expected<size_t, io::error> read(sgcl::slice<byte> out) {
+        expected<size_t, io::error> read(sgcl::span<byte> out) {
             size_t k = std::min({out.size(), _n, _s.size() - _at});
             std::memcpy(out.data(), _s.data() + _at, k);
             _at += k;
@@ -140,9 +149,12 @@ namespace enc_test {
     // A reader that fails after its bytes
     class failing final : public io::mixin::reader<failing> {
     public:
+        using families = sgcl::families<io::family::reader>;
+
+    public:
         explicit failing(std::string s) : _s(std::move(s)) {}
 
-        expected<size_t, io::error> read(sgcl::slice<byte> out) {
+        expected<size_t, io::error> read(sgcl::span<byte> out) {
             if (_at == _s.size()) {
                 return sgcl::unexpected(io::error(std::make_error_code(std::errc::io_error), "read", "failing"));
             }
@@ -164,10 +176,13 @@ namespace enc_test {
     // A writer that keeps what it is given, counting the writes
     class sink final : public io::mixin::writer<sink> {
     public:
+        using families = sgcl::families<io::family::writer>;
+
+    public:
         using io::mixin::writer<sink>::write;
         using io::mixin::writer<sink>::async_write;
 
-        expected<size_t, io::error> write(sgcl::slice<const byte> data) {
+        expected<size_t, io::error> write(sgcl::span<const byte> data) {
             text.append(reinterpret_cast<const char*>(data.data()), data.size());
             ++writes;
             return data.size();
@@ -184,10 +199,13 @@ namespace enc_test {
     // A writer that fails every write
     class broken final : public io::mixin::writer<broken> {
     public:
+        using families = sgcl::families<io::family::writer>;
+
+    public:
         using io::mixin::writer<broken>::write;
         using io::mixin::writer<broken>::async_write;
 
-        expected<size_t, io::error> write(sgcl::slice<const byte>) {
+        expected<size_t, io::error> write(sgcl::span<const byte>) {
             return sgcl::unexpected(io::error(std::make_error_code(std::errc::broken_pipe), "write", "broken"));
         }
 
@@ -199,10 +217,13 @@ namespace enc_test {
     // A writer that fails its next `fail_next` writes and takes the rest
     class flaky final : public io::mixin::writer<flaky> {
     public:
+        using families = sgcl::families<io::family::writer>;
+
+    public:
         using io::mixin::writer<flaky>::write;
         using io::mixin::writer<flaky>::async_write;
 
-        expected<size_t, io::error> write(sgcl::slice<const byte> data) {
+        expected<size_t, io::error> write(sgcl::span<const byte> data) {
             if (fail_next) {
                 --fail_next;
                 return sgcl::unexpected(io::error(std::make_error_code(std::errc::timed_out), "write", "flaky"));
@@ -225,7 +246,7 @@ namespace enc_test {
         std::string out;
         std::vector<byte> buf(chunk);
         for (;;) {
-            auto n = r.read(sgcl::slice<byte>(buf.data(), buf.size()));
+            auto n = r.read(sgcl::span<byte>(buf.data(), buf.size()));
             if (!n) {
                 return sgcl::unexpected(n.error());
             }

@@ -3,14 +3,14 @@
 # sgcl::txt::catalog
 
 ```cpp
-#include "sgcl/txt/catalog.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/catalog.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     class catalog;
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::txt::catalog` is one language's translations the way GNU gettext keeps them: read from a .po file (the text
 translators edit) or a .mo file (what msgfmt compiles it to), looked up by the program's own text — the message id —
@@ -20,7 +20,11 @@ as it is.
 
 ## Rules
 
-- A handle of one word to an immutable table: copies share it, any number of threads read it.
+- A handle of one word to an immutable table: copies share it ([operator==](operator_cmp.md) says whether two are one),
+  any number of threads read it. The table — the messages, their index and the plural rule — is managed memory, so a
+  catalog let go of is counted by the collector's trigger.
+- A `catalog` takes part in the atomics by its word ([atomic](../../core/atomic-handle/README.md)),
+  `atomic<txt::catalog>` and `atomic_ref<txt::catalog>`, compared by identity.
 - A translation comes back as a string the catalog holds: [translate](translate.md) allocates nothing.
 - Which catalog a locale reads is the program's to choose (a file a language, [best_match](../best_match.md) among
   them); a message with placeholders is written by [format](../format.md) with a
@@ -52,11 +56,17 @@ as it is.
 | [plural_index](plural_index.md) | the form the rule gives a number |
 | [to_mo](to_mo.md) | the catalog as a .mo file |
 
+## Non-member functions
+
+| Function | Description |
+|---|---|
+| [operator==](operator_cmp.md) | whether two handles share one table |
+
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

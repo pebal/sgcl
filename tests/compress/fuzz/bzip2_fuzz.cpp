@@ -12,7 +12,8 @@
 //   - the bytes as data: compressed at the level the first byte picks, by
 //     compress and by the writer in pieces (flushed or not), decoded by the
 //     library and by libbz2 to the same.
-#include "sgcl/compress/compress.h"
+#include <sgcl/compress/compress.h>
+#include <tests/fuzz/memory.h>
 
 #include <bzlib.h>
 
@@ -23,12 +24,15 @@ namespace {
     using namespace sgcl;
 
     struct pieces {
+    public:
+        using families = sgcl::families<io::family::reader>;
+
         const uint8_t* data;
         size_t size;
         size_t step;
         size_t at = 0;
 
-        expected<size_t, io::error> read(slice<std::byte> b) {
+        expected<size_t, io::error> read(span<std::byte> b) {
             size_t n = std::min({step, b.size(), size - at});
             std::memcpy(b.data(), data + at, n);
             at += n;
@@ -39,6 +43,7 @@ namespace {
     // libbz2's decoding of the first stream; ok when it ends the stream
     // at the end of the input
     std::string bz_decompress(const uint8_t* data, size_t size, bool& ok) {
+        sgcl_fuzz::unmetered off;   // libbz2's memory is not the library's (tests/fuzz/memory.h)
         bz_stream s{};
         BZ2_bzDecompressInit(&s, 0, 0);
         std::string out;
@@ -63,14 +68,18 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         return 0;
     }
     size_t step = 1 + data[size - 1] % 13;
-    slice<const std::byte> in(reinterpret_cast<const std::byte*>(data), size);
+    span<const std::byte> in(reinterpret_cast<const std::byte*>(data), size);
     auto whole = compress::bzip2::decompress(in, compress::limits{uint64_t(1) << 24});
+    sgcl_fuzz::output(whole ? whole->size() : 0);   // what the library produced (tests/fuzz/memory.h)
     {
         compress::bzip2::reader r(pieces{data, size, step});
         std::byte buf[4096];
         std::string got;
         bool failed = false;
-        for (size_t guard = 0; guard < 8192; ++guard) {
+        // to the end or past the cap: a count of reads (8192 once) cut a
+        // long output of small reads short, which then differed from the
+        // whole form's (DESIGN 562, the large seeds)
+        while (got.size() < (1u << 24)) {
             auto n = r.read(buf);
             if (!n) {
                 failed = true;
@@ -80,6 +89,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
                 break;
             }
             got.append(reinterpret_cast<const char*>(buf), *n);
+            sgcl_fuzz::output(*n);
         }
         // the reader and the whole-memory form agree on data that decodes
         if (whole && got.size() < (1u << 24)) {
@@ -109,8 +119,9 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         const uint8_t* p = data + 1;
         const size_t n = size - 1;
         const std::string plain(reinterpret_cast<const char*>(p), n);
-        auto c = compress::bzip2::compress(slice<const std::byte>(reinterpret_cast<const std::byte*>(p), n), {.level = level});
+        auto c = compress::bzip2::compress(span<const std::byte>(reinterpret_cast<const std::byte*>(p), n), {.level = level});
         auto back = compress::bzip2::decompress(c);
+        sgcl_fuzz::output(c.size() + (back ? back->size() : 0));
         if (!back || std::string(reinterpret_cast<const char*>(back->data()), back->size()) != plain) {
             __builtin_trap();
         }
@@ -123,7 +134,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
             compress::bzip2::writer w(sink, {.level = level});
             for (size_t at = 0; at < n;) {
                 const size_t k = std::min(n - at, step * 97);
-                if (!w.write(slice<const std::byte>(reinterpret_cast<const std::byte*>(p + at), k))) {
+                if (!w.write(span<const std::byte>(reinterpret_cast<const std::byte*>(p + at), k))) {
                     __builtin_trap();
                 }
                 at += k;
@@ -136,6 +147,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
             }
         }
         auto streamed = compress::bzip2::decompress(sink.data());
+        sgcl_fuzz::output(sink.size() + (streamed ? streamed->size() : 0));
         if (!streamed || std::string(reinterpret_cast<const char*>(streamed->data()), streamed->size()) != plain) {
             __builtin_trap();
         }

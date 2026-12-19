@@ -3,10 +3,10 @@
 # sgcl::io::read_file, async_read_file
 
 ```cpp
-#include "sgcl/io/file.h"   // or "sgcl/io.h"
+#include <sgcl/io/file.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
-    expected<vector<byte>, error> read_file(const string& path);                                // (1)
+    expected<vector<byte>, error> read_file(string_view path);                                  // (1)
     async::task<expected<vector<byte>, error>> async_read_file(const string& path) noexcept;    // (2)
 }
 ```
@@ -35,15 +35,15 @@ Linear in the size of the file.
 
 ## Exceptions
 
-- (1) `std::system_error` when the path names a FIFO or a device, which the file reads on the
-  [reactor](../async/readable.md), the read has to wait, and the thread of the reactor, which its first use starts,
+- (1) `std::system_error` when the path names a device, or a FIFO on a system other than macOS, which the file reads on
+  the [reactor](../async/readable.md), the read has to wait, and the thread of the reactor, which its first use starts,
   cannot be made.
 - (2) None: the task's own exceptions are the task's.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -68,8 +68,8 @@ open missing.bin: No such file or directory
 A task reads files without holding a worker:
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

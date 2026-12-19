@@ -26,12 +26,14 @@
 //     reads to it again, from the bytes and from a stream alike.
 // Built with libFuzzer (tests/fuzz/run.sh tests/encoding/fuzz/codecs_fuzz.cpp)
 // or replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/encoding/encoding.h"
-#include "tests/fuzz/input.h"
+#include <sgcl/encoding/encoding.h>
+#include <tests/fuzz/input.h>
+#include <tests/fuzz/memory.h>
 
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -49,9 +51,12 @@ namespace {
     // A reader handing out its bytes in pieces of at most n
     class dribble final : public io::mixin::reader<dribble> {
     public:
+        using families = sgcl::families<io::family::reader>;
+
+    public:
         dribble(std::string s, size_t n) : _s(std::move(s)), _n(n) {}
 
-        expected<size_t, io::error> read(slice<byte> out) {
+        expected<size_t, io::error> read(span<byte> out) {
             size_t k = std::min({out.size(), _n, _s.size() - _at});
             std::memcpy(out.data(), _s.data() + _at, k);
             _at += k;
@@ -70,10 +75,13 @@ namespace {
 
     class sink final : public io::mixin::writer<sink> {
     public:
+        using families = sgcl::families<io::family::writer>;
+
+    public:
         using io::mixin::writer<sink>::write;
         using io::mixin::writer<sink>::async_write;
 
-        expected<size_t, io::error> write(slice<const byte> data) {
+        expected<size_t, io::error> write(span<const byte> data) {
             text.append(reinterpret_cast<const char*>(data.data()), data.size());
             return data.size();
         }
@@ -93,7 +101,7 @@ namespace {
         std::string out;
         std::vector<byte> buf(chunk);
         for (;;) {
-            auto n = r.read(slice<byte>(buf.data(), buf.size()));
+            auto n = r.read(span<byte>(buf.data(), buf.size()));
             if (!n) {
                 return unexpected(n.error());
             }
@@ -106,14 +114,14 @@ namespace {
 
     template<class Codec>
     void codec(const Codec& c, bool strict, bool upper_or_lower, std::string_view in, size_t piece) {
-        slice<const byte> bytes(reinterpret_cast<const byte*>(in.data()), in.size());
+        span<const byte> bytes(reinterpret_cast<const byte*>(in.data()), in.size());
         // bytes encoded decode to themselves
         string text = c.encode(bytes);
         auto back = c.decode(text);
         check(back.has_value() && view(*back) == in);
         {
             std::vector<byte> room(c.max_decoded_size(text.size()) + 1);
-            auto n = c.decode_to(slice<byte>(room.data(), room.size()), text);
+            auto n = c.decode_to(span<byte>(room.data(), room.size()), text);
             check(n.has_value() && std::string_view(reinterpret_cast<const char*>(room.data()), *n) == in);
         }
         {
@@ -121,23 +129,22 @@ namespace {
             auto enc = c.encoder_to(out);
             for (size_t at = 0; at < in.size(); at += piece) {
                 size_t k = std::min(piece, in.size() - at);
-                auto w = enc.write(slice<const byte>(bytes.data() + at, k));
+                auto w = enc.write(span<const byte>(bytes.data() + at, k));
                 check(w.has_value() && *w == k);
             }
             check(enc.close().has_value());
-            check(out->text == text.view());
-            auto dec = c.decoder_from(make_tracked<dribble>(std::string(text.view()), piece));
+            check(out->text == text.as_string_view());
+            auto dec = c.decoder_from(make_tracked<dribble>(std::string(text.as_string_view()), piece));
             auto all = read_all(dec, 1 + piece % 7);
             check(all.has_value() && *all == in);
         }
-        // the input as a text to decode
-        string given(in);
-        auto d = c.decode(given);
-        // and where the input lies, a buffer of its own size: decode takes a
-        // string, past whose end ASan sees nothing (tests/fuzz/input.h)
+        // the input as a text to decode, read where it lies: a buffer of its
+        // own size, past whose end ASan sees a read (tests/fuzz/input.h)
+        auto d = c.decode(in);
+        // and into a buffer of the decoded size
         {
             std::vector<byte> room(c.max_decoded_size(in.size()) + 1);
-            auto n = c.decode_to(slice<byte>(room.data(), room.size()), slice<const char>(in.data(), in.size()));
+            auto n = c.decode_to(span<byte>(room.data(), room.size()), std::string_view(in.data(), in.size()));
             check(n.has_value() == d.has_value());
             check(!n || std::string_view(reinterpret_cast<const char*>(room.data()), *n) == view(*d));
         }
@@ -152,12 +159,12 @@ namespace {
         string again = c.encode(*d);
         if (strict) {
             if (upper_or_lower) {
-                check(again.size() == given.size());
+                check(again.size() == in.size());
                 for (size_t i = 0; i < again.size(); ++i) {
-                    check((again.view()[i] | 0x20) == (given.view()[i] | 0x20));
+                    check((again.as_string_view()[i] | 0x20) == (in[i] | 0x20));
                 }
             } else {
-                check(again == given);
+                check(again.as_string_view() == in);
             }
         }
         auto twice = c.decode(again);
@@ -165,8 +172,7 @@ namespace {
     }
 
     void pem_blocks(std::string_view in) {
-        string text(in);
-        auto one = pem::parse(text);
+        auto one = pem::parse(in);   // the input where it lies (tests/fuzz/input.h)
         if (one) {
             string written = one->to_string();
             auto again = pem::parse(written);
@@ -185,13 +191,14 @@ namespace {
             }
             check(again->to_string() == written);
         }
-        auto all = pem::parse_all(text);
+        auto all = pem::parse_all(in);
         if (all) {
             std::string written;
             for (auto& b : *all) {
-                written += b.to_string().view();
+                written += b.to_string().as_string_view();
             }
-            auto again = pem::parse_all(string(written));
+            const sgcl_fuzz::exact rewritten(written);   // in a buffer of its own size too
+            auto again = pem::parse_all(rewritten.view());
             check(again.has_value() && again->size() == all->size());
             for (size_t i = 0; i < all->size(); ++i) {
                 check((*again)[i].to_string() == (*all)[i].to_string());
@@ -211,7 +218,7 @@ namespace {
         while (auto row = r.next()) {
             std::vector<std::string> fields;
             for (auto f : *row) {
-                fields.emplace_back(f.view());
+                fields.emplace_back(f.as_string_view());
             }
             out.rows.push_back(std::move(fields));
             check(out.rows.size() < 100000);
@@ -247,6 +254,25 @@ namespace {
         }
         csv::reader whole(string(in), o);
         Records a = records(whole);
+        // csv::parse reads the characters where they lie, the exact buffer's
+        // (DESIGN 969: a parse state on the stack over the view): the
+        // reader's records, or its error at the same place
+        {
+            auto all = csv::parse(in, o);
+            check(bool(all) == !a.failed);
+            if (all) {
+                check(all->size() == a.rows.size());
+                for (size_t i = 0; i < all->size() && i < a.rows.size(); ++i) {
+                    const auto& row = (*all)[i];
+                    check(row.size() == a.rows[i].size());
+                    for (size_t k = 0; k < row.size() && k < a.rows[i].size(); ++k) {
+                        check(row[k].as_string_view() == a.rows[i][k]);
+                    }
+                }
+            } else {
+                check(all.error().code() == a.code && all.error().offset() == a.offset);
+            }
+        }
         csv::reader pieces(make_tracked<dribble>(std::string(in), piece), o);
         Records b = records(pieces);
         check(a.rows == b.rows);
@@ -287,6 +313,15 @@ namespace {
         std::string text = first;
         bool stable = false;
         for (size_t round = 0; round < longest + 2 && !stable; ++round) {
+            // a round reads and writes what the one before wrote, no longer
+            // than it: the first is measured, the rest (as many as a field's
+            // run of '\r', a few hundred from as many bytes: 1282 bytes
+            // of input made 257 rounds and 0.8 MB, fuzz 2026-10-15) are the same work
+            // again, kept out of the memory mode's count (tests/fuzz/memory.h)
+            std::optional<sgcl_fuzz::unmetered> again_work;
+            if (round > 0) {
+                again_work.emplace();
+            }
             csv::reader again(string(text), plain);
             Records d = records(again);
             check(!d.failed && d.rows.size() == a.rows.size());
@@ -298,7 +333,7 @@ namespace {
     }
 
     void varints(std::string_view in, size_t piece) {
-        slice<const byte> bytes(reinterpret_cast<const byte*>(in.data()), in.size());
+        span<const byte> bytes(reinterpret_cast<const byte*>(in.data()), in.size());
         auto r = varint::read(bytes);
         io::buffered_reader stream(make_tracked<dribble>(std::string(in), piece));
         auto s = varint::read(stream);
@@ -334,7 +369,7 @@ namespace {
 }
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
-    if (size < 2 || size > 65536) {
+    if (size < 2 || size > (size_t(1) << 20)) {   // inputs up to 1 MiB (DESIGN 566 point 3: SGCL_FUZZ_MAX_LEN reaches them)
         return 0;
     }
     uint8_t mode = data[0];

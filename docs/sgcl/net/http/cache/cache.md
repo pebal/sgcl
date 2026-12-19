@@ -29,11 +29,11 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net.h>
 
 #include <atomic>
 
@@ -47,16 +47,16 @@ int main() {
         w.set_header("Cache-Control", "max-age=60");
         w.write(string(std::string(2000, 'n')));
     });
-    net::listener listener = net::tcp::listen("127.0.0.1:0");
-    auto serving = async::spawn(srv.async_serve(listener));
-    string url = "http://127.0.0.1:" + to_string(listener.local_endpoint().port()) + "/news";
+    net::listener l = net::tcp::listen("127.0.0.1:0");
+    auto serving = async::spawn(srv.async_serve(l));
+    string url = "http://127.0.0.1:" + to_string(l.local_endpoint().port()) + "/news";
 
     net::http::cache::options small;
     small.max_entry_bytes = 1000;  // a body of 2000 bytes is not kept
     net::http::client web;
     web.cache = net::http::cache(small);
-    (void)web.get(url)->text();
-    (void)web.get(url)->text();
+    web.get(url)->text();
+    web.get(url)->text();
     println("{} {}", asked.load(), web.cache->size());
     srv.close();
 }

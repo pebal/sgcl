@@ -8,10 +8,10 @@ socket(const socket& other) noexcept;    // (2), implicitly declared
 socket(socket&& other) noexcept;         // (3), implicitly declared
 ```
 
-1. A handle that holds no socket: `!s`. An operation on it is a contract violation (debug builds assert); it is
-   given a socket by an assignment.
+1. A handle that holds no socket: `!s`. `operator bool` and `==` work on it, and every other operation throws
+   `std::logic_error` at the call, an async form before its task is made; it is given a socket by an assignment.
 2. A handle of the same socket as `other`: one descriptor, one deadline per direction, shared.
-3. The same, `other` left holding no socket.
+3. The same; `other` keeps holding it, a move of the word being a copy.
 
 A socket with a descriptor is made by [udp::bind](../udp/bind.md) and [udp::connect](../udp/connect.md).
 
@@ -32,8 +32,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -43,7 +43,7 @@ int main() {
 
     net::udp::socket s = net::udp::bind("127.0.0.1:0");
     net::udp::socket same = s;
-    same.close();
+    if (auto done = same.close(); !done) println("{}", done.error().message());
     println("{} {}", s.is_closed(), same == s);
 }
 ```

@@ -3,7 +3,7 @@
 # sgcl::encoding::pem::parse
 
 ```cpp
-static expected<pem, error> parse(const string& text) noexcept;
+static expected<pem, error> parse(string_view text) noexcept;
 ```
 
 The first block of a text from outside — a file, a request, a setting — Go's `pem.Decode` without the rest of the
@@ -44,8 +44,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

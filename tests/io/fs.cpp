@@ -3,7 +3,8 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-#include "tests/types.h"
+#include <tests/types.h>
+#include <tests/common/temp_dir.h>
 
 using namespace sgcl::async;
 
@@ -20,7 +21,7 @@ namespace {
         std::string _dir;
 
         void SetUp() override {
-            auto d = make_temp_dir({}, "sgcl-fs-*");
+            auto d = make_temp_dir(sgcl_test::temp_root_str(), "sgcl-fs-*");
             ASSERT_TRUE(d) << d.error().message();
             _dir = d->str();
         }
@@ -116,6 +117,46 @@ TEST_F(IoFs_Tests, ReadDirSortedWithTypes) {
     auto none = read_dir(at("none"));
     ASSERT_FALSE(none);
     EXPECT_TRUE(none.error().is_not_found());
+}
+
+// The listing's types are the listing's own (readdir's d_type, no stat per
+// entry): each the type lstat gives the entry (the oracle), a link to a
+// directory and a dangling link a link, a FIFO a FIFO; an empty directory
+// lists nothing, a file is not a directory to list, and walk_dir enters
+// the directory and not the link to it
+TEST_F(IoFs_Tests, ReadDirTypesAsLstat) {
+    ASSERT_TRUE(io::mkdir(at("d")));
+    ASSERT_TRUE(io::mkdir(at("empty")));
+    ASSERT_TRUE(write_file(at("d/f"), "x"));
+    ASSERT_TRUE(write_file(at("f"), "x"));
+    ASSERT_TRUE(io::symlink(at("d"), at("ld")));
+    ASSERT_TRUE(io::symlink(at("gone"), at("lx")));
+    ASSERT_EQ(::mkfifo(at("p").c_str(), 0600), 0);
+    auto entries = read_dir(dir());
+    ASSERT_TRUE(entries);
+    std::string names;
+    for (auto& e : *entries) {
+        names += e.name.str() + " ";
+        EXPECT_EQ(e.type, value_of(io::lstat(e.path)).type) << e.name.str();
+    }
+    EXPECT_EQ(names, "d empty f ld lx p ");
+    EXPECT_EQ((*entries)[3].type, file_type::symlink);
+    EXPECT_EQ((*entries)[4].type, file_type::symlink);
+    EXPECT_EQ((*entries)[5].type, file_type::fifo);
+    auto empty = read_dir(at("empty"));
+    ASSERT_TRUE(empty);
+    EXPECT_TRUE(empty->empty());
+    auto file = read_dir(at("f"));
+    ASSERT_FALSE(file);
+    EXPECT_EQ(file.error().code(), std::errc::not_a_directory);
+    std::vector<std::string> seen;
+    ASSERT_TRUE(walk_dir(dir(), [&](const directory_entry& e, const optional<error>& err) {
+        EXPECT_FALSE(err);
+        seen.push_back(e.path.str().substr(_dir.size() + 1));
+        return walk_action::next;
+    }));
+    std::vector<std::string> expected = {"d", "d/f", "empty", "f", "ld", "lx", "p"};
+    EXPECT_EQ(seen, expected);
 }
 
 TEST_F(IoFs_Tests, WalkDirOrderSkipStop) {

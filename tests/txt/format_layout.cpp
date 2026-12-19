@@ -8,8 +8,8 @@
 // the field of std::format's <chrono> types, [[fill]align][width] and then
 // the pattern from its first '%' to the brace, colons and all. A type of
 // the test's own, so that txt is tested without the module above it.
-#include "sgcl/txt/format.h"
-#include "tests/types.h"
+#include <sgcl/txt/format.h>
+#include <tests/types.h>
 
 #include <string>
 
@@ -86,15 +86,15 @@ TEST(FormatLayout_Tests, TheFieldOfChrono) {
     EXPECT_EQ(text(txt::format("{::%H}", v)), "[09, 23]");
     EXPECT_EQ(text(txt::format("{:n:%M}", v)), "05, 59");
     // Checked where the program is compiled
-    static_assert(txt::detail::fits<Clock>("{:%H:%M}"));
-    static_assert(txt::detail::fits<Clock>("{:>10%H}"));
-    static_assert(!txt::detail::fits<Clock>("{:%S}"));
-    static_assert(!txt::detail::fits<Clock>("{:H}"));
-    static_assert(!txt::detail::fits<Clock>("{:>10H}"));
-    static_assert(!txt::detail::fits<Clock>("{:+%H}"));
-    static_assert(!txt::detail::fits<Clock>("{:#%H}"));
-    static_assert(!txt::detail::fits<Clock>("{:.2%H}"));
-    static_assert(!txt::detail::fits<Clock>("{:%H"));
+    static_assert(txt::detail::pattern_fits<Clock>("{:%H:%M}"));
+    static_assert(txt::detail::pattern_fits<Clock>("{:>10%H}"));
+    static_assert(!txt::detail::pattern_fits<Clock>("{:%S}"));
+    static_assert(!txt::detail::pattern_fits<Clock>("{:H}"));
+    static_assert(!txt::detail::pattern_fits<Clock>("{:>10H}"));
+    static_assert(!txt::detail::pattern_fits<Clock>("{:+%H}"));
+    static_assert(!txt::detail::pattern_fits<Clock>("{:#%H}"));
+    static_assert(!txt::detail::pattern_fits<Clock>("{:.2%H}"));
+    static_assert(!txt::detail::pattern_fits<Clock>("{:%H"));
     // The colon of others is what it was: a fill for a number, a nest for a list
     EXPECT_EQ(text(txt::format("{::>6}", 42)), "::::42");
     sgcl::vector<int> n;
@@ -109,7 +109,7 @@ TEST(FormatLayout_Tests, AWidthAValueGives) {
     Clock c{9, 5};
     EXPECT_EQ(text(txt::format("[{:>{}%H:%M}]", c, 8)), "[   09:05]");
     EXPECT_EQ(text(txt::format("[{:{}}]", c, 7)), "[09:05  ]");
-    static_assert(txt::detail::fits<Clock, int>("{:>{}%H}"));
-    static_assert(!txt::detail::fits<Clock, int>("{:.{}%H}"));   // no precision on a time
-    static_assert(!txt::detail::fits<Clock>("{:>{}%H}"));
+    static_assert(txt::detail::pattern_fits<Clock, int>("{:>{}%H}"));
+    static_assert(!txt::detail::pattern_fits<Clock, int>("{:.{}%H}"));   // no precision on a time
+    static_assert(!txt::detail::pattern_fits<Clock>("{:>{}%H}"));
 }

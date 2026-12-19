@@ -1,0 +1,4 @@
+[
+{"code": "C1", "file": "src/core/other.cpp", "line": 12, "details": ["std::vector<sgcl::string>"], "state": "baselined"},
+{"code": "S2", "file": "sgcl/core/widget.h", "line": 5, "details": ["sgcl::widget::scan"], "state": "info"}
+]

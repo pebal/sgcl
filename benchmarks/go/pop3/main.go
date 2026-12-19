@@ -176,6 +176,43 @@ func dial(addr string) *client {
 	return c
 }
 
+// One LIST and UIDL of the session: the messages listed (the same parse as
+// pop3_list's)
+func (c *client) listAll() int {
+	c.w.WriteString("LIST\r\nUIDL\r\n")
+	c.w.Flush()
+	c.status()
+	sizes := map[int]int{}
+	for _, line := range strings.Split(string(c.body()), "\r\n") {
+		f := strings.Fields(line)
+		if len(f) == 2 {
+			n, _ := strconv.Atoi(f[0])
+			s, _ := strconv.Atoi(f[1])
+			sizes[n] = s
+		}
+	}
+	c.status()
+	uids := map[int]string{}
+	for _, line := range strings.Split(string(c.body()), "\r\n") {
+		f := strings.Fields(line)
+		if len(f) == 2 {
+			n, _ := strconv.Atoi(f[0])
+			uids[n] = f[1]
+		}
+	}
+	return len(sizes)
+}
+
+// pop3_login: a session per operation, as benchmarks/net/pop3.cpp's: the
+// connection, USER and PASS, LIST and UIDL, QUIT
+func loginList(addr string) int {
+	c := dial(addr)
+	n := c.listAll()
+	c.cmd("QUIT")
+	c.c.Close()
+	return n
+}
+
 func main() {
 	switch os.Args[1] {
 	case "serve":
@@ -197,6 +234,20 @@ func main() {
 				return
 			}
 			go serve(c, msgs, sizes)
+		}
+	case "pop3_login":
+		n := count(3, 200)
+		for i := 0; i < min(n, 20); i++ {
+			loginList(os.Args[2])
+		}
+		total := 0
+		start := time.Now()
+		for i := 0; i < n; i++ {
+			total += loginList(os.Args[2])
+		}
+		report("pop3_login", time.Since(start), n)
+		if total != n*1000 {
+			os.Exit(1)
 		}
 	case "pop3_noop":
 		c := dial(os.Args[2])

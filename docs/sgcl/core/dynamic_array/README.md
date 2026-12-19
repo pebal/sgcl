@@ -3,15 +3,20 @@
 # sgcl::dynamic_array\<T\>
 
 ```cpp
-#include "sgcl/core/dynamic_array.h"   // or "sgcl/core.h"
+#include <sgcl/core/dynamic_array.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     template<class T>
-    class dynamic_array;
+    class dynamic_array {
+    public:
+        // family::bytes besides, for elements of byte
+        using families = sgcl::families<family::contiguous<T>, family::sequence<T>, family::ordered<T>,
+                                        family::elements<T>>;
+    };
 }
 ```
 
-**Requires [rooted](../rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../box/README.md) outside a stack or a managed object.**
 
 `sgcl::dynamic_array<T>` is an array whose size is a value, fixed when the array is created and never changed
 after: Java's `new T[n]`, C#'s `T[]`, what `std::dynarray` was to be. It is a handle of two words — a
@@ -37,7 +42,10 @@ are `dynamic_array`s. For `N` known at compile time, inline: [array](../array/RE
   element is valid until the handle is assigned over, moved from or destroyed
   ([Iterator invalidation](#iterator-invalidation)).
 - Iterators are raw pointers in a thin class (`std::contiguous_iterator`), cheap to copy, at home in any
-  container; the array carries the contiguous category ([req::contiguous](../req/contiguous.md)).
+  container; the array declares the families [contiguous](../family/contiguous.md)`<T>`, `sequence<T>`,
+  `ordered<T>` and [elements](../family/elements.md)`<T>`, and [bytes](../family/bytes.md) when `T` is `byte`
+  ([the families](../family/README.md)): a `slice<const T>` is made of it with the buffer as the owner, and a
+  `dynamic_array<byte>` gives its bytes by [as_span](as_span.md).
 - Thread safety is that of a `std::vector`: concurrent readers, or one writer, with the program's own
   synchronization.
 
@@ -81,6 +89,7 @@ are `dynamic_array`s. For `N` known at compile time, inline: [array](../array/RE
 | [back](back.md) | access the last element |
 | [data](data.md) | the buffer as a plain pointer |
 | [as_slice, operator slice](as_slice.md) | the elements, or a part of them, as a slice that holds the buffer |
+| [as_span](as_span.md) | the bytes of a `dynamic_array<byte>` as a `span<const byte>`: the `as_span()` of `family::bytes` |
 
 #### Iterators
 
@@ -105,46 +114,32 @@ are `dynamic_array`s. For `N` known at compile time, inline: [array](../array/RE
 |---|---|
 | [swap](swap.md) | swaps the contents |
 
-#### From mixin::enumerable
+#### From mixin::container_ops
 
-The questions asked of the elements, carried by every container of the library
-([mixin::enumerable](../mixin/enumerable/README.md)).
-
-| Function | Description |
-|---|---|
-| [contains](../mixin/enumerable/contains.md) | checks whether an element is equal to a value |
-| `index_of` | the position of the first element equal to a value |
-| `last_index_of` | the position of the last element equal to a value |
-| `find_if` | a pointer to the first element the predicate accepts |
-| `find_index` | the position of the first element the predicate accepts |
-| `exists` | checks whether the predicate accepts some element |
-| `all` | checks whether the predicate accepts every element |
-| `count_of` | the number of elements the predicate accepts |
-| `min`, `max` | the smallest, the largest element |
-| `for_each` | calls a function with every element |
-
-#### From mixin::ordered
-
-The order of the elements ([mixin::ordered](../mixin/ordered/README.md)).
+The questions asked of the elements, the order of the whole range and the writes over every element, carried by
+every container of the library ([mixin::container_ops](../mixin/container_ops/README.md)).
 
 | Function | Description |
 |---|---|
-| `sort` | sorts the elements |
-| `sort_by` | sorts the elements by a projection |
-| `stable_sort` | sorts the elements, keeping the order of equal ones |
-| `is_sorted` | checks whether the elements are sorted |
-| `binary_search` | checks whether a sorted array holds a value |
-| `lower_bound`, `upper_bound` | the first element not less than, greater than a value, in a sorted array |
-| `sorted_index_of` | the position of a value in a sorted array |
-
-#### From mixin::sequence
-
-The writes over every element ([mixin::sequence](../mixin/sequence/README.md)).
-
-| Function | Description |
-|---|---|
-| `fill` | assigns a value to every element |
-| `reverse` | reverses the order of the elements |
+| [contains](../mixin/container_ops/contains.md) | checks whether an element is equal to a value |
+| [index_of](../mixin/container_ops/index_of.md) | the position of the first element equal to a value |
+| [last_index_of](../mixin/container_ops/last_index_of.md) | the position of the last element equal to a value |
+| [find_if](../mixin/container_ops/find_if.md) | a pointer to the first element the predicate accepts |
+| [find_index](../mixin/container_ops/find_index.md) | the position of the first element the predicate accepts |
+| [exists](../mixin/container_ops/exists.md) | checks whether the predicate accepts some element |
+| [all](../mixin/container_ops/all.md) | checks whether the predicate accepts every element |
+| [count_of](../mixin/container_ops/count_of.md) | the number of elements the predicate accepts |
+| [min](../mixin/container_ops/min.md), [max](../mixin/container_ops/max.md) | the smallest, the largest element |
+| [for_each](../mixin/container_ops/for_each.md) | calls a function with every element |
+| [sort](../mixin/container_ops/sort.md) | sorts the elements |
+| [sort_by](../mixin/container_ops/sort_by.md) | sorts the elements by a projection |
+| [stable_sort](../mixin/container_ops/stable_sort.md) | sorts the elements, keeping the order of equal ones |
+| [is_sorted](../mixin/container_ops/is_sorted.md) | checks whether the elements are sorted |
+| [binary_search](../mixin/container_ops/binary_search.md) | checks whether a sorted array holds a value |
+| [lower_bound](../mixin/container_ops/lower_bound.md), [upper_bound](../mixin/container_ops/upper_bound.md) | the first element not less than, greater than a value, in a sorted array |
+| [sorted_index_of](../mixin/container_ops/sorted_index_of.md) | the position of a value in a sorted array |
+| [fill](../mixin/container_ops/fill.md) | assigns a value to every element |
+| [reverse](../mixin/container_ops/reverse.md) | reverses the order of the elements |
 
 ## Non-member functions
 
@@ -158,6 +153,8 @@ The writes over every element ([mixin::sequence](../mixin/sequence/README.md)).
 ```cpp
 template<std::input_iterator InputIt>
 dynamic_array(InputIt, InputIt) -> dynamic_array<std::iter_value_t<InputIt>>;
+template<std::ranges::input_range R>
+dynamic_array(from_range_t, R&&) -> dynamic_array<std::ranges::range_value_t<R>>;
 ```
 
 ## Complexity
@@ -180,8 +177,8 @@ After `swap` an iterator still points to its element, which now belongs to the o
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <numeric>
 
 using namespace sgcl;

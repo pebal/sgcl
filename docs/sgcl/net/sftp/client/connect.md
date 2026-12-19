@@ -3,12 +3,12 @@
 # sgcl::net::sftp::client::connect, async_connect
 
 ```cpp
-static expected<client, io::error> connect(const ssh::client& c);                                       // (1)
-static expected<client, io::error> connect(const string& address,                                       // (2)
+static expected<client, io::error> connect(const ssh::client& c);                              // (1)
+static expected<client, io::error> connect(const string& address,                              // (2)
                                            const ssh::client::options& o = {});
-static async::task<expected<client, io::error>> async_connect(ssh::client c) noexcept;                  // (3)
-static async::task<expected<client, io::error>> async_connect(string address,                           // (4)
-                                                              ssh::client::options o = {}) noexcept;
+static async::task<expected<client, io::error>> async_connect(ssh::client c);                  // (3)
+static async::task<expected<client, io::error>> async_connect(string address,                  // (4)
+                                                              ssh::client::options o = {});
 ```
 
 The SFTP session: a session opened on an SSH connection, its `sftp` subsystem started, the protocol's version 3
@@ -42,28 +42,32 @@ The SSH connection (2, 4), then three round trips: the session's open, the subsy
 
 ## Exceptions
 
-- (1) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- (2) None.
+- (1–2) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
+- (1), (3) `std::logic_error` when `c` is empty (default-constructed), at the call: (3) before a task is made.
+- (2), (4) `std::logic_error` when `o.keys` holds an empty key (default-constructed), at the call, before anything is
+  sent: (4) before a task is made.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/sftp.h"
-#include "sgcl/net/ssh.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/sftp.h>
+#include <sgcl/net/ssh.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::mkdir_all("files");  // the directory the server serves
+    io::mkdir_all("files");  // the directory the server serves
     net::ssh::server srv;
     srv.host_keys = {net::ssh::private_key::generate()};
-    srv.check_password = [](const string& user, const string& password) { return password == "secret"; };
+    srv.check_password = [](const string& user, string_view password) {
+        return password == "secret";
+    };
     srv.handle([](net::ssh::server_session s) {
         if (s.subsystem() == "sftp") {
-            (void)net::sftp::serve(s, "files");
+            net::sftp::serve(s, "files");
         }
     });
     net::listener l = net::tcp::listen("127.0.0.1:0");

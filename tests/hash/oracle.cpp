@@ -8,8 +8,8 @@
 // were asked): four patterns of bytes, every length 0…1100 of the random
 // one and 0…300 of the others, powers of two ±1 up to a megabyte; Adler-32
 // and the CRCs going on from a given value; zlib's combine.
-#include "common.h"
-#include "hash_vectors.h"
+#include <tests/hash/common.h>
+#include <tests/hash/hash_vectors.h>
 
 namespace {
     using namespace hash_test;

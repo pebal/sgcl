@@ -3,7 +3,7 @@
 # sgcl::atomic\<tracked_ptr\<T\>\>
 
 ```cpp
-#include "sgcl/core/atomic.h"   // or "sgcl/core.h"
+#include <sgcl/core/atomic.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     template<class T>
@@ -11,7 +11,7 @@ namespace sgcl {
 }
 ```
 
-**Requires [rooted](../rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../box/README.md) outside a stack or a managed object.**
 
 `sgcl::atomic<tracked_ptr<T>>` is `std::atomic` for a [tracked_ptr](../tracked_ptr/README.md): a word that several threads
 read and write without a lock, with `load`, `store`, `exchange`, `compare_exchange_weak`, `compare_exchange_strong`,
@@ -36,7 +36,12 @@ or queue needs no hazard pointers or epochs of its own (`benchmarks/concurrent/l
 - It is neither copyable nor movable, like `std::atomic`.
 - Every operation is lock-free (`is_always_lock_free`) and may be called from any thread. A `load()` costs the read
   of the word twice around a hazard store; a `store()` or a compare-exchange the atomic operation and the write
-  barrier.
+  barrier (a `store()` of a `unique_ptr` also the release of its object on the `tracked_ptr` it converts to); an `exchange()` a compare-exchange repeated while other threads change the word, the write barrier, and
+  the hazard pointer that holds the old object.
+- A pointer stored, exchanged in or compared against (`store`, `exchange`, the new value of a compare-exchange,
+  `wait`, `operator=`, the constructor) is taken by `const&` and read once, at the call, and holds its object until
+  the word does: it is the caller's own (a local, a parameter, a temporary, a member of an object the caller holds, a
+  value loaded from an atomic), never a pointer another thread may write meanwhile, which is loaded first.
 - In a destructor an `atomic` member is a `tracked_ptr` member without `if_alive()`: its target may be dying in the
   same sweep, so a destructor does not read it ([The rules](../README.md#the-rules), 5).
 
@@ -89,8 +94,8 @@ atomic(tracked_ptr<T>) -> atomic<tracked_ptr<T>>;
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

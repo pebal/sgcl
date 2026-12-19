@@ -3,8 +3,8 @@
 # sgcl::txt::catalog::contains
 
 ```cpp
-bool contains(const string& id) const noexcept;                           // (1)
-bool contains(const string& id, const string& context) const noexcept;    // (2)
+bool contains(string_view id) const noexcept;                         // (1)
+bool contains(string_view id, string_view context) const noexcept;    // (2)
 ```
 
 Checks whether `id`, with no context (1) or in `context` (2), has a translation here.
@@ -22,7 +22,7 @@ Checks whether `id`, with no context (1) or in `context` (2), has a translation 
 
 ## Complexity
 
-Constant on average.
+Constant on average: one hash of `id`, and of `context`, made for the call.
 
 ## Exceptions
 
@@ -31,8 +31,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

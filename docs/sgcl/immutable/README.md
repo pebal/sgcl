@@ -3,7 +3,7 @@
 # sgcl::immutable
 
 ```cpp
-#include "sgcl/immutable.h"   // namespace sgcl::immutable
+#include <sgcl/immutable.h>   // namespace sgcl::immutable
 ```
 
 The immutable containers: `immutable::vector`, `immutable::list`, `immutable::map` and `immutable::set`, every
@@ -40,8 +40,8 @@ publishes its versions.
 1. A container of the module holds its root by a `tracked_ptr`, so it lives where one may: on a thread's stack or
    inside a managed object ([core: The rules](../core/README.md#the-rules), 1). A copy of it is a copy of a few
    words.
-2. Every member is `const` but the assignment. A change (`push_back`, `set`, `insert`, `erase`...) returns the new
-   container; the one it was called on is unchanged, and stays so for as long as it is held. The elements are
+2. Every member is `const` but the assignment. A change (`push_back`, `set`, `insert`, `erase`, `concat`, `merge`,
+   `filter`...) returns the new container; the one it was called on is unchanged, and stays so for as long as it is held. The elements are
    reached as `const`.
 3. A change of a vector, a map or a set copies the elements of the nodes on its path, up to 32 per node: the copy
    constructor of the element is what a change costs, plus the nodes. A list's `push_front` makes one cell and
@@ -59,6 +59,13 @@ publishes its versions.
    changed in place: one thread's, moved but never copied, and it never changes a container it was thawed from or
    froze.
 
+## Functions
+
+| Function | Header | Description |
+|---|---|---|
+| [diff](diff.md) | `diff.h` | the differences of two versions of a vector, a map or a set, the subtrees they share skipped: the cost of the changes, not of the size |
+| [merge3](merge3.md) | `diff.h` | the three-way merge of two versions made from one: ours with the changes theirs made, a function asked where both changed one thing differently |
+
 ## Containers
 
 | Container | Header | Description |
@@ -68,13 +75,14 @@ publishes its versions.
 | [map\<Key, T, Hash, KeyEqual\>::builder](map-builder/README.md) | `map.h` | a map changed in place and frozen into a map: `thaw`, `freeze`, for many changes at once |
 | [set\<Key, Hash, KeyEqual\>](set/README.md) | `set.h` | the same trie with the key as the element |
 | [set\<Key, Hash, KeyEqual\>::builder](set-builder/README.md) | `set.h` | a set changed in place and frozen into a set |
-| [vector\<T\>](vector/README.md) | `vector.h` | Clojure's bit-partitioned trie with a tail: every `push_back`, `pop_back` and `set` a new version sharing all but a path |
+| [vector\<T\>](vector/README.md) | `vector.h` | Clojure's bit-partitioned trie with a tail, relaxed as an RRB tree: every `push_back`, `pop_back` and `set` a new version sharing all but a path, `concat`, `take`, `drop`, `insert` and `erase` anywhere in O(log *n*) |
 
-The containers carry the mixins of core ([the mixins](../core/mixin/README.md)): the questions of
-[mixin::enumerable](../core/mixin/enumerable/README.md) all of them, the order of
-[mixin::ordered](../core/mixin/ordered/README.md) the vector and the list, the reads by the key of
-[mixin::lookup](../core/mixin/lookup/README.md) the map, and the declaration [mixin::immutable](../core/mixin/immutable.md)
-all four, which [req::immutable](../core/req/immutable.md) asks for.
+The containers derive the providers of core ([the mixins](../core/mixin/README.md)): the questions asked of the
+elements and the order of the whole range of [mixin::container_ops](../core/mixin/container_ops/README.md) all
+four (no sort, no `fill`, no `reverse`: nothing is written in place), the `<=>` of
+[mixin::comparable](../core/mixin/comparable/README.md) the vector and the list, beside an `==` of their own, and the
+reads by the key of [mixin::lookup](../core/mixin/lookup/README.md) the map. All four declare
+[family::immutable](../core/family/immutable.md) in their `families` line, which a function over any of them asks for.
 
 ## See also
 

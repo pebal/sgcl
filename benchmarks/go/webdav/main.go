@@ -7,6 +7,13 @@
 //	webdav_get ADDR [n]       GET of a file of 64 KB: per request
 //	webdav_put ADDR [n]       PUT of 64 KB: per request
 //	webdav_propfind ADDR [n]  PROPFIND, Depth 1, of 100 files, read by encoding/xml: per request
+//
+// The lock cases need a server that takes locks: benchmarks/go/xwebdav (x/net's
+// server, its locks in memory), as the module's server against it:
+//
+//	webdav_fill ADDR [n]       n locks taken on new files of /held: per lock
+//	webdav_lock ADDR [n]       LOCK and UNLOCK of /lk.bin, with webdav_fill's locks held: per pair
+//	webdav_put_small ADDR [n]  PUT of 16 bytes to /small.bin, with webdav_fill's locks held: per request
 package main
 
 import (
@@ -74,6 +81,25 @@ func entry(href string, fi os.FileInfo) response {
 	r.Propstat.Prop.Modified = fi.ModTime().UTC().Format(http.TimeFormat)
 	r.Propstat.Prop.ETag = fmt.Sprintf("\"%x-%x\"", fi.Size(), fi.ModTime().Unix())
 	return r
+}
+
+// An exclusive write lock of an hour, Depth 0: its token ("<urn:...>"), "" on a refusal
+func lock(c *http.Client, u string) string {
+	const info = `<?xml version="1.0" encoding="utf-8"?><D:lockinfo xmlns:D="DAV:"><D:lockscope><D:exclusive/></D:lockscope><D:locktype><D:write/></D:locktype><D:owner>sgcl</D:owner></D:lockinfo>`
+	req, _ := http.NewRequest("LOCK", u, strings.NewReader(info))
+	req.Header.Set("Timeout", "Second-3600")
+	req.Header.Set("Depth", "0")
+	req.Header.Set("Content-Type", "application/xml; charset=utf-8")
+	r, err := c.Do(req)
+	if err != nil {
+		return ""
+	}
+	io.Copy(io.Discard, r.Body)
+	r.Body.Close()
+	if r.StatusCode != 200 && r.StatusCode != 201 {
+		return ""
+	}
+	return r.Header.Get("Lock-Token")
 }
 
 func serve(dir string) {
@@ -159,6 +185,47 @@ func main() {
 			r, err := c.Do(req)
 			if err != nil {
 				panic(err)
+			}
+			io.Copy(io.Discard, r.Body)
+			r.Body.Close()
+		}
+		report(what, time.Since(t0), n)
+	case "webdav_fill":
+		n := count(3, 1000)
+		t0 := time.Now()
+		for i := 0; i < n; i++ {
+			if tok := lock(c, base+"/held/h"+strconv.Itoa(i)+"-"+strconv.Itoa(os.Getpid())); tok == "" {
+				panic("lock")
+			}
+		}
+		report(what, time.Since(t0), n)
+	case "webdav_lock":
+		n := count(3, 5000)
+		t0 := time.Now()
+		for i := 0; i < n; i++ {
+			tok := lock(c, base+"/lk.bin")
+			if tok == "" {
+				panic("lock")
+			}
+			req, _ := http.NewRequest("UNLOCK", base+"/lk.bin", nil)
+			req.Header.Set("Lock-Token", tok)
+			r, err := c.Do(req)
+			if err != nil || r.StatusCode != 204 {
+				panic(fmt.Sprint("unlock ", err))
+			}
+			io.Copy(io.Discard, r.Body)
+			r.Body.Close()
+		}
+		report(what, time.Since(t0), n)
+	case "webdav_put_small":
+		n := count(3, 10000)
+		small := []byte("0123456789abcdef")
+		t0 := time.Now()
+		for i := 0; i < n; i++ {
+			req, _ := http.NewRequest("PUT", base+"/small.bin", bytes.NewReader(small))
+			r, err := c.Do(req)
+			if err != nil || r.StatusCode/100 != 2 {
+				panic(fmt.Sprint("put ", err))
 			}
 			io.Copy(io.Discard, r.Body)
 			r.Body.Close()

@@ -3,7 +3,7 @@
 # sgcl::swap (sgcl::function)
 
 ```cpp
-#include "sgcl/core/function.h"   // or "sgcl/core.h"
+#include <sgcl/core/function.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     template<class R, class... Args>
@@ -39,8 +39,8 @@ generic code, call it.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -3,16 +3,16 @@
 # sgcl::txt::contains_fold
 
 ```cpp
-#include "sgcl/txt/search.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/search.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
-    bool contains_fold(const string& text, const string& pattern) noexcept;
+    bool contains_fold(string_view text, string_view pattern) noexcept;
 }
 ```
 
 Checks whether the pattern occurs in the text without regard to case: [find_fold](find_fold.md)`(text, pattern)`
 has a value. Both sides are folded by the full folding, so `"STRASSE"` is in `"straße"`, and a match takes whole
-characters and whole combining sequences, as `find_fold` says.
+characters and whole combining sequences, as `find_fold` says. Either side is any text, as `find_fold` takes it.
 
 ## Parameters
 
@@ -27,8 +27,8 @@ characters and whole combining sequences, as `find_fold` says.
 
 ## Complexity
 
-Linear in the lengths of the text and of the pattern for the folding; the scan is linear in the text on ordinary
-text and the text times the pattern at worst.
+Linear in the lengths of the text and of the pattern for the folding; the scan is linear in the text and the
+pattern, as [find_fold](find_fold.md) says.
 
 ## Exceptions
 
@@ -42,8 +42,8 @@ asked many questions a [folded_text](folded_text/README.md).
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

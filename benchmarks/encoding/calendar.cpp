@@ -18,8 +18,8 @@
 //   vcard_parse   vcard::parse_all of 2000 cards
 //
 // Prints nanoseconds per operation and, for the texts, megabytes per second.
-#include "benchmarks/common.h"
-#include "sgcl/encoding/encoding.h"
+#include <benchmarks/common.h>
+#include <sgcl/encoding/encoding.h>
 
 #include <cstdlib>
 #include <cstring>

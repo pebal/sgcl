@@ -3,11 +3,11 @@
 # sgcl::txt::is_identifier
 
 ```cpp
-#include "sgcl/txt/identifier.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/identifier.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
-    bool is_identifier(const string& text) noexcept;                      // (1)
-    bool is_identifier(const string& text, program_syntax_t) noexcept;    // (2)
+    bool is_identifier(string_view text) noexcept;                      // (1)
+    bool is_identifier(string_view text, program_syntax_t) noexcept;    // (2)
 }
 ```
 
@@ -58,8 +58,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

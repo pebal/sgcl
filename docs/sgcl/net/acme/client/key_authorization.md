@@ -3,7 +3,7 @@
 # sgcl::net::acme::client::key_authorization
 
 ```cpp
-string key_authorization(const string& token) const;
+string key_authorization(string_view token) const;
 ```
 
 The key authorization of a challenge's token (RFC 8555 §8.1): the token, a dot, the thumbprint of the client's
@@ -25,13 +25,13 @@ Linear in the length of the token.
 
 ## Exceptions
 
-None but running out of memory.
+None.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/acme.h"
+#include <sgcl/io.h>
+#include <sgcl/net/acme.h>
 
 using namespace sgcl;
 

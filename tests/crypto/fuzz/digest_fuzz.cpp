@@ -3,7 +3,7 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-// The digests, SHAKE, HMAC, HKDF and PBKDF2 on any bytes, against OpenSSL:
+// The digests (MD5 too), SHAKE, HMAC, HKDF and PBKDF2 on any bytes, against OpenSSL:
 // the input's first bytes choose the piece sizes of the updates, the
 // length of an HMAC key and of the output asked; the rest is the message.
 // Every digest, fed in those pieces, must give OpenSSL's value; so must an
@@ -15,7 +15,7 @@
 //       -I<repo> -I/opt/homebrew/opt/openssl@3/include tests/fuzz/driver.cpp \
 //       tests/crypto/fuzz/digest_fuzz.cpp /opt/homebrew/opt/openssl@3/lib/libcrypto.dylib -o digest_fuzz
 //   ASAN_OPTIONS=abort_on_error=1 ./digest_fuzz <seconds> <seed files...>
-#include "sgcl/crypto/crypto.h"
+#include <sgcl/crypto/crypto.h>
 
 #include <openssl/core_names.h>
 #include <openssl/evp.h>
@@ -30,8 +30,8 @@
 namespace {
     using namespace sgcl;
 
-    slice<const byte> view(const uint8_t* p, size_t n) {
-        return slice<const byte>(reinterpret_cast<const byte*>(p), n);
+    span<const byte> view(const uint8_t* p, size_t n) {
+        return span<const byte>(reinterpret_cast<const byte*>(p), n);
     }
 
     void check(bool ok, const char* what) {
@@ -49,7 +49,7 @@ namespace {
     // SHAKE's output is a secret_bytes: its bytes through as_slice
     template<class B>
     bool same(const crypto::secret_bytes& a, const B& b, size_t n) {
-        return std::memcmp(a.as_slice().data(), b, n) == 0;
+        return std::memcmp(a.as_span().data(), b, n) == 0;
     }
 
     // the piece sizes: the input's first four bytes, each 1..64
@@ -104,7 +104,7 @@ namespace {
         std::vector<unsigned char> got(out);
         for (size_t i = 0; i < out;) {
             size_t take = std::min(pz.next() * 5, out - i);
-            x.read_to(slice<byte>(reinterpret_cast<byte*>(got.data() + i), take));
+            x.read_to(span<byte>(reinterpret_cast<byte*>(got.data() + i), take));
             i += take;
         }
         check(got == expected, name);
@@ -189,6 +189,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     const uint8_t* p = data + 8;
     size_t n = size - 8;
 
+    digest<crypto::md5>("MD5", p, n, pz);
     digest<crypto::sha1>("SHA1", p, n, pz);
     digest<crypto::sha224>("SHA224", p, n, pz);
     digest<crypto::sha256>("SHA256", p, n, pz);
@@ -201,6 +202,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     digest<crypto::sha3_512>("SHA3-512", p, n, pz);
 
     size_t k = std::min(key_size, n);
+    mac<crypto::md5>("MD5", p, k, p + k, n - k);
     mac<crypto::sha256>("SHA256", p, k, p + k, n - k);
     mac<crypto::sha512>("SHA512", p, k, p + k, n - k);
     mac<crypto::sha3_256>("SHA3-256", p, k, p + k, n - k);

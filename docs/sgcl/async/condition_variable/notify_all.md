@@ -6,7 +6,8 @@
 void notify_all();
 ```
 
-Wakes every waiter: pops them from the queue one by one and sends each the signal on its channel. A wait that
+Wakes every waiter: pops them from the queue one by one and notifies each, the tasks handed to the scheduler
+together. A wait that
 begins after the notify is not woken by it. Each waiter takes the mutex back in its turn, so they go on one at a
 time.
 
@@ -20,19 +21,25 @@ None.
 
 ## Complexity
 
-Linear in the number of waiters: a pop and a send each.
+Linear in the number of waiters: a pop and an atomic exchange each.
 
 ## Exceptions
 
 `std::system_error` when the wake of a waiting task must start the scheduler's workers and a thread cannot be
 started ([README: The rules](../README.md#the-rules), 5).
 
+## Notes
+
+In a destructor the collector runs (a member of garbage, a local of an abandoned task), on a condition variable that
+dies in the same sweep, `notify_all()` does nothing: nothing of its state is read ([the rules of
+core](../../core/README.md#the-rules), rule 5).
+
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <mutex>
 
 using namespace sgcl;

@@ -3,8 +3,8 @@
 # sgcl::time::datetime::parse
 
 ```cpp
-static expected<datetime, error> parse(const string& text, layout format) noexcept;          // (1)
-static expected<datetime, error> parse(const string& text, const string& pattern,            // (2)
+static expected<datetime, error> parse(string_view text, layout format) noexcept;            // (1)
+static expected<datetime, error> parse(string_view text, string_view pattern,                // (2)
                                        const time::zone& z = time::zone::utc()) noexcept;
 ```
 
@@ -63,8 +63,8 @@ Go, is on the [layout](../layout/README.md) page; the reading of every specifier
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/time.h"
+#include <sgcl/io.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 

@@ -3,9 +3,9 @@
 # sgcl::net::sftp::client::symlink, async_symlink
 
 ```cpp
-expected<void, io::error> symlink(const string& target, const string& link) const;          // (1)
-async::task<expected<void, io::error>> async_symlink(const string& target,                  // (2)
-                                                     const string& link) const noexcept;
+expected<void, io::error> symlink(const string& target, const string& link) const;    // (1)
+async::task<expected<void, io::error>> async_symlink(const string& target,            // (2)
+                                                     const string& link) const;
 ```
 
 Makes a symlink at `link` whose text is `target`, kept as it is: a relative target is resolved from the
@@ -32,28 +32,31 @@ One round trip.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task
+  is made.
 - (1) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- (2) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/sftp.h"
-#include "sgcl/net/ssh.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/sftp.h>
+#include <sgcl/net/ssh.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::mkdir_all("files");  // the directory the server serves
+    io::mkdir_all("files");  // the directory the server serves
     net::ssh::server srv;
     srv.host_keys = {net::ssh::private_key::generate()};
-    srv.check_password = [](const string& user, const string& password) { return password == "secret"; };
+    srv.check_password = [](const string& user, string_view password) {
+        return password == "secret";
+    };
     srv.handle([](net::ssh::server_session s) {
         if (s.subsystem() == "sftp") {
-            (void)net::sftp::serve(s, "files");
+            net::sftp::serve(s, "files");
         }
     });
     net::listener l = net::tcp::listen("127.0.0.1:0");

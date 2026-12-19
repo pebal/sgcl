@@ -3,7 +3,7 @@
 # sgcl::txt::searcher::pattern
 
 ```cpp
-const string& pattern() const noexcept;
+const string& pattern() const;
 ```
 
 Returns the pattern the searcher looks for, as it was given.
@@ -22,13 +22,13 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` on an empty searcher (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

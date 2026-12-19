@@ -3,7 +3,7 @@
 # sgcl::compress::lzw::order
 
 ```cpp
-#include "sgcl/compress/lzw.h"   // or "sgcl/compress.h"
+#include <sgcl/compress/lzw.h>   // or <sgcl/compress.h>
 
 namespace sgcl::compress {
     class lzw {
@@ -28,8 +28,8 @@ codes, and data read in the other order decodes to nothing valid.
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

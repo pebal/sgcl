@@ -3,7 +3,7 @@
 # sgcl::codec::pnm::options
 
 ```cpp
-#include "sgcl/codec/pnm.h"   // or "sgcl/codec.h"
+#include <sgcl/codec/pnm.h>   // or <sgcl/codec.h>
 
 namespace sgcl::codec {
     class pnm {
@@ -25,14 +25,14 @@ fraction of their size and read faster.
 
 | Member | Description |
 |---|---|
-| `kind` | the format written; `kind::automatic` unless told: PGM, PPM or PAM by the image's format |
-| `plain` | P1, P2 or P3 rather than P4, P5 or P6; PAM asked plain is `errc::invalid_argument`; false unless told |
+| `kind` | the format written; `kind::automatic` unless told: PGM, PPM, PAM or PFM by the image's format |
+| `plain` | P1, P2 or P3 rather than P4, P5 or P6; PAM or PFM asked plain is `errc::invalid_argument`; false unless told |
 
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

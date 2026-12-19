@@ -39,10 +39,10 @@ That of [send](send.md).
 In a task, the response and its body are awaited:
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -59,9 +59,9 @@ int main() {
     srv.route("GET /license", [](net::http::request, net::http::response_writer w) {
         w.write(string("Apache License, Version 2.0\n").repeat(100));
     });
-    net::listener listener = net::tcp::listen("127.0.0.1:0");
-    auto serving = async::spawn(srv.async_serve(listener));
-    string base = "http://127.0.0.1:" + to_string(listener.local_endpoint().port());
+    net::listener l = net::tcp::listen("127.0.0.1:0");
+    auto serving = async::spawn(srv.async_serve(l));
+    string base = "http://127.0.0.1:" + to_string(l.local_endpoint().port());
 
     int code = async::run(fetch(base + "/license"));
     srv.close();

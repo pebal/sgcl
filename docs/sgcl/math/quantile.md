@@ -3,7 +3,7 @@
 # sgcl::math::quantile
 
 ```cpp
-double quantile(const slice<const double>& values, double q);
+double quantile(span<const double> values, double q);
 ```
 
 The q-quantile of the values, linear between the order statistics: with the values sorted x₀ ≤ … ≤ x₍ₙ₋₁₎ and h = q·(n − 1), x⌊h⌋ + (h − ⌊h⌋)·(x⌊h⌋₊₁ − x⌊h⌋) — Python's `statistics.quantiles(method='inclusive')`, numpy's default, R's type 7, Excel's `PERCENTILE.INC`. `quantile(v, 0)` is the least, `quantile(v, 1)` the largest, `quantile(v, 0.5)` the [median](median.md). Between an infinity and anything the answer is the infinity; between the largest numbers of opposite signs, whose difference overflows, it is still a number between them. The header is `sgcl/math/statistics.h`.
@@ -30,9 +30,9 @@ Linear on average: a copy and two selections.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 using namespace sgcl;
 

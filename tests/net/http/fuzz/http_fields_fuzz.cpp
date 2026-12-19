@@ -27,7 +27,13 @@
 //     and otherwise read back by the client's parser field for field.
 // Built with libFuzzer (tests/fuzz/run.sh tests/net/http/fuzz/http_fields_fuzz.cpp)
 // or replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/net/http/http.h"
+#include <sgcl/net/http/http.h>
+#include <src/net/http/client_state.h>
+// the library's own states the test reads (DESIGN 571 point 2: src/, never installed)
+#include <src/net/connection_state.h>
+#include <src/net/http/detail/wire_state.h>
+#include <src/net/http/request_state.h>
+#include <src/net/http/response_writer_state.h>
 
 #include <cstdint>
 #include <string>
@@ -37,6 +43,7 @@
 namespace {
     using namespace sgcl;
     using namespace sgcl::net::http::detail;
+    using sgcl::net::http::detail::is_token;   // core's detail has one too (text_checks.h): the header's rule is the one checked
     using sgcl::net::http::cookie;
     using sgcl::net::http::headers;
 
@@ -58,7 +65,7 @@ namespace {
     }
 
     void written_cookie(const std::vector<std::string_view>& parts) {
-        auto c = cookie::parse(string(parts[0]));
+        auto c = cookie::parse(parts[0]);   // the input's bytes where they lie (DESIGN 973: parse reads a view)
         if (!c) {
             return;
         }
@@ -81,7 +88,7 @@ namespace {
         // Expires to the second (a date past datetime's range is its end,
         // which carries a fraction the text does not)
         check(again->expires.has_value() == c->expires.has_value());
-        check(!c->expires || again->expires->unix() == c->expires->unix());
+        check(!c->expires || again->expires->unix_seconds() == c->expires->unix_seconds());
     }
 
     void request_cookie_of(const std::vector<std::string_view>& parts) {
@@ -97,7 +104,7 @@ namespace {
         check(!name.empty());
         bool inside = false;
         for (auto& f : HeadersAccess::fields(h)) {
-            inside = inside || f.second.view().find(name) != std::string_view::npos;
+            inside = inside || f.second.as_string_view().find(name) != std::string_view::npos;
         }
         check(inside);
     }
@@ -160,11 +167,11 @@ namespace {
             check(w->failed.has_value() && w->failed->code() == std::errc::invalid_argument);
             return;
         }
-        std::string head;
+        sgcl::detail::CountedString head;   // head_to writes into the writer's counted form (DESIGN 1412)
         w->head_to(head, uint64_t(0));
         size_t end = find_head_end(head.data(), head.size());
         check(end == head.size());
-        string text(head);
+        string text(std::string_view(head.data(), head.size()));
         StatusLine line;
         headers h;
         check(parse_response_head(text, line, h) == 0);
@@ -172,13 +179,13 @@ namespace {
         auto& read = HeadersAccess::fields(h);
         size_t k = 0;
         for (auto& f : HeadersAccess::fields(w->fields)) {
-            auto n = f.first.view();
+            auto n = f.first.as_string_view();
             if (iequal(n, "content-length") || iequal(n, "transfer-encoding") || iequal(n, "connection")) {
                 continue;
             }
             check(k < read.size());
-            check(read[k].first.view() == n);
-            check(read[k].second.view() == trim_ows(f.second.view()));
+            check(read[k].first.as_string_view() == n);
+            check(read[k].second.as_string_view() == trim_ows(f.second.as_string_view()));
             ++k;
         }
     }
@@ -196,11 +203,11 @@ namespace {
         // token, the target and the host visible ASCII, every name a
         // token, no value with a control; anything else is refused before
         // a byte is written (unsendable)
-        bool sendable = is_token(method.view()) && visible(target->request_target().view());
+        bool sendable = is_token(method.as_string_view()) && visible(target->request_target().as_string_view());
         // and what the server then takes: CONNECT wants an authority for
         // its target, which the client (no tunnels) does not write; a Host
         // of the program's is the server's to judge
-        bool taken = method.view() != "CONNECT";
+        bool taken = method.as_string_view() != "CONNECT";
         bool user_host = false;
         for (size_t i = 2; i + 1 < parts.size(); i += 2) {
             o.fields.add(string(parts[i]), string(parts[i + 1]));
@@ -211,8 +218,8 @@ namespace {
             }
         }
         if (!user_host) {
-            sendable = sendable && visible(target->host().view());
-            taken = taken && valid_host(target->host().view());
+            sendable = sendable && visible(target->host().as_string_view());
+            taken = taken && valid_host(target->host().as_string_view());
         }
         auto refused_now = unsendable(o);
         check(refused_now.has_value() == !sendable);
@@ -228,7 +235,7 @@ namespace {
         std::string bytes = request_bytes(o, chunked);
         check(!chunked);
         if (o.text.size() >= BodyInPlaceMin) {
-            bytes.append(o.text.view());   // written from where it lies after the head (write_head_and_body), not among its bytes
+            bytes.append(o.text.as_string_view());   // written from where it lies after the head (write_head_and_body), not among its bytes
         }
         size_t end = find_head_end(bytes.data(), bytes.size());
         check(end != 0);
@@ -242,29 +249,29 @@ namespace {
             return;
         }
         // read as the request written: the method, the target, the fields
-        check(head.view().substr(line.method_at, line.method_size) == method.view());
-        check(head.view().substr(line.target_at, line.target_size) == target->request_target().view());
+        check(head.as_string_view().substr(line.method_at, line.method_size) == method.as_string_view());
+        check(head.as_string_view().substr(line.target_at, line.target_size) == target->request_target().as_string_view());
         size_t i = 0;
         auto& fields = HeadersAccess::fields(h);
         if (!user_host) {
-            check(i < fields.size() && iequal(fields[i].first.view(), "host"));
-            check(fields[i].second.view() == target->host().view());
+            check(i < fields.size() && iequal(fields[i].first.as_string_view(), "host"));
+            check(fields[i].second.as_string_view() == target->host().as_string_view());
             ++i;
         }
         for (auto& f : HeadersAccess::fields(o.fields)) {
-            if (iequal(f.first.view(), "content-length") || iequal(f.first.view(), "transfer-encoding")) {
+            if (iequal(f.first.as_string_view(), "content-length") || iequal(f.first.as_string_view(), "transfer-encoding")) {
                 continue;
             }
             check(i < fields.size());
-            check(fields[i].first.view() == f.first.view());
-            check(fields[i].second.view() == trim_ows(f.second.view()));
+            check(fields[i].first.as_string_view() == f.first.as_string_view());
+            check(fields[i].second.as_string_view() == trim_ows(f.second.as_string_view()));
             ++i;
         }
         // and the framing: the body the rest, exactly
         uint64_t length = framing.kind == Framing::length ? framing.length : 0;
         check(framing.kind == Framing::length || framing.kind == Framing::none);
         check(end + length == bytes.size());
-        check(std::string_view(bytes).substr(end) == o.text.view());
+        check(std::string_view(bytes).substr(end) == o.text.as_string_view());
     }
 }
 

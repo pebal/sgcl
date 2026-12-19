@@ -3,12 +3,16 @@
 # sgcl::encoding::csv::parse
 
 ```cpp
-static expected<vector<row>, error> parse(const string& text) noexcept;             // (1)
-static expected<vector<row>, error> parse(const string& text, const options& o);    // (2)
+static expected<vector<row>, error> parse(string_view text) noexcept;                               // (1)
+static expected<vector<row>, error> parse(string_view text, const options& o);                      // (2)
 template<class T>
-static expected<vector<T>, error> parse(const string& text);                        // (3)
+static expected<vector<T>, error> parse(string_view text);                                          // (3)
 template<class T>
-static expected<vector<T>, error> parse(const string& text, const options& o);      // (4)
+static expected<vector<T>, error> parse(string_view text, const options& o);                        // (4)
+template<class T>
+static expected<vector<T>, error> parse(string_view text, const mapper<T>& m);                      // (5)
+template<class T>
+static expected<vector<T>, error> parse(string_view text, const mapper<T>& m, const options& o);    // (6)
 ```
 
 The records of a text in one call, what a [reader](../csv-reader/README.md) over it reads to its end; the form of a text
@@ -20,22 +24,27 @@ that [load](load.md) is of a file, as [json::parse](../json/parse.md) is of JSON
 3. The records as values of `T`, the text's first line the header whose names the fields of `T` are found by, as
    [reader::read\<T\>](../csv-reader/read.md) finds them: a column no field has is skipped, a field whose column is
    not there keeps its value, or is `missing_field` when it is `required()`. `T` has a default constructor and
-   `describe(field_list&)` ([field_list](../field_list/README.md)).
+   `describe(field_list&)` ([field_list](../../core/field_list/README.md)).
 4. The same with the options `o`.
+5. The records as values of `T` read through a [mapper](../../core/mapper/README.md): the columns are the mapper's
+   writable entries, by their names, set through their setters; a refusal stops the reading with
+   `invalid_value`, the column's place and the entry's path.
+6. The same with the options `o`.
 
 ## Parameters
 
 | Parameter | Description |
 |---|---|
-| `text` | the CSV text |
+| `text` | the CSV text (a UTF-8 byte order mark at its start passed over) |
 | `o` | the separator, the comment character and Go's other settings |
+| `m` | (5–6) the mapper the records are read through |
 
 ## Return value
 
 The records in the order of the text, none for a text of nothing or of empty lines alone, or the
-[error](../error/README.md) of the first record that does not read, with its line and its column: a mistake of the text
-(a quote, a record of another number of fields), or a field that is not a value of its type (3–4). The records
-before it are dropped.
+[error](../error/README.md) of the first record that does not read, with its line and its column: a mistake of the
+text (a quote, a record of another number of fields, a record of 4 GiB or more), or a field that is not a value of
+its type (3–4). The records before it are dropped.
 
 ## Complexity
 
@@ -51,8 +60,8 @@ Linear in the size of the text.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -60,7 +69,7 @@ struct city {
     string name;
     int people = 0;
 
-    void describe(encoding::field_list& f) {
+    void describe(field_list& f) {
         f.add("name", name);
         f.add("people", people);
     }

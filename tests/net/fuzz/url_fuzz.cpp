@@ -18,9 +18,11 @@
 //     add, set and erase.
 // Built with libFuzzer (tests/fuzz/run.sh tests/net/fuzz/url_fuzz.cpp) or
 // replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/net/url.h"
+#include <sgcl/net/url.h>
+#include <tests/fuzz/memory.h>
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -58,19 +60,35 @@ namespace {
         check(net::detail::UrlAccess::written_size(q) == q.to_string().size());
     }
 
+    // The memory mode measures the library's first reading of the input
+    // (tests/fuzz/memory.h): the checks below read the same text again
+    // (its href parsed back, its query's text parsed back, a setter's second
+    // call, a later URL's stability), work a reading has already measured,
+    // whose memory, counted whole, would set the row at so many readings
+    // instead of one (fuzz-mem review: the row was 256 for four)
+    int readings = 0;   // stable()'s calls, this input
+
     // href: ASCII, no tab or line break; parsed again, the same URL
     void stable(const net::url& u) {
+        std::optional<sgcl_fuzz::unmetered> again;
+        if (readings++ > 0) {
+            again.emplace();   // a second URL's checks: the same work again
+        }
         string href = u.to_string();
-        for (unsigned char c : href.view()) {
+        for (unsigned char c : href.as_string_view()) {
             check(c < 0x80 && c != '\t' && c != '\n' && c != '\r');
         }
-        auto again = net::url::parse(href);
-        check(again.has_value());
-        same(u, *again);
-        // the query's pairs: written, parsed and written again, the same
+        // the query's pairs: the first reading of the query, measured
         auto params = u.query_params();
         tracked(params);
         string q = params.to_string();
+        std::optional<sgcl_fuzz::unmetered> repeat;
+        if (!again) {
+            repeat.emplace();   // read back: the same text again
+        }
+        auto back = net::url::parse(href);
+        check(back.has_value());
+        same(u, *back);
         auto again_params = net::query_params::parse(q);
         check(again_params.has_value());
         check(again_params->to_string() == q);
@@ -83,6 +101,7 @@ namespace {
             return;
         }
         stable(*once);
+        sgcl_fuzz::unmetered again;   // the setter's second call: the same work again
         auto twice = set(*once);
         check(twice.has_value());
         same(*once, *twice);
@@ -90,9 +109,10 @@ namespace {
 }
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
-    if (size < 1 || size > 4096) {
+    if (size < 1 || size > (size_t(1) << 20)) {   // inputs up to 1 MiB (DESIGN 566 point 3: SGCL_FUZZ_MAX_LEN reaches them)
         return 0;
     }
+    readings = 0;
     uint8_t mode = data[0];
     std::string_view rest(reinterpret_cast<const char*>(data + 1), size - 1);
     std::vector<std::string_view> parts;
@@ -170,13 +190,22 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
             auto parsed = *read;
             tracked(parsed);
             string q = parsed.to_string();
-            auto again = net::query_params::parse(q);
-            check(again.has_value());
-            check(again->to_string() == q);
-            // first(text, name) is parse(text).get(name): for every name the
-            // text holds, and for one it does not
+            {
+                sgcl_fuzz::unmetered repeat;   // read back: the same text again
+                auto again = net::query_params::parse(q);
+                check(again.has_value());
+                check(again->to_string() == q);
+            }
+            // first(text, name) is parse(text).get(name): for the text's first
+            // and last 16 names (a call reads the whole text: every name of
+            // a large one would be quadratic in the input), and for one it
+            // does not hold
+            size_t k = 0;
             for (auto& p : parsed) {
-                check(*net::query_params::first(input, p.first) == parsed.get(p.first));
+                if (k < 16 || k + 16 >= parsed.size()) {
+                    check(*net::query_params::first(input, p.first) == parsed.get(p.first));
+                }
+                ++k;
             }
             check(*net::query_params::first(input, string("\x01no such name")) == parsed.get(string("\x01no such name")));
             // the length tracked through the changes: the second part added

@@ -3,7 +3,7 @@
 # sgcl::txt::idna::outcome
 
 ```cpp
-#include "sgcl/txt/idna.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/idna.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt::idna {
     struct outcome {
@@ -15,7 +15,7 @@ namespace sgcl::txt::idna {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 What came out of [ascii_form](../idna/ascii_form.md) and [unicode_form](../idna/unicode_form.md), and what was wrong with
 it. [UTS #46](https://www.unicode.org/reports/tr46/) converts as far as it can even when it fails, and that text is
@@ -43,8 +43,8 @@ back nothing at all when something was wrong.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

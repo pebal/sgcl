@@ -11,13 +11,16 @@
 // run under the thread sanitizer as well. The close that leaves the
 // ::close to the last operation is what makes it pass: with a ::close made
 // by close() itself, the reads see a 'B' (checked by mutation).
-#include "tests/types.h"
-#include "sgcl/net/net.h"
+#include <tests/types.h>
+#include <sgcl/net/net.h>
+// the library's own states the test reads (DESIGN 571 point 2: src/, never installed)
+#include <src/net/connection_state.h>
 
 using namespace sgcl::net;
 using namespace sgcl::async;
 
 #include <atomic>
+#include <chrono>
 #include <fcntl.h>
 #include <sys/socket.h>
 #include <thread>
@@ -37,9 +40,9 @@ namespace {
     };
 
     task<> read_until_closed(net::connection c, Round* round) {
-        byte b[1];
+        sgcl::vector<byte> b(1);   // an async read keeps its buffer: a managed one
         for (;;) {
-            auto r = co_await c.async_read(b);
+            auto r = co_await c.async_read(b.as_slice());
             if (!r || *r == 0) {
                 co_return;
             }
@@ -63,9 +66,17 @@ namespace {
     }
 }
 
+// Each round waits for the reader's first byte before the close, so that
+// the close lands inside the reader's loop (between two reads, in one, or
+// in the wait after the data ran out) by construction, not by luck: at
+// 7f3242fcf the round closed after 0 to 63 yields from the spawn, and in the
+// stage close's run under the thread sanitizer no reader of the 10 000 had
+// read a byte by then (0 reads: a read begun after the close is refused as
+// closed, TheLastOperationCloses below); the old count of closes before the
+// last byte took those rounds for closes inside the reads
 TEST(NetRace_Tests, CloseAgainstAReadInProgress) {
     const int rounds = 10000;
-    size_t foreign = 0, read = 0, closed_while_reading = 0;
+    size_t foreign = 0, read = 0;
     for (int i = 0; i < rounds; ++i) {
         int a[2];
         ASSERT_EQ(::socketpair(AF_UNIX, SOCK_STREAM, 0, a), 0);
@@ -73,6 +84,12 @@ TEST(NetRace_Tests, CloseAgainstAReadInProgress) {
         net::connection c = wrap(a[1]);
         Round round;
         auto reader = spawn(read_until_closed(c, &round));
+        const auto net_end = std::chrono::steady_clock::now() + std::chrono::seconds(30);   // a net, never the measure
+        while (round.read.load(std::memory_order_relaxed) == 0 && std::chrono::steady_clock::now() < net_end) {
+            std::this_thread::yield();
+        }
+        const bool began = round.read.load() > 0;
+        EXPECT_TRUE(began) << "round " << i << ": the reader read nothing within 30 s";
         for (int spin = 0; spin < (i % 64); ++spin) {
             std::this_thread::yield();
         }
@@ -86,16 +103,17 @@ TEST(NetRace_Tests, CloseAgainstAReadInProgress) {
         reader.wait();
         foreign += round.foreign;
         read += round.read;
-        closed_while_reading += round.read < 512;
         for (auto& p : fresh) {
             ::close(p[0]);
             ::close(p[1]);
         }
         ::close(a[0]);
+        if (!began) {
+            break;   // the round ended and cleaned up; the failure is reported
+        }
     }
     EXPECT_EQ(foreign, 0u);
-    EXPECT_GT(closed_while_reading, size_t(rounds / 10));   // the close did land inside the reads, often
-    EXPECT_GT(read, 0u);
+    EXPECT_GE(read, size_t(rounds));   // every round's close came after a read: inside the reader's loop
 }
 
 // The mechanism itself, without a race to win: an operation in progress

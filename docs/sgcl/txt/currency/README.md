@@ -3,7 +3,7 @@
 # sgcl::txt::currency
 
 ```cpp
-#include "sgcl/txt/currency.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/currency.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     class currency;
@@ -47,8 +47,8 @@ a locale's region uses. A [number_format](../number_format/README.md) of a curre
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

@@ -22,15 +22,15 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/ssh.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/ssh.h>
+#include <sgcl/net.h>
 #include <string>
 
 using namespace sgcl;
@@ -38,11 +38,13 @@ using namespace sgcl;
 int main() {
     net::ssh::server srv;
     srv.host_keys = {net::ssh::private_key::generate()};
-    srv.check_password = [](const string& user, const string& password) { return password == "secret"; };
+    srv.check_password = [](const string& user, string_view password) {
+        return password == "secret";
+    };
     srv.handle([](net::ssh::server_session s) {
         io::writer out = s.output();
-        (void)out.write("partial ");
-        (void)out.write("output");
+        out.write("partial ");
+        out.write("output");
     });
     net::listener l = net::tcp::listen("127.0.0.1:0");
     async::go(srv.async_serve(l));

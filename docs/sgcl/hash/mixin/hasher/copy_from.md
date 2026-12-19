@@ -1,6 +1,6 @@
-[sgcl](../../../README.md) › [hash](../../README.md) › mixin › [hasher](README.md)
+[sgcl](../../../README.md) › [hash](../../README.md) › [mixin](../README.md) › [hasher](README.md)
 
-# sgcl::hash::mixin::hasher\<Derived\>::copy_from, async_copy_from
+# sgcl::hash::mixin::hasher\<D\>::copy_from, async_copy_from
 
 ```cpp
 expected<size_t, io::error> copy_from(const io::reader& r);                                // (1)
@@ -9,7 +9,7 @@ async::task<expected<size_t, io::error>> async_copy_from(const io::reader& r) no
 
 Reads `r` to its end and hashes every byte it gives after what the hasher took before: Go's `io.Copy(h, r)`. `r` is
 any stream an [io::reader](../../../io/reader/README.md) holds: a file, a connection, a pipe, an `io::buffer`, a lambda
-that fills a slice.
+that fills a span.
 
 1. On the calling thread, through one block of io's copy size on its stack, as `io::copy` reads; each read goes to
    the class's `update` straight from the block.
@@ -44,14 +44,14 @@ What was read before the exception has been hashed.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/hash.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/hash.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::write_file("notes.txt", "first line\nsecond line\n");
+    io::write_file("notes.txt", "first line\nsecond line\n");
 
     // a file already open, read from its position to its end
     auto file = io::open("notes.txt");
@@ -81,4 +81,4 @@ true
 - [of_file](of_file.md): the hash of a whole file, through `copy_from`
 - [update](update.md): bytes already in memory
 - [io::copy](../../../io/copy.md): the same reading into a writer
-- [sgcl::hash::mixin::hasher\<Derived\>](README.md)
+- [sgcl::hash::mixin::hasher\<D\>](README.md)

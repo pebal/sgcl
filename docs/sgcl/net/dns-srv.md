@@ -3,7 +3,7 @@
 # sgcl::net::dns::srv
 
 ```cpp
-#include "sgcl/net/dns.h"   // or "sgcl/net.h"
+#include <sgcl/net/dns.h>   // or <sgcl/net.h>
 
 namespace sgcl::net {
     struct dns {
@@ -19,7 +19,7 @@ namespace sgcl::net {
 }
 ```
 
-**Requires [rooted](../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::dns::srv` is a server of a service (RFC 2782), what [lookup_srv](dns/lookup_srv.md) gives one of: the host
 and port that offer the service, the priority among them, the lower the sooner it is tried, and the weight that
@@ -38,8 +38,8 @@ field.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

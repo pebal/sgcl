@@ -3,7 +3,7 @@
 # sgcl::crypto::x509::revocation_list::parse
 
 ```cpp
-static expected<revocation_list, error> parse(const slice<const byte>& der) noexcept;
+static expected<revocation_list, error> parse(span<const byte> der) noexcept;
 ```
 
 Reads a CRL in DER (RFC 5280 §5): its issuer, its times, its extensions (cRLNumber, deltaCRLIndicator,
@@ -34,8 +34,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

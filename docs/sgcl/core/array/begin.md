@@ -41,8 +41,9 @@ array's members are, so a walk runs in a constant expression too.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/core/ranges.h>
+#include <sgcl/io.h>
 #include <algorithm>
 #include <numeric>
 
@@ -58,7 +59,7 @@ constexpr int total(const array<int, 4>& a) {
 
 int main() {
     array<int, 4> a = {5, 3, 9, 1};
-    std::ranges::sort(a.begin(), a.end());
+    ranges::sort(a.begin(), a.end());
     *a.begin() = 0;
     println("{} {}", a, std::accumulate(a.begin(), a.end(), 0));
 

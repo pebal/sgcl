@@ -29,14 +29,14 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     io::process_state last;
     io::command cmd("false");
-    (void)cmd.run();
+    cmd.run();
     last = *cmd.state;
     println("{}", last.to_string());
 }

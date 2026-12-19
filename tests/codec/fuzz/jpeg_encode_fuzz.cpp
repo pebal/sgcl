@@ -9,19 +9,29 @@
 // fill the image, every byte written). The file must decode through the
 // module to the size and the kind of the image (gray or color) with its
 // metadata; encoding it again must give the same bytes, and the stream's
-// bytes must be the vector's.
-#include "sgcl/codec/codec.h"
+// bytes must be the vector's. libjpeg-turbo reads the file too
+// (tests/codec/fuzz/libjpeg_oracle.h, set up as the unit tests hold the
+// decoder to it): without a warning, to the size and the components of the
+// module's reading and the same samples, every one (libjpeg-turbo's C
+// code: finding quality-1 Q10, libjpeg_oracle.h).
+#include <sgcl/codec/codec.h>
 
+#include <tests/codec/fuzz/libjpeg_oracle.h>
+
+#include <cstdio>
 #include <cstdlib>
+#include <vector>
 #include <cstring>
 
 namespace {
     using namespace sgcl;
 
     struct collect {
+        using families = sgcl::families<io::family::writer>;
+
         vector<byte>* out;
 
-        expected<size_t, io::error> write(const slice<const std::byte>& b) {
+        expected<size_t, io::error> write(span<const std::byte> b) {
             out->insert(out->end(), b.begin(), b.end());
             return b.size();
         }
@@ -69,9 +79,22 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         (s.icc.size() && std::memcmp(back->icc().data(), s.icc.data(), s.icc.size()) != 0)) {
         std::abort();
     }
+    // libjpeg-turbo's reading of the file: taken cleanly, the module's samples
+    {
+        std::vector<uint8_t> ref;
+        uint32_t rw = 0, rh = 0;
+        int channels = 0;
+        if (!sgcl_fuzz::libjpeg_decode(reinterpret_cast<const uint8_t*>(file.data()), file.size(), ref, rw, rh, channels) || rw != w || rh != h ||
+            size_t(channels) != (gray ? 1u : 3u) || ref.size() != back->pixels().size()) {
+            std::abort();
+        }
+        if (std::memcmp(back->pixels().data(), ref.data(), ref.size()) != 0) {
+            std::abort();
+        }
+    }
     vector<byte> again = codec::jpeg::encode(picture, o);
     vector<byte> streamed;
-    collect c{&streamed};
+    tracked_ptr<collect> c = make_tracked<collect>(&streamed);
     if (again.size() != file.size() || std::memcmp(again.data(), file.data(), file.size()) != 0 ||
         !codec::jpeg::encode(picture, io::writer(c), o) || streamed.size() != file.size() ||
         std::memcmp(streamed.data(), file.data(), file.size()) != 0) {

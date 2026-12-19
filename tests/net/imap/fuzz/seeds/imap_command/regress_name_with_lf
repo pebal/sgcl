@@ -1,0 +1,6 @@
+A1 CREATE {3+}
+a
+b
+A2 SELECT {7+}
+foo
+bar

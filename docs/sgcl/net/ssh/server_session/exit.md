@@ -3,8 +3,8 @@
 # sgcl::net::ssh::server_session::exit, async_exit
 
 ```cpp
-expected<void, io::error> exit(int code) const;                                // (1)
-async::task<expected<void, io::error>> async_exit(int code) const noexcept;    // (2)
+expected<void, io::error> exit(int code) const;                       // (1)
+async::task<expected<void, io::error>> async_exit(int code) const;    // (2)
 ```
 
 The program's exit status (RFC 4254 §6.10), sent after the output written so far; once: a second, or an
@@ -31,24 +31,27 @@ Constant.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task
+  is made.
 - (1) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- (2) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/ssh.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/ssh.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
 int main() {
     net::ssh::server srv;
     srv.host_keys = {net::ssh::private_key::generate()};
-    srv.check_password = [](const string& user, const string& password) { return password == "secret"; };
-    srv.handle([](net::ssh::server_session s) { (void)s.exit(s.command() == "fail" ? 1 : 0); });
+    srv.check_password = [](const string& user, string_view password) {
+        return password == "secret";
+    };
+    srv.handle([](net::ssh::server_session s) { s.exit(s.command() == "fail" ? 1 : 0); });
     net::listener l = net::tcp::listen("127.0.0.1:0");
     async::go(srv.async_serve(l));
 

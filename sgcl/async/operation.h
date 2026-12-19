@@ -5,29 +5,33 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/detail/os.h"
-#include "../core/aliases.h"
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/aliases.h>
 
 #include <cassert>
-#include <coroutine>
 #include <type_traits>
 #include <utility>
 
-namespace sgcl::detail {}
+namespace sgcl::inline v1::detail {}
 
-namespace sgcl::async {
+namespace sgcl::inline v1::async {
     namespace detail {
         using namespace sgcl::detail;
 
+        // Whether this thread is a worker: declared in async/coroutine.h too and
+        // defined inline in async/detail/scheduler_core.h, which every header
+        // that makes an operation includes; read by wait()'s assertion below
+        bool on_worker() noexcept;
+
         // The two ways an operation is carried out: its awaitable, for a
         // coroutine, or its blocking form, for a thread
-        struct awaited_t {};
-        struct blocking_t {};
-        inline constexpr awaited_t awaited = {};
-        inline constexpr blocking_t blocking = {};
+        struct Awaited {};
+        struct Blocking {};
+        inline constexpr Awaited awaited = {};
+        inline constexpr Blocking blocking = {};
 
         template<class How>
-        inline constexpr bool is_awaited = std::is_same_v<How, awaited_t>;
+        inline constexpr bool is_awaited = std::is_same_v<How, Awaited>;
 
         // Whether awaiter_of (below) cannot throw: its operator co_await's
         // noexcept, or true for the awaitable itself
@@ -60,7 +64,7 @@ namespace sgcl::async {
         template<class F>
         struct MadeBy {
             F& f;
-            SGCL_INLINE_HOT operator std::invoke_result_t<F&, awaited_t>() noexcept(std::is_nothrow_invocable_v<F&, awaited_t>) {
+            SGCL_INLINE_HOT operator std::invoke_result_t<F&, Awaited>() noexcept(std::is_nothrow_invocable_v<F&, Awaited>) {
                 return f(awaited);
             }
         };
@@ -89,7 +93,7 @@ namespace sgcl::async {
     // gets one, moves it and carries it out.
     template<class F>
     class [[nodiscard]] operation {
-        using Awaitable = std::invoke_result_t<F&, detail::awaited_t>;
+        using Awaitable = std::invoke_result_t<F&, detail::Awaited>;
         using AwaiterRef = decltype(detail::awaiter_of(std::declval<Awaitable&>()));
         static constexpr bool Owned = !std::is_lvalue_reference_v<AwaiterRef>;
         using Awaiter = std::remove_cvref_t<AwaiterRef>;
@@ -102,10 +106,7 @@ namespace sgcl::async {
     public:
         SGCL_INLINE_HOT operation(operation&& o) noexcept(std::is_nothrow_move_constructible_v<F>)
         : _f(std::move(o._f))
-#ifndef NDEBUG
-        , _pending(std::exchange(o._pending, false))
-#endif
-        {
+        , _pending(std::exchange(o._pending, false)) {
         }
 
         operation(const operation&) = delete;
@@ -119,8 +120,10 @@ namespace sgcl::async {
         }
 
         // The thread's way: blocks until the operation is done, and returns
-        // its result
-        SGCL_INLINE_HOT decltype(auto) wait() && noexcept(std::is_nothrow_invocable_v<F&, detail::blocking_t>) {
+        // its result. Not from a task on a worker (rule 1 of async): a build
+        // with assertions says so at the call, whether or not it would wait
+        SGCL_INLINE_HOT decltype(auto) wait() && noexcept(std::is_nothrow_invocable_v<F&, detail::Blocking>) {
+            assert(!detail::on_worker() && "wait() blocks the worker: co_await the operation from a task");
             _carried_out();
             return _f(detail::blocking);
         }
@@ -153,9 +156,7 @@ namespace sgcl::async {
         }
 
         SGCL_INLINE_HOT void _carried_out() noexcept {
-#ifndef NDEBUG
             _pending = false;
-#endif
         }
 
         SGCL_INLINE_HOT Awaiter& _get() noexcept(Owned || detail::nothrow_awaiter_of<Awaitable>()) {
@@ -170,14 +171,12 @@ namespace sgcl::async {
         optional<Awaitable> _awaitable;
         struct Empty {};
         [[no_unique_address]] std::conditional_t<Owned, optional<Awaiter>, Empty> _awaiter;
-#ifndef NDEBUG
-        bool _pending = true;
-#endif
+        bool _pending = true;   // in every build: the layout is the same with NDEBUG and without (DESIGN 571 point 4)
     };
 
 }
 
-namespace sgcl::async::detail {
+namespace sgcl::inline v1::async::detail {
     template<class F>
     SGCL_INLINE_HOT operation<F> make_operation(F f) noexcept(std::is_nothrow_move_constructible_v<F>) {
         return operation<F>(std::move(f));
@@ -188,7 +187,7 @@ namespace sgcl::async::detail {
     template<class Co, class Block>
     SGCL_INLINE_HOT auto either(Co co, Block block) noexcept(std::is_nothrow_move_constructible_v<Co> && std::is_nothrow_move_constructible_v<Block>) {
         return make_operation([co = std::move(co), block = std::move(block)](auto how) mutable -> decltype(auto) {
-            if constexpr (std::is_same_v<decltype(how), awaited_t>) {
+            if constexpr (std::is_same_v<decltype(how), Awaited>) {
                 return co();
             } else {
                 return block();

@@ -3,10 +3,10 @@
 # sgcl::net::http::request::set_body
 
 ```cpp
-request& set_body(const string& text) noexcept;                                               // (1)
-request& set_body(vector<byte> bytes) noexcept;                                               // (2)
-request& set_body(const io::reader& stream, optional<uint64_t> length = nullopt) noexcept;    // (3)
-request& set_body(const http::form& f) noexcept;                                              // (4)
+request& set_body(const string& text) noexcept;                                      // (1)
+request& set_body(vector<byte> bytes) noexcept;                                      // (2)
+request& set_body(const io::reader& stream, optional<uint64_t> length = nullopt);    // (3)
+request& set_body(const http::form& f) noexcept;                                     // (4)
 ```
 
 Sets the body the request sends, in place of any set before, Go's `r.Body` with its `ContentLength`. The client sends
@@ -45,15 +45,17 @@ Constant.
 
 ## Exceptions
 
-None.
+- (1–2), (4) None.
+- (3) `std::invalid_argument` when `stream` is an empty reader (default-constructed, or made of an empty stream or a
+  null pointer); the request is left as it was.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -64,9 +66,9 @@ int main() {
         string framing = req.content_length() ? "Content-Length" : req.header("Transfer-Encoding");
         w.write(text + " (" + framing + ")\n");
     });
-    net::listener listener = net::tcp::listen("127.0.0.1:0");
-    auto serving = async::spawn(srv.async_serve(listener));
-    string base = "http://127.0.0.1:" + to_string(listener.local_endpoint().port());
+    net::listener l = net::tcp::listen("127.0.0.1:0");
+    auto serving = async::spawn(srv.async_serve(l));
+    string base = "http://127.0.0.1:" + to_string(l.local_endpoint().port());
 
     net::http::client web;
     net::http::request req("PUT", base + "/");

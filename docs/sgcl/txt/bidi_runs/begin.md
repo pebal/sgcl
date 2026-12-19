@@ -7,7 +7,7 @@ auto begin() const noexcept;
 ```
 
 Returns an iterator to the leftmost piece, the first to be drawn. The iterator is a random access iterator over the
-pieces the range holds; its `*` is a [run](../bidi_runs-run/README.md).
+pieces the range holds; its `*` is a [bidi_run](../bidi_run/README.md).
 
 ## Parameters
 
@@ -28,8 +28,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

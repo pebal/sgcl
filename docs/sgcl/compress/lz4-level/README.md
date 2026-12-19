@@ -3,7 +3,7 @@
 # sgcl::compress::lz4::level
 
 ```cpp
-#include "sgcl/compress/lz4.h"   // or "sgcl/compress.h"
+#include <sgcl/compress/lz4.h>   // or <sgcl/compress.h>
 
 namespace sgcl::compress {
     class lz4 {
@@ -61,8 +61,8 @@ levels mean what lz4's mean.
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

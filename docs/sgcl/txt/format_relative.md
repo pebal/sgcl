@@ -14,7 +14,8 @@ ago", "yesterday", "now". A negative value is the past, a positive one (and 0) t
 stands for -1, 0 and 1 of a unit, and for -2 and 2 of a day where it has one ("przedwczoraj"), unless `o.numeric`
 asks for the number — the value within 1% of the whole number, as ICU has it. Otherwise the number is written by the
 locale's [number_format](number_format/README.md) (three fraction digits at most) and the phrase chosen by its
-[plural](plural.md) form as written: "za 1,5 dnia".
+[plural](plural.md) form as written: "za 1,5 dnia"; an infinity and not-a-number take the form `other`, as ICU
+has them ("dans ∞ jours").
 
 1. A value of a unit.
 2. A span of time in the unit that fits it, rounded to a whole number of it: under a minute seconds, under an hour
@@ -46,8 +47,8 @@ None that the program can cause; running out of memory ends it.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

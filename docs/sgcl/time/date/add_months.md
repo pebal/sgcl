@@ -37,8 +37,8 @@ months at once is 2026-03-31. Nothing that cuts to the month's end can be.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/time.h"
+#include <sgcl/io.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 

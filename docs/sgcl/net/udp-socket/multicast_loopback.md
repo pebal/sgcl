@@ -3,7 +3,7 @@
 # sgcl::net::udp::socket::multicast_loopback
 
 ```cpp
-expected<bool, io::error> multicast_loopback() const noexcept;
+expected<bool, io::error> multicast_loopback() const;
 ```
 
 Returns whether the socket's datagrams to a multicast group reach this machine's members too: what
@@ -24,13 +24,13 @@ One system call.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

@@ -3,13 +3,13 @@
 # sgcl::net::http::serve_tls
 
 ```cpp
-#include "sgcl/net/http/serve.h"   // or "sgcl/net/http.h"
+#include <sgcl/net/http/serve.h>   // or <sgcl/net/http.h>
 
 template<class H>
-expected<void, io::error> serve_tls(const string& address, const string& certificate_file,    // (1)
-                                    const string& key_file, H handler);
+expected<void, io::error> serve_tls(const string& address, string_view certificate_file,    // (1)
+                                    string_view key_file, H handler);
 template<class H>
-expected<void, io::error> serve_tls(const string& address, const net::tls::config& c,         // (2)
+expected<void, io::error> serve_tls(const string& address, const net::tls::config& c,       // (2)
                                     H handler);
 ```
 
@@ -19,7 +19,9 @@ Serves one handler for every path over https, Go's `http.ListenAndServeTLS(addre
 
 1. The certificate chain and its private key are read from their PEM files, the key with
    [crypto::read_secret](../../crypto/secret/README.md) so that it never passes through managed memory, and made into
-   a [tls::identity](../tls/identity/README.md).
+   a [tls::identity](../tls/identity/README.md). The two paths are only read, each a
+   [string_view](../../core/aliases.md), which every text converts to; the address is kept by the server's task, a
+   `const string&`.
 2. The TLS config is the program's: an identity of its own, or an `identity_for` that chooses one per hello, as
    [acme::manager](../acme/manager/README.md)'s [tls_config](../acme/manager/tls_config.md) does, the server's
    certificates obtained and renewed by themselves. Its ALPN list is completed as [server::serve_tls](server/serve_tls.md)
@@ -57,8 +59,8 @@ cannot be started.
 The test certificate of the tree (run from its root):
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 
@@ -85,9 +87,9 @@ Certificates from an ACME CA, obtained at the first handshake for each name and 
 needs the names to resolve to the machine and port 443 open to the CA; Let's Encrypt's terms of service agreed to):
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/acme.h"
-#include "sgcl/net/http.h"
+#include <sgcl/io.h>
+#include <sgcl/net/acme.h>
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 

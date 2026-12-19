@@ -3,7 +3,7 @@
 # sgcl::txt::script
 
 ```cpp
-#include "sgcl/txt/properties.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/properties.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     enum class script : uint16_t {
@@ -194,8 +194,8 @@ systems — `common`, `inherited` and `unknown`, which is zero. A name is Unicod
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

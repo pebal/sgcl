@@ -3,10 +3,10 @@
 # sgcl::codec::load, async_load
 
 ```cpp
-#include "sgcl/codec/files.h"   // or "sgcl/codec.h"
+#include <sgcl/codec/files.h>   // or <sgcl/codec.h>
 
 namespace sgcl::codec {
-    expected<image, error> load(const string& path, const decode_options& o = {});            // (1)
+    expected<image, error> load(string_view path, const decode_options& o = {});              // (1)
     async::task<expected<image, error>> async_load(const string& path,                        // (2)
                                                    const decode_options& o = {}) noexcept;
 }
@@ -17,7 +17,8 @@ Reads the image of the file at `path`, in any of the module's formats: the whole
 A file that does not read is `errc::io`, with io's error inside ([io_error](error/io_error.md)); a file of no format
 the module reads is `errc::unsupported`. The other way is [save](save.md).
 
-1. On the calling thread.
+1. On the calling thread. The path is only read, so it is taken as a [string_view](../core/aliases.md): a string or a
+   piece of one, a `std::string`, a literal, a `char*` or a `const char*`, each up to its NUL.
 2. For a task: `load` run on the [blocking pool](../async/spawn_blocking.md), so that the task holds no worker while
    the file is read and decoded. The path and the options are copied into the task, which may run after the caller's
    are gone.
@@ -44,8 +45,9 @@ Linear in the size of the file and of the image.
 
 ## Exceptions
 
-- (1) What [io::read_file](../io/read_file.md) throws: `std::system_error` when the path names a FIFO or a device,
-  which the file reads on the reactor, the read has to wait, and the reactor's thread cannot be made.
+- (1) What [io::read_file](../io/read_file.md) throws: `std::system_error` when the path names a device, or a FIFO on a
+  system other than macOS, which the file reads on the reactor, the read has to wait, and the reactor's thread cannot be
+  made.
 - (2) None from the call. `co_await` and `wait()` of the task rethrow what (1) threw, and `std::system_error` when
   the blocking pool has to start a thread and cannot.
 
@@ -57,9 +59,9 @@ stream over the open file reads it as it comes instead.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/codec.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/codec.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

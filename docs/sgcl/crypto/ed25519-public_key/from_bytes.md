@@ -3,7 +3,7 @@
 # sgcl::crypto::ed25519::public_key::from_bytes
 
 ```cpp
-static expected<public_key, error> from_bytes(const slice<const byte>& bytes) noexcept;
+static expected<public_key, error> from_bytes(span<const byte> bytes) noexcept;
 ```
 
 Makes the key of 32 bytes, the canonical encoding of a point on the curve, as RFC 8032 §5.1.3 decodes it, and
@@ -34,9 +34,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

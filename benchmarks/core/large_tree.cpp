@@ -12,8 +12,9 @@
 //   large_tree <sgcl|unique|shared> [big_depth=22] [small_depth=8] [iterations=100000] [threads=1]
 // Prints wall and process CPU time, small trees per second and, for SGCL,
 // the collector's cycles.
-#include "benchmarks/common.h"
-#include "sgcl/sgcl.h"
+#include <benchmarks/common.h>
+#include <benchmarks/gc_line.h>
+#include <sgcl/core.h>
 
 #include <atomic>
 #include <memory>
@@ -106,7 +107,9 @@ int main(int argc, char** argv) {
     long iterations = argc > 4 ? std::atol(argv[4]) : 100000;
     int threads = argc > 5 ? std::atoi(argv[5]) : 1;
     if (!std::strcmp(variant, "sgcl")) {
+        bench::GcLine gc;   // SGCL_BENCH_GC=1: the collector's counters over the run, its CPU among them
         run<SgclTree>(variant, big, small, iterations, threads);
+        gc.print("large_tree", double(iterations) * threads);
     } else if (!std::strcmp(variant, "unique")) {
         run<UniqueTree>(variant, big, small, iterations, threads);
     } else {

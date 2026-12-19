@@ -16,8 +16,8 @@
 //       its verification under a public key made once
 //
 // About two seconds a run after a quarter of a second thrown away.
-#include "benchmarks/common.h"
-#include "sgcl/crypto/mldsa.h"
+#include <benchmarks/common.h>
+#include <sgcl/crypto/mldsa.h>
 
 #include <cstdint>
 #include <cstdio>
@@ -55,9 +55,9 @@ namespace {
         for (int i = 0; i < 32; ++i) {
             seed_bytes[i] = uint8_t(i * 7 + 1);
         }
-        const slice<const byte> seed(reinterpret_cast<const byte*>(seed_bytes), 32);
+        const span<const byte> seed(reinterpret_cast<const byte*>(seed_bytes), 32);
         const std::string data(64, 'm');
-        const slice<const byte> msg(reinterpret_cast<const byte*>(data.data()), data.size());
+        const span<const byte> msg(reinterpret_cast<const byte*>(data.data()), data.size());
         auto key = Private::from_seed(seed).value();
         if (kind == "keygen") {
             measure(what.c_str(), [&] { return Private::from_seed(seed)->public_key().bytes().size(); });

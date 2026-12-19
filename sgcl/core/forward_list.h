@@ -5,23 +5,33 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "detail/slot.h"
-#include "make_tracked.h"
-#include "tracked_ptr.h"
-#include "mixin/mixin.h"
-#include "detail/anchor.h"
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/detail/slot.h>
+#include <sgcl/core/detail/thread.h>
+#include <sgcl/core/make_tracked.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/core/mixin/mixin.h>
+#include <sgcl/core/detail/anchor.h>
+#include <sgcl/core/detail/from_range.h>
+#include <sgcl/core/detail/held_access.h>
+#include <sgcl/core/detail/nested_destroy.h>
+#include <sgcl/core/types.h>
+#include <sgcl/core/unique_ptr.h>
 
 #include <cassert>
-#include <compare>
+#include <concepts>
+#include <cstddef>
 #include <forward_list>
 #include <functional>
 #include <initializer_list>
 #include <iterator>
 #include <limits>
 #include <ranges>
+#include <type_traits>
 #include <utility>
 
-namespace sgcl {
+namespace sgcl::inline v1 {
     // Singly linked nodes on the managed heap behind a sentinel, the one
     // before_begin() addresses: a bare link inside the list itself (the
     // list's one word), not a node of its own, so an empty list allocates
@@ -31,7 +41,8 @@ namespace sgcl {
     // so it needs no place on the managed heap, and it lives where the
     // list does, which is where a tracked_ptr may. Elements are
     // constructed and destroyed by the list itself, as std::forward_list
-    // does; the nodes are reclaimed by the collector. Relinking operations
+    // does; the nodes are reclaimed by the collector, which runs nothing on
+    // them (no destroy function: slot.h). Relinking operations
     // (splice_after, merge, sort, reverse) move nodes, never elements, and
     // every node stays reachable through a tracked_ptr (a link or a stack
     // local) while it is being moved. An iterator is a raw node pointer,
@@ -40,17 +51,22 @@ namespace sgcl {
     // as in std.
     template<class T>
     class forward_list
-    : public mixin::comparable<forward_list<T>>
-    , public mixin::enumerable<forward_list<T>>
-    , public mixin::equatable<forward_list<T>>
-    , public mixin::ordered<forward_list<T>>
-    , public mixin::sequence<forward_list<T>> {
+    : public mixin::comparable<forward_list<T>, T>
+    , public mixin::container_ops<forward_list<T>, T> {
         struct NodeBase {
             tracked_ptr<NodeBase> next;
         };
 
+        // No destructor: the collector frees a node and runs nothing; the
+        // list destroys the element before it lets the node go, and links
+        // the node to itself first (_erase_one_after, _release: the mark of
+        // an erased node, _sgcl_held_in), so the link reaches no other node;
+        // on a sweeping thread it nulls the link instead (slot.h). A
+        // self-address left in the slot names only the slot (DESIGN 1511)
         struct Node : NodeBase {
             detail::Slot<T> slot;
+
+            ~Node() = delete;
         };
 
         using Link = tracked_ptr<NodeBase>;
@@ -107,6 +123,7 @@ namespace sgcl {
             : _node(node) {
             }
 
+            // rules-lint: ok P1: an iterator of the list's, valid as std's while its element is linked: the list's words hold the node, the iterator holds nothing (RULES 3.5)
             NodeBase* _node = nullptr;
 
             SGCL_INLINE_HOT friend bool operator==(const Iterator& lhs, const Iterator& rhs) noexcept {
@@ -118,6 +135,7 @@ namespace sgcl {
         };
 
     public:
+        using families = sgcl::families<family::sequence<T>, family::ordered<T>>;
         using value_type = T;
         using size_type = size_t;
         using difference_type = ptrdiff_t;
@@ -149,13 +167,9 @@ namespace sgcl {
         }
 
         // From a range of what the elements are made of (the pieces of a
-        // string, a view, another container), as C++23's from_range: a
-        // container is copied by its own constructor, not this one
-        template<std::ranges::input_range R>
-        requires (!std::is_same_v<std::remove_cvref_t<R>, forward_list>) && std::is_constructible_v<T, std::ranges::range_reference_t<R>>
-        SGCL_INLINE_HOT explicit forward_list(R&& r)
-        : forward_list(std::ranges::begin(r), std::ranges::end(r)) {
-        }
+        // string, a view, another container), as C++23's from_range, its
+        // one form (DESIGN 1021). The end may be a sentinel
+        template<detail::CompatibleRange<T> R> SGCL_INLINE_HOT forward_list(from_range_t, R&& r) : forward_list() { _insert_range_after(before_begin(), std::ranges::begin(r), std::ranges::end(r)); }
 
         SGCL_INLINE_HOT forward_list(std::initializer_list<T> ilist)
         : forward_list(ilist.begin(), ilist.end()) {
@@ -171,13 +185,16 @@ namespace sgcl {
             other._head.next = nullptr;
         }
 
-        // The elements are destroyed here, unless the list dies in a sweep:
-        // its nodes are garbage of the same sweep, possibly destroyed
-        // already, and destroy the elements they still hold themselves.
+        // The elements die here, wherever the list dies: on a stack, or in a
+        // sweep inside a managed object. Then its nodes may be garbage of
+        // the same sweep: a node has no destroy function, so the sweep runs
+        // nothing on it, and its memory stays as it is until the sweep's end
+        // (no slot is issued again before: collector.cpp, the bitmaps
+        // rebuilt after the sweep); the walk stores no barrier there
+        // (_release).
         SGCL_INLINE_HOT ~forward_list() {
-            if (!detail::sweeping) {
-                _release(_head.next.get(), nullptr);
-            }
+            static_assert(detail::NoDestroyFunction<Node>, "a node of a forward_list has no destructor (slot.h)");
+            _destroy_nested([this]() noexcept { _release(_head.next.get(), nullptr); });
         }
 
         SGCL_INLINE_HOT forward_list& operator=(const forward_list& other) {
@@ -214,19 +231,9 @@ namespace sgcl {
             }
         }
 
-        template<std::input_iterator InputIt>
-        void assign(InputIt first, InputIt last) {
-            NodeBase* prev = _sentinel();
-            for (; first != last && prev->next; ++first) {
-                prev = prev->next.get();
-                _value(prev) = *first;
-            }
-            if (first != last) {
-                _emplace_chain_after(prev, [&] { return first != last; }, [&](detail::Slot<T>& slot) { slot.construct(*first); ++first; });
-            } else {
-                _erase_after(prev, nullptr);
-            }
-        }
+        template<std::input_iterator InputIt> SGCL_INLINE_HOT void assign(InputIt first, InputIt last) { _assign_range(std::move(first), std::move(last)); }
+
+        template<detail::CompatibleRange<T> R> SGCL_INLINE_HOT void assign_range(R&& r) { _assign_range(std::ranges::begin(r), std::ranges::end(r)); }
 
         SGCL_INLINE_HOT void assign(std::initializer_list<T> ilist) {
             assign(ilist.begin(), ilist.end());
@@ -287,7 +294,7 @@ namespace sgcl {
         }
 
         SGCL_INLINE_HOT void clear() noexcept {
-            _erase_after(_sentinel(), nullptr);
+            _destroy_nested([this]() noexcept { _erase_after(_sentinel(), nullptr); });
         }
 
         SGCL_INLINE_HOT iterator insert_after(const_iterator pos, const T& value) noexcept(std::is_nothrow_copy_constructible_v<T>) {
@@ -302,10 +309,11 @@ namespace sgcl {
             return _emplace_chain_after(pos._node, [&] { return count-- > 0; }, [&](detail::Slot<T>& slot) { slot.construct(value); });
         }
 
-        template<std::input_iterator InputIt>
-        SGCL_INLINE_HOT iterator insert_after(const_iterator pos, InputIt first, InputIt last) {
-            return _emplace_chain_after(pos._node, [&] { return first != last; }, [&](detail::Slot<T>& slot) { slot.construct(*first); ++first; });
-        }
+        template<std::input_iterator InputIt> SGCL_INLINE_HOT iterator insert_after(const_iterator pos, InputIt first, InputIt last) { return _insert_range_after(pos, std::move(first), std::move(last)); }
+
+        template<detail::CompatibleRange<T> R> SGCL_INLINE_HOT iterator insert_range_after(const_iterator pos, R&& r) { return _insert_range_after(pos, std::ranges::begin(r), std::ranges::end(r)); }
+
+        template<detail::CompatibleRange<T> R> SGCL_INLINE_HOT void prepend_range(R&& r) { _insert_range_after(cbefore_begin(), std::ranges::begin(r), std::ranges::end(r)); }
 
         SGCL_INLINE_HOT iterator insert_after(const_iterator pos, std::initializer_list<T> ilist) {
             return insert_after(pos, ilist.begin(), ilist.end());
@@ -549,6 +557,29 @@ namespace sgcl {
         }
 
     private:
+        // The elements of a range in place of these: assigned over the old
+        // ones, the rest linked or erased; the end may be a sentinel
+        template<class It, class S>
+        void _assign_range(It first, S last) {
+            NodeBase* prev = _sentinel();
+            for (; first != last && prev->next; ++first) {
+                prev = prev->next.get();
+                _value(prev) = *first;
+            }
+            if (first != last) {
+                _emplace_chain_after(prev, [&] { return first != last; }, [&](detail::Slot<T>& slot) { slot.construct(*first); ++first; });
+            } else {
+                _erase_after(prev, nullptr);
+            }
+        }
+
+        // The elements of a range linked after pos (insert_after and the
+        // _range forms); the end may be a sentinel
+        template<class It, class S>
+        SGCL_INLINE_HOT iterator _insert_range_after(const_iterator pos, It first, S last) {
+            return _emplace_chain_after(pos._node, [&] { return first != last; }, [&](detail::Slot<T>& slot) { slot.construct(*first); ++first; });
+        }
+
         NodeBase _head;   // the sentinel, a bare NodeBase without an element: the root
 
         // The sentinel as the nodes are walked: a raw pointer, as an
@@ -558,10 +589,34 @@ namespace sgcl {
             return const_cast<NodeBase*>(&_head);
         }
 
+        // For a walk that keeps an element across the program's code
+        // (detail::HeldAccess, DESIGN 1511): each element with a word of its
+        // node, in one iteration that runs no code of the program; and
+        // whether a node held so is linked: an erase links the node to
+        // itself before it destroys the element (_erase_one_after,
+        // _release), a linked node's link is the next node or, at the end,
+        // null
+        template<class F>
+        bool _sgcl_for_each_held(F&& f) const {
+            for (NodeBase* n = _head.next.get(); n; n = n->next.get()) {
+                if (!f(static_cast<const void*>(&_value(n)), tracked_ptr<const void>(static_cast<const void*>(n)))) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        SGCL_INLINE_HOT static bool _sgcl_held_in(const forward_list&, const void* node) noexcept {
+            return static_cast<const void*>(static_cast<const NodeBase*>(node)->next.get()) != node;
+        }
+
+        friend struct detail::HeldAccess;
+
         // A node is made and its element constructed in one step, so no
-        // node ever holds an unconstructed element: when the constructor
-        // throws, the slot marks the node Destroyed (the sweep then frees
-        // it without a destructor) and the holder just drops it.
+        // linked node ever holds an unconstructed element: when the
+        // constructor throws, the holder just drops the node, and nothing
+        // is destroyed (no element was made; the node has no destroy
+        // function).
         template<class... A>
         SGCL_INLINE_HOT static void _make_node(Link& node, A&&... a) noexcept(std::is_nothrow_constructible_v<T, A...>) {
             node = make_tracked<Node>();
@@ -570,18 +625,35 @@ namespace sgcl {
 
         // Destroys the elements of the detached nodes first..(last) and
         // drops their links (a stale word pointing at one dead node must
-        // not keep a chain of them alive through it; a null store has no
-        // write barrier). Two roots of this frame alternate along the walk:
+        // not keep a chain of them alive through it): each node's link is
+        // set to the node itself, the mark by which a holder of the node's
+        // word tells an erased node from the list's last one, whose link is
+        // null (_sgcl_held_in; one store with the barrier's shade, of a node
+        // this frame roots anyway). Two roots of this frame alternate along the walk:
         // a node is rooted from before its predecessor lets go of it,
         // through its element's destructor (user code, with the node
-        // reachable from nowhere else), until its slot's Destroyed, the
-        // last store to it (_erase_one_after). One root would not do:
-        // moved on to the next node before this one's destructor runs, it
-        // leaves the node to a raw local, possibly a register, which is no
-        // root, and a sweep finding the node unmarked and not yet Destroyed
-        // would run its destructor a second time. The cost is one
-        // set_state<Reachable> per node.
+        // reachable from nowhere else), until the walk moves past it. One
+        // root would not do: moved on to the next node before this one's
+        // destructor runs, it leaves the node to a raw local, possibly a
+        // register, which is no root, and a sweep could free and a later
+        // allocation reuse the node under the destructor. The cost is one
+        // set_state<Reachable> per node (the barrier's shade). On a
+        // sweeping thread the nodes may be garbage of this sweep: no
+        // anchor (a state stored on a dying slot), no barrier and no
+        // self-link (the list dies with its nodes: no walker holds it),
+        // nothing running concurrently on a node (it has no destroy
+        // function).
         static void _release(NodeBase* first, NodeBase* last) noexcept {
+            if (detail::sweeping) [[unlikely]] {
+                for (NodeBase* node = first; node != last;) {
+                    detail::acquire_dying(node);
+                    NodeBase* next = node->next.get();
+                    node->next = nullptr;
+                    _slot(node).destroy();
+                    node = next;
+                }
+                return;
+            }
             detail::Anchor a(first);
             detail::Anchor b(nullptr);
             detail::Anchor* held = &a;    // the root of the node being released
@@ -590,27 +662,52 @@ namespace sgcl {
             while (node != last) {
                 NodeBase* next = node->next.get();
                 ahead->reset(next);   // the next one rooted before this one lets go of it
-                node->next = nullptr;
+                node->next.reset(node);   // the self-link: the mark of an erased node (_sgcl_held_in)
                 _slot(node).destroy();
                 std::swap(held, ahead);   // the next one's root stays; the other is free for the one after
                 node = next;
             }
         }
 
+        // Every element destroyed by now() (clear, the destructor). An
+        // element that holds a container destroys it inside this call: past
+        // the nesting depth the chain goes to the thread's work list in a
+        // list of its own, this one left empty (detail/nested_destroy.h);
+        // on a sweeping thread too, the word moved without the barrier,
+        // which would store a state on a dying slot
+        template<class Now>
+        SGCL_INLINE_HOT void _destroy_nested(Now now) noexcept {
+            if constexpr(detail::DestroysNested<T>) {
+                if (_head.next) {
+                    detail::destroy_nested<forward_list, &forward_list::_destroy_detached>(now,
+                        [this](forward_list& to) noexcept { swap(to); },
+                        [this](forward_list& to) noexcept {
+                            to._head.next.store(_head.next, barrier::off);
+                            _head.next = nullptr;
+                        });
+                }
+            } else {
+                now();
+            }
+        }
+
+        // The elements of a list handed to the work list
+        static void _destroy_detached(forward_list& l) noexcept {
+            l._erase_after(l._sentinel(), nullptr);
+        }
+
         // Unlinks the node after `prev` and destroys its element. The node
         // is held by a root of this frame meanwhile: the caller's raw
         // pointer may live in a register only, which the collector does not
-        // see, and once unlinked the node has no other reference. Destroyed
-        // is the last store to the node: the root is the frame's word and
-        // the state Reachable together, and the slot's state overwrites the
-        // latter, so a thread whose stack was scanned before the anchor was
-        // set has no root of the node past that store, and a sweep may free
-        // the slot.
+        // see, and once unlinked the node has no other reference. The root
+        // is the frame's word and the state Reachable together, which stays
+        // until the cycle ends: the node is freed by a later cycle at the
+        // earliest.
         SGCL_INLINE_HOT static void _erase_one_after(NodeBase* prev) noexcept {
             NodeBase* node = prev->next.get();
             detail::Anchor keep(node);
             prev->next = node->next;
-            node->next = nullptr;
+            node->next.reset(node);   // the self-link: the mark of an erased node (_sgcl_held_in)
             _slot(node).destroy();
         }
 
@@ -623,6 +720,11 @@ namespace sgcl {
                 return;
             }
             NodeBase* first = prev->next.get();
+            if (detail::sweeping) [[unlikely]] {   // a clear in a dying object's destructor: no state stored on a dying slot (_release)
+                prev->next.reset(last);
+                _release(first, last);
+                return;
+            }
             detail::Anchor keep(first);
             prev->next.reset(last);
             _release(first, last);
@@ -633,8 +735,8 @@ namespace sgcl {
         // Returns the last node inserted, or `prev` when there is none. The
         // chain is linked in only once complete: an exception destroys the
         // elements built so far and leaves the list as it was; the node
-        // whose element failed to construct is Destroyed by its slot and
-        // dropped with the local that holds it.
+        // whose element failed to construct is dropped with the local that
+        // holds it (no element made, nothing to destroy).
         template<class More, class Construct>
         iterator _emplace_chain_after(NodeBase* prev, More&& more, Construct&& construct) {
             Link first;
@@ -772,6 +874,10 @@ namespace sgcl {
         lhs.swap(rhs);
     }
 
+    template<std::input_iterator InputIt> forward_list(InputIt, InputIt) -> forward_list<std::iter_value_t<InputIt>>;
+
+    template<std::ranges::input_range R> forward_list(from_range_t, R&&) -> forward_list<std::ranges::range_value_t<R>>;
+
     template<class T, class Pred>
     SGCL_INLINE_HOT typename forward_list<T>::size_type erase_if(forward_list<T>& c, Pred pred) noexcept(noexcept(c.remove_if(pred))) {
         return c.remove_if(pred);
@@ -794,3 +900,12 @@ namespace std {
     using sgcl::erase;
     using sgcl::erase_if;
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::forward_list<int>) == 8);
+    static_assert(alignof(sgcl::forward_list<int>) == 8);
+}
+#endif
+// ABI layout end

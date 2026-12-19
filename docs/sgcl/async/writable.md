@@ -3,7 +3,7 @@
 # sgcl::async::writable
 
 ```cpp
-#include "sgcl/async/reactor.h"   // or "sgcl/async.h"
+#include <sgcl/async/reactor.h>   // or <sgcl/async.h>
 
 namespace sgcl::async {
     event writable(int fd);
@@ -43,8 +43,8 @@ writes a part, and the rest waits on a new `writable(fd)`. The rules of the wait
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 #include <fcntl.h>
 #include <unistd.h>
 

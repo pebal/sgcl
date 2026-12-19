@@ -1,0 +1,1522 @@
+# The fuzzing's memory bound per harness (DESIGN 556, 558; tests/fuzz/memory.cpp,
+# read by run.sh and memory_replay.sh through libs.sh). A row is keyed by the
+# harness's module path: tests/<module>/fuzz/<name>_fuzz.cpp is
+# <module>/<name>; a row of the bare name is the fallback of a harness with no
+# row of its path. No two harnesses share a name (run.sh refuses a second
+# one, DESIGN 1616), so the path and the name find the same harness; the key
+# by path stays what the rows use. A harness not listed is a parser's: unit input, peak 64 x
+# the input + 1 MB, total unchecked.
+#
+# unit output: a decoder or decompressor, whose memory follows what it
+# produces; the unit is the input and the bytes the harness reports the
+# library produced (sgcl_fuzz::output, tests/fuzz/memory.h), summed over the
+# input's calls. Such a harness also keeps its reference library and its own
+# comparison buffers out of the count (sgcl_fuzz::unmetered).
+# ratio: the peak's bytes per unit byte; total_ratio: the bytes allocated in
+# all per unit byte (0: unchecked); slack: on top (K, M, G).
+#
+# Rows above the default slack, and why (each the most a 300 s run needed,
+# measured over its corpus with memory_replay.sh, rounded up to the format's
+# own worst case):
+#   compress/lzma: the header's lc + lp (up to 12) sizes the literal tables, 0x300 x
+#     2^(lc+lp) two-byte probabilities: 6 MiB for a header of 5 bytes,
+#     whatever follows (kept by the owner, DESIGN 560). The harness decodes
+#     twice (in memory and through the reader), one after the other: a peak
+#     of one table (6.2 MiB measured), a total of both (12.1 MiB measured,
+#     2 x 6.2 MiB at most): 13M.
+#   compress/tar_wrapped: a bzip2 block is held whole before its first byte comes
+#     out (the inverse transform needs all of it), and a few bytes of runs
+#     make one of up to 900 000 symbols of 4 bytes, 3.6 MB; the tar reader
+#     takes only the first bytes, so the block's memory is not the output's.
+#     The growing block holds the old and the new at the copy (6.6 MiB
+#     measured, 7.2 MB at most) and the sizes it went through add up to
+#     8.8 MiB measured, at most 3 x 3.6 MB: 11M.
+#   compress/bzip2: the block held whole before its first byte comes out,
+#     as compress/tar_wrapped's above: a stream inside a block of level 9
+#     whose runs make up to 900 000 symbols of 4 bytes (3.6 MB) holds them
+#     with little output to weigh them against: at most 7.2 MB at the last
+#     doubling's copy, and the sizes the block went through add up to at
+#     most 3 x 3.6 MB per decoder; the harness decodes twice (in memory and
+#     through the reader), so the format's worst case is 2 x 3 x 3.6 MB =
+#     21.6 MB (20.6 MiB) of total. Reached once the seeds held long streams
+#     (seeds/bzip2/large-stream, DESIGN 562): over the corpus of two 60 s
+#     runs and their findings, 5.94 MiB of peak and 15.56 MiB of total past
+#     8 and 32 x the unit (a 5146-byte input: 6.4 MB peak, 17.0 MB in all,
+#     16.7 KB out), below that worst case: 21M.
+#   compress/ppmd: the model's memory is the format's parameter (7z's PPMd
+#     properties, at most limits.max_memory), not the data's: the harness's
+#     second byte names up to 1 MiB (MinMemory << 9), and an encoder's model
+#     and a decoder's live at once, whatever the input's length (a parser's
+#     unit; 2.07 MiB peak measured on 4 KB, seeds/ppmd/large-text-order6-1m
+#     cut to the default -max_len, DESIGN 562): 3M.
+#   compress/sevenzip, compress/sevenzip_aes: a folder of PPMd makes the model its
+#     properties name (7z's PPMd memory, the format's parameter, as
+#     compress/ppmd's row says), refused past limits.max_memory, which both
+#     harnesses set to 64 MiB: a header of a few bytes names up to that,
+#     whatever the data (983 bytes naming 16 MB: 16.8 MB of peak; 217 bytes
+#     naming 1 MB through 7zAES: 1.15 MB). One model at a time (measured:
+#     the peak is one model and the rest): peak slack 64 MiB + 1M,
+#     65M. Each input is read up to four times (as it is and with its CRCs
+#     made right, each entry by read() and by the walk; a solid folder once
+#     each), a model each: up to 4 x 64 MiB of total (67 MB measured on the
+#     16 MB model), unchecked as compress/ppmd's (the coordinator's
+#     decision, close-codec2 2026-10-14).
+#   codec/heif_decode, codec/jxl_decode: the system's decoder (ImageIO)
+#     allocates inside the module's call and cannot be kept out of the count;
+#     its working buffers make the total (up to 396 MB for a 1.1 KB HEIF
+#     with 76 MB out, 157 MB for the 43 KB JPEG XL seed: unchecked here) and
+#     some of the peak. Measured in the memory mode over the corpora of the
+#     300 s runs of 2026-10-12 (1296 and 764 inputs, memory_replay.sh): the
+#     peak past 8 x the unit at most 0.56 MiB (heif, 1508 bytes, nothing
+#     out) and 4.00 MiB (jxl, 199 bytes, 36 KB out): 1M and 5M. HEIF's
+#     since (fuzz-mem, the 300 s run of 2026-10-15): MediaToolbox's HEVC
+#     decoder callocs 1 048 560 bytes for a file it opens whatever its size
+#     (794 bytes, nothing out: 1 087 664 of peak, 1 054 768 of it the
+#     system's, traced), past the 1 MiB slack by itself: 2M.
+#   codec/png_encode, codec/gif_encode, codec/float_encode,
+#     codec/png_animation, codec/formats_encode: an encoder's harness makes its image
+#     from a few bytes of the input (up to 96 x 96 and 64 x 64 x 4 frames of
+#     16-bit RGBA), so its unit is what the encoder was given and made (the
+#     frames, the file, the decoder's frames read back: sgcl_fuzz::output).
+#     What each call sets aside whatever the image (quality-1 findings Q14
+#     and Q15, for the owner) makes the rest: PNG's 256 KiB output reserve
+#     and the Deflater's tables of the level (2^16 heads, a 32 K chain)
+#     for every encode, 0.45 MB of peak and 1 MB of total for a 6-byte input
+#     with 1.6 KB of output; the GIF quantizer's tables of fixed size
+#     (quantize.h: a histogram of 2^15 cells with their sums, the cells'
+#     palette entries, 2^17 slots of colors met and, dithered, 2^18 fine
+#     cells and the candidates: 1.9 MB per frame quantized). Over the 60 s
+#     runs' corpus and seeds (2026-10-12): png_encode at most 1.06 MB of
+#     peak (44 KB out) and 2.13 MB of total, two encodes and a decode of an
+#     image of a few hundred bytes; gif_encode 2.87 MB of peak with 82 KB
+#     out (2.21 MB past 8 x the unit; dithered) and 8.4 MB of total (four
+#     frames, each quantized twice: in memory and through the writer). The
+#     peak held to 8 x the unit + 1M and 3M, the total, a constant per call
+#     and frame, unchecked.
+#   compress/brotli: each input goes through four decoders and two encoders (decoded
+#     in memory and by a reader; then coded at the quality its first byte
+#     names, in memory and by a writer, each read back), and what each one
+#     makes whatever the size adds up: a reader's first window of 16 KiB
+#     (a portion of 256 KiB before DESIGN 560's fourth addendum), the
+#     encoder's match finder and bit writer some 100 KiB each, and 0.4 MiB
+#     of managed buffers. Their total for inputs of a few bytes is 1.1 MiB
+#     measured (2.4 MiB before); the most a 300 s run needed, 2.15 MiB of
+#     total, on the seed many_block_types (1379 bytes of many block types
+#     and meta-blocks; the most peak, 0.82 MiB), rounded up to 2.5M so a
+#     longer run is not stopped by a few per cent more.
+#   compress/zstd, compress/brotli (fuzz-mem, the 300 s run of 2026-10-15 with
+#     inputs up to 1 MB): the encoders' match finders at the levels the first
+#     byte names, up to zstd's 22 and brotli's quality 11 (zstd's 22 under
+#     it), sized to the input (zstd_params: the window the input and its
+#     dictionary rounded up to a power of two, under twice their size; the
+#     tables no larger than the window): the binary tree's heads, 2^(w+1)
+#     words, and its nodes, two words a position, 16 bytes a window byte,
+#     and brotli's lazy matcher beside it (its rows and their tags, 10 more),
+#     and the optimal parser's and the engine's buffers (about 9 bytes an
+#     input byte measured). The unit is twice the input at least (the input
+#     and its decoding read back, the compressed bytes besides): under 21
+#     (zstd) and 26 (brotli) a unit byte for the tables, under 32 with the
+#     rest. Measured: zstd 7.32 MB of peak for 119 685 bytes and a third of
+#     them as a dictionary (a window of 2^18, tables of 4 MB), 13.0 a unit
+#     byte past the slack; brotli 10.5 MB for 152 418 bytes, 13.4. The total
+#     holds both encoders' tables (in memory and by the writer, each its
+#     own) and the decoders': 34.8 and 40.7 a unit byte measured, 64.
+#     brotli's total 80 (the final run of 2026-10-17: 64.5 a unit byte past
+#     the slack, an input of 67 216 bytes at quality 11 written with a flush
+#     every 97 bytes, 170 927 bytes produced): a flushed writer makes its
+#     match finders for twice the data and again each time the data fills
+#     them, twice the data and a write's bytes past the window rounded up
+#     to a power of two, so four times the window a step (windows of 2^12,
+#     2^14, 2^16 and 2^18 bytes for 67 KB, measured), 26 bytes a window byte
+#     (the tree's heads and nodes, the lazy matcher's rows and tags) and the
+#     sum of the steps 4/3 of the last: 9.05 MB, beside the in-memory
+#     encoder's 3.4 MB for 2^17 and 693 meta-blocks' prefix tables in the
+#     decoder (0.76 MB). Data just past a power of two is the worst of it,
+#     and the least it can be weighed against is the input and its two
+#     decodings, 3 x 67 216 bytes with nothing compressed beside them: the
+#     same total over that is 76.2 a unit byte; 80. (A writer grown by
+#     twice its window instead would hold half the tables at most and
+#     allocate a quarter less, by the same sums, and took 10 % more CPU time
+#     at quality 11 with a flush every 97 bytes (its history put in again
+#     twice as often; measured on a loaded machine): a trade of time for
+#     memory left to the owner, reported 2026-10-17.)
+#   compress/zip: the harness opens each input twice, from memory and through an
+#     io::random_source of the input's bytes (DESIGN 790: the invariant that the
+#     two give the same entries and data), and holds both archives for the
+#     comparison: two directories of the same records. The seed
+#     large-source-directory (5000 records, 558 904 bytes, 5353 produced) held
+#     5 671 241 bytes at its peak (1 911 288 managed: the two directories; the
+#     writer's encoders before them the unmanaged 3 759 953), 8.19 a unit byte
+#     past the slack, over the row of one open's 8: 10. An LZMA entry (method
+#     14) makes its decoder's literal probabilities from its own 5-byte
+#     header, 0x300 x 2^(lc+lp) two-byte probabilities whatever follows (as
+#     compress/lzma's row; kept by the owner, DESIGN 560): up to 6 MiB at
+#     lc + lp = 12, one decoder at a time (an entry's reads run one after
+#     the other), so the peak's slack is 1M + 6 MiB + the decoder's other
+#     state (under 32 KB), 8M rounded up. The total is not checked (0), as
+#     compress/sevenzip's: every read of such an entry makes its tables
+#     again, three reads an entry (from memory, through the source, by its
+#     reader) and up to 64 entries an input, central records that may all
+#     name one local header, so the total follows the reads, not the bytes
+#     (the stage close's 307-byte input, crash-b3bb48e5..., an entry of lc 4
+#     and lp 4: 393 216 B a read, 1 262 779 B allocated in all against the
+#     checked 32 x 1020 + 1M; DESIGN 942 point 7).
+#
+# module/name           unit    ratio  total_ratio  slack
+compress/inflate        output  8      32           1M
+compress/brotli         output  32     80           2.5M
+compress/xz             output  8      32           1M
+compress/zstd_decode    output  8      32           1M
+compress/zip            output  10     0            8M
+compress/sevenzip       output  8      0            65M
+compress/sevenzip_aes   input   64     0            65M
+compress/bzip2          output  8      32           21M
+compress/lz4            output  8      32           2M
+compress/lzma           output  8      32           13M
+compress/zstd           output  32     64           2M
+compress/tar_wrapped    output  8      32           11M
+compress/ppmd           input   64     0            3M
+codec/png_decode        output  8      32           1M
+codec/jpeg_decode       output  8      32           1M
+codec/webp_decode       output  8      32           1M
+codec/gif_decode        output  8      32           1M
+codec/hdr_decode        output  8      32           1M
+codec/exr_decode        output  8      32           1M
+codec/formats_decode    output  8      32           1M
+codec/apng_frames       output  8      32           1M
+codec/heif_decode       output  8      0            2M
+codec/jxl_decode        output  8      0            5M
+# codec/png_encode, codec/png_animation (memory-triage fix round, review D6,
+# 2026-10-31): since DESIGN 885 the Deflater's tables are managed, and the
+# memory mode counts a managed block from its allocation to the collection,
+# none of which runs within an input: every encode's tables (two encodes a
+# png_encode input, one a frame for png_animation) and each block a table's
+# growth replaced stay counted to the input's end. Over the 60 s runs'
+# corpus, seeds and aborted inputs: png_encode 2.35 MB of peak, 2.23 MB of
+# it managed, with 118 KB out (261 bytes in; 1.99 MB the old row's bound),
+# 1.63 MB with 50 KB out: slack 3M. png_animation encodes up to 13 times an
+# input (up to 6 frames, as a file and as a stream, and a palette picture),
+# a Deflater each, about 0.45 MB of tables for frames up to 48 x 48: 6.02 MB
+# of peak, 5.91 MB managed, with 273 KB out (15 bytes in), 1.59 MB with 66 KB
+# out: slack 8M. The rest of the corpora within the old bound (float_encode
+# at most 1.89 MB with 553 KB out, formats_encode 0.78 MB with 174 KB, under
+# 8 x the unit + 1M)
+codec/png_encode        output  8      0            3M
+# codec/float_encode, codec/png_animation, codec/formats_encode (fuzz-mem):
+# encoders' harnesses as png_encode's (above), held to a parser's 64 x the
+# input of a few bytes until 2026-10-15, when an image of 64 x 64 floats
+# made from 10 bytes went past the 1 MB slack: the Deflater's tables for
+# each PNG encode (393 216 bytes held at the peak, 2^16 heads and a 32 K
+# chain, quality-1 Q14) and its other buffers (102 KB), and the image's
+# conversions (585 KB managed, counted whole). Each harness now reports the images, the files and the
+# images read back (sgcl_fuzz::output); the most over the replay of their
+# corpora and the aborted inputs: 1.08 MB with 290 KB out (float_encode),
+# 1.06 MB with 262 KB (png_animation), 1.14 MB with 165 KB (a plain Netpbm
+# file of 160 KB written twice, formats_encode): within 8 x the unit and 1M.
+codec/float_encode      output  8      0            1M
+codec/png_animation     output  8      0            8M
+codec/formats_encode    output  8      0            1M
+# codec/exr_roundtrip: an encoder of an image a few input bytes make (up to
+# 80 x 80 x 16 B), its memory the image's (the image, the file and the
+# decoded image reported, as png_encode's), and PIZ's Huffman tables of the
+# 16-bit alphabet (65537 symbols, 851 KB, the format's: its wavelet spreads
+# the values over it), within the slack (58 bytes, tiles of 2 x 2: 1.1 MB
+# held; 363 MB in all before the bitmap and table of values were made once
+# a call, 2026-10-13). With PIZ's own buffers (the wavelet's words, the
+# bitmap and the LUT of 2^16 values: 355 KB held) they passed the slack
+# (fuzz-mem: 72 bytes, 28 KB out, 1 281 279 bytes of peak, 1 222 731 of it
+# unmanaged, traced: 851 981 the Huffman tables, 355 384 PIZ's): those
+# 1.21 MB whatever the image, and the slack's 1 MB as other decoders': 2M.
+codec/exr_roundtrip     output  8      0            2M
+codec/gif_encode        output  8      0            3M
+# codec/barcode_read, codec/barcode_roundtrip: a few bytes make an image (up
+#   to 1024 x 1024 of the input's bytes repeated; a writer's symbol drawn, a
+#   480 x 360 scene), so the unit is its pixels (sgcl_fuzz::output). The
+#   readers hold the luminance, the bit matrices of two thresholds, the half
+#   scale and the components' runs (13 B a pixel at 1024 x 1024 in Release,
+#   CodecBarcodeReadMemory.BytesAPixel). The 300 s corpora needed 15.1 and
+#   11.0 B a unit past the slack (memory_replay.sh, 2026-10-17): 16 and 12.
+codec/barcode_read      output  16     0            1M
+codec/barcode_roundtrip output  12     0            1M
+# encoding/graph (tests/encoding/fuzz/graph_fuzz.cpp): a parser's unit, but the
+# harness holds four decoded graphs at once (the value, its copy read back,
+# the copy read again, the clone) with their two encodings and two
+# debug_strings, and a node of the graph is a record of seven fields, its
+# containers among them, that CBOR writes in 1 to 3 bytes (an empty map, a
+# tag 29 of a shared one; the managed memory alone is 182 bytes an input
+# byte at the largest input): 300 to 520 bytes of peak an input
+# byte past 1000 bytes (the corpus after the 300 s run of 2026-10-12, 13 764
+# inputs), 181 over the 1 MB slack at most (3966 bytes: 1 767 466), the row
+# a little above that. Keyed by its module path; math's harness of the graph,
+# which once shared the name graph with it, is math_graph (DESIGN 1616) and
+# keeps the default row.
+encoding/graph          input   192    0            1M
+# encoding/graph_clone (tests/encoding/fuzz/graph_clone_fuzz.cpp): the input
+# picks a case (four bytes; the rest unread), and what the case copies does
+# not follow the input's length: the values it builds and the change are
+# built with the meter paused, clone is metered: its copy (up to 16 records
+# and 64 elements; a hashed container's growth throws before it copies the
+# 4096 added) and its frames. The corpus of the 60 s run of package 1508
+# with the seeds (688 inputs, memory_replay's report): 76 719 bytes of peak
+# at most (33 783 unmanaged, 42 936 managed), 113 121 in all: 96K.
+encoding/graph_clone    input   0      0            96K
+# encoding/protobuf (fuzz-mem): a parser's unit, managed memory counted
+# whole (no collection within an input). The harness's later readings of
+# the same bytes (read back, merged, decoded twice over, the JSON written
+# again) are unmetered since the review; measured are the first reading,
+# the writing and the JSON both ways: a repeated message field of empty
+# messages, an object of 72 bytes and a word of its list an element, a
+# JSON object and member each, 65 bytes an input byte measured at the
+# densest the 300 s run of 2026-10-15 found (its 9413 bytes, 6540 elements,
+# 50 times over: 470 601 bytes, 30.8 MB), past the parser's 64: 128.
+encoding/protobuf       input   128    0            1M
+# encoding/cbor (fix-fuzz-five 3, waiting for the coordinator's approval): a
+# parser's unit, but an item of CBOR may be one byte (0x00, 0xa0, 0x80),
+# a value of 24 bytes in its container's buffer, and the harness makes the
+# value seven times (the input read whole and as a stream, the two
+# serializations read back, its JSON, the CBOR of that JSON and its JSON
+# again), each counted whole (no collection within an input): a read holds
+# the parse's list of items grown by doubling and the container made of
+# them, about 124 bytes an item in the fuzzing's build (the size classes,
+# ASan's redzones), the JSON ones about 50. Measured over arrays of one-byte
+# items, 3 KB to 200 KB (the 300 s run of 2026-10-17 found 1 120 bytes of
+# them, 1.49 MB): at most 648 a byte past the slack after fix-fuzz-five
+# (to_json and from_json reserve their lists and move them, 1 080 before):
+# 768. Since fix-item-bounce (DESIGN 869, approved by the coordinator
+# 2026-10-30) the harness also reads the stream from a source with
+# async_read alone (bit 3 of the first byte): each read of the item is a
+# call of the harness's coroutine, a frame of its own counted whole, and a
+# read may be one byte (a head): 427 bytes a read measured in the fuzzing's
+# build (arrays of one-byte zeros of 256 Ki and 1 Mi items: 921 a byte with
+# the mode, 494 without; on c71907527 the same read was io's bounce, a
+# block of 8 KiB and more). 648 + 427 = 1 075 at most: 1152.
+encoding/cbor           input   1152   0            1M
+# encoding/msgpack (fix-item-bounce, DESIGN 869, approved by the
+# coordinator 2026-10-30): a parser's unit, but a value of MessagePack may
+# be one byte (0x00, 0x90, 0x80), a value of 24 bytes in its container's
+# buffer, made four times by the harness (the input read whole and as a
+# stream, the encoding read back, the CBOR of it), each counted whole: 349
+# a byte measured over an array of one-byte zeros of 1 Mi items, 377 over
+# small mixed items (the parser's default of 64 held only for arrays under
+# some 3 000 such items, which the seeds lacked). The stream read from a
+# source with async_read alone (bit 3 of the first byte) adds a frame of
+# the harness's coroutine a read, 427 bytes a read: 776 a byte measured at
+# 1 Mi zeros, at most 377 + 427 = 804: 1024.
+encoding/msgpack        input   1024   0            1M
+# encoding/json_patch (fix-fuzz-five 3, waiting for the coordinator's
+# approval): a parser's unit, but set_path makes an object a token of the
+# pointer, and a token may be one byte ("/" is the member "" a level
+# deeper): the level's object of one member, a slot of 48 bytes (64 with
+# ASan's redzone), and the token in the pointer's list, 24 (the 300 s run of
+# 2026-10-17: 4 847 bytes, a pointer of 4 700 slashes, 1.44 MB). Measured
+# after fix-fuzz-five (the levels not there made bottom up, off the chain
+# of the containers; the tokens' list asked once): 82 a byte past the
+# slack at 100 KB of slashes (129 before), 88.4 at 200 KB and 92.1 at 1 MB
+# (the review's, 93.4 at the margin), 88 the levels' sum: 96.
+encoding/json_patch     input   96     0            1M
+# encoding/xml_stream (tests/encoding/fuzz/xml_stream_fuzz.cpp, fix-n N4): a
+# parser's unit, but the harness reads the same bytes with two readers (the
+# document in memory and a stream of it in pieces), each a parser held to
+# the parser's 64 a byte: 128. The tokens are counted whole (none is
+# collected within an input), and a start tag's attributes cost the most:
+# each an entry of the token's list with its strings, in both readers.
+# Measured with memory_replay.sh: the 60 s run of 2026-10-16 (3738 inputs)
+# at most 22.1 a byte past 64 KB (16.4 over the slack); synthetic start
+# tags, the names as short as they go: 60 000 attributes 67.8 a byte,
+# 120 000 66.5, namespace declarations with attributes in them 93.2 (the
+# seed large-attributes; 46.6 a reader, within the parser's 64). Since the
+# duplicate check takes the attributes' indexes into a table of its own and
+# the prefixes are looked up by their views (fix-remarks Q1: no copy of a
+# name or key a check), the seed large-attributes 53.5 a byte (26.7 a
+# reader; memory_replay.sh of the seeds, 2026-10-16).
+encoding/xml_stream     input   128    0            1M
+# txt/encoding (tests/txt/fuzz/encoding_fuzz.cpp, c1-g15): a decoder and an
+# encoder. A byte of input is at most 3 of text in each of the texts the
+# harness keeps at once (the decode, the strict one, the pieces joined, the
+# copies' continuations, the decode of the encoding) and the encoder's room
+# is 4 a byte of that text, 12 a byte of input, with what it writes kept
+# twice (bytes, bytes_again): about 40 a byte, under the parser's 64 kept
+# here as the row (the 300 s run of 2026-10-17 passed under it).
+txt/encoding            input   64     0            1M
+# encoding/xml_cjk (tests/encoding/fuzz/xml_cjk_fuzz.cpp, c1-g15): the harness of
+# xml_stream over a document in a multi byte encoding of txt, so the same two
+# readers and the same 128; the decoder of each reader holds a few words and
+# its text, which the reader's buffer takes at once (three bytes of UTF-8 a
+# byte at the most, within the parser's 64).
+encoding/xml_cjk        input   128    0            1M
+# async/semaphore (fuzz-mem): an operation of two bytes makes a select case
+# at most, and a case costs its waiter alone when it waits (48 bytes, a slot
+# of 64 in the fuzzing's build: 48 + the sanitizer's redzone) and nothing
+# managed when it is granted at once or past the max (later-list L9; it was
+# the waiter and a channel's state of 720 bytes, 808 an operation). Every
+# one counted (managed memory is counted whole: none is collected within an
+# input, though at most four cases live at once): 64 bytes an operation at
+# most, 32 a byte, the format's worst case; the densest of the 60 s run of
+# 2026-10-16 (1424 inputs replayed, up to 3132 bytes) 30.3 a byte past the
+# harness's fixed 304 (2399 bytes, 72 880 managed). The harness's own
+# fixed part (its model's deque, 4 KB a block) lies within the slack: 32.
+async/semaphore         input   32     0            1M
+# async/timers (package 1086): an operation of two or three bytes adds a timer
+# and what it serves, none collected within the input. Measured per
+# operation (memory_replay.sh over inputs of one kind each, 2026-11-07): a
+# call's timer added from a worker 455 bytes (the Timer of 64, its call's
+# record, the worker task's frame and state, the handles' vectors doubling),
+# from the main thread 179, a move from a worker 179 (the task's frame), a
+# sleeping task 485, an event at a point 900 (its channel's state), a task
+# in a select with a stop 2732 (the source's state, the timeout's channel,
+# the frame). Per byte the call from a worker is the densest of the kinds
+# the steps alone bound (228 a byte): ratio 240. The kinds above it are
+# capped per input (timers_fuzz.cpp: 64 stoppables, 256 sleeps, 256 events:
+# 175 + 124 + 230 KB at most), and so are the runtime's stops (32: each
+# joins the timers' thread and the workers, which the next operation starts
+# again, about 100 KB malloc'd and freed a cycle; uncapped, the review's
+# input of a worker's add and a stop 1024 times, seeds/timers/large-stops,
+# held 2.0 to 3.8 MB on 4096 bytes and ran 1 to 3 s). The input's fixed part
+# (the model's list of 4097 entries, 64 KB; the threads started again) is
+# 100 to 210 KB measured, and up to 362 KB with 32 stops among the capped
+# kinds: with the capped kinds 0.9 MB at most, within the slack: 1M.
+# Measured (memory_replay.sh, 2026-11-07, fix round 1): large-stops 667 KB
+# on 4096 bytes (40 ms), the same pair over 8192 bytes 1.22 MB; 32 stops
+# among every kind at its cap 1.82 MB on 5312 bytes (bound 2.32 MB); every
+# kind at its cap, then the stops and 1400 worker moves 1.93 MB on 9608
+# bytes (bound 3.35 MB); the corpus of the 60 s run of fix round 1 (1492
+# inputs replayed) at most 804 KB on 4096 bytes and 946 KB on the 64 KB seed.
+async/timers            input   240    0            1M
+# net/ip_set (fuzz-mem): an operation of 6 or 18 bytes (kind, prefix
+# length, address) removed from inside a network held splits it along its
+# path, up to 32 or 128 networks, and the harness stops at 64 operations:
+# 8 000 networks at most whatever the input's size. Measured once each
+# since the review (the set made again of its list and the comparisons,
+# which list both sides, unmetered): the set's list, its text and the text
+# read back, 3.43 MB for the densest the 64 operations make (::/0 added,
+# 63 addresses of 128 bits removed: 1152 bytes), the parser's 64 a byte
+# on top: 4M.
+net/ip_set              input   64     0            4M
+# net/url (fuzz-mem): a parser's unit, but a query's pairs are strings of
+# their own (net::query_params: the name and the value decoded, a slot of
+# 34 bytes on average in the fuzzing's build for the short ones) and an
+# entry of 16 bytes in a list grown by doubling, counted whole. The
+# harness's later readings (the href and the query's text read back, a
+# setter's second call, a second URL's checks) are unmetered since the
+# review; the query alone ("a&" a pair, 100 000 of them: a reading, its
+# text, 32 lookups by name and the edits add, set, erase) measured 85
+# bytes an input byte, the most of the synthetic densest and the corpus
+# of the 300 s run of 2026-10-15 (31 there): 128.
+net/url                 input   128    0            1M
+# net/dns_server/dns_zone (c1-g9, review M4; DESIGN 920, 921, 926): the
+# harness parses a master file, builds the zone, writes its text, reads that
+# back (both zones held) and writes each record's text. A version's node is
+# 16 B and its name a range of the version's names (DESIGN 921): a deep name
+# costs about 16 B of version a byte of text. What the input does not bound
+# is the text the library writes: a zone's text names relative to its
+# $ORIGIN and an owner once a run (DESIGN 926), but a name under a long inner
+# $ORIGIN of the zone's short one is written whole on its every line, and
+# each record's text is absolute, up to 255 bytes a name, four characters a
+# byte written \DDD; so the unit is the input and the texts
+# (sgcl_fuzz::output: the zone's twice, each record's). The worst unit is a
+# line of 6 bytes (" NS a", the owner the line before's) under a long
+# $ORIGIN whose names the zone's origin (fuzz.test.) does not shorten, all
+# one RRset: at the build's peak the parse's record (32 B in a vector that
+# doubles: 64; its owner shared with the line before's), its data (the NS
+# target, up to 253 B, in the parse's plain buffer that doubles: 506), the
+# RRset sort's canonical copy of it (253 B) and its entry (32 B, 96 at its
+# vector's copy), the order entry (16 B), the key reference (8 B;
+# consecutive records of one owner share a key) and the record's place among
+# those kept (4 B, reserved for every record); the version keeps nothing of
+# a duplicate (DESIGN 926): 947 B, 158 a byte of the line. Measured
+# 2026-11-01 (memory_replay.sh, the fuzzing's build) per byte of input and
+# output: that line at 131 073 lines (787 406 B, an origin of 251 bytes
+# written \DDD) 156.5 (947 B a line; 240.5 with the data's buffer managed,
+# whose doubling keeps every old copy until a collection; the review's
+# input on 7f3242fcf 242.6; the seed long-origin-doubling, 8 193 lines,
+# 150.5), at 174 762 lines (1 MB) 130.6; the same lines under the zone's own
+# origin 37.7 (the seed parse-doubling); distinct names under a long inner
+# $ORIGIN 4.2 (1.1 GB at 1 MB of input, 269 MB of text written: the class
+# DESIGN 926 keeps, bounded by its text); a blank owner's run of distinct
+# data 10.1 (the seed blank-owner-run); the zones written: names of 120
+# labels 13.9 (the seed deep-names), $GENERATE's flat records 17.1 (the seed
+# deep-generate, at the harness's max_generated of 16384, which counts each
+# name a record makes above its owner too), names under one of 251 bytes
+# written \DDD 3.4 (the seed escaped-origin); 696 inputs (the corpus of a
+# 60 s run, the seeds, the classes above at 8 K to 1 MB) 0 above 165 x the
+# unit + 1M: the ratio 165 (158 and the blocks' rounding), the slack 1M (a
+# refused input of 448 B peaks at 254 KB). The row was 300 x (the parse's
+# records of 296 B and the version's reserve for duplicates, DESIGN 921),
+# and 640 x the input + 32M before (DESIGN 920).
+net/dns_server/dns_zone output  165    0            1M
+# crypto/openpgp_packets (DESIGN 920): the whole-message paths (decrypt,
+# verify_message: the harness runs both, on the input and on its encryption
+# to a fresh key, at most 512 B more) decode a compressed packet into the
+# plaintext they return, bounded by the decompression budget B = 64 m + 16 MiB
+# for all its layers together (m the message's bytes; pgp_messages.cpp
+# decompression_budget), not by an output the harness could report. What it
+# holds at most: the layers' blocks, each grown by doubling (the old one
+# zeroed and freed after its copy, both live at the copy, each below the
+# budget the layer has left): 2 B; each layer's first block is 4 times its
+# compressed bytes (the read's estimate, capped by that budget), which a
+# layer that does not compress keeps beyond twice its data, its compressed
+# bytes inside the layer before (or the message): 2 B + 4 m more; 64 KiB a
+# layer at the first window (8 layers at most); the plaintext before the
+# layers (m); one decoder at a time, BZip2's block of up to 900 000 symbols
+# of 4 B old and new at its expansion (7.2 MB) and 64 KiB of output; the
+# literal's copy at the end within the last layer's share; the rest of the
+# harness as a parser's, 64 x + 1 MB. Per input byte 4 x 64 + 4 + 1 + 64 =
+# 325; on top 4 x 16 MiB + 8 x 64 KiB + 7.2 MB + 64 KiB + 1 MB, and 325 x
+# the 512 B of the encryption: 76.1 MB, the slack 77M. Measured 2026-11-01:
+# a BZh9 packet of 268 B whose one block (542 886 symbols, 2 171 544 B)
+# expands to between 4 and 8 MiB before it fails to decode peaks at
+# 14 852 490 B (the layer's 4 MiB block copied into 8 MiB, the block, 64 KiB;
+# 14 852 151 B on 89c774d75), 2 198 790 B one of 336 B; both are seeds
+# (bzip2_peak, bzip2_peak2). The stream paths hold a window (2.6 MB).
+crypto/openpgp_packets  input   325    0            77M
+# json_path: a parser's bound (64 x, total unchecked), per byte of the query
+# and of what it gave (the harness reports the values and the nodes with
+# their paths): the matches are not bounded by the text ($..*..* over 500
+# arrays one in another: 131 MB of nodes from 1 KB, a peak of 2.8 bytes a
+# byte of them, 2026-10-12). Since fix-fuzz-five the harness runs the query
+# under max_nodes (1024 and one a 16 bytes of the input) first and the
+# unbounded forms only within it: a run past it reports nothing and is held
+# to the input's 64 (9 284 bytes past their bound: 0.47 MB). Ratio 128
+# (fix-fuzz-five, the coordinator's decision), txt/regex's: a query's
+# match() or search() pattern is compiled by txt::regex, whose parser holds
+# about 50 bytes a pattern byte (its nodes and a class's items), and the
+# harness compiles the query, so its pattern, twice an input (the parser
+# over the exact buffer and json_path::parse; once metered since
+# fix-jsonpath-reserve). Linear in a pattern's bytes
+# for classes and sequences, the same on the code before this branch: a
+# query of 23 672 bytes, match(@, "[akkk...") with a class of about
+# 23 000, held 2.60 MB against 64's 2.56 MB (seeds
+# large-memory-long-match-class-*); the most the review found, 107.6 a byte
+# past the slack, a class [ak...k]+ of 160 KB (11.5, 48.3 and 91.5 at 10,
+# 40 and 640 KB). A counted repetition is not linear in its bytes
+# ((x{100}){150}: 13 bytes, 15 003 instructions of 16 bytes, 240 KB): 50
+# distinct ones in a query of 1 442 bytes held 24.4 MB, 16 186 a byte. So a
+# query's patterns are bounded in all (fix-fuzz-five B8, json_path/parse.md):
+# 20 000 instructions (one pattern at txt::regex's own ceiling) and 2 for
+# every byte of the query, each distinct pattern compiled once. A program
+# kept is its instructions, 16 bytes each, and since fix-regex-class-memory
+# its classes by their bytes, 16 to an instruction (RegexAccess::units;
+# before it a class's object, about 500 bytes a '.', was not counted:
+# 19 015 bytes of dots held 9.8 MB, 458.8 a byte past the slack): 32 bytes
+# a query byte a parse. Since fix-jsonpath-repeat a program's length is
+# counted off its tree before any of it is written: one past what is left
+# of the budget is refused with nothing of it allocated, and one kept takes
+# its exact room (before, the compile under way grew its room by doubling
+# to what was left and a kept one was shrunk by a copy, 48 more a byte at
+# the peak: 7 patterns (x{100}){150}zN and a run of '.'s, 6 438 bytes, held
+# 1 929 432, past the bound's 1 872 640, the json_path fuzzing of
+# fix-regex-class-memory). The harness parsed twice, both metered (the
+# exact buffer and json_path::parse): 2 x 32 = 64 a byte, within 128; the
+# first pattern's 20 000 (320 KB a parse, 640 KB the two) within the 1M
+# slack (one parse metered since fix-jsonpath-reserve). Measured: 50
+# distinct heavy patterns, 1 442 bytes, 0.51 MB (24.4 before
+# fix-fuzz-five, 0.76 before fix-jsonpath-repeat);
+# DepthRepairs.JsonPathQueryPatternsBounded, 908.8 bytes a pattern of 30
+# bytes, 30.3 a query byte a parse (43.1 before). Replayed over the seeds
+# (fix-jsonpath-repeat, 2026-10-18: 26 inputs, none above the bound): the
+# fuzzing's 6 438 bytes, 1.68 MB (261.3 a byte, 98.4 past the slack); a
+# pattern of 19 000 dots, 19 015 bytes, 2.30 MB (121.1 a byte, 65.9 past
+# the slack; 2.00 MB run alone, 2.43 before fix-jsonpath-repeat); 4 000 dot
+# patterns, 150 892 bytes, 14.5 MB (96.0 a byte, 89.0 past the slack); dot
+# patterns read from the value, 240 376 bytes, 2.43 MB (5.7 past the
+# slack). The row stays 128 and 1M. Since fix-jsonpath-reserve the parse's
+# first pass counts a token only where the grammar lets it make what it is
+# counted for (a '[' a segment where a segment may start and a selector
+# follows, a '.' before a name or '*'); before, it reserved 78 bytes a '['
+# and 57 a '.' a parse wherever they stood ($ and 50 000 '[' held 7.82 MB,
+# past the bound's 7.45; 20 000 bytes of three heavy patterns and '.'s
+# 3.74 MB, past 3.61). And since fix-jsonpath-reserve the harness meters
+# what one parse and one run hold (the coordinator's decision): the query
+# compiled by json_path::parse and run once under the bound, by select()
+# for an input of an odd length and by nodes() for an even one (the
+# review's: both branches of the run measured over the corpus), the output
+# that run's values (and paths); the parse over the exact buffer, the other
+# bounded run, the forms without options and the paths compiled again run
+# unmetered, each the same code again. Before, all were metered, and the
+# memory mode counts managed memory as allocated, never freed within an
+# input: two parses and four runs (a nest of 5 000 filters, 20 KB, held
+# 4.47 MB, 3.61 allowed; 200 KB of heavy patterns before an unclosed nest
+# 29.8 MB, 26.6 allowed). And the run makes room for its frames for the
+# depth of the query's brackets alone since the review: before, a group's
+# or a call's '(' counted as a level too, about 190 bytes of frames a level
+# of two bytes that the run never uses (27 heavy patterns before 100 000
+# levels of parentheses, 200 KB, held 27.9 MB, 26.66 allowed). The most a
+# query byte holds, derived: the parse 32 a byte of filters one in another
+# ($[?@[?...@...]], 128.5 a level of four bytes, ExpressionStacks.
+# JsonPathFiltersMemoryALevel; unclosed, 42 a level of three, reserved for
+# a parse that then fails and runs nothing), 27 of [0], 28 of .a, 13 of
+# parentheses; the patterns' budget, 2 instructions of 16 bytes a query
+# byte, 32, and the first pattern's 320 KB; the run 54 a byte of filters
+# one in another (215 a level of four, JsonPathRunMemoryALevel), nothing a
+# level of parentheses (JsonPathRunParenthesesMemoryALevel). One parse and
+# one run: 32 + 32 + 54 = 118 a byte at most (unclosed: 42 + 32 = 74),
+# within 128. Replayed (2026-10-18, each alone): heavy patterns before a
+# closed nest of filters, 199 997 and 199 998 bytes (select and nodes
+# measured), 20.0 MB each (100.1 a byte); before an unclosed nest
+# (seeds/json_path/large-memory-heavy-patterns-and-unclosed-filters,
+# 199 998 bytes) 15.1 MB (75.6); before 100 000 levels of parentheses
+# (-heavy-patterns-and-parentheses, 200 000 bytes) 9.09 MB (45.4; 27.9 MB
+# before the review); the nest of 5 000 filters (-nest-of-5000-filters)
+# 1.48 MB; $ and 50 000 '[' (-reserve-50000-brackets) 115 897 bytes; three
+# heavy patterns and '.'s (-reserve-heavy-patterns-and-dots) 0.78 MB, with
+# '.a' segments (-reserve-heavy-patterns-and-names) 1.34 MB. Over the
+# seeds, 32 inputs, none above the bound. The unit stays output, the input
+# and what the run gave: the pattern is in the input.
+encoding/json_path      output  128    0            1M
+# The rows of close-encio (2026-10-14, DESIGN 581), each the library's
+# product reported by its harness (sgcl_fuzz::output) where the input's
+# size does not bound it:
+# encoding/yaml: the text to_string writes, read back by parse: a node
+#   written at every place it is shared and two spaces a level of each line
+#   (bounded by the parse's max_depth and max_alias_nodes, which count both
+#   through aliases); the read back is a parser's 64 a byte of that text.
+# encoding/dotenv: the values made, ${...} expanding them past the text up
+#   to max_size, which counts every value made, a replaced one too (DESIGN
+#   581: A=$A$A doubles a line, A=$A copies one again; a refused parse
+#   reached max_size), the harness finding the least max_size the text
+#   passes with; then the text written and the entries read back: the
+#   values built in a std::string grown by doubling and copied once into
+#   their strings, the written text, read again: 8 a byte of them.
+# io/glob: the alternatives the braces expand to, each a string, then
+#   their components (up to GlobMaxExpandedBytes, 16 MiB: n nested braces
+#   under a prefix of m bytes are n copies of it), per pattern compiled,
+#   reported from the expansion before the parse (a pattern refused after
+#   its expansion made it too). A component is a word in
+#   its alternative's vector (made once at its size; a component is at
+#   least 2 bytes of the text with its '/', so at most 4 a byte, a size
+#   class's rounding on top) and a string only when no equal one was made
+#   in the compile (the previous alternative's at its place, any one of a
+#   character, a longer one in its slot of a cache of 4096): a new string,
+#   12 bytes or more, is for 3 bytes of the text at least (a component of
+#   one character is never new twice): (8 + 12) / 3 = 6.7 a byte at most on
+#   any input in Release. Under ASan (the fuzzing's build) a string's slot
+#   carries its redzone, about 42 bytes for 2 or 3 characters: a new
+#   component of 2 characters and its '/' is its word, 8, and its string,
+#   42 + 2, managed, and up to 3 copies of its 3 bytes of text at the
+#   expansion's copy, unmanaged: (8 + 44) / 3 + 3 = 20.3 a byte of the
+#   compile's expansion. The harness (since fuzz-caps: inputs up to 1 MiB,
+#   where the old 2048 bytes bounded the distinct strings to about 2000)
+#   compiles a pattern three times at once (parse, the constructor, and
+#   {p1,p2}), each reported, and the input itself is in the unit beside
+#   them: 3 compiles over 4 unit bytes, 20.3 x 3 / 4 = 15.2 a unit byte at
+#   most; measured 13.8 (60 025 distinct components of two bytes, 180 KB,
+#   10.99 MB of peak), 11.0 for 100 000 of 1 to 3 characters: 16.
+#   glob-bound: a string a component and vectors grown buffer after buffer
+#   were 27-33 a byte on 1-byte components, 3.74 MB for the 661-byte
+#   finding; after, 2.4-6.3 a byte over the corpus, 0.71 MB for the
+#   finding; "a/" x 200 000 (review G2) 35.7 MB -> 12.6 MB. A match
+#   holds the path's components, 8 bytes for 2 of the path at least
+#   (fuzz-caps: a bit for each pair of a `**` and a component before, 252 MB
+#   for the seed large-double-stars, 300 KB).
+#   fix-glob-dos (review B1): each distinct part with a wildcard is compiled
+#   once (GlobForms): a class 24 bytes (and 8 a range past code point 127,
+#   a range at least 2 bytes of its text) and a span of 12, for 3 bytes of
+#   text at least ("[a]"): (24 + 12) / 3 = 12 a byte of the distinct parts
+#   with a wildcard at most; a run of '*' a span (12 for 2 bytes at least
+#   with what follows it, 6 a byte); a form 12 a distinct part and 4 a part
+#   of an alternative with a wildcard (form_of); while compiled, 16 a part
+#   with a wildcard (the occurrences sorted). Measured with every component
+#   a distinct class (60 000 "[abc]", 360 KB): 12.2 a unit byte; with
+#   "*[abc]" each: 11.7. Within the row's 16: the compiled forms count only
+#   distinct strings, the ones the compile's cache did not share.
+# math/numbers: the rationals parsed, whose exponent of up to a million
+#   makes a power of ten exactly (DESIGN 564 point 6's rule: "1e999999" is
+#   11 bytes and 415 KB): its squarings' products (the last of the result's
+#   size, the ones before half, a quarter...: 2 x), the multiplication's
+#   working memory (about as much again), the result and its reduction:
+#   about 10 bytes a byte of the result (9.8 measured), 16. The integers'
+#   path reports what it makes too (fuzz-mem; it reported nothing and was
+#   held to 16 x its input, 2026-10-15: 284 794 hexadecimal digits, 6.26 MB):
+#   the numbers read and their texts in the base and in decimal, which the
+#   radix conversion's powers and quotients follow (1.83 MB held in div_bz
+#   for a decimal text of 343 KB): 5.3 a byte of that unit measured.
+# math/big_float: the exact value of each decimal parsed, its mantissa's
+#   digits and the power of ten of its exponent (the value read exactly,
+#   then rounded once; the harness parses a text up to four times), the
+#   squarings and the product as for numbers: 6.5 a byte of the powers
+#   measured, 16. A long mantissa is a long number too (fuzz-caps: 131 573
+#   digits without an exponent, read four times, 2.6 MB managed, were no
+#   unit before; with its digits 6.1 a byte, 6.0 and 6.8 for the seeds
+#   large-digits and large-exponent).
+# immutable/immutable: a parser's unit, but an operation of three bytes
+#   pushes up to 1021 elements (the vector run's "many at once", key x 4 +
+#   1; 766 in the run of versions), and each push to a persistent vector
+#   copies its tail leaf (32 ints and a header, about 144 bytes) and, every
+#   32 pushes, the path to the trie's new leaf (up to 4 nodes of 32 words
+#   and a header, about 1.1 KB: 35 bytes a push): about 180 bytes a push,
+#   all of it managed memory, which an input counts whole (no collection
+#   within it): 1021 x 180 / 3 = 61 KB a byte of input at most. Measured:
+#   3.1 KB a byte (the 901-byte finding of 2026-10-13), 9.3 KB (the 825-byte
+#   one of 2026-10-14, the 4096 a byte held before refused it); the row
+#   the derived most, 64 KiB a byte.
+encoding/yaml           output  64     0            1M
+encoding/dotenv         output  8      0            1M
+io/glob                 output  16     0            1M
+math/numbers            output  16     0            1M
+math/big_float          output  16     0            1M
+immutable/immutable     input   65536  0            1M
+# io/fs_names (io-fixes): memory_fs's tree as the input's lines make it, all
+# of it managed and counted whole (no collection within an input). The
+# densest is a chain, "d/d/...": 2 bytes of the name a directory, and a
+# directory four objects, its node (64 bytes), its entry in its parent's
+# map (48), its own map's header node (48, made at its first entry) and
+# its name (16): 176 bytes, 227 measured in the fuzzing's build (the
+# engine's words of each object): 114 a byte (40 000 levels from 80 KB,
+# 9.1 MB). A file is a line of 5 bytes or more ("1d/f\n") and its node,
+# entry, name and data, and the harness's walk lists each once: 40 a byte
+# measured (20 000 files), 36 for directories made one by one. Before the
+# tree (one map of whole paths) a chain took its path's length a level:
+# 1.6 GB, a timeout.
+io/fs_names             input   128    0            1M
+# io/line_editor (io-fixes, line-editor-view): a parser's 64 a byte of the
+# keys, and on top the line's own bound, whatever the keys: ^W ^Y ^Y
+# doubles the line in three keys up to MaxLine, 65 536 characters of 4
+# bytes (256 KB), held as the line, the cut text, the draft of the history,
+# the UTF-8 kept beside the line for the completion (at most 4 bytes a
+# character, DESIGN 594: no copy at a Tab) and one of them growing (the old
+# buffer and the new at the copy): at most 5 x 256 KB = 1.25 MB, and the
+# harness's own check of the line (its UTF-8 again) and the vectors its
+# completion returns (managed, 944 KB after 8000 Tabs). 1.83 MB measured
+# (memory_replay over the corpus of the 60 s run at 1 MB, 2026-10-16;
+# before DESIGN 594 a Tab after each change copied the line, 2.69 MB): 2M.
+io/line_editor          input   64     0            2M
+# io/streams_async (fix round 3 of 831's review, finding 4; the asynchronous
+# mode of io/streams until then, which keeps the default bound since: its
+# sources are synchronous, at most about 18 bytes a byte of input over its
+# corpus of 1425 inputs, 0.53 MB at the most): the output is
+# what the tee_reader, the multi_reader, lines() and the derived forms
+# (read_all, read_all_text and read_full, directly, through a limit_reader
+# and through a buffered_reader) read from a class with async_read alone:
+# 10 x the data. Every async_read of such a class is a coroutine frame, with
+# the library's frames over it (through a buffered_reader its async_read's
+# and, for a room under 8 KB, its refill's), and managed memory is counted
+# whole (none is collected within an input), so the worst case is the
+# smallest piece, a byte a call: measured in the fuzzing's build
+# (memory_replay.sh over 72 inputs of 1, 4, 16 and 64 KB of data in pieces
+# of 1, 38 and 1000 bytes, with no operations, a read_all and a mix, and the
+# seeds) at most 863 bytes a unit above the slack, peak and total alike (4 KB
+# of data in pieces of a byte and a read_all), 830 at 16 KB and 806 at
+# 64 KB; pieces of 38 bytes or more under 64 a unit. The old loop's block of
+# the remaining room for every piece added n^2 / 4 or more a derived read on
+# top (derived from the loop, not run here): past the bound from about 4 KB
+# of data in pieces of a byte (seeds/streams_async/async-derived-byte-pieces).
+# 960: the worst need and a tenth, for the frames' sizes of another build.
+# The slack: the operations are at most 255 (a byte of the input), and a
+# read_all among them runs the async form, whose first block (8 KB) and
+# frames are made at every call, the end of the stream included: 9.7 KB a
+# call measured, so 255 of them over no data need about 2.5 MB (255 x 9.7 KB
+# = 2.47 MB) above 960 a unit
+# (seeds/streams_async/read-alls-at-the-end, the 60 s run's find, and
+# read-alls-at-the-end-byte-pieces); every other operation at the end makes
+# a frame of under 1 KB. 3M.
+io/streams_async        output  960    960          3M
+# h2_client_connection (tests/net/http/fuzz/h2_client_connection_fuzz.cpp):
+# a parser of the server's bytes, and the sender of the client's own
+# requests: a step of two or three bytes frames a request whose field
+# x-big is up to 25 500 bytes, or up to 70 000 bytes of the harness's body
+# within the windows the input opened, held in the machine's output
+# (copied, or as pieces the harness copies once to check) until a step
+# sends it. Those bytes are what the client was given to send, not what
+# the peer made it hold: reported as output (P-D, 2026-10-12: a 207-byte
+# input framed 1.1 MB of requests, over the parser's 64 x input + 1 MB,
+# the same on the base, 1.2 MB); the parser's ratio kept over input and
+# output.
+net/http/h2_client_connection output 64 0      1M
+# h2_connection (fuzz-mem): the server's machine, as h2_client_connection's
+# above: a step of two bytes asks it to send a field block of 20 000 bytes
+# (or DATA up to 70 000), held in its output until a step sends it; what it
+# was asked to send is reported as output (the 2026-10-15 run: 134 bytes
+# asked for 840 000, 1.67 MB held: the output's string at its doubling,
+# old and new). The parser's ratio kept over input and output.
+net/http/h2_connection  output  64     0            1M
+# net/http/client_exchange (DESIGN 1057): three exchanges of a PUT an input
+# for a refusal, two for a 2xx or 101 (the late one and the full-duplex one,
+# whose peer writes its answer as two pieces, together the answer's size),
+# each a client and a peer in memory, none collected within the input. Fixed:
+# the body the harness makes (up to 128 KB, not the input's), a stream's
+# copy of it and its block an exchange, the clients' and peers' states and
+# frames: 1.37 MB at most measured (84 bytes of input; 1.06 MB at 44). Per
+# byte of the peer's answer: its copies (the input, the two peers' strings,
+# the string each peer writes, three) and the response read whole (the
+# text, at its doubling, and the harness's copy, three times): 12.3 a byte
+# measured at 524 352 bytes (7.86 MB, 5.58 MB of it managed), over the 1922
+# inputs of a 60 s corpus. 20 a byte + 2M bounds both ends (held again over
+# the 23 243 inputs of round 1's 60 s run, the full-duplex mode included).
+net/http/client_exchange input  20     0            2M
+# net/http/http_server (DESIGN 756): the whole server on the input as a
+# client's pipelined requests. A request costs the server its objects and
+# frames whatever its size: the frame of serve_one, the head's read (its
+# frame and the head as a string), RequestImpl and its fields, WriterImpl,
+# the handler's frames and the response head, about 4.6 KB and 7
+# allocations a GET with a handler that writes nothing (Debug, the probes of
+# 2026-10-26), 5.4 KB with the harness's handler, and 5.8 KB a request in all
+# with the client's reads and the harness's model of the stream (Go's
+# net/http: 2.1 KB and 12 allocations a request, the same exchange). The
+# smallest request the server serves and keeps the connection for is 25
+# bytes ("GET / HTTP/1.1" with an empty Host), so a stream of them allocates
+# 5.8 KB / 25 B = 233 B a byte of input: 740 of 27 bytes, 19 980 bytes, held
+# 3.8 MB (the input of the 2026-10-26 runs, over the parser's 64 x + 1 MB).
+# 320 x: 8000 B a smallest request, room for the frames' sizes, which are
+# the compiler's (tests/net/http/memory_survey.cpp A17 keeps the figure).
+net/http/http_server    input   320    0            1M
+# net/http/serve (DESIGN 948): serve()'s file server on the input as one
+# target, or (one input in two) as the raw stream of a client's pipelined
+# requests, over a unix-domain socket, the client reading every answer. A
+# request costs the server what http_server's row says, and the file
+# server's own work on top: the name and its path under the directory,
+# the open and stat of the file, the fields of a file (Content-Type,
+# Last-Modified, ETag) and, for a body, the task that writes the head and
+# sends the file by sendfile (its frames: 3.3 KB in the fuzz build where a
+# HEAD writes the head with no task). Measured in the fuzz build, managed
+# bytes a request, 250 against 1000 pipelined in one process, the same
+# GET /a.txt (32 bytes) to a server whose handler writes nothing: 3 550; to
+# the file server 8 390 (4.8 KB its own: 3.3 KB the sendfile task, 1.5 KB
+# the name, the open and the fields); its 404 4 504, HEAD 5 133, a range
+# 8 604, seven ranges (multipart, 68 bytes) 6 450, the index of a directory
+# 8 905. Nothing is kept from one request to the next (each line linear,
+# 250, 1000 and 4000 requests). The costliest per byte of input is the
+# shortest GET of a body, the index by bare LFs, "GET /site/ HTTP/1.1\nHost:\n\n"
+# (27 bytes): the whole harness, client and answers included, 9 330 B a
+# request (2.35, 9.42 and 37.4 MB at 250, 1000 and 4000 of them), 346 a byte
+# of input. The stage close's input (seeds/serve/large-pipelined-1000, 1000
+# GETs of a file with CRLFs, 32 001 bytes) held 8.84 MB, 276 a byte, past
+# the parser's 64 x + 1 MB: the file server's cost, no defect. 480 x: 13 KB
+# a request of 27 bytes, 1.39 x the measured, the room http_server's row
+# leaves for the frames' sizes, which are the compiler's.
+net/http/serve          input   480    0            1M
+# txt/tab_writer, txt/stencil, txt/html_stencil (close-txt): what they write
+# is what the input asks for, not a parse of it: a block of tab-ended cells
+# is as wide as its widest cell times its lines (Go's text/tabwriter's too,
+# DESIGN 564 point 5), a template's page as long as its ranges over the
+# data multiply it (four nested ranges of a padded field made 256 KB from
+# 162 bytes, the fuzzing of 2026-10-13); the harnesses report every page
+# and output they keep (sgcl_fuzz::output) and keep their own copies out of
+# the count. Bounded per byte of the input and the output; over the 60 s
+# runs' corpora and seeds (2026-10-14, inputs up to 1 MB) they needed 2.5
+# (tab_writer: the whole and the pieces' outputs, each written once), 1.3
+# (stencil) and 18 (html_stencil, whose parse of a template of 140 KB weighs
+# its contexts) a unit byte past the slack: 4, 4 and 24. A source of defines
+# and calls weighs more than one of text (c1-g2-rest, the seed
+# large-review-defines-and-calls: 18 000 of each in 913 781 bytes): a define
+# and a call, 46 bytes, are a routine (32 bytes), a call (28) and three steps
+# (16 each), each in the parse's rooms doubled as they grow (the old and the
+# new at a growth: three times) and once in the program and its links, and
+# their names: about 620 bytes, 13.5 a byte; measured 8.6 MB, 9.3 a byte
+# (after the names went straight into the names' bytes: 11.0 MB, 12 a
+# byte, before): 16.
+# fix-txt-fuzz-bounds (DESIGN 946, round 1): tab_writer's row keeps the
+# output unit (input + output, DESIGN 564 pt 5: a padded block writes far
+# more than it is given, memory-wide-padded-block's 4 095 bytes 4.19 MB of
+# output, 4.83 MB held) and is derived from the shape that writes nothing: a
+# line of only tabs with min_width 0 and padding 0 (option bytes 0, 0, 0)
+# holds a TabCell (24 bytes) and a byte of text a tab until the flush and
+# writes no byte, so its unit is its input alone. Per tab, measured through
+# this harness (two writers, the whole text and its pieces, both counted):
+# the cells in a managed vector grown by doubling, counted at the total of
+# its sizes (at most 4 x 24 bytes a cell), 196 to 204 bytes for both
+# writers; format's plain temporaries, a Block (16) and an `open` entry (8)
+# for each one-line column and a block_of entry (4), at their own doubling,
+# 37 bytes and 69 at a growth. Past the 1 MB slack: 131.0 a byte at 131 071
+# (memory-all-tabs-no-output), 228 at 131 076, 260 at 131 077, 261.0 at
+# 262 149 and 261.2 at 524 293 (just past a power of two, the doubling's
+# worst). Its ceiling: 2 x (4 x 24 + 4) + (3 x 16 + 3 x 8 + 4) = 276 bytes
+# a tab. Nothing is kept per tab beyond the cell (format's lists go when it
+# returns): the cost is the data's own. Padding 1 writes a byte a tab, unit
+# twice the input: 44.7 a unit byte at 131 071, 45.1 at 524 287. output, 320.
+# txt/markdown, txt/html (close-txt): a document's nodes are what the text
+# makes, as dense as a node a byte or two ("x\n" is a text and a soft
+# break, "<p>" an element), and a node costs, in the fuzzing's build, its
+# arena node at its array's doubling (56 or 96 bytes, three times at a
+# reallocation), the document's managed node (64 or 80 bytes) and the
+# engine's header of each managed object; a parser's 64 a byte is below a
+# node a byte. Over the 60 s runs' corpora and seeds (2026-10-14, inputs
+# up to 1 MB) they needed 345 (markdown, 78 KB of short lines) and 260
+# (html, 10 KB of dense tags) past the slack: 384 and 320.
+# fix-txt-fuzz-bounds (DESIGN 946): the close-txt corpora missed the densest
+# shapes, each a node the text's own cost and linear in it (n against 4n:
+# markdown's table 17.1 MB at 32 777 bytes against 64.5 MB at 131 081, 3.77x;
+# no quadratic path). markdown: a one-column GFM table ("|a|\n|-|\n" then "x\n"
+# rows) makes a table_row, a table_cell and a text a row, the densest node
+# shape, 478 bytes past the slack a byte at 262 153 (its arena node at the
+# doubling, its managed node, its children array and the builder's todo
+# entry); the crash seed memory-table-rows (18 922 bytes) held 8.85 MB, 412 a
+# byte: 512. html: the formatting-reopen shape ("<p>" then the twelve
+# formatting elements thrice then "<p>x" ...), the active formatting list
+# remade within its budget (16 bytes a byte, DESIGN 577 point 2), 353 past the
+# slack a byte at 256 184 (the densest, over "<p>" chains at 163 and "<td>x"
+# at 193); the crash seed memory-formatting-reopen (14 810 bytes) held 5.60 MB,
+# 307 a byte, once the harness's own tree walk left the count (unmetered) and
+# its re-parse read a buffer of the serialization's exact size: 384.
+# txt/regex (close-txt): a pattern of a few hundred bytes spells out up to
+# MaxRegexInsts (20 000) instructions of 16 bytes, 320 KB (before
+# fix-jsonpath-repeat its program grew to it by doubling, capped at the
+# ceiling: 576 KB at the last growth; since, its length counted off the tree
+# first, the exact room, and a pattern past the ceiling refused with nothing
+# of it written), and the harness compiles the pattern and its \A(?:...)\z
+# wrap, two programs at once: 640 KB (1.4 MB before) whatever the input,
+# beside the matcher's lists for programs at the ceiling. Past the parser's 64 a byte
+# (fuzz-mem): split's pieces, the harness's output, a piece of 24 bytes (a
+# slice) for every place a match of no width is found, a piece an input byte,
+# in a list grown by doubling (its capacities add up to under 4 x the last
+# need: 96 bytes a byte, counted whole), replace's texts and the pattern's
+# parse: 128 (68 917 bytes split into 68 918 pieces, 7.3 MB, 75.7 a byte past
+# the slack, the 300 s run of 2026-10-15). Replayed over the seeds at
+# fix-regex-class-memory (2026-10-18, a class kept once per text, 16 bytes to
+# an instruction): 27 inputs, none above the bound, the most 22.7 a byte past
+# the slack (78 780 bytes of empty matches, 3.88 MB); 24 434 bytes of classes
+# 0.75 MB, under the slack. The classes need no more than before: the row
+# stays 128 / 2M for split's pieces. Replayed at fix-jsonpath-repeat
+# (2026-10-18, the programs' exact room): 27 inputs, none above the bound;
+# the program at the ceiling (regression-program-growth, 279 bytes) 0.61 MB.
+# Since fix-regex-plain-program (DESIGN 1378) a regex keeps its program in
+# managed memory, a copy of the compiler's plain one made once at the end
+# of the compile, which the meter counts as allocated until the input
+# ends: the two programs at the ceiling are 640 KB of managed memory beside
+# the compiler's plain 320 KB of the one being compiled (given back when
+# its compile returns), 0.96 MB whatever the input, under the slack.
+# Replayed over the seeds and a 60 s corpus (2026-11-13, 1 259 inputs, none
+# above the bound): the programs at the ceiling 1.01 MB (658 KB managed,
+# 348 KB plain at the peak); the most a byte still the empty matches'
+# split (78 780 bytes, 3.89 MB, 22.8 a byte past the slack). The row stays.
+# Fix round 1 (the review's D1): a kept block is a size class or whole 64 KB
+# pages, up to twice its elements' bytes just past an edge (2 048
+# instructions: 65 520 bytes), but the two programs' worst stays the
+# ceiling's (five pages, 327 680 bytes each: 0.66 MB and the compiler's
+# plain 0.33 MB); the classes, 32 B and 16 an item kept, at most twice that
+# at an edge, beside the 48 B a class and 32 a node the compile holds while
+# it runs. Replayed (2026-11-13) over programs at every edge (2 044 to
+# 19 997 instructions: 0.17 to 0.67 MB) and 100 to 6 000 classes past ASCII
+# of their own text each (6 000: 48 676 bytes, 2.67 MB, 11.8 a byte past
+# the slack): none above the bound. The row stays.
+# txt/multi_search (close-txt): the harness builds three automata of the
+# same patterns (the searcher and two replacers), each about 30 bytes a
+# pattern byte while it is built (its sparse states and its rows); each
+# lives in a managed object whose tables go when the collector takes it,
+# which within one input may or may not be before the next is built: a
+# 137 KB input held 12.4 MB in the run of 2026-10-14 and 4.4 MB replayed.
+# Three of them at 30 bytes and the patterns' copies: 128.
+# fix-txt-fuzz-bounds (DESIGN 946): the close-txt corpus had only word lists,
+# whose patterns share prefixes; one long pattern of distinct bytes shares
+# none, a state a byte in each of the three automata, and holds the 128 KiB
+# dense-row block besides. The crash seed memory-one-long-pattern (16 489
+# bytes: a 16 473-byte pattern and a short text) held 3.36 MB, 140 a byte past
+# the slack; the worst per byte is at the knee where the block and the 1 MiB
+# slack weigh most (172 at 16 511), falling to 120 at 1 MB (linear: a state a
+# byte, no quadratic). 192.
+# txt/fuzzy (the final run of 2026-10-17: a pattern of 25 code points and a
+# text of 38 307 in 40 273 bytes held 4 395 739, 3.6 MB allowed): match()
+# keeps the scores of every row of the alignment for the positions while
+# the pattern's length times the text's is at most 2^20 cells (the
+# documented limit, txt/fuzzy.h, fuzzy_pattern/match.md), 4 bytes a cell,
+# 3 830 700 bytes there: up to 4 MiB whatever the input, as 64 code points
+# of a pattern (the harness's most) make 256 bytes a text byte. The rest is
+# the text taken apart, 16 bytes a code point grown by doubling, and two
+# rows of 4: within 64 a byte. 1M and those 4 MiB: 5M. (Two bits a cell,
+# how each was reached, held 246 176 bytes instead of 4 014 304 for 10^6
+# cells, and took 24 to 30 % more time for such a match, measured on a
+# loaded machine: a trade of time for memory left to the owner, reported
+# 2026-10-17.)
+txt/fuzzy               input   64     0            5M
+txt/multi_search        input   192    0            1M
+txt/tab_writer          output  320    0            1M
+# fix-txt-fuzz-bounds (DESIGN 946, round 1): txt/stencil, txt/html_stencil
+# and txt/stencil_set (its row below). A render that calls templates may hold
+# its room of open blocks up to the room's bound, 4 a step of the program and
+# 8192 (CallRoomPerStep and CallRoomFloor, src/txt/stencil_state.h; the floor
+# a deliberate constant: a template calling itself inside 31 blocks still
+# renders to max_depth's end), and the memory mode counts that room at every
+# render of the input, managed memory being counted as it is handed out. An
+# open block costs, in the fuzzing's build and with the room's doublings,
+# measured at the floor (a template calling itself inside 31 blocks, 8192
+# blocks, one render): a with 124 bytes (1.02 MB a render), a range over a
+# list 225 (1.85 MB), a range over a mapping, with its row object, 754 (6.18
+# MB), the same over 3 keys and over 22; above the floor at most 774 (a chain
+# of 255 defines of 32 mapping ranges each, html_stencil, 8 415 blocks a
+# render): 780 a block. The densest program is a step every 3 bytes (x{{.}}),
+# so the bound grows by 4/3 of a block a byte. A harness of R renders that
+# may each hold a room: R x 8192 x 780 over its slack and R x 4/3 x 780 a
+# byte over its ratio. stencil: the small probe and the 8 renders of a page
+# the probe let through, R = 9: 16 + 9 360 and 1M + 57.5M; html_stencil: the
+# probe and 6 renders, R = 7: 24 + 7 280 and 1M + 44.7M. Every render walks at
+# most 2^16 steps (the small limits, or the probe's walk the plain renders
+# repeat), a step at least a block, so a render holds at most 65 536 blocks,
+# 51 MB: the line passes that ceiling past about 43 KB of input. At these
+# ratios the rows no longer tell a parse growing faster than its input from
+# a full room. Measured (the replays of 2026-11-02; managed, the rest under
+# 1 MB): stencil, a template calling itself inside 31 mapping ranges (811
+# bytes, the probe alone) 6.18 MB, inside 2 000 (48 067 bytes, the seed
+# memory-self-call-in-mapping-ranges-2000) 18.97 MB, inside 230 beside 6 000
+# steps of x{{.}} (41 174 bytes) 42.2 MB; html_stencil, inside 31 ranges over
+# a mapping (679 bytes) 6.18 MB, inside 2 000 (40 059 bytes, the seed
+# memory-self-call-in-mapping-ranges-2000) 18.97 MB, the chain above (174 457
+# bytes, seven renders) 45.6 MB.
+txt/stencil             output  9376   0            59M
+txt/html_stencil        output  7304   0            46M
+txt/markdown            input   512    0            1M
+txt/html                input   384    0            1M
+# txt/css (fix-fuzz-five 3, waiting for the coordinator's approval): the
+# input is a selector and the HTML document it is matched against, whose
+# parse is txt/html's (a node a tag of 5 bytes, its arena node at its
+# array's doubling and its managed node), so its row: 320. The 300 s run of
+# 2026-10-17: 22 765 bytes, 21 961 of them 4 400 nested <div>, 2.69 MB, 72 a
+# byte past the slack, the same on the code before the box merges.
+txt/css                 input   320    0            1M
+txt/regex               input   128    0            2M
+# txt/stencil_set (c1-g2, DESIGN 614): html_stencil's row (a page as long as
+# the data and the calls make it, reported; an html set's parse weighs each
+# template's contexts): 24. A set of a shared chain (c1-g2-rest, the seed
+# large-review-shared-chain: 10 000 defines, each an entry of the set, 50
+# bytes each) weighs more: a define's entry (its record and name, in a vector
+# doubled: about 200 bytes), its routine and call in the parse's rooms, the
+# links and the html copy's links (60 bytes, five times), its copy's steps
+# (three of 16, three times), the set's tables and the walk's (about 100):
+# about 950 bytes, 19 a byte, and the pages of the 64 names rendered; the
+# 60 s run measured 15.98 MB for 507 801 bytes, 29.4 a byte past the slack:
+# 32. fix-txt-fuzz-bounds (DESIGN 946): the crash (507 799 bytes, 10 000
+# defines each calling the next, the committed seed large-review-shared-chain)
+# held 20.70 MB past this row in the stage close's run; the set's parse grew its managed lists by
+# doubling (the defines a file, the entries, a file's copies and calls),
+# leaving every smaller room to the collector. Now each is reserved at its
+# size from the programs read, and a template that calls itself inside nested
+# blocks no longer grows the render's room past 4 open blocks a step of the
+# program (the CallRoom bound, stencil_state.h): the same seed holds 14.51 MB,
+# 26.6 a byte, under this row.
+# Round 1: the room's bound counts every open block (a with's too) and the
+# rooms are counted at every render (the derivation above txt/stencil's row):
+# where a source calls a template the harness renders at most 8 of the set's
+# names (its files), the first two twice and through render_to, R = 12: 32 +
+# 12 480 and 1M + 76.7M. Measured (2026-11-02): 15 files calling a define of
+# a shared file that calls itself inside 40 mapping ranges (1 151 bytes)
+# 54.05 MB, the same inside 230 beside 6 000 steps of x{{.}} (40 951 bytes)
+# 329.3 MB, 8 042 a byte; one file calling itself inside 200 withs (3 459
+# bytes, memory-self-call-in-withs) 2.50 MB, inside 2 000 mapping ranges
+# (48 067 bytes, memory-self-call-in-mapping-ranges-2000) 37.3 MB.
+# txt/html_text: the page is parsed by txt::html,
+# whose row it takes (320); the text is reported as output. txt/css_sheet:
+# the harness holds four parsed sheets at once (the text's, its to_string's
+# read again, minify_css's own and its output's read again), each its rules'
+# own strings (a prelude, a name and a value a declaration, each a managed
+# string) and the tokens (32 bytes a token while it reads); the 60 s run of
+# 2026-10-18: 212 992 bytes of rules held 24.2 MB, 113 a byte: 128. A sheet
+# of faults is more (c1-g2-rest, the seed large-review-faults, a{!;!;...}):
+# a token a byte (32 bytes, in a room doubled: the old and the new at a
+# growth, 96 a byte while one sheet is read) and a fault every 2 bytes (16
+# bytes, in a managed vector doubled: 16 a byte allocated a sheet, five
+# sheets read: 80), 176 a byte; the 60 s run of 2026-10-18 measured 175
+# (600 003 bytes, 104.9 MB): 192.
+# txt/transform_rules: rules of a few bytes may grow a text to the bound of
+# its transform (32 times it and 1 Mi code points since DESIGN 1060; 16 when
+# measured below), a pass holding it as code
+# points before and after its cursor (8 bytes a code point) and the result
+# as UTF-8; the harness reports twice what it is given: 40 bytes of rules
+# made 4.2 MB and held 18.6 MB (the run of 2026-10-18), 2.2 a unit byte,
+# 4M of slack; and the rules compiled, a parser's: their nodes (20 bytes a
+# code point of a pattern), rules (56 bytes and what each writes) and the
+# rooms' growth, 84 052 bytes of 6 000 rules held 4.4 MB in the 300 s run of
+# 2026-10-18 (52 a byte, after the nodes' sequences went into one room: 5.8
+# MB before): the default parser's 64 (the review fixes of 2026-10-18 keep
+# it: what a compile makes is bounded by 48 bytes a code point and 1 MiB, the
+# index by 8 and 64 KiB, a step through the string API weighs 8 a code point
+# of the call's work, so 8 000 ::Lower; steps no longer hold 5.7 MB of managed
+# copies; the 60 s run over the reproducers' seeds within it).
+# fix-txt-fuzz-bounds (DESIGN 946): the crash (64 000 bytes of "::Lower;",
+# the committed seed large-many-steps) held 9.55 MB past this row in the stage close's run:
+# a compile read it both ways (from_rules reads the forward and the backward
+# transform), and each transform step held its filter (an optional<USet>, rare
+# and usually empty) by value inside the step and was built in a list of items
+# moved into the steps afterwards, 80 bytes a step twice over. Now a step's
+# filter is a managed record of its own (a word, null for none) and the steps
+# are built in place and reserved at their count: the same seed holds 4.30 MB,
+# 1.7 a unit byte past the 4 MiB slack, under this row.
+# txt/transliterate: a built-in transform's text, as the growth above, and
+# the managed copies its steps through the string API make (two of the text
+# for each normalization and case mapping, freed by the collector later):
+# Hiragana-Latin over 568 KB of kana held 17.6 MB, 12.1 MB of them managed,
+# 11.4 a unit past the slack (the replay of 2026-10-18, the most of 98
+# inputs): 12; and the rules a first find compiles (Han-Latin's 1.6 MB): 4M.
+txt/stencil_set         output  12512  0            78M
+txt/html_text           input   320    0            1M
+txt/css_sheet           input   192    0            2M
+# fix-txt-module-review (DESIGN 1013): the 60 s run of 2026-11-06 found
+# 49 397 rules of 13 bytes each (a, a CJK escape \uXXXX, a digit, > y;
+# 642 164 bytes, the seed regression-memory-many-short-rules) holding 45.4
+# MB, 70.7 a unit byte, past 64; the compile is the base's (a Release probe:
+# 43.1 MB peak RSS on the base, 42.9 on the package), 780 managed bytes a
+# rule, reported to the coordinator: 72. A transform that stops at a bound
+# now answers limit_exceeded with no text, so the harness reports for it the
+# text the bound allows (2 x (32 x the text + 1 Mi)) as its output, which
+# the call held up to before it stopped; the 60 s runs at 32 (2026-11-06)
+# stayed within the row.
+txt/transform_rules     output  72     0            4M
+txt/transliterate       output  12     0            4M
+# txt/search (fix-txt-module-review, DESIGN 1013): the harness holds the
+# text weighed or mapped once and the occurrence range's own copy of it. The
+# collation's worst is U+FDFA, whose decomposition weighs as 18 elements of
+# 16 bytes from 3 bytes of text, 6 elements a byte: two weighed texts at 16
+# bytes an element grown with the part read (21.4 measured, 257 a byte) and
+# the one-shot contains's scratch of the elements, grown by doubling (192 a
+# byte at most, 124 measured): 449. Replayed over the seeds and the corpus
+# of the 60 s run (2026-11-06, 146 inputs): 64 Ki of U+FDFA (196 616 bytes,
+# large-ligatures-collated) held 74.9 MB, 381 a byte; the mapped searches'
+# worst, 96 Ki of U+0390 folding to 3 code points (large-folds-fold), 14.7
+# MB, 75 a byte (12 bytes a code point twice, grown by doubling): 456.
+txt/search              input   456    0            1M
+# txt/regex_set (fix-jsonpath-reserve): up to eight patterns of at most 256
+# bytes, each of which may spell out a regex's ceiling (20 000 instructions
+# of 16 bytes from 21 bytes, (?:x{1000}){19}x{997}), whatever the input: the
+# harness keeps each compiled alone (8 x 327 680, the program's block in
+# whole 16 KB pages: 2.62 MB) beside the set, whose program and the
+# instructions' owners (4 bytes each) take 8 x 400 000 = 3.2 MB, and its
+# matcher's lists, 20 bytes an instruction made at once (3.2 MB): 9.0 MB;
+# while the set compiles, the parts (2.62 MB) beside the joined program at
+# its exact room (since fix-jsonpath-reserve; by doubling before) take
+# less. Before, the harness had no row (a parser's 64 x the input + 1 MB).
+# Replayed over the seeds (2026-10-18, 8 inputs, none above the bound):
+# eight patterns at the ceiling (seeds/regex_set/regression-memory-eight-
+# patterns-at-the-ceiling, 179 bytes) 8.97 MB; 11.95 MB before
+# fix-jsonpath-reserve, past this row too. The text's part stays a
+# parser's 64: 10M. Since fix-regex-plain-program (DESIGN 1378) the eight
+# regexes' programs and the set's joined program with its owners are
+# managed, counted as allocated until the input ends (8 x 327 680 and
+# 8 x 400 000: 5.82 MB), beside the matcher's plain lists (3.2 MB); the
+# parts the set compiles are plain and given back before the matcher is
+# made. Replayed over the seeds and a 60 s corpus (2026-11-13, 1 131
+# inputs, none above the bound): eight patterns at the ceiling 9.11 MB
+# (5.91 MB managed, 3.20 MB plain at the peak). The row stays.
+# Fix round 1 (the review's D1): the size classes' factor (up to twice an
+# edge's bytes) is largest for a program of 2 048 instructions (65 520
+# bytes), under the ceiling's own 327 680; the joined program and the
+# owners are whole pages at these sizes (2.62 MB and 0.66 MB for eight
+# patterns at the ceiling, as above), so the eight at the ceiling stay the
+# worst. The row stays.
+txt/regex_set           input   64     0            10M
+# crypto/scrypt (tests/crypto/fuzz/scrypt_fuzz.cpp): the input chooses
+# scrypt's costs, N up to 1024, r up to 8, p up to 4, and the memory is the
+# algorithm's own, 128 r (N + p + 2) bytes (RFC 7914; scrypt::derive's page),
+# whatever the input's size: 1 054 720 at the largest costs, past the
+# default 1 MB slack (the final test's finding of 2026-10-13: N 1024, r 8,
+# p 1, 1 053 729 bytes held, 1 051 648 of them the algorithm's and 2 081 its
+# HMAC states and output). The slack is that largest memory and the same
+# 2 KB above it, rounded up: 1.01M (1 059 061); the parser's 64 x input over
+# it for the password and the salt the HMAC reads. OpenSSL's run, the
+# reference, is unmetered.
+crypto/scrypt           input   64     0            1.01M
+# crypto/age (tests/crypto/fuzz/age_fuzz.cpp, DESIGN 871): the input as a
+# file, as a plaintext and, with bit 3 of its first byte, repeated to a
+# plaintext L of 128 KiB + 1 to 192 KiB + 1 written through age::writer and
+# read back in one shot and by both read forms, a damaged copy too; the
+# memory follows L and the number of read calls, not the input (a few
+# bytes): unit output, the bytes the library produced (the files written,
+# every one-shot result, every byte a reader handed out). Nothing is swept
+# within an input, so the peak is everything made: per reader a state, its
+# chunk of plaintext and the opener's chunk (64 KiB and 64 KiB + 17, in the
+# engine's pages of 64 KiB) and its source (io::buffer, L); per async_read
+# about 906 bytes, a task frame and what the call made with it (4.69 MB
+# measured for 5174 calls of 38 bytes, a stage count of the managed
+# allocation around the async reads), which the harness's smallest async
+# piece, 38 bytes (piece 1, first byte 200,
+# seeds/age/across-chunks-smallest-async-pieces), makes about 24 bytes a
+# byte for the good and the damaged file. Measured (memory_replay.sh,
+# 2026-10-31, after the writer kept one pending block, DESIGN 871): that
+# seed 11.03 MB for 1 049 023 bytes produced, (peak - 1M) / unit 9.5; the
+# 506 inputs of a 60 s run at most 10.1 (an input of 6 bytes, bit 3, L
+# near its least and pieces near the smallest: 7.76 MB for 661 982 bytes).
+# The format's worst case was taken as that one's, 10.1: 12 (18 % above it),
+# and the parser's 1M slack. The run of package 1426 (2026-11-15) found an
+# input of 5 bytes (bit 3, first byte 200, the pieces near the smallest;
+# seeds/age/across-chunks-peak-per-byte) at 8 997 220 bytes for 661 979
+# produced on 0b2250ce1 and 8 996 088 after the package, (peak - 1M) / unit
+# 12.01 alike: past 12 by a few kilobytes, the same per async_read as the
+# row's own figures. 13, 8 % above it.
+crypto/age              output  13     0            1M
+# core/ranges (tests/core/fuzz/ranges_fuzz.cpp, DESIGN 528): a differential
+# harness of the C++23 views; what it holds does not follow the input's
+# size: two sequences of at most 64 ints, each step's output capped at 4096
+# elements (a product of 24 x 24 at most) and fed on at 256, a list or a
+# forward_list of a sequence, the standard's view beside the own one. The
+# parser's default (64 x input, 1M slack) holds it.
+core/ranges             input   64     0            1M
+# core/order (tests/core/fuzz/order_fuzz.cpp, DESIGN 755): the library's order of
+# char and the walk of the code points against a model: the input copied into
+# two vectors, two strings, a sorted copy and its model (about 8 x the input),
+# a sorted_set and a flat_set of at most 256 distinct bytes, a priority_queue
+# of the first half, and the positions of the code points (16 bytes a code
+# point, three walks: 48 x the input at most). The parser's default holds it.
+core/order              input   64     0            1M
+# core/expiry_queue (tests/core/fuzz/expiry_queue_fuzz.cpp, DESIGN 1410): two
+# queues against a model; at most 2048 objects an input (each a slot of 16
+# bytes, the model's weak pointer and its cell, its rows of the model's maps:
+# about 120 bytes) and 4096 watches (each a node of 16 bytes and the model's
+# map entries, about 100 bytes): under 0.7 MB at the caps, whatever the
+# input's length, every operation two bytes of input; seven collections at
+# most. The parser's default (64 x input, 1M slack) holds it.
+core/expiry_queue       input   64     0            1M
+# containers/weak_containers (tests/containers/fuzz/weak_containers_fuzz.cpp,
+# DESIGN 1411): two weak_maps, weak_multimaps and weak_sets against a model;
+# at most 512 objects an input (a slot of 16 bytes, its weak pointer and
+# cell, the model's rows: about 120 bytes) and 4096 values (an entry of a
+# container, about 64 bytes with its node, its share of the buckets and of
+# the queue's node, and the model's id: about 100 bytes) and 256 clears,
+# moves and swaps (each up to nine new queue containers of 48 bytes): under
+# 0.7 MB at the caps, whatever the input's length, every operation two bytes
+# of input; nine collections at most. The parser's default (64 x input, 1M slack)
+# holds it.
+containers/weak_containers  input   64     0            1M
+# office/xlsx_read, office/ods_read (tests/office/fuzz, DESIGN 619): the
+# reader's cells reported as output (sgcl_fuzz::output: a cell's 48 bytes
+# and its strings), and each workbook that reads written back as XLSX and
+# as ODS and read again: the writers' deflaters (the zip's and the ODS
+# log's: their tables and windows, about 0.3 MB unmanaged whatever the
+# input) and the managed memory of the four passes, counted whole until a
+# collection (memory_meter.h: managed peak = managed total). A 4-byte input
+# held 1.06 MB (0.31 unmanaged, 0.74 managed) in the first run: slack 4M,
+# the per-unit ratio a decoder's. office/sheet_roundtrip: the same writers
+# and reader, the file and the cells reported.
+office/xlsx_read        output  8      0            4M
+office/ods_read         output  8      0            4M
+office/sheet_roundtrip  output  8      0            4M
+# office/avro_file: a block whole in memory (its bytes and its records
+# decompressed, up to avro_options::max_bytes, 1 MB here) and the records'
+# json values reported as output, each four times its text; written again
+# through the codec the file names, whose compressor's tables (xz's and
+# zstd's matchers, bzip2's block) are a constant of the codec, up to a few
+# MB whatever the input: slack 16M.
+office/avro_file        output  8      0            16M
+# office/arrow_read: a file or stream whole in memory (the input), a batch's
+# decompressed buffers (up to max_body, 4 MB here) and its nodes, and every
+# cell as a json reported as output, four times its text: a decoder's
+# ratio; slack 4M for the decompressors' state (zstd's window, LZ4's frame).
+# office/arrow_roundtrip: the batches read kept, written again (the
+# writer's body of a batch and its compressor's tables, zstd's matchers a
+# few MB whatever the input) and read back: the written file reported as
+# output; the first run's 16 611-byte input made 2.1 MB of cells and held
+# 3.0 MB: slack 16M as office/avro_file's.
+office/arrow_read       output  8      0            4M
+office/arrow_roundtrip  output  8      0            16M
+# encoding/avro_datum: a datum read as a json, three times (as read, written
+# again and read back, resolved), each reported as four times its text. A
+# value of one byte (a boolean, a small int) is a json of 24 bytes in its
+# array's buffer and a slot in the builder's vector, both doubling, and the
+# managed memory counts whole until a collection: about 120 bytes a byte of
+# input when every value is one byte, and a decoding that fails at the end
+# reports no output. The first 60 s runs: 2.37 MB for 300 bytes in, 1.27 MB
+# for 485 bytes refused at the end (nulls, held since to 1024 and one each 8
+# bytes): ratio 128, the parser's slack.
+encoding/avro_datum     output  128    0            1M
+# io/simulated_disk (fuzz-mem, c1-sim review M8): the disk the input
+# configures holds at most its capacity (4 MiB at most) in each of its
+# trees, volatile and durable, and its pending log is bounded by the
+# capacity too (64 MiB or the capacity, at least 1 MiB, each entry counted
+# with its words): 3 x 4 MiB whatever the input's size, and the harness's
+# model (five files of 20 KiB and the log of 64 KiB, twice: two runs). The
+# parser's 64 a byte on top: 16M.
+io/simulated_disk       input   64     0            16M
+# core/dwarf_line, core/dwarf_info, core/object_file (stacktrace's DWARF and
+# object-file readers, DESIGN 611): parsers whose memory follows the input:
+# at most a line row (16 bytes) per byte of a line program, three times
+# that at a doubling's copy (48 per byte); a unit or a range per few bytes
+# of .debug_info; an object file's symbols and sections a few words each,
+# per entry of at least 16 bytes. object_file also decompresses a file's
+# compressed ELF sections to the sizes their headers name, all of them
+# together held to the limit the harness gives (16 MB; the stacktrace's own
+# is its cache's 64 MB, MaxIndexBytes), and builds the whole index of the
+# file as a stacktrace does (stacktrace_index::probe: the units, one line
+# table per program, the fallback over the units without ranges) within
+# the same 16 MB, decompressed sections counted in it; zstd's run-length
+# blocks expand a few bytes to any size, so the bound is the two limits
+# (the harness's sections are held while the index is made; managed bytes
+# count until a collection), whatever the input, plus the parser's 64 per
+# byte: 32 MiB + 1 MiB of slack.
+core/dwarf_line         input   64     0            1M
+core/dwarf_info         input   64     0            1M
+core/object_file        input   64     0            33M
+# core/float16_text (DESIGN 611): a text read and written back; the reading
+# compares a halfway point with the text's decimal digits in place (no
+# copy), the written texts are 32 bytes: the parser's default.
+core/float16_text       input   64     0            1M
+# core/string_builder (tests/core/fuzz/string_builder_fuzz.cpp, DESIGN 893): two
+# builders against two std::string models. What is appended and reserved over
+# the whole input is held by the harness to B = 2 x the input + 64 KiB; the
+# rooms of one text add up to less than 6 x its characters (doubling, each
+# room rounded up to its class, at most half again, or to whole pages: the
+# bound of MemoryPerCharacter in tests/core/string_builder.cpp), every
+# finished string at most its text, a first room 32 bytes per text: at most
+# 7 B + 32 x the input of managed bytes when no sweep runs during the input,
+# and the models (std::string, doubling) at most 2 x the text each, 4 B: 11 B
+# + 32 n = 54 x the input + 704 KiB. The parser's default holds it.
+core/string_builder     input   64     0            1M
+# core/counted_memory (tests/core/fuzz/counted_memory_fuzz.cpp, DESIGN 1400): the
+# counted blocks against a model of their bytes. What is held at once is kept
+# by the harness to B = 16 x the input + 512 KiB; a realloc or a vector's
+# growth holds the old block beside the new one (2 B at most), the model's
+# std::vector at most what the counted vector holds and its own growth's
+# old block (2 B at most), each counted block a head of 16 bytes in a fuzz
+# build (eleven blocks): 4 B = 64 x the input + 2 MiB, and 1 MiB of slack for
+# the run's own (libFuzzer's input copy is outside the meter).
+core/counted_memory     input   64     0            3M
+# concurrent/concurrent (DESIGN 800, 864): the bulks of one input put in and
+# erase up to 8192 keys of map<int, int> or set<int> in all (a bulk 128 to
+# 4096), each key a node, its bucket's dummy and the erasure's marker,
+# 32-byte slots each (96 bytes a key: 768 KB); the buckets in use fall with
+# the erasures and the dummies of the buckets given up stay in the list until
+# an operation passes them, each retired once with a marker (at most the
+# dummies of the peak, 8192 of them and 8192 markers, 32 bytes each: 512 KB);
+# a `reserve` op grows the array to 8192 slots at most, and the arrays only
+# grow (8 bytes a slot, 128 KB over the doublings of a bulk): about 1.5 MB
+# for a few bytes of input, above the parser's 1 MB of slack.
+concurrent/concurrent   input   64     0            4M
+# net/smtp_client (DESIGN 948): the whole client over connection::in_memory,
+# the server side writing the input in pieces. Every write of the server
+# side is a rendezvous of the pair, whatever its bytes: 2944 B of managed
+# frames a write in the fuzz build (the pair's 2560 for the writing and the
+# reading tasks, 352 the client's fill of its line buffer, 32 the piece),
+# none collected within the input; a run's own, the states, the line
+# buffer's 8 KB block and the tasks, 25 KB. Pieces of 1 byte over the whole
+# input made a write a byte: the stage close's input of 366 bytes held
+# 1.10 MB (364 x 2944 + 25 KB), past 64 x + 1 MB, and 1 MB would allocate
+# 3 GB. The harness now cuts the input into at most 192 pieces (565 KB of
+# writes); what the client keeps grows with the replies (the extensions'
+# strings, a reply's lines, at most 1000 a reply), measured at most 7.2 a
+# byte (300 EHLO extensions of 3000 bytes, 904 KB: 6.53 MB; 1 MB of
+# 1-byte pieces asked 40 KB, 140 000 EHLO lines 209 KB, the client stopping
+# at a reply's 1000 lines); the harness's copy of the input is unmetered.
+# DESIGN 959: the harness runs the client twice, in the input's pieces and
+# whole (split == whole), the second run one write: its states, tasks and
+# line buffer again, the input once more in a managed string, the client's
+# replies' strings again, and the two runs' records (what each did and
+# wrote, plain): 300 extensions of 3000 bytes 6.53 -> 11.13 MB (12.3 a
+# byte), 1-byte pieces of a whole session (168 bytes) 548 -> 611 KB,
+# memory-one-byte-pieces 565 -> 600 KB. Until package 1376 the first input
+# of a process also carried the process's one-time unmanaged blocks (the
+# threads' first work: 148 to 485 KB measured), and the slack was 2M for
+# them. The meter now runs an input over its bound again while it stays
+# over and judges it by the run with the smallest peak (memory.cpp), which
+# such work falls out of: the corpus of two 60 s runs on that meter (6259
+# and 9073 runs, 1390 inputs) and the 9 seeds, four runs an input
+# (SGCL_FUZZ_MEMORY_RUNS=4, batches of 200 a process): 0 over 64 x + 1M,
+# the costliest input's least of runs 2 to 4 478 152 B for 186 bytes
+# (466 KB past 64 x), 611 KB the costliest small input DESIGN 959 measured.
+# Row: 64 x + 1M, the default, the slack 1.7 x that 611 KB.
+net/smtp_client         input   64     0            1M
+# net/in_memory (DESIGN 875, 878): an operation sequence over
+# connection::in_memory, 4 bytes an operation, as many as its work budget
+# lets run (32 MB of bytes moved, rendezvous and operations, and 64 more a
+# byte of the input: the time, about 2.9 s for 1 MB under the sanitizers).
+# Fixed per input: the source of the writes (128 KB), the rooms of the reads
+# and the lines (64 KB each) and the pair's states, 460 KB measured; then per
+# operation a task frame or two and at most 64 lines of read_line, a string
+# each, none collected within the input (the harness reads the rest of a
+# lines' write by read and bounds the pieces of a read to 257 an operation),
+# and no more operations than the input has (4 bytes each). Measured: the
+# corpus of three 60 s runs 1.25 MB at most (768 bytes); 256 operations of
+# 64 lines of 15 bytes each (the seed lines_256, built by hand as the
+# costliest) 1.65 MB at 1024 bytes, 460 KB + 4.6 KB an operation: 1.15 KB
+# per input byte, 1536 per byte (6 KB an operation) + 1M; the same seed
+# repeated to 64 KB 2.36 MB, to 1 MB 5.48 MB (the budget stops it first).
+# A replay's first input of a process may add 650-760 KB of the process's
+# one-time blocks (unmanaged) to a few bytes of input; run alone, or again,
+# it is under the bound (the memory mode judges an input over its bound by
+# the least of up to three runs, tests/fuzz/memory.cpp).
+net/in_memory           input   1536   0            1M
+# net/simulated_connection (DESIGN 875, 878, 881): an operation sequence over
+# a connection of net::simulated_network inside a sgcl::sim run, run twice
+# (determinism), 7 bytes of header and 4 bytes an operation, as many as a
+# work budget lets run: 5 MiB and 8 a byte of the input (bytes written and
+# read, 4 KB an operation, 256 a byte of a line read where small_buffers may
+# fire, each byte of it a fill of its own at worst). Nothing an operation
+# makes is collected within the input (its task frames, its segments, a
+# fill's tasks), so the peak follows the work done: per unit of work at
+# most 1.80 bytes measured (lines_short_io repeated, 24.0 MB at 1 MB, 10.3
+# MB at 64 KB), writes_16k 1.37 (7.18 MB at 1031 bytes, 18.4 MB at 1 MB),
+# 256-byte lines under small_buffers 1.64 (8.63 MB at 1031 bytes, 22.0 MB
+# at 1 MB; 183.8 MB at 1 MB before the fills were counted, 13.7 a unit),
+# operations that move few bytes 1.1 (plain, 15.0 MB at 1 MB). Two bytes a
+# unit of work, the world's machines and network included (the figures
+# above are peaks over the work), bound it: 2 x (5 MiB + 8 a byte) = 16 a
+# byte + 10M, and 1M for an input of few operations, whose world weighs
+# more than its work (1.47 MB at 1031 bytes of plain). The old row, 64 a
+# byte + 8M, allowed 72 MB at 1 MB and was below 256-byte lines under
+# small_buffers at 1031 bytes (15.2 MB, the fills not yet counted).
+net/simulated_connection input  16     0            11M
+# encoding/json_schema (DESIGN 955): a schema and an instance an input; the
+# unit is the input and the violations' text (their four strings' bytes, the
+# harness's sgcl_fuzz::output): a subschema of 13 bytes that fails makes a
+# violation of about 71 bytes of text, and validate() keeps 100 at most
+# (options::max_violations, the 101st a stop of its own): the output is
+# bounded, about 12 KB at most over the seeds and shapes. The compile,
+# without output: about 48 bytes of peak a byte of the schema where every
+# object is a resource (a relative $id each under one base: 12.06 MB for
+# 240 KB, 45.9 a byte past the slack), its record, its URI kept once and
+# its node; 20 to 40 for objects of a keyword, a property, an anchor or a
+# $dynamicRef each. A violation: 524 bytes of peak (185.5 managed, the
+# result's record, four strings and their element of the vector; 338.7
+# unmanaged, the validator's working record, given back when validate
+# returns), 100 of them 52 KB: 20 000 subschemas {"not":true} (20 000
+# violations, 22.1 MB and 12.4 a unit byte past the slack before the cap)
+# now 101, 11.5 MB, 39.2 a unit byte; the 280 KB anyOf shape of 5000
+# branches against 50 000 strings (9.67 million violations collected
+# before the cap, 6.7 GB of maxrss) 101, 10.6 MB, 32.8 a unit byte. A $ref
+# cycle reports once while its target is open (k^2 before: 15 625 at
+# k = 125 on eeeb2bc11). A validation's work budget (16 steps a unit of
+# the schema and the instance, and 65 536) bounds its work, not its
+# memory: its 1 MiB fan-outs of patternProperties, dependentSchemas and of
+# a resource of 18 000 $dynamicAnchors entered 20 000 times (DESIGN 955,
+# fix round 4) 69.5, 29.2 and 37.5 a unit byte. The most a unit byte: the fan-outs the budget
+# stops, the seeds ref-fan-out-of-empty-refs and ref-fan-out-of-root-refs
+# (240 and 260 KB of {"$ref":""} and {"$ref":"#"}), 18.1 and 18.8 MB of
+# peak, 67.6 and 65.2 a unit byte past the slack now that their output is
+# 12 408 bytes (48 192 and 56 128 before the cap, 61.1 and 56.7 then),
+# most of it the parse and the compile of their 21 800 and 21 700 schema
+# objects (a node, its keyword's value, its reference's target). Under an
+# open anyOf, oneOf, not, if or contains the violations past the cap are
+# counted, not kept (DESIGN 955, fix round 3): the output stays at the cap.
+# The most a unit byte at compile: distinct patterns, each a txt::regex
+# the compile keeps (about 1 KB of managed memory and 116 B of plain a
+# pattern of two or three characters, the regex's own footprint), against
+# the few bytes of schema text that name it. The shortest form is a key of
+# patternProperties ("ab":{}, 7 to 9 bytes with its comma): the seed
+# distinct-patterns-under-pattern-properties (262 137 bytes, 29 564
+# patterns) 33.6 MB of peak (30.0 MB managed), 124.0 to 124.3 a unit
+# byte past the slack over runs, 124.6 at 1 MiB (116 945 patterns,
+# 131.7 MB; 121.0 to 123.1 before fix round 4, which keeps each key's
+# regex in its node's list as well, 16 bytes a key); as
+# {"pattern":"ab"} items of allOf (17 to 19 bytes a pattern) 77.9 at 1 MiB,
+# the reviewer's {"pattern":"a0"} ... {"pattern":"a19999"} (409 KB) 74.6.
+# The most of all, the row's worst case, at validation: "format": "regex"
+# under format_assertion compiles a txt::regex of every string it checks,
+# about 1.6 KB of managed memory a check that the collector takes back
+# once the check is done (Release, 1 MiB: maxrss 58.7 MB against 42.9 MB
+# for {"type":"string"} over the same strings) and the meter counts as
+# allocated, and keeps the string's verdict for the run (about 40 bytes of
+# plain memory a string, so a fan-out of references checks it once):
+# {"items":{"format":"regex"}} over ["a","a",...] (4 bytes a check), the
+# seed format-regex-over-repeated-strings (262 143 bytes, 109.7 MB of
+# peak) 414.5 a unit byte past the slack, 416.1 at 1 MiB (437.4 MB);
+# distinct short strings 284.9; a fan-out of such checks 41.6 at most
+# (fuzz build, memory mode, measured; a build of the code before this
+# round 420 on the seed, every check of a fan-out compiling again). Over
+# the seeds (185) and the shapes of DESIGN 955 at 160 KB to 1 MiB nothing
+# past 416.1 and 1M: 417 and 1M; the total unchecked, as the parsers'
+# rows. Both worst cases are txt::regex's footprint (a regex compiled for
+# every checked string, about 1.6 KB of managed garbage a check; the
+# schema side alone needs 125): the row returns to 125 once txt gives a
+# syntax-only check of a pattern without a managed state.
+# Package 1376 raises the row to 433 (16 a unit byte), and the raise does
+# not bound the harness. Each regex a "format": "regex" check compiles
+# keeps its program in a plain buffer (Program::insts, 16 B an
+# instruction, up to 20 000: 320 KB) inside its managed state until a
+# sweep, and the collector's trigger counts managed pages only, so no
+# collection is due for it: 18 bytes of input ("(?:a{1000}){19}", 19 003
+# instructions) hold 304 KB, and a 67-byte input of two such strings
+# holds 1 243 099 B against this row's 1 077 587 in every run. That is
+# defect L1 of txt::regex (the review of package 1376), fixed by package
+# 1378 (fix-regex-plain-program), which re-derives this row; the 67-byte
+# input is not a seed here, being red until then, and becomes that
+# package's regression seed. What 433 holds is the seed
+# format-regex-over-repeated-strings (pattern "a", 64 B a check), so that a
+# batch is not red on it by chance: 3 200 of its buffers unswept at the
+# peak when it runs alone, 17 199 (1 100 736 B) when it runs as the 184th
+# of its directory's 185 seeds (a trace of every block at the peak,
+# SGCL_FUZZ_MEMORY_TRACE_PEAK), over 417 in every run by 0.3 to 1.5 MB;
+# under 433 in 16 replays of the directory at 24 and 64 workers (its
+# runs 109.7 to 110.9 MB against 114.6 MB).
+# Package 1378 (fix-regex-plain-program, DESIGN 1378) puts a regex's
+# program in managed memory, which this meter counts as allocated until
+# the input ends: a check's regex is now all of it managed, 828 B for "a"
+# and 16 bytes an instruction more (328 428 B for "(?:a{1000}){19}", 19 003
+# instructions; Debug, measured), and propertyNames' format regex keeps a
+# name's verdict by its member for the run, as a string value's is kept by
+# its node (before, a fan-out compiled the name at every check: the seeds
+# ref-fan-out-of-property-names-16-4, -32-3 and -8-5, 1 to 2 KB, held 16.8
+# to 20.4 MB, 9 900 a unit byte past the slack; now 46 to 92 KB). Two
+# costs remain, each bounded by the input or by the budget. The "a"
+# checks: 1 906 B of managed memory a check of 4 bytes over the harness's
+# two validations, 476 a byte (the seed format-regex-over-repeated-strings,
+# 262 143 bytes, 128.3 MB). The large programs the budget pays for: a
+# compile is charged its program's units after it is made, so a
+# validation compiles at most its budget (16 a unit and 65 536) and one
+# program past it, 17.3 B a unit (328 428 / 19 003): 2 x 17.3 x (65 536 +
+# 20 000) = 2.96 MB of slack and 2 x 17.3 x 16 = 553 a unit byte, and the
+# compiler's plain program of the compile in flight, 0.33 MB, beside it.
+# The 67-byte reviewer's input (regress-format-regex-large-programs) holds
+# 1.64 MB: four programs at the ceiling. The two costs share the budget
+# and the budget's stop ends the walk, so their sum (1 029 a byte) is not
+# reached: measured over 95 shapes of "a" strings with one such string
+# every k (k = 0 to 5 000, 1 KB to 1 MiB; an input past 256 KiB runs under
+# 8 steps a byte), the most is 712.6 a unit byte past 3 MB (64 KB, one
+# every 600: 49.98 MB) and 709.0 (256 KB, one every 700: 189.0 MB); the
+# smallest inputs of programs alone 3.65 MB at 1 021 bytes, all of them
+# the budget's floor. Over the seeds (189), the shapes and the 60 s run
+# of 2026-11-13 nothing past 713 and 3.3M: 760 (6.6 % above the most) and
+# 3.3M (the 3.29 MB of the floor's programs); the total unchecked, as
+# before.
+# Fix round 1 of package 1378 (the review's D1): the row above took 17.3 B
+# a unit from one program at the ceiling, its elements' bytes. A kept block
+# is the engine's size class or whole 64 KB pages (core/detail/maker.h,
+# buffer_classes), up to twice the elements' bytes just past an edge: a
+# program of 2 048 instructions takes a 65 520-byte block for 32 768 bytes
+# of instructions, one of 4 096 two pages for 65 536 (with the regex's
+# state, the pattern and the run, about 32.4 B a unit charged), against
+# 16.4 B a unit at the ceiling (five pages). Derived again from what is
+# allocated: a validation's budget pays at most 16 a unit and 65 536 for
+# programs at 32.4 B a unit, and one program past it (the ceiling's 328 KB
+# at the most); over the harness's two validations 2 x 16 x 32.4 = 1 037 a
+# unit byte when filler text gives the budget (a string's bytes are its
+# units) and the programs take its every unit, and 2 x (65 536 x 32.4 +
+# 328 KB) = 4.92 MB of floor, beside the compiler's plain program of the
+# compile in flight (0.33 MB): 5.0 MiB. Short checks of their own cost 600
+# a byte ("" strings, 3 bytes and about 900 B a check a validation; "a"
+# 476) and give the budget little: a string's value is one unit whatever
+# its two quotes, so under 256 KiB they raise the budget by about 5 a byte
+# and the mix of the two stays under the filler's 1 037; past 256 KiB the
+# harness gives 8 steps a byte of the input whatever it holds, and "" checks
+# with one program every 200 reach 987 a byte past 5 MiB (1 MiB). Measured
+# over 1 692 inputs (the shapes of the sweep at every class and page edge,
+# k = 10 to 1 000 short checks a program, filler or none, 0.2 KB to 1 MiB;
+# the reviewer's 33; the seeds; the 60 s corpus): the most of the bound
+# 1 100 / 5M any input fills is 94.2 % (budget-stop-format-regex-floor-of-
+# programs-at-a-class-edge, 891 bytes, 6.05 MB), and the most a unit byte
+# 991 past 5 MiB (256 KB of filler and programs of 2 048 instructions,
+# 265 MB). The reviewer's 471-byte input (budget-stop-regress-format-regex-
+# programs-past-a-page-edge, twenty programs of 4 100 instructions) holds
+# 4.83 MB, over 760 / 3.3M (3.96 MB) in every run. 1 100 (6 % above the
+# filler's 1 037) and 5M (the floor's 5.0 MiB).
+encoding/json_schema    output  1100   0            5M
+# crypto/jose_jwk (tests/crypto/fuzz/jose_jwk_fuzz.cpp, fix-crypto-api-forms,
+# DESIGN 1001): a parser's unit, but a JWK Set of minimal keys
+# ({"kty":"oct","k":"AA"}, 23 bytes a key with its comma) is read four
+# times over at the harness's peak: encoding::json's document of the whole
+# text (the scanner's oracle), the set, the set's private JSON written and
+# the second set read from it. Measured with memory_replay.sh (the library's
+# jwk_set::parse alone holds about 521 bytes a key in Release, 23 a byte):
+# 4 800 keys (the seed many_oct_keys, 110 410 bytes) 8 749 208 bytes, 69.7 a
+# byte past the slack; 20 000 keys (460 010 bytes) 34 879 192, 73.5 a byte
+# past it, about 1744 bytes a key: 80, the 1 MB constant kept. The seed
+# goes over the parser's 64 and stays under this row.
+crypto/jose_jwk         input   80     0            1M
+# crypto/key_close (tests/crypto/fuzz/key_close_fuzz.cpp, DESIGN 1035): an
+# operation sequence, not a parser: the input picks a kind and at most 64
+# operations over at most 4 slots, so its memory follows no input byte; it
+# is one fixture (a key and what it signed or sealed; for pkcs12 a file of
+# one P-256 key and certificate, for openpgp a key and a message) and the
+# slots' copies and clones. Measured with memory_replay.sh over the corpus
+# of the first 60 s run (1837 inputs): the most 271 307 bytes of peak (an input of 11
+# bytes), 538 606 of total; 512K kept.
+crypto/key_close        input   0      0            512K
+# encoding/toml, encoding/plist (package 1456, DESIGN 1456): a parser's unit,
+# but a level of nesting may be one or two bytes ("[" or "{b = " of toml, the
+# references of a binary property list) and each level is a node in every
+# copy the harness makes (the value, the text written and read back, the
+# conversions, and for plist the binary form and the XML text, whose
+# indentation grows with the square of the depth). The depth limit, 512 in
+# both harnesses (toml's options byte even), bounds the levels, so the excess
+# is a constant: the seeds at the limit, measured on the old code and the new
+# (each over the parser's 64 a byte and the 1 MB on both), toml 1 436 952
+# bytes of peak for 2 055 bytes of arrays and inline tables on the old code,
+# 1 420 696 on the new; plist 2 410 096 for 12 876 bytes of XML dictionaries
+# on the old, 2 474 768 on the new, 2 463 872 for 3 631 bytes of binary ones,
+# 1 667 656 for the 2 607 bytes of binary arrays (managed 1 071 904 on the old,
+# 1 137 440 on the new: one page of the deep slots' type, past the 8 levels
+# the reader holds inline): 2M and 3M of slack.
+encoding/toml           input   64     0            2M
+encoding/plist          input   64     0            3M

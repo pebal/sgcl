@@ -9,8 +9,9 @@
 // oracles), in one call and in pieces; what a seed and a key change and
 // what reset() keeps; maphash's seed of the process, which differs from run
 // to run unless SGCL_HASH_SEED fixes it.
-#include "common.h"
-#include "seeded_vectors.h"
+#include <tests/hash/common.h>
+#include <tests/hash/seeded_vectors.h>
+#include <sgcl/io.h>
 
 #include <cstdlib>
 #include <random>

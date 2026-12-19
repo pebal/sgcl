@@ -3,7 +3,7 @@
 # sgcl::net::pop3::security
 
 ```cpp
-#include "sgcl/net/pop3/types.h"   // or "sgcl/net/pop3.h"
+#include <sgcl/net/pop3/types.h>   // or <sgcl/net/pop3.h>
 
 namespace sgcl::net::pop3 {
     enum class security : uint8_t { automatic, tls, starttls, none };
@@ -22,11 +22,11 @@ How a [client](client/README.md) protects its connection, the [options](client-o
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/imap.h"
-#include "sgcl/net/pop3.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/imap.h>
+#include <sgcl/net/pop3.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

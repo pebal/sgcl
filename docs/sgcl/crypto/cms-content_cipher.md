@@ -3,7 +3,7 @@
 # sgcl::crypto::cms::content_cipher
 
 ```cpp
-#include "sgcl/crypto/cms.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/cms.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::cms {
     enum class content_cipher : uint8_t {
@@ -23,9 +23,9 @@ namespace sgcl::crypto::cms {
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/crypto/smime.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/crypto/smime.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -35,19 +35,21 @@ int main() {
     crypto::x509::certificate_template ct;
     ct.common_name = "Example CA";
     ct.is_ca = true;
-    auto ca = crypto::x509::create_certificate(ct, ca_key);
+    auto ca = crypto::x509::create_certificate(ct, ca_key).value();
     auto key = crypto::p256::private_key::generate();
     crypto::x509::certificate_template lt;
     lt.common_name = "alice";
     lt.email_addresses = {"alice@example.test"};
     lt.ext_key_usages = {crypto::x509::ext_key_usage::email_protection};
-    auto alice = crypto::x509::create_certificate(lt, key.public_key().to_pkix_der(), ca, ca_key);
+    auto alice = crypto::x509::create_certificate(lt, key.public_key().to_pkix_der(), ca,
+                                                  ca_key).value();
     crypto::cms::verify_options trust;
     trust.chain.roots = crypto::x509::certificate_pool();
     trust.chain.roots->add(ca);
     crypto::x509::chain to;
     to.push_back(alice);
-    auto sealed = crypto::cms::encrypt("m", to, {.cipher = crypto::cms::content_cipher::aes256_gcm});
+    auto sealed = crypto::cms::encrypt(string("m").as_span(), to,
+                                       {.cipher = crypto::cms::content_cipher::aes256_gcm});
     println("{}", sealed.size() > 0);
 }
 ```

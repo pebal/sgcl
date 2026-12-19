@@ -31,8 +31,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -40,7 +40,7 @@ int main() {
     async::manual_clock clock;
     clock.install();
     async::rate_limiter lim(10, 1);
-    (void)lim.allow();
+    lim.allow();
     auto a = lim.reserve();
     auto b = lim.reserve();
     println("{}", lim.tokens());

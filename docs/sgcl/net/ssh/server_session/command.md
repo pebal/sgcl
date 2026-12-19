@@ -3,10 +3,13 @@
 # sgcl::net::ssh::server_session::command
 
 ```cpp
-string command() const noexcept;
+string command() const;
 ```
 
-The command the client asked to run (exec), as it sent it: the handler decides what it means (OpenSSH's server would hand it to the user's shell). Empty for a shell or a subsystem.
+The command the session runs (exec): the one the client sent, or the command forced on the user
+([forced_command](forced_command.md)), which runs in place of whatever the client asked, an exec, a shell or a
+subsystem ([original_command](original_command.md) is then the client's). The handler decides what it means
+(OpenSSH's server would hand it to the user's shell). Empty for a shell or a subsystem.
 
 ## Parameters
 
@@ -22,15 +25,15 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/ssh.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/ssh.h>
+#include <sgcl/net.h>
 #include <string>
 
 using namespace sgcl;
@@ -38,8 +41,10 @@ using namespace sgcl;
 int main() {
     net::ssh::server srv;
     srv.host_keys = {net::ssh::private_key::generate()};
-    srv.check_password = [](const string& user, const string& password) { return password == "secret"; };
-    srv.handle([](net::ssh::server_session s) { (void)s.output().write("[" + s.command() + "]"); });
+    srv.check_password = [](const string& user, string_view password) {
+        return password == "secret";
+    };
+    srv.handle([](net::ssh::server_session s) { s.output().write("[" + s.command() + "]"); });
     net::listener l = net::tcp::listen("127.0.0.1:0");
     async::go(srv.async_serve(l));
 

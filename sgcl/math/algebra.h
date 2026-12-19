@@ -5,10 +5,16 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/aliases.h"
-#include "../core/detail/os.h"
-#include "../core/slice.h"
-#include "geometry.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/family.h>
+#include <sgcl/math/family.h>
+#include <sgcl/math/geometry.h>
+#include <sgcl/math/mixin/mat.h>
+#include <sgcl/math/mixin/vec.h>
 
 #include <cmath>
 #include <cstddef>
@@ -37,8 +43,10 @@
 // on NEON (and SSE2, the x86-64 minimum) where that measured faster than
 // the loop the compiler makes of the plain code; SGCL_MATH_PORTABLE leaves
 // the plain code alone, for the test that holds the two against each other.
-namespace sgcl::math {
-    struct vec2 {
+namespace sgcl::inline v1::math {
+    struct vec2 : public mixin::vec<vec2> {
+        using families = sgcl::families<family::vec>;
+
         float x = 0;
         float y = 0;
 
@@ -68,24 +76,6 @@ namespace sgcl::math {
         // the parallelogram they span, positive when v turns left of this
         SGCL_INLINE_HOT constexpr float cross(const vec2& v) const noexcept {
             return x * v.y - y * v.x;
-        }
-
-        SGCL_INLINE_HOT constexpr float length_squared() const noexcept {
-            return dot(*this);
-        }
-
-        SGCL_INLINE_HOT float length() const noexcept {
-            return std::sqrt(length_squared());
-        }
-
-        SGCL_INLINE_HOT float distance(const vec2& v) const noexcept {
-            return vec2(x - v.x, y - v.y).length();
-        }
-
-        // Of length one in the same direction; a zero vector stays zero
-        SGCL_INLINE_HOT vec2 normalized() const noexcept {
-            float l = length();
-            return l > 0 ? vec2(x / l, y / l) : *this;
         }
 
         SGCL_INLINE_HOT friend constexpr vec2 operator+(const vec2& a, const vec2& b) noexcept {
@@ -136,7 +126,9 @@ namespace sgcl::math {
         friend constexpr bool operator==(const vec2&, const vec2&) noexcept = default;
     };
 
-    struct vec3 {
+    struct vec3 : public mixin::vec<vec3> {
+        using families = sgcl::families<family::vec>;
+
         float x = 0;
         float y = 0;
         float z = 0;
@@ -162,23 +154,6 @@ namespace sgcl::math {
         // Perpendicular to both, by the right-hand rule: x × y is z
         SGCL_INLINE_HOT constexpr vec3 cross(const vec3& v) const noexcept {
             return {y * v.z - z * v.y, z * v.x - x * v.z, x * v.y - y * v.x};
-        }
-
-        SGCL_INLINE_HOT constexpr float length_squared() const noexcept {
-            return dot(*this);
-        }
-
-        SGCL_INLINE_HOT float length() const noexcept {
-            return std::sqrt(length_squared());
-        }
-
-        SGCL_INLINE_HOT float distance(const vec3& v) const noexcept {
-            return vec3(x - v.x, y - v.y, z - v.z).length();
-        }
-
-        SGCL_INLINE_HOT vec3 normalized() const noexcept {
-            float l = length();
-            return l > 0 ? vec3(x / l, y / l, z / l) : *this;
         }
 
         SGCL_INLINE_HOT friend constexpr vec3 operator+(const vec3& a, const vec3& b) noexcept {
@@ -228,7 +203,9 @@ namespace sgcl::math {
         friend constexpr bool operator==(const vec3&, const vec3&) noexcept = default;
     };
 
-    struct vec4 {
+    struct vec4 : public mixin::vec<vec4> {
+        using families = sgcl::families<family::vec>;
+
         float x = 0;
         float y = 0;
         float z = 0;
@@ -257,23 +234,6 @@ namespace sgcl::math {
 
         SGCL_INLINE_HOT constexpr float dot(const vec4& v) const noexcept {
             return x * v.x + y * v.y + z * v.z + w * v.w;
-        }
-
-        SGCL_INLINE_HOT constexpr float length_squared() const noexcept {
-            return dot(*this);
-        }
-
-        SGCL_INLINE_HOT float length() const noexcept {
-            return std::sqrt(length_squared());
-        }
-
-        SGCL_INLINE_HOT float distance(const vec4& v) const noexcept {
-            return vec4(x - v.x, y - v.y, z - v.z, w - v.w).length();
-        }
-
-        SGCL_INLINE_HOT vec4 normalized() const noexcept {
-            float l = length();
-            return l > 0 ? vec4(x / l, y / l, z / l, w / l) : *this;
         }
 
         SGCL_INLINE_HOT friend constexpr vec4 operator+(const vec4& a, const vec4& b) noexcept {
@@ -328,7 +288,9 @@ namespace sgcl::math {
     // A 3×3 matrix, column-major: columns[c] is column c, and (row, column)
     // reads one number. The identity by default. As a 2D transform in
     // homogeneous coordinates it is an affine with a last row of 0 0 1.
-    struct mat3 {
+    struct mat3 : public mixin::mat<mat3> {
+        using families = sgcl::families<family::mat>;
+
         vec3 columns[3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
 
         constexpr mat3() noexcept = default;
@@ -340,10 +302,6 @@ namespace sgcl::math {
         // The affine transform: a c e / b d f / 0 0 1
         SGCL_INLINE_HOT constexpr explicit mat3(const affine& t) noexcept
         : columns{{t.a, t.b, 0}, {t.c, t.d, 0}, {t.e, t.f, 1}} {
-        }
-
-        SGCL_INLINE_HOT static constexpr mat3 identity() noexcept {
-            return {};
         }
 
         SGCL_INLINE_HOT constexpr float operator()(int row, int column) const noexcept {
@@ -388,11 +346,6 @@ namespace sgcl::math {
             return rows.transposed();
         }
 
-        // Nine floats, column after column, as a GPU takes them
-        SGCL_INLINE_HOT const float* data() const noexcept {
-            return &columns[0].x;
-        }
-
         friend constexpr bool operator==(const mat3&, const mat3&) noexcept = default;
     };
 
@@ -400,17 +353,15 @@ namespace sgcl::math {
 
     // A 4×4 matrix, column-major, the identity by default: the transforms of
     // 3D space in homogeneous coordinates and the projections
-    struct mat4 {
+    struct mat4 : public mixin::mat<mat4> {
+        using families = sgcl::families<family::mat>;
+
         vec4 columns[4] = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}};
 
         constexpr mat4() noexcept = default;
 
         SGCL_INLINE_HOT constexpr mat4(const vec4& c0, const vec4& c1, const vec4& c2, const vec4& c3) noexcept
         : columns{c0, c1, c2, c3} {
-        }
-
-        SGCL_INLINE_HOT static constexpr mat4 identity() noexcept {
-            return {};
         }
 
         SGCL_INLINE_HOT static constexpr mat4 translation(const vec3& offset) noexcept {
@@ -423,18 +374,18 @@ namespace sgcl::math {
 
         // A turn about the axis (normalized here; a zero axis is the
         // identity), counter-clockwise looking from its tip towards the origin
-        static mat4 rotation(const vec3& axis, float radians) noexcept;
+        SGCL_API static mat4 rotation(const vec3& axis, float radians) noexcept;
 
         // The view of a camera at eye looking at target, up the direction
         // that shows up: right-handed, the camera looking down its -z
-        static mat4 look_at(const vec3& eye, const vec3& target, const vec3& up) noexcept;
+        SGCL_API static mat4 look_at(const vec3& eye, const vec3& target, const vec3& up) noexcept;
 
         // A perspective projection: fov_y the vertical angle of view,
         // aspect the width over the height, z_near and z_far the distances
         // of the planes (above zero); depth 0 at z_near and 1 at z_far. A
         // z_far of infinity is the infinite projection. (Not near and far:
         // windows.h defines both as macros.)
-        static mat4 perspective(float fov_y, float aspect, float z_near, float z_far) noexcept;
+        SGCL_API static mat4 perspective(float fov_y, float aspect, float z_near, float z_far) noexcept;
 
         // A parallel projection of the box onto clip space, depth 0 at
         // -z_near and 1 at -z_far (right-handed, as perspective)
@@ -472,9 +423,9 @@ namespace sgcl::math {
             return (*this * vec4(v, 0)).xyz();
         }
 
-        // Every vector of the slice replaced by the matrix times it: the
+        // Every vector of the span replaced by the matrix times it: the
         // vertices of a mesh at once
-        void apply(const slice<vec4>& vectors) const noexcept;
+        void apply(span<vec4> vectors) const noexcept;
 
         SGCL_INLINE_HOT constexpr mat4 transposed() const noexcept {
             const vec4* c = columns;
@@ -484,16 +435,11 @@ namespace sgcl::math {
                     {c[0].w, c[1].w, c[2].w, c[3].w}};
         }
 
-        float determinant() const noexcept;
+        SGCL_API float determinant() const noexcept;
 
         // The inverse, from the cofactors (Laplace over the 2×2 minors of
         // the top and the bottom two rows); nothing for a determinant of zero
         optional<mat4> inverse() const noexcept;
-
-        // Sixteen floats, column after column, as a GPU takes them
-        SGCL_INLINE_HOT const float* data() const noexcept {
-            return &columns[0].x;
-        }
 
         friend constexpr bool operator==(const mat4&, const mat4&) noexcept = default;
     };
@@ -552,7 +498,7 @@ namespace sgcl::math {
             float32x4_t a1 = vld1q_f32(pm + 4);
             float32x4_t a2 = vld1q_f32(pm + 8);
             float32x4_t a3 = vld1q_f32(pm + 12);
-            auto* p = &v[0].x;
+            auto* p = reinterpret_cast<float*>(v);   // not &v[0].x: v may be null when n is 0
             for (size_t i = 0; i < n; ++i, p += 4) {
                 vst1q_f32(p, column_neon(a0, a1, a2, a3, vld1q_f32(p)));
             }
@@ -587,7 +533,7 @@ namespace sgcl::math {
             __m128 a1 = _mm_loadu_ps(pm + 4);
             __m128 a2 = _mm_loadu_ps(pm + 8);
             __m128 a3 = _mm_loadu_ps(pm + 12);
-            auto* p = &v[0].x;
+            auto* p = reinterpret_cast<float*>(v);   // not &v[0].x: v may be null when n is 0
             for (size_t i = 0; i < n; ++i, p += 4) {
                 _mm_storeu_ps(p, column_sse2(a0, a1, a2, a3, _mm_loadu_ps(p)));
             }
@@ -607,7 +553,7 @@ namespace sgcl::math {
 #endif
     }
 
-    SGCL_INLINE_HOT void mat4::apply(const slice<vec4>& vectors) const noexcept {
+    SGCL_INLINE_HOT void mat4::apply(span<vec4> vectors) const noexcept {
 #if defined(SGCL_MATH_NEON) || defined(SGCL_MATH_SSE2)
         detail::apply_simd(*this, vectors.data(), vectors.size());
 #else
@@ -615,58 +561,15 @@ namespace sgcl::math {
 #endif
     }
 
-    inline mat4 mat4::rotation(const vec3& axis, float radians) noexcept {
-        vec3 n = axis.normalized();
-        if (n.length_squared() == 0) {
-            return {};
-        }
-        float s = std::sin(radians);
-        float c = std::cos(radians);
-        float t = 1 - c;
-        // Rodrigues: c·I + s·[n]× + t·n nᵀ
-        return {{t * n.x * n.x + c, t * n.x * n.y + s * n.z, t * n.x * n.z - s * n.y, 0},
-                {t * n.x * n.y - s * n.z, t * n.y * n.y + c, t * n.y * n.z + s * n.x, 0},
-                {t * n.x * n.z + s * n.y, t * n.y * n.z - s * n.x, t * n.z * n.z + c, 0},
-                {0, 0, 0, 1}};
-    }
 
-    inline mat4 mat4::look_at(const vec3& eye, const vec3& target, const vec3& up) noexcept {
-        vec3 f = (target - eye).normalized();   // forward, the camera's -z
-        vec3 s = f.cross(up).normalized();      // right, its x
-        vec3 u = s.cross(f);                    // its y
-        return {{s.x, u.x, -f.x, 0}, {s.y, u.y, -f.y, 0}, {s.z, u.z, -f.z, 0}, {-s.dot(eye), -u.dot(eye), f.dot(eye), 1}};
-    }
 
-    inline mat4 mat4::perspective(float fov_y, float aspect, float z_near, float z_far) noexcept {
-        float y = 1 / std::tan(fov_y / 2);
-        float x = y / aspect;
-        // z_clip / w_clip from 0 at -z_near to 1 at -z_far, w_clip = -z_eye
-        float a = std::isinf(z_far) ? -1 : z_far / (z_near - z_far);
-        float b = std::isinf(z_far) ? -z_near : z_near * z_far / (z_near - z_far);
-        return {{x, 0, 0, 0}, {0, y, 0, 0}, {0, 0, a, -1}, {0, 0, b, 0}};
-    }
+
+
+
 
     // The 2×2 minors of the top two rows (s) and of the bottom two (c),
     // their products summed: Laplace's expansion over the two pairs of rows
-    inline float mat4::determinant() const noexcept {
-        const mat4& m = *this;
-        auto e = [&](int r, int c) {
-            return double(m(r, c));
-        };
-        double s0 = e(0, 0) * e(1, 1) - e(1, 0) * e(0, 1);
-        double s1 = e(0, 0) * e(1, 2) - e(1, 0) * e(0, 2);
-        double s2 = e(0, 0) * e(1, 3) - e(1, 0) * e(0, 3);
-        double s3 = e(0, 1) * e(1, 2) - e(1, 1) * e(0, 2);
-        double s4 = e(0, 1) * e(1, 3) - e(1, 1) * e(0, 3);
-        double s5 = e(0, 2) * e(1, 3) - e(1, 2) * e(0, 3);
-        double c5 = e(2, 2) * e(3, 3) - e(3, 2) * e(2, 3);
-        double c4 = e(2, 1) * e(3, 3) - e(3, 1) * e(2, 3);
-        double c3 = e(2, 1) * e(3, 2) - e(3, 1) * e(2, 2);
-        double c2 = e(2, 0) * e(3, 3) - e(3, 0) * e(2, 3);
-        double c1 = e(2, 0) * e(3, 2) - e(3, 0) * e(2, 2);
-        double c0 = e(2, 0) * e(3, 1) - e(3, 0) * e(2, 1);
-        return float(s0 * c5 - s1 * c4 + s2 * c3 + s3 * c2 - s4 * c1 + s5 * c0);
-    }
+
 
     inline optional<mat4> mat4::inverse() const noexcept {
         const mat4& m = *this;
@@ -828,3 +731,41 @@ namespace sgcl::math {
         friend constexpr bool operator==(const quaternion&, const quaternion&) noexcept = default;
     };
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+#include <cstddef>
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Winvalid-offsetof"
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::math::vec2) == 8);
+    static_assert(alignof(sgcl::math::vec2) == 4);
+    static_assert(offsetof(sgcl::math::vec2, x) == 0);
+    static_assert(offsetof(sgcl::math::vec2, y) == 4);
+    static_assert(sizeof(sgcl::math::vec3) == 12);
+    static_assert(alignof(sgcl::math::vec3) == 4);
+    static_assert(offsetof(sgcl::math::vec3, x) == 0);
+    static_assert(offsetof(sgcl::math::vec3, y) == 4);
+    static_assert(offsetof(sgcl::math::vec3, z) == 8);
+    static_assert(sizeof(sgcl::math::vec4) == 16);
+    static_assert(alignof(sgcl::math::vec4) == 4);
+    static_assert(offsetof(sgcl::math::vec4, x) == 0);
+    static_assert(offsetof(sgcl::math::vec4, y) == 4);
+    static_assert(offsetof(sgcl::math::vec4, z) == 8);
+    static_assert(offsetof(sgcl::math::vec4, w) == 12);
+    static_assert(sizeof(sgcl::math::mat3) == 36);
+    static_assert(alignof(sgcl::math::mat3) == 4);
+    static_assert(offsetof(sgcl::math::mat3, columns) == 0);
+    static_assert(sizeof(sgcl::math::mat4) == 64);
+    static_assert(alignof(sgcl::math::mat4) == 4);
+    static_assert(offsetof(sgcl::math::mat4, columns) == 0);
+    static_assert(sizeof(sgcl::math::quaternion) == 16);
+    static_assert(alignof(sgcl::math::quaternion) == 4);
+    static_assert(offsetof(sgcl::math::quaternion, x) == 0);
+    static_assert(offsetof(sgcl::math::quaternion, y) == 4);
+    static_assert(offsetof(sgcl::math::quaternion, z) == 8);
+    static_assert(offsetof(sgcl::math::quaternion, w) == 12);
+}
+#pragma GCC diagnostic pop
+#endif
+// ABI layout end

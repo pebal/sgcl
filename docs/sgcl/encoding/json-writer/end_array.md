@@ -3,7 +3,7 @@
 # sgcl::encoding::json::writer::end_array
 
 ```cpp
-writer& end_array() noexcept;
+const writer& end_array() const;
 ```
 
 Closes the array open: `]`. At the top level the array is followed by a line ending. With no array open — at the
@@ -23,13 +23,13 @@ Amortized constant: the bracket, and the line ending and the indent of a laid-ou
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

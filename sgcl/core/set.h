@@ -5,10 +5,19 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "detail/hash_table.h"
-#include "mixin/mixin.h"
+#include <sgcl/core/detail/from_range.h>
+#include <sgcl/core/detail/hash_table.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/mixin/mixin.h>
 
-namespace sgcl {
+#include <cstddef>
+#include <functional>
+#include <initializer_list>
+#include <iterator>
+#include <ranges>
+
+namespace sgcl::inline v1 {
     // std::unordered_set over managed nodes (detail/hash_table.h). The set
     // and its node handles hold tracked pointers: they live on a stack or
     // inside a managed object, never in unmanaged memory. An iterator is
@@ -18,7 +27,7 @@ namespace sgcl {
     template<class Key, class Hash = std::hash<Key>, class KeyEqual = std::equal_to<Key>>
     class set
     : public detail::HashTable<detail::HashSetTraits<Key, Hash, KeyEqual, true>>
-    , public mixin::enumerable<set<Key, Hash, KeyEqual>> {
+    , public mixin::container_ops<set<Key, Hash, KeyEqual>, Key> {
         using Base = detail::HashTable<detail::HashSetTraits<Key, Hash, KeyEqual, true>>;
 
         static_assert(detail::nothrow_function_object<Hash, const Key&>, "sgcl::set: Hash must be noexcept");
@@ -27,13 +36,14 @@ namespace sgcl {
     public:
         using key_type = Key;
         using value_type = typename Base::value_type;
+        using families = sgcl::families<family::enumerable<value_type>>;
         using size_type = typename Base::size_type;
 
         using typename Base::insert_return_type;
 
         using Base::Base;
 
-        // By the key, the container's own, in place of mixin::enumerable's walk
+        // By the key, the container's own, in place of mixin::container_ops's walk
         using Base::contains;
 
         SGCL_INLINE_HOT set& operator=(std::initializer_list<value_type> ilist) {
@@ -54,11 +64,9 @@ namespace sgcl {
         friend size_t erase_if(set<K, H, E>& c, Pred pred);
     };
 
-    template<std::input_iterator InputIt,
-             class Hash = std::hash<typename std::iterator_traits<InputIt>::value_type>,
-             class KeyEqual = std::equal_to<typename std::iterator_traits<InputIt>::value_type>>
-    set(InputIt, InputIt, size_t = 0, Hash = Hash(), KeyEqual = KeyEqual())
-        -> set<typename std::iterator_traits<InputIt>::value_type, Hash, KeyEqual>;
+    template<std::input_iterator InputIt, class Hash = std::hash<typename std::iterator_traits<InputIt>::value_type>, class KeyEqual = std::equal_to<typename std::iterator_traits<InputIt>::value_type>> set(InputIt, InputIt, size_t = 0, Hash = Hash(), KeyEqual = KeyEqual()) -> set<typename std::iterator_traits<InputIt>::value_type, Hash, KeyEqual>;
+
+    template<std::ranges::input_range R, class Hash = std::hash<std::ranges::range_value_t<R>>, class KeyEqual = std::equal_to<std::ranges::range_value_t<R>>> set(from_range_t, R&&, size_t = 0, Hash = Hash(), KeyEqual = KeyEqual()) -> set<std::ranges::range_value_t<R>, Hash, KeyEqual>;
 
     template<class Key, class Hash = std::hash<Key>, class KeyEqual = std::equal_to<Key>>
     set(std::initializer_list<Key>, size_t = 0, Hash = Hash(), KeyEqual = KeyEqual())
@@ -73,3 +81,12 @@ namespace sgcl {
 namespace std {
     using sgcl::erase_if;
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::set<int>) == 56);
+    static_assert(alignof(sgcl::set<int>) == 8);
+}
+#endif
+// ABI layout end

@@ -3,8 +3,8 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-#include "tests/types.h"
-#include "tests/concurrent/together.h"
+#include <tests/types.h>
+#include <tests/concurrent/together.h>
 
 #include <algorithm>
 #include <atomic>
@@ -445,5 +445,144 @@ TEST(ConcurrentQueue_Test, ClearWhileOthersWait) {
         t.join();
     }
     EXPECT_EQ(sum.load(), 10);
+    EXPECT_TRUE(q.empty());
+}
+
+// remove_if, the library's own (the async module's lists of waiters sweep
+// their dead entries with it): the matching elements taken out wherever
+// they stand, the others left in their order, the taken nodes unlinked
+TEST(ConcurrentQueue_Test, RemoveIfTakesFromAnywhereAndKeepsTheOrder) {
+    using sgcl::concurrent::detail::QueueAccess;
+    sgcl::concurrent::queue<int> q;
+    auto none = QueueAccess::remove_if(q, [](const int&) noexcept { return true; });   // empty
+    EXPECT_EQ(none.first, 0u);
+    EXPECT_EQ(none.second, 0u);
+    for (int i : range(100)) {
+        q.push(i);
+    }
+    auto [removed, kept] = QueueAccess::remove_if(q, [](const int& v) noexcept { return v % 2 == 0; });
+    EXPECT_EQ(removed, 50u);
+    EXPECT_EQ(kept, 50u);
+    EXPECT_EQ(q.size(), 50u);
+    EXPECT_EQ(QueueAccess::linked_nodes(q), 50u);   // the taken ones unlinked, the head past the first
+    for (int i : range(50)) {
+        auto v = q.try_pop();
+        ASSERT_TRUE(v);
+        EXPECT_EQ(*v, 2 * i + 1);
+    }
+    EXPECT_TRUE(q.empty());
+    q.push(7);   // usable after: the last node stayed linked
+    EXPECT_EQ(*q.try_pop(), 7);
+}
+
+// A live head that never leaves and the dead behind it, the case a sweep is
+// for (a waiter for a stop at the head of a stop channel's list): the nodes
+// between the two live ones unlinked, nothing left but them
+TEST(ConcurrentQueue_Test, RemoveIfBehindALiveHead) {
+    using sgcl::concurrent::detail::QueueAccess;
+    sgcl::concurrent::queue<int> q;
+    for (int i : range(1000)) {
+        q.push(i);
+    }
+    auto [removed, kept] = QueueAccess::remove_if(q, [](const int& v) noexcept { return v != 0 && v != 999; });
+    EXPECT_EQ(removed, 998u);
+    EXPECT_EQ(kept, 2u);
+    EXPECT_EQ(QueueAccess::linked_nodes(q), 2u);
+    EXPECT_EQ(q.size(), 2u);
+    auto again = QueueAccess::remove_if(q, [](const int&) noexcept { return false; });
+    EXPECT_EQ(again.first, 0u);
+    EXPECT_EQ(again.second, 2u);
+    EXPECT_EQ(*q.try_pop(), 0);
+    EXPECT_EQ(*q.try_pop(), 999);
+    EXPECT_FALSE(q.try_pop());
+    // the last node taken by the sweep: it stays linked, a push links after it
+    q.push(5);
+    auto last = QueueAccess::remove_if(q, [](const int&) noexcept { return true; });
+    EXPECT_EQ(last.first, 1u);
+    EXPECT_TRUE(q.empty());
+    EXPECT_LE(QueueAccess::linked_nodes(q), 1u);
+    q.push(6);
+    EXPECT_EQ(*q.try_pop(), 6);
+}
+
+// Sweeps at the same time as pushes and pops on every side: every element
+// either popped or removed, exactly once; what a consumer pops of one
+// producer comes in that producer's order; the removed are only the ones
+// the predicate names
+TEST(ConcurrentQueue_Test, RemoveIfAmongPushersAndPoppers) {
+    using sgcl::concurrent::detail::QueueAccess;
+    const int producers = 3;
+    const int consumers = 3;
+    const int n = 20000;
+    sgcl::concurrent::queue<int> q;
+    std::atomic<int> producing = producers;
+    std::atomic<long> removed = 0;
+    std::vector<std::vector<int>> popped(consumers);
+    std::atomic<bool> order_broken = false;
+    std::vector<std::thread> ts;
+    for (int p : range(producers)) {
+        ts.emplace_back([&, p] {
+            for (int i : range(n)) {
+                q.push(p * n + i);
+            }
+            --producing;
+        });
+    }
+    for (int c : range(consumers)) {
+        ts.emplace_back([&, c] {
+            std::vector<int> last(producers, -1);
+            for (;;) {
+                auto v = q.try_pop();
+                if (!v) {
+                    if (producing.load() == 0 && q.empty()) {
+                        break;
+                    }
+                    std::this_thread::yield();
+                    continue;
+                }
+                int p = *v / n;
+                if (*v <= last[p]) {
+                    order_broken = true;
+                }
+                last[p] = *v;
+                popped[c].push_back(*v);
+            }
+        });
+    }
+    ts.emplace_back([&] {
+        while (producing.load() != 0) {
+            auto [r, k] = QueueAccess::remove_if(q, [](const int& v) noexcept { return v % 3 == 0; });
+            (void)k;
+            removed += long(r);
+        }
+    });
+    for (auto& t : ts) {
+        t.join();
+    }
+    removed += long(QueueAccess::remove_if(q, [](const int& v) noexcept { return v % 3 == 0; }).first);
+    while (auto v = q.try_pop()) {
+        popped[0].push_back(*v);
+    }
+    EXPECT_FALSE(order_broken.load());
+    std::vector<int> seen(size_t(producers) * n, 0);
+    long divisible_popped = 0;
+    for (auto& list : popped) {
+        for (int v : list) {
+            ++seen[size_t(v)];
+            if (v % 3 == 0) {
+                ++divisible_popped;
+            }
+        }
+    }
+    long divisible = 0;
+    for (int v : range(producers * n)) {
+        if (v % 3 == 0) {
+            ++divisible;
+            EXPECT_LE(seen[size_t(v)], 1) << v;   // popped at most once; or removed
+        } else {
+            EXPECT_EQ(seen[size_t(v)], 1) << v;   // never removed, popped once
+        }
+    }
+    EXPECT_EQ(divisible_popped + removed.load(), divisible);
     EXPECT_TRUE(q.empty());
 }

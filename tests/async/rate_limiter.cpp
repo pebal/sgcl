@@ -15,7 +15,8 @@
 // bases), copies and equality; on threads, many takers at once giving out
 // exactly the burst, waits in many tasks served in order, a change of the
 // limit under load.
-#include "tests/types.h"
+#include <tests/types.h>
+#include <tests/common/eventually.h>
 
 #include <atomic>
 #include <chrono>
@@ -246,10 +247,13 @@ TEST(RateLimiter_Test, WaitInATaskAndOnAThread) {
         EXPECT_TRUE(mine.acquire().wait());
         done = true;
     });
-    for (int i = 0; i < 1000 && !done; ++i) {
+    // the clock moved until the thread is through, with a hang net (a
+    // thousand moves before: a thread that began its wait after most of
+    // them waited for good, and the join with it)
+    (void)test_wait::eventually([&] {
         c.clock.advance(1ms);
-        std::this_thread::sleep_for(100us);
-    }
+        return done.load();
+    });
     w.join();
     EXPECT_TRUE(done);
 }

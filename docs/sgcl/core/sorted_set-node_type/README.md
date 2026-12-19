@@ -3,7 +3,7 @@
 # sgcl::sorted_set\<Key, Compare\>::node_type
 
 ```cpp
-#include "sgcl/core/sorted_set.h"   // or "sgcl/core.h"
+#include <sgcl/core/sorted_set.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     template<class Key, class Compare = std::less<Key>>
@@ -14,7 +14,7 @@ namespace sgcl {
 }
 ```
 
-**Requires [rooted](../rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../box/README.md) outside a stack or a managed object.**
 
 `sgcl::sorted_set<Key, Compare>::node_type` is the node handle of the set, what `std::set::node_type` is: the owner
 of one node taken out of a tree by [extract](../sorted_set/extract.md), with its element in it. Through the handle the
@@ -29,9 +29,10 @@ The type depends on `Key` alone: it is the `node_type` of every `sorted_set<Key,
 
 - A handle moves and does not copy: one node, one owner. A handle moved from is empty.
 - The element is destroyed by the handle's destructor, or by an assignment over the handle, unless the node went
-  back into a set first. A handle dying in a sweep, inside a managed object nobody refers to any more, leaves the
-  element to the same sweep, which destroys it with the node.
-- The node itself, its memory, is the collector's in every case.
+  back into a set first, wherever the handle dies: a handle dying in a sweep, inside a managed object nobody refers
+  to any more, destroys it there, on a collector thread.
+- The node itself, its memory, is the collector's in every case: it has no destructor, and the collector frees it
+  later and runs nothing on it.
 
 ## Member types
 
@@ -54,8 +55,8 @@ The type depends on `Key` alone: it is the `node_type` of every `sorted_set<Key,
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <functional>
 #include <type_traits>
 

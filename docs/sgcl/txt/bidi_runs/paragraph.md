@@ -29,13 +29,13 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 
 int main() {
-    for (auto s : {"Nazwa: שלום", "שלום: Nazwa"}) {
+    for (string s : {"Nazwa: שלום", "שלום: Nazwa"}) {
         txt::bidi_runs pieces(s);
         println("{}", pieces.paragraph() == txt::direction::right_to_left);
     }

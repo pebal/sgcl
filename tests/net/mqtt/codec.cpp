@@ -8,14 +8,18 @@
 // the bytes of packets the specification shows, what is malformed (the
 // reserved flags, a fifth length byte, UTF-8, properties out of place or
 // repeated), and the topics: names, filters and §4.7's matching examples.
-#include "helpers.h"
+#include <tests/net/mqtt/helpers.h>
+#include <src/net/mqtt/detail/messages.h>
+#include <src/net/mqtt/detail/codec.h>
 
 using namespace mqtt_test;
 namespace d = sgcl::net::mqtt::detail;
 
 namespace {
-    d::MqttPacket roundtrip(const d::MqttPacket& p, uint8_t level) {
-        std::string bytes = d::mqtt_encode(p, level);
+    // The packet encoded and decoded back; `bytes` keeps what was encoded,
+    // which the decoded packet's payload views
+    d::MqttPacket roundtrip(const d::MqttPacket& p, uint8_t level, std::string& bytes) {
+        bytes = d::mqtt_encode(p, level);
         size_t header = 0, total = 0;
         EXPECT_EQ(d::mqtt_frame(bytes, header, total), 1);
         EXPECT_EQ(total, bytes.size());
@@ -23,6 +27,11 @@ namespace {
         uint8_t reason = 0;
         EXPECT_TRUE(d::mqtt_decode(uint8_t(bytes[0]), std::string_view(bytes).substr(header), level, out, reason)) << int(p.type) << " " << int(reason);
         return out;
+    }
+
+    d::MqttPacket roundtrip(const d::MqttPacket& p, uint8_t level) {
+        static thread_local std::string bytes;   // the last packet's: none of these callers reads a payload
+        return roundtrip(p, level, bytes);
     }
 
     std::string hex(std::string_view s) {
@@ -116,7 +125,7 @@ TEST(MqttCodec, EveryPacketBothVersions) {
         c.has_user = true;
         c.user = "u";
         c.has_password = true;
-        c.password = std::string("p\0w", 3);
+        c.password = crypto::secret_text(std::string_view("p\0w", 3));
         if (level == 5) {
             c.props.session_expiry = 300;
             c.props.receive_maximum = 10;
@@ -133,7 +142,7 @@ TEST(MqttCodec, EveryPacketBothVersions) {
         EXPECT_EQ(rc.will_qos, 1);
         EXPECT_TRUE(rc.will_retain);
         EXPECT_EQ(rc.will_topic, "last/will");
-        EXPECT_EQ(rc.password, std::string("p\0w", 3));
+        EXPECT_TRUE(rc.password.equals(std::string_view("p\0w", 3)));
         if (level == 5) {
             EXPECT_EQ(*rc.props.session_expiry, 300u);
             EXPECT_EQ(*rc.will_props.will_delay, 7u);
@@ -159,18 +168,20 @@ TEST(MqttCodec, EveryPacketBothVersions) {
         p.retain = true;
         p.id = 65535;
         p.topic = "a/b/c";
-        p.payload = std::string(300, 'x');
+        const std::string payload(300, 'x');   // the packet's payload views it
+        p.payload = payload;
         if (level == 5) {
             p.props.message_expiry = 60;
             p.props.subscription_ids = {1, 268435455};
             p.props.correlation_data = std::string("\0\1", 2);
             p.props.has_correlation_data = true;
         }
-        auto rp = roundtrip(p, level);
+        std::string encoded;
+        auto rp = roundtrip(p, level, encoded);
         EXPECT_EQ(rp.qos, 2);
         EXPECT_TRUE(rp.dup && rp.retain);
         EXPECT_EQ(rp.id, 65535);
-        EXPECT_EQ(rp.payload.size(), 300u);
+        EXPECT_EQ(rp.payload, payload);
         if (level == 5) {
             EXPECT_EQ(rp.props.subscription_ids.size(), 2u);
             EXPECT_EQ(rp.props.correlation_data, std::string("\0\1", 2));

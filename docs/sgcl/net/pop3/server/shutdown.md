@@ -3,13 +3,17 @@
 # sgcl::net::pop3::server::shutdown, async_shutdown
 
 ```cpp
-void shutdown() const;
-async::task<> async_shutdown() const noexcept;
+void shutdown() const;                            // (1), from net::mixin::server
+async::task<> async_shutdown() const noexcept;    // (2)
 ```
 
 Gracefully: the listeners closed, each session waiting for a command told `-ERR [SYS/TEMP]` and closed, the others after the command they are in; returns when all have ended. A session ended so removes nothing.
 
+A connection accepted but not yet started when `shutdown` begins is closed without a greeting (no `+OK`).
+
 `shutdown` waits on the calling thread; a task awaits `async_shutdown`.
+
+(1) comes from [net::mixin::server](../../mixin/server/shutdown.md), the form for a thread: (2) waited for.
 
 ## Parameters
 
@@ -31,11 +35,11 @@ Linear in the connections.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/imap.h"
-#include "sgcl/net/pop3.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/imap.h>
+#include <sgcl/net/pop3.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

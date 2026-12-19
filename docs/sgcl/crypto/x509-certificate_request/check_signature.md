@@ -8,7 +8,7 @@
 
 Checks that the request is signed by the private key of its own public key, Go's `CheckSignature`: the proof that
 whoever asks for the certificate holds the key. The algorithms of a certificate's signatures are verified (RSA PKCS #1
-v1.5 and PSS, ECDSA on P-256, P-384 and P-521, Ed25519; over SHA-256, SHA-384 and SHA-512), MD5 and SHA-1 never.
+v1.5 and PSS, ECDSA on P-256, P-384 and P-521, Ed25519, Ed448; over SHA-256, SHA-384 and SHA-512), MD5 and SHA-1 never.
 
 ## Parameters
 
@@ -30,8 +30,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -44,7 +44,7 @@ crypto::x509::certificate_request request() {
     t.ip_addresses = {{.bytes = {byte(192), byte(0), byte(2), byte(1)}, .size = 4}};
     t.email_addresses = {"admin@example.com"};
     t.uris = {"https://example.com/"};
-    return crypto::x509::create_certificate_request(t, key);
+    return crypto::x509::create_certificate_request(t, key).value();
 }
 
 int main() {

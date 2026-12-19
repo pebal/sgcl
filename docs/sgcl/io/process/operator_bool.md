@@ -27,16 +27,16 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     io::command cmd("true");
     println("{}", bool(cmd.process));
-    (void)cmd.start();
+    cmd.start();
     println("{}", bool(cmd.process));
-    (void)cmd.wait();
+    cmd.wait();
 }
 ```
 

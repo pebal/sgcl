@@ -10,7 +10,7 @@ The token of the request, for its page: a hidden field named as the options' `fi
 reads into the `X-CSRF-Token` field. With synchronizer tokens it is the session's, made and kept in it the first time
 (the session then saved, its cookie set); with double-submit tokens it is the request's cookie's, or a new one, whose
 cookie is set when the head has not gone. 256 random bits, base64url (and a signature after a dot, for double-submit).
-`""` without tokens, or for a request no csrf middleware ran for.
+`""` without tokens, for a request no csrf middleware ran for, and after [close](close.md), with no cookie set.
 
 ## Parameters
 
@@ -33,8 +33,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 

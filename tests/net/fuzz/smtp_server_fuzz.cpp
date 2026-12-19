@@ -14,10 +14,17 @@
 //   - the input fed whole and fed in pieces gives the same replies and the
 //     same messages (the machine keeps nothing of how the bytes came);
 //   - a message's data never passes the limit; STARTTLS leaves nothing of
-//     the clear text buffered.
+//     the clear text buffered;
+//   - net's constant-time helper (decode_base64_secret) decodes each line
+//     of the input and each line's last word as encoding's codec does, the
+//     same verdict and bytes (DESIGN 1582): the helper is called on them
+//     directly, beside the server; what the server makes of a line is not
+//     compared with the codec here.
 // Built with libFuzzer (tests/fuzz/run.sh tests/net/fuzz/smtp_server_fuzz.cpp)
 // or replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/net/smtp.h"
+#include <sgcl/net/smtp.h>
+#include <src/net/smtp/detail/machine.h>
+#include <tests/net/fuzz/secret_text_same.h>
 
 #include <cstdint>
 #include <string>
@@ -61,7 +68,7 @@ namespace {
         if (mode & 1) {
             m.cfg.auth_offered = true;
             m.cfg.allow_insecure_auth = true;
-            m.cfg.auth = [](const string& u, const string& p) { return u == "alice" && p == "secret"; };
+            m.cfg.auth = [](const string& u, string_view p) { return u == "alice" && p == "secret"; };
         }
         if (mode & 2) {
             m.cfg.tls_offered = true;
@@ -75,7 +82,7 @@ namespace {
         }
         if (mode & 8) {
             m.cfg.on_recipient = [](const smtp::envelope&, const string& to) {
-                return to.view().starts_with("bad") ? smtp::reply{550, string("5.1.1"), string("no\nsuch")} : smtp::reply();
+                return to.as_string_view().starts_with("bad") ? smtp::reply{550, string("5.1.1"), string("no\nsuch")} : smtp::reply();
             };
         }
         m.greet();
@@ -86,9 +93,12 @@ namespace {
             for (;;) {
                 auto s = m.step();
                 if (s == sd::MachineStep::message) {
-                    check(!(mode & 4) || m.data().size() <= 64);
-                    log += "[msg " + std::to_string(m.data().size()) + " " + std::string(m.env.from.view()) + "]";
-                    m.message_done(m.data().size() % 3 == 0 ? smtp::reply{554, string("5.6.0"), string("no")} : smtp::reply());
+                    const size_t n = m.data_size();
+                    check(!(mode & 4) || n <= 64);
+                    const string data = m.take_data();   // the message whole, as the server hands it over
+                    check(data.size() == n && m.data_capacity() == 0);
+                    log += "[msg " + std::to_string(n) + " " + std::string(m.env.from.as_string_view()) + "]";
+                    m.message_done(n % 3 == 0 ? smtp::reply{554, string("5.6.0"), string("no")} : smtp::reply());
                     continue;
                 }
                 if (s == sd::MachineStep::starttls) {
@@ -105,7 +115,7 @@ namespace {
             }
         }
         replies_well_formed(m.out);
-        return m.out + "#" + log;
+        return std::string(m.out.data(), m.out.size()) + "#" + log;   // the replies, a counted string (DESIGN 1429)
     }
 }
 
@@ -116,6 +126,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     const uint8_t mode = data[0];
     const size_t piece = size_t(data[1] % 64) + 1;
     std::string_view in(reinterpret_cast<const char*>(data + 2), size - 2);
+    sgcl_fuzz_secret_text::base64_lines(in);
     auto whole = run(in, mode, in.size() ? in.size() : 1);
     auto pieces = run(in, mode, piece);
     // STARTTLS drops what was buffered after it: in pieces, less may have

@@ -3,11 +3,15 @@
 # sgcl::encoding::xml::token::is_end
 
 ```cpp
-bool is_end(const string& name) const noexcept;
+bool is_end(string_view name) const noexcept;                     // (1)
+bool is_end(std::same_as<std::nullptr_t> auto) const = delete;    // (2)
 ```
 
 Checks whether the token is the end of an element of this name, matched as written or by namespace and local
 name, `{namespace}local`. `<a/>` gives an end as well as a start.
+
+2. Deleted: `nullptr` does not compile, which would otherwise reach the key's view: the keys are text, and a null
+   pointer is none.
 
 ## Parameters
 
@@ -30,8 +34,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

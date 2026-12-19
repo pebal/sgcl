@@ -32,8 +32,8 @@ Linear in the pixels of the image.
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -50,7 +50,7 @@ Output:
 
 ```text
 132x132
-PNG: 527 bytes
+PNG: 481 bytes
 ```
 
 ## See also

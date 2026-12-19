@@ -3,14 +3,14 @@
 # sgcl::math::big_float
 
 ```cpp
-#include "sgcl/math/big_float.h"   // or "sgcl/math.h"
+#include <sgcl/math/big_float.h>   // or <sgcl/math.h>
 
 namespace sgcl::math {
     class big_float;
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::math::big_float` is a binary floating-point number of any precision: a sign, a mantissa of at most
 `precision` bits, a binary exponent, and every result rounded to the precision in one of the modes of
@@ -117,8 +117,8 @@ object.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 using namespace sgcl;
 

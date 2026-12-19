@@ -11,9 +11,11 @@
 // rectangles, pixels turning transparent, frames that do not change, every
 // pixel format, delays and loop counts, every frame as the oracles compose
 // it. The refusals (sides, colors, frames), a failing stream, the stream's
-// bytes the vector's, save to .gif.
-#include "oracle.h"
+// bytes the vector's, save to .gif; an animation cut after a frame, as the
+// module, giflib, Go and ffmpeg read it.
+#include <tests/codec/oracle.h>
 
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -135,7 +137,7 @@ namespace {
         }
         for (;;) {
             auto n = f->next();
-            EXPECT_TRUE(n.has_value()) << n.error().message().view();
+            EXPECT_TRUE(n.has_value()) << n.error().message().as_string_view();
             if (!n || !*n) {
                 break;
             }
@@ -149,10 +151,12 @@ namespace {
 
     // A stream that fails after `room` bytes
     struct failing {
+        using families = sgcl::families<io::family::writer>;
+
         size_t room;
         size_t taken = 0;
 
-        expected<size_t, io::error> write(const slice<const std::byte>& b) {
+        expected<size_t, io::error> write(span<const std::byte> b) {
             if (taken + b.size() > room) {
                 return unexpected(io::error(std::make_error_code(std::errc::no_space_on_device), "write", "test"));
             }
@@ -162,9 +166,11 @@ namespace {
     };
 
     struct collect {
+        using families = sgcl::families<io::family::writer>;
+
         vector<byte>* out;
 
-        expected<size_t, io::error> write(const slice<const std::byte>& b) {
+        expected<size_t, io::error> write(span<const std::byte> b) {
             out->insert(out->end(), b.begin(), b.end());
             return b.size();
         }
@@ -181,7 +187,7 @@ TEST(CodecGifEncode_Tests, FewColorsComeBackExactly) {
             auto file = codec::gif::encode(im);
             ASSERT_TRUE(file.has_value());
             auto back = codec::gif::decode(*file);
-            ASSERT_TRUE(back.has_value()) << back.error().message().view();
+            ASSERT_TRUE(back.has_value()) << back.error().message().as_string_view();
             EXPECT_EQ(back->format(), pixel_format::rgba8);
             EXPECT_EQ(pixels_of(*back), shown(im)) << colors << " colors, transparent " << transparent;
         }
@@ -250,14 +256,16 @@ TEST(CodecGifEncode_Tests, PhotoQuantizedClose) {
 }
 
 TEST(CodecGifEncode_Tests, PhotoAtLeastAsCloseAsFfmpeg) {
-    // libjpeg-turbo's testorig (the seed): without dithering, at least the
-    // PSNR of ffmpeg's palettegen and paletteuse (median cut, dither=none):
-    // 35.70, 31.39 and 26.16 dB at 256, 64 and 16 colors
-    std::ifstream in((repository_root() / "tests/codec/fuzz/seeds/jpeg_decode/testorig.jpg").string(), std::ios::binary);
+    // the tests' photo (the seed, tools/test_photo.py): without dithering,
+    // at least the PSNR of ffmpeg 8.0.1's palettegen and paletteuse (median
+    // cut; palettegen=max_colors=N:reserve_transparent=0, paletteuse=
+    // dither=none, over djpeg -dct int's pixels, the module's): 36.93, 31.96
+    // and 26.09 dB at 256, 64 and 16 colors
+    std::ifstream in((repository_root() / "tests/codec/fuzz/seeds/jpeg_decode/photo.jpg").string(), std::ios::binary);
     std::string bytes((std::istreambuf_iterator<char>(in)), {});
     ASSERT_FALSE(bytes.empty());
     codec::image im = codec::decode(codec_test::bytes(bytes));
-    for (auto [colors, floor] : {std::pair{256, 35.70}, std::pair{64, 31.39}, std::pair{16, 25.9}}) {
+    for (auto [colors, floor] : {std::pair{256, 36.93}, std::pair{64, 31.96}, std::pair{16, 26.09}}) {
         codec::image back = codec::gif::decode(*codec::gif::encode(im, {.colors = colors, .dither = false}));
         EXPECT_GE(psnr(im, back), floor) << colors;
     }
@@ -334,7 +342,7 @@ TEST(CodecGifEncode_Tests, AnimationFrameByFrame) {
         }
     }
     // the frames after the first are smaller than the first
-    auto one = codec::gif::encode(slice<const codec::frame>(frames.data(), 1));
+    auto one = codec::gif::encode(span<const codec::frame>(frames.data(), 1));
     auto all = codec::gif::encode(frames);
     EXPECT_LT(all->size(), one->size() * 4);
 }
@@ -457,7 +465,7 @@ TEST(CodecGifEncode_Tests, Refusals) {
         ASSERT_FALSE(e.has_value());
         EXPECT_EQ(e.error().code(), codec::errc::invalid_argument);
         vector<byte> out;
-        collect c{&out};
+        tracked_ptr<collect> c = make_tracked<collect>(&out);
         auto s = codec::gif::encode(wide, io::writer(c));
         ASSERT_FALSE(s.has_value());
         EXPECT_EQ(s.error().code(), codec::errc::invalid_argument);
@@ -478,7 +486,7 @@ TEST(CodecGifEncode_Tests, Refusals) {
     ASSERT_FALSE(e.has_value());
     EXPECT_EQ(e.error().code(), codec::errc::invalid_argument);
     vector<byte> out;
-    collect c{&out};
+    tracked_ptr<collect> c = make_tracked<collect>(&out);
     auto s = codec::gif::encode(mixed, io::writer(c));
     ASSERT_FALSE(s.has_value());
     EXPECT_TRUE(out.empty());
@@ -488,7 +496,7 @@ TEST(CodecGifEncode_Tests, StreamIsTheVector) {
     codec::image im = photo(150, 90);
     auto file = codec::gif::encode(im);
     vector<byte> streamed;
-    collect c{&streamed};
+    tracked_ptr<collect> c = make_tracked<collect>(&streamed);
     ASSERT_TRUE(codec::gif::encode(im, io::writer(c)).has_value());
     EXPECT_EQ(streamed, *file);
 
@@ -497,7 +505,7 @@ TEST(CodecGifEncode_Tests, StreamIsTheVector) {
     frames.push_back({photo(150, 90).convert(pixel_format::gray8), std::chrono::milliseconds(30)});
     auto anim = codec::gif::encode(frames);
     vector<byte> streamed2;
-    collect c2{&streamed2};
+    tracked_ptr<collect> c2 = make_tracked<collect>(&streamed2);
     ASSERT_TRUE(codec::gif::encode(frames, io::writer(c2)).has_value());
     EXPECT_EQ(streamed2, *anim);
 }
@@ -506,14 +514,14 @@ TEST(CodecGifEncode_Tests, FailingStream) {
     codec::image im = photo(300, 200);
     const size_t total = codec::gif::encode(im)->size();
     for (size_t room : {size_t(0), size_t(5), size_t(13), size_t(800), total / 2, total - 1}) {
-        failing f{room};
+        tracked_ptr<failing> f = make_tracked<failing>(room);
         auto r = codec::gif::encode(im, io::writer(f));
         ASSERT_FALSE(r.has_value()) << room;
         EXPECT_EQ(r.error().code(), codec::errc::io);
         EXPECT_LE(r.error().offset(), room);
         ASSERT_TRUE(r.error().io_error().has_value());
     }
-    failing enough{total};
+    tracked_ptr<failing> enough = make_tracked<failing>(total);
     EXPECT_TRUE(codec::gif::encode(im, io::writer(enough)).has_value());
 }
 
@@ -548,7 +556,7 @@ TEST(CodecGifEncode_Tests, SaveWritesGif) {
     const std::string path = (dir / "picture.GIF").string();
     codec::image im = few_colors(20, 10, 12, true);
     auto r = im.save(string(path.c_str()));
-    ASSERT_TRUE(r.has_value()) << r.error().message().view();
+    ASSERT_TRUE(r.has_value()) << r.error().message().as_string_view();
     auto back = codec::load(string(path.c_str()));
     ASSERT_TRUE(back.has_value());
     EXPECT_EQ(pixels_of(*back), shown(im));
@@ -566,4 +574,112 @@ TEST(CodecGifEncode_Tests, SaveWritesGif) {
     EXPECT_EQ(w.error().code(), codec::errc::invalid_argument);
     EXPECT_FALSE(std::filesystem::exists(refused));
     EXPECT_FALSE(std::filesystem::exists(refused + ".part"));
+}
+
+namespace {
+    // Where each image of a GIF ends, by the blocks of GIF89a (spec-gif89a,
+    // 17 to 26): the header and the logical screen with its color table,
+    // then extensions and images, each an introducer and sub-blocks to an
+    // empty one, up to the trailer 0x3B
+    std::vector<size_t> image_ends(const std::string& g) {
+        std::vector<size_t> ends;
+        size_t at = 13;
+        if (uint8_t(g[10]) & 0x80) {
+            at += size_t(3) << ((uint8_t(g[10]) & 7) + 1);
+        }
+        auto sub_blocks = [&](size_t p) {
+            while (p < g.size() && g[p] != 0) {
+                p += 1 + uint8_t(g[p]);
+            }
+            return p + 1;
+        };
+        while (at < g.size() && uint8_t(g[at]) != 0x3B) {
+            if (uint8_t(g[at]) == 0x21) {
+                at = sub_blocks(at + 2);
+            } else {
+                const uint8_t flags = uint8_t(g[at + 9]);
+                at += 10;
+                if (flags & 0x80) {
+                    at += size_t(3) << ((flags & 7) + 1);
+                }
+                at = sub_blocks(at + 1);   // past the LZW minimum code size
+                ends.push_back(at);
+            }
+        }
+        return ends;
+    }
+}
+
+// The trailer comes last: a stream that failed after a whole frame leaves
+// a GIF of fewer frames with no trailer. Cut there and inside the next
+// frame: the module's frames read the whole frames before the cut and then
+// fail (unexpected_end), and its decode reads the first image whenever it
+// is whole, as gif/decode.md says (nothing after the first image is
+// checked: Go's image/gif Decode does the same); giflib's DGifSlurp and
+// Go's DecodeAll refuse every such file; ffmpeg shows the whole frames, a
+// reader that ends at the end of the data with no word where the cut falls
+// between frames (and the cut frame as far as it goes, with an error, where
+// it falls inside one). About 45 runs of the references
+TEST(CodecGifEncode_Tests, AnimationCutAfterAFrame) {
+    vector<codec::frame> frames;
+    for (int i = 0; i < 5; ++i) {
+        frames.push_back({few_colors(37, 23, 40 + i, i % 2 == 1, uint32_t(i) + 3), std::chrono::milliseconds(50)});
+    }
+    const vector<byte> file = codec::gif::encode(frames).value();
+    const std::string whole(reinterpret_cast<const char*>(file.data()), file.size());
+    const std::vector<size_t> ends = image_ends(whole);
+    ASSERT_EQ(ends.size(), frames.size());
+    ASSERT_EQ(ends.back() + 1, whole.size());   // the trailer, alone after the last image
+    int capped = 0, runs = 0;
+    const bool ffmpeg = have_program("ffmpeg");
+    for (size_t k = 0; k < ends.size(); ++k) {
+        for (size_t cut : {ends[k], ends[k] + 1, k + 1 < ends.size() ? (ends[k] + ends[k + 1]) / 2 : ends[k]}) {
+            if (cut >= whole.size()) {
+                continue;
+            }
+            const std::string what = std::to_string(k + 1) + " frames whole, cut at " + std::to_string(cut);
+            const vector<byte> prefix(file.begin(), file.begin() + std::ptrdiff_t(cut));
+            auto opened = codec::gif::frames(prefix);
+            ASSERT_TRUE(opened) << what;
+            size_t read = 0;
+            for (;;) {
+                auto n = opened->next();
+                if (!n) {
+                    EXPECT_EQ(n.error().code(), codec::errc::unexpected_end) << what;
+                    break;
+                }
+                ASSERT_TRUE(*n) << what << ": the module's frames end with no error";
+                ++read;
+            }
+            EXPECT_EQ(read, k + 1) << what;
+            EXPECT_TRUE(codec::gif::decode(prefix)) << what;
+            const std::string path = write_scratch("cut.gif", prefix);
+            for (const std::string* exe : {&c_oracle(), &go_oracle()}) {
+                if (exe->empty()) {
+                    continue;
+                }
+                const capped_run r = run_capped("'" + *exe + "' gif '" + path + "'");
+                ++runs;
+                capped += r.capped ? 1 : 0;
+                EXPECT_NE(r.status, 0) << what << ": " << (exe == &go_oracle() ? "Go" : "giflib") << " reads it as a whole file";
+            }
+            if (ffmpeg) {
+                const capped_run r = run_capped("ffmpeg -v error -i '" + path + "' -fps_mode passthrough -f rawvideo -pix_fmt rgba -");
+                ++runs;
+                capped += r.capped ? 1 : 0;
+                // the whole frames; a frame cut inside its image too, with an error ("LZW decode failed")
+                const size_t shown = r.out.size() / (size_t(37) * 23 * 4);
+                if (cut == ends[k]) {
+                    EXPECT_EQ(shown, k + 1) << what << ": " << r.err;
+                } else {
+                    EXPECT_TRUE(shown == k + 1 || (shown == k + 2 && !r.err.empty())) << what << ": " << shown << " frames, " << r.err;
+                }
+            }
+        }
+    }
+    EXPECT_EQ(capped, 0);
+    if (c_oracle().empty() || go_oracle().empty() || !ffmpeg) {
+        GTEST_SKIP() << "a reference missing: giflib's oracle, Go's or ffmpeg (" << runs << " runs made)";
+    }
+    RecordProperty("reference_runs", runs);
 }

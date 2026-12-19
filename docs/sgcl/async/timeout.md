@@ -3,7 +3,7 @@
 # sgcl::async::timeout
 
 ```cpp
-#include "sgcl/async/timer.h"   // or "sgcl/async.h"
+#include <sgcl/async/timer.h>   // or <sgcl/async.h>
 
 namespace sgcl::async {
     template<class F>
@@ -69,8 +69,8 @@ The timer thread and what the timers share are on [sleep](sleep.md#notes). For a
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;
@@ -95,8 +95,8 @@ case 1
 A deadline shared by the selects of a loop:
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;

@@ -35,9 +35,9 @@ element, by a push whose constructor threw, counts until a consumer has passed i
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -59,6 +59,6 @@ Output:
 
 ## See also
 
-- [empty](empty.md), [full](full.md): the size against zero and the capacity
+- [empty](../mixin/bounded_queue/empty.md), [full](../mixin/bounded_queue/full.md): the size against zero and the capacity
 - [capacity](capacity.md): the number of cells
 - [sgcl::concurrent::bounded_queue\<T\>](README.md)

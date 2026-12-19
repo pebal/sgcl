@@ -15,9 +15,11 @@ Return the email subtrees of the nameConstraints:
 A subtree is a mailbox, `boss@example.com`, which covers that address alone, or a domain, `example.com`, which covers
 the addresses at it (`.example.com` those at the domains below it).
 
-A CA's name constraints (RFC 5280 §4.2.1.10, checked by Go's rules) apply to every name of every certificate below
-it, intermediates' too. A permitted list of a kind lets through only what one of its entries covers, an excluded one
-stops what any covers, and a kind no list names passes.
+A CA's name constraints (RFC 5280 §4.2.1.10, checked as RFC 5280 has them; where Go differs, [verify](verify.md) says)
+apply to every name of every certificate below it, intermediates' too, but a self-issued intermediate's (a CA's new
+key signed by its old one, RFC 5280 §6.1.3). A permitted list of a kind lets through only what one of its entries
+covers, an excluded one stops what any covers, and a kind no list names passes. A subtree whose minimum is not zero,
+or which has a maximum, is not processed: a critical nameConstraints with one is unhandled.
 
 ## Parameters
 
@@ -38,8 +40,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

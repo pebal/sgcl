@@ -3,7 +3,7 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-// The DNS codec (sgcl/net/detail/dns_message.h) on any bytes, without an
+// The DNS codec (src/net/detail/dns_message.h) on any bytes, without an
 // oracle: the input is a message, read as the resolver reads one. What
 // must hold:
 //   - nothing is read past the message (ASan), no pointer loop runs on;
@@ -17,7 +17,7 @@
 //     message's own id and question: ok only with records, none otherwise.
 // Built with libFuzzer (tests/fuzz/run.sh tests/net/fuzz/dns_message_fuzz.cpp)
 // or replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/net/detail/dns_message.h"
+#include <src/net/detail/dns_message.h>
 
 #include <cstdint>
 #include <string>
@@ -196,8 +196,13 @@ namespace {
 
     std::vector<uint8_t> write_all(const Message& m, bool compress) {
         // room for every name written whole: a record of 12 bytes may be
-        // one of more than 800 decompressed
-        std::vector<uint8_t> out(4096 + m.qnames.size() * 260 + m.records.size() * 800);
+        // one of more than 800 decompressed; and for the rdata copied as it
+        // came (TXT, the types without names), up to 65535 bytes a record
+        size_t raw = 0;
+        for (auto& rec : m.records) {
+            raw += rec.raw.size();
+        }
+        std::vector<uint8_t> out(4096 + m.qnames.size() * 260 + m.records.size() * 800 + raw);
         nd::DnsWriter w(out.data(), out.size());
         w.header(m.h);
         for (size_t i = 0; i < m.qnames.size(); ++i) {
@@ -238,6 +243,11 @@ namespace {
 }
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
+    // a DNS message is at most 65535 bytes, the protocol's maximum, and the
+    // library reads none longer: over TCP and DoT a 16-bit length comes
+    // first (src/net/detail/dns_resolver.cpp:78, src/net/detail/dns_tls.cpp:72),
+    // DoH gives up past DohMaxAnswer (src/net/http/detail/doh.h:38, checked
+    // at src/net/http/detail/doh.cpp:77), a UDP datagram holds no more
     if (size > 65535) {
         return 0;
     }

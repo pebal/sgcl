@@ -3,7 +3,7 @@
 # sgcl::net::acme::authorization
 
 ```cpp
-#include "sgcl/net/acme/types.h"   // or "sgcl/net/acme.h"
+#include <sgcl/net/acme/types.h>   // or <sgcl/net/acme.h>
 
 namespace sgcl::net::acme {
     struct authorization {
@@ -17,7 +17,7 @@ namespace sgcl::net::acme {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 An authorization of an identifier (RFC 8555 §7.1.4): the account's proof that it controls a name, by one of the
 challenges the CA offers. What [authorization](client/authorization.md) and
@@ -31,14 +31,14 @@ challenges the CA offers. What [authorization](client/authorization.md) and
 | `identifier` | the name it is for ([identifier](identifier.md)); a wildcard's without its `*.`, `wildcard` saying so |
 | `status` | `pending`, `valid`, `invalid`, `deactivated`, `expired` or `revoked` ([status](status.md)) |
 | `expires` | when it stops being valid; none when the CA did not say |
-| `challenges` | the ways it may be proved ([challenge](challenge.md)); one of them answered is enough |
+| `challenges` | the ways it may be proved ([challenge](challenge.md)); one of them answered is enough (RFC 8555 §7.1.4), so one of `http-01`, `dns-01` or `tls-alpn-01` whose token is missing or malformed is left out, the others kept (none left when every one is) |
 | `wildcard` | whether it is for the wildcard of `identifier`, which dns-01 alone proves |
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/acme.h"
+#include <sgcl/io.h>
+#include <sgcl/net/acme.h>
 
 using namespace sgcl;
 

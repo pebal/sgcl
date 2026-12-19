@@ -6,9 +6,10 @@
 void clear() noexcept;
 ```
 
-Erases every entry there is at the time of the walk, dead or alive: a walk of the table's list that erases each
-entry it reaches, as [erase](erase.md) does. The count of insertions towards the next sweep starts again from zero,
-with the threshold back at 16.
+Erases every entry there is at the time of the walk, dead or alive: the buckets in use lowered to the floor of 16
+first, then a walk of the table's list that erases each entry it reaches, as [erase](erase.md) does, and takes out
+the dummies of the buckets given up that it passes, as [set::clear](../set/clear.md) does. The count of insertions
+towards the next sweep starts again from zero, with the threshold back at 16.
 
 ## Parameters
 
@@ -20,7 +21,8 @@ None.
 
 ## Complexity
 
-Linear in the number of entries.
+Linear in the number of entries and the dummies of the table's list, those of the peak not yet taken out included:
+one walk.
 
 ## Exceptions
 
@@ -35,9 +37,9 @@ touched: the set never kept them alive.
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

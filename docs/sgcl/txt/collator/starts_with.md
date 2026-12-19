@@ -3,7 +3,7 @@
 # sgcl::txt::collator::starts_with
 
 ```cpp
-bool starts_with(const string& text, const string& pattern) const noexcept;
+bool starts_with(string_view text, string_view pattern) const noexcept;
 ```
 
 Checks whether the text begins with the pattern, by the same equality and the same boundaries as [find](find.md),
@@ -35,8 +35,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

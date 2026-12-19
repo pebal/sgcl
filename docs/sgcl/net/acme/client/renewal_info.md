@@ -3,9 +3,8 @@
 # sgcl::net::acme::client::renewal_info, async_renewal_info
 
 ```cpp
-expected<acme::renewal_info, io::error> renewal_info(const crypto::x509::certificate& cert) const;    // (1)
-async::task<expected<acme::renewal_info, io::error>>                                                  // (2)
-    async_renewal_info(crypto::x509::certificate cert) const noexcept;
+expected<acme::renewal_info, io::error> renewal_info(const crypto::x509::certificate& cert) const;                         // (1)
+async::task<expected<acme::renewal_info, io::error>> async_renewal_info(crypto::x509::certificate cert) const noexcept;    // (2)
 ```
 
 When the CA suggests the certificate be renewed (RFC 9773): an unauthenticated GET of renewalInfo and the
@@ -40,8 +39,8 @@ One request to the CA, and its waits.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/acme.h"
+#include <sgcl/io.h>
+#include <sgcl/net/acme.h>
 
 using namespace sgcl;
 
@@ -53,7 +52,8 @@ net::acme::order issued(const net::acme::client& acme, const string& name) {
     auto key = crypto::p256::private_key::generate();
     crypto::x509::certificate_request_template t;
     t.dns_names = {name};
-    return acme.finalize(acme.wait_order(o.url), crypto::x509::create_certificate_request(t, key));
+    return acme.finalize(acme.wait_order(o.url),
+                         crypto::x509::create_certificate_request(t, key).value());
 }
 
 int main() {
@@ -62,7 +62,8 @@ int main() {
     acme.register_account({.terms_agreed = true});
     auto leaf = acme.certificate(issued(acme, "example.com").certificate)->certificates[0];
     net::acme::renewal_info info = acme.renewal_info(leaf);
-    println("{}", info.start.unix() < info.end.unix() && info.end.unix() < leaf.not_after().unix());
+    println("{}", info.start.unix_seconds() < info.end.unix_seconds() &&
+                      info.end.unix_seconds() < leaf.not_after().unix_seconds());
     auto id = net::acme::client::renewal_id(leaf);
     net::acme::order renewal = acme.new_order({"example.com"}, {.replaces = *id});
     println("{}", renewal.replaces == *id);

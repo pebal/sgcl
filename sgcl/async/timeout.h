@@ -5,23 +5,33 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/aliases.h"
-#include "../core/expected.h"
-#include "../core/make_tracked.h"
-#include "../core/string.h"
-#include "../core/tracked_ptr.h"
-#include "channel.h"
-#include "coroutine.h"
-#include "scheduler.h"
-#include "select.h"
-#include "stop_token.h"
-#include "timer.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API, SGCL_TYPE_VISIBLE
 
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/clock.h>
+#include <sgcl/core/detail/frame_word.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/stored_exception.h>   // traced store of a caught exception (fix-x X1)
+#include <sgcl/core/duration.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/core/make_tracked.h>
+#include <sgcl/core/family.h>
+#include <sgcl/core/string.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/async/channel.h>
+#include <sgcl/async/coroutine.h>
+#include <sgcl/async/scheduler.h>
+#include <sgcl/async/select.h>
+#include <sgcl/async/stop_token.h>
+#include <sgcl/async/timer.h>
+
+#include <atomic>
+#include <coroutine>
 #include <exception>
 #include <type_traits>
 #include <utility>
 
-namespace sgcl::async {
+namespace sgcl::inline v1::async {
     namespace detail { using namespace sgcl::detail; }
     // A timeout on a task, what the `timeout(d, f)` case is for a select
     // (timer.h) and Go's `select { case r := <-done: case <-time.After(d): }`
@@ -63,8 +73,9 @@ namespace sgcl::async {
     // whichever case the select served.
     // The errors of the races: the time passed first, or the token's stop
     // came first
-    class timed_out {
+    class SGCL_TYPE_VISIBLE timed_out {
     public:
+        using families = sgcl::families<sgcl::family::error>;
         SGCL_INLINE_HOT string message() const noexcept {
             return "timed out";
         }
@@ -72,8 +83,9 @@ namespace sgcl::async {
         friend bool operator==(const timed_out&, const timed_out&) noexcept = default;
     };
 
-    class stopped {
+    class SGCL_TYPE_VISIBLE stopped {
     public:
+        using families = sgcl::families<sgcl::family::error>;
         SGCL_INLINE_HOT string message() const noexcept {
             return "stopped";
         }
@@ -88,7 +100,7 @@ namespace sgcl::async {
         struct TimeoutSlot {
             detail::ChannelState<void> done;
             optional<T> value;
-            std::exception_ptr error;
+            sgcl::detail::StoredException error;   // traced (core/detail/stored_exception.h)
 
             SGCL_INLINE_HOT T take() {
                 if (error) {
@@ -111,7 +123,7 @@ namespace sgcl::async {
         template<>
         struct TimeoutSlot<void> {
             detail::ChannelState<void> done;
-            std::exception_ptr error;
+            sgcl::detail::StoredException error;   // traced (core/detail/stored_exception.h)
 
             SGCL_INLINE_HOT void take() {
                 if (error) {
@@ -119,14 +131,7 @@ namespace sgcl::async {
                 }
             }
 
-            void finish(task<>& t) {
-                try {
-                    t.result();
-                } catch (...) {
-                    error = std::current_exception();
-                }
-                done.close();
-            }
+            SGCL_API void finish(task<>& t);
         };
 
         template<class T>
@@ -139,14 +144,7 @@ namespace sgcl::async {
             slot->done.close();
         }
 
-        inline task<> finish_race(task<> t, tracked_ptr<TimeoutSlot<void>> slot) {
-            try {
-                co_await t;
-            } catch (...) {
-                slot->error = std::current_exception();
-            }
-            slot->done.close();
-        }
+        SGCL_API task<> finish_race(task<> t, tracked_ptr<TimeoutSlot<void>> slot);
 
         // The race against a token: the task started (unless it was), and
         // the select between its finish and the token's channel; true when
@@ -337,7 +335,9 @@ namespace sgcl::async {
             }
         }
         tracked_ptr<detail::TimeoutSlot<T>> slot = make_tracked<detail::TimeoutSlot<T>>();
-        receive_channel<void> deadline = token.channel();   // the frame's hold on the stop's channel for the race
+        receive_channel<void> deadline = static_cast<receive_channel<void>>(token.channel());   // the frame's hold on the stop's channel for the race (the wait's hold is `waiting`)
+        detail::StopHold waiting;   // the wait on the stop: the source held by its parent until the race ends (stop_token.h: StopHold)
+        waiting.take(detail::StopAccess::state(token));
         if (!co_await detail::race(slot, std::move(t), *detail::ChannelAccess::state(deadline))) {
             co_return unexpected(stopped());
         }

@@ -46,8 +46,8 @@ elements without `==`, `std::equality_comparable<queue<T>>` is `false`, and with
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -74,6 +74,6 @@ true
 
 ## See also
 
-- [mixin::equatable](../mixin/equatable/README.md), [mixin::comparable](../mixin/comparable/README.md): the comparisons of
+- [mixin::comparable](../mixin/comparable/README.md): the comparisons of
   the containers
 - [sgcl::queue\<T, Container\>](README.md)

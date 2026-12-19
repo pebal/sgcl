@@ -5,43 +5,49 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "ec_field.h"
-#include "../secure_zero.h"
+#include <sgcl/core/detail/os.h>
+#include <sgcl/crypto/detail/ec_field.h>
+#include <sgcl/crypto/secure_zero.h>
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <type_traits>
 
 // The NIST prime curves P-256, P-384 and P-521 (FIPS 186-5, SP 800-186
 // §3.2.1):
 // y^2 = x^3 - 3x + b over the integers modulo a prime p, a group of prime
 // order n with cofactor 1. Points are projective (X:Y:Z), x = X/Z and
-// y = Y/Z, the identity (0:1:0); every coordinate is a field element in
-// Montgomery form.
+// y = Y/Z, the identity (0:1:0), or Jacobian (X:Y:Z), x = X/Z^2 and
+// y = Y/Z^3, the identity any point with Z = 0; every coordinate is a field
+// element in Montgomery form.
 //
-// Addition and doubling are the complete formulas of Renes, Costello and
-// Batina ("Complete addition formulas for prime order elliptic curves",
-// EUROCRYPT 2016), Algorithms 4, 5 and 6 for a = -3: one sequence of
-// field operations for every pair of points — the identity, a point added
-// to itself, a point added to its negative — so that nothing branches on
-// which case a secret point is.
+// The complete formulas of Renes, Costello and Batina ("Complete addition
+// formulas for prime order elliptic curves", EUROCRYPT 2016), Algorithms
+// 4, 5 and 6 for a = -3, are one sequence of field operations for every
+// pair of points (the tables made once, the tests' reference).
 //
 // Multiplication by a scalar goes five bits at a time in Booth's signed
 // digits, the multiple for each window taken from a table by reading every
 // entry and keeping the one whose index matches through a mask (no index
-// into memory depends on the scalar) and negated through a mask. A point
-// given at run time has a table of its sixteen multiples made per call and
-// its doublings run in Jacobian coordinates; the generator has one table
-// per window, made once (52 windows of sixteen affine points for P-256,
-// 52 KB; 77 for P-384, 116 KB; 106 for P-521, 239 KB), so that k*G is
-// additions alone.
+// into memory depends on the scalar) and negated through a mask, and runs
+// in Jacobian coordinates throughout: doublings dbl-2001-b (3M + 5S),
+// additions add-2007-bl (11M + 5S) and madd-2007-bl (7M + 4S) of the
+// Explicit-Formulas Database made constant time (add_ct, add_affine_ct):
+// the identity on either side chosen by masks, P + (-P) the identity by
+// the formula itself, and P + P, the one case the formulas get wrong,
+// doubled through a mask in the few windows where the sums can meet it
+// (scalar_mult_may_double, base_mult_may_double). A point given at run
+// time has a table of its sixteen multiples made per call; the generator
+// has one table per window, made once (52 windows of sixteen affine points
+// for P-256, 52 KB; 77 for P-384, 116 KB; 106 for P-521, 239 KB), so that
+// k*G is additions alone.
 //
 // A coordinate and a scalar are `size` bytes in every encoding: 8 words'
 // worth for P-256 and P-384, and for P-521, whose 521 bits fill 9 words
 // but 66 bytes, the low 66 bytes of the 72 (ec_from_be, ec_to_be).
-namespace sgcl::crypto::detail {
+namespace sgcl::inline v1::crypto::detail {
     struct P256 {
         static constexpr size_t words = 4;
         static constexpr size_t size = 32;   // bytes of a coordinate and of a scalar
@@ -49,17 +55,17 @@ namespace sgcl::crypto::detail {
 
         struct field {
             static constexpr size_t words = 4;
-            static constexpr limbs<4> modulus = limbs_from_hex<4>("ffffffff00000001000000000000000000000000ffffffffffffffffffffffff");
+            static constexpr Limbs<4> modulus = limbs_from_hex<4>("ffffffff00000001000000000000000000000000ffffffffffffffffffffffff");
         };
 
         struct scalar {
             static constexpr size_t words = 4;
-            static constexpr limbs<4> modulus = limbs_from_hex<4>("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551");
+            static constexpr Limbs<4> modulus = limbs_from_hex<4>("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551");
         };
 
-        static constexpr limbs<4> b = limbs_from_hex<4>("5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b");
-        static constexpr limbs<4> gx = limbs_from_hex<4>("6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296");
-        static constexpr limbs<4> gy = limbs_from_hex<4>("4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5");
+        static constexpr Limbs<4> b = limbs_from_hex<4>("5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b");
+        static constexpr Limbs<4> gx = limbs_from_hex<4>("6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296");
+        static constexpr Limbs<4> gy = limbs_from_hex<4>("4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5");
 
         // prime256v1, 1.2.840.10045.3.1.7 (RFC 5480 §2.1.1.1), the body of
         // the DER OBJECT IDENTIFIER
@@ -75,17 +81,17 @@ namespace sgcl::crypto::detail {
 
         struct field {
             static constexpr size_t words = 6;
-            static constexpr limbs<6> modulus = limbs_from_hex<6>("fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffeffffffff0000000000000000ffffffff");
+            static constexpr Limbs<6> modulus = limbs_from_hex<6>("fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffeffffffff0000000000000000ffffffff");
         };
 
         struct scalar {
             static constexpr size_t words = 6;
-            static constexpr limbs<6> modulus = limbs_from_hex<6>("ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973");
+            static constexpr Limbs<6> modulus = limbs_from_hex<6>("ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973");
         };
 
-        static constexpr limbs<6> b = limbs_from_hex<6>("b3312fa7e23ee7e4988e056be3f82d19181d9c6efe8141120314088f5013875ac656398d8a2ed19d2a85c8edd3ec2aef");
-        static constexpr limbs<6> gx = limbs_from_hex<6>("aa87ca22be8b05378eb1c71ef320ad746e1d3b628ba79b9859f741e082542a385502f25dbf55296c3a545e3872760ab7");
-        static constexpr limbs<6> gy = limbs_from_hex<6>("3617de4a96262c6f5d9e98bf9292dc29f8f41dbd289a147ce9da3113b5f0b8c00a60b1ce1d7e819d7a431d7c90ea0e5f");
+        static constexpr Limbs<6> b = limbs_from_hex<6>("b3312fa7e23ee7e4988e056be3f82d19181d9c6efe8141120314088f5013875ac656398d8a2ed19d2a85c8edd3ec2aef");
+        static constexpr Limbs<6> gx = limbs_from_hex<6>("aa87ca22be8b05378eb1c71ef320ad746e1d3b628ba79b9859f741e082542a385502f25dbf55296c3a545e3872760ab7");
+        static constexpr Limbs<6> gy = limbs_from_hex<6>("3617de4a96262c6f5d9e98bf9292dc29f8f41dbd289a147ce9da3113b5f0b8c00a60b1ce1d7e819d7a431d7c90ea0e5f");
 
         // secp384r1, 1.3.132.0.34
         static constexpr unsigned char oid[] = {0x2b, 0x81, 0x04, 0x00, 0x22};
@@ -101,21 +107,21 @@ namespace sgcl::crypto::detail {
 
         struct field {
             static constexpr size_t words = 9;
-            static constexpr limbs<9> modulus = limbs_from_hex<9>(
+            static constexpr Limbs<9> modulus = limbs_from_hex<9>(
                 "00000000000001ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff");
         };
 
         struct scalar {
             static constexpr size_t words = 9;
-            static constexpr limbs<9> modulus = limbs_from_hex<9>(
+            static constexpr Limbs<9> modulus = limbs_from_hex<9>(
                 "00000000000001fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffa51868783bf2f966b7fcc0148f709a5d03bb5c9b8899c47aebb6fb71e91386409");
         };
 
-        static constexpr limbs<9> b = limbs_from_hex<9>(
+        static constexpr Limbs<9> b = limbs_from_hex<9>(
             "0000000000000051953eb9618e1c9a1f929a21a0b68540eea2da725b99b315f3b8b489918ef109e156193951ec7e937b1652c0bd3bb1bf073573df883d2c34f1ef451fd46b503f00");
-        static constexpr limbs<9> gx = limbs_from_hex<9>(
+        static constexpr Limbs<9> gx = limbs_from_hex<9>(
             "00000000000000c6858e06b70404e9cd9e3ecb662395b4429c648139053fb521f828af606b4d3dbaa14b5e77efe75928fe1dc127a2ffa8de3348b3c1856a429bf97e7e31c2e5bd66");
-        static constexpr limbs<9> gy = limbs_from_hex<9>(
+        static constexpr Limbs<9> gy = limbs_from_hex<9>(
             "000000000000011839296a789a3bc0045c8a5fb42c7d1bd998f54449579b446817afbd17273e662c97ee72995ef42640c550b9013fad0761353c7086a272c24088be94769fd16650");
 
         // secp521r1, 1.3.132.0.35
@@ -125,18 +131,24 @@ namespace sgcl::crypto::detail {
     };
 
     // A coordinate or a scalar of C::size big-endian bytes as words, and
-    // back: the size bytes the low end of the words' 8 N (P-521's 66 of 72)
+    // back: the size bytes the low end of the words' 8 N (P-521's 66 of 72).
+    // The bytes copied are zeroed: a scalar may be a secret (a private
+    // key's d, a nonce)
     template<class C>
-    constexpr limbs<C::words> ec_from_be(const unsigned char* p) noexcept {
+    constexpr Limbs<C::words> ec_from_be(const unsigned char* p) noexcept {
         unsigned char b[8 * C::words] = {};
         for (size_t i = 0; i < C::size; ++i) {
             b[8 * C::words - C::size + i] = p[i];
         }
-        return limbs_from_be<C::words>(b);
+        const Limbs<C::words> r = limbs_from_be<C::words>(b);
+        if (!std::is_constant_evaluated()) {
+            secure_zero(b, sizeof b);
+        }
+        return r;
     }
 
     template<class C>
-    SGCL_INLINE_HOT void ec_to_be(unsigned char* p, const limbs<C::words>& a) noexcept {
+    SGCL_INLINE_HOT void ec_to_be(unsigned char* p, const Limbs<C::words>& a) noexcept {
         if constexpr (C::size == 8 * C::words) {
             limbs_to_be(p, a);
         } else {
@@ -156,7 +168,7 @@ namespace sgcl::crypto::detail {
 
         using F = Mont<typename C::field>;
         using S = Mont<typename C::scalar>;
-        using fe = limbs<N>;
+        using fe = Limbs<N>;
 
         struct point {
             fe x, y, z;
@@ -373,13 +385,13 @@ namespace sgcl::crypto::detail {
             return limbs_zero_mask(d) != 0;
         }
 
-        // Jacobian coordinates (X:Y:Z), x = X/Z^2 and y = Y/Z^3, for the
-        // runs of doublings between two additions only: a doubling there
-        // is 3M + 5S (dbl-2001-b of the Explicit-Formulas Database, a = -3)
-        // against Algorithm 6's 10M + 3S. The formula has no exceptional
-        // case on these curves (no point of order 2); the identity, Z = 0,
-        // doubles to Z = 0. Every addition stays the complete Algorithm 4,
-        // on points taken back to projective coordinates
+        // Jacobian coordinates (X:Y:Z), x = X/Z^2 and y = Y/Z^3, what the
+        // multiplications run in: a doubling is 3M + 5S (dbl-2001-b of the
+        // Explicit-Formulas Database, a = -3) against Algorithm 6's
+        // 10M + 3S. The doubling has no exceptional case on these curves
+        // (no point of order 2); the identity, Z = 0, doubles to Z = 0. The
+        // additions are add_ct and add_affine_ct (constant time) and
+        // add_vartime and add_affine_vartime (public points)
         struct jacobian {
             fe x, y, z;
         };
@@ -434,16 +446,6 @@ namespace sgcl::crypto::detail {
             F::sub(j.y, t, gamma);
         }
 
-        // p doubled five times, through Jacobian coordinates
-        static void dbl5(point& p) noexcept {
-            jacobian j;
-            to_jacobian(j, p);
-            for (int i = 0; i < 5; ++i) {
-                dbl_jacobian(j);
-            }
-            from_jacobian(p, j);
-        }
-
         // Booth's recoding of a scalar into signed digits of five bits
         // (windows of five with one bit of overlap): k = sum d_i 32^i with
         // d_i = b(5i..5i+4) + b(5i-1) - 32 b(5i+4), each in [-16, 16], so
@@ -468,41 +470,180 @@ namespace sgcl::crypto::detail {
             magnitude = ((32 - v) & m) | (v & ~m);
         }
 
+        SGCL_INLINE_HOT static void select(jacobian& r, uint64_t mask, const jacobian& a, const jacobian& other) noexcept {
+            limbs_select(r.x, mask, a.x, other.x);
+            limbs_select(r.y, mask, a.y, other.y);
+            limbs_select(r.z, mask, a.z, other.z);
+        }
+
+        // p + q in Jacobian coordinates in constant time: add-2007-bl
+        // (11M + 5S), its cases handled by masks: the identity on either
+        // side gives the other point; p = -q gives Z = 0, the identity, by
+        // the formula itself; p = q, where the formula gives (0:0:0), is
+        // 2q when may_double (the doubling made and kept through a mask;
+        // may_double is public, the window's place) — the callers pass
+        // false only where p = q cannot happen (scalar_mult, base_mult).
+        // r may be p
+        static void add_ct(jacobian& r, const jacobian& p, const jacobian& q, bool may_double) noexcept {
+            fe z1z1, z2z2, u1, u2, s1, s2, h, rr;
+            F::sqr(z1z1, p.z);
+            F::sqr(z2z2, q.z);
+            F::mul(u1, p.x, z2z2);
+            F::mul(u2, q.x, z1z1);
+            F::mul(s1, p.y, q.z);
+            F::mul(s1, s1, z2z2);
+            F::mul(s2, q.y, p.z);
+            F::mul(s2, s2, z1z1);
+            F::sub(h, u2, u1);
+            F::sub(rr, s2, s1);
+            const uint64_t same = limbs_zero_mask(h) & limbs_zero_mask(rr);
+            fe i, j, v, t;
+            jacobian s;
+            F::add(rr, rr, rr);
+            F::add(i, h, h);
+            F::sqr(i, i);
+            F::mul(j, h, i);
+            F::mul(v, u1, i);
+            F::sqr(s.x, rr);
+            F::sub(s.x, s.x, j);
+            F::sub(s.x, s.x, v);
+            F::sub(s.x, s.x, v);
+            F::sub(t, v, s.x);
+            F::mul(s.y, rr, t);
+            F::mul(t, s1, j);
+            F::add(t, t, t);
+            F::sub(s.y, s.y, t);
+            F::add(s.z, p.z, q.z);
+            F::sqr(s.z, s.z);
+            F::sub(s.z, s.z, z1z1);
+            F::sub(s.z, s.z, z2z2);
+            F::mul(s.z, s.z, h);
+            const uint64_t p_inf = limbs_zero_mask(p.z);
+            const uint64_t q_inf = limbs_zero_mask(q.z);
+            if (may_double) {
+                jacobian d = q;
+                dbl_jacobian(d);
+                select(s, same & ~p_inf & ~q_inf, d, s);
+                secure_zero(&d, sizeof d);
+            }
+            select(s, q_inf, p, s);
+            select(s, p_inf, q, s);
+            r = s;
+        }
+
+        // p + q for q affine (Z = 1) in constant time: madd-2007-bl
+        // (7M + 4S), q_inf all ones when q stands for the identity (its
+        // coordinates then ignored); the other cases as in add_ct. r may be p
+        static void add_affine_ct(jacobian& r, const jacobian& p, const affine& q, uint64_t q_inf, bool may_double) noexcept {
+            fe z1z1, u2, s2, h, rr, hh, i, j, v, t;
+            jacobian s;
+            F::sqr(z1z1, p.z);
+            F::mul(u2, q.x, z1z1);
+            F::mul(s2, q.y, p.z);
+            F::mul(s2, s2, z1z1);
+            F::sub(h, u2, p.x);
+            F::sub(rr, s2, p.y);
+            const uint64_t same = limbs_zero_mask(h) & limbs_zero_mask(rr);
+            F::add(rr, rr, rr);
+            F::sqr(hh, h);
+            F::add(i, hh, hh);
+            F::add(i, i, i);
+            F::mul(j, h, i);
+            F::mul(v, p.x, i);
+            F::sqr(s.x, rr);
+            F::sub(s.x, s.x, j);
+            F::sub(s.x, s.x, v);
+            F::sub(s.x, s.x, v);
+            F::sub(t, v, s.x);
+            F::mul(s.y, rr, t);
+            F::mul(t, p.y, j);
+            F::add(t, t, t);
+            F::sub(s.y, s.y, t);
+            F::add(s.z, p.z, h);
+            F::sqr(s.z, s.z);
+            F::sub(s.z, s.z, z1z1);
+            F::sub(s.z, s.z, hh);
+            const uint64_t p_inf = limbs_zero_mask(p.z);
+            if (may_double) {
+                jacobian d{q.x, q.y, F::one()};
+                dbl_jacobian(d);
+                select(s, same & ~p_inf & ~q_inf, d, s);
+                secure_zero(&d, sizeof d);
+            }
+            select(s, q_inf, p, s);
+            // q itself when p is the identity, taken word by word: no copy
+            // of q left behind
+            const uint64_t take = p_inf & ~q_inf;
+            limbs_select(s.x, take, q.x, s.x);
+            limbs_select(s.y, take, q.y, s.y);
+            limbs_select(s.z, take, F::one(), s.z);
+            r = s;
+        }
+
+        // Where scalar_mult's addition may meet p = q. Before the addition
+        // of window w the sum is m P with m = 32 V(w + 1), and the digit's
+        // multiple d P, |d| <= 16, where V(w) = the sum of d_i 32^(i - w)
+        // over i >= w lies within 1 of k / 32^w (the digits below w sum to
+        // less than 32^w). m P = d P means V(w) - 2d = 0 mod n, and
+        // V(w) - 2d lies in (-33, k / 32^w + 33); while k / 32^w + 33 < n,
+        // that is V(w) = 2d, so m = d, a multiple of 32 of at most 16: both
+        // 0, both the identity, which the masks handle. k < 2^(8 size) and
+        // n > 2^(bits - 1): safe when 8 size - 5w <= bits - 2 — every
+        // window but 0 on P-256 and P-384, but 0 and 1 on P-521 (66 bytes
+        // of scalar, 528 bits). Those few double as well (k = n + 30 on
+        // P-256 is such a scalar)
+        static constexpr bool scalar_mult_may_double(size_t w) noexcept {
+            return 8 * size > C::bits - 2 + 5 * w;
+        }
+
         // k * p for a scalar k (size bytes, big-endian, any value — the
-        // secret of an ECDH key, or a public u2 of a verification) and any
-        // point p: the multiples 1..16 of p, then for each window from the
-        // top five doublings and the addition of the multiple the digit
-        // names, found by a scan of the whole table and negated through a
-        // mask when the digit is negative; a digit of 0 adds the identity
+        // secret of an ECDH key) and any point p, in Jacobian coordinates
+        // throughout: the multiples 0..16 of p (doublings and additions),
+        // then for each window from the top five doublings and the addition
+        // of the multiple the digit names, found by a scan of the whole
+        // table and negated through a mask when the digit is negative; a
+        // digit of 0 names the identity. The multiple chosen last and its
+        // negation are zeroed with the table: window 0's digit, the low bits
+        // of the scalar
         static point scalar_mult(const point& p, const unsigned char* k) noexcept {
-            point table[17];
-            table[0] = identity();
-            table[1] = p;
+            jacobian table[17];
+            table[0] = jacobian_identity();
+            to_jacobian(table[1], p);
             for (size_t i = 2; i <= 16; ++i) {
                 if (i % 2 == 0) {
-                    dbl(table[i], table[i / 2]);
+                    table[i] = table[i / 2];
+                    dbl_jacobian(table[i]);
                 } else {
-                    add(table[i], table[i - 1], p);
+                    // i - 1 = 1 only for i = 2: no doubling case here
+                    add_ct(table[i], table[i - 1], table[1], false);
                 }
             }
-            point r = identity();
+            jacobian r = jacobian_identity();
+            jacobian t;
+            fe ny;
             for (size_t w = booth_windows; w-- > 0;) {
                 if (w != booth_windows - 1) {
-                    dbl5(r);
+                    for (int i = 0; i < 5; ++i) {
+                        dbl_jacobian(r);
+                    }
                 }
                 uint64_t mag, neg;
                 booth_digit(k, w, mag, neg);
-                point t = table[0];
+                t = table[0];
                 for (size_t j = 1; j <= 16; ++j) {
                     select(t, ct_eq_mask(j, mag), table[j], t);
                 }
-                fe ny;
                 F::sub(ny, fe{}, t.y);
                 limbs_select(t.y, ct_bit_mask(neg), ny, t.y);
-                add(r, r, t);
+                add_ct(r, r, t, scalar_mult_may_double(w));
             }
+            point out;
+            from_jacobian(out, r);
             secure_zero(table, sizeof table);
-            return r;
+            secure_zero(&t, sizeof t);
+            secure_zero(&ny, sizeof ny);
+            secure_zero(&r, sizeof r);
+            return out;
         }
 
         // --- Variable time: public data alone (a signature's verification) ---
@@ -770,31 +911,47 @@ namespace sgcl::crypto::detail {
             return table;
         }
 
+        // Where base_mult's addition may meet p = q: before window w the
+        // sum is L G, L the digits below w (|L| < 32^w / 2 + 1), and the
+        // entry is d 32^w G, d not 0; L - d 32^w is not 0 and below
+        // 17 * 32^w, so it is not a multiple of n while 17 * 32^w <= 2^(bits - 1):
+        // every window but the top one on P-256 and P-384, the top two on P-521
+        static constexpr bool base_mult_may_double(size_t w) noexcept {
+            return 5 * w + 5 > C::bits - 1;
+        }
+
         // k * G for a scalar k (size bytes, big-endian, any value): one
-        // mixed addition per window of the entry the digit names, found by
-        // a scan of the window's sixteen entries and negated through a mask
-        // when the digit is negative; a digit of 0 adds nothing, the sum
-        // kept through a mask
+        // mixed addition per window (Jacobian) of the entry the digit names,
+        // found by a scan of the window's sixteen entries and negated
+        // through a mask when the digit is negative; a digit of 0 adds
+        // nothing (the mask of add_affine_ct). The entry chosen last, its
+        // negation and the sum are zeroed after the loop: the top window's
+        // digit, the top bits of the scalar (of a nonce, which lattice
+        // attacks need few of)
         static point base_mult(const unsigned char* k) noexcept {
             const BaseTable& table = base_table();
-            point r = identity();
+            jacobian r = jacobian_identity();
+            affine t;
+            fe ny;
             for (size_t w = 0; w < booth_windows; ++w) {
                 uint64_t mag, neg;
                 booth_digit(k, w, mag, neg);
-                affine t{};
+                t = affine{};
                 for (size_t j = 0; j < 16; ++j) {
                     uint64_t m = ct_eq_mask(j + 1, mag);
                     limbs_select(t.x, m, table.t[w][j].x, t.x);
                     limbs_select(t.y, m, table.t[w][j].y, t.y);
                 }
-                fe ny;
                 F::sub(ny, fe{}, t.y);
                 limbs_select(t.y, ct_bit_mask(neg), ny, t.y);
-                point s;
-                add_mixed(s, r, t);
-                select(r, ct_zero_mask(mag), r, s);
+                add_affine_ct(r, r, t, ct_zero_mask(mag), base_mult_may_double(w));
             }
-            return r;
+            point out;
+            from_jacobian(out, r);
+            secure_zero(&t, sizeof t);
+            secure_zero(&ny, sizeof ny);
+            secure_zero(&r, sizeof r);
+            return out;
         }
     };
 }

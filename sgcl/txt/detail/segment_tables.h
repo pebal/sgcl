@@ -2,6 +2,7 @@
 // SGCL: a C++20 application platform
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
+// Data: the Unicode Character Database 16.0.0, Copyright Unicode, Inc.; Unicode-3.0, see NOTICE
 //------------------------------------------------------------------------------
 #pragma once
 
@@ -9,11 +10,11 @@
 // The break properties of UAX #29 as sorted ranges (detail/tables.h).
 // The default value of each property is zero and carries no range.
 
-#include "tables.h"
+#include <sgcl/txt/detail/tables.h>
 
-namespace sgcl::txt::detail {
+namespace sgcl::inline v1::txt::detail {
     // Grapheme_Cluster_Break
-    enum class gcb : uint8_t {
+    enum class Gcb : uint8_t {
         other,
         cr,
         lf,
@@ -31,7 +32,7 @@ namespace sgcl::txt::detail {
     };
 
     // Indic_Conjunct_Break, for rule GB9c
-    enum class incb : uint8_t {
+    enum class Incb : uint8_t {
         other,
         linker,
         consonant,
@@ -39,7 +40,7 @@ namespace sgcl::txt::detail {
     };
 
     // Word_Break
-    enum class wb : uint8_t {
+    enum class Wb : uint8_t {
         other,
         cr,
         lf,
@@ -62,7 +63,7 @@ namespace sgcl::txt::detail {
     };
 
     // Sentence_Break
-    enum class sb : uint8_t {
+    enum class Sb : uint8_t {
         other,
         cr,
         lf,
@@ -81,7 +82,7 @@ namespace sgcl::txt::detail {
     };
 
     // Line_Break, with rule LB1 resolved
-    enum class lb : uint8_t {
+    enum class Lb : uint8_t {
         al,
         bk,
         cr,

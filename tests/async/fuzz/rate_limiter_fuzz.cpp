@@ -21,7 +21,7 @@
 //
 // Built with libFuzzer (tests/fuzz/run.sh tests/async/fuzz/rate_limiter_fuzz.cpp)
 // or replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/async/rate_limiter.h"
+#include <sgcl/async/rate_limiter.h>
 
 #include <cmath>
 #include <cstdio>

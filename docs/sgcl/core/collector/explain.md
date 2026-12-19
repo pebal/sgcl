@@ -39,7 +39,7 @@ The types are named as `std::type_info::name()` names them, mangled on most comp
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
+#include <sgcl/core.h>
 #include <iostream>
 
 using namespace sgcl;

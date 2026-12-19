@@ -3,7 +3,7 @@
 # sgcl::encoding::xml::writer::declaration
 
 ```cpp
-writer& declaration() noexcept;
+const writer& declaration() const;
 ```
 
 Writes the XML declaration, `<?xml version="1.0" encoding="UTF-8"?>`, which only the first thing written may be.
@@ -24,13 +24,13 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

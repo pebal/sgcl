@@ -10,9 +10,10 @@ weak_set(const weak_set&) = delete;     // (3)
 
 Constructs a set.
 
-1. An empty set. Nothing is allocated: the table gets its buckets at the first insertion, and the first sweep is
-   due after sixteen insertions.
-2. Takes the table of `other` over, no entry copied or moved; `other` is empty after.
+1. An empty set. The set's expiry queue is made, one managed allocation of 40 bytes; the table gets its buckets at
+   the first insertion.
+2. Takes the table of `other` over, with its queue and the nodes watching for it, no entry copied or moved; `other`
+   is empty after, with a queue of its own made as in (1).
 3. The set is not copyable, as a [weak_map](../weak_map/weak_map.md) is not.
 
 ## Parameters
@@ -37,8 +38,8 @@ The set holds tracked pointers, so it lives on a stack or inside a managed objec
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <type_traits>
 
 using namespace sgcl;

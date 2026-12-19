@@ -6,9 +6,9 @@
 // time::date: the carrying constructor, the fields, the ISO week, the
 // calendar arithmetic, ISO 8601's text; against Go (tools/time_oracle.go)
 // and against the calendar and std::format of <chrono>.
-#include "sgcl/time/time.h"
-#include "tests/time/date_cases.h"
-#include "tests/types.h"
+#include <sgcl/time/time.h>
+#include <tests/time/date_cases.h>
+#include <tests/types.h>
 
 #include <chrono>
 #include <climits>
@@ -50,8 +50,8 @@ namespace {
         return std::format("{}{:04}-W{:02}-{}", w.year < 0 ? "-" : "", w.year < 0 ? -w.year : w.year, w.week, static_cast<int>(d.weekday()));
     }
 
-    // Whether T(0) compiles (0 -> const char* -> string would reach the
-    // constructor from text)
+    // Whether T(0) compiles (0 -> const char* -> string_view would reach the
+    // constructor from text; the deleted T(std::nullptr_t) takes it first)
     template<class T>
     concept from_literal_zero = requires { T(0); };
 }

@@ -3,17 +3,19 @@
 # sgcl::slog::journald
 
 ```cpp
-#include "sgcl/slog/syslog.h"   // or "sgcl/slog.h"
+#include <sgcl/slog/syslog.h>   // or <sgcl/slog.h>
 
 namespace sgcl::slog {
     class journald {
     public:
+        using families = sgcl::families<family::handler>;
+
         friend bool operator==(const journald& a, const journald& b) noexcept;
     };
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::slog::journald` is a handler that writes each record to systemd's journal in its native protocol: one datagram
 of fields to `/run/systemd/journal/socket`. The fields are `MESSAGE`, `PRIORITY` (the severity of
@@ -27,22 +29,31 @@ journald takes through a memfd) is dropped and counted.
 
 ## Rules
 
-- A journald is a handle: one word, a tracked word to the socket, which copies share.
-- One record, one datagram, from the thread that logs.
+- A journald is a handle: one word, a tracked word to the socket, which copies share. A move copies the word: the
+  handle moved from is the same handler. There is no empty journald: [open](open.md) makes the state.
+- One record, one datagram, from the thread that logs. The fields of the attributes are the record's as the logger
+  redacted them: a container or a document in a value is read with the logger's [options](../options.md)`::redact`,
+  its keys on the list written as `[REDACTED]`.
+- [close](close.md) ends it for every copy: the socket closed, a record after it counted in [dropped](dropped.md).
+  A handler dropped without `close()` keeps its socket until the collector takes the state, once no handle and no
+  logger holds it.
+- A journald takes part in the atomics by its word ([atomic](../../core/atomic-handle/README.md)),
+  `atomic<slog::journald>`, compared by identity.
 
 ## Member functions
 
 | Function | Description |
 |---|---|
 | [open](open.md) | connects to the journal |
-| `(destructor)` | lets go of the handle; the socket is closed once no handle holds it |
+| `(destructor)` | lets go of the handle; a socket not closed by `close()` is closed by the collector once no handle holds it |
 
 #### Records
 
 | Function | Description |
 |---|---|
 | [handle](handle.md) | sends a record as one entry |
-| [dropped](dropped.md) | the entries whose send failed |
+| [dropped](dropped.md) | the entries whose send failed, or that came after the close |
+| [close](close.md) | no more entries: the socket closed |
 
 ## Non-member functions
 
@@ -53,8 +64,8 @@ journald takes through a memfd) is dropped and counted.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/slog.h"
+#include <sgcl/io.h>
+#include <sgcl/slog.h>
 
 using namespace sgcl;
 
@@ -77,5 +88,6 @@ no journal here
 
 ## See also
 
+- [family::handler](../family/handler.md): the family it declares
 - [syslog](../syslog/README.md): RFC 5424 and the local syslog
 - [handler](../handler/README.md)

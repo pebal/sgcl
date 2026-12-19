@@ -31,14 +31,15 @@ None.
 
 ## Notes
 
-A number kept as its text is still a number: it is written back as its literal, [as_int](as_int.md),
-[as_uint](as_uint.md) and [as_double](as_double.md) read it, and two of them compare by their digits.
+A number kept as its text is still a number: it is written back as its literal, [as_string](as_string.md) gives
+it, [as_int](../mixin/document_ops/as_int.md), [as_uint](../mixin/document_ops/as_uint.md) and
+[as_double](../mixin/document_ops/as_double.md) read it, and two of them compare by their digits.
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -76,5 +77,5 @@ true
 ## See also
 
 - [options](../json-options.md): `keep_number_text`
-- [as_double](as_double.md): the number, rounded
+- [as_double](../mixin/document_ops/as_double.md): the number, rounded
 - [sgcl::encoding::json](README.md)

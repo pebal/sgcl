@@ -7,8 +7,10 @@ uint32_t plural_index(uint64_t n) const noexcept;
 ```
 
 Returns the form the catalog's rule gives `n`: the C expression of its Plural-Forms over unsigned 64-bit numbers, as
-libintl evaluates it (`&&`, `||` and `?:` short). A form past nplurals, and a division by zero (a trap in libintl),
-give form 0.
+libintl evaluates it (`&&`, `||` and `?:` short). A rule deeper than libintl evaluates (100 levels; `n+n+…+n` of
+101 terms is a tree as deep) is refused when the catalog is read ([parse_po](parse_po.md) an error, [parse_mo](parse_mo.md)
+the Germanic rule), so no part of a rule is ever taken as 0 in silence. A form past nplurals, and a division by zero
+(a trap in libintl), give form 0.
 
 ## Parameters
 
@@ -22,7 +24,7 @@ The form, from 0.
 
 ## Complexity
 
-Linear in the size of the rule.
+Linear in the size of the rule (at most 100 levels deep).
 
 ## Exceptions
 
@@ -31,8 +33,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

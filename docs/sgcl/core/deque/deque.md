@@ -7,7 +7,7 @@ deque() noexcept;                                                            // 
 explicit deque(size_type count) requires std::default_initializable<T>;      // (2)
 deque(size_type count, const T& value);                                      // (3)
 template<std::input_iterator InputIt> deque(InputIt first, InputIt last);    // (4)
-template<std::ranges::input_range R> explicit deque(R&& r);                  // (5)
+template<std::ranges::input_range R> deque(from_range_t, R&& r);             // (5)
 deque(std::initializer_list<T> ilist);                                       // (6)
 deque(const deque& other);                                                   // (7)
 deque(deque&& other) noexcept;                                               // (8)
@@ -20,8 +20,12 @@ Constructs a deque from one of the sources below.
 3. `count` copies of `value`.
 4. The elements of the range `[first, last)`, appended element by element, single-pass ranges included.
 5. The elements of the range `r`, each made from what the range gives: the pieces of a string, a view, another
-   container. Takes part only when `T` is constructible from the elements of `r` and `r` is not a deque of the
-   same type, which is the copy (7). The counterpart of `std::from_range` of C++23.
+   container. Its one spelling is C++23's, `deque(from_range, r)`: a range given without the tag does not compile.
+   Takes part when the elements of `r` convert to `T` implicitly, so a `deque<int>` makes no `deque<deque<int>>`,
+   which the explicit constructor from a count would take element by element; a container of the same type is a range
+   like another here, its elements copied. The end of `r` may be a sentinel of another type than its iterator (a
+   [generator](../generator/README.md), `views::take` of an unbounded range): a sized or forward range is counted
+   first and taken at once, any other appended element by element.
 6. The elements of `ilist`.
 7. A copy of `other`, in blocks of its own.
 8. Takes the map of `other` over; `other` is empty after.
@@ -67,8 +71,8 @@ A pair of iterators deduces the element type, as for a `vector`: `deque d(first,
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <list>
 
 using namespace sgcl;
@@ -82,7 +86,7 @@ int main() {
     std::list<double> halves = {0.5, 1.5};
     deque from_list(halves.begin(), halves.end());  // a deque<double>
 
-    deque<string> pieces(string("a,b,c").split(','));
+    deque<string> pieces(from_range, string("a,b,c").split(','));
     deque copy = digits;
     deque taken = std::move(digits);
 

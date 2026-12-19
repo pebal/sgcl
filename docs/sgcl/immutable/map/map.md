@@ -3,18 +3,20 @@
 # sgcl::immutable::map\<Key, T, Hash, KeyEqual\>::map
 
 ```cpp
-map();                                                                 // (1)
-explicit map(const Hash& hash, const KeyEqual& equal = KeyEqual());    // (2)
+map();                                                                                      // (1)
+explicit map(const Hash& hash, const KeyEqual& equal = KeyEqual());                         // (2)
 template<std::input_iterator InputIt>
-map(InputIt first, InputIt last,                                       // (3)
+map(InputIt first, InputIt last,                                                            // (3)
     const Hash& hash = Hash(), const KeyEqual& equal = KeyEqual())
     noexcept(/* see below */);
-map(std::initializer_list<value_type> ilist,                           // (4)
+map(std::initializer_list<value_type> ilist,                                                // (4)
     const Hash& hash = Hash(), const KeyEqual& equal = KeyEqual())
     noexcept(std::is_nothrow_copy_constructible_v<value_type> &&
              std::is_nothrow_move_constructible_v<value_type>);
-map(const map& other) noexcept;                                        // (5)
-map(map&& other) noexcept;                                             // (6)
+map(const map& other) noexcept;                                                             // (5)
+map(map&& other) noexcept;                                                                  // (6)
+template<std::ranges::input_range R>
+map(from_range_t, R&& r, const Hash& hash = Hash(), const KeyEqual& equal = KeyEqual());    // (7)
 ```
 
 Constructs a map from one of the sources below.
@@ -25,6 +27,11 @@ Constructs a map from one of the sources below.
 4. The elements of `ilist`, built at once.
 5. The version `other` holds: a copy of its two words and its function objects, every node shared.
 6. The same as (5): `other` keeps its version too.
+7. The elements of the range `r`: pairs, or tuples of two (`views::zip(keys, values)`, `views::enumerate(v)`), each
+   made a `value_type` of its two elements, as C++23 makes a pair of a tuple; otherwise as (3), the end of `r` may be
+   a sentinel of another type than its iterator. Its one spelling is C++23's, `map(from_range, r, ...)`: a range
+   given without the tag does not compile. Takes part when a `value_type` is made of the elements of `r`; a map is a
+   range like another here, its elements copied. `r | ranges::to<map>()` builds a map by it.
 
 A range or a list (3–4) is built at once, not by an insert per element: the elements are taken into a buffer,
 sorted by their hashes in the trie's order (the low chunk first, as the trie consumes it), and the trie is made
@@ -39,6 +46,7 @@ range does.
 | `hash` | the hash of the keys |
 | `equal` | the equality of the keys |
 | `first`, `last` | the range of elements, pairs of a key and a value |
+| `r` | the range the elements are made from |
 | `ilist` | the list of elements |
 | `other` | the map whose version is taken |
 
@@ -47,6 +55,7 @@ range does.
 - (1–2) Constant.
 - (3–4) O(*n* log *n*) for the sort of the hashes, *n* the number of elements given; every node made once.
 - (5–6) Constant.
+- (7) As (3), over the elements of `r`.
 
 ## Exceptions
 
@@ -68,9 +77,9 @@ inserts that would build the same map ([Benchmarks](../benchmarks.md#against-std
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/immutable.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/immutable.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

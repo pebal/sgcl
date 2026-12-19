@@ -7,7 +7,14 @@
 // stream moved from and moved onto itself, a stream read past its end and
 // with no room, a writer closed twice and written after its close, a
 // source or an output that fails half-way, no data and one byte.
-#include "common.h"
+#include <tests/compress/common.h>
+#include <tests/common/size_edges.h>
+#include <atomic>
+#include <chrono>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <thread>
+#include <unistd.h>
 
 #include <bzlib.h>
 
@@ -25,12 +32,15 @@ namespace {
     // A source of `data` that counts its closes, and fails with EIO at
     // byte `fail_at` (never, by default)
     struct source {
+    public:
+        using families = sgcl::families<io::family::closer, io::family::reader>;
+
         std::string data;
-        std::shared_ptr<int> closes = std::make_shared<int>(0);
+        sgcl::tracked_ptr<int> closes = sgcl::make_tracked<int>(0);   // shared by the copies the readers keep: a managed object
         size_t fail_at = SIZE_MAX;
         size_t at = 0;
 
-        expected<size_t, io::error> read(slice<byte> b) {
+        expected<size_t, io::error> read(span<byte> b) {
             if (at >= fail_at) {
                 return unexpected<io::error>(io::error(sgcl::error_code(EIO, std::system_category()), "read", "disk"));
             }
@@ -117,86 +127,82 @@ namespace {
         return text(*compress::bzip2::decompress(bytes(s)));
     }
 
-    // A writer moved from is closed: a close does nothing, a write gives
-    // io::errc::closed and is kept, and a reset gives it a new stream; the
-    // one moved to goes on with the stream, and a move onto itself changes
-    // nothing
+    // A writer is a handle (DESIGN 872): one moved from is the same
+    // writer, and so is a copy — a write through any of them goes on in the
+    // one stream, a close through one closes it for all; a write after it
+    // gives io::errc::closed; a reset through one gives all of them a new
+    // stream; an assignment makes the handle the other's writer
     template<class Make, class Decode>
     void moved_writer(Make make, Decode decode) {
         io::buffer sink;
         auto w = make(sink);
         ASSERT_TRUE(w.write(std::string("first, ")));
         auto moved = std::move(w);
+        EXPECT_TRUE(moved == w);
+        EXPECT_FALSE(w.is_closed());
+        ASSERT_TRUE(w.write(std::string("second")));   // through the one moved from: the same stream
+        auto copy = moved;
+        EXPECT_TRUE(copy == w);
+        ASSERT_TRUE(copy.write(std::string(", third")));
+        ASSERT_TRUE(moved.close());
         EXPECT_TRUE(w.is_closed());
-        EXPECT_FALSE(w.last_error());
-        EXPECT_TRUE(w.close());   // nothing to end: it has no stream
+        EXPECT_TRUE(copy.is_closed());
+        EXPECT_EQ(decode(contents(sink)), "first, second, third");
         auto late = w.write(std::string("lost"));
         ASSERT_FALSE(late);
         EXPECT_TRUE(late.error().is_closed());
-        ASSERT_TRUE(w.last_error());
-        EXPECT_TRUE(*w.last_error() == late.error());
-        auto closed = w.close();
-        ASSERT_FALSE(closed);
-        EXPECT_TRUE(closed.error() == late.error());
+        EXPECT_EQ(decode(contents(sink)), "first, second, third");
 
-        auto& same = moved;
-        moved = std::move(same);   // onto itself: nothing changes
-        EXPECT_FALSE(moved.is_closed());
-        ASSERT_TRUE(moved.write(std::string("second")));
-        ASSERT_TRUE(moved.close());
-        EXPECT_EQ(decode(contents(sink)), "first, second");
-
-        // the one moved from given a new stream
+        // a new stream through a copy: every handle writes it
         io::buffer again;
-        w.reset(again);
+        copy.reset(again);
         EXPECT_FALSE(w.is_closed());
         EXPECT_FALSE(w.last_error());
-        ASSERT_TRUE(w.write(std::string("third")));
-        ASSERT_TRUE(w.close());
-        EXPECT_EQ(decode(contents(again)), "third");
+        ASSERT_TRUE(w.write(std::string("fourth")));
+        ASSERT_TRUE(moved.close());
+        EXPECT_EQ(decode(contents(again)), "fourth");
 
-        // moved onto a writer that was writing: its stream dropped, the other's taken
+        // assigned the other's writer: the two handles one writer, the
+        // first writer's stream left as it was (no end written)
         io::buffer a, b;
         auto x = make(a);
         auto y = make(b);
         ASSERT_TRUE(x.write(std::string("x's")));
         ASSERT_TRUE(y.write(std::string("y's")));
         x = std::move(y);
-        EXPECT_TRUE(y.is_closed());
+        EXPECT_TRUE(x == y);
+        ASSERT_TRUE(y.write(std::string(" and more")));
         ASSERT_TRUE(x.close());
-        EXPECT_EQ(decode(contents(b)), "y's");
+        EXPECT_TRUE(y.is_closed());
+        EXPECT_EQ(decode(contents(b)), "y's and more");
     }
 
-    // A reader moved from has no stream: its reads give io::errc::closed
-    // (its last_error says so), its close closes nothing, and a reset gives
-    // it a new stream; the one moved to goes on where it was
+    // A reader is a handle as the writer: one moved from, and a copy, read
+    // on from the one place; a close through one closes the source once,
+    // every later read io::errc::closed; a reset gives all a new stream
     template<class Make>
     void moved_reader(const std::string& packed, const std::string& plain, Make make) {
-        source src{packed};
-        auto closes = src.closes;
+        sgcl::tracked_ptr<source> src = make_tracked<source>(source{packed});
+        auto closes = src->closes;
         auto r = make(io::reader(src));
         std::string head(100, 0);
-        ASSERT_TRUE(r.read_full(slice<byte>(reinterpret_cast<byte*>(head.data()), head.size())));
+        ASSERT_TRUE(r.read_full(span<byte>(reinterpret_cast<byte*>(head.data()), head.size())));
         auto moved = std::move(r);
+        EXPECT_TRUE(moved == r);
+        std::string mid(100, 0);
+        ASSERT_TRUE(r.read_full(span<byte>(reinterpret_cast<byte*>(mid.data()), mid.size())));   // the one moved from reads on
+        auto copy = moved;
+        EXPECT_EQ(head + mid + read_rest(copy), plain);
+        EXPECT_TRUE(moved.close());
+        EXPECT_EQ(*closes, 1);
         byte one[1];
         auto late = r.read(one);
         ASSERT_FALSE(late);
         EXPECT_TRUE(late.error().is_closed());
-        ASSERT_TRUE(r.last_error());
-        EXPECT_EQ(r.last_error()->code(), compress::errc::io);
-        EXPECT_EQ(r.last_error()->offset(), 0u);
-        EXPECT_TRUE(r.close());
-        EXPECT_EQ(*closes, 0);   // the stream is the other's
-
-        auto& same = moved;
-        moved = std::move(same);   // onto itself: nothing changes
-        EXPECT_EQ(head + read_rest(moved), plain);
-        EXPECT_TRUE(moved.close());
-        EXPECT_EQ(*closes, 1);
 
         r.reset(io::reader(source{packed}));
-        EXPECT_FALSE(r.last_error());
-        EXPECT_EQ(read_rest(r), plain);
+        EXPECT_FALSE(copy.last_error());
+        EXPECT_EQ(read_rest(copy), plain);
     }
 
     // Past its end a reader gives 0, every time; a read with no room gives
@@ -204,7 +210,7 @@ namespace {
     template<class Make>
     void past_the_end(const std::string& packed, const std::string& plain, Make make) {
         auto r = make(io::reader(source{packed}));
-        EXPECT_EQ(r.read(slice<byte>()).value_or(99), 0u);
+        EXPECT_EQ(r.read(span<byte>()).value_or(99), 0u);
         EXPECT_EQ(read_rest(r), plain);
         byte b[16];
         for (int i = 0; i < 3; ++i) {
@@ -212,7 +218,7 @@ namespace {
             ASSERT_TRUE(n);
             EXPECT_EQ(*n, 0u);
         }
-        EXPECT_EQ(r.read(slice<byte>()).value_or(99), 0u);
+        EXPECT_EQ(r.read(span<byte>()).value_or(99), 0u);
         EXPECT_FALSE(r.last_error());
     }
 
@@ -220,8 +226,8 @@ namespace {
     // offset reached, and the same for every read after
     template<class Make>
     void failing_source(const std::string& packed, Make make) {
-        source src{packed};
-        src.fail_at = packed.size() / 2;
+        sgcl::tracked_ptr<source> src = make_tracked<source>(source{packed});
+        src->fail_at = packed.size() / 2;
         auto r = make(io::reader(src));
         auto all = r.read_all();
         ASSERT_FALSE(all);
@@ -336,17 +342,18 @@ TEST(CompressBoundaries_Tests, MovedReaders) {
                  [&](const io::reader& in) { return compress::zlib::reader(in, {.dictionary = bytes(dict)}); });
 }
 
-// The header of a gzip reader moved from: none, the stream is the other's
+// The header of a gzip reader moved from: the same reader's header
 TEST(CompressBoundaries_Tests, AMovedGzipReadersHeader) {
     auto packed = text(compress::gzip::compress(bytes(std::string("data")), {.header = {.name = "n.txt"}}));
     compress::gzip::reader r(io::reader(source{packed}));
     auto moved = std::move(r);
     auto h = r.header();
-    ASSERT_FALSE(h);
-    EXPECT_EQ(h.error().code(), compress::errc::io);
+    ASSERT_TRUE(h);
+    EXPECT_EQ(h->name, "n.txt");
     auto mh = moved.header();
     ASSERT_TRUE(mh);
     EXPECT_EQ(mh->name, "n.txt");
+    EXPECT_EQ(read_rest(moved), "data");
 }
 
 TEST(CompressBoundaries_Tests, ReadsPastTheEnd) {
@@ -431,7 +438,7 @@ TEST(CompressBoundaries_Tests, AWriteAfterTheCloseIsKept) {
 // write of no bytes writes nothing either
 TEST(CompressBoundaries_Tests, EmptyStreams) {
     auto check = [](auto&& w, io::buffer& sink, auto decode) {
-        ASSERT_TRUE(w.write(slice<const byte>()));
+        ASSERT_TRUE(w.write(span<const byte>()));
         ASSERT_TRUE(w.close());
         EXPECT_GT(sink.size(), 0u);
         EXPECT_EQ(decode(contents(sink)), "");
@@ -462,7 +469,7 @@ TEST(CompressBoundaries_Tests, AnOutputThatFailsHalfWay) {
     for (auto& ch : plain) {
         ch = char(rng());
     }
-    auto check = [&](auto&& w, failing_after& out) {
+    auto check = [&](auto&& w, const sgcl::tracked_ptr<failing_after>& out) {
         for (size_t i = 0; i < plain.size(); i += 50000) {
             if (!w.write(bytes(plain.substr(i, 50000)))) {
                 break;
@@ -473,22 +480,28 @@ TEST(CompressBoundaries_Tests, AnOutputThatFailsHalfWay) {
         EXPECT_TRUE(is_eio(c.error()));
         ASSERT_TRUE(w.last_error());
         EXPECT_TRUE(is_eio(*w.last_error()));
-        int calls = out.calls;
+        int calls = out->calls;
         EXPECT_FALSE(w.write(std::string("more")));
         EXPECT_FALSE(w.close());
-        EXPECT_EQ(out.calls, calls);
-        EXPECT_EQ(out.failures, 1);
-        EXPECT_LE(out.taken, 1000u);
+        EXPECT_EQ(out->calls, calls);
+        EXPECT_EQ(out->failures, 1);
+        EXPECT_LE(out->taken, 1000u);
     };
-    failing_after a(1000), b(1000), c(1000), d(1000), e(1000), f(1000), g(1000);
+    sgcl::tracked_ptr<failing_after> a = make_tracked<failing_after>(1000);
+    sgcl::tracked_ptr<failing_after> b = make_tracked<failing_after>(1000);
+    sgcl::tracked_ptr<failing_after> c = make_tracked<failing_after>(1000);
+    sgcl::tracked_ptr<failing_after> d = make_tracked<failing_after>(1000);
+    sgcl::tracked_ptr<failing_after> e = make_tracked<failing_after>(1000);
+    sgcl::tracked_ptr<failing_after> f = make_tracked<failing_after>(1000);
+    sgcl::tracked_ptr<failing_after> g = make_tracked<failing_after>(1000);
     check(compress::lz4::writer(g, {.block_size = compress::lz4::block_size::kb64}), g);
-    failing_after h(1000);
+    sgcl::tracked_ptr<failing_after> h = make_tracked<failing_after>(1000);
     check(compress::snappy::writer(h), h);
-    failing_after i(1000);
+    sgcl::tracked_ptr<failing_after> i = make_tracked<failing_after>(1000);
     check(compress::zstd::writer(i, {.level = 1}), i);
-    failing_after j(1000);
+    sgcl::tracked_ptr<failing_after> j = make_tracked<failing_after>(1000);
     check(compress::brotli::writer(j, {.level = 1}), j);
-    failing_after k(1000);
+    sgcl::tracked_ptr<failing_after> k = make_tracked<failing_after>(1000);
     check(compress::bzip2::writer(k, {.level = 1}), k);
     check(compress::flate::writer(a), a);
     check(compress::zlib::writer(b), b);
@@ -719,7 +732,8 @@ TEST(CompressBoundaries_Tests, ZipNamesAndCommentsAtTheLimit) {
 }
 
 // The zip writer closed twice, and called after its close: set_comment's
-// comment would be lost, so it is refused as create is
+// comment would be lost, so it answers as create does, io::errc::closed
+// (DESIGN 1023 point 7; review round 1, D3: invalid_argument before)
 TEST(CompressBoundaries_Tests, ZipWriterAfterItsClose) {
     io::buffer out;
     zip::writer w(out);
@@ -731,8 +745,9 @@ TEST(CompressBoundaries_Tests, ZipWriterAfterItsClose) {
     EXPECT_TRUE(w.is_closed());
     auto c = w.set_comment("late");
     ASSERT_FALSE(c);
-    EXPECT_EQ(c.error().code(), compress::errc::invalid_argument);
-    EXPECT_EQ(std::string(c.error().message().view()), "zip: set_comment after close");
+    EXPECT_EQ(c.error().code(), compress::errc::io);
+    ASSERT_TRUE(c.error().io_error());
+    EXPECT_TRUE(c.error().io_error()->is_closed()) << c.error().message().as_string_view();
     ASSERT_TRUE(w.last_error());
     EXPECT_TRUE(*w.last_error() == c.error());
     EXPECT_FALSE(w.close());
@@ -743,32 +758,37 @@ TEST(CompressBoundaries_Tests, ZipWriterAfterItsClose) {
     EXPECT_TRUE(zip::archive::from(out.data()));
 }
 
-// A zip or 7z writer moved from is closed, with no archive: what it is
-// asked is refused as after a close, and the one moved to writes on
+// A zip writer is a handle (DESIGN 872): one moved from, and a copy, are
+// the same writer, entries through any of them in the one archive. A 7z
+// writer moved from is closed, with no archive: what it is asked is
+// refused as after a close, and the one moved to writes on
 TEST(CompressBoundaries_Tests, MovedArchiveWriters) {
     {
         io::buffer out;
         zip::writer w(out);
         ASSERT_TRUE(w.add("a.txt", bytes(std::string("first"))));
         auto moved = std::move(w);
+        EXPECT_TRUE(moved == w);
+        EXPECT_FALSE(w.is_closed());
+        ASSERT_TRUE(w.add("b.txt", bytes(std::string("second"))));
+        auto copy = moved;
+        auto c = copy.create("c.txt");
+        ASSERT_TRUE(c);
+        ASSERT_TRUE(c->write(std::string("third")));
+        ASSERT_TRUE(moved.close());   // ends c.txt
         EXPECT_TRUE(w.is_closed());
-        EXPECT_FALSE(w.last_error());
-        EXPECT_TRUE(w.close());
         size_t size = out.size();
         auto late = w.create("lost.txt");
         ASSERT_FALSE(late);
-        EXPECT_EQ(late.error().code(), compress::errc::invalid_argument);
-        EXPECT_FALSE(w.add("lost.txt", bytes(std::string("x"))));
-        EXPECT_FALSE(w.close());
+        ASSERT_TRUE(late.error().io_error());
+        EXPECT_TRUE(late.error().io_error()->is_closed());   // as 7z and tar (DESIGN 1023)
+        EXPECT_FALSE(copy.close());   // the error kept
         EXPECT_EQ(out.size(), size);
-        auto& same = moved;
-        moved = std::move(same);
-        ASSERT_TRUE(moved.add("b.txt", bytes(std::string("second"))));
-        ASSERT_TRUE(moved.close());
         auto a = zip::archive::from(out.data());
         ASSERT_TRUE(a);
-        ASSERT_EQ(a->entries().size(), 2u);
+        ASSERT_EQ(a->entries().size(), 3u);
         EXPECT_EQ(text(*a->read("b.txt")), "second");
+        EXPECT_EQ(text(*a->read("c.txt")), "third");
     }
     {
         io::buffer out;
@@ -778,9 +798,10 @@ TEST(CompressBoundaries_Tests, MovedArchiveWriters) {
         EXPECT_TRUE(w.is_closed());
         EXPECT_FALSE(w.last_error());
         EXPECT_TRUE(w.close());
-        auto lost = w.create("lost.txt");
-        EXPECT_FALSE(lost.write(std::string("x")));
-        w.add_directory("d");
+        auto lost = w.create("lost.txt");   // a moved-from writer: closed, no stream made (DESIGN 1023)
+        ASSERT_FALSE(lost);
+        EXPECT_EQ(lost.error().code(), compress::errc::io);
+        EXPECT_FALSE(w.add_directory("d"));
         ASSERT_TRUE(w.last_error());
         EXPECT_FALSE(w.close());
         auto& same = moved;
@@ -879,7 +900,7 @@ TEST(CompressBoundaries_Tests, TarNamesAtUstarsLimits) {
         tar::reader r(io::reader(source{contents(out)}));
         auto e = r.next();
         ASSERT_TRUE(e && *e);
-        EXPECT_EQ(std::string((*e)->name.view()), name);
+        EXPECT_EQ(std::string((*e)->name.as_string_view()), name);
         EXPECT_EQ(read_rest(r), "abc");
     }
 }
@@ -903,20 +924,21 @@ TEST(CompressBoundaries_Tests, TarWriterAtItsEnds) {
     EXPECT_FALSE(w.close());
     EXPECT_EQ(out.size(), size);
 
-    failing_after sink(1000);
+    sgcl::tracked_ptr<failing_after> sink = make_tracked<failing_after>(1000);
     tar::writer f(sink);
     ASSERT_TRUE(f.write_header(tar_file("big", 4000)));
     auto first = f.write(bytes(std::string(2000, 'x')));
     ASSERT_FALSE(first);
     EXPECT_TRUE(is_eio(first.error()));
-    int calls = sink.calls;
+    int calls = sink->calls;
     EXPECT_FALSE(f.write(bytes(std::string(2000, 'x'))));
-    auto c = f.close();
+    auto c = f.close();   // the archive's form of the kept error (DESIGN 1023)
     ASSERT_FALSE(c);
-    EXPECT_TRUE(is_eio(c.error()));
+    ASSERT_TRUE(c.error().io_error());
+    EXPECT_TRUE(is_eio(*c.error().io_error()));
     ASSERT_TRUE(f.last_error());
     EXPECT_EQ(f.last_error()->code(), compress::errc::io);
-    EXPECT_EQ(sink.calls, calls);
+    EXPECT_EQ(sink->calls, calls);
 }
 
 // A tar write before any header: refused, kept, and said as it is (no
@@ -927,56 +949,54 @@ TEST(CompressBoundaries_Tests, TarWritesOutsideAnEntry) {
     auto early = w.write(std::string("x"));
     ASSERT_FALSE(early);
     ASSERT_TRUE(w.last_error());
-    EXPECT_EQ(std::string(w.last_error()->message().view()), "tar: a write before any header");
+    EXPECT_EQ(std::string(w.last_error()->message().as_string_view()), "tar: a write before any header");
     EXPECT_EQ(w.last_error()->code(), compress::errc::invalid_argument);
     EXPECT_EQ(out.size(), 0u);
-    EXPECT_FALSE(w.write(slice<const byte>()));   // even no bytes: the error kept is every write's
+    EXPECT_FALSE(w.write(span<const byte>()));   // even no bytes: the error kept is every write's
     io::buffer out2;
     tar::writer v(out2);
-    ASSERT_TRUE(v.write(slice<const byte>()));   // no bytes before a header: nothing to refuse
+    ASSERT_TRUE(v.write(span<const byte>()));   // no bytes before a header: nothing to refuse
     ASSERT_TRUE(v.write_header(tar_file("a.txt", 2)));
     ASSERT_FALSE(v.write(std::string("abc")));
-    EXPECT_EQ(std::string(v.last_error()->message().view()), "tar: entry a.txt: a write past its size");
+    EXPECT_EQ(std::string(v.last_error()->message().as_string_view()), "tar: entry a.txt: a write past its size");
 }
 
-// A tar writer or reader moved from: the stream is the other's
+// A tar writer or reader moved from, and a copy: the same one (DESIGN 872)
 TEST(CompressBoundaries_Tests, MovedTarWriterAndReader) {
     io::buffer out;
     tar::writer w(out);
     ASSERT_TRUE(w.write_header(tar_file("a", 2)));
     auto moved = std::move(w);
-    EXPECT_FALSE(w.last_error());
-    EXPECT_TRUE(w.close());
-    EXPECT_FALSE(w.write_header(tar_file("lost", 0)));
-    EXPECT_FALSE(w.write(std::string("x")));
-    EXPECT_FALSE(w.close());
-    auto& same = moved;
-    moved = std::move(same);
-    ASSERT_TRUE(moved.write(std::string("ab")));
+    EXPECT_TRUE(moved == w);
+    ASSERT_TRUE(w.write(std::string("a")));
+    auto copy = moved;
+    ASSERT_TRUE(copy.write(std::string("b")));
     ASSERT_TRUE(moved.close());
+    EXPECT_FALSE(w.write_header(tar_file("lost", 0)));   // after the close: closed, kept
+    EXPECT_FALSE(copy.close());
 
-    source src{contents(out)};
-    auto closes = src.closes;
+    sgcl::tracked_ptr<source> src = make_tracked<source>(source{contents(out)});
+    auto closes = src->closes;
     tar::reader r{io::reader(src)};
     ASSERT_TRUE(r.next());
     auto m = std::move(r);
-    auto n = r.next();
-    ASSERT_FALSE(n);
-    EXPECT_EQ(n.error().code(), compress::errc::io);
-    byte b[4];
+    EXPECT_TRUE(m == r);
+    byte b[1];
     auto rd = r.read(b);
-    ASSERT_FALSE(rd);
-    EXPECT_TRUE(rd.error().is_closed());
-    EXPECT_TRUE(r.close());
-    EXPECT_EQ(*closes, 0);
-    auto& self = m;
-    m = std::move(self);
-    EXPECT_EQ(read_rest(m), "ab");
+    ASSERT_TRUE(rd);
+    ASSERT_EQ(*rd, 1u);
+    EXPECT_EQ(char(b[0]), 'a');
+    auto t = m;
+    EXPECT_EQ(read_rest(t), "b");
     auto end = m.next();
     ASSERT_TRUE(end);
     EXPECT_FALSE(*end);
-    EXPECT_TRUE(m.close());
+    EXPECT_TRUE(r.close());
     EXPECT_EQ(*closes, 1);
+    auto n = t.next();
+    ASSERT_FALSE(n);
+    ASSERT_TRUE(n.error().io_error());
+    EXPECT_TRUE(n.error().io_error()->is_closed());
 }
 
 // Every decompress in memory against max_size: the output exactly at it,
@@ -1068,6 +1088,64 @@ TEST(CompressBoundaries_Tests, DecompressAtTheSizeLimit) {
     EXPECT_EQ(compress::bzip2::decompress(bytes(bz2(one)), zero).error().code(), compress::errc::too_large);
 }
 
+// The size limits at every edge of their type (tests/common/size_edges.h,
+// package 1272a): a limit at or above what the data makes gives the data,
+// one below it errc::too_large, and no limit near the type's maximum is
+// added to, rounded or reserved into a smaller one. The decoders' pages:
+// flate and bzip2 stop at max_size; lz4's block form makes at most max_size
+// bytes and takes a room of the smaller of max_size and what the block can
+// make; lzma checks the dictionary its header asks for, as large as the data
+// when the header gives the size, against max_memory before any work.
+TEST(CompressBoundaries_Tests, SizeLimitsAtTheEdgesOfTheirType) {
+    const std::string plain = sample();
+    const uint64_t n = plain.size();
+    auto f = compress::flate::compress(bytes(plain));
+    auto b = bytes(bz2(plain));
+    auto block = compress::lz4::compress_block(bytes(plain));
+    auto checked = [&](const char* name, uint64_t limit, auto made) {
+        SCOPED_TRACE(name);
+        if (limit >= n) {
+            ASSERT_TRUE(made);
+            EXPECT_EQ(text(*made), plain);
+        } else {
+            ASSERT_FALSE(made);
+            EXPECT_EQ(made.error().code(), compress::errc::too_large);
+        }
+    };
+    sgcl_test::for_each_size_edge<uint64_t>({n}, [&](uint64_t v) {
+        checked("flate", v, compress::flate::decompress(f, compress::limits{.max_size = v}));
+        checked("bzip2", v, compress::bzip2::decompress(b, compress::limits{.max_size = v}));
+        checked("lz4 block", v, compress::lz4::decompress_block(block, size_t(v)));
+    });
+    EXPECT_GE(sgcl_test::count_size_edges<uint64_t>({n}, [&](uint64_t v) { return v < n; }), 4u);
+    EXPECT_GE(sgcl_test::count_size_edges<uint64_t>({n}, [&](uint64_t v) { return v >= n; }), 10u);
+
+    // lzma: the header's dictionary (bytes 1 to 4, little-endian, of the
+    // .lzma format) and the size it gives (bytes 5 to 12) name what
+    // max_memory is held against; the page names the dictionary alone, so a
+    // limit below it is refused and one a MiB above it (the decoder's own
+    // probability tables, kilobytes, beside it) passes; between the two the
+    // test asserts nothing
+    auto l = compress::lzma::compress(bytes(plain));
+    ASSERT_GE(l.size(), 13u);
+    uint64_t dictionary = 0;
+    for (int i = 4; i >= 1; --i) {
+        dictionary = dictionary << 8 | uint64_t(uint8_t(l[size_t(i)]));
+    }
+    const uint64_t asked = std::min(dictionary, n);
+    sgcl_test::for_each_size_edge<uint64_t>({asked}, [&](uint64_t v) {
+        auto made = compress::lzma::decompress(l, compress::limits{.max_size = n, .max_memory = v});
+        if (v < asked) {
+            ASSERT_FALSE(made);
+            EXPECT_EQ(made.error().code(), compress::errc::too_large);
+        } else if (v - asked >= (uint64_t(1) << 20)) {
+            ASSERT_TRUE(made);
+            EXPECT_EQ(text(*made), plain);
+        }
+    });
+    EXPECT_GE(sgcl_test::count_size_edges<uint64_t>({asked}, [&](uint64_t v) { return v < asked; }), 4u);
+}
+
 // The ranges of the options: their ends taken, one past them refused
 TEST(CompressBoundaries_Tests, OptionsAtTheirEnds) {
     using compress::level;
@@ -1150,11 +1228,11 @@ TEST(CompressBoundaries_Tests, TheErrorAtItsEnds) {
     EXPECT_EQ(e.code(), compress::errc::corrupt);
     EXPECT_EQ(e.offset(), 0u);
     EXPECT_FALSE(e.io_error());
-    EXPECT_EQ(std::string(e.message().view()), "offset 0: corrupt data");
+    EXPECT_EQ(std::string(e.message().as_string_view()), "offset 0: corrupt data");
     EXPECT_TRUE(e == e);
     EXPECT_TRUE(e == compress::error(compress::errc::corrupt, 0));
     compress::error far(compress::errc::checksum, UINT64_MAX, "x");
-    EXPECT_EQ(std::string(far.message().view()), "offset 18446744073709551615: x");
+    EXPECT_EQ(std::string(far.message().as_string_view()), "offset 18446744073709551615: x");
     EXPECT_EQ(compress::compress_category().message(0), "unknown compress error");
     EXPECT_EQ(compress::compress_category().message(13), "unknown compress error");
     EXPECT_EQ(compress::compress_category().message(int(compress::errc::insecure_path)), "insecure path");
@@ -1162,30 +1240,33 @@ TEST(CompressBoundaries_Tests, TheErrorAtItsEnds) {
     EXPECT_EQ(compress::make_error_code(compress::errc::io).value(), int(compress::errc::io));
 }
 
-// The task's forms of a stream moved from: the same as the thread's
+// The task's forms of a stream moved from: the same stream, as the thread's
 TEST(CompressBoundaries_Tests, MovedStreamsInATask) {
     auto task = sgcl::async::spawn([]() -> sgcl::async::task<int> {
         int ok = 0;
         io::buffer sink;
         compress::gzip::writer w(sink);
         auto wm = std::move(w);
-        auto wr = co_await w.async_write(bytes(std::string("x")));
-        ok += !wr && wr.error().is_closed();
+        ok += bool(co_await w.async_write(bytes(std::string("x"))));
         ok += bool(co_await wm.async_write(bytes(std::string("y"))));
-        ok += bool(co_await wm.async_close());
-        compress::xz::reader r(io::reader(source{contents(sink)}));
+        ok += bool(co_await w.async_close());
+        ok += wm.is_closed();
+        compress::gzip::reader r(io::reader(source{contents(sink)}));
         auto rm = std::move(r);
-        byte b[8];
-        auto rr = co_await r.async_read(b);
-        ok += !rr && rr.error().is_closed();
+        sgcl::vector<byte> b(8);   // an async read keeps its buffer: a managed one
+        auto rr = co_await r.async_read(b.as_slice());
+        ok += rr && *rr == 2 && char(b[0]) == 'x' && char(b[1]) == 'y';
+        auto rest = co_await rm.async_read(b.as_slice());
+        ok += rest && *rest == 0;
         tar::reader t(io::reader(source{std::string(1024, '\0')}));
         auto tm = std::move(t);
-        ok += !(co_await t.async_next());
-        auto end = co_await tm.async_next();
+        auto end = co_await t.async_next();
         ok += end && !*end;
+        auto again = co_await tm.async_next();
+        ok += again && !*again;
         co_return ok;
     }());
-    EXPECT_EQ(task.wait(), 6);
+    EXPECT_EQ(task.wait(), 8);
     sgcl::async::scheduler::stop();
 }
 
@@ -1226,6 +1307,92 @@ TEST(CompressBoundaries_Tests, GzipFilesAtTheirEnds) {
     EXPECT_FALSE(std::filesystem::exists(s / "dir.gz"));
     EXPECT_FALSE(compress::gzip::compress_file(path_of(s / "missing")));
     EXPECT_FALSE(std::filesystem::exists(s / "missing.gz"));
+}
+
+// The audit's case (compress-enc 6): the output was opened with
+// O_CREAT|O_TRUNC, following a link: a planted "a.gz" -> victim had the
+// victim truncated and written with the compressed bytes. Fails before:
+// the victim holds the gzip stream. The output is a temporary beside it
+// now, renamed over the name: the link replaced, never written through
+TEST(CompressBoundaries_Tests, GzipFilesOutputALink) {
+    scratch_dir scratch("sgcl-gzlink");
+    const auto& s = scratch.path();
+    put_file(s / "a", "the input");
+    put_file(s / "victim", "victim");
+    std::filesystem::create_symlink(s / "victim", s / "a.gz");
+    ASSERT_TRUE(compress::gzip::compress_file(path_of(s / "a")));
+    EXPECT_EQ(slurp(s / "victim"), "victim");
+    EXPECT_FALSE(std::filesystem::is_symlink(s / "a.gz"));
+    EXPECT_EQ(gunzip(slurp(s / "a.gz")), "the input");
+    EXPECT_EQ(slurp(s / "a"), "the input");   // keep: true by default
+    // decompress: "b" a link to "b.gz" itself; the input is never truncated
+    put_file(s / "b.gz", slurp(s / "a.gz"));
+    std::filesystem::create_symlink("b.gz", s / "b");
+    ASSERT_TRUE(compress::gzip::decompress_file(path_of(s / "b.gz")));
+    EXPECT_FALSE(std::filesystem::is_symlink(s / "b"));
+    EXPECT_EQ(slurp(s / "b"), "the input");
+    EXPECT_EQ(gunzip(slurp(s / "b.gz")), "the input");
+    // decompress: the output a link to a victim
+    put_file(s / "c.gz", slurp(s / "a.gz"));
+    std::filesystem::create_symlink(s / "victim", s / "c");
+    ASSERT_TRUE(compress::gzip::decompress_file(path_of(s / "c.gz")));
+    EXPECT_EQ(slurp(s / "victim"), "victim");
+    EXPECT_EQ(slurp(s / "c"), "the input");
+    // no temporary left
+    for (const auto& e : std::filesystem::directory_iterator(s)) {
+        EXPECT_EQ(e.path().filename().string().find(".tmp-"), std::string::npos) << e.path();
+    }
+}
+
+// A FIFO at the output's name made the open wait for a reader; a failure
+// half way leaves the .gz that was there as it was (it was truncated, then
+// removed); the input's set-id bits never reach the output; its time does
+TEST(CompressBoundaries_Tests, GzipFilesOutputAtItsEdges) {
+    scratch_dir scratch("sgcl-gzedge");
+    const auto& s = scratch.path();
+    put_file(s / "f", "fifo next door");
+    ASSERT_EQ(::mkfifo((s / "f.gz").c_str(), 0600), 0);
+    std::atomic<bool> done{false};
+    const std::string fifo = (s / "f.gz").string();
+    std::atomic<bool> unblocked{false};   // the helper had to open the FIFO: the writer waited for a reader
+    std::thread unblock([fifo, &done, &unblocked] {   // a writer still waiting after 30 s is let go
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        while (!done.load() && std::chrono::steady_clock::now() < until) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        if (!done.load()) {
+            unblocked = true;
+            const int fd = ::open(fifo.c_str(), O_RDONLY | O_NONBLOCK);
+            if (fd >= 0) {
+                ::close(fd);
+            }
+        }
+    });
+    const bool made = bool(compress::gzip::compress_file(path_of(s / "f")));
+    done.store(true);
+    unblock.join();
+    EXPECT_TRUE(made);
+    // no wait for a reader, seen directly, not against the clock
+    // (RULES, tests under load; the bound was 2 s, the helper's 3 s)
+    EXPECT_FALSE(unblocked.load());
+    EXPECT_TRUE(std::filesystem::is_regular_file(s / "f.gz"));
+    EXPECT_EQ(gunzip(slurp(s / "f.gz")), "fifo next door");
+    // a .gz that does not decompress: the file of its name there before kept
+    put_file(s / "bad.gz", "\x1f\x8b\x08\x00broken");
+    put_file(s / "bad", "kept");
+    EXPECT_FALSE(compress::gzip::decompress_file(path_of(s / "bad.gz")));
+    EXPECT_EQ(slurp(s / "bad"), "kept");
+    // set-id bits off, the permission bits and the time kept
+    put_file(s / "run", "#!/bin/sh\n");
+    ASSERT_EQ(::chmod((s / "run").c_str(), 04755), 0);
+    const auto when = std::filesystem::file_time_type::clock::now() - std::chrono::hours(48);
+    std::filesystem::last_write_time(s / "run", when);
+    ASSERT_TRUE(compress::gzip::compress_file(path_of(s / "run")));
+    struct ::stat st;
+    ASSERT_EQ(::stat((s / "run.gz").c_str(), &st), 0);
+    EXPECT_EQ(st.st_mode & (S_ISUID | S_ISGID), 0u);
+    EXPECT_EQ(st.st_mode & 0700, 0700u);
+    EXPECT_EQ(std::filesystem::last_write_time(s / "run.gz"), std::filesystem::last_write_time(s / "run"));
 }
 
 namespace {
@@ -1287,7 +1454,8 @@ namespace {
 // add_file on the three writers: the file's bytes, mode and time under its
 // own name or one given, an empty file, a link followed; a missing path, a
 // directory and a directory's name refused by the call alone; a writer
-// closed or moved from refuses it as after a close; an output that fails
+// closed refuses it as after a close (a zip or tar writer moved from is
+// the same writer), a 7z writer moved from as closed; an output that fails
 // half-way is the archive's error, kept
 TEST(CompressBoundaries_Tests, WritersAddFiles) {
     added_files files;
@@ -1301,7 +1469,7 @@ TEST(CompressBoundaries_Tests, WritersAddFiles) {
         ASSERT_EQ(a->entries().size(), 4u);
         std::vector<std::string> names;
         for (auto& e : a->entries()) {
-            names.emplace_back(e.name.view());
+            names.emplace_back(e.name.as_string_view());
         }
         EXPECT_EQ(names, (std::vector<std::string>{"empty.txt", "one.txt", "data/big.bin", "link.txt"}));
         EXPECT_EQ(text(*a->read("empty.txt")), "");
@@ -1309,15 +1477,17 @@ TEST(CompressBoundaries_Tests, WritersAddFiles) {
         EXPECT_EQ(text(*a->read("link.txt")), "x");
         EXPECT_EQ(unsigned(a->entries()[1].mode), 0600u);
         EXPECT_EQ(unsigned(a->entries()[2].mode), 0751u);
-        EXPECT_EQ(a->entries()[1].modified.unix(), files.when.unix());
+        EXPECT_EQ(a->entries()[1].modified.unix_seconds(), files.when.unix_seconds());
         EXPECT_EQ(a->entries()[2].method, zip::method::deflate);
         auto late = w.add_file(files.at("one.txt"));
         ASSERT_FALSE(late);
-        EXPECT_EQ(late.error().code(), compress::errc::invalid_argument);   // "zip: create after close", kept
+        ASSERT_TRUE(late.error().io_error());
+        EXPECT_TRUE(late.error().io_error()->is_closed());   // io::errc::closed, kept (DESIGN 1023)
         EXPECT_TRUE(w.last_error());
-        zip::writer v(out);
-        auto moved = std::move(v);
-        EXPECT_FALSE(v.add_file(files.at("one.txt")));
+        auto moved = std::move(w);   // the same writer: closed
+        EXPECT_FALSE(w.add_file(files.at("one.txt")));
+        zip::writer empty;
+        EXPECT_THROW((void)empty.add_file(files.at("one.txt")), std::logic_error);   // an empty handle (DESIGN 872)
     }
     {
         io::buffer out;
@@ -1330,12 +1500,12 @@ TEST(CompressBoundaries_Tests, WritersAddFiles) {
             if (!*e) {
                 break;
             }
-            names.emplace_back((*e)->name.view());
+            names.emplace_back((*e)->name.as_string_view());
             std::string data = read_rest(r);
             if ((*e)->name == "data/big.bin") {
                 EXPECT_EQ(data, files.big);
                 EXPECT_EQ(unsigned((*e)->mode), 0751u);
-                EXPECT_EQ((*e)->modified.unix(), files.when.unix());
+                EXPECT_EQ((*e)->modified.unix_seconds(), files.when.unix_seconds());
             } else if ((*e)->name == "link.txt") {
                 EXPECT_EQ(data, "x");
                 EXPECT_EQ((*e)->type, tar::kind::file);
@@ -1353,14 +1523,14 @@ TEST(CompressBoundaries_Tests, WritersAddFiles) {
         EXPECT_FALSE(m.add_file(files.at("one.txt")));
         EXPECT_TRUE(m.last_error());
         // an output that fails half-way through the file: the archive's error, kept
-        failing_after sink(1000);
+        sgcl::tracked_ptr<failing_after> sink = make_tracked<failing_after>(1000);
         tar::writer f{io::writer(sink)};
         auto failed = f.add_file(files.at("big.bin"));
         ASSERT_FALSE(failed);
         ASSERT_TRUE(f.last_error());
         EXPECT_TRUE(*f.last_error() == failed.error());
         EXPECT_FALSE(f.add_file(files.at("one.txt")));
-        EXPECT_EQ(sink.failures, 1);
+        EXPECT_EQ(sink->failures, 1);
     }
     {
         io::buffer out;
@@ -1370,13 +1540,13 @@ TEST(CompressBoundaries_Tests, WritersAddFiles) {
         auto a = sevenzip::archive::from(out.data());
         ASSERT_TRUE(a);
         ASSERT_EQ(a->entries().size(), 4u);
-        EXPECT_EQ(std::string(a->entries()[2].name.view()), "data/big.bin");
+        EXPECT_EQ(std::string(a->entries()[2].name.as_string_view()), "data/big.bin");
         EXPECT_EQ(text(*a->read("data/big.bin")), files.big);
         EXPECT_EQ(text(*a->read("link.txt")), "x");
         EXPECT_EQ(text(*a->read("empty.txt")), "");
         EXPECT_EQ((a->entries()[1].attributes >> 16) & 07777, 0600u);
         ASSERT_TRUE(a->entries()[1].modified);
-        EXPECT_EQ(a->entries()[1].modified->unix(), files.when.unix());
+        EXPECT_EQ(a->entries()[1].modified->unix_seconds(), files.when.unix_seconds());
         auto late = w.add_file(files.at("one.txt"));
         ASSERT_FALSE(late);
         ASSERT_TRUE(w.last_error());
@@ -1385,7 +1555,7 @@ TEST(CompressBoundaries_Tests, WritersAddFiles) {
         EXPECT_FALSE(v.add_file(files.at("one.txt")));
     }
     // zip's output failing half-way: kept, as tar's
-    failing_after sink(1000);
+    sgcl::tracked_ptr<failing_after> sink = make_tracked<failing_after>(1000);
     zip::writer z{io::writer(sink)};
     auto failed = z.add_file(files.at("big.bin"));
     ASSERT_FALSE(failed);

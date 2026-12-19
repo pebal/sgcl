@@ -1,0 +1,139 @@
+# The crypto module's lines of the headers' budget (tools/header_budget.py; DESIGN 571 addendum, 572)
+check sgcl/crypto.h sgcl/crypto/**.h
+
+# The inline rule (DESIGN 572): bodies over 3 lines that stay in a header. The
+# secret paths keep the code they were reviewed with; the rest are the leaves of
+# the arithmetic, run per block, per word or per limb inside the loops of the
+# module's sources and of its inline per-block API (aes::encrypt_block, the
+# hashers' update): compiled-mode's keep decision (tools/move_bodies.d/crypto.py)
+inline sgcl/crypto/constant_time.h equal_bytes      # the comparison of tags and MACs in constant time: no early exit, the loop kept as reviewed and inlined at every check
+inline sgcl/crypto/secure_zero.h secure_zero        # the zeroing of a secret through volatile stores the compiler may not drop, inlined where the secret dies
+inline sgcl/crypto/detail/bytes.h store_le32        # a word stored little-endian: per word of every block function (ChaCha20, BLAKE2/3, the MD hashes)
+inline sgcl/crypto/detail/bytes.h load_le64         # a word loaded little-endian: per word of Keccak, BLAKE2b, GHASH, Poly1305
+inline sgcl/crypto/detail/bytes.h store_le64        # a word stored little-endian: per word of the same
+inline sgcl/crypto/detail/words.h mul64             # the 64 x 64 -> 128 multiplication of the limb arithmetic, per limb (Poly1305)
+inline sgcl/crypto/detail/aes_core.h *              # AES's per-block path (the key schedule's words, the CBC chain on the AES instructions), inlined into aes::encrypt_block and the mode loops
+inline sgcl/crypto/detail/aes_modes.h *             # the per-block steps of CTR and CBC-MAC on the AES instructions, inside the mode loops
+inline sgcl/crypto/detail/aes_portable.h *          # the bitsliced AES rounds without table lookups (constant time), per four blocks of aes_core's portable path
+inline sgcl/crypto/detail/blake3.h *                # BLAKE3's compression rounds and the merge of the chunk stack, per 64-byte block of blake3::update
+inline sgcl/crypto/detail/chacha_core.h *           # ChaCha20's quarter rounds and its block functions on NEON/SSE2, per 64-byte block (the cipher, the AEAD, the DRBG)
+inline sgcl/crypto/detail/der.h *                   # DerReader: per element of every DER parse (keys, certificates, CMS)
+inline sgcl/crypto/detail/drbg.h drbg_take          # random::fill's fast path: bytes from the thread's buffer, per call of a few bytes
+inline sgcl/crypto/detail/edwards25519.h ge_double  # the point doubling of the scalar multiplications, per bit of a scalar
+inline sgcl/crypto/detail/field25519.h *            # GF(2^255 - 19) in constant time, per field operation of X25519 and Ed25519
+inline sgcl/crypto/detail/ghash.h *                 # GHASH's carry-less multiplications and reduction, per 16-byte block of GCM
+inline sgcl/crypto/detail/mlkem_poly.h *            # ML-KEM's polynomial arithmetic, per coefficient, inside the templated KEM (mlkem.h)
+inline sgcl/crypto/detail/poly1305.h *              # Poly1305's limb arithmetic, per 16-byte block
+inline sgcl/crypto/detail/rsa_math.h *              # the constant-time words of RSA (Montgomery multiplication and reduction per limb), inside the exponentiation loops
+
+# Budget rows (Apple clang 21, libc++, arm64; -std=c++20, nothing defined): the most preprocessed lines
+# and parse milliseconds, as tools/header_budget.py --rows printed them 2026-10-13 after the include
+# diet of crypto (measured + 5%, x1.5; a loaded machine). A row is raised only with the reason in the commit.
+sgcl/crypto.h                                     174400   5050
+sgcl/crypto/aes.h                                  92300    950
+sgcl/crypto/age.h                                 122900   2250
+sgcl/crypto/argon2.h                               91400    950
+sgcl/crypto/bcrypt.h                               91000    900
+sgcl/crypto/blake2.h                              117400   1950
+sgcl/crypto/blake3.h                              117400   2000
+sgcl/crypto/cades.h                               116100   2100
+sgcl/crypto/cbc.h                                  92800    950
+sgcl/crypto/ccm.h                                  93600   1000
+sgcl/crypto/chacha20.h                             91500    950
+sgcl/crypto/chacha20_poly1305.h                    93400    950
+sgcl/crypto/cmac.h                                118100   2000
+sgcl/crypto/cms.h                                 127400   2400
+sgcl/crypto/constant_time.h                        72700    800
+sgcl/crypto/cose.h                                160200   3850
+sgcl/crypto/crypto.h                              174400   5150
+sgcl/crypto/ctr.h                                  91800    950
+sgcl/crypto/detail/aes_core.h                      88300    850
+sgcl/crypto/detail/aes_modes.h                     88600    900
+sgcl/crypto/detail/aes_portable.h                  87800    850
+sgcl/crypto/detail/blake2.h                        88000    900
+sgcl/crypto/detail/blake3.h                        87900    900
+sgcl/crypto/detail/bytes.h                         72700    800
+sgcl/crypto/detail/chacha_core.h                   87900    900
+sgcl/crypto/detail/der.h                           88300    900
+sgcl/crypto/detail/der25519.h                      92700   1000
+sgcl/crypto/detail/drbg.h                          88200    900
+sgcl/crypto/detail/ec_curve.h                      76200    800   # DESIGN 755: +57 preprocessed lines through the core container headers it includes (73957 measured 2026-10-26, 73900 before)
+sgcl/crypto/detail/ec_field.h                      75500    800   # DESIGN 755: +26 lines the same way (73226 measured 2026-10-26, 73200 before)
+sgcl/crypto/detail/ec_inverse_public.h             73550    800   # DESIGN 1036: 73519 lines measured 2026-11-07 (73514 at 335bdbb98, already above the old row; +5 through the core headers it includes: sorted_tags.h, the slice and string aliases). DESIGN 755: +150 lines through the core container headers it includes (73437 measured 2026-10-27, 73287 before fb9ee35e0)
+sgcl/crypto/detail/ec_keys.h                      122700   2200
+sgcl/crypto/detail/edwards25519.h                  73000    800
+sgcl/crypto/detail/field25519.h                    72900    800
+sgcl/crypto/detail/gcm_core.h                      88500    900
+sgcl/crypto/detail/ghash.h                         88500    900
+sgcl/crypto/detail/jose_text.h                     91400    950
+sgcl/crypto/detail/keccak.h                        87700    900
+sgcl/crypto/detail/key_pem.h                      107100   1450
+sgcl/crypto/detail/keys.h                           51600   450   # DESIGN 744 (fix round 2026-10-26): <span> through core/aliases.h (the `span` alias), included here without slice.h or <ranges>; 49099 lines measured (44622 before)
+sgcl/crypto/detail/md.h                            87600    900
+sgcl/crypto/detail/md5.h                           87700    900
+sgcl/crypto/detail/mldsa_core.h                    88500    900
+sgcl/crypto/detail/mldsa_poly.h                    61800    600
+sgcl/crypto/detail/mlkem_core.h                    88100   1050
+sgcl/crypto/detail/mlkem_keys.h                    83700   1050   # DESIGN 788 (families-crypto): the ML-KEM keys' bases, moved from mixin/encapsulator.h and decapsulator.h (79690 lines, 672 ms measured 2026-10-28, + 5%, x1.5)
+sgcl/crypto/detail/mlkem_poly.h                    47000    650
+sgcl/crypto/detail/paths.h                         61600    600
+sgcl/crypto/detail/poly1305.h                      87800    900
+sgcl/crypto/detail/rsa_keygen.h                    90500    950
+sgcl/crypto/detail/rsa_math.h                      88300    900
+sgcl/crypto/detail/rsa_padding.h                  119000   2100
+sgcl/crypto/detail/sha1.h                          87700    900
+sgcl/crypto/detail/sha256.h                        87700    900
+sgcl/crypto/detail/sha512.h                        87700    900
+sgcl/crypto/detail/slhdsa_core.h                  118300   2050
+sgcl/crypto/detail/words.h                         87500    900
+sgcl/crypto/detail/x509_hostname.h                 46900    500
+sgcl/crypto/ecdsa.h                               122800   2200
+sgcl/crypto/ed25519.h                             119700   2100
+sgcl/crypto/error.h                                90900    950
+sgcl/crypto/esig.h                                116100   2050
+sgcl/crypto/family.h                               79700    800   # DESIGN 788 (families-crypto): the nine tags of crypto with their contracts; core/expected.h, slice.h, vector.h for the results they name (75884 lines, 505 ms measured 2026-10-28, + 5%, x1.5)
+sgcl/crypto/gcm.h                                  93900   1000
+sgcl/crypto/gcm_siv.h                              93500   1000
+sgcl/crypto/siv.h                                  81700    900
+sgcl/crypto/hash_id.h                             118400   2100
+sgcl/crypto/hkdf.h                                117700   2000
+sgcl/crypto/hmac.h                                117400   2000
+sgcl/crypto/hpke.h                                125100   2300
+sgcl/crypto/jades.h                               142600   3150
+sgcl/crypto/jose.h                                157600   3500
+sgcl/crypto/keyring.h                              91300   1000
+sgcl/crypto/kw.h                                   93100   1000
+sgcl/crypto/md5.h                                 117000   2000
+sgcl/crypto/mixin/aead.h                           92600   1000
+sgcl/crypto/mldsa.h                                94200   1000
+sgcl/crypto/mlkem.h                                93900   1150
+sgcl/crypto/nonce_counter.h                        87900    900
+sgcl/crypto/otp.h                                 120700   2250
+sgcl/crypto/p256.h                                122700   2200
+sgcl/crypto/p384.h                                122700   2200
+sgcl/crypto/p521.h                                122700   2200
+sgcl/crypto/pbkdf2.h                              117600   2050
+sgcl/crypto/pkcs11.h                              115400   2000
+sgcl/crypto/pkcs12.h                              127400   2450
+sgcl/crypto/pkcs8.h                               106200   1650
+sgcl/crypto/random.h                               89500    900
+sgcl/crypto/read_secret.h                          91400    950
+sgcl/crypto/rsa.h                                 122200   2250
+sgcl/crypto/scrypt.h                              117600   2050
+sgcl/crypto/secret.h                               87900    900
+sgcl/crypto/secure_zero.h                          72600    800
+sgcl/crypto/sha1.h                                117000   2000
+sgcl/crypto/sha256.h                              117100   2000
+sgcl/crypto/sha3.h                                117800   2050
+sgcl/crypto/sha512.h                              117200   2000
+sgcl/crypto/slhdsa.h                              119300   2050
+sgcl/crypto/smime.h                               127400   2450
+sgcl/crypto/tsp.h                                 115800   1950
+sgcl/crypto/webauthn.h                            161000   4000
+sgcl/crypto/x25519.h                              108400   1500
+sgcl/crypto/x509.h                                127400   2450
+sgcl/crypto/x509_revocation.h                     127500   2450
+sgcl/crypto/x509_signing_key.h                    124900   2300
+sgcl/crypto/xades.h                               134500   2700
+sgcl/crypto/xmldsig.h                             145100   3050
+sgcl/crypto/xts.h                                  93500   1000

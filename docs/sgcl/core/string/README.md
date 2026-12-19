@@ -3,22 +3,25 @@
 # sgcl::string
 
 ```cpp
-#include "sgcl/core/string.h"   // or "sgcl/core.h"
+#include <sgcl/core/string.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     template<class CharT, class Traits = std::char_traits<CharT>>
-    class basic_string;
+    class basic_string {
+    public:
+        // for basic_string<char>; family::contiguous<CharT> alone for another CharT or Traits
+        using families = sgcl::families<family::text, family::contiguous<char>>;
+    };
 
     using string = basic_string<char>;
     using wstring = basic_string<wchar_t>;
     using u8string = basic_string<char8_t>;
     using u16string = basic_string<char16_t>;
     using u32string = basic_string<char32_t>;
-    using string_slice = slice<const char>;
 }
 ```
 
-**Requires [rooted](../rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../box/README.md) outside a stack or a managed object.**
 
 `sgcl::string` is an immutable string on the managed heap. It is one word, a pointer to an object that holds the length
 and the hash (eight bytes together), the characters and a terminator, of exactly that size rounded to four: a string of
@@ -38,19 +41,31 @@ anywhere.
 
 The interface is the read side of `std::string` and all of `std::string_view`, the latter from
 [mixin::text](../mixin/text/README.md), which a text slice shares. There is no mutation and no `capacity`: a text is built as a
-`std::string` or a `std::string_view` and made a string once. Past `std::string` are the operations of Go's
-`strings` and of Java's `String`: [split](split.md), [fields](fields.md), [join](join.md),
-[concat](concat.md), [trim](trim.md) and its kin, [replace](replace.md),
-[repeat](repeat.md), [to_lower](to_lower.md) and [to_upper](to_upper.md), each returning a new
-string, or the same object when there is nothing to change, so a result may be compared by `object()` as by `==`.
+`std::string` or a `std::string_view` and made a string once. A string declares the families
+[text](../family/text.md) (and so [bytes](../family/bytes.md)) and [contiguous](../family/contiguous.md)`<char>`
+([the families](../family/README.md)): a function that keeps text, `const req::declares<family::text> auto&`,
+takes a string as it is, its object shared, and so does a slice of bytes; [as_string](as_string.md) is the
+string itself, [as_slice](as_slice.md) its characters with the object as their owner,
+[as_string_view](as_string_view.md) a view of them that lives as long as the object, and
+[as_span](../mixin/text/as_span.md) their bytes. Past `std::string` are the operations of Go's
+`strings` and of Java's `String`: [split](split.md) and [fields](fields.md), whose pieces are slices of the string,
+[substr](substr.md), [trim](trim.md) and its kin, each a slice of the string, the whole of it when there is nothing
+to cut, and [join](join.md), [concat](concat.md), [replace](replace.md), [repeat](repeat.md),
+[to_lower](to_lower.md) and [to_upper](to_upper.md), each returning a new string, or the same object when there is
+nothing to change, so a result may be compared by `object()` as by `==`.
 The length is kept in 32 bits: a string holds at most 4 294 967 295 characters, and a longer text is refused with
 `length_error` before a character of it is read, as `std::string` refuses what passes its own maximum.
 
 The text is UTF-8: `size()` counts bytes, `runes()` walks the code points, a `char32_t` is a character wherever a
 `char` is, and an `int`, such as the multi-character literal `'ab'`, is refused ([utf8](../utf8/README.md),
-[unicode](../unicode/README.md)). A piece of a string is a [slice](../slice/README.md), `string_slice`: the string's object as the owner
-and a range in it, a substring with no copy and no lifetime to watch. The pieces of `split` and `fields` are such
-slices, and a string made of a slice that is the whole of one is that string's object again.
+[unicode](../unicode/README.md)). A piece of a string is a [slice](../slice/README.md), spelled `string_slice` (declared
+in `slice.h`, which `string.h` includes): the string's object as the owner and a range in it, a substring with no
+copy and no lifetime to watch. The results of `substr` and the trims and the pieces of `split` and `fields` are such slices. A slice converts to a string by itself: the
+same object when the slice is the whole of a string, at any length, a copy of its characters otherwise; so does
+every other member of `family::text`, a class of the program's (its `as_string()`, or a string of its slice), and
+a `std::string` converts by itself as well, a copy. A [string_view](../aliases.md) (`std::string_view`) converts
+only explicitly, `string(view)`, a copy spelled at the call, as `std::string`'s constructor from a view is
+explicit: a view has no owner, and its text becomes a string only where the code says so.
 
 The hash is keyed: a hash of the characters under a key of four words drawn once per process, so which texts share a
 bucket is not known outside the process, and a map keyed by what a client sends (the names of HTTP headers, the keys
@@ -69,6 +84,10 @@ the same way. The order of a `map` or a `set` of strings therefore differs betwe
 - `data()`, `c_str()` and the iterators are valid while some string holds the object: a `std::string_view` taken from
   a temporary string dangles as it would from a `std::string`; a slice does not, it holds the object.
 - A string's object is never traced and never zeroed: its bytes are the header, the characters and the terminator.
+- A piece of a string (`substr`, a trim, a piece of `split`) is a slice that keeps the whole object alive for as long
+  as it lives: a short piece kept for long, in a field or a container, is made a string of its own,
+  `string(piece)`, whose object is no larger than its characters. A piece that is only read, or kept as long as the
+  string, stays a slice. An empty piece has no owner and keeps nothing alive.
 - A string is made once, at its size. When the size is known up front, it is one allocation: `concat` of the pieces,
   `repeat`, `txt::format`, a number's `to_string`. When the text comes in pieces, they are gathered and joined once:
   `join` over a range of them, `concat` over a few known ones. A string is never grown by `a + b + c` or by `+` in a
@@ -76,15 +95,18 @@ the same way. The order of a `map` or a `set` of strings therefore differs betwe
   for code off the hot path only: its buffer doubles as it grows, and its bytes are copied once more at the end.
 - A text given as characters is read as the constructor reads it, everywhere: an array of `CharT` (a literal) up to
   its first NUL or its end, whichever comes first, so an array filled to the brim is not read past its end; a
-  `CharT*` or a `const CharT*` up to its NUL. `nullptr` and every other pointer do not compile. The assignment,
-  `compare`, `starts_with`, `ends_with`, `contains`, the six `find`s, `equal_fold`, `split`, `join`, `==`, `<=>`,
-  `+` and `std::hash` take the array and the pointer; `trim`, `trim_left`, `trim_right`, `trim_prefix`,
-  `trim_suffix`, `replace` and `concat` take the array.
+  `CharT*` or a `const CharT*` up to its NUL, and no other pointer. A null pointer is no text: `nullptr` and a
+  literal `0` do not compile wherever a text is taken — the constructor, the assignment, `+`, `==`, `<=>`,
+  `compare`, `starts_with`, `ends_with`, `contains`, the six `find`s, `equal_fold`, `split`, `join`, `concat`, the
+  trims, `replace`, `hash_of` and `std::hash` — where in C++20 a `std::string_view` would take them and read a null C
+  string. The assignment, `compare`, `starts_with`, `ends_with`, `contains`, the six `find`s, `equal_fold`, `split`,
+  `join`, `==`, `<=>`, `+` and `std::hash` take the array and the pointer; `trim`, `trim_left`, `trim_right`,
+  `trim_prefix`, `trim_suffix`, `replace` and `concat` take the array.
 - An `int` is no character. `'ż'` in a UTF-8 source is two bytes in one literal: a compiler that takes it makes it a
   multi-character literal of type `int` (Clang refuses it as too large for a `char`), which a search for a `char`
   would cut to its last byte and find inside every `ź`, `ż` and `Ż`. The overloads that take an `int` are deleted,
   so `find('ż')` and `find('ab')` do not compile; the character is written `U'ż'`. A `char` is still a byte:
-  `find('a')` searches for it, and `find(0)` is `find('\0')`.
+  `find('a')` searches for it, and the NUL is `find('\0')`; `find(0)` does not compile.
 - A wide string is UTF-16 (`u16string`, and `wstring` where `wchar_t` has 16 bits) or a code point a unit
   (`u32string`, a 32-bit `wstring`): the case goes by code points, a UTF-16 surrogate pair one letter (Deseret,
   Adlam) and a lone surrogate left as it is, and the white space per unit, all of it being below U+FFFF. A
@@ -117,7 +139,8 @@ the same way. The order of a `map` or a `set` of strings therefore differs betwe
 | `const_iterator` | `const CharT*` |
 | `reverse_iterator` | `std::reverse_iterator<const_iterator>` |
 | `const_reverse_iterator` | `std::reverse_iterator<const_iterator>` |
-| `view_type` | `std::basic_string_view<CharT, Traits>` |
+| `basic_iterator<K>` | the iterator of the kind `K` that [begin](begin.md)`<K>()` and [end](end.md)`<K>()` walk, `K = CharT` by default: `iterator` for the default kind, [runes::iterator](../runes-iterator/README.md) for `char32_t` on a string of bytes (`string`, `u8string`), the code points decoded from UTF-8 |
+| `view_type` | `basic_string_view<CharT, Traits>`, the standard's `std::basic_string_view`; `string_view` for `string` |
 | `slice_type` | `slice<const CharT>`: a piece of the string that holds it |
 | [pieces](../string-pieces/README.md) | the range of slices `split` and `fields` return |
 
@@ -145,13 +168,15 @@ the same way. The order of a `map` or a `set` of strings therefore differs betwe
 | [data](data.md) | the characters, terminated |
 | [c_str](c_str.md) | the characters as a C string |
 | [as_slice, operator slice_type](as_slice.md) | the characters, or a part of them, as a slice that holds the object |
+| [as_string](as_string.md) | the string itself, one word: the `as_string()` of `family::text` |
+| [as_string_view](as_string_view.md) | the characters as a `string_view` that lives as long as the object |
 
 #### Iterators
 
 | Function | Description |
 |---|---|
-| [begin, cbegin](begin.md) | an iterator to the first character |
-| [end, cend](end.md) | an iterator past the last character |
+| [begin, cbegin](begin.md) | an iterator to the first character; `begin<char32_t>()` to the first code point, the iterator of `runes()` |
+| [end, cend](end.md) | an iterator past the last character; `end<char32_t>()` past the last code point |
 | [rbegin, crbegin](rbegin.md) | a reverse iterator to the last character |
 | [rend, crend](rend.md) | a reverse iterator before the first character |
 
@@ -167,16 +192,16 @@ the same way. The order of a `map` or a `set` of strings therefore differs betwe
 
 | Function | Description |
 |---|---|
-| [substr](substr.md) | a new string of a part of the characters |
+| [substr](substr.md) | a part of the characters, a slice of the string |
 | [split](split.md) | the pieces between the occurrences of a separator |
 | [fields](fields.md) | the words between runs of white space |
 | [join](join.md) | one string of the parts with a separator between each two, `static` |
 | [concat](concat.md) | one string of a few pieces in order, `static` |
-| [trim](trim.md) | without white space, or the characters given, at both ends |
-| [trim_left](trim_left.md) | without white space, or the characters given, at the start |
-| [trim_right](trim_right.md) | without white space, or the characters given, at the end |
-| [trim_prefix](trim_prefix.md) | without a prefix, when it is there |
-| [trim_suffix](trim_suffix.md) | without a suffix, when it is there |
+| [trim](trim.md) | without white space, or the characters given, at both ends, a slice of the string |
+| [trim_left](trim_left.md) | without white space, or the characters given, at the start, a slice of the string |
+| [trim_right](trim_right.md) | without white space, or the characters given, at the end, a slice of the string |
+| [trim_prefix](trim_prefix.md) | without a prefix, when it is there, a slice of the string |
+| [trim_suffix](trim_suffix.md) | without a suffix, when it is there, a slice of the string |
 | [replace](replace.md) | with every occurrence of a text, or the first ones, replaced |
 | [repeat](repeat.md) | the string a number of times over |
 | [to_lower](to_lower.md) | with every letter in lower case |
@@ -193,32 +218,39 @@ the same way. The order of a `map` or a `set` of strings therefore differs betwe
 
 #### From mixin::text
 
-The read side of `std::string_view`, which a text slice shares ([mixin::text](../mixin/text/README.md)).
+The read side of `std::string_view`, which a text slice and every class that derives the provider share
+([mixin::text](../mixin/text/README.md)), read through `as_string_view()` with nothing copied.
 
 | Function | Description |
 |---|---|
-| `view`, `operator view_type` | the characters as a `std::basic_string_view`, borrowed |
-| `str` | a `std::basic_string` of the characters, to build on |
-| `at` | the character at a position, with bounds checking |
-| `copy` | copies characters into an array |
-| `compare` | compares with another text |
-| `starts_with`, `ends_with` | checks whether the string begins or ends with a text or a character |
-| `contains` | checks whether the string contains a text or a character |
-| `find`, `rfind` | the position of the first, the last occurrence of a text or a character |
-| `find_first_of`, `find_last_of` | the position of the first, the last character of a set |
-| `find_first_not_of`, `find_last_not_of` | the position of the first, the last character not in a set |
-| `runes` | the code points, decoded as they are walked ([runes](../runes/README.md)) |
-| `rune_count` | the number of code points |
-| `decode` | the code point at a byte position and its width |
-| `is_valid_utf8` | checks whether every sequence is valid UTF-8 |
-| `equal_fold` | checks whether two texts are the same letters in either case |
+| [as_span](../mixin/text/as_span.md) | the bytes of the characters as a `span<const byte>`: the `as_span()` of `family::bytes` |
+| [is_string](../mixin/text/is_string.md) | `true`: the text is a string value of its own |
+| [operator view_type](../mixin/text/as_string_view.md) | the characters as a `basic_string_view` (`string_view`), borrowed |
+| [str](../mixin/text/str.md) | a `std::basic_string` of the characters, to build on |
+| [at](../mixin/text/at.md) | the character at a position, with bounds checking |
+| [copy](../mixin/text/copy.md) | copies characters into an array |
+| [compare](../mixin/text/compare.md) | compares with another text |
+| [starts_with](../mixin/text/starts_with.md) | checks whether the string begins with a text or a character |
+| [ends_with](../mixin/text/ends_with.md) | checks whether the string ends with a text or a character |
+| [contains](../mixin/text/contains.md) | checks whether the string contains a text or a character |
+| [find](../mixin/text/find.md) | the position of the first occurrence of a text or a character |
+| [rfind](../mixin/text/rfind.md) | the position of the last occurrence of a text or a character |
+| [find_first_of](../mixin/text/find_first_of.md) | the position of the first character of a set |
+| [find_last_of](../mixin/text/find_last_of.md) | the position of the last character of a set |
+| [find_first_not_of](../mixin/text/find_first_not_of.md) | the position of the first character not in a set |
+| [find_last_not_of](../mixin/text/find_last_not_of.md) | the position of the last character not in a set |
+| [runes](../mixin/text/runes.md) | the code points, decoded as they are walked ([runes](../runes/README.md)) |
+| [rune_count](../mixin/text/rune_count.md) | the number of code points |
+| [decode](../mixin/text/decode.md) | the code point at a byte position and its width |
+| [is_valid_utf8](../mixin/text/is_valid_utf8.md) | checks whether every sequence is valid UTF-8 |
+| [equal_fold](../mixin/text/equal_fold.md) | checks whether two texts are the same letters in either case |
 
 ## Non-member functions
 
 | Function | Description |
 |---|---|
-| [operator==, operator\<=\>](operator_cmp.md) | compare two strings, or a string and a text slice, by their characters |
-| [operator+](operator_arith.md) | a new string of two texts |
+| [operator==, operator\<=\>](operator_cmp.md) | compare two strings by their characters; with a text slice, a class of the program that is a text, a `std::string`, a view, a literal or a pointer by the friends of [mixin::text](../mixin/text/operator_cmp.md) |
+| [operator+](operator_arith.md) | a new string of two texts, one of them a string or a text slice |
 | `operator<<` | writes the characters to a `std::basic_ostream` |
 | [swap](swap.md) | swaps the words of two strings |
 
@@ -233,17 +265,22 @@ namespace std {
 ```
 
 The hash, the equality and the order of a string are transparent (`is_transparent`): a map or a set keyed by strings
-is searched with a `std::basic_string_view`, a text slice, a literal or a pointer as with a string, and no string is
-made for the search. The hash of a string is the one it keeps ([hash](hash.md)); the hash of a view, a slice,
-an array or a pointer is the hash a string of those characters has ([hash_of](hash_of.md)), so the containers'
+is searched with a `std::basic_string_view`, a `std::basic_string`, a text slice, a literal or a pointer as with a
+string, and no string is made for the search. The hash of a string is the one it keeps ([hash](hash.md)); the hash of
+a view, a `std::basic_string`, a slice, an array or a pointer is the hash a string of those characters has
+([hash_of](hash_of.md)), one operator for every text, so the containers'
 lookups (`find`, `count`, `contains`, `at`, `equal_range`, `lower_bound`, `upper_bound`, `erase`, `extract`) take
 any of them: a search for `"alice"` allocates nothing, as `m["alice"]` costs nothing in Go. What inserts
-(`operator[]`, `try_emplace`, `insert_or_assign`) takes a key, as in `std`.
+(`operator[]`, `try_emplace`, `insert_or_assign`) takes a key, as in `std`: a view is given as `string(view)`.
+`nullptr` and a literal `0` are no text: the hash and the order refuse them at compile time, and so does a lookup
+by them.
 
 ## Complexity
 
 - A copy, a move, an assignment of a string and `swap`: constant, one word.
-- Making a string: linear in the number of characters, one allocation; none for the empty string.
+- Making a string: linear in the number of characters, one allocation; none for the empty string, nor for a slice
+  that is the whole of a string, at any length.
+- `substr`: constant; the trims: linear in the characters trimmed; neither allocates.
 - `==`: constant when the two are the same object, differ in length, or have different hashes already computed;
   linear in the length otherwise.
 - `hash`: linear in the length the first time, a load after.
@@ -254,8 +291,8 @@ The costs against `std::string`, Go's string and Java's `String` are on
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -308,9 +345,13 @@ paragraph 1
 ## See also
 
 - [slice](../slice/README.md): a piece of a string that holds the object
+- [string_view](../aliases.md): the standard's view under the library's name, what a function that only reads a text
+  takes; a string converts to it with nothing copied
 - [utf8](../utf8/README.md), [unicode](../unicode/README.md), [runes](../runes/README.md): the encoding, the code point, the code points of a text
 - [to_string](../to_string.md), [parse](../parse.md): a number as a string, and back
-- [mixin::text](../mixin/text/README.md): the read interface a string shares with a text slice
+- [mixin::text](../mixin/text/README.md): the read interface a string shares with a text slice;
+  [family::text](../family/text.md), [family::bytes](../family/bytes.md): the families a string declares, what a
+  function that keeps text or bytes asks for
 - [map](../map/README.md), [sorted_map](../sorted_map/README.md): the containers a string keys
 - [txt::to_upper_full](../../txt/to_upper_full.md): the full case mapping and the rules of a language
 - [tracked_ptr](../tracked_ptr/README.md): the word; [README: The rules](../README.md#the-rules)

@@ -15,6 +15,11 @@ the calls to an [xml::writer](../xml-writer/README.md), or a file of `load` or `
 has no position: its message is the path and the words, `/x: NaN is not a JSON number`, or the words alone,
 `input/output error: open cfg.json: No such file or directory`.
 
+The path, whose keys come from the input, and the detail, which may quote it, go in escaped: valid UTF-8 is kept as
+it is, and what a terminal or a log would act on — the C0 controls, DEL, the C1 controls, U+2028 and U+2029, the
+controls of bidirectional text — and bytes that are not UTF-8 are written as `\xHH`, each byte in two upper-case hex
+digits. The stream's message is [io::error](../../io/error/message.md)'s own, which escapes its path too.
+
 ## Parameters
 
 None.
@@ -34,8 +39,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -3,8 +3,8 @@
 # sgcl::net::http::event_stream::comment, async_comment
 
 ```cpp
-expected<void, io::error> comment(const string& text) const;                                // (1)
-async::task<expected<void, io::error>> async_comment(const string& text) const noexcept;    // (2)
+expected<void, io::error> comment(string_view text) const;                                // (1)
+async::task<expected<void, io::error>> async_comment(string_view text) const noexcept;    // (2)
 ```
 
 Writes a comment, a line `: text` for each line of the text, and flushes it. A reader drops it: it is a heartbeat
@@ -12,6 +12,9 @@ that keeps the connection, and the proxies on its way, from closing it as idle w
 
 1. On the calling thread, which waits: not in a handler.
 2. The same for a task.
+
+- (1–2) The text is a [string_view](../../../core/aliases.md), which every text converts to: its lines are written
+  into the comment's own text before the task starts, so the view need not outlive the call.
 
 ## Parameters
 
@@ -35,10 +38,10 @@ Linear in the text.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -49,9 +52,9 @@ int main() {
         co_await events.async_comment("still here");
         co_await events.async_send("done");
     });
-    net::listener listener = net::tcp::listen("127.0.0.1:0");
-    auto serving = async::spawn(srv.async_serve(listener));
-    string url = "http://127.0.0.1:" + to_string(listener.local_endpoint().port()) + "/events";
+    net::listener l = net::tcp::listen("127.0.0.1:0");
+    auto serving = async::spawn(srv.async_serve(l));
+    string url = "http://127.0.0.1:" + to_string(l.local_endpoint().port()) + "/events";
     net::http::client web;
     web.proxy = net::http::proxy();
     println("{}", web.get(url)->text().value().trim());

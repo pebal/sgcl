@@ -3,7 +3,7 @@
 # sgcl::net::pop3::message_info
 
 ```cpp
-#include "sgcl/net/pop3/types.h"   // or "sgcl/net/pop3.h"
+#include <sgcl/net/pop3/types.h>   // or <sgcl/net/pop3.h>
 
 namespace sgcl::net::pop3 {
     struct message_info {
@@ -14,7 +14,7 @@ namespace sgcl::net::pop3 {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::pop3::message_info` is a message of the maildrop as [list](client/list.md) gives it: LIST's number and size joined with UIDL's unique id. Compared member by member (`==`).
 
@@ -29,11 +29,11 @@ namespace sgcl::net::pop3 {
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/imap.h"
-#include "sgcl/net/pop3.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/imap.h>
+#include <sgcl/net/pop3.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

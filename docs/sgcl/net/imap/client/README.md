@@ -3,7 +3,7 @@
 # sgcl::net::imap::client
 
 ```cpp
-#include "sgcl/net/imap/client.h"   // or "sgcl/net/imap.h"
+#include <sgcl/net/imap/client.h>   // or <sgcl/net/imap.h>
 
 namespace sgcl::net::imap {
     class client {
@@ -13,7 +13,7 @@ namespace sgcl::net::imap {
 }
 ```
 
-**Requires [rooted](../../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::imap::client` is a connection to an IMAP server (RFC 9051, IMAP4rev2, and IMAP4rev1 servers), connected
 and logged in by [connect](connect.md), the commands of the protocol its methods. It is what Python's imaplib is, with
@@ -31,20 +31,49 @@ resynchronization of [select](select.md)), and COMPRESS=DEFLATE when the options
 
 ## Rules
 
+- **Handle.** A copy, or a client moved from, is the same connection, and [operator==](operator_cmp.md) compares that
+  identity. A client made by the default constructor holds none (`!c`), nor does a copy of one: `operator bool` and `==`
+  work on it, two of them are equal, and every other operation throws `std::logic_error` at the call, an async form
+  before its task is made. A client takes part in the atomics by its word: an
+  [atomic](../../../core/atomic-handle/README.md) of a client, or an
+  [atomic_ref](../../../core/atomic_ref-handle/README.md) over one, loads, stores, exchanges and compares connections by
+  identity.
 - **Two forms.** Every command blocks the calling thread (the exchange runs on the scheduler, the thread waits: for a
   thread of the program, never a worker) or, as `async_x`, returns a task for a task to `co_await`.
 - **TLS.** `imaps://` and port 993 are TLS from the first byte; anything else requires STARTTLS unless the options'
   [security](../security.md) says otherwise, and a server that does not offer it is refused before the credentials
-  go. Bytes the server sent in the clear behind its STARTTLS answer are dropped. The server's name is the address's
-  host, its chain checked against the options' `tls.roots` (the system's by default).
+  go. Bytes the server sent in the clear behind its STARTTLS answer are dropped, and a PREAUTH greeting without TLS
+  is refused unless the options say `security::none`. The server's name is the address's host, its chain checked
+  against the options' `tls.roots` (the system's by default).
 - **Errors.** A NO or a BAD is the error of its response code ([errc](../errc.md): `nonexistent`, `already_exists`,
   `over_quota` ...), its operation the command, its path the server's text; a response that breaks the grammar is
   `errc::malformed_response` and ends nothing but the command. A connection the server closed, or [close](close.md),
   makes every command after it fail with io's `errc::closed` (or `errc::bye` with the server's text).
 - **Timeouts.** The options' `timeout` bounds the connect and the login together, then each command's wait for its
   answer (an IDLE's own timeout apart).
-- **Limits.** A literal past the options' `max_literal_bytes` (256 MiB) ends the command with `errc::too_big`; a
-  response line past 1 MB is malformed.
+- **Limits.** A literal past the options' `max_literal_bytes` (256 MiB), or the literals of one response together past
+  it, or the lines of one response together past 1 MiB, ends the command with `errc::too_big` and closes the connection
+  (the rest of the response is not read): the commands after it fail with io's `errc::closed`. A response line past 1 MB
+  is malformed and closes the connection the same way. The limits are those of one response: the untagged responses a
+  command collects are not counted together. A set of numbers the server sends (MODIFIED, ESEARCH ALL, COPYUID) is
+  checked before it is expanded: more than the mailbox can hold, more than `max_literal_bytes` / 4 numbers (MODIFIED,
+  ESEARCH ALL: COPYUID's sets are kept as ranges, never expanded, see [copy_result](../copy_result.md)), a UID the
+  command did not name (MODIFIED, COPYUID), or more UIDs at or past the UIDNEXT told than messages came since (their
+  UIDs may skip numbers; a "*" of the command expands to no more) is `errc::malformed_response`, but such a COPYUID,
+  or one naming a UID twice, is left out of the copy's result, the copy made; a THREAD deeper than 1000 levels (or
+  nested past 200) is `errc::too_big`.
+- **Text into a command.** What a method writes into a command line as it is (search keys as text, a special use, a
+  section of fetch, ENABLE's names, [command](command.md)'s line) is refused with `std::errc::invalid_argument` when it
+  holds CR, LF or NUL, before anything is sent: such a byte would end the line and write a command of its own. Search
+  keys, ENABLE's last name and command's line are refused the same way when they end in a literal's head (`{5}`,
+  `{5+}`), which would take the next command's bytes as the literal. Mailbox names, strings and passwords go as quoted
+  strings or literals and may hold any byte the protocol allows.
+
+## How it works
+
+Every operation reaches the connection through the handle's one word, and its test for an empty handle is one
+comparison of that word with null, on the word the call loads anyway. The throw is a call out of line, which an
+operation on a client that holds a connection never makes.
 
 ## Member types
 
@@ -118,15 +147,21 @@ resynchronization of [select](select.md)), and COMPRESS=DEFLATE when the options
 | [store, async_store](store.md) | UID STORE, with CONDSTORE's UNCHANGEDSINCE |
 | [threads, async_threads](threads.md) | UID THREAD |
 
+## Non-member functions
+
+| Function | Description |
+|---|---|
+| [operator==](operator_cmp.md) | whether two handles are the same connection |
+
 ## Example
 
 The unseen messages of INBOX, against a server of the same program:
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/imap.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/imap.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -134,17 +169,18 @@ int main() {
     net::imap::memory_backend mail;
     mail.add_user("alice", "secret");
     mail.append("alice", "INBOX", "From: Bob <bob@example.com>\r\nSubject: Lunch\r\n\r\nNoon?\r\n");
-    mail.append("alice", "INBOX", "From: Carol <carol@example.com>\r\nSubject: Report\r\n\r\nAttached.\r\n");
+    mail.append("alice", "INBOX",
+                "From: Carol <carol@example.com>\r\nSubject: Report\r\n\r\nAttached.\r\n");
     net::imap::server srv;
     srv.backend = mail;
-    net::listener listener = net::tcp::listen("127.0.0.1:0");
-    auto serving = async::spawn(srv.async_serve(listener));
+    net::listener l = net::tcp::listen("127.0.0.1:0");
+    auto serving = async::spawn(srv.async_serve(l));
 
     net::imap::client::options o;
     o.user = "alice";
     o.password = "secret";
     o.security = net::imap::security::none;   // the loopback, no TLS
-    string address = "127.0.0.1:" + to_string(listener.local_endpoint().port());
+    string address = "127.0.0.1:" + to_string(l.local_endpoint().port());
     net::imap::client session = net::imap::client::connect(address, o);
     auto unseen = session.fetch_unseen();
     for (const net::imap::message& m : *unseen) {
@@ -164,12 +200,12 @@ Output:
 Over TLS: a server with the tree's test certificate offers STARTTLS, and the client, trusting the test CA, requires it:
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
-#include "sgcl/net/imap.h"
-#include "sgcl/net.h"
-#include "sgcl/net/tls.h"
+#include <sgcl/async.h>
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
+#include <sgcl/net/imap.h>
+#include <sgcl/net.h>
+#include <sgcl/net/tls.h>
 
 using namespace sgcl;
 
@@ -182,15 +218,15 @@ int main() {
     tls.identities = {net::tls::identity(io::read_text("tests/net/tls_testdata/ecdsa.pem"),
                                          crypto::read_secret("tests/net/tls_testdata/ecdsa.key"))};
     srv.tls = tls;
-    net::listener listener = net::tcp::listen("127.0.0.1:0");
-    auto serving = async::spawn(srv.async_serve(listener));
+    net::listener l = net::tcp::listen("127.0.0.1:0");
+    auto serving = async::spawn(srv.async_serve(l));
 
     net::imap::client::options o;
     o.user = "alice";
     o.password = "secret";
     o.tls.roots = crypto::x509::certificate_pool::from_pem(
         io::read_text("tests/net/tls_testdata/ca.pem"));
-    string address = "localhost:" + to_string(listener.local_endpoint().port());
+    string address = l.local_endpoint().to_string();
     net::imap::client session = net::imap::client::connect(address, o);
     println("{} {}", session.is_tls(), session.has("STARTTLS"));
     srv.close();

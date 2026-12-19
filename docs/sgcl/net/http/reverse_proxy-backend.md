@@ -3,7 +3,7 @@
 # sgcl::net::http::reverse_proxy::backend
 
 ```cpp
-#include "sgcl/net/http/reverse_proxy.h"   // or "sgcl/net/http.h"
+#include <sgcl/net/http/reverse_proxy.h>   // or <sgcl/net/http.h>
 
 namespace sgcl::net::http {
     class reverse_proxy {
@@ -19,7 +19,7 @@ namespace sgcl::net::http {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::http::reverse_proxy::backend` is a backend of a [reverse_proxy](reverse_proxy/README.md) and its counts,
 as [backends](reverse_proxy/backends.md) reads them: a plain struct, a snapshot taken field by field.
@@ -37,8 +37,8 @@ as [backends](reverse_proxy/backends.md) reads them: a plain struct, a snapshot 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 

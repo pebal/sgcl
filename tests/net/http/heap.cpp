@@ -13,14 +13,19 @@
 // a managed block its slices hold. Each case counts what it no longer
 // makes, while the operation runs or while its object lives; the discard's
 // rewrite is checked for what it does too.
-#include "tests/types.h"
-#include "sgcl/net/http/http.h"
-#include "sgcl/net/http/detail/parser.h"
+#include <sgcl/core/detail/heap.h>
+#include <tests/types.h>
+#include <tests/common/eventually.h>
+#include <tests/common/memory_meter.h>
+#include <sgcl/net/http/http.h>
+#include <src/net/http/detail/parser.h>
+// the library's own states the test reads (DESIGN 571 point 2: src/, never installed)
+#include <src/net/connection_state.h>
+#include <src/net/http/detail/server_state_state.h>
+#include <src/net/http/detail/wire_state.h>
+#include <src/net/http/request_state.h>
 
 #include <chrono>
-#if defined(__APPLE__)
-#include <malloc/malloc.h>
-#endif
 #include <cstring>
 #include <string>
 #include <thread>
@@ -109,7 +114,7 @@ TEST(HttpHeap_Tests, SetAndEraseWorkInPlace) {
     ASSERT_EQ(h.size(), 3u);
     std::string all;
     for (auto [name, value] : h) {
-        all += std::string(name.view()) + "=" + std::string(value.view()) + ";";
+        all += std::string(name.as_string_view()) + "=" + std::string(value.as_string_view()) + ";";
     }
     EXPECT_EQ(all, "A=1;B=5;C=4;");
     h.erase("a");
@@ -126,7 +131,7 @@ TEST(HttpHeap_Tests, ARequestWithoutABodyMakesNoBody) {
     http::request r("GET", "http://example.com/");
     auto body = r.body();
     std::byte b[8];
-    auto n = body.read(slice<std::byte>(b, sizeof(b)));
+    auto n = body.read(span<std::byte>(b, sizeof(b)));
     ASSERT_TRUE(n);
     EXPECT_EQ(*n, 0u);
     EXPECT_FALSE(hd::RequestAccess::impl(r)->body);
@@ -140,8 +145,8 @@ TEST(HttpHeap_Tests, AServedRequestWithoutABodyMakesNoBody) {
     s.route("GET /", [&](http::request req, http::response_writer w) -> async::task<> {
         had_body = bool(hd::RequestAccess::impl(req)->body);
         auto t = co_await req.async_text();
-        std::byte b[8];
-        auto n = co_await req.body().async_read(slice<std::byte>(b, sizeof(b)));
+        sgcl::vector<std::byte> b(8);   // an async read keeps its buffer: a managed one
+        auto n = co_await req.body().async_read(b.as_slice());
         read = t && n ? int(t->size() + *n) : -2;
         w.write("ok");
     });
@@ -180,13 +185,13 @@ TEST(HttpHeap_Tests, AChunkedBodysDecoderIsAMember) {
     hd::BodyFraming f;
     f.kind = hd::Framing::chunked;
     tracked_ptr body = make_tracked<hd::Body>(wire, f, 0, false);
-    std::byte got[16];
-    auto reading = async::spawn(body->async_read(slice<std::byte>(got, sizeof(got))));
+    sgcl::vector<std::byte> got(16);   // an async read keeps its buffer: a managed one
+    auto reading = async::spawn(body->async_read(got.as_slice()));
     put(a, "5\r\nhello\r\n");
     auto n = reading.wait();
     ASSERT_TRUE(n);
     ASSERT_EQ(*n, 5u);
-    EXPECT_EQ(std::string(reinterpret_cast<const char*>(got), 5), "hello");
+    EXPECT_EQ(std::string(reinterpret_cast<const char*>(got.data()), 5), "hello");
     EXPECT_EQ(live_of(typeid(hd::ChunkedDecoder)), 0u);   // the body alive, its decoder made
     auto rest = async::spawn(body->read_everything());
     put(a, "3\r\nabc\r\n0\r\nX-T: 1\r\n\r\n");
@@ -288,14 +293,19 @@ TEST(HttpHeap_Tests, DiscardReadsTheFraming) {
 }
 
 // A stream body goes out through unmanaged scratch: no managed block of
-// 32 KB while the stream is read
+// 32 KB while the stream is read. The synchronous read the pool runs takes a
+// span (DESIGN 833): whether it lies in managed memory, the block of a slice
+// the pool's job holds, is asked of the heap's page table (white-box), as
+// io's own test of the pool does (tests/io/heap.cpp)
 TEST(HttpHeap_Tests, AStreamBodyHandsThePoolAnOwnedBlock) {
     struct Looking {   // no async_read: the client's reads of it run on the pool
+        using families = sgcl::families<io::family::reader>;
+
         size_t left;
         std::atomic<bool> owned = true;
 
-        expected<size_t, io::error> read(const slice<std::byte>& out) {
-            if (!out.owner()) {
+        expected<size_t, io::error> read(span<std::byte> out) {
+            if (!out.empty() && sgcl::detail::Heap::page_of_checked_acquire(out.data()) == nullptr) {
                 owned = false;
             }
             size_t k = std::min(out.size(), left);
@@ -312,7 +322,7 @@ TEST(HttpHeap_Tests, AStreamBodyHandsThePoolAnOwnedBlock) {
         w.write("ok");
     });
     Serving r(s);
-    Looking stream{100000};
+    tracked_ptr<Looking> stream = make_tracked<Looking>(100000);
     http::request req("POST", r.url("/"));
     req.set_body(io::reader(stream));   // chunked
     http::client c;
@@ -320,13 +330,19 @@ TEST(HttpHeap_Tests, AStreamBodyHandsThePoolAnOwnedBlock) {
     ASSERT_TRUE(res);
     EXPECT_EQ(*res->text(), "ok");
     EXPECT_EQ(received.load(), 100000u);
-    EXPECT_TRUE(stream.owned.load());
+    EXPECT_TRUE(stream->owned.load());
 }
 
 // A connection closed with a body left unread lingers, reading and
 // dropping what comes for a while: through unmanaged scratch, beside the
 // wire's unmanaged buffer
 TEST(HttpHeap_Tests, ALingeringConnectionHoldsNoManagedBlock) {
+    // the linger's end on the module's clock, a manual one that stands: the
+    // server lingers for as long as the test needs, so the blocks are back
+    // while it lingers, waited for with a hang net (a sleep of 50 ms before,
+    // then a bound of 400 ms under the linger's 500)
+    async::manual_clock clock;
+    clock.install();
     http::server s;
     s.route("POST /", [](http::request, http::response_writer w) { w.write("ok"); });
     Serving r(s);
@@ -336,14 +352,17 @@ TEST(HttpHeap_Tests, ALingeringConnectionHoldsNoManagedBlock) {
     std::string got;
     std::byte buf[4096];
     while (got.size() < 2 || got.substr(got.size() - 2) != "ok") {
-        auto n = c.read(slice<std::byte>(buf, sizeof(buf)));
+        auto n = c.read(span<std::byte>(buf, sizeof(buf)));
         ASSERT_TRUE(n && *n);
         got.append(reinterpret_cast<const char*>(buf), *n);
     }
     EXPECT_NE(got.find("Connection: close"), std::string::npos);
-    std::this_thread::sleep_for(50ms);   // the server in its linger, half a second of it
+    // the server in its linger, which the standing clock never ends: the
+    // blocks back while it lingers
+    (void)test_wait::eventually([&] { return io_blocks() == before; });
     EXPECT_EQ(io_blocks(), before);
     (void)c.close();
+    clock.uninstall();
 }
 
 // A body read whole is one vector of its size: 13 bytes declared by
@@ -385,60 +404,132 @@ TEST(HttpHeap_Tests, ABodyReadWholeIsOneVectorOfItsSize) {
 
 namespace {
     // The bytes the system's allocator holds for the program now (the
-    // wire's `out` is a std::string: its room is one of them)
+    // wire's `out` is a std::string: its room is one of them); under a
+    // sanitizer its own count of the bytes not freed (memory_meter.cpp:
+    // the zone's statistics there never fall when a block is freed)
     size_t malloc_in_use() {
 #if defined(__APPLE__)
-        malloc_statistics_t st;
-        malloc_zone_statistics(nullptr, &st);
-        return st.size_in_use;
+        return memory_meter::process_heap_in_use();
 #else
         return 0;
 #endif
     }
 }
 
-// A response flushed in pieces of 2 MB goes out through the wire's buffer,
-// which grew to a piece; once the connection waits for its next request
-// the room past 64 KB is given back, so eight kept-alive connections that
-// each served one hold none of it (16 MB of the allocator's before)
+namespace {
+    // Every connection of the server back at its wait for the next request:
+    // the server's loop gives a connection's room back (Wire::trim,
+    // src/net/http/server.cpp) right before it marks the connection idle,
+    // so a count taken once all are idle sees what waiting connections
+    // keep. Waited for by their state, never for a time: the 60 s is only
+    // a net for a server that never gets there
+    void wait_until_idle(const http::server& s) {
+        const auto& impl = hd::ServerAccess::impl(s);
+        const auto limit = std::chrono::steady_clock::now() + 60s;
+        for (;;) {
+            size_t all = 0;
+            size_t idle = 0;
+            for (auto& c : impl->snapshot()) {
+                ++all;
+                idle += c->state.load() == hd::ServerConn::idle ? 1 : 0;
+            }
+            if (all > 0 && idle == all) {
+                return;
+            }
+            if (std::chrono::steady_clock::now() > limit) {
+                FAIL() << idle << " of " << all << " connections idle after 60 s";
+            }
+            std::this_thread::sleep_for(1ms);
+        }
+    }
+
+    // What the server's kept-alive connections keep once they are idle
+    // after four large exchanges of one client, the allocator's bytes
+    // counted at idle before and after them; a small exchange first opens
+    // the client's connection and leaves there what it keeps anyway. However
+    // many connections the client's pool used, each that served one keeps
+    // the large head's room unless it is given back
+    template<class Exchange>
+    size_t kept_after(const Serving& r, const http::client& c, Exchange exchange) {
+        auto res = c.get(r.url("/small"));
+        EXPECT_TRUE(res);
+        wait_until_idle(r.server);
+        // the garbage of what ran before (an earlier test's connections,
+        // whose buffers go with them) freed before the counts, so that its
+        // freeing does not fall between them and hide what is kept
+        collector::force_collect(true);
+        const size_t before = malloc_in_use();
+        for (int i = 0; i < 4; ++i) {
+            exchange();
+        }
+        wait_until_idle(r.server);
+        collector::force_collect(true);
+        const size_t after = malloc_in_use();
+        return after > before ? after - before : 0;
+    }
+
+    // A field of 4 MB, under limits of a head raised to 8 MB below
+    constexpr size_t LargeField = size_t(4) << 20;
+    constexpr size_t HeadLimit = size_t(8) << 20;
+}
+
+// A response's head of 4 MB is written into the connection's output buffer
+// (a std::string), which grows to hold it; once the connection waits for
+// its next request the room past 64 KB is given back. Without the
+// give-back every connection that wrote one keeps at least the head's 4 MB
+// of the allocator's; with it, none of that: the bound, 2 MB, between
 TEST(HttpHeap_Tests, AnIdleConnectionGivesBackALargeResponsesRoom) {
 #if !defined(__APPLE__)
     GTEST_SKIP() << "the allocator's statistics are read on macOS";
-#elif __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
-    GTEST_SKIP() << "a sanitizer's allocator keeps what was freed: its statistics say nothing of the wire's room";
 #endif
-    const string piece(std::string(2 << 20, 'x'));
+    const string field(std::string(LargeField, 'x'));
     http::server s;
-    s.route("GET /big", [&](http::request, http::response_writer w) -> async::task<> {
-        for (int i = 0; i < 4; ++i) {
-            w.write(piece);
-            (void)co_await w.async_flush();
-        }
+    s.route("GET /big", [&](http::request, http::response_writer w) {
+        w.set_header("X-Large", field);
+        w.write("ok");
     });
-    s.route("GET /small", [&](http::request, http::response_writer w) {
+    s.route("GET /small", [](http::request, http::response_writer w) {
         w.write("ok");
     });
     Serving r(s);
-    constexpr int Connections = 8;
-    sgcl::vector<http::client> clients;
-    for (int i = 0; i < Connections; ++i) {
-        clients.push_back(http::client());
-    }
-    // a small exchange on each first: the connections open, kept by the
-    // clients, and what they keep anyway there before the count
-    for (auto& c : clients) {
-        auto res = c.get(r.url("/small"));
+    http::client c;
+    c.max_response_header_bytes = HeadLimit;
+    const size_t growth = kept_after(r, c, [&] {
+        auto res = c.get(r.url("/big"));
         ASSERT_TRUE(res);
-    }
-    std::this_thread::sleep_for(200ms);
-    size_t before = malloc_in_use();
-    for (auto& c : clients) {
-        auto res = c.get(r.url("/big"));   // the same kept connection
+        ASSERT_EQ(res->header("X-Large").size(), LargeField);
+        ASSERT_EQ(std::string(res->text()->as_string_view()), "ok");
+    });
+    EXPECT_LT(growth, size_t(2) << 20) << "the allocator holds " << (growth >> 10) << " KB more";
+}
+
+// A request's head of 4 MB grows the connection's input buffer to hold it
+// (from io's block of 8 KB, doubling); once the connection waits for its
+// next request with nothing buffered the buffer is back to the block.
+// Without the give-back every connection that read one keeps at least the
+// head's 4 MB of the allocator's; with it, none of that: the bound, 2 MB,
+// between
+TEST(HttpHeap_Tests, AnIdleConnectionGivesBackALargeRequestHeadsRoom) {
+#if !defined(__APPLE__)
+    GTEST_SKIP() << "the allocator's statistics are read on macOS";
+#endif
+    const string field(std::string(LargeField, 'x'));
+    http::server s;
+    s.max_header_bytes = HeadLimit;
+    s.route("GET /big", [](http::request req, http::response_writer w) {
+        w.write(string(std::to_string(req.header("X-Large").size())));
+    });
+    s.route("GET /small", [](http::request, http::response_writer w) {
+        w.write("ok");
+    });
+    Serving r(s);
+    http::client c;
+    const size_t growth = kept_after(r, c, [&] {
+        http::request req("GET", r.url("/big"));
+        req.set_header("X-Large", field);
+        auto res = c.send(req);
         ASSERT_TRUE(res);
-        ASSERT_EQ(res->text()->size(), piece.size() * 4);
-    }
-    std::this_thread::sleep_for(200ms);   // every connection back at its wait for the next request
-    size_t after = malloc_in_use();
-    size_t growth = after > before ? after - before : 0;
-    EXPECT_LT(growth, size_t(4) << 20) << "the allocator holds " << (growth >> 20) << " MB more";
+        ASSERT_EQ(std::string(res->text()->as_string_view()), std::to_string(LargeField));
+    });
+    EXPECT_LT(growth, size_t(2) << 20) << "the allocator holds " << (growth >> 10) << " KB more";
 }

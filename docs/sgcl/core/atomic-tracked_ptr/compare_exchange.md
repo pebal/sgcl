@@ -5,21 +5,21 @@
 ```cpp
 bool compare_exchange_weak(tracked_ptr<T>& e, std::nullptr_t,                                   // (1)
                            const std::memory_order m = std::memory_order_seq_cst) noexcept;
-bool compare_exchange_weak(tracked_ptr<T>& e, tracked_ptr<T> n,                                 // (2)
+bool compare_exchange_weak(tracked_ptr<T>& e, const tracked_ptr<T>& n,                          // (2)
                            const std::memory_order m = std::memory_order_seq_cst) noexcept;
 bool compare_exchange_weak(tracked_ptr<T>& e, std::nullptr_t,                                   // (3)
                            const std::memory_order s, const std::memory_order f) noexcept;
-bool compare_exchange_weak(tracked_ptr<T>& e, tracked_ptr<T> n,                                 // (4)
+bool compare_exchange_weak(tracked_ptr<T>& e, const tracked_ptr<T>& n,                          // (4)
                            const std::memory_order s, const std::memory_order f) noexcept;
 bool compare_exchange_strong(tracked_ptr<T>& e, std::nullptr_t,                                 // (5)
                              const std::memory_order m = std::memory_order_seq_cst)
     noexcept;
-bool compare_exchange_strong(tracked_ptr<T>& e, tracked_ptr<T> n,                               // (6)
+bool compare_exchange_strong(tracked_ptr<T>& e, const tracked_ptr<T>& n,                        // (6)
                              const std::memory_order m = std::memory_order_seq_cst)
     noexcept;
 bool compare_exchange_strong(tracked_ptr<T>& e, std::nullptr_t,                                 // (7)
                              const std::memory_order s, const std::memory_order f) noexcept;
-bool compare_exchange_strong(tracked_ptr<T>& e, tracked_ptr<T> n,                               // (8)
+bool compare_exchange_strong(tracked_ptr<T>& e, const tracked_ptr<T>& n,                        // (8)
                              const std::memory_order s, const std::memory_order f) noexcept;
 ```
 
@@ -39,9 +39,9 @@ No ABA: the object `e` holds cannot be reused while `e` holds it, so an equal ad
 | Parameter | Description |
 |---|---|
 | `e` | the pointer expected; on a failure, the current one |
-| `n` | the pointer stored on a success |
-| `m` | the memory order of the operation |
-| `s`, `f` | the memory orders of the success and of the failure |
+| `n` | the pointer stored on a success, read once at the call, before the exchange: `n` holds its object until the word does, so `n` is the caller's own (a local, a parameter, a temporary, a member of an object the caller holds, a value loaded from an atomic), never a pointer another thread may write meanwhile, which is loaded first; `e` and `n` may be one object, whose value is read before the exchange, so a failure that rewrites it leaves the word as it was |
+| `m` | the memory order of the operation; one weaker than release: see Notes |
+| `s`, `f` | the memory orders of the success and of the failure; a success weaker than release: see Notes |
 
 ## Return value
 
@@ -55,11 +55,21 @@ Constant; on a failure, a [load](load.md) as well.
 
 None.
 
+## Notes
+
+A success order weaker than `std::memory_order_release` is kept as given: it is the caller's deliberate choice, and the
+caller orders the store itself. Such a successful exchange may reach other threads, the collector among them, after the caller's
+later stores, so the caller's stores are followed by a release fence,
+`std::atomic_thread_fence(std::memory_order_release)`, before the last other holder of the stored object goes (a
+local leaving its scope, a temporary destroyed) and before the word, or the object holding it, is published. Without
+the fence a collection may find the object neither in the word, not yet visible, nor in its holder, already gone, and
+reclaim it while the word points to it.
+
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

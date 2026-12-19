@@ -3,7 +3,7 @@
 # sgcl::crypto::x509::revocation_reason
 
 ```cpp
-#include "sgcl/crypto/x509_revocation.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/x509_revocation.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::x509 {
     enum class revocation_reason : uint8_t {
@@ -41,9 +41,9 @@ Go has them as the `ReasonCode` integers of `x509.RevocationListEntry` and the c
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

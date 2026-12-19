@@ -6,7 +6,8 @@
 uint32_t size() const noexcept;
 ```
 
-The modules on a side of the symbol, 17 + 4 · version: 21 for version 1, 177 for version 40. The quiet zone around it is not counted.
+The modules on a side of the symbol, 17 + 4 · version: 21 for version 1, 177 for version 40; a Micro QR symbol's
+9 + 2 · version, 11 for M1 to 17 for M4. The quiet zone around it is not counted.
 
 ## Parameters
 
@@ -14,7 +15,7 @@ None.
 
 ## Return value
 
-17 + 4 · [version](version.md).
+17 + 4 · [version](version.md); 9 + 2 · version for [Micro QR](micro.md).
 
 ## Complexity
 
@@ -27,8 +28,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

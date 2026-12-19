@@ -3,13 +3,13 @@
 # sgcl::crypto::mlkem768::decapsulation_key::from_seed
 
 ```cpp
-static expected<decapsulation_key, error> from_seed(const slice<const byte>& seed) noexcept;
+static expected<decapsulation_key, error> from_seed(span<const byte> seed) noexcept;
 ```
 
 The key of its seed d‖z (FIPS 203 §7.1: d the 32 bytes of the key generation, z the 32 of the implicit rejection),
-Go's `NewDecapsulationKey768`: the form [seed](seed.md) gives and a key is stored in. The same seed always gives the
-same key, in every implementation of FIPS 203. `mlkem512::decapsulation_key::from_seed` and
-`mlkem1024::decapsulation_key::from_seed` take the same 64 bytes and make keys of their sets.
+Go's `NewDecapsulationKey768` and `NewDecapsulationKey1024`: the form [seed](seed.md) gives and a key is stored in.
+The same seed always gives the same key, in every implementation of FIPS 203. The seed is 64 bytes in every set; one
+seed makes a key of each set, and they are different keys.
 
 ## Parameters
 
@@ -32,15 +32,15 @@ None.
 ## Notes
 
 The seed is a secret: a seed a program keeps belongs in a [secret](../secret/README.md) or a
-[secret_bytes](../secret_bytes/README.md) ([read_secret](../read_secret.md) reads a file into one), never in a managed
-`vector` or `string`, which the collector frees without zeroing.
+[secret_bytes](../secret_bytes/README.md) ([read_secret](../read_secret.md) reads a file into one), never in a
+managed `vector` or `string`, which the collector frees without zeroing.
 
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -69,4 +69,4 @@ sgcl::crypto::mlkem768: a seed is 64 bytes
 
 - [seed](seed.md): the seed of a key
 - [generate](generate.md): a key of a fresh seed
-- [sgcl::crypto::mlkem768::decapsulation_key](README.md)
+- [mlkem768::decapsulation_key](README.md)

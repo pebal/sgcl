@@ -3,10 +3,14 @@
 # sgcl::compress::brotli
 
 ```cpp
-#include "sgcl/compress/brotli.h"   // or "sgcl/compress.h"
+#include <sgcl/compress/brotli.h>   // or <sgcl/compress.h>
 
 namespace sgcl::compress {
-    class brotli;
+    class brotli
+    : public mixin::compressor<brotli> {
+    public:
+        using families = sgcl::families<family::compressor>;
+    };
 }
 ```
 
@@ -26,7 +30,8 @@ Every quality makes the same format, decoded at the same speed.
 ## Rules
 
 - **The defaults are the `brotli` command's**: quality 11, a window of 2^22 - 16 bytes ([options](../brotli-options.md)).
-  [compress](compress.md) makes the window no larger than the data needs; a writer announces the options'.
+  [compress](compress.md) makes the window no larger than the data needs, and so does a writer whose data ends
+  within the options' window; one whose data passes it, or that flushes before it, announces the options'.
 - **One stream.** The format has no frame and no magic: data after a stream's last meta-block is `errc::corrupt` for
   [decompress](decompress.md), and left unread by a [reader](../brotli-reader/README.md).
 - **Checks.** A stream has no checksum; the RFC's rules are checked: complete prefix codes, a context map within its
@@ -58,11 +63,21 @@ Every quality makes the same format, decoded at the same speed.
 | [compress](compress.md) | the whole of the data compressed into one stream (static) |
 | [decompress](decompress.md) | a stream decompressed and checked, against the limits (static) |
 
+#### From compress::mixin::compressor
+
+The form of compress for any text, the same in every compressor of the module
+([mixin::compressor](../mixin/compressor/README.md)), the provider of the family the class declares,
+[family::compressor](../family/compressor.md).
+
+| Function | Description |
+|---|---|
+| [compress](../mixin/compressor/compress.md) | a text compressed, taken as a `string_view` (a string or a piece of one, a `std::string`, a literal), with the options or without (static) |
+
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -94,4 +109,5 @@ Output:
 - [benchmarks](../benchmarks.md): against libbrotli
 - `tests/compress/brotli.cpp`: libbrotli as the oracle both ways, streams written by hand from RFC 7932;
   `tests/compress/fuzz/brotli_fuzz.cpp`
+- [family::compressor](../family/compressor.md): the family it declares
 - [sgcl::compress](../README.md)

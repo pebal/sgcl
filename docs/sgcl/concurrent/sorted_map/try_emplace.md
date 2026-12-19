@@ -64,9 +64,9 @@ The single search took an insertion on one thread from 443 to 214 ns
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -107,5 +107,5 @@ Output:
 
 - [emplace](emplace.md): builds the element before the search
 - [insert](insert.md): inserts an element or a range
-- [value_or](value_or.md): reads a value without inserting
+- [value_or](../mixin/lookup/value_or.md): reads a value without inserting
 - [sgcl::concurrent::sorted_map\<Key, T, Compare\>](README.md)

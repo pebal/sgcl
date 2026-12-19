@@ -1,0 +1,6 @@
+[
+{"code": "C1", "file": "src/core/other.cpp", "line": 12, "details": ["std::vector<sgcl::string>"], "state": "baselined"},
+{"code": "R1", "file": "src/core/widget.cpp", "line": 3, "details": ["sgcl::detail::Widget::_self : root_ptr<Widget>"], "state": "info"},
+{"code": "P1", "file": "src/core/widget.cpp", "line": 4, "details": ["sgcl::detail::Widget::_owner -> sgcl::detail::Owner"], "state": "info"},
+{"code": "S2", "file": "sgcl/core/widget.h", "line": 5, "details": ["sgcl::widget::scan"], "state": "info"}
+]

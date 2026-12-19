@@ -25,19 +25,26 @@ Linear in the waiters woken and in the children, and their descendants, stopped.
 
 ## Exceptions
 
-`std::system_error` when a wake starts the scheduler's workers and a worker cannot be started.
+`std::system_error` when a wake starts the scheduler's workers and a worker cannot be started. The stop is made all
+the same: the channel is closed, the tasks it woke queued for the workers' next start, the deadline cancelled and
+every child stopped the same way, and the first such error is thrown once, after the whole tree has been stopped; a
+second request does nothing.
 
 ## Notes
 
 The stop of a source does not stop a task: a task sees the stop through its token and stops itself.
 [stop_requested](stop_requested.md) reads `true` before any waiter woken by the stop runs.
 
+In a destructor the collector runs (a member of garbage, a local of an abandoned task), on a source that dies in the
+same sweep, `request_stop()` does nothing and wakes no one: nothing of its state is read ([the rules of
+core](../../core/README.md#the-rules), rule 5).
+
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -3,7 +3,7 @@
 # sgcl::io::lock_options
 
 ```cpp
-#include "sgcl/io/lock.h"   // or "sgcl/io.h"
+#include <sgcl/io/lock.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
     struct lock_options {
@@ -30,7 +30,7 @@ namespace sgcl::io {
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;

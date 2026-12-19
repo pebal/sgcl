@@ -28,10 +28,10 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net/oauth2.h"
-#include "sgcl/time.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net/oauth2.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 

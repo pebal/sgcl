@@ -1,0 +1,4 @@
+Inputs of the quality-1 fuzzing (DESIGN 562, 566) that pass their harness's memory bound until the owner decides the fix
+(.agent/handoff/audit/reports/coverage-quality-1.md and the package's findings: Q4 lz4, Q5 brotli, Q6 zip and writers).
+The fix package moves each into ../seeds/<harness>/; replay one with
+tests/fuzz/memory_replay.sh tests/compress/fuzz/<harness>_fuzz.cpp tests/compress/fuzz/pending-seeds/<harness>/

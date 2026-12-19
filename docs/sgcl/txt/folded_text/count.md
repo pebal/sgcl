@@ -4,7 +4,7 @@
 
 ```cpp
 size_t count(const searcher_type& pattern) const noexcept;    // (1)
-size_t count(const string& pattern) const noexcept;           // (2)
+size_t count(string_view pattern) const noexcept;             // (2)
 ```
 
 Counts the occurrences of a pattern in the mapped text that do not overlap, left to right: the next is looked for
@@ -12,7 +12,7 @@ past the end of the last, as [searcher::count](../searcher/count.md) counts them
 
 1. A pattern mapped once, a [fold_searcher](../fold_searcher/README.md) for a `folded_text` and a
    [normalized_searcher](../fold_searcher/README.md) for a `normalized_text`.
-2. A pattern as text, mapped on the call.
+2. A pattern as text, only read: mapped on the call into memory the thread lends, and not kept.
 
 ## Parameters
 
@@ -26,7 +26,7 @@ The number of occurrences that do not overlap.
 
 ## Complexity
 
-A scan linear in the text on ordinary text and the text times the pattern at worst; (2) maps the pattern first,
+A scan linear in the text and the pattern, as [folded_text](README.md) says; (2) maps the pattern first,
 linear in its length.
 
 ## Exceptions
@@ -36,13 +36,13 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 
 int main() {
-    txt::normalized_text text("café, cafe\u0301, cafe");
+    txt::normalized_text text(string("café, cafe\u0301, cafe"));
     println("{} {}", text.count("café"), text.count("cafe"));
 }
 ```

@@ -3,7 +3,7 @@
 # sgcl::encoding::asn1::visible_string
 
 ```cpp
-static asn1 visible_string(const string& text);
+static asn1 visible_string(string_view text);
 ```
 
 A VisibleString of the text: printable ASCII, from the space to `~`, what Kerberos and some LDAP
@@ -30,8 +30,8 @@ Linear in the length of the text.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -3,7 +3,9 @@
 # sgcl::encoding::xml::writer::value
 
 ```cpp
-template<class T> writer& value(const string& name, const T& v);
+template<class T> const writer& value(string_view name, const T& v) const;              // (1)
+template<class V, class T>
+const writer& value(string_view name, const V& v, const mapper_view<T>& view) const;    // (2)
 ```
 
 Writes a value of a program's type as the element `name`, mapped as
@@ -12,12 +14,17 @@ Writes a value of a program's type as the element `name`, mapped as
 (`errc::unsupported_value`, with its path), kept as the others are and given by [flush](flush.md). A stream of
 values is written a value at a time, in the memory of one.
 
+1. By the default views of the types.
+2. Every `T` the value reaches through `view` ([mapper_view](../../core/mapper_view/README.md)), as
+   [xml::from](../xml/from.md)`(name, v, view)` makes it.
+
 ## Parameters
 
 | Parameter | Description |
 |---|---|
 | `name` | the name of the element |
 | `v` | the value |
+| `view` | (2) the view the `T`s are written through |
 
 ## Return value
 
@@ -29,14 +36,14 @@ Linear in the size of the value.
 
 ## Exceptions
 
-What the `describe` of `T` throws.
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); what the `describe` of `T` throws.
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -44,7 +51,7 @@ struct reading {
     string sensor;
     double celsius = 0;
 
-    void describe(encoding::field_list& f) {
+    void describe(field_list& f) {
         f.add("sensor", sensor).attribute();
         f.add("celsius", celsius).text();
     }

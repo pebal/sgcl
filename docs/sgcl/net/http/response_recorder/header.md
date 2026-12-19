@@ -3,7 +3,7 @@
 # sgcl::net::http::response_recorder::header
 
 ```cpp
-string header(const string& name) const noexcept;
+string header(string_view name) const noexcept;
 ```
 
 Returns the first value of the field `name` among [headers](headers.md), the name compared without case; an empty
@@ -30,8 +30,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 

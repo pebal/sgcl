@@ -6,7 +6,9 @@
 int mask() const noexcept;
 ```
 
-The mask pattern XORed into the data modules, 0 to 7: the one the options name, or the one of least penalty.
+The mask pattern XORed into the data modules, 0 to 7: the one the options name, or the one of least penalty; of a
+Micro QR symbol, 0 to 3 (QR's patterns 1, 4, 6 and 7), the options' or the one of the darkest edges. Of a symbol
+read, the one it was written with.
 
 ## Parameters
 
@@ -14,7 +16,7 @@ None.
 
 ## Return value
 
-0 to 7.
+0 to 7; 0 to 3 for Micro QR.
 
 ## Complexity
 
@@ -27,8 +29,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

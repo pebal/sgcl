@@ -1,6 +1,6 @@
 [sgcl](../../../README.md) › [core](../../README.md) › [mixin](../README.md) › [lookup](README.md)
 
-# sgcl::mixin::lookup\<Derived\>::contains_key
+# sgcl::mixin::lookup\<D\>::contains_key
 
 ```cpp
 template<class K>
@@ -33,14 +33,15 @@ the key's; none with the key type, whose calls the map requires noexcept.
 ## Notes
 
 The maps have a `contains(key)` of their own, which asks the same: `contains_key` is the name a function over any
-`req::lookup` map can call, as `contains` of [mixin::enumerable](../enumerable/README.md) asks about an element.
+map of the library (`req::declares<family::lookup<>>`) can call, as `contains` of
+[mixin::container_ops](../container_ops/README.md) asks about an element.
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/immutable.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/immutable.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -63,4 +64,4 @@ true
 ## See also
 
 - [try_get](try_get.md): a pointer to the value, null when absent
-- [sgcl::mixin::lookup\<Derived\>](README.md)
+- [sgcl::mixin::lookup\<D\>](README.md)

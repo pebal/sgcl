@@ -3,7 +3,7 @@
 # sgcl::net::listener::local_endpoint
 
 ```cpp
-endpoint local_endpoint() const noexcept;
+endpoint local_endpoint() const;
 ```
 
 Returns the address and port the listener listens on: Go's `Listener.Addr`. A port 0 given (`"127.0.0.1:0"`) is
@@ -24,13 +24,13 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

@@ -30,13 +30,26 @@ Linear in the number of fields.
 
 None.
 
+## Notes
+
+An `Authorization` set here is a field, kept as the others are and zeroed by nobody. A credential goes by
+[set_authorization](set_authorization.md) (or [set_bearer_token](set_bearer_token.md),
+[set_basic_auth](set_basic_auth.md)), the request's secret, whose copies are zeroed; a request that has both sends
+the secret and not the field, since a request carries one `Authorization` (RFC 9110 §11.6.2). A field whose value is
+another secret goes by [set_secret_header](set_secret_header.md), which wins over a field of its name set here. A
+`Proxy-Authorization` set here is a plain field too, not zeroed: it is written only to a proxy that forwards the
+request (plain `http` through an HTTP proxy), in place of the proxy URL's credentials, which go zeroed; on every other
+route (a tunnel, SOCKS5, no proxy) the client leaves it out, so that the origin never reads it, and a tunnel's
+`CONNECT` carries the proxy URL's credentials alone ([the client's rules](../client/README.md#rules)). In Go the field
+goes as written.
+
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -45,9 +58,9 @@ int main() {
     srv.route("GET /", [](net::http::request req, net::http::response_writer w) {
         w.write(req.header("Accept") + "\n");
     });
-    net::listener listener = net::tcp::listen("127.0.0.1:0");
-    auto serving = async::spawn(srv.async_serve(listener));
-    string base = "http://127.0.0.1:" + to_string(listener.local_endpoint().port());
+    net::listener l = net::tcp::listen("127.0.0.1:0");
+    auto serving = async::spawn(srv.async_serve(l));
+    string base = "http://127.0.0.1:" + to_string(l.local_endpoint().port());
 
     net::http::client web;
     net::http::request req("GET", base + "/");
@@ -71,4 +84,6 @@ send invalid header value: X-Name: Invalid argument
 
 - [add_header](add_header.md): a field appended
 - [header](header.md): a field read
+- [set_authorization](set_authorization.md): the `Authorization` as a secret
+- [set_secret_header](set_secret_header.md): a field whose value is a secret
 - [sgcl::net::http::request](README.md)

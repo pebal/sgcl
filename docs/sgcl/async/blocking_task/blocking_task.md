@@ -3,9 +3,9 @@
 # sgcl::async::blocking_task\<T\>::blocking_task
 
 ```cpp
-blocking_task() noexcept = default;                         // (1)
-blocking_task(blocking_task&& other) noexcept = default;    // (2)
-blocking_task(const blocking_task&) = delete;               // (3)
+blocking_task() noexcept = default;               // (1)
+blocking_task(blocking_task&& other) noexcept;    // (2)
+blocking_task(const blocking_task&) = delete;     // (3)
 ```
 
 1. An empty handle, holding no job: [done](done.md) says `false`, and nothing else may be called on it until a job
@@ -23,7 +23,7 @@ A handle with a job is made by [spawn_blocking](../spawn_blocking.md) alone: the
 
 ## Complexity
 
-Constant: (2) the root cell moved, not the job.
+Constant: (2) the word of the job copied and the source's reset, the job itself not touched.
 
 ## Exceptions
 
@@ -32,8 +32,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

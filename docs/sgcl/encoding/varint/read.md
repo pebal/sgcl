@@ -3,10 +3,10 @@
 # sgcl::encoding::varint::read, async_read
 
 ```cpp
-static expected<pair<uint64_t, size_t>, error> read(const slice<const byte>& at) noexcept;    // (1)
-static expected<optional<uint64_t>, io::error> read(const io::buffered_reader& in);           // (2)
+static expected<pair<uint64_t, size_t>, error> read(span<const byte> at) noexcept;     // (1)
+static expected<optional<uint64_t>, io::error> read(const io::buffered_reader& in);    // (2)
 static async::task<expected<optional<uint64_t>, io::error>>
-    async_read(const io::buffered_reader& in) noexcept;                                       // (3)
+    async_read(const io::buffered_reader& in);                                         // (3)
 ```
 
 1. The varint at the front of `at`, and the bytes it took: Go's `binary.Uvarint`. Bytes that end before the
@@ -44,14 +44,16 @@ Linear in the bytes of the number, ten at most.
 ## Exceptions
 
 - (1) None.
+- (2–3) `std::logic_error` when `in` is empty (default-constructed); (3) throws it at the call, before a task is
+  made.
 - (2) What the read of the stream under `in` throws; the streams of the library throw nothing.
-- (3) None.
+- (3) The task's own exceptions are the task's: its `co_await` rethrows them.
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

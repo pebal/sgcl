@@ -3,8 +3,8 @@
 # sgcl::io::pty::read, async_read
 
 ```cpp
-expected<size_t, error> read(const slice<byte>& buffer) const;                                // (1)
-async::task<expected<size_t, error>> async_read(const slice<byte>& buffer) const noexcept;    // (2)
+expected<size_t, error> read(span<byte> buffer) const;                               // (1)
+async::task<expected<size_t, error>> async_read(const slice<byte>& buffer) const;    // (2)
 ```
 
 Reads what the program on the terminal wrote, at most the size of `buffer`: its output, and the echo of what was
@@ -18,7 +18,7 @@ the [reactor](../../async/readable.md).
 
 | Parameter | Description |
 |---|---|
-| `buffer` | where the bytes go; its size is the most read |
+| `buffer` | where the bytes go, its size the most read: (1) the caller's memory, any contiguous bytes (an array on the stack, a `vector<byte>`, a `std::vector`, a slice), nothing of it kept once the call returns; (2) a slice, which the task holds, and its owner with it, until it ends |
 
 ## Return value
 
@@ -34,15 +34,16 @@ One system call, linear in the bytes read; one more per wait for readiness.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task is made.
 - (1) `std::system_error` when the read has to wait and the thread of the reactor, which its first use starts,
   cannot be made.
-- (2) None: the task's own exceptions are the task's.
+- (2) The task's own exceptions are the task's: its `co_await` rethrows them.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

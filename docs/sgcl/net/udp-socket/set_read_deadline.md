@@ -3,7 +3,7 @@
 # sgcl::net::udp::socket::set_read_deadline
 
 ```cpp
-void set_read_deadline(time_point t) const noexcept;
+void set_read_deadline(time_point t) const;
 ```
 
 Sets the deadline of the receives to `t`, an absolute time on the module's [clock](../../core/clock/README.md): Go's
@@ -27,15 +27,15 @@ Constant; the receives waiting are woken to look at the new deadline.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;
@@ -63,6 +63,6 @@ true
 
 ## See also
 
-- [set_deadline](set_deadline.md): both directions
+- [set_deadline](../mixin/datagram_socket/set_deadline.md): both directions
 - [read_deadline](read_deadline.md): the deadline now
 - [sgcl::net::udp::socket](README.md)

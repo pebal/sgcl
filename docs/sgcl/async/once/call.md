@@ -20,8 +20,9 @@ call, carried out, claims the once; the others wait on the channel its end close
    in the first caller's task and the others wait holding no thread, and `o.call(f).wait()` on a thread, not from
    a task on a worker (debug builds assert). Takes part only when `F` is not a coroutine function as (3) takes.
 2. The task `t`: the [task](../task/README.md) returned awaits `t` when it claims the once, and waits for the first
-   caller's otherwise; the `t` of a caller that lost is never started. `co_await o.call(t)` in a task,
-   `o.call(t).wait()` on a thread.
+   caller's otherwise; the `t` of a caller that lost is never started. `co_await o.call(t)` in a task;
+   `o.call(t).wait()` on a thread only on a once in a managed object, since the task writes the once on a worker
+   ([Rules](README.md#rules)).
 3. A coroutine function given uncalled, a lambda that returns a task, captures and all: the closure is copied into a
    frame that lives as long as its task, and that task is run as (2) runs `t`. A function's form would call the
    lambda and drop the task it made, never started. Takes part only when `f()` gives a coroutine type, a task.
@@ -59,9 +60,9 @@ done. In a task, (1) carried out makes a task of its own, one frame on the manag
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -70,13 +71,13 @@ async::task<int> open_pool() {
     co_return 3;
 }
 
-async::task<> user(async::once& init, int id) {
-    co_await init.call(open_pool());  // the task of the first caller alone runs
+async::task<> user(tracked_ptr<async::once> init, int id) {
+    co_await init->call(open_pool());  // the task of the first caller alone runs
     println("user {} connected", id);
 }
 
 int main() {
-    async::once init;
+    tracked_ptr init = make_tracked<async::once>();  // tasks write it on a worker
     for (int id : range(3)) {
         async::spawn(user(init, id)).wait();
     }
@@ -86,9 +87,9 @@ int main() {
         greeting.call([] { println("hello"); }).wait();  // a thread
     }
 
-    async::once lazy;
+    tracked_ptr lazy = make_tracked<async::once>();
     string name = "cache";
-    lazy.call([name]() -> async::task<> {  // uncalled: the captures live with the task
+    lazy->call([name]() -> async::task<> {  // uncalled: the captures live with the task
         println("{} warmed", name);
         co_return;
     }).wait();

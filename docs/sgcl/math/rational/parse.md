@@ -3,7 +3,7 @@
 # sgcl::math::rational::parse
 
 ```cpp
-static expected<rational, parse_error> parse(const string& text) noexcept;
+static expected<rational, parse_error> parse(string_view text) noexcept;
 ```
 
 Reads a fraction or a decimal, and nothing else:
@@ -18,6 +18,16 @@ No space, no `_`, no `inf` or `nan`, no base prefix. The value is the exact one,
 tenth, `"6/4"` is `3/2`, `"1.5e-3"` is `3/2000`.
 
 This is what Go's `big.Rat.SetString` is for; where Go answers `false`, `parse` says why and at which byte.
+
+## How it works
+
+The digits are read as one [big_integer](../big_integer/README.md); a point or an exponent makes the power of ten
+of the scale exactly, by squarings, and multiplies or divides by it. The value is exact, so its size follows the
+exponent, not the text: `"1e999999"` is 11 bytes and a numerator of 415 KB (0.42 bytes a unit of the exponent).
+While the power is made, the squarings' products and the multiplication's working memory come to about ten times
+the result (about 4 MB at an exponent of a million), managed memory the collector takes after the call. The limit of
+a million on the exponent is what bounds both; a text from outside that a program wants only as a `double` is read
+as one, not as a rational.
 
 ## Parameters
 
@@ -41,7 +51,10 @@ The fraction, or a [parse_error](../parse_error/README.md) whose offset is the b
 ## Complexity
 
 The reading of the digits as a [big_integer](../big_integer/README.md), then a power of ten for a point or an exponent
-(at most a million digits) and the gcd of the reduction.
+(at most a million digits). A decimal is brought to lowest terms without a gcd: the zeros at the end of its digits
+come off the power of ten as text, and what it shares with the rest is a power of 2 (one shift) or of 5 (divisions by
+squared powers of five, about 2·log2 k of them for 5^k), not a gcd quadratic in the length of the digits. A fraction
+`"a/b"` is reduced by the gcd of its two parts, quadratic in their length, as Go's `SetString`.
 
 ## Exceptions
 
@@ -56,8 +69,8 @@ itself writes is constructed, `math::rational rate("0.075")` ([constructor](rati
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 using namespace sgcl;
 

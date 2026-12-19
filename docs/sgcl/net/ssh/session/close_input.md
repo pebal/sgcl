@@ -3,8 +3,8 @@
 # sgcl::net::ssh::session::close_input, async_close_input
 
 ```cpp
-expected<void, io::error> close_input() const;                                // (1)
-async::task<expected<void, io::error>> async_close_input() const noexcept;    // (2)
+expected<void, io::error> close_input() const;                       // (1)
+async::task<expected<void, io::error>> async_close_input() const;    // (2)
 ```
 
 The end of the program's input (EOF, RFC 4254 §5.3), after what was written to [input](input.md): a program that
@@ -24,16 +24,17 @@ Constant.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task
+  is made.
 - (1) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- (2) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/ssh.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/ssh.h>
+#include <sgcl/net.h>
 #include <string>
 
 using namespace sgcl;
@@ -41,8 +42,12 @@ using namespace sgcl;
 int main() {
     net::ssh::server srv;
     srv.host_keys = {net::ssh::private_key::generate()};
-    srv.check_password = [](const string& user, const string& password) { return password == "secret"; };
-    srv.handle([](net::ssh::server_session s) { (void)s.output().write(to_string(s.input().read_all_text()->size())); });
+    srv.check_password = [](const string& user, string_view password) {
+        return password == "secret";
+    };
+    srv.handle([](net::ssh::server_session s) {
+        s.output().write(to_string(s.input().read_all_text()->size()));
+    });
     net::listener l = net::tcp::listen("127.0.0.1:0");
     async::go(srv.async_serve(l));
 

@@ -3,8 +3,8 @@
 # sgcl::net::smtp::client::reset, async_reset
 
 ```cpp
-expected<void, io::error> reset() const;
-async::task<expected<void, io::error>> async_reset() const noexcept;
+expected<void, io::error> reset() const;                       // (1)
+async::task<expected<void, io::error>> async_reset() const;    // (2)
 ```
 
 RSET: the transaction the server holds dropped. A send resets by itself after a refusal; this is for a program that drives the session itself.
@@ -25,17 +25,18 @@ One round trip.
 
 ## Exceptions
 
-- `reset`: `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- `async_reset`: none.
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task is
+  made.
+- (1) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
-#include "sgcl/net/smtp.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
+#include <sgcl/net/smtp.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

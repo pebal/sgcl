@@ -35,8 +35,8 @@ takes before it allocates one, so elements pushed at one end and popped at the o
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

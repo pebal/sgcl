@@ -27,15 +27,15 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/ssh.h"
+#include <sgcl/io.h>
+#include <sgcl/net/ssh.h>
 
 using namespace sgcl;
 
 int main() {
     net::ssh::public_key key = net::ssh::public_key::parse(io::read_text("tests/net/ssh/testdata/ed25519.pub"));
     net::ssh::public_key other = net::ssh::public_key::parse(io::read_text("tests/net/ssh/testdata/ed25519_enc.pub"));
-    println("{}", net::ssh::known_hosts::parse("a " + key.to_string() + "\nb " + other.to_string()).size());
+    println("{}", net::ssh::known_hosts::parse("a " + key.to_string() + "\nb " + other.to_string())->size());
 }
 ```
 

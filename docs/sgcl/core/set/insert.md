@@ -29,8 +29,9 @@ Inserts elements unless their keys are there, as `std::unordered_set::insert` do
 1. Inserts a copy of `value`.
 2. Inserts `value`, moved.
 3. Inserts an element constructed from `value`, through [emplace](emplace.md): a `value` of another type than
-   `Key` (a literal for a set of `string`) is built into an element in a new node first, and the element is
-   destroyed again when its key is there.
+   `Key` (a literal for a set of `string`, or a `std::string_view`, whose key is a copy of its characters, as
+   `string(view)` makes it, though a view is no `string` by itself) is built into an element in a new node first,
+   and the element is destroyed again when its key is there.
 4. As (1); the hint is ignored.
 5. As (2); the hint is ignored.
 6. As (3); the hint is ignored.
@@ -90,8 +91,8 @@ copy of the element: [extract](extract.md) unlinks the node, `insert` links it.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

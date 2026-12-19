@@ -4,9 +4,9 @@
 
 ```cpp
 template<class T>
-plural plural_of(T n, const locale& l) noexcept;                     // (1)
-plural plural_of(double n, const locale& l) noexcept;                // (2)
-plural plural_of(const string& number, const locale& l) noexcept;    // (3)
+plural plural_of(T n, const locale& l) noexcept;                   // (1)
+plural plural_of(double n, const locale& l) noexcept;              // (2)
+plural plural_of(string_view number, const locale& l) noexcept;    // (3)
 ```
 
 Returns the cardinal plural category of a number in a locale's language ("1 plik", "2 pliki", "5 plików"), by the
@@ -18,8 +18,9 @@ of a negative number about its absolute value.
 1. An integer of any integral type but `bool`: exact.
 2. A double, by its shortest decimal digits: 1.5 has one fraction digit and 1.0 none. A NaN or an infinity is `other`.
 3. A number written as decimal text, as it will be shown: `"1.50"` has two fraction digits, `"1.2c6"` (or `"1.2e6"`)
-   is a compact 1.2 million, as CLDR writes it. The text is read as far as it is a number: `"2kg"` is 2, an empty
-   text 0.
+   is a compact 1.2 million, as CLDR writes it. Every digit counts, however many: the last digits of a long integer
+   decide its category (a Russian number of 71 digits ending in 01 is `one`), and the fraction digits after it are
+   read. The text is read as far as it is a number: `"2kg"` is 2, an empty text 0.
 
 ## Parameters
 
@@ -47,8 +48,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

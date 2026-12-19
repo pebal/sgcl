@@ -5,29 +5,35 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/aliases.h"
-#include "../core/clock.h"
-#include "../core/duration.h"
-#include "../core/string.h"
-#include "date.h"
-#include "zone.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
 
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/clock.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/duration.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/core/string.h>
+#include <sgcl/time/date.h>
+#include <sgcl/time/error.h>
+#include <sgcl/time/zone.h>
+
+#include <atomic>
 #include <chrono>
 #include <compare>
+#include <cstddef>
 #include <cstdint>
 #include <iosfwd>
-#include <limits>
 
-namespace sgcl::time {
+namespace sgcl::inline v1::time {
     namespace detail {
         inline constexpr int64_t NanosPerSecond = 1000000000;
-
 
         // A time of the clock in a zone, as the instants that show it: one,
         // two (a time shown twice, the earlier first) or none (a time the
         // clock skipped; then the change that skipped it and the offsets on
         // either side). In seconds; the part of a second rides beside.
-        struct wall_instants {
+        struct WallInstants {
             int count = 0;
             int64_t first = 0;
             int64_t second = 0;
@@ -40,13 +46,13 @@ namespace sgcl::time {
         // 1970-01-01T00:00 as if it were UTC) lies within a day and two
         // hours of it, an offset being less than that: the zone's periods
         // over that window are walked, each asked whether it shows the time
-        inline wall_instants instants_of(const zone_data& z, int64_t wall) noexcept {
-            wall_instants r;
+        inline WallInstants instants_of(const ZoneData& z, int64_t wall) noexcept {
+            WallInstants r;
             constexpr int64_t Window = 26 * 3600 + 3600;
             int64_t start = wall - Window;
-            int32_t offset = zone_access::offset_at(z, start);
+            int32_t offset = ZoneAccess::offset_at(z, start);
             for (int guard = 0; guard < 64; ++guard) {
-                optional<int64_t> next = zone_access::next_change(z, start);
+                optional<int64_t> next = ZoneAccess::next_change(z, start);
                 int64_t end = next ? *next : INT64_MAX;
                 int64_t t = wall - offset;
                 if (t >= start && t < end) {
@@ -60,7 +66,7 @@ namespace sgcl::time {
                 if (!next || *next > wall + Window) {
                     break;
                 }
-                int32_t after = zone_access::offset_at(z, *next);
+                int32_t after = ZoneAccess::offset_at(z, *next);
                 if (after > offset && wall >= *next + offset && wall < *next + after) {
                     r.skipped = true;
                     r.change = *next;
@@ -74,8 +80,8 @@ namespace sgcl::time {
 
         // The rule that settles the two cases, as a number: 0 compatible,
         // 1 earlier, 2 later
-        SGCL_INLINE_HOT int64_t instant_of(const zone_data& z, int64_t wall, int rule) noexcept {
-            wall_instants r = instants_of(z, wall);
+        SGCL_INLINE_HOT int64_t instant_of(const ZoneData& z, int64_t wall, int rule) noexcept {
+            WallInstants r = instants_of(z, wall);
             if (r.count == 1) {
                 return r.first;
             }
@@ -86,7 +92,7 @@ namespace sgcl::time {
             // Neither found (a zone of more changes in two days than any
             // real one has): the time at the offset in force at it
             if (!r.skipped) {
-                return wall - zone_access::offset_at(z, wall - zone_access::offset_at(z, wall));
+                return wall - ZoneAccess::offset_at(z, wall - ZoneAccess::offset_at(z, wall));
             }
             return rule == 1 ? r.change : wall - r.before;
         }
@@ -169,7 +175,7 @@ namespace sgcl::time {
         // nothing, else in a fixed zone of the offset the text gives; a
         // text that is not one, or an instant outside the years 1677 to
         // 2262, is an error saying why and at which byte
-        static expected<datetime, error> parse(const string& text, layout format) noexcept;
+        SGCL_API static expected<datetime, error> parse(string_view text, layout format) noexcept;
 
         // A text in a pattern of std::format's specifiers for <chrono>,
         // read as std::chrono::parse reads one: "%d.%m.%Y %H:%M". A date is
@@ -178,22 +184,29 @@ namespace sgcl::time {
         // time is one of the zone given (UTC unless another is), read as
         // date::at reads it — and a %Z naming an abbreviation that zone
         // has there settles a time shown twice ("02:30 CET")
-        static expected<datetime, error> parse(const string& text, const string& pattern, const time::zone& z = time::zone::utc()) noexcept;
+        static expected<datetime, error> parse(string_view text, string_view pattern, const time::zone& z = time::zone::utc()) noexcept;
 
         // The datetime a literal in the program spells, in either of
         // parse's forms: parse's value, or bad_expected_access<time::error>
         // with parse's message. Input is parsed; a text the program itself
         // wrote is constructed (DESIGN 234). The first is defined in
         // layout.h, where a layout is complete
-        explicit datetime(const string& text, layout format);
+        explicit datetime(string_view text, layout format);
 
-        SGCL_INLINE_HOT explicit datetime(const string& text, const string& pattern, const time::zone& z = time::zone::utc())
+        SGCL_INLINE_HOT explicit datetime(string_view text, string_view pattern, const time::zone& z = time::zone::utc())
         : datetime(parse(text, pattern, z).value()) {
         }
 
+        // A null pointer or a literal 0 is no text, neither the datetime's
+        // nor the pattern's (a string_view would take either in C++20,
+        // DESIGN 962)
+        datetime(std::nullptr_t, layout) = delete;
+        datetime(std::nullptr_t, string_view, const time::zone& = time::zone::utc()) = delete;
+        datetime(string_view, std::nullptr_t, const time::zone& = time::zone::utc()) = delete;
+
         // The seconds, milliseconds, microseconds and nanoseconds since
         // 1970, rounded down (so -0.5 s is -1 s: 1969-12-31T23:59:59)
-        SGCL_INLINE_HOT int64_t unix() const noexcept {
+        SGCL_INLINE_HOT int64_t unix_seconds() const noexcept {
             return _seconds();
         }
 
@@ -236,12 +249,12 @@ namespace sgcl::time {
         }
 
         SGCL_INLINE_HOT string abbreviation() const noexcept {
-            const auto& z = detail::zone_access::data(_zone);
-            return detail::zone_access::abbreviation(z, detail::zone_access::state_at(z, _seconds()));
+            const auto& z = detail::ZoneAccess::data(_zone);
+            return detail::ZoneAccess::abbreviation(z, detail::ZoneAccess::state_at(z, _seconds()));
         }
 
         SGCL_INLINE_HOT bool is_dst() const noexcept {
-            return detail::zone_access::state_at(detail::zone_access::data(_zone), _seconds()).dst;
+            return detail::ZoneAccess::state_at(detail::ZoneAccess::data(_zone), _seconds()).dst;
         }
 
         // The date of the zone's clock
@@ -330,25 +343,7 @@ namespace sgcl::time {
             return _of(down, _zone);
         }
 
-        datetime round(duration step) const noexcept {
-            int64_t d = step.nanoseconds();
-            if (d <= 0) {
-                return *this;
-            }
-            int64_t r = _remainder(d);
-            if (uint64_t(r) + uint64_t(r) < uint64_t(d)) {
-                int64_t down;
-                if (__builtin_sub_overflow(_ns, r, &down)) {
-                    down = INT64_MIN;
-                }
-                return _of(down, _zone);
-            }
-            int64_t up;
-            if (__builtin_add_overflow(_ns, d - r, &up)) {
-                up = INT64_MAX;   // the next step is past the range: its end
-            }
-            return _of(up, _zone);
-        }
+        SGCL_API datetime round(duration step) const noexcept;
 
         // The first instant of this datetime's date in its zone
         datetime start_of_day() const noexcept;
@@ -358,19 +353,19 @@ namespace sgcl::time {
         // specifiers for <chrono>, t.format("%d.%m.%Y %H:%M") (layout.h);
         // a pattern's specifier this does not know is written as it stands
         string format(layout format) const noexcept;
-        string format(const string& pattern) const noexcept;
+        SGCL_API string format(string_view pattern) const noexcept;
 
         // The datetime as a locale writes it (localized.h): its patterns of
         // a date and a time, t.format(txt::locale("pl")) "24 wrz 2026,
         // 14:05"; its pattern for a skeleton, t.format(l, "MMMd") "24 wrz";
         // an interval to another time, "24–26 wrz 2026"
-        string format(const txt::locale& l, style date = style::medium, style time = style::brief) const;
-        string format(const txt::locale& l, const string& skeleton) const;
-        string format_interval(const datetime& to, const txt::locale& l, const string& skeleton) const;
+        SGCL_API string format(const txt::locale& l, style date = style::medium, style time = style::brief) const;
+        SGCL_API string format(const txt::locale& l, string_view skeleton) const;
+        SGCL_API string format_interval(const datetime& to, const txt::locale& l, string_view skeleton) const;
 
         // RFC 3339 with the fraction only where there is one:
         // "2026-09-24T12:41:15+02:00", "2026-09-24T10:41:15.5Z"
-        string to_string() const noexcept;
+        SGCL_API string to_string() const noexcept;
 
         template<class CharT, class Traits>
         SGCL_INLINE_HOT friend std::basic_ostream<CharT, Traits>& operator<<(std::basic_ostream<CharT, Traits>& os, const datetime& t) {
@@ -427,9 +422,10 @@ namespace sgcl::time {
 
     private:
         friend class time::date;
+        friend class time::period;
         friend class time::zone;
-        friend struct time::detail::layout_writer;
-        friend struct time::detail::zone_access;
+        friend struct time::detail::LayoutWriter;
+        friend struct time::detail::ZoneAccess;
 
         // Made with its zone at once: one copy of the zone's pointer, not a
         // null one first and an assignment after
@@ -437,10 +433,10 @@ namespace sgcl::time {
         : _ns(ns), _zone(z) {
         }
 
-        // The library's own (detail::zone_access::make_datetime): an
+        // The library's own (detail::ZoneAccess::make_datetime): an
         // instant in a zone given by its data, the zone's pointer made once
-        SGCL_INLINE_HOT datetime(detail::made_in_place, int64_t ns, const detail::zone_data& z) noexcept
-        : _ns(ns), _zone(detail::zone_access::make(z)) {
+        SGCL_INLINE_HOT datetime(detail::MadeInPlace, int64_t ns, const detail::ZoneData& z) noexcept
+        : _ns(ns), _zone(detail::ZoneAccess::make(z)) {
         }
 
         SGCL_INLINE_HOT static datetime _of(int64_t ns, const time::zone& z) noexcept {
@@ -460,7 +456,7 @@ namespace sgcl::time {
         }
 
         SGCL_INLINE_HOT int32_t _offset() const noexcept {
-            return detail::zone_access::offset_at(_zone, _seconds());
+            return detail::ZoneAccess::offset_at(_zone, _seconds());
         }
 
         // The seconds of the zone's clock since 1970-01-01T00:00
@@ -476,7 +472,7 @@ namespace sgcl::time {
         // The instant a time of this zone's clock is, with this instant's
         // part of a second, read as date::at reads it
         SGCL_INLINE_HOT datetime _at_wall(int64_t wall, int rule = 0) const noexcept {
-            return _of(detail::to_nanos(detail::instant_of(detail::zone_access::data(_zone), wall, rule), _fraction()), _zone);
+            return _of(detail::to_nanos(detail::instant_of(detail::ZoneAccess::data(_zone), wall, rule), _fraction()), _zone);
         }
 
         // Where this instant is within a step, counted from Go's zero time
@@ -516,7 +512,7 @@ namespace sgcl::time {
     }
 
     SGCL_INLINE_HOT datetime now() noexcept {
-        return detail::zone_access::make_datetime<datetime>(detail::now_nanos(), detail::local_data());
+        return detail::ZoneAccess::make_datetime<datetime>(detail::now_nanos(), detail::local_data());
     }
 
     //--------------------------------------------------------------------
@@ -527,7 +523,7 @@ namespace sgcl::time {
     }
 
     SGCL_INLINE_HOT datetime date::at(int hour, int minute, int second, const zone& z) const noexcept {
-        return datetime::_of(detail::to_nanos(detail::instant_of(detail::zone_access::data(z), detail::wall_seconds(*this, hour, minute, second), 0), 0), z);
+        return datetime::_of(detail::to_nanos(detail::instant_of(detail::ZoneAccess::data(z), detail::wall_seconds(*this, hour, minute, second), 0), 0), z);
     }
 
     SGCL_INLINE_HOT datetime date::at(int hour, int minute, const zone& z, earlier_t) const noexcept {
@@ -535,7 +531,7 @@ namespace sgcl::time {
     }
 
     SGCL_INLINE_HOT datetime date::at(int hour, int minute, int second, const zone& z, earlier_t) const noexcept {
-        return datetime::_of(detail::to_nanos(detail::instant_of(detail::zone_access::data(z), detail::wall_seconds(*this, hour, minute, second), 1), 0), z);
+        return datetime::_of(detail::to_nanos(detail::instant_of(detail::ZoneAccess::data(z), detail::wall_seconds(*this, hour, minute, second), 1), 0), z);
     }
 
     SGCL_INLINE_HOT datetime date::at(int hour, int minute, const zone& z, later_t) const noexcept {
@@ -543,11 +539,11 @@ namespace sgcl::time {
     }
 
     SGCL_INLINE_HOT datetime date::at(int hour, int minute, int second, const zone& z, later_t) const noexcept {
-        return datetime::_of(detail::to_nanos(detail::instant_of(detail::zone_access::data(z), detail::wall_seconds(*this, hour, minute, second), 2), 0), z);
+        return datetime::_of(detail::to_nanos(detail::instant_of(detail::ZoneAccess::data(z), detail::wall_seconds(*this, hour, minute, second), 2), 0), z);
     }
 
     SGCL_INLINE_HOT optional<datetime> date::try_at(int hour, int minute, int second, const zone& z) const noexcept {
-        detail::wall_instants r = detail::instants_of(detail::zone_access::data(z), detail::wall_seconds(*this, hour, minute, second));
+        detail::WallInstants r = detail::instants_of(detail::ZoneAccess::data(z), detail::wall_seconds(*this, hour, minute, second));
         if (r.count != 1) {
             return nullopt;
         }
@@ -563,21 +559,21 @@ namespace sgcl::time {
     }
 
     SGCL_INLINE_HOT duration zone::offset_at(const datetime& t) const noexcept {
-        return std::chrono::seconds(detail::zone_access::offset_at(*this, t._seconds()));
+        return std::chrono::seconds(detail::ZoneAccess::offset_at(*this, t._seconds()));
     }
 
     SGCL_INLINE_HOT string zone::abbreviation_at(const datetime& t) const noexcept {
-        const auto& z = detail::zone_access::data(*this);
-        return detail::zone_access::abbreviation(z, detail::zone_access::state_at(z, t._seconds()));
+        const auto& z = detail::ZoneAccess::data(*this);
+        return detail::ZoneAccess::abbreviation(z, detail::ZoneAccess::state_at(z, t._seconds()));
     }
 
     SGCL_INLINE_HOT bool zone::is_dst_at(const datetime& t) const noexcept {
-        return detail::zone_access::state_at(detail::zone_access::data(*this), t._seconds()).dst;
+        return detail::ZoneAccess::state_at(detail::ZoneAccess::data(*this), t._seconds()).dst;
     }
 
     SGCL_INLINE_HOT optional<datetime> zone::next_transition(const datetime& t) const noexcept {
         // A change is on a whole second; t within that second is before it
-        auto c = detail::zone_access::next_change(detail::zone_access::data(*this), t._seconds());
+        auto c = detail::ZoneAccess::next_change(detail::ZoneAccess::data(*this), t._seconds());
         if (!c) {
             return nullopt;
         }
@@ -588,76 +584,20 @@ namespace sgcl::time {
         return datetime::_of(ns, *this);
     }
 
-    inline optional<datetime> zone::previous_transition(const datetime& t) const noexcept {
-        // Strictly before t: a change at t's own second counts when t is
-        // past its start
-        int64_t s = t._seconds();
-        int64_t from = t._ns == detail::to_nanos(s, 0) ? s : s + 1;
-        auto c = detail::zone_access::previous_change(detail::zone_access::data(*this), from);
-        if (!c) {
-            return nullopt;
-        }
-        int64_t ns = detail::to_nanos(*c, 0);
-        if (ns == INT64_MAX || ns == INT64_MIN) {
-            return nullopt;
-        }
-        return datetime::_of(ns, *this);
-    }
-
     //--------------------------------------------------------------------
     // RFC 3339
     //--------------------------------------------------------------------
     namespace detail {
-        inline char* put_digits(char* out, int64_t v, int width) noexcept {
-            for (int i = width - 1; i >= 0; --i) {
-                out[i] = char('0' + v % 10);
-                v /= 10;
-            }
-            return out + width;
-        }
+        SGCL_API char* put_digits(char* out, int64_t v, int width) noexcept;
     }
 
-    inline string datetime::to_string() const noexcept {
-        char text[40];
-        char* out = text;
-        time::date d = date();
-        int y = d.year();
-        if (y < 0) {
-            *out++ = '-';
-            y = -y;
-        }
-        out = detail::put_digits(out, y, 4);
-        *out++ = '-';
-        out = detail::put_digits(out, int(d.month()), 2);
-        *out++ = '-';
-        out = detail::put_digits(out, d.day(), 2);
-        *out++ = 'T';
-        int64_t s = _second_of_day();
-        out = detail::put_digits(out, s / 3600, 2);
-        *out++ = ':';
-        out = detail::put_digits(out, s / 60 % 60, 2);
-        *out++ = ':';
-        out = detail::put_digits(out, s % 60, 2);
-        int64_t fraction = _fraction();
-        if (fraction) {
-            int digits = 9;
-            while (fraction % 10 == 0) {
-                fraction /= 10;
-                --digits;
-            }
-            *out++ = '.';
-            out = detail::put_digits(out, fraction, digits);
-        }
-        int32_t offset = _offset();
-        if (offset == 0) {
-            *out++ = 'Z';
-        } else {
-            *out++ = offset < 0 ? '-' : '+';
-            int32_t a = offset < 0 ? -offset : offset;
-            out = detail::put_digits(out, a / 3600, 2);
-            *out++ = ':';
-            out = detail::put_digits(out, a / 60 % 60, 2);
-        }
-        return string(text, size_t(out - text));
-    }
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::time::datetime) == 16);
+    static_assert(alignof(sgcl::time::datetime) == 8);
+}
+#endif
+// ABI layout end

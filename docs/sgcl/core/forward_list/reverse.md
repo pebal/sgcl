@@ -8,7 +8,7 @@ void reverse() noexcept;
 
 Reverses the order of the elements in place, by turning every link back: no element is moved or copied, and
 iterators and references stay valid, naming the same elements at their new places. `reverse` of
-[mixin::sequence](../mixin/sequence/README.md), which needs a bidirectional range, is not a forward_list's.
+[mixin::container_ops](../mixin/container_ops/README.md), which needs a bidirectional range, is not a forward_list's.
 
 ## Parameters
 
@@ -29,8 +29,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

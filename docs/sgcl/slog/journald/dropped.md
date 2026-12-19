@@ -6,7 +6,8 @@
 uint64_t dropped() const noexcept;
 ```
 
-Returns the entries whose send failed: the journal not taking them, an entry too large for a datagram.
+Returns the entries whose send failed: the journal not taking them, an entry too large for a datagram; and every
+entry that came after [close](close.md).
 
 ## Parameters
 
@@ -27,8 +28,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/slog.h"
+#include <sgcl/io.h>
+#include <sgcl/slog.h>
 
 using namespace sgcl;
 

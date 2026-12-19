@@ -3,7 +3,7 @@
 # sgcl::net::ldap::entry::get_all
 
 ```cpp
-vector<string> get_all(const string& name) const;
+vector<string> get_all(string_view name) const;
 ```
 
 Every value of the attribute, in the server's order, its name compared without case.
@@ -29,8 +29,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/ldap.h"
+#include <sgcl/io.h>
+#include <sgcl/net/ldap.h>
 
 using namespace sgcl;
 

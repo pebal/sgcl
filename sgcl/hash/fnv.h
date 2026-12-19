@@ -5,8 +5,16 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "detail/bytes.h"
-#include "mixin/hasher.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/array.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/family.h>
+#include <sgcl/hash/detail/bytes.h>
+#include <sgcl/hash/family.h>
+#include <sgcl/hash/mixin/hasher.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -26,7 +34,7 @@
 // The 128-bit prime is 2^88 + 2^8 + 0x3b, so its product is the state
 // times 0x13b plus the state moved up 88 bits: two words, a small
 // multiplication and a shift, no 128-bit arithmetic.
-namespace sgcl::hash {
+namespace sgcl::inline v1::hash {
     namespace detail {
         inline constexpr uint32_t Fnv32Offset = 0x811c9dc5u;
         inline constexpr uint32_t Fnv32Prime = 0x01000193u;
@@ -71,16 +79,7 @@ namespace sgcl::hash {
             }
 
             // The state whose bytes() are these
-            static Fnv128 from(const array<byte, 16>& value) noexcept {
-                Fnv128 f;
-                f.high = 0;
-                f.low = 0;
-                for (size_t i = 0; i < 8; ++i) {
-                    f.high = f.high << 8 | uint64_t(value[i]);
-                    f.low = f.low << 8 | uint64_t(value[8 + i]);
-                }
-                return f;
-            }
+            SGCL_API static Fnv128 from(const array<byte, 16>& value) noexcept;
 
             array<byte, 16> bytes() const noexcept {
                 array<byte, 16> out;
@@ -96,6 +95,7 @@ namespace sgcl::hash {
     // FNV-1, 32 bits
     class fnv32 : public mixin::hasher<fnv32> {
     public:
+        using families = sgcl::families<hash::family::hasher>;
         using hasher::update;
 
         static constexpr size_t digest_size = 4;
@@ -111,7 +111,7 @@ namespace sgcl::hash {
             return h;
         }
 
-        SGCL_INLINE_HOT void update(const slice<const byte>& data) noexcept {
+        SGCL_INLINE_HOT void update(span<const byte> data) noexcept {
             _h = detail::fnv1(_h, detail::Fnv32Prime, detail::bytes(data.data()), data.size());
         }
 
@@ -134,6 +134,7 @@ namespace sgcl::hash {
     // FNV-1a, 32 bits
     class fnv32a : public mixin::hasher<fnv32a> {
     public:
+        using families = sgcl::families<hash::family::hasher>;
         using hasher::update;
 
         static constexpr size_t digest_size = 4;
@@ -147,7 +148,7 @@ namespace sgcl::hash {
             return h;
         }
 
-        SGCL_INLINE_HOT void update(const slice<const byte>& data) noexcept {
+        SGCL_INLINE_HOT void update(span<const byte> data) noexcept {
             _h = detail::fnv1a(_h, detail::Fnv32Prime, detail::bytes(data.data()), data.size());
         }
 
@@ -170,6 +171,7 @@ namespace sgcl::hash {
     // FNV-1, 64 bits
     class fnv64 : public mixin::hasher<fnv64> {
     public:
+        using families = sgcl::families<hash::family::hasher>;
         using hasher::update;
 
         static constexpr size_t digest_size = 8;
@@ -183,7 +185,7 @@ namespace sgcl::hash {
             return h;
         }
 
-        SGCL_INLINE_HOT void update(const slice<const byte>& data) noexcept {
+        SGCL_INLINE_HOT void update(span<const byte> data) noexcept {
             _h = detail::fnv1(_h, detail::Fnv64Prime, detail::bytes(data.data()), data.size());
         }
 
@@ -206,6 +208,7 @@ namespace sgcl::hash {
     // FNV-1a, 64 bits
     class fnv64a : public mixin::hasher<fnv64a> {
     public:
+        using families = sgcl::families<hash::family::hasher>;
         using hasher::update;
 
         static constexpr size_t digest_size = 8;
@@ -219,7 +222,7 @@ namespace sgcl::hash {
             return h;
         }
 
-        SGCL_INLINE_HOT void update(const slice<const byte>& data) noexcept {
+        SGCL_INLINE_HOT void update(span<const byte> data) noexcept {
             _h = detail::fnv1a(_h, detail::Fnv64Prime, detail::bytes(data.data()), data.size());
         }
 
@@ -244,6 +247,7 @@ namespace sgcl::hash {
     // 128-bit integer to give
     class fnv128 : public mixin::hasher<fnv128> {
     public:
+        using families = sgcl::families<hash::family::hasher>;
         using hasher::update;
 
         static constexpr size_t digest_size = 16;
@@ -257,7 +261,7 @@ namespace sgcl::hash {
             return h;
         }
 
-        void update(const slice<const byte>& data) noexcept {
+        void update(span<const byte> data) noexcept {
             auto p = detail::bytes(data.data());
             for (size_t i = 0, n = data.size(); i < n; ++i) {
                 _h.multiply();
@@ -284,6 +288,7 @@ namespace sgcl::hash {
     // FNV-1a, 128 bits
     class fnv128a : public mixin::hasher<fnv128a> {
     public:
+        using families = sgcl::families<hash::family::hasher>;
         using hasher::update;
 
         static constexpr size_t digest_size = 16;
@@ -297,7 +302,7 @@ namespace sgcl::hash {
             return h;
         }
 
-        void update(const slice<const byte>& data) noexcept {
+        void update(span<const byte> data) noexcept {
             auto p = detail::bytes(data.data());
             for (size_t i = 0, n = data.size(); i < n; ++i) {
                 _h.low ^= p[i];
@@ -321,3 +326,22 @@ namespace sgcl::hash {
         detail::Fnv128 _h;
     };
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::hash::fnv32) == 4);
+    static_assert(alignof(sgcl::hash::fnv32) == 4);
+    static_assert(sizeof(sgcl::hash::fnv32a) == 4);
+    static_assert(alignof(sgcl::hash::fnv32a) == 4);
+    static_assert(sizeof(sgcl::hash::fnv64) == 8);
+    static_assert(alignof(sgcl::hash::fnv64) == 8);
+    static_assert(sizeof(sgcl::hash::fnv64a) == 8);
+    static_assert(alignof(sgcl::hash::fnv64a) == 8);
+    static_assert(sizeof(sgcl::hash::fnv128) == 16);
+    static_assert(alignof(sgcl::hash::fnv128) == 8);
+    static_assert(sizeof(sgcl::hash::fnv128a) == 16);
+    static_assert(alignof(sgcl::hash::fnv128a) == 8);
+}
+#endif
+// ABI layout end

@@ -27,7 +27,7 @@
 //
 // or with libFuzzer (brew's LLVM): -fsanitize=fuzzer,address,undefined in
 // place of the driver.
-#include "sgcl/crypto/mlkem.h"
+#include <sgcl/crypto/mlkem.h>
 
 #include <openssl/core_names.h>
 #include <openssl/evp.h>
@@ -49,8 +49,8 @@ namespace {
         }
     }
 
-    sgcl::slice<const sgcl::byte> view(const unsigned char* p, size_t n) {
-        return sgcl::slice<const sgcl::byte>(reinterpret_cast<const sgcl::byte*>(p), n);
+    sgcl::span<const sgcl::byte> view(const unsigned char* p, size_t n) {
+        return sgcl::span<const sgcl::byte>(reinterpret_cast<const sgcl::byte*>(p), n);
     }
 
     template<class T>

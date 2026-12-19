@@ -3,9 +3,9 @@
 # sgcl::crypto::scrypt::derive
 
 ```cpp
-static secret_bytes derive(const slice<const byte>& password, const slice<const byte>& salt, size_t n = 32);    // (1)
-static secret_bytes derive(const slice<const byte>& password, const slice<const byte>& salt, size_t n,
-                           const options& o);                                                                   // (2)
+static secret_bytes derive(span<const byte> password, span<const byte> salt, size_t n = 32);    // (1)
+static secret_bytes derive(span<const byte> password, span<const byte> salt, size_t n,
+                           const options& o);                                                   // (2)
 ```
 
 `n` bytes derived from `password` and `salt` with the costs of `o`, Go's `scrypt.Key`. The salt is not secret but
@@ -15,8 +15,8 @@ should be unique to each password, 16 random bytes ([random::bytes](../random/by
 
 | Parameter | Description |
 |---|---|
-| `password` | the password, bytes or text, of any length |
-| `salt` | the salt, bytes or text, of any length |
+| `password` | the password, bytes (a text through `as_span()`), of any length |
+| `salt` | the salt, bytes (a text through `as_span()`), of any length |
 | `n` | the bytes of key, up to (2^32 - 1) · 32; 32 by default |
 | `o` | `N`, `r` and `p` ([options](../scrypt-options.md); (1) the defaults) |
 
@@ -31,20 +31,22 @@ Linear in `N · r · p`.
 ## Exceptions
 
 `std::invalid_argument` when `o.cost` is not a power of two above 1, `o.block_size` or `o.parallelism` is 0, their
-product reaches 2^30, the memory is past the address space, or `n` is past (2^32 - 1) · 32.
+product reaches 2^30, the memory, `128 · r · (N + p + 2)` bytes, is past the address space, or `n` is past
+(2^32 - 1) · 32.
 
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    crypto::secret_bytes key = crypto::scrypt::derive("password", "NaCl", 32,
-                                                      {.cost = 1024, .block_size = 8, .parallelism = 16});
+    crypto::secret_bytes key =
+        crypto::scrypt::derive(crypto::secret_text("password").as_span(), string("NaCl").as_span(),
+                               32, {.cost = 1024, .block_size = 8, .parallelism = 16});
     println(encoding::hex::encode(key));
 }
 ```

@@ -9,11 +9,15 @@
 // take one too.
 #pragma once
 
-#include "cron.h"
-#include "date.h"
-#include "datetime.h"
-#include "error.h"
-#include "layout.h"
-#include "localized.h"
-#include "stopwatch.h"
-#include "zone.h"
+// IWYU pragma: begin_exports (the module's umbrella: every header it includes is its API)
+#include <sgcl/time/calendar.h>
+#include <sgcl/time/cron.h>
+#include <sgcl/time/date.h>
+#include <sgcl/time/datetime.h>
+#include <sgcl/time/error.h>
+#include <sgcl/time/layout.h>
+#include <sgcl/time/localized.h>
+#include <sgcl/time/period.h>
+#include <sgcl/time/stopwatch.h>
+#include <sgcl/time/zone.h>
+// IWYU pragma: end_exports

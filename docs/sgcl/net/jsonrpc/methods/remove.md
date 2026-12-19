@@ -3,7 +3,7 @@
 # sgcl::net::jsonrpc::methods::remove
 
 ```cpp
-methods& remove(const string& name);
+methods& remove(string_view name);
 ```
 
 The method or notification of the name taken out; a call of it then gets `errc::method_not_found`.
@@ -30,9 +30,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
-#include "sgcl/net/jsonrpc.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
+#include <sgcl/net/jsonrpc.h>
 
 using namespace sgcl;
 

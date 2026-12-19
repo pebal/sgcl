@@ -3,21 +3,38 @@
 # sgcl::txt::regex::compile
 
 ```cpp
-static expected<regex, regex_error> compile(const string& pattern) noexcept;                 // (1)
-static expected<regex, regex_error> compile(const slice<const char>& pattern);               // (2)
-template<size_t N> static expected<regex, regex_error> compile(const char (&pattern)[N]);    // (3)
-template<class P> requires std::same_as<P, const char*> || std::same_as<P, char*>
-static expected<regex, regex_error> compile(P pattern);                                      // (4)
+static expected<regex, regex_error> compile(const string& pattern) noexcept;
 ```
 
 Compiles a pattern the program only has where it runs — read from a file, typed by a user — and gives either the
 regex or the reason it is not one. A pattern written into the program is better given to the
 [constructor](regex.md), which the compiler checks.
 
-1. The pattern in a string.
-2. The bytes of a slice, copied into a string the regex holds.
-3. An array of `char`, a literal among them, up to its first NUL or its end, never past it.
-4. The characters at a pointer, up to their NUL.
+The pattern is kept as the string it is, the one [pattern](pattern.md) gives back: a string is not copied, at any size.
+Any other text converts to a string at the call: a piece of a string or another slice is copied (a slice of the whole of
+a string is that string's object again, at any length), a literal or another array of `char` is read up to its first NUL
+or its end, never past it, a `char*` or a `const char*` up to its NUL (a null pointer the empty pattern), a
+`std::string` copied; a `std::string_view` does not convert by itself and comes as the copy the call spells,
+`regex::compile(string(view))`.
+
+## How it works
+
+The pattern is read once into a tree, which is then written out as the program and dropped: a `{n,m}` spelled out, an
+instruction of 16 bytes for each code point, class, place, branch or group end it asks for. The program's length is
+counted off the tree first, in one pass over its nodes (4 bytes each while it counts), so a pattern past the limit is
+refused before any of it is written and the program takes its exact room: `(x{100}){150}`, 13 bytes, 15 003
+instructions, 240 KB, never the room a doubling would grow it to. While it compiles, the tree holds a node of 32 bytes
+for each piece of the pattern (a character, a class, an escape, a quantifier, a group) beside the program. A class
+(`[a-z]`, `\d`, `\p{Greek}`) is kept once for each text it is written in under the same `(?i)`: a pattern that writes
+`[^\n\r]` twenty thousand times holds one class and twenty thousand instructions that read it. A class is its answer for
+the 128 ASCII code points, worked out once when it is read, a few words for each item of it, and its items besides only
+where it reaches past ASCII: 48 bytes while it compiles, and 16 for each item. Two texts of one class (`[ab]` and
+`[ba]`) are two classes; each is bytes of the pattern, so what a pattern holds stays linear in its length. The program
+is written in plain memory of the call's own and then copied once into managed memory, which the regex keeps and the
+collector's trigger counts: 16 bytes an instruction, 32 a class and 16 an item of it, 12 a group name, each part one
+block of the collector's size class or 64 KB pages that holds it, up to twice its bytes just past a class's edge ([How
+it works](README.md#how-it-works)). The call gives the plain one back before it returns. At its end a compile holds the
+program twice, and a regex let go of holds its copy until the collector takes it.
 
 ## Parameters
 
@@ -33,13 +50,13 @@ The compiled regex, or a [regex_error](../regex_error/README.md): its [message](
 
 ## Complexity
 
-Linear in the length of the pattern once a `{n,m}` is spelled out into instructions.
+Linear in the length of the pattern once a `{n,m}` is spelled out into instructions, and bounded by the limits
+below: a pattern whose repetitions would make the compiler visit a million nodes is refused before it is.
 
 ## Exceptions
 
-- (1) None.
-- (2–4) `length_error` when the pattern is longer than 4294967295 bytes, the most a [string](../../core/string/README.md)
-  holds: it is copied into one first.
+None. A text converted to the pattern's string at the call throws `length_error` there, before `compile` is called,
+when it is longer than 4294967295 bytes, the most a [string](../../core/string/README.md) holds.
 
 ## Notes
 
@@ -51,7 +68,7 @@ Linear in the length of the pattern once a `{n,m}` is spelled out into instructi
 | `.` | one code point; a line feed only under `(?s)` |
 | Classes | `[abc]`, `[a-z]`, `[^a-z]`, `[a-z0-9_]`, and the shorthands inside them |
 | Shorthands | `\d` `\D` (Nd), `\w` `\W` (a letter, a number or `_`), `\s` `\S` (White_Space) |
-| Properties | `\p{L}`, `\pL`, `\p{Lu}`, `\P{Nd}`, `\p{Script=Cyrillic}`, `\p{sc=Greek}`, `\p{Old_Italic}`: a general category or a script |
+| Properties | `\p{L}`, `\pL`, `\p{Lu}`, `\P{Nd}`, `\p{Uppercase_Letter}`, `\p{gc=Letter}`, `\p{Script=Cyrillic}`, `\p{sc=Grek}`, `\p{Old_Italic}`, `\p{Latn}`, `\p{Any}`, `\p{ASCII}`, `\p{Assigned}`: a general category by its code or its long name (and `LC` or `L&`, `Cased_Letter`, `punct`, `digit`, `cntrl`), a script by its name or its four-letter code, or one of the three of UTS #18; names and codes are compared without case, `_`, `-` and spaces (`\p{old italic}`, `\p{l-u}`) |
 | Boundaries | `\b`, `\B` |
 | Anchors | `^` `$` (the edges of the text, or of a line under `(?m)`), `\A`, `\z` |
 | Groups | `( )`, `(?: )`, `(?<name> )` and Python's `(?P<name> )`; a name is a letter followed by letters, digits and underscores |
@@ -63,7 +80,11 @@ The walk is over code points: `.` takes one character however many bytes it is w
 Cyrillic letters, `\w` is a letter in any script, and no word boundary falls inside a character.
 
 **Without regard to case**, `(?i)` is simple folding, one code point to one: `k`, `K` and the Kelvin sign are one
-letter, `σ` and `ς` are one letter. It is not the full folding of [fold_case](../fold_case.md), under which `ß` is
+letter, `σ` and `ς` are one letter, the Turkish `İ` and `ı` each a letter of its own
+([equal_fold](../../core/unicode/equal_fold.md)). A class holds under `(?i)` what a literal of each of its code
+points would match: `(?i)[σ]` matches `ς`, `(?i)[a-z]` the long `ſ` and the Kelvin sign, as RE2's classes do; a
+negated item, `\P{ASCII}` or `\P{Lu}`, is what the item under `(?i)` does not match, so `(?i)\P{ASCII}` matches
+neither `k` nor the Kelvin sign. It is not the full folding of [fold_case](../fold_case.md), under which `ß` is
 `ss`: one code point cannot become two in a matcher without the position in the text ceasing to mean anything.
 `(?i)straße` matches `STRASSE` nowhere, and neither does it in RE2 or in Go.
 
@@ -118,15 +139,35 @@ nothing, this engine moves on by a code point where Python tries the same positi
 | The `n` and `m` of `{n,m}` | 1000 |
 | Capturing groups | 250 |
 | Instructions, after `{n,m}` is spelled out | 20000 |
+| Turns of the repetitions, spelled out | 100000 |
+| Nodes visited by the compiler, a node again for every turn around it | 1000000 |
 
 None of these is a limit of the algorithm; they are the line past which a pattern is likelier a mistake or an
-attack than a question. Past one of them `compile` says which.
+attack than a question. Past the nesting, the counts or the groups `compile` says which; past any of the last three
+it says the pattern spells out to more than the engine allows.
+
+The nesting is read by a descent of calls, a level a group, and each level looks first at the stack the thread has
+left: where it is under the library's reserve (32 KB in an optimized build, 64 KB in one with assertions, 256 KB
+under a sanitizer), `compile` refuses the pattern as it refuses one past the 200 levels, at the byte where the group's
+body begins, the message saying that the pattern is nested deeper than the thread's stack holds; nothing runs off the
+end of the stack. How deep a small stack holds depends on the build: a level takes about 350 bytes of the stack
+optimized and about 420 without optimisation, so on a thread of 128 KB an optimized build compiles the 200 levels
+and one without optimisation refuses past about 150; the main thread (8 MB) and macOS's other threads (512 KB) hold
+the 200 levels in every build without a sanitizer. [regex_set::compile](../regex_set/compile.md) refuses such a
+pattern the same way; a literal, read again where the regex is constructed, ends the process with the reason
+([the constructor](regex.md)).
+
+A search holds, beside the text, two lists of the threads the pattern can have alive at once, each thread with the
+places of its capturing groups: up to instructions × 2 × (groups + 1) × 8 bytes a list, some 75 MB each for a
+pattern of 250 groups spelled out to 19000 instructions, taken only by a search that keeps that many threads
+alive. A pattern from outside that is to search a long text is worth a look at its [program_size](program_size.md)
+and [group_count](group_count.md) first.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

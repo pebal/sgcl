@@ -9,8 +9,9 @@
 // is skipped with the path it looked for.
 #pragma once
 
-#include "tests/types.h"
-#include "sgcl/codec/codec.h"
+#include <tests/types.h>
+#include <tests/common/temp_dir.h>
+#include <sgcl/codec/codec.h>
 
 #include <cstdlib>
 #include <filesystem>
@@ -19,24 +20,13 @@
 #include <sstream>
 #include <string>
 
-#if defined(_WIN32)
-#include <process.h>
-#else
-#include <unistd.h>
-#endif
-
 namespace codec_test {
-    // A directory of the temporary one for this process's files: `name`
-    // with the process id, so that runs from several trees at once (or a
-    // test program and its portable twin) neither write over each other's
-    // files nor build an oracle into the same path
+    // A directory of this process's own (tests/common/temp_dir.h: removed
+    // with all it holds when the program ends), so that runs from several
+    // trees at once (or a test program and its portable twin) neither write
+    // over each other's files nor build an oracle into the same path
     inline std::filesystem::path scratch_path(const std::string& name) {
-#if defined(_WIN32)
-        const long pid = long(_getpid());
-#else
-        const long pid = long(getpid());
-#endif
-        auto dir = std::filesystem::temp_directory_path() / (name + "_" + std::to_string(pid));
+        auto dir = sgcl_test::temp_root() / name;
         std::filesystem::create_directories(dir);
         return dir;
     }
@@ -57,8 +47,11 @@ namespace codec_test {
         return ss.str();
     }
 
-    inline sgcl::slice<const std::byte> bytes(const std::string& s) {
-        return sgcl::slice<const std::byte>(reinterpret_cast<const std::byte*>(s.data()), s.size());
+    // A copy in a managed vector: the bytes have their owner, so a
+    // function that keeps them (a parser whose result points into its
+    // input) takes them as well as one that only reads them
+    inline sgcl::vector<std::byte> bytes(const std::string& s) {
+        return sgcl::vector<std::byte>(sgcl::from_range, sgcl::span<const std::byte>(reinterpret_cast<const std::byte*>(s.data()), s.size()));
     }
 }
 

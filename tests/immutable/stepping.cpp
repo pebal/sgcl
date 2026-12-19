@@ -3,7 +3,7 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-#include "tests/types.h"
+#include <tests/types.h>
 
 // The copy of an immutable node against the cycle (collector::stepper, as
 // tests/core/stepping.cpp): a new version made after the flip shares its
@@ -30,7 +30,11 @@ namespace {
         int value;
     };
 
-    void settle(collector::stepper& s) {
+    // Inline, as the other immutable tests' settle() (list.cpp): the
+    // clearing runs from the test's own frame, so the words the walks in
+    // off_frame left below it are zeroed; a frame of its own would keep
+    // those it never writes (DESIGN 1115)
+    SGCL_ALWAYS_INLINE void settle(collector::stepper& s) {
         s.full(true);
         collector::clear_stack(SIZE_MAX);
         s.finish_cycle();

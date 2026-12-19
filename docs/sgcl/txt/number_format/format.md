@@ -4,8 +4,8 @@
 
 ```cpp
 template<class T>
-string format(T value) const;                            // (1)
-optional<string> format(const string& decimal) const;    // (2)
+string format(T value) const;                          // (1)
+optional<string> format(string_view decimal) const;    // (2)
 ```
 
 Returns a number written in the format's way.
@@ -44,8 +44,8 @@ None that the program can cause; running out of memory ends it.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

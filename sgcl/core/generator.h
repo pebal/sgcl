@@ -5,17 +5,18 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "aliases.h"
-#include "coroutine.h"
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/coroutine.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/stored_exception.h>   // traced store of a caught exception (fix-x X1)
 
 #include <coroutine>
 #include <cstddef>
 #include <exception>
 #include <iterator>
-#include <optional>
 #include <utility>
 
-namespace sgcl {
+namespace sgcl::inline v1 {
     // A coroutine that co_yields values, consumed with a range-for or
     // next()/value(); an exception it throws comes out of next() (or the
     // iterator's first look at an element). Its frame is managed
@@ -27,7 +28,7 @@ namespace sgcl {
     public:
         struct promise_type : managed_frame {
             optional<T> value;
-            std::exception_ptr error;
+            detail::StoredException error;   // traced (core/detail/stored_exception.h)
 
             SGCL_INLINE_HOT generator get_return_object() noexcept {
                 return generator(std::coroutine_handle<promise_type>::from_promise(*this));
@@ -52,6 +53,17 @@ namespace sgcl {
             SGCL_INLINE_HOT void unhandled_exception() noexcept {
                 error = std::current_exception();
             }
+
+            // No co_await in a generator: it runs where next() is called,
+            // on no scheduler, and a wait (a sleep, a channel, a task) would
+            // suspend the frame with next() returning a value it never
+            // yielded, and later be resumed by the timer or the scheduler
+            // while the consumer resumes it too. Every awaiter of the async
+            // module takes any managed frame, so the promise refuses them
+            // all here; a generator that waits is an async::generator.
+            // co_yield is not a co_await (no await_transform for it)
+            template<class A>
+            void await_transform(A&&) = delete;
         };
 
         // Lazy, as async::channel's: the coroutine runs to its next co_yield

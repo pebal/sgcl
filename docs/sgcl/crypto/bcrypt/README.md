@@ -3,7 +3,7 @@
 # sgcl::crypto::bcrypt
 
 ```cpp
-#include "sgcl/crypto/bcrypt.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/bcrypt.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto {
     class bcrypt;
@@ -35,8 +35,17 @@ and the systems that ask for it.
   sign-extension bug) and `$2$` are refused as `errc::unsupported`.
 - **The cost** is 4 to 31, 10 by default (Go's); each step doubles the time. A cost outside the range is a broken
   contract, `std::invalid_argument`.
+- **A stored hash asks its own cost**, up to 31, 2^31 rounds: a program that verifies hashes from users sets the
+  largest it takes with [limits](../bcrypt-limits.md), and [verify](verify.md) refuses a hash past it as
+  `errc::unsupported` before a round is run.
 - **Side channels**: Blowfish reads its S-boxes at places made of the key, as every bcrypt does; the hashes are
   compared in constant time.
+
+## Member types
+
+| Type | Definition |
+|---|---|
+| [limits](../bcrypt-limits.md) | the largest cost a stored hash may make [verify](verify.md) spend |
 
 ## Member objects
 
@@ -63,16 +72,19 @@ C++: a cipher of table lookups in a chain has nothing for vector units.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    string stored = crypto::bcrypt::generate("correct horse battery staple");
+    string stored =
+        crypto::bcrypt::generate(crypto::secret_text("correct horse battery staple").as_span());
     println("{}", stored);
-    println("{}", bool(crypto::bcrypt::verify("correct horse battery staple", stored)));
-    println("{}", bool(crypto::bcrypt::verify("Tr0ub4dor&3", stored)));
+    println("{}", bool(crypto::bcrypt::verify(
+                      crypto::secret_text("correct horse battery staple").as_span(), stored)));
+    println("{}",
+            bool(crypto::bcrypt::verify(crypto::secret_text("Tr0ub4dor&3").as_span(), stored)));
 }
 ```
 
@@ -87,4 +99,5 @@ false
 ## See also
 
 - [argon2](../argon2/README.md): the memory-hard password hash
+- [limits](../bcrypt-limits.md): the largest cost verify takes
 - [The module](../README.md)

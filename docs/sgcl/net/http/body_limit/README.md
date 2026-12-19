@@ -3,7 +3,7 @@
 # sgcl::net::http::body_limit
 
 ```cpp
-#include "sgcl/net/http/middleware.h"   // or "sgcl/net/http.h"
+#include <sgcl/net/http/middleware.h>   // or <sgcl/net/http.h>
 
 namespace sgcl::net::http {
     class body_limit;
@@ -31,8 +31,8 @@ above the server's changes nothing: the lower one holds.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 

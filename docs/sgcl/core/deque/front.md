@@ -33,8 +33,8 @@ at either end; [pop_front](pop_front.md) destroys the element it refers to.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -3,7 +3,7 @@
 # sgcl::slog::syslog::format
 
 ```cpp
-#include "sgcl/slog/syslog.h"   // or "sgcl/slog.h"
+#include <sgcl/slog/syslog.h>   // or <sgcl/slog.h>
 
 namespace sgcl::slog {
     class syslog {
@@ -31,8 +31,8 @@ something else (`{.app_name = "api"}`) leave the format as it fits.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/slog.h"
+#include <sgcl/io.h>
+#include <sgcl/slog.h>
 
 using namespace sgcl;
 
@@ -52,8 +52,8 @@ Sample output:
 ```
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/slog.h"
+#include <sgcl/io.h>
+#include <sgcl/slog.h>
 
 using namespace sgcl;
 

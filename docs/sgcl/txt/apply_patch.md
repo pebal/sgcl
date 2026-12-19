@@ -3,9 +3,9 @@
 # sgcl::txt::apply_patch
 
 ```cpp
-#include "sgcl/txt/diff.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/diff.h>   // or <sgcl/txt.h>
 
-expected<string, patch_error> apply_patch(const string& text, const string& patch,
+expected<string, patch_error> apply_patch(string_view text, string_view patch,
                                           const patch_options& o = {});
 ```
 
@@ -19,6 +19,14 @@ version. A hunk with context at its end only (and one run of changes) was made a
 only there, one with context at its start only goes only at the end; a hunk whose new lines end without a line feed
 ends the text.
 
+## How it works
+
+The text is written once, straight into the string returned: no `std::string` between, and no copy at the end but for a
+text that fills less than half of its room, which goes into a string of its exact size. Its room is taken at the text's
+length and an eighth at the start and doubles as it grows past that (each doubling copying what was written so far,
+fewer than 2n characters in all), the rooms of a text of n characters adding up to less than 4n, and the string returned
+keeps at most as much room again as its length.
+
 ## Parameters
 
 | Parameter | Description |
@@ -29,8 +37,9 @@ ends the text.
 
 ## Return value
 
-The patched text, or a [patch_error](patch_error/README.md): a hunk header that is not one, a hunk shorter than its
-header says, a line without a mark, a patch of no hunk, or a hunk that stands nowhere in the text.
+The patched text, or a [patch_error](patch_error/README.md): a hunk header that is not one (a line number or count
+of 2^62 or more included), a hunk shorter than its header says, a line without a mark, a patch of no hunk, or a hunk
+that stands nowhere in the text.
 
 ## Complexity
 
@@ -51,8 +60,8 @@ one; this function does neither.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

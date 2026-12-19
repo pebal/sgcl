@@ -3,10 +3,10 @@
 # sgcl::txt::equal_fold_full
 
 ```cpp
-#include "sgcl/txt/case.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/case.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
-    bool equal_fold_full(const string& a, const string& b);
+    bool equal_fold_full(string_view a, string_view b) noexcept;
 }
 ```
 
@@ -27,17 +27,18 @@ texts and wrong for `ß` against `SS`.
 
 ## Complexity
 
-Constant when the texts are equal; otherwise linear in their lengths: both are folded.
+Linear in the lengths of the texts: equal ones are found so by comparing them, two of ASCII are compared letter by
+letter, and any other are both folded, into code points the thread lends, with no string made of either.
 
 ## Exceptions
 
-`length_error` when the result would pass a string's `max_size()`.
+None.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

@@ -3,8 +3,8 @@
 # sgcl::crypto::x509::revocation_list::lookup
 
 ```cpp
-optional<revoked_certificate> lookup(const slice<const byte>& serial) const noexcept;    // (1)
-optional<revoked_certificate> lookup(const certificate& cert) const noexcept;            // (2)
+optional<revoked_certificate> lookup(span<const byte> serial) const noexcept;    // (1)
+optional<revoked_certificate> lookup(const certificate& cert) const noexcept;    // (2)
 ```
 
 1. Returns the entry of the serial number, its INTEGER's bytes as [certificate::serial_number](../x509-certificate/serial_number.md) has them.
@@ -34,8 +34,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

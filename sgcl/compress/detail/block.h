@@ -5,19 +5,23 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../../core/aliases.h"
-#include "../../core/config.h"
-#include "../../core/detail/bytes.h"
-#include "../../core/make_tracked.h"
-#include "../../core/slice.h"
-#include "../../core/vector.h"
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/bytes.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/make_tracked.h>
+#include <sgcl/core/slice.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/core/unique_ptr.h>
+#include <sgcl/core/vector.h>
 
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <type_traits>
 #include <vector>
 
-namespace sgcl::compress::detail {
+namespace sgcl::inline v1::compress::detail {
     // The memory a task's read or write is given. The operation may run on
     // the blocking pool (a stream with no async operation of its own, a
     // file read at an offset) and outlive the frame, or the object, of a
@@ -60,18 +64,64 @@ namespace sgcl::compress::detail {
         }
         if (n <= Block) {
             tracked_ptr<ByteBlock<Block>> b = make_tracked<ByteBlock<Block>>();
-            return slice<byte>(tracked_ptr<const void>(b), b->data(), n);
+            return slice<byte>(b, b->data(), n);
         }
         vector<byte> v(n);
         return v.as_slice();
     }
 
-    // A reader's input: plain memory while a thread reads into it (made by
-    // its first read), moved once into managed memory by the first read of
-    // a task (to_managed), and managed from then on, grown or shrunk there;
-    // the bytes held are kept either way. A reader only ever read by tasks
-    // makes no plain memory at all. Every byte is written through room(),
-    // so the memory is made there; before, data() points at nothing to read.
+    // A reader's first input: the 1 KB rung of managed_bytes. A reader
+    // made per short stream (a message, a small entry) reads it into the
+    // smallest block and makes no more; a longer one grows by the rungs
+    // (next_rung), a read that fills its room at a time
+    inline constexpr size_t FirstInputBytes = 1024;
+
+    // The size a reader's buffer of n bytes (its input, lzw's output) grows
+    // to, below Block: the next block managed_bytes makes (1 KB, 8 KB,
+    // Block), the whole of it, so that no rung leaves part of its block
+    // unused
+    template<size_t Block>
+    constexpr size_t next_rung(size_t n) noexcept {
+        return n < 1024 ? 1024 : n < 8192 && Block > 8192 ? 8192 : Block;
+    }
+
+    // The most capacity an in-memory result keeps (DESIGN 1016): twice its
+    // size (the doubling's bound: the result bounds the growth), 8 times
+    // the input the call was given (a decoder's guess from it: the input
+    // bounds the guess, no DoS) and ResultRoomFloor, whichever is largest,
+    // with a sixteenth on top for the allocator's size classes (a block a
+    // sixteenth past the bytes asked for)
+    inline constexpr size_t ResultRoomFloor = size_t(4) << 10;
+
+    SGCL_INLINE_HOT constexpr size_t result_room(size_t size, size_t input) noexcept {
+        const size_t most = std::max({size > SIZE_MAX / 2 ? SIZE_MAX : size * 2, input > SIZE_MAX / 8 ? SIZE_MAX : input * 8, ResultRoomFloor});
+        return most > SIZE_MAX - most / 16 ? SIZE_MAX : most + most / 16;
+    }
+
+    // A decompression in memory sizes its result by a guess and grows it
+    // by doubling; a room sized from a declared or content size, from
+    // max_size (an LZ4 block's 257 times its input) or from a doubling far
+    // past the result is given back here, cut to its size, past
+    // result_room by vector's shrink_to_fit: the bytes copied once into a
+    // block of their size. Within it (a size the data stated, the 4n and
+    // 8n guesses, the doubling's last step) nothing is copied. One compare
+    // a call, never a byte
+    SGCL_INLINE_HOT void give_back_room(vector<byte>& v, size_t input) noexcept {
+        if (v.capacity() > result_room(v.size(), input)) [[unlikely]] {
+            v.shrink_to_fit();
+        }
+    }
+
+    // A reader's input: managed memory of the reader's state, made by its
+    // first read (room or managed_room) and grown or shrunk there, the bytes
+    // held kept. The state is managed (a stream is a handle, DESIGN 872):
+    // a stream let go of keeps its input until the sweep, counted by the
+    // collector until then (RULES 3.2, pitfall 34), so the input is never
+    // plain. A thread's read takes a span of it, a task's read a slice that
+    // holds it while the read may run on the pool. Every byte is written
+    // through room() or managed_room(), so the memory is made there;
+    // before, data() points at nothing to read. release() lets it go when
+    // the stream's work ends (its end, its first error, its close)
     template<size_t Block>
     class InputBuffer {
     public:
@@ -79,71 +129,64 @@ namespace sgcl::compress::detail {
         : _size(n) {
         }
 
-        SGCL_INLINE_HOT bool managed() const noexcept {
-            return _managed.owned();
-        }
-
         SGCL_INLINE_HOT uint8_t* data() noexcept {
-            return managed() ? reinterpret_cast<uint8_t*>(_managed.data()) : _plain.empty() ? &_none : _plain.data();
+            return _made() ? reinterpret_cast<uint8_t*>(_block.data()) : &_none;
         }
 
         SGCL_INLINE_HOT size_t size() const noexcept {
-            return managed() ? _managed.size() : _size;
+            return _size;
         }
 
-        // n bytes, the first `keep` of them kept; plain memory given back
-        // when it shrinks
+        // n bytes, the first `keep` of them kept
         void resize(size_t n, size_t keep) noexcept {
-            if (managed()) {
-                if (n != _managed.size()) {
-                    _replace(n, keep);
-                }
-                return;
-            }
-            if (!_plain.empty()) {
-                bool shrink = n < _plain.size();
-                _plain.resize(n);
-                if (shrink) {
-                    _plain.shrink_to_fit();
-                }
+            if (n != _size && _made()) {
+                _replace(n, keep);
             }
             _size = n;
         }
 
-        // Managed from here on (a task's read comes), the first `keep`
-        // bytes kept: a block of Block bytes, or more when keep needs it
-        SGCL_INLINE_HOT void to_managed(size_t keep) noexcept {
-            if (!managed()) {
-                _replace(std::max(std::min(_size, Block), keep), keep);
-                _plain = std::vector<uint8_t>();
-            }
+        // The bytes [from, from + n), for a thread's read into them, which
+        // keeps nothing of them past the call
+        SGCL_INLINE_HOT span<byte> room(size_t from, size_t n) noexcept {
+            _make();
+            return span<byte>(_block.data() + from, n);
         }
 
-        // The bytes [from, from + n), for a read into them: a slice that
-        // holds them when they are managed
-        SGCL_INLINE_HOT slice<byte> room(size_t from, size_t n) noexcept {
-            if (managed()) {
-                return _managed.subslice(from, n);
-            }
-            if (_plain.empty()) {
-                _plain.resize(_size);
-            }
-            return slice<byte>(reinterpret_cast<byte*>(_plain.data() + from), n);
+        // The same bytes for a task's read: a slice that holds them while
+        // the read may run on the pool
+        SGCL_INLINE_HOT slice<byte> managed_room(size_t from, size_t n) noexcept {
+            _make();
+            return _block.subslice(from, n);
+        }
+
+        // The memory let go of (the bytes held dropped); made again, of the
+        // same size, by the next room
+        SGCL_INLINE_HOT void release() noexcept {
+            _block = slice<byte>();
         }
 
     private:
-        SGCL_INLINE_HOT void _replace(size_t n, size_t keep) noexcept {
-            auto s = managed_bytes<Block>(n);
-            size_t held = managed() ? _managed.size() : _plain.size();
-            if (size_t k = std::min({keep, n, held})) {
-                sgcl::detail::copy_bytes(s.data(), data(), k);
-            }
-            _managed = s;
+        SGCL_INLINE_HOT bool _made() const noexcept {
+            return _block.owner() != nullptr;
         }
 
-        std::vector<uint8_t> _plain;   // a thread's, made by its first read
-        size_t _size;                  // the plain memory's size, made or not
-        slice<byte> _managed;          // the managed bytes, and their owner
+        SGCL_INLINE_HOT void _make() noexcept {
+            if (!_made()) [[unlikely]] {
+                _block = managed_bytes<Block>(_size);
+            }
+        }
+
+        void _replace(size_t n, size_t keep) noexcept {
+            auto s = managed_bytes<Block>(n);
+            if (size_t k = std::min({keep, n, _block.size()})) {
+                sgcl::detail::copy_bytes(s.data(), _block.data(), k);
+            }
+            _block = s;
+        }
+
+        slice<byte> _block;   // the managed bytes, and their owner (none before the first room)
+        size_t _size;         // the size, made or not
+        // lint-rules-grep: ok an address for data() before the memory is made, read and written by nobody (every byte goes through room()): a copy per image and per Block changes nothing
         static inline uint8_t _none = 0;
     };
 
@@ -151,7 +194,7 @@ namespace sgcl::compress::detail {
     // block the bytes are appended to in place and given to the write as
     // they are, a slice of the block (no copy into a stage); grown by
     // doubling (the bytes so far copied then), kept from one write to the
-    // next. The interface is the part of std::vector<uint8_t> the formats
+    // next (1, 8, 32 KB, then doubling). The interface is the part of std::vector<uint8_t> the formats
     // and the encoder use: push_back, insert at the end, size, clear.
     class ManagedOutput {
     public:
@@ -212,8 +255,10 @@ namespace sgcl::compress::detail {
     private:
         SGCL_INLINE_HOT void _room(size_t need) noexcept {
             if (need > _block.size()) {
-                const size_t cap = std::max({need, 2 * _block.size(), size_t(32768)});
-                slice<byte> grown = managed_bytes<32768>(cap);
+                // 1, 8 or 32 KB, then the size doubled: an archive's small
+                // entry (an empty deflated one: 2 bytes) took 32 KB each
+                const size_t n = std::max(need, 2 * _block.size());
+                slice<byte> grown = n <= 1024 ? managed_bytes<1024>(1024) : n <= 8192 ? managed_bytes<8192>(8192) : managed_bytes<32768>(std::max<size_t>(n, 32768));
                 sgcl::detail::copy_bytes(grown.data(), _block.data(), _n);
                 _block = grown;
             }
@@ -258,7 +303,7 @@ namespace sgcl::compress::detail {
         }
 
         // Two pieces one after another, in one write
-        SGCL_INLINE_HOT slice<const byte> stage(const std::vector<uint8_t>& a, const slice<const byte>& b) noexcept {
+        SGCL_INLINE_HOT slice<const byte> stage(const std::vector<uint8_t>& a, span<const byte> b) noexcept {
             _room(a.size() + b.size());
             sgcl::detail::copy_bytes(_block.data(), a.data(), a.size());
             sgcl::detail::copy_bytes(_block.data() + a.size(), b.data(), b.size());
@@ -274,5 +319,158 @@ namespace sgcl::compress::detail {
         }
 
         slice<byte> _block;
+    };
+
+    // A coder's table, window or buffer in managed memory (DESIGN 885;
+    // RULES 3.2: a long-lived block held by an object the collector
+    // destroys is managed, so that the collector's trigger counts it — a
+    // stream let go of before its work ended kept its coder's plain memory
+    // until the sweep, unseen: 400 lz4 readers dropped mid-stream peaked at
+    // 170-200 MB, DESIGN 872 point 5). Used where it costs nothing: the
+    // Deflater's tables (flate, zlib, gzip), which a thread keeps between
+    // its streams and its one-shots, so that a closed stream leaves no
+    // garbage for the sweep; the other coders stay plain by measurement
+    // (their members say why), counted into the trigger by their holders
+    // since DESIGN 1417 (counted_engine.h). The coder
+    // itself stays plain memory wherever it lies (a stream's state, a
+    // thread's kept coder, a local of a one-shot) and holds the block's
+    // vector through a unique_ptr — a root by its state, allowed anywhere
+    // (RULES 3.2, 3.4), destroyed at once with the coder, on whichever
+    // thread drops it, the buffer freed at the next sweep and counted
+    // until then —
+    // and reaches the elements by their plain address, as it did through
+    // std::unique_ptr<T[]>: the coders' loops change nothing (RULES 3.5:
+    // the address is read from the holder, never kept across a call that
+    // may replace the block). T is trivial, without tracked words. The
+    // buffer is a vector's, so that no size is bound to a page: a window of
+    // 4 MB and a table of 12 KB take the same form.
+    struct ForOverwrite {};
+
+    // The first base of a thread_local that keeps a coder with managed
+    // tables (the one-shots' and the streams' kept Deflater): its constructor makes
+    // the thread's first contact with the library, so that the thread_local
+    // is constructed after the thread's registration with the collector and
+    // destroyed before it, while its coder's managed tables may still be
+    // let go of (unique_ptr/README.md: a thread_local constructed before
+    // the first contact outlives the registration)
+    struct AfterRegistration {
+        AfterRegistration() noexcept { (void)tracked_ptr<const void>(); }   // a constructor registers the thread
+    };
+
+    template<class T>
+    class ManagedTable {
+    public:
+        static_assert(std::is_trivially_default_constructible_v<T> && std::is_trivially_destructible_v<T>, "a table of plain elements");
+
+        ManagedTable() noexcept = default;
+
+        // n elements, zeroed (as std::make_unique<T[]>(n) made them)
+        SGCL_INLINE_HOT explicit ManagedTable(size_t n) noexcept {
+            make(n);
+        }
+
+        // n elements, not zeroed (as new T[n] made them)
+        SGCL_INLINE_HOT ManagedTable(ForOverwrite, size_t n) noexcept {
+            make_for_overwrite(n);
+        }
+
+        ManagedTable(ManagedTable&& o) noexcept
+        : _block(std::move(o._block))
+        , _data(o._data)
+        , _size(o._size) {
+            o._data = nullptr;
+            o._size = 0;
+        }
+
+        ManagedTable& operator=(ManagedTable&& o) noexcept {
+            _block = std::move(o._block);
+            _data = o._data;
+            _size = o._size;
+            o._data = nullptr;
+            o._size = 0;
+            return *this;
+        }
+
+        ManagedTable(const ManagedTable&) = delete;
+        ManagedTable& operator=(const ManagedTable&) = delete;
+
+        // The raw address zeroed, so that a dead slot or frame roots
+        // nothing (RULES 3.5); the block goes with the unique_ptr
+        ~ManagedTable() noexcept {
+            *(T* volatile*)&_data = nullptr;
+        }
+
+        // n elements, zeroed; the old block let go of
+        void make(size_t n) noexcept {
+            _block = make_tracked<vector<T>>(n);
+            _data = _block->data();
+            _size = n;
+        }
+
+        // n elements, not zeroed (as new T[n] made them): every element is
+        // written before it is read
+        void make_for_overwrite(size_t n) noexcept {
+            _block = make_tracked<vector<T>>();
+            sgcl::detail::VectorOverwrite::resize(*_block, n);
+            _data = _block->data();
+            _size = n;
+        }
+
+        // n elements, the first min(n, size()) kept and the rest zeroed
+        // (as std::vector<T>::resize(n) left them); the old block let go of
+        void resize(size_t n) noexcept {
+            if (n == _size) {
+                return;
+            }
+            ManagedTable g(n);
+            if (size_t k = std::min(n, _size)) {
+                sgcl::detail::copy_bytes(g._data, _data, k * sizeof(T));
+            }
+            *this = std::move(g);
+        }
+
+        // The block let go of
+        SGCL_INLINE_HOT void reset() noexcept {
+            _block.reset();
+            _data = nullptr;
+            _size = 0;
+        }
+
+        SGCL_INLINE_HOT T* get() const noexcept {
+            return _data;
+        }
+
+        SGCL_INLINE_HOT T* data() const noexcept {
+            return _data;
+        }
+
+        SGCL_INLINE_HOT T* begin() const noexcept {
+            return _data;
+        }
+
+        SGCL_INLINE_HOT T* end() const noexcept {
+            return _data + _size;
+        }
+
+        SGCL_INLINE_HOT T& operator[](size_t i) const noexcept {
+            return _data[i];
+        }
+
+        SGCL_INLINE_HOT size_t size() const noexcept {
+            return _size;
+        }
+
+        SGCL_INLINE_HOT bool empty() const noexcept {
+            return _size == 0;
+        }
+
+        SGCL_INLINE_HOT explicit operator bool() const noexcept {
+            return _data != nullptr;
+        }
+
+    private:
+        unique_ptr<vector<T>> _block;   // the managed block: a root by its state (RULES 3.2), its buffer counted by the collector
+        T* _data = nullptr;             // the elements' address, read from the block when it is made
+        size_t _size = 0;
     };
 }

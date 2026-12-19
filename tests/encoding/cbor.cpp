@@ -9,7 +9,9 @@
 // the value the preferred bytes write. The deterministic encoding (§4.2.1),
 // the errors of appendix F (not well-formed), the limits, the tags, and the
 // boundaries of every member.
-#include "common.h"
+#include <tests/encoding/common.h>
+#include <tests/common/memory_meter.h>
+#include <tests/encoding/document_values.h>
 
 #include <cmath>
 #include <string>
@@ -34,7 +36,7 @@ namespace {
     }
 
     std::string diag(const cbor& c) {
-        return std::string(c.to_string().view());
+        return std::string(c.to_string().as_string_view());
     }
 }
 
@@ -154,7 +156,7 @@ TEST(Cbor_Tests, Validity) {
     EXPECT_EQ(cbor::parse(bad).error().code(), errc::invalid_utf8);
     cbor::options o;
     o.allow_invalid_utf8 = true;
-    EXPECT_EQ(cbor::parse(bad, o)->as_string()->size(), 2u);
+    EXPECT_EQ(exact_string(*cbor::parse(bad, o))->size(), 2u);
     // a key given twice, and the last one winning in the first's place
     auto dup = bytes("a30161610202016163");   // {1: "a", 2: 2, 1: "c"}
     auto r = cbor::parse(dup);
@@ -172,8 +174,8 @@ TEST(Cbor_Tests, Validity) {
     auto mixed = bytes("a201f5f93c00f4");
     auto m = cbor::parse(mixed);
     ASSERT_TRUE(m);
-    EXPECT_EQ(*m->operator[](1).as_bool(), true);
-    EXPECT_EQ(*m->operator[](cbor(1.0)).as_bool(), false);
+    EXPECT_EQ(*exact_bool(m->operator[](1)), true);
+    EXPECT_EQ(*exact_bool(m->operator[](cbor(1.0))), false);
 }
 
 TEST(Cbor_Tests, Deterministic) {
@@ -196,12 +198,12 @@ TEST(Cbor_Tests, Deterministic) {
 TEST(Cbor_Tests, MakingAndReading) {
     EXPECT_EQ(hexs(cbor(int8_t(-128)).to_bytes()), "387f");
     EXPECT_EQ(hexs(cbor(INT64_MIN).to_bytes()), "3b7fffffffffffffff");
-    EXPECT_EQ(*cbor(INT64_MIN).as_int(), INT64_MIN);
+    EXPECT_EQ(*exact_int(cbor(INT64_MIN)), INT64_MIN);
     EXPECT_EQ(hexs(cbor(UINT64_MAX).to_bytes()), "1bffffffffffffffff");
-    EXPECT_FALSE(cbor(UINT64_MAX).as_int());
-    EXPECT_EQ(*cbor(UINT64_MAX).as_uint(), UINT64_MAX);
-    EXPECT_FALSE(cbor(-1).as_uint());
-    EXPECT_EQ(*cbor(-1).as_double(), -1.0);
+    EXPECT_FALSE(exact_int(cbor(UINT64_MAX)));
+    EXPECT_EQ(*exact_uint(cbor(UINT64_MAX)), UINT64_MAX);
+    EXPECT_FALSE(exact_uint(cbor(-1)));
+    EXPECT_EQ(*exact_double(cbor(-1)), -1.0);
     EXPECT_EQ(hexs(cbor(1.5f).to_bytes()), "f93e00");
     EXPECT_EQ(hexs(cbor(0.1f).to_bytes()), "fa3dcccccd");
     EXPECT_EQ(hexs(cbor(0.1).to_bytes()), "fb3fb999999999999a");
@@ -232,7 +234,7 @@ TEST(Cbor_Tests, MakingAndReading) {
     EXPECT_EQ(cbor::epoch_time(t).as_time()->unix_milli(), 1363896240500);
     auto zoned = cbor::tagged(0, "2013-03-21T22:04:00+02:00").as_time();
     ASSERT_TRUE(zoned);
-    EXPECT_EQ(zoned->unix(), 1363896240);
+    EXPECT_EQ(zoned->unix_seconds(), 1363896240);
     EXPECT_FALSE(cbor::tagged(0, "yesterday").as_time());
     EXPECT_FALSE(cbor::tagged(1, "1").as_time());
     EXPECT_FALSE(cbor::tagged(2, 1).as_time());
@@ -257,16 +259,16 @@ TEST(Cbor_Tests, MakingAndReading) {
 
 TEST(Cbor_Tests, Lookups) {
     cbor m = cbor::map({{1, "one"}, {-1, "minus"}, {"k", 2}, {cbor::bytes(sgcl::vector<byte>(1)), 3}});
-    EXPECT_EQ(*m[1].as_string(), "one");
-    EXPECT_EQ(*m[-1].as_string(), "minus");
-    EXPECT_EQ(*m["k"].as_int(), 2);
-    EXPECT_EQ(*m[sgcl::string("k")].as_int(), 2);
-    EXPECT_EQ(*m[cbor::bytes(sgcl::vector<byte>(1))].as_int(), 3);
+    EXPECT_EQ(*exact_string(m[1]), "one");
+    EXPECT_EQ(*exact_string(m[-1]), "minus");
+    EXPECT_EQ(*exact_int(m["k"]), 2);
+    EXPECT_EQ(*exact_int(m[sgcl::string("k")]), 2);
+    EXPECT_EQ(*exact_int(m[cbor::bytes(sgcl::vector<byte>(1))]), 3);
     EXPECT_EQ(m[7].type(), cbor::kind::null);
     EXPECT_TRUE(m.contains(-1));
     EXPECT_FALSE(m.contains(2));
     cbor a = cbor::array({10, 20, 30});
-    EXPECT_EQ(*a[2].as_int(), 30);
+    EXPECT_EQ(*exact_int(a[2]), 30);
     EXPECT_EQ(a[3].type(), cbor::kind::null);
     EXPECT_EQ(a[-1].type(), cbor::kind::null);
     EXPECT_EQ(a["x"].type(), cbor::kind::null);
@@ -299,21 +301,21 @@ TEST(Cbor_Tests, Boundaries) {
     EXPECT_EQ(hexs(none.to_bytes()), "f6");
     EXPECT_EQ(none.size(), 0u);
     EXPECT_TRUE(none.empty());
-    EXPECT_FALSE(none.as_bool());
-    EXPECT_FALSE(none.as_int());
-    EXPECT_FALSE(none.as_string());
-    EXPECT_FALSE(none.as_bytes());
+    EXPECT_FALSE(exact_bool(none));
+    EXPECT_FALSE(exact_int(none));
+    EXPECT_FALSE(exact_string(none));
+    EXPECT_FALSE(exact_bytes(none));
     EXPECT_FALSE(none.as_time());
     EXPECT_FALSE(none.as_big_integer());
-    EXPECT_FALSE(none.as_double());
+    EXPECT_FALSE(exact_double(none));
     cbor moved = cbor::array({1});
     cbor to = std::move(moved);
     EXPECT_EQ(to.size(), 1u);
     // empty input, an empty array and map made
-    EXPECT_EQ(cbor::parse(sgcl::slice<const byte>()).error().code(), errc::unexpected_end);
+    EXPECT_EQ(cbor::parse(sgcl::span<const byte>()).error().code(), errc::unexpected_end);
     EXPECT_EQ(hexs(cbor::array(sgcl::vector<cbor>()).to_bytes()), "80");
     EXPECT_EQ(hexs(cbor::map(sgcl::vector<cbor::member>()).to_bytes()), "a0");
-    EXPECT_EQ(hexs(cbor::bytes(sgcl::slice<const byte>()).to_bytes()), "40");
+    EXPECT_EQ(hexs(cbor::bytes(sgcl::span<const byte>()).to_bytes()), "40");
     EXPECT_EQ(hexs(cbor(sgcl::string()).to_bytes()), "60");
     // a value inside itself
     cbor s = cbor::array({1});
@@ -327,11 +329,11 @@ TEST(Cbor_Tests, Boundaries) {
     EXPECT_EQ(cbor::parse(bytes("c1c1c1c100"), o).error().code(), errc::depth_limit);
     std::string deep(200000, '\x81');
     deep += '\x00';
-    auto dr = cbor::parse(sgcl::slice<const byte>(reinterpret_cast<const byte*>(deep.data()), deep.size()));
+    auto dr = cbor::parse(sgcl::span<const byte>(reinterpret_cast<const byte*>(deep.data()), deep.size()));
     ASSERT_FALSE(dr);
     EXPECT_EQ(dr.error().code(), errc::depth_limit);
     o.max_depth = 300000;
-    auto deep_ok = cbor::parse(sgcl::slice<const byte>(reinterpret_cast<const byte*>(deep.data()), deep.size()), o);
+    auto deep_ok = cbor::parse(sgcl::span<const byte>(reinterpret_cast<const byte*>(deep.data()), deep.size()), o);
     ASSERT_TRUE(deep_ok);
     EXPECT_EQ(deep_ok->to_bytes().size(), deep.size());
     EXPECT_EQ(deep_ok->to_string().size(), 2 * 200000 + 1);
@@ -345,7 +347,7 @@ TEST(Cbor_Tests, Boundaries) {
     cbor big = cbor::map({{"list", cbor::array({1, 2.5, "x", cbor::bytes(sgcl::vector<byte>(30))})}, {cbor::tagged(1, 5), cbor::simple(99)}});
     auto all = big.to_bytes();
     for (size_t n = 0; n < all.size(); ++n) {
-        auto r = cbor::parse(sgcl::slice<const byte>(all.data(), n));
+        auto r = cbor::parse(sgcl::span<const byte>(all.data(), n));
         ASSERT_FALSE(r) << n;
         EXPECT_EQ(r.error().code(), errc::unexpected_end) << n;
     }
@@ -393,12 +395,12 @@ TEST(Cbor_Tests, Json) {
                         {"big", sgcl::math::big_integer("123456789012345678901234567890")},
                         {"neg", cbor(sgcl::math::big_integer("-18446744073709551616"))},
                         {"t", cbor::tagged(1, 5)}, {cbor::array({1}), "key"}});
-    EXPECT_EQ(std::string(c.to_json().to_string().view()),
+    EXPECT_EQ(std::string(c.to_json().to_string().as_string_view()),
               R"({"1":"-_8","b64":"+/8=","hex":["ab"],"nan":null,"u":null,"s":null,"big":123456789012345678901234567890,"neg":-18446744073709551616,"t":5,"[1]":"key"})");
     EXPECT_EQ(cbor::from_json(json()).type(), cbor::kind::null);
     EXPECT_EQ(cbor(1).to_json(), json(1));
-    EXPECT_EQ(std::string(cbor::map({}).to_json().to_string().view()), "{}");
-    EXPECT_EQ(std::string(cbor::array({}).to_json().to_string().view()), "[]");
+    EXPECT_EQ(std::string(cbor::map({}).to_json().to_string().as_string_view()), "{}");
+    EXPECT_EQ(std::string(cbor::array({}).to_json().to_string().as_string_view()), "[]");
 }
 
 TEST(Cbor_Tests, PredicatesAndFallbacks) {
@@ -419,10 +421,10 @@ TEST(Cbor_Tests, PredicatesAndFallbacks) {
     EXPECT_EQ(m["n"].as_uint(7u), 5u);
     EXPECT_EQ(m["f"].as_double(0), 1.5);
     EXPECT_EQ(m["s"].as_double(2.5), 2.5);
-    EXPECT_EQ(m["s"].as_string("?"), "x");
-    EXPECT_EQ(m["n"].as_string("?"), "?");
+    EXPECT_EQ(m["s"].as_string(), "x");
+    EXPECT_FALSE(m["n"].is_string());
     EXPECT_EQ(m["b"].as_bool(false), true);
-    EXPECT_EQ(m["n"].as_bool(false), false);
+    EXPECT_EQ(m["n"].as_bool(false), true);   // a number converts to a boolean, not zero (DESIGN 857)
 }
 
 TEST(Cbor_Tests, ItemsOfAStream) {
@@ -482,4 +484,87 @@ TEST(Cbor_Tests, ItemsOfAStream) {
     }(seq));
     EXPECT_EQ(t.wait(), 1);
     sgcl::async::scheduler::stop();
+}
+
+// Strings past 64 KiB read from a stream: a declared length is read in
+// pieces as the bytes come (64 KiB, then as much as is held: fix-mem-pa,
+// DESIGN 564), never set aside at once. An array of a byte string of 1 MiB
+// + 17 (CBOR's 4-byte length), a text of 200 000 and a byte string of
+// 70 000, then a small item, read as they were written in pieces of 4096
+// and of 65 537 bytes, in a task too; cut inside the long string, the
+// stream's end
+TEST(Cbor_Tests, LongStringsOfAStream) {
+    sgcl::vector<byte> big((size_t(1) << 20) + 17), mid(70000);
+    for (size_t i = 0; i < big.size(); ++i) {
+        big[i] = byte(i * 7 + (i >> 9));
+    }
+    for (size_t i = 0; i < mid.size(); ++i) {
+        mid[i] = byte(i * 13);
+    }
+    const cbor value = cbor::array({cbor::bytes(big), cbor(sgcl::string(std::string(200000, 'q'))), cbor::bytes(mid)});
+    const auto first = value.to_bytes();
+    std::string seq(reinterpret_cast<const char*>(first.data()), first.size());
+    seq += "\x18\x2a";   // 42
+    for (size_t piece : {size_t(4096), size_t(65537)}) {
+        sgcl::io::reader in(make_tracked<dribble>(seq, piece));
+        auto a = cbor::parse(in);
+        ASSERT_TRUE(a) << piece << ": " << a.error().message().c_str();
+        EXPECT_EQ(*a, value) << piece;
+        auto b = cbor::parse(in);
+        ASSERT_TRUE(b) << piece;
+        EXPECT_EQ(*exact_int(*b), 42);
+    }
+    sgcl::io::reader cut(make_tracked<dribble>(seq.substr(0, 300000), 4096));
+    auto c = cbor::parse(cut);
+    ASSERT_FALSE(c);
+    EXPECT_EQ(c.error().code(), errc::unexpected_end);
+    auto t = sgcl::async::spawn([](std::string seq, cbor value) -> sgcl::async::task<int> {
+        sgcl::io::reader in(make_tracked<dribble>(seq, 5000));
+        auto x = co_await cbor::async_parse(in);
+        if (!x || *x != value) {
+            co_return -1;
+        }
+        auto y = co_await cbor::async_parse(in);
+        co_return y && *exact_int(*y) == 42 ? 1 : -2;
+    }(seq, value));
+    EXPECT_EQ(t.wait(), 1);
+    sgcl::async::scheduler::stop();
+}
+
+// to_json and from_json of an array of n one-byte items (the fuzzing's
+// 1 120 bytes of 0x00, fix-fuzz-five 3): a frame's items reserved at the
+// value's own count and moved into the container made of them, so an item
+// is a slot of the frame's list and one of the container's buffer, each of
+// the other side's value (json and cbor, 24 bytes both): 48 bytes an item.
+// Before, the list grew by doubling (its blocks counted whole, about twice
+// the last) and to_json's json::array copied it twice more, by doubling
+// again. Managed memory, counted in Debug; the blocks are past a page from
+// 10 000 items, whole 8 KB pages, two of them: their rounding over the
+// 30 000 items between the measurements. Measured: 48.1 bytes an item both
+// ways, in 3 allocations; 128.9 (to_json) and 76.5 (from_json) on the code
+// before
+TEST(Cbor_Tests, JsonOfManyItemsMemoryAnItem) {
+    static_assert(sizeof(json) == 24 && sizeof(cbor) == 24);
+    constexpr double Item = 2 * 24 + 2 * 8192.0 / 30000;
+    auto items = [](size_t n) {
+        sgcl::vector<byte> b;
+        b.push_back(byte{0x9f});   // an array of indefinite length, as the fuzzing's
+        for (size_t i = 0; i < n; ++i) {
+            b.push_back(byte{0x00});
+        }
+        b.push_back(byte{0xff});
+        return cbor::parse(b).value();
+    };
+    // the same values both ways
+    const cbor three = items(3);
+    EXPECT_EQ(three.to_json().to_string(), "[0,0,0]");
+    EXPECT_EQ(cbor::from_json(three.to_json()), three);
+    if (memory_meter::managed_counted) {   // Debug: Release counts no managed memory
+        EXPECT_MEMORY_LINEAR(items, [](const cbor& v) { return v.to_json().size(); },
+                             memory_linearity::Options{.n = 10000, .peak_per_unit = Item, .allocated_per_unit = Item,
+                                                       .which = memory_linearity::memory::managed});
+        EXPECT_MEMORY_LINEAR([&](size_t n) { return items(n).to_json(); }, [](const json& j) { return cbor::from_json(j).size(); },
+                             memory_linearity::Options{.n = 10000, .peak_per_unit = Item, .allocated_per_unit = Item,
+                                                       .which = memory_linearity::memory::managed});
+    }
 }

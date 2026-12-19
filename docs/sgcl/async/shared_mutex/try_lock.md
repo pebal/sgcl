@@ -31,8 +31,8 @@ wake must start the scheduler's workers and a thread cannot be started
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

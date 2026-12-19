@@ -3,22 +3,28 @@
 # sgcl::encoding::xml::builder
 
 ```cpp
-#include "sgcl/encoding/xml.h"   // or "sgcl/encoding.h"
+#include <sgcl/encoding/xml.h>   // or <sgcl/encoding.h>
 
 namespace sgcl::encoding {
     class xml {
     public:
         class builder;
     };
+
+    class xml::builder {
+    public:
+        using families = sgcl::families<encoding::family::builder>;
+    };
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::encoding::xml::builder` makes an element an attribute and a child at a time, and hands it out as an
-[xml](../xml/README.md) node when it is done. The node's own [push_back](../xml/push_back.md) and [set](../xml/set.md) copy the
-whole node each time, so an element of n children made by them costs n²; the builder gathers the attributes and the
-children in lists of its own and makes the node once, in [build](build.md).
+[xml](../xml/README.md) node when it is done. The node's own [push_back](../xml/push_back.md) copies the array of children
+each time, and [set](../xml/set.md) the array of attributes, so an element of n children or attributes made by
+them costs n²; the builder gathers the attributes and the children in lists of its own and makes the node once, in
+[build](build.md).
 
 ## Rules
 
@@ -48,14 +54,15 @@ children in lists of its own and makes the node once, in [build](build.md).
 
 - `set`: linear in the number of attributes set.
 - `push_back`: amortized constant.
-- `build`: linear in the number of attributes and children.
+- `build`: constant in the children, whose list the node takes over; in the attributes, linear for each one with a
+  prefix and each declaration, whose namespace is looked up among them: quadratic at worst.
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -78,4 +85,5 @@ Output:
 
 - [xml::push_back](../xml/push_back.md), [xml::set](../xml/set.md): one change, a new node
 - [writer](../xml-writer/README.md): XML of any length onto a stream, without a tree
+- [family::builder](../family/builder.md): the family it declares
 - [sgcl::encoding::xml](../xml/README.md)

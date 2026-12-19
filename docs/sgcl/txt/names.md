@@ -3,9 +3,9 @@
 # sgcl::txt display names
 
 ```cpp
-#include "sgcl/txt/names/pl.h"      // the names in Polish
-#include "sgcl/txt/names/de-CH.h"   // in Swiss German, which includes de.h
-#include "sgcl/txt/names/all.h"     // every locale's
+#include <sgcl/txt/names/pl.h>      // the names in Polish
+#include <sgcl/txt/names/de-CH.h>   // in Swiss German, which includes de.h
+#include <sgcl/txt/names/all.h>     // every locale's
 ```
 
 The names of languages, regions, scripts, currencies and time zones in a language are optional headers, one a
@@ -38,10 +38,10 @@ autonym, is built in ([locale::autonym](locale/autonym.md)). A language's header
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
-#include "sgcl/txt/names/de-CH.h"
-#include "sgcl/txt/names/pl.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
+#include <sgcl/txt/names/de-CH.h>
+#include <sgcl/txt/names/pl.h>
 
 using namespace sgcl;
 

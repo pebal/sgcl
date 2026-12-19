@@ -1,0 +1,132 @@
+# The tie of decimal's proof (DESIGN 1297, 1298, 1337, 1574, part 3), read by tools/proof_tie.py: every public member
+# and free function of the header with its contract (tests/math/decimal_contracts.h), each row the stamps of the
+# member's body (in the header and in src/math/decimal.cpp, where most are defined), its contract and its page as
+# they were when the proof was last read against them; the declarations of the header's and the source's detail
+# namespace the class uses, each a `uses` row. A changed stamp fails the ctest decimal_proof_tie until the member is
+# read against its contract and page again and `python3 -I tools/proof_tie.py tests/math/proof/decimal.tie --write`
+# renews it.
+header sgcl/math/decimal.h
+class decimal
+source src/math/decimal.cpp
+free format_value operator<<
+contracts tests/math/decimal_contracts.h decimal_contract checked
+pages docs/sgcl/math/decimal
+page-of SELF decimal.md
+page-of operator= operator_assign.md
+page-of operator- operator_arith.md
+page-of operator+= operator_arith.md
+page-of operator-= operator_arith.md
+page-of operator*= operator_arith.md
+page-of operator%= operator_arith.md
+page-of friend operator+ operator_arith.md
+page-of friend operator- operator_arith.md
+page-of friend operator* operator_arith.md
+page-of friend operator% operator_arith.md
+page-of friend operator== operator_cmp.md
+page-of friend operator<=> operator_cmp.md
+page-of friend format_value format_value.md
+page-of friend operator<< to_string.md
+helper sum_as product_as compound remainder_of spec_text field_of
+checks check( reached( invariant( copied( sum_as( product_as( compound(
+shared 8f75fc40f405
+rest 119b4ff7288c
+SELF() | body 834deb3b8f62 | contract 32544a7f20c9 | page decimal.md 7762eb1ce70a
+SELF(T) | body 70d6fb4663ca | contract d5423a2baf87 | page decimal.md 7762eb1ce70a
+SELF(big_integer) | body 181071568b13 | contract e3738e051669 | page decimal.md 7762eb1ce70a
+SELF(big_integer, int32_t) | body 4e3792bdfa79 | contract 1bb5c4775bad | page decimal.md 7762eb1ce70a
+SELF(T, int32_t) | body ad30623aaee1 | contract bc66bc5437e2 | page decimal.md 7762eb1ce70a
+SELF(double) | body d696896cffd0 | contract b96743871597 | page decimal.md 7762eb1ce70a
+SELF(B) | body f0fe1c67eedc | contract b2196f83025c | page decimal.md 7762eb1ce70a
+SELF(long double) | body a1eee34b15f6 | contract 463e802c57eb | page decimal.md 7762eb1ce70a
+SELF(const rational &, int32_t, rounding) | body 9af7928b557a | contract d98982118b80 | page decimal.md 7762eb1ce70a
+shortest(double) | body 60eba9907772 | contract fb1ec419b8e3 | page shortest.md e8f0cdba6f0e
+nan() | body f026444d1a1c | contract 4b0ee7adaa51 | page nan.md d2317393e8b4
+infinity() | body 057f7b674c28 | contract f87a3cc97c36 | page infinity.md 812b80d68d5e
+parse(string_view) | body ddd39b3a60df | contract c71bf86bc39a | page parse.md 1b4f87964447
+SELF(string_view) | body 48b834b3c9cb | contract add855deedeb | page decimal.md 7762eb1ce70a
+SELF(std::nullptr_t) | body a1707cc17d99 | contract 6ad5aceb4a29 | page decimal.md 7762eb1ce70a
+SELF(const SELF &) = default | body cf06b40f0440 | contract 0f34be8fd9dd | page decimal.md 7762eb1ce70a
+operator=(const SELF &) = default | body 4aa076d590cb | contract 53f5e39c9962 | page operator_assign.md bc83b4ad7775
+SELF(SELF &&) | body 1e4cd091937a | contract 72f9e02023c0 | page decimal.md 7762eb1ce70a
+operator=(SELF &&) | body b4a7b6843559 | contract 39f20034ba46 | page operator_assign.md bc83b4ad7775
+friend operator+(const SELF &, const SELF &) | body 168f12f090df | contract 659c247ebaf2 | page operator_arith.md 82a45d908bd4
+friend operator-(const SELF &, const SELF &) | body b10e6bc50ee2 | contract 27539f72f711 | page operator_arith.md 82a45d908bd4
+friend operator*(const SELF &, const SELF &) | body bb587ff4a6e9 | contract b8f5f4de7c12 | page operator_arith.md 82a45d908bd4
+friend operator%(const SELF &, const SELF &) | body 62bfce1c7de3 | contract 5459a07a306f | page operator_arith.md 82a45d908bd4
+operator-() const | body 782b8b8c6989 | contract 4f1a492f1f58 | page operator_arith.md 82a45d908bd4
+operator+=(const SELF &) | body 27b5a61c4088 | contract 740e67fc9c95 | page operator_arith.md 82a45d908bd4
+operator-=(const SELF &) | body afd6595710ae | contract 25a35843a851 | page operator_arith.md 82a45d908bd4
+operator*=(const SELF &) | body 5e84ae79d92f | contract 4ac736edf9c6 | page operator_arith.md 82a45d908bd4
+operator%=(const SELF &) | body 8aaa35c78063 | contract 003e958f6817 | page operator_arith.md 82a45d908bd4
+div(const SELF &, int32_t, rounding) const | body 535eee64ca13 | contract ee5f9982859c | page div.md e63fc0ca8b90
+div_precision(const SELF &, int32_t, rounding) const | body fe1bc53876bc | contract 61614e020daf | page div_precision.md 4ca2cfeaaad6
+div_rem(const SELF &) const | body 512d9c3bd1b8 | contract 405f3edb5908 | page div_rem.md c34acae64a63
+rescale(int32_t, rounding) const | body 27009df4a58a | contract 0830def7800e | page rescale.md da91d59d7b61
+round_precision(int32_t, rounding) const | body 95804cbcf579 | contract eb082b074fc1 | page round_precision.md 675db315d483
+trim_scale() const | body 22368304f30f | contract 5a677c2ff659 | page trim_scale.md e2e93907dfb0
+sqrt(int32_t, rounding) const | body b4cffe71606a | contract 4b325282ed03 | page sqrt.md 2f5500ea83aa
+abs() const | body 1a8b93a69e7b | contract 676844bfe912 | page abs.md 32b56f81acfd
+sign() const | body b37b9845b94f | contract 67461230ca00 | page sign.md 2c69499d1f55
+unscaled() const | body 0f5fdf707d60 | contract 36ae80b85086 | page unscaled.md 7d2d9974aed9
+scale() const | body e9c17a833f5e | contract 738263f6a94a | page scale.md 8204b5362625
+precision() const | body 33cfed036a4f | contract ed8acf233ade | page precision.md 12810d1417ae
+is_nan() const | body f0b7a5158f4a | contract 6cbdf566b7d8 | page is_nan.md e0f6b5ec0ce4
+is_infinite() const | body 7d61384571aa | contract 1a7fa7d30075 | page is_infinite.md 165c79ed0809
+is_finite() const | body 68f5ad6badc1 | contract 2b60848a0082 | page is_finite.md 8d86b17912be
+friend operator==(const SELF &, const SELF &) | body a25581fc8d71 | contract 54ba4f1c2727 | page operator_cmp.md f2ee7def6a4f
+friend operator<=>(const SELF &, const SELF &) | body e2ad80e6a90d | contract a39233fd1949 | page operator_cmp.md f2ee7def6a4f
+identical(const SELF &) const | body 47470a93d7aa | contract 1af4c0825188 | page identical.md 9d8474ace591
+to_string() const | body 1a0407003626 | contract 41af9dce2500 | page to_string.md 5da662780481
+to_scientific() const | body 79fe2015adb9 | contract 5c4ad0000a99 | page to_scientific.md 752a736f4ff2
+to_double() const | body bbe770e4a25c | contract 84dcf9a755a9 | page to_double.md 6bc9ac16c1b2
+to_int64() const | body 95eedc204986 | contract 4e7b05c25a98 | page to_int64.md 3b2a557bd48d
+to_big_integer(rounding) const | body 290af2e8c880 | contract d5a582778647 | page to_big_integer.md aa3df6db1ff3
+to_rational() const | body 80f1b1c38b00 | contract e63f29e6f4d2 | page to_rational.md 72013c5ff5e9
+friend format_value(txt::format_sink &, const SELF &, const txt::format_spec &) | body 47fda0f742a4 | contract b4454ac1ea11 | page format_value.md d06c724479e4
+friend operator<<(std::ostream &, const SELF &) | body 482a09af6615 | contract 71d74dfb9ce9 | page to_string.md 5da662780481
+private _moved_from() | body ece07bff6216
+private SELF(Kind) | body fe2afe98cbff
+private _order(std::strong_ordering) | body c3ddc657b9d5
+private _rank() const | body 928b90a557e3
+private _add(const SELF &, const SELF &, bool) | body 97fa4bdab339
+private _div_precision_wide(detail::Wide, detail::Wide, bool, int64_t, int64_t, int32_t, rounding) | body cfed23901531
+private _special_mul(const SELF &, const SELF &) | body 80c23aaa5937
+private _compare(const SELF &, const SELF &) | body 074e1687401e
+private _hash() const | body e6f781a56693
+private _parse(string_view) | body c2ae7ca35eca
+uses checked_scale | text 0c07a065fae0
+uses decimal_digits | text be59fe070135
+uses Wide | text be01ae63dc88
+uses DecimalAccess | text 49cb7ca37428
+uses times_pow10 | text d15a20ca1e44
+uses put_padded | text e43cd1e775a5
+uses Pow10 | text f6cd355be02f
+uses Limb | text 842394ae6b53
+uses BigIntAccess | text 021b9a054bc4
+uses mod_1 | text 16fb287954c1
+uses Divisor | text 705604ce998c
+uses round_div | text 27d58ba23150
+uses round_div_pow10 | text 19b5188d9f29
+uses magnitude_wide | text dc93445c137e
+uses round_away | text c70332c5c1ef
+uses strip_zeros | text d431d216ea27
+uses decimal_digits_wide | text 2785715fdc02
+uses mul_1 | text 5b4e5804641f
+uses Pow10Wide | text 8482fe183448
+uses normalized | text 0a7fe167d6eb
+uses compare | text ffb3fe00e2f6
+uses copy_bytes | text 4372aab3ae9b
+uses div_1 | text 04d8dbef05cb
+uses div_knuth | text 40ea63c7d32e
+uses shift_left | text 592b9269997d
+uses pow10 | text 01f9bc07cfea
+uses decimal_text | text 7209c4d884c0
+uses ShortText | text bb3e4fd38a3c
+uses StringAccess | text 44693f797dfb
+uses LongText | text 8edf96b04699
+uses decimal_digit_estimate | text 29938a43f000
+uses trailing_zeros | text 88719894273c
+uses remove_power | text 804e36c0d560
+uses wide_digits | text a2bc08093470
+uses append_digits | text 298348b7cab8
+uses fill_bytes | text d15a4ae9c7a2

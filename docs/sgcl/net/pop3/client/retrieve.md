@@ -3,10 +3,10 @@
 # sgcl::net::pop3::client::retrieve, async_retrieve
 
 ```cpp
-expected<string, io::error> retrieve(uint32_t number) const;                                                 // (1)
-async::task<expected<string, io::error>> async_retrieve(uint32_t number) const noexcept;                     // (2)
-expected<vector<string>, io::error> retrieve(const vector<uint32_t>& numbers) const;                         // (3)
-async::task<expected<vector<string>, io::error>> async_retrieve(vector<uint32_t> numbers) const noexcept;    // (4)
+expected<string, io::error> retrieve(uint32_t number) const;                                        // (1)
+async::task<expected<string, io::error>> async_retrieve(uint32_t number) const;                     // (2)
+expected<vector<string>, io::error> retrieve(const vector<uint32_t>& numbers) const;                // (3)
+async::task<expected<vector<string>, io::error>> async_retrieve(vector<uint32_t> numbers) const;    // (4)
 ```
 
 - (1–2) RETR (RFC 1939 §5): the message of the number, the dots that stuffed its lines taken off, its line
@@ -32,17 +32,18 @@ One round trip per message, or one for all of them pipelined; linear in their si
 
 ## Exceptions
 
+- (1–4) `std::logic_error` when the handle is empty (default-constructed); (2), (4) throw it at the call, before a task
+  is made.
 - (1), (3) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- (2), (4) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/imap.h"
-#include "sgcl/net/pop3.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/imap.h>
+#include <sgcl/net/pop3.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -50,7 +51,8 @@ int main() {
     net::imap::memory_backend mail;
     mail.add_user("alice", "secret");
     mail.append("alice", "INBOX", "From: bob@example.com\r\nSubject: Lunch\r\n\r\nNoon?\r\n");
-    mail.append("alice", "INBOX", "From: carol@example.com\r\nSubject: Report\r\n\r\nLine 1\r\nLine 2\r\n");
+    mail.append("alice", "INBOX",
+                "From: carol@example.com\r\nSubject: Report\r\n\r\nLine 1\r\nLine 2\r\n");
     net::pop3::server srv;
     srv.backend = mail;
     net::listener l = net::tcp::listen("127.0.0.1:0");

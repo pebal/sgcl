@@ -3,7 +3,7 @@
 # sgcl::crypto::hpke::recipient
 
 ```cpp
-#include "sgcl/crypto/hpke.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/hpke.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::hpke {
     class recipient;
@@ -33,15 +33,15 @@ messages in the order they were sealed and exports the secrets the sender export
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     auto key = crypto::hpke::private_key::generate(crypto::hpke::kem::dhkem_p256);
     auto s = crypto::hpke::sender::setup(key.public_key(), {});
-    auto sealed = s->seal("over P-256");
+    auto sealed = s->seal(string("over P-256").as_span());
     auto r = crypto::hpke::recipient::setup(s->enc(), key, {});
     println("{}", string(r->open(sealed).value()));
 }

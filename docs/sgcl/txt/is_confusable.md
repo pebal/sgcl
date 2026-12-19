@@ -3,10 +3,10 @@
 # sgcl::txt::is_confusable
 
 ```cpp
-#include "sgcl/txt/identifier.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/identifier.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
-    bool is_confusable(const string& a, const string& b);
+    bool is_confusable(string_view a, string_view b);
 }
 ```
 
@@ -46,8 +46,8 @@ Linear in the lengths of the two texts.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

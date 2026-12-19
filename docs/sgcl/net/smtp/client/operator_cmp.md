@@ -6,7 +6,8 @@
 friend bool operator==(const client& a, const client& b) noexcept;
 ```
 
-Whether `a` and `b` are handles of one session.
+Whether `a` and `b` are handles of one session: a copy equals its original, two sessions connected apart differ,
+and two clients that hold no session are equal. The sessions' state is not compared.
 
 ## Parameters
 
@@ -29,11 +30,11 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
-#include "sgcl/net/smtp.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
+#include <sgcl/net/smtp.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -45,7 +46,8 @@ int main() {
     string url = string::concat("smtp://", l.local_endpoint().to_string());
     net::smtp::client c = net::smtp::client::connect(url);
     net::smtp::client copy = c;
-    println("{} {}", copy == c, c == net::smtp::client());
+    net::smtp::client none;
+    println("{} {} {}", copy == c, c == none, none == net::smtp::client());
     c.quit();
     srv.close();
     serving.wait();
@@ -55,7 +57,7 @@ int main() {
 Output:
 
 ```text
-true false
+true false true
 ```
 
 ## See also

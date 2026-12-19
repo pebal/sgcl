@@ -3,7 +3,7 @@
 # sgcl::slog::group\<A...\>
 
 ```cpp
-#include "sgcl/slog/logger.h"   // or "sgcl/slog.h"
+#include <sgcl/slog/group.h>   // or <sgcl/slog.h>
 
 namespace sgcl::slog {
     template<class... A>
@@ -48,8 +48,8 @@ group(const char*, const A&...) -> group<A...>;
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/slog.h"
+#include <sgcl/io.h>
+#include <sgcl/slog.h>
 
 using namespace sgcl;
 

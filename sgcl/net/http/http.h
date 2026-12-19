@@ -14,31 +14,43 @@
 // Server-Sent Events, the middlewares (middleware.h: cors, recovery,
 // request_log, body_limit, rate_limit; session.h: sessions; csrf.h; auth.h: basic_auth,
 // digest_auth, which the client answers; compression.h: the responses
-// compressed, which the client decodes), the client's cache (cache.h), a reverse proxy (reverse_proxy), the test utilities
+// compressed, which the client decodes), the client's cache (cache.h), a reverse proxy (reverse_proxy) and a forward one (forward_proxy), the test utilities
 // (test_server, response_recorder, test_request); the parsers under
 // them are in detail/.
-#include "auth.h"
-#include "cache.h"
-#include "download.h"
-#include "events.h"
-#include "client.h"
-#include "compression.h"
-#include "cookie.h"
-#include "cookie_jar.h"
-#include "csrf.h"
-#include "form.h"
-#include "headers.h"
-#include "middleware.h"
-#include "multipart.h"
-#include "proxy.h"
-#include "public_suffix.h"
-#include "request.h"
-#include "response.h"
-#include "response_writer.h"
-#include "reverse_proxy.h"
-#include "server.h"
-#include "serve.h"
-#include "session.h"
-#include "status.h"
-#include "test.h"
-#include "websocket.h"
+// IWYU pragma: begin_exports (the module's umbrella: every header it includes is its API)
+#include <sgcl/net/http/assets.h>
+#include <sgcl/net/http/auth.h>
+#include <sgcl/net/http/bind.h>
+#include <sgcl/net/http/cache.h>
+#include <sgcl/net/http/download.h>
+#include <sgcl/net/http/events.h>
+#include <sgcl/net/http/client.h>
+#include <sgcl/net/http/compression.h>
+#include <sgcl/net/http/cookie.h>
+#include <sgcl/net/http/cookie_jar.h>
+#include <sgcl/net/http/csp.h>
+#include <sgcl/net/http/csrf.h>
+#include <sgcl/net/http/form.h>
+#include <sgcl/net/http/forward_proxy.h>
+#include <sgcl/net/http/headers.h>
+#include <sgcl/net/http/idempotency.h>
+#include <sgcl/net/http/live_reload.h>
+#include <sgcl/net/http/load_shed.h>
+#include <sgcl/net/http/middleware.h>
+#include <sgcl/net/http/multipart.h>
+#include <sgcl/net/http/problem.h>
+#include <sgcl/net/http/proxy.h>
+#include <sgcl/net/http/public_suffix.h>
+#include <sgcl/net/http/request.h>
+#include <sgcl/net/http/response.h>
+#include <sgcl/net/http/response_writer.h>
+#include <sgcl/net/http/reverse_proxy.h>
+#include <sgcl/net/http/server.h>
+#include <sgcl/net/http/serve.h>
+#include <sgcl/net/http/session.h>
+#include <sgcl/net/http/status.h>
+#include <sgcl/net/http/test.h>
+#include <sgcl/net/http/uploads.h>
+#include <sgcl/net/http/webhook.h>
+#include <sgcl/net/http/websocket.h>
+// IWYU pragma: end_exports

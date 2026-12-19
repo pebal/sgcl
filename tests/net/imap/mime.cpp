@@ -9,10 +9,14 @@
 // .NOT, the ENVELOPE and BODYSTRUCTURE written (and read back by the
 // client's parser), addresses with groups, comments and quoted names, RFC
 // 2231 parameters, the transfer encodings undone; malformed messages.
-#include "tests/types.h"
-#include "sgcl/net/imap.h"
+#include <tests/types.h>
+#include <src/net/imap/detail/response.h>
+#include <src/net/imap/detail/mime.h>
+#include <sgcl/net/imap.h>
 
+#include <random>
 #include <string>
+#include <vector>
 
 using namespace sgcl;
 namespace imap = sgcl::net::imap;
@@ -276,4 +280,104 @@ TEST(ImapMime, Malformed) {
     d::Structure st3(odd);
     ASSERT_TRUE(st3.root.field("subject"));
     EXPECT_FALSE(st3.root.field("x bad"));
+}
+
+// A header's end, its fields and their unfolded values, now found by
+// masks of LF and CR (64 or 16 bytes a step), against RFC 5322 §2.2 written
+// here line by line: random headers of fields, folded lines, lines without
+// a colon, bare LFs, values with CR and LF inside, each on any place of
+// the blocks
+TEST(ImapMime, HeaderScansAsTheRfcSays) {
+    std::mt19937 rng(20261014);
+    const std::vector<std::string> pieces = {"Subject: hello", "X-Long: " + std::string(70, 'v'), "From:a@b", "noColon", " folded",
+                                             "\ttab", ": empty name", "Na me: v", "\r", "x"};
+    for (int round = 0; round < 4000; ++round) {
+        std::string h;
+        for (size_t k = rng() % 10; k > 0; --k) {
+            h += pieces[rng() % pieces.size()];
+            if (rng() % 3 == 0) {
+                h += std::string(rng() % 40, 'p');
+            }
+            h += rng() % 5 ? "\r\n" : "\n";
+        }
+        if (rng() % 2) {
+            h += rng() % 2 ? "\r\n" : "\n";
+            h += "body\r\n";
+        }
+        // the end: past the first empty line (a LF and nothing or CR before
+        // the next LF), the size when none
+        size_t expected_end = h.size();
+        if (h.starts_with("\n")) {
+            expected_end = 1;
+        } else if (h.starts_with("\r\n")) {
+            expected_end = 2;
+        } else {
+            for (size_t i = 0; i < h.size(); ++i) {
+                if (h[i] == '\n' && i + 1 < h.size() && h[i + 1] == '\n') {
+                    expected_end = i + 2;
+                    break;
+                }
+                if (h[i] == '\n' && i + 2 < h.size() && h[i + 1] == '\r' && h[i + 2] == '\n') {
+                    expected_end = i + 3;
+                    break;
+                }
+            }
+        }
+        ASSERT_EQ(d::header_end(h, 0), expected_end) << round;
+        // the fields: a line to its LF (its CR dropped), the lines after it
+        // that begin with SP or HTAB its continuation, a name of printable
+        // ASCII before the first colon, the value raw to the field's end
+        std::vector<std::pair<std::string, std::string>> expected;
+        size_t i = 0;
+        while (i < h.size()) {
+            size_t eol = h.find('\n', i);
+            if (eol == std::string::npos) {
+                eol = h.size();
+            }
+            std::string line = h.substr(i, eol - i);
+            if (!line.empty() && line.back() == '\r') {
+                line.pop_back();
+            }
+            if (line.empty()) {
+                break;
+            }
+            size_t end = std::min(eol + 1, h.size());
+            while (end < h.size() && (h[end] == ' ' || h[end] == '\t')) {
+                const size_t next = h.find('\n', end);
+                end = next == std::string::npos ? h.size() : next + 1;
+            }
+            const size_t colon = line.find(':');
+            if (colon != std::string::npos && colon > 0) {
+                std::string name = line.substr(0, colon);
+                while (!name.empty() && (name.back() == ' ' || name.back() == '\t')) {
+                    name.pop_back();
+                }
+                bool ok = !name.empty();
+                for (unsigned char c : name) {
+                    ok = ok && c > 32 && c < 127;
+                }
+                if (ok) {
+                    expected.emplace_back(name, h.substr(i + colon + 1, end - (i + colon + 1)));
+                }
+            }
+            i = end;
+        }
+        std::vector<d::Field> got;
+        d::parse_fields(h, got);
+        ASSERT_EQ(got.size(), expected.size()) << round;
+        for (size_t k = 0; k < got.size(); ++k) {
+            ASSERT_EQ(got[k].name, expected[k].first) << round;
+            ASSERT_EQ(got[k].value, expected[k].second) << round;
+            std::string unfolded;   // CR and LF dropped, then SP and HTAB trimmed off both ends
+            for (char c : expected[k].second) {
+                if (c != '\r' && c != '\n') {
+                    unfolded += c;
+                }
+            }
+            const size_t a = unfolded.find_first_not_of(" \t");
+            const size_t b = unfolded.find_last_not_of(" \t");
+            unfolded = a == std::string::npos ? "" : unfolded.substr(a, b - a + 1);
+            ASSERT_EQ(d::unfold(got[k].value), unfolded) << round;
+        }
+    }
 }

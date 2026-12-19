@@ -3,7 +3,7 @@
 # sgcl::txt::fold_case
 
 ```cpp
-#include "sgcl/txt/case.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/case.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     string fold_case(const string& text);
@@ -36,8 +36,8 @@ Linear in the length of the text. A text all ASCII is folded byte by byte.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

@@ -3,7 +3,7 @@
 # sgcl::txt::value::find
 
 ```cpp
-const value* find(const string& name) const noexcept;
+const value* find(string_view name) const noexcept;
 ```
 
 The value a name stands for inside this one, or null where this is not a mapping or holds no such name. A pointer and
@@ -31,8 +31,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

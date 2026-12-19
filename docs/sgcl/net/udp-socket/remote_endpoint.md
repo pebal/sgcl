@@ -3,7 +3,7 @@
 # sgcl::net::udp::socket::remote_endpoint
 
 ```cpp
-endpoint remote_endpoint() const noexcept;
+endpoint remote_endpoint() const;
 ```
 
 Returns the peer of a socket of [udp::connect](../udp/connect.md): Go's `RemoteAddr`. A socket of
@@ -23,13 +23,13 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

@@ -13,10 +13,18 @@
 // deadlines in the past and at the maximum on every transport, a close
 // during a blocking write, an end part way, a handle moved from, and the
 // limits of a unix path and of a datagram.
-#include "tests/types.h"
-#include "sgcl/net/net.h"
+#include <tests/types.h>
+#include <tests/common/temp_dir.h>
+#include <sgcl/io/file.h>
+#include <sgcl/io/fs.h>
+#include <sgcl/io/mapping.h>
+#include <sgcl/io/path.h>
+#include <sgcl/net/net.h>
+#include <tests/common/text_bytes.h>
 
+#include <array>
 #include <atomic>
+#include <climits>
 #include <chrono>
 #include <string>
 #include <sys/un.h>
@@ -51,7 +59,7 @@ namespace {
             f(a, b, "tcp");
         }
         {
-            auto dir = io::make_temp_dir({}, "sgcl-net-*");
+            auto dir = io::make_temp_dir(sgcl_test::temp_root_str(), "sgcl-net-*");
             ASSERT_TRUE(dir);
             auto path = io::path::join(*dir, "b.sock");
             auto l = net::unix_domain::listen(path);
@@ -117,6 +125,7 @@ TEST(NetSocketBounds_Tests, ConnectTimeoutsOfZeroAndLess) {
         ASSERT_FALSE(a);
         EXPECT_TRUE(a.error().is_timeout()) << a.error().message();
     }
+    // lint-rules-grep: ok a timeout of zero dials nothing: the lookup's own check is the point (DESIGN 1482)
     auto named = net::tcp::connect("localhost:" + sgcl::to_string(l->local_endpoint().port()), duration());
     ASSERT_FALSE(named);
     EXPECT_TRUE(named.error().is_timeout()) << named.error().message();   // the lookup's own check
@@ -172,7 +181,7 @@ TEST(NetSocketBounds_Tests, ScopeIds) {
     auto bad = u->send_to(one, net::endpoint(net::ip_address("fe80::1%no-such-if"), u->local_endpoint().port()));
     ASSERT_FALSE(bad);
     EXPECT_EQ(bad.error().code(), net::errc::invalid_address) << bad.error().message();
-    auto bad_async = spawn(u->async_send_to(one, net::endpoint(net::ip_address("fe80::1%0"), 9))).wait();
+    auto bad_async = spawn(u->async_send_to(kept_bytes(span<const byte>(one)), net::endpoint(net::ip_address("fe80::1%0"), 9))).wait();
     ASSERT_FALSE(bad_async);
     EXPECT_EQ(bad_async.error().code(), net::errc::invalid_address) << bad_async.error().message();
     auto v4 = net::udp::bind("127.0.0.1:0");
@@ -197,19 +206,19 @@ TEST(NetSocketBounds_Tests, DeadlinesPastAndAtTheMaximum) {
         auto feeder = std::thread([&] { (void)a.write("data"); });
         b.set_read_deadline(sgcl::clock::now() - 1h);
         std::this_thread::sleep_for(10ms);
-        byte buf[8];
+        sgcl::vector<byte> buf(8);   // the async reads keep their buffer: a managed one
         auto r = b.read(buf);
         ASSERT_FALSE(r) << what;
         EXPECT_TRUE(r.error().is_timeout()) << what;
-        auto ar = spawn(b.async_read(buf)).wait();
+        auto ar = spawn(b.async_read(buf.as_slice())).wait();
         ASSERT_FALSE(ar) << what;
         EXPECT_TRUE(ar.error().is_timeout()) << what;
         b.set_read_deadline(time_point::max());
         EXPECT_EQ(b.read_deadline(), time_point::max()) << what;
-        auto later = b.read_full(slice<byte>(buf).first(4));
+        auto later = b.read_full(span<byte>(buf).first(4));
         feeder.join();
         ASSERT_TRUE(later) << what << ": " << later.error().message();
-        EXPECT_EQ(std::string_view(reinterpret_cast<const char*>(buf), 4), "data") << what;
+        EXPECT_EQ(std::string_view(reinterpret_cast<const char*>(buf.data()), 4), "data") << what;
 
         a.set_write_deadline(sgcl::clock::now() - 1ns);
         auto w = a.write("nothing");
@@ -221,13 +230,13 @@ TEST(NetSocketBounds_Tests, DeadlinesPastAndAtTheMaximum) {
         a.set_deadline(time_point::max());
         EXPECT_EQ(a.write_deadline(), time_point::max()) << what;
         EXPECT_EQ(a.read_deadline(), time_point::max()) << what;
-        auto reader = spawn(b.async_read(buf));
+        auto reader = spawn(b.async_read(buf.as_slice()));
         ASSERT_TRUE(a.write("x")) << what;
         auto got = reader.wait();
         ASSERT_TRUE(got) << what;
         EXPECT_EQ(*got, 1u) << what;                                  // nothing of "nothing" went
         // a read waiting under the maximum ends by a close, not by its timer
-        auto waiting = spawn(b.async_read(buf));
+        auto waiting = spawn(b.async_read(buf.as_slice()));
         b.set_read_deadline(time_point::max());
         std::this_thread::sleep_for(10ms);
         EXPECT_FALSE(waiting.done()) << what;
@@ -292,10 +301,10 @@ TEST(NetSocketBounds_Tests, CloseDuringABlockingWriteOrRead) {
 TEST(NetSocketBounds_Tests, AnEndPartWayAndNothing) {
     on_every_transport([](net::connection a, net::connection b, const char* what) {
         byte none[1];
-        auto zero = b.read(slice<byte>(none).first(0));   // nothing there yet: no wait
+        auto zero = b.read(span<byte>(none).first(0));   // nothing there yet: no wait
         ASSERT_TRUE(zero) << what;
         EXPECT_EQ(*zero, 0u) << what;
-        auto empty_write = a.write(slice<const byte>());
+        auto empty_write = a.write(span<const byte>());
         ASSERT_TRUE(empty_write) << what;
         EXPECT_EQ(*empty_write, 0u) << what;
         auto feeder = std::thread([&] {
@@ -309,7 +318,7 @@ TEST(NetSocketBounds_Tests, AnEndPartWayAndNothing) {
         EXPECT_TRUE(r.error().is_eof()) << what;
         EXPECT_EQ(r.error().count(), 3u) << what;
         EXPECT_EQ(std::string_view(reinterpret_cast<const char*>(buf), 3), "abc") << what;
-        auto after = b.read_full(slice<byte>(buf).first(0));
+        auto after = b.read_full(span<byte>(buf).first(0));
         ASSERT_TRUE(after) << what;
         EXPECT_EQ(*after, 0u) << what;
         (void)a.close();
@@ -422,7 +431,7 @@ TEST(NetSocketBounds_Tests, HandlesMovedFromAndDefault) {
     auto r = um.receive_from(d);
     ASSERT_FALSE(r);
     EXPECT_TRUE(r.error().is_closed());
-    auto s = um.send_to(slice<const byte>(d), um.local_endpoint());
+    auto s = um.send_to(span<const byte>(d), um.local_endpoint());
     ASSERT_FALSE(s);
     EXPECT_TRUE(s.error().is_closed());
     scheduler::stop();
@@ -447,6 +456,7 @@ TEST(NetSocketBounds_Tests, KeepAliveAtItsEnds) {
 TEST(NetSocketBounds_Tests, UnixPathsAtTheirLimit) {
     auto dir = io::make_temp_dir("/tmp", "u");
     ASSERT_TRUE(dir);
+    auto removed = sgcl_test::TempDir::adopt(dir->str());   // on every outcome
     sockaddr_un probe;
     const size_t longest = sizeof(probe.sun_path) - 1;
     auto name = [&](size_t total) {
@@ -484,6 +494,38 @@ TEST(NetSocketBounds_Tests, UnixPathsAtTheirLimit) {
 // carries, one more is EMSGSIZE (the system may refuse less: macOS's
 // net.inet.udp.maxdgram, 9216 by default, is EMSGSIZE as well); a buffer
 // of one byte takes the first byte of a long one, cut
+// async_write of a text holds a slice that has an owner as it is
+// (a slice always has one, DESIGN 825) and copies any other text: four tasks made of a
+// 512 KB piece of a string allocate their frames only, four made of a
+// std::string of 512 KB a copy each (2 MB); made and dropped unstarted, then
+// one of each written and read on the other end
+TEST(NetSocketBounds_Tests, AnAsyncTextWriteHoldsAnOwnedSliceAndCopiesTheRest) {
+    auto [a, b] = net::connection::in_memory();
+    const size_t n = 512 * 1024;
+    sgcl::string big(std::string(n + 2, 'q'));
+    string_slice piece = big.as_slice(1, n);
+    std::string plain(n, 'p');
+    const size_t owned = managed_bytes_of(4, [&] {
+        auto w = a.async_write(piece);
+    });
+    const size_t copied = managed_bytes_of(4, [&] {
+        auto w = a.async_write(plain);
+    });
+    EXPECT_LT(owned, 256u * 1024) << "an owned slice copied";
+    EXPECT_GE(copied, 4 * n) << "a std::string not copied";
+    auto writer = spawn([](net::connection c, string_slice p, std::string q) -> task<bool> {
+        co_return (co_await c.async_write(p)) && (co_await c.async_write(q));
+    }(a, piece, plain));
+    std::vector<std::byte> got(2 * n);
+    auto r = b.read_full(span<byte>(got.data(), got.size()));
+    ASSERT_TRUE(r) << r.error().message();
+    EXPECT_TRUE(writer.wait());
+    EXPECT_EQ(std::string_view(reinterpret_cast<const char*>(got.data()), n), std::string(n, 'q'));
+    EXPECT_EQ(std::string_view(reinterpret_cast<const char*>(got.data()) + n, n), plain);
+    (void)a.close();
+    (void)b.close();
+}
+
 TEST(NetSocketBounds_Tests, DatagramsAtTheirLimits) {
     auto server = net::udp::bind("127.0.0.1:0");
     ASSERT_TRUE(server);
@@ -518,6 +560,105 @@ TEST(NetSocketBounds_Tests, DatagramsAtTheirLimits) {
     EXPECT_FALSE(lone);
     (void)server->close();
     (void)client->close();
+}
+
+// async_write of a text longer than a string holds (4 GiB): a std::string_view
+// over a mapping of a file of 4 GiB + 1 bytes, a hole, so its pages read as
+// zeros and none is written. The text is copied once into a buffer the task
+// holds and every byte reaches the peer, the in-memory pair's other end
+// counting what it reads; no exception (the page's Exceptions name none for
+// a text's length). At the branch's head the copy was a string, whose
+// max_size() threw length_error at the call. The copy is 4 GiB of managed
+// memory for the test's time, so the test asks the collector's ceiling for
+// twice that first
+TEST(NetSocketBounds_Tests, AsyncWriteOfATextPast4GiBReachesThePeer) {
+    const size_t past = (size_t(1) << 32) + 1;
+    static_assert((size_t(1) << 32) == size_t(sgcl::string::max_size()) + 1);
+    if (const size_t ceiling = collector::get_memory_limit(); ceiling != 0 && ceiling < 2 * past) {
+        GTEST_SKIP() << "the collector's memory ceiling, " << ceiling << " bytes, holds no copy of 4 GiB beside the heap";
+    }
+    auto dir = io::make_temp_dir(sgcl_test::temp_root_str(), "sgcl-net-*");
+    ASSERT_TRUE(dir);
+    auto removed = sgcl_test::TempDir::adopt(dir->str());   // on every outcome
+    const auto path = io::path::join(*dir, "hole");
+    {
+        auto f = io::create(path);
+        ASSERT_TRUE(f);
+        ASSERT_TRUE(f->truncate(past));
+        ASSERT_TRUE(f->close());
+    }
+    auto source = io::map(path);
+    ASSERT_TRUE(source) << source.error().message();
+    ASSERT_EQ(source->size(), past);
+    const std::string_view text(reinterpret_cast<const char*>(source->data().data()), past);
+    auto [writer, reader] = net::connection::in_memory();
+    std::atomic<size_t> counted{0};
+    std::thread reading([&] {
+        vector<byte> block(size_t(1) << 20);
+        for (;;) {
+            auto n = reader.read(block.as_slice());
+            if (!n || *n == 0) {
+                break;
+            }
+            counted += *n;
+        }
+    });
+    auto w = spawn(writer.async_write(text)).wait();
+    ASSERT_TRUE(w) << w.error().message();
+    EXPECT_EQ(*w, past);
+    ASSERT_TRUE(writer.close_write());
+    reading.join();
+    EXPECT_EQ(counted.load(), past);
+    (void)writer.close();
+    (void)reader.close();
+    collector::force_collect(true);   // the copy given back before the next test
+}
+
+// A datagram larger than one call takes (INT_MAX bytes on macOS, 0x7ffff000
+// on Linux) is EMSGSIZE, as one too large for the protocol, from send,
+// send_to and their async forms alike, never split (DESIGN 840); a receive
+// into a buffer that large takes one datagram whole. At the base the sends
+// were EINVAL (macOS refuses the count before anything else) and the
+// receive too. The bytes: a mapping of a file of INT_MAX + 1 bytes, a hole
+// (a slice with its owner); none of its pages is read, a few written
+TEST(NetSocketBounds_Tests, ADatagramPastOneCallsMostIsMessageSize) {
+    auto dir = io::make_temp_dir(sgcl_test::temp_root_str(), "sgcl-net-*");
+    ASSERT_TRUE(dir);
+    auto removed = sgcl_test::TempDir::adopt(dir->str());   // on every outcome
+    const size_t past = size_t(INT_MAX) + 1;
+    const auto path = io::path::join(*dir, "hole");
+    {
+        auto f = io::create(path);
+        ASSERT_TRUE(f);
+        ASSERT_TRUE(f->truncate(past));
+        ASSERT_TRUE(f->close());
+    }
+    auto source = io::map(path);
+    ASSERT_TRUE(source) << source.error().message();
+    auto into = io::map(path, io::map_options{.writable = true, .shared = false});
+    ASSERT_TRUE(into) << into.error().message();
+    auto server = net::udp::bind("127.0.0.1:0");
+    ASSERT_TRUE(server);
+    auto client = net::udp::connect(server->local_endpoint().to_string());
+    ASSERT_TRUE(client);
+    auto over = client->send(source->data());
+    ASSERT_FALSE(over);
+    EXPECT_EQ(over.error().code(), std::errc::message_size) << over.error().message();
+    auto over_to = server->send_to(source->data(), client->local_endpoint());
+    ASSERT_FALSE(over_to);
+    EXPECT_EQ(over_to.error().code(), std::errc::message_size) << over_to.error().message();
+    auto async_over = spawn(client->async_send(source->data())).wait();
+    ASSERT_FALSE(async_over);
+    EXPECT_EQ(async_over.error().code(), std::errc::message_size) << async_over.error().message();
+
+    ASSERT_TRUE(client->send(slice<const byte>(source->data()).first(3)));
+    auto d = server->receive_from(into->writable_data());
+    ASSERT_TRUE(d) << d.error().message();
+    EXPECT_EQ(d->size, 3u);
+    EXPECT_FALSE(d->truncated);
+    (void)server->close();
+    (void)client->close();
+    scheduler::stop();
 }
 
 // The resolver's edges: a numeric host with a zone answered as it stands,
@@ -556,6 +697,45 @@ TEST(NetSocketBounds_Tests, LookupsAtTheirEdges) {
     scheduler::stop();
 }
 
+// The resolver's form refuses what the system's form refuses, before any
+// query: on 34ecd489d reverse_lookup(address, options) asked a PTR question
+// about "::" (32 zero nibbles under ip6.arpa.) for the empty address, and
+// one about a zoned address naming no interface, and answered with the
+// server's timeout (the module review's D1). The server here is a socket
+// that counts what reaches it
+TEST(NetSocketBounds_Tests, ReverseLookupThroughTheResolverRefusesAsTheSystemDoes) {
+    auto server = net::udp::bind("127.0.0.1:0").value();
+    net::dns::options o;
+    o.servers = {net::dns::server(server.local_endpoint().to_string())};
+    o.timeout = 300 * millisecond;
+    o.attempts = 1;
+    // the link-local zoned addresses as the system form's test has them, and
+    // global ones: the refusal stands before any routing
+    for (const auto& a : {net::ip_address(), net::ip_address("fe80::1%no-such-if"), net::ip_address("fe80::1%0"), net::ip_address("2001:db8::1%no-such-if"),
+                          net::ip_address("2001:db8::1%0")}) {
+        auto r = net::dns::reverse_lookup(a, o);
+        ASSERT_FALSE(r) << text(a.to_string());
+        EXPECT_EQ(r.error().code(), net::errc::invalid_address) << text(a.to_string()) << ": " << r.error().message();
+        auto ar = spawn(net::dns::async_reverse_lookup(a, o)).wait();
+        ASSERT_FALSE(ar);
+        EXPECT_EQ(ar.error().code(), net::errc::invalid_address);
+    }
+    // whatever was sent is in the socket's buffer by now (loopback): nothing
+    server.set_read_deadline(sgcl::clock::now() + 200 * millisecond);
+    std::array<byte, 512> buf;
+    EXPECT_FALSE(server.receive_from(span<byte>(buf))) << "a question reached the server";
+    // a zone that names an interface is asked as its address (the zone is the
+    // socket's, not the name's): the question reaches the server. A global
+    // address here: the resolver sends link-local reverse names by multicast
+    // DNS (RFC 6762 §4), never to o.servers
+    auto zoned = net::dns::reverse_lookup(net::ip_address("2001:db8::1%1"), o);
+    EXPECT_FALSE(zoned);
+    server.set_read_deadline(sgcl::clock::now() + 2 * second);
+    EXPECT_TRUE(server.receive_from(span<byte>(buf)));
+    (void)server.close();
+    scheduler::stop();
+}
+
 // A datagram socket's deadlines at their ends: one passed fails a send and
 // a receive at once, the maximum is none
 TEST(NetSocketBounds_Tests, DatagramDeadlinesPastAndAtTheMaximum) {
@@ -568,7 +748,7 @@ TEST(NetSocketBounds_Tests, DatagramDeadlinesPastAndAtTheMaximum) {
     auto late = client->send(b);
     ASSERT_FALSE(late);
     EXPECT_TRUE(late.error().is_timeout());
-    auto late_async = spawn(client->async_send(b)).wait();
+    auto late_async = spawn(client->async_send(kept_bytes(span<const byte>(b)))).wait();
     ASSERT_FALSE(late_async);
     EXPECT_TRUE(late_async.error().is_timeout());
     client->set_deadline(time_point::max());

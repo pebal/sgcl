@@ -3,8 +3,8 @@
 # sgcl::net::dns_sd::browser::next, async_next
 
 ```cpp
-expected<event, io::error> next() const;                                                           // (1)
-async::task<expected<event, io::error>> async_next(async::stop_token stop = {}) const noexcept;    // (2)
+expected<event, io::error> next() const;                                                  // (1)
+async::task<expected<event, io::error>> async_next(async::stop_token stop = {}) const;    // (2)
 ```
 
 Returns the next instance come or gone, an [event](../event.md), waiting for one when none is there: those that came
@@ -31,15 +31,16 @@ Constant for an event waiting; else the wait.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task
+  is made.
 - (1) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- (2) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;

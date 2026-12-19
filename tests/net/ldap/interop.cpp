@@ -9,7 +9,9 @@
 // it answers is read by OpenLDAP's own BER library — the server the
 // client's tests stand on, checked by an implementation of its own. Each
 // test is skipped where the tool is missing.
-#include "server.h"
+#include <tests/net/ldap/server.h>
+#include <tests/common/temp_dir.h>
+#include <tests/net/capped_starts.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -20,21 +22,7 @@ namespace ldap = sgcl::net::ldap;
 
 namespace {
     std::string run(const std::string& cmd, int* status = nullptr) {
-        std::string out;
-        FILE* p = popen((cmd + " 2>&1").c_str(), "r");
-        if (!p) {
-            return out;
-        }
-        char buf[4096];
-        size_t n;
-        while ((n = fread(buf, 1, sizeof buf, p)) > 0) {
-            out.append(buf, n);
-        }
-        int st = pclose(p);
-        if (status) {
-            *status = st;
-        }
-        return out;
+        return test_helpers::output_and_status(cmd + " 2>&1", test_helpers::QueryCap, status);
     }
 
     bool have(const char* tool) {
@@ -114,7 +102,7 @@ TEST(LdapInterop, UpdatesByOpenLdap) {
         GTEST_SKIP() << "no ldapmodify";
     }
     Server s;
-    auto dir = std::filesystem::temp_directory_path() / ("sgcl-ldap-" + std::to_string(::getpid()));
+    auto dir = sgcl_test::temp_root() / ("sgcl-ldap-" + std::to_string(::getpid()));
     std::filesystem::create_directories(dir);
     auto ldif = (dir / "add.ldif").string();
     {

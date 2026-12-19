@@ -40,8 +40,9 @@ object with iterators of its own.
 ## Example
 
 ```cpp
-#include "sgcl/immutable.h"
-#include "sgcl/io.h"
+#include <sgcl/core/ranges.h>
+#include <sgcl/immutable.h>
+#include <sgcl/io.h>
 #include <algorithm>
 #include <numeric>
 
@@ -49,7 +50,7 @@ using namespace sgcl;
 
 int main() {
     immutable::vector<int> v = {5, 3, 9, 1};
-    auto smallest = std::ranges::min_element(v);
+    auto smallest = ranges::min_element(v);
     int sum = std::accumulate(v.begin(), v.end(), 0);
     println("{} at {}, sum {}", *smallest, smallest - v.begin(), sum);
 

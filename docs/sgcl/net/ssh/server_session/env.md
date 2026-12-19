@@ -3,10 +3,14 @@
 # sgcl::net::ssh::server_session::env
 
 ```cpp
-vector<pair<string, string>> env() const noexcept;
+vector<pair<string, string>> env() const;
 ```
 
-The environment variables the client set before the start, as names and values in their order (at most 256 are kept). The handler decides what they mean.
+The environment variables of the session, as names and values: those the client set before the start, in their
+order (at most 256 are kept), then those of the authorized_keys line the user came in by (`environment="NAME=value"`,
+the first of a name, at most 1025), each over the client's variable of the same name, as sshd sets them. sshd sets a
+line's variables only with `PermitUserEnvironment yes`, which its default `no` refuses; this server sets them, the
+program having chosen the line. The handler decides what they mean.
 
 ## Parameters
 
@@ -18,19 +22,19 @@ The variables.
 
 ## Complexity
 
-Constant.
+Linear in the variables, and the line's sorted: O((c + l) log l) for c of the client's and l of the line's.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/ssh.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/ssh.h>
+#include <sgcl/net.h>
 #include <string>
 
 using namespace sgcl;
@@ -38,10 +42,12 @@ using namespace sgcl;
 int main() {
     net::ssh::server srv;
     srv.host_keys = {net::ssh::private_key::generate()};
-    srv.check_password = [](const string& user, const string& password) { return password == "secret"; };
+    srv.check_password = [](const string& user, string_view password) {
+        return password == "secret";
+    };
     srv.handle([](net::ssh::server_session s) {
         for (auto& [name, value] : s.env()) {
-            (void)s.output().write(name + "=" + value + ";");
+            s.output().write(name + "=" + value + ";");
         }
     });
     net::listener l = net::tcp::listen("127.0.0.1:0");

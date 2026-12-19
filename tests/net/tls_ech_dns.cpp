@@ -13,14 +13,16 @@
 // exist, a DNS server that does not answer or refuses, a list of no config
 // the module can use, a mandatory key the client does not know, a server
 // name that is an address, a config without TLS 1.3.
-#include "tests/types.h"
-#include "tests/net/dns_server.h"
+#include <tests/expected_access.h>
+#include <tests/types.h>
+#include <src/net/tls_state.h>
+#include <tests/net/dns_server.h>
 
-#include "sgcl/async.h"
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/net.h"
-#include "sgcl/net/tls.h"
+#include <sgcl/async.h>
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/net.h>
+#include <sgcl/net/tls.h>
 
 #include <string>
 
@@ -42,7 +44,7 @@ namespace {
             crypto::x509::certificate_template t;
             t.common_name = "ech dns test root";
             t.is_ca = true;
-            root = crypto::x509::create_certificate(t, key);
+            root = value_of(crypto::x509::create_certificate(t, key));
             pool.add(*root);
         }
 
@@ -51,9 +53,9 @@ namespace {
             crypto::x509::certificate_template t;
             t.dns_names = {string(name)};
             auto spki = k.public_key().to_pkix_der();
-            auto leaf = crypto::x509::create_certificate(t, spki.as_slice(), *root, key);
+            auto leaf = value_of(crypto::x509::create_certificate(t, spki.as_slice(), *root, key));
             auto pem = encoding::pem("CERTIFICATE", vector<byte>(leaf.raw().begin(), leaf.raw().end())).to_string();
-            return tls::identity(pem, k.to_pem().as_slice());
+            return tls::identity(pem, k.to_pem().as_span());
         }
     };
 
@@ -254,34 +256,41 @@ TEST(TlsEchDns_Tests, WithoutARecordNoEch) {
     auto r = tls::connect(string(s.address()), refused);
     ASSERT_TRUE(r.has_value()) << text(r.error().message());
     EXPECT_FALSE(accepted(r));
-    // one that drops the queries: its timeout, then without ECH
+    // one that drops the queries: its timeout, then without ECH. The
+    // handshake has two minutes, so that a lookup that ignored its 200 ms
+    // would wait half of them, past the 30 s net (RULES, tests under
+    // load), which tells the two apart on any machine
     Behaviour quiet;
     quiet.drop = 100;
     Server mute(quiet);
     ASSERT_TRUE(mute.ok());
     tls::config slow = s.client(mute);
+    slow.handshake_timeout = 120 * second;
     slow.ech_dns.timeout = 200 * millisecond;
     slow.ech_dns.attempts = 1;
     auto t0 = std::chrono::steady_clock::now();
     auto late = tls::connect(string(s.address()), slow);
     ASSERT_TRUE(late.has_value()) << text(late.error().message());
     EXPECT_FALSE(accepted(late));
-    EXPECT_LT(std::chrono::steady_clock::now() - t0, std::chrono::seconds(3));
-    // one slower than the handshake's whole time: the lookup given up at
-    // half of it, the handshake made in the other half
+    EXPECT_LT(std::chrono::steady_clock::now() - t0, std::chrono::seconds(30));
+    // one that never answers, the lookup's own timeout two minutes: the
+    // lookup given up at half of the handshake's 6 s, not before, the
+    // handshake made in the other half (a lookup that waited longer would
+    // leave it no time: the connect would fail, whatever the machine). A
+    // server that never answers, not one that answers late, so that no
+    // answer can come in on a slow machine before the lookup is given up
     Behaviour sluggish;
-    sluggish.delay = std::chrono::milliseconds(3000);
+    sluggish.drop = 100;
     Server sleepy(sluggish);
     ASSERT_TRUE(sleepy.ok());
     tls::config bounded = s.client(sleepy);
-    bounded.handshake_timeout = 1 * second;
-    bounded.ech_dns.timeout = 10 * second;
+    bounded.handshake_timeout = 6 * second;
+    bounded.ech_dns.timeout = 120 * second;
     t0 = std::chrono::steady_clock::now();
     auto cut = tls::connect(string(s.address()), bounded);
     ASSERT_TRUE(cut.has_value()) << text(cut.error().message());
     EXPECT_FALSE(accepted(cut));
-    EXPECT_LT(std::chrono::steady_clock::now() - t0, std::chrono::milliseconds(900));
-    EXPECT_GE(std::chrono::steady_clock::now() - t0, std::chrono::milliseconds(450));
+    EXPECT_GE(std::chrono::steady_clock::now() - t0, std::chrono::milliseconds(2900));
 }
 
 // No lookup for an address, nor for a config that cannot offer TLS 1.3
@@ -298,7 +307,11 @@ TEST(TlsEchDns_Tests, NoLookup) {
     EXPECT_FALSE(accepted(c));
     tls::config old = s.client(dns);
     old.max_version = tls::version::tls12;
-    (void)tls::connect(string(s.address()), old);   // our server speaks 1.3 alone: it fails, unasked
+    auto twelve = tls::connect(string(s.address()), old);   // served in 1.2 (the server's default), no ECH: nothing asked
+    if (twelve) {
+        EXPECT_EQ(tls::state_of(*twelve)->version, tls::version::tls12);
+        (void)twelve->close();
+    }
     EXPECT_TRUE(b.queries().empty());
     EXPECT_EQ(net::tls::detail::ech_query_name("a.test", 443), string("a.test."));
     EXPECT_EQ(net::tls::detail::ech_query_name("a.test.", 443), string("a.test."));

@@ -3,7 +3,7 @@
 # sgcl::net::http::suffix_rules
 
 ```cpp
-#include "sgcl/net/http/public_suffix.h"   // or "sgcl/net/http.h"
+#include <sgcl/net/http/public_suffix.h>   // or <sgcl/net/http.h>
 
 namespace sgcl::net::http {
     enum class suffix_rules : uint8_t {
@@ -28,8 +28,8 @@ flag.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 

@@ -3,15 +3,18 @@
 # sgcl::queue\<T, Container\>
 
 ```cpp
-#include "sgcl/core/queue.h"   // or "sgcl/core.h"
+#include <sgcl/core/queue.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     template<class T, class Container = deque<T>>
-    class queue;
+    class queue {
+    public:
+        using families = sgcl::families<family::container_adapter<value_type>>;
+    };
 }
 ```
 
-**Requires [rooted](../rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../box/README.md) outside a stack or a managed object.**
 
 `sgcl::queue<T, Container>` is `std::queue` over a managed container: a FIFO adapter with `front`, `back`, `push`,
 `emplace`, `pop`, `empty`, `size`, `swap` and the comparisons of the container. The container is `sgcl::deque<T>`
@@ -64,21 +67,24 @@ at once, as in `std`.
 | [front](front.md) | access the first element, the oldest |
 | [back](back.md) | access the last element, the newest |
 
-#### Capacity
-
-| Function | Description |
-|---|---|
-| [empty](empty.md) | checks whether the queue is empty |
-| [size](size.md) | the number of elements |
-
 #### Modifiers
 
 | Function | Description |
 |---|---|
 | [push](push.md) | appends an element at the end |
+| [push_range](push_range.md) | pushes the elements of a range (C++23) |
 | [emplace](emplace.md) | constructs an element in place at the end |
 | [pop](pop.md) | removes the first element |
 | [swap](swap.md) | swaps the contents |
+
+#### From mixin::container_adapter
+
+What every adapter writes the same over its container ([mixin::container_adapter](../mixin/container_adapter/README.md)).
+
+| Function | Description |
+|---|---|
+| [empty](../mixin/container_adapter/empty.md) | checks whether the queue is empty |
+| [size](../mixin/container_adapter/size.md) | the number of elements |
 
 ## Non-member functions
 
@@ -94,6 +100,8 @@ template<class Container>
 queue(Container) -> queue<typename Container::value_type, Container>;
 template<class InputIt>
 queue(InputIt, InputIt) -> queue<std::iter_value_t<InputIt>>;
+template<std::ranges::input_range R>
+queue(from_range_t, R&&) -> queue<std::ranges::range_value_t<R>>;
 ```
 
 ## Complexity
@@ -104,8 +112,8 @@ Every member is one call of the container's: `push` and `emplace` its `push_back
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -165,3 +173,4 @@ Output:
 - [concurrent::queue](../../concurrent/queue/README.md): the lock-free queue shared by threads
 - [tracked_ptr](../tracked_ptr/README.md), [make_tracked](../make_tracked.md)
 - [README: Containers](../README.md#containers), [README: The rules](../README.md#the-rules)
+- [family::container_adapter](../family/container_adapter.md), [mixin::container_adapter](../mixin/container_adapter/README.md): the family of the adapters and its provider

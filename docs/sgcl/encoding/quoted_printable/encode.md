@@ -3,17 +3,16 @@
 # sgcl::encoding::quoted_printable::encode
 
 ```cpp
-string encode(const slice<const byte>& data) const;    // (1)
-string encode(const string& text) const;               // (2)
-template<class T>
-string encode(const T& text) const;                    // (3)
+string encode(span<const byte> data) const;    // (1)
+string encode(string_view text) const;         // (2)
 ```
 
 The quoted-printable text of bytes, in lines of at most 76 characters joined by CRLF.
 
 1. The bytes of `data`.
-2. The bytes of a text.
-3. A literal, a character array, a `std::string_view`: as (2).
+2. The bytes of a text, read where they lie. The text is given as a [string_view](../../core/aliases.md), which every
+   text converts to: a string or a piece of one, a `std::string`, a literal, a `char*` or a `const char*` up to its
+   NUL. A text never reaches (1), nor bytes (2).
 
 In the text form a line break of the input, CRLF or LF alone, is a line break of the output, CRLF, and a CR alone
 is `=0D`; in the [binary](binary.md) form CR and LF are `=0D` and `=0A`.
@@ -40,8 +39,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -52,7 +51,7 @@ int main() {
     print("{}\n", qp.encode("two\nlines"));
     println("{}", qp.binary().encode("two\nlines"));
     string long_line = qp.encode(string(100, 'x'));
-    println("{}", long_line.view().find("=\r\n"));
+    println("{}", long_line.as_string_view().find("=\r\n"));
 }
 ```
 

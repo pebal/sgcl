@@ -3,8 +3,8 @@
 # sgcl::crypto::hpke::sender::seal
 
 ```cpp
-vector<byte> seal(const slice<const byte>& plaintext);
-vector<byte> seal(const slice<const byte>& plaintext, const slice<const byte>& aad);
+vector<byte> seal(span<const byte> plaintext);                          // (1)
+vector<byte> seal(span<const byte> plaintext, span<const byte> aad);    // (2)
 ```
 
 The next message sealed (RFC 9180 §5.2): the AEAD's seal under the base nonce XOR the count of messages sealed so far,
@@ -14,7 +14,7 @@ with `aad` authenticated and not sent. The recipient opens it as its message of 
 
 | Parameter | Description |
 |---|---|
-| `plaintext` | the message, bytes or text |
+| `plaintext` | the message, bytes (a text through `as_span()`) |
 | `aad` | data authenticated with it, not sealed: a header, an id; none by default |
 
 ## Return value
@@ -33,17 +33,17 @@ were sealed (MessageLimitReachedError); `std::length_error` for a message past t
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     auto key = crypto::hpke::private_key::generate(crypto::hpke::kem::dhkem_x25519);
-    auto s = crypto::hpke::sender::setup(key.public_key(), {}, "app");
-    auto r = crypto::hpke::recipient::setup(s->enc(), key, {}, "app");
-    auto c = s->seal("hello", "header");
-    println("{} {}", c.size(), string(r->open(c, "header").value()));
+    auto s = crypto::hpke::sender::setup(key.public_key(), {}, string("app").as_span());
+    auto r = crypto::hpke::recipient::setup(s->enc(), key, {}, string("app").as_span());
+    auto c = s->seal(string("hello").as_span(), string("header").as_span());
+    println("{} {}", c.size(), string(r->open(c, string("header").as_span()).value()));
 }
 ```
 

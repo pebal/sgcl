@@ -3,7 +3,7 @@
 # sgcl::expected\<T, E\>
 
 ```cpp
-#include "sgcl/core/expected.h"   // or "sgcl/core.h"
+#include <sgcl/core/expected.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     template<class T, class E>
@@ -54,7 +54,7 @@ taken without one.
 - `value()`, `*`, `->` and the conversion without a value throw a `bad_expected_access<E>` that carries a copy of
   the error; its `what()` is the error's `message()` when it has one. An exception object lives in unmanaged
   memory, where a tracked pointer may not ([The rules](../README.md#the-rules), 1), so the exception holds its copy in
-  a managed object through a [rooted](../rooted/README.md): an error type with a `tracked_ptr` or a `string` in it is thrown
+  a managed object of its own through a [box_ptr](../box_ptr/README.md), shared by the exception's copies: an error type with a `tracked_ptr` or a `string` in it is thrown
   and caught like any other ([bad_expected_access](../bad_expected_access/README.md)).
 - Thread safety is that of `std::expected`: concurrent readers, or one writer, with the program's own
   synchronization ([The rules](../README.md#the-rules), 6).
@@ -141,8 +141,8 @@ Every operation is constant, plus the operation of the value or the error it run
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -194,6 +194,6 @@ eve: no user eve
 
 - [variant](../variant/README.md): the storage
 - [any](../any/README.md), [function](../function/README.md): the other `std` interfaces made safe for tracked pointers
-- [rooted](../rooted/README.md): how the exception keeps the error
+- [box_ptr](../box_ptr/README.md): how the exception keeps the error
 - [tracked_ptr](../tracked_ptr/README.md), [weak_ptr](../weak_ptr/README.md)
 - [Pointer maps](../../../garbage_collector/overview.md#pointer-maps), [README: The rules](../README.md#the-rules)

@@ -3,7 +3,7 @@
 # sgcl::net::imap::criteria::to
 
 ```cpp
-static criteria to(const string& s) noexcept;
+static criteria to(string_view s) noexcept;
 ```
 
 Returns the search key of the messages whose To: holds `s`: IMAP's `TO`. The server matches a substring without regard
@@ -30,8 +30,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/imap.h"
+#include <sgcl/io.h>
+#include <sgcl/net/imap.h>
 
 using namespace sgcl;
 

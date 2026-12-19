@@ -60,8 +60,8 @@ of (2) come from an index sequence of `N`, which a large `N` would instantiate a
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <memory>
 #include <type_traits>
 

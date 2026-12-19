@@ -3,9 +3,9 @@
 # sgcl::crypto::p256::private_key::sign_digest
 
 ```cpp
-vector<byte> sign_digest(const slice<const byte>& digest) const;                     // (1)
-vector<byte> sign_digest(const slice<const byte>& digest, deterministic_t) const;    // (2)
-vector<byte> sign_digest(const slice<const byte>& digest,                            // (3)
+vector<byte> sign_digest(span<const byte> digest) const;                     // (1)
+vector<byte> sign_digest(span<const byte> digest, deterministic_t) const;    // (2)
+vector<byte> sign_digest(span<const byte> digest,                            // (3)
                          deterministic_t, hash_id id) const;
 ```
 
@@ -63,9 +63,9 @@ function returns. Signing a digest of a message someone else chose is safe: the 
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

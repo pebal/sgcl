@@ -5,14 +5,20 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/aliases.h"
-#include "../core/string.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API, SGCL_TYPE_VISIBLE
+
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/string.h>
+#include <sgcl/core/family.h>
 
 #include <cstdint>
 #include <string>
 #include <system_error>
+#include <type_traits>
 
-namespace sgcl::crypto {
+namespace sgcl::inline v1::crypto {
     namespace detail { using namespace sgcl::detail; }
     // What went wrong in data the module was given: a tag that does not
     // match, a key or a signature that cannot be one, an encoding that
@@ -21,7 +27,7 @@ namespace sgcl::crypto {
     // length given by the program, a nonce of the wrong size, more output
     // than an algorithm can give — is not here: it is std::invalid_argument,
     // thrown. The values start at 1: an error_code of 0 is success.
-    enum class errc : uint8_t {
+    enum class SGCL_TYPE_VISIBLE errc : uint8_t {
         authentication = 1,   // an AEAD's tag does not match: the data, the aad, the nonce or the key is not the sender's
         invalid_key,          // a key from data that cannot be one: a point off the curve, a zero shared secret, a wrong size
         invalid_signature,    // a signature that cannot be one: out of range, badly encoded
@@ -29,7 +35,10 @@ namespace sgcl::crypto {
         unsupported,          // an algorithm, a curve or a parameter the module does not do
         verification,         // a signature, a token's claims or a certificate chain that do not verify
         expired,              // a token past its expiry (a JWT's exp)
-        not_yet_valid         // a token before its start (a JWT's nbf, an iat in the future)
+        not_yet_valid,        // a token before its start (a JWT's nbf, an iat in the future)
+        not_found,            // no item of the keyring's service and account
+        unavailable,          // the system's keyring is not there or refused: no Secret Service, a prompt dismissed
+        closed                // a key or key set the program closed (close()): its keys zeroed, nothing done
     };
 
     namespace detail {
@@ -40,26 +49,11 @@ namespace sgcl::crypto {
                 return "crypto";
             }
 
-            std::string message(int c) const noexcept override {
-                switch (static_cast<errc>(c)) {
-                    case errc::authentication: return "message authentication failed";
-                    case errc::invalid_key: return "invalid key";
-                    case errc::invalid_signature: return "invalid signature";
-                    case errc::malformed: return "malformed data";
-                    case errc::unsupported: return "unsupported algorithm or parameter";
-                    case errc::verification: return "verification failed";
-                    case errc::expired: return "expired";
-                    case errc::not_yet_valid: return "not yet valid";
-                }
-                return "unknown crypto error";
-            }
+            SGCL_API std::string message(int c) const noexcept override;
         };
     }
 
-    inline const std::error_category& crypto_category() noexcept {
-        static const detail::CryptoCategory instance;
-        return instance;
-    }
+    SGCL_API const std::error_category& crypto_category() noexcept;
 
     inline error_code make_error_code(errc e) noexcept {
         return error_code(static_cast<int>(e), crypto_category());
@@ -69,7 +63,7 @@ namespace sgcl::crypto {
 template<>
 struct std::is_error_code_enum<sgcl::crypto::errc> : std::true_type {};
 
-namespace sgcl::crypto::x509 {
+namespace sgcl::inline v1::crypto::x509 {
     // Why a certificate chain does not verify (§11 A7 of the design):
     // the reason() of an error whose code is errc::verification, none for
     // every other error. Go's x509 has these as the types and the
@@ -89,7 +83,8 @@ namespace sgcl::crypto::x509 {
         path_length,                    // a CA's path length constraint is exceeded
         not_a_ca,                       // an intermediate without basicConstraints cA
         missing_cert_sign,              // a CA whose keyUsage lacks keyCertSign
-        incompatible_usage,             // no extended key usage asked is allowed by the whole chain
+        incompatible_usage,             // no extended key usage asked is allowed by the whole chain; an OCSP responder
+                                        // without id-kp-OCSPSigning; a CMS signer whose keyUsage does not sign
         unhandled_critical_extension,   // a critical extension the module does not know
         too_many_constraints,           // name constraints that would take too many comparisons
         revoked,                        // a certificate of the chain is revoked (an OCSP response, a CRL)
@@ -97,14 +92,15 @@ namespace sgcl::crypto::x509 {
     };
 }
 
-namespace sgcl::crypto {
+namespace sgcl::inline v1::crypto {
     // The error of the module: the code, the byte of the input where it was
     // found when the input is an encoding (DER, PEM), and what message()
     // says in place of the code's own words when there is more to say. A
     // value: copied, compared, held in an expected. A certificate chain
     // that does not verify is errc::verification with its x509::reason.
-    class error {
+    class SGCL_TYPE_VISIBLE error {
     public:
+        using families = sgcl::families<sgcl::family::error>;
         error() = default;
 
         SGCL_INLINE_HOT explicit error(errc code) noexcept
@@ -147,20 +143,7 @@ namespace sgcl::crypto {
 
         // "message authentication failed", "offset 17: malformed data",
         // "offset 4: DER: length past the end"
-        string message() const noexcept {
-            std::string m;
-            if (_offset != 0) {
-                m = "offset ";
-                m += std::to_string(_offset);
-                m += ": ";
-            }
-            if (!_detail.empty()) {
-                m.append(_detail.data(), _detail.size());
-            } else {
-                m += crypto_category().message(static_cast<int>(_code));
-            }
-            return string(m);
-        }
+        SGCL_API string message() const noexcept;
 
         SGCL_INLINE_HOT friend bool operator==(const error& a, const error& b) noexcept {
             return a._code == b._code && a._reason == b._reason && a._offset == b._offset && a._detail == b._detail;
@@ -173,3 +156,12 @@ namespace sgcl::crypto {
         string _detail;
     };
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::crypto::error) == 24);
+    static_assert(alignof(sgcl::crypto::error) == 8);
+}
+#endif
+// ABI layout end

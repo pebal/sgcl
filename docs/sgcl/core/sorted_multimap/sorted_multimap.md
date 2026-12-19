@@ -13,6 +13,8 @@ sorted_multimap(std::initializer_list<value_type> ilist,                        
 sorted_multimap(const sorted_multimap& other);                                            // (5)
 sorted_multimap(sorted_multimap&& other)                                                  // (6)
     noexcept(std::is_nothrow_move_constructible_v<key_compare>);
+template<std::ranges::input_range R>
+sorted_multimap(from_range_t, R&& r, const key_compare& comp = key_compare());            // (7)
 ```
 
 Constructs a multimap from one of the sources below.
@@ -27,6 +29,12 @@ Constructs a multimap from one of the sources below.
 5. A copy of `other`, with nodes of its own in the same order and `other`'s comparator: the tree copied shape for
    shape, a node per element with its colour and its links, no comparison and no rebalancing.
 6. Takes the tree of `other` over, and its comparator moved; `other` is empty after.
+7. The elements of the range `r`: pairs, or tuples of two (`views::zip(keys, values)`, `views::enumerate(v)`), each
+   made a `value_type` of its two elements, as C++23 makes a pair of a tuple; otherwise as (3), the end of `r` may be
+   a sentinel of another type than its iterator. Its one spelling is C++23's, `sorted_multimap(from_range, r, ...)`:
+   a range given without the tag does not compile. Takes part when a `value_type` is made of the elements of `r`; a
+   sorted_multimap is a range like another here, its elements copied. `r | ranges::to<sorted_multimap>()` builds a
+   sorted_multimap by it.
 
 ## Parameters
 
@@ -34,6 +42,7 @@ Constructs a multimap from one of the sources below.
 |---|---|
 | `comp` | the comparison that orders the keys |
 | `first`, `last` | the range the elements are made from |
+| `r` | the range the elements are made from |
 | `ilist` | the list the elements are made from |
 | `other` | the multimap the elements are copied or taken from |
 
@@ -43,6 +52,7 @@ Constructs a multimap from one of the sources below.
 - (3–4) *n* log *n* comparisons for *n* elements; linear when they come sorted.
 - (5) Linear in `other.size()`, with no comparison.
 - (6) Constant.
+- (7) As (3), over the elements of `r`.
 
 ## Exceptions
 
@@ -63,8 +73,8 @@ the mapped type from a range of pairs or from an initializer list whose pairs ar
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <functional>
 
 using namespace sgcl;
@@ -95,8 +105,8 @@ Output:
 The deduction guides:
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <type_traits>
 
 using namespace sgcl;

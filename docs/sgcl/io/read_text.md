@@ -3,20 +3,21 @@
 # sgcl::io::read_text, async_read_text
 
 ```cpp
-#include "sgcl/io/file.h"   // or "sgcl/io.h"
+#include <sgcl/io/file.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
-    expected<string, error> read_text(const string& path);                                // (1)
+    expected<string, error> read_text(string_view path);                                  // (1)
     async::task<expected<string, error>> async_read_text(const string& path) noexcept;    // (2)
 }
 ```
 
-The whole file at `path` as a [string](../core/string/README.md), in one call: opened, read, closed. The size comes from
-`fstat` and the text is read straight into the string's object of that size, with no vector between; a file that
-shrank since gives what it has, and one that grew is read on to its end. A file whose size is 0 (a FIFO, a file of
-`/proc`) is read to the end its writer makes. Everything is read through the file opened, never by its path again,
-which may name another file by then. The bytes are taken as they are:
-nothing checks that they are UTF-8.
+The whole file at `path` as a [string](../core/string/README.md), in one call: opened, read, closed, the close on
+every way out, a failed `stat` or `read` included, and (1) a read that throws: the file is closed, then the exception
+goes on. The size comes from `fstat` and the text is read straight into the string's object of that size, with no
+vector between; a file that shrank since gives what it has, and one that grew is read on to its end. A file whose
+size is 0 (a FIFO, a file of `/proc`) is read to the end its writer makes. Everything is read through the file
+opened, never by its path again, which may name another file by then. The bytes are taken as they are: nothing checks
+that they are UTF-8.
 
 1. On the calling thread.
 2. The same for a task, on the [blocking pool](../async/spawn_blocking.md): a disk has no readiness to wait for.
@@ -38,15 +39,15 @@ Linear in the size of the file.
 
 ## Exceptions
 
-- (1) `length_error` when the file is longer than a string holds (4 GiB). `std::system_error` when the path names
-  a FIFO or a device, which the file reads on the [reactor](../async/readable.md), the read has to wait, and the
-  thread of the reactor, which its first use starts, cannot be made.
+- (1) `length_error` when the file is longer than a string holds (4 GiB). `std::system_error` when the path names a
+  device, or a FIFO on a system other than macOS, which the file reads on the [reactor](../async/readable.md), the read
+  has to wait, and the thread of the reactor, which its first use starts, cannot be made.
 - (2) None: the task's own exceptions are the task's.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -70,8 +71,8 @@ port = 80
 A task reads a file without holding a worker:
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

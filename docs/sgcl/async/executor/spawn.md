@@ -4,53 +4,44 @@
 
 ```cpp
 template<class T>
-[[nodiscard]] task<T> spawn(task<T> t);    // (1)
-template<class F>
-[[nodiscard]] auto spawn(F f);             // (2)
+[[nodiscard]] task<T> spawn(task<T> t);
 ```
 
 Starts a task on this executor: it is queued here, and runs when the thread that runs the executor comes to it. The
 task stays on the executor: whatever wakes it later, it is resumed on the executor's thread. It inherits the
-[task-locals](../task_local/README.md) of the task that spawns it.
+[task-locals](../task_local/README.md) of the task that spawns it. A task is started once: debug builds assert on a
+task started already.
 
-1. Starts `t`. A task is started once: debug builds assert on a task started already.
-2. The same for a coroutine function with captures, passed without the call:
-   `ex.spawn([x]() -> async::task<int> { ... })`. The closure is moved into a frame of the task's own, so its
-   captures live as long as the task. Takes part only when `F` is called with no arguments and returns a task.
-
-The free form, `async::spawn(f(), ex)`, is the same ([spawn](../spawn.md)).
+The `spawn` of a coroutine function with captures, passed without the call,
+`ex.spawn([x]() -> async::task<int> { ... })`, is [mixin::task_queue](../mixin/task_queue/README.md)'s
+([spawn](../mixin/task_queue/spawn.md)), built over this one; the two are one overload set on the executor. The free
+form, `async::spawn(f(), ex)`, is the same ([spawn](../spawn.md)).
 
 ## Parameters
 
 | Parameter | Description |
 |---|---|
 | `t` | the task to start; not started before |
-| `f` | the coroutine function whose task to start |
 
 ## Return value
 
-The task, started: `co_await` it or `wait()` for its result. `[[nodiscard]]`: a task object dropped is a task
-nobody waits for, which runs to its end all the same; [go](go.md) says that on purpose.
+The task, started: `co_await` it or run the executor until it is done ([run_until](run_until.md)) for its result.
+`[[nodiscard]]`: a task object dropped is a task nobody waits for, which runs to its end all the same;
+[go](../mixin/task_queue/go.md) says that on purpose.
 
 ## Complexity
 
-Constant: a push on the executor's queue, with no allocation; (2) the frame of the task that holds the closure.
+Constant: a push on the executor's queue, with no allocation.
 
 ## Exceptions
 
-- (1) None.
-- (2) What the move of `F` throws.
-
-## Notes
-
-The task of (2) is a task of the library's that holds the closure and awaits the function's task; the function's
-task starts when that task first runs, so on an executor it runs one turn later than a task passed to (1).
+None.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -61,10 +52,7 @@ async::task<int> twice(int x) {
 int main() {
     async::executor ex;
     auto a = ex.spawn(twice(10));
-    int base = 5;
-    auto b = ex.spawn([base]() -> async::task<int> {  // the closure kept with the task
-        co_return base + 1;
-    });
+    auto b = ex.spawn(twice(3));
     ex.run_until(a);
     ex.run_until(b);
     println("{} {}", a.result(), b.result());
@@ -79,7 +67,8 @@ Output:
 
 ## See also
 
-- [go](go.md): a task started and let go of
+- [go](../mixin/task_queue/go.md): a task started and let go of
+- [spawn](../mixin/task_queue/spawn.md): the task of a coroutine function with captures
 - [spawn](../spawn.md): the same on the pool of workers, and `spawn(t, ex)`
 - [strand::spawn](../strand/spawn.md): a task started on a strand
 - [sgcl::async::executor](README.md)

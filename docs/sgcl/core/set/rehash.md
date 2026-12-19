@@ -3,16 +3,17 @@
 # sgcl::set\<Key, Hash, KeyEqual\>::rehash
 
 ```cpp
-void rehash(size_type count) noexcept;
+void rehash(size_type count);
 ```
 
 Sets the number of buckets to the smallest power of two that is not below `count` and not below
 `size() / max_load_factor()`, and relinks the nodes into the new bucket array. The table may shrink as well as
 grow. When that number is 0 (an empty set, `count` 0) or the bucket count already, nothing happens.
 
-A `count` whose buckets the managed heap cannot give, up to `SIZE_MAX`, ends the program as any refused managed
-allocation does ([collector](../collector/README.md#the-memory-limit)): a count past the largest array an address space
-holds is taken as that array, refused in the same way.
+A `count` above [max_bucket_count()](max_bucket_count.md), 2^59, throws `length_error`, checked on entry with the
+set unchanged, as a `vector`'s `reserve` past `max_size()` does. Within the limit, up to `max_bucket_count()`
+itself, buckets the managed heap cannot give end the program as any refused managed allocation does
+([collector](../collector/README.md#the-memory-limit)).
 
 ## Parameters
 
@@ -30,7 +31,7 @@ Linear in `size()` and the new bucket count.
 
 ## Exceptions
 
-None.
+`length_error` when `count > max_bucket_count()`; the set is unchanged.
 
 ## Notes
 
@@ -40,8 +41,8 @@ invalidates no iterator, only the local ones. The old bucket array is left to th
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

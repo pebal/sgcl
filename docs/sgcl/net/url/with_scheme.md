@@ -3,7 +3,7 @@
 # sgcl::net::url::with_scheme
 
 ```cpp
-expected<url, io::error> with_scheme(const string& scheme) const noexcept;
+expected<url, io::error> with_scheme(string_view scheme) const noexcept;
 ```
 
 The URL with the scheme given, by the standard's protocol setter: the scheme is lowercased, and the default port of
@@ -38,8 +38,8 @@ Go has no setters: a field of `url.URL` is set to anything, a URL or not. Here a
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

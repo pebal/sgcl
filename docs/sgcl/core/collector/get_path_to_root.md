@@ -8,8 +8,8 @@ static std::tuple<pause_guard, std::vector<referrer>> get_path_to_root(const voi
 
 A chain from the object `p` points into up to a root, as [referrer](../collector-referrer.md)s: `[0]` holds the
 object, `[1]` holds that holder, and so on to a root: an object a `unique_ptr` owns (`unique`: `holder` is the
-object itself), a block of cells of [root_ptr](../root_ptr/README.md)s in unmanaged memory (`cell`: the block, `offset` the
-cell; the block itself follows as a `unique` link, a root by its state), a word on a stack.
+object itself), a block of cells of [root_ptr](../root_ptr/README.md)s, wherever they lie: in unmanaged memory, or in a field
+of an object that keeps itself alive (`cell`: the block, `offset` the cell; the block itself follows as a `unique` link, a root by its state), a word on a stack.
 
 The search goes from the roots down, breadth first: the roots by state first, then the other threads' stacks, and
 the calling thread's frames above the call only when nothing else reaches the object. The caller holds the pointer
@@ -47,8 +47,8 @@ One guard at a time: a call made while a guard lives waits for a cycle the pause
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

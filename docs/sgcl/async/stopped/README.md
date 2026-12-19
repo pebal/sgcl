@@ -3,10 +3,13 @@
 # sgcl::async::stopped
 
 ```cpp
-#include "sgcl/async/timeout.h"   // or "sgcl/async.h"
+#include <sgcl/async/timeout.h>   // or <sgcl/async.h>
 
 namespace sgcl::async {
-    class stopped;
+    class stopped {
+    public:
+        using families = sgcl::families<sgcl::family::error>;
+    };
 }
 ```
 
@@ -16,6 +19,12 @@ source ([stop_after](../stop_source/stop_after.md), [stop_at](../stop_source/sto
 library cannot tell which, where Go tells `context.DeadlineExceeded` from `context.Canceled`. A value, not an
 exception, as every failure of the library is an [expected](../../core/expected/README.md); it carries nothing but its kind:
 `message()` says what it is, and every `stopped` equals every other.
+
+## Rules
+
+- Declares [family::error](../../core/family/error.md), the family of the library's errors: a function over any of them,
+  `const req::declares<family::error> auto&`, takes it, and the text they share is the error's own
+  [message](message.md).
 
 ## Member functions
 
@@ -33,8 +42,8 @@ exception, as every failure of the library is an [expected](../../core/expected/
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;
@@ -68,3 +77,4 @@ true
 - [timed_out](../timed_out/README.md): the error of a race lost to the time
 - [with_deadline](../with_deadline.md): the race that gives it
 - [stop_source](../stop_source/README.md): the stop
+- [family::error](../../core/family/error.md): the family of the library's errors, taken by `const req::declares<family::error> auto&`

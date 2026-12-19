@@ -3,23 +3,26 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-// The handshake messages of TLS 1.3 (sgcl/net/tls/detail/messages.h) on any
+// The handshake messages of TLS 1.3 (src/net/tls/detail/messages.h) on any
 // bytes, without an oracle. The input is one handshake message, header and
 // all. What must hold:
 //   - no read goes past the input (ASan) and nothing crashes;
 //   - a message that reads is written back byte for byte (a reader refuses
-//     what a writer would change: a legacy_version, compression methods, a
-//     length), and so is every extension of it whose typed reader takes its
-//     body (server_name up to the name types it passes over);
+//     what a writer would change: a length; a ClientHello's legacy_version
+//     and compression methods are read as they are, its extensions possibly
+//     absent, and written back so), and so is every extension of it whose
+//     typed reader takes its body (server_name up to the name types it
+//     passes over);
 //   - so is a TLS 1.2 message that reads as one (ServerKeyExchange,
-//     ServerHelloDone, and the 1.2 forms of Certificate, CertificateRequest
-//     and NewSessionTicket), and a ServerHello without extensions;
+//     ServerHelloDone, ClientKeyExchange, CertificateStatus, and the 1.2
+//     forms of Certificate, CertificateRequest and NewSessionTicket), and a
+//     ServerHello without extensions;
 //   - validate_extensions takes any message that reads, with any offer;
 //   - an alert record of the first bytes reads or is refused.
 // Seeds: the messages of RFC 8448 (seeds/tls_messages). Built with
 // libFuzzer (tests/fuzz/run.sh tests/net/fuzz/tls_messages_fuzz.cpp) or
 // replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "tests/net/tls_roundtrip.h"
+#include <tests/net/tls_roundtrip.h>
 
 #include <cstdint>
 #include <string>

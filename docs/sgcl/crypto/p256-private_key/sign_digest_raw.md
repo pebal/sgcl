@@ -3,10 +3,10 @@
 # sgcl::crypto::p256::private_key::sign_digest_raw
 
 ```cpp
-array<byte, signature_size> sign_digest_raw(const slice<const byte>& digest) const;    // (1)
-array<byte, signature_size> sign_digest_raw(const slice<const byte>& digest,           // (2)
+array<byte, signature_size> sign_digest_raw(span<const byte> digest) const;        // (1)
+array<byte, signature_size> sign_digest_raw(span<const byte> digest,               // (2)
                                             deterministic_t) const;
-array<byte, signature_size> sign_digest_raw(const slice<const byte>& digest,           // (3)
+array<byte, signature_size> sign_digest_raw(span<const byte> digest,               // (3)
                                             deterministic_t, hash_id id) const;
 ```
 
@@ -45,9 +45,9 @@ Constant: one multiplication of the base point and an inverse.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -57,13 +57,13 @@ int main() {
         "c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721"));
 
     auto rs = key->sign_digest_raw(crypto::sha256::of("sample"), crypto::deterministic);
-    println("r {}", encoding::hex::encode(rs.as_slice(0, 32)));
-    println("s {}", encoding::hex::encode(rs.as_slice(32, 32)));
+    println("r {}", encoding::hex::encode(rs.as_span().subspan(0, 32)));
+    println("s {}", encoding::hex::encode(rs.as_span().subspan(32, 32)));
 
     // a SHA-512 digest is longer than the order: its leftmost 256 bits are signed
     rs = key->sign_digest_raw(crypto::sha512::of("sample"), crypto::deterministic);
-    println("r {}", encoding::hex::encode(rs.as_slice(0, 32)));
-    println("s {}", encoding::hex::encode(rs.as_slice(32, 32)));
+    println("r {}", encoding::hex::encode(rs.as_span().subspan(0, 32)));
+    println("s {}", encoding::hex::encode(rs.as_span().subspan(32, 32)));
 }
 ```
 

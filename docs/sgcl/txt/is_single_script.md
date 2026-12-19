@@ -3,10 +3,10 @@
 # sgcl::txt::is_single_script
 
 ```cpp
-#include "sgcl/txt/identifier.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/identifier.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
-    bool is_single_script(const string& text) noexcept;
+    bool is_single_script(string_view text) noexcept;
 }
 ```
 
@@ -14,7 +14,10 @@ Checks whether the text is written in one script, `Common` and `Inherited` aside
 marks belong to every script and so do not make a second one. This is the question
 [UTS #39](https://www.unicode.org/reports/tr39/) §5.1 asks, and it is the one that catches a name half in Latin and
 half in Cyrillic, which is how nearly every attack on a name is built. A text of no script at all, an empty one or
-one of digits, is single script.
+one of digits, is single script. The scripts resolve through the augmented sets of §5.1, as the specification
+counts them: Han stands for Japanese, Korean and Chinese with Bopomofo as well, Hiragana and Katakana for Japanese,
+Hangul for Korean, Bopomofo for Chinese with Bopomofo, so a Japanese text of Han, Hiragana and Katakana is one
+script, and so are Korean with Han and Chinese with Bopomofo.
 
 ## Parameters
 
@@ -24,7 +27,7 @@ one of digits, is single script.
 
 ## Return value
 
-`true` when the text has code points of one script at most.
+`true` when the code points of the text resolve to one script at most.
 
 ## Complexity
 
@@ -48,13 +51,14 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 
 int main() {
-    for (auto s : {"paypal", "раypal", "расчёт", "ラーメン", "abc123", "変数abc"}) {
+    for (auto s : {"paypal", "раypal", "расчёт", "ラーメン", "abc123", "変数abc",
+                   "日本語のテキスト"}) {
         println("{}: {}", s, txt::is_single_script(s));
     }
 }
@@ -69,6 +73,7 @@ paypal: true
 ラーメン: true
 abc123: true
 変数abc: false
+日本語のテキスト: true
 ```
 
 ## See also

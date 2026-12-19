@@ -3,10 +3,13 @@
 # sgcl::codec::png
 
 ```cpp
-#include "sgcl/codec/png.h"   // or "sgcl/codec.h"
+#include <sgcl/codec/png.h>   // or <sgcl/codec.h>
 
 namespace sgcl::codec {
-    class png;
+    class png {
+    public:
+        using families = sgcl::families<family::image_format>;
+    };
 }
 ```
 
@@ -14,7 +17,8 @@ namespace sgcl::codec {
 interlacing and tRNS transparency, with the CRC-32 of every chunk and the Adler-32 of the image data checked.
 [decode](decode.md) gives the image of a file, in the file's own pixel format unless asked for another;
 [encode](encode.md) writes any [image](../image/README.md) as the PNG type that holds its format, its rows filtered as
-libpng filters them, at the DEFLATE level of its [options](../png-options.md). Every member is static.
+libpng filters them, at the DEFLATE level of its [options](../png-options.md), or with a palette; [frames](frames.md)
+gives the frames of an APNG, and `encode` writes an animation as one. Every member is static.
 [codec::decode](../decode.md) reads a PNG too, told by its signature.
 
 The pixels decoded are libpng's and Go's, pixel for pixel. As in Go's `image/png`, gamma and color are not managed:
@@ -32,7 +36,9 @@ with the image, and an image written takes its own with it.
 - **Metadata.** eXIf and iCCP are read into the image's [exif](../image/exif.md) and [icc](../image/icc.md) as bytes (an
   ICC profile that does not decompress is dropped, as libpng drops it), the [orientation](../image/orientation.md)
   taken from the EXIF; `encode` writes an image's own as eXIf and iCCP. Text, time, background and sBIT are not
-  read, and of an APNG only the default image is.
+  read; `decode` of an APNG gives its default image, `frames` its frames.
+- **A palette** is written when [options](../png-options.md)`::colors` asks for one: an image's own colors, every
+  alpha with them, when they fit, quantized as GIF's are when not.
 - **Errors are values**: an [expected](../../core/expected/README.md) with an [error](../error/README.md), whose code is an
   [errc](../errc.md). A program that takes the image directly, `codec::image picture = codec::png::decode(file);`,
   gets a [bad_expected_access](../../core/bad_expected_access/README.md) thrown on an error.
@@ -41,21 +47,22 @@ with the image, and an image written takes its own with it.
 
 | Type | Definition |
 |---|---|
-| [options](../png-options.md) | the encoder's settings: the DEFLATE level |
+| [options](../png-options.md) | the encoder's settings: the DEFLATE level, the palette, an animation's plays |
 
 ## Member functions
 
 | Function | Description |
 |---|---|
 | [decode](decode.md) | the image of a PNG file, from its bytes or from a stream (static) |
-| [encode](encode.md) | a PNG of an image, as bytes or into a stream (static) |
+| [encode](encode.md) | a PNG of an image, or an APNG of an animation, as bytes or into a stream (static) |
+| [frames](frames.md) | the frames of an APNG, read one by one; a still PNG as one frame (static) |
 
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -81,7 +88,7 @@ int main() {
 Output:
 
 ```text
-131 bytes; 64x32
+130 bytes; 64x32
 the same pixels: true
 ```
 
@@ -90,4 +97,5 @@ the same pixels: true
 - [jpeg](../jpeg/README.md): the lossy format for photographs
 - [decode](../decode.md), [save](../save.md): any format, told by the signature or by the extension
 - [compress::zlib](../../compress/zlib/README.md): the stream PNG's image data is written and read through
+- [family::image_format](../family/image_format.md): the family it declares
 - [image](../image/README.md), [error](../error/README.md)

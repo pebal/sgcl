@@ -3,7 +3,7 @@
 # sgcl::crypto::x509::extension
 
 ```cpp
-#include "sgcl/crypto/x509.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/x509.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::x509 {
     struct extension {
@@ -14,7 +14,7 @@ namespace sgcl::crypto::x509 {
 }
 ```
 
-**Requires [rooted](../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::crypto::x509::extension` is an extension as it is in the certificate: its OID, whether it is critical, and the
 bytes of its extnValue, Go's `pkix.Extension`. The extensions the module reads are also in fields of the
@@ -31,9 +31,9 @@ bytes of its extnValue, Go's `pkix.Extension`. The extensions the module reads a
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

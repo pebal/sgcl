@@ -8,8 +8,8 @@ friend constexpr auto operator<=>(const list& a, const list& b);    // (2)
 ```
 
 Compare two lists by their elements, as `std::list`'s operators do. Both are hidden friends of
-[mixin::equatable](../mixin/equatable/README.md) and [mixin::comparable](../mixin/comparable/README.md), found through the
-list's type.
+[mixin::comparable](../mixin/comparable/README.md), templates of the list's own type found through it; a class derived
+from `list` compares through neither.
 
 1. `true` when `a` and `b` have equal elements in the same order. The two lists are walked together, up to the
    first difference or the end of either. Takes part only when `T` is [req::equatable](../req/equatable.md).
@@ -28,7 +28,9 @@ list's type.
 
 - (1) `true` when the lists are equal, `false` otherwise.
 - (2) The order of the first pair of elements that differ, or of the sizes when one list is a prefix of the
-  other: `std::strong_ordering` for a `list<int>`, `std::partial_ordering` for a `list<double>`.
+  other: `std::strong_ordering` for a `list<int>`, `std::partial_ordering` for a `list<double>`, `std::weak_ordering`
+  for a `T` with `<` alone, `std::strong_ordering` for a `list<char>`, two `char`s compared as `unsigned char` on
+  every platform ([the table](../mixin/comparable/README.md#rules)).
 
 ## Complexity
 
@@ -42,8 +44,8 @@ What the comparison of the elements throws.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -71,5 +73,5 @@ true false
 
 ## See also
 
-- [mixin::equatable](../mixin/equatable/README.md), [mixin::comparable](../mixin/comparable/README.md)
+- [mixin::comparable](../mixin/comparable/README.md)
 - [sgcl::list\<T\>](README.md)

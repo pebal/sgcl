@@ -3,8 +3,8 @@
 # sgcl::crypto::p256::public_key::verify_digest_raw
 
 ```cpp
-[[nodiscard]] bool verify_digest_raw(const slice<const byte>& digest,
-                                     const slice<const byte>& signature) const noexcept;
+[[nodiscard]] bool verify_digest_raw(span<const byte> digest,
+                                     span<const byte> signature) const noexcept;
 ```
 
 Checks that `signature`, the fixed-size r ‖ s of IEEE P1363 (what
@@ -42,9 +42,9 @@ is false here.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

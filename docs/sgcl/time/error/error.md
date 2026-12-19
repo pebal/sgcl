@@ -7,7 +7,9 @@ explicit error(const string& message, size_t offset = 0) noexcept;
 ```
 
 An error of the sentence `message` and the byte `offset`. The library makes the errors of its readings; a program
-makes one for a reading of its own that reports as the module does, in the same `expected`.
+makes one for a reading of its own that reports as the module does, in the same `expected`. The sentence is escaped
+here, once, as [message](message.md) gives it: what a terminal or a log would act on and bytes that are not UTF-8
+are written as `\xHH`, valid UTF-8 kept; a sentence with nothing to escape is kept as the same string.
 
 ## Parameters
 
@@ -18,7 +20,8 @@ makes one for a reading of its own that reports as the module does, in the same 
 
 ## Complexity
 
-Constant: the sentence is shared, not copied.
+Linear in the length of the sentence, read once for what needs escaping: shared, not copied, when nothing does;
+made again, escaped, otherwise.
 
 ## Exceptions
 
@@ -27,8 +30,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/time.h"
+#include <sgcl/io.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 

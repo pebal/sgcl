@@ -29,9 +29,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 using namespace sgcl;
 
@@ -51,5 +51,5 @@ Output:
 
 ## See also
 
-- [as_int](as_int.md)
+- [as_int](../mixin/document_ops/as_int.md): an integer within `int64_t`
 - [sgcl::encoding::cbor](README.md)

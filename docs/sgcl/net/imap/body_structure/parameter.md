@@ -3,7 +3,7 @@
 # sgcl::net::imap::body_structure::parameter
 
 ```cpp
-string parameter(const string& name) const noexcept;
+string parameter(string_view name) const noexcept;
 ```
 
 Returns the value of a parameter of the part's Content-Type, its name in any case: `charset` of a text part,
@@ -30,8 +30,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/imap.h"
+#include <sgcl/io.h>
+#include <sgcl/net/imap.h>
 
 using namespace sgcl;
 

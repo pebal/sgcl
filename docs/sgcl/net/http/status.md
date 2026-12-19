@@ -3,7 +3,7 @@
 # sgcl::net::http::status
 
 ```cpp
-#include "sgcl/net/http/status.h"   // or "sgcl/net/http.h"
+#include <sgcl/net/http/status.h>   // or <sgcl/net/http.h>
 
 namespace sgcl::net::http::status {
     inline constexpr int continue_ = 100;
@@ -92,8 +92,8 @@ case. `continue_` carries an underscore, since `continue` is a keyword; `payload
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 

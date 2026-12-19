@@ -5,11 +5,25 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "detail/cell_allocator.h"
-#include "tracked_ptr.h"
-#include "unique_ptr.h"
+#include <sgcl/core/detail/cell_allocator.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/pointer.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/detail/thread.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/core/unique_ptr.h>
 
-namespace sgcl {
+#include <cassert>
+#include <compare>
+#include <cstddef>
+#include <iosfwd>       // operator<< (std::ostream)
+#include <memory>       // IWYU pragma: keep (std::hash: <memory> declares it)
+#include <type_traits>
+#include <typeinfo>
+#include <utility>
+// IWYU pragma: no_include <functional> (std::hash comes with <memory>: <functional> is 4000 lines more)
+
+namespace sgcl::inline v1 {
     // A root that lives anywhere: a pointer to a managed object held from
     // unmanaged memory (a global, a std container, a handle table, a
     // lambda on the heap, the frame of a plain coroutine), the object
@@ -266,3 +280,12 @@ namespace std {
         }
     };
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::root_ptr<int>) == 8);
+    static_assert(alignof(sgcl::root_ptr<int>) == 8);
+}
+#endif
+// ABI layout end

@@ -3,7 +3,7 @@
 # sgcl::net::dns_sd::browser::close
 
 ```cpp
-void close() const noexcept;
+void close() const;
 ```
 
 Ends the browse: its questions are no longer asked, the events not taken are dropped, and a [next](next.md) waiting or
@@ -24,13 +24,13 @@ Linear in the browses of the engine.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

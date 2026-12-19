@@ -3,12 +3,12 @@
 # sgcl::txt::fold_searcher::count
 
 ```cpp
-size_t count(const string& text) const noexcept;
+size_t count(string_view text) const noexcept;
 ```
 
 Counts the occurrences of the prepared pattern in the text that do not overlap, left to right: the next is looked
 for past the end of the last, as [searcher::count](../searcher/count.md) counts them. The text is mapped once for
-the whole count. An empty pattern counts none.
+the whole count. An empty pattern counts none. The text is any text, as [find](find.md) takes it.
 
 ## Parameters
 
@@ -22,8 +22,8 @@ The number of occurrences that do not overlap.
 
 ## Complexity
 
-Linear in the length of the text for the mapping; the scan is linear in the text on ordinary text and the text
-times the pattern at worst.
+Linear in the length of the text for the mapping; the scan is linear in the text and the pattern, as
+[fold_searcher](README.md) says.
 
 ## Exceptions
 
@@ -32,8 +32,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

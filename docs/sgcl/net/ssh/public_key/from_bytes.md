@@ -3,7 +3,7 @@
 # sgcl::net::ssh::public_key::from_bytes
 
 ```cpp
-static expected<public_key, io::error> from_bytes(const slice<const byte>& blob) noexcept;
+static expected<public_key, io::error> from_bytes(span<const byte> blob) noexcept;
 ```
 
 A key from its blob, the wire form of RFC 4253 §6.6 (or a certificate's of PROTOCOL.certkeys): what [bytes](bytes.md) gives and an agent lists. No comment.
@@ -12,7 +12,7 @@ A key from its blob, the wire form of RFC 4253 §6.6 (or a certificate's of PROT
 
 | Parameter | Description |
 |---|---|
-| `blob` | the key's wire form |
+| `blob` | the key's wire form, any contiguous memory, read during the call |
 
 ## Return value
 
@@ -29,8 +29,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/ssh.h"
+#include <sgcl/io.h>
+#include <sgcl/net/ssh.h>
 
 using namespace sgcl;
 

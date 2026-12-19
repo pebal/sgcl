@@ -3,7 +3,7 @@
 # sgcl::crypto::x509::revoked_certificate
 
 ```cpp
-#include "sgcl/crypto/x509_revocation.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/x509_revocation.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::x509 {
     struct revoked_certificate {
@@ -15,7 +15,7 @@ namespace sgcl::crypto::x509 {
 }
 ```
 
-**Requires [rooted](../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::crypto::x509::revoked_certificate` is one entry of a [CRL](x509-revocation_list/README.md): a certificate its
 issuer revoked, Go's `x509.RevocationListEntry`. A value made of the list's bytes when
@@ -34,9 +34,9 @@ keeps the entries themselves only as an index into its bytes.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
-#include "sgcl/time.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 

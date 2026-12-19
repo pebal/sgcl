@@ -4,11 +4,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
 // The rule for platform headers: sgcl never includes a system framework's
-// headers; sgcl/codec/detail/apple_imageio.h declares what codec::heif calls
+// headers; src/codec/detail/apple_imageio.h declares what codec::heif calls
 // under names of its own, bound by asm labels to the system's symbols. This
 // file includes the SDK's headers (a test may) and holds the declarations
 // against them: the layouts copied (sizes and offsets), every function and
 // constant the same symbol, every value of an enumeration the same.
+// Checked against the macOS 26.5 SDK (Xcode's MacOSX.sdk).
 #if defined(__APPLE__)
 
 #include <gtest/gtest.h>
@@ -18,7 +19,7 @@
 #include <CoreGraphics/CoreGraphics.h>
 #include <ImageIO/ImageIO.h>
 
-#include "sgcl/codec/detail/apple_imageio.h"
+#include <src/codec/detail/apple_imageio.h>
 
 #include <cstddef>
 #include <dlfcn.h>
@@ -116,6 +117,7 @@ TEST(CodecHeifPlatform_Tests, TheDeclarationsAreTheSdks) {
     EXPECT_TRUE(same(&apple::source_status_at, &CGImageSourceGetStatusAtIndex, "CGImageSourceGetStatusAtIndex")) << "CGImageSourceGetStatusAtIndex";
     EXPECT_TRUE(same(&apple::source_copy_properties_at, &CGImageSourceCopyPropertiesAtIndex, "CGImageSourceCopyPropertiesAtIndex")) << "CGImageSourceCopyPropertiesAtIndex";
     EXPECT_TRUE(same(&apple::source_create_image_at, &CGImageSourceCreateImageAtIndex, "CGImageSourceCreateImageAtIndex")) << "CGImageSourceCreateImageAtIndex";
+    EXPECT_TRUE(same(&apple::source_create_thumbnail_at, &CGImageSourceCreateThumbnailAtIndex, "CGImageSourceCreateThumbnailAtIndex")) << "CGImageSourceCreateThumbnailAtIndex";
     EXPECT_TRUE(same(&apple::destination_create_with_data, &CGImageDestinationCreateWithData, "CGImageDestinationCreateWithData")) << "CGImageDestinationCreateWithData";
     EXPECT_TRUE(same(&apple::destination_create_with_consumer, &CGImageDestinationCreateWithDataConsumer, "CGImageDestinationCreateWithDataConsumer")) << "CGImageDestinationCreateWithDataConsumer";
     EXPECT_TRUE(same(&apple::destination_add_image, &CGImageDestinationAddImage, "CGImageDestinationAddImage")) << "CGImageDestinationAddImage";
@@ -142,6 +144,8 @@ TEST(CodecHeifPlatform_Tests, TheDeclarationsAreTheSdks) {
     EXPECT_EQ(static_cast<const void*>(apple::dictionary_key_callbacks), static_cast<const void*>(&kCFTypeDictionaryKeyCallBacks));
     EXPECT_EQ(static_cast<const void*>(apple::dictionary_value_callbacks), static_cast<const void*>(&kCFTypeDictionaryValueCallBacks));
     EXPECT_EQ(apple::source_should_cache, reinterpret_cast<const void*>(kCGImageSourceShouldCache));
+    EXPECT_EQ(apple::thumbnail_if_absent, reinterpret_cast<const void*>(kCGImageSourceCreateThumbnailFromImageIfAbsent));
+    EXPECT_EQ(apple::thumbnail_always, reinterpret_cast<const void*>(kCGImageSourceCreateThumbnailFromImageAlways));
     EXPECT_EQ(apple::property_pixel_width, reinterpret_cast<const void*>(kCGImagePropertyPixelWidth));
     EXPECT_EQ(apple::property_pixel_height, reinterpret_cast<const void*>(kCGImagePropertyPixelHeight));
     EXPECT_EQ(apple::property_orientation, reinterpret_cast<const void*>(kCGImagePropertyOrientation));

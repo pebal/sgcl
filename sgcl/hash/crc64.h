@@ -5,10 +5,16 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "detail/bytes.h"
-#include "detail/crc.h"
-#include "detail/crc_paths.h"
-#include "mixin/hasher.h"
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/array.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/family.h>
+#include <sgcl/hash/detail/bytes.h>
+#include <sgcl/hash/detail/crc.h>
+#include <sgcl/hash/detail/crc_paths.h>
+#include <sgcl/hash/family.h>
+#include <sgcl/hash/mixin/hasher.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -24,9 +30,10 @@
 // Everything else is as the 32-bit CRCs have it: the register and nothing
 // more, value() without ending anything, resume(v) that goes on from a
 // saved CRC, combine().
-namespace sgcl::hash {
+namespace sgcl::inline v1::hash {
     class crc64 : public mixin::hasher<crc64> {
     public:
+        using families = sgcl::families<hash::family::hasher>;
         using hasher::update;
 
         static constexpr size_t digest_size = 8;
@@ -42,7 +49,7 @@ namespace sgcl::hash {
             return h;
         }
 
-        SGCL_INLINE_HOT void update(const slice<const byte>& data) noexcept {
+        SGCL_INLINE_HOT void update(span<const byte> data) noexcept {
             _register = detail::crc_update<uint64_t, Polynomial>(_register, detail::bytes(data.data()), data.size());
         }
 
@@ -74,6 +81,7 @@ namespace sgcl::hash {
 
     class crc64_iso : public mixin::hasher<crc64_iso> {
     public:
+        using families = sgcl::families<hash::family::hasher>;
         using hasher::update;
 
         static constexpr size_t digest_size = 8;
@@ -87,7 +95,7 @@ namespace sgcl::hash {
             return h;
         }
 
-        SGCL_INLINE_HOT void update(const slice<const byte>& data) noexcept {
+        SGCL_INLINE_HOT void update(span<const byte> data) noexcept {
             _register = detail::crc_update<uint64_t, Polynomial>(_register, detail::bytes(data.data()), data.size());
         }
 
@@ -113,3 +121,14 @@ namespace sgcl::hash {
         uint64_t _register = ~uint64_t(0);
     };
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::hash::crc64) == 8);
+    static_assert(alignof(sgcl::hash::crc64) == 8);
+    static_assert(sizeof(sgcl::hash::crc64_iso) == 8);
+    static_assert(alignof(sgcl::hash::crc64_iso) == 8);
+}
+#endif
+// ABI layout end

@@ -8,10 +8,14 @@
 // states beside each line; the rest checks the interface — the form as a
 // tag, the text that is already in the form coming back as itself, and
 // the comparisons that do not care how a text was written.
-#include "tests/types.h"
-#include "tests/txt/normalization_tests.h"
+#include <tests/common/linearity.h>
+#include <tests/types.h>
+#include <tests/txt/normalization_tests.h>
 
+#include <algorithm>
+#include <random>
 #include <string>
+#include <vector>
 
 namespace {
     // A call to a deleted function in a requires-expression outside a
@@ -253,7 +257,7 @@ TEST(Normalize_Tests, AnInvalidByteIsOneRuleWhateverStandsBesideIt) {
                             : form == 2 ? txt::is_normalized(text, txt::nfkc)
                             : txt::is_normalized(text, txt::nfkd);
                 EXPECT_FALSE(normal) << raw << " form " << form;
-                EXPECT_TRUE(utf8::valid(norm.view())) << raw << " form " << form;
+                EXPECT_TRUE(utf8::valid(norm.as_string_view())) << raw << " form " << form;
                 EXPECT_TRUE(norm.contains(replacement)) << raw << " form " << form;
                 EXPECT_FALSE(norm == text) << raw << " form " << form;
             }
@@ -371,4 +375,85 @@ TEST(Normalize_Tests, TheEdges) {
     EXPECT_EQ(self, string("é"));
     EXPECT_TRUE(txt::equal_normalized(self, self));
     EXPECT_EQ(txt::compare_normalized(self, self), 0);
+}
+
+//------------------------------------------------------------------------------
+// The audit of 2026-10-09, txt-unicode 1: the marks of a combining sequence
+// were ordered by an insertion sort over a run of any length, k²/2 moves
+// for k marks out of order — "a", 50 000 U+0301 and 50 000 U+0316 were
+// 2.5·10⁹ of them. A run past 32 marks is ordered by a counting sort now.
+//------------------------------------------------------------------------------
+namespace {
+    std::string points_utf8(const std::vector<char32_t>& points) {
+        std::string out;
+        char buf[utf8::max_width];
+        for (char32_t c : points) {
+            out.append(buf, utf8::encode(c, buf));
+        }
+        return out;
+    }
+
+    // "a", n acutes (class 230), n grave accents below (class 220): every one
+    // of the second half has to pass every one of the first
+    string marks_out_of_order(size_t n) {
+        std::vector<char32_t> points{U'a'};
+        points.insert(points.end(), n, char32_t(0x0301));
+        points.insert(points.end(), n, char32_t(0x0316));
+        std::string text = points_utf8(points);
+        return string(text.data(), text.size());
+    }
+}
+
+TEST(Normalize_Tests, ALongRunOfMarksIsOrderedInLinearTime) {
+    EXPECT_LINEAR([](size_t n) { return marks_out_of_order(n); },
+                  [](const string& s) { return txt::normalize(s, txt::nfd); });
+    EXPECT_LINEAR([](size_t n) { return marks_out_of_order(n); },
+                  [](const string& s) { return txt::normalize(s, txt::nfc); });
+    // is_normalized refuses such a text at its first mark out of order,
+    // before any ordering, so the compatible forms are timed by normalize
+    EXPECT_LINEAR([](size_t n) { return marks_out_of_order(n); },
+                  [](const string& s) { return txt::normalize(s, txt::nfkc); });
+    // and the order is the stable one by class: the 220s first
+    std::vector<char32_t> want{U'a'};
+    want.insert(want.end(), 1000, char32_t(0x0316));
+    want.insert(want.end(), 1000, char32_t(0x0301));
+    EXPECT_EQ(std::string(txt::normalize(marks_out_of_order(1000), txt::nfd).as_string_view()), points_utf8(want));
+}
+
+// Both roads, the insertion of a short run and the counting sort of a long
+// one, against a stable sort by class, at the lengths around the bound and
+// well past it, with the run anywhere in the text and several runs in one
+TEST(Normalize_Tests, LongAndShortRunsOrderAsAStableSortByClass) {
+    // marks that decompose to themselves, of several classes, two of each
+    const char32_t marks[] = {0x0300, 0x0301, 0x0316, 0x0317, 0x0327, 0x0328, 0x0334, 0x0335,
+                              0x0345, 0x05B0, 0x05B1, 0x0E38, 0x0E39, 0x0F72, 0x0F74};
+    std::mt19937 random(20261010);
+    for (size_t length : {1u, 2u, 31u, 32u, 33u, 34u, 64u, 65u, 200u, 1000u}) {
+        for (int round = 0; round < 20; ++round) {
+            std::vector<char32_t> text, want;
+            for (int run = 0; run < 3; ++run) {
+                text.push_back(U'x');
+                want.push_back(U'x');
+                std::vector<char32_t> marked;
+                for (size_t i = 0; i < length; ++i) {
+                    marked.push_back(marks[random() % std::size(marks)]);
+                }
+                text.insert(text.end(), marked.begin(), marked.end());
+                std::stable_sort(marked.begin(), marked.end(), [](char32_t a, char32_t b) {
+                    return txt::combining_class_of(a) < txt::combining_class_of(b);
+                });
+                want.insert(want.end(), marked.begin(), marked.end());
+            }
+            std::string in = points_utf8(text);
+            SCOPED_TRACE(length);
+            EXPECT_EQ(std::string(txt::normalize(string(in.data(), in.size()), txt::nfd).as_string_view()), points_utf8(want));
+        }
+    }
+    // a run at the very start, with no base before it
+    std::vector<char32_t> bare(100, char32_t(0x0301));
+    bare.insert(bare.end(), 100, char32_t(0x0316));
+    std::vector<char32_t> sorted(100, char32_t(0x0316));
+    sorted.insert(sorted.end(), 100, char32_t(0x0301));
+    std::string in = points_utf8(bare);
+    EXPECT_EQ(std::string(txt::normalize(string(in.data(), in.size()), txt::nfd).as_string_view()), points_utf8(sorted));
 }

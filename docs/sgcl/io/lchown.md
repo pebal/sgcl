@@ -3,10 +3,10 @@
 # sgcl::io::lchown
 
 ```cpp
-#include "sgcl/io/fs.h"   // or "sgcl/io.h"
+#include <sgcl/io/fs.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
-    expected<void, error> lchown(const string& path, int uid, int gid) noexcept;
+    expected<void, error> lchown(string_view path, int uid, int gid) noexcept;
 }
 ```
 
@@ -35,7 +35,7 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

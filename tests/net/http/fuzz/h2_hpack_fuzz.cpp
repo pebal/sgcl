@@ -3,7 +3,7 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-// HPACK (sgcl/net/http/detail/h2/hpack.h) on any bytes. The first byte picks
+// HPACK (src/net/http/detail/h2/hpack.h) on any bytes. The first byte picks
 // the mode:
 //   even: the decoder on the rest as a sequence of blocks (a length byte
 //     each), with a table size and a list limit from the input; nothing may
@@ -14,11 +14,13 @@
 //     blocks of fields (and, now and then, a new table size for the peer),
 //     each block encoded and decoded back: the same fields, in order, and
 //     the two tables the same after each block, also when a small list
-//     limit truncates it (the table must still be the encoder's).
+//     limit truncates it (the table must still be the encoder's);
+//   both: a table's size is its entries', and its blocks never hold more
+//     than its largest size needs.
 // Built with libFuzzer (tests/fuzz/run.sh tests/net/http/fuzz/h2_hpack_fuzz.cpp)
 // or replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/net/http/detail/h2/hpack.h"
-#include "tests/fuzz/input.h"
+#include <src/net/http/detail/h2/hpack.h>
+#include <tests/fuzz/input.h>
 
 #include <cstdint>
 #include <cstring>
@@ -57,8 +59,8 @@ namespace {
         }
     };
 
-    sgcl::slice<const std::byte> view(const std::string& s) {
-        return sgcl::slice<const std::byte>(reinterpret_cast<const std::byte*>(s.data()), s.size());
+    sgcl::span<const std::byte> view(const std::string& s) {
+        return sgcl::span<const std::byte>(reinterpret_cast<const std::byte*>(s.data()), s.size());
     }
 
     void same_tables(const h2::DynamicTable& a, const h2::DynamicTable& b) {
@@ -66,6 +68,18 @@ namespace {
         for (size_t i = 1; i <= a.count(); ++i) {
             check(a.entry(i).name == b.entry(i).name && a.entry(i).value == b.entry(i).value);
         }
+    }
+
+    // A table's size is its entries' (§4.1), within its limit, and its
+    // blocks never more than its largest size needs (twice its bytes and
+    // one, an entry of 12 bytes for each 32: DESIGN 564, P-D)
+    void table_whole(const h2::DynamicTable& t) {
+        size_t size = 0;
+        for (size_t i = 1; i <= t.count(); ++i) {
+            size += t.entry(i).name.size() + t.entry(i).value.size() + 32;
+        }
+        check(size == t.size() && size <= t.limit() && t.limit() <= t.capacity());
+        check(t.held_bytes() <= 2 * size_t(t.capacity()) + 1 + (size_t(t.capacity()) / 32 + 1) * 12);
     }
 
     void decoder_alone(Input& in) {
@@ -86,6 +100,7 @@ namespace {
                 return;   // the connection ends
             }
             check(d.table().size() <= d.table().limit());
+            table_whole(d.table());
             if (r->truncated) {
                 check(HeadersAccess::fields(r->fields).empty());
                 continue;
@@ -139,10 +154,12 @@ namespace {
                 auto& got = HeadersAccess::fields(r->fields);
                 check(got.size() == fields.size());
                 for (size_t i = 0; i < fields.size(); ++i) {
-                    check(got[i].first.view() == fields[i].first && got[i].second.view() == fields[i].second);
+                    check(got[i].first.as_string_view() == fields[i].first && got[i].second.as_string_view() == fields[i].second);
                 }
             }
             same_tables(e.table(), d.table());
+            table_whole(e.table());
+            table_whole(d.table());
         }
     }
 }

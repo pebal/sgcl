@@ -9,10 +9,13 @@
 // test certificate of the tree, a scratch directory, a process runner.
 #pragma once
 
-#include "tests/types.h"
-#include "tests/source_root.h"
-#include "sgcl/net/imap.h"
+#include <tests/types.h>
+#include <tests/net/capped_starts.h>
+#include <tests/common/temp_dir.h>
+#include <tests/source_root.h>
+#include <sgcl/net/imap.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -21,6 +24,7 @@
 #include <sstream>
 #include <string>
 #include <unistd.h>
+#include <vector>
 
 namespace sgcl_test::imap {
     using namespace sgcl;
@@ -28,6 +32,19 @@ namespace sgcl_test::imap {
 
     inline std::string text(const sgcl::string& s) {
         return std::string(s.data(), s.size());
+    }
+
+    // The UIDs of a set in its order, each range ascending: a COPYUID's
+    // pairs as copy_result keeps them (DESIGN 596), expanded by the test
+    // (small sets only)
+    inline std::vector<uint32_t> uids_in_order(const sgcl::net::imap::sequence_set& s) {
+        std::vector<uint32_t> out;
+        for (auto [a, b] : s.ranges()) {
+            for (uint64_t n = std::min(a, b); n <= std::max(a, b); ++n) {
+                out.push_back(uint32_t(n));
+            }
+        }
+        return out;
     }
 
     inline std::string msg_text(const std::string& subject, const std::string& body = "Hello\r\n", const std::string& from = "Bob <bob@example.com>") {
@@ -52,7 +69,7 @@ namespace sgcl_test::imap {
 
     inline net::tls::config server_tls() {
         net::tls::config tls;
-        tls.identities = {net::tls::identity(sgcl::string(slurp(testdata("ecdsa.pem"))), sgcl::string(slurp(testdata("ecdsa.key"))))};
+        tls.identities = {net::tls::identity(sgcl::string(slurp(testdata("ecdsa.pem"))), sgcl::string(slurp(testdata("ecdsa.key"))).as_span())};
         return tls;
     }
 
@@ -116,11 +133,13 @@ namespace sgcl_test::imap {
         }
 
         void send(const std::string& s) {
-            (void)c.write(sgcl::slice<const byte>(reinterpret_cast<const byte*>(s.data()), s.size()));
+            (void)c.write(sgcl::span<const byte>(reinterpret_cast<const byte*>(s.data()), s.size()));
         }
 
-        // The next line without CRLF; "<eof>" or "<timeout>"
-        std::string line(std::chrono::milliseconds wait = 5000ms) {
+        // The next line without CRLF; "<eof>" or "<timeout>". The default
+        // wait is a net (RULES, tests under load), not a measure: a
+        // window in which nothing must come is passed explicitly
+        std::string line(std::chrono::milliseconds wait = 30000ms) {
             c.set_read_deadline(sgcl::clock::now() + wait);
             for (;;) {
                 const size_t lf = buf.find('\n');
@@ -133,7 +152,7 @@ namespace sgcl_test::imap {
                     return l;
                 }
                 char tmp[8192];
-                auto r = c.read(sgcl::slice<byte>(reinterpret_cast<byte*>(tmp), sizeof(tmp)));
+                auto r = c.read(sgcl::span<byte>(reinterpret_cast<byte*>(tmp), sizeof(tmp)));
                 if (!r) {
                     return r.error().is_timeout() ? "<timeout>" : "<eof>";
                 }
@@ -145,7 +164,7 @@ namespace sgcl_test::imap {
         }
 
         // The lines to the tagged one (included), joined by "\n"
-        std::string until(const std::string& tag, std::chrono::milliseconds wait = 5000ms) {
+        std::string until(const std::string& tag, std::chrono::milliseconds wait = 30000ms) {
             std::string out;
             for (;;) {
                 std::string l = line(wait);
@@ -177,31 +196,17 @@ namespace sgcl_test::imap {
 
     // A fresh directory under the system's temporary one
     inline std::string scratch_dir(const std::string& name) {
-        auto p = std::filesystem::temp_directory_path() / ("sgcl-imap-" + name + "-" + std::to_string(::getpid()));
+        auto p = sgcl_test::temp_root() / ("sgcl-imap-" + name + "-" + std::to_string(::getpid()));
         std::filesystem::remove_all(p);
         std::filesystem::create_directories(p);
         return p.string();
     }
 
     inline std::string run_command(const std::string& cmd, int* status = nullptr) {
-        std::string out;
-        FILE* p = popen(cmd.c_str(), "r");
-        if (!p) {
-            return out;
-        }
-        char buf[4096];
-        size_t n;
-        while ((n = fread(buf, 1, sizeof(buf), p)) > 0) {
-            out.append(buf, n);
-        }
-        const int st = pclose(p);
-        if (status) {
-            *status = st;
-        }
-        return out;
+        return test_helpers::output_and_status(cmd, test_helpers::QueryCap, status);
     }
 
     inline bool have(const char* tool) {
-        return std::system((std::string("command -v ") + tool + " > /dev/null 2>&1").c_str()) == 0;
+        return test_helpers::have_tool(tool);
     }
 }

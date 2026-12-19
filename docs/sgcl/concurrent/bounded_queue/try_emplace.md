@@ -8,8 +8,12 @@ bool try_emplace(A&&... a) noexcept(std::is_nothrow_constructible_v<T, A...>);
 ```
 
 Appends an element constructed in place from `a...` when there is room: `T(std::forward<A>(a)...)` in the cell
-at the enqueue position, won and published as [try_push](try_push.md) wins and publishes it. When the queue is
-full, nothing is constructed.
+at the enqueue position. When the queue is full, nothing is constructed.
+
+The push looks at the cell at the enqueue position: when its sequence is the position, the cell is free, and the
+push wins the position with a compare-exchange, constructs the element in the cell and publishes it, the sequence
+stored as the position plus one. When the cell is not yet released by the consumer of the previous lap, nothing is
+constructed: the queue was full, or that consumer had not finished moving its element out ([Notes](#notes)).
 
 ## Parameters
 
@@ -19,7 +23,8 @@ full, nothing is constructed.
 
 ## Return value
 
-`true` when the element was appended, `false` when the queue was full.
+`true` when the element was appended, `false` when the cell at the enqueue position was not free: the queue was
+full, or the pop of that cell a lap before had not ended.
 
 ## Complexity
 
@@ -33,16 +38,27 @@ until a consumer has passed it.
 
 ## Notes
 
-Lock-free, and linearizable at the compare-exchange on the enqueue position, with the backoff after a lost
-exchange, as `try_push` is; `try_push` is this function with the value as its argument. The blocking
-[push](push.md) has no emplacing form: construct the element and push it, or loop on `try_emplace`.
+It never waits: it returns after its own steps and the retries of exchanges other producers won, and an element
+it appends takes effect at the compare-exchange on the enqueue position. A lost exchange, or a position found
+stale because another producer won it, backs off before the retry, exponentially up to 1024 pause instructions:
+at eight producers and eight consumers that turns the storm of lost exchanges into near-serial ones
+([Benchmarks: The rings against the unbounded queue](../benchmarks.md#the-rings-against-the-unbounded-queue)).
+[try_push](../mixin/bounded_queue/try_push.md) is this function with the value as its argument.
+
+The queue is full for a push when the cell at its position is not yet released: a consumer that has won that cell and
+is still moving its element out counts, so `try_emplace` may return `false` after [size](size.md) has dropped below
+the capacity and later pops have returned. That `false` is the state of the cell, not of the queue, and is not
+linearizable; it lasts the element's move and destruction and one store, or as long as that consumer is off its
+processor. After publishing, the push wakes the threads waiting in [pop](pop.md) on that cell, only when a thread
+waits at all: a queue nobody waits on pays no wake. The blocking [push](push.md) has no emplacing form: construct the
+element and push it, or loop on `try_emplace`.
 
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -75,6 +91,6 @@ report 1
 
 ## See also
 
-- [try_push](try_push.md): appends a copy or a moved value
+- [try_push](../mixin/bounded_queue/try_push.md): appends a copy or a moved value
 - [push](push.md): waits for room
 - [sgcl::concurrent::bounded_queue\<T\>](README.md)

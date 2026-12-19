@@ -6,9 +6,10 @@
 net::url url() const;
 ```
 
-Returns the URL of the request, Go's `r.URL`, as a [net::url](../../url/README.md). Of a request the program built, the URL
-it gave, as parsed. Of a request a server received, the URL it was for: `http://`, the `Host` field and the target,
-or the target when it came in absolute form; a request without `Host` is taken as for `localhost`.
+Returns the URL of the request, Go's `r.URL`, as a [net::url](../../url/README.md). Of a request the program built, the
+URL it gave, as parsed. Of a request a server received, the URL it was for: `http://`, the `Host` field and the target,
+or the target when it came in absolute form; a request without `Host`, or with a `Host` field that is empty or only
+spaces and tabs, is taken as for `localhost`.
 
 ## Parameters
 
@@ -30,10 +31,10 @@ Constant; on the server, the first call may parse the URL from the head.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -43,9 +44,9 @@ int main() {
         net::url u = req.url();
         w.write(u.scheme() + " " + u.path() + " " + u.query() + "\n");
     });
-    net::listener listener = net::tcp::listen("127.0.0.1:0");
-    auto serving = async::spawn(srv.async_serve(listener));
-    string base = "http://127.0.0.1:" + to_string(listener.local_endpoint().port());
+    net::listener l = net::tcp::listen("127.0.0.1:0");
+    auto serving = async::spawn(srv.async_serve(l));
+    string base = "http://127.0.0.1:" + to_string(l.local_endpoint().port());
 
     net::http::client web;
     print("{}", web.get(base + "/search?q=milk&page=2")->text().value());

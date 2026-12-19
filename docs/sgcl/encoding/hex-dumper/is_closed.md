@@ -3,7 +3,7 @@
 # sgcl::encoding::hex::dumper::is_closed
 
 ```cpp
-bool is_closed() const noexcept;
+bool is_closed() const;
 ```
 
 Whether the dumper was [closed](close.md), by this handle or a copy of it: `true` after `close()` or
@@ -23,13 +23,13 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -37,7 +37,7 @@ int main() {
     io::buffer out;
     encoding::hex::dumper wire = encoding::hex::dumper_to(out);
     println("{}", wire.is_closed());
-    wire.close();
+    if (auto done = wire.close(); !done) println("{}", done.error().message());
     println("{}", wire.is_closed());
 }
 ```

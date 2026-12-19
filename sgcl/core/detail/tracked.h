@@ -7,7 +7,7 @@
 
 #include <type_traits>
 
-namespace sgcl::detail {
+namespace sgcl::inline v1::detail {
     class Tracked {
     };
 

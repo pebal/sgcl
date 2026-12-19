@@ -3,10 +3,15 @@
 # sgcl::hash::xxh3_128
 
 ```cpp
-#include "sgcl/hash/xxh3.h"   // or "sgcl/hash.h"
+#include <sgcl/hash/xxh3.h>   // or <sgcl/hash.h>
 
 namespace sgcl::hash {
-    class xxh3_128;  // XXH3, 128 bits, with a seed
+    // XXH3, 128 bits, with a seed
+    class xxh3_128
+    : public mixin::hasher<xxh3_128> {
+    public:
+        using families = sgcl::families<hash::family::hasher>;
+    };
 }
 ```
 
@@ -68,7 +73,7 @@ takes [maphash](../maphash/README.md), whose values stay in the process, or, whe
 | [value](value.md) | the hash of the bytes so far |
 | [digest](digest.md) | the hash as bytes, the most significant first |
 
-#### From mixin::hasher
+#### From hash::mixin::hasher
 
 The rest of the shape every hasher shares ([mixin::hasher](../mixin/hasher/README.md)).
 
@@ -82,9 +87,9 @@ The rest of the shape every hasher shares ([mixin::hasher](../mixin/hasher/READM
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/hash.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/hash.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -115,4 +120,5 @@ true
 - [maphash](../maphash/README.md): the hash of a table in memory
 - [siphash](../siphash/README.md): keys from an adversary
 - [mixin::hasher](../mixin/hasher/README.md): the shape every hasher shares
+- [family::hasher](../family/hasher.md): the family it declares
 - [sgcl::hash](../README.md)

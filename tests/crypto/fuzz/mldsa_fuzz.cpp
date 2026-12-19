@@ -15,8 +15,9 @@
 //     the same, and a signature with a byte changed does not.
 //
 //   tests/fuzz/run.sh tests/crypto/fuzz/mldsa_fuzz.cpp 300
-#include "sgcl/core/rooted.h"
-#include "sgcl/crypto/mldsa.h"
+#include <tests/common/text_bytes.h>
+#include <sgcl/core/box.h>
+#include <sgcl/crypto/mldsa.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -34,7 +35,7 @@ namespace {
     template<class Private>
     struct Fixed {
         using Public = decltype(std::declval<const Private&>().public_key());
-        Public pub = Private::from_seed(slice<const byte>("a fixed seed of 32 bytes ......."))->public_key();
+        Public pub = Private::from_seed(text_bytes("a fixed seed of 32 bytes ......."))->public_key();
     };
 
     struct Keys {
@@ -48,7 +49,7 @@ namespace {
         using P = typename Private::params;
         using S = crypto::detail::mldsa::Sizes<P>;
         const auto bytes = [&](size_t at, size_t n) {
-            return slice<const byte>(reinterpret_cast<const byte*>(data + at), n);
+            return span<const byte>(reinterpret_cast<const byte*>(data + at), n);
         };
         if (!sign) {
             if (size < 1) {
@@ -68,10 +69,10 @@ namespace {
             if (pk_n) {
                 auto pub = Public::from_bytes(bytes(0, pk_n));
                 check(bool(pub), "a public key of the right length not read");
-                (void)pub->verify(msg, sig, {.context = context});
+                (void)pub->verify(msg, sig, {.context = kept_bytes(context)});
                 check(pub->bytes().size() == S::public_key, "a public key's bytes of another length");
             }
-            check(!fixed.verify(msg, sig, {.context = context}), "a signature no key made verified");
+            check(!fixed.verify(msg, sig, {.context = kept_bytes(context)}), "a signature no key made verified");
             return;
         }
         if (size < 32) {
@@ -94,7 +95,7 @@ namespace {
 }
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
-    static const rooted<Keys> keys(std::in_place);   // made once, kept by a root
+    static const box<Keys> keys(std::in_place);   // made once, in a managed object of its own
     if (size == 0) {
         return 0;
     }

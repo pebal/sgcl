@@ -3,11 +3,16 @@
 # sgcl::range\<It\>
 
 ```cpp
-#include "sgcl/core/range.h"   // or "sgcl/core.h"
+#include <sgcl/core/range.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     template<class It>
-    class range;
+    class range {
+    public:
+        // V is std::iter_value_t<It>; so for a contiguous iterator that writes: random_access<V>,
+        // bidirectional<V> or enumerable<V> for a weaker one, no sequence<V> for one that does not write
+        using families = sgcl::families<family::contiguous<V>, family::sequence<V>, family::ordered<V>>;
+    };
 }
 ```
 
@@ -29,12 +34,13 @@ from the containers and every module's examples count with it.
 There is no step and no walk downwards: `range(first, last)` with `first > last` is empty, not a descent, and a
 plain `for` says a step better than a third argument would.
 
-A `range` is a range of the library ([the mixins](../mixin/README.md)): it carries `mixin::enumerable`,
-`mixin::equatable`, `mixin::comparable` and `mixin::ordered`, and by what its iterator is, the category markers
-(`bidirectional`, `random_access`, `contiguous`) and `mixin::sequence` when the iterator writes. So
+A `range` is a range of the library ([the families](../family/README.md)): it declares, by what its iterator is,
+`family::contiguous<T>`, `family::random_access<T>`, `family::bidirectional<T>` or `family::enumerable<T>`, and
+`family::ordered<T>`, with `family::sequence<T>` when the iterator writes; it derives `mixin::comparable` and
+`mixin::container_ops`, whose `fill`, `reverse` and sorts exist when the iterator writes. So
 `range(v.begin(), v.end())` over a `std::vector` is how a standard container enters a function that asks for
-`req::enumerable`, `req::ordered` or `req::sequence`, and `range(n).contains(3)`, `range(n).max()` answer as a
-vector would.
+`req::declares<family::enumerable<>>`, `family::ordered<>` or `family::sequence<>`, and `range(n).contains(3)`,
+`range(n).max()` answer as a vector would.
 
 ## Rules
 
@@ -74,53 +80,39 @@ vector would.
 | [begin](begin.md) | the iterator to the beginning |
 | [end](end.md) | the iterator to the end |
 
-#### From mixin::enumerable
+#### From mixin::container_ops
 
-The questions asked of the elements, carried by every range of the library
-([mixin::enumerable](../mixin/enumerable/README.md)).
-
-| Function | Description |
-|---|---|
-| [contains](../mixin/enumerable/contains.md) | checks whether an element is equal to a value |
-| `index_of` | the position of the first element equal to a value |
-| `last_index_of` | the position of the last element equal to a value |
-| `find_if` | the first value the predicate accepts, in an `optional`: the counter gives values, not elements |
-| `find_index` | the position of the first element the predicate accepts |
-| `exists` | checks whether the predicate accepts some element |
-| `all` | checks whether the predicate accepts every element |
-| `count_of` | the number of elements the predicate accepts |
-| `min`, `max` | the smallest, the largest element |
-| `for_each` | calls a function with every element |
-
-#### From mixin::ordered
-
-The order of the elements ([mixin::ordered](../mixin/ordered/README.md)); the sorts only when the iterator writes and is
-random access.
+The questions asked of the elements, the order of the whole range and the writes over every element, carried by
+every range of the library ([mixin::container_ops](../mixin/container_ops/README.md)). `fill` and `reverse` only when the
+iterator writes, the sorts only when it writes and is random access.
 
 | Function | Description |
 |---|---|
-| `sort` | sorts the elements |
-| `sort_by` | sorts the elements by a projection |
-| `stable_sort` | sorts the elements, keeping the order of equal ones |
-| `is_sorted` | checks whether the elements are sorted |
-| `binary_search` | checks whether a sorted range holds a value |
-| `lower_bound`, `upper_bound` | the first element not less than, greater than a value, in a sorted range |
-| `sorted_index_of` | the position of a value in a sorted range |
-
-#### From mixin::sequence
-
-The writes over every element, when the iterator writes ([mixin::sequence](../mixin/sequence/README.md)).
-
-| Function | Description |
-|---|---|
-| `fill` | assigns a value to every element |
-| `reverse` | reverses the order of the elements |
+| [contains](../mixin/container_ops/contains.md) | checks whether an element is equal to a value |
+| [index_of](../mixin/container_ops/index_of.md) | the position of the first element equal to a value |
+| [last_index_of](../mixin/container_ops/last_index_of.md) | the position of the last element equal to a value |
+| [find_if](../mixin/container_ops/find_if.md) | the first value the predicate accepts, in an `optional`: the counter gives values, not elements |
+| [find_index](../mixin/container_ops/find_index.md) | the position of the first element the predicate accepts |
+| [exists](../mixin/container_ops/exists.md) | checks whether the predicate accepts some element |
+| [all](../mixin/container_ops/all.md) | checks whether the predicate accepts every element |
+| [count_of](../mixin/container_ops/count_of.md) | the number of elements the predicate accepts |
+| [min](../mixin/container_ops/min.md), [max](../mixin/container_ops/max.md) | the smallest, the largest element |
+| [for_each](../mixin/container_ops/for_each.md) | calls a function with every element |
+| [sort](../mixin/container_ops/sort.md) | sorts the elements |
+| [sort_by](../mixin/container_ops/sort_by.md) | sorts the elements by a projection |
+| [stable_sort](../mixin/container_ops/stable_sort.md) | sorts the elements, keeping the order of equal ones |
+| [is_sorted](../mixin/container_ops/is_sorted.md) | checks whether the elements are sorted |
+| [binary_search](../mixin/container_ops/binary_search.md) | checks whether a sorted range holds a value |
+| [lower_bound](../mixin/container_ops/lower_bound.md), [upper_bound](../mixin/container_ops/upper_bound.md) | the first element not less than, greater than a value, in a sorted range |
+| [sorted_index_of](../mixin/container_ops/sorted_index_of.md) | the position of a value in a sorted range |
+| [fill](../mixin/container_ops/fill.md) | assigns a value to every element |
+| [reverse](../mixin/container_ops/reverse.md) | reverses the order of the elements |
 
 ## Non-member functions
 
 | Function | Description |
 |---|---|
-| `operator==`, `operator<=>` | compare the elements lexicographically ([mixin::equatable](../mixin/equatable/README.md), [mixin::comparable](../mixin/comparable/README.md)) |
+| `operator==`, `operator<=>` | compare the elements lexicographically ([mixin::comparable](../mixin/comparable/README.md)) |
 
 ## Deduction guides
 
@@ -147,8 +139,9 @@ random-access range).
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/core/ranges.h>
+#include <sgcl/io.h>
 #include <algorithm>
 #include <ranges>
 #include <vector>
@@ -162,8 +155,8 @@ int main() {
     }
     println("{} {}", sum, range(2, 5));
 
-    auto squares = range(4) | std::views::transform([](int i) { return i * i; });
-    println("{}", *std::ranges::max_element(squares));
+    auto squares = range(4) | views::transform([](int i) { return i * i; });
+    println("{}", *ranges::max_element(squares));
 
     sorted_multimap<string, int> scores = {{"ann", 90}, {"ann", 95}, {"bob", 70}};
     range ann = scores.equal_range("ann");  // range<iterator>, deduced from the pair
@@ -195,4 +188,5 @@ Output:
   the pair a `range` is made from
 - [vector](../vector/README.md), [the mixins](../mixin/README.md): the containers and the algorithms a counted loop indexes into
 - [slice](../slice/README.md): a view of contiguous elements that holds their buffer
+- [views](../views/README.md): `views::iota(first, last)`, the standard's counting view, and the C++23 views
 - [counting_iterator](../counting_iterator.md): the iterator of the counting forms

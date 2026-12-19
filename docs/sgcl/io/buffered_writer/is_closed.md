@@ -3,7 +3,7 @@
 # sgcl::io::buffered_writer::is_closed
 
 ```cpp
-bool is_closed() const noexcept;
+bool is_closed() const;
 ```
 
 Checks whether the writer was closed: whether [close](close.md) or `async_close` was called, whatever its result. A
@@ -23,12 +23,12 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -36,7 +36,7 @@ int main() {
     io::buffer out;
     io::buffered_writer w(out);
     println("{}", w.is_closed());
-    w.close();
+    if (auto done = w.close(); !done) println("{}", done.error().message());
     println("{}", w.is_closed());
 }
 ```

@@ -5,14 +5,16 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "detail/value_storage.h"
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/value_storage.h>
 
 #include <any>
 #include <initializer_list>
+#include <type_traits>
 #include <typeinfo>
 #include <utility>
 
-namespace sgcl {
+namespace sgcl::inline v1 {
     using std::bad_any_cast;
 
     // An any with the interface of std::any, safe to hold a tracked
@@ -144,13 +146,13 @@ namespace sgcl {
     template<class T>
     SGCL_INLINE_HOT const T* any_cast(const any* a) noexcept {
         static_assert(!std::is_void_v<T>, "any_cast to void");
-        return a && a->_manager && a->_manager->type == typeid(T) ? static_cast<const T*>(a->_manager->get(*a)) : nullptr;
+        return a && a->_manager && detail::same_type(a->_manager->type, typeid(T)) ? static_cast<const T*>(a->_manager->get(*a)) : nullptr;
     }
 
     template<class T>
     SGCL_INLINE_HOT T* any_cast(any* a) noexcept {
         static_assert(!std::is_void_v<T>, "any_cast to void");
-        return a && a->_manager && a->_manager->type == typeid(T) ? static_cast<T*>(a->_manager->get(*a)) : nullptr;
+        return a && a->_manager && detail::same_type(a->_manager->type, typeid(T)) ? static_cast<T*>(a->_manager->get(*a)) : nullptr;
     }
 
     template<class T, class U = std::remove_cvref_t<T>>

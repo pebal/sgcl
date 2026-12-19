@@ -3,7 +3,7 @@
 # sgcl::crypto::jose::jwk_set::find
 
 ```cpp
-optional<jwk> find(const string& kid) const noexcept;
+optional<jwk> find(string_view kid) const noexcept;
 ```
 
 The first key whose `kid` is `kid`.
@@ -29,8 +29,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

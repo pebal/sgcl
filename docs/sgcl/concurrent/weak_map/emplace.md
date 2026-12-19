@@ -29,8 +29,8 @@ already there and `false`.
 
 ## Complexity
 
-Constant on average, plus, every so many insertions, a [sweep](sweep.md) linear in the number of entries: amortized
-constant, as [try_emplace](try_emplace.md).
+Constant on average, plus, every so many insertions, a [sweep](sweep.md) linear in the number of entries and the
+dummies it passes: amortized constant, as [try_emplace](try_emplace.md).
 
 ## Exceptions
 
@@ -47,9 +47,9 @@ exactly one gets `true`. Every insertion counts towards the next sweep, which th
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

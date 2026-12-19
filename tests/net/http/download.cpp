@@ -8,14 +8,20 @@
 // leaving no part and the file there before untouched, a status other than
 // 2xx the error http_status and no file, the client's own download and the
 // async form in a task, response::save, response::json and json<T>.
-#include "tests/types.h"
-#include "sgcl/net/http/http.h"
+#include <tests/types.h>
+#include <tests/common/temp_dir.h>
+#include <sgcl/net/http/http.h>
 
+#include <atomic>
 #include <chrono>
+#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <sys/stat.h>
+#include <thread>
+#include <unistd.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;
@@ -84,14 +90,14 @@ namespace {
     }
 
     std::string temp(const std::string& name) {
-        return (std::filesystem::temp_directory_path() / ("sgcl_download_" + name)).string();
+        return (sgcl_test::temp_root() / ("sgcl_download_" + name)).string();
     }
 
     struct item {
         sgcl::string name;
         int age = 0;
 
-        void describe(encoding::field_list& f) {
+        void describe(field_list& f) {
             f.add("name", name);
             f.add("age", age);
         }
@@ -140,7 +146,7 @@ TEST(HttpDownload_Tests, AStatusOtherThan2xxIsAnErrorAndNoFile) {
 TEST(HttpDownload_Tests, TheClientsOwnAndTheAsyncForm) {
     Running r(files());
     net::http::client web;
-    web.timeout = 5s;
+    web.timeout = 30s;   // a net (RULES, tests under load), not a measure
     const std::string path = temp("client.bin");
     std::filesystem::remove(path);
     auto got = web.download(r.url("/big"), sgcl::string(path));
@@ -241,4 +247,85 @@ TEST(HttpDownload_Tests, Boundaries) {
     EXPECT_FALSE(std::filesystem::exists(path));
     auto empty_json = web.get(r.url("/empty"))->json();
     EXPECT_FALSE(empty_json);
+}
+
+// The part's name is one others know: a link planted there had its target
+// truncated and written with the body (DESIGN 540, P12; the pattern of
+// audit codec-enc 1). Fails before: the sentinel holds the body. A part
+// made anew removes what is at the name (the link itself) and makes the
+// file with O_EXCL; response::save writes a temporary of its own beside the
+// path and never touches the ".part" name
+TEST(HttpDownload_Tests, ALinkAtThePartsName) {
+    Running r(files());
+    const std::string path = temp("planted.bin");
+    const std::string sentinel = temp("planted.sentinel");
+    std::filesystem::remove(path);
+    std::filesystem::remove(path + ".part");
+    { std::ofstream(sentinel) << "sentinel"; }
+    std::filesystem::create_symlink(sentinel, path + ".part");
+    auto res = net::http::download(r.url("/big"), sgcl::string(path));
+    ASSERT_TRUE(res) << text(res.error().message());
+    EXPECT_EQ(read_file(sentinel), "sentinel");
+    EXPECT_EQ(read_file(path), std::string(200000, 'b'));
+    EXPECT_FALSE(std::filesystem::exists(path + ".part"));
+    std::filesystem::remove(path);
+    // response::save: the planted link at ".part" never written through, and left
+    std::filesystem::create_symlink(sentinel, path + ".part");
+    net::http::client web;
+    auto got = web.get(r.url("/big"));
+    ASSERT_TRUE(got);
+    auto n = got->save(sgcl::string(path));
+    ASSERT_TRUE(n) << text(n.error().message());
+    EXPECT_EQ(*n, 200000u);
+    EXPECT_EQ(read_file(sentinel), "sentinel");
+    EXPECT_EQ(read_file(path), std::string(200000, 'b'));
+    EXPECT_TRUE(std::filesystem::is_symlink(path + ".part"));
+    std::filesystem::remove(path + ".part");
+    // a link at the path itself: replaced by the rename, its target untouched
+    std::filesystem::remove(path);
+    std::filesystem::create_symlink(sentinel, path);
+    auto again = web.get(r.url("/big"));
+    ASSERT_TRUE(again);
+    ASSERT_TRUE(again->save(sgcl::string(path)));
+    EXPECT_FALSE(std::filesystem::is_symlink(path));
+    EXPECT_EQ(read_file(sentinel), "sentinel");
+    std::filesystem::remove(path);
+    std::filesystem::remove(sentinel);
+}
+
+// A FIFO at the part's name made the open wait for a reader for ever, on a
+// thread of the blocking pool. A helper opens it for reading after 30 s,
+// should the download still wait then. Fails before: the helper opens it
+TEST(HttpDownload_Tests, AFifoAtThePartsName) {
+    Running r(files());
+    const std::string path = temp("fifo.bin");
+    std::filesystem::remove(path);
+    std::filesystem::remove(path + ".part");
+    ASSERT_EQ(::mkfifo((path + ".part").c_str(), 0600), 0);
+    std::atomic<bool> done{false};
+    const std::string fifo = path + ".part";
+    std::atomic<bool> unblocked{false};   // the helper had to open the FIFO: the download waited for it
+    std::thread unblock([fifo, &done, &unblocked] {   // plain strings and atomics in the closure
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        while (!done.load() && std::chrono::steady_clock::now() < until) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        if (!done.load()) {
+            unblocked = true;
+            const int fd = ::open(fifo.c_str(), O_RDONLY | O_NONBLOCK);
+            if (fd >= 0) {
+                ::close(fd);
+            }
+        }
+    });
+    auto res = net::http::download(r.url("/big"), sgcl::string(path));
+    done.store(true);
+    unblock.join();
+    ASSERT_TRUE(res) << text(res.error().message());
+    // no wait for a reader, seen directly, not against the clock
+    // (RULES, tests under load; the bound was 2 s, the helper's 3 s)
+    EXPECT_FALSE(unblocked.load());
+    EXPECT_EQ(read_file(path), std::string(200000, 'b'));
+    EXPECT_FALSE(std::filesystem::exists(path + ".part"));
+    std::filesystem::remove(path);
 }

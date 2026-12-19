@@ -3,12 +3,15 @@
 # sgcl::time::datetime::datetime
 
 ```cpp
-datetime() noexcept = default;                                            // (1)
-explicit datetime(std::chrono::sys_time<std::chrono::nanoseconds> t,      // (2)
+datetime() noexcept = default;                                                            // (1)
+explicit datetime(std::chrono::sys_time<std::chrono::nanoseconds> t,                      // (2)
                   const time::zone& z = time::zone::local()) noexcept;
-explicit datetime(const string& text, layout format);                     // (3)
-explicit datetime(const string& text, const string& pattern,              // (4)
+explicit datetime(string_view text, layout format);                                       // (3)
+explicit datetime(string_view text, string_view pattern,                                  // (4)
                   const time::zone& z = time::zone::utc());
+datetime(std::nullptr_t, layout) = delete;                                                // (5)
+datetime(std::nullptr_t, string_view, const time::zone& = time::zone::utc()) = delete;    // (6)
+datetime(string_view, std::nullptr_t, const time::zone& = time::zone::utc()) = delete;    // (7)
 ```
 
 Constructs a datetime.
@@ -22,6 +25,10 @@ Constructs a datetime.
    `bad_expected_access<time::error>` with `parse`'s error.
 4. The same for a [pattern](../README.md#patterns) of `%`, read in the zone `z` (UTC unless another is given)
    where the text has no offset.
+
+- (5–7) Deleted: `datetime(nullptr, time::rfc3339)` and `datetime(0, "%F")` do not compile, nor do
+  `datetime("01.02.2026", nullptr)` and `datetime("01.02.2026", 0)`, with a zone or without; a null pointer, which a
+  literal `0` also is, would otherwise reach the view of the text or of the pattern.
 
 A text the program itself writes is constructed; a text from outside it (input, a file, the network) is parsed,
 and its error is a value.
@@ -50,8 +57,8 @@ and its error is a value.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/time.h"
+#include <sgcl/io.h>
+#include <sgcl/time.h>
 #include <chrono>
 
 using namespace sgcl;

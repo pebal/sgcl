@@ -3,7 +3,7 @@
 # sgcl::net::endpoint::parse
 
 ```cpp
-static expected<endpoint, io::error> parse(const string& text) noexcept;
+static expected<endpoint, io::error> parse(string_view text) noexcept;
 ```
 
 Reads an endpoint, `address:port`, as Go's `netip.ParseAddrPort` reads one: `"1.2.3.4:80"`, `"[::1]:443"`,
@@ -37,8 +37,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

@@ -5,18 +5,20 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "bytes.h"
-#include "paths.h"
-#include "sha256.h"
-#include "sha512.h"
-#include "../secure_zero.h"
-#include "../../core/detail/bytes.h"
+#include <sgcl/core/detail/os.h>
+#include <sgcl/crypto/detail/bytes.h>
+#include <sgcl/crypto/detail/paths.h>
+#include <sgcl/crypto/detail/sha256.h>
+#include <sgcl/crypto/detail/sha512.h>
+#include <sgcl/crypto/secure_zero.h>
+#include <sgcl/core/detail/bytes.h>
 
 #include <algorithm>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <type_traits>
 #include <utility>
 
 // The compression function F of BLAKE2b and BLAKE2s (RFC 7693 §3.2): the
@@ -40,7 +42,7 @@
 // side on the scalar units at one cycle each; vectors pay only across
 // independent blocks (BLAKE2bp, BLAKE3's chunks), which sequential BLAKE2
 // does not have.
-namespace sgcl::crypto::detail {
+namespace sgcl::inline v1::crypto::detail {
     // §2.7: the message schedule; rounds 10 and 11 of BLAKE2b reuse rows 0 and 1
     inline constexpr uint8_t blake2_sigma[12][16] = {
         {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15},
@@ -250,13 +252,13 @@ namespace sgcl::crypto::detail {
         // first digest_size bytes of the words, little-endian. In place:
         // the state is used up
         void finish(unsigned char* out) noexcept {
-            std::memset(buffer + used, 0, block - used);
+            sgcl::detail::fill_bytes_read_back(buffer + used, 0, block - used);
             blake2_compress<Tr>(h, buffer, 1, t, used, true);
             unsigned char full[sizeof(word) * 8];
             for (int i = 0; i < 8; ++i) {
                 Tr::store(full + sizeof(word) * i, h[i]);
             }
-            std::memcpy(out, full, digest_size);
+            sgcl::detail::copy_bytes(out, full, digest_size);
             secure_zero(full, sizeof full);
         }
     };

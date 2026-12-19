@@ -5,66 +5,163 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../functions.h"
+#include <sgcl/async/coroutine.h>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/io/detail/bind.h>
+#include <sgcl/io/error.h>
+#include <sgcl/io/family.h>
+#include <sgcl/io/functions.h>
+#include <sgcl/io/reader.h>
+#include <sgcl/io/writer.h>
 
+#include <concepts>
 #include <cstddef>
+#include <memory>
+#include <utility>
 
-namespace sgcl::io::mixin {
-    // The mixin over Derived::write(slice<const byte>) -> expected<size_t, error>
-    // (all of it, or an error that says how far it got, as Go's Write) and,
-    // where Derived has it, async_write: write of any data, the type
-    // telling what it is — a string, a text slice (a line of a
-    // buffered_reader, a piece of a string), a literal or a character
-    // array (to its first NUL), a C string, a std::string_view, one byte —
-    // and copy_from, each the algorithm of functions.h over this stream.
-    // A class that defines write hides the base's overloads of the name,
-    // as C++ hides a base's name, and brings them back by using:
+namespace sgcl::inline v1::io::mixin {
+    // The provider of a writer's derived operations by name on the class
+    // (MIXINS.md §6, DESIGN 763): write of any data, the type telling what
+    // it is — a string, a text slice (a line of a buffered_reader, a piece
+    // of a string), a literal or a character array (to its first NUL), a C
+    // string, a std::string_view, one byte — and copy_from, each over a
+    // value of this object as mixin::reader makes it (a handle: its state;
+    // a plain class: bound for the call; the async forms of a plain class
+    // hold the object by reference, the caller keeps it alive). A class
+    // that defines write hides the provider's overloads of the name, as C++
+    // hides a base's name, and brings them back by using:
     //     using mixin::writer<file>::write;
     //     using mixin::writer<file>::async_write;
-    // The async overloads carry no constraint of their own (it would ask
-    // whether Derived has an async_write, which these are): they are
-    // instantiated only where they are called, over a Derived that has one.
-    template<class Derived>
+    // Each form takes the constness of the class's primitive: const on a
+    // handle and on a class whose write is const, otherwise only on a
+    // mutable object (mixin::reader says why). The async forms keep the
+    // text for the task's life: a text of the library by its owner, any
+    // other copied on entry. On an empty handle of io every form throws
+    // std::logic_error at the call, as mixin::reader's do (DESIGN 780).
+    template<class D>
     class writer {
     public:
-        template<class D>
-        requires detail::Text<D>
-        SGCL_INLINE_HOT expected<size_t, error> write(const D& text) noexcept(noexcept(io::write(std::declval<Derived&>(), text))) {
-            return io::write(_self(), text);
+        writer() = default;
+
+        // The text forms convert and call the class's own primitive by
+        // name (no value: a write of a literal to a buffer is 4 ns, and a
+        // value made per call doubled it); the async and the copying forms
+        // go through the value. The mutable twin of each form stands
+        // unconstrained: on a mutable object it is the better match, so a
+        // class whose own write is not const (a plain stream, the standard
+        // streams) never finds the provider's const form in a tie with
+        // its own
+        template<detail::Text T>
+        SGCL_INLINE_HOT expected<size_t, error> write(const T& text) const
+        requires (detail::IsStreamHandle<D> || detail::ConstWritePrimitives<D>) {
+            return _self().write(detail::text_bytes(text));
         }
 
-        SGCL_INLINE_HOT expected<size_t, error> write(byte b) noexcept(noexcept(io::write(std::declval<Derived&>(), b))) {
-            return io::write(_self(), b);
+        template<detail::Text T>
+        SGCL_INLINE_HOT expected<size_t, error> write(const T& text) {
+            return _self().write(detail::text_bytes(text));
         }
 
-        template<class D>
-        requires detail::Text<D>
-        SGCL_INLINE_HOT async::task<expected<size_t, error>> async_write(const D& text) noexcept {
-            return io::async_write(_self(), text);
+        template<std::same_as<byte> B>
+        SGCL_INLINE_HOT expected<size_t, error> write(B b) const
+        requires (detail::IsStreamHandle<D> || detail::ConstWritePrimitives<D>) {
+            return _self().write(span<const byte>(&b, 1));
         }
 
-        SGCL_INLINE_HOT async::task<expected<size_t, error>> async_write(byte b) noexcept {
-            return io::async_write(_self(), b);
+        template<std::same_as<byte> B>
+        SGCL_INLINE_HOT expected<size_t, error> write(B b) {
+            return _self().write(span<const byte>(&b, 1));
+        }
+
+        template<detail::Text T>
+        SGCL_INLINE_HOT async::task<expected<size_t, error>> async_write(const T& text) const
+        requires (detail::IsStreamHandle<D> || detail::ConstWritePrimitives<D>) {
+            return _value().async_write(detail::owned_bytes(text));
+        }
+
+        template<detail::Text T>
+        SGCL_INLINE_HOT async::task<expected<size_t, error>> async_write(const T& text) {
+            return _value().async_write(detail::owned_bytes(text));
+        }
+
+        template<std::same_as<byte> B>
+        SGCL_INLINE_HOT async::task<expected<size_t, error>> async_write(B b) const noexcept(detail::NothrowEmpty<D>)
+        requires (detail::IsStreamHandle<D> || detail::ConstWritePrimitives<D>) {
+            return _value().async_write(b);
+        }
+
+        template<std::same_as<byte> B>
+        SGCL_INLINE_HOT async::task<expected<size_t, error>> async_write(B b) noexcept(detail::NothrowEmpty<D>) {
+            return _value().async_write(b);
         }
 
         // Everything from r to its end, written here: the bytes copied
-        template<req::reader R>
-        SGCL_INLINE_HOT expected<size_t, error> copy_from(R&& r) noexcept(noexcept(io::copy(std::declval<Derived&>(), std::forward<R>(r)))) {
-            return io::copy(_self(), std::forward<R>(r));
+        SGCL_INLINE_HOT expected<size_t, error> copy_from(const io::reader& r) const
+        requires (detail::IsStreamHandle<D> || detail::ConstWritePrimitives<D>) {
+            return io::copy(_value(), r);
         }
 
-        template<req::async_reader R>
-        SGCL_INLINE_HOT async::task<expected<size_t, error>> async_copy_from(R&& r) noexcept(detail::NothrowHeld<R>) requires req::async_writer<Derived&> {
-            return io::async_copy(_self(), std::forward<R>(r));
+        SGCL_INLINE_HOT expected<size_t, error> copy_from(const io::reader& r) {
+            return io::copy(_value(), r);
+        }
+
+        SGCL_INLINE_HOT async::task<expected<size_t, error>> async_copy_from(io::reader r) const noexcept(detail::NothrowEmpty<D>)
+        requires (detail::IsStreamHandle<D> || detail::ConstWritePrimitives<D>) {
+            return io::async_copy(_value(), std::move(r));
+        }
+
+        SGCL_INLINE_HOT async::task<expected<size_t, error>> async_copy_from(io::reader r) noexcept(detail::NothrowEmpty<D>) {
+            return io::async_copy(_value(), std::move(r));
         }
 
     protected:
-        writer() = default;
-        ~writer() = default;
+        writer(const writer&) = default;
+        writer& operator=(const writer&) = default;
 
     private:
-        SGCL_INLINE_HOT Derived& _self() noexcept {
-            return static_cast<Derived&>(*this);
+        SGCL_INLINE_HOT const D& _self() const noexcept {
+            return static_cast<const D&>(*this);
+        }
+
+        SGCL_INLINE_HOT D& _self() noexcept {
+            return static_cast<D&>(*this);
+        }
+
+        // As mixin::reader's: the const form only where the primitives
+        // are const, with the table of the const class (every call chosen
+        // on the const object); the mutable form casts nothing
+        SGCL_INLINE_HOT io::writer _value() const noexcept(detail::NothrowEmpty<D>) {
+            const D& self = static_cast<const D&>(*this);
+            if constexpr (detail::IsStreamHandle<D>) {
+                if constexpr (detail::EmptyStream<D>) {
+                    if (!self) [[unlikely]] {
+                        return io::writer(detail::EmptyHandle<D>::stream());
+                    }
+                }
+                detail::check_empty(self);
+                return io::writer(self);
+            } else {
+                detail::check_empty(self);   // a handle bound as a plain class (net::smtp::message): its name, else nothing
+                return io::writer(detail::Borrowed{}, detail::object_of(std::addressof(self)), &detail::writer_table<const D>());
+            }
+        }
+
+        SGCL_INLINE_HOT io::writer _value() noexcept(detail::NothrowEmpty<D>) {
+            D& self = static_cast<D&>(*this);
+            if constexpr (detail::IsStreamHandle<D>) {
+                if constexpr (detail::EmptyStream<D>) {
+                    if (!self) [[unlikely]] {
+                        return io::writer(detail::EmptyHandle<D>::stream());
+                    }
+                }
+                detail::check_empty(self);
+                return io::writer(self);
+            } else {
+                detail::check_empty(self);   // a handle bound as a plain class (net::smtp::message): its name, else nothing
+                return io::writer(detail::Borrowed{}, static_cast<void*>(std::addressof(self)), &detail::writer_table<D>());
+            }
         }
     };
 }

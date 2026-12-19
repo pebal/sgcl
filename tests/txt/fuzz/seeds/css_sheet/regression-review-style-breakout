@@ -1,0 +1,1 @@
+.a::after{content:"</style><script>alert(1)</script>"} .b::before{content:'</STYLE >'}

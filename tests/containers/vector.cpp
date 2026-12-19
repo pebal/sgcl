@@ -3,12 +3,17 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-#include "tests/types.h"
+#include <tests/types.h>
+#include <tests/common/size_edges.h>
+#include <sgcl/concurrent.h>   // concurrent::queue (the handing of nodes between threads below)
 
 #include <array>
 #include <cstring>
+#include <cstddef>
 #include <iterator>
 #include <memory>
+#include <random>
+#include <ranges>
 #include <span>
 #include <sstream>
 #include <stdexcept>
@@ -27,6 +32,20 @@ namespace {
     };
 }
 static_assert(noexcept(std::declval<sgcl::vector<int>&>().push_back(1)));
+
+// detail::VectorOverwrite leaves new elements as the buffer holds them: it
+// takes only the element types a zero fill would value-initialize, and
+// refuses the others by its requires clause (RULES §4 "Forms"), both ways
+namespace {
+    template<class T>
+    concept OverwriteGrows = requires(sgcl::vector<T>& v) { sgcl::detail::VectorOverwrite::grow_within_capacity(v, 0); };
+    template<class T>
+    concept OverwriteResizes = requires(sgcl::vector<T>& v) { sgcl::detail::VectorOverwrite::resize(v, 0); };
+}
+static_assert(OverwriteGrows<std::byte> && OverwriteGrows<int> && OverwriteGrows<char*>);
+static_assert(OverwriteResizes<std::byte> && OverwriteResizes<double>);
+static_assert(!OverwriteGrows<sgcl::tracked_ptr<int>> && !OverwriteGrows<std::string> && !OverwriteGrows<int ThrowingCopy::*>);
+static_assert(!OverwriteResizes<sgcl::tracked_ptr<int>> && !OverwriteResizes<std::string>);
 static_assert(noexcept(std::declval<sgcl::vector<int>&>().emplace_back()));
 static_assert(noexcept(std::declval<sgcl::vector<int>&>().insert(std::declval<sgcl::vector<int>&>().cbegin(), 1)));
 static_assert(noexcept(std::declval<sgcl::vector<int>&>().erase(std::declval<sgcl::vector<int>&>().cbegin())));
@@ -1521,6 +1540,56 @@ TEST(Vector_Test, CountsAtTheLimits) {
     EXPECT_EQ(v.as_slice(0, 0).size(), 0u);
 }
 
+// The counts of reserve, resize and insert at every edge of size_t and
+// around the vector's size and max_size() (tests/common/size_edges.h,
+// package 1272a): past what the page allows, length_error and the vector as
+// it was; within it and affordable, the documented result; never a count that
+// a sum with the size wrapped into a small one
+TEST(Vector_Test, CountsAtTheEdgesOfSizeT) {
+    const sgcl::vector<int> three = {1, 2, 3};
+    const size_t max = three.max_size();
+    auto unchanged = [](const sgcl::vector<int>& v) {
+        ASSERT_EQ(v.size(), 3u);
+        EXPECT_EQ(v[0], 1);
+        EXPECT_EQ(v[2], 3);
+    };
+    sgcl_test::for_each_size_edge<size_t>({3, max}, [&](size_t n) {
+        sgcl::vector<int> v = three;
+        if (n > max) {
+            EXPECT_THROW(v.reserve(n), std::length_error);
+            EXPECT_THROW(v.resize(n), std::length_error);
+            EXPECT_THROW(v.resize(n, 7), std::length_error);
+            unchanged(v);
+        } else if (n <= sgcl_test::size_edge_affordable) {
+            v.reserve(n);
+            EXPECT_GE(v.capacity(), n);
+            unchanged(v);
+            v.resize(n);
+            EXPECT_EQ(v.size(), n);
+            sgcl::vector<int> w = three;
+            w.resize(n, 7);
+            ASSERT_EQ(w.size(), n);
+            if (n > 3) {
+                EXPECT_EQ(w[n - 1], 7);
+            }
+        }
+        sgcl::vector<int> u = three;
+        if (n > max - 3) {
+            EXPECT_THROW(u.insert(u.begin() + 1, n, 7), std::length_error);
+            unchanged(u);
+        } else if (n <= sgcl_test::size_edge_affordable) {
+            u.insert(u.begin() + 1, n, 7);
+            ASSERT_EQ(u.size(), 3 + n);
+            EXPECT_EQ(u[0], 1);
+            EXPECT_EQ(u[n + 1], 2);
+            EXPECT_EQ(u[n + 2], 3);
+        }
+    });
+    // the refusing branches are reached, the sums with the size among them
+    EXPECT_GE(sgcl_test::count_size_edges<size_t>({3, max}, [&](size_t n) { return n > max; }), 6u);
+    EXPECT_GE(sgcl_test::count_size_edges<size_t>({3, max}, [&](size_t n) { return n > max - 3 && n <= max; }), 2u);
+}
+
 TEST(Vector_Test, ACountNoMemoryHoldsEnds) {
     GTEST_FLAG_SET(death_test_style, "threadsafe");   // a forked child may not allocate managed memory (os.h)
     auto reserve = [] {
@@ -1721,4 +1790,326 @@ TEST(Vector_Test, IteratorsAsThePageStatesThem) {
     exact.swap(other);
     EXPECT_EQ(it, other.begin());
     EXPECT_TRUE(exact.empty());
+}
+
+// The bulk builds (the constructors, assign, resize, an insertion within
+// the capacity) count the elements in a local and store the count once;
+// contiguous plain elements of T itself are one copy of bytes, copies of
+// a one-byte value one fill. Every source kind at the lengths where
+// copy_bytes and fill_bytes change their blocks (16, 32, 64 bytes), a page
+// and a buffer past many pages.
+namespace {
+    constexpr size_t BulkLengths[] = {0, 1, 2, 3, 4, 7, 8, 15, 16, 17, 31, 32, 33, 63, 64, 65, 4095, 4096, 4097, size_t(1) << 20};
+
+    std::vector<std::byte> byte_pattern(size_t n) {
+        std::vector<std::byte> out(n);
+        for (size_t i = 0; i < n; ++i) {
+            out[i] = std::byte((i * 131 + n) & 0xFF);
+        }
+        return out;
+    }
+
+    template<class A, class B>
+    bool same_elements(const A& a, const B& b) {
+        return std::ranges::equal(a, b);
+    }
+
+    // Built from an int (a view's element), copied, assigned: each throws
+    // at the k-th call of all three together, and every live one counts
+    struct Tally {
+        static inline int alive = 0;
+        static inline int calls = 0;
+        static inline int throw_at = -1;
+        int v;
+        static void tick() {
+            if (calls++ == throw_at) {
+                throw std::runtime_error("tally");
+            }
+        }
+        Tally(int x) : v(x) { tick(); ++alive; }
+        Tally(const Tally& o) : v(o.v) { tick(); ++alive; }
+        Tally& operator=(const Tally& o) { tick(); v = o.v; return *this; }
+        ~Tally() { --alive; }
+    };
+
+    template<class V>
+    std::vector<int> tally_values(const V& v) {
+        std::vector<int> out;
+        for (auto& e : v) {
+            out.push_back(e.v);
+        }
+        return out;
+    }
+
+    // An int in a struct with a default member initializer: not trivially
+    // default constructible, a store of a char-sized member per element
+    struct Flag {
+        char c = 'f';
+    };
+}
+
+TEST(Vector_Test, BulkBuildOfBytesFromEverySourceAtTheCopyLengths) {
+    for (size_t n : BulkLengths) {
+        SCOPED_TRACE(n);
+        const auto src = byte_pattern(n);
+        sgcl::vector<std::byte> from_iterators(src.begin(), src.end());
+        EXPECT_TRUE(same_elements(from_iterators, src));
+        sgcl::vector<std::byte> from_range(sgcl::from_range, src);
+        EXPECT_TRUE(same_elements(from_range, src));
+        sgcl::vector<std::byte> from_pointers(src.data(), src.data() + n);
+        EXPECT_TRUE(same_elements(from_pointers, src));
+        sgcl::vector<std::byte> from_const(sgcl::from_range, std::span<const std::byte>(src.data(), n));   // const elements: the same value type
+        EXPECT_TRUE(same_elements(from_const, src));
+        sgcl::vector<std::byte> copy(from_iterators);
+        EXPECT_TRUE(same_elements(copy, src));
+        EXPECT_TRUE(n == 0 || copy.data() != from_iterators.data());
+        sgcl::vector<std::byte> from_dynamic_array(sgcl::from_range, sgcl::dynamic_array<std::byte>(src.begin(), src.end()));
+        EXPECT_TRUE(same_elements(from_dynamic_array, src));
+        auto flip = [](std::byte b) { return b ^ std::byte{0x5A}; };
+        sgcl::vector<std::byte> from_view(sgcl::from_range, src | std::views::transform(flip));   // not contiguous: element by element
+        EXPECT_TRUE(same_elements(from_view, src | std::views::transform(flip)));
+        EXPECT_EQ(from_iterators.size(), n);
+        EXPECT_EQ(from_view.size(), n);
+    }
+}
+
+TEST(Vector_Test, BulkBuildOfCharsFromStringsAndASinglePassRange) {
+    for (size_t n : BulkLengths) {
+        SCOPED_TRACE(n);
+        std::string text(n, ' ');
+        for (size_t i = 0; i < n; ++i) {
+            text[i] = char('a' + i % 26);
+        }
+        sgcl::string managed{std::string_view(text)};
+        sgcl::vector<char> from_managed(managed.begin(), managed.end());
+        EXPECT_TRUE(same_elements(from_managed, text));
+        sgcl::vector<char> from_std(text.begin(), text.end());
+        EXPECT_TRUE(same_elements(from_std, text));
+        std::istringstream in(text);
+        sgcl::vector<char> single_pass{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+        EXPECT_TRUE(same_elements(single_pass, text));
+        sgcl::vector<unsigned char> converted(text.begin(), text.end());   // another value type: element by element
+        EXPECT_EQ(converted.size(), n);
+        EXPECT_TRUE(n == 0 || converted[n - 1] == (unsigned char)text[n - 1]);
+    }
+}
+
+TEST(Vector_Test, BulkBuildOfWiderElements) {
+    for (size_t n : {size_t(0), size_t(1), size_t(3), size_t(4), size_t(5), size_t(7), size_t(8), size_t(9), size_t(15), size_t(16), size_t(17), size_t(1024), size_t(1) << 18}) {
+        SCOPED_TRACE(n);
+        std::vector<int> ints(n);
+        for (size_t i = 0; i < n; ++i) {
+            ints[i] = int(i * 7 - 3);
+        }
+        sgcl::vector<int> a(ints.begin(), ints.end());
+        EXPECT_TRUE(same_elements(a, ints));
+        sgcl::vector<int> b(a);
+        EXPECT_TRUE(same_elements(b, ints));
+        auto twice = [](int x) { return x * 2; };
+        sgcl::vector<int> c(sgcl::from_range, ints | std::views::transform(twice));
+        EXPECT_TRUE(same_elements(c, ints | std::views::transform(twice)));
+        sgcl::vector<double> d(ints.begin(), ints.end());   // converted
+        EXPECT_EQ(d.size(), n);
+        EXPECT_TRUE(n == 0 || d[n - 1] == double(ints[n - 1]));
+        sgcl::vector<double> e(d);
+        EXPECT_TRUE(same_elements(e, d));
+        sgcl::vector<Flag> flags(n);
+        EXPECT_EQ(flags.size(), n);
+        EXPECT_TRUE(std::ranges::all_of(flags, [](const Flag& f) { return f.c == 'f'; }));
+        sgcl::vector<Flag> flag_copy(flags);
+        EXPECT_EQ(flag_copy.size(), n);
+    }
+    std::array<long, 5> fixed = {1, 2, 3, 4, 5};
+    sgcl::vector<long> from_array(fixed.begin(), fixed.end());
+    EXPECT_TRUE(same_elements(from_array, fixed));
+    const std::array<long, 3> constant = {7, 8, 9};
+    sgcl::vector<long> from_const_array(sgcl::from_range, constant);
+    EXPECT_TRUE(same_elements(from_const_array, constant));
+}
+
+TEST(Vector_Test, BulkFillAtTheFillLengths) {
+    for (size_t n : BulkLengths) {
+        SCOPED_TRACE(n);
+        sgcl::vector<char> chars(n, 'x');
+        EXPECT_EQ(chars.size(), n);
+        EXPECT_EQ(std::ranges::count(chars, 'x'), ptrdiff_t(n));
+        sgcl::vector<bool> flags(n, true);
+        EXPECT_EQ(std::ranges::count(flags, true), ptrdiff_t(n));
+        sgcl::vector<std::byte> zeros(n, std::byte{0});
+        EXPECT_EQ(std::ranges::count(zeros, std::byte{0}), ptrdiff_t(n));
+        sgcl::vector<int> ints(n, -5);
+        EXPECT_EQ(std::ranges::count(ints, -5), ptrdiff_t(n));
+        // assign within the capacity: the old elements assigned, the rest
+        // filled above them, nothing past the new end written
+        sgcl::vector<char> v(n + 40, '#');
+        v.resize(n / 2);
+        v.assign(n, 'y');
+        EXPECT_EQ(v.size(), n);
+        EXPECT_EQ(std::ranges::count(v, 'y'), ptrdiff_t(n));
+        EXPECT_EQ(std::count(v.data() + n, v.data() + n + 40, '#'), 40);   // within the capacity, past the size
+    }
+}
+
+TEST(Vector_Test, BulkAssignAndResizeWithinTheCapacity) {
+    for (size_t n : BulkLengths) {
+        SCOPED_TRACE(n);
+        const auto src = byte_pattern(n);
+        sgcl::vector<std::byte> v(n + 40, std::byte{0xAA});
+        v.resize(n / 2);
+        auto data = v.data();
+        v.assign(src.begin(), src.end());   // n / 2 assigned, the rest copied above them
+        EXPECT_EQ(v.data(), data);
+        EXPECT_TRUE(same_elements(v, src));
+        EXPECT_EQ(std::count(v.data() + n, v.data() + n + 40, std::byte{0xAA}), 40);
+        v.assign(src.begin(), src.begin() + ptrdiff_t(n / 3));   // shorter: the rest destroyed
+        EXPECT_EQ(v.size(), n / 3);
+        v = sgcl::vector<std::byte>(src.begin(), src.end());
+        sgcl::vector<std::byte> w;
+        w.reserve(n + 1);
+        w = v;   // the copy assignment within the capacity
+        EXPECT_TRUE(same_elements(w, src));
+        w.assign(w.begin() + ptrdiff_t(n / 2), w.end());   // from itself: its own upper half
+        EXPECT_TRUE(same_elements(w, std::span<const std::byte>(src.data() + n / 2, n - n / 2)));
+        sgcl::vector<Flag> flags;
+        flags.reserve(n);
+        flags.resize(n);
+        EXPECT_EQ(flags.size(), n);
+        EXPECT_TRUE(std::ranges::all_of(flags, [](const Flag& f) { return f.c == 'f'; }));
+    }
+}
+
+TEST(Vector_Test, BulkBuildThatThrowsHalfWay) {
+    Tally::alive = 0;
+    {
+        std::vector<Tally> src;
+        for (int i = 0; i < 6; ++i) {
+            src.emplace_back(i);
+        }
+        const int base = Tally::alive;
+        // the constructors: the fourth copy throws, the three before it are
+        // destroyed once, nothing is left
+        Tally::calls = 0;
+        Tally::throw_at = 3;
+        EXPECT_THROW(sgcl::vector<Tally> v(src.begin(), src.end()), std::runtime_error);
+        EXPECT_EQ(Tally::alive, base);
+        Tally::calls = 0;
+        EXPECT_THROW(sgcl::vector<Tally> v(4, src[0]), std::runtime_error);
+        EXPECT_EQ(Tally::alive, base);
+        Tally::calls = 0;
+        auto ints = std::views::iota(0, 6);
+        EXPECT_THROW(sgcl::vector<Tally> v(sgcl::from_range, ints), std::runtime_error);   // from a view: built from an int
+        EXPECT_EQ(Tally::alive, base);
+        Tally::throw_at = -1;
+        sgcl::vector<Tally> whole(src.begin(), src.end());
+        Tally::calls = 0;
+        Tally::throw_at = 3;
+        EXPECT_THROW(sgcl::vector<Tally> copy(whole), std::runtime_error);
+        EXPECT_EQ(Tally::alive, base + 6);
+        // assign within the capacity: two assigned, two appended, the
+        // fifth call throws; the appended ones stay, counted (assign.md)
+        Tally::throw_at = -1;
+        sgcl::vector<Tally> v(src.begin(), src.begin() + 2);
+        v.reserve(8);
+        Tally::calls = 0;
+        Tally::throw_at = 4;
+        EXPECT_THROW(v.assign(src.begin(), src.end()), std::runtime_error);
+        EXPECT_EQ(tally_values(v), (std::vector<int>{0, 1, 2, 3}));
+        EXPECT_EQ(Tally::alive, base + 6 + 4);
+        v.resize(2, src[5]);   // smaller: two destroyed, nothing copied
+        Tally::calls = 0;
+        Tally::throw_at = 2;
+        EXPECT_THROW(v.assign(5, src[5]), std::runtime_error);   // two assigned, the first appended copy throws
+        EXPECT_EQ(tally_values(v), (std::vector<int>{5, 5}));
+        EXPECT_EQ(Tally::alive, base + 6 + 2);
+        Tally::throw_at = -1;
+    }
+    EXPECT_EQ(Tally::alive, 0);   // every element built was destroyed once
+}
+
+TEST(Vector_Test, BulkBuildOfTrackedElementsKeepsTheTargets) {
+    for (size_t n : {size_t(1), size_t(2), size_t(64), size_t(5000)}) {
+        sgcl::vector<tracked_ptr<int>> v;
+        off_frame([&] {
+            sgcl::vector<tracked_ptr<int>> original;
+            for (size_t i = 0; i < n; ++i) {
+                original.push_back(make_tracked<int>(int(i)));
+            }
+            sgcl::vector<tracked_ptr<int>> copy(original);
+            sgcl::vector<tracked_ptr<int>> ranged(original.begin(), original.end());
+            v = copy;
+            v.assign(ranged.begin(), ranged.end());
+        });
+        collector::force_collect(true);
+        ASSERT_EQ(v.size(), n);
+        for (size_t i = 0; i < n; ++i) {
+            ASSERT_TRUE(v[i] != nullptr);
+            EXPECT_EQ(*v[i], int(i));
+        }
+    }
+}
+
+// What a slice of the old buffer reads after a reallocation and after the
+// vector is gone, by the table of as_slice's page (audit core-cont 1: the
+// page promised the elements "unchanged" for every type, which held only
+// for these two rows; the elements of any other type are moved-from and
+// destroyed there, and the page now says to read them only while the
+// vector keeps them)
+TEST(Vector_Test, TheSliceOfTheOldBuffer) {
+    sgcl::slice<int> ints;
+    sgcl::slice<sgcl::tracked_ptr<int>> pointers;
+    off_frame([&] {
+        sgcl::vector<int> v = {1, 2, 3};
+        ints = v.as_slice();
+        v.reserve(v.capacity() * 4);   // a new buffer
+        v[0] = 10;
+        EXPECT_EQ(ints[0], 1);
+        EXPECT_EQ(ints[2], 3);
+        sgcl::vector<sgcl::tracked_ptr<int>> w;
+        for (int i : sgcl::range(3)) {
+            w.push_back(sgcl::make_tracked<int>(i + 1));
+        }
+        pointers = w.as_slice();
+        w.reserve(w.capacity() * 4);
+        w[0] = nullptr;   // the first int now held by the old buffer alone
+    });
+    // both vectors gone and collected: their old buffers kept by the slices,
+    // as they were, and the targets by the old buffer's words
+    collector::clear_stack();
+    collector::force_collect(true);
+    collector::force_collect(true);
+    EXPECT_EQ(ints.size(), 3u);
+    EXPECT_EQ(ints[1], 2);
+    ASSERT_EQ(pointers.size(), 3u);
+    for (int i : sgcl::range(3)) {
+        ASSERT_TRUE(pointers[size_t(i)] != nullptr);
+        EXPECT_EQ(*pointers[size_t(i)], i + 1);
+    }
+    // a string's slice: the buffer held, the size kept; its elements are
+    // not read here, being the moved-from strings the page warns of
+    sgcl::vector<sgcl::string> s = {"abc", "def"};
+    sgcl::slice<sgcl::string> strings = s.as_slice();
+    EXPECT_EQ(strings[0], "abc");   // read while the vector keeps them
+    s.reserve(s.capacity() * 4);
+    EXPECT_EQ(strings.size(), 2u);
+    EXPECT_EQ(s[1], "def");
+}
+
+// as_span() of a vector of bytes: its data and size, no slice made (DESIGN
+// 1025); the empty span for a default and a moved-from vector
+TEST(Vector_Tests, BytesAsASpanFromDataAndSize) {
+    sgcl::vector<std::byte> v(3, std::byte{7});
+    span<const byte> s = v.as_span();
+    EXPECT_EQ(s.data(), v.data());
+    EXPECT_EQ(s.size(), 3u);
+    EXPECT_EQ(s[2], std::byte{7});
+    static_assert(noexcept(v.as_span()));
+    sgcl::vector<std::byte> none;
+    EXPECT_TRUE(none.as_span().empty());
+    auto to = std::move(v);
+    EXPECT_TRUE(v.as_span().empty());
+    EXPECT_EQ(to.as_span().size(), 3u);
+    EXPECT_EQ(to.as_span().data(), to.data());
+    to.push_back(std::byte{9});   // a span after growth reads the new buffer
+    EXPECT_EQ(to.as_span().size(), 4u);
+    EXPECT_EQ(to.as_span()[3], std::byte{9});
 }

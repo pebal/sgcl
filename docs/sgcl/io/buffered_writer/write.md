@@ -3,15 +3,15 @@
 # sgcl::io::buffered_writer::write, async_write
 
 ```cpp
-expected<size_t, error> write(const slice<const byte>& data) const;                      // (1)
-async::task<expected<size_t, error>> async_write(const slice<const byte>& data) const    // (2)
-    noexcept;
+expected<size_t, error> write(span<const byte> data) const;                               // (1)
+async::task<expected<size_t, error>> async_write(const slice<const byte>& data) const;    // (2)
 ```
 
-Writes `data` into the block. When the block is full it is written to the stream underneath and filled again; while
-the block is empty, a part of at least the block's size (8 KB) goes to the stream directly, with no copy. What is
-left in the block waits for the next write, a [flush](flush.md) or the [close](close.md). The text and the byte forms,
-`write("text")` and `write(byte('\n'))`, are [mixin::writer's](../mixin/writer/write.md), brought back beside these.
+Writes `data` into the block: when it fits in what is left, with no error kept, one copy inline. When the block is
+full it is written to the stream underneath and filled again; while the block is empty, a part of at least the
+block's size (8 KB) goes to the stream directly, with no copy. What is left in the block waits for the next write, a
+[flush](flush.md) or the [close](close.md). The text and the byte forms, `write("text")` and `write(byte('\n'))`, are
+[mixin::writer's](../mixin/writer/write.md), brought back beside these.
 
 After an error the writer has kept (a failure of the stream, a write after the close), a write gives that error at
 once and writes nothing; a write after the close is `errc::closed`, kept as the first error when there is none.
@@ -19,7 +19,7 @@ once and writes nothing; a write after the close is `errc::closed`, kept as the 
 1. Writes on the calling thread.
 2. The same for a task: the block is moved into managed memory by the first async operation, once for the writer's
    life, and written with the stream's `async_write`, or its `write` on the blocking pool for a stream that has only
-   that. `data` is written from where it lies: a slice with an owner (a `string`'s, a `vector`'s) keeps it in the
+   that. `data` is written from where it lies: the slice and its owner (a `string`, a `vector`) are kept in the
    task's frame. The writer is held by the handle the task was made from: the caller keeps it alive until the task is
    done.
 
@@ -27,7 +27,7 @@ once and writes nothing; a write after the close is `errc::closed`, kept as the 
 
 | Parameter | Description |
 |---|---|
-| `data` | the bytes to write |
+| `data` | the bytes to write: (1) the caller's memory, any contiguous bytes (an array on the stack, a `vector<byte>`, a `std::vector`, a slice), nothing of it kept once the call returns; (2) a slice, which the task holds, and its owner with it, until it ends |
 
 ## Return value
 
@@ -40,15 +40,16 @@ Linear in `data.size()`: a copy into the block, a write of the stream per block 
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task is made.
 - (1) What the write of the stream underneath throws: a [file](../file/write.md)'s `std::system_error` when the
   reactor's thread cannot be started.
-- (2) None. What the write throws is the task's: its `co_await` rethrows it.
+- (2) What the write throws is the task's: its `co_await` rethrows it.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

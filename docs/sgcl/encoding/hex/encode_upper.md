@@ -3,19 +3,17 @@
 # sgcl::encoding::hex::encode_upper
 
 ```cpp
-static string encode_upper(const slice<const byte>& data);    // (1)
-static string encode_upper(const string& text);               // (2)
-template<class T>
-static string encode_upper(const T& text);                    // (3)
+static string encode_upper(span<const byte> data);    // (1)
+static string encode_upper(string_view text);         // (2)
 ```
 
 The upper-case hexadecimal digits of bytes, two a byte, as [encode](encode.md) writes the lower-case ones. Go
 has no such function; its `%X` of `fmt` writes them.
 
 1. The digits of `data`.
-2. The digits of the bytes of `text`.
-3. The same as (2) for a literal, a character array or a `std::string_view`, read where it lies; it takes part
-   only for those.
+2. The digits of the bytes of `text`, read where they lie. The text is given as a
+   [string_view](../../core/aliases.md), which every text converts to: a string or a piece of one, a `std::string`, a
+   literal, a `char*` or a `const char*` up to its NUL. A text never reaches (1), nor bytes (2).
 
 ## Parameters
 
@@ -39,8 +37,8 @@ Linear in the size of the input.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

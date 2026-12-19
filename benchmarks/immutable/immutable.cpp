@@ -23,6 +23,28 @@
 //                                     long keys, find, n built at once;
 //                                     std: std::map changing in place, the
 //                                     price of a version against none
+//   im flex sgcl|immer|immer-unsafe [n=1000000]
+//                                     the cuts and joins of an RRB vector
+//                                     (immer: flex_vector): two vectors of
+//                                     n/2 joined (concat), a vector of n
+//                                     cut at random places (take, drop),
+//                                     an element inserted and one erased at
+//                                     random places (a version each), a
+//                                     random read and a walk of the vector
+//                                     those leave relaxed; ns per operation
+//                                     (per element for the walk)
+//   im algebra sgcl|loop|immer [n=200000]
+//                                     a map of n random long keys and a
+//                                     version of it with a hundredth of its
+//                                     keys set anew, a hundredth erased and
+//                                     a hundredth added: merge, intersect,
+//                                     subtract of the two, a filter keeping
+//                                     half, and the diff of the two, µs per
+//                                     operation; loop: the same with the
+//                                     builder, element by element (what a
+//                                     program writes without them); immer:
+//                                     its diff (it has no merge or filter of
+//                                     maps; the loop over its transient)
 //   im map builder|immer-builder [n=200000]
 //                                     the map's builder (thaw / freeze;
 //                                     immer: transient / persistent): n
@@ -33,8 +55,9 @@
 //
 // The immer variants need immer's headers: cmake -DSGCL_IMMER_INCLUDE=<dir>
 // (the checkout's root); without it the binary has the sgcl variant only.
-#include "sgcl/sgcl.h"
-#include "benchmarks/common.h"
+#include <sgcl/core.h>
+#include <sgcl/immutable.h>
+#include <benchmarks/common.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -48,6 +71,8 @@
 #include <immer/map.hpp>
 #include <immer/map_transient.hpp>
 #include <immer/memory_policy.hpp>
+#include <immer/algorithm.hpp>
+#include <immer/flex_vector.hpp>
 #include <immer/vector.hpp>
 #include <immer/vector_transient.hpp>
 #define SGCL_HAS_IMMER 1
@@ -83,6 +108,76 @@ namespace {
         }
         std::printf("vector %s n=%ld push_back=%.1f get=%.1f set=%.1f build=%.1f cpu=%.2fs\n", variant, n, best[0] * 1e9 / n, best[1] * 1e9 / n, best[2] * 1e9 / n, best[3] * 1e9 / n, bench::cpu_seconds());
     }
+
+    // The RRB vector's cuts and joins; the best of three runs
+    template<class Vec>
+    void flex_case(const char* variant, long n) {
+        Vec a, b;
+        for (long i = 0; i < n / 2; ++i) {
+            a = a.push_back(i);
+            b = b.push_back(n / 2 + i);
+        }
+        const long joins = 20000, cuts = 20000, edits = 20000, reads = 1000000;
+        double best[6] = {1e9, 1e9, 1e9, 1e9, 1e9, 1e9};
+        std::mt19937_64 rng(5);
+        for (int rep = 0; rep < 3; ++rep) {
+            double t[6];
+            auto t0 = bench::Clock::now();
+            Vec c;
+            for (long i = 0; i < joins; ++i) {
+                c = (i & 1 ? b : a).concat(i & 1 ? a : b);
+            }
+            t[0] = bench::seconds_since(t0) / joins;
+            sink += long(c.size());
+            Vec v = a.concat(b);
+            t0 = bench::Clock::now();
+            for (long i = 0; i < cuts; ++i) {
+                auto p = rng() % n;
+                sink += long(v.take(p).size() + v.drop(p).size());
+            }
+            t[1] = bench::seconds_since(t0) / (2 * cuts);
+            t0 = bench::Clock::now();
+            Vec e = v;
+            for (long i = 0; i < edits; ++i) {
+                e = e.insert(rng() % (e.size() + 1), i);
+                e = e.erase(rng() % e.size());
+            }
+            t[2] = bench::seconds_since(t0) / (2 * edits);
+            t0 = bench::Clock::now();
+            for (long i = 0; i < reads; ++i) {
+                sink += e[(i * 7919) % e.size()];
+            }
+            t[3] = bench::seconds_since(t0) / reads;
+            t0 = bench::Clock::now();
+            long s = 0;
+            for (long x : e) {
+                s += x;
+            }
+            sink += s;
+            t[4] = bench::seconds_since(t0) / double(e.size());
+            for (int k = 0; k < 5; ++k) best[k] = std::min(best[k], t[k]);
+        }
+        std::printf("flex %s n=%ld concat=%.1f cut=%.1f edit=%.1f get=%.2f walk=%.3f cpu=%.2fs\n", variant, n, best[0] * 1e9, best[1] * 1e9, best[2] * 1e9, best[3] * 1e9, best[4] * 1e9, bench::cpu_seconds());
+    }
+
+#if SGCL_HAS_IMMER
+    // immer's flex_vector under the names the case calls
+    template<class Policy>
+    struct Flex {
+        immer::flex_vector<long, Policy> v;
+
+        Flex push_back(long x) const { return {v.push_back(x)}; }
+        Flex concat(const Flex& o) const { return {v + o.v}; }
+        Flex take(size_t n) const { return {v.take(n)}; }
+        Flex drop(size_t n) const { return {v.drop(n)}; }
+        Flex insert(size_t i, long x) const { return {v.insert(i, x)}; }
+        Flex erase(size_t i) const { return {v.erase(i)}; }
+        size_t size() const { return v.size(); }
+        long operator[](size_t i) const { return v[i]; }
+        auto begin() const { return v.begin(); }
+        auto end() const { return v.end(); }
+    };
+#endif
 
     template<class Map, class Insert, class Find, class Build>
     void map_case(const char* variant, const std::vector<long>& keys, Insert insert, Find find, Build build) {
@@ -158,6 +253,48 @@ namespace {
         std::printf("map %s n=%ld build=%.1f find=%.1f edit=%.1f edit_each=%.1f cpu=%.2fs\n", variant, n, best[0] * 1e9 / n, best[1] * 1e9 / n, best[2] * 1e9 / changes, best[3] * 1e9 / changes, bench::cpu_seconds());
     }
 
+
+    // The algebra of two versions of a map: `make` the two (a and its
+    // changed version b), then the five operations, µs each, the best of
+    // three rounds of `rounds`
+    template<class Merge, class Intersect, class Subtract, class Filter, class Diff>
+    void algebra_case(const char* variant, long n, Merge merge, Intersect intersect, Subtract subtract, Filter filter, Diff diff) {
+        double best[5] = {1e9, 1e9, 1e9, 1e9, 1e9};
+        const int rounds = 20;
+        for (int rep = 0; rep < 3; ++rep) {
+            double t[5];
+            auto t0 = bench::Clock::now();
+            for (int r = 0; r < rounds; ++r) sink += merge();
+            t[0] = bench::seconds_since(t0) / rounds;
+            t0 = bench::Clock::now();
+            for (int r = 0; r < rounds; ++r) sink += intersect();
+            t[1] = bench::seconds_since(t0) / rounds;
+            t0 = bench::Clock::now();
+            for (int r = 0; r < rounds; ++r) sink += subtract();
+            t[2] = bench::seconds_since(t0) / rounds;
+            t0 = bench::Clock::now();
+            for (int r = 0; r < rounds; ++r) sink += filter();
+            t[3] = bench::seconds_since(t0) / rounds;
+            t0 = bench::Clock::now();
+            for (int r = 0; r < rounds; ++r) sink += diff();
+            t[4] = bench::seconds_since(t0) / rounds;
+            for (int k = 0; k < 5; ++k) best[k] = std::min(best[k], t[k]);
+        }
+        std::printf("algebra %s n=%ld merge=%.1f intersect=%.1f subtract=%.1f filter=%.1f diff=%.2f cpu=%.2fs\n", variant, n, best[0] * 1e6, best[1] * 1e6, best[2] * 1e6, best[3] * 1e6, best[4] * 1e6, bench::cpu_seconds());
+    }
+
+    template<class Map>
+    std::pair<Map, Map> two_versions(const std::vector<long>& keys) {
+        auto t = Map().thaw();
+        for (size_t i = 0; i < keys.size(); ++i) t.set(keys[i], (long)i);
+        Map a = t.freeze();
+        Map b = a;
+        for (size_t i = 0; i < keys.size() / 100; ++i) {
+            b = b.set(keys[i * 100], -1L).erase(keys[i * 100 + 50]).set(-(long)i - 1, (long)i);
+        }
+        return {a, b};
+    }
+
     std::vector<long> random_keys(long n) {
         std::mt19937_64 rng(99);
         std::vector<long> keys(n);
@@ -196,6 +333,64 @@ int main(int argc, char** argv) {
                 [](auto& v, long i) { return v[i]; },
                 [](auto& v, long i, long x) { return v.set(i, x); },
                 [](long n) { auto t = V{}.transient(); for (long i = 0; i < n; ++i) t.push_back(i); return t.persistent(); });
+            return 0;
+        }
+#endif
+    } else if (what == "flex") {
+        long n = argc > 3 ? std::atol(argv[3]) : 1000000;
+        if (variant == "sgcl") {
+            flex_case<sgcl::immutable::vector<long>>("sgcl", n);
+            return 0;
+        }
+#if SGCL_HAS_IMMER
+        if (variant == "immer") {
+            flex_case<Flex<immer::default_memory_policy>>("immer", n);
+            return 0;
+        }
+        if (variant == "immer-unsafe") {
+            flex_case<Flex<unsafe_policy>>("immer-unsafe", n);
+            return 0;
+        }
+#endif
+    } else if (what == "algebra") {
+        long n = argc > 3 ? std::atol(argv[3]) : 200000;
+        auto keys = random_keys(n);
+        using M = sgcl::immutable::map<long, long>;
+        auto [a, b] = two_versions<M>(keys);
+        if (variant == "sgcl") {
+            algebra_case("sgcl", n,
+                [&] { return (long)a.merge(b).size(); },
+                [&] { return (long)a.intersect(b).size(); },
+                [&] { return (long)a.subtract(b).size(); },
+                [&] { return (long)a.filter([](const auto& e) { return e.second & 1; }).size(); },
+                [&] { long c = 0; sgcl::immutable::diff(a, b, [&](const auto&) { ++c; }, [&](const auto&) { ++c; }, [&](const auto&, const auto&) { ++c; }); return c; });
+            return 0;
+        }
+        if (variant == "loop") {   // the builder, element by element
+            algebra_case("loop", n,
+                [&] { auto t = a.thaw(); for (auto& e : b) t.insert(e.first, e.second); return (long)t.freeze().size(); },
+                [&] { auto t = M().thaw(); for (auto& e : a) if (b.contains(e.first)) t.insert(e.first, e.second); return (long)t.freeze().size(); },
+                [&] { auto t = a.thaw(); for (auto& e : b) t.erase(e.first); return (long)t.freeze().size(); },
+                [&] { auto t = M().thaw(); for (auto& e : a) if (e.second & 1) t.insert(e.first, e.second); return (long)t.freeze().size(); },
+                [&] { long c = 0; for (auto& e : b) { auto p = a.try_get(e.first); if (!p || *p != e.second) ++c; } for (auto& e : a) if (!b.contains(e.first)) ++c; return c; });
+            return 0;
+        }
+#if SGCL_HAS_IMMER
+        if (variant == "immer") {
+            using IM = immer::map<long, long>;
+            auto ta = IM{}.transient();
+            for (size_t i = 0; i < keys.size(); ++i) ta.set(keys[i], (long)i);
+            IM ia = ta.persistent();
+            IM ib = ia;
+            for (size_t i = 0; i < keys.size() / 100; ++i) {
+                ib = ib.set(keys[i * 100], -1L).erase(keys[i * 100 + 50]).set(-(long)i - 1, (long)i);
+            }
+            algebra_case("immer", n,
+                [&] { auto t = ia.transient(); for (auto& e : ib) if (!t.find(e.first)) t.set(e.first, e.second); return (long)t.persistent().size(); },
+                [&] { auto t = IM{}.transient(); for (auto& e : ia) if (ib.find(e.first)) t.set(e.first, e.second); return (long)t.persistent().size(); },
+                [&] { auto t = ia.transient(); for (auto& e : ib) t.erase(e.first); return (long)t.persistent().size(); },
+                [&] { auto t = IM{}.transient(); for (auto& e : ia) if (e.second & 1) t.set(e.first, e.second); return (long)t.persistent().size(); },
+                [&] { long c = 0; immer::diff(ia, ib, immer::make_differ([&](const auto&) { ++c; }, [&](const auto&) { ++c; }, [&](const auto&, const auto&) { ++c; })); return c; });
             return 0;
         }
 #endif
@@ -269,6 +464,6 @@ int main(int argc, char** argv) {
         }
 #endif
     }
-    std::fprintf(stderr, "usage: bench_immutable vector sgcl|immer|immer-unsafe [n], bench_immutable list sgcl|std [n], bench_immutable map sgcl|immer|immer-unsafe|std|builder|immer-builder [n]%s\n", SGCL_HAS_IMMER ? "" : "   (built without immer: cmake -DSGCL_IMMER_INCLUDE=<dir>)");
+    std::fprintf(stderr, "usage: bench_immutable vector sgcl|immer|immer-unsafe [n], bench_immutable flex sgcl|immer|immer-unsafe [n], bench_immutable algebra sgcl|loop|immer [n], bench_immutable list sgcl|std [n], bench_immutable map sgcl|immer|immer-unsafe|std|builder|immer-builder [n]%s\n", SGCL_HAS_IMMER ? "" : "   (built without immer: cmake -DSGCL_IMMER_INCLUDE=<dir>)");
     return 2;
 }

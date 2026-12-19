@@ -3,7 +3,7 @@
 # sgcl::io::disable_echo
 
 ```cpp
-#include "sgcl/io/terminal.h"   // or "sgcl/io.h"
+#include <sgcl/io/terminal.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
     expected<terminal_mode, error> disable_echo(int fd = 0) noexcept;
@@ -13,9 +13,9 @@ namespace sgcl::io {
 Turns the echo of the terminal on the descriptor `fd` off, the standard input by default, and keeps it a terminal of
 lines: what is typed is not shown, a line reaches a read at its Enter (`ICANON`), `^C` keeps its signal (`ISIG`) and a
 `"\r"` ends a line as a `"\n"` does (`ICRNL`). What a password or a passphrase is read under;
-[crypto::read_password](../crypto/read_password.md) reads one this way into secret bytes, where a string would leave
-it in managed memory, never zeroed. The [terminal_mode](terminal_mode/README.md) returned gives the modes back, by
-[restore](terminal_mode/restore.md) or at the end of its scope.
+[crypto::read_password](../crypto/read_password.md) reads one this way into a `crypto::secret_text`, where a string would
+leave it in managed memory, never zeroed. The [terminal_mode](terminal_mode/README.md) returned gives the modes back,
+by [restore](terminal_mode/restore.md) or at the end of its scope.
 
 ## Parameters
 
@@ -39,7 +39,7 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -56,7 +56,7 @@ int main() {
     term.write("shown\n");  // the echo back
     byte screen[64];
     size_t n = term.read(screen).value();
-    print("{}", string(slice<const byte>(screen, n)).replace("\r\n", "\n"));
+    print("{}", string(span<const byte>(screen, n)).replace("\r\n", "\n"));
 }
 ```
 

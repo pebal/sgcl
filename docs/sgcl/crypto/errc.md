@@ -3,7 +3,7 @@
 # sgcl::crypto::errc
 
 ```cpp
-#include "sgcl/crypto/error.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/error.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto {
     enum class errc : uint8_t {
@@ -14,7 +14,10 @@ namespace sgcl::crypto {
         unsupported,
         verification,
         expired,
-        not_yet_valid
+        not_yet_valid,
+        not_found,
+        unavailable,
+        closed
     };
 }
 
@@ -30,14 +33,17 @@ in error codes.
 
 | Value | Description |
 |---|---|
-| `authentication` | an AEAD's tag does not match: the ciphertext, the associated data, the nonce or the key is not the sender's |
+| `authentication` | an AEAD's tag does not match: the ciphertext, the associated data, the nonce or the key is not the sender's; an encrypted private key read without its password or with a wrong one |
 | `invalid_key` | a key from data that cannot be one: a point off the curve, a zero shared secret, a wrong size |
 | `invalid_signature` | a signature that cannot be one: out of range, badly encoded |
 | `malformed` | DER, ASN.1 or PEM that cannot be read |
-| `unsupported` | an algorithm, a curve or a parameter the module does not do, an encrypted private key |
+| `unsupported` | an algorithm, a curve or a parameter the module does not do, an encryption of a key it does not read, the [keyring](keyring.md) on the thread of a simulated run |
 | `verification` | a signature, a token's claims or a certificate chain that do not verify; for a chain, the error's [reason](error/reason.md) says why |
 | `expired` | a token past its expiry: a [JWT](jose-jwt/README.md)'s `exp` |
 | `not_yet_valid` | a token before its start: a JWT's `nbf`, an `iat` in the future |
+| `not_found` | no item of the [keyring](keyring.md)'s service and account |
+| `unavailable` | the system's [keyring](keyring.md) is not there or refused: no Secret Service on the session bus, a prompt the user dismissed, the Keychain's or Credential Manager's own refusal |
+| `closed` | a key or a set of keys the program closed: its keys zeroed, nothing done; what an operation with an `expected` answers after [sealer::close](sealer/close.md), [jose::jwk::close](jose-jwk/close.md), [jose::jwk_set::close](jose-jwk_set/close.md) or [openpgp::secret_key::close](openpgp-secret_key/close.md) |
 
 A broken contract of the program — a key of the wrong length given by the program, a nonce of the wrong size, more
 output than an algorithm can give — is not here: it is `std::invalid_argument`, thrown.
@@ -45,9 +51,9 @@ output than an algorithm can give — is not here: it is `std::invalid_argument`
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 #include <system_error>
 

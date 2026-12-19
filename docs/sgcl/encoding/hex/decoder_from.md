@@ -3,7 +3,7 @@
 # sgcl::encoding::hex::decoder_from
 
 ```cpp
-static decoder decoder_from(const io::reader& in) noexcept;
+static decoder decoder_from(const io::reader& in);
 ```
 
 A reader of the bytes the digits of `in` decode to: Go's `hex.NewDecoder`. The digits may come in pieces of any
@@ -29,13 +29,14 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::invalid_argument` when `in` is an empty reader (default-constructed, or made of an empty stream or a null
+pointer); nothing is made.
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

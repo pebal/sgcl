@@ -11,7 +11,7 @@
 // image/jpeg as a second opinion (its own IDCT, no fancy upsampling): the
 // differences measured, not required to be none. Negatives each of the
 // right code; a stream in pieces as memory; EXIF and ICC.
-#include "oracle.h"
+#include <tests/codec/oracle.h>
 
 #include <algorithm>
 #include <cmath>
@@ -48,13 +48,7 @@ namespace {
     }
 
     std::string go_testdata() {
-        FILE* p = popen("go env GOROOT 2>/dev/null", "r");
-        if (!p) {
-            return "";
-        }
-        char buf[512] = {};
-        std::string root = fgets(buf, sizeof(buf), p) ? std::string(buf) : "";
-        pclose(p);
+        std::string root = output_of("go env GOROOT", probe_cap).value_or("");
         while (!root.empty() && (root.back() == '\n' || root.back() == '\r')) {
             root.pop_back();
         }
@@ -98,7 +92,7 @@ namespace {
         auto ours = codec::jpeg::decode(bytes(data));
         auto theirs = run_oracle(c_oracle(), mode, path);
         if (!ours || !theirs) {
-            return std::string(ours ? "" : "ours: " + std::string(ours.error().message().view())) + (theirs ? "" : " libjpeg refused");
+            return std::string(ours ? "" : "ours: " + std::string(ours.error().message().as_string_view())) + (theirs ? "" : " libjpeg refused");
         }
         if (ours->width() != theirs->width || ours->height() != theirs->height ||
             codec::detail::bytes_per_pixel(ours->format()) != unsigned(theirs->depth)) {
@@ -153,18 +147,20 @@ namespace {
     std::string cjpeg(const std::string& source_path, const std::string& args, const std::string& name) {
         auto out = (scratch_dir() / name).string();
         std::string cmd = "'" + djpeg_tool("cjpeg") + "' " + args + " -outfile '" + out + "' '" + source_path + "' 2>/dev/null";
-        if (std::system(cmd.c_str()) != 0) {
+        if (run_status(cmd, convert_cap) != 0) {
             return "";
         }
         return out;
     }
 
     struct pieces {
+        using families = sgcl::families<io::family::reader>;
+
         const std::string* data;
         size_t step;
         size_t at = 0;
 
-        expected<size_t, io::error> read(const slice<std::byte>& b) {
+        expected<size_t, io::error> read(span<std::byte> b) {
             size_t n = std::min({step, b.size(), data->size() - at});
             std::memcpy(b.data(), data->data() + at, n);
             at += n;
@@ -293,7 +289,7 @@ TEST(CodecJpeg_Tests, DjpegItselfAgrees) {
         CODEC_ORACLE(data, TestImages + name);
         auto out = (scratch_dir() / "djpeg.ppm").string();
         std::string cmd = "'" + djpeg + "' -dct int -pnm -outfile '" + out + "' '" + oracle_path(TestImages + name) + "'";
-        ASSERT_EQ(std::system(cmd.c_str()), 0);
+        ASSERT_EQ(run_status(cmd, convert_cap), 0);
         const std::string ppm = read_file(out);
         unsigned w, h, maxval;
         int consumed = 0;
@@ -348,7 +344,7 @@ TEST(CodecJpeg_Tests, AStreamInPiecesIsMemory) {
     for (const auto& path : corpus_files()) {
         const std::string data = read_file(path);
         auto whole = codec::jpeg::decode(bytes(data));
-        pieces p{&data, step};
+        tracked_ptr<pieces> p = make_tracked<pieces>(&data, step);
         auto streamed = codec::jpeg::decode(io::reader(p));
         step = step % 97 + 5;
         ASSERT_EQ(bool(whole), bool(streamed)) << path;
@@ -358,7 +354,7 @@ TEST(CodecJpeg_Tests, AStreamInPiecesIsMemory) {
             auto any = codec::decode(bytes(data));
             ASSERT_TRUE(any);
             EXPECT_EQ(std::memcmp(any->pixels().data(), whole->pixels().data(), whole->pixels().size()), 0) << path;
-            pieces q{&data, 777};
+            tracked_ptr<pieces> q = make_tracked<pieces>(&data, 777);
             auto any_streamed = codec::decode(io::reader(q));
             ASSERT_TRUE(any_streamed) << path;
         }
@@ -388,7 +384,7 @@ TEST(CodecJpeg_Tests, EveryCutIsUnexpectedEnd) {
         ASSERT_FALSE(r) << n;
         EXPECT_EQ(r.error().code(), codec::errc::unexpected_end) << n << ": " << r.error().message();
         if (n % 97 == 0) {
-            pieces p{&cut, 7};
+            tracked_ptr<pieces> p = make_tracked<pieces>(&cut, 7);
             EXPECT_EQ(code_of(codec::jpeg::decode(io::reader(p))), codec::errc::unexpected_end) << n;
         }
     }
@@ -571,7 +567,7 @@ TEST(CodecJpeg_Tests, TheFormatAskedFor) {
         EXPECT_EQ(std::memcmp(asked.pixels().data(), converted.pixels().data(), asked.pixels().size()), 0) << f;
     }
     // the example of the docs
-    vector<byte> file(bytes(data).begin(), bytes(data).end());
+    vector<byte> file = bytes(data);
     codec::image photo = codec::decode(file, {.want = codec::pixel_format::rgba8});
     EXPECT_EQ(photo.width(), 227u);
     EXPECT_EQ(photo.format(), codec::pixel_format::rgba8);
@@ -686,7 +682,7 @@ TEST(CodecJpeg_Tests, TestimgpAndJpegtran) {
     EXPECT_EQ(against_libjpeg(testimgp, read_file(testimgp)), "");
     const auto out = (scratch_dir() / "transcoded.jpg").string();
     const std::string cmd = "'" + djpeg_tool("jpegtran") + "' -progressive -outfile '" + out + "' '" + oracle_path(TestImages + "testorig.jpg") + "'";
-    ASSERT_EQ(std::system(cmd.c_str()), 0);
+    ASSERT_EQ(run_status(cmd, convert_cap), 0);
     const std::string transcoded = read_file(out);
     EXPECT_EQ(against_libjpeg(out, transcoded), "");
     // the same coefficients: the same pixels as the sequential original

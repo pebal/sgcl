@@ -5,7 +5,13 @@
 // (benchmarks/hash/hash.cpp has the SGCL side, the same bytes and the same
 // timing). Prints one line: ns per call and GB/s.
 //
-//	hash <crc32|crc32c|crc64|crc64_iso|adler32|fnv32|fnv32a|fnv64|fnv64a|fnv128|fnv128a|xxh3_64|xxh3_128|xxh3_64-seeded|maphash|siphash> [length=1024]
+//	hash <crc32|crc32c|crc64|crc64_iso|adler32|fnv32|fnv32a|fnv64|fnv64a|fnv128|fnv128a|xxh3_64|xxh3_128|xxh3_64-seeded|maphash|siphash|crc-autosar|crc-nvme|jump> [length=1024]
+//
+// crc-autosar and crc-nvme are crc32.MakeTable and crc64.MakeTable of the
+// reflected polynomials of CRC-32/AUTOSAR and CRC-64/NVME (Go's tables
+// take any reflected polynomial; its init and final XOR are those two
+// models'); jump is Lamping and Veach's code (the paper's figure 1) of the
+// data's first word into 1000 buckets.
 //
 // A CRC and Adler-32 are the one-shot functions (crc32.Checksum with the
 // table made once, as crc32.ChecksumIEEE does); an FNV is a hasher made once
@@ -15,12 +21,15 @@
 package main
 
 import (
+	"bytes"
+	"encoding/binary"
 	"fmt"
 	"hash/adler32"
 	"hash/crc32"
 	"hash/crc64"
 	"hash/fnv"
 	"hash/maphash"
+	"io"
 	"os"
 	"strconv"
 	"time"
@@ -30,6 +39,16 @@ import (
 )
 
 var sink uint64
+
+func jump(key uint64, buckets int32) int32 {
+	var b, j int64 = -1, 0
+	for j < int64(buckets) {
+		b = j
+		key = key*2862933555777941757 + 1
+		j = int64(float64(b+1) * (float64(int64(1)<<31) / float64((key>>33)+1)))
+	}
+	return int32(b)
+}
 
 func randomBytes(n int) []byte {
 	b := make([]byte, n+8)
@@ -120,6 +139,21 @@ func main() {
 	case "maphash":
 		seed := maphash.MakeSeed()
 		f = func(b []byte) uint64 { return maphash.Bytes(seed, b) }
+	case "crc-autosar":
+		tab := crc32.MakeTable(0xC8DF352F)
+		f = func(b []byte) uint64 { return uint64(crc32.Checksum(b, tab)) }
+	case "crc-nvme":
+		tab := crc64.MakeTable(0x9A6C9329AC4BC9B5)
+		f = func(b []byte) uint64 { return crc64.Checksum(b, tab) }
+	case "crc32-copy":
+		// the stream's WriteTo hidden: io.Copy reads in its 32 KB, as copy_from does
+		f = func(b []byte) uint64 {
+			h := crc32.NewIEEE()
+			n, _ := io.Copy(h, struct{ io.Reader }{bytes.NewReader(b)})
+			return uint64(h.Sum32()) + uint64(n)
+		}
+	case "jump":
+		f = func(b []byte) uint64 { return uint64(jump(binary.LittleEndian.Uint64(b), 1000)) }
 	case "siphash":
 		f = func(b []byte) uint64 { return siphash.Hash(0x0706050403020100, 0x0f0e0d0c0b0a0908, b) }
 	default:

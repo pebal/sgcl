@@ -3,7 +3,7 @@
 # sgcl::io::shared_memory::close
 
 ```cpp
-expected<void, error> close() const noexcept;
+expected<void, error> close() const;
 ```
 
 Gives the region back now, for every copy of the handle, as [mapping::close](../mapping/close.md) does: the
@@ -28,26 +28,26 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::shared_memory::remove("sgcl-example-close");
+    io::shared_memory::remove("sgcl-example-close");
     io::shared_memory region = io::shared_memory::create("sgcl-example-close", 64);
     slice<byte> before = region.data();
     before[0] = byte(7);
-    (void)region.close();
+    if (auto done = region.close(); !done) println("{}", done.error().message());
     println("{} {} {}", region.is_closed(), region.size(), int(before[0]));
     before[1] = byte(9);  // anonymous memory now
     io::shared_memory again = io::shared_memory::open("sgcl-example-close");
     println("{} {}", int(again.data()[0]), int(again.data()[1]));
-    (void)io::shared_memory::remove("sgcl-example-close");
+    io::shared_memory::remove("sgcl-example-close");
 }
 ```
 

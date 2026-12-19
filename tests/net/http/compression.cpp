@@ -12,15 +12,21 @@
 // compressed as it goes, ETag made weak, Accept-Ranges and Content-Length
 // gone, 206 and HEAD left alone) against curl --compressed, Python's zlib
 // and Go's client.
-#include "tests/types.h"
-#include "tests/source_root.h"
-#include "sgcl/net/http/http.h"
+#include <tests/types.h>
+#include <tests/common/temp_dir.h>
+#include <src/net/http/compression_state.h>
+#include <sgcl/compress/zlib.h>
+#include <sgcl/compress/gzip.h>
+#include <tests/net/helper_process.h>
+#include <tests/source_root.h>
+#include <sgcl/net/http/http.h>
 
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <string>
 #include <thread>
+#include <vector>
 
 using namespace sgcl;
 
@@ -32,18 +38,7 @@ namespace {
     }
 
     std::string shell(const std::string& cmd) {
-        std::string out;
-        FILE* p = popen(cmd.c_str(), "r");
-        if (!p) {
-            return out;
-        }
-        char buf[4096];
-        size_t n;
-        while ((n = fread(buf, 1, sizeof(buf), p)) > 0) {
-            out.append(buf, n);
-        }
-        pclose(p);
-        return out;
+        return test_helpers::output_of(cmd);
     }
 
     struct Running {
@@ -85,27 +80,39 @@ namespace {
         s.route("GET /gzip", [body](http::request r, http::response_writer w) {
             w.set_header("Content-Encoding", "gzip");
             w.set_header("X-Asked", r.header("Accept-Encoding"));
-            w.write(slice<const byte>(compress::gzip::compress(sgcl::string(body))));
+            w.write(span<const byte>(compress::gzip::compress(sgcl::string(body))));
         });
         s.route("GET /deflate", [body](http::request, http::response_writer w) {
             w.set_header("Content-Encoding", "deflate");
-            w.write(slice<const byte>(compress::zlib::compress(sgcl::string(body))));
+            w.write(span<const byte>(compress::zlib::compress(sgcl::string(body))));
         });
         s.route("GET /br", [body](http::request, http::response_writer w) {
             w.set_header("Content-Encoding", "br");
-            w.write(slice<const byte>(compress::brotli::compress(sgcl::string(body))));
+            w.write(span<const byte>(compress::brotli::compress(sgcl::string(body))));
         });
         s.route("GET /zstd", [body](http::request, http::response_writer w) {
             w.set_header("Content-Encoding", "zstd");
-            w.write(slice<const byte>(compress::zstd::compress(sgcl::string(body))));
+            w.write(span<const byte>(compress::zstd::compress(sgcl::string(body))));
         });
         s.route("GET /zstd_wide", [body](http::request, http::response_writer w) {
-            // a window of 128 MB, past what RFC 9659 lets a decoder take
+            // a window of 128 MB, past what RFC 9659 lets a decoder take.
+            // compress() fits the window to the input (as libzstd does:
+            // a frame of 20 KB declares 32 KB), so the frame's
+            // Window_Descriptor (RFC 8878 §3.1.1.1.2: Exponent = log - 10,
+            // Mantissa 0) is written over with 2^27's; the blocks stay
+            // valid, every match within the smaller window
             compress::zstd::options o;
             o.window_log = 27;
             o.content_size = false;
+            auto frame = compress::zstd::compress(sgcl::string(body), o);
+            // the magic (4 bytes), then the Frame_Header_Descriptor: no
+            // Single_Segment_flag (0x20), no Dictionary_ID (0x03), so the
+            // Window_Descriptor is the next byte
+            if (frame.size() > 5 && (uint8_t(frame[4]) & 0x23) == 0) {
+                frame[5] = byte((27 - 10) << 3);
+            }
             w.set_header("Content-Encoding", "zstd");
-            w.write(slice<const byte>(compress::zstd::compress(sgcl::string(body), o)));
+            w.write(span<const byte>(frame));
         });
         s.route("GET /unknown", [](http::request, http::response_writer w) {
             w.set_header("Content-Encoding", "compress");
@@ -161,6 +168,16 @@ TEST(HttpDecompress_Tests, TransparentByDefault) {
     auto wide = c.get(run.url("/zstd_wide"));
     ASSERT_TRUE(wide);
     EXPECT_FALSE(wide->text());
+    // the same bytes are a valid frame: decoded where the limit takes its window
+    http::client raw;
+    raw.decompress = false;
+    auto wide_raw = raw.get(run.url("/zstd_wide"));
+    ASSERT_TRUE(wide_raw);
+    auto wide_bytes = wide_raw->bytes();
+    ASSERT_TRUE(wide_bytes);
+    auto wide_decoded = compress::zstd::decompress(slice<const byte>(*wide_bytes));
+    ASSERT_TRUE(wide_decoded);
+    EXPECT_EQ(std::string(reinterpret_cast<const char*>(wide_decoded->data()), wide_decoded->size()), body);
     // a coding it did not ask for: as it came
     auto unknown = c.get(run.url("/unknown"));
     ASSERT_TRUE(unknown);
@@ -216,17 +233,18 @@ TEST(HttpDecompress_Tests, NotWhenTheProgramAsks) {
 }
 
 TEST(HttpDecompress_Tests, AgainstGosServer) {
-    if (std::system("command -v go > /dev/null 2>&1") != 0) {
+    if (!test_helpers::have_tool("go")) {
         GTEST_SKIP() << "no go";
     }
     // Go's net/http answers a gzip of its own handler's (compress/gzip)
-    const auto dir = std::filesystem::temp_directory_path() / ("sgcl_gzip_peer_" + std::to_string(::getpid()));
+    const auto dir = sgcl_test::scratch_dir("gzip_peer");   // removed with the program's directory when it ends
     std::filesystem::create_directories(dir);
     {
         FILE* f = std::fopen((dir / "main.go").c_str(), "w");
         std::fputs(R"(package main
-import ("compress/gzip"; "fmt"; "net"; "net/http"; "os"; "strings")
+import ("compress/gzip"; "fmt"; "net"; "net/http"; "os"; "strings"; "time")
 func main() {
+	go func() { p := os.Getppid(); for os.Getppid() == p { time.Sleep(200 * time.Millisecond) }; os.Exit(0) }()   // the test program gone: this ends too
 	body := strings.Repeat("go gzip body ", 5000)
 	http.HandleFunc("/g", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Encoding", "gzip")
@@ -242,11 +260,12 @@ func main() {
         std::fclose(f);
     }
     const std::string bin = (dir / "peer").string();
-    ASSERT_EQ(std::system(("cd '" + dir.string() + "' && go build -o '" + bin + "' main.go").c_str()), 0);
-    FILE* p = popen(("'" + bin + "'").c_str(), "r");
-    char line[64] = {};
-    ASSERT_TRUE(fgets(line, sizeof line, p));
-    const std::string base = "http://127.0.0.1:" + std::to_string(std::atoi(line + 5));
+    ASSERT_EQ(test_helpers::status_of("cd '" + dir.string() + "' && go build -o '" + bin + "' main.go", test_helpers::BuildCap), 0);
+    test_helpers::helper_process p("'" + bin + "'", test_helpers::ServeCap);   // stopped on every way out
+    ASSERT_TRUE(p);
+    const int port = p.read_port();
+    ASSERT_GT(port, 0) << p.note();
+    const std::string base = "http://127.0.0.1:" + std::to_string(port);
     http::client c;
     auto r = c.get(sgcl::string(base + "/g"));
     ASSERT_TRUE(r);
@@ -258,8 +277,6 @@ func main() {
     }
     EXPECT_EQ(text(*r->text()), expected);
     (void)c.get(sgcl::string(base + "/quit"));
-    pclose(p);
-    std::filesystem::remove_all(dir);
 }
 
 // --- the server ------------------------------------------------------------------------------
@@ -409,7 +426,7 @@ TEST(HttpCompression_Tests, AgainstCurlAndPython) {
         }
     });
     Running run(s);
-    if (std::system("command -v curl > /dev/null 2>&1") == 0) {
+    if (test_helpers::have_tool("curl")) {
         EXPECT_EQ(shell("curl -s --compressed " + text(run.url("/json"))), body);
         std::string four;
         for (int i : range(4)) {
@@ -419,12 +436,12 @@ TEST(HttpCompression_Tests, AgainstCurlAndPython) {
         EXPECT_EQ(shell("curl -s --compressed " + text(run.url("/stream"))), four);
         EXPECT_EQ(shell("curl -s -H 'Accept-Encoding: deflate' --compressed " + text(run.url("/json"))), body);
     }
-    if (std::system("command -v python3 > /dev/null 2>&1") == 0) {
+    if (test_helpers::have_tool("python3")) {
         const std::string py = "python3 -c \"import urllib.request, zlib; r=urllib.request.urlopen(urllib.request.Request('" + run.base +
                                "/json', headers={'Accept-Encoding':'gzip'})); print(r.headers['Content-Encoding'], len(zlib.decompress(r.read(), 31)))\"";
         EXPECT_EQ(shell(py), "gzip " + std::to_string(body.size()) + "\n");
         // zstd by Python's compression.zstd (3.14), when it has it
-        if (std::system("python3 -c 'import compression.zstd' > /dev/null 2>&1") == 0) {
+        if (test_helpers::status_of("python3 -c 'import compression.zstd' > /dev/null 2>&1", test_helpers::ProbeCap) == 0) {
             const std::string pz = "python3 -c \"import urllib.request; from compression import zstd; r=urllib.request.urlopen(urllib.request.Request('" +
                                    run.base + "/json', headers={'Accept-Encoding':'zstd'})); print(r.headers['Content-Encoding'], len(zstd.decompress(r.read())))\"";
             EXPECT_EQ(shell(pz), "zstd " + std::to_string(body.size()) + "\n");
@@ -473,7 +490,7 @@ TEST(HttpCompression_Tests, Boundaries) {
 // handler's compressed through memory, a 304 untouched
 TEST(HttpCompression_Tests, H2AndTheRest) {
     const std::string body = json_of(30000);
-    const auto dir = std::filesystem::temp_directory_path() / ("sgcl_comp_" + std::to_string(::getpid()));
+    const auto dir = sgcl_test::temp_root() / ("sgcl_comp_" + std::to_string(::getpid()));
     std::filesystem::create_directories(dir);
     {
         FILE* f = std::fopen((dir / "page.html").c_str(), "w");
@@ -489,7 +506,7 @@ TEST(HttpCompression_Tests, H2AndTheRest) {
     });
     s.route("GET /x-gzip", [body](http::request, http::response_writer w) {
         w.set_header("Content-Encoding", "x-gzip");
-        w.write(slice<const byte>(compress::gzip::compress(sgcl::string(body))));
+        w.write(span<const byte>(compress::gzip::compress(sgcl::string(body))));
     });
     s.route("GET /two", [](http::request, http::response_writer w) {
         w.set_header("Content-Encoding", "gzip, br");
@@ -528,4 +545,38 @@ TEST(HttpCompression_Tests, H2AndTheRest) {
     EXPECT_EQ(nm->status(), 304);
     EXPECT_TRUE(nm->header("Content-Encoding").empty());
     std::filesystem::remove_all(dir);
+}
+
+// Vary: Accept-Encoding once: not added when the handler's own Vary names
+// it already (in any case) or is "*"; added beside a Vary of another field
+TEST(HttpCompression_Tests, VaryNamedOnce) {
+    http::server s;
+    s.use(http::compression());
+    auto with_vary = [](const char* vary) {
+        return [vary](http::request, http::response_writer w) {
+            w.set_header("Content-Type", "text/plain");
+            w.set_header("Vary", vary);
+            w.write(sgcl::string(std::string(4000, 'v')));
+        };
+    };
+    s.route("GET /same", with_vary("accept-encoding"));
+    s.route("GET /listed", with_vary("Origin, Accept-Encoding"));
+    s.route("GET /star", with_vary("*"));
+    s.route("GET /other", with_vary("Cookie"));
+    auto vary = [&](const char* path) {
+        auto req = http::test_request("GET", path);
+        req.headers().add("Accept-Encoding", "gzip");
+        http::response_recorder rec;
+        rec.serve(s, req);
+        EXPECT_EQ(rec.headers().get("Content-Encoding"), "gzip") << path;
+        std::vector<std::string> all;
+        for (auto& v : rec.headers().get_all("Vary")) {
+            all.emplace_back(v.data(), v.size());
+        }
+        return all;
+    };
+    EXPECT_EQ(vary("/same"), (std::vector<std::string>{"accept-encoding"}));
+    EXPECT_EQ(vary("/listed"), (std::vector<std::string>{"Origin, Accept-Encoding"}));
+    EXPECT_EQ(vary("/star"), (std::vector<std::string>{"*"}));
+    EXPECT_EQ(vary("/other"), (std::vector<std::string>{"Cookie", "Accept-Encoding"}));
 }

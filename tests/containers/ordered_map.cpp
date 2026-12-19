@@ -8,15 +8,15 @@
 // map.cpp; what is tested here is the order: kept by every
 // operation, walked both ways, moved by to_back and to_front, and the
 // same against a std::vector oracle under random operations.
-#include "tests/types.h"
+#include <tests/types.h>
 
-#include "sgcl/core/ordered_map.h"
-#include "sgcl/core/ordered_set.h"
-#include "sgcl/core/map.h"
-#include "sgcl/core/multimap.h"
-#include "sgcl/core/multiset.h"
-#include "sgcl/core/set.h"
-#include "sgcl/core/string.h"
+#include <sgcl/core/ordered_map.h>
+#include <sgcl/core/ordered_set.h>
+#include <sgcl/core/map.h>
+#include <sgcl/core/multimap.h>
+#include <sgcl/core/multiset.h>
+#include <sgcl/core/set.h>
+#include <sgcl/core/string.h>
 
 #include <algorithm>
 #include <random>
@@ -569,7 +569,7 @@ TEST(HashContainers_Test, NodeHandleEdges) {
     swap(a, b);
     EXPECT_TRUE(a.empty() && b.empty());
 
-    auto before = Int::counter;
+    size_t before = Int::counter;
     {
         sgcl::map<int, Int> m = {{1, 10}, {2, 20}};
         Handle c = m.extract(1);

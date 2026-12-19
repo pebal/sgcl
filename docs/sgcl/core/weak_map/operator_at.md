@@ -20,12 +20,11 @@ it finds nothing, the entry is built in place from the pointer, as [emplace](emp
 ## Return value
 
 A reference to the value of `object`. It stays valid while the entry is in the map, and is invalid once the entry
-is erased or swept.
+is erased, by the program or with its object's key.
 
 ## Complexity
 
-Constant on average, plus, when an entry is added, the sweep every so many insertions: amortized constant, as
-[emplace](emplace.md).
+Constant on average, the erasure of the entries of at most 8 dead objects included, as [emplace](emplace.md).
 
 ## Exceptions
 
@@ -35,13 +34,14 @@ When it throws, nothing is inserted and the map is as it was.
 
 ## Notes
 
-An entry added counts towards the next sweep, as one added by [emplace](emplace.md).
+After it has found or made the entry, the call erases the entries of at most 8 dead objects whose keys have come, as
+[emplace](emplace.md) does.
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

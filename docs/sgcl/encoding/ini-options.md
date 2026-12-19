@@ -3,7 +3,7 @@
 # sgcl::encoding::ini::options
 
 ```cpp
-#include "sgcl/encoding/ini.h"   // or "sgcl/encoding.h"
+#include <sgcl/encoding/ini.h>   // or <sgcl/encoding.h>
 
 namespace sgcl::encoding {
     class ini {
@@ -11,6 +11,7 @@ namespace sgcl::encoding {
         struct options {
             bool allow_duplicates = false;
             bool allow_no_value = false;
+            size_t max_size = size_t(64) << 20;
         };
     };
 }
@@ -29,12 +30,13 @@ pass it.
 |---|---|
 | `allow_duplicates` | a section given twice is one section, its entries merged; a key given twice keeps its first place and takes its last value (configparser's `strict=False`); `false` |
 | `allow_no_value` | a line of a key alone is the key with an empty value (configparser's `allow_no_value`, whose value is `None`); `false` |
+| `max_size` | the text's bytes, given or read from a stream: `limit_exceeded` past it, at the text's start (1:1), or of a stream without a place, no more than `max_size` + 1 bytes of it read; a program raises it to take a larger text; 64 MiB |
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

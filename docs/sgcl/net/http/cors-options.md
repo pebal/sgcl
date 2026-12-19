@@ -3,7 +3,7 @@
 # sgcl::net::http::cors::options
 
 ```cpp
-#include "sgcl/net/http/middleware.h"   // or "sgcl/net/http.h"
+#include <sgcl/net/http/middleware.h>   // or <sgcl/net/http.h>
 
 namespace sgcl::net::http {
     class cors {
@@ -21,7 +21,7 @@ namespace sgcl::net::http {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::http::cors::options` is what a [cors](cors/README.md) allows: a plain struct, its fields set by name
 (`{.origins = {"https://app.example"}, .credentials = true}`), read when the middleware is made.
@@ -35,14 +35,14 @@ namespace sgcl::net::http {
 | `methods` | the methods a preflight allows (`Access-Control-Allow-Methods`); GET, HEAD and POST are allowed whatever the list says |
 | `headers` | the request headers allowed (`Access-Control-Allow-Headers`); empty, the default: whatever a preflight asks for |
 | `exposed_headers` | the response headers a script may read beyond the safelisted ones (`Access-Control-Expose-Headers`) |
-| `credentials` | cookies and `Authorization` allowed (`Access-Control-Allow-Credentials: true`), the origin echoed rather than `*`; `false` by default |
+| `credentials` | cookies and `Authorization` allowed (`Access-Control-Allow-Credentials: true`), the origin echoed rather than `*`; needs `origins` named or `allow_origin` (with `"*"` the constructor throws `invalid_argument`); `false` by default |
 | `max_age` | how long a browser keeps a preflight's answer (`Access-Control-Max-Age`, in seconds); 5 minutes by default, zero for none sent |
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 
@@ -57,7 +57,8 @@ int main() {
     req.set_header("Origin", "https://hr.corp.example");
     net::http::response_recorder rec;
     rec.serve(srv, req);
-    println("{} {}", rec.header("Access-Control-Allow-Origin"), rec.header("Access-Control-Expose-Headers"));
+    println("{} {}", rec.header("Access-Control-Allow-Origin"),
+            rec.header("Access-Control-Expose-Headers"));
 }
 ```
 

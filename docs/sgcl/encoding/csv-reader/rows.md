@@ -3,14 +3,14 @@
 # sgcl::encoding::csv::reader::rows
 
 ```cpp
-generator<row> rows() noexcept;
+generator<row> rows() const;
 ```
 
 The records to the end of the input, for a range-for: `for (auto row : r.rows())`. Each step is a call of
 [next()](next.md), and the range ends where `next()` returns `nullopt`, at the end or at a mistake, which
 [last_error()](last_error.md) tells apart after the loop. Go's `ReadAll`, a record at a time, the rows kept only
 as long as the loop keeps them. The reading is on the thread that walks the range; a task reads with
-[async_next](next.md).
+[async_next](next.md). The range holds the reader's state, not the handle: it may outlive the handle it came from.
 
 ## Parameters
 
@@ -18,7 +18,7 @@ None.
 
 ## Return value
 
-A [generator](../../core/generator/README.md) of the records; it reads through the reader, which must outlive it.
+A [generator](../../core/generator/README.md) of the records; it reads through the reader's state, so it may outlive the reader it came from.
 
 ## Complexity
 
@@ -26,14 +26,14 @@ Constant; walking it, linear in the length of the input.
 
 ## Exceptions
 
-None. The reads made as the range is walked throw what [next()](next.md) throws, out of the iterator's look at a
-record, which reads it.
+`std::logic_error` when the handle is empty (default-constructed), at the call. The reads made as the range is
+walked throw what [next()](next.md) throws, out of the iterator's look at a record, which reads it.
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -10,8 +10,8 @@
 // assignment of its own content); each storage road at its edge (a value
 // of 16 bytes inline, of 17 or aligned to 16 in a node, a pointer word);
 // a valueless variant; the most alternatives one index byte counts.
-#include "tests/types.h"
-#include "tests/throwing.h"
+#include <tests/types.h>
+#include <tests/throwing.h>
 
 #include <array>
 #include <functional>

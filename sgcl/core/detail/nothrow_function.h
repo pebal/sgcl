@@ -8,13 +8,22 @@
 #include <functional>
 #include <type_traits>
 
-namespace sgcl::detail {
+namespace sgcl::inline v1 {
+    template<class T>
+    struct less;   // less.h: the library's order, std::less<T> but for char
+}
+
+namespace sgcl::inline v1::detail {
     // The function objects of the standard library that do not declare
     // their call noexcept (std::hash for some types, the comparisons of
-    // <functional> always): accepted as they are, the operator they apply
-    // being the key type's own business (DESIGN 356)
+    // <functional> always), and sgcl::less, which is std::less<T> for
+    // every T but char (less.h): accepted as they are, the operator they
+    // apply being the key type's own business (DESIGN 356)
     template<class F>
     inline constexpr bool is_std_function_object = false;
+
+    template<class T>
+    inline constexpr bool is_std_function_object<sgcl::less<T>> = true;
 
     template<class T>
     inline constexpr bool is_std_function_object<std::hash<T>> = true;

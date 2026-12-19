@@ -3,7 +3,7 @@
 # sgcl::net::query_params::contains
 
 ```cpp
-bool contains(const string& name) const noexcept;
+bool contains(string_view name) const noexcept;
 ```
 
 Checks whether a pair of the name is there, with any value, an empty one among them; Go's `Values.Has`.
@@ -29,8 +29,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

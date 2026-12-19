@@ -3,14 +3,17 @@
 # sgcl::io::error
 
 ```cpp
-#include "sgcl/io/error.h"   // or "sgcl/io.h"
+#include <sgcl/io/error.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
-    class error;
+    class error {
+    public:
+        using families = sgcl::families<sgcl::family::error>;
+    };
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::io::error` is what an operation of io reports when it fails: the `error_code` (`errno` in the system category,
 or an [errc](../errc.md) of the module in its own, [category](../category.md)), the operation (`"open"`, `"read"`,
@@ -35,7 +38,18 @@ microsecond and a lock on the unwinder each, would be the most expensive path of
 
 ## Rules
 
+- Declares [family::error](../../core/family/error.md), the family of the library's errors: a function over any of them,
+  `const req::declares<family::error> auto&`, takes it, and the text they share is the error's own
+  [message](message.md).
 - An error is copied freely.
+- [message](message.md) is one line: the operation and the path go in with valid UTF-8 kept as it is and with what a
+  terminal or a log would act on (the controls, the line and paragraph separators, the controls of bidirectional
+  text) and bytes that are not UTF-8 written as `\xHH`, so a path from outside cannot put a line end or a
+  terminal's escape into a log; [path](path.md) keeps the bytes as given.
+- A path with a NUL byte inside is refused by every function of the module that hands a path to the system, before
+  any system call, as [errc::invalid_path](../errc.md) with the operation and the path: the system would end it at
+  the NUL and act on another file. A function that only works on a path's text (the lexical operations of
+  [path](../path/README.md)) keeps its bytes as given ([paths and text](../README.md#paths-and-text)).
 - Nothing in the module throws its errors: `r.value()` on a failed result throws
   [bad_expected_access](../../core/bad_expected_access/README.md)`<error>` with the error inside, whose `what()` is the
   error's message, for the code that wants exceptions.
@@ -84,7 +98,7 @@ microsecond and a lock on the unwinder each, would be the most expensive path of
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -126,3 +140,4 @@ open missing.txt: No such file or directory; not found: true
 - [expected](../../core/expected/README.md), [bad_expected_access](../../core/bad_expected_access/README.md): the result, the exception
   of `value()`
 - [file](../file/README.md), [stat](../stat.md): operations that return one
+- [family::error](../../core/family/error.md): the family of the library's errors, taken by `const req::declares<family::error> auto&`

@@ -25,18 +25,26 @@ A `setter`, the awaitable. `co_await` gives nothing; there is no form for a thre
 
 ## Complexity
 
-Constant: a node made and linked when the awaitable is awaited.
+Constant: a node made and linked when the awaitable is awaited. The chain grows by that node: a `get` of a key reads
+the chain from the newest node to the first of its key.
 
 ## Exceptions
 
 - The call: what the move constructor of `T` throws; none when it is noexcept.
 - The `co_await`: the same, for the move into the node.
 
+## Notes
+
+Every set is a new node, kept while the task's chain holds it: a task that sets the same key again and again (a
+long-lived task serving request after request, setting a request id for each) grows its chain by a node per set,
+in memory and in the walk of every `get` of a key set before. Such a value is given to the task that serves the
+request with [with](with.md), which leaves the caller's chain as it was, rather than set in a loop.
+
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

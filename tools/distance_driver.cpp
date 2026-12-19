@@ -9,7 +9,8 @@
 // subsequence, Jaro and Jaro-Winkler, space-separated.
 //
 //   clang++ -std=c++20 -O1 -I. tools/distance_driver.cpp -o distance_driver
-#include "sgcl/txt/distance.h"
+#include <sgcl/core/string.h>
+#include <sgcl/txt/distance.h>
 
 #include <cstdio>
 #include <iostream>

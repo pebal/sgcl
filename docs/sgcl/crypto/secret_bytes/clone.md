@@ -29,15 +29,15 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     crypto::secret_bytes key = crypto::random::secret(100);
     crypto::secret_bytes copy = key.clone();
-    println("{} {}", copy == key, copy.as_slice().data() != key.as_slice().data());
+    println("{} {}", copy == key, copy.as_span().data() != key.as_span().data());
 }
 ```
 

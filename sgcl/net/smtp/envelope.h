@@ -5,24 +5,28 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../dkim.h"
-#include "../error.h"
-#include "../ip.h"
-#include "../tls.h"
-#include "../dns.h"
-#include "../../async/stop_token.h"
-#include "../../core/aliases.h"
-#include "../../core/duration.h"
-#include "../../core/string.h"
-#include "../../core/vector.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/io/error.h>
+#include <sgcl/net/dkim.h>
+#include <sgcl/net/ip.h>
+#include <sgcl/net/mta_sts.h>
+#include <sgcl/net/tls.h>
+#include <sgcl/net/dns.h>
+#include <sgcl/net/tls_rpt/report.h>
+#include <sgcl/async/stop_token.h>
+#include <sgcl/crypto/secret.h>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/duration.h>
+#include <sgcl/core/string.h>
+#include <sgcl/core/vector.h>
 
 #include <cstdint>
-#include <string>
-#include <string_view>
 
 // What the client and the server of SMTP share: a reply, an envelope, what
 // a send gives, the settings of a client
-namespace sgcl::net::smtp {
+namespace sgcl::inline v1::net::smtp {
     // A reply of an SMTP server (RFC 5321 §4.2): the code, the enhanced
     // status code of RFC 3463 when the server gives one ("5.1.1"), and the
     // text of its lines (each without the code and the enhanced code),
@@ -34,24 +38,7 @@ namespace sgcl::net::smtp {
         string text;
 
         // "550 5.1.1 No such user", lines after the first joined by "; "
-        string to_string() const {
-            std::string out = std::to_string(code);
-            if (!enhanced.empty()) {
-                out += ' ';
-                out += enhanced.view();
-            }
-            if (!text.empty()) {
-                out += ' ';
-                for (char c : text.view()) {
-                    if (c == '\n') {
-                        out += "; ";
-                    } else {
-                        out += c;
-                    }
-                }
-            }
-            return string(out);
-        }
+        SGCL_API string to_string() const;
 
         bool positive() const noexcept {
             return code >= 200 && code < 400;
@@ -103,14 +90,18 @@ namespace sgcl::net::smtp {
     // and refuses to go on in clear text when require_tls is set; AUTH is
     // never sent in clear text unless allow_insecure_auth says so. With
     // dkim set, each message gets a DKIM-Signature of that signer before
-    // DATA. The waits are those of RFC 5321 §4.5.3.2 (5 minutes for the greeting,
-    // MAIL and RCPT, 2 for DATA, 3 for each block of data, 10 for the
-    // end of it) unless timeout gives one for all of them.
+    // DATA. deliver applies each domain's MTA-STS policy (RFC 8461) unless
+    // mta_sts is false, the policies kept in mta_sts_cache (none: the
+    // process's), and records every session with an exchanger into
+    // tls_report when one is set (RFC 8460). The waits are those of RFC
+    // 5321 §4.5.3.2 (5 minutes for the greeting, MAIL and RCPT, 2 for
+    // DATA, 3 for each block of data, 10 for the end of it) unless timeout
+    // gives one for all of them.
     struct options {
         string username;
-        string password;
-        string oauth_token;                    // XOAUTH2 (RFC 7628's bearer token), with username
-        string auth;                           // the mechanism to use ("PLAIN", "LOGIN", "XOAUTH2"); empty: the best one offered
+        crypto::secret_text password;          // read for AUTH, zeroed by the session once AUTH is over (success or failure) and at quit()/close()
+        crypto::secret_text oauth_token;       // XOAUTH2 (RFC 7628's bearer token), with username; the same
+        string auth;                           // the mechanism to use ("SCRAM-SHA-256", "PLAIN", "LOGIN", "XOAUTH2"); empty: the best one offered (SCRAM-SHA-256, SCRAM-SHA-1, their -PLUS over TLS, PLAIN, LOGIN)
         string hostname;                       // the name EHLO gives; empty: this host's name, or its address as a literal
         tls::config tls;                       // the roots, the client certificate, the session cache; the server's name from the URL
         bool starttls = true;                  // upgrade a plain connection when the server offers STARTTLS
@@ -122,56 +113,40 @@ namespace sgcl::net::smtp {
         net::dns::options dns;                 // deliver's resolver of MX records
         optional<dkim::signer> dkim;           // every message signed with it before it is sent (RFC 6376)
         dkim::sign_options dkim_options;       // how
+        bool mta_sts = true;                   // deliver: each domain's MTA-STS policy applied (enforce: a matching host over verified TLS, or none)
+        optional<mta_sts::cache> mta_sts_cache;   // deliver: where the policies are kept; none: the process's
+        optional<tls_rpt::recorder> tls_report;   // deliver: each exchanger session's TLS outcome recorded (TLS-RPT)
         async::stop_token stop;
+        bool null_sender = false;              // a message with neither Sender nor From sent from the null path <> (a bounce, a DSN); false: refused
+        // deliver: DANE for SMTP (RFC 7672): an exchanger whose TLSA records
+        // DNSSEC secures (its MX secure too) gets STARTTLS required and its
+        // chain checked against them (DANE-EE, DANE-TA), before MTA-STS; a
+        // secure TLSA RRset of no usable record makes STARTTLS required,
+        // unauthenticated. A domain without DNSSEC or without TLSA goes as
+        // without DANE; a bogus MX or TLSA, or one the validator could not
+        // check (its own DS/DNSKEY questions failed: indeterminate), defers
+        // the delivery (a temporary failure), as Postfix's dane mode does
+        bool dane = true;
     };
 
     // The reply an error carries, for an error of the codes that come from
     // a reply (smtp_reply, smtp_auth_failed); nullopt for any other error
-    inline optional<reply> reply_of(const io::error& e) noexcept {
-        if (e.code() != errc::smtp_reply && e.code() != errc::smtp_auth_failed) {
-            return nullopt;
-        }
-        std::string_view p = e.path().view();
-        if (p.size() < 3 || p[0] < '2' || p[0] > '5' || p[1] < '0' || p[1] > '9' || p[2] < '0' || p[2] > '9') {
-            return nullopt;
-        }
-        reply r;
-        r.code = (p[0] - '0') * 100 + (p[1] - '0') * 10 + (p[2] - '0');
-        p.remove_prefix(3);
-        if (!p.empty() && p.front() == ' ') {
-            p.remove_prefix(1);
-        }
-        // "5.1.1 " when it is there
-        size_t sp = p.find(' ');
-        std::string_view first = p.substr(0, sp);
-        auto digits = [](std::string_view s) {
-            if (s.empty() || s.size() > 3) {
-                return false;
-            }
-            for (char c : s) {
-                if (c < '0' || c > '9') {
-                    return false;
-                }
-            }
-            return true;
-        };
-        size_t d1 = first.find('.');
-        size_t d2 = d1 == std::string_view::npos ? std::string_view::npos : first.find('.', d1 + 1);
-        if (d2 != std::string_view::npos && first.size() >= 5 && first[0] == p[0] && first[0] - '0' == r.code / 100 && digits(first.substr(0, d1))
-            && digits(first.substr(d1 + 1, d2 - d1 - 1)) && digits(first.substr(d2 + 1))) {
-            r.enhanced = string(first);
-            p = sp == std::string_view::npos ? std::string_view() : p.substr(sp + 1);
-        }
-        std::string text;
-        for (size_t i = 0; i < p.size(); ++i) {
-            if (p[i] == ';' && i + 1 < p.size() && p[i + 1] == ' ') {
-                text += '\n';
-                ++i;
-            } else {
-                text += p[i];
-            }
-        }
-        r.text = string(text);
-        return r;
-    }
+    SGCL_API optional<reply> reply_of(const io::error& e) noexcept;
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::net::smtp::reply) == 24);
+    static_assert(alignof(sgcl::net::smtp::reply) == 8);
+    static_assert(sizeof(sgcl::net::smtp::envelope) == 176);
+    static_assert(alignof(sgcl::net::smtp::envelope) == 8);
+    static_assert(sizeof(sgcl::net::smtp::rejection) == 32);
+    static_assert(alignof(sgcl::net::smtp::rejection) == 8);
+    static_assert(sizeof(sgcl::net::smtp::receipt) == 48);
+    static_assert(alignof(sgcl::net::smtp::receipt) == 8);
+    static_assert(sizeof(sgcl::net::smtp::options) == 1024);
+    static_assert(alignof(sgcl::net::smtp::options) == 8);
+}
+#endif
+// ABI layout end

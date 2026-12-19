@@ -3,7 +3,8 @@
 # sgcl::encoding::json::set_path
 
 ```cpp
-json set_path(const string& pointer, const json& value) const noexcept;
+json set_path(string_view pointer, const json& value) const noexcept;            // (1)
+json set_path(std::same_as<std::nullptr_t> auto, const json&) const = delete;    // (2)
 ```
 
 A new value with the one at a JSON Pointer ([RFC 6901](https://www.rfc-editor.org/rfc/rfc6901)) replaced or
@@ -16,6 +17,9 @@ added; this value stays as it was. The last token of the pointer:
 The objects missing on the way are made, and a null on the way becomes an object. The pointer `""` gives `value`
 itself. A pointer that goes through a number, a string or a boolean, past the end of an array, or through a token
 that is not an index of an array, and a text that is not a pointer at all, give this value unchanged.
+
+2. Deleted: `nullptr` does not compile, which would otherwise reach the key's view: the keys are text, and a null
+   pointer is none.
 
 ## Parameters
 
@@ -40,8 +44,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

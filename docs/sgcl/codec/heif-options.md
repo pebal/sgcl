@@ -3,7 +3,7 @@
 # sgcl::codec::heif::options
 
 ```cpp
-#include "sgcl/codec/heif.h"   // or "sgcl/codec.h"
+#include <sgcl/codec/heif.h>   // or <sgcl/codec.h>
 
 namespace sgcl::codec {
     class heif {
@@ -28,9 +28,9 @@ defaults.
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

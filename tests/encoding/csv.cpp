@@ -7,15 +7,16 @@
 // the places of their fields and the errors of named texts and of a
 // hundred thousand random ones; the reader in pieces; the writer; the
 // header; records as types of the program.
-#include "common.h"
-#include "csv_tests.h"
+#include <tests/encoding/common.h>
+#include <tests/encoding/csv_tests.h>
+#include <tests/common/linearity.h>
 
 #include <cmath>
 
 using namespace enc_test;
 using sgcl::encoding::csv;
 using sgcl::encoding::errc;
-using sgcl::encoding::field_list;
+using sgcl::field_list;
 using sgcl::string;
 
 namespace {
@@ -41,12 +42,12 @@ namespace {
                 }
                 auto [line, column] = row->position(i);
                 out += "<" + std::to_string(line) + ":" + std::to_string(column) + ">";
-                out.append((*row)[i].view());
+                out.append((*row)[i].as_string_view());
             }
             out += '\n';
         }
         if (auto& e = r.last_error()) {
-            std::string kind = e->code() == errc::field_count ? "count" : e->code() == errc::unexpected_end ? "quote" : std::string(e->message().view()).find("bare") != std::string::npos ? "bare" : "quote";
+            std::string kind = e->code() == errc::field_count ? "count" : e->code() == errc::unexpected_end ? "quote" : std::string(e->message().as_string_view()).find("bare") != std::string::npos ? "bare" : "quote";
             out += "!" + kind + " " + std::to_string(e->line()) + ":" + std::to_string(e->column()) + "\n";
         }
         return out;
@@ -78,10 +79,14 @@ TEST(Csv_Tests, ReadsAsGoReads) {
         auto o = options_of(c.separator, c.comment, c.lazy, c.trim, c.same_count);
         std::string expected(c.read);
         if (c.text.starts_with("\xef\xbb\xbf")) {
-            // a difference by name: the column counts code points here, the
-            // BOM's three bytes are one (Go counts bytes); the BOM itself
-            // is a byte of the first field, as in Go
-            expected.replace(expected.find("<1:6>"), 5, "<1:4>");
+            // a difference by name: a UTF-8 byte order mark at the input's
+            // start is passed over here (Go keeps it as bytes of the first
+            // field, whose name then binds nothing; owner's decision 8,
+            // audit enc-text-rest 16), whole or in pieces: the field
+            // without it, the next column one code point less (Go counts
+            // the mark's three bytes)
+            expected.erase(expected.find("\xef\xbb\xbf"), 3);
+            expected.replace(expected.find("<1:6>"), 5, "<1:3>");
         }
         for (size_t n : {0, 1, 2, 3, 7}) {
             EXPECT_EQ(read_text(c.text, o, n), expected) << "text " << c.text << " pieces " << n;
@@ -167,7 +172,7 @@ TEST(Csv_Tests, ARecordOfOneEmptyFieldSurvives) {
         while (auto row = r.next()) {
             sizes.push_back(row->size());
             for (auto f : *row) {
-                EXPECT_TRUE(f.empty() || f.view() == "a");
+                EXPECT_TRUE(f.empty() || f.as_string_view() == "a");
             }
         }
         EXPECT_FALSE(r.last_error());
@@ -187,17 +192,17 @@ TEST(Csv_Tests, HeaderAndRows) {
         kept.push_back(row);
     }
     ASSERT_EQ(kept.size(), 2u);
-    EXPECT_EQ(kept[0]["name"]->view(), "Ala");
-    EXPECT_EQ(kept[0]["city"]->view(), "Kraków");
-    EXPECT_EQ(kept[1]["city"]->view(), "");
+    EXPECT_EQ(kept[0]["name"]->as_string_view(), "Ala");
+    EXPECT_EQ(kept[0]["city"]->as_string_view(), "Kraków");
+    EXPECT_EQ(kept[1]["city"]->as_string_view(), "");
     EXPECT_FALSE(kept[1]["country"]);
-    EXPECT_EQ(kept[1][1].view(), "25");
+    EXPECT_EQ(kept[1][1].as_string_view(), "25");
     EXPECT_EQ(kept[1].line(), 3u);
     EXPECT_THROW((void)kept[1].at(3), std::out_of_range);   // operator[] does not check, as a vector's does not
     EXPECT_EQ(kept[1].at(0), kept[1][0]);
     std::string joined;
     for (auto f : kept[0]) {
-        joined += std::string(f.view()) + "|";
+        joined += std::string(f.as_string_view()) + "|";
     }
     EXPECT_EQ(joined, "Ala|30|Kraków|");
     // columns in code points
@@ -229,8 +234,8 @@ TEST(Csv_Tests, LongFieldsInPieces) {
     sgcl::collector::force_collect(true);
     auto second = r.next();
     ASSERT_TRUE(second);
-    EXPECT_EQ((*second)[1].view(), "c");
-    EXPECT_EQ((*first)[0].view(), "a");
+    EXPECT_EQ((*second)[1].as_string_view(), "c");
+    EXPECT_EQ((*first)[0].as_string_view(), "a");
     EXPECT_FALSE(r.next());
     EXPECT_FALSE(r.last_error());
     // a stream that fails
@@ -352,7 +357,7 @@ TEST(Csv_Tests, AsyncForms) {
             co_return -2;
         }
         auto row = co_await r.async_next();
-        if (!row || (*row)["name"]->view() != "cup") {
+        if (!row || (*row)["name"]->as_string_view() != "cup") {
             co_return -3;
         }
         if (co_await r.async_next()) {
@@ -383,16 +388,16 @@ TEST(Csv_Tests, ARecordPastTheBoundIsAnError) {
 // The bound holds for every record of a stream, also one that came in one
 // block with the records before it; a record of the bound's length is read
 TEST(Csv_Tests, ARecordPastTheBoundInOneBlockIsAnError) {
-    std::string text = "a,b\n" + std::string(30, 'x') + ",y\n" + std::string(39, 'z') + "\n";
+    std::string text = "a,b\n" + std::string(30, 'x') + ",y\n" + std::string(44, 'z') + "\n";
     for (size_t n : {size_t(1), size_t(7), size_t(1000)}) {
         sgcl::encoding::csv::options o;
-        o.max_record_size = 31;
+        o.max_record_size = 31 + 2 * 12;
         o.same_field_count = false;
         sgcl::encoding::csv::reader r(sgcl::make_tracked<enc_test::dribble>(text, n), o);
         auto header = r.next();
         ASSERT_TRUE(header) << n;
         auto exact = r.next();
-        ASSERT_TRUE(exact) << n;   // 30 + 1: the fields' text is the bound's length
+        ASSERT_TRUE(exact) << n;   // 30 + 1 and two fields' places of 12: the bound's length
         EXPECT_EQ((*exact)[0].size(), 30u);
         EXPECT_FALSE(r.next()) << n;
         ASSERT_TRUE(r.last_error()) << n;
@@ -401,7 +406,7 @@ TEST(Csv_Tests, ARecordPastTheBoundInOneBlockIsAnError) {
     }
     // a text in memory is not a stream: no bound
     sgcl::encoding::csv::options o;
-    o.max_record_size = 31;
+    o.max_record_size = 31 + 2 * 12;
     o.same_field_count = false;
     sgcl::encoding::csv::reader t(sgcl::string(text), o);
     size_t records = 0;
@@ -434,7 +439,7 @@ TEST(Csv_Tests, GetWithAFallback) {
     ASSERT_TRUE(r.read_header());
     std::vector<std::string> got;
     for (auto row : r.rows()) {
-        got.push_back(std::string(row.get("name", "?").view()) + "/" + std::string(row.get("city", "?").view()) + "/" + std::string(row.get("zip", "-").view()));
+        got.push_back(std::string(row.get("name", "?").as_string_view()) + "/" + std::string(row.get("city", "?").as_string_view()) + "/" + std::string(row.get("zip", "-").as_string_view()));
     }
     EXPECT_EQ(got, (std::vector<std::string>{"Ala/Krakow/-", "Ola/?/-"}));
 }
@@ -461,7 +466,7 @@ TEST(Csv_Tests, ARunOfCarriageReturnsShortensByOneEachRound) {
         auto row = r.next();
         EXPECT_TRUE(row.has_value());
         EXPECT_EQ(row->size(), 1u);
-        return std::string((*row)[0].view());
+        return std::string((*row)[0].as_string_view());
     };
     std::string text = write(field);
     EXPECT_EQ(text, "\"" + field + "\"\n");   // quoted, the bytes as they are
@@ -471,4 +476,102 @@ TEST(Csv_Tests, ARunOfCarriageReturnsShortensByOneEachRound) {
         text = write(back);
     }
     EXPECT_EQ(write(read(text)), text);   // no '\r' left before the '\n': stable
+}
+
+// Review M2 (2026-10-14): position(i) counted the line breaks of the fields
+// before i in the row's text at each call, so asking every field's place
+// was O(fields x record). A row with breaks keeps them per field. The
+// places worked out by hand from Go's FieldPos: the line of the field's
+// first byte (a quoted field's quote), its column from 1; "\r\n" in quotes
+// is one break, the record's own ending none of its fields'
+TEST(Csv_Tests, PositionsOfFieldsAfterLineBreaks) {
+    sgcl::encoding::csv::options o;
+    o.same_field_count = false;   // records of 4, 2 and 3 fields
+    sgcl::encoding::csv::reader r(string("\"a\nb\",c,\"d\r\n\ne\",f\r\nk,l\r\ng,\"h\ni\",j"), o);
+    using place = sgcl::pair<uint32_t, uint32_t>;
+    auto a = r.next();
+    ASSERT_TRUE(a);
+    ASSERT_EQ(a->size(), 4u);
+    EXPECT_EQ(a->position(0), (place{1, 1}));
+    EXPECT_EQ(a->position(1), (place{2, 4}));
+    EXPECT_EQ(a->position(2), (place{2, 6}));
+    EXPECT_EQ(a->position(3), (place{4, 4}));
+    EXPECT_EQ(a->position(4), (place{0, 0}));
+    EXPECT_EQ((*a)[2].as_string_view(), "d\n\ne");
+    auto b = r.next();
+    ASSERT_TRUE(b);
+    EXPECT_EQ(b->position(0), (place{5, 1}));
+    EXPECT_EQ(b->position(1), (place{5, 3}));
+    auto c = r.next();   // ends with the text, no line ending
+    ASSERT_TRUE(c);
+    ASSERT_EQ(c->size(), 3u);
+    EXPECT_EQ(c->position(0), (place{6, 1}));
+    EXPECT_EQ(c->position(1), (place{6, 3}));
+    EXPECT_EQ(c->position(2), (place{7, 4}));
+    EXPECT_EQ((*c)[1].as_string_view(), "h\ni");
+    EXPECT_EQ((*c)[2].as_string_view(), "j");
+    EXPECT_FALSE(r.next());
+}
+
+// Every field's place of a record of n one-byte fields after a quoted line
+// break: n and 4n timed (linear 4, the old count quadratic 16)
+TEST(Csv_Tests, EveryPositionOfALongRecordInLinearTime) {
+    auto text = [](size_t n) {
+        std::string s = "\"x\ny\"";
+        s.reserve(6 + 2 * n);
+        for (size_t i = 0; i < n; ++i) {
+            s += ",a";
+        }
+        s += '\n';
+        return string(s);
+    };
+    EXPECT_LINEAR(text, [](const string& s) {
+        sgcl::encoding::csv::options o;
+        o.max_record_size = size_t(1) << 30;
+        sgcl::encoding::csv::reader r(s, o);
+        auto row = r.next();
+        EXPECT_TRUE(row);
+        uint64_t sum = 0;
+        for (size_t i = 0; row && i < row->size(); ++i) {
+            auto [line, column] = row->position(i);
+            sum += line + column;
+        }
+        return sum;
+    }, linearity::Options{.n = 1024});
+}
+
+// A first field that starts with U+FEFF, written at the text's start, was
+// read back without it: the reader passes over a byte order mark there
+// (fuzz, codecs, 2026-10-14). The writer quotes a record's first field
+// that starts with one; inside quotes the reader keeps it
+TEST(Csv_Tests, AFirstFieldStartingWithAByteOrderMarkSurvives) {
+    const std::string bom = "\xEF\xBB\xBF";
+    const std::vector<std::vector<std::string>> records = {{bom + bom + "x", "y"}, {bom, bom + "z"}};
+    std::string text;
+    {
+        sgcl::tracked_ptr out = sgcl::make_tracked<sink>();
+        csv::writer w(out);
+        for (auto& r : records) {
+            w.write(r);
+        }
+        ASSERT_TRUE(w.flush());
+        text = out->text;
+    }
+    // quoted at a record's start only (the second field is Go's, unquoted)
+    EXPECT_EQ(text, "\"" + bom + bom + "x\",y\n\"" + bom + "\"," + bom + "z\n");
+    csv::reader r{string(text)};
+    for (auto& want : records) {
+        auto row = r.next();
+        ASSERT_TRUE(row);
+        ASSERT_EQ(row->size(), want.size());
+        for (size_t i = 0; i < want.size(); ++i) {
+            EXPECT_EQ((*row)[i].as_string_view(), want[i]) << i;
+        }
+    }
+    EXPECT_FALSE(r.next());
+    // a byte order mark of its own before the text is still passed over
+    csv::reader marked{string(bom + text)};
+    auto first = marked.next();
+    ASSERT_TRUE(first);
+    EXPECT_EQ((*first)[0].as_string_view(), bom + bom + "x");
 }

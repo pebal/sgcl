@@ -49,8 +49,10 @@ Inserts elements unless their keys are taken, as `std::unordered_map::insert` do
 
 ## Complexity
 
-- (1–3) Constant on average: the search of the key's bucket and one compare-exchange; amortized over the
-  doublings of the array. No allocation when the key is there, except for (3) with a key of another type.
+- (1–3) Constant on average: the search of the key's bucket and one compare-exchange, and a read of the start of the
+  walks of [begin](begin.md), written only when it lies past the key's bucket or a walk is moving it
+  ([How it works](README.md#how-it-works)); amortized over the doublings of the array. No allocation when the key is
+  there, except for (3) with a key of another type.
 - (4–5) Linear in the number of elements, a search each.
 
 ## Exceptions
@@ -75,9 +77,9 @@ into an empty map ([(constructor)](map.md)).
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

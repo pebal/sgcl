@@ -5,7 +5,7 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../../core/detail/os.h"
+#include <sgcl/core/detail/os.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -19,10 +19,13 @@
 // eleven, and a literal compiles faster than an initializer of a hundred
 // thousand elements. A value is read where it is needed, a few loads.
 //
-// A text is a reference of 32 bits into the header's chunks of UTF-8 —
-// the chunk (4 bits), the offset in it (16) and the length (12) — and a
-// row of a table names its texts by their index in the references.
-namespace sgcl::txt::detail::cldr {
+// A text is a reference of 24 bits into the header's chunks of UTF-8 —
+// the chunk << 16 | the offset in it (at most 64 chunks), no length: a
+// text runs to the next reference's offset, or to the end of its chunk
+// where the next is in another, and one reference past the last text
+// marks its end. A row of a table names its texts by their index in the
+// references (tools/cldr_tables.py, Pool).
+namespace sgcl::inline v1::txt::detail::cldr {
     // the value of a base-64 digit: A-Z a-z 0-9 + /
     inline constexpr uint8_t Digit64[128] = {
         0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,

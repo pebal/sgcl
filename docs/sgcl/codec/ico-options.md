@@ -3,7 +3,7 @@
 # sgcl::codec::ico::options
 
 ```cpp
-#include "sgcl/codec/ico.h"   // or "sgcl/codec.h"
+#include <sgcl/codec/ico.h>   // or <sgcl/codec.h>
 
 namespace sgcl::codec {
     class ico {
@@ -33,8 +33,8 @@ is not written.
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -5,14 +5,14 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "bytes.h"
-#include "paths.h"
-#include "md.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
 
-#include <bit>
+#include <sgcl/core/detail/cpu.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/crypto/detail/paths.h>
+
 #include <cstddef>
 #include <cstdint>
-#include <utility>
 
 // The compression function of SHA-384, SHA-512 and SHA-512/256 (FIPS 180-4
 // §6.4.2): 80 steps over eight words of 64 bits. Two paths: plain C++, and
@@ -23,7 +23,7 @@
 // SHA-512 those of the square roots of the first 8 primes, of SHA-384 of
 // the 9th to 16th (§5.3.4, §5.3.5), and of SHA-512/256 what the IV
 // generation function of §5.3.6 gives for "SHA-512/256".
-namespace sgcl::crypto::detail {
+namespace sgcl::inline v1::crypto::detail {
     alignas(16) inline constexpr uint64_t sha512_k[80] = {
         0x428a2f98d728ae22ull, 0x7137449123ef65cdull, 0xb5c0fbcfec4d3b2full, 0xe9b5dba58189dbbcull,
         0x3956c25bf348b538ull, 0x59f111f1b605d019ull, 0x923f82a4af194f9bull, 0xab1c5ed5da6d8118ull,
@@ -62,42 +62,7 @@ namespace sgcl::crypto::detail {
         0x96283ee2a88effe3ull, 0xbe5e1e2553863992ull, 0x2b0199fc2c85b8aaull, 0x0eb72ddc81c52ca2ull,
     };
 
-    inline void sha512_compress_portable(uint64_t* h, const unsigned char* p, size_t blocks) noexcept {
-        for (; blocks != 0; --blocks, p += 128) {
-            uint64_t w[16];
-            for (int i = 0; i < 16; ++i) {
-                w[i] = load_be64(p + 8 * i);
-            }
-            uint64_t a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], hh = h[7];
-            for (int t = 0; t < 80; ++t) {
-                if (t >= 16) {
-                    uint64_t w15 = w[(t - 15) & 15], w2 = w[(t - 2) & 15];
-                    uint64_t s0 = std::rotr(w15, 1) ^ std::rotr(w15, 8) ^ (w15 >> 7);
-                    uint64_t s1 = std::rotr(w2, 19) ^ std::rotr(w2, 61) ^ (w2 >> 6);
-                    w[t & 15] += s0 + w[(t - 7) & 15] + s1;
-                }
-                uint64_t t1 = hh + (std::rotr(e, 14) ^ std::rotr(e, 18) ^ std::rotr(e, 41)) + ((e & f) ^ (~e & g))
-                            + sha512_k[t] + w[t & 15];
-                uint64_t t2 = (std::rotr(a, 28) ^ std::rotr(a, 34) ^ std::rotr(a, 39)) + ((a & b) ^ (a & c) ^ (b & c));
-                hh = g;
-                g = f;
-                f = e;
-                e = d + t1;
-                d = c;
-                c = b;
-                b = a;
-                a = t1 + t2;
-            }
-            h[0] += a;
-            h[1] += b;
-            h[2] += c;
-            h[3] += d;
-            h[4] += e;
-            h[5] += f;
-            h[6] += g;
-            h[7] += hh;
-        }
-    }
+    SGCL_API void sha512_compress_portable(uint64_t* h, const unsigned char* p, size_t blocks) noexcept;
 
 #if defined(SGCL_CRYPTO_ARM64)
     // Forty rounds of two steps. The state is four registers of two words,
@@ -114,51 +79,17 @@ namespace sgcl::crypto::detail {
     // words for round j + 8 in the register they used: SHA512SU0 with the
     // next register (W[t+1]), SHA512SU1 with the last one (W[t+14..15])
     // and W[t+9..10], which straddles two registers.
-    SGCL_TARGET_ARM64_SHA3
-    inline void sha512_compress_arm64(uint64_t* h, const unsigned char* p, size_t blocks) noexcept {
-        // which of the five registers is ab, cd, ef, gh and the free one, round by round
-        static constexpr int order[5][5] = {{0, 1, 2, 3, 4}, {3, 0, 4, 2, 1}, {2, 3, 1, 4, 0}, {4, 2, 0, 1, 3}, {1, 4, 3, 0, 2}};
-        uint64x2_t s[5];
-        s[0] = vld1q_u64(h);
-        s[1] = vld1q_u64(h + 2);
-        s[2] = vld1q_u64(h + 4);
-        s[3] = vld1q_u64(h + 6);
-        for (; blocks != 0; --blocks, p += 128) {
-            const uint64x2_t ab0 = s[0], cd0 = s[1], ef0 = s[2], gh0 = s[3];
-            uint64x2_t m[8];
-            for (int i = 0; i < 8; ++i) {
-                m[i] = vreinterpretq_u64_u8(vrev64q_u8(vld1q_u8(p + 16 * i)));
-            }
-            [&]<size_t... J>(std::index_sequence<J...>) SGCL_INLINE_ARM64_SHA3 {
-                auto round = [&]<size_t R>(std::integral_constant<size_t, R>) SGCL_INLINE_ARM64_SHA3 {
-                    constexpr int ab = order[R % 5][0], cd = order[R % 5][1], ef = order[R % 5][2];
-                    constexpr int gh = order[R % 5][3], next = order[R % 5][4];
-                    uint64x2_t kw = vaddq_u64(m[R % 8], vld1q_u64(sha512_k + 2 * R));
-                    kw = vextq_u64(kw, kw, 1);
-                    uint64x2_t fg = vextq_u64(s[ef], s[gh], 1);
-                    uint64x2_t de = vextq_u64(s[cd], s[ef], 1);
-                    s[gh] = vaddq_u64(s[gh], kw);
-                    s[gh] = vsha512hq_u64(s[gh], fg, de);
-                    s[next] = vaddq_u64(s[cd], s[gh]);
-                    s[gh] = vsha512h2q_u64(s[gh], s[cd], s[ab]);
-                    if constexpr (R < 32) {
-                        m[R % 8] = vsha512su1q_u64(vsha512su0q_u64(m[R % 8], m[(R + 1) % 8]), m[(R + 7) % 8],
-                                                   vextq_u64(m[(R + 4) % 8], m[(R + 5) % 8], 1));
-                    }
-                };
-                (round(std::integral_constant<size_t, J>()), ...);
-            }(std::make_index_sequence<40>());
-            // forty rounds are eight turns of five: every name is back in its register
-            s[0] = vaddq_u64(s[0], ab0);
-            s[1] = vaddq_u64(s[1], cd0);
-            s[2] = vaddq_u64(s[2], ef0);
-            s[3] = vaddq_u64(s[3], gh0);
-        }
-        vst1q_u64(h, s[0]);
-        vst1q_u64(h + 2, s[1]);
-        vst1q_u64(h + 4, s[2]);
-        vst1q_u64(h + 6, s[3]);
-    }
+    SGCL_API SGCL_TARGET_ARM64_SHA3
+    void sha512_compress_arm64(uint64_t* h, const unsigned char* p, size_t blocks) noexcept;
+#endif
+
+#if defined(SGCL_CRYPTO_X86)
+    // Behind cpu::wide(): the schedule four words a 256-bit vector (σ0 of
+    // four at once, σ1 of two and then of the two just made), its words
+    // plus the constants stored for the block; the 80 steps in scalar
+    // code, the rotations RORX (BMI2) and ~e & g ANDN
+    SGCL_API SGCL_TARGET_X86_WIDE
+    void sha512_compress_wide(uint64_t* h, const unsigned char* p, size_t blocks) noexcept;
 #endif
 
     struct Sha512Traits {
@@ -167,10 +98,48 @@ namespace sgcl::crypto::detail {
         static constexpr size_t block = 128;
         static constexpr size_t length_bytes = 16;
 
+        // Whether hmac.h clears the stack under this digest's compressions
+        // (Sha256Traits::stack_cleared_fixed): on arm64 the portable road
+        // (w[16] in memory) of a processor without FEAT_SHA512, not the
+        // ARMv8.2 road (the schedule in eight vector registers; what it
+        // keeps in memory are the round constants). x86-64 has no SHA-512
+        // instructions: its wide road (wk[80] in memory) is the main road
+        // there and is not cleared (DESIGN 588 point 2, the hmac page's
+        // Rules), nor the portable road below it, whose gate would be a call
+        static constexpr int stack_cleared_fixed() noexcept {
+#if defined(SGCL_CRYPTO_ARM64)
+#if defined(__ARM_FEATURE_SHA512)
+            return 0;
+#else
+            return -1;
+#endif
+#elif defined(SGCL_CRYPTO_X86)
+            return 0;
+#else
+            return 1;
+#endif
+        }
+
+        SGCL_INLINE_HOT static bool stack_cleared() noexcept {
+#if defined(SGCL_CRYPTO_ARM64)
+            return !sgcl::detail::cpu::sha512();
+#elif defined(SGCL_CRYPTO_X86)
+            return false;
+#else
+            return true;
+#endif
+        }
+
         SGCL_INLINE_HOT static void compress(uint64_t* h, const unsigned char* p, size_t blocks) noexcept {
 #if defined(SGCL_CRYPTO_ARM64)
             if (sgcl::detail::cpu::sha512()) {
                 sha512_compress_arm64(h, p, blocks);
+                return;
+            }
+#endif
+#if defined(SGCL_CRYPTO_X86)
+            if (sgcl::detail::cpu::wide()) {
+                sha512_compress_wide(h, p, blocks);
                 return;
             }
 #endif

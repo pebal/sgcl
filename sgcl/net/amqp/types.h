@@ -5,18 +5,24 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../../core/aliases.h"
-#include "../../core/string.h"
-#include "../../core/tracked_ptr.h"
-#include "../../core/vector.h"
-#include "../../time/datetime.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/detail/small_vector.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/core/family.h>
+#include <sgcl/core/slice.h>
+#include <sgcl/core/string.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/core/vector.h>
+#include <sgcl/time/datetime.h>
 
 #include <cstdint>
-#include <string_view>
 
 // The values of AMQP 0-9-1: a field table's values, a message's
 // properties, what a consumer receives, what the declarations take
-namespace sgcl::net::amqp {
+namespace sgcl::inline v1::net::amqp {
     class field;
 
     // A field table (0-9-1 §4.2.5.5): names and values in their order, the
@@ -25,6 +31,7 @@ namespace sgcl::net::amqp {
 
     namespace detail {
         struct AmqpNest;
+        struct AmqpCompare;
         class AmqpWriter;
     }
 
@@ -37,35 +44,22 @@ namespace sgcl::net::amqp {
     public:
         enum class kind : uint8_t { none, boolean, int8, uint8, int16, uint16, int32, uint32, int64, float32, float64, decimal, string, bytes, timestamp, array, table };
 
-        field() noexcept {   // none: 'V'
-        }
+        SGCL_API field() noexcept;
 
-        field(bool v) noexcept
-        : _kind(kind::boolean), _i(v) {
-        }
+        SGCL_API field(bool v) noexcept;
 
-        field(int32_t v) noexcept
-        : _kind(kind::int32), _i(v) {
-        }
+        SGCL_API field(int32_t v) noexcept;
 
-        field(int64_t v) noexcept
-        : _kind(kind::int64), _i(v) {
-        }
+        SGCL_API field(int64_t v) noexcept;
 
-        field(double v) noexcept
-        : _kind(kind::float64), _d(v) {
-        }
+        SGCL_API field(double v) noexcept;
 
-        field(const char* v)
-        : _kind(kind::string), _s(v) {
-        }
+        SGCL_API field(const char* v);
 
-        field(const string& v) noexcept
-        : _kind(kind::string), _s(v) {
-        }
+        SGCL_API field(const string& v) noexcept;
 
-        field(const vector<field>& items);
-        field(const table& t);
+        SGCL_API field(const vector<field>& items);
+        SGCL_API field(const table& t);
 
         static field int8(int8_t v) noexcept {
             return field(kind::int8, v);
@@ -87,89 +81,65 @@ namespace sgcl::net::amqp {
             return field(kind::uint32, v);
         }
 
-        static field float32(float v) noexcept {
-            field f;
-            f._kind = kind::float32;
-            f._d = v;
-            return f;
-        }
+        SGCL_API static field float32(float v) noexcept;
 
         // value / 10^scale
-        static field decimal(uint8_t scale, int32_t value) noexcept {
-            field f(kind::decimal, value);
-            f._scale = scale;
-            return f;
-        }
+        SGCL_API static field decimal(uint8_t scale, int32_t value) noexcept;
 
         // A timestamp ('T'), in whole seconds
         static field timestamp(const time::datetime& t) noexcept {
-            return field(kind::timestamp, t.unix());
+            return field(kind::timestamp, t.unix_seconds());
         }
 
-        // Bytes ('x'), not text
-        static field bytes(const string& v) noexcept {
-            field f(v);
-            f._kind = kind::bytes;
-            return f;
+        // Bytes ('x'), not text: of an object that gives them (family::bytes:
+        // a string, a string_slice, a vector<byte>, a slice<const byte>, a
+        // class of the program), the bytes as the field keeps them (a whole
+        // string shared, anything else copied once); of a span or a text
+        // without an owner (a literal, a std::string, a view), copied once
+        static field bytes(const req::declares<sgcl::family::bytes> auto& v) noexcept(noexcept(slice<const byte>(v))) {
+            return _bytes(slice<const byte>(v));
         }
+
+        // An expected of such an object, passed whole
+        // (bytes(io::read_file(p))), is taken as its value: taken as the
+        // object is; without a value, bad_expected_access<E> with the error's
+        // message, as bytes(*e) throws (DESIGN 1079)
+        template<class B, class E>
+        requires req::declares<B, sgcl::family::bytes>
+        static field bytes(const expected<B, E>& v) {
+            return bytes(v.value());
+        }
+
+        SGCL_API static field bytes(span<const byte> v) noexcept;
+
+        SGCL_API static field bytes(string_view v) noexcept;
+
+        static field bytes(std::nullptr_t) = delete;   // no bytes: not a null C string
 
         kind type() const noexcept {
             return _kind;
         }
 
-        optional<bool> as_bool() const noexcept {
-            if (_kind != kind::boolean) {
-                return nullopt;
-            }
-            return _i != 0;
-        }
+        SGCL_API optional<bool> as_bool() const noexcept;
 
         // Any of the integers
-        optional<int64_t> as_int() const noexcept {
-            switch (_kind) {
-                case kind::int8: case kind::uint8: case kind::int16: case kind::uint16: case kind::int32: case kind::uint32: case kind::int64:
-                    return _i;
-                default:
-                    return nullopt;
-            }
-        }
+        SGCL_API optional<int64_t> as_int() const noexcept;
 
         // A float, a double, a decimal, an integer
-        optional<double> as_double() const noexcept {
-            if (_kind == kind::float32 || _kind == kind::float64) {
-                return _d;
-            }
-            if (_kind == kind::decimal) {
-                double d = double(_i);
-                for (uint8_t i = 0; i < _scale; ++i) {
-                    d /= 10;
-                }
-                return d;
-            }
-            if (auto i = as_int()) {
-                return double(*i);
-            }
-            return nullopt;
-        }
+        SGCL_API optional<double> as_double() const noexcept;
 
         // A string or bytes
-        optional<string> as_string() const noexcept {
-            if (_kind != kind::string && _kind != kind::bytes) {
-                return nullopt;
-            }
-            return _s;
-        }
+        SGCL_API optional<string> as_string() const noexcept;
+
+        // The bytes of a bytes field or of a string's, with the string that
+        // keeps them (no copy); none for any other kind
+        SGCL_API optional<slice<const byte>> as_bytes() const noexcept;
 
         // A timestamp, in UTC
-        optional<time::datetime> as_timestamp() const noexcept {
-            if (_kind != kind::timestamp) {
-                return nullopt;
-            }
-            return time::datetime::from_unix(_i, time::zone::utc());
-        }
+        SGCL_API optional<time::datetime> as_timestamp() const noexcept;
 
-        optional<vector<field>> as_array() const;
-        optional<table> as_table() const;
+        SGCL_API optional<vector<field>> as_array() const;
+        SGCL_API optional<table> as_table() const;
 
         // A decimal's scale
         uint8_t scale() const noexcept {
@@ -180,10 +150,12 @@ namespace sgcl::net::amqp {
 
     private:
         friend class detail::AmqpWriter;
+        friend struct detail::AmqpCompare;
 
-        field(kind k, int64_t v) noexcept
-        : _kind(k), _i(v) {
-        }
+        SGCL_API field(kind k, int64_t v) noexcept;
+
+        // The bytes forms' one entry (DESIGN 1037): the slice the form made
+        SGCL_API static field _bytes(const slice<const byte>& v) noexcept;
 
         kind _kind = kind::none;
         uint8_t _scale = 0;
@@ -202,54 +174,51 @@ namespace sgcl::net::amqp {
         };
     }
 
-    inline field::field(const vector<field>& items)
-    : _kind(kind::array), _nest(make_tracked<detail::AmqpNest>()) {
-        _nest->items = items;
+
+
+
+
+
+
+
+
+    namespace detail {
+        // The work of operator==: a frame for each pair of arrays or tables
+        // open on the way down (a cursor, its next item), so that it holds as
+        // many frames as the values are deep, not their width; the first 16
+        // in the object. The values hold their items for the whole walk and
+        // nothing changes them, so the frames are plain pointers
+        struct AmqpCompare {
+            struct Frame {
+                const AmqpNest* a;
+                const AmqpNest* b;
+                size_t next;   // the item to compare next
+                bool table;
+            };
+
+            sgcl::detail::SmallVector<Frame, 16> frames;
+
+            // Two fields of one kind that hold no fields
+            SGCL_API static bool scalar_equal(const field& x, const field& y) noexcept;
+
+            // Whether a and b are equal, depth first, the items in order (a
+            // table's name, then its value), as vector's and pair's == went
+            SGCL_API bool equal(const field& a, const field& b);
+
+        private:
+            // A pair of fields: compared at once when they hold no fields, a
+            // frame opened for an array's or a table's pair
+            SGCL_API bool _child(const field& x, const field& y);
+        };
     }
 
-    inline field::field(const table& t)
-    : _kind(kind::table), _nest(make_tracked<detail::AmqpNest>()) {
-        _nest->entries = t;
-    }
-
-    inline optional<vector<field>> field::as_array() const {
-        if (_kind != kind::array) {
-            return nullopt;
-        }
-        return _nest->items;
-    }
-
-    inline optional<table> field::as_table() const {
-        if (_kind != kind::table) {
-            return nullopt;
-        }
-        return _nest->entries;
-    }
-
-    inline bool operator==(const field& a, const field& b) noexcept {
-        if (a._kind != b._kind) {
-            return false;
-        }
-        switch (a._kind) {
-            case field::kind::none: return true;
-            case field::kind::float32: case field::kind::float64: return a._d == b._d;
-            case field::kind::decimal: return a._scale == b._scale && a._i == b._i;
-            case field::kind::string: case field::kind::bytes: return a._s == b._s;
-            case field::kind::array: return a._nest->items == b._nest->items;
-            case field::kind::table: return a._nest->entries == b._nest->entries;
-            default: return a._i == b._i;
-        }
-    }
+    // A loop over the arrays and tables open, not a call a level: a table
+    // the program builds nests as deep as it likes (DESIGN 545). Two fields
+    // that hold no fields are compared at once, without the frames
+    SGCL_API bool operator==(const field& a, const field& b) noexcept;
 
     // The value of a name in a table; none when the table lacks it
-    inline optional<field> find(const table& t, const string& name) {
-        for (auto& [n, v] : t) {
-            if (n == name) {
-                return v;
-            }
-        }
-        return nullopt;
-    }
+    SGCL_API optional<field> find(const table& t, string_view name);
 
     // How a broker keeps a message: in memory or on disk too
     enum class delivery_mode : uint8_t { none = 0, transient = 1, persistent = 2 };
@@ -276,7 +245,7 @@ namespace sgcl::net::amqp {
 
     // A message as a consumer or get receives it
     struct delivery {
-        string body;                            // bytes in a string
+        slice<const byte> body;                 // the message's bytes, with the object that keeps them (a string of their own as received)
         amqp::properties properties;
         string consumer_tag;                    // empty for get
         uint64_t delivery_tag = 0;              // what ack, nack and reject take
@@ -284,17 +253,24 @@ namespace sgcl::net::amqp {
         string exchange;
         string routing_key;
         uint32_t message_count = 0;             // get: the messages left in the queue
+
+        // The body as text: the string itself when the body is the whole of
+        // one (a delivery received), a copy otherwise
+        SGCL_API string text() const;
     };
 
     // A publication the broker gave back (basic.return): mandatory with no
     // queue to route it to
     struct returned {
-        string body;
+        slice<const byte> body;                 // as delivery's
         amqp::properties properties;
         int reply_code = 0;                     // 312 no route
         string reply_text;
         string exchange;
         string routing_key;
+
+        // The body as text, as delivery's text()
+        SGCL_API string text() const;
     };
 
     // What declare_exchange takes
@@ -337,3 +313,36 @@ namespace sgcl::net::amqp {
         bool mandatory = false;                 // given back (receive_returned) when no queue takes it
     };
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+#include <cstddef>
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Winvalid-offsetof"
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::net::amqp::field) == 32);
+    static_assert(alignof(sgcl::net::amqp::field) == 8);
+    static_assert(sizeof(sgcl::net::amqp::properties) == 128);
+    static_assert(alignof(sgcl::net::amqp::properties) == 8);
+    static_assert(sizeof(sgcl::net::amqp::delivery) == 200);
+    static_assert(alignof(sgcl::net::amqp::delivery) == 8);
+    static_assert(sizeof(sgcl::net::amqp::returned) == 184);
+    static_assert(alignof(sgcl::net::amqp::returned) == 8);
+    static_assert(sizeof(sgcl::net::amqp::exchange_options) == 40);
+    static_assert(alignof(sgcl::net::amqp::exchange_options) == 8);
+    static_assert(sizeof(sgcl::net::amqp::queue_options) == 32);
+    static_assert(alignof(sgcl::net::amqp::queue_options) == 8);
+    static_assert(sizeof(sgcl::net::amqp::queue_info) == 16);
+    static_assert(alignof(sgcl::net::amqp::queue_info) == 8);
+    static_assert(sizeof(sgcl::net::amqp::consume_options) == 40);
+    static_assert(alignof(sgcl::net::amqp::consume_options) == 8);
+    static_assert(sizeof(sgcl::net::amqp::publish_options) == 1);
+    static_assert(alignof(sgcl::net::amqp::publish_options) == 1);
+    static_assert(sizeof(sgcl::net::amqp::detail::AmqpNest) == 48);
+    static_assert(alignof(sgcl::net::amqp::detail::AmqpNest) == 8);
+    static_assert(offsetof(sgcl::net::amqp::detail::AmqpNest, items) == 0);
+    static_assert(offsetof(sgcl::net::amqp::detail::AmqpNest, entries) == 24);
+}
+#pragma GCC diagnostic pop
+#endif
+// ABI layout end

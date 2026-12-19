@@ -25,8 +25,14 @@
 //           sh tests/fuzz/run.sh tests/math/fuzz/decimal_fuzz.cpp 300
 // Exponents far apart are kept to a few thousand, so that a sum stays
 // within libFuzzer's time per input; parse's limit of a million is checked
-// on its own.
-#include "sgcl/math/math.h"
+// on its own. The parser reads a malloc'd block of exactly each text's bytes
+// (tests/fuzz/input.h): a read past the end is ASan's to see. It is
+// decimal::parse's own body, detail::DecimalAccess::parse over a string_view
+// (src/math/number_access.h, DESIGN 952), since the public form takes a
+// string, a managed copy; the round trips go through the public form.
+#include <sgcl/math/math.h>
+#include <src/math/number_access.h>   // detail::DecimalAccess::parse (DESIGN 952)
+#include <tests/fuzz/input.h>
 
 #include <cstdint>
 #include <cstdlib>
@@ -164,11 +170,13 @@ namespace {
         // a text whose exponent alone is past a million and a half, with
         // fewer digits than that, is refused: the place of its first digit
         // is past the million
+        using sgcl::math::detail::DecimalAccess;
+        const sgcl_fuzz::exact a_in(at);
         if (std::abs(exponent_of(at)) > 1500000 && at.size() < 400000) {
-            check(!decimal::parse(string(at)));
+            check(!DecimalAccess::parse(a_in.view()));
             return;
         }
-        auto a = decimal::parse(string(at));
+        auto a = DecimalAccess::parse(a_in.view());
         if (!a) {
             check(a.error().offset() <= at.size());
             return;
@@ -183,6 +191,12 @@ namespace {
         check(again && again->identical(*a));
         auto plain = decimal::parse(a->to_string());
         check(plain && *plain == *a);
+        // trim_scale: the value at the fewest places, never below 0 — no
+        // zero left at the end while the scale is above 0 (the zeros now
+        // counted by squared powers of ten, audit 2026-10, math-hash 3)
+        decimal trimmed = a->trim_scale();
+        check(trimmed == *a && trimmed.scale() >= 0);
+        check(trimmed.scale() == 0 || (trimmed.unscaled() % big_integer(10)).sign() != 0);
         check(a->rescale(scale, Modes[mode]).rescale(scale).identical(a->rescale(scale, Modes[mode])));
         decimal rounded = a->round_precision(digits, Modes[mode]);
         check(rounded.precision() <= size_t(digits));
@@ -199,7 +213,8 @@ namespace {
 #endif
             return;
         }
-        auto b = decimal::parse(string(bt));
+        const sgcl_fuzz::exact b_in(bt);
+        auto b = DecimalAccess::parse(b_in.view());
         if (!b || std::abs(int64_t(b->scale())) > 4000 || !b->is_finite()) {
             return;
         }
@@ -225,7 +240,7 @@ namespace {
 }
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
-    if (size < 1 || size > 4096) {
+    if (size < 1 || size > (size_t(1) << 20)) {   // inputs up to 1 MiB (DESIGN 566 point 3: SGCL_FUZZ_MAX_LEN reaches them)
         return 0;
     }
     // the first byte: digits 1 to 40 (its low bits), a scale of -8 to 23

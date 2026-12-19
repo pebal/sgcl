@@ -35,13 +35,14 @@ If an exception is thrown, the vector is as it was before the call.
 
 Unlike `std::vector`'s, the request is always carried out, but the new buffer's size class may still round the
 capacity up a little: ten `int`s get a buffer of 12. The old buffer is left to the collector, as after any
-reallocation: a [slice](../slice/README.md) taken before still reads the elements as they were.
+reallocation: a [slice](../slice/README.md) taken before keeps it, and what it reads there depends on the type of
+the elements ([as_slice](as_slice.md)).
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

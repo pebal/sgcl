@@ -3,10 +3,10 @@
 # sgcl::txt::levels
 
 ```cpp
-#include "sgcl/txt/bidi.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/bidi.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
-    vector<uint8_t> levels(const string& text, direction paragraph = direction::automatic) noexcept;
+    vector<uint8_t> levels(string_view text, direction paragraph = direction::automatic) noexcept;
 }
 ```
 
@@ -65,8 +65,8 @@ paragraph's level, then the second case's, and the two orders one after the othe
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 
@@ -87,8 +87,8 @@ Output:
 Two paragraphs, each resolved on its own:
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

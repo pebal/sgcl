@@ -3,27 +3,35 @@
 # sgcl::txt::decode
 
 ```cpp
-#include "sgcl/txt/encoding.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/encoding.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
-    string decode(const slice<const byte>& bytes, encoding from);                           // (1)
-    expected<string, decode_error> decode(const slice<const byte>& bytes, encoding from,    // (2)
+    string decode(span<const byte> bytes, encoding from);                           // (1)
+    expected<string, decode_error> decode(span<const byte> bytes, encoding from,    // (2)
                                           strict_t);
-    optional<string> decode(const slice<const byte>& bytes, const string& name);            // (3)
+    optional<string> decode(span<const byte> bytes, string_view name);              // (3)
 }
 ```
 
 Returns the text the bytes `bytes` stand for in the encoding `from`, as UTF-8.
 
-1. A byte that means nothing in the encoding is one `U+FFFD`, as an invalid byte of UTF-8 is: nothing is refused.
-   That is an invalid sequence of UTF-8 (a `U+FFFD` written in it is a character), a lone surrogate or a unit cut
-   short in UTF-16 and UTF-32, a byte over 127 in ASCII, a byte a single byte encoding does not define.
+1. A byte that means nothing in the encoding is one `U+FFFD`: nothing is refused. That is a byte over 127 in ASCII,
+   a byte a single byte encoding does not define, a lone surrogate or a unit cut short in UTF-16 and UTF-32. Of
+   UTF-8 and UTF-16 one `U+FFFD` stands for each maximal subpart, as the decoders of the
+   [Encoding Standard](https://encoding.spec.whatwg.org/) have it: the longest start of a sequence that could have
+   been one (`F0 9F 98 41` is one `U+FFFD` and `A`, where [utf8](../core/utf8/README.md) of core writes one a byte),
+   and a lead surrogate with one byte after it at the end of UTF-16 is one. A `U+FFFD` written in UTF-8 is a
+   character. [encode](encode.md), [to_utf16](to_utf16.md) and [to_utf32](to_utf32.md) read their UTF-8 text
+   through core's `utf8::decode`, one `U+FFFD` a byte. In a [multi byte encoding](encodings.md) it is what the
+   WHATWG's decoder calls an error: a sequence it cannot read (a byte that cannot continue one is read again where
+   the standard says so: Shift_JIS `81 20` is `U+FFFD` and a space) or one cut short at the end.
 2. With the tag [strict](strict_t.md), `decode(bytes, from, txt::strict)`: the text, or the first such byte as a
-   [decode_error](decode_error/README.md) — what a program that must not store a changed text asks.
-
+   [decode_error](decode_error/README.md) — what a program that must not store a changed text asks. In a multi byte
+   encoding the byte is the first of the sequence that went wrong.
 3. The encoding named by `name`, as [encoding_from_name](encoding_from_name.md) reads it (`iso-8859-2`, `Latin2`,
-   `cp1250`, out of a header's `charset=`), then as (1); nothing when nobody knows the name. Not an error: a name out
-   of data that means nothing is an ordinary answer, as `encoding_from_name` gives it.
+   `cp1250`, out of a header's `charset=`; `iso-8859-1` and `us-ascii` as windows-1252, as a browser reads them),
+   then as (1); nothing when nobody knows the name. Not an error: a name out of data that means nothing is an
+   ordinary answer, as `encoding_from_name` gives it.
 
 - (1–3) A byte order mark is decoded as the character it is, `U+FEFF`: [detect_bom](detect_bom.md) finds one to
   skip.
@@ -44,7 +52,8 @@ Returns the text the bytes `bytes` stand for in the encoding `from`, as UTF-8.
 
 ## Complexity
 
-Linear in the number of bytes. A run of ASCII in a single byte encoding is copied whole.
+Linear in the number of bytes. A run of ASCII in a single byte or a multi byte encoding is copied whole; a character
+of a multi byte encoding is a read of its index.
 
 ## Exceptions
 
@@ -52,24 +61,25 @@ Linear in the number of bytes. A run of ASCII in a single byte encoding is copie
 
 ## Notes
 
-That byte is nothing in windows-1250; in Latin-1 every byte is a code point. What comes back from [percent::decode](percent/decode.md) is bytes, which this turns into text when they are not UTF-8.
+In the example 0xAA is nothing in windows-1253, whose index gives that byte no character; in Latin-1 every byte is
+a code point. What comes back from [percent::decode](percent/decode.md) is bytes, which this turns into text when they are not UTF-8.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 
 int main() {
-    byte one[] = {byte(0x81)};
-    for (auto e : {txt::encoding::windows1250, txt::encoding::latin1}) {
+    byte one[] = {byte(0xAA)};
+    for (auto e : {txt::encoding::windows1253, txt::encoding::latin1}) {
         for (char32_t c : txt::decode(one, e).runes()) {
             println("{}: U+{:04X}", txt::name_of(e), uint32_t(c));
         }
     }
-    auto checked = txt::decode(one, txt::encoding::windows1250, txt::strict);
+    auto checked = txt::decode(one, txt::encoding::windows1253, txt::strict);
     println("strict: byte {}, {}", checked.error().offset(), checked.error().message());
 
     byte latin2[] = {byte(0xB1), byte(0x62), byte(0xEA)};
@@ -81,9 +91,9 @@ int main() {
 Output:
 
 ```text
-windows-1250: U+FFFD
-iso-8859-1: U+0081
-strict: byte 0, not windows-1250
+windows-1253: U+FFFD
+iso-8859-1: U+00AA
+strict: byte 0, not windows-1253
 ąbę
 false
 ```
@@ -92,5 +102,6 @@ false
 
 - [encode](encode.md): the way back
 - [decode_error](decode_error/README.md), [strict_t](strict_t.md)
+- [decoder](decoder/README.md): a text in pieces; [encodings](encodings.md): the multi byte ones
 - [from_utf16](from_utf16.md), [from_utf32](from_utf32.md): units rather than bytes
 - [sgcl::txt](README.md)

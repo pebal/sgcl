@@ -3,10 +3,10 @@
 # sgcl::txt::is_nfkc_casefolded
 
 ```cpp
-#include "sgcl/txt/identifier.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/identifier.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
-    bool is_nfkc_casefolded(const string& text);
+    bool is_nfkc_casefolded(string_view text);
 }
 ```
 
@@ -37,8 +37,8 @@ Linear in the length of the text.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

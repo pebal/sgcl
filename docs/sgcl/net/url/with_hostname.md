@@ -3,7 +3,7 @@
 # sgcl::net::url::with_hostname
 
 ```cpp
-expected<url, io::error> with_hostname(const string& hostname) const noexcept;
+expected<url, io::error> with_hostname(string_view hostname) const noexcept;
 ```
 
 The URL with the host given and the port kept, by the standard's hostname setter. An IPv6 address is given in its
@@ -34,8 +34,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

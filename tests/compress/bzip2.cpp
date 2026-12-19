@@ -4,10 +4,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
 // bzip2: Go's test vectors and test data, and the system's libbz2 as the
-// oracle (it compresses what we decompress, at every block size).
-#include "common.h"
+// oracle (it compresses what we decompress, at every block size; it and
+// bzip2(1) read what a writer leaves when cut after a flush).
+#include <tests/compress/common.h>
 
 #include <bzlib.h>
+
+#include <optional>
 
 using namespace compress_test;
 using compress::bzip2;
@@ -128,7 +131,7 @@ TEST(Bzip2_Tests, GoVectors) {
     };
     for (auto& c : cases) {
         auto got = bzip2::decompress(bytes(c.input));
-        EXPECT_EQ(!got, c.fail) << c.name << (got ? "" : ": " + std::string(got.error().message().view()));
+        EXPECT_EQ(!got, c.fail) << c.name << (got ? "" : ": " + std::string(got.error().message().as_string_view()));
         if (got && !c.fail) {
             EXPECT_EQ(text(*got), c.output) << c.name;
         }
@@ -142,7 +145,7 @@ TEST(Bzip2_Tests, GoVectors) {
     // Go's TestZeroRead: an empty read is 0 and no error
     bzip2::reader r(dribble{cases[2].input, 100});
     std::byte none[1];
-    auto zero = r.read(sgcl::slice<std::byte>(none, size_t(0)));
+    auto zero = r.read(sgcl::span<std::byte>(none, size_t(0)));
     ASSERT_TRUE(zero);
     EXPECT_EQ(*zero, 0u);
 }
@@ -152,7 +155,7 @@ TEST(Bzip2_Tests, GoTestData) {
         auto c = read_oracle("bzip2/" + file);
         ASSERT_FALSE(c.empty()) << file;
         auto got = bzip2::decompress(bytes(c));
-        ASSERT_TRUE(got) << file << ": " << got.error().message().view();
+        ASSERT_TRUE(got) << file << ": " << got.error().message().as_string_view();
         EXPECT_EQ(text(*got), want) << file;
     };
     check("pass-random1.bz2", read_oracle("bzip2/pass-random1.bin"));
@@ -173,7 +176,7 @@ TEST(Bzip2_Tests, GoTestData) {
     ASSERT_GT(bad.size(), 1000u);
     auto got = bzip2::decompress(bytes(bad));
     ASSERT_FALSE(got);
-    EXPECT_EQ(got.error().code(), compress::errc::corrupt) << got.error().message().view();
+    EXPECT_EQ(got.error().code(), compress::errc::corrupt) << got.error().message().as_string_view();
 }
 
 // libbz2 compresses at every block size (and its fallback sort, which
@@ -195,7 +198,7 @@ TEST(Bzip2_Tests, WhatLibbz2MakesAtEveryBlockSize) {
             for (int work : {30, 1}) {
                 auto z = bz_compress(t, block, work);
                 auto got = bzip2::decompress(bytes(z));
-                ASSERT_TRUE(got) << name << " block " << block << ": " << got.error().message().view();
+                ASSERT_TRUE(got) << name << " block " << block << ": " << got.error().message().as_string_view();
                 ASSERT_EQ(text(*got), t) << name << " block " << block;
             }
         }
@@ -220,7 +223,7 @@ TEST(Bzip2_Tests, AnOversubscribedCodeAsLibbz2ReadsIt) {
         "1f93f47ecfe1fd3fc2ee48a70a121cb4783d80");
     ASSERT_EQ(z.size(), 559u);
     auto got = bzip2::decompress(bytes(z));
-    ASSERT_TRUE(got) << got.error().message().view();
+    ASSERT_TRUE(got) << got.error().message().as_string_view();
     EXPECT_EQ(text(*got), bz_decompress(z));
     EXPECT_EQ(got->size(), 1024u);
 }
@@ -242,7 +245,7 @@ TEST(Bzip2_Tests, TheReaderInPiecesOfAnySize) {
         std::string got;
         std::vector<std::byte> buf(out);
         for (;;) {
-            auto n = r.read(sgcl::slice<std::byte>(buf.data(), buf.size()));
+            auto n = r.read(sgcl::span<std::byte>(buf.data(), buf.size()));
             ASSERT_TRUE(n);
             if (*n == 0) {
                 break;
@@ -292,7 +295,7 @@ TEST(Bzip2_Tests, CorruptAndTruncatedDataFail) {
     for (size_t n = 0; n < z.size(); ++n) {
         auto got = bzip2::decompress(bytes(z.substr(0, n)));
         ASSERT_FALSE(got) << "cut at " << n;
-        EXPECT_EQ(got.error().code(), compress::errc::unexpected_end) << "cut at " << n << ": " << got.error().message().view();
+        EXPECT_EQ(got.error().code(), compress::errc::unexpected_end) << "cut at " << n << ": " << got.error().message().as_string_view();
     }
     // every bit flipped: an error, or (in the padding of the last byte) the same data
     size_t failed = 0;
@@ -320,7 +323,7 @@ TEST(Bzip2_Tests, CorruptAndTruncatedDataFail) {
     auto s = bzip2::decompress(bytes(stream));
     ASSERT_FALSE(s);
     EXPECT_EQ(s.error().code(), compress::errc::checksum);
-    EXPECT_NE(std::string(s.error().message().view()).find("stream CRC"), std::string::npos);
+    EXPECT_NE(std::string(s.error().message().as_string_view()).find("stream CRC"), std::string::npos);
     // the randomised bit, just after the block's CRC
     auto randomised = z;
     randomised[14] = char(randomised[14] | 0x80);
@@ -400,7 +403,7 @@ TEST(Bzip2_Tests, ABlockPastItsSizeFails) {
     auto big = bzip2::decompress(bytes(crafted(1, true, literals)));
     ASSERT_FALSE(big);
     EXPECT_EQ(big.error().code(), compress::errc::corrupt);
-    EXPECT_NE(std::string(big.error().message().view()).find("larger than its header"), std::string::npos) << big.error().message().view();
+    EXPECT_NE(std::string(big.error().message().as_string_view()).find("larger than its header"), std::string::npos) << big.error().message().as_string_view();
     auto run = run_of(100001);
     run.push_back(2);
     auto long_run = bzip2::decompress(bytes(crafted(1, false, run)));
@@ -411,13 +414,35 @@ TEST(Bzip2_Tests, ABlockPastItsSizeFails) {
     wrap.push_back(2);
     auto wrapped = bzip2::decompress(bytes(crafted(9, false, wrap)));
     ASSERT_FALSE(wrapped);
-    EXPECT_EQ(wrapped.error().code(), compress::errc::corrupt) << wrapped.error().message().view();
+    EXPECT_EQ(wrapped.error().code(), compress::errc::corrupt) << wrapped.error().message().as_string_view();
     // the same blocks within their size are read up to the (wrong) checksum
     std::vector<int> fits(1000, 2);
     fits.push_back(3);
     auto ok = bzip2::decompress(bytes(crafted(1, true, fits)));
     ASSERT_FALSE(ok);
     EXPECT_EQ(ok.error().code(), compress::errc::checksum);
+}
+
+// review 2026-10-14 finding 1: a run set aside counts towards the block's
+// size. Level 1 allows 100 000 symbols; a first run of 99 990 (past the first
+// room, so set aside) and 1 001 symbols after it make 100 991 symbols, which
+// libbzip2 refuses (BZ_DATA_ERROR); the old decoder took them while they fit
+// the room it had. 99 000 + 1 000 is exactly the block's size: it is read up
+// to the (wrong, zero) checksum
+TEST(Bzip2_Tests, ARunSetAsideCountsTowardsTheBlock) {
+    auto past = run_of(99990);
+    past.insert(past.end(), 1001, 2);
+    past.push_back(3);
+    auto big = bzip2::decompress(bytes(crafted(1, true, past)));
+    ASSERT_FALSE(big);
+    EXPECT_EQ(big.error().code(), compress::errc::corrupt);
+    EXPECT_NE(std::string(big.error().message().as_string_view()).find("larger than its header"), std::string::npos) << big.error().message().as_string_view();
+    auto exact = run_of(99000);
+    exact.insert(exact.end(), 1000, 2);
+    exact.push_back(3);
+    auto ok = bzip2::decompress(bytes(crafted(1, true, exact)));
+    ASSERT_FALSE(ok);
+    EXPECT_EQ(ok.error().code(), compress::errc::checksum) << ok.error().message().as_string_view();
 }
 
 TEST(Bzip2_Tests, TheLimitStopsABomb) {
@@ -450,10 +475,10 @@ TEST(Bzip2_Tests, TheAsyncForm) {
         }
         // a buffer larger than a portion: portions with yields between them
         bzip2::reader big(dribble{z, 1 << 20});
-        std::vector<std::byte> buf(300000);
+        sgcl::vector<std::byte> buf(300000);   // an async read keeps its buffer: a managed one
         std::string got;
         for (;;) {
-            auto n = co_await big.async_read(sgcl::slice<std::byte>(buf.data(), buf.size()));
+            auto n = co_await big.async_read(buf.as_slice());
             if (!n || *n == 0) {
                 break;
             }
@@ -467,11 +492,14 @@ TEST(Bzip2_Tests, TheAsyncForm) {
 
 namespace {
     struct closable {
+    public:
+        using families = sgcl::families<io::family::closer, io::family::reader>;
+
         std::string data;
-        std::shared_ptr<bool> closed;
+        sgcl::tracked_ptr<bool> closed;   // the test's flag, shared with the copy the reader keeps
         size_t at = 0;
 
-        sgcl::expected<size_t, sgcl::io::error> read(sgcl::slice<std::byte> b) {
+        sgcl::expected<size_t, sgcl::io::error> read(sgcl::span<std::byte> b) {
             size_t n = std::min(b.size(), data.size() - at);
             std::memcpy(b.data(), data.data() + at, n);
             at += n;
@@ -486,7 +514,7 @@ namespace {
 }
 
 TEST(Bzip2_Tests, CloseClosesTheSource) {
-    auto closed = std::make_shared<bool>(false);
+    sgcl::tracked_ptr closed = sgcl::make_tracked<bool>(false);
     bzip2::reader r(closable{bz_compress("x", 1), closed});
     EXPECT_EQ(read_all(r), "x");
     EXPECT_FALSE(r.last_error());
@@ -511,7 +539,7 @@ TEST(Bzip2_Tests, ResetReadsAnotherStream) {
     EXPECT_FALSE(r.last_error());
     EXPECT_EQ(read_all(r), one);
     EXPECT_FALSE(r.last_error());
-    static_assert(noexcept(r.reset(std::declval<sgcl::io::reader>())));
+    static_assert(!noexcept(r.reset(std::declval<sgcl::io::reader>())));   // an empty reader refused (DESIGN 782)
 }
 
 // ---- the compressor ------------------------------------------------------------
@@ -552,19 +580,37 @@ TEST(Bzip2_Tests, CompressedReadByLibbz2AtEveryLevel) {
     }
 }
 
-// Sizes beside libbz2's at the same block size: within one per cent
-TEST(Bzip2_Tests, SizesBesideLibbz2) {
-    std::string plain;
-    {
-        std::ifstream is(std::string(SGCL_TEST_SOURCE_ROOT) + "/DESIGN.md", std::ios::binary);
-        std::stringstream ss;
-        ss << is.rdbuf();
-        plain = ss.str().substr(0, 2 << 20);
+// Noise next to text at every block size, in memory and through the
+// writer, read by ours and by libbz2 (RULES pitfall 13: large inputs of
+// high-entropy bytes next to compressible ones, in one block and across
+// blocks)
+TEST(Bzip2_Tests, NoiseNextToTextAtEveryLevel) {
+    for (auto& [name, plain] : mixed_inputs()) {
+        for (int level : {1, 2, 9}) {
+            SCOPED_TRACE(name + " level " + std::to_string(level));
+            const std::string one_shot = text(bzip2::compress(bytes(plain), {.level = level}));
+            const std::string streamed = written_in_pieces<bzip2::writer>(plain, bzip2::options{.level = level});
+            ASSERT_FALSE(streamed.empty());
+            for (const std::string* c : {&one_shot, &streamed}) {
+                auto back = bzip2::decompress(bytes(*c));
+                ASSERT_TRUE(back) << back.error().message();
+                EXPECT_EQ(text(*back), plain);
+                EXPECT_EQ(bz_decompress(*c), plain);
+            }
+        }
     }
-    ASSERT_GT(plain.size(), 100000u);
+}
+
+// Sizes beside libbz2's at the same block size, on the 2 MiB of the fixed
+// pages sample (tests/compress/data/pages.txt, DESIGN 1527): within one per
+// cent. Measured, ours against theirs: 1.0024 at level 1, 1.0026 at 9
+TEST(Bzip2_Tests, SizesBesideLibbz2) {
+    const std::string plain = pages_sample();
+    ASSERT_EQ(plain.size(), PagesSampleSize) << pages_sample_path();
     for (int level : {1, 9}) {
         const size_t ours = bzip2::compress(bytes(plain), {.level = level}).size();
         const size_t theirs = bz_compress(plain, level).size();
+        std::printf("bzip2 %d: ours %zu theirs %zu ratio %.4f\n", level, ours, theirs, double(ours) / double(theirs));
         EXPECT_LE(ours, theirs + theirs / 100) << level;
     }
 }
@@ -638,4 +684,262 @@ TEST(Bzip2_Tests, TheWritersAsyncForm) {
     }(plain));
     EXPECT_EQ(task.wait(), plain);
     sgcl::async::scheduler::stop();
+}
+
+// close-bzip2: a run of RUNA and RUNB that passes the block's room is set
+// aside and put in place at the block's end (the room grows only with the
+// symbols written): a long run first in the block (a block of the whole size
+// made at the end), long runs after many symbols (put in place from the
+// back), at every feed, and our own writer's blocks of the same data
+TEST(Bzip2_Tests, LongRunsSetAsideAndPutInPlace) {
+    std::mt19937 rng(7);
+    auto random = [&](size_t n) {
+        std::string s(n, '\0');
+        for (auto& c : s) {
+            c = char(rng());
+        }
+        return s;
+    };
+    std::string ab;
+    for (int i = 0; i < 100000; ++i) {
+        ab += "ab";
+    }
+    const std::string cases[] = {ab, random(140000) + ab.substr(0, 40000), ab.substr(0, 40000) + random(30000),
+                                 ab.substr(0, 3000) + runs() + random(5000) + ab.substr(0, 9000)};
+    for (const auto& t : cases) {
+        SCOPED_TRACE("size " + std::to_string(t.size()));
+        const std::string z = bz_compress(t, 9);
+        auto whole = bzip2::decompress(bytes(z));
+        ASSERT_TRUE(whole) << whole.error().message().as_string_view();
+        EXPECT_TRUE(text(*whole) == t);
+        for (size_t feed : {size_t(1), size_t(5), size_t(4096)}) {
+            bzip2::reader r(dribble{z, feed});
+            auto all = r.read_all();
+            ASSERT_TRUE(all) << "feed " << feed;
+            EXPECT_TRUE(text(*all) == t) << "feed " << feed;
+        }
+        auto ours = bzip2::compress(bytes(t), {.level = 1});
+        EXPECT_TRUE(bz_decompress(text(ours)) == t);
+        auto back = bzip2::decompress(sgcl::span<const std::byte>(ours.data(), ours.size()));
+        ASSERT_TRUE(back);
+        EXPECT_TRUE(text(*back) == t);
+    }
+}
+
+// Data that ends in exactly four equal bytes: the first run-length pass
+// writes the four and a count of 0 after them, so the block's last symbol
+// makes no byte. Decoded into a buffer of exactly the data's size, the
+// decoder has to take that last symbol with no room left and say done, as
+// libbz2 does (bz_decompress is the oracle of the bytes here); it said
+// need_room, and the 7z reader, which asks at an entry's size (its folder
+// node's finish), refused the valid archive as "data past its size"
+// (fuzz input tests/compress/fuzz/seeds/sevenzip_writer/bzip2-run-of-four-at-the-end,
+// DESIGN 757). A run cut by the buffer's end inside the data goes on in
+// the next call as before.
+TEST(Bzip2_Tests, TheLastSymbolOfABlockMakingNothingInAnExactBuffer) {
+    using sgcl::compress::detail::Bzip2Decoder;
+    using sgcl::compress::detail::Bzip2Status;
+    std::string fuzz_body;
+    {
+        static const unsigned char body[] = {
+            0x00, 0x00, 0x00, 0x00, 0x6C, 0x72, 0x77, 0x65, 0x20, 0x6C, 0x6C, 0x64, 0x2C, 0x20, 0x28, 0x68,
+            0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC,
+            0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC,
+            0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xA1, 0x00, 0x05, 0x6E, 0x2E, 0x74, 0x78, 0x74,
+            0x11, 0x10, 0x23, 0x20, 0x53, 0x47, 0x43, 0x4C, 0x0A, 0x0A, 0x23, 0x23, 0x20, 0x57, 0x68, 0x61,
+            0x74, 0x20, 0x69, 0x74, 0x20, 0x69, 0x73, 0x0A, 0x53, 0x47, 0x43, 0x4C, 0x20, 0x69, 0x73, 0x20,
+            0x61, 0x20, 0x43, 0x2B, 0x2B, 0x32, 0x30, 0x20, 0x61, 0x70, 0x70, 0x61, 0x6D, 0x20, 0x77, 0x68,
+            0x41, 0x74, 0x20, 0x51, 0x74, 0x20, 0x67, 0x69, 0x76, 0x65, 0x73, 0x20, 0x69, 0x74, 0x20, 0x6E,
+            0x61, 0x65, 0x20, 0x6C, 0x28, 0x69, 0x62, 0x72, 0x61, 0x72, 0x79, 0x2C, 0x20, 0x68, 0x65, 0x61,
+            0x64, 0x65, 0x72, 0x2D, 0x6F, 0x6E, 0x6C, 0x79, 0x2C, 0x20, 0x77, 0x69, 0x74, 0x68, 0x20, 0x6E,
+            0x6F, 0x20, 0x64, 0x65, 0x70, 0x65, 0x6E, 0x64, 0x65, 0x6E, 0x63, 0x79, 0x20, 0x62, 0x65, 0x79,
+            0x6F, 0x6E, 0x64, 0x20, 0x74, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0xBC, 0x68, 0x65, 0x20,
+            0x73, 0x74, 0x61, 0x61, 0x20, 0x43, 0x2B, 0x2B, 0x20, 0x70, 0x72, 0x6F, 0x67, 0x72, 0x61, 0x6D,
+            0x20, 0x77, 0x68, 0x61, 0x74, 0x20, 0x51, 0x74, 0x20, 0x67, 0x69, 0x76, 0x65, 0x73, 0x20, 0x69,
+            0xBC, 0xBC, 0xBC, 0xBC, 0x74, 0x20, 0xED, 0xED, 0xED, 0xED, 0xED, 0xED, 0xED, 0xED, 0xED, 0xED,
+            0xED, 0xED, 0xED, 0xED, 0xED, 0xED, 0xED, 0x20, 0x51, 0x74, 0x20, 0x67, 0x69, 0x76, 0x65, 0x73,
+            0x20, 0x69, 0xBC, 0xBC, 0xBC, 0xBC,
+        };
+        fuzz_body.assign(reinterpret_cast<const char*>(body), sizeof body);
+        ASSERT_EQ(fuzz_body.size(), 262u);
+    }
+    std::vector<std::string> data = {
+        std::string(4, 'q'),
+        std::string("abcd") + "xxxx",
+        std::string(100, 'a') + std::string(4, 'b'),   // a run with a count before the last run
+        fuzz_body,
+    };
+    for (const auto& d : data) {
+        for (int block : {1, 9}) {
+            std::string packed = bz_compress(d, block);
+            ASSERT_EQ(bz_decompress(packed), d) << d.size() << " " << block;
+            Bzip2Decoder dec;
+            dec.reset();
+            std::string out(d.size(), '\0');
+            size_t pos = 0;
+            const uint8_t* p = reinterpret_cast<const uint8_t*>(packed.data());
+            const uint8_t* end = p + packed.size();
+            auto st = dec.decode(p, end, true, reinterpret_cast<uint8_t*>(out.data()), pos, out.size());
+            EXPECT_EQ(pos, d.size()) << d.size() << " " << block;
+            EXPECT_TRUE(out == d) << d.size() << " " << block;
+            // the data complete and the stream read to its end: done, not need_room
+            EXPECT_EQ(int(st), int(Bzip2Status::done)) << d.size() << " " << block;
+            // asked again with no room, the same answer
+            st = dec.decode(p, end, true, reinterpret_cast<uint8_t*>(out.data()), pos, pos);
+            EXPECT_EQ(int(st), int(Bzip2Status::done)) << d.size() << " " << block;
+            EXPECT_EQ(p, end) << d.size() << " " << block;
+        }
+    }
+    // a run that the buffer's end cuts at its fourth byte, with a count of
+    // 0 and of 3 after it: need_room when data follows, then the rest
+    for (std::string d : {std::string("xxxx") + "abc", std::string(7, 'x')}) {
+        std::string packed = bz_compress(d, 9);
+        Bzip2Decoder dec;
+        dec.reset();
+        std::string out(d.size(), '\0');
+        size_t pos = 0;
+        const uint8_t* p = reinterpret_cast<const uint8_t*>(packed.data());
+        const uint8_t* end = p + packed.size();
+        auto st = dec.decode(p, end, true, reinterpret_cast<uint8_t*>(out.data()), pos, 4);
+        EXPECT_EQ(pos, 4u) << d;
+        EXPECT_EQ(int(st), int(Bzip2Status::need_room)) << d;
+        st = dec.decode(p, end, true, reinterpret_cast<uint8_t*>(out.data()), pos, out.size());
+        EXPECT_EQ(pos, d.size()) << d;
+        EXPECT_EQ(int(st), int(Bzip2Status::done)) << d;
+        EXPECT_TRUE(out == d) << d;
+    }
+}
+
+namespace {
+    // libbz2's reading of streams one after another, as bunzip2 reads a
+    // file: each stream from its magic to its end; nullopt where a stream
+    // is cut or what follows one is not another
+    std::optional<std::string> bz_decompress_all(const std::string& in) {
+        std::string out, buf(1 << 16, 0);
+        size_t at = 0;
+        while (at < in.size()) {
+            bz_stream s{};
+            BZ2_bzDecompressInit(&s, 0, 0);
+            s.next_in = const_cast<char*>(in.data() + at);
+            s.avail_in = unsigned(in.size() - at);
+            int r;
+            for (;;) {
+                s.next_out = buf.data();
+                s.avail_out = unsigned(buf.size());
+                r = BZ2_bzDecompress(&s);
+                out.append(buf.data(), buf.size() - s.avail_out);
+                if (r != BZ_OK || (s.avail_in == 0 && s.avail_out != 0)) {
+                    break;   // the end, an error, or more input wanted where there is none
+                }
+            }
+            at = in.size() - s.avail_in;
+            BZ2_bzDecompressEnd(&s);
+            if (r != BZ_STREAM_END) {
+                return std::nullopt;
+            }
+        }
+        return out;
+    }
+}
+
+// flush() ends a bzip2 stream (bzip2.h: "decodable at once"), so the bytes
+// of a writer up to a flush are whole streams: cut there they read, to the
+// module, to libbz2 and to bzip2(1), as the data written before that
+// flush, and a writer whose output failed after a flush leaves that much
+// readable. A cut anywhere else is unexpected_end, refused by both
+// references. The data is never all of what was written: the stream the
+// failure cut has no end of stream, and the close gives the first error.
+// About 20 runs of bzip2(1)
+TEST(Bzip2_Tests, APrefixEndingAtAFlushIsTheStreamsBeforeIt) {
+    const std::string plain = runs() + mixed_inputs()[1].second + all_bytes() + runs();
+    const size_t first = 60000, second = 210000;
+    ASSERT_GT(plain.size(), second + 1000);
+    std::vector<size_t> flushes;   // the bytes out after each flush
+    auto write = [&](const sgcl::io::writer& out, const sgcl::io::buffer* seen) {
+        bzip2::writer w(out, {.level = 1});
+        (void)w.write(bytes(plain.substr(0, first)));
+        (void)w.flush();
+        if (seen) {
+            flushes.push_back(seen->size());
+        }
+        (void)w.write(bytes(plain.substr(first, second - first)));
+        (void)w.flush();
+        if (seen) {
+            flushes.push_back(seen->size());
+        }
+        (void)w.write(bytes(plain.substr(second)));
+        return w;
+    };
+    sgcl::io::buffer sink;
+    bzip2::writer done = write(sink, &sink);
+    ASSERT_TRUE(done.close());
+    const std::string whole = contents_of(sink);
+    ASSERT_EQ(flushes.size(), 2u);
+    const size_t data_at[] = {first, second, plain.size()};
+    const size_t ends[] = {flushes[0], flushes[1], whole.size()};
+    std::vector<size_t> cuts = {1, 3, 4, 10};
+    for (size_t e : ends) {
+        for (size_t d : {size_t(0), size_t(1), size_t(4), size_t(10)}) {
+            cuts.push_back(e - d);
+            cuts.push_back(e + d);
+        }
+    }
+    for (size_t n = 0; n < whole.size(); n += whole.size() / 41 + 1) {
+        cuts.push_back(n);
+    }
+    const bool tool = tool_available("bzip2 --help");
+    int capped = 0;
+    for (size_t n : cuts) {
+        if (n == 0 || n > whole.size()) {
+            continue;
+        }
+        const std::string prefix = whole.substr(0, n);
+        auto ours = bzip2::decompress(bytes(prefix));
+        auto theirs = bz_decompress_all(prefix);
+        const auto e = std::find(std::begin(ends), std::end(ends), n);
+        if (e != std::end(ends)) {
+            const std::string want = plain.substr(0, data_at[e - std::begin(ends)]);
+            ASSERT_TRUE(ours) << n << ": " << ours.error().message();
+            EXPECT_EQ(text(*ours), want) << n;
+            EXPECT_EQ(theirs.value_or("refused"), want) << n;
+            if (tool) {
+                const capped_run r = run_capped("bzip2 -dc '" + oracle_input("bzip2_prefix.bz2", prefix) + "'");
+                capped += r.capped ? 1 : 0;
+                EXPECT_EQ(r.status, 0) << n;
+                EXPECT_EQ(r.out, want) << n;
+            }
+        } else {
+            ASSERT_FALSE(ours) << n;
+            EXPECT_EQ(ours.error().code(), compress::errc::unexpected_end) << n << ": " << ours.error().message();
+            EXPECT_FALSE(theirs) << n;
+            if (tool && n % 5 == 0) {
+                const capped_run r = run_capped("bzip2 -dc '" + oracle_input("bzip2_prefix.bz2", prefix) + "'");
+                capped += r.capped ? 1 : 0;
+                EXPECT_NE(r.status, 0) << n;
+            }
+        }
+    }
+    // a writer whose output fails after the first flush, after the second,
+    // and inside the last stream
+    for (size_t room : {flushes[0] + 10, flushes[1], whole.size() - 1}) {
+        sgcl::tracked_ptr<keeping_failing_after> out = make_tracked<keeping_failing_after>(room);
+        bzip2::writer w = write(out, nullptr);
+        auto c = w.close();
+        ASSERT_FALSE(c) << room;
+        EXPECT_TRUE(is_eio(c.error()));
+        EXPECT_EQ(out->calls_after, 0);
+        EXPECT_EQ(out->kept, whole.substr(0, out->kept.size()));
+        auto ours = bzip2::decompress(bytes(out->kept));
+        const bool at_a_flush = out->kept.size() == flushes[0] || out->kept.size() == flushes[1];
+        EXPECT_EQ(bool(ours), at_a_flush) << out->kept.size();
+        if (ours) {
+            EXPECT_LT(ours->size(), plain.size());
+            EXPECT_EQ(text(*ours), plain.substr(0, ours->size()));
+        }
+        EXPECT_EQ(bz_decompress_all(out->kept).has_value(), at_a_flush);
+    }
+    EXPECT_EQ(capped, 0);
+    if (!tool) {
+        GTEST_SKIP() << "libbz2 and the module run; bzip2(1) not on this machine";
+    }
 }

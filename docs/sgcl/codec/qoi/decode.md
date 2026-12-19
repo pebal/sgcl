@@ -3,9 +3,8 @@
 # sgcl::codec::qoi::decode
 
 ```cpp
-static expected<image, error> decode(const slice<const byte>& data,                          // (1)
-                                     const decode_options& o = {}) noexcept;
-static expected<image, error> decode(const io::reader& in, const decode_options& o = {});    // (2)
+static expected<image, error> decode(span<const byte> data, const decode_options& o = {}) noexcept;    // (1)
+static expected<image, error> decode(const io::reader& in, const decode_options& o = {});              // (2)
 ```
 
 Decodes a QOI file: its header of 14 bytes, then the chunks a pixel at a time, each one an index into the 64
@@ -16,7 +15,11 @@ colors seen last, a difference from the pixel before, a run of it or a color in 
 
 Without `o.want` a file of 3 channels becomes `rgb8` and one of 4 `rgba8`; with `o.want` each row is converted to
 that format as it is decoded. The color space byte (sRGB or linear) is checked and not applied, as the reference
-decoder leaves it. The 8 bytes of the end marker are not required.
+decoder leaves it. The stream ends with its end marker, seven zeros and a one, as the specification ends it: a file
+without the 8 bytes, or with a part of them, is what a stream that failed before its last write leaves, and is
+refused; what follows the marker is not looked at, though (2), reading a block of 32 KB at a time, may take bytes
+past the marker from the stream. The reference decoder and ffmpeg do not look at the marker and take such a file as
+the whole image.
 
 ## Parameters
 
@@ -29,8 +32,9 @@ decoder leaves it. The 8 bytes of the end marker are not required.
 ## Return value
 
 The image, or the error: `errc::invalid_argument` for a `want` outside the list, `errc::corrupt` for a signature
-other than `qoif`, a side of zero, a header of other than 3 or 4 channels or a color space byte past 1, `errc::unexpected_end` for data that ends before the
-last pixel, `errc::too_large` for an image of more pixels than `o.limits.max_pixels`, and (2) `errc::io` when the
+other than `qoif`, a side of zero, a header of other than 3 or 4 channels, a color space byte past 1 or 8 bytes after
+the last pixel that are not the end marker, `errc::unexpected_end` for data that ends before the last pixel or before
+the end of its marker, `errc::too_large` for an image of more pixels than `o.limits.max_pixels`, and (2) `errc::io` when the
 stream fails.
 
 ## Complexity
@@ -44,13 +48,19 @@ Linear in the pixels of the image.
 
 ## Notes
 
-The memory is the image and, with `o.want`, a row; (2) adds one block of the stream, not the file.
+The memory is the image and, with `o.want`, a row, the image made only once the data left can hold its pixels at the
+least (a run of 62 a byte): a header that claims more than the file can hold costs nothing. (2) adds one block of the
+stream, not the file, and reads ahead those bytes (the pixels / 62) before the image, the buffer kept for the decode.
+(2) asks a stream with only `async_read` at most 32 KB a read, since each read of it takes a managed block of the
+request's size ([bounce](../../io/reader/read.md#how-it-works)): a block of 32 KB at most for each piece the stream
+gives, about 8 bytes of block a byte of a stream that gives 4 KB a read, so the blocks grow with the file and not with
+the file times what is read ahead.
 
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

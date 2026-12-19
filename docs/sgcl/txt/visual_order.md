@@ -3,10 +3,10 @@
 # sgcl::txt::visual_order
 
 ```cpp
-#include "sgcl/txt/bidi.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/bidi.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
-    vector<size_t> visual_order(const string& text,
+    vector<size_t> visual_order(string_view text,
                                 direction paragraph = direction::automatic) noexcept;
 }
 ```
@@ -45,8 +45,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

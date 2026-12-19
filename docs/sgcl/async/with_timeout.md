@@ -3,7 +3,7 @@
 # sgcl::async::with_timeout
 
 ```cpp
-#include "sgcl/async/timeout.h"   // or "sgcl/async.h"
+#include <sgcl/async/timeout.h>   // or <sgcl/async.h>
 
 namespace sgcl::async {
     template<class T>
@@ -79,8 +79,8 @@ the stop of `loser` wakes a task and the workers cannot be started.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;

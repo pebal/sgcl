@@ -7,7 +7,22 @@
 
 #include <cstddef>
 
-namespace sgcl {
+namespace sgcl::inline v1::detail {
+    // No array type, bounded or not: what a weak_ptr's type may be
+    // (tracked_ptr<T[]> is declared and not defined), and so an
+    // expiry_queue's (expiry_queue.h; DESIGN 1410). Without <type_traits>,
+    // so that this header stays light
+    template<class T>
+    inline constexpr bool IsArrayType = false;
+    template<class T>
+    inline constexpr bool IsArrayType<T[]> = true;
+    template<class T, std::size_t N>
+    inline constexpr bool IsArrayType<T[N]> = true;
+    template<class T>
+    concept NotArray = !IsArrayType<T>;
+}
+
+namespace sgcl::inline v1 {
     template<class>
     class tracked_ptr;
     template<class>
@@ -55,7 +70,7 @@ namespace sgcl {
     }
     template<class>
     class deque;
-    template<class>
+    template<detail::NotArray>
     class expiry_queue;
     template<class>
     class forward_list;

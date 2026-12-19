@@ -3,7 +3,7 @@
 # sgcl::codec::location
 
 ```cpp
-#include "sgcl/codec/metadata.h"   // or "sgcl/codec.h"
+#include <sgcl/codec/metadata.h>   // or <sgcl/codec.h>
 
 namespace sgcl::codec {
     struct location {
@@ -28,8 +28,8 @@ EXIF's GPS IFD or XMP: degrees as decimals on WGS 84, the datum of GPS, a plain 
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/io.h>
 
 #include <cmath>
 

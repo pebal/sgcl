@@ -14,7 +14,10 @@
 //
 //   SGCL_FUZZ_LIBS="-I/opt/homebrew/opt/openssl@3/include /opt/homebrew/opt/openssl@3/lib/libcrypto.dylib" \
 //       sh tests/fuzz/run.sh tests/crypto/fuzz/argon2_fuzz.cpp 300
-#include "sgcl/crypto/crypto.h"
+#include <tests/common/text_bytes.h>
+#include <sgcl/core/detail/bytes.h>
+#include <sgcl/crypto/crypto.h>
+#include <src/crypto/detail/password_hash.h>   // the PHC string read (the library's, DESIGN 571)
 
 #include <openssl/evp.h>
 #include <openssl/kdf.h>
@@ -29,8 +32,8 @@
 namespace {
     using namespace sgcl;
 
-    slice<const byte> view(const uint8_t* p, size_t n) {
-        return slice<const byte>(reinterpret_cast<const byte*>(p), n);
+    span<const byte> view(const uint8_t* p, size_t n) {
+        return span<const byte>(reinterpret_cast<const byte*>(p), n);
     }
 
     void check(bool ok, const char* what) {
@@ -41,7 +44,7 @@ namespace {
     }
 
     void phc(const uint8_t* data, size_t size) {
-        slice<const char> text(reinterpret_cast<const char*>(data), size);
+        const std::string_view text(reinterpret_cast<const char*>(data), size);
         crypto::detail::Argon2Phc parsed;
         auto r = crypto::detail::argon2_phc_parse(text, parsed);
         if (!r) {
@@ -52,12 +55,15 @@ namespace {
                                                          parsed.salt, parsed.salt_size, parsed.hash, parsed.hash_size);
         check(again.size() == size && std::memcmp(again.data(), data, size) == 0, "a PHC string read is not written back as it was");
         if (parsed.memory <= 64 && parsed.iterations <= 2) {
-            auto v = crypto::argon2::verify("password", string(text.data(), text.size()));
+            auto v = crypto::argon2::verify(text_bytes("password"), string(text.data(), text.size()));
             check(v || v.error().code() == crypto::errc::authentication, "verify of a string read");
         }
     }
 
-    void function(const uint8_t* data, size_t size) {
+    // Named for what it does, not "function": the harness has `using namespace
+    // sgcl` and crypto.h brings sgcl::function (tsp::stamper), so a call of a
+    // `function` of this namespace from LLVMFuzzerTestOneInput is ambiguous
+    void against_openssl(const uint8_t* data, size_t size) {
         if (size < 8) {
             return;
         }
@@ -105,10 +111,15 @@ namespace {
         check(EVP_KDF_derive(c, expected.data(), n, params) == 1, "OpenSSL refused");
         EVP_KDF_CTX_free(c);
         EVP_KDF_free(kdf);
-        crypto::argon2::options o{.variant = crypto::argon2::variant(variant), .memory = m, .iterations = t, .parallelism = p,
-                                 .secret = view(psecret, secret), .associated_data = view(pad, ad)};
+        // the options hold the secret: a secret_bytes of exactly its size
+        crypto::secret_bytes held(secret);
+        if (secret) {
+            sgcl::detail::copy_bytes(held.as_span().data(), psecret, secret);
+        }
+        crypto::argon2::options o{.variant = crypto::argon2::variant(variant), .iterations = t, .memory = m, .parallelism = p,
+                                 .secret = std::move(held), .associated_data = kept_bytes(view(pad, ad))};
         auto got = crypto::argon2::derive(view(ppw, pw), view(psalt, salt), n, o);
-        check(got.size() == n && std::memcmp(got.as_slice().data(), expected.data(), n) == 0, "differs from OpenSSL");
+        check(got.size() == n && std::memcmp(got.as_span().data(), expected.data(), n) == 0, "differs from OpenSSL");
     }
 }
 
@@ -119,7 +130,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     if (data[0] == '$') {
         phc(data, size);
     } else {
-        function(data, size);
+        against_openssl(data, size);
     }
     return 0;
 }

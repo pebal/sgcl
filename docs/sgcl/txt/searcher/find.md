@@ -3,18 +3,17 @@
 # sgcl::txt::searcher::find
 
 ```cpp
-size_t find(const string& text, size_t from = 0) const noexcept;                          // (1)
-size_t find(const slice<const char>& text, size_t from = 0) const noexcept;               // (2)
-template<size_t N> size_t find(const char (&text)[N], size_t from = 0) const noexcept;    // (3)
-template<class P> requires std::same_as<P, const char*> || std::same_as<P, char*>
-size_t find(P text, size_t from = 0) const noexcept;                                      // (4)
+size_t find(string_view text, size_t from = 0) const;
 ```
 
 Finds the first occurrence of the pattern in the text at or after the byte `from`, as `std::string::find` does with
 the pattern given each time.
 
-- (1–4) The text as a string, a slice, an array of `char` up to its first NUL or its end, or the characters at a
-  pointer up to their NUL.
+The text is only read, so it is taken as a [string_view](../../core/aliases.md), the standard's view, and read where
+it lies: a string or a piece of one, a `std::string`, a literal, a `char*` or a `const char*`, each up to its NUL. A
+null pointer and an array without a NUL are not texts here, as for `std::string_view`. One form for every text, so
+that none of them has two to choose from. A string or a slice passed costs no barrier at the call: its data and size
+are read.
 
 An empty pattern is found at `from` while `from` is not past the end of the text, as it is in a `std::string`.
 
@@ -35,13 +34,13 @@ About *n/m* steps on ordinary text, *n* the bytes after `from` and *m* the lengt
 
 ## Exceptions
 
-None.
+`std::logic_error` on an empty searcher (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

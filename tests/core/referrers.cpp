@@ -3,7 +3,7 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-#include "tests/types.h"
+#include <tests/types.h>
 
 #include <atomic>
 #include <memory>
@@ -202,16 +202,28 @@ TEST(Referrers_Tests, ExplainAndTheEdges) {
 // What an object retains: the objects reachable from it and from nowhere
 // else, itself included; what is shared with another root stays out, a
 // weak pointer holds nothing, a container's buffer counts as a slot.
+//
+// The chain is built and read in frames of their own: a pointer a member
+// access leaves in this frame would be a root of its own, and what it
+// points at would be held by the stack too, not retained by head alone
+// (UBSan's frames keep the pointers their checks read in slots nothing
+// overwrites: the second node stayed rooted, 2026-10-12).
 TEST(Referrers_Tests, RetainedSize) {
     unique_ptr<Node> head = make_tracked<Node>();
-    head->next = make_tracked<Node>();
-    head->next->next = make_tracked<Node>();
-    head->next->leaf = make_tracked<Leaf>();
-    tracked_ptr shared = head->next->next;                       // the third node has a second root: this frame
+    tracked_ptr<Node> shared;                                    // the third node's second root: this frame
+    off_frame([&] {
+        head->next = make_tracked<Node>();
+        head->next->next = make_tracked<Node>();
+        head->next->leaf = make_tracked<Leaf>();
+        shared = head->next->next;
+    });
     auto [objects, bytes] = collector::get_retained(head.get());
     EXPECT_EQ(objects, 3u);                                      // head, the second node, its leaf; not the third
     EXPECT_EQ(bytes, 2 * sizeof(Node) + sizeof(Leaf));
-    auto whole = collector::get_retained(head->next->next.get());
+    collector::retained whole{};
+    off_frame([&] {
+        whole = collector::get_retained(head->next->next.get());
+    });
     EXPECT_EQ(whole.objects, 1u);
     EXPECT_EQ(whole.bytes, sizeof(Node));
     shared = nullptr;
@@ -219,7 +231,10 @@ TEST(Referrers_Tests, RetainedSize) {
     auto all = collector::get_retained(head.get());
     EXPECT_EQ(all.objects, 4u);                                  // the third node too now
     EXPECT_EQ(all.bytes, 3 * sizeof(Node) + sizeof(Leaf));
-    weak_ptr w = head->next->leaf;                               // a weak pointer: its cell dies with the leaf, its target is not held by it
+    weak_ptr<Leaf> w;                                            // a weak pointer: its cell dies with the leaf, its target is not held by it
+    off_frame([&] {
+        w = head->next->leaf;
+    });
     auto with_weak = collector::get_retained(head.get());
     EXPECT_EQ(with_weak.objects, 4u);                            // the cell is reached from this frame's weak_ptr, not from head
     int plain = 0;

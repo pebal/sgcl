@@ -1,0 +1,135 @@
+# The tie of inplace_vector's proof (DESIGN 1297, 1298, part 3), read by tools/proof_tie.py: every public member
+# and free function of the header with its contract (tests/containers/inplace_vector_contracts.h), each row the
+# stamps of the member's body, its contract and its page as they were when the proof was last read against them.
+# A changed stamp fails the ctest inplace_vector_proof_tie until the member is read against its contract and page
+# again and `python3 -I tools/proof_tie.py tests/containers/proof/inplace_vector.tie --write` renews it.
+header sgcl/core/inplace_vector.h
+class inplace_vector
+free erase erase_if
+contracts tests/containers/inplace_vector_contracts.h sgcl_contract checked
+pages docs/sgcl/core/inplace_vector
+page-of SELF inplace_vector.md
+page-of ~SELF README.md
+page-of operator= operator_assign.md
+page-of operator[] operator_at.md
+page-of cbegin begin.md
+page-of cend end.md
+page-of crbegin rbegin.md
+page-of crend rend.md
+page-of friend swap swap2.md
+page-of friend erase erase_if.md
+page-of friend erase_if erase_if.md
+helper raw invariant keys type_contract slots_of slots_left slots_at_entry
+checks check( _guard( _push( _try_push( _insert( _erase( _at( _index( _same( _data( checked(Tag
+shared bbaeb8813fd1
+rest f79b44dda726
+provider friend operator==(const SELF &, const SELF &) | contract e9312faab6c8 | page operator_cmp.md 79224dd5b362
+provider friend operator<=>(const SELF &, const SELF &) | contract 7da2b4a0dfe3 | page operator_cmp.md 79224dd5b362
+SELF() | body 9fb9b768eb36 | contract 28c7eeaae7df | page inplace_vector.md a814d29ac602
+SELF(size_type) | body 1621583c5de3 | contract 7e6d9125d435 | page inplace_vector.md a814d29ac602
+SELF(size_type, const T &) | body c03cef1e8e1d | contract 3d4dd971caa4 | page inplace_vector.md a814d29ac602
+SELF(InputIt, InputIt) | body d7739ea3ed6d | contract a3e7d7f6e4a9 | page inplace_vector.md a814d29ac602
+SELF(from_range_t, R &&) | body 861782e7d688 | contract f0b23871b3eb | page inplace_vector.md a814d29ac602
+SELF(std::initializer_list<T>) | body 3b8d6eba5a6d | contract daad8c08840d | page inplace_vector.md a814d29ac602
+SELF(const SELF &) = default | body a3f710e2c703 | contract 7265329b0394 | page inplace_vector.md a814d29ac602
+SELF(const SELF &) | body cee58e9f221b | contract 7265329b0394 | page inplace_vector.md a814d29ac602
+SELF(SELF &&) = default | body 6f89eac9d512 | contract f57d384d2a02 | page inplace_vector.md a814d29ac602
+SELF(SELF &&) | body 789b5bd9a6ae | contract f57d384d2a02 | page inplace_vector.md a814d29ac602
+~SELF() = default | body 0eaaa4beae99 | contract f58f171ade89 | page README.md ae46d357e034
+~SELF() | body 67524c8a4f63 | contract f58f171ade89 | page README.md ae46d357e034
+operator=(const SELF &) = default | body baa217ca7360 | contract 7bd86e4a3d03 | page operator_assign.md 3ac38726208b
+operator=(const SELF &) | body 5c66674a29b7 | contract 7bd86e4a3d03 | page operator_assign.md 3ac38726208b
+operator=(SELF &&) = default | body e078ba16155f | contract 383be1f088a4 | page operator_assign.md 3ac38726208b
+operator=(SELF &&) | body 58d9931785dc | contract 383be1f088a4 | page operator_assign.md 3ac38726208b
+operator=(std::initializer_list<T>) | body a2b055eb5ce7 | contract 363d384fd6a9 | page operator_assign.md 3ac38726208b
+assign(InputIt, InputIt) | body d8f19c7997ce | contract 332c85abebcf | page assign.md 1e0582b6261c
+assign_range(R &&) | body 7d874507de6d | contract b007bc75c4df | page assign_range.md 48b500ed7f62
+assign(size_type, const T &) | body b7c1e9732888 | contract e0ec0b9e3235 | page assign.md 1e0582b6261c
+assign(std::initializer_list<T>) | body 9266e56294c1 | contract 43f5159429a9 | page assign.md 1e0582b6261c
+at(size_type) | body ef7a2d6457db | contract 8d2558360ea3 | page at.md 8daf3fbfeab8
+at(size_type) const | body a7b9d847a16f | contract 75514f74dfe6 | page at.md 8daf3fbfeab8
+operator[](size_type) | body 59c567002cc3 | contract 9caf1e175882 | page operator_at.md 5f6f7ea0d076
+operator[](size_type) const | body e77b63676906 | contract 7c41f0d3ac44 | page operator_at.md 5f6f7ea0d076
+front() | body 42d137865a00 | contract 432c1e937071 | page front.md 8a54783f0f0d
+front() const | body c24c9777a045 | contract be79bb8e2610 | page front.md 8a54783f0f0d
+back() | body cf2065ed7bd4 | contract 8ffb0c591e9f | page back.md f66cf01a613c
+back() const | body 97aaa631ccfa | contract 061ef3216627 | page back.md f66cf01a613c
+data() | body 74c6a882ec39 | contract a99847b6fe41 | page data.md 207fb59e3ea9
+data() const | body 7c4434eea4a9 | contract 377cf75903b0 | page data.md 207fb59e3ea9
+as_span() | body ed11215837de | contract 5249f1dfab02 | page as_span.md 32e5848f8b0f
+as_span() const | body a6d8c1a2c560 | contract 8cb439d31e38 | page as_span.md 32e5848f8b0f
+begin() | body 06dd50cb3b8f | contract 8a31edecdd89 | page begin.md e59b5233238c
+begin() const | body 2f6557d0b60e | contract 9cda4256b60a | page begin.md e59b5233238c
+cbegin() const | body 6c385460545a | contract ecef96e5f0e3 | page begin.md e59b5233238c
+end() | body 757a437109e1 | contract 3d667c8a1de8 | page end.md 75822878f161
+end() const | body adf7bae7d91a | contract 13a656c38fb1 | page end.md 75822878f161
+cend() const | body 81b21b215964 | contract e0d9062f5a2b | page end.md 75822878f161
+rbegin() | body 522912c45c94 | contract 40f939be34bc | page rbegin.md ee1fcb17ef3b
+rbegin() const | body ee2a6dfda3b2 | contract 2a474071181b | page rbegin.md ee1fcb17ef3b
+crbegin() const | body b523ac831ceb | contract 9848fbaef690 | page rbegin.md ee1fcb17ef3b
+rend() | body 98640d123ca0 | contract 6d039562db07 | page rend.md 2585546cfb1a
+rend() const | body 75da55c14b85 | contract ae6fa4ac3f46 | page rend.md 2585546cfb1a
+crend() const | body 1c92134bb453 | contract 6e05144419af | page rend.md 2585546cfb1a
+empty() const | body 6978d1278bba | contract 223d827c6338 | page empty.md 304479763b1a
+size() const | body 9a8ec3a1ded1 | contract 08f3080269b5 | page size.md df7a711f99ed
+max_size() | body 0f7cc003feb7 | contract d5edde3113a5 | page max_size.md 20b206b78d21
+capacity() | body 1bf6ffa05ee5 | contract 57ca10b53398 | page capacity.md 91183a31dbda
+resize(size_type) | body fedb4176c745 | contract 75269313960b | page resize.md 96abc17b2051
+resize(size_type, const T &) | body dfb0bafcf6b2 | contract 07e3c0192fd8 | page resize.md 96abc17b2051
+reserve(size_type) | body b346683f600e | contract 5b7e878986e9 | page reserve.md 9c224578af99
+shrink_to_fit() | body 7f5c8356883d | contract 73f27fde5753 | page shrink_to_fit.md 94713044625d
+emplace_back(Args &&...) | body a3f0ae73f37a | contract 85cb926ba49c | page emplace_back.md 78574ff0683d
+push_back(const T &) | body 3dd511f667f7 | contract 590720cb9a31 | page push_back.md 45b192209c09
+push_back(T &&) | body e53827f41472 | contract bf81f23be5e5 | page push_back.md 45b192209c09
+try_emplace_back(Args &&...) | body 47f0bad14d69 | contract e1b99a00acda | page try_emplace_back.md 5d0ebff8cf8e
+try_push_back(const T &) | body 08031d9c64bd | contract 84f77696fa55 | page try_push_back.md ca24e07fa31f
+try_push_back(T &&) | body 4a56c2ce1d04 | contract 701a9ad5059f | page try_push_back.md ca24e07fa31f
+unchecked_emplace_back(Args &&...) | body c6419f44ddc1 | contract 44ef6c0a7b90 | page unchecked_emplace_back.md 2e51a9a5a616
+unchecked_push_back(const T &) | body f91ef17a8d83 | contract ec86aed05b21 | page unchecked_push_back.md 2b175122affb
+unchecked_push_back(T &&) | body 47e346eeeaac | contract 4fb946c095c1 | page unchecked_push_back.md 2b175122affb
+append_range(R &&) | body ef44eba237a0 | contract e1ebce319a5e | page append_range.md 5e4422724b0c
+try_append_range(R &&) | body bbc39a5734b8 | contract ee6cb642d750 | page try_append_range.md 1b6440249bd6
+pop_back() | body 571a957a950a | contract 5edc39163a81 | page pop_back.md 08f733640e08
+emplace(const_iterator, Args &&...) | body 614335379f0e | contract b7e08a2658d8 | page emplace.md 85b723a8fb5c
+insert(const_iterator, const T &) | body adc6cea23248 | contract 109399bff201 | page insert.md ee87f6784e9f
+insert(const_iterator, T &&) | body b0a6065da94f | contract d45446db67fd | page insert.md ee87f6784e9f
+insert(const_iterator, size_type, const T &) | body 96e849255f75 | contract ff5df13208f0 | page insert.md ee87f6784e9f
+insert(const_iterator, InputIt, InputIt) | body ee9b62e35df7 | contract d10c07b8f944 | page insert.md ee87f6784e9f
+insert_range(const_iterator, R &&) | body 68e5a53783f7 | contract 05685dd22ffc | page insert_range.md da4c10943f5c
+insert(const_iterator, std::initializer_list<T>) | body e69d8e9e5e98 | contract a08adc15ea09 | page insert.md ee87f6784e9f
+erase(const_iterator) | body 49fcc537f9f2 | contract b4e43f45e1a6 | page erase.md bb9832ee058e
+erase(const_iterator, const_iterator) | body d25e1cdf3e95 | contract 4c3180dc15fb | page erase.md bb9832ee058e
+swap(SELF &) | body 03f9f20d2d76 | contract 41889742e481 | page swap.md 0c3d36bd0995
+friend swap(SELF &, SELF &) | body 25d1ec090966 | contract dc263ee1ff35 | page swap2.md 1ed501701640
+clear() | body 0614f0b08ae8 | contract a2494d465983 | page clear.md 4f3a8609ce98
+friend erase(SELF &, const U &) | body 882cc503b3c7 | contract 6323f89324e2 | page erase_if.md e33cec675908
+friend erase_if(SELF &, Pred) | body de70c74a4528 | contract 5e003be4b054 | page erase_if.md e33cec675908
+private _init() | body 8f09a56d5292
+private _set_size(size_type) | body b22ba63678d1
+private _check_room(size_type) | body f237a7eb9cee
+private _check_more(size_type) const | body a57cdfcb1626
+private _index(const_iterator) const | body 8f6f7f9cca9c
+private _zero_slot(T *) | body 70abb1532f7e
+private _make_at(T *, Args &&...) | body dbb407c9b637
+private _remake_slot(T *) | body 0a3ac86471f6
+private _grow_with(size_type, const Args &...) | body b03ab7346707
+private _grow_or_undo(size_type, const Args &...) | body c7f56ba6b8b0
+private _shrink_to(size_type) | body 4aa18150ad50
+private _append_all(It, End) | body ac5d0f1c41e5
+private _append_or_undo(It, End, size_type) | body f301bee13ecd
+private _assign_iter(It, End) | body 575293cbc94c
+private _rotate_in(size_type, size_type) | body edf5f6b7fde3
+uses InplaceStorage | text b29ca99ddbd6
+uses InplacePlain | text f2f4565f39e3
+uses InplaceZeroed | text f9646b0ea0bc
+uses InplaceEndsBySize | text c888558ae5d4
+uses InlineBufferFamilies | text c1c4b11de012
+uses ContiguousIterator | text 71487ecd1610
+uses CompatibleRange | text 53ddc129a918
+uses throw_inplace_at | text 5bbb71b5659a
+uses throw_inplace_full | text 1840aba37ee9
+uses fill_bytes | text d15a4ae9c7a2
+uses InplaceSize | text 94cda4221681
+uses inplace_remove_value | text 6b31b886e9a2
+uses InplaceKind | text 64b00aea04bc
+uses MayContainTracked | text 1ae2736f7bdd

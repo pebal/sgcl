@@ -9,8 +9,12 @@
 // the pixels. The file must decode to what the format holds of the image,
 // pixel for pixel (TIFF the image itself; QOI, BMP and ICO its 8-bit RGB,
 // RGBA or gray; Netpbm by its kind), and the stream's bytes must be the
-// vector's.
-#include "sgcl/codec/codec.h"
+// vector's. The memory mode's unit is what the harness made and the library
+// produced (an encoder's harness, as png_encode's: tests/fuzz/memory_bounds.txt):
+// the image, the file and the stream's (a plain Netpbm file, its samples
+// in decimal text, is several times its image).
+#include <sgcl/codec/codec.h>
+#include <tests/fuzz/memory.h>
 
 #include <cstdlib>
 #include <cstring>
@@ -37,15 +41,17 @@ namespace {
             std::free(p);
         }
 
-        slice<const byte> bytes() const {
-            return slice<const byte>(static_cast<const byte*>(p), n);
+        span<const byte> bytes() const {
+            return span<const byte>(static_cast<const byte*>(p), n);
         }
     };
 
     struct collect {
+        using families = sgcl::families<io::family::writer>;
+
         vector<byte>* out;
 
-        expected<size_t, io::error> write(const slice<const std::byte>& b) {
+        expected<size_t, io::error> write(span<const std::byte> b) {
             out->insert(out->end(), b.begin(), b.end());
             return b.size();
         }
@@ -75,7 +81,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     }
     const bool alpha = codec::detail::alpha(f);
     vector<byte> file, streamed;
-    collect c{&streamed};
+    tracked_ptr<collect> c = make_tracked<collect>(&streamed);
     switch (which) {
         case 0: {
             file = *codec::bmp::encode(im);
@@ -137,5 +143,6 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     if (streamed.size() != file.size() || std::memcmp(streamed.data(), file.data(), file.size()) != 0) {
         std::abort();
     }
+    sgcl_fuzz::output(px.size() + 2 * file.size());
     return 0;
 }

@@ -5,7 +5,7 @@
 //------------------------------------------------------------------------------
 // intern: a pool where equal values share one managed object, held weakly;
 // intern_string: the same for strings, the string being its own object.
-#include "tests/types.h"
+#include <tests/types.h>
 
 #include <cstdint>
 #include <cstdlib>
@@ -49,13 +49,6 @@ namespace {
             return std::hash<int>()(c.value);
         }
     };
-
-    SGCL_ALWAYS_INLINE void settle() {
-        collector::clear_stack();
-        for (int i = 0; i < 3; ++i) {
-            collector::force_collect(true);
-        }
-    }
 }
 
 TEST(Intern_Tests, EqualValuesShareTheObjectDifferentOnesDoNot) {
@@ -91,7 +84,7 @@ TEST(Intern_Tests, TheDefaultPoolIsOneForTheProgram) {
 }
 
 TEST(Intern_Tests, ADeadObjectIsReplacedByANewOne) {
-    settle();
+    settle_heap();
     const int before = Counted::alive.load();
     concurrent::intern<Counted, CountedHash> pool;
     tracked_ptr<const Counted> kept;
@@ -104,7 +97,7 @@ TEST(Intern_Tests, ADeadObjectIsReplacedByANewOne) {
     });
     EXPECT_EQ(Counted::alive.load(), before + 2);
     EXPECT_EQ(pool.size(), 2u);
-    settle();
+    settle_heap();
     EXPECT_EQ(Counted::alive.load(), before + 1);   // the pool did not keep it
     EXPECT_EQ(pool.size(), 2u);            // the dead entry not yet swept
     EXPECT_EQ(pool.find(Counted(2)), nullptr);      // and never found
@@ -121,14 +114,14 @@ TEST(Intern_Tests, ADeadObjectIsReplacedByANewOne) {
 }
 
 TEST(Intern_Tests, TheInsertionsSweepTheDeadEntriesByThemselves) {
-    settle();
+    settle_heap();
     concurrent::intern<Counted, CountedHash> pool;
     off_frame([&] {
         for (int i = 0; i < 300; ++i) {
             pool.of(Counted(i));          // made and dropped at once
         }
     });
-    settle();
+    settle_heap();
     const auto before = pool.size();
     EXPECT_GT(before, 0u);
     off_frame([&] {
@@ -137,7 +130,7 @@ TEST(Intern_Tests, TheInsertionsSweepTheDeadEntriesByThemselves) {
         }
     });
     EXPECT_LT(pool.size(), before + 600);
-    settle();
+    settle_heap();
     pool.sweep();
     EXPECT_TRUE(pool.empty());
 }
@@ -189,7 +182,7 @@ TEST(Intern_Tests, AStringPresentIsInternedFromAViewWithoutATemporary) {
 }
 
 TEST(Intern_Tests, ADeadStringIsMadeAgain) {
-    settle();
+    settle_heap();
     concurrent::intern<string> pool;
     uintptr_t old_object = 0;
     off_frame([&] {
@@ -197,7 +190,7 @@ TEST(Intern_Tests, ADeadStringIsMadeAgain) {
         old_object = hide(s.object());
         EXPECT_EQ(pool.of(std::string_view("transient")).object(), s.object());
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(pool.size(), 1u);
     EXPECT_EQ(pool.find("transient").object(), nullptr);   // dead: not found
     string again = pool.of("transient");  // a new string
@@ -206,6 +199,45 @@ TEST(Intern_Tests, ADeadStringIsMadeAgain) {
     EXPECT_EQ(pool.size(), 2u);
     EXPECT_EQ(pool.sweep(), 1u);
     EXPECT_EQ(pool.size(), 1u);
+    (void)old_object;
+}
+
+// A string past the size classes lies in a managed buffer, not in an
+// object: the pool's weak pointer to it is made from the string's own
+// word (a raw pointer to a buffer is refused by tracked_ptr's constructor
+// in a build with assertions). Interned twice it is one object, found,
+// entered as it is when passed in, and made again once it has died.
+// The lock of the entry builds its pointer under the hazard pointer,
+// whose assertion takes the start of a buffer as well as an object
+// (tracked_ptr.h, the OnRegisteredThread constructor; DESIGN 673).
+TEST(Intern_Tests, AStringPastTheSizeClasses) {
+    settle_heap();
+    const std::string chars(200000, 'b');
+    concurrent::intern<string> pool;
+    string a = pool.of(chars);
+    ASSERT_FALSE(detail::Page::is_object(a.object()));   // a buffer: the case this test is about
+    string b = pool.of(chars);
+    EXPECT_EQ(a.object(), b.object());
+    EXPECT_EQ(a.size(), chars.size());
+    EXPECT_EQ(a, chars);
+    EXPECT_EQ(pool.find(chars).object(), a.object());
+    EXPECT_EQ(concurrent::intern_string(chars).object(), concurrent::intern_string(chars).object());   // the default pool
+    string own(std::string(200000, 'c'));
+    EXPECT_EQ(pool.of(own).object(), own.object());   // a string passed in enters as it is
+    EXPECT_EQ(pool.size(), 2u);
+    uintptr_t old_object = 0;
+    off_frame([&] {
+        string s = pool.of(std::string(200000, 'd'));
+        old_object = hide(s.object());
+        EXPECT_EQ(pool.of(std::string(200000, 'd')).object(), s.object());
+    });
+    settle_heap();
+    EXPECT_EQ(pool.find(std::string(200000, 'd')).object(), nullptr);   // dead: not found
+    string again = pool.of(std::string(200000, 'd'));   // a new string
+    EXPECT_EQ(again, std::string(200000, 'd'));
+    EXPECT_EQ(pool.of(std::string(200000, 'd')).object(), again.object());
+    EXPECT_EQ(pool.sweep(), 1u);
+    EXPECT_EQ(pool.size(), 3u);
     (void)old_object;
 }
 
@@ -280,13 +312,69 @@ TEST(Intern_Tests, ManyThreadsInternTheSameFewValues) {
     });
 }
 
-// Threads intern values they drop at once, a few kept, while the
-// collector runs, in two rounds with a collection between: the entries of
-// the first round are dead when the second interns as many again, so a
-// sweep runs under the second round and drops them; settled, the pool
-// holds one live object per kept value
+// Threads let go at once on a fresh pool make its buckets' dummies
+// together: a thread that finds a slot another one has just filled reads
+// the dummy through the slot (split_list.h, _search_with: a relaxed load
+// and an acquire fence, paired with the release of the slot's exchange).
+// What a lookup reads of that dummy is what its maker wrote: every value
+// is one object. The thread sanitizer models no fence, so in its build this
+// is the check that the pairing is told to it (DESIGN 949: before it, the
+// fill of a slot raced with the read of the dummy's link)
+TEST(Intern_Tests, ThreadsFillingTheBucketsOfAFreshPoolTogether) {
+    const int threads = 4;
+    const int values = 64;   // past the initial 16 buckets: the array doubles under the threads too
+    const int pools = 64;
+    off_frame([&] {
+        for (int round = 0; round < pools; ++round) {
+            concurrent::intern<Point, PointHash> pool;
+            vector<vector<tracked_ptr<const Point>>> got(threads);
+            for (int t = 0; t < threads; ++t) {   // sized before the threads start: no buffer grows under them
+                got[t].resize(values);
+            }
+            sgcl::atomic<int> ready = {0};
+            std::vector<std::thread> ws;
+            for (int t = 0; t < threads; ++t) {
+                ws.emplace_back([&, t] {
+                    ready.fetch_add(1);
+                    while (ready.load() < threads) {
+                    }
+                    for (int i = 0; i < values; ++i) {
+                        const int v = (i + t * 7) % values;   // the threads meet in the buckets in different orders
+                        got[t][v] = pool.of({v, -v});
+                    }
+                });
+            }
+            for (auto& w : ws) {
+                w.join();
+            }
+            for (int v = 0; v < values; ++v) {
+                ASSERT_TRUE(got[0][v]);
+                EXPECT_EQ(got[0][v]->x, v);
+                EXPECT_EQ(got[0][v]->y, -v);
+                for (int t = 1; t < threads; ++t) {
+                    EXPECT_EQ(got[t][v], got[0][v]);
+                }
+            }
+            EXPECT_EQ(pool.size(), size_t(values));
+        }
+    });
+}
+
+// Threads intern values they drop at once, a few kept, in two rounds with
+// a collection between. Guarded: a pool whose objects die under it grows
+// without bound unless its inserting threads sweep it (README: one
+// insertion in as many as the pool has entries runs a sweep), under the
+// other threads. Nothing here rests on the collector running by itself:
+// the first round's dropped objects are found dead by the two full
+// collections the test requests and waits for, and every value is new, so
+// each of the N calls of a round is an insertion: the last sweep of the
+// first round left at most I entries (I the insertions before its end),
+// at least N - I came after it, and the second round's N bring the count
+// to 2N - I >= I, so an insertion of the second round sweeps and drops the
+// first round's dead entries. Settled, the pool holds one live object per
+// kept value
 TEST(Intern_Tests, ManyThreadsInternValuesTheyDrop) {
-    settle();
+    settle_heap();
     const int before = Counted::alive.load();
     const int threads = 8;
     const int per_thread = 3000;
@@ -322,12 +410,12 @@ TEST(Intern_Tests, ManyThreadsInternValuesTheyDrop) {
         collector::force_collect(true);
         const size_t first = pool.size();
         round(threads * per_thread);
-        EXPECT_LT(pool.size(), first + size_t(threads * per_thread));   // a sweep ran under the second round
+        EXPECT_LT(pool.size(), first + size_t(threads * per_thread));   // the count swept in the second round (above)
         while (auto p = kept_by_threads.try_pop()) {
             kept.push_back(*p);
         }
     });
-    settle();
+    settle_heap();
     pool.sweep();
     std::set<int> values;
     for (auto& p : kept) {
@@ -434,4 +522,99 @@ TEST(Intern_Tests, ItsOwnObjectAsTheArgument) {
     EXPECT_EQ(strings.of(s).object(), s.object());
     EXPECT_EQ(strings.of(std::string_view(s)).object(), s.object());   // a view of the interned string itself
     EXPECT_EQ(strings.size(), 1u);
+}
+
+namespace {
+    // One hash for every value: a lookup walks the entries of the other
+    // values of the hash, each locked and compared, before the one it
+    // seeks or past all of them (DESIGN 689: the walk locks an entry into
+    // the handle it hands out, so a live entry of another value is held
+    // there when the walk goes on)
+    struct OneHash {
+        using is_transparent = void;
+
+        template<class V>
+        size_t operator()(const V&) const noexcept {
+            return 42;
+        }
+    };
+}
+
+// Values of one hash: each found as itself, a value absent finds none of
+// the others (the handle the walk locked them into is not handed out),
+// and of an absent one makes it; a pool never used finds nothing (its
+// bucket has no dummy yet: the first lookup makes it)
+TEST(Intern_Tests, ValuesOfOneHashAreToldApart) {
+    concurrent::intern<Point, OneHash> pool;
+    EXPECT_EQ(pool.find(Point{0, 0}), nullptr);
+    EXPECT_TRUE(pool.empty());
+    vector<tracked_ptr<const Point>> made;
+    for (int i = 0; i < 64; ++i) {
+        made.push_back(pool.of({i, -i}));
+    }
+    EXPECT_EQ(pool.size(), 64u);
+    for (int i = 0; i < 64; ++i) {
+        EXPECT_EQ(pool.of({i, -i}), made[size_t(i)]);
+        EXPECT_EQ(pool.find(Point{i, -i}), made[size_t(i)]);
+    }
+    EXPECT_EQ(pool.find(Point{64, 0}), nullptr);   // past every live entry of the hash
+    EXPECT_EQ(pool.find(Point{0, 1}), nullptr);
+    tracked_ptr<const Point> extra = pool.of({64, 0});
+    EXPECT_EQ(extra->x, 64);
+    EXPECT_EQ(extra->y, 0);
+    EXPECT_EQ(pool.size(), 65u);
+    EXPECT_EQ(pool.find(Point{64, 0}), extra);
+}
+
+// Strings of one hash with a dead one among them: the dead entry is
+// passed, the live ones are not taken for it, and it is made again beside
+// its dead entry; a lookup of the empty view finds nothing
+TEST(Intern_Tests, StringsOfOneHashWithADeadOneAmongThem) {
+    settle_heap();
+    concurrent::intern<string, OneHash> pool;
+    EXPECT_TRUE(pool.find(std::string_view("a")).empty());
+    string a = pool.of(std::string_view("a"));
+    uintptr_t old_object = 0;
+    off_frame([&] {
+        string s = pool.of(std::string_view("dead"));
+        old_object = hide(s.object());
+    });
+    string b = pool.of(std::string_view("b"));
+    settle_heap();
+    EXPECT_EQ(pool.size(), 3u);
+    EXPECT_TRUE(pool.find(std::string_view("dead")).empty());   // dead: none of the live ones of its hash either
+    EXPECT_EQ(pool.find(std::string_view("a")).object(), a.object());
+    EXPECT_EQ(pool.of(std::string_view("b")).object(), b.object());
+    EXPECT_TRUE(pool.find(std::string_view("c")).empty());
+    EXPECT_TRUE(pool.find(std::string_view("")).empty());
+    string again = pool.of(std::string_view("dead"));
+    EXPECT_EQ(again, "dead");
+    EXPECT_EQ(pool.of(std::string_view("dead")).object(), again.object());
+    EXPECT_EQ(pool.find(std::string_view("dead")).object(), again.object());
+    EXPECT_EQ(pool.size(), 4u);
+    EXPECT_EQ(pool.sweep(), 1u);
+    EXPECT_EQ(pool.find(std::string_view("dead")).object(), again.object());
+    (void)old_object;
+}
+
+// Values entered while the table doubles, then looked up: the buckets of
+// the new arrays get their dummies from the lookups (find and of alike),
+// and every value is found as the object it was made as
+TEST(Intern_Tests, LookupsAfterTheTableGrew) {
+    concurrent::intern<string> pool;
+    vector<string> made;
+    const int count = 5000;   // past several doublings of the 16 buckets a table starts with
+    for (int i = 0; i < count; ++i) {
+        made.push_back(pool.of("grown-" + std::to_string(i)));
+    }
+    EXPECT_EQ(pool.size(), size_t(count));
+    for (int i = count - 1; i >= 0; --i) {
+        std::string chars = "grown-" + std::to_string(i);
+        if (pool.find(chars).object() != made[size_t(i)].object() || pool.of(chars).object() != made[size_t(i)].object()) {
+            ADD_FAILURE() << "value " << i << " not found as itself";
+            break;
+        }
+    }
+    EXPECT_TRUE(pool.find("grown-" + std::to_string(count)).empty());
+    EXPECT_EQ(pool.size(), size_t(count));
 }

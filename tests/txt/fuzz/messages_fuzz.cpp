@@ -11,7 +11,10 @@
 //     writes the same bytes again;
 //   - catalog::parse_mo of any bytes refuses them or reads a catalog that
 //     goes through to_mo and back to the same answers;
-//   - a Plural-Forms of any text gives every n a form below nplurals;
+//   - a Plural-Forms of any text gives every n a form below nplurals, and is
+//     read by PluralParser's loop as the descent of calls it replaced reads
+//     it (package 1212): the same nodes in the same order and root, or the
+//     same refusal at the same token;
 //   - message_format::parse of any text refuses it or reads a message that
 //     writes, with any arguments, valid UTF-8 from valid UTF-8, never
 //     throwing.
@@ -20,14 +23,19 @@
 // managed heap, where ASan does not see a read past the end.
 // Built with libFuzzer (tests/fuzz/run.sh tests/txt/fuzz/messages_fuzz.cpp)
 // or replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/time.h"
-#include "sgcl/txt/txt.h"
+#include <sgcl/time.h>
+#include <sgcl/time/message_dates.h>
+#include <sgcl/txt/txt.h>
+#include <src/txt/catalog_state.h>   // a catalog's messages (the library's, DESIGN 571)
+#include <src/txt/detail/catalog.h>    // PluralParser, against the descent below
+#include <tests/fuzz/memory.h>
 
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace {
     using namespace sgcl;
@@ -76,7 +84,7 @@ namespace {
             return;
         }
         auto mo = c->to_mo();
-        auto back = txt::catalog::parse_mo(slice<const byte>(mo.data(), mo.size()));
+        auto back = txt::catalog::parse_mo(span<const byte>(mo.data(), mo.size()));
         check(back.has_value());
         same_answers(*c, *back);
         auto again = back->to_mo();
@@ -87,17 +95,218 @@ namespace {
     }
 
     void mo_path(std::string_view in) {
-        auto c = txt::catalog::parse_mo(slice<const byte>(reinterpret_cast<const byte*>(in.data()), in.size()));
+        auto c = txt::catalog::parse_mo(span<const byte>(reinterpret_cast<const byte*>(in.data()), in.size()));
         if (!c) {
             return;
         }
         auto mo = c->to_mo();
-        auto back = txt::catalog::parse_mo(slice<const byte>(mo.data(), mo.size()));
+        auto back = txt::catalog::parse_mo(span<const byte>(mo.data(), mo.size()));
         check(back.has_value());
         same_answers(*c, *back);
     }
 
+    // The plural rule's parser as it was before package 1212: a descent of
+    // calls a level (_ternary, _binary by level, _unary), MaxDepth 200
+    // counted at each call; its tokens as PluralParser::_next reads them
+    struct DescentParser {
+        enum Tok : uint8_t {
+            TEnd, TBad, TNum, TVar, TNot, TMul, TDiv, TMod, TAdd, TSub, TLt, TGt, TLe, TGe, TEq, TNe,
+            TAnd, TOr, TQuest, TColon, TOpen, TClose,
+        };
+        std::string_view s;
+        size_t i = 0, at = 0;
+        Tok tok = TEnd;
+        uint64_t num = 0;
+        std::vector<txt::detail::PluralNode> nodes;
+
+        void next() {
+            while (i < s.size() && (s[i] == ' ' || s[i] == '\t')) {
+                ++i;
+            }
+            at = i;
+            if (i >= s.size()) {
+                tok = TEnd;
+                return;
+            }
+            char c = s[i++];
+            char d = i < s.size() ? s[i] : '\0';
+            switch (c) {
+                case '\0': case ';': case '\n': --i; tok = TEnd; return;
+                case 'n': tok = TVar; return;
+                case '*': tok = TMul; return;
+                case '/': tok = TDiv; return;
+                case '%': tok = TMod; return;
+                case '+': tok = TAdd; return;
+                case '-': tok = TSub; return;
+                case '?': tok = TQuest; return;
+                case ':': tok = TColon; return;
+                case '(': tok = TOpen; return;
+                case ')': tok = TClose; return;
+                case '!': if (d == '=') { ++i; tok = TNe; } else { tok = TNot; } return;
+                case '=': tok = d == '=' ? (++i, TEq) : TBad; return;
+                case '<': tok = d == '=' ? (++i, TLe) : TLt; return;
+                case '>': tok = d == '=' ? (++i, TGe) : TGt; return;
+                case '&': tok = d == '&' ? (++i, TAnd) : TBad; return;
+                case '|': tok = d == '|' ? (++i, TOr) : TBad; return;
+                default: break;
+            }
+            if (c >= '0' && c <= '9') {
+                uint64_t v = uint64_t(c - '0');
+                bool over = false;
+                while (i < s.size() && s[i] >= '0' && s[i] <= '9') {
+                    uint64_t digit = uint64_t(s[i++] - '0');
+                    if (v > (UINT64_MAX - digit) / 10) {
+                        over = true;
+                    } else {
+                        v = v * 10 + digit;
+                    }
+                }
+                num = over ? UINT64_MAX : v;
+                tok = TNum;
+                return;
+            }
+            tok = TBad;
+        }
+
+        uint32_t add(uint8_t op, uint32_t a = 0, uint32_t b = 0, uint32_t c = 0, uint64_t v = 0) {
+            nodes.push_back(txt::detail::PluralNode{op, a, b, c, v});
+            return uint32_t(nodes.size() - 1);
+        }
+
+        static int level(Tok t) {
+            switch (t) {
+                case TOr: return 0;
+                case TAnd: return 1;
+                case TEq: case TNe: return 2;
+                case TLt: case TGt: case TLe: case TGe: return 3;
+                case TAdd: case TSub: return 4;
+                case TMul: case TDiv: case TMod: return 5;
+                default: return -1;
+            }
+        }
+
+        static uint8_t op(Tok t) {
+            using namespace txt::detail;
+            switch (t) {
+                case TOr: return PlOr;
+                case TAnd: return PlAnd;
+                case TEq: return PlEq;
+                case TNe: return PlNe;
+                case TLt: return PlLt;
+                case TGt: return PlGt;
+                case TLe: return PlLe;
+                case TGe: return PlGe;
+                case TAdd: return PlAdd;
+                case TSub: return PlSub;
+                case TMul: return PlMul;
+                case TDiv: return PlDiv;
+                default: return PlMod;
+            }
+        }
+
+        bool ternary(uint32_t& out, uint32_t depth) {
+            if (depth > 200 || !binary(out, 0, depth)) {
+                return false;
+            }
+            if (tok != TQuest) {
+                return true;
+            }
+            next();
+            uint32_t yes, no;
+            if (!ternary(yes, depth + 1) || tok != TColon) {
+                return false;
+            }
+            next();
+            if (!ternary(no, depth + 1)) {
+                return false;
+            }
+            out = add(txt::detail::PlIf, out, yes, no);
+            return true;
+        }
+
+        bool binary(uint32_t& out, int lv, uint32_t depth) {
+            if (lv > 5) {
+                return unary(out, depth);
+            }
+            if (!binary(out, lv + 1, depth)) {
+                return false;
+            }
+            while (level(tok) == lv) {
+                uint8_t o = op(tok);
+                next();
+                uint32_t right;
+                if (!binary(right, lv + 1, depth)) {
+                    return false;
+                }
+                out = add(o, out, right);
+            }
+            return true;
+        }
+
+        bool unary(uint32_t& out, uint32_t depth) {
+            if (depth > 200) {
+                return false;
+            }
+            switch (tok) {
+                case TNot: {
+                    next();
+                    uint32_t a;
+                    if (!unary(a, depth + 1)) {
+                        return false;
+                    }
+                    out = add(txt::detail::PlNot, a);
+                    return true;
+                }
+                case TVar: next(); out = add(txt::detail::PlVar); return true;
+                case TNum: out = add(txt::detail::PlNum, 0, 0, 0, num); next(); return true;
+                case TOpen:
+                    next();
+                    if (!ternary(out, depth + 1) || tok != TClose) {
+                        return false;
+                    }
+                    next();
+                    return true;
+                default:
+                    return false;
+            }
+        }
+    };
+
+    // The loop and the descent over one text: both accept it with the same
+    // nodes (the height check of parse aside, which the descent's caller
+    // made after it) or both refuse it at the same token
+    void same_reading(std::string_view rule) {
+        // the harness's own check, outside the meter: the reading of the
+        // catalog below meters the parser, once
+        sgcl_fuzz::unmetered off;
+        DescentParser d{rule};
+        d.next();
+        uint32_t root = 0;
+        const bool read = d.ternary(root, 0) && d.tok == DescentParser::TEnd;
+        txt::detail::PluralParser p(rule);
+        txt::detail::PluralRule r;
+        const bool ok = p.parse(r);
+        if (!read) {
+            check(!ok);
+            check(p.position() == d.at);
+            return;
+        }
+        // the height pass of parse may refuse what both read
+        if (!ok) {
+            check(p.position() == d.at);
+            return;
+        }
+        check(r.root == root);
+        check(r.nodes.size() == d.nodes.size());
+        for (size_t k = 0; k < d.nodes.size(); ++k) {
+            const auto& x = r.nodes[k];
+            const auto& y = d.nodes[k];
+            check(x.op == y.op && x.a == y.a && x.b == y.b && x.c == y.c && x.value == y.value);
+        }
+    }
+
     void rule_path(std::string_view in) {
+        same_reading(in);
         std::string po = "msgid \"\"\nmsgstr \"Plural-Forms: nplurals=4; plural=";
         for (char ch : in) {
             if (ch == '"' || ch == '\\' || ch == '\n' || ch == '\r' || ch == '\0') {
@@ -133,12 +342,12 @@ namespace {
             default: args = txt::object{}; break;
         }
         string out = m->format(args);
-        check(!utf || utf8::valid(out.view()));
+        check(!utf || utf8::valid(out.as_string_view()));
     }
 }
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
-    if (size < 1 || size > 8192) {
+    if (size < 1 || size > (size_t(1) << 20)) {
         return 0;
     }
     uint8_t mode = data[0];

@@ -1,0 +1,2 @@
+Inputs of the memory survey (DESIGN 558/561) that pass their harness's memory bound until the fix lands.
+The fix package moves each into ../seeds/<harness>/ and enables its DISABLED_ test (tests/**/memory_survey*.cpp).

@@ -29,16 +29,16 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    async::stop_source source;
-    async::receive_channel<void> stop = source.token().channel();
+    async::channel<void> done;
+    async::receive_channel<void> stop = done;
     println("{}", stop.closed());
-    source.request_stop();
+    done.close();
     println("{}", stop.closed());
 }
 ```

@@ -1,0 +1,3 @@
+Ç?<doc xmlns:a="urn:a" xmlns:b="urn:b" z="2" a:y="1" b:x="0">
+  <e/> <a:f b="3">text &amp; &lt;more&gt;</a:f><!-- c -->
+</doc>

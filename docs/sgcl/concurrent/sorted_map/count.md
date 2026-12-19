@@ -33,14 +33,16 @@ None.
 
 ## Notes
 
-Wait-free, and the search writes nothing; the answer is of the moment the search reached the bottom list.
+Lock-free, not wait-free: a read of a link is made again while another thread changes that very link
+([How it works](README.md#how-it-works)). The search writes nothing of the map; the answer is of the moment the
+search reached the bottom list.
 
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

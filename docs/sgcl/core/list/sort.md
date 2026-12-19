@@ -15,7 +15,7 @@ Sorts the elements, stable: equal elements keep their order.
 
 A merge sort in place: the nodes are relinked within the list, never detached, and no element is moved or copied,
 so iterators and references stay valid, naming the same elements at their new places. It hides the sorts of
-[mixin::ordered](../mixin/ordered/README.md), which need random access; `sort_by` and `stable_sort` are not a list's.
+[mixin::container_ops](../mixin/container_ops/README.md), which need random access; `sort_by` and `stable_sort` are not a list's.
 
 ## Parameters
 
@@ -41,8 +41,8 @@ If an exception is thrown, the list holds the same elements, in an order the sor
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

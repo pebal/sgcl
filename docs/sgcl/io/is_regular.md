@@ -3,10 +3,10 @@
 # sgcl::io::is_regular
 
 ```cpp
-#include "sgcl/io/fs.h"   // or "sgcl/io.h"
+#include <sgcl/io/fs.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
-    bool is_regular(const string& path) noexcept;
+    bool is_regular(string_view path) noexcept;
 }
 ```
 
@@ -35,13 +35,13 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::mkdir("dir");
-    (void)io::write_file("file.txt", "x");
+    io::mkdir("dir");
+    io::write_file("file.txt", "x");
     for (const char* p : {"dir", "file.txt", "nothing"}) {
         println("{}: {} {} {}", p, io::exists(p), io::is_directory(p), io::is_regular(p));
     }

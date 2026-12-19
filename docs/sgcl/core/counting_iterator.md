@@ -3,7 +3,7 @@
 # sgcl::counting_iterator\<T\>
 
 ```cpp
-#include "sgcl/core/range.h"   // or "sgcl/core.h"
+#include <sgcl/core/range.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     template<std::integral T>
@@ -21,7 +21,7 @@ counts in the loop itself, `for i := range 10`, with no iterator to name.
 
 - An iterator is the number and nothing else: it lives anywhere, refers to nothing and is never invalidated.
 - `*` returns the number by value: there is no element in memory to refer to, so a member that would point at an
-  element gives the value instead ([find_if](mixin/enumerable/find_if.md) on a counting range returns an
+  element gives the value instead ([find_if](mixin/container_ops/find_if.md) on a counting range returns an
   `optional`).
 - To `std::ranges` it is a random-access iterator (`iterator_concept`), so the size of a counting range is a
   subtraction; to the pre-C++20 `iterator_category` it is an input iterator, as `iota_view`'s is, since that category
@@ -68,8 +68,8 @@ counts in the loop itself, `for i := range 10`, with no iterator to name.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <type_traits>
 
 using namespace sgcl;
@@ -93,4 +93,5 @@ true
 
 ## See also
 
+- [views](views/README.md): `views::iota`, the counting view of the standard
 - [range](range/README.md): the range of two counting iterators, `range(n)` and `range(first, last)`

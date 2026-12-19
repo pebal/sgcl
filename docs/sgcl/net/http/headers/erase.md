@@ -3,7 +3,7 @@
 # sgcl::net::http::headers::erase
 
 ```cpp
-headers& erase(const string& name) noexcept;
+headers& erase(string_view name) noexcept;
 ```
 
 Drops every field named `name`, found in any ASCII case, Go's `Header.Del`. The other fields keep their order. A name
@@ -30,8 +30,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 

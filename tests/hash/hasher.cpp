@@ -8,7 +8,11 @@
 // copy is a branch, reset() is new; the text overloads are the bytes; the
 // digest is the value's bytes, most significant first; copy_from reads a
 // stream to its end, in whatever pieces the stream gives.
-#include "common.h"
+#include <tests/hash/common.h>
+#include <tests/common/temp_dir.h>
+#include <sgcl/io/file.h>
+#include <sgcl/io/fs.h>
+#include <sgcl/io/path.h>
 
 using namespace sgcl::async;
 
@@ -29,9 +33,12 @@ namespace {
     // A reader that hands out its bytes in pieces of at most n
     class dribble final : public io::mixin::reader<dribble> {
     public:
+        using families = sgcl::families<sgcl::io::family::reader>;
+
+    public:
         dribble(const std::vector<unsigned char>& data, size_t n) : _data(data), _n(n) {}
 
-        expected<size_t, io::error> read(sgcl::slice<byte> out) {
+        expected<size_t, io::error> read(sgcl::span<byte> out) {
             size_t k = std::min({out.size(), _n, _data.size() - _at});
             std::memcpy(out.data(), _data.data() + _at, k);
             _at += k;
@@ -51,9 +58,12 @@ namespace {
     // A reader that fails after its bytes
     class failing final : public io::mixin::reader<failing> {
     public:
+        using families = sgcl::families<sgcl::io::family::reader>;
+
+    public:
         explicit failing(size_t n) : _left(n) {}
 
-        expected<size_t, io::error> read(sgcl::slice<byte> out) {
+        expected<size_t, io::error> read(sgcl::span<byte> out) {
             if (_left == 0) {
                 return sgcl::unexpected(io::error(std::make_error_code(std::errc::io_error), "read", "failing"));
             }
@@ -74,7 +84,7 @@ namespace {
 
 TYPED_TEST(Hash_Common, StaticShape) {
     using H = TypeParam;
-    static_assert(hash::req::hasher<H>);
+    static_assert(sgcl::req::declares<H, hash::family::hasher>);
     static_assert(std::is_trivially_copyable_v<H>);
     static_assert(std::is_trivially_destructible_v<H>);
     static_assert(sizeof(decltype(std::declval<const H&>().digest())) == H::digest_size);
@@ -168,22 +178,16 @@ TYPED_TEST(Hash_Common, ReadsNothingPastTheEnd) {
     }
 }
 
-// An array of char is read to its first NUL or to its end, never past it:
-// a buffer with no NUL is its four bytes, not what lies after it; a literal
-// with a NUL inside stops there, as a std::string_view made from it would.
-// A pointer, const or not, is a C string
-TYPED_TEST(Hash_Common, CharArraysStopAtTheirEnd) {
+// An array of char is read as a std::string_view made from it reads it, to
+// its first NUL (DESIGN 980): an array padded with NULs is the text before
+// them, a literal with a NUL inside stops there. A pointer, const or not, is
+// a C string
+TYPED_TEST(Hash_Common, CharArraysReadToTheirNul) {
     using H = TypeParam;
-    struct {
-        char buffer[4];
-        char after[4];
-    } s = {{'a', 'b', 'c', 'd'}, {'x', 'y', 'z', 0}};
-    auto four = text(one<H>(std::string_view("abcd")));
-    H h = fresh<H>();
-    h.update(s.buffer);
-    EXPECT_EQ(text(h.value()), four);
-    EXPECT_EQ(text(one<H>(s.buffer)), four);
     char padded[8] = "ab";
+    H h = fresh<H>();
+    h.update(padded);
+    EXPECT_EQ(text(h.value()), text(one<H>(std::string_view("ab"))));
     EXPECT_EQ(text(one<H>(padded)), text(one<H>(std::string_view("ab"))));
     EXPECT_EQ(text(one<H>("a\0b")), text(one<H>(std::string_view("a"))));
     char* mutable_pointer = padded;
@@ -200,8 +204,8 @@ TYPED_TEST(Hash_Common, CharArraysStopAtTheirEnd) {
 // another hasher's digest, a std::span of bytes const or not
 TYPED_TEST(Hash_Common, OtherFormsOfBytes) {
     using H = TypeParam;
-    char chars[3] = {'q', 'r', 's'};
-    sgcl::slice<char> mutable_text(chars, 3);
+    sgcl::vector<char> chars{'q', 'r', 's'};
+    sgcl::slice<char> mutable_text(chars);   // a slice holds its owner (DESIGN 826)
     H t = fresh<H>();
     t.update(mutable_text);
     EXPECT_EQ(text(t.value()), text(one<H>(std::string_view("qrs", 3))));
@@ -250,8 +254,9 @@ TYPED_TEST(Hash_Common, ValueEndsNothingCopyBranchesResetIsNew) {
 }
 
 // A string, a text slice, a literal, a pointer, a std::string_view and a
-// std::string (through its view) are the same bytes, through update() and
-// through of()
+// std::string (an exact overload of its own: it converts to a string, a
+// slice and a view alike, DESIGN 642) are the same bytes, through update()
+// and through of()
 TYPED_TEST(Hash_Common, TextIsItsBytes) {
     using H = TypeParam;
     const char* chars = "zażółć gęślą jaźń";
@@ -278,6 +283,7 @@ TYPED_TEST(Hash_Common, TextIsItsBytes) {
     EXPECT_EQ(text(d.value()), expected);
     EXPECT_EQ(text(e.value()), expected);
     EXPECT_EQ(text(one<H>("")), text(fresh<H>().value()));
+    EXPECT_EQ(text(one<H>(std::string())), text(fresh<H>().value()));
 }
 
 // digest() is value() as bytes, the most significant first; for the 128-bit
@@ -311,7 +317,7 @@ TYPED_TEST(Hash_Common, CopyFromAStream) {
             }
             sgcl::tracked_ptr r = sgcl::make_tracked<dribble>(data, piece);
             H h = fresh<H>();
-            auto got = h.copy_from(*r);
+            auto got = h.copy_from(r);
             ASSERT_TRUE(got);
             EXPECT_EQ(*got, n);
             EXPECT_EQ(text(h.value()), expected) << "n " << n << " pieces of " << piece;
@@ -333,7 +339,7 @@ TYPED_TEST(Hash_Common, CopyFromHandsOnTheStreamsError) {
     using H = TypeParam;
     sgcl::tracked_ptr r = sgcl::make_tracked<failing>(50000);
     H h = fresh<H>();
-    auto got = h.copy_from(*r);
+    auto got = h.copy_from(r);
     ASSERT_FALSE(got);
     EXPECT_EQ(got.error().code(), std::make_error_code(std::errc::io_error));
     // what came before the error is hashed
@@ -348,13 +354,13 @@ TYPED_TEST(Hash_Common, AsyncCopyFrom) {
     auto t = sgcl::async::spawn([data]() -> sgcl::async::task<std::string> {
         sgcl::tracked_ptr r = sgcl::make_tracked<dribble>(data, 3000);
         H h = fresh<H>();
-        auto got = co_await h.async_copy_from(*r);
+        auto got = co_await h.async_copy_from(r);
         if (!got || *got != data.size()) {
             co_return "copy failed";
         }
         sgcl::tracked_ptr bad = sgcl::make_tracked<failing>(10);
         H other = fresh<H>();
-        auto failed = co_await other.async_copy_from(*bad);
+        auto failed = co_await other.async_copy_from(bad);
         if (failed) {
             co_return "the error was lost";
         }
@@ -366,7 +372,7 @@ TYPED_TEST(Hash_Common, AsyncCopyFrom) {
 
 TEST(Hash_CopyFrom, AFile) {
     namespace io = sgcl::io;
-    auto dir = io::make_temp_dir({}, "hash-test-*");
+    auto dir = io::make_temp_dir(sgcl_test::temp_root_str(), "hash-test-*");
     ASSERT_TRUE(dir);
     auto data = hash_test::pattern(0, 300001);
     sgcl::string path = io::path::join(*dir, "data.bin");
@@ -397,7 +403,7 @@ namespace {
 
 TEST(Hash_OfFile, TheHashOfTheWholeFile) {
     namespace io = sgcl::io;
-    auto dir = io::make_temp_dir({}, "hash-test-*");
+    auto dir = io::make_temp_dir(sgcl_test::temp_root_str(), "hash-test-*");
     ASSERT_TRUE(dir);
     // empty, one byte, one block of copy_from exactly, one past it, several blocks
     for (size_t size : {size_t(0), size_t(1), sgcl::config::io_copy_buffer_size, sgcl::config::io_copy_buffer_size + 1, size_t(300001)}) {
@@ -421,7 +427,7 @@ TEST(Hash_OfFile, TheHashOfTheWholeFile) {
 
 TEST(Hash_OfFile, AsyncOfFile) {
     namespace io = sgcl::io;
-    auto dir = io::make_temp_dir({}, "hash-test-*");
+    auto dir = io::make_temp_dir(sgcl_test::temp_root_str(), "hash-test-*");
     ASSERT_TRUE(dir);
     auto data = hash_test::pattern(0, 100000);
     sgcl::string path = io::path::join(*dir, "data.bin");

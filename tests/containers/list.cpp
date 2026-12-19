@@ -3,8 +3,9 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-#include "tests/types.h"
-#include "tests/containers/boundary.h"
+#include <tests/types.h>
+#include <tests/containers/boundary.h>
+#include <tests/managed_pages.h>
 
 #include <algorithm>
 #include <iterator>
@@ -859,13 +860,19 @@ TEST(List_Test, Clear) {
     EXPECT_TRUE(lst.empty());
 }
 
+// The count is the process's: counted from the test's own start, after
+// settle(), with the list in a frame of its own, so that an object an
+// earlier test leaves to a later cycle or to a word of an older frame is
+// not counted as the list's (DESIGN 927)
 TEST(List_Test, DestructorDestroysElements) {
-    {
+    settle_heap();
+    const size_t before = collector::get_live_object_count();
+    off_frame([] {
         sgcl::list<Int> lst({1, 2, 3});
         EXPECT_EQ(Int::counter, 3u);
-    }
+    });
     EXPECT_EQ(Int::counter, 0u);
-    EXPECT_EQ(collector::get_live_object_count(), 0u);
+    EXPECT_EQ(collector::get_live_object_count(), before);   // the list's nodes and its end node collected
 }
 
 TEST(List_Test, Swap) {
@@ -1631,7 +1638,9 @@ TEST(List_Test, ThrowingCopy) {
     EXPECT_EQ(Throwing::live, live);
     EXPECT_EQ(lst.size(), 3u);
     Throwing::throw_at = 2;
-    EXPECT_THROW(sgcl::list<Throwing> copy(lst), std::runtime_error);
+    off_frame([&] {   // the copy's sentinel, let go of by its destructor, must leave no word in this frame for the count below
+        EXPECT_THROW(sgcl::list<Throwing> copy(lst), std::runtime_error);
+    });
     EXPECT_EQ(Throwing::live, live);
     Throwing::throw_at = 1;
     EXPECT_THROW(lst.resize(6, source.front()), std::runtime_error);

@@ -5,27 +5,34 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "slot.h"
-#include "../make_tracked.h"
-#include "../tracked_ptr.h"
-#include "anchor.h"
-#include "nothrow_function.h"
-#include "../mixin/mixin.h"
-#include "transparent.h"
+#include <sgcl/core/detail/api.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/page.h>
+#include <sgcl/core/detail/slot.h>
+#include <sgcl/core/detail/thread.h>
+#include <sgcl/core/make_tracked.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/core/detail/anchor.h>
+#include <sgcl/core/detail/from_range.h>
+#include <sgcl/core/detail/held_access.h>
+#include <sgcl/core/detail/nested_destroy.h>
+#include <sgcl/core/detail/nothrow_function.h>
+#include <sgcl/core/detail/transparent.h>
+#include <sgcl/core/types.h>
 
 #include <algorithm>
-#include <compare>
+#include <cstddef>
+#include <cstdlib>
 #include <initializer_list>
 #include <iterator>
 #include <limits>
-#include <tuple>
 #include <type_traits>
 #include <utility>
 
-namespace sgcl::detail {
+namespace sgcl::inline v1::detail {
     // The red-black tree behind sgcl::sorted_map, set, multimap and multiset.
     //
-    // Layout as in libstdc++: a managed header node whose parent is the
+    // Layout: a managed header node whose parent is the
     // root, left the leftmost and right the rightmost node, so that begin()
     // is O(1) and --end() is the maximum; the header is red and the root
     // black, which is how a decrement tells them apart. Links are tracked
@@ -56,19 +63,27 @@ namespace sgcl::detail {
         bool red;
     };
 
+    // No destructor, for a node and for the header: the collector frees
+    // them and runs nothing, in any order; the tree destroys the element
+    // and nulls the links before it lets a node or the header go (slot.h)
     template<class V>
     struct RbNode : RbNodeBase {
         Slot<V> slot;
+
+        ~RbNode() = delete;
+    };
+
+    struct RbHeader : RbNodeBase {
+        ~RbHeader() = delete;
     };
 
     using RbPtr = tracked_ptr<RbNodeBase>;
 
-    // The red-black tree algorithms of the standard library's tree (the
-    // header node's left and right are the leftmost and rightmost nodes,
-    // its parent the root): the extremes of a subtree, the in-order
-    // neighbours, the rotations, and the rebalancing after an insertion
-    // and before an erase. The links are tracked pointers, relinked with
-    // reset (one store with its barrier).
+    // The red-black tree algorithms (the header node's left and right are
+    // the leftmost and rightmost nodes, its parent the root): the extremes
+    // of a subtree, the in-order neighbours, the rotations, and the
+    // rebalancing after an insertion and before an erase. The links are
+    // tracked pointers, relinked with reset (one store with its barrier).
     inline RbNodeBase* rb_minimum(RbNodeBase* x) noexcept {
         while (x->left) {
             x = x->left.get();
@@ -83,278 +98,60 @@ namespace sgcl::detail {
         return x;
     }
 
+    // The in-order successor of x (of the maximum: the header). With a
+    // right subtree, its smallest node; without one, the nearest ancestor
+    // reached from its left side. The climb ends at the header when x is
+    // the maximum: from the root, the step up lands on the header, whose
+    // parent is the root again (the only node pair that are each other's
+    // parent), or whose left is the root when the root is the minimum.
     inline RbNodeBase* rb_increment(RbNodeBase* x) noexcept {
-        if (x->right) {
-            x = x->right.get();
-            while (x->left) {
-                x = x->left.get();
-            }
-        } else {
-            RbNodeBase* y = x->parent.get();
-            while (x == y->right.get()) {
-                x = y;
-                y = y->parent.get();
-            }
-            if (x->right.get() != y) {
-                x = y;
-            }
+        if (RbNodeBase* r = x->right.get()) {
+            return rb_minimum(r);
         }
-        return x;
+        for (;;) {
+            RbNodeBase* up = x->parent.get();
+            if (up->left.get() == x || up->parent.get() == x) {
+                return up;
+            }
+            x = up;
+        }
     }
 
+    // The in-order predecessor of x; the header's is the maximum. The
+    // header is the one red node whose grandparent is itself (the root's
+    // parent is the header; the root is black). Otherwise the largest
+    // node of the left subtree, or the nearest ancestor reached from its
+    // right side (the minimum has none: decrementing begin() is undefined,
+    // as in std).
     inline RbNodeBase* rb_decrement(RbNodeBase* x) noexcept {
-        if (x->red && x->parent && x->parent->parent.get() == x) {
-            // the header: its predecessor is the maximum
-            x = x->right.get();
-        } else if (x->left) {
-            x = x->left.get();
-            while (x->right) {
-                x = x->right.get();
-            }
-        } else {
-            RbNodeBase* y = x->parent.get();
-            while (x == y->left.get()) {
-                x = y;
-                y = y->parent.get();
-            }
-            x = y;
+        if (x->red && x->parent->parent.get() == x) {
+            return x->right.get();
         }
-        return x;
+        if (RbNodeBase* l = x->left.get()) {
+            return rb_maximum(l);
+        }
+        for (;;) {
+            RbNodeBase* up = x->parent.get();
+            if (up->right.get() == x) {
+                return up;
+            }
+            x = up;
+        }
     }
 
-    inline void rb_rotate_left(RbNodeBase* x, RbNodeBase* header) noexcept {
-        RbNodeBase* y = x->right.get();
-        x->right = y->left;
-        if (y->left) {
-            y->left->parent.reset(x);
-        }
-        y->parent = x->parent;
-        if (x == header->parent.get()) {
-            header->parent.reset(y);
-        } else if (x == x->parent->left.get()) {
-            x->parent->left.reset(y);
-        } else {
-            x->parent->right.reset(y);
-        }
-        y->left.reset(x);
-        x->parent.reset(y);
-    }
+    SGCL_API void rb_rotate_left(RbNodeBase* x, RbNodeBase* header) noexcept;
 
-    inline void rb_rotate_right(RbNodeBase* x, RbNodeBase* header) noexcept {
-        RbNodeBase* y = x->left.get();
-        x->left = y->right;
-        if (y->right) {
-            y->right->parent.reset(x);
-        }
-        y->parent = x->parent;
-        if (x == header->parent.get()) {
-            header->parent.reset(y);
-        } else if (x == x->parent->right.get()) {
-            x->parent->right.reset(y);
-        } else {
-            x->parent->left.reset(y);
-        }
-        y->right.reset(x);
-        x->parent.reset(y);
-    }
+    SGCL_API void rb_rotate_right(RbNodeBase* x, RbNodeBase* header) noexcept;
 
     // Links x under p (left or right child) and restores the invariants.
-    inline void rb_insert_and_rebalance(bool insert_left, RbNodeBase* x, RbNodeBase* p, RbNodeBase* header) noexcept {
-        x->parent.reset(p);
-        x->left = nullptr;
-        x->right = nullptr;
-        x->red = true;
-        if (insert_left) {
-            p->left.reset(x);
-            if (p == header) {
-                header->parent.reset(x);
-                header->right.reset(x);
-            } else if (p == header->left.get()) {
-                header->left.reset(x);
-            }
-        } else {
-            p->right.reset(x);
-            if (p == header->right.get()) {
-                header->right.reset(x);
-            }
-        }
-        while (x != header->parent.get() && x->parent->red) {
-            RbNodeBase* xp = x->parent.get();
-            RbNodeBase* xpp = xp->parent.get();
-            if (xp == xpp->left.get()) {
-                RbNodeBase* y = xpp->right.get();
-                if (y && y->red) {
-                    xp->red = false;
-                    y->red = false;
-                    xpp->red = true;
-                    x = xpp;
-                } else {
-                    if (x == xp->right.get()) {
-                        x = xp;
-                        rb_rotate_left(x, header);
-                        xp = x->parent.get();
-                    }
-                    xp->red = false;
-                    xpp->red = true;
-                    rb_rotate_right(xpp, header);
-                }
-            } else {
-                RbNodeBase* y = xpp->left.get();
-                if (y && y->red) {
-                    xp->red = false;
-                    y->red = false;
-                    xpp->red = true;
-                    x = xpp;
-                } else {
-                    if (x == xp->left.get()) {
-                        x = xp;
-                        rb_rotate_right(x, header);
-                        xp = x->parent.get();
-                    }
-                    xp->red = false;
-                    xpp->red = true;
-                    rb_rotate_left(xpp, header);
-                }
-            }
-        }
-        header->parent->red = false;
-    }
+    SGCL_API void rb_insert_and_rebalance(bool insert_left, RbNodeBase* x, RbNodeBase* p, RbNodeBase* header) noexcept;
 
     // Unlinks z from the tree and restores the invariants. z's own links
     // are left as they were; the caller clears them (a stale word pointing
     // at a dead node, on a conservatively scanned stack, must not retain
     // the nodes it once linked to) and destroys the element or hands the
     // node over to a node handle.
-    inline void rb_rebalance_for_erase(RbNodeBase* z, RbNodeBase* header) noexcept {
-        RbNodeBase* y = z;
-        RbNodeBase* x = nullptr;
-        RbNodeBase* x_parent = nullptr;
-        if (!y->left) {
-            x = y->right.get();
-        } else if (!y->right) {
-            x = y->left.get();
-        } else {
-            y = y->right.get();
-            while (y->left) {
-                y = y->left.get();
-            }
-            x = y->right.get();
-        }
-        if (y != z) {
-            // y, the successor, takes z's place
-            z->left->parent.reset(y);
-            y->left = z->left;
-            if (y != z->right.get()) {
-                x_parent = y->parent.get();
-                if (x) {
-                    x->parent = y->parent;
-                }
-                y->parent->left.reset(x);
-                y->right = z->right;
-                z->right->parent.reset(y);
-            } else {
-                x_parent = y;
-            }
-            if (header->parent.get() == z) {
-                header->parent.reset(y);
-            } else if (z->parent->left.get() == z) {
-                z->parent->left.reset(y);
-            } else {
-                z->parent->right.reset(y);
-            }
-            y->parent = z->parent;
-            std::swap(y->red, z->red);
-            y = z;
-        } else {
-            x_parent = y->parent.get();
-            if (x) {
-                x->parent = y->parent;
-            }
-            if (header->parent.get() == z) {
-                header->parent.reset(x);
-            } else if (z->parent->left.get() == z) {
-                z->parent->left.reset(x);
-            } else {
-                z->parent->right.reset(x);
-            }
-            if (header->left.get() == z) {
-                if (!z->right) {
-                    header->left = z->parent;
-                } else {
-                    header->left.reset(rb_minimum(x));
-                }
-            }
-            if (header->right.get() == z) {
-                if (!z->left) {
-                    header->right = z->parent;
-                } else {
-                    header->right.reset(rb_maximum(x));
-                }
-            }
-        }
-        if (!y->red) {
-            while (x != header->parent.get() && (!x || !x->red)) {
-                if (x == x_parent->left.get()) {
-                    RbNodeBase* w = x_parent->right.get();
-                    if (w->red) {
-                        w->red = false;
-                        x_parent->red = true;
-                        rb_rotate_left(x_parent, header);
-                        w = x_parent->right.get();
-                    }
-                    if ((!w->left || !w->left->red) && (!w->right || !w->right->red)) {
-                        w->red = true;
-                        x = x_parent;
-                        x_parent = x_parent->parent.get();
-                    } else {
-                        if (!w->right || !w->right->red) {
-                            w->left->red = false;
-                            w->red = true;
-                            rb_rotate_right(w, header);
-                            w = x_parent->right.get();
-                        }
-                        w->red = x_parent->red;
-                        x_parent->red = false;
-                        if (w->right) {
-                            w->right->red = false;
-                        }
-                        rb_rotate_left(x_parent, header);
-                        break;
-                    }
-                } else {
-                    RbNodeBase* w = x_parent->left.get();
-                    if (w->red) {
-                        w->red = false;
-                        x_parent->red = true;
-                        rb_rotate_right(x_parent, header);
-                        w = x_parent->left.get();
-                    }
-                    if ((!w->right || !w->right->red) && (!w->left || !w->left->red)) {
-                        w->red = true;
-                        x = x_parent;
-                        x_parent = x_parent->parent.get();
-                    } else {
-                        if (!w->left || !w->left->red) {
-                            w->right->red = false;
-                            w->red = true;
-                            rb_rotate_left(w, header);
-                            w = x_parent->left.get();
-                        }
-                        w->red = x_parent->red;
-                        x_parent->red = false;
-                        if (w->left) {
-                            w->left->red = false;
-                        }
-                        rb_rotate_right(x_parent, header);
-                        break;
-                    }
-                }
-            }
-            if (x) {
-                x->red = false;
-            }
-        }
-    }
+    SGCL_API void rb_rebalance_for_erase(RbNodeBase* z, RbNodeBase* header) noexcept;
 
     // One raw pointer: the node. Trivially copyable, so it may live anywhere
     // (in a std::vector, say), not only on the stack or in a managed
@@ -465,13 +262,16 @@ namespace sgcl::detail {
             return static_cast<RbNode<V>*>(_node.get())->slot.value;
         }
 
-        // A handle dying in a sweep, inside a managed object nobody refers
-        // to any more, holds a node that is garbage of the same sweep: the
-        // sweep destroys that element itself (it may have already), so the
-        // node is touched only while it is alive (README: The rules, 5).
+        // The element destroyed with the handle, its owner. Also when the
+        // handle dies in a sweep, inside a managed object nobody refers to
+        // any more: its node is then garbage of the same sweep, but it has
+        // no destroy function and its memory stays until the sweep's end
+        // (slot.h), so nothing else destroys the element and nothing
+        // touches the node meanwhile.
         SGCL_INLINE_HOT void _destroy() noexcept {
-            if (auto n = _node.if_alive()) {
-                static_cast<RbNode<V>*>(n.get())->slot.destroy();
+            if (auto n = _node.get()) {
+                acquire_dying(n);
+                static_cast<RbNode<V>*>(n)->slot.destroy();
             }
             _node = nullptr;
         }
@@ -640,8 +440,10 @@ namespace sgcl::detail {
         // Where a new node goes: under parent, as its left or right child;
         // or nothing, because existing has an equivalent key (unique trees).
         struct InsertPos {
+            // rules-lint: ok P1: a local of one insert or find; the node is linked in the tree, whose words hold it, until that call has used it (RULES 3.5)
             NodeBase* parent = nullptr;
             bool left = false;
+            // rules-lint: ok P1: as parent, above
             NodeBase* existing = nullptr;
         };
 
@@ -654,11 +456,12 @@ namespace sgcl::detail {
         : _comp(comp) {
         }
 
-        template<std::input_iterator InputIt>
-        SGCL_INLINE_HOT RbTree(InputIt first, InputIt last, const key_compare& comp = key_compare())
-        : _comp(comp) {
-            _guarded_insert(first, last);
-        }
+        template<std::input_iterator InputIt> SGCL_INLINE_HOT RbTree(InputIt first, InputIt last, const key_compare& comp = key_compare()) : _comp(comp) { _guarded_insert(std::move(first), std::move(last)); }
+
+        // From a range of the elements or of what they are made of (pairs
+        // of other types, tuples of two for a map: views::zip), as C++23's
+        // from_range, its one form (DESIGN 1021); the end may be a sentinel
+        template<ElementRange<value_type> R> SGCL_INLINE_HOT RbTree(from_range_t, R&& r, const key_compare& comp = key_compare()) : _comp(comp) { _guarded_insert(std::ranges::begin(r), std::ranges::end(r)); }
 
         SGCL_INLINE_HOT RbTree(std::initializer_list<value_type> ilist, const key_compare& comp = key_compare())
         : RbTree(ilist.begin(), ilist.end(), comp) {
@@ -677,9 +480,18 @@ namespace sgcl::detail {
             other._size = 0;
         }
 
+        // The elements die here, wherever the tree dies: on a stack, or in a
+        // sweep inside a managed object. Then its nodes and its header may
+        // be garbage of the same sweep: they have no destroy function, so
+        // the sweep runs nothing on them, and their memory stays as it is
+        // until the sweep's end (no slot is issued again before:
+        // collector.cpp, the bitmaps rebuilt after the sweep); the walk
+        // stores no barrier there (_destroy_subtree)
         SGCL_INLINE_HOT ~RbTree() {
-            if (!sweeping) {
-                clear();
+            static_assert(NoDestroyFunction<Node> && NoDestroyFunction<RbHeader>, "a node and the header of a tree have no destructor (slot.h)");
+            if (_header) {
+                _destroy_elements();
+                _drop_header();
             }
         }
 
@@ -695,7 +507,10 @@ namespace sgcl::detail {
 
         RbTree& operator=(RbTree&& other) noexcept(std::is_nothrow_move_assignable_v<key_compare>) {
             if (this != &other) {
-                clear();
+                if (_header) {
+                    _destroy_elements();
+                    _drop_header();
+                }
                 _header = other._header;
                 _size = other._size;
                 _comp = std::move(other._comp);
@@ -779,9 +594,16 @@ namespace sgcl::detail {
             return std::numeric_limits<difference_type>::max();
         }
 
+        // In a sweep (a clear in the destructor of a dying object) the
+        // header may be dying too: it is let go of, not relinked
         void clear() noexcept {
             if (_header) {
-                _destroy_subtree(_root());
+                _destroy_elements();
+                if (sweeping) [[unlikely]] {
+                    _drop_header();
+                    _size = 0;
+                    return;
+                }
                 NodeBase* h = _hdr();
                 h->parent = nullptr;
                 h->left = _header;
@@ -814,20 +636,9 @@ namespace sgcl::detail {
         // emplace_hint does: the source may not be comparable with the
         // keys at all, and where it is, a conversion per comparison would
         // build a temporary key each time.
-        template<std::input_iterator InputIt>
-        void insert(InputIt first, InputIt last) {
-            if (first == last) {
-                return;
-            }
-            _ensure_header();
-            for (; first != last; ++first) {
-                if constexpr (std::is_same_v<std::remove_cvref_t<std::iter_reference_t<InputIt>>, value_type>) {
-                    _insert_hint(_hdr(), *first);
-                } else {
-                    _emplace_hint(_hdr(), *first);
-                }
-            }
-        }
+        template<std::input_iterator InputIt> SGCL_INLINE_HOT void insert(InputIt first, InputIt last) { _insert_range(std::move(first), std::move(last)); }
+
+        template<ElementRange<value_type> R> SGCL_INLINE_HOT void insert_range(R&& r) { _insert_range(std::ranges::begin(r), std::ranges::end(r)); }
 
         SGCL_INLINE_HOT void insert(std::initializer_list<value_type> ilist) {
             insert(ilist.begin(), ilist.end());
@@ -1105,6 +916,32 @@ namespace sgcl::detail {
         // order and the size; for the tests (RbTreeCheck)
         friend struct RbTreeCheck;
 
+        // For a walk that keeps an element across the program's code
+        // (HeldAccess, DESIGN 1511): each element with a word of its node,
+        // in key order, in one iteration that runs no code of the program;
+        // and whether a node held so is linked: an erase nulls its links
+        // before it destroys the element (_unlink), a linked node always has
+        // a parent (the root's is the header)
+        template<class F>
+        bool _sgcl_for_each_held(F&& f) const {
+            if (!_header) {
+                return true;
+            }
+            NodeBase* h = _hdr();
+            for (NodeBase* n = h->left.get(); n != h; n = rb_increment(n)) {
+                if (!f(static_cast<const void*>(std::addressof(_node(n)->slot.value)), tracked_ptr<const void>(static_cast<const void*>(n)))) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        SGCL_INLINE_HOT static bool _sgcl_held_in(const RbTree&, const void* node) noexcept {
+            return static_cast<const NodeBase*>(node)->parent.get() != nullptr;
+        }
+
+        friend struct HeldAccess;
+
         bool _check() const {
             if (!_header) {
                 return _size == 0;
@@ -1201,7 +1038,7 @@ namespace sgcl::detail {
         // by the rebalancing, its extremes itself
         SGCL_INLINE_HOT void _ensure_header() noexcept {
             if (!_header) {
-                _header = make_tracked<NodeBase>();
+                _header = make_tracked<RbHeader>();
                 NodeBase* h = _hdr();
                 h->red = true;
                 h->left = _header;
@@ -1219,17 +1056,55 @@ namespace sgcl::detail {
             }
         }
 
-        // A range inserted into a fresh tree; the tree cleared if any
+        // The range forms of insert (insert, insert_range); the end may be
+        // a sentinel. A tuple-like of two other than a pair (views::zip)
+        // gives a map's element its two parts
+        template<class It, class S>
+        void _insert_range(It first, S last) {
+            if (first == last) {
+                return;
+            }
+            _ensure_header();
+            for (; first != last; ++first) {
+                if constexpr (std::is_same_v<std::remove_cvref_t<std::iter_reference_t<It>>, value_type>) {
+                    _insert_hint(_hdr(), *first);
+                } else if constexpr (IsStdPair<value_type> && OtherPairLike<std::iter_reference_t<It>>) {
+                    using std::get;
+                    std::iter_reference_t<It> e = *first;
+                    _emplace_hint(_hdr(), get<0>(std::forward<std::iter_reference_t<It>>(e)), get<1>(std::forward<std::iter_reference_t<It>>(e)));
+                } else {
+                    _emplace_hint(_hdr(), *first);
+                }
+            }
+        }
+
+        // A range inserted into a fresh tree; the tree emptied if any
         // insertion throws (the constructors from a range)
-        template<std::input_iterator InputIt>
-        void _guarded_insert(InputIt first, InputIt last) {
+        template<class It, class S>
+        void _guarded_insert(It first, S last) {
             try {
-                insert(first, last);
+                _insert_range(std::move(first), std::move(last));
             }
             catch (...) {
-                clear();
+                _empty_after_throw();
                 throw;
             }
+        }
+
+        // The elements destroyed and the header let go of with its links
+        // nulled, not relinked to itself as clear() does: a constructor
+        // that throws runs no destructor, and the header has none either:
+        // of a node with no destructor the container that lets it go nulls
+        // the pointer words, since the collector may read them while the
+        // slot's next object is made (maker.h, _init, with the one word it
+        // names that is left). A copy assignment that throws leaves the tree
+        // empty without a header, as a default-constructed one
+        void _empty_after_throw() noexcept {
+            if (_header) {
+                _destroy_elements();
+                _drop_header();
+            }
+            _size = 0;
         }
 
         // The elements of `other`, shape for shape: a copy of `other`'s
@@ -1237,7 +1112,7 @@ namespace sgcl::detail {
         // no comparison and no rebalancing (the copy has the same header
         // extremes and the same root). A throwing element copy leaves
         // the nodes made so far linked from the header, and the tree is
-        // cleared (the copy constructor and copy assignment).
+        // emptied (the copy constructor and copy assignment).
         void _copy_from(const RbTree& other) {
             if (other.empty()) {
                 return;
@@ -1251,7 +1126,7 @@ namespace sgcl::detail {
                 _size = other._size;
             }
             catch (...) {
-                clear();
+                _empty_after_throw();
                 throw;
             }
         }
@@ -1278,15 +1153,60 @@ namespace sgcl::detail {
             }
         }
 
+        // Every element destroyed and every node unlinked, the header kept
+        // (not _size: a copy that threw has nodes linked and _size still
+        // 0). An element that holds a container destroys it inside this
+        // call: past the nesting depth the nodes go to the thread's work
+        // list by the root (nested_destroy.h); on a sweeping thread too,
+        // the root moved without the barrier, which would store a state on
+        // a dying slot
+        void _destroy_elements() noexcept {
+            if constexpr(DestroysNested<value_type>) {
+                if (_hdr()->parent) {
+                    destroy_nested<Ptr, &RbTree::_destroy_detached>(
+                        [this]() noexcept { _destroy_subtree(_root()); },
+                        [this](Ptr& to) noexcept { to = _hdr()->parent; },
+                        [this](Ptr& to) noexcept { to.store(_hdr()->parent, barrier::off); });
+                }
+            } else {
+                _destroy_subtree(_root());
+            }
+        }
+
+        // The header let go of, its links nulled first: it has no
+        // destructor to null them, and the next object of its type is
+        // made on its slot without zeroing (maker.h: _init)
+        void _drop_header() noexcept {
+            NodeBase* h = _hdr();
+            h->parent = nullptr;
+            h->left = nullptr;
+            h->right = nullptr;
+            _header = nullptr;
+        }
+
         // Recursion on the right subtree only: bounded by the height. The
         // tree stays linked from the header while it runs, so every node
         // is rooted until its turn. The left child is anchored before its
         // parent is unlinked: the element's destructor runs between the
         // two, user code that may allocate and take long, and a raw
         // pointer may sit in a register the conservative scan does not
-        // see.
+        // see. On a sweeping thread the nodes may be garbage of this
+        // sweep: no anchor (a state stored on a dying slot), no barrier,
+        // nothing running concurrently on a node (it has no destroy
+        // function).
         static void _destroy_subtree(NodeBase* first) noexcept {
             if (!first) {
+                return;
+            }
+            if (sweeping) [[unlikely]] {
+                for (auto x = first; x;) {
+                    acquire_dying(x);
+                    _destroy_subtree(x->right.get());
+                    auto y = x->left.get();
+                    _unlink(x);
+                    _node(x)->slot.destroy();
+                    x = y;
+                }
                 return;
             }
             Anchor keep(first);   // rooted here once its parent lets go
@@ -1301,6 +1221,11 @@ namespace sgcl::detail {
                 keep.reset(y);   // the dead x let go
                 x = y;
             }
+        }
+
+        // The elements of a tree handed to the work list by its root
+        static void _destroy_detached(Ptr& root) noexcept {
+            _destroy_subtree(root.get());
         }
 
         // The links of a node taken out nulled: a dead node holds nothing

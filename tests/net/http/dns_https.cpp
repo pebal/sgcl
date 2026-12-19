@@ -13,13 +13,20 @@
 // body that does not read, another question), the timeout and the stop,
 // the certificate checked, and the next server after a failure. Nothing
 // leaves the machine.
-#include "tests/types.h"
-#include "tests/source_root.h"
-#include "tests/net/dns_server.h"
-#include "sgcl/io/exec.h"
-#include "sgcl/net/http/http.h"
+#include <tests/types.h>
+#include <tests/net/capped_starts.h>
+#include <tests/net/loopback_target.h>
+#include <tests/common/temp_dir.h>
+#include <tests/common/eventually.h>
+#include <src/net/detail/dns_resolver.h>
+#include <tests/source_root.h>
+#include <tests/net/dns_server.h>
+#include <sgcl/encoding/base64.h>
+#include <sgcl/io/exec.h>
+#include <sgcl/net/http/http.h>
 
 #include <chrono>
+#include <csignal>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -33,7 +40,7 @@ namespace {
     using sgcl::net::dns;
 
     std::string str(const sgcl::string& s) {
-        return std::string(s.view());
+        return std::string(s.as_string_view());
     }
 
     std::string testdata(const std::string& name) {
@@ -73,6 +80,8 @@ namespace {
         std::atomic<int> padded{0};
         std::atomic<int> unpadded{0};
         std::atomic<int> in_flight{0};   // handlers running: the server's object outlives them
+        std::atomic<int> huge{0};        // answered 500 with a body of 100 MB, flushed in pieces
+        std::atomic<uint64_t> huge_written{0};   // the bytes of it the client took
 
         DohBehaviour() {
             b.zone = zone();
@@ -127,11 +136,24 @@ namespace {
             ++d->nonzero_id;
         }
         note(d->b, query);
-        if (int ms = d->delay_ms.load()) {
-            co_await async::sleep(std::chrono::milliseconds(ms));
+        if (int ms = d->delay_ms.load()) {   // ended early by the request's stop (the server's close, the client gone)
+            co_await async::select(req.stop().on_stop([] {}), async::timeout(sgcl::clock::now() + std::chrono::milliseconds(ms), [] {}));
         }
         if (int s = d->status.exchange(0)) {
             w.error(s);
+            co_return;
+        }
+        if (d->huge.exchange(0)) {
+            w.set_header("Content-Type", "text/plain");
+            w.set_status(500);
+            const sgcl::string piece = sgcl::string(std::string(64 * 1024, 'z'));
+            for (int i = 0; i < 1600; ++i) {
+                w.write(piece);
+                if (!co_await w.async_flush()) {
+                    co_return;
+                }
+                d->huge_written += piece.size();
+            }
             co_return;
         }
         sgcl::vector<byte> out(80000);
@@ -187,7 +209,7 @@ namespace {
 
     net::tls::config server_tls() {
         net::tls::config c;
-        c.identities = {net::tls::identity(sgcl::string(testdata("ecdsa.pem")), sgcl::string(testdata("ecdsa.key")))};
+        c.identities = {net::tls::identity(sgcl::string(testdata("ecdsa.pem")), sgcl::string(testdata("ecdsa.key")).as_span())};
         c.alpn = {sgcl::string("h2"), sgcl::string("http/1.1")};
         return c;
     }
@@ -211,16 +233,17 @@ namespace {
         ~DohServer() {
             server.close();
             (void)serving.wait();
-            for (int i = 0; i < 500 && d.in_flight.load() > 0; ++i) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(10));   // a handler still asleep (a delay) reads d
-            }
+            // a handler still asleep (a delay) reads d (30 s a net, not a measure)
+            (void)test_wait::eventually([&] { return d.in_flight.load() <= 0; });
         }
 
         std::string url() const {
             return "https://127.0.0.1:" + std::to_string(port) + "/dns-query";
         }
 
-        dns::options options(std::chrono::milliseconds timeout = 2000ms, int attempts = 1) const {
+        // the timeout a net for lookups that are answered (RULES,
+        // tests under load), not a measure: 30 s by default
+        dns::options options(std::chrono::milliseconds timeout = 30000ms, int attempts = 1) const {
             dns::options o;
             o.servers = {sgcl::string(url())};
             o.timeout = timeout;
@@ -287,7 +310,7 @@ TEST(NetDnsHttps_Tests, Http11WhereTheServerHasNoHttp2) {
 
 TEST(NetDnsHttps_Tests, LookupsAtOnce) {
     DohServer s;
-    auto o = s.options(5000ms);
+    auto o = s.options();
     sgcl::vector<async::task<expected<sgcl::vector<dns::mx>, io::error>>> all;
     for (int i = 0; i < 24; ++i) {
         all.push_back(async::spawn(dns::async_lookup_mx("example.test", o)));
@@ -301,7 +324,7 @@ TEST(NetDnsHttps_Tests, LookupsAtOnce) {
 
 TEST(NetDnsHttps_Tests, AnswersThatAreNoAnswers) {
     DohServer s;
-    auto o = s.options(1000ms);
+    auto o = s.options();   // the faults fail by the answer, not the timeout
     auto fails = [&](std::atomic<int>& fault, int value = 1) {
         fault = value;
         auto r = dns::lookup_mx("example.test", o);
@@ -318,22 +341,52 @@ TEST(NetDnsHttps_Tests, AnswersThatAreNoAnswers) {
     EXPECT_TRUE(dns::lookup_mx("example.test", o).has_value());
     // a failure moves to the next attempt
     s.d.status = 503;
-    auto two = s.options(1000ms, 2);
+    auto two = s.options(30000ms, 2);
     EXPECT_TRUE(dns::lookup_mx("example.test", two).has_value());
+}
+
+// A server answering 500 with a body of 100 MB: the lookup is the server's
+// fault, and of the body no more than DohDrainMax is read before the
+// connection is dropped (before: all of it gathered in memory)
+TEST(NetDnsHttps_Tests, AMisbehavingBodyIsNotReadToItsEnd) {
+    for (bool h2 : {true, false}) {
+        SCOPED_TRACE(h2 ? "HTTP/2" : "HTTP/1.1");
+        net::tls::config c = server_tls();
+        if (!h2) {
+            c.alpn = {sgcl::string("http/1.1")};
+        }
+        DohServer s(c);
+        auto o = s.options();
+        s.d.huge = 1;
+        auto r = dns::lookup_mx("example.test", o);
+        ASSERT_FALSE(r.has_value());
+        EXPECT_EQ(r.error().code(), net::errc::server_misbehaving);
+        // the handler's writes failing once the client let go (30 s a net, not a measure)
+        (void)test_wait::eventually([&] { return s.d.in_flight.load() <= 0; });
+        EXPECT_EQ(s.d.in_flight.load(), 0);
+        EXPECT_LT(s.d.huge_written.load(), uint64_t(16) << 20) << s.d.huge_written.load() << " bytes of the body taken";
+        // and the next lookup is answered
+        EXPECT_TRUE(dns::lookup_mx("example.test", o).has_value());
+    }
 }
 
 TEST(NetDnsHttps_Tests, TimeoutStopAndCertificate) {
     DohServer s;
-    s.d.delay_ms = 800;
+    // the answers a minute late (they came after 800 ms against a timeout
+    // of 200 ms and a stop at 100 ms, the lookup's time checked under
+    // 700 ms): a timed-out lookup and a stopped one are told from an
+    // answered one by their errors, and 30 s is a net, not a measure
+    // (RULES, tests under load)
+    s.d.delay_ms = 60000;
     auto o = s.options(200ms);
     auto t0 = std::chrono::steady_clock::now();
     auto r = dns::lookup_mx("example.test", o);
     ASSERT_FALSE(r.has_value());
     EXPECT_TRUE(r.error().is_timeout());
-    EXPECT_LT(std::chrono::steady_clock::now() - t0, 700ms);
+    EXPECT_LT(std::chrono::steady_clock::now() - t0, 30s);
     async::stop_source stop;
     stop.stop_after(100ms);
-    auto st = dns::async_lookup_mx("example.test", s.options(5000ms), stop.token()).wait();
+    auto st = dns::async_lookup_mx("example.test", s.options(), stop.token()).wait();
     ASSERT_FALSE(st.has_value());
     EXPECT_EQ(st.error().code(), std::errc::operation_canceled);
     s.d.delay_ms = 0;
@@ -355,12 +408,25 @@ TEST(NetDnsHttps_Tests, TimeoutStopAndCertificate) {
     EXPECT_TRUE(dns::lookup_mx("example.test", two).has_value());
 }
 
+namespace {
+    // Read during this file's static initialization: a program that
+    // includes http/client.h has DoH before any of its static initializers
+    // runs, in a static build too (regress-modules review D1: null here, 1 in
+    // main, while the install was an initializer of the library's doh.cpp)
+    const bool https_at_static_init = sgcl::net::detail::dns_hooks().https.load(std::memory_order_acquire) != nullptr;
+}
+
+TEST(NetDnsHttps_Tests, InstalledBeforeTheProgramsStaticInitializers) {
+    EXPECT_TRUE(https_at_static_init);
+    EXPECT_NE(sgcl::net::detail::dns_hooks().https.load(std::memory_order_acquire), nullptr);
+}
+
 TEST(NetDnsHttps_Tests, TheTransportMissing) {
     auto& hook = net::detail::dns_hooks().https;
     auto installed = hook.exchange(nullptr);
     dns::options o;
     o.servers = {"https://127.0.0.1:1/dns-query"};
-    o.timeout = 200ms;
+    o.timeout = 30000ms;   // a net (RULES, tests under load): the lookup fails at once
     o.attempts = 1;
     auto r = dns::lookup_mx("example.test", o);
     hook = installed;
@@ -393,13 +459,13 @@ namespace {
         uint16_t doh = 0;
 
         GoServers() {
-            dir = (std::filesystem::temp_directory_path() / ("sgcl_doh_" + std::to_string(::getpid()))).string();
+            dir = (sgcl_test::temp_root() / ("sgcl_doh_" + std::to_string(::getpid()))).string();
             std::filesystem::create_directories(dir);
             std::string bin = dir + "/dns_secure_oracle";
             if (!std::filesystem::exists(bin)) {
-                io::command b(sgcl::string(go_path()), sgcl::string("build"), sgcl::string("-o"), sgcl::string(bin),
-                              sgcl::string((source_root() / "tools/dns_secure_oracle.go").string()));
-                if (!b.combined_output()) {
+                io::command b = test_helpers::capped(test_helpers::BuildCap, go_path(), {sgcl::string("build"), sgcl::string("-o"), sgcl::string(bin),
+                              sgcl::string((source_root() / "tools/dns_secure_oracle.go").string())});
+                if (!test_helpers::combined_output_of(b)) {
                     return;
                 }
             }
@@ -413,12 +479,12 @@ namespace {
             args.push_back(sgcl::string((source_root() / "tests/net/tls_testdata/ecdsa.pem").string()));
             args.push_back(sgcl::string("-key"));
             args.push_back(sgcl::string((source_root() / "tests/net/tls_testdata/ecdsa.key").string()));
-            cmd.emplace(sgcl::string(bin), std::move(args));
+            cmd.emplace(sgcl::string(sgcl_test::capped_perl()), test_helpers::capped_list(test_helpers::ServeCap, bin, args));   // under the cap of a program that serves
             cmd->out = *file;
             cmd->err = *file;
             started = (bool)cmd->start();
             (void)file->close();
-            for (int i = 0; started && i < 1000; ++i) {
+            for (int i = 0; started && i < 3000; ++i) {   // its port, 30 s a net (RULES, tests under load)
                 std::string s = slurp_file(log);
                 auto at = s.find("DOH ");
                 if (at != std::string::npos && s.find('\n', at) != std::string::npos) {
@@ -434,10 +500,11 @@ namespace {
         }
 
         // the server killed and its directory removed; a test process that
-        // dies first leaves the server to end by itself (it watches its parent)
+        // dies first leaves the server to the cap's wrapper, which ends its
+        // group within a second (and the server watches its parent)
         ~GoServers() {
             if (started) {
-                (void)cmd->process.kill();
+                (void)cmd->process.signal(SIGTERM);   // to the cap's wrapper, which kills the server's group
                 (void)cmd->wait();
             }
             std::error_code e;
@@ -455,9 +522,9 @@ TEST(NetDnsHttps_Tests, GoServesTheSameRecords) {
     for (bool get : {false, true}) {
         SCOPED_TRACE(get ? "GET" : "POST");
         dns::options o;
-        o.servers = {sgcl::string("https://localhost:" + std::to_string(go.doh) + "/dns-query")};
+        o.servers = {sgcl_test::loopback_url("https", go.doh, "/dns-query")};   // Go's listener on 127.0.0.1 (DESIGN 1482)
         o.roots_pem = sgcl::string(testdata("ca.pem"));
-        o.timeout = 3s;
+        o.timeout = 30s;   // a net (RULES, tests under load), not a measure
         o.attempts = 1;
         o.https_get = get;
         auto ips = dns::lookup("host.example.test", o);

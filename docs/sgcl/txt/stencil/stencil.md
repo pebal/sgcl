@@ -36,8 +36,8 @@ explicit stencil(const string& source, const stencil_functions& functions);    /
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

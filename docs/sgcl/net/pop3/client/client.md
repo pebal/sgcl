@@ -7,8 +7,9 @@ client() noexcept = default;             // (1)
 client(const client& other) noexcept;    // (2), implicitly declared
 ```
 
-1. No session: a call on it is a contract violation; [connect](connect.md) makes one.
-2. The same session: the handle copied.
+1. No session: `!c` is `true`. `operator bool` and `==` work on it, and every other operation throws
+   `std::logic_error` at the call, an async form before its task is made; [connect](connect.md) makes a session.
+2. The same session: the handle copied, equal to `other`.
 
 ## Parameters
 
@@ -27,11 +28,11 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/imap.h"
-#include "sgcl/net/pop3.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/imap.h>
+#include <sgcl/net/pop3.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

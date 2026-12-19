@@ -3,9 +3,9 @@
 # sgcl::time::date::format
 
 ```cpp
-string format(const string& pattern) const noexcept;                      // (1)
+string format(string_view pattern) const noexcept;                        // (1)
 string format(const txt::locale& l, style date = style::medium) const;    // (2)
-string format(const txt::locale& l, const string& skeleton) const;        // (3)
+string format(const txt::locale& l, string_view skeleton) const;          // (3)
 ```
 
 The text of the date.
@@ -50,9 +50,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/time.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/time.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

@@ -33,9 +33,9 @@ threads; it is for a second owner, an object that outlives this one.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -44,7 +44,7 @@ int main() {
     crypto::aes_gcm copy = gcm.clone();
     vector<byte> nonce(12);
     string text = "the same key";
-    println("{}", gcm.seal(nonce, text) == copy.seal(nonce, text));
+    println("{}", gcm.seal(nonce, text.as_span()) == copy.seal(nonce, text.as_span()));
 
     crypto::aes_gcm taken = std::move(gcm);
     try {

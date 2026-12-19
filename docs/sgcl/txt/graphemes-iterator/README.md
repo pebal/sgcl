@@ -3,7 +3,7 @@
 # sgcl::txt::graphemes::iterator
 
 ```cpp
-#include "sgcl/txt/segment.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/segment.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     class graphemes {
@@ -13,7 +13,7 @@ namespace sgcl::txt {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `txt::graphemes::iterator` is the forward iterator of [graphemes](../graphemes/README.md): its `*` is a grapheme cluster, a
 slice of the text, found when the iterator reaches it, and it knows the byte position of that element and its size in
@@ -24,7 +24,7 @@ report.
 
 - An iterator holds a slice of the text and a position in it, not the range: it is valid while the text's object
   lives, which the range, the string and every slice of it keep.
-- `*` returns the element by value, `slice<const char>`: there is no element in memory to refer to.
+- `*` returns the element by value, `string_slice`: there is no element in memory to refer to.
 - Two iterators are equal when they are at the same byte position.
 
 ## Member types
@@ -32,9 +32,9 @@ report.
 | Type | Definition |
 |---|---|
 | `iterator_category` | `std::forward_iterator_tag` |
-| `value_type` | `slice<const char>` |
+| `value_type` | `string_slice` |
 | `difference_type` | `ptrdiff_t` |
-| `reference` | `slice<const char>` |
+| `reference` | `string_slice` |
 | `pointer` | `void` |
 
 ## Member functions
@@ -42,7 +42,7 @@ report.
 | Function | Description |
 |---|---|
 | `(constructor)` | the default iterator, at no text; an iterator of a text is made by [begin](../graphemes/begin.md) and [end](../graphemes/end.md) |
-| `operator*` | the element at the position, `slice<const char>` |
+| `operator*` | the element at the position, `string_slice` |
 | `operator++` | moves past the element, to the next one |
 | `operator==` | checks whether two iterators are at the same byte position |
 
@@ -56,8 +56,8 @@ report.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

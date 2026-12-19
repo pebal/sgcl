@@ -13,7 +13,8 @@
 // under the key's own JWK.
 // Built with libFuzzer (tests/fuzz/run.sh tests/net/acme/fuzz/acme_jws_fuzz.cpp)
 // or replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/net/acme/detail/jws_verify.h"
+#include <sgcl/net/acme/key.h>
+#include <src/net/acme/detail/jws_verify.h>
 
 #include <cstdint>
 #include <string_view>
@@ -35,11 +36,11 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     auto p = d::parse_jws(string(input));
     if (p) {
         string signing = p->signing_input();
-        auto sig_input = slice<const byte>(reinterpret_cast<const byte*>(signing.data()), signing.size());
+        auto sig_input = span<const byte>(reinterpret_cast<const byte*>(signing.data()), signing.size());
         if (!p->jwk.is_null()) {
             if (auto k = d::jwk_key(p->jwk)) {
                 check(!k->canonical.empty() && k->thumbprint.size() == 43);
-                (void)d::jws_verify(*k, p->alg.view(), sig_input, p->signature.as_slice());
+                (void)d::jws_verify(*k, p->alg.as_string_view(), sig_input, p->signature.as_slice());
             }
         }
     }
@@ -54,10 +55,10 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     check(back->payload == payload && back->nonce == "nonce");
     // the URL as JSON carries it: itself when it is UTF-8, U+FFFD in place of what is not
     auto as_json = encoding::json::parse(encoding::json(payload).to_string());
-    check(as_json && back->url == as_json->as_string(string()));
+    check(as_json && back->url == as_json->as_string());
     string signing = back->signing_input();
     auto mine = d::jwk_key(*encoding::json::parse(key.jwk()));
     check(mine.has_value());
-    check(d::jws_verify(*mine, back->alg.view(), slice<const byte>(reinterpret_cast<const byte*>(signing.data()), signing.size()), back->signature.as_slice()));
+    check(d::jws_verify(*mine, back->alg.as_string_view(), span<const byte>(reinterpret_cast<const byte*>(signing.data()), signing.size()), back->signature.as_slice()));
     return 0;
 }

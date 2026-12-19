@@ -15,8 +15,8 @@ Compares two deques by their elements, as `std::deque` compares them.
    one, else a `std::weak_ordering` built from `<`. Takes part only when `T` is
    [req::comparable](../req/comparable.md).
 
-`!=`, `<`, `<=`, `>` and `>=` follow from them. The operators come from [mixin::equatable](../mixin/equatable/README.md)
-and [mixin::comparable](../mixin/comparable/README.md), found through the deque's type.
+`!=`, `<`, `<=`, `>` and `>=` follow from them. The operators come from [mixin::comparable](../mixin/comparable/README.md), templates of the deque's own type found
+through it; a class derived from `deque` compares through neither.
 
 ## Parameters
 
@@ -28,7 +28,9 @@ and [mixin::comparable](../mixin/comparable/README.md), found through the deque'
 
 - (1) `true` when the deques are equal, `false` otherwise.
 - (2) The ordering of the first pair of elements that differ, or of the sizes when one deque is a prefix of the
-  other.
+  other, in the element's category: `std::strong_ordering` for `int` and for `char` (two `char`s compared as
+  `unsigned char` on every platform), `std::partial_ordering` for `double`, `std::weak_ordering` for a `T` with `<`
+  alone ([the table](../mixin/comparable/README.md#rules)).
 
 ## Complexity
 
@@ -48,8 +50,8 @@ this one's.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -77,6 +79,6 @@ true false
 
 ## See also
 
-- [mixin::equatable](../mixin/equatable/README.md), [mixin::comparable](../mixin/comparable/README.md): the operators of every
+- [mixin::comparable](../mixin/comparable/README.md): the operators of every
   container of the library
 - [sgcl::deque\<T\>](README.md)

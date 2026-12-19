@@ -4,14 +4,20 @@
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
 // What the parsers of encoding leave on the managed heap (the audit of
-// 2026-09-26): numbers that nothing but their owner reads are plain memory,
-// and the stacks a JSON parse gathers its values on, which have to be
-// managed, are the thread's and not made again for every parse. The memory
-// tests failed on the headers before the change: the numbers in the
-// comments are what a call took then and takes now (benchmarks/heap).
-#include "tests/managed_pages.h"
-#include "sgcl/encoding/encoding.h"
+// 2026-09-26): numbers that nothing but their owner reads are plain memory
+// (a csv row's places), but for what a kept object holds for as long as it
+// lives, which is managed with it so that the collector's trigger counts it
+// (a large json object's index, DESIGN 919); and the stacks a JSON parse
+// gathers its values on, which have to be managed, are the thread's and not
+// made again for every parse. The memory tests failed on the headers before
+// the change: the numbers in the comments are what a call took then and
+// takes now (benchmarks/heap).
+#include <tests/managed_pages.h>
+#include <tests/common/type_name.h>
+#include <tests/encoding/document_values.h>
+#include <sgcl/encoding/encoding.h>
 
+#include <cstring>
 #include <string>
 #include <thread>
 
@@ -23,11 +29,19 @@ namespace {
         return string(s.data(), s.size());
     }
 
-    // The strings long enough to have a buffer of their own
+    // The live strings longer than a key the parser's table keeps between
+    // parses (KeyCacheMax, 32 bytes: by design, at most KeyTable short
+    // strings a thread): the string classes' slots of 64 bytes and more
+    // (StringSlot<N>) and the buffers of the longer ones (StringByte[]); by
+    // the types' names (tests/common/type_name.h: in the shared build the
+    // strings the library makes carry its typeinfo). It counted the buffers
+    // alone, by typeid's ==: the 300-byte strings below are slots, and the
+    // count was 0 in every build
     size_t live_long_strings() {
         size_t n = 0;
         for (auto& s : collector::get_type_statistics()) {
-            if (s.buffers && s.type && *s.type == typeid(sgcl::detail::StringByte[])) {
+            const bool slot = !s.buffers && s.type && std::strstr(s.type->name(), "StringSlot") && s.object_size >= 64;
+            if (slot || (s.buffers && is_type(s.type, typeid(sgcl::detail::StringByte[])))) {
                 n += s.live_objects;
             }
         }
@@ -61,7 +75,7 @@ namespace {
 // row one managed object, its text, where it was two
 TEST(EncodingHeap_Tests, ARowIsItsTextAlone) {
     string text = of("a,b,c\n1,\"two, quoted\",3\nx,y,z\n");
-    heap_count::settle();
+    settle_heap();
     size_t before = heap_count::live_buffers_of<uint32_t>();
     vector<csv::row> rows;
     for (int i = 0; i < 10; ++i) {
@@ -76,37 +90,46 @@ TEST(EncodingHeap_Tests, ARowIsItsTextAlone) {
     csv::row copy = rows[4];
     auto place = rows[4].position(2);
     rows.clear();
-    heap_count::settle();
+    settle_heap();
     ASSERT_EQ(copy.size(), 3u);
-    EXPECT_EQ(copy[1].view(), "two, quoted");
+    EXPECT_EQ(copy[1].as_string_view(), "two, quoted");
     EXPECT_EQ(copy.line(), 2u);
     EXPECT_EQ(copy.position(2), place);
     EXPECT_EQ(place.first, 2u);
 }
 
-// The index of an object past sixteen members is numbers too: one managed
-// buffer fewer for every large object, and the lookups the same
-TEST(EncodingHeap_Tests, ALargeObjectsIndexIsPlainMemory) {
+// The index of an object past sixteen members is numbers: one managed
+// buffer of uint32_t a large object, held by it beside its members (DESIGN
+// 919: plain memory before, which the collector's trigger did not count),
+// and gone with the object's collection; the lookups the same
+TEST(EncodingHeap_Tests, ALargeObjectsIndexIsOneManagedBufferOfItsOwn) {
     string text = large_object(40);
-    heap_count::settle();
+    settle_heap();
     size_t before = heap_count::live_buffers_of<uint32_t>();
-    vector<json> kept;
-    for (int i = 0; i < 10; ++i) {
-        kept.push_back(*json::parse(text));
-    }
-    EXPECT_EQ(heap_count::live_buffers_of<uint32_t>(), before);
-    for (auto& j : kept) {
-        ASSERT_EQ(j.size(), 40u);
-        for (int k = 0; k < 40; ++k) {
-            EXPECT_EQ(j[of("key" + std::to_string(k))].as_int(), k);
+    json copy;
+    // the parses and the lookups in a frame of their own (tests/types.h):
+    // no dead word of this frame names a dropped object at the count below
+    off_frame([&] {
+        vector<json> kept;
+        for (int i = 0; i < 10; ++i) {
+            kept.push_back(*json::parse(text));
         }
-        EXPECT_TRUE(j[of("key40")].is_null());
-    }
-    // built by hand, and copied, it is the same
-    json copy = kept[3];
-    kept.clear();
-    heap_count::settle();
-    EXPECT_EQ(copy[of("key39")].as_int(), 39);
+        EXPECT_EQ(heap_count::live_buffers_of<uint32_t>(), before + 10);
+        for (auto& j : kept) {
+            ASSERT_EQ(j.size(), 40u);
+            for (int k = 0; k < 40; ++k) {
+                EXPECT_EQ(exact_int(j[of("key" + std::to_string(k))]), k);
+            }
+            EXPECT_TRUE(j[of("key40")].is_null());
+        }
+        // copied, it is the same object: its index is the one kept; the
+        // other nine go with their objects
+        copy = kept[3];
+        kept.clear();
+    });
+    settle_heap();
+    EXPECT_EQ(heap_count::live_buffers_of<uint32_t>(), before + 1);
+    EXPECT_EQ(exact_int(copy[of("key39")]), 39);
 }
 
 // The stacks of a parse are the thread's: ten kilobytes of numbers made
@@ -132,7 +155,7 @@ TEST(EncodingHeap_Tests, AFailedParseLeavesNothingOnTheStacks) {
     std::string long_a(300, 'a');
     std::string long_b(300, 'b');
     string text = of("[\"" + long_a + "\", {\"k\": \"" + long_b + "\", \"n\": [1, 2, \"" + long_a + "\"");
-    heap_count::settle();
+    settle_heap();
     size_t before = live_long_strings();
     off_frame([&] {
         for (int i = 0; i < 3; ++i) {
@@ -141,13 +164,25 @@ TEST(EncodingHeap_Tests, AFailedParseLeavesNothingOnTheStacks) {
             EXPECT_EQ(r.error().code(), sgcl::encoding::errc::unexpected_end);
         }
     });
-    heap_count::settle();
+    settle_heap();
     EXPECT_EQ(live_long_strings(), before);
+    {
+        // and the count sees the strings a parse makes (the library's): the
+        // document whole, held, adds its three strings of 300 bytes, or the
+        // check above proves nothing
+        string whole = of("[\"" + long_a + "\", {\"k\": \"" + long_b + "\", \"n\": [1, 2, \"" + long_a + "\"]}]");
+        settle_heap();
+        size_t with_text = live_long_strings();
+        auto done = json::parse(whole);
+        ASSERT_TRUE(done.has_value());
+        settle_heap();
+        EXPECT_GE(live_long_strings(), with_text + 3) << "the count misses the strings the library makes";
+    }
     // and the next parse on the thread starts from empty stacks
     auto good = json::parse(of("[[1, 2], {\"a\": [3]}, 4]"));
     ASSERT_TRUE(good.has_value());
     EXPECT_EQ(good->size(), 3u);
-    EXPECT_EQ((*good)[1][of("a")][0].as_int(), 3);
+    EXPECT_EQ(exact_int((*good)[1][of("a")][0]), 3);
 }
 
 // A parse while the thread's stacks are lent out (a parse inside a parse)
@@ -158,10 +193,10 @@ TEST(EncodingHeap_Tests, AParseWhileTheStacksAreOutHasItsOwn) {
         (*outer).values.push_back(json(int64_t(7)));
         auto inner = json::parse(of("[1, [2, 3], {\"x\": 4}]"));
         ASSERT_TRUE(inner.has_value());
-        EXPECT_EQ((*inner)[1][1].as_int(), 3);
-        EXPECT_EQ((*inner)[2][of("x")].as_int(), 4);
+        EXPECT_EQ(exact_int((*inner)[1][1]), 3);
+        EXPECT_EQ(exact_int((*inner)[2][of("x")]), 4);
         ASSERT_EQ((*outer).values.size(), 1u);
-        EXPECT_EQ((*outer).values[0].as_int(), 7);
+        EXPECT_EQ(exact_int((*outer).values[0]), 7);
     }
     string text = numbers(2000);
     size_t n = json::parse(text)->size();
@@ -171,11 +206,11 @@ TEST(EncodingHeap_Tests, AParseWhileTheStacksAreOutHasItsOwn) {
         threads.emplace_back([&] {
             for (int i = 0; i < 300; ++i) {
                 auto r = json::parse(text);
-                if (!r || r->size() != n || (*r)[n - 1].as_int() != int64_t(7 * (n - 1))) {
+                if (!r || r->size() != n || exact_int((*r)[n - 1]) != int64_t(7 * (n - 1))) {
                     ++wrong;
                 }
                 auto o = json::parse(large_object(20));
-                if (!o || (*o)[of("key19")].as_int() != 19) {
+                if (!o || exact_int((*o)[of("key19")]) != 19) {
                     ++wrong;
                 }
             }
@@ -228,7 +263,7 @@ TEST(EncodingHeap_Tests, OnlyShortKeysAreKeptBetweenParses) {
     ASSERT_TRUE(first && second);
     auto key_object = [](const json& j, std::string_view k) -> const void* {
         for (auto& m : j.members()) {
-            if (m.key.view() == k) {
+            if (m.key.as_string_view() == k) {
                 return m.key.object();
             }
         }
@@ -241,7 +276,7 @@ TEST(EncodingHeap_Tests, OnlyShortKeysAreKeptBetweenParses) {
     // keys of one length are still their own keys
     auto both = json::parse(of("{\"ab\": 1, \"ba\": 2, \"ab2\": 3}"));
     ASSERT_TRUE(both);
-    EXPECT_EQ((*both)[of("ab")].as_int(), 1);
-    EXPECT_EQ((*both)[of("ba")].as_int(), 2);
-    EXPECT_EQ((*both)[of("ab2")].as_int(), 3);
+    EXPECT_EQ(exact_int((*both)[of("ab")]), 1);
+    EXPECT_EQ(exact_int((*both)[of("ba")]), 2);
+    EXPECT_EQ(exact_int((*both)[of("ab2")]), 3);
 }

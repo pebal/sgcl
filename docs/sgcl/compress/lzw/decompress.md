@@ -3,10 +3,8 @@
 # sgcl::compress::lzw::decompress
 
 ```cpp
-static expected<vector<byte>, error> decompress(const slice<const byte>& data, order o,    // (1)
-                                                int literal_width);
-static expected<vector<byte>, error> decompress(const slice<const byte>& data, order o,    // (2)
-                                                int literal_width,
+static expected<vector<byte>, error> decompress(span<const byte> data, order o, int literal_width);    // (1)
+static expected<vector<byte>, error> decompress(span<const byte> data, order o, int literal_width,     // (2)
                                                 const limits& l);
 ```
 
@@ -42,8 +40,8 @@ Linear in the size of the output.
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

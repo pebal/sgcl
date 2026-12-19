@@ -6,7 +6,7 @@
 attrs as_group() const;
 ```
 
-Returns the attributes of a value of kind `group`, in order, as a range of [attr](../attr/README.md), [attrs](../attrs/README.md): a [group](../group/README.md)'s pairs, what a logger's group holds, or the fields of a type described by them, copied first into memory of the range's own, which it keeps. A value of another kind is a mistake of the program: a `logic_error`, where Go panics.
+Returns the attributes of a value of kind `group`, in order, as a range of [attr](../attr/README.md), [attrs](../attrs/README.md): a [group](../group/README.md)'s pairs, what a logger's group holds, or the fields of a type described by them, copied first into memory of the range's own, which it keeps — in a record a logging call hands out, with the logger's [options](../options.md)`::redact` looking into the containers and documents of the fields as they are copied, so the copy holds `[REDACTED]` where a key on the list was. A value of another kind is a mistake of the program: a `logic_error`, where Go panics.
 
 ## Parameters
 
@@ -27,9 +27,9 @@ Constant for a group; linear in the size of a described type, which is copied.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
-#include "sgcl/slog.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
+#include <sgcl/slog.h>
 
 using namespace sgcl;
 
@@ -37,7 +37,7 @@ struct request {
     int id = 0;
     string path;
 
-    void describe(encoding::field_list& f) {
+    void describe(field_list& f) {
         f.add("id", id);
         f.add("path", path);
     }

@@ -32,15 +32,15 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     encoding::cbor uri = encoding::cbor::tagged(32, "http://www.example.com");
     println("{} {}", uri.to_string(), uri.tag());
-    println(*uri.content().as_string());
+    println(uri.content().as_string());
 }
 ```
 

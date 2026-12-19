@@ -3,11 +3,11 @@
 # sgcl::txt::folded_text::text
 
 ```cpp
-const slice<const char>& text() const noexcept;
+const string_slice& text() const noexcept;
 ```
 
-Returns the text the object was built from, as it was given: the positions [find](find.md) answers with are bytes
-of it. A C text is the copy the object holds.
+Returns the text the object was built from, as it was given: the positions [find](find.md) answers with are bytes of it.
+It is the slice the object was given, held with its object.
 
 ## Parameters
 
@@ -28,13 +28,13 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 
 int main() {
-    txt::folded_text ft("Ein Gruß aus München");
+    txt::folded_text ft(string("Ein Gruß aus München"));
     auto o = ft.find("GRUSS");
     println("{}", ft.text().subslice(o->pos, o->size));
 }

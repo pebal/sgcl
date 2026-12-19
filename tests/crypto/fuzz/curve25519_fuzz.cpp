@@ -25,8 +25,8 @@
 //       -I<repo> -I/opt/homebrew/opt/openssl@3/include tests/fuzz/driver.cpp \
 //       tests/crypto/fuzz/curve25519_fuzz.cpp /opt/homebrew/opt/openssl@3/lib/libcrypto.dylib -o curve25519_fuzz
 //   ASAN_OPTIONS=abort_on_error=1 ./curve25519_fuzz <seconds> <seed files...>
-#include "sgcl/crypto/ed25519.h"
-#include "sgcl/crypto/x25519.h"
+#include <sgcl/crypto/ed25519.h>
+#include <sgcl/crypto/x25519.h>
 
 #include <openssl/evp.h>
 
@@ -38,8 +38,8 @@
 namespace {
     using namespace sgcl;
 
-    slice<const byte> view(const uint8_t* p, size_t n) {
-        return slice<const byte>(reinterpret_cast<const byte*>(p), n);
+    span<const byte> view(const uint8_t* p, size_t n) {
+        return span<const byte>(reinterpret_cast<const byte*>(p), n);
     }
 
     void check(bool ok, const char* what) {
@@ -91,11 +91,11 @@ namespace {
             auto back = priv->to_pkcs8_der();
             // the key read is the one written back; the version, a public
             // key [1] and attributes [0] of the input are not kept
-            check(back.size() == 48 && std::memcmp(back.as_slice().data() + 16, p + 16, 32) == 0, "a PKCS #8 read is not its key");
+            check(back.size() == 48 && std::memcmp(back.as_span().data() + 16, p + 16, 32) == 0, "a PKCS #8 read is not its key");
             if (n == 48) {
                 std::vector<uint8_t> same(p, p + n);
                 same[4] = 0;
-                check(std::memcmp(back.as_slice().data(), same.data(), 48) == 0, "a PKCS #8 read does not write itself back");
+                check(std::memcmp(back.as_span().data(), same.data(), 48) == 0, "a PKCS #8 read does not write itself back");
             }
         }
         auto pub = Public::from_pkix_der(view(p, n));

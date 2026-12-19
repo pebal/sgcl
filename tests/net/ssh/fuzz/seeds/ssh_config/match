@@ -1,0 +1,11 @@
+short x
+Host short
+  HostName long.example.com
+Match originalhost short
+  User orig
+Match host long.*,!x user orig localuser me
+  Port 1001
+Match all
+  ProxyJump none
+Match canonical final exec "true"
+  Compression yes

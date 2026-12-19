@@ -3,7 +3,7 @@
 # sgcl::io::parse_flags
 
 ```cpp
-#include "sgcl/io/flags.h"   // or "sgcl/io.h"
+#include <sgcl/io/flags.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
     void parse_flags(int argc, char** argv, std::initializer_list<flag> list, const string& description = {});
@@ -40,7 +40,7 @@ against the ones before it).
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

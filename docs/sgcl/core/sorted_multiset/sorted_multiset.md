@@ -12,6 +12,8 @@ sorted_multiset(std::initializer_list<value_type> ilist,                        
                 const key_compare& comp = key_compare());
 sorted_multiset(const sorted_multiset& other) = default;                                  // (5)
 sorted_multiset(sorted_multiset&& other) = default;                                       // (6)
+template<std::ranges::input_range R>
+sorted_multiset(from_range_t, R&& r, const key_compare& comp = key_compare());            // (7)
 ```
 
 Constructs a multiset from one of the sources below.
@@ -27,6 +29,10 @@ Constructs a multiset from one of the sources below.
 5. A copy of `other`, with its comparison, its elements in the same order. The tree is copied shape for shape: a
    node per element with its colour and its links, no comparison and no rebalancing.
 6. Takes the tree of `other` over, with its comparison; `other` is left empty. No element is touched.
+7. The elements of the range `r`, as (3); the end of `r` may be a sentinel of another type than its iterator. Its one
+   spelling is C++23's, `sorted_multiset(from_range, r, ...)`: a range given without the tag does not compile. Takes
+   part when a `value_type` is made of the elements of `r`; a sorted_multiset is a range like another here, its
+   elements copied. `r | ranges::to<sorted_multiset>()` builds a sorted_multiset by it.
 
 ## Parameters
 
@@ -34,6 +40,7 @@ Constructs a multiset from one of the sources below.
 |---|---|
 | `comp` | the comparison of the keys |
 | `first`, `last` | the range the elements are copied from |
+| `r` | the range the elements are made from |
 | `ilist` | the list the elements are copied from |
 | `other` | the multiset to copy or to move from |
 
@@ -43,6 +50,7 @@ Constructs a multiset from one of the sources below.
 - (3–4) *N* log *N* in the number of elements *N*; linear when the elements come sorted.
 - (5) Linear in the size of `other`.
 - (6) Constant.
+- (7) As (3), over the elements of `r`.
 
 ## Exceptions
 
@@ -59,8 +67,8 @@ is constructed.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <functional>
 #include <string_view>
 

@@ -3,7 +3,7 @@
 # sgcl::io::pty::size
 
 ```cpp
-expected<terminal_size, error> size() const noexcept;
+expected<terminal_size, error> size() const;
 ```
 
 The size of the terminal (`TIOCGWINSZ` on the master): the one [open_pty](../open_pty.md) or [resize](resize.md)
@@ -24,12 +24,12 @@ Constant: one system call.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -6,7 +6,8 @@
 key_type type() const noexcept;
 ```
 
-The kind of the key, its `kty`.
+The kind of the key, its `kty`: a public fact kept in the key's state when the key was made, so it is read with no use
+of the key, and the same after its [close](close.md).
 
 ## Parameters
 
@@ -27,8 +28,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

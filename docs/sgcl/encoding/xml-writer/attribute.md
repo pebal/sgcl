@@ -3,7 +3,7 @@
 # sgcl::encoding::xml::writer::attribute
 
 ```cpp
-writer& attribute(const string& name, const string& value) noexcept;
+const writer& attribute(string_view name, string_view value) const;
 ```
 
 Writes an attribute into the start tag just written, its value in `"` and escaped: `&lt;`, `&amp;`, `&gt;`,
@@ -32,13 +32,13 @@ average past that.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

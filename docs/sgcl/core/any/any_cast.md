@@ -3,7 +3,7 @@
 # sgcl::any_cast
 
 ```cpp
-#include "sgcl/core/any.h"   // or "sgcl/core.h"
+#include <sgcl/core/any.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     template<class T, class U = std::remove_cvref_t<T>>
@@ -20,7 +20,8 @@ namespace sgcl {
 }
 ```
 
-The value of an `any` as the type it holds, compared by `typeid` as `std::any_cast` compares it.
+The value of an `any` as the type it holds, compared by `typeid` as `std::any_cast` compares it, and in a program
+linked with the shared library by the names of the types too (Notes).
 
 - (1–3) `U` is `T` without its reference and `const`: when `a` holds a `U`, the value as a `T` — a copy for a `T`
   that is not a reference, a reference into the `any` (or into its node) for `U&` or `const U&`, the value moved
@@ -40,8 +41,10 @@ The value of an `any` as the type it holds, compared by `typeid` as `std::any_ca
 
 ## Complexity
 
-Constant: one comparison of `std::type_info`, and the copy or the move of the value for a `T` that is not a
-reference.
+Constant: a comparison of the types, and the copy or the move of the value for a `T` that is not a reference.
+
+In a program linked with the shared library, a type that does not match calls into the library and compares the names,
+linear in their length: about 4 ns where the static build takes under 1 ns.
 
 ## Exceptions
 
@@ -55,11 +58,23 @@ an assignment, an `emplace` or a `reset` destroys it, as `std::any` destroys its
 
 `bad_any_cast` is `std::bad_any_cast`: `catch (const std::bad_any_cast&)` catches it.
 
+In a program linked with the shared library, the library and the program each have a `std::type_info` of a type of the
+library, and an `any` records the one of the code that put the value in: `type() == typeid(T)` written in the program
+may be `false` for a value the library put in as a `T`. `any_cast` then compares the names of the types and answers as
+in the static build, except for a name the comparison takes for one of internal linkage without being one (an
+identifier ending in `L` before the length of the next, an enumerator as a template's argument): such a type keeps the
+answer by address. A type of internal linkage (in an anonymous namespace, a class local to a `static` function, a
+lambda outside an inline function, a GCC type local to its file) is never taken for another by its name: it is
+compared as `==` compares it.
+In a shared library built with a libc++ that does not define `_LIBCPP_TYPEINFO_COMPARISON_IMPLEMENTATION` (older
+ones), the library compares no names of its own: `any_cast` answers as `==` does, and may refuse a value the
+library put in as a `T`.
+
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

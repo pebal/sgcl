@@ -3,7 +3,7 @@
 # sgcl::txt::formatter\<T\>
 
 ```cpp
-#include "sgcl/txt/format.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/format.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     template<class T, class = void>
@@ -64,7 +64,7 @@ The members of a specialization:
 | `char32_t` | `format.h` | `c`, `?` and the integer forms; written as UTF-8 |
 | the floating-point types | `format.h` | `f` `F` `e` `E` `g` `G` `a` `A` and a precision |
 | a type that converts to `std::string_view` (`const char*`, `std::string`, `std::string_view`) | `format.h` | `s`, `?` and a precision |
-| [string](../../core/string/README.md), `slice<const char>` | `format.h` | `s`, `?` and a precision |
+| [string](../../core/string/README.md), `string_slice` | `format.h` | `s`, `?` and a precision |
 | [duration](../../core/duration/README.md) | `format.h` | `s` |
 | a pointer that is not text | `format.h` | `p` |
 | an enumeration with no `format_value` beside it | `format.h` | the integer forms but `c` |
@@ -79,8 +79,8 @@ The members of a specialization:
 A formatter of one's own, which says what the names of an enumeration take:
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

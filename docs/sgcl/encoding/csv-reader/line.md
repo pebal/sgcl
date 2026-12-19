@@ -3,7 +3,7 @@
 # sgcl::encoding::csv::reader::line
 
 ```cpp
-uint32_t line() const noexcept;
+uint32_t line() const;
 ```
 
 The line the reader has reached, from 1: where the next record starts, unless empty lines or comments come before
@@ -23,13 +23,13 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

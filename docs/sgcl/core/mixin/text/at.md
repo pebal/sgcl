@@ -1,13 +1,15 @@
 [sgcl](../../../README.md) › [core](../../README.md) › [mixin](../README.md) › [text](README.md)
 
-# sgcl::mixin::text\<Derived, CharT, Traits\>::at
+# sgcl::mixin::text\<D, CharT, Traits\>::at
 
 ```cpp
 const CharT& at(size_type i) const;
 ```
 
 Returns a reference to the character at `i`, with bounds checking: an `i` outside the text throws. The characters
-are read-only: a string never changes, and a text slice reads them through the mixin as `const`.
+are read-only: a string never changes, and a text slice reads them through the provider as `const`. Exists only
+over stable characters — a class with `as_string_view()`, or with an `as_slice()` of its own — since the reference
+must outlive the call: a text built on each call (`as_string()` alone) has no `at()`.
 
 ## Parameters
 
@@ -35,8 +37,8 @@ In a UTF-8 text the character at a position is a byte, part of a code point that
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -62,4 +64,4 @@ out of range: sgcl::text::at
 ## See also
 
 - [decode](decode.md): the code point at a byte position
-- [sgcl::mixin::text\<Derived, CharT, Traits\>](README.md)
+- [sgcl::mixin::text\<D, CharT, Traits\>](README.md)

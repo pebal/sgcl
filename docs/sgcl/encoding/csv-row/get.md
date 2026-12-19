@@ -3,12 +3,16 @@
 # sgcl::encoding::csv::row::get
 
 ```cpp
-string get(const string& column, const string& fallback) const noexcept;
+string get(string_view column, const string& fallback) const noexcept;          // (1)
+string get(std::same_as<std::nullptr_t> auto, const string&) const = delete;    // (2)
 ```
 
 The field of the header's column named `column` as a [string](../../core/string/README.md) of its own, or `fallback` when
 there is none: the reader read no header, the header has no such column, or the row is shorter than the header.
 `row.get("city", "?")` is the one-line form of `row["city"]` with a default.
+
+2. Deleted: `nullptr` does not compile, which would otherwise reach the key's view: the keys are text, and a null
+   pointer is none.
 
 ## Parameters
 
@@ -32,8 +36,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

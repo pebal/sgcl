@@ -3,13 +3,14 @@
 # sgcl::compress::lzw::writer::close, async_close
 
 ```cpp
-expected<void, io::error> close();                                // (1)
-async::task<expected<void, io::error>> async_close() noexcept;    // (2)
+expected<void, io::error> close() const;                       // (1)
+async::task<expected<void, io::error>> async_close() const;    // (2)
 ```
 
 Ends the stream: writes the last code and the end code to `out`, and leaves `out` open, as Go's does; the program
 closes `out` itself. A writer closed is [is_closed](is_closed.md), and a write after it is `io::errc::closed`. A
-second close after a close that succeeded does nothing and succeeds. After an error kept, the close gives it and
+second close after a close that succeeded does nothing and succeeds. The writer lets go of its encoder and its buffers
+here, as at its first error; a [reset](reset.md) gives it a new stream. After an error kept, the close gives it and
 writes nothing.
 
 1. Blocks the calling thread for the write of `out`.
@@ -29,14 +30,16 @@ Constant.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the writer is an empty handle (default-constructed), at the call: (2) before its task
+  is made.
 - (1) What the `write` of `out` throws; the errors of the stream are returned.
-- (2) None: the task carries what it throws.
+- (2) Nothing else: the task carries what it throws.
 
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -12,11 +12,16 @@
 // for one name making one order; the host policy, a hello without SNI, the
 // terms of service, a failure's backoff, close(); every kind of
 // certificate key.
-#include "acme_test.h"
+#include <tests/expected_access.h>
+#include <tests/net/acme/acme_test.h>
+#include <tests/common/temp_dir.h>
 
 #include <atomic>
+#include <fstream>
+#include <sstream>
 #include <sys/stat.h>
 #include <thread>
+#include <unistd.h>
 
 using namespace sgcl;
 using namespace acme_test;
@@ -35,7 +40,15 @@ namespace {
         }
 
         void start(const net::acme::manager& m) {
-            tls = *net::tls::detail::make_listener(*tcp, m.tls_config());
+            start(m, [](net::tls::config&) {});
+        }
+
+        // The same, the manager's config changed first by `adjust`
+        template<class F>
+        void start(const net::acme::manager& m, F adjust) {
+            net::tls::config c = m.tls_config();
+            adjust(c);
+            tls = *net::tls::detail::make_listener(*tcp, c);
             serving = async::spawn([](net::listener l) -> async::task<> {
                 for (;;) {
                     auto c = co_await l.async_accept();
@@ -87,15 +100,38 @@ namespace {
 
     // A directory of the test's own, removed at its end
     struct TempDir {
-        string path = io::make_temp_dir().value();
+        string path = io::make_temp_dir(sgcl_test::temp_root_str()).value();
 
         ~TempDir() {
             (void)io::remove_all(path);
         }
     };
 
+    // A file of the cache written as the manager writes one (the key's PEM,
+    // the chain after it): a self-signed certificate of the name valid from
+    // not_before to not_after, seconds since 1970, so a test needs no wait
+    // for a certificate's age
+    crypto::x509::certificate cached_certificate(const string& dir, const std::string& name, int64_t not_before, int64_t not_after) {
+        auto key = crypto::p256::private_key::generate();
+        crypto::x509::certificate_template t;
+        t.common_name = string(name);
+        t.dns_names.push_back(string(name));
+        t.not_before = time::datetime::from_unix(not_before, time::zone::utc());
+        t.not_after = time::datetime::from_unix(not_after, time::zone::utc());
+        auto cert = value_of(crypto::x509::create_certificate(t, key));
+        EXPECT_TRUE(io::mkdir_all(dir, io::permissions(0700)));
+        auto pem = key.to_pem();
+        auto k = pem.as_span();
+        std::string file(reinterpret_cast<const char*>(k.data()), k.size());
+        file += text(encoding::pem(string("CERTIFICATE"), vector<byte>(cert.raw().begin(), cert.raw().end())).to_string());
+        EXPECT_TRUE(io::write_file(io::path::join(dir, string(name)), string(file), io::permissions(0600)));
+        return cert;
+    }
+
+    // The condition polled until it holds; the limit a net (RULES,
+    // tests under load), not a measure
     template<class F>
-    bool eventually(F f, std::chrono::milliseconds limit = std::chrono::milliseconds(15000)) {
+    bool eventually(F f, std::chrono::milliseconds limit = std::chrono::milliseconds(30000)) {
         auto end = std::chrono::steady_clock::now() + limit;
         while (std::chrono::steady_clock::now() < end) {
             if (f()) {
@@ -266,7 +302,7 @@ TEST(AcmeManager, TheCacheIsReadOnTheNextStart) {
     ASSERT_TRUE(c.has_value());
     auto key = crypto::read_secret(io::path::join(mo.cache, "acme_account+key"));
     ASSERT_TRUE(key.has_value());
-    EXPECT_TRUE(c->key() == net::acme::account_key::from_pem(*key).value());
+    EXPECT_TRUE(c->key() == net::acme::account_key::from_pem(sgcl::span<const sgcl::byte>(*key)).value());
     again.close();
 }
 
@@ -297,6 +333,50 @@ TEST(AcmeManager, RenewalByTheCasWindow) {
     m.close();
 }
 
+// DESIGN 1145: an identity the manager gave the program (certificate()) is
+// the program's. The manager closes an identity it replaces once no
+// handshake uses it, but never one it handed out: after the renewal that
+// replaced it in the manager, the given identity still signs a handshake of
+// a server of the program's own
+TEST(AcmeManager, AnIdentityGivenOutStillSignsAfterARenewal) {
+    net::acme::test_server::options so;
+    so.skip_validation = true;
+    net::acme::test_server ca(so);
+    auto now = time::now();
+    ca.set_renewal_window(now - std::chrono::hours(2), now - std::chrono::hours(1));   // every certificate due now
+    net::acme::manager m({"example.test"}, manager_options(ca));
+    auto given = m.certificate("example.test");
+    ASSERT_TRUE(given.has_value()) << text(given.error().message());
+    // renewed in the background: the manager serves another identity
+    ASSERT_TRUE(eventually([&] {
+        auto served = m.certificate("example.test");
+        return served && !(served->certificates()[0] == given->certificates()[0]);
+    }));
+    auto tcp = *net::tcp::listen("127.0.0.1:0");
+    net::tls::config sc;
+    sc.identities = {*given};
+    auto l = *net::tls::detail::make_listener(tcp, sc);
+    auto serving = async::spawn([](net::listener l) -> async::task<> {
+        auto c = co_await l.async_accept();
+        if (c) {
+            (void)co_await c->async_write("ok\n");
+            (void)co_await c->async_close();
+        }
+    }(l));
+    net::tls::config cc;
+    cc.server_name = string("example.test");
+    cc.roots = ca.roots();
+    auto conn = net::tls::connect(string("127.0.0.1:" + std::to_string(tcp.local_endpoint().port())), cc);
+    ASSERT_TRUE(conn.has_value()) << text(conn.error().message());
+    auto line = conn->read_line();
+    EXPECT_TRUE(line && *line && **line == "ok");
+    EXPECT_TRUE(net::tls::state_of(*conn)->peer_certificates[0] == given->certificates()[0]);
+    (void)conn->close();
+    serving.wait();
+    (void)l.close();
+    m.close();
+}
+
 TEST(AcmeManager, RenewalAtTwoThirdsWithoutRenewalInformation) {
     Site site;
     net::acme::test_server::options so;
@@ -304,14 +384,314 @@ TEST(AcmeManager, RenewalAtTwoThirdsWithoutRenewalInformation) {
     so.renewal_info = false;
     so.certificate_lifetime = std::chrono::seconds(3);
     net::acme::test_server ca(so);
+    // timed from before the manager, so before the certificate is issued:
+    // its notBefore (whole seconds) is under a second before that, and two
+    // thirds of its 3 s come at least 2 s after it, so over 1 s after this
+    // (timed after the first handshake, a loaded machine's slow handshake
+    // left less than a second, or the renewal done already)
+    auto start = std::chrono::steady_clock::now();
     net::acme::manager m({"example.test"}, manager_options(ca));
     site.start(m);
     auto first = site.connect(ca, "example.test");
     ASSERT_TRUE(first.has_value()) << text(first.error().message());
-    auto start = std::chrono::steady_clock::now();
     ASSERT_TRUE(eventually([&] { return ca.certificates() >= 2; }));
     EXPECT_GE(std::chrono::steady_clock::now() - start, std::chrono::milliseconds(1000));
     m.close();
+}
+
+namespace {
+    // The manual clock moved on with the steady clock's time from a thread
+    // of its own, never past `limit`: the ACME client's polls, the CA's
+    // validations and every timeout run as they would on the steady clock,
+    // while the test jumps the time days ahead between them (stop, jump,
+    // a new pump)
+    class Pump {
+    public:
+        Pump(async::manual_clock& clock, time_point limit)
+        : _clock(clock)
+        , _limit(limit)
+        , _thread([this] { _run(); }) {
+        }
+
+        Pump(const Pump&) = delete;
+        Pump& operator=(const Pump&) = delete;
+
+        ~Pump() {
+            _stop.store(true);
+            _thread.join();
+        }
+
+    private:
+        void _run() {
+            auto last = std::chrono::steady_clock::now();
+            while (!_stop.load()) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                auto now = std::chrono::steady_clock::now();
+                time_point to = _clock.now() + duration(now - last);
+                last = now;
+                if (to > _limit) {
+                    to = _limit;
+                }
+                if (to > _clock.now()) {
+                    _clock.advance_to(to);
+                }
+            }
+        }
+
+        async::manual_clock& _clock;
+        time_point _limit;
+        std::atomic<bool> _stop = {false};
+        std::thread _thread;
+    };
+
+    // The manager closed on every way out of a test, the pump made before
+    // this still moving the time
+    struct Closing {
+        const net::acme::manager& m;
+
+        ~Closing() {
+            m.close();
+        }
+    };
+
+    // The manual clock's point at which the wall time (time::now()) reads
+    // `unix_seconds` and a fraction under a second
+    time_point manual_point(const async::manual_clock& clock, int64_t unix_seconds) {
+        return clock.now() + duration((unix_seconds - time::now().unix_seconds()) * second);
+    }
+
+    // A manager with `renew_before` over a CA of 6-day certificates whose
+    // renewal information (ARI) has every certificate due at once, on the
+    // manual clock: one order at the first handshake, none until the point
+    // `due` gives for the certificate's notBefore and notAfter (unix
+    // seconds), exactly one then. The manager pauses until a whole second
+    // of the wall time, `due` read on the clock as it stood when the
+    // renewal was timed, so it fires within the second after `due`: the
+    // time is moved to a second before it, then to a second after it. A
+    // quiet span (no order may come) is the first handshake's time (the
+    // account and an order) and half a second: the old code's order at once
+    // (DESIGN 1095) is made as soon as the first certificate is kept, before
+    // the first handshake ends
+    void renews_at(duration renew_before, int64_t (*due)(int64_t nb, int64_t na)) {
+        async::manual_clock clock;
+        clock.install();
+        Site site;
+        net::acme::test_server::options so;
+        so.tls_port = site.port();
+        so.certificate_lifetime = 6 * 24 * hour;
+        net::acme::test_server ca(so);
+        auto now = time::now();
+        ca.set_renewal_window(now - std::chrono::hours(2), now - std::chrono::hours(1));
+        auto mo = manager_options(ca);
+        mo.renew_before = renew_before;
+        mo.client.poll_interval = 50 * millisecond;
+        net::acme::manager m({"example.test"}, mo);
+        site.start(m);
+        optional<Pump> pump;
+        pump.emplace(clock, time_point::max());
+        Closing closing{m};
+        auto start = std::chrono::steady_clock::now();
+        auto first = site.connect(ca, "example.test");
+        ASSERT_TRUE(first.has_value()) << text(first.error().message());
+        auto quiet = (std::chrono::steady_clock::now() - start) + std::chrono::milliseconds(500);
+        std::this_thread::sleep_for(quiet);
+        EXPECT_EQ(ca.orders(), 1u);   // not at once (the old code's second order)
+        const int64_t point = due(first->not_before().unix_seconds(), first->not_after().unix_seconds());
+        // a second before the point: from a minute before it, `quiet` of
+        // that minute run as on the steady clock (the pump never past a
+        // second before it), the rest jumped; nothing fires before the point
+        pump.reset();
+        clock.advance_to(manual_point(clock, point - 60));
+        pump.emplace(clock, manual_point(clock, point - 1));
+        std::this_thread::sleep_for(quiet);
+        EXPECT_EQ(ca.orders(), 1u);   // not before the point
+        pump.reset();
+        clock.advance_to(manual_point(clock, point - 1));
+        EXPECT_EQ(ca.orders(), 1u);
+        // a second after it: the renewal
+        clock.advance_to(manual_point(clock, point + 1));
+        pump.emplace(clock, time_point::max());
+        EXPECT_TRUE(eventually([&] { return ca.certificates() >= 2; }));
+        std::this_thread::sleep_for(quiet);
+        EXPECT_EQ(ca.orders(), 2u);   // exactly one at the point: the new certificate's own is 6 days on
+    }
+
+    int64_t at_two_thirds(int64_t nb, int64_t na) {
+        return nb + (na - nb) * 2 / 3;
+    }
+
+    int64_t an_hour_before(int64_t, int64_t na) {
+        return na - 3600;
+    }
+}
+
+// renew_before of at least the certificate's lifetime would put the point at
+// or before its notBefore: the manager then renews at two thirds of the
+// lifetime, as with no renewal information, never by the CA's window, which
+// has it due at once here (DESIGN 1095). Before, it renewed at once, and
+// again at once after every new certificate (orders back to back)
+TEST(AcmeManager, ARenewBeforePastTheLifetimeRenewsAtTwoThirds) {
+    renews_at(7 * 24 * hour, at_two_thirds);
+}
+
+// The boundary the package decides: a span equal to the lifetime (518400 s
+// on the CA's 6-day certificates) is not applied, its point being notBefore
+// itself. Fails on 8069550e7 as the 7-day test does, and under a `<=` in the
+// manager's `before < na - nb` (src/net/acme/manager.cpp), which would apply
+// it and order at once
+TEST(AcmeManager, ARenewBeforeOfTheLifetimeRenewsAtTwoThirds) {
+    renews_at(6 * 24 * hour, at_two_thirds);
+}
+
+TEST(AcmeManager, ARenewBeforeOfMaxRenewsAtTwoThirds) {
+    renews_at(duration::max(), at_two_thirds);
+}
+
+// A span whose point lies at or before the moment the certificate was kept
+// is not applied either (DESIGN 1095, round 2): one second under 6 days puts
+// the point a second after notBefore, which the CA backdates a minute (clocks
+// apart), so before the certificate came; the renewal is at two thirds, once
+// per certificate. Before (ec814c049), the point was the program's: a renewal
+// at once, and again at once after every new certificate
+TEST(AcmeManager, ARenewBeforeASecondUnderTheLifetimeRenewsAtTwoThirds) {
+    renews_at(6 * 24 * hour - second, at_two_thirds);
+}
+
+namespace {
+    // A manager with `renew_before` over a CA of 6-day certificates that
+    // answers every challenge valid at once (skip_validation: an order waits
+    // for no poll), its renewal information off, on a manual clock only the
+    // test moves: an order runs with the clock standing, so a certificate is
+    // issued and kept in the second the clock stands at, w for the first
+    // (its notBefore w - 60, the CA's backdating). For `rounds` certificates
+    // in turn: no order until the point `due` gives for the certificate's
+    // notBefore and notAfter and the second it was kept, exactly one then.
+    // The manager pauses for whole seconds from the wall's second, so the
+    // point p fires at the manual time t0 + (p - w) s; a certificate renewed
+    // there is kept at the second p. A quiet span (no order may come) is the
+    // first request's time (the account and an order) and half a second:
+    // the order at once of a point applied before the kept moment starts as
+    // soon as the certificate is kept
+    void renews_from_the_kept_moment(duration renew_before, int64_t (*due)(int64_t nb, int64_t na, int64_t kept), int rounds) {
+        async::manual_clock clock;
+        clock.install();
+        net::acme::test_server::options so;
+        so.skip_validation = true;
+        so.renewal_info = false;
+        so.certificate_lifetime = 6 * 24 * hour;
+        net::acme::test_server ca(so);
+        auto mo = manager_options(ca);
+        mo.renew_before = renew_before;
+        net::acme::manager m({"example.test"}, mo);
+        Closing closing{m};
+        const time_point t0 = clock.now();
+        const int64_t w = time::now().unix_seconds();
+        auto start = std::chrono::steady_clock::now();
+        auto id = m.certificate("example.test");
+        ASSERT_TRUE(id.has_value()) << text(id.error().message());
+        auto quiet = (std::chrono::steady_clock::now() - start) + std::chrono::milliseconds(500);
+        crypto::x509::certificate leaf = id->certificates()[0];
+        ASSERT_EQ(leaf.not_before().unix_seconds(), w - 60);   // issued in the second the clock stands at
+        ASSERT_EQ(leaf.not_after().unix_seconds() - leaf.not_before().unix_seconds(), 6 * 24 * 3600);
+        int64_t kept = w;
+        for (int k = 0; k < rounds; ++k) {
+            const int64_t point = due(leaf.not_before().unix_seconds(), leaf.not_after().unix_seconds(), kept);
+            ASSERT_GT(point, kept);
+            const time_point at = t0 + duration((point - w) * second);
+            std::this_thread::sleep_for(quiet);
+            EXPECT_EQ(ca.orders(), size_t(k + 1));   // none at once
+            clock.advance_to(at - millisecond);
+            std::this_thread::sleep_for(quiet);
+            EXPECT_EQ(ca.orders(), size_t(k + 1));   // none before the point
+            clock.advance_to(at);
+            optional<crypto::x509::certificate> next;
+            ASSERT_TRUE(eventually([&] {
+                auto c = m.certificate("example.test");
+                if (c && !(c->certificates()[0] == leaf)) {
+                    next = c->certificates()[0];
+                    return true;
+                }
+                return false;
+            }));
+            leaf = *next;
+            kept = point;
+            EXPECT_EQ(leaf.not_before().unix_seconds(), point - 60);
+        }
+        std::this_thread::sleep_for(quiet);
+        EXPECT_EQ(ca.orders(), size_t(rounds + 1));   // one at each point
+    }
+}
+
+// The edge of the window, on the side of the program's point: 6 days less
+// 61 s puts the point at notBefore + 61 s, a second after the moment the
+// certificate was kept (the CA backdating notBefore a minute): applied, the
+// certificate renewed there, exactly once, the next one at its own point a
+// second after it was kept. Passes on ec814c049 as well (the rule there
+// applied it too)
+TEST(AcmeManager, ARenewBeforeWhosePointFollowsTheKeptMomentRenewsThere) {
+    renews_from_the_kept_moment(6 * 24 * hour - 61 * second, [](int64_t, int64_t na, int64_t) { return na - (6 * 24 * 3600 - 61); }, 2);
+}
+
+// The edge on the other side: 6 days less 60 s puts the point at the second
+// the certificate was kept, not after it: not applied, the renewal at two
+// thirds, once per certificate. Fails on ec814c049 (renewed at once and
+// again at once) and under a >= in co_renew's `na - before > kept`
+TEST(AcmeManager, ARenewBeforeWhosePointIsTheKeptMomentRenewsAtTwoThirds) {
+    renews_from_the_kept_moment(6 * 24 * hour - 60 * second, [](int64_t nb, int64_t na, int64_t) { return nb + (na - nb) * 2 / 3; }, 2);
+}
+
+// A cached certificate whose renew_before point passed before the manager
+// kept it (read at its first request) is renewed at two thirds of its
+// lifetime, not at once: renew_before of 4 days on a certificate from w - 3
+// days to w + 3 days puts the point at w - 1 day, two thirds at w + 1 day.
+// The CA's certificate after it, kept at w + 1 day, has its own point after
+// that (2 days less a minute on): none at once. Fails on ec814c049 (an order
+// at once). The quiet span is a fixed 2 s here, an order with no validation
+// taking tens of milliseconds
+TEST(AcmeManager, ARenewBeforeOfACachedCertificatePastItsPointRenewsAtTwoThirds) {
+    TempDir dir;
+    async::manual_clock clock;
+    clock.install();
+    net::acme::test_server::options so;
+    so.skip_validation = true;
+    so.renewal_info = false;
+    so.certificate_lifetime = 6 * 24 * hour;
+    net::acme::test_server ca(so);
+    auto mo = manager_options(ca);
+    mo.cache = io::path::join(dir.path, "certs");
+    mo.renew_before = 4 * 24 * hour;
+    const time_point t0 = clock.now();
+    const int64_t w = time::now().unix_seconds();
+    auto cached = cached_certificate(mo.cache, "example.test", w - 3 * 86400, w + 3 * 86400);
+    net::acme::manager m({"example.test"}, mo);
+    Closing closing{m};
+    auto id = m.certificate("example.test");
+    ASSERT_TRUE(id.has_value()) << text(id.error().message());
+    EXPECT_TRUE(id->certificates()[0] == cached);
+    const auto quiet = std::chrono::seconds(2);
+    std::this_thread::sleep_for(quiet);
+    EXPECT_EQ(ca.orders(), 0u);   // not at once
+    const time_point at = t0 + duration(86400 * second);
+    clock.advance_to(at - millisecond);
+    std::this_thread::sleep_for(quiet);
+    EXPECT_EQ(ca.orders(), 0u);   // not before two thirds
+    clock.advance_to(at);
+    optional<crypto::x509::certificate> renewed;
+    ASSERT_TRUE(eventually([&] {
+        auto c = m.certificate("example.test");
+        if (c && !(c->certificates()[0] == cached)) {
+            renewed = c->certificates()[0];
+            return true;
+        }
+        return false;
+    }));
+    EXPECT_EQ(renewed->not_before().unix_seconds(), w + 86400 - 60);
+    std::this_thread::sleep_for(quiet);
+    EXPECT_EQ(ca.orders(), 1u);   // exactly one: the new certificate's point is 2 days less a minute on
+}
+
+TEST(AcmeManager, ARenewBeforeOfAnHourUnchanged) {
+    renews_at(hour, an_hour_before);
 }
 
 TEST(AcmeManager, ManyFirstHandshakesMakeOneOrder) {
@@ -345,6 +725,132 @@ TEST(AcmeManager, ManyFirstHandshakesMakeOneOrder) {
     m.close();
 }
 
+namespace {
+    // config::identity_for_timeout set where the config has it (DESIGN
+    // 1244, round 1), so that the tests below also build on the code
+    // before it, where they fail
+    template<class C>
+    bool set_identity_for_timeout(C& c, std::chrono::milliseconds d) {
+        if constexpr (requires { c.identity_for_timeout = duration(d); }) {
+            c.identity_for_timeout = duration(d);
+            return true;
+        }
+        return false;
+    }
+
+    template<class C>
+    optional<duration> identity_for_timeout_of(const C& c) {
+        if constexpr (requires { c.identity_for_timeout; }) {
+            return c.identity_for_timeout;
+        }
+        return nullopt;
+    }
+}
+
+// The first handshake for a name waits for the name's order and is served
+// its certificate, however long the order takes within the bound
+// tls_config() sets (6 × the client's poll_timeout, DESIGN 1244 round 1):
+// the config's handshake_timeout, 10 s by default, bounds the peer's bytes
+// alone. Scaled down: handshake_timeout 100 ms, an order of over a second
+// (the CA answers the finalize "processing" with a Retry-After of 1 s), so
+// the order passes the handshake's timeout tenfold (before, the handshake
+// failed at it, against the page's promise)
+TEST(AcmeManager, AnOrderLongerThanTheHandshakeTimeoutIsServed) {
+    Site site;
+    net::acme::test_server::options so;
+    so.tls_port = site.port();
+    so.processing_time = std::chrono::milliseconds(300);
+    net::acme::test_server ca(so);
+    auto mo = manager_options(ca);
+    net::acme::manager m({"example.test"}, mo);
+    auto given = identity_for_timeout_of(m.tls_config());
+    EXPECT_TRUE(given && *given == 6 * mo.client.poll_timeout) << "the bound of an order's handshake";
+    EXPECT_TRUE(given && *given == duration(std::chrono::minutes(18)));
+    site.start(m, [](net::tls::config& c) {
+        c.handshake_timeout = std::chrono::milliseconds(100);
+    });
+    auto leaf = site.connect(ca, "example.test");
+    ASSERT_TRUE(leaf.has_value()) << text(leaf.error().message());
+    EXPECT_EQ(text(leaf->dns_names()[0]), "example.test");
+    EXPECT_EQ(ca.orders(), 1u);
+    m.close();
+}
+
+// The bound tls_config() sets: 3 × poll_timeout an order (three waits),
+// one order a challenge type of options::challenges, so 3 ×, 6 × and 9 ×
+// for one, two and three types (DESIGN 1244, round 1); an empty list
+// counts one (a wildcard's dns-01); a poll_timeout of duration::max()
+// gives duration::max(). Read from the config, nothing waited
+TEST(AcmeManager, TheHandshakeBoundCountsTheChallengeTypes) {
+    struct Case {
+        vector<string> challenges;
+        int times;
+    };
+    const Case cases[] = {
+        {{string("http-01")}, 3},
+        {{string("tls-alpn-01"), string("http-01")}, 6},
+        {{string("tls-alpn-01"), string("http-01"), string("dns-01")}, 9},
+        {{}, 3},
+    };
+    for (const Case& k : cases) {
+        SCOPED_TRACE(testing::Message() << k.challenges.size() << " types");
+        net::acme::manager::options o;
+        o.directory_url = "https://127.0.0.1:9/directory";   // never asked: nothing is obtained
+        o.accept_terms = true;
+        o.challenges = k.challenges;
+        o.client.poll_timeout = std::chrono::seconds(7);
+        net::acme::manager m({"example.test"}, o);
+        auto given = identity_for_timeout_of(m.tls_config());
+        ASSERT_TRUE(given.has_value());
+        EXPECT_EQ(*given, duration(std::chrono::seconds(7 * k.times)));
+        m.close();
+    }
+    // the defaults: two types, 3 min each wait
+    net::acme::manager d({"example.test"}, net::acme::manager::options{});
+    auto given = identity_for_timeout_of(d.tls_config());
+    ASSERT_TRUE(given.has_value());
+    EXPECT_EQ(*given, duration(std::chrono::minutes(18)));
+    d.close();
+    // a poll_timeout of no limit: the product saturates, no limit either
+    // (round 2), never wrapped into a short or negative bound
+    net::acme::manager::options none;
+    none.client.poll_timeout = duration::max();
+    none.challenges = {string("tls-alpn-01"), string("http-01"), string("dns-01")};
+    net::acme::manager u({"example.test"}, none);
+    auto unbounded = identity_for_timeout_of(u.tls_config());
+    ASSERT_TRUE(unbounded.has_value());
+    EXPECT_EQ(*unbounded, duration::max());
+    u.close();
+}
+
+// A handshake whose order passes identity_for_timeout fails, and the order
+// goes on: it serves the next handshake, one order in all (the bound set
+// here to 200 ms, below the order's second; the next ask joins the running
+// order, m.certificate() waiting for its end)
+TEST(AcmeManager, AHandshakePastTheBoundFailsAndTheOrderGoesOn) {
+    Site site;
+    net::acme::test_server::options so;
+    so.tls_port = site.port();
+    so.processing_time = std::chrono::milliseconds(300);
+    net::acme::test_server ca(so);
+    net::acme::manager m({"example.test"}, manager_options(ca));
+    bool bounded = false;
+    site.start(m, [&bounded](net::tls::config& c) {
+        c.handshake_timeout = std::chrono::milliseconds(100);
+        bounded = set_identity_for_timeout(c, std::chrono::milliseconds(200));
+    });
+    ASSERT_TRUE(bounded);
+    auto first = site.connect(ca, "example.test");
+    EXPECT_FALSE(first.has_value());
+    auto id = m.certificate("example.test");
+    ASSERT_TRUE(id.has_value()) << text(id.error().message());
+    auto next = site.connect(ca, "example.test");
+    ASSERT_TRUE(next.has_value()) << text(next.error().message());
+    EXPECT_TRUE(*next == id->certificates()[0]);
+    EXPECT_EQ(ca.orders(), 1u);
+    m.close();
+}
+
 TEST(AcmeManager, TheHostPolicy) {
     Site site;
     net::acme::test_server::options so;
@@ -352,7 +858,7 @@ TEST(AcmeManager, TheHostPolicy) {
     net::acme::test_server ca(so);
     auto mo = manager_options(ca);
     mo.host_policy = [](const string& host) {
-        return host.view().ends_with(".allowed.test");
+        return host.as_string_view().ends_with(".allowed.test");
     };
     mo.default_name = "example.test";
     net::acme::manager m({"example.test"}, mo);
@@ -441,5 +947,134 @@ TEST(AcmeManager, EveryKindOfCertificateKey) {
                       : k == net::acme::key_algorithm::eddsa ? crypto::x509::key_kind::ed25519
                                                              : crypto::x509::key_kind::rsa);
         m.close();
+    }
+}
+
+// The audit's finding net-mail-cloud 13 (DESIGN 540): a cached certificate
+// past two thirds of its life but not expired is served while the CA
+// refuses orders, its renewal left to the background (it was obtained
+// again in the handshake's path, and every handshake failed while the CA
+// was down). The file of a certificate of 90 days, a day before its end,
+// is written by the test, so nothing waits for its age
+TEST(AcmeManager, ACachedCertificateServedWhileTheCaRefuses) {
+    TempDir dir;
+    net::acme::test_server::options so;
+    so.skip_validation = true;
+    so.renewal_info = false;
+    net::acme::test_server ca(so);
+    auto mo = manager_options(ca);
+    mo.cache = io::path::join(dir.path, "certs");
+    const int64_t now = time::now().unix_seconds();
+    auto cached = cached_certificate(mo.cache, "example.test", now - 89 * 86400, now + 86400);
+    ca.fail_next(net::acme::errc::server_internal, 1000, "new-order");
+    net::acme::manager again({"example.test"}, mo);
+    auto id = again.certificate("example.test");
+    ASSERT_TRUE(id.has_value()) << text(id.error().message());
+    EXPECT_TRUE(id->certificates()[0] == cached);
+    again.close();
+}
+
+// Review 2 of net-mail-cloud 13: a cached certificate not valid yet (its
+// notBefore ahead of the clock) is not served: it is obtained again, as an
+// expired one is
+TEST(AcmeManager, ACachedCertificateNotYetValidIsObtainedAgain) {
+    TempDir dir;
+    net::acme::test_server::options so;
+    so.skip_validation = true;
+    so.renewal_info = false;
+    net::acme::test_server ca(so);
+    auto mo = manager_options(ca);
+    mo.cache = io::path::join(dir.path, "certs");
+    const int64_t now = time::now().unix_seconds();
+    auto future = cached_certificate(mo.cache, "example.test", now + 86400, now + 30 * 86400);
+    net::acme::manager m({"example.test"}, mo);
+    auto id = m.certificate("example.test");
+    ASSERT_TRUE(id.has_value()) << text(id.error().message());
+    const auto& leaf = id->certificates()[0];
+    EXPECT_FALSE(leaf == future);
+    EXPECT_LE(leaf.not_before().unix_seconds(), time::now().unix_seconds());
+    EXPECT_EQ(ca.orders(), 1u);
+    m.close();
+}
+
+// The clocks' allowance (detail::CacheClockSkew, 5 minutes): a cached
+// certificate whose notBefore is 2 minutes ahead (a CA's clock ahead of ours,
+// a restart right after its issuance) is served without an order; one 10
+// minutes ahead is past the allowance and ordered again
+TEST(AcmeManager, ACachedCertificateWithinTheClockSkewIsServed) {
+    net::acme::test_server::options so;
+    so.skip_validation = true;
+    so.renewal_info = false;
+    net::acme::test_server ca(so);
+    EXPECT_EQ(net::acme::detail::CacheClockSkew, 5 * 60);
+    {
+        TempDir dir;
+        auto mo = manager_options(ca);
+        mo.cache = io::path::join(dir.path, "certs");
+        const int64_t now = time::now().unix_seconds();
+        auto ahead = cached_certificate(mo.cache, "example.test", now + 2 * 60, now + 30 * 86400);
+        net::acme::manager m({"example.test"}, mo);
+        auto id = m.certificate("example.test");
+        ASSERT_TRUE(id.has_value()) << text(id.error().message());
+        EXPECT_TRUE(id->certificates()[0] == ahead);
+        EXPECT_EQ(ca.orders(), 0u);
+        m.close();
+    }
+    {
+        TempDir dir;
+        auto mo = manager_options(ca);
+        mo.cache = io::path::join(dir.path, "certs");
+        const int64_t now = time::now().unix_seconds();
+        auto past = cached_certificate(mo.cache, "example.test", now + 10 * 60, now + 30 * 86400);
+        net::acme::manager m({"example.test"}, mo);
+        auto id = m.certificate("example.test");
+        ASSERT_TRUE(id.has_value()) << text(id.error().message());
+        EXPECT_FALSE(id->certificates()[0] == past);
+        EXPECT_EQ(ca.orders(), 1u);
+        m.close();
+    }
+}
+
+// The final review of P12, item 11: the cache's files (a certificate's key and
+// chain, the account's key) were written through "<path>.tmp" by a plain
+// write, which follows a link planted at that known name, and renamed: the
+// private key went where the link pointed. Now io's atomic write: a
+// temporary of its own made exclusively beside the file, no link followed;
+// the file 0600, the planted links and their targets untouched
+TEST(AcmeManager, TheCacheFollowsNoPlantedLink) {
+    TempDir dir;
+    net::acme::test_server::options so;
+    so.skip_validation = true;
+    net::acme::test_server ca(so);
+    auto mo = manager_options(ca);
+    mo.cache = io::path::join(dir.path, "certs");
+    ASSERT_TRUE(io::mkdir_all(mo.cache, io::permissions(0700)));
+    const std::string victim = text(io::path::join(dir.path, "victim"));
+    {
+        std::ofstream(victim) << "untouched";
+    }
+    std::vector<std::string> planted;
+    for (const char* f : {"example.test.tmp", "acme_account+key.tmp"}) {
+        planted.push_back(text(io::path::join(mo.cache, f)));
+        ASSERT_EQ(::symlink(victim.c_str(), planted.back().c_str()), 0) << planted.back();
+    }
+    net::acme::manager m({"example.test"}, mo);
+    auto id = m.certificate("example.test");
+    ASSERT_TRUE(id.has_value()) << text(id.error().message());
+    m.close();
+    std::stringstream content;
+    content << std::ifstream(victim).rdbuf();
+    EXPECT_EQ(content.str(), "untouched");
+    for (auto& p : planted) {
+        struct stat l;
+        ASSERT_EQ(::lstat(p.c_str(), &l), 0) << p;
+        EXPECT_TRUE(S_ISLNK(l.st_mode)) << p;
+    }
+    for (const char* f : {"example.test", "acme_account+key"}) {
+        struct stat st;
+        std::string path = text(io::path::join(mo.cache, f));
+        ASSERT_EQ(::lstat(path.c_str(), &st), 0) << path;
+        EXPECT_TRUE(S_ISREG(st.st_mode)) << path;
+        EXPECT_EQ(st.st_mode & 0777, 0600u) << path;
     }
 }

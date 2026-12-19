@@ -6,10 +6,11 @@
 bool tailored() const noexcept;
 ```
 
-Returns whether the library has an order of its own for the language of the collator's locale, one of the 88 in
-the tables ([collator](README.md#the-root-order-and-a-languages-own)). Where it has none, the collator puts
-the text in the root order, which is an answer rather than a failure: English, French, Italian, Dutch and German
-ask for nothing the root order does not already do.
+Returns whether the library has an order of its own for the collator's locale: one of the 105 in the
+tables ([collator](README.md#the-root-order-and-a-languages-own)), or Chinese, Japanese and Korean when their
+header of [collation](../collation.md) is included. Where it has none, the collator puts the text in the root order,
+which is an answer rather than a failure: English, French, Italian, Dutch and German ask for nothing the root order
+does not already do. A language whose only rule is an order of scripts (Russian: Cyrillic first) has one.
 
 ## Parameters
 
@@ -30,13 +31,13 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 
 int main() {
-    for (const char* tag : {"pl", "de", "tlh", "sr-Latn"}) {
+    for (const char* tag : {"pl", "de", "tlh", "sr-Latn", "ru", "zh"}) {
         print("{}:{} ", tag, txt::collator(txt::locale(tag)).tailored());
     }
     println();
@@ -46,7 +47,7 @@ int main() {
 Output:
 
 ```text
-pl:true de:false tlh:false sr-Latn:false 
+pl:true de:false tlh:false sr-Latn:true ru:true zh:false 
 ```
 
 ## See also

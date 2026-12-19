@@ -5,13 +5,20 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/detail/weak_iterator.h"
-#include "set.h"
-#include "detail/concurrent_weak_table.h"
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/weak_iterator.h>
+#include <sgcl/core/family.h>
+#include <sgcl/core/mixin/weak_container.h>
+#include <sgcl/concurrent/set.h>
+#include <sgcl/concurrent/detail/concurrent_weak_table.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/core/weak_ptr.h>
 
 #include <cassert>
+#include <cstddef>
 
-namespace sgcl::concurrent {
+namespace sgcl::inline v1::concurrent {
     namespace detail { using namespace sgcl::detail; }
     // The weak_set shared by any number of threads: a set of objects that
     // does not keep them alive, the weak_map of nothing but
@@ -22,12 +29,14 @@ namespace sgcl::concurrent {
     // out the live objects, held while the iterator stands on them.
     template<class Key>
     class weak_set
-    : public detail::ConcurrentWeakTable<Key, set<detail::WeakKey<Key>, detail::ConcurrentWeakHash<Key>, detail::ConcurrentWeakEqual<Key>>> {
-        using Base = detail::ConcurrentWeakTable<Key, set<detail::WeakKey<Key>, detail::ConcurrentWeakHash<Key>, detail::ConcurrentWeakEqual<Key>>>;
+    : public detail::ConcurrentWeakTable<Key, set<weak_ptr<Key>, detail::ConcurrentWeakHash<Key>, detail::ConcurrentWeakEqual<Key>>>
+    , public sgcl::mixin::weak_container<weak_set<Key>> {
+        using Base = detail::ConcurrentWeakTable<Key, set<weak_ptr<Key>, detail::ConcurrentWeakHash<Key>, detail::ConcurrentWeakEqual<Key>>>;
         using Table = typename Base::table_type;
         using Base::_table;
 
     public:
+        using families = sgcl::families<sgcl::family::weak_container<Key>>;
         using key_type = Key;
         using key_pointer = tracked_ptr<Key>;
         using size_type = size_t;
@@ -47,7 +56,7 @@ namespace sgcl::concurrent {
         }
 
         SGCL_INLINE_HOT iterator find(const key_pointer& object) noexcept {
-            return object ? iterator(_table.find(object), _table.end()) : end();
+            return object ? iterator(_table.find(object), _table.end(), object) : end();
         }
 
         // The object added, unless it is in the set: its entry and
@@ -61,7 +70,7 @@ namespace sgcl::concurrent {
             if (inserted) {
                 this->_inserted_one();
             }
-            return {iterator(it, _table.end()), inserted};
+            return {iterator(it, _table.end(), object), inserted};
         }
 
         SGCL_INLINE_HOT iterator erase(iterator pos) noexcept {

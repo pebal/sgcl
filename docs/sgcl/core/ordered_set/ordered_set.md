@@ -3,22 +3,25 @@
 # sgcl::ordered_set\<Key, Hash, KeyEqual\>::ordered_set
 
 ```cpp
-ordered_set()                                                                        // (1)
+ordered_set()                                                                                  // (1)
     noexcept(std::is_nothrow_default_constructible_v<hasher> &&
              std::is_nothrow_default_constructible_v<key_equal>);
-explicit ordered_set(size_type bucket_count, const hasher& hash = hasher(),          // (2)
+explicit ordered_set(size_type bucket_count, const hasher& hash = hasher(),                    // (2)
                      const key_equal& equal = key_equal())
     noexcept(std::is_nothrow_copy_constructible_v<hasher> &&
              std::is_nothrow_copy_constructible_v<key_equal>);
 template<std::input_iterator InputIt>
-ordered_set(InputIt first, InputIt last, size_type bucket_count = 0,                 // (3)
+ordered_set(InputIt first, InputIt last, size_type bucket_count = 0,                           // (3)
             const hasher& hash = hasher(), const key_equal& equal = key_equal());
-ordered_set(std::initializer_list<value_type> ilist, size_type bucket_count = 0,     // (4)
+ordered_set(std::initializer_list<value_type> ilist, size_type bucket_count = 0,               // (4)
             const hasher& hash = hasher(), const key_equal& equal = key_equal());
-ordered_set(const ordered_set& other);                                               // (5)
-ordered_set(ordered_set&& other)                                                     // (6)
+ordered_set(const ordered_set& other);                                                         // (5)
+ordered_set(ordered_set&& other)                                                               // (6)
     noexcept(std::is_nothrow_move_constructible_v<hasher> &&
              std::is_nothrow_move_constructible_v<key_equal>);
+template<std::ranges::input_range R>
+ordered_set(from_range_t, R&& r, size_type bucket_count = 0, const hasher& hash = hasher(),    // (7)
+            const key_equal& equal = key_equal());
 ```
 
 Constructs a set from one of the sources below.
@@ -31,6 +34,10 @@ Constructs a set from one of the sources below.
 4. The elements of `ilist`, as (3).
 5. A copy of `other`: its elements in its order, its bucket count and its `max_load_factor`.
 6. Takes the table of `other` over, the order with it; `other` is empty after, with no bucket array.
+7. The elements of the range `r`, as (3); the end of `r` may be a sentinel of another type than its iterator. Its one
+   spelling is C++23's, `ordered_set(from_range, r, ...)`: a range given without the tag does not compile. Takes part
+   when a `value_type` is made of the elements of `r`; a ordered_set is a range like another here, its elements
+   copied. `r | ranges::to<ordered_set>()` builds a ordered_set by it.
 
 - (3–4) An element of the type `Key` is hashed and looked up where it is and copied once, into its node; a
   duplicate copies nothing. An element of another type is converted to a `Key` first, once.
@@ -47,6 +54,7 @@ Constructs a set from one of the sources below.
 | `hash` | the hash function |
 | `equal` | the equality of the elements |
 | `first`, `last` | the range the elements are copied from |
+| `r` | the range the elements are made from |
 | `ilist` | the list the elements are copied from |
 | `other` | the set the elements are copied or taken from |
 
@@ -58,6 +66,7 @@ Constructs a set from one of the sources below.
 - (4) Linear in the size of `ilist` on average.
 - (5) Linear in `other.size()`: no lookup, every node is linked as it is copied.
 - (6) Constant.
+- (7) As (3), over the elements of `r`.
 
 ## Exceptions
 
@@ -77,8 +86,8 @@ of the set once it holds an element.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

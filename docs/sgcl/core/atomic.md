@@ -3,7 +3,7 @@
 # sgcl::atomic\<T\>
 
 ```cpp
-#include "sgcl/core/atomic.h"   // or "sgcl/core.h"
+#include <sgcl/core/atomic.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     template<class T>
@@ -74,8 +74,8 @@ The atomic of what the initializer holds: `atomic current = make_tracked<Config>
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

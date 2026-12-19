@@ -3,7 +3,7 @@
 # sgcl::encoding::ascii85::encode_to
 
 ```cpp
-static size_t encode_to(const slice<char>& out, const slice<const byte>& data);
+static size_t encode_to(span<char> out, span<const byte> data);
 ```
 
 The text of `data` written into the caller's buffer, nothing allocated: Go's `ascii85.Encode`. `out` holds at
@@ -34,8 +34,8 @@ Linear in the size of `data`.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

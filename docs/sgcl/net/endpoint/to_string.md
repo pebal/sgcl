@@ -20,7 +20,7 @@ The text, at most `MaxText` (63) bytes.
 
 ## Complexity
 
-Linear in the length of the text.
+Linear in the length of the text, and one allocation, the string.
 
 ## Exceptions
 
@@ -29,8 +29,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -52,5 +52,6 @@ invalid AddrPort
 ## See also
 
 - [write_text](write_text.md): the same text with no string made
+- [format_value](format_value.md): the same text into a field of `println` or `txt::format`, with no string made
 - [parse](parse.md): the text read
 - [sgcl::net::endpoint](README.md)

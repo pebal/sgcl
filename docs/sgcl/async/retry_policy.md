@@ -3,7 +3,7 @@
 # sgcl::async::retry_policy
 
 ```cpp
-#include "sgcl/async/retry.h"   // or "sgcl/async.h"
+#include <sgcl/async/retry.h>   // or <sgcl/async.h>
 
 namespace sgcl::async {
     struct retry_policy {
@@ -36,8 +36,8 @@ designated initializers: `{.attempts = 8, .initial = 50ms}`.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;

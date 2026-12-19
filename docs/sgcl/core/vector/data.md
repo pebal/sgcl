@@ -37,8 +37,8 @@ the elements that keeps the buffer alive is a [slice](../slice/README.md), from 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <algorithm>
 
 using namespace sgcl;

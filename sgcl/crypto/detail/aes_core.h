@@ -5,10 +5,14 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../constant_time.h"
-#include "aes_portable.h"
-#include "words.h"
-#include "../../core/detail/bytes.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/detail/cpu.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/crypto/detail/aes_portable.h>
+#include <sgcl/crypto/detail/bytes.h>
+#include <sgcl/crypto/detail/paths.h>
+#include <sgcl/crypto/secure_zero.h>
 
 #include <array>
 #include <cstddef>
@@ -28,7 +32,28 @@
 // AESE/AESMC do, eight blocks at a time too. The path is chosen when the key
 // is set up, by the processor alone (cpu::crypto(), cpu::aes()), and kept in
 // the key: every operation on the key takes the path its setup took.
-namespace sgcl::crypto::detail {
+//
+// Round keys in registers. A kernel copies the key's round keys into a
+// local array rk[] so that the compiler keeps them in vector registers
+// for the whole loop (the stores into out may alias the key, so without
+// the copy every round would load its key again). The array then has no
+// memory at all: after inlining every index is a constant and the
+// compiler turns its elements into registers, so there is nothing of it
+// to wipe. A secure_zero_object(rk) at the end, which takes the array's
+// address, would give the array memory and keep it there for the whole
+// loop, every round key loaded from the stack in every round (arm64, M2,
+// 2026-10-15: aes128cmac.1k 463 -> 598 ns, aes128gcm-seal.1k 155 -> 166
+// ns). The same holds for ChaCha's states (chacha_core.h) and for every
+// value kept in registers on purpose; what goes to named memory that
+// holds a secret (a padded last block, a buffer, a key's own bytes) is
+// wiped where it dies. The x86 kernels still wipe their copies (16 xmm
+// registers: the copy is mostly in memory there anyway) until they are
+// measured on an x86 machine. An unoptimized (Debug, -O0) build keeps
+// every such array in memory and leaves it there unwiped: Debug builds
+// are not a security target. The test
+// CryptoPaths_Tests.AesKernelsLeaveNoRoundKeyOnTheStack holds every arm64
+// kernel to this in optimized builds.
+namespace sgcl::inline v1::crypto::detail {
     // FIPS 197 §5.2, KeyExpansion: the key's words and then each word the
     // XOR of the word Nk before and the last one, the last one rotated,
     // substituted and XORed with a round constant every Nk words (and only
@@ -87,7 +112,7 @@ namespace sgcl::crypto::detail {
         store_be64(p + 8, c.lo);
     }
 
-#if defined(SGCL_CRYPTO_ARM64)
+#if defined(SGCL_CRYPTO_LAYOUT_ARM64)
     struct AesArm64Key {
         std::array<uint8x16_t, 15> rk;
         unsigned rounds;
@@ -98,7 +123,9 @@ namespace sgcl::crypto::detail {
     struct AesArm64DecryptKey {
         std::array<uint8x16_t, 15> rk;
     };
+#endif
 
+#if defined(SGCL_CRYPTO_ARM64)
     // SubWord with AESE: the word in all four columns, a zero round key;
     // ShiftRows moves bytes between columns that are all the same, so the
     // first column is SubBytes of the word
@@ -109,32 +136,35 @@ namespace sgcl::crypto::detail {
         return vgetq_lane_u32(vreinterpretq_u32_u8(v), 0);
     }
 
-    SGCL_TARGET_ARM64_CRYPTO
-    inline void aes_setup_arm64(AesArm64Key& k, const unsigned char* key, size_t key_size) noexcept {
-        unsigned char round_keys[240];
-        k.rounds = aes_expand_key(key, key_size, round_keys, sub_word_arm64);
-        for (unsigned r = 0; r <= k.rounds; ++r) {
-            k.rk[r] = vld1q_u8(round_keys + 16 * r);
-        }
-        for (unsigned r = k.rounds + 1; r < 15; ++r) {
-            k.rk[r] = vdupq_n_u8(0);
-        }
-        secure_zero(round_keys, sizeof round_keys);
+    // The key schedule of AES-128 and AES-256 in the vector registers: the
+    // last word of the previous round key in all four columns (rotated for
+    // RotWord by the lookup), through AESE with a zero key (ShiftRows moves
+    // nothing when the columns are the same, so this is SubWord), the round
+    // constant into each word's first byte; the four words of the new key
+    // the running XOR of the old ones (three shifts by a word) and that.
+    // A word from the general registers into AESE and back costs about 20
+    // ns a substitution here, ten of them a key: the schedule went from
+    // 250 ns to (measured) a fifth of that, what AES-GCM-SIV pays per
+    // message. AES-192's six-word groups keep the word-by-word schedule.
+    SGCL_INLINE_ARM64_CRYPTO
+    inline uint8x16_t aes_schedule_xor_prefix(uint8x16_t k) noexcept {
+        const uint8x16_t zero = vdupq_n_u8(0);
+        k = veorq_u8(k, vextq_u8(zero, k, 12));
+        k = veorq_u8(k, vextq_u8(zero, k, 12));
+        return veorq_u8(k, vextq_u8(zero, k, 12));
     }
 
-    SGCL_TARGET_ARM64_CRYPTO
-    inline void aes_setup_decrypt_arm64(AesArm64DecryptKey& d, const AesArm64Key& k) noexcept {
-        const unsigned n = k.rounds;
-        d.rk[0] = k.rk[n];
-        for (unsigned i = 1; i < n; ++i) {
-            d.rk[i] = vaesimcq_u8(k.rk[n - i]);
-        }
-        d.rk[n] = k.rk[0];
-        for (unsigned r = n + 1; r < 15; ++r) {
-            d.rk[r] = vdupq_n_u8(0);
-        }
-    }
+    SGCL_API SGCL_TARGET_ARM64_CRYPTO
+    void aes_expand_arm64(AesArm64Key& k, const unsigned char* key, size_t key_size) noexcept;
 
+    SGCL_API SGCL_TARGET_ARM64_CRYPTO
+    void aes_setup_arm64(AesArm64Key& k, const unsigned char* key, size_t key_size) noexcept;
+
+    SGCL_API SGCL_TARGET_ARM64_CRYPTO
+    void aes_setup_decrypt_arm64(AesArm64DecryptKey& d, const AesArm64Key& k) noexcept;
+
+    // Inline: one block per call on the paths of short messages (the tag
+    // mask and a single CTR block of GCM), which a call would serialize
     SGCL_TARGET_ARM64_CRYPTO
     inline uint8x16_t aes_encrypt_v(const AesArm64Key& k, uint8x16_t s) noexcept {
         const unsigned n = k.rounds;
@@ -144,13 +174,8 @@ namespace sgcl::crypto::detail {
         return veorq_u8(vaeseq_u8(s, k.rk[n - 1]), k.rk[n]);
     }
 
-    SGCL_TARGET_ARM64_CRYPTO
-    inline uint8x16_t aes_decrypt_v(const AesArm64DecryptKey& d, unsigned rounds, uint8x16_t s) noexcept {
-        for (unsigned r = 0; r + 1 < rounds; ++r) {
-            s = vaesimcq_u8(vaesdq_u8(s, d.rk[r]));
-        }
-        return veorq_u8(vaesdq_u8(s, d.rk[rounds - 1]), d.rk[rounds]);
-    }
+    SGCL_API SGCL_TARGET_ARM64_CRYPTO
+    uint8x16_t aes_decrypt_v(const AesArm64DecryptKey& d, unsigned rounds, uint8x16_t s) noexcept;
 
     // Eight blocks through the rounds together, the round count known at
     // compile time so that the loops unroll and the keys stay in registers
@@ -225,9 +250,7 @@ namespace sgcl::crypto::detail {
             out += 16;
         }
         vst1q_u8(iv, prev);
-        for (auto& r : rk) {
-            r = vdupq_n_u8(0);
-        }
+        // rk in registers: nothing to wipe (aes_core.h, "Round keys in registers")
     }
 
     SGCL_TARGET_ARM64_CRYPTO
@@ -305,6 +328,7 @@ namespace sgcl::crypto::detail {
             in += 16;
             out += 16;
         }
+        // rk in registers: nothing to wipe (aes_core.h, "Round keys in registers")
     }
 
     template<bool Inc32>
@@ -328,7 +352,7 @@ namespace sgcl::crypto::detail {
     }
 #endif
 
-#if defined(SGCL_CRYPTO_X86)
+#if defined(SGCL_CRYPTO_LAYOUT_X86)
     // AES-NI: AESENC is ShiftRows, SubBytes, MixColumns and the round key
     // (FIPS 197's round in its order: the first key XORed before the
     // rounds, AESENCLAST without MixColumns at the end); AESDEC the
@@ -342,7 +366,9 @@ namespace sgcl::crypto::detail {
     struct AesX86DecryptKey {
         std::array<__m128i, 15> rk;
     };
+#endif
 
+#if defined(SGCL_CRYPTO_X86)
     // SubWord with AESENCLAST: the word in all four columns, a zero round
     // key; ShiftRows moves bytes between columns that are all the same
     SGCL_TARGET_X86_AES
@@ -352,31 +378,11 @@ namespace sgcl::crypto::detail {
         return uint32_t(_mm_cvtsi128_si32(v));
     }
 
-    SGCL_TARGET_X86_AES
-    inline void aes_setup_x86(AesX86Key& k, const unsigned char* key, size_t key_size) noexcept {
-        unsigned char round_keys[240];
-        k.rounds = aes_expand_key(key, key_size, round_keys, sub_word_x86);
-        for (unsigned r = 0; r <= k.rounds; ++r) {
-            k.rk[r] = _mm_loadu_si128(reinterpret_cast<const __m128i*>(round_keys + 16 * r));
-        }
-        for (unsigned r = k.rounds + 1; r < 15; ++r) {
-            k.rk[r] = _mm_setzero_si128();
-        }
-        secure_zero(round_keys, sizeof round_keys);
-    }
+    SGCL_API SGCL_TARGET_X86_AES
+    void aes_setup_x86(AesX86Key& k, const unsigned char* key, size_t key_size) noexcept;
 
-    SGCL_TARGET_X86_AES
-    inline void aes_setup_decrypt_x86(AesX86DecryptKey& d, const AesX86Key& k) noexcept {
-        const unsigned n = k.rounds;
-        d.rk[0] = k.rk[n];
-        for (unsigned i = 1; i < n; ++i) {
-            d.rk[i] = _mm_aesimc_si128(k.rk[n - i]);
-        }
-        d.rk[n] = k.rk[0];
-        for (unsigned r = n + 1; r < 15; ++r) {
-            d.rk[r] = _mm_setzero_si128();
-        }
-    }
+    SGCL_API SGCL_TARGET_X86_AES
+    void aes_setup_decrypt_x86(AesX86DecryptKey& d, const AesX86Key& k) noexcept;
 
     SGCL_TARGET_X86_AES
     inline __m128i aes_encrypt_x(const __m128i* rk, unsigned rounds, __m128i s) noexcept {
@@ -387,14 +393,8 @@ namespace sgcl::crypto::detail {
         return _mm_aesenclast_si128(s, rk[rounds]);
     }
 
-    SGCL_TARGET_X86_AES
-    inline __m128i aes_decrypt_x(const __m128i* rk, unsigned rounds, __m128i s) noexcept {
-        s = _mm_xor_si128(s, rk[0]);
-        for (unsigned r = 1; r < rounds; ++r) {
-            s = _mm_aesdec_si128(s, rk[r]);
-        }
-        return _mm_aesdeclast_si128(s, rk[rounds]);
-    }
+    SGCL_API SGCL_TARGET_X86_AES
+    __m128i aes_decrypt_x(const __m128i* rk, unsigned rounds, __m128i s) noexcept;
 
     template<unsigned Rounds>
     SGCL_INLINE_X86_AES
@@ -469,9 +469,7 @@ namespace sgcl::crypto::detail {
             out += 16;
         }
         store128(iv, prev);
-        for (auto& r : rk) {
-            r = _mm_setzero_si128();
-        }
+        secure_zero_object(rk);
     }
 
     SGCL_TARGET_X86_AES
@@ -552,9 +550,7 @@ namespace sgcl::crypto::detail {
             in += 16;
             out += 16;
         }
-        for (auto& r : rk) {
-            r = _mm_setzero_si128();
-        }
+        secure_zero_object(rk);
     }
 
     template<bool Inc32>
@@ -579,15 +575,7 @@ namespace sgcl::crypto::detail {
 #endif
 
     // The bitsliced cipher of aes_portable.h
-    inline void aes_setup_portable(AesPortableKey& k, const unsigned char* key, size_t key_size) noexcept {
-        unsigned char round_keys[240];
-        unsigned rounds = aes_expand_key(key, key_size, round_keys, sub_word_portable);
-        aes_portable_load_round_keys(k, round_keys, rounds);
-        for (unsigned r = rounds + 1; r < 15; ++r) {
-            k.rk[r] = {};
-        }
-        secure_zero(round_keys, sizeof round_keys);
-    }
+    SGCL_API void aes_setup_portable(AesPortableKey& k, const unsigned char* key, size_t key_size) noexcept;
 
     template<bool Inc32>
     inline void aes_ctr_blocks_portable(const AesPortableKey& k, Counter& c, const unsigned char* in, unsigned char* out, size_t n) noexcept {
@@ -626,23 +614,7 @@ namespace sgcl::crypto::detail {
     }
 
     // CBC's decryption, four blocks at a time through the bitsliced cipher
-    inline void aes_cbc_decrypt_portable(const AesPortableKey& k, unsigned char* iv, const unsigned char* in, unsigned char* out, size_t n) noexcept {
-        unsigned char c[64], b[64] = {};
-        while (n > 0) {
-            size_t m = n < 4 ? n : 4;
-            sgcl::detail::copy_bytes(c, in, 16 * m);
-            sgcl::detail::copy_bytes(b, in, 16 * m);
-            aes_portable_decrypt4(k, b, b);
-            for (size_t i = 0; i < 16 * m; ++i) {
-                out[i] = (unsigned char)(b[i] ^ (i < 16 ? iv[i] : c[i - 16]));
-            }
-            std::memcpy(iv, c + 16 * (m - 1), 16);
-            in += 16 * m;
-            out += 16 * m;
-            n -= m;
-        }
-        secure_zero(b, sizeof b);
-    }
+    SGCL_API void aes_cbc_decrypt_portable(const AesPortableKey& k, unsigned char* iv, const unsigned char* in, unsigned char* out, size_t n) noexcept;
 
     // A key and its path: set up by the processor's instructions where its
     // gate (cpu::crypto() on arm64, cpu::aes() on x86-64) says they are
@@ -658,10 +630,10 @@ namespace sgcl::crypto::detail {
         unsigned rounds = 0;
         union {
             AesPortableKey portable;
-#if defined(SGCL_CRYPTO_ARM64)
+#if defined(SGCL_CRYPTO_LAYOUT_ARM64)
             AesArm64Key arm64;
 #endif
-#if defined(SGCL_CRYPTO_X86)
+#if defined(SGCL_CRYPTO_LAYOUT_X86)
             AesX86Key x86;
 #endif
         };
@@ -669,44 +641,50 @@ namespace sgcl::crypto::detail {
         SGCL_INLINE_HOT AesEncryptKey() noexcept
         : portable() {
         }
+
+        // A key whose storage aes_setup is about to write in full, for a
+        // key made per message (AES-GCM-SIV's): the zeroing of the largest
+        // path's planes, a kilobyte, skipped
+        struct Uninitialized {};
+
+        SGCL_INLINE_HOT explicit AesEncryptKey(Uninitialized) noexcept {
+        }
     };
+
+    // The bytes of the key's own path zeroed (a key set up by aes_setup):
+    // what secure_zero_object does to the whole, without the kilobyte of a
+    // path the key does not take
+    SGCL_INLINE_HOT void aes_key_wipe(AesEncryptKey& k) noexcept {
+#if defined(SGCL_CRYPTO_ARM64)
+        if (k.path == AesPath::arm64) {
+            secure_zero(&k.arm64, sizeof k.arm64);
+            k.rounds = 0;
+            return;
+        }
+#endif
+#if defined(SGCL_CRYPTO_X86)
+        if (k.path == AesPath::x86) {
+            secure_zero(&k.x86, sizeof k.x86);
+            k.rounds = 0;
+            return;
+        }
+#endif
+        secure_zero(&k, sizeof k);
+    }
 
     // The inverse cipher's keys, where the path has its own (AESIMC's
     // equivalent inverse cipher); the bitsliced one runs on the round keys
     // as they are
     struct AesDecryptKey {
-#if defined(SGCL_CRYPTO_ARM64)
+#if defined(SGCL_CRYPTO_LAYOUT_ARM64)
         AesArm64DecryptKey arm64{};
 #endif
-#if defined(SGCL_CRYPTO_X86)
+#if defined(SGCL_CRYPTO_LAYOUT_X86)
         AesX86DecryptKey x86{};
 #endif
     };
 
-    inline void aes_setup(AesEncryptKey& k, const unsigned char* key, size_t key_size) noexcept {
-#if defined(SGCL_CRYPTO_ARM64)
-        if (sgcl::detail::cpu::crypto()) {
-            k.path = AesPath::arm64;
-            k.arm64 = AesArm64Key{};
-            aes_setup_arm64(k.arm64, key, key_size);
-            k.rounds = k.arm64.rounds;
-            return;
-        }
-#endif
-#if defined(SGCL_CRYPTO_X86)
-        if (sgcl::detail::cpu::aes()) {
-            k.path = AesPath::x86;
-            k.x86 = AesX86Key{};
-            aes_setup_x86(k.x86, key, key_size);
-            k.rounds = k.x86.rounds;
-            return;
-        }
-#endif
-        k.path = AesPath::portable;
-        k.portable = AesPortableKey{};
-        aes_setup_portable(k.portable, key, key_size);
-        k.rounds = k.portable.rounds;
-    }
+    SGCL_API void aes_setup(AesEncryptKey& k, const unsigned char* key, size_t key_size) noexcept;
 
     SGCL_INLINE_HOT void aes_setup_decrypt([[maybe_unused]] AesDecryptKey& d, [[maybe_unused]] const AesEncryptKey& k) noexcept {
 #if defined(SGCL_CRYPTO_ARM64)

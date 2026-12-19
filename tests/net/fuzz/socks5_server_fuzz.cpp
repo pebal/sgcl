@@ -10,10 +10,12 @@
 // (their end the input's). What must hold: a message taken is whole and no
 // longer than the bytes; a method chosen is one offered or none (0xFF); a
 // target read is "host:port" with a port and a host without white space;
-// an address read back to bytes and read again is the same target.
+// an address read back to bytes and read again is the same target; an
+// empty username is refused; a request refused for its ATYP has an ATYP
+// of no meaning.
 // Built with libFuzzer (tests/fuzz/run.sh tests/net/fuzz/socks5_server_fuzz.cpp) or
 // replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/net/socks5.h"
+#include <sgcl/net/socks5.h>
 
 #include <cstdint>
 #include <string>
@@ -78,17 +80,23 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         return 0;
     }
     if (method == 0x02) {
-        std::string user, password;
+        std::string user;
+        crypto::secret_text password;
         r = nd::socks5_take_userpass(b, used, user, password);
+        check(r >= -1 && r <= 1);
         if (r <= 0) {
             return 0;
         }
-        check(used <= b.size() && user.size() <= 255 && password.size() <= 255);
+        check(used <= b.size() && !user.empty() && user.size() <= 255 && password.size() <= 255);   // RFC 1929: ULEN 1 to 255
         b.remove_prefix(used);
     }
     uint8_t cmd = 0;
     std::string target;
     r = nd::socks5_take_request(b, used, cmd, target);
+    check(r >= -2 && r <= 1);   // -1 REP 1, -2 REP 8 (an ATYP of no meaning)
+    if (r == -2) {
+        check(b.size() >= 4 && uint8_t(b[3]) != 1 && uint8_t(b[3]) != 3 && uint8_t(b[3]) != 4);
+    }
     if (r == 1) {
         check(used <= b.size());
         check_target(target);

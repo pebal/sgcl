@@ -3,7 +3,7 @@
 # sgcl::crypto::xchacha20_poly1305::xchacha20_poly1305
 
 ```cpp
-explicit xchacha20_poly1305(const slice<const byte>& key);            // (1)
+explicit xchacha20_poly1305(span<const byte> key);                    // (1)
 xchacha20_poly1305(xchacha20_poly1305&& other) noexcept = default;    // (2)
 ```
 
@@ -37,8 +37,8 @@ through [from_key](from_key.md), which gives an error instead of throwing.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -46,9 +46,9 @@ int main() {
     crypto::xchacha20_poly1305 aead(vector<byte>(32));
     crypto::xchacha20_poly1305 taken = std::move(aead);
     string text = "sealed under a random nonce";
-    println("{}", string(taken.open_random(taken.seal_random(text))));
+    println("{}", string(taken.open_random(taken.seal_random(text.as_span()))));
     try {
-        auto sealed = aead.seal_random(text);
+        auto sealed = aead.seal_random(text.as_span());
     } catch (const logic_error& e) {
         println("{}", e.what());
     }

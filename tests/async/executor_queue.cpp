@@ -10,7 +10,8 @@
 // queued, frames kept alive by the queue alone through collections, an
 // executor dropped with frames on it, tasks moving between two executors,
 // a strand and the workers.
-#include "tests/types.h"
+#include <tests/types.h>
+#include <tests/common/eventually.h>
 
 using namespace sgcl::async;
 
@@ -27,13 +28,6 @@ namespace {
         int value;
         inline static sgcl::atomic<int> alive = {0};
     };
-
-    SGCL_ALWAYS_INLINE void settle() {
-        collector::clear_stack();
-        for (int i = 0; i < 3; ++i) {
-            collector::force_collect(true);
-        }
-    }
 
     // Waits for a count a detached task keeps, a minute at most
     void wait_for(const sgcl::atomic<int>& count, int value) {
@@ -197,9 +191,7 @@ TEST(ExecutorQueue_Tests, ManyTasksHopOntoOneStrand) {
     EXPECT_EQ(counter, 16 * 2000);       // a plain int, one task at a time
     EXPECT_EQ(overlaps.load(), 0);
     EXPECT_EQ(wrong.load(), 0);
-    for (int i = 0; i < 1000 && s.busy(); ++i) {
-        std::this_thread::sleep_for(1ms);
-    }
+    (void)test_wait::eventually([&] { return !s.busy(); });
     EXPECT_FALSE(s.busy());
     sgcl::async::scheduler::stop();
 }
@@ -234,9 +226,7 @@ TEST(ExecutorQueue_Tests, StrandKeepsEachProducersOrder) {
         }
         EXPECT_EQ(out, 0) << "producer " << k;   // one thread's pushes in its order
     }
-    for (int i = 0; i < 1000 && s.busy(); ++i) {
-        std::this_thread::sleep_for(1ms);
-    }
+    (void)test_wait::eventually([&] { return !s.busy(); });
     EXPECT_FALSE(s.busy());
     sgcl::async::scheduler::stop();
 }
@@ -290,12 +280,12 @@ TEST(ExecutorQueue_Tests, QueuedFramesAreHeldByTheQueueAlone) {
             ex.go(checks(make_tracked<Held>(i), i, bad, ran));   // detached: the queue's links are all that holds the frames
         }
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(Held::alive.load(), N);
     EXPECT_EQ(ex.poll(), size_t(N));
     EXPECT_EQ(ran.load(), N);
     EXPECT_EQ(bad.load(), 0);
-    settle();
+    settle_heap();
     EXPECT_EQ(Held::alive.load(), 0);    // and let go of once taken: a frame run holds nothing of the queue
     sgcl::async::scheduler::stop();
 }
@@ -315,7 +305,7 @@ TEST(ExecutorQueue_Tests, AnExecutorDroppedWithFramesQueued) {
             ex.go(checks(make_tracked<Held>(i), i, bad, ran));
         }
     });
-    settle();                            // the queue, its stub and every frame on it: nothing holds them
+    settle_heap();                       // the queue, its stub and every frame on it: nothing holds them
     EXPECT_EQ(Held::alive.load(), 0);
     EXPECT_EQ(ran.load(), N);
     EXPECT_EQ(bad.load(), 0);

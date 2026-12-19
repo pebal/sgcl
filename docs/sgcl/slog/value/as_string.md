@@ -6,7 +6,7 @@
 string as_string() const;
 ```
 
-Returns the text of a value of kind `string`, whatever made it: a literal, a `string`, an `io::error`'s or an `error_code`'s message, an exception's text, or the text of a type that writes itself (`write_text`, `format_value`, `to_text`, `to_string`), written now. A value of another kind is a mistake of the program: a `logic_error`, where Go panics.
+Returns the text of a value of kind `string`, whatever made it: a literal, a `string`, the message of an error of the library's ([family::error](../../core/family/error.md)) or of an `error_code`, an exception's text, or the text of a type that writes itself (`write_text`, `format_value`, `to_text`, `to_string`), written now; for an `encoding::json` given as the value, its compact text, made now, with the logger's [options](../options.md)`::redact` looking at its member names in a record a logging call hands out (`[REDACTED]` under one on the list). A value of another kind is a mistake of the program: a `logic_error`, where Go panics.
 
 ## Parameters
 
@@ -18,7 +18,8 @@ The text, a new [string](../../core/string/README.md).
 
 ## Complexity
 
-Linear in the length of the text.
+Linear in the length of the text; for a document, linear in its size, with a copy of it when a member's name is on
+the list.
 
 ## Exceptions
 
@@ -27,9 +28,9 @@ Linear in the length of the text.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
-#include "sgcl/slog.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
+#include <sgcl/slog.h>
 
 using namespace sgcl;
 

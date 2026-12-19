@@ -44,13 +44,14 @@ element is destroyed exactly once, but the values have changed, as with `std::ve
 ## Notes
 
 A reallocation leaves the old buffer to the collector instead of freeing it: a [slice](../slice/README.md) taken
-before the call still reads the old elements. The capacity of a growth is at least twice the old one.
+before the call keeps the old buffer, and what it reads there depends on the type of the elements
+([as_slice](as_slice.md)). The capacity of a growth is at least twice the old one.
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

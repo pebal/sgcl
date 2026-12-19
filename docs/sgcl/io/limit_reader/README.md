@@ -3,14 +3,17 @@
 # sgcl::io::limit_reader
 
 ```cpp
-#include "sgcl/io/stream.h"   // or "sgcl/io.h"
+#include <sgcl/io/stream.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
-    class limit_reader;   // : public mixin::reader<limit_reader>
+    class limit_reader final : public mixin::reader<limit_reader> {
+    public:
+        using families = sgcl::families<family::reader>;
+    };
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::io::limit_reader` is a reader of the first `n` bytes of another reader, then the end: what Go's
 `io.LimitReader` is. `io::copy(w, io::limit_reader(r, n))` is Go's `io.CopyN`, and a decoder given a member of an
@@ -35,7 +38,7 @@ for one call, not for a stream).
 | [read, async_read](read.md) | reads bytes of the source, no more than remain |
 | [remaining](remaining.md) | the number of bytes the limit still lets through |
 
-#### From mixin::reader
+#### From io::mixin::reader
 
 The rest of what a reader does, each an algorithm of io over this stream ([mixin::reader](../mixin/reader/README.md)).
 
@@ -49,7 +52,7 @@ The rest of what a reader does, each an algorithm of io over this stream ([mixin
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -3,10 +3,10 @@
 # sgcl::crypto::constant_time
 
 ```cpp
-#include "sgcl/crypto/constant_time.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/constant_time.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::constant_time {
-    [[nodiscard]] bool equal(const slice<const byte>& a, const slice<const byte>& b) noexcept;
+    [[nodiscard]] bool equal(span<const byte> a, span<const byte> b) noexcept;
 }
 ```
 
@@ -21,26 +21,26 @@ exit.
 
 ## Rules
 
-- **The lengths are not secret**: two slices of different sizes are unequal at once, as in Go. A tag is compared with
+- **The lengths are not secret**: two spans of different sizes are unequal at once, as in Go. A tag is compared with
   one of the length its protocol fixes.
 - **`[[nodiscard]]`**: a comparison whose result is dropped is a check that was never made; the compiler warns. The
   library's own checks — [hmac](../hmac/README.md)'s `verify`, the AEADs' `open`, the `==` of [secret\<N\>](../secret/README.md) and
   [secret_bytes](../secret_bytes/README.md) — go through it.
-- **Takes whatever converts to a slice of bytes**: a digest (`array<byte, N>`), a `vector<byte>`, a `std::array`, a
-  `std::vector<std::byte>`, a secret, a slice.
+- **Takes whatever converts to a span of bytes**: a digest (`array<byte, N>`), a `vector<byte>`, a `std::array`, a
+  `std::vector<std::byte>`, a secret, a slice; a text through its `as_span()`.
 
 ## Member functions
 
 | Function | Description |
 |---|---|
-| [equal](equal.md) | checks whether two slices hold the same bytes, in a time that depends on their length only |
+| [equal](equal.md) | checks whether two spans hold the same bytes, in a time that depends on their length only |
 
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -3,7 +3,7 @@
 # sgcl::net::url::with_username
 
 ```cpp
-expected<url, io::error> with_username(const string& username) const noexcept;
+expected<url, io::error> with_username(string_view username) const noexcept;
 ```
 
 The URL with the user name given, escaped with the standard's userinfo set; the empty string removes it.
@@ -32,8 +32,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

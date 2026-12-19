@@ -3,7 +3,7 @@
 # sgcl::time::earlier_t, sgcl::time::later_t
 
 ```cpp
-#include "sgcl/time/date.h"   // or "sgcl/time.h"
+#include <sgcl/time/date.h>   // or <sgcl/time.h>
 
 namespace sgcl::time {
     inline constexpr struct earlier_t {
@@ -47,8 +47,8 @@ of a time shown twice and a skipped time moved on, which is what Java, JavaScrip
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/time.h"
+#include <sgcl/io.h>
+#include <sgcl/time.h>
 #include <type_traits>
 
 using namespace sgcl;

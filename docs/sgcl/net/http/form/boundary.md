@@ -28,16 +28,16 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
 int main() {
     net::http::form f{{"a", "1"}};
     vector<byte> body = f.reader().value().read_all().value();
-    string text(slice<const char>(reinterpret_cast<const char*>(body.data()), body.size()));
+    string text(body.as_span());
     println("{} {}", f.boundary().size(), text.starts_with("--" + f.boundary() + "\r\n"));
 }
 ```

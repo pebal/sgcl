@@ -40,9 +40,9 @@ producer when it waits in [push](push.md) on that cell, and only then.
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -69,5 +69,5 @@ nullopt
 ## See also
 
 - [pop](pop.md): waits for an element
-- [try_push](try_push.md), [push](push.md): the producer's side
+- [try_push](../mixin/bounded_queue/try_push.md), [push](push.md): the producer's side
 - [sgcl::concurrent::spsc_queue\<T\>](README.md)

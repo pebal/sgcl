@@ -3,7 +3,7 @@
 # sgcl::atomic\<H\>
 
 ```cpp
-#include "sgcl/core/atomic.h"   // or "sgcl/core.h"
+#include <sgcl/core/atomic.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     template<req::handle H>
@@ -11,7 +11,7 @@ namespace sgcl {
 }
 ```
 
-**Requires [rooted](../rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../box/README.md) outside a stack or a managed object.**
 
 `sgcl::atomic<H>` is the atomic of a handle: a public type that is one tracked word to the object inside it, whose
 copies share that object ([req::handle](../req/handle.md)): a [string](../string/README.md), `io::file`, `io::buffer`,
@@ -31,7 +31,7 @@ A type of the program takes part the way the library's handles do, by satisfying
 
 ## Rules
 
-- A global handle replaced at run time is a [rooted](../rooted/README.md) handle under an
+- A global handle replaced at run time is a handle in a [box](../box/README.md) under an
   [atomic_ref](../atomic_ref-handle/README.md).
 - It is neither copyable nor movable, like `std::atomic`.
 - Every operation is lock-free (`is_always_lock_free`) and may be called from any thread.
@@ -74,8 +74,8 @@ A type of the program takes part the way the library's handles do, by satisfying
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -111,5 +111,5 @@ db2.internal
 
 - [atomic_ref\<H\>](../atomic_ref-handle/README.md): the same operations on a handle that is not declared atomic
 - [atomic\<tracked_ptr\<T\>\>](../atomic-tracked_ptr/README.md): the atomic of a tracked pointer
-- [req::handle](../req/handle.md), [string](../string/README.md), [rooted](../rooted/README.md)
+- [req::handle](../req/handle.md), [string](../string/README.md), [box](../box/README.md)
 - [sgcl::atomic\<T\>](../atomic.md)

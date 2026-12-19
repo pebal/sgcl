@@ -3,7 +3,7 @@
 # sgcl::txt::collator::key
 
 ```cpp
-vector<byte> key(const string& text) const noexcept;
+vector<byte> key(string_view text) const noexcept;
 ```
 
 Returns the sort key of a text: a sequence of bytes that compares, byte by byte, exactly the way the collator
@@ -38,8 +38,8 @@ buffer of the caller's instead of allocating one a word.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

@@ -3,7 +3,7 @@
 # sgcl::crypto::mldsa65::private_key::from_seed
 
 ```cpp
-static expected<private_key, error> from_seed(const slice<const byte>& seed) noexcept;
+static expected<private_key, error> from_seed(span<const byte> seed) noexcept;
 ```
 
 The key of a seed ξ of 32 bytes (ML-DSA.KeyGen_internal, FIPS 204 Algorithm 6): the private key's form RFC 9881 recommends and Go's `mldsa.NewPrivateKey` takes, what [seed](seed.md) gives back. The same seed gives the same key here and in Go, byte for byte.
@@ -29,9 +29,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

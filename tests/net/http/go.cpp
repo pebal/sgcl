@@ -10,9 +10,11 @@
 // server's count of connections) and Go's client against the module's
 // server (keep-alive, 1 MB with a length and chunked, 100-continue, HEAD,
 // 404, a stream, a redirect, 800 requests from 32 goroutines).
-#include "tests/types.h"
-#include "tests/source_root.h"
-#include "sgcl/net/http/http.h"
+#include <tests/types.h>
+#include <tests/net/helper_process.h>
+#include <tests/common/temp_dir.h>
+#include <tests/source_root.h>
+#include <sgcl/net/http/http.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -30,33 +32,16 @@ namespace {
     // The peer built once; "" when there is no go to build it with
     const std::string& peer() {
         static std::string path = [] {
-            if (std::system("command -v go > /dev/null 2>&1") != 0) {
+            if (!test_helpers::have_tool("go")) {
                 return std::string();
             }
-            auto src = source_root() / "tests/net/http/go_peer/main.go";
-            auto out = std::filesystem::temp_directory_path() / "sgcl_http_go_peer";
-            std::string cmd = "go build -o '" + out.string() + "' '" + src.string() + "' 2>&1";
-            if (std::system(cmd.c_str()) != 0) {
-                return std::string();
-            }
-            return out.string();
+            return test_helpers::go_helper("tests/net/http/go_peer/main.go", "sgcl_http_go_peer");
         }();
         return path;
     }
 
     std::string run(const std::string& cmd) {
-        std::string out;
-        FILE* p = popen(cmd.c_str(), "r");
-        if (!p) {
-            return out;
-        }
-        char buf[4096];
-        size_t n;
-        while ((n = fread(buf, 1, sizeof(buf), p)) > 0) {
-            out.append(buf, n);
-        }
-        pclose(p);
-        return out;
+        return test_helpers::output_of(cmd);
     }
 }
 
@@ -64,12 +49,10 @@ TEST(HttpGo_Tests, OurClientAgainstGosServer) {
     if (peer().empty()) {
         GTEST_SKIP() << "no go to build the peer with";
     }
-    FILE* p = popen(("'" + peer() + "' server").c_str(), "r");
+    test_helpers::helper_process p("'" + peer() + "' server", test_helpers::ServeCap);   // stopped on every way out
     ASSERT_TRUE(p);
-    char line[64] = {};
-    ASSERT_TRUE(fgets(line, sizeof(line), p));
-    int port = std::atoi(line + 5);
-    ASSERT_GT(port, 0);
+    const int port = p.read_port();
+    ASSERT_GT(port, 0) << p.note();
     std::string base = "http://127.0.0.1:" + std::to_string(port);
     auto at = [&](const std::string& path) { return sgcl::string(base + path); };
     net::http::client c;
@@ -81,7 +64,7 @@ TEST(HttpGo_Tests, OurClientAgainstGosServer) {
     EXPECT_EQ(*hello->text(), "hello from go\n");
     auto date = hello->headers().date("Date");                  // Go's Date read as an instant
     ASSERT_TRUE(date);
-    EXPECT_LE(std::abs(date->unix() - time::now().unix()), 5);
+    EXPECT_LE(std::abs(date->unix_seconds() - time::now().unix_seconds()), 5);
 
     auto stream = c.get(at("/stream"));
     ASSERT_TRUE(stream);
@@ -158,7 +141,6 @@ TEST(HttpGo_Tests, OurClientAgainstGosServer) {
     EXPECT_EQ(*conns->text(), "2");
 
     (void)c.get(at("/quit"));
-    pclose(p);
 }
 
 TEST(HttpGo_Tests, GosClientAgainstOurServer) {
@@ -176,7 +158,7 @@ TEST(HttpGo_Tests, GosClientAgainstOurServer) {
             w.error(net::http::status::bad_request);
             co_return;
         }
-        w.write(slice<const byte>(*b));
+        w.write(span<const byte>(*b));
     });
     s.route("GET /stream", [](net::http::request, net::http::response_writer w) -> async::task<> {
         for (int i : range(3)) {

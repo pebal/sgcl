@@ -15,11 +15,13 @@
 // whole RRset; the failures, the stop, TCP for a truncated answer. The
 // SvcParams reader alone (net/detail/dns_message.h) on the same vectors, and
 // against Go's dns/dnsmessage (tools/svcb_oracle.go) on random messages.
-#include "tests/types.h"
-#include "tests/source_root.h"
-#include "tests/net/dns_server.h"
+#include <tests/types.h>
+#include <tests/net/capped_starts.h>
+#include <tests/common/temp_dir.h>
+#include <tests/source_root.h>
+#include <tests/net/dns_server.h>
 
-#include "sgcl/io/exec.h"
+#include <sgcl/io/exec.h>
 
 #include <filesystem>
 #include <fstream>
@@ -35,7 +37,7 @@ namespace {
     using sgcl::net::dns;
 
     std::string str(const sgcl::string& s) {
-        return std::string(s.view());
+        return std::string(s.as_string_view());
     }
 
     std::string bytes_text(const vector<byte>& v) {
@@ -427,16 +429,20 @@ TEST(NetDnsHttps_Tests, Failures) {
     ASSERT_FALSE(stopped.has_value());
     EXPECT_EQ(stopped.error().code(), std::errc::operation_canceled);
     EXPECT_EQ(b.udp_queries.load(), before);
-    // a stop while the server holds the answer
-    b.delay = std::chrono::milliseconds(300);
+    // a stop while the answer has not come: the server drops the query
+    // (before: it answered 300 ms late, which a slow machine could take
+    // before the stop of 50 ms), the query's timeout two minutes; ECANCELED
+    // tells the stop from both, the time only a net of 30 s (RULES,
+    // tests under load)
+    b.drop = 1;
     async::stop_source later;
     later.stop_after(50 * millisecond);
     auto t0 = std::chrono::steady_clock::now();
-    auto late = dns::async_lookup_svcb("tc.example.test.", s.options(std::chrono::milliseconds(2000)), later.token()).wait();
+    auto late = dns::async_lookup_svcb("tc.example.test.", s.options(std::chrono::milliseconds(120000)), later.token()).wait();
     ASSERT_FALSE(late.has_value());
     EXPECT_EQ(late.error().code(), std::errc::operation_canceled);
-    EXPECT_LT(std::chrono::steady_clock::now() - t0, std::chrono::milliseconds(280));
-    b.delay = std::chrono::milliseconds(0);
+    EXPECT_LT(std::chrono::steady_clock::now() - t0, std::chrono::milliseconds(30000));
+    b.drop = 0;
     // past the UDP payload: TC by the server's writer, then TCP
     int tcp = b.tcp_queries.load();
     auto big = dns::lookup_https("big.example.test.", s.options());
@@ -507,12 +513,12 @@ namespace {
             if (go.empty()) {
                 return std::string();
             }
-            io::command root(sgcl::string(go), sgcl::string("env"), sgcl::string("GOROOT"));
-            auto out = root.output();
+            io::command root = test_helpers::capped(test_helpers::ProbeCap, go, {sgcl::string("env"), sgcl::string("GOROOT")});
+            auto out = test_helpers::output_of(root);
             if (!out) {
                 return std::string();
             }
-            std::string goroot(out->view());
+            std::string goroot(out->as_string_view());
             while (!goroot.empty() && (goroot.back() == '\n' || goroot.back() == '\r')) {
                 goroot.pop_back();
             }
@@ -521,7 +527,7 @@ namespace {
             if (!fs::exists(vendored / "svcb.go")) {
                 return std::string();
             }
-            auto d = fs::temp_directory_path() / ("sgcl_svcb_oracle_" + std::to_string(::getpid()));
+            auto d = sgcl_test::temp_root() / ("sgcl_svcb_oracle_" + std::to_string(::getpid()));
             std::error_code ec;
             fs::create_directories(d / "dnsmessage", ec);
             for (auto& f : fs::directory_iterator(vendored)) {
@@ -533,9 +539,9 @@ namespace {
             fs::copy_file(source_root() / "tools/svcb_oracle.go", d / "main.go", fs::copy_options::overwrite_existing, ec);
             std::ofstream(d / "go.mod") << "module svcboracle\n\ngo 1.22\n";
             std::string bin = (d / "svcb_oracle").string();
-            io::command b(sgcl::string(go), sgcl::string("build"), sgcl::string("-o"), sgcl::string(bin), sgcl::string("."));
+            io::command b = test_helpers::capped(test_helpers::BuildCap, go, {sgcl::string("build"), sgcl::string("-o"), sgcl::string(bin), sgcl::string(".")});
             b.dir = sgcl::string(d.string());   // a module of no requirement: nothing to fetch
-            auto r = b.combined_output();
+            auto r = test_helpers::combined_output_of(b);
             return r.has_value() && fs::exists(bin) ? bin : std::string();
         }();
         return built;
@@ -626,11 +632,11 @@ TEST(NetDnsHttps_Tests, AgainstGo) {
         auto bar = m.find_last_of('|');
         input += hex(m.substr(0, bar)) + " " + m.substr(bar + 1) + "\n";
     }
-    io::command go{sgcl::string(bin)};
+    io::command go = test_helpers::capped(test_helpers::QueryCap, bin);   // a run the cap ended fails the test
     go.in = make_tracked<io::buffer>(sgcl::string(input));
-    auto out = go.output();
+    auto out = test_helpers::output_of(go);
     ASSERT_TRUE(out.has_value()) << str(out.error().message());
-    std::istringstream lines{std::string(out->view())};
+    std::istringstream lines{std::string(out->as_string_view())};
     std::string line;
     size_t i = 0, agreed = 0, refused = 0, disordered = 0;
     while (std::getline(lines, line) && i < msgs.size()) {

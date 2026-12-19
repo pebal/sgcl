@@ -17,9 +17,21 @@ Returns the elements as a [slice](../slice/README.md) that holds the buffer they
 - (3–4) The elements `[pos, pos + n)`, `n` cut to the size: `as_slice(pos)` is every element from `pos` on.
 - (5–6) The conversion: the same as (1–2), so that a function that takes a slice takes a vector as it is.
 
-The slice stays valid whatever the vector does next. A reallocation gives the vector a new buffer and leaves the
-slice on the old one, alive and unchanged, never on freed memory; the destruction of the vector leaves it the
-same way.
+The slice holds the buffer whatever the vector does next: a reallocation gives the vector a new buffer and leaves
+the slice on the old one, never on freed memory. What the old buffer then holds depends on the type of the
+elements, since the vector destroys its moved-from elements as `std::vector` does:
+
+| Element type | After a reallocation, or the vector's destruction |
+|---|---|
+| trivially copyable and holding no tracked word (`int`, `double`, a struct of them) | the slice reads the elements as they were: their bytes were copied, the old ones left in place |
+| `tracked_ptr<T>` | the same: the pointers were copied as words, the old ones left in place, their objects alive while the slice is |
+| any other (`string`, `std::string`, a struct holding one) | the elements in the slice are moved-from and destroyed: they may be read only while the vector neither reallocates nor removes or destroys them, as with a `std::span` |
+
+A change that keeps the buffer works in place, on the buffer the slice is on: for example a write through
+`operator[]`, `erase`, `clear`, `pop_back`, a shrinking `resize`, a `push_back`, `insert`, `emplace`, `assign` or
+growing `resize` within the capacity, `sort`, `reverse`, `fill`. An element it moves the slice sees moved, and one
+it destroys the slice sees destroyed, a `tracked_ptr` as null and an element of the last row destroyed; one of the
+first row stays as it was.
 
 ## Parameters
 
@@ -43,10 +55,11 @@ Constant.
 
 ## Notes
 
-`as_slice` has no counterpart in `std::vector`: a `std::span` of a vector dangles after a reallocation, a slice
-does not. A vector converts to a slice by itself, so a function that takes a slice takes a vector as it is:
-`f(v)`, not `f(v.as_slice())`. A slice of a vector is what a stream reads into, `r.read(v)`, and what a function
-of the library takes as a range of elements.
+`as_slice` has no counterpart in `std::vector`: a `std::span` of a vector points to freed memory after a
+reallocation, a slice keeps the old buffer (what it reads there is in the table above). A vector converts to a
+slice by itself, so a function that takes a slice takes a vector as it is: `f(v)`, not `f(v.as_slice())`. A slice
+of a vector is what a stream reads into, `r.read(v)`, and what a function of the library takes as a range of
+elements.
 
 A write through the slice and a write through the vector reach the same element only while the vector keeps the
 buffer the slice was taken from.
@@ -54,8 +67,8 @@ buffer the slice was taken from.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

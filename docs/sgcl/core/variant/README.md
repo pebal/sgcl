@@ -3,7 +3,7 @@
 # sgcl::variant\<Ts...\>
 
 ```cpp
-#include "sgcl/core/variant.h"   // or "sgcl/core.h"
+#include <sgcl/core/variant.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     template<class... Ts>
@@ -15,8 +15,9 @@ namespace sgcl {
     template<size_t I, class T>
     using variant_alternative_t = typename variant_alternative<I, T>::type;
 
+    struct monostate;
+
     using std::bad_variant_access;
-    using std::monostate;
     using std::variant_npos;
 }
 ```
@@ -38,9 +39,13 @@ The interface is that of `std::variant`: the constructors and their overload res
 `emplace`, `index`, `valueless_by_exception`, `swap`, [get](get.md), [get_if](get_if.md),
 [holds_alternative](holds_alternative.md), [visit](visit.md), `monostate`, `bad_variant_access`,
 `variant_npos`, `variant_size`, `variant_alternative` (also as specializations of the `std` traits), the six
-comparisons and `<=>` when the alternatives have them, `std::hash` when they do. What differs: nothing is
-`constexpr` (the alternatives live in raw storage), the variant is never trivially copyable, and its size is the
-pointer word plus the places of the alternatives that may hold pointers plus the largest of the others
+comparisons and `<=>` when the alternatives have them, `std::hash` when they do. What differs: `monostate`, the
+empty alternative, is a type of the library's own, not `std::monostate`, so a visitor's overload for `std::monostate`
+does not match it (`std::monostate` is an alternative like any other here), and a program with both `using namespace
+std;` and `using namespace sgcl;` writes `sgcl::monostate` (or `std::monostate` for the variant of `std`): a bare
+`monostate` there is a compile error, "ambiguous", never a silent choice of either; nothing is `constexpr` (the
+alternatives live in raw storage), the variant is never trivially copyable, and its size is the pointer word plus the
+places of the alternatives that may hold pointers plus the largest of the others
 (`variant<int, tracked_ptr<T>, weak_ptr<T>>` is 16 bytes). A variant of pointer-free alternatives has no reason to
 be one of these: `std::variant` is smaller and `constexpr`. Go has no sum type; an interface with a type switch is
 its nearest form.
@@ -106,7 +111,7 @@ its nearest form.
 |---|---|
 | `variant_size`, `variant_size_v` | the number of alternatives of a variant type, `const` or not |
 | `variant_alternative`, `variant_alternative_t` | the type of the alternative at an index, `const` with a `const` variant |
-| `monostate` | `std::monostate`: an empty alternative, the first one of a variant that is default constructible otherwise |
+| `monostate` | the library's empty alternative, not `std::monostate`: the first one of a variant that holds nothing yet, and the one that makes a variant default constructible when its other alternatives are not; every two are equal, and `std::hash` gives it one constant |
 | `bad_variant_access` | `std::bad_variant_access`: what `get` and `visit` throw |
 | `variant_npos` | `std::variant_npos`: the `index()` of a valueless variant |
 
@@ -115,7 +120,8 @@ its nearest form.
 `std::variant_size<sgcl::variant<Ts...>>` and `std::variant_alternative<I, sgcl::variant<Ts...>>` give what the
 library's traits give, so generic code that asks `std` finds the alternatives. `std::hash<sgcl::variant<Ts...>>`
 takes part when every alternative has a `std::hash`: the hash of the alternative held, mixed with its index; a
-valueless variant hashes to a constant.
+valueless variant hashes to a constant. `std::hash<sgcl::monostate>` gives one constant, so a variant holding
+`monostate` hashes too.
 
 ## Complexity
 
@@ -126,8 +132,8 @@ indirect call.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <type_traits>
 
 using namespace sgcl;

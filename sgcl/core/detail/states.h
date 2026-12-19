@@ -5,12 +5,13 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "types.h"
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/types.h>
 
 #include <atomic>
 #include <cstdint>
 
-namespace sgcl::detail {
+namespace sgcl::inline v1::detail {
     // Eight slot states at once, SIMD within a 64-bit word: one aligned
     // load of eight state bytes (the states array follows the header, on
     // 8 bytes), the test done on every byte in parallel, the answer as 8

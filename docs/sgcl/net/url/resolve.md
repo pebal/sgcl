@@ -3,7 +3,7 @@
 # sgcl::net::url::resolve
 
 ```cpp
-expected<url, io::error> resolve(const string& reference) const noexcept;
+expected<url, io::error> resolve(string_view reference) const noexcept;
 ```
 
 The reference resolved against this URL: [parse](parse.md)`(reference, *this)`, Go's `URL.Parse` of a reference. The
@@ -31,8 +31,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

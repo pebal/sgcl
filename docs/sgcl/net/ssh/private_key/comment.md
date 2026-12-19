@@ -3,7 +3,7 @@
 # sgcl::net::ssh::private_key::comment
 
 ```cpp
-string comment() const noexcept;
+string comment() const;
 ```
 
 The key's comment: what an OpenSSH key file holds after the key (ssh-keygen's `-C`, `user@host` by default); empty for a PEM key and a key made by [generate](generate.md).
@@ -22,13 +22,13 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/ssh.h"
+#include <sgcl/io.h>
+#include <sgcl/net/ssh.h>
 
 using namespace sgcl;
 

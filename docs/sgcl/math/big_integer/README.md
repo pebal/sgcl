@@ -3,7 +3,7 @@
 # sgcl::math::big_integer
 
 ```cpp
-#include "sgcl/math/big_integer.h"   // or "sgcl/math.h"
+#include <sgcl/math/big_integer.h>   // or <sgcl/math.h>
 
 namespace sgcl::math {
     class big_integer;
@@ -15,7 +15,7 @@ namespace sgcl::math {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::math::big_integer` is a whole number of any size: what Go's `math/big.Int` is, with the manners of an
 `int`. Operators and all: `a * 2 + 1` is written as it reads, `a < 10` and `a == 0` compare with the language's
@@ -43,12 +43,13 @@ words; and a copy is two words with the object of limbs shared, where Go's `new(
   is shared, read by any number of threads without a lock, kept as a key of a [map](../../core/map/README.md) or in an
   [immutable](../../immutable/README.md) container, and never changed while two values have it. `a += b` means
   `a = a + b`: whoever else holds the old value still has it whole.
-- **Written in place when nothing else has it.** The result of an operation that has not been copied since, `sum`
-  in `sum += x`, `f` in `f *= k`, has its object to itself, and `+=`, `-=` and `*=` by a value within `int64_t`
-  write into it while it has room, as Go's `z.Add(z, x)` does, without Go's receiver in the API. A copy (or a
-  negation, which shares the limbs) marks the object shared, with one atomic write the first time, and from then
-  on both values allocate their results as any value does; a move hands the object on and leaves zero behind.
-  Nothing of this shows but in the time: a copy never changes with the value it was taken from.
+- **Written in place when nothing else has it.** The result of an operation that has not been copied since, `sum` in
+  `sum += x`, `f` in `f *= k`, has its object to itself, and `+=`, `-=` and `*=` by a value within `int64_t` write
+  into it while it has room, as Go's `z.Add(z, x)` does, without Go's receiver in the API. A copy (or a negation,
+  which shares the limbs) marks the object shared, with one atomic write the first time, and from then on both values
+  allocate their results as any value does; a move hands the object on, and the value moved from is zero, as a
+  default-constructed `big_integer`, whatever it held. Nothing of this shows but in the time: a copy never changes
+  with the value it was taken from.
 - **An error of the program throws.** A division, a remainder or a `mod` by zero, a negative shift, a NaN or an
   infinity made into a number are `domain_error`; a base outside 2 to 36 is `invalid_argument`; `to_bytes(length)`
   too short and a shift past 2^46 limbs are `length_error`. Go panics in all of these, and `int` would be
@@ -138,7 +139,7 @@ struct sgcl::txt::formatter<sgcl::math::big_integer>;
 `std::hash` hashes the value: equal numbers have equal hashes, a small value and a large one alike, so a `map` or
 a `set` is keyed by numbers. The formatter tells [txt::format](../../txt/format.md) which specifications a number
 takes, so that a literal pattern is checked where it is compiled; the writing is
-[format_value](format_value.md)'s.
+[format_value](format_value.md)'s. The hash is not keyed: for numbers a peer chooses, give the map a keyed hash, so that colliding keys cannot be crafted (`big_float`, `rational` and `decimal` hash through it).
 
 ## Complexity
 
@@ -154,9 +155,9 @@ outside is a long computation, as in any library. The times against Go's `math/b
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 using namespace sgcl;
 

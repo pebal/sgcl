@@ -11,12 +11,12 @@
 // duration::max() (never called), an f that throws (its exception to
 // on_unhandled, no call after it); in real time, a closure's captures
 // living as long as the loop.
-#include "tests/types.h"
+#include <tests/types.h>
+#include <tests/common/eventually.h>
 
 #include <atomic>
 #include <chrono>
 #include <exception>
-#include <memory>
 #include <stdexcept>
 #include <thread>
 
@@ -27,7 +27,7 @@ namespace {
 
     template<class F>
     bool soon(F&& f) {
-        auto until = Steady::now() + 5s;
+        auto until = Steady::now() + test_wait::hang_net();
         while (!f()) {
             if (Steady::now() > until) {
                 return false;
@@ -210,7 +210,7 @@ TEST(Every_Tests, AThrowingCallEndsTheLoop) {
 // frame, called again and again; after the stop, at most a call already
 // started ends
 TEST(Every_Tests, InRealTimeWithAClosuresCaptures) {
-    auto calls = std::make_shared<std::atomic<int>>(0);
+    sgcl::tracked_ptr calls = sgcl::make_tracked<std::atomic<int>>(0);   // the count shared with the loop's frame: a managed object
     sgcl::string name("tick");
     auto s = async::every(2ms, [calls, name] {
         if (name == "tick") {
@@ -219,9 +219,11 @@ TEST(Every_Tests, InRealTimeWithAClosuresCaptures) {
     });
     EXPECT_TRUE(soon([&] { return calls->load() >= 5; }));
     s.request_stop();
-    std::this_thread::sleep_for(10ms);
-    int after = calls->load();
-    std::this_thread::sleep_for(30ms);
-    EXPECT_EQ(calls->load(), after);
+    // a call already started may still end, nothing after it: counted
+    // from the stop (the count read 10 ms after it before, which a loop
+    // not yet at its look at the stop could pass on a loaded machine)
+    const int at_stop = calls->load();
+    std::this_thread::sleep_for(40ms);
+    EXPECT_LE(calls->load(), at_stop + 1);
     async::scheduler::stop();
 }

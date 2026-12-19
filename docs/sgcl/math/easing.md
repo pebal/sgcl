@@ -3,7 +3,7 @@
 # sgcl::math::easing
 
 ```cpp
-#include "sgcl/math/interpolation.h"   // or "sgcl/math.h"
+#include <sgcl/math/interpolation.h>   // or <sgcl/math.h>
 
 namespace sgcl::math {
     class easing;
@@ -68,8 +68,8 @@ Each is a `static const easing`; `ease_in_*` starts slowly, `ease_out_*` ends sl
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 using namespace sgcl;
 

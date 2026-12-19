@@ -10,15 +10,34 @@
 // ssh-keygen and OpenSSL: fingerprints as ssh-keygen -l prints them,
 // encrypted keys, keys written and read back by ssh-keygen), certificates
 // (ssh-keygen -s), known_hosts and authorized_keys.
-#include "tests/types.h"
-#include "tests/source_root.h"
-#include "sgcl/net/ssh.h"
+#include <src/crypto/detail/bcrypt_pbkdf.h>
+#include <src/net/ssh/detail/modp.h>
+#include <tests/types.h>
+#include <tests/net/capped_starts.h>
+#include <tests/common/temp_dir.h>
+#include <tests/common/text_bytes.h>
+#include <src/net/ssh/detail/kex.h>
+#include <src/net/ssh/detail/cipher.h>
+#include <src/net/ssh/detail/keys.h>
+#include <sgcl/io/fs.h>
+#include <src/net/ssh/detail/wire.h>
+#include <tests/source_root.h>
+#include <sgcl/net/ssh.h>
+#include <sgcl/crypto/ecdsa.h>
+#include <sgcl/crypto/ed25519.h>
+#include <sgcl/crypto/ed448.h>
+#include <sgcl/crypto/rsa.h>
+#include <sgcl/crypto/x25519.h>
+#include <sgcl/encoding/base64.h>
+#include <sgcl/crypto/secure_zero.h>
 
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 
 using namespace sgcl;
@@ -55,22 +74,11 @@ namespace {
     }
 
     std::string run(const std::string& cmd) {
-        std::string out;
-        FILE* p = ::popen(cmd.c_str(), "r");
-        if (!p) {
-            return out;
-        }
-        char buf[4096];
-        size_t n;
-        while ((n = fread(buf, 1, sizeof buf, p)) > 0) {
-            out.append(buf, n);
-        }
-        ::pclose(p);
-        return out;
+        return test_helpers::output_of(cmd);
     }
 
     std::filesystem::path temp_dir(const char* name) {
-        auto p = std::filesystem::temp_directory_path() / ("sgcl_ssh_" + std::string(name) + "_" + std::to_string(::getpid()));
+        auto p = sgcl_test::temp_root() / ("sgcl_ssh_" + std::string(name));
         std::filesystem::create_directories(p);
         return p;
     }
@@ -491,19 +499,19 @@ TEST(SshKeys, FilesOfSshKeygenAndOpenSslLoad) {
     };
     const std::string fps = read("fingerprints.txt");
     for (auto& c : cases) {
-        auto k = net::ssh::private_key::load(string(data_path(c.file)), string(c.pass));
-        ASSERT_TRUE(k) << c.file << ": " << k.error().message().view();
+        auto k = net::ssh::private_key::load(string(data_path(c.file)), c.pass);
+        ASSERT_TRUE(k) << c.file << ": " << k.error().message().as_string_view();
         EXPECT_EQ(k->type(), c.type) << c.file;
         auto pub = k->public_key();
         if (std::filesystem::exists(data_path(std::string(c.file) + ".pub"))) {
             auto line = net::ssh::public_key::parse(string(read(std::string(c.file) + ".pub")));
             ASSERT_TRUE(line) << c.file;
             EXPECT_EQ(*line, pub) << c.file;
-            EXPECT_NE(fps.find(std::string(pub.fingerprint().view())), std::string::npos) << c.file << " " << pub.fingerprint().view();
+            EXPECT_NE(fps.find(std::string(pub.fingerprint().as_string_view())), std::string::npos) << c.file << " " << pub.fingerprint().as_string_view();
         }
-        auto sig = k->sign(slice<const byte>("data"));
-        EXPECT_TRUE(pub.verify(slice<const byte>("data"), sig.as_slice())) << c.file;
-        EXPECT_FALSE(pub.verify(slice<const byte>("datA"), sig.as_slice())) << c.file;
+        auto sig = k->sign(text_bytes("data"));
+        EXPECT_TRUE(pub.verify(text_bytes("data"), sig.as_slice())) << c.file;
+        EXPECT_FALSE(pub.verify(text_bytes("datA"), sig.as_slice())) << c.file;
     }
     auto e = net::ssh::private_key::load(string(data_path("ed25519")));
     EXPECT_EQ(e->comment(), "test-ed25519");
@@ -513,16 +521,16 @@ TEST(SshKeys, PassphrasesAndBrokenFiles) {
     auto none = net::ssh::private_key::load(string(data_path("ed25519_enc")));
     ASSERT_FALSE(none);
     EXPECT_EQ(none.error().code(), crypto::errc::authentication);
-    auto wrong = net::ssh::private_key::load(string(data_path("ed25519_enc")), string("wrong"));
+    auto wrong = net::ssh::private_key::load(string(data_path("ed25519_enc")), "wrong");
     ASSERT_FALSE(wrong);
     EXPECT_EQ(wrong.error().code(), crypto::errc::authentication);
-    auto gcm = net::ssh::private_key::load(string(data_path("ed25519_gcm")), string("wrong"));
+    auto gcm = net::ssh::private_key::load(string(data_path("ed25519_gcm")), "wrong");
     EXPECT_EQ(gcm.error().code(), crypto::errc::authentication);
     auto missing = net::ssh::private_key::load(string(data_path("nothing-here")));
     EXPECT_TRUE(missing.error().is_not_found());
     for (std::string bad : {std::string(""), std::string("not a key"), std::string("-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\n-----END OPENSSH PRIVATE KEY-----\n"),
                             std::string("-----BEGIN OPENSSH PRIVATE KEY-----\n")}) {
-        auto k = net::ssh::private_key::parse(slice<const byte>(std::string_view(bad)));
+        auto k = net::ssh::private_key::parse(text_bytes(bad));
         EXPECT_FALSE(k) << bad;
         EXPECT_EQ(k.error().code(), crypto::errc::malformed) << bad;
     }
@@ -530,7 +538,240 @@ TEST(SshKeys, PassphrasesAndBrokenFiles) {
     std::string text = read("ed25519");
     size_t at = text.find('\n') + 40;
     text[at] = text[at] == 'A' ? 'B' : 'A';
-    EXPECT_FALSE(net::ssh::private_key::parse(slice<const byte>(std::string_view(text))));
+    EXPECT_FALSE(net::ssh::private_key::parse(text_bytes(text)));
+}
+
+namespace {
+    // A key file of ssh-keygen (PROTOCOL.key: the magic, the cipher, the KDF
+    // and its options, the count, the public key, the private section) with
+    // its decoded bytes changed by edit(bytes, at, n): `at` the offset of the
+    // public key's string and of the private section's (their 4-byte
+    // lengths), `n` their lengths. The file is written back in its armor
+    template<class Edit>
+    std::string with_key_file_edited(const std::string& file, Edit edit) {
+        const std::string begin = "-----BEGIN OPENSSH PRIVATE KEY-----\n", end = "-----END OPENSSH PRIVATE KEY-----\n";
+        std::string b64;
+        for (char c : file.substr(begin.size(), file.find(end) - begin.size())) {
+            if (c != '\n') {
+                b64 += c;
+            }
+        }
+        auto raw = encoding::base64::standard.decode(string(b64));
+        EXPECT_TRUE(raw.has_value());
+        std::string b(reinterpret_cast<const char*>(raw->data()), raw->size());
+        size_t o = 15;   // "openssh-key-v1\0"
+        auto skip = [&] {
+            const size_t n = size_t(uint8_t(b[o])) << 24 | size_t(uint8_t(b[o + 1])) << 16 | size_t(uint8_t(b[o + 2])) << 8 | size_t(uint8_t(b[o + 3]));
+            o += 4 + n;
+            return n;
+        };
+        skip(), skip(), skip();   // cipher, kdf, kdf options
+        o += 4;                   // the count of keys
+        const size_t public_at = o;
+        const size_t public_n = skip();
+        const size_t section_at = o;
+        const size_t section_n = skip();
+        edit(b, public_at, public_n, section_at, section_n);
+        std::string out = begin;
+        const std::string enc(encoding::base64::standard.encode(span<const byte>(reinterpret_cast<const byte*>(b.data()), b.size())).as_string_view());
+        // the decoded file of an unencrypted key holds its seed: both copies
+        // are zeroed before they go (RULES 3.17), or the managed one stays in
+        // a free slot for a later test's scan of the managed pages
+        // (SshLiveSecrets.APublickeyLoginLeavesNoBufferOfEitherSide, which
+        // looks for this seed; DESIGN 1105 F2)
+        crypto::detail::secure_zero(raw->data(), raw->size());
+        crypto::detail::secure_zero(b.data(), b.size());
+        for (size_t k = 0; k < enc.size(); k += 70) {
+            out += enc.substr(k, 70) + "\n";
+        }
+        return out + end;
+    }
+
+    // The file with a byte of its private section XORed with 0x01 (at
+    // `from_end` bytes from the section's end when from_end, else at `at`
+    // from its start). AES-CTR flips the same bit of the plaintext; AES-GCM's
+    // tag no longer verifies
+    std::string with_private_byte_flipped(const std::string& file, size_t at, bool from_end = false) {
+        return with_key_file_edited(file, [&](std::string& b, size_t, size_t, size_t section_at, size_t n) {
+            const size_t i = section_at + 4 + (from_end ? n - 1 - at : at);
+            b[i] = char(b[i] ^ 0x01);
+        });
+    }
+}
+
+// Under aes256-ctr no tag authenticates the plaintext (RULES 14.32, DESIGN
+// 849): a ciphertext altered past the check words (the key's type, the key's
+// public half, the padding) answers as a wrong passphrase does, one code and
+// one message, under the right passphrase too; under AES-GCM the tag refuses
+// it as a wrong passphrase; unencrypted, the same bytes are malformed
+TEST(SshKeys, NothingAfterTheDecryptionTellsAWrongPassphrase) {
+    auto wrong = net::ssh::private_key::parse(text_bytes(read("ed25519_enc")), "wrong");
+    ASSERT_FALSE(wrong);
+    const std::string want(wrong.error().message().as_string_view());
+    EXPECT_EQ(wrong.error().code(), crypto::errc::authentication);
+    // the private section: check1, check2 (8 bytes), the type's length (4), "ssh-ed25519" (11), the public half's length (4) and its 32 bytes, …
+    struct {
+        size_t at;
+        bool from_end;
+        const char* what;
+    } places[] = {{12, false, "the key's type"}, {8 + 4 + 11 + 4 + 5, false, "the key's public half"}, {0, true, "the padding"}};
+    for (const auto& p : places) {
+        auto ctr = net::ssh::private_key::parse(text_bytes(with_private_byte_flipped(read("ed25519_enc"), p.at, p.from_end)), "correct horse");
+        ASSERT_FALSE(ctr) << p.what;
+        EXPECT_EQ(ctr.error().code(), crypto::errc::authentication) << p.what;
+        EXPECT_EQ(std::string(ctr.error().message().as_string_view()), want) << p.what;
+        auto gcm = net::ssh::private_key::parse(text_bytes(with_private_byte_flipped(read("ed25519_gcm"), p.at, p.from_end)), "correct horse");
+        ASSERT_FALSE(gcm) << p.what;
+        EXPECT_EQ(gcm.error().code(), crypto::errc::authentication) << p.what;
+        auto plain = net::ssh::private_key::parse(text_bytes(with_private_byte_flipped(read("ed25519"), p.at, p.from_end)));
+        ASSERT_FALSE(plain) << p.what;
+        EXPECT_EQ(plain.error().code(), crypto::errc::malformed) << p.what;
+    }
+    // the file unaltered reads under the right passphrase
+    EXPECT_TRUE(net::ssh::private_key::parse(text_bytes(read("ed25519_enc")), "correct horse"));
+}
+
+// What lies around the plaintext under aes256-ctr answers as a wrong
+// passphrase too (RULES 14.32, DESIGN 849; review F3): the public key outside
+// the private section (in the clear, which no tag would cover), altered in
+// its last byte, so that the key decrypted under the right passphrase is not
+// the file's; a private section cut to nothing (no check words: a plaintext
+// shorter than they are) and to its first block (16 bytes: the check words,
+// which still agree, and 8 bytes of the key's type). Under AES-GCM the tag
+// covers the private section, so a cut section fails it (authentication),
+// but not the outer public key: that file decrypts under the right
+// passphrase and is malformed, as it is unencrypted
+TEST(SshKeys, AroundThePlaintextNothingTellsAWrongPassphrase) {
+    auto wrong = net::ssh::private_key::parse(text_bytes(read("ed25519_enc")), "wrong");
+    ASSERT_FALSE(wrong);
+    const std::string want(wrong.error().message().as_string_view());
+    EXPECT_EQ(wrong.error().code(), crypto::errc::authentication);
+    auto outer_key_altered = [](std::string& b, size_t public_at, size_t public_n, size_t, size_t) {
+        const size_t i = public_at + 4 + public_n - 1;   // the last byte of the Ed25519 public key's 32
+        b[i] = char(b[i] ^ 0x01);
+    };
+    auto section_cut_to = [](size_t keep) {
+        return [keep](std::string& b, size_t, size_t, size_t section_at, size_t n) {
+            b.erase(section_at + 4 + keep, n - keep);
+            b[section_at] = b[section_at + 1] = b[section_at + 2] = 0;
+            b[section_at + 3] = char(keep);
+        };
+    };
+    struct {
+        std::string ctr;
+        const char* what;
+    } files[] = {{with_key_file_edited(read("ed25519_enc"), outer_key_altered), "the public key outside"},
+                 {with_key_file_edited(read("ed25519_enc"), section_cut_to(0)), "a plaintext shorter than the check words"},
+                 {with_key_file_edited(read("ed25519_enc"), section_cut_to(16)), "a plaintext of the check words and 8 bytes"}};
+    for (const auto& f : files) {
+        auto ctr = net::ssh::private_key::parse(text_bytes(f.ctr), "correct horse");
+        ASSERT_FALSE(ctr) << f.what;
+        EXPECT_EQ(ctr.error().code(), crypto::errc::authentication) << f.what;
+        EXPECT_EQ(std::string(ctr.error().message().as_string_view()), want) << f.what;
+    }
+    // AES-GCM: the cut section fails the tag; the outer key is not under it
+    auto gcm_cut = net::ssh::private_key::parse(text_bytes(with_key_file_edited(read("ed25519_gcm"), section_cut_to(16))), "correct horse");
+    ASSERT_FALSE(gcm_cut);
+    EXPECT_EQ(gcm_cut.error().code(), crypto::errc::authentication);
+    auto gcm_outer = net::ssh::private_key::parse(text_bytes(with_key_file_edited(read("ed25519_gcm"), outer_key_altered)), "correct horse");
+    ASSERT_FALSE(gcm_outer);
+    EXPECT_EQ(gcm_outer.error().code(), crypto::errc::malformed);
+    auto plain_outer = net::ssh::private_key::parse(text_bytes(with_key_file_edited(read("ed25519"), outer_key_altered)));
+    ASSERT_FALSE(plain_outer);
+    EXPECT_EQ(plain_outer.error().code(), crypto::errc::malformed);
+    // the helper itself keeps a file that reads: an edit that changes nothing
+    auto nothing = [](std::string&, size_t, size_t, size_t, size_t) {};
+    EXPECT_TRUE(net::ssh::private_key::parse(text_bytes(with_key_file_edited(read("ed25519_enc"), nothing)), "correct horse"));
+}
+
+namespace {
+    // The key file with the rounds of its KDF options (PROTOCOL.key: the
+    // options string after the cipher's and the KDF's names holds the salt's
+    // string and the rounds, 4 bytes) rewritten; the salt and the sealed
+    // part kept, so that the file decrypts under its passphrase only where
+    // the rounds are those it was written with
+    std::string with_kdf_rounds(const std::string& file, uint32_t rounds) {
+        return with_key_file_edited(file, [&](std::string& b, size_t, size_t, size_t, size_t) {
+            auto u32_at = [&](size_t o) {
+                return size_t(uint8_t(b[o])) << 24 | size_t(uint8_t(b[o + 1])) << 16 | size_t(uint8_t(b[o + 2])) << 8 | size_t(uint8_t(b[o + 3]));
+            };
+            size_t o = 15;            // "openssh-key-v1\0"
+            o += 4 + u32_at(o);       // the cipher's name
+            o += 4 + u32_at(o);       // the KDF's name
+            o += 4;                   // the options' length
+            o += 4 + u32_at(o);       // the salt
+            b[o] = char(rounds >> 24);
+            b[o + 1] = char(rounds >> 16);
+            b[o + 2] = char(rounds >> 8);
+            b[o + 3] = char(rounds);
+        });
+    }
+}
+
+// DESIGN 852: a key file asks for its own bcrypt_pbkdf rounds, and a round
+// costs up to 6.75 ms (aes256: two 32-byte blocks of the derivation), so the
+// reader takes at most d::MaxBcryptRounds (1024) and refuses more before any
+// derivation, as unsupported with the file's rounds and the bound in the
+// message: under the right passphrase and a wrong one alike (a wrong one
+// would answer authentication had the derivation run; with none, the file
+// answers authentication as every encrypted one does); rounds 0 stay
+// malformed. The testdata key (ssh-keygen, aes256-ctr, 24 rounds) with its
+// rounds rewritten
+TEST(SshKeys, KdfRoundsAboveTheBoundAreRefusedBeforeTheDerivation) {
+    for (uint32_t rounds : {d::MaxBcryptRounds + 1, (uint32_t(1) << 16) + 1, uint32_t(-1)}) {
+        const std::string file = with_kdf_rounds(read("ed25519_enc"), rounds);
+        for (const char* pass : {"correct horse", "wrong"}) {
+            auto k = net::ssh::private_key::parse(text_bytes(file), pass);
+            ASSERT_FALSE(k) << rounds << " " << pass;
+            EXPECT_EQ(k.error().code(), crypto::errc::unsupported) << rounds << " " << pass;
+            const std::string m(k.error().message().as_string_view());
+            EXPECT_NE(m.find("bcrypt_pbkdf of " + std::to_string(rounds) + " rounds"), std::string::npos) << m;
+            EXPECT_NE(m.find("more than the 1024"), std::string::npos) << m;
+        }
+        // with no passphrase the file answers as every encrypted one does
+        auto none = net::ssh::private_key::parse(text_bytes(file));
+        ASSERT_FALSE(none) << rounds;
+        EXPECT_EQ(none.error().code(), crypto::errc::authentication) << rounds;
+    }
+    // rounds 0: malformed, under any passphrase
+    const std::string zero = with_kdf_rounds(read("ed25519_enc"), 0);
+    for (const char* pass : {"correct horse", "wrong"}) {
+        auto k = net::ssh::private_key::parse(text_bytes(zero), pass);
+        ASSERT_FALSE(k) << pass;
+        EXPECT_EQ(k.error().code(), crypto::errc::malformed) << pass;
+    }
+    // the helper itself keeps a file that reads: its own 24 rounds written back
+    EXPECT_TRUE(net::ssh::private_key::parse(text_bytes(with_kdf_rounds(read("ed25519_enc"), 24)), "correct horse"));
+    // the writer refuses what the reader would: rounds 0 or above the bound
+    auto key = net::ssh::private_key::load(string(data_path("ed25519")));
+    ASSERT_TRUE(key);
+    for (uint32_t rounds : {uint32_t(0), d::MaxBcryptRounds + 1}) {
+        for (const char* pass : {"", "correct horse"}) {
+            d::SecretBuffer text;
+            EXPECT_THROW(d::write_openssh(d::PrivateKeyAccess::key(*key), pass, text, rounds), std::invalid_argument) << rounds;
+            EXPECT_TRUE(text.b.empty());
+        }
+    }
+}
+
+// At the bound, 1024 rounds: a file of ssh-keygen (OpenSSH 10.2p1,
+// `ssh-keygen -t ed25519 -a 1024 -N "correct horse" -C "sgcl test"`; its KDF
+// options read bcrypt, 1024 rounds, under aes256-ctr) reads under its
+// passphrase, and the key read is the one of the .pub file ssh-keygen wrote
+// beside it. One derivation: the parse took 6.78 s (printed below; Release,
+// Apple arm64, load about 12), the test 6.8 s. Its time is printed, never
+// asserted
+TEST(SshKeys, KdfRoundsAtTheBoundRead) {
+    auto line = net::ssh::public_key::parse(string(read("ed25519_rounds1024.pub")));
+    ASSERT_TRUE(line);
+    const std::string file = read("ed25519_rounds1024");
+    const auto t0 = std::chrono::steady_clock::now();
+    auto back = net::ssh::private_key::parse(text_bytes(file), "correct horse");
+    const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    ASSERT_TRUE(back) << back.error().message().as_string_view();
+    EXPECT_EQ(back->public_key(), *line);
+    EXPECT_EQ(back->comment(), "sgcl test");
+    std::printf("parse of 1024 bcrypt_pbkdf rounds: %.2f s\n", s);
 }
 
 TEST(SshKeys, WrittenKeysReadBackHereAndBySshKeygen) {
@@ -539,13 +780,13 @@ TEST(SshKeys, WrittenKeysReadBackHereAndBySshKeygen) {
         auto k = net::ssh::private_key::generate(t, 2048).with_comment(string("made-here"));
         EXPECT_EQ(k.comment(), "made-here");
         for (const char* pass : {"", "s3cret"}) {
-            auto text = k.to_openssh(string(pass));
-            auto back = net::ssh::private_key::parse(text.as_slice(), string(pass));
+            auto text = k.to_openssh(pass);
+            auto back = net::ssh::private_key::parse(text.as_span(), pass);
             ASSERT_TRUE(back) << int(t);
             EXPECT_EQ(back->public_key(), k.public_key());
             EXPECT_EQ(back->comment(), "made-here");
             auto path = (dir / ("k" + std::to_string(int(t)) + (pass[0] ? "e" : ""))).string();
-            ASSERT_TRUE(k.save(string(path), string(pass)));
+            ASSERT_TRUE(k.save(string(path), pass));
             EXPECT_EQ(std::filesystem::status(path).permissions() & std::filesystem::perms::all, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write);
             std::string pub = run("ssh-keygen -y -P '" + std::string(pass) + "' -f " + path + " 2>/dev/null");
             if (!pub.empty()) {   // where there is an ssh-keygen
@@ -556,6 +797,141 @@ TEST(SshKeys, WrittenKeysReadBackHereAndBySshKeygen) {
         }
     }
     std::filesystem::remove_all(dir);
+}
+
+// DESIGN 773: the passphrase of parse, load, to_openssh and save is a view,
+// read where it lies (a secret_text's as_string_view(), a literal, a
+// std::string): a key saved with one loads with it, not with a wrong one nor
+// with none; non-ASCII bytes; the empty passphrase writes an unencrypted
+// file; a moved-from secret_text's view is the empty passphrase
+TEST(SshKeys, PassphraseReadWhereItLies) {
+    static_assert(std::is_same_v<decltype(&net::ssh::private_key::parse), expected<net::ssh::private_key, io::error> (*)(span<const byte>, string_view) noexcept>);
+    static_assert(std::is_same_v<decltype(&net::ssh::private_key::load), expected<net::ssh::private_key, io::error> (*)(string_view, string_view) noexcept>);   // the path read too (DESIGN 974)
+    static_assert(std::is_same_v<decltype(&net::ssh::private_key::to_openssh), crypto::secret_text (net::ssh::private_key::*)(string_view) const>);   // a secret_text (package 1340); an empty key throws (DESIGN 1100), std::logic_error after close() (DESIGN 1101)
+    static_assert(std::is_same_v<decltype(&net::ssh::private_key::save), expected<void, io::error> (net::ssh::private_key::*)(string_view, string_view) const>);   // an empty key throws (DESIGN 1100); a closed one answers key_closed_error (DESIGN 1101)
+    auto dir = temp_dir("keys-pass");
+    auto k = net::ssh::private_key::generate(net::ssh::key_type::ed25519);
+    crypto::secret_text pass("pässphrase ✓ 773");
+    const std::string path = (dir / "k").string();
+    ASSERT_TRUE(k.save(string(path), pass.as_string_view()));
+    auto same = net::ssh::private_key::load(string(path), pass.as_string_view());
+    ASSERT_TRUE(same) << same.error().message().as_string_view();
+    EXPECT_EQ(same->public_key(), k.public_key());
+    auto wrong = net::ssh::private_key::load(string(path), "pässphrase ✓ 774");
+    ASSERT_FALSE(wrong);
+    EXPECT_EQ(wrong.error().code(), crypto::errc::authentication);
+    auto none = net::ssh::private_key::load(string(path));
+    ASSERT_FALSE(none);
+    EXPECT_EQ(none.error().code(), crypto::errc::authentication);
+    // a std::string passphrase; the text form through to_openssh and parse
+    const std::string s("from a std::string");
+    auto text = k.to_openssh(s);
+    auto back = net::ssh::private_key::parse(text.as_span(), s);
+    ASSERT_TRUE(back);
+    EXPECT_EQ(back->public_key(), k.public_key());
+    // a moved-from secret_text: its view is empty, so the encrypted text needs a passphrase it does not give
+    crypto::secret_text moved_from("x");
+    crypto::secret_text taken = std::move(moved_from);
+    auto empty_pass = net::ssh::private_key::parse(text.as_span(), moved_from.as_string_view());
+    ASSERT_FALSE(empty_pass);
+    EXPECT_EQ(empty_pass.error().code(), crypto::errc::authentication);
+    EXPECT_TRUE(taken.equals("x"));
+    // the empty passphrase: unencrypted, read with none and with any
+    auto plain = k.to_openssh();
+    EXPECT_TRUE(net::ssh::private_key::parse(plain.as_span()));
+    EXPECT_TRUE(net::ssh::private_key::parse(plain.as_span(), "ignored"));
+    std::filesystem::remove_all(dir);
+}
+
+// private_key::from_key (DESIGN 647): a crypto key the program holds, of
+// the five kinds SSH signs with here, the same key as its PEM read by
+// parse (the public key, the type), the comment given; its signatures
+// verify under the public key and by ssh-keygen's reading of the saved
+// file where there is one; a key moved from is logic_error; another kind
+// does not compile. The SSH keys are of crypto's signing families
+namespace {
+    template<class K>
+    constexpr bool ssh_takes = requires(const K& k) { net::ssh::private_key::from_key(k); };
+
+    bool ssh_signs(const req::declares<crypto::family::signer> auto& key, const req::declares<crypto::family::verifier> auto& pub) {
+        auto sig = key.sign(text_bytes("data signed through the family's forms"));
+        const span<const byte> s(sig.data(), sig.size());
+        return pub.verify(text_bytes("data signed through the family's forms"), s) && !pub.verify(text_bytes("other data"), s);
+    }
+}
+
+TEST(SshKeys, FromAKeyObject) {
+    static_assert(req::declares<net::ssh::private_key, crypto::family::signer> && req::declares<net::ssh::public_key, crypto::family::verifier>);
+    static_assert(!req::declares<net::ssh::public_key, crypto::family::signer> && !req::declares<net::ssh::private_key, crypto::family::verifier>
+                  && !req::declares<net::ssh::private_key, crypto::family::private_key>);
+    // the keys' layout and traits as before the families' lines (2acb20eee: the base crypto::mixin::signer, verifier, empty, gone)
+    static_assert(sizeof(net::ssh::private_key) == sizeof(void*) && sizeof(net::ssh::public_key) == 2 * sizeof(void*)
+                  && std::is_standard_layout_v<net::ssh::private_key> && std::is_standard_layout_v<net::ssh::public_key>
+                  && std::is_nothrow_copy_constructible_v<net::ssh::private_key> && std::is_nothrow_copy_constructible_v<net::ssh::public_key>
+                  && std::is_nothrow_move_assignable_v<net::ssh::private_key> && std::is_nothrow_move_assignable_v<net::ssh::public_key>);
+    static_assert(ssh_takes<crypto::ed25519::private_key> && ssh_takes<crypto::p256::private_key> && ssh_takes<crypto::p384::private_key>
+                  && ssh_takes<crypto::p521::private_key> && ssh_takes<crypto::rsa::private_key>);
+    static_assert(!ssh_takes<crypto::ed448::private_key> && !ssh_takes<crypto::x25519::private_key> && !ssh_takes<crypto::p256::ecdh_key>
+                  && !ssh_takes<net::ssh::private_key> && !ssh_takes<int>);
+    auto check = [](const auto& key, net::ssh::key_type type) {
+        auto k = net::ssh::private_key::from_key(key, string("from-a-key"));
+        EXPECT_EQ(k.type(), type);
+        EXPECT_EQ(k.comment(), "from-a-key");
+        auto parsed = net::ssh::private_key::parse(key.to_pem().as_span());
+        ASSERT_TRUE(parsed) << int(type);
+        EXPECT_EQ(k.public_key(), parsed->public_key()) << int(type);
+        EXPECT_TRUE(ssh_signs(k, k.public_key())) << int(type);
+        EXPECT_TRUE(ssh_signs(key, key.public_key())) << int(type);   // the program's key stays the program's
+        auto back = net::ssh::private_key::parse(k.to_openssh().as_span());
+        ASSERT_TRUE(back) << int(type);
+        EXPECT_EQ(back->public_key(), k.public_key());
+        EXPECT_EQ(net::ssh::private_key::from_key(key).comment(), "");
+    };
+    check(crypto::ed25519::private_key::generate(), net::ssh::key_type::ed25519);
+    check(crypto::p256::private_key::generate(), net::ssh::key_type::ecdsa_p256);
+    check(crypto::p384::private_key::generate(), net::ssh::key_type::ecdsa_p384);
+    check(crypto::p521::private_key::generate(), net::ssh::key_type::ecdsa_p521);
+    check(crypto::rsa::private_key::generate(2048), net::ssh::key_type::rsa);
+    auto dir = temp_dir("from_key");
+    auto k = net::ssh::private_key::from_key(crypto::p256::private_key::generate(), string("me"));
+    auto path = (dir / "k").string();
+    ASSERT_TRUE(k.save(string(path)));
+    std::string pub = run("ssh-keygen -y -f " + path + " 2>/dev/null");
+    if (!pub.empty()) {   // where there is an ssh-keygen
+        auto line = net::ssh::public_key::parse(string(pub));
+        ASSERT_TRUE(line) << pub;
+        EXPECT_EQ(*line, k.public_key());
+    }
+    std::filesystem::remove_all(dir);
+    auto key = crypto::ed25519::private_key::generate();
+    auto gone = std::move(key);
+    EXPECT_THROW((void)net::ssh::private_key::from_key(key), std::logic_error);
+}
+
+// DESIGN 923: an RSA key whose dP changed after its checks (a fault in one
+// half of CRT, crypto's test hook) signs nothing: sign throws crypto's
+// std::runtime_error, which reaches the caller (on 50add1a81 sign was
+// noexcept and the process ended in std::terminate); the key put right
+// signs again
+TEST(SshKeys, AnRsaFaultReachesTheCallerOfSign) {
+    const sgcl::string m("message");
+    auto rsa = crypto::rsa::private_key::generate(2048);
+    crypto::detail::RsaAccess::break_dp(rsa, 100);
+    auto faulty = net::ssh::private_key::from_key(rsa);
+    EXPECT_FALSE(noexcept(faulty.sign(m.as_span())));
+    bool threw = false;
+    try {
+        (void)faulty.sign(m.as_span());
+    } catch (const std::runtime_error& e) {
+        threw = true;
+        EXPECT_NE(std::string(e.what()).find("a fault in the computation"), std::string::npos) << e.what();
+    }
+    EXPECT_TRUE(threw);
+    EXPECT_THROW((void)faulty.with_comment(string("c")).sign(m.as_span()), std::runtime_error);   // the clone keeps the fault
+    crypto::detail::RsaAccess::break_dp(rsa, 100);
+    auto right = net::ssh::private_key::from_key(rsa);
+    EXPECT_EQ(right.public_key(), faulty.public_key());
+    EXPECT_TRUE(right.public_key().verify(m.as_span(), right.sign(m.as_span())));
 }
 
 TEST(SshKeys, PublicKeysAsText) {
@@ -647,14 +1023,14 @@ TEST(SshKnownHosts, PlainHashedPortsWildcardsAndNegation) {
     auto key = *net::ssh::public_key::parse(string(read("host.pub")));
     auto other = *net::ssh::public_key::parse(string(read("p256.pub")));
     auto rsa = *net::ssh::public_key::parse(string(read("rsa.pub")));
-    std::string k = std::string(key.with_comment(string()).to_string().view());
+    std::string k = std::string(key.with_comment(string()).to_string().as_string_view());
     std::string text = "# a comment\n\n"
                        "example.com,192.0.2.1 " + k + "\n"
                        "[alt.example.com]:2222 " + k + "\n"
                        "*.wild.example,!bad.wild.example " + k + "\n"
                        "garbage line\n"
                        "@revoked revoked.example " + k + "\n";
-    auto kh = net::ssh::known_hosts::parse(string(text));
+    auto kh = net::ssh::known_hosts::parse(string(text)).value();
     EXPECT_EQ(kh.size(), 4u);
     EXPECT_TRUE(kh.check(string("example.com:22"), key));
     EXPECT_TRUE(kh.check(string("example.com"), key));
@@ -703,20 +1079,20 @@ TEST(SshKnownHosts, PlainHashedPortsWildcardsAndNegation) {
 TEST(SshKnownHosts, CertificateAuthorities) {
     auto cert = *net::ssh::public_key::parse(string(read("host-cert.pub")));
     auto ca = *net::ssh::public_key::parse(string(read("ca.pub")));
-    std::string line = "@cert-authority *.example,localhost " + std::string(ca.to_string().view()) + "\n";
-    auto kh = net::ssh::known_hosts::parse(string(line));
+    std::string line = "@cert-authority *.example,localhost " + std::string(ca.to_string().as_string_view()) + "\n";
+    auto kh = net::ssh::known_hosts::parse(string(line)).value();
     EXPECT_TRUE(kh.check(string("localhost:22"), cert));
     // another port is another name ("[localhost]:2200"), which the line does not have
     EXPECT_EQ(kh.check(string("localhost:2200"), cert).error().code(), net::errc::ssh_host_key_unknown);
-    auto ported = net::ssh::known_hosts::parse(string("@cert-authority [localhost]:2200 " + std::string(ca.to_string().view()) + "\n"));
+    auto ported = net::ssh::known_hosts::parse(string("@cert-authority [localhost]:2200 " + std::string(ca.to_string().as_string_view()) + "\n")).value();
     EXPECT_TRUE(ported.check(string("localhost:2200"), cert));   // the principal is the name without the port
     EXPECT_EQ(kh.check(string("host.example"), cert).error().code(), net::errc::ssh_host_key_unknown);   // not a principal
     auto plain = *net::ssh::public_key::parse(string(read("host.pub")));
     EXPECT_EQ(kh.check(string("localhost"), plain).error().code(), net::errc::ssh_host_key_unknown);
-    auto revoked = net::ssh::known_hosts::parse(string(line + "@revoked * " + std::string(ca.to_string().view()) + "\n"));
+    auto revoked = net::ssh::known_hosts::parse(string(line + "@revoked * " + std::string(ca.to_string().as_string_view()) + "\n")).value();
     EXPECT_EQ(revoked.check(string("localhost"), cert).error().code(), net::errc::ssh_host_key_revoked);
     auto user = *net::ssh::public_key::parse(string(read("ed25519-cert.pub")));
-    auto users = net::ssh::known_hosts::parse(string("@cert-authority * " + std::string(ca.to_string().view()) + "\n"));
+    auto users = net::ssh::known_hosts::parse(string("@cert-authority * " + std::string(ca.to_string().as_string_view()) + "\n")).value();
     EXPECT_FALSE(users.check(string("alice"), user));   // a user certificate is no host's
 }
 
@@ -727,9 +1103,9 @@ TEST(SshAuthorizedKeys, OptionsAndCertificateAuthorities) {
     auto ca = *net::ssh::public_key::parse(string(read("ca.pub")));
     auto cert = *net::ssh::public_key::parse(string(read("ed25519-cert.pub")));
     std::string text = "# comment\n"
-                       "command=\"echo \\\"hi\\\"\",no-pty,from=\"10.0.0.0/8\" " + std::string(key.to_string().view()) + "\n"
-                       "cert-authority,principals=\"admin,root\" " + std::string(ca.to_string().view()) + "\n"
-                       "broken=\"unterminated " + std::string(key.to_string().view()) + "\n";
+                       "command=\"echo \\\"hi\\\"\",no-pty,from=\"10.0.0.0/8\" " + std::string(key.to_string().as_string_view()) + "\n"
+                       "cert-authority,principals=\"admin,root\" " + std::string(ca.to_string().as_string_view()) + "\n"
+                       "broken=\"unterminated " + std::string(key.to_string().as_string_view()) + "\n";
     auto ak = net::ssh::authorized_keys::parse(string(text));
     EXPECT_EQ(ak.size(), 2u);
     auto e = ak.find(key);
@@ -738,15 +1114,15 @@ TEST(SshAuthorizedKeys, OptionsAndCertificateAuthorities) {
     EXPECT_TRUE(e->has("no-pty"));
     EXPECT_EQ(e->option("from"), "10.0.0.0/8");
     EXPECT_EQ(e->option("absent"), "");
-    EXPECT_TRUE(ak.allows(string("anyone"), key));
+    EXPECT_FALSE(ak.allows(string("anyone"), key));   // its line has from="…", which this form cannot check (DESIGN 547)
     EXPECT_TRUE(ak.allows(string("alice"), cert));   // admin is one of the certificate's principals
     EXPECT_FALSE(ak.find(ca));                        // a cert-authority line is no key's own
-    auto ak2 = net::ssh::authorized_keys::parse(string("cert-authority " + std::string(ca.to_string().view()) + "\n"));
+    auto ak2 = net::ssh::authorized_keys::parse(string("cert-authority " + std::string(ca.to_string().as_string_view()) + "\n"));
     EXPECT_TRUE(ak2.allows(string("alice"), cert));
     EXPECT_FALSE(ak2.allows(string("mallory"), cert));
-    auto expired = net::ssh::authorized_keys::parse(string("expiry-time=\"20000101\" " + std::string(key.to_string().view()) + "\n"));
+    auto expired = net::ssh::authorized_keys::parse(string("expiry-time=\"20000101\" " + std::string(key.to_string().as_string_view()) + "\n"));
     EXPECT_FALSE(expired.allows(string("x"), key));
-    auto later = net::ssh::authorized_keys::parse(string("expiry-time=\"29991231\" " + std::string(key.to_string().view()) + "\n"));
+    auto later = net::ssh::authorized_keys::parse(string("expiry-time=\"29991231\" " + std::string(key.to_string().as_string_view()) + "\n"));
     EXPECT_TRUE(later.allows(string("x"), key));
     EXPECT_FALSE(net::ssh::authorized_keys().allows(string("x"), key));
     EXPECT_FALSE(net::ssh::authorized_keys::load(string(data_path("nothing"))));

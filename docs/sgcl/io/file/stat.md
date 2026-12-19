@@ -3,7 +3,7 @@
 # sgcl::io::file::stat
 
 ```cpp
-expected<file_info, error> stat() const noexcept;
+expected<file_info, error> stat() const;
 ```
 
 What is known of the open file: the `fstat(2)` of the descriptor, as a [file_info](../file_info/README.md). The file is the
@@ -25,7 +25,7 @@ Constant: one system call.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Notes
 
@@ -35,7 +35,7 @@ has one.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

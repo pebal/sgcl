@@ -3,16 +3,15 @@
 # sgcl::concurrent::count_min_sketch::estimate
 
 ```cpp
-uint64_t estimate(std::string_view key) const noexcept;    // (1)
-template<class Bytes>
-uint64_t estimate(const Bytes& key) const noexcept;        // (2)
+uint64_t estimate(string_view key) const noexcept;         // (1)
+uint64_t estimate(span<const byte> key) const noexcept;    // (2)
 uint64_t estimate(uint64_t key) const noexcept;            // (3)
 ```
 
 Returns how often the key was added: the least of its counters, never less than the truth, and more than it by ε·*N*
 only with a probability under δ. A key never added may read above zero, by the counts of the keys it shares its
-counters with. The keys are those of [add](add.md): (1) text, (2) bytes, which takes part only for a key that converts
-to `slice<const byte>` and not to `std::string_view`, (3) a number.
+counters with. The keys are those of [add](add.md): (1) text, (2) bytes, a `span<const byte>` and what converts to
+one, (3) a number.
 
 ## Parameters
 
@@ -35,8 +34,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

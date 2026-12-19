@@ -3,7 +3,7 @@
 # sgcl::crypto::scrypt
 
 ```cpp
-#include "sgcl/crypto/scrypt.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/scrypt.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto {
     class scrypt;
@@ -52,14 +52,16 @@ rounds a chain of dependent operations where four scalar quarter-rounds run side
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    crypto::secret_bytes key = crypto::scrypt::derive("correct horse battery staple", "0123456789abcdef");
+    crypto::secret_bytes key =
+        crypto::scrypt::derive(crypto::secret_text("correct horse battery staple").as_span(),
+                               string("0123456789abcdef").as_span());
     println(encoding::hex::encode(key));
 }
 ```

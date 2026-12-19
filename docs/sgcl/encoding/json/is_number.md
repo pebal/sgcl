@@ -28,8 +28,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -60,5 +60,5 @@ missing false
 
 - [type](type.md): the kind of the value
 - [is_integer](is_integer.md): a number that is an integer
-- [as_double](as_double.md): the number
+- [as_double](../mixin/document_ops/as_double.md): the number
 - [sgcl::encoding::json](README.md)

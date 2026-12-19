@@ -7,9 +7,11 @@
 // its Salsa20/8 core vector (§8), OpenSSL's EVP_PBE_scrypt on random costs
 // and lengths, and the edges: every cost at its limit and one past it, an
 // empty password and salt, an output over the password and over the salt.
-#include "digest_common.h"
+#include <tests/common/text_bytes.h>
+#include <tests/crypto/digest_common.h>
 
-#include "sgcl/crypto/scrypt.h"
+#include <sgcl/crypto/scrypt.h>
+#include <src/crypto/detail/scrypt.h>   // Salsa20/8 read (the library's, DESIGN 571)
 
 #include <gtest/gtest.h>
 
@@ -29,13 +31,13 @@ namespace {
 }
 
 TEST(Crypto_Scrypt, Rfc7914Vectors) {
-    EXPECT_EQ(hex(crypto::scrypt::derive("", "", 64, {.cost = 16, .block_size = 1, .parallelism = 1})),
+    EXPECT_EQ(hex(crypto::scrypt::derive(crypto::secret_text("").as_span(), text_bytes(""), 64, {.cost = 16, .block_size = 1, .parallelism = 1})),
               "77d6576238657b203b19ca42c18a0497f16b4844e3074ae8dfdffa3fede21442"
               "fcd0069ded0948f8326a753a0fc81f17e8d3e0fb2e0d3628cf35e20c38d18906");
-    EXPECT_EQ(hex(crypto::scrypt::derive("password", "NaCl", 64, {.cost = 1024, .block_size = 8, .parallelism = 16})),
+    EXPECT_EQ(hex(crypto::scrypt::derive(crypto::secret_text("password").as_span(), text_bytes("NaCl"), 64, {.cost = 1024, .block_size = 8, .parallelism = 16})),
               "fdbabe1c9d3472007856e7190d01e9fe7c6ad7cbc8237830e77376634b373162"
               "2eaf30d92e22a3886ff109279d9830dac727afb94a83ee6d8360cbdfa2cc0640");
-    EXPECT_EQ(hex(crypto::scrypt::derive("pleaseletmein", "SodiumChloride", 64, {.cost = 16384, .block_size = 8, .parallelism = 1})),
+    EXPECT_EQ(hex(crypto::scrypt::derive(crypto::secret_text("pleaseletmein").as_span(), text_bytes("SodiumChloride"), 64, {.cost = 16384, .block_size = 8, .parallelism = 1})),
               "7023bdcb3afd7348461c06cd81fd38ebfda8fbba904f8e3ea9b543f6545da1f2"
               "d5432955613f0fcf62d49705242a9af9e61e85dc0d651e40dfcf017b45575887");
 }
@@ -72,26 +74,48 @@ TEST(Crypto_Scrypt, AgainstOpenSsl) {
 }
 
 TEST(Crypto_Scrypt, Limits) {
-    EXPECT_NO_THROW(crypto::scrypt::derive("pw", "salt", 1, {.cost = 2, .block_size = 1, .parallelism = 1}));
-    EXPECT_THROW(crypto::scrypt::derive("pw", "salt", 32, {.cost = 1, .block_size = 1, .parallelism = 1}), std::invalid_argument);
-    EXPECT_THROW(crypto::scrypt::derive("pw", "salt", 32, {.cost = 0, .block_size = 1, .parallelism = 1}), std::invalid_argument);
-    EXPECT_THROW(crypto::scrypt::derive("pw", "salt", 32, {.cost = 3, .block_size = 1, .parallelism = 1}), std::invalid_argument);
-    EXPECT_THROW(crypto::scrypt::derive("pw", "salt", 32, {.cost = 1000, .block_size = 1, .parallelism = 1}), std::invalid_argument);
-    EXPECT_THROW(crypto::scrypt::derive("pw", "salt", 32, {.cost = 16, .block_size = 0, .parallelism = 1}), std::invalid_argument);
-    EXPECT_THROW(crypto::scrypt::derive("pw", "salt", 32, {.cost = 16, .block_size = 1, .parallelism = 0}), std::invalid_argument);
-    EXPECT_THROW(crypto::scrypt::derive("pw", "salt", 32, {.cost = 16, .block_size = 1u << 15, .parallelism = 1u << 15}), std::invalid_argument);
-    EXPECT_THROW(crypto::scrypt::derive("pw", "salt", 32, {.cost = 1u << 31, .block_size = 1u << 29, .parallelism = 1}), std::invalid_argument);
+    EXPECT_NO_THROW(crypto::scrypt::derive(crypto::secret_text("pw").as_span(), text_bytes("salt"), 1, {.cost = 2, .block_size = 1, .parallelism = 1}));
+    EXPECT_THROW(crypto::scrypt::derive(crypto::secret_text("pw").as_span(), text_bytes("salt"), 32, {.cost = 1, .block_size = 1, .parallelism = 1}), std::invalid_argument);
+    EXPECT_THROW(crypto::scrypt::derive(crypto::secret_text("pw").as_span(), text_bytes("salt"), 32, {.cost = 0, .block_size = 1, .parallelism = 1}), std::invalid_argument);
+    EXPECT_THROW(crypto::scrypt::derive(crypto::secret_text("pw").as_span(), text_bytes("salt"), 32, {.cost = 3, .block_size = 1, .parallelism = 1}), std::invalid_argument);
+    EXPECT_THROW(crypto::scrypt::derive(crypto::secret_text("pw").as_span(), text_bytes("salt"), 32, {.cost = 1000, .block_size = 1, .parallelism = 1}), std::invalid_argument);
+    EXPECT_THROW(crypto::scrypt::derive(crypto::secret_text("pw").as_span(), text_bytes("salt"), 32, {.cost = 16, .block_size = 0, .parallelism = 1}), std::invalid_argument);
+    EXPECT_THROW(crypto::scrypt::derive(crypto::secret_text("pw").as_span(), text_bytes("salt"), 32, {.cost = 16, .block_size = 1, .parallelism = 0}), std::invalid_argument);
+    EXPECT_THROW(crypto::scrypt::derive(crypto::secret_text("pw").as_span(), text_bytes("salt"), 32, {.cost = 16, .block_size = 1u << 15, .parallelism = 1u << 15}), std::invalid_argument);
+    EXPECT_THROW(crypto::scrypt::derive(crypto::secret_text("pw").as_span(), text_bytes("salt"), 32, {.cost = 1u << 31, .block_size = 1u << 29, .parallelism = 1}), std::invalid_argument);
     bytes_t none;
-    crypto::scrypt::derive_to(out_view(none), "pw", "salt", {.cost = 2, .block_size = 1, .parallelism = 1});
-    EXPECT_EQ(crypto::scrypt::derive("pw", "salt", 0, {.cost = 2, .block_size = 1, .parallelism = 1}).size(), 0u);
+    crypto::scrypt::derive_to(out_view(none), text_bytes("pw"), text_bytes("salt"), {.cost = 2, .block_size = 1, .parallelism = 1});
+    EXPECT_EQ(crypto::scrypt::derive(crypto::secret_text("pw").as_span(), text_bytes("salt"), 0, {.cost = 2, .block_size = 1, .parallelism = 1}).size(), 0u);
     // the output over the password: read whole first
     bytes_t buf = text("password!");
     bytes_t expected = ossl_scrypt(buf, text("salt"), 16, 2, 1, buf.size());
-    crypto::scrypt::derive_to(out_view(buf), view(buf), "salt", {.cost = 16, .block_size = 2, .parallelism = 1});
+    crypto::scrypt::derive_to(out_view(buf), view(buf), text_bytes("salt"), {.cost = 16, .block_size = 2, .parallelism = 1});
     EXPECT_EQ(hex(buf), hex(expected));
     // over the salt: refused, nothing written
     bytes_t salted = text("saltsalt");
-    EXPECT_THROW(crypto::scrypt::derive_to(out_view(salted), "pw", view(salted), {.cost = 16, .block_size = 1, .parallelism = 1}),
+    EXPECT_THROW(crypto::scrypt::derive_to(out_view(salted), text_bytes("pw"), view(salted), {.cost = 16, .block_size = 1, .parallelism = 1}),
                  std::invalid_argument);
     EXPECT_EQ(std::string(salted.begin(), salted.end()), "saltsalt");
+}
+
+// The memory, 128 r (p + N + 2) bytes, bounded whole: N and p each within
+// the address space let the sum wrap, and the allocation came out at
+// 32 GiB for N = 2^30, r = 2^27 - 1, p = 8, which the first PBKDF2 then
+// wrote 128 GiB into (audit crypto-sym 1; ASan, or a crash where the
+// allocation succeeds). Each of these sums wraps 64 bits with r p under
+// 2^30; the first three the old check passed. Never a shape that fits:
+// that would allocate it
+TEST(Crypto_Scrypt, MemoryPastTheAddressSpaceIsRefused) {
+    struct shape {
+        uint32_t n, r, p;
+    };
+    for (auto [n, r, p] : {shape{1u << 30, (1u << 27) - 1, 8}, shape{1u << 28, (1u << 29) - 1, 1}, shape{1u << 29, (1u << 28) - 1, 3},
+                           shape{1u << 31, 1u << 26, 1}}) {
+        EXPECT_THROW(crypto::scrypt::derive(crypto::secret_text("pw").as_span(), text_bytes("salt"), 32, {.cost = n, .block_size = r, .parallelism = p}), std::invalid_argument)
+            << "N=" << n << " r=" << r << " p=" << p;
+        bytes_t out(32);
+        EXPECT_THROW(crypto::scrypt::derive_to(out_view(out), text_bytes("pw"), text_bytes("salt"), {.cost = n, .block_size = r, .parallelism = p}),
+                     std::invalid_argument)
+            << "N=" << n << " r=" << r << " p=" << p;
+    }
 }

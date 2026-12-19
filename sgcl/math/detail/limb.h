@@ -5,7 +5,7 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../../core/detail/os.h"
+#include <sgcl/core/detail/os.h>
 
 #include <bit>
 #include <cstddef>
@@ -17,7 +17,7 @@
 // (nat.h, div.h, convert.h) is written in these, so the platform's
 // wide multiply is named here once. Only 64-bit targets with unsigned
 // __int128 (clang, gcc) are supported; the module says so in big_integer.h.
-namespace sgcl::math::detail {
+namespace sgcl::inline v1::math::detail {
     using Limb = uint64_t;
     using Wide = unsigned __int128;
 

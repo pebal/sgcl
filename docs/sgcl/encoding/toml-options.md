@@ -3,13 +3,14 @@
 # sgcl::encoding::toml::options
 
 ```cpp
-#include "sgcl/encoding/toml.h"   // or "sgcl/encoding.h"
+#include <sgcl/encoding/toml.h>   // or <sgcl/encoding.h>
 
 namespace sgcl::encoding {
     class toml {
     public:
         struct options {
             uint32_t max_depth = 512;
+            size_t max_size = size_t(64) << 20;
         };
     };
 }
@@ -27,12 +28,13 @@ pass it.
 | Object | Description |
 |---|---|
 | `max_depth` | how deep tables and arrays may nest below the root, by headers, dotted keys or inline: `depth_limit` past it; 512 |
+| `max_size` | the text's bytes, given or read from a stream: `limit_exceeded` past it, at the text's start (1:1), or of a stream without a place, no more than `max_size` + 1 bytes of it read; a program raises it to take a larger text; 64 MiB |
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

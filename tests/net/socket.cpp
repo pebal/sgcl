@@ -8,8 +8,13 @@
 // read and an accept, deadlines on the manual clock, the pause of accept
 // when the descriptors run out, a write to a closed peer (SIGPIPE), a unix
 // socket's file, a datagram cut to the buffer.
-#include "tests/types.h"
-#include "sgcl/net/net.h"
+#include <tests/types.h>
+#include <tests/common/temp_dir.h>
+#include <sgcl/io/fs.h>
+#include <sgcl/io/path.h>
+#include <sgcl/io/file.h>
+#include <sgcl/io/buffered.h>
+#include <sgcl/net/net.h>
 
 using namespace sgcl::net;
 using namespace sgcl::async;
@@ -17,6 +22,7 @@ using namespace sgcl::async;
 #include <atomic>
 #include <chrono>
 #include <csignal>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <string>
@@ -286,8 +292,8 @@ TEST(NetSocket_Tests, WritesFromTwoTasksLandWhole) {
 TEST(NetSocket_Tests, CloseFromAnotherTaskEndsARead) {
     auto [client, server] = tcp_pair();
     auto reader = spawn([](net::connection c) -> task<expected<size_t, io::error>> {
-        byte b[16];
-        co_return co_await c.async_read(b);
+        sgcl::vector<byte> b(16);   // an async read keeps its buffer: a managed one
+        co_return co_await c.async_read(b.as_slice());
     }(server));
     std::this_thread::sleep_for(std::chrono::milliseconds(20));   // the read waiting on the reactor
     EXPECT_FALSE(reader.done());
@@ -352,8 +358,8 @@ TEST(NetSocket_Tests, DeadlinesOnTheManualClock) {
     EXPECT_EQ(server.read_deadline(), clock.now() + 5s);   // the getters (DESIGN 328)
     EXPECT_EQ(server.write_deadline(), time_point());
     auto reader = spawn([](net::connection c) -> task<expected<size_t, io::error>> {
-        byte b[16];
-        co_return co_await c.async_read(b);
+        sgcl::vector<byte> b(16);   // an async read keeps its buffer: a managed one
+        co_return co_await c.async_read(b.as_slice());
     }(server));
     clock.advance(4s);
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -377,8 +383,8 @@ TEST(NetSocket_Tests, DeadlinesOnTheManualClock) {
     // a deadline moved while a read waits: extended, then removed, then the data comes
     server.set_read_deadline(clock.now() + 1s);
     auto waiting = spawn([](net::connection c) -> task<expected<size_t, io::error>> {
-        byte b[16];
-        co_return co_await c.async_read(b);
+        sgcl::vector<byte> b(16);   // an async read keeps its buffer: a managed one
+        co_return co_await c.async_read(b.as_slice());
     }(server));
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
     server.set_read_deadline(clock.now() + 10s);
@@ -395,8 +401,8 @@ TEST(NetSocket_Tests, DeadlinesOnTheManualClock) {
     EXPECT_EQ(*got, 4u);
     // a deadline in the past set from another task ends a read at once (Go's idiom to unblock one)
     auto blocked = spawn([](net::connection c) -> task<expected<size_t, io::error>> {
-        byte b[16];
-        co_return co_await c.async_read(b);
+        sgcl::vector<byte> b(16);   // an async read keeps its buffer: a managed one
+        co_return co_await c.async_read(b.as_slice());
     }(server));
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
     server.set_read_deadline(clock.now());
@@ -501,7 +507,7 @@ TEST(NetSocket_Tests, WriteToAClosedPeerIsAnErrorNotASignal) {
     server.close();
     std::string chunk(65536, 'p');
     expected<size_t, io::error> w;
-    for (int i = 0; i < 1000 && (w = client.write(sgcl::string(chunk))); ++i) {
+    for (int i = 0; i < 30000 && (w = client.write(sgcl::string(chunk))); ++i) {   // until the peer's reset is seen; 30 s a net
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     ASSERT_FALSE(w);
@@ -608,7 +614,7 @@ TEST(NetSocket_Tests, OptionsAndAddresses) {
 }
 
 TEST(NetSocket_Tests, UnixDomainWithItsFile) {
-    auto dir = io::make_temp_dir({}, "sgcl-net-*");
+    auto dir = io::make_temp_dir(sgcl_test::temp_root_str(), "sgcl-net-*");
     ASSERT_TRUE(dir);
     auto path = io::path::join(*dir, "s.sock");
     auto l = unix_domain::listen(path);
@@ -640,6 +646,67 @@ TEST(NetSocket_Tests, UnixDomainWithItsFile) {
     io::remove_all(*dir);
 }
 
+namespace {
+    // One round of the dual-stack check of UdpDatagramsAndTruncation: an
+    // IPv4 peer of a socket bound to every address of both families. The
+    // port the system chooses for that socket may be one an IPv4 socket of
+    // another program holds: macOS gives a socket on the IPv6 wildcard with
+    // IPV6_V6ONLY off a port without looking at the IPv4 sockets, and an
+    // IPv4 socket on the port takes the IPv4 datagrams sent to it (seen
+    // 2026-12-15 beside the full tests, with plain system calls: a
+    // dual-stack socket given the port of another program's IPv4 socket on
+    // every address, a datagram sent to 127.0.0.1 at that port received by
+    // the other program; DESIGN 1665). Any program may also send to the port
+    // meanwhile. So a round whose peer's datagram does not come within its
+    // bound (a stranger's datagram passed over) sets `lost`, and the caller
+    // takes a new port; before, the receive waited for it forever. A
+    // datagram that came and was not handed over by the wait is told apart:
+    // the receive is asked again, and the peer's datagram there then fails
+    // the test (a wake the wait missed), so that the next round hides no
+    // defect of the wait
+    void dual_stack_round(const vector<byte>& data, bool& lost) {
+        lost = false;
+        auto any = udp::bind(":0");
+        ASSERT_TRUE(any) << any.error().message();
+        auto v4 = udp::connect(sgcl::string("127.0.0.1:") + sgcl::to_string(any->local_endpoint().port()));
+        ASSERT_TRUE(v4) << v4.error().message();
+        ASSERT_TRUE(v4->send(data.as_slice().first(5)));
+        byte back[64];
+        auto from_peer = [&](std::chrono::milliseconds bound, udp::datagram& got) {
+            any->set_read_deadline(sgcl::clock::now() + bound);
+            for (;;) {
+                auto d = any->receive_from(back);
+                if (!d) {
+                    EXPECT_TRUE(d.error().is_timeout()) << d.error().message();
+                    return false;
+                }
+                if (d->from == v4->local_endpoint()) {
+                    got = *d;
+                    return true;
+                }
+            }
+        };
+        udp::datagram from4;
+        if (!from_peer(10s, from4)) {
+            EXPECT_FALSE(from_peer(200ms, from4)) << "the peer's datagram was there once the wait had ended by its deadline: a wake the wait missed";
+            lost = true;
+            any->close();
+            v4->close();
+            return;
+        }
+        EXPECT_TRUE(from4.from.address().is_v4());   // reported unmapped
+        ASSERT_TRUE(any->send_to(data.as_slice().first(5), from4.from));   // and answered through the mapping
+        // the answer goes to the address and port v4 has, from the one it is
+        // connected to: no other socket takes it; the deadline only a net
+        v4->set_read_deadline(sgcl::clock::now() + 60s);
+        auto n = v4->receive(back);
+        ASSERT_TRUE(n) << n.error().message();
+        EXPECT_EQ(*n, 5u);
+        any->close();
+        v4->close();
+    }
+}
+
 TEST(NetSocket_Tests, UdpDatagramsAndTruncation) {
     auto server = udp::bind("127.0.0.1:0");
     ASSERT_TRUE(server) << server.error().message();
@@ -664,8 +731,8 @@ TEST(NetSocket_Tests, UdpDatagramsAndTruncation) {
     EXPECT_EQ(*n, 20u);
     // async forms; a whole datagram is not cut
     auto t = spawn([](net::udp::socket s) -> task<expected<net::udp::datagram, io::error>> {
-        byte b[64];
-        co_return co_await s.async_receive_from(b);
+        sgcl::vector<byte> b(64);   // an asynchronous receive keeps its buffer: owned (DESIGN 682)
+        co_return co_await s.async_receive_from(b.as_slice());
     }(*server));
     ASSERT_TRUE(spawn(client->async_send(data.as_slice().first(30))).wait());
     auto got = t.wait();
@@ -683,26 +750,108 @@ TEST(NetSocket_Tests, UdpDatagramsAndTruncation) {
     ASSERT_FALSE(late);
     EXPECT_TRUE(late.error().is_timeout());
     server->set_read_deadline(time_point());
-    auto waiting = spawn(server->async_receive_from(back));
+    sgcl::vector<byte> kept_back(64);
+    auto waiting = spawn(server->async_receive_from(kept_back.as_slice()));
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
     server->close();
     auto cut = waiting.wait();
     ASSERT_FALSE(cut);
     EXPECT_TRUE(cut.error().is_closed());
-    // dual stack: an IPv4 peer of a socket bound to every address
-    auto any = udp::bind(":0");
-    ASSERT_TRUE(any);
-    auto v4 = udp::connect(sgcl::string("127.0.0.1:") + sgcl::to_string(any->local_endpoint().port()));
-    ASSERT_TRUE(v4);
-    ASSERT_TRUE(v4->send(data.as_slice().first(5)));
-    auto from4 = any->receive_from(back);
-    ASSERT_TRUE(from4);
-    EXPECT_TRUE(from4->from.address().is_v4());   // reported unmapped
-    ASSERT_TRUE(any->send_to(data.as_slice().first(5), from4->from));   // and answered through the mapping
-    EXPECT_EQ(*v4->receive(back), 5u);
-    any->close();
-    v4->close();
+    // dual stack: an IPv4 peer of a socket bound to every address, on a new
+    // port while the port taken shares its IPv4 datagrams with another
+    // program's socket (dual_stack_round)
+    int rounds = 0;
+    bool lost = true;
+    while (lost && rounds < 8) {
+        ++rounds;
+        dual_stack_round(data, lost);
+        if (HasFatalFailure()) {
+            return;
+        }
+    }
+    EXPECT_FALSE(lost) << rounds << " ports, the IPv4 peer's datagram received on none";
+    if (rounds > 1) {
+        std::printf("[ dual stack ] %d ports taken: the IPv4 peer's datagram to %d of them went elsewhere\n", rounds, rounds - 1);
+    }
     client->close();
+}
+
+// --- a receive resumed elsewhere (DESIGN 823) ------------------------------------
+
+namespace {
+    // The receive's first run to its wait, by hand on this thread, a deep
+    // frame below the test's: whatever that run left in the frame about
+    // its stack is an address there
+    SGCL_NOINLINE void first_run_deep(task<expected<net::udp::datagram, io::error>>& t) {
+        volatile char pad[32 * 1024];
+        pad[0] = 0;
+        t.resume();
+        pad[sizeof(pad) - 1] = 0;
+    }
+
+    // That region of the stack written over with a byte no name holds
+    SGCL_NOINLINE void scribble_stack() {
+        volatile char pad[64 * 1024];
+        for (size_t i = 0; i < sizeof(pad); ++i) {
+            pad[i] = char(0xA5);
+        }
+    }
+}
+
+// A UDP receive waits on one stack and ends on another (here: its first run
+// deep on the test's stack, the end once that stack is written over). The
+// error names the socket, a text made where the receive resumes, after the
+// first run's stack is gone. Three ends: the wait fails (the socket closed;
+// its deadline passed) and the wait ends ready and the receive fails (the
+// peer's port refused the datagram sent meanwhile: ECONNREFUSED on a
+// connected socket). With ip_address::to_string inline in ip.h, clang
+// (Homebrew 23.1.2 and Apple's) kept the address of to_string's buffer from
+// the first run in the receive's frame (LLVM issue 236815, DESIGN 823);
+// in both builds the names it read from there are those of the check at the
+// loop's top (a close or a deadline seen after a wait that answered ready),
+// which no test reaches without a race, so these three ends passed on the old
+// code too: they hold the text of the paths a test reaches, the tool
+// (tools/coro_stack_spill.py) holds the rest and NetIp_Tests.
+// TextMadeInACoroutineResumedOnAnotherStack holds the shape
+namespace {
+    template<class End>
+    void receive_resumed_elsewhere(std::string_view what, End end) {
+        SCOPED_TRACE(std::string(what));
+        auto peer = udp::bind("127.0.0.1:0");
+        ASSERT_TRUE(peer) << peer.error().message();
+        auto to = peer->local_endpoint();
+        if (what == "refused") {
+            peer->close();   // nothing listens there: a datagram to it is refused
+        }
+        auto client = udp::connect(to.to_string());
+        ASSERT_TRUE(client) << client.error().message();
+        client->set_read_deadline(sgcl::clock::now() + 60s);   // a net: each end below comes at once
+        std::string name = "udp " + text(client->local_endpoint().to_string()) + "->" + text(to.to_string());
+        auto buffer = pattern(64, 3);
+        auto t = client->async_receive_from(buffer.as_slice());
+        first_run_deep(t);
+        ASSERT_FALSE(t.done());   // waiting: nothing was sent
+        scribble_stack();
+        end(*client);   // the receive ends, its error made after the resume
+        auto& got = t.wait();
+        ASSERT_FALSE(got);
+        EXPECT_EQ(got.error().is_closed(), what == "closed") << got.error().message();
+        EXPECT_EQ(got.error().is_timeout(), what == "late") << got.error().message();
+        std::string message = text(got.error().message());
+        EXPECT_NE(message.find(name), std::string::npos) << message;
+        EXPECT_EQ(message.find('\xA5'), std::string::npos) << message;
+        client->close();
+        peer->close();
+    }
+}
+
+TEST(NetSocket_Tests, AReceiveResumedOnAnotherStackNamesItsSocket) {
+    receive_resumed_elsewhere("closed", [](const udp::socket& s) { s.close(); });
+    receive_resumed_elsewhere("late", [](const udp::socket& s) { s.set_read_deadline(sgcl::clock::now() - 1s); });
+    receive_resumed_elsewhere("refused", [](const udp::socket& s) {
+        auto data = pattern(8, 4);
+        ASSERT_TRUE(s.send(data.as_slice()));
+    });
 }
 
 // A limit or a deadline at the clock's end is no limit: now + duration::max()
@@ -739,9 +888,9 @@ TEST(NetSocket_Tests, UdpIntoAnEmptyBuffer) {
     auto client = udp::connect(server->local_endpoint().to_string());
     ASSERT_TRUE(client);
     byte big[100] = {};
-    ASSERT_TRUE(client->send(slice<const byte>(big).first(0)));   // a datagram of nothing
+    ASSERT_TRUE(client->send(span<const byte>(big).first(0)));   // a datagram of nothing
     ASSERT_TRUE(client->send(big));
-    ASSERT_TRUE(client->send(slice<const byte>(big).first(2)));
+    ASSERT_TRUE(client->send(span<const byte>(big).first(2)));
     slice<byte> none;
     auto empty = server->receive_from(none);
     ASSERT_TRUE(empty) << empty.error().message();
@@ -787,9 +936,9 @@ TEST(NetSocket_Tests, AStreamOutlivesTheHandle) {
 }
 
 // A connection held where a tracked word may not lie (a std container here,
-// a global alike): rooted<net::connection>, the handle in a managed object
-// under a root; a copy of the rooted shares it, the state lives through
-// collections with the stack that made it written over
+// a global alike): box<net::connection>, a copy of the handle in a managed
+// object of its own; a copy of the handle shares the connection, the state
+// lives through collections with the stack that made it written over
 // A connection takes part in the atomics by its word (core/detail/handle_word.h):
 // load, store and exchange by identity
 static_assert(sgcl::req::handle<net::connection>);
@@ -835,9 +984,9 @@ TEST(NetSocket_Tests, AnAtomicConnectionByIdentity) {
     EXPECT_TRUE(s.close());
 }
 
-TEST(NetSocket_Tests, ARootedConnection) {
-    static_assert(!std::is_convertible_v<rooted<net::connection>, net::connection>);
-    std::vector<rooted<net::connection>> ends;
+TEST(NetSocket_Tests, ABoxedConnection) {
+    static_assert(!std::is_convertible_v<box<net::connection>, net::connection>);
+    std::vector<box<net::connection>> ends;
     off_frame([&] {
         auto [c, s] = tcp_pair();
         ends.emplace_back(c);
@@ -847,8 +996,8 @@ TEST(NetSocket_Tests, ARootedConnection) {
     std::string noise(64, 'n');
     collector::clear_stack();
     collector::force_collect(true);
-    rooted<net::connection> client = ends[0];
-    EXPECT_EQ(client.get(), ends[0].get());
+    box<net::connection> client = ends[0];
+    EXPECT_TRUE(*client == *ends[0]);   // a copy of the handle: the same connection
     ASSERT_TRUE(client->write(sgcl::string("through the root")));
     ASSERT_TRUE(client->close());
     auto got = ends[1]->read_all_text();
@@ -864,7 +1013,7 @@ namespace {
         std::vector<unsigned char> data;
 
         TempFile(size_t n, unsigned seed)
-        : path((std::filesystem::temp_directory_path() / ("sgcl_send_file_" + std::to_string(::getpid()) + "_" + std::to_string(seed))).string()) {
+        : path((sgcl_test::temp_root() / ("sgcl_send_file_" + std::to_string(::getpid()) + "_" + std::to_string(seed))).string()) {
             auto p = pattern(n, seed);
             data.assign(reinterpret_cast<const unsigned char*>(p.data()), reinterpret_cast<const unsigned char*>(p.data()) + p.size());
             EXPECT_TRUE(io::write_file(sgcl::string(path), p.as_slice()));
@@ -980,17 +1129,18 @@ TEST(NetSocket_Tests, SendfileKeepsTheDeadlineAndNoSignal) {
     }
 }
 
-// What cannot fail but by a broken contract is noexcept: the close of a
-// connection and of a listener, and the deadlines, as udp::socket's are
-TEST(NetSocket_Tests, CloseAndDeadlinesAreNoexcept) {
+// A connection's close and deadlines, and a listener's close, throw
+// std::logic_error on an empty handle (DESIGN 782, 1100: empty_handles.cpp),
+// so they are not noexcept
+TEST(NetSocket_Tests, CloseAndDeadlinesAreNotNoexcept) {
     const connection c;
     const listener l;
     const sgcl::time_point t;
-    static_assert(noexcept(c.close()));
-    static_assert(noexcept(c.set_deadline(t)));
-    static_assert(noexcept(c.set_read_deadline(t)));
-    static_assert(noexcept(c.set_write_deadline(t)));
-    static_assert(noexcept(l.close()));
+    static_assert(!noexcept(c.close()));
+    static_assert(!noexcept(c.set_deadline(t)));
+    static_assert(!noexcept(c.set_read_deadline(t)));
+    static_assert(!noexcept(c.set_write_deadline(t)));
+    static_assert(!noexcept(l.close()));
     static_assert(!noexcept(c.close_write()));   // TLS sends its close_notify and waits for the socket
     auto [a, b] = connection::in_memory();
     a.set_deadline(sgcl::clock::now() + std::chrono::seconds(5));

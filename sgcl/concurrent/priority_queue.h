@@ -5,22 +5,27 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/detail/nothrow_function.h"
-#include "../core/aliases.h"
-#include "../core/config.h"
-#include "../core/detail/os.h"
-#include "../core/vector.h"
-#include "../core/detail/backoff.h"
+#include <sgcl/core/detail/nothrow_function.h>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/family.h>
+#include <sgcl/core/vector.h>
+#include <sgcl/core/detail/park.h>
+#include <sgcl/core/less.h>
+#include <sgcl/core/detail/park_lock.h>
+#include <sgcl/concurrent/family.h>
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <initializer_list>
 #include <iterator>
+#include <ranges>
 #include <type_traits>
 #include <utility>
 
-namespace sgcl::concurrent {
+namespace sgcl::inline v1::concurrent {
     namespace detail { using namespace sgcl::detail; }
     // A priority queue shared by any number of threads: a binary heap under
     // a lock, the counterpart of Java's PriorityBlockingQueue (a heap under
@@ -36,7 +41,8 @@ namespace sgcl::concurrent {
     // sixteen threads (concurrent/benchmarks.md), which is what the authors
     // of java.util.concurrent found before. The lock is a
     // test-and-test-and-set with the backoff of the Treiber stack
-    // (core/detail/backoff.h) and a park on the word after the spin, so that a
+    // (core/detail/backoff.h) and a park on the word after the spin (the
+    // library's lock of a short hold, core/detail/park_lock.h), so that a
     // thread finding the lock taken for the few dozen nanoseconds of a
     // push or a pop spins through it and only a thread that would wait
     // longer goes to the kernel; an unlock wakes a parked thread only
@@ -54,7 +60,7 @@ namespace sgcl::concurrent {
     // try_top, which copies the least element under the lock. pop() waits
     // on an empty queue, on the count of the pushes, which every push
     // raises after its element is in the heap.
-    template<class T, class Compare = std::less<T>>
+    template<class T, class Compare = sgcl::less<T>>
     class priority_queue {
         static_assert(detail::nothrow_function_object<Compare, const T&, const T&>, "sgcl::concurrent::priority_queue: Compare must be noexcept");
 
@@ -84,6 +90,8 @@ namespace sgcl::concurrent {
         };
 
     public:
+        using families = sgcl::families<family::queue<T>>;
+
         using value_type = T;
         using value_compare = Compare;
         using size_type = size_t;
@@ -101,6 +109,18 @@ namespace sgcl::concurrent {
         : priority_queue(comp) {
             for (; first != last; ++first) {
                 emplace(*first);
+            }
+        }
+
+        // The elements of a range, on the thread that makes the queue,
+        // before anyone shares it (C++23's from_range); the end may be a
+        // sentinel
+        template<std::ranges::input_range R>
+        requires std::is_constructible_v<T, std::ranges::range_reference_t<R>>
+        explicit priority_queue(R&& r, const Compare& comp = Compare())
+        : priority_queue(comp) {
+            for (auto&& e : r) {
+                emplace(std::forward<decltype(e)>(e));
             }
         }
 
@@ -198,42 +218,9 @@ namespace sgcl::concurrent {
         }
 
     private:
-        // The lock: 0 free, 1 taken, 2 taken with a thread parked on the
-        // word (Drepper's second mutex). A taker spins with the backoff
-        // while the word reads taken, up to SpinRounds attempts, then
-        // parks: it stores 2 and waits for the word to change, and an
-        // unlock that finds 2 wakes one parked thread.
-        struct Lock {
-            std::atomic<uint32_t> word = {0};
-
-            void lock() noexcept {
-                uint32_t expected = 0;
-                if (word.compare_exchange_strong(expected, 1, std::memory_order_acquire, std::memory_order_relaxed)) {
-                    return;
-                }
-                detail::Backoff<> backoff;
-                for (unsigned round = 0; round < SpinRounds; ++round) {
-                    backoff();
-                    if (word.load(std::memory_order_relaxed) == 0) {
-                        expected = 0;
-                        if (word.compare_exchange_strong(expected, 1, std::memory_order_acquire, std::memory_order_relaxed)) {
-                            return;
-                        }
-                    }
-                }
-                while (word.exchange(2, std::memory_order_acquire) != 0) {
-                    word.wait(2, std::memory_order_relaxed);
-                }
-            }
-
-            SGCL_INLINE_HOT void unlock() noexcept {
-                if (word.exchange(0, std::memory_order_release) == 2) {
-                    word.notify_one();
-                }
-            }
-
-            static constexpr unsigned SpinRounds = 64;
-        };
+        // The lock: the library's lock of a short hold, a bounded spin and
+        // then a park on its word (core/detail/park_lock.h)
+        using Lock = sgcl::detail::ParkLock;
 
         struct Guard {
             Lock& lock;
@@ -371,7 +358,7 @@ namespace sgcl::concurrent {
                 detail::os::spin_pause();
             }
             _waiters.fetch_add(1, std::memory_order_seq_cst);
-            _pushed.wait(pushed, std::memory_order_seq_cst);
+            sgcl::detail::parked([&] { _pushed.wait(pushed, std::memory_order_seq_cst); });
             _waiters.fetch_sub(1, std::memory_order_relaxed);
         }
 
@@ -386,3 +373,12 @@ namespace sgcl::concurrent {
         std::atomic<uint32_t> _waiters = {0};
     };
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::concurrent::priority_queue<int>) == 256);
+    static_assert(alignof(sgcl::concurrent::priority_queue<int>) == 128);
+}
+#endif
+// ABI layout end

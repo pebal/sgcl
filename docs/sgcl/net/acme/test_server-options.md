@@ -3,7 +3,7 @@
 # sgcl::net::acme::test_server::options
 
 ```cpp
-#include "sgcl/net/acme/test_server.h"   // or "sgcl/net/acme.h"
+#include <sgcl/net/acme/test_server.h>   // or <sgcl/net/acme.h>
 
 namespace sgcl::net::acme {
     class test_server {
@@ -31,7 +31,7 @@ namespace sgcl::net::acme {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 What a [test_server](test_server/README.md) is and how it validates, given to its [constructor](test_server/test_server.md).
 A designated initializer names what differs: `net::acme::test_server ca({.skip_validation = true})`.
@@ -60,8 +60,8 @@ A designated initializer names what differs: `net::acme::test_server ca({.skip_v
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/acme.h"
+#include <sgcl/io.h>
+#include <sgcl/net/acme.h>
 
 using namespace sgcl;
 

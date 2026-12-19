@@ -5,18 +5,19 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/array.h"
-#include "../core/expected.h"
-#include "../core/slice.h"
-#include "../core/string.h"
-#include "constant_time.h"
-#include "detail/aes_core.h"
-#include "detail/keys.h"
-#include "error.h"
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/array.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/core/string.h>
+#include <sgcl/crypto/detail/aes_core.h>
+#include <sgcl/crypto/detail/bytes.h>
+#include <sgcl/crypto/detail/keys.h>
+#include <sgcl/crypto/error.h>
+#include <sgcl/crypto/secure_zero.h>
 
 #include <cstddef>
-#include <stdexcept>
-#include <string>
 
 // AES (FIPS 197), the block cipher alone: one block of 16 bytes encrypted
 // or decrypted under a key of 128, 192 or 256 bits. This is the primitive a
@@ -25,7 +26,7 @@
 // here authenticates anything. A program encrypting data takes aes_gcm (or
 // chacha20_poly1305); this type is for a mode the module does not have and
 // for tests.
-namespace sgcl::crypto {
+namespace sgcl::inline v1::crypto {
     class aes {
     public:
         static constexpr size_t block_size = 16;
@@ -33,7 +34,7 @@ namespace sgcl::crypto {
         // The key, 16, 24 or 32 bytes (AES-128, -192, -256); any other
         // length is a broken contract, std::invalid_argument. A key read
         // from data goes through from_key instead.
-        SGCL_INLINE_HOT explicit aes(const slice<const byte>& key) {
+        SGCL_INLINE_HOT explicit aes(span<const byte> key) {
             if (!detail::is_aes_key_size(key.size())) {
                 throw invalid_argument(detail::key_size_message("sgcl::crypto::aes", key.size()));
             }
@@ -41,7 +42,7 @@ namespace sgcl::crypto {
         }
 
         // The key from data: a wrong length is errc::invalid_key
-        SGCL_INLINE_HOT static expected<aes, error> from_key(const slice<const byte>& key) noexcept {
+        SGCL_INLINE_HOT static expected<aes, error> from_key(span<const byte> key) noexcept {
             if (!detail::is_aes_key_size(key.size())) {
                 return unexpected(error(errc::invalid_key, 0, string(detail::key_size_message("aes", key.size()))));
             }
@@ -106,7 +107,7 @@ namespace sgcl::crypto {
         : _enc(other._enc), _dec(other._dec), _key_size(other._key_size) {
         }
 
-        SGCL_INLINE_HOT void _setup(const slice<const byte>& key) noexcept {
+        SGCL_INLINE_HOT void _setup(span<const byte> key) noexcept {
             detail::aes_setup(_enc, detail::bytes(key.data()), key.size());
             detail::aes_setup_decrypt(_dec, _enc);
             _key_size = key.size();
@@ -125,3 +126,12 @@ namespace sgcl::crypto {
         }
     };
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::crypto::aes) == 1248);
+    static_assert(alignof(sgcl::crypto::aes) == 16);
+}
+#endif
+// ABI layout end

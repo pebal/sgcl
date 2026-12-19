@@ -27,8 +27,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -52,5 +52,5 @@ Output:
 
 ## See also
 
-- [empty](empty.md)
+- [empty](../mixin/document_ops/empty.md)
 - [sgcl::encoding::yaml](README.md)

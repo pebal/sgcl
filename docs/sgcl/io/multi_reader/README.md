@@ -3,14 +3,17 @@
 # sgcl::io::multi_reader
 
 ```cpp
-#include "sgcl/io/stream.h"   // or "sgcl/io.h"
+#include <sgcl/io/stream.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
-    class multi_reader;   // : public mixin::reader<multi_reader>
+    class multi_reader final : public mixin::reader<multi_reader> {
+    public:
+        using families = sgcl::families<family::reader>;
+    };
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::io::multi_reader` is several readers one after another, as one stream: what Go's `io.MultiReader` is. A read
 goes to the current reader; when that one ends, the next one is read, and the stream ends with the last. A header
@@ -32,7 +35,7 @@ counterpart.
 | [(constructor)](multi_reader.md) | constructs the reader over a vector of readers |
 | [read, async_read](read.md) | reads bytes of the current reader, then of the next |
 
-#### From mixin::reader
+#### From io::mixin::reader
 
 The rest of what a reader does, each an algorithm of io over this stream ([mixin::reader](../mixin/reader/README.md)).
 
@@ -46,13 +49,14 @@ The rest of what a reader does, each an algorithm of io over this stream ([mixin
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     io::buffer body("a,b\n1,2\n");
-    io::multi_reader message({io::buffer("# a header\n"), body, io::buffer("# the end\n")});
+    tracked_ptr message = make_tracked<io::multi_reader>(  // a plain stream: make_tracked
+        vector<io::reader>{io::buffer("# a header\n"), body, io::buffer("# the end\n")});
     io::copy(io::stdout, message);
 }
 ```

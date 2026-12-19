@@ -3,14 +3,19 @@
 # sgcl::encoding::toml
 
 ```cpp
-#include "sgcl/encoding/toml.h"   // or "sgcl/encoding.h"
+#include <sgcl/encoding/toml.h>   // or <sgcl/encoding.h>
 
 namespace sgcl::encoding {
-    class toml;
+    class toml
+    : public mixin::document_ops<toml>
+    , public mixin::file_format<toml> {
+    public:
+        using families = sgcl::families<encoding::family::document, encoding::family::file_format>;
+    };
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::encoding::toml` is one value of [TOML v1.0.0](https://toml.io/en/v1.0.0), immutable, as
 [json](../json/README.md) is one JSON value: 24 bytes, a pointer, a word and a kind, shared by copying. A document is
@@ -18,7 +23,9 @@ a table; a value is a string, an integer, a float, a boolean, one of the four da
 A number, a boolean, a date and a time keep their text as it was written; the dates and times are read through
 [sgcl::time](../../time/README.md) — an offset date-time as a [datetime](../../time/datetime/README.md), a local date as a
 [date](../../time/date/README.md), a local time as a [duration](../../core/duration/README.md) since midnight.
-[parse](parse.md) reads a document and [to_string](to_string.md) writes one. Go's standard library has no TOML;
+[parse](parse.md) reads a document and [to_string](to_string.md) writes one. A value is a
+[document](../family/document.md), with the questions and the conversions of every tree format: `t["port"].as_int(80)`,
+a string read as a number in TOML's grammar (`"0x1F"` gives 31), and [as_string](as_string.md) the text of any value. Go's standard library has no TOML;
 what a Go program reads with `github.com/BurntSushi/toml` into a `map[string]any`, this reads into a value.
 
 ## Rules
@@ -33,7 +40,8 @@ what a Go program reads with `github.com/BurntSushi/toml` into a `map[string]any
   or a table a header defined; `[[x]]` over an array written as a value; an integer with a leading zero or past 64
   bits (`out_of_range`); a date the calendar has not (February 30); a control character but tab; invalid UTF-8; a
   newline or a trailing comma in an inline table (TOML 1.1's drafts take them; 1.0 does not).
-- **The limit** ([toml::options](../toml-options.md)): tables and arrays nested deeper than `max_depth` (512).
+- **The limits** ([toml::options](../toml-options.md)): tables and arrays nested deeper than `max_depth` (512); a text
+  past `max_size` (64 MiB), of a stream no more than that and a byte read.
 - **What is written**: the root table's values, then each table as `[a.b]` and each array of tables as `[[a.b]]`
   (a table holding nothing but tables gets no header of its own); keys bare when they may be, quoted otherwise;
   strings in double quotes with escapes; other arrays and tables inside arrays inline. What was read keeps its text,
@@ -61,8 +69,6 @@ what a Go program reads with `github.com/BurntSushi/toml` into a `map[string]any
 | [(constructor)](toml.md) | an empty table, a boolean, an integer, a float, a string, a date-time, a date |
 | [parse, async_parse](parse.md) | a document of a text or a stream (static) |
 | [to_string](to_string.md) | the table as a document |
-| [load, async_load](load.md) | the document of a file (static) |
-| [save, async_save](save.md) | the table into a file |
 
 #### Making one
 
@@ -85,12 +91,9 @@ what a Go program reads with `github.com/BurntSushi/toml` into a `map[string]any
 | [is_integer](is_integer.md) | whether it is an integer |
 | [is_floating](is_floating.md) | whether it is a float |
 | [is_number](is_number.md) | whether it is an integer or a float |
-| [is_bool](is_bool.md) | whether it is a boolean |
 | [is_datetime](is_datetime.md) | whether it is a date or a time |
-| [as_bool](as_bool.md) | a boolean |
-| [as_int](as_int.md) | an integer |
-| [as_double](as_double.md) | a float, or an integer rounded |
-| [as_string](as_string.md) | a string |
+| [value_kind](value_kind.md) | the kind in the names every tree format shares |
+| [as_string](as_string.md) | the text of the value, whatever its kind |
 | [as_datetime](as_datetime.md) | an offset date-time, or a local one in a zone |
 | [as_date](as_date.md) | the date of a date or a date-time |
 | [as_time](as_time.md) | the time of a time or a date-time |
@@ -103,7 +106,6 @@ what a Go program reads with `github.com/BurntSushi/toml` into a `map[string]any
 | [operator[]](operator_at.md) | an element by its index, a value by its key |
 | [contains](contains.md) | whether a table has a key |
 | [size](size.md) | the elements or members |
-| [empty](empty.md) | whether there is none |
 | [elements](elements.md) | an array's elements |
 | [members](members.md) | a table's members |
 
@@ -121,17 +123,46 @@ what a Go program reads with `github.com/BurntSushi/toml` into a `map[string]any
 |---|---|
 | [hash](hash.md) | a hash, equal for equal values |
 
+#### From encoding::mixin::document_ops
+
+The questions of the kind and the conversions, the same in every value of a tree format of the module
+([mixin::document_ops](../mixin/document_ops/README.md)); a function over
+[family::document](../family/document.md) takes the class.
+
+| Function | Description |
+|---|---|
+| [is_bool](../mixin/document_ops/is_bool.md) | checks whether the value is a boolean |
+| [is_int](../mixin/document_ops/is_int.md) | checks whether the value is a number, a whole number an `int64_t` holds |
+| [is_uint](../mixin/document_ops/is_uint.md) | checks whether the value is a number, a whole number an `uint64_t` holds |
+| [is_double](../mixin/document_ops/is_double.md) | checks whether the value is a number within a double's range |
+| [as_bool](../mixin/document_ops/as_bool.md) | the value as a boolean where a conversion exists, or a fallback |
+| [as_int](../mixin/document_ops/as_int.md) | the value as an `int64_t` where a conversion exists, or a fallback |
+| [as_uint](../mixin/document_ops/as_uint.md) | the value as an `uint64_t` where a conversion exists, or a fallback |
+| [as_double](../mixin/document_ops/as_double.md) | the value as a `double` where a conversion exists, or a fallback |
+| [empty](../mixin/document_ops/empty.md) | checks whether the value has no elements and no members |
+
+#### From encoding::mixin::file_format
+
+The file's forms, the same in every format of the module kept in a file
+([mixin::file_format](../mixin/file_format/README.md)); a function over
+[family::file_format](../family/file_format.md) takes the class.
+
+| Function | Description |
+|---|---|
+| [load, async_load](../mixin/file_format/load.md) | the value of a file, and in a task (static) |
+| [save, async_save](../mixin/file_format/save.md) | the value into a file, and in a task |
+
 ## Non-member functions
 
 | Function | Description |
 |---|---|
-| [operator==](operator_cmp.md) | deep equality by the values read |
+| [operator==](operator_cmp.md) | deep equality by the values read, and a string node with the characters of a string |
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -150,10 +181,10 @@ path = "/a"
 [[route]]
 path = "/b"
 )").value();
-    println("{}:{}", config["server"]["host"].as_string("?"), config["server"]["port"].as_int(80));
+    println("{}:{}", config["server"]["host"].as_string(), config["server"]["port"].as_int(80));
     println(config["server"]["started"].as_datetime()->utc().to_string());
     for (const auto& route : config["route"].elements()) {
-        println(route["path"].as_string("?"));
+        println(route["path"].as_string());
     }
     print(config.set("debug", true).to_string());
 }
@@ -186,4 +217,5 @@ path = "/b"
 - [json](../json/README.md): the JSON value; [to_json](to_json.md), [from_json](from_json.md)
 - [yaml](../yaml/README.md)
 - [sgcl::time](../../time/README.md)
+- [family::file_format](../family/file_format.md): the family it declares
 - [sgcl::encoding](../README.md)

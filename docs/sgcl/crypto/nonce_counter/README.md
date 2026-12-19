@@ -3,7 +3,7 @@
 # sgcl::crypto::nonce_counter
 
 ```cpp
-#include "sgcl/crypto/nonce_counter.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/nonce_counter.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto {
     class nonce_counter;
@@ -51,9 +51,9 @@ is [xchacha20_poly1305](../xchacha20_poly1305/README.md)'s `seal_random`.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

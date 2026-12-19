@@ -20,7 +20,8 @@ The element.
 
 ## Complexity
 
-Linear in the number of attributes and children.
+Constant in the children: the node takes over the builder's list of them, nothing copied. In the attributes,
+linear for each one with a prefix and each declaration, whose namespace is looked up among them: quadratic at worst.
 
 ## Exceptions
 
@@ -29,9 +30,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

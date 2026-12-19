@@ -1,0 +1,1 @@
+<a onclick="f(&quot{{ .x }}&quot)">

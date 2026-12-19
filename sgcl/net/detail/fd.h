@@ -5,13 +5,13 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../../io/detail/descriptor.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
 
-#include <fcntl.h>
+#include <sgcl/io/detail/descriptor.h>
+
 #include <sys/socket.h>
-#include <unistd.h>
 
-namespace sgcl::net::detail {
+namespace sgcl::inline v1::net::detail {
     using namespace sgcl::detail;
     // The descriptor of a socket: io's, which a file shares (io/detail/descriptor.h)
     using io::detail::WaitResult;
@@ -25,20 +25,7 @@ namespace sgcl::net::detail {
     // accept4, so the flags are set right after; io::command spawns with
     // POSIX_SPAWN_CLOEXEC_DEFAULT, so the window leaks nothing to a child
     // of this library.
-    inline bool prepare_socket(int fd) noexcept {
-        int fl = ::fcntl(fd, F_GETFL);
-        if (fl < 0 || ::fcntl(fd, F_SETFL, fl | O_NONBLOCK) != 0) {
-            return false;
-        }
-        if (::fcntl(fd, F_SETFD, FD_CLOEXEC) != 0) {
-            return false;
-        }
-#ifdef SO_NOSIGPIPE
-        int one = 1;
-        ::setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
-#endif
-        return true;
-    }
+    SGCL_API bool prepare_socket(int fd) noexcept;
 
 #ifdef MSG_NOSIGNAL
     inline constexpr int SendFlags = MSG_NOSIGNAL;

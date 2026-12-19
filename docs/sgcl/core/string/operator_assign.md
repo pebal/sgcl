@@ -26,7 +26,7 @@ and when none does, the collector frees it.
 5. A new string of the characters of the view `s`.
 6. A new string of anything a `view_type` is made of that is not a pointer: a `std::basic_string`, a slice of
    characters. A slice is made a string as the constructor from a slice makes it, so a slice that is the whole of a
-   string gives that string's object again.
+   string gives that string's object again, at any length.
 
 - (3–6) The new string is made as the [constructor](string.md) makes it, then its word is assigned.
 
@@ -48,7 +48,7 @@ only explicitly, by its constructor.
 
 - (1–2) Constant.
 - (3–6) Linear in the number of characters: one allocation, none for an empty text; constant for a slice that is
-  the whole of a string.
+  the whole of a string, at any length.
 
 ## Exceptions
 
@@ -60,8 +60,8 @@ If an exception is thrown, the string is as it was: the new one is made before i
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <string>
 
 using namespace sgcl;

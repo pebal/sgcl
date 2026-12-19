@@ -3,7 +3,7 @@
 # sgcl::crypto::p256::private_key::from_bytes
 
 ```cpp
-static expected<private_key, error> from_bytes(const slice<const byte>& scalar) noexcept;
+static expected<private_key, error> from_bytes(span<const byte> scalar) noexcept;
 ```
 
 The key of its scalar d, big-endian, Go's `ecdsa.ParseRawPrivateKey`: `size` bytes (32 on P-256, 48 on P-384) whose
@@ -37,9 +37,9 @@ zeroing.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

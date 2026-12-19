@@ -3,7 +3,7 @@
 # sgcl::txt::format_sink
 
 ```cpp
-#include "sgcl/txt/format.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/format.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     class format_sink;
@@ -35,8 +35,8 @@ be written a character at a time, this is a pointer into a buffer, written in pi
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

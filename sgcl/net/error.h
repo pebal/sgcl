@@ -5,15 +5,17 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/aliases.h"
-#include "../io/error.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API, SGCL_TYPE_VISIBLE
 
-#include <cerrno>
-#include <netdb.h>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/string.h>
+#include <sgcl/io/error.h>
+
 #include <string>
 #include <system_error>
+#include <type_traits>
 
-namespace sgcl::net {
+namespace sgcl::inline v1::net {
     // The failures of net that neither errno nor io names: an address
     // that cannot be taken apart ("host:port" without a port, a port past
     // 65535, a path too long for a unix socket), a name the resolver does
@@ -51,8 +53,18 @@ namespace sgcl::net {
     // error's path), and a packet that breaks the protocol; then mail
     // authentication's: a message DKIM cannot sign (no head, no From) or
     // an Authentication-Results field that does not parse, and a DMARC
-    // record or aggregate report that breaks RFC 7489.
-    enum class errc {
+    // record or aggregate report that breaks RFC 7489; an MTA-STS record
+    // or policy that breaks RFC 8461, a TLS-RPT record or report that
+    // breaks RFC 8460; an AWS SigV4 signature that does not verify (a
+    // malformed one, an unknown key, a time out of its window, a chunk of
+    // aws-chunked that does not match); a SAML message that is no SAML
+    // (not base64, not XML, of the wrong shape) and one refused (a
+    // signature, an issuer, a time, an audience, a replay, a status). Last,
+    // limit_exceeded: a bound the client or the library keeps on what a
+    // peer sends, passed where the peer broke no RFC (RULES 5 "Nothing
+    // silent": a limit ends in it, never in a cut). Then a SAML message
+    // refused because the replay cache is full of ids that have not expired.
+    enum class SGCL_TYPE_VISIBLE errc {
         invalid_address = 1,
         host_not_found,
         no_suitable_address,
@@ -96,7 +108,26 @@ namespace sgcl::net {
         sftp_failure,
         sftp_protocol,
         malformed_message,
-        malformed_dmarc
+        malformed_dmarc,
+        malformed_proxy_header,
+        invalid_ssh_config,
+        sasl_failed,
+        malformed_mta_sts,
+        malformed_tls_report,
+        sigv4_rejected,
+        malformed_saml,
+        saml_rejected,
+        malformed_zone,
+        dnssec_bogus,                 // DNSSEC validation failed (the reason in the error's path)
+        dns_prerequisite_failed,      // a DNS UPDATE's prerequisite did not hold (YXDOMAIN, YXRRSET, NXDOMAIN, NXRRSET)
+        dns_refused,                  // a DNS UPDATE refused (REFUSED, NOTAUTH, NOTZONE)
+        tsig_failed,                  // TSIG: the server refused the key or signature, or its answer did not verify
+        invalid_tsig_key,             // a TSIG key's text that is no key (dns::tsig_key::parse; the reason in the error's path)
+        render_failed,                // http::response_writer::html: a page's template did not render (the reason and place in the error's path)
+        limit_exceeded,               // a bound the client or the library keeps on what a peer sends, passed (today the smtp client's on one EHLO reply; the counts in the error's path)
+        saml_replay_cache_full,       // a SAML message refused because the replay cache holds its capacity of unexpired ids (saml::service_provider::accept, accept_logout)
+        invalid_known_hosts           // a known_hosts line marked @revoked or @cert-authority that does not read, or of another marker (ssh::known_hosts::load, parse; the file and line in the error's path)
+        // (a value appended goes after the last; tests/net/bounds_values.cpp names the last one)
     };
 
     namespace detail {
@@ -107,55 +138,7 @@ namespace sgcl::net {
                 return "net";
             }
 
-            std::string message(int c) const noexcept override {
-                switch (static_cast<errc>(c)) {
-                    case errc::invalid_address: return "invalid address";
-                    case errc::host_not_found: return "no such host";
-                    case errc::no_suitable_address: return "no suitable address found";
-                    case errc::invalid_url: return "invalid URL";
-                    case errc::unsupported_scheme: return "unsupported protocol scheme";
-                    case errc::malformed_response: return "malformed HTTP response";
-                    case errc::header_too_large: return "header too large";
-                    case errc::body_too_large: return "body too large";
-                    case errc::too_many_redirects: return "stopped after too many redirects";
-                    case errc::server_closed: return "server closed";
-                    case errc::invalid_cookie: return "invalid cookie";
-                    case errc::http_status: return "the response's status is not 2xx";
-                    case errc::no_data: return "no DNS record of the type asked";
-                    case errc::server_failure: return "DNS server failure";
-                    case errc::server_misbehaving: return "DNS server misbehaving";
-                    case errc::proxy_failure: return "proxy failure";
-                    case errc::proxy_refused: return "the proxy refused the connection";
-                    case errc::proxy_unsupported: return "the proxy does not support the request";
-                    case errc::proxy_auth_required: return "proxy authentication required";
-                    case errc::malformed_proxy_response: return "malformed proxy response";
-                    case errc::malformed_multipart: return "malformed multipart body";
-                    case errc::too_many_parts: return "too many parts";
-                    case errc::not_multipart: return "the body is not multipart";
-                    case errc::websocket_handshake: return "WebSocket handshake failed";
-                    case errc::websocket_protocol: return "WebSocket protocol violation";
-                    case errc::websocket_closed: return "WebSocket closed by the peer";
-                    case errc::ssh_handshake: return "SSH handshake failed";
-                    case errc::ssh_host_key_unknown: return "SSH host key unknown";
-                    case errc::ssh_host_key_mismatch: return "SSH host key mismatch";
-                    case errc::ssh_host_key_revoked: return "SSH host key revoked";
-                    case errc::ssh_auth_failed: return "SSH authentication failed";
-                    case errc::ssh_protocol: return "SSH protocol error";
-                    case errc::ssh_disconnected: return "SSH connection closed by the peer";
-                    case errc::ssh_channel_refused: return "SSH channel refused";
-                    case errc::ssh_request_refused: return "SSH request refused";
-                    case errc::smtp_reply: return "the SMTP server refused";
-                    case errc::smtp_auth_failed: return "SMTP authentication failed";
-                    case errc::smtp_tls_required: return "TLS required but not available";
-                    case errc::smtp_unsupported: return "the SMTP server does not support what the message needs";
-                    case errc::malformed_smtp_reply: return "malformed SMTP reply";
-                    case errc::sftp_failure: return "SFTP failure";
-                    case errc::sftp_protocol: return "SFTP protocol error";
-                    case errc::malformed_message: return "malformed mail message";
-                    case errc::malformed_dmarc: return "malformed DMARC record";
-                }
-                return "unknown net error";
-            }
+            SGCL_API std::string message(int c) const noexcept override;
         };
 
         // The codes getaddrinfo and getnameinfo return (EAI_*), which are
@@ -168,23 +151,14 @@ namespace sgcl::net {
                 return "lookup";
             }
 
-            std::string message(int c) const noexcept override {
-                const char* m = ::gai_strerror(c);
-                return m ? std::string(m) : std::string("unknown lookup error");
-            }
+            SGCL_API std::string message(int c) const noexcept override;
         };
     }
 
-    inline const std::error_category& category() noexcept {
-        static const detail::NetCategory instance;
-        return instance;
-    }
+    SGCL_API const std::error_category& category() noexcept;
 
     // The category of the EAI_* codes, gai_strerror's text for each
-    inline const std::error_category& lookup_category() noexcept {
-        static const detail::LookupCategory instance;
-        return instance;
-    }
+    SGCL_API const std::error_category& lookup_category() noexcept;
 
     inline error_code make_error_code(errc e) noexcept {
         return error_code(static_cast<int>(e), category());
@@ -194,7 +168,7 @@ namespace sgcl::net {
 template<>
 struct std::is_error_code_enum<sgcl::net::errc> : std::true_type {};
 
-namespace sgcl::net::detail {
+namespace sgcl::inline v1::net::detail {
     using namespace sgcl::detail;
     // The errors the module makes of its own: an errno value in the
     // system category, as io::last_error has it
@@ -209,17 +183,5 @@ namespace sgcl::net::detail {
     // A code of getaddrinfo or getnameinfo as an error: EAI_NONAME (and
     // the EAI_NODATA of the systems that still have it) is the host not
     // found, EAI_SYSTEM is errno, anything else the code itself
-    inline io::error lookup_error(int eai, int saved_errno, const string& op, const string& path) noexcept {
-        if (eai == EAI_NONAME
-#if defined(EAI_NODATA) && EAI_NODATA != EAI_NONAME
-            || eai == EAI_NODATA
-#endif
-        ) {
-            return net_error(errc::host_not_found, op, path);
-        }
-        if (eai == EAI_SYSTEM) {
-            return system_error(saved_errno, op, path);
-        }
-        return io::error(error_code(eai, lookup_category()), op, path);
-    }
+    SGCL_API io::error lookup_error(int eai, int saved_errno, const string& op, const string& path) noexcept;
 }

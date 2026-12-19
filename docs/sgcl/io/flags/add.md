@@ -17,10 +17,11 @@ Adds the flag `-name`, tied to the variable `target`, with a line of help for th
 
 1. Go's `flag.IntVar`, `flag.StringVar` and the rest in one name.
 2. The same with what Go has not ([flag_options](../flag_options.md)): a second name (`-p` beside `-port`), the
-   variable of the environment whose value is the default when it is set and not empty, read at the parse before
-   the command line, which wins, and a flag the command line is refused without.
+   variable of the environment whose value is the default when it is set and not empty, read at the parse for a
+   flag the command line left out, and a flag the command line is refused without.
 3. A list: every occurrence of the flag appends a value of `T` to the vector, the first occurrence of a parse
-   replacing what it held, its default; a value of the environment is split at commas. A list of `bool` takes
+   replacing what it held, its default; a value of the environment is split at commas, and taken only when the
+   command line gives the list no value. A list of `bool` takes
    `-x` alone as `true`, as a bool does. The usage writes `...` after the type.
 4. The flag of an [io::flag](../flag.md), the value the one-line forms are lists of.
 
@@ -60,7 +61,7 @@ of the program's throws.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -99,7 +100,7 @@ sgcl::io::flags: flag redefined: count
 A second name, a list and the environment:
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 #include <cstdlib>
 
 using namespace sgcl;
@@ -115,7 +116,7 @@ int main() {
     println("{} {} {}", port, tags[0], tags[1]);
     f.parse(vector<string>{"-p", "1"});
     println("{}", port);
-    vector<string> lines(f.usage().split('\n'));
+    vector<string> lines(from_range, f.usage().split('\n'));
     for (const string& line : lines.as_slice(1)) {
         if (!line.empty()) {
             println("{}", line);

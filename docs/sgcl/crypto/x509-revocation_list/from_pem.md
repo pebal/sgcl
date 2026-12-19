@@ -3,7 +3,7 @@
 # sgcl::crypto::x509::revocation_list::from_pem
 
 ```cpp
-static expected<revocation_list, error> from_pem(const string& text) noexcept;
+static expected<revocation_list, error> from_pem(string_view text) noexcept;
 ```
 
 Reads the first `X509 CRL` block of a PEM text (RFC 7468), whatever is around it, as [certificate::from_pem](../x509-certificate/from_pem.md) reads its `CERTIFICATE`, and [parse](parse.md)s its bytes.
@@ -29,9 +29,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

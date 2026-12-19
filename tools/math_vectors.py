@@ -857,6 +857,7 @@ def decimal_vectors():
     w("// half_down, up, down, ceiling, floor).")
     w("#pragma once")
     w("")
+    w("#include <cstdint>")
     w("#include <limits>")
     w("")
     w("namespace decimal_vectors {")
@@ -915,6 +916,14 @@ def decimal_vectors():
     w("    inline constexpr const char* values[] = {%s};" % ", ".join(lit(t) for t in texts))
     w("")
     extra = ["2.5", "-2.5", "0.125", "-0.125", "1.005", "9.995", "-99.95", "0.05", "15", "-25", "0.4999", "0.5001"]
+    # texts longer than the short form's room, each of the three layouts
+    # (a point inside the digits, zeros after a point, zeros after the
+    # digits); magnitudes at 2^64, 2^65 and near 2^128, where the digits are
+    # written by 19 at a time (DESIGN 1574)
+    long_digits = "1234567890" * 12
+    extra += ["1e-100", "-1.5e-120", "1E+100", long_digits[:-3] + "." + long_digits[-3:], "18446744073709551616",
+              "36893488147419103231", "300000000000000000000000000000000000001",
+              "-340282366920938463463374607431768211455"]
     singles = texts + extra
     scales = [-1, 0, 1, 2]
     w("    // a; plain and scientific text; the double; its digits; rescaled to -1, 0, 1, 2 and")
@@ -986,6 +995,97 @@ def decimal_vectors():
         pm = [round_fraction(fr / 100, m) for m in DECIMAL_MODES]
         w("        {\"%d\", \"%d\", {%s}, {%s}}," % (fr.numerator, fr.denominator, ", ".join(lit(str(x)) for x in p4),
                                                 ", ".join(lit(str(x)) for x in pm)))
+    w("    };")
+    w("")
+    # The cases each branch of the rounding needs, which the pairs above
+    # reach only by chance (DESIGN 1574: the mutants the class's tests let
+    # through). div_precision computes the quotient to `digits` digits or
+    # one more: with one more, the last digit is 4, 5 with no remainder (each
+    # parity of the digit before it and of the one before that), 5 with one,
+    # 6 or above, 6 with no remainder (a test of the digit against 6 would
+    # take it for a tie), 0 with a remainder; with `digits`, twice the
+    # remainder is below, at or above the divisor; the rounding may carry
+    # into a new digit; an exact quotient of more than 18 digits keeps its
+    # trailing zeros at the ideal scale. Each with operands of at most 128
+    # bits and 37 digits asked for (the wide form) and with a longer operand
+    # or 38 digits or more (big_integer). div to places and rescale: a tie,
+    # an exact and an inexact quotient of a dividend past int64_t, both signs.
+    w("    // a and b; places and digits; a.div(b, places, mode), a.div_precision(b, digits, mode)")
+    w("    // and a.rescale(places, mode) for every mode")
+    w("    struct Tie { const char* a; const char* b; int places; int digits; const char* div[7];")
+    w("                 const char* div_precision[7]; int div_precision_scale[7]; const char* rescaled[7]; };")
+    w("    inline constexpr Tie ties[] = {")
+    wide9 = "9" * 41
+    ties = [("1", "1", 0, 1), ("1", "2", 0, 1), ("1", "4", 0, 1), ("1", "8", 0, 2), ("1", "7", 0, 3), ("9", "64", 0, 1),
+            ("9", "64", 0, 2), ("9", "7", 0, 3), ("9", "16", 0, 1), ("9", "32", 0, 1), ("9", "2", 0, 1), ("3", "16", 0, 3),
+            ("9", "4", 0, 2), ("3", "2", 0, 1), ("1", "11", 0, 1), ("-9", "16", 1, 1), ("9", "-2", 0, 1),
+            ("1", "1", 0, 38), ("1", "2", 0, 38), ("1", "7", 0, 40), ("5", "11", 0, 38), ("5", "3", 0, 38),
+            ("9", "7", 0, 38), ("9", "7", 0, 45), ("6.5", "11", 0, 38), ("1" + "0" * 44, "11", 0, 1),
+            ("1" + "0" * 44, "4", 0, 1), ("1" + "0" * 44, "8", 0, 2), ("25" + "0" * 40, "2", 0, 2),
+            ("25" + "0" * 40, "1", 0, 1), ("99999999999999999999999999999999999999995", "1", -1, 40),
+            (wide9, "64", 0, 45), ("1234567890123456789012345678901234567890000", "1", -3, 40),
+            ("-1234567890123456789012345678901234567890000", "8", -2, 40),
+            ("1" * 41 + "5", "2", 0, 42), ("1" * 41 + "3", "2", 0, 42), ("1" * 41 + "5", "5", -1, 40), ("1" * 41 + "5", "5", 0, 40),
+            ("1" * 41 + "5", "3", 0, 40), ("-125" + "0" * 39, "7", -40, 38), ("-" + "1" * 41 + "5", "-2", 0, 41),
+            ("126", "1", 0, 2), ("126" + "0" * 38, "1", 0, 2)]
+    for a, b, places, digits in ties:
+        da = dm.Decimal(a)
+        fa = F(da)
+        fb = F(dm.Decimal(b))
+        q = dm.Decimal((0, (1,), -places))
+        dv = [round_fraction(fa / fb * F(10) ** places, m) for m in DECIMAL_MODES]
+        dp = [ctx(digits, m).divide(da, dm.Decimal(b)) for m in DECIMAL_MODES]
+        rs = [rep(da.quantize(q, rounding=getattr(dm, m), context=exact)).split(",")[0] for m in DECIMAL_MODES]
+        w("        {%s, %s, %d, %d, {%s}, {%s}, {%s}, {%s}}," % (
+            lit(a), lit(b), places, digits, ", ".join(lit(str(x)) for x in dv),
+            ", ".join(rep(x).split(",")[0] for x in dp), ", ".join(rep(x).split(",")[1].strip() for x in dp),
+            ", ".join(rs)))
+    w("    };")
+    w("")
+    # sqrt's cases: a root whose dropped digits are a half with a remainder
+    # below them (the sticky tie, the root within int64_t and past it); an
+    # exact root and a zero at odd and even scales of both signs (the ideal
+    # scale); a root rounded up into a new digit
+    w("    // a and digits; the square root, half-even")
+    w("    struct Root { const char* a; int digits; const char* root; int root_scale; };")
+    w("    inline constexpr Root roots[] = {")
+    for a, digits in [("6.25" + "0" * 47 + "1", 1), ("2.25" + "0" * 47 + "1", 1),
+                      ("6.2500000000000000002500000000000000000025" + "0" * 19 + "1", 20),
+                      ("0.040", 5), ("0.0", 3), ("0.000", 3), ("0E+3", 2), ("4E+2", 3), ("4E+4", 3), ("0.0004", 5),
+                      ("9E-6", 5), ("0.99999999", 3), ("99.9999999", 2)]:
+        w("        {%s, %d, %s}," % (lit(a), digits, rep(ctx(digits, "ROUND_HALF_EVEN").sqrt(dm.Decimal(a)))))
+    w("    };")
+    w("")
+    # The digit count's estimate past 128 bits (DESIGN 1574, fix round 1): the
+    # digits of 2^(bits - 1), floor((bits - 1)·log10(2)) + 1, at bit lengths no
+    # value of a test could have: the ends of the range, the domain's
+    # 2^4481281, one past each denominator of log10(2)'s continued fraction from
+    # 6107016 on (where (bits - 1)·log10(2) lies closest to a whole number,
+    # from either side), and the two lengths where the double estimate before
+    # the fix gave one too many: 28851004951 where the compiler fuses its
+    # product and subtraction into one rounding (arm64's fused multiply-add:
+    # 8685017896 for 8685017895) and 69137221244 where it rounds twice (x86-64's
+    # SSE2: 20812377412 for 20812377411), and the two least lengths the
+    # estimate takes, 1 and 2 (a bits - 2 for bits - 1 wraps at 1: the
+    # mutation rerun of fix round 1, its id 2). Up to 1000 bits the count is
+    # that of 2^(bits - 1)'s text; past it each product is computed to 60
+    # digits and held at least 10^-30 from a whole number.
+    w("    // bits and the digits of 2^(bits - 1)")
+    w("    struct DigitCount { uint64_t bits; uint64_t digits; };")
+    w("    inline constexpr DigitCount digit_counts[] = {")
+    with dm.localcontext() as c60:
+        c60.prec = 60
+        log2 = dm.Decimal(2).log10()
+        for bits in [1, 2, 129, 130, 200, 1000, 4481282, 6107017, 6432164, 44699995, 51132158, 146964309, 198096466,
+                     345060774, 1578339558, 1923400331, 4294967296, 28851004951, 69137221244, 10 ** 12, 10 ** 14,
+                     2 * 10 ** 14]:
+            if bits <= 1000:
+                w("        {%d, %d}," % (bits, len(str(1 << (bits - 1)))))
+                continue
+            x = (bits - 1) * log2
+            whole = int(x)
+            assert x - whole > dm.Decimal("1e-30") and whole + 1 - x > dm.Decimal("1e-30"), bits
+            w("        {%d, %d}," % (bits, whole + 1))
     w("    };")
     w("")
     w("    // the long cases: 1/7 to 1000 digits, the root of 2 to 1000, of 10 to 2000,")

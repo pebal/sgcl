@@ -3,7 +3,7 @@
 # sgcl::io::library::path
 
 ```cpp
-const string& path() const noexcept;
+const string& path() const;
 ```
 
 The path or the name the library was opened with, as given to [open_library](../open_library.md).
@@ -22,12 +22,12 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

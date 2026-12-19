@@ -3,14 +3,14 @@
 # sgcl::crypto::x509::certificate_pool
 
 ```cpp
-#include "sgcl/crypto/x509.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/x509.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::x509 {
     class certificate_pool;
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::crypto::x509::certificate_pool` is a set of [certificates](../x509-certificate/README.md): the roots a chain must end in,
 or the intermediates it may pass through, as [verify_options](../x509-verify_options.md) takes them. Go's
@@ -27,6 +27,20 @@ certificate by the bytes of its issuer's name.
   each certificate's bytes, and its certificates by their subject's name, which is what a chain is built by.
 - **What does not read is passed over.** The readers of PEM add every `CERTIFICATE` block that parses and pass over
   the rest, as Go's `AppendCertsFromPEM`; a file that cannot be read is an `io::error`.
+
+## How it works
+
+The pool keeps, in managed memory, each certificate's handle, its SHA-256 and two indexes: by digest, a table of the
+certificates' positions; by subject, a table of the subjects, whose certificates are chained in the order they were
+added, the order the chain builder tries them in. Both tables are at most half full and probed from a keyed hash, as
+the subjects and the intermediates come from the peer; a subject's name is read in the certificate's own bytes,
+never copied. A certificate costs the pool at most about 140 bytes beside the certificate itself (its handle, its
+32-byte digest, its link in its subject's chain, two to four slots of each table, the vectors' doubling): 122 bytes
+measured in pools of the system's 128 roots. An [add](add.md) and a lookup cost the same however many certificates
+share a subject; an add that would take the tables past half full rebuilds them at twice the size, an amortized constant.
+[clone](clone.md) copies the pool's vectors as they are and rebuilds nothing, half a microsecond for 128
+certificates. Nothing of a pool is plain memory: a pool let go of is counted by the collector's trigger until its
+sweep.
 
 ## Member functions
 
@@ -62,9 +76,9 @@ certificate by the bytes of its issuer's name.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
-#include "sgcl/time.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 

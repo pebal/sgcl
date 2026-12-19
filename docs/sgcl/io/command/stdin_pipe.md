@@ -31,7 +31,7 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -39,11 +39,12 @@ int main() {
     io::command grep("grep", "error");
     io::file lines = grep.stdin_pipe().value();  // the program writes what the child reads
     io::file found = grep.stdout_pipe().value();  // and reads what it writes
-    (void)grep.start();
-    (void)lines.write("no\nan error\nfine\n");
-    (void)lines.close();  // the end of the child's input
+    grep.start();
+    lines.write("no\nan error\nfine\n");
+    // the end of the child's input
+    if (auto done = lines.close(); !done) println("{}", done.error().message());
     auto hits = found.read_all_text();  // read before the wait
-    (void)grep.wait();
+    grep.wait();
     print("{}", hits.value_or(""));
 }
 ```

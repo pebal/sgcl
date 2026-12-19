@@ -3,7 +3,7 @@
 # sgcl::net::connection::set_no_delay
 
 ```cpp
-expected<void, io::error> set_no_delay(bool on) const noexcept;
+expected<void, io::error> set_no_delay(bool on) const;
 ```
 
 Turns Nagle's algorithm off (`on`, `TCP_NODELAY`) or back on: Go's `TCPConn.SetNoDelay`. Every TCP connection the
@@ -27,13 +27,13 @@ Constant: one system call.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

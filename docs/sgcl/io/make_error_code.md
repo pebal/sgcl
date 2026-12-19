@@ -3,7 +3,7 @@
 # sgcl::io::make_error_code
 
 ```cpp
-#include "sgcl/io/error.h"   // or "sgcl/io.h"
+#include <sgcl/io/error.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
     error_code make_error_code(errc e) noexcept;
@@ -35,7 +35,7 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

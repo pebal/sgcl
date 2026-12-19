@@ -36,8 +36,8 @@ compile time; at run time it is undefined behaviour, as with `std::array`.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

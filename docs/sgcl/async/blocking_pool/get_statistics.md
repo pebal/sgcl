@@ -6,8 +6,10 @@
 static statistics get_statistics();
 ```
 
-Returns the counts of the pool as they are, read under the pool's lock. It starts nothing: before the first job, and
-after a [stop](stop.md), every count is 0.
+Returns the counts of the pool as they are: the threads and the idle ones read under the pool's lock, the jobs
+waiting from the queue's count. A thread that has run its jobs and still looks for more for the spin window
+([blocking_pool](README.md#how-it-works)) is not idle yet: it counts as idle once it parks. It starts nothing:
+before the first job, and after a [stop](stop.md), every count is 0.
 
 ## Parameters
 
@@ -20,7 +22,7 @@ for a thread.
 
 ## Complexity
 
-Constant, besides the count of the queue, linear in the jobs waiting.
+Constant.
 
 ## Exceptions
 
@@ -29,8 +31,8 @@ Constant, besides the count of the queue, linear in the jobs waiting.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -47,11 +49,11 @@ int main() {
 }
 ```
 
-Output:
+Sample output:
 
 ```text
 before: 0 threads, 0 idle, 0 queued
-after a job: 1 threads, 1 idle, 0 queued
+after a job: 1 threads, 0 idle, 0 queued
 ```
 
 ## See also

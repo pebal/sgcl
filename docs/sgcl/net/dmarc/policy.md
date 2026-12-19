@@ -3,7 +3,7 @@
 # sgcl::net::dmarc::policy
 
 ```cpp
-#include "sgcl/net/dmarc.h"   // or "sgcl/net/smtp.h"
+#include <sgcl/net/dmarc.h>   // or <sgcl/net/smtp.h>
 
 namespace sgcl::net::dmarc {
     enum class policy : uint8_t { none, quarantine, reject };
@@ -22,9 +22,9 @@ What a [record](record/README.md) asks a receiver to do with mail that fails: it
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net/smtp.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net/smtp.h>
 
 using namespace sgcl;
 

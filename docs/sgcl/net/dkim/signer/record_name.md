@@ -22,19 +22,20 @@ Linear in the name.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the signer is an empty handle (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net/smtp.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net/smtp.h>
 
 using namespace sgcl;
 
 int main() {
-    auto s = net::dkim::signer::generate("example.com", "s2026", net::dkim::algorithm::ed25519_sha256);
+    auto s = net::dkim::signer::generate({.domain = "example.com", .selector = "s2026"},
+                                         net::dkim::algorithm::ed25519_sha256);
     println("{}", s.record_name());
 }
 ```

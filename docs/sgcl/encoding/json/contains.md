@@ -3,11 +3,15 @@
 # sgcl::encoding::json::contains
 
 ```cpp
-bool contains(const string& key) const noexcept;
+bool contains(string_view key) const noexcept;                      // (1)
+bool contains(std::same_as<std::nullptr_t> auto) const = delete;    // (2)
 ```
 
 Whether the value is an object with a member under `key`. It tells a member that is null from one that is not
 there, which [operator[]](operator_at.md) gives as null alike.
+
+2. Deleted: `nullptr` does not compile, which would otherwise reach the key's view: the keys are text, and a null
+   pointer is none.
 
 ## Parameters
 
@@ -30,8 +34,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -3,8 +3,9 @@
 # sgcl::net::amqp::channel::qos, async_qos
 
 ```cpp
-expected<void, io::error> qos(uint16_t prefetch_count, bool global = false) const;                                // (1)
-async::task<expected<void, io::error>> async_qos(uint16_t prefetch_count, bool global = false) const noexcept;    // (2)
+expected<void, io::error> qos(uint16_t prefetch_count, bool global = false) const;    // (1)
+async::task<expected<void, io::error>> async_qos(uint16_t prefetch_count,             // (2)
+                                                 bool global = false) const;
 ```
 
 basic.qos: how many deliveries the broker sends a consumer of the channel before they are acknowledged — each
@@ -31,14 +32,15 @@ A round trip.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task
+  is made.
 - (1) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- (2) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/amqp.h"
+#include <sgcl/io.h>
+#include <sgcl/net/amqp.h>
 
 using namespace sgcl;
 

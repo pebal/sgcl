@@ -7,7 +7,9 @@
 
 // JSON-RPC 2.0 both ways: methods served over a stream, a WebSocket or
 // HTTP, calls made over the same (net::jsonrpc)
-#include "client.h"
-#include "error.h"
-#include "methods.h"
-#include "peer.h"
+// IWYU pragma: begin_exports (the module's umbrella: every header it includes is its API)
+#include <sgcl/net/jsonrpc/client.h>
+#include <sgcl/net/jsonrpc/error.h>
+#include <sgcl/net/jsonrpc/methods.h>
+#include <sgcl/net/jsonrpc/peer.h>
+// IWYU pragma: end_exports

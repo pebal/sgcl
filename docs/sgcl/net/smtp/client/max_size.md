@@ -3,7 +3,7 @@
 # sgcl::net::smtp::client::max_size
 
 ```cpp
-uint64_t max_size() const noexcept;
+uint64_t max_size() const;
 ```
 
 The largest message the server's SIZE allows; a send of a larger one is refused before it is sent.
@@ -14,24 +14,25 @@ None.
 
 ## Return value
 
-The bytes; 0 when the server names none.
+The bytes; 0 when the server names none, announces SIZE without a number, or names a number past 2^64 − 1, which
+reads as no limit announced (RFC 1870 §4 sets no bound on the number); 2^64 − 1 itself is kept.
 
 ## Complexity
 
-Constant.
+Linear in the number of extensions.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
-#include "sgcl/net/smtp.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
+#include <sgcl/net/smtp.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

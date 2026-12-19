@@ -14,8 +14,8 @@
 //   bench_http_post|req/s|client cpu us/req|errors N
 //
 //   SGCL_WORKERS=N bench_http_post <url> <conns> <seconds> <body bytes> [ca.pem]
-#include "sgcl/net/http/http.h"
-#include "sgcl/io/file.h"
+#include <sgcl/net/http/http.h>
+#include <sgcl/io/file.h>
 
 #include <atomic>
 #include <chrono>
@@ -81,7 +81,7 @@ int main(int argc, char** argv) {
     if (argc > 5) {
         auto pem = io::read_text(argv[5]);
         if (!pem) {
-            std::fprintf(stderr, "bench_http_post: %s\n", std::string(pem.error().message().view()).c_str());
+            std::fprintf(stderr, "bench_http_post: %s\n", std::string(pem.error().message().as_string_view()).c_str());
             return 1;
         }
         c.tls.roots = crypto::x509::certificate_pool::from_pem(*pem);

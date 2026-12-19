@@ -3,7 +3,7 @@
 # sgcl::io::tee_reader::read, async_read
 
 ```cpp
-expected<size_t, error> read(const slice<byte>& buffer);                         // (1)
+expected<size_t, error> read(span<byte> buffer);                                 // (1)
 async::task<expected<size_t, error>> async_read(slice<byte> buffer) noexcept;    // (2)
 ```
 
@@ -18,7 +18,7 @@ the write is the read's error: the bytes are in `buffer`, but the read reports t
 
 | Parameter | Description |
 |---|---|
-| `buffer` | where the bytes go |
+| `buffer` | where the bytes go: (1) the caller's memory, any contiguous bytes (an array on the stack, a `vector<byte>`, a `std::vector`, a slice), nothing of it kept once the call returns; (2) a slice, which the task holds, and its owner with it, until it ends |
 
 ## Return value
 
@@ -36,20 +36,20 @@ That of the source's read and the writer's write.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 async::task<void> sum(io::reader source) {
     size_t mirrored = 0;
-    io::writer counter = [&](slice<const byte> data) { mirrored += data.size(); };
+    io::writer counter = [&](span<const byte> data) { mirrored += data.size(); };
     io::tee_reader input(source, counter);
     vector<byte> block(16);
     auto n = co_await input.async_read(block);
     println("{} read, {} mirrored", *n, mirrored);
 
-    io::writer broken = [](slice<const byte>) -> expected<size_t, io::error> {
+    io::writer broken = [](span<const byte>) -> expected<size_t, io::error> {
         return unexpected(io::error(io::errc::closed, "write", "mirror"));
     };
     io::tee_reader failing(source, broken);

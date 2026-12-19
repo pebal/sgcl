@@ -11,12 +11,18 @@
 // server (a file by sendfile, HTTP/1.1 and h2c, HEAD); every case held
 // against Go's http.ServeContent over the same bytes and validators
 // (go_serve/main.go), but the few where the RFC and Go part, each named.
-#include "tests/types.h"
-#include "tests/source_root.h"
-#include "sgcl/net/http/http.h"
+#include <tests/types.h>
+#include <tests/common/temp_dir.h>
+#include <sgcl/hash/xxh3.h>
+#include <src/net/http/detail/content.h>
+#include <tests/net/helper_process.h>
+#include <tests/source_root.h>
+#include <sgcl/net/http/http.h>
 
 #include <atomic>
 #include <cctype>
+#include <chrono>
+#include <fcntl.h>
 #include <mutex>
 #include <tuple>
 #include <cstdio>
@@ -64,7 +70,7 @@ namespace {
         std::filesystem::path root;
 
         explicit Dir(const char* name) {
-            root = std::filesystem::temp_directory_path() / (std::string(name) + "_" + std::to_string(::getpid()));
+            root = sgcl_test::temp_root() / (std::string(name) + "_" + std::to_string(::getpid()));
             std::filesystem::remove_all(root);
             std::filesystem::create_directories(root);
         }
@@ -195,16 +201,10 @@ namespace {
     // The Go peer built once; "" when there is no go to build it with
     const std::string& go_peer() {
         static std::string path = [] {
-            if (std::system("command -v go > /dev/null 2>&1") != 0) {
+            if (!test_helpers::have_tool("go")) {
                 return std::string();
             }
-            auto src = source_root() / "tests/net/http/go_serve/main.go";
-            auto out = std::filesystem::temp_directory_path() / "sgcl_http_go_serve";
-            std::string cmd = "go build -o '" + out.string() + "' '" + src.string() + "' 2>&1";
-            if (std::system(cmd.c_str()) != 0) {
-                return std::string();
-            }
-            return out.string();
+            return test_helpers::go_helper("tests/net/http/go_serve/main.go", "sgcl_http_go_serve");
         }();
         return path;
     }
@@ -666,7 +666,7 @@ TEST(HttpServeFile_Tests, ServeFileAndContentOfAFile) {
     s.route("GET /any", net::http::file_server(sgcl::string(d.root.string())));   // no wildcard: the URL's path
     Running r(s);
     net::http::client web;
-    web.timeout = std::chrono::seconds(5);
+    web.timeout = std::chrono::seconds(30);   // a net (RULES, tests under load), not a measure
     auto doc = web.get(r.url("/f/doc.html"));
     ASSERT_TRUE(doc);
     EXPECT_EQ(doc->status(), 200);
@@ -741,12 +741,10 @@ TEST(HttpServeContent_Tests, SameAnswersAsGo) {
     if (go_peer().empty()) {
         GTEST_SKIP() << "no go to build the peer with";
     }
-    FILE* p = popen(("'" + go_peer() + "'").c_str(), "r");
+    test_helpers::helper_process p("'" + go_peer() + "'", test_helpers::ServeCap);   // stopped on every way out
     ASSERT_TRUE(p);
-    char line[64] = {};
-    ASSERT_TRUE(fgets(line, sizeof(line), p));
-    const int port = std::atoi(line + 5);
-    ASSERT_GT(port, 0);
+    const int port = p.read_port();
+    ASSERT_GT(port, 0) << p.note();
     const std::string go = "http://127.0.0.1:" + std::to_string(port);
     const std::string c = content4000();
     net::http::server s;
@@ -882,7 +880,6 @@ TEST(HttpServeContent_Tests, SameAnswersAsGo) {
     EXPECT_EQ(pg->status(), 206);   // Go ranges any method; ours: GET and HEAD (Ranges above)
     (void)pg->text();
     (void)web.get(sgcl::string(go + "/quit"));
-    pclose(p);
 }
 
 // --- a download continued -------------------------------------------------------------------
@@ -901,39 +898,41 @@ namespace {
         std::mutex lock;
         std::vector<std::string> asked;   // "Range|If-Range" of each request
 
-        net::http::server server() {
+        // the handler holds the server's object by a handle (a raw `this`
+        // of a managed object is no reference the collector sees)
+        static net::http::server server(tracked_ptr<Flaky> f) {
             net::http::server s;
-            s.route("GET /file", [this](net::http::request req, net::http::response_writer w) {
-                ++requests;
+            s.route("GET /file", [f](net::http::request req, net::http::response_writer w) {
+                ++f->requests;
                 {
-                    std::lock_guard<std::mutex> g(lock);
-                    asked.push_back(text(req.header("Range")) + "|" + text(req.header("If-Range")));
+                    std::lock_guard<std::mutex> g(f->lock);
+                    f->asked.push_back(text(req.header("Range")) + "|" + text(req.header("If-Range")));
                 }
-                if (breaks.load() > 0 && req.header("Range").empty()) {
-                    --breaks;
+                if (f->breaks.load() > 0 && req.header("Range").empty()) {
+                    --f->breaks;
                     auto h = w.hijack();
                     if (!h) {
                         return;
                     }
-                    std::string head = "HTTP/1.1 200 OK\r\nContent-Length: " + std::to_string(content.size()) + "\r\n";
-                    if (!etag.empty()) {
-                        head += "ETag: " + etag + "\r\n";
+                    std::string head = "HTTP/1.1 200 OK\r\nContent-Length: " + std::to_string(f->content.size()) + "\r\n";
+                    if (!f->etag.empty()) {
+                        head += "ETag: " + f->etag + "\r\n";
                     }
-                    if (lm) {
+                    if (f->lm) {
                         head += "Last-Modified: Tue, 14 Nov 2023 22:13:20 GMT\r\n";
                     }
-                    head += "\r\n" + content.substr(0, content.size() / 2);
+                    head += "\r\n" + f->content.substr(0, f->content.size() / 2);
                     (void)h->first.write(sgcl::string(head));
                     (void)h->first.close();
                     return;
                 }
-                if (!etag.empty()) {
-                    w.set_header("ETag", sgcl::string(etag));
+                if (!f->etag.empty()) {
+                    w.set_header("ETag", sgcl::string(f->etag));
                 }
-                if (lm) {
+                if (f->lm) {
                     w.set_header("Last-Modified", "Tue, 14 Nov 2023 22:13:20 GMT");
                 }
-                net::http::serve_content(req, w, "file.bin", sgcl::string(content), {.etag = net::http::etag_kind::none});
+                net::http::serve_content(req, w, "file.bin", sgcl::string(f->content), {.etag = net::http::etag_kind::none});
             });
             s.route("GET /missing", [](net::http::request, net::http::response_writer w) { w.error(404); });
             return s;
@@ -953,7 +952,7 @@ TEST(HttpDownload_Tests, ContinuedWithinTheCall) {
     Dir d("sgcl_download_retry");
     tracked_ptr f = make_tracked<Flaky>();
     f->content = big_content();
-    Running r(f->server());
+    Running r(Flaky::server(f));
     net::http::client web;
     auto res = web.download(r.url("/file"), sgcl::string(d.at("out.bin")));
     ASSERT_TRUE(res) << text(res.error().message());
@@ -977,7 +976,7 @@ TEST(HttpDownload_Tests, ResumedByTheNextCall) {
     Dir d("sgcl_download_resume");
     tracked_ptr f = make_tracked<Flaky>();
     f->content = big_content();
-    Running r(f->server());
+    Running r(Flaky::server(f));
     net::http::client web;
     const sgcl::string out(d.at("out.bin"));
     auto first = web.download(r.url("/file"), out, {.resume = true, .retries = 0});
@@ -1009,7 +1008,7 @@ TEST(HttpDownload_Tests, ChangedOrCompleteOrRefused) {
     tracked_ptr f = make_tracked<Flaky>();
     f->content = big_content();
     f->breaks = 0;
-    Running r(f->server());
+    Running r(Flaky::server(f));
     net::http::client web;
     // the file changed since the part: If-Range does not match, the whole comes
     write(d.root / "a.bin.part", "stale start");
@@ -1042,7 +1041,7 @@ TEST(HttpDownload_Tests, TheValidators) {
     tracked_ptr bare = make_tracked<Flaky>();
     bare->content = big_content();
     bare->etag = "";
-    Running r(bare->server());
+    Running r(Flaky::server(bare));
     net::http::client web;
     auto none = web.download(r.url("/file"), sgcl::string(d.at("a.bin")), {.resume = true, .retries = 3});
     ASSERT_FALSE(none);
@@ -1053,10 +1052,88 @@ TEST(HttpDownload_Tests, TheValidators) {
     weak->content = big_content();
     weak->etag = "W/\"w\"";
     weak->lm = true;
-    Running r2(weak->server());
+    Running r2(Flaky::server(weak));
     auto by_date = web.download(r2.url("/file"), sgcl::string(d.at("b.bin")));
     ASSERT_TRUE(by_date) << text(by_date.error().message());
     EXPECT_EQ(read(d.root / "b.bin"), weak->content);
     ASSERT_EQ(weak->asked.size(), 2u);
     EXPECT_EQ(weak->asked[1], "bytes=" + std::to_string(weak->content.size() / 2) + "-|Tue, 14 Nov 2023 22:13:20 GMT");
+}
+
+// The part and its meta are names others know (a later call continues
+// them): a part that is a link was appended to through the link, a meta
+// that is a FIFO made the read wait for a writer for ever (DESIGN 540, P12,
+// the pattern of audit codec-enc 1). Now a part or a meta that is no
+// regular file of the user's is not continued: the download starts over,
+// the link removed, never followed. Fails before: the sentinel gets the
+// bytes after its own size; the FIFO's read waits (the helper lets it go
+// after 30 s and says so)
+TEST(HttpDownload_Tests, ResumedOnlyFromAPartOfOurOwn) {
+    Dir d("sgcl_download_planted");
+    tracked_ptr f = make_tracked<Flaky>();
+    f->content = big_content();
+    f->breaks = 0;
+    Running r(Flaky::server(f));
+    net::http::client web;
+    // the part a link to a sentinel, the meta a good one of ours
+    write(d.root / "sentinel", "sentinel");
+    std::filesystem::create_symlink(d.root / "sentinel", d.root / "a.bin.part");
+    write(d.root / "a.bin.part.meta", text(r.url("/file")) + "\n\"v1\"\n");
+    auto a = web.download(r.url("/file"), sgcl::string(d.at("a.bin")), {.resume = true});
+    ASSERT_TRUE(a) << text(a.error().message());
+    EXPECT_EQ(a->status(), 200);   // started over: no Range asked
+    EXPECT_EQ(read(d.root / "sentinel"), "sentinel");
+    EXPECT_EQ(read(d.root / "a.bin"), f->content);
+    EXPECT_FALSE(std::filesystem::exists(d.root / "a.bin.part"));
+    // the meta a FIFO: no wait for a writer
+    ASSERT_EQ(::mkfifo((d.root / "b.bin.part.meta").c_str(), 0600), 0);
+    write(d.root / "b.bin.part", "0,1,");
+    std::atomic<bool> done{false};
+    const std::string fifo = (d.root / "b.bin.part.meta").string();
+    std::atomic<bool> unblocked{false};   // the helper had to open the FIFO: the download waited for it
+    std::thread unblock([fifo, &done, &unblocked] {   // plain strings and atomics in the closure
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        while (!done.load() && std::chrono::steady_clock::now() < until) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        if (!done.load()) {
+            unblocked = true;
+            const int fd = ::open(fifo.c_str(), O_WRONLY | O_NONBLOCK);
+            if (fd >= 0) {
+                ::close(fd);
+            }
+        }
+    });
+    auto b = web.download(r.url("/file"), sgcl::string(d.at("b.bin")), {.resume = true});
+    done.store(true);
+    unblock.join();
+    ASSERT_TRUE(b) << text(b.error().message());
+    // no wait for a writer, seen directly, not against the clock
+    // (RULES, tests under load; the bound was 2 s, the helper's 3 s)
+    EXPECT_FALSE(unblocked.load());
+    EXPECT_EQ(read(d.root / "b.bin"), f->content);
+    // the meta a link to a meta that would match: not read through
+    write(d.root / "elsewhere.meta", text(r.url("/file")) + "\n\"v1\"\n");
+    write(d.root / "c.bin.part", f->content.substr(0, 1000));
+    std::filesystem::create_symlink(d.root / "elsewhere.meta", d.root / "c.bin.part.meta");
+    const int before = f->requests.load();
+    auto c = web.download(r.url("/file"), sgcl::string(d.at("c.bin")), {.resume = true});
+    ASSERT_TRUE(c) << text(c.error().message());
+    EXPECT_EQ(c->status(), 200);
+    EXPECT_EQ(read(d.root / "c.bin"), f->content);
+    EXPECT_EQ(f->requests.load(), before + 1);
+    EXPECT_EQ(read(d.root / "elsewhere.meta"), text(r.url("/file")) + "\n\"v1\"\n");   // written anew beside, never through the link
+    // the part a hard link to one of the user's own files (final review of
+    // P12, finding 1): two names, not continued; the download starts over,
+    // the part's name made anew, the file it linked to unchanged. Fails
+    // before: the sentinel got the bytes after its own size
+    write(d.root / "own_sentinel", "sentinel");
+    ASSERT_EQ(::link((d.root / "own_sentinel").c_str(), (d.root / "e.bin.part").c_str()), 0);
+    write(d.root / "e.bin.part.meta", text(r.url("/file")) + "\n\"v1\"\n");
+    auto e = web.download(r.url("/file"), sgcl::string(d.at("e.bin")), {.resume = true});
+    ASSERT_TRUE(e) << text(e.error().message());
+    EXPECT_EQ(e->status(), 200);   // started over: no Range asked
+    EXPECT_EQ(read(d.root / "own_sentinel"), "sentinel");
+    EXPECT_EQ(read(d.root / "e.bin"), f->content);
+    EXPECT_FALSE(std::filesystem::exists(d.root / "e.bin.part"));
 }

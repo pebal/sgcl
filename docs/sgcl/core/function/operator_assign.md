@@ -58,8 +58,8 @@ the `function`, and the collector does not see that pointer as a reference to it
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <functional>
 
 using namespace sgcl;

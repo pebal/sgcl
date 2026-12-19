@@ -15,10 +15,11 @@
 // TlsImpl_Tests.CloseEndsAReadAndAWriteInProgress. A thread takes a
 // connection by reference: a tracked handle is never copied into a
 // std::thread's state.
-#include "tests/types.h"
-#include "tests/source_root.h"
+#include <tests/types.h>
+#include <src/net/tls/error_state.h>
+#include <tests/source_root.h>
 
-#include "sgcl/net/tls.h"
+#include <sgcl/net/tls.h>
 
 #include <atomic>
 #include <fstream>
@@ -52,7 +53,7 @@ namespace {
 
     tls::config server_config() {
         tls::config c;
-        c.identities = {tls::identity(sgcl::string(slurp(testdata("ecdsa.pem"))), sgcl::string(slurp(testdata("ecdsa.key"))))};
+        c.identities = {tls::identity(sgcl::string(slurp(testdata("ecdsa.pem"))), sgcl::string(slurp(testdata("ecdsa.key"))).as_span())};
         return c;
     }
 
@@ -66,13 +67,13 @@ namespace {
     // One record from a raw end: its header and its body, or empty at the end
     bytes_t read_record(const net::connection& c) {
         bytes_t r(5);
-        auto h = c.read_full(slice<byte>(reinterpret_cast<byte*>(r.data()), 5));
+        auto h = c.read_full(span<byte>(reinterpret_cast<byte*>(r.data()), 5));
         if (!h || *h != 5) {
             return {};
         }
         size_t n = size_t(r[3]) << 8 | r[4];
         r.resize(5 + n);
-        auto b = c.read_full(slice<byte>(reinterpret_cast<byte*>(r.data() + 5), n));
+        auto b = c.read_full(span<byte>(reinterpret_cast<byte*>(r.data() + 5), n));
         if (!b || *b != n) {
             return {};
         }
@@ -80,7 +81,7 @@ namespace {
     }
 
     bool write_bytes(const net::connection& c, const bytes_t& b) {
-        return bool(c.write(slice<const byte>(reinterpret_cast<const byte*>(b.data()), b.size())));
+        return bool(c.write(span<const byte>(reinterpret_cast<const byte*>(b.data()), b.size())));
     }
 
     // Everything to the end of a raw end, dropped
@@ -271,7 +272,7 @@ TEST(TlsBounds, RecordsOfAWriteAtTheirLimit) {
                 EXPECT_TRUE(r) << n;
             }
         });
-        auto w = h.client->write(slice<const byte>(data.data(), n));
+        auto w = h.client->write(span<const byte>(data.data(), n));
         reader.join();
         ASSERT_TRUE(w) << n;
         EXPECT_EQ(*w, n);
@@ -488,10 +489,10 @@ TEST(TlsBounds, ConfigsAndIdentitiesAtTheirEdges) {
     EXPECT_FALSE(tls::state_of(h.client_end));
     // the empty read and write of a TLS connection: 0, nothing on the wire
     byte none[1];
-    auto e = h.client->read(slice<byte>(none).first(0));
+    auto e = h.client->read(span<byte>(none).first(0));
     ASSERT_TRUE(e);
     EXPECT_EQ(*e, 0u);
-    auto w = h.client->write(slice<const byte>());
+    auto w = h.client->write(span<const byte>());
     ASSERT_TRUE(w);
     EXPECT_EQ(*w, 0u);
     (void)h.client->close();
@@ -500,9 +501,9 @@ TEST(TlsBounds, ConfigsAndIdentitiesAtTheirEdges) {
     pumps[1].join();
     // an identity of nothing, of a key that is not the leaf's
     EXPECT_FALSE(tls::identity::from_pem(sgcl::string(), slice<const byte>()));
-    EXPECT_FALSE(tls::identity::from_pem(sgcl::string(slurp(testdata("ecdsa.pem"))), sgcl::string()));
-    EXPECT_FALSE(tls::identity::from_pem(sgcl::string(slurp(testdata("ecdsa.pem"))), sgcl::string(slurp(testdata("rsa.key")))));
-    EXPECT_THROW(tls::identity(sgcl::string(), sgcl::string()), std::invalid_argument);
+    EXPECT_FALSE(tls::identity::from_pem(sgcl::string(slurp(testdata("ecdsa.pem"))), sgcl::string().as_span()));
+    EXPECT_FALSE(tls::identity::from_pem(sgcl::string(slurp(testdata("ecdsa.pem"))), sgcl::string(slurp(testdata("rsa.key"))).as_span()));
+    EXPECT_THROW(tls::identity(sgcl::string(), sgcl::string().as_span()), std::invalid_argument);
 }
 
 // The codes of the category at their ends: an alert's code and the

@@ -3,7 +3,7 @@
 # sgcl::txt::html_document::parse_fragment
 
 ```cpp
-static html_document parse_fragment(const string& text, const string& context = string("body"),
+static html_document parse_fragment(string_view text, string_view context = "body",
                                     const html_options& o = {});
 ```
 
@@ -25,7 +25,7 @@ The document of the fragment.
 
 ## Complexity
 
-As [parse](parse.md).
+As [parse](parse.md), with its bounds.
 
 ## Exceptions
 
@@ -34,8 +34,8 @@ None that the program can cause; running out of memory ends it.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

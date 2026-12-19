@@ -3,7 +3,7 @@
 # sgcl::math::size
 
 ```cpp
-#include "sgcl/math/geometry.h"   // or "sgcl/math.h"
+#include <sgcl/math/geometry.h>   // or <sgcl/math.h>
 
 namespace sgcl::math {
     struct size;
@@ -37,8 +37,8 @@ drawn. [int_size](int_size.md) is the form for pixels. A plain value with no poi
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 using namespace sgcl;
 

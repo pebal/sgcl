@@ -9,7 +9,7 @@ const value_type& min() const noexcept;
 Returns the smallest element, the first in the order of `Compare` (of equivalent smallest keys, the one inserted
 first), which the tree keeps at the end of its header: nothing is compared. The multiset must not be empty.
 
-It is the multiset's own and hides the `min` of [mixin::enumerable](../mixin/enumerable/README.md), which walks every
+It is the multiset's own and hides the `min` of [mixin::container_ops](../mixin/container_ops/README.md), which walks every
 element: both its overloads, the one with a comparison of its own too, since the multiset is ordered by its own.
 
 ## Parameters
@@ -31,8 +31,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

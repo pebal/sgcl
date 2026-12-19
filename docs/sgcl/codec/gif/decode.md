@@ -3,9 +3,8 @@
 # sgcl::codec::gif::decode
 
 ```cpp
-static expected<image, error> decode(const slice<const byte>& data,                          // (1)
-                                     const decode_options& o = {}) noexcept;
-static expected<image, error> decode(const io::reader& in, const decode_options& o = {});    // (2)
+static expected<image, error> decode(span<const byte> data, const decode_options& o = {}) noexcept;    // (1)
+static expected<image, error> decode(const io::reader& in, const decode_options& o = {});              // (2)
 ```
 
 Decodes the first frame of a GIF: the whole canvas with the frame drawn on it, as it is shown.
@@ -49,8 +48,8 @@ its [orientation](../image/orientation.md) is 1, whatever `o.metadata` says.
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

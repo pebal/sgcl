@@ -3,7 +3,7 @@
 # sgcl::net::http::recovery::options
 
 ```cpp
-#include "sgcl/net/http/middleware.h"   // or "sgcl/net/http.h"
+#include <sgcl/net/http/middleware.h>   // or <sgcl/net/http.h>
 
 namespace sgcl::net::http {
     class recovery {
@@ -16,7 +16,7 @@ namespace sgcl::net::http {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::http::recovery::options` is where a [recovery](recovery/README.md) logs and how it answers: a plain struct,
 its fields set by name.
@@ -31,9 +31,9 @@ its fields set by name.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/slog.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/slog.h>
 
 using namespace sgcl;
 

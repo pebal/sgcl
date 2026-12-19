@@ -3,7 +3,7 @@
 # sgcl::encoding::big_endian::write_u64
 
 ```cpp
-static void write_u64(const slice<byte>& at, uint64_t v) noexcept;
+static void write_u64(span<byte> at, uint64_t v) noexcept;
 ```
 
 Writes the 64 bits of `v` into the front of `at`, the high byte first: Go's `binary.BigEndian.PutUint64`. `at` holds
@@ -31,14 +31,14 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     array<byte, 10> bytes = {};
-    encoding::big_endian::write_u64(bytes.as_slice(1), 0x0123456789ABCDEF);
+    encoding::big_endian::write_u64(bytes.as_span().subspan(1), 0x0123456789ABCDEF);
     println(encoding::hex::encode(bytes));
 }
 ```

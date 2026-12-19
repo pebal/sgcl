@@ -3,7 +3,7 @@
 # sgcl::txt::format_message
 
 ```cpp
-#include "sgcl/txt/message_format.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/message_format.h>   // or <sgcl/txt.h>
 
 expected<string, message_error> format_message(const string& pattern, const locale& l,
                                                const value& args) noexcept;
@@ -35,8 +35,8 @@ None that the program can cause; running out of memory ends it.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

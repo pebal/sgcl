@@ -48,7 +48,8 @@ line on `io::stderr`.
 ## Complexity
 
 Below the level, constant. Otherwise linear in the size of the line; nothing on the managed heap but the string a
-value's `to_text`, `to_string` or `io::error` message makes.
+value's `to_text` or `to_string` makes, or the `message()` of an error of the library's other than `io::error`
+([family::error](../../core/family/error.md)).
 
 ## Exceptions
 
@@ -59,8 +60,8 @@ loses the lines in it, and the batch takes the next record.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/slog.h"
+#include <sgcl/io.h>
+#include <sgcl/slog.h>
 
 using namespace sgcl;
 
@@ -82,6 +83,30 @@ time=2026-09-28T14:05:01.123+02:00 level=INFO msg="server started" port=8080 tls
 time=2026-09-28T14:05:01.123+02:00 level=WARN msg="slow request" path=/users took=1.5s
 time=2026-09-28T14:05:01.123+02:00 level=ERROR msg="read failed" error="open /no/such/file: No such file or directory"
 time=2026-09-28T14:05:01.123+02:00 level=INFO+2 msg="between info and warn" ratio=0.25
+```
+
+Any error of the library's ([family::error](../../core/family/error.md)) is written as its `message()`:
+
+```cpp
+#include <sgcl/core.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
+#include <sgcl/slog.h>
+
+using namespace sgcl;
+
+int main() {
+    slog::logger log(io::stdout);
+    log.warn("bad port", "error", parse<int>("80x").error());
+    log.error("bad key", "error", encoding::base64::standard.decode("@@@@").error());
+}
+```
+
+Output:
+
+```text
+time=2026-09-28T14:05:01.123+02:00 level=WARN msg="bad port" error="more after the number"
+time=2026-09-28T14:05:01.123+02:00 level=ERROR msg="bad key" error="offset 0: invalid character '@'"
 ```
 
 ## See also

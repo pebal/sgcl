@@ -3,7 +3,7 @@
 # sgcl::net::pop3::mailbox_status
 
 ```cpp
-#include "sgcl/net/pop3/types.h"   // or "sgcl/net/pop3.h"
+#include <sgcl/net/pop3/types.h>   // or <sgcl/net/pop3.h>
 
 namespace sgcl::net::pop3 {
     struct mailbox_status {
@@ -25,11 +25,11 @@ namespace sgcl::net::pop3 {
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/imap.h"
-#include "sgcl/net/pop3.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/imap.h>
+#include <sgcl/net/pop3.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

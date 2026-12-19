@@ -14,7 +14,8 @@ None.
 
 ## Return value
 
-The [html_attribute](../html_attribute.md)s; none for other nodes.
+The [html_attribute](../html_attribute.md)s, a [slice](../../core/slice/README.md) of the buffer they lie in, nothing
+copied: they live as long as any slice of them, after the node and its document are gone; none for other nodes.
 
 ## Complexity
 
@@ -27,8 +28,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

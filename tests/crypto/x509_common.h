@@ -12,8 +12,10 @@
 // files of tests/crypto/data/x509 written from Go's own test tables.
 #pragma once
 
-#include "ecc_common.h"
-#include "tests/source_root.h"
+#include <tests/common/text_bytes.h>
+#include <tests/crypto/ecc_common.h>
+#include <tests/source_root.h>
+#include <sgcl/encoding/pem.h>
 
 #include <openssl/err.h>
 #include <openssl/pem.h>
@@ -30,6 +32,7 @@
 #include <mutex>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace x509_test {
@@ -136,7 +139,7 @@ namespace x509_test {
     //--------------------------------------------------------------------
     // Keys
     //--------------------------------------------------------------------
-    enum class key_type { rsa2048, rsa1024, p256, p384, ed25519, p521 };
+    enum class key_type { rsa2048, rsa1024, p256, p384, ed25519, p521, ed448 };
 
     inline const char* key_name(key_type k) {
         switch (k) {
@@ -146,14 +149,49 @@ namespace x509_test {
             case key_type::p384: return "P-384";
             case key_type::ed25519: return "Ed25519";
             case key_type::p521: return "P-521";
+            case key_type::ed448: return "Ed448";
         }
         return "?";
     }
 
-    struct pkey_free {
-        void operator()(EVP_PKEY* k) const { EVP_PKEY_free(k); }
+    // A hold of an OpenSSL object shared by its copies, counted by OpenSSL's
+    // own counter: a copy takes a reference (UpRef), a holder that lets go
+    // gives its one back (Free), so the last one frees the object; a move
+    // hands the reference over. Unmanaged on purpose (RULES 3.2): memory
+    // a foreign API allocates and must free itself, plain data that the
+    // static key pool and the std vectors below keep as they are
+    template<class T, int (*UpRef)(T*), void (*Free)(T*)>
+    class ossl_ref {
+    public:
+        ossl_ref() noexcept = default;
+        explicit ossl_ref(T* p) noexcept : _p(p) {}   // takes over the reference the caller holds (a new object's)
+        ossl_ref(const ossl_ref& o) noexcept : _p(o._p) {
+            if (_p) {
+                UpRef(_p);
+            }
+        }
+        ossl_ref(ossl_ref&& o) noexcept : _p(std::exchange(o._p, nullptr)) {}
+        ossl_ref& operator=(ossl_ref o) noexcept {   // a copy or a move made in o, the old reference given back with it
+            std::swap(_p, o._p);
+            return *this;
+        }
+        ~ossl_ref() {
+            if (_p) {
+                Free(_p);
+            }
+        }
+        T* get() const noexcept {
+            return _p;
+        }
+        explicit operator bool() const noexcept {
+            return _p != nullptr;
+        }
+
+    private:
+        T* _p = nullptr;
     };
-    using pkey_ptr = std::shared_ptr<EVP_PKEY>;
+
+    using pkey_ptr = ossl_ref<EVP_PKEY, EVP_PKEY_up_ref, EVP_PKEY_free>;
 
     // A new key; RSA keys come from a small pool made once per run (a
     // 2048-bit key costs tens of milliseconds)
@@ -169,7 +207,7 @@ namespace x509_test {
                 std::lock_guard<std::mutex> g(m);
                 auto& v = pool[bits];
                 if (v.size() < 8) {
-                    v.push_back(pkey_ptr(EVP_PKEY_Q_keygen(nullptr, nullptr, "RSA", size_t(bits)), EVP_PKEY_free));
+                    v.push_back(pkey_ptr(EVP_PKEY_Q_keygen(nullptr, nullptr, "RSA", size_t(bits))));
                     return v.back();
                 }
                 return v[next[bits]++ % v.size()];
@@ -186,17 +224,17 @@ namespace x509_test {
             case key_type::p521:
                 k = EVP_PKEY_Q_keygen(nullptr, nullptr, "EC", "P-521");
                 break;
+            case key_type::ed448:
+                k = EVP_PKEY_Q_keygen(nullptr, nullptr, "ED448");
+                break;
         }
-        return pkey_ptr(k, EVP_PKEY_free);
+        return pkey_ptr(k);
     }
 
     //--------------------------------------------------------------------
     // Certificates made by OpenSSL
     //--------------------------------------------------------------------
-    struct x509_free {
-        void operator()(X509* x) const { X509_free(x); }
-    };
-    using x509_ptr = std::shared_ptr<X509>;
+    using x509_ptr = ossl_ref<X509, X509_up_ref, X509_free>;
 
     // A certificate made and signed: its OpenSSL object, its DER and its key
     struct made {
@@ -264,7 +302,7 @@ namespace x509_test {
         made m;
         m.key = s.use_key ? s.use_key : new_key(s.key);
         X509* x = X509_new();
-        m.cert = x509_ptr(x, X509_free);
+        m.cert = x509_ptr(x);
         X509_set_version(x, s.version - 1);
         ASN1_INTEGER_set_int64(X509_get_serialNumber(x), s.serial);
         X509_NAME* name = X509_get_subject_name(x);
@@ -304,7 +342,7 @@ namespace x509_test {
         EVP_PKEY* signer = issuer ? issuer->key.get() : m.key.get();
         EVP_MD_CTX* md = EVP_MD_CTX_new();
         EVP_PKEY_CTX* pctx = nullptr;
-        bool ed = EVP_PKEY_get_id(signer) == EVP_PKEY_ED25519;
+        bool ed = EVP_PKEY_get_id(signer) == EVP_PKEY_ED25519 || EVP_PKEY_get_id(signer) == EVP_PKEY_ED448;
         if (EVP_DigestSignInit(md, &pctx, ed ? nullptr : md_of(s.algorithm), nullptr, signer) != 1) {
             throw std::runtime_error("EVP_DigestSignInit");
         }
@@ -345,12 +383,12 @@ namespace x509_test {
             // the signature is the last field, as long as the key's modulus
             std::memcpy(m.der.data() + m.der.size() - sn, sig.data(), sn);
             const unsigned char* q = m.der.data();
-            m.cert = x509_ptr(d2i_X509(nullptr, &q, long(m.der.size())), X509_free);
+            m.cert = x509_ptr(d2i_X509(nullptr, &q, long(m.der.size())));
         }
         if (s.break_signature) {
             m.der[m.der.size() - 5] ^= 0x01;   // inside the signature, the last element
             const unsigned char* q = m.der.data();
-            m.cert = x509_ptr(d2i_X509(nullptr, &q, long(m.der.size())), X509_free);
+            m.cert = x509_ptr(d2i_X509(nullptr, &q, long(m.der.size())));
         }
         return m;
     }
@@ -489,7 +527,7 @@ namespace x509_test {
     inline x509::certificate parse_or_fail(const bytes_t& der) {
         auto c = x509::certificate::parse(view(der));
         if (!c) {
-            throw std::runtime_error("the certificate did not parse: " + std::string(c.error().message().view()));
+            throw std::runtime_error("the certificate did not parse: " + std::string(c.error().message().as_string_view()));
         }
         return *c;
     }
@@ -506,7 +544,7 @@ namespace x509_test {
             o.intermediates.add(parse_or_fail(i.der));
         }
         o.dns_name = string(c.dns);
-        o.ip = view(c.ip);
+        o.ip = kept_bytes(view(c.ip));   // the options keep it: a slice with its owner
         o.time = sgcl::time::datetime::from_unix(c.time, sgcl::time::zone::utc());
         for (auto u : c.ekus) {
             o.key_usages.push_back(u);
@@ -520,7 +558,7 @@ namespace x509_test {
             return reason::none;
         }
         if (message) {
-            *message = std::string(r.error().message().view());
+            *message = std::string(r.error().message().as_string_view());
         }
         EXPECT_EQ(r.error().code(), sgcl::crypto::errc::verification);
         return r.error().reason();
@@ -606,7 +644,7 @@ namespace x509_test {
             return out;
         }
         for (auto& b : *blocks) {
-            out.emplace_back(std::string(b.type().view()), to_bytes(b.bytes()));
+            out.emplace_back(std::string(b.type().as_string_view()), to_bytes(b.bytes()));
         }
         return out;
     }

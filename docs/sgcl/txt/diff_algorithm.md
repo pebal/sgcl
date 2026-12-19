@@ -3,7 +3,7 @@
 # sgcl::txt::diff_algorithm
 
 ```cpp
-#include "sgcl/txt/diff.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/diff.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     enum class diff_algorithm : uint8_t {
@@ -17,14 +17,14 @@ How an edit script is found.
 
 | Value | Description |
 |---|---|
-| `myers` | Myers' algorithm (1986) in linear space: a shortest script, the default |
+| `myers` | Myers' algorithm (1986) in linear space: a shortest script within the call's work budget and `max_cost` ([diff_lines](diff_lines.md) says both), the default |
 | `patience` | patience diff (Bram Cohen): the lines unique to both texts aligned first, by the longest increasing run of them, Myers between them; not always shortest, but keeps moved blocks of code whole |
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

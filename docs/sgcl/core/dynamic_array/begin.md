@@ -41,8 +41,9 @@ valid until the array is assigned over, moved from or destroyed.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/core/ranges.h>
+#include <sgcl/io.h>
 #include <algorithm>
 #include <numeric>
 
@@ -51,7 +52,7 @@ using namespace sgcl;
 int main() {
     dynamic_array<int> a = {5, 3, 9, 1};
     auto first = a.begin();
-    std::ranges::sort(a);
+    ranges::sort(a);
     println("{} {} {}", a, *first, std::accumulate(a.cbegin(), a.cend(), 0));
 }
 ```

@@ -8,7 +8,8 @@
 // start or wait), names that are no program, empty arguments and an empty
 // environment, a stream that fails while it is copied, the default state
 // and process.
-#include "tests/types.h"
+#include <tests/types.h>
+#include <tests/common/temp_dir.h>
 
 using namespace sgcl::async;
 
@@ -24,7 +25,7 @@ namespace {
         std::string _dir;
 
         void SetUp() override {
-            auto d = make_temp_dir({}, "sgcl-exec-bounds-*");
+            auto d = make_temp_dir(sgcl_test::temp_root_str(), "sgcl-exec-bounds-*");
             ASSERT_TRUE(d) << d.error().message();
             _dir = d->str();
         }
@@ -48,9 +49,12 @@ namespace {
     // A writer that fails at once, counting what it was asked to write
     class refusing final : public io::mixin::writer<refusing> {
     public:
+        using families = sgcl::families<io::family::writer>;
+
+    public:
         using io::mixin::writer<refusing>::write;
 
-        expected<size_t, io::error> write(const slice<const byte>& data) {
+        expected<size_t, io::error> write(span<const byte> data) {
             asked += data.size();
             return sgcl::unexpected(io::error(std::make_error_code(std::errc::no_space_on_device), "write", "refusing"));
         }
@@ -192,15 +196,15 @@ TEST_F(IoExecBounds_Tests, EmptyArgumentsAndEnvironment) {
 // A writer that fails while the child's output is copied into it: the wait
 // reports its error, as Go's Wait reports the copy's, after the exit status
 TEST_F(IoExecBounds_Tests, AWriterFailsWhileTheOutputIsCopied) {
-    refusing r;
+    sgcl::tracked_ptr<refusing> r = make_tracked<refusing>();
     io::command c("/bin/echo", "lost");
     c.out = r;
     EXPECT_EQ(error_of(c.run()).code(), std::errc::no_space_on_device);
-    EXPECT_GT(r.asked, 0u);
+    EXPECT_GT(r->asked, 0u);
     ASSERT_TRUE(c.state);
     EXPECT_TRUE(c.state->success());
 
-    refusing r2;
+    sgcl::tracked_ptr<refusing> r2 = make_tracked<refusing>();
     io::command failing("/bin/sh", "-c", "echo lost; exit 2");
     failing.out = r2;
     EXPECT_EQ(error_of(failing.run()).code(), errc::exit_status);   // the exit status first

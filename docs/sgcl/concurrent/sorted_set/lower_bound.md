@@ -35,16 +35,17 @@ None.
 
 ## Notes
 
-Wait-free, and the search writes nothing. A walk from the iterator is weakly consistent, as every walk of the set
-is: it sees the keys in order, skips the ones erased since it passed them and may or may not see the ones
-inserted meanwhile. Java's `ConcurrentSkipListSet` asks the same with `ceiling`.
+Lock-free, not wait-free: a read of a link is made again while another thread changes that very link
+([How it works](README.md#how-it-works)). The search writes nothing of the set. A walk from the iterator is weakly
+consistent, as every walk of the set is: it sees the keys in order, skips the ones erased since it passed them and
+may or may not see the ones inserted meanwhile. Java's `ConcurrentSkipListSet` asks the same with `ceiling`.
 
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

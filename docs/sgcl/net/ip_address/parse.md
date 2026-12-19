@@ -3,7 +3,7 @@
 # sgcl::net::ip_address::parse
 
 ```cpp
-static expected<ip_address, io::error> parse(const string& text) noexcept;
+static expected<ip_address, io::error> parse(string_view text) noexcept;
 ```
 
 Reads an IPv4 or an IPv6 address, as Go's `netip.ParseAddr` reads one: `"10.0.0.1"`, `"2001:db8::1"`, `"fe80::1%en0"`,
@@ -50,8 +50,8 @@ Go's byte for byte.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

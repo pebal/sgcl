@@ -14,7 +14,7 @@ fft(fft&&) noexcept;         // (3), implicitly declared
    length with another prime factor, Bluestein's chirp and the transform of its conjugate at the next power of two at
    least `2n − 1`. A length past 2³⁰ is `length_error`; `n` of 0 makes a plan that transforms the empty sequence.
 2. A copy shares the plan.
-3. A move hands it on; the plan moved from is not to be used but to be assigned or destroyed.
+3. A move copies the word, as a copy does: the plan moved from is the same plan, equal to the new one.
 
 ## Parameters
 
@@ -35,9 +35,9 @@ fft(fft&&) noexcept;         // (3), implicitly declared
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 #include <complex>
 
@@ -48,7 +48,7 @@ int main() {
     math::fft prime(1009);  // a prime: Bluestein's
     math::fft same = plan;
     println("{} {} {}", plan.size(), prime.size(), same.size());
-    vector<std::complex<float>> x(1009, std::complex<float>(1, 0));
+    vector<math::complex<float>> x(1009, math::complex<float>(1, 0));
     prime.forward(x);
     println("{:.1f} {:.1e}", x[0].real(), std::abs(x[1]));
 }

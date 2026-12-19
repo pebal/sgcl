@@ -3,7 +3,7 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-// http/2: the frames, pure, by vectors (sgcl/net/http/detail/h2/frame.h).
+// http/2: the frames, pure, by vectors (src/net/http/detail/h2/frame.h).
 // One test per section of RFC 9113 §4 and §6, named by it; each rule of a
 // section as a frame written by hand, byte by byte from the RFC's figures,
 // with the error the RFC names for breaking it (its code, and whether the
@@ -12,8 +12,8 @@
 // a header too long), and a deterministic mutator over valid frames whose
 // seeds are in the loop: no read outside the bytes, and whatever reads
 // back writes the same.
-#include "tests/types.h"
-#include "sgcl/net/http/detail/h2/frame.h"
+#include <tests/types.h>
+#include <src/net/http/detail/h2/frame.h>
 
 #include <deque>
 #include <random>
@@ -61,7 +61,7 @@ namespace {
         return parse_frame(reinterpret_cast<const uint8_t*>(s.data()), s.size(), max);
     }
 
-    std::string text(const slice<const byte>& p) {
+    std::string text(span<const byte> p) {
         return std::string(reinterpret_cast<const char*>(p.data()), p.size());
     }
 
@@ -432,3 +432,23 @@ TEST(H2Frame_Tests, Mutated) {
         }
     }
 }
+
+// The writer's limits, a mistake of the program: a payload past 2^24 - 1, a
+// stream identifier past 2^31 - 1 end a Debug build at the assertion its
+// comment names (a Release build trusts its callers, which bound both)
+#ifndef NDEBUG
+TEST(H2Frame_Tests, WriterAssertsItsLimits) {
+    GTEST_FLAG_SET(death_test_style, "threadsafe");   // the process has the collector's threads
+    EXPECT_DEATH({
+        std::string out;
+        FrameWriter(out).header(LargestMaxFrameSize + 1, FrameType::data, 0, 1);
+    }, "past 2\\^24");
+    EXPECT_DEATH({
+        std::string out;
+        FrameWriter(out).header(1, FrameType::data, 0, 0x80000000u);
+    }, "past 2\\^31");
+    std::string out;
+    FrameWriter(out).header(LargestMaxFrameSize, FrameType::data, 0, 0x7FFFFFFFu);   // the largest of each: fine
+    EXPECT_EQ(out.size(), FrameHeaderSize);
+}
+#endif

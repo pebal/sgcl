@@ -3,14 +3,14 @@
 # sgcl::codec::image
 
 ```cpp
-#include "sgcl/codec/image.h"   // or "sgcl/codec.h"
+#include <sgcl/codec/image.h>   // or <sgcl/codec.h>
 
 namespace sgcl::codec {
     class image;
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::codec::image` is an image in memory: its size, its [pixel format](../pixel_format.md) and its pixels, row after
 row with no padding, plus the metadata of the file it came from, the EXIF block and the ICC profile as bytes and
@@ -94,9 +94,9 @@ not an image throws a [bad_expected_access](../../core/bad_expected_access/READM
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -30,13 +30,13 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    encoding::asn1 digest = encoding::asn1::octet_string(string("abc"));
+    encoding::asn1 digest = encoding::asn1::octet_string(string("abc").as_span());
     println(encoding::hex::encode(*digest.as_bytes()));
     vector<byte> cms = encoding::hex::decode("a080040261620401630000").value();
     auto e = encoding::asn1::parse(cms, encoding::asn1::ber);

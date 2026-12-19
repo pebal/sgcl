@@ -3,7 +3,9 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-#include "tests/types.h"
+#include <tests/types.h>
+#include <tests/common/eventually.h>
+#include <src/core/detail/collector.h>   // the engine's collector, the library's own header
 
 #include <atomic>
 #include <memory>
@@ -42,7 +44,10 @@ namespace {
     // objects of the previous test are gone (a young cycle would leave
     // them marked) and the marks of the survivors are set; the cycles
     // after are of the kind the stepper was made with
-    void settle(collector::stepper& s, bool young = false) {
+    // Forced inline: the clearing runs from the test's own frame, so the
+    // words of its earlier calls below it are zeroed; a frame of its own
+    // would keep those it never writes (DESIGN 1115, rules_lint W3)
+    SGCL_ALWAYS_INLINE void settle(collector::stepper& s, bool young = false) {
         s.full(true);
         collector::clear_stack(SIZE_MAX);
         s.finish_cycle();
@@ -158,7 +163,7 @@ TEST_P(Stepping, LockBeforeAndAfterTheWeakPhase) {
     EXPECT_FALSE(w.expired());
     held = nullptr;
     collector::clear_stack(SIZE_MAX);
-    s.advance_to(phase::marked);                        // the weak phase of this cycle: the cell cleared
+    s.advance_to(phase::marked);                        // the weak phase of this cycle: the cell expired
     EXPECT_EQ(w.lock(), nullptr);
     EXPECT_TRUE(w.expired());
     s.finish_cycle();
@@ -190,6 +195,50 @@ TEST_P(Stepping, ABlockOfCellsGoesWithTheNextRegistration) {
     collector::clear_stack(SIZE_MAX);
     s.finish_cycle();
     EXPECT_EQ(collector::get_statistics().live_objects, live0);       // freed by the cycle after
+}
+
+// A destructor the sweep runs that allocates registers the thread it runs
+// on (the collector's own, or a helper) for its allocator; that thread is
+// still never a source of roots (DESIGN 563, 576: nothing on a thread of
+// the collector has to be a root, the sweep never overlaps a cycle), so no
+// scan reads its stack. Scanned, the collector's thread kept alive what its
+// own code of the same cycle had handled: the cell block _release_cell_blocks
+// had just freed, found by the scan right after in that function's dead
+// frame (ABlockOfCellsGoesWithTheNextRegistration after
+// Sweep_Tests.DestructorsMayAllocateOnHelperThreads, under UBSan). The
+// check holds in any order of the tests: whether this test or an earlier
+// one registered the collector's thread, it is registered here and the
+// scans of the cycles after skip it. The made object goes to a local of the
+// destructor's frame, dropped as the destructor returns, never into the
+// dying object: a store into a member of an object the sweep is freeing is
+// what a build with assertions stops (core README, The rules, 5; on
+// 7354b1abe this test stored it into a member and ended there, every
+// variant, in that build)
+namespace {
+    struct AllocatesWhenDestroyed {
+        ~AllocatesWhenDestroyed() {
+            tracked_ptr<Counted> made = make_tracked<Counted>();   // garbage once the destructor returns
+        }
+    };
+}
+
+TEST_P(Stepping, AThreadOfTheCollectorIsNotScannedAfterItAllocates) {
+    auto& c = detail::collector_instance();
+    collector::stepper s;
+    arm(s);
+    settle(s);
+    off_frame([] {
+        for (int i = 0; i < 64; ++i) {
+            tracked_ptr<AllocatesWhenDestroyed> t = make_tracked<AllocatesWhenDestroyed>();   // garbage: destroyed by the sweep, on the collector's threads
+        }
+    });
+    collector::clear_stack(SIZE_MAX);
+    s.finish_cycle();                                   // the destructors allocate on the sweeping threads
+    s.finish_cycle();                                   // a scan with the collector's thread registered
+    EXPECT_GE(c.collector_owned_registered(), 1u);      // the collector's own thread at least
+    EXPECT_EQ(c.collector_owned_scanned(), 0u);         // and no thread of the collector's among the stacks read
+    settle(s);
+    EXPECT_EQ(c.collector_owned_scanned(), 0u);
 }
 
 // A thread that exits between the registration of the cycle and the scan
@@ -303,37 +352,42 @@ TEST_P(Stepping, ReleasedAfterTheRootsIsReachableByItsState) {
     EXPECT_EQ(Counted::alive, 1);
 }
 
-// An object watched by an expiry_queue and reached by nothing else: the
-// weak phase of the cycle finds it unreachable, keeps it (Expired, marked
-// reachable) instead of clearing the cell, and drain() hands it to the
-// function alive; a function that keeps it keeps it, otherwise it dies
-// with the next cycle.
-TEST_P(Stepping, AWatchedObjectIsKeptForTheDrain) {
+// An object watched by an expiry_queue and reached by nothing else: nothing
+// is kept for the queue, so the cycle finds the object unreachable, settles
+// its weak cells, publishes the queue's node after the settling, before the
+// gate marked, and sweeps the object; pop() and drain() hand the node out as
+// an expired weak pointer, once (DESIGN 1407, 1410).
+TEST_P(Stepping, AWatchedObjectIsNotKeptAndItsWeakPointerIsPublished) {
     collector::stepper s;
     arm(s);
     expiry_queue<Counted> queue;
     settle(s);
     Counted::alive = 0;
+    int called = 0;
     int expired = 0;
-    tracked_ptr<Counted> revived;
+    int locked = 0;
+    auto f = [&](const weak_ptr<Counted>& w) {
+        ++called;
+        expired += w.expired();
+        locked += bool(w.lock());
+    };
     off_frame([&] {
         tracked_ptr object = make_tracked<Counted>();
-        queue.watch(object, [&](tracked_ptr<Counted> t) { ++expired; revived = t; });   // kept by the function
+        queue.watch(object);
     });
     collector::clear_stack(SIZE_MAX);
-    s.advance_to(phase::marked);                        // the weak phase: unreachable, kept for the queue
+    s.advance_to(phase::marked);                        // the weak phase and the walk: unreachable, published
+    EXPECT_FALSE(queue.empty());                        // before the sweep
     EXPECT_EQ(Counted::alive, 1);
-    EXPECT_EQ(expired, 0);
     s.finish_cycle();
-    EXPECT_EQ(Counted::alive, 1);                       // not swept
-    EXPECT_EQ(queue.drain(), 1u);                       // the function runs, the object alive
+    EXPECT_EQ(Counted::alive, 0);                       // swept by the cycle that found it unreachable
+    EXPECT_EQ(queue.drain(f), 1u);
+    EXPECT_EQ(called, 1);
     EXPECT_EQ(expired, 1);
-    EXPECT_NE(revived, nullptr);
+    EXPECT_EQ(locked, 0);
+    EXPECT_TRUE(queue.empty());
     settle(s);
-    EXPECT_EQ(Counted::alive, 1);                       // kept by `revived`
-    revived = nullptr;
-    settle(s);
-    EXPECT_EQ(Counted::alive, 0);                       // an ordinary object now: gone
+    EXPECT_EQ(queue.drain(f), 0u);                      // handed out once
 }
 
 // ---------------------------------------------------------------------------
@@ -913,6 +967,28 @@ TEST(SteppingStatistics, AtReleasedTheCycleIsCounted) {
     s.helpers(0);
 }
 
+// Helpers forced by the stepper work outside the budget: a cycle that ran
+// on them counts their CPU with the collector thread's (more than
+// nothing, the total grown by it), and leaves the budget where the policy
+// had it: 0 while the helpers are off, a rung of the ladder while on
+TEST(SteppingStatistics, ForcedHelpersCountTheirCpuNotTheBudget) {
+    collector::stepper s;
+    s.finish_cycle();
+    auto before = collector::get_statistics();
+    s.helpers(2);
+    s.finish_cycle();
+    s.finish_cycle();
+    auto stats = collector::get_statistics();
+    EXPECT_GE(stats.last_helpers_used, 1u);
+#if !defined(_WIN32)   // Windows counts a thread's time at the scheduler's ticks
+    EXPECT_GT(stats.last_cycle_cpu_ms, 0.0);
+#endif
+    EXPECT_GE(stats.cpu_seconds, before.cpu_seconds + stats.last_cycle_cpu_ms / 1000 - 1e-9);
+    EXPECT_EQ(stats.helpers_budget != 0, stats.helpers_enabled);
+    EXPECT_LE(stats.helpers_budget, stats.helpers_max);
+    s.helpers(0);
+}
+
 // A stepper made right after the previous one (collector.h: step_end,
 // step_begin, _gate). Two things went wrong here once: step_end lowered
 // _stepping and returned before the collector had woken and re-read the
@@ -923,18 +999,19 @@ TEST(SteppingStatistics, AtReleasedTheCycleIsCounted) {
 // mutex, was lost between the predicate and the block, for the long sleep
 // time. step_end waits for the collector to leave its gate now, and the
 // wake takes the mutex. Nothing lies between the destructor and the
-// constructor here; a watchdog ends the process after five seconds, since
+// constructor here; a watchdog ends the process after the hang net (30 s
+// times the sanitizer's slowdown; five seconds before), since
 // a collector stuck at a gate cannot be released: RUN THIS TEST ALONE
 // (--gtest_filter=StepperReuse.*).
 TEST(StepperReuse, ASecondStepperRightAfterTheFirstHangs) {
     sgcl::atomic<bool> made = false;
     std::thread watchdog([&] {                          // made before the steppers: nothing between the two below
-        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        auto deadline = std::chrono::steady_clock::now() + test_wait::hang_net();   // a net, the defect being for good (5 s before)
         while (!made && std::chrono::steady_clock::now() < deadline) {
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
         if (!made) {
-            std::fprintf(stderr, "[  FAILED  ] StepperReuse.ASecondStepperRightAfterTheFirstHangs: the second stepper's constructor did not return within 5 s: the collector is stuck in the first stepper's last gate, step_begin waits for a Start gate that never comes\n");
+            std::fprintf(stderr, "[  FAILED  ] StepperReuse.ASecondStepperRightAfterTheFirstHangs: the second stepper's constructor did not return within the hang net: the collector is stuck in the first stepper's last gate, step_begin waits for a Start gate that never comes\n");
             std::fflush(stderr);
             std::_Exit(1);
         }

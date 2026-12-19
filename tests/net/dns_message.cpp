@@ -3,17 +3,20 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-// The DNS codec (sgcl/net/detail/dns_message.h) and the reading of an
+// The DNS codec (src/net/detail/dns_message.h) and the reading of an
 // answer (dns_read_answer): names in their text and wire forms with the
 // escapes of RFC 1035 §5.1 and the limits of §2.3.4 (63, 255), compression
 // pointers (§4.1.4) forward, into themselves and in loops refused, label
 // types 0b01 and 0b10 refused, every message cut at every byte, every
 // record type the resolver reads, EDNS0's OPT (RFC 6891), and an answer's
 // checks: the id, the question echoed (RFC 5452), TC, the RCODEs, the
-// chain of CNAMEs and its bound, a lame referral. Messages are written by
-// hand from the RFC where the bytes matter.
-#include "tests/types.h"
-#include "sgcl/net/net.h"
+// chain of CNAMEs and its bound, a lame referral; a chain of compression
+// pointers past DnsMaxPointers refused (the audit's net-dns 8). Messages
+// are written by hand from the RFC where the bytes matter.
+#include <tests/types.h>
+#include <src/net/detail/dns_resolver.h>
+#include <src/net/detail/dns_message.h>
+#include <sgcl/net/net.h>
 
 #include <map>
 #include <string>
@@ -183,7 +186,7 @@ TEST(NetDnsMessage_Tests, NamesToText) {
     EXPECT_EQ(worst.size, 255);
     EXPECT_EQ(text_of(worst).size(), size_t(250 * 4 + 4));
     EXPECT_LE(text_of(worst).size(), nd::DnsMaxNameText);
-    EXPECT_EQ(std::string(nd::dns_name_string(wire("a.b")).view()), "a.b.");
+    EXPECT_EQ(std::string(nd::dns_name_string(wire("a.b")).as_string_view()), "a.b.");
 }
 
 TEST(NetDnsMessage_Tests, NamesCompareWithoutCase) {
@@ -308,6 +311,79 @@ TEST(NetDnsMessage_Tests, ANameThatPointersMakeTooLong) {
     EXPECT_FALSE(read_name_at(d.b, b.b.size(), n));
 }
 
+// A name follows at most DnsMaxPointers (128) compression pointers: a
+// name of 255 bytes has at most 127 labels, a pointer after each and one
+// before the first, so a chain longer than that is one made to cost (the
+// audit's net-dns 8)
+TEST(NetDnsMessage_Tests, AChainOfPointersPastTheBoundIsRefused) {
+    struct Chain {
+        Bytes b;
+        size_t end = 0;   // the chain's last pointer
+    };
+    auto chain = [](size_t pointers) {
+        Chain c;
+        c.b.b.assign(12, 0);
+        c.end = 12;
+        c.b.label("a").u8(0);                       // 12: "a."
+        for (size_t i = 0; i < pointers; ++i) {
+            size_t here = c.b.b.size();
+            c.b.pointer(uint16_t(c.end));           // to the one before: only back
+            c.end = here;
+        }
+        return c;
+    };
+    nd::DnsName n;
+    auto within = chain(nd::DnsMaxPointers);
+    ASSERT_TRUE(read_name_at(within.b.b, within.end, n));
+    EXPECT_EQ(text_of(n), "a.");
+    auto past = chain(nd::DnsMaxPointers + 1);
+    EXPECT_FALSE(read_name_at(past.b.b, past.end, n));
+    // labels between the pointers count no more than the pointers do: 127
+    // labels of one letter each, a pointer after each, the longest name
+    // there is; and one pointer more before its first label, as a record's
+    // name would point at it: the bound
+    Bytes l;
+    l.b.assign(12, 0);
+    l.u8(0);                                        // 12: the root
+    size_t at = 12;
+    for (size_t i = 0; i < nd::DnsMaxPointers - 1; ++i) {
+        size_t here = l.b.size();
+        l.label("x").pointer(uint16_t(at));
+        at = here;
+    }
+    ASSERT_TRUE(read_name_at(l.b, at, n));
+    EXPECT_EQ(n.size, 255);
+    size_t before = l.b.size();
+    l.pointer(uint16_t(at));
+    ASSERT_TRUE(read_name_at(l.b, before, n));
+    EXPECT_EQ(n.size, 255);
+}
+
+// A TCP answer of 64 KB: a chain of 8000 pointers (the most offsets of 14
+// bits reach), then 3000 records each named by one pointer to its end. Each
+// record's name was 8000 steps, read up to eleven times: misbehaving at the
+// first record now (the old reader took the names as "a." and said nodata)
+TEST(NetDnsMessage_Tests, AnAnswerOfPointerChainsIsMisbehaving) {
+    Bytes m;
+    m.header(7, 0x8180, 1, 3000);
+    m.name({"x", "test"});
+    m.u16(type::a).u16(1);
+    size_t end = m.b.size();
+    m.label("a").u8(0);
+    for (int i = 0; i < 8000; ++i) {
+        size_t here = m.b.size();
+        m.pointer(uint16_t(end));
+        end = here;
+    }
+    ASSERT_LT(end, size_t(0x4000));
+    for (int i = 0; i < 3000; ++i) {
+        m.pointer(uint16_t(end)).u16(type::a).u16(1).u32(60).u16(4).u32(0x7F000001);
+    }
+    ASSERT_LE(m.b.size(), size_t(65535));
+    nd::DnsAnswer a;
+    EXPECT_EQ(nd::dns_read_answer(m.b.data(), m.b.size(), 7, wire("x.test"), type::a, true, a), nd::DnsStatus::misbehaving);
+}
+
 namespace {
     // A whole answer: the question, an MX, a TXT of two strings, an SRV, an
     // NS, an A and an AAAA, an SOA in the authority section, the OPT; the
@@ -393,7 +469,7 @@ TEST(NetDnsMessage_Tests, EveryRecordTypeRead) {
             case type::txt: {
                 sgcl::string t;
                 ASSERT_TRUE(nd::dns_read_txt(r, rec, t));
-                seen.push_back("TXT " + std::string(t.view()));
+                seen.push_back("TXT " + std::string(t.as_string_view()));
                 break;
             }
             case type::srv: {
@@ -488,7 +564,7 @@ TEST(NetDnsMessage_Tests, EveryTruncationRefused) {
     nd::DnsAnswer a;
     EXPECT_EQ(nd::dns_read_answer(m.data(), m.size(), 7, qname, type::mx, false, a), nd::DnsStatus::ok);
     ASSERT_EQ(a.records.size(), 1u);
-    EXPECT_EQ(std::string(a.records[0].name.view()), "mx1.example.test.");
+    EXPECT_EQ(std::string(a.records[0].name.as_string_view()), "mx1.example.test.");
     EXPECT_EQ(a.records[0].first, 10);
 }
 
@@ -548,8 +624,8 @@ TEST(NetDnsMessage_Tests, TXTStringsJoined) {
     nd::DnsAnswer a;
     ASSERT_EQ(nd::dns_read_answer(b.b.data(), b.b.size(), 1, wire("t"), type::txt, false, a), nd::DnsStatus::ok);
     ASSERT_EQ(a.records.size(), 2u);
-    EXPECT_EQ(std::string(a.records[0].text.view()), long1 + long2 + "end");
-    EXPECT_EQ(std::string(a.records[1].text.view()), "one");
+    EXPECT_EQ(std::string(a.records[0].text.as_string_view()), long1 + long2 + "end");
+    EXPECT_EQ(std::string(a.records[1].text.as_string_view()), "one");
     // the writer's pieces: 600 bytes in strings of 255, 255, 90
     std::vector<uint8_t> m(1024);
     nd::DnsWriter w(m.data(), m.size());
@@ -695,7 +771,7 @@ TEST(NetDnsMessage_Tests, TheChainOfCNAMEs) {
     EXPECT_EQ(a.hops, 2);
     EXPECT_EQ(text_of(a.end), "n2.test.");
     ASSERT_EQ(a.records.size(), 1u);
-    EXPECT_EQ(std::string(a.records[0].name.view()), "mail.test.");
+    EXPECT_EQ(std::string(a.records[0].name.as_string_view()), "mail.test.");
     m = make(8, false, true);
     EXPECT_EQ(nd::dns_read_answer(m.data(), m.size(), 5, wire("www.test"), type::mx, false, a), nd::DnsStatus::ok);
     m = make(9, false, true);   // past the bound
@@ -713,7 +789,7 @@ TEST(NetDnsMessage_Tests, TheChainOfCNAMEs) {
         c.pointer(12).u16(type::cname).u16(1).u32(1).u16(3).label("x").u8(0);
         EXPECT_EQ(nd::dns_read_answer(c.b.data(), c.b.size(), 5, wire("www.test"), type::cname, false, a), nd::DnsStatus::ok);
         ASSERT_EQ(a.records.size(), 1u);
-        EXPECT_EQ(std::string(a.records[0].name.view()), "x.");
+        EXPECT_EQ(std::string(a.records[0].name.as_string_view()), "x.");
         EXPECT_EQ(a.hops, 0);
     }
 }
@@ -739,11 +815,11 @@ TEST(NetDnsMessage_Tests, TheOrderOfRFC2782AndRFC5321) {
         v.push_back(S{"d", 1, 5, 0});
         nd::dns_order_srv(v);
         ASSERT_EQ(v.size(), 5u);
-        EXPECT_EQ(std::string(v[0].target.view()), "d");
-        EXPECT_EQ(std::string(v[4].target.view()), "c");
+        EXPECT_EQ(std::string(v[0].target.as_string_view()), "d");
+        EXPECT_EQ(std::string(v[4].target.as_string_view()), "c");
         EXPECT_EQ(v[1].priority, 10);
         EXPECT_EQ(v[3].priority, 10);
-        ++first[std::string(v[1].target.view())];
+        ++first[std::string(v[1].target.as_string_view())];
     }
     // weight 90 against 10 against 0: a first about 9 times in 10, z (weight 0) only when the pick is 0
     EXPECT_GT(first["a"], 1600);
@@ -757,9 +833,9 @@ TEST(NetDnsMessage_Tests, TheOrderOfRFC2782AndRFC5321) {
         v.push_back(M{"y", 10});
         v.push_back(M{"near", 0});
         nd::dns_order_mx(v);
-        EXPECT_EQ(std::string(v[0].host.view()), "near");
-        EXPECT_EQ(std::string(v[3].host.view()), "far");
-        ++mx_first[std::string(v[1].host.view())];
+        EXPECT_EQ(std::string(v[0].host.as_string_view()), "near");
+        EXPECT_EQ(std::string(v[3].host.as_string_view()), "far");
+        ++mx_first[std::string(v[1].host.as_string_view())];
     }
     EXPECT_GT(mx_first["x"], 350);
     EXPECT_GT(mx_first["y"], 350);

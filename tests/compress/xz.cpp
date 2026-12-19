@@ -10,10 +10,10 @@
 // with ours. BCJ2 has no oracle in this build (libarchive reads it only
 // inside 7z, which comes later): our encoder against our decoder, and a
 // vector worked by hand from the description.
-#include "common.h"
-#include "tests/source_root.h"
+#include <tests/compress/common.h>
+#include <tests/source_root.h>
 
-#include "sgcl/compress/detail/bcj2.h"
+#include <sgcl/compress/detail/bcj2.h>
 
 #include <filesystem>
 
@@ -120,7 +120,7 @@ namespace {
         std::vector<std::byte> buf(step);
         out.clear();
         for (;;) {
-            auto n = r.read(sgcl::slice<std::byte>(buf.data(), buf.size()));
+            auto n = r.read(sgcl::span<std::byte>(buf.data(), buf.size()));
             if (!n) {
                 return false;
             }
@@ -518,7 +518,7 @@ TEST(Bcj2_Tests, DamagedStreamsFailOrDiffer) {
 // Text compresses as it stands, as lzma's does: a literal, a character
 // array, a std::string_view and a string make the same bytes
 TEST(Xz_Tests, TextAsItStands) {
-    static_assert(noexcept(xz::compress("text")));
+    static_assert(noexcept(xz::compress(std::declval<std::string_view>())));   // the text form; a literal's view is made by a constructor libc++ does not mark noexcept (DESIGN 967)
     static_assert(!noexcept(xz::compress("text", xz::options{})));
     auto want = xz::compress(sgcl::string("hello, hello, hello"));
     const char array[] = "hello, hello, hello";
@@ -558,6 +558,31 @@ TEST(Xz_Tests, BothWaysWithLiblzma) {
     EXPECT_EQ(empty.size(), 32u);
     EXPECT_EQ(text(empty), xz_easy("", 6));
 #endif
+}
+
+// Noise next to text at every level, in memory and through the writer,
+// read by ours and by liblzma (RULES pitfall 13: large inputs of
+// high-entropy bytes next to compressible ones: stored chunks between
+// coded ones, the state reset after them)
+TEST(Xz_Tests, NoiseNextToTextAtEveryLevel) {
+    for (auto& [name, plain] : mixed_inputs()) {
+        for (int level : {0, 1, 3, 6, 9}) {
+            SCOPED_TRACE(name + " level " + std::to_string(level));
+            const std::string one_shot = text(xz::compress(bytes(plain), {.level = level}));
+            const std::string streamed = written_in_pieces<xz::writer>(plain, xz::options{.level = level});
+            ASSERT_FALSE(streamed.empty());
+            for (const std::string* c : {&one_shot, &streamed}) {
+                auto back = xz::decompress(bytes(*c));
+                ASSERT_TRUE(back) << back.error().message();
+                EXPECT_EQ(text(*back), plain);
+#if SGCL_TEST_LIBLZMA
+                std::string theirs;
+                EXPECT_TRUE(xz_decode(*c, theirs));
+                EXPECT_EQ(theirs, plain);
+#endif
+            }
+        }
+    }
 }
 
 // Every converter and Delta in a stream, both ways, and a chain of two
@@ -802,10 +827,13 @@ TEST(Xz_Tests, TheAsyncForms) {
 
 TEST(Xz_Tests, AWriterKeepsItsFirstErrorAndResets) {
     struct failing final : sgcl::io::mixin::writer<failing> {
+    public:
+        using families = sgcl::families<io::family::writer>;
+
         using sgcl::io::mixin::writer<failing>::write;
         size_t room = 500;
         int calls = 0;
-        sgcl::expected<size_t, sgcl::io::error> write(const sgcl::slice<const std::byte>& d) {
+        sgcl::expected<size_t, sgcl::io::error> write(sgcl::span<const std::byte> d) {
             ++calls;
             if (d.size() > room) {
                 return sgcl::unexpected<sgcl::io::error>(sgcl::io::error(sgcl::error_code(EIO, std::system_category()), "write", "disk"));
@@ -813,7 +841,8 @@ TEST(Xz_Tests, AWriterKeepsItsFirstErrorAndResets) {
             room -= d.size();
             return d.size();
         }
-    } out;
+    };
+    sgcl::tracked_ptr<failing> out = make_tracked<failing>();
     std::mt19937 rng(2);
     std::string noise(1 << 20, 0);
     for (auto& c : noise) c = char(rng());
@@ -821,11 +850,11 @@ TEST(Xz_Tests, AWriterKeepsItsFirstErrorAndResets) {
     for (size_t i = 0; i < noise.size(); i += 65536) {
         (void)w.write(bytes(noise.substr(i, 65536)));
     }
-    int calls = out.calls;
+    int calls = out->calls;
     auto c = w.close();
     ASSERT_FALSE(c);
     EXPECT_EQ(c.error().code(), sgcl::error_code(EIO, std::system_category()));
-    EXPECT_EQ(out.calls, calls);
+    EXPECT_EQ(out->calls, calls);
     ASSERT_TRUE(w.last_error());
     sgcl::io::buffer sink;
     w.reset(sink);

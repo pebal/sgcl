@@ -3,7 +3,7 @@
 # sgcl::encoding::csv::row::at
 
 ```cpp
-slice<const char> at(size_t index) const;
+string_slice at(size_t index) const;
 ```
 
 The field at `index`, checked: an index past the fields throws, where [operator\[\]](operator_at.md) asks the caller
@@ -30,8 +30,8 @@ Constant.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

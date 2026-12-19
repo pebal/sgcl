@@ -3,7 +3,7 @@
 # sgcl::net::imap::memory_backend::read
 
 ```cpp
-expected<string, io::error> read(const string& user, const string& name, uint32_t uid) const;
+expected<string, io::error> read(string_view user, string_view name, uint32_t uid) const;
 ```
 
 Returns the bytes of a message.
@@ -31,8 +31,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/imap.h"
+#include <sgcl/io.h>
+#include <sgcl/net/imap.h>
 
 using namespace sgcl;
 

@@ -13,7 +13,10 @@
 //
 //   SGCL_FUZZ_LIBS="-I/opt/homebrew/opt/openssl@3/include /opt/homebrew/opt/openssl@3/lib/libcrypto.dylib" \
 //       sh tests/fuzz/run.sh tests/crypto/fuzz/blake2_fuzz.cpp 300
-#include "sgcl/crypto/crypto.h"
+#include <sgcl/core/slice.h>
+#include <sgcl/core/vector.h>
+#include <sgcl/crypto/crypto.h>
+#include <tests/crypto/secret_of.h>
 
 #include <openssl/evp.h>
 #include <openssl/params.h>
@@ -26,8 +29,21 @@
 namespace {
     using namespace sgcl;
 
-    slice<const byte> view(const uint8_t* p, size_t n) {
-        return slice<const byte>(reinterpret_cast<const byte*>(p), n);
+    span<const byte> view(const uint8_t* p, size_t n) {
+        return span<const byte>(reinterpret_cast<const byte*>(p), n);
+    }
+
+    // The key: a secret of the options' own (DESIGN 838)
+    crypto::secret_bytes kept_secret(const uint8_t* p, size_t n) {
+        return secret_of(span<const byte>(reinterpret_cast<const byte*>(p), n));
+    }
+
+    // The salt and the personalization: public parameters, slices with
+    // their owner (DESIGN 838 point 5), the input's bytes copied into a
+    // vector first (825)
+    slice<const byte> kept(const uint8_t* p, size_t n) {
+        const byte* b = reinterpret_cast<const byte*>(p);
+        return slice<const byte>(vector<byte>(b, b + n));
     }
 
     void check(bool ok, const char* what) {
@@ -81,7 +97,7 @@ namespace {
         const uint8_t* key = p;
         const uint8_t* salt = p + kk;
         const uint8_t* personal = p + kk + sn;
-        crypto::blake2_options o{.key = view(key, kk), .salt = view(salt, sn), .personalization = view(personal, pn)};
+        crypto::blake2_options o{.key = kept_secret(key, kk), .salt = kept(salt, sn), .personalization = kept(personal, pn)};
         H h(o);
         for (size_t i = 0; i < n;) {
             size_t t = std::min(pz.next(), n - i);

@@ -17,13 +17,23 @@
 // engine takes longer than a lifetime over has to come back here in
 // milliseconds, and the test says so in milliseconds rather than trusting
 // the argument about why it should.
-#include "sgcl/txt/regex.h"
-#include "tests/types.h"
-#include "regex_tests.h"
+#include <sgcl/txt/regex.h>
+#include <tests/common/linearity.h>
+#include <tests/common/memory_meter.h>
+#include <tests/types.h>
+#include <tests/common/type_name.h>
+#include <tests/txt/regex_tests.h>
 
+#include <algorithm>
 #include <chrono>
+#include <cstdio>
+#include <cstring>
+#include <optional>
 #include <random>
+#include <set>
 #include <string>
+#include <unordered_map>
+#include <vector>
 
 namespace {
     string of(std::string_view s) {
@@ -33,7 +43,7 @@ namespace {
     txt::regex compiled(std::string_view pattern) {
         auto re = txt::regex::compile(of(pattern));
         EXPECT_TRUE(re.has_value()) << pattern
-            << (re ? std::string() : std::string(re.error().message().view()));
+            << (re ? std::string() : std::string(re.error().message().as_string_view()));
         return re ? *re : *txt::regex::compile(of("(?:)"));
     }
 
@@ -54,7 +64,7 @@ namespace {
         return out;
     }
 
-    std::string piece_of(slice<const char> s) {
+    std::string piece_of(string_slice s) {
         return std::string(s.data(), s.size());
     }
 
@@ -68,12 +78,6 @@ namespace {
         return of(p);
     }
 
-    double milliseconds(auto&& f) {
-        auto start = std::chrono::steady_clock::now();
-        f();
-        auto stop = std::chrono::steady_clock::now();
-        return std::chrono::duration<double, std::milli>(stop - start).count();
-    }
 }
 
 //------------------------------------------------------------------------------
@@ -236,6 +240,68 @@ TEST(Regex_Tests, ReplaceAndSplit) {
     EXPECT_EQ(compiled("x*").replace(of("abc"), of("-")), of("-a-b-c-"));
 }
 
+// The pieces of split at the boundaries: an empty pattern, matches at the
+// text's start and end, a text that is a piece of a longer string, an empty
+// text. The pieces' text is Python's re.split's (python3: re.split('',
+// 'ŵw') == ['', 'ŵ', 'w', ''], re.split(',', ',a,b,') == ['', 'a', 'b', ''],
+// re.split(',', '') == [''], re.split('', '') == ['', ''], re.split('a',
+// 'a') == ['', '']). A piece with bytes holds the text's owner and lies in
+// its bytes; an empty piece is the empty slice, owner and data() null, as
+// every empty piece of a slice is (DESIGN 1025; split.md, Notes). Until
+// package 1212 regex_fuzz checked every piece against the first one's owner
+// (item 1368)
+TEST(Regex_Tests, SplitPiecesAtTheBoundariesHoldTheTextOrNothing) {
+    auto texts_of = [](const vector<string_slice>& pieces) {
+        std::vector<std::string> out;
+        for (const auto& p : pieces) {
+            out.push_back(piece_of(p));
+        }
+        return out;
+    };
+    auto holds = [](const string_slice& piece, const string_slice& text) {
+        if (piece.empty()) {
+            return !piece.owner() && piece.data() == nullptr;
+        }
+        return piece.owner() == text.owner() && piece.data() >= text.data() &&
+               piece.data() + piece.size() <= text.data() + text.size();
+    };
+    using pieces = std::vector<std::string>;
+
+    // an empty pattern: a match before each code point and at the end
+    string point = of("\xC5\xB4w");
+    auto by_nothing = compiled("").split(point);
+    EXPECT_EQ(texts_of(by_nothing), (pieces{"", "\xC5\xB4", "w", ""}));
+    for (const auto& p : by_nothing) {
+        EXPECT_TRUE(holds(p, point.as_slice()));
+    }
+    EXPECT_TRUE(by_nothing[1].data() == point.data());
+    EXPECT_TRUE(by_nothing[2].data() == point.data() + 2);
+
+    // matches at the start and at the end of a text that is a piece of a
+    // longer string: the pieces with bytes hold that string's owner
+    string whole = of("zz,a,b,zz");
+    string_slice middle = whole.as_slice().subslice(2, 5);
+    ASSERT_EQ(std::string_view(middle.data(), middle.size()), ",a,b,");
+    auto by_comma = compiled(",").split(middle);
+    EXPECT_EQ(texts_of(by_comma), (pieces{"", "a", "b", ""}));
+    for (const auto& p : by_comma) {
+        EXPECT_TRUE(holds(p, middle));
+    }
+    EXPECT_TRUE(by_comma[1].owner() == whole.as_slice().owner());
+    EXPECT_TRUE(by_comma[1].data() == whole.data() + 3);
+    EXPECT_TRUE(by_comma[2].data() == whole.data() + 5);
+    EXPECT_EQ(texts_of(compiled("a").split(of("a"))), (pieces{"", ""}));
+
+    // an empty text: one empty piece, or two around an empty match
+    string none;
+    auto of_none = compiled(",").split(none);
+    EXPECT_EQ(texts_of(of_none), (pieces{""}));
+    EXPECT_TRUE(holds(of_none[0], none.as_slice()));
+    auto nothing_of_none = compiled("").split(none);
+    EXPECT_EQ(texts_of(nothing_of_none), (pieces{"", ""}));
+    EXPECT_TRUE(holds(nothing_of_none[0], none.as_slice()) && holds(nothing_of_none[1], none.as_slice()));
+}
+
 TEST(Regex_Tests, EveryMatchAsARange) {
     auto re = compiled("\\d+");
     vector<string> found;
@@ -258,9 +324,69 @@ TEST(Regex_Tests, AMatchHoldsTheTextItWasFoundIn) {
         kept = compiled("\\w+").find(of("znaleziony tekst"));
     });
     collector::clear_stack();
-    collector::force_collect();
+    collector::force_collect(true);
     ASSERT_TRUE(kept.has_value());
     EXPECT_EQ(piece_of(kept->text()), "znaleziony");
+}
+
+// An empty group is a slice of the text at the place it matched, as one with
+// bytes is: its data() less the subject's is where it stands, the position
+// the match page promises for every group. A piece of a slice cut to nothing
+// is the empty slice without an owner and with no place (DESIGN 1025), so
+// the group is made at its place with the subject's owner (DESIGN 1068).
+// The places are Python's: re.search("(a?)b", "xb").span(1) is (1, 1),
+// re.search("x*$", "ab").span() is (2, 2), re.search("(x?)c", "abc").span(1)
+// is (2, 2), re.search("(a?)", "").span(1) is (0, 0).
+TEST(Regex_Tests, AnEmptyGroupStandsWhereItMatched) {
+    auto at = [](const txt::match& m, const string_slice& piece) {
+        return size_t(piece.data() - m.subject().data());
+    };
+
+    auto m = compiled("(a?)b").find(of("xb"));
+    ASSERT_TRUE(m.has_value());
+    auto g = m->group(1);
+    ASSERT_TRUE(g.has_value());
+    EXPECT_TRUE(g->empty());
+    EXPECT_EQ(at(*m, *g), 1u);
+    EXPECT_EQ(at(*m, (*m)[1]), 1u);
+    EXPECT_EQ(at(*m, *m->group(0)), 1u);
+
+    // A match of no width: text() and group(0) stand at begin_at()
+    auto e = compiled("x*$").find(of("ab"));
+    ASSERT_TRUE(e.has_value());
+    EXPECT_EQ(e->begin_at(), 2u);
+    EXPECT_TRUE(e->text().empty());
+    EXPECT_EQ(at(*e, e->text()), 2u);
+    EXPECT_EQ(at(*e, *e->group(0)), 2u);
+
+    // A subject that is a piece of a string: the place is in the piece
+    string whole = of("zzabc");
+    string_slice tail = whole.as_slice().subslice(2);
+    auto t = compiled("(x?)c").find(tail);
+    ASSERT_TRUE(t.has_value());
+    EXPECT_EQ(at(*t, *t->group(1)), 2u);
+    EXPECT_EQ(size_t(t->group(1)->data() - whole.data()), 4u);
+
+    // An empty text: the group stands at its start
+    auto n = compiled("(a?)").find(of(""));
+    ASSERT_TRUE(n.has_value());
+    EXPECT_EQ(at(*n, *n->group(1)), 0u);
+
+    // The empty group holds the text as the match does, so its place stays
+    // a place in a live object after the match and the string are gone
+    optional<string_slice> kept;
+    uintptr_t base = 0;   // the text's address, hidden from the scan
+    off_frame([&] {
+        auto k = compiled("q(a?)").find(of("xyzq"));
+        base = hide(k->subject().data());
+        kept = *k->group(1);
+    });
+    collector::clear_stack();
+    collector::force_collect(true);
+    ASSERT_TRUE(kept.has_value());
+    EXPECT_TRUE(kept->empty());
+    EXPECT_TRUE(kept->owner() != nullptr);
+    EXPECT_EQ(size_t(kept->data() - unhide(base)), 4u);
 }
 
 //------------------------------------------------------------------------------
@@ -320,7 +446,7 @@ TEST(Regex_Tests, WhatIsRefusedAndWhy) {
         auto re = txt::regex::compile(of(c.pattern));
         ASSERT_FALSE(re.has_value()) << c.pattern;
         EXPECT_LT(re.error().offset(), std::string_view(c.pattern).size()) << c.pattern;   // a byte of the pattern
-        std::string message(re.error().message().view());
+        std::string message(re.error().message().as_string_view());
         EXPECT_NE(message.find(c.says), std::string::npos) << c.pattern << " -> " << message;
         // and every one of them says why, in the same words
         EXPECT_TRUE(message.find("backtracking") != std::string::npos
@@ -354,7 +480,7 @@ TEST(Regex_Tests, ACountWithItsBoundsReversedSaysSo) {
     for (const char* p : {"a{2,1}", "a{3,2}", "(ab){1000,999}"}) {
         auto re = txt::regex::compile(of(p));
         ASSERT_FALSE(re.has_value()) << p;
-        std::string message(re.error().message().view());
+        std::string message(re.error().message().as_string_view());
         EXPECT_NE(message.find("reversed"), std::string::npos) << p << " -> " << message;
         EXPECT_EQ(message.find("not a count"), std::string::npos) << p << " -> " << message;
         EXPECT_EQ(re.error().offset(), std::string_view(p).find('{')) << p;
@@ -387,30 +513,42 @@ TEST(Regex_Tests, WhatABacktrackingEngineCannotFinish) {
         {"(.*)*b",        40, 'a', "!"},
         {"((a)*)*b",      40, 'a', "!"},
     };
+    // measured as growth in one run, not against the clock (RULES,
+    // tests under load): half the text and the whole of it, about twice the
+    // time; a backtracking engine takes 2^15 times as long or more. Times
+    // under 0.1 ms count as 0.1 ms
     for (const auto& c : cases) {
-        std::string text(c.n, c.fill);
-        text += c.tail;
+        auto text_of = [&c](size_t n) {
+            std::string text(n, c.fill);
+            text += c.tail;
+            return of(text);
+        };
         auto re = compiled(c.pattern);
-        bool found = true;
-        double ms = milliseconds([&] { found = re.contains(of(text)); });
-        EXPECT_FALSE(found) << c.pattern;
-        EXPECT_LT(ms, 50.0) << c.pattern << " took " << ms << " ms";
+        EXPECT_FALSE(re.contains(text_of(c.n))) << c.pattern;
+        SCOPED_TRACE(c.pattern);
+        EXPECT_LINEAR(text_of, [&re](const string& t) { return re.contains(t); },
+                      linearity::Options{.n = c.n / 2, .factor = 2, .max_ratio = 4, .max_n = c.n, .resolution = 1e-4});
     }
 
-    // And the same pattern over a text a hundred times longer costs about
-    // a hundred times as much, not a hundredth of the age of the universe
+    // And the same pattern over a text four times longer costs about four
+    // times as much, not a hundredth of the age of the universe
     auto re = compiled("(a+)+b");
-    std::string small(100, 'a');
-    std::string large(10000, 'a');
-    double one = milliseconds([&] { re.contains(of(small)); });
-    double many = milliseconds([&] { re.contains(of(large)); });
-    EXPECT_LT(many, 400.0) << many << " ms over ten thousand characters";
-    EXPECT_LT(many, one * 100 * 20 + 20.0);
+    EXPECT_LINEAR([](size_t n) { return of(std::string(n, 'a')); }, [&re](const string& t) { return re.contains(t); },
+                  linearity::Options{.n = 1000, .max_n = size_t(1) << 18, .repeats = 3});
 
     // A counted repetition is spelled out, so the program is bounded and
-    // so is the work
-    auto counted = compiled("(?:a?){200}a{200}");
-    EXPECT_LT(milliseconds([&] { counted.full_match(of(std::string(200, 'a'))); }), 200.0);
+    // so is the work: the program and the text twice as long, four times
+    // the work of the program over the text (n·m); 2^100 times backtracking
+    struct counted_case {
+        txt::regex re;
+        string text;
+    };
+    auto counted_of = [](size_t n) {
+        return counted_case{compiled("(?:a?){" + std::to_string(n) + "}a{" + std::to_string(n) + "}"), of(std::string(n, 'a'))};
+    };
+    EXPECT_TRUE(counted_of(200).re.full_match(counted_of(200).text));
+    EXPECT_LINEAR(counted_of, [](const counted_case& c) { return c.re.full_match(c.text); },
+                  linearity::Options{.n = 100, .factor = 2, .max_ratio = 8, .max_n = 200, .resolution = 1e-4});
 }
 
 // The same clock, held to the other half of the engine. Everything above
@@ -434,25 +572,33 @@ TEST(Regex_Tests, APatternThatCannotBeSpelledOut) {
         return p + count;
     };
     // a body that emits nothing, which is what walks past the ceiling
+    // Each compile against that of the same nest two levels deep (10^9
+    // turns, compiled), not against the clock (RULES, tests under
+    // load): a level more was 1000 times the turns (1.9 s at three levels),
+    // now the brake stops the walk. Times under 0.1 ms count as 0.1 ms
     for (int levels : {2, 3, 4, 6, 10, 20}) {
         for (const char* inner : {"(?:)", "(?i:)", "(?:(?i))"}) {
             std::string p = nest(levels, inner, "{1000}");
             SCOPED_TRACE(p);
-            expected<txt::regex, txt::regex_error> re = txt::regex::compile(of("(?:)"));
-            double ms = milliseconds([&] { re = txt::regex::compile(of(p)); });
-            EXPECT_LT(ms, 100.0) << "compile took " << ms << " ms";
+            const string base = of(nest(2, inner, "{1000}")), deep = of(p);
+            auto re = txt::regex::compile(deep);
             if (levels >= 3) {
                 EXPECT_FALSE(re.has_value()) << "a pattern of 1000^" << (levels + 1) << " turns compiled";
             }
+            EXPECT_TIME_RATIO([&] { return txt::regex::compile(base).has_value(); }, [&] { return txt::regex::compile(deep).has_value(); },
+                              10.0, linearity::Options{.repeats = 3, .resolution = 1e-4});
         }
     }
     // the exact-and-small road _flatten takes when it reads the required
-    // run off the tree, which multiplies the same way and by itself
+    // run off the tree, which multiplies the same way and by itself: 8^12
+    // against 8^4 before
+    const string four = of(nest(4, "(?:)", "{8}"));
     for (int levels : {4, 8, 12}) {
         std::string p = nest(levels, "(?:)", "{8}");
         SCOPED_TRACE(p);
-        double ms = milliseconds([&] { (void)txt::regex::compile(of(p)); });
-        EXPECT_LT(ms, 100.0) << "compile took " << ms << " ms";
+        const string deep = of(p);
+        EXPECT_TIME_RATIO([&] { return txt::regex::compile(four).has_value(); }, [&] { return txt::regex::compile(deep).has_value(); },
+                          10.0, linearity::Options{.repeats = 3, .resolution = 1e-4});
     }
     // and what must still compile, so the brake is not a new refusal: every
     // one of these spells out to exactly the same program it did before the
@@ -483,7 +629,7 @@ TEST(Regex_Tests, TheOracleOnTheFirstMatch) {
     for (const auto& c : ucd::RegexFindCases) {
         auto re = txt::regex::compile(with_flags(c.flags, c.pattern));
         ASSERT_TRUE(re.has_value()) << c.pattern << " / " << c.flags
-            << " -> " << std::string(re ? "" : std::string(re.error().message().view()));
+            << " -> " << std::string(re ? "" : std::string(re.error().message().as_string_view()));
         auto m = re->find(of(c.text));
         std::string got = m ? spans(*m) : "-";
         if (got != std::string(c.expect)) {
@@ -618,7 +764,7 @@ TEST(Regex_Tests, TheMachineOfAWalkIsNotAManagedObject) {
     auto it = matches.begin();
     ASSERT_NE(it, matches.end());
     for (const auto& s : collector::get_type_statistics()) {
-        if (s.type && *s.type == typeid(txt::detail::matcher)) {
+        if (is_type(s.type, typeid(txt::detail::Matcher))) {   // by name: the library makes the machine (type_name.h)
             ADD_FAILURE() << "the machine is a managed object again: "
                           << s.live_objects << " live";
         }
@@ -691,7 +837,7 @@ TEST(Regex_Tests, AGroupNumberInAReplacementCannotWrap) {
 // The matcher carved its two thread lists out of one instruction per row,
 // and a row is 2*(groups+1) words of group slots. But _add only ever appends
 // an instruction that reads a code point — jump, split, save and check it
-// walks through without storing — so the list is as long as program::listed
+// walks through without storing — so the list is as long as Program::listed
 // and no longer, and the rows for the rest were allocated, zeroed and never
 // touched. A pattern of 250 groups spelled out to 19003 instructions asked
 // for 145.6 MB and one find() over a five-byte text took 10.3 ms, nearly all
@@ -705,10 +851,10 @@ TEST(Regex_Tests, AGroupNumberInAReplacementCannotWrap) {
 // called into it — so each such instruction is counted at most once.
 TEST(Regex_Tests, AThreadListIsAsLongAsWhatCanStandInIt) {
     auto program_of = [](const char* pattern) {
-        txt::detail::regex_tree tree;
-        EXPECT_FALSE(bool(txt::detail::regex_parser(pattern).parse(tree)));
-        txt::detail::program prog;
-        EXPECT_FALSE(bool(txt::detail::regex_compiler(tree, prog).compile()));
+        txt::detail::RegexTree tree;
+        EXPECT_FALSE(bool(txt::detail::RegexParser(pattern).parse(tree)));
+        txt::detail::Program prog;
+        EXPECT_FALSE(bool(txt::detail::RegexCompiler(tree, prog).compile()));
         return prog;
     };
     const char* patterns[] = {
@@ -724,8 +870,8 @@ TEST(Regex_Tests, AThreadListIsAsLongAsWhatCanStandInIt) {
         // ever reach the branch that lengthens a list
         uint32_t counted = 0;
         for (const auto& i : prog.insts) {
-            if (i.op == txt::detail::opcode::literal || i.op == txt::detail::opcode::klass
-                || i.op == txt::detail::opcode::any || i.op == txt::detail::opcode::match) {
+            if (i.op == txt::detail::Opcode::literal || i.op == txt::detail::Opcode::klass
+                || i.op == txt::detail::Opcode::any || i.op == txt::detail::Opcode::match) {
                 ++counted;
             }
         }
@@ -750,7 +896,7 @@ TEST(Regex_Tests, AThreadListIsAsLongAsWhatCanStandInIt) {
     EXPECT_FALSE(m->group(11).has_value());
 }
 
-// program::listed is what a thread list COULD reach, and the lists were
+// Program::listed is what a thread list COULD reach, and the lists were
 // sized by it: rows of 2*(groups+1) words each, so the pattern of the limits —
 // 250 groups spelled out to 19003 instructions — asked for 146 MB with every
 // find(), five bytes of text or not. A list holds the instructions reachable
@@ -766,11 +912,13 @@ TEST(Regex_Tests, AThreadListIsAsLongAsWhatCanStandInIt) {
 // rows long and read after it had moved.
 TEST(Regex_Tests, AThreadListHoldsWhatASearchReaches) {
     auto program_of = [](const std::string& pattern) {
-        txt::detail::regex_tree tree;
-        EXPECT_FALSE(bool(txt::detail::regex_parser(pattern).parse(tree)));
-        txt::detail::program prog;
-        EXPECT_FALSE(bool(txt::detail::regex_compiler(tree, prog).compile()));
-        return prog;
+        txt::detail::RegexTree tree;
+        EXPECT_FALSE(bool(txt::detail::RegexParser(pattern).parse(tree)));
+        txt::detail::Program prog;
+        EXPECT_FALSE(bool(txt::detail::RegexCompiler(tree, prog).compile()));
+        txt::detail::KeptProgram kept;   // what a regex keeps and a machine reads
+        kept.assign(prog);
+        return kept;
     };
     std::string widest;
     for (int i = 0; i < 250; ++i) widest += "(a?)";
@@ -781,18 +929,20 @@ TEST(Regex_Tests, AThreadListHoldsWhatASearchReaches) {
     std::vector<size_t> caps(ncap);
 
     std::string hello = "hello";
-    txt::detail::matcher idle(prog, std::string_view(hello), ncap);
+    txt::detail::Matcher idle(prog, std::string_view(hello), ncap);
     EXPECT_FALSE(idle.run(0, caps.data()));
     EXPECT_LE(idle.list_rows(), 16u) << "the lists are sized by the program again";
 
     // 250 optional a's and one b stand in the list at every position, and
     // every b read keeps one more thread alive: some five hundred rows, far
     // from the eighteen thousand the program could fill
+    // Their 502 slots a row would pass the lists' budget (1 MiB here): the
+    // search goes in passes (close-txt T11), the lists given back
     std::string bs = "hello" + std::string(300, 'b');
-    txt::detail::matcher busy(prog, std::string_view(bs), ncap);
+    txt::detail::Matcher busy(prog, std::string_view(bs), ncap);
     EXPECT_FALSE(busy.run(0, caps.data()));
-    EXPECT_GT(busy.list_rows(), 300u);
-    EXPECT_LE(busy.list_rows(), size_t(prog.listed));
+    EXPECT_TRUE(busy.staged());
+    EXPECT_LE(busy.list_rows(), 16u);
     EXPECT_FALSE(compiled(widest).find(of(bs)).has_value());
 
     // thirty groups written at position 2, a counted repetition that keeps
@@ -808,7 +958,7 @@ TEST(Regex_Tests, AThreadListHoldsWhatASearchReaches) {
     ASSERT_TRUE(m.has_value());
     EXPECT_EQ(spans(*m), want);
     auto small = program_of(grouped);
-    txt::detail::matcher grown(small, std::string_view(text), 2 * 32);
+    txt::detail::Matcher grown(small, std::string_view(text), 2 * 32);
     std::vector<size_t> held(2 * 32);
     ASSERT_TRUE(grown.run(0, held.data()));
     EXPECT_GT(grown.list_rows(), 64u) << "the test no longer moves the lists";
@@ -834,13 +984,15 @@ TEST(Regex_Tests, AThreadListHoldsWhatASearchReaches) {
 // first visit. The walk is the one all() makes — one matcher, run() called
 // from one position after another.
 TEST(Regex_Tests, TheVisitStampsRunOut) {
-    txt::detail::regex_tree tree;
-    ASSERT_FALSE(bool(txt::detail::regex_parser("(?s).q.b").parse(tree)));
-    txt::detail::program prog;
-    ASSERT_FALSE(bool(txt::detail::regex_compiler(tree, prog).compile()));
+    txt::detail::RegexTree tree;
+    ASSERT_FALSE(bool(txt::detail::RegexParser("(?s).q.b").parse(tree)));
+    txt::detail::Program compiled_prog;
+    ASSERT_FALSE(bool(txt::detail::RegexCompiler(tree, compiled_prog).compile()));
+    txt::detail::KeptProgram prog;   // what a regex keeps and a machine reads
+    prog.assign(compiled_prog);
 
     auto walk = [&prog](const std::string& text, uint32_t seed) {
-        txt::detail::matcher machine(prog, std::string_view(text), 2, seed);
+        txt::detail::Matcher machine(prog, std::string_view(text), 2, seed);
         size_t caps[2];
         size_t found = 0;
         size_t from = 0;
@@ -872,8 +1024,9 @@ TEST(Regex_Tests, TheVisitStampsRunOut) {
 
 // A fold class is not always the code point, its lower and its upper.
 // equal_fold asks whether the two lowers agree or the two uppers do, so 'k'
-// holds U+212A the Kelvin sign, 's' holds U+017F the long s, and 'i' holds
-// U+0130 — and the set of bytes a match may begin with was built from three
+// holds U+212A the Kelvin sign and 's' holds U+017F the long s (U+0130 and
+// U+0131 fold to themselves alone since the audit of 2026-10-09, core-
+// containers 2) — and the set of bytes a match may begin with was built from three
 // members of the class instead of all of them. The symptom was the sharpest
 // one a search engine can have: matches() said yes and contains() said no
 // about the same text, because only the unanchored road consults that set.
@@ -890,8 +1043,6 @@ TEST(Regex_Tests, AFoldClassLargerThanThreeCodePoints) {
     const Pair Pairs[] = {
         {"k", "\xE2\x84\xAA", "k / U+212A KELVIN SIGN"},
         {"s", "\xC5\xBF",     "s / U+017F LONG S"},
-        {"i", "\xC4\xB0",     "i / U+0130 I WITH DOT ABOVE"},
-        {"I", "\xC4\xB1",     "I / U+0131 DOTLESS I"},
         {"\xC3\x9F", "\xE1\xBA\x9E", "U+00DF / U+1E9E SHARP S"},
         {"\xC3\x85", "\xE2\x84\xAB", "U+00C5 / U+212B ANGSTROM SIGN"},
         {"\xCE\xA9", "\xE2\x84\xA6", "U+03A9 / U+2126 OHM SIGN"},
@@ -949,7 +1100,8 @@ TEST(Regex_Tests, NothingAboveTheFoldLimitReachesIntoAscii) {
     // U+0130, U+0131, U+017F and U+212A, the highest of them the Kelvin sign
     EXPECT_EQ(below, 4u);
     EXPECT_EQ(uint32_t(highest), 0x212Au);
-    // and the six ASCII code points they reach, and no others
+    // and the four ASCII code points the last two reach under equal_fold,
+    // and no others: U+0130 and U+0131 fold to themselves alone
     size_t marked = 0;
     for (char32_t a = 0; a < 128; ++a) {
         bool bit = (txt::detail::AsciiFoldsOutside[a >> 6] >> (a & 63)) & 1;
@@ -963,7 +1115,7 @@ TEST(Regex_Tests, NothingAboveTheFoldLimitReachesIntoAscii) {
         EXPECT_EQ(bit, real) << "U+" << std::hex << uint32_t(a);
         marked += bit ? 1 : 0;
     }
-    EXPECT_EQ(marked, 6u);   // i I k K s S
+    EXPECT_EQ(marked, 4u);   // k K s S
 }
 
 // The narrow set is the whole reason an unanchored search is quick — a
@@ -972,13 +1124,13 @@ TEST(Regex_Tests, NothingAboveTheFoldLimitReachesIntoAscii) {
 // plain letters still says two bytes, not every byte above U+007F.
 TEST(Regex_Tests, TheFoldFixDoesNotBluntTheOrdinaryPattern) {
     auto program_of = [](const char* pattern) {
-        txt::detail::regex_tree tree;
-        EXPECT_FALSE(bool(txt::detail::regex_parser(pattern).parse(tree)));
-        txt::detail::program prog;
-        EXPECT_FALSE(bool(txt::detail::regex_compiler(tree, prog).compile()));
+        txt::detail::RegexTree tree;
+        EXPECT_FALSE(bool(txt::detail::RegexParser(pattern).parse(tree)));
+        txt::detail::Program prog;
+        EXPECT_FALSE(bool(txt::detail::RegexCompiler(tree, prog).compile()));
         return prog;
     };
-    auto lead_bytes = [](const txt::detail::program& p) {
+    auto lead_bytes = [](const txt::detail::Program& p) {
         size_t n = 0;
         for (size_t b = 0; b < 256; ++b) {
             n += p.may_begin_with(uint8_t(b)) ? 1 : 0;
@@ -1100,7 +1252,7 @@ TEST(Regex_Tests, AnIllFormedByteIsTheReplacementCharacterOnEveryRoad) {
     EXPECT_TRUE(compiled("�").full_match(of("\xFF")));
     EXPECT_TRUE(compiled("�|x").full_match(of("\xFF")));
     EXPECT_TRUE(compiled("�{2}").full_match(of("\xE2\x82")));
-    EXPECT_EQ(compiled("�").replace(of("a\xFF" "b\xC5"), of("?")).view(), "a?b?");
+    EXPECT_EQ(compiled("�").replace(of("a\xFF" "b\xC5"), of("?")).as_string_view(), "a?b?");
     EXPECT_EQ(compiled("�").split(of("a\xFF" "b")).size(), 2u);
     // what holds no U+FFFD still passes ill-formed bytes over
     EXPECT_FALSE(compiled("a").contains(of("\xFF")));
@@ -1118,7 +1270,9 @@ TEST(Regex_Tests, TheReplacementCharacterAtItsBoundaries) {
     std::string bytes(10000, '\xFF');
     EXPECT_EQ(re.count(of(bytes)), 10000u);
     EXPECT_TRUE(compiled("�+").full_match(of(bytes)));
-    EXPECT_LT(milliseconds([&] { (void)re.count(of(bytes)); }), 200.0);
+    // in linear time as growth, not against the clock (RULES, tests under load)
+    EXPECT_LINEAR([](size_t n) { return of(std::string(n, '\xFF')); }, [&re](const string& b) { return re.count(b); },
+                  linearity::Options{.n = 2500, .max_n = size_t(1) << 18, .repeats = 3});
     // literals on either side keep their run of bytes
     EXPECT_TRUE(compiled("abc�def").contains(of("xxabc\x80" "def")));
     EXPECT_FALSE(compiled("abc�def").contains(of("xxabc\x80" "deg")));
@@ -1139,6 +1293,15 @@ TEST(Regex_Tests, TheReplacementCharacterAtItsBoundaries) {
 // DESIGN 408: the engine's limits at their edge and one past it, a default
 // match and range, the groups at their count and one past it, the empty
 // text through every operation, and the iterator copied and moved from
+namespace {
+    // a = std::move(a) without the compiler's warning about it
+    template<class T>
+    void move_into_itself(T& a) {
+        T& same = a;
+        a = std::move(same);
+    }
+}
+
 TEST(Regex_Tests, TheEdges) {
     // Limits: {1000} and 250 groups and 200 levels compile, one more does not
     EXPECT_TRUE(txt::regex::compile(of("a{1000}")).has_value());
@@ -1150,6 +1313,36 @@ TEST(Regex_Tests, TheEdges) {
     }
     EXPECT_TRUE(txt::regex::compile(of(groups)).has_value());
     EXPECT_FALSE(txt::regex::compile(of(groups + "()")).has_value());
+    // the program's ceiling, 20 000 instructions (MaxRegexInsts) after
+    // {n,m} is spelled out: a literal is one, and a pattern three more
+    // (a{1000} is 1 003, above), so 19 x 1 000 + 997 a's are 20 000 and
+    // one more a is refused, as a limit, at compile (fix-fuzz-five B8:
+    // every compile is bounded so; JSONPath bounds a query's sum)
+    auto ceiling = txt::regex::compile(of("(?:a{1000}){19}a{997}"));
+    ASSERT_TRUE(ceiling.has_value());
+    EXPECT_EQ(ceiling->program_size(), 20000u);
+    EXPECT_FALSE(txt::regex::compile(of("(?:a{1000}){19}a{998}")).has_value());
+    // a caller's ceiling on the compiler's steps (fix-fuzz-five B9; the
+    // public compile has none past its own turn and visit limits, so what
+    // compiles today still does): a body that writes nothing turns without
+    // an instruction, (((?:){46}){46}){46} a program of 3 in 199 001 steps;
+    // at that ceiling it compiles; under half of it it is refused as too
+    // large, having stopped there (the step past the ceiling its last)
+    {
+        txt::detail::RegexCost cost;
+        auto turning = txt::detail::RegexAccess::compile(of("(?:(?:(?:){46}){46}){46}"), 20000, ~size_t(0), cost);
+        ASSERT_TRUE(turning.has_value());
+        EXPECT_EQ(turning->program_size(), 3u);
+        const size_t all = cost.steps;
+        EXPECT_GT(all, 97336u);   // 46^3 turns, and the visits
+        EXPECT_TRUE(txt::detail::RegexAccess::compile(of("(?:(?:(?:){46}){46}){46}"), 20000, all, cost).has_value());
+        auto short_of = txt::detail::RegexAccess::compile(of("(?:(?:(?:){46}){46}){46}"), 20000, all / 2, cost);
+        ASSERT_FALSE(short_of.has_value());
+        EXPECT_EQ(short_of.error().fault, txt::detail::RegexFault::too_large);
+        EXPECT_LE(cost.steps, all / 2 + 1);
+        EXPECT_TRUE(cost.over);   // the caller's ceiling, not the engine's
+        EXPECT_TRUE(txt::regex::compile(of("(?:(?:(?:){46}){46}){46}")).has_value());
+    }
     EXPECT_TRUE(txt::regex::compile(of(groups + "(?:)")).has_value());     // a group that does not capture is not counted
     auto deep = [](size_t n) { return std::string(n, '(') + "a" + std::string(n, ')'); };
     EXPECT_TRUE(txt::regex::compile(of(deep(200))).has_value());
@@ -1265,6 +1458,26 @@ TEST(Regex_Tests, TheEdges) {
     EXPECT_EQ(piece_of(it->text()), "333");
     ++it;
     EXPECT_TRUE(it == all.end());
+    // an iterator assigned from another stands at its match and walks on its
+    // own (each makes its machine at its first step, DESIGN 666), and one
+    // assigned from itself stays where it is
+    auto begun = all.begin();
+    auto stepped = all.end();
+    stepped = begun;
+    EXPECT_EQ(piece_of(stepped->text()), "1");
+    ++begun;
+    ++begun;
+    EXPECT_EQ(piece_of(begun->text()), "333");
+    EXPECT_EQ(piece_of(stepped->text()), "1");
+    ++stepped;
+    EXPECT_EQ(piece_of(stepped->text()), "22");
+    move_into_itself(stepped);
+    stepped = static_cast<const txt::regex_matches::iterator&>(stepped);
+    EXPECT_EQ(piece_of(stepped->text()), "22");
+    ++stepped;
+    EXPECT_TRUE(stepped == begun);
+    stepped = all.end();
+    EXPECT_TRUE(stepped == all.end());
     // a regex the range came from may go; the range holds its program
     txt::regex_matches kept;
     {
@@ -1274,14 +1487,6 @@ TEST(Regex_Tests, TheEdges) {
     EXPECT_EQ(kept.count(), 3u);
 }
 
-namespace {
-    // a = std::move(a) without the compiler's warning about it
-    template<class T>
-    void move_into_itself(T& a) {
-        T& same = a;
-        a = std::move(same);
-    }
-}
 
 // A range of matches moved from is the empty one, as the one made with
 // nothing (after DESIGN 429); the regex itself is a handle, and a regex
@@ -1306,4 +1511,823 @@ TEST(Regex_Tests, AMovedFromRangeIsTheEmptyOne) {
     EXPECT_TRUE(moved.empty());                                // NOLINT(bugprone-use-after-move)
     auto copy = assigned;
     EXPECT_EQ(copy.count(), 2u);
+}
+
+//------------------------------------------------------------------------------
+// The audit of 2026-10-09, txt-unicode 11 and core-containers 2: under (?i)
+// a class held c, its lower and its upper, where a literal matches every
+// code point equal_fold makes equal to it — (?i)σ matched ς and (?i)[σ] did
+// not. And U+0130/U+0131 were equal to i/I by their simple mappings, which
+// the simple case folding (and Go's EqualFold) does not make them.
+//------------------------------------------------------------------------------
+namespace {
+    std::string utf8_of_point(char32_t c) {
+        char buf[utf8::max_width];
+        return std::string(buf, utf8::encode(c, buf));
+    }
+
+    std::string hex_escape(char32_t c) {
+        char buf[16];
+        std::snprintf(buf, sizeof buf, "\\x{%X}", unsigned(c));
+        return buf;
+    }
+}
+
+TEST(Regex_Tests, AFoldClassHoldsWhatAFoldLiteralMatches) {
+    // the audit's cases
+    EXPECT_TRUE(compiled("(?i)[\u03c3]").full_match(of("\u03c2")));          // [σ] and ς
+    EXPECT_TRUE(compiled("(?i)[\u03c2]").full_match(of("\u03c3")));          // [ς] and σ
+    EXPECT_TRUE(compiled("(?i)[K]").full_match(of("\u212a")));                // [K] and the Kelvin sign
+    EXPECT_TRUE(compiled("(?i)[A-Z]").full_match(of("\u212a")));
+    EXPECT_TRUE(compiled("(?i)[a-z]").full_match(of("\u017f")));              // [a-z] and the long s
+    EXPECT_TRUE(compiled("(?i)[s]").full_match(of("\u017f")));
+    EXPECT_TRUE(compiled("(?i)[\u212a]").full_match(of("k")));                // and the other way about
+    EXPECT_TRUE(compiled("(?i)[\u017f]").full_match(of("S")));
+    EXPECT_FALSE(compiled("(?i)[^\u03c3]").full_match(of("\u03c2")));        // a negated one leaves them out
+    EXPECT_FALSE(compiled("(?i)[^k]").full_match(of("\u212a")));
+    EXPECT_TRUE(compiled("(?i)[\u03b8]").full_match(of("\u03d1")));          // θ and ϑ, through Θ
+    EXPECT_TRUE(compiled("(?i)[\u00b5]").full_match(of("\u039c")));          // µ and Μ
+    // the classes that are not ranges fold as well: \p{Lu} under (?i)
+    EXPECT_TRUE(compiled("(?i)\\p{Lu}").full_match(of("a")));
+    // and the unsearched road, where the bytes a match may begin with decide
+    EXPECT_TRUE(compiled("(?i)[\u212a]").contains(of("xx k yy")));
+    EXPECT_TRUE(compiled("(?i)[k]").contains(of("xx \u212a yy")));
+
+    // Every code point of the Basic Multilingual Plane that equal_fold joins
+    // to another: the literal and the class of one code point answer alike
+    // about the code point itself, everything equal_fold joins it to, and
+    // a code point it is not joined to
+    size_t checked = 0;
+    for (char32_t c = 0x41; c < 0x10000; ++c) {
+        if (c >= 0xD800 && c <= 0xDFFF) {
+            continue;
+        }
+        char32_t partners[4] = {};
+        size_t n = txt::detail::fold_partners(c, partners);
+        if (n == 0) {
+            continue;
+        }
+        auto literal = compiled("(?i)" + hex_escape(c));
+        auto klass = compiled("(?i)[" + hex_escape(c) + "]");
+        std::vector<char32_t> asked(partners, partners + n);
+        asked.push_back(c);
+        asked.push_back(U'#');
+        for (char32_t d : asked) {
+            string text = of(utf8_of_point(d));
+            ASSERT_EQ(literal.full_match(text), klass.full_match(text))
+                << "U+" << std::hex << uint32_t(c) << " against U+" << uint32_t(d);
+            ASSERT_EQ(klass.full_match(text), d != U'#') << "U+" << std::hex << uint32_t(c) << " against U+" << uint32_t(d);
+        }
+        ++checked;
+    }
+    EXPECT_GT(checked, 2000u);
+}
+
+// Under (?i) an item negated by itself is the complement of its closure, as
+// RE2 builds it (the review of 2026-10-10): \P{ASCII} holds neither k nor
+// the Kelvin sign, which k's closure joins, and \P{Lu} holds no letter that
+// has an upper case
+TEST(Regex_Tests, ANegatedItemUnderFoldIsTheComplementOfItsClosure) {
+    for (const char* text : {"k", "K", "\u212a", "s", "\u017f"}) {
+        EXPECT_FALSE(compiled("(?i)\\P{ASCII}").full_match(of(text))) << text;
+        EXPECT_TRUE(compiled("(?i)\\p{ASCII}").full_match(of(text))) << text;
+        EXPECT_TRUE(compiled("(?i)[^\\P{ASCII}]").full_match(of(text))) << text;
+    }
+    EXPECT_TRUE(compiled("(?i)\\P{ASCII}").full_match(of("\u00e9")));
+    EXPECT_FALSE(compiled("(?i)\\P{Lu}").full_match(of("a")));
+    EXPECT_FALSE(compiled("(?i)\\P{Lu}").full_match(of("A")));
+    EXPECT_TRUE(compiled("(?i)\\p{Lu}").full_match(of("a")));
+    EXPECT_TRUE(compiled("(?i)\\P{Lu}").full_match(of("1")));
+    EXPECT_FALSE(compiled("(?i)\\P{Greek}").full_match(of("\u03bc")));   // μ, though µ is Common
+    // without (?i) the negation is of the item alone, as before
+    EXPECT_TRUE(compiled("\\P{Lu}").full_match(of("a")));
+    EXPECT_TRUE(compiled("\\P{ASCII}").full_match(of("\u212a")));
+    // \W likewise: the ypogegrammeni U+0345, a mark and no word point, is
+    // one letter with ι, Ι and U+1FBE, so (?i)\W holds none of the four
+    // (it held them all, ι among them, through U+0345) and (?i)\w all
+    for (const char* text : {"\u0345", "\u0399", "\u03b9", "\u1fbe"}) {
+        EXPECT_FALSE(compiled("(?i)\\W").full_match(of(text))) << text;
+        EXPECT_TRUE(compiled("(?i)\\w").full_match(of(text))) << text;
+        EXPECT_TRUE(compiled("(?i)[\\w\\W]").full_match(of(text))) << text;
+    }
+    EXPECT_TRUE(compiled("\\W").full_match(of("\u0345")));
+    EXPECT_FALSE(compiled("\\W").full_match(of("\u03b9")));
+}
+
+TEST(Regex_Tests, TheDottedAndDotlessIFoldToThemselvesAlone) {
+    // İ U+0130 maps to i and ı U+0131 to I by their simple mappings, but the
+    // simple case folding leaves each equal only to itself
+    for (const char* pattern : {"(?i)i", "(?i)I", "(?i)[i]", "(?i)[I]", "(?i)[a-z]", "(?i)[A-Z]"}) {
+        EXPECT_FALSE(compiled(pattern).full_match(of("\u0130"))) << pattern;
+        EXPECT_FALSE(compiled(pattern).full_match(of("\u0131"))) << pattern;
+    }
+    for (const char* pattern : {"(?i)i", "(?i)I", "(?i)[i]", "(?i)[I]"}) {
+        EXPECT_FALSE(compiled(pattern).contains(of("adm\u0131n"))) << pattern;
+    }
+    // the letters of the class around it match, the ı does not
+    EXPECT_FALSE(compiled("(?i)[a-z]+").full_match(of("adm\u0131n")));
+    EXPECT_FALSE(compiled("(?i)[A-Z]+").full_match(of("adm\u0131n")));
+    EXPECT_TRUE(compiled("(?i)[A-Z]+").full_match(of("admin")));
+    EXPECT_FALSE(compiled("(?i)admin").contains(of("adm\u0131n")));
+    EXPECT_FALSE(compiled("(?i)ADMIN").contains(of("\u0130DM\u0130N")));
+    // each still matches itself, under (?i) and in a class
+    EXPECT_TRUE(compiled("(?i)\u0130").full_match(of("\u0130")));
+    EXPECT_TRUE(compiled("(?i)[\u0131]").full_match(of("\u0131")));
+    EXPECT_FALSE(compiled("(?i)\u0130").full_match(of("i")));
+    EXPECT_FALSE(compiled("(?i)[\u0131]").full_match(of("I")));
+}
+
+// The table of the partners beyond the lower and the upper is read off the
+// case tables of core: every code point walked, the code points with the
+// same lower or the same upper gathered (and the four pairs of the folding
+// without a shared mapping), and what equal_fold makes equal compared with
+// what fold_partners says. A new Unicode that joins another
+// code point to a letter fails here until the table has it.
+TEST(Regex_Tests, FoldPartnersAreEveryCodePointEqualFoldJoins) {
+    std::unordered_map<char32_t, std::vector<char32_t>> by_lower, by_upper;
+    for (char32_t c = 0; c <= 0x10FFFF; ++c) {
+        if (c >= 0xD800 && c <= 0xDFFF) {
+            continue;
+        }
+        char32_t lower = unicode::to_lower(c), upper = unicode::to_upper(c);
+        if (lower != c || upper != c) {
+            by_lower[lower].push_back(c);
+            by_upper[upper].push_back(c);
+        }
+    }
+    size_t joined = 0;
+    for (char32_t c = 0; c <= 0x10FFFF; ++c) {
+        if (c >= 0xD800 && c <= 0xDFFF) {
+            continue;
+        }
+        std::set<char32_t> want;
+        char32_t lower = unicode::to_lower(c), upper = unicode::to_upper(c);
+        std::vector<char32_t> candidates{lower, upper};
+        candidates.reserve(16);
+        if (auto it = by_lower.find(lower); it != by_lower.end()) {
+            candidates.insert(candidates.end(), it->second.begin(), it->second.end());
+        }
+        if (auto it = by_upper.find(upper); it != by_upper.end()) {
+            candidates.insert(candidates.end(), it->second.begin(), it->second.end());
+        }
+        // and the four pairs of CaseFolding.txt that share neither a lower
+        // nor an upper case (U+03D1 and U+03F4, U+0390 and U+1FD3, U+03B0
+        // and U+1FE3, U+FB05 and U+FB06), which equal_fold joins since the
+        // owner's ruling of 2026-10-10
+        candidates.insert(candidates.end(), {0x03D1, 0x03F4, 0x0390, 0x1FD3, 0x03B0, 0x1FE3, 0xFB05, 0xFB06});
+        for (char32_t d : candidates) {
+            if (d != c && unicode::equal_fold(c, d)) {
+                want.insert(d);
+            }
+        }
+        char32_t partners[4] = {};
+        size_t n = txt::detail::fold_partners(c, partners);
+        std::set<char32_t> got(partners, partners + n);
+        ASSERT_EQ(got.size(), n) << "U+" << std::hex << uint32_t(c) << ": a partner twice";
+        ASSERT_EQ(got, want) << "U+" << std::hex << uint32_t(c);
+        joined += n ? 1 : 0;
+    }
+    EXPECT_GT(joined, 2800u);
+}
+
+// The names of UTS #18 RL1.2 beside the two-letter categories and the long
+// script names (txt-unicode 18)
+TEST(Regex_Tests, PropertyNamesLongAndShort) {
+    // a script's four-letter code, bare and as a value, and the other codes
+    EXPECT_TRUE(compiled("\\p{Latn}").full_match(of("a")));
+    EXPECT_TRUE(compiled("\\p{sc=Cyrl}").full_match(of("\u0431")));
+    EXPECT_TRUE(compiled("\\p{Script=Grek}").full_match(of("\u03b1")));
+    EXPECT_TRUE(compiled("\\p{Hira}").full_match(of("\u3042")));
+    EXPECT_TRUE(compiled("\\p{Zyyy}").full_match(of("1")));                   // Common
+    EXPECT_TRUE(compiled("\\p{Qaai}").full_match(of("\u0301")));             // Inherited's other code
+    EXPECT_TRUE(compiled("\\p{Zinh}").full_match(of("\u0301")));
+    EXPECT_TRUE(compiled("\\p{Qaac}").full_match(of("\u2c80")));             // Coptic's
+    EXPECT_TRUE(compiled("\\p{Gara}").full_match(of("\U00010D4A")));          // Garay, Unicode 16
+    EXPECT_FALSE(compiled("\\p{Latn}").full_match(of("\u0431")));
+    EXPECT_TRUE(compiled("\\P{Latn}").full_match(of("\u0431")));
+    // a category's long name, the groups' long names, the other aliases
+    EXPECT_TRUE(compiled("\\p{Uppercase_Letter}").full_match(of("A")));
+    EXPECT_TRUE(compiled("\\p{gc=Lowercase_Letter}").full_match(of("a")));
+    EXPECT_TRUE(compiled("\\p{Letter}").full_match(of("\u017c")));
+    EXPECT_TRUE(compiled("\\p{Cased_Letter}").full_match(of("\u01c5")));      // Lt
+    EXPECT_TRUE(compiled("\\p{LC}").full_match(of("a")));
+    EXPECT_FALSE(compiled("\\p{LC}").full_match(of("\u00aa")));               // Lo is not cased
+    EXPECT_TRUE(compiled("\\p{Mark}").full_match(of("\u0301")));
+    EXPECT_TRUE(compiled("\\p{Combining_Mark}").full_match(of("\u0301")));
+    EXPECT_TRUE(compiled("\\p{Number}").full_match(of("7")));
+    EXPECT_TRUE(compiled("\\p{punct}").full_match(of("!")));
+    EXPECT_TRUE(compiled("\\p{Punctuation}").full_match(of("!")));
+    EXPECT_TRUE(compiled("\\p{Symbol}").full_match(of("+")));
+    EXPECT_TRUE(compiled("\\p{Separator}").full_match(of(" ")));
+    EXPECT_TRUE(compiled("\\p{Other}").full_match(of("\x01")));
+    EXPECT_TRUE(compiled("\\p{cntrl}").full_match(of("\x01")));
+    EXPECT_TRUE(compiled("\\p{digit}").full_match(of("7")));
+    EXPECT_TRUE(compiled("\\p{Decimal_Number}").full_match(of("7")));
+    EXPECT_TRUE(compiled("\\p{decimal-number}").full_match(of("7")));          // loosely, as the others
+    // Any, ASCII and Assigned, and their negations
+    for (const char* text : {"a", "\u00e9", "\U0010FFFF", "\uE000", "\u0378"}) {
+        EXPECT_TRUE(compiled("\\p{Any}").full_match(of(text))) << text;
+        EXPECT_FALSE(compiled("\\P{Any}").full_match(of(text))) << text;
+    }
+    EXPECT_TRUE(compiled("\\p{ASCII}").full_match(of("\x7f")));
+    EXPECT_FALSE(compiled("\\p{ASCII}").full_match(of("\u0080")));
+    EXPECT_TRUE(compiled("\\P{ASCII}").full_match(of("\u00e9")));
+    EXPECT_FALSE(compiled("\\P{ASCII}").full_match(of("a")));
+    EXPECT_TRUE(compiled("[\\P{ASCII}a]+").full_match(of("a\u00e9a")));
+    EXPECT_TRUE(compiled("\\p{Assigned}").full_match(of("a")));
+    EXPECT_FALSE(compiled("\\p{Assigned}").full_match(of("\u0378")));         // unassigned
+    EXPECT_TRUE(compiled("\\P{Assigned}").full_match(of("\u0378")));
+    // the codes loosely as the long names (UAX #44 LM3), and L& for LC
+    EXPECT_TRUE(compiled("\\p{L_}").full_match(of("a")));
+    EXPECT_TRUE(compiled("\\p{l-u}").full_match(of("A")));
+    EXPECT_FALSE(compiled("\\p{l-u}").full_match(of("a")));
+    EXPECT_TRUE(compiled("\\p{gc=L u}").full_match(of("A")));
+    EXPECT_TRUE(compiled("\\p{L&}").full_match(of("\u01c5")));
+    EXPECT_FALSE(compiled("\\p{L&}").full_match(of("\u00aa")));
+    // and what is still no name
+    for (const char* bad : {"\\p{Nope}", "\\p{sc=Any}", "\\p{gc=Latn}", "\\p{Latnx}", "\\p{L_x}", "\\p{sc=Lu}"}) {
+        EXPECT_FALSE(txt::regex::compile(of(bad)).has_value()) << bad;
+    }
+}
+
+// A node that writes nothing and takes no turn — a{0}, (?:) — was walked once
+// a turn of every repetition around it, outside both of the compiler's
+// ceilings: 2.5·10⁹ walks for a pattern of 100 KB (txt-unicode 7)
+TEST(Regex_Tests, CompilingIsBoundedByTheNodesItVisits) {
+    std::string inner;
+    for (int i = 0; i < 25000; ++i) {
+        inner += "a{0}";
+    }
+    std::string pattern = "(?:(?:" + inner + "){315}){315}";
+    EXPECT_FALSE(txt::regex::compile(of(pattern)).has_value());
+    // against the same nodes turned twice by each repetition, not against
+    // the clock (RULES, tests under load): the walk stops at the
+    // nodes it may visit; 315^2 / 4 = 25 000 times the walks before
+    const string twice = of("(?:(?:" + inner + "){2}){2}"), many = of(pattern);
+    EXPECT_TIME_RATIO([&] { return txt::regex::compile(twice).has_value(); }, [&] { return txt::regex::compile(many).has_value(); },
+                      10.0, linearity::Options{.repeats = 3, .resolution = 1e-4});
+    auto error = txt::regex::compile(of(pattern)).error();
+    EXPECT_EQ(std::string(error.message().as_string_view()).find("more instructions than the engine allows") != std::string::npos, true);
+    // the same of empty groups
+    std::string groups;
+    for (int i = 0; i < 25000; ++i) {
+        groups += "(?:)";
+    }
+    EXPECT_FALSE(txt::regex::compile(of("(?:(?:" + groups + "){315}){315}")).has_value());
+    // and patterns of honest size still compile
+    EXPECT_TRUE(txt::regex::compile(of("(?:abc){1000}")).has_value());
+    EXPECT_TRUE(txt::regex::compile(of("(?:(?:)a{0}b){1000}")).has_value());   // {n} is at most 1000
+    EXPECT_TRUE(txt::regex::compile(of(inner)).has_value());      // 25 000 nodes, no repetition
+}
+
+// The skips of an unanchored search, sixteen bytes a step (src/core/detail/
+// text_simd.h): to the next byte a match may begin with (the start set's
+// nibble tables) and to the next occurrence of the run every match holds
+// (the block filter, then the skip table for the tail). The texts are a
+// filler with no match in it and two matches put in at every pair of
+// places around the blocks of 16 and 64 bytes; the expected spans are
+// where they were put
+TEST(Regex_Tests, TheSkipsFindMatchesAtEveryPlace) {
+    struct Case {
+        const char* pattern;
+        std::string filler;   // repeated; holds no match, and bytes of the start set where it can
+        const char* match;
+    };
+    const Case cases[] = {
+        {"[0-9]+", "ab, cd. ", "4711"},
+        {"[A-Za-z_][A-Za-z0-9_]*", " ,;(1)+ ", "name_2"},
+        {"(?:foo|bar)baz", "fo ba bazba foba ", "barbaz"},
+        {"hello world", "hello worl hell", "hello world"},
+        {"x[0-9]{3}", "x1 xx9 x12 ", "x123"},
+        {"\\p{Greek}+", "abc def ", "\u03b1\u03b2\u03b3"},
+        {"ab+c", "ab abb a bc ", "abbbc"},
+        {"[<&>]", "plain text ", "&"},
+        {"\\d\\d:\\d\\d", "1:2 12: 1 :34 ", "12:34"},
+    };
+    for (const Case& c : cases) {
+        auto re = compiled(c.pattern);
+        std::string base;
+        while (base.size() < 400) {
+            base += c.filler;
+        }
+        ASSERT_FALSE(re.contains(of(base))) << c.pattern;
+        const size_t len = std::strlen(c.match);
+        for (size_t a = 0; a < 140; a += (a < 70 ? 1 : 7)) {
+            for (size_t gap : {size_t(1), size_t(15), size_t(16), size_t(63), size_t(64), size_t(150)}) {
+                // a filler cut at a place that may hold half a match: the
+                // match put in after a separator no pattern takes
+                std::string t = base.substr(0, a) + "\x01" + c.match + "\x01" + base.substr(0, gap) + "\x01" + c.match + "\x01" + base.substr(0, 100);
+                string subject = of(t);
+                auto m = re.find(subject);
+                ASSERT_TRUE(m.has_value()) << c.pattern << " a " << a;
+                EXPECT_EQ(m->begin_at(), a + 1) << c.pattern << " a " << a;
+                EXPECT_EQ(m->end_at(), a + 1 + len) << c.pattern << " a " << a;
+                size_t second = a + 1 + len + 1 + gap + 1;
+                auto n = re.find(subject, m->end_at());
+                ASSERT_TRUE(n.has_value()) << c.pattern << " a " << a << " gap " << gap;
+                EXPECT_EQ(n->begin_at(), second) << c.pattern << " a " << a << " gap " << gap;
+                EXPECT_FALSE(re.find(subject, n->end_at()).has_value()) << c.pattern << " a " << a << " gap " << gap;
+            }
+        }
+    }
+}
+
+// A class is sealed (its ASCII bitmap built) a few words an item now
+// (txt::detail::item_ascii), where it asked slow_holds of each of the 128 code
+// points (fix-regex-class-memory). slow_holds is the definition the bitmap
+// stands for — what the class answers above ASCII, the Python oracle's
+// tests above check end to end — so every item kind, under both flags and
+// both negations, alone and in pairs, must give the bitmap slow_holds
+// gives
+TEST(Regex_Tests, SealedClassesAnswerAsTheItemsDo) {
+    using namespace txt::detail;
+    std::vector<ClassItem> kinds;
+    auto range = [](char32_t lo, char32_t hi) {
+        ClassItem it;
+        it.kind = ClassKind::range;
+        it.lo = lo;
+        it.hi = hi;
+        return it;
+    };
+    // ranges at the words' edges, the letters, the two code points above
+    // ASCII that fold into it (the long s, the Kelvin sign) and past them
+    const std::pair<char32_t, char32_t> ranges[] = {
+        {0, 0}, {0, 127}, {'a', 'z'}, {'A', 'Z'}, {'0', '9'}, {'K', 'K'}, {'k', 'k'}, {'s', 's'}, {'S', 'S'},
+        {'@', '['}, {'`', '{'}, {63, 64}, {64, 127}, {127, 127}, {120, 200}, {0x80, 0x10FFFF}, {0x17F, 0x17F},
+        {0x212A, 0x212A}, {0x100, 0x2200}, {'a', 0x17F}, {'z', 0x212A}, {'_', '_'}, {0x2126, 0x212B}, {0x130, 0x131},
+    };
+    for (auto [lo, hi] : ranges) {
+        kinds.push_back(range(lo, hi));
+    }
+    for (size_t i = 0; i < std::size(CategoryNames); ++i) {
+        ClassItem it;
+        it.kind = ClassKind::categories;
+        it.categories = uint32_t(1) << i;
+        kinds.push_back(it);
+    }
+    for (char group : {'L', 'M', 'N', 'P', 'S', 'Z', 'C'}) {
+        ClassItem it;
+        it.kind = ClassKind::categories;
+        it.categories = categories_of_group(group);
+        kinds.push_back(it);
+    }
+    for (size_t i = 0; i < std::size(ScriptNames); ++i) {
+        ClassItem it;
+        it.kind = ClassKind::script;
+        it.script = uint16_t(i);
+        kinds.push_back(it);
+    }
+    for (ClassKind k : {ClassKind::word, ClassKind::space}) {
+        ClassItem it;
+        it.kind = k;
+        kinds.push_back(it);
+    }
+    auto check = [](const std::vector<ClassItem>& items, bool fold, bool negated) {
+        CharClass c;
+        c.items = items;
+        c.fold = fold;
+        c.negated = negated;
+        c.seal();
+        for (char32_t ch = 0; ch < 128; ++ch) {
+            if (c.holds(ch) != c.slow_holds(ch)) {
+                ADD_FAILURE() << "item " << int(items[0].kind) << " lo " << uint32_t(items[0].lo) << " hi " << uint32_t(items[0].hi)
+                              << " categories " << items[0].categories << " script " << items[0].script << " negate "
+                              << items[0].negate << " of " << items.size() << " fold " << fold << " negated " << negated
+                              << ": code point " << uint32_t(ch);
+                return false;
+            }
+        }
+        return true;
+    };
+    size_t checked = 0;
+    for (const ClassItem& base : kinds) {
+        for (bool negate : {false, true}) {
+            ClassItem it = base;
+            it.negate = negate;
+            for (bool fold : {false, true}) {
+                for (bool negated : {false, true}) {
+                    ASSERT_TRUE(check({it}, fold, negated));
+                    ++checked;
+                }
+            }
+        }
+    }
+    std::mt19937 rng(20261018);
+    for (int i = 0; i < 4000; ++i) {
+        ClassItem a = kinds[rng() % kinds.size()], b = kinds[rng() % kinds.size()];
+        a.negate = rng() & 1;
+        b.negate = rng() & 1;
+        ASSERT_TRUE(check({a, b}, rng() & 1, rng() & 1));
+        ++checked;
+    }
+    EXPECT_GT(checked, 4000u + 8 * (std::size(CategoryNames) + std::size(ScriptNames)));
+}
+
+// A class is kept once for its text under its fold (fix-regex-class-memory):
+// every occurrence was a class of its own, 48 bytes and its items' block,
+// sealed again, and the tree's classes copied into the program, so a '.' of
+// I-Regexp ([^\n\r]) cost about 500 bytes where its instruction is 16. Two
+// texts of one class are two classes, and a fold makes another; the
+// table past the first eight (ClassScan) gives back the right one
+TEST(Regex_Tests, AClassIsKeptOncePerText) {
+    using namespace txt::detail;
+    auto classes_of = [](const std::string& pattern) {
+        RegexTree tree;
+        EXPECT_FALSE(bool(RegexParser(pattern).parse(tree))) << pattern;
+        std::vector<uint32_t> used;
+        for (const Node& n : tree.nodes) {
+            if (n.kind == NodeKind::klass) {
+                used.push_back(n.index);
+            }
+        }
+        Program prog;
+        const size_t kept = tree.classes.size();
+        EXPECT_FALSE(bool(RegexCompiler(tree, prog).compile())) << pattern;
+        EXPECT_EQ(prog.classes.size(), kept) << pattern;
+        return std::pair<size_t, std::vector<uint32_t>>{kept, used};
+    };
+    // [^\n\r] twice, \d twice, [a] twice, [ab] and [ba], and under (?i) [a]
+    // and \d again: 7 classes for 10 occurrences, in the order they come
+    auto [kept, used] = classes_of("[^\\n\\r][^\\n\\r]\\d\\d[a][a][ab][ba](?i)[a]\\d");
+    EXPECT_EQ(kept, 7u);
+    EXPECT_EQ(used, (std::vector<uint32_t>{0, 0, 1, 1, 2, 2, 3, 4, 5, 6}));
+    // 20 000 of one class: one kept, its items dropped (ASCII alone, the
+    // bitmap answers above it)
+    {
+        std::string dots;
+        for (int i = 0; i < 20000 - 3; ++i) {
+            dots += "[^\\n\\r]";
+        }
+        RegexTree tree;
+        ASSERT_FALSE(bool(RegexParser(dots).parse(tree)));
+        ASSERT_EQ(tree.classes.size(), 1u);
+        EXPECT_TRUE(tree.classes[0].items.empty());
+        Program prog;
+        ASSERT_FALSE(bool(RegexCompiler(tree, prog).compile()));
+        EXPECT_EQ(prog.insts.size(), 20000u);
+        EXPECT_EQ(prog.class_bytes, sizeof(CharClass));
+        EXPECT_EQ(prog.units(), 20000u + sizeof(CharClass) / 16);
+        // a class above ASCII keeps its items, exactly: 16 bytes each
+        RegexTree wide;
+        ASSERT_FALSE(bool(RegexParser("[a\\x{100}-\\x{1FF}\\p{Greek}][a\\x{100}-\\x{1FF}\\p{Greek}]").parse(wide)));
+        ASSERT_EQ(wide.classes.size(), 1u);
+        EXPECT_EQ(wide.classes[0].items.size(), 3u);
+        EXPECT_EQ(wide.classes[0].items.capacity(), 3u);
+        EXPECT_EQ(wide.classes[0].bytes(), sizeof(CharClass) + 3 * sizeof(ClassItem));
+    }
+    // past the scan, by the table: 26 letters and 10 digits as classes, then
+    // each again under (?i), then all of them in the other order; each
+    // occurrence's index is its first one's
+    std::string pattern, text, folded;
+    std::vector<uint32_t> expected;
+    for (char c = 'a'; c <= 'z'; ++c) {
+        pattern += std::string("[") + c + "]";
+        text += c;
+        expected.push_back(uint32_t(c - 'a'));
+    }
+    for (char c = '0'; c <= '9'; ++c) {
+        pattern += std::string("[") + c + "]";
+        text += c;
+        expected.push_back(uint32_t(26 + c - '0'));
+    }
+    std::string tail = "(?i:";
+    for (char c = 'a'; c <= 'z'; ++c) {
+        tail += std::string("[") + c + "]";
+        folded += char(c - 32);
+        expected.push_back(uint32_t(36 + c - 'a'));
+    }
+    tail += ")";
+    std::string back;
+    for (size_t k = 36; k-- > 0;) {
+        back += k < 26 ? std::string("[") + char('a' + k) + "]" : std::string("[") + char('0' + k - 26) + "]";
+        expected.push_back(uint32_t(k));
+    }
+    auto [many, order] = classes_of(pattern + tail + back);
+    EXPECT_EQ(many, 62u);
+    EXPECT_EQ(order, expected);
+    std::string reversed(text.rbegin(), text.rend());
+    auto re = compiled(pattern + tail + back);
+    EXPECT_TRUE(re.full_match(of(text + folded + reversed)));
+    EXPECT_FALSE(re.full_match(of(text + folded + text)));
+    EXPECT_TRUE(re.full_match(of(text + text.substr(0, 26) + reversed)));   // (?i:[a]) takes 'a' too
+    // and where the program is compiled: a literal past the scan, its
+    // classes hashed without the process's key
+    const txt::regex literal("[a][b][c][d][e][f][g][h][i][j][k][a][k](?i:[a])");
+    EXPECT_TRUE(literal.full_match(of("abcdefghijkakA")));
+    EXPECT_FALSE(literal.full_match(of("abcdefghijkaka!")));
+}
+
+// What a pattern of classes holds while it compiles and after (fix-regex-
+// class-memory): a class occurrence is one node (32 bytes), one child index
+// (4), one instruction (16) and the bytes of its text; the class itself
+// once. Measured unmanaged (the program's vectors; the regex's state and
+// its copy of the pattern are managed). Before, an occurrence of [^\n\r]
+// held about 600 bytes at the peak: seven nodes reserved for its seven
+// bytes (224), a class of 48 and a block of 48 for its two items, both
+// growing by doubling in the tree and then copied whole into the program.
+//
+// The bound, per occurrence at the peak: the tree's node and child (36)
+// beside the program's room (16 x 3 = 48 at its last doubling before
+// fix-jsonpath-repeat; its exact 16 since, the length counted off the tree)
+// and a byte of the first-bytes walk: 85, so 96. Allocated: the node (32),
+// the concatenation's list of parts by doubling and its child index (12 +
+// 4), the instructions (16 x 2 + 16 x 2 = 64 with the doublings and the
+// shrink's copy before fix-jsonpath-repeat; 16 since), the walk's byte: 113,
+// so 128. Measured 59.4 held and 74.8 allocated an occurrence for each of
+// the six shapes below (69.6 and 103.4 with the doublings); before
+// fix-regex-class-memory, 264.7 (\d) to 568.6 ([a-z0-9_]) held and 347.6 to
+// 731.6 allocated
+TEST(Regex_Tests, AClassOccurrenceCostsItsInstruction) {
+    if (!memory_meter::unmanaged_counted()) {
+        GTEST_SKIP() << "operator new is not counted in this build";
+    }
+    for (const char* klass : {"[^\\n\\r]", "[a]", "[^\\n]", "\\d", "[a-z0-9_]", "\\p{Greek}"}) {
+        SCOPED_TRACE(klass);
+        auto gen = [klass](size_t n) {
+            std::string p;
+            for (size_t i = 0; i < n; ++i) {
+                p += klass;
+            }
+            return of(p);
+        };
+        EXPECT_MEMORY_LINEAR(gen, [](const string& p) { return txt::regex::compile(p).has_value(); },
+                             memory_linearity::Options{.n = 1000, .peak_per_unit = 96, .allocated_per_unit = 128,
+                                                       .which = memory_linearity::memory::unmanaged});
+    }
+    // distinct classes, each a code point above ASCII ([ā], [ă], ...: 4
+    // bytes a class): each is kept, 48 bytes and its one item (16) in a
+    // block of 16, its text's place (12) and up to four slots of the table
+    // (16), with the vectors of the classes and of their places doubling (3
+    // x (48 + 12) at the copy), the table placed again into twice the slots
+    // (old and new, 24 more), the class moved into the program and shrunk
+    // there (48 more at the copy), and the occurrence's node, child and
+    // instruction as above: 16 + 180 + 24 + 48 + 85 = 353 a class, 89 a
+    // pattern byte; so 96 a byte. Allocated about the same again: 128.
+    // Measured 43.9 held and 83.1 allocated a byte (92.2 allocated with the
+    // instructions' doublings, before fix-jsonpath-repeat)
+    auto distinct = [](size_t n) {
+        std::string p;
+        for (size_t i = 0; i < n; ++i) {
+            char32_t c = char32_t(0x100 + i);
+            p += "[";
+            p += char(0xC0 | (c >> 6));
+            p += char(0x80 | (c & 0x3F));
+            p += "]";
+        }
+        return of(p);
+    };
+    EXPECT_MEMORY_LINEAR([&](size_t n) { return distinct(n / 4); }, [](const string& p) { return txt::regex::compile(p).has_value(); },
+                         memory_linearity::Options{.n = 1600, .peak_per_unit = 96, .allocated_per_unit = 128,
+                                                   .which = memory_linearity::memory::unmanaged});
+}
+
+// The time a class occurrence takes to compile (fix-regex-class-memory):
+// about what a literal's does, by the work counted in one run, where it
+// sealed a class for every occurrence (128 questions of each item, 750 ns a
+// [^\n\r], 18 times a literal); and linear in the number of them. Measured:
+// 2.46 a [^\n\r] against an x (38.4 before), 0.37 a byte of (?i)[a-z]
+// against a byte of (?i)abcde (11.0 before)
+TEST(Regex_Tests, AClassOccurrenceCompilesAsFastAsALiteral) {
+    auto repeated = [](const char* piece, size_t n) {
+        std::string p;
+        for (size_t i = 0; i < n; ++i) {
+            p += piece;
+        }
+        return of(p);
+    };
+    const string literals = repeated("x", 19000), dots = repeated("[^\\n\\r]", 19000);
+    EXPECT_TIME_RATIO([&] { return txt::regex::compile(literals).has_value(); }, [&] { return txt::regex::compile(dots).has_value(); }, 4.0,
+                      linearity::Options{.repeats = 3});
+    // under (?i), a byte of a class against a byte of literals: the fold's
+    // partners were asked of all 128 code points for every [a-z]
+    const string folded_literals = of("(?i)" + std::string(repeated("abcde", 3000).as_string_view())),
+                 folded = of("(?i)" + std::string(repeated("[a-z]", 3000).as_string_view()));
+    EXPECT_TIME_RATIO([&] { return txt::regex::compile(folded_literals).has_value(); },
+                      [&] { return txt::regex::compile(folded).has_value(); }, 4.0, linearity::Options{.repeats = 3});
+    EXPECT_LINEAR([&](size_t n) { return repeated("[^\\n\\r]", n); }, [](const string& p) { return txt::regex::compile(p).has_value(); },
+                  linearity::Options{.n = 2000, .max_ratio = 6, .max_n = 20000, .repeats = 3});
+}
+
+// A program's length is counted off the pattern's tree before any of it is
+// written (fix-jsonpath-repeat, txt::detail::program_length): what the
+// compiler writes, for every shape it writes. Derived by hand from the
+// compiler's rules: an atom 1; a capture 2 saves more; an alternation of k
+// branches a split and a jump for each but the last; {n,m} n bodies and
+// m - n guarded by a split each; {n,} n bodies and a split; * a split, the
+// body and a jump; and the program's two saves and its match.
+TEST(Regex_Tests, AProgramsLengthIsCountedOffItsTree) {
+    auto counted = [](const char* p) {
+        txt::detail::RegexTree tree;
+        EXPECT_FALSE(bool(txt::detail::RegexParser(p).parse(tree))) << p;
+        return txt::detail::program_length(tree);
+    };
+    // by hand
+    EXPECT_EQ(counted(""), 3u);
+    EXPECT_EQ(counted("abc"), 6u);
+    EXPECT_EQ(counted("a|b|c"), 3u + 3 + 2 * 2);
+    EXPECT_EQ(counted("(a)"), 3u + 3);
+    EXPECT_EQ(counted("a{2,5}"), 3u + 2 + 3 * 2);
+    EXPECT_EQ(counted("a{2,}"), 3u + 2 + 1);
+    EXPECT_EQ(counted("a*"), 3u + 3);
+    EXPECT_EQ(counted("a{0}"), 3u);
+    EXPECT_EQ(counted("(?:x{100}){150}"), 15003u);
+    EXPECT_EQ(counted("(x{100}){150}"), 15303u);
+    // past the ceiling counted all the same, never written: a million
+    // instructions, and nesting past 2^32 held there
+    EXPECT_EQ(counted("(?:x{1000}){1000}"), 1000003u);
+    EXPECT_EQ(counted("(?:(?:(?:(?:x{1000}){1000}){1000}){1000}){1000}"), size_t(0xFFFFFFFFu));
+    // and as the compiler writes it, every shape
+    for (const char* p : {"", "a", "abc", "a|b|c", "(a)", "(?:a)", "a*", "a+", "a?", "a*?", "a+?", "a??", "a{3}", "a{2,5}",
+                          "a{2,}", "a{0,}", "a{0}", "a{0,0}", "(ab){3}", "(?:a|bc){2,4}", "(?:(?:){46}){46}", "^a$", "\\bx\\B",
+                          "[a-z]{3}", ".{2}", "(?<n>x)(y)", "(?i)ab", "(?i:a)b", "(?:x{100}){150}", "(x{100}){150}",
+                          "((a|b)*c){2,3}?", "(?:a{0,3}){0,2}", "\\p{Greek}+", "(?m)^a$", "a||b", "(|a)+", "(?:)*", "\\d{2,}?",
+                          "(?:a|(?:b|c){2}|d*)+e{1,3}", "(?:(?:a)|b){5,}", "\\A(?:x|y)\\z", "(?:a{1000}){19}a{997}"}) {
+        auto re = txt::regex::compile(of(p));
+        ASSERT_TRUE(re) << p;
+        EXPECT_EQ(counted(p), re->program_size()) << p;
+    }
+}
+
+// What a counted repetition holds while it compiles (fix-jsonpath-repeat):
+// its program's exact room, the length counted off the tree first. Unmanaged
+// (the instructions' vector; the regex's state is managed), a unit 100
+// instructions ((?:x{100}){k}): 1 600 bytes of instructions and a byte each
+// of the first-bytes walk, 1 700, so 1 800 held and allocated. Before, the
+// room grew by doubling up to the ceiling and was shrunk by a copy: the room
+// and the copy at once at the end, (16 384 + 16 003) x 16 bytes for 16 003
+// instructions. Measured 1 740.8 held and 1 740.8 allocated a unit (the
+// allocator's size classes round the program's block up); before, 3 276.8
+// held and 5 017.6 allocated
+TEST(Regex_Tests, ACountedRepetitionTakesItsExactRoom) {
+    if (!memory_meter::unmanaged_counted()) {
+        GTEST_SKIP() << "operator new is not counted in this build";
+    }
+    auto gen = [](size_t k) { return of("(?:x{100}){" + std::to_string(k) + "}"); };
+    EXPECT_MEMORY_LINEAR(gen, [](const string& p) { return txt::regex::compile(p).has_value(); },
+                         memory_linearity::Options{.n = 40, .peak_per_unit = 1800, .allocated_per_unit = 1800,
+                                                   .which = memory_linearity::memory::unmanaged});
+}
+
+// A pattern past a ceiling is refused before any of its program is written
+// (fix-jsonpath-repeat): the engine's own, 20 000 instructions, and a
+// caller's (RegexAccess, a JSONPath query's budget), whose units — the
+// instructions and the classes' bytes, 16 to one — are counted all the same.
+// Before, the program's room grew to the ceiling first: 20 064 instructions,
+// 321 KB, and 512 KB at the last doubling, for a pattern then refused.
+// Measured 800, 800 and 672 bytes at the peak for the three refusals below
+// (the first, before: 590 608)
+TEST(Regex_Tests, APatternPastACeilingIsRefusedBeforeItIsWritten) {
+    using txt::detail::RegexAccess;
+    using txt::detail::RegexCost;
+    // the edges: the engine's ceiling (TheEdges: 20 000 compiles, 20 001
+    // does not), and a caller's at the units exactly and one under them
+    RegexCost cost;
+    auto at = RegexAccess::compile(of("(?:x{100}){150}"), 15003, ~size_t(0), cost);
+    ASSERT_TRUE(at);
+    EXPECT_EQ(cost.units, 15003u);
+    EXPECT_EQ(RegexAccess::units(*at), cost.units);
+    auto under = RegexAccess::compile(of("(?:x{100}){150}"), 15002, ~size_t(0), cost);
+    ASSERT_FALSE(under);
+    EXPECT_EQ(under.error().fault, txt::detail::RegexFault::too_large);
+    EXPECT_TRUE(cost.over);
+    EXPECT_EQ(cost.units, 15003u);
+    // a class by its bytes: [^\n\r] is 48 bytes (ASCII alone, no items), 3
+    // units, beside its instruction: 1 + 3 + 3
+    auto klass = RegexAccess::compile(of("[^\\n\\r]"), 7, ~size_t(0), cost);
+    ASSERT_TRUE(klass);
+    EXPECT_EQ(cost.units, 7u);
+    EXPECT_EQ(RegexAccess::units(*klass), 7u);
+    EXPECT_FALSE(RegexAccess::compile(of("[^\\n\\r]"), 6, ~size_t(0), cost));
+    EXPECT_TRUE(cost.over);
+    // past the engine's own ceiling: refused wherever, not the caller's
+    EXPECT_FALSE(RegexAccess::compile(of("(?:a{1000}){19}a{998}"), ~size_t(0), ~size_t(0), cost));
+    EXPECT_FALSE(cost.over);
+    EXPECT_EQ(cost.units, 20001u);
+    if (!memory_meter::unmanaged_counted()) {
+        GTEST_SKIP() << "operator new is not counted in this build";
+    }
+    // the memory of a refusal: the tree of a few nodes, never the program
+    auto peak = [](auto&& compile) {
+        size_t least = ~size_t(0);
+        for (int i = 0; i < 3; ++i) {   // the least of three: what a first call makes once is not the refusal's
+            memory_meter m;
+            const bool compiled = compile();
+            m.stop();
+            EXPECT_FALSE(compiled);
+            least = std::min(least, m.unmanaged().peak_bytes);
+        }
+        return least;
+    };
+    const string million = of("(?:x{1000}){1000}"), heavy = of("(?:x{100}){150}");
+    EXPECT_LT(peak([&] { return txt::regex::compile(million).has_value(); }), 4096u);
+    EXPECT_LT(peak([&] { return RegexAccess::compile(million, ~size_t(0), ~size_t(0), cost).has_value(); }), 4096u);
+    EXPECT_LT(peak([&] { return RegexAccess::compile(heavy, 15002, ~size_t(0), cost).has_value(); }), 4096u);
+}
+
+// The run of bytes every match contains, whose scan a budget of runs charges
+// (RegexAccess::required_size, DESIGN 955 round 6): the longest stretch of
+// literals the pattern spells out, an exact small repetition spelled out
+// (ab){2} as "abab", 0 where an alternation, a class or nothing stands
+TEST(Regex_Tests, ARegexsRequiredRunIsItsLongestRunOfLiterals) {
+    auto size = [](const char* p) { return txt::detail::RegexAccess::required_size(txt::regex::compile(sgcl::string(p)).value()); };
+    EXPECT_EQ(size(""), 0u);
+    EXPECT_EQ(size("a"), 1u);
+    EXPECT_EQ(size("abc"), 3u);
+    EXPECT_EQ(size("a|b"), 0u);
+    EXPECT_EQ(size("[a-z]+"), 0u);
+    EXPECT_EQ(size("x[0-9]"), 1u);
+    EXPECT_EQ(size("(ab){2}c"), 5u);
+    EXPECT_EQ(size("ab[0-9]cdef"), 4u);
+    EXPECT_EQ(size("^https://"), 8u);
+    EXPECT_EQ(size("é"), 2u);   // bytes, not code points
+}
+
+// The counted search (RegexAccess::contains, DESIGN 955 fix round 5): the
+// steps of a run are the instructions the machine stands on (each stamped
+// once a list), the threads it steps at each position, and above ASCII a
+// class's items asked. Counted by hand on the programs the compiler writes
+// (save 0, the pattern's instructions, save 1, match; an alternation a
+// split before each branch but the last and a jump after it):
+// - abc over "xabc": the run "abc" moves the start to 1; there save 0 and
+//   'a' (2), a thread stepped (1) and 'b' added (1); at 2 the start again
+//   (2), two threads (2) and 'c' (1); at 3 the start (2), two threads (2),
+//   save 1 and match (2); at 4 the start (2) and two threads (2), the first
+//   the match: 19
+// - ^ab over "ab": save 0, the check and 'a' (3), a thread (1), 'b' (1); at
+//   1 (anchored, no new start) a thread (1), save 1 and match (2); at 2 the
+//   match's thread (1): 9
+// - ^ab over "xab", failed: save 0, the check and 'a' (3), a thread that
+//   reads 'x' and dies (1); nothing alive and no start past 0: 4
+// - a|b over "b": save 0, the split, 'a' and 'b' (4), two threads (2), save
+//   1 and match (2); at 1 the start (4) and three threads (3): 15
+// - [α-ω] over "β": save 0 and the class (2), a thread (1) and the class's
+//   one item asked above ASCII (1), save 1 and match (2); at 2 the start (2)
+//   and two threads (2): 10
+// - abc over "xyz": the run "abc" is not in it, no step
+// The answer is the uncounted one's on every case of the oracles, its steps
+// at most three times work() a position (each position builds at most two
+// lists of the program's instructions and steps one, Program::listed)
+TEST(Regex_Tests, ACountedSearchCountsTheStepsItTakes) {
+    using txt::detail::RegexAccess;
+    const uint64_t all = ~uint64_t(0);
+    struct Counted {
+        const char* pattern;
+        const char* text;
+        uint64_t steps;
+        bool matched;
+    };
+    const Counted hand[] = {
+        {"abc", "xabc", 19, true},       {"^ab", "ab", 9, true}, {"^ab", "xab", 4, false},
+        {"a|b", "b", 15, true},          {"[α-ω]", "β", 10, true}, {"abc", "xyz", 0, false},
+    };
+    for (const auto& c : hand) {
+        const auto re = txt::regex::compile(of(c.pattern)).value();
+        const auto run = RegexAccess::contains(re, c.text, all);
+        EXPECT_EQ(run.steps, c.steps) << c.pattern << " over " << c.text;
+        EXPECT_EQ(run.matched, c.matched) << c.pattern;
+        EXPECT_EQ(run.matched, re.contains(c.text)) << c.pattern;
+        EXPECT_FALSE(run.cut);
+    }
+    // the cap, checked a position before its threads are stepped: abc over
+    // "xabc" has 17 steps before the last position's two threads, so a cap
+    // of 18 stops it there (19 taken, no answer), 19 lets it end, 0 stops
+    // it at its first position (3)
+    const auto abc = txt::regex::compile(of("abc")).value();
+    const auto at18 = RegexAccess::contains(abc, "xabc", 18);
+    EXPECT_TRUE(at18.cut);
+    EXPECT_FALSE(at18.matched);
+    EXPECT_EQ(at18.steps, 19u);
+    const auto at19 = RegexAccess::contains(abc, "xabc", 19);
+    EXPECT_FALSE(at19.cut);
+    EXPECT_TRUE(at19.matched);
+    const auto at0 = RegexAccess::contains(abc, "xabc", 0);
+    EXPECT_TRUE(at0.cut);
+    EXPECT_EQ(at0.steps, 3u);
+    // a run grows with its text, the same steps a position once its threads
+    // are all alive: ([a-c]{5}){5}[d-z] over n, 2n and 4n a's (printed
+    // 62 288, 125 288 and 251 288: 63 a position)
+    const auto fan = txt::regex::compile(of("([a-c]{5}){5}[d-z]")).value();
+    const std::string n(1000, 'a'), n2(2000, 'a'), n4(4000, 'a');
+    const uint64_t s1 = RegexAccess::contains(fan, n, all).steps, s2 = RegexAccess::contains(fan, n2, all).steps,
+                   s4 = RegexAccess::contains(fan, n4, all).steps;
+    std::printf("[ the fan ] %llu %llu %llu\n", (unsigned long long)s1, (unsigned long long)s2, (unsigned long long)s4);
+    EXPECT_EQ(s4 - s1, 3 * (s2 - s1));
+    EXPECT_GT(s1, 50u * 1000);
+    // the uncounted answer on every case of the oracles
+    size_t cases = 0;
+    auto against = [&](const auto& set) {
+        for (const auto& c : set) {
+            const auto re = txt::regex::compile(with_flags(c.flags, c.pattern));
+            ASSERT_TRUE(re.has_value()) << c.pattern;
+            const std::string_view text(c.text);
+            const auto run = RegexAccess::contains(*re, text, all);
+            EXPECT_EQ(run.matched, re->contains(text)) << c.pattern << " over " << c.text;
+            EXPECT_FALSE(run.cut);
+            EXPECT_LE(run.steps, 3 * (text.size() + 1) * RegexAccess::work(*re)) << c.pattern << " over " << c.text;
+            ++cases;
+        }
+    };
+    against(ucd::RegexFindCases);
+    against(ucd::RegexAllCases);
+    EXPECT_EQ(cases, std::size(ucd::RegexFindCases) + std::size(ucd::RegexAllCases));
 }

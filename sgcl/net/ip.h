@@ -5,22 +5,29 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/array.h"
-#include "../core/detail/bytes.h"
-#include "../core/aliases.h"
-#include "../core/string.h"
-#include "../txt/format.h"
-#include "error.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
 
+#include <sgcl/core/array.h>
+#include <sgcl/core/detail/bytes.h>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/core/string.h>
+#include <sgcl/io/error.h>
+#include <sgcl/txt/format.h>
+#include <sgcl/net/error.h>
+
+#include <algorithm>
 #include <array>
-#include <compare>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <functional>
-#include <stdexcept>
+#include <string>
 #include <string_view>
 
-namespace sgcl::net {
+namespace sgcl::inline v1::net {
     namespace detail { using namespace sgcl::detail; }
     class ip_network;
     class endpoint;
@@ -30,8 +37,8 @@ namespace sgcl::net {
 
         // The readings of parse without the error: for the library's own
         // tries, where a text that is not an address is no failure
-        optional<ip_network> parse_network(const string& text) noexcept;
-        optional<endpoint> parse_endpoint(const string& text) noexcept;
+        SGCL_API optional<ip_network> parse_network(std::string_view text) noexcept;
+        SGCL_API optional<endpoint> parse_endpoint(std::string_view text) noexcept;
     }
 
     // An IP address as a value: sixteen bytes of address, the kind (none,
@@ -65,35 +72,30 @@ namespace sgcl::net {
         // "10.0.0.1", "2001:db8::1", "fe80::1%en0", "::ffff:1.2.3.4";
         // net::errc::invalid_address for anything else (no surrounding
         // spaces, no brackets)
-        static expected<ip_address, io::error> parse(const string& text) noexcept;
+        static expected<ip_address, io::error> parse(string_view text) noexcept;
 
         // The address a literal in the program spells: what parse gives,
         // or bad_expected_access<io::error> with parse's message. Input
         // is parsed; a text the program itself wrote is constructed
         // (DESIGN 234).
-        SGCL_INLINE_HOT explicit ip_address(const string& text)
+        SGCL_INLINE_HOT explicit ip_address(string_view text)
         : ip_address(parse(text).value()) {
         }
 
-        static ip_address v4(uint8_t a, uint8_t b, uint8_t c, uint8_t d) noexcept {
-            ip_address r;
-            r._kind = Kind4;
-            r._bytes[10] = r._bytes[11] = 0xff;
-            r._bytes[12] = a;
-            r._bytes[13] = b;
-            r._bytes[14] = c;
-            r._bytes[15] = d;
-            return r;
+        // A char array is read up to its first NUL or its end, never past
+        // (RULES 4, DESIGN 980): the better match for an array, which never
+        // decays into the view's strlen
+        template<size_t N>
+        SGCL_INLINE_HOT explicit ip_address(const char (&text)[N])
+        : ip_address(sgcl::detail::array_text<char, std::char_traits<char>>(text)) {
         }
 
-        static ip_address v6(const array<uint8_t, 16>& bytes) noexcept {
-            ip_address r;
-            r._kind = Kind6;
-            for (size_t i = 0; i < 16; ++i) {
-                r._bytes[i] = bytes[i];
-            }
-            return r;
-        }
+        // A null pointer is no text (a string_view would take it, C++20)
+        ip_address(std::nullptr_t) = delete;
+
+        SGCL_API static ip_address v4(uint8_t a, uint8_t b, uint8_t c, uint8_t d) noexcept;
+
+        SGCL_API static ip_address v6(const array<uint8_t, 16>& bytes) noexcept;
 
         SGCL_INLINE_HOT static ip_address loopback_v4() noexcept {
             return v4(127, 0, 0, 1);
@@ -197,7 +199,9 @@ namespace sgcl::net {
         // The sixteen bytes in network order; an IPv4 address as the
         // IPv4-mapped one, ::ffff:a.b.c.d (the form a dual-stack socket
         // sees), its four bytes the last four
-        array<uint8_t, 16> bytes() const noexcept {
+        // (inline: per lookup of ip_set/prefix_map, net_more.ip_set_contains
+        // +4..15 % as a library call; regress-modules 2)
+        SGCL_INLINE_HOT array<uint8_t, 16> bytes() const noexcept {
             array<uint8_t, 16> out = {};
             for (size_t i = 0; i < 16; ++i) {
                 out[i] = _bytes[i];
@@ -217,52 +221,17 @@ namespace sgcl::net {
         // The address with the zone given ("" removes it); an IPv4 address
         // has no zone and is returned unchanged. A zone longer than fifteen
         // bytes, or with a NUL in it, is invalid_argument
-        ip_address with_zone(const string& zone) const {
-            if (!is_v6()) {
-                return *this;
-            }
-            if (zone.size() > ZoneCapacity || std::string_view(zone.data(), zone.size()).find('\0') != std::string_view::npos) {
-                throw invalid_argument("sgcl::net::ip_address::with_zone: a zone is at most 15 bytes, without NUL");
-            }
-            ip_address r = *this;
-            r._zone.fill(0);
-            std::memcpy(r._zone.data(), zone.data(), zone.size());
-            return r;
-        }
+        SGCL_API ip_address with_zone(string_view zone) const;
 
         // The address one above (below), the zone kept; the empty address
         // past the last one (below the first) of the kind
-        ip_address next() const noexcept {
-            if (!is_valid()) {
-                return ip_address();
-            }
-            ip_address r = *this;
-            size_t first = is_v4() ? 12 : 0;
-            for (size_t i = 16; i-- > first;) {
-                if (++r._bytes[i] != 0) {
-                    return r;
-                }
-            }
-            return ip_address();
-        }
+        SGCL_API ip_address next() const noexcept;
 
-        ip_address prev() const noexcept {
-            if (!is_valid()) {
-                return ip_address();
-            }
-            ip_address r = *this;
-            size_t first = is_v4() ? 12 : 0;
-            for (size_t i = 16; i-- > first;) {
-                if (r._bytes[i]-- != 0) {
-                    return r;
-                }
-            }
-            return ip_address();
-        }
+        SGCL_API ip_address prev() const noexcept;
 
         // RFC 5952 for IPv6, dotted decimal for IPv4, "invalid IP" for the
         // empty address (Go's text)
-        string to_string() const noexcept;
+        SGCL_API string to_string() const noexcept;
 
         auto operator<=>(const ip_address&) const noexcept = default;
         bool operator==(const ip_address&) const noexcept = default;
@@ -295,14 +264,7 @@ namespace sgcl::net {
         }
 
         // Whether the sixteen bytes are all `fill` but the last, which is `last`
-        bool _is_v6_value(uint8_t fill, uint8_t last) const noexcept {
-            for (size_t i = 0; i < 15; ++i) {
-                if (_bytes[i] != fill) {
-                    return false;
-                }
-            }
-            return _bytes[15] == last;
-        }
+        SGCL_API bool _is_v6_value(uint8_t fill, uint8_t last) const noexcept;
 
         SGCL_INLINE_HOT uint32_t _v4_word() const noexcept {
             return (uint32_t(_bytes[12]) << 24) | (uint32_t(_bytes[13]) << 16) | (uint32_t(_bytes[14]) << 8) | _bytes[15];
@@ -333,33 +295,7 @@ namespace sgcl::net {
         // The parsers over a view, for the module's own use (an endpoint, a
         // network, a "host:port" to dial): an address or nothing
         struct IpText {
-            static bool parse_v4(std::string_view s, uint8_t* out) noexcept {
-                size_t i = 0;
-                for (int field = 0; field < 4; ++field) {
-                    if (field > 0) {
-                        if (i >= s.size() || s[i] != '.') {
-                            return false;
-                        }
-                        ++i;
-                    }
-                    if (i >= s.size() || s[i] < '0' || s[i] > '9') {
-                        return false;
-                    }
-                    if (s[i] == '0' && i + 1 < s.size() && s[i + 1] >= '0' && s[i + 1] <= '9') {
-                        return false;   // a leading zero: octal to the C library, refused
-                    }
-                    unsigned v = 0;
-                    while (i < s.size() && s[i] >= '0' && s[i] <= '9') {
-                        v = v * 10 + unsigned(s[i] - '0');
-                        if (v > 255) {
-                            return false;
-                        }
-                        ++i;
-                    }
-                    out[field] = uint8_t(v);
-                }
-                return i == s.size();
-            }
+            SGCL_API static bool parse_v4(std::string_view s, uint8_t* out) noexcept;
 
             SGCL_INLINE_HOT static int hex_value(char c) noexcept {
                 if (c >= '0' && c <= '9') {
@@ -377,115 +313,20 @@ namespace sgcl::net {
             // RFC 4291 §2.2: groups of one to four hex digits separated by
             // ':', one "::" standing for one or more zero groups, and the last
             // two groups optionally written as a dotted IPv4 address
-            static bool parse_v6(std::string_view s, uint8_t* out) noexcept {
-                std::memset(out, 0, 16);
-                size_t i = 0, n = 0;   // n: the bytes filled
-                int ellipsis = -1;     // where "::" stands, in bytes
-                if (s.size() >= 2 && s[0] == ':' && s[1] == ':') {
-                    ellipsis = 0;
-                    i = 2;
-                } else if (!s.empty() && s[0] == ':') {
-                    return false;
-                }
-                while (i < s.size()) {
-                    size_t j = i;
-                    unsigned v = 0;
-                    while (j < s.size() && j - i < 5) {
-                        int h = hex_value(s[j]);
-                        if (h < 0) {
-                            break;
-                        }
-                        v = (v << 4) | unsigned(h);
-                        ++j;
-                    }
-                    if (j == i) {
-                        return false;   // an empty group, or a character that is no digit
-                    }
-                    if (j < s.size() && s[j] == '.') {   // the embedded IPv4 address: the last 32 bits
-                        if (n > 12 || (ellipsis < 0 && n != 12)) {
-                            return false;
-                        }
-                        if (!parse_v4(s.substr(i), out + n)) {
-                            return false;
-                        }
-                        n += 4;
-                        i = s.size();
-                        break;
-                    }
-                    if (j - i > 4 || n == 16) {
-                        return false;   // five digits in a group, or a ninth group
-                    }
-                    out[n] = uint8_t(v >> 8);
-                    out[n + 1] = uint8_t(v);
-                    n += 2;
-                    i = j;
-                    if (i == s.size()) {
-                        break;
-                    }
-                    if (s[i] != ':') {
-                        return false;
-                    }
-                    ++i;
-                    if (i < s.size() && s[i] == ':') {
-                        if (ellipsis >= 0) {
-                            return false;   // a second "::"
-                        }
-                        ellipsis = int(n);
-                        ++i;
-                    } else if (i == s.size()) {
-                        return false;   // a single trailing ':'
-                    }
-                }
-                if (n < 16) {
-                    if (ellipsis < 0) {
-                        return false;   // too few groups
-                    }
-                    size_t tail = n - size_t(ellipsis);
-                    std::memmove(out + 16 - tail, out + ellipsis, tail);
-                    sgcl::detail::fill_bytes(out + ellipsis, 0, 16 - n);
-                } else if (ellipsis >= 0) {
-                    return false;   // "::" standing for no group at all
-                }
-                return true;
-            }
+            SGCL_API static bool parse_v6(std::string_view s, uint8_t* out) noexcept;
 
-            static optional<ip_address> parse(std::string_view s) noexcept {
-                ip_address r;
-                for (size_t i = 0; i < s.size(); ++i) {
-                    char c = s[i];
-                    if (c == '.') {
-                        if (!parse_v4(s, r._bytes.data() + 12)) {
-                            return nullopt;
-                        }
-                        r._kind = ip_address::Kind4;
-                        r._bytes[10] = r._bytes[11] = 0xff;
-                        return r;
-                    }
-                    if (c == ':') {
-                        auto percent = s.find('%');
-                        std::string_view zone;
-                        if (percent != std::string_view::npos) {
-                            zone = s.substr(percent + 1);
-                            s = s.substr(0, percent);
-                            if (zone.empty() || zone.size() > ip_address::ZoneCapacity || zone.find('\0') != std::string_view::npos) {
-                                return nullopt;
-                            }
-                        }
-                        if (!parse_v6(s, r._bytes.data())) {
-                            return nullopt;
-                        }
-                        r._kind = ip_address::Kind6;
-                        std::memcpy(r._zone.data(), zone.data(), zone.size());
-                        return r;
-                    }
-                    if (hex_value(c) < 0) {
-                        return nullopt;   // a '%' before the address, a space, anything else
-                    }
-                }
-                return nullopt;
-            }
+            SGCL_API static optional<ip_address> parse(std::string_view s) noexcept;
 
-            // RFC 5952 §4: into out, its length
+            // RFC 5952 §4: into out, its length. write_v6 and write_v4 (and
+            // _mapped_prefix, _zone_size, write_text) stay in the header as at
+            // the base: format_value and the texts of a network and an
+            // endpoint write one per value, and write_text out of line took
+            // a call more, 5 % of to_string's 20 ns (DESIGN 812). The three
+            // to_string are out of line (DESIGN 823): inline, their buffer on
+            // the caller's stack, clang kept the buffer's address in a
+            // coroutine's frame and read the text from the first run's stack
+            // after a resume elsewhere (LLVM issue 236815); the call
+            // costs about 0.5 ns of the 20
             static size_t write_v6(const ip_address& a, char* out) noexcept {
                 static constexpr char digits[] = "0123456789abcdef";
                 char* p = out;
@@ -561,14 +402,16 @@ namespace sgcl::net {
         };
     }
 
-    SGCL_INLINE_HOT expected<ip_address, io::error> ip_address::parse(const string& text) noexcept {
-        if (auto a = detail::IpText::parse(detail::IpText::view(text))) {
+    SGCL_INLINE_HOT expected<ip_address, io::error> ip_address::parse(string_view text) noexcept {
+        if (auto a = detail::IpText::parse(text)) {
             return *a;
         }
-        return unexpected(detail::net_error(errc::invalid_address, "parse IP address", text));
+        return unexpected(detail::net_error(errc::invalid_address, "parse IP address", string(text)));
     }
 
-    inline size_t ip_address::write_text(char* out) const noexcept {
+
+
+    SGCL_INLINE_HOT size_t ip_address::write_text(char* out) const noexcept {
         if (is_v4()) {
             return detail::IpText::write_v4(_bytes.data() + 12, out);
         }
@@ -580,15 +423,10 @@ namespace sgcl::net {
         size_t z = _zone_size();
         if (z) {
             out[n++] = '%';
-            std::memcpy(out + n, _zone.data(), z);
+            sgcl::detail::copy_bytes(out + n, _zone.data(), z);
             n += z;
         }
         return n;
-    }
-
-    SGCL_INLINE_HOT string ip_address::to_string() const noexcept {
-        char buf[MaxText];
-        return string(std::string_view(buf, write_text(buf)));
     }
 
     // A network in CIDR notation, an address and the length of its prefix
@@ -613,13 +451,24 @@ namespace sgcl::net {
 
         // "address/bits": the address as ip_address::parse takes it, but
         // without a zone; bits in decimal without a sign or a leading zero
-        static expected<ip_network, io::error> parse(const string& text) noexcept;
+        static expected<ip_network, io::error> parse(string_view text) noexcept;
 
         // The network a literal spells: parse's value or its
         // bad_expected_access<io::error> (DESIGN 234)
-        SGCL_INLINE_HOT explicit ip_network(const string& text)
+        SGCL_INLINE_HOT explicit ip_network(string_view text)
         : ip_network(parse(text).value()) {
         }
+
+        // A char array is read up to its first NUL or its end, never past
+        // (RULES 4, DESIGN 980): the better match for an array, which never
+        // decays into the view's strlen
+        template<size_t N>
+        SGCL_INLINE_HOT explicit ip_network(const char (&text)[N])
+        : ip_network(sgcl::detail::array_text<char, std::char_traits<char>>(text)) {
+        }
+
+        // A null pointer is no text (a string_view would take it, C++20)
+        ip_network(std::nullptr_t) = delete;
 
         SGCL_INLINE_HOT bool is_valid() const noexcept {
             return _address.is_valid() && _bits >= 0;
@@ -663,36 +512,14 @@ namespace sgcl::net {
         }
 
         // "10.0.0.0/8"; "invalid Prefix" for the empty network (Go's text)
-        SGCL_INLINE_HOT string to_string() const noexcept {
-            char buf[MaxText];
-            return string(std::string_view(buf, write_text(buf)));
-        }
+        SGCL_API string to_string() const noexcept;
 
         // The most bytes write_text writes
         static constexpr size_t MaxText = ip_address::MaxText + 4;
 
         // What to_string writes, into out (MaxText bytes): its length; for
         // a line made without a string (slog)
-        size_t write_text(char* out) const noexcept {
-            if (!is_valid()) {
-                static constexpr char Invalid[] = "invalid Prefix";
-                for (size_t i = 0; i + 1 < sizeof Invalid; ++i) {
-                    out[i] = Invalid[i];
-                }
-                return sizeof Invalid - 1;
-            }
-            size_t n = _address.write_text(out);
-            out[n++] = '/';
-            int b = _bits;
-            if (b >= 100) {
-                out[n++] = char('0' + b / 100);
-            }
-            if (b >= 10) {
-                out[n++] = char('0' + b / 10 % 10);
-            }
-            out[n++] = char('0' + b % 10);
-            return n;
-        }
+        SGCL_API size_t write_text(char* out) const noexcept;
 
         auto operator<=>(const ip_network&) const noexcept = default;
         bool operator==(const ip_network&) const noexcept = default;
@@ -700,43 +527,17 @@ namespace sgcl::net {
     private:
         friend struct std::hash<ip_network>;
 
-        ip_address _masked_address() const noexcept {
-            auto b = _address.bytes();
-            int first = _address.is_v4() ? 96 : 0;
-            int keep = first + _bits;
-            for (int i = 0; i < 16; ++i) {
-                int bit = i * 8;
-                if (bit >= keep) {
-                    b[i] = 0;
-                } else if (bit + 8 > keep) {
-                    b[i] = uint8_t(b[i] & (0xff << (8 - (keep - bit))));
-                }
-            }
-            return _address.is_v4() ? ip_address::v4(b[12], b[13], b[14], b[15]) : ip_address::v6(b);
-        }
+        SGCL_API ip_address _masked_address() const noexcept;
 
         // The first `bits` bits of the two addresses of one kind equal
-        static bool _prefix_equal(const ip_address& x, const ip_address& y, int bits) noexcept {
-            auto a = x.bytes(), b = y.bytes();
-            int i = x.is_v4() ? 12 : 0;
-            for (; bits >= 8; bits -= 8, ++i) {
-                if (a[i] != b[i]) {
-                    return false;
-                }
-            }
-            if (bits > 0) {
-                uint8_t mask = uint8_t(0xff << (8 - bits));
-                return (a[i] & mask) == (b[i] & mask);
-            }
-            return true;
-        }
+        SGCL_API static bool _prefix_equal(const ip_address& x, const ip_address& y, int bits) noexcept;
 
         ip_address _address;
         int16_t _bits = -1;
     };
 }
 
-namespace sgcl::net {
+namespace sgcl::inline v1::net {
     // An IP address and a port: where a socket is bound or connected
     // (Go's netip.AddrPort). "1.2.3.4:80", "[::1]:443", "[fe80::1%en0]:80":
     // an IPv6 address always in brackets, an IPv4 address never.
@@ -752,13 +553,24 @@ namespace sgcl::net {
         // "address:port" with the port in decimal (0..65535, leading
         // zeros allowed, no sign); net::errc::invalid_address for
         // anything else
-        static expected<endpoint, io::error> parse(const string& text) noexcept;
+        static expected<endpoint, io::error> parse(string_view text) noexcept;
 
         // The endpoint a literal spells: parse's value or its
         // bad_expected_access<io::error> (DESIGN 234)
-        SGCL_INLINE_HOT explicit endpoint(const string& text)
+        SGCL_INLINE_HOT explicit endpoint(string_view text)
         : endpoint(parse(text).value()) {
         }
+
+        // A char array is read up to its first NUL or its end, never past
+        // (RULES 4, DESIGN 980): the better match for an array, which never
+        // decays into the view's strlen
+        template<size_t N>
+        SGCL_INLINE_HOT explicit endpoint(const char (&text)[N])
+        : endpoint(sgcl::detail::array_text<char, std::char_traits<char>>(text)) {
+        }
+
+        // A null pointer is no text (a string_view would take it, C++20)
+        endpoint(std::nullptr_t) = delete;
 
         SGCL_INLINE_HOT ip_address address() const noexcept {
             return _address;
@@ -773,45 +585,14 @@ namespace sgcl::net {
         }
 
         // "1.2.3.4:80", "[::1]:80"; "invalid AddrPort" for the empty one
-        SGCL_INLINE_HOT string to_string() const noexcept {
-            char buf[MaxText];
-            return string(std::string_view(buf, write_text(buf)));
-        }
+        SGCL_API string to_string() const noexcept;
 
         // The most bytes write_text writes
         static constexpr size_t MaxText = ip_address::MaxText + 8;
 
         // What to_string writes, into out (MaxText bytes): its length; for
         // a line made without a string (slog, a server's access log)
-        size_t write_text(char* out) const noexcept {
-            if (!is_valid()) {
-                static constexpr char Invalid[] = "invalid AddrPort";
-                for (size_t i = 0; i + 1 < sizeof Invalid; ++i) {
-                    out[i] = Invalid[i];
-                }
-                return sizeof Invalid - 1;
-            }
-            size_t n = 0;
-            if (_address.is_v6()) {
-                out[n++] = '[';
-            }
-            n += _address.write_text(out + n);
-            if (_address.is_v6()) {
-                out[n++] = ']';
-            }
-            out[n++] = ':';
-            char digits[5];
-            int d = 0;
-            unsigned p = _port;
-            do {
-                digits[d++] = char('0' + p % 10);
-                p /= 10;
-            } while (p);
-            while (d) {
-                out[n++] = digits[--d];
-            }
-            return n;
-        }
+        SGCL_API size_t write_text(char* out) const noexcept;
 
         auto operator<=>(const endpoint&) const noexcept = default;
         bool operator==(const endpoint&) const noexcept = default;
@@ -823,22 +604,7 @@ namespace sgcl::net {
 
     namespace detail {
         // A decimal port: digits only, 0..65535
-        inline optional<uint16_t> parse_port(std::string_view s) noexcept {
-            if (s.empty()) {
-                return nullopt;
-            }
-            uint32_t v = 0;
-            for (char c : s) {
-                if (c < '0' || c > '9') {
-                    return nullopt;
-                }
-                v = v * 10 + uint32_t(c - '0');
-                if (v > 65535) {
-                    return nullopt;
-                }
-            }
-            return uint16_t(v);
-        }
+        SGCL_API optional<uint16_t> parse_port(std::string_view s) noexcept;
 
         // "host:port" taken apart at the last ':', the brackets of an IPv6
         // host removed (bracketed: whether they were there); the host may
@@ -849,86 +615,29 @@ namespace sgcl::net {
             bool bracketed = false;
         };
 
-        inline optional<HostPort> split_host_port(std::string_view s) noexcept {
-            auto colon = s.rfind(':');
-            if (colon == std::string_view::npos) {
-                return nullopt;
-            }
-            HostPort r;
-            r.host = s.substr(0, colon);
-            r.port = s.substr(colon + 1);
-            if (!r.host.empty() && r.host.front() == '[') {
-                if (r.host.size() < 2 || r.host.back() != ']') {
-                    return nullopt;
-                }
-                r.host = r.host.substr(1, r.host.size() - 2);
-                r.bracketed = true;
-            } else if (r.host.find(':') != std::string_view::npos) {
-                return nullopt;   // an IPv6 host without its brackets
-            }
-            return r;   // brackets left inside the host are the address parser's to refuse, or a zone's to keep (as in Go)
-        }
+        SGCL_API optional<HostPort> split_host_port(std::string_view s) noexcept;
     }
 
-    SGCL_INLINE_HOT expected<endpoint, io::error> endpoint::parse(const string& text) noexcept {
+    SGCL_INLINE_HOT expected<endpoint, io::error> endpoint::parse(string_view text) noexcept {
         if (auto e = detail::parse_endpoint(text)) {
             return *e;
         }
-        return unexpected(detail::net_error(errc::invalid_address, "parse endpoint", text));
+        return unexpected(detail::net_error(errc::invalid_address, "parse endpoint", string(text)));
     }
 
-    inline optional<endpoint> detail::parse_endpoint(const string& text) noexcept {
-        auto hp = detail::split_host_port(sgcl::net::detail::IpText::view(text));
-        if (!hp || hp->host.empty()) {
-            return nullopt;
-        }
-        auto port = detail::parse_port(hp->port);
-        if (!port) {
-            return nullopt;
-        }
-        auto a = sgcl::net::detail::IpText::parse(hp->host);
-        if (!a || a->is_v6() != hp->bracketed) {
-            return nullopt;   // brackets exactly around an IPv6 address
-        }
-        return endpoint(*a, *port);
-    }
+
 }
 
-namespace sgcl::net {
+namespace sgcl::inline v1::net {
     namespace detail { using namespace sgcl::detail; }
-    SGCL_INLINE_HOT expected<ip_network, io::error> ip_network::parse(const string& text) noexcept {
+    SGCL_INLINE_HOT expected<ip_network, io::error> ip_network::parse(string_view text) noexcept {
         if (auto n = detail::parse_network(text)) {
             return *n;
         }
-        return unexpected(detail::net_error(errc::invalid_address, "parse IP network", text));
+        return unexpected(detail::net_error(errc::invalid_address, "parse IP network", string(text)));
     }
 
-    inline optional<ip_network> detail::parse_network(const string& text) noexcept {
-        std::string_view s = sgcl::net::detail::IpText::view(text);
-        auto slash = s.rfind('/');
-        if (slash == std::string_view::npos) {
-            return nullopt;
-        }
-        auto a = detail::IpText::parse(s.substr(0, slash));
-        if (!a || a->has_zone()) {
-            return nullopt;
-        }
-        std::string_view b = s.substr(slash + 1);
-        if (b.empty() || b.size() > 3 || (b.size() > 1 && b[0] == '0')) {
-            return nullopt;
-        }
-        int bits = 0;
-        for (char c : b) {
-            if (c < '0' || c > '9') {
-                return nullopt;
-            }
-            bits = bits * 10 + (c - '0');
-        }
-        if (bits > (a->is_v4() ? 32 : 128)) {
-            return nullopt;
-        }
-        return ip_network(*a, bits);
-    }
+
 
     // txt::format and println: {} is to_string() ("fe80::1%en0",
     // "10.0.0.0/8", "[::1]:443"), in the field's width, fill and alignment
@@ -987,7 +696,7 @@ struct sgcl::txt::formatter<sgcl::net::endpoint> {
 
 template<>
 struct std::hash<sgcl::net::ip_address> {
-    size_t operator()(const sgcl::net::ip_address& a) const noexcept {
+    SGCL_INLINE_HOT size_t operator()(const sgcl::net::ip_address& a) const noexcept {
         uint64_t w[4];
         static_assert(sizeof(sgcl::net::ip_address) == 32);
         std::memcpy(w, &a, sizeof(w));
@@ -1013,3 +722,16 @@ struct std::hash<sgcl::net::endpoint> {
         return std::hash<sgcl::net::ip_address>()(e.address()) ^ (size_t(e.port()) * 0xc2b2ae3d27d4eb4full);
     }
 };
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::net::ip_address) == 32);
+    static_assert(alignof(sgcl::net::ip_address) == 1);
+    static_assert(sizeof(sgcl::net::ip_network) == 34);
+    static_assert(alignof(sgcl::net::ip_network) == 2);
+    static_assert(sizeof(sgcl::net::endpoint) == 34);
+    static_assert(alignof(sgcl::net::endpoint) == 2);
+}
+#endif
+// ABI layout end

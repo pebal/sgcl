@@ -3,7 +3,7 @@
 # sgcl::txt::case_order
 
 ```cpp
-#include "sgcl/txt/collate.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/collate.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     enum class case_order : uint8_t {
@@ -35,8 +35,8 @@ CLDR gives them from the third weight of the root: a small kana (ぁ, ッ, ｧ) 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

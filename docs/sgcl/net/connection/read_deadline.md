@@ -3,7 +3,7 @@
 # sgcl::net::connection::read_deadline
 
 ```cpp
-time_point read_deadline() const noexcept;
+time_point read_deadline() const;
 ```
 
 Returns the deadline of the reads, set by [set_read_deadline](set_read_deadline.md) or
@@ -23,14 +23,14 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;

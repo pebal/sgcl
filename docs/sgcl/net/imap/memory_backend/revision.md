@@ -3,7 +3,7 @@
 # sgcl::net::imap::memory_backend::revision
 
 ```cpp
-uint64_t revision(const string& user, const string& name) const;
+uint64_t revision(string_view user, string_view name) const;
 ```
 
 Returns a number that moves with every change of the mailbox: the server reads a mailbox again only when it moved.
@@ -30,8 +30,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/imap.h"
+#include <sgcl/io.h>
+#include <sgcl/net/imap.h>
 
 using namespace sgcl;
 

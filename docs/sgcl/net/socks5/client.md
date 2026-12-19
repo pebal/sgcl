@@ -3,14 +3,14 @@
 # sgcl::net::socks5::client, async_client
 
 ```cpp
-static expected<net::connection, io::error> client(const net::connection& transport,                        // (1)
+static expected<net::connection, io::error> client(const net::connection& transport,                // (1)
                                                    const string& target);
-static expected<net::connection, io::error> client(const net::connection& transport,                        // (2)
+static expected<net::connection, io::error> client(const net::connection& transport,                // (2)
                                                    const string& target, const options& o);
-static async::task<expected<net::connection, io::error>> async_client(net::connection transport,            // (3)
-                                                                     string target) noexcept;
-static async::task<expected<net::connection, io::error>> async_client(net::connection transport,            // (4)
-                                                                     string target, options o) noexcept;
+static async::task<expected<net::connection, io::error>> async_client(net::connection transport,    // (3)
+                                                                     string target);
+static async::task<expected<net::connection, io::error>> async_client(net::connection transport,    // (4)
+                                                                     string target, options o);
 ```
 
 The SOCKS5 handshake over a connection to a proxy there is: the proxy at the other end of `transport` asked to
@@ -48,22 +48,23 @@ target.
 
 ## Exceptions
 
+- (1–4) `std::logic_error` when `transport` is empty (default-constructed); (3–4) throw it at the call, before a
+  task is made.
 - (1–2) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- (3–4) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
 async::task<> greet(net::listener l) {
     net::connection c = co_await l.async_accept();
     co_await c.async_write("hello");
-    co_await c.async_close();
+    if (auto done = co_await c.async_close(); !done) println("{}", done.error().message());
 }
 
 int main() {
@@ -72,13 +73,13 @@ int main() {
     net::connection proxy = net::tcp::connect("127.0.0.1:1080");
     net::connection c = net::socks5::client(proxy, l.local_endpoint().to_string());
     println("{} {}", c == proxy, c.read_all_text().value());
-    c.close();
+    if (auto done = c.close(); !done) println("{}", done.error().message());
     server.wait();
 
     net::connection again = net::tcp::connect("127.0.0.1:1080");
     auto bad = net::socks5::client(again, "no-port");
     println("{} {}", bad.error().code() == net::errc::invalid_address, again.is_closed());
-    l.close();
+    if (auto done = l.close(); !done) println("{}", done.error().message());
 }
 ```
 

@@ -5,22 +5,25 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "error.h"
-#include "detail/syntax.h"
-#include "../../core/aliases.h"
-#include "../../core/string.h"
-#include "../../core/vector.h"
-#include "../../encoding/email.h"
-#include "../../time/datetime.h"
-#include "../../time/zone.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/core/string.h>
+#include <sgcl/core/vector.h>
+#include <sgcl/encoding/email.h>
+#include <sgcl/encoding/error.h>
+#include <sgcl/time/datetime.h>
+#include <sgcl/time/zone.h>
 
-#include <algorithm>
+#include <concepts>
+#include <cstddef>
 #include <cstdint>
-#include <stdexcept>
 #include <string>
 #include <string_view>
 
-namespace sgcl::net::imap {
+namespace sgcl::inline v1::net::imap {
     // The system flags (RFC 9051 §2.3.2), as a message's flags hold them:
     // `m.has_flag(imap::flag::seen)`, `c.add_flags(uids, {imap::flag::deleted})`
     namespace flag {
@@ -47,6 +50,8 @@ namespace sgcl::net::imap {
     class sequence_set;
 
     namespace detail {
+        class Lexer;   // src/net/imap/detail/syntax.h (the library's alone)
+
         struct SequenceAccess {
             static bool read(sequence_set& s, Lexer& x);
         };
@@ -76,33 +81,29 @@ namespace sgcl::net::imap {
         }
 
         // Every number of the list, consecutive ones joined into ranges
-        sequence_set(const vector<uint32_t>& numbers) noexcept {
-            std::vector<uint32_t> v(numbers.begin(), numbers.end());
-            std::sort(v.begin(), v.end());
-            size_t i = 0;
-            while (i < v.size()) {
-                size_t j = i;
-                while (j + 1 < v.size() && (v[j + 1] == v[j] || v[j + 1] == v[j] + 1)) {
-                    ++j;
-                }
-                add(v[i], v[j]);
-                i = j + 1;
-            }
-        }
+        SGCL_API sequence_set(const vector<uint32_t>& numbers) noexcept;
 
         // The text "1:4,7,10:*" (or "$", the saved search result, RFC
         // 5182); invalid_argument for one that is not
-        explicit sequence_set(const string& text) {
-            auto s = _parse(text.view());
-            if (!s) {
-                throw std::invalid_argument("imap::sequence_set: not a sequence set: " + std::string(text.view()));
-            }
-            *this = *s;
+        SGCL_API explicit sequence_set(string_view text);
+
+        // A char array is read up to its first NUL or its end, never past
+        // (RULES 4, DESIGN 980): the better match for an array, which never
+        // decays into the view's strlen
+        template<size_t N>
+        explicit sequence_set(const char (&text)[N])
+        : sequence_set(sgcl::detail::array_text<char, std::char_traits<char>>(text)) {
         }
 
+        // A null pointer is no text: refused, never read at address 0 (a
+        // string_view takes one in C++20). A template, so that a literal 0
+        // stays the number it was (imap::last), not a tie with nullptr_t
+        template<std::same_as<std::nullptr_t> N>
+        sequence_set(N) = delete;
+
         // The text read, or nullopt
-        static optional<sequence_set> parse(const string& text) noexcept {
-            return _parse(text.view());
+        static optional<sequence_set> parse(string_view text) noexcept {
+            return _parse(text);
         }
 
         // Every message: "1:*"
@@ -122,30 +123,10 @@ namespace sgcl::net::imap {
             add(n, n);
         }
 
-        void add(uint32_t first, uint32_t last) noexcept {
-            if (first == 0 && last != 0) {
-                std::swap(first, last);
-            }
-            if (first != 0 && last != 0 && last < first) {
-                std::swap(first, last);
-            }
-            _ranges.push_back(Range{first, last});
-        }
+        SGCL_API void add(uint32_t first, uint32_t last) noexcept;
 
         // Whether n is in the set, "*" standing for largest
-        bool contains(uint32_t n, uint32_t largest = UINT32_MAX) const noexcept {
-            for (const auto& r : _ranges) {
-                uint32_t a = r.first ? r.first : largest;
-                uint32_t b = r.last ? r.last : largest;
-                if (a > b) {
-                    std::swap(a, b);
-                }
-                if (n >= a && n <= b) {
-                    return true;
-                }
-            }
-            return false;
-        }
+        SGCL_API bool contains(uint32_t n, uint32_t largest = UINT32_MAX) const noexcept;
 
         SGCL_INLINE_HOT bool empty() const noexcept {
             return _ranges.empty() && !_saved;
@@ -157,132 +138,37 @@ namespace sgcl::net::imap {
         }
 
         // The numbers, in ascending order without repeats, "*" standing for
-        // largest; those past largest left out
-        vector<uint32_t> expand(uint32_t largest) const noexcept {
-            std::vector<uint32_t> out;
-            for (const auto& r : _ranges) {
-                uint32_t a = r.first ? r.first : largest;
-                uint32_t b = r.last ? r.last : largest;
-                if (a > b) {
-                    std::swap(a, b);
-                }
-                if (a == 0) {
-                    a = 1;
-                }
-                b = std::min(b, largest);
-                for (uint64_t n = a; n <= b; ++n) {
-                    out.push_back(uint32_t(n));
-                }
-            }
-            std::sort(out.begin(), out.end());
-            out.erase(std::unique(out.begin(), out.end()), out.end());
-            return vector<uint32_t>(out.begin(), out.end());
-        }
+        // largest; those past largest left out. The ranges are sorted and
+        // joined first: the result is at most `largest` numbers, however
+        // many ranges repeat them, and each is made once
+        SGCL_API vector<uint32_t> expand(uint32_t largest) const noexcept;
 
         // The text, "1:4,7,10:*"; empty for an empty set
-        string to_string() const noexcept {
-            if (_saved) {
-                return string("$");
-            }
-            std::string out;
-            for (size_t i = 0; i < _ranges.size(); ++i) {
-                if (i) {
-                    out += ',';
-                }
-                _put(out, _ranges[i].first);
-                if (_ranges[i].last != _ranges[i].first) {
-                    out += ':';
-                    _put(out, _ranges[i].last);
-                }
-            }
-            return string(out);
-        }
+        SGCL_API string to_string() const noexcept;
 
         // The ranges as pairs (imap::last for "*"), in their order
-        vector<pair<uint32_t, uint32_t>> ranges() const noexcept {
-            vector<pair<uint32_t, uint32_t>> out;
-            for (const auto& r : _ranges) {
-                out.push_back(pair<uint32_t, uint32_t>(r.first, r.last));
-            }
-            return out;
-        }
+        SGCL_API vector<pair<uint32_t, uint32_t>> ranges() const noexcept;
 
-        friend bool operator==(const sequence_set& a, const sequence_set& b) noexcept {
-            if (a._saved != b._saved || a._ranges.size() != b._ranges.size()) {
-                return false;
-            }
-            for (size_t i = 0; i < a._ranges.size(); ++i) {
-                if (a._ranges[i].first != b._ranges[i].first || a._ranges[i].last != b._ranges[i].last) {
-                    return false;
-                }
-            }
-            return true;
-        }
+        SGCL_API friend bool operator==(const sequence_set& a, const sequence_set& b) noexcept;
 
     private:
         friend struct detail::SequenceAccess;
+        friend struct copy_result;   // destination_of walks the ranges without a copy of them
 
         struct Range {
             uint32_t first;
             uint32_t last;
         };
 
-        static optional<sequence_set> _parse(std::string_view text) noexcept {
-            sequence_set out;
-            if (text == "$") {
-                out._saved = true;
-                return out;
-            }
-            detail::Lexer x(text);
-            if (!out._read(x) || !x.at_end()) {
-                return nullopt;
-            }
-            return out;
-        }
+        SGCL_API static optional<sequence_set> _parse(std::string_view text) noexcept;
 
-        static void _put(std::string& out, uint32_t n) {
-            if (n == 0) {
-                out += '*';
-            } else {
-                detail::put_number(out, n);
-            }
-        }
+        SGCL_API static void _put(std::string& out, uint32_t n);
 
         // The set at the lexer's position: number or "*", ":" and another,
         // "," between them
-        bool _read(detail::Lexer& x) {
-            std::vector<Range> v;
-            for (;;) {
-                Range r{};
-                if (!_one(x, r.first)) {
-                    return false;
-                }
-                r.last = r.first;
-                if (x.eat(':') && !_one(x, r.last)) {
-                    return false;
-                }
-                if (r.first && r.last && r.last < r.first) {
-                    std::swap(r.first, r.last);
-                }
-                v.push_back(r);
-                if (!x.eat(',')) {
-                    break;
-                }
-                if (v.size() > 100000) {
-                    return false;
-                }
-            }
-            _ranges = vector<Range>(v.begin(), v.end());
-            return true;
-        }
+        SGCL_API bool _read(detail::Lexer& x);
 
-        static bool _one(detail::Lexer& x, uint32_t& n) {
-            if (x.eat('*')) {
-                n = 0;
-                return true;
-            }
-            return x.nz_number(n);
-        }
+        SGCL_API static bool _one(detail::Lexer& x, uint32_t& n);
 
         vector<Range> _ranges;
         bool _saved = false;
@@ -303,12 +189,7 @@ namespace sgcl::net::imap {
         string host;
 
         // "mailbox@host"; the mailbox alone for one without a host
-        string email() const noexcept {
-            if (host.empty()) {
-                return mailbox;
-            }
-            return mailbox + "@" + host;
-        }
+        SGCL_API string email() const noexcept;
     };
 
     // The envelope of a message (RFC 9051 §7.5.2): its fields as the
@@ -354,14 +235,7 @@ namespace sgcl::net::imap {
 
         // A parameter of Content-Type ("charset", "boundary", "name"),
         // the name in any case; empty when there is none
-        string parameter(const string& name) const noexcept {
-            for (const auto& [k, v] : parameters) {
-                if (detail::iequal(k.view(), name.view())) {
-                    return v;
-                }
-            }
-            return string();
-        }
+        SGCL_API string parameter(string_view name) const noexcept;
 
         SGCL_INLINE_HOT bool is_multipart() const noexcept {
             return type == "multipart";
@@ -369,14 +243,7 @@ namespace sgcl::net::imap {
 
         // The file name of an attachment: the disposition's "filename",
         // else the type's "name"; empty when neither
-        string filename() const noexcept {
-            for (const auto& [k, v] : disposition_parameters) {
-                if (detail::iequal(k.view(), "filename")) {
-                    return v;
-                }
-            }
-            return parameter(string("name"));
-        }
+        SGCL_API string filename() const noexcept;
     };
 
     // A message as FETCH gave it: the items asked for (the UID always),
@@ -395,20 +262,10 @@ namespace sgcl::net::imap {
 
         // The bytes of a section fetched ("" the whole message, "HEADER",
         // "TEXT", "1.2"); nullopt for one not fetched
-        optional<string> section(const string& part) const noexcept {
-            for (const auto& [k, v] : sections) {
-                if (detail::iequal(k.view(), part.view())) {
-                    return v;
-                }
-            }
-            return nullopt;
-        }
+        SGCL_API optional<string> section(string_view part) const noexcept;
 
         // The whole message ("" fetched); empty when it was not
-        string text() const noexcept {
-            auto s = section(string());
-            return s ? *s : string();
-        }
+        SGCL_API string text() const noexcept;
 
         // The whole message ("" fetched) parsed by encoding::email: its
         // header, text, HTML and attachments; a message whose whole was
@@ -421,14 +278,7 @@ namespace sgcl::net::imap {
             return encoding::email::parse(text(), l);
         }
 
-        bool has_flag(const string& f) const noexcept {
-            for (const auto& x : flags) {
-                if (detail::iequal(x.view(), f.view())) {
-                    return true;
-                }
-            }
-            return false;
-        }
+        SGCL_API bool has_flag(string_view f) const noexcept;
     };
 
     // What STATUS tells of a mailbox (RFC 9051 §6.3.11, CONDSTORE's
@@ -454,14 +304,7 @@ namespace sgcl::net::imap {
         vector<string> attributes;
         optional<imap::status> status;
 
-        bool has_attribute(const string& a) const noexcept {
-            for (const auto& x : attributes) {
-                if (detail::iequal(x.view(), a.view())) {
-                    return true;
-                }
-            }
-            return false;
-        }
+        SGCL_API bool has_attribute(string_view a) const noexcept;
     };
 
     // What SELECT or EXAMINE said of the mailbox opened (RFC 9051
@@ -484,12 +327,21 @@ namespace sgcl::net::imap {
     };
 
     // What the server answered a COPY or MOVE (UIDPLUS's COPYUID, RFC
-    // 4315): the destination's UIDVALIDITY and the UIDs, in pairs; empty
-    // when the server gave none
+    // 4315): the destination's UIDVALIDITY and the two sets of UIDs as the
+    // server wrote them, ranges kept (DESIGN 596): the n-th UID of source,
+    // its ranges in their order and each ascending, became the n-th of
+    // destination; empty when the server gave none
     struct copy_result {
         uint32_t uid_validity = 0;
-        vector<uint32_t> source;
-        vector<uint32_t> destination;
+        sequence_set source;
+        sequence_set destination;
+
+        // The UID the message of source UID `uid` got: its place in
+        // source (the first, if source names it twice) taken in
+        // destination, found on the ranges, nothing expanded; nullopt for
+        // a UID source does not name, or a pair the sets do not hold (a
+        // "*" or "$" in a set made by the program, a destination too short)
+        SGCL_API optional<uint32_t> destination_of(uint32_t uid) const noexcept;
     };
 
     // A quota root's resources (RFC 9208): what is used and the limit, the
@@ -542,13 +394,32 @@ namespace sgcl::net::imap {
 
     // The data a backend gives of a message: its UID, flags, mod-sequence,
     // when it was received and its size (the server keeps them while the
-    // mailbox is open)
+    // mailbox is open). An append or a copy also gives the mailbox's
+    // revision just before and just after it, read under the lock the
+    // change held (every message of one copy the same): the server takes
+    // the change in without reading the mailbox again when nothing else
+    // came between. 0 and 0 in open's contents, and from a backend without
+    // revisions; an `after` of 0: read the mailbox again
     struct stored_message {
         uint32_t uid = 0;
         vector<string> flags;
         uint64_t modseq = 1;
         time::datetime internal_date;
         uint64_t size = 0;
+        uint64_t revision_before = 0;
+        uint64_t revision_after = 0;
+        uint32_t uid_validity = 0;   // append, copy: the UIDVALIDITY of the mailbox it went into (0: not given)
+    };
+
+    // What a backend's store or expunge gives back: the mod-sequence of
+    // the change, and the mailbox's revision just before and just after
+    // it, read under the lock the change held (as stored_message's).
+    // `return change_result{modseq, before, after};`, or a plain
+    // mod-sequence from a backend without revisions
+    struct change_result {
+        uint64_t modseq = 0;
+        uint64_t revision_before = 0;
+        uint64_t revision_after = 0;
     };
 
     // A mailbox as a backend opens it: UIDVALIDITY, the next UID, the
@@ -567,3 +438,46 @@ namespace sgcl::net::imap {
         vector<string> flags;
     };
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::net::imap::sequence_set) == 32);
+    static_assert(alignof(sgcl::net::imap::sequence_set) == 8);
+    static_assert(sizeof(sgcl::net::imap::address) == 24);
+    static_assert(alignof(sgcl::net::imap::address) == 8);
+    static_assert(sizeof(sgcl::net::imap::envelope) == 176);
+    static_assert(alignof(sgcl::net::imap::envelope) == 8);
+    static_assert(sizeof(sgcl::net::imap::body_structure) == 368);
+    static_assert(alignof(sgcl::net::imap::body_structure) == 8);
+    static_assert(sizeof(sgcl::net::imap::message) == 680);
+    static_assert(alignof(sgcl::net::imap::message) == 8);
+    static_assert(sizeof(sgcl::net::imap::status) == 40);
+    static_assert(alignof(sgcl::net::imap::status) == 8);
+    static_assert(sizeof(sgcl::net::imap::list_entry) == 88);
+    static_assert(alignof(sgcl::net::imap::list_entry) == 8);
+    static_assert(sizeof(sgcl::net::imap::selected) == 144);
+    static_assert(alignof(sgcl::net::imap::selected) == 8);
+    static_assert(sizeof(sgcl::net::imap::copy_result) == 72);
+    static_assert(alignof(sgcl::net::imap::copy_result) == 8);
+    static_assert(sizeof(sgcl::net::imap::quota) == 40);
+    static_assert(alignof(sgcl::net::imap::quota) == 8);
+    static_assert(sizeof(sgcl::net::imap::namespace_entry) == 16);
+    static_assert(alignof(sgcl::net::imap::namespace_entry) == 8);
+    static_assert(sizeof(sgcl::net::imap::namespaces) == 72);
+    static_assert(alignof(sgcl::net::imap::namespaces) == 8);
+    static_assert(sizeof(sgcl::net::imap::update) == 88);
+    static_assert(alignof(sgcl::net::imap::update) == 8);
+    static_assert(sizeof(sgcl::net::imap::thread) == 32);
+    static_assert(alignof(sgcl::net::imap::thread) == 8);
+    static_assert(sizeof(sgcl::net::imap::stored_message) == 88);
+    static_assert(alignof(sgcl::net::imap::stored_message) == 8);
+    static_assert(sizeof(sgcl::net::imap::change_result) == 24);
+    static_assert(alignof(sgcl::net::imap::change_result) == 8);
+    static_assert(sizeof(sgcl::net::imap::mailbox_contents) == 40);
+    static_assert(alignof(sgcl::net::imap::mailbox_contents) == 8);
+    static_assert(sizeof(sgcl::net::imap::flag_update) == 32);
+    static_assert(alignof(sgcl::net::imap::flag_update) == 8);
+}
+#endif
+// ABI layout end

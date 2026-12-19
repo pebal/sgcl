@@ -1,14 +1,16 @@
 [sgcl](../../../README.md) › [core](../../README.md) › [mixin](../README.md) › [lookup](README.md)
 
-# sgcl::mixin::lookup\<Derived\>::values_of
+# sgcl::mixin::lookup\<D\>::values_of
 
 ```cpp
 template<class K>
-auto values_of(const K& key) noexcept(/* see below */)              // (1)
-    requires requires(Derived& d) { d.equal_range(key); };
+auto values_of(const K& key) noexcept(/* see below */)          // (1)
+    -> /* the values of equal_range(key), a view */
+    requires requires(D& d) { d.equal_range(key); };
 template<class K>
-auto values_of(const K& key) const noexcept(/* see below */)        // (2)
-    requires requires(const Derived& d) { d.equal_range(key); };
+auto values_of(const K& key) const noexcept(/* see below */)    // (2)
+    -> /* the values of equal_range(key), a view */
+    requires requires(const D& d) { d.equal_range(key); };
 ```
 
 Returns every value under `key` as a range: a view of the values of the map's `equal_range(key)`, which copies
@@ -26,8 +28,9 @@ none. Exists where the map has `equal_range` for `key`: every map of core, not `
 
 ## Return value
 
-A view of the values under `key`, empty when there is none, in the order the map's `equal_range` gives them (for
-`sorted_multimap`, the order of insertion).
+A view of the values under `key`, the range of `equal_range(key)` (a `std::ranges::subrange` of its two
+iterators) through `std::views::values`, empty when there is none, in the order the map's `equal_range` gives them
+(for `sorted_multimap`, the order of insertion).
 
 ## Complexity
 
@@ -42,8 +45,8 @@ than the key's; none with the key type, whose calls the map requires noexcept.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -73,4 +76,4 @@ a!
 
 - [get](get.md): the first value under a key
 - [values](values.md): all the values as a range
-- [sgcl::mixin::lookup\<Derived\>](README.md)
+- [sgcl::mixin::lookup\<D\>](README.md)

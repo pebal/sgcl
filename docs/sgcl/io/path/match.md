@@ -3,7 +3,7 @@
 # sgcl::io::path::match
 
 ```cpp
-expected<bool, error> match(const string& pattern_text, const string& name_text) noexcept;
+expected<bool, error> match(string_view pattern_text, string_view name_text) noexcept;
 ```
 
 Checks whether the whole name matches a shell pattern, Go's `filepath.Match`: without `**`, braces or hidden names,
@@ -34,12 +34,18 @@ The pattern is checked whole before anything is matched: a malformed one is an e
 
 Whether the name matches, or an [error](../error/README.md) with `errc::invalid_pattern`, the operation `match` and the
 pattern as its path, for a malformed pattern: a `[` never closed, a `\` at the end, a range whose end is below its
-start.
+start, more than 64 `?` and classes in a part of an element between two `*`. A name longer than 64 KiB is not a path —
+far above `PATH_MAX` on every system — and matches nothing: `false`, decided before anything of it is read (a
+malformed pattern is still the error).
 
 ## Complexity
 
-Linear in the lengths of the pattern and the name for a pattern without `*`; with one, up to their product in the
-worst case, element by element.
+Linear in the lengths of the pattern and the name, times the `?` and classes of a part of an element between two `*`
+(64 at most). An element is matched by going back to its last `*` at each mismatch while that stays within a few steps
+for each character of the two, with nothing allocated; past that (a `*` before a long part that fails at its end),
+the parts between the `*` are matched in place: the first at the name's start, the last at its end, each other one
+where it first fits after the one before, its runs of literal characters looked for by a linear search and its
+classes tested only where those agree. That allocates the name's characters, 4 bytes each, and the pattern's.
 
 ## Exceptions
 
@@ -48,7 +54,7 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

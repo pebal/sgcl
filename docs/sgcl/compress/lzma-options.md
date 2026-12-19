@@ -3,7 +3,7 @@
 # sgcl::compress::lzma::options
 
 ```cpp
-#include "sgcl/compress/lzma.h"   // or "sgcl/compress.h"
+#include <sgcl/compress/lzma.h>   // or <sgcl/compress.h>
 
 namespace sgcl::compress {
     class lzma {
@@ -64,9 +64,9 @@ dictionary of another size, and the literal and position bits of the header. [co
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

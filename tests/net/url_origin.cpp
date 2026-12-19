@@ -12,10 +12,10 @@
 // queries of its results, as targets; its hosts), the fuzzers' seeds of the
 // url and of the HTTP heads (their request-targets), cases of every refusal,
 // and ten thousand mutations of all of them.
-#include "tests/types.h"
-#include "tests/source_root.h"
-#include "sgcl/net/url.h"
-#include "tests/net/url_oracle.h"
+#include <tests/types.h>
+#include <tests/source_root.h>
+#include <sgcl/net/url.h>
+#include <tests/net/url_oracle.h>
 
 #include <filesystem>
 #include <fstream>
@@ -42,9 +42,9 @@ namespace {
         }
         ++t.answered;
         auto parsed = net::url::parse(string("http://" + host + target));
-        if (!parsed || parsed->path().view() != *fast) {
+        if (!parsed || parsed->path().as_string_view() != *fast) {
             if (!t.wrong++) {
-                t.first_wrong = "host [" + host + "] target [" + target + "] fast [" + std::string(*fast) + "] parse [" + (parsed ? std::string(parsed->path().view()) : std::string("failure")) + "]";
+                t.first_wrong = "host [" + host + "] target [" + target + "] fast [" + std::string(*fast) + "] parse [" + (parsed ? std::string(parsed->path().as_string_view()) : std::string("failure")) + "]";
             }
         }
     }

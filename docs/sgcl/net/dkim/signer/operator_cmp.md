@@ -30,16 +30,18 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net/smtp.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net/smtp.h>
 
 using namespace sgcl;
 
 int main() {
-    auto s = net::dkim::signer::generate("example.com", "s1", net::dkim::algorithm::ed25519_sha256);
+    auto s = net::dkim::signer::generate({.domain = "example.com", .selector = "s1"},
+                                         net::dkim::algorithm::ed25519_sha256);
     auto copy = s;
-    net::dkim::signer again("example.com", "s1", s.private_key_pem());
+    net::dkim::signer again({.domain = "example.com", .selector = "s1",
+                             .key_pem = s.private_key_pem()});
     println("{} {}", copy == s, again == s);
 }
 ```

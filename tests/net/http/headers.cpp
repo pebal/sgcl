@@ -7,8 +7,8 @@
 // names refused), status and reason, cookie (to_string as Go's SetCookie
 // writes it, parse as RFC 6265 §5.2 reads a Set-Cookie), the Cookie field
 // of a request.
-#include "tests/types.h"
-#include "sgcl/net/http/http.h"
+#include <tests/types.h>
+#include <sgcl/net/http/http.h>
 
 #include <string>
 #include <vector>
@@ -52,7 +52,7 @@ TEST(HttpHeaders_Tests, TheList) {
         one.add(bad, "v");
         auto e = net::http::detail::invalid_field(one);
         ASSERT_TRUE(e) << bad;
-        EXPECT_EQ(e->view().substr(0, 21), "invalid header name: ") << bad;
+        EXPECT_EQ(e->as_string_view().substr(0, 21), "invalid header name: ") << bad;
     }
     net::http::headers named;
     named.add("a\r\n", "v");
@@ -198,7 +198,7 @@ TEST(HttpHeaders_Tests, CookieExpires) {
         if (!c || !c->expires) {
             return nullopt;
         }
-        return c->expires->unix();
+        return c->expires->unix_seconds();
     };
     EXPECT_EQ(at("Wed, 09 Jun 2021 10:18:14 GMT"), 1623233894);
     EXPECT_EQ(at("Wed, 09-Jun-2021 10:18:14 GMT"), 1623233894);      // Netscape's
@@ -261,7 +261,7 @@ TEST(HttpHeaders_Tests, BoundaryEmptyMovedAndAliased) {
     h.set("x", "9");
     std::vector<std::string> order;
     for (auto [n, v] : h) {
-        order.push_back(std::string(n.view()) + "=" + std::string(v.view()));
+        order.push_back(std::string(n.as_string_view()) + "=" + std::string(v.as_string_view()));
     }
     EXPECT_EQ(order, (std::vector<std::string>{"X=9", "A=a", "B=b"}));
     // a value of the list given back to it, as a value and as a name

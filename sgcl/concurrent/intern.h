@@ -5,21 +5,25 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/detail/nothrow_function.h"
-#include "../core/detail/transparent.h"
-#include "../core/string.h"
-#include "../core/make_tracked.h"
-#include "../core/root_ptr.h"
-#include "../core/atomic.h"
-#include "set.h"
-#include "detail/concurrent_weak_table.h"
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/handle_word.h>
+#include <sgcl/core/detail/nothrow_function.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/transparent.h>
+#include <sgcl/core/string.h>
+#include <sgcl/core/make_tracked.h>
+#include <sgcl/core/root_ptr.h>
+#include <sgcl/concurrent/detail/split_list.h>
+#include <sgcl/concurrent/detail/concurrent_weak_table.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/core/weak_ptr.h>
 
+#include <cstddef>
 #include <functional>
-#include <string_view>
 #include <type_traits>
 #include <utility>
 
-namespace sgcl::concurrent::detail {
+namespace sgcl::inline v1::concurrent::detail {
     using namespace sgcl::detail;
     // How a pool holds the values of a type: what the pool hands out (the
     // handle), what its entries address weakly (the object, without the
@@ -40,6 +44,10 @@ namespace sgcl::concurrent::detail {
 
         SGCL_INLINE_HOT static handle lock(const weak_ptr<object>& w) noexcept {
             return w.lock();
+        }
+
+        SGCL_INLINE_HOT static void lock(const weak_ptr<object>& w, handle& h) noexcept {
+            h = w.lock();
         }
 
         SGCL_INLINE_HOT static bool alive(const handle& h) noexcept {
@@ -63,13 +71,17 @@ namespace sgcl::concurrent::detail {
     // empty string is null, one value with no object: it is never entered
     // and never looked up. The string over its object is built through
     // detail::StringAccess (string.h), as atomic<string> builds one from
-    // the word it loads.
+    // the word it loads. The entry's weak pointer is made from the
+    // string's own word, a tracked_ptr<const void> (so the object type is
+    // const void), never from the raw address: a string past the size
+    // classes lies in a managed buffer, which the raw constructor of a
+    // tracked_ptr refuses (DESIGN 673).
     template<class CharT, class Traits>
     struct InternTraits<basic_string<CharT, Traits>> {
         using String = basic_string<CharT, Traits>;
         using View = typename String::view_type;
         using handle = String;
-        using object = void;
+        using object = const void;
 
         SGCL_INLINE_HOT static handle make(const String& s) noexcept {
             return s;
@@ -85,7 +97,13 @@ namespace sgcl::concurrent::detail {
             if (!p) {
                 return String();
             }
-            return detail::StringAccess::over<String>(tracked_ptr<const void>(p));
+            return detail::StringAccess::over<String>(p);
+        }
+
+        // The same into a string there is (the lookup's): the locked word
+        // stored into it, no string made and dropped
+        SGCL_INLINE_HOT static void lock(const weak_ptr<object>& w, handle& h) noexcept {
+            detail::StringAccess::assign(h, w.lock());
         }
 
         SGCL_INLINE_HOT static bool alive(const handle& h) noexcept {
@@ -97,7 +115,7 @@ namespace sgcl::concurrent::detail {
         }
 
         SGCL_INLINE_HOT static weak_ptr<object> weak(const handle& h) noexcept {
-            return weak_ptr<object>(tracked_ptr<object>(const_cast<void*>(h.object())));
+            return weak_ptr<object>(detail::HandleWord::word(h));
         }
 
         template<class K>
@@ -106,11 +124,24 @@ namespace sgcl::concurrent::detail {
         }
     };
 
+    // An entry of a pool: the weak pointer to the canonical object and the
+    // hash of its contents, kept with it (InternHash, below, says why); the
+    // keys of the weak containers are their weak pointers alone, hashed by
+    // the address the cell keeps (concurrent_weak_table.h)
+    template<class Object>
+    struct InternEntry {
+        weak_ptr<Object> weak;
+        size_t hash;
+    };
+
     // The hash and the equality of a pool's entries, by the contents of
     // the objects: an entry hashes to the hash it was placed with (the
-    // hash of its contents, kept because the object may be gone by the
-    // time the entry is erased, and with its top bit set so that the
-    // word is never taken for a heap address by a conservative scan); a
+    // hash of its contents, kept with the entry because a dead object's
+    // contents cannot be hashed again, and with its top bit set so that
+    // the word is never taken for a heap address by a conservative scan;
+    // the pool's own operations do not read it: its lookups and insertions
+    // hash the value, and the table erases a node by its place,
+    // split_list.h: _placed_hash); a
     // value hashes by Hash. An entry equals a value, or another entry,
     // when its object is alive and KeyEqual says so of the contents: a
     // dead entry equals nothing, so it is never found and never blocks
@@ -121,7 +152,7 @@ namespace sgcl::concurrent::detail {
     template<class T, class Hash>
     struct InternHash {
         using is_transparent = void;
-        using Entry = WeakKey<typename InternTraits<T>::object>;
+        using Entry = InternEntry<typename InternTraits<T>::object>;
 
         [[no_unique_address]] Hash hash;
 
@@ -139,7 +170,7 @@ namespace sgcl::concurrent::detail {
     struct InternEqual {
         using is_transparent = void;
         using Traits = InternTraits<T>;
-        using Entry = WeakKey<typename Traits::object>;
+        using Entry = InternEntry<typename Traits::object>;
 
         [[no_unique_address]] KeyEqual equal;
 
@@ -158,9 +189,18 @@ namespace sgcl::concurrent::detail {
             return Traits::alive(x) && equal(Traits::value(x), value);
         }
     };
+
+    // The table of a pool: the split list of set with the buckets that
+    // never fall with the entries (ConcurrentSetTraits, BucketsFollow
+    // false), so that its slots stay write-once and the lookup reads a
+    // slot without the hazard pointer of an atomic load (_search_with,
+    // 5 ns of a 37 ns one-thread lookup; DESIGN 864): the dummies of a
+    // peak stay, as before DESIGN 800, the array at its size
+    template<class T, class Hash, class KeyEqual>
+    using InternTable = SplitList<ConcurrentSetTraits<InternEntry<typename InternTraits<T>::object>, InternHash<T, Hash>, InternEqual<T, KeyEqual>, false>>;
 }
 
-namespace sgcl::concurrent {
+namespace sgcl::inline v1::concurrent {
     namespace detail { using namespace sgcl::detail; }
     // A pool where equal values share one managed object, Go's unique
     // package and Java's String.intern: make(value) is the canonical
@@ -176,8 +216,10 @@ namespace sgcl::concurrent {
     // concurrent weak containers, detail/concurrent_weak_table.h: by the
     // inserting thread, one at a time) and on sweep(), and the next
     // make of that value makes a new object. The table is the lock-free
-    // hash set of set: find is wait-free and writes nothing once the
-    // value's bucket has its dummy node, of and make are lock-free, and two threads interning the
+    // hash set of set: find is lock-free (the set's search, each link
+    // read by the atomic's load, the entry's object by weak_ptr::lock)
+    // and writes nothing of the pool once the value's bucket has its
+    // dummy node, of and make are lock-free, and two threads interning the
     // same new value at once both get the object of the one whose entry
     // won the table's compare-exchange, the other object being garbage.
     // A value of another type finds the object when Hash and KeyEqual
@@ -190,10 +232,10 @@ namespace sgcl::concurrent {
     // the default pool of a type, pool(), is a managed object under a
     // root_ptr, made on first use, and make(value) is of(value) on it.
     template<class T, class Hash = std::hash<T>, class KeyEqual = std::equal_to<T>>
-    class intern : detail::ConcurrentWeakTable<typename detail::InternTraits<T>::object, set<detail::WeakKey<typename detail::InternTraits<T>::object>, detail::InternHash<T, Hash>, detail::InternEqual<T, KeyEqual>>> {
+    class intern : detail::ConcurrentWeakTable<typename detail::InternTraits<T>::object, detail::InternTable<T, Hash, KeyEqual>> {
         using Traits = detail::InternTraits<T>;
-        using Entry = detail::WeakKey<typename Traits::object>;
-        using Base = detail::ConcurrentWeakTable<typename Traits::object, set<Entry, detail::InternHash<T, Hash>, detail::InternEqual<T, KeyEqual>>>;
+        using Entry = detail::InternEntry<typename Traits::object>;
+        using Base = detail::ConcurrentWeakTable<typename Traits::object, detail::InternTable<T, Hash, KeyEqual>>;
         using Base::_table;
         static_assert(detail::nothrow_function_object<Hash, const T&>, "sgcl::concurrent::intern: Hash must be noexcept");
         static_assert(detail::nothrow_function_object<KeyEqual, const T&, const T&>, "sgcl::concurrent::intern: KeyEqual must be noexcept");
@@ -224,8 +266,9 @@ namespace sgcl::concurrent {
         }
 
         // The canonical object of the value when one is alive, or null (the
-        // empty string for a pool of strings). Wait-free and writes
-        // nothing once the value's bucket has its dummy node (set).
+        // empty string for a pool of strings). Lock-free, and writes
+        // nothing of the pool once the value's bucket has its dummy node
+        // (set).
         SGCL_INLINE_HOT handle find(const T& value) const noexcept {
             return _find(value);
         }
@@ -268,47 +311,93 @@ namespace sgcl::concurrent {
         }
 
     private:
+        // The value's hash computed once, for the search and for the
+        // entry; a value found is the answer of the walk itself (_found),
+        // one lock of its entry, the handle built in place; the rest, the
+        // making and the entering, is _enter's. Every return is of h, so
+        // the handle is built once, in the caller's place.
         template<class K>
-        handle _of(const K& value) noexcept(NothrowMake<K>) {
+        SGCL_INLINE_HOT handle _of(const K& value) noexcept(NothrowMake<K>) {
             if constexpr(requires { Traits::is_empty(value); }) {
                 if (Traits::is_empty(value)) {
                     return handle();
                 }
             }
-            // One search: the entry of a live object of the value is
-            // the answer; when there is none, a new object is made (once)
-            // and entered unless another thread's got in first, whose
-            // object is shared then and this one dropped; an entry found
-            // equal whose object has died since is passed over by the
-            // next try
-            handle made;
-            for (;;) {
-                auto [it, inserted] = _table._insert_absent(value, [&] {
-                    if (!Traits::alive(made)) {
-                        made = Traits::make(value);
-                    }
-                    return _table._make_node(Entry{Traits::weak(made), _table.hash_function()(value)});
-                });
-                if (inserted) {
-                    this->_inserted_one();
-                    return made;
-                }
-                if (handle h = Traits::lock(it->weak); Traits::alive(h)) {
-                    return h;
-                }
+            size_t hash = _table.hash_function()(value);
+            handle h;
+            if (!_found(hash, value, h)) {
+                _enter(hash, value, h);
             }
+            return h;
         }
 
         template<class K>
         SGCL_INLINE_HOT handle _find(const K& value) const noexcept {
-            auto it = _table.find(value);
-            return it != _table.end() ? Traits::lock(it->weak) : handle();
+            handle h;
+            if (!_found(_table.hash_function()(value), value, h)) {
+                h = handle();
+            }
+            return h;
+        }
+
+        // The live object of the value, into h: the walk of the value's
+        // hash (split_list.h: _search_with) locks each entry it meets once,
+        // into h, and compares the locked object's contents, so that the
+        // object compared is the object handed out, where the table's own
+        // lookup would lock the entry to compare it and the caller lock it
+        // again to hand it out (a weak lock and a handle copy more a call;
+        // DESIGN 689). False when there is none; h then holds whatever the
+        // last entry of the hash locked to, which the caller drops
+        template<class K>
+        struct Take {
+            const intern& self;
+            const K& value;
+            handle& h;
+
+            SGCL_INLINE_HOT bool operator()(const Entry& e) const noexcept {
+                Traits::lock(e.weak, h);
+                return Traits::alive(h) && self._table.key_eq().equal(Traits::value(h), value);
+            }
+        };
+
+        template<class K>
+        SGCL_INLINE_HOT bool _found(size_t hash, const K& value, handle& h) const noexcept {
+            return _table._search_with(hash, Take<K>{*this, value, h});
+        }
+
+        // No live object of the value was found: a new one is made (once)
+        // and entered unless another thread's got in first, whose object
+        // is shared then and this one dropped; an entry found equal whose
+        // object has died since is passed over by the next try. The
+        // insertion searches again, by the table's own equality: a lookup
+        // that misses pays it beside the allocations of the object, its
+        // weak cell and its node
+        template<class K>
+        void _enter(size_t hash, const K& value, handle& h) noexcept(NothrowMake<K>) {
+            handle made;
+            for (;;) {
+                auto [it, inserted] = _table._insert_absent(hash, value, [&] {
+                    if (!Traits::alive(made)) {
+                        made = Traits::make(value);
+                    }
+                    return _table._make_node(Entry{Traits::weak(made), hash});
+                });
+                if (inserted) {
+                    this->_inserted_one();
+                    h = made;
+                    return;
+                }
+                h = Traits::lock(it->weak);
+                if (Traits::alive(h)) {
+                    return;
+                }
+            }
         }
     };
 
     // The string of these characters, interned in the default pool of
     // strings: the one every thread holds for them
-    SGCL_INLINE_HOT string intern_string(std::string_view s) {
+    SGCL_INLINE_HOT string intern_string(string_view s) {
         return intern<string>::make(s);
     }
 }

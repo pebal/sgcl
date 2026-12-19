@@ -16,7 +16,7 @@
 // SGCL_ACME_STAGING_CONTACT an email for the account (none by default). A
 // certificate is obtained by the manager (the account's terms agreed to),
 // its chain checked to be the staging CA's, and it is revoked at the end.
-#include "acme_test.h"
+#include <tests/net/acme/acme_test.h>
 
 #include <cstdlib>
 

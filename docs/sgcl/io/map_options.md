@@ -3,7 +3,7 @@
 # sgcl::io::map_options
 
 ```cpp
-#include "sgcl/io/mapping.h"   // or "sgcl/io.h"
+#include <sgcl/io/mapping.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
     struct map_options {
@@ -18,7 +18,8 @@ namespace sgcl::io {
 `io::map_options` is how [map](map.md) maps a file: read only by default, and the whole file. `writable` with
 `shared`, the default, writes to the file itself, as Go's mmap packages and Python's `ACCESS_WRITE` do; `writable`
 without `shared` is a private copy on write, the file untouched. A designated initializer names what differs from
-the defaults: `io::map(p, {.writable = true, .offset = 4096})`.
+the defaults: `io::map(p, {.writable = true, .offset = 4096})`. Set the fields by name: `offset` stands before
+`length` here, where `mmap` takes the length before the offset.
 
 ## Member objects
 
@@ -34,12 +35,12 @@ the defaults: `io::map(p, {.writable = true, .offset = 4096})`.
 A private mapping: the program's writes are its own, the file keeps its bytes.
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::write_file("original.txt", string("original"));
+    io::write_file("original.txt", string("original"));
     io::mapping m = io::map("original.txt", {.writable = true, .shared = false});
     m.writable_data()[0] = byte('O');
     println("{}", string(m.data()));

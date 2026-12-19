@@ -3,8 +3,8 @@
 # sgcl::io::buffered_reader::lines, async_lines
 
 ```cpp
-generator<slice<const char>> lines() const noexcept;                 // (1)
-async::generator<slice<const char>> async_lines() const noexcept;    // (2)
+generator<string_slice> lines() const;                 // (1)
+async::generator<string_slice> async_lines() const;    // (2)
 ```
 
 Returns the lines of the stream, from the position on, as a generator over [read_line](read_line.md): each line a
@@ -33,13 +33,14 @@ Constant to make; the iteration as [read_line](read_line.md), linear in the leng
 
 ## Exceptions
 
-None. What a read of the stream underneath throws comes out of the iteration: the iterator's look at a line, which
-reads it (1), the `co_await` of `next()` (2).
+- (1–2) `std::logic_error` when the handle is empty (default-constructed), at the call, before the generator is made.
+- (1–2) What a read of the stream underneath throws comes out of the iteration: the iterator's look at a line,
+  which reads it (1), the `co_await` of `next()` (2).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -67,8 +68,8 @@ Output:
 In a task, the same without holding a thread, over a stream that is not trusted:
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

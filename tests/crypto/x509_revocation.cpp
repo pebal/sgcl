@@ -9,8 +9,9 @@
 // libcrypto in the test where a case needs a time, a signer or an extension
 // the fixtures do not have. The request builder is held byte for byte to
 // `openssl ocsp -reqout`; every response and list is read by OpenSSL too.
-#include "x509_common.h"
-#include "sgcl/crypto/x509_revocation.h"
+#include <tests/crypto/x509_common.h>
+#include <sgcl/crypto/x509_revocation.h>
+#include <tests/common/plain_per_object.h>
 
 #include <openssl/ocsp.h>
 
@@ -34,20 +35,20 @@ namespace {
         return x509::certificate::from_pem(sgcl::string(read_file(rdir() + "/" + name + ".pem"))).value();
     }
 
-    sgcl::slice<const sgcl::byte> sv(const bytes_t& b) {
-        return sgcl::slice<const sgcl::byte>(reinterpret_cast<const sgcl::byte*>(b.data()), b.size());
+    sgcl::span<const sgcl::byte> sv(const bytes_t& b) {
+        return sgcl::span<const byte>(reinterpret_cast<const sgcl::byte*>(b.data()), b.size());
     }
 
     bytes_t vec(const sgcl::vector<sgcl::byte>& v) {
         return bytes_t(reinterpret_cast<const unsigned char*>(v.data()), reinterpret_cast<const unsigned char*>(v.data()) + v.size());
     }
 
-    bytes_t vec(const sgcl::slice<const sgcl::byte>& v) {
+    bytes_t vec(sgcl::span<const sgcl::byte> v) {
         return bytes_t(reinterpret_cast<const unsigned char*>(v.data()), reinterpret_cast<const unsigned char*>(v.data()) + v.size());
     }
 
-    sgcl::time::datetime at(int64_t unix) {
-        return sgcl::time::datetime::from_unix(unix, sgcl::time::zone::utc());
+    sgcl::time::datetime at(int64_t unix_seconds) {
+        return sgcl::time::datetime::from_unix(unix_seconds, sgcl::time::zone::utc());
     }
 
     // OpenSSL's objects of the fixtures
@@ -273,12 +274,12 @@ TEST(Crypto_X509_Revocation, RequestBoundaries) {
     // the GET of Appendix A: '/' joined once, base64 escaped
     auto r = x509::ocsp_request::make(good, cert("int")).value();
     sgcl::string u = r.url("http://ocsp.example.com");
-    EXPECT_EQ(u.view().substr(0, 24), "http://ocsp.example.com/");
+    EXPECT_EQ(u.as_string_view().substr(0, 24), "http://ocsp.example.com/");
     EXPECT_EQ(r.url("http://ocsp.example.com/"), u);
-    EXPECT_EQ(u.view().find('+'), std::string_view::npos);
-    EXPECT_EQ(u.view().find('=', 7), std::string_view::npos);
-    EXPECT_EQ(u.view().find('/', 24), std::string_view::npos);
-    EXPECT_EQ(r.url("").view()[0], '/');
+    EXPECT_EQ(u.as_string_view().find('+'), std::string_view::npos);
+    EXPECT_EQ(u.as_string_view().find('=', 7), std::string_view::npos);
+    EXPECT_EQ(u.as_string_view().find('/', 24), std::string_view::npos);
+    EXPECT_EQ(r.url("").as_string_view()[0], '/');
     // malformed: empty, every cut, a byte after, two requests
     EXPECT_FALSE(x509::ocsp_request::parse(sgcl::slice<const sgcl::byte>()).has_value());
     bytes_t der = vec(r.raw());
@@ -312,6 +313,82 @@ TEST(Crypto_X509_Revocation, RequestBoundaries) {
     EXPECT_EQ(vec(copy.raw()), der);
 }
 
+// A request is made for a serial number of at most 64 bytes (RFC 5280
+// allows 20; the parser takes any, as Go's does); a longer one is
+// errc::unsupported. The request was written into a fixed 1024-byte
+// buffer whose bound was an assert only: a serial of 2000 bytes wrote
+// below it on the stack in Release (audit crypto-pki 1; ASan shows it)
+TEST(Crypto_X509_Revocation, RequestOfALongSerial) {
+    hand root;
+    root.subject = root.issuer;   // "Hand Root", self-issued
+    auto issuer = parse_or_fail(root.build());
+    auto request_of = [&](size_t n, const x509::ocsp_request_options& o) {
+        hand leaf;
+        leaf.serial = der(0x02, bytes_t(n, 0x5a));   // positive, shortest form
+        auto c = parse_or_fail(leaf.build());
+        EXPECT_EQ(c.serial_number().size(), n);
+        return x509::ocsp_request::make(c, issuer, o);
+    };
+    for (size_t n : {size_t(65), size_t(950), size_t(2000), size_t(100000)}) {
+        auto r = request_of(n, {});
+        ASSERT_FALSE(r.has_value()) << n;
+        EXPECT_EQ(r.error().code(), errc::unsupported) << n;
+    }
+    // 64 bytes with the longest hash and a nonce: made, read back the same
+    for (auto h : {hash_id::sha1, hash_id::sha512}) {
+        for (size_t n : {size_t(1), size_t(20), size_t(64)}) {
+            auto r = request_of(n, {.hash = h, .nonce = true});
+            ASSERT_TRUE(r.has_value()) << n << ": " << r.error().message().as_string_view();
+            EXPECT_EQ(r->serial_number().size(), n);
+            auto back = x509::ocsp_request::parse(r->raw());
+            ASSERT_TRUE(back.has_value()) << n << ": " << back.error().message().as_string_view();
+            EXPECT_EQ(vec(back->serial_number().as_slice()), bytes_t(n, 0x5a));
+            EXPECT_EQ(vec(back->nonce().as_slice()), vec(r->nonce().as_slice()));
+        }
+    }
+}
+
+// The DER writer past its capacity writes nothing and stays failed, full,
+// so that no later part lands in front of what did not fit (audit
+// crypto-pki 8: the bound was an assert only; ASan shows the old write)
+TEST(Crypto_X509_Revocation, DerWriterPastItsCapacity) {
+    using sgcl::crypto::detail::DerWriter;
+    unsigned char big[32];
+    std::memset(big, 0x41, sizeof big);
+    DerWriter<16> w;
+    EXPECT_FALSE(w.failed());
+    w.put(big, 16);   // exactly full
+    EXPECT_FALSE(w.failed());
+    EXPECT_EQ(w.size(), 16u);
+    DerWriter<16> over;
+    over.put(big, 32);
+    EXPECT_TRUE(over.failed());
+    over.put(big, 1);
+    over.put((unsigned char)0x02);
+    over.wrap(0x30, 0);
+    EXPECT_TRUE(over.failed());
+    EXPECT_EQ(over.size(), 0u);   // a failed writer's content is empty, nothing of the buffer
+    DerWriter<16> late;
+    late.put(big, 10);
+    size_t mark = late.size();
+    late.put(big, 5);
+    late.wrap(0x04, mark);   // the header does not fit the one byte left
+    EXPECT_TRUE(late.failed());
+    late.put((unsigned char)0x30);
+    EXPECT_TRUE(late.failed());
+    EXPECT_EQ(late.size(), 0u);
+    DerWriter<1> one;
+    one.put((unsigned char)0x05);
+    EXPECT_FALSE(one.failed());
+    one.put((unsigned char)0x05);
+    EXPECT_TRUE(one.failed());
+    EXPECT_EQ(one.size(), 0u);
+    DerWriter<16> empty;
+    empty.put(big, 0);
+    EXPECT_FALSE(empty.failed());
+    EXPECT_EQ(empty.size(), 0u);
+}
+
 // The fixtures of `openssl ocsp`: good, revoked, unknown, by the delegated
 // responder, by the issuer, by a signer the issuer never named
 TEST(Crypto_X509_Revocation, ResponsesOfOpenSsl) {
@@ -328,12 +405,12 @@ TEST(Crypto_X509_Revocation, ResponsesOfOpenSsl) {
     EXPECT_TRUE(good->responder_key_hash().empty());
     EXPECT_EQ(good->signature_algorithm(), x509::signature_algorithm::ecdsa_with_sha256);
     auto s = good->verify(cert("good"), issuer, o);
-    ASSERT_TRUE(s.has_value()) << s.error().message().view();
+    ASSERT_TRUE(s.has_value()) << s.error().message().as_string_view();
     EXPECT_EQ(s->status, revocation_status::good);
     EXPECT_EQ(s->hash, hash_id::sha1);
     EXPECT_EQ(vec(s->serial_number), vec(cert("good").serial_number()));
     ASSERT_TRUE(s->next_update.has_value());
-    EXPECT_GT(s->next_update->unix(), s->this_update.unix());
+    EXPECT_GT(s->next_update->unix_seconds(), s->this_update.unix_seconds());
     EXPECT_FALSE(s->revocation_time.has_value());
     EXPECT_TRUE(good->check_signature_from(cert("responder")).has_value());
     EXPECT_EQ(good->check_signature_from(issuer).error().reason(), reason::invalid_signature);
@@ -460,7 +537,7 @@ TEST(Crypto_X509_Revocation, ResponseSigners) {
     ASSERT_TRUE(rv.has_value());
     EXPECT_EQ(rv->status, revocation_status::revoked);
     EXPECT_EQ(rv->reason, revocation_reason::superseded);
-    EXPECT_EQ(rv->revocation_time->unix(), 1790000000 - 100);
+    EXPECT_EQ(rv->revocation_time->unix_seconds(), 1790000000 - 100);
     // a signature broken
     bytes_t der = make_response(response_spec());
     auto sig_at = x509::ocsp_response::parse(sv(der))->signature().size();
@@ -538,7 +615,7 @@ TEST(Crypto_X509_Revocation, ResponseMalformed) {
 TEST(Crypto_X509_Revocation, ListsOfOpenSsl) {
     auto issuer = cert("int");
     auto crl = x509::revocation_list::parse(sv(file_bytes("int.crl")));
-    ASSERT_TRUE(crl.has_value()) << crl.error().message().view();
+    ASSERT_TRUE(crl.has_value()) << crl.error().message().as_string_view();
     EXPECT_EQ(crl->version(), 2);
     EXPECT_EQ(crl->issuer().to_string(), "CN=SGCL Revocation Intermediate");
     EXPECT_EQ(vec(crl->number()), (bytes_t{0x02}));
@@ -642,6 +719,60 @@ TEST(Crypto_X509_Revocation, ListTimesAndScope) {
     EXPECT_EQ(signed_by_int.check_signature_from(cert("good")).error().reason(), reason::unknown_authority);
 }
 
+// A list of one partition (issuingDistributionPoint with a
+// distributionPoint, RFC 5280 §6.3.3 (b)(2)(i)) speaks only of the
+// certificates that name its point: one without cRLDistributionPoints, or a
+// point the list names otherwise than by a URI (nameRelativeToCRLIssuer, a
+// directoryName), is revocation_unknown, never good (the audit's
+// crypto-pki 4: a certificate revoked in another partition read as good)
+TEST(Crypto_X509_Revocation, AListOfOnePartition) {
+    auto issuer = cert("int");
+    auto good = cert("good");             // its point: http://127.0.0.1:47812/int.crl
+    auto no_point = cert("responder");    // signed by int, no cRLDistributionPoints
+    ASSERT_TRUE(no_point.crl_distribution_points().empty());
+    ASSERT_EQ(no_point.raw_issuer().size(), good.raw_issuer().size());
+    const auto now = at(1800000000);
+    crl_spec s;
+    // the full name a URI of good's: good covered, the certificate without a point not
+    std::string url = "http://127.0.0.1:47812/int.crl";
+    s.extensions = {{"2.5.29.28", der(0x30, der(0xa0, der(0xa0, der(0x86, bytes_t(url.begin(), url.end())))))}};
+    auto by_uri = x509::revocation_list::parse(sv(make_crl(s))).value();
+    EXPECT_EQ(by_uri.status_of(good, issuer, now).value(), revocation_status::good);
+    auto none = by_uri.status_of(no_point, issuer, now);
+    ASSERT_FALSE(none);
+    EXPECT_EQ(none.error().reason(), reason::revocation_unknown);
+    // a point relative to the issuer ([1] RDN: CN=par): no URI to match, for either
+    const bytes_t rdn = {0x30, 0x0a, 0x06, 0x03, 0x55, 0x04, 0x03, 0x0c, 0x03, 'p', 'a', 'r'};
+    s.extensions = {{"2.5.29.28", der(0x30, der(0xa0, der(0xa1, rdn)))}};
+    auto relative = x509::revocation_list::parse(sv(make_crl(s))).value();
+    EXPECT_TRUE(relative.distribution_point().empty());
+    EXPECT_EQ(relative.status_of(good, issuer, now).error().reason(), reason::revocation_unknown);
+    EXPECT_EQ(relative.status_of(no_point, issuer, now).error().reason(), reason::revocation_unknown);
+    // a full name of a directoryName alone ([4] Name): the same
+    s.extensions = {{"2.5.29.28", der(0x30, der(0xa0, der(0xa0, der(0xa4, der(0x30, der(0x31, rdn))))))}};
+    auto directory = x509::revocation_list::parse(sv(make_crl(s))).value();
+    EXPECT_TRUE(directory.distribution_point().empty());
+    EXPECT_EQ(directory.status_of(good, issuer, now).error().reason(), reason::revocation_unknown);
+    // a directoryName beside good's URI: matched by the URI
+    s.extensions = {{"2.5.29.28", der(0x30, der(0xa0, der(0xa0, [&] {
+                         bytes_t both = der(0xa4, der(0x30, der(0x31, rdn)));
+                         bytes_t u = der(0x86, bytes_t(url.begin(), url.end()));
+                         both.insert(both.end(), u.begin(), u.end());
+                         return both;
+                     }())))}};
+    auto mixed = x509::revocation_list::parse(sv(make_crl(s))).value();
+    EXPECT_EQ(mixed.status_of(good, issuer, now).value(), revocation_status::good);
+    EXPECT_EQ(mixed.status_of(no_point, issuer, now).error().reason(), reason::revocation_unknown);
+    // no point at all (a scope of user certificates only): the whole issuer's, both covered
+    s.extensions = {{"2.5.29.28", bytes_t{0x30, 0x03, 0x81, 0x01, 0xff}}};
+    auto whole = x509::revocation_list::parse(sv(make_crl(s))).value();
+    EXPECT_EQ(whole.status_of(good, issuer, now).value(), revocation_status::good);
+    EXPECT_EQ(whole.status_of(no_point, issuer, now).value(), revocation_status::good);
+    // no issuingDistributionPoint: the same
+    auto plain = x509::revocation_list::parse(sv(make_crl(crl_spec()))).value();
+    EXPECT_EQ(plain.status_of(no_point, issuer, now).value(), revocation_status::good);
+}
+
 // A large list: read without an entry's allocation, looked up against
 // OpenSSL's own lookup
 TEST(Crypto_X509_Revocation, LargeList) {
@@ -706,4 +837,14 @@ TEST(Crypto_X509_Revocation, ListMalformed) {
     EXPECT_EQ(vec(fp->raw()), der_bytes);
     EXPECT_FALSE(x509::revocation_list::from_pem(sgcl::string(read_file(rdir() + "/good.pem"))).has_value());
     EXPECT_FALSE(x509::revocation_list::from_pem(sgcl::string()).has_value());
+}
+
+// A list keeps its entries in managed memory (DESIGN 886): the plain memory
+// a revocation_list of 1000 entries keeps, held (on the base, ef05910dd,
+// its entries of 32 B in a std::vector, 32 KB)
+TEST(X509RevocationMemory, AListKeepsItsEntriesInManagedMemory) {
+    crl_spec spec;
+    spec.count = 1000;
+    const bytes_t der = make_crl(spec);
+    EXPECT_LT(plain_bytes_per_object("revocation_list of 1000 entries", 50, [&](size_t) { return x509::revocation_list::parse(sv(der)).value(); }), 1024.0);
 }

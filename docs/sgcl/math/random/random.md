@@ -42,8 +42,8 @@ Making a default `random` inside a hot loop is the wrong shape: make it once and
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 using namespace sgcl;
 

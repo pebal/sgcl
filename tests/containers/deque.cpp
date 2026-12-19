@@ -3,8 +3,13 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-#include "sgcl/core/deque.h"
-#include "tests/types.h"
+#include <sgcl/core/collector.h>
+#include <sgcl/core/deque.h>
+#include <sgcl/core/queue.h>
+#include <sgcl/core/stack.h>
+#include <tests/types.h>
+
+#include <atomic>
 
 #include <algorithm>
 #include <deque>
@@ -665,11 +670,13 @@ TEST(Deque_Test, SpareBlocks) {
         EXPECT_TRUE(dq.empty());
     });
     EXPECT_EQ(collector::get_live_object_count(), 1u);   // the map alone
-    dq.push_back(7);
-    dq.push_front(6);
-    std::vector<long> expected = {6, 7};
-    EXPECT_EQ(std::vector<long>(dq.begin(), dq.end()), expected);
-    dq.clear();
+    off_frame([&] {   // UBSan keeps the block pointers its checks read in this frame (tests/types.h)
+        dq.push_back(7);
+        dq.push_front(6);
+        std::vector<long> expected = {6, 7};
+        EXPECT_EQ(std::vector<long>(dq.begin(), dq.end()), expected);
+        dq.clear();
+    });
     EXPECT_EQ(collector::get_live_object_count(), 0u);
 }
 
@@ -1035,13 +1042,20 @@ TEST(Deque_Test, StringElements) {
 }
 
 // Elements holding tracked pointers: what they point to stays alive with
-// the element, and dies with it.
+// the element, and dies with it. The deques are touched only inside
+// off_frame and counted from this frame, which holds nothing but their own
+// words (RULES §7, "Counting objects"): an operation run here left a word of
+// the cleared map in this frame in the optimized build with assertions,
+// which kept six objects through the last count (DESIGN 1292).
 TEST(Deque_Test, TrackedElements) {
     sgcl::deque<Foo> dq;
-    dq.emplace_back(1);
-    dq.push_back(Foo(2));
-    dq.emplace_front(0);
-    dq.insert(dq.begin() + 1, Foo(7));
+    sgcl::deque<tracked_ptr<Baz>> ptrs;
+    off_frame([&] {
+        dq.emplace_back(1);
+        dq.push_back(Foo(2));
+        dq.emplace_front(0);
+        dq.insert(dq.begin() + 1, Foo(7));
+    });
     collector::force_collect(true);
     EXPECT_EQ(collector::get_live_object_count(), 7u);   // the map, two blocks, four Baz
     std::vector<int> values;
@@ -1052,22 +1066,29 @@ TEST(Deque_Test, TrackedElements) {
     });
     std::vector<int> expected = {0, 7, 1, 2};
     EXPECT_EQ(values, expected);
-    dq.erase(dq.begin() + 1);
+    off_frame([&] {
+        dq.erase(dq.begin() + 1);
+    });
     EXPECT_EQ(collector::get_live_object_count(), 6u);
-    dq.pop_front();
+    off_frame([&] {
+        dq.pop_front();
+    });
     EXPECT_EQ(collector::get_live_object_count(), 5u);   // the Baz went with the element, the emptied front block stays as the spare
 
-    sgcl::deque<tracked_ptr<Baz>> ptrs;
-    for (int i = 0; i < 1000; ++i) {
-        ptrs.push_back(make_tracked<Baz>(i));
-    }
+    off_frame([&] {
+        for (int i = 0; i < 1000; ++i) {
+            ptrs.push_back(make_tracked<Baz>(i));
+        }
+    });
     collector::force_collect(true);
     off_frame([&] {
         for (int i = 0; i < 1000; ++i) {
             ASSERT_EQ(ptrs[i]->value, i);
         }
     });
-    ptrs.erase(ptrs.begin() + 100, ptrs.begin() + 600);
+    off_frame([&] {
+        ptrs.erase(ptrs.begin() + 100, ptrs.begin() + 600);
+    });
     EXPECT_EQ(ptrs.size(), 500u);
     // 512 pointers per block: the 500 left, shifted by the erasure, span
     // two blocks; with the map, the 500 Baz and the five objects of dq
@@ -1075,13 +1096,15 @@ TEST(Deque_Test, TrackedElements) {
     off_frame([&] {
         EXPECT_EQ(ptrs[100]->value, 600);
     });
-    ptrs.clear();
-    dq.clear();
+    off_frame([&] {
+        ptrs.clear();
+        dq.clear();
+    });
     EXPECT_EQ(collector::get_live_object_count(), 0u);
 }
 
-// A deque inside a managed object: when the object becomes garbage the
-// collector destroys the elements through the blocks.
+// A deque inside a managed object: when the object becomes garbage, the
+// deque's destructor, run by the sweep, destroys the elements.
 TEST(Deque_Test, DequeInsideManagedObject) {
     struct Holder {
         sgcl::deque<Int> values;
@@ -1650,4 +1673,210 @@ TEST(Deque_Test, IteratorsAsThePageStatesThem) {
     d.swap(other);
     EXPECT_EQ(first, other.begin());
     EXPECT_EQ(*fifty, 50);
+}
+
+// An element type equal to size_type: the helper taking an index and the one
+// taking an element were one overload set, ambiguous for deque<size_t>, so
+// push_back did not compile (found by sgcl/net/jsonrpc's deque<unsigned long>)
+TEST(Deque_Test, ElementsOfTheIndexType) {
+    sgcl::deque<size_t> d;
+    d.push_back(size_t(2));
+    d.push_front(size_t(1));
+    EXPECT_EQ(d.emplace_back(size_t(4)), 4u);
+    EXPECT_EQ(d.emplace_front(size_t(0)), 0u);
+    auto it = d.insert(d.begin() + 3, size_t(3));
+    EXPECT_EQ(*it, 3u);
+    it = d.emplace(d.end(), size_t(5));
+    EXPECT_EQ(*it, 5u);
+    for (size_t i = 0; i < 2000; ++i) {   // through new blocks at both ends
+        d.push_back(6 + i);
+        d.push_front(size_t(0) - 1 - i);
+    }
+    d.erase(d.begin(), d.begin() + 2000);
+    d.erase(d.begin() + 6, d.end());
+    ASSERT_EQ(d.size(), 6u);
+    for (size_t i = 0; i < d.size(); ++i) {
+        EXPECT_EQ(d[i], i);
+        EXPECT_EQ(d.at(i), i);
+    }
+    EXPECT_EQ(d.front(), 0u);
+    EXPECT_EQ(d.back(), 5u);
+    EXPECT_THROW((void)d.at(6), std::out_of_range);
+}
+
+// The destructor of a dying managed object reads its member deque, queue
+// and stack (core README, The rules, 5: a member container may be read or
+// cleared there, its elements intact until its own destructor destroys
+// them). The blocks have no destroy function: the deque destroys its
+// elements itself, in its destructor, after the owner's destructor body.
+// On the old code each block destroyed its elements when the sweep reached
+// it, in any order and on any helper: 13 925 of the 280 000 reads saw a
+// destroyed element (coreaudit-core-2026-10-20, C1; DESIGN 668).
+namespace {
+    // An element that reads -1 once destroyed
+    struct Marked {
+        static inline std::atomic<long> alive = 0;
+        int v = 1;
+
+        Marked() noexcept {
+            alive.fetch_add(1, std::memory_order_relaxed);
+        }
+
+        Marked(const Marked&) noexcept {
+            alive.fetch_add(1, std::memory_order_relaxed);
+        }
+
+        Marked& operator=(const Marked&) = default;
+
+        ~Marked() {
+            v = -1;
+            alive.fetch_sub(1, std::memory_order_relaxed);
+        }
+    };
+
+    std::atomic<long> reads_seen = 0;
+    std::atomic<long> reads_destroyed = 0;
+
+    void read_marked(const Marked& e) noexcept {
+        reads_seen.fetch_add(1, std::memory_order_relaxed);
+        if (e.v != 1) {
+            reads_destroyed.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
+
+    struct ReadsItsDeque {
+        sgcl::deque<Marked> d;
+        sgcl::queue<Marked> q;
+        sgcl::stack<Marked> s;
+
+        ~ReadsItsDeque() {
+            for (auto& e : d) {
+                read_marked(e);
+            }
+            if (!q.empty()) {
+                read_marked(q.front());
+                read_marked(q.back());
+            }
+            if (!s.empty()) {
+                read_marked(s.top());
+            }
+        }
+    };
+
+    SGCL_NOINLINE void make_readers(int n) {
+        for (int i = 0; i < n; ++i) {
+            tracked_ptr<ReadsItsDeque> h = make_tracked<ReadsItsDeque>();
+            for (int k = 0; k < 4; ++k) {
+                h->d.emplace_back();
+            }
+            h->q.emplace();
+            h->q.emplace();
+            h->s.emplace();
+        }
+    }
+}
+
+TEST(Deque_Test, AMemberDequeIsIntactInItsOwnersDestructorInASweep) {
+    reads_seen = 0;
+    reads_destroyed = 0;
+    long before = Marked::alive.load();
+    for (int round = 0; round < 20; ++round) {
+        make_readers(2000);
+        collector::clear_stack(SIZE_MAX);
+        collector::force_collect(true);
+    }
+    collector::force_collect(true);
+    EXPECT_EQ(reads_seen.load(), 20 * 2000 * 7);
+    EXPECT_EQ(reads_destroyed.load(), 0);
+    EXPECT_EQ(Marked::alive.load(), before);
+}
+
+// A deque whose map and blocks are old (marked by earlier full cycles)
+// moved into a young managed object that dies: the young cycle that sweeps
+// the object destroys the elements, through the deque's destructor. On the
+// old code the old blocks held them until the next full cycle (up to eight
+// young cycles later): 3 elements alive after 3 young cycles; now none
+// after the first.
+namespace {
+    struct OldDeque {
+        sgcl::deque<Marked> d;
+    };
+
+    // Forced inline: the clearing runs from the caller's own frame, so the
+    // words of its earlier calls below it are zeroed; a frame of its own
+    // would keep those it never writes (DESIGN 1115, rules_lint W3)
+    SGCL_ALWAYS_INLINE void full_cycles(collector::stepper& s, int n) {
+        s.full(true);
+        for (int i = 0; i < n; ++i) {
+            collector::clear_stack(SIZE_MAX);
+            s.finish_cycle();
+        }
+    }
+}
+
+TEST(Deque_Test, OldBlocksDieWithAYoungOwner) {
+    long before = Marked::alive.load();
+    collector::stepper s(false);
+    full_cycles(s, 2);
+    tracked_ptr<OldDeque> a;
+    off_frame([&] {
+        a = make_tracked<OldDeque>();
+        for (int i = 0; i < 3; ++i) {
+            a->d.emplace_back();
+        }
+    });
+    full_cycles(s, 2);   // the holder, the map and the block old and marked
+    s.full(false);       // young cycles from here
+    off_frame([&] {
+        tracked_ptr<OldDeque> b = make_tracked<OldDeque>();   // young
+        b->d = std::move(a->d);                                // the old map and block move into it
+    });                                                        // b dropped: garbage
+    EXPECT_EQ(Marked::alive.load(), before + 3);
+    for (int i = 0; i < 3 && Marked::alive.load() != before; ++i) {
+        collector::clear_stack(SIZE_MAX);
+        s.finish_cycle();
+    }
+    EXPECT_EQ(Marked::alive.load(), before);
+    a = nullptr;
+    full_cycles(s, 1);
+}
+
+// A cycle through a deque, a queue and a stack in a managed object: the
+// elements point back at the object holding them; once the program lets
+// go of it, a collection takes the object, the maps, the blocks and the
+// elements (RULES section 11, point 10)
+namespace {
+    struct InCycle;
+
+    struct Back {
+        tracked_ptr<InCycle> owner;
+        Int counted;
+    };
+
+    struct InCycle {
+        sgcl::deque<Back> d;
+        sgcl::queue<Back> q;
+        sgcl::stack<Back> s;
+    };
+
+    SGCL_NOINLINE void make_cycle() {
+        tracked_ptr<InCycle> h = make_tracked<InCycle>();
+        for (int i = 0; i < 1000; ++i) {   // past a block: 4096 / sizeof(Back) elements each
+            h->d.push_back(Back{h, Int(i)});
+            h->d.push_front(Back{h, Int(-i)});
+            h->q.push(Back{h, Int(i)});
+            h->s.push(Back{h, Int(i)});
+        }
+    }
+}
+
+TEST(Deque_Test, ACycleThroughTheElementsIsCollected) {
+    collector::force_collect(true);
+    auto objects = collector::get_live_object_count();
+    auto ints = Int::counter.load();
+    make_cycle();
+    collector::clear_stack(SIZE_MAX);
+    collector::force_collect(true);
+    EXPECT_EQ(collector::get_live_object_count(), objects);
+    EXPECT_EQ(Int::counter.load(), ints);
 }

@@ -5,15 +5,25 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/mixin/mixin.h"
-#include "detail/hamt.h"
+#include <sgcl/core/detail/from_range.h>
+#include <sgcl/core/detail/held_access.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/detail/transparent.h>
+#include <sgcl/core/mixin/mixin.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/immutable/detail/hamt.h>
+#include <sgcl/immutable/detail/nothrow_iteration.h>
 
+#include <concepts>
+#include <cstddef>
 #include <functional>
 #include <initializer_list>
 #include <iterator>
+#include <ranges>
 #include <utility>
 
-namespace sgcl::immutable {
+namespace sgcl::inline v1::immutable {
     namespace detail {
         template<class Key, class Hash, class KeyEqual>
         struct SetTraits {
@@ -37,8 +47,7 @@ namespace sgcl::immutable {
     // words, the size and the root, living where a tracked_ptr may.
     template<class Key, class Hash = std::hash<Key>, class KeyEqual = std::equal_to<Key>>
     class set   // read as any range; contains and find by the key, its own
-    : public mixin::enumerable<set<Key, Hash, KeyEqual>>
-    , public mixin::immutable<set<Key, Hash, KeyEqual>> {
+    : public mixin::container_ops<set<Key, Hash, KeyEqual>, Key> {
         using Trie = detail::Hamt<detail::SetTraits<Key, Hash, KeyEqual>>;
 
         static_assert(sgcl::detail::nothrow_function_object<Hash, const Key&>, "sgcl::immutable::set: Hash must be noexcept");
@@ -55,6 +64,7 @@ namespace sgcl::immutable {
         static constexpr bool NothrowLookup = Trie::template NothrowLookup<K>;
 
     public:
+        using families = sgcl::families<sgcl::family::immutable<Key>>;
         using key_type = Key;
         using value_type = Key;
         using hasher = Hash;
@@ -83,6 +93,15 @@ namespace sgcl::immutable {
         : set(ilist.begin(), ilist.end(), hash, equal) {
         }
 
+        // From a range of the elements or of what they are made of (for a
+        // map, pairs of other types and tuples of two: views::zip), as
+        // C++23's from_range; the end may be a sentinel. Built at once, as
+        // from two iterators; its one form (DESIGN 1021)
+        template<sgcl::detail::ElementRange<value_type> R>
+        SGCL_INLINE_HOT set(from_range_t, R&& r, const Hash& hash = Hash(), const KeyEqual& equal = KeyEqual()) noexcept(noexcept(std::ranges::begin(r)) && noexcept(std::ranges::end(r)) && Trie::template NothrowBuild<std::ranges::iterator_t<R>, std::ranges::sentinel_t<R>>)
+        : _trie(std::ranges::begin(r), std::ranges::end(r), hash, equal) {
+        }
+
         set(const set&) noexcept = default;
         set(set&&) noexcept = default;
         set& operator=(const set&) noexcept = default;
@@ -106,6 +125,15 @@ namespace sgcl::immutable {
 
         SGCL_INLINE_HOT size_type size() const noexcept {
             return _trie.size();
+        }
+
+        // The most elements it may hold: an entry of a node each, as many as
+        // the address space has room for (PTRDIFF_MAX / sizeof(entry)). Never
+        // passed: a version shares nodes with others but holds each element
+        // in one entry of its own trie, so memory ends the program first,
+        // and no operation checks it
+        SGCL_INLINE_HOT constexpr size_type max_size() const noexcept {
+            return _trie.max_size();
         }
 
         SGCL_INLINE_HOT bool empty() const noexcept {
@@ -261,6 +289,32 @@ namespace sgcl::immutable {
 
         // The same elements: a lookup per element, by the hash and the
         // equality, which cannot throw
+        // The union: every key of this set and of other. The two tries
+        // walked together: a subtrie they share taken whole, a slot one
+        // has alone linked as it is (detail/hamt.h); this set itself when
+        // other adds nothing
+        SGCL_INLINE_HOT set merge(const set& other) const noexcept(NothrowErase) {
+            return set(_trie.merged(other._trie));
+        }
+
+        // The keys of this set that other has
+        SGCL_INLINE_HOT set intersect(const set& other) const noexcept(NothrowErase) {
+            return set(_trie.intersected(other._trie));
+        }
+
+        // The keys of this set that other has not
+        SGCL_INLINE_HOT set subtract(const set& other) const noexcept(NothrowErase) {
+            return set(_trie.subtracted(other._trie));
+        }
+
+        // The keys pred accepts: the nodes on the paths to the others
+        // copied, the rest shared; this set itself when pred accepts all
+        template<class Pred>
+        requires std::predicate<Pred&, const Key&>
+        set filter(Pred pred) const noexcept(NothrowErase && std::is_nothrow_invocable_v<Pred&, const Key&>) {
+            return set(_trie.filtered(pred));
+        }
+
         SGCL_INLINE_HOT friend bool operator==(const set& a, const set& b) noexcept {
             return a._trie.equals(b._trie, [](const value_type&, const value_type&) noexcept { return true; });
         }
@@ -270,9 +324,21 @@ namespace sgcl::immutable {
         }
 
     private:
+        friend struct detail::DiffAccess;   // the trie, for diff and merge3 (diff.h)
+
         SGCL_INLINE_HOT explicit set(Trie trie) noexcept
         : _trie(std::move(trie)) {
         }
+
+        // The words that keep this version whole, for a walk that keeps an
+        // element across the program's code (sgcl::detail::HeldAccess,
+        // DESIGN 1511): a version is never changed, an assignment only
+        // replaces these words, so a place read under them stays valid
+        SGCL_INLINE_HOT size_t _sgcl_hold_version(tracked_ptr<const void>* out) const noexcept {
+            return _trie._sgcl_hold_version(out);
+        }
+
+        friend struct sgcl::detail::HeldAccess;
 
         Trie _trie;
     };
@@ -283,7 +349,22 @@ namespace sgcl::immutable {
     set(InputIt, InputIt, Hash = Hash(), KeyEqual = KeyEqual())
         -> set<typename std::iterator_traits<InputIt>::value_type, Hash, KeyEqual>;
 
+    template<std::ranges::input_range R,
+             class Hash = std::hash<std::ranges::range_value_t<R>>,
+             class KeyEqual = std::equal_to<std::ranges::range_value_t<R>>>
+    set(from_range_t, R&&, Hash = Hash(), KeyEqual = KeyEqual())
+        -> set<std::ranges::range_value_t<R>, Hash, KeyEqual>;
+
     template<class Key, class Hash = std::hash<Key>, class KeyEqual = std::equal_to<Key>>
     set(std::initializer_list<Key>, Hash = Hash(), KeyEqual = KeyEqual())
         -> set<Key, Hash, KeyEqual>;
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::immutable::set<int>) == 16);
+    static_assert(alignof(sgcl::immutable::set<int>) == 8);
+}
+#endif
+// ABI layout end

@@ -7,12 +7,13 @@
 // first byte picks the reader (directory, account, order, authorization,
 // challenge, renewal information), the rest is the text. What must hold:
 // no input crashes or hangs a reader; what a reader takes has what the RFC
-// requires (a status of its set, the required URLs, a token for the
-// challenges of §8, a window whose start is not after its end), and the
-// same text read again gives the same object.
+// requires (a status of its set, the required URLs, a token of base64url
+// of 22 characters at least for the challenges of §8, a window whose start
+// is not after its end), and the same text read again gives the same object.
 // Built with libFuzzer (tests/fuzz/run.sh tests/net/acme/fuzz/acme_objects_fuzz.cpp)
 // or replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/net/acme/detail/parse.h"
+#include <src/net/acme/detail/parse.h>
+#include <tests/encoding/document_values.h>
 
 #include <cstdint>
 #include <string_view>
@@ -46,7 +47,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         case 0: {
             auto r = d::parse_directory(*j);
             if (r) {
-                check(!r->new_nonce.empty() || (*j)["newNonce"].as_string().has_value());
+                check(!r->new_nonce.empty() || exact_string((*j)["newNonce"]).has_value());
                 auto again = d::parse_directory(*j);
                 check(again && again->new_order == r->new_order && again->profiles.size() == r->profiles.size());
             }
@@ -62,7 +63,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         case 2: {
             auto r = d::parse_order(*j, url);
             if (r) {
-                check(known(r->status) && (*j)["finalize"].as_string().has_value());
+                check(known(r->status) && exact_string((*j)["finalize"]).has_value());
                 if (r->error) {
                     check(!r->error->type.empty());
                     (void)r->error->code();
@@ -79,7 +80,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
                 for (auto& c : r->challenges) {
                     check(known(c.status) && !c.type.empty() && !c.url.empty());
                     if (c.type == "http-01" || c.type == "dns-01" || c.type == "tls-alpn-01") {
-                        check(!c.token.empty());
+                        check(d::token_ok(c.token.as_string_view()));
                     }
                 }
             }
@@ -89,6 +90,9 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
             auto r = d::parse_challenge(*j);
             if (r) {
                 check(known(r->status));
+                if (r->type == "http-01" || r->type == "dns-01" || r->type == "tls-alpn-01") {
+                    check(d::token_ok(r->token.as_string_view()));   // base64url, 22 characters at least (§8.3)
+                }
             }
             break;
         }

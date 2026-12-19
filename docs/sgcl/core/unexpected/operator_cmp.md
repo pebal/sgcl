@@ -8,7 +8,7 @@ friend bool operator==(const unexpected& x, const unexpected<E2>& y)
     noexcept(noexcept(bool(x.error() == y.error())));
 ```
 
-Compares the errors: `x.error() == y.error()`. A hidden friend, found by the argument's type alone; `!=` is its
+Compares the errors: `x.error() == y.error()`. Takes part only when the errors compare with `==`. A hidden friend, found by the argument's type alone; `!=` is its
 negation, rewritten by the compiler.
 
 ## Parameters
@@ -32,8 +32,8 @@ What the comparison of the errors throws; none when it is noexcept.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

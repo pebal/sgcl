@@ -5,12 +5,15 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../weak_ptr.h"
-#include "tracked.h"
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/type_info.h>
+#include <sgcl/core/weak_ptr.h>
+#include <sgcl/core/detail/tracked.h>
 
+#include <cstddef>
 #include <type_traits>
 
-namespace sgcl::detail {
+namespace sgcl::inline v1::detail {
     template<class T>
     struct IsWeakPtr : std::false_type {};
 

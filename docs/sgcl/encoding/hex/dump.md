@@ -3,10 +3,8 @@
 # sgcl::encoding::hex::dump
 
 ```cpp
-static string dump(const slice<const byte>& data);    // (1)
-static string dump(const string& text);               // (2)
-template<class T>
-static string dump(const T& text);                    // (3)
+static string dump(span<const byte> data);    // (1)
+static string dump(string_view text);         // (2)
 ```
 
 The lines `hexdump -C` writes of bytes, as Go's `hex.Dump` writes them, line for line: the offset in eight
@@ -15,9 +13,9 @@ characters between bars, a dot for what is not printable ASCII. The short line a
 they are. There is no closing line with the total that `hexdump -C` writes. Every line ends in `'\n'`.
 
 1. The dump of `data`.
-2. The dump of the bytes of `text`.
-3. The same as (2) for a literal, a character array or a `std::string_view`, read where it lies; it takes part
-   only for those.
+2. The dump of the bytes of `text`, read where they lie. The text is given as a [string_view](../../core/aliases.md),
+   which every text converts to: a string or a piece of one, a `std::string`, a literal, a `char*` or a `const char*`
+   up to its NUL. A text never reaches (1), nor bytes (2).
 
 ## Parameters
 
@@ -41,8 +39,8 @@ Linear in the size of the input.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

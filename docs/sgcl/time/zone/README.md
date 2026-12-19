@@ -3,14 +3,14 @@
 # sgcl::time::zone
 
 ```cpp
-#include "sgcl/time/zone.h"   // or "sgcl/time.h"
+#include <sgcl/time/zone.h>   // or <sgcl/time.h>
 
 namespace sgcl::time {
     class zone;
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::time::zone` is a time zone: the rules that give a place's clock its offset from UTC at every moment, the
 abbreviation it shows (`CEST`) and whether it is daylight saving time. It is Go's `*time.Location`, Java's
@@ -29,7 +29,8 @@ A zone is one word, a `tracked_ptr` to its data, so it lives where a `tracked_pt
 object, in a container of the library — as a [string](../../core/string/README.md) does, and a function of this module takes
 one as `const zone&`. The zones of the database and the fixed offsets are kept for the rest of the program in a
 registry, finitely many of both, as `std::chrono::tzdb` keeps its `time_zone`s: the second `load` of a name finds
-the first one's zone and reads nothing, from any thread. A zone made from bytes or a string of any origin
+the first one's zone and reads nothing, from any thread. A name is the database's own spelling, so no text from
+outside makes the registry grow past the names the database has. A zone made from bytes or a string of any origin
 (`from_tzif`, `from_posix`) is kept by the zones and datetimes that have it, and by nothing else: the collector
 takes it with the last of them.
 
@@ -42,7 +43,11 @@ datetime asks its own zone the same (`t.offset()`, `t.abbreviation()`).
 - A zone is one word; `zone()`, UTC, is the null pointer and allocates nothing.
 - Nothing waits once a zone is loaded. `load`, the constructor from a name, `local` and `available` read files on
   the thread that asks, `load` once for each name; a task that loads a zone of the database for the first time
-  blocks its worker for the read of a file of some kilobytes.
+  blocks its worker for the read of a file of some kilobytes, and the first of a process for the listing of the
+  database's names besides ([How it works](#how-it-works)).
+- A name of the database is spelled as the database spells it: `"Europe/Warsaw"`. Any other spelling, a case
+  variant included, is an unknown zone on every file system, also where the file system would open the same file
+  for `"europe/warsaw"`.
 - The reading is written from RFC 9636 (which replaced RFC 8536) and POSIX. A file is checked whole before
   anything is built from it, and a file that is not one is an [error](../error/README.md) with the byte it stopped on.
 - A zone's table drops the transitions that change nothing and carries the rule of the file's footer to the year
@@ -53,9 +58,12 @@ datetime asks its own zone the same (`t.offset()`, `t.abbreviation()`).
 - A transition is a change of the offset, of daylight saving time or of the abbreviation.
 - Two zones are equal when they are the same zone: the same name loaded twice, the same offset, the same bytes
   under the same name, the same TZ string. `Poland` and `Europe/Warsaw`, one a link to the other, are two zones
-  with the same rules.
-- Windows has no directory of the database; there `load` finds nothing, and `from_tzif` takes a database one
-  carries.
+  with the same rules. A zone made from bytes or a string is found again by the same ones while no cycle has found
+  it unreachable between: one a cycle found so and a weak pointer of the program brought back lives on beside the
+  new zone the same bytes or string make ([from_posix](from_posix.md)).
+- Windows has no directory of the database: there `load` finds what [sgcl/time/tzdata.h](../tzdata.md), the
+  database built into a program that includes it, has, and nothing without it; `from_tzif` takes a database of
+  one's own.
 
 ### From code written for Go
 
@@ -68,7 +76,23 @@ datetime asks its own zone the same (`t.offset()`, `t.abbreviation()`).
 | `time.Local` | `zone::local()`, whose `name()` is the database's, `"Europe/Warsaw"`, not `"Local"` |
 | `time.LoadLocationFromTZData(name, data)` | `zone::from_tzif(data, name)`; and `zone::from_posix(rule)`, which Go has not |
 | — | `z.offset_at(t)`, `next_transition`, `previous_transition`, `zone::available()`: Go cannot list the changes of a zone or the zones |
-| `time/tzdata`, a database built in | none: later, with Windows; `from_tzif` takes a database one carries |
+| `time/tzdata`, a database built in | `#include <sgcl/time/tzdata.h>` ([tzdata.h](../tzdata.md)) |
+
+## How it works
+
+The first `load` or `available` of a process lists the names of the system's database: the files under the first
+of its directories that exists, which is the database (the places after it are not read), `posix/` and `right/` left
+out, read from the directories themselves and sorted, once for the process. On macOS, 604 names in 21 directories,
+the listing adds to the first load of a process about 0.7 ms on a lightly loaded machine and up to about 1.7 ms
+under load, as measured; nothing after it. A name is then looked up among them by a binary search before any file
+is opened: only a name found there is read and kept, and one found nowhere, or whose file is gone since the
+listing, goes to the database built in, by that database's own names, or is unknown.
+
+So the registry holds at most the names the system's database lists, the names of the database built in, and the
+fixed offsets: whole seconds of less than a day either way, at most 172 799 of them, every one of which a text can
+reach (an iCalendar `UTC-OFFSET` carries seconds). A zone in the registry costs its table of transitions once, for
+the rest of the program; a fixed offset about 284 B, so the offsets that are not quarter hours (172 608) could hold
+about 48 MB for good: no input makes more of them than these.
 
 ## Member functions
 
@@ -113,8 +137,8 @@ datetime asks its own zone the same (`t.offset()`, `t.abbreviation()`).
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/time.h"
+#include <sgcl/io.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 

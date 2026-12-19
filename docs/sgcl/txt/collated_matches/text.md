@@ -3,11 +3,13 @@
 # sgcl::txt::collated_matches::text
 
 ```cpp
-slice<const char> text() const noexcept;
+string_slice text() const noexcept;
 ```
 
-Returns the text the range walks, as a slice of the string the range holds: the elements are slices of it and the
-positions of the iterator are bytes of it. A piece of a text or a C text is the copy the range holds.
+Returns the text the range walks, the slice the range holds with the object its bytes lie in: the elements are
+slices of it and the positions of the iterator are bytes of it. A slice given to the constructor is this slice, the
+same object and the same bytes, nothing copied; a string is a slice of all of it; a literal, a pointer or a
+`std::string` is a slice of the string made of it at the call.
 
 ## Parameters
 
@@ -28,8 +30,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

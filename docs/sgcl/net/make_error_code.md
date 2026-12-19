@@ -3,7 +3,7 @@
 # sgcl::net::make_error_code
 
 ```cpp
-#include "sgcl/net/error.h"   // or "sgcl/net.h"
+#include <sgcl/net/error.h>   // or <sgcl/net.h>
 
 namespace sgcl::net {
     error_code make_error_code(errc e) noexcept;
@@ -35,8 +35,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

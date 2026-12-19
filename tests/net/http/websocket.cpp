@@ -16,13 +16,28 @@
 // through an HTTP proxy and SOCKS5; interop with a peer written by hand in
 // Go from the RFC with the standard library alone (go_websocket/main.go),
 // and with curl where its build has ws (skipped otherwise).
-#include "tests/types.h"
-#include "tests/source_root.h"
-#include "tests/net/socks5_server.h"
-#include "tests/net/http/proxy_server.h"
-#include "sgcl/net/http/http.h"
-#include "sgcl/compress.h"
+#include <tests/types.h>
+#include <tests/common/temp_dir.h>
+#include <tests/common/eventually.h>
+#include <src/net/http/detail/websocket.h>
+#include <src/net/http/websocket_state.h>   // read_pending: a receive waits (the keep-alive's rule)
+#include <src/net/connection_state.h>         // socket_fd: the systems' buffers made small
+#include <src/core/detail/collector.h>        // the weak phase's seam of a build with assertions (debug_weak_cell_hook)
+#include <tests/net/helper_process.h>
+#include <tests/source_root.h>
+#include <tests/net/socks5_server.h>
+#include <tests/net/http/proxy_server.h>
+#include <sgcl/async/timeout.h>
+#include <sgcl/core/detail/park.h>   // the test hook's wait, parked
+#include <sgcl/net/http/http.h>
+#include <sgcl/compress.h>
+#include <tests/common/text_bytes.h>
 
+#include <sys/socket.h>
+
+#include <atomic>
+#include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -49,8 +64,8 @@ namespace {
         return std::string(reinterpret_cast<const char*>(v.data()), v.size());
     }
 
-    slice<const byte> bytes_of(const std::string& s) {
-        return slice<const byte>(reinterpret_cast<const byte*>(s.data()), s.size());
+    span<const byte> bytes_of(const std::string& s) {
+        return span<const byte>(reinterpret_cast<const byte*>(s.data()), s.size());
     }
 
     std::string testdata(const std::string& name) {
@@ -96,6 +111,25 @@ namespace {
             return true;
         }
 
+        // fill() with a real-time net (test_wait's): bytes that do not come
+        // in time end the connection, so a read of what a peer never sends
+        // (a ping of the old code) fails instead of hanging
+        bool fill_in_time() {
+            vector<byte> b(65536);
+            auto t = async::spawn(c.async_read(b.as_slice()));
+            if (!test_wait::eventually([&] { return t.done(); })) {
+                (void)c.close();
+                (void)t.wait();
+                return false;
+            }
+            auto n = t.wait();
+            if (!n || *n == 0) {
+                return false;
+            }
+            buf.append(reinterpret_cast<const char*>(b.data()), *n);
+            return true;
+        }
+
         void send(const std::string& bytes) {
             (void)c.write(sgcl::string(bytes));
         }
@@ -104,8 +138,9 @@ namespace {
             send(frame(b0, payload, masks));
         }
 
-        // the next frame's first byte and payload; b0 0 at the end
-        std::pair<uint8_t, std::string> next() {
+        // the next frame's first byte and payload; b0 0 at the end (and, with
+        // in_time, when nothing comes within the net)
+        std::pair<uint8_t, std::string> next(bool in_time = false) {
             for (;;) {
                 WsFrame f;
                 const char* why = "";
@@ -119,7 +154,7 @@ namespace {
                     buf.erase(0, f.header + size_t(f.length));
                     return {b0, p};
                 }
-                if (st == WsParse::invalid || !fill()) {
+                if (st == WsParse::invalid || !(in_time ? fill_in_time() : fill())) {
                     return {0, std::string()};
                 }
             }
@@ -147,7 +182,42 @@ namespace {
             }
             return false;
         }
+
+        // the same with a real-time net for each read: false when nothing
+        // comes within it (the connection then closed here)
+        bool ends_in_time() {
+            for (int i = 0; i < 100; ++i) {
+                vector<byte> b(65536);
+                auto t = async::spawn(c.async_read(b.as_slice()));
+                if (!test_wait::eventually([&] { return t.done(); })) {
+                    (void)c.close();
+                    (void)t.wait();
+                    return false;
+                }
+                auto n = t.wait();
+                if (!n || *n == 0) {
+                    return true;
+                }
+            }
+            return false;
+        }
     };
+
+    // Whether a receive of `w` waits in a read of the connection: the
+    // keep-alive judges only such a receive (DESIGN 1246), so a test moves
+    // the clock past a ping only once it holds
+    bool receiving(const ws& w) {
+        return net::http::detail::WebSocketAccess::impl(w)->read_pending.load() != 0;
+    }
+
+    // Whether `w` has read a frame of the peer since its last ping was
+    // started, that ping's marks stored (its write done): a test moves the
+    // clock past the ping's look only once it holds, as the look judges
+    // what the receive has read, not what has come
+    bool heard_since_ping(const ws& w) {
+        auto s = net::http::detail::WebSocketAccess::impl(w);
+        return !s->ping_out.load() && s->last_heard.load() >= s->ping_from.load();
+    }
 
     // What the server's handler saw: each message, and how it ended
     struct Seen {
@@ -158,6 +228,8 @@ namespace {
         std::string close_reason;
         std::string subprotocol;
         bool compression = false;
+        ws conn;                         // the handler's connection (PingServer), once taken
+        std::atomic<bool> taken{false};
 
         void add(const std::string& m) {
             std::lock_guard g(lock);
@@ -267,7 +339,15 @@ namespace {
         // its key and `extra` fields (or `answer` whole when given)
         Raw accept(const std::string& extra = "", const std::string& answer = "", std::string* request = nullptr, const std::string& behind = "") {
             Raw r;
-            r.c = *listener.accept();
+            // waited for at most a minute: a client that never connects (a
+            // refused connect) fails the test instead of a wait without end
+            // (fix-load-net); r then holds no connection
+            auto got = async::with_timeout(listener.async_accept(), 60s).wait();
+            if (!got || !*got) {
+                ADD_FAILURE() << "no connection accepted within a minute";
+                return r;
+            }
+            r.c = **got;
             while (r.buf.find("\r\n\r\n") == std::string::npos && r.fill()) {
             }
             auto end = r.buf.find("\r\n\r\n");
@@ -288,22 +368,11 @@ namespace {
     };
 
     bool have(const char* tool) {
-        return std::system((std::string("command -v ") + tool + " > /dev/null 2>&1").c_str()) == 0;
+        return test_helpers::have_tool(tool);
     }
 
     std::string run(const std::string& cmd) {
-        std::string out;
-        FILE* p = popen(cmd.c_str(), "r");
-        if (!p) {
-            return out;
-        }
-        char buf[4096];
-        size_t n;
-        while ((n = fread(buf, 1, sizeof(buf), p)) > 0) {
-            out.append(buf, n);
-        }
-        pclose(p);
-        return out;
+        return test_helpers::output_of(cmd);
     }
 
     const std::string& go_peer() {
@@ -311,20 +380,14 @@ namespace {
             if (!have("go")) {
                 return std::string();
             }
-            auto src = source_root() / "tests/net/http/go_websocket/main.go";
-            auto out = std::filesystem::temp_directory_path() / "sgcl_go_websocket";
-            std::string cmd = "go build -o '" + out.string() + "' '" + src.string() + "' 2>&1";
-            if (std::system(cmd.c_str()) != 0) {
-                return std::string();
-            }
-            return out.string();
+            return test_helpers::go_helper("tests/net/http/go_websocket/main.go", "sgcl_go_websocket");
         }();
         return path;
     }
 
     net::tls::config server_tls() {
         net::tls::config c;
-        c.identities = {net::tls::identity(sgcl::string(slurp(testdata("ecdsa.pem"))), sgcl::string(slurp(testdata("ecdsa.key"))))};
+        c.identities = {net::tls::identity(sgcl::string(slurp(testdata("ecdsa.pem"))), sgcl::string(slurp(testdata("ecdsa.key"))).as_span())};
         c.alpn = {sgcl::string("h2"), sgcl::string("http/1.1")};
         return c;
     }
@@ -417,6 +480,51 @@ TEST(WebSocketCodec_Tests, TheMaskAtEveryOffsetAndAlignment) {
             }
             ws_mask(reinterpret_cast<uint8_t*>(a.data()) + start, a.size() - start, mask, offset);
             EXPECT_EQ(a, data);
+        }
+    }
+}
+
+// The mask as a counted loop of words (vector code): every length to 80
+// (the words, the tail, the vector blocks), every offset of the key
+TEST(WebSocketCodec_Tests, TheMaskAtEveryLength) {
+    const uint32_t mask = 0x9C3A5E71u;
+    const uint8_t key[4] = {0x71, 0x5E, 0x3A, 0x9C};
+    for (size_t n = 0; n <= 80; ++n) {
+        for (uint64_t offset = 0; offset < 4; ++offset) {
+            std::string data(n + 1, '\0');
+            for (size_t i = 0; i < data.size(); ++i) {
+                data[i] = char(i * 13 + n);
+            }
+            std::string a = data;
+            ws_mask(reinterpret_cast<uint8_t*>(a.data()) + 1, n, mask, offset);
+            ASSERT_EQ(a[0], data[0]);
+            for (size_t i = 0; i < n; ++i) {
+                ASSERT_EQ(uint8_t(a[1 + i]), uint8_t(data[1 + i] ^ key[(i + offset) % 4])) << n << " " << offset << " " << i;
+            }
+        }
+    }
+}
+
+TEST(WebSocketCodec_Tests, TheMaskedCopyAtEveryLengthAndAlignment) {
+    // a client's send masks into its room in one pass: the same bytes as a copy then ws_mask
+    std::string data(300, '\0');
+    for (size_t i = 0; i < data.size(); ++i) {
+        data[i] = char(i * 11 + 5);
+    }
+    const uint32_t mask = 0xDEADBEEFu;
+    const uint8_t key[4] = {0xEF, 0xBE, 0xAD, 0xDE};   // the header's order: mask's bytes from the low one
+    for (size_t from : {0, 1, 3, 7}) {
+        for (size_t to : {0, 1, 2, 5}) {
+            for (size_t n : {size_t(0), size_t(1), size_t(3), size_t(4), size_t(7), size_t(8), size_t(9), size_t(15), size_t(16), size_t(17), size_t(31), size_t(64), size_t(255)}) {
+                std::string out(n + to, '\x77');
+                ws_mask_copy(reinterpret_cast<uint8_t*>(out.data()) + to, reinterpret_cast<const uint8_t*>(data.data()) + from, n, mask);
+                for (size_t i = 0; i < to; ++i) {
+                    ASSERT_EQ(out[i], '\x77');
+                }
+                for (size_t i = 0; i < n; ++i) {
+                    ASSERT_EQ(uint8_t(out[to + i]), uint8_t(data[from + i] ^ key[i % 4])) << from << " " << to << " " << n << " " << i;
+                }
+            }
         }
     }
 }
@@ -611,6 +719,66 @@ TEST(WebSocketCodec_Tests, Rfc7692Examples) {
     EXPECT_TRUE(too_large);
 }
 
+// A direction's state is made at its first message (none at the handshake);
+// one whose context is not kept is borrowed for the message from the shared
+// pool and given back reset: two connections taking turns with it each read
+// their own messages, a corrupt message or one past the limit leaves no
+// state behind that the next borrower would see, and an empty pool makes one
+TEST(WebSocketCodec_Tests, DeflateStatesAreLazyAndBorrowed) {
+    auto inflate = [](WsDeflate& d, const std::vector<uint8_t>& in, size_t limit = 1 << 20) {
+        vector<byte> out;
+        bool too_large = false;
+        bool ok = d.decompress(in.data(), in.size(), out, limit, too_large);
+        return ok ? str(out) : std::string(too_large ? "<too large>" : "<failed>");
+    };
+    WsDeflate kept(false, false);
+    EXPECT_FALSE(kept.holds_deflater());
+    EXPECT_FALSE(kept.holds_inflater());
+    std::vector<uint8_t> c;
+    const std::string hello = "hello, hello, hello";
+    kept.compress(reinterpret_cast<const uint8_t*>(hello.data()), hello.size(), c);
+    EXPECT_TRUE(kept.holds_deflater());
+    EXPECT_FALSE(kept.holds_inflater());
+    EXPECT_EQ(inflate(kept, c), hello);
+    EXPECT_TRUE(kept.holds_inflater());
+
+    WsDeflate a_out(true, true), b_out(true, true), a_in(true, true), b_in(true, true);
+    for (int i = 0; i < 4; ++i) {
+        const std::string ma = "connection a, message " + std::to_string(i) + ", connection a";
+        const std::string mb = std::string(200 + i, char('b' + i));
+        std::vector<uint8_t> ca, cb;
+        a_out.compress(reinterpret_cast<const uint8_t*>(ma.data()), ma.size(), ca);
+        b_out.compress(reinterpret_cast<const uint8_t*>(mb.data()), mb.size(), cb);
+        EXPECT_EQ(inflate(b_in, cb), mb);
+        EXPECT_EQ(inflate(a_in, ca), ma);
+        EXPECT_FALSE(a_out.holds_deflater() || b_out.holds_deflater() || a_in.holds_inflater() || b_in.holds_inflater());
+    }
+    // a corrupt message and one past the limit give the state back reset
+    WsDeflate bad(true, true);
+    EXPECT_EQ(inflate(bad, {0xff, 0xff, 0xff}), "<failed>");
+    std::vector<uint8_t> zeros_c;
+    const std::string zeros(100000, '0');
+    a_out.compress(reinterpret_cast<const uint8_t*>(zeros.data()), zeros.size(), zeros_c);
+    EXPECT_EQ(inflate(bad, zeros_c, 1000), "<too large>");
+    const std::string after = "after the failures";
+    std::vector<uint8_t> ca;
+    a_out.compress(reinterpret_cast<const uint8_t*>(after.data()), after.size(), ca);
+    EXPECT_EQ(inflate(bad, ca), after);
+    EXPECT_EQ(inflate(a_in, ca), after);
+    // the pool may be empty or hold one per thread: taken past it, new states are made
+    auto d1 = ws_take_deflater();
+    auto d2 = ws_take_deflater();
+    auto i1 = ws_take_inflater();
+    auto i2 = ws_take_inflater();
+    EXPECT_TRUE(d1 && d2 && i1 && i2);
+    EXPECT_NE(d1.get(), d2.get());
+    EXPECT_NE(i1.get(), i2.get());
+    ws_give_deflater(std::move(d1));
+    ws_give_deflater(std::move(d2));
+    ws_give_inflater(std::move(i1));
+    ws_give_inflater(std::move(i2));
+}
+
 // --- the module's client and server -------------------------------------------
 
 TEST(WebSocket_Tests, EchoOfTextAndBytes) {
@@ -656,12 +824,44 @@ TEST(WebSocket_Tests, EchoOfTextAndBytes) {
     EXPECT_EQ(after.error().code(), io::errc::closed);
     ASSERT_FALSE(c->receive());
     EXPECT_TRUE(c->close());   // twice: nothing more
-    for (int i = 0; i < 100 && server.seen->end().empty(); ++i) {
-        std::this_thread::sleep_for(10ms);
-    }
+    (void)test_wait::eventually([&] { return !server.seen->end().empty(); });   // 30 s a net, not a measure
     EXPECT_EQ(server.seen->end(), "websocket 1000: WebSocket closed by the peer");
     ws none;
     EXPECT_FALSE(none);
+}
+
+// A text of char is a message of text whatever form it comes in, a string, a
+// literal, a text slice (a piece of a string, a slice of a std::string) or a
+// std::string; bytes go as a message of bytes only as a slice<const byte>
+// (DESIGN 642: a text slice went as bytes before the package widened
+// detail::TextArgument, the coordinator's decision keeps it text)
+TEST(WebSocket_Tests, ACharSliceIsTextAByteSliceIsBinary) {
+    EchoServer server;
+    auto c = direct().websocket(server.url());
+    ASSERT_TRUE(c) << text(c.error().message());
+    sgcl::string line("key=value");
+    std::string std_text("from std");
+    auto expect = [&](bool binary, const char* want) {
+        auto m = c->receive();
+        ASSERT_TRUE(m) << text(m.error().message());
+        EXPECT_EQ(m->binary, binary) << want;
+        EXPECT_EQ(str(m->data), want);
+    };
+    ASSERT_TRUE(c->send(line.as_slice(4)));
+    expect(false, "value");
+    ASSERT_TRUE(c->send(line.trim_prefix("key=")));
+    expect(false, "value");
+    ASSERT_TRUE(c->send(std_text));
+    expect(false, "from std");
+    ASSERT_TRUE(c->send(slice<const byte>(line.as_slice(4))));
+    expect(true, "value");
+    ASSERT_TRUE(c->send(text_bytes(std_text)));
+    expect(true, "from std");
+    ASSERT_TRUE(async::spawn(c->async_send(line.as_slice(0, 3))).wait());
+    expect(false, "key");
+    ASSERT_TRUE(async::spawn(c->async_send(slice<const byte>(line.as_slice(0, 3)))).wait());
+    expect(true, "key");
+    ASSERT_TRUE(c->close());
 }
 
 TEST(WebSocket_Tests, CloseCodesAndReasons) {
@@ -674,9 +874,7 @@ TEST(WebSocket_Tests, CloseCodesAndReasons) {
     EXPECT_EQ(c->close(4000, sgcl::string(std::string("\xFF"))).error().code(), std::errc::invalid_argument);
     EXPECT_FALSE(c->is_closed());   // nothing sent for those
     ASSERT_TRUE(c->close(4000, sgcl::string(std::string(123, 'r'))));
-    for (int i = 0; i < 100 && server.seen->end().empty(); ++i) {
-        std::this_thread::sleep_for(10ms);
-    }
+    (void)test_wait::eventually([&] { return !server.seen->end().empty(); });   // 30 s a net, not a measure
     std::lock_guard g(server.seen->lock);
     EXPECT_EQ(server.seen->close_status, 4000);
     EXPECT_EQ(server.seen->close_reason, std::string(123, 'r'));
@@ -897,10 +1095,11 @@ TEST(WebSocket_Tests, ACloseWhileAReceiveWaits) {
     };
     auto r = async::spawn(receiver(*c));
     std::this_thread::sleep_for(50ms);
-    auto t0 = std::chrono::steady_clock::now();
     ASSERT_TRUE(c->close(1001, "leaving"));
-    EXPECT_LT(std::chrono::steady_clock::now() - t0, 3s);   // the waiting receive read the server's close
     EXPECT_EQ(r.wait(), "websocket connection: stream closed");
+    // the waiting receive read the server's close: its code is known (a
+    // close nobody read ends at WsCloseWait with no code; the check was
+    // the close's time under 3 s: RULES, tests under load)
     EXPECT_EQ(c->close_status(), 1001);
 }
 
@@ -916,42 +1115,983 @@ TEST(WebSocket_Tests, TheStopAndKeepAlive) {
     auto m = c->receive();
     ASSERT_FALSE(m);
     EXPECT_EQ(m.error().code(), std::errc::operation_canceled);
-    for (int i = 0; i < 100 && server.seen->end().empty(); ++i) {
-        std::this_thread::sleep_for(10ms);
-    }
+    (void)test_wait::eventually([&] { return !server.seen->end().empty(); });   // 30 s a net, not a measure
     {
         std::lock_guard g(server.seen->lock);
         EXPECT_EQ(server.seen->close_status, 1001);   // going away
     }
 
-    // keep-alive: a peer that answers pings keeps it; one that is silent loses it
-    ws::options alive;
-    alive.ping_interval = 50ms;
-    auto k = direct().websocket(server.url(), alive);
-    ASSERT_TRUE(k);
+    // keep-alive: a peer heard keeps it; one that is silent loses it. The
+    // keep-alive's time is the module's clock, a manual one here, so the
+    // test moves it a ping interval at a time and nothing depends on how
+    // fast the machine is (a ping of 50 ms in a window of 400 ms before,
+    // then a ping a second in a window of three). A raw peer reads each
+    // ping and answers it with a pong; then it pings the client and reads
+    // the pong back, which says the client has read everything sent before
+    // it, the answer included, before the clock moves again
     auto reading = [](ws c) -> async::task<std::string> {
         auto m = co_await c.async_receive();
         co_return m ? std::string("message") : text(m.error().message());
     };
-    auto waiting = async::spawn(reading(*k));
-    std::this_thread::sleep_for(400ms);
-    EXPECT_FALSE(k->is_closed());   // the server's pongs heard
-    (void)k->close();
-    (void)waiting.wait();
+    // (the clock installed before the dial: the time last heard is the
+    // handshake's, at the clock's start, and the silences are exact)
+    ws::options alive;
+    alive.ping_interval = 1s;
+    {
+        async::manual_clock clock;
+        clock.install();
+        RawServer answering;
+        auto client_task = async::spawn(direct().async_websocket(answering.url(), alive));
+        Raw peer = answering.accept();
+        auto k = client_task.wait();
+        ASSERT_TRUE(k);
+        auto waiting = async::spawn(reading(*k));   // the client's reads: control frames are handled under them
+        for (int round = 0; round < 3; ++round) {
+            clock.advance(1s);
+            auto [b0, p] = peer.next();
+            EXPECT_EQ(b0, 0x89) << "round " << round;   // the keep-alive's ping
+            peer.send(0x8A, p);                      // answered
+            peer.send(0x89, "sync");
+            auto [c0, q] = peer.next();
+            EXPECT_EQ(c0, 0x8A) << "round " << round;
+            EXPECT_EQ(q, "sync");
+        }
+        EXPECT_FALSE(k->is_closed());   // three intervals, every one of them heard
+        peer.send(0x88, std::string("\x03\xe8", 2));   // the peer closes, so the client's close waits for nothing
+        (void)waiting.wait();
+        (void)k->close();
+        clock.uninstall();
+    }
+    {
+        async::manual_clock clock;
+        clock.install();
+        RawServer silent;
+        auto client_task = async::spawn(direct().async_websocket(silent.url(), alive));
+        Raw peer = silent.accept();
+        auto quiet = client_task.wait();
+        ASSERT_TRUE(quiet);
+        auto failure = [](ws c) -> async::task<std::pair<int, std::string>> {
+            auto m = co_await c.async_receive();
+            co_return m ? std::pair<int, std::string>(0, "message") : std::pair<int, std::string>(m.error().code().value(), text(m.error().message()));
+        };
+        auto lost = async::spawn(failure(*quiet));
+        ASSERT_TRUE(test_wait::eventually([&] { return receiving(*quiet); }));   // the receive waits before the clock moves
+        // a ping, and one interval for an answer that never comes: the
+        // next look ends it (DESIGN 1246; before, two intervals unheard
+        // were allowed, each with its ping, and the third ended it)
+        clock.advance(1s);
+        auto [b0, p] = peer.next();
+        EXPECT_EQ(b0, 0x89);   // the ping it sent, masked
+        EXPECT_EQ(p, "");
+        std::this_thread::sleep_for(50ms);
+        EXPECT_FALSE(lost.done());
+        clock.advance(1s);
+        ASSERT_TRUE(test_wait::eventually([&] { return lost.done(); }));
+        auto [code, why] = lost.wait();
+        EXPECT_EQ(code, ETIMEDOUT) << why;
+        EXPECT_NE(why.find("no answer to a ping"), std::string::npos) << why;   // the keep-alive's end, not another
+        EXPECT_NE(why.find("Operation timed out"), std::string::npos) << why;
+        EXPECT_TRUE(quiet->is_closed());
+        clock.uninstall();
+    }
+}
 
-    RawServer silent;
-    auto client_task = async::spawn(direct().async_websocket(silent.url(), alive));
-    Raw peer = silent.accept();
-    auto quiet = client_task.wait();
-    ASSERT_TRUE(quiet);
-    auto lost = async::spawn(reading(*quiet));
-    auto t0 = std::chrono::steady_clock::now();
-    std::string why = lost.wait();
-    EXPECT_NE(why.find("Operation timed out"), std::string::npos) << why;
-    EXPECT_LT(std::chrono::steady_clock::now() - t0, 3s);
-    auto [b0, p] = peer.next();
-    EXPECT_EQ(b0, 0x89);   // the pings it sent, masked
-    EXPECT_EQ(p, "");
+namespace {
+    // A server of the module whose handler accepts with `o` and receives
+    // until the end, its end's text kept in `seen`; GET /ok served beside
+    // it, max_connections 1, so that a connection's place is seen given back
+    struct PingServer {
+        net::http::server srv;
+        net::listener listener;
+        async::task<expected<void, io::error>> serving;
+        tracked_ptr<Seen> seen = make_tracked<Seen>();
+
+        explicit PingServer(const ws::options& o) {
+            tracked_ptr<Seen> s = seen;
+            tracked_ptr<ws::options> opts = make_tracked<ws::options>(o);
+            srv.max_connections = 1;
+            srv.route("/ok", [](net::http::request, net::http::response_writer w) { w.write("ok"); });
+            srv.route("/ws", [s, opts](net::http::request req, net::http::response_writer w) -> async::task<> {
+                auto c = co_await ws::async_accept(req, w, *opts);
+                if (!c) {
+                    std::lock_guard g(s->lock);
+                    s->ended = "accept: " + text(c.error().message());
+                    co_return;
+                }
+                s->conn = *c;
+                s->taken.store(true);
+                for (;;) {
+                    auto m = co_await c->async_receive();
+                    if (!m) {
+                        std::lock_guard g(s->lock);
+                        s->ended = text(m.error().message());
+                        co_return;
+                    }
+                    s->add(str(m->data));
+                    if (!co_await c->async_send(m->data.as_slice())) {
+                        co_return;
+                    }
+                }
+            });
+            listener = *net::tcp::listen("127.0.0.1:0");
+            serving = async::spawn(srv.async_serve(listener));
+        }
+
+        // the handler's receive waits in a read (real time, 30 s a net)
+        bool receive_waits() {
+            return test_wait::eventually([&] { return seen->taken.load() && receiving(seen->conn); });
+        }
+
+        ~PingServer() {
+            srv.close();
+            (void)serving.wait();
+        }
+
+        Raw raw() {
+            Raw r;
+            r.c = *net::tcp::connect(listener.local_endpoint());
+            r.masks = true;
+            r.send("GET /ws HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                   "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n");
+            while (r.buf.find("\r\n\r\n") == std::string::npos && r.fill()) {
+            }
+            EXPECT_EQ(r.buf.rfind("HTTP/1.1 101", 0), 0u) << r.buf;
+            r.buf.erase(0, r.buf.find("\r\n\r\n") + 4);
+            return r;
+        }
+
+        // GET /ok answered (a place free) or the connection closed with
+        // nothing (the place held); in real time, 30 s a net
+        bool served() {
+            auto c = *net::tcp::connect(listener.local_endpoint());
+            (void)c.write(sgcl::string("GET /ok HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"));
+            auto t = async::spawn(c.async_read_all_text());
+            (void)test_wait::eventually([&] { return t.done(); });
+            (void)c.close();
+            auto r = t.wait();
+            return r && text(*r).find("\r\n\r\nok") != std::string::npos;
+        }
+    };
+
+    void settle_clock(async::manual_clock& clock) {
+        clock.advance(0ms);
+        std::this_thread::sleep_for(20ms);
+        clock.advance(0ms);
+    }
+}
+
+// A server's WebSocket pings by default (30 s, DESIGN 1246): a peer silent
+// after the upgrade gets a ping at 30 s, and with nothing of it by the next
+// look, at 60 s, the connection is closed (ETIMEDOUT, "no answer to a
+// ping") and its place given back. Before: no pings by default, the place
+// held for good
+TEST(WebSocket_Tests, AServersPingsCloseASilentPeer) {
+    EXPECT_TRUE(ws::options().ping_interval == duration(30s));
+    async::manual_clock clock;
+    clock.install();
+    {
+        PingServer server{ws::options()};
+        Raw peer = server.raw();
+        EXPECT_FALSE(server.served());   // the WebSocket holds the one place
+        ASSERT_TRUE(server.receive_waits());
+        clock.advance(30s);
+        auto [b0, p] = peer.next(true);
+        ASSERT_EQ(b0, 0x89);   // the server's ping
+        EXPECT_EQ(p, "");
+        settle_clock(clock);
+        EXPECT_TRUE(server.seen->end().empty());
+        clock.advance(30s);
+        ASSERT_TRUE(test_wait::eventually([&] { return !server.seen->end().empty(); }));
+        EXPECT_NE(server.seen->end().find("no answer to a ping"), std::string::npos) << server.seen->end();
+        EXPECT_NE(server.seen->end().find("Operation timed out"), std::string::npos) << server.seen->end();
+        EXPECT_TRUE(peer.ends());
+        clock.advance(1s);   // the place of a connection taken over is looked at each second (http::server's hold_place)
+        settle_clock(clock);
+        EXPECT_TRUE(test_wait::eventually([&] { return server.served(); }));   // its place given back
+    }
+    clock.uninstall();
+}
+
+// A peer that answers each ping stays: four intervals, each ping ponged;
+// the peer then pings the server and reads the pong back, which says the
+// server has read the answer before the clock moves again
+TEST(WebSocket_Tests, AServersPeerThatAnswersPingsStays) {
+    async::manual_clock clock;
+    clock.install();
+    {
+        PingServer server{ws::options()};
+        Raw peer = server.raw();
+        for (int round = 0; round < 4; ++round) {
+            clock.advance(30s);
+            auto [b0, p] = peer.next(true);
+            ASSERT_EQ(b0, 0x89) << "round " << round;
+            peer.send(0x8A, p);
+            peer.send(0x89, "sync");
+            auto [c0, q] = peer.next();
+            EXPECT_EQ(c0, 0x8A) << "round " << round;
+            EXPECT_EQ(q, "sync");
+        }
+        EXPECT_TRUE(server.seen->end().empty()) << server.seen->end();
+        peer.send(0x82, "still here");
+        auto [d0, echo] = peer.next();
+        EXPECT_EQ(d0, 0x82);
+        EXPECT_EQ(echo, "still here");
+        peer.send(0x88, close_payload(1000));
+        EXPECT_EQ(peer.close_code(), 1000);
+    }
+    clock.uninstall();
+}
+
+// The program's own interval keeps its meaning (a ping at 10 s, closed at
+// 20 s), and zero is none (no ping in ten minutes, the connection open)
+TEST(WebSocket_Tests, AServersOwnPingIntervalAndZero) {
+    async::manual_clock clock;
+    clock.install();
+    {
+        ws::options o;
+        o.ping_interval = 10s;
+        PingServer server(o);
+        Raw peer = server.raw();
+        ASSERT_TRUE(server.receive_waits());
+        clock.advance(10s);
+        auto [b0, p] = peer.next(true);
+        ASSERT_EQ(b0, 0x89);
+        settle_clock(clock);
+        EXPECT_TRUE(server.seen->end().empty());
+        clock.advance(10s);
+        ASSERT_TRUE(test_wait::eventually([&] { return !server.seen->end().empty(); }));
+        EXPECT_NE(server.seen->end().find("no answer to a ping"), std::string::npos) << server.seen->end();
+    }
+    {
+        ws::options o;
+        o.ping_interval = duration::zero();
+        PingServer server(o);
+        Raw peer = server.raw();
+        for (int i = 0; i < 20; ++i) {
+            clock.advance(30s);
+            settle_clock(clock);
+        }
+        EXPECT_TRUE(server.seen->end().empty()) << server.seen->end();
+        peer.send(0x82, "no pings");
+        auto [b0, echo] = peer.next();
+        EXPECT_EQ(b0, 0x82);   // the first frame to come: no ping before it
+        EXPECT_EQ(echo, "no pings");
+        peer.send(0x88, close_payload(1000));
+        EXPECT_EQ(peer.close_code(), 1000);
+    }
+    clock.uninstall();
+}
+
+// A peer in the middle of one large frame cannot answer a ping inside it:
+// the bytes of the frame's payload, as they come, count as the peer heard.
+// 240 KB in pieces of 4 KB, one each 10 s of the clock, 600 s in all, past
+// twenty pings: the message comes whole and is echoed
+TEST(WebSocket_Tests, APeerInTheMiddleOfALargeFrameIsNotCut) {
+    async::manual_clock clock;
+    clock.install();
+    {
+        PingServer server{ws::options()};
+        Raw peer = server.raw();
+        std::string payload(240 * 1024, '\0');
+        for (size_t i = 0; i < payload.size(); ++i) {
+            payload[i] = char('a' + i % 26);
+        }
+        const std::string whole = frame(0x82, payload, true);
+        constexpr size_t Piece = 4 * 1024;
+        const size_t header = whole.size() - payload.size();
+        peer.send(whole.substr(0, header + Piece));
+        for (size_t at = header + Piece; at < whole.size(); at += Piece) {
+            clock.advance(10s);
+            settle_clock(clock);
+            ASSERT_TRUE(server.seen->end().empty()) << "at " << at << ": " << server.seen->end();
+            peer.send(whole.substr(at, Piece));
+        }
+        for (;;) {
+            auto [b0, p] = peer.next();
+            if (b0 == 0x89) {
+                continue;   // the pings sent meanwhile
+            }
+            EXPECT_EQ(b0, 0x82);
+            EXPECT_TRUE(p == payload) << p.size();
+            break;
+        }
+        EXPECT_TRUE(server.seen->end().empty()) << server.seen->end();
+        peer.send(0x88, close_payload(1000));
+        EXPECT_EQ(peer.close_code(), 1000);
+    }
+    clock.uninstall();
+}
+
+namespace {
+    // A server whose handler accepts and hands its connection to the test,
+    // which sends and receives on it from its own thread, as a program that
+    // only sends or that stops receiving for a while does
+    struct HandServer {
+        net::http::server srv;
+        net::listener listener;
+        async::task<expected<void, io::error>> serving;
+        tracked_ptr<Seen> seen = make_tracked<Seen>();
+
+        explicit HandServer(const ws::options& o = ws::options()) {
+            tracked_ptr<Seen> s = seen;
+            tracked_ptr<ws::options> opts = make_tracked<ws::options>(o);
+            srv.route("/ws", [s, opts](net::http::request req, net::http::response_writer w) -> async::task<> {
+                auto c = co_await ws::async_accept(req, w, *opts);
+                if (c) {
+                    s->conn = *c;
+                    s->taken.store(true);
+                }
+            });
+            listener = *net::tcp::listen("127.0.0.1:0");
+            serving = async::spawn(srv.async_serve(listener));
+        }
+
+        ~HandServer() {
+            srv.close();
+            (void)serving.wait();
+        }
+
+        Raw raw() {
+            Raw r;
+            r.c = *net::tcp::connect(listener.local_endpoint());
+            r.masks = true;
+            r.send("GET /ws HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                   "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n");
+            while (r.buf.find("\r\n\r\n") == std::string::npos && r.fill()) {
+            }
+            EXPECT_EQ(r.buf.rfind("HTTP/1.1 101", 0), 0u) << r.buf;
+            r.buf.erase(0, r.buf.find("\r\n\r\n") + 4);
+            return r;
+        }
+    };
+
+    // A scenario on both ends of the library, the default options (a ping
+    // each 30 s) and the module's clock a manual one: `mine` a server's
+    // connection, then a client's, `peer` a raw end of frames. A connection
+    // the scenario leaves open is ended by the peer's close first, so that
+    // the close's handshake waits for nothing
+    template<class F>
+    void on_both_sides(F&& scenario) {
+        auto end = [](ws& mine, Raw& peer) {
+            if (!mine.is_closed()) {
+                peer.send(0x88, close_payload(1000));
+                (void)mine.close();
+            }
+        };
+        {
+            SCOPED_TRACE("server");
+            async::manual_clock clock;
+            clock.install();
+            HandServer server;
+            Raw peer = server.raw();
+            ASSERT_TRUE(test_wait::eventually([&] { return server.seen->taken.load(); }));
+            ws mine = server.seen->conn;
+            scenario(mine, peer, clock);
+            end(mine, peer);
+        }
+        {
+            SCOPED_TRACE("client");
+            async::manual_clock clock;
+            clock.install();
+            RawServer rs;
+            auto dial = async::spawn(direct().async_websocket(rs.url()));
+            Raw peer = rs.accept();
+            auto k = dial.wait();
+            ASSERT_TRUE(k);
+            ws mine = *k;
+            scenario(mine, peer, clock);
+            end(mine, peer);
+        }
+    }
+}
+
+// A side that only sends keeps its connection (DESIGN 1246, round 2): its
+// keep-alive pings each 30 s and the peer answers, but no receive reads the
+// pongs, and only a waiting receive is judged. Four intervals, a message in
+// each, every one read by the peer. Before: closed at 60 s with "no answer
+// to a ping", the pongs lying unread
+TEST(WebSocket_Tests, ASideThatOnlySendsKeepsItsConnection) {
+    on_both_sides([](ws& mine, Raw& peer, async::manual_clock& clock) {
+        for (int i = 0; i < 4; ++i) {
+            clock.advance(30s);
+            settle_clock(clock);
+            const std::string m = "m" + std::to_string(i);
+            ASSERT_TRUE(mine.send(m)) << "message " << i;
+            for (;;) {
+                auto [b0, p] = peer.next(true);
+                ASSERT_NE(b0, 0) << "the connection ended before message " << i;
+                if (b0 == 0x89) {
+                    peer.send(0x8A, p);   // a ping answered
+                    continue;
+                }
+                EXPECT_EQ(b0, 0x81);
+                EXPECT_EQ(p, m);
+                break;
+            }
+        }
+        settle_clock(clock);
+        EXPECT_FALSE(mine.is_closed());
+    });
+}
+
+// A side that takes a message and runs no receive for four intervals gets
+// the peer's next message: the pongs that came meanwhile are read with it.
+// Before: closed at 60 s, the next receive failed
+TEST(WebSocket_Tests, ASideThatStopsReceivingForAWhileGetsTheNextMessage) {
+    on_both_sides([](ws& mine, Raw& peer, async::manual_clock& clock) {
+        peer.send(0x81, "one");
+        auto first = mine.receive();
+        ASSERT_TRUE(first);
+        EXPECT_EQ(str(first->data), "one");
+        for (int i = 0; i < 4; ++i) {
+            clock.advance(30s);
+            auto [b0, p] = peer.next(true);
+            ASSERT_EQ(b0, 0x89) << "interval " << i;   // the ping, answered
+            peer.send(0x8A, p);
+        }
+        settle_clock(clock);
+        EXPECT_FALSE(mine.is_closed());
+        peer.send(0x81, "two");
+        auto second = mine.receive();
+        ASSERT_TRUE(second) << text(second.error().message());
+        EXPECT_EQ(str(second->data), "two");
+    });
+}
+
+// The rule's limit: a silent peer whose side runs no receive is not closed
+// by the keep-alive (nothing is judged while no receive waits; the pings
+// keep going), and close() still ends it within the close handshake's
+// bound (WsCloseWait, 5 s of the clock). A silent peer under a waiting
+// receive is closed as before (AServersPingsCloseASilentPeer, the client in
+// TheStopAndKeepAlive)
+TEST(WebSocket_Tests, ASilentPeerWithNoReceiveWaitingIsLeftToTheClose) {
+    on_both_sides([](ws& mine, Raw& peer, async::manual_clock& clock) {
+        for (int i = 0; i < 4; ++i) {
+            clock.advance(30s);
+            settle_clock(clock);
+        }
+        EXPECT_FALSE(mine.is_closed());   // the limit, asserted as such
+        auto closing = async::spawn(mine.async_close());
+        // its close sent and its deadline set, it reads for the peer's close
+        ASSERT_TRUE(test_wait::eventually([&] { return receiving(mine); }));
+        EXPECT_FALSE(closing.done());
+        clock.advance(5s);
+        ASSERT_TRUE(test_wait::eventually([&] { return closing.done(); }));
+        (void)closing.wait();
+        EXPECT_TRUE(mine.is_closed());
+        (void)peer;
+    });
+}
+
+namespace {
+    // A server whose handler accepts with `o` and returns: the WebSocket let
+    // go of without close(), as a handler that throws or returns early
+    // leaves it; a weak_ptr to its state kept. GET /ok beside it,
+    // max_connections 1
+    struct DropServer {
+        struct Dropped {
+            weak_ptr<net::http::detail::WsImpl> state;
+            // the state's end, held apart as the keep-alive and the stop's
+            // watch hold it (it reaches nothing of the state), and the
+            // state's address, hidden: no pointer word (probe 1382)
+            tracked_ptr<async::detail::ChannelState<void>> done;
+            std::atomic<uintptr_t> hidden_address{0};
+            std::atomic<bool> taken{false};
+            // the state held by the test while it waits for the pings of a
+            // live connection (ADroppedConnectionIsCollected, and the weak
+            // window's test), let go of before the collection that test is
+            // about: a state nothing holds may be collected by any cycle,
+            // and the keep-alive then ends the connection before the pings
+            // (measured: 5 of 30 runs in the build with assertions, each
+            // with the state expired at the missing ping; the order forced
+            // by AConnectionCollectedBeforeItsFirstLookGetsNoPing)
+            tracked_ptr<net::http::detail::WsImpl> held;
+            std::atomic<bool> hold{false};   // set before the connection is made
+        };
+
+        net::http::server srv;
+        net::listener listener;
+        async::task<expected<void, io::error>> serving;
+        tracked_ptr<Dropped> dropped = make_tracked<Dropped>();
+
+        explicit DropServer(const ws::options& o) {
+            tracked_ptr<Dropped> d = dropped;
+            tracked_ptr<ws::options> opts = make_tracked<ws::options>(o);
+            srv.max_connections = 1;
+            srv.route("/ok", [](net::http::request, net::http::response_writer w) { w.write("ok"); });
+            srv.route("/ws", [d, opts](net::http::request req, net::http::response_writer w) -> async::task<> {
+                auto c = co_await ws::async_accept(req, w, *opts);
+                if (c) {
+                    d->state = weak_ptr<net::http::detail::WsImpl>(net::http::detail::WebSocketAccess::impl(*c));
+                    d->done = net::http::detail::WebSocketAccess::impl(*c)->done;
+                    d->hidden_address.store(~(uintptr_t)net::http::detail::WebSocketAccess::impl(*c).get());
+                    if (d->hold.load()) {
+                        d->held = net::http::detail::WebSocketAccess::impl(*c);
+                    }
+                    d->taken.store(true);
+                }
+            });
+            listener = *net::tcp::listen("127.0.0.1:0");
+            serving = async::spawn(srv.async_serve(listener));
+        }
+
+        ~DropServer() {
+            srv.close();
+            (void)serving.wait();
+        }
+
+        Raw raw() {
+            Raw r;
+            r.c = *net::tcp::connect(listener.local_endpoint());
+            r.masks = true;
+            r.send("GET /ws HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                   "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n");
+            while (r.buf.find("\r\n\r\n") == std::string::npos && r.fill()) {
+            }
+            EXPECT_EQ(r.buf.rfind("HTTP/1.1 101", 0), 0u) << r.buf;
+            r.buf.erase(0, r.buf.find("\r\n\r\n") + 4);
+            return r;
+        }
+
+        bool served() {
+            auto c = *net::tcp::connect(listener.local_endpoint());
+            (void)c.write(sgcl::string("GET /ok HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"));
+            auto t = async::spawn(c.async_read_all_text());
+            (void)test_wait::eventually([&] { return t.done(); });
+            (void)c.close();
+            auto r = t.wait();
+            return r && text(*r).find("\r\n\r\nok") != std::string::npos;
+        }
+    };
+}
+
+// A WebSocket the program lets go of without close() is collected with the
+// default pings on, and with a stop given: the keep-alive and the stop's
+// watch hold its state by a weak_ptr (RULES 3.4). Two intervals of pings,
+// each answered while the test holds the state, then the state let go of
+// and a collection: the state gone, the peer sees the end, the server's
+// place given back; the stop requested after does nothing.
+// Before: the keep-alive held the state for as long as the peer answered,
+// and its place with it (DESIGN 1246, round 3; the review's D1)
+TEST(WebSocket_Tests, ADroppedConnectionIsCollected) {
+    for (bool with_stop : {false, true}) {
+        SCOPED_TRACE(with_stop ? "with a stop" : "pings alone");
+        async::manual_clock clock;
+        clock.install();
+        {
+            async::stop_source stop;
+            ws::options o;
+            if (with_stop) {
+                o.stop = stop.token();
+            }
+            DropServer server(o);
+            server.dropped->hold.store(true);
+            Raw peer = server.raw();
+            ASSERT_TRUE(test_wait::eventually([&] { return server.dropped->taken.load(); }));
+            for (int i = 0; i < 2; ++i) {
+                clock.advance(30s);
+                auto [b0, p] = peer.next(true);
+                ASSERT_EQ(b0, 0x89) << "interval " << i;
+                peer.send(0x8A, p);
+            }
+            server.dropped->held = nullptr;   // the program's last hold let go of
+            settle_clock(clock);
+            EXPECT_TRUE(test_wait::eventually([&] {
+                collector::force_collect(true);
+                return server.dropped->state.expired();
+            })) << "the connection the program let go of is held";
+            EXPECT_TRUE(peer.ends_in_time());
+            clock.advance(1s);   // the place of a connection taken over is looked at each second (hold_place)
+            settle_clock(clock);
+            EXPECT_TRUE(test_wait::eventually([&] { return server.served(); }));
+            stop.request_stop();
+            settle_clock(clock);
+        }
+        clock.uninstall();
+    }
+}
+
+// The order ADroppedConnectionIsCollected met before it held the state
+// (DESIGN 1479; 7 of 30 runs on 79a9adba4 in the build with assertions,
+// "no ping at the interval"), forced: a state the program let go of right
+// after the upgrade, a cycle before the first look. The look finds it gone
+// and tells its end (`done` closed): no ping at the interval, the peer sees
+// the end. Held through the same cycles, the state stays and the ping comes:
+// only a state nothing holds loses its pings, as the library promises
+TEST(WebSocket_Tests, AConnectionCollectedBeforeItsFirstLookGetsNoPing) {
+    for (bool held : {false, true}) {
+        SCOPED_TRACE(held ? "held" : "let go of");
+        async::manual_clock clock;
+        clock.install();
+        {
+            DropServer server{ws::options()};
+            server.dropped->hold.store(held);
+            Raw peer = server.raw();
+            ASSERT_TRUE(test_wait::eventually([&] { return server.dropped->taken.load(); }));
+            tracked_ptr<async::detail::ChannelState<void>> done = server.dropped->done;
+            ASSERT_TRUE(done);
+            if (held) {
+                for (int i = 0; i < 3; ++i) {
+                    collector::force_collect(true);
+                }
+                EXPECT_FALSE(server.dropped->state.expired());
+                EXPECT_FALSE(done->closed());   // nothing has looked yet
+            } else {
+                EXPECT_TRUE(test_wait::eventually([&] {
+                    collector::force_collect(true);
+                    return server.dropped->state.expired();
+                }));
+            }
+            clock.advance(30s);
+            auto [b0, p] = peer.next(true);
+            if (held) {
+                EXPECT_EQ(b0, 0x89);   // the ping
+                EXPECT_FALSE(done->closed());
+                server.dropped->held = nullptr;
+            } else {
+                EXPECT_EQ(b0, 0) << "a frame of a connection collected";   // the end, no ping
+                EXPECT_TRUE(test_wait::eventually([&] { return done->closed(); }));   // the look found it gone
+            }
+            settle_clock(clock);
+        }
+        clock.uninstall();
+    }
+}
+
+#if !defined(NDEBUG)
+namespace {
+    // The weak phase's window, held open at the dropped state's cell: the
+    // collector's thread stops before the settling decides the first cell
+    // whose target is the state (every cell of the cycle is blocked then,
+    // none of the state's is decided) until the test lets it go on
+    struct WsWindow {
+        static inline std::atomic<uintptr_t> hidden_address{0};
+        static inline std::atomic<bool> armed{false};
+        static inline std::atomic<bool> open{false};
+        static inline std::atomic<bool> release{false};
+
+        static void hook(void* target, int step) noexcept {
+            if (step != 3 || ~(uintptr_t)target != hidden_address.load() || !armed.exchange(false)) {
+                return;
+            }
+            open.store(true);
+            const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(60);   // a net: the test lets go
+            while (!release.load() && std::chrono::steady_clock::now() < end) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        }
+    };
+}
+
+// PROBE 1382. A WebSocket let go of without close(), with a stop given,
+// whose keep-alive looks while the cycle that found the state unreachable
+// has not settled: the look's lock() is null and expired() is still false.
+// The keep-alive must tell the state's end all the same, or the stop's watch
+// waits for its stop token with its frame, for the server's life. Asserted:
+// the end's object is closed (what wakes the watch). On the design with the
+// caller as package 1381 has it (`if (!ended && w.expired()) done->close()`)
+// the keep-alive returns without closing: this test fails at its last line
+TEST(WebSocket_Tests, ADroppedConnectionsLookInsideTheWeakWindowEndsItsWatch) {
+    async::manual_clock clock;
+    clock.install();
+    {
+        async::stop_source stop;
+        ws::options o;
+        o.stop = stop.token();
+        DropServer server(o);
+        // held through the pings, as ADroppedConnectionIsCollected holds it:
+        // a state nothing holds may be collected by any cycle before them
+        // (AConnectionCollectedBeforeItsFirstLookGetsNoPing), and let go of
+        // before the window this test is about
+        server.dropped->hold.store(true);
+        Raw peer = server.raw();
+        ASSERT_TRUE(test_wait::eventually([&] { return server.dropped->taken.load(); }));
+        // the ping task stores ping_out last, after its write: a look that
+        // met the ping of the interval before still out would start none
+        auto ping_written = [&] {
+            return test_wait::eventually([&] {
+                tracked_ptr<net::http::detail::WsImpl> s = server.dropped->state.lock();
+                return s && !s->ping_out.load();
+            });
+        };
+        for (int i = 0; i < 2; ++i) {
+            ASSERT_TRUE(ping_written()) << "interval " << i;
+            clock.advance(30s);
+            auto [b0, p] = peer.next(true);
+            ASSERT_EQ(b0, 0x89) << "interval " << i;
+            peer.send(0x8A, p);
+        }
+        ASSERT_TRUE(ping_written());
+        server.dropped->held = nullptr;   // the program's last hold let go of
+        settle_clock(clock);
+        tracked_ptr<async::detail::ChannelState<void>> done = server.dropped->done;
+        ASSERT_TRUE(done);
+        EXPECT_FALSE(done->closed());
+        WsWindow::hidden_address.store(server.dropped->hidden_address.load());
+        WsWindow::open.store(false);
+        WsWindow::release.store(false);
+        WsWindow::armed.store(true);
+        sgcl::detail::Collector::debug_weak_cell_hook = &WsWindow::hook;
+        // collections on a thread of their own until the window stands open
+        // (the cycle that blocks the state's cells), and through it
+        std::atomic<bool> stop_collecting{false};
+        std::thread collecting([&stop_collecting] {
+            while (!stop_collecting.load()) {
+                collector::force_collect(true);
+            }
+        });
+        bool opened = test_wait::eventually([] { return WsWindow::open.load(); });
+        bool expired_in_window = server.dropped->state.expired();
+        bool locks_in_window = false;
+        bool closed_in_window = false;
+        if (opened) {
+            {
+                tracked_ptr<net::http::detail::WsImpl> s = server.dropped->state.lock();
+                locks_in_window = static_cast<bool>(s);
+            }
+            // the keep-alive's look, inside the window
+            clock.advance(30s);
+            closed_in_window = test_wait::eventually([&] {
+                clock.advance(0ms);
+                return done->closed();
+            }, std::chrono::seconds(3));
+        }
+        WsWindow::release.store(true);
+        stop_collecting.store(true);
+        collecting.join();
+        sgcl::detail::Collector::debug_weak_cell_hook = nullptr;
+        ASSERT_TRUE(opened) << "not placed: no cycle blocked the dropped state's cells";
+        EXPECT_FALSE(expired_in_window) << "the window: blocked, not expired";
+        EXPECT_FALSE(locks_in_window) << "the window: lock() is null";
+        EXPECT_TRUE(test_wait::eventually([&] {
+            collector::force_collect(true);
+            return server.dropped->state.expired();
+        })) << "the connection the program let go of is held";
+        EXPECT_TRUE(peer.ends_in_time());
+        // the look fell inside the window or comes now (its time is past):
+        // either way the state's end is told
+        bool closed_after_release = test_wait::eventually([&] {
+            clock.advance(0ms);
+            return done->closed();
+        }, std::chrono::seconds(3));
+        // Two more intervals, the weak pointer expired by now: a keep-alive
+        // still waiting would look, find it expired and close the end's
+        // object; one that returned inside the window is not there to look
+        for (int i = 0; i < 2 && !done->closed(); ++i) {
+            clock.advance(30s);
+            settle_clock(clock);
+        }
+        bool closed_two_intervals_later = test_wait::eventually([&] {
+            clock.advance(0ms);
+            return done->closed();
+        }, std::chrono::seconds(3));
+        std::fprintf(stderr, "WSWINDOW closed_in_window=%d closed_after_release=%d closed_two_intervals_later=%d\n", int(closed_in_window), int(closed_after_release), int(closed_two_intervals_later));
+        EXPECT_TRUE(closed_two_intervals_later) << "the keep-alive ended without telling the state's end: the stop's watch waits for its stop token";
+        clock.advance(1s);
+        settle_clock(clock);
+        EXPECT_TRUE(test_wait::eventually([&] { return server.served(); }));
+        stop.request_stop();
+        settle_clock(clock);
+    }
+    clock.uninstall();
+}
+#endif
+
+// A message whose writing takes longer than the interval, to a peer that
+// reads it steadily and sends nothing meanwhile, is not cut: the ping
+// waits behind it and is judged only from the moment it went out. 4 MiB,
+// the peer taking 64 KB each 10 s of the clock (about 640 s, twenty
+// intervals) and, once the frame is handed whole to the system, what the
+// buffers hold ahead of the ping in the same step (the limit: a peer
+// slower than the buffers per interval is closed, DESIGN 1246 round 3), a
+// receive waiting all along; the ping after the frame answered and read
+// by the receive, then a message of the peer's received. Before: closed at
+// 60 s with "no answer to a ping", the ping never written (DESIGN 1246,
+// round 3; the review's D2)
+TEST(WebSocket_Tests, ALargeSendSlowerThanTheIntervalIsNotCut) {
+    on_both_sides([](ws& mine, Raw& peer, async::manual_clock& clock) {
+        // the systems' buffers small, the frame's writing the longer (the
+        // peer's window advertised before stays: 192 to 208 KB measured at
+        // the first step)
+        for (auto [c, option] : {std::pair(mine.connection(), SO_SNDBUF), std::pair(peer.c, SO_RCVBUF)}) {
+            const int fd = net::detail::ConnectionAccess::impl(c).socket_fd();
+            int bytes = 16 * 1024;
+            ASSERT_GE(fd, 0);
+            ASSERT_EQ(::setsockopt(fd, SOL_SOCKET, option, &bytes, sizeof bytes), 0);
+        }
+        auto receive = async::spawn(mine.async_receive());
+        ASSERT_TRUE(test_wait::eventually([&] { return receiving(mine); }));
+        vector<byte> data(size_t(4) << 20);
+        for (size_t i = 0; i < data.size(); ++i) {
+            data[i] = byte(uint8_t('a' + i % 26));
+        }
+        auto sending = async::spawn(mine.async_send(data.as_slice()));
+        size_t total = 0;   // the frame's bytes, once its header has come
+        int steps = 0;
+        for (;;) {
+            ASSERT_LT(steps, 1000);
+            clock.advance(10s);
+            settle_clock(clock);
+            if (mine.is_closed()) {
+                std::string why = "?";
+                if (receive.done()) {
+                    auto r = receive.wait();
+                    why = r ? std::string("a message") : text(r.error().message());
+                }
+                FAIL() << "closed after " << peer.buf.size() << " bytes, step " << steps << ": " << why;
+            }
+            // the frame handed whole: the rest read now, the ping behind it
+            const size_t goal = total != 0 && sending.done() ? total : peer.buf.size() + 64 * 1024;
+            while (peer.buf.size() < goal && (total == 0 || peer.buf.size() < total)) {
+                ASSERT_TRUE(peer.fill_in_time()) << "the frame ended short";
+                if (total == 0) {
+                    WsFrame f;
+                    const char* why = "";
+                    if (parse_ws_frame(reinterpret_cast<const uint8_t*>(peer.buf.data()), peer.buf.size(), !peer.masks, true, f, why) == WsParse::frame) {
+                        total = f.header + size_t(f.length);
+                    }
+                }
+            }
+            ++steps;
+            if (total != 0 && peer.buf.size() >= total) {
+                break;
+            }
+        }
+        EXPECT_GT(steps * 10, 60);   // longer than two intervals
+        auto [b0, p] = peer.next();
+        ASSERT_EQ(b0, 0x82);
+        EXPECT_EQ(p.size(), data.size());
+        EXPECT_TRUE(p == str(data));
+        ASSERT_TRUE(test_wait::eventually([&] { return sending.done(); }));
+        EXPECT_TRUE(sending.wait());
+        auto [c0, q] = peer.next(true);   // the ping, written once the frame was
+        ASSERT_EQ(c0, 0x89);
+        peer.send(0x8A, q);
+        ASSERT_TRUE(test_wait::eventually([&] { return heard_since_ping(mine); }));   // the pong read
+        clock.advance(30s);   // the look after: the ping answered
+        settle_clock(clock);
+        EXPECT_FALSE(mine.is_closed());
+        peer.send(0x82, "after");
+        ASSERT_TRUE(test_wait::eventually([&] { return receive.done(); }));
+        auto got = receive.wait();
+        ASSERT_TRUE(got) << text(got.error().message());
+        EXPECT_EQ(str(got->data), "after");
+        EXPECT_FALSE(mine.is_closed());
+    });
+}
+
+namespace {
+    // Between the ping's write and the stores of its marks (the hook of
+    // ws_ping), once: the hook takes the read the receive waits in
+    // (`pong_stage` 1: the peer may read the ping now), waits until that
+    // read has taken a frame (the pong, the only frame the peer sends) and
+    // the receive waits in its next one, then 1 ms of the clock more, so
+    // that the pong is read and stamped before the marks, at an earlier
+    // time. The wait of a worker in the library, parked; a net of 30 s
+    // (stage -1: the pong was not read; -2: no receive waited)
+    std::atomic<bool> pong_hook_armed{false};
+    std::atomic<int> pong_stage{0};
+
+    void wait_for_the_pong(const net::http::detail::WsImpl& s) {
+        if (!pong_hook_armed.exchange(false)) {
+            return;
+        }
+        const uint64_t before = s.read_pending.load();
+        if (before == 0) {
+            pong_stage.store(-2);
+            return;
+        }
+        pong_stage.store(1);
+        sgcl::detail::parked([&] {
+            const auto until = std::chrono::steady_clock::now() + 30s;
+            for (;;) {
+                const uint64_t r = s.read_pending.load();
+                if (r != 0 && r != before) {
+                    break;
+                }
+                if (std::chrono::steady_clock::now() > until) {
+                    pong_stage.store(-1);
+                    return;
+                }
+                std::this_thread::sleep_for(1ms);
+            }
+            std::this_thread::sleep_for(1ms);   // the marks' time later than the pong's
+            pong_stage.store(2);
+        });
+    }
+
+    struct PongHook {
+        PongHook() {
+            pong_stage.store(0);
+            pong_hook_armed.store(true);
+            net::http::detail::ws_ping_written_test_hook.store(&wait_for_the_pong);
+        }
+
+        ~PongHook() {
+            pong_hook_armed.store(false);
+            net::http::detail::ws_ping_written_test_hook.store(nullptr);
+        }
+    };
+}
+
+// A peer that answers a ping at once stays: its pong read between the
+// ping's write and the stores of the ping's marks (a hook holds the ping
+// there until the receive has read the pong) counts as the answer, and the
+// look one interval later sends the next ping instead of closing. The
+// module's clock is the real one here (a held worker holds a manual
+// clock's move), the interval 3 s; the order of the marks is the hook's,
+// so the result depends on no timing. Before: the marks, taken after the
+// write, recorded the receive's next read and a later time, so the pong
+// counted as heard before its ping and the connection was closed with "no
+// answer to a ping" (the re-review measured 122 and 153 of 200 clients
+// answering at once, a ping each 100 ms for 30 s) (DESIGN 1246, round 4;
+// the re-review's R1)
+TEST(WebSocket_Tests, APongReadAsThePingIsWrittenAnswersIt) {
+    ws::options o;
+    o.ping_interval = 3s;
+    auto scenario = [](ws& mine, Raw& peer) {
+        auto receive = async::spawn(mine.async_receive());
+        ASSERT_TRUE(test_wait::eventually([&] { return pong_stage.load() != 0; }));   // the first ping written, held
+        ASSERT_EQ(pong_stage.load(), 1) << "no receive waited at the first ping";
+        auto [b0, p] = peer.next(true);
+        ASSERT_EQ(b0, 0x89);
+        peer.send(0x8A, p);   // answered at once
+        ASSERT_TRUE(test_wait::eventually([&] { return pong_stage.load() != 1; }));
+        ASSERT_EQ(pong_stage.load(), 2) << "the pong was not read while the ping's marks waited";
+        auto [c0, q] = peer.next(true);   // the next look's: its ping, not a close
+        EXPECT_EQ(c0, 0x89) << "a pong read as its ping was written counted as heard before it";
+        EXPECT_FALSE(mine.is_closed());
+        if (c0 == 0x89) {
+            peer.send(0x8A, q);
+        }
+        peer.send(0x82, "after");
+        ASSERT_TRUE(test_wait::eventually([&] { return receive.done(); }));
+        auto got = receive.wait();
+        ASSERT_TRUE(got) << text(got.error().message());
+        EXPECT_EQ(str(got->data), "after");
+        peer.send(0x88, close_payload(1000));
+        (void)mine.close();
+    };
+    {
+        SCOPED_TRACE("server");
+        PongHook hook;
+        HandServer server(o);
+        Raw peer = server.raw();
+        ASSERT_TRUE(test_wait::eventually([&] { return server.seen->taken.load(); }));
+        ws mine = server.seen->conn;
+        scenario(mine, peer);
+    }
+    {
+        SCOPED_TRACE("client");
+        PongHook hook;
+        RawServer rs;
+        auto dial = async::spawn(direct().async_websocket(rs.url(), o));
+        Raw peer = rs.accept();
+        auto k = dial.wait();
+        ASSERT_TRUE(k);
+        ws mine = *k;
+        scenario(mine, peer);
+    }
 }
 
 TEST(WebSocket_Tests, PingsArePongedAndConnectRefusals) {
@@ -1136,11 +2276,13 @@ TEST(WebSocketCases_Tests, TheClientOnFramesOfEveryKind) {
 
 // --- wss://, proxies ------------------------------------------------------------
 
+// Every client dials the address its server listens on, the test
+// certificate naming 127.0.0.1 too (DESIGN 1482)
 TEST(WebSocket_Tests, OverTlsAndThroughProxies) {
     EchoServer secure(ws::options(), server_tls());
     net::http::client c = direct();
     c.tls.roots = crypto::x509::certificate_pool::from_pem(sgcl::string(slurp(testdata("ca.pem"))));
-    auto s = c.websocket(secure.url("wss", "localhost"));   // ALPN offers h2, the client asks for http/1.1 alone
+    auto s = c.websocket(secure.url("wss"));   // ALPN offers h2, the client asks for http/1.1 alone
     ASSERT_TRUE(s) << text(s.error().message());
     EXPECT_TRUE(s->send("over tls"));
     EXPECT_EQ(text(s->receive()->text()), "over tls");
@@ -1149,7 +2291,7 @@ TEST(WebSocket_Tests, OverTlsAndThroughProxies) {
     EXPECT_EQ(text(st->alpn), "http/1.1");
     (void)s->close();
     net::http::client strict = direct();   // the system's roots: refused
-    EXPECT_FALSE(strict.websocket(secure.url("wss", "localhost")));
+    EXPECT_FALSE(strict.websocket(secure.url("wss")));
 
     EchoServer plain;
     auto proxy = HttpProxyServer::start();
@@ -1162,7 +2304,7 @@ TEST(WebSocket_Tests, OverTlsAndThroughProxies) {
     EXPECT_EQ(proxy->lines().back(), "CONNECT 127.0.0.1:" + std::to_string(plain.port()) + " HTTP/1.1");
     (void)p->close();
     via.tls.roots = c.tls.roots;
-    auto ps = via.websocket(secure.url("wss", "localhost"));
+    auto ps = via.websocket(secure.url("wss"));
     ASSERT_TRUE(ps) << text(ps.error().message());
     EXPECT_TRUE(ps->send("wss tunnelled") && ps->receive());
     (void)ps->close();
@@ -1171,7 +2313,7 @@ TEST(WebSocket_Tests, OverTlsAndThroughProxies) {
     auto socks = Socks5TestServer::start();
     net::http::client sv = direct();
     sv.proxy = net::http::proxy(sgcl::string("socks5h://" + text(socks->address())));
-    auto x = sv.websocket(plain.url("ws", "localhost"));
+    auto x = sv.websocket(plain.url("ws"));
     ASSERT_TRUE(x) << text(x.error().message());
     EXPECT_TRUE(x->send("socks") && x->receive());
     (void)x->close();
@@ -1206,12 +2348,10 @@ TEST(WebSocketInterop_Tests, GoPeerBothWays) {
         GTEST_SKIP() << "no go to build the peer with";
     }
     for (bool deflate : {false, true}) {
-        FILE* p = popen(("'" + go_peer() + "' server" + (deflate ? " deflate" : "")).c_str(), "r");
+        test_helpers::helper_process p("'" + go_peer() + "' server" + (deflate ? " deflate" : ""), test_helpers::ServeCap);   // stopped on every way out
         ASSERT_TRUE(p);
-        char line[64] = {};
-        ASSERT_TRUE(fgets(line, sizeof(line), p));
-        int port = std::atoi(line + 5);
-        ASSERT_GT(port, 0);
+        const int port = p.read_port();
+        ASSERT_GT(port, 0) << p.note();
         std::string base = "127.0.0.1:" + std::to_string(port);
         ws::options o;
         o.subprotocols = {sgcl::string("chat")};
@@ -1238,7 +2378,6 @@ TEST(WebSocketInterop_Tests, GoPeerBothWays) {
         EXPECT_EQ(c->close_status(), 4002);
         EXPECT_EQ(text(c->close_reason()), "bye");
         (void)direct().get(sgcl::string("http://" + base + "/quit"));
-        pclose(p);
     }
     // Go's client against this server
     EchoServer server([] {
@@ -1258,4 +2397,82 @@ TEST(WebSocketInterop_Tests, Curl) {
     // curl's ws support sends what stdin holds and prints what comes back
     auto out = run("printf 'hi' | curl -s --max-time 3 --no-buffer -T - " + text(server.url()));
     EXPECT_NE(out.find("hi"), std::string::npos);
+}
+
+// RFC 6455 §4.1: each subprotocol a token. One holding CR LF (taken from
+// untrusted input) would start a field of its own in the handshake: refused
+// with invalid_argument before anything is dialed
+TEST(WebSocket_Tests, ASubprotocolThatIsNotATokenIsRefused) {
+    RawServer rs;   // never accepted: the refusal comes first
+    for (const char* bad : {"a\r\nX: y", "a b", "", "a,b", "\xC3\xA9", "chat"}) {   // the last: the same one twice
+        SCOPED_TRACE(bad);
+        net::http::websocket::options o;
+        o.subprotocols = {sgcl::string("chat"), sgcl::string(bad)};
+        o.handshake_timeout = 2 * second;   // a handshake sent would wait for an answer that never comes
+        auto r = direct().websocket(rs.url(), o);
+        ASSERT_FALSE(r);
+        EXPECT_EQ(r.error().code(), std::errc::invalid_argument) << text(r.error().message());
+    }
+}
+
+// Our close answered by a data frame and the peer's close in one write:
+// the data frame is dropped as close() reads, the close behind it in the
+// same buffer is read at once (its code kept), not waited for 5 s
+TEST(WebSocket_Tests, ThePeersCloseBehindADroppedFrameIsSeen) {
+    RawServer rs;
+    auto t = async::spawn(direct().async_websocket(rs.url()));
+    Raw peer = rs.accept();
+    auto c = t.wait();
+    ASSERT_TRUE(c) << text(c.error().message());
+    auto closing = async::spawn(c->async_close());
+    auto [b0, p] = peer.next();   // our close
+    ASSERT_EQ(b0, 0x88);
+    EXPECT_EQ(p, close_payload(1000));
+    peer.send(frame(0x81, "late", false) + frame(0x88, close_payload(4001), false));
+    EXPECT_TRUE(closing.wait());
+    // the close read from the buffer: its code known (a close waited for
+    // ends at WsCloseWait, 5 s, with none; the check was the time under
+    // 2 s: RULES, tests under load)
+    EXPECT_EQ(c->close_status(), 4001);
+}
+
+// An empty handle (default-constructed, or moved from one) dereferenced
+// null, in noexcept getters too (the module review's D4; on 00ffad52c a
+// SIGSEGV). Now every operation but operator bool and == throws the
+// logic_error of an empty handle at the call, an async form before a task
+// is made (DESIGN 1002, as net::connection's)
+TEST(WebSocket_Tests, AnEmptyHandleThrowsLogicError) {
+    namespace http = sgcl::net::http;
+    http::websocket empty;
+    http::websocket moved_from;
+    http::websocket taken = std::move(moved_from);   // a move copies the word: both empty
+    for (const http::websocket* w : {&empty, &moved_from, &taken}) {
+        EXPECT_FALSE(bool(*w));
+        EXPECT_TRUE(*w == http::websocket());
+        const byte one[1] = {byte(1)};
+        EXPECT_THROW((void)w->send("text"), std::logic_error);
+        EXPECT_THROW((void)w->send(span<const byte>(one, 1)), std::logic_error);
+        EXPECT_THROW((void)w->async_send(sgcl::string("text")), std::logic_error);
+        EXPECT_THROW((void)w->async_send("text"), std::logic_error);
+        EXPECT_THROW((void)w->async_send(slice<const byte>()), std::logic_error);
+        EXPECT_THROW((void)w->receive(), std::logic_error);
+        EXPECT_THROW((void)w->async_receive(), std::logic_error);
+        EXPECT_THROW((void)w->ping(), std::logic_error);
+        EXPECT_THROW((void)w->async_ping(), std::logic_error);
+        EXPECT_THROW((void)w->close(), std::logic_error);
+        EXPECT_THROW((void)w->close(1000, "bye"), std::logic_error);
+        EXPECT_THROW((void)w->async_close(), std::logic_error);
+        EXPECT_THROW((void)w->async_close(1000, "bye"), std::logic_error);
+        EXPECT_THROW((void)w->subprotocol(), std::logic_error);
+        EXPECT_THROW((void)w->compression(), std::logic_error);
+        EXPECT_THROW((void)w->close_status(), std::logic_error);
+        EXPECT_THROW((void)w->close_reason(), std::logic_error);
+        EXPECT_THROW((void)w->is_closed(), std::logic_error);
+        EXPECT_THROW((void)w->connection(), std::logic_error);
+    }
+    try {
+        (void)empty.is_closed();
+    } catch (const std::logic_error& e) {
+        EXPECT_STREQ(e.what(), "sgcl::net::http::websocket: an operation on an empty handle (default-constructed)");
+    }
 }

@@ -6,9 +6,10 @@
 const string& path() const noexcept;
 ```
 
-Returns what the operation was on: the path of a file, as the program gave it, or the name of a stream
-(`"buffer"`); for a child process, its program. An error of [flags](../flags/README.md) carries Go's message about the
-command line here.
+Returns what the operation was on: the path of a file, as the program gave it, its bytes as they are (where
+[message](message.md) writes the controls and the bytes that are not UTF-8 as `\xHH`), or the name of a stream
+(`"buffer"`); for a child process, its program. An error of [flags](../flags/README.md) carries Go's message about
+the command line here.
 
 ## Parameters
 
@@ -29,7 +30,7 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

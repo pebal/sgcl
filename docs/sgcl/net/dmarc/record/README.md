@@ -3,14 +3,14 @@
 # sgcl::net::dmarc::record
 
 ```cpp
-#include "sgcl/net/dmarc.h"   // or "sgcl/net/smtp.h"
+#include <sgcl/net/dmarc.h>   // or <sgcl/net/smtp.h>
 
 namespace sgcl::net::dmarc {
     struct record;
 }
 ```
 
-**Requires [rooted](../../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::dmarc::record` is a DMARC record (RFC 7489 §6.3): the policy for a domain's failing mail, its
 subdomains' and its non-existent names' when they differ, how strictly SPF's and DKIM's domains must agree with
@@ -45,9 +45,9 @@ fields: [parse](parse.md) reads one as RFC 7489 §6.6.3 has it read, [to_string]
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net/smtp.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net/smtp.h>
 
 using namespace sgcl;
 

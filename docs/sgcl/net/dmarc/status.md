@@ -3,7 +3,7 @@
 # sgcl::net::dmarc::status
 
 ```cpp
-#include "sgcl/net/dmarc.h"   // or "sgcl/net/smtp.h"
+#include <sgcl/net/dmarc.h>   // or <sgcl/net/smtp.h>
 
 namespace sgcl::net::dmarc {
     enum class status : uint8_t { none, pass, fail, temperror, permerror };
@@ -23,9 +23,9 @@ A check's result, as RFC 8601 names DMARC's in an Authentication-Results field; 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net/smtp.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net/smtp.h>
 
 using namespace sgcl;
 

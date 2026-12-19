@@ -12,7 +12,9 @@ void assign(std::initializer_list<T> ilist);     // (3)
 Replaces the elements of the vector.
 
 1. With `count` copies of `value`. `value` may be an element of this vector: it is copied first.
-2. With the elements of the range `[first, last)`. `first` and `last` may not be iterators into this vector.
+2. With the elements of the range `[first, last)`. `first` and `last` may not point into this vector's buffer:
+   neither its iterators nor those of a `slice` or a `span` of it, which after a `clear()` still view the room past
+   `size()`.
 3. With the elements of `ilist`.
 
 When the new elements fit in the capacity, the buffer stays: the elements already there are assigned the new
@@ -50,13 +52,13 @@ range (2) it holds the elements appended before the throw.
 
 The capacity never shrinks: an assignment of fewer elements keeps the buffer ([shrink_to_fit](shrink_to_fit.md)
 releases what is left over). A buffer the vector leaves is collected, not freed at once: a [slice](../slice/README.md)
-taken before still reads the old elements.
+taken before keeps it, and what it reads there depends on the type of the elements ([as_slice](as_slice.md)).
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <list>
 
 using namespace sgcl;

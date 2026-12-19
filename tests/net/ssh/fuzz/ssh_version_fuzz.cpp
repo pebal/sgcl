@@ -11,7 +11,7 @@
 //   - a version taken starts with "SSH-2.0-" or "SSH-1.99-", is printable
 //     ASCII, at most 255 bytes, and what was taken ends with its LF;
 //   - nothing is read past the bytes given.
-#include "sgcl/net/ssh/detail/conn.h"
+#include <src/net/ssh/detail/conn.h>
 
 #include <cstdint>
 #include <string>

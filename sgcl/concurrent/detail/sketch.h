@@ -5,19 +5,17 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../../core/aliases.h"
-#include "../../core/slice.h"
-#include "../../core/vector.h"
-#include "../../hash/detail/xxh3.h"
-#include "../error.h"
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/slice.h>
+#include <sgcl/hash/detail/xxh3.h>
+#include <sgcl/concurrent/error.h>
 
 #include <atomic>
 #include <cstdint>
 #include <cstring>
-#include <string_view>
-#include <type_traits>
 
-namespace sgcl::concurrent::detail {
+namespace sgcl::inline v1::concurrent::detail {
     using namespace sgcl::detail;
 
     // What the sketches hash a key with: XXH3 of its bytes, seed 0, the
@@ -69,12 +67,6 @@ namespace sgcl::concurrent::detail {
 #ifndef SGCL_SKETCH_TSAN
 #define SGCL_SKETCH_TSAN 0
 #endif
-
-    // A key taken as bytes: what converts to a slice of bytes and is not
-    // text (a literal, a std::string, a string go to the string_view
-    // overload, which a slice would take too)
-    template<class B>
-    concept SketchBytes = std::is_convertible_v<const B&, slice<const byte>> && !std::is_convertible_v<const B&, std::string_view>;
 
     // A position in [0, n) from a hash, by multiply-shift (Lemire): the
     // high word of the product, no division

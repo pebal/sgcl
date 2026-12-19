@@ -10,9 +10,9 @@
 // same questions here as there. The cases below the oracle's are the ones
 // it cannot ask: the values made without text, the zone's bound, the
 // exceptions, the hash and the size.
-#include "tests/types.h"
-#include "sgcl/net/net.h"
-#include "ip_oracle.h"
+#include <tests/types.h>
+#include <sgcl/net/net.h>
+#include <tests/net/ip_oracle.h>
 
 using namespace sgcl::net;
 using namespace sgcl::async;
@@ -319,4 +319,92 @@ TEST(NetIp_Tests, RandomTextThroughTheParsers) {
         }
     }
     EXPECT_GT(accepted, 0u);
+}
+
+// --- the text of a value made in a coroutine resumed elsewhere (DESIGN 823) ------
+
+namespace {
+    // The UDP socket's receive in miniature (src/net/socket_state.h,
+    // UdpImpl::_co_receive, _check and describe): a loop whose checks at its
+    // top name the socket by its endpoints, its wait at the bottom
+    struct Named {
+        net::endpoint local;
+        net::endpoint remote;
+        std::atomic<int> state = 0;   // 1: closed, 2: late, 3: a datagram taken
+
+        SGCL_INLINE_HOT sgcl::string describe() const noexcept {
+            return remote.is_valid() ? sgcl::string("udp ") + local.to_string() + "->" + remote.to_string() : sgcl::string("udp ") + local.to_string();
+        }
+
+        SGCL_INLINE_HOT optional<sgcl::string> check() const noexcept {
+            int s = state.load();
+            if (s == 1) {
+                return sgcl::string("closed ") + describe();
+            }
+            if (s == 2) {
+                return sgcl::string("late ") + describe();
+            }
+            return nullopt;
+        }
+
+        SGCL_NOINLINE sgcl::string taken() const noexcept {
+            return state.load() == 3 ? sgcl::string("taken") : sgcl::string();
+        }
+    };
+
+    // A task, holding the object it names
+    task<sgcl::string> name_after_wait(tracked_ptr<const Named> n, event ready) {
+        for (;;) {
+            if (auto e = n->check()) {
+                co_return *e;
+            }
+            sgcl::string got = n->taken();   // a value with a destructor in the loop's scope, as the receive's datagram
+            if (!got.empty()) {
+                co_return got;
+            }
+            co_await ready;
+        }
+    }
+
+    // The coroutine's first run to its wait, by hand on this thread, a deep
+    // frame below the test's: whatever that run left in the frame about its
+    // stack is an address there
+    SGCL_NOINLINE void first_run_deep(task<sgcl::string>& t) {
+        volatile char pad[32 * 1024];
+        pad[0] = 0;
+        t.resume();
+        pad[sizeof(pad) - 1] = 0;
+    }
+
+    // That region of the stack written over with a byte no text holds
+    SGCL_NOINLINE void scribble_stack() {
+        volatile char pad[64 * 1024];
+        for (size_t i = 0; i < sizeof(pad); ++i) {
+            pad[i] = char(0xA5);
+        }
+    }
+}
+
+// A program's coroutine names two endpoints after a wait it was resumed from
+// on another stack (here: its first run deep on the test's stack, the event
+// set once that stack is written over). With ip_address::to_string inline in
+// ip.h (its buffer on the caller's stack), Homebrew clang 23.1.2 kept the
+// buffer's address of the first run in the frame and read the text from there
+// after the resume (LLVM issue 236815; Apple clang's object of this
+// file has the same finding of tools/coro_stack_spill.py): the shape of the
+// UDP socket's receive, whose check at the top of its loop named the socket
+// so; out of line, the buffer is on the stack of each call
+TEST(NetIp_Tests, TextMadeInACoroutineResumedOnAnotherStack) {
+    tracked_ptr<Named> n = make_tracked<Named>();
+    n->local = net::endpoint(sgcl::string("127.0.0.1:5353"));
+    n->remote = net::endpoint(sgcl::string("[2001:db8::1]:443"));
+    event ready;
+    auto t = name_after_wait(n, ready);
+    first_run_deep(t);
+    ASSERT_FALSE(t.done());   // waiting: the event is not set
+    scribble_stack();
+    n->state = 2;
+    ready.set();
+    auto& got = t.wait();
+    EXPECT_EQ(text(got), "late udp 127.0.0.1:5353->[2001:db8::1]:443");
 }

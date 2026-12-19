@@ -3,12 +3,14 @@
 # sgcl::compress::gzip::writer::reset
 
 ```cpp
-void reset(const io::writer& out) noexcept;
+void reset(const io::writer& out) const;
 ```
 
-Starts a new stream into `out` with the same options: the encoder's memory kept, nothing of the old stream carried over
-(the header of the options is written again). The writer is open again and its error cleared. What the old stream did
-not close is dropped, as the destructor drops it.
+Starts a new stream into `out` with the same options: the encoder's memory kept while the old stream's work goes on,
+nothing of the old stream carried over (the header of the options is written again). The writer is open again and its
+error cleared. What the old stream did not close is dropped, as the destructor drops it. Once that work ended — at its
+[close](close.md) or its first error — the writer gave its encoder back to the thread, and the reset takes one again,
+the thread's own when it is of the same level.
 
 A program that writes many small streams (a response each) resets one writer instead of making a new one, and does
 not allocate the encoder's tables again.
@@ -29,13 +31,15 @@ Constant; the encoder's tables are cleared.
 
 ## Exceptions
 
-None.
+- `std::logic_error` when the writer is an empty handle (default-constructed).
+- `std::invalid_argument` when `out` is an empty writer (default-constructed, or made of an empty stream or a null
+  pointer); the stream is left as it was.
 
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -45,7 +49,7 @@ int main() {
         io::buffer sink;
         w.reset(sink);
         w.write(text);
-        (void)w.close();
+        if (auto done = w.close(); !done) println("{}", done.error().message());
         compress::gzip::reader r(sink);
         println("{}", r.read_all_text().value_or(string()));
     }

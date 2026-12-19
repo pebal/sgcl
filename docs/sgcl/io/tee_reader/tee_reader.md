@@ -3,7 +3,7 @@
 # sgcl::io::tee_reader::tee_reader
 
 ```cpp
-tee_reader(const io::reader& r, const io::writer& w) noexcept;
+tee_reader(const io::reader& r, const io::writer& w);
 ```
 
 Constructs a reader of `r` that writes what it reads to `w`. Both are held as an [io::reader](../reader/README.md) and an
@@ -23,12 +23,13 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::invalid_argument` when `r` is an empty reader or `w` an empty writer (default-constructed, or made of an empty
+stream or a null pointer), `r` checked first; nothing is made.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

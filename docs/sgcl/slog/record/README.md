@@ -3,14 +3,16 @@
 # sgcl::slog::record
 
 ```cpp
-#include "sgcl/slog/record.h"   // or "sgcl/slog.h"
+#include <sgcl/slog/record.h>   // or <sgcl/slog.h>
 
 namespace sgcl::slog {
     class record;
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
+
+**A record given to `handle` is valid for the call only: what keeps it keeps its [clone](clone.md).**
 
 `sgcl::slog::record` is a record as a [handler](../handler/README.md) of the program gets it, slog's `Record`: the time, the
 level, the message, where it was written, and the attributes as a range of [attr](../attr/README.md) — the logger's (from
@@ -21,11 +23,22 @@ logger's attributes apart, through `WithAttrs` and `WithGroup`; here the record 
 ## Rules
 
 - **A view.** The record, its attributes and their values point at the stack of the call and at the objects it
-  named: valid while `handle` runs, and not to be kept.
+  named, or, when the logger's redaction or `replace_attr` hook changed something or the logging thread's stack ended
+  their look short, at the copy made with the changes
+  on the call's frame ([handler](../handler/README.md#how-it-works)): valid while `handle` runs, as Go's `Record`
+  is. A copy of the record object (`operator=`) is a view of the same call: kept past it — in a managed object, a
+  global, a queue — it is undefined, for every record.
+- **Redacted when read.** A record a logging call hands out carries the logger's [options](../options.md)`::redact`
+  for the call: a value read from it ([value::text](../value/text.md), [json](../value/json.md),
+  [as_string](../value/as_string.md), [as_group](../value/as_group.md), [clone](clone.md)) looks into a container,
+  a variant or a document it holds, and writes `[REDACTED]` under a map's key, a described type's field or a
+  document's member whose name is on the list. Nothing is copied for it until a value is read.
 - **A copy to keep.** [clone](clone.md) is a copy that owns all it holds — its texts, its attributes, a
-  described type made a group of copies, a container of the program its two texts. [memory](../memory/README.md) keeps those.
+  described type made a group of copies, a container of the program its two texts, made with the redaction's look
+  done; it keeps no list. [memory](../memory/README.md) keeps those.
 - **The tree.** The attributes at the top are `with`'s before a `group`, then the group, an attribute of kind group
   named after it holding what came after it; the call's own attributes are inside the innermost group.
+
 ## Member functions
 
 | Function | Description |
@@ -62,12 +75,14 @@ logger's attributes apart, through `WithAttrs` and `WithGroup`; here the record 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/slog.h"
+#include <sgcl/io.h>
+#include <sgcl/slog.h>
 
 using namespace sgcl;
 
 struct tree {
+    using families = sgcl::families<slog::family::handler>;
+
     void handle(const slog::record& r) const {
         println("{} {}:", int(r.level()), r.message());
         for (auto a : r) {

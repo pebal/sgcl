@@ -3,7 +3,7 @@
 # sgcl::atomic_ref\<tracked_ptr\<T\>\>::exchange
 
 ```cpp
-tracked_ptr<T> exchange(tracked_ptr<T> n,                                                   // (1)
+tracked_ptr<T> exchange(const tracked_ptr<T>& n,                                            // (1)
                         const std::memory_order m = std::memory_order_seq_cst) noexcept;
 tracked_ptr<T> exchange(std::nullptr_t,                                                     // (2)
                         const std::memory_order m = std::memory_order_seq_cst) noexcept;
@@ -13,7 +13,12 @@ Replaces the pointer viewed and returns the old one, held: the old object is und
 the exchange until the returned `tracked_ptr` holds it, so it cannot be reclaimed in between. The exchange carries
 the write barrier.
 
-1. With `n`.
+1. With the object `n` holds, read once at the call: `n` holds it until the exchange has published it, so `n` is
+   the caller's own (a local, a parameter, a temporary, a member of an object the caller holds, a value loaded from
+   an atomic), never a pointer another thread may write meanwhile, which is loaded first. `n` may be the very
+   `tracked_ptr` this view refers to while no other thread writes it meanwhile: the object it held at the call is
+   stored, and the one returned is that same object; a word other threads write is loaded first:
+   `r.exchange(r.load())`.
 2. With null.
 
 The order is at least `acq_rel` whatever `m` asks for: the exchange after the hazard's store must not pass it.
@@ -40,8 +45,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

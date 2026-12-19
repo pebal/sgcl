@@ -5,12 +5,17 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../../core/detail/maker.h"
-#include "../../core/tracked_ptr.h"
-#include "../../core/unique_ptr.h"
-#include "limb.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/detail/maker.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/page_info.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/core/unique_ptr.h>
+#include <sgcl/math/detail/limb.h>
 
 #include <array>
+#include <cstddef>
 #include <utility>
 
 // The managed object the limbs of a big_integer live in: one word of
@@ -25,7 +30,7 @@
 // the objects are never traced — a trivial type the trait
 // MayContainTracked says no to — and never zeroed: every limb a big_integer
 // reads was written by the operation that made it.
-namespace sgcl::math::detail {
+namespace sgcl::inline v1::math::detail {
     // The flag of the object's first word: a second big_integer has the
     // object (a copy, a negation), so neither may change it in place.
     // Set once, by the copy, and only read after that; atomic, since a
@@ -116,16 +121,15 @@ namespace sgcl::math::detail {
             return n;
         }
 
-        static Slot make(size_t n) noexcept {
+        // The size classes inline, so that a length known where it is
+        // called picks its pool there; past them, out of line
+        SGCL_INLINE_HOT static Slot make(size_t n) noexcept {
             if (n <= LimbSmallClasses) {
                 return LimbSmallTable[n - 1]();
             }
-            for (size_t i = 0; i < LimbLargeClasses; ++i) {
-                if (n <= LimbLargeSizes[i]) {
-                    return LimbLargeTable[i]();
-                }
-            }
-            return Slot(sgcl::detail::Maker<LimbWord[]>::make_tracked_data(n));
+            return make_large(n);
         }
+
+        SGCL_API static Slot make_large(size_t n) noexcept;
     };
 }

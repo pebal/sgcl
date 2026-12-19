@@ -27,8 +27,8 @@ it; or the iterator to the entry already there and `false`.
 ## Complexity
 
 Constant on average, plus, when the insertion brings the count since the last sweep to the threshold, a
-[sweep](sweep.md), linear in the number of entries: amortized constant, as the threshold is the number of entries
-the set had after the last sweep, 16 at least.
+[sweep](sweep.md), linear in the number of entries and the dummies it passes: amortized constant, as the threshold is the
+number of entries the set had after the last sweep, or half its buckets in use when that is more, 16 at least.
 
 ## Exceptions
 
@@ -46,9 +46,9 @@ goes on without waiting, so an insertion never waits for a sweep.
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

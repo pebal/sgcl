@@ -3,7 +3,7 @@
 # sgcl::async::rate_error::reason
 
 ```cpp
-#include "sgcl/async/rate_limiter.h"   // or "sgcl/async.h"
+#include <sgcl/async/rate_limiter.h>   // or <sgcl/async.h>
 
 namespace sgcl::async {
     class rate_error {
@@ -30,14 +30,14 @@ wait took no tokens: those it had reserved went back by the rules of
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     async::rate_limiter lim(0, 1);  // the burst once, never refilled
-    (void)lim.allow();
+    lim.allow();
     auto r = lim.acquire().wait();
     println("{}", r.error().why() == async::rate_error::reason::deadline);
 }

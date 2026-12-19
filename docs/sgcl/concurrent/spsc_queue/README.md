@@ -3,15 +3,19 @@
 # sgcl::concurrent::spsc_queue\<T\>
 
 ```cpp
-#include "sgcl/concurrent/spsc_queue.h"   // or "sgcl/concurrent.h"
+#include <sgcl/concurrent/spsc_queue.h>   // or <sgcl/concurrent.h>
 
 namespace sgcl::concurrent {
     template<class T>
-    class spsc_queue;
+    class spsc_queue
+    : public mixin::bounded_queue<spsc_queue<T>> {
+    public:
+        using families = sgcl::families<family::bounded_queue<T>>;
+    };
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::concurrent::spsc_queue<T>` is a bounded wait-free FIFO queue for exactly one producer thread and one
 consumer thread: a ring of cells, a power of two of them, fixed at construction, with a sequence number per cell,
@@ -86,8 +90,6 @@ single-producer queue. The element type is any movable `T`, a `tracked_ptr` incl
 
 | Function | Description |
 |---|---|
-| [empty](empty.md) | checks whether the queue holds an element |
-| [full](full.md) | checks whether the queue holds as many elements as it has cells |
 | [size](size.md) | the number of elements |
 | [capacity](capacity.md) | the number of cells |
 
@@ -95,11 +97,20 @@ single-producer queue. The element type is any movable `T`, a `tracked_ptr` incl
 
 | Function | Description |
 |---|---|
-| [try_push](try_push.md) | the producer's: appends an element, or returns `false` when the queue is full |
 | [try_emplace](try_emplace.md) | the producer's: constructs an element in place at the end, or returns `false` when the queue is full |
 | [push](push.md) | the producer's: appends an element, waiting for room |
 | [try_pop](try_pop.md) | the consumer's: takes the first element, or nothing when the queue is empty |
 | [pop](pop.md) | the consumer's: takes the first element, waiting for one |
+
+#### From concurrent::mixin::bounded_queue
+
+What both rings write the same over their own operations ([concurrent::mixin::bounded_queue](../mixin/bounded_queue/README.md)).
+
+| Function | Description |
+|---|---|
+| [try_push](../mixin/bounded_queue/try_push.md) | the producer's: appends a copy or a moved value, or returns `false` when the queue is full |
+| [empty](../mixin/bounded_queue/empty.md) | checks whether the queue holds an element |
+| [full](../mixin/bounded_queue/full.md) | checks whether the queue holds as many elements as it has cells |
 
 ## Complexity
 
@@ -116,9 +127,9 @@ on the channel's harness, an object allocated per push:
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -167,3 +178,6 @@ sum 24997500, 0 out of order
 - [channel](../../async/channel/README.md): a ring with the synchronization of both ends and coroutines waiting on it
 - [atomic](../../core/atomic.md): what the sequences, the head and the tail are
 - [README: Lock-free containers](../README.md#lock-free-containers)
+- [concurrent::family::queue](../family/queue.md): the family of the queues
+- [concurrent::family::bounded_queue](../family/bounded_queue.md), [concurrent::mixin::bounded_queue](../mixin/bounded_queue/README.md):
+  the family of the rings, within the queues, and its provider

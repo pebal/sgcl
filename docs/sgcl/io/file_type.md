@@ -3,7 +3,7 @@
 # sgcl::io::file_type
 
 ```cpp
-#include "sgcl/io/fs.h"   // or "sgcl/io.h"
+#include <sgcl/io/fs.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
     enum class file_type { unknown, regular, directory, symlink, block, character, fifo, socket };
@@ -27,14 +27,14 @@ The type of a file, as [stat](stat.md) reports it in [file_info](file_info/READM
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::mkdir_all("kinds/dir");
-    (void)io::write_file("kinds/file", "x");
-    (void)io::symlink("file", "kinds/link");
+    io::mkdir_all("kinds/dir");
+    io::write_file("kinds/file", "x");
+    io::symlink("file", "kinds/link");
     auto entries = io::read_dir("kinds");
     if (!entries) {
         return 1;

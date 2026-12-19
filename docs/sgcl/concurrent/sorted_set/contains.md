@@ -32,16 +32,17 @@ None.
 
 ## Notes
 
-Wait-free, and the search writes nothing. The answer is of the moment the search reached the bottom list: another
-thread may insert or erase the key right after. A thread that inserts a key unless it is there asks
-[insert](insert.md), whose answer is that of the insertion itself.
+Lock-free, not wait-free: a read of a link is made again while another thread changes that very link
+([How it works](README.md#how-it-works)). The search writes nothing of the set. The answer is of the moment the
+search reached the bottom list: another thread may insert or erase the key right after. A thread that inserts a key
+unless it is there asks [insert](insert.md), whose answer is that of the insertion itself.
 
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <string_view>
 
 using namespace sgcl;

@@ -3,7 +3,7 @@
 # sgcl::async::jitter
 
 ```cpp
-#include "sgcl/async/retry.h"   // or "sgcl/async.h"
+#include <sgcl/async/retry.h>   // or <sgcl/async.h>
 
 namespace sgcl::async {
     enum class jitter : uint8_t {
@@ -30,8 +30,8 @@ once. The draws are a generator of each thread's own, spread and not secret.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;
@@ -40,7 +40,7 @@ int main() {
     async::retry_policy p{.attempts = 3, .initial = 1ms, .jitter = async::jitter::equal};
     int calls = 0;
     auto start = clock::now();
-    (void)async::retry([&]() -> expected<int, int> { return unexpected(++calls); }, p).wait();
+    async::retry([&]() -> expected<int, int> { return unexpected(++calls); }, p).wait();
     println("at least 1.5 ms of waits: {}", clock::now() - start >= 1500us);  // 0.5..1 then 1..2
 }
 ```

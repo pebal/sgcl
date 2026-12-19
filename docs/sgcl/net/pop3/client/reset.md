@@ -3,8 +3,8 @@
 # sgcl::net::pop3::client::reset, async_reset
 
 ```cpp
-expected<void, io::error> reset() const;
-async::task<expected<void, io::error>> async_reset() const noexcept;
+expected<void, io::error> reset() const;                       // (1)
+async::task<expected<void, io::error>> async_reset() const;    // (2)
 ```
 
 RSET (RFC 1939 §5): every mark of [remove](remove.md) taken off.
@@ -25,17 +25,18 @@ One round trip.
 
 ## Exceptions
 
-- `reset`: `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- `async_reset`: none.
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task is
+  made.
+- (1) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/imap.h"
-#include "sgcl/net/pop3.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/imap.h>
+#include <sgcl/net/pop3.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -43,7 +44,8 @@ int main() {
     net::imap::memory_backend mail;
     mail.add_user("alice", "secret");
     mail.append("alice", "INBOX", "From: bob@example.com\r\nSubject: Lunch\r\n\r\nNoon?\r\n");
-    mail.append("alice", "INBOX", "From: carol@example.com\r\nSubject: Report\r\n\r\nLine 1\r\nLine 2\r\n");
+    mail.append("alice", "INBOX",
+                "From: carol@example.com\r\nSubject: Report\r\n\r\nLine 1\r\nLine 2\r\n");
     net::pop3::server srv;
     srv.backend = mail;
     net::listener l = net::tcp::listen("127.0.0.1:0");

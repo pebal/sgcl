@@ -8,7 +8,8 @@
 // in the child), the size and SIGWINCH, the master as a stream. Go has no
 // pty in its standard library (creack/pty is not on this machine): the
 // oracle is the system's own tools in the child, /bin/sh, stty, tty.
-#include "tests/types.h"
+#include <tests/types.h>
+#include <tests/common/temp_dir.h>
 
 #include <chrono>
 #include <csignal>
@@ -24,7 +25,7 @@ namespace {
         auto deadline = clock::now() + 10s;
         while (seen.find(what) == std::string::npos && clock::now() < deadline) {
             byte b[512];
-            auto n = p.read(slice<byte>(b, sizeof b));
+            auto n = p.read(span<byte>(b, sizeof b));
             if (!n || *n == 0) {
                 break;
             }
@@ -36,7 +37,7 @@ namespace {
     std::string rest_of(const io::pty& p) {
         auto all = io::read_all_text(p);
         EXPECT_TRUE(all) << all.error().message();
-        return all ? std::string(all->view()) : std::string();
+        return all ? std::string(all->as_string_view()) : std::string();
     }
 
     bool holds(const std::string& text, std::string_view part) {
@@ -87,7 +88,7 @@ TEST(IoPty_Tests, TheChildHasAControllingTerminal) {
     ASSERT_TRUE(started) << started.error().message();
     EXPECT_FALSE(p.terminal().fd() >= 0);   // the program's copy closed once the child holds the terminal
     std::string out = rest_of(p);
-    EXPECT_TRUE(holds(out, std::string(p.name().view()) + "\r\n")) << out;
+    EXPECT_TRUE(holds(out, std::string(p.name().as_string_view()) + "\r\n")) << out;
     EXPECT_TRUE(holds(out, "30 100\r\n")) << out;
     EXPECT_TRUE(holds(out, "three-terminals\r\n")) << out;
     EXPECT_TRUE(holds(out, "controlling\r\n")) << out;   // /dev/tty opens: the terminal is the child's controlling one
@@ -119,7 +120,7 @@ TEST(IoPty_Tests, AnyProgramGetsTheControllingTerminal) {
 }
 
 TEST(IoPty_Tests, AnExecThatFailsInTheChild) {
-    auto dir = io::make_temp_dir({}, "sgcl-pty-*").value();
+    auto dir = io::make_temp_dir(sgcl_test::temp_root_str(), "sgcl-pty-*").value();
     string script = io::path::join(dir, "bad-interpreter");
     ASSERT_TRUE(io::write_file(script, "#!/no/such/interpreter-sgcl\n", io::permissions(0755)));
     io::pty p = io::open_pty().value();
@@ -186,15 +187,15 @@ TEST(IoPty_Tests, ControlCIsTheForegroundsSigint) {
     ASSERT_TRUE(p.start(sh));
     std::string seen;
     read_until(p, seen, "ready\r\n");
-    auto started = clock::now();
     ASSERT_TRUE(p.write("\x03"));
     (void)rest_of(p);
     auto w = sh.wait();
+    // ended by the SIGINT: the signal says so, and not the time (a bound of
+    // 10 s before; a shell the ^C missed exits by itself after its 30 s)
     EXPECT_FALSE(w);
     ASSERT_TRUE(sh.state);
     EXPECT_TRUE(sh.state->signaled());
     EXPECT_EQ(sh.state->signal(), SIGINT);
-    EXPECT_LT(clock::now() - started, 10s);
 }
 
 TEST(IoPty_Tests, TheSessionHasTheDefaultSignals) {
@@ -246,7 +247,7 @@ TEST(IoPty_Tests, CloseHangsUp) {
     EXPECT_EQ(sh.state->signal(), SIGHUP);
     // the closed pseudo-terminal answers errc::closed
     byte b[4];
-    auto r = p.read(slice<byte>(b, 4));
+    auto r = p.read(span<byte>(b, 4));
     ASSERT_FALSE(r);
     EXPECT_TRUE(r.error().is_closed());
     EXPECT_FALSE(p.write("x"));
@@ -320,7 +321,7 @@ TEST(IoPty_Tests, AsAnIoReaderAndWriter) {
     ASSERT_TRUE(io::write(w, "abc\n\x04"));   // a line, then ^D: the end of cat's input
     auto all = io::read_all_text(r);
     ASSERT_TRUE(all) << all.error().message();
-    std::string text(all->view());
+    std::string text(all->as_string_view());
     auto first = text.find("abc\r\n");
     ASSERT_NE(first, std::string::npos) << text;
     EXPECT_NE(text.find("abc\r\n", first + 1), std::string::npos) << text;   // the echo, then cat's copy
@@ -332,7 +333,7 @@ namespace {
         io::pty p = io::open_pty({.rows = 12, .columns = 34}).value();
         io::command sh("/bin/sh", "-c", "read x; echo got:$x; stty size");
         if (auto s = p.start(sh); !s) {
-            co_return "start: " + std::string(s.error().message().view());
+            co_return "start: " + std::string(s.error().message().as_string_view());
         }
         if (auto w = co_await p.async_write(slice<const byte>(string("hi\n"))); !w) {
             co_return "write";
@@ -342,7 +343,7 @@ namespace {
             vector<byte> b(256);
             auto n = co_await p.async_read(b);
             if (!n) {
-                co_return "read: " + std::string(n.error().message().view());
+                co_return "read: " + std::string(n.error().message().as_string_view());
             }
             if (*n == 0) {
                 break;

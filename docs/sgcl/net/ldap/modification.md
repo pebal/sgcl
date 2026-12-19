@@ -3,7 +3,7 @@
 # sgcl::net::ldap::modification
 
 ```cpp
-#include "sgcl/net/ldap/types.h"   // or "sgcl/net/ldap.h"
+#include <sgcl/net/ldap/types.h>   // or <sgcl/net/ldap.h>
 
 namespace sgcl::net::ldap {
     struct modification {
@@ -16,7 +16,7 @@ namespace sgcl::net::ldap {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::ldap::modification` is one change of a [modify](client/modify.md) (RFC 4511 §4.6): what is done to which attribute with which values.
 
@@ -31,8 +31,8 @@ namespace sgcl::net::ldap {
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/ldap.h"
+#include <sgcl/io.h>
+#include <sgcl/net/ldap.h>
 
 using namespace sgcl;
 

@@ -3,8 +3,8 @@
 # sgcl::compress::zstd::dictionary::dictionary
 
 ```cpp
-dictionary() noexcept;                                  // (1)
-explicit dictionary(const slice<const byte>& bytes);    // (2)
+dictionary() noexcept;                          // (1)
+explicit dictionary(span<const byte> bytes);    // (2)
 ```
 
 1. No dictionary: options holding it compress and read without one.
@@ -32,8 +32,8 @@ explicit dictionary(const slice<const byte>& bytes);    // (2)
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

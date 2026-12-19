@@ -14,7 +14,8 @@
 // an animated GIF's first frame; decode_options.want and the limits; the
 // stream, codec::decode, load and save; sniffing; truncated and broken
 // files.
-#include "oracle.h"
+#include <sgcl/io/stream.h>
+#include <tests/codec/oracle.h>
 
 #include <cstdlib>
 #include <filesystem>
@@ -57,7 +58,7 @@ namespace {
         }
         const std::string out = scratch(name);
         const std::string cmd = "'" + tool + "' " + args + " '" + in + "' '" + out + "' > /dev/null 2>&1";
-        if (std::system(cmd.c_str()) != 0) {
+        if (run_status(cmd, convert_cap) != 0) {
             return {};
         }
         return read_file(out);
@@ -72,7 +73,7 @@ namespace {
         const std::string in = scratch(name + ".jxl"), out = scratch(name + ".png");
         write_file(in, file);
         const std::string cmd = "'" + tool + "' '" + in + "' '" + out + "' > /dev/null 2>&1";
-        if (std::system(cmd.c_str()) != 0) {
+        if (run_status(cmd, convert_cap) != 0) {
             return nullopt;
         }
         auto im = codec::png::decode(bytes(read_file(out)));
@@ -222,7 +223,7 @@ TEST(CodecJxl_Tests, ContainerJpegAndAnimation) {
                                   0x0F, 0x01, 2, 0, 6, 0, 0, 0, 38, 0, 0, 0,
                                   0x12, 0x01, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0,
                                   0, 0, 0, 0, 'S', 'G', 'C', 'L', '!', 0};
-    photo.set_exif(slice<const byte>(reinterpret_cast<const byte*>(exif), sizeof(exif)));
+    photo.set_exif(span<const byte>(reinterpret_cast<const byte*>(exif), sizeof(exif)));
     const std::string jpeg_path = scratch("photo.jpg");
     const vector<byte> jpeg = codec::jpeg::encode(photo).value();
     write_file(jpeg_path, std::string(reinterpret_cast<const char*>(jpeg.data()), jpeg.size()));
@@ -288,6 +289,44 @@ TEST(CodecJxl_Tests, OptionsStreamsAndEntryPoints) {
     EXPECT_FALSE(std::filesystem::exists(scratch("out.jxl")));
 }
 
+// jxl::decode takes decode_options as every format does (DESIGN 1021 point
+// 6): the defaults decode as before, a pixel limit below the image is
+// too_large from the size the file's properties give, before ImageIO makes
+// the image (the limit exactly at it decodes), from bytes and from a stream;
+// want reaches the decoder; an empty input is an error with options too
+TEST(CodecJxl_Tests, DecodeTakesItsOptions) {
+    static_assert(noexcept(codec::jxl::decode(span<const byte>(), codec::decode_options())));
+    static_assert(!noexcept(codec::jxl::decode(std::declval<const io::reader&>(), codec::decode_options())));
+    codec::decode_options few;
+    few.limits.max_pixels = 0;
+    EXPECT_FALSE(codec::jxl::decode(span<const byte>(), few));
+    io::buffer empty{vector<byte>()};
+    EXPECT_FALSE(codec::jxl::decode(io::reader(empty), few));
+    JXL_NEEDS_TOOLS();
+    CODEC_ORACLE(src, "pngsuite/basn6a16.png");
+    const std::string path = scratch("options_src.png");
+    write_file(path, src);
+    const std::string file = cjxl(path, "options.jxl", "-d 0");
+    ASSERT_FALSE(file.empty());
+    const codec::image native = codec::jxl::decode(bytes(file), codec::decode_options{}).value();
+    EXPECT_EQ(max_difference(codec::jxl::decode(bytes(file)).value(), native), 0);
+    few.limits.max_pixels = uint64_t(native.width()) * native.height() - 1;
+    auto refused = codec::jxl::decode(bytes(file), few);
+    ASSERT_FALSE(refused);
+    EXPECT_EQ(refused.error().code(), codec::errc::too_large);
+    io::buffer in(bytes(file));
+    auto refused_streamed = codec::jxl::decode(io::reader(in), few);
+    ASSERT_FALSE(refused_streamed);
+    EXPECT_EQ(refused_streamed.error().code(), codec::errc::too_large);
+    few.limits.max_pixels = uint64_t(native.width()) * native.height();
+    EXPECT_TRUE(codec::jxl::decode(bytes(file), few));
+    codec::decode_options rgb;
+    rgb.want = pixel_format::rgb8;
+    auto converted = codec::jxl::decode(bytes(file), rgb);
+    ASSERT_TRUE(converted);
+    EXPECT_EQ(max_difference(*converted, native.convert(pixel_format::rgb8)), 0);
+}
+
 TEST(CodecJxl_Tests, BrokenFiles) {
     // the signatures, and what is not one
     const std::string box = std::string("\0\0\0\x0cJXL \r\n\x87\n", 12);
@@ -304,7 +343,7 @@ TEST(CodecJxl_Tests, BrokenFiles) {
                     r.error().code() == codec::errc::unsupported)
             << r.error().message();
     }
-    EXPECT_FALSE(codec::jxl::decode(slice<const byte>()));
+    EXPECT_FALSE(codec::jxl::decode(span<const byte>()));
     if (brew_tool("cjxl").empty()) {
         return;
     }

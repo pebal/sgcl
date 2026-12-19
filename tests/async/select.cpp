@@ -3,13 +3,15 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-#include "tests/types.h"
+#include <tests/types.h>
+#include <tests/common/eventually.h>
 
 using namespace sgcl::async;
 
 #include <atomic>
 #include <chrono>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -19,7 +21,7 @@ namespace {
 
     template<class F>
     bool soon(F&& f) {
-        auto until = std::chrono::steady_clock::now() + 5s;
+        auto until = std::chrono::steady_clock::now() + test_wait::hang_net();
         while (!f()) {
             if (std::chrono::steady_clock::now() > until) {
                 return false;
@@ -248,7 +250,10 @@ TEST(Select_Test, TheElementsOfASelectAreHeldAndReclaimed) {
         sgcl::async::select(a.on_send(sgcl::make_tracked<Job>(1, "a")), b.on_send(sgcl::make_tracked<Job>(2, "b"))).wait();   // both elements in waiters
         done = true;
     });
-    std::this_thread::sleep_for(20ms);
+    // both sends waiting, each with its element, waited for and not slept
+    // for (20 ms before, after which a thread not yet run left the
+    // collection below nothing to keep)
+    EXPECT_TRUE(soon([&] { return !a.empty() && !b.empty(); }));
     sgcl::collector::force_collect(true);   // the waiters hold the Jobs
     auto got = a.receive().wait();
     EXPECT_TRUE(got && (*got)->id == 1);
@@ -290,10 +295,91 @@ TEST(Select_Test, TheChannelMayGoOnceTheSelectIsServed) {
             scribble();
         });
         th.join();
-        for (int j = 0; j < 5000 && got.load() == 0; ++j) {
-            std::this_thread::sleep_for(1ms);
-        }
+        (void)test_wait::eventually([&] { return got.load() != 0; });
         EXPECT_EQ(got.load(), 3);
     }
     sgcl::async::scheduler::stop();
+}
+
+namespace {
+    // An element whose move, once armed, tells the test it runs (with a
+    // select's case claimed: the move of a send into a waiting receiver),
+    // waits for the test to start a close, gives the close time to reach
+    // the claimed case, and throws, so that the sender puts the case back
+    struct Stalled {
+        Stalled() = default;
+        Stalled(const Stalled&) = delete;
+        Stalled& operator=(const Stalled&) = delete;
+
+        Stalled(Stalled&&) {
+            if (armed.exchange(false)) {
+                inside = true;
+                (void)test_wait::eventually([&] { return closing.load(); });
+                std::this_thread::sleep_for(200ms);   // the close at the claimed case (on the old code, it passed it by then)
+                throw std::runtime_error("the move of the element");
+            }
+        }
+
+        Stalled& operator=(Stalled&&) {
+            return *this;
+        }
+
+        inline static std::atomic<bool> armed = false;
+        inline static std::atomic<bool> inside = false;
+        inline static std::atomic<bool> closing = false;
+    };
+}
+
+// A select on `a` and `quit`: a sender on `a` claims the select's case and,
+// in the move of its element, fails, putting the case back on `a`; `quit`
+// is closed while the case is in its hand. The close waits the claim out
+// and serves the quit case. It left the case to the taker, whose requeue on
+// `a` looked at the close of `a` alone: the select waited on, the close of
+// `quit` missed for good (until `a` was used again)
+TEST(Select_Test, ACloseWhileAnotherChannelHoldsTheCaseIsNotMissed) {
+    sgcl::async::channel<Stalled> a;   // a rendezvous: a send serves a waiting receiver directly
+    sgcl::async::channel<int> quit;
+    std::atomic<bool> done = false;
+    std::atomic<size_t> won = 99;
+    std::thread selecting([&] {
+        auto mine_a = a;
+        auto mine_quit = quit;
+        won = sgcl::async::select(mine_a.on_receive([](Stalled) {}), mine_quit.on_receive([](sgcl::optional<int>) {})).wait();
+        done = true;
+    });
+    std::atomic<bool> threw = false;
+    std::thread sending([&] {
+        auto mine_a = a;
+        Stalled s;
+        Stalled::armed = true;
+        for (int i = 0; i < 5000; ++i) {
+            try {
+                if (mine_a.try_send(std::move(s))) {
+                    break;   // not expected: the armed move throws
+                }
+            } catch (const std::runtime_error&) {
+                threw = true;
+                break;
+            }
+            std::this_thread::sleep_for(1ms);   // the select not waiting yet: nobody to serve
+        }
+    });
+    (void)test_wait::eventually([&] { return Stalled::inside.load(); });
+    bool reached = Stalled::inside.load();   // checked after the joins: a failed ASSERT here would leave the threads joinable
+    Stalled::closing = true;
+    quit.close();
+    sending.join();
+    EXPECT_TRUE(reached) << "the send never claimed the select's case";
+    EXPECT_TRUE(threw.load());
+    (void)test_wait::eventually([&] { return done.load(); });
+    bool missed = !done.load();
+    if (missed) {
+        a.close();   // the select released, so that its thread can be joined
+    }
+    selecting.join();
+    EXPECT_FALSE(missed) << "the close of quit was missed: the select waited on";
+    EXPECT_EQ(won.load(), 1u);
+    Stalled::armed = false;
+    Stalled::inside = false;
+    Stalled::closing = false;
 }

@@ -20,7 +20,10 @@ Every alternative goes to `format`'s own writers; nothing is a second implementa
 - Nothing is written as nothing, the field still filled; inside a list or a mapping, whose elements take the debug
   form, it is `""`.
 - A value put inside itself is `...` where it would be written inside itself, so a ring of any breadth is cut
-  where it closes. A value deeper than sixty-four levels is `...` there too.
+  where it closes. A value deeper than sixty-four levels is `...` there too, and so is a level the thread's stack
+  has no room for: where the stack left is under the library's reserve (32 KB in an optimized build, 64 KB in one with
+  assertions, 256 KB under a sanitizer), so that nothing runs off the end of the stack. A level takes about 350 bytes
+  of the stack optimized and 1.4 KB without optimisation, so how deep a small stack holds depends on the build.
 
 ## Parameters
 
@@ -45,8 +48,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 
@@ -63,7 +66,7 @@ int main() {
     txt::object self;
     self.set("self", self);
     string deep = txt::value(self).to_string();
-    println("{} characters, {}", deep.size(), deep.view().substr(deep.view().find("...") - 9, 16));
+    println("{} characters, {}", deep.size(), deep.as_string_view().substr(deep.as_string_view().find("...") - 9, 16));
     return 0;
 }
 ```

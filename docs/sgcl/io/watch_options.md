@@ -3,7 +3,7 @@
 # sgcl::io::watch_options
 
 ```cpp
-#include "sgcl/io/watch.h"   // or "sgcl/io.h"
+#include <sgcl/io/watch.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
     struct watch_options {
@@ -26,8 +26,8 @@ namespace sgcl::io {
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

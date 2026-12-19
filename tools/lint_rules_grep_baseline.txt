@@ -1,0 +1,278 @@
+# The findings of tools/lint_rules_grep.py frozen when its codes came (DESIGN 900); those of the codes before
+# DESIGN 1043 were each read first, the rows with the note of DESIGN 1043 are listed for their modules' fix work.
+# One line per finding: code, file and the text of its line, white space collapsed, tab-separated;
+# a row may end in a tab and a note, which --update-baseline keeps (S7: the package respelling the file).
+# A finding listed here does not fail the lint; a fix leaves its line to --update-baseline.
+E10	sgcl/async/blocking.h	virtual void compute() noexcept = 0;
+E10	sgcl/async/blocking.h	virtual void publish() noexcept {
+E10	sgcl/async/blocking.h	virtual ~BlockingJobBase() = default;
+E10	sgcl/codec/frames.h	virtual expected<optional<frame>, error> next() = 0;
+E10	sgcl/codec/frames.h	virtual ~FramesState() = default;
+E10	sgcl/compress/detail/sevenzip_folder.h	virtual bool _finish() noexcept {
+E10	sgcl/compress/detail/sevenzip_folder.h	virtual bool _produce(uint8_t* out, size_t n, size_t& got) noexcept = 0;
+E10	sgcl/compress/detail/sevenzip_folder.h	virtual ~Node() = default;
+E10	sgcl/core/detail/object_allocator_base.h	virtual ~ObjectAllocatorBase() noexcept = default;
+E10	sgcl/core/detail/stored_exception.h	virtual std::exception_ptr get() const noexcept = 0;
+E10	sgcl/core/detail/stored_exception.h	virtual ~StoredError() = default;
+E10	sgcl/core/detail/value_ops.h	virtual void sgcl_vtable_probe();
+E10	sgcl/core/expected.h	virtual tracked_ptr<detail::StoredError> _stored() const noexcept {
+E10	sgcl/net/jsonrpc/peer.h	virtual async::task<expected<optional<string>, io::error>> read() noexcept = 0; // none: the end
+E10	sgcl/net/jsonrpc/peer.h	virtual async::task<expected<void, io::error>> write(string text) noexcept = 0;
+E10	sgcl/net/jsonrpc/peer.h	virtual expected<void, io::error> close() noexcept = 0;
+E10	sgcl/net/jsonrpc/peer.h	virtual ~RpcLink() = default;
+E10	src/crypto/openpgp/hook.h	virtual Status decode(const uint8_t*& in, const uint8_t* end, bool final, const uint8_t*& out, size_t& n) noexcept = 0;
+E10	src/crypto/openpgp/hook.h	virtual ~Inflater() = default;
+E10	src/io/detail/dir_walk.h	virtual bool by_names() const noexcept {
+E10	src/io/detail/dir_walk.h	virtual bool skips() const noexcept {
+E10	src/io/detail/dir_walk.h	virtual int enter(std::string_view done, std::string_view component) = 0;
+E10	src/io/detail/dir_walk.h	virtual int look(std::string_view done, std::string_view component, kind& k) = 0;
+E10	src/io/detail/dir_walk.h	virtual int read_link(std::string_view done, std::string_view component, std::string& target) = 0;
+E10	src/io/detail/dir_walk.h	virtual int root() = 0;
+E10	src/io/detail/dir_walk.h	virtual int skip(std::string_view done, const std::string_view* parts, size_t n, size_t& k) {
+E10	src/io/detail/dir_walk.h	virtual int up(std::string_view done) = 0;
+E10	src/io/detail/dir_walk.h	virtual ~FsWalker() = default;
+E10	src/io/detail/fs_server.h	virtual int run(FsWalker& w) = 0;
+E10	src/io/detail/fs_server.h	virtual ~WalkerUse() = default;
+E10	src/io/fs_file_state.h	virtual async::task<expected<size_t, error>> async_read_at(slice<byte> buffer, uint64_t offset) noexcept;
+E10	src/io/fs_file_state.h	virtual async::task<expected<size_t, error>> async_write_at(slice<const byte> data, uint64_t offset) noexcept;
+E10	src/io/fs_file_state.h	virtual expected<file_info, error> stat() = 0;
+E10	src/io/fs_file_state.h	virtual expected<size_t, error> read_at(span<byte> buffer, uint64_t offset) = 0;
+E10	src/io/fs_file_state.h	virtual expected<size_t, error> write_at(span<const byte> data, uint64_t offset) = 0;
+E10	src/io/fs_file_state.h	virtual expected<void, error> close() = 0;
+E10	src/io/fs_file_state.h	virtual expected<void, error> set_info(const info_change& c) = 0;
+E10	src/io/fs_file_state.h	virtual expected<void, error> sync() = 0;
+E10	src/io/fs_file_state.h	virtual ~FsFileState() = default;
+E10	src/net/connection_state.h	virtual Readiness raw_readable() noexcept {
+E10	src/net/connection_state.h	virtual async::task<expected<RightsRead, io::error>> awaited_raw_receive_rights(span<byte> buffer, size_t max) noexcept {
+E10	src/net/connection_state.h	virtual async::task<expected<connection, io::error>> _co_accept() noexcept {
+E10	src/net/connection_state.h	virtual async::task<expected<size_t, io::error>> awaited_raw_read(span<byte> buffer) noexcept = 0;
+E10	src/net/connection_state.h	virtual async::task<expected<size_t, io::error>> awaited_raw_send_file(int fd, uint64_t offset, uint64_t n) noexcept {
+E10	src/net/connection_state.h	virtual async::task<expected<size_t, io::error>> awaited_raw_send_rights(span<const byte> data, std::vector<int> fds) noexcept {
+E10	src/net/connection_state.h	virtual async::task<expected<size_t, io::error>> awaited_raw_write(span<const byte> data) noexcept = 0;
+E10	src/net/connection_state.h	virtual async::task<expected<size_t, io::error>> awaited_raw_write_parts(vector<WritePart> parts, size_t done) noexcept {
+E10	src/net/connection_state.h	virtual async::task<expected<size_t, io::error>> awaited_raw_write_parts_rest(vector<WritePart> parts, size_t done) noexcept {
+E10	src/net/connection_state.h	virtual async::task<expected<size_t, io::error>> awaited_raw_write_rest(span<const byte> data) noexcept {
+E10	src/net/connection_state.h	virtual async::task<expected<void, io::error>> async_close() noexcept {
+E10	src/net/connection_state.h	virtual bool is_closed() const noexcept = 0;
+E10	src/net/connection_state.h	virtual bool is_closed() const noexcept {
+E10	src/net/connection_state.h	virtual endpoint local_endpoint() const noexcept {
+E10	src/net/connection_state.h	virtual endpoint local_endpoint() const noexcept {
+E10	src/net/connection_state.h	virtual endpoint remote_endpoint() const noexcept {
+E10	src/net/connection_state.h	virtual expected<RightsRead, io::error> raw_receive_rights(span<byte>, size_t) {
+E10	src/net/connection_state.h	virtual expected<connection, io::error> _block_accept() {
+E10	src/net/connection_state.h	virtual expected<net::peer_credentials, io::error> peer_credentials() const noexcept {
+E10	src/net/connection_state.h	virtual expected<optional<size_t>, io::error> try_raw_peek(span<byte>, bool& supported) {
+E10	src/net/connection_state.h	virtual expected<optional<size_t>, io::error> try_raw_read(span<byte>) {
+E10	src/net/connection_state.h	virtual expected<size_t, io::error> raw_read(span<byte> buffer) = 0;
+E10	src/net/connection_state.h	virtual expected<size_t, io::error> raw_send_file(int fd, uint64_t offset, uint64_t n) {
+E10	src/net/connection_state.h	virtual expected<size_t, io::error> raw_send_rights(span<const byte>, span<const int>) {
+E10	src/net/connection_state.h	virtual expected<size_t, io::error> raw_write(span<const byte> data) = 0;
+E10	src/net/connection_state.h	virtual expected<size_t, io::error> raw_write_rest(span<const byte> data) {
+E10	src/net/connection_state.h	virtual expected<size_t, io::error> try_raw_write(span<const byte>) {
+E10	src/net/connection_state.h	virtual expected<size_t, io::error> try_raw_write_parts(const WritePart* parts, size_t n) {
+E10	src/net/connection_state.h	virtual expected<size_t, io::error> try_raw_write_rest(span<const byte> data) {
+E10	src/net/connection_state.h	virtual expected<void, io::error> close() noexcept = 0;
+E10	src/net/connection_state.h	virtual expected<void, io::error> close() noexcept {
+E10	src/net/connection_state.h	virtual expected<void, io::error> close_write() = 0;
+E10	src/net/connection_state.h	virtual expected<void, io::error> set_keep_alive(std::chrono::nanoseconds) noexcept {
+E10	src/net/connection_state.h	virtual expected<void, io::error> set_no_delay(bool) noexcept {
+E10	src/net/connection_state.h	virtual int socket_fd() const noexcept {
+E10	src/net/connection_state.h	virtual string describe() const noexcept = 0;
+E10	src/net/connection_state.h	virtual string describe() const noexcept {
+E10	src/net/connection_state.h	virtual string path() const noexcept {
+E10	src/net/connection_state.h	virtual string path() const noexcept {
+E10	src/net/connection_state.h	virtual time_point deadline(int dir) const noexcept = 0; // time_point() for none
+E10	src/net/connection_state.h	virtual tracked_ptr<proxy_protocol::header> proxy_header() const noexcept {
+E10	src/net/connection_state.h	virtual void adopt_proxy_header(const tracked_ptr<proxy_protocol::header>& h, const endpoint& local, const endpoint& remote) noexcept {
+E10	src/net/connection_state.h	virtual void set_deadline(int dir, time_point t) noexcept = 0;
+E10	src/net/connection_state.h	virtual ~ConnImpl() = default;
+E10	src/net/connection_state.h	virtual ~ListenerImpl() = default;
+E10	src/net/http/detail/h2/stream.h	SGCL_API virtual expected<size_t, io::error> send_now(uint32_t id, const FieldBlock* block, bool headers_end, const BodyBuffer* data, bool end_stream);
+E10	src/net/http/detail/h2/stream.h	virtual async::task<expected<void, io::error>> send_block(uint32_t id, slice<const byte> data, bool end_stream) noexcept {
+E10	src/net/http/detail/h2/stream.h	virtual async::task<expected<void, io::error>> send_data(uint32_t id, span<const byte> data, bool end_stream) noexcept = 0;
+E10	src/net/http/detail/h2/stream.h	virtual expected<void, io::error> send_headers(uint32_t id, const FieldBlock& block, bool end_stream) = 0;
+E10	src/net/http/detail/h2/stream.h	virtual void consumed(StreamState& stream, size_t n) = 0;
+E10	src/net/http/detail/h2/stream.h	virtual void encode(Encoder& e, Bytes& out) const noexcept = 0;
+E10	src/net/http/detail/h2/stream.h	virtual void reset(uint32_t id, ErrorCode code) = 0;
+E10	src/net/http/detail/h2/stream.h	virtual void retire(BodyBuffer& body) {
+E10	src/net/http/detail/h2/stream.h	virtual ~StreamOwner() = default;
+E10	src/net/http/response_writer_state.h	virtual void transform(BodyBuffer& body, bool last) = 0;
+E10	src/net/http/response_writer_state.h	virtual ~BodyFilter() = default;
+E10	src/net/mqtt/detail/link.h	virtual async::task<expected<size_t, io::error>> fill(sgcl::detail::CountedString& buf) noexcept = 0;
+E10	src/net/mqtt/detail/link.h	virtual endpoint remote() const noexcept = 0;
+E10	src/net/mqtt/detail/link.h	virtual expected<void, io::error> close() noexcept = 0;
+E10	src/net/mqtt/detail/link.h	virtual void read_deadline(time_point t) noexcept = 0;
+E10	src/net/mqtt/detail/link.h	virtual ~MqttLink() = default;
+E10	src/net/socket_state.h	virtual async::task<expected<size_t, io::error>> _co_send(span<const byte> data, endpoint to, tracked_ptr<const void> keep) noexcept {
+E10	src/net/socket_state.h	virtual async::task<expected<udp::datagram, io::error>> _co_receive(span<byte> b, tracked_ptr<const void> keep) noexcept {
+E10	src/net/socket_state.h	virtual async::task<expected<void, io::error>> _co_readable(bool tried) noexcept {
+E10	src/net/socket_state.h	virtual bool is_closed() const noexcept {
+E10	src/net/socket_state.h	virtual expected<int, io::error> multicast_int(int v4_name, int v6_name, const char* op) noexcept {
+E10	src/net/socket_state.h	virtual expected<optional<udp::datagram>, io::error> _receive_now(span<byte> b) noexcept {
+E10	src/net/socket_state.h	virtual expected<size_t, io::error> send(span<const byte> data, const endpoint& to) {
+E10	src/net/socket_state.h	virtual expected<udp::datagram, io::error> _block_receive(span<byte> b) {
+E10	src/net/socket_state.h	virtual expected<void, io::error> close() noexcept {
+E10	src/net/socket_state.h	virtual expected<void, io::error> membership(int name, const ip_address& group, const ip_address* source, uint32_t index, const char* op) noexcept {
+E10	src/net/socket_state.h	virtual expected<void, io::error> set_multicast_int(int v4_name, int v6_name, int value, const char* op) noexcept {
+E10	src/net/socket_state.h	virtual expected<void, io::error> set_multicast_interface(const network_interface& ifi) noexcept {
+E10	src/net/socket_state.h	virtual time_point deadline(int dir) const noexcept {
+E10	src/net/socket_state.h	virtual void set_deadline(int dir, time_point t) noexcept {
+E10	src/net/socket_state.h	virtual ~UdpImpl() = default;
+E10	src/net/ssh/detail/conn.h	virtual bool host_key_of(const AlgInfo& alg, Bytes& blob) {
+E10	src/net/ssh/detail/conn.h	virtual HostSign sign_host(const AlgInfo& alg, const Bytes& h, Bytes& signature) {
+E10	src/net/ssh/detail/conn.h	virtual optional<io::error> check_host_key(const Bytes& blob, const AlgInfo& alg, const Bytes& h, const Span& signature) {
+E10	src/net/ssh/detail/conn.h	virtual void on_channel_open(std::string_view type, uint32_t sender, uint32_t window, uint32_t max_packet, Reader& r) {
+E10	src/net/ssh/detail/conn.h	virtual void on_closed() {
+E10	src/net/ssh/detail/conn.h	virtual void on_global_request(std::string_view name, Reader& r, const tracked_ptr<GlobalSlot>& slot) {
+E10	src/net/ssh/detail/conn.h	virtual void on_peer_close() {
+E10	src/net/ssh/detail/conn.h	virtual void on_request(std::string_view name, bool want_reply, Reader& r);
+E10	src/net/ssh/detail/conn.h	virtual ~SshConn() = default;
+E10	src/sim/explore.cpp	virtual Replay how() const noexcept = 0;
+E10	src/sim/explore.cpp	virtual RunResult run(uint64_t seed, const options& o, const std::vector<std::string>* allow, bool keep) = 0;
+E10	src/sim/explore.cpp	virtual ~Runner() = default;
+E11	sgcl/core/expected.h	if (typeid(*this) != typeid(bad_expected_access) || !_error.get()) {
+E11	src/core/collector.cpp	bool own = r.kind == Kind::Weak || r.kind == Kind::Cell || (r.kind == Kind::Unique && *r.type == typeid(detail::CellBlock));
+I10	sgcl/async/coroutine.h	#include <cxxabi.h>	# DESIGN 1043
+I10	sgcl/async/coroutine.h	#include <sys/syscall.h>	# DESIGN 1043
+I10	sgcl/async/coroutine.h	#include <unistd.h>	# DESIGN 1043
+I10	sgcl/async/reactor.h	#include <poll.h>	# DESIGN 1043
+I10	sgcl/async/reactor.h	#include <sys/epoll.h>	# DESIGN 1043
+I10	sgcl/async/reactor.h	#include <sys/event.h>	# DESIGN 1043
+I10	sgcl/async/reactor.h	#include <sys/eventfd.h>	# DESIGN 1043
+I10	sgcl/async/reactor.h	#include <sys/time.h>	# DESIGN 1043
+I10	sgcl/async/reactor.h	#include <sys/wait.h>	# DESIGN 1043
+I10	sgcl/async/reactor.h	#include <unistd.h>	# DESIGN 1043
+I10	sgcl/async/reactor.h	#include <unistd.h>	# DESIGN 1043
+I10	sgcl/async/signal.h	#include <fcntl.h>	# DESIGN 1043
+I10	sgcl/async/signal.h	#include <unistd.h>	# DESIGN 1043
+I10	sgcl/compress/zip.h	#include <sys/stat.h>	# DESIGN 1043
+I10	sgcl/io/desktop.h	#include <fcntl.h>	# DESIGN 1043
+I10	sgcl/io/desktop.h	#include <sys/stat.h>	# DESIGN 1043
+I10	sgcl/io/desktop.h	#include <unistd.h>	# DESIGN 1043
+I10	sgcl/io/exec.h	#include <fcntl.h>	# DESIGN 1043
+I10	sgcl/io/exec.h	#include <pthread.h>	# DESIGN 1043
+I10	sgcl/io/exec.h	#include <spawn.h>	# DESIGN 1043
+I10	sgcl/io/exec.h	#include <sys/resource.h>	# DESIGN 1043
+I10	sgcl/io/exec.h	#include <sys/stat.h>	# DESIGN 1043
+I10	sgcl/io/exec.h	#include <sys/wait.h>	# DESIGN 1043
+I10	sgcl/io/exec.h	#include <unistd.h>	# DESIGN 1043
+I10	sgcl/io/file.h	#include <fcntl.h>	# DESIGN 1043
+I10	sgcl/io/file.h	#include <pthread.h>	# DESIGN 1043
+I10	sgcl/io/file.h	#include <sys/stat.h>	# DESIGN 1043
+I10	sgcl/io/file.h	#include <unistd.h>	# DESIGN 1043
+I10	sgcl/io/fs.h	#include <dirent.h>	# DESIGN 1043
+I10	sgcl/io/fs.h	#include <fcntl.h>	# DESIGN 1043
+I10	sgcl/io/fs.h	#include <sys/stat.h>	# DESIGN 1043
+I10	sgcl/io/fs.h	#include <sys/time.h>	# DESIGN 1043
+I10	sgcl/io/fs.h	#include <time.h>	# DESIGN 1043
+I10	sgcl/io/fs.h	#include <unistd.h>	# DESIGN 1043
+I10	sgcl/io/glob.h	#include <dirent.h>	# DESIGN 1043
+I10	sgcl/io/glob.h	#include <sys/stat.h>	# DESIGN 1043
+I10	sgcl/io/library.h	#include <dlfcn.h>	# DESIGN 1043
+I10	sgcl/io/lock.h	#include <fcntl.h>	# DESIGN 1043
+I10	sgcl/io/lock.h	#include <sys/file.h>	# DESIGN 1043
+I10	sgcl/io/lock.h	#include <unistd.h>	# DESIGN 1043
+I10	sgcl/io/mapping.h	#include <fcntl.h>	# DESIGN 1043
+I10	sgcl/io/os.h	#include <crt_externs.h>	# DESIGN 1043
+I10	sgcl/io/os.h	#include <mach-o/dyld.h>	# DESIGN 1043
+I10	sgcl/io/os.h	#include <pwd.h>	# DESIGN 1043
+I10	sgcl/io/os.h	#include <unistd.h>	# DESIGN 1043
+I10	sgcl/io/path.h	#include <fcntl.h>	# DESIGN 1043
+I10	sgcl/io/path.h	#include <sys/stat.h>	# DESIGN 1043
+I10	sgcl/io/path.h	#include <unistd.h>	# DESIGN 1043
+I10	sgcl/io/progress.h	#include <unistd.h>	# DESIGN 1043
+I10	sgcl/io/pty.h	#include <fcntl.h>	# DESIGN 1043
+I10	sgcl/io/pty.h	#include <unistd.h>	# DESIGN 1043
+I10	sgcl/io/serial.h	#include <fcntl.h>	# DESIGN 1043
+I10	sgcl/io/serial.h	#include <unistd.h>	# DESIGN 1043
+I10	sgcl/io/shared_memory.h	#include <fcntl.h>	# DESIGN 1043
+I10	sgcl/io/style.h	#include <unistd.h>	# DESIGN 1043
+I10	sgcl/io/system.h	#include <sched.h>	# DESIGN 1043
+I10	sgcl/io/system.h	#include <sys/utsname.h>	# DESIGN 1043
+I10	sgcl/io/system.h	#include <unistd.h>	# DESIGN 1043
+I10	sgcl/io/terminal.h	#include <fcntl.h>	# DESIGN 1043
+I10	sgcl/io/terminal.h	#include <unistd.h>	# DESIGN 1043
+I10	sgcl/net/connection.h	#include <netinet/in.h>	# DESIGN 1043
+I10	sgcl/net/connection.h	#include <netinet/tcp.h>	# DESIGN 1043
+I10	sgcl/net/connection.h	#include <sys/socket.h>	# DESIGN 1043
+I10	sgcl/net/imap/maildir.h	#include <sys/stat.h>	# DESIGN 1043
+I10	sgcl/net/ping.h	#include <sys/socket.h>	# DESIGN 1043
+I10	sgcl/net/socket.h	#include <netinet/in.h>	# DESIGN 1043
+I10	sgcl/net/socket.h	#include <sys/socket.h>	# DESIGN 1043
+I10	sgcl/slog/rotating_file.h	#include <fcntl.h>	# DESIGN 1043
+I10	sgcl/slog/rotating_file.h	#include <unistd.h>	# DESIGN 1043
+I10	sgcl/slog/syslog.h	#include <fcntl.h>	# DESIGN 1043
+I10	sgcl/slog/syslog.h	#include <sys/socket.h>	# DESIGN 1043
+I10	sgcl/slog/syslog.h	#include <sys/un.h>	# DESIGN 1043
+I10	sgcl/slog/syslog.h	#include <unistd.h>	# DESIGN 1043
+I10	src/io/exec.cpp	const pid_t child = ::fork();
+I10	src/io/exec.cpp	const pid_t child = ::vfork();
+I6	sgcl/core/detail/cell_allocator.h	inline thread_local CellAllocator cell_allocator SGCL_VISIBLE; // os.h: SGCL_VISIBLE
+I6	sgcl/core/detail/page_info.h	inline static constinit TypeRecord record SGCL_VISIBLE = {.constants = Metadata::constants_of<Type>(),
+I6	sgcl/crypto/detail/drbg.h	inline constinit thread_local DrbgState drbg_state SGCL_VISIBLE {}; // one per process and thread (core/detail/os.h: SGCL_VISIBLE)
+I6	sgcl/crypto/detail/drbg.h	inline thread_local DrbgWiper drbg_wiper SGCL_VISIBLE; // core/detail/os.h: SGCL_VISIBLE
+I8	tests/net/tls_key_share_vectors.h	// Made by tools/tls_key_share_oracle.cpp (OpenSSL 3.6.5): do not edit.
+I8	tests/net/tls_record_vectors.h	// Made by tools/tls_record_oracle.cpp (OpenSSL 3.6.3): do not edit.
+I8	tests/net/tls_schedule_vectors.h	// Made by tools/tls_schedule_oracle.cpp (OpenSSL 3.6.3): do not edit.
+I8	tests/net/tls_server_identities.h	// Made by tools/tls_server_identities.sh (OpenSSL 3): do not edit.
+I8	tests/stacktrace/cases/elf_sample.cpp	// The object files whose line programs tests_stacktrace reads beside
+I8	tests/stacktrace/cases/elf_sample.h	// An inline function of a header: a second file of the line program
+N2	sgcl/async/blocking.h	SGCL_INLINE_HOT static statistics get_statistics() {
+N2	sgcl/async/scheduler.h	SGCL_INLINE_HOT static statistics get_statistics() {
+N2	sgcl/async/task_local.h	SGCL_INLINE_HOT T get_or(T fallback) const noexcept(std::is_nothrow_copy_constructible_v<T> && std::is_nothrow_move_constructible_v<T>) {
+N2	sgcl/concurrent/cache.h	T get_or_compute(const Key& key, F&& f) {
+N2	sgcl/concurrent/cache.h	auto get_or_load(const Key& key, F load) {
+N2	sgcl/core/collector.h	SGCL_ALWAYS_INLINE static size_t get_live_object_count() noexcept {
+N2	sgcl/core/collector.h	SGCL_ALWAYS_INLINE static std::tuple<pause_guard, std::vector<void*>> get_live_objects() noexcept {
+N2	sgcl/core/collector.h	SGCL_ALWAYS_INLINE static std::vector<type_statistics> get_type_statistics() noexcept {
+N2	sgcl/core/collector.h	SGCL_API SGCL_NOINLINE static retained get_retained(const void* p) noexcept;
+N2	sgcl/core/collector.h	SGCL_API SGCL_NOINLINE static std::tuple<pause_guard, std::vector<referrer>> get_path_to_root(const void* p) noexcept;
+N2	sgcl/core/collector.h	SGCL_API SGCL_NOINLINE static std::tuple<pause_guard, std::vector<referrer>> get_referrers(const void* p) noexcept;
+N2	sgcl/core/collector.h	SGCL_ALWAYS_INLINE static statistics get_statistics() noexcept {
+N2	sgcl/core/collector.h	SGCL_INLINE_HOT static size_t get_committed_memory() noexcept {
+N2	sgcl/core/collector.h	SGCL_INLINE_HOT static size_t get_memory_limit() noexcept {
+N2	sgcl/core/detail/types.h	struct unregistered_t {};
+N2	sgcl/core/detail/types.h	struct unshaded_t {};
+N2	sgcl/core/mapper.h	expected<string, mapper_error> get_text(const T& object, size_t i) const {
+N2	sgcl/core/mapper.h	expected<string, mapper_error> get_text(const T& object, string_view name) const {
+N2	sgcl/core/mapper.h	string get_text(const T& object) const {
+N2	sgcl/encoding/dotenv.h	SGCL_API bool get_bool(string_view key, bool fallback) const noexcept;
+N2	sgcl/encoding/dotenv.h	SGCL_API double get_double(string_view key, double fallback) const noexcept;
+N2	sgcl/encoding/dotenv.h	SGCL_API int64_t get_int(string_view key, int64_t fallback) const noexcept;
+N2	sgcl/encoding/dotenv.h	SGCL_API optional<bool> get_bool(string_view key) const noexcept;
+N2	sgcl/encoding/dotenv.h	SGCL_API optional<double> get_double(string_view key) const noexcept;
+N2	sgcl/encoding/dotenv.h	SGCL_API optional<int64_t> get_int(string_view key) const noexcept;
+N2	sgcl/encoding/dotenv.h	bool get_bool(std::same_as<std::nullptr_t> auto, bool) const = delete;	the deleted null-key overload of the existing name (DESIGN 998)
+N2	sgcl/encoding/dotenv.h	double get_double(std::same_as<std::nullptr_t> auto, double) const = delete;	the deleted null-key overload of the existing name (DESIGN 998)
+N2	sgcl/encoding/dotenv.h	int64_t get_int(std::same_as<std::nullptr_t> auto, int64_t) const = delete;	the deleted null-key overload of the existing name (DESIGN 998)
+N2	sgcl/encoding/dotenv.h	optional<bool> get_bool(std::same_as<std::nullptr_t> auto) const = delete;	the deleted null-key overload of the existing name (DESIGN 998)
+N2	sgcl/encoding/dotenv.h	optional<double> get_double(std::same_as<std::nullptr_t> auto) const = delete;	the deleted null-key overload of the existing name (DESIGN 998)
+N2	sgcl/encoding/dotenv.h	optional<int64_t> get_int(std::same_as<std::nullptr_t> auto) const = delete;	the deleted null-key overload of the existing name (DESIGN 998)
+N2	sgcl/encoding/ini.h	SGCL_API bool get_bool(string_view name, string_view key, bool fallback) const noexcept;
+N2	sgcl/encoding/ini.h	SGCL_API double get_double(string_view name, string_view key, double fallback) const noexcept;
+N2	sgcl/encoding/ini.h	SGCL_API int64_t get_int(string_view name, string_view key, int64_t fallback) const noexcept;
+N2	sgcl/encoding/ini.h	SGCL_API optional<bool> get_bool(string_view name, string_view key) const noexcept;
+N2	sgcl/encoding/ini.h	SGCL_API optional<double> get_double(string_view name, string_view key) const noexcept;
+N2	sgcl/encoding/ini.h	SGCL_API optional<int64_t> get_int(string_view name, string_view key) const noexcept;
+N2	sgcl/encoding/ini.h	bool get_bool(std::same_as<std::nullptr_t> auto, string_view, bool) const = delete;	the deleted null-key overload of the existing name (DESIGN 998)
+N2	sgcl/encoding/ini.h	bool get_bool(string_view, std::same_as<std::nullptr_t> auto, bool) const = delete;	the deleted null-key overload of the existing name (DESIGN 998)
+N2	sgcl/encoding/ini.h	double get_double(std::same_as<std::nullptr_t> auto, string_view, double) const = delete;	the deleted null-key overload of the existing name (DESIGN 998)
+N2	sgcl/encoding/ini.h	double get_double(string_view, std::same_as<std::nullptr_t> auto, double) const = delete;	the deleted null-key overload of the existing name (DESIGN 998)
+N2	sgcl/encoding/ini.h	int64_t get_int(std::same_as<std::nullptr_t> auto, string_view, int64_t) const = delete;	the deleted null-key overload of the existing name (DESIGN 998)
+N2	sgcl/encoding/ini.h	int64_t get_int(string_view, std::same_as<std::nullptr_t> auto, int64_t) const = delete;	the deleted null-key overload of the existing name (DESIGN 998)
+N2	sgcl/encoding/ini.h	optional<bool> get_bool(std::same_as<std::nullptr_t> auto, string_view) const = delete;	the deleted null-key overload of the existing name (DESIGN 998)
+N2	sgcl/encoding/ini.h	optional<bool> get_bool(string_view, std::same_as<std::nullptr_t> auto) const = delete;	the deleted null-key overload of the existing name (DESIGN 998)
+N2	sgcl/encoding/ini.h	optional<double> get_double(std::same_as<std::nullptr_t> auto, string_view) const = delete;	the deleted null-key overload of the existing name (DESIGN 998)
+N2	sgcl/encoding/ini.h	optional<double> get_double(string_view, std::same_as<std::nullptr_t> auto) const = delete;	the deleted null-key overload of the existing name (DESIGN 998)
+N2	sgcl/encoding/ini.h	optional<int64_t> get_int(std::same_as<std::nullptr_t> auto, string_view) const = delete;	the deleted null-key overload of the existing name (DESIGN 998)
+N2	sgcl/encoding/ini.h	optional<int64_t> get_int(string_view, std::same_as<std::nullptr_t> auto) const = delete;	the deleted null-key overload of the existing name (DESIGN 998)
+N2	sgcl/io/limits.h	SGCL_API expected<resource_limit, error> get_limit(resource r) noexcept;
+N2	sgcl/io/simulated_disk.h	SGCL_API statistics get_statistics() const noexcept;
+N2	sgcl/io/terminal.h	SGCL_API expected<terminal_size, error> get_terminal_size(int fd = 1) noexcept;
+N2	sgcl/net/grpc/metadata.h	vector<string> get_all(string_view key) const {
+N2	sgcl/net/http/headers.h	SGCL_API vector<string> get_all(string_view name) const noexcept;
+N2	sgcl/net/ldap/types.h	SGCL_API vector<string> get_all(string_view name) const;
+N2	sgcl/net/simulated_network.h	SGCL_API statistics get_statistics() const noexcept;
+N2	sgcl/net/snmp/client.h	SGCL_API expected<vector<variable>, io::error> get_bulk(const vector<oid>& names, int non_repeaters, int max_repetitions) const;
+N2	sgcl/net/snmp/client.h	SGCL_API expected<vector<variable>, io::error> get_next(const vector<oid>& names) const;
+N2	sgcl/net/url.h	SGCL_API vector<string> get_all(string_view name) const noexcept;

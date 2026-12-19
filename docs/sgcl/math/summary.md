@@ -3,10 +3,13 @@
 # sgcl::math::summary
 
 ```cpp
-#include "sgcl/math/statistics.h"   // or "sgcl/math.h"
+#include <sgcl/math/statistics.h>   // or <sgcl/math.h>
 
 namespace sgcl::math {
-    class summary;
+    class summary {
+    public:
+        using families = sgcl::families<family::accumulator>;
+    };
 }
 ```
 
@@ -33,7 +36,7 @@ combines them. Python's `statistics` asks for the whole sequence; Go's standard 
 
 | Function | Description |
 |---|---|
-| `(constructor)` | empty; `explicit summary(const slice<const double>& values)`, every value added |
+| `(constructor)` | empty; `explicit summary(span<const double> values)`, every value added |
 | `add` | `void add(double x)`: one value more |
 | `merge` | `void merge(const summary& other)`: the other's values added, as if one at a time |
 | `count` | `uint64_t count() const`: the values added |
@@ -48,9 +51,9 @@ combines them. Python's `statistics` asks for the whole sequence; Go's standard 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 using namespace sgcl;
 
@@ -81,4 +84,5 @@ nan
 - [paired_summary](paired_summary.md): covariance and correlation of pairs
 - [t_digest](t_digest.md), [histogram](histogram.md): the distribution, streaming
 - [mean](mean.md), [median](median.md), [quantile](quantile.md), [mode](mode.md): of a whole sequence
+- [family::accumulator](family/accumulator.md): the family of the streaming statistics, and a function over any of them
 - [README: math](README.md)

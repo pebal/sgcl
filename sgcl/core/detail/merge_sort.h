@@ -5,7 +5,7 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-namespace sgcl::detail {
+namespace sgcl::inline v1::detail {
     // Merge sort of an intrusive list linked through the member `Next`, by
     // address: the allocators keep their lists of empty pages sorted so
     // that a thread refills from the lowest addresses first

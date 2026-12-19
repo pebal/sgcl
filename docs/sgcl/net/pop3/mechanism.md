@@ -3,10 +3,10 @@
 # sgcl::net::pop3::mechanism
 
 ```cpp
-#include "sgcl/net/pop3/types.h"   // or "sgcl/net/pop3.h"
+#include <sgcl/net/pop3/types.h>   // or <sgcl/net/pop3.h>
 
 namespace sgcl::net::pop3 {
-    enum class mechanism : uint8_t { automatic, plain, user, apop };
+    enum class mechanism : uint8_t { automatic, plain, user, apop, scram_sha1, scram_sha256 };
 }
 ```
 
@@ -14,19 +14,21 @@ How a [client](client/README.md) logs in, the [options](client-options.md)' `mec
 
 | Value | Description |
 |---|---|
-| `automatic` | SASL PLAIN when the server offers it, else USER and PASS |
+| `automatic` | SASL SCRAM-SHA-256, SCRAM-SHA-1 (each -PLUS over TLS) or PLAIN, the first the server offers, else USER and PASS |
 | `plain` | AUTH PLAIN (RFC 5034), the server must offer it |
 | `user` | USER and PASS (RFC 1939 §7) |
+| `scram_sha1` | AUTH SCRAM-SHA-1 (RFC 5802; [sasl](../sasl/README.md)), -PLUS over TLS when offered: the password never sent, the server's signature checked |
+| `scram_sha256` | AUTH SCRAM-SHA-256 (RFC 7677), the same |
 | `apop` | APOP: the MD5 of the greeting's timestamp and the password, the password never sent; the server must offer it with a timestamp |
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/imap.h"
-#include "sgcl/net/pop3.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/imap.h>
+#include <sgcl/net/pop3.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

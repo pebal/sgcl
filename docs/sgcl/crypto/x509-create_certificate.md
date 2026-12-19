@@ -3,10 +3,12 @@
 # sgcl::crypto::x509::create_certificate
 
 ```cpp
-certificate create_certificate(const certificate_template& t,                                // (1)
-                               const slice<const byte>& public_key_der,
-                               const certificate& issuer, const signing_key& issuer_key);
-certificate create_certificate(const certificate_template& t, const signing_key& key);       // (2)
+expected<certificate, error> create_certificate(const certificate_template& t,      // (1)
+                                                span<const byte> public_key_der,
+                                                const certificate& issuer,
+                                                const signing_key& issuer_key);
+expected<certificate, error> create_certificate(const certificate_template& t,      // (2)
+                                                const signing_key& key);
 ```
 
 A certificate (RFC 5280) of the fields of `t`, Go's `x509.CreateCertificate`: written in DER, signed, and read back by
@@ -31,7 +33,10 @@ A certificate (RFC 5280) of the fields of `t`, Go's `x509.CreateCertificate`: wr
 
 ## Return value
 
-The certificate.
+The certificate, or a [crypto::error](error/README.md) when the key does not sign: a failure of a token's key (a removed
+device, a closed session) with the token's code and message, as [pkcs11::private_key::sign](pkcs11-private_key/sign.md)
+gives them; [errc::closed](errc.md) for the key of a closed PKCS #12 file ([pkcs12::close](pkcs12/close.md)),
+answered at the call's entry, before the template is checked.
 
 ## Complexity
 
@@ -46,11 +51,13 @@ Linear in the size of the certificate, and one signature.
 - `std::runtime_error` from an RSA signature that does not verify under its own key (a fault of the computation, as
   [rsa::private_key::sign_digest](rsa-private_key/sign_digest.md) checks).
 
+A key that does not sign throws nothing: its failure is the error of the result.
+
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -60,14 +67,14 @@ int main() {
     crypto::x509::certificate_template ca;
     ca.common_name = "Example Root";
     ca.is_ca = true;
-    auto root = crypto::x509::create_certificate(ca, ca_key);
+    auto root = crypto::x509::create_certificate(ca, ca_key).value();
 
     auto leaf_key = crypto::ed25519::private_key::generate();
     crypto::x509::certificate_template t;
     t.dns_names = {"example.com", "*.example.com"};
     t.ext_key_usages = {crypto::x509::ext_key_usage::server_auth};
     auto spki = leaf_key.public_key().to_pkix_der();
-    auto leaf = crypto::x509::create_certificate(t, spki, root, ca_key);
+    auto leaf = crypto::x509::create_certificate(t, spki, root, ca_key).value();
 
     crypto::x509::certificate_pool roots;
     roots.add(root);

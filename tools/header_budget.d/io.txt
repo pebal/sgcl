@@ -1,0 +1,68 @@
+# The io module's headers (tools/header_budget.py; DESIGN 571 addendum, 572)
+check sgcl/io.h sgcl/io/**.h
+
+# The inline rule (DESIGN 572): bodies over 3 lines that stay, each a per-element path whose state's layout is
+# frozen for it (tools/move_bodies.d/io.py: LAYOUT_STATES, KEEP)
+inline sgcl/io/buffered.h read           # buffered_reader::read: a read of a few bytes out of the block, per call (BufferedReaderState)
+inline sgcl/io/buffered.h write          # buffered_writer::write: a write of a few bytes into the block, per call (BufferedWriterState)
+inline sgcl/io/stream.h read             # io::buffer's read: a copy of a few bytes from the front, per call (BufferState)
+
+# Budget rows (Apple clang 21, libc++, arm64; -std=c++20, nothing defined): tools/header_budget.py --rows after the include
+# diet of the module, 2026-10-13 (the most preprocessed lines: measured + 5%; the most CPU milliseconds of a parse:
+# measured x1.5, the least of three runs, on a loaded machine). A row is raised only with the reason in the commit
+sgcl/io.h                                          129600   2200   # DESIGN 763 (families-io): the values of io (reader.h, writer.h, stream.h, functions.h on values, family.h) in every header that includes stream.h; rows measured 2026-10-26 under load 6-7
+sgcl/io/buffered.h                                 107400   1700   # DESIGN 763 (families-io): the values of io (reader.h, writer.h, stream.h, functions.h on values, family.h) in every header that includes stream.h; rows measured 2026-10-26 under load 6-7
+sgcl/io/desktop.h                                 109900   1550
+sgcl/io/detail/beneath.h                           91500    900
+sgcl/io/detail/bind.h                               55000    700   # DESIGN 763: the binding forms of the values
+sgcl/io/detail/bytes.h                             95700    950
+sgcl/io/detail/descriptor.h                       101200   1150
+sgcl/io/detail/fork_lock.h                         37300    350
+sgcl/io/detail/gathered.h                           96100   1350   # DESIGN 763: Gathered (functions.h's before), string.h and vector.h
+sgcl/io/detail/go_text.h                            52100   450   # DESIGN 744 (fix round 2026-10-26): <span> through core/aliases.h (the `span` alias), included here without slice.h or <ranges>; 49566 lines measured (45089 before)
+sgcl/io/detail/levels.h                             66700   550   # DESIGN 744 (fix round 2026-10-26): <span> through core/aliases.h (the `span` alias), included here without slice.h or <ranges>; 63498 lines measured (59019 before)
+sgcl/io/detail/mapped_region.h                     91300    900
+sgcl/io/detail/path.h                              46900    450
+sgcl/io/detail/posix_serial.h                        300    100
+sgcl/io/detail/posix_tty.h                           300    100
+sgcl/io/detail/tables.h                             98900   1400   # DESIGN 763: the tables of reader.h and writer.h
+sgcl/io/detail/win_library.h                         100    100
+sgcl/io/detail/win_mapping.h                         100    100
+sgcl/io/detail/win_terminal.h                        100    100
+sgcl/io/error.h                                    91000    900
+sgcl/io/exec.h                                    109900   1550
+sgcl/io/family.h                                    82800   1150   # DESIGN 763: the tags; async/coroutine.h for the async halves the contracts name
+sgcl/io/file.h                                     109600   1900   # DESIGN 763 (families-io): the values of io (reader.h, writer.h, stream.h, functions.h on values, family.h) in every header that includes stream.h; rows measured 2026-10-26 under load 6-7
+sgcl/io/flags.h                                   109200   1500
+sgcl/io/follow.h                                   104200   1650   # DESIGN 763 (families-io): the values of io (reader.h, writer.h, stream.h, functions.h on values, family.h) in every header that includes stream.h; rows measured 2026-10-26 under load 6-7
+sgcl/io/fs.h                                      103500   1250
+sgcl/io/fs_file.h                                  105700   1600   # DESIGN 763 (families-io): the values of io (reader.h, writer.h, stream.h, functions.h on values, family.h) in every header that includes stream.h; rows measured 2026-10-26 under load 6-7
+sgcl/io/functions.h                                 99000   1450   # DESIGN 763 (families-io): the values of io (reader.h, writer.h, stream.h, functions.h on values, family.h) in every header that includes stream.h; rows measured 2026-10-26 under load 6-7
+sgcl/io/glob.h                                    103700   1300
+sgcl/io/io.h                                       129700   2200   # DESIGN 763 (families-io): the values of io (reader.h, writer.h, stream.h, functions.h on values, family.h) in every header that includes stream.h; rows measured 2026-10-26 under load 6-7
+sgcl/io/library.h                                  91000    900
+sgcl/io/limits.h                                   91000    900
+sgcl/io/line_editor.h                             109700   1550
+sgcl/io/lock.h                                    107200   1450
+sgcl/io/mapping.h                                 107200   1450
+sgcl/io/mixin/reader.h                              99100   1400   # DESIGN 763 (families-io): the values of io (reader.h, writer.h, stream.h, functions.h on values, family.h) in every header that includes stream.h; rows measured 2026-10-26 under load 6-7
+sgcl/io/mixin/seeker.h                              82800   1150   # DESIGN 763 (families-io): the values of io (reader.h, writer.h, stream.h, functions.h on values, family.h) in every header that includes stream.h; rows measured 2026-10-26 under load 6-7
+sgcl/io/mixin/writer.h                              99100   1200   # DESIGN 763 (families-io): the values of io (reader.h, writer.h, stream.h, functions.h on values, family.h) in every header that includes stream.h; rows measured 2026-10-26 under load 6-7
+sgcl/io/os.h                                       111400   1650   # DESIGN 763 (families-io): the values of io (reader.h, writer.h, stream.h, functions.h on values, family.h) in every header that includes stream.h; rows measured 2026-10-26 under load 6-7
+sgcl/io/path.h                                     92400    950
+sgcl/io/print.h                                   120600   1600
+sgcl/io/progress.h                                103900   1250
+sgcl/io/pty.h                                     110100   1550
+sgcl/io/reader.h                                    98900   1200   # DESIGN 763: the value io::reader
+sgcl/io/serial.h                                  107300   1450
+sgcl/io/shared_memory.h                            91500    900
+sgcl/io/shell.h                                    91900    850
+sgcl/io/stream.h                                   106600   1500   # DESIGN 763 (families-io): the values of io (reader.h, writer.h, stream.h, functions.h on values, family.h) in every header that includes stream.h; rows measured 2026-10-26 under load 6-7
+sgcl/io/style.h                                   108900   1450
+sgcl/io/system.h                                  107200   1450
+sgcl/io/terminal.h                                103800   1250
+sgcl/io/text_files.h                              110900   1750
+sgcl/io/user.h                                    103600   1300
+sgcl/io/virtual_fs.h                               112300   1650   # DESIGN 763 (families-io): the values of io (reader.h, writer.h, stream.h, functions.h on values, family.h) in every header that includes stream.h; rows measured 2026-10-26 under load 6-7
+sgcl/io/writer.h                                    98900   1250   # DESIGN 763: the value io::writer
+sgcl/io/watch.h                                    106100  1300   # DESIGN 744 (fix round 2026-10-26): family.h grew (<span>, <iosfwd>) in every header that includes slice.h; 100992 lines measured (100746 before)

@@ -11,10 +11,13 @@
 package main
 
 import (
+	"archive/zip"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -63,6 +66,14 @@ func main() {
 		os.Exit(2)
 	}
 	what := os.Args[1]
+	if what == "load_first" {
+		t0 := time.Now()
+		l, _ := time.LoadLocation("America/New_York")
+		wall := time.Since(t0).Seconds()
+		sink = uint64(len(l.String()))
+		fmt.Printf("time %s variant=go ns/op=%.2f wall=%.6fs\n", what, wall*1e9, wall)
+		return
+	}
 	warsaw, _ := time.LoadLocation("Europe/Warsaw")
 	recent := instants(1767225600, 1798761600)
 	wide := instants(-2208988800, 4102444800)
@@ -161,6 +172,25 @@ func main() {
 		wall := time.Since(t0).Seconds()
 		sink = acc
 		fmt.Printf("time %s variant=go zones=%d ns/op=%.2f wall=%.2fs\n", what, len(names), wall*1e9/float64(len(names)), wall)
+	case "load_builtin":
+		z, err := zip.OpenReader(filepath.Join(runtime.GOROOT(), "lib", "time", "zoneinfo.zip"))
+		if err != nil {
+			panic(err)
+		}
+		var names []string
+		var datas [][]byte
+		for _, f := range z.File {
+			r, _ := f.Open()
+			b, _ := io.ReadAll(r)
+			r.Close()
+			names = append(names, f.Name)
+			datas = append(datas, b)
+		}
+		measure(func(i int) uint64 {
+			k := i % len(names)
+			l, _ := time.LoadLocationFromTZData(names[k], datas[k])
+			return uint64(len(l.String()))
+		})
 	case "load_cached":
 		measure(func(int) uint64 { l, _ := time.LoadLocation("America/New_York"); return uint64(len(l.String())) })
 	case "cron_parse":

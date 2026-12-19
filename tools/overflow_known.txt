@@ -1,0 +1,95 @@
+# SGCL: a C++20 application platform
+# Copyright (c) 2022-2026 Sebastian Nibisz
+# SPDX-License-Identifier: Apache-2.0
+#
+# The known wraps written inline in functions that also compute sizes, counts,
+# offsets or positions (package 1272a; docs/tools/overflow_checks.md). The
+# compiler never reads this file: an entry of tools/overflow_ignorelist.txt can
+# only name a whole function, and naming one of these would hide the size
+# arithmetic beside the wrap, the class the integer-overflow build looks for.
+# So these places stay instrumented, a run in the census form (every place
+# reported once, the run going on) reports them, and tools/overflow_reports.py
+# sets them apart from the findings: a report on an entry's line whose column
+# (the operator's) falls inside the entry's expression text is known.
+#
+# One entry a line, five fields separated by a tab, and an optional sixth:
+#   file        the path in the repository
+#   function    the function the expression stands in (for the reader of this file)
+#   expression  a piece of the source line's text, as written, holding every
+#               operator of the line the entry accepts (not a line number,
+#               which moves)
+#   kind        deliberate (a wrap that is the code's meaning), guarded (size or
+#               position arithmetic that wraps and that a compare catches, the
+#               compare named in the reason: the later helper package's first
+#               work), or finding (a defect not yet fixed)
+#   reason      why it wraps, and the form that would make it an entry of the
+#               ignore list (a small helper holding the wrap alone)
+#   k/n         where the expression's text stands on n lines of its file (the
+#               same code written twice), the entry is the k-th of them;
+#               without it the text stands on exactly one line. The reader
+#               refuses the list when a text stands on another number of lines,
+#               so a moved or doubled expression is seen.
+#
+# A deliberate or guarded entry leaves this file when its helper lands and the
+# helper is an entry of the ignore list; a finding when its fix lands.
+
+sgcl/compress/detail/deflate.h	Deflater (hash chains) insert	(_load32(window + p) & 0xFFFFFF) * ShortHashFactor	deliberate	multiplicative hash of three bytes; helper: Deflater::_hash3(uint32_t), an entry beside _hash4
+sgcl/compress/detail/deflate.h	Deflater::_chain_search	(_load32(links.window + p + 1) & 0xFFFFFF) * ShortHashFactor	deliberate	the same hash for a prefetch; helper: the same _hash3
+sgcl/compress/detail/lz4_block.h	Lz4Hc::_insert	idx - head[h]	guarded	the distance of two window positions modulo 2^32: a head not before idx (one of another pass of the window) wraps to 2^31 or more, and the compare of `std::min<uint32_t>(…, 0xFFFF)` around it clamps it to 0xFFFF, "too far"; helper: a lz4_distance(idx, head) holding the subtraction and the clamp
+sgcl/compress/detail/lz4_block.h	Lz4Hc::_longest	while (attempts--)	deliberate	a count of attempts whose last decrement is not used; helper: none needed, the loop written `for (; attempts; --attempts)`
+sgcl/compress/detail/lz4_block.h	Lz4Hc::_longest	cursor - pivot	guarded	a candidate position modulo 2^32, caught by the next line's compare `uint32_t(here - 1 - candidate) >= span` (a candidate before the floor, or wrapped below 0, ends the walk); helper: lz4_in_window(here, candidate, span) holding both
+sgcl/compress/detail/lz4_block.h	Lz4Hc::_longest	uint32_t(here - 1 - candidate) >= span	guarded	the one-compare window test: both subtractions wrap for a candidate at or past here, or below the floor, and its own compare `>= span` catches it; helper: the same lz4_in_window
+sgcl/compress/detail/lz4_block.h	Lz4Hc::_longest	cursor -= delta	guarded	a chain link stepped back modulo 2^32 (a link of 0xFFFF reaches past the floor), caught on the next pass by the compare `uint32_t(here - 1 - candidate) >= span`; helper: the same lz4_in_window
+sgcl/compress/detail/lz4_block.h	Lz4Hc::_match_price	ml - Lz4MinMatch	finding	src/compress/detail/lz4_block_hc.h's back extension prices matches from `shortest = back + 1`, so ml is 2 or 3, under LZ4's minimum of 4, and the price wraps (about 16.8 M); the literal's price at the later position overwrites it (lz4_block_hc.h, `lp < opt[cur].price`), so no invalid match is written, but the work is wasted; fix: shortest = max(back + 1, Lz4MinMatch). The same text in the sequence writer (the first of the two lines) is not accepted	2/2
+sgcl/compress/detail/lzma_encoder.h	LzmaMatchFinder::find	(v & 0xFFFFFF) * 0x9E3779B1u	deliberate	multiplicative hash of three bytes; helper: lzma_hash3(v, shift), an entry	1/2
+sgcl/compress/detail/lzma_encoder.h	LzmaMatchFinder::skip	(v & 0xFFFFFF) * 0x9E3779B1u	deliberate	the same hash in skip; the same helper	2/2
+sgcl/compress/detail/lzma_encoder.h	LzmaMatchFinder::find	(v * 0x9E3779B1u)	deliberate	multiplicative hash of four bytes; helper: lzma_hash4(v, shift), an entry	1/2
+sgcl/compress/detail/lzma_encoder.h	LzmaMatchFinder::skip	(v * 0x9E3779B1u)	deliberate	the same hash in skip; the same helper	2/2
+sgcl/compress/detail/lzma_encoder.h	LzmaMatchFinder::skip	while (n--)	deliberate	a count of positions whose last decrement is not used; helper: none needed, `for (; n; --n)`
+sgcl/compress/detail/lzma_encoder.h	LzmaMatchFinder::_slot	_cyc - delta + (delta > _cyc ? _cyclic : 0)	guarded	a slot of the cyclic buffer: `_cyc - delta` wraps when delta passes _cyc and the sum wraps back; the slot is right because the walk's compare `delta >= _cyclic` (src/compress/detail/lzma_encoder.cpp, the three `depth-- == 0 || delta >= _cyclic`) ended it before; helper: none needed, the correction applied before the subtraction
+sgcl/compress/detail/match_count.h	MatchOrigin::of	uint32_t(reinterpret_cast<uintptr_t>(p)) - (uint32_t(reinterpret_cast<uintptr_t>(at)) - index)	finding	both subtractions wrap on every call, and the result is the position only while p - at < 2^31 (the precondition its comment states); no compare follows and no bound over every caller (lz4, zstd, brotli) is shown, so this build cannot tell a right use from a wrong one; fix: `index + uint32_t(p - at)`, which wraps only when wrong, or an assertion of the precondition (the helper package's choice)
+src/compress/detail/brotli_decode.cpp	brotli_read_code	space - 1u >= 32u	deliberate	the one-compare test "0, or wrapped past it" of the code-length space (the source's comment says so); helper: a brotli_space_done(space)
+src/compress/detail/brotli_decode.cpp	BrotliDecoder::_commands	_dist_at - BrotliDistanceIndex[dcode]	deliberate	the ring of the last four distances indexed modulo 4 (`& 3`) after a subtraction modulo 2^32; helper: a brotli_ring(at, back)
+src/compress/detail/brotli_encode.cpp	BrotliEngine::compress	ring_at - 1	deliberate	the same ring of distances, `& 3`; helper: the same brotli_ring
+src/compress/detail/brotli_encode.cpp	BrotliEngine::compress	ring_at - 2	deliberate	the same
+src/compress/detail/brotli_encode.cpp	BrotliEngine::compress	ring_at - 3	deliberate	the same
+src/compress/detail/bzip2.cpp	bzip2_crc_update	while (n--)	deliberate	the checksum's tail loop, its last decrement not used; helper: none needed, `for (; n; --n)`
+src/compress/detail/lz4_block.cpp	Lz4Mid::compress (lambda hash8)	lz4_read64(p) * LzHash8	deliberate	multiplicative hash; helper: the lambda as a named function (lz_hash), an entry
+src/compress/detail/lz4_block.cpp	Lz4Mid::compress (lambda hash4)	lz4_read32(p) * LzHash4	deliberate	the same
+src/compress/detail/lz4_block.cpp	Lz4Fast::compress	candidate - low_index	guarded	the stated idiom: a candidate below low_index wraps to 2^31 or more, caught by the next line's compare `int32_t(past) >= 0`; helper: an lz4_past(candidate, low_index) returning an optional distance	1/2
+src/compress/detail/lz4_block.cpp	Lz4Fast::compress (the step after a match)	candidate - low_index	guarded	the same idiom, caught by the next line's compare `int32_t(past) >= 0`; the same helper	2/2
+src/compress/detail/lz4_block_hc.h	Lz4Hc::_wider	while (attempts--)	deliberate	a count of attempts; `for (; attempts; --attempts)`
+src/compress/detail/lz4_block_hc.h	Lz4Hc::_wider	uint32_t(here - 1 - candidate) >= span	guarded	the one-compare window test (the source's comment: "before the floor, or wrapped"), caught by its own compare `>= span`; helper: lz4_in_window
+src/compress/detail/lz4_block_hc.h	Lz4Hc::_wider	candidate -= _chain[candidate & 0xFFFF]	guarded	a chain link stepped back modulo 2^32, caught on the next pass by the compare `uint32_t(here - 1 - candidate) >= span`; helper: lz4_in_window
+src/compress/detail/lzma_encoder.cpp	LzmaMatchFinder::_chain_find	depth-- == 0	deliberate	a count of steps whose last decrement is not used; `depth == 0 ... --depth`	1/3
+src/compress/detail/lzma_encoder.cpp	LzmaMatchFinder::_tree_find	depth-- == 0	deliberate	the same count	2/3
+src/compress/detail/lzma_encoder.cpp	LzmaMatchFinder::_tree_insert	depth-- == 0	deliberate	the same count	3/3
+src/compress/detail/sevenzip_writer.cpp	put_coder	i-- > 0	deliberate	a loop counting down to zero, its last decrement not used; `for (size_t i = n; i > 0; --i)` with i - 1 inside
+src/compress/detail/xz_format.cpp	decoding_chain	i-- > 0	deliberate	the same loop
+src/compress/detail/zstd_block_encode.cpp	the sequences' writer	k-- > 0	deliberate	the same loop
+src/compress/detail/zstd_match.cpp	ZstdMatcher::_row_insert	& key) * mul)	deliberate	the row hash inline; helper: _row_hash, an entry
+src/compress/detail/zstd_match.cpp	ZstdMatcher::_row_search	unsigned(_row_head[h >> 8]) - 1u	deliberate	the slot below the row's head modulo the row's size (`& (size - 1)`); helper: a zstd_row_slot(head, back, size)
+src/compress/detail/zstd_match.cpp	ZstdMatcher::_row_search	newest - age	deliberate	the same, `& (size - 1)`; helper: the same zstd_row_slot
+src/compress/detail/zstd_match.cpp	ZstdMatcher::_best	r - 1 < reach	deliberate	the one-compare test 0 < r <= reach (a repeat offset of 0 wraps past reach); helper: a zstd_rep_reaches(r, reach)
+src/compress/tar.cpp	TarWriterState::_octal	i-- > 0	deliberate	a loop counting down to zero; `for (size_t i = width - 1; i > 0; --i)` with i - 1 inside
+sgcl/core/string.h	basic_string::hash	(size_t)h * HashMultiplier	deliberate	the hash's final multiplication modulo 2^64; the function also sizes the hashed bytes (`size() * sizeof(CharT)`, bounded by max_size); helper: a multiply of its own in detail, an entry (core: the core list)
+sgcl/io/stream.h	BufferState::write	uintptr_t(in.data()) - uintptr_t(_data.data())	deliberate	the one-compare test of a source inside the buffer's own block (below the block it wraps past the capacity); helper: the same range-test function, an entry
+src/io/detail/beneath.cpp	temp_name_beside	state += 0x9E3779B97F4A7C15ull	deliberate	splitmix64's step; helper: core's hash_key_step (an entry) or a splitmix of io's own
+src/io/detail/beneath.cpp	temp_name_beside	* 0xBF58476D1CE4E5B9ull	deliberate	splitmix64's mixing; the same helper
+src/io/detail/beneath.cpp	temp_name_beside	* 0x94D049BB133111EBull	deliberate	splitmix64's mixing; the same helper
+tests/compress/archive_sources.cpp	entry_text	x * 1103515245u	deliberate	a test's linear congruential generator of text; helper: a generator function of the test, an entry
+sgcl/hash/detail/xxhash.h	xxh32_tail	h + load_le32(p) * Xxh32Prime3), 17) * Xxh32Prime4	deliberate	xxHash's tail rounds modulo 2^32 or 2^64 by the specification; the function also steps through the input's length (n -= 4, guarded by n >= 4); helper: the round as a function of its own (xxh32_lane, xxh64_lane), an entry
+sgcl/hash/detail/xxhash.h	xxh32_tail	h + *p * Xxh32Prime5), 11) * Xxh32Prime1	deliberate	xxHash's tail rounds modulo 2^32 or 2^64 by the specification; the function also steps through the input's length (n -= 4, guarded by n >= 4); helper: the round as a function of its own (xxh32_lane, xxh64_lane), an entry
+sgcl/hash/detail/xxhash.h	xxh64_tail	rotate_left(h, 27) * Xxh64Prime1 + Xxh64Prime4	deliberate	xxHash's tail rounds modulo 2^32 or 2^64 by the specification; the function also steps through the input's length (n -= 4, guarded by n >= 4); helper: the round as a function of its own (xxh32_lane, xxh64_lane), an entry
+sgcl/hash/detail/xxhash.h	xxh64_tail	uint64_t(load_le32(p)) * Xxh64Prime1	deliberate	xxHash's tail rounds modulo 2^32 or 2^64 by the specification; the function also steps through the input's length (n -= 4, guarded by n >= 4); helper: the round as a function of its own (xxh32_lane, xxh64_lane), an entry
+sgcl/hash/detail/xxhash.h	xxh64_tail	rotate_left(h, 23) * Xxh64Prime2 + Xxh64Prime3	deliberate	xxHash's tail rounds modulo 2^32 or 2^64 by the specification; the function also steps through the input's length (n -= 4, guarded by n >= 4); helper: the round as a function of its own (xxh32_lane, xxh64_lane), an entry
+sgcl/hash/detail/xxhash.h	xxh64_tail	*p * Xxh64Prime5	deliberate	xxHash's tail rounds modulo 2^32 or 2^64 by the specification; the function also steps through the input's length (n -= 4, guarded by n >= 4); helper: the round as a function of its own (xxh32_lane, xxh64_lane), an entry
+sgcl/hash/detail/xxhash.h	xxh64_tail	rotate_left(h, 11) * Xxh64Prime1	deliberate	xxHash's tail rounds modulo 2^32 or 2^64 by the specification; the function also steps through the input's length (n -= 4, guarded by n >= 4); helper: the round as a function of its own (xxh32_lane, xxh64_lane), an entry
+src/core/detail/collector.cpp	Collector::_mark_page	b & -b	deliberate	the lowest set bit of a bitmap word, the negation modulo 2^64; the function also computes slot indexes (`i * Page::FlagBitCount`, `offset + std::countr_zero(b)`), which stay checked; helper: a lowest_bit(b) in core, an entry (core: the core list)
+src/core/detail/collector.h	scan_heap_words	w - base < size	deliberate	the one-compare range test of a word against the heap (a word below base wraps past size), in the NEON path's tail; the function also steps addresses (`begin + 8 * sizeof(uintptr_t) <= end`), which stay checked; helper: core's range-test function, an entry (core: the core list)	1/3
+src/core/detail/collector.h	scan_heap_words	w - base < size	deliberate	the same test in the SSE4.2 path (x86, not built here)	2/3
+src/core/detail/collector.h	scan_heap_words	w - base < size	deliberate	the same test in the word loop	3/3
+sgcl/compress/detail/lzma_decoder.h	LzmaDecoder::Real::direct	code -= range;	deliberate	the range coder's modular arithmetic by LZMA's specification (the code less the halved range, the all-ones mask `0 - bit`, the bit `t + 1`); the loop count `--bits` stays checked (a call with 0 bits would be a decoder defect); helper: the step as a function of its own, an entry	1/2
+sgcl/compress/detail/lzma_decoder.h	LzmaDecoder::Real::direct	0 - (code >> 31)	deliberate	the range coder's modular arithmetic by LZMA's specification (the code less the halved range, the all-ones mask `0 - bit`, the bit `t + 1`); the loop count `--bits` stays checked (a call with 0 bits would be a decoder defect); helper: the step as a function of its own, an entry	1/2
+sgcl/compress/detail/lzma_decoder.h	LzmaDecoder::Real::direct	code += range & t	deliberate	the range coder's modular arithmetic by LZMA's specification (the code less the halved range, the all-ones mask `0 - bit`, the bit `t + 1`); the loop count `--bits` stays checked (a call with 0 bits would be a decoder defect); helper: the step as a function of its own, an entry	1/2
+sgcl/compress/detail/lzma_decoder.h	LzmaDecoder::Real::direct	(v << 1) + (t + 1)	deliberate	the range coder's modular arithmetic by LZMA's specification (the code less the halved range, the all-ones mask `0 - bit`, the bit `t + 1`); the loop count `--bits` stays checked (a call with 0 bits would be a decoder defect); helper: the step as a function of its own, an entry	1/2

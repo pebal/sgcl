@@ -27,8 +27,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -38,9 +38,11 @@ int main() {
     crypto::x509::certificate_template t;
     t.common_name = "example.test";
     crypto::x509::chain chain;
-    chain.push_back(crypto::x509::create_certificate(t, key));
-    auto file = crypto::pkcs12::encode(key, chain, "password", {.friendly_name = "example"});
-    println("{}", crypto::pkcs12::parse(file, "password")->friendly_name());
+    chain.push_back(crypto::x509::create_certificate(t, key).value());
+    auto file = crypto::pkcs12::encode(key, chain, crypto::secret_text("password").as_span(),
+                                       {.friendly_name = "example"});
+    println("{}", crypto::pkcs12::parse(file, crypto::secret_text("password").as_span())
+                      ->friendly_name());
 }
 ```
 

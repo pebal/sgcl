@@ -3,7 +3,7 @@
 # sgcl::net::amqp::delivery_mode
 
 ```cpp
-#include "sgcl/net/amqp/types.h"   // or "sgcl/net/amqp.h"
+#include <sgcl/net/amqp/types.h>   // or <sgcl/net/amqp.h>
 
 namespace sgcl::net::amqp {
     enum class delivery_mode : uint8_t { none = 0, transient = 1, persistent = 2 };
@@ -21,8 +21,8 @@ How a broker keeps a message ([properties](properties.md)): in memory, or on dis
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/amqp.h"
+#include <sgcl/io.h>
+#include <sgcl/net/amqp.h>
 
 using namespace sgcl;
 

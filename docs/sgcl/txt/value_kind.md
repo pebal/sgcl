@@ -3,7 +3,7 @@
 # sgcl::txt::value_kind
 
 ```cpp
-#include "sgcl/txt/stencil.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/stencil.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     enum class value_kind : uint8_t {
@@ -34,8 +34,8 @@ two classes of those names do not have to fight over the words: a `value_kind::l
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

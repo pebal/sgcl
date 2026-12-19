@@ -3,8 +3,8 @@
 # sgcl::encoding::email::set_from
 
 ```cpp
-email& set_from(const address& a);      // (1)
-email& set_from(const string& text);    // (2)
+email& set_from(const address& a);    // (1)
+email& set_from(string_view text);    // (2)
 ```
 
 The From field of one address.
@@ -37,8 +37,8 @@ Constant.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -48,7 +48,7 @@ int main() {
     m.set_from(encoding::email::address("Doe, Jane", "jane@example.org"));
     println("{}", m.header("From"));
     m.set_from("Bob <bob@example.net>");
-    println("{} {}", m.from()->name(), m.message_id().view().ends_with("@example.net>"));
+    println("{} {}", m.from()->name(), m.message_id().as_string_view().ends_with("@example.net>"));
 }
 ```
 

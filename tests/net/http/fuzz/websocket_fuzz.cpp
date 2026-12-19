@@ -5,7 +5,9 @@
 //------------------------------------------------------------------------------
 // http::websocket's frames on any bytes. The first byte picks the path
 // (its low two bits) and, for the connection, the side, the extension and
-// the limit. What must hold:
+// the limit (100 bytes, 64 KB, or 1 MB with all but 64 bytes of the input
+// coming after the handshake: a frame declared past what came plus 64 KB
+// grows by what comes). What must hold:
 //   - a frame header read is one the rules allow (no reserved bit or
 //     opcode, a control frame whole and of at most 125 bytes, the mask
 //     where the side wants it), written back it reads the same, and every
@@ -19,8 +21,10 @@
 //     error, never a hang or a crash.
 // Built with libFuzzer (tests/fuzz/run.sh tests/net/http/fuzz/websocket_fuzz.cpp)
 // or replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/net/http/http.h"
+#include <sgcl/net/http/http.h>
+#include <src/net/http/detail/websocket.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -125,12 +129,29 @@ namespace {
         }
     }
 
+    // The rest of the input as the peer's later bytes, then the end of the
+    // stream: a frame declared past what had come grows as they come
+    async::task<> feed(net::connection c, std::string tail) {
+        if (!tail.empty()) {
+            (void)co_await c.async_write(tail);
+        }
+        (void)c.close_write();
+    }
+
     async::task<> connection(std::string input, uint8_t mode) {
         auto [ours, theirs] = net::connection::in_memory();
-        (void)theirs.close_write();   // after the input, the end of the stream
+        if (mode & 32) {
+            // 64 bytes of the input come with the handshake, the rest later
+            // (the 1 MB limit)
+            const size_t first = std::min<size_t>(input.size(), 64);
+            async::go(feed(theirs, input.substr(first)));
+            input.resize(first);
+        } else {
+            (void)theirs.close_write();   // after the input, the end of the stream
+        }
         async::go(drain(theirs));
         net::http::websocket::options o;
-        o.max_message_bytes = mode & 16 ? 100 : 1 << 16;
+        o.max_message_bytes = mode & 16 ? 100 : mode & 32 ? size_t(1) << 20 : size_t(1) << 16;   // 32: past IngressSlack, the message grown by what came
         optional<WsDeflateParams> d;
         if (mode & 8) {
             d = WsDeflateParams();

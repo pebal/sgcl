@@ -3,7 +3,7 @@
 # sgcl::encoding::json::style
 
 ```cpp
-#include "sgcl/encoding/json.h"   // or "sgcl/encoding.h"
+#include <sgcl/encoding/json.h>   // or <sgcl/encoding.h>
 
 namespace sgcl::encoding {
     class json {
@@ -43,9 +43,9 @@ it.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

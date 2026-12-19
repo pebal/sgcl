@@ -21,14 +21,14 @@
 //
 //   SGCL_FUZZ_LIBS="-I/opt/homebrew/opt/openssl@3/include /opt/homebrew/opt/openssl@3/lib/libcrypto.dylib" \
 //       sh tests/fuzz/run.sh tests/crypto/fuzz/ocsp_request_fuzz.cpp 300
-#include "revocation_fuzz_common.h"
+#include <tests/crypto/fuzz/revocation_fuzz_common.h>
 
 #include <openssl/ocsp.h>
 
 using namespace revocation_fuzz;
 
 namespace {
-    void openssl_reads(const slice<const byte>& der, int requests) {
+    void openssl_reads(span<const byte> der, int requests) {
         const unsigned char* p = reinterpret_cast<const unsigned char*>(der.data());
         OCSP_REQUEST* theirs = d2i_OCSP_REQUEST(nullptr, &p, long(der.size()));
         check(theirs != nullptr && p == reinterpret_cast<const unsigned char*>(der.data()) + der.size(), "a request OpenSSL does not read whole");
@@ -41,9 +41,9 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     if (size < 1) {
         return 0;
     }
-    static const rooted<x509::certificate> good(std::in_place, fixture("good"));
-    static const rooted<x509::certificate> revoked(std::in_place, fixture("revoked"));
-    static const rooted<x509::certificate> issuer(std::in_place, fixture("int"));
+    static const box<x509::certificate> good(std::in_place, fixture("good"));
+    static const box<x509::certificate> revoked(std::in_place, fixture("revoked"));
+    static const box<x509::certificate> issuer(std::in_place, fixture("int"));
     if (data[0] % 2 == 0) {
         auto r = x509::ocsp_request::parse(view(data + 1, size - 1));
         if (!r) {

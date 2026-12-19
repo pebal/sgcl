@@ -3,7 +3,7 @@
 # sgcl::slog::message
 
 ```cpp
-#include "sgcl/slog/record.h"   // or "sgcl/slog.h"
+#include <sgcl/slog/record.h>   // or <sgcl/slog.h>
 
 namespace sgcl::slog {
     class message;
@@ -12,9 +12,10 @@ namespace sgcl::slog {
 
 `sgcl::slog::message` is the first parameter of every verb, [logger::log](../logger/log.md) and the free
 [debug, info, warn and error](../debug.md): the text of a record and the place of the call. The text is a literal, a
-`const char*`, a [string](../../core/string/README.md), a `std::string` or a text slice, converted where the call is written;
-the place is the `std::source_location` that the constructor's default argument takes there. A verb cannot take
-the place itself: after the pack of attributes it has no room for a default argument of its own.
+`const char*`, a [string](../../core/string/README.md), a `std::string`, a `std::string_view` or a text slice,
+converted where the call is written; the place is the [source_location](../../core/aliases.md) that the constructor's
+default argument takes there. A verb cannot take the place itself: after the pack of attributes it has no room for a
+default argument of its own.
 
 ## Rules
 
@@ -40,8 +41,8 @@ the place itself: after the pack of attributes it has no room for a default argu
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/slog.h"
+#include <sgcl/io.h>
+#include <sgcl/slog.h>
 
 using namespace sgcl;
 

@@ -33,17 +33,18 @@ None.
 
 ## Notes
 
-Lock-free: the entry is claimed by a flag, which exactly one thread sets, and that thread unlinks the node and
-counts the entry off; a `put` racing with the erasure puts its value again as a new entry, so it is never lost. The
-entry is not destroyed at the erasure: a thread reading it across keeps the node alive, and the collector destroys
-it once nothing holds it. A value copied out by an earlier `get` is the caller's and lives on.
+Lock-free without a weight function; with one the erasure takes the entry's lock ([Rules](README.md#rules)). The
+entry is claimed by a flag, which exactly one thread sets, and that thread unlinks the node and counts the entry off;
+a `put` racing with the erasure puts its value again as a new entry, so it is never lost. The entry is not destroyed
+at the erasure: a thread reading it across keeps the node alive, and the collector destroys it once nothing holds it.
+A value copied out by an earlier `get` is the caller's and lives on.
 
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -18,7 +18,7 @@
 //       -DSGCL_MARK_OBJECT_THRESHOLD=1024 -DSGCL_HELPERS_GROWTH_THRESHOLD=0
 //       benchmarks/marking.cpp -o marking
 //   SGCL_MARK_WORKERS=4 ./marking 20 4 2>&1 | grep '^\[mark\]'
-#include "sgcl/sgcl.h"
+#include <sgcl/core.h>
 
 #include <algorithm>
 #include <chrono>

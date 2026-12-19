@@ -3,8 +3,8 @@
 # sgcl::io::process::wait, async_wait
 
 ```cpp
-expected<process_state, error> wait() const noexcept;                       // (1)
-async::task<expected<process_state, error>> async_wait() const noexcept;    // (2)
+expected<process_state, error> wait() const;                       // (1)
+async::task<expected<process_state, error>> async_wait() const;    // (2)
 ```
 
 Waits for the process to end and returns how it ended, Go's `Process.Wait`. The process is waited for once: a second
@@ -15,6 +15,12 @@ serve its pipes.
 1. Waits on the calling thread, `wait4`, which gives the status and the times of the process.
 2. The same as a task: the end is waited for on the [reactor](../../async/exited.md), `async::exited(pid)`, no
    thread held meanwhile, and the status collected once it came.
+
+## How it works
+
+In (1) the thread blocked in `wait4` is read by the collector only down to the stack pointer it published as the call
+began, so what its earlier, deeper calls left lower on its stack keeps nothing alive for the length of the wait ([the
+rules of core](../../core/README.md#the-rules), rule 1).
 
 ## Parameters
 
@@ -32,13 +38,13 @@ The time of the process.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task is made.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -49,7 +55,7 @@ async::task<void> watch(io::process p) {
 
 int main() {
     io::command three("sh", "-c", "exit 3");
-    (void)three.start();
+    three.start();
     async::run(watch(three.process));
     println("{}", three.process.wait().error().message());
 }

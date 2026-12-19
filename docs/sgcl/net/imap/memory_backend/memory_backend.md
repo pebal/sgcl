@@ -8,17 +8,13 @@ memory_backend(const memory_backend& other) = default;    // (2)
 ```
 
 1. Constructs an empty store: no users.
-2. The same store as `other`. A move is the copy.
+2. The same store as `other`, equal to it. A move is the copy.
 
 ## Parameters
 
 | Parameter | Description |
 |---|---|
 | `other` | another store |
-
-## Return value
-
-None.
 
 ## Complexity
 
@@ -31,8 +27,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/imap.h"
+#include <sgcl/io.h>
+#include <sgcl/net/imap.h>
 
 using namespace sgcl;
 

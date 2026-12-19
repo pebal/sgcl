@@ -5,17 +5,26 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/make_tracked.h"
-#include "../core/root_ptr.h"
-#include "coroutine.h"
-#include "scheduler.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
 
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/family.h>
+#include <sgcl/core/make_tracked.h>
+#include <sgcl/core/req.h>   // detail::OneOf
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/async/coroutine.h>
+#include <sgcl/async/family.h>
+#include <sgcl/async/mixin/task_queue.h>
+#include <sgcl/async/scheduler.h>
+
+#include <atomic>
 #include <cassert>
 #include <coroutine>
 #include <cstddef>
+#include <type_traits>
 #include <utility>
 
-namespace sgcl::async {
+namespace sgcl::inline v1::async {
     namespace detail { using namespace sgcl::detail; }
     class strand;
 
@@ -56,10 +65,16 @@ namespace sgcl::async {
     // under. A program that wants its tasks finished lets them finish, or
     // runs the executor until they are.
     //
-    // The queue is held through a root: the executor lives anywhere (a
-    // local of main, a global, a member).
-    class executor {
+    // The queue is held by a tracked_ptr: the executor holds a tracked word
+    // and lives where one may (a stack, a coroutine's frame, a managed
+    // object), so that an executor kept in a frame or an object its queue
+    // reaches back to is collected with it; in unmanaged memory (a global,
+    // a std container) it is kept in a box (DESIGN 639, 645).
+    class executor
+    : public mixin::task_queue<executor> {
     public:
+        using families = sgcl::families<family::task_queue>;
+
         SGCL_INLINE_HOT executor() noexcept
         : _q(make_tracked<detail::ExecutorQueue>(false)) {
         }
@@ -73,6 +88,7 @@ namespace sgcl::async {
         // resumed (resume_frame), and nothing leaves a task's resume but
         // into its promise; the queue's pop and take cannot throw
         SGCL_INLINE_HOT void run() noexcept {
+            assert(!detail::on_worker() && "run() blocks the worker: run an executor on a thread of its own");
             _loop([] { return false; });
         }
 
@@ -85,6 +101,7 @@ namespace sgcl::async {
         // ended on, so the end of t is a wake of this loop
         template<class T>
         void run_until(task<T>& t) noexcept {
+            assert(!detail::on_worker() && "run_until(t) blocks the worker: co_await t from a task");
             if (t.done()) {
                 return;
             }
@@ -92,6 +109,7 @@ namespace sgcl::async {
                 if (!_watcher.done()) {
                     _watcher.detach();   // the watcher of another task, left by a stop: it runs on to that task's end (DESIGN 302), never destroyed while it waits
                 }
+                // rules-lint: ok a spawn on this executor: a push on its queue, which starts no worker and cannot throw; E7: so neither ExecutorQueue::_dispatch (a strand's) nor Scheduler::_start_for, which its join names, is reached
                 _watcher = spawn(_watch(t));
                 _watched = &t;
             }
@@ -121,25 +139,7 @@ namespace sgcl::async {
         // run (each to its next suspension; one queued by them meanwhile
         // waits for the next pass), and their number returned; nothing
         // queued, nothing done. For a loop of the program's own
-        size_t poll() noexcept {
-            [[maybe_unused]] bool was = _q->running.exchange(true, std::memory_order_acq_rel);
-            assert(!was && "an executor is run by one thread at a time");
-            size_t n = 0;
-            auto left = _q->pushes.load(std::memory_order_acquire) - _q->taken;
-            if (int32_t(left) < 0) {   // a push linked and popped by a run() before its count landed: nothing owed
-                left = 0;
-            }
-            for (; left > 0; --left) {
-                auto f = _q->take();
-                if (!f) {
-                    break;   // the rest is a push under way: the next pass
-                }
-                detail::resume_frame(std::move(f));
-                ++n;
-            }
-            _q->running.store(false, std::memory_order_release);
-            return n;
-        }
+        SGCL_API size_t poll() noexcept;
 
         // run() returns, after the frame it is resuming; from any thread
         // (a task on the executor, a signal handler's thread, the program's
@@ -159,26 +159,14 @@ namespace sgcl::async {
         // nobody waits for)
         template<class T>
         [[nodiscard]] SGCL_INLINE_HOT task<T> spawn(task<T> t) {
-            [[maybe_unused]] bool first = t._start(_q.ptr());
+            [[maybe_unused]] bool first = t._start(_q);
             assert(first && "a task is spawned once");
             return t;
         }
 
-        template<class T>
-        SGCL_INLINE_HOT void go(task<T> t) {
-            spawn(std::move(t)).detach();
-        }
-
-        // The same for a coroutine function with captures (sgcl::async::spawn)
-        template<detail::TaskFactory F>
-        [[nodiscard]] SGCL_INLINE_HOT auto spawn(F f) {
-            return spawn(detail::task_of(std::move(f)));
-        }
-
-        template<detail::TaskFactory F>
-        SGCL_INLINE_HOT void go(F f) {
-            spawn(detail::task_of(std::move(f))).detach();
-        }
+        // go(t), and spawn(f) and go(f) of a coroutine function with
+        // captures (sgcl::async::spawn): the provider's, over this spawn
+        using task_queue::spawn;
 
     private:
         friend class on;
@@ -195,6 +183,7 @@ namespace sgcl::async {
                     break;
                 }
                 if (auto f = _q->pop()) {
+                    // rules-lint: ok E7: resume_frame rethrows only through a strand's run_ended, and a frame popped from an executor's own queue carries that executor, never a strand
                     detail::resume_frame(std::move(f));
                 }
             }
@@ -219,6 +208,7 @@ namespace sgcl::async {
             template<class P>
             SGCL_INLINE_HOT bool await_suspend(std::coroutine_handle<P> h) noexcept {
                 auto frame = detail::frame_of(h);
+                // rules-lint: ok a start on the awaiting frame's executor (the comment above): no worker started; E7: so neither ExecutorQueue::_dispatch (a strand's) nor Scheduler::_start_for, which its join names, is reached
                 t._start(detail::frame_header(frame.get()).executor);   // not started yet: here
                 return t._promise().await(h, std::move(frame));
             }
@@ -235,7 +225,7 @@ namespace sgcl::async {
             co_await done_awaiter<T>{t};
         }
 
-        root_ptr<detail::ExecutorQueue> _q;
+        tracked_ptr<detail::ExecutorQueue> _q;   // a tracked word: the executor on a stack, in a frame or a managed object, in a box elsewhere (DESIGN 645)
         task<> _watcher;             // the watcher of run_until, kept across a stop for the same task
         const void* _watched = nullptr;
     };
@@ -255,8 +245,11 @@ namespace sgcl::async {
     // when the running task suspends or finishes (scheduler.h:
     // ExecutorQueue, resume_frame): a strand costs its queue and one
     // count, and nothing while nothing is queued.
-    class strand {
+    class strand
+    : public mixin::task_queue<strand> {
     public:
+        using families = sgcl::families<family::task_queue>;
+
         SGCL_INLINE_HOT strand() noexcept
         : _q(make_tracked<detail::ExecutorQueue>(true)) {
         }
@@ -268,26 +261,14 @@ namespace sgcl::async {
         // its turn
         template<class T>
         [[nodiscard]] SGCL_INLINE_HOT task<T> spawn(task<T> t) {
-            [[maybe_unused]] bool first = t._start(_q.ptr());
+            [[maybe_unused]] bool first = t._start(_q);
             assert(first && "a task is spawned once");
             return t;
         }
 
-        template<class T>
-        SGCL_INLINE_HOT void go(task<T> t) {
-            spawn(std::move(t)).detach();
-        }
-
-        // The same for a coroutine function with captures (sgcl::async::spawn)
-        template<detail::TaskFactory F>
-        [[nodiscard]] SGCL_INLINE_HOT auto spawn(F f) {
-            return spawn(detail::task_of(std::move(f)));
-        }
-
-        template<detail::TaskFactory F>
-        SGCL_INLINE_HOT void go(F f) {
-            spawn(detail::task_of(std::move(f))).detach();
-        }
+        // go(t), and spawn(f) and go(f) of a coroutine function with
+        // captures (sgcl::async::spawn): the provider's, over this spawn
+        using task_queue::spawn;
 
         // Whether a task of the strand runs or is queued at this moment
         SGCL_INLINE_HOT bool busy() const noexcept {
@@ -297,7 +278,7 @@ namespace sgcl::async {
     private:
         friend class on;
 
-        root_ptr<detail::ExecutorQueue> _q;
+        tracked_ptr<detail::ExecutorQueue> _q;   // a tracked word, as the executor's (DESIGN 645)
     };
 
     // `co_await sgcl::async::on(ex)`: the task goes on on the executor (or the
@@ -306,13 +287,22 @@ namespace sgcl::async {
     // worker and no executor (a task resumed by hand) as from a worker
     class [[nodiscard]] on {
     public:
-        SGCL_INLINE_HOT explicit on(executor& ex) noexcept
-        : _q(ex._q.ptr()) {
+        // The executor or the strand, by reference: a temporary would be a
+        // queue nobody runs, the task suspended there for good. The
+        // library's two queues alone (a closed list, MIXINS 4): the frame
+        // goes onto the queue's own ExecutorQueue, which no contract names,
+        // so a queue of the program's is refused at the call
+        template<class Q>
+            requires req::declares<Q, family::task_queue> && sgcl::detail::OneOf<std::remove_const_t<Q>, executor, strand>
+        SGCL_INLINE_HOT explicit on(Q& q) noexcept
+        : _q(q._q) {
         }
 
-        SGCL_INLINE_HOT explicit on(strand& s) noexcept
-        : _q(s._q.ptr()) {
-        }
+        // A temporary refused, a const one too (Q& above would take it as
+        // const Q&)
+        template<class Q>
+            requires req::declares<Q, family::task_queue> && sgcl::detail::OneOf<std::remove_const_t<Q>, executor, strand>
+        on(const Q&&) = delete;
 
         SGCL_INLINE_HOT bool await_ready() const noexcept {
             return false;
@@ -365,24 +355,45 @@ namespace sgcl::async {
     };
 
     // The task started on the executor or the strand, for
-    // `auto t = spawn(f(), ex);` and `go(f(), ex);`
-    template<class T, class Executor>
-    [[nodiscard]] SGCL_INLINE_HOT task<T> spawn(task<T> t, Executor& ex) {
-        return ex.spawn(std::move(t));
+    // `auto t = spawn(f(), ex);` and `go(f(), ex);`: any queue of tasks
+    // (family::task_queue), the program's included, by reference and not
+    // const, as the queue's own spawn is (a const queue refused at the
+    // call). The queue's own go(t), spawn(f) and go(f) run where it has
+    // them (mixin::task_queue's, or its own); a queue with the contract
+    // alone gets the same over its spawn(t)
+    template<class T, class Q>
+        requires req::declares<Q, family::task_queue> && (!std::is_const_v<Q>)
+    [[nodiscard]] SGCL_INLINE_HOT task<T> spawn(task<T> t, Q& q) {
+        return q.spawn(std::move(t));
     }
 
-    template<class T, class Executor>
-    SGCL_INLINE_HOT void go(task<T> t, Executor& ex) {
-        ex.go(std::move(t));
+    template<class T, class Q>
+        requires req::declares<Q, family::task_queue> && (!std::is_const_v<Q>)
+    SGCL_INLINE_HOT void go(task<T> t, Q& q) {
+        if constexpr (requires { q.go(std::move(t)); }) {
+            q.go(std::move(t));
+        } else {
+            q.spawn(std::move(t)).detach();
+        }
     }
 
-    template<detail::TaskFactory F, class Executor>
-    [[nodiscard]] SGCL_INLINE_HOT auto spawn(F f, Executor& ex) {
-        return ex.spawn(std::move(f));
+    template<detail::TaskFactory F, class Q>
+        requires req::declares<Q, family::task_queue> && (!std::is_const_v<Q>)
+    [[nodiscard]] SGCL_INLINE_HOT auto spawn(F f, Q& q) {
+        if constexpr (requires { q.spawn(std::move(f)); }) {
+            return q.spawn(std::move(f));
+        } else {
+            return q.spawn(detail::task_of(std::move(f)));
+        }
     }
 
-    template<detail::TaskFactory F, class Executor>
-    SGCL_INLINE_HOT void go(F f, Executor& ex) {
-        ex.go(std::move(f));
+    template<detail::TaskFactory F, class Q>
+        requires req::declares<Q, family::task_queue> && (!std::is_const_v<Q>)
+    SGCL_INLINE_HOT void go(F f, Q& q) {
+        if constexpr (requires { q.go(std::move(f)); }) {
+            q.go(std::move(f));
+        } else {
+            q.spawn(detail::task_of(std::move(f))).detach();
+        }
     }
 }

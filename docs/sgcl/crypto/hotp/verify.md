@@ -3,8 +3,8 @@
 # sgcl::crypto::hotp::verify
 
 ```cpp
-[[nodiscard]] static optional<uint64_t> verify(const slice<const byte>& secret, uint64_t counter,
-                                               const string& code, const otp_options& o = {});
+[[nodiscard]] static optional<uint64_t> verify(span<const byte> secret, uint64_t counter,
+                                               string_view code, const otp_options& o = {});
 ```
 
 The counter whose code `code` is, among `counter` (the one the server expects next) and the `o.skew` after it, RFC
@@ -36,15 +36,17 @@ Linear in `o.skew`: one HMAC a counter of the window.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     uint64_t expected = 0;
-    string code = crypto::hotp::generate("12345678901234567890", 2);  // the token is two ahead
-    auto match = crypto::hotp::verify("12345678901234567890", expected, code, {.skew = 3});
+    // the token is two ahead
+    string code = crypto::hotp::generate(crypto::secret_text("12345678901234567890").as_span(), 2);
+    auto match = crypto::hotp::verify(crypto::secret_text("12345678901234567890").as_span(),
+                                      expected, code, {.skew = 3});
     if (match) {
         expected = *match + 1;
     }

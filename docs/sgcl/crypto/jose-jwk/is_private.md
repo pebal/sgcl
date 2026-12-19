@@ -6,7 +6,8 @@
 bool is_private() const noexcept;
 ```
 
-Whether the key has its private half: a private key, or a symmetric key, which is all private.
+Whether the key has its private half: a private key, or a symmetric key, which is all private. A key after its
+[close](close.md) has none: `false`.
 
 ## Parameters
 
@@ -27,8 +28,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -3,14 +3,17 @@
 # sgcl::net::http::cookie_jar::remove
 
 ```cpp
-bool remove(const string& domain, const string& path, const string& name) const noexcept;    // (1)
-size_t remove(const string& domain) const noexcept;                                          // (2)
+bool remove(string_view domain, string_view path, string_view name) const noexcept;    // (1)
+size_t remove(string_view domain) const noexcept;                                      // (2)
 ```
 
 1. The cookie of `name` and `path` set for `domain`: a host-only cookie of that host and a domain cookie of that
    domain both, a dot in front of `domain` ignored, its case and IDNA as the jar compares hosts.
 2. Every cookie of `domain` and of the names under it: `"example.com"` takes `www.example.com`'s too, as a browser's
    "remove the site's data" does.
+
+- (1–2) The texts are only read, each a [string_view](../../../core/aliases.md), which every text converts to; no
+  string is made of them.
 
 ## Parameters
 
@@ -36,9 +39,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

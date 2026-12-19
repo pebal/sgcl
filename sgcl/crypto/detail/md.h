@@ -5,16 +5,18 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "bytes.h"
-#include "../../core/detail/bytes.h"
+#include <sgcl/core/detail/os.h>
+#include <sgcl/crypto/detail/bytes.h>
+#include <sgcl/core/detail/bytes.h>
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 
-namespace sgcl::crypto::detail {
-    // The Merkle–Damgård construction of SHA-1 and SHA-2 (FIPS 180-4 §5):
+namespace sgcl::inline v1::crypto::detail {
+    // The Merkle–Damgård construction of SHA-1 and SHA-2 (FIPS 180-4 §5),
+    // and of MD5 (RFC 1321), whose traits say little_endian:
     // the chaining words, a buffer of one block for what did not fill a
     // block yet, and the length so far. Traits give the word, the number of
     // words, the block size, the size of the length field (8 bytes, 16 for
@@ -30,11 +32,32 @@ namespace sgcl::crypto::detail {
         using word = typename Traits::word;
         static constexpr size_t words = Traits::words;
         static constexpr size_t block = Traits::block;
+        static constexpr bool little_endian = requires { requires Traits::little_endian; };
 
         word state[words];
         unsigned char buffer[block];
         uint64_t length;
         uint32_t used;
+
+        // Whether hmac.h clears the stack under the compressions (DESIGN
+        // 588; Sha256Traits::stack_cleared_fixed): as the traits say, never
+        // where they say nothing (MD5: one road on every processor, the
+        // main road)
+        static constexpr int stack_cleared_fixed() noexcept {
+            if constexpr (requires { Traits::stack_cleared_fixed(); }) {
+                return Traits::stack_cleared_fixed();
+            } else {
+                return 0;
+            }
+        }
+
+        SGCL_INLINE_HOT static bool stack_cleared() noexcept {
+            if constexpr (requires { Traits::stack_cleared(); }) {
+                return Traits::stack_cleared();
+            } else {
+                return false;
+            }
+        }
 
         SGCL_INLINE_HOT void init(const word* iv) noexcept {
             std::memcpy(state, iv, sizeof state);
@@ -75,21 +98,25 @@ namespace sgcl::crypto::detail {
         // the last one or two blocks, in place: the stream is used up. The
         // words go to out big-endian, all of them; a truncated digest
         // (SHA-224, SHA-384, SHA-512/256) takes its first bytes.
-        //
-        // The two zero runs stay libc's memset (an exception to DESIGN
-        // 384): fill_bytes here, inlined right before the compression
-        // reads the block back, took SHA-256 of 32 bytes from 31.5 ns to
-        // 37.8 at the same code alignment (2026-10-03)
         void finish(unsigned char* out) noexcept {
             constexpr size_t field = Traits::length_bytes;
             uint64_t bits = length << 3;
             buffer[used++] = 0x80;
             if (used > block - field) {
-                std::memset(buffer + used, 0, block - used);
+                sgcl::detail::fill_bytes_read_back(buffer + used, 0, block - used);
                 Traits::compress(state, buffer, 1);
                 used = 0;
             }
-            std::memset(buffer + used, 0, block - 8 - used);
+            sgcl::detail::fill_bytes_read_back(buffer + used, 0, block - 8 - used);
+            if constexpr (little_endian) {
+                // MD5 (RFC 1321 §3.2, §3.5): the length and the words little-endian
+                store_le64(buffer + block - 8, bits);
+                Traits::compress(state, buffer, 1);
+                for (size_t i = 0; i < words; ++i) {
+                    store_le32(out + 4 * i, state[i]);
+                }
+                return;
+            }
             if constexpr (field == 16) {
                 buffer[block - 9] = static_cast<unsigned char>(length >> 61);
             }

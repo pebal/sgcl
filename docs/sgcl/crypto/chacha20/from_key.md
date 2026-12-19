@@ -3,8 +3,8 @@
 # sgcl::crypto::chacha20::from_key
 
 ```cpp
-static expected<chacha20, error> from_key(const slice<const byte>& key,
-                                          const slice<const byte>& nonce);
+static expected<chacha20, error> from_key(span<const byte> key,
+                                          span<const byte> nonce);
 ```
 
 Sets up a key that came with data, a file or a message, whose length the program cannot vouch for: a key of the
@@ -34,8 +34,8 @@ Constant.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

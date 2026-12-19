@@ -3,7 +3,7 @@
 # sgcl::operator==, operator!=, operator\<, operator\<=, operator\>, operator\>=, operator\<=\> (sgcl::variant)
 
 ```cpp
-#include "sgcl/core/variant.h"   // or "sgcl/core.h"
+#include <sgcl/core/variant.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     template<class... Ts>
@@ -70,8 +70,8 @@ What the comparison of the alternatives throws; none when every alternative's is
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -3,10 +3,10 @@
 # sgcl::io::read_link
 
 ```cpp
-#include "sgcl/io/fs.h"   // or "sgcl/io.h"
+#include <sgcl/io/fs.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
-    expected<string, error> read_link(const string& link) noexcept;
+    expected<string, error> read_link(string_view link) noexcept;
 }
 ```
 
@@ -36,13 +36,13 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::write_file("v2.txt", "x");
-    (void)io::symlink("v2.txt", "current");
+    io::write_file("v2.txt", "x");
+    io::symlink("v2.txt", "current");
     println("{}", io::read_link("current").value_or("?"));
     println("{}", io::read_link("v2.txt").error().message());
 }

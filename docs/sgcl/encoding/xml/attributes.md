@@ -8,7 +8,6 @@ slice<const attr> attributes() const noexcept;
 
 Every attribute of the element, in the order of the document ([attr](../xml-attr.md): the name as
 written, the value, the namespace), the `xmlns` declarations among them. Empty for a node that is not an element.
-The slice holds the array of the node, so it stays valid as long as it is kept.
 
 ## Parameters
 
@@ -16,7 +15,8 @@ None.
 
 ## Return value
 
-The attributes, or an empty slice.
+The attributes, a [slice](../../core/slice/README.md) of the buffer they lie in, nothing copied: they live as long as any
+slice of them, after the node is gone; an empty slice for a node that is not an element.
 
 ## Complexity
 
@@ -26,11 +26,16 @@ Constant.
 
 None.
 
+## Notes
+
+[set](set.md) and [erase](erase.md) give a new element, whose attributes lie in a buffer of their own: a slice of
+the old element's keeps the old attributes. [push_back](push_back.md) shares the attributes.
+
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

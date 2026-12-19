@@ -58,9 +58,9 @@ must be released promptly is held by a `tracked_ptr` whose object does its own c
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <iterator>
 
 using namespace sgcl;

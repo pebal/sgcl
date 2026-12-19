@@ -3,7 +3,7 @@
 # sgcl::io::file::fd
 
 ```cpp
-int fd() const noexcept;
+int fd() const;
 ```
 
 The descriptor of the file, for a call of the system that the library does not make. The file keeps owning it: the
@@ -23,12 +23,12 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 #include <sys/file.h>
 
 using namespace sgcl;
@@ -36,7 +36,7 @@ using namespace sgcl;
 int main() {
     io::file f = io::create("app.lock");
     println("{}", ::flock(f.fd(), LOCK_EX | LOCK_NB) == 0);
-    f.close();
+    if (auto done = f.close(); !done) println("{}", done.error().message());
     println("{}", f.fd());
 }
 ```

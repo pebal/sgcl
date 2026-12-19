@@ -17,6 +17,9 @@ map(std::initializer_list<value_type> ilist, size_type bucket_count = 0,        
 map(const map& other);                                                                         // (5)
 map(map&& other) noexcept(std::is_nothrow_move_constructible_v<hasher> &&                      // (6)
                           std::is_nothrow_move_constructible_v<key_equal>);
+template<std::ranges::input_range R>
+map(from_range_t, R&& r, size_type bucket_count = 0, const hasher& hash = hasher(),            // (7)
+    const key_equal& equal = key_equal());
 ```
 
 Constructs a map from one of the sources below.
@@ -32,6 +35,11 @@ Constructs a map from one of the sources below.
    hasher and its equality.
 6. Takes the table of `other` over, with its hasher, its equality and its `max_load_factor`; `other` is left
    empty, without buckets.
+7. The elements of the range `r`: pairs, or tuples of two (`views::zip(keys, values)`, `views::enumerate(v)`), each
+   made a `value_type` of its two elements, as C++23 makes a pair of a tuple; otherwise as (3), the end of `r` may be
+   a sentinel of another type than its iterator. Its one spelling is C++23's, `map(from_range, r, ...)`: a range
+   given without the tag does not compile. Takes part when a `value_type` is made of the elements of `r`; a map is a
+   range like another here, its elements copied. `r | ranges::to<map>()` builds a map by it.
 
 - (3–4) An element of the range that is a `std::pair<Key, U>` is hashed and looked up where it is and copied
   once, into its node, and a duplicate copies nothing; an element of any other type is converted to a
@@ -49,6 +57,7 @@ Constructs a map from one of the sources below.
 | `hash` | the hash function |
 | `equal` | the equality of the keys |
 | `first`, `last` | the range the elements are made from |
+| `r` | the range the elements are made from |
 | `ilist` | the list the elements are copied from |
 | `other` | the map the elements are copied or taken from |
 
@@ -60,6 +69,7 @@ Constructs a map from one of the sources below.
 - (4) Linear in `ilist.size()` on average.
 - (5) Linear in `other.size()` and `other.bucket_count()`.
 - (6) Constant.
+- (7) As (3), over the elements of `r`.
 
 ## Exceptions
 
@@ -80,8 +90,8 @@ move (6) touches no element: the iterators to the elements of `other` point into
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

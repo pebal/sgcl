@@ -3,7 +3,7 @@
 # sgcl::txt::relative_options
 
 ```cpp
-#include "sgcl/txt/relative_time.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/relative_time.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     struct relative_options {
@@ -26,8 +26,8 @@ word the language has for -1, 0 or 1 of a unit ("yesterday", "now") stands for t
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

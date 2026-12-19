@@ -7,8 +7,8 @@
 // written, the move in both states, and every byte let go of shown to the
 // policy (a counting policy that stands for the wiping one: each wipe and
 // each block given back is checked to cover exactly the elements dropped).
-#include "tests/types.h"
-#include "sgcl/core/detail/small_vector.h"
+#include <tests/types.h>
+#include <sgcl/core/detail/small_vector.h>
 
 #include <cstdint>
 #include <cstring>
@@ -214,6 +214,62 @@ TEST_F(SmallVector_Tests, AppendGrowsToWhatIsNeeded) {
     EXPECT_EQ(v.size(), 11u);
 }
 
+// assign: into the room there is (the inline part, or a block it has),
+// else a block of exactly n; of the old elements the ones past n wiped,
+// the rest overwritten; an old block too small given back whole (the
+// counting policy stands for the wiping one, which zeroes both)
+TEST_F(SmallVector_Tests, AssignInPlaceOrAsABlockOfExactlyN) {
+    uint32_t more[9] = {0, 10, 20, 30, 40, 50, 60, 70, 80};
+    V v;
+    // inline: fits, nothing out, nothing wiped
+    v.assign(more, 3);
+    expect_values(v, 3);
+    EXPECT_EQ(v.capacity(), 4u);
+    EXPECT_EQ(Counting::blocks_out, 0u);
+    EXPECT_EQ(Counting::wiped, 0u);
+    // fewer over the inline part: the one dropped wiped
+    v.assign(more, 2);
+    expect_values(v, 2);
+    EXPECT_EQ(Counting::wiped, 1 * sizeof(uint32_t));
+    // past the inline part: a block of exactly n (5, not the doubling's 8), the inline elements wiped
+    Counting::reset();
+    v.assign(more, 5);
+    expect_values(v, 5);
+    EXPECT_EQ(v.capacity(), 5u);
+    EXPECT_EQ(Counting::blocks_out, 1u);
+    EXPECT_EQ(Counting::wiped, 2 * sizeof(uint32_t));
+    // over an existing block, fewer: the block kept, the dropped elements wiped
+    Counting::reset();
+    v.assign(more, 3);
+    expect_values(v, 3);
+    EXPECT_EQ(v.capacity(), 5u);
+    EXPECT_EQ(Counting::blocks_out, 0u);
+    EXPECT_EQ(Counting::wiped, 2 * sizeof(uint32_t));
+    // over an existing block, more than it holds: a block of exactly n, the old one back whole
+    Counting::reset();
+    v.assign(more, 9);
+    expect_values(v, 9);
+    EXPECT_EQ(v.capacity(), 9u);
+    EXPECT_EQ(Counting::blocks_out, 1u);
+    EXPECT_EQ(Counting::blocks_back, 1u);
+    EXPECT_EQ(Counting::bytes_back, 5 * sizeof(uint32_t));
+    EXPECT_EQ(Counting::wiped, 0u);
+    // nothing: empty, every element wiped, the block kept
+    Counting::reset();
+    v.assign(more, 0);
+    EXPECT_TRUE(v.empty());
+    EXPECT_EQ(v.capacity(), 9u);
+    EXPECT_EQ(Counting::wiped, 9 * sizeof(uint32_t));
+    EXPECT_EQ(Counting::blocks_back, 0u);
+    // a count past the bytes of a size_t: refused before any block is asked for, the vector as it was
+    v.assign(more, 4);
+    Counting::reset();
+    EXPECT_THROW(v.assign(more, SIZE_MAX / sizeof(uint32_t) + 2), sgcl::length_error);
+    EXPECT_EQ(Counting::blocks_out, 0u);
+    EXPECT_EQ(v.capacity(), 9u);
+    expect_values(v, 4);
+}
+
 TEST_F(SmallVector_Tests, DestructorLetsGoOfEverything) {
     {
         V v = filled(3);
@@ -241,7 +297,7 @@ TEST_F(SmallVector_Tests, AgainstStdVector) {
     };
     for (int round = 0; round < 200; ++round) {
         x = x * 1103515245u + 12345u;
-        switch ((x >> 16) % 6) {
+        switch ((x >> 16) % 7) {
         case 0:
         case 1:
             v.push_back(x);
@@ -270,7 +326,58 @@ TEST_F(SmallVector_Tests, AgainstStdVector) {
             model.insert(model.end(), more, more + 3);
             break;
         }
+        case 6: {
+            uint32_t more[11];
+            size_t n = (x >> 8) % 11;
+            for (size_t k = 0; k < n; ++k) {
+                more[k] = x + uint32_t(k);
+            }
+            v.assign(more, n);
+            model.assign(more, more + n);
+            break;
+        }
         }
         check();
     }
+}
+
+// A count whose bytes pass SIZE_MAX (audit core-cont 6): refused with
+// length_error before any block is asked for, the vector left as it was.
+// Before, the bytes wrapped ((SIZE_MAX / 4 + 2) elements of 4 bytes asked
+// for 4 bytes), the small block was taken and the capacity said 2^62 + 1;
+// nothing was written past it in these two cases, so the old code fails
+// here without a memory error
+TEST_F(SmallVector_Tests, ACountPastTheBytesOfASizeT) {
+    const size_t past = SIZE_MAX / sizeof(uint32_t) + 2;
+    uint32_t more[4] = {30, 40, 50, 60};
+    {
+        V v;
+        EXPECT_THROW(v.reserve(past), sgcl::length_error);
+        EXPECT_EQ(v.capacity(), 4u);
+        EXPECT_TRUE(v.empty());
+    }
+    {
+        V v;
+        EXPECT_THROW(v.append(more, past), sgcl::length_error);
+        EXPECT_EQ(v.capacity(), 4u);
+        EXPECT_TRUE(v.empty());
+    }
+    EXPECT_EQ(Counting::blocks_out, 0u);
+}
+
+// The same where the old code wrote past the block (a crash, or ASan's
+// report, on the old code): resize past the bytes of a size_t, and an
+// append whose sum with the size wraps
+TEST_F(SmallVector_Tests, ACountPastTheBytesKeepsTheElements) {
+    V v = filled(3);
+    Counting::reset();
+    EXPECT_THROW(v.resize(SIZE_MAX / sizeof(uint32_t) + 2), sgcl::length_error);
+    uint32_t more[4] = {30, 40, 50, 60};
+    EXPECT_THROW(v.append(more, SIZE_MAX - 1), sgcl::length_error);
+    EXPECT_THROW(v.append(more, SIZE_MAX / sizeof(uint32_t) - 2), sgcl::length_error);   // one past the room the size leaves
+    EXPECT_EQ(Counting::blocks_out, 0u);
+    EXPECT_EQ(v.capacity(), 4u);
+    expect_values(v, 3);
+    v.append(more, 1);
+    expect_values(v, 4);
 }

@@ -27,15 +27,15 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/amqp.h"
-#include "sgcl/time.h"
+#include <sgcl/io.h>
+#include <sgcl/net/amqp.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 
 int main() {
     auto t = net::amqp::field::timestamp(time::datetime::from_unix(1700000000, time::zone::utc()));
-    println("{}", t.as_timestamp()->unix());
+    println("{}", t.as_timestamp()->unix_seconds());
 }
 ```
 

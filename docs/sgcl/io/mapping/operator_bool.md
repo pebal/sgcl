@@ -28,16 +28,16 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     io::mapping m;
     println("{}", bool(m));
-    (void)io::write_file("data.txt", string("data"));
+    io::write_file("data.txt", string("data"));
     m = io::map("data.txt");
-    (void)m.close();
+    if (auto done = m.close(); !done) println("{}", done.error().message());
     println("{}", bool(m));
 }
 ```

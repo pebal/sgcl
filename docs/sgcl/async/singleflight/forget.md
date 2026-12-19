@@ -3,7 +3,7 @@
 # sgcl::async::singleflight::forget
 
 ```cpp
-void forget(const string& key) const noexcept;
+void forget(string_view key) const noexcept;
 ```
 
 Lets go of the call in flight for `key`: Go's `Forget`. The next caller of the key runs the function anew rather
@@ -31,8 +31,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;

@@ -13,9 +13,12 @@
 // and request::form on the server, the client's post of a form through
 // HTTP/1.1 and HTTP/2, retried and redirected; interop with Go's
 // mime/multipart both ways and with curl -F (skipped where there is none).
-#include "tests/types.h"
-#include "tests/source_root.h"
-#include "sgcl/net/http/http.h"
+#include <tests/types.h>
+#include <tests/net/helper_process.h>
+#include <tests/common/temp_dir.h>
+#include <tests/source_root.h>
+#include <tests/net/http/head_search_count.h>
+#include <sgcl/net/http/http.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -40,12 +43,15 @@ namespace {
     // A reader over bytes that gives at most `piece` of them a read (0: all
     // it is asked for), so that a body comes cut as a connection cuts it
     struct Pieces : io::mixin::reader<Pieces> {
+    public:
+        using families = sgcl::families<io::family::reader>;
+
         std::string data;
         size_t at = 0;
         size_t piece = 0;
         bool fail_at_end = false;
 
-        expected<size_t, io::error> read(const slice<byte>& out) {
+        expected<size_t, io::error> read(span<byte> out) {
             if (at == data.size() && fail_at_end) {
                 return unexpected(io::error(std::make_error_code(std::errc::connection_reset), "read"));
             }
@@ -108,7 +114,7 @@ namespace {
     using V = std::vector<std::string>;
 
     std::string temp_file(const std::string& name, const std::string& content) {
-        auto dir = std::filesystem::temp_directory_path() / ("sgcl_multipart_" + std::to_string(::getpid()));
+        auto dir = sgcl_test::temp_root() / ("sgcl_multipart_" + std::to_string(::getpid()));
         std::filesystem::create_directories(dir);
         auto path = (dir / name).string();
         std::ofstream(path, std::ios::binary) << content;
@@ -126,7 +132,7 @@ namespace {
     }
 
     bool have(const char* tool) {
-        return std::system((std::string("command -v ") + tool + " > /dev/null 2>&1").c_str()) == 0;
+        return test_helpers::have_tool(tool);
     }
 
     const std::string& go_helper() {
@@ -134,30 +140,13 @@ namespace {
             if (!have("go")) {
                 return std::string();
             }
-            auto src = source_root() / "tests/net/http/go_multipart/main.go";
-            auto out = std::filesystem::temp_directory_path() / "sgcl_go_multipart";
-            std::string cmd = "go build -o '" + out.string() + "' '" + src.string() + "' 2>&1";
-            if (std::system(cmd.c_str()) != 0) {
-                return std::string();
-            }
-            return out.string();
+            return test_helpers::go_helper("tests/net/http/go_multipart/main.go", "sgcl_go_multipart");
         }();
         return path;
     }
 
     std::string run(const std::string& cmd) {
-        std::string out;
-        FILE* p = popen(cmd.c_str(), "r");
-        if (!p) {
-            return out;
-        }
-        char buf[4096];
-        size_t n;
-        while ((n = fread(buf, 1, sizeof(buf), p)) > 0) {
-            out.append(buf, n);
-        }
-        pclose(p);
-        return out;
+        return test_helpers::output_of(cmd);
     }
 
     // An upload handler: each part's name, filename, type and size, its
@@ -266,7 +255,7 @@ TEST(HttpMultipart_Tests, TheFormsBoundaries) {
     net::http::form missing{net::http::form::file("f", "/no/such/file")};
     EXPECT_EQ(missing.content_length().error().code(), std::errc::no_such_file_or_directory);
     EXPECT_FALSE(missing.reader());
-    net::http::form dir{net::http::form::file("f", sgcl::string(std::filesystem::temp_directory_path().string()))};
+    net::http::form dir{net::http::form::file("f", sgcl::string(sgcl_test::temp_root().string()))};
     EXPECT_EQ(dir.content_length().error().code(), std::errc::is_a_directory);
 
     // an empty file, a file whose type is not known
@@ -358,6 +347,37 @@ TEST(HttpMultipart_Tests, TheSameBodyInPiecesOfEverySize) {
             EXPECT_EQ(parts_of(pieces(body, piece), "XyZ", reads), whole) << piece << " " << reads;
         }
     }
+}
+
+// DESIGN 1628: a part's head read a byte a fill is searched for its end in
+// time linear in it: each search goes on from where the last stopped (at most three bytes
+// a fill: the two before a fill's first byte, a line's end cut there), so
+// the work is linear in the head: 3 069 and 12 285 bytes for heads of 1024
+// and 4096; on 190f92aba the window was searched again from the head's
+// start after every fill, n(n + 1)/2 bytes (524 800 and 8 390 656, sixteen
+// times for four). A head at its limit, at n and 4n
+TEST(HttpMultipart_Tests, APartsHeadReadAByteAFillIsSearchedOnce) {
+    uint64_t work[2] = {};
+    int k = 0;
+    for (size_t size : {size_t(1024), size_t(4096)}) {
+        std::string head = "X-Pad: ";
+        head.append(size - head.size() - 4, 'p');
+        head += "\r\n\r\n";
+        std::string body = "--XyZ\r\n" + head + "v\r\n--XyZ--";
+        net::http::multipart_reader::limits l;
+        l.max_header_bytes = size;
+        sgcl_test::HeadSearchCount count;
+        EXPECT_EQ(parts_of(pieces(body, 1), "XyZ", 4096, l), V{"|||v"}) << size;
+        std::printf("[ figures ] a part's head of %zu bytes a byte a fill: %llu searches, %llu bytes searched\n", size,
+                    (unsigned long long)sgcl_test::HeadSearchCount::searches.load(), (unsigned long long)sgcl_test::HeadSearchCount::bytes.load());
+        // a search a fill, a byte a fill, and one over the empty window the
+        // boundary's line leaves
+        EXPECT_GE(sgcl_test::HeadSearchCount::searches.load(), size) << size;
+        EXPECT_LE(sgcl_test::HeadSearchCount::searches.load(), size + 1) << size;
+        EXPECT_LE(sgcl_test::HeadSearchCount::bytes.load(), 3 * size) << size;
+        work[k++] = sgcl_test::HeadSearchCount::bytes.load();
+    }
+    EXPECT_LT(double(work[1]), 4.5 * double(work[0])) << work[0] << " " << work[1];
 }
 
 TEST(HttpMultipart_Tests, AHugePartReadAsItComes) {
@@ -586,8 +606,44 @@ TEST(HttpMultipartInterop_Tests, CurlUploadsAForm) {
     auto serving = async::spawn(srv.async_serve(l));
     std::string url = "http://127.0.0.1:" + std::to_string(l.local_endpoint().port()) + "/upload";
     auto path = temp_file("curl.txt", "sent by curl");
-    auto out = run("curl -s --max-time 10 -F 'name=value' -F 'upload=@" + path + ";type=text/x-curl' " + url);
+    auto out = run("curl -s --max-time 30 -F 'name=value' -F 'upload=@" + path + ";type=text/x-curl' " + url);
     EXPECT_EQ(out, "name|||5|value\nupload|curl.txt|text/x-curl|12|sent by curl\n");
     srv.close();
     (void)serving.wait();
+}
+
+// read on the caller's memory (DESIGN 833, 834): an empty span answers 0
+// and moves nothing; a stack array larger than the part takes what the
+// part holds, the body cut in pieces of 3 by its reader; a std::vector
+// then reads the part's end (0), and the next part reads into it whole
+TEST(HttpMultipart_Tests, ReadsIntoTheCallersMemory) {
+    std::string body = "--XyZ\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\nhello world\r\n--XyZ\r\nContent-Disposition: form-data; name=\"b\"\r\n\r\nB\r\n--XyZ--";
+    net::http::multipart_reader m(pieces(body, 3), "XyZ");
+    auto a = m.next();
+    ASSERT_TRUE(a && *a);
+    byte none[1];
+    auto e = m.read(span<byte>(none).first(0));
+    ASSERT_TRUE(e);
+    EXPECT_EQ(*e, 0u);
+    byte stack[64];
+    std::string got;
+    for (;;) {
+        auto n = m.read(span<byte>(stack));
+        ASSERT_TRUE(n);
+        if (*n == 0) {
+            break;
+        }
+        EXPECT_LE(*n, sizeof(stack));
+        got.append(reinterpret_cast<const char*>(stack), *n);
+    }
+    EXPECT_EQ(got, "hello world");
+    std::vector<byte> heap(16, byte(0xEE));
+    EXPECT_EQ(*m.read(span<byte>(heap)), 0u);   // the part's end, again
+    auto b = m.next();
+    ASSERT_TRUE(b && *b);
+    auto n = m.read(span<byte>(heap));
+    ASSERT_TRUE(n);
+    EXPECT_EQ(*n, 1u);
+    EXPECT_EQ(heap[0], byte('B'));
+    EXPECT_EQ(heap[1], byte(0xEE));   // nothing past what the part holds
 }

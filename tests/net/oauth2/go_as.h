@@ -8,14 +8,17 @@
 // started for a test, and the browser's step of the authorization.
 #pragma once
 
-#include "tests/types.h"
-#include "tests/source_root.h"
-#include "sgcl/net/oauth2.h"
-#include "sgcl/net/http/http.h"
+#include <tests/types.h>
+#include <tests/net/helper_process.h>
+#include <tests/common/temp_dir.h>
+#include <tests/source_root.h>
+#include <sgcl/net/oauth2.h>
+#include <sgcl/net/http/http.h>
 
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <optional>
 #include <string>
 
 namespace oauth2_test {
@@ -27,28 +30,28 @@ namespace oauth2_test {
 
     // The Go server, built once and run for a test; "" base when there is no go
     struct GoAs {
-        FILE* p = nullptr;
+        std::optional<test_helpers::helper_process> p;   // under the cap of a program that serves
         std::string base;
 
         GoAs() {
             static std::string bin = [] {
-                if (std::system("command -v go > /dev/null 2>&1") != 0) {
+                if (!test_helpers::have_tool("go")) {
                     return std::string();
                 }
                 auto src = source_root() / "tests/net/oauth2/go_oauth/main.go";
-                auto out = std::filesystem::temp_directory_path() / "sgcl_go_oauth";
+                auto out = sgcl_test::temp_root() / "sgcl_go_oauth";
                 std::string cmd = "go build -o '" + out.string() + "' '" + src.string() + "' 2>&1";
-                return std::system(cmd.c_str()) == 0 ? out.string() : std::string();
+                return test_helpers::status_of(cmd, test_helpers::BuildCap) == 0 ? out.string() : std::string();
             }();
             if (bin.empty()) {
                 return;
             }
-            p = popen(("'" + bin + "'").c_str(), "r");
-            char line[64] = {};
-            if (!p || !fgets(line, sizeof line, p)) {
+            p.emplace("'" + bin + "'", test_helpers::ServeCap);
+            const int port = *p ? p->read_port() : 0;
+            if (port <= 0) {
                 return;
             }
-            base = "http://127.0.0.1:" + std::to_string(std::atoi(line + 5));
+            base = "http://127.0.0.1:" + std::to_string(port);
         }
 
         ~GoAs() {
@@ -56,15 +59,12 @@ namespace oauth2_test {
                 net::http::client c;
                 (void)c.get(sgcl::string(base + "/quit"));
             }
-            if (p) {
-                pclose(p);
-            }
         }
 
         net::oauth2::config config(const char* id, const char* secret) const {
             net::oauth2::config c;
             c.client_id = id;
-            c.client_secret = secret;
+            c.client_secret = crypto::secret_text(std::string_view(secret));   // the secret by name (DESIGN 773)
             c.endpoints.authorization = sgcl::string(base + "/authorize");
             c.endpoints.token = sgcl::string(base + "/token");
             c.endpoints.device_authorization = sgcl::string(base + "/device_authorization");

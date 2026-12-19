@@ -9,20 +9,31 @@
 // none sent (HEAD too); validation by ETag and by Last-Modified (a 304
 // refreshing the stored head); what is never stored (no-store, a body past
 // the limit, a request with Authorization, a body not read to its end);
-// Vary's variants; stale-while-revalidate with its background revalidation;
+// Vary's variants; stale-while-revalidate with its background revalidation
+// (and a second stale request while that revalidation is held at the origin);
 // stale-if-error (a 503, a server gone); unsafe methods invalidating; the
 // request's own directives (no-cache, max-age=0, only-if-cached); least
 // recently used eviction; a cache in a directory read back by another;
 // a decoded (gzip) body stored as decoded.
-#include "tests/types.h"
-#include "sgcl/net/http/http.h"
+#include <src/net/http/detail/cache_control.h>
+#include <tests/types.h>
+#include <tests/common/eventually.h>
+#include <tests/common/temp_dir.h>
+#include <sgcl/async/event.h>
+#include <sgcl/core/thread.h>
+#include <sgcl/net/http/http.h>
+// the library's own states the test reads (DESIGN 571 point 2: src/, never installed)
+#include <src/net/http/cache_state.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
+#include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include <unistd.h>
 
@@ -137,6 +148,8 @@ namespace {
     struct Origin {
         std::atomic<int> fresh{0}, etag{0}, lm{0}, nostore{0}, vary{0}, swr{0}, sie{0}, big{0}, auth{0}, gz{0};
         std::atomic<int> validated{0};
+        std::atomic<int> vary_auth{0}, vary_lang{0};
+        std::atomic<int> swr_etag{0}, swr_renewed{0};
         http::server srv;
 
         Origin() {
@@ -182,6 +195,18 @@ namespace {
                 w.set_header("Cache-Control", "max-age=0, stale-while-revalidate=60");
                 w.write("swr-" + to_string(++o->swr));
             });
+            // stale at once and revalidated behind it; the validation
+            // answered 304, which refreshes the stored entry (a copy of it)
+            srv.route("GET /swr-etag", [o](http::request r, http::response_writer w) {
+                w.set_header("Cache-Control", "max-age=0, stale-while-revalidate=60");
+                w.set_header("ETag", "\"s1\"");
+                if (r.header("If-None-Match") == "\"s1\"") {
+                    ++o->swr_renewed;
+                    w.set_status(304);
+                    return;
+                }
+                w.write("swr-etag-" + to_string(++o->swr_etag));
+            });
             srv.route("GET /sie", [o](http::request, http::response_writer w) {
                 if (++o->sie > 1) {
                     w.set_status(503);
@@ -198,6 +223,20 @@ namespace {
             srv.route("GET /auth", [o](http::request, http::response_writer w) {
                 w.set_header("Cache-Control", "max-age=60");
                 w.write("auth-" + to_string(++o->auth));
+            });
+            // Vary: Authorization on a shared response (§3.5: public): the
+            // body names the user whose Basic value came, never the value
+            srv.route("GET /vary-auth", [o](http::request r, http::response_writer w) {
+                w.set_header("Cache-Control", "public, max-age=600");
+                w.set_header("Vary", "Authorization");
+                const sgcl::string a = r.header("Authorization");
+                const char* user = a == "Basic YW5uOnB3" ? "ann" : a == "Basic Ym9iOnB3" ? "bob" : "other";   // base64 of "ann:pw" and "bob:pw" (RFC 4648 §4)
+                w.write(user + ("-" + to_string(++o->vary_auth)));
+            });
+            srv.route("GET /vary-lang-public", [o](http::request, http::response_writer w) {
+                w.set_header("Cache-Control", "public, max-age=600");
+                w.set_header("Vary", "Accept-Language");
+                w.write("lang-" + to_string(++o->vary_lang));
             });
         }
     };
@@ -337,12 +376,11 @@ TEST(HttpCache_Tests, StaleWhileRevalidate) {
     ASSERT_TRUE(stale);
     EXPECT_EQ(stale->from_cache(), http::response::cache_status::stale);
     EXPECT_EQ(body(stale), "swr-1");
-    for (int i = 0; i < 200 && o.swr.load() < 2; ++i) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    }
+    (void)test_wait::eventually([&] { return o.swr.load() >= 2; });   // 30 s a net, not a measure
     EXPECT_EQ(o.swr.load(), 2);
     std::string now;
-    for (int i = 0; i < 200; ++i) {   // the background's response stored as its body ends
+    // the background's response stored as its body ends (30 s a net, not a measure)
+    for (const auto until = std::chrono::steady_clock::now() + test_wait::hang_net(); std::chrono::steady_clock::now() < until;) {
         now = body(c.get(ts.url() + "/swr"));
         if (now != "swr-1") {
             break;
@@ -350,6 +388,140 @@ TEST(HttpCache_Tests, StaleWhileRevalidate) {
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
     EXPECT_NE(now, "swr-1");
+    ts.close();   // the handlers ended before the counters go
+}
+
+namespace {
+    // The origin of AStaleRequestDuringTheRevalidationIsServedStaleAndStartsNone:
+    // the first request answered at once, every later one counted as it
+    // comes and held until the test sets `release` (the second is the
+    // background revalidation the first stale answer started)
+    struct HeldOrigin {
+        std::atomic<int> asked{0};
+        async::event revalidation_arrived;
+        async::event release;
+    };
+
+    async::task<> answer_held(tracked_ptr<HeldOrigin> o, http::response_writer w) {
+        const int n = ++o->asked;
+        if (n >= 2) {
+            o->revalidation_arrived.set();
+            co_await o->release;
+        }
+        w.set_header("Cache-Control", "max-age=0, stale-while-revalidate=30");   // stale at once, served stale for 30 s
+        w.write("held-" + to_string(n));
+    }
+
+    // The flag the client sets on an entry before the stale answer's send
+    // returns and clears when its background revalidation's exchange and
+    // body have ended (src/net/http/client.cpp: an atomic_ref)
+    bool revalidating(const tracked_ptr<http::detail::CacheEntry>& e) {
+        return std::atomic_ref<bool>(e->revalidating.on).load();
+    }
+
+    // The entries of the cache whose revalidation is running
+    vector<tracked_ptr<http::detail::CacheEntry>> revalidating_entries(const http::cache& cache) {
+        vector<tracked_ptr<http::detail::CacheEntry>> running;
+        auto& st = *http::detail::CacheAccess::state(cache);
+        std::lock_guard<std::mutex> g(st.lock);
+        for (auto& [url, list] : st.entries) {
+            for (auto& e : list) {
+                if (revalidating(e)) {
+                    running.push_back(e);
+                }
+            }
+        }
+        return running;
+    }
+}
+
+// A second stale request for an entry while the background revalidation
+// the first one started is held at the origin (its handler waits for the
+// test's event): what the cache's page says of stale-while-revalidate
+// ("serves it at once and asks behind it") holds for it too, and the
+// revalidation running is not started again. The second request is served
+// the stored response at once, stale, the origin asked no more; once the
+// held revalidation ends, the entry is its answer. HttpCache_Tests.
+// StaleWhileRevalidate above meets this overlap only when scheduling
+// brings it; here the hold makes it
+TEST(HttpCache_Tests, AStaleRequestDuringTheRevalidationIsServedStaleAndStartsNone) {
+    tracked_ptr<HeldOrigin> o = make_tracked<HeldOrigin>();
+    http::server srv;
+    srv.route("GET /held", [o](http::request, http::response_writer w) { return answer_held(o, w); });
+    http::test_server ts(srv);
+    http::client c = ts.client();
+    c.cache = http::cache();
+    const sgcl::string url = ts.url() + "/held";
+    EXPECT_EQ(body(c.get(url)), "held-1");   // stored
+    auto first = c.get(url);                 // stale: served, revalidated behind it
+    ASSERT_TRUE(first) << first.error().message();
+    EXPECT_EQ(first->from_cache(), http::response::cache_status::stale);
+    EXPECT_EQ(body(first), "held-1");
+    // the revalidation at the origin, held there (30 s a net, not a measure)
+    ASSERT_TRUE(test_wait::eventually([&] { return o->revalidation_arrived.is_set(); })) << "the background revalidation never reached the origin";
+    const auto running = revalidating_entries(*c.cache);
+    ASSERT_EQ(running.size(), 1u) << "the entry under revalidation";
+    // the second stale request while the revalidation is held
+    auto second = c.get(url);
+    ASSERT_TRUE(second) << second.error().message();
+    EXPECT_EQ(second->from_cache(), http::response::cache_status::stale);
+    EXPECT_EQ(body(second), "held-1");       // the stored response: the revalidation has not ended
+    EXPECT_TRUE(revalidating(running[0]));
+    o->release.set();
+    // the revalidation ends (30 s a net, not a measure): no other request
+    // came to the origin, the second one started none of its own
+    EXPECT_TRUE(test_wait::eventually([&] { return !revalidating(running[0]); })) << "the held revalidation did not end";
+    EXPECT_EQ(o->asked.load(), 2) << "a revalidation more than the one held";
+    // the entry is the revalidation's answer (stale at once again: served,
+    // and revalidated behind it, the origin answering at once now)
+    auto after = c.get(url);
+    ASSERT_TRUE(after) << after.error().message();
+    EXPECT_EQ(after->from_cache(), http::response::cache_status::stale);
+    EXPECT_EQ(body(after), "held-2");
+    EXPECT_TRUE(test_wait::eventually([&] { return revalidating_entries(*c.cache).empty(); })) << "the last revalidation did not end";
+    EXPECT_EQ(o->asked.load(), 3);
+    ts.close();   // the handlers ended before the origin goes
+}
+
+// Stale requests for one entry from many threads while the background
+// revalidations' 304s refresh it (DESIGN 1423): a refresh copies the entry
+// whose revalidating flag the sends exchange (std::atomic_ref) and whose
+// use the sends' lookups write under the cache's lock. The copy read both
+// as plain words before, data races by the memory model with no effect a
+// program saw (the copy's flag was set false at once, its use by its
+// store); the copy now reads neither (CacheRevalidating, CacheLastUse). Run
+// once under the thread sanitizer on each side for the package
+// (agent-tsan): no report on either, the old side's one run spent 27
+// minutes in a stall of the scheduler; the fix rests on the accesses.
+// Here every answer is the stored body and some refresh ran
+TEST(HttpCache_Tests, StaleRequestsWhileARefreshIsStoredMeetNoRace) {
+    Origin o;
+    http::test_server ts(o.srv);
+    http::client c;
+    c.cache = http::cache();
+    const sgcl::string url = ts.url() + "/swr-etag";
+    ASSERT_EQ(body(c.get(url)), "swr-etag-1");
+    const unsigned threads = std::max(8u, std::thread::hardware_concurrency());
+    std::atomic<int> wrong{0};   // plain data from the threads, never a handle (pitfall 11)
+    std::vector<sgcl::thread> all;
+    for (unsigned t = 0; t < threads; ++t) {
+        all.emplace_back([cache = c.cache, url, &wrong] {
+            http::client own;   // a client of its own, the cache shared
+            own.cache = cache;
+            for (int i = 0; i < 40; ++i) {
+                if (body(own.get(url)) != "swr-etag-1") {
+                    ++wrong;
+                }
+            }
+        });
+    }
+    for (auto& t : all) {
+        t.join();
+    }
+    EXPECT_EQ(wrong.load(), 0);
+    EXPECT_EQ(o.swr_etag.load(), 1) << "the body sent once: every revalidation answered 304";
+    (void)test_wait::eventually([&] { return o.swr_renewed.load() >= 1; });   // 30 s a net, not a measure
+    EXPECT_GE(o.swr_renewed.load(), 1);
     ts.close();   // the handlers ended before the counters go
 }
 
@@ -449,7 +621,7 @@ TEST(HttpCache_Tests, LeastRecentlyUsed) {
 TEST(HttpCache_Tests, OnDisk) {
     Origin o;
     http::test_server ts(o.srv);
-    auto dir = std::filesystem::temp_directory_path() / ("sgcl_http_cache_" + std::to_string(::getpid()));
+    auto dir = sgcl_test::temp_root() / ("sgcl_http_cache_" + std::to_string(::getpid()));
     std::filesystem::remove_all(dir);
     sgcl::string d = sgcl::string(dir.string());
     {
@@ -522,5 +694,198 @@ TEST(HttpCache_Tests, DecodedBodyStored) {
     EXPECT_TRUE(second->header("Content-Encoding").empty());
     EXPECT_EQ(body(second), std::string(4000, 'j'));
     EXPECT_EQ(asked.load(), 1);
+    ts.close();   // the handlers ended before the counters go
+}
+
+// A head file of another program, or a damaged one, is read, not trusted:
+// a number past INT64_MAX (19 digits fit the field) or "-" alone is no
+// number, and the entry does not read back; INT64_MAX does, and a
+// negative number within the field's 19 characters
+TEST(HttpCacheRules_Tests, HeadNumbersPastInt64) {
+    using http::detail::CacheState;
+    auto head = [](const std::string& request_time) {
+        auto field = [](const std::string& v) {
+            return std::to_string(v.size()) + ":" + v + "\n";
+        };
+        return std::string(CacheState::HeadMagic) + field("http://h/") + field("0") + field("200") + field(request_time) + field("0") + field("0") +
+               field("0") + field("0");
+    };
+    EXPECT_TRUE(CacheState::entry_of(head("0")));
+    EXPECT_TRUE(CacheState::entry_of(head("-1")));
+    EXPECT_TRUE(CacheState::entry_of(head("9223372036854775807")));
+    EXPECT_TRUE(CacheState::entry_of(head("-999999999999999999")));
+    EXPECT_FALSE(CacheState::entry_of(head("-9223372036854775807")));   // 20 characters: past the field
+    EXPECT_FALSE(CacheState::entry_of(head("9223372036854775808")));
+    EXPECT_FALSE(CacheState::entry_of(head("9999999999999999999")));
+    EXPECT_FALSE(CacheState::entry_of(head("-9999999999999999999")));
+    EXPECT_FALSE(CacheState::entry_of(head("-")));
+    EXPECT_FALSE(CacheState::entry_of(head("1-")));
+    EXPECT_FALSE(CacheState::entry_of(head("99999999999999999999")));   // 20 digits: past the field's 19
+}
+
+// --- Vary: Authorization (DESIGN 1033, review round 1, D1) -------------------------------------
+
+namespace {
+    // A request of the user, its Basic value set as the request's secret
+    // (set_basic_auth) or as a field of the program's (set_header)
+    http::request as_user(const sgcl::string& url, bool secret, const char* user) {
+        http::request r("GET", url);
+        if (secret) {
+            r.set_basic_auth(user, "pw");
+        } else {
+            r.set_header("Authorization", std::string_view(user) == "ann" ? "Basic YW5uOnB3" : "Basic Ym9iOnB3");
+        }
+        return r;
+    }
+}
+
+// A response varying on Authorization is a variant per credential (RFC
+// 9111 §4.1), whichever form the request gives it in: the secret of
+// set_basic_auth or a field. Two users, each served its own; the control,
+// a Vary without authorization, serves the first user's to the second.
+// On 788b07b44 the secret was not looked at (the fields alone): bob got
+// ann's response
+TEST(HttpCache_Tests, VaryByAuthorizationKeepsUsersApart) {
+    Origin o;
+    http::test_server ts(o.srv);
+    http::client c;
+    c.cache = http::cache();
+    const sgcl::string url = ts.url() + "/vary-auth";
+    int n = 0;
+    for (const bool secret : {true, false}) {
+        const char* form = secret ? "set_basic_auth" : "set_header";
+        c.cache->clear();
+        for (const char* user : {"ann", "bob"}) {
+            auto first = c.send(as_user(url, secret, user));
+            ASSERT_TRUE(first) << form;
+            EXPECT_EQ(first->from_cache(), http::response::cache_status::miss) << form << " " << user;
+            EXPECT_EQ(body(first), std::string(user) + "-" + std::to_string(++n)) << form;
+        }
+        for (const char* user : {"ann", "bob"}) {
+            auto again = c.send(as_user(url, secret, user));
+            ASSERT_TRUE(again) << form;
+            EXPECT_EQ(again->from_cache(), http::response::cache_status::hit) << form << " " << user;
+            EXPECT_EQ(body(again), std::string(user) + "-" + std::to_string(n - (std::string_view(user) == "ann" ? 1 : 0))) << form;
+        }
+        EXPECT_EQ(c.cache->size(), 2u) << form;
+    }
+    EXPECT_EQ(o.vary_auth.load(), 4);
+    // the control: Vary names another field; the response is public, one variant for both
+    const sgcl::string lang = ts.url() + "/vary-lang-public";
+    for (const bool secret : {true, false}) {
+        c.cache->clear();
+        auto ann = c.send(as_user(lang, secret, "ann"));
+        ASSERT_TRUE(ann);
+        EXPECT_EQ(ann->from_cache(), http::response::cache_status::miss);
+        const std::string first = body(ann);
+        auto bob = c.send(as_user(lang, secret, "bob"));
+        ASSERT_TRUE(bob);
+        EXPECT_EQ(bob->from_cache(), http::response::cache_status::hit);
+        EXPECT_EQ(body(bob), first);
+    }
+    EXPECT_EQ(o.vary_lang.load(), 2);
+    ts.close();   // the handlers ended before the counters go
+}
+
+// What a variant on Authorization keeps is a keyed digest of the value
+// (HMAC-SHA256 under the cache's own random key, never written anywhere),
+// never the credential: the files of a cache in a directory hold neither
+// user's Basic value, in either form. A cache made anew over the directory
+// has another key: the entries varying on Authorization miss (asked again,
+// then served), never a wrong hit; one not varying on it still hits. On
+// 2a30b3ac8 the field's value was the variant's key, on disk too; on
+// 788b07b44 the secret's variant was keyed by nothing and the new cache hit
+TEST(HttpCache_Tests, VaryByAuthorizationKeepsNoCredential) {
+    Origin o;
+    http::test_server ts(o.srv);
+    auto dir = sgcl_test::temp_root() / ("sgcl_http_cache_vary_" + std::to_string(::getpid()));
+    std::filesystem::remove_all(dir);
+    const sgcl::string d = sgcl::string(dir.string());
+    const sgcl::string url = ts.url() + "/vary-auth";
+    {
+        auto store = http::cache::on_disk(d);
+        ASSERT_TRUE(store);
+        http::client c;
+        c.cache = *store;
+        EXPECT_EQ(body(c.send(as_user(url, true, "ann"))), "ann-1");
+        EXPECT_EQ(body(c.send(as_user(url, false, "bob"))), "bob-2");
+        EXPECT_EQ(body(c.get(ts.url() + "/fresh")), "fresh-1");
+        EXPECT_EQ(c.cache->size(), 3u);
+    }
+    size_t files = 0;
+    for (auto& entry : std::filesystem::directory_iterator(dir)) {
+        std::FILE* f = std::fopen(entry.path().c_str(), "rb");
+        ASSERT_TRUE(f);
+        std::string bytes;
+        char buf[4096];
+        for (size_t k; (k = std::fread(buf, 1, sizeof buf, f)) > 0;) {
+            bytes.append(buf, k);
+        }
+        std::fclose(f);
+        ++files;
+        EXPECT_EQ(bytes.find("YW5uOnB3"), std::string::npos) << entry.path();
+        EXPECT_EQ(bytes.find("Ym9iOnB3"), std::string::npos) << entry.path();
+    }
+    EXPECT_GT(files, 0u);
+    auto again = http::cache::on_disk(d);   // another cache of the directory: another key
+    ASSERT_TRUE(again);
+    EXPECT_EQ(again->size(), 3u);
+    http::client c;
+    c.cache = *again;
+    auto ann = c.send(as_user(url, true, "ann"));
+    ASSERT_TRUE(ann);
+    EXPECT_EQ(ann->from_cache(), http::response::cache_status::miss);
+    EXPECT_EQ(body(ann), "ann-3");
+    auto bob = c.send(as_user(url, false, "bob"));
+    ASSERT_TRUE(bob);
+    EXPECT_EQ(bob->from_cache(), http::response::cache_status::miss);
+    EXPECT_EQ(body(bob), "bob-4");
+    auto ann_again = c.send(as_user(url, true, "ann"));
+    ASSERT_TRUE(ann_again);
+    EXPECT_EQ(ann_again->from_cache(), http::response::cache_status::hit);
+    EXPECT_EQ(body(ann_again), "ann-3");
+    auto fresh = c.get(ts.url() + "/fresh");
+    ASSERT_TRUE(fresh);
+    EXPECT_EQ(fresh->from_cache(), http::response::cache_status::hit);
+    c.cache->clear();
+    std::filesystem::remove_all(dir);
+    ts.close();   // the handlers ended before the counters go
+}
+
+// A request that could never be sent is refused whether or not the cache
+// holds its answer (DESIGN 1033, review round 2): a fresh entry of the URL
+// stored, then the same URL with a secret holding CR LF, and with a field
+// holding CR LF: each refused with the error a client without a cache
+// gives, the cache not asked. On 80efcd3f6 both were answered from the
+// cache with 200 (the check ran on the hop, after the lookup)
+TEST(HttpCache_Tests, UnsendableRequestRefusedBeforeTheCache) {
+    Origin o;
+    http::test_server ts(o.srv);
+    http::client c;
+    c.cache = http::cache();
+    http::client plain;   // no cache: the error the send gives
+    const sgcl::string url = ts.url() + "/fresh";
+    EXPECT_EQ(body(c.get(url)), "fresh-1");
+    auto stored = c.get(url);
+    ASSERT_TRUE(stored);
+    EXPECT_EQ(stored->from_cache(), http::response::cache_status::hit);
+    (void)body(stored);
+    for (const bool secret : {true, false}) {
+        const char* form = secret ? "set_authorization" : "set_header";
+        http::request r("GET", url);
+        if (secret) {
+            r.set_authorization("x\r\ny");
+        } else {
+            r.set_header("X-A", "x\r\ny");
+        }
+        auto cached = c.send(r);
+        ASSERT_FALSE(cached) << form << ": answered " << (cached ? cached->status() : 0);
+        auto direct = plain.send(r);
+        ASSERT_FALSE(direct) << form;
+        EXPECT_EQ(cached.error().code(), std::make_error_code(std::errc::invalid_argument)) << form;
+        EXPECT_EQ(text(cached.error().message()), text(direct.error().message())) << form;
+        r.set_authorization(string_view());
+    }
+    EXPECT_EQ(o.fresh.load(), 1);   // nothing went
     ts.close();   // the handlers ended before the counters go
 }

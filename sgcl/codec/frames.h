@@ -5,17 +5,21 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "error.h"
-#include "image.h"
-#include "../core/aliases.h"
-#include "../core/detail/handle_word.h"
-#include "../core/duration.h"
-#include "../core/expected.h"
-#include "../core/tracked_ptr.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/codec/error.h>
+#include <sgcl/codec/image.h>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/handle_word.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/duration.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/core/tracked_ptr.h>
 
 #include <cstdint>
 
-namespace sgcl::codec {
+namespace sgcl::inline v1::codec {
     // A frame of an animation: the whole canvas as it is shown, and how
     // long (as the file says: GIF in hundredths of a second, 0 as often as
     // not, which browsers show as 100 ms)
@@ -25,9 +29,10 @@ namespace sgcl::codec {
     };
 
     class frames;
+    struct decode_options;  // options.h
 
     namespace detail {
-        // The state of an animation being read: one kind per format (GIF,
+        // The state of an animation being read: one kind per format (GIF, APNG,
         // animated WebP), behind one interface; a managed object
         struct FramesState {
             uint32_t width = 0;
@@ -41,14 +46,19 @@ namespace sgcl::codec {
         struct FramesAccess {
             static frames make(const tracked_ptr<FramesState>& s) noexcept;
         };
+
+        // decode_frames over bytes with their owner (src/codec/decode.cpp):
+        // the sniff, then the format's own entry over the same slice (png,
+        // gif and webp let it in); the forms of decode.h forward here
+        SGCL_API expected<frames, error> decode_frames_from(const slice<const byte>& data, const decode_options& o) noexcept;
     }
 
-    // The frames of an animation (GIF, animated WebP), read one by one as
+    // The frames of an animation (GIF, animated WebP, APNG), read one by one as
     // they are asked for: each a new image of the whole canvas, what came
     // before composed under it as the format says. A handle of one word;
     // copies share the reading. What the file is read from lives while the
-    // frames do (bytes given as a slice of unmanaged memory must outlive
-    // them).
+    // frames do (bytes of a member of family::bytes: the frames hold its
+    // owner; bytes given as a span: the frames hold their copy).
     class frames {
     public:
         // The next frame; nullopt after the last; an error of the data
@@ -102,3 +112,14 @@ namespace sgcl::codec {
         }
     }
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::codec::frame) == 16);
+    static_assert(alignof(sgcl::codec::frame) == 8);
+    static_assert(sizeof(sgcl::codec::frames) == 8);
+    static_assert(alignof(sgcl::codec::frames) == 8);
+}
+#endif
+// ABI layout end

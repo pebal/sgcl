@@ -3,7 +3,7 @@
 # sgcl::crypto::aes_kw::unwrap_padded
 
 ```cpp
-[[nodiscard]] expected<secret_bytes, error> unwrap_padded(const slice<const byte>& wrapped) const;
+[[nodiscard]] expected<secret_bytes, error> unwrap_padded(span<const byte> wrapped) const;
 ```
 
 Unwraps a key [wrap_padded](wrap_padded.md) wrapped and takes its padding off. Three things are checked, all of them
@@ -33,16 +33,16 @@ Linear in `wrapped.size()`.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     crypto::aes_kw wrapper(encoding::hex::decode("5840df6e29b02af1ab493b705bf16ea1ae8338f4dcc176a8"));
     vector<byte> wrapped = encoding::hex::decode("afbeb0f07dfbf5419200f2ccb50bb24f");
-    println(encoding::hex::encode(wrapper.unwrap_padded(wrapped).value()));
+    println(encoding::hex::encode(wrapper.unwrap_padded(wrapped).value().as_span()));
 }
 ```
 

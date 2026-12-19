@@ -5,23 +5,29 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "error.h"
-#include "../../core/aliases.h"
-#include "../../core/duration.h"
-#include "../../core/ordered_map.h"
-#include "../../core/string.h"
-#include "../../core/vector.h"
-#include "../../crypto/x509.h"
-#include "../../time/datetime.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/net/acme/error.h>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/duration.h>
+#include <sgcl/core/ordered_map.h>
+#include <sgcl/core/string.h>
+#include <sgcl/core/vector.h>
+#include <sgcl/crypto/secret.h>
+#include <sgcl/crypto/x509.h>
+#include <sgcl/time/datetime.h>
 
 #include <cstdint>
+#include <string_view>
 
 // The objects of RFC 8555 §7.1 as the client reads them: the directory, an
 // account, an order, an authorization, a challenge, a problem document
 // (RFC 7807, §6.7); a certificate's renewal information (RFC 9773); the
 // chain a CA issued. Plain values: what the CA said when it was asked, never
 // updated behind the program's back (the client's calls give new ones).
-namespace sgcl::net::acme {
+namespace sgcl::inline v1::net::acme {
     // The status of an account, an order, an authorization or a challenge
     // (RFC 8555 §7.1.6): one enumeration for all, each object using the
     // values its state machine has
@@ -114,7 +120,7 @@ namespace sgcl::net::acme {
         string type;                    // "http-01", "dns-01", "tls-alpn-01", or another the CA has
         string url;
         acme::status status = status::pending;
-        string token;
+        string token;   // rules-lint: ok a challenge token, served publicly
         optional<time::datetime> validated;
         optional<problem> error;
     };
@@ -163,10 +169,15 @@ namespace sgcl::net::acme {
     };
 
     // External Account Binding (RFC 8555 §7.3.4): the key id and the MAC
-    // key a CA that requires it gives its customers
+    // key a CA that requires it gives its customers. The key is a secret
+    // (crypto::secret_text, DESIGN 773): a literal or a designated initializer
+    // sets it, a string by name, crypto::secret_text(s); a copy of the struct
+    // (account_options, the manager's options) copies it with itself; the
+    // client decodes it into a secret_bytes of the call that signs the
+    // binding and keeps nothing of it
     struct external_account {
         string key_id;
-        string hmac_key;                // base64url, as the CA gives it
+        crypto::secret_text hmac_key;   // base64url, as the CA gives it
     };
 
     // What a new account is made with (RFC 8555 §7.3)
@@ -201,23 +212,46 @@ namespace sgcl::net::acme {
     }
 }
 
-namespace sgcl::net::acme::detail {
+namespace sgcl::inline v1::net::acme::detail {
     // The code of a problem document's type
-    inline errc problem_code(std::string_view type) noexcept {
-        if (type.substr(0, problem_prefix.size()) == problem_prefix) {
-            std::string_view name = type.substr(problem_prefix.size());
-            for (auto& t : problem_types) {
-                if (t.name == name) {
-                    return t.code;
-                }
-            }
-        }
-        return errc::unknown_problem;
+    SGCL_API errc problem_code(std::string_view type) noexcept;
+}
+
+namespace sgcl::inline v1::net::acme {
+    inline errc problem::code() const noexcept {
+        return detail::problem_code(type.as_string_view());
     }
 }
 
-namespace sgcl::net::acme {
-    inline errc problem::code() const noexcept {
-        return detail::problem_code(type.view());
-    }
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::net::acme::identifier) == 16);
+    static_assert(alignof(sgcl::net::acme::identifier) == 8);
+    static_assert(sizeof(sgcl::net::acme::subproblem) == 32);
+    static_assert(alignof(sgcl::net::acme::subproblem) == 8);
+    static_assert(sizeof(sgcl::net::acme::problem) == 80);
+    static_assert(alignof(sgcl::net::acme::problem) == 8);
+    static_assert(sizeof(sgcl::net::acme::directory) == 160);
+    static_assert(alignof(sgcl::net::acme::directory) == 8);
+    static_assert(sizeof(sgcl::net::acme::account) == 56);
+    static_assert(alignof(sgcl::net::acme::account) == 8);
+    static_assert(sizeof(sgcl::net::acme::challenge) == 144);
+    static_assert(alignof(sgcl::net::acme::challenge) == 8);
+    static_assert(sizeof(sgcl::net::acme::authorization) == 88);
+    static_assert(alignof(sgcl::net::acme::authorization) == 8);
+    static_assert(sizeof(sgcl::net::acme::order) == 264);
+    static_assert(alignof(sgcl::net::acme::order) == 8);
+    static_assert(sizeof(sgcl::net::acme::renewal_info) == 48);
+    static_assert(alignof(sgcl::net::acme::renewal_info) == 8);
+    static_assert(sizeof(sgcl::net::acme::certificate_chain) == 56);
+    static_assert(alignof(sgcl::net::acme::certificate_chain) == 8);
+    static_assert(sizeof(sgcl::net::acme::external_account) == 96);
+    static_assert(alignof(sgcl::net::acme::external_account) == 8);
+    static_assert(sizeof(sgcl::net::acme::account_options) == 144);
+    static_assert(alignof(sgcl::net::acme::account_options) == 8);
+    static_assert(sizeof(sgcl::net::acme::order_options) == 64);
+    static_assert(alignof(sgcl::net::acme::order_options) == 8);
 }
+#endif
+// ABI layout end

@@ -5,20 +5,32 @@
 //------------------------------------------------------------------------------
 // net::mqtt on any bytes; the first byte picks what the rest is:
 //   0, 1  a packet read under MQTT 3.1.1 (0) or 5 (1): one that reads is
-//         written and read back to the same fields
+//         written and read back to the same fields; a CONNECT's encoder into
+//         wiping storage gives the bytes mqtt_encode gives, under 3.1, 3.1.1
+//         and 5 (DESIGN 1017, review R4); a PUBLISH's message has its
+//         payload's bytes in a string of its own, text() that string, and
+//         its PUBLISH again the same payload (DESIGN 1037)
 //   2     a topic and a filter: a valid topic matches itself, "#" matches
 //         every topic that does not start with "$", a filter that matches is
 //         valid or the topic is the filter itself
 //   3, 4  a client's bytes to the broker (after a CONNECT of 3.1.1 or 5 of
 //         the harness's, or raw with the second byte's low bit): the broker's
 //         session runs to the end of the bytes and stops; every packet it
-//         writes reads as MQTT of the session's version
+//         writes reads as MQTT of the session's version. The broker is open
+//         (allow_anonymous, no authenticate) unless the second byte's bit 1
+//         is set: then it is closed, and after the harness's CONNECT it
+//         writes one CONNACK, Not authorized (0x87; 3.1.1's 5), and nothing
+//         else, whatever bytes follow (DESIGN 1465)
 // The decoder reads the input's own bytes or a malloc'd block of exactly
 // them, never a managed copy: a read past the end is ASan's to see (the
 // broker reads its own buffer, as with a connection).
 // Built with libFuzzer (tests/fuzz/run.sh tests/net/fuzz/mqtt_fuzz.cpp) or
 // replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/net/mqtt.h"
+#include <sgcl/net/mqtt.h>
+// the library's own states the test reads (DESIGN 571 point 2: src/, never installed)
+#include <src/net/mqtt/broker_state.h>
+#include <src/net/mqtt/detail/messages.h>
+#include <sgcl/crypto/secret.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -83,8 +95,26 @@ namespace {
         check(q.type == p.type && q.id == p.id && q.topic == p.topic && q.payload == p.payload && q.qos == p.qos && q.retain == p.retain);
         check(q.filters == p.filters && q.subs.size() == p.subs.size() && q.client_id == p.client_id && q.will_topic == p.will_topic);
         check(q.props.user == p.props.user && q.props.subscription_ids == p.props.subscription_ids);
+        if (p.type == md::packet::publish) {
+            // the message a PUBLISH carries: its payload and correlation data strings of their own,
+            // text() that string (no copy), and the PUBLISH made of it again carries the same bytes
+            const net::mqtt::message m = md::mqtt_message_of(p.topic, p.payload, p.qos, p.retain, p.props);
+            check(m.payload.size() == p.payload.size() && std::equal(p.payload.begin(), p.payload.end(), reinterpret_cast<const char*>(m.payload.data())));
+            check(m.payload.empty() || m.text().data() == reinterpret_cast<const char*>(m.payload.data()));
+            check(m.correlation_data.size() == p.props.correlation_data.size());
+            const md::MqttPacket again_of = md::mqtt_publish_of(m);
+            check(again_of.payload == p.payload);
+        }
         if (p.type == md::packet::suback || (p.type == md::packet::unsuback && as >= 5)) {
             check(q.reasons == p.reasons);
+        }
+        if (p.type == md::packet::connect) {
+            for (uint8_t v : {uint8_t(3), uint8_t(4), uint8_t(5)}) {
+                const std::string plain = md::mqtt_encode(p, v);
+                const crypto::secret_bytes wiped = md::mqtt_encode_connect(p, v);
+                const span<const byte> w = wiped.as_span();
+                check(w.size() == plain.size() && std::equal(w.begin(), w.end(), reinterpret_cast<const byte*>(plain.data())));
+            }
         }
     }
 
@@ -106,21 +136,24 @@ namespace {
     // A link of bytes held here: what the broker reads, what it writes kept
     class FuzzLink final : public md::MqttLink {
     public:
+        using families = sgcl::families<io::family::closer>;
+
+    public:
         std::string in;
         size_t at = 0;
         std::mutex lock;   // the broker's writer may still write when its session has ended
         std::string out;
 
-        async::task<expected<size_t, io::error>> fill(std::string& buf) noexcept override {
+        async::task<expected<size_t, io::error>> fill(sgcl::detail::CountedString& buf) noexcept override {
             size_t n = std::min<size_t>(in.size() - at, 37);
-            buf.append(in, at, n);
+            buf.append(in.data() + at, n);
             at += n;
             co_return n;
         }
 
-        async::task<expected<void, io::error>> send(const std::string& data) noexcept override {
+        async::task<expected<void, io::error>> send(span<const byte> data) noexcept override {
             std::lock_guard g(lock);
-            out += data;
+            out.append(reinterpret_cast<const char*>(data.data()), data.size());
             co_return expected<void, io::error>();
         }
 
@@ -153,8 +186,11 @@ namespace {
         cfg->on_error = [](const string&) {};
         cfg->maximum_packet_size = 4096;
         cfg->max_session_expiry = 0;   // no session outlives its connection: nothing left waiting
+        const bool closed = flags & 2;
+        cfg->allow_anonymous = !closed;
         impl->running.add();
-        md::broker_serve(impl, cfg, tracked_ptr<md::MqttLink>(link)).wait();
+        impl->active.fetch_add(1);   // as the accept's broker_admit counts it; no address share here (an empty peer)
+        md::broker_serve(impl, cfg, tracked_ptr<md::MqttLink>(link), net::ip_address()).wait();
         if (flags & 1) {
             return;   // a CONNECT of the input's: its version unknown here
         }
@@ -166,6 +202,7 @@ namespace {
         }
         std::string_view out = written;
         uint8_t as = level;
+        size_t packets = 0;
         while (!out.empty()) {
             size_t header = 0, total = 0;
             check(md::mqtt_frame(out, header, total) == 1 && total <= out.size());
@@ -173,6 +210,14 @@ namespace {
             uint8_t reason = 0;
             check(md::mqtt_decode(uint8_t(out[0]), out.substr(header, total - header), as, p, reason));
             out.remove_prefix(total);
+            ++packets;
+            if (closed) {
+                // a closed broker: the CONNECT refused, nothing of a session
+                check(p.type == md::packet::connack && p.reason == (level >= 5 ? 0x87 : 5));
+            }
+        }
+        if (closed) {
+            check(packets == 1);
         }
     }
 }

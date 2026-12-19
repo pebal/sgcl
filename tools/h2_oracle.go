@@ -18,7 +18,11 @@
 // with "Connection: close").
 //
 // Its endpoints (every one takes ?delay=<ms>, a sleep before the answer, to
-// hold streams open side by side):
+// hold streams open side by side, and ?hold=<n>: the answer held until n
+// requests are in the server at once, so that streams side by side are a
+// fact and not a matter of time; the first hold that waits 30 s lets every
+// hold of the server go, so that a client that never opens n streams ends
+// with its inflight_max short instead of waiting for good):
 //
 //	/echo     the request's body back, the status from ?status=; headers
 //	          x-proto, x-alpn, x-method, x-body-bytes and x-req-<name> for
@@ -117,6 +121,38 @@ type connState struct {
 
 type counters struct {
 	conns, open, requests, inflight, inflightMax atomic.Int64
+
+	holdLock sync.Mutex
+	holdCond *sync.Cond
+	released bool
+}
+
+// hold waits until n requests are in at once, or until 30 s have passed
+// since a hold began waiting (then every hold is let go, for good)
+func (c *counters) hold(n int64) {
+	c.holdLock.Lock()
+	defer c.holdLock.Unlock()
+	if c.holdCond == nil {
+		c.holdCond = sync.NewCond(&c.holdLock)
+	}
+	if c.inflight.Load() >= n {
+		c.released = true
+	}
+	c.holdCond.Broadcast()
+	if c.released {
+		return
+	}
+	timer := time.AfterFunc(30*time.Second, func() {
+		c.holdLock.Lock()
+		c.released = true
+		c.holdCond.Broadcast()
+		c.holdLock.Unlock()
+	})
+	defer timer.Stop()
+	for !c.released && c.inflight.Load() < n {
+		c.holdCond.Wait()
+	}
+	c.released = true
 }
 
 func (c *counters) enter() {
@@ -200,6 +236,9 @@ func serve(addr, cert, key, protos string, maxStreams, goawayAfter int, stdin bo
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		st.enter()
 		defer st.inflight.Add(-1)
+		if n, _ := strconv.Atoi(r.URL.Query().Get("hold")); n > 0 {
+			st.hold(int64(n))
+		}
 		if d := millis(r, "delay"); d > 0 {
 			time.Sleep(d)
 		}
@@ -405,7 +444,20 @@ func client(addr, ca, name, protos, alpn, method, path, trailer string, n, body 
 	}
 }
 
+// exitWithParent ends this helper when the test program that started it is
+// gone (killed by an alarm, crashed), which no destructor of the test sees:
+// its parent is the time cap's wrapper the test execs, which ends with the
+// test (tests/net/helper_process.h)
+func exitWithParent() {
+	p := os.Getppid()
+	for os.Getppid() == p {
+		time.Sleep(200 * time.Millisecond)
+	}
+	os.Exit(0)
+}
+
 func main() {
+	go exitWithParent()
 	addr := flag.String("addr", "127.0.0.1:0", "server: the address to listen on")
 	cert := flag.String("cert", "", "server: certificate chain (PEM); TLS when given")
 	key := flag.String("key", "", "server: private key (PEM)")

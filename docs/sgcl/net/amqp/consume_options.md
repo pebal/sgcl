@@ -3,7 +3,7 @@
 # sgcl::net::amqp::consume_options
 
 ```cpp
-#include "sgcl/net/amqp/types.h"   // or "sgcl/net/amqp.h"
+#include <sgcl/net/amqp/types.h>   // or <sgcl/net/amqp.h>
 
 namespace sgcl::net::amqp {
     struct consume_options {
@@ -15,7 +15,7 @@ namespace sgcl::net::amqp {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::amqp::consume_options` is what [consume](channel/consume.md) takes.
 
@@ -31,8 +31,8 @@ namespace sgcl::net::amqp {
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/amqp.h"
+#include <sgcl/io.h>
+#include <sgcl/net/amqp.h>
 
 using namespace sgcl;
 

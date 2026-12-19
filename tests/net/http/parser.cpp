@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
 // http: the parser, pure, by vectors. One test for each rule of the
-// parser's list (sgcl/net/http/detail/parser.h, RFC 9112 and RFC 9110),
+// parser's list (src/net/http/detail/parser.h, RFC 9112 and RFC 9110),
 // named by its section, the expected statuses written from the RFCs; the
 // known request smuggling payloads (CL.TE, TE.CL, TE.TE in the spellings
 // that have fooled servers, LF in chunked framing, two lengths,
@@ -12,8 +12,8 @@
 // and 7; the response side; and a deterministic mutator over valid
 // requests, whose seeds are in the case names, run under ASan in the
 // sanitizer build.
-#include "tests/types.h"
-#include "sgcl/net/http/detail/parser.h"
+#include <tests/types.h>
+#include <src/net/http/detail/parser.h>
 
 #include <random>
 #include <string>
@@ -495,12 +495,170 @@ TEST(HttpParser_Tests, MutatorSeed20260925) {
             EXPECT_EQ(HeadersAccess::count(c.fields, "host"), 1u);
         }
         for (auto& f : HeadersAccess::fields(c.fields)) {
-            for (char ch : f.second.view()) {
+            for (char ch : f.second.as_string_view()) {
                 EXPECT_TRUE(field_value_char(uint8_t(ch)));
             }
-            EXPECT_TRUE(is_token(f.first.view()));
+            EXPECT_TRUE(is_token(f.first.as_string_view()));
         }
     }
     EXPECT_GT(accepted, 100u);
     EXPECT_GT(refused, 1000u);
+}
+
+// The head scans sixteen and sixty-four bytes at a time (find_head_end,
+// parse_fields' one pass, the target's check) against the rules read a
+// byte at a time, written here from RFC 9112 §2.2 and §5 and RFC 9110 §5.5
+// as the parser's list states them: random heads over the bytes that
+// matter (CR, LF, ':', SP, HTAB, DEL, NUL, obs-text, a non-tchar) and runs
+// of plain bytes that put each of them on every place of a block, from
+// unaligned starts; strict and not
+namespace {
+    size_t head_end_by_bytes(const char* p, size_t n, size_t from) {
+        for (size_t i = from; i < n; ++i) {
+            if (p[i] == '\n' && i + 1 < n && p[i + 1] == '\n') {
+                return i + 2;
+            }
+            if (p[i] == '\n' && i + 2 < n && p[i + 1] == '\r' && p[i + 2] == '\n') {
+                return i + 3;
+            }
+        }
+        return 0;
+    }
+
+    struct FieldsByBytes {
+        int status = 400;
+        size_t end = 0;
+        std::vector<std::pair<std::string, std::string>> fields;
+    };
+
+    FieldsByBytes fields_by_bytes(std::string_view v, size_t at, bool strict) {
+        FieldsByBytes r;
+        for (;;) {
+            size_t nl = v.find('\n', at);
+            if (nl == std::string_view::npos) {
+                return r;
+            }
+            size_t e = nl;
+            if (e > at && v[e - 1] == '\r') {
+                --e;                                     // CRLF
+            } else if (strict) {
+                return r;                                // a bare LF where CRLF is required
+            }
+            if (v.substr(at, e - at).find('\r') != std::string_view::npos) {
+                return r;                                // a bare CR
+            }
+            if (e == at) {
+                r.status = 0;
+                r.end = nl + 1;
+                return r;
+            }
+            size_t colon = v.find(':', at);
+            if (colon == std::string_view::npos || colon >= e || !is_token(v.substr(at, colon - at))) {
+                return r;
+            }
+            size_t vb = colon + 1, ve = e;
+            while (vb < ve && (v[vb] == ' ' || v[vb] == '\t')) {
+                ++vb;
+            }
+            while (ve > vb && (v[ve - 1] == ' ' || v[ve - 1] == '\t')) {
+                --ve;
+            }
+            for (size_t i = colon + 1; i < e; ++i) {
+                const uint8_t c = uint8_t(v[i]);
+                if (!(c == '\t' || (c >= 0x20 && c != 0x7F))) {
+                    return r;
+                }
+            }
+            r.fields.emplace_back(std::string(v.substr(at, colon - at)), std::string(v.substr(vb, ve - vb)));
+            at = nl + 1;
+        }
+    }
+
+    void expect_fields_agree(const std::string& text, size_t at, bool strict, const std::string& label) {
+        auto expected = fields_by_bytes(text, at, strict);
+        string s(text);
+        headers h;
+        size_t end = 0;
+        int status = parse_fields(s, at, h, strict, end);
+        ASSERT_EQ(status, expected.status) << label;
+        if (status == 0) {
+            EXPECT_EQ(end, expected.end) << label;
+            auto& got = HeadersAccess::fields(h);
+            ASSERT_EQ(got.size(), expected.fields.size()) << label;
+            for (size_t k = 0; k < got.size(); ++k) {
+                EXPECT_EQ(got[k].first.as_string_view(), expected.fields[k].first) << label << " field " << k;
+                EXPECT_EQ(got[k].second.as_string_view(), expected.fields[k].second) << label << " field " << k;
+            }
+        }
+    }
+}
+
+TEST(HttpParser_Tests, HeadScansAgreeWithTheByteRules) {
+    std::mt19937 rng(20261014);
+    // find_head_end: every length to 100 over LF, CR and a plain byte, every start
+    const char three[] = {'\n', '\r', 'a'};
+    for (int round = 0; round < 3000; ++round) {
+        std::string t(size_t(rng() % 100), 'a');
+        for (char& c : t) {
+            c = rng() % 4 ? 'a' : three[rng() % 3];
+        }
+        const size_t from = t.empty() ? 0 : rng() % t.size();
+        ASSERT_EQ(find_head_end(t.data(), t.size(), from), head_end_by_bytes(t.data(), t.size(), from)) << t.size() << " " << from;
+    }
+    // the end on each place of the blocks: a run of plain bytes, then the
+    // end in both spellings, behind and past the last whole block
+    for (size_t run = 0; run < 80; ++run) {
+        for (const char* ending : {"\n\n", "\n\r\n", "\r\n\r\n"}) {
+            std::string t = std::string(run, 'x') + ending + "tail";
+            EXPECT_EQ(find_head_end(t.data(), t.size()), head_end_by_bytes(t.data(), t.size(), 0)) << run;
+            EXPECT_EQ(find_head_end(t.data(), t.size() - 4), head_end_by_bytes(t.data(), t.size() - 4, 0)) << run;
+            EXPECT_EQ(find_head_end(t.data(), t.size() - 5), 0u) << run;   // the end cut
+        }
+    }
+    // parse_fields: random field lines over the bytes the rules name
+    const std::vector<std::string> pieces = {"Name", "x-y", ":", ": ", " ", "\t", "\r\n", "\n", "\r", "\x7f",
+                                             std::string(1, '\0'), "\x80\xff", "\"", "v", "abcdefghijklmnopq", "\x01"};
+    for (int round = 0; round < 20000; ++round) {
+        std::string t;
+        const size_t lead = rng() % 20;   // the start of the fields at an unaligned place
+        t.append(lead, '#');
+        const size_t count = rng() % 12;
+        for (size_t k = 0; k < count; ++k) {
+            if (rng() % 3) {
+                // a likely valid line, a plain run of any length in its value
+                t += "F" + std::to_string(k) + ":" + std::string(rng() % 70, 'v');
+                t += pieces[rng() % pieces.size()];
+                t += rng() % 5 ? "\r\n" : "\n";
+            } else {
+                for (size_t j = rng() % 6; j > 0; --j) {
+                    t += pieces[rng() % pieces.size()];
+                }
+            }
+        }
+        t += rng() % 4 ? "\r\n" : (rng() % 2 ? "\n" : "");
+        if (rng() % 8 == 0) {
+            t += "more: after\r\n";
+        }
+        expect_fields_agree(t, lead, false, "round " + std::to_string(round));
+        expect_fields_agree(t, lead, true, "strict round " + std::to_string(round));
+    }
+    // each byte that ends a value or refuses it, on every place of a long value
+    for (size_t place = 0; place < 140; ++place) {
+        for (char bad : {'\r', '\n', '\x7f', '\0', '\x1f', ':', '\t', '\x80'}) {
+            std::string value(140, 'v');
+            value[place] = bad;
+            const std::string t = "Host: x\r\nLong: " + value + "\r\nZ: z\r\n\r\n";
+            expect_fields_agree(t, 0, false, "place " + std::to_string(place) + " byte " + std::to_string(uint8_t(bad)));
+            expect_fields_agree(t, 0, true, "strict place " + std::to_string(place));
+        }
+    }
+    // the target: a byte it may not hold on every place of a long target
+    for (size_t place = 0; place < 70; ++place) {
+        for (char bad : {'\x01', '\x7f', '\x80', '\xff', '\t'}) {
+            std::string target = "/" + std::string(70, 't');
+            target[1 + place] = bad;
+            EXPECT_EQ(status_of("GET " + target + " HTTP/1.1\r\nHost: x\r\n\r\n"), 400) << place;
+        }
+        EXPECT_EQ(status_of("GET /" + std::string(place, 't') + " HTTP/1.1\r\nHost: x\r\n\r\n"), 0) << place;
+    }
 }

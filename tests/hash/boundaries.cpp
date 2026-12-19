@@ -8,7 +8,11 @@
 // the same hasher; a stream that is empty, fails at once or throws half-way;
 // combine and resume over zero lengths and at the limits of their values;
 // seeds and keys at their limits; a slice of more than 4 GiB in one call.
-#include "common.h"
+#include <tests/hash/common.h>
+#include <tests/common/temp_dir.h>
+#include <sgcl/io/file.h>
+#include <sgcl/io/fs.h>
+#include <sgcl/io/path.h>
 
 using namespace sgcl::async;
 
@@ -38,9 +42,12 @@ namespace {
     // then throws, from read and from async_read alike
     class throwing final : public io::mixin::reader<throwing> {
     public:
+        using families = sgcl::families<sgcl::io::family::reader>;
+
+    public:
         explicit throwing(size_t n) : _left(n) {}
 
-        expected<size_t, io::error> read(sgcl::slice<byte> out) {
+        expected<size_t, io::error> read(sgcl::span<byte> out) {
             if (_left == 0) {
                 throw std::runtime_error("the stream broke");
             }
@@ -61,7 +68,10 @@ namespace {
     // A reader that fails at its first read
     class broken final : public io::mixin::reader<broken> {
     public:
-        expected<size_t, io::error> read(sgcl::slice<byte>) {
+        using families = sgcl::families<sgcl::io::family::reader>;
+
+    public:
+        expected<size_t, io::error> read(sgcl::span<byte>) {
             return sgcl::unexpected(io::error(std::make_error_code(std::errc::io_error), "read", "broken"));
         }
 
@@ -78,7 +88,7 @@ TYPED_TEST(Hash_Boundaries, EveryEmptyFormIsNothing) {
     using H = TypeParam;
     const auto none = text(fresh<H>().value());
     sgcl::slice<const byte> null_bytes;
-    sgcl::slice<const char> null_text;
+    sgcl::string_slice null_text;
     sgcl::slice<char> null_chars;
     sgcl::string empty_string;
     std::string_view null_view;
@@ -175,12 +185,12 @@ TYPED_TEST(Hash_Boundaries, CopyFromAnEmptyOrABrokenStream) {
     EXPECT_EQ(*n, 0u);
     EXPECT_EQ(text(h.value()), none);
     sgcl::tracked_ptr r = sgcl::make_tracked<broken>();
-    auto e = h.copy_from(*r);
+    auto e = h.copy_from(r);
     ASSERT_FALSE(e);
     EXPECT_EQ(e.error().code(), std::make_error_code(std::errc::io_error));
     EXPECT_EQ(text(h.value()), none);
     h.update("abc");
-    auto again = h.copy_from(*r);
+    auto again = h.copy_from(r);
     EXPECT_FALSE(again);
     EXPECT_EQ(text(h.value()), text(one<H>("abc")));
 }
@@ -194,18 +204,18 @@ TYPED_TEST(Hash_Boundaries, CopyFromAStreamThatThrowsHalfWay) {
     const auto read_before = of<H>(xs);
     sgcl::tracked_ptr r = sgcl::make_tracked<throwing>(2500);
     H h = fresh<H>();
-    EXPECT_THROW((void)h.copy_from(*r), std::runtime_error);
+    EXPECT_THROW((void)h.copy_from(r), std::runtime_error);
     EXPECT_EQ(text(h.value()), read_before);
     sgcl::tracked_ptr at_once = sgcl::make_tracked<throwing>(0);
     H g = fresh<H>();
-    EXPECT_THROW((void)g.copy_from(*at_once), std::runtime_error);
+    EXPECT_THROW((void)g.copy_from(at_once), std::runtime_error);
     EXPECT_EQ(text(g.value()), text(fresh<H>().value()));
 
     auto t = sgcl::async::spawn([]() -> sgcl::async::task<std::string> {
         sgcl::tracked_ptr s = sgcl::make_tracked<throwing>(2500);
         H a = fresh<H>();
         try {
-            (void)co_await a.async_copy_from(*s);
+            (void)co_await a.async_copy_from(s);
         } catch (const std::runtime_error&) {
             co_return text(a.value());
         }
@@ -399,7 +409,7 @@ TEST(Hash_SeededBoundaries, UpdateValueAtItsSizes) {
 // of_file and async_of_file of an empty file are the hash of nothing; of a
 // directory, the error of its read
 TEST(Hash_OfFileBoundaries, AnEmptyFileAndADirectory) {
-    auto dir = io::make_temp_dir({}, "hash-test-*");
+    auto dir = io::make_temp_dir(sgcl_test::temp_root_str(), "hash-test-*");
     ASSERT_TRUE(dir);
     sgcl::string path = io::path::join(*dir, "empty.bin");
     ASSERT_TRUE(io::write_file(path, sgcl::slice<const byte>()));

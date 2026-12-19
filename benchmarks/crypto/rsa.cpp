@@ -21,8 +21,8 @@
 // private_key::generate otherwise). bench_rsa links libcrypto only when
 // benchmarks/CMakeLists.txt finds OpenSSL. About two seconds a run after a
 // quarter of a second thrown away.
-#include "benchmarks/common.h"
-#include "sgcl/crypto/crypto.h"
+#include <benchmarks/common.h>
+#include <sgcl/crypto/crypto.h>
 
 #if defined(SGCL_BENCH_OPENSSL)
 #include <openssl/evp.h>
@@ -55,8 +55,8 @@ namespace {
         return {calls, wall};
     }
 
-    sgcl::slice<const sgcl::byte> as_slice(const unsigned char* p, size_t n) {
-        return sgcl::slice<const sgcl::byte>(reinterpret_cast<const sgcl::byte*>(p), n);
+    sgcl::span<const sgcl::byte> as_span(const unsigned char* p, size_t n) {
+        return sgcl::span<const sgcl::byte>(reinterpret_cast<const sgcl::byte*>(p), n);
     }
 
     const unsigned char digest[32] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
@@ -66,7 +66,7 @@ namespace {
 
     int sgcl_case(sgcl::crypto::rsa::private_key& key, const std::string& op, auto measure) {
         auto pub = key.public_key();
-        auto d = as_slice(digest, 32);
+        auto d = as_span(digest, 32);
         if (op == "sign") {
             measure([&] { return uint64_t(key.sign_digest(hash_id::sha256, d)[0]); });
         } else if (op == "pss") {
@@ -177,7 +177,7 @@ int main(int argc, char** argv) {
     unsigned char* der = nullptr;
     PKCS8_PRIV_KEY_INFO* info = EVP_PKEY2PKCS8(ossl);
     int len = i2d_PKCS8_PRIV_KEY_INFO(info, &der);
-    auto parsed = sgcl::crypto::rsa::private_key::from_pkcs8_der(as_slice(der, size_t(len)));
+    auto parsed = sgcl::crypto::rsa::private_key::from_pkcs8_der(as_span(der, size_t(len)));
     OPENSSL_free(der);
     PKCS8_PRIV_KEY_INFO_free(info);
     if (!parsed) {

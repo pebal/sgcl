@@ -3,9 +3,8 @@
 # sgcl::codec::bmp::decode
 
 ```cpp
-static expected<image, error> decode(const slice<const byte>& data,                          // (1)
-                                     const decode_options& o = {}) noexcept;
-static expected<image, error> decode(const io::reader& in, const decode_options& o = {});    // (2)
+static expected<image, error> decode(span<const byte> data, const decode_options& o = {}) noexcept;    // (1)
+static expected<image, error> decode(const io::reader& in, const decode_options& o = {});              // (2)
 ```
 
 Decodes a BMP file: the file header, the DIB header of any of its sizes (12, 40, 52, 56, 64, 108 or 124 bytes), the
@@ -24,7 +23,8 @@ header at 32 bits, RLE) and `rgb8` otherwise; with `o.want` each row is converte
   later); 16 bits without masks are 5-5-5, 32 bits without them 8-8-8 with the high byte alpha only under a V4 or
   V5 header. A channel of fewer than 8 bits is widened by repeating its bits.
 - **RLE.** RLE8 at 8 bits and RLE4 at 4: runs, literal runs, end of line, end of bitmap and delta, a pixel the
-  stream skips left transparent black; a stream that ends before its end of bitmap leaves the rest so too.
+  stream skips left transparent black; codes end at an end of bitmap, an end of line after the last row or a delta
+  past it; codes cut before that fail with `errc::unexpected_end` and make no image.
 
 ## Parameters
 
@@ -40,8 +40,9 @@ The image, or the error: `errc::invalid_argument` for a `want` outside the list,
 format does not allow (a signature other than `BM`, planes other than 1, a side of zero, a depth outside 1, 2, 4, 8,
 16, 24 and 32, a compression its depth does not take, top-down RLE, the pixels' offset inside the headers),
 `errc::unsupported` for a DIB header of another size or JPEG and PNG inside, `errc::unexpected_end` for data that
-ends before the last pixel, `errc::too_large` for an image of more pixels than `o.limits.max_pixels`, and (2)
-`errc::io` when the stream fails.
+ends before the last pixel, `errc::too_large` for an image of more pixels than `o.limits.max_pixels` or RLE codes
+that write fewer than 1/64 of its pixels or take more than 4 bytes a pixel and 2 a row, and (2) `errc::io` when
+the stream fails.
 
 ## Complexity
 
@@ -55,14 +56,26 @@ Linear in the size of the file and in the pixels of the image.
 ## Notes
 
 The memory is the image and a row; a bottom-up file is read in the order of its rows, each put in its place,
-with no second pass. (2) adds one block of the stream, not the file; a stream is read forward only, the bytes
-between the headers and the pixels skipped.
+with no second pass. The image of rows stored as they are is made only once the data left holds them all: a header
+that claims more than the file holds costs nothing. (2) adds one block of the stream, not the file, and before the
+image reads ahead a sixteenth of the bytes the rows take, the buffer kept for the decode: a stream that ends after
+that and before its last row fails as it is read, the image made. A stream is read forward only, the bytes between
+the headers and the pixels skipped.
+(2) asks a stream with only `async_read` at most 32 KB a read, since each read of it takes a managed block of the
+request's size ([bounce](../../io/reader/read.md#how-it-works)): a block of 32 KB at most for each piece the stream
+gives, about 8 bytes of block a byte of a stream that gives 4 KB a read, so the blocks grow with the file and not with
+the file times what is read ahead.
+
+An RLE image is made only once its codes are read whole and their runs and literal runs write at least 1/64 of
+its pixels (a pixel a delta, an end of line or an end of bitmap skips counts none), so a header that claims a large
+image over a few codes costs nothing; (1) reads the codes in place, (2) holds them, at most 4 bytes a pixel and 2
+a row of the image.
 
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

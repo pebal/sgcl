@@ -3,19 +3,25 @@
 # sgcl::net::query_params
 
 ```cpp
-#include "sgcl/net/url.h"   // or "sgcl/net.h"
+#include <sgcl/net/url.h>   // or <sgcl/net.h>
 
 namespace sgcl::net {
-    class query_params;
+    class query_params
+    : public mixin::field_map<query_params> {
+    public:
+        using families = sgcl::families<net::family::field_map>;
+    };
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::query_params` is `application/x-www-form-urlencoded` as the WHATWG URL Standard (§5) reads and writes it:
 a list of name and value pairs in their order, a name as often as it comes, as the query of a URL and the body of an
 HTML form carry them. It is Go's `url.Values` and JavaScript's `URLSearchParams`, with the order of the latter: Go's
-is a map, and its `Encode` sorts.
+is a map, and its `Encode` sorts. Where Go departs from the standard, it reads and writes as the standard does: Go's
+reader refuses a `;` and a `%` that is not an escape and keeps bytes that are not UTF-8, and its writer escapes `*`
+and leaves `~` ([parse](parse.md), [to_string](to_string.md)).
 
 It is a list, not a map: a name may come many times, the order is kept, and a lookup by name walks the list, as in the
 standard. A query is a handful of pairs, and there is no hash for the sender to steer. The pairs are kept unescaped;
@@ -68,7 +74,6 @@ standard. A query is a handful of pairs, and there is no hash for the sender to 
 | Function | Description |
 |---|---|
 | [size](size.md) | the number of pairs |
-| [empty](empty.md) | checks whether there are no pairs |
 
 #### Iterators
 
@@ -90,6 +95,14 @@ standard. A query is a handful of pairs, and there is no hash for the sender to 
 |---|---|
 | [operator==](operator_cmp.md) | compares two lists pair by pair |
 
+#### From net::mixin::field_map
+
+[mixin::field_map](../mixin/field_map/README.md), over [size](size.md).
+
+| Function | Description |
+|---|---|
+| [empty](../mixin/field_map/empty.md) | checks whether there is no field |
+
 ## Complexity
 
 [get](get.md), [get_all](get_all.md), [contains](contains.md),
@@ -101,8 +114,8 @@ length of the pair; [parse](parse.md), [first](first.md) and
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -130,6 +143,7 @@ https://example.com/search?q=hund&page=2
 
 ## See also
 
+- [family::field_map](../family/field_map.md): the family it declares
 - [url::query_params](../url/query_params.md): the pairs of a URL's query; [url::with_query](../url/with_query.md): a URL
   with pairs as its query
 - [http::request](../http/request/README.md): a request's query and a form's body

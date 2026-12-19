@@ -3,7 +3,7 @@
 # sgcl::txt::markdown_options
 
 ```cpp
-#include "sgcl/txt/markdown.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/markdown.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     struct markdown_options {
@@ -29,8 +29,8 @@ it is CommonMark alone.
 |---|---|
 | `tables` | GitHub's tables: a header row, a delimiter row of `-` and `:`, rows of cells between pipes; `true` by default |
 | `strikethrough` | `~text~` and `~~text~~` as `<del>`; `true` by default |
-| `autolinks` | links without `<` and `>`: `www.` and `http://`, `https://`, `ftp://` addresses, e-mail addresses; `true` by default |
-| `task_lists` | `[ ]` and `[x]` at the start of an item as a checkbox; `true` by default |
+| `autolinks` | links without `<` and `>`: `www.` and `http://`, `https://`, `ftp://` addresses, e-mail addresses, `mailto:` and `xmpp:` before an address ([markdown_to_html](markdown_to_html.md) says where each starts and ends); `true` by default |
+| `task_lists` | `[ ]`, `[x]` or `[X]` at the start of an item, white space after it, as a checkbox; `true` by default |
 | `raw_html` | the text's HTML written as it is; `false` by default, which writes `<!-- raw HTML omitted -->` in its place |
 | `tag_filter` | with `raw_html`, GitHub's tag filter: the `<` of `title`, `textarea`, `style`, `xmp`, `iframe`, `noembed`, `noframes`, `script` and `plaintext` written as `&lt;`; `true` by default |
 | `hard_breaks` | every line break a `<br />`; `false` by default |
@@ -39,8 +39,8 @@ it is CommonMark alone.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

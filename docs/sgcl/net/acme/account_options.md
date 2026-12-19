@@ -3,7 +3,7 @@
 # sgcl::net::acme::account_options
 
 ```cpp
-#include "sgcl/net/acme/types.h"   // or "sgcl/net/acme.h"
+#include <sgcl/net/acme/types.h>   // or <sgcl/net/acme.h>
 
 namespace sgcl::net::acme {
     struct account_options {
@@ -15,7 +15,7 @@ namespace sgcl::net::acme {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 What a new account is made with (RFC 8555 §7.3), what [register_account](client/register_account.md) sends: Go's
 `acme.Account` given to `Register`, its `prompt` a field here. A designated initializer names what differs:
@@ -33,8 +33,8 @@ What a new account is made with (RFC 8555 §7.3), what [register_account](client
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/acme.h"
+#include <sgcl/io.h>
+#include <sgcl/net/acme.h>
 
 using namespace sgcl;
 

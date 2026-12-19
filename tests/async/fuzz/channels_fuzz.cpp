@@ -22,9 +22,9 @@
 //
 // Built with libFuzzer (tests/fuzz/run.sh tests/async/fuzz/channels_fuzz.cpp)
 // or replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/async/channel.h"
-#include "sgcl/async/select.h"
-#include "sgcl/async/wait_group.h"
+#include <sgcl/async/channel.h>
+#include <sgcl/async/select.h>
+#include <sgcl/async/wait_group.h>
 
 #include <cstdint>
 #include <deque>

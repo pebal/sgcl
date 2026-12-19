@@ -5,20 +5,29 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/string.h"
+#include <sgcl/core/detail/api.h>   // SGCL_TYPE_VISIBLE
 
-namespace sgcl::concurrent {
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/family.h>
+#include <sgcl/core/string.h>
+
+#include <cstddef>
+
+namespace sgcl::inline v1::concurrent {
     // Why bytes are not a sketch (bloom_filter, hyperloglog,
     // count_min_sketch from_bytes): a sentence and the byte of the input
     // the reading stopped on. One type of error for the whole module, the
     // shape of time::error.
-    class error {
+    class SGCL_TYPE_VISIBLE error {
     public:
+        using families = sgcl::families<sgcl::family::error>;
         SGCL_INLINE_HOT explicit error(const string& message, size_t offset = 0) noexcept
         : _message(message)
         , _offset(offset) {
         }
 
+        // lint-rules-grep: ok the library composes _message from literals alone (src/concurrent/bloom_filter.cpp,
+        // count_min_sketch.cpp, hyperloglog.cpp, sgcl/concurrent/detail/sketch.h): no byte of the input reaches it
         SGCL_INLINE_HOT string message() const noexcept {
             return _message;
         }

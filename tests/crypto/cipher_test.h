@@ -10,8 +10,8 @@
 // into the tests only.
 #pragma once
 
-#include "tests/types.h"
-#include "sgcl/crypto/crypto.h"
+#include <tests/types.h>
+#include <sgcl/crypto/crypto.h>
 
 // OpenSSL, the oracle, where the build has it (SGCL_TEST_OPENSSL); a build
 // for a processor it has no library for (x86-64 under Rosetta) runs the
@@ -61,7 +61,7 @@ namespace cipher_test {
     }
 
     inline std::string to_hex(const sgcl::crypto::secret_bytes& s) {
-        return to_hex(s.as_slice().data(), s.size());
+        return to_hex(s.as_span().data(), s.size());
     }
 
     template<size_t N>

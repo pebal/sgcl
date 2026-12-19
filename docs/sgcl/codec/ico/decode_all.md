@@ -3,7 +3,7 @@
 # sgcl::codec::ico::decode_all
 
 ```cpp
-static expected<vector<image>, error> decode_all(const slice<const byte>& data,                          // (1)
+static expected<vector<image>, error> decode_all(span<const byte> data,                                  // (1)
                                                  const decode_options& o = {}) noexcept;
 static expected<vector<image>, error> decode_all(const io::reader& in, const decode_options& o = {});    // (2)
 ```
@@ -20,7 +20,7 @@ one it chooses.
 |---|---|
 | `data` | the bytes of the file |
 | `in` | the stream the file is read from |
-| `o` | the pixel format wanted, the limits and whether to keep the metadata; the default is the file's own format, 100 million pixels and the metadata kept |
+| `o` | the pixel format wanted, the limits and whether to keep the metadata; the default is the file's own format, 100 million pixels an entry and a billion together, and the metadata kept |
 
 ## Return value
 
@@ -29,7 +29,8 @@ The images, or the error of the first entry that does not decode, or of the dire
 
 ## Complexity
 
-Linear in the size of the file and in the pixels of the images.
+Linear in the size of the file and in the pixels of the images decoded; O(n log n) in the n entries of the
+directory.
 
 ## Exceptions
 
@@ -38,14 +39,22 @@ Linear in the size of the file and in the pixels of the images.
 
 ## Notes
 
-`o.limits.max_pixels` holds for each entry, not for all of them together.
+`o.limits.max_pixels` holds for each entry, and `o.limits.max_total_pixels`, never less than it, for all of them
+together: the entry that would pass the total, by the size its own header claims, is `errc::too_large` at its data,
+before anything is allocated for it.
+
+Entries whose directory gives the same data (the same offset and size) are decoded once: their images are copies of
+one image, sharing its pixels (a change through one shows in the others; [clone](../image/clone.md) makes pixels of
+its own), and only the first counts against `o.limits.max_total_pixels`. A file of many entries pointing at one
+bitmap costs that bitmap once, not once an entry. The directory is sorted to find them: a few bytes an entry, and
+O(n log n) for n entries.
 
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -44,8 +44,8 @@ A copy and a move of the map carry the maximum load factor over; [operator=](ope
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -3,7 +3,7 @@
 # sgcl::get (sgcl::variant)
 
 ```cpp
-#include "sgcl/core/variant.h"   // or "sgcl/core.h"
+#include <sgcl/core/variant.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     template<size_t I, class... Ts>
@@ -54,8 +54,8 @@ The reference is valid while the variant holds that alternative: an assignment o
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

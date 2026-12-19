@@ -3,9 +3,9 @@
 # sgcl::txt::lcs_length
 
 ```cpp
-#include "sgcl/txt/distance.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/distance.h>   // or <sgcl/txt.h>
 
-size_t lcs_length(const string& a, const string& b, const distance_options& o = {});
+size_t lcs_length(string_view a, string_view b, const distance_options& o = {});
 ```
 
 Returns the length of the longest common subsequence of the texts: the most units both have in the same order, not
@@ -27,7 +27,7 @@ The length, or `o.max + 1` when it is larger than `o.max`.
 ## Complexity
 
 O(⌈m/64⌉·n): the bit-parallel algorithm of Allison and Dix, as Hyyrö wrote it, a machine word for each 64 units of
-the shorter text.
+the shorter text, in the memory [levenshtein](levenshtein.md) takes.
 
 ## Exceptions
 
@@ -36,8 +36,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

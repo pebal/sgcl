@@ -2,6 +2,7 @@
 // SGCL: a C++20 application platform
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
+// Data: the Unicode Character Database 16.0.0, Copyright Unicode, Inc.; Unicode-3.0, see NOTICE
 //------------------------------------------------------------------------------
 #pragma once
 
@@ -12,35 +13,9 @@
 // ranges of Hebrew and Arabic are right to left before anything is put
 // in them.
 
-#include "tables.h"
+#include <sgcl/txt/detail/tables.h>
 
-namespace sgcl::txt::detail {
-    enum class bidi : uint8_t {
-        l,
-        r,
-        al,
-        en,
-        es,
-        et,
-        an,
-        cs,
-        nsm,
-        bn,
-        b,
-        s,
-        ws,
-        on,
-        lre,
-        lro,
-        rle,
-        rlo,
-        pdf,
-        lri,
-        rli,
-        fsi,
-        pdi,
-    };
-
+namespace sgcl::inline v1::txt::detail {
     struct BracketPair {
         char32_t bracket;
         char32_t other;     // the one it pairs with

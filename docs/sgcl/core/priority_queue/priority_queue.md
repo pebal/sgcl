@@ -27,6 +27,8 @@ template<std::input_iterator InputIt>
 priority_queue(InputIt first, InputIt last, const Compare& compare, Container&& cont);         // (7)
 priority_queue(const priority_queue& other);                                                   // (8)
 priority_queue(priority_queue&& other);                                                        // (9)
+template<std::ranges::input_range R>
+priority_queue(from_range_t, R&& r, const Compare& compare = Compare());                       // (10)
 ```
 
 Constructs a priority queue from one of the sources below. (3)–(7) then make the container a heap under
@@ -42,6 +44,9 @@ Constructs a priority queue from one of the sources below. (3)–(7) then make t
 7. A priority queue over `cont` itself, moved in, with the elements of the range `[first, last)` appended.
 8. A copy of `other`: its container and its comparator copied.
 9. Takes the container of `other` over, by the container's move, and moves its comparator.
+10. The elements of the range `r`, the container made of it as C++23 makes it (`ranges::to<Container>`: the
+    library's containers by their `from_range` constructor), then the heap made of it once; the end of `r` may be a
+    sentinel of another type than its iterator. Takes part when the elements of `r` convert to `T`.
 
 (8) and (9) are the implicit ones: noexcept as the copy and the move of the container and the comparator are.
 
@@ -52,6 +57,7 @@ Constructs a priority queue from one of the sources below. (3)–(7) then make t
 | `compare` | the comparator that orders the heap |
 | `cont` | the container the priority queue is made of |
 | `first`, `last` | the range the elements are copied from |
+| `r` | the range the elements are made from |
 | `other` | the priority queue the container is copied or taken from |
 
 ## Complexity
@@ -62,6 +68,7 @@ Constructs a priority queue from one of the sources below. (3)–(7) then make t
 - (6–7) Linear in `cont.size()` and the distance between `first` and `last`.
 - (8) Linear in `other.size()`.
 - (9) Constant for `vector` and `deque`.
+- (10) Linear in the size of `r`: the heap is made once.
 
 ## Exceptions
 
@@ -78,8 +85,8 @@ When an element's constructor throws, the elements built before it are destroyed
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <functional>
 
 using namespace sgcl;
@@ -88,7 +95,7 @@ int main() {
     vector values = {5, 1, 4, 1, 3};
     priority_queue max_heap(values.begin(), values.end());  // deduced: priority_queue<int>
     priority_queue<int, vector<int>, std::greater<int>> min_heap(values.begin(), values.end());
-    priority_queue<int, deque<int>> on_deque(std::less<int>(), deque<int>{2, 9, 4});
+    priority_queue<int, deque<int>> on_deque(less<int>(), deque<int>{2, 9, 4});
     priority_queue by_greater(std::greater<int>(), vector{7, 3, 8});  // the comparator first
     println("{} {} {} {}", max_heap.top(), min_heap.top(), on_deque.top(), by_greater.top());
 

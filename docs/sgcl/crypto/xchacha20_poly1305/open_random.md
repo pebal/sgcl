@@ -4,9 +4,9 @@
 
 ```cpp
 [[nodiscard]] expected<vector<byte>, error>
-open_random(const slice<const byte>& sealed) const;                                  // (1)
+open_random(span<const byte> sealed) const;                          // (1)
 [[nodiscard]] expected<vector<byte>, error>
-open_random(const slice<const byte>& sealed, const slice<const byte>& aad) const;    // (2)
+open_random(span<const byte> sealed, span<const byte> aad) const;    // (2)
 ```
 
 Opens what [seal_random](seal_random.md) made: the nonce read from the first 24 bytes of `sealed`, the tag from the
@@ -45,15 +45,15 @@ the sealed data the rest.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     crypto::xchacha20_poly1305 aead(vector<byte>(32));
     string text = "attack at dawn";
-    auto sealed = aead.seal_random(text);
+    auto sealed = aead.seal_random(text.as_span());
     println("{}", string(aead.open_random(sealed)));
 
     sealed[0] ^= byte(1);  // the nonce changed on the way

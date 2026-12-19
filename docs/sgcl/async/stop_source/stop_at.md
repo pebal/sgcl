@@ -31,11 +31,17 @@ the timers of that heap.
 `std::system_error` when the timer thread cannot be started, or when the stop wakes a task and the scheduler's
 workers cannot be started.
 
+## Notes
+
+In a destructor the collector runs (a member of garbage, a local of an abandoned task), on a source that dies in the
+same sweep, `stop_at` arms nothing: nothing of its state is read ([the rules of core](../../core/README.md#the-rules),
+rule 5).
+
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;

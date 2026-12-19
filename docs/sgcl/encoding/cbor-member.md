@@ -3,7 +3,7 @@
 # sgcl::encoding::cbor::member
 
 ```cpp
-#include "sgcl/encoding/cbor.h"   // or "sgcl/encoding.h"
+#include <sgcl/encoding/cbor.h>   // or <sgcl/encoding.h>
 
 namespace sgcl::encoding {
     class cbor {
@@ -16,7 +16,7 @@ namespace sgcl::encoding {
 }
 ```
 
-**Requires [rooted](../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::encoding::cbor::member` is a member of a map: a key of any kind and its value, what [map](cbor/map.md) takes
 and [members](cbor/members.md) gives; it works with `[key, value]`.
@@ -31,8 +31,8 @@ and [members](cbor/members.md) gives; it works with `[key, value]`.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

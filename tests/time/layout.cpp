@@ -6,9 +6,9 @@
 // time's text: the formats known by name, written and read, against Go
 // (tools/time_oracle.go text); the '%' patterns against std::format of
 // <chrono>; txt::format of the module's values.
-#include "sgcl/time/time.h"
-#include "tests/time/text_cases.h"
-#include "tests/types.h"
+#include <sgcl/time/time.h>
+#include <tests/time/text_cases.h>
+#include <tests/types.h>
 
 #include <chrono>
 #include <format>
@@ -283,19 +283,19 @@ TEST(Pattern_Tests, InTxtFormat) {
     EXPECT_EQ(std::string(buffer, n), "Thu, 24 Sep 2026 10:41:15.122575000 GMT");
     // A pattern the value does not take is an error of the compiler: asked
     // here of the check the compiler runs
-    static_assert(txt::detail::fits<datetime>("{:%H:%M}"));
-    static_assert(txt::detail::fits<datetime>("{:>20%F %T %Z}"));
-    static_assert(!txt::detail::fits<datetime>("{:%Q}"));
-    static_assert(!txt::detail::fits<datetime>("{:%}"));
-    static_assert(!txt::detail::fits<datetime>("{:d}"));
-    static_assert(!txt::detail::fits<datetime>("{:+%H}"));
-    static_assert(!txt::detail::fits<datetime>("{:.3%H}"));
-    static_assert(txt::detail::fits<date>("{:%F}"));
-    static_assert(!txt::detail::fits<date>("{:%H}"));
-    static_assert(!txt::detail::fits<date>("{:%Z}"));
-    static_assert(txt::detail::fits<time::weekday>("{:%a}"));
-    static_assert(!txt::detail::fits<time::weekday>("{:%F}"));
-    static_assert(!txt::detail::fits<time::weekday>("{:d}"));
+    static_assert(txt::detail::pattern_fits<datetime>("{:%H:%M}"));
+    static_assert(txt::detail::pattern_fits<datetime>("{:>20%F %T %Z}"));
+    static_assert(!txt::detail::pattern_fits<datetime>("{:%Q}"));
+    static_assert(!txt::detail::pattern_fits<datetime>("{:%}"));
+    static_assert(!txt::detail::pattern_fits<datetime>("{:d}"));
+    static_assert(!txt::detail::pattern_fits<datetime>("{:+%H}"));
+    static_assert(!txt::detail::pattern_fits<datetime>("{:.3%H}"));
+    static_assert(txt::detail::pattern_fits<date>("{:%F}"));
+    static_assert(!txt::detail::pattern_fits<date>("{:%H}"));
+    static_assert(!txt::detail::pattern_fits<date>("{:%Z}"));
+    static_assert(txt::detail::pattern_fits<time::weekday>("{:%a}"));
+    static_assert(!txt::detail::pattern_fits<time::weekday>("{:%F}"));
+    static_assert(!txt::detail::pattern_fits<time::weekday>("{:d}"));
     // And by a pattern that arrives at run time, an empty answer
     EXPECT_FALSE(txt::format(txt::runtime("{:%Q}"), t));
     EXPECT_EQ(text(*txt::format(txt::runtime("{:%R}"), t)), "12:41");
@@ -332,7 +332,7 @@ TEST(Layout_Tests, TheDateOfHttp) {
     // The three forms of RFC 9110, one instant
     auto imf = datetime::parse("Sun, 06 Nov 1994 08:49:37 GMT", time::http);
     ASSERT_TRUE(imf);
-    EXPECT_EQ(imf->unix(), 784111777);
+    EXPECT_EQ(imf->unix_seconds(), 784111777);
     EXPECT_EQ(imf->zone(), zone::utc());
     EXPECT_EQ(datetime::parse("Sunday, 06-Nov-94 08:49:37 GMT", time::http), imf);
     EXPECT_EQ(datetime::parse("Sun Nov  6 08:49:37 1994", time::http), imf);
@@ -391,11 +391,11 @@ TEST(Layout_Tests, Rfc3339ByItsExamples) {
     EXPECT_EQ(a->zone(), zone::utc());
     auto b = datetime::parse("1996-12-19T16:39:57-08:00", time::rfc3339);
     ASSERT_TRUE(b);
-    EXPECT_EQ(b->unix(), 851042397);
+    EXPECT_EQ(b->unix_seconds(), 851042397);
     EXPECT_EQ(b->zone(), zone::fixed(-8h));
     EXPECT_EQ(text(b->to_string()), "1996-12-19T16:39:57-08:00");
-    EXPECT_EQ(value_of(datetime::parse("1990-12-31T23:59:60Z", time::rfc3339)).unix(), 662688000);
-    EXPECT_EQ(value_of(datetime::parse("1990-12-31T15:59:60-08:00", time::rfc3339)).unix(), 662688000);
+    EXPECT_EQ(value_of(datetime::parse("1990-12-31T23:59:60Z", time::rfc3339)).unix_seconds(), 662688000);
+    EXPECT_EQ(value_of(datetime::parse("1990-12-31T15:59:60-08:00", time::rfc3339)).unix_seconds(), 662688000);
     auto c = datetime::parse("1937-01-01T12:00:27.87+00:20", time::rfc3339);
     ASSERT_TRUE(c);
     EXPECT_EQ(c->unix_nano(), -1041337172130000000);
@@ -413,6 +413,19 @@ TEST(Layout_Tests, Rfc3339ByItsExamples) {
         ASSERT_FALSE(r) << bad;
         EXPECT_LE(r.error().offset(), std::strlen(bad)) << bad;
     }
+}
+
+// An offset with seconds is written to the minute, as Go writes it, and
+// the text reads back that many seconds away (audit time 12: kept, and
+// said on to_string's page and the layout's); the instant in UTC reads
+// back exactly
+TEST(Layout_Tests, AnOffsetWithSecondsToTheMinute) {
+    auto z = zone::fixed(5h + 30min + 15s);
+    datetime t = date(2026, 1, 1).at(12, 0, z);
+    EXPECT_EQ(text(t.to_string()), "2026-01-01T12:00:00+05:30");
+    EXPECT_EQ(text(t.format(time::rfc3339)), "2026-01-01T12:00:00+05:30");
+    EXPECT_EQ(value_of(datetime::parse(t.to_string(), time::rfc3339)).unix_seconds(), t.unix_seconds() + 15);
+    EXPECT_EQ(value_of(datetime::parse(t.utc().to_string(), time::rfc3339)).unix_seconds(), t.unix_seconds());
 }
 
 TEST(Layout_Tests, TheDateOfEmail) {
@@ -515,18 +528,18 @@ TEST(Pattern_Tests, TheTypesOfChronoAsStdFormat) {
     EXPECT_TRUE(same(txt::format("{}", bad), std::format("{}", bad)));
     // The standard's sign, once
     EXPECT_EQ(text(txt::format("{:%H:%M:%S}", -(90min + 5s))), "-01:30:05");
-    static_assert(!txt::detail::fits<chr::seconds>("{:%F}"));
-    static_assert(!txt::detail::fits<chr::seconds>("{:.3}"));
-    static_assert(!txt::detail::fits<chr::local_seconds>("{:%Z}"));
-    static_assert(txt::detail::fits<chr::sys_seconds>("{:%Z}"));
-    static_assert(!txt::detail::fits<chr::hh_mm_ss<chr::seconds>>("{:%j}"));
+    static_assert(!txt::detail::pattern_fits<chr::seconds>("{:%F}"));
+    static_assert(!txt::detail::pattern_fits<chr::seconds>("{:.3}"));
+    static_assert(!txt::detail::pattern_fits<chr::local_seconds>("{:%Z}"));
+    static_assert(txt::detail::pattern_fits<chr::sys_seconds>("{:%Z}"));
+    static_assert(!txt::detail::pattern_fits<chr::hh_mm_ss<chr::seconds>>("{:%j}"));
 }
 
 // Patterns of '%' read, against Howard Hinnant's date::parse, the
 // reference implementation of std::chrono::parse
 // (tools/time_parse_oracle.cpp); each difference by design is named and
 // counted, everything else compared
-#include "tests/time/parse_cases.h"
+#include <tests/time/parse_cases.h>
 
 TEST(Pattern_Tests, ReadAsStdChronoParseReadsThem) {
     std::map<std::string, size_t> classes;
@@ -600,9 +613,9 @@ TEST(Pattern_Tests, ReadInAZone) {
     auto o = datetime::parse("2026-09-24 12:41 -0330", "%F %R %z", w);
     ASSERT_TRUE(o);
     EXPECT_EQ(o->zone(), zone::fixed(-(3h + 30min)));
-    EXPECT_EQ(o->unix(), date(2026, 9, 24).at(16, 11, zone::utc()).unix());
+    EXPECT_EQ(o->unix_seconds(), date(2026, 9, 24).at(16, 11, zone::utc()).unix_seconds());
     // A leap second only in UTC
-    EXPECT_EQ(value_of(datetime::parse("1998-12-31 23:59:60", "%F %T")).unix(), 915148800);
+    EXPECT_EQ(value_of(datetime::parse("1998-12-31 23:59:60", "%F %T")).unix_seconds(), 915148800);
     EXPECT_FALSE(datetime::parse("1998-12-31 23:59:60", "%F %T", w));
     EXPECT_FALSE(datetime::parse("1998-12-31 12:59:60", "%F %T"));
     // Twelve hours
@@ -703,6 +716,65 @@ TEST(Pattern_Tests, ADateByAPattern) {
         EXPECT_EQ(text(r.error().message()).find(c.message), 0u) << c.text << ": " << text(r.error().message());
         EXPECT_EQ(r.error().offset(), c.at) << c.text;
     }
+}
+
+// The fields a date was not made of are checked against it, as the others
+// are (audit time 8): a week, a year of weeks or a year that says another
+// date than %Y %m %d, %j or the week date says is refused, where it was
+// read and dropped ("2026-09-24 W01" was the 24th of September)
+TEST(Pattern_Tests, TheWeeksAgreeWithTheDate) {
+    EXPECT_EQ(date::parse("2026-09-24 39", "%Y-%m-%d %V"), date(2026, 9, 24));
+    EXPECT_EQ(date::parse("2026-09-24 2026 26", "%F %G %g"), date(2026, 9, 24));
+    EXPECT_EQ(date::parse("2026-09-24 38 38", "%F %U %W"), date(2026, 9, 24));
+    EXPECT_EQ(date::parse("267 2026 39", "%j %Y %V"), date(2026, 9, 24));
+    EXPECT_EQ(date::parse("2027-01-01 2026-W53", "%F %G-W%V"), date(2027, 1, 1));   // the week of the year before
+    EXPECT_EQ(date::parse("2027-01-01 00 00", "%F %U %W"), date(2027, 1, 1));       // the days before the first Sunday, Monday
+    EXPECT_EQ(date::parse("2026-W39-4 2026", "%G-W%V-%u %Y"), date(2026, 9, 24));
+    EXPECT_EQ(date::parse("2026 week 38 day 4 W39", "%Y week %U day %w W%V"), date(2026, 9, 24));
+    struct Refused {
+        const char* text;
+        const char* pattern;
+        const char* message;
+    };
+    for (auto c : std::initializer_list<Refused>{
+             {"2026-09-24 01", "%Y-%m-%d %V", "a week that is not the date's"},
+             {"2026-09-24 2025", "%F %G", "a week that is not the date's"},
+             {"2026-09-24 25", "%F %g", "a week that is not the date's"},
+             {"2026-09-24 37", "%F %U", "a week that is not the date's"},
+             {"2026-09-24 39", "%F %W", "a week that is not the date's"},
+             {"2027-01-01 2027-W01", "%F %G-W%V", "a week that is not the date's"},
+             {"267 2026 40", "%j %Y %V", "a week that is not the date's"},
+             {"2026-W39-4 2025", "%G-W%V-%u %Y", "a year that is not the date's"},
+             {"2026 week 38 day 4 W38", "%Y week %U day %w W%V", "a week that is not the date's"},
+             {"2026 week 38 day 4 37", "%Y week %U day %w %W", "a week that is not the date's"},
+         }) {
+        auto r = date::parse(c.text, c.pattern);
+        ASSERT_FALSE(r) << c.text << " " << c.pattern;
+        EXPECT_EQ(text(r.error().message()), c.message) << c.text;
+        EXPECT_EQ(r.error().offset(), 0u) << c.text;
+    }
+    // a datetime the same way
+    EXPECT_FALSE(datetime::parse("2026-09-24 12:41 W01", "%F %R W%V"));
+    EXPECT_TRUE(datetime::parse("2026-09-24 12:41 W39", "%F %R W%V"));
+}
+
+// %Ez and %Oz with a width read the colon form as without one (audit time
+// 14): the modifier is the one read after the width, where the byte after
+// the % is the width's digit
+TEST(Pattern_Tests, AnOffsetModifiedWithAWidth) {
+    const int64_t midnight = date(2026, 1, 1).at(0, 0, zone::utc()).unix_seconds();
+    for (const char* p : {"%F %Ez", "%F %1Ez", "%F %2Ez", "%F %3Oz", "%F %Oz"}) {
+        auto r = datetime::parse("2026-01-01 +05:30", p);
+        ASSERT_TRUE(r) << p << ": " << text(r.error().message());
+        EXPECT_EQ(r->unix_seconds(), midnight - (5 * 3600 + 30 * 60)) << p;
+        EXPECT_EQ(r->offset(), 5h + 30min) << p;
+    }
+    auto short_hours = datetime::parse("2026-01-01 -5:00", "%F %1Ez");
+    ASSERT_TRUE(short_hours);
+    EXPECT_EQ(short_hours->unix_seconds(), midnight + 5 * 3600);
+    // without the modifier, a width or not: [+|-]hh[mm], no colon
+    EXPECT_FALSE(datetime::parse("2026-01-01 +05:30", "%F %1z"));
+    EXPECT_EQ(value_of(datetime::parse("2026-01-01 +0530", "%F %4z")).unix_seconds(), midnight - (5 * 3600 + 30 * 60));
 }
 
 TEST(Pattern_Tests, Iso8601) {

@@ -10,7 +10,9 @@ async::task<optional<string>> async_handle(string text) const noexcept;    // (2
 A message's text — a request, a notification, a batch — answered by the table, as JSON-RPC 2.0 answers it: the
 response's text, none when there is nothing to answer (notifications only), a parse error or an invalid request for
 a message that is not one. For a transport of the program's own. When every method a message calls answers at once,
-`handle` does it on the calling thread, with no task.
+`handle` does it on the calling thread, with no task. A batch past the [options](../methods-options.md)'
+`max_batch` is answered by one Invalid Request error object, none of its elements run; of a batch's requests to
+methods that wait, at most `batch_concurrency` run at once.
 
 `handle` waits on the calling thread; a task awaits `async_handle`.
 
@@ -37,9 +39,9 @@ Linear in the message.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
-#include "sgcl/net/jsonrpc.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
+#include <sgcl/net/jsonrpc.h>
 
 using namespace sgcl;
 

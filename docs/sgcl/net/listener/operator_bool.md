@@ -28,15 +28,15 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
 int main() {
     net::listener none;
     net::listener l = net::tcp::listen("127.0.0.1:0");
-    l.close();
+    if (auto done = l.close(); !done) println("{}", done.error().message());
     println("{} {}", static_cast<bool>(none), static_cast<bool>(l));
 }
 ```

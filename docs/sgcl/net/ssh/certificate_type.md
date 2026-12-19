@@ -3,7 +3,7 @@
 # sgcl::net::ssh::certificate_type
 
 ```cpp
-#include "sgcl/net/ssh/keys.h"   // or "sgcl/net/ssh.h"
+#include <sgcl/net/ssh/keys.h>   // or <sgcl/net/ssh.h>
 
 namespace sgcl::net::ssh {
     enum class certificate_type : uint8_t {
@@ -24,8 +24,8 @@ takes for the users among its principals, or a host's, which a client takes for 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/ssh.h"
+#include <sgcl/io.h>
+#include <sgcl/net/ssh.h>
 
 using namespace sgcl;
 

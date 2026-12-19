@@ -3,7 +3,7 @@
 # sgcl::net::ssh::agent::close
 
 ```cpp
-expected<void, io::error> close() const noexcept;
+expected<void, io::error> close() const;
 ```
 
 The connection to the agent closed; the agent and its keys go on. A request after it is `io::errc::closed`.
@@ -22,14 +22,14 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/ssh.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/ssh.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;
@@ -42,9 +42,9 @@ int main() {
     }
     net::ssh::agent a = net::ssh::agent::connect("agent.sock");
     net::ssh::agent other = net::ssh::agent::connect("agent.sock");
-    other.close();
+    if (auto done = other.close(); !done) println("{}", done.error().message());
     println("{}", other.list().error().is_closed());
-    a.close();
+    if (auto done = a.close(); !done) println("{}", done.error().message());
     agent.process.kill();
     agent.wait();
 }

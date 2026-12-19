@@ -33,15 +33,17 @@ None.
 
 ## Notes
 
-The stack is scanned conservatively, so a word a dead frame left behind keeps its object until it is overwritten.
+The stack is scanned conservatively, so a word a dead frame left behind keeps its object until it is overwritten,
+or until the thread blocks in the library (a `wait()`, a worker's sleep): the collector then reads it only down to
+the stack pointer it published as it blocked.
 The call cannot clear the caller's own frame: a raw pointer or an iterator kept there does retain its target. It is
 declared always-inline, so that no frame of its own lies between the caller and the area it zeroes.
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

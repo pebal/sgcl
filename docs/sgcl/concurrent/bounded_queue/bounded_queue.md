@@ -5,25 +5,36 @@
 ```cpp
 explicit bounded_queue(size_type capacity) noexcept;    // (1)
 bounded_queue(const bounded_queue&) = delete;           // (2)
+template<std::ranges::input_range R>
+bounded_queue(R&& r, size_type capacity);               // (3)
 ```
 
 1. An empty queue of `capacity` cells, rounded up to a power of two, at least two: one managed buffer of that many
    cells, every cell free, its sequence numbered from zero.
 2. The queue is not copyable, and not movable: a structure shared by threads has one place.
+3. A queue of `capacity` as (1), the elements of the range `r` enqueued in its order, on the thread that makes it,
+   before anyone shares it; `length_error` when they are more than the ring holds (its capacity rounded up to a
+   power of two), those enqueued before it destroyed with the queue. Takes part when a `T` is made of the elements
+   of `r`.
 
 ## Parameters
 
 | Parameter | Description |
 |---|---|
 | `capacity` | the number of elements the queue holds at most, before the rounding |
+| `r` | the range the elements are made from |
 
 ## Complexity
 
-Linear in the capacity: one allocation, and a store of the sequence of every cell.
+- (1) Linear in the capacity: one allocation, and a store of the sequence of every cell.
+- (3) Linear in the capacity and in the size of `r`.
 
 ## Exceptions
 
-None.
+- (1) None.
+- (3) `length_error` when `r` has more elements than the ring holds; what the construction of `T` from an
+  element of `r` throws, and the iteration of `r`. The elements enqueued before a throw are destroyed with the
+  queue.
 
 ## Notes
 
@@ -37,9 +48,9 @@ ring an address space holds is taken as that ring, refused in the same way.
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <type_traits>
 
 using namespace sgcl;
@@ -68,5 +79,5 @@ false
 ## See also
 
 - [capacity](capacity.md): the number of cells
-- [try_push](try_push.md), [push](push.md): append an element
+- [try_push](../mixin/bounded_queue/try_push.md), [push](push.md): append an element
 - [sgcl::concurrent::bounded_queue\<T\>](README.md)

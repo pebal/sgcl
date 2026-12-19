@@ -3,7 +3,7 @@
 # sgcl::io::buffered_writer::buffered
 
 ```cpp
-size_t buffered() const noexcept;
+size_t buffered() const;
 ```
 
 Returns the number of bytes in the block not yet written to the stream: what a [flush](flush.md) would write. It is
@@ -23,12 +23,12 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

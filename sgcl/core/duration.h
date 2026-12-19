@@ -5,25 +5,35 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "aliases.h"
-#include "expected.h"
-#include "string.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API, SGCL_TYPE_VISIBLE
+
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/core/string.h>
+#include <sgcl/core/family.h>
 
 #include <chrono>
 #include <compare>
 #include <concepts>
+#include <cstddef>
 #include <cstdint>
 #include <iosfwd>
 #include <limits>
 #include <ratio>
 #include <type_traits>
 
-namespace sgcl {
+namespace sgcl::inline v1 {
     // Why a text is not a duration: a sentence and the byte of the text
     // the reading stopped on. The sentence is a literal, so the error is
     // two words and costs nothing to make or to copy.
-    class duration_error {
+    class SGCL_TYPE_VISIBLE duration_error {
     public:
+        using families = sgcl::families<family::error>;
         SGCL_INLINE_HOT constexpr duration_error(const char* reason, size_t offset) noexcept
         : _reason(reason)
         , _offset(offset) {
@@ -117,15 +127,19 @@ namespace sgcl {
         // A fraction is taken exactly and truncated to the nanosecond.
         // Nothing else is accepted: no spaces, no days (a day of a
         // calendar is 23, 24 or 25 hours: that is a date's add_days).
-        static expected<duration, duration_error> parse(const string& text) noexcept;
+        SGCL_API static expected<duration, duration_error> parse(string_view text) noexcept;
 
         // The duration a literal in the program spells: parse's value, or
         // bad_expected_access<duration_error> with parse's message. Input
         // is parsed; a text the program itself wrote is constructed
         // (DESIGN 234)
-        SGCL_INLINE_HOT explicit duration(const string& text)
+        SGCL_INLINE_HOT explicit duration(string_view text)
         : duration(parse(text).value()) {
         }
+
+        // The literal 0 is a null pointer constant, which would reach the
+        // text's view through const char*: refused (a number is no duration)
+        duration(std::nullptr_t) = delete;
 
         // The whole nanoseconds, microseconds and milliseconds, the last
         // two truncated toward zero
@@ -192,7 +206,7 @@ namespace sgcl {
         // units down from the hour, the leading ones that are zero left
         // out, the seconds with their fraction; a duration under a second
         // in the largest unit that makes its first digit non-zero
-        string to_string() const noexcept;
+        SGCL_API string to_string() const noexcept;
 
         // The arithmetic, saturated at the ends of the range
         SGCL_INLINE_HOT friend constexpr duration operator+(duration a, duration b) noexcept {
@@ -419,179 +433,15 @@ namespace sgcl {
     namespace detail {
         // The number of nanoseconds in a unit of Go's text, or 0 for a
         // text that is not one
-        inline uint64_t duration_unit(const char* s, size_t n) noexcept {
-            auto is = [&](const char* unit, size_t length) {
-                return n == length && std::char_traits<char>::compare(s, unit, length) == 0;
-            };
-            if (is("ns", 2)) {
-                return 1;
-            }
-            if (is("us", 2) || is("\xC2\xB5s", 3) || is("\xCE\xBCs", 3)) {   // us, µs (micro sign), μs (Greek mu)
-                return 1000;
-            }
-            if (is("ms", 2)) {
-                return 1000000;
-            }
-            if (is("s", 1)) {
-                return 1000000000;
-            }
-            if (is("m", 1)) {
-                return 60000000000;
-            }
-            if (is("h", 1)) {
-                return 3600000000000;
-            }
-            return 0;
-        }
+        SGCL_API uint64_t duration_unit(const char* s, size_t n) noexcept;
 
         // Writes u / 10^digits with its fraction of `digits` places, the
         // trailing zeros of the fraction dropped (and the point with them
         // when nothing is left of it); returns the end
-        inline char* write_decimal(char* out, uint64_t u, int digits) noexcept {
-            uint64_t scale = 1;
-            for (int i = 0; i < digits; ++i) {
-                scale *= 10;
-            }
-            uint64_t whole = u / scale;
-            uint64_t fraction = u % scale;
-            char buffer[20];
-            int n = 0;
-            do {
-                buffer[n++] = static_cast<char>('0' + whole % 10);
-                whole /= 10;
-            } while (whole != 0);
-            while (n != 0) {
-                *out++ = buffer[--n];
-            }
-            if (fraction != 0) {
-                while (fraction % 10 == 0) {
-                    fraction /= 10;
-                    --digits;
-                }
-                *out++ = '.';
-                for (int i = digits - 1; i >= 0; --i) {
-                    out[i] = static_cast<char>('0' + fraction % 10);
-                    fraction /= 10;
-                }
-                out += digits;
-            }
-            return out;
-        }
+        SGCL_API char* write_decimal(char* out, uint64_t u, int digits) noexcept;
     }
 
-    inline string duration::to_string() const noexcept {
-        if (_ns == 0) {
-            return "0s";
-        }
-        char text[32];   // the longest, the smallest duration: "-2562047h47m16.854775808s", 25 bytes
-        char* out = text;
-        if (_ns < 0) {
-            *out++ = '-';
-        }
-        uint64_t u = _magnitude(_ns);
-        if (u < 1000) {
-            out = detail::write_decimal(out, u, 0);
-            *out++ = 'n';
-        } else if (u < 1000000) {
-            out = detail::write_decimal(out, u, 3);
-            *out++ = '\xC2';   // µ, the micro sign, as Go writes it
-            *out++ = '\xB5';
-        } else if (u < 1000000000) {
-            out = detail::write_decimal(out, u, 6);
-            *out++ = 'm';
-        } else {
-            uint64_t seconds = u / 1000000000;
-            uint64_t hours = seconds / 3600;
-            uint64_t minutes = seconds / 60 % 60;
-            if (hours != 0) {
-                out = detail::write_decimal(out, hours, 0);
-                *out++ = 'h';
-            }
-            if (hours != 0 || minutes != 0) {
-                out = detail::write_decimal(out, minutes, 0);
-                *out++ = 'm';
-            }
-            out = detail::write_decimal(out, (seconds % 60) * 1000000000 + u % 1000000000, 9);
-        }
-        *out++ = 's';
-        return string(text, static_cast<size_t>(out - text));
-    }
+    
 
-    inline expected<duration, duration_error> duration::parse(const string& text) noexcept {
-        constexpr uint64_t Limit = uint64_t(1) << 63;   // the magnitude of the smallest duration
-        const char* s = text.data();
-        size_t n = text.size();
-        size_t i = 0;
-        bool negative = false;
-        if (i < n && (s[i] == '-' || s[i] == '+')) {
-            negative = s[i] == '-';
-            ++i;
-        }
-        if (i == n) {
-            return unexpected(duration_error("a number expected", i));
-        }
-        if (n - i == 1 && s[i] == '0') {
-            return duration();
-        }
-        auto is_digit = [](char c) { return c >= '0' && c <= '9'; };
-        uint64_t total = 0;
-        while (i < n) {
-            size_t start = i;
-            uint64_t whole = 0;
-            bool digits = false;
-            while (i < n && is_digit(s[i])) {
-                uint64_t d = static_cast<uint64_t>(s[i] - '0');
-                if (whole > (Limit - d) / 10) {
-                    return unexpected(duration_error("out of range: a duration is at most about 292 years", start));
-                }
-                whole = whole * 10 + d;
-                digits = true;
-                ++i;
-            }
-            size_t fraction_begin = i;
-            size_t fraction_end = i;
-            if (i < n && s[i] == '.') {
-                fraction_begin = ++i;
-                while (i < n && is_digit(s[i])) {
-                    ++i;
-                }
-                fraction_end = i;
-            }
-            if (!digits && fraction_begin == fraction_end) {
-                return unexpected(duration_error("a number expected", start));
-            }
-            size_t unit_begin = i;
-            while (i < n && s[i] != '.' && !is_digit(s[i])) {
-                ++i;
-            }
-            if (unit_begin == i) {
-                return unexpected(duration_error("a unit expected: ns, us, ms, s, m or h", i));
-            }
-            uint64_t unit = detail::duration_unit(s + unit_begin, i - unit_begin);
-            if (unit == 0) {
-                return unexpected(duration_error("an unknown unit: ns, us, ms, s, m or h expected", unit_begin));
-            }
-            if (whole > Limit / unit) {
-                return unexpected(duration_error("out of range: a duration is at most about 292 years", start));
-            }
-            // The fraction exactly, from its last digit to its first: each
-            // step is the floor of (digit * unit + what came after) / 10,
-            // and a floor of a sum with a floor inside is the floor of the
-            // exact sum, so the result is 0.ddd... * unit truncated,
-            // whatever the number of digits
-            uint64_t part = 0;
-            for (size_t j = fraction_end; j != fraction_begin; --j) {
-                part = (static_cast<uint64_t>(s[j - 1] - '0') * unit + part) / 10;
-            }
-            uint64_t value = whole * unit + part;   // at most 2^63 + unit: no wrap
-            if (value > Limit || total > Limit - value) {
-                return unexpected(duration_error("out of range: a duration is at most about 292 years", start));
-            }
-            total += value;
-        }
-        if (!negative && total == Limit) {
-            return unexpected(duration_error("out of range: a duration is at most about 292 years", 0));
-        }
-        return _signed(total, negative);
-    }
+
 }

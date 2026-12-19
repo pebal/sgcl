@@ -8,10 +8,12 @@
 // of DKIM keys, SPF and DMARC made into TXT records of it.
 #pragma once
 
-#include "tests/types.h"
-#include "tests/source_root.h"
-#include "tests/net/dns_server.h"
-#include "sgcl/net/smtp.h"
+#include <tests/types.h>
+#include <tests/net/capped_starts.h>
+#include <tests/common/temp_dir.h>
+#include <tests/source_root.h>
+#include <tests/net/dns_server.h>
+#include <sgcl/net/smtp.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -25,34 +27,20 @@ namespace mail_test {
     using namespace dns_test;
 
     inline std::string str(const sgcl::string& s) {
-        return std::string(s.view());
+        return std::string(s.as_string_view());
     }
 
     inline std::string run_command(const std::string& cmd, int* status = nullptr) {
-        std::string out;
-        FILE* p = popen(cmd.c_str(), "r");
-        if (!p) {
-            return out;
-        }
-        char buf[4096];
-        size_t n;
-        while ((n = fread(buf, 1, sizeof(buf), p)) > 0) {
-            out.append(buf, n);
-        }
-        const int st = pclose(p);
-        if (status) {
-            *status = st;
-        }
-        return out;
+        return test_helpers::output_and_status(cmd, test_helpers::QueryCap, status);
     }
 
     inline bool have(const char* tool) {
-        return std::system((std::string("command -v ") + tool + " > /dev/null 2>&1").c_str()) == 0;
+        return test_helpers::have_tool(tool);
     }
 
     // A directory of the test's own under the system's temporary one
     inline std::filesystem::path temp_dir(const std::string& name) {
-        auto p = std::filesystem::temp_directory_path() / ("sgcl-mail-" + name + "-" + std::to_string(::getpid()));
+        auto p = sgcl_test::temp_root() / ("sgcl-mail-" + name + "-" + std::to_string(::getpid()));
         std::filesystem::remove_all(p);
         std::filesystem::create_directories(p);
         return p;

@@ -3,14 +3,17 @@
 # sgcl::io::tee_reader
 
 ```cpp
-#include "sgcl/io/stream.h"   // or "sgcl/io.h"
+#include <sgcl/io/stream.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
-    class tee_reader;   // : public mixin::reader<tee_reader>
+    class tee_reader final : public mixin::reader<tee_reader> {
+    public:
+        using families = sgcl::families<family::reader>;
+    };
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::io::tee_reader` is a reader that writes what it reads to a writer as well: what Go's `io.TeeReader` is. A
 stream read through it is copied on the way, into a hash, a log or a buffer kept for a second look, with no pass of
@@ -31,7 +34,7 @@ its own. An error of the write is the read's error. The standard library has no 
 | [(constructor)](tee_reader.md) | constructs the reader over a source and a writer |
 | [read, async_read](read.md) | reads bytes of the source and writes them to the writer |
 
-#### From mixin::reader
+#### From io::mixin::reader
 
 The rest of what a reader does, each an algorithm of io over this stream ([mixin::reader](../mixin/reader/README.md)).
 
@@ -45,13 +48,13 @@ The rest of what a reader does, each an algorithm of io over this stream ([mixin
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     io::buffer seen;
-    io::tee_reader input(io::buffer("first\nsecond\n"), seen);
+    tracked_ptr input = make_tracked<io::tee_reader>(io::buffer("first\nsecond\n"), seen);
     io::buffered_reader lines(input);
     auto first = lines.read_line();
     println("read: {}", **first);

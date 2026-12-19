@@ -10,8 +10,11 @@ static async::task<expected<net::connection, io::error>> async_connect(const str
 Connects to the unix socket at `path`, the file a [listen](listen.md) made: Go's `net.Dial("unix", path)`. One
 address, no lookup and no race. The connection's [path](../connection/path.md) is `path`; it has no endpoints.
 
-1. Blocks the calling thread wherever it is, a worker included, as a blocking read of `io::file` does: a worker so
-   blocked runs no other task meanwhile, so a task awaits (2).
+1. Blocks the calling thread until the connection is made, or fails: for a thread, so a task awaits (2). On a worker a
+   build without assertions blocks the worker, which runs no other task meanwhile; a build with assertions says so
+   where the connect has to wait: it answered `EINPROGRESS` (or was interrupted, `EINTR`) and the first look at the
+   socket finds it still connecting; a connect made at once, or one that answered so and is found done at that first
+   look, does not wait and is not asserted ([The rules of net](../README.md#the-rules), 2).
 2. The same for a task, which holds no worker while it waits.
 
 ## Parameters
@@ -39,8 +42,8 @@ A few system calls.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -52,8 +55,8 @@ int main() {
     net::listener l = net::unix_domain::listen("app.sock");
     net::connection c = net::unix_domain::connect("app.sock");
     println("{}", c.path());
-    c.close();
-    l.close();
+    if (auto done = c.close(); !done) println("{}", done.error().message());
+    if (auto done = l.close(); !done) println("{}", done.error().message());
 }
 ```
 

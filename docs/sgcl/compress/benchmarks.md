@@ -34,9 +34,9 @@ walk:
 The default level is Go's kind of encoder ([level](level/README.md)), as fast as Go's default within some 10 % and no
 larger; zlib's level 6 is a chain walk three to seven times slower for 3 % less. On text the default is some 3 %
 larger than zlib's 6 and three times as fast; on binary data (object files) 7 % larger at twice the speed, so an
-archive of binaries that should be small asks for 7 to 9. Levels 7 to 9 are zlib's chains, 0.8 to 0.9 of zlib's
-speed at zlib's size (the cost of a step of the chain is the next work, with SIMD). The decoder is within 1.2× of
-Apple's zlib, which is hand-tuned, and five times Go's.
+archive of binaries that should be small asks for 7 to 9. Levels 7 to 9 walk chains of earlier positions
+([level](level/README.md)), at about zlib's size at the same level ([flate](flate/README.md)). The decoder is
+within 1.2× of Apple's zlib, which is hand-tuned, and five times Go's.
 
 ## LZMA
 
@@ -93,7 +93,7 @@ linear time; a periodic block is sorted written twice. The numbers wait for the 
 
 ## LZ4
 
-`benchmarks/compress/lz4.cpp` against liblz4 1.10 (`LZ4F_compressFrame`, `LZ4F_decompress`, `LZ4_decompress_safe`):
+`benchmarks/compress/lz4.cpp` against liblz4 1.11.1 (`LZ4F_compressFrame`, `LZ4F_decompress`, `LZ4_decompress_safe`):
 the library's headers as one frame of 4 MB blocks with the content's checksum, made by liblz4 at level 1, decompressed
 whole into a buffer made by the call (`decode-text`, `decode-binary` over a program), as one raw block
 (`decode-raw`), through the reader 64 KB a read (`stream-decode`), and compressed into a frame at levels 1, 3, 9 and
@@ -102,8 +102,9 @@ quiet machine (`CASES=compress benchmarks/compare.sh`).
 
 The decoder copies a short run of literals as 16 bytes and a short match as 18 with one test of the token and of the
 two ends, and a long match 32 bytes a step; near the ends a careful loop takes over. Level 1 is the method of liblz4's
-default and writes the same bytes; 2 probes two tables; 3 to 9 walk the chains with two matches looked ahead; 10 to
-12 are the optimal parser, the chains walked along the four bytes of the best match whose link reaches farthest.
+default, one table probed once a position, though not its bytes: liblz4 1.11 writes other blocks, smaller ones on
+large prose; 2 probes two tables; 3 to 9 walk the chains with two matches looked ahead; 10 to 12 are the optimal
+parser, the chains walked along the four bytes of the best match whose link reaches farthest.
 
 ## Snappy
 
@@ -124,11 +125,12 @@ numbers wait for the quiet machine (`CASES=compress benchmarks/compare.sh`).
 The decoder reads a sequence's bits with one refill when they fit in the 56 a refill leaves (they mostly do), the
 three states' bits and the two lengths' extra bits each in one read, the next states made before the copies, a
 sequence's literals and match moved 32 bytes whatever their lengths (the source of the match fetched ahead), and the
-literals of four Huffman streams side by side without tests while every stream has 8 bytes left. Levels 1 and 2 probe two positions a step; 3 and 4 a long
-table and a short one; 5 to 12 rows of 16 to 64 positions with an 8-bit tag of the hash beside each, compared eight at
-a time, the row of a position fetched eight positions ahead and the candidates' bytes before they are compared; 13 to
-15 the lazy parse over a binary tree; 16 to 22 the optimal parser over the tree, a match long enough to take at once
-taken at its longest. The negative levels leave the literals raw, as libzstd does.
+literals of four Huffman streams side by side without tests while every stream has 8 bytes left. Levels 1 and 2 probe
+one table, the next position probed before the one before it is compared; 3 and 4 a long table and a short one; 5 to
+12 rows of 16 to 64 positions with an 8-bit tag of the hash beside each, a row's tags compared by the vector unit,
+the row of a position fetched twelve positions ahead and the candidates' bytes before they are compared; 13 to 15 the
+lazy parse over a binary tree; 16 to 22 the optimal parser over the tree, a match long enough to take at once taken
+at its longest. The negative levels leave the literals raw, as libzstd does.
 
 ## brotli
 

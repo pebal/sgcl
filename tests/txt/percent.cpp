@@ -5,8 +5,8 @@
 //------------------------------------------------------------------------------
 // txt::percent: the escaping of RFC 3986, and the sets the WHATWG URL
 // Standard uses instead. The oracle is the two specifications themselves.
-#include "tests/types.h"
-#include "sgcl/txt/percent.h"
+#include <tests/types.h>
+#include <sgcl/txt/percent.h>
 
 #include <string>
 
@@ -155,8 +155,8 @@ TEST(Percent_Tests, TheEdgesOfTheEscaping) {
     string bytes(all.data(), all.size());
     string escaped = txt::percent::encode(bytes, percent_set{});
     EXPECT_EQ(escaped.size(), 3 * 256u);
-    EXPECT_EQ(escaped.view().substr(0, 6), "%00%01");
-    EXPECT_EQ(escaped.view().substr(escaped.size() - 3), "%FF");
+    EXPECT_EQ(escaped.as_string_view().substr(0, 6), "%00%01");
+    EXPECT_EQ(escaped.as_string_view().substr(escaped.size() - 3), "%FF");
     EXPECT_EQ(value_of(txt::percent::decode(escaped)), bytes);
     EXPECT_EQ(value_of(txt::percent::decode(txt::percent::encode(bytes))), bytes);
     EXPECT_EQ(value_of(txt::percent::decode(string("%00"))), string(1, '\0'));

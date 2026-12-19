@@ -3,7 +3,7 @@
 # sgcl::crypto::rsa::private_key::from_pkcs1_der
 
 ```cpp
-static expected<private_key, error> from_pkcs1_der(const slice<const byte>& der) noexcept;
+static expected<private_key, error> from_pkcs1_der(span<const byte> der) noexcept;
 ```
 
 Reads an RSAPrivateKey of PKCS #1 (RFC 8017 §A.1.2, `RSA PRIVATE KEY` in PEM) of two primes (version 0), in strict DER
@@ -38,8 +38,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -66,5 +66,5 @@ offset 7: sgcl::crypto::rsa: DER: the modulus is a non-negative INTEGER
 ## See also
 
 - [to_pkcs1_der](to_pkcs1_der.md): writes the encoding
-- [from_pem](from_pem.md): the key from PEM, either encoding
+- [from_pem](../mixin/private_key/from_pem.md): the key from PEM, either encoding
 - [sgcl::crypto::rsa::private_key](README.md)

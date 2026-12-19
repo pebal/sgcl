@@ -3,7 +3,7 @@
 # sgcl::encoding::big_endian::write_u32
 
 ```cpp
-static void write_u32(const slice<byte>& at, uint32_t v) noexcept;
+static void write_u32(span<byte> at, uint32_t v) noexcept;
 ```
 
 Writes the 32 bits of `v` into the front of `at`, the high byte first: Go's `binary.BigEndian.PutUint32`. `at` holds
@@ -31,14 +31,14 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     array<byte, 6> bytes = {};
-    encoding::big_endian::write_u32(bytes.as_slice(1), 0xCAFEBABE);
+    encoding::big_endian::write_u32(bytes.as_span().subspan(1), 0xCAFEBABE);
     println(encoding::hex::encode(bytes));
 }
 ```

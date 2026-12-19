@@ -19,6 +19,9 @@
 //     and is never true unless OpenSSL's X509_verify agrees (a signature
 //     this module takes is one OpenSSL takes: never a false positive).
 //
+//   - a pool of its PEM (given twice, among text and another block) holds
+//     it once and contains it, its clone too.
+//
 // A disagreement aborts; ASan and UBSan catch the rest.
 //
 //   clang++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined \
@@ -27,7 +30,9 @@
 //   ASAN_OPTIONS=abort_on_error=1 ./x509_fuzz <seconds> <seed files...>
 //
 // The seeds: any certificates in DER, one per file (openssl x509 -outform DER).
-#include "sgcl/crypto/crypto.h"
+#include <tests/common/text_bytes.h>
+#include <sgcl/crypto/crypto.h>
+#include <sgcl/encoding/pem.h>
 
 #include <openssl/evp.h>
 #include <openssl/x509.h>
@@ -50,8 +55,8 @@ namespace {
         }
     }
 
-    slice<const byte> view(const uint8_t* p, size_t n) {
-        return slice<const byte>(reinterpret_cast<const byte*>(p), n);
+    span<const byte> view(const uint8_t* p, size_t n) {
+        return span<const byte>(reinterpret_cast<const byte*>(p), n);
     }
 
     template<class R>
@@ -74,7 +79,7 @@ namespace {
             add(a.oid);
             add(a.value);
         }
-        s += std::to_string(c.version()) + '|' + std::to_string(c.not_before().unix()) + '|' + std::to_string(c.not_after().unix()) + '|';
+        s += std::to_string(c.version()) + '|' + std::to_string(c.not_before().unix_seconds()) + '|' + std::to_string(c.not_after().unix_seconds()) + '|';
         s += std::to_string(int(c.signature_algorithm())) + '|' + std::to_string(int(c.public_key().kind())) + '|';
         add(c.public_key().algorithm());
         s += std::to_string(c.is_ca()) + std::to_string(c.has_basic_constraints()) + std::to_string(c.max_path_length().value_or(-1)) + '|';
@@ -111,10 +116,10 @@ namespace {
                 o.intermediates.add(c);
             }
             o.roots = roots;
-            o.time = time::datetime::from_unix(k == 0 ? c.not_before().unix() : 1700000000, time::zone::utc());
+            o.time = time::datetime::from_unix(k == 0 ? c.not_before().unix_seconds() : 1700000000, time::zone::utc());
             o.dns_name = k == 1 ? string("www.example.com") : string();
             if (k == 2) {
-                o.ip = view(v4, 4);
+                o.ip = kept_bytes(view(v4, 4));   // the options keep it: a slice with its owner
             }
             try {
                 auto r = c.verify(o);
@@ -184,6 +189,18 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         }
     } catch (...) {
         check(false, "check_signature_from threw");
+    }
+    // a pool of its PEM, the block given twice among text and a block of
+    // another type (the PEM walked where it lies, the certificate indexed
+    // by its digest and by a view of its subject): it holds the
+    // certificate once, contains it, and its clone too
+    {
+        const string block = encoding::pem(string("CERTIFICATE"), vector<byte>(c->raw().begin(), c->raw().end())).to_string();
+        const std::string text = "text before\n" + std::string(block.as_string_view()) + "-----BEGIN OTHER-----\nAAAA\n-----END OTHER-----\n" +
+                                 std::string(block.as_string_view()) + "text after";
+        auto pool = x509::certificate_pool::from_pem(string(text));
+        check(pool.size() == 1 && pool.contains(*c), "a pool of the certificate's PEM does not hold it once");
+        check(pool.clone().contains(*c), "a pool's clone does not hold its certificate");
     }
     if (ca_der.empty() && c->is_ca() && c->public_key().has_value()) {
         ca_der.assign(data, data + size);

@@ -3,10 +3,13 @@
 # sgcl::crypto::hpke::public_key
 
 ```cpp
-#include "sgcl/crypto/hpke.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/hpke.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::hpke {
-    class public_key;
+    class public_key {
+    public:
+        using families = sgcl::families<family::public_key>;
+    };
 }
 ```
 
@@ -26,8 +29,8 @@ bytes with its KEM checked, written back by [bytes](bytes.md). Go's `hpke.Public
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -48,4 +51,5 @@ true
 ## See also
 
 - [private_key](../hpke-private_key/README.md)
+- [family::public_key](../family/public_key.md): the public keys, and a function over any of them
 - [sgcl::crypto::hpke](../hpke.md)

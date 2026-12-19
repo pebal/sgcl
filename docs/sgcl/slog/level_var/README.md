@@ -3,14 +3,14 @@
 # sgcl::slog::level_var
 
 ```cpp
-#include "sgcl/slog/level.h"   // or "sgcl/slog.h"
+#include <sgcl/slog/level.h>   // or <sgcl/slog.h>
 
 namespace sgcl::slog {
     class level_var;
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::slog::level_var` is one level for many loggers, changed while the program runs: slog's `LevelVar`. A logger
 made with one, [options](../options.md)`{.level_var = v}`, reads its least level from it at every record, in place of
@@ -38,8 +38,8 @@ made with one, [options](../options.md)`{.level_var = v}`, reads its least level
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/slog.h"
+#include <sgcl/io.h>
+#include <sgcl/slog.h>
 
 using namespace sgcl;
 

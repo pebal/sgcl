@@ -7,8 +7,11 @@ static void stop();
 ```
 
 Runs the jobs queued so far to their end and joins the threads of the pool, for a program that wants them gone at a
-point of its own; [scheduler::stop](../scheduler/stop.md) and the end of the program do it too. A job queued while
-the threads drain is run before the last one goes. A job that blocks forever holds the stop forever. The next
+point of its own; [scheduler::stop](../scheduler/stop.md) and the end of the program do it too. A job queued while the
+threads drain is run before the last one goes. A job that blocks forever holds the stop forever, and so does a job in a
+read or a write of a file that waits in its calls (a terminal's; a FIFO's on macOS), until that call returns. The end of
+the program alone does not wait for such a job: once every thread left is in such a call, it lets them go, and a job
+still queued then never runs ([io::file::read](../../io/file/read.md#how-it-works)). The next
 [spawn_blocking](../spawn_blocking.md) starts the pool again.
 
 ## Parameters
@@ -34,8 +37,8 @@ It blocks the calling thread, so it is not called from a task on a worker: debug
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

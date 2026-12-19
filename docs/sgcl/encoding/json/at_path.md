@@ -3,7 +3,8 @@
 # sgcl::encoding::json::at_path
 
 ```cpp
-optional<json> at_path(const string& pointer) const noexcept;
+optional<json> at_path(string_view pointer) const noexcept;                  // (1)
+optional<json> at_path(std::same_as<std::nullptr_t> auto) const = delete;    // (2)
 ```
 
 The value at a JSON Pointer ([RFC 6901](https://www.rfc-editor.org/rfc/rfc6901)), the `jsonpointer` of Go's x/exp:
@@ -13,6 +14,9 @@ names no value here.
 
 Where [operator[]](operator_at.md) gives null for what is not there, `at_path` tells it apart: a member that is
 null is a null, a member that is not there is `nullopt`.
+
+2. Deleted: `nullptr` does not compile, which would otherwise reach the key's view: the keys are text, and a null
+   pointer is none.
 
 ## Parameters
 
@@ -37,8 +41,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

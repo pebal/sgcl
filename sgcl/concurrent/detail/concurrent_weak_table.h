@@ -5,55 +5,44 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../../core/aliases.h"
-#include "../../core/atomic.h"
-#include "../../core/detail/weak_table.h"
-#include "../../core/tracked_ptr.h"
-#include "../../core/weak_ptr.h"
+#include <sgcl/core/atomic.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/core/weak_ptr.h>
 
 #include <algorithm>
 #include <atomic>
 #include <cstddef>
-#include <cstdint>
 
-namespace sgcl::concurrent::detail {
+namespace sgcl::inline v1::concurrent::detail {
     using namespace sgcl::detail;
-    // The key of the concurrent weak containers: the weak pointer to the
-    // object and the hash the entry was placed with. The sequential weak
-    // containers key their tables by the weak pointer alone and hash it
-    // by the address the cell holds (weak_table.h); the split-ordered
-    // list (split_list.h) keeps a node's split key from the hash at the
-    // insertion and hashes the key again to erase by iterator, and the
-    // address, so the hash, is gone once the object dies: a dead entry
-    // erased by that hash would be sought in the wrong bucket and stay
-    // linked until a walk happened to pass it. So the key carries its
-    // hash, and the entry is erased from where it was put. The hash has
-    // its top bit set (weak_hash), so the word is never taken for a heap
-    // address by a conservative scan. lock() is what the iterator of the
-    // weak containers asks of a key (weak_iterator.h).
-    template<class Key>
-    struct WeakKey {
-        weak_ptr<Key> weak;
-        size_t hash;
-
-        SGCL_INLINE_HOT tracked_ptr<Key> lock() const noexcept {
-            return weak.lock();
-        }
-    };
-
-    // The hash and the equality of the concurrent weak containers' keys:
-    // by the object's identity, as WeakHash and WeakEqual (weak_table.h),
-    // the hash of a key the one it carries; transparent to the strong
-    // pointers and the raw pointers the lookups bring. A key whose object
-    // is gone equals nothing, itself included, so a dead entry is never
-    // found and never blocks the entry of the object that takes the slot
-    // next.
+    // The hash and the equality of the concurrent weak containers' keys,
+    // the weak pointers to the objects: by the object's identity, as
+    // WeakHash and WeakEqual (weak_table.h); transparent to the strong
+    // pointers and the raw pointers the lookups bring. The hash is of the
+    // address bits alone (weak_cell.h: weak_hash), which the cell keeps
+    // once the object is gone, so a key hashes to the hash it was placed
+    // with whatever the collector has written into its cell since: the
+    // block and the expiry bit are bits the hash leaves out (DESIGN 1380,
+    // question 6; before, a key carried the hash it was placed with, made
+    // when a dead key's hash was lost with its address). The table erases
+    // a node by its place, the sweep's erasures included, without hashing
+    // its key (split_list.h: _placed_hash); a lookup by a key, an expired
+    // one included, hashes it from its cell. A key whose object is gone
+    // carries the expiry bit (weak_cell.h: WeakExpired), so it
+    // equals no strong pointer and no live key: a dead entry is never
+    // found by an object and never blocks the entry of the object that
+    // takes the slot next. Two keys compare as weak pointers do: one cell,
+    // or equal words, so a key equals itself whatever the collector writes
+    // between two reads of its cell; a table holds no null key. lock() is
+    // what the iterator of the weak containers asks of a key
+    // (weak_iterator.h), the weak pointer's own.
     template<class Key>
     struct ConcurrentWeakHash {
         using is_transparent = void;
 
-        SGCL_INLINE_HOT size_t operator()(const WeakKey<Key>& k) const noexcept {
-            return k.hash;
+        SGCL_INLINE_HOT size_t operator()(const weak_ptr<Key>& w) const noexcept {
+            return weak_hash(WeakIdentity::of(w));
         }
 
         SGCL_INLINE_HOT size_t operator()(const tracked_ptr<Key>& p) const noexcept {
@@ -69,8 +58,8 @@ namespace sgcl::concurrent::detail {
     struct ConcurrentWeakEqual {
         using is_transparent = void;
 
-        SGCL_INLINE_HOT static const void* of(const WeakKey<Key>& k) noexcept {
-            return WeakIdentity::of(k.weak);
+        SGCL_INLINE_HOT static const void* of(const weak_ptr<Key>& w) noexcept {
+            return WeakIdentity::of(w);
         }
 
         SGCL_INLINE_HOT static const void* of(const tracked_ptr<Key>& p) noexcept {
@@ -81,6 +70,10 @@ namespace sgcl::concurrent::detail {
             return p;
         }
 
+        SGCL_INLINE_HOT bool operator()(const weak_ptr<Key>& a, const weak_ptr<Key>& b) const noexcept {
+            return a == b;
+        }
+
         template<class A, class B>
         SGCL_INLINE_HOT bool operator()(const A& a, const B& b) const noexcept {
             auto x = of(a);
@@ -89,18 +82,21 @@ namespace sgcl::concurrent::detail {
     };
 
     // What the concurrent weak containers share: a lock-free hash table
-    // keyed by WeakKeys (the Table: a map or a
-    // set of them), the entries of dead objects
+    // keyed by weak pointers (the Table: a map or a set of them), or by
+    // intern's entries, a weak pointer with the hash of the object's
+    // contents (intern.h: InternEntry), the entries of dead objects
     // swept out every so many insertions, and the counters that decide
     // when. The sweep is a walk of the table that erases, by iterator,
-    // every entry whose cell is cleared: the collector clears a cell
-    // before the object's slot can be handed out again, so an entry seen
-    // dead is dead for good and nobody can find it alive meanwhile, and
+    // every entry whose cell has expired: the collector sets the expiry
+    // bit on a cell before the object's slot can be handed out again and
+    // never takes it back, so an entry seen dead is dead for good and
+    // nobody can find it alive meanwhile, and
     // erasing it races with nothing but another erase of the same node,
     // which the split list settles (one thread marks it). The inserting
     // thread whose insertion brings the count since the last sweep to
-    // the threshold (as many as the table has entries, 16 at least, so
-    // that a pass costs less than the insertions that paid for it) runs
+    // the threshold (as many as the table has entries, or half its
+    // buckets when that is more, 16 at least, so that a pass costs less
+    // than the insertions that paid for it) runs
     // the sweep; one sweep runs at a time, a thread finding one under
     // way goes on without waiting (sweep() returns 0 to it), so an
     // insertion never blocks on a sweep and stays lock-free.
@@ -138,14 +134,32 @@ namespace sgcl::concurrent::detail {
             _inserted.store(0, std::memory_order_relaxed);
             size_type count = 0;
             for (auto it = _table.begin(); it != _table.end();) {
-                if (!WeakIdentity::of(_key_of(*it).weak)) {
+                if (_weak_of(_key_of(*it)).expired()) {
                     it = _table.erase(it);
                     ++count;
                 } else {
                     ++it;
                 }
             }
-            _threshold.store(std::max<size_type>(16, _table.size()), std::memory_order_relaxed);
+            // the next pass walks the buckets' dummies as well as the
+            // entries (iteration is linear in both, and this pass took out
+            // the dummies of the buckets no longer in use that it passed),
+            // and the buckets in use follow the entries down only as the
+            // sweep's own erasures lower them — to at most four times the
+            // entries, a halving in the usual case, to the floor in one
+            // step after a bulk death, tripped when the entries fall below
+            // a quarter (DESIGN 800, 864): a threshold of the entries alone
+            // made every 16th insertion after a mass death walk them all
+            // (DESIGN 798). Half the buckets: the count doubles once the
+            // entries outnumber it, so while nothing died in bulk half of
+            // them is fewer than the entries and the threshold stays the
+            // entries' count; right after a lowering (the load in [1/4,
+            // 1/2)) half the buckets is up to twice the entries and a pass
+            // at most five times the entries, harmless. A table whose
+            // buckets never fall (intern's) keeps the peak's term: its
+            // sweeps come every half of the peak's buckets at least, each
+            // linear in them
+            _threshold.store(std::max({size_type(16), _table.size(), _table.bucket_count() / 2}), std::memory_order_relaxed);
             _inserted.store(0, std::memory_order_relaxed);
             _sweeping.store(false, std::memory_order_release);
             return count;
@@ -159,14 +173,12 @@ namespace sgcl::concurrent::detail {
         }
 
         // The entries of the object: none for a null pointer, or an object
-        // that is gone; wait-free once the object's bucket has its dummy
-        // node
+        // that is gone; lock-free (split_list.h: find), writing nothing
+        // of the table once the object's bucket has its dummy node but
+        // the dead dummies a lookup takes out after passing eight of them
+        // (contains is mixin::weak_container's, over count)
         SGCL_INLINE_HOT size_type count(const key_pointer& object) const noexcept {
             return object ? _table.count(object) : 0;
-        }
-
-        SGCL_INLINE_HOT bool contains(const key_pointer& object) const noexcept {
-            return count(object) != 0;
         }
 
         // The entry of the object, dropped: how many (0 or 1); lock-free
@@ -184,8 +196,19 @@ namespace sgcl::concurrent::detail {
             }
         }
 
-        SGCL_INLINE_HOT static WeakKey<Key> _key(const key_pointer& object) noexcept {
-            return {weak_type(object), weak_hash(object.get())};
+        // The weak pointer of a key: the key itself, or an intern entry's
+        SGCL_INLINE_HOT static const weak_type& _weak_of(const weak_type& key) noexcept {
+            return key;
+        }
+
+        template<class Entry> requires requires(const Entry& e) { e.weak; }
+        SGCL_INLINE_HOT static const weak_type& _weak_of(const Entry& entry) noexcept {
+            return entry.weak;
+        }
+
+        // The key of an object: a weak pointer to it, with a cell of its own
+        SGCL_INLINE_HOT static weak_type _key(const key_pointer& object) noexcept {
+            return weak_type(object);
         }
 
         // One more insertion: the sweep when the count reaches the
@@ -200,12 +223,17 @@ namespace sgcl::concurrent::detail {
         // to this class: one search, the node built only when the key is
         // absent (split_list.h: _insert_absent), which the weak
         // containers and intern do with the object's key, or with the
-        // object itself made only then
+        // object itself made only then; and the lookup that decides on
+        // the element itself (_search_with), intern's: the entry locked
+        // once, compared and handed out
         struct Opened : Table {
             using Table::Table;
             using Table::_insert_absent;
             using Table::_make_node;
+            using Table::_search_with;
         };
+
+        friend struct SplitListCheck;   // the table's structure, for the tests
 
         Opened _table;
         atomic<size_type> _inserted = {0};

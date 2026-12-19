@@ -33,16 +33,16 @@ None.
 
 ## Notes
 
-Wait-free once the key's bucket has its dummy node, as `find`. The answer is of the moment of the search: a thread
-that inserts a key unless it is there calls [try_emplace](try_emplace.md), which decides at its own
+Lock-free, as [find](find.md) is, and it writes what `find` writes. The answer is of the moment of the search: a
+thread that inserts a key unless it is there calls [try_emplace](try_emplace.md), which decides at its own
 compare-exchange, rather than `contains` and then an insertion that another thread may have made in between.
 
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

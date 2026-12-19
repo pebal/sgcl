@@ -3,7 +3,7 @@
 # sgcl::crypto::x509::certificate::verify_hostname
 
 ```cpp
-[[nodiscard]] expected<void, error> verify_hostname(const string& host) const noexcept;
+[[nodiscard]] expected<void, error> verify_hostname(string_view host) const noexcept;
 ```
 
 Checks that the certificate is for the DNS name `host`, by RFC 6125 §6.4 as Go matches it: against the
@@ -38,8 +38,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

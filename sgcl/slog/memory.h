@@ -5,20 +5,30 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "handler.h"
-#include "record.h"
-#include "../core/make_tracked.h"
-#include "../core/tracked_ptr.h"
-#include "../core/vector.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
 
-#include <mutex>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/family.h>
+#include <sgcl/io/detail/bind.h>
+#include <sgcl/slog/family.h>
+#include <sgcl/slog/handler.h>
+#include <sgcl/slog/level.h>
+#include <sgcl/slog/record.h>
+#include <sgcl/core/detail/handle_word.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/core/vector.h>
 
-namespace sgcl::slog {
+#include <cstddef>
+
+
+namespace sgcl::inline v1::slog {
     namespace detail {
-        struct MemoryState {
-            std::mutex lock;
-            vector<record> records;
-        };
+        struct MemoryState;   // src/slog/memory_state.h (the library's alone)
+
+        // A handler made of a memory binds its state (handler.h): the
+        // table made by the library where the state is complete
+        template<>
+        SGCL_API const HandlerTable& handler_table<MemoryState>() noexcept;
     }
 
     // A handler that keeps the records, for tests: slog::logger(mem), then
@@ -28,47 +38,51 @@ namespace sgcl::slog {
     // through it.
     class memory {
     public:
-        SGCL_INLINE_HOT memory() noexcept
-        : _s(make_tracked<detail::MemoryState>()) {
-        }
+        using families = sgcl::families<family::handler>;
+
+        SGCL_API memory() noexcept;
 
         // The records so far, in the order they came
-        vector<record> records() const noexcept {
-            std::lock_guard<std::mutex> g(_s->lock);
-            vector<record> out;
-            out.reserve(_s->records.size());
-            for (const record& r : _s->records) {
-                out.push_back(r);
-            }
-            return out;
-        }
+        SGCL_API vector<record> records() const noexcept;
 
-        SGCL_INLINE_HOT size_t size() const noexcept {
-            std::lock_guard<std::mutex> g(_s->lock);
-            return _s->records.size();
-        }
+        SGCL_API size_t size() const noexcept;
 
-        SGCL_INLINE_HOT void clear() const noexcept {
-            std::lock_guard<std::mutex> g(_s->lock);
-            _s->records.clear();
-        }
+        SGCL_API void clear() const noexcept;
 
-        SGCL_INLINE_HOT void handle(const record& r) const {
-            record copy = r.clone();
-            std::lock_guard<std::mutex> g(_s->lock);
-            _s->records.push_back(copy);
-        }
+        SGCL_API void handle(const record& r) const;
 
         SGCL_INLINE_HOT bool enabled(slog::level) const noexcept {
             return true;
         }
 
     private:
+        friend struct detail::HandlerAccess;
+
+        SGCL_INLINE_HOT const tracked_ptr<detail::MemoryState>& _handler_state() const noexcept {
+            return _s;
+        }
+
+        // The handle's word, for the atomics (core/detail/handle_word.h)
+        friend struct sgcl::detail::HandleWord;
+
+        SGCL_INLINE_HOT memory(sgcl::detail::FromWord, const tracked_ptr<detail::MemoryState>& w) noexcept
+        : _s(w) {
+        }
+
+        SGCL_INLINE_HOT tracked_ptr<detail::MemoryState>& _handle_word() noexcept {
+            return _s;
+        }
+
+        SGCL_INLINE_HOT const tracked_ptr<detail::MemoryState>& _handle_word() const noexcept {
+            return _s;
+        }
+
         tracked_ptr<detail::MemoryState> _s;
     };
+}
 
-    namespace detail {
-        template<>
-        inline constexpr bool IsHandlerHandle<memory> = true;
-    }
+namespace sgcl::inline v1::io::detail {
+    // A handler made of a memory binds its state (bind.h, slog/handler.h)
+    template<>
+    struct ValueHandle<slog::memory> : slog::detail::HandlerHandle<slog::memory> {};
 }

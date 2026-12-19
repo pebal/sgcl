@@ -27,15 +27,15 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     auto key = crypto::slhdsa_sha2_128s::private_key::generate();
-    auto sig = key.sign("hello");
-    println("{} {}", sig.size(), key.public_key().verify("hello", sig));
+    auto sig = key.sign(string("hello").as_span());
+    println("{} {}", sig.size(), key.public_key().verify(string("hello").as_span(), sig));
 }
 ```
 

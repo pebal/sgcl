@@ -3,7 +3,7 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-#include "tests/types.h"
+#include <tests/types.h>
 
 #include <atomic>
 #include <memory>
@@ -98,6 +98,50 @@ TEST(AtomicString_Test, OldStringsReclaimed) {
     EXPECT_EQ(collector::get_live_object_count(), before + 1u);
 }
 
+// A string past the size classes lies in a managed buffer, not in an
+// object: the atomics build their word from the string's own word, not
+// through the raw constructor of a tracked_ptr, which in a build with
+// assertions refuses the start of a buffer; a load builds it under the
+// hazard pointer, whose assertion takes the start of a buffer as well as
+// an object (DESIGN 673)
+TEST(AtomicString_Test, AStringPastTheSizeClasses) {
+    sgcl::string big(std::string(200000, 'b'));
+    ASSERT_FALSE(detail::Page::is_object(big.object()));   // a buffer: the case this test is about
+    sgcl::atomic<sgcl::string> a;
+    a.store(big);
+    sgcl::string got = a.load();
+    EXPECT_EQ(got.object(), big.object());   // the same object, nothing copied
+    EXPECT_EQ(got.size(), 200000u);
+    sgcl::string other(std::string(200000, 'o'));
+    sgcl::string old = a.exchange(other);
+    EXPECT_EQ(old.object(), big.object());
+    sgcl::string expected = big;              // not the current one
+    EXPECT_FALSE(a.compare_exchange_strong(expected, big));
+    EXPECT_EQ(expected.object(), other.object());
+    EXPECT_TRUE(a.compare_exchange_strong(expected, big));
+    EXPECT_EQ(a.load().object(), big.object());
+    a.wait(other);                            // returns at once: the value is another one
+    sgcl::atomic<sgcl::string> b(big);
+    EXPECT_EQ(b.load().object(), big.object());
+}
+
+TEST(AtomicString_Test, AtomicRefOfAStringPastTheSizeClasses) {
+    sgcl::string big(std::string(200000, 'b'));
+    ASSERT_FALSE(detail::Page::is_object(big.object()));
+    sgcl::string held;
+    sgcl::atomic_ref<sgcl::string> r(held);
+    r.store(big);
+    EXPECT_EQ(held.object(), big.object());
+    EXPECT_EQ(r.load().object(), big.object());
+    sgcl::string other(std::string(200000, 'o'));
+    EXPECT_EQ(r.exchange(other).object(), big.object());
+    sgcl::string expected = big;
+    EXPECT_FALSE(r.compare_exchange_strong(expected, big));
+    EXPECT_EQ(expected.object(), other.object());
+    EXPECT_TRUE(r.compare_exchange_strong(expected, big));
+    EXPECT_EQ(held.object(), big.object());
+}
+
 TEST(AtomicString_Test, InsideManagedObjectAndOtherCharacters) {
     struct Holder {
         sgcl::atomic<sgcl::string> name;
@@ -125,7 +169,7 @@ TEST(AtomicString_Test, ReadersSeeWholeStrings) {
             ws.emplace_back([&] {
                 while (!stop.load(std::memory_order_relaxed)) {
                     sgcl::string s = a.load();
-                    if (s.empty() || s.size() != size_t(s[0] - '0') || s.view() != std::string(s.size(), s[0])) {
+                    if (s.empty() || s.size() != size_t(s[0] - '0') || s.as_string_view() != std::string(s.size(), s[0])) {
                         torn = true;
                     }
                 }

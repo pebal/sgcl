@@ -12,7 +12,7 @@
 // order, none twice, none moved from, the argument as it was where the
 // page says so, and the list still usable at every level (each key
 // erased again).
-#include "tests/throwing.h"
+#include <tests/throwing.h>
 
 #include <algorithm>
 #include <utility>

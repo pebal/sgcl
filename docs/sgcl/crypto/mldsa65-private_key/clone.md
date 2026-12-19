@@ -27,8 +27,8 @@ Linear in the size of the expanded key (50 KB for ML-DSA-65).
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

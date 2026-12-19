@@ -7,9 +7,11 @@
 // front of Go's net/http (go_reverse_proxy/main.go, built here with `go
 // build`; skipped where there is no go), Go's client through the proxy, and
 // curl through it (HTTP/1.1, h2c by prior knowledge, a stream of events).
-#include "tests/types.h"
-#include "tests/source_root.h"
-#include "sgcl/net/http/http.h"
+#include <tests/types.h>
+#include <tests/net/helper_process.h>
+#include <tests/common/temp_dir.h>
+#include <tests/source_root.h>
+#include <sgcl/net/http/http.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -27,54 +29,28 @@ namespace {
     // The helper built once; "" when there is no go to build it with
     const std::string& helper() {
         static std::string path = [] {
-            if (std::system("command -v go > /dev/null 2>&1") != 0) {
+            if (!test_helpers::have_tool("go")) {
                 return std::string();
             }
-            auto src = source_root() / "tests/net/http/go_reverse_proxy/main.go";
-            auto out = std::filesystem::temp_directory_path() / "sgcl_http_go_reverse_proxy";
-            std::string cmd = "go build -o '" + out.string() + "' '" + src.string() + "' 2>&1";
-            if (std::system(cmd.c_str()) != 0) {
-                return std::string();
-            }
-            return out.string();
+            return test_helpers::go_helper("tests/net/http/go_reverse_proxy/main.go", "sgcl_http_go_reverse_proxy");
         }();
         return path;
     }
 
     std::string run(const std::string& cmd) {
-        std::string out;
-        FILE* p = popen(cmd.c_str(), "r");
-        if (!p) {
-            return out;
-        }
-        char buf[4096];
-        size_t n;
-        while ((n = fread(buf, 1, sizeof(buf), p)) > 0) {
-            out.append(buf, n);
-        }
-        pclose(p);
-        return out;
+        return test_helpers::output_of(cmd);
     }
 
-    // Go's backend, running until the object goes
+    // Go's backend, running until the object goes (stopped by its pid: a
+    // /quit that did not get through left pclose waiting for it forever)
     struct GoBackend {
-        FILE* p = nullptr;
+        test_helpers::helper_process p;
         std::string base;
 
-        GoBackend() {
-            p = popen(("'" + helper() + "' backend").c_str(), "r");
-            char line[64] = {};
-            if (p && fgets(line, sizeof line, p)) {
-                base = "http://127.0.0.1:" + std::to_string(std::atoi(line + 5));
-            }
-        }
-
-        ~GoBackend() {
-            net::http::client c;
-            c.proxy = net::http::proxy();
-            (void)c.get(sgcl::string(base + "/quit"));
-            if (p) {
-                pclose(p);
+        GoBackend()
+        : p("'" + helper() + "' backend", test_helpers::ServeCap) {
+            if (const int port = p.read_port()) {
+                base = "http://127.0.0.1:" + std::to_string(port);
             }
         }
     };
@@ -88,12 +64,12 @@ namespace {
 
     std::string talk(const net::endpoint& at, const std::string& bytes) {
         auto c = *net::tcp::connect(at);
-        c.set_deadline(sgcl::clock::now() + 5s);
+        c.set_deadline(sgcl::clock::now() + 30s);   // a net (RULES, tests under load), not a measure
         (void)c.write(sgcl::string(bytes));
         std::string out;
         char buf[4096];
         for (;;) {
-            auto n = c.read(slice<byte>(reinterpret_cast<byte*>(buf), sizeof buf));
+            auto n = c.read(span<byte>(reinterpret_cast<byte*>(buf), sizeof buf));
             if (!n || *n == 0) {
                 break;
             }
@@ -174,7 +150,7 @@ TEST(HttpReverseProxyInterop_Tests, GoClientThroughTheProxy) {
 }
 
 TEST(HttpReverseProxyInterop_Tests, Curl) {
-    if (std::system("command -v curl > /dev/null 2>&1") != 0) {
+    if (!test_helpers::have_tool("curl")) {
         GTEST_SKIP() << "no curl";
     }
     net::http::test_server backend([](net::http::request r, net::http::response_writer w) -> async::task<> {

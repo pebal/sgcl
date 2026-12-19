@@ -3,15 +3,15 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-#include "tests/types.h"
-#include "tests/containers/boundary.h"
+#include <tests/types.h>
+#include <tests/containers/boundary.h>
 
-#include "sgcl/core/map.h"
-#include "sgcl/core/multimap.h"
-#include "sgcl/core/multiset.h"
-#include "sgcl/core/ordered_map.h"
-#include "sgcl/core/ordered_set.h"
-#include "sgcl/core/set.h"
+#include <sgcl/core/map.h>
+#include <sgcl/core/multimap.h>
+#include <sgcl/core/multiset.h>
+#include <sgcl/core/ordered_map.h>
+#include <sgcl/core/ordered_set.h>
+#include <sgcl/core/set.h>
 
 #include <algorithm>
 #include <climits>
@@ -1224,7 +1224,8 @@ static_assert(noexcept(std::declval<const sgcl::map<int, int>&>().contains(1)));
 static_assert(noexcept(std::declval<const sgcl::map<int, int>&>().count(1)));
 static_assert(noexcept(std::declval<sgcl::map<int, int>&>().erase(1)));
 static_assert(noexcept(std::declval<sgcl::map<int, int>&>().take(1)));
-static_assert(noexcept(std::declval<sgcl::map<int, int>&>().reserve(100)));
+static_assert(!noexcept(std::declval<sgcl::map<int, int>&>().reserve(100)));   // length_error past max_bucket_count() (DESIGN 1025)
+static_assert(!noexcept(std::declval<sgcl::map<int, int>&>().rehash(100)));
 static_assert(noexcept(std::declval<sgcl::multimap<int, int>&>().emplace(1, 1)));
 static_assert(noexcept(std::declval<sgcl::ordered_map<int, int>&>().try_emplace(1, 1)));
 static_assert(!noexcept(std::declval<sgcl::map<int, Throwing>&>().try_emplace(1, 1)));
@@ -1444,8 +1445,11 @@ namespace {
         sgcl::map<int, Int>::node_type node;
     };
 
+    // Forced inline: the collections run from the test's own frame, which
+    // counts next; a frame of its own would keep the words of the test's
+    // earlier calls it never writes (DESIGN 1115, rules_lint W3)
     template<int Tag>
-    void drop_a_handle_in_a_managed_object(bool holder_first) {
+    SGCL_ALWAYS_INLINE void drop_a_handle_in_a_managed_object(bool holder_first) {
         off_frame([&] {
             tracked_ptr<HandleHolder<Tag>> holder;
             if (holder_first) {
@@ -1457,17 +1461,14 @@ namespace {
             }
             holder->node = map.extract(1);
         });
-        collector::clear_stack();
-        for (int k = 0; k < 3; ++k) {
-            collector::force_collect(true);
-        }
+        settle_heap();
     }
 }
 
 TEST(Map_Test, ANodeHandleDyingInASweepDestroysItsElementOnce) {
     collector::clear_stack();
     collector::force_collect(true);
-    const auto before = Int::counter;
+    const size_t before = Int::counter;
     for (int i = 0; i < 10; ++i) {
         drop_a_handle_in_a_managed_object<1>(true);
         ASSERT_EQ(Int::counter, before);   // destroyed once: by the node's sweep or by the handle, never both
@@ -1524,13 +1525,13 @@ TEST(Map_Test, ValueOrWithAFallback) {
 
 // Boundaries (DESIGN 408)
 
-// A count of buckets past what an address space holds (the rounding up of
-// a count past the largest power of two was undefined: map(SIZE_MAX) made
-// a map of one bucket) is the count no memory gives: the program ends as
-// at any refused managed allocation. So do rehash and reserve of such a
-// count (reserve's division by the load factor made a double past size_t,
-// whose conversion was undefined), on every table and with a load factor
-// so small that one element wants more buckets than there can be
+// A count of buckets past what an address space holds given to a
+// constructor (the rounding up of a count past the largest power of two
+// was undefined: map(SIZE_MAX) made a map of one bucket) is the count no
+// memory gives: the program ends as at any refused managed allocation; so
+// does a growth with a load factor so small that one element wants more
+// buckets than there can be. rehash and reserve of such a count throw
+// length_error instead (DESIGN 1025; BucketCountsPastTheMost below)
 TEST(Map_Test, ABucketCountNoMemoryHoldsEnds) {
     GTEST_FLAG_SET(death_test_style, "threadsafe");   // a forked child may not allocate managed memory (os.h)
     EXPECT_DEATH((sgcl::map<int, int>(SIZE_MAX)), "sgcl: out of managed memory");
@@ -1540,39 +1541,80 @@ TEST(Map_Test, ABucketCountNoMemoryHoldsEnds) {
     EXPECT_DEATH((sgcl::ordered_map<int, int>(SIZE_MAX)), "sgcl: out of managed memory");
     std::vector<int> one = {1};
     EXPECT_DEATH((sgcl::set<int>(one.begin(), one.end(), SIZE_MAX)), "sgcl: out of managed memory");
-    auto rehash_empty = [] {
-        sgcl::map<int, int> m;
-        m.rehash(SIZE_MAX);
-    };
-    auto rehash_one = [] {
-        sgcl::map<int, int> m = {{1, 1}};
-        m.rehash((size_t(1) << 63) + 1);
-    };
-    auto reserve = [] {
-        sgcl::map<int, int> m;
-        m.reserve(SIZE_MAX);
-    };
     auto grow = [] {
         sgcl::map<int, int> m;
         m.max_load_factor(1e-30f);
         m.emplace(1, 1);
     };
-    auto reserve_one = [] {
-        sgcl::set<int> s;
-        s.max_load_factor(std::numeric_limits<float>::denorm_min());
-        s.reserve(1);
-    };
-    EXPECT_DEATH(rehash_empty(), "sgcl: out of managed memory");
-    EXPECT_DEATH(rehash_one(), "sgcl: out of managed memory");
-    EXPECT_DEATH(reserve(), "sgcl: out of managed memory");
     EXPECT_DEATH(grow(), "sgcl: out of managed memory");
-    EXPECT_DEATH(reserve_one(), "sgcl: out of managed memory");
+}
+
+// reserve and rehash past max_bucket_count() (2^59, the largest power of
+// two whose array of 8-byte links fits in PTRDIFF_MAX bytes): length_error,
+// checked on entry, the table unchanged, on every hash container; at
+// max_bucket_count() itself the count is taken, an array no memory holds,
+// and the program ends as at any refused managed allocation. reserve
+// decides in integers (count > max_bucket_count() * max_load_factor()),
+// where a quotient in doubles rounds 2^59 + 1 down to 2^59 (DESIGN 1025)
+namespace {
+    template<class Table, class Fill>
+    void expect_refused_unchanged(Fill fill) {
+        Table t;
+        fill(t);
+        const auto size = t.size();
+        const auto buckets = t.bucket_count();
+        const size_t most = t.max_bucket_count();
+        EXPECT_THROW(t.rehash(most + 1), std::length_error);
+        EXPECT_THROW(t.rehash(SIZE_MAX), std::length_error);
+        EXPECT_THROW(t.reserve(most + 1), std::length_error);
+        EXPECT_THROW(t.reserve(SIZE_MAX), std::length_error);
+        EXPECT_EQ(t.size(), size);
+        EXPECT_EQ(t.bucket_count(), buckets);
+        t.max_load_factor(0.5f);   // reserve(n) wants 2n buckets: half the count passes
+        EXPECT_THROW(t.reserve(most / 2 + 1), std::length_error);
+        t.max_load_factor(std::numeric_limits<float>::denorm_min());   // one element wants more than there can be
+        EXPECT_THROW(t.reserve(1), std::length_error);
+        EXPECT_EQ(t.size(), size);
+        EXPECT_EQ(t.bucket_count(), buckets);
+    }
+}
+
+TEST(Map_Test, BucketCountsPastTheMost) {
+    EXPECT_EQ((sgcl::map<int, int>().max_bucket_count()), size_t(1) << 59);
+    EXPECT_EQ((sgcl::ordered_set<std::string>().max_bucket_count()), size_t(1) << 59);
+    expect_refused_unchanged<sgcl::map<int, int>>([](auto& t) { t.emplace(1, 1); t.emplace(2, 2); });
+    expect_refused_unchanged<sgcl::map<int, int>>([](auto&) {});   // an empty one, no array
+    expect_refused_unchanged<sgcl::set<int>>([](auto& t) { t.insert(1); });
+    expect_refused_unchanged<sgcl::multimap<int, int>>([](auto& t) { t.emplace(1, 1); t.emplace(1, 2); });
+    expect_refused_unchanged<sgcl::multiset<int>>([](auto& t) { t.insert(3); t.insert(3); });
+    expect_refused_unchanged<sgcl::ordered_map<int, int>>([](auto& t) { t.emplace(1, 1); });
+    expect_refused_unchanged<sgcl::ordered_set<int>>([](auto& t) { t.insert(1); });
+    // the elements survive the throw and the table works on
+    sgcl::map<int, int> m = {{1, 10}, {2, 20}};
+    EXPECT_THROW(m.reserve(SIZE_MAX), std::length_error);
+    EXPECT_EQ(m.at(2), 20);
+    m.emplace(3, 30);
+    EXPECT_EQ(m.size(), 3u);
+}
+
+TEST(Map_Test, BucketCountsAtTheMostEnd) {
+    GTEST_FLAG_SET(death_test_style, "threadsafe");   // a forked child may not allocate managed memory (os.h)
+    auto rehash_most = [] {
+        sgcl::map<int, int> m;
+        m.rehash(m.max_bucket_count());
+    };
+    auto reserve_most = [] {
+        sgcl::map<int, int> m;
+        m.reserve(m.max_bucket_count());   // at a load factor of 1, max_bucket_count() buckets
+    };
+    EXPECT_DEATH(rehash_most(), "sgcl: out of managed memory");
+    EXPECT_DEATH(reserve_most(), "sgcl: out of managed memory");
 }
 
 // The counts of buckets at their ends: 0 makes no array, 1, 2 and 3 round
 // up to a power of two; rehash(0) and reserve(0) of an empty table leave
 // it without one, and of a full one shrink it to what the elements need;
-// the limits are the largest difference_type
+// max_size() is the largest difference_type, max_bucket_count() 2^59
 TEST(Map_Test, BucketCountsAtTheirEnds) {
     EXPECT_EQ((sgcl::map<int, int>(0).bucket_count()), 0u);
     EXPECT_EQ((sgcl::map<int, int>(1).bucket_count()), 1u);
@@ -1601,7 +1643,7 @@ TEST(Map_Test, BucketCountsAtTheirEnds) {
     one.reserve(0);
     EXPECT_EQ(one.bucket_count(), 128u);
     EXPECT_EQ(m.max_size(), size_t(PTRDIFF_MAX));
-    EXPECT_EQ(m.max_bucket_count(), size_t(PTRDIFF_MAX));
+    EXPECT_EQ(m.max_bucket_count(), size_t(1) << 59);   // the most the table makes (DESIGN 1025; PTRDIFF_MAX before)
     EXPECT_EQ((sgcl::multiset<char>().max_size()), size_t(PTRDIFF_MAX));
 }
 

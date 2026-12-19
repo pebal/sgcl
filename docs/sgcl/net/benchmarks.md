@@ -4,7 +4,9 @@
 
 The setup, the machine and how the timers are read are described with
 [the benchmarks of the engine](../../garbage_collector/benchmarks.md). The single-operation cases of the module are in
-`benchmarks/net/net.cpp` and `benchmarks/go/net`, run by `benchmarks/compare.sh` (`CASES=net`). The server under load,
+`benchmarks/net/net.cpp` and `benchmarks/go/net`, run by `benchmarks/compare.sh` (`CASES=net`). The module's program
+ends a case that waits for the other side (a reply, a peer) with a `FAILED` line past its deadline, and the script
+ends any run, Go's too, at its time cap with a `TIMEOUT` line, as the page of the engine's benchmarks says. The server under load,
 HTTP/1.1, https and HTTP/2 against Go's, is on [the benchmarks of http](http/benchmarks.md).
 
 ## Single operations
@@ -22,6 +24,10 @@ indexing, one core busy). The cases:
 - `url`: [url::parse](url/parse.md) against `net/url`, per URL;
 - `http_parse`: a request head parsed, per head;
 - `http_hello`: a GET and its response over one kept connection, per request;
+- `http_accept`: a GET on a connection of its own, which the server closes after its response (`Connection: close`),
+  so the server's accept path each time, per connection;
+- `http_accept_share`: the same with `max_connections_per_address` 100 ([http::server](http/server/README.md)), one
+  lookup of the client's address and its row made and dropped per connection, against `http_accept`'s Go line;
 - `dns_parse`: a DNS response of MX, TXT or SRV records read as a stub resolver reads it, per message;
 - `dns_lookup`: a lookup of five MX records against a server on the loopback answering from memory, per lookup;
 - `socks5_connect`: a connection through a SOCKS5 server on the loopback, per connection;
@@ -31,8 +37,13 @@ indexing, one core busy). The cases:
 - `tls_handshake`: a TCP connection and a full TLS 1.3 handshake, X25519 and an ECDSA P-256 leaf, per connection;
 - `tls_resume`: the same handshake resumed from the session before;
 - `tls_mtls`: a full handshake with a client certificate;
-- `tls12_handshake`: a full TLS 1.2 handshake, both clients against one Go server of TLS 1.2 alone (the module's
-  server speaks 1.3 alone), per connection;
+- `tls12_handshake`: a full TLS 1.2 handshake, both clients against one Go server of TLS 1.2 alone, per
+  connection;
+- `tls12_server_handshake`: `tls_handshake` of TLS 1.2, each side's client kept to 1.2 against its own server
+  (the module's server takes 1.2 by default), per connection;
+- `tls12_server_resume`: the same resumed from the session before, by the server's ticket;
+- `tls12_stream`: 1 GB one way over one TLS 1.2 connection (ECDHE-ECDSA-AES128-GCM-SHA256), 32 KB writes and
+  reads, per byte;
 - `ws_echo`: a WebSocket message of 64 B there and back, per round trip;
 - `ws_throughput`: WebSocket messages of 1 MB one way, per message;
 - `sse_events`: Server-Sent Events through one stream, per event;
@@ -81,6 +92,26 @@ or writes text — addresses, URLs, request heads, DNS messages, multipart bodie
 nearly three times for a request head, and so are the exchanges over a kept connection, the resumed TLS 1.3
 handshake and the TLS 1.2 handshake.
 
+## The simulated network
+
+[simulated_network](simulated_network/README.md) and [connection::in_memory](connection/in_memory.md) against Go's
+`net.Pipe`, a rendezvous in memory, the nearest the standard library has: `benchmarks/net/simnet.cpp` and
+`benchmarks/go/simnet`, run by `CASES=simnet VARIANTS="sgcl go" benchmarks/compare.sh build-release`, by the method of
+the single operations. The cases:
+
+- `simnet pingpong`: 64 B there and back over a connection of the simulated network with no conditions, both ends
+  tasks, per round trip; Go: `net.Pipe`;
+- `simnet pipe_pingpong`: the same over [connection::in_memory](connection/in_memory.md); Go: `net.Pipe`;
+- `simnet stream`: 1 GB one way, 32 KB writes, per byte; Go: `net.Pipe` one way, not like for like: the simulated
+  network buffers and copies each write twice;
+- `simnet pipe_stream`: the stream over [connection::in_memory](connection/in_memory.md); Go: `net.Pipe`;
+- `simnet udp`: a datagram of 64 B sent and received, per datagram; no Go side;
+- `simnet lines`: 1 000 000 lines of 64 B one way over a connection of the simulated network, 32 KB writes, read by
+  [async_read_line](connection/read_line.md), per line; Go: `bufio.Reader`'s `ReadString` over `net.Pipe`, not like
+  for like, as the stream;
+- `simnet pipe_lines`: the lines over [connection::in_memory](connection/in_memory.md); Go: the same `lines`, its
+  twin.
+
 ## Mail
 
 [encoding::email](../encoding/email/README.md) and [net::smtp](smtp/README.md) against Go's `net/mail`, `mime`,
@@ -93,5 +124,7 @@ handshake and the TLS 1.2 handshake.
   message;
 - `smtp_client`: messages of 4 KB over one session to one minimal Go server on the loopback (EHLO, MAIL, RCPT,
   DATA), the module's client against `net/smtp`'s, per message;
+- `smtp_accept`: connections in turn to the module's server in the same process, each the greeting read, QUIT and
+  its 221, and the server's end read, against a minimal Go server and client doing the same, per connection;
 - `smtp_server`: the same messages from `net/smtp`'s client, the module's server against a minimal Go server written
   by hand, per message.

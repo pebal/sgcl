@@ -19,7 +19,8 @@
 //     head read one way by one server and another way by the next).
 // Built with libFuzzer (tests/fuzz/run.sh http_head) or replayed by the
 // library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/net/http/http.h"
+#include <sgcl/net/http/http.h>
+#include <src/net/http/detail/parser.h>
 
 #include <cstdint>
 #include <cstdlib>
@@ -54,9 +55,9 @@ namespace {
     std::string fields_text(const headers& h) {
         std::string out;
         for (auto& f : HeadersAccess::fields(h)) {
-            out.append(f.first.view());
+            out.append(f.first.as_string_view());
             out += ": ";
-            out.append(f.second.view());
+            out.append(f.second.as_string_view());
             out += "\r\n";
         }
         return out;
@@ -83,8 +84,8 @@ namespace {
         }
         check(line.method_at + line.method_size <= head.size());
         check(line.target_at + line.target_size <= head.size());
-        r.method = std::string(head.view().substr(line.method_at, line.method_size));
-        r.target = std::string(head.view().substr(line.target_at, line.target_size));
+        r.method = std::string(head.as_string_view().substr(line.method_at, line.method_size));
+        r.target = std::string(head.as_string_view().substr(line.target_at, line.target_size));
         check(is_token(r.method));
         check(!r.target.empty());
         check(HeadersAccess::count(h, "host") <= 1);
@@ -133,7 +134,7 @@ namespace {
         check(!(te && cl) || framing.kind == Framing::none);
         // written back and parsed again: the same
         std::string again = "HTTP/1." + std::to_string(line.minor) + " " + std::to_string(line.status) + " " +
-                            std::string(head.view().substr(line.reason_at, line.reason_size)) + "\r\n" + fields_text(h) + "\r\n";
+                            std::string(head.as_string_view().substr(line.reason_at, line.reason_size)) + "\r\n" + fields_text(h) + "\r\n";
         string head2(again);
         StatusLine line2;
         headers h2;

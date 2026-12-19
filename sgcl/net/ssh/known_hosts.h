@@ -5,18 +5,21 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "keys.h"
-#include "../error.h"
-#include "../ip.h"
-#include "../../core/detail/handle_word.h"
-#include "../../crypto/hmac.h"
-#include "../../crypto/random.h"
-#include "../../crypto/sha1.h"
-#include "../../io/file.h"
-#include "../../io/os.h"
-#include "../../time/datetime.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
 
-#include <mutex>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/core/string.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/io/error.h>
+#include <sgcl/net/ssh/keys.h>
+#include <sgcl/net/error.h>
+#include <sgcl/core/detail/handle_word.h>
+
+#include <cstddef>
+#include <cstdint>
 #include <string>
 #include <string_view>
 
@@ -27,7 +30,7 @@
 // other than 22, or one name hashed ("|1|salt|HMAC-SHA1(salt, name)", what
 // ssh-keygen -H writes); the marker @cert-authority for a key that signs
 // the hosts' certificates, @revoked for a key never to be taken.
-namespace sgcl::net::ssh {
+namespace sgcl::inline v1::net::ssh {
     namespace detail {
         enum : uint8_t {
             KnownPlain = 0,
@@ -41,181 +44,32 @@ namespace sgcl::net::ssh {
             ssh::public_key key;
         };
 
-        struct KnownHostsState {
-            std::mutex m;
-            vector<KnownEntry> entries;
-            string path;   // the file add() appends to; empty: none
-        };
-
-        SGCL_INLINE_HOT char lower(char c) noexcept {
-            return c >= 'A' && c <= 'Z' ? char(c - 'A' + 'a') : c;
-        }
-
-        // A pattern with * and ? over a name, blind to case
-        inline bool glob(std::string_view p, std::string_view s) noexcept {
-            size_t pi = 0, si = 0, star = std::string_view::npos, mark = 0;
-            while (si < s.size()) {
-                if (pi < p.size() && (p[pi] == '?' || lower(p[pi]) == lower(s[si]))) {
-                    ++pi;
-                    ++si;
-                } else if (pi < p.size() && p[pi] == '*') {
-                    star = pi++;
-                    mark = si;
-                } else if (star != std::string_view::npos) {
-                    pi = star + 1;
-                    si = ++mark;
-                } else {
-                    return false;
-                }
-            }
-            while (pi < p.size() && p[pi] == '*') {
-                ++pi;
-            }
-            return pi == p.size();
-        }
+        struct KnownHostsState;   // src/net/ssh/known_hosts_state.h (the library's alone)
 
         // The name a host is known by: "host" on port 22, "[host]:port" on
         // any other
-        inline std::string known_name(std::string_view host, uint16_t port) {
-            if (port == 22) {
-                return std::string(host);
-            }
-            return "[" + std::string(host) + "]:" + std::to_string(port);
-        }
+        SGCL_API std::string known_name(std::string_view host, uint16_t port);
 
         // "|1|salt|hash" against a name
-        inline bool hashed_matches(std::string_view field, std::string_view name) {
-            if (field.substr(0, 3) != "|1|") {
-                return false;
-            }
-            std::string_view rest = field.substr(3);
-            size_t bar = rest.find('|');
-            if (bar == std::string_view::npos) {
-                return false;
-            }
-            auto salt = encoding::base64::standard.decode(string(rest.substr(0, bar)));
-            auto hash = encoding::base64::standard.decode(string(rest.substr(bar + 1)));
-            if (!salt || !hash || hash->size() != 20) {
-                return false;
-            }
-            auto mac = crypto::hmac<crypto::sha1>::of(slice<const byte>(reinterpret_cast<const byte*>(name.data()), name.size()), salt->as_slice());
-            return std::memcmp(mac.data(), hash->data(), 20) == 0;
-        }
+        SGCL_API bool hashed_matches(std::string_view field, std::string_view name);
 
         // Whether a line's patterns take the name: one of them matches and
         // none of the negated ones does
-        inline bool patterns_match(std::string_view patterns, std::string_view name) {
-            if (patterns.substr(0, 3) == "|1|") {
-                return hashed_matches(patterns, name);
-            }
-            bool matched = false;
-            size_t from = 0;
-            while (from <= patterns.size()) {
-                size_t comma = patterns.find(',', from);
-                std::string_view p = patterns.substr(from, comma == std::string_view::npos ? std::string_view::npos : comma - from);
-                if (!p.empty()) {
-                    bool negated = p[0] == '!';
-                    if (negated) {
-                        p.remove_prefix(1);
-                    }
-                    if (glob(p, name)) {
-                        if (negated) {
-                            return false;
-                        }
-                        matched = true;
-                    }
-                }
-                if (comma == std::string_view::npos) {
-                    break;
-                }
-                from = comma + 1;
-            }
-            return matched;
-        }
+        SGCL_API bool patterns_match(std::string_view patterns, std::string_view name);
 
-        // A line of the file read into an entry; false for a comment, an
-        // empty line or one that cannot be read (passed over, as OpenSSH
-        // passes them over)
-        inline bool read_known_line(std::string_view line, KnownEntry& out) {
-            auto skip = [&](size_t i) {
-                while (i < line.size() && (line[i] == ' ' || line[i] == '\t')) {
-                    ++i;
-                }
-                return i;
-            };
-            auto word = [&](size_t& i) {
-                size_t b = i;
-                while (i < line.size() && line[i] != ' ' && line[i] != '\t') {
-                    ++i;
-                }
-                return line.substr(b, i - b);
-            };
-            size_t i = skip(0);
-            if (i == line.size() || line[i] == '#' || line[i] == '\r') {
-                return false;
-            }
-            std::string_view first = word(i);
-            out.marker = KnownPlain;
-            if (first == "@cert-authority") {
-                out.marker = KnownCertAuthority;
-            } else if (first == "@revoked") {
-                out.marker = KnownRevoked;
-            } else if (!first.empty() && first[0] == '@') {
-                return false;
-            }
-            std::string_view patterns = first;
-            if (out.marker != KnownPlain) {
-                i = skip(i);
-                patterns = word(i);
-            }
-            i = skip(i);
-            auto key = ssh::public_key::parse(string(line.substr(i)));
-            if (patterns.empty() || !key) {
-                return false;
-            }
-            out.patterns = string(patterns);
-            out.key = *key;
-            return true;
-        }
+        // "host:port" or "host" (port 22) taken apart, the host in lower
+        // case as ssh looks a host up (a hashed line holds the hash of the
+        // lower-case name)
+        SGCL_API bool host_and_port(std::string_view address, std::string& host, uint16_t& port);
 
-        inline void read_known(std::string_view text, vector<KnownEntry>& out) {
-            size_t from = 0;
-            while (from < text.size()) {
-                size_t nl = text.find('\n', from);
-                std::string_view line = text.substr(from, nl == std::string_view::npos ? std::string_view::npos : nl - from);
-                KnownEntry e;
-                if (read_known_line(line, e)) {
-                    out.push_back(std::move(e));
-                }
-                if (nl == std::string_view::npos) {
-                    break;
-                }
-                from = nl + 1;
-            }
-        }
+        // Whether a host certificate holds for a host now: of the host
+        // type, valid, no critical option (none is defined for hosts, and
+        // one not known refuses it), its principals patterns with * and ?
+        // over the host (ssh's wildcard principals; an empty list: any)
+        SGCL_API bool host_certificate_holds(const certificate& c, std::string_view host, uint64_t now) noexcept;
 
-        // "host:port" or "host" (port 22) taken apart
-        inline bool host_and_port(const string& address, std::string& host, uint16_t& port) {
-            std::string_view v = address.view();
-            if (auto hp = split_host_port(v)) {
-                auto p = parse_port(hp->port);
-                if (!p || hp->host.empty()) {
-                    return false;
-                }
-                host.assign(hp->host);
-                port = *p;
-                return true;
-            }
-            if (v.empty() || v.find(':') != std::string_view::npos) {
-                return false;
-            }
-            host.assign(v);
-            port = 22;
-            return true;
-        }
-
-        inline io::error known_error(net::errc code, const string& address, std::string_view what) noexcept {
-            return io::error(net::make_error_code(code), "ssh known_hosts", string(std::string(address.view()) + ": " + std::string(what)));
+        inline io::error known_error(net::errc code, std::string_view address, std::string_view what) noexcept {
+            return io::error(net::make_error_code(code), "ssh known_hosts", string(std::string(address) + ": " + std::string(what)));
         }
 
         SGCL_INLINE_HOT bool same_kind(const ssh::public_key& a, const ssh::public_key& b) noexcept {
@@ -229,160 +83,55 @@ namespace sgcl::net::ssh {
     class known_hosts {
     public:
         // An empty set, of no file
-        known_hosts() noexcept
-        : _s(make_tracked<detail::KnownHostsState>()) {
-        }
+        SGCL_API known_hosts() noexcept;
 
         // The file of a user's: $HOME/.ssh/known_hosts
-        static string default_path() noexcept {
-            auto home = io::getenv(string("HOME"));
-            return string(std::string(home ? home->view() : std::string_view()) + "/.ssh/known_hosts");
-        }
+        SGCL_API static string default_path() noexcept;
 
         // The keys of a file (by default the user's); a file that is not
-        // there is an empty set, which add() creates. Lines that cannot be
-        // read are passed over
-        static expected<known_hosts, io::error> load(const string& path = default_path()) noexcept {
-            known_hosts k;
-            k._s->path = path;
-            auto text = io::read_text(path);
-            if (!text) {
-                if (text.error().is_not_found()) {
-                    return k;
-                }
-                return unexpected(text.error());
-            }
-            detail::read_known(text->view(), k._s->entries);
-            return k;
-        }
+        // there is an empty set, which add() creates.
+        // net::errc::invalid_known_hosts for a line marked @revoked or
+        // @cert-authority that does not read (its host patterns, a hashed
+        // name, its key), or a line of another marker: the error names the
+        // file and the line ("<path>:3: a @revoked line whose key does not
+        // read"), no byte of the line, and the first such line ends the
+        // read (DESIGN 1485). An unmarked line that does not read (a key of
+        // a kind not read here, a broken line) is passed over, as OpenSSH
+        // passes it, and so is a marked line of a well-formed key of a kind
+        // not read here: check() never accepts such a key, so its
+        // revocation or its authority decides nothing
+        SGCL_API static expected<known_hosts, io::error> load(const string& path = known_hosts::default_path()) noexcept;
 
-        // The keys of a text in the file's format, of no file
-        static known_hosts parse(const string& text) noexcept {
-            known_hosts k;
-            detail::read_known(text.view(), k._s->entries);
-            return k;
-        }
+        // The keys of a text in the file's format, of no file; `name` what
+        // an error points at ("known_hosts:3: ..."), the errors load's
+        SGCL_API static expected<known_hosts, io::error> parse(string_view text, string_view name = "known_hosts") noexcept;
 
-        // Whether the key is the host's: "host:port" or "host" (port 22).
-        // A plain key matches a line of the host's names with that key; a
-        // host certificate one whose @cert-authority line of the host's
-        // names holds the authority that signed it, valid now, for the host,
-        // of the host type. ssh_host_key_revoked for a key (or an authority)
+        // Whether the key is the host's: "host:port" or "host" (port 22),
+        // the name blind to case. A plain key matches a line of the host's
+        // names with that key; a host certificate one whose @cert-authority
+        // line of the host's names holds the authority that signed it, valid
+        // now, for the host (its principals patterns with * and ?), of the
+        // host type, with no critical option; or, as ssh retries it, a plain
+        // line of the key it certifies. ssh_host_key_revoked for a key (or an authority)
         // a @revoked line names, ssh_host_key_mismatch when the host is
         // known with another key of the same type, ssh_host_key_unknown
         // otherwise; invalid_address for an address that is neither form
-        expected<void, io::error> check(const string& address, const ssh::public_key& key) const noexcept {
-            std::string host;
-            uint16_t port;
-            if (!detail::host_and_port(address, host, port)) {
-                return unexpected(io::error(net::make_error_code(net::errc::invalid_address), "ssh known_hosts", address));
-            }
-            const std::string name = detail::known_name(host, port);
-            optional<ssh::certificate> cert = key.is_certificate() ? key.certificate() : nullopt;
-            bool known_other = false;
-            bool ok = false;
-            std::lock_guard<std::mutex> g(_s->m);
-            for (const auto& e : _s->entries) {
-                if (!detail::patterns_match(e.patterns.view(), name)) {
-                    continue;
-                }
-                if (e.marker == detail::KnownRevoked) {
-                    if (e.key == key || (cert && (e.key == cert->signature_key || e.key == cert->key))) {
-                        return unexpected(detail::known_error(net::errc::ssh_host_key_revoked, address, "the key is revoked"));
-                    }
-                    continue;
-                }
-                if (e.marker == detail::KnownCertAuthority) {
-                    if (cert && e.key == cert->signature_key &&
-                        detail::certificate_holds(*cert, certificate_type::host, host, uint64_t(time::now().unix()))) {
-                        ok = true;
-                    }
-                    continue;
-                }
-                if (e.key == key) {
-                    ok = true;
-                } else if (detail::same_kind(e.key, key)) {
-                    known_other = true;
-                }
-            }
-            if (ok) {
-                return {};
-            }
-            if (known_other) {
-                return unexpected(detail::known_error(net::errc::ssh_host_key_mismatch, address, "the host is known with another key"));
-            }
-            return unexpected(detail::known_error(net::errc::ssh_host_key_unknown, address, "the host is not known"));
-        }
+        SGCL_API expected<void, io::error> check(string_view address, const ssh::public_key& key) const noexcept;
 
         // A line for the host and the key added, and appended to the file
-        // the set was loaded from (made when it is not there); hashed, its
-        // name is written as ssh-keygen -H writes it
-        expected<void, io::error> add(const string& address, const ssh::public_key& key, bool hashed = false) const noexcept {
-            std::string host;
-            uint16_t port;
-            if (!detail::host_and_port(address, host, port)) {
-                return unexpected(io::error(net::make_error_code(net::errc::invalid_address), "ssh known_hosts", address));
-            }
-            std::string name = detail::known_name(host, port);
-            if (hashed) {
-                vector<byte> salt = crypto::random::bytes(20);
-                auto mac = crypto::hmac<crypto::sha1>::of(slice<const byte>(reinterpret_cast<const byte*>(name.data()), name.size()), salt.as_slice());
-                name = "|1|" + std::string(encoding::base64::standard.encode(salt.as_slice()).view()) + "|" +
-                       std::string(encoding::base64::standard.encode(slice<const byte>(mac.data(), mac.size())).view());
-            }
-            detail::KnownEntry e;
-            e.patterns = string(name);
-            e.key = key.with_comment(string());
-            std::string line = name + " " + std::string(e.key.to_string().view()) + "\n";
-            std::lock_guard<std::mutex> g(_s->m);
-            if (!_s->path.empty()) {
-                auto f = io::open(_s->path, io::open_flags::write | io::open_flags::create | io::open_flags::append, io::permissions(0600));
-                if (!f) {
-                    return unexpected(f.error());
-                }
-                auto w = f->write(string(line));
-                if (!w) {
-                    (void)f->close();
-                    return unexpected(w.error());
-                }
-                if (auto c = f->close(); !c) {
-                    return c;
-                }
-            }
-            _s->entries.push_back(std::move(e));
-            return {};
-        }
+        // the set was loaded from (made when it is not there); the name in
+        // lower case, hashed as ssh-keygen -H writes it when asked
+        SGCL_API expected<void, io::error> add(string_view address, const ssh::public_key& key, bool hashed = false) const noexcept;
 
-        // The lines held, as the file would have them (comments and lines
-        // that could not be read left out)
-        string to_string() const noexcept {
-            std::string out;
-            std::lock_guard<std::mutex> g(_s->m);
-            for (const auto& e : _s->entries) {
-                if (e.marker == detail::KnownCertAuthority) {
-                    out += "@cert-authority ";
-                } else if (e.marker == detail::KnownRevoked) {
-                    out += "@revoked ";
-                }
-                out.append(e.patterns.view());
-                out += ' ';
-                out.append(e.key.to_string().view());
-                out += '\n';
-            }
-            return string(out);
-        }
+        // The lines held, as the file would have them (comments and the
+        // lines passed over left out)
+        SGCL_API string to_string() const noexcept;
 
         // The lines held
-        size_t size() const noexcept {
-            std::lock_guard<std::mutex> g(_s->m);
-            return _s->entries.size();
-        }
+        SGCL_API size_t size() const noexcept;
 
         // The file add() appends to; empty for a set parsed from text
-        string path() const noexcept {
-            std::lock_guard<std::mutex> g(_s->m);
-            return _s->path;
-        }
+        SGCL_API string path() const noexcept;
 
     private:
         friend struct sgcl::detail::HandleWord;
@@ -402,3 +151,12 @@ namespace sgcl::net::ssh {
         tracked_ptr<detail::KnownHostsState> _s;
     };
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::net::ssh::known_hosts) == 8);
+    static_assert(alignof(sgcl::net::ssh::known_hosts) == 8);
+}
+#endif
+// ABI layout end

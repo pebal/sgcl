@@ -36,17 +36,19 @@ None.
 
 ## Notes
 
-Wait-free, and the search writes nothing: the erased nodes it meets are left to the insertions and erasures to
-unlink. The iterator holds the node: when another thread erases the key after the search found it, the iterator
-still reads it, and the key lives for as long as the iterator does. The key found is the set's own object, which
-may differ from `key` in what the comparison ignores.
+Lock-free, not wait-free: a read of a link is made again while another thread changes that very link
+([How it works](README.md#how-it-works)). The search writes nothing of the set: the erased nodes it meets are left to
+the insertions and erasures to unlink. The iterator holds the node: when another thread erases the key after the
+search found it, the iterator still reads it, and the key lives for as long as the iterator does, and the iterator
+may also keep keys that lay after it and were erased after it, at most all of those ([Rules](README.md#rules)). The
+key found is the set's own object, which may differ from `key` in what the comparison ignores.
 
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

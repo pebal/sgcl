@@ -3,14 +3,20 @@
 # sgcl::async::task\<T\>
 
 ```cpp
-#include "sgcl/async/coroutine.h"   // or "sgcl/async.h"
+#include <sgcl/async/coroutine.h>   // or <sgcl/async.h>
 
 namespace sgcl::async {
     template<class T = void>
-    class task;
+    class [[nodiscard]] task {
+    public:
+        using families = sgcl::families<family::completion>;
+    };
 
     template<>
-    class task<void>;
+    class [[nodiscard]] task<void> {
+    public:
+        using families = sgcl::families<family::completion>;
+    };
 }
 ```
 
@@ -32,15 +38,19 @@ on, its task-locals and the link of an executor's queue ([executor](../executor/
 In the terms of Go: `spawn(f())` is `go f()` with a handle kept for the result, [go](../go.md) is `go f()` itself, a
 task is a goroutine and the workers are Go's P's. What differs: a task is a stackless C++ coroutine, so only the body
 of a coroutine can suspend and a function it calls cannot, and it is cooperative, so a task that computes for a
-second holds its worker for a second. A task whose handle is dropped is not cancelled; it runs on to its end, as a
-goroutine does, and stops early only through a [stop_token](../stop_token/README.md) it looks at itself.
+second holds its worker for a second. A started task whose handle is dropped is not cancelled; it runs on to its end,
+as a goroutine does, and stops early only through a [stop_token](../stop_token/README.md) it looks at itself. A task
+that was never started is no goroutine yet: dropped, it is destroyed and does nothing, which is why the compiler
+names a task dropped where it was made.
 
 ## Rules
 
-- The task is lazy: nothing of the body runs until the first of [spawn](spawn.md), [wait](wait.md),
-  `co_await`, [result](result.md) or [resume](resume.md). `spawn` and `wait` put it on the pool of workers,
-  `co_await` where the awaiting task runs (its executor, its strand), as a call would; it takes the task-locals of
-  the task that starts it. A task resumed by hand on its first run takes the resumer's executor and task-locals.
+- The task is lazy: nothing of the body runs until the first of [spawn](spawn.md), [wait](wait.md), `co_await`,
+  [result](result.md) or [resume](resume.md). `spawn` and `wait` put it on the pool of workers, `co_await` where the
+  awaiting task runs, as a call would: on a worker it runs at once on the same worker where the scheduler makes a
+  transfer (its page says where), else it is made ready on that worker, and on an executor or a strand it goes on
+  that one's queue; it takes the task-locals of the task that starts it. A task resumed by hand on its first run
+  takes the resumer's executor and task-locals.
 - A waiting task is nowhere: a frame on the managed heap and a word on the list of what it waits for, which holds the
   frame for the length of the wait, so a task nobody holds may wait.
 - A task is awaited by one coroutine at a time (debug builds assert it); the same coroutine may await it again
@@ -50,11 +60,48 @@ goroutine does, and stops early only through a [stop_token](../stop_token/README
 - What the coroutine `co_return`s is kept in the frame for `result()`; what it throws is kept there too, and
   `result()`, `wait()` and `co_await` rethrow it, every time. An exception of a task let go of, which nobody reads,
   goes to [on_unhandled](../on_unhandled.md)'s handler.
-- A task let go of — its object dropped, assigned over or [detached](detach.md) — runs on to its end if it
-  started, wherever it waits, and destroys its frame itself then; one that never started is destroyed with its
-  frame. Letting go is not cancelling: a task that is to end early is given a [stop_token](../stop_token/README.md).
-- Move-only. The object is two words, a `frame_ptr` that holds the frame by a root, so it lives anywhere: on a
-  stack, in a managed object, in a `std` container (a `sgcl::vector<async::task<T>>` holds many tasks).
+- A task let go of — its object dropped, assigned over, [detached](detach.md) or [destroyed](destroy.md) after it
+  started — runs on to its end if it started, wherever it waits, and destroys its frame itself then; one that never
+  started is destroyed with its frame. Letting go is not cancelling: a task that is to end early is given a
+  [stop_token](../stop_token/README.md).
+- The class is marked `[[nodiscard]]`. A task a coroutine or an `async_` function returns has not started yet, so
+  one let go of in the statement that made it — `f();` of a coroutine, `io::async_write_file(path, text);`,
+  `c.async_write(data);` — is destroyed unstarted and its work is never done; the task [spawn](../spawn.md) returns
+  has started, and runs on to its end when its handle is let go of. The compiler names either statement (clang's warning
+  `-Wunused-value`, on by default). A task is awaited, waited for, [spawned](../spawn.md) with its handle kept, or
+  started and let go of on purpose by [go](../go.md). A drop meant as such is written
+  `(void)f();  // nodiscard: <why>`, and it still runs nothing.
+- A task that nothing can resume any more is abandoned: it waits on what was dropped with it (a channel only its
+  frame holds, a task that hangs so), or it never started and its object is in an abandoned frame. Its frame is
+  unreachable, and the collector destroys it: the destructors of its locals and parameters run, once, on a
+  collector's thread, so a [mutex](../mutex/README.md)'s guard in it unlocks the mutex and a child task in it goes with
+  it. Those destructors follow the rule of a managed object's ([the rules of core](../../core/README.md#the-rules),
+  5). A task waiting on what someone else still holds (a channel with a live sender) is not abandoned: it waits on,
+  as a blocked goroutine does.
+- So the destructors of a suspended task's locals may run in a sweep, on a collector's thread, when its frame is
+  abandoned while it waits. A lock held across a `co_await` is an [async::mutex](../mutex/README.md)'s guard, whose
+  release is good on any thread, never a `std::mutex` or a lock of your own; and what has side effects when
+  released (a file to flush, a transaction to end, a message to send) is released before the task suspends.
+- An exception of a task that ended, whose object is in an abandoned frame or other garbage beside it, is dropped
+  with the task, not given to the handler: the task keeps the exception in a managed object of its own, which nothing
+  but the task's frame holds, so it dies in the same sweep as the frame and may be destroyed before the frame is;
+  the sweep cannot hand it to anyone.
+- Move-only. The object is two words, a `frame_ptr`, so it lives anywhere: on a stack, in a managed object or a frame
+  (where it holds its frame as a `tracked_ptr` does), in a `std` container (where it holds it by a root); a
+  `sgcl::vector<async::task<T>>` holds many tasks.
+- A task's body that, after a `co_await`, makes a string through an inline helper from a buffer on the helper's
+  stack can be built wrong by clang at `-O2` and `-O3` with libc++ on AArch64 (LLVM issue 236815): put the
+  helper out of line ([a defect of clang in coroutines](../README.md#a-defect-of-clang-in-coroutines)).
+
+## How it works
+
+A task's frame is held by whatever can resume it: its object, the list of what it waits for (a channel's, a
+timer's, a mutex's), the queue of the ready, the task that awaits it (the awaited task holds its awaiter's frame,
+and the awaiter's frame holds the awaited task's object). When none of them is reachable any more, the frame is
+garbage like any object, a cycle of tasks included, and the sweep that frees it destroys the coroutine first:
+the destructors run on the sweeping thread, before the frame's memory is reused, never while the task runs. A task
+that ends, or is destroyed by its owner, costs the sweep nothing; an abandoned one costs the destructors of what its
+frame holds.
 
 ## Template parameters
 
@@ -66,7 +113,7 @@ goroutine does, and stops early only through a [stop_token](../stop_token/README
 
 | Type | Definition |
 |---|---|
-| `promise_type` | the promise of the coroutine, derived from [managed_frame](../../core/managed_frame.md): `initial_suspend` suspends (the task is lazy), `return_value` moves the value into an `optional<T>`, `unhandled_exception` keeps the exception; the final suspension marks the task done, wakes a thread in `wait()` and hands the awaiting coroutine to the scheduler. A program does not call it. |
+| `promise_type` | the promise of the coroutine, derived from [managed_frame](../../core/managed_frame.md): `initial_suspend` suspends (the task is lazy), `return_value` moves the value into an `optional<T>`, `unhandled_exception` keeps the exception; the final suspension marks the task done, wakes a thread in `wait()`, and passes the worker to the awaiting coroutine by a symmetric transfer, or hands that coroutine to the scheduler where no transfer is made ([scheduler](../scheduler/README.md#how-it-works)). A program does not call it. |
 | `awaiter` | what `co_await t` uses ([wait, operator co_await](wait.md)) |
 
 ## Member functions
@@ -97,7 +144,7 @@ goroutine does, and stops early only through a [stop_token](../stop_token/README
 | [spawn](spawn.md) | puts the task on the scheduler's queue |
 | [resume](resume.md) | runs the coroutine by hand, on the calling thread, to its next suspension |
 | [detach](detach.md) | lets go of the task, which runs on to its end |
-| [destroy](destroy.md) | destroys the coroutine of a task that never ran or is done |
+| [destroy](destroy.md) | destroys a task that never ran or is done; lets go of one that started, as detach does |
 
 ## Specializations
 
@@ -107,16 +154,18 @@ and `result()` return `void`, and `co_await t` gives nothing; each rethrows what
 
 ## Complexity
 
-The frame is allocated once, as a managed buffer, when the coroutine function is called. A start is one push on a
-queue of the scheduler. The end of a task is one exchange on a word of the promise, a notify only when a thread
-waits in `wait()`, and a push of the awaiting coroutine; a `co_await` of a task that is done does not suspend.
+The frame is allocated once, as a managed buffer, when the coroutine function is called. A start by
+[spawn](spawn.md) or [wait](wait.md), or off a worker, is one push on a queue of the scheduler; a start by `co_await`
+on a worker is a tail call. The end of a task is one exchange on a word of the promise, a notify only when a thread
+waits in `wait()`, and a tail call into the awaiting coroutine, or a push of it where no transfer is made
+([scheduler](../scheduler/README.md#how-it-works)); a `co_await` of a task that is done does not suspend.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -168,3 +217,4 @@ Output:
 - [on_unhandled](../on_unhandled.md): what becomes of an exception nobody reads
 - [managed_frame](../../core/managed_frame.md), [frame_ptr](../../core/frame_ptr/README.md): the managed frame under a task
 - [README: Coroutines](../README.md#coroutines)
+- [family::completion](../family/completion.md): the family it declares

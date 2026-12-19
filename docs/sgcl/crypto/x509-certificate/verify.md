@@ -20,18 +20,43 @@ only ordering them. **At most ten intermediates**, no certificate twice (a loop 
 hundred signatures tried (Go's budget: on a hostile pool of RSA-16384 keys about a second).
 
 Each signature is checked: RSA PKCS #1 v1.5 and PSS (MGF1 over the same hash, the salt as long as the hash — the three
-sets of parameters Go takes — and the signature's salt exactly that long, as Go and OpenSSL check it), ECDSA on P-256
-and P-384, Ed25519; over SHA-256, SHA-384 and SHA-512. **MD5 and SHA-1 are never accepted**
+sets of parameters Go takes — and the signature's salt exactly that long, as Go and OpenSSL check it), ECDSA on P-256,
+P-384 and P-521, Ed25519, Ed448; over SHA-256, SHA-384 and SHA-512. **MD5 and SHA-1 are never accepted**
 (`insecure_algorithm`), as Go has them since 1.18. A root's own signature is never checked: any certificate of the
-roots ends a chain, trusted as it is. Each certificate is valid at the time asked; each issuer is a CA (a version 3
-certificate needs basicConstraints with cA, its keyUsage, where there is one, keyCertSign); each pathLenConstraint is
-kept; no critical extension is left unhandled; the name constraints of every CA hold over every name below it; the
+roots ends a chain, trusted as it is. Each certificate is valid at the time asked; each intermediate is a CA by its
+basicConstraints with cA (a version 1 or 2 intermediate has none and does not sign; a root is trusted as it is), its
+keyUsage, where there is one, keyCertSign; each pathLenConstraint is
+kept; no critical extension is left unhandled; the name constraints of every CA hold over every name below it, but
+over a self-issued intermediate (RFC 5280 §6.1.3: its issuer's and its subject's bytes the same, a CA's new key
+signed by its old one), the leaf held to them self-issued or not; the
 extended key usages nest down the chain: walking down from the root, a certificate that lists usages (and not `any`)
 crosses out every usage asked it does not list, and the chain passes while one is left. The leaf is for the name or
 the address asked, as [verify_hostname](verify_hostname.md) and [verify_ip](verify_ip.md) check them.
 
 **Revocation is not checked**: no CRL, no OCSP, no certificate transparency; a revoked certificate verifies until it
 expires. **Policies are not validated** ([policies](policies.md)).
+
+**It performs the path validation of RFC 5280 §6, not the CA/Browser Forum's profile** of the Baseline Requirements
+**nor RFC 5280 §4's rules for what a CA writes**. A program that needs them checks them itself, on the certificates of
+the chain returned:
+
+- The subject's CN is ignored: the name asked is matched against the subjectAltName alone, a CN that differs from it
+  or is missing from it is not looked at.
+- Key kinds and sizes are not judged: an RSA key of 1024 bits or more of any length (2052 bits, not a multiple of 8)
+  signs, a 1024-bit root included; a leaf's key is not used, so a leaf with a P-192 or a DSA key, which the module
+  has no type for ([public_key](public_key.md) none), verifies. An RSA key under 1024 bits is no key and cannot sign.
+- The forms of the authority and subject key identifiers (missing, an authorityKeyIdentifier of a root, one with
+  authorityCertIssuer or a serial number) and of the serial number (zero, negative, longer than 20 bytes) are not
+  judged.
+- A wildcard over a public suffix (`*.com`, `*.co.uk`) is matched as any other; the module has no list of public
+  suffixes.
+- A CA certificate presented as the leaf (basicConstraints cA, keyCertSign) verifies; a leaf without extKeyUsage, or
+  with `anyExtendedKeyUsage` or a critical one, allows the usage asked.
+- Which extensions a CA must mark critical (basicConstraints of a root, nameConstraints, policyConstraints, a
+  subjectAltName beside an empty subject) and which it must not (a subjectAltName beside a non-empty subject), name
+  constraints in a leaf, an extKeyUsage in a root, a CA with an empty subject, a leaf with keyCertSign, a `dNSName`
+  with an underscore and a dNSName constraint written with a leading `.` (taken as the names below the domain) are not
+  judged.
 
 ## Parameters
 
@@ -60,7 +85,8 @@ That of the signatures checked, at most a hundred, and of the name constraints, 
 ## Exceptions
 
 None of its own: a certificate, however broken, is the error returned. Without roots of its own, the first call
-reads the system's roots, as [certificate_pool::system](../x509-certificate_pool/system.md) does.
+reads the system's roots, as [certificate_pool::system](../x509-certificate_pool/system.md) does; in a run of
+[sgcl::sim](../../sim/README.md), on its thread, every call reads the run's machine's, as it does there.
 
 ## Notes
 
@@ -85,16 +111,56 @@ Where this verification and OpenSSL's answer differently, it is mostly Go's answ
   name constraints it cannot be checked, and fails.
 - A SAN URI with no host, or with an IP address as its host, fails under every CA with name constraints, as in Go 1.27
   (RFC 5280 and OpenSSL fail it only under a CA with a URI subtree).
+- Under a CA with a URI subtree, a SAN URI's host must be a fully qualified domain name, labels of letters, digits and
+  hyphens (RFC 5280 §4.2.1.10): one percent-encoded (`https://ex%61mple.com/`, `example.com` once decoded), with a
+  `*`, an underscore or a hyphen at a label's end fails, permitted or excluded. OpenSSL compares the text and accepts
+  them.
 - An IPv4-mapped address in a certificate's SAN is its IPv4 address, IPv4 ranges of the name constraints applying to
   it (Go keeps the 16 bytes and compares them with IPv6 ranges).
 - A host asked with a trailing dot (`example.com.`) is the name without it, as in Go.
+- Name constraints apply to the names of a certificate's subjectAltName, as in Go: a directoryName subtree is not
+  supported (a critical nameConstraints with one is `unhandled_critical_extension`), and the emailAddress attribute of
+  a subject without a subjectAltName is not checked against the email constraints, both of which RFC 5280 §4.2.1.10
+  and OpenSSL check. An otherName subtree is not supported either, nor a subtree whose minimum is not zero or which has
+  a maximum (RFC 5280 §4.2.1.10: such fields are processed or the certificate refused): a critical nameConstraints
+  with one is `unhandled_critical_extension` (OpenSSL refuses it as unsupported); a non-critical one keeps the
+  subtree's base, as if they were absent, where OpenSSL refuses it.
+
+Where it answers otherwise than Go, it is RFC 5280's answer (and OpenSSL's, the tests hold both):
+
+- An rfc822Name or URI constraint without a leading `.` names one host: `example.com` permits `a@example.com` and
+  `https://example.com/`, not `a@sub.example.com` nor `https://sub.example.com/`; `.example.com` permits the hosts
+  below it and not itself (RFC 5280 §4.2.1.10). Go takes `example.com` as the domain and its subdomains. A dNSName
+  constraint names the domain and the names below it, as in Go.
+- A self-issued intermediate is not held to the name constraints above it (RFC 5280 §6.1.3 (b)): a CA rolled over to
+  a new key keeps its own names. Go holds it to them. Self-issued is decided on the bytes of the names, as the chain is
+  built: an intermediate whose subject only reads like its issuer's (a PrintableString for a UTF8String) is held to
+  them, where OpenSSL, which compares the names folded, skips it.
+- An extKeyUsage that lists no usage, and a nameConstraints with an empty list of permitted or excluded subtrees, do
+  not parse ([parse](parse.md)); Go reads both as if absent, every usage allowed and no constraint.
+
+The suites it is tested against, run whole (tests/crypto/x509_pkits.cpp and x509_limbo.cpp, when the files are on the
+machine):
+
+- NIST's PKITS 1.0.1, section 4: of the 215 tests the interface can express, every invalid path is refused; 47 valid
+  ones are refused, the ones that need what is not here: DSA signatures (2), the comparison of names of RFC 5280 §7.1
+  in building the chain (5: the chain is built on the bytes of the names, as Go builds it), policy processing (15: a
+  critical policyConstraints, policyMappings or inhibitAnyPolicy), directoryName constraints (9) and CRLs named by a
+  directoryName distribution point or indirect (16, [revocation_list::status_of](../x509-revocation_list/status_of.md)).
+  The 9 tests that set an initial policy set or an initial explicit policy are not run: the options have neither.
+- x509-limbo (9802 of its 9807 cases; the 5 that limit the depth of the chain below ten intermediates are not run, the
+  options have no such limit): 51 invalid chains are accepted, those of the profile and issuance rules above: 28 of the
+  CA/Browser Forum's profile, 16 of RFC 5280 §4, 1 of policies, 3 of a CRL's profile, and 3 of pairs the suite marks
+  as conflicting (a leaf without extKeyUsage and a CA as the leaf, which RFC 5280's cases of the pairs accept; a
+  nameConstraints that is not critical, a rule of §4 for what a CA writes). 5 valid ones are refused: ML-DSA
+  signatures (3), directoryName and otherName constraints (2).
 
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
-#include "sgcl/time.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 
@@ -177,8 +243,8 @@ sgcl::crypto::x509: the certificate "CN=www.example.com,O=Example\, Inc." is sig
 The system's roots, at the time now:
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

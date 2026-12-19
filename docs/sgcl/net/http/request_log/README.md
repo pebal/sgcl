@@ -3,24 +3,29 @@
 # sgcl::net::http::request_log
 
 ```cpp
-#include "sgcl/net/http/middleware.h"   // or "sgcl/net/http.h"
+#include <sgcl/net/http/middleware.h>   // or <sgcl/net/http.h>
 
 namespace sgcl::net::http {
     class request_log;
 }
 ```
 
-**Requires [rooted](../../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../../core/box/README.md) outside a stack or a managed object.**
 
 A record of every exchange through [slog](../../../slog/README.md), a [middleware](../middleware.md), written once the
 response has gone: `request` at info, or at error for a 5xx, with `method`, `path`, `proto`, `status`, `bytes` (of the
 body), `duration` (from the middleware), `remote`, `user_agent`, and `request_id` when the request has an
-`X-Request-ID`. The same record as the server's [access_log](../server/access_log.md), which logs every exchange of the
-server; this one is for a route or a group of them, or for a logger of their own.
+`X-Request-ID`. The `path` is the one the client sent, before a middleware's rewrite ([set_url](../request/set_url.md)).
+The same record as the server's [access_log](../server/access_log.md), which logs every exchange of the server; this one
+is for a route or a group of them, or for a logger of their own. Like the access log, it writes no record of a hijacked
+exchange ([hijack](../response_writer/hijack.md), a [WebSocket](../websocket/README.md)'s accept): what the program
+writes over the connection it takes is not the response's status or bytes.
 
 ## Rules
 
 - Nothing managed per record: the attributes are views of the request and the response's counts.
+- A logger whose handler throws loses that record alone: the response has gone, the server's `on_error` is told of
+  the exception, and the connection goes on.
 - A handle of one word: copies share the logger.
 
 ## Member functions
@@ -33,7 +38,7 @@ server; this one is for a route or a group of them, or for a logger of their own
 ## Example
 
 ```cpp
-#include "sgcl/net/http.h"
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 

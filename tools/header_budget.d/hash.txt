@@ -1,0 +1,51 @@
+# The hash module (tools/header_budget.py; DESIGN 571 addendum, 572)
+check sgcl/hash.h sgcl/hash/**.h
+
+# The inline rule: the kernels every short input runs through stay in the headers (move_bodies.d/hash.py:
+# the hash tables and the per-record checksums call them per element; the long input's kernels are in the library)
+inline sgcl/hash/adler32.h adler_update            # Adler-32's loop over the bytes: per byte of every update
+inline sgcl/hash/detail/bytes.h load_le64          # a little-endian word of the input: per 8 bytes of every hash (the big-endian branch is constexpr)
+inline sgcl/hash/detail/wide.h multiply_wide       # the 64x64->128 product: per stripe and per mix of xxh3, xxh64 and siphash
+inline sgcl/hash/detail/xxh3.h xxh3_64_short       # XXH3-64 of up to 240 bytes: a key's hash per lookup (maphash, jump, concurrent's sketches)
+inline sgcl/hash/detail/xxh3.h xxh3_128_bytes      # XXH3-128 one-shot: the short input's dispatch, per key
+inline sgcl/hash/detail/xxh3.h xxh3_128_short      # XXH3-128 of up to 240 bytes: per key, as xxh3_64_short
+inline sgcl/hash/detail/xxh3.h update              # the stream's update: per update of a maphash (a table's key in parts) and of xxh3_64/128
+inline sgcl/hash/detail/xxh3.h _finish             # the stream's value: per key hashed through the stream
+inline sgcl/hash/detail/xxhash.h xxh32             # XXH32 one-shot: per key
+inline sgcl/hash/detail/xxhash.h xxh64             # XXH64 one-shot: per key
+inline sgcl/hash/fnv.h bytes                       # FNV-128's state as the digest: per value() of a key
+inline sgcl/hash/fnv.h update                      # FNV-128's loop over the bytes (fnv128, fnv128a): per byte
+inline sgcl/hash/siphash.h round                   # SipRound: per 8 bytes of every siphash
+inline sgcl/hash/siphash.h finish                  # the finalization rounds: per key
+inline sgcl/hash/siphash.h sip_tail                # the last 0..7 bytes: per key
+inline sgcl/hash/siphash.h siphash                 # SipHash one-shot: per key (keyed tables of adversarial keys)
+inline sgcl/hash/siphash.h update                  # the stream's update: per update
+
+# Budget rows (Apple clang 21, libc++, arm64; -std=c++20): the most preprocessed lines (measured + 5%), 2026-10-13
+# after the include diet of package C, io's headers not dieted yet (io/path.h brings <filesystem>); the
+# parse milliseconds are left to the measurement of the final state (the owner: no interim compile-time
+# measurements). A row is raised only with the reason in the commit.
+sgcl/hash.h                                       119200      -
+sgcl/hash/adler32.h                               116900      -
+sgcl/hash/consistent.h                             92800      -
+sgcl/hash/crc.h                                   117600      -
+sgcl/hash/crc32.h                                 117300      -
+sgcl/hash/crc64.h                                 117300      -
+sgcl/hash/detail/bytes.h                           73100      -
+sgcl/hash/detail/crc.h                             73200      -
+sgcl/hash/detail/crc_arm64.h                       88300      -
+sgcl/hash/detail/crc_fold.h                        73200      -
+sgcl/hash/detail/crc_paths.h                       88300      -
+sgcl/hash/detail/crc_x86.h                         73200      -
+sgcl/hash/detail/wide.h                            46900      -
+sgcl/hash/detail/xxh3.h                            88500      -
+sgcl/hash/detail/xxhash.h                          88200      -
+sgcl/hash/family.h                                 81400      -   # the tags of hash (DESIGN 787): core/family.h, slice.h, string.h, vector.h, which every member includes anyway (77491 lines measured, + 5%)
+sgcl/hash/fnv.h                                   117000      -
+sgcl/hash/hash.h                                  119200      -
+sgcl/hash/maphash.h                               117500      -
+sgcl/hash/mixin/hasher.h                          116800      -
+sgcl/hash/murmur3.h                               117000      -
+sgcl/hash/siphash.h                               117000      -
+sgcl/hash/xxh3.h                                  117500      -
+sgcl/hash/xxhash.h                                117100      -

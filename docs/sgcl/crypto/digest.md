@@ -3,16 +3,16 @@
 # sgcl::crypto::digest
 
 ```cpp
-#include "sgcl/crypto/hash_id.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/hash_id.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto {
-    vector<byte> digest(hash_id id, const slice<const byte>& data);
+    vector<byte> digest(hash_id id, span<const byte> data);
 }
 ```
 
 The digest of `data` by the algorithm `id` names: `sha256::of(data)` when `id` is `hash_id::sha256`, as a
 `vector<byte>` of `digest_size(id)` bytes, for where the algorithm comes from data — a certificate, a handshake, a
-key's parameters. The data is bytes or text, which the slice takes both. Where the digest is known in the code, its
+key's parameters. The data is bytes, a text through its `as_span()`. Where the digest is known in the code, its
 type's `of(data)` is simpler and gives an `array` with no allocation.
 
 ## Parameters
@@ -37,15 +37,15 @@ Linear in `data.size()`.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     auto id = crypto::hash_id::sha384;  // as a certificate names it
-    vector<byte> d = digest(id, "abc");
+    vector<byte> d = digest(id, string("abc").as_span());
     println("{} {}", d.size(), encoding::hex::encode(d));
     println("{}", encoding::hex::encode(d) == encoding::hex::encode(crypto::sha384::of("abc")));
 }

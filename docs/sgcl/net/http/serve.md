@@ -3,7 +3,7 @@
 # sgcl::net::http::serve, async_serve
 
 ```cpp
-#include "sgcl/net/http/serve.h"   // or "sgcl/net/http.h"
+#include <sgcl/net/http/serve.h>   // or <sgcl/net/http.h>
 
 namespace sgcl::net::http {
     expected<void, io::error> serve(const string& address, const string& directory,         // (1)
@@ -32,6 +32,11 @@ kind the options ask (weak, of the file's size and time, by default), the condit
 with `If-Range`, one range a 206 with its `Content-Range`, several a `multipart/byteranges` body, a range past the end
 416. The file goes by `sendfile` ([response_writer::write](response_writer/write.md)), a range of it too.
 
+What the options say of a [file_server](file_server/README.md) holds here too: a precompressed `name.br`, `name.zst` or
+`name.gz` beside a file is sent in its place to a client that takes it, with `Vary: Accept-Encoding` on every file; a
+fingerprinted name is cached for a year; a `fallback` serves a single-page app's routes
+([serve_options](serve_options.md)).
+
 1. Blocks the calling thread, a thread of the program's (main's).
 2. The same for a task.
 
@@ -45,7 +50,7 @@ own.
 |---|---|
 | `address` | the address to listen on, `"host:port"`; no host is every address |
 | `directory` | the directory whose files are served |
-| `o` | the ETag and whether ranges are answered ([serve_options](serve_options.md)); a weak ETag and ranges by default |
+| `o` | the ETag, the ranges, the precompressed variants, the caching and the fallback ([serve_options](serve_options.md)); a weak ETag, ranges and variants by default |
 
 ## Return value
 
@@ -63,15 +68,15 @@ A task for each connection, for as long as it lives.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::mkdir_all("public");
-    (void)io::write_file("public/hello.txt", "hello from a file\n");
-    (void)io::write_file("secret.txt", "not for the web\n");
+    io::mkdir_all("public");
+    io::write_file("public/hello.txt", "hello from a file\n");
+    io::write_file("secret.txt", "not for the web\n");
     auto served = net::http::serve(":8080", "public");
     println("{}", served.error().message());
 }

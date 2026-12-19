@@ -3,14 +3,14 @@
 # sgcl::net::http::sessions
 
 ```cpp
-#include "sgcl/net/http/session.h"   // or "sgcl/net/http.h"
+#include <sgcl/net/http/session.h>   // or <sgcl/net/http.h>
 
 namespace sgcl::net::http {
     class sessions;
 }
 ```
 
-**Requires [rooted](../../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../../core/box/README.md) outside a stack or a managed object.**
 
 The sessions of a server's requests, a [middleware](../middleware.md): before the handler, each request's
 [session](../session/README.md) is loaded from its cookie (a new one when it has none, or one past its time); the
@@ -28,7 +28,26 @@ has none (gorilla/sessions is the usual package, with the same two stores).
 - A cookie is set only when something is to be kept: a session new and empty (an anonymous visitor's) sets none; one
   read and left as it was sets none again (but with an idle timeout, whose last use the sealed cookie carries).
 - A session lives `max_age` from its start and `idle_timeout` from its last request; past either it is a new one.
-- A handle of one word: copies share the store and the keys. The keys live in plain memory, zeroed when the store goes.
+- The memory store holds at most `max_sessions` (100 000 by default); past it a new session ends the least recently
+  used one, an eviction rather than a refusal, so that a flood of new sessions forces logins again instead of refusing
+  every login. It keeps no share by client: a session is the only thing that names its client, so the store cannot
+  tell whose a new one is; who may start a session is the program's handler's decision (one made at login is one
+  per user).
+- A handle of one word: copies share the store and the keys. The keys live in plain memory, zeroed when the store goes:
+  the cookie store's sealing keys, and the memory store's key of the ids.
+
+## How it works
+
+The memory store keeps no id. An id is a bearer secret, so the store's entries are keyed by the HMAC-SHA-256 of the id
+under a random key of 32 bytes made for each `sessions` object, held in plain memory and zeroed when the store goes, as
+the cookie store's keys are. A request's lookup computes that HMAC of the value of its cookie where it lies in the
+request, with no copy of it, and an entry's 32 bytes are compared in fixed time; what the store's hash map spreads
+by is part of the HMAC, which a client cannot steer without the key. A stored session costs its values and its entry,
+about 3.2 KB of managed memory with one short value ([in_memory](in_memory.md)); a request that carries a session
+cookie costs one HMAC of its 22 characters. A save looks only at the least recently used end of the store, for what is
+past the bound or expired, never at the whole store. The id a session holds is a
+[crypto::secret_text](../../../crypto/secret_text/README.md), zeroed when the session ends, is renewed, or its request
+has ended ([session::id](../session/id.md)); the `Set-Cookie` field carries it, its form on the wire.
 
 ## Member types
 
@@ -48,9 +67,9 @@ has none (gorilla/sessions is the usual package, with the same two stores).
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 

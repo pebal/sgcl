@@ -28,19 +28,19 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     crypto::shake256 x;
-    x.update("seed");
-    println(encoding::hex::encode(x.read(32)));
+    x.update(string("seed").as_span());
+    println(encoding::hex::encode(x.read(32).as_span()));
     x.reset();
-    x.update("abc");  // open again after the read
-    println(encoding::hex::encode(x.read(32)));
+    x.update(string("abc").as_span());  // open again after the read
+    println(encoding::hex::encode(x.read(32).as_span()));
 }
 ```
 

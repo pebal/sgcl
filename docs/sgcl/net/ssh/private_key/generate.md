@@ -31,8 +31,8 @@ Constant for Ed25519 and ECDSA; an RSA key's primes are searched for (a second o
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/ssh.h"
+#include <sgcl/io.h>
+#include <sgcl/net/ssh.h>
 
 using namespace sgcl;
 

@@ -9,7 +9,10 @@ expected<pair<net::connection, io::reader>, io::error> hijack() noexcept;
 Hands the connection over to the program, Go's `Hijacker.Hijack`, for a WebSocket or a protocol of its own: the
 [connection](../../connection/README.md), and a [reader](../../../io/reader/README.md) of what is left of it, whose first bytes are
 the ones the server had read past this request. The server then sends nothing more on it, does not close it and
-does not log the exchange; what is written, read and closed is the program's.
+does not log the exchange; what is written, read and closed is the program's. The connection keeps its place of
+the server's `max_connections` and of its address's share until it is closed, and the server's `write_idle_timeout`
+(60 s by default): a write of the program's that the socket can take no more of for that long fails with
+`std::errc::timed_out`, and what follows is the program's, `on_error` told nothing.
 
 Only before the head has gone. Over HTTP/2 a response is a stream, not a connection, and there is no hijack (Go has
 no Hijacker there either).
@@ -39,10 +42,10 @@ A protocol of the program's after a request: the server's handler takes the conn
 case; the client speaks it over a connection of its own.
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -62,7 +65,7 @@ int main() {
             }
             co_await c.async_write(string(line->value()).to_upper() + "\n");
         }
-        co_await c.async_close();
+        if (auto done = co_await c.async_close(); !done) println("{}", done.error().message());
     });
     net::listener incoming = net::tcp::listen("127.0.0.1:0");
     auto serving = async::spawn(srv.async_serve(incoming));
@@ -70,7 +73,7 @@ int main() {
     net::connection c = net::tcp::connect(incoming.local_endpoint());
     c.write("GET /shout HTTP/1.1\r\nHost: x\r\nUpgrade: shout\r\n\r\nhello\nworld\n");
     c.close_write();
-    print("{}", c.read_all_text().value());
+    print("{}", c.read_all_text().value().replace("\r\n", "\n"));  // the head's CRLF as plain lines
     srv.shutdown();
 }
 ```

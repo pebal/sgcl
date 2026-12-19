@@ -8,8 +8,8 @@
 // SpecialCasing.txt are about (the rule of the final sigma among them),
 // and the conditional mappings of the three languages, which Python does
 // not do and which are written out here from the file.
-#include "tests/types.h"
-#include "tests/txt/case_tests.h"
+#include <tests/types.h>
+#include <tests/txt/case_tests.h>
 
 #include <string>
 

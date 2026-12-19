@@ -9,8 +9,10 @@ server& use(M middleware);
 
 Adds a middleware around every request of the server ([middleware](../middleware.md)): around the routing, as Go's
 `handler = cors(mux)`, so that a request of no route — the 404, the 405 and the redirects of the router — goes through it
-too. The first given is the outermost; each passes the request on to the next, the last to the router. Read when
-[serve](serve.md) is called, as the server's fields are.
+too. The first given is the outermost; each passes the request on to the next, the last to the router. Given before the
+first [serve](serve.md) of the server or of a copy, which composes the middlewares around the router; after it,
+`use` throws. A middleware here that changes the request's URL
+([set_url](../request/set_url.md)) rewrites it: the router takes the request by the new URL.
 
 The middleware is one of:
 
@@ -42,13 +44,17 @@ task.
 
 ## Exceptions
 
-What the copy of `middleware` throws.
+- `std::logic_error` when a serve of the server or of a copy began, one that then failed included: the middleware
+  would reach no request.
+- What the copy of `middleware` throws.
+
+The middlewares are left as they were.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 

@@ -3,7 +3,7 @@
 # sgcl::crypto::p256::public_key::from_pkix_der
 
 ```cpp
-static expected<public_key, error> from_pkix_der(const slice<const byte>& data) noexcept;
+static expected<public_key, error> from_pkix_der(span<const byte> data) noexcept;
 ```
 
 Reads a SubjectPublicKeyInfo (RFC 5280 §4.1.2.7, RFC 5480) of this curve, Go's `x509.ParsePKIXPublicKey` for an
@@ -43,9 +43,9 @@ managed memory.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

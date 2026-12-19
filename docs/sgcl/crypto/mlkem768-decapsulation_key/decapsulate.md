@@ -3,29 +3,28 @@
 # sgcl::crypto::mlkem768::decapsulation_key::decapsulate
 
 ```cpp
-expected<secret<32>, error> decapsulate(const slice<const byte>& ciphertext) const;
+expected<secret<32>, error> decapsulate(span<const byte> ciphertext) const;
 ```
 
-The shared key of a ciphertext sent to this key (FIPS 203's ML-KEM.Decaps), Go's `Decapsulate`: the key the
-sender's [encapsulate](../mlkem768-encapsulation_key/encapsulate.md) made. A ciphertext of the right length that is
-not a genuine one, made for another key or changed on the way, is no error: it decapsulates to a pseudorandom key
-derived from z and the ciphertext (the implicit rejection of FIPS 203 §6.3), in the same time as a genuine one. The
-protocol finds out when the two sides' keys do not match, and an attacker learns nothing from the answer or its
-timing.
+The shared key of a ciphertext sent to this key (FIPS 203's ML-KEM.Decaps), Go's `Decapsulate`: the key the sender's
+[encapsulate](../mlkem768-encapsulation_key/encapsulate.md) made. A ciphertext of the set's length that is not a genuine one, made
+for another key or changed on the way, is no error: it decapsulates to a pseudorandom key derived from z and the
+ciphertext (the implicit rejection of FIPS 203 §6.3), in the same time as a genuine one. The protocol finds out when
+the two sides' keys do not match, and an attacker learns nothing from the answer or its timing.
 
-`mlkem512::decapsulation_key::decapsulate` takes a ciphertext of 768 bytes, `mlkem1024`'s one of 1568; the shared
-key is 32 bytes in every set.
+The ciphertext is the set's `ciphertext_size`: 768 bytes for `mlkem512`, 1088 for `mlkem768`, 1568 for `mlkem1024`.
+The shared key is 32 bytes in every set.
 
 ## Parameters
 
 | Parameter | Description |
 |---|---|
-| `ciphertext` | the ciphertext, `ciphertext_size` bytes (1088) |
+| `ciphertext` | the ciphertext, `ciphertext_size` bytes of the key's set |
 
 ## Return value
 
-The shared key, a [secret\<32\>](../secret/README.md), or a [crypto::error](../error/README.md) with `errc::malformed` for a
-ciphertext of another length.
+The shared key, a [secret\<32\>](../secret/README.md), or a [crypto::error](../error/README.md) with
+`errc::malformed` for a ciphertext of another length.
 
 ## Complexity
 
@@ -45,9 +44,9 @@ zeroed before the function returns.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -79,7 +78,6 @@ sgcl::crypto::mlkem768: a ciphertext of the wrong length
 
 ## See also
 
-- [mlkem768::encapsulation_key::encapsulate](../mlkem768-encapsulation_key/encapsulate.md): the shared key and its
-  ciphertext
+- [encapsulation_key::encapsulate](../mlkem768-encapsulation_key/encapsulate.md): the shared key and its ciphertext
 - [ML-KEM](../mlkem.md): the implicit rejection and what is secret
-- [sgcl::crypto::mlkem768::decapsulation_key](README.md)
+- [mlkem768::decapsulation_key](README.md)

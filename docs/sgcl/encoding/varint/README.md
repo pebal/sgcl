@@ -3,7 +3,7 @@
 # sgcl::encoding::varint
 
 ```cpp
-#include "sgcl/encoding/binary.h"   // or "sgcl/encoding.h"
+#include <sgcl/encoding/binary.h>   // or <sgcl/encoding.h>
 
 namespace sgcl::encoding {
     class varint;
@@ -83,8 +83,8 @@ Linear in the bytes of the number, ten at most.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

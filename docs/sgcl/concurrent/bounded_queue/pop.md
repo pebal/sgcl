@@ -20,7 +20,8 @@ The first element, moved out.
 
 ## Complexity
 
-Constant once there is an element, as `try_pop`; the wait is as long as the queue stays empty.
+Constant once there is an element, as `try_pop`; the wait is as long as the cell at the dequeue position is not
+published: the queue empty, or that cell's push not ended.
 
 ## Exceptions
 
@@ -39,9 +40,9 @@ never waits.
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;

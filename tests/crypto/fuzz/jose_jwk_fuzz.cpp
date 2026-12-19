@@ -18,7 +18,7 @@
 // A disagreement aborts; ASan and UBSan catch the rest.
 //
 //   tests/fuzz/run.sh tests/crypto/fuzz/jose_jwk_fuzz.cpp 300
-#include "sgcl/crypto/crypto.h"
+#include <sgcl/crypto/crypto.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -37,12 +37,12 @@ namespace {
         }
     }
 
-    std::string text(const crypto::secret_bytes& b) {
-        return std::string(reinterpret_cast<const char*>(b.as_slice().data()), b.size());
+    std::string text(const crypto::secret_text& t) {
+        return std::string(t.as_string_view());
     }
 
-    slice<const byte> bytes(const std::string& s) {
-        return slice<const byte>(reinterpret_cast<const byte*>(s.data()), s.size());
+    span<const byte> bytes(const std::string& s) {
+        return span<const byte>(reinterpret_cast<const byte*>(s.data()), s.size());
     }
 
     size_t depth(const encoding::json& j) {
@@ -67,7 +67,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         check(scanned, "a JSON object the scanner does not read");
         check(places.size() == j->size(), "the scanner finds another count of members");
         for (size_t i = 0; i < places.size(); ++i) {
-            check(places[i].key == std::string_view(j->members()[i].key.view()), "the scanner reads another key");
+            check(places[i].key == std::string_view(j->members()[i].key.as_string_view()), "the scanner reads another key");
         }
     }
     // a key
@@ -76,7 +76,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     if (k) {
         check(scanned, "a key of text the scanner does not read");
         auto priv = k->to_private_json();
-        auto again = jose::jwk::parse(priv);
+        auto again = jose::jwk::parse(priv.as_string_view());
         check(bool(again), "a key's private JSON does not read");
         check(*again == *k, "a key's private JSON reads to another key");
         check(text(again->to_private_json()) == text(priv), "a key's private JSON is not written the same again");
@@ -91,7 +91,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     // a key set
     auto s = crypto::detail::JoseTextAccess::jwk_set_of(input);
     if (s) {
-        auto again = jose::jwk_set::parse(s->to_private_json());
+        auto again = jose::jwk_set::parse(s->to_private_json().as_string_view());
         check(bool(again) && again->size() == s->size(), "a key set's private JSON does not read to as many keys");
     }
     return 0;

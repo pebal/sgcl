@@ -53,11 +53,11 @@ That of [send](send.md), and linear in the size of the body.
 A JSON answer read into a struct of the program's, through its `describe`:
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -65,7 +65,7 @@ struct echo {
     string data;
     int64_t length = 0;
 
-    void describe(encoding::field_list& f) {
+    void describe(field_list& f) {
         f.add("data", data);
         f.add("length", length);
     }
@@ -79,9 +79,9 @@ int main() {
         w.set_header("Content-Type", "application/json");
         w.write("{\"data\": \"" + text + "\", \"length\": " + req.header("Content-Length") + "}");
     });
-    net::listener listener = net::tcp::listen("127.0.0.1:0");
-    auto serving = async::spawn(srv.async_serve(listener));
-    string base = "http://127.0.0.1:" + to_string(listener.local_endpoint().port());
+    net::listener l = net::tcp::listen("127.0.0.1:0");
+    auto serving = async::spawn(srv.async_serve(l));
+    string base = "http://127.0.0.1:" + to_string(l.local_endpoint().port());
 
     net::http::client web;
     net::http::response res = web.post(base + "/echo", "text/plain", "buy milk");

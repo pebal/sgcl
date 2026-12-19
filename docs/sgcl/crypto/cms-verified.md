@@ -3,7 +3,7 @@
 # sgcl::crypto::cms::verified
 
 ```cpp
-#include "sgcl/crypto/cms.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/cms.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::cms {
     struct verified {
@@ -14,7 +14,7 @@ namespace sgcl::crypto::cms {
 }
 ```
 
-**Requires [rooted](../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::crypto::cms::verified` is what a verification gives.
 
@@ -29,9 +29,9 @@ namespace sgcl::crypto::cms {
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/crypto/smime.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/crypto/smime.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -41,19 +41,22 @@ int main() {
     crypto::x509::certificate_template ct;
     ct.common_name = "Example CA";
     ct.is_ca = true;
-    auto ca = crypto::x509::create_certificate(ct, ca_key);
+    auto ca = crypto::x509::create_certificate(ct, ca_key).value();
     auto key = crypto::p256::private_key::generate();
     crypto::x509::certificate_template lt;
     lt.common_name = "alice";
     lt.email_addresses = {"alice@example.test"};
     lt.ext_key_usages = {crypto::x509::ext_key_usage::email_protection};
-    auto alice = crypto::x509::create_certificate(lt, key.public_key().to_pkix_der(), ca, ca_key);
+    auto alice = crypto::x509::create_certificate(lt, key.public_key().to_pkix_der(), ca,
+                                                  ca_key).value();
     crypto::cms::verify_options trust;
     trust.chain.roots = crypto::x509::certificate_pool();
     trust.chain.roots->add(ca);
     auto when = time::datetime::from_unix(1800000000, time::zone::utc());
-    auto v = crypto::cms::verify(crypto::cms::sign("m", alice, key, {.signing_time = when}), trust);
-    println("{} {} {}", string(v->content), v->signer.size(), v->signing_time->unix());
+    auto v = crypto::cms::verify(crypto::cms::sign(string("m").as_span(), alice, key,
+                                                   {.signing_time = when}).value(),
+                                 trust);
+    println("{} {} {}", string(v->content), v->signer.size(), v->signing_time->unix_seconds());
 }
 ```
 

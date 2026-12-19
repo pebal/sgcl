@@ -41,14 +41,18 @@ stores it, relaxed, and a thread that asks at the same time computes it as well.
 value, so whichever store lands, the string's hash is the same. The time the hash takes is on
 [Benchmarks: Text](../benchmarks.md#text).
 
-A `std::string` key hashes by `std::hash<std::string>`, which is not keyed: a map of untrusted keys is keyed by
-`sgcl::string`.
+`std::hash<string>` has one operator for every text: a string gives the hash it keeps, and any other text (a text
+slice, a `std::string`, a `std::string_view`, a literal up to its first NUL or its end, a pointer up to its NUL) the
+hash a string of its characters has, so a map of strings is looked up by any of them without a string made. A
+`std::string` key itself hashes by `std::hash<std::string>`, which is not keyed: a map of untrusted keys is keyed
+by `sgcl::string`.
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <string>
 
 using namespace sgcl;
 
@@ -59,6 +63,7 @@ int main() {
     println("{} {}", same.hash() == name.hash(), other.hash() == name.hash());
     println("{} {}", std::hash<string>{}(name) == name.hash(), string("bob").hash() == name.hash());
     println("{}", string().hash() == string::hash_of(""));
+    println("{}", std::hash<string>{}(std::string("alice")) == name.hash());
 }
 ```
 
@@ -67,6 +72,7 @@ Output:
 ```text
 true true
 true false
+true
 true
 ```
 

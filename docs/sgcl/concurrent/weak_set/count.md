@@ -29,15 +29,15 @@ None.
 
 ## Notes
 
-Wait-free once the object's bucket has its dummy node, as [find](find.md) is. Under concurrent insertions and
+Lock-free, as [find](find.md) is. Under concurrent insertions and
 erasures of the same object the answer is of the moment of the search.
 
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -64,6 +64,6 @@ Output:
 
 ## See also
 
-- [contains](contains.md): the same question as a `bool`
+- [contains](../../core/mixin/weak_container/contains.md): the same question as a `bool`
 - [find](find.md): the entry of an object
 - [sgcl::concurrent::weak_set\<Key\>](README.md)

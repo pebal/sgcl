@@ -3,7 +3,7 @@
 # sgcl::slog::value::kind
 
 ```cpp
-#include "sgcl/slog/record.h"   // or "sgcl/slog.h"
+#include <sgcl/slog/record.h>   // or <sgcl/slog.h>
 
 namespace sgcl::slog {
     class value {
@@ -25,17 +25,17 @@ value. Every kind is written by [text](value/text.md) and [json](value/json.md).
 | `int64` | a signed integer: [as_int](value/as_int.md) |
 | `uint64` | an unsigned integer: [as_uint](value/as_uint.md) |
 | `float64` | a `float` or a `double`: [as_double](value/as_double.md) |
-| `string` | a text, whatever made it — a literal, a string, an error's message, a type's own text: [as_string](value/as_string.md) |
+| `string` | a text, whatever made it — a literal, a string, an error's message, a type's own text, an `encoding::json` given as the value: [as_string](value/as_string.md) |
 | `duration` | a `duration` or a `std::chrono` duration: [as_duration](value/as_duration.md) |
 | `time` | a `time::datetime`: [as_time](value/as_time.md) |
 | `group` | a [group](group/README.md), a logger's group, a type described by its fields: [as_group](value/as_group.md) |
-| `any` | Go's `KindAny`: a container, a map, a variant or a `json` of the program, read through `text()` and `json()` |
+| `any` | Go's `KindAny`: a container, a map, a variant or a `json` of the program held by a described type's field or a view's entry, read through `text()` and `json()` |
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/slog.h"
+#include <sgcl/io.h>
+#include <sgcl/slog.h>
 
 using namespace sgcl;
 

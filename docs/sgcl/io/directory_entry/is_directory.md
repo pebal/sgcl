@@ -28,13 +28,13 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::mkdir_all("site/assets");
-    (void)io::symlink("assets", "site/static");
+    io::mkdir_all("site/assets");
+    io::symlink("assets", "site/static");
     auto entries = io::read_dir("site");
     if (!entries) {
         return 1;

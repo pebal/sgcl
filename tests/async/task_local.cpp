@@ -6,7 +6,7 @@
 // Task-local values: set by a task, read from any function it calls,
 // inherited by the tasks it starts and not by its siblings, unset outside
 // a task; a managed value kept alive by the chain.
-#include "tests/types.h"
+#include <tests/types.h>
 
 using namespace sgcl::async;
 
@@ -56,7 +56,7 @@ namespace {
     // The parent sets 7, the first child sets 9, the parent and the second
     // child still see 7, a detached one too. The channels are the test's,
     // not the frame's: a channel outlives the tasks that use it
-    task<> family(sgcl::async::channel<void>& done, sgcl::async::channel<int>& out, sgcl::atomic<int>& parent_before, sgcl::atomic<int>& child, sgcl::atomic<int>& parent_after, sgcl::atomic<int>& sibling, sgcl::atomic<int>& detached) {
+    task<> family_of_tasks(sgcl::async::channel<void>& done, sgcl::async::channel<int>& out, sgcl::atomic<int>& parent_before, sgcl::atomic<int>& child, sgcl::atomic<int>& parent_after, sgcl::atomic<int>& sibling, sgcl::atomic<int>& detached) {
         co_await request_id.set(7);
         parent_before = read_id();
         auto c = sgcl::async::spawn(child_sets_and_reads(9, done));
@@ -113,7 +113,7 @@ TEST(TaskLocal_Tests, InheritedByChildrenNotBySiblings) {
     sgcl::atomic<int> parent_before = {0}, child = {0}, parent_after = {0}, sibling = {0}, detached = {0};
     sgcl::async::channel<void> done;
     sgcl::async::channel<int> out;
-    sgcl::async::spawn(family(done, out, parent_before, child, parent_after, sibling, detached)).wait();
+    sgcl::async::spawn(family_of_tasks(done, out, parent_before, child, parent_after, sibling, detached)).wait();
     EXPECT_EQ(parent_before.load(), 7);
     EXPECT_EQ(child.load(), 9);
     EXPECT_EQ(parent_after.load(), 7);

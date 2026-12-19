@@ -3,7 +3,7 @@
 # sgcl::crypto::hotp
 
 ```cpp
-#include "sgcl/crypto/otp.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/otp.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto {
     class hotp;
@@ -39,16 +39,17 @@ hardware tokens' and some banks'.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     // RFC 4226 Appendix D: the codes of counters 0 to 3
     for (int counter : range(4)) {
-        println("{}", crypto::hotp::generate("12345678901234567890", counter));
+        println("{}", crypto::hotp::generate(crypto::secret_text("12345678901234567890").as_span(),
+                                             counter));
     }
 }
 ```

@@ -10,8 +10,10 @@
 // checks as every write: a deadline passed ends it (at once, or in the
 // rest), a close ends it, and another task's write never lands between the
 // two parts of one.
-#include "tests/types.h"
-#include "sgcl/net/net.h"
+#include <tests/types.h>
+#include <sgcl/net/net.h>
+// the library's own states the test reads (DESIGN 571 point 2: src/, never installed)
+#include <src/net/connection_state.h>
 
 using namespace sgcl::net;
 using namespace sgcl::async;
@@ -43,7 +45,7 @@ namespace {
     void fill(const net::connection& c) {
         std::vector<char> block(65536, 'f');
         for (;;) {
-            auto s = impl(c).start_write(slice<const byte>(reinterpret_cast<const byte*>(block.data()), block.size()));
+            auto s = impl(c).start_lent_write(span<const byte>(reinterpret_cast<const byte*>(block.data()), block.size()));
             if (s.rest) {
                 s.rest.reset();   // never started: a task not awaited is dropped with nothing done
                 break;
@@ -59,7 +61,7 @@ namespace {
 TEST(NetWrite_Tests, AWriteTheSocketTakesAtOnceHasNoTask) {
     auto [a, b] = pair_of_ends();
     std::string text = "hello";
-    auto s = impl(a).start_write(slice<const byte>(reinterpret_cast<const byte*>(text.data()), text.size()));
+    auto s = impl(a).start_lent_write(span<const byte>(reinterpret_cast<const byte*>(text.data()), text.size()));
     EXPECT_FALSE(s.rest);
     ASSERT_TRUE(s.done);
     EXPECT_EQ(*s.done, text.size());
@@ -78,16 +80,18 @@ TEST(NetWrite_Tests, AFullBufferAndADeadline) {
     auto [a, b] = pair_of_ends();
     fill(a);
     std::string text = "x";
-    slice<const byte> one(reinterpret_cast<const byte*>(text.data()), 1);
+    span<const byte> one(reinterpret_cast<const byte*>(text.data()), 1);
     a.set_write_deadline(sgcl::clock::now() - 1ms);
-    auto past = impl(a).start_write(one);
+    auto past = impl(a).start_lent_write(one);
     EXPECT_FALSE(past.rest);
     ASSERT_FALSE(past.done);
     EXPECT_TRUE(past.done.error().is_timeout());
-    a.set_write_deadline(sgcl::clock::now() + 30ms);
-    auto ahead = impl(a).start_write(one);
-    ASSERT_TRUE(ahead.rest);
+    // The time is read before the deadline is set: read after it, a slow
+    // start_write could leave less than the bound between them
     auto t0 = std::chrono::steady_clock::now();
+    a.set_write_deadline(sgcl::clock::now() + 30ms);
+    auto ahead = impl(a).start_lent_write(one);
+    ASSERT_TRUE(ahead.rest);
     auto r = spawn(std::move(*ahead.rest)).wait();
     ASSERT_FALSE(r);
     EXPECT_TRUE(r.error().is_timeout());
@@ -103,8 +107,8 @@ TEST(NetWrite_Tests, AWriteAndAClose) {
         auto [a, b] = pair_of_ends();
         fill(a);
         std::string text = "x";
-        slice<const byte> one(reinterpret_cast<const byte*>(text.data()), 1);
-        auto s = impl(a).start_write(one);
+        span<const byte> one(reinterpret_cast<const byte*>(text.data()), 1);
+        auto s = impl(a).start_lent_write(one);
         ASSERT_TRUE(s.rest);
         auto rest = spawn(std::move(*s.rest));
         std::this_thread::sleep_for(5ms);
@@ -118,7 +122,7 @@ TEST(NetWrite_Tests, AWriteAndAClose) {
         auto [a, b] = pair_of_ends();
         a.close();
         std::string text = "x";
-        auto s = impl(a).start_write(slice<const byte>(reinterpret_cast<const byte*>(text.data()), 1));
+        auto s = impl(a).start_lent_write(span<const byte>(reinterpret_cast<const byte*>(text.data()), 1));
         EXPECT_FALSE(s.rest);
         ASSERT_FALSE(s.done);
         EXPECT_TRUE(s.done.error().is_closed());
@@ -132,19 +136,19 @@ TEST(NetWrite_Tests, AWriteAndAClose) {
 TEST(NetWrite_Tests, TheRestHoldsTheLockAgainstAnotherWrite) {
     auto [a, b] = pair_of_ends();
     std::vector<char> big(4 << 20, 'A');
-    std::vector<char> small(1000, 'B');
-    auto s = impl(a).start_write(slice<const byte>(reinterpret_cast<const byte*>(big.data()), big.size()));
+    const sgcl::vector<byte> small(1000, byte('B'));               // the async write keeps its buffer: a managed one
+    auto s = impl(a).start_lent_write(span<const byte>(reinterpret_cast<const byte*>(big.data()), big.size()));
     ASSERT_TRUE(s.rest);                                           // four megabytes do not fit at once
-    auto other = spawn([](net::connection c, std::vector<char>* bytes) -> task<bool> {
-        auto r = co_await c.async_write(slice<const byte>(reinterpret_cast<const byte*>(bytes->data()), bytes->size()));
+    auto other = spawn([](net::connection c, slice<const byte> bytes) -> task<bool> {
+        auto r = co_await c.async_write(bytes);
         co_return (bool)r;
-    }(a, &small));
+    }(a, small.as_slice()));
     auto rest = spawn(std::move(*s.rest));
     std::vector<char> got;
     std::thread reader([&] {
         std::vector<char> block(65536);
         while (got.size() < big.size() + small.size()) {
-            auto r = b.read(slice<byte>(reinterpret_cast<byte*>(block.data()), block.size()));
+            auto r = b.read(span<byte>(reinterpret_cast<byte*>(block.data()), block.size()));
             if (!r || *r == 0) {
                 break;
             }

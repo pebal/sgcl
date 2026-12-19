@@ -6,11 +6,24 @@
 # <build>/benchmarks, where the scripts look for them.
 file(GLOB BENCHMARK_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/*/*.cpp")
 
+# They link the library built as they are (../CMakeLists.txt:
+# sgcl_optimized_library): sgcl in a Release build whose flags hold NDEBUG, a
+# variant otherwise.
+# bench_heap_io_net, bench_heap_probe and bench_heap_probe2 count the objects
+# a call leaves to the collector from the collector's own log of each cycle,
+# which level 2 of logging prints (heap/heap_parse.py, heap/parse.py read
+# it): theirs is built at that level.
+set(SGCL_BENCH_LOG2 bench_heap_io_net bench_heap_probe bench_heap_probe2)
 foreach(SRC ${BENCHMARK_SOURCES})
     get_filename_component(NAME ${SRC} NAME_WE)
     set(TARGET bench_${NAME})
     add_executable(${TARGET} ${SRC})
-    target_link_libraries(${TARGET} sgcl)
+    if("${TARGET}" IN_LIST SGCL_BENCH_LOG2)
+        sgcl_optimized_library(sgcl_optimized_log2 SGCL_LOG_PRINT_LEVEL=2)
+    else()
+        sgcl_optimized_library(sgcl_optimized)
+    endif()
+    target_link_libraries(${TARGET} ${SGCL_OPTIMIZED_LIBRARY})
     target_include_directories(${TARGET} PRIVATE ${CMAKE_SOURCE_DIR})
     target_compile_definitions(${TARGET} PRIVATE NDEBUG)
     if(MSVC)
@@ -21,16 +34,27 @@ foreach(SRC ${BENCHMARK_SOURCES})
     set_target_properties(${TARGET} PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/benchmarks)
 endforeach()
 
+# bench_ranges holds the library's own C++23 views (SGCL_RANGES_OWN) and the
+# standard's in one binary: built in C++23, the standard's present where its
+# library has them (DESIGN 528)
+set_target_properties(bench_ranges PROPERTIES CXX_STANDARD 23)
+
+# bench_numeric holds the library's own mdspan and saturating arithmetic
+# (SGCL_NUMERIC_OWN) and the standard's in one binary: built in C++26 (the
+# compiler's flag after CXX_STANDARD's C++23, which CMake has no dialect of
+# for Apple clang), the standard's present where its library has them
+# (DESIGN 611)
+set_target_properties(bench_numeric PROPERTIES CXX_STANDARD 23)
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    target_compile_options(bench_numeric PRIVATE -std=c++2c)
+endif()
+
 # bench_immutable compares the immutable containers with immer when its headers
 # are given: -DSGCL_IMMER_INCLUDE=<the root of an immer checkout>
 set(SGCL_IMMER_INCLUDE "" CACHE PATH "The root of an immer checkout, for bench_immutable's immer variants")
 if(SGCL_IMMER_INCLUDE)
     target_include_directories(bench_immutable PRIVATE ${SGCL_IMMER_INCLUDE})
 endif()
-
-# bench_heap_io_net counts the objects a call leaves to the collector from the
-# collector's own log of each cycle (heap/heap_parse.py sums it)
-target_compile_definitions(bench_heap_io_net PRIVATE SGCL_LOG_PRINT_LEVEL=2)
 
 # bench_hash compares XXH32, XXH64 and XXH3 with libxxhash when it is found
 # (SGCL_REFERENCE_ROOT, ../CMakeLists.txt)
@@ -67,10 +91,10 @@ if(SGCL_HAVE_LIBYAML)
     target_compile_definitions(bench_yaml PRIVATE SGCL_BENCH_LIBYAML=1)
 endif()
 
-# bench_crypto, bench_curve25519, bench_ecc, bench_mlkem, bench_rsa and bench_x509 compare the crypto module with OpenSSL
+# bench_crypto, bench_curve25519, bench_curve448, bench_ecc, bench_mlkem, bench_rsa and bench_x509 compare the crypto module with OpenSSL
 # when libcrypto is found (SGCL_OPENSSL_ROOT, ../CMakeLists.txt)
 if(SGCL_HAVE_OPENSSL)
-    foreach(T bench_crypto bench_curve25519 bench_ecc bench_mlkem bench_rsa bench_x509)
+    foreach(T bench_crypto bench_curve25519 bench_curve448 bench_ecc bench_mlkem bench_rsa bench_x509 bench_g18)
         target_include_directories(${T} PRIVATE ${SGCL_OPENSSL_ROOT}/include)
         target_link_libraries(${T} ${SGCL_LIBCRYPTO})
         target_compile_definitions(${T} PRIVATE SGCL_BENCH_OPENSSL=1)
@@ -82,6 +106,28 @@ if(SGCL_HAVE_BLAKE3)
     target_link_libraries(bench_crypto ${SGCL_LIBBLAKE3})
     target_compile_definitions(bench_crypto PRIVATE SGCL_BENCH_BLAKE3=1)
 endif()
+
+# bench_crypto_portable: bench_crypto's source over the library built with
+# SGCL_CRYPTO_PORTABLE (the road of a processor without the instructions:
+# bitsliced AES, the portable compressions), sgcl only. In a Release build
+# it shares tests_crypto_portable's variant of the library
+if(CMAKE_BUILD_TYPE STREQUAL "Release")
+    sgcl_library_variant(sgcl_crypto_portable SGCL_CRYPTO_PORTABLE)
+    set(SGCL_BENCH_CRYPTO_PORTABLE_LIBRARY sgcl_crypto_portable)
+else()
+    sgcl_optimized_library(sgcl_optimized_crypto_portable SGCL_CRYPTO_PORTABLE)
+    set(SGCL_BENCH_CRYPTO_PORTABLE_LIBRARY ${SGCL_OPTIMIZED_LIBRARY})
+endif()
+add_executable(bench_crypto_portable ${CMAKE_CURRENT_SOURCE_DIR}/crypto/crypto.cpp)
+target_link_libraries(bench_crypto_portable ${SGCL_BENCH_CRYPTO_PORTABLE_LIBRARY})
+target_include_directories(bench_crypto_portable PRIVATE ${CMAKE_SOURCE_DIR})
+target_compile_definitions(bench_crypto_portable PRIVATE NDEBUG)
+if(MSVC)
+    target_compile_options(bench_crypto_portable PRIVATE /O2)
+else()
+    target_compile_options(bench_crypto_portable PRIVATE -O3)
+endif()
+set_target_properties(bench_crypto_portable PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/benchmarks)
 
 # bench_codec compares the codec module with libpng, libjpeg-turbo, libwebp and
 # giflib when all four are found (Homebrew's by default; SGCL_CODEC_LIBS_ROOT
@@ -123,9 +169,10 @@ if(SGCL_LIBTIFF AND (EXISTS "${SGCL_CODEC_LIBS_ROOT}/libtiff/include/tiffio.h" O
     target_compile_definitions(bench_codec PRIVATE SGCL_BENCH_LIBTIFF=1)
 endif()
 
-# CoreImage for bench_codec's QR case (the system's QR generator)
+# CoreImage for bench_codec's QR case (the system's QR generator); Vision for
+# the reading cases' reference (the system's barcode reader)
 if(APPLE)
-    target_link_libraries(bench_codec "-framework CoreImage" "-framework Foundation")
+    target_link_libraries(bench_codec "-framework CoreImage" "-framework Foundation" "-framework Vision" "-framework CoreGraphics")
 endif()
 
 # libjxl for bench_codec's JPEG XL case, when found (Homebrew's jpeg-xl)
@@ -137,17 +184,11 @@ if(SGCL_LIBJXL AND SGCL_LIBJXL_THREADS AND EXISTS "${SGCL_CODEC_LIBS_ROOT}/jpeg-
     target_compile_definitions(bench_codec PRIVATE SGCL_BENCH_LIBJXL=1)
 endif()
 
-# bench_heap_probe and bench_heap_probe2 are not timings: they count the
-# managed objects and pages an operation allocates, off the collector's cycle
-# log, which this level of logging prints (heap/parse.py reads it)
-foreach(T bench_heap_probe bench_heap_probe2)
-    target_compile_definitions(${T} PRIVATE SGCL_LOG_PRINT_LEVEL=2)
-endforeach()
-
 # The HTTP load test's server (net/http_load, run.sh there): one binary, the
 # number of workers from the environment (SGCL_WORKERS=4 bench_http_hello)
 add_executable(bench_http_hello ${CMAKE_CURRENT_SOURCE_DIR}/net/http_load/server.cpp)
-target_link_libraries(bench_http_hello sgcl)
+sgcl_optimized_library(sgcl_optimized)
+target_link_libraries(bench_http_hello ${SGCL_OPTIMIZED_LIBRARY})
 target_include_directories(bench_http_hello PRIVATE ${CMAKE_SOURCE_DIR})
 target_compile_definitions(bench_http_hello PRIVATE NDEBUG)
 if(MSVC)
@@ -160,7 +201,8 @@ set_target_properties(bench_http_hello PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMA
 # The reverse proxy load test's proxy (net/http_load/proxy.cpp, run_proxy.sh
 # there): http::reverse_proxy in front of bench_http_hello
 add_executable(bench_http_proxy ${CMAKE_CURRENT_SOURCE_DIR}/net/http_load/proxy.cpp)
-target_link_libraries(bench_http_proxy sgcl)
+sgcl_optimized_library(sgcl_optimized)
+target_link_libraries(bench_http_proxy ${SGCL_OPTIMIZED_LIBRARY})
 target_include_directories(bench_http_proxy PRIVATE ${CMAKE_SOURCE_DIR})
 target_compile_definitions(bench_http_proxy PRIVATE NDEBUG)
 if(MSVC)
@@ -170,10 +212,25 @@ else()
 endif()
 set_target_properties(bench_http_proxy PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/benchmarks)
 
+# A file server for the same load (net/http_load/files.cpp; gofiles/main.go
+# is Go's http.FileServer)
+add_executable(bench_http_files ${CMAKE_CURRENT_SOURCE_DIR}/net/http_load/files.cpp)
+sgcl_optimized_library(sgcl_optimized)
+target_link_libraries(bench_http_files ${SGCL_OPTIMIZED_LIBRARY})
+target_include_directories(bench_http_files PRIVATE ${CMAKE_SOURCE_DIR})
+target_compile_definitions(bench_http_files PRIVATE NDEBUG)
+if(MSVC)
+    target_compile_options(bench_http_files PRIVATE /O2)
+else()
+    target_compile_options(bench_http_files PRIVATE -O3)
+endif()
+set_target_properties(bench_http_files PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/benchmarks)
+
 # Its client's side (net/http_load/postbench.cpp): the module's client
 # POSTing a body, its requests per second and its CPU per request
 add_executable(bench_http_post ${CMAKE_CURRENT_SOURCE_DIR}/net/http_load/postbench.cpp)
-target_link_libraries(bench_http_post sgcl)
+sgcl_optimized_library(sgcl_optimized)
+target_link_libraries(bench_http_post ${SGCL_OPTIMIZED_LIBRARY})
 target_include_directories(bench_http_post PRIVATE ${CMAKE_SOURCE_DIR})
 target_compile_definitions(bench_http_post PRIVATE NDEBUG)
 if(MSVC)
@@ -186,7 +243,8 @@ set_target_properties(bench_http_post PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAK
 # A gzip stream written straight to a connection (net/gzip_stream; go/main.go
 # is Go's side and the load for both)
 add_executable(bench_gzip_stream ${CMAKE_CURRENT_SOURCE_DIR}/net/gzip_stream/server.cpp)
-target_link_libraries(bench_gzip_stream sgcl)
+sgcl_optimized_library(sgcl_optimized)
+target_link_libraries(bench_gzip_stream ${SGCL_OPTIMIZED_LIBRARY})
 target_include_directories(bench_gzip_stream PRIVATE ${CMAKE_SOURCE_DIR})
 target_compile_definitions(bench_gzip_stream PRIVATE NDEBUG)
 if(MSVC)

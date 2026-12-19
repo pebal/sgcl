@@ -16,7 +16,7 @@ Encodes an image as a BMP file, its rows bottom-up as every reader takes them.
 - An image with alpha is written at 32 bits, BI_BITFIELDS under a V4 header with the masks of BGRA, which Windows,
   browsers, Go and ffmpeg read alpha from.
 - Any other is written at 24 bits (a BITMAPINFOHEADER): `gray16` and the colors without alpha, 16-bit channels
-  narrowed to 8, `cmyk8` through [convert](../image/convert.md)'s conversion.
+  narrowed to 8, `cmyk8` and the float formats through [convert](../image/convert.md)'s conversion.
 
 The resolution written is 72 dots an inch (2835 a meter); no ICC profile is written.
 
@@ -50,8 +50,8 @@ The memory is a row converted, made once; (1) adds the file, (2) writes a row at
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

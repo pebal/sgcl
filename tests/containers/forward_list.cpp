@@ -3,9 +3,9 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-#include "sgcl/core/forward_list.h"
-#include "tests/types.h"
-#include "tests/containers/boundary.h"
+#include <sgcl/core/forward_list.h>
+#include <tests/types.h>
+#include <tests/containers/boundary.h>
 
 #include <algorithm>
 #include <atomic>
@@ -199,23 +199,33 @@ TEST(ForwardList_Test, MoveConstructor) {
 }
 
 TEST(ForwardList_Test, CopyAssignment) {
-    sgcl::forward_list<Int> other({1, 2, 3});
+    // The lists are built, assigned and read in frames of their own: a
+    // node pointer an inlined assignment or iteration spills into this
+    // frame keeps that node alive at the count (seen in Release: 1 for 0,
+    // a node of the dropped {2, 3} whose element was already destroyed);
+    // a dead frame is zeroed before the count
+    sgcl::forward_list<Int> other;
     sgcl::forward_list<Int> lst;
-    lst = other;
+    off_frame([&] {
+        other = sgcl::forward_list<Int>({1, 2, 3});
+        lst = other;
+    });
     EXPECT_EQ(collector::get_live_object_count(), 6u);
     EXPECT_EQ(Int::counter, 6u);
-    std::vector<int> expected = {1, 2, 3};
-    EXPECT_EQ(to_vector(lst), expected);
+    off_frame([&] { EXPECT_EQ(to_vector(lst), (std::vector<int>{1, 2, 3})); });
 
-    other = sgcl::forward_list<Int>({2, 3});
-    lst = other;
+    off_frame([&] {
+        other = sgcl::forward_list<Int>({2, 3});
+        lst = other;
+    });
     EXPECT_EQ(collector::get_live_object_count(), 4u);
     EXPECT_EQ(Int::counter, 4u);
-    expected = {2, 3};
-    EXPECT_EQ(to_vector(lst), expected);
+    off_frame([&] { EXPECT_EQ(to_vector(lst), (std::vector<int>{2, 3})); });
 
-    other = sgcl::forward_list<Int>();
-    lst = other;
+    off_frame([&] {
+        other = sgcl::forward_list<Int>();
+        lst = other;
+    });
     EXPECT_EQ(collector::get_live_object_count(), 0u);
     EXPECT_EQ(Int::counter, 0u);
     EXPECT_TRUE(lst.empty());
@@ -253,32 +263,38 @@ TEST(ForwardList_Test, ListAssignment) {
 }
 
 TEST(ForwardList_Test, Assign) {
-    sgcl::forward_list<Int> lst({1, 2});
-    lst.assign(4, 5);
+    // built, assigned and read in frames of their own: a node pointer
+    // spilled into this frame would keep a dropped node alive at a count
+    // (CopyAssignment)
+    sgcl::forward_list<Int> lst;
+    off_frame([&] {
+        lst = sgcl::forward_list<Int>({1, 2});
+        lst.assign(4, 5);
+    });
     EXPECT_EQ(collector::get_live_object_count(), 4u);
     EXPECT_EQ(Int::counter, 4u);
-    std::vector<int> expected = {5, 5, 5, 5};
-    EXPECT_EQ(to_vector(lst), expected);
-    lst.assign(2, 3);
+    off_frame([&] { EXPECT_EQ(to_vector(lst), (std::vector<int>{5, 5, 5, 5})); });
+    off_frame([&] { lst.assign(2, 3); });
     EXPECT_EQ(collector::get_live_object_count(), 2u);
     EXPECT_EQ(Int::counter, 2u);
-    expected = {3, 3};
-    EXPECT_EQ(to_vector(lst), expected);
+    off_frame([&] { EXPECT_EQ(to_vector(lst), (std::vector<int>{3, 3})); });
 
-    expected = {3, 4, 5};
-    lst.assign(expected.begin(), expected.end());
-    EXPECT_EQ(Int::counter, 3u);
-    EXPECT_EQ(to_vector(lst), expected);
-    std::istringstream in("1 2");
-    lst.assign(std::istream_iterator<int>(in), std::istream_iterator<int>());
-    expected = {1, 2};
-    EXPECT_EQ(to_vector(lst), expected);
+    off_frame([&] {
+        std::vector<int> expected = {3, 4, 5};
+        lst.assign(expected.begin(), expected.end());
+        EXPECT_EQ(Int::counter, 3u);
+        EXPECT_EQ(to_vector(lst), expected);
+        std::istringstream in("1 2");
+        lst.assign(std::istream_iterator<int>(in), std::istream_iterator<int>());
+        expected = {1, 2};
+        EXPECT_EQ(to_vector(lst), expected);
 
-    lst.assign({6, 7, 8, 9});
-    EXPECT_EQ(Int::counter, 4u);
-    expected = {6, 7, 8, 9};
-    EXPECT_EQ(to_vector(lst), expected);
-    lst.assign(std::initializer_list<Int>());
+        lst.assign({6, 7, 8, 9});
+        EXPECT_EQ(Int::counter, 4u);
+        expected = {6, 7, 8, 9};
+        EXPECT_EQ(to_vector(lst), expected);
+        lst.assign(std::initializer_list<Int>());
+    });
     EXPECT_EQ(Int::counter, 0u);
     EXPECT_TRUE(lst.empty());
     EXPECT_EQ(collector::get_live_object_count(), 0u);
@@ -373,11 +389,12 @@ TEST(ForwardList_Test, EmplaceAfter) {
 
 TEST(ForwardList_Test, EraseAfter) {
     // Every check that dereferences an element leaves the element's address
-    // in the frame it runs in (a spill of `*it`); the count at the end must
-    // not see those, so the whole body runs in a frame of its own; the
-    // list dies with that frame, so nothing is left.
+    // in the frame it runs in (a spill of `*it`); the counts must not see
+    // those, so the body runs in frames of their own and the counts in
+    // this one.
+    sgcl::forward_list<Int> lst;
     off_frame([&] {
-        sgcl::forward_list<Int> lst({1, 2, 3, 4, 5});
+        lst = sgcl::forward_list<Int>({1, 2, 3, 4, 5});
         auto it = lst.erase_after(lst.before_begin());
         EXPECT_EQ(*it, 2);
         EXPECT_EQ(Int::counter, 4u);
@@ -391,10 +408,11 @@ TEST(ForwardList_Test, EraseAfter) {
         EXPECT_EQ(it, lst.end());
         std::vector<int> expected = {2, 4};
         EXPECT_EQ(to_vector(lst), expected);
-        EXPECT_EQ(collector::get_live_object_count(), 2u);
-
+    });
+    EXPECT_EQ(collector::get_live_object_count(), 2u);
+    off_frame([&] {
         lst = {1, 2, 3, 4, 5, 6, 7, 8};
-        it = lst.erase_after(lst.before_begin(), std::next(lst.begin(), 2));
+        auto it = lst.erase_after(lst.before_begin(), std::next(lst.begin(), 2));
         EXPECT_EQ(*it, 3);
         EXPECT_EQ(Int::counter, 6u);
         it = lst.erase_after(lst.begin(), lst.begin());
@@ -405,7 +423,7 @@ TEST(ForwardList_Test, EraseAfter) {
         it = lst.erase_after(lst.begin(), std::next(lst.begin(), 3));
         EXPECT_EQ(*it, 6);
         EXPECT_EQ(Int::counter, 4u);
-        expected = {3, 6, 7, 8};
+        std::vector<int> expected = {3, 6, 7, 8};
         EXPECT_EQ(to_vector(lst), expected);
         it = lst.erase_after(std::next(lst.begin()), lst.end());
         EXPECT_EQ(it, lst.end());
@@ -420,10 +438,12 @@ TEST(ForwardList_Test, EraseAfter) {
 }
 
 TEST(ForwardList_Test, PushEmplacePopFront) {
-    sgcl::forward_list<Int> lst{3};
-    // a reference to an element left in the frame would keep its node, and
-    // through the node's link the rest of the list, alive after a pop
+    // a reference to an element (or a node pointer an inlined push or pop
+    // spills) left in the frame would keep its node, and through the
+    // node's link the rest of the list, alive after a pop
+    sgcl::forward_list<Int> lst;
     off_frame([&] {
+        lst = sgcl::forward_list<Int>{3};
         lst.push_front(2);
         Int one(1);
         lst.push_front(one);
@@ -433,38 +453,44 @@ TEST(ForwardList_Test, PushEmplacePopFront) {
     });
     EXPECT_EQ(Int::counter, 4u);
     EXPECT_EQ(collector::get_live_object_count(), 4u);
-    std::vector<int> expected = {0, 1, 2, 3};
-    EXPECT_EQ(to_vector(lst), expected);
-    lst.pop_front();
+    off_frame([&] {
+        EXPECT_EQ(to_vector(lst), (std::vector<int>{0, 1, 2, 3}));
+        lst.pop_front();
+    });
     EXPECT_EQ(Int::counter, 3u);
     off_frame([&] {
         EXPECT_EQ(lst.front(), 1);
+        lst.pop_front();
+        lst.pop_front();
+        lst.pop_front();
     });
-    lst.pop_front();
-    lst.pop_front();
-    lst.pop_front();
     EXPECT_EQ(Int::counter, 0u);
     EXPECT_TRUE(lst.empty());
     EXPECT_EQ(collector::get_live_object_count(), 0u);
 }
 
 TEST(ForwardList_Test, Resize) {
-    sgcl::forward_list<Int> lst({1, 2, 3});
-    lst.resize(5);
-    EXPECT_EQ(Int::counter, 5u);
-    std::vector<int> expected = {1, 2, 3, 0, 0};
-    EXPECT_EQ(to_vector(lst), expected);
-    lst.resize(2);
-    EXPECT_EQ(Int::counter, 2u);
-    expected = {1, 2};
-    EXPECT_EQ(to_vector(lst), expected);
-    lst.resize(4, 8);
-    EXPECT_EQ(Int::counter, 4u);
-    expected = {1, 2, 8, 8};
-    EXPECT_EQ(to_vector(lst), expected);
-    lst.resize(4, 9);
-    EXPECT_EQ(to_vector(lst), expected);
-    lst.resize(0);
+    // built, resized and read in a frame of its own: the count at the end
+    // must not see a node pointer spilled into this frame (CopyAssignment)
+    sgcl::forward_list<Int> lst;
+    off_frame([&] {
+        lst = sgcl::forward_list<Int>({1, 2, 3});
+        lst.resize(5);
+        EXPECT_EQ(Int::counter, 5u);
+        std::vector<int> expected = {1, 2, 3, 0, 0};
+        EXPECT_EQ(to_vector(lst), expected);
+        lst.resize(2);
+        EXPECT_EQ(Int::counter, 2u);
+        expected = {1, 2};
+        EXPECT_EQ(to_vector(lst), expected);
+        lst.resize(4, 8);
+        EXPECT_EQ(Int::counter, 4u);
+        expected = {1, 2, 8, 8};
+        EXPECT_EQ(to_vector(lst), expected);
+        lst.resize(4, 9);
+        EXPECT_EQ(to_vector(lst), expected);
+        lst.resize(0);
+    });
     EXPECT_EQ(Int::counter, 0u);
     EXPECT_TRUE(lst.empty());
     EXPECT_EQ(collector::get_live_object_count(), 0u);
@@ -492,8 +518,12 @@ TEST(ForwardList_Test, Swap) {
 }
 
 TEST(ForwardList_Test, Clear) {
-    sgcl::forward_list<Int> lst({5, 6, 7});
-    lst.clear();
+    // built and cleared in a frame of its own (CopyAssignment)
+    sgcl::forward_list<Int> lst;
+    off_frame([&] {
+        lst = sgcl::forward_list<Int>({5, 6, 7});
+        lst.clear();
+    });
     EXPECT_EQ(collector::get_live_object_count(), 0u);
     EXPECT_EQ(Int::counter, 0u);
     EXPECT_TRUE(lst.empty());
@@ -626,45 +656,53 @@ TEST(ForwardList_Test, SpliceAfterSameList) {
 }
 
 TEST(ForwardList_Test, RemoveAndUnique) {
-    sgcl::forward_list<Int> lst({1, 2, 3, 2, 4, 2, 5});
-    EXPECT_EQ(lst.remove_if([](const Int& v) { return v == 2; }), 3u);
-    EXPECT_EQ(Int::counter, 4u);
-    std::vector<int> expected = {1, 3, 4, 5};
-    EXPECT_EQ(to_vector(lst), expected);
-    EXPECT_EQ(lst.remove_if([](const Int& v) { return v > 3; }), 2u);
-    EXPECT_EQ(Int::counter, 2u);
-    expected = {1, 3};
-    EXPECT_EQ(to_vector(lst), expected);
-    EXPECT_EQ(lst.unique([](const Int& a, const Int& b) { return int(b) - int(a) == 2; }), 1u);
-    EXPECT_EQ(Int::counter, 1u);
-    EXPECT_EQ(erase(lst, 1), 1u);
-    EXPECT_TRUE(lst.empty());
-    EXPECT_EQ(lst.remove_if([](const Int&) { return true; }), 0u);
+    // the removals run in frames of their own, the counts in this one
+    // (CopyAssignment)
+    sgcl::forward_list<Int> lst;
+    off_frame([&] {
+        lst = sgcl::forward_list<Int>({1, 2, 3, 2, 4, 2, 5});
+        EXPECT_EQ(lst.remove_if([](const Int& v) { return v == 2; }), 3u);
+        EXPECT_EQ(Int::counter, 4u);
+        std::vector<int> expected = {1, 3, 4, 5};
+        EXPECT_EQ(to_vector(lst), expected);
+        EXPECT_EQ(lst.remove_if([](const Int& v) { return v > 3; }), 2u);
+        EXPECT_EQ(Int::counter, 2u);
+        expected = {1, 3};
+        EXPECT_EQ(to_vector(lst), expected);
+        EXPECT_EQ(lst.unique([](const Int& a, const Int& b) { return int(b) - int(a) == 2; }), 1u);
+        EXPECT_EQ(Int::counter, 1u);
+        EXPECT_EQ(erase(lst, 1), 1u);
+        EXPECT_TRUE(lst.empty());
+        EXPECT_EQ(lst.remove_if([](const Int&) { return true; }), 0u);
+    });
     EXPECT_EQ(collector::get_live_object_count(), 0u);
-    lst = {1, 2, 3};
-    EXPECT_EQ(erase_if(lst, [](const Int& v) { return v != 2; }), 2u);
-    EXPECT_EQ(lst.front(), 2);
-    EXPECT_EQ(Int::counter, 1u);
+    sgcl::forward_list<int> ints;
+    off_frame([&] {
+        lst = {1, 2, 3};
+        EXPECT_EQ(erase_if(lst, [](const Int& v) { return v != 2; }), 2u);
+        EXPECT_EQ(lst.front(), 2);
+        EXPECT_EQ(Int::counter, 1u);
 
-    sgcl::forward_list<int> ints({1, 2, 3, 2, 4, 2, 5});
-    EXPECT_EQ(ints.remove(2), 3u);
-    expected = {1, 3, 4, 5};
-    EXPECT_EQ(to_vector(ints), expected);
-    EXPECT_EQ(ints.remove(9), 0u);
-    EXPECT_EQ(erase(ints, 4), 1u);
-    expected = {1, 3, 5};
-    EXPECT_EQ(to_vector(ints), expected);
-    ints = {1, 1, 2, 2, 2, 3, 1, 1};
-    EXPECT_EQ(ints.unique(), 4u);
-    expected = {1, 2, 3, 1};
-    EXPECT_EQ(to_vector(ints), expected);
-    EXPECT_EQ(ints.unique(), 0u);
-    EXPECT_EQ(ints.unique([](int a, int b) { return b - a == 1; }), 1u);   // 2 goes, then 1 and 3 are not consecutive
-    expected = {1, 3, 1};
-    EXPECT_EQ(to_vector(ints), expected);
-    sgcl::forward_list<int> empty;
-    EXPECT_EQ(empty.unique(), 0u);
-    EXPECT_EQ(empty.remove(1), 0u);
+        ints = sgcl::forward_list<int>({1, 2, 3, 2, 4, 2, 5});
+        EXPECT_EQ(ints.remove(2), 3u);
+        std::vector<int> expected = {1, 3, 4, 5};
+        EXPECT_EQ(to_vector(ints), expected);
+        EXPECT_EQ(ints.remove(9), 0u);
+        EXPECT_EQ(erase(ints, 4), 1u);
+        expected = {1, 3, 5};
+        EXPECT_EQ(to_vector(ints), expected);
+        ints = {1, 1, 2, 2, 2, 3, 1, 1};
+        EXPECT_EQ(ints.unique(), 4u);
+        expected = {1, 2, 3, 1};
+        EXPECT_EQ(to_vector(ints), expected);
+        EXPECT_EQ(ints.unique(), 0u);
+        EXPECT_EQ(ints.unique([](int a, int b) { return b - a == 1; }), 1u);   // 2 goes, then 1 and 3 are not consecutive
+        expected = {1, 3, 1};
+        EXPECT_EQ(to_vector(ints), expected);
+        sgcl::forward_list<int> empty;
+        EXPECT_EQ(empty.unique(), 0u);
+        EXPECT_EQ(empty.remove(1), 0u);
+    });
     EXPECT_EQ(collector::get_live_object_count(), 4u);
 }
 
@@ -917,13 +955,17 @@ TEST(ForwardList_Test, TrackedElements) {
         lst.erase_after(lst.begin());
     });
     EXPECT_EQ(collector::get_live_object_count(), 4u);
-    lst.pop_front();
+    off_frame([&] {
+        lst.pop_front();
+    });
     EXPECT_EQ(collector::get_live_object_count(), 2u);
 
     sgcl::forward_list<tracked_ptr<Baz>> ptrs;
-    for (int i = 0; i < 1000; ++i) {
-        ptrs.push_front(make_tracked<Baz>(i));
-    }
+    off_frame([&] {
+        for (int i = 0; i < 1000; ++i) {
+            ptrs.push_front(make_tracked<Baz>(i));
+        }
+    });
     collector::force_collect(true);
     off_frame([&] {
         int expected_value = 999;
@@ -931,14 +973,16 @@ TEST(ForwardList_Test, TrackedElements) {
             ASSERT_EQ(p->value, expected_value--);
         }
     });
-    ptrs.sort([](const tracked_ptr<Baz>& a, const tracked_ptr<Baz>& b) { return a->value < b->value; });
     off_frame([&] {
+        ptrs.sort([](const tracked_ptr<Baz>& a, const tracked_ptr<Baz>& b) { return a->value < b->value; });
         EXPECT_EQ(ptrs.front()->value, 0);
+        EXPECT_EQ(ptrs.remove_if([](const tracked_ptr<Baz>& p) { return p->value >= 500; }), 500u);
     });
-    EXPECT_EQ(ptrs.remove_if([](const tracked_ptr<Baz>& p) { return p->value >= 500; }), 500u);
     EXPECT_EQ(collector::get_live_object_count(), 2u + 500u + 500u);
-    ptrs.clear();
-    lst.clear();
+    off_frame([&] {
+        ptrs.clear();
+        lst.clear();
+    });
     EXPECT_EQ(collector::get_live_object_count(), 0u);
 }
 

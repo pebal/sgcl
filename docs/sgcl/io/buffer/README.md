@@ -3,15 +3,20 @@
 # sgcl::io::buffer
 
 ```cpp
-#include "sgcl/io/stream.h"   // or "sgcl/io.h"
+#include <sgcl/io/stream.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
-    class buffer;   // : public mixin::reader<buffer>, public mixin::writer<buffer>,
-                    //   public mixin::seeker<buffer>
+    class buffer final
+    : public mixin::reader<buffer>
+    , public mixin::seeker<buffer>
+    , public mixin::writer<buffer> {
+    public:
+        using families = sgcl::families<family::reader, family::seeker, family::writer>;
+    };
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::io::buffer` is a growing block of bytes in memory, read from the front and written at the back: a parser's
 input, a response being built, the stream of a test. It is Go's `bytes.Buffer`, a reader and a writer over a
@@ -20,8 +25,9 @@ the next write, and [text](text.md) the same as a string. Its async forms never 
 `io::copy` it hands over what it holds in one write ([write_to](write_to.md)).
 
 It is a handle of one word, as a [file](../file/README.md) is: a `tracked_ptr` to the state, so a copy is the same buffer, and
-both copies write to and read from the same bytes; a stream made of one ([reader](../reader/README.md), [writer](../writer/README.md))
-holds the state, not the handle. `io::buffer out;` makes its empty state at once, as every constructor does, so
+both copies write to and read from the same bytes; a value made of one ([reader](../reader/README.md), [writer](../writer/README.md))
+binds the state, not the handle. It declares a reader, a seeker and a writer, and no closer: it is not an
+[io::stream](../stream/README.md). `io::buffer out;` makes its empty state at once, as every constructor does, so
 that a copy always shares it.
 
 It seeks as a file does, for writing: the write position counts from the first byte held, follows the end until a
@@ -39,7 +45,19 @@ for writing and a copy that is a new stream.
 - One thread or task at a time on one buffer, its copies included.
 - [data](data.md) is valid until the next write; [release](release.md) takes the bytes out as a
   vector of their own.
-- The buffer's own [size](size.md) (the bytes held) hides the one of [mixin::seeker](../mixin/seeker/README.md).
+- The buffer's own [size](size.md) is the bytes held; [stream_size](../mixin/seeker/stream_size.md) of
+  [mixin::seeker](../mixin/seeker/README.md), the same number as an `expected`, is the family's name for it.
+
+## How it works
+
+The bytes are one `vector<byte>` and two positions: a read copies from the front and moves the front forward,
+nothing moved; a write at the end appends, the vector growing by doubling. When a read takes the last byte, the
+vector is emptied and keeps its room for the writes to come. When a write at the end would make the vector grow
+while reads have consumed its front, the bytes still held and the new ones go into a new vector with room for one
+more of the larger of the two, and the consumed front is left behind: a queue that is never read empty (a reader
+that leaves a byte behind each time) holds at most about twice its unread bytes and its last write, never every
+byte ever written. A byte is copied by such a move at most a few times over its life, so a write costs amortized
+constant time a byte. A [data](data.md) view taken before keeps the old vector and its bytes, unchanged.
 
 ## Member functions
 
@@ -70,7 +88,7 @@ for writing and a copy that is a new stream.
 | [size](size.md) | the number of bytes held |
 | [empty](empty.md) | checks whether the buffer holds no bytes |
 
-#### From mixin::reader
+#### From io::mixin::reader
 
 The rest of what a reader does, each an algorithm of io over this stream ([mixin::reader](../mixin/reader/README.md)).
 
@@ -81,7 +99,7 @@ The rest of what a reader does, each an algorithm of io over this stream ([mixin
 | [read_all_text, async_read_all_text](../mixin/reader/read_all_text.md) | everything held, taken as a string |
 | [copy_to, async_copy_to](../mixin/reader/copy_to.md) | everything held, written to a writer |
 
-#### From mixin::writer
+#### From io::mixin::writer
 
 The rest of what a writer does ([mixin::writer](../mixin/writer/README.md)).
 
@@ -90,14 +108,14 @@ The rest of what a writer does ([mixin::writer](../mixin/writer/README.md)).
 | [write, async_write](../mixin/writer/write.md) | writes a text or one byte |
 | [copy_from, async_copy_from](../mixin/writer/copy_from.md) | everything from a reader to its end, written here |
 
-#### From mixin::seeker
+#### From io::mixin::seeker
 
-The position, over [seek](seek.md) ([mixin::seeker](../mixin/seeker/README.md)); its `size` is hidden by the buffer's
-own.
+The position, over [seek](seek.md) ([mixin::seeker](../mixin/seeker/README.md)).
 
 | Function | Description |
 |---|---|
 | [tell](../mixin/seeker/tell.md) | the write position |
+| [stream_size](../mixin/seeker/stream_size.md) | the bytes held, the write position kept: three seeks |
 | [rewind](../mixin/seeker/rewind.md) | moves the write position to the first byte held |
 
 ## Non-member functions
@@ -116,8 +134,8 @@ own.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 
@@ -150,5 +168,5 @@ the payload
 - [buffered_reader](../buffered_reader/README.md), [buffered_writer](../buffered_writer/README.md): a block in front of a stream
 - [file](../file/README.md): the stream over a descriptor
 - [reader](../reader/README.md), [writer](../writer/README.md): any stream, as a value
-- [rooted](../../core/rooted/README.md), [atomic](../../core/atomic-handle/README.md): a handle outside the managed heap, a handle shared
+- [box](../../core/box/README.md), [atomic](../../core/atomic-handle/README.md): a handle outside the managed heap, a handle shared
   between threads

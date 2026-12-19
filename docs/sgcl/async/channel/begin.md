@@ -31,11 +31,8 @@ Constant. A look at an element costs a receive: constant when the element is the
 
 ## Exceptions
 
-None. A look at an element (`*it`, `it->`, the comparison with the end) throws what a receive throws:
-
-- `std::system_error` when the receive wakes a waiting sender's task and the wake starts the scheduler's workers,
-  one of which cannot be started.
-- What the move constructor of `T` throws.
+None. A look at an element (`*it`, `it->`, the comparison with the end) throws what the move constructor of `T` throws
+(the receive, and the element kept in the iterator); none when it is noexcept.
 
 A move of `T` that throws loses the element being moved and leaves the channel otherwise as it was: its slot
 of the buffer is free for the sends after it. A receive that waits throws what the move of its element into it
@@ -44,18 +41,23 @@ threw, made by the send that served it.
 ## Notes
 
 The range-for blocks the calling thread at every element, as `.wait()` does: it is a thread's loop, never a task's,
-where it would hold a worker. A task writes `while (auto v = co_await ch.receive())` ([receive](receive.md)).
+where it would hold a worker (a Debug build asserts it, as every blocking wait of the module does). A task writes
+`while (auto v = co_await ch.receive())` ([receive](receive.md)).
 
 `std::views::filter` looks for the next element its predicate takes in its own `++`: a filter followed by a
 `std::views::take` receives the elements up to the first match after the last one taken, and that match is lost
 with the filter's iterator. A loop that stops early over a filter breaks inside the loop instead.
 
+In a destructor the collector runs (a member of garbage, a local of an abandoned task), on a channel that dies in the
+same sweep, the range ends at once: nothing of its state is read ([the rules of core](../../core/README.md#the-rules),
+rule 5).
+
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -86,9 +88,10 @@ line 3
 The views of the standard library over a channel, and what they leave in it:
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/core/ranges.h>
+#include <sgcl/io.h>
 #include <ranges>
 
 using namespace sgcl;
@@ -101,7 +104,7 @@ int main() {
     numbers.close();
 
     auto square = [](int n) { return n * n; };
-    for (int n : numbers | std::views::transform(square) | std::views::take(2)) {
+    for (int n : numbers | views::transform(square) | views::take(2)) {
         println("{}", n);
     }
     println("left: {}", numbers.size());  // 3 to 6, never looked at
@@ -120,4 +123,6 @@ left: 4
 
 - [end](end.md): the end of a range-for
 - [receive](receive.md): one element, for a task or a thread
+- [views](../../core/views/README.md): the views a channel goes through, and what each step receives (`zip` asks
+  every range at each step: `take` the channel first)
 - [sgcl::async::channel\<T\>](README.md)

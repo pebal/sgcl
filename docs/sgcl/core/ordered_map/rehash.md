@@ -3,7 +3,7 @@
 # sgcl::ordered_map\<Key, T, Hash, KeyEqual\>::rehash
 
 ```cpp
-void rehash(size_type count) noexcept;
+void rehash(size_type count);
 ```
 
 Sets the number of buckets to the smallest power of two not below `count` and not below what the elements need,
@@ -11,9 +11,10 @@ Sets the number of buckets to the smallest power of two not below `count` and no
 new bucket array, in the chain's order; it hashes nothing, the hash being cached in each node, and the order of
 the elements is not touched. When both `count` and the size are 0, nothing happens.
 
-A `count` whose buckets the managed heap cannot give, up to `SIZE_MAX`, ends the program as any refused managed
-allocation does ([collector](../collector/README.md#the-memory-limit)): a count past the largest array an address space
-holds is taken as that array, refused in the same way.
+A `count` above [max_bucket_count()](max_bucket_count.md), 2^59, throws `length_error`, checked on entry with the
+map unchanged, as a `vector`'s `reserve` past `max_size()` does. Within the limit, up to `max_bucket_count()`
+itself, buckets the managed heap cannot give end the program as any refused managed allocation does
+([collector](../collector/README.md#the-memory-limit)).
 
 ## Parameters
 
@@ -31,7 +32,7 @@ Linear in `size()` and in the new number of buckets.
 
 ## Exceptions
 
-None.
+`length_error` when `count > max_bucket_count()`; the map is unchanged.
 
 ## Notes
 
@@ -43,8 +44,8 @@ is not its `end()` from then on.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

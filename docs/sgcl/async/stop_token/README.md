@@ -3,14 +3,14 @@
 # sgcl::async::stop_token
 
 ```cpp
-#include "sgcl/async/stop_token.h"   // or "sgcl/async.h"
+#include <sgcl/async/stop_token.h>   // or <sgcl/async.h>
 
 namespace sgcl::async {
     class stop_token;
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 The side of cancellation a task sees: a [stop_source](../stop_source/README.md) requests the stop, the tokens handed down
 from it see it. It is the standard's `std::stop_token` by name and Go's `context.Context` by use: a task takes a
@@ -20,7 +20,8 @@ outside.
 What makes it fit the rest of the module: a token is a [channel](../channel/README.md) of signals closed when the stop is
 requested, so a wait is cancelled the way anything else is waited for. `token.on_stop(f)` is a case of a
 [select](../select.md) beside the receive it bounds; `co_await token.stopped()` waits for the stop alone;
-`token.channel()` is the channel itself, from its receiving end (a [receive_channel](../receive_channel/README.md));
+`token.channel()` is the channel itself, from its receiving end (a [stop_channel](../stop_channel/README.md), whose
+waits hold the source as these do);
 `token.stop_requested()` is a look, for a loop that computes. Where `std::stop_token` registers callbacks
 (`std::stop_callback`), this one is waited on, so a task waiting for a stop holds no thread, and a stop ends every
 wait on the token at once, in threads and tasks alike.
@@ -35,6 +36,11 @@ and keeps the state alive while any copy is. Nothing is freed and nothing counte
   and `channel()` of it are an error (an assertion in debug builds). A function that takes a token it may be given
   empty looks at `stop_possible()` first.
 - Every member may be called from any thread at any time.
+- In a destructor the collector runs (a member of garbage, a local of an abandoned task), on a source that dies in the
+  same sweep, every operation of its token touches nothing of its state: `stop_requested()` gives `true`,
+  `stopped().wait()` returns at once, a select's case is served at once, as after the stop, and `channel()` gives a
+  channel closed for good. The token is used in place, never copied ([the rules of
+  core](../../core/README.md#the-rules), rule 5).
 
 ## Member functions
 
@@ -66,9 +72,9 @@ and keeps the state alive while any copy is. Nothing is freed and nothing counte
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

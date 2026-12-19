@@ -3,8 +3,8 @@
 # sgcl::net::ssh::session::window_change, async_window_change
 
 ```cpp
-expected<void, io::error> window_change(uint32_t columns, uint32_t rows) const;                                // (1)
-async::task<expected<void, io::error>> async_window_change(uint32_t columns, uint32_t rows) const noexcept;    // (2)
+expected<void, io::error> window_change(uint32_t columns, uint32_t rows) const;                       // (1)
+async::task<expected<void, io::error>> async_window_change(uint32_t columns, uint32_t rows) const;    // (2)
 ```
 
 The terminal's new size (RFC 4254 §6.7), after [request_pty](request_pty.md), when the program's window changes:
@@ -28,23 +28,26 @@ Constant: sent, no answer awaited.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task
+  is made.
 - (1) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- (2) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/ssh.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/ssh.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
 int main() {
     net::ssh::server srv;
     srv.host_keys = {net::ssh::private_key::generate()};
-    srv.check_password = [](const string& user, const string& password) { return password == "secret"; };
+    srv.check_password = [](const string& user, string_view password) {
+        return password == "secret";
+    };
     srv.handle([](net::ssh::server_session s) {
         auto lines = io::buffered_reader(s.input());
         for (;;) {
@@ -53,9 +56,10 @@ int main() {
                 break;  // the end of the input, or of the session
             }
             if (**line == "size") {
-                (void)s.output().write(to_string(s.pty()->columns) + "x" + to_string(s.pty()->rows) + "\n");
+                s.output().write(to_string(s.pty()->columns) + "x"
+                                 + to_string(s.pty()->rows) + "\n");
             } else {
-                (void)s.output().write(s.last_signal() + "\n");
+                s.output().write(s.last_signal() + "\n");
             }
         }
     });

@@ -3,7 +3,7 @@
 # sgcl::compress::tar::entry
 
 ```cpp
-#include "sgcl/compress/tar.h"   // or "sgcl/compress.h"
+#include <sgcl/compress/tar.h>   // or <sgcl/compress.h>
 
 namespace sgcl::compress::tar {
     struct entry {
@@ -29,7 +29,7 @@ namespace sgcl::compress::tar {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::compress::tar::entry` is one entry of a tar archive, Go's `tar.Header`: what the headers before its data say,
 merged into one — the ustar header, the archive's global pax records and the entry's own, GNU's long name and link.
@@ -76,9 +76,9 @@ The [reader](../tar-reader/README.md)'s [next](../tar-reader/next.md) gives one;
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
-#include "sgcl/time.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 
@@ -88,9 +88,9 @@ int main() {
     compress::tar::entry e{.name = "notes.txt", .size = 6, .mode = io::permissions(0640)};
     e.modified = time::datetime::from_unix(1790000000, time::zone::utc());
     e.user_name = "ann";
-    (void)w.write_header(e);
-    (void)w.write("notes\n");
-    (void)w.close();
+    w.write_header(e);
+    w.write("notes\n");
+    if (auto done = w.close(); !done) println("{}", done.error().message());
 
     compress::tar::reader r(archive);
     auto read = r.next();

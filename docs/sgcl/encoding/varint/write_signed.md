@@ -3,7 +3,7 @@
 # sgcl::encoding::varint::write_signed
 
 ```cpp
-static size_t write_signed(const slice<byte>& at, int64_t v) noexcept;
+static size_t write_signed(span<byte> at, int64_t v) noexcept;
 ```
 
 Writes the varint of a signed number into the front of `at`, zigzagged first, as
@@ -32,15 +32,15 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     array<byte, encoding::varint::max_size> buffer = {};
     size_t n = encoding::varint::write_signed(buffer, -150);
-    println("{} {}", n, encoding::hex::encode(buffer.as_slice(0, n)));
+    println("{} {}", n, encoding::hex::encode(buffer.as_span().first(n)));
     println("{}", encoding::varint::write_signed(buffer, INT64_MIN));
 }
 ```

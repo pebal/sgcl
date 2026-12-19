@@ -38,8 +38,8 @@ One request to the CA, and its waits.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/acme.h"
+#include <sgcl/io.h>
+#include <sgcl/net/acme.h>
 
 using namespace sgcl;
 
@@ -51,7 +51,8 @@ net::acme::order issued(const net::acme::client& acme, const string& name) {
     auto key = crypto::p256::private_key::generate();
     crypto::x509::certificate_request_template t;
     t.dns_names = {name};
-    return acme.finalize(acme.wait_order(o.url), crypto::x509::create_certificate_request(t, key));
+    return acme.finalize(acme.wait_order(o.url),
+                         crypto::x509::create_certificate_request(t, key).value());
 }
 
 int main() {

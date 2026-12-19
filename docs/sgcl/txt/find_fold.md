@@ -3,11 +3,10 @@
 # sgcl::txt::find_fold
 
 ```cpp
-#include "sgcl/txt/search.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/search.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
-    optional<occurrence> find_fold(const string& text, const string& pattern,
-                                   size_t from = 0) noexcept;
+    optional<occurrence> find_fold(string_view text, string_view pattern, size_t from = 0) noexcept;
 }
 ```
 
@@ -27,6 +26,11 @@ is a piece of the text that can be cut out, highlighted or drawn round.
 An empty pattern is found at `from` while `from` is not past the end of the text, as `std::string::find` and
 [searcher::find](searcher/find.md) answer; the bound is the text's own size, not the size of its folded copy.
 
+Either side is only read, so it is taken as a [string_view](../core/aliases.md), the standard's view, and read where
+it lies: a string or a piece of one, a `std::string`, a literal, a `char*` or a `const char*`, each up to its NUL. A
+null pointer and an array without a NUL are not texts here, as for `std::string_view`. A string or a slice passed
+costs no barrier at the call: its data and size are read.
+
 ## Parameters
 
 | Parameter | Description |
@@ -42,8 +46,10 @@ when there is none at or after `from`.
 
 ## Complexity
 
-Linear in the lengths of the text and of the pattern for the folding; the scan is linear in the text on ordinary
-text and the text times the pattern at worst.
+Linear in the lengths of the text and of the pattern for the folding; the scan is linear in the text and the pattern: a
+pattern of up to eight code points is compared whole at each place its first code point stands, at most eight
+comparisons a place; a longer one the same way while those comparisons stay within twice the places passed and four
+times the pattern, and from there on by the failure function of Knuth, Morris and Pratt, which reads each place once.
 
 ## Exceptions
 
@@ -70,8 +76,8 @@ the front answers it.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

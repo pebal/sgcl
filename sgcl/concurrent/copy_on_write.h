@@ -5,21 +5,27 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/aliases.h"
-#include "../core/atomic.h"
-#include "../core/make_tracked.h"
-#include "../core/tracked_ptr.h"
-#include "../core/detail/backoff.h"
+#include <sgcl/core/atomic.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/make_tracked.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/core/detail/backoff.h>
 
+#include <atomic>
 #include <type_traits>
 #include <utility>
 
-namespace sgcl::concurrent {
+namespace sgcl::inline v1::concurrent {
     namespace detail { using namespace sgcl::detail; }
     // A value read by many threads and replaced by few, whole: the
     // copy-on-write of Java's CopyOnWriteArrayList, for any copyable T. The
     // value lives in a managed object of its own and is never modified
-    // there: a reader loads the pointer, one atomic load, and has an
+    // there: a reader loads the pointer, one atomic load (the hazard
+    // protocol's: the word read again for as long as a writer replaces
+    // it between the two reads, so lock-free, not wait-free; it stores
+    // the thread's hazard pointer and runs the barrier on the value
+    // loaded, nothing of the container), and has an
     // immutable snapshot that stays what it is, and alive, for as long
     // as the reader holds it; a writer copies the value, changes the copy
     // and swings the pointer with a compare-exchange, and the value it
@@ -68,7 +74,7 @@ namespace sgcl::concurrent {
         copy_on_write(const copy_on_write&) = delete;
         copy_on_write& operator=(const copy_on_write&) = delete;
 
-        // The current value: one atomic load
+        // The current value: one atomic load, lock-free (above)
         SGCL_INLINE_HOT snapshot load() const noexcept {
             return _value.load(std::memory_order_acquire);
         }
@@ -141,3 +147,12 @@ namespace sgcl::concurrent {
     template<class T>
     copy_on_write(T) -> copy_on_write<T>;
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::concurrent::copy_on_write<int>) == 8);
+    static_assert(alignof(sgcl::concurrent::copy_on_write<int>) == 8);
+}
+#endif
+// ABI layout end

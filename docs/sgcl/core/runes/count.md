@@ -27,14 +27,14 @@ None.
 
 ## Notes
 
-`count()` counts every code point; `count_of(pred)` of [mixin::enumerable](../mixin/enumerable/README.md) counts those a
+`count()` counts every code point; `count_of(pred)` of [mixin::container_ops](../mixin/container_ops/README.md) counts those a
 predicate accepts.
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

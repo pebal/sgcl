@@ -5,28 +5,31 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../../core/detail/nothrow_function.h"
-#include "../../core/detail/transparent.h"
-#include "../../core/vector.h"
-#include "../../core/make_tracked.h"
-#include "../../core/tracked_ptr.h"
-#include "../../core/unique_ptr.h"
-#include "nothrow_iteration.h"
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/from_range.h>
+#include <sgcl/core/detail/nothrow_function.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/types.h>
+#include <sgcl/core/vector.h>
+#include <sgcl/core/make_tracked.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/core/unique_ptr.h>
+#include <sgcl/immutable/detail/nothrow_iteration.h>
 
 #include <algorithm>
 #include <bit>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <new>
 #include <type_traits>
 #include <utility>
 #include <vector>
 
-namespace sgcl::immutable::detail {
+namespace sgcl::inline v1::immutable::detail {
     // The hash array mapped trie of Bagwell (Ideal Hash Trees, 2001) as
     // Clojure's PersistentHashMap uses it, persistent (immutable, every version kept): every insert and
     // erase makes a new trie that shares all but the path it changed with
@@ -45,8 +48,8 @@ namespace sgcl::immutable::detail {
 
     // What every node begins with: the layout of its entries. Two words,
     // laid out so that neither can pass for an address: the collector
-    // classifies the words of a type by elimination and, in a debug
-    // build, reports a word it took for data that holds an address
+    // classifies the words of a type by elimination and, in its
+    // diagnostic build, reports a word it took for data that holds an address
     // (collector.h, _check_removed_offsets); two bitmaps packed in one
     // word would trip that now and then (a small one in the high half
     // over any low half is an address on macOS), the bitmap alone in a
@@ -152,8 +155,10 @@ namespace sgcl::immutable::detail {
                 auto bit = bits & (0u - bits);
                 bits &= bits - 1;
                 if (!(subtries & bit)) {
+                    // rules-lint: ok E1: an element stored by value in this node, which is what is being destroyed; nobody else ends it (RULES 3.7)
                     entries[i].value.~V();
                 }
+                // rules-lint: ok E1: the entry of this node's union, made by its builder, ended with the node alone (RULES 3.7)
                 entries[i].~HamtEntry();
             }
         }
@@ -340,8 +345,8 @@ namespace sgcl::immutable::detail {
         template<class... A>
         static constexpr bool NothrowInsert = NothrowCopy && std::is_nothrow_constructible_v<value_type, A...>;
 
-        template<class It>
-        static constexpr bool NothrowBuild = nothrow_iteration<It> && std::is_nothrow_constructible_v<value_type, std::iter_reference_t<It>>
+        template<class It, class S = It>
+        static constexpr bool NothrowBuild = nothrow_iteration<It, S> && std::is_nothrow_constructible_v<value_type, std::iter_reference_t<It>>
             && std::is_nothrow_move_constructible_v<value_type>;
 
         Hamt() = default;
@@ -361,13 +366,17 @@ namespace sgcl::immutable::detail {
         // std::unordered_map made of the range does), and
         // the trie made from the root down, every node allocated once at
         // its size and every entry constructed once, in slot order.
-        template<class It>
-        Hamt(It first, It last, const hasher& hash, const key_equal& equal) noexcept(NothrowBuild<It>)
+        template<class It, class S>
+        Hamt(It first, S last, const hasher& hash, const key_equal& equal) noexcept(NothrowBuild<It, S>)
         : _hash(hash)
         , _equal(equal) {
             vector<value_type> items;   // the elements may hold tracked pointers: a managed buffer
             for (; first != last; ++first) {
-                items.emplace_back(*first);
+                if constexpr (sgcl::detail::IsStdPair<value_type> && sgcl::detail::OtherPairLike<std::iter_reference_t<It>>) {
+                    items.emplace_back(sgcl::detail::make_element<value_type>(*first));   // a tuple of two (views::zip)
+                } else {
+                    items.emplace_back(*first);
+                }
             }
             std::vector<Placed> order;   // numbers only, scratch of this call: plain memory
             order.reserve(items.size());
@@ -425,6 +434,11 @@ namespace sgcl::immutable::detail {
 
         SGCL_INLINE_HOT size_type size() const noexcept {
             return _size;
+        }
+
+        // An entry of a node each, as many as the address space holds
+        SGCL_INLINE_HOT static constexpr size_type max_size() noexcept {
+            return size_type(std::numeric_limits<difference_type>::max()) / sizeof(HamtEntry<value_type>);
         }
 
         SGCL_INLINE_HOT bool empty() const noexcept {
@@ -619,6 +633,114 @@ namespace sgcl::immutable::detail {
                 }
             }
             return true;
+        }
+
+        //--------------------------------------------------------------
+        // Two tries walked together, slot by slot: a subtrie the two share
+        // (one node address) taken whole without a look inside, a slot one
+        // side has alone linked as it is, the elements read only where both
+        // have a slot that is not a shared subtrie. The two tries have one
+        // hash, so they walk the same slots. Every node of a result whose
+        // entries are those of an input is that input's node.
+
+        // The union, this trie's element kept where both have a key
+        Hamt merged(const Hamt& other) const noexcept(NothrowCopy) {
+            KeepMine keep;
+            return _merged(other, keep);
+        }
+
+        // The union, resolve(mine, theirs) (a value_type) where both have a key
+        template<class Resolve>
+        Hamt merged_with(const Hamt& other, Resolve resolve) const {
+            return _merged(other, resolve);
+        }
+
+        // This trie's elements whose keys other has
+        Hamt intersected(const Hamt& other) const noexcept(NothrowCopy) {
+            if (!_root || !other._root) {
+                return Hamt(_hash, _equal);
+            }
+            size_t removed = 0;
+            Hamt next(*this);
+            next._root = _sieve<true>(_root, other._root, 0, removed);
+            next._size -= removed;
+            return next;
+        }
+
+        // This trie's elements whose keys other has not
+        Hamt subtracted(const Hamt& other) const noexcept(NothrowCopy) {
+            if (!_root || !other._root) {
+                return *this;
+            }
+            size_t removed = 0;
+            Hamt next(*this);
+            next._root = _sieve<false>(_root, other._root, 0, removed);
+            next._size -= removed;
+            return next;
+        }
+
+        // The elements pred accepts: the nodes on the paths to the others
+        // copied, a node left with one element folded into its parent (as
+        // erase leaves it), the trie itself when pred accepts them all
+        template<class Pred>
+        Hamt filtered(Pred& pred) const {
+            if (!_root) {
+                return *this;
+            }
+            size_t removed = 0;
+            Hamt next(*this);
+            next._root = _filtered(_root, pred, removed);
+            next._size -= removed;
+            return next;
+        }
+
+        // Each element f gives a new one for (an optional<value_type> of
+        // the same key; empty: the element kept) in its place: the nodes on
+        // the paths to the changed elements copied, the trie itself when
+        // none changed
+        template<class F>
+        Hamt updated(F& f) const {
+            if (!_root) {
+                return *this;
+            }
+            bool changed = false;
+            Hamt next(*this);
+            next._root = _updated(_root, f, changed);
+            return next;
+        }
+
+        // The differences from this trie to other, each element reported
+        // once: added(e) for an element of other whose key this one has
+        // not, removed(e) for one of this trie whose key other has not,
+        // changed(mine, theirs) for a key both have whose elements
+        // same(mine, theirs) says differ. A subtrie the two share is
+        // skipped: the cost is the parts that differ.
+        template<class Same, class Added, class Removed, class Changed>
+        void diff(const Hamt& other, Same& same, Added& added, Removed& removed, Changed& changed) const {
+            if (_root == other._root) {
+                return;
+            }
+            if (!_root) {
+                _each_in(other._root.get(), added);
+                return;
+            }
+            if (!other._root) {
+                _each_in(_root.get(), removed);
+                return;
+            }
+            _diff(*_root, *other._root, 0, same, added, removed, changed);
+        }
+
+        // Whether two tries are one (one root): a version and its copy
+        SGCL_INLINE_HOT bool same_root(const Hamt& other) const noexcept {
+            return _root == other._root;
+        }
+
+        // The element under key, null when absent, as find (for the
+        // three-way merge, which asks the base and the two sides)
+        template<class K>
+        SGCL_INLINE_HOT const value_type* get(const K& key) const noexcept(NothrowLookup<K>) {
+            return find(key);
         }
 
     private:
@@ -886,41 +1008,80 @@ namespace sgcl::immutable::detail {
             });
         }
 
+        // The nodes of a chain walked, in order: a few in place, more on
+        // the heap. Plain pointers into the trie, which holds the nodes
+        // while the walk lasts. The chain helpers walk a chain once and
+        // build its copied part from the back, never by recursion: the
+        // elements of one full hash form a chain (a hash that drops bits,
+        // keys an attacker chose for an unseeded hash), and a recursion as
+        // deep as the chain ended a thread's stack at a few thousand
+        class ChainPath {
+        public:
+            void push(const Chain* c) {
+                if (_n < Inline) {
+                    _in[_n] = c;
+                } else {
+                    _more.push_back(c);
+                }
+                ++_n;
+            }
+
+            SGCL_INLINE_HOT size_t size() const noexcept {
+                return _n;
+            }
+
+            SGCL_INLINE_HOT const Chain* operator[](size_t i) const noexcept {
+                return i < Inline ? _in[i] : _more[i - Inline];
+            }
+
+        private:
+            static constexpr size_t Inline = 8;
+            const Chain* _in[Inline];
+            size_t _n = 0;
+            std::vector<const Chain*> _more;
+        };
+
         // The chain with the element under `key` replaced by one built
         // from a...: the nodes before it copied, the rest shared; null
         // when the key is not in it
         template<class K, class... A>
         Link _chain_replacing(const Chain* chain, const K& key, A&&... a) const noexcept(NothrowLookup<K> && NothrowInsert<A...>) {
-            if (!chain) {
+            ChainPath before;
+            const Chain* at = chain;
+            while (at && !_equal(key, Traits::key(at->value))) {
+                before.push(at);
+                at = at->next.get();
+            }
+            if (!at) {
                 return nullptr;
             }
-            if (_equal(key, Traits::key(chain->value))) {
-                return make_tracked<Chain>(chain->next, std::forward<A>(a)...);
+            Link rest = make_tracked<Chain>(at->next, std::forward<A>(a)...);
+            for (size_t i = before.size(); i-- > 0;) {
+                rest = make_tracked<Chain>(static_pointer_cast<Chain>(rest), before[i]->value);
             }
-            Link rest = _chain_replacing(chain->next.get(), key, std::forward<A>(a)...);
-            if (!rest) {
-                return nullptr;
-            }
-            return make_tracked<Chain>(static_pointer_cast<Chain>(rest), chain->value);
+            return rest;
         }
 
         // The chain without the element under `key`; `removed` whether
         // it was there (the chain may become empty: null)
         template<class K>
         Link _chain_removing(const Chain* chain, const K& key, bool& removed) const noexcept(NothrowLookup<K> && NothrowCopy) {
-            if (!chain) {
+            ChainPath before;
+            const Chain* at = chain;
+            while (at && !_equal(key, Traits::key(at->value))) {
+                before.push(at);
+                at = at->next.get();
+            }
+            if (!at) {
                 removed = false;
                 return nullptr;
             }
-            if (_equal(key, Traits::key(chain->value))) {
-                removed = true;
-                return chain->next;
+            removed = true;
+            Link rest = at->next;
+            for (size_t i = before.size(); i-- > 0;) {
+                rest = make_tracked<Chain>(static_pointer_cast<Chain>(rest), before[i]->value);
             }
-            Link rest = _chain_removing(chain->next.get(), key, removed);
-            if (!removed) {
-                return nullptr;
-            }
-            return make_tracked<Chain>(static_pointer_cast<Chain>(rest), chain->value);
+            return rest;
         }
 
         // The node with an element built from a... under `key`: added
@@ -1218,6 +1379,606 @@ namespace sgcl::immutable::detail {
             }
         }
 
+        //--------------------------------------------------------------
+        // The walks of two tries and of one with a function
+
+        // The element of this trie kept where both have a key
+        struct KeepMine {};
+
+        // What a slot of a node being made holds: a subtrie (`link`), or an
+        // element with its chain (`link`) — a copy of `value`, or `fresh`
+        // moved in — and the node the element lies in, held while it is
+        // copied (a subtrie folded into its parent's slot)
+        struct Planned {
+            Link link;
+            const value_type* value = nullptr;
+            optional<value_type> fresh;
+            Link holder;
+        };
+
+        // A slot of node `from` planned as it is
+        SGCL_INLINE_HOT static void _plan_copy(Planned& p, const HamtHead& from, const Entry& e, uint32_t bit, uint32_t& subtries) noexcept {
+            p.link = e.link;
+            if (from.subtries & bit) {
+                subtries |= bit;
+            } else {
+                p.value = &e.value;
+            }
+        }
+
+        // A subtrie made for a slot, planned: an element alone in it (with
+        // its chain) folded into the slot, as erase folds it
+        SGCL_INLINE_HOT static void _plan_subtrie(Planned& p, Link sub, uint32_t bit, uint32_t& subtries) noexcept {
+            if (std::popcount(sub->bitmap) == 1 && !sub->subtries) {
+                auto& e = hamt_entries<value_type>(sub.get())[0];
+                p.link = e.link;
+                p.value = &e.value;
+                p.holder = std::move(sub);
+            } else {
+                p.link = std::move(sub);
+                subtries |= bit;
+            }
+        }
+
+        // The node of the planned slots, in slot order
+        static Node _make_planned(uint32_t bitmap, uint32_t subtries, Planned* plan) noexcept(NothrowCopy && std::is_nothrow_move_constructible_v<value_type>) {
+            unsigned i = 0;
+            return _make(bitmap, subtries, [&](Entry* at, uint32_t bit) noexcept(NothrowCopy && std::is_nothrow_move_constructible_v<value_type>) {
+                Planned& p = plan[i++];
+                if (subtries & bit) {
+                    _subtrie(at, p.link);
+                } else if (p.fresh) {
+                    _element(at, p.link, std::move(*p.fresh));
+                } else {
+                    _element(at, p.link, *p.value);
+                }
+            });
+        }
+
+        // The elements of an element entry (its own, then its chain's), of
+        // a subtrie, of a slot (either)
+        SGCL_INLINE_HOT static size_t _chain_size(const Entry& e) noexcept {
+            size_t n = 1;
+            for (auto c = _chain(e.link.get()); c; c = c->next.get()) {
+                ++n;
+            }
+            return n;
+        }
+
+        static size_t _count(const HamtHead* node) noexcept {
+            size_t n = 0;
+            auto entries = hamt_entries<value_type>(node);
+            unsigned i = 0;
+            for (auto bits = node->bitmap; bits; bits &= bits - 1, ++i) {
+                auto bit = bits & (0u - bits);
+                n += (node->subtries & bit) ? _count(entries[i].link.get()) : _chain_size(entries[i]);
+            }
+            return n;
+        }
+
+        SGCL_INLINE_HOT static size_t _count_at(const HamtHead& node, const Entry& e, uint32_t bit) noexcept {
+            return (node.subtries & bit) ? _count(e.link.get()) : _chain_size(e);
+        }
+
+        template<class F>
+        static void _each_in_entry(const Entry& e, F&& f) {
+            f(e.value);
+            for (auto c = _chain(e.link.get()); c; c = c->next.get()) {
+                f(c->value);
+            }
+        }
+
+        template<class F>
+        static void _each_in(const HamtHead* node, F&& f) {
+            auto entries = hamt_entries<value_type>(node);
+            unsigned i = 0;
+            for (auto bits = node->bitmap; bits; bits &= bits - 1, ++i) {
+                auto bit = bits & (0u - bits);
+                if (node->subtries & bit) {
+                    _each_in(entries[i].link.get(), f);
+                } else {
+                    _each_in_entry(entries[i], f);
+                }
+            }
+        }
+
+        template<class F>
+        SGCL_INLINE_HOT static void _each_at(const HamtHead& node, const Entry& e, uint32_t bit, F&& f) {
+            if (node.subtries & bit) {
+                _each_in(e.link.get(), f);
+            } else {
+                _each_in_entry(e, f);
+            }
+        }
+
+        // The element under key in the subtrie whose root is at `shift`,
+        // null when absent (find's walk from a node below the root)
+        template<class K>
+        const value_type* _find_in(const HamtHead* node, unsigned shift, size_t hash, const K& key) const noexcept(NothrowLookup<K>) {
+            for (;; shift += Bits) {
+                auto bit = _bit(hash, shift);
+                if (!(node->bitmap & bit)) {
+                    return nullptr;
+                }
+                auto& entry = hamt_entries<value_type>(node)[_position(node->bitmap, bit)];
+                if (node->subtries & bit) {
+                    node = entry.link.get();
+                    continue;
+                }
+                return _find_in_entry(entry, key);
+            }
+        }
+
+        template<class K>
+        const value_type* _find_in_entry(const Entry& entry, const K& key) const noexcept(NothrowLookup<K>) {
+            if (_equal(key, Traits::key(entry.value))) {
+                return &entry.value;
+            }
+            for (auto chain = _chain(entry.link.get()); chain; chain = chain->next.get()) {
+                if (_equal(key, Traits::key(chain->value))) {
+                    return &chain->value;
+                }
+            }
+            return nullptr;
+        }
+
+        // The element under key in slot `bit` of a node at `shift`
+        template<class K>
+        SGCL_INLINE_HOT const value_type* _find_at(const HamtHead& node, const Entry& e, uint32_t bit, unsigned shift, size_t hash, const K& key) const noexcept(NothrowLookup<K>) {
+            return (node.subtries & bit) ? _find_in(e.link.get(), shift + Bits, hash, key) : _find_in_entry(e, key);
+        }
+
+        // A subtrie at `shift` of the elements given, inserted one by one
+        Link _subtrie_of(const value_type* const* values, size_t n, unsigned shift) const noexcept(NothrowCopy) {
+            Link sub;
+            for (size_t k = 0; k < n; ++k) {
+                auto& v = *values[k];
+                auto h = _hash(Traits::key(v));
+                if (!sub) {
+                    sub = _make(_bit(h, shift), 0, [&](Entry* at, uint32_t) noexcept(NothrowCopy) {
+                        _element(at, nullptr, v);
+                    });
+                } else {
+                    bool added;
+                    sub = _insert(*sub, shift, h, Traits::key(v), added, v);
+                }
+            }
+            return sub;
+        }
+
+        template<class Resolve>
+        Hamt _merged(const Hamt& other, Resolve& resolve) const {
+            if (!other._root) {
+                return *this;
+            }
+            if (!_root) {
+                return other;
+            }
+            size_t added = 0;
+            Hamt next(*this);
+            next._root = _merge(_root, other._root, 0, resolve, added);
+            next._size += added;
+            return next;
+        }
+
+        // One element of the other trie into the node at `shift`: added,
+        // or, its key there, this trie's kept or the two resolved
+        template<class Resolve>
+        Link _merge_one(Link n, unsigned shift, const value_type& v, Resolve& resolve, size_t& added) const {
+            auto h = _hash(Traits::key(v));
+            auto found = _find_in(n.get(), shift, h, Traits::key(v));
+            bool add;
+            if (found) {
+                if constexpr (std::is_same_v<Resolve, KeepMine>) {
+                    return n;
+                } else {
+                    value_type r(resolve(*found, v));
+                    return _insert(*n, shift, h, Traits::key(v), add, std::move(r));
+                }
+            }
+            ++added;
+            return _insert(*n, shift, h, Traits::key(v), add, v);
+        }
+
+        // The union of two subtries at `shift`; `added` counts the
+        // elements of b whose keys a has not
+        template<class Resolve>
+        Link _merge(const Link& a, const Link& b, unsigned shift, Resolve& resolve, size_t& added) const {
+            if (a == b) {   // one subtrie: every key in both
+                if constexpr (std::is_same_v<Resolve, KeepMine>) {
+                    return a;
+                } else {
+                    auto both = [&](const value_type& v) { return optional<value_type>(resolve(v, v)); };
+                    bool changed = false;
+                    return _updated(a, both, changed);
+                }
+            }
+            const HamtHead& na = *a;
+            const HamtHead& nb = *b;
+            auto ea = hamt_entries<value_type>(&na);
+            auto eb = hamt_entries<value_type>(&nb);
+            uint32_t bitmap = na.bitmap | nb.bitmap, subtries = 0, deferred = 0;
+            bool same_a = !(nb.bitmap & ~na.bitmap);   // nothing of b's alone: a's node, if nothing else changed
+            bool same_b = !(na.bitmap & ~nb.bitmap);
+            Planned plan[32];
+            unsigned i = 0;
+            for (auto bits = bitmap; bits; bits &= bits - 1, ++i) {
+                auto bit = bits & (0u - bits);
+                if (!(nb.bitmap & bit)) {
+                    _plan_copy(plan[i], na, ea[_position(na.bitmap, bit)], bit, subtries);
+                    continue;
+                }
+                auto& y = eb[_position(nb.bitmap, bit)];
+                if (!(na.bitmap & bit)) {
+                    _plan_copy(plan[i], nb, y, bit, subtries);
+                    added += _count_at(nb, y, bit);
+                    continue;
+                }
+                auto& x = ea[_position(na.bitmap, bit)];
+                if ((na.subtries & bit) && (nb.subtries & bit)) {
+                    Link sub = _merge(x.link, y.link, shift + Bits, resolve, added);
+                    same_a = same_a && sub == x.link;
+                    same_b = same_b && sub == y.link;
+                    plan[i].link = std::move(sub);
+                    subtries |= bit;
+                    continue;
+                }
+                // an element on one side: merged element by element below,
+                // a's entry in the slot meanwhile
+                deferred |= bit;
+                same_a = same_b = false;
+                _plan_copy(plan[i], na, x, bit, subtries);
+            }
+            if (same_a) {
+                return a;
+            }
+            if (same_b) {
+                return b;
+            }
+            Link n = _make_planned(bitmap, subtries, plan);
+            for (auto bits = deferred; bits; bits &= bits - 1) {
+                auto bit = bits & (0u - bits);
+                auto& y = eb[_position(nb.bitmap, bit)];
+                if (!(nb.subtries & bit)) {   // b's elements into the slot
+                    _each_in_entry(y, [&](const value_type& v) {
+                        n = _merge_one(std::move(n), shift, v, resolve, added);
+                    });
+                    continue;
+                }
+                // a's elements into b's subtrie, a's kept or resolved where b has the key
+                auto& x = ea[_position(na.bitmap, bit)];
+                Link sub = y.link;
+                size_t found = 0;
+                _each_in_entry(x, [&](const value_type& v) {
+                    auto h = _hash(Traits::key(v));
+                    auto in_b = _find_in(sub.get(), shift + Bits, h, Traits::key(v));
+                    bool add;
+                    if (in_b) {
+                        ++found;
+                        if constexpr (std::is_same_v<Resolve, KeepMine>) {
+                            sub = _insert(*sub, shift + Bits, h, Traits::key(v), add, v);
+                        } else {
+                            value_type r(resolve(v, *in_b));
+                            sub = _insert(*sub, shift + Bits, h, Traits::key(v), add, std::move(r));
+                        }
+                    } else {
+                        sub = _insert(*sub, shift + Bits, h, Traits::key(v), add, v);
+                    }
+                });
+                added += _count(y.link.get()) - found;
+                n = _copy_linking(*n, bit, sub);
+            }
+            return n;
+        }
+
+        // The subtrie of a's elements whose keys b's subtrie has (Keep) or
+        // has not (!Keep), null when none; `removed` counts a's others
+        template<bool Keep>
+        Link _sieve(const Link& a, const Link& b, unsigned shift, size_t& removed) const noexcept(NothrowCopy) {
+            if (a == b) {
+                if constexpr (Keep) {
+                    return a;
+                } else {
+                    removed += _count(a.get());
+                    return nullptr;
+                }
+            }
+            const HamtHead& na = *a;
+            const HamtHead& nb = *b;
+            auto ea = hamt_entries<value_type>(&na);
+            auto eb = hamt_entries<value_type>(&nb);
+            uint32_t bitmap = 0, subtries = 0;
+            bool changed = false;
+            Planned plan[32];
+            unsigned k = 0, i = 0;
+            std::vector<const value_type*> kept;   // pointers into a's nodes, which a holds: plain scratch
+            for (auto bits = na.bitmap; bits; bits &= bits - 1, ++i) {
+                auto bit = bits & (0u - bits);
+                auto& x = ea[i];
+                if (!(nb.bitmap & bit)) {
+                    if constexpr (Keep) {
+                        removed += _count_at(na, x, bit);
+                        changed = true;
+                    } else {
+                        _plan_copy(plan[k++], na, x, bit, subtries);
+                        bitmap |= bit;
+                    }
+                    continue;
+                }
+                auto& y = eb[_position(nb.bitmap, bit)];
+                if ((na.subtries & bit) && (nb.subtries & bit)) {
+                    Link sub = _sieve<Keep>(x.link, y.link, shift + Bits, removed);
+                    if (sub == x.link) {
+                        _plan_copy(plan[k++], na, x, bit, subtries);
+                        bitmap |= bit;
+                        continue;
+                    }
+                    changed = true;
+                    if (sub) {
+                        _plan_subtrie(plan[k++], std::move(sub), bit, subtries);
+                        bitmap |= bit;
+                    }
+                    continue;
+                }
+                if (!Keep && (na.subtries & bit)) {   // a's subtrie less b's few keys: erased from it, the rest shared
+                    Link sub = x.link;
+                    _each_in_entry(y, [&](const value_type& w) {
+                        if (sub) {
+                            bool gone = false;
+                            sub = _erase(sub, shift + Bits, _hash(Traits::key(w)), Traits::key(w), gone);
+                            removed += gone;
+                        }
+                    });
+                    if (sub == x.link) {
+                        _plan_copy(plan[k++], na, x, bit, subtries);
+                        bitmap |= bit;
+                        continue;
+                    }
+                    changed = true;
+                    if (sub) {
+                        _plan_subtrie(plan[k++], std::move(sub), bit, subtries);
+                        bitmap |= bit;
+                    }
+                    continue;
+                }
+                kept.clear();
+                size_t total = 0;
+                _each_at(na, x, bit, [&](const value_type& v) {
+                    ++total;
+                    if ((_find_at(nb, y, bit, shift, _hash(Traits::key(v)), Traits::key(v)) != nullptr) == Keep) {
+                        kept.push_back(&v);
+                    }
+                });
+                removed += total - kept.size();
+                if (kept.size() == total) {
+                    _plan_copy(plan[k++], na, x, bit, subtries);
+                    bitmap |= bit;
+                    continue;
+                }
+                changed = true;
+                if (!kept.empty()) {
+                    if (na.subtries & bit) {
+                        _plan_subtrie(plan[k++], _subtrie_of(kept.data(), kept.size(), shift + Bits), bit, subtries);
+                    } else {
+                        // a's element and its chain, all of one full hash:
+                        // the first kept in the entry, the others its chain,
+                        // in their order, as _filtered keeps them (a subtrie
+                        // of them one level down was at shift 65 below the
+                        // last level, 60)
+                        Link chain;
+                        for (size_t j = kept.size(); j-- > 1;) {
+                            chain = make_tracked<Chain>(static_pointer_cast<Chain>(chain), *kept[j]);
+                        }
+                        plan[k].link = std::move(chain);
+                        plan[k++].value = kept[0];
+                    }
+                    bitmap |= bit;
+                }
+            }
+            if (!changed) {
+                return a;
+            }
+            if (!bitmap) {
+                return nullptr;
+            }
+            return _make_planned(bitmap, subtries, plan);
+        }
+
+        // The subtrie of the elements pred accepts, null when none
+        template<class Pred>
+        Link _filtered(const Link& self, Pred& pred, size_t& removed) const {
+            const HamtHead& node = *self;
+            auto entries = hamt_entries<value_type>(&node);
+            uint32_t bitmap = 0, subtries = 0;
+            bool changed = false;
+            Planned plan[32];
+            unsigned k = 0, i = 0;
+            std::vector<const value_type*> kept;
+            for (auto bits = node.bitmap; bits; bits &= bits - 1, ++i) {
+                auto bit = bits & (0u - bits);
+                auto& e = entries[i];
+                if (node.subtries & bit) {
+                    Link sub = _filtered(e.link, pred, removed);
+                    if (sub == e.link) {
+                        _plan_copy(plan[k++], node, e, bit, subtries);
+                        bitmap |= bit;
+                        continue;
+                    }
+                    changed = true;
+                    if (sub) {
+                        _plan_subtrie(plan[k++], std::move(sub), bit, subtries);
+                        bitmap |= bit;
+                    }
+                    continue;
+                }
+                kept.clear();
+                size_t total = 0;
+                _each_in_entry(e, [&](const value_type& v) {
+                    ++total;
+                    if (pred(v)) {
+                        kept.push_back(&v);
+                    }
+                });
+                removed += total - kept.size();
+                if (kept.size() == total) {
+                    _plan_copy(plan[k++], node, e, bit, subtries);
+                    bitmap |= bit;
+                    continue;
+                }
+                changed = true;
+                if (!kept.empty()) {   // the first kept in the entry, the others its chain, in their order
+                    Link chain;
+                    for (size_t j = kept.size(); j-- > 1;) {
+                        chain = make_tracked<Chain>(static_pointer_cast<Chain>(chain), *kept[j]);
+                    }
+                    plan[k].link = std::move(chain);
+                    plan[k++].value = kept[0];
+                    bitmap |= bit;
+                }
+            }
+            if (!changed) {
+                return self;
+            }
+            if (!bitmap) {
+                return nullptr;
+            }
+            return _make_planned(bitmap, subtries, plan);
+        }
+
+        // The subtrie with f's elements in place of those f gives one for;
+        // `changed` whether any; the subtrie itself when none
+        template<class F>
+        Link _updated(const Link& self, F& f, bool& changed) const {
+            const HamtHead& node = *self;
+            auto entries = hamt_entries<value_type>(&node);
+            uint32_t subtries = 0;
+            bool any = false;
+            Planned plan[32];
+            unsigned i = 0;
+            for (auto bits = node.bitmap; bits; bits &= bits - 1, ++i) {
+                auto bit = bits & (0u - bits);
+                auto& e = entries[i];
+                if (node.subtries & bit) {
+                    bool below = false;
+                    plan[i].link = _updated(e.link, f, below);
+                    subtries |= bit;
+                    any = any || below;
+                    continue;
+                }
+                bool rest = false;
+                Link chain = _chain_updated(_chain(e.link.get()), f, rest);
+                plan[i].link = rest ? std::move(chain) : e.link;
+                auto mine = f(e.value);
+                if (mine) {
+                    plan[i].fresh.emplace(std::move(*mine));
+                    any = true;
+                } else {
+                    plan[i].value = &e.value;
+                }
+                any = any || rest;
+            }
+            if (!any) {
+                return self;
+            }
+            changed = true;
+            return _make_planned(node.bitmap, subtries, plan);
+        }
+
+        // A chain with f's elements in place; `changed` whether any (the
+        // chain itself kept when none). f is asked of the last element
+        // first, as the chain is rebuilt from its end; walked, not
+        // recursed into (ChainPath)
+        template<class F>
+        Link _chain_updated(const Chain* chain, F& f, bool& changed) const {
+            ChainPath path;
+            for (const Chain* at = chain; at; at = at->next.get()) {
+                path.push(at);
+            }
+            Link tail;           // the chain after the element at i, rebuilt
+            bool rest = false;   // whether anything after the element at i changed
+            for (size_t i = path.size(); i-- > 0;) {
+                const Chain* at = path[i];
+                auto mine = f(at->value);
+                if (!mine && !rest) {
+                    continue;   // unchanged from here on: the original's nodes
+                }
+                Link next = rest ? std::move(tail) : Link(at->next);
+                if (mine) {
+                    tail = make_tracked<Chain>(static_pointer_cast<Chain>(next), std::move(*mine));
+                } else {
+                    tail = make_tracked<Chain>(static_pointer_cast<Chain>(next), at->value);
+                }
+                rest = true;
+            }
+            if (!rest) {
+                return nullptr;   // unchanged: the caller keeps its link
+            }
+            changed = true;
+            return tail;
+        }
+
+        template<class Same, class Added, class Removed, class Changed>
+        void _diff(const HamtHead& na, const HamtHead& nb, unsigned shift, Same& same, Added& added, Removed& removed, Changed& changed) const {
+            auto ea = hamt_entries<value_type>(&na);
+            auto eb = hamt_entries<value_type>(&nb);
+            size_t pa = 0, pb = 0;   // the entries of the slots so far: the bits go up, so do the positions
+            for (auto bits = na.bitmap | nb.bitmap; bits; bits &= bits - 1) {
+                auto bit = bits & (0u - bits);
+                if (!(nb.bitmap & bit)) {
+                    _each_at(na, ea[pa++], bit, removed);
+                    continue;
+                }
+                auto& y = eb[pb++];
+                if (!(na.bitmap & bit)) {
+                    _each_at(nb, y, bit, added);
+                    continue;
+                }
+                auto& x = ea[pa++];
+                if ((na.subtries & bit) && (nb.subtries & bit)) {
+                    if (x.link != y.link) {
+                        _diff(*x.link, *y.link, shift + Bits, same, added, removed, changed);
+                    }
+                    continue;
+                }
+                if (!((na.subtries | nb.subtries) & bit) && !x.link && !y.link) {
+                    // an element on each side, no chain: the same key or
+                    // two different ones, told by one comparison (the slot
+                    // is the only place either side can hold either key)
+                    if (_equal(Traits::key(x.value), Traits::key(y.value))) {
+                        if (!same(x.value, y.value)) {
+                            changed(x.value, y.value);
+                        }
+                    } else {
+                        removed(x.value);
+                        added(y.value);
+                    }
+                    continue;
+                }
+                _each_at(na, x, bit, [&](const value_type& v) {
+                    auto theirs = _find_at(nb, y, bit, shift, _hash(Traits::key(v)), Traits::key(v));
+                    if (!theirs) {
+                        removed(v);
+                    } else if (!same(v, *theirs)) {
+                        changed(v, *theirs);
+                    }
+                });
+                _each_at(nb, y, bit, [&](const value_type& w) {
+                    if (!_find_at(na, x, bit, shift, _hash(Traits::key(w)), Traits::key(w))) {
+                        added(w);
+                    }
+                });
+            }
+        }
+
+    public:
+        // The word that keeps the trie whole (sgcl::detail::HeldAccess,
+        // through the map's or the set's own; DESIGN 1511)
+        SGCL_INLINE_HOT size_t _sgcl_hold_version(tracked_ptr<const void>* out) const noexcept {
+            out[0] = _root;
+            return 1;
+        }
+
+    private:
         size_t _size = 0;
         Link _root;   // null when empty
         [[no_unique_address]] hasher _hash;

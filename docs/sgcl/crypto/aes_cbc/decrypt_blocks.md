@@ -3,7 +3,7 @@
 # sgcl::crypto::aes_cbc::decrypt_blocks
 
 ```cpp
-void decrypt_blocks(const slice<byte>& out, const slice<const byte>& in);
+void decrypt_blocks(span<byte> out, span<const byte> in);
 ```
 
 Decrypts the whole blocks of `in` into `out`, the chain carried on from the last call and on to the next, nothing
@@ -36,9 +36,9 @@ Nothing is written when one is thrown.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

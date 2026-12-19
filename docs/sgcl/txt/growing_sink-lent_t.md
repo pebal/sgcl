@@ -3,7 +3,7 @@
 # sgcl::txt::growing_sink::lent_t
 
 ```cpp
-#include "sgcl/txt/format.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/format.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     class growing_sink {
@@ -28,8 +28,8 @@ nothing; [view](growing_sink/view.md) and [text](growing_sink/text.md) give only
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

@@ -32,8 +32,8 @@ What the move constructor or the swap of `T` or of `E` throws; none when they ar
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -12,8 +12,9 @@
 // stops and whatever follows it (the next request on the connection)
 // begins. A body whose end moves with how it was read is a smuggled
 // request.
-#include "sgcl/net/http/http.h"
-#include "tests/fuzz/input.h"
+#include <sgcl/net/http/http.h>
+#include <src/net/http/detail/parser.h>
+#include <tests/fuzz/input.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -76,9 +77,9 @@ namespace {
         if (r.done) {
             check(d.done());
             for (auto& f : HeadersAccess::fields(d.trailers())) {
-                r.trailers.append(f.first.view());
+                r.trailers.append(f.first.as_string_view());
                 r.trailers += ':';
-                r.trailers.append(f.second.view());
+                r.trailers.append(f.second.as_string_view());
                 r.trailers += '\n';
             }
         }

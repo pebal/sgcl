@@ -8,7 +8,7 @@ template<class K> bool contains(const K& key) const noexcept(/* see below */);  
 ```
 
 Checks whether the map has an element under `key`. It hides the `contains` of
-[mixin::enumerable](../../core/mixin/enumerable/contains.md), which would compare every element with a value:
+[mixin::container_ops](../../core/mixin/container_ops/contains.md), which would compare every element with a value:
 the map asks by the key.
 
 1. Looks up `key`.
@@ -39,8 +39,8 @@ the last bit.
 ## Example
 
 ```cpp
-#include "sgcl/immutable.h"
-#include "sgcl/io.h"
+#include <sgcl/immutable.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

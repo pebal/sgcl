@@ -3,12 +3,14 @@
 # sgcl::net::http::headers::get
 
 ```cpp
-string get(const string& name) const noexcept;
+string get(string_view name) const noexcept;
 ```
 
 Returns the value of the first field named `name`, found in any ASCII case, Go's `Header.Get`. A name that is not
 there gives `""`, as a field with an empty value does: [contains](contains.md) tells the two apart. The value is made
-into a string of its own; the list is not changed.
+into a string of its own; the list is not changed. The name is read where it lies, a
+[string_view](../../../core/aliases.md), which every text converts to: a string or a piece of one, a `std::string`,
+a literal, a `char*` or a `const char*`, each up to its NUL; no string is made of it.
 
 ## Parameters
 
@@ -31,8 +33,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 

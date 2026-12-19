@@ -20,7 +20,9 @@ Replaces the cell this pointer refers to.
    `weak_ptr` of its base or to `weak_ptr<void>`: assign its locked pointer, `base = w.lock()`, through (4)
    ([(constructor)](weak_ptr.md), Notes).
 4. A new cell holding the object of `p`; the copies that shared the old cell keep it. An empty `weak_ptr` when `p` is
-   null.
+   null. The object gets the state a copy of `p` would give it, as with the
+   [constructor](weak_ptr.md)'s (3): assigned while a cycle runs, it outlives that cycle, and when the object was
+   made before the cycle began, the young cycles after it too ([How it works](README.md#how-it-works)).
 5. Drops the cell: the pointer is empty, expired.
 
 ## Parameters
@@ -36,7 +38,7 @@ Replaces the cell this pointer refers to.
 
 ## Complexity
 
-Constant: (4) one managed allocation, the cell.
+Constant: (4) one managed allocation, the cell, and the object's state; (1–3, 5) no allocation.
 
 ## Exceptions
 
@@ -45,8 +47,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

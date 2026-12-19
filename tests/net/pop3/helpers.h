@@ -7,10 +7,11 @@
 // memory_backend, a client of raw lines, the tree's test certificates.
 #pragma once
 
-#include "tests/types.h"
-#include "tests/source_root.h"
-#include "sgcl/net/imap.h"
-#include "sgcl/net/pop3.h"
+#include <tests/types.h>
+#include <tests/net/capped_starts.h>
+#include <tests/source_root.h>
+#include <sgcl/net/imap.h>
+#include <sgcl/net/pop3.h>
 
 #include <chrono>
 #include <cstdio>
@@ -26,7 +27,7 @@ namespace pop3_test {
     namespace pop3 = sgcl::net::pop3;
 
     inline std::string str(const sgcl::string& s) {
-        return std::string(s.view());
+        return std::string(s.as_string_view());
     }
 
     inline std::string slurp(const std::string& path) {
@@ -42,7 +43,7 @@ namespace pop3_test {
 
     inline net::tls::config server_tls() {
         net::tls::config tls;
-        tls.identities = {net::tls::identity(sgcl::string(slurp(testdata("ecdsa.pem"))), sgcl::string(slurp(testdata("ecdsa.key"))))};
+        tls.identities = {net::tls::identity(sgcl::string(slurp(testdata("ecdsa.pem"))), sgcl::string(slurp(testdata("ecdsa.key"))).as_span())};
         return tls;
     }
 
@@ -54,25 +55,11 @@ namespace pop3_test {
     }
 
     inline std::string run_command(const std::string& cmd, int* status = nullptr) {
-        std::string out;
-        FILE* p = popen(cmd.c_str(), "r");
-        if (!p) {
-            return out;
-        }
-        char buf[4096];
-        size_t n;
-        while ((n = fread(buf, 1, sizeof(buf), p)) > 0) {
-            out.append(buf, n);
-        }
-        const int st = pclose(p);
-        if (status) {
-            *status = st;
-        }
-        return out;
+        return test_helpers::output_and_status(cmd, test_helpers::QueryCap, status);
     }
 
     inline bool have(const char* tool) {
-        return std::system((std::string("command -v ") + tool + " > /dev/null 2>&1").c_str()) == 0;
+        return test_helpers::have_tool(tool);
     }
 
     // A server on 127.0.0.1 for as long as the object lives (on the test's
@@ -116,7 +103,7 @@ namespace pop3_test {
             EXPECT_TRUE(conn);
             if (conn) {
                 c = *conn;
-                c.set_deadline(sgcl::clock::now() + 10s);
+                c.set_deadline(sgcl::clock::now() + 30s);   // a net (RULES, tests under load), not a measure
             }
         }
 
@@ -134,7 +121,7 @@ namespace pop3_test {
                     return l;
                 }
                 char tmp[4096];
-                auto r = c.read(slice<byte>(reinterpret_cast<byte*>(tmp), sizeof tmp));
+                auto r = c.read(span<byte>(reinterpret_cast<byte*>(tmp), sizeof tmp));
                 if (!r || *r == 0) {
                     return "EOF";
                 }
@@ -163,7 +150,7 @@ namespace pop3_test {
     inline pop3::client::options plain_options(const char* user = "alice", const char* password = "secret") {
         pop3::client::options o;
         o.user = user;
-        o.password = password;
+        o.password = crypto::secret_text(std::string_view(password));
         o.security = pop3::security::none;
         return o;
     }

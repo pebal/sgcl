@@ -27,13 +27,13 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     io::command busy("sh", "-c", "i=0; while [ $i -lt 20000 ]; do i=$((i+1)); done");
-    (void)busy.run();
+    busy.run();
     const io::process_state& st = *busy.state;
     println("user {} us, system {} us", st.user_time().count(), st.system_time().count());
 }

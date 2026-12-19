@@ -3,7 +3,7 @@
 # sgcl::atomic_ref\<T\>
 
 ```cpp
-#include "sgcl/core/atomic_ref.h"   // or "sgcl/core.h"
+#include <sgcl/core/atomic_ref.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     template<class T>
@@ -29,7 +29,7 @@ that differ are the views of the library's own over one word:
   [atomic_ref\<H\>](atomic_ref-handle/README.md), with the operations of [atomic\<H\>](atomic-handle/README.md).
 
 A global holding an object that other threads share and that is replaced at run time is a `root_ptr` under an
-`atomic_ref`, or a [rooted](rooted/README.md) handle under one: `atomic_ref a(root)`, `atomic_ref a(*rooted_handle)`.
+`atomic_ref`, or a handle in a [box](box/README.md) under one: `atomic_ref a(root)`, `atomic_ref a(*boxed_handle)`.
 
 ## Rules
 
@@ -76,8 +76,8 @@ word; for an `int` an `atomic_ref<int>`.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -113,6 +113,6 @@ Output:
 ## See also
 
 - [atomic](atomic.md): the same operations on a value declared atomic
-- [tracked_ptr](tracked_ptr/README.md), [root_ptr](root_ptr/README.md), [rooted](rooted/README.md), [req::handle](req/handle.md)
+- [tracked_ptr](tracked_ptr/README.md), [root_ptr](root_ptr/README.md), [box](box/README.md), [req::handle](req/handle.md)
 - [README: Pointers](README.md#pointers), [README: The rules](README.md#the-rules),
   [Threads](../async/README.md#threads)

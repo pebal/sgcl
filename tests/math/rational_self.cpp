@@ -7,8 +7,8 @@
 // moved from, which keeps its value (the move is the copy), and the value
 // as its own argument in every operation and compound assignment, at zero,
 // at one, at a negative and at a value of several limbs.
-#include "tests/types.h"
-#include "sgcl/math/math.h"
+#include <tests/types.h>
+#include <sgcl/math/math.h>
 
 using math::big_integer;
 using math::rational;

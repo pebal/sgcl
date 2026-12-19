@@ -27,11 +27,17 @@ Linear in the number of subscriptions, each looked at and the waiting ones woken
 `std::system_error` when the close wakes a waiting task and the wake starts the scheduler's workers, one of which
 cannot be started.
 
+## Notes
+
+In a destructor the collector runs (a member of garbage, a local of an abandoned task), on a broadcast that dies in
+the same sweep, `close()` does nothing and wakes no one: nothing of its state is read ([the rules of
+core](../../core/README.md#the-rules), rule 5).
+
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

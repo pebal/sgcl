@@ -11,7 +11,7 @@
 // Exceptions: size() the elements drained, the order kept, none twice,
 // none lost beyond what the page allows. The comparator of
 // priority_queue is noexcept.
-#include "tests/throwing.h"
+#include <tests/throwing.h>
 
 #include <algorithm>
 #include <iterator>

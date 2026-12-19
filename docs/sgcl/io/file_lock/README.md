@@ -3,14 +3,14 @@
 # sgcl::io::file_lock
 
 ```cpp
-#include "sgcl/io/lock.h"   // or "sgcl/io.h"
+#include <sgcl/io/lock.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
     class file_lock;
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::io::file_lock` is a lock held on a file, as [lock_file](../lock_file.md) took it, and the guard that gives
 it back: [unlock](unlock.md), or the destructor when nothing unlocked it, so that no return and no exception leaves a
@@ -51,8 +51,8 @@ the descriptor, and the lock with it, stays open for as long as the guard does.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

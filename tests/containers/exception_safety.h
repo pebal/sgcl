@@ -14,7 +14,7 @@
 // without a throw gives the elements the page describes.
 #pragma once
 
-#include "tests/throwing.h"
+#include <tests/throwing.h>
 
 #include <atomic>
 #include <functional>
@@ -131,7 +131,7 @@ namespace es {
     template<class C>
     std::multimap<int, int> content(const C& c) {
         std::multimap<int, int> out;
-        for (auto& e : c) {
+        for (const auto& e : c) {   // const: a flat map's element is a pair of references made on the spot
             if constexpr (requires { e.first; }) {
                 out.emplace(iv(e.first), iv(e.second));
             } else {

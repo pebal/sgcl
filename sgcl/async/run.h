@@ -5,17 +5,21 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "channel.h"
-#include "coroutine.h"
-#include "signal.h"
-#include "stop_token.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
 
+#include <sgcl/async/channel.h>
+#include <sgcl/async/coroutine.h>
+#include <sgcl/async/signal.h>
+#include <sgcl/async/stop_token.h>
+#include <sgcl/core/detail/os.h>
+
+#include <cassert>
 #include <concepts>
 #include <csignal>
 #include <type_traits>
 #include <utility>
 
-namespace sgcl::async {
+namespace sgcl::inline v1::async {
     namespace detail { using namespace sgcl::detail; }
     // The entry of a program: `int main() { return async::run(program()); }`
     // runs the task on the scheduler, waits for it on the calling thread
@@ -33,12 +37,7 @@ namespace sgcl::async {
         // registration (the disposition from before run back, unless
         // another channel is registered for the number) and stops the
         // source; the channel closed by run ends it without a signal
-        inline task<> run_watch(channel<int> sig, stop_source src) {
-            if (co_await sig.receive()) {
-                signals_instance().forget(ChannelAccess::state(sig).get());
-                src.request_stop();
-            }
-        }
+        SGCL_API task<> run_watch(channel<int> sig, stop_source src);
 
         // The registration of run(f) dropped and its watch ended, however
         // run leaves (the task's value or its exception)
@@ -53,6 +52,7 @@ namespace sgcl::async {
 
             SGCL_INLINE_HOT ~RunSignals() {
                 signals_instance().forget(ChannelAccess::state(_sig).get());
+                QuietWakes quiet;   // a destructor's wake (README, rule 5; DESIGN 1130)
                 _sig.close();
             }
 
@@ -78,6 +78,7 @@ namespace sgcl::async {
     template<class F>
         requires std::invocable<F&, stop_token>
     SGCL_INLINE_HOT auto run(F&& f) {
+        assert(!detail::on_worker() && "run(f) blocks the worker: co_await f(token) from a task");
         stop_source src;
         channel<int> sig = signals({SIGINT, SIGTERM});
         detail::RunSignals registered(sig);

@@ -3,11 +3,11 @@
 # sgcl::txt::regex_matches::text
 
 ```cpp
-const slice<const char>& text() const noexcept;
+const string_slice& text() const noexcept;
 ```
 
-Returns the text the range walks, as the slice it holds: the text it was given, or the copy of a C text. Every
-match's [subject](../match/subject.md) is this slice.
+Returns the text the range walks, as the slice it holds: the text it was given, with its owner. Every match's
+[subject](../match/subject.md) is this slice.
 
 ## Parameters
 
@@ -28,8 +28,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

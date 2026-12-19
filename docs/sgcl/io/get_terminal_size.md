@@ -3,7 +3,7 @@
 # sgcl::io::get_terminal_size
 
 ```cpp
-#include "sgcl/io/terminal.h"   // or "sgcl/io.h"
+#include <sgcl/io/terminal.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
     expected<terminal_size, error> get_terminal_size(int fd = 1) noexcept;
@@ -37,7 +37,7 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

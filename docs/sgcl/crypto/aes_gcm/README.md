@@ -3,10 +3,14 @@
 # sgcl::crypto::aes_gcm
 
 ```cpp
-#include "sgcl/crypto/gcm.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/gcm.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto {
-    class aes_gcm;
+    class aes_gcm
+    : public mixin::aead<aes_gcm> {
+    public:
+        using families = sgcl::families<family::aead>;
+    };
 }
 ```
 
@@ -75,7 +79,7 @@ and `from_key(key)` for a key that came with data. Go's `NonceSize()` and `Overh
 | [clone](clone.md) | a copy of the key, made on purpose |
 | [key_size](key_size.md) | 16, 24 or 32; 0 after a move |
 
-#### From mixin::aead
+#### From crypto::mixin::aead
 
 The calls every AEAD of the module shares ([mixin::aead](../mixin/aead/README.md)).
 
@@ -89,9 +93,9 @@ The calls every AEAD of the module shares ([mixin::aead](../mixin/aead/README.md
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -106,14 +110,14 @@ int main() {
     string header = "to: hq";  // sent in the clear, but authenticated
 
     auto nonce = nonces.next();
-    auto sealed = gcm.seal(nonce, text, header);
+    auto sealed = gcm.seal(nonce, text.as_span(), header.as_span());
     println("{} bytes: {}", sealed.size(), encoding::hex::encode(sealed));
 
-    auto opened = gcm.open(nonce, sealed, header);
+    auto opened = gcm.open(nonce, sealed, header.as_span());
     println("{}", string(opened));
 
     sealed[0] ^= byte(1);  // one bit of the ciphertext changed on the way
-    auto forged = gcm.open(nonce, sealed, header);
+    auto forged = gcm.open(nonce, sealed, header.as_span());
     println("{}", forged ? "opened" : forged.error().message());
 }
 ```
@@ -133,4 +137,5 @@ message authentication failed
 - [chacha20_poly1305](../chacha20_poly1305/README.md): the other AEAD;
   [xchacha20_poly1305](../xchacha20_poly1305/README.md), the one with random nonces
 - [aes](../aes/README.md): the block cipher alone; [aes_ctr](../aes_ctr/README.md): the counter mode without the tag
+- [family::aead](../family/aead.md): the AEADs, and a function over any of them
 - [The module](../README.md)

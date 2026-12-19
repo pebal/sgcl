@@ -5,7 +5,12 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../../core/detail/bytes.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/codec/pixels.h>   // pixel_format, transfer
+#include <sgcl/codec/detail/float_pixels.h>
+#include <sgcl/core/detail/bytes.h>
+#include <sgcl/core/detail/os.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -13,28 +18,8 @@
 #include <type_traits>
 #include <utility>
 
-namespace sgcl::codec {
-    // How the pixels of an image lie in its rows: the channels in the
-    // order of the name, each a byte (…8) or a 16-bit value in the byte
-    // order of the machine (…16), with no padding between the pixels or
-    // at the end of a row. Alpha is straight (not premultiplied), as PNG,
-    // GIF and WebP store it. cmyk8 is what an Adobe CMYK or YCCK JPEG
-    // holds: the ink of each channel, 0 for none and 255 for full.
-    enum class pixel_format : uint8_t {
-        gray8,
-        gray_alpha8,
-        rgb8,
-        rgba8,
-        gray16,
-        gray_alpha16,
-        rgb16,
-        rgba16,
-        cmyk8
-    };
-}
-
-namespace sgcl::codec::detail {
-    inline constexpr unsigned PixelFormatCount = 9;
+namespace sgcl::inline v1::codec::detail {
+    inline constexpr unsigned PixelFormatCount = 13;
 
     SGCL_INLINE_HOT constexpr bool valid(pixel_format f) noexcept {
         return static_cast<unsigned>(f) < PixelFormatCount;
@@ -46,12 +31,24 @@ namespace sgcl::codec::detail {
             case pixel_format::gray_alpha8: case pixel_format::gray_alpha16: return 2;
             case pixel_format::rgb8: case pixel_format::rgb16: return 3;
             case pixel_format::rgba8: case pixel_format::rgba16: case pixel_format::cmyk8: return 4;
+            case pixel_format::rgb_f16: case pixel_format::rgb_f32: return 3;
+            case pixel_format::rgba_f16: case pixel_format::rgba_f32: return 4;
         }
         return 0;
     }
 
+    // 16-bit integer channels
     SGCL_INLINE_HOT constexpr bool wide(pixel_format f) noexcept {
         return f >= pixel_format::gray16 && f <= pixel_format::rgba16;
+    }
+
+    // Float channels, binary16 or binary32
+    SGCL_INLINE_HOT constexpr bool floating(pixel_format f) noexcept {
+        return f >= pixel_format::rgb_f16 && f <= pixel_format::rgba_f32;
+    }
+
+    SGCL_INLINE_HOT constexpr bool half(pixel_format f) noexcept {
+        return f == pixel_format::rgb_f16 || f == pixel_format::rgba_f16;
     }
 
     SGCL_INLINE_HOT constexpr bool gray(pixel_format f) noexcept {
@@ -59,11 +56,21 @@ namespace sgcl::codec::detail {
     }
 
     SGCL_INLINE_HOT constexpr bool alpha(pixel_format f) noexcept {
-        return f == pixel_format::gray_alpha8 || f == pixel_format::rgba8 || f == pixel_format::gray_alpha16 || f == pixel_format::rgba16;
+        return f == pixel_format::gray_alpha8 || f == pixel_format::rgba8 || f == pixel_format::gray_alpha16 || f == pixel_format::rgba16 ||
+               f == pixel_format::rgba_f16 || f == pixel_format::rgba_f32;
     }
 
     SGCL_INLINE_HOT constexpr unsigned bytes_per_pixel(pixel_format f) noexcept {
-        return channels(f) * (wide(f) ? 2 : 1);
+        return channels(f) * (wide(f) || half(f) ? 2 : floating(f) ? 4 : 1);
+    }
+
+    // The integer format a float image goes to where a file holds only
+    // integers: 16 bits a channel (deep), or 8, alpha kept
+    SGCL_INLINE_HOT constexpr pixel_format integer_of(pixel_format f, bool deep) noexcept {
+        if (!floating(f)) {
+            return f;
+        }
+        return alpha(f) ? (deep ? pixel_format::rgba16 : pixel_format::rgba8) : (deep ? pixel_format::rgb16 : pixel_format::rgb8);
     }
 
     // 8 bits to 16 and back: v * 257 is exact (255 to 65535), the way
@@ -221,34 +228,121 @@ namespace sgcl::codec::detail {
 
     using ConvertRow = void (*)(const std::byte* src, std::byte* dst, size_t count) noexcept;
 
-    template<pixel_format S, pixel_format D>
+    // A pixel of a float format, linear light, alpha 1 where it has none
+    template<pixel_format S>
+    SGCL_INLINE_HOT Rgba<float> load_float(const std::byte* p) noexcept {
+        float v[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+        if constexpr (half(S)) {
+            for (unsigned i = 0; i < channels(S); ++i) {
+                uint16_t h;
+                std::memcpy(&h, p + 2 * i, 2);
+                v[i] = half_to_float(h);
+            }
+        } else {
+            std::memcpy(v, p, 4 * channels(S));
+        }
+        return {v[0], v[1], v[2], v[3]};
+    }
+
+    template<pixel_format D>
+    SGCL_INLINE_HOT void store_float(std::byte* p, const Rgba<float>& c) noexcept {
+        const float v[4] = {c.r, c.g, c.b, c.a};
+        if constexpr (half(D)) {
+            for (unsigned i = 0; i < channels(D); ++i) {
+                const uint16_t h = float_to_half(v[i]);
+                std::memcpy(p + 2 * i, &h, 2);
+            }
+        } else {
+            std::memcpy(p, v, 4 * channels(D));
+        }
+    }
+
+    // An integer channel's light, and a light as an integer channel: by
+    // the sRGB curve, or linear (alpha always linear)
+    template<class T, bool Srgb>
+    SGCL_INLINE_HOT float to_light(T v, const Srgb8Tables& t, const float* t16) noexcept {
+        if constexpr (!Srgb) {
+            return float(v) / float(channel_max<T>);
+        } else if constexpr (std::is_same_v<T, uint8_t>) {
+            return t.to_linear[v];
+        } else {
+            return t16[v];
+        }
+    }
+
+    template<class T, bool Srgb>
+    SGCL_INLINE_HOT T from_light(float v, const Srgb8Tables& t) noexcept {
+        if constexpr (std::is_same_v<T, uint8_t>) {
+            return Srgb ? light_to_srgb8(v, t) : light_to_linear8(v);
+        } else {
+            return Srgb ? light_to_srgb16(v) : light_to_linear16(v);
+        }
+    }
+
+    template<pixel_format S, pixel_format D, bool Srgb>
     void convert_pixels(const std::byte* src, std::byte* dst, size_t count) noexcept {
+        constexpr unsigned sb = bytes_per_pixel(S);
+        constexpr unsigned db = bytes_per_pixel(D);
         if constexpr (S == D) {
-            sgcl::detail::copy_bytes(dst, src, count * bytes_per_pixel(S));
+            sgcl::detail::copy_bytes(dst, src, count * sb);
+        } else if constexpr (floating(S) && floating(D)) {
+            for (size_t i = 0; i < count; ++i) {
+                store_float<D>(dst + i * db, load_float<S>(src + i * sb));
+            }
+        } else if constexpr (floating(S)) {
+            // to the integers: each channel encoded at the destination's
+            // depth, then stored as an integer pixel of that depth is (gray
+            // the luma of the encoded values, CMYK through RGB)
+            using T = std::conditional_t<wide(D), uint16_t, uint8_t>;
+            const Srgb8Tables& t = srgb8_tables();
+            for (size_t i = 0; i < count; ++i) {
+                const Rgba<float> c = load_float<S>(src + i * sb);
+                const Rgba<T> e{from_light<T, Srgb>(c.r, t), from_light<T, Srgb>(c.g, t), from_light<T, Srgb>(c.b, t), from_light<T, false>(c.a, t)};
+                store_pixel<D, false, T>(dst + i * db, e);
+            }
+        } else if constexpr (floating(D)) {
+            using T = std::conditional_t<wide(S), uint16_t, uint8_t>;
+            const Srgb8Tables& t = srgb8_tables();
+            const float* t16 = Srgb && wide(S) ? srgb16_table() : nullptr;
+            for (size_t i = 0; i < count; ++i) {
+                const Rgba<T> c = load_pixel<S, T>(src + i * sb);
+                store_float<D>(dst + i * db, {to_light<T, Srgb>(c.r, t, t16), to_light<T, Srgb>(c.g, t, t16), to_light<T, Srgb>(c.b, t, t16),
+                                              to_light<T, false>(c.a, t, t16)});
+            }
         } else {
             using T = std::conditional_t<wide(S) || wide(D), uint16_t, uint8_t>;
-            constexpr unsigned sb = bytes_per_pixel(S);
-            constexpr unsigned db = bytes_per_pixel(D);
             for (size_t i = 0; i < count; ++i) {
                 store_pixel<D, gray(S)>(dst + i * db, load_pixel<S, T>(src + i * sb));
             }
         }
     }
 
-    template<size_t... I>
-    SGCL_INLINE_HOT constexpr auto make_convert_table(std::index_sequence<I...>) noexcept {
-        struct Table {
-            ConvertRow f[PixelFormatCount * PixelFormatCount];
-        };
-        return Table{{convert_pixels<static_cast<pixel_format>(I / PixelFormatCount), static_cast<pixel_format>(I % PixelFormatCount)>...}};
+    // The transfer matters only between an integer and a float format:
+    // the other pairs share one function in both tables
+    template<pixel_format S, pixel_format D, bool Srgb>
+    inline constexpr ConvertRow convert_entry = convert_pixels<S, D, Srgb && floating(S) != floating(D)>;
+
+    struct ConvertRows {
+        ConvertRow f[PixelFormatCount * PixelFormatCount];
+    };
+
+    template<bool Srgb, size_t... I>
+    SGCL_INLINE_HOT constexpr ConvertRows make_convert_table(std::index_sequence<I...>) noexcept {
+        return ConvertRows{{convert_entry<static_cast<pixel_format>(I / PixelFormatCount), static_cast<pixel_format>(I % PixelFormatCount), Srgb>...}};
     }
 
-    inline constexpr auto ConvertTable = make_convert_table(std::make_index_sequence<PixelFormatCount * PixelFormatCount>());
+    // The tables, and the 338 conversions they point to, made once in the
+    // library (src/codec/detail/pixels.cpp), not in every program's
+    // compilation (DESIGN 570)
+    SGCL_API extern const ConvertRows ConvertTable;
+    SGCL_API extern const ConvertRows ConvertTableLinear;
 
     // The conversion of `count` pixels of format s into format d: what
     // image::convert does row by row, and what a decoder does with each
     // row it makes when decode_options.want asks for another format
-    SGCL_INLINE_HOT ConvertRow converter(pixel_format s, pixel_format d) noexcept {
-        return ConvertTable.f[static_cast<unsigned>(s) * PixelFormatCount + static_cast<unsigned>(d)];
+    // (transfer::srgb there)
+    SGCL_INLINE_HOT ConvertRow converter(pixel_format s, pixel_format d, transfer t = transfer::srgb) noexcept {
+        const unsigned at = static_cast<unsigned>(s) * PixelFormatCount + static_cast<unsigned>(d);
+        return t == transfer::linear ? ConvertTableLinear.f[at] : ConvertTable.f[at];
     }
 }

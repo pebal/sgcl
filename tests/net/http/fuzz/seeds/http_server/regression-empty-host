@@ -1,0 +1,13 @@
+GET / HTTP/1.1
+Host:
+
+GET / HTTP/1.1
+Host: 
+
+POST / HTTP/1.1
+Host:	 
+Content-Length: 3
+
+abcGET / HTTP/1.1
+Host: x
+

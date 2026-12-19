@@ -3,13 +3,14 @@
 # sgcl::crypto::slhdsa_sha2_128s::public_key
 
 ```cpp
-#include "sgcl/crypto/slhdsa.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/slhdsa.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::slhdsa_sha2_128s {
-    class public_key;
+    class public_key final {
+    public:
+        using families = sgcl::families<family::public_key, family::verifier>;
+    };
 }
-
-// and in each of the other eleven sets
 ```
 
 `sgcl::crypto::slhdsa_sha2_128s::public_key` is the public half of an [SLH-DSA](../slhdsa.md) key pair: it
@@ -60,19 +61,19 @@ included. The public keys of the other sets are the same class over their parame
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     auto key = crypto::slhdsa_sha2_128s::private_key::generate();
     vector<byte> published = key.public_key().bytes();
-    auto signature = key.sign("firmware 2.1");
+    auto signature = key.sign(string("firmware 2.1").as_span());
 
     auto verifier = crypto::slhdsa_sha2_128s::public_key::from_bytes(published).value();
-    println("{}", verifier.verify("firmware 2.1", signature));
-    println("{}", verifier.verify("firmware 2.2", signature));
+    println("{}", verifier.verify(string("firmware 2.1").as_span(), signature));
+    println("{}", verifier.verify(string("firmware 2.2").as_span(), signature));
 }
 ```
 
@@ -86,4 +87,6 @@ false
 ## See also
 
 - [slhdsa_sha2_128s::private_key](../slhdsa_sha2_128s-private_key/README.md): the secret half
+- [family::public_key](../family/public_key.md): the public keys, and a function over any of them
+- [family::verifier](../family/verifier.md): the keys that verify, and a function over any of them
 - [SLH-DSA](../slhdsa.md): the parameter sets, the sizes, the rules

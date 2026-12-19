@@ -3,8 +3,8 @@
 # sgcl::net::connection::read_from, async_read_from
 
 ```cpp
-expected<size_t, io::error> read_from(const io::file& f) const;                         // (1)
-async::task<expected<size_t, io::error>> async_read_from(io::file f) const noexcept;    // (2)
+expected<size_t, io::error> read_from(const io::file& f) const;                // (1)
+async::task<expected<size_t, io::error>> async_read_from(io::file f) const;    // (2)
 ```
 
 Writes the file `f` from its position to its end to the connection, as one write: Go's `ReaderFrom` of a
@@ -14,7 +14,9 @@ sealed where it lies; over a pair in memory, in blocks written in turn. The file
 sent, and the write deadline holds. A file that is not a regular one (a pipe) is copied as `io::copy` copies any
 reader.
 
-1. On the calling thread.
+1. On the calling thread. Not for a task on a worker, which awaits (2): where the call waits for the socket, a build
+   with assertions says so ([The rules of net](../README.md#the-rules), 2); a call that finds the socket ready waits
+   for nothing and is not asserted.
 2. The same for a task, which holds no worker while it waits; the task holds the file.
 
 ## Parameters
@@ -34,16 +36,18 @@ Linear in the bytes sent.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed), checked first, then when `f` is; (2)
+  throws it at the call, before a task is made.
 - (1) `std::system_error` when the write has to wait and the thread of the reactor, or of the timers, which its
   first use starts, cannot be made.
-- (2) None.
+- (2) The task's own exceptions are the task's: its `co_await` rethrows them.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -52,7 +56,7 @@ async::task<> send_page(net::listener l) {
     io::file page = io::open("page.html");
     println("sent {}", (co_await c.async_read_from(page)).value());
     println("position {}", page.tell().value());
-    c.close();
+    if (auto done = c.close(); !done) println("{}", done.error().message());
 }
 
 int main() {
@@ -62,7 +66,7 @@ int main() {
     net::connection c = net::tcp::connect(l.local_endpoint());
     print("{}", c.read_all_text().value());
     server.wait();
-    c.close();
+    if (auto done = c.close(); !done) println("{}", done.error().message());
 }
 ```
 
@@ -77,6 +81,6 @@ position 15
 ## See also
 
 - [write, async_write](write.md): bytes and text
-- [copy_to](copy_to.md): another connection to its end
+- [copy_to](copy_to.md): this connection to its end, into any writer of io
 - [io::copy](../../io/copy.md): any reader into any writer
 - [sgcl::net::connection](README.md)

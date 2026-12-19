@@ -5,10 +5,13 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "aliases.h"
-#include "detail/slot.h"
-#include "make_tracked.h"
-#include "root_ptr.h"
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/page_info.h>
+#include <sgcl/core/detail/slot.h>
+#include <sgcl/core/make_tracked.h>
+#include <sgcl/core/root_ptr.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/core/unique_ptr.h>
 
 #include <functional>
 #include <thread>
@@ -16,7 +19,7 @@
 #include <type_traits>
 #include <utility>
 
-namespace sgcl {
+namespace sgcl::inline v1 {
     namespace detail {
         // What a thread runs: the callable and the arguments, copied as
         // std::thread copies them (decayed), called once as rvalues
@@ -36,6 +39,13 @@ namespace sgcl {
             }
         };
     }
+
+    // The current thread of the standard library, under the library's
+    // name; the thread itself is the library's own (below), its closure in
+    // a managed node. Here, with the thread, not in aliases.h: <thread>
+    // brings the standard library's streams and formatters (DESIGN 571
+    // addendum).
+    namespace this_thread = std::this_thread;   // yield, sleep_for, sleep_until, get_id
 
     // The thread of the standard library with the closure kept where a
     // tracked_ptr may live. std::thread copies the callable and its
@@ -81,18 +91,29 @@ namespace sgcl {
         requires NotThread<F> && std::is_invocable_v<std::decay_t<F>, std::decay_t<Args>...>
         explicit thread(F&& f, Args&&... args) {
             using Closure = detail::ThreadClosure<std::decay_t<F>, std::decay_t<Args>...>;
-            using Node = detail::Slot<Closure>;
+            using Node = detail::ValueNode<Closure>;
             static_assert(sizeof(Node) <= detail::PageDataSize, "a closure larger than a page is not supported");
+            static_assert(detail::NoDestroyFunction<Node>, "a closure's node has no destructor (slot.h)");
             // The node made and the closure constructed in it first: a
             // constructor that throws leaves nothing behind but the node,
-            // let go by its unique_ptr (slot.h)
+            // let go by its unique_ptr (no destroy function: nothing runs
+            // on the closure never made, slot.h). The closure is the
+            // thread's: destroyed when its function returns, or here when
+            // no thread could be started (the node held by `held` then,
+            // the lambda with the root gone with std::thread's state)
             unique_ptr<Node> node = make_tracked<Node>();
             node->construct(std::forward<F>(f), std::forward<Args>(args)...);
             root_ptr<Node> root(std::move(node));
-            _thread = std::thread([root = std::move(root)] {
-                root->value();
-                root->destroy();
-            });
+            tracked_ptr<Node> held(root.get());
+            try {
+                _thread = std::thread([root = std::move(root)] {
+                    root->value();
+                    root->destroy();
+                });
+            } catch (...) {
+                held->destroy();
+                throw;
+            }
         }
 
         ~thread() noexcept = default;

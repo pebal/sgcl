@@ -3,7 +3,7 @@
 # sgcl::time::stopwatch
 
 ```cpp
-#include "sgcl/time/stopwatch.h"   // or "sgcl/time.h"
+#include <sgcl/time/stopwatch.h>   // or <sgcl/time.h>
 
 namespace sgcl::time {
     class stopwatch;
@@ -46,9 +46,9 @@ stopwatch gives is a [duration](../../core/duration/README.md).
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/time.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 

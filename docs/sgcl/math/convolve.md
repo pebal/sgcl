@@ -3,8 +3,8 @@
 # sgcl::math::convolve
 
 ```cpp
-vector<double> convolve(const slice<const double>& a, const slice<const double>& b);    // (1)
-vector<float> convolve(const slice<const float>& a, const slice<const float>& b);       // (2)
+vector<double> convolve(span<const double> a, span<const double> b);    // (1)
+vector<float> convolve(span<const float> a, span<const float> b);       // (2)
 ```
 
 The linear convolution of two sequences, `c_k = Σ_i a_i·b_(k−i)`: `a.size() + b.size() − 1` numbers, empty when
@@ -37,9 +37,9 @@ O(p·q) for the shorter q ≤ 48 of the two lengths, O((p + q) log(p + q)) other
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 using namespace sgcl;
 

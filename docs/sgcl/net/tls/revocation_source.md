@@ -3,7 +3,7 @@
 # sgcl::net::tls::revocation_source
 
 ```cpp
-#include "sgcl/net/tls.h"
+#include <sgcl/net/tls.h>
 
 namespace sgcl::net::tls {
     enum class revocation_source : uint8_t {
@@ -28,10 +28,10 @@ its `revocation`, the status of the peer's leaf as the check of [revocation_mode
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
-#include "sgcl/net/tls.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
+#include <sgcl/net/tls.h>
 
 using namespace sgcl;
 
@@ -43,7 +43,7 @@ int main() {
     net::tls::config server_cfg;
     server_cfg.identities = {good};
     net::listener incoming = net::tls::listen("127.0.0.1:0", server_cfg);
-    string address = "localhost:" + to_string(incoming.local_endpoint().port());
+    string address = incoming.local_endpoint().to_string();
 
     net::tls::config cfg;
     cfg.roots = crypto::x509::certificate_pool::from_pem(io::read_text(dir + "root.pem"));
@@ -56,9 +56,9 @@ int main() {
         io::read_file(dir + "int.crl").value()).value()};
     auto d = net::tls::connect(address, cfg);
     println("{}", net::tls::state_of(*d)->revocation_source == net::tls::revocation_source::crl);
-    c->close();
-    d->close();
-    incoming.close();
+    if (auto done = c->close(); !done) println("{}", done.error().message());
+    if (auto done = d->close(); !done) println("{}", done.error().message());
+    if (auto done = incoming.close(); !done) println("{}", done.error().message());
 }
 ```
 

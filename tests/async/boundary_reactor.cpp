@@ -7,7 +7,8 @@
 // descriptor that is no descriptor or is closed, on a process that does
 // not exist, an end of waits nobody waits on; signals of no number and of
 // a channel that holds none.
-#include "tests/types.h"
+#include <tests/types.h>
+#include <tests/common/eventually.h>
 
 #include <atomic>
 #include <chrono>
@@ -23,7 +24,7 @@ namespace {
 
     template<class F>
     bool soon(F&& f) {
-        auto until = std::chrono::steady_clock::now() + 5s;
+        auto until = std::chrono::steady_clock::now() + test_wait::hang_net();
         while (!f()) {
             if (std::chrono::steady_clock::now() > until) {
                 return false;
@@ -85,10 +86,11 @@ TEST(ReactorBoundary_Tests, SignalsOfNoNumberAndOfARendezvous) {
         auto n = meeting.receive().wait();
         got = n ? *n : -1;
     });
-    for (int i = 0; i < 500 && got.load() == 0; ++i) {       // raised until the waiting receiver has it: one raised before it waits is dropped
+    (void)test_wait::eventually([&] {                         // raised until the waiting receiver has it: one raised before it waits is dropped (a hang net; 5 s before)
         ::raise(SIGUSR2);
         std::this_thread::sleep_for(10ms);
-    }
+        return got.load() != 0;
+    });
     if (got.load() == 0) {
         meeting.close();                                      // never delivered: the receiver let go of
     }

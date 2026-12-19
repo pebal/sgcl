@@ -5,13 +5,14 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "detail/os.h"
-#include "detail/unicode_tables.h"
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/unicode_tables.h>
 
 #include <concepts>
 #include <cstddef>
+#include <cstdint>
 
-namespace sgcl {
+namespace sgcl::inline v1 {
     namespace detail {
         template<class R>
         constexpr char32_t unicode_searched(char32_t c, const R* table, size_t n) noexcept {
@@ -49,7 +50,7 @@ namespace sgcl {
 
         // The bodies behind unicode's names; the names themselves are the
         // objects below, so that a narrow argument can be refused
-        struct unicode_fn {
+        struct UnicodeFn {
             SGCL_INLINE_HOT static constexpr char32_t to_lower(char32_t c) noexcept {
                 return unicode_mapped(c, unicode_tables::ToLower);
             }
@@ -66,8 +67,47 @@ namespace sgcl {
                 return to_upper(c) != c;
             }
 
+            // The simple case folding (CaseFolding.txt, C and S): equal,
+            // or the same lower, or the same upper — except U+0130 İ and
+            // U+0131 ı, whose simple mappings reach i and I but which the
+            // folding leaves equal to themselves alone (only the Turkish
+            // T entries join them, and Go's EqualFold does not). Taken by
+            // their mappings, "admın" was equal to "ADMIN", the classic
+            // spoof of a name compared without case (the audit of
+            // 2026-10-09, core-containers 2; DESIGN 540, decision 2).
+            // Four pairs the folding joins share neither a lower nor an
+            // upper: ϑ U+03D1 and ϴ U+03F4 (both fold to θ), U+0390 and
+            // U+1FD3, U+03B0 and U+1FE3, U+FB05 and U+FB06 (S entries);
+            // they are asked last, past the mappings, and only of two
+            // code points from U+0390 on, so ASCII and every letter the
+            // mappings settle cost what they did (the owner's ruling of
+            // 2026-10-10: as Go's EqualFold).
             SGCL_INLINE_HOT static constexpr bool equal_fold(char32_t a, char32_t b) noexcept {
-                return a == b || to_lower(a) == to_lower(b) || to_upper(a) == to_upper(b);
+                return a == b
+                    || ((a | 1) != 0x131 && (b | 1) != 0x131
+                        && (to_lower(a) == to_lower(b) || to_upper(a) == to_upper(b)
+                            || (a >= 0x390 && b >= 0x390 && folded_apart(a) != 0
+                                && folded_apart(a) == folded_apart(b))));
+            }
+
+            // Which of the four pairs above c is of, or 0
+            SGCL_INLINE_HOT static constexpr uint32_t folded_apart(char32_t c) noexcept {
+                switch (c) {
+                    case 0x03D1:
+                    case 0x03F4:
+                        return 1;
+                    case 0x0390:
+                    case 0x1FD3:
+                        return 2;
+                    case 0x03B0:
+                    case 0x1FE3:
+                        return 3;
+                    case 0xFB05:
+                    case 0xFB06:
+                        return 4;
+                    default:
+                        return 0;
+                }
             }
 
             SGCL_INLINE_HOT static constexpr bool is_space(char32_t c) noexcept {
@@ -86,7 +126,7 @@ namespace sgcl {
         // than one candidate is ill-formed, and a deleted candidate is a
         // candidate. Empty and trivially copyable: it is passed by value.
         template<auto F>
-        struct code_point_fn {
+        struct CodePointFn {
             template<class... T> requires (std::same_as<T, char32_t> && ...)
             SGCL_INLINE_HOT constexpr auto operator()(T... c) const noexcept {
                 return F(c...);
@@ -114,25 +154,26 @@ namespace sgcl {
     //
     // The six names are constexpr objects, not functions: each takes a
     // char32_t and refuses everything else, a char or an int included
-    // (detail::code_point_fn), and each is passable where a predicate is
+    // (detail::CodePointFn), and each is passable where a predicate is
     // asked for.
     struct unicode {
         static constexpr const char* version = detail::UnicodeVersion;
 
-        static constexpr detail::code_point_fn<detail::unicode_fn::to_lower> to_lower {};
-        static constexpr detail::code_point_fn<detail::unicode_fn::to_upper> to_upper {};
+        static constexpr detail::CodePointFn<detail::UnicodeFn::to_lower> to_lower {};
+        static constexpr detail::CodePointFn<detail::UnicodeFn::to_upper> to_upper {};
 
         // Whether c has a lower (upper) case form other than itself
-        static constexpr detail::code_point_fn<detail::unicode_fn::is_upper> is_upper {};
-        static constexpr detail::code_point_fn<detail::unicode_fn::is_lower> is_lower {};
+        static constexpr detail::CodePointFn<detail::UnicodeFn::is_upper> is_upper {};
+        static constexpr detail::CodePointFn<detail::UnicodeFn::is_lower> is_lower {};
 
         // Whether two code points are the same letter in either case: the
-        // simple case folding, what equal_fold on a string compares by
-        static constexpr detail::code_point_fn<detail::unicode_fn::equal_fold> equal_fold {};
+        // simple case folding, what equal_fold on a string compares by;
+        // the Turkish İ and ı are equal only to themselves
+        static constexpr detail::CodePointFn<detail::UnicodeFn::equal_fold> equal_fold {};
 
         // The White_Space property: the six of the C locale, U+0085,
         // U+00A0, U+1680, U+2000 to U+200A, U+2028, U+2029, U+202F,
         // U+205F, U+3000 — what trim() and fields() skip
-        static constexpr detail::code_point_fn<detail::unicode_fn::is_space> is_space {};
+        static constexpr detail::CodePointFn<detail::UnicodeFn::is_space> is_space {};
     };
 }

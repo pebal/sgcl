@@ -7,7 +7,8 @@ secret<64> seed() const;
 ```
 
 The seed d‖z the key is kept as (FIPS 203 §7.1), Go's `Bytes`: the one form of a decapsulation key, from which
-[from_seed](from_seed.md) makes the same key again. The seed is 64 bytes in every parameter set.
+[from_seed](from_seed.md) makes the same key again. The seed is 64 bytes in every parameter set. There is no form of
+the expanded key and no DER: those come with TLS and X.509's certificates of ML-KEM.
 
 ## Parameters
 
@@ -28,8 +29,8 @@ Constant.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -53,4 +54,4 @@ true
 ## See also
 
 - [from_seed](from_seed.md): the key of a seed
-- [sgcl::crypto::mlkem768::decapsulation_key](README.md)
+- [mlkem768::decapsulation_key](README.md)

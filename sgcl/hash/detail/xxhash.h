@@ -5,13 +5,14 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "bytes.h"
-#include "wide.h"
+#include <sgcl/core/detail/os.h>
+#include <sgcl/hash/detail/bytes.h>
+#include <sgcl/hash/detail/wide.h>
 
 #include <cstddef>
 #include <cstdint>
 
-#include "../../core/detail/bytes.h"
+#include <sgcl/core/detail/bytes.h>
 
 // The engines of XXH32 and XXH64 (the xxHash specification, formats fixed
 // since 2014 and 2016), with a seed. Both go the same way:
@@ -35,7 +36,7 @@
 // four scalar chains side by side (5.2 against 7.4 GB/s on Apple M2), and
 // NEON has no 64-bit multiplication for XXH64's. x86's SSE4.1 would be the
 // same single chain.
-namespace sgcl::hash::detail {
+namespace sgcl::inline v1::hash::detail {
     inline constexpr uint32_t Xxh32Prime1 = 0x9E3779B1u;
     inline constexpr uint32_t Xxh32Prime2 = 0x85EBCA77u;
     inline constexpr uint32_t Xxh32Prime3 = 0xC2B2AE3Du;

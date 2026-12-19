@@ -3,14 +3,14 @@
 # sgcl::txt::stencil_functions
 
 ```cpp
-#include "sgcl/txt/stencil.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/stencil.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     class stencil_functions;
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 The functions a pipeline of a [stencil](../stencil/README.md) may call, by name: a table made with no arguments holds the six
 that are always there, and [add](add.md) joins one of the program's to them or replaces one of the
@@ -48,8 +48,8 @@ Escaping, asked for by name where the template author knows it is needed; a valu
 text, and nothing here knows that:
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 
@@ -69,8 +69,8 @@ Output:
 The other five:
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

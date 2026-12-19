@@ -3,7 +3,9 @@
 # sgcl::net::imap::memory_backend::expunge
 
 ```cpp
-expected<uint64_t, io::error> expunge(const string& user, const string& name, const vector<uint32_t>& uids) const;
+expected<change_result, io::error> expunge(string_view user, string_view name,
+                                           const vector<uint32_t>& uids,
+                                           uint32_t uid_validity = 0) const;
 ```
 
 Removes the messages of the UIDs.
@@ -15,10 +17,13 @@ Removes the messages of the UIDs.
 | `user` | the user |
 | `name` | the mailbox |
 | `uids` | the messages |
+| `uid_validity` | the UIDVALIDITY the UIDs are of; 0 for any |
 
 ## Return value
 
-The mod-sequence of the removal; or the error, `errc::nonexistent`.
+The mod-sequence of the removal and the mailbox's revision just before and just after it
+([change_result](../change_result.md)); or the error, `errc::nonexistent`, `errc::validity_changed` when `uid_validity`
+is not 0 and not the mailbox's: it was deleted (or renamed) and made again since, and nothing is removed.
 
 ## Complexity
 
@@ -31,8 +36,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/imap.h"
+#include <sgcl/io.h>
+#include <sgcl/net/imap.h>
 
 using namespace sgcl;
 

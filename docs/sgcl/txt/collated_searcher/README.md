@@ -3,14 +3,14 @@
 # sgcl::txt::collated_searcher
 
 ```cpp
-#include "sgcl/txt/collate.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/collate.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     class collated_searcher;
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::txt::collated_searcher` is a pattern weighed once by a [collator](../collator/README.md), for the loop that asks the
 same question of many texts: the counterpart, for a search by collation, of [fold_searcher](../fold_searcher/README.md). It
@@ -53,8 +53,8 @@ the text's collator.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

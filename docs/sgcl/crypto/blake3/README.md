@@ -3,10 +3,14 @@
 # sgcl::crypto::blake3
 
 ```cpp
-#include "sgcl/crypto/blake3.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/blake3.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto {
-    class blake3;
+    class blake3
+    : public hash::mixin::hasher<blake3> {
+    public:
+        using families = sgcl::families<hash::family::hasher>;
+    };
 }
 ```
 
@@ -29,7 +33,8 @@ function whose one-call form is [derive_key](derive_key.md). [value](value.md) i
 
 - **The shape of a hasher** of the [hash module](../../hash/README.md): `update` takes bytes and text, `value()` is the
   digest and ends nothing, `digest()` is the same bytes, `reset()` is as new, `of(data)` is the one-shot form,
-  `copy_from(reader)` reads a stream to its end. A `crypto::blake3` goes wherever a `hash::req::hasher` is asked for.
+  `copy_from(reader)` reads a stream to its end. A `crypto::blake3` declares
+  [hash::family::hasher](../../hash/family/hasher.md) and goes wherever a function over any hasher takes one.
 - **A copy is a branch**: a common prefix hashed once, then two ways. A hasher is the key, the chunk being filled and
   the stack of the chaining values of the subtrees to its left, about 1.9 KB, nothing for the collector.
 - **A keyed or derive_key hasher holds its key's equivalent** and zeroes its state in its destructor, every copy its
@@ -66,27 +71,28 @@ function whose one-call form is [derive_key](derive_key.md). [value](value.md) i
 | [value_to](value_to.md) | any number of bytes of the output, from any position |
 | [digest](digest.md) | the same bytes as `value()`, under the name every hasher has |
 | [reset](reset.md) | as new, the key and the mode kept |
-| [verify](verify.md) | whether a tag is the start of the output, in constant time |
+| [verify](verify.md) | whether a tag is the 32-byte output, or its start of a length the protocol fixes, in constant time |
 | [of](of.md) | the hash, or the keyed hash, of data in one call (static) |
 | [derive_key](derive_key.md) | a key derived from key material under a context, in one call (static) |
 | [for_derive_key](for_derive_key.md) | a hasher in the derive_key mode, for key material in pieces (static) |
 
-#### From mixin::hasher
+#### From hash::mixin::hasher
 
 The forms every hasher has ([hash::mixin::hasher](../../hash/mixin/hasher/README.md)).
 
 | Function | Description |
 |---|---|
-| `update` | text (a `string`, a text slice, a literal, a C string, a `std::string_view`), a digest, a `std::span` of bytes |
-| `copy_from`, `async_copy_from` | a stream read to its end into the hasher |
-| `of_file`, `async_of_file` | the hash of a whole file, or the file's error (static) |
+| [update](../../hash/mixin/hasher/update.md) | text (a `string`, a text slice, a literal, a C string, a `std::string_view`), a digest, a `span<byte>` |
+| [copy_from, async_copy_from](../../hash/mixin/hasher/copy_from.md) | a stream read to its end into the hasher |
+| [of_file, async_of_file](../../hash/mixin/hasher/of_file.md) | the hash of a whole file, or the file's error (static) |
 
 ## Complexity
 
 Linear in the bytes hashed, one compression a block of 64 (seven rounds of eight mixes), and one more a chunk of
 1 KiB for the tree. On arm64 the whole chunks an `update` is given go through NEON four at a time, a lane a chunk, and
-so do the levels of parents above them and the blocks of a long output; on x86-64 the same four lanes run on SSE2.
-Both are in the processors' minimum and need no question asked. A single block — the last chunk, the root, a short
+so do the levels of parents above them and the blocks of a long output; on x86-64 the same four lanes run on SSE2,
+and eight on AVX2 where the processor has it. NEON and SSE2 are in the processors' minimum and need no question
+asked. A single block — the last chunk, the root, a short
 output — is plain C++, which is the whole of the path with `SGCL_CRYPTO_PORTABLE` defined; the tests hold the paths
 against each other. Every operation is an addition, a XOR or a rotation by a constant: the time depends on the
 lengths and the position read, never on the key or the bytes.
@@ -94,9 +100,9 @@ lengths and the position read, never on the key or the bytes.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -125,4 +131,5 @@ Output:
 - [sha256](../sha256/README.md), [shake256](../shake256/README.md): the other digests and the other output of any length
 - [hkdf](../hkdf/README.md): the key derivation of TLS
 - [hash::mixin::hasher](../../hash/mixin/hasher/README.md): the shape every hasher shares
+- [hash::family::hasher](../../hash/family/hasher.md): the family it declares
 - [The module](../README.md)

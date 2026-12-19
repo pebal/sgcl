@@ -3,7 +3,7 @@
 # sgcl::txt::match::operator[]
 
 ```cpp
-slice<const char> operator[](size_t n) const noexcept;
+string_slice operator[](size_t n) const noexcept;
 ```
 
 Returns what group `n` matched, with a group that took no part reading as empty: the short form of
@@ -27,11 +27,16 @@ Constant.
 
 None.
 
+## Notes
+
+A group that took no part reads as the empty slice with no place; an empty group that took part is a slice of the
+text at its place ([group](group.md)).
+
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

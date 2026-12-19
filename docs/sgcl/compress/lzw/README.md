@@ -3,7 +3,7 @@
 # sgcl::compress::lzw
 
 ```cpp
-#include "sgcl/compress/lzw.h"   // or "sgcl/compress.h"
+#include <sgcl/compress/lzw.h>   // or <sgcl/compress.h>
 
 namespace sgcl::compress {
     class lzw;
@@ -54,8 +54,8 @@ each way, a [writer](../lzw-writer/README.md) and a [reader](../lzw-reader/READM
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

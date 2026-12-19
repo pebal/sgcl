@@ -3,7 +3,7 @@
 # sgcl::crypto::aes_cbc::encrypt_blocks
 
 ```cpp
-void encrypt_blocks(const slice<byte>& out, const slice<const byte>& in);
+void encrypt_blocks(span<byte> out, span<const byte> in);
 ```
 
 Encrypts the whole blocks of `in` into `out`, the chain carried on from the last call and on to the next: Go's
@@ -36,9 +36,9 @@ Nothing is written when one is thrown.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

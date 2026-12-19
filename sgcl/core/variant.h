@@ -5,21 +5,39 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "detail/pointer_word.h"
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/pointer_word.h>
 
 #include <array>
 #include <compare>
 #include <concepts>
-#include <exception>
+#include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <initializer_list>
+#include <new>
+#include <tuple>
+#include <type_traits>
 #include <utility>
 #include <variant>
 
-namespace sgcl {
+namespace sgcl::inline v1 {
     using std::bad_variant_access;
-    using std::monostate;
     using std::variant_npos;
+
+    // The empty alternative: the first of a variant that holds nothing (yet),
+    // and the one that makes a variant default constructible when its other
+    // alternatives are not. Empty and trivial in every operation; two are
+    // always equal (strong_ordering::equal), and std::hash gives one
+    // constant. The library's own, not std::monostate, so that the public
+    // interface names no std type (DESIGN 1075); std::monostate is an
+    // alternative like any other in an sgcl::variant
+    struct monostate {
+        constexpr bool operator==(const monostate&) const noexcept = default;
+        constexpr std::strong_ordering operator<=>(const monostate&) const noexcept = default;
+    };
+    static_assert(sizeof(monostate) == 1 && std::is_empty_v<monostate> && std::is_trivially_copyable_v<monostate>
+                  && std::is_trivially_default_constructible_v<monostate>, "monostate is an empty trivial type");
 
     template<class... Ts>
     class variant;
@@ -433,13 +451,36 @@ namespace sgcl {
             }, std::make_index_sequence<N>());
         }
 
-        // The alternative destroyed: a tracked_ptr leaves null in its word
+        // The alternatives with a trivial destructor, a bit each (the first
+        // 64; past them the call)
+        static constexpr uint64_t _trivial_mask() noexcept {
+            uint64_t m = 0;
+            size_t i = 0;
+            ((m |= (std::is_trivially_destructible_v<Ts> && i < 64 ? uint64_t(1) << i : uint64_t(0)), ++i), ...);
+            return m;
+        }
+
+        // The alternative destroyed: a tracked_ptr leaves null in its word.
+        // One with a trivial destructor costs a test of the index, no call
+        // through the table (~expected<size_t, E> per write inlines again:
+        // io.buf +21% with the call)
         SGCL_INLINE_HOT void _destroy() noexcept {
-            if (_index != Npos) {
-                detail::variant_dispatch(_index, [&]<size_t I>(std::integral_constant<size_t, I>) {
-                    _get<I>().~Alt<I>();
-                }, std::make_index_sequence<N>());
+            if constexpr ((std::is_trivially_destructible_v<Ts> && ...)) {
                 _index = Npos;
+            } else {
+                if (_index != Npos) {
+                    constexpr uint64_t Trivial = _trivial_mask();
+                    if constexpr (Trivial != 0) {
+                        if (_index < 64 && ((Trivial >> _index) & 1) != 0) {
+                            _index = Npos;
+                            return;
+                        }
+                    }
+                    detail::variant_dispatch(_index, [&]<size_t I>(std::integral_constant<size_t, I>) {
+                        _get<I>().~Alt<I>();
+                    }, std::make_index_sequence<N>());
+                    _index = Npos;
+                }
             }
         }
 
@@ -715,6 +756,14 @@ namespace sgcl {
 }
 
 namespace std {
+    // One constant of the library's own: every monostate is equal
+    template<>
+    struct hash<sgcl::monostate> {
+        constexpr size_t operator()(sgcl::monostate) const noexcept {
+            return 0x6D6F6E6F73746174ull;
+        }
+    };
+
     template<class... Ts>
     struct variant_size<sgcl::variant<Ts...>> : integral_constant<size_t, sizeof...(Ts)> {};
 

@@ -3,14 +3,14 @@
 # sgcl::net::amqp::channel
 
 ```cpp
-#include "sgcl/net/amqp/client.h"   // or "sgcl/net/amqp.h"
+#include <sgcl/net/amqp/client.h>   // or <sgcl/net/amqp.h>
 
 namespace sgcl::net::amqp {
     class channel;
 }
 ```
 
-**Requires [rooted](../../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::amqp::channel` is a channel of a [client](../client/README.md) (0-9-1 §2.2.5), where the work is done:
 exchanges and queues declared and bound, messages published, consumed and got, deliveries acknowledged.
@@ -18,11 +18,19 @@ exchanges and queues declared and bound, messages published, consumed and got, d
 
 ## Rules
 
-- A handle of one word: a copy is the same channel.
+- A handle of one word: a copy is the same channel, and `==` compares which channel two handles hold. A channel
+  takes part in the atomics by its word ([atomic](../../../core/atomic-handle/README.md),
+  [atomic_ref](../../../core/atomic_ref-handle/README.md)), `atomic<net::amqp::channel>`, compared by identity.
+- A channel made by the default constructor holds none (`!ch`), nor does a copy of one, nor one moved from it (a
+  move copies the word): `operator bool` and `==` work on it, and every other operation throws `std::logic_error` at
+  the call, an async form before its task is made.
 - Its synchronous methods (declarations, qos, get, consume, close) are taken one at a time; publications and
   acknowledgements may come from several tasks at once.
 - A refusal of the broker's closes the channel: the operation's error is the broker's reply, and every later call
   on the channel gets it too. Another channel of the connection goes on.
+- A synchronous method that times out (the client's options) fails with `ETIMEDOUT` and ends the channel, which the
+  client closes: a reply that comes late is dropped with the rest of the channel's frames, and the other channels go
+  on.
 - A delivery's `delivery_tag` belongs to the channel it came on: [ack](ack.md), [nack](nack.md) and
   [reject](reject.md) take it on that channel.
 
@@ -68,8 +76,8 @@ exchanges and queues declared and bound, messages published, consumed and got, d
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/amqp.h"
+#include <sgcl/io.h>
+#include <sgcl/net/amqp.h>
 
 using namespace sgcl;
 
@@ -81,7 +89,7 @@ int main() {
     ch.bind_queue(q.name, "logs", "").value();
     ch.publish("logs", "", "a log line").value();
     auto d = ch.get(q.name, true).value();
-    println("{}", d->body);
+    println("{}", d->text());
 }
 ```
 

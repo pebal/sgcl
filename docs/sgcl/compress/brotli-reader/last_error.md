@@ -3,7 +3,7 @@
 # sgcl::compress::brotli::reader::last_error
 
 ```cpp
-const optional<error>& last_error() const noexcept;
+const optional<error>& last_error() const;
 ```
 
 Returns the error of the data, kept: the [compress::error](../error/README.md) whose code, offset and detail a read gave as an
@@ -24,13 +24,13 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the reader is an empty handle (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -51,7 +51,7 @@ Output:
 
 ```text
 read brotli: unexpected end of data
-offset 17: brotli: unexpected end of data
+offset 14: brotli: unexpected end of data
 ```
 
 ## See also

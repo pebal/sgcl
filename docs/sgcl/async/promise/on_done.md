@@ -33,11 +33,17 @@ Constant: `f` is moved into the case.
 What the move constructor of `F` throws; none when it is noexcept. When the case is served, what the body throws
 comes out of the select.
 
+## Notes
+
+In a destructor the collector runs (a member of garbage, a local of an abandoned task), on a promise that dies in the
+same sweep, a select serves the case at once, as a set promise's; `result()` in its body throws the broken promise:
+nothing of its state is read ([the rules of core](../../core/README.md#the-rules), rule 5).
+
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;

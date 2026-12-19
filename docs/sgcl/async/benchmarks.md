@@ -57,7 +57,9 @@ and kept here rather than on the class pages.
 - [broadcast](broadcast/README.md), with `benchmarks/compare.sh` (`bcast`, one sender thread of a million values, every
   subscriber receiving them all): 105 ns per value with one thread subscriber, 552 with four, 1.5 µs with sixteen,
   and 164 µs with sixty-four, more threads than the machine's cores, where the ones without a core park in the
-  kernel and are woken one by one; with task subscribers 0.12, 0.75, 3.4 and 1.8 µs, the sender's walk handing the
+  kernel and were woken one by one by the sender, a system call each, when these figures were taken (the sender now
+  wakes at most four of them and each thread woken a share of the rest:
+  [broadcast: How it works](broadcast/README.md#how-it-works)); with task subscribers 0.12, 0.75, 3.4 and 1.8 µs, the sender's walk handing the
   tasks it wakes to the scheduler's queues together and one worker woken for them. Go's idiom, a channel per
   subscriber and a goroutine on each: 46 ns, 199, 1249 and 13.5 µs (the table with the three columns is on
   [the concurrent benchmarks page](../concurrent/benchmarks.md#the-single-producer-queue-and-the-cache)). Before,
@@ -87,6 +89,19 @@ and kept here rather than on the class pages.
   `co_await async::spawn_blocking([] {})`, a job that does nothing, is 6 to 7 µs, two hand-offs between threads
   through the kernel (the pool's thread woken on its condition variable and the task's worker woken by the set),
   against 140 ns for a promise made, set and awaited ready on one thread.
+- [executor](executor/README.md), [strand](strand/README.md) and [blocking_task](blocking_task/README.md), when the
+  three came to hold their queue and their job by a tracked pointer instead of a `box_ptr` (`bench_async`, October
+  2026, `-O3`, `env -i`, a load average of 24 to 25, the medians of an A/B in four placements): an executor made and
+  destroyed on the stack with nothing queued (`excreate`) 21.3 ns, against 23.0 with the `box_ptr`'s test of its
+  place; a task posted onto a strand from the main thread and run by the workers (`strandpost`) 305 ns per task,
+  against 307; `spawn_blocking(f).wait()` from a thread with an `f` that returns at once (`blocking`) 17.7 µs
+  against 18.0, and `co_await spawn_blocking(f)` in a task (`blockingco`) 17.7 µs against 18.0, both within the
+  noise of the load. Go has no executor or strand; its answer to a blocking call is a goroutine, so its program for
+  both blocking cases starts a goroutine and receives its answer through a channel, 341 to 628 ns over the runs,
+  some 30 to 50 times less: a job of the blocking pool is two hand-offs through the kernel, where Go runs the call
+  on a goroutine whose thread the runtime replaces only when the call really blocks. An executor in a `box` in
+  `std::make_unique` memory, made and destroyed, is 113 to 145 ns, two to three times the stack's, as it was with
+  the `box_ptr`'s cell (under a load of 41).
 
 ## How an A/B is measured
 

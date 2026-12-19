@@ -11,17 +11,25 @@
 //
 //   ini_parse      ini::parse of 1000 sections of 10 keys (some values of
 //                  several lines), the sections made each time
+//   ini_read       ini::parse of an io::reader handing the text out, as a
+//                  file would (read within max_size)
 //   ini_write      to_string of them parsed once
 //   dotenv_parse   dotenv::parse of 10000 entries (plain, quoted, escaped,
 //                  some ${NAME} expansions), the entries made each time
+//   dotenv_read    dotenv::parse of an io::reader handing the text out
+//                  (read within max_text_size)
 //   dotenv_write   to_string of them parsed once
 //
 // "dump" as the last argument writes the document of the op instead (for
 // benchmarks/python/ini.py). Prints nanoseconds per document and megabytes
 // of it per second.
-#include "benchmarks/common.h"
-#include "sgcl/encoding/encoding.h"
+#include <benchmarks/common.h>
+#include <sgcl/core/detail/bytes.h>
+#include <sgcl/encoding/encoding.h>
+#include <sgcl/io/mixin/reader.h>
+#include <sgcl/io/reader.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -32,6 +40,26 @@ using encoding::ini;
 
 namespace {
     volatile size_t sink = 0;
+
+    // The text handed out as a file would hand it out, as much as each read
+    // asks, for the stream form of the parse (DESIGN 1456: read within a bound)
+    class text_stream final : public io::mixin::reader<text_stream> {
+    public:
+        using families = sgcl::families<io::family::reader>;
+
+        explicit text_stream(const string& text) noexcept : _text(text) {}
+
+        expected<size_t, io::error> read(span<byte> out) noexcept {
+            const size_t k = std::min(out.size(), _text.size() - _at);
+            sgcl::detail::copy_bytes(out.data(), _text.data() + _at, k);
+            _at += k;
+            return k;
+        }
+
+    private:
+        string _text;
+        size_t _at = 0;
+    };
 
     std::string ini_text() {
         std::string t = "; generated\nname = bench\n";
@@ -91,13 +119,15 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (std::strcmp(variant, "sgcl")) {
-        std::fprintf(stderr, "usage: config sgcl [ini_parse|ini_write|dotenv_parse|dotenv_write] [seconds] [dump]\n");
+        std::fprintf(stderr, "usage: config sgcl [ini_parse|ini_read|ini_write|dotenv_parse|dotenv_read|dotenv_write] [seconds] [dump]\n");
         return 2;
     }
     long count = 0;
     double ns = 0;
     if (!std::strcmp(op, "ini_parse")) {
         ns = timed(seconds, count, [&] { sink += ini::parse(text)->size(); });
+    } else if (!std::strcmp(op, "ini_read")) {
+        ns = timed(seconds, count, [&] { sink += ini::parse(io::reader(make_tracked<text_stream>(text)))->size(); });
     } else if (!std::strcmp(op, "ini_write")) {
         ini v = ini::parse(text).value();
         ns = timed(seconds, count, [&] { sink += v.to_string().size(); });
@@ -105,6 +135,10 @@ int main(int argc, char** argv) {
         dotenv::options o;
         o.use_environment = false;
         ns = timed(seconds, count, [&] { sink += dotenv::parse(text, o)->size(); });
+    } else if (!std::strcmp(op, "dotenv_read")) {
+        dotenv::options o;
+        o.use_environment = false;
+        ns = timed(seconds, count, [&] { sink += dotenv::parse(io::reader(make_tracked<text_stream>(text)), o)->size(); });
     } else if (!std::strcmp(op, "dotenv_write")) {
         dotenv v = dotenv::parse(text).value();
         ns = timed(seconds, count, [&] { sink += v.to_string().size(); });

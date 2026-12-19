@@ -3,7 +3,7 @@
 # sgcl::codec::format
 
 ```cpp
-#include "sgcl/codec/format.h"   // or "sgcl/codec.h"
+#include <sgcl/codec/format.h>   // or <sgcl/codec.h>
 
 namespace sgcl::codec {
     enum class format : uint8_t {
@@ -18,7 +18,9 @@ namespace sgcl::codec {
         ico,
         qoi,
         pnm,
-        jxl
+        jxl,
+        hdr,
+        exr
     };
 }
 ```
@@ -40,14 +42,16 @@ enumerator, `2` for `gif`, and a program that prints a name writes its own.
 | `tiff` | TIFF, read and written, every page through `decode_all` ([tiff](tiff/README.md)) |
 | `ico` | ICO and CUR, read and written, every entry through `decode_all` ([ico](ico/README.md)) |
 | `qoi` | QOI, read and written ([qoi](qoi/README.md)) |
-| `pnm` | PBM, PGM, PPM and PAM, read and written ([pnm](pnm/README.md)) |
+| `pnm` | PBM, PGM, PPM, PAM and PFM, read and written ([pnm](pnm/README.md)) |
 | `jxl` | JPEG XL, read through the system's codec as HEIF is ([jxl](jxl/README.md)) |
+| `hdr` | Radiance HDR, read and written ([hdr](hdr/README.md)) |
+| `exr` | OpenEXR, read and written ([exr](exr/README.md)) |
 
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -68,6 +72,8 @@ const char* name(const optional<codec::format>& f) {
         case codec::format::qoi: return "QOI";
         case codec::format::pnm: return "Netpbm";
         case codec::format::jxl: return "JPEG XL";
+        case codec::format::hdr: return "Radiance HDR";
+        case codec::format::exr: return "OpenEXR";
     }
     return "unknown";
 }

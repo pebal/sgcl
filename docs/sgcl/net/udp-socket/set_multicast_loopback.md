@@ -3,7 +3,7 @@
 # sgcl::net::udp::socket::set_multicast_loopback
 
 ```cpp
-expected<void, io::error> set_multicast_loopback(bool on) const noexcept;
+expected<void, io::error> set_multicast_loopback(bool on) const;
 ```
 
 Sets whether the socket's datagrams to a multicast group reach the group's members on this machine too:
@@ -27,14 +27,14 @@ One system call.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;
@@ -58,12 +58,12 @@ int main() {
     vector<byte> room(64);
 
     sender.set_multicast_loopback(false);
-    sender.send_to("kept", to);
+    sender.send_to(string("kept").as_span(), to);
     member.set_read_deadline(clock::now() + 200ms);
     println("{}", member.receive_from(room).error().is_timeout());
 
     sender.set_multicast_loopback(true);
-    sender.send_to("looped", to);
+    sender.send_to(string("looped").as_span(), to);
     member.set_read_deadline(clock::now() + 2s);
     println("{}", member.receive_from(room)->size);
 }

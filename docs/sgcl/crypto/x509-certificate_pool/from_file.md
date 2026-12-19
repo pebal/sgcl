@@ -3,9 +3,9 @@
 # sgcl::crypto::x509::certificate_pool::from_file, async_from_file
 
 ```cpp
-[[nodiscard]] static expected<certificate_pool, io::error> from_file(const string& path);    // (1)
+[[nodiscard]] static expected<certificate_pool, io::error> from_file(string_view path);    // (1)
 [[nodiscard]] static async::task<expected<certificate_pool, io::error>>
-async_from_file(string path) noexcept;                                                       // (2)
+async_from_file(string path) noexcept;                                                     // (2)
 ```
 
 Makes a pool of the certificates of a PEM file, read as [append_pem](append_pem.md) reads a text: a block that does
@@ -14,6 +14,12 @@ not read is passed over.
 1. Reads the file on this thread.
 2. The same, the file read on the blocking pool, for a task. `path` is taken by value: the task is lazy, and the
    caller's string may be gone before it runs.
+
+## How it works
+
+The file is read into one buffer and its PEM walked where it lies, one block's text and DER at a time; no copy
+of the file is made. A certificate costs the pool its DER and its parse, its SHA-256 (32 bytes) and an entry of the
+subject index that refers to the subject inside its DER.
 
 ## Parameters
 
@@ -39,8 +45,8 @@ Linear in the size of the file.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -62,9 +68,9 @@ no roots file
 In a task:
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

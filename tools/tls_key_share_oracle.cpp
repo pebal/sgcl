@@ -189,6 +189,11 @@ namespace {
 }
 
 int main() {
+    std::printf("//------------------------------------------------------------------------------\n");
+    std::printf("// SGCL: a C++20 application platform\n");
+    std::printf("// Copyright (c) 2022-2026 Sebastian Nibisz\n");
+    std::printf("// SPDX-License-Identifier: Apache-2.0\n");
+    std::printf("//------------------------------------------------------------------------------\n");
     std::printf("// Made by tools/tls_key_share_oracle.cpp (OpenSSL %s): do not edit.\n", OpenSSL_version(OPENSSL_VERSION_STRING));
     std::printf("#pragma once\n\nnamespace tls_key_share_vectors {\n");
     std::printf("    // A classic group: the private key's bytes, its share, a peer's share of OpenSSL's, the secret\n");

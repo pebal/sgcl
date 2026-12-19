@@ -5,10 +5,16 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "os.h"
-#include "stream.h"
-#include "../txt/format.h"
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/bytes.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/string.h>
+#include <sgcl/io/detail/bytes.h>
+#include <sgcl/io/os.h>
+#include <sgcl/io/writer.h>
+#include <sgcl/txt/format.h>
 
+#include <cstddef>
 #include <type_traits>
 
 // Text written in one call: println("{} items", n) is
@@ -31,7 +37,7 @@
 //
 // The functions are io's and are also names of sgcl itself, so that
 // `using namespace sgcl;` is all a program needs for println.
-namespace sgcl::io {
+namespace sgcl::inline v1::io {
     namespace detail {
         SGCL_INLINE_HOT void print_text(const io::writer& w, const string& text) {
             (void)w.write(io::detail::bytes_of(text));
@@ -44,12 +50,12 @@ namespace sgcl::io {
         template<class... A>
         string line_of(const txt::format_pattern<std::type_identity_t<A>...>& pattern, const A&... args) {
             char room[256];
-            const size_t n = txt::format_to(slice<char>(room, sizeof room), pattern, args...);
+            const size_t n = txt::format_to(span<char>(room, sizeof room), pattern, args...);
             return sgcl::detail::StringAccess::filled<string>(n + 1, [&](char* chars) {
                 if (n <= sizeof room) {
                     sgcl::detail::copy_bytes(chars, room, n);
                 } else {
-                    (void)txt::format_to(slice<char>(chars, n), pattern, args...);
+                    (void)txt::format_to(span<char>(chars, n), pattern, args...);
                 }
                 chars[n] = '\n';
             });
@@ -60,7 +66,7 @@ namespace sgcl::io {
         template<class... A>
         optional<string> line_of(const txt::runtime_pattern& pattern, const A&... args) {
             char room[256];
-            auto n = txt::format_to(slice<char>(room, sizeof room), pattern, args...);
+            auto n = txt::format_to(span<char>(room, sizeof room), pattern, args...);
             if (!n) {
                 return nullopt;
             }
@@ -69,7 +75,7 @@ namespace sgcl::io {
                 if (k <= sizeof room) {
                     sgcl::detail::copy_bytes(chars, room, k);
                 } else {
-                    (void)txt::format_to(slice<char>(chars, k), pattern, args...);
+                    (void)txt::format_to(span<char>(chars, k), pattern, args...);
                 }
                 chars[k] = '\n';
             });
@@ -170,7 +176,7 @@ namespace sgcl::io {
     }
 }
 
-namespace sgcl {
+namespace sgcl::inline v1 {
     using io::eprint;
     using io::eprintln;
     using io::print;

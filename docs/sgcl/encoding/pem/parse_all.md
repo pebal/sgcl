@@ -3,7 +3,7 @@
 # sgcl::encoding::pem::parse_all
 
 ```cpp
-static expected<vector<pem>, error> parse_all(const string& text) noexcept;
+static expected<vector<pem>, error> parse_all(string_view text) noexcept;
 ```
 
 Every block of a text, in its order — a chain of certificates, a bundle of trusted roots — as [parse](parse.md)
@@ -33,8 +33,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

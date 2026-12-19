@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
 // The JPEG decoder's shortcut for a block of its DC alone (idct_dc_only in
-// sgcl/codec/detail/jpeg_idct.h) held against the full integer IDCT
+// src/codec/detail/jpeg_idct.h) held against the full integer IDCT
 // (idct_islow_plain) for every pair of a 16-bit DC and a 16-bit quantizer:
 // 2^32 blocks, every one of their 64 samples. Run once for the change that
 // brought the shortcut, and again whenever either function changes:
@@ -12,7 +12,7 @@
 //   c++ -std=c++20 -O2 -I. tools/jpeg_dc_only_proof.cpp -o /tmp/proof && /tmp/proof
 //
 // Prints the pairs held and the first difference, if any; exit status 1 on one.
-#include "sgcl/codec/detail/jpeg_idct.h"
+#include <src/codec/detail/jpeg_idct.h>
 
 #include <atomic>
 #include <cstdio>

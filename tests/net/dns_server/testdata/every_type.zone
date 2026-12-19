@@ -1,0 +1,63 @@
+; A zone of every record type net::dns writes, in the presentation forms of
+; the types' RFCs, for tests/net/dns_server/zone_oracles.cpp: the forms that
+; break a reader (names with escapes, TXT strings of 255 bytes and with
+; quotes, the generic form of RFC 3597, TTLs with units, relative and
+; absolute names, data in parentheses over lines). The key material is
+; SHA-256 output, not keys: no reader here checks it.
+$ORIGIN example.com.
+$TTL 1h
+@ IN SOA ns1 hostmaster.example.com. (
+        2026113001 ; serial
+        3600 600 1209600 300 )
+@ NS ns1
+@ NS ns2.example.net.
+@ MX 10 mail
+@ MX 20 mx\.x.example.net.
+@ ZONEMD 2026113001 1 1 ( 0123456789abcdef0123456789abcdef0123456789abcdef
+        0123456789abcdef0123456789abcdef0123456789abcdef )
+ns1 A 192.0.2.1
+ns1 AAAA 2001:db8::1
+mail 300 A 192.0.2.2
+www 30m CNAME @
+alias 1d CNAME www.example.org.
+sub 2w DNAME other.example.org.
+ptr 1h30m PTR host.example.org.
+h 0 HINFO "Generic PC" "Linux 6.1"
+rp 2147483647 RP admin.example.com. txt
+loc LOC 52 22 23.000 N 4 53 32.000 E -2.00m 0.00m 10000m 10m
+_sip._tcp SRV 0 5 5060 sip
+naptr NAPTR 100 10 "U" "E2U+sip" "!^.*$!sip:info@example.com!" .
+cert CERT PKIX 0 0 MIIBIjANBgkqhkiG9w0BAQEFAAOC
+ds DS 60485 5 1 2BB183AF5F22588179A53B0A98631FAD1A292118
+sshfp SSHFP 4 2 0C72AC70B745AC19998811B131D662C9AC69DBDBE7CB23E5B514B56664C5D3D6
+ipsec IPSECKEY 10 1 2 192.0.2.38 AQNRU3mG7TVTO2BkR47usntb102uFJtugbo6BSGvgqt4AQ==
+rrsig RRSIG A 13 3 3600 20261201000000 20261101000000 12345 example.com. (
+        GKw+c0PwFokMUQ6T+TUmEWnZ4/VlQ2Qpgw+vCTT0+OQ/ebt7Q1sFMhZR2u/TdM3GgdwG+qZeN044M3uIygRt6g== )
+nsec NSEC www.example.com. A MX RRSIG NSEC TYPE1234
+dnskey DNSKEY 257 3 8 ( bjQLnP+zepicpUTmu3gKLHiQHT+zNzh2hRGjBhevoB1L9RIvNEVUxTveLruM0rfj0WAK1jHDhaXXzOI8d4VFmtvBtMkA/+SNV1tdpcY4BAEl9l2w/j4kSUt26phkV9mGCE/tCLl4r019GWp0RqhrWACeY2thHbFiEbZamq3/KcXlLZxQjFAjRzRNjAetkcvWBor8df9ikvBioJyjgcieced7mprp4wsNvbb1EKJk753ngVAde2uSronrBZxat0PbZ1humPrSfaC5lovAOaHvNMk5ubjlI6i++J1HhgjF7PbKNYdY9tJ+bPRScpN5d6dI/Yg5HbZ5ztp9x78fAF7oeb7q13k= )
+dhcid DHCID AAIBY2/AuCccgoJbsaxcQc9TUapptP69lOjxfNuVAA2kjEA=
+nsec3 NSEC3 1 1 12 aabbccdd 2T7B4G4VSA5SMI47K61MV5BV1A22BOJR NS SOA MX RRSIG DNSKEY NSEC3PARAM
+nsec3param NSEC3PARAM 1 0 12 aabbccdd
+_443._tcp.www TLSA 3 1 1 0C72AC70B745AC19998811B131D662C9AC69DBDBE7CB23E5B514B56664C5D3D6
+smimea SMIMEA 3 0 1 0C72AC70B745AC19998811B131D662C9AC69DBDBE7CB23E5B514B56664C5D3D6
+cds CDS 60485 13 2 0C72AC70B745AC19998811B131D662C9AC69DBDBE7CB23E5B514B56664C5D3D6
+cdnskey CDNSKEY 257 3 13 GKw+c0PwFokMUQ6T+TUmEWnZ4/VlQ2Qpgw+vCTT0+OQ/ebt7Q1sFMhZR2u/TdM3GgdwG+qZeN044M3uIygRt6g==
+openpgp OPENPGPKEY GKw+c0PwFokMUQ6T+TUmEWnZ4/VlQ2Qpgw+vCTT0+OQ/ebt7Q1sFMhZR2u/TdM3GgdwG+qZeN044M3uIygRt6g==
+csync CSYNC 66 3 A NS AAAA
+svc SVCB 1 svc.example.net. alpn=h2,h3 port=8443 ipv4hint=192.0.2.1,192.0.2.3 ipv6hint=2001:db8::1 mandatory=alpn,port
+https HTTPS 0 www.example.org.
+spf SPF "v=spf1 -all"
+eui48 EUI48 00-00-5e-00-53-2a
+eui64 EUI64 00-00-5e-ef-10-00-00-2a
+_http._tcp URI 10 1 "http://www.example.com/path"
+caa CAA 0 issue "ca.example.net; account=230123"
+caa CAA 128 tbs "Unknown"
+a\.b TXT "dot in a label"
+sp\ ace TXT "q\"uote" "back\\slash" "semi;colon (paren)" "\255\000bin" ""
+\065bc TXT xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx "and a second"
+q\"t\;\(\)\@\$\\ TXT "escapes in the owner"
+utf8 TXT "za\197\188\195\179\197\130\196\135 \197\186"
+t1 TYPE65280 \# 4 0A000001
+t2 TYPE65281 \# 0
+g A \# 4 C0000203
+abs.example.com. 120 A 192.0.2.4

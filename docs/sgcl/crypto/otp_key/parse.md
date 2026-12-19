@@ -3,7 +3,7 @@
 # sgcl::crypto::otp_key::parse
 
 ```cpp
-static expected<otp_key, error> parse(const string& uri) noexcept;
+static expected<otp_key, error> parse(string_view uri) noexcept;
 ```
 
 The key of an otpauth:// URI of Google Authenticator's Key Uri Format: the type `totp` or `hotp`, the label
@@ -12,6 +12,11 @@ The key of an otpauth:// URI of Google Authenticator's Key Uri Format: the type 
 the algorithm and the secret's base32 are read in any case; the secret's padding may be left out; parameters the
 format does not name (`image`) are skipped; the issuer parameter says where the label's issuer ends, a colon (or
 `%3A`) where there is none.
+
+The URI holds the secret. It is taken as a [string_view](../../core/aliases.md), which every text converts to, and read
+where it lies and not kept: a literal or a `std::string` is not made a `string` at the call, no copy of the URI is made,
+and the secret is decoded into the key's [secret_bytes](../secret_bytes/README.md). A
+[secret_text](../secret_text/README.md) is given as its [as_string_view](../secret_text/as_string_view.md).
 
 ## Parameters
 
@@ -36,8 +41,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -58,6 +63,6 @@ sgcl::crypto::otp_key: an algorithm other than SHA1, SHA256 and SHA512
 
 ## See also
 
-- [to_string](to_string.md): the other way
+- [to_uri](to_uri.md): the other way
 - [(constructor)](otp_key.md): a URI of the program's own, thrown when wrong
 - [sgcl::crypto::otp_key](README.md)

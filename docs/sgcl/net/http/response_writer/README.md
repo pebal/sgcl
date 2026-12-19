@@ -3,14 +3,18 @@
 # sgcl::net::http::response_writer
 
 ```cpp
-#include "sgcl/net/http/response_writer.h"   // or "sgcl/net/http.h"
+#include <sgcl/net/http/response_writer.h>   // or <sgcl/net/http.h>
 
 namespace sgcl::net::http {
-    class response_writer;
+    class response_writer
+    : public io::mixin::writer<response_writer> {
+    public:
+        using families = sgcl::families<io::family::writer>;
+    };
 }
 ```
 
-**Requires [rooted](../../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../../core/box/README.md) outside a stack or a managed object.**
 
 `net::http::response_writer` is the response a handler of a [server](../server/README.md) writes, Go's `http.ResponseWriter`:
 the status, the fields, the body. [write](write.md) does not wait: it adds to a buffer in memory, and
@@ -19,6 +23,11 @@ never waits is a plain function. Streaming (a large body, server-sent events) is
 [async_flush](flush.md): it sends the head and what is buffered, and the body goes on chunked from
 there (to an HTTP/1.0 client, to the end of the connection). This is simplicity bought with memory: a body built
 whole is held whole until it is sent.
+
+It is a writer of io ([io::mixin::writer](../../../io/mixin/writer/README.md),
+[io::family::writer](../../../io/family/writer.md)): a [write](write.md) takes all of its bytes into the body and returns
+their number, so [io::write](../../../io/write.md), [io::copy](../../../io/copy.md) and `w.copy_from(r)` write into the
+body as into any stream.
 
 A writer is made by the server and handed to the handler; it is a handle of one word, a `tracked_ptr` to the
 response, which a copy shares. Over HTTP/2 the same writer writes a stream: a response written whole goes as HEADERS
@@ -32,15 +41,18 @@ and DATA with END_STREAM, a flush sends HEADERS and DATA without it ([server, HT
   handler set its own.
 - The framing is the server's. A Transfer-Encoding of the handler's is not sent; a Content-Length is replaced by the
   true length of a body sent whole, and honoured for a flushed one when set before the first flush (a body that then
-  does not match it ends the connection after the response). `Connection: close` among the fields ends the
+  does not match it ends the connection after the response over HTTP/1.1, and over HTTP/2 resets the stream
+  INTERNAL_ERROR in place of its END_STREAM). `Connection: close` among the fields ends the
   connection after the response. No Content-Type is guessed (Go sniffs one): a handler that sends text says so.
 - A field is kept as given and checked when the head goes: a name that is not a token or a value with CR, LF, NUL or
   another control is the writer's first error — [flush](flush.md) returns it
   (`std::errc::invalid_argument`, the field named) and every flush after it, nothing of the head is sent, and the
   server answers 500 in its place ([server](../server/README.md#rules)).
-- A writer a task keeps past its handler writes nowhere once the server has sent the response: a write or an
-  [error](error.md) is dropped and a [flush](flush.md) returns `io::errc::closed`;
-  the connection, gone on to the next request, never sees its bytes.
+- The writer keeps its first error (a flush that failed, a file that could not be read, a field that cannot be
+  sent): every [write](write.md) after it returns that error and takes nothing, and every flush returns it.
+- A writer a task keeps past its handler writes nowhere once the server has sent the response: a
+  [write](write.md) and a [flush](flush.md) return `io::errc::closed` and take nothing, an [error](error.md) is
+  dropped; the connection, gone on to the next request, never sees its bytes.
 - A handler runs on a worker, so it flushes with `co_await w.async_flush()`; `flush()` blocks a thread and is for a
   response written from one of the program's threads. A flush that fails (the client went away) returns the error,
   and the request's [stop](../request/stop.md) is stopped.
@@ -65,6 +77,7 @@ and DATA with END_STREAM, a flush sends HEADERS and DATA without it ([server, HT
 | Function | Description |
 |---|---|
 | [write](write.md) | adds bytes, a text or a file to the body |
+| [json](json.md) | a value as the response's JSON, with its status |
 | [flush, async_flush](flush.md) | sends the head and what is buffered |
 | [trailers](trailers.md) | the fields sent after the body |
 
@@ -73,8 +86,20 @@ and DATA with END_STREAM, a flush sends HEADERS and DATA without it ([server, HT
 | Function | Description |
 |---|---|
 | [error](error.md) | an error as `text/plain`, in place of what was buffered |
+| [problem](problem.md) | a problem detail of RFC 9457 as JSON or XML, in place of what was buffered |
+| [html](html.md) | a page rendered from an HTML template, with the request's CSP nonce |
 | [redirect](redirect.md) | a 3xx with `Location` |
 | [hijack](hijack.md) | hands the connection over to the program |
+
+#### From io::mixin::writer
+
+[io::mixin::writer](../../../io/mixin/writer/README.md): the writer's own [write](write.md) hides the mixin's, and
+`io::write`, `io::copy` and `copy_from` write into the body. With no `async_write` (the body is buffered; a task
+[flushes](flush.md)), there is no `async_copy_from`.
+
+| Function | Description |
+|---|---|
+| [copy_from](../../../io/mixin/writer/copy_from.md) | copies everything from a reader to its end into the body |
 
 ## Example
 
@@ -82,10 +107,10 @@ Three handlers: a response with its status, fields and a cookie, sent whole; an 
 goes out at the flush. The client prints what came.
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

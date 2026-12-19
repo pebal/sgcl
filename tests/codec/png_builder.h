@@ -8,7 +8,9 @@
 // past the palette, a file of any height for the allocation probe.
 #pragma once
 
-#include "common.h"
+#include <tests/codec/common.h>
+#include <sgcl/compress/zlib.h>
+#include <sgcl/hash/crc32.h>
 
 #include <cstdint>
 #include <random>

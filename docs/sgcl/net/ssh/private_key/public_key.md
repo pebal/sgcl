@@ -3,7 +3,7 @@
 # sgcl::net::ssh::private_key::public_key
 
 ```cpp
-ssh::public_key public_key() const noexcept;
+ssh::public_key public_key() const;
 ```
 
 The public half, with the key's comment: what an authorized_keys file, a .pub file or a known_hosts line holds ([public_key::to_string](../public_key/to_string.md)).
@@ -22,13 +22,13 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/ssh.h"
+#include <sgcl/io.h>
+#include <sgcl/net/ssh.h>
 
 using namespace sgcl;
 

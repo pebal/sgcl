@@ -3,14 +3,14 @@
 # sgcl::io::process
 
 ```cpp
-#include "sgcl/io/exec.h"   // or "sgcl/io.h"
+#include <sgcl/io/exec.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
     class process;
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `io::process` is a running child, Go's `os.Process`: its id, a signal, the one wait. It is made by
 [command::start](../command/start.md), which keeps it in the command's `process`; a default-constructed one holds no
@@ -25,7 +25,14 @@ never waited for stays a zombie until the program ends, as everywhere.
 - The child is waited for once, from a thread ([wait](wait.md)) or a task (`co_await async_wait()`), or let
   go of by [release](release.md). After either, [signal](signal.md) and [kill](kill.md) are
   `errc::process_done`: the id may be another process's by then.
-- An operation on an empty handle is a contract violation, asserted in a debug build.
+- An empty handle (default-constructed, or a copy of one): `operator bool` and `==` work on it, and every other
+  operation throws `std::logic_error` at the call, [async_wait](wait.md) before its task is made.
+
+## How it works
+
+Every operation reaches the state through the handle's one word, and its test for an empty handle is one comparison of
+that word with null, on the word the call loads anyway. The throw is a call out of line, which an operation on a
+handle that holds a child never makes: the test is one comparison and a branch never taken.
 
 ## Member functions
 
@@ -48,7 +55,7 @@ never waited for stays a zombie until the program ends, as everywhere.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -58,7 +65,7 @@ int main() {
         return 1;
     }
     io::process child = sleeper.process;  // the same child
-    (void)child.kill();
+    child.kill();
     if (auto ended = child.wait()) {
         println("signaled: {}", ended->signaled());
     }

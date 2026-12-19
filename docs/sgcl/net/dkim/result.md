@@ -3,7 +3,7 @@
 # sgcl::net::dkim::result
 
 ```cpp
-#include "sgcl/net/dkim.h"   // or "sgcl/net/smtp.h"
+#include <sgcl/net/dkim.h>   // or <sgcl/net/smtp.h>
 
 namespace sgcl::net::dkim {
     struct result {
@@ -15,15 +15,19 @@ namespace sgcl::net::dkim {
         string signature;
         string reason;
         bool testing = false;
+        bool body_partially_signed = false;
     };
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::dkim::result` is one signature's verdict, what [verify](verify.md) gives for each `DKIM-Signature` field:
 the [status](status.md), what the signature names, and why it did not pass. The fields the signature names are
-filled as far as it could be read, so that a report says whose signature failed.
+filled as far as it could be read, so that a report says whose signature failed. A signature with `l=` signs the first
+`l` bytes of the body alone, and `body_partially_signed` says that the body had more: text added after them on the
+way (RFC 6376 §8.2) does not change the verdict, so a receiver that shows the body may refuse such a pass or mark
+what was not signed.
 
 ## Member objects
 
@@ -37,13 +41,14 @@ filled as far as it could be read, so that a report says whose signature failed.
 | `signature` | `b=` without its whitespace; Authentication-Results gives its first eight characters as `header.b` |
 | `reason` | why it did not pass: `"body hash did not verify"`, `"signature did not verify"`, `"no key for signature"`, `"key revoked"`, `"signature expired"`, ...; empty for a pass |
 | `testing` | the key's record says `t=y`: the domain is testing DKIM, and asks that a failure be treated as no signature |
+| `body_partially_signed` | the signature's `l=` is shorter than the body's canonical length: what follows its first `l` bytes was not checked; `false` without `l=`, with `l=` the whole body, and for a signature whose body was not checked |
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net/smtp.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net/smtp.h>
 
 using namespace sgcl;
 
@@ -66,5 +71,6 @@ rsa-sha1 is not accepted (RFC 8301)
 ## See also
 
 - [verify](verify.md)
+- [sign_options](sign_options.md): `body_length`, the signer's `l=`
 - [status](status.md)
 - [dkim](README.md)

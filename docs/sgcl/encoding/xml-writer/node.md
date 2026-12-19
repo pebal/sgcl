@@ -3,7 +3,7 @@
 # sgcl::encoding::xml::writer::node
 
 ```cpp
-writer& node(const xml& n) noexcept;
+const writer& node(const xml& n) const;
 ```
 
 Writes a node of a [tree](../xml/README.md) whole, where the writer is: an element with everything inside it, a text, a
@@ -27,13 +27,13 @@ Linear in the size of the subtree.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

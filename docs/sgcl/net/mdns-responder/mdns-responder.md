@@ -8,11 +8,11 @@ responder(const responder& other) noexcept;    // (2), implicitly declared
 responder(responder&& other) noexcept;         // (3), implicitly declared
 ```
 
-1. A handle that holds no responder: an operation on it is a contract violation (debug builds assert), and
-   [operator bool](operator_bool.md) says `false`. A responder is made by [start](start.md) or
-   [dns_sd::publish](../dns_sd/publish.md).
+1. A handle that holds no responder: `!r`. [operator bool](operator_bool.md) and `==` work on it, and every other
+   operation throws `std::logic_error` at the call, an async form before its task is made; it is given a responder by
+   an assignment. A responder is made by [start](start.md) or [dns_sd::publish](../dns_sd/publish.md).
 2. A handle of the same responder as `other`: its publish, close and every other call reach the one state.
-3. The same, `other` left holding no responder.
+3. The same; `other` keeps holding it, a move of the word being a copy.
 
 ## Parameters
 
@@ -31,8 +31,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

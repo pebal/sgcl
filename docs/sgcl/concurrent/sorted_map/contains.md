@@ -32,16 +32,17 @@ None.
 
 ## Notes
 
-Wait-free, and the search writes nothing. The answer is of the moment the search reached the bottom list: another
-thread may insert or erase the key right after. A thread that wants the element asks [find](find.md), whose
-iterator holds it.
+Lock-free, not wait-free: a read of a link is made again while another thread changes that very link
+([How it works](README.md#how-it-works)). The search writes nothing of the map. The answer is of the moment the
+search reached the bottom list: another thread may insert or erase the key right after. A thread that wants the
+element asks [find](find.md), whose iterator holds it.
 
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <string_view>
 
 using namespace sgcl;

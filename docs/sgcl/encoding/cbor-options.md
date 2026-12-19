@@ -3,7 +3,7 @@
 # sgcl::encoding::cbor::options
 
 ```cpp
-#include "sgcl/encoding/cbor.h"   // or "sgcl/encoding.h"
+#include <sgcl/encoding/cbor.h>   // or <sgcl/encoding.h>
 
 namespace sgcl::encoding {
     class cbor {
@@ -37,8 +37,8 @@ given twice and invalid UTF-8 are errors. A plain struct: set the fields that di
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

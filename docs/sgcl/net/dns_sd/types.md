@@ -25,7 +25,10 @@ second and three seconds later within the wait; every answer counts, so the call
 ## Return value
 
 The types, empty when none answered. Or the [io::error](../../io/error/README.md), its operation `types`:
-`ECANCELED` for the stop (2), the error of the sockets when no interface could be joined.
+`ECANCELED` for the stop (2), the error of the sockets when no interface could be joined; for (2) awaited by a task
+on an [executor](../../async/executor/README.md), `std::errc::resource_unavailable_try_again` when the engine it
+starts cannot start its tasks ([mdns](../mdns/README.md#rules)): (1) runs its task on the scheduler, whose refused
+start is the `std::system_error` of the Exceptions.
 
 ## Complexity
 
@@ -39,8 +42,9 @@ The wait; a query on each interface and family, sent at most three times.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/core/ranges.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 #include <algorithm>
 
@@ -62,7 +66,7 @@ int main() {
     net::mdns::responder r = net::dns_sd::publish(s, o).value();
     o.timeout = 1500ms;
     auto found = net::dns_sd::types(o).value();
-    println("{}", std::ranges::find(found, string("_docs-types._tcp")) != found.end());
+    println("{}", ranges::find(found, string("_docs-types._tcp")) != found.end());
     r.close();
 }
 ```

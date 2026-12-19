@@ -35,7 +35,11 @@ None.
 
 ## Complexity
 
-As [to_string](to_string.md).
+The fewest digits (`{}`, `{:e}`, `{:f}`, `{:g}`): as [to_string](to_string.md). A number of digits: the value taken
+at the decimal place those digits reach, with one digit past it for what is left below, and rounded — one power of
+ten of that place and a product or a division by it, not the exact decimal of the value ([to_decimal](to_decimal.md),
+of about 0.3p + 0.7e digits for a precision p and an exponent −e); `{:.3f}` of a value of a million whole digits
+still writes them all. `{:a}`: linear in the precision.
 
 ## Exceptions
 
@@ -44,8 +48,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 using namespace sgcl;
 

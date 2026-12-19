@@ -3,7 +3,7 @@
 # sgcl::net::oauth2::introspection
 
 ```cpp
-#include "sgcl/net/oauth2/oauth2.h"   // or "sgcl/net/oauth2.h"
+#include <sgcl/net/oauth2/oauth2.h>   // or <sgcl/net/oauth2.h>
 
 namespace sgcl::net::oauth2 {
     struct introspection {
@@ -23,7 +23,7 @@ namespace sgcl::net::oauth2 {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 What the introspection endpoint says of a token (RFC 7662 §2.2), [introspect](config/introspect.md)'s result. A token
 the server does not know, or no longer honours, is `active` false and nothing else.
@@ -48,11 +48,11 @@ the server does not know, or no longer honours, is `active` false and nothing el
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net/oauth2.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net/oauth2.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -61,9 +61,9 @@ int main() {
     as.route("POST /introspect", [](net::http::request req, net::http::response_writer w) {
         w.write(R"({"active":true,"sub":"ann","aud":["api","admin"],"scope":"read"})");
     });
-    net::listener listener = net::tcp::listen("127.0.0.1:0");
-    auto serving = async::spawn(as.async_serve(listener));
-    string base = "http://127.0.0.1:" + to_string(listener.local_endpoint().port());
+    net::listener l = net::tcp::listen("127.0.0.1:0");
+    auto serving = async::spawn(as.async_serve(l));
+    string base = "http://127.0.0.1:" + to_string(l.local_endpoint().port());
     net::oauth2::config cfg;
     cfg.endpoints.introspection = base + "/introspect";
     net::oauth2::introspection info = cfg.introspect("at-1").value();

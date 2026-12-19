@@ -3,7 +3,7 @@
 # sgcl::erase_if (sgcl::multimap)
 
 ```cpp
-#include "sgcl/core/multimap.h"   // or "sgcl/core.h"
+#include <sgcl/core/multimap.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     template<class Key, class T, class Hash, class KeyEqual, class Pred>
@@ -46,8 +46,8 @@ iterators to the erased elements are invalidated.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

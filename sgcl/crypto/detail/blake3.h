@@ -5,17 +5,18 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "bytes.h"
-#include "paths.h"
-#include "sha256.h"
-#include "../secure_zero.h"
-#include "../../core/detail/bytes.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
 
-#include <algorithm>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/crypto/detail/bytes.h>
+#include <sgcl/crypto/detail/paths.h>
+#include <sgcl/crypto/detail/sha256.h>
+
 #include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <type_traits>
 #include <utility>
 
 // BLAKE3 (the specification of Aumasson, Neves, O'Connor and Wilcox-O'Hearn,
@@ -41,7 +42,7 @@
 // (no diagonalization: the lanes never mix). In arm64's minimum, no gate.
 // On x86-64 the same four lanes on SSE2, x86-64's minimum. A single block
 // (the last chunk, the root, an output block) takes the portable path.
-namespace sgcl::crypto::detail {
+namespace sgcl::inline v1::crypto::detail {
     inline constexpr uint32_t blake3_chunk_start = 1;
     inline constexpr uint32_t blake3_chunk_end = 2;
     inline constexpr uint32_t blake3_parent = 4;
@@ -153,24 +154,9 @@ namespace sgcl::crypto::detail {
     // input; parents: one block, the counter 0 for all), the first block of
     // each with flags_start and the last with flags_end besides `flags`;
     // 32 bytes each into out. The portable form, one input after the other
-    inline void blake3_hash_many_portable(const unsigned char* const* inputs, size_t count, size_t blocks, const uint32_t* key,
+    SGCL_API void blake3_hash_many_portable(const unsigned char* const* inputs, size_t count, size_t blocks, const uint32_t* key,
                                           uint64_t counter, bool increment, uint32_t flags, uint32_t flags_start,
-                                          uint32_t flags_end, unsigned char* out) noexcept {
-        for (size_t i = 0; i < count; ++i) {
-            uint32_t cv[8];
-            std::memcpy(cv, key, sizeof cv);
-            for (size_t b = 0; b < blocks; ++b) {
-                uint32_t m[16];
-                blake3_load_block(m, inputs[i] + b * blake3_block);
-                uint32_t f = flags | (b == 0 ? flags_start : 0) | (b + 1 == blocks ? flags_end : 0);
-                blake3_compress_in_place(cv, m, counter, uint32_t(blake3_block), f);
-            }
-            for (int w = 0; w < 8; ++w) {
-                store_le32(out + 32 * i + 4 * w, cv[w]);
-            }
-            counter += increment;
-        }
-    }
+                                          uint32_t flags_end, unsigned char* out) noexcept;
 
 #if defined(SGCL_CRYPTO_NEON)
     // Four inputs at once, a lane each: the eight words of the chaining
@@ -215,75 +201,13 @@ namespace sgcl::crypto::detail {
         }(std::make_index_sequence<7>());
     }
 
-    inline void blake3_hash4_neon(const unsigned char* const* in, size_t blocks, const uint32_t* key, uint64_t counter,
+    SGCL_API void blake3_hash4_neon(const unsigned char* const* in, size_t blocks, const uint32_t* key, uint64_t counter,
                                   bool increment, uint32_t flags, uint32_t flags_start, uint32_t flags_end,
-                                  unsigned char* out) noexcept {
-        uint32x4_t h[8];
-        for (int i = 0; i < 8; ++i) {
-            h[i] = vdupq_n_u32(key[i]);
-        }
-        const uint64_t inc = increment ? 1 : 0;
-        const uint32_t lo[4] = {uint32_t(counter), uint32_t(counter + inc), uint32_t(counter + 2 * inc), uint32_t(counter + 3 * inc)};
-        const uint32_t hi[4] = {uint32_t(counter >> 32), uint32_t((counter + inc) >> 32), uint32_t((counter + 2 * inc) >> 32),
-                                uint32_t((counter + 3 * inc) >> 32)};
-        const uint32x4_t counter_lo = vld1q_u32(lo), counter_hi = vld1q_u32(hi);
-        for (size_t b = 0; b < blocks; ++b) {
-            uint32x4_t m[16];
-            const size_t at = b * blake3_block;
-            for (int q = 0; q < 4; ++q) {
-                m[4 * q] = vreinterpretq_u32_u8(vld1q_u8(in[0] + at + 16 * q));
-                m[4 * q + 1] = vreinterpretq_u32_u8(vld1q_u8(in[1] + at + 16 * q));
-                m[4 * q + 2] = vreinterpretq_u32_u8(vld1q_u8(in[2] + at + 16 * q));
-                m[4 * q + 3] = vreinterpretq_u32_u8(vld1q_u8(in[3] + at + 16 * q));
-                blake3_transpose4(m[4 * q], m[4 * q + 1], m[4 * q + 2], m[4 * q + 3]);
-            }
-            uint32_t f = flags | (b == 0 ? flags_start : 0) | (b + 1 == blocks ? flags_end : 0);
-            uint32x4_t v[16] = {h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7],
-                                vdupq_n_u32(sha256_iv[0]), vdupq_n_u32(sha256_iv[1]), vdupq_n_u32(sha256_iv[2]), vdupq_n_u32(sha256_iv[3]),
-                                counter_lo, counter_hi, vdupq_n_u32(uint32_t(blake3_block)), vdupq_n_u32(f)};
-            blake3_rounds4(v, m);
-            for (int i = 0; i < 8; ++i) {
-                h[i] = veorq_u32(v[i], v[i + 8]);
-            }
-        }
-        // back to a chaining value a lane: words 0-3 and 4-7 of each, transposed
-        blake3_transpose4(h[0], h[1], h[2], h[3]);
-        blake3_transpose4(h[4], h[5], h[6], h[7]);
-        for (int lane = 0; lane < 4; ++lane) {
-            vst1q_u8(out + 32 * lane, vreinterpretq_u8_u32(h[lane]));
-            vst1q_u8(out + 32 * lane + 16, vreinterpretq_u8_u32(h[lane + 4]));
-        }
-    }
+                                  unsigned char* out) noexcept;
 
     // Four blocks of output at once: one root node, the counters t..t+3
-    inline void blake3_xof4_neon(const uint32_t* cv, const uint32_t* block, uint32_t block_len, uint32_t flags, uint64_t t,
-                                 unsigned char* out) noexcept {
-        uint32x4_t m[16];
-        for (int i = 0; i < 16; ++i) {
-            m[i] = vdupq_n_u32(block[i]);
-        }
-        const uint32_t lo[4] = {uint32_t(t), uint32_t(t + 1), uint32_t(t + 2), uint32_t(t + 3)};
-        const uint32_t hi[4] = {uint32_t(t >> 32), uint32_t((t + 1) >> 32), uint32_t((t + 2) >> 32), uint32_t((t + 3) >> 32)};
-        uint32x4_t v[16] = {vdupq_n_u32(cv[0]), vdupq_n_u32(cv[1]), vdupq_n_u32(cv[2]), vdupq_n_u32(cv[3]),
-                            vdupq_n_u32(cv[4]), vdupq_n_u32(cv[5]), vdupq_n_u32(cv[6]), vdupq_n_u32(cv[7]),
-                            vdupq_n_u32(sha256_iv[0]), vdupq_n_u32(sha256_iv[1]), vdupq_n_u32(sha256_iv[2]), vdupq_n_u32(sha256_iv[3]),
-                            vld1q_u32(lo), vld1q_u32(hi), vdupq_n_u32(block_len), vdupq_n_u32(flags)};
-        blake3_rounds4(v, m);
-        uint32x4_t w[16];
-        for (int i = 0; i < 8; ++i) {
-            w[i] = veorq_u32(v[i], v[i + 8]);
-            w[i + 8] = veorq_u32(v[i + 8], vdupq_n_u32(cv[i]));
-        }
-        for (int q = 0; q < 4; ++q) {
-            blake3_transpose4(w[4 * q], w[4 * q + 1], w[4 * q + 2], w[4 * q + 3]);
-        }
-        // w[4q + lane] holds words 4q..4q+3 of output block `lane`
-        for (int lane = 0; lane < 4; ++lane) {
-            for (int q = 0; q < 4; ++q) {
-                vst1q_u8(out + 64 * lane + 16 * q, vreinterpretq_u8_u32(w[4 * q + lane]));
-            }
-        }
-    }
+    SGCL_API void blake3_xof4_neon(const uint32_t* cv, const uint32_t* block, uint32_t block_len, uint32_t flags, uint64_t t,
+                                 unsigned char* out) noexcept;
 #endif
 
 #if defined(SGCL_CRYPTO_X86)
@@ -329,79 +253,34 @@ namespace sgcl::crypto::detail {
         }(std::make_index_sequence<7>());
     }
 
-    inline void blake3_hash4_sse2(const unsigned char* const* in, size_t blocks, const uint32_t* key, uint64_t counter,
+    SGCL_API void blake3_hash4_sse2(const unsigned char* const* in, size_t blocks, const uint32_t* key, uint64_t counter,
                                   bool increment, uint32_t flags, uint32_t flags_start, uint32_t flags_end,
-                                  unsigned char* out) noexcept {
-        __m128i h[8];
-        for (int i = 0; i < 8; ++i) {
-            h[i] = _mm_set1_epi32(int(key[i]));
-        }
-        const uint64_t inc = increment ? 1 : 0;
-        const __m128i counter_lo = _mm_setr_epi32(int(uint32_t(counter)), int(uint32_t(counter + inc)), int(uint32_t(counter + 2 * inc)),
-                                                  int(uint32_t(counter + 3 * inc)));
-        const __m128i counter_hi = _mm_setr_epi32(int(uint32_t(counter >> 32)), int(uint32_t((counter + inc) >> 32)),
-                                                  int(uint32_t((counter + 2 * inc) >> 32)), int(uint32_t((counter + 3 * inc) >> 32)));
-        for (size_t b = 0; b < blocks; ++b) {
-            __m128i m[16];
-            const size_t at = b * blake3_block;
-            for (int q = 0; q < 4; ++q) {
-                for (int lane = 0; lane < 4; ++lane) {
-                    m[4 * q + lane] = _mm_loadu_si128(reinterpret_cast<const __m128i*>(in[lane] + at + 16 * q));
-                }
-                blake3_transpose4_sse2(m[4 * q], m[4 * q + 1], m[4 * q + 2], m[4 * q + 3]);
-            }
-            uint32_t f = flags | (b == 0 ? flags_start : 0) | (b + 1 == blocks ? flags_end : 0);
-            __m128i v[16] = {h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7],
-                             _mm_set1_epi32(int(sha256_iv[0])), _mm_set1_epi32(int(sha256_iv[1])),
-                             _mm_set1_epi32(int(sha256_iv[2])), _mm_set1_epi32(int(sha256_iv[3])),
-                             counter_lo, counter_hi, _mm_set1_epi32(int(blake3_block)), _mm_set1_epi32(int(f))};
-            blake3_rounds4_sse2(v, m);
-            for (int i = 0; i < 8; ++i) {
-                h[i] = _mm_xor_si128(v[i], v[i + 8]);
-            }
-        }
-        blake3_transpose4_sse2(h[0], h[1], h[2], h[3]);
-        blake3_transpose4_sse2(h[4], h[5], h[6], h[7]);
-        for (int lane = 0; lane < 4; ++lane) {
-            _mm_storeu_si128(reinterpret_cast<__m128i*>(out + 32 * lane), h[lane]);
-            _mm_storeu_si128(reinterpret_cast<__m128i*>(out + 32 * lane + 16), h[lane + 4]);
-        }
-    }
+                                  unsigned char* out) noexcept;
+
+    // Eight lanes on AVX2 behind cpu::wide(): the same rounds on 256-bit
+    // registers, the rotations by 16 and 8 byte shuffles, the block's words
+    // and the chaining values put across the lanes by an 8x8 transpose
+    SGCL_API SGCL_TARGET_X86_WIDE
+    void blake3_hash8_avx2(const unsigned char* const* in, size_t blocks, const uint32_t* key, uint64_t counter, bool increment,
+                           uint32_t flags, uint32_t flags_start, uint32_t flags_end, unsigned char* out) noexcept;
+
+    // Output blocks of one root node, four at a time on SSE2 and eight on
+    // AVX2 (behind cpu::wide()), the counters t on
+    SGCL_API void blake3_xof4_sse2(const uint32_t* cv, const uint32_t* block, uint32_t block_len, uint32_t flags, uint64_t t,
+                                   unsigned char* out) noexcept;
+
+    SGCL_API SGCL_TARGET_X86_WIDE
+    void blake3_xof8_avx2(const uint32_t* cv, const uint32_t* block, uint32_t block_len, uint32_t flags, uint64_t t,
+                          unsigned char* out) noexcept;
 #endif
 
     // hash_many: four at a time where there is a vector path, and a
     // remainder of two or three as four lanes too (one or two lanes of
     // repeated input thrown away: one pass of four costs less than two
     // compressions one by one); a single input the portable way
-    inline void blake3_hash_many(const unsigned char* const* inputs, size_t count, size_t blocks, const uint32_t* key,
+    SGCL_API void blake3_hash_many(const unsigned char* const* inputs, size_t count, size_t blocks, const uint32_t* key,
                                  uint64_t counter, bool increment, uint32_t flags, uint32_t flags_start, uint32_t flags_end,
-                                 unsigned char* out) noexcept {
-#if defined(SGCL_CRYPTO_NEON) || defined(SGCL_CRYPTO_X86)
-        auto four = [&](const unsigned char* const* in, unsigned char* to) {
-#if defined(SGCL_CRYPTO_NEON)
-            blake3_hash4_neon(in, blocks, key, counter, increment, flags, flags_start, flags_end, to);
-#else
-            blake3_hash4_sse2(in, blocks, key, counter, increment, flags, flags_start, flags_end, to);
-#endif
-        };
-        while (count >= 4) {
-            four(inputs, out);
-            inputs += 4;
-            count -= 4;
-            out += 4 * 32;
-            counter += increment ? 4 : 0;
-        }
-        if (count >= 2) {
-            const unsigned char* in[4] = {inputs[0], inputs[1], inputs[count - 1], inputs[count - 1]};
-            unsigned char cvs[4 * 32];
-            four(in, cvs);
-            std::memcpy(out, cvs, count * 32);
-            secure_zero(cvs, sizeof cvs);
-            return;
-        }
-#endif
-        blake3_hash_many_portable(inputs, count, blocks, key, counter, increment, flags, flags_start, flags_end, out);
-    }
+                                 unsigned char* out) noexcept;
 
     // The most chunks a subtree hashed at once from the caller's memory
     inline constexpr size_t blake3_max_subtree = 64;
@@ -412,25 +291,8 @@ namespace sgcl::crypto::detail {
     // which is left uncompressed — it may be the root — or as one chaining
     // value for one chunk: every chunk, then each level of parents but the
     // top, by hash_many. 64 bytes into cv_out, 32 for one chunk
-    inline void blake3_subtree(const unsigned char* p, size_t chunks, const uint32_t* key, uint64_t counter, uint32_t flags,
-                               unsigned char* cv_out) noexcept {
-        unsigned char cvs[blake3_max_subtree * 32];
-        const unsigned char* inputs[blake3_max_subtree];
-        for (size_t i = 0; i < chunks; ++i) {
-            inputs[i] = p + i * blake3_chunk;
-        }
-        blake3_hash_many(inputs, chunks, blake3_chunk / blake3_block, key, counter, true, flags, blake3_chunk_start,
-                         blake3_chunk_end, cvs);
-        // each level: the pairs of chaining values are the parents' blocks, in place
-        for (size_t n = chunks; n > 2; n /= 2) {
-            for (size_t i = 0; i < n / 2; ++i) {
-                inputs[i] = cvs + 64 * i;
-            }
-            blake3_hash_many(inputs, n / 2, 1, key, 0, false, flags | blake3_parent, 0, 0, cvs);
-        }
-        std::memcpy(cv_out, cvs, chunks == 1 ? 32 : 64);
-        secure_zero(cvs, chunks * 32);
-    }
+    SGCL_API void blake3_subtree(const unsigned char* p, size_t chunks, const uint32_t* key, uint64_t counter, uint32_t flags,
+                               unsigned char* cv_out) noexcept;
 
     // The incremental hasher (the specification's §5.1.2): the chunk being
     // filled — its chaining value, the block not yet compressed, how many
@@ -478,31 +340,7 @@ namespace sgcl::crypto::detail {
         }
 
         // bytes into the chunk being filled, up to its end
-        void chunk_update(const unsigned char* p, size_t n) noexcept {
-            while (n != 0) {
-                if (block_len == blake3_block) {
-                    uint32_t m[16];
-                    blake3_load_block(m, block);
-                    blake3_compress_in_place(cv, m, chunk_counter, uint32_t(blake3_block), flags | start_flag());
-                    ++blocks_compressed;
-                    block_len = 0;
-                }
-                // whole blocks straight from p while more follows them
-                while (block_len == 0 && n > blake3_block) {
-                    uint32_t m[16];
-                    blake3_load_block(m, p);
-                    blake3_compress_in_place(cv, m, chunk_counter, uint32_t(blake3_block), flags | start_flag());
-                    ++blocks_compressed;
-                    p += blake3_block;
-                    n -= blake3_block;
-                }
-                size_t take = std::min(n, blake3_block - block_len);
-                sgcl::detail::copy_bytes(block + block_len, p, take);
-                block_len = uint8_t(block_len + take);
-                p += take;
-                n -= take;
-            }
-        }
+        SGCL_API void chunk_update(const unsigned char* p, size_t n) noexcept;
 
         // the parent of the stack's top two entries, in their place
         void merge_top() noexcept {
@@ -533,62 +371,9 @@ namespace sgcl::crypto::detail {
 
         // the chunk being filled is complete and more input follows: its
         // chaining value onto the stack, and a new chunk
-        void finish_chunk() noexcept {
-            uint32_t m[16];
-            blake3_load_block(m, block);
-            blake3_compress_in_place(cv, m, chunk_counter, block_len, flags | start_flag() | blake3_chunk_end);
-            unsigned char bytes_cv[32];
-            for (int i = 0; i < 8; ++i) {
-                store_le32(bytes_cv + 4 * i, cv[i]);
-            }
-            merge(chunk_counter);
-            push(bytes_cv);
-            ++chunk_counter;
-            std::memcpy(cv, key, sizeof cv);
-            block_len = 0;
-            blocks_compressed = 0;
-        }
+        SGCL_API void finish_chunk() noexcept;
 
-        void update(const unsigned char* p, size_t n) noexcept {
-            if (n == 0) {
-                return;
-            }
-            if (chunk_len() != 0) {
-                size_t take = std::min(n, blake3_chunk - chunk_len());
-                chunk_update(p, take);
-                p += take;
-                n -= take;
-                if (n == 0) {
-                    return;
-                }
-                finish_chunk();
-            }
-            // whole subtrees straight from p while more than a chunk is
-            // left: the largest power of two of chunks that fits, that the
-            // counter is a multiple of, at most blake3_max_subtree; a
-            // subtree may take the input to its end (it is two chunks at
-            // least then, and its top node stays uncompressed on the stack)
-            while (n > blake3_chunk) {
-                size_t chunks = std::min(std::bit_floor(n / blake3_chunk), blake3_max_subtree);
-                while ((chunk_counter & (chunks - 1)) != 0) {
-                    chunks /= 2;
-                }
-                unsigned char cv_bytes[64];
-                blake3_subtree(p, chunks, key, chunk_counter, flags, cv_bytes);
-                merge(chunk_counter);
-                push(cv_bytes);
-                if (chunks > 1) {
-                    push(cv_bytes + 32);
-                }
-                chunk_counter += chunks;
-                p += chunks * blake3_chunk;
-                n -= chunks * blake3_chunk;
-            }
-            if (n != 0) {
-                merge(chunk_counter);
-                chunk_update(p, n);
-            }
-        }
+        SGCL_API void update(const unsigned char* p, size_t n) noexcept;
 
         // The root node: the chunk being filled (the whole input, when the
         // stack is empty), or the parent of the stack's entries and it,
@@ -602,81 +387,9 @@ namespace sgcl::crypto::detail {
             uint64_t counter;   // the node's own, for a non-root chaining value of it
         };
 
-        void root(Root& r) const noexcept {
-            size_t i = stack_len;
-            if (chunk_len() != 0 || stack_len == 0) {
-                // the chunk being filled (the whole input, when the stack is empty)
-                unsigned char last[blake3_block] = {};
-                std::memcpy(last, block, block_len);
-                std::memcpy(r.cv, cv, sizeof r.cv);
-                blake3_load_block(r.m, last);
-                r.block_len = block_len;
-                r.flags = flags | start_flag() | blake3_chunk_end;
-                r.counter = chunk_counter;
-                secure_zero(last, sizeof last);
-            } else {
-                // the input ended with a subtree: its top node over the last two entries
-                std::memcpy(r.cv, key, sizeof r.cv);
-                std::memcpy(r.m, stack[i - 2], 32);
-                std::memcpy(r.m + 8, stack[i - 1], 32);
-                r.block_len = uint32_t(blake3_block);
-                r.flags = flags | blake3_parent;
-                r.counter = 0;
-                i -= 2;
-            }
-            while (i-- != 0) {
-                // the node so far as a non-root chaining value, the right child
-                uint32_t right[8];
-                std::memcpy(right, r.cv, sizeof right);
-                blake3_compress_in_place(right, r.m, r.counter, r.block_len, r.flags);
-                std::memcpy(r.cv, key, sizeof r.cv);
-                std::memcpy(r.m, stack[i], 32);
-                std::memcpy(r.m + 8, right, 32);
-                r.block_len = uint32_t(blake3_block);
-                r.flags = flags | blake3_parent;
-                r.counter = 0;
-            }
-        }
+        SGCL_API void root(Root& r) const noexcept;
 
         // out.size() bytes of the output from byte `position`
-        void output(unsigned char* out, size_t n, uint64_t position) const noexcept {
-            if (n == 0) {
-                return;
-            }
-            Root r;
-            root(r);
-            uint64_t t = position / blake3_block;
-            size_t skip = size_t(position % blake3_block);
-            unsigned char buf[4 * blake3_block];
-            const uint32_t f = r.flags | blake3_root;
-            if (skip != 0) {
-                blake3_compress_xof(r.cv, r.m, t, r.block_len, f, buf);
-                size_t take = std::min(n, blake3_block - skip);
-                std::memcpy(out, buf + skip, take);
-                out += take;
-                n -= take;
-                ++t;
-            }
-#if defined(SGCL_CRYPTO_NEON)
-            while (n >= 4 * blake3_block) {
-                blake3_xof4_neon(r.cv, r.m, r.block_len, f, t, out);
-                out += 4 * blake3_block;
-                n -= 4 * blake3_block;
-                t += 4;
-            }
-#endif
-            while (n >= blake3_block) {
-                blake3_compress_xof(r.cv, r.m, t, r.block_len, f, out);
-                out += blake3_block;
-                n -= blake3_block;
-                ++t;
-            }
-            if (n != 0) {
-                blake3_compress_xof(r.cv, r.m, t, r.block_len, f, buf);
-                std::memcpy(out, buf, n);
-            }
-            secure_zero(buf, sizeof buf);
-            secure_zero(&r, sizeof r);
-        }
+        SGCL_API void output(unsigned char* out, size_t n, uint64_t position) const noexcept;
     };
 }

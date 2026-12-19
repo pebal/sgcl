@@ -8,42 +8,46 @@
 // root's confinement (".." in every spelling, a symlink out), PROPFIND and
 // PROPPATCH by hand, and the clients of others: curl, and Python's
 // http.client with xml.etree (python/client.py).
-#include "tests/types.h"
-#include "tests/source_root.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net/webdav.h"
+#include <tests/types.h>
+#include <tests/net/capped_starts.h>
+#include <tests/common/temp_dir.h>
+#include <src/net/webdav/server_state.h>
+#include <tests/source_root.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net/webdav.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <stdexcept>
+#include <string>
 #include <unistd.h>
+#include <vector>
 
 namespace {
     namespace dav = sgcl::net::webdav;
     namespace http = sgcl::net::http;
 
     std::string str(const sgcl::string& s) {
-        return std::string(s.view());
+        return std::string(s.as_string_view());
     }
 
     std::string run(const std::string& cmd) {
-        std::string out;
-        FILE* p = popen(cmd.c_str(), "r");
-        if (!p) {
-            return out;
-        }
-        char buf[4096];
-        size_t n;
-        while ((n = fread(buf, 1, sizeof(buf), p)) > 0) {
-            out.append(buf, n);
-        }
-        pclose(p);
-        return out;
+        return test_helpers::output_of(cmd);
     }
 
     bool have(const char* tool) {
-        return std::system((std::string("command -v ") + tool + " > /dev/null 2>&1").c_str()) == 0;
+        return test_helpers::have_tool(tool);
+    }
+
+    // Options open to every client: the tests of the methods are not of who
+    // is served (DESIGN 1465); a test of access sets authorize
+    dav::server_options anyone() {
+        dav::server_options o;
+        o.allow_anonymous = true;
+        return o;
     }
 
     // A temporary directory with a WebDAV server of it under /dav
@@ -55,8 +59,8 @@ namespace {
         net::listener listener;
         async::task<expected<void, io::error>> serving;
 
-        explicit Site(dav::server_options o = {}) {
-            auto base = std::filesystem::temp_directory_path() / ("sgcl-webdav-" + std::to_string(::getpid()) + "-" + std::to_string(std::rand()));
+        explicit Site(dav::server_options o = anyone()) {
+            auto base = sgcl_test::temp_root() / ("sgcl-webdav-" + std::to_string(::getpid()) + "-" + std::to_string(std::rand()));
             root = base / "root";
             outside = base / "outside";
             std::filesystem::create_directories(root);
@@ -181,6 +185,19 @@ TEST(WebDav, TheRootConfines) {
     (void)b;
 }
 
+// An empty tree is a mistake of the program, refused where it is made
+// (RULES 4, DESIGN 781): on 63320a20d the constructor took it and every
+// request met the empty fs afterwards
+TEST(WebDav, AnEmptyTreeThrowsInvalidArgument) {
+    try {
+        dav::server s(sgcl::io::fs{}, {.read_only = true});
+        ADD_FAILURE() << "an empty fs was taken";
+    } catch (const std::invalid_argument& e) {
+        EXPECT_STREQ(e.what(), "sgcl::net::webdav::server: an empty fs");
+    }
+    EXPECT_THROW((void)dav::server(sgcl::io::fs{}), std::invalid_argument);
+}
+
 TEST(WebDav, PropfindAndProppatchByHand) {
     Site s;
     auto [st0, body0] = request(s, "PROPFIND", "/dav/", "", {{"Depth", "infinity"}});
@@ -224,11 +241,11 @@ TEST(WebDav, NamesThatAreNotUtf8) {
     EXPECT_EQ(wd::dav_xml_escape("\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80\xEF\xBF\xBD"), "\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80\xEF\xBF\xBD");
     EXPECT_EQ(wd::dav_xml_escape("\xE2\x82"), "\xEF\xBF\xBD\xEF\xBF\xBD");   // cut short
     wd::DavState state;
-    state.fs = std::make_unique<wd::sd::MemoryFs>();
+    state.fs = wd::sd::Tree(io::memory_fs());
     wd::DavSettings cfg;
     cfg.prefix = "/dav";
     auto handle = [&](const std::string& method, const std::string& path, const std::string& depth = "") {
-        return wd::dav_handle(state, cfg, method, path, "", depth, "", "", "", "", "", "127.0.0.1");
+        return wd::dav_handle(state, cfg, wd::DavRequest{.method = method, .path = path, .depth = depth, .host = "127.0.0.1"});
     };
     EXPECT_EQ(handle("MKCOL", "/dav/%CA%9D%F5%F5.").status, 201);
     auto o = handle("PROPFIND", "/dav/", "1");
@@ -288,4 +305,107 @@ TEST(WebDav, PythonClient) {
               "move 201\n"
               "moved 200 changed\n"
               "delete 204\n");
+}
+
+// Space the tree refuses is 507 Insufficient Storage (RFC 4918 §11.5), never
+// 500 (fix-g1-small; old: EFBIG and EDQUOT fell to 500): a PUT past a
+// memory_fs's max_bytes (ENOSPC) is 507, a COPY with no room 507; a PUT whose
+// content is past one file's limit (max_file, EFBIG) is 413 (RFC 9110
+// §15.5.14: it never fits; 507 is temporary), as is a body past the server's
+// own max_body, by its Content-Length before a byte is read and as a chunked
+// body comes; nothing of a refused PUT is left, not its hidden part. The
+// module's client reads 507 as ENOSPC and 413 as EFBIG
+TEST(WebDav, SpaceRefusedIs507ABodyPastTheLimit413) {
+    namespace wd = sgcl::net::webdav::detail;
+    EXPECT_EQ(wd::dav_status_of(ENOSPC), 507);
+    EXPECT_EQ(wd::dav_status_of(EFBIG), 507);
+#if defined(EDQUOT)
+    EXPECT_EQ(wd::dav_status_of(EDQUOT), 507);
+#endif
+    EXPECT_EQ(wd::dav_status_of(EIO), 500);   // what is not space stays 500
+    constexpr size_t MaxFile = 1024;
+    constexpr size_t MaxBody = 8192;
+    dav::server d(io::memory_fs({.max_bytes = 2 * MaxFile, .max_file = MaxFile}), {.prefix = "/dav", .max_body = MaxBody, .allow_anonymous = true});
+    http::server srv;
+    srv.route("/dav/", [d](http::request r, http::response_writer w) { return d.async_serve(r, w); });
+    srv.route("/dav", [d](http::request r, http::response_writer w) { return d.async_serve(r, w); });
+    net::listener listener = net::tcp::listen("127.0.0.1:0").value();
+    async::task<expected<void, io::error>> serving = async::spawn(srv.async_serve(listener));
+    const std::string base = "http://127.0.0.1:" + std::to_string(listener.local_endpoint().port());
+    auto put = [&](const std::string& name, size_t size, bool chunked) {
+        http::request r{sgcl::string("PUT"), sgcl::string(base + "/dav/" + name)};
+        const sgcl::string body(std::string(size, 'p'));
+        if (chunked) {
+            r.set_body(io::reader(make_tracked<io::buffer>(body)));   // no length: sent chunked
+        } else {
+            r.set_body(body);
+        }
+        auto res = http::client().send(r);
+        return res ? res->status() : 0;
+    };
+    {
+        EXPECT_EQ(put("a.bin", MaxFile, false), 201);       // max_file exactly
+        EXPECT_EQ(put("big.bin", MaxFile + 1, false), 413);  // past max_file: EFBIG (old: 500, then 507)
+        EXPECT_EQ(put("big.bin", MaxFile + 1, true), 413);
+        EXPECT_EQ(put("b.bin", MaxFile, false), 201);        // max_bytes reached
+        EXPECT_EQ(put("c.bin", 1, false), 507);              // past max_bytes: ENOSPC
+        http::request copy{sgcl::string("COPY"), sgcl::string(base + "/dav/a.bin")};
+        copy.set_header(sgcl::string("Destination"), sgcl::string(base + "/dav/a2.bin"));
+        auto copied = http::client().send(copy);
+        ASSERT_TRUE(copied);
+        EXPECT_EQ(copied->status(), 507);                    // a COPY with no room stays 507
+        EXPECT_EQ(put("over.bin", MaxBody + 1, false), 413); // past max_body by its length
+        EXPECT_EQ(put("over.bin", MaxBody + 1, true), 413);  // and as it comes
+        dav::client c(sgcl::string(base + "/dav/"));
+        auto e = c.write("/d.bin", sgcl::string(std::string(MaxFile + 1, 'd')));
+        ASSERT_FALSE(e);
+        EXPECT_EQ(e.error().code(), std::errc::file_too_large);   // 413 (old: ENOSPC from 507)
+        auto full = c.write("/e.bin", sgcl::string("e"));
+        ASSERT_FALSE(full);
+        EXPECT_EQ(full.error().code(), std::errc::no_space_on_device);   // 507: no room left
+        auto list = c.list("/").value();   // nothing of the refused PUTs, no hidden part
+        std::vector<std::string> names;
+        for (auto& f : list) {
+            names.push_back(str(f.path));
+        }
+        std::sort(names.begin(), names.end());
+        EXPECT_EQ(names, (std::vector<std::string>{"/a.bin", "/b.bin"}));
+        EXPECT_EQ(c.read("/big.bin").error().code(), std::errc::no_such_file_or_directory);
+    }
+    srv.close();
+    (void)serving.wait();
+}
+
+// client_options::password is a crypto::secret_text (DESIGN 770): a literal
+// as before, a string by name, the URL's percent-decoded into one; the
+// server sees the Basic credential made of it (a colon and non-ASCII bytes
+// in the password) and refuses a wrong, an empty and a moved-from one. The
+// client keeps the credential, "Basic " + base64, as a secret_text of its
+// state for as long as it lives
+TEST(WebDav, SecretTextPasswordForms) {
+    dav::server_options o;
+    o.authorize = [](const http::request& r) { return str(r.header("Authorization")) == "Basic Y2Fyb2w6cDrDpCRz"; };   // carol:p:ä$s
+    Site s(o);
+    const sgcl::string typed("p:\xC3\xA4$s");
+    dav::client typed_in(s.url(), {.user = "carol", .password = sgcl::crypto::secret_text(typed)});
+    EXPECT_EQ(typed_in.list()->size(), 1u);
+    dav::client_options co{.user = "carol", .password = "p:\xC3\xA4$s"};
+    dav::client_options copy = co;   // the options copy their secret with themselves
+    EXPECT_TRUE(copy.password == co.password);
+    EXPECT_EQ(dav::client(s.url(), copy).list()->size(), 1u);
+    dav::client in_url(sgcl::string("http://carol:p%3A%C3%A4%24s@127.0.0.1:" + std::to_string(s.listener.local_endpoint().port()) + "/dav/"));
+    EXPECT_EQ(str(in_url.read("/hello.txt").value()), "hello, world");
+    dav::client wrong(s.url(), {.user = "carol", .password = "p:\xC3\xA4$"});
+    EXPECT_EQ(wrong.list().error().code(), std::errc::permission_denied);
+    dav::client empty(s.url(), {.user = "carol", .password = sgcl::crypto::secret_text()});
+    EXPECT_EQ(empty.list().error().code(), std::errc::permission_denied);
+    sgcl::crypto::secret_text once(typed);
+    dav::client_options mo;
+    mo.user = "carol";
+    mo.password = std::move(once);
+    EXPECT_EQ(dav::client(s.url(), mo).list()->size(), 1u);
+    mo.password = std::move(once);   // moved-from: an empty secret
+    EXPECT_TRUE(mo.password.empty());
+    EXPECT_EQ(dav::client(s.url(), mo).list().error().code(), std::errc::permission_denied);
+    static_assert(std::is_same_v<decltype(dav::client_options::password), sgcl::crypto::secret_text>);
 }

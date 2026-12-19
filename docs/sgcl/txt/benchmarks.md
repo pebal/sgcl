@@ -417,10 +417,10 @@ Reading a source costs up to five times what writing from it does, which is the 
 field's 48.7 ns, about 26 is the [string](../core/string/README.md) handed back and most of the rest is hashing the name in
 the mapping; `render_to` into a buffer one lends allocates nothing at all.
 
-A render allocates for its own bookkeeping **not at all** while the blocks are shallower than four, which is nearly
-every template: the parser counts how deep they go and the walk keeps its frames, its dots and its owned values on
-the stack. Past that the three move to vectors, in a call of their own, so that the page with no block in it does not
-carry them. A walk over a list points straight at the elements and copies none of them.
+A render allocates for its own bookkeeping **not at all** while the blocks nest no deeper than four and the template
+defines no templates, which is nearly every template: the parser counts how deep they go and the walk keeps its
+frames, its dots and its owned values on the stack. Past that, and in a template that defines templates, the three
+are vectors, in a call of their own, so that the page with no block in it does not carry them. A walk over a list points straight at the elements and copies none of them.
 
 ### A page longer than the kilobyte on the stack
 

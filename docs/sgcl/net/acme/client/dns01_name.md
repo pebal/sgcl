@@ -3,7 +3,7 @@
 # sgcl::net::acme::client::dns01_name
 
 ```cpp
-static string dns01_name(const string& domain);
+static string dns01_name(string_view domain);
 ```
 
 The name of dns-01's TXT record for a domain (RFC 8555 §8.4): `_acme-challenge.` and the domain, a wildcard's without
@@ -25,13 +25,13 @@ Linear in the length of the domain.
 
 ## Exceptions
 
-None but running out of memory.
+None.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/acme.h"
+#include <sgcl/io.h>
+#include <sgcl/net/acme.h>
 
 using namespace sgcl;
 

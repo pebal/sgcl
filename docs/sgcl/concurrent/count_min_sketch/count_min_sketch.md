@@ -27,14 +27,15 @@ count_min_sketch(count_min_sketch&&) noexcept = default;                   // (3
 
 ## Exceptions
 
-- (1) `invalid_argument` for ε or δ outside (0, 1), or NaN.
+- (1) `invalid_argument` for ε or δ outside (0, 1), or NaN, and for a shape past what [with_size](with_size.md)
+  takes: δ under e⁻⁶⁴ (more than 64 rows) or ε so small that *w*·*d* passes 2⁴⁰ counters.
 - (2–3) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

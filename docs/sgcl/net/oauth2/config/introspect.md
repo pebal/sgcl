@@ -3,8 +3,8 @@
 # sgcl::net::oauth2::config::introspect, async_introspect
 
 ```cpp
-expected<introspection, error> introspect(const string& tok) const;                         // (1)
-async::task<expected<introspection, error>> async_introspect(string tok) const noexcept;    // (2)
+expected<introspection, error> introspect(string_view tok) const;                                        // (1)
+async::task<expected<introspection, error>> async_introspect(crypto::secret_text tok) const noexcept;    // (2)
 ```
 
 What the server says of a token (RFC 7662): posted to the `introspection` endpoint, which a resource server asks about
@@ -18,7 +18,7 @@ the tokens it receives. A token the server does not know is `active` false, not 
 
 | Parameter | Description |
 |---|---|
-| `tok` | the token |
+| `tok` | the token, sent in the form's `token` field. (1) reads it where it lies — a literal, `t.access_token.as_string_view()` — and copies it into a [crypto::secret_text](../../../crypto/secret_text/README.md) for the request; (2) takes the secret by value: a literal converts, a token's own passes by `clone()` or a move |
 
 ## Return value
 
@@ -35,11 +35,11 @@ None: every failure is in the returned error.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net/oauth2.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net/oauth2.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -48,13 +48,13 @@ int main() {
     as.route("POST /introspect", [](net::http::request req, net::http::response_writer w) {
         w.write(R"({"active":true,"client_id":"reports","sub":"ann","exp":2000000000})");
     });
-    net::listener listener = net::tcp::listen("127.0.0.1:0");
-    auto serving = async::spawn(as.async_serve(listener));
-    string base = "http://127.0.0.1:" + to_string(listener.local_endpoint().port());
+    net::listener l = net::tcp::listen("127.0.0.1:0");
+    auto serving = async::spawn(as.async_serve(l));
+    string base = "http://127.0.0.1:" + to_string(l.local_endpoint().port());
     net::oauth2::config cfg;
     cfg.endpoints.introspection = base + "/introspect";
     auto info = cfg.introspect("at-1");
-    println("{} {} {}", info->active, info->client_id, info->expiry->unix());
+    println("{} {} {}", info->active, info->client_id, info->expiry->unix_seconds());
     as.close();
 }
 ```

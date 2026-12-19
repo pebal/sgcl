@@ -3,7 +3,7 @@
 # sgcl::encoding::json::token::kind
 
 ```cpp
-#include "sgcl/encoding/json.h"   // or "sgcl/encoding.h"
+#include <sgcl/encoding/json.h>   // or <sgcl/encoding.h>
 
 namespace sgcl::encoding {
     class json {
@@ -37,8 +37,8 @@ key from a string value without counting anything itself. The commas and the col
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

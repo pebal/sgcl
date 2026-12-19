@@ -9,7 +9,8 @@
 // file opened for appending) and buffered (per worker batches, a warn now
 // and then, flush at the end). Every line comes out whole and exactly
 // once. Run under TSan as well (DESIGN 283).
-#include "common.h"
+#include <tests/slog/common.h>
+#include <tests/common/temp_dir.h>
 
 #include <atomic>
 #include <set>
@@ -28,7 +29,7 @@ namespace {
         std::string _dir;
 
         void SetUp() override {
-            auto d = io::make_temp_dir({}, "sgcl-slog-*");
+            auto d = io::make_temp_dir(sgcl_test::temp_root_str(), "sgcl-slog-*");
             ASSERT_TRUE(d) << d.error().message();
             _dir = std::string(d->data(), d->size());
         }

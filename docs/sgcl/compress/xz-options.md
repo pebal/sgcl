@@ -3,7 +3,7 @@
 # sgcl::compress::xz::options
 
 ```cpp
-#include "sgcl/compress/xz.h"   // or "sgcl/compress.h"
+#include <sgcl/compress/xz.h>   // or <sgcl/compress.h>
 
 namespace sgcl::compress {
     class xz {
@@ -49,9 +49,9 @@ from the headers.
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

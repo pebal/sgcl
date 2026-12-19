@@ -14,7 +14,8 @@
 // given and a signature that verifies under its own key.
 // Built with libFuzzer (tests/fuzz/run.sh tests/crypto/fuzz/x509_request_fuzz.cpp)
 // or replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/crypto/x509.h"
+#include <tests/expected_access.h>
+#include <sgcl/crypto/x509.h>
 
 #include <cstdint>
 #include <stdexcept>
@@ -49,7 +50,7 @@ namespace {
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     // read
-    auto r = x509::certificate_request::parse(slice<const byte>(reinterpret_cast<const byte*>(data), size));
+    auto r = x509::certificate_request::parse(span<const byte>(reinterpret_cast<const byte*>(data), size));
     if (r) {
         check(r->raw().size() == size);
         auto again = x509::certificate_request::parse(r->raw());
@@ -90,10 +91,10 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         optional<x509::certificate_request> made;
         if (data[0] % 2) {
             auto k = crypto::ed25519::private_key::generate();
-            made = x509::create_certificate_request(t, k);
+            made = value_of(x509::create_certificate_request(t, k));
         } else {
             auto k = crypto::p256::private_key::generate();
-            made = x509::create_certificate_request(t, k);
+            made = value_of(x509::create_certificate_request(t, k));
         }
         check(made->check_signature().has_value());
         check(made->dns_names().size() == t.dns_names.size() && made->email_addresses().size() == t.email_addresses.size());

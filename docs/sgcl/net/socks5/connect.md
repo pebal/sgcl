@@ -25,8 +25,12 @@ target. What comes back is the connection to the proxy, which carries the target
   [task::wait](../../async/task/wait.md) is; a task awaits (3–4).
 - (3–4) The same for a task, which holds no worker while it waits.
 
-The target and the credentials are checked before the proxy is dialed. The connection's deadlines are the
-handshake's while it runs and none once it succeeds; a handshake that fails closes the connection.
+The target and the credentials are checked before the proxy is dialed. The handshake holds the password of `o` in a
+copy of its own, a [crypto::secret_text](../../crypto/secret_text/README.md), zeroed when the handshake ends; the
+request of RFC 1929 that carries it is built in a [crypto::secret_bytes](../../crypto/secret_bytes/README.md) of the
+handshake, written from there, the handshake waiting for the write to end, and zeroed once written: the client makes
+no managed copy of it. The connection's deadlines are the handshake's while it runs and none once it succeeds; a
+handshake that fails closes the connection.
 
 ## Parameters
 
@@ -68,16 +72,16 @@ proxy's connection to the target.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
 async::task<> echo(net::listener l) {
     net::connection c = co_await l.async_accept();
     co_await c.async_copy_to(c);
-    co_await c.async_close();
+    if (auto done = co_await c.async_close(); !done) println("{}", done.error().message());
 }
 
 int main() {
@@ -87,12 +91,12 @@ int main() {
     c.write("ping");
     c.close_write();
     println("{}", c.read_all_text().value());
-    c.close();
+    if (auto done = c.close(); !done) println("{}", done.error().message());
     server.wait();
 
     auto bad = net::socks5::connect("127.0.0.1:1080", "no-port");
     println("{}", bad.error().code() == net::errc::invalid_address);
-    l.close();
+    if (auto done = l.close(); !done) println("{}", done.error().message());
     auto refused = net::socks5::connect("127.0.0.1:1080", l.local_endpoint().to_string());
     println("{}", refused.error().code() == std::errc::connection_refused);
 }
@@ -109,22 +113,22 @@ true
 A task awaits the connect:
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
 async::task<> greet(net::listener l) {
     net::connection c = co_await l.async_accept();
     co_await c.async_write("hello");
-    co_await c.async_close();
+    if (auto done = co_await c.async_close(); !done) println("{}", done.error().message());
 }
 
 async::task<string> fetch(string target) {
     net::connection c = co_await net::socks5::async_connect("127.0.0.1:1080", target);
     string text = (co_await c.async_read_all_text()).value();
-    co_await c.async_close();
+    if (auto done = co_await c.async_close(); !done) println("{}", done.error().message());
     co_return text;
 }
 
@@ -133,7 +137,7 @@ int main() {
     auto server = async::spawn(greet(l));
     println("{}", async::run(fetch(l.local_endpoint().to_string())));
     server.wait();
-    l.close();
+    if (auto done = l.close(); !done) println("{}", done.error().message());
 }
 ```
 

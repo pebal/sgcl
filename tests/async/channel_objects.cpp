@@ -13,9 +13,9 @@
 // source, a timer, the reactor's waits): one object for a small channel.
 // A state off the managed heap (a semaphore's, a field of an object on a
 // stack) takes its lists' first nodes as before.
-#include "tests/types.h"
-#include "sgcl/async/async.h"
-#include "sgcl/core/vector.h"
+#include <tests/types.h>
+#include <sgcl/async/async.h>
+#include <sgcl/core/vector.h>
 
 #include <array>
 #include <vector>
@@ -23,10 +23,16 @@
 using namespace sgcl;
 
 namespace {
-    // live objects per handle of the kind make() makes, 1000 of them
+    // live objects per handle of the kind make() makes, 1000 of them; one
+    // made first, so that what the kind makes once for the process is not
+    // counted (pitfall 21: the closed channel watch, stop_source and
+    // wait_group make on their first construction, channel.h:
+    // closed_signal; counted when this test was the first to make one,
+    // --gtest_random_seed=4: 1.002 a stop_source)
     template<class F>
     double objects_per(F make) {
         const size_t n = 1000;
+        (void)make();
         collector::force_collect(true);
         const size_t before = collector::get_live_object_count();
         sgcl::vector<decltype(make())> held;
@@ -61,18 +67,35 @@ TEST(ChannelObjects_Tests, TheHandlesOverAChannel) {
 }
 
 TEST(ChannelObjects_Tests, AStateOffTheHeapTakesItsOwnFirstNodes) {
-    // semaphores on a stack: their channels' lists take a node each, the
-    // rings lie in them
+    // channel states on a stack, as an object holds one by value (net's
+    // connection, broadcast): their lists take a node each, the rings lie
+    // in them
+    collector::force_collect(true);
+    const size_t before = collector::get_live_object_count();
+    async::detail::ChannelState<void> a(1), b(1), c(1), d(1);
+    const size_t after = collector::get_live_object_count();
+    EXPECT_EQ(after - before, 8u);
+    for (async::detail::ChannelState<void>* s : {&a, &b, &c, &d}) {
+        EXPECT_TRUE(s->try_send());
+        EXPECT_FALSE(s->try_send());
+        EXPECT_TRUE(s->try_receive());
+        EXPECT_FALSE(s->try_receive());
+    }
+}
+
+TEST(ChannelObjects_Tests, ASemaphoreTakesNoObject) {
+    // the semaphore's permits are a word and its waiters a list of their
+    // own, made only when one waits: no channel under it
     collector::force_collect(true);
     const size_t before = collector::get_live_object_count();
     async::semaphore a(1), b(1), c(1), d(1);
-    const size_t after = collector::get_live_object_count();
-    EXPECT_EQ(after - before, 8u);
     for (async::semaphore* s : {&a, &b, &c, &d}) {
         EXPECT_TRUE(s->try_acquire());
         EXPECT_FALSE(s->try_acquire());
         s->release();
     }
+    const size_t after = collector::get_live_object_count();
+    EXPECT_EQ(after - before, 0u);
 }
 
 TEST(ChannelObjects_Tests, AnInlineRingStillWorks) {

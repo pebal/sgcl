@@ -3,7 +3,7 @@
 # sgcl::encoding::csv::reader::header
 
 ```cpp
-slice<const string> header() const noexcept;
+slice<const string> header() const;
 ```
 
 The names of the columns, the fields of the record [read_header](read_header.md) read, or that
@@ -15,7 +15,8 @@ None.
 
 ## Return value
 
-The names, as a [slice](../../core/slice/README.md) that keeps them alive; empty when no header was read.
+The names, a [slice](../../core/slice/README.md) of the buffer they lie in, nothing copied: they live as long as any slice
+of them, after the reader is gone; empty when no header was read.
 
 ## Complexity
 
@@ -23,13 +24,18 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
+
+## Notes
+
+Each [read_header](read_header.md) puts the names it reads in a buffer of their own: a slice taken before it keeps
+the names of the header before.
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

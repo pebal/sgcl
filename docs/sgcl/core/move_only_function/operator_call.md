@@ -37,8 +37,8 @@ What the callable throws; none for a `noexcept` signature, whose callables canno
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <type_traits>
 
 using namespace sgcl;

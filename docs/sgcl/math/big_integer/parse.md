@@ -3,7 +3,7 @@
 # sgcl::math::big_integer::parse
 
 ```cpp
-static expected<big_integer, parse_error> parse(const string& text, int base = 10);
+static expected<big_integer, parse_error> parse(string_view text, int base = 10);
 ```
 
 Reads the number `text` writes in `base`: an optional `+` or `-`, then the digits of the base, letters in either
@@ -53,8 +53,8 @@ not a number with `nil, false`. Here the base is the caller's, 2 to 36, a prefix
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 using namespace sgcl;
 

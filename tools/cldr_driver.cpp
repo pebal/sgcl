@@ -10,10 +10,10 @@
 //
 //	clang++ -std=c++20 -O1 -I. tools/cldr_driver.cpp -o /tmp/cldr_driver
 //	clang++ -std=c++20 -O1 -I. -DSGCL_CLDR_NAMES tools/cldr_driver.cpp -o /tmp/cldr_names_driver
-#include "tests/time/cldr_answer.h"
-#include "tests/txt/cldr_answer.h"
+#include <tests/time/cldr_answer.h>
+#include <tests/txt/cldr_answer.h>
 #ifdef SGCL_CLDR_NAMES
-#include "tests/txt/cldr_names_set.h"   // the display names of the tests: a driver of its own (-DSGCL_CLDR_NAMES)
+#include <tests/txt/cldr_names_set.h>   // the display names of the tests: a driver of its own (-DSGCL_CLDR_NAMES)
 #endif
 
 #include <cstdio>

@@ -5,18 +5,21 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../../core/aliases.h"
-#include "../../core/string.h"
-#include "../../io/error.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API, SGCL_TYPE_VISIBLE
+
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/string.h>
+#include <sgcl/io/error.h>
 
 #include <string>
 #include <system_error>
+#include <type_traits>
 
-namespace sgcl::net::nats {
+namespace sgcl::inline v1::net::nats {
     // The failures of NATS that neither errno nor io names: the server's
     // -ERR (its text the error's path), a request nobody answers, the
     // limits of the protocol, a line that breaks it
-    enum class errc {
+    enum class SGCL_TYPE_VISIBLE errc {
         server_error = 1,          // -ERR of another kind
         authorization_violation,   // -ERR 'Authorization Violation', 'Authentication Timeout', 'User Authentication Expired'
         permissions_violation,     // -ERR 'Permissions Violation for Publish/Subscription to ...'
@@ -35,27 +38,12 @@ namespace sgcl::net::nats {
                 return "nats";
             }
 
-            std::string message(int c) const noexcept override {
-                switch (static_cast<errc>(c)) {
-                    case errc::server_error: return "NATS server error";
-                    case errc::authorization_violation: return "authorization violation";
-                    case errc::permissions_violation: return "permissions violation";
-                    case errc::no_responders: return "no responders";
-                    case errc::max_payload: return "maximum payload exceeded";
-                    case errc::slow_consumer: return "slow consumer";
-                    case errc::invalid_subject: return "invalid subject";
-                    case errc::malformed: return "malformed NATS protocol line";
-                }
-                return "unknown nats error";
-            }
+            SGCL_API std::string message(int c) const noexcept override;
         };
     }
 
     // The category of errc, named "nats"
-    inline const std::error_category& category() noexcept {
-        static const detail::NatsCategory instance;
-        return instance;
-    }
+    SGCL_API const std::error_category& category() noexcept;
 
     inline error_code make_error_code(errc e) noexcept {
         return error_code(static_cast<int>(e), category());
@@ -65,7 +53,7 @@ namespace sgcl::net::nats {
 template<>
 struct std::is_error_code_enum<sgcl::net::nats::errc> : std::true_type {};
 
-namespace sgcl::net::nats::detail {
+namespace sgcl::inline v1::net::nats::detail {
     inline io::error nats_error(errc e, const string& op, const string& what = {}) noexcept {
         return io::error(make_error_code(e), op, what);
     }

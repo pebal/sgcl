@@ -6,8 +6,8 @@
 explicit operator bool() const noexcept;
 ```
 
-Checks whether the handle holds a reader. It holds none when default-constructed, and every operation on it is then a
-contract violation; a reader made over a stream is held from its constructor on.
+Checks whether the handle holds a reader. It holds none when default-constructed, and every operation on it but
+`operator bool` and `==` then throws `std::logic_error`; a reader made over a stream is held from its constructor on.
 
 ## Parameters
 
@@ -28,7 +28,7 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -1,0 +1,74 @@
+# The facts proof_sizes.py may use for sgcl/core/inplace_vector.h (DESIGN 1298 part 4). Every fact names, after
+# `->`, the step of tests/containers/proof/inplace_vector.proof that carries it (tools/proof_check.py checks that
+# each label stands there); a site the tool leaves untranslated is carried by an `argued` line the same way. A fact
+# about a function of the header (its size effect, postcondition, result, a loop's invariant) is also checked by the
+# tool on that function's own body; a precondition is checked at every call of the function in the header.
+# Variables: s the size at entry (s1, s2... after a call that changes it), N the capacity, sz sizeof(T), {0} {1}...
+# a call's arguments, {r} its result, {size} and {s0} in an invariant the size in the loop and at its entry, a
+# parameter by its name.
+header sgcl/core/inplace_vector.h
+filter inplace_vector inplace_remove_value erase
+
+noreturn throw_inplace_full throw_inplace_at -> P-noreturn
+mutating ^(_append_all|_assign_iter|clear|assign|assign_range|resize|insert|insert_range|erase|push_back|pop_back|emplace|try_emplace_back|try_push_back|try_append_range|unchecked_push_back|append_range|swap)$ -> P-calls
+
+# what a call leaves: the size, its result, what it checked
+size-effect _init (= {s1} (_ bv0 64)) -> P-init
+size-effect _set_size (= {s1} {0}) -> L-size
+size-effect emplace_back (and (bvult {s} N) (= {s1} (bvadd {s} (_ bv1 64)))) -> L-append-one
+size-effect unchecked_emplace_back (and (bvult {s} N) (= {s1} (bvadd {s} (_ bv1 64)))) -> L-append-one
+size-effect _grow_with (= {s1} (bvadd {s} {0})) -> L-grow
+size-effect _grow_or_undo (= {s1} (bvadd {s} {0})) -> L-grow
+size-effect _shrink_to (ite (bvult {0} {s}) (= {s1} {0}) (= {s1} {s})) -> L-shrink
+size-effect _append_or_undo (bvuge {s1} {s}) -> L-append
+post _check_room (bvule {0} N) -> L-check
+post _check_more (bvule {0} (bvsub N {s})) -> L-check
+result _index (bvule {r} {s}) -> P-iterator
+result inplace_remove_value (bvule {r} {1}) -> L-remove
+# a call that changes no other object's size: inplace_remove_value reads and writes the elements through the
+# pointers it is given, and T's operations it calls reach the vector only through them (P-element's words: "a member
+# calls" covers a function of the class, member or not, such as erase(c, value)) (DESIGN 1337, fix round 6:
+# without it, erase(c, value) reads c.size() anew after the call, and `c.size() - kept` no longer holds)
+keeps inplace_remove_value -> P-element
+
+# loop invariants, checked at the loop's entry and after each step
+invariant _grow_with (and (= {size} (bvadd {s0} i)) (bvule i n)) -> L-grow
+invariant _append_or_undo (bvuge {size} {s0}) -> L-append
+invariant _shrink_to (and (= {size} i) (bvule i {s0}) (or (bvuge i n) (= i {s0}))) -> L-shrink
+
+# preconditions: a public member's from its page, its caller's to meet (its leading asserts are read by the tool and
+# need no line); a helper's. Each is assumed at the function's entry and is an obligation at every call of it
+# through this object in the header; a call through another object is carried by an argued line below
+pre inplace_vector<T,N> (= s (_ bv0 64)) -> P-init
+pre erase#1 (bvult pos s) -> P-iterator
+pre unchecked_push_back (bvult s N) -> P-room
+pre _set_size (bvule n N) -> L-size
+pre _rotate_in (bvule at s) -> L-rotate
+pre _rotate_in (bvule from s) -> L-rotate
+pre _grow_with (bvule n (bvsub N s)) -> L-grow
+pre _grow_or_undo (bvule n (bvsub N s)) -> L-grow
+
+# regions a pointer addresses where it is not the slots
+# the slots' arrays, members of a base the template leaves dependent (their type unseen at the index): `T _items[N]`
+# of the plain kind and the N slots' bytes `_raw` of the bytes kind, N elements of T (DESIGN 1337, fix round 7: an
+# index or a region was taken to lie within N whatever it addressed)
+bound _items N -> P-compiler
+bound _raw N -> P-compiler
+bound inplace_remove_value.p n -> L-remove
+bound _zero_slot.p (_ bv1 64) -> L-slot
+
+region fill_bytes 0 2 bytes
+region fill_n 0 1 elements
+
+# sites the tool does not translate, each carried by a step of the proof: a difference of iterators, a call through
+# another vector with a precondition, a variable the body writes after its declaration
+argued _index: pos - begin() -> P-iterator
+argued _append_all: last - first -> L-distance
+argued _append_or_undo: last - first -> L-distance
+argued _assign_iter: last - first -> L-distance
+argued erase: c.end() - it -> L-remove-std
+argued erase_if: c.end() - it -> L-remove-std
+argued inplace_remove_value: p + w -> L-remove
+argued inplace_remove_value: p[w] -> L-remove
+argued inplace_remove_value: return -> L-remove
+argued swap: small.unchecked_emplace_back(std::move(large.data()[i])) -> P-swap

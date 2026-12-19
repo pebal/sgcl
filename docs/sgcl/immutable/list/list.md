@@ -3,13 +3,13 @@
 # sgcl::immutable::list\<T\>::list
 
 ```cpp
-list() noexcept;                                                                           // (1)
-template<std::input_iterator InputIt> list(InputIt first, InputIt last)                    // (2)
+list() noexcept;                                                                             // (1)
+template<std::input_iterator InputIt> list(InputIt first, InputIt last)                      // (2)
     noexcept(/* see below */);
-list(std::initializer_list<T> ilist) noexcept(std::is_nothrow_copy_constructible_v<T>);    // (3)
-template<std::ranges::input_range R> explicit list(R&& r) noexcept(/* see below */);       // (4)
-list(const list& other) noexcept;                                                          // (5)
-list(list&& other) noexcept;                                                               // (6)
+list(std::initializer_list<T> ilist) noexcept(std::is_nothrow_copy_constructible_v<T>);      // (3)
+template<std::ranges::input_range R> list(from_range_t, R&& r) noexcept(/* see below */);    // (4)
+list(const list& other) noexcept;                                                            // (5)
+list(list&& other) noexcept;                                                                 // (6)
 ```
 
 Constructs a list from one of the sources below.
@@ -20,8 +20,11 @@ Constructs a list from one of the sources below.
    first collected into a [vector](../../core/vector/README.md), then taken from its back.
 3. The elements of `ilist`, in its order.
 4. The elements of the range `r`, each made from what the range gives: the pieces of a string, a view, another
-   container. Takes part only when `T` is constructible from the elements of `r` and `r` is not a list of the
-   same type, which is the copy (5).
+   container. Its one spelling is C++23's, `immutable::list(from_range, r)`: a range given without the tag does not
+   compile. Takes part when the elements of `r` convert to `T` implicitly; a list of the same type is a range like
+   another here, its elements copied. The end of `r` may be a sentinel of another type than its iterator (a
+   [generator](../../core/generator/README.md), `views::take` of an unbounded range): a sized or forward range is
+   counted first and taken at once, any other appended element by element.
 5. The version `other` holds: a copy of its two words, every cell shared.
 6. The same as (5): `other` keeps its version too.
 
@@ -56,9 +59,9 @@ elements; the exception propagates and no list is made.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/immutable.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/immutable.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -67,11 +70,11 @@ int main() {
     immutable::list<int> digits = {1, 2, 3};
 
     vector<double> halves = {0.5, 1.5};
-    immutable::list from_range(halves.begin(), halves.end());  // deduced: list<double>
+    immutable::list from_halves(halves.begin(), halves.end());  // deduced: list<double>
 
-    immutable::list<string> pieces(string("a,b,c").split(','));
+    immutable::list<string> pieces(from_range, string("a,b,c").split(','));
     immutable::list copy = digits;  // two words: the cells are shared
-    println("{} {} {} {} {}", empty, digits, from_range, pieces, copy);
+    println("{} {} {} {} {}", empty, digits, from_halves, pieces, copy);
 }
 ```
 

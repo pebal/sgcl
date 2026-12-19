@@ -3,7 +3,7 @@
 # sgcl::io::multi_writer::write, async_write
 
 ```cpp
-expected<size_t, error> write(const slice<const byte>& data);                         // (1)
+expected<size_t, error> write(span<const byte> data);                                 // (1)
 async::task<expected<size_t, error>> async_write(slice<const byte> data) noexcept;    // (2)
 ```
 
@@ -21,7 +21,7 @@ byte through these.
 
 | Parameter | Description |
 |---|---|
-| `data` | the bytes to write |
+| `data` | the bytes to write: (1) the caller's memory, any contiguous bytes (an array on the stack, a `vector<byte>`, a `std::vector`, a slice), nothing of it kept once the call returns; (2) a slice, which the task holds, and its owner with it, until it ends |
 
 ## Return value
 
@@ -39,13 +39,13 @@ That of the writes, one per writer.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     io::buffer before, after;
-    io::writer full = [](slice<const byte>) -> expected<size_t, io::error> {
+    io::writer full = [](span<const byte>) -> expected<size_t, io::error> {
         error_code code = std::make_error_code(std::errc::no_space_on_device);
         return unexpected(io::error(code, "write", "disk"));
     };

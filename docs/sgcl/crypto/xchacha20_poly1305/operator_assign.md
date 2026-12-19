@@ -31,8 +31,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -42,7 +42,7 @@ int main() {
     crypto::xchacha20_poly1305 next(key);
     aead = std::move(next);  // the zero key is overwritten
     string text = "under the second key";
-    auto sealed = aead.seal_random(text);
+    auto sealed = aead.seal_random(text.as_span());
     println("{}", string(crypto::xchacha20_poly1305(key).open_random(sealed)));
     try {
         auto again = next.clone();

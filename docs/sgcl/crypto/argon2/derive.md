@@ -3,9 +3,9 @@
 # sgcl::crypto::argon2::derive
 
 ```cpp
-static secret_bytes derive(const slice<const byte>& password, const slice<const byte>& salt, size_t n = 32);    // (1)
-static secret_bytes derive(const slice<const byte>& password, const slice<const byte>& salt, size_t n,
-                           const options& o);                                                                   // (2)
+static secret_bytes derive(span<const byte> password, span<const byte> salt, size_t n = 32);    // (1)
+static secret_bytes derive(span<const byte> password, span<const byte> salt, size_t n,
+                           const options& o);                                                   // (2)
 ```
 
 `n` bytes derived from `password` and `salt` by Argon2 with the variant, the costs and the optional inputs of `o`:
@@ -17,7 +17,7 @@ least 8. For storing a password to check it later, [generate](generate.md) is th
 
 | Parameter | Description |
 |---|---|
-| `password` | the password, bytes or text, of any length |
+| `password` | the password, bytes (a text through `as_span()`), of any length |
 | `salt` | the salt, at least 8 bytes |
 | `n` | the bytes of key, at least 4; 32 by default |
 | `o` | the variant, the costs, the secret and the associated data ([options](../argon2-options.md); (1) the defaults) |
@@ -33,19 +33,21 @@ Linear in `o.memory` times `o.iterations`; the lanes side by side on the schedul
 ## Exceptions
 
 `std::invalid_argument` when the salt is shorter than 8 bytes, `n` is under 4, `o.iterations` is 0, `o.parallelism`
-is 0 or past 2^24 - 1, or `o.memory` is less than 8 KiB a lane.
+is 0 or past 2^24 - 1, `o.memory` is less than 8 KiB a lane, or the password, `o.secret` or `o.associated_data` is
+longer than 2^32 - 1 bytes (RFC 9106 §3.1).
 
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    crypto::secret_bytes key = crypto::argon2::derive("password", "somesalt");
+    crypto::secret_bytes key = crypto::argon2::derive(crypto::secret_text("password").as_span(),
+                                                      string("somesalt").as_span());
     println(encoding::hex::encode(key));
 }
 ```

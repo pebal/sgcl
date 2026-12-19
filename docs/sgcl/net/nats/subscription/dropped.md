@@ -3,7 +3,7 @@
 # sgcl::net::nats::subscription::dropped
 
 ```cpp
-uint64_t dropped() const noexcept;
+uint64_t dropped() const;
 ```
 
 The messages dropped because the subscription's queue was full: a consumer slower than its publishers.
@@ -22,13 +22,13 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/nats.h"
+#include <sgcl/io.h>
+#include <sgcl/net/nats.h>
 
 using namespace sgcl;
 

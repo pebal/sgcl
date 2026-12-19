@@ -3,10 +3,13 @@
 # sgcl::encoding::ascii85
 
 ```cpp
-#include "sgcl/encoding/ascii85.h"   // or "sgcl/encoding.h"
+#include <sgcl/encoding/ascii85.h>   // or <sgcl/encoding.h>
 
 namespace sgcl::encoding {
-    class ascii85;
+    class ascii85 {
+    public:
+        using families = sgcl::families<encoding::family::binary_text>;
+    };
 }
 ```
 
@@ -84,8 +87,8 @@ Linear in the size of the input.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -113,4 +116,5 @@ offset 4: a group past 32 bits
 - [ascii85::encoder](../ascii85-encoder/README.md), [ascii85::decoder](../ascii85-decoder/README.md): the streams
 - [base64](../base64/README.md): a third more text, the characters safe everywhere
 - [error](../error/README.md), [errc](../errc.md): why a text is not Ascii85, and where
+- [family::binary_text](../family/binary_text.md): the family it declares
 - [sgcl::encoding](../README.md)

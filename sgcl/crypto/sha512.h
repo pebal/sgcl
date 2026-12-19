@@ -5,11 +5,17 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "detail/bytes.h"
-#include "detail/sha512.h"
-#include "secure_zero.h"
-#include "../core/array.h"
-#include "../hash/mixin/hasher.h"
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/family.h>
+#include <sgcl/crypto/detail/bytes.h>
+#include <sgcl/crypto/detail/md.h>
+#include <sgcl/crypto/detail/sha512.h>
+#include <sgcl/crypto/secure_zero.h>
+#include <sgcl/core/array.h>
+#include <sgcl/hash/family.h>
+#include <sgcl/hash/mixin/hasher.h>
 
 #include <cstddef>
 #include <cstring>
@@ -25,12 +31,13 @@
 // about 210 bytes, a plain value that a copy branches, in the shape of the
 // hash module's hashers (hash::mixin::hasher). On arm64 the blocks go
 // through the SHA-512 instructions of ARMv8.2 (detail/sha512.h).
-namespace sgcl::crypto {
+namespace sgcl::inline v1::crypto {
     class sha512 : public hash::mixin::hasher<sha512> {
         friend class hash::mixin::hasher<sha512>;
         friend struct detail::HashAccess;
 
     public:
+        using families = sgcl::families<hash::family::hasher>;
         using hasher::update;
 
         static constexpr size_t digest_size = 64;
@@ -40,7 +47,7 @@ namespace sgcl::crypto {
             _state.init(detail::sha512_iv);
         }
 
-        SGCL_INLINE_HOT void update(const slice<const byte>& data) noexcept {
+        SGCL_INLINE_HOT void update(span<const byte> data) noexcept {
             _state.update(detail::bytes(data.data()), data.size());
         }
 
@@ -73,6 +80,7 @@ namespace sgcl::crypto {
         friend struct detail::HashAccess;
 
     public:
+        using families = sgcl::families<hash::family::hasher>;
         using hasher::update;
 
         static constexpr size_t digest_size = 48;
@@ -82,7 +90,7 @@ namespace sgcl::crypto {
             _state.init(detail::sha384_iv);
         }
 
-        SGCL_INLINE_HOT void update(const slice<const byte>& data) noexcept {
+        SGCL_INLINE_HOT void update(span<const byte> data) noexcept {
             _state.update(detail::bytes(data.data()), data.size());
         }
 
@@ -118,6 +126,7 @@ namespace sgcl::crypto {
         friend struct detail::HashAccess;
 
     public:
+        using families = sgcl::families<hash::family::hasher>;
         using hasher::update;
 
         static constexpr size_t digest_size = 32;
@@ -127,7 +136,7 @@ namespace sgcl::crypto {
             _state.init(detail::sha512_256_iv);
         }
 
-        SGCL_INLINE_HOT void update(const slice<const byte>& data) noexcept {
+        SGCL_INLINE_HOT void update(span<const byte> data) noexcept {
             _state.update(detail::bytes(data.data()), data.size());
         }
 
@@ -169,3 +178,16 @@ namespace sgcl::crypto {
         inline constexpr bool crypto_digest<sha512_256> = true;
     }
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::crypto::sha512) == 208);
+    static_assert(alignof(sgcl::crypto::sha512) == 8);
+    static_assert(sizeof(sgcl::crypto::sha384) == 208);
+    static_assert(alignof(sgcl::crypto::sha384) == 8);
+    static_assert(sizeof(sgcl::crypto::sha512_256) == 208);
+    static_assert(alignof(sgcl::crypto::sha512_256) == 8);
+}
+#endif
+// ABI layout end

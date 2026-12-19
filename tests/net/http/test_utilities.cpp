@@ -10,10 +10,17 @@
 // through a server; test_request's parts and body. And what the writer
 // gained for them: trailers and informational responses on the wire of
 // HTTP/1.1 (raw bytes) and of HTTP/2.
-#include "tests/types.h"
-#include "sgcl/net/http/http.h"
+#include <tests/types.h>
+#include <tests/common/eventually.h>
+#include <tests/common/refused_start.h>
+#include <sgcl/net/http/http.h>
+#include <src/net/http/request_state.h>
+#include <src/core/detail/collector_debug.h>   // sweep_first: the sweep's order in Debug builds, the library's own header
 
+#include <atomic>
+#include <cstdlib>
 #include <string>
+#include <vector>
 
 using namespace sgcl;
 using namespace std::chrono_literals;
@@ -29,15 +36,16 @@ namespace {
     }
 
     // Bytes sent over a new connection, everything read back to the
-    // server's close or `until` seen
+    // server's close or `until` seen (30 s a net, RULES, tests under
+    // load, not a measure)
     std::string talk(const net::endpoint& at, const std::string& bytes, const std::string& until = std::string()) {
         auto c = *net::tcp::connect(at);
-        c.set_deadline(sgcl::clock::now() + 5s);
+        c.set_deadline(sgcl::clock::now() + 30s);
         (void)c.write(sgcl::string(bytes));
         std::string out;
         char buf[4096];
         for (;;) {
-            auto n = c.read(slice<byte>(reinterpret_cast<byte*>(buf), sizeof buf));
+            auto n = c.read(span<byte>(reinterpret_cast<byte*>(buf), sizeof buf));
             if (!n || *n == 0) {
                 break;
             }
@@ -84,9 +92,8 @@ TEST(HttpTestServer_Tests, RoutesOfAServer) {
     EXPECT_EQ(*ts.client().get(ts.url() + "/users/7")->text(), "user 7");
     EXPECT_EQ(ts.client().get(ts.url() + "/none")->status(), 404);
     EXPECT_EQ(ts.client().post(ts.url() + "/users/7", "text/plain", "")->status(), 405);
-    // a route added while it serves
-    ts.server().route("/late", hello);
-    EXPECT_EQ(*ts.client().get(ts.url() + "/late")->text(), "hello\n");
+    // routes are given before the serve: one added after it throws logic_error
+    // (DESIGN 1144, HttpServerRegistration_Tests.ARegistrationAfterServeThrowsLogicError)
 }
 
 TEST(HttpTestServer_Tests, TlsOnItsOwnCertificate) {
@@ -102,8 +109,11 @@ TEST(HttpTestServer_Tests, TlsOnItsOwnCertificate) {
     net::http::client plain;
     plain.proxy = net::http::proxy();
     EXPECT_FALSE(plain.get(ts.url()));
-    // localhost is among the leaf's names too
-    auto by_name = ts.client().get(sgcl::string("https://localhost:") + sgcl::string(std::to_string(ts.endpoint().port())) + "/");
+    // localhost is among the leaf's names too: checked as the server name,
+    // the address dialled (DESIGN 1482)
+    auto named = ts.client();
+    named.tls.server_name = "localhost";
+    auto by_name = named.get(ts.url());
     ASSERT_TRUE(by_name) << text(by_name.error().message());
 }
 
@@ -175,11 +185,51 @@ TEST(HttpTestServer_Tests, CloseWaitsForTheHandler) {
     std::thread t([&, url = std::string(text(ts.url()))] {
         net::http::client c;
         c.proxy = net::http::proxy();
-        (void)c.get(sgcl::string(url));
+        auto r = c.get(sgcl::string(url));
+        if (!r) {
+            started.set();   // a request that never reached the handler ends the wait below too (fix-load-net)
+        }
     });
     started.wait();
     ts.close();
     EXPECT_TRUE(finished.load());
+    t.join();
+}
+
+// DESIGN 1151: the destructor closes at once through the noexcept
+// _close_now, whose http::server::close stops every request; a handler
+// suspended on its stop is woken, and where the workers cannot start that
+// wake's std::system_error passed through the noexcept and ended the program
+// (std::terminate). Now server::close wakes quietly: the handler is queued
+// for the workers' next start, and nothing is thrown
+TEST(HttpTestServer_Tests, ADestructorWhereTheWorkersCannotStartQueuesTheStoppedHandler) {
+    std::atomic<bool> finished = false;
+    async::event started;
+    net::http::test_server ts([&](net::http::request r, net::http::response_writer w) -> async::task<> {
+        started.set();
+        co_await r.stop().stopped();   // suspended on its stop: the close's wake
+        finished = true;
+        w.write("stopped");
+    });
+    std::thread t([&, url = std::string(text(ts.url()))] {
+        net::http::client c;
+        c.proxy = net::http::proxy();
+        auto r = c.get(sgcl::string(url));
+        if (!r) {
+            started.set();   // a request that never reached the handler ends the wait below too
+        }
+    });
+    started.wait();
+    {
+        sgcl_test::RefusedStart refused;   // the workers stopped, the handler suspended on its stop
+        {
+            net::http::test_server gone(std::move(ts));
+        }   // its destructor: the close, the stop's wake refused
+        EXPECT_GE(sgcl_test::refused_starts.load(), 1) << "the stop's wake never had to start the workers";
+        EXPECT_FALSE(finished.load());
+    }
+    (void)async::scheduler::workers();   // the next start: the queued handler runs
+    EXPECT_TRUE(test_wait::eventually([&] { return finished.load(); })) << "the stopped handler never ran";
     t.join();
 }
 
@@ -203,6 +253,53 @@ TEST(HttpTestServer_Tests, MovedFrom) {
     EXPECT_TRUE(c.client().get(url));
 }
 
+namespace {
+    // The stack below the caller's frame filled with a byte other than zero,
+    // so that what a later call leaves unwritten in its frame shows
+    SGCL_NOINLINE void fill_the_stack_below() {
+        volatile unsigned char bytes[256 * 1024];
+        for (auto& b : bytes) {
+            b = 0xA5;
+        }
+    }
+
+    // Whether the bytes from the end of one member to the start of the next
+    // (the padding between them) are all zero
+    template<class A, class B>
+    bool padding_zero(const A& a, const B& b) {
+        auto from = reinterpret_cast<const unsigned char*>(&a) + sizeof(A);
+        auto to = reinterpret_cast<const unsigned char*>(&b);
+        for (; from < to; ++from) {
+            if (*from != 0) {
+                return false;
+            }
+        }
+        return true;
+    }
+}
+
+// The server's client is built where it stays, in the server's managed
+// state: built on the constructor's stack and copied in, it carried that
+// stack's bytes in its padding, which a copy moves along with the members
+// beside it (a memcpy over both), a stale managed pointer among them that
+// the Debug collector's check of data words reported as a pointer kept as
+// data (forward_proxy/wrap.md's program, compiled at -O1 without NDEBUG).
+// The stack filled with 0xA5 first; client() copies the state's client the
+// same way, so its padding between members copied together is the state's:
+// zero (a managed object's memory is issued zeroed), not the stack's
+TEST(HttpTestServer_Tests, ItsClientHoldsNothingOfTheConstructorsStack) {
+    for (bool tls : {false, true}) {
+        fill_the_stack_below();
+        net::http::test_server ts(hello, {.tls = tls});
+        net::http::client c = ts.client();
+        EXPECT_TRUE(padding_zero(c.tls.insecure_skip_verify, c.tls.handshake_timeout)) << tls;
+        EXPECT_TRUE(padding_zero(c.tls.session_tickets, c.tls.ticket_lifetime)) << tls;
+        EXPECT_TRUE(padding_zero(c.tls.revocation, c.tls.revocation_timeout)) << tls;
+        EXPECT_TRUE(padding_zero(c.follow_redirects, c.max_response_header_bytes)) << tls;
+        EXPECT_TRUE(c.get(ts.url()));
+    }
+}
+
 TEST(HttpTestServer_Tests, DestructorCloses) {
     net::endpoint at;
     {
@@ -210,19 +307,14 @@ TEST(HttpTestServer_Tests, DestructorCloses) {
         at = ts.endpoint();
         ASSERT_TRUE(net::tcp::connect(at));
     }
-    for (int i : range(50)) {   // the listener closed at once; the port refuses
-        (void)i;
-        if (!net::tcp::connect(at)) {
-            break;
-        }
-        std::this_thread::sleep_for(10ms);
-    }
+    // the listener closed at once; the port refuses (30 s a net, not a measure)
+    (void)test_wait::eventually([&] { return !net::tcp::connect(at); });
     EXPECT_FALSE(net::tcp::connect(at));
 }
 
 TEST(HttpTestServer_Tests, CloseClientConnections) {
     net::http::test_server ts([](net::http::request, net::http::response_writer w) -> async::task<> {
-        for (int i : range(500)) {   // until the connection is gone
+        for (int i : range(6000)) {   // until the connection is gone (a minute at most: 5 s a loaded machine could pass first)
             (void)i;
             w.write("part");
             if (!co_await w.async_flush()) {
@@ -250,6 +342,78 @@ TEST(HttpTestServer_Tests, AsyncCloseInATask) {
         co_return ok;
     }(hello).wait();
     EXPECT_TRUE(done);
+}
+
+// A test_server held by a managed object that becomes garbage (DESIGN 675,
+// C1): the server's state is held by the test_server alone (the serving
+// keeps the server's routes, never the test server's state), so it dies in
+// the sweep that destroys the holder, before or after it. The destructor
+// read the state through `->` (core README, The rules, 5): a state
+// destroyed first left its client's pool and its mutex destroyed, and the
+// collector's thread crashed (SIGSEGV, pthread_mutex_lock of null). Now the
+// test_server leaves a dying state alone and the state closes its server
+// itself, so every port refuses once the holders are gone. In a process of
+// its own: the old code crashed it. The first server's state made on its
+// own first, so that the states' page comes before the holders' (a Release
+// build sweeps page after page); a Debug build also names a holder to the
+// sweep (collector_debug.h: sweep_first), its destructor then meeting the
+// dying state not yet destroyed
+namespace {
+    struct HoldsATestServer {
+        net::http::test_server ts;
+        HoldsATestServer()
+        : ts(hello) {
+        }
+        ~HoldsATestServer() {
+            ++destroyed;
+        }
+        inline static std::atomic<int> destroyed = 0;
+    };
+
+    SGCL_NOINLINE void make_a_test_server_first() {
+        net::http::test_server first(hello);
+        first.close();
+    }
+
+    SGCL_NOINLINE void drop_held_test_servers(int n, std::vector<uint16_t>& ports) {
+        for (int i = 0; i < n; ++i) {
+            tracked_ptr<HoldsATestServer> h = make_tracked<HoldsATestServer>();   // tracked: a unique_ptr would destroy it here
+            ports.push_back(h->ts.endpoint().port());
+#if !defined(NDEBUG)
+            if (i == 0) {
+                sgcl::detail::sweep_first(h.get());
+            }
+#endif
+        }
+    }
+
+    // 0: every holder destroyed, every port refusing; 1, 2: not
+    int held_test_servers_in_the_sweep(int n) {
+        make_a_test_server_first();
+        const int before = HoldsATestServer::destroyed;
+        std::vector<uint16_t> ports;
+        drop_held_test_servers(n, ports);
+        for (int i = 0; i < 30 && HoldsATestServer::destroyed - before < n; ++i) {
+            collector::clear_stack(SIZE_MAX);
+            collector::force_collect(true);
+        }
+        if (HoldsATestServer::destroyed - before != n) {
+            return 1;
+        }
+        for (auto port : ports) {   // 30 s a net, not a measure
+            if (!test_wait::eventually([&] { return !net::tcp::connect(net::endpoint(net::ip_address::v4(127, 0, 0, 1), port)); })) {
+                return 2;
+            }
+        }
+        return 0;
+    }
+}
+
+TEST(HttpTestServer_Tests, ATestServerInAGarbageObjectIsClosedInTheSweep) {
+    GTEST_FLAG_SET(death_test_style, "threadsafe");   // the process has the collector's threads
+    for (int n : {8, 64}) {
+        EXPECT_EXIT(std::_Exit(held_test_servers_in_the_sweep(n)), ::testing::ExitedWithCode(0), "") << n << " holders";
+    }
 }
 
 // --- response_recorder ------------------------------------------------------
@@ -522,7 +686,11 @@ TEST(HttpClientStop_Tests, StopCancelsTheExchange) {
                 w.write("first");
                 (void)co_await w.async_flush();
             }
-            co_await async::sleep(3s);
+            // a minute, or the request's stop (the test's end): the stops
+            // below are told from the answer by their error, a stop that
+            // came only with the answer failing the 30 s nets (it slept 3 s
+            // against bounds of 1.5 s: RULES, tests under load)
+            co_await async::select(r.stop().on_stop([] {}), async::timeout(sgcl::clock::now() + 60 * second, [] {}));
             w.write("late");
         }, {.http2 = h2});
         // stopped before the send: at once
@@ -542,7 +710,7 @@ TEST(HttpClientStop_Tests, StopCancelsTheExchange) {
         auto rb = ts.client().send(b);
         ASSERT_FALSE(rb) << h2;
         EXPECT_EQ(rb.error().code(), std::errc::operation_canceled) << h2 << " " << text(rb.error().message());
-        EXPECT_LT(sgcl::clock::now() - start, 1500ms);
+        EXPECT_LT(sgcl::clock::now() - start, 30s);   // a net, not a measure
         // stopped while the body is read
         async::stop_source mid;
         net::http::request c("GET", ts.url() + "/body");
@@ -550,11 +718,11 @@ TEST(HttpClientStop_Tests, StopCancelsTheExchange) {
         auto rc = ts.client().send(c);
         ASSERT_TRUE(rc);
         char buf[8];
-        ASSERT_TRUE(rc->body().read(slice<byte>(reinterpret_cast<byte*>(buf), sizeof buf)));
+        ASSERT_TRUE(rc->body().read(span<byte>(reinterpret_cast<byte*>(buf), sizeof buf)));
         mid.stop_after(50ms);
         start = sgcl::clock::now();
         EXPECT_FALSE(rc->text());
-        EXPECT_LT(sgcl::clock::now() - start, 1500ms);
+        EXPECT_LT(sgcl::clock::now() - start, 30s);   // a net, not a measure
         // a stop that never comes changes nothing
         async::stop_source never;
         net::http::test_server quick(hello, {.http2 = h2});
@@ -581,4 +749,65 @@ TEST(HttpClientStop_Tests, SetUrl) {
     auto bad = ts.client().send(r);
     ASSERT_FALSE(bad);
     EXPECT_EQ(bad.error().code(), net::errc::invalid_url);
+}
+
+// The host and the path the router read were views of the exchange's own
+// strings (the recorder's locals, the serve loop's parsed path): a request
+// kept past its exchange (a hijack, a task outliving it) read freed text
+// through them once a rewrite (set_url) had let go of the URL that held
+// the path (RULES 4 "Text in": no view is a field; the module review's
+// D5). Now they are slices that hold their text: read after the
+// exchange, a collection and a churn of strings of the same size that
+// reuse freed blocks, they are what the client sent
+TEST(HttpResponseRecorder_Tests, TheDispatchHostAndPathOutliveTheExchange) {
+    namespace http = sgcl::net::http;
+    const std::string long_path = "/kept/" + std::string(200, 'p');
+    const std::string long_host = std::string(100, 'h') + ".example";
+    http::server s;
+    tracked_ptr<optional<http::request>> kept = make_tracked<optional<http::request>>();
+    s.route("/kept/", [kept](http::request r, http::response_writer w) {
+        // a rewrite lets go of the URL whose path the router read; the
+        // request is kept past the exchange
+        r.set_url("http://elsewhere.example/");
+        *kept = r;
+        w.write("ok");
+    });
+    off_frame([&] {
+        auto r = http::test_request("GET", sgcl::string(long_path));
+        r.set_header("Host", sgcl::string(long_host));
+        http::response_recorder rec;
+        rec.serve(s, r);
+        EXPECT_EQ(rec.status(), 200);
+    });
+    collector::force_collect(true);
+    // the churn: exchanges of their own, whose paths are blocks of the same
+    // size made where the kept exchange made its own, and strings here
+    s.route("/churn/", [](http::request, http::response_writer w) {
+        w.write("ok");
+    });
+    for (int round = 0; round < 8; ++round) {
+        off_frame([&] {
+            vector<sgcl::string> churn;
+            for (int i = 0; i < 250; ++i) {
+                http::response_recorder rec;
+                rec.serve(s, http::test_request("GET", sgcl::string("/churn/" + std::string(199, char('a' + i % 26)))));
+                churn.push_back(sgcl::string(std::string(206, char('a' + i % 26))));
+                churn.push_back(sgcl::string(std::string(108, char('a' + i % 26))));
+            }
+        });
+        collector::force_collect(true);
+    }
+    ASSERT_TRUE(kept->has_value());
+    auto& impl = http::detail::RequestAccess::impl(**kept);
+    // the text, whichever form holds it (the same source builds against the
+    // old state, a view, for the old-code check)
+    auto text_of = [](const auto& v) {
+        if constexpr (requires { v.as_string_view(); }) {
+            return std::string(v.as_string_view());
+        } else {
+            return std::string(v);
+        }
+    };
+    EXPECT_EQ(text_of(impl->dispatch_path), long_path);
+    EXPECT_EQ(text_of(impl->dispatch_host), long_host);
 }

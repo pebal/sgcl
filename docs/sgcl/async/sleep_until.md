@@ -3,7 +3,7 @@
 # sgcl::async::sleep_until
 
 ```cpp
-#include "sgcl/async/timer.h"   // or "sgcl/async.h"
+#include <sgcl/async/timer.h>   // or <sgcl/async.h>
 
 namespace sgcl::async {
     class [[nodiscard]] sleep_until {
@@ -23,6 +23,8 @@ namespace sgcl::async {
 Waits until the point `t` of the module's clock. `co_await async::sleep_until(t)` suspends the task and holds no
 thread meanwhile, as [sleep](sleep.md) does; `async::sleep_until(t).wait()` blocks the calling thread, through a
 timer, so that a [manual_clock](manual_clock/README.md) serves it. A point that has passed neither suspends nor blocks.
+`wait()` is not for a task on a worker: a build with assertions says so at the call, a point that has passed too
+(`wait() blocks the worker: co_await sleep_until(t) from a task`).
 A point is the same for a task and a thread, which is what it is for: a deadline computed once and slept to by
 several.
 
@@ -63,9 +65,9 @@ rest of what the timers share.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;

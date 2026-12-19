@@ -3,8 +3,8 @@
 # sgcl::net::udp::socket::receive, async_receive
 
 ```cpp
-expected<size_t, io::error> receive(const slice<byte>& buffer) const;                                // (1)
-async::task<expected<size_t, io::error>> async_receive(const slice<byte>& buffer) const noexcept;    // (2)
+expected<size_t, io::error> receive(span<byte> buffer) const;                               // (1)
+async::task<expected<size_t, io::error>> async_receive(const slice<byte>& buffer) const;    // (2)
 ```
 
 Receives the next datagram into `buffer`, waiting until one comes: the `Read` of the `net.Conn` Go's
@@ -12,8 +12,11 @@ Receives the next datagram into `buffer`, waiting until one comes: the `Read` of
 [udp::connect](../udp/connect.md), which the system lets receive from its peer alone. A datagram longer than
 `buffer` is cut to it, and nothing says so; `receive_from` does.
 
-1. On the calling thread, which waits on the [reactor](../../async/readable.md) meanwhile.
-2. The same for a task, which holds no worker while it waits.
+1. On the calling thread, which waits on the [reactor](../../async/readable.md) meanwhile; `buffer` is any contiguous
+   memory, written in place. Not for a task on a worker, which awaits (2): where the call waits for the socket, a
+   build with assertions says so ([The rules of net](../README.md#the-rules), 2); a call that finds the socket ready
+   waits for nothing and is not asserted.
+2. The same for a task, which holds no worker while it waits and holds `buffer`, a slice that keeps its owner.
 
 ## Parameters
 
@@ -33,16 +36,17 @@ One system call, and one more per wait for readiness.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task
+  is made.
 - (1) `std::system_error` when the receive has to wait and the thread of the reactor, or of the timers, which its
   first use starts, cannot be made.
-- (2) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;
@@ -52,8 +56,9 @@ int main() {
     net::udp::socket other = net::udp::bind("127.0.0.1:0");
     net::udp::socket s = net::udp::connect(peer.local_endpoint().to_string());
 
-    other.send_to("from someone else", s.local_endpoint());  // dropped by the system
-    peer.send_to("from the peer", s.local_endpoint());
+    // dropped by the system
+    other.send_to(string("from someone else").as_span(), s.local_endpoint());
+    peer.send_to(string("from the peer").as_span(), s.local_endpoint());
     vector<byte> room(64);
     size_t n = s.receive(room).value();
     room.resize(n);

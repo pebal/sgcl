@@ -36,16 +36,19 @@ None.
 
 ## Notes
 
-Wait-free, and the search writes nothing: the erased nodes it meets are left to the insertions and erasures to
-unlink. The iterator holds the node: when another thread erases the element after the search found it, the
-iterator still reads it as it was, and the element lives for as long as the iterator does.
+Lock-free, not wait-free: a read of a link is made again while another thread changes that very link
+([How it works](README.md#how-it-works)). The search writes nothing of the map: the erased nodes it meets are left to
+the insertions and erasures to unlink. The iterator holds the node: when another thread erases the element after the
+search found it, the iterator still reads it as it was, and the element lives for as long as the iterator does, and
+the iterator may also keep elements that lay after it and were erased after it, at most all of those
+([Rules](README.md#rules)).
 
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -74,6 +77,6 @@ ssh 22
 ## See also
 
 - [contains](contains.md): checks whether the map holds a key
-- [value_or](value_or.md): a copy of the value under a key, or a fallback
+- [value_or](../mixin/lookup/value_or.md): a copy of the value under a key, or a fallback
 - [lower_bound](lower_bound.md): the first element from a key on
 - [sgcl::concurrent::sorted_map\<Key, T, Compare\>](README.md)

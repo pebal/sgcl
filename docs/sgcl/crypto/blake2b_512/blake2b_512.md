@@ -36,22 +36,21 @@ Constant.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     println(encoding::hex::encode(crypto::blake2b_256().value()));
 
-    crypto::blake2s_256 mac({.key = "secret key"});
+    crypto::blake2s_256 mac({.key = crypto::secret_text("secret key").bytes().clone()});
     mac.update("hello");
     println(encoding::hex::encode(mac.value()));
 
     try {
-        vector<byte> long_key(33);
-        crypto::blake2s_256 too_long({.key = long_key});
+        crypto::blake2s_256 too_long({.key = crypto::secret_bytes(33)});
     } catch (const std::invalid_argument& e) {
         println("{}", e.what());
     }

@@ -9,18 +9,17 @@
 // directory, the root DN cn=admin,dc=example,dc=com. Every operation of the
 // client against an implementation it was not written beside; skipped where
 // there is no slapd.
-#include "server.h"
+#include <tests/net/ldap/server.h>
+#include <tests/common/temp_dir.h>
+#include <tests/net/helper_process.h>
 
-#include <csignal>
-#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
+#include <optional>
 #include <set>
-#include <spawn.h>
-#include <sys/wait.h>
+#include <string>
 #include <unistd.h>
-
-extern char** environ;
 
 using namespace ldap_test;
 namespace ldap = sgcl::net::ldap;
@@ -49,7 +48,7 @@ namespace {
     }
 
     struct Slapd {
-        pid_t pid = 0;
+        std::optional<test_helpers::helper_process> p;   // under the cap of a program that serves
         uint16_t port = 0;
         std::filesystem::path dir;
 
@@ -59,7 +58,7 @@ namespace {
             if (!bin || schema.empty()) {
                 return false;
             }
-            dir = std::filesystem::temp_directory_path() / ("sgcl-slapd-" + std::to_string(::getpid()));
+            dir = sgcl_test::temp_root() / ("sgcl-slapd-" + std::to_string(::getpid()));
             std::filesystem::remove_all(dir);
             std::filesystem::create_directories(dir / "db");
             {
@@ -83,39 +82,42 @@ namespace {
                 port = l.local_endpoint().port();
                 (void)l.close();
             }
-            std::string conf = (dir / "slapd.conf").string();
-            std::string url = "ldap://127.0.0.1:" + std::to_string(port) + "/";
-            std::vector<char*> argv{const_cast<char*>(bin), const_cast<char*>("-f"), conf.data(), const_cast<char*>("-h"), url.data(),
-                                    const_cast<char*>("-d"), const_cast<char*>("0"), nullptr};
-            posix_spawn_file_actions_t fa;
-            posix_spawn_file_actions_init(&fa);
-            posix_spawn_file_actions_addopen(&fa, 1, (dir / "slapd.log").c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
-            posix_spawn_file_actions_adddup2(&fa, 1, 2);
-            int rc = posix_spawn(&pid, bin, &fa, nullptr, argv.data(), environ);
-            posix_spawn_file_actions_destroy(&fa);
-            if (rc != 0) {
-                pid = 0;
+            const std::string conf = (dir / "slapd.conf").string();
+            const std::string url = "ldap://127.0.0.1:" + std::to_string(port) + "/";
+            // -d 256: the stats log, a line per operation with the filter as
+            // slapd decoded it; slapd in the foreground under the cap of a
+            // program that serves (tests/net/capped_starts.h), its output
+            // into its log, ended with the object
+            p.emplace("'" + std::string(bin) + "' -f '" + conf + "' -h '" + url + "' -d 256 > '" + (dir / "slapd.log").string() + "' 2>&1", test_helpers::ServeCap);
+            if (!*p) {
+                p.reset();
                 return false;
             }
-            for (int i = 0; i < 100; ++i) {   // up to 5 s for the port to answer
-                if (net::tcp::connect(sgcl::string("127.0.0.1:" + std::to_string(port)))) {
-                    return true;
+            // the port answers within the hang net (RULES, tests under
+            // load: 5 s was short of it)
+            const std::string address = "127.0.0.1:" + std::to_string(port);
+            return test_wait::eventually([&address] {
+                auto c = net::tcp::connect(sgcl::string(address));
+                if (!c) {
+                    return false;
                 }
-                ::usleep(50000);
-            }
-            return false;
+                (void)c->close();
+                return true;
+            });
         }
 
         std::string url() const {
             return "ldap://127.0.0.1:" + std::to_string(port);
         }
 
+        // What slapd logged so far (its stats lines)
+        std::string log() const {
+            std::ifstream in(dir / "slapd.log");
+            return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        }
+
         ~Slapd() {
-            if (pid > 0) {
-                ::kill(pid, SIGTERM);
-                int status = 0;
-                ::waitpid(pid, &status, 0);
-            }
+            p.reset();   // slapd's group ended and waited for before its directory goes
             if (!dir.empty()) {
                 std::error_code e;
                 std::filesystem::remove_all(dir, e);
@@ -194,6 +196,11 @@ TEST(LdapSlapd, EveryOperation) {
     EXPECT_EQ(find("(&(uid=*)(!(mail=*@example.com)))"), (std::set<std::string>{"carol", "dave"}));
     EXPECT_EQ(find("(cn:caseExactMatch:=Bob Builder)"), (std::set<std::string>{"bob"}));
     EXPECT_EQ(find("(cn=ALICE LIDDELL)"), (std::set<std::string>{"alice"}));
+    // approxMatch (RFC 4511 §4.5.1.7.6): slapd answers it as equality where sn has no approximate rule, so the
+    // answer cannot tell the kind; slapd's stats line prints the filter it decoded, "~=" only for an approxMatch [8]
+    // (its value normalized by sn's rule: lower case, as the line of "(cn=ALICE LIDDELL)" shows too)
+    EXPECT_EQ(find("(sn~=Liddell)"), (std::set<std::string>{"alice"}));
+    EXPECT_NE(d.log().find("filter=\"(sn~=liddell)\""), std::string::npos) << d.log();
     std::string escaped = "(cn=" + str(ldap::filter_escape("Carol*")) + ")";   // a star of the user's text matches a star
     EXPECT_EQ(find(escaped.c_str()), (std::set<std::string>{}));
     // the attributes asked, the scopes, types only

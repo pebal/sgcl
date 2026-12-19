@@ -3,7 +3,7 @@
 # sgcl::immutable::map\<Key, T, Hash, KeyEqual\>::builder
 
 ```cpp
-#include "sgcl/immutable/map.h"   // or "sgcl/immutable.h"
+#include <sgcl/immutable/map.h>   // or <sgcl/immutable.h>
 
 namespace sgcl::immutable {
     template<class Key, class T, class Hash = std::hash<Key>, class KeyEqual = std::equal_to<Key>>
@@ -14,7 +14,7 @@ namespace sgcl::immutable {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::immutable::map<Key, T, Hash, KeyEqual>::builder` is a map changed in place, one element at a time, and
 frozen into a [map](../map/README.md) when it is done: the transient of Clojure and immer. [thaw()](../map/thaw.md) is the
@@ -89,9 +89,9 @@ Those of [map](../map/README.md#template-parameters).
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/immutable.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/immutable.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

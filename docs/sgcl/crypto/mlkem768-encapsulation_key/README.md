@@ -3,27 +3,37 @@
 # sgcl::crypto::mlkem768::encapsulation_key
 
 ```cpp
-#include "sgcl/crypto/mlkem.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/mlkem.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::mlkem768 {
-    class encapsulation_key;
+    class encapsulation_key final {
+    public:
+        using families = sgcl::families<family::encapsulator>;
+    };
 }
 
 namespace sgcl::crypto::mlkem512 {
-    class encapsulation_key;
+    class encapsulation_key final {
+    public:
+        using families = sgcl::families<family::encapsulator>;
+    };
 }
 
 namespace sgcl::crypto::mlkem1024 {
-    class encapsulation_key;
+    class encapsulation_key final {
+    public:
+        using families = sgcl::families<family::encapsulator>;
+    };
 }
 ```
 
 `sgcl::crypto::mlkem768::encapsulation_key` is the public half of an [ML-KEM](../mlkem.md) key pair, Go's
-`mlkem.EncapsulationKey768`: the key the owner of a [decapsulation_key](../mlkem768-decapsulation_key/README.md) publishes, and
-anyone [encapsulates](encapsulate.md) to, which gives a shared key and the ciphertext to
-send to the owner. It is read from its bytes by [from_bytes](from_bytes.md) and taken
-from the owner's key by [encapsulation_key()](../mlkem768-decapsulation_key/encapsulation_key.md); there is no other
-way to make one.
+`mlkem.EncapsulationKey768`: the key the owner of a [decapsulation_key](../mlkem768-decapsulation_key/README.md)
+publishes, and anyone [encapsulates](encapsulate.md) to, which gives a shared key and the ciphertext to send to the
+owner. It is read from its bytes by [from_bytes](from_bytes.md) and taken from the owner's key by
+[encapsulation_key()](../mlkem768-decapsulation_key/encapsulation_key.md); there is no other way to make one. It is a
+member of [family::encapsulator](../family/encapsulator.md) by its line, as every set's encapsulation key is: a
+function over `const req::declares<crypto::family::encapsulator> auto&` takes it.
 
 The key is a plain value: copied, compared, kept anywhere. Besides its bytes it keeps the matrix Â that every
 encapsulation needs, made once when the key is made, as Go and OpenSSL keep it. `mlkem512::encapsulation_key` and
@@ -48,11 +58,6 @@ encapsulation needs, made once when the key is made, as Go and OpenSSL keep it. 
 | Function | Description |
 |---|---|
 | `(constructor)` | the copy and the move; a key is made by `from_bytes` or by a decapsulation key's `encapsulation_key()` |
-
-#### Creation
-
-| Function | Description |
-|---|---|
 | [from_bytes](from_bytes.md) | reads a key from its bytes, checked (static) |
 
 #### Encapsulation
@@ -61,7 +66,7 @@ encapsulation needs, made once when the key is made, as Go and OpenSSL keep it. 
 |---|---|
 | [encapsulate](encapsulate.md) | a fresh shared key and the ciphertext that carries it |
 
-#### Encodings
+#### Observers
 
 | Function | Description |
 |---|---|
@@ -71,14 +76,14 @@ encapsulation needs, made once when the key is made, as Go and OpenSSL keep it. 
 
 | Function | Description |
 |---|---|
-| [operator==](operator_cmp.md) | compares the bytes of two keys |
+| [operator==](operator_cmp.md) | compares the bytes of two keys of one set |
 
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -114,5 +119,6 @@ true
 
 - [mlkem768::decapsulation_key](../mlkem768-decapsulation_key/README.md): the owner's secret key
 - [mlkem768::encapsulation](../mlkem768-encapsulation.md): what an encapsulation gives
+- [family::encapsulator](../family/encapsulator.md): the family, and a function over any set's key
 - [ML-KEM](../mlkem.md): the parameter sets, the sizes, the rules
 - [x25519::public_key](../x25519-public_key/README.md): the classical counterpart

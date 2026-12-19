@@ -8,7 +8,9 @@
 // thread, so that the collector's threads do not add to it), as the codec
 // module's probe does: a builder that gathered its text in a std::string
 // before the string was made shows up here as a plain allocation.
-#include "tests/types.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
+#include <tests/types.h>
 
 #include <cstdlib>
 #include <new>
@@ -80,8 +82,8 @@ TEST(StringAllocation_Tests, BuildersAreOneAllocation) {
     EXPECT_LT(plain_allocations(1000, [&] { (void)ab.replace("ab", "xyz"); }), 100u);
     EXPECT_LT(plain_allocations(1000, [&] { (void)a.repeat(10); }), 100u);
     EXPECT_LT(plain_allocations(1000, [&] { (void)(a + a); }), 100u);
-    std::string joined_text(string::join(parts, ", ").view());
-    std::string replaced_text(ab.replace("ab", "xyz").view());
+    std::string joined_text(string::join(parts, ", ").as_string_view());
+    std::string replaced_text(ab.replace("ab", "xyz").as_string_view());
     const size_t n = 20000;
     const size_t slack = 3 * config::page_size;
     size_t joined = managed_bytes_of(n, [&] { (void)string::join(parts, ", "); });
@@ -108,7 +110,7 @@ TEST(StringAllocation_Tests, ConcatIsOneAllocation) {
     EXPECT_EQ(string::concat('x'), "x");
     EXPECT_TRUE(string::concat("", string()).empty());
     EXPECT_LT(plain_allocations(1000, [&] { (void)string::concat(scheme, "://", host, ':', path); }), 100u);
-    std::string text = std::string(string::concat(scheme, "://", host, ':', path).view());
+    std::string text = std::string(string::concat(scheme, "://", host, ':', path).as_string_view());
     const size_t n = 20000;
     const size_t slack = 3 * config::page_size;
     size_t made = managed_bytes_of(n, [&] { (void)string::concat(scheme, "://", host, ':', path); });
@@ -125,7 +127,7 @@ TEST(StringAllocation_Tests, ConcatIsOneAllocation) {
 TEST(StringAllocation_Tests, PrintlnsLineIsOneString) {
     EXPECT_EQ(io::detail::line_of("{} and {}", 1, "x"), "1 and x\n");
     std::string long_text(600, 'l');
-    EXPECT_EQ(io::detail::line_of("[{}]", long_text).view(), "[" + long_text + "]\n");
+    EXPECT_EQ(io::detail::line_of("[{}]", long_text).as_string_view(), "[" + long_text + "]\n");
     EXPECT_EQ(*io::detail::line_of(txt::runtime("{}!"), 5), "5!\n");
     EXPECT_FALSE(io::detail::line_of(txt::runtime("{} {}"), 5).has_value());
     EXPECT_LT(plain_allocations(1000, [&] { (void)io::detail::line_of("{} and {}", 12345, "some text"); }), 100u);

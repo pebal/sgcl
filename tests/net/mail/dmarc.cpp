@@ -6,10 +6,14 @@
 // net::dmarc: records parsed and written, discovery at the domain and at
 // its organizational domain (the Public Suffix List: co.uk), alignment
 // relaxed and strict, sp= and np=, pct='s sample, DNS failures; an
-// aggregate report of RFC 7489 Appendix C parsed.
-#include "common.h"
+// aggregate report of RFC 7489 Appendix C parsed; a From domain under
+// .local never asked of the link (the audit's net-dns 9).
+#include <tests/net/mail/common.h>
+
+#include <chrono>
 
 using namespace mail_test;
+using namespace std::chrono_literals;
 namespace dmarc = sgcl::net::dmarc;
 namespace spf = sgcl::net::spf;
 namespace dkim = sgcl::net::dkim;
@@ -260,5 +264,30 @@ TEST(MailDmarc, AggregateReport) {
         auto e = dmarc::report::parse(bad);
         ASSERT_FALSE(e) << bad;
         EXPECT_EQ(e.error().code(), net::errc::malformed_dmarc);
+    }
+}
+
+// A From domain under .local: its record and its existence (np=, RFC 9091)
+// are not asked of the link by multicast DNS, where anyone could answer;
+// no record, at once, and no unicast server asked either
+TEST(MailDmarc, NamesUnderLocalAreNotAskedOfTheLink) {
+    Behaviour b;
+    b.zone.push_back(txt_rr("_dmarc.printer.local.", "v=DMARC1; p=reject"));
+    Server srv(b);
+    ASSERT_TRUE(srv.ok());
+    dmarc::options o;
+    // a multicast lookup would wait the options' 60 s: the net of 30 s below
+    // stands between that wait and an answer at once on any machine
+    // (RULES, tests under load)
+    o.dns = srv.options(60000ms);
+    auto t0 = std::chrono::steady_clock::now();
+    auto r = dmarc::lookup("printer.local", o);
+    ASSERT_FALSE(r);
+    EXPECT_EQ(r.error().code(), net::errc::no_data);
+    auto c = dmarc::check("printer.local", spf_of(spf::status::fail, "printer.local"), {}, o);
+    EXPECT_EQ(c.status, dmarc::status::none);
+    EXPECT_LT(std::chrono::steady_clock::now() - t0, 30s);   // a net, not a measure
+    for (auto& q : srv.b.queries()) {
+        EXPECT_EQ(q.find("local"), std::string::npos) << q;
     }
 }

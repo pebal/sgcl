@@ -3,7 +3,7 @@
 # sgcl::io::buffered_writer::underlying
 
 ```cpp
-io::writer underlying() const noexcept;
+io::writer underlying() const;
 ```
 
 Returns the stream the writer writes through its block, as the [io::writer](../writer/README.md) it was made of: a copy of
@@ -23,12 +23,12 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

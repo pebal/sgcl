@@ -3,8 +3,9 @@
 # sgcl::net::webdav::client::move, async_move
 
 ```cpp
-expected<void, io::error> move(const string& from, const string& to, bool overwrite = true) const;                  // (1)
-async::task<expected<void, io::error>> async_move(string from, string to, bool overwrite = true) const noexcept;    // (2)
+expected<void, io::error> move(const string& from, const string& to, bool overwrite = true) const;    // (1)
+async::task<expected<void, io::error>> async_move(string from, string to,                             // (2)
+                                                  bool overwrite = true) const;
 ```
 
 A file or a collection moved or renamed (MOVE).
@@ -22,7 +23,7 @@ A file or a collection moved or renamed (MOVE).
 
 ## Return value
 
-Nothing; `ENOENT`, `EEXIST`, `EBUSY`.
+Nothing; `ENOENT`, `EEXIST`, `EBUSY`, `ENOSPC` for a destination with no room (507).
 
 ## Complexity
 
@@ -30,17 +31,18 @@ A round trip.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` on an empty handle (default-constructed), at the call, before a task is made:
+  "sgcl::net::webdav::client: an operation on an empty handle (default-constructed)".
 - (1) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- (2) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net/webdav.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net/webdav.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -48,7 +50,7 @@ int main() {
     // a directory served under /dav on the loopback
     io::mkdir_all("files/docs");
     io::write_file("files/hello.txt", "hello, world");
-    net::webdav::server dav("files", {.prefix = "/dav"});
+    net::webdav::server dav("files", {.prefix = "/dav", .allow_anonymous = true});
     net::http::server srv;
     srv.route("/dav/", [dav](net::http::request r, net::http::response_writer w) { return dav.async_serve(r, w); });
     net::listener l = net::tcp::listen("127.0.0.1:0");

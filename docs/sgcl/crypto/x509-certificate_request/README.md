@@ -3,14 +3,14 @@
 # sgcl::crypto::x509::certificate_request
 
 ```cpp
-#include "sgcl/crypto/x509.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/x509.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::x509 {
     class certificate_request;
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::crypto::x509::certificate_request` is a certificate request (PKCS #10, RFC 2986) read from DER or PEM: the
 subject, the public key, the extensions it asks for and the names of their subjectAltName, and the check of its

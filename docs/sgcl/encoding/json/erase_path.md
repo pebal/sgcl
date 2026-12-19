@@ -3,11 +3,15 @@
 # sgcl::encoding::json::erase_path
 
 ```cpp
-json erase_path(const string& pointer) const noexcept;
+json erase_path(string_view pointer) const noexcept;                  // (1)
+json erase_path(std::same_as<std::nullptr_t> auto) const = delete;    // (2)
 ```
 
 A new value without the one at the JSON Pointer, as RFC 6902's `remove` takes it: a member removed, an element
 removed and the ones after it moved down. This value when there is none at the pointer, and for `""`, the whole.
+
+2. Deleted: `nullptr` does not compile, which would otherwise reach the key's view: the keys are text, and a null
+   pointer is none.
 
 ## Parameters
 
@@ -30,8 +34,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

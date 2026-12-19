@@ -28,9 +28,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -39,7 +39,7 @@ int main() {
     auto leaf = crypto::x509::certificate::from_pem(io::read_text(dir + "good.pem")).value();
     auto issuer = crypto::x509::certificate::from_pem(io::read_text(dir + "int.pem")).value();
     auto request = crypto::x509::ocsp_request::make(leaf, issuer).value();
-    println("{}", encoding::hex::encode(request.raw()).view().substr(0, 16));
+    println("{}", encoding::hex::encode(request.raw()).as_string_view().substr(0, 16));
 }
 ```
 

@@ -3,7 +3,7 @@
 # sgcl::io::pty::is_closed
 
 ```cpp
-bool is_closed() const noexcept;
+bool is_closed() const;
 ```
 
 Checks whether the pseudo-terminal was closed ([close](close.md)), through this handle or a copy of it.
@@ -22,19 +22,19 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     io::pty term = io::open_pty().value();
     println("{}", term.is_closed());
-    term.close();
+    if (auto done = term.close(); !done) println("{}", done.error().message());
     println("{}", term.is_closed());
 }
 ```

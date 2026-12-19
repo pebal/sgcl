@@ -3,10 +3,12 @@
 # sgcl::net::amqp::channel::unbind_queue, async_unbind_queue
 
 ```cpp
-expected<void, io::error> unbind_queue(const string& queue, const string& exchange, const string& routing_key,    // (1)
+expected<void, io::error> unbind_queue(const string& queue, const string& exchange,         // (1)
+                                       const string& routing_key,
                                        const table& arguments = {}) const;
-async::task<expected<void, io::error>> async_unbind_queue(string queue, string exchange, string routing_key,      // (2)
-                                                          table arguments = {}) const noexcept;
+async::task<expected<void, io::error>> async_unbind_queue(string queue, string exchange,    // (2)
+                                                          string routing_key,
+                                                          table arguments = {}) const;
 ```
 
 queue.unbind: the binding of the same key and arguments removed.
@@ -25,7 +27,7 @@ queue.unbind: the binding of the same key and arguments removed.
 
 ## Return value
 
-Nothing; `errc::not_found`.
+Nothing; `errc::not_found`; `errc::syntax_error` for a name or a table's field name past 255 bytes, `errc::frame_error` for an arguments table that would pass the connection's `frame_max`; both refused before anything is sent.
 
 ## Complexity
 
@@ -33,14 +35,15 @@ A round trip.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task
+  is made.
 - (1) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- (2) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/amqp.h"
+#include <sgcl/io.h>
+#include <sgcl/net/amqp.h>
 
 using namespace sgcl;
 

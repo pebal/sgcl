@@ -3,15 +3,24 @@
 # sgcl::txt::decode_error
 
 ```cpp
-#include "sgcl/txt/encoding.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/encoding.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
-    class decode_error;
+    class decode_error {
+    public:
+        using families = sgcl::families<sgcl::family::error>;
+    };
 }
 ```
 
 `sgcl::txt::decode_error` is why bytes are not text in an encoding, as the strict [decode](../decode.md) says it: the
 first byte that means nothing in it, and the encoding. A plain value of a few bytes; it lives anywhere.
+
+## Rules
+
+- Declares [family::error](../../core/family/error.md), the family of the library's errors: a function over any of them,
+  `const req::declares<family::error> auto&`, takes it, and the text they share is the error's own
+  [message](message.md).
 
 ## Member functions
 
@@ -30,8 +39,8 @@ first byte that means nothing in it, and the encoding. A plain value of a few by
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 
@@ -55,3 +64,4 @@ not us-ascii at byte 1 (us-ascii)
 
 - [decode](../decode.md), [strict_t](../strict_t.md)
 - [sgcl::txt](../README.md)
+- [family::error](../../core/family/error.md): the family of the library's errors, taken by `const req::declares<family::error> auto&`

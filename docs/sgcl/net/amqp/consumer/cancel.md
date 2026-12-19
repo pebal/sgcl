@@ -3,8 +3,8 @@
 # sgcl::net::amqp::consumer::cancel, async_cancel
 
 ```cpp
-expected<void, io::error> cancel() const;                                // (1)
-async::task<expected<void, io::error>> async_cancel() const noexcept;    // (2)
+expected<void, io::error> cancel() const;                       // (1)
+async::task<expected<void, io::error>> async_cancel() const;    // (2)
 ```
 
 basic.cancel: no more deliveries. Those received stay to be read and acknowledged; those not acknowledged when the
@@ -26,14 +26,15 @@ A round trip.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task
+  is made.
 - (1) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- (2) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/amqp.h"
+#include <sgcl/io.h>
+#include <sgcl/net/amqp.h>
 
 using namespace sgcl;
 

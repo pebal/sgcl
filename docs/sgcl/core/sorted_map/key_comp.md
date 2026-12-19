@@ -27,8 +27,8 @@ What the copy constructor of `Compare` throws; none when it is noexcept.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <functional>
 
 using namespace sgcl;

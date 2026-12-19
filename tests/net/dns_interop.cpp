@@ -12,11 +12,13 @@
 // SERVFAIL another). The orders that are random by the RFCs (MX of one
 // preference, SRV of one priority) are compared as sets. Skipped when
 // there is no go on the machine.
-#include "tests/types.h"
-#include "tests/source_root.h"
-#include "tests/net/dns_server.h"
+#include <tests/types.h>
+#include <tests/net/capped_starts.h>
+#include <tests/common/temp_dir.h>
+#include <tests/source_root.h>
+#include <tests/net/dns_server.h>
 
-#include "sgcl/io/exec.h"
+#include <sgcl/io/exec.h>
 
 #include <filesystem>
 #include <fstream>
@@ -44,19 +46,19 @@ namespace {
             if (go_path().empty()) {
                 return std::string();
             }
-            auto d = std::filesystem::temp_directory_path() / ("sgcl_dns_oracle_" + std::to_string(::getpid()));
+            auto d = sgcl_test::temp_root() / ("sgcl_dns_oracle_" + std::to_string(::getpid()));
             std::filesystem::create_directories(d);
             std::string bin = (d / "dns_oracle").string();
             std::string src = (source_root() / "tools/dns_oracle.go").string();
-            io::command b(sgcl::string(go_path()), sgcl::string("build"), sgcl::string("-o"), sgcl::string(bin), sgcl::string(src));
-            auto r = b.combined_output();
+            io::command b = test_helpers::capped(test_helpers::BuildCap, go_path(), {sgcl::string("build"), sgcl::string("-o"), sgcl::string(bin), sgcl::string(src)});
+            auto r = test_helpers::combined_output_of(b);
             return r.has_value() ? bin : std::string();
         }();
         return built;
     }
 
     std::string str(const sgcl::string& s) {
-        return std::string(s.view());
+        return std::string(s.as_string_view());
     }
 
     // Go's %q for printable ASCII
@@ -204,11 +206,11 @@ namespace {
         for (const char* q : Queries) {
             args.push_back(sgcl::string(q));
         }
-        io::command go(sgcl::string(oracle()), std::move(args));
-        auto out = go.output();
+        io::command go = test_helpers::capped(test_helpers::QueryCap, oracle(), args);   // a run the cap ended fails the test
+        auto out = test_helpers::output_of(go);
         ASSERT_TRUE(out.has_value()) << str(out.error().message());
         auto theirs = lines_of(str(*out));
-        dns::options o = s.options(std::chrono::milliseconds(2000), 2);
+        dns::options o = s.options(std::chrono::milliseconds(30000), 2);   // every query answered: a net, not a measure
         std::string mine_text;
         for (const char* q : Queries) {
             for (auto& l : ours(q, o)) {

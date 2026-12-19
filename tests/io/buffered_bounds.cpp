@@ -7,7 +7,7 @@
 // empty and a moved-from handle, an empty stream, the end at every byte,
 // lines at the size of the block and of the bound, zero bytes, a failure
 // part way, a closed stream underneath.
-#include "tests/types.h"
+#include <tests/types.h>
 
 using namespace sgcl::async;
 
@@ -21,9 +21,12 @@ namespace {
     // A reader of the text that fails after `fail_after` bytes
     class breaking final : public io::mixin::reader<breaking> {
     public:
+        using families = sgcl::families<io::family::reader>;
+
+    public:
         breaking(std::string s, size_t fail_after) : _s(std::move(s)), _fail_after(fail_after) {}
 
-        expected<size_t, io::error> read(const slice<byte>& out) {
+        expected<size_t, io::error> read(span<byte> out) {
             ++reads;
             if (_pos >= _fail_after) {
                 return sgcl::unexpected(io::error(std::make_error_code(std::errc::io_error), "read", "breaking"));
@@ -50,12 +53,15 @@ namespace {
     // writes and closes
     class sink final : public io::mixin::writer<sink> {
     public:
+        using families = sgcl::families<io::family::closer, io::family::writer>;
+
+    public:
         using io::mixin::writer<sink>::write;
         using io::mixin::writer<sink>::async_write;
 
         explicit sink(size_t room = SIZE_MAX) : _room(room) {}
 
-        expected<size_t, io::error> write(const slice<const byte>& data) {
+        expected<size_t, io::error> write(span<const byte> data) {
             ++writes;
             if (text.size() + data.size() > _room) {
                 return sgcl::unexpected(io::error(std::make_error_code(std::errc::no_space_on_device), "write", "sink"));
@@ -81,7 +87,7 @@ namespace {
         size_t _room;
     };
 
-    std::string str(const slice<const char>& s) {
+    std::string str(const string_slice& s) {
         return std::string(s.data(), s.size());
     }
 
@@ -133,7 +139,7 @@ TEST(IoBufferedBounds_Tests, AReaderOfAnEmptyStream) {
     EXPECT_FALSE(r.last_error());
     EXPECT_FALSE(value_of(spawn(r.async_read_line()).wait()));
     EXPECT_FALSE(value_of(spawn(r.async_read_until('x')).wait()));
-    EXPECT_EQ(value_of(spawn(r.async_read(slice<byte>(out, 4))).wait()), 0u);
+    EXPECT_EQ(value_of(spawn(r.async_read(vector<byte>(4).as_slice())).wait()), 0u);
     EXPECT_EQ(value_of(r.read_all_text()), "");
     EXPECT_TRUE(r.close());
 }
@@ -156,7 +162,7 @@ TEST(IoBufferedBounds_Tests, TheSmallestStreams) {
     buffered_reader comma(buffer(","));
     EXPECT_EQ(str(*value_of(comma.read_until(','))), ",");
     EXPECT_FALSE(value_of(comma.read_until(',')));
-    buffered_reader zero(buffer(slice<const byte>(reinterpret_cast<const byte*>("a\0b"), 3)));
+    buffered_reader zero(buffer(span<const byte>(reinterpret_cast<const byte*>("a\0b"), 3)));
     EXPECT_EQ(value_of(zero.read_until('\0'))->size(), 2u);
     EXPECT_EQ(str(*value_of(zero.read_until('\0'))), "b");
 }
@@ -223,7 +229,7 @@ TEST(IoBufferedBounds_Tests, PeekAtItsBounds) {
 // A read that fails part way: the error, at each operation; what was read
 // before it stays buffered
 TEST(IoBufferedBounds_Tests, AReaderFailsPartWay) {
-    breaking src("abc\ndef", 6);
+    sgcl::tracked_ptr<breaking> src = make_tracked<breaking>("abc\ndef", 6);
     buffered_reader r(src);
     EXPECT_EQ(str(*value_of(r.read_line())), "abc");
     EXPECT_EQ(error_of(r.read_line()).code(), std::errc::io_error);
@@ -233,7 +239,7 @@ TEST(IoBufferedBounds_Tests, AReaderFailsPartWay) {
     EXPECT_EQ(error_of(r.discard(3)).code(), std::errc::io_error);
     EXPECT_FALSE(r.read_byte());
 
-    breaking src2("one\ntwo\nthree", 9);
+    sgcl::tracked_ptr<breaking> src2 = make_tracked<breaking>("one\ntwo\nthree", 9);
     buffered_reader l(src2);
     std::string got;
     for (auto line : l.lines()) {
@@ -243,10 +249,10 @@ TEST(IoBufferedBounds_Tests, AReaderFailsPartWay) {
     ASSERT_TRUE(l.last_error());
     EXPECT_EQ(l.last_error()->code(), std::errc::io_error);
 
-    breaking direct(std::string(2 * config::io_buffer_size, 'd'), 0);
+    sgcl::tracked_ptr<breaking> direct = make_tracked<breaking>(std::string(2 * config::io_buffer_size, 'd'), 0);
     buffered_reader big(direct);
-    std::string room(config::io_buffer_size, '\0');
-    EXPECT_FALSE(big.read(slice<byte>(reinterpret_cast<byte*>(room.data()), room.size())));
+    vector<byte> room(config::io_buffer_size);   // managed: a read into a slice needs its owner (DESIGN 825)
+    EXPECT_FALSE(big.read(room.as_slice()));
 }
 
 // A reader over a file closed under it: errc::closed; its own close closes
@@ -268,31 +274,31 @@ TEST(IoBufferedBounds_Tests, AReaderOverAClosedStream) {
 // The writer at its bounds: zero bytes, the block's size exactly, a flush of
 // nothing, two closes, a write after the close
 TEST(IoBufferedBounds_Tests, AWriterAtItsBounds) {
-    sink s;
+    sgcl::tracked_ptr<sink> s = make_tracked<sink>();
     buffered_writer w(s);
     EXPECT_EQ(value_of(w.write(slice<const byte>())), 0u);
     EXPECT_EQ(value_of(w.write("")), 0u);
     EXPECT_EQ(w.buffered(), 0u);
     EXPECT_TRUE(w.flush());
-    EXPECT_EQ(s.writes, 0);
+    EXPECT_EQ(s->writes, 0);
     std::string block(config::io_buffer_size, 'b');
     EXPECT_EQ(value_of(w.write(block)), block.size());   // an empty block and a whole block's worth: straight through
     EXPECT_EQ(w.buffered(), 0u);
-    EXPECT_EQ(s.writes, 1);
+    EXPECT_EQ(s->writes, 1);
     EXPECT_EQ(value_of(w.write(std::string_view(block).substr(1))), block.size() - 1);
     EXPECT_EQ(w.available(), 1u);
-    EXPECT_EQ(s.writes, 1);
+    EXPECT_EQ(s->writes, 1);
     EXPECT_EQ(value_of(w.write("x")), 1u);   // fills the block: written out
     EXPECT_EQ(w.buffered(), 0u);
     EXPECT_EQ(w.available(), config::io_buffer_size);
-    EXPECT_EQ(s.writes, 2);
+    EXPECT_EQ(s->writes, 2);
     ASSERT_TRUE(w.write("tail"));
     EXPECT_TRUE(w.close());
     EXPECT_TRUE(w.is_closed());
-    EXPECT_EQ(s.closes, 1);
-    EXPECT_EQ(s.text.size(), 2 * block.size() + 4);
+    EXPECT_EQ(s->closes, 1);
+    EXPECT_EQ(s->text.size(), 2 * block.size() + 4);
     EXPECT_TRUE(w.close());   // nothing kept: success again, nothing closed again
-    EXPECT_EQ(s.closes, 1);
+    EXPECT_EQ(s->closes, 1);
     EXPECT_EQ(error_of(w.write(slice<const byte>())).code(), errc::closed);   // even zero bytes after the close
     EXPECT_EQ(error_of(w.close()).code(), errc::closed);   // kept now
     EXPECT_EQ(error_of(w.flush()).code(), errc::closed);
@@ -301,25 +307,25 @@ TEST(IoBufferedBounds_Tests, AWriterAtItsBounds) {
 // A writer whose stream fails part way: the first error kept, the close
 // still closes the stream, nothing more is written
 TEST(IoBufferedBounds_Tests, AWriterFailsPartWay) {
-    sink s(10);
+    sgcl::tracked_ptr<sink> s = make_tracked<sink>(10);
     buffered_writer w(s);
     std::string big(config::io_buffer_size + 5, 'z');
     EXPECT_EQ(error_of(w.write(big)).code(), std::errc::no_space_on_device);
     ASSERT_TRUE(w.last_error());
-    int writes = s.writes;
+    int writes = s->writes;
     EXPECT_EQ(error_of(w.write("a")).code(), std::errc::no_space_on_device);
-    EXPECT_EQ(s.writes, writes);
+    EXPECT_EQ(s->writes, writes);
     EXPECT_EQ(error_of(w.close()).code(), std::errc::no_space_on_device);
-    EXPECT_EQ(s.closes, 1);
+    EXPECT_EQ(s->closes, 1);
 
-    sink t(4);
+    sgcl::tracked_ptr<sink> t = make_tracked<sink>(4);
     buffered_writer v(t);
     ASSERT_TRUE(v.write("abcdef"));   // buffered: no error yet
     EXPECT_EQ(error_of(v.flush()).code(), std::errc::no_space_on_device);
     EXPECT_EQ(v.buffered(), 6u);      // the bytes stay
     EXPECT_EQ(error_of(spawn(v.async_flush()).wait()).code(), std::errc::no_space_on_device);
     EXPECT_EQ(error_of(spawn(v.async_close()).wait()).code(), std::errc::no_space_on_device);
-    EXPECT_EQ(t.closes, 1);
+    EXPECT_EQ(t->closes, 1);
 }
 
 // A writer over a file closed under it: the write that reaches it is

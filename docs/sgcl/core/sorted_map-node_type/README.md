@@ -3,7 +3,7 @@
 # sgcl::sorted_map\<Key, T, Compare\>::node_type
 
 ```cpp
-#include "sgcl/core/sorted_map.h"   // or "sgcl/core.h"
+#include <sgcl/core/sorted_map.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     template<class Key, class T, class Compare>
@@ -14,7 +14,7 @@ namespace sgcl {
 }
 ```
 
-**Requires [rooted](../rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../box/README.md) outside a stack or a managed object.**
 
 `sorted_map<Key, T, Compare>::node_type` is the node handle of a sorted map, as `std::map::node_type` is: it owns
 one node taken out of a map by [extract](../sorted_map/extract.md), with its element, and gives it to
@@ -29,8 +29,9 @@ of the same `Key` and `T`.
 
 ## Rules
 
-- A handle dying in a sweep, inside a managed object nobody refers to any more, leaves its node to the same sweep,
-  which destroys the element.
+- A handle dying in a sweep, inside a managed object nobody refers to any more, destroys the element there, on a
+  collector thread, as anywhere else. The node has no destructor: the collector frees it later and runs nothing on
+  it.
 - `key()` and `mapped()` may be called only on a handle that is not empty.
 
 ## Member types
@@ -56,8 +57,8 @@ of the same `Key` and `T`.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <type_traits>
 
 using namespace sgcl;

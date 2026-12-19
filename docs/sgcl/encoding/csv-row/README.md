@@ -3,7 +3,7 @@
 # sgcl::encoding::csv::row
 
 ```cpp
-#include "sgcl/encoding/csv.h"   // or "sgcl/encoding.h"
+#include <sgcl/encoding/csv.h>   // or <sgcl/encoding.h>
 
 namespace sgcl::encoding {
     class csv {
@@ -13,7 +13,7 @@ namespace sgcl::encoding {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::encoding::csv::row` is a record a [reader](../csv-reader/README.md) read: its fields as text, the line and the column
 where each starts, and the header's names when the reader read one, so that a field is asked by its column's name as
@@ -26,8 +26,9 @@ held; [get](get.md) gives one as a [string](../../core/string/README.md) of its 
 ## Rules
 
 - **A row is a string of its fields and their places**: one managed string holds the fields one after another and,
-  after them, the end, the line and the column of each; the header is shared by the rows of a reader. One
-  allocation a record, whatever the count of fields.
+  after them, the end and the column of each (8 bytes a field), and in a row whose fields hold line breaks 4 bytes
+  more a field: the breaks before each field, so that [position](position.md) gives a field's line at once. The
+  header is shared by the rows of a reader. One allocation a record, whatever the count of fields.
 - A row never changes, and its copies share its text.
 - A default-constructed row is empty, with no header.
 
@@ -42,7 +43,7 @@ held; [get](get.md) gives one as a [string](../../core/string/README.md) of its 
 
 | Type | Definition |
 |---|---|
-| `iterator` | a forward iterator over the fields, its `value_type` `slice<const char>` |
+| `iterator` | a forward iterator over the fields, its `value_type` `string_slice` |
 
 ## Member functions
 
@@ -86,8 +87,8 @@ Every member is constant, but `operator[]` and `get` by a name, a lookup in the 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

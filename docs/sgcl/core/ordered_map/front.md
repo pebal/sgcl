@@ -34,8 +34,8 @@ an element since. A cache with an eviction order drops `front()`, the least rece
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

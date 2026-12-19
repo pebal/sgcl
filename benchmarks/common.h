@@ -10,9 +10,11 @@
 
 #include <algorithm>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -49,6 +51,62 @@ namespace bench {
         auto n = std::thread::hardware_concurrency();
         return n ? n : 1;
     }
+
+    // The end of a run that waits for an event (a message, a reply, a
+    // peer): past `seconds` the run prints "<what> FAILED: no end within
+    // N s" on stdout and stderr and ends with status 124, instead of
+    // waiting forever (DESIGN 808). The seconds are SGCL_BENCH_DEADLINE's
+    // when it is set, else 240: below compare.sh's cap of 300 s a run, so
+    // that the program's own line says what it waited for. The watchdog
+    // is a thread of plain data that touches nothing of the library; the
+    // object's end (the run's) stops it.
+    class Deadline {
+    public:
+        explicit Deadline(std::string what)
+        : Deadline(std::move(what), default_seconds()) {
+        }
+
+        Deadline(std::string what, double seconds)
+        : _what(std::move(what)), _seconds(seconds), _thread([this] { _watch(); }) {
+        }
+
+        Deadline(const Deadline&) = delete;
+        Deadline& operator=(const Deadline&) = delete;
+
+        ~Deadline() {
+            {
+                std::lock_guard g(_lock);
+                _done = true;
+            }
+            _wake.notify_one();
+            _thread.join();
+        }
+
+        static double default_seconds() {
+            const char* e = std::getenv("SGCL_BENCH_DEADLINE");
+            double s = e ? std::atof(e) : 0;
+            return s > 0 ? s : 240;
+        }
+
+    private:
+        void _watch() {
+            std::unique_lock g(_lock);
+            if (_wake.wait_for(g, std::chrono::duration<double>(_seconds), [this] { return _done; })) {
+                return;
+            }
+            std::printf("%s FAILED: no end within %.0f s\n", _what.c_str(), _seconds);
+            std::fflush(stdout);
+            std::fprintf(stderr, "%s FAILED: no end within %.0f s\n", _what.c_str(), _seconds);
+            std::_Exit(124);
+        }
+
+        std::string _what;
+        double _seconds;
+        std::mutex _lock;
+        std::condition_variable _wake;
+        bool _done = false;
+        std::thread _thread;   // last: started once the fields it reads are made
+    };
 
     inline bool has_variant(const char* name, std::initializer_list<const char*> known) {
         for (auto k : known) {

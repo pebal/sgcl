@@ -59,18 +59,21 @@ None.
 Every constructor registers the calling thread with the collector on first contact (one thread-local load), stores
 the word with the barrier and checks, in a debug build, that the pointer lives where the rules allow and addresses
 what they allow. (10) is the exception: it asserts that the thread is registered already and stores the word
-without the barrier.
+without the barrier. A thread that is sweeping (a destructor the collector runs) is not registered by a
+constructor: no cycle runs during the sweep, so the copies a destructor makes need no scan of that stack, and a
+collector's thread registered for good would have its dead frames scanned by every later cycle; an allocation in
+the destructor registers it as ever ([if_alive](if_alive.md)).
 
-A [slice](../slice/README.md) over unmanaged memory has no owner, and a thread that only makes such slices never touches
-the collector: its null owner is made by a private constructor of the library's own, without the thread-local load,
+The empty [slice](../slice/README.md) has no owner, and a thread that only makes empty slices never touches the
+collector: its null owner is made by a private constructor of the library's own, without the thread-local load,
 and a value stored into that word later comes through an assignment whose caller, the slice, registers the thread
 first.
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -3,12 +3,12 @@
 # sgcl::async::blocking_task\<T\>::operator=
 
 ```cpp
-blocking_task& operator=(blocking_task&& other) noexcept = default;    // (1)
-blocking_task& operator=(const blocking_task&) = delete;               // (2)
+blocking_task& operator=(blocking_task&& other) noexcept;    // (1)
+blocking_task& operator=(const blocking_task&) = delete;     // (2)
 ```
 
 1. Takes over the job of `other`, which is left empty. The job this handle held before is let go of: it runs on all
-   the same, and its result is dropped.
+   the same, and its result is dropped. A handle assigned to itself keeps its job.
 2. A handle is not copyable.
 
 ## Parameters
@@ -32,8 +32,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

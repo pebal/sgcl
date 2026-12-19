@@ -3,10 +3,13 @@
 # sgcl::crypto::ed25519::public_key
 
 ```cpp
-#include "sgcl/crypto/ed25519.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/ed25519.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::ed25519 {
-    class public_key;
+    class public_key {
+    public:
+        using families = sgcl::families<family::public_key, family::verifier>;
+    };
 }
 ```
 
@@ -55,9 +58,9 @@ encoding of a point (RFC 8032 §5.1.3), from a SubjectPublicKeyInfo by
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -68,8 +71,8 @@ int main() {
     auto signature = encoding::hex::decode(
         "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e06522490155"
         "5fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b");
-    println("{}", key->verify("", signature));
-    println("{}", key->verify("a", signature));
+    println("{}", key->verify({}, signature));
+    println("{}", key->verify(string("a").as_span(), signature));
     println("{} bytes", key->to_pkix_der().size());
 }
 ```
@@ -85,4 +88,6 @@ false
 ## See also
 
 - [ed25519::private_key](../ed25519-private_key/README.md): the key that signs
+- [family::public_key](../family/public_key.md): the public keys, and a function over any of them
+- [family::verifier](../family/verifier.md): the keys that verify, and a function over any of them
 - [sgcl::crypto::ed25519](../ed25519.md)

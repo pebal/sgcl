@@ -3,7 +3,7 @@
 # sgcl::net::oauth2
 
 ```cpp
-#include "sgcl/net/oauth2.h"   // namespace sgcl::net::oauth2
+#include <sgcl/net/oauth2.h>   // namespace sgcl::net::oauth2
 ```
 
 OAuth 2.0 from the client's side (RFC 6749 and 6750): Go's `golang.org/x/oauth2` in one namespace. A

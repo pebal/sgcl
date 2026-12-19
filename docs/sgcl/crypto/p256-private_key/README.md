@@ -3,15 +3,19 @@
 # sgcl::crypto::p256::private_key
 
 ```cpp
-#include "sgcl/crypto/p256.h"   // or "sgcl/crypto.h"
-#include "sgcl/crypto/p384.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/p256.h>   // or <sgcl/crypto.h>
+#include <sgcl/crypto/p384.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::p256 {
     using private_key = /* unspecified */;
+    // a class: public mixin::private_key<private_key>, with
+    // using families = sgcl::families<family::private_key, family::signer>;
 }
 
 namespace sgcl::crypto::p384 {
     using private_key = /* unspecified */;
+    // a class: public mixin::private_key<private_key>, with
+    // using families = sgcl::families<family::private_key, family::signer>;
 }
 ```
 
@@ -68,12 +72,12 @@ HMAC-DRBG over SHA-384 ([p384](../p384.md)).
 | [from_bytes](from_bytes.md) | the key of its scalar (static) |
 | [from_pkcs8_der](from_pkcs8_der.md) | reads a PKCS #8 PrivateKeyInfo (static) |
 | [from_sec1_der](from_sec1_der.md) | reads a SEC 1 ECPrivateKey (static) |
-| [from_pem](from_pem.md) | reads the first private key block of PEM text (static) |
 
 #### Signing
 
 | Function | Description |
 |---|---|
+| [sign](sign.md) | the signature of a message by the curve's hash, in DER |
 | [sign_digest](sign_digest.md) | the signature of a digest, in DER |
 | [sign_digest_raw](sign_digest_raw.md) | the signature of a digest, r ‖ s |
 
@@ -91,13 +95,25 @@ HMAC-DRBG over SHA-384 ([p384](../p384.md)).
 | [bytes](bytes.md) | the scalar, as a secret |
 | [to_pkcs8_der](to_pkcs8_der.md) | the PKCS #8 PrivateKeyInfo, as a secret |
 | [to_sec1_der](to_sec1_der.md) | the SEC 1 ECPrivateKey, as a secret |
-| [to_pem](to_pem.md) | the PKCS #8 as a `PRIVATE KEY` block of PEM, as a secret |
+
+#### From crypto::mixin::private_key
+
+The PEM and sealed forms every private key with a PKCS #8 shares ([mixin::private_key](../mixin/private_key/README.md)), over the
+class's own [to_pkcs8_der](to_pkcs8_der.md) and [from_pkcs8_der](from_pkcs8_der.md); a function over any member of
+[family::private_key](../family/private_key.md) takes the key.
+
+| Function | Description |
+|---|---|
+| [from_pem](../mixin/private_key/from_pem.md) | the key of PEM text, `PRIVATE KEY` or `EC PRIVATE KEY`, or encrypted under a password (static) |
+| [from_pkcs8_der](../mixin/private_key/from_pkcs8_der.md) | the key of an EncryptedPrivateKeyInfo under its password (static) |
+| [to_pem](../mixin/private_key/to_pem.md) | the `PRIVATE KEY` block of PEM in a `secret_text`, or the key sealed under a password |
+| [to_pkcs8_der](../mixin/private_key/to_pkcs8_der.md) | the EncryptedPrivateKeyInfo of the key under a password |
 
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -134,4 +150,6 @@ true
 - [p256::ecdh_key](../p256-ecdh_key/README.md): the key of an agreement
 - [ECDSA](../ecdsa.md): the digest, the nonce, the encodings
 - [p256](../p256.md), [p384](../p384.md): the curves and their rules
+- [family::private_key](../family/private_key.md): the private keys, and a function over any of them
+- [family::signer](../family/signer.md): the keys that sign, and a function over any of them
 - [ed25519::private_key](../ed25519-private_key/README.md): signatures on Curve25519

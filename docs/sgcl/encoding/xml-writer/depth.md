@@ -3,11 +3,12 @@
 # sgcl::encoding::xml::writer::depth
 
 ```cpp
-size_t depth() const noexcept;
+size_t depth() const;
 ```
 
 The number of elements open: started and not yet ended. A program closes every element still open by calling
-[end](end.md) until the depth is 0.
+[end](end.md) until the depth is 0. A writer that has stopped, its stream failed or a mistake made, writes nothing
+more and has no element open: 0.
 
 ## Parameters
 
@@ -23,13 +24,13 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -38,7 +38,10 @@ until an answer comes or the timeout passes.
 The addresses, at least one, each once. Or the [io::error](../../io/error/README.md), its operation `lookup` and its
 path `host`: `net::errc::host_not_found` when no host answered within the timeout, and for an empty name or one that
 is no name; `ECANCELED` for the stop (3–4); the error of the sockets when none of the interfaces could be joined
-(`EADDRNOTAVAIL` when there are none).
+(`EADDRNOTAVAIL` when there are none); for (3–4) awaited by a task on an
+[executor](../../async/executor/README.md), `std::errc::resource_unavailable_try_again` when the engine it starts
+cannot start its tasks ([mdns](README.md#rules)): (1–2) run their task on the scheduler, whose refused start is the
+`std::system_error` of the Exceptions.
 
 ## Complexity
 
@@ -52,8 +55,8 @@ A query on each interface and family, sent at most three times.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;

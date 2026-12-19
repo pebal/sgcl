@@ -3,8 +3,8 @@
 # sgcl::encoding::json::reader::skip, async_skip
 
 ```cpp
-bool skip();                                // (1)
-async::task<bool> async_skip() noexcept;    // (2)
+bool skip() const;                       // (1)
+async::task<bool> async_skip() const;    // (2)
 ```
 
 Checks the next value and passes over it: a scalar, or an array or an object to its closing bracket, every token
@@ -14,7 +14,8 @@ Go's v2 `SkipValue`; a text is valid JSON, as Go's `json.Valid` says, when `skip
 [more](more.md) finds nothing after it.
 
 1. Reads on the thread that calls it.
-2. The same in a task: `co_await r.async_skip()`.
+2. The same in a task: `co_await r.async_skip()`; on a thread, `r.async_skip().wait()`. The task holds the reader's
+   state, not the handle.
 
 ## Parameters
 
@@ -31,15 +32,16 @@ Linear in the length of the value's text, each byte looked at once; nothing of t
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a
+  task is made.
 - (1) What the read of the stream throws; none for a reader of a text.
-- (2) None from the call, which makes the task; what the read of the stream throws inside it comes out of its
-  `co_await`.
+- (2) What the read of the stream throws inside the task comes out of its `co_await`.
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -3,7 +3,7 @@
 # sgcl::net::imap::maildir_backend::mailboxes
 
 ```cpp
-expected<vector<list_entry>, io::error> mailboxes(const string& user) const;
+expected<vector<list_entry>, io::error> mailboxes(string_view user) const;
 ```
 
 Returns the user's folders: INBOX and every `.Name` directory with a `cur/`, their special use (`sgcl-special-use`)
@@ -31,13 +31,13 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/imap.h"
+#include <sgcl/io.h>
+#include <sgcl/net/imap.h>
 
 using namespace sgcl;
 
 int main() {
-    net::imap::maildir_backend mail("mail");   // a directory of the program's
+    net::imap::maildir_backend mail("mail");  // a directory of the program's
     mail.add_user("alice", "secret");
     mail.create("alice", "Sent", net::imap::special_use::sent);
     mail.subscribe("alice", "Sent", true);

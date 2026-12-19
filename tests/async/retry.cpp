@@ -10,11 +10,13 @@
 // coroutine function, an exception that is not retried, the blocking form
 // on a thread; the waits of each jitter within their bounds, and a policy
 // out of its ranges (a multiplier below one, a negative wait).
-#include "tests/types.h"
+#include <tests/types.h>
+#include <tests/common/eventually.h>
 
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 #include <thread>
 
@@ -301,17 +303,21 @@ TEST(Retry_Test, OnAThread) {
     ASSERT_TRUE(r);
     EXPECT_EQ(calls.load(), 3);
     EXPECT_GE(took, 6ms);   // 2 + 4
+    // stopped during a wait: the waits are a minute and the stop comes
+    // once the first call has failed, so exactly one call is made. Waits
+    // of 5 ms against a stop 20 ms later made "at most 6" a question of
+    // when the stopper ran; a stop the wait does not see ends the test a
+    // minute late with a second call
     calls = 0;
     async::stop_source s;
     std::thread stopper([&] {
-        std::this_thread::sleep_for(20ms);
+        (void)test_wait::eventually([&] { return calls.load() >= 1; });
         s.request_stop();
     });
-    auto stopped = async::retry(Flaky{1000, &calls}, exact(0, 5ms), s.token()).wait();
+    auto stopped = async::retry(Flaky{1000, &calls}, exact(0, 60s), s.token()).wait();
     stopper.join();
     ASSERT_FALSE(stopped);
-    EXPECT_GE(calls.load(), 1);
-    EXPECT_LE(calls.load(), 6);
+    EXPECT_EQ(calls.load(), 1);
     async::scheduler::stop();
 }
 
@@ -392,4 +398,25 @@ TEST(Retry_Test, APolicyOutOfRange) {
     EXPECT_EQ(async::detail::retry_delay(p, 100000, 0ms, 0.5), p.max_delay);
     p.max_delay = -1s;
     EXPECT_EQ(async::detail::retry_delay(p, 3, 0ms, 0.5), duration::zero());
+}
+
+// A first wait of zero (or below) and an infinite multiplier: every wait zero,
+// as the formula's; the state's running value went 0 * inf = NaN after the
+// first wait, and every later wait was the cap (fuzz, 2026-10-15)
+TEST(Retry_Test, AZeroFirstWaitTimesInfinity) {
+    for (duration first : {duration::zero(), duration(-1s)}) {
+        async::retry_policy p;
+        p.jitter = async::jitter::none;
+        p.initial = first;
+        p.max_delay = 63ns;
+        p.multiplier = std::numeric_limits<double>::infinity();
+        p.attempts = 10;
+        async::detail::RetryState st(p);
+        for (size_t n = 1; n < 10; ++n, ++st.n) {
+            auto d = st.next(p);
+            ASSERT_TRUE(d);
+            EXPECT_EQ(*d, duration::zero()) << n;
+            EXPECT_EQ(async::detail::retry_delay(p, n, 0ms, 0), duration::zero()) << n;
+        }
+    }
 }

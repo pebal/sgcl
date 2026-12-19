@@ -25,7 +25,9 @@ None.
 
 ## Complexity
 
-Constant; for a task that is done, the destructors of its locals and promise.
+Constant; for a task that is done, the destructors of its locals and promise, run before the call returns: a task
+seen done whose thread is still leaving its final suspension is waited for, a few instructions unless the system
+took that thread off its core there.
 
 ## Exceptions
 
@@ -48,8 +50,8 @@ itself. What follows from that:
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -69,8 +71,8 @@ int main() {
     t.detach();  // nobody waits for it; it runs on
     println("{}", t.done());
 
-    (void)lines.send("one").wait();
-    (void)lines.send("two").wait();
+    lines.send("one").wait();
+    lines.send("two").wait();
     lines.close();
     println("{} lines", *count.receive().wait());
 }
@@ -88,6 +90,6 @@ log: two
 ## See also
 
 - [go](../go.md): a spawn and a detach in one
-- [destroy](destroy.md): destroys a task that never ran or is done
+- [destroy](destroy.md): destroys a task that never ran or is done; lets go of one that started, as detach does
 - [on_unhandled](../on_unhandled.md): what becomes of what a task let go of throws
 - [sgcl::async::task\<T\>](README.md)

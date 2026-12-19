@@ -5,22 +5,28 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/aliases.h"
-#include "../core/string.h"
-#include "../io/error.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API, SGCL_TYPE_VISIBLE
+
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/string.h>
+#include <sgcl/io/error.h>
+#include <sgcl/core/family.h>
 
 #include <cstdint>
 #include <string>
 #include <system_error>
+#include <type_traits>
 
-namespace sgcl::codec {
+namespace sgcl::inline v1::codec {
     namespace detail { using namespace sgcl::detail; }
     // What went wrong in an image file. One list for every format of the
     // module; a format uses the codes that mean something for it. The
     // values start at 1: an error_code of 0 is success, and a code of this
     // list travels as an error_code inside an io::error when a decoder is
     // read as a stream.
-    enum class errc : uint8_t {
+    enum class SGCL_TYPE_VISIBLE errc : uint8_t {
         corrupt = 1,       // data the format does not allow: a bad chunk, a Huffman code with no symbol, a row past the image
         checksum,          // a PNG chunk's CRC-32 or the zlib stream's Adler-32 does not match
         unexpected_end,    // the data ends in the middle
@@ -31,7 +37,8 @@ namespace sgcl::codec {
                            // an image the format cannot hold (a JPEG or GIF side past 65535, a PNG side past 2^31 - 1) or the system's encoder
                            // does not take (JPEG's quality outside 1..100 and subsampling outside the list are a thrown
                            // std::invalid_argument, a contract)
-        io                 // the source or the sink failed: io_error() says how
+        io,                // the source or the sink failed: io_error() says how
+        not_found          // nothing to read in an image: no QR code or barcode where qr::read and barcode::read looked
     };
 
     namespace detail {
@@ -42,25 +49,11 @@ namespace sgcl::codec {
                 return "codec";
             }
 
-            std::string message(int c) const noexcept override {
-                switch (static_cast<errc>(c)) {
-                    case errc::corrupt: return "corrupt image data";
-                    case errc::checksum: return "checksum mismatch";
-                    case errc::unexpected_end: return "unexpected end of data";
-                    case errc::unsupported: return "unsupported feature";
-                    case errc::too_large: return "size limit exceeded";
-                    case errc::invalid_argument: return "invalid argument";
-                    case errc::io: return "input/output error";
-                }
-                return "unknown codec error";
-            }
+            SGCL_API std::string message(int c) const noexcept override;
         };
     }
 
-    inline const std::error_category& codec_category() noexcept {
-        static const detail::CodecCategory instance;
-        return instance;
-    }
+    SGCL_API const std::error_category& codec_category() noexcept;
 
     inline error_code make_error_code(errc e) noexcept {
         return error_code(static_cast<int>(e), codec_category());
@@ -70,13 +63,14 @@ namespace sgcl::codec {
 template<>
 struct std::is_error_code_enum<sgcl::codec::errc> : std::true_type {};
 
-namespace sgcl::codec {
+namespace sgcl::inline v1::codec {
     // The error of every format of the module: the code, the byte of the
     // input where it was found, and the error of the stream when the input
     // came from one and that failed. A value: copied, compared, held in an
     // expected.
-    class error {
+    class SGCL_TYPE_VISIBLE error {
     public:
+        using families = sgcl::families<sgcl::family::error>;
         // No code of the list (errc{}, 0) at offset 0: what an error is
         // before anything is assigned to it; message() says "no error"
         error() noexcept = default;
@@ -131,25 +125,7 @@ namespace sgcl::codec {
         // "offset 1234: checksum mismatch", "offset 8: png: CRC-32 of chunk
         // IHDR", "offset 512: input/output error: read: ..."; "no error" for
         // an error of no code (a default one)
-        string message() const noexcept {
-            if (_code == errc{}) {
-                return string("no error");
-            }
-            std::string m = "offset ";
-            m += std::to_string(_offset);
-            m += ": ";
-            if (!_detail.empty()) {
-                m.append(_detail.data(), _detail.size());
-            } else {
-                m += codec_category().message(static_cast<int>(_code));
-            }
-            if (_io) {
-                m += ": ";
-                auto t = _io->message();
-                m.append(t.data(), t.size());
-            }
-            return string(m);
-        }
+        SGCL_API string message() const noexcept;
 
         SGCL_INLINE_HOT friend bool operator==(const error& a, const error& b) noexcept {
             return a._code == b._code && a._offset == b._offset && a._detail == b._detail && a._io == b._io;
@@ -167,11 +143,15 @@ namespace sgcl::codec {
         // io::reader fails with an io::error of the codec category ("read
         // png: checksum mismatch"), the one of its source passed on as it
         // was
-        inline io::error to_io_error(const error& e, const char* format) noexcept {
-            if (e.io_error()) {
-                return *e.io_error();
-            }
-            return io::error(make_error_code(e.code()), "read", format);
-        }
+        SGCL_API io::error to_io_error(const error& e, const char* format) noexcept;
     }
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::codec::error) == 64);
+    static_assert(alignof(sgcl::codec::error) == 8);
+}
+#endif
+// ABI layout end

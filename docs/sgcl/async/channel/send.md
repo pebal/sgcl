@@ -45,8 +45,9 @@ A send that waits allocates its waiter, one managed object.
 
 - The call: (1) what the copy or the move constructor of `T` throws, (2) what the move constructor of `T` throws;
   none when they are noexcept. (3) None.
-- Carried out: `std::system_error` when the send wakes a waiting task and the wake starts the scheduler's workers,
-  one of which cannot be started; what the move constructor of `T` throws.
+- Carried out: `std::system_error` when the send hands its element straight to a waiting receiver (an empty buffer, a
+  rendezvous) and the wake of the receiver's task starts the scheduler's workers, one of which cannot be started;
+  what the move constructor of `T` throws.
 
 A move of `T` that throws leaves the channel as it was: the element is not delivered, a receiver it was
 being handed to waits on, and a slot of the buffer it was being moved into is passed over by the receives. A send
@@ -58,11 +59,29 @@ A send to a closed channel gives `false` where Go panics. A debug build asserts 
 carried out: `ch.send(v);` alone sends nothing. `.wait()` is never written in a task, where it would hold a worker
 from every other task.
 
+The receivers a send serves from the buffer after its element went in (waiting receivers it finds after its push: ones
+that registered meanwhile, or that a slot another send had not finished held back) are woken without throwing: a
+receiver whose wake cannot start the scheduler's workers runs at their next start, and the send serves the others all
+the same.
+
+In a destructor the collector runs (a member of garbage, a local of an abandoned task), on a channel that dies in the
+same sweep, `send(v).wait()` gives `false` at once, as on a closed channel: nothing of its state is read ([the rules
+of core](../../core/README.md#the-rules), rule 5).
+
+In such a destructor on a live channel, a send never waits for a [select](../select.md) still registering its cases
+(its next case's push may wait for that very collection): the select's case is marked and left, where a thread of the
+program would wait for the registration and serve it. Into a buffer with room the element goes in as always and the
+select's look takes it; into a rendezvous whose only receiver is that select, `send(v).wait()` waits on as a waiting
+sender until a receive takes the element, the select's next look among them, and `try_send(v)` gives `false`. A
+receiver another thread holds at that moment (a select's case taken through another of its channels) is waited for, as
+on every thread, until that thread's move of one element ends: an element whose move makes managed memory at the
+memory ceiling makes that wait one for the collection the destructor runs in ([How it works](README.md#how-it-works)).
+
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -98,7 +117,7 @@ true
 
 ## See also
 
-- [try_send](try_send.md): sends only when it can without waiting
+- [try_send](try_send.md): sends only when it can without waiting for a receiver
 - [on_send](on_send.md): a send as a case of a select
 - [receive](receive.md), [close](close.md)
 - [sgcl::async::channel\<T\>](README.md)

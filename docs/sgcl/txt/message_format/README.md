@@ -3,14 +3,14 @@
 # sgcl::txt::message_format
 
 ```cpp
-#include "sgcl/txt/message_format.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/message_format.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     class message_format;
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::txt::message_format` is a message of ICU's MessageFormat, version 1 — the syntax ICU4C and ICU4J read and the
 translation tools write (Crowdin, Lokalise, Weblate, FormatJS) — read once for a locale and written many times with
@@ -19,13 +19,21 @@ what it answers, ICU the oracle of its tests, with the differences the rules nam
 
 ## Rules
 
-- A handle of one word to an immutable message: copies share it, any number of threads write with it.
+- A handle of one word to an immutable message: copies share it ([operator==](operator_cmp.md) says whether two are
+  one), any number of threads write with it. The message as it was read — its text, its parts, the cases of its plurals
+  and selects, its numbers' formats — is managed memory, so a message let go of is counted by the collector's trigger.
+- A `message_format` takes part in the atomics by its word ([atomic](../../core/atomic-handle/README.md)),
+  `atomic<txt::message_format>` and `atomic_ref<txt::message_format>`, compared by identity.
 - Version 1 and not MessageFormat 2 (Unicode, CLDR 47): the syntax the catalogs in use are written in.
 - Numbers are grouped as CLDR says (its minimum grouping digits: `1000` in Polish), as ICU's NumberFormatter and
   JavaScript's Intl group them; ICU's MessageFormat, through its older DecimalFormat, groups every number of four
   digits. A pattern of the message's own (`#,##0`) groups as it says.
 - A locale without a region writes the currency of its likely region (`de`: euro), where ICU's MessageFormat writes
   `¤` or `XXX`. Dates are Gregorian in every locale (ICU writes the Persian calendar for `fa`).
+- Dates and times (`{d, date, long}`, `{t, time, short}`) are written in the locale's way only when the program
+  includes [sgcl/time/message_dates.h](../../time/message_dates.md), as the example does. Without it the program
+  compiles and runs, and the argument comes out as the value given: `{d, date, long}` of
+  `"2026-12-24T18:00:00+01:00"` writes `2026-12-24T18:00:00+01:00`, not `24 grudnia 2026`.
 - The zone names of `z` and `zzzz` and the long currency names come from the optional headers of the
   [display names](../names.md).
 
@@ -49,12 +57,18 @@ what it answers, ICU the oracle of its tests, with the differences the rules nam
 | [where](where.md) | the locale it writes for |
 | [pattern](pattern.md) | the text it was read from |
 
+## Non-member functions
+
+| Function | Description |
+|---|---|
+| [operator==](operator_cmp.md) | whether two handles share one read message |
+
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/time.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/time/message_dates.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

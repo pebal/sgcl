@@ -30,6 +30,30 @@
 //   load_cold           zone::load of every zone of the database, once each
 //   load_cached         zone::load of one name again (Go: LoadLocation, which
 //                       reads the file every time)
+//   load_first          the process's first zone::load, one sample a process:
+//                       the listing of the database made once is in it (Go:
+//                       the first LoadLocation)
+//   load_refused        zone::load of a name the database spells otherwise
+//                       ("america/new_york"): refused, nothing kept (Go: none,
+//                       LoadLocation opens the file, which a file system
+//                       blind to case finds)
+//   load_builtin        a zone of the built-in database (sgcl/time/tzdata.h) made
+//                       from its record, every name in turn, nothing kept (Go:
+//                       LoadLocationFromTZData of the files of the zoneinfo.zip
+//                       that time/tzdata embeds, already out of the zip)
+//   period_parse        time::period::parse("P1Y2M10DT2H30M") (Go: none; Java: Period.parse and
+//                       Duration.parse of its two halves, benchmarks/java/Periods.java)
+//   period_format       its to_string() (Java: the two toString()s)
+//   period_between      between(a, b) of two dates of 4096 drawn pairs (Java: Period.between)
+//   period_plus         a date plus P1Y2M10D (Java: LocalDate.plus(Period))
+//   period_zoned        a datetime of Europe/Warsaw plus P1M1D (Java: ZonedDateTime.plus)
+//   calendar_to_<c>     to_calendar of the dates of 4096 instants from 1900 to 2100 in the
+//                       calendar c: buddhist, japanese, persian, civil (islamic_civil),
+//                       umalqura (islamic_umalqura), hebrew (Go: none; ICU 78's
+//                       Calendar::setTime and get of era, year, month and day, a scratch
+//                       program, no reference in the tree)
+//   calendar_from_<c>   from_calendar of those dates' fields back (ICU: Calendar::set and
+//                       getTime)
 //   cron_parse          cron::parse("*/5 9-17 * * mon-fri") (Go: none in the standard
 //                       library; the usual schedulers' reading written out in go/time/cron.go)
 //   cron_next_utc       cron::next of that expression after an instant, in UTC
@@ -37,8 +61,9 @@
 //
 // The instants are 4096 drawn once by splitmix64, walked in order; the
 // loop runs for about two seconds after a quarter of a second thrown away.
-#include "benchmarks/common.h"
-#include "sgcl/time/time.h"
+#include <benchmarks/common.h>
+#include <sgcl/time/time.h>
+#include <sgcl/time/tzdata.h>
 
 #include <chrono>
 #include <cstdint>
@@ -96,6 +121,26 @@ int main(int argc, char** argv) {
     std::string what = argv[1];
     std::string variant = argv[2];
     bool std_ = variant == "std";
+    if (what == "load_first" || what == "load_refused") {
+        // load_first: the process's first load, the listing of the database
+        // made for it included; one call, so the line is one sample (run it
+        // in several processes). load_refused: a name the database spells
+        // otherwise ("america/new_york"), again and again
+        if (what == "load_first") {
+            auto t0 = bench::Clock::now();
+            sink = uint64_t(time::zone::load("America/New_York")->name().size());
+            double wall = bench::seconds_since(t0);
+            std::printf("time %s variant=%s ns/op=%.2f wall=%.6fs\n", what.c_str(), variant.c_str(), wall * 1e9, wall);
+            return 0;
+        }
+        (void)time::zone::load("America/New_York");
+        sgcl::string text("america/new_york");
+        auto refused = [&](size_t) { return uint64_t(time::zone::load(text).has_value()); };
+        run_for(refused, 0.25);   // thrown away
+        auto [calls, wall] = run_for(refused, 2.0);
+        std::printf("time %s variant=%s ns/op=%.2f wall=%.2fs\n", what.c_str(), variant.c_str(), wall * 1e9 / double(calls), wall);
+        return 0;
+    }
     time::zone warsaw = time::zone::load("Europe/Warsaw").value();
     auto recent = instants(1767225600, 1798761600);        // 2026
     auto wide = instants(-2208988800, 4102444800);         // 1900 to 2100
@@ -166,7 +211,7 @@ int main(int argc, char** argv) {
         } else {
             measure([&](size_t i) {
                 txt::format_sink out(buffer, sizeof buffer);
-                time::detail::layout_writer::write(out, local_times[i], l);
+                time::detail::LayoutWriter::write(out, local_times[i], l);
                 return uint64_t(out.size());
             });
         }
@@ -205,7 +250,63 @@ int main(int argc, char** argv) {
         bool local = what == "cron_next_local";
         time::cron c("*/5 9-17 * * mon-fri", local ? warsaw : time::zone::utc());
         auto& ts = local ? local_times : utc_times;
-        measure([&](size_t i) { return uint64_t(c.next(ts[i])->unix()); });
+        measure([&](size_t i) { return uint64_t(c.next(ts[i])->unix_seconds()); });
+    } else if (what == "load_builtin") {
+        std::vector<std::string> names = time::detail::tzdata::names();
+        sgcl::vector<sgcl::string> keys;
+        for (auto& n : names) {
+            keys.push_back(sgcl::string(n));
+        }
+        measure([&](size_t i) { return uint64_t((*time::detail::tzdata::load(keys[i % keys.size()]))->at.size()); });
+    } else if (what == "period_parse") {
+        sgcl::string text("P1Y2M10DT2H30M");
+        measure([&](size_t) { return uint64_t(time::period::parse(text)->days()); });
+    } else if (what == "period_format") {
+        time::period p(1, 2, 10, std::chrono::minutes(150));
+        measure([&](size_t) { return uint64_t(p.to_string().size()); });
+    } else if (what == "period_between" || what == "period_plus") {
+        std::vector<time::date> a, b;
+        uint64_t s = 1;
+        for (int k = 0; k < 4096; ++k) {
+            int64_t d = int64_t(splitmix(s) % 40000) - 20000;
+            a.push_back(time::date(1970, 1, 1).add_days(int(d)));
+            b.push_back(a.back().add_days(int(splitmix(s) % 4000)));
+        }
+        time::period p(1, 2, 10);
+        if (what == "period_between") {
+            measure([&](size_t i) { return uint64_t(time::between(a[i], b[i]).days()); });
+        } else {
+            measure([&](size_t i) { return uint64_t((a[i] + p).days_until(time::date())); });
+        }
+    } else if (what == "period_zoned") {
+        time::period p(0, 1, 1);
+        measure([&](size_t i) { return uint64_t((local_times[i] + p).unix_seconds()); });
+    } else if (what.rfind("calendar_to_", 0) == 0 || what.rfind("calendar_from_", 0) == 0) {
+        bool to = what.rfind("calendar_to_", 0) == 0;
+        std::string name = what.substr(to ? 12 : 14);
+        time::calendar c = name == "buddhist" ? time::calendar::buddhist
+                         : name == "japanese" ? time::calendar::japanese
+                         : name == "persian"  ? time::calendar::persian
+                         : name == "civil"    ? time::calendar::islamic_civil
+                         : name == "umalqura" ? time::calendar::islamic_umalqura
+                         : name == "hebrew"   ? time::calendar::hebrew
+                                              : time::calendar::gregorian;
+        if (c == time::calendar::gregorian) {
+            std::fprintf(stderr, "unknown calendar %s\n", name.c_str());
+            return 2;
+        }
+        std::vector<time::calendar_date> fields;
+        for (auto& d : dates) {
+            fields.push_back(time::to_calendar(d, c));
+        }
+        if (to) {
+            measure([&](size_t i) {
+                auto f = time::to_calendar(dates[i], c);
+                return uint64_t(f.year * 512 + f.month * 32 + f.day);
+            });
+        } else {
+            measure([&](size_t i) { return uint64_t(time::from_calendar(fields[i])->days_until(time::date())); });
+        }
     } else if (what == "load_cached") {
         measure([&](size_t) { return uint64_t(time::zone::load("America/New_York")->name().size()); });
     } else {

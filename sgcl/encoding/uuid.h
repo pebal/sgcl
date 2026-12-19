@@ -5,26 +5,30 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "error.h"
-#include "../core/aliases.h"
-#include "../core/array.h"
-#include "../core/expected.h"
-#include "../core/slice.h"
-#include "../core/string.h"
-#include "../math/random.h"
-#include "../time/datetime.h"
-#include "../time/zone.h"
-#include "../txt/format.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/encoding/error.h>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/array.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/core/mixin/text.h>   // detail::array_text
+#include <sgcl/core/string.h>
+#include <sgcl/time/datetime.h>
+#include <sgcl/time/zone.h>
+#include <sgcl/txt/format.h>
 
 #include <atomic>
-#include <chrono>
 #include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <functional>
+#include <string>
 #include <string_view>
 
-namespace sgcl::encoding {
+namespace sgcl::inline v1::encoding {
     namespace detail {
         using namespace sgcl::detail;
 
@@ -48,6 +52,23 @@ namespace sgcl::encoding {
             return uuid_nibbles.value[uint8_t(c)];
         }
 
+        // Whether t begins with "urn:uuid:" in any case: the scheme and the
+        // namespace identifier of a URN are not case-sensitive (RFC 8141
+        // §3.1, RFC 9562 §4), "Urn:UUID:" as good as "urn:uuid:"
+        SGCL_INLINE_HOT constexpr bool uuid_urn_prefix(std::string_view t) noexcept {
+            constexpr std::string_view prefix = "urn:uuid:";
+            if (t.size() < prefix.size()) {
+                return false;
+            }
+            for (size_t i = 0; i < prefix.size(); ++i) {
+                const char c = t[i] >= 'A' && t[i] <= 'Z' ? char(t[i] + 32) : t[i];
+                if (c != prefix[i]) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
         // The sixteen bytes of a text in one of the forms parse takes; 0 when
         // it is one, else the offset of the byte that broke it plus 1, and in
         // hex_fault whether that byte is a digit's place (invalid_character)
@@ -55,7 +76,7 @@ namespace sgcl::encoding {
         constexpr size_t uuid_parse(std::string_view t, uint8_t (&out)[16], bool& hex_fault) noexcept {
             hex_fault = false;
             size_t base = 0;
-            if (t.size() == 45 && (t.substr(0, 9) == "urn:uuid:" || t.substr(0, 9) == "URN:UUID:")) {
+            if (t.size() == 45 && uuid_urn_prefix(t)) {
                 base = 9;
             } else if (t.size() == 38) {
                 if (t[0] != '{') {
@@ -123,23 +144,11 @@ namespace sgcl::encoding {
         // The thread's stream of random words, keyed from the system and
         // keyed again in the child of a fork, so that a parent and its child
         // never draw the same UUIDs
-        inline uint64_t uuid_random() noexcept {
-            struct Source {
-                math::random stream;
-                uint64_t generation = math::detail::fork_generation.load(std::memory_order_relaxed);
-            };
-            thread_local Source source;
-            uint64_t now = math::detail::fork_generation.load(std::memory_order_relaxed);
-            if (source.generation != now) {
-                source.stream = math::random();
-                source.generation = now;
-            }
-            return source.stream.next_uint64();
-        }
+        SGCL_API uint64_t uuid_random() noexcept;
 
         // The last v7's millisecond and counter (48 + 12 bits) of the
         // process: every v7 takes a greater pair than the one before
-        inline std::atomic<uint64_t> uuid_v7_last{0};
+        SGCL_API extern constinit std::atomic<uint64_t> uuid_v7_last;
     }
 
     // A UUID of RFC 9562: sixteen bytes, a plain value with no pointer (a
@@ -160,64 +169,36 @@ namespace sgcl::encoding {
         // The nil UUID, all zeros
         constexpr uuid() noexcept = default;
 
-        // A literal: one that is not a UUID is an error of the compiler
+        // A literal: one that is not a UUID is an error of the compiler. A
+        // char array is read up to its first NUL or its end, never past
+        // (RULES 4, DESIGN 980)
         template<size_t N>
         explicit consteval uuid(const char (&text)[N]) {
             bool hex = false;
-            if (detail::uuid_parse(std::string_view(text, N - 1), _bytes, hex) != 0) {
+            if (detail::uuid_parse(sgcl::detail::array_text<char, std::char_traits<char>>(text), _bytes, hex) != 0) {
                 throw "not a UUID";
             }
         }
 
         // parse's value, or bad_expected_access<encoding::error>
-        explicit uuid(const string& text)
-        : uuid(parse(text).value()) {
-        }
+        SGCL_API explicit uuid(string_view text);
+
+        // A null pointer is no text (a std::string_view would take it and
+        // read address 0): refused at compile time, as a literal 0 is
+        uuid(std::nullptr_t) = delete;
 
         // Of its sixteen bytes, as they are written
-        explicit uuid(const array<uint8_t, 16>& bytes) noexcept {
-            for (size_t i = 0; i < 16; ++i) {
-                _bytes[i] = bytes[i];
-            }
-        }
+        SGCL_API explicit uuid(const array<uint8_t, 16>& bytes) noexcept;
 
         // The forms Go's google/uuid and Python read: 8-4-4-4-12, the same
         // in braces or after urn:uuid:, and 32 hex digits; either case
-        static expected<uuid, error> parse(const string& text) noexcept {
-            uuid u;
-            bool hex = false;
-            size_t at = detail::uuid_parse(text.view(), u._bytes, hex);
-            if (at == 0) {
-                return u;
-            }
-            if (hex) {
-                return unexpected<error>(error(errc::invalid_character, at - 1, string("invalid character ") + detail::quoted_byte(uint8_t(text[at - 1])) + " in a UUID"));
-            }
-            if (at > text.size()) {
-                return unexpected<error>(error(errc::syntax, text.size(), string("not a UUID: its length is ") + string(std::to_string(text.size()))));
-            }
-            return unexpected<error>(error(errc::syntax, at - 1, string("not a UUID: ") + detail::quoted_byte(uint8_t(text[at - 1])) + " out of place"));
-        }
+        SGCL_API static expected<uuid, error> parse(string_view text) noexcept;
 
         // Of sixteen bytes; errc::syntax for another count
-        static expected<uuid, error> from_bytes(const slice<const byte>& bytes) noexcept {
-            if (bytes.size() != 16) {
-                return unexpected<error>(error(errc::syntax, bytes.size() < 16 ? bytes.size() : 16, string("not a UUID: ") + string(std::to_string(bytes.size())) + " bytes, not 16"));
-            }
-            uuid u;
-            std::memcpy(u._bytes, bytes.data(), 16);
-            return u;
-        }
+        SGCL_API static expected<uuid, error> from_bytes(span<const byte> bytes) noexcept;
 
         // Version 4: 122 random bits
-        static uuid v4() noexcept {
-            uuid u;
-            uint64_t a = detail::uuid_random(), b = detail::uuid_random();
-            u._put(a, b);
-            u._bytes[6] = uint8_t((u._bytes[6] & 0x0F) | 0x40);
-            u._bytes[8] = uint8_t((u._bytes[8] & 0x3F) | 0x80);
-            return u;
-        }
+        SGCL_API static uuid v4() noexcept;
 
         // Version 7: the Unix time in milliseconds, then a counter of 12
         // bits and 62 random bits. Every v7 of the process is greater than
@@ -226,21 +207,7 @@ namespace sgcl::encoding {
         // counter plus one, a counter full carries into the millisecond (RFC
         // 9562 §6.2, method 1); a new millisecond starts its counter at a
         // random value below 2048, which leaves room to count
-        static uuid v7() noexcept {
-            auto ms = uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count());
-            uint64_t r = detail::uuid_random();
-            uint64_t now = (ms & 0xFFFFFFFFFFFFull) << 12 | (r & 0x7FF);
-            uint64_t prev = detail::uuid_v7_last.load(std::memory_order_relaxed);
-            uint64_t next;
-            do {
-                next = (now >> 12) > (prev >> 12) ? now : prev + 1;
-            } while (!detail::uuid_v7_last.compare_exchange_weak(prev, next, std::memory_order_relaxed));
-            uuid u;
-            uint64_t high = (next >> 12) << 16 | 0x7000 | (next & 0xFFF);
-            u._put(high, detail::uuid_random());
-            u._bytes[8] = uint8_t((u._bytes[8] & 0x3F) | 0x80);
-            return u;
-        }
+        SGCL_API static uuid v7() noexcept;
 
         static constexpr uuid nil() noexcept {
             return uuid();
@@ -277,33 +244,7 @@ namespace sgcl::encoding {
         // The instant of a version 1, 6 or 7 of the RFC's variant: 100 ns
         // since 1582-10-15 for 1 and 6, milliseconds since 1970 for 7; in
         // UTC. nullopt for every other
-        optional<time::datetime> timestamp() const noexcept {
-            if (variant() != variant_kind::rfc9562) {
-                return nullopt;
-            }
-            uint64_t t;
-            switch (version()) {
-                case 1:
-                    t = uint64_t(_word(0, 4)) | uint64_t(_word(4, 2)) << 32 | uint64_t(_word(6, 2) & 0x0FFF) << 48;
-                    break;
-                case 6:
-                    t = uint64_t(_word(0, 4)) << 28 | uint64_t(_word(4, 2)) << 12 | (_word(6, 2) & 0x0FFF);
-                    break;
-                case 7:
-                    return time::datetime::from_unix_milli(int64_t(uint64_t(_word(0, 4)) << 16 | _word(4, 2)), time::zone::utc());
-                default:
-                    return nullopt;
-            }
-            // 100 ns intervals since 1582-10-15T00:00:00Z: the days to 1970
-            // are 141427
-            int64_t ticks = int64_t(t) - int64_t(141427) * 86400 * 10000000;
-            int64_t seconds = ticks >= 0 ? ticks / 10000000 : -((-ticks + 9999999) / 10000000);
-            int64_t rest = ticks - seconds * 10000000;
-            if (seconds > -9223372036 && seconds < 9223372036) {
-                return time::datetime::from_unix_nano(seconds * 1000000000 + rest * 100, time::zone::utc());
-            }
-            return time::datetime::from_unix(seconds, time::zone::utc());
-        }
+        SGCL_API optional<time::datetime> timestamp() const noexcept;
 
         SGCL_INLINE_HOT constexpr bool is_nil() const noexcept {
             for (auto b : _bytes) {
@@ -315,11 +256,7 @@ namespace sgcl::encoding {
         }
 
         // 8-4-4-4-12, lower case
-        string to_string() const noexcept {
-            return detail::StringAccess::filled<string>(36, [&](char* out) {
-                _write(out);
-            });
-        }
+        SGCL_API string to_string() const noexcept;
 
         SGCL_INLINE_HOT friend constexpr bool operator==(const uuid& a, const uuid& b) noexcept {
             for (size_t i = 0; i < 16; ++i) {
@@ -384,11 +321,7 @@ namespace sgcl::encoding {
 
     static_assert(sizeof(uuid) == 16);
 
-    inline void format_value(txt::format_sink& out, const uuid& id, const txt::format_spec& spec) noexcept {
-        char text[36];
-        id._write(text);
-        txt::write_padded(out, std::string_view(text, 36), spec);
-    }
+    SGCL_API void format_value(txt::format_sink& out, const uuid& id, const txt::format_spec& spec) noexcept;
 }
 
 // Which specifications a uuid takes: none but the width, the fill and the
@@ -410,3 +343,12 @@ struct std::hash<sgcl::encoding::uuid> {
         return id.hash();
     }
 };
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::encoding::uuid) == 16);
+    static_assert(alignof(sgcl::encoding::uuid) == 1);
+}
+#endif
+// ABI layout end

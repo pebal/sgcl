@@ -3,7 +3,7 @@
 # sgcl::encoding::big_endian::write_u16
 
 ```cpp
-static void write_u16(const slice<byte>& at, uint16_t v) noexcept;
+static void write_u16(span<byte> at, uint16_t v) noexcept;
 ```
 
 Writes the 16 bits of `v` into the front of `at`, the high byte first: Go's `binary.BigEndian.PutUint16`. `at` holds
@@ -31,14 +31,14 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     array<byte, 4> bytes = {};
-    encoding::big_endian::write_u16(bytes.as_slice(1), 0xCAFE);
+    encoding::big_endian::write_u16(bytes.as_span().subspan(1), 0xCAFE);
     println(encoding::hex::encode(bytes));
 }
 ```

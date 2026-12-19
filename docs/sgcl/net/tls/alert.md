@@ -3,7 +3,7 @@
 # sgcl::net::tls::alert
 
 ```cpp
-#include "sgcl/net/tls/error.h"   // or "sgcl/net/tls.h"
+#include <sgcl/net/tls/error.h>   // or <sgcl/net/tls.h>
 
 namespace sgcl::net::tls {
     enum class alert : uint8_t {
@@ -27,6 +27,7 @@ namespace sgcl::net::tls {
         internal_error = 80,
         inappropriate_fallback = 86,
         user_canceled = 90,
+        no_renegotiation = 100,
         missing_extension = 109,
         unsupported_extension = 110,
         unrecognized_name = 112,
@@ -42,7 +43,8 @@ template<>
 struct std::is_error_code_enum<sgcl::net::tls::alert> : std::true_type {};
 ```
 
-The alerts of TLS 1.3 (RFC 8446 §6.2), by their numbers on the wire. An alert this side sent ends a connection
+The alerts of TLS 1.3 (RFC 8446 §6.2) and TLS 1.2's `no_renegotiation` (RFC 5246 §7.2.2), by their numbers on
+the wire. An alert this side sent ends a connection
 with an [io::error](../../io/error/README.md) of the category `"tls"` ([category](category.md)) whose code is the alert's
 number: `std::is_error_code_enum` is specialized, so an `alert` converts to an `error_code`
 ([make_error_code](make_error_code.md)) and `e.code() == net::tls::alert::decode_error` asks for it. An alert the
@@ -67,11 +69,12 @@ peer sent has a code of its own in the category, and [alert_of](alert_of.md) giv
 | `access_denied` | "access denied": a valid certificate the peer does not let through |
 | `decode_error` | "error decoding message": a message that does not parse |
 | `decrypt_error` | "error decrypting message": a signature or a `Finished` that does not verify |
-| `protocol_version` | "protocol version not supported": a peer with no version of the other's range (a client without TLS 1.3 to the server, a server of 1.1 or older, a server of 1.2 to a client whose `min_version` is 1.3) |
+| `protocol_version` | "protocol version not supported": a peer with no version of the other's range (a peer of 1.1 or older, a server of 1.2 to a client whose `min_version` is 1.3, a client of 1.2 to a server whose `min_version` is 1.3) |
 | `insufficient_security` | "insufficient security level": parameters weaker than the peer accepts |
 | `internal_error` | "internal error": a failure of the sender's own, not of the protocol |
-| `inappropriate_fallback` | "inappropriate fallback": a retry at a lower version the server refuses |
+| `inappropriate_fallback` | "inappropriate fallback": a retry at a lower version the server refuses (TLS_FALLBACK_SCSV in a hello of 1.2 to a server of 1.3, RFC 7507) |
 | `user_canceled` | "user canceled": the handshake abandoned by the sender |
+| `no_renegotiation` | "no renegotiation": TLS 1.2's, a server's answer to a ClientHello after the handshake (a renegotiation, which neither side makes); sent as a warning, and the connection ends with it, its reads and writes failing |
 | `missing_extension` | "missing extension": an extension the message must carry is not there |
 | `unsupported_extension` | "unsupported extension": an extension where the message may not carry it |
 | `unrecognized_name` | "unrecognized name": no server of the name sent (SNI) |
@@ -86,11 +89,11 @@ peer sent has a code of its own in the category, and [alert_of](alert_of.md) giv
 The server refuses a client whose protocols it does not speak; its error is the alert it sent:
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
-#include "sgcl/net/tls.h"
+#include <sgcl/async.h>
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
+#include <sgcl/net/tls.h>
 
 using namespace sgcl;
 

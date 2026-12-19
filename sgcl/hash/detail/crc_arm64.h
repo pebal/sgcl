@@ -5,8 +5,10 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "crc.h"
-#include "crc_fold.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/hash/detail/crc.h>
+#include <sgcl/hash/detail/crc_fold.h>
 
 // The arm64 path of the CRCs: folding by carry-less multiplication (PMULL)
 // for everything from 128 bytes up, and the CRC-32 instructions of ARMv8
@@ -40,7 +42,11 @@
 // start register goes into the first bytes: processing a message from
 // register r is processing it from zero with r XORed into its first
 // bytes.
-#include "../../core/detail/cpu.h"
+#include <sgcl/core/detail/cpu.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
 
 #if defined(SGCL_CPU_ARM64) && !defined(SGCL_HASH_PORTABLE)
 #define SGCL_HASH_ARM64 1
@@ -48,35 +54,24 @@
 #include <arm_acle.h>
 #include <arm_neon.h>
 
-namespace sgcl::hash::detail {
-    SGCL_TARGET_ARM64_CRYPTO
-    inline uint8x16_t fold_lane(uint8x16_t v, uint64_t lo, uint64_t hi) noexcept {
-        poly64x2_t w = vreinterpretq_p64_u8(v);
-        poly128_t a = vmull_p64(vgetq_lane_p64(w, 0), poly64_t(lo));
-        poly128_t b = vmull_p64(vgetq_lane_p64(w, 1), poly64_t(hi));
-        return veorq_u8(vreinterpretq_u8_p128(a), vreinterpretq_u8_p128(b));
-    }
+namespace sgcl::inline v1::hash::detail {
+    SGCL_API SGCL_TARGET_ARM64_CRYPTO
+    uint8x16_t fold_lane(uint8x16_t v, uint64_t lo, uint64_t hi) noexcept;
 
     // The whole 64-byte blocks of p[0, n) (n >= 64) folded into 16 bytes
     // whose CRC from a zero register is the register after them; p and n
     // are moved past the blocks, fewer than 64 bytes left
-    SGCL_TARGET_ARM64_CRYPTO
-    inline uint8x16_t crc_fold(uint64_t reg, const unsigned char*& p, size_t& n, const FoldKeys& k) noexcept {
-        uint8x16_t x0 = veorq_u8(vld1q_u8(p), vreinterpretq_u8_u64(vcombine_u64(vcreate_u64(reg), vcreate_u64(0))));
-        uint8x16_t x1 = vld1q_u8(p + 16);
-        uint8x16_t x2 = vld1q_u8(p + 32);
-        uint8x16_t x3 = vld1q_u8(p + 48);
-        p += 64;
-        n -= 64;
-        for (; n >= 64; p += 64, n -= 64) {
-            x0 = veorq_u8(fold_lane(x0, k.lo512, k.hi512), vld1q_u8(p));
-            x1 = veorq_u8(fold_lane(x1, k.lo512, k.hi512), vld1q_u8(p + 16));
-            x2 = veorq_u8(fold_lane(x2, k.lo512, k.hi512), vld1q_u8(p + 32));
-            x3 = veorq_u8(fold_lane(x3, k.lo512, k.hi512), vld1q_u8(p + 48));
-        }
-        return veorq_u8(veorq_u8(fold_lane(x0, k.lo384, k.hi384), fold_lane(x1, k.lo256, k.hi256)),
-                        veorq_u8(fold_lane(x2, k.lo128, k.hi128), x3));
-    }
+    SGCL_API SGCL_TARGET_ARM64_CRYPTO
+    uint8x16_t crc_fold(uint64_t reg, const unsigned char*& p, size_t& n, const FoldKeys& k) noexcept;
+
+    // The register after p[0, n), any n, of the model whose constants k
+    // are (crc_fold.h): the register in the 64-bit reflected frame; with
+    // msb_first, each byte's bits reversed on the way in (vrbit). Under 16
+    // bytes the bytes go into one 16-byte block behind zeros; at 64 and
+    // more four lanes; whole 16-byte blocks one lane; the last part of a
+    // block shifted in by table lookups; then Barrett's reduction
+    SGCL_API SGCL_TARGET_ARM64_CRYPTO
+    uint64_t crc_fold_any(const CrcFoldConstants& k, uint64_t reg, const unsigned char* p, size_t n, bool msb_first) noexcept;
 
     // The CRC-32 instructions, IEEE or Castagnoli by the polynomial
     template<uint32_t Poly>
@@ -139,14 +134,13 @@ namespace sgcl::hash::detail {
         return crc32_instructions<Poly>(reg, p, n);
     }
 
+    // CRC-64: slicing by eight under 32 bytes, folding to the end from
+    // there (2026-10-14, M2: 16 bytes 10.3 ns slicing / 11.7 folding, 32
+    // bytes 20.7 / 13.2, 127 bytes 93 / 22, 1000 bytes 64 / 42)
     template<uint64_t Poly>
-    SGCL_TARGET_ARM64_CRYPTO
     inline uint64_t crc64_update_arm64(uint64_t reg, const unsigned char* p, size_t n) noexcept {
-        if (n >= 128) {
-            uint8x16_t v = crc_fold(reg, p, n, fold_keys<uint64_t, Poly>);
-            unsigned char folded[16];
-            vst1q_u8(folded, v);
-            reg = crc_update_portable<uint64_t, Poly>(0, folded, 16);
+        if (n >= 32) {
+            return crc_fold_any(crc_fold_of<Poly>, reg, p, n, false);
         }
         return crc_update_portable<uint64_t, Poly>(reg, p, n);
     }

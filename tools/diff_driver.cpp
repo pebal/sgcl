@@ -13,7 +13,7 @@
 //   N base ours theirs          merge3 with the default markers
 //
 //	clang++ -std=c++20 -O1 -I. tools/diff_driver.cpp -o /tmp/diff_driver
-#include "sgcl/txt/diff.h"
+#include <sgcl/txt/diff.h>
 
 #include <cstdio>
 #include <iostream>
@@ -76,16 +76,16 @@ int main() {
         } else if (mode == "U") {
             txt::unified_options o;
             o.algorithm = f[3] == "patience" ? txt::diff_algorithm::patience : txt::diff_algorithm::myers;
-            print(std::string(txt::unified_diff(s(f[1]), s(f[2]), o).view()));
+            print(std::string(txt::unified_diff(s(f[1]), s(f[2]), o).as_string_view()));
         } else if (mode == "P") {
             txt::patch_options o{size_t(std::stoul(f[3].empty() ? "2" : f[3])), f[4] == "1"};
             auto r = txt::apply_patch(s(f[1]), s(f[2]), o);
-            print(r ? std::string(r->view()) : "ERROR " + std::to_string(r.error().hunk()));
+            print(r ? std::string(r->as_string_view()) : "ERROR " + std::to_string(r.error().hunk()));
         } else if (mode == "M" || mode == "N") {
             txt::merge_options o;
             o.diff3 = mode == "M";
             auto r = txt::merge3(s(f[1]), s(f[2]), s(f[3]), o);
-            print(std::to_string(r.conflicts) + "|" + std::string(r.text.view()));
+            print(std::to_string(r.conflicts) + "|" + std::string(r.text.as_string_view()));
         }
         std::fflush(stdout);
     }

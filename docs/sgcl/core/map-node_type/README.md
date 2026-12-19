@@ -3,7 +3,7 @@
 # sgcl::map\<Key, T, Hash, KeyEqual\>::node_type
 
 ```cpp
-#include "sgcl/core/map.h"   // or "sgcl/core.h"
+#include <sgcl/core/map.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     template<class Key, class T, class Hash = std::hash<Key>, class KeyEqual = std::equal_to<Key>>
@@ -14,7 +14,7 @@ namespace sgcl {
 }
 ```
 
-**Requires [rooted](../rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../box/README.md) outside a stack or a managed object.**
 
 `sgcl::map<Key, T, Hash, KeyEqual>::node_type` is the node handle of a [map](../map/README.md), as
 `std::unordered_map::node_type` is: it owns one node unlinked from a map, with its element, which
@@ -27,9 +27,9 @@ same `Key` and `T`, whatever their hashes and equalities, so a node extracted fr
 
 ## Rules
 
-- The element is destroyed with the handle, wherever that runs, but for a handle dying in a sweep, inside a managed
-  object nobody refers to any more: its node is garbage of the same sweep, and destroys its element when the
-  sweep reaches it.
+- The element is destroyed with the handle, wherever that runs: a handle dying in a sweep, inside a managed object
+  nobody refers to any more, destroys it there, on a collector thread. The node has no destructor: the collector
+  frees it later and runs nothing on it.
 - Out of a map, the key may be changed through [key()](key.md); the map hashes it again when the
   node is inserted.
 
@@ -56,8 +56,8 @@ same `Key` and `T`, whatever their hashes and equalities, so a node extracted fr
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <type_traits>
 
 using namespace sgcl;

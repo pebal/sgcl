@@ -7,9 +7,44 @@
 // errors, each mechanism (SASL PLAIN, USER/PASS, APOP), STLS, pop3s, the
 // security levels, retrieve's batch pipelined or not, the boundaries; and
 // Python's poplib against the server.
-#include "helpers.h"
+#include <tests/net/pop3/helpers.h>
+#include <sgcl/core/atomic.h>
+#include <sgcl/core/detail/handle_word.h>
+
+#include <concepts>
 
 using namespace pop3_test;
+
+// The client takes part in the atomics by its word (core/detail/handle_word.h;
+// RULES 4 "Shape of types"): store, load, exchange and compare_exchange by the
+// session's identity; the constructor from the word is the protocol's
+static_assert(sgcl::req::handle<pop3::client>);
+static_assert(std::equality_comparable<pop3::client>);
+static_assert(!std::is_constructible_v<pop3::client, sgcl::detail::FromWord, const sgcl::tracked_ptr<pop3::detail::Pop3ClientState>&>);
+
+TEST(Pop3Client, AnAtomicClientByIdentity) {
+    Server s;
+    auto a = pop3::client::connect(s.address(), plain_options());
+    ASSERT_TRUE(a) << str(a.error().message());
+    auto b = pop3::client::connect(s.address(), plain_options("bob", "hunter2"));   // a maildrop of its own: one session a user
+    ASSERT_TRUE(b) << str(b.error().message());
+    const pop3::client copy = *a;
+    EXPECT_TRUE(copy == *a);
+    EXPECT_FALSE(*a == *b);
+    sgcl::atomic<pop3::client> current;
+    EXPECT_TRUE(current.load() == pop3::client());
+    current.store(*a);
+    pop3::client expected = *b;
+    EXPECT_FALSE(current.compare_exchange_strong(expected, *b));
+    EXPECT_TRUE(expected == *a);
+    auto st = current.load().status();   // the session itself, through the loaded handle
+    ASSERT_TRUE(st) << str(st.error().message());
+    EXPECT_EQ(st->messages, 2u);   // alice's two messages (helpers.h)
+    EXPECT_TRUE(current.compare_exchange_strong(expected, *b));
+    EXPECT_TRUE(current.exchange(*a) == *b);
+    EXPECT_TRUE(current.load().quit());
+    EXPECT_TRUE(b->quit());
+}
 
 TEST(Pop3Client, Session) {
     Server s;
@@ -69,7 +104,7 @@ TEST(Pop3Client, Session) {
 TEST(Pop3Client, Mechanisms) {
     Server s([](pop3::server& srv) {
         srv.apop_secret = [](const sgcl::string& user) -> optional<sgcl::string> {
-            return user.view() == "alice" ? optional<sgcl::string>(sgcl::string("secret")) : nullopt;
+            return user.as_string_view() == "alice" ? optional<sgcl::string>(sgcl::string("secret")) : nullopt;
         };
     });
     for (auto how : {pop3::mechanism::automatic, pop3::mechanism::plain, pop3::mechanism::user, pop3::mechanism::apop}) {
@@ -169,7 +204,7 @@ TEST(Pop3Client, Boundaries) {
         auto c = co_await l.async_accept();
         if (c) {
             std::string hello = "220 smtp here\r\n";
-            (void)co_await c->async_write(slice<const byte>(reinterpret_cast<const byte*>(hello.data()), hello.size()));
+            (void)co_await c->async_write(hello);
             (void)co_await c->async_close();
         }
     }(*l));
@@ -216,7 +251,7 @@ TEST(Pop3Interop, PythonPoplib) {
     Server s([](pop3::server& srv) {
         srv.tls = server_tls();
         srv.apop_secret = [](const sgcl::string& user) -> optional<sgcl::string> {
-            return user.view() == "alice" ? optional<sgcl::string>(sgcl::string("secret")) : nullopt;
+            return user.as_string_view() == "alice" ? optional<sgcl::string>(sgcl::string("secret")) : nullopt;
         };
     });
     std::string script = (source_root() / "tests/net/pop3/python/session.py").string();
@@ -224,4 +259,49 @@ TEST(Pop3Interop, PythonPoplib) {
     std::string out = run_command("python3 " + script + " " + std::to_string(s.listener.local_endpoint().port()) + " " + testdata("ca.pem") + " 2>&1", &status);
     EXPECT_EQ(status, 0) << out;
     EXPECT_EQ(out, "stat 2 143\nlist 2\nuidl 2\nretr ok\ntop ok\ncapa ok\nquit ok\napop ok\nafter 1\n") << out;
+}
+
+// options::password is a crypto::secret_text (DESIGN 770): a literal as
+// before, a string by name, the URL's percent-decoded; the server sees the
+// bytes sent (a colon and non-ASCII bytes among them) and refuses a wrong,
+// an empty and a moved-from one. The login moves the secret into its own
+// frame, which zeroes it when the login ends
+TEST(Pop3Client, SecretTextPasswordForms) {
+    Server s([](pop3::server& srv) {
+        srv.apop_secret = [](const sgcl::string& user) -> optional<sgcl::string> {
+            return user.as_string_view() == "carol" ? optional<sgcl::string>(sgcl::string("p:\xC3\xA4$s")) : nullopt;
+        };
+    });
+    s.mail.add_user("carol", "p:\xC3\xA4$s");
+    const sgcl::string typed("p:\xC3\xA4$s");
+    for (auto how : {pop3::mechanism::automatic, pop3::mechanism::plain, pop3::mechanism::user, pop3::mechanism::apop}) {
+        auto o = plain_options("carol");
+        o.mechanism = how;
+        o.password = crypto::secret_text(typed);
+        auto c = pop3::client::connect(s.address(), o);
+        ASSERT_TRUE(c) << int(how) << " " << str(c.error().message());
+        c->quit();
+        o.password = "p:\xC3\xA4$";
+        auto wrong = pop3::client::connect(s.address(), o);
+        ASSERT_FALSE(wrong);
+        EXPECT_EQ(wrong.error().code(), pop3::errc::authentication_failed) << int(how);
+        o.password = crypto::secret_text();
+        auto empty = pop3::client::connect(s.address(), o);
+        ASSERT_FALSE(empty) << int(how);
+        crypto::secret_text once(typed);
+        o.password = std::move(once);
+        auto again = pop3::client::connect(s.address(), o);
+        ASSERT_TRUE(again) << int(how);
+        again->quit();   // the maildrop's lock ends with the session
+        o.password = std::move(once);   // moved-from: an empty secret
+        EXPECT_FALSE(pop3::client::connect(s.address(), o)) << int(how);
+    }
+    // the URL's user:password@ form, percent-encoded
+    pop3::client::options bare;
+    bare.security = pop3::security::none;
+    auto by_url = pop3::client::connect(sgcl::string("pop3://carol:p%3A%C3%A4%24s@" + str(s.address())), bare);
+    ASSERT_TRUE(by_url) << str(by_url.error().message());
+    EXPECT_EQ(by_url->status()->messages, 0u);
+    static_assert(std::is_same_v<decltype(pop3::client::options::password), crypto::secret_text>);
+    static_assert(std::is_same_v<decltype(pop3::detail::Pop3Login::password), crypto::secret_text>);
 }

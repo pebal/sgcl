@@ -41,8 +41,8 @@ goes to [on_unhandled](../on_unhandled.md)'s handler. A task that is to stop ear
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -55,7 +55,7 @@ int main() {
     async::channel<int> in, out;
     auto t = async::spawn(doubled(in, out));  // waits in receive()
     t = async::task<>();  // let go of: it runs on
-    (void)in.send(21).wait();
+    in.send(21).wait();
     println("{}", *out.receive().wait());
 
     t = doubled(in, out);

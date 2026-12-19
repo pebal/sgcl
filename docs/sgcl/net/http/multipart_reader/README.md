@@ -3,18 +3,20 @@
 # sgcl::net::http::multipart_reader
 
 ```cpp
-#include "sgcl/net/http/multipart.h"   // or "sgcl/net/http.h"
+#include <sgcl/net/http/multipart.h>   // or <sgcl/net/http.h>
 
 namespace sgcl::net::http {
     class multipart_reader {
     public:
+        using families = sgcl::families<io::family::reader>;
+
         struct part;     // what a part's head says
         struct limits;   // parts, the bytes of a head
     };
 }
 ```
 
-**Requires [rooted](../../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::http::multipart_reader` reads a multipart body as it comes (RFC 2046 §5.1; `multipart/form-data` of RFC
 7578): [next](next.md) goes to the next part, past whatever of the current one was not read, and gives its head; the
@@ -43,7 +45,17 @@ name and value pairs, are [request::form](../request/form.md).
   `passwd`), as Go's `FileName`; `filename*` (RFC 8187, UTF-8) is taken before `filename`.
 - `next` and the reads have a blocking form and one for a task; over a request's body the blocking ones are for a
   thread of the program, as [request::text](../request/text.md) is: a handler awaits `async_next` and `async_read`.
-- A handle of one word: a copy is the same reader.
+- A handle of one word: a copy is the same reader. A reader made by the default constructor holds none (`!r`), nor
+  does a copy of one: `operator bool` works on it, and every other operation, those of
+  [mixin::reader](../../../io/mixin/reader/README.md) included, throws `std::logic_error` at the call, an async form
+  before its task is made. The constructor refuses an empty `body` with `std::invalid_argument`.
+
+## How it works
+
+Every operation reaches the reader's state through the handle's one word, and its test for an empty handle is one
+comparison of that word with null, on the word the call loads anyway. The throw is a call out of line, which an
+operation on a handle that holds a reader never makes: measured on a parse of a multipart body, neither is slower
+for the test.
 
 ## Member types
 
@@ -61,7 +73,7 @@ name and value pairs, are [request::form](../request/form.md).
 | [read, async_read](read.md) | reads the current part's content |
 | [operator bool](operator_bool.md) | whether there is a body |
 
-#### From mixin::reader
+#### From io::mixin::reader
 
 | Function | Description |
 |---|---|
@@ -73,9 +85,9 @@ name and value pairs, are [request::form](../request/form.md).
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

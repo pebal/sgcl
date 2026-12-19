@@ -5,15 +5,19 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/aliases.h"
-#include "coroutine.h"
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/coroutine.h>
+#include <sgcl/core/detail/frame_word.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/stored_exception.h>   // traced store of a caught exception (fix-x X1)
+#include <sgcl/async/coroutine.h>
+#include <sgcl/core/tracked_ptr.h>
 
 #include <coroutine>
 #include <exception>
-#include <optional>
 #include <utility>
 
-namespace sgcl::async {
+namespace sgcl::inline v1::async {
     namespace detail { using namespace sgcl::detail; }
     // A generator that may wait: a coroutine that co_yields values and
     // co_awaits between them (a channel, a sleep, a task), consumed from a
@@ -29,7 +33,7 @@ namespace sgcl::async {
     public:
         struct promise_type : managed_frame {
             optional<T> value;
-            std::exception_ptr error;
+            sgcl::detail::StoredException error;   // traced (core/detail/stored_exception.h)
             std::coroutine_handle<> consumer;               // the coroutine waiting in next()
             tracked_ptr<detail::FrameWord> consumer_frame;   // its frame, held for the length of the wait
 

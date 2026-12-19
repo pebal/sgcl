@@ -3,8 +3,10 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-#include "tests/managed_pages.h"
-#include "tests/types.h"
+#include <sgcl/concurrent.h>
+#include <tests/common/eventually.h>
+#include <tests/managed_pages.h>
+#include <tests/types.h>
 
 #include <algorithm>
 #include <map>
@@ -71,16 +73,9 @@ namespace {
     sgcl::immutable::map<int, int> squares(int n) {
         sgcl::immutable::map<int, int> m;
         for (int i = 0; i < n; ++i) {
-            m = m.insert(i, i * i);
+            m = m.insert(i, int(int64_t(i) * i % 2147483647));   // i * i up to 46340, and no int overflow past it
         }
         return m;
-    }
-
-    void settle() {
-        collector::clear_stack();
-        for (int i = 0; i < 3; ++i) {
-            collector::force_collect(true);
-        }
     }
 }
 
@@ -334,7 +329,7 @@ TEST(ImMap_Tests, TransparentLookup) {
     auto without = ages.erase(std::string_view("bob"));
     EXPECT_EQ(without.size(), 1u);
     EXPECT_EQ(ages.size(), 2u);
-    settle();
+    settle_heap();
     auto before = collector::get_statistics().live_bytes;   // managed memory in use: a temporary string would add to it
     int sum = 0;
     for (int i = 0; i < 10000; ++i) {
@@ -382,7 +377,7 @@ TEST(ImMap_Tests, TrackedValues) {
 
 // Keys and values with destructors die with their nodes
 TEST(ImMap_Tests, ElementsDestroyed) {
-    settle();
+    settle_heap();
     EXPECT_EQ(Int::counter, 0u);
     sgcl::immutable::map<int, Int> m;
     off_frame([&] {
@@ -390,15 +385,15 @@ TEST(ImMap_Tests, ElementsDestroyed) {
             m = m.insert(i, Int(i));
         }
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(Int::counter, 1000u);
     off_frame([&] {
         m = m.erase(1).erase(2).insert(3, Int(-3));
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(Int::counter, 998u);
     m = {};
-    settle();
+    settle_heap();
     EXPECT_EQ(Int::counter, 0u);
 }
 
@@ -549,12 +544,14 @@ TEST(ImMap_Tests, ReadersUnderCopyOnWrite) {
     sgcl::atomic<bool> stop = {false};
     sgcl::atomic<bool> bad = {false};
     sgcl::atomic<long> reads = {0};
+    sgcl::atomic<int> started = {0};   // the readers that have read once
     off_frame([&] {
         std::vector<std::thread> readers;
         for (int t = 0; t < 6; ++t) {
             readers.emplace_back([&] {
                 size_t last = 0;
-                while (!stop.load(std::memory_order_relaxed)) {
+                bool first = true;
+                while (first || !stop.load(std::memory_order_relaxed)) {
                     auto s = current.load();   // a snapshot: the map as it was
                     if (s->size() < last) {
                         bad = true;
@@ -567,9 +564,17 @@ TEST(ImMap_Tests, ReadersUnderCopyOnWrite) {
                         }
                     }
                     ++reads;
+                    if (first) {
+                        ++started;
+                        first = false;
+                    }
                 }
             });
         }
+        // every reader has read once before the writes begin: reads are a
+        // fact the test waits for, not an outcome of the scheduling (pitfall
+        // 20: the writes could end before a reader ran)
+        (void)test_wait::eventually([&] { return started.load() == 6; });
         for (int i = 0; i < 10000; ++i) {
             current.update([i](auto& m) { m = m.insert(i, i * 3); });   // O(log n): a path copied, the rest shared
             if (i % 2000 == 0) {
@@ -781,7 +786,7 @@ TEST(ImMap_Tests, EmptyAndOneElement) {
         EXPECT_TRUE(ob.insert(1, 1));   // the builder goes on from nothing
         EXPECT_EQ(ob.freeze().size(), 1u);
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(collector::get_live_object_count(), before);   // the nodes of the frame collected, none for an empty container
 }
 
@@ -1200,7 +1205,7 @@ TEST(ImMap_Tests, ANodeOfADroppedVersionReusedHoldsNullPointers) {
             }
         }
     });
-    heap_count::settle();
+    settle_heap();
     const size_t n = 8 * config::page_size / sizeof(sgcl::immutable::detail::HamtNode<HamtValue, 1>);
     std::pair<unsigned, slot_probe::Probed> probes[] = {
         {1, probe_hamt_nodes<1>(n, pages)}, {2, probe_hamt_nodes<2>(n, pages)}, {4, probe_hamt_nodes<4>(n, pages)},
@@ -1212,4 +1217,20 @@ TEST(ImMap_Tests, ANodeOfADroppedVersionReusedHoldsNullPointers) {
     }
     EXPECT_GT(reused, 0u);
     EXPECT_EQ(kept.size(), size_t(Maps / 8));
+}
+
+// max_size(): an entry of a node an element, as many as the address space
+// has room for (DESIGN 1008); no operation checks it: a version holds each
+// of its elements in an entry of its own trie
+TEST(ImMap_Tests, MaxSize) {
+    using M = sgcl::immutable::map<int, int>;
+    using S = sgcl::immutable::set<std::string>;
+    using MEntry = sgcl::immutable::detail::HamtEntry<sgcl::pair<const int, int>>;
+    using SEntry = sgcl::immutable::detail::HamtEntry<std::string>;
+    EXPECT_EQ(M().max_size(), size_t(PTRDIFF_MAX) / sizeof(MEntry));   // at run time: a map is no literal type
+    EXPECT_EQ(S().max_size(), size_t(PTRDIFF_MAX) / sizeof(SEntry));
+    static_assert(noexcept(M().max_size()) && noexcept(S().max_size()));
+    EXPECT_EQ(M().insert(1, 2).max_size(), M().max_size());
+    EXPECT_GT(M().max_size(), size_t(1) << 50);
+    EXPECT_GT(S().max_size(), size_t(1) << 50);
 }

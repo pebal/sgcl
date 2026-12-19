@@ -1,0 +1,7 @@
+# The findings of tools/lint_public_text.py frozen: a run passes over them (DESIGN 1182).
+# One row per finding: code, file and the first 16 hexadecimal digits of the SHA-256 of its line, white
+# space collapsed (in a binary file: of the finding's text after the word binary), tab-separated, so
+# this public file never spells what it freezes; a row may end in a tab and a note, which
+# --update-baseline keeps. A fix leaves its row to --update-baseline.
+Y1	tests/net/url_oracle.h	20723d9b2e8ff12b
+Y2	tools/public_suffix_list.dat	239c0824e9a571e0

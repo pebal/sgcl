@@ -3,7 +3,7 @@
 # sgcl::txt::regex::group_count
 
 ```cpp
-size_t group_count() const noexcept;
+size_t group_count() const;
 ```
 
 Returns the number of capturing groups of the pattern, named or not; `(?: )` does not capture and the whole match
@@ -23,13 +23,13 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` on an empty regex (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

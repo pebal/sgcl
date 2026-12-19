@@ -3,13 +3,14 @@
 # sgcl::crypto::hmac\<H\>::verify
 
 ```cpp
-[[nodiscard]] bool verify(const slice<const byte>& tag) const noexcept;
+[[nodiscard]] bool verify(span<const byte> tag) const noexcept;
 ```
 
 Checks whether `tag` is the tag of the message so far: what a received tag is checked with, never `==`. The two are
 compared in constant time ([constant_time](../constant_time/README.md)), so the time a check takes does not tell an attacker
 how many leading bytes of a forgery were right; the tag computed for the comparison is zeroed before it returns. A tag
-of another length is false. The hmac goes on, as after [value](value.md).
+of another length is false, and so is every tag on an hmac moved from: its states are zeroed, and the tag they would
+give is one anyone can compute from the message alone. The hmac goes on, as after [value](value.md).
 
 ## Parameters
 
@@ -33,9 +34,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -43,7 +44,7 @@ int main() {
     // RFC 4231, test case 2: the tag as it came with the message
     vector<byte> tag = encoding::hex::decode(
         "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843").value();
-    crypto::hmac_sha256 mac("Jefe");
+    crypto::hmac_sha256 mac(crypto::secret_text("Jefe").as_span());
     mac.update("what do ya want for nothing?");
     println("{}", mac.verify(tag));
 

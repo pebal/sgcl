@@ -3,8 +3,9 @@
 # sgcl::crypto::x509::ocsp_response::verify
 
 ```cpp
-expected<ocsp_single_response, error> verify(const certificate& cert, const certificate& issuer,
-                                             const ocsp_verify_options& o = {}) const noexcept;
+[[nodiscard]] expected<ocsp_single_response, error> verify(const certificate& cert,
+                                                           const certificate& issuer,
+                                                           const ocsp_verify_options& o = {}) const noexcept;
 ```
 
 Verifies the response for the certificate and gives its single response: Go's `ocsp.ParseResponseForCert` with the
@@ -57,9 +58,9 @@ key (the 32 last). The response's own signature is checked every time.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
-#include "sgcl/time.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 
@@ -75,7 +76,8 @@ int main() {
     auto revoked = crypto::x509::certificate::from_pem(io::read_text(dir + "revoked.pem")).value();
     println("{}", response.verify(revoked, issuer).error().message());
 
-    auto later = time::datetime::from_unix(single.next_update->unix() + 3600, time::zone::utc());
+    auto later = time::datetime::from_unix(single.next_update->unix_seconds() + 3600,
+                                           time::zone::utc());
     auto stale = response.verify(leaf, issuer, {.time = later});
     println("{}", stale.error().reason() == crypto::x509::reason::expired);
 }

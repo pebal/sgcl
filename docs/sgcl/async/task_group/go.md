@@ -19,6 +19,10 @@ scope and rethrown by the wait.
    frame that lives as long as its task, which is started as (1) starts `t`. Takes part only when `f()` gives a
    coroutine type, a task.
 
+- (1–2) In a group with a [limit](limit.md), a child past it is counted at once and waits for a slot inside the
+  group, its runner on the list of the group's slots, and starts when a child ends, in the order of `go`: `go`
+  itself never waits (errgroup's `Go` blocks the caller; [try_go](try_go.md) is the form that does not start past
+  the limit).
 - (1–2) The child is awaited by a runner, a small task run on the calling thread to its first suspension, which
   puts the child on the scheduler; the runner takes the calling task's executor and task-locals first, so the
   child inherits them, as a task started by a task does. The child's end resumes the runner, which records the
@@ -38,7 +42,8 @@ None.
 ## Complexity
 
 Constant: the runner's frame, and the child put on the scheduler. A child started from a task goes on its worker's
-own ring; one started from a thread, on the global queue.
+own ring; one started from a thread is handed to a worker that looks for work while one does, else goes on the
+global queue ([scheduler](../scheduler/README.md#how-it-works)).
 
 ## Exceptions
 
@@ -48,9 +53,9 @@ own ring; one started from a thread, on the global queue.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

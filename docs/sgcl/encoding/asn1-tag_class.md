@@ -3,7 +3,7 @@
 # sgcl::encoding::asn1::tag_class
 
 ```cpp
-#include "sgcl/encoding/asn1.h"   // or "sgcl/encoding.h"
+#include <sgcl/encoding/asn1.h>   // or <sgcl/encoding.h>
 
 namespace sgcl::encoding {
     class asn1 {
@@ -32,8 +32,8 @@ the tag's number names an element's type: [cls](asn1/cls.md) gives it, [explicit
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

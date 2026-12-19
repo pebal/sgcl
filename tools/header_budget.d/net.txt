@@ -1,0 +1,197 @@
+# The net module's lines of tools/header_budget.py (DESIGN 571 addenda, 572; the include diet of package E,
+# 2026-10-13). Every header of sgcl/net compiles alone; nothing under sgcl/ includes src/; every one is
+# reachable from the API (the implementation headers are in src/net under the same names).
+check sgcl/net.h sgcl/net/**.h
+
+# The inline rule: no body over 3 lines that is neither a template, constexpr nor marked hot
+# (SGCL_INLINE_HOT, header_budget.txt's `hot`), and no non-template coroutine body, in a header of
+# sgcl/net (tools/move_bodies.d/net.py, DIET_FORCE: the rest to src/net). grpc's per-message
+# templates (grpc/channel.h, grpc/server.h) stay: their bodies are templates.
+inline sgcl/net/ip.h write_v6         # an address's text, once per value of to_string, format_value and a network's and an endpoint's text: out of line (a14fd2703) net|format paid a call more, 3.5-5 % of its 20 ns (DESIGN 812; move_bodies.d/net.py KEEP)
+inline sgcl/net/ip.h write_v4         # the same, for IPv4 and the tail of a mapped address (DESIGN 812)
+inline sgcl/net/ip.h _mapped_prefix   # the ::ffff:0:0/96 test write_v6 makes per value (DESIGN 812)
+inline sgcl/net/ip.h _zone_size       # the zone's length write_text reads per IPv6 value (DESIGN 812)
+
+# Budget rows (Apple clang 21, libc++, arm64; -std=c++20, nothing defined): the most preprocessed lines
+# (measured + 5%, 2026-10-13, after the include diet of net, with the other modules' headers as they were
+# at compiled-mode 1f9987229); the parse milliseconds left out (-) until the final measurement (the
+# owner, 2026-10-13: compile time measured once, on the final state). No row allows a forbidden header:
+# the allowances for other modules' headers (io/path.h, time/detail/files.h, math/big_integer.h,
+# io/detail/beneath.h) went with those modules' diets; the 112 rows they were on re-measured (final-int).
+sgcl/net.h                                        123800      -
+sgcl/net/acme.h                                   157200      -
+sgcl/net/acme/acme.h                              157200      -
+sgcl/net/acme/client.h                            157000      -
+sgcl/net/acme/error.h                              94800      -
+sgcl/net/acme/key.h                               153400      -
+sgcl/net/acme/manager.h                           157100      -
+sgcl/net/acme/test_server.h                       156000      -
+sgcl/net/acme/types.h                             119600      -
+sgcl/net/amqp.h                                   136600      -
+sgcl/net/amqp/amqp.h                              136600      -
+sgcl/net/amqp/client.h                            136600      -
+sgcl/net/amqp/error.h                              91000      -
+sgcl/net/amqp/types.h                              98300      -
+sgcl/net/arc.h                                    123500      -
+sgcl/net/connection.h                             119600      -
+sgcl/net/detail/fd.h                              102900      -
+sgcl/net/dkim.h                                   123400      -
+sgcl/net/dmarc.h                                  123900      -
+sgcl/net/dtls.h                                   133500      -
+sgcl/net/dns.h                                    114600      -
+sgcl/net/error.h                                   91100      -
+sgcl/net/family.h                                  97700   1100   # DESIGN 783 (net-slog-families): the nine tags of net with their contracts; async/coroutine.h and io/error.h for the results they name (93k lines measured 2026-10-27)
+sgcl/net/grpc.h                                   163400      -
+sgcl/net/grpc/channel.h                           158000      -
+sgcl/net/grpc/detail/frame.h                      111500      -
+sgcl/net/grpc/detail/message.h                    138500      -
+sgcl/net/grpc/error.h                              95600      -
+sgcl/net/grpc/grpc.h                              163400      -
+sgcl/net/grpc/health.h                            158000      -
+sgcl/net/grpc/metadata.h                          110400      -
+sgcl/net/grpc/server.h                            163300      -
+sgcl/net/http.h                                   169100      -
+sgcl/net/http/assets.h                                155400      -
+sgcl/net/http/auth.h                              159700      -
+sgcl/net/http/bind.h                              155700      -
+sgcl/net/http/cache.h                             112500      -
+sgcl/net/http/client.h                            155600      -
+sgcl/net/http/compression.h                       166500      -
+sgcl/net/http/cookie.h                            110600      -
+sgcl/net/http/cookie_jar.h                        141400      -
+sgcl/net/http/csp.h                                   155400      -
+sgcl/net/http/csrf.h                              159700      -
+sgcl/net/http/download.h                          155600      -
+sgcl/net/http/events.h                            155900      -
+sgcl/net/http/form.h                              104600      -
+sgcl/net/http/forward_proxy.h                     160500      -
+sgcl/net/http/headers.h                           110400      -
+sgcl/net/http/html.h                                  130300      -
+sgcl/net/http/http.h                              169100      -
+sgcl/net/http/idempotency.h                           155400      -
+sgcl/net/http/live_reload.h                           155400      -
+sgcl/net/http/load_shed.h                             155400      -
+sgcl/net/http/middleware.h                        160700      -
+sgcl/net/http/multipart.h                         119000      -
+sgcl/net/http/problem.h                               132800      -
+sgcl/net/http/proxy.h                             119700      -
+sgcl/net/http/public_suffix.h                      90900      -
+sgcl/net/http/request.h                           137800      -
+sgcl/net/http/response.h                          120200      -
+sgcl/net/http/response_writer.h                   121300      -
+sgcl/net/http/reverse_proxy.h                     155800      -
+sgcl/net/http/serve.h                             159700      -
+sgcl/net/http/server.h                            159600      -
+sgcl/net/http/session.h                           159700      -
+sgcl/net/http/status.h                               200      -
+sgcl/net/http/test.h                              160500      -
+sgcl/net/http/uploads.h                               157600      -
+sgcl/net/http/webhook.h                               157000      -
+sgcl/net/http/websocket.h                         138300      -
+sgcl/net/imap.h                                   154000      -
+sgcl/net/imap/backend.h                           140600      -
+sgcl/net/imap/client.h                            153200      -
+sgcl/net/imap/criteria.h                          138300      -
+sgcl/net/imap/error.h                              91000      -
+sgcl/net/imap/imap.h                              154000      -
+sgcl/net/imap/maildir.h                           140800      -
+sgcl/net/imap/server.h                            153200      -
+sgcl/net/imap/types.h                             138200      -
+sgcl/net/interface.h                              108200      -
+sgcl/net/ip.h                                     108200      -
+sgcl/net/ip_set.h                                 108500      -
+sgcl/net/jsonrpc.h                                157100      -
+sgcl/net/jsonrpc/client.h                         157100      -
+sgcl/net/jsonrpc/error.h                          137100      -
+sgcl/net/jsonrpc/jsonrpc.h                        157100      -
+sgcl/net/jsonrpc/methods.h                        155900      -
+sgcl/net/jsonrpc/peer.h                           156400      -
+sgcl/net/ldap.h                                   136300      -
+sgcl/net/ldap/client.h                            136300      -
+sgcl/net/ldap/error.h                              92000      -
+sgcl/net/ldap/ldap.h                              136300      -
+sgcl/net/ldap/types.h                              95600      -
+sgcl/net/mdns.h                                   114600      -
+sgcl/net/mqtt.h                                   138500      -
+sgcl/net/mqtt/broker.h                            138400      -
+sgcl/net/mqtt/client.h                            136900      -
+sgcl/net/mqtt/error.h                              91000      -
+sgcl/net/mqtt/mqtt.h                              138500      -
+sgcl/net/mqtt/types.h                              95600      -
+sgcl/net/mta_sts.h                                160600      -
+sgcl/net/nats.h                                   136200      -
+sgcl/net/nats/client.h                            136200      -
+sgcl/net/nats/error.h                              91000      -
+sgcl/net/nats/nats.h                              136200      -
+sgcl/net/nats/types.h                              91800      -
+sgcl/net/net.h                                    123800      -
+# ntp.h (g18): options::tls and server::nts_tls hold a tls::config (NTS-KE), tls.h by value
+sgcl/net/ntp.h                                    133500      -
+sgcl/net/oauth2.h                                 155900      -
+sgcl/net/oauth2/oauth2.h                          155900      -
+sgcl/net/oidc.h                                   161500      -
+sgcl/net/oidc/bearer_auth.h                       161500      -
+sgcl/net/oidc/oidc.h                              156700      -
+sgcl/net/ping.h                                   120700      -
+sgcl/net/pop3.h                                   153600      -
+sgcl/net/pop3/client.h                            136100      -
+sgcl/net/pop3/error.h                              91000      -
+sgcl/net/pop3/pop3.h                              153600      -
+sgcl/net/pop3/server.h                            153300      -
+sgcl/net/pop3/types.h                              90900      -
+sgcl/net/proxy_protocol.h                         120000      -
+sgcl/net/s3.h                                     161300      -
+sgcl/net/s3/client.h                              156400      -
+sgcl/net/s3/s3.h                                  161300      -
+sgcl/net/s3/server.h                              160200      -
+sgcl/net/s3/types.h                               122300      -
+sgcl/net/saml.h                                   160200      -
+sgcl/net/sasl.h                                   122200      -
+sgcl/net/sftp.h                                   125500      -   # DESIGN 1084 (tools-core-later-list): the growth of core, io, async and concurrent headers since DESIGN 976, no one header's: 125446 at aa230a10f (+132 over DESIGN 976's measure), mixin/text.h +56, mixin/lookup.h +25, io/virtual_fs.h +21, concurrent/queue.h +18, async/channel.h +15, sftp/client.h +14, tracked_ptr.h +12, hash_table.h +12, vector.h +11, variant.h +11 (DESIGN 1075's monostate), io/fs_file.h +10 against io/fs.h -60, core/string.h -24, decision.h -18; parse 1494 ms (Apple clang, load 13-16). DESIGN 976 (migrate-file-system-string-view): io/virtual_fs.h's thirteen FsOld* concepts and FsCurrentForms (the refusal of a member in the old const string& forms), +37 lines (125277 at 657391346, 125314 measured); parse time in noise (1386/1411 ms base, 1385/1418 ms new, load 9-10). DESIGN 985: core/string.h +51 preprocessed lines (the deleted null-pointer overloads), measured 125255. DESIGN 971 (migrate-net-core-string-view): the literal constructors' array and nullptr forms of url, ip, ip_set and the string_view forms of net's headers, +17 lines (125255 at 63b55fc17, over the row of 125200 already; 125272 measured); one-TU compile of sgcl/net/net.h in noise (1.19 s base, 1.19 s new, load 20)
+sgcl/net/sftp/client.h                            125000      -
+sgcl/net/sftp/detail/codes.h                       46800      -
+sgcl/net/sftp/server.h                            121500      -   # DESIGN 1084 (tools-core-later-list): the growth of core, io, async and concurrent headers since DESIGN 976, no one header's: 121433 at aa230a10f (+102 over DESIGN 976's measure), its headers as in sgcl/net/sftp.h's row; parse 1343 ms (Apple clang, load 13-16). DESIGN 976 (migrate-file-system-string-view): io/virtual_fs.h's thirteen FsOld* concepts and FsCurrentForms, +37 lines (121294 at 657391346, 121331 measured); parse time in noise (1203/1226 ms base, 1184/1254 ms new, load 9-10). DESIGN 971 (migrate-net-core-string-view): the string_view forms and literal constructors of net's headers, +12 lines (121277 at 63b55fc17, over the row of 121200 already; 121289 measured). DESIGN 818 (fix-io-go): io/stream.h's one-byte and in-capacity append paths of io::buffer, +6 lines (121128 at cb6e0d9e0, over the row of 120900 already; 121134 measured); parse time in noise (1282 ms base, 1237 ms new, load 15). DESIGN 799 (fix-source-location-alias): <source_location> through core/aliases.h (the `source_location` alias), +32 lines (120835 at 879daccac, over the row of 120800 already; 120867 measured); parse time in noise (1169/1164 ms base, 1152/1133 ms new, load 13-17). DESIGN 788 (families-crypto): crypto/family.h through net/ssh/keys.h, +68 lines (120698 at 2acb20eee, over the row of 120600 already by the merge of families-hash; 120766 measured); parse time in noise (1538/1420 ms base, 1604/1065 ms new, load 13-15). DESIGN 782 (empty-handles-net-codec): io/detail/bind.h's held, kept, kept_by_stream, every_kept, checked, EmptyCheck and two throwers, EmptyHandle names of net::connection and net::sftp::file, 120516 lines measured (about 120427 before); parse time in noise (1252/1225 ms base, 1253/1211 ms new, load 10-12). DESIGN 780 (empty-handles-io): the check of an empty io handle (io/detail/bind.h: used_empty, EmptyHandle, check_empty; the providers' _value(); serial.h's ClosedPort), 120445 lines measured (120400 row, about 120388 before). DESIGN 776 (fix-pop3-reader): the park token and the look hook in io/detail/descriptor.h and async/reactor.h, 11 lines (120377 at conservative-stack 1c080e0bd, over the row of 120300 already by the packages merged there; 120388 measured). DESIGN 763 (families-io): the values of io (reader.h, writer.h, stream.h) through io/virtual_fs.h; 120241 lines measured (119717 before, over its row already)
+sgcl/net/sftp/sftp.h                              125500      -   # DESIGN 1084 (tools-core-later-list): the growth of core, io, async and concurrent headers since DESIGN 976, no one header's: 125446 at aa230a10f (+132 over DESIGN 976's measure), its headers as in sgcl/net/sftp.h's row; parse 1460 ms (Apple clang, load 13-16). DESIGN 976: as sgcl/net/sftp.h (125277 at 657391346; 125314 measured; parse 1387/1398 ms base, 1399/1416 ms new). DESIGN 971: as sgcl/net/sftp.h (125255 at 63b55fc17; 125272 measured)
+sgcl/net/sftp/types.h                             103600      -
+sgcl/net/sigv4.h                                  138000      -
+sgcl/net/simulated_network.h                      121900      -
+sgcl/net/smtp.h                                   179800      -
+sgcl/net/smtp/authentication_results.h             92000      -
+sgcl/net/smtp/client.h                            179100      -
+sgcl/net/smtp/envelope.h                          178600      -
+sgcl/net/smtp/sender_checks.h                     178900      -
+sgcl/net/smtp/server.h                            179200      -
+sgcl/net/smtp/smtp.h                              179800      -
+sgcl/net/snmp.h                                   124000      -
+sgcl/net/snmp/agent.h                             124000      -
+sgcl/net/snmp/client.h                            122200      -
+sgcl/net/snmp/error.h                               51600     -   # DESIGN 744 (fix round 2026-10-26): <span> through core/aliases.h (the `span` alias), included here without slice.h or <ranges>; 49141 lines measured (44662 before)
+sgcl/net/snmp/notification.h                      121700      -
+sgcl/net/snmp/snmp.h                              124000      -
+sgcl/net/snmp/value.h                             121200      -
+sgcl/net/socket.h                                 120700      -
+sgcl/net/socks5.h                                 121200      -
+sgcl/net/socks5_server.h                          121200      -
+sgcl/net/spf.h                                    114600      -
+sgcl/net/ssh.h                                    122500      -
+sgcl/net/ssh/agent.h                              109800      -
+sgcl/net/ssh/authorized_keys.h                    108800      -
+sgcl/net/ssh/client.h                             122200      -
+sgcl/net/ssh/config.h                              92100      -
+sgcl/net/ssh/keys.h                               108800      -
+sgcl/net/ssh/known_hosts.h                        108800      -
+sgcl/net/ssh/server.h                             121100      -
+sgcl/net/ssh/ssh.h                                122500      -
+sgcl/net/ssh/types.h                               91800      -
+sgcl/net/tls.h                                    135800      -
+sgcl/net/tls/error.h                               91100      -
+sgcl/net/tls_rpt.h                                179100      -
+sgcl/net/tls_rpt/report.h                         178400      -
+sgcl/net/tls_rpt/send.h                           179100      -
+sgcl/net/tls_rpt/tls_rpt.h                        179100      -
+sgcl/net/url.h                                    109000      -
+sgcl/net/webdav.h                                 155800      -
+sgcl/net/webdav/client.h                          155800      -
+sgcl/net/webdav/server.h                          138100      -
+sgcl/net/webdav/types.h                            97900      -
+sgcl/net/webdav/webdav.h                          155800      -

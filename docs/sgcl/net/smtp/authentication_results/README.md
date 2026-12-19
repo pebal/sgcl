@@ -3,7 +3,7 @@
 # sgcl::net::smtp::authentication_results
 
 ```cpp
-#include "sgcl/net/smtp/sender_checks.h"   // or "sgcl/net/smtp.h"
+#include <sgcl/net/smtp/authentication_results.h>   // or <sgcl/net/smtp.h>
 
 namespace sgcl::net::smtp {
     struct authentication_results {
@@ -14,7 +14,7 @@ namespace sgcl::net::smtp {
 }
 ```
 
-**Requires [rooted](../../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::smtp::authentication_results` is an Authentication-Results field's value (RFC 8601): the receiver that
 checked a message — its authserv-id — and a [result](../authentication_results-method_result.md) per method it ran,
@@ -42,10 +42,10 @@ its receiver's id, which that receiver strips from what comes in.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
-#include "sgcl/net/smtp.h"
+#include <sgcl/core.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
+#include <sgcl/net/smtp.h>
 
 using namespace sgcl;
 

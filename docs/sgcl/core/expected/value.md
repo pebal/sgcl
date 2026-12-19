@@ -52,7 +52,7 @@ such file or directory"), so code with nothing to do on an error needs no test. 
 and where `*` (or `value()`) is still written:
 
 - a deduced template sees the `expected` itself;
-- an overload set of types that convert to each other (a `string`, a `slice<const char>`, a `std::string_view`) is
+- an overload set of types that convert to each other (a `string`, a `string_slice`, a `std::string_view`) is
   ambiguous;
 - arithmetic: `n + 1` for an `expected<int, E>` is ambiguous, `*n + 1` is not;
 - a `variant` of the value's type: `variant<string, int> v = *e`;
@@ -63,11 +63,17 @@ and where `*` (or `value()`) is still written:
 
 Each of these is an error at compile time, never a quiet change of meaning.
 
+A function that takes the bytes or the elements of an object beside a `span` (a member of
+[family::bytes](../family/bytes.md) or [family::elements](../family/elements.md), kept or read where it lies) has a
+form of its own for an `expected` of such an object: `codec::decode_frames(io::read_file(p))` hands the value to the
+member's form as `*` would, adding no copy of its own, and without a value throws `bad_expected_access<E>` with the
+error's message.
+
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -118,8 +124,8 @@ open name.txt: No such file or directory
 Where the conversion stops:
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <type_traits>
 
 using namespace sgcl;

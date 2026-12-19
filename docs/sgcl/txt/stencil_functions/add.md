@@ -35,14 +35,14 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 
 int main() {
     txt::stencil_functions table;  // starts with the six
-    table.add("money", [](const txt::value& v, slice<const txt::value> args) {
+    table.add("money", [](const txt::value& v, span<const txt::value> args) {
         return txt::value(txt::format("{:.2f} {}", v, args[0]));
     });
     auto t = txt::stencil::parse("{{ price | money \"zł\" }}", table);

@@ -31,14 +31,14 @@ Linear in the size of the key.
 
 ## Exceptions
 
-- (1) None.
+- (1–2) `std::logic_error` for a key after [close](close.md).
 - (2) `std::invalid_argument` for a `hash_id` of no value of its enumeration.
 
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

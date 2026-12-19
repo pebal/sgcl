@@ -3,7 +3,7 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-#include "tests/types.h"
+#include <tests/types.h>
 
 #include <cstdint>
 #include <cstring>
@@ -265,35 +265,29 @@ TEST(Array_Tests, FewerArgumentsThanElementsValueInitializeTheRest) {
 }
 
 // array<T, 0> has the interface of the others: a free swap, crbegin and
-// crend; as_slice past the end names array's own function
+// crend, a span of its elements
 TEST(Array_Tests, TheEmptyArrayAndTheSliceOfAPosition) {
     sgcl::array<int, 0> a, b;
     swap(a, b);
     EXPECT_EQ(a.crbegin(), a.crend());
     sgcl::array<int, 3> three = {1, 2, 3};
-    try {
-        (void)three.as_slice(4);
-        ADD_FAILURE();
-    } catch (const sgcl::out_of_range& e) {
-        EXPECT_STREQ(e.what(), "sgcl::array::as_slice");
-    }
-    EXPECT_EQ(three.as_slice(3).size(), 0u);
+    EXPECT_EQ(three.as_span().size(), 3u);
+    EXPECT_EQ(three.as_span().data(), three.data());
+    EXPECT_TRUE(a.as_span().empty());
 }
 
 // Boundaries (DESIGN 408)
 
-// The positions at the ends: at and as_slice at and past the size and at
-// SIZE_MAX, a length past the end taken to it; an array of one and of none
+// The positions at the ends: at at and past the size and at SIZE_MAX, the
+// span of all of it; an array of one and of none
 TEST(Array_Tests, PositionsAtTheEnds) {
     sgcl::array<int, 3> a = {1, 2, 3};
     EXPECT_EQ(a.max_size(), 3u);
     EXPECT_THROW(a.at(3), std::out_of_range);
     EXPECT_THROW(a.at(SIZE_MAX), std::out_of_range);
     EXPECT_EQ(std::as_const(a).at(2), 3);
-    EXPECT_THROW(a.as_slice(SIZE_MAX), std::out_of_range);
-    EXPECT_EQ(a.as_slice(0, SIZE_MAX).size(), 3u);
-    EXPECT_EQ(a.as_slice(2, SIZE_MAX).size(), 1u);
-    EXPECT_EQ(a.as_slice(1, 0).size(), 0u);
+    EXPECT_EQ(a.as_span().size(), 3u);
+    EXPECT_EQ(std::as_const(a).as_span().last(1)[0], 3);
     sgcl::array<std::string, 1> one = {"only"};
     EXPECT_EQ(&one.front(), &one.back());
     EXPECT_FALSE(one.empty());
@@ -305,9 +299,8 @@ TEST(Array_Tests, PositionsAtTheEnds) {
     EXPECT_EQ(none.data(), nullptr);
     EXPECT_EQ(none.begin(), none.end());
     EXPECT_THROW(none.at(0), std::out_of_range);
-    EXPECT_EQ(none.as_slice().size(), 0u);
-    EXPECT_EQ(none.as_slice(0, SIZE_MAX).size(), 0u);
-    EXPECT_THROW(none.as_slice(1), std::out_of_range);
+    EXPECT_EQ(none.as_span().size(), 0u);
+    EXPECT_EQ(none.as_span().data(), nullptr);
     none.fill(1);
     EXPECT_TRUE((none == sgcl::array<int, 0>()));
     EXPECT_FALSE((none < sgcl::array<int, 0>()));

@@ -15,7 +15,19 @@
 // says what it links:
 //
 //   clang++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined \
-//       -I<repo> tests/fuzz/driver.cpp tests/compress/fuzz/<target>_fuzz.cpp -lz -lbz2 -o fuzz
+//       -I<repo> -DLLVMFuzzerTestOneInput=sgcl_fuzz_harness_one_input -c tests/compress/fuzz/<target>_fuzz.cpp
+//   clang++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined \
+//       -I<repo> tests/fuzz/driver.cpp tests/fuzz/memory.cpp <target>_fuzz.o <lib>/libsgcl_tables.a <lib>/libsgcl.a \
+//       -lz -lbz2 -o fuzz
+//
+// (<lib>: the library built alike, cmake -DCMAKE_CXX_FLAGS="-O1 -g
+// -fsanitize=address,undefined ..." --target sgcl sgcl_tables: DESIGN 570;
+// libsgcl_tables.a, the units of the optional headers, before the library,
+// for a harness that includes one: DESIGN 931)
+//
+// (the harness's entry renamed and tests/fuzz/memory.cpp around it: the
+// memory mode, on by default, an input whose peak passes 64 x its size +
+// 1 MB aborts, run.sh's header says more)
 //   ASAN_OPTIONS=abort_on_error=1 ./fuzz <seconds> <seed files...>
 //
 // (abort_on_error makes ASan's report end in SIGABRT, which the handler

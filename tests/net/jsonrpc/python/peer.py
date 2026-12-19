@@ -9,7 +9,8 @@ import socket
 import sys
 
 port = int(sys.argv[1])
-s = socket.create_connection(("127.0.0.1", port), timeout=10)
+# a net (RULES, tests under load), not a measure
+s = socket.create_connection(("127.0.0.1", port), timeout=30)
 buf = b""
 
 

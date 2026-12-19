@@ -8,7 +8,7 @@ iterator find(const key_pointer& object) noexcept;
 
 Finds the entry of `object`: a search of the table by the object's address, from the dummy node of its bucket along
 the list to the entry whose weak pointer holds that address. A null pointer has no entry, and an object that is gone
-has none: its entry equals nothing, so it is never found, and the entry of an object that later takes the same
+has none: its entry equals no strong pointer, so it is never found, and the entry of an object that later takes the same
 address is a different one.
 
 ## Parameters
@@ -32,9 +32,15 @@ None.
 
 ## Notes
 
-Wait-free, and writes nothing but the iterator, once the object's bucket has its dummy node; the first lookup or
-insertion in a bucket that has none makes it, an allocation and a compare-exchange, lock-free, once per bucket for
-the life of the array of buckets.
+Lock-free, not wait-free, as the search of [map](../map/find.md#notes) is: a word it follows is read again while
+another thread changes that very word. The iterator then takes the object from the entry's weak pointer, a read made
+again only while the collector clears that entry, at most once. Of the table it writes nothing but the dummy of the
+object's bucket when it has none, and the dead dummies it takes out (below); beside that only the collector's
+words, the thread's own hazard pointer and the barrier of the pointers it copies. The first lookup or insertion in a
+bucket that has no dummy makes it, an allocation and a compare-exchange, lock-free, once
+per bucket while it is in use. After the buckets in use fell, a lookup that has passed a small, fixed number of dead
+dummies of the buckets its bucket took in takes them out after its answer, lock-free
+([map: find](../map/find.md#notes)).
 
 The iterator holds the node, so the value it reaches stays alive while the iterator exists, even when another thread
 erases the entry meanwhile.
@@ -42,9 +48,9 @@ erases the entry meanwhile.
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -77,6 +83,6 @@ true
 
 ## See also
 
-- [contains](contains.md): checks whether an object has an entry
+- [contains](../../core/mixin/weak_container/contains.md): checks whether an object has an entry
 - [count](count.md): the number of entries of an object
 - [sgcl::concurrent::weak_map\<Key, T\>](README.md)

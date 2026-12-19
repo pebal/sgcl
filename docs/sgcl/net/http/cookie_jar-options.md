@@ -3,7 +3,7 @@
 # sgcl::net::http::cookie_jar::options
 
 ```cpp
-#include "sgcl/net/http/cookie_jar.h"   // or "sgcl/net/http.h"
+#include <sgcl/net/http/cookie_jar.h>   // or <sgcl/net/http.h>
 
 namespace sgcl::net::http {
     class cookie_jar {
@@ -32,9 +32,9 @@ recently used first in each.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

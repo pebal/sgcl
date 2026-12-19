@@ -12,6 +12,8 @@ explicit queue(Container&& cont) noexcept(std::is_nothrow_move_constructible_v<C
 template<std::input_iterator InputIt> queue(InputIt first, InputIt last);                      // (4)
 queue(const queue& other);                                                                     // (5)
 queue(queue&& other);                                                                          // (6)
+template<std::ranges::input_range R>
+queue(from_range_t, R&& r);                                                                    // (7)
 ```
 
 Constructs a queue from one of the sources below.
@@ -23,6 +25,9 @@ Constructs a queue from one of the sources below.
 4. A queue whose container is built from the range `[first, last)`, the first element at the front.
 5. A copy of `other`: its container copied.
 6. Takes the container of `other` over, by the container's move.
+7. The elements of the range `r`, the container made of it as C++23 makes it (`ranges::to<Container>`: the library's
+   containers by their `from_range` constructor); the end of `r` may be a sentinel of another type than its
+   iterator. Takes part when the elements of `r` convert to `T`.
 
 (5) and (6) are the implicit ones, so they are those of the container: noexcept as its copy and its move are.
 
@@ -32,6 +37,7 @@ Constructs a queue from one of the sources below.
 |---|---|
 | `cont` | the container the queue is made of |
 | `first`, `last` | the range the elements are copied from |
+| `r` | the range the elements are made from |
 | `other` | the queue the container is copied or taken from |
 
 ## Complexity
@@ -42,6 +48,7 @@ Constructs a queue from one of the sources below.
 - (4) Linear in the distance between `first` and `last`.
 - (5) Linear in `other.size()`.
 - (6) Constant for `deque` and `list`.
+- (7) Linear in the size of `r`.
 
 ## Exceptions
 
@@ -53,8 +60,8 @@ When an element's constructor throws, the elements built before it are destroyed
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -34,14 +34,18 @@ cannot be started.
 ## Notes
 
 The exception object is kept by the runtime, outside the managed heap: it carries its message as a `std::string`
-and a value with tracked pointers in a [rooted](../../core/rooted/README.md) member
+and a value with tracked pointers in a [box](../../core/box/README.md) member
 ([The rules](../../core/README.md#the-rules), 1).
+
+In a destructor the collector runs (a member of garbage, a local of an abandoned task), on a promise that dies in the
+same sweep, `set_exception` sets nothing and wakes no one: nothing of its state is read ([the rules of
+core](../../core/README.md#the-rules), rule 5).
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 #include <exception>
 #include <stdexcept>
 

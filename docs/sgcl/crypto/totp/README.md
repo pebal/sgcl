@@ -3,7 +3,7 @@
 # sgcl::crypto::totp
 
 ```cpp
-#include "sgcl/crypto/otp.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/otp.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto {
     class totp;
@@ -38,15 +38,16 @@ clock that is off, and gives the time step that matched.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     // RFC 6238 Appendix B: SHA-1, eight digits
     time::datetime at = time::datetime::from_unix(1111111109);
-    println("{}", crypto::totp::generate("12345678901234567890", at, {.digits = 8}));
+    println("{}", crypto::totp::generate(crypto::secret_text("12345678901234567890").as_span(), at,
+                                         {.digits = 8}));
 }
 ```
 

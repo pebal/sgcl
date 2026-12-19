@@ -12,9 +12,10 @@
 // examples of RFC 3986 §5.4, the parts of plain URLs, the pairs of
 // queries. The cases below the oracles' are the API's own: what the
 // setters refuse, the parts the standard has no getter for, the pairs.
-#include "tests/types.h"
-#include "sgcl/net/url.h"
-#include "url_oracle.h"
+#include <tests/types.h>
+#include <sgcl/net/url.h>
+#include <sgcl/async.h>
+#include <tests/net/url_oracle.h>
 
 #include <random>
 #include <ranges>
@@ -280,7 +281,7 @@ TEST(NetUrl_Tests, ResolveAgainstGo) {
 // what it leaves, the parser alone answers.
 TEST(NetUrl_Tests, TheOnePassPathAgreesWithTheParser) {
     using A = net::detail::UrlAccess;
-    const std::vector<std::vector<std::string>> dims = {
+    std::vector<std::vector<std::string>> dims = {
         {"http", "HTTPS", "Ws", "wss", "ftp", "FTP", "file", "foo", "h2", "httpss"},
         {"://", ":///", ":/", ":\\\\", "://\\", ":"},
         {"", "u@", "u:p@", "u:@", ":p@", "@", "a:b:c@", "a b@", "u@v@", "%41@", "\xC3\xA9@", "u/p@", "U:P@"},
@@ -293,6 +294,15 @@ TEST(NetUrl_Tests, TheOnePassPathAgreesWithTheParser) {
         {"", "?", "?a=1&b='x'", "?\" <>", "?\xC3\xA9", "?a#b", "?%zz"},
         {"", "#", "#a b`", "#\xC3\xA9#x", "#<\">"},
     };
+    // a long query and a long fragment (their runs are found sixteen bytes
+    // a step and copied whole): a byte escaped or ending them on each place
+    for (size_t place = 0; place < 48; ++place) {
+        for (std::string odd : {" ", "\"", "'", "\xC3\xA9", "#", "`", "\x7f"}) {
+            std::string q(48, 'q'), f(48, 'f');
+            dims[6].push_back("?" + q.substr(0, place) + odd + q.substr(place));
+            dims[7].push_back("#" + f.substr(0, place) + odd + f.substr(place));
+        }
+    }
     size_t taken = 0, total = 0;
     auto check = [&](const std::vector<size_t>& pick) {
         std::string t;
@@ -663,7 +673,7 @@ TEST(NetUrl_Tests, TextPastTheLimitIsRefused) {
         EXPECT_EQ(pairs.to_string().size(), 2 + 3 * (Limit / 3 + 1));
         refused_pair(pairs, "b", "");
         refused(base.with_query(pairs));
-        EXPECT_EQ(*net::query_params::first(u->query(), "a"), slashes.view().substr(2));
+        EXPECT_EQ(*net::query_params::first(u->query(), "a"), slashes.as_string_view().substr(2));
     }
 }
 
@@ -692,18 +702,33 @@ static_assert(noexcept(std::declval<net::query_params&>().set(std::declval<const
 static_assert(noexcept(std::declval<net::query_params&>().erase(std::declval<const string&>())));
 
 // A host that goes through IDNA is at most 1 MiB after its decoding:
-// what IDNA makes of it stays far below the 4 GiB of a string
+// what IDNA makes of it stays far below the 4 GiB of a string. Its labels
+// are at most 1024 code points each (txt::idna refuses a longer one before
+// encoding it, under whatwg() too: DESIGN 559), so the 1 MiB is made of
+// labels of 500 letters é and a last one of ASCII letters
 TEST(NetUrl_Tests, HostsPastTheIdnaLimitAreRefused) {
     constexpr size_t Idna = size_t(1) << 20;
-    std::string label;
-    for (size_t i = 0; i < Idna / 2; ++i) {
-        label += "\xC3\xA9";   // é
+    std::string e500;
+    for (size_t i = 0; i < 500; ++i) {
+        e500 += "\xC3\xA9";   // é
     }
-    auto at = net::url::parse(string("http://" + label + "/"));
+    std::string host;
+    while (host.size() + e500.size() + 1 + 1 <= Idna) {
+        host += e500 + ".";
+    }
+    host += std::string(Idna - host.size(), 'a');   // exactly 1 MiB
+    ASSERT_EQ(host.size(), Idna);
+    auto at = net::url::parse(string("http://" + host + "/"));
     ASSERT_TRUE(at);
-    EXPECT_EQ(at->hostname().view().substr(0, 6), "xn--9c");
-    refused(net::url::parse(string("http://" + label + "a/")));
-    refused(net::url::parse("http://example.com/a")->with_hostname(string(label + "a")));
+    EXPECT_EQ(at->hostname().as_string_view().substr(0, 6), "xn--9c");
+    refused(net::url::parse(string("http://" + host + "a/")));
+    refused(net::url::parse("http://example.com/a")->with_hostname(string(host + "a")));
+    // one label past 1024 code points: refused by IDNA, however short the host
+    std::string long_label;
+    for (size_t i = 0; i < 1025; ++i) {
+        long_label += "\xC3\xA9";
+    }
+    refused(net::url::parse(string("http://" + long_label + "/")));
 }
 
 // query_params::first(text, name) finds what parse(text).get(name) gives,
@@ -738,4 +763,91 @@ TEST(NetUrl_Tests, QueryFirstIsParseGet) {
             ASSERT_EQ(*net::query_params::first(string(q), p.first), parsed.get(p.first)) << q;
         }
     }
+}
+
+// --- a program's coroutine resumed on another stack (DESIGN 823) -------------
+namespace {
+    using namespace sgcl::async;
+
+    // The shape of NetIp_Tests.TextMadeInACoroutineResumedOnAnotherStack
+    // (tests/net/ip.cpp): an object named at the top of a coroutine's loop,
+    // the wait at its bottom. The three ways a URL is made of a record from
+    // a program: without_fragment (_from_any), the record made again
+    // (UrlAccess::make, _from) and a setter that writes in place
+    // (with_port(nullopt): UrlAccess::port, made; its port is empty, so its
+    // text was right on the old code too, the stale view read nothing)
+    struct NamedUrl {
+        net::url u = net::url(sgcl::string("about:blank"));
+        std::atomic<int> state = 0;   // 2: late, 3: taken
+
+        SGCL_INLINE_HOT sgcl::string describe() const noexcept {
+            return u.without_fragment().to_string() + " "
+                + net::detail::UrlAccess::make(net::detail::UrlAccess::record(u)).value().to_string() + " "
+                + u.with_port(nullopt).value().to_string();
+        }
+
+        SGCL_INLINE_HOT optional<sgcl::string> check() const noexcept {
+            if (state.load() == 2) {
+                return sgcl::string("late ") + describe();
+            }
+            return nullopt;
+        }
+
+        SGCL_NOINLINE sgcl::string taken() const noexcept {
+            return state.load() == 3 ? sgcl::string("taken") : sgcl::string();
+        }
+    };
+
+    task<sgcl::string> name_url_after_wait(tracked_ptr<const NamedUrl> n, event ready) {
+        for (;;) {
+            if (auto e = n->check()) {
+                co_return *e;
+            }
+            sgcl::string got = n->taken();
+            if (!got.empty()) {
+                co_return got;
+            }
+            co_await ready;
+        }
+    }
+
+    // The coroutine's first run to its wait, by hand, in a deep frame below
+    // the test's: whatever that run left in the frame about its stack is an
+    // address there
+    SGCL_NOINLINE void first_run_deep(task<sgcl::string>& t) {
+        volatile char pad[32 * 1024];
+        pad[0] = 0;
+        t.resume();
+        pad[sizeof(pad) - 1] = 0;
+    }
+
+    // That region of the stack written over with a byte no text holds
+    SGCL_NOINLINE void scribble_stack() {
+        volatile char pad[64 * 1024];
+        for (size_t i = 0; i < sizeof(pad); ++i) {
+            pad[i] = char(0xA5);
+        }
+    }
+}
+
+// A program's coroutine writes a URL of a record after a wait it was resumed
+// from on another stack. With _from, _from_any and UrlAccess::made inline in
+// url.h (the port's buffer on the caller's stack, its view given to _write),
+// clang (Homebrew 23.1.2, Apple 21; -O2 and -O3) kept the buffer's address of
+// the first run in the frame and wrote the port from there after the resume
+// (LLVM issue 236815): "http://h\xFF\xFF\xFF\xFF\xFF/p". Out of line
+// (DESIGN 823), the buffer is on the stack of each call. The texts are the
+// standard's serializer's (§4.5) by hand
+TEST(NetUrl_Tests, TextMadeInACoroutineResumedOnAnotherStack) {
+    tracked_ptr<NamedUrl> n = make_tracked<NamedUrl>();
+    n->u = net::url(sgcl::string("http://h:5353/p#f"));
+    sgcl::async::event ready;
+    auto t = name_url_after_wait(n, ready);
+    first_run_deep(t);
+    ASSERT_FALSE(t.done());   // waiting: the event is not set
+    scribble_stack();
+    n->state = 2;
+    ready.set();
+    auto& got = t.wait();
+    EXPECT_EQ(text(got), "late http://h:5353/p http://h:5353/p#f http://h/p#f");
 }

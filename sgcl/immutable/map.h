@@ -5,19 +5,27 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/aliases.h"
-#include "../core/mixin/mixin.h"
-#include "detail/hamt.h"
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/from_range.h>
+#include <sgcl/core/detail/held_access.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/detail/transparent.h>
+#include <sgcl/core/mixin/mixin.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/immutable/detail/hamt.h>
+#include <sgcl/immutable/detail/nothrow_iteration.h>
 
+#include <cstddef>
 #include <functional>
 #include <initializer_list>
 #include <iterator>
 #include <concepts>
-#include <stdexcept>
+#include <ranges>
 #include <type_traits>
 #include <utility>
 
-namespace sgcl::immutable {
+namespace sgcl::inline v1::immutable {
     namespace detail {
         template<class Key, class T, class Hash, class KeyEqual>
         struct MapTraits {
@@ -62,8 +70,7 @@ namespace sgcl::immutable {
     // there, as every insert does; set puts the value in its place.
     template<class Key, class T, class Hash = std::hash<Key>, class KeyEqual = std::equal_to<Key>>
     class map   // read as any range; contains and find by the key, its own; the reads of a map by its key
-    : public mixin::enumerable<map<Key, T, Hash, KeyEqual>>
-    , public mixin::immutable<map<Key, T, Hash, KeyEqual>>
+    : public mixin::container_ops<map<Key, T, Hash, KeyEqual>, pair<const Key, T>>
     , public mixin::lookup<map<Key, T, Hash, KeyEqual>> {
         using Trie = detail::Hamt<detail::MapTraits<Key, T, Hash, KeyEqual>>;
 
@@ -89,6 +96,7 @@ namespace sgcl::immutable {
         }
 
     public:
+        using families = sgcl::families<sgcl::family::immutable<pair<const Key, T>>, sgcl::family::lookup<pair<const Key, T>>>;
         using key_type = Key;
         using mapped_type = T;
         using value_type = typename Trie::value_type;
@@ -118,6 +126,15 @@ namespace sgcl::immutable {
         : map(ilist.begin(), ilist.end(), hash, equal) {
         }
 
+        // From a range of the elements or of what they are made of (for a
+        // map, pairs of other types and tuples of two: views::zip), as
+        // C++23's from_range; the end may be a sentinel. Built at once, as
+        // from two iterators; its one form (DESIGN 1021)
+        template<sgcl::detail::ElementRange<value_type> R>
+        SGCL_INLINE_HOT map(from_range_t, R&& r, const Hash& hash = Hash(), const KeyEqual& equal = KeyEqual()) noexcept(noexcept(std::ranges::begin(r)) && noexcept(std::ranges::end(r)) && Trie::template NothrowBuild<std::ranges::iterator_t<R>, std::ranges::sentinel_t<R>>)
+        : _trie(std::ranges::begin(r), std::ranges::end(r), hash, equal) {
+        }
+
         map(const map&) noexcept = default;
         map(map&&) noexcept = default;
         map& operator=(const map&) noexcept = default;
@@ -141,6 +158,15 @@ namespace sgcl::immutable {
 
         SGCL_INLINE_HOT size_type size() const noexcept {
             return _trie.size();
+        }
+
+        // The most elements it may hold: an entry of a node each, as many as
+        // the address space has room for (PTRDIFF_MAX / sizeof(entry)). Never
+        // passed: a version shares nodes with others but holds each element
+        // in one entry of its own trie, so memory ends the program first,
+        // and no operation checks it
+        SGCL_INLINE_HOT constexpr size_type max_size() const noexcept {
+            return _trie.max_size();
         }
 
         SGCL_INLINE_HOT bool empty() const noexcept {
@@ -451,6 +477,59 @@ namespace sgcl::immutable {
             return builder(_trie);
         }
 
+        // The union: every element of this map and those of other whose
+        // keys this one has not; where both have a key, this map's value
+        // (the element already there stays, as std::map::merge keeps it).
+        // The two tries walked together: a subtrie they share taken whole,
+        // a slot one has alone linked as it is (detail/hamt.h). This map
+        // itself when other adds nothing, other when this one is empty
+        SGCL_INLINE_HOT map merge(const map& other) const noexcept(NothrowErase) {
+            return map(_trie.merged(other._trie));
+        }
+
+        // The union with f(mine, theirs), a T, as the value of a key both
+        // have (Clojure's merge-with); f is called for every such key, in
+        // a subtrie the two share too
+        template<class F>
+        requires std::invocable<F&, const T&, const T&> && std::convertible_to<std::invoke_result_t<F&, const T&, const T&>, T>
+        map merge_with(const map& other, F f) const {
+            return map(_trie.merged_with(other._trie, [&f](const value_type& mine, const value_type& theirs) {
+                return value_type(mine.first, f(mine.second, theirs.second));
+            }));
+        }
+
+        // This map's elements whose keys other has
+        SGCL_INLINE_HOT map intersect(const map& other) const noexcept(NothrowErase) {
+            return map(_trie.intersected(other._trie));
+        }
+
+        // This map's elements whose keys other has not
+        SGCL_INLINE_HOT map subtract(const map& other) const noexcept(NothrowErase) {
+            return map(_trie.subtracted(other._trie));
+        }
+
+        // The elements pred accepts (pred given each element, a pair): the
+        // nodes on the paths to the others copied, the rest shared; this
+        // map itself when pred accepts them all
+        template<class Pred>
+        requires std::predicate<Pred&, const value_type&>
+        map filter(Pred pred) const noexcept(NothrowErase && std::is_nothrow_invocable_v<Pred&, const value_type&>) {
+            return map(_trie.filtered(pred));
+        }
+
+        // f(value) in place of the value of every element pred accepts:
+        // the keys and the shape of the trie kept, the nodes on the paths
+        // to changed elements copied, the rest shared; this map itself
+        // when pred accepts none
+        template<class Pred, class F>
+        requires std::predicate<Pred&, const value_type&> && std::invocable<F&, const T&> && std::convertible_to<std::invoke_result_t<F&, const T&>, T>
+        map update_if(Pred pred, F f) const {
+            auto g = [&](const value_type& v) {
+                return pred(v) ? optional<value_type>(std::in_place, v.first, f(v.second)) : optional<value_type>();
+            };
+            return map(_trie.updated(g));
+        }
+
         // The same elements under the same keys
         SGCL_INLINE_HOT friend bool operator==(const map& a, const map& b) requires req::equatable<T> {
             return a._trie.equals(b._trie, [](const value_type& x, const value_type& y) { return x.second == y.second; });
@@ -462,6 +541,7 @@ namespace sgcl::immutable {
 
     private:
         friend class mixin::lookup<map>;   // _value_of: the pointer read of try_get, get and value_or
+        friend struct detail::DiffAccess;   // the trie, for diff and merge3 (diff.h)
 
         SGCL_INLINE_HOT explicit map(Trie trie) noexcept
         : _trie(std::move(trie)) {
@@ -475,17 +555,41 @@ namespace sgcl::immutable {
             return v ? &v->second : nullptr;
         }
 
+        // The words that keep this version whole, for a walk that keeps an
+        // element across the program's code (sgcl::detail::HeldAccess,
+        // DESIGN 1511): a version is never changed, an assignment only
+        // replaces these words, so a place read under them stays valid
+        SGCL_INLINE_HOT size_t _sgcl_hold_version(tracked_ptr<const void>* out) const noexcept {
+            return _trie._sgcl_hold_version(out);
+        }
+
+        friend struct sgcl::detail::HeldAccess;
+
         Trie _trie;
     };
 
     template<std::input_iterator InputIt,
-             class Hash = std::hash<std::remove_const_t<typename std::iterator_traits<InputIt>::value_type::first_type>>,
-             class KeyEqual = std::equal_to<std::remove_const_t<typename std::iterator_traits<InputIt>::value_type::first_type>>>
+             class Hash = std::hash<sgcl::detail::IterKey<InputIt>>,
+             class KeyEqual = std::equal_to<sgcl::detail::IterKey<InputIt>>>
     map(InputIt, InputIt, Hash = Hash(), KeyEqual = KeyEqual())
-        -> map<std::remove_const_t<typename std::iterator_traits<InputIt>::value_type::first_type>,
-                          typename std::iterator_traits<InputIt>::value_type::second_type, Hash, KeyEqual>;
+        -> map<sgcl::detail::IterKey<InputIt>, sgcl::detail::IterMapped<InputIt>, Hash, KeyEqual>;
+
+    template<std::ranges::input_range R,
+             class Hash = std::hash<sgcl::detail::RangeKey<R>>,
+             class KeyEqual = std::equal_to<sgcl::detail::RangeKey<R>>>
+    map(from_range_t, R&&, Hash = Hash(), KeyEqual = KeyEqual())
+        -> map<sgcl::detail::RangeKey<R>, sgcl::detail::RangeMapped<R>, Hash, KeyEqual>;
 
     template<class Key, class T, class Hash = std::hash<Key>, class KeyEqual = std::equal_to<Key>>
     map(std::initializer_list<pair<const Key, T>>, Hash = Hash(), KeyEqual = KeyEqual())
         -> map<Key, T, Hash, KeyEqual>;
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::immutable::map<int, int>) == 16);
+    static_assert(alignof(sgcl::immutable::map<int, int>) == 8);
+}
+#endif
+// ABI layout end

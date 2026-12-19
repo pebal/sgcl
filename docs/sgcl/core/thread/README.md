@@ -3,7 +3,7 @@
 # sgcl::thread
 
 ```cpp
-#include "sgcl/core/thread.h"   // or "sgcl/core.h"
+#include <sgcl/core/thread.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     class thread;
@@ -91,8 +91,8 @@ here: a blocking call goes through [spawn_blocking](../../async/spawn_blocking.m
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

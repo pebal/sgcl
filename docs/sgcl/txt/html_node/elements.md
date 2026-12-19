@@ -3,7 +3,7 @@
 # sgcl::txt::html_node::elements
 
 ```cpp
-vector<html_node> elements(const string& name = string()) const;
+vector<html_node> elements(string_view name = {}) const;
 ```
 
 Returns the descendant elements in document order: all of them, or those of a local name.
@@ -29,8 +29,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

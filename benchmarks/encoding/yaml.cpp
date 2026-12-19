@@ -9,22 +9,30 @@
 //
 //   parse   yaml::parse of the text, the tree made each time (libyaml:
 //           yaml_parser_load, its document's nodes, then deleted)
+//   read    yaml::parse of an io::reader handing the text out, as a file
+//           would (read within max_size)
 //   write   to_string of the tree parsed once (libyaml: yaml_emitter_dump of
 //           the document loaded once, to memory)
 //   scan    libyaml alone: yaml_parser_parse's events and nothing kept, the
 //           floor of a reading
 //
-// The document: a corpus of nativejson-benchmark
+// The document: "deep", 511 block mappings and 511 flow sequences one inside
+// another under the root (the default max_depth), or a corpus of
+// nativejson-benchmark
 // (~/Programming/oracles/nativejson/<corpus>.json) read as JSON and written
 // as YAML by yaml.h's writer, the same bytes on both sides. Prints
 // nanoseconds per document and megabytes of it per second.
-#include "benchmarks/common.h"
-#include "sgcl/encoding/encoding.h"
+#include <benchmarks/common.h>
+#include <sgcl/core/detail/bytes.h>
+#include <sgcl/encoding/encoding.h>
+#include <sgcl/io/mixin/reader.h>
+#include <sgcl/io/reader.h>
 
 #if defined(SGCL_BENCH_LIBYAML)
 #include <yaml.h>
 #endif
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -35,9 +43,40 @@ using namespace sgcl;
 using encoding::yaml;
 
 namespace {
+    // The text handed out as a file would hand it out, as much as each read
+    // asks, for the stream form of the parse (DESIGN 1456: read within a bound)
+    class text_stream final : public io::mixin::reader<text_stream> {
+    public:
+        using families = sgcl::families<io::family::reader>;
+
+        explicit text_stream(const string& text) noexcept : _text(text) {}
+
+        expected<size_t, io::error> read(span<byte> out) noexcept {
+            const size_t k = std::min(out.size(), _text.size() - _at);
+            sgcl::detail::copy_bytes(out.data(), _text.data() + _at, k);
+            _at += k;
+            return k;
+        }
+
+    private:
+        string _text;
+        size_t _at = 0;
+    };
+
     volatile size_t sink = 0;
 
     std::string corpus_yaml(const char* name) {
+        if (!std::strcmp(name, "deep")) {
+            // at the default max_depth under the root mapping: 511 block
+            // mappings and 511 flow sequences one inside another (DESIGN
+            // 1456: their parse goes by frames)
+            std::string t = "a:\n";
+            for (int i = 1; i < 511; ++i) {
+                t += std::string(2 * size_t(i), ' ') + "a:\n";
+            }
+            t += std::string(2 * 511, ' ') + "a: 1\nb: " + std::string(511, '[') + "1" + std::string(511, ']') + "\n";
+            return t;
+        }
         std::string path = std::string(std::getenv("HOME")) + "/Programming/oracles/nativejson/" + name + ".json";
         std::ifstream f(path, std::ios::binary);
         if (!f) {
@@ -47,7 +86,7 @@ namespace {
         std::stringstream s;
         s << f.rdbuf();
         auto j = encoding::json::parse(string(s.str())).value();
-        return std::string(yaml::from_json(j).to_string().view());
+        return std::string(yaml::from_json(j).to_string().as_string_view());
     }
 
     template<class F>
@@ -84,6 +123,8 @@ int main(int argc, char** argv) {
     if (!std::strcmp(variant, "sgcl")) {
         if (!std::strcmp(op, "parse")) {
             ns = timed(seconds, count, [&] { sink += yaml::parse(doc)->size(); });
+        } else if (!std::strcmp(op, "read")) {
+            ns = timed(seconds, count, [&] { sink += yaml::parse(io::reader(make_tracked<text_stream>(doc)))->size(); });
         } else if (!std::strcmp(op, "write")) {
             yaml v = yaml::parse(doc).value();
             ns = timed(seconds, count, [&] { sink += v.to_string().size(); });

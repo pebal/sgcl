@@ -3,11 +3,12 @@
 # sgcl::crypto::hpke::private_key::from_bytes
 
 ```cpp
-static expected<private_key, error> from_bytes(hpke::kem k, const slice<const byte>& bytes) noexcept;
+static expected<private_key, error> from_bytes(hpke::kem k,
+                                               span<const byte> bytes) noexcept;
 ```
 
-A key of the KEM from its bytes (DeserializePrivateKey): 32 bytes of X25519 (clamped when used), or a scalar of P-256,
-P-384 or P-521 (32, 48 or 66 bytes, big-endian) in [1, n - 1].
+A key of the KEM from its bytes (DeserializePrivateKey): 32 bytes of X25519 or 56 of X448 (clamped when used), or a
+scalar of P-256, P-384 or P-521 (32, 48 or 66 bytes, big-endian) in [1, n - 1].
 
 ## Parameters
 
@@ -31,8 +32,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

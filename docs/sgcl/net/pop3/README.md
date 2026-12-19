@@ -3,7 +3,7 @@
 # sgcl::net::pop3
 
 ```cpp
-#include "sgcl/net/pop3.h"   // namespace sgcl::net::pop3
+#include <sgcl/net/pop3.h>   // namespace sgcl::net::pop3
 ```
 
 POP3 (RFC 1939) both ways: what Python has in `poplib` for a client and Go leaves to libraries. A
@@ -32,8 +32,9 @@ PLAIN (RFC 5034), APOP, TOP and UIDL.
 4. Every call that waits has two forms, `list()` on a thread and `co_await async_list()` in a task.
 5. A refusal is an error of the category `"pop3"` ([errc](errc.md)), told apart by the response code the server
    gave (`[IN-USE]`, `[SYS/TEMP]`, `[AUTH]`) or by the command (`no_such_message`); its path is the server's text.
-6. A [client](client/README.md) and a [server](server/README.md) are handles of one word; the structures hold
-   strings.
+6. A [client](client/README.md) is a handle of one word: a copy is the same session, `==` compares that identity,
+   and it takes part in the atomics by its word. A [server](server/README.md) shares its connections by one word
+   with its copies and keeps its fields beside it, each copy's own. The structures hold strings.
 
 ## Functions
 

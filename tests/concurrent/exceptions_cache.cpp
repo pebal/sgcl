@@ -8,7 +8,7 @@
 // construction, copy and move: tests/throwing.h), and the cache checked
 // after each run against the Exceptions of the operation's page: size()
 // the entries found, each value the one put, the argument as it was.
-#include "tests/throwing.h"
+#include <tests/throwing.h>
 
 #include <algorithm>
 #include <chrono>

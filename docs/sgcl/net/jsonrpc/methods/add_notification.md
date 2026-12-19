@@ -28,12 +28,18 @@ Constant.
 
 What the copy of `f` throws.
 
+## Notes
+
+A handler that throws on a [peer](../peer/README.md) is told to the peer options' `on_error` and the peer goes on;
+alone it gets no answer, as a notification gets none, and in a batch the batch's requests are answered -32603, as
+when a method of [add](add.md) throws (the peer's rules).
+
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
-#include "sgcl/net/jsonrpc.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
+#include <sgcl/net/jsonrpc.h>
 
 using namespace sgcl;
 
@@ -56,5 +62,5 @@ Output:
 
 ## See also
 
-- [notify](../peer/notify.md)
+- [notify](../../mixin/jsonrpc_caller/notify.md)
 - [methods](README.md)

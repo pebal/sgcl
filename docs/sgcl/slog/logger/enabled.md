@@ -32,8 +32,8 @@ What the `enabled` of a handler of the program throws; none for a logger that wr
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/slog.h"
+#include <sgcl/io.h>
+#include <sgcl/slog.h>
 
 using namespace sgcl;
 

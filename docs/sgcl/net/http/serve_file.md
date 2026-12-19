@@ -3,7 +3,7 @@
 # sgcl::net::http::serve_file
 
 ```cpp
-#include "sgcl/net/http/serve.h"   // or "sgcl/net/http.h"
+#include <sgcl/net/http/serve.h>   // or <sgcl/net/http.h>
 
 namespace sgcl::net::http {
     void serve_file(const request& req, const response_writer& w, const string& path,
@@ -27,7 +27,10 @@ writer has one, and then, in the RFC's order:
   end is dropped, and none left is 416 with `Content-Range: bytes */size`; a range that is not one (`4-2`, letters)
   is 416; another unit, ranges that overlap to more than the file, or more than 100 of them get the whole file.
 
-The path is used as it is given: a name that comes from a request goes through
+The path is kept, a `const string&`: it becomes the name of the [io::file](../../io/file/README.md) opened, which the
+writer may keep until its bytes have gone (sent by `sendfile` after the head); a string given is that name, the same
+object, any other text but a view is made a string once at the call, and a `string_view` comes as the copy the call
+spells, `string(view)`. It is used as it is given: a name that comes from a request goes through
 [io::path::under](../../io/path/under.md) first, as [file_server](file_server/README.md) does. A path that is not
 there, or not a regular file (a directory, a FIFO), is 404, and nothing is opened before the check, since the open of
 a FIFO waits for a writer.
@@ -57,13 +60,13 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::write_file("report.txt", "the report of the day\n");
+    io::write_file("report.txt", "the report of the day\n");
     net::http::server srv;
     srv.route("GET /report", [](net::http::request req, net::http::response_writer w) {
         net::http::serve_file(req, w, "report.txt");

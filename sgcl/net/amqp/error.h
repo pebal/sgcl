@@ -5,20 +5,21 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../../core/aliases.h"
-#include "../../core/string.h"
-#include "../../io/error.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API, SGCL_TYPE_VISIBLE
 
-#include <cstdint>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/string.h>
+#include <sgcl/io/error.h>
+
 #include <string>
-#include <string_view>
 #include <system_error>
+#include <type_traits>
 
-namespace sgcl::net::amqp {
+namespace sgcl::inline v1::net::amqp {
     // AMQP's reply codes (0-9-1 §1.9, the constants of the specification)
     // by their values: the broker's refusal of a method, its close of a
     // channel or of the connection; past them the client's own failures
-    enum class errc {
+    enum class SGCL_TYPE_VISIBLE errc {
         content_too_large = 311,
         no_route = 312,
         no_consumers = 313,
@@ -42,31 +43,7 @@ namespace sgcl::net::amqp {
     };
 
     namespace detail {
-        inline const char* amqp_code_text(int c) noexcept {
-            switch (c) {
-                case 311: return "content too large";
-                case 312: return "no route";
-                case 313: return "no consumers";
-                case 320: return "connection forced";
-                case 402: return "invalid path";
-                case 403: return "access refused";
-                case 404: return "not found";
-                case 405: return "resource locked";
-                case 406: return "precondition failed";
-                case 501: return "frame error";
-                case 502: return "syntax error";
-                case 503: return "command invalid";
-                case 504: return "channel error";
-                case 505: return "unexpected frame";
-                case 506: return "resource error";
-                case 530: return "not allowed";
-                case 540: return "not implemented";
-                case 541: return "internal error";
-                case 1000: return "malformed AMQP frame";
-                case 1001: return "publication nacked";
-            }
-            return "unknown AMQP reply";
-        }
+        SGCL_API const char* amqp_code_text(int c) noexcept;
 
         class AmqpCategory
         : public std::error_category {
@@ -82,10 +59,7 @@ namespace sgcl::net::amqp {
     }
 
     // The category of errc, named "amqp"
-    inline const std::error_category& category() noexcept {
-        static const detail::AmqpCategory instance;
-        return instance;
-    }
+    SGCL_API const std::error_category& category() noexcept;
 
     inline error_code make_error_code(errc e) noexcept {
         return error_code(static_cast<int>(e), category());
@@ -95,7 +69,7 @@ namespace sgcl::net::amqp {
 template<>
 struct std::is_error_code_enum<sgcl::net::amqp::errc> : std::true_type {};
 
-namespace sgcl::net::amqp {
+namespace sgcl::inline v1::net::amqp {
     namespace detail {
         // A reply of the broker's (channel.close, connection.close) as an
         // error: its code, the broker's text as the path

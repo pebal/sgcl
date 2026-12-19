@@ -5,7 +5,7 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../../core/detail/cpu.h"
+#include <sgcl/core/detail/cpu.h>
 
 // The paths of the module. Every algorithm with a fast path has a body in
 // portable C++ beside it, which SGCL_CRYPTO_PORTABLE leaves alone: for the
@@ -30,9 +30,20 @@
 #if defined(SGCL_CPU_ARM64) && defined(__ARM_NEON) && !defined(SGCL_CRYPTO_PORTABLE)
 #define SGCL_CRYPTO_ARM64 1
 #define SGCL_CRYPTO_NEON 1
-#include <arm_neon.h>
 #elif defined(SGCL_CPU_X86) && !defined(SGCL_CRYPTO_PORTABLE)
 #define SGCL_CRYPTO_X86 1
+#endif
+
+// The layout of the keys that hold a path's round keys and powers
+// (AesEncryptKey, AesDecryptKey, GhashKey, PolyvalKey) follows the processor
+// alone: the room of its path is kept when SGCL_CRYPTO_PORTABLE leaves the
+// path out, so that no type the programs and the library share changes its
+// layout with a setting (DESIGN 571 point 4)
+#if defined(SGCL_CPU_ARM64) && defined(__ARM_NEON)
+#define SGCL_CRYPTO_LAYOUT_ARM64 1
+#include <arm_neon.h>
+#elif defined(SGCL_CPU_X86)
+#define SGCL_CRYPTO_LAYOUT_X86 1
 #include <immintrin.h>
 #endif
 

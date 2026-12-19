@@ -1,0 +1,87 @@
+# The encoding module (tools/header_budget.py; DESIGN 571 addendum, 572)
+check sgcl/encoding.h sgcl/encoding/**.h
+
+# The inline rule: the scanners and writers per token, per node and per field stay in the headers
+# (move_bodies.d/encoding.py: called per token or node from the parsers the library compiles in other sources)
+inline sgcl/encoding/detail/text_block.h quoted_plain    # a JSON string written: per string of every document written (JsonText of json_out.h became TextBlock, DESIGN 870)
+inline sgcl/encoding/detail/json_out.h key               # an object's key written: per member
+inline sgcl/encoding/detail/json_out.h end               # an array or an object closed: per container
+inline sgcl/encoding/detail/json_out.h _before_value     # the separator and the indentation before a value: per value
+inline sgcl/encoding/detail/json_relaxed.h _string       # JSON5's string turned into JSON's: per string of a relaxed document
+inline sgcl/encoding/detail/view_index.h _place        # an entry put in its slot: per entry of a parse (ini, dotenv), and again at each doubling
+inline sgcl/encoding/detail/json_text.h utf8_sequence    # a UTF-8 sequence of a JSON string checked: per sequence past ASCII
+inline sgcl/encoding/detail/text_buffer.h reserve        # the scanners' buffer made room in: per token appended past its capacity
+inline sgcl/encoding/detail/utf8_check.h utf8_text_valid # a text checked as UTF-8: per string of the text formats
+inline sgcl/encoding/detail/xml_fields.h text            # a field's text mapped to or from XML (XmlPath, XmlMapper): per field
+inline sgcl/encoding/detail/xml_names.h xml_name         # an XML Name checked: per element and attribute name
+inline sgcl/encoding/detail/xml_names.h xml_qname_kind   # a QName's form: per element and attribute name
+inline sgcl/encoding/asn1.h operator<=>                  # oid's order: per comparison (an oid as a key of a sorted container)
+inline sgcl/encoding/detail/json_relaxed.h _rest         # the rest of a relaxed number or word copied: per token of a relaxed document
+inline sgcl/encoding/detail/yaml_scanner.h _uri_char     # a tag's URI character: per character of a tag
+
+# Budget rows (Apple clang 21, libc++, arm64; -std=c++20): the most preprocessed lines (measured + 5%), 2026-10-13
+# after the include diet of package C, io's headers not dieted yet (io/path.h brings <filesystem>); the
+# parse milliseconds are left to the measurement of the final state (the owner: no interim compile-time
+# measurements). A row is raised only with the reason in the commit.
+sgcl/encoding.h                                   184500      -
+sgcl/encoding/ascii85.h                           106300      -
+sgcl/encoding/asn1.h                              121200      -
+sgcl/encoding/base32.h                            106600      -
+sgcl/encoding/base64.h                            106600      -
+sgcl/encoding/binary.h                            106800      -
+sgcl/encoding/cbor.h                              152500      -
+sgcl/encoding/compound_file.h                     110400      -
+sgcl/encoding/content_line.h                      100100      -
+sgcl/encoding/csv.h                               125700      -
+sgcl/encoding/detail/asn1_core.h                   47000      -
+sgcl/encoding/detail/cbor_graph.h                 152500      -
+sgcl/encoding/detail/codec.h                      106200      -
+sgcl/encoding/detail/config_values.h               90900      -
+sgcl/encoding/detail/constraints.h                119900      -
+sgcl/encoding/detail/content_reader.h             100100      -
+sgcl/encoding/detail/files.h                      116700      -
+sgcl/encoding/detail/graph.h                      102000      -
+sgcl/encoding/detail/item_stream.h                105800      -
+sgcl/encoding/detail/json_out.h                    92100      -
+sgcl/encoding/detail/json_relaxed.h                95500      -
+sgcl/encoding/detail/json_schema_of.h             147400      -
+sgcl/encoding/detail/json_text.h                   91700      -
+sgcl/encoding/detail/mail_text.h                  133400      -
+sgcl/encoding/detail/position.h                    33700      -
+sgcl/encoding/detail/protobuf_json.h              148100      -
+sgcl/encoding/detail/radix.h                      106500      -
+sgcl/encoding/detail/text_buffer.h                 91700      -
+sgcl/encoding/detail/text_block.h                  64000      -   # DESIGN 870 (fix round 2, 2026-10-31): json_out.h's JsonText, the text of json's and xml's writings, as a header of its own; 60876 lines measured (Homebrew clang 23)
+sgcl/encoding/detail/text_scan.h                    67300     -   # DESIGN 744 (fix round 2026-10-26): <span> through core/aliases.h (the `span` alias), included here without slice.h or <ranges>; 64002 lines measured (59523 before)
+sgcl/encoding/detail/typed_walks.h                 400     -   # DESIGN 1650 (package core-close-list-2): new, the typed walks' hook, out of frame_stack.h, which went to core
+sgcl/encoding/detail/utf8_check.h                  91800      -
+sgcl/encoding/detail/xml_c14n.h                   133700      -
+sgcl/encoding/detail/xml_fields.h                 133700      -
+sgcl/encoding/detail/xml_names.h                    51900     -   # DESIGN 744 (fix round 2026-10-26): <span> through core/aliases.h (the `span` alias), included here without slice.h or <ranges>; 49423 lines measured (44946 before)
+sgcl/encoding/detail/xml_scanner.h                104100      -
+sgcl/encoding/detail/yaml_scanner.h                91200      -
+sgcl/encoding/dotenv.h                            117700      -
+sgcl/encoding/email.h                             150900      -
+sgcl/encoding/encoding.h                          184500      -
+sgcl/encoding/error.h                              91100      -
+sgcl/encoding/graph.h                             147800      -
+sgcl/encoding/hex.h                               106600      -
+sgcl/encoding/icalendar.h                         121900      -
+sgcl/encoding/ini.h                               117700      -
+sgcl/encoding/json.h                              146800      -
+sgcl/encoding/json_path.h                         146800      -
+sgcl/encoding/json_schema.h                       147400      -
+sgcl/encoding/mime.h                              106900      -
+sgcl/encoding/msgpack.h                           152500      -
+sgcl/encoding/pem.h                               108300      -
+sgcl/encoding/plist.h                             136800      -
+sgcl/encoding/protobuf.h                          148100      -
+sgcl/encoding/quoted_printable.h                  106500      -
+sgcl/encoding/recurrence.h                         99300      -
+sgcl/encoding/settings.h                          154900      -
+sgcl/encoding/toml.h                              149200      -
+sgcl/encoding/uuid.h                              111200      -
+sgcl/encoding/vcard.h                             120200      -
+sgcl/encoding/xml.h                               133700      -
+sgcl/encoding/xpath.h                             133700      -
+sgcl/encoding/yaml.h                              147300      -

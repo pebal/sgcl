@@ -3,17 +3,13 @@
 # sgcl::txt::searcher::contains
 
 ```cpp
-bool contains(const string& text) const noexcept;                                    // (1)
-bool contains(const slice<const char>& text) const noexcept;                         // (2)
-template<size_t N> bool contains(const char (&text)[N]) const noexcept;              // (3)
-template<class P> requires std::same_as<P, const char*> || std::same_as<P, char*>
-bool contains(P text) const noexcept;                                                // (4)
+bool contains(string_view text) const;
 ```
 
 Checks whether the pattern occurs in the text, `find(text) != npos`.
 
-- (1–4) The text as a string, a slice, an array of `char` up to its first NUL or its end, or the characters at a
-  pointer up to their NUL.
+The text is any text, as [find](find.md) takes it. `searcher` declares its own `contains`, beside the one
+[mixin::matcher](../mixin/matcher/contains.md) carries for the patterns whose `find` answers with an `optional`.
 
 ## Parameters
 
@@ -31,13 +27,13 @@ About *n/m* steps on ordinary text, *n* the length of the text and *m* the lengt
 
 ## Exceptions
 
-None.
+`std::logic_error` on an empty searcher (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

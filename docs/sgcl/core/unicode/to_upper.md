@@ -46,8 +46,8 @@ becomes `SS`, and the rules of a language are [txt::to_upper_full](../../txt/to_
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

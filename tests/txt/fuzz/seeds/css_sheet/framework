@@ -1,0 +1,7 @@
+/*! v1 */@charset "utf-8";@import url(x.css) screen;:root{--c:#FFFFFF;--x:{ a b }}
+.btn, .btn:hover > a { color : #ff0000 ; margin: 0px 0.5em 0% 10px !important; background: url( "a.png" ) white }
+@media screen and (min-width: 768px) { .col { width: calc(100% - 2px) } }
+@font-face { font-family: F; src: url(f.woff2) format('woff2') }
+@keyframes k { from { opacity: 0 } 50% { opacity: .5 } to { opacity: 1 } }
+.n { &:hover { color: blue } padding: 0.50px; .c { d: e } }
+@unknown x { y ; z { q } }

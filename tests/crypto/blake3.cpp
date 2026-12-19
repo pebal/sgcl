@@ -11,9 +11,10 @@
 // 31 and 33 bytes, nothing hashed, nothing read, positions across the
 // counter's 32 bits, reset keeping the mode, a copy branching, verify, the
 // destructor zeroing a keyed state.
-#include "digest_common.h"
+#include <tests/common/text_bytes.h>
+#include <tests/crypto/digest_common.h>
 
-#include "sgcl/crypto/blake3.h"
+#include <sgcl/crypto/blake3.h>
 
 #include <gtest/gtest.h>
 
@@ -104,7 +105,7 @@ namespace {
     };
 
     const char kat_key[] = "whats the Elephant here for? :-)";
-    const char kat_context[] = "BLAKE3 2019-12-27 16:29:52 test vectors context";
+    const auto kat_context = text_bytes("BLAKE3 2019-12-27 16:29:52 test vectors context");
 
     bytes_t kat_input(size_t n) {
         bytes_t v(n);
@@ -160,7 +161,7 @@ TEST(Crypto_Blake3, Edges) {
     bytes_t k31(31, 1), k32(32, 1), k33(33, 1);
     EXPECT_THROW(crypto::blake3(view(k31)), std::invalid_argument);
     EXPECT_THROW(crypto::blake3(view(k33)), std::invalid_argument);
-    EXPECT_THROW(crypto::blake3::of("x", view(k33)), std::invalid_argument);
+    EXPECT_THROW(crypto::blake3::of(text_bytes("x"), view(k33)), std::invalid_argument);
     EXPECT_THROW(crypto::blake3(sgcl::slice<const byte>()), std::invalid_argument);
     EXPECT_NO_THROW(crypto::blake3(view(k32)));
     // nothing read: nothing written
@@ -190,30 +191,48 @@ TEST(Crypto_Blake3, Edges) {
     EXPECT_EQ(hex(b.value()), hex(a.value()));
     EXPECT_EQ(hex(a.digest()), hex(a.value()));
     // derive_key of nothing asked
-    EXPECT_EQ(crypto::blake3::derive_key("ctx", "material", 0).size(), 0u);
+    EXPECT_EQ(crypto::blake3::derive_key(text_bytes("ctx"), text_bytes("material"), 0).size(), 0u);
 }
 
 TEST(Crypto_Blake3, Verify) {
     crypto::blake3 m = keyed();
     bytes_t in = kat_input(1025);
     m.update(view(in));
-    bytes_t tag = unhex(std::string(kats[4].keyed, 64));
+    // the KAT's keyed output: 131 bytes, of which the first 65 are taken
+    bytes_t out = unhex(std::string(kats[4].keyed, 2 * 65));
+    bytes_t tag(out.begin(), out.begin() + 32);
     EXPECT_TRUE(m.verify(view(tag)));
-    EXPECT_TRUE(m.verify(view(tag.data(), 16)));   // a prefix of the output is a tag of its length
-    bytes_t long_tag = unhex(std::string(kats[4].keyed, 128));
-    EXPECT_TRUE(m.verify(view(long_tag)));
+    // the 32-byte form refuses every other length, a true prefix and a
+    // true longer output included (DESIGN 1484: before, 1 to 64 bytes)
+    for (size_t n : {size_t(0), size_t(1), size_t(16), size_t(31), size_t(33), size_t(64), size_t(65)}) {
+        EXPECT_FALSE(m.verify(view(out.data(), n))) << n;
+    }
+    EXPECT_FALSE(m.verify(sgcl::slice<const byte>()));
+    // the form of a fixed length: true for the prefix of that length alone
+    for (size_t n : {size_t(1), size_t(16), size_t(31), size_t(32), size_t(33), size_t(64)}) {
+        EXPECT_TRUE(m.verify(view(out.data(), n), n)) << n;
+        EXPECT_FALSE(m.verify(view(out.data(), n - 1), n)) << n;
+        EXPECT_FALSE(m.verify(view(out.data(), n + 1), n)) << n;
+        bytes_t bad(out.begin(), out.begin() + ptrdiff_t(n));
+        bad[n - 1] ^= 1;
+        EXPECT_FALSE(m.verify(view(bad), n)) << n;
+    }
+    EXPECT_FALSE(m.verify(sgcl::slice<const byte>(), 32));
+    // a length outside 1..64 is the program's mistake
+    EXPECT_THROW((void)m.verify(view(out.data(), 0), 0), std::invalid_argument);
+    EXPECT_THROW((void)m.verify(view(out.data(), 65), 65), std::invalid_argument);
     tag[5] ^= 1;
     EXPECT_FALSE(m.verify(view(tag)));
-    EXPECT_FALSE(m.verify(sgcl::slice<const byte>()));
-    bytes_t too_long = unhex(std::string(kats[4].keyed, 2 * 65 + 0));
-    EXPECT_FALSE(m.verify(view(too_long)));
+    EXPECT_FALSE(m.verify(view(tag), 32));
+    // the hasher goes on after either
+    EXPECT_TRUE(m.verify(view(out.data(), 32)));
 }
 
 TEST(Crypto_Blake3, KeyedStateZeroedByTheDestructor) {
     for (int mode = 0; mode < 2; ++mode) {
         alignas(crypto::blake3) unsigned char storage[sizeof(crypto::blake3)];
         crypto::blake3* h = mode == 0 ? new (storage) crypto::blake3(keyed())
-                                      : new (storage) crypto::blake3(crypto::blake3::for_derive_key("context"));
+                                      : new (storage) crypto::blake3(crypto::blake3::for_derive_key(text_bytes("context")));
         bytes_t in = kat_input(5000);
         h->update(view(in));
         h->~blake3();
@@ -228,25 +247,52 @@ TEST(Crypto_Blake3, KeyedStateZeroedByTheDestructor) {
 TEST(Crypto_Blake3, PathsAgree) {
     // the four-lane hash_many against the portable one, chunks and parents,
     // counters across 2^32
+    // (and the eight-lane one where it is taken: 8 and more)
     random_source r(3);
-    bytes_t in = r.bytes(8 * 1024);
+    bytes_t in = r.bytes(24 * 1024);
     uint32_t key[8];
     for (auto& w : key) {
         w = uint32_t(r.below(1u << 31));
     }
-    const unsigned char* inputs[8];
-    for (int i = 0; i < 8; ++i) {
+    const unsigned char* inputs[24];
+    for (int i = 0; i < 24; ++i) {
         inputs[i] = in.data() + 1024 * i;
     }
-    for (uint64_t counter : {uint64_t(0), uint64_t(5), uint64_t(0xfffffffe), uint64_t(1) << 40}) {
-        for (size_t count : {1, 2, 3, 4, 5, 7, 8}) {
-            unsigned char a[8 * 32], b[8 * 32];
+    for (uint64_t counter : {uint64_t(0), uint64_t(5), uint64_t(0xfffffffe), uint64_t(0xfffffffa), uint64_t(1) << 40}) {
+        for (size_t count : {1, 2, 3, 4, 5, 7, 8, 9, 12, 15, 16, 17, 24}) {
+            unsigned char a[24 * 32], b[24 * 32];
             crypto::detail::blake3_hash_many(inputs, count, 16, key, counter, true, 16, 1, 2, a);
             crypto::detail::blake3_hash_many_portable(inputs, count, 16, key, counter, true, 16, 1, 2, b);
             EXPECT_EQ(hex(a, count * 32), hex(b, count * 32)) << count << " " << counter;
             crypto::detail::blake3_hash_many(inputs, count, 1, key, 0, false, 4, 0, 0, a);
             crypto::detail::blake3_hash_many_portable(inputs, count, 1, key, 0, false, 4, 0, 0, b);
             EXPECT_EQ(hex(a, count * 32), hex(b, count * 32)) << count;
+        }
+    }
+}
+
+// The output from any position and of any length (the four- and
+// eight-block paths and the single blocks between them) against the root
+// compressed one block at a time
+TEST(Crypto_Blake3, OutputPathsAgree) {
+    random_source r(4);
+    for (size_t input : {size_t(0), size_t(3), size_t(1024), size_t(5000)}) {
+        const bytes_t in = r.bytes(input);
+        crypto::detail::Blake3State st;
+        st.init(crypto::detail::sha256_iv, 0, false);
+        st.update(in.data(), in.size());
+        crypto::detail::Blake3State::Root root;
+        st.root(root);
+        bytes_t want(64 * 40);
+        for (uint64_t t = 0; t < 40; ++t) {
+            crypto::detail::blake3_compress_xof(root.cv, root.m, t, root.block_len, root.flags | crypto::detail::blake3_root, want.data() + 64 * t);
+        }
+        for (size_t position : {size_t(0), size_t(1), size_t(63), size_t(64), size_t(130)}) {
+            for (size_t n : {size_t(0), size_t(1), size_t(255), size_t(256), size_t(511), size_t(512), size_t(767), size_t(1100), size_t(2400)}) {
+                bytes_t got(n);
+                st.output(got.data(), n, position);
+                ASSERT_EQ(hex(got.data(), n), hex(want.data() + position, n)) << input << " " << position << " " << n;
+            }
         }
     }
 }
@@ -259,7 +305,7 @@ TEST(Crypto_Blake3, AgainstTheCLibrary) {
         bytes_t key = r.bytes(32);
         for (int mode = 0; mode < 3; ++mode) {
             blake3_hasher ref;
-            crypto::blake3 h = mode == 0 ? crypto::blake3() : mode == 1 ? crypto::blake3(view(key)) : crypto::blake3::for_derive_key("a context");
+            crypto::blake3 h = mode == 0 ? crypto::blake3() : mode == 1 ? crypto::blake3(view(key)) : crypto::blake3::for_derive_key(text_bytes("a context"));
             if (mode == 0) {
                 blake3_hasher_init(&ref);
             } else if (mode == 1) {

@@ -3,7 +3,7 @@
 # sgcl::slog::message::where
 
 ```cpp
-const std::source_location& where() const noexcept;
+const source_location& where() const noexcept;
 ```
 
 Returns the place the message stands for: the call that made it, unless the constructor was given another. The file
@@ -15,7 +15,7 @@ None.
 
 ## Return value
 
-The `std::source_location` of the call.
+The [source_location](../../core/aliases.md) of the call.
 
 ## Complexity
 
@@ -28,8 +28,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/slog.h"
+#include <sgcl/io.h>
+#include <sgcl/slog.h>
 
 using namespace sgcl;
 

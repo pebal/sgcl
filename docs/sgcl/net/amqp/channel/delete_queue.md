@@ -3,10 +3,10 @@
 # sgcl::net::amqp::channel::delete_queue, async_delete_queue
 
 ```cpp
-expected<uint32_t, io::error> delete_queue(const string& queue, bool if_unused = false,                 // (1)
+expected<uint32_t, io::error> delete_queue(const string& queue, bool if_unused = false,                // (1)
                                            bool if_empty = false) const;
-async::task<expected<uint32_t, io::error>> async_delete_queue(string queue, bool if_unused = false,     // (2)
-                                                              bool if_empty = false) const noexcept;
+async::task<expected<uint32_t, io::error>> async_delete_queue(string queue, bool if_unused = false,    // (2)
+                                                              bool if_empty = false) const;
 ```
 
 queue.delete: the queue, its messages and its bindings removed; its consumers are told (RabbitMQ's cancel
@@ -26,7 +26,7 @@ notification: their receive fails with `errc::not_found`). With `if_unused`, onl
 
 ## Return value
 
-How many messages it held; `errc::precondition_failed`.
+How many messages it held; `errc::precondition_failed`; `errc::syntax_error` for a name past 255 bytes, refused before anything is sent.
 
 ## Complexity
 
@@ -34,14 +34,15 @@ A round trip.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task
+  is made.
 - (1) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- (2) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/amqp.h"
+#include <sgcl/io.h>
+#include <sgcl/net/amqp.h>
 
 using namespace sgcl;
 

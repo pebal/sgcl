@@ -16,19 +16,20 @@
 // types (JsonNumbers_Tests.ExactIntegers), strings cut by the end
 // (JsonStrings_Tests.InvalidStrings), the writer's mistakes
 // (JsonWriter_Tests.MistakesInTheStructure), JSONTestSuite.
-#include "json_common.h"
+#include <tests/encoding/json_common.h>
+#include <tests/encoding/document_values.h>
 
 #include <cmath>
 #include <limits>
 
 using namespace json_test;
 using sgcl::encoding::errc;
-using sgcl::encoding::field_list;
+using sgcl::field_list;
 using sgcl::string;
 
 namespace {
     std::string s_of(const string& s) {
-        return std::string(s.view());
+        return std::string(s.as_string_view());
     }
 
     // A value of n arrays inside one another, made by hand
@@ -54,7 +55,7 @@ TEST(JsonBoundaries_Tests, ADefaultAndAMovedFromValue) {
     EXPECT_FALSE(none.contains(""));
     EXPECT_TRUE(none.elements().empty());
     EXPECT_TRUE(none.members().empty());
-    EXPECT_FALSE(none.as_int());
+    EXPECT_FALSE(exact_int(none));
     EXPECT_FALSE(none.number_text());
     EXPECT_EQ(none.to_string(), "null");
     EXPECT_EQ(none, json(nullptr));
@@ -103,12 +104,12 @@ TEST(JsonBoundaries_Tests, NumbersAtTheEdges) {
         ASSERT_TRUE(v) << c.text << ": " << v.error().message();
         EXPECT_TRUE(v->is_number()) << c.text;
         EXPECT_EQ(s_of(v->to_string()), c.written) << c.text;
-        EXPECT_EQ(bool(v->as_int()), c.is_int) << c.text;
-        EXPECT_EQ(bool(v->as_uint()), c.is_uint) << c.text;
+        EXPECT_EQ(bool(exact_int(*v)), c.is_int) << c.text;
+        EXPECT_EQ(bool(exact_uint(*v)), c.is_uint) << c.text;
     }
     EXPECT_EQ(json::parse("18446744073709551616")->number_text(), "18446744073709551616");
-    EXPECT_EQ(json::parse("-9223372036854775808")->as_int(), INT64_MIN);
-    EXPECT_EQ(json::parse("18446744073709551615")->as_uint(), UINT64_MAX);
+    EXPECT_EQ(exact_int(*json::parse("-9223372036854775808")), INT64_MIN);
+    EXPECT_EQ(exact_uint(*json::parse("18446744073709551615")), UINT64_MAX);
     // past the largest double: out_of_range, unless kept as text
     for (const char* past : {"1e309", "-1e309", "1.8e308", "1e99999999999999999999"}) {
         auto r = json::parse(past);
@@ -119,7 +120,7 @@ TEST(JsonBoundaries_Tests, NumbersAtTheEdges) {
         auto kept = json::parse(past, keep);
         ASSERT_TRUE(kept) << past;
         EXPECT_EQ(kept->number_text(), past);
-        EXPECT_FALSE(kept->as_double()) << past;
+        EXPECT_FALSE(exact_double(*kept)) << past;
     }
     // made of the limits of the C++ types, and written
     EXPECT_EQ(json(INT64_MIN).to_string(), "-9223372036854775808");
@@ -129,10 +130,10 @@ TEST(JsonBoundaries_Tests, NumbersAtTheEdges) {
     EXPECT_EQ(json(std::numeric_limits<float>::max()).to_string(), "3.4028235e+38");
     EXPECT_EQ(json(-0.0).to_string(), "-0");
     // 2^63 as a double is the uint64 2^63 and no int64; 2^64 is neither
-    EXPECT_FALSE(json(9223372036854775808.0).as_int());
-    EXPECT_EQ(json(9223372036854775808.0).as_uint(), uint64_t(1) << 63);
-    EXPECT_FALSE(json(18446744073709551616.0).as_uint());
-    EXPECT_EQ(json(-9223372036854775808.0).as_int(), INT64_MIN);
+    EXPECT_FALSE(exact_int(json(9223372036854775808.0)));
+    EXPECT_EQ(exact_uint(json(9223372036854775808.0)), uint64_t(1) << 63);
+    EXPECT_FALSE(exact_uint(json(18446744073709551616.0)));
+    EXPECT_EQ(exact_int(json(-9223372036854775808.0)), INT64_MIN);
     EXPECT_EQ(json(INT64_MAX), json(9223372036854775807.0));   // the integer and the double it rounds to
     EXPECT_EQ(json(0.0), json(-0.0));
     EXPECT_EQ(json(0.0).hash(), json(-0.0).hash());
@@ -141,17 +142,17 @@ TEST(JsonBoundaries_Tests, NumbersAtTheEdges) {
 // The empty key is a key: read, looked up, set, erased, reached by a pointer
 TEST(JsonBoundaries_Tests, TheEmptyKey) {
     auto v = value_of(json::parse("{\"\":1,\"a\":{\"\":2}}"));
-    EXPECT_EQ(v[""].as_int(), 1);
+    EXPECT_EQ(exact_int(v[""]), 1);
     EXPECT_TRUE(v.contains(""));
-    EXPECT_EQ(value_of(v.at_path("/")).as_int(), 1);
-    EXPECT_EQ(value_of(v.at_path("/a/")).as_int(), 2);
-    EXPECT_EQ(v.set("", 3)[""].as_int(), 3);
+    EXPECT_EQ(exact_int(value_of(v.at_path("/"))), 1);
+    EXPECT_EQ(exact_int(value_of(v.at_path("/a/"))), 2);
+    EXPECT_EQ(exact_int(v.set("", 3)[""]), 3);
     EXPECT_FALSE(v.erase("").contains(""));
     EXPECT_EQ(json().set_path("/", 4).to_string(), "{\"\":4}");
     EXPECT_EQ(error_of(json::parse("{\"\":1,\"\":2}")).code(), errc::duplicate_key);
     json::options dup;
     dup.allow_duplicate_keys = true;
-    EXPECT_EQ(value_of(json::parse("{\"\":1,\"\":2}", dup))[""].as_int(), 2);
+    EXPECT_EQ(exact_int(value_of(json::parse("{\"\":1,\"\":2}", dup))[""]), 2);
     // a pointer that is not one, and indexes that are not
     EXPECT_FALSE(v.at_path("a"));
     EXPECT_FALSE(value_of(json::parse("[1,2]")).at_path("/01"));
@@ -285,10 +286,13 @@ TEST(JsonBoundaries_Tests, ADefaultToken) {
     json::token t;
     EXPECT_EQ(t.type(), json::token::kind::null);
     EXPECT_TRUE(t.text().empty());
-    EXPECT_FALSE(t.as_bool());
-    EXPECT_FALSE(t.as_int());
-    EXPECT_FALSE(t.as_double());
+    // null: no conversion (DESIGN 857)
+    EXPECT_EQ(t.as_bool(), std::nullopt);
+    EXPECT_EQ(t.as_int(), std::nullopt);
+    EXPECT_EQ(t.as_double(), std::nullopt);
+    EXPECT_FALSE(t.is_int() || t.is_double() || t.is_bool() || t.is_string());
     EXPECT_EQ(t.as_int(7), 7);
+    EXPECT_TRUE(t.as_string().empty());
 }
 
 // The bound of what a reader of a stream holds: a token of exactly

@@ -3,7 +3,7 @@
 # sgcl::async::signals
 
 ```cpp
-#include "sgcl/async/signal.h"   // or "sgcl/async.h"
+#include <sgcl/async/signal.h>   // or <sgcl/async.h>
 
 namespace sgcl::async {
     channel<int> signals(std::initializer_list<int> numbers, size_t capacity = 1);
@@ -37,7 +37,7 @@ went, until [reset_signals](reset_signals.md) or [ignore_signals](ignore_signals
 ## Return value
 
 The channel of the numbers delivered: a [channel](channel/README.md) as any other, a handle copied into the tasks that
-wait on it, and in a global a `rooted<async::channel<int>>` ([Handles](README.md#handles)).
+wait on it, and in a global a `box<async::channel<int>>` ([Handles](README.md#handles)).
 
 ## Complexity
 
@@ -66,13 +66,16 @@ descriptors); then no handler is installed, and a later call tries again. On Win
 - The module's thread is a thread of the program to the collector, like any other; its send is a `try_send`, a
   push on the scheduler for a task that waits. At the end of the program the dispositions are given back and the
   thread joined.
+- Plain memory the module needs (its table of registrations, the dispositions it saves, its thread's own, a
+  delivery's copy of the registrations on its thread) that the system refuses ends the program with one line on
+  stderr, never a `std::bad_alloc` ([the memory limit](../core/collector/README.md#the-memory-limit)).
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <csignal>
 
 using namespace sgcl;

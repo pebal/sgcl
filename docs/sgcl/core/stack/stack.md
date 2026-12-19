@@ -9,6 +9,8 @@ explicit stack(const Container& cont)                                           
     noexcept(std::is_nothrow_copy_constructible_v<Container>);
 explicit stack(Container&& cont) noexcept(std::is_nothrow_move_constructible_v<Container>);    // (3)
 template<std::input_iterator InputIt> stack(InputIt first, InputIt last);                      // (4)
+template<std::ranges::input_range R>
+stack(from_range_t, R&& r);                                                                    // (5)
 ```
 
 Constructs a stack.
@@ -18,6 +20,9 @@ Constructs a stack.
 3. A stack over `cont` itself, moved in; `cont` is left as the container's move leaves it, empty for the
    containers of the library.
 4. A stack whose container is built from the range `[first, last)`, the first element at the bottom.
+5. The elements of the range `r`, the container made of it as C++23 makes it (`ranges::to<Container>`: the library's
+   containers by their `from_range` constructor), its last element on top; the end of `r` may be a sentinel of
+   another type than its iterator. Takes part when the elements of `r` convert to `T`.
 
 - (2–3) The last element of `cont` is the top.
 
@@ -29,12 +34,14 @@ The copy and the move constructors and assignments are implicitly declared: thos
 |---|---|
 | `cont` | the container the stack is made over |
 | `first`, `last` | the range the elements are copied from |
+| `r` | the range the elements are made from |
 
 ## Complexity
 
 - (1), (3) Constant for the containers of the library.
 - (2) Linear in `cont.size()`.
 - (4) Linear in the distance between `first` and `last`.
+- (5) Linear in the size of `r`.
 
 ## Exceptions
 
@@ -45,8 +52,8 @@ The copy and the move constructors and assignments are implicitly declared: thos
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

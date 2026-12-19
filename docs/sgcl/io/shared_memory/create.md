@@ -40,18 +40,18 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::shared_memory::remove("sgcl-example-create");
+    io::shared_memory::remove("sgcl-example-create");
     io::shared_memory region = io::shared_memory::create("sgcl-example-create", 100);
     println("{} {}", region.size(), int(region.data()[99]));
     println("{}", io::shared_memory::create("sgcl-example-create", 100).error().message());
     println("{}", io::shared_memory::create("sgcl-example-empty", 0).error().message());
     println("{}", io::shared_memory::create("a/b", 100).error().message());
-    (void)io::shared_memory::remove("sgcl-example-create");
+    io::shared_memory::remove("sgcl-example-create");
 }
 ```
 

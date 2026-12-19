@@ -3,7 +3,7 @@
 # sgcl::txt::jaro_options
 
 ```cpp
-#include "sgcl/txt/distance.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/distance.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     struct jaro_options {
@@ -29,8 +29,8 @@ namespace sgcl::txt {
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

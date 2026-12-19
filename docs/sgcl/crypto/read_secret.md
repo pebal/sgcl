@@ -3,10 +3,10 @@
 # sgcl::crypto::read_secret
 
 ```cpp
-#include "sgcl/crypto/read_secret.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/read_secret.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto {
-    expected<secret_bytes, io::error> read_secret(const string& path);
+    expected<secret_bytes, io::error> read_secret(string_view path);
 }
 ```
 
@@ -16,7 +16,8 @@ give a managed `vector<byte>` that the collector frees without zeroing; every bl
 zeroed. A private key's PEM read this way goes on to `from_pem`, which decodes it into a `secret_bytes` in turn:
 `ed25519::private_key::from_pem(crypto::read_secret(path))`, where an error of the read is a
 failed conversion, `bad_expected_access<io::error>`. The file is read to its end on this thread and closed before
-the call returns, after a read that failed too; what was read before the failure is zeroed.
+the call returns, after a read that failed too, or before a read's exception goes on; what was read before the
+failure or the throw is zeroed.
 
 ## Parameters
 
@@ -34,16 +35,16 @@ Linear in the size of the file.
 
 ## Exceptions
 
-None for a regular file. A file whose reads wait (a pipe, a FIFO) waits through the reactor, and what starting its
-thread throws, `std::system_error`, passes through. A file that cannot be opened or read is not an exception: it is
-the error of the result.
+None for a regular file. A file whose reads wait (a pipe, a FIFO on a system other than macOS) waits through the
+reactor, and what starting its thread throws, `std::system_error`, passes through. A file that cannot be opened or read
+is not an exception: it is the error of the result.
 
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

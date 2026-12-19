@@ -3,14 +3,9 @@
 # sgcl::txt::regex::replace
 
 ```cpp
-string replace(const slice<const char>& text, const slice<const char>& with) const;    // (1)
-string replace(const string& text, const string& with) const;                          // (2)
-template<size_t N, size_t M>
-string replace(const char (&text)[N], const char (&with)[M]) const;                    // (3)
-template<class P, class Q>
-requires (std::same_as<P, const char*> || std::same_as<P, char*>)
-      && (std::same_as<Q, const char*> || std::same_as<Q, char*>)
-string replace(const P& text, const Q& with) const;                                    // (4)
+string replace(string_view text, string_view with) const;    // (1)
+template<class F>
+string replace(const string_slice& text, F&& f) const;       // (2)
 ```
 
 Returns the text with every match of the pattern replaced, the matches never overlapping. In the replacement:
@@ -27,10 +22,23 @@ replacement is written by a person, and a missing group is far more often a typi
 text `$7`. A `$` before anything else stands for itself. A match of no width is replaced too, and the search moves
 on by one code point, which is copied.
 
-1. The text and the replacement as slices.
-2. The text and the replacement as strings.
-3. Two arrays of `char`, each up to its first NUL or its end.
-4. Two pointers, each up to its NUL. An array beside a pointer goes through `string`, (2).
+1. The text and the replacement, each only read, so each taken as a [string_view](../../core/aliases.md), the
+   standard's view, and read where it lies: a [string](../../core/string/README.md) or a piece of one, a
+   `std::string`, a literal, a `char*` or a `const char*`, each up to its NUL; a null pointer or an array without a
+   NUL is no text there, as for `std::string_view`. A string or a slice passed costs no barrier at the call.
+2. Every match replaced by what `f` gives for it, as Go's `ReplaceAllStringFunc` — but `f` is called with the
+   [match](../match/README.md), its groups and its place, not only its text. What `f` returns, a
+   [string](../../core/string/README.md), a `string_slice`, a `string_view`, a `std::string`, a literal or anything
+   else a `string_view` is made of, is put in as it is: no `$` is read in it. `f` is called once a match, in order, a
+   match of no width included. The text is a [slice](../../core/slice/README.md), a string or a piece of one (a
+   literal, a `std::string` or a `std::string_view` is copied into a `string` by the caller, `string("…")`): no form
+   of a string stands beside it, as one does beside [find](find.md), because the result is built text, not a piece of
+   the argument; the matches `f` is given hold it with its object, nothing copied, and `f` may keep them. Takes part
+   only when `f` is called with a `const match&` and gives something a `string_view` or a `string_slice` is made of.
+
+- (1–2) Two forms of one name, the text a view in (1) and a slice in (2), whose matches hold it: the second
+  argument tells them apart in every call, a text never being a function, so no call has two to choose from
+  ([README: Text](../../core/README.md#text)).
 
 ## Parameters
 
@@ -38,6 +46,7 @@ on by one code point, which is copied.
 |---|---|
 | `text` | the text, UTF-8 |
 | `with` | the replacement, with `$` references to the groups |
+| `f` | the function of a match whose result is put in its place |
 
 ## Return value
 
@@ -45,17 +54,22 @@ A new string: the text between the matches as it was, each match replaced.
 
 ## Complexity
 
-Linear in the length of the text times the length of the pattern, and in the length of the result.
+A search a match, as [all](all.md) walks them: linear in the length of the text times the length of the pattern
+when each search stops at its match, quadratic in the length of the text at worst
+([Complexity](README.md#complexity)); and linear in the length of the result; (2) a call of `f` a match.
 
 ## Exceptions
 
-`length_error` when the result is longer than 4294967295 bytes, the most a [string](../../core/string/README.md) holds.
+- `std::logic_error` on an empty regex (default-constructed).
+- `length_error` when the result is longer than 4294967295 bytes, the most a [string](../../core/string/README.md)
+  holds.
+- (2) What `f` throws, which passes through; nothing is replaced then.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 
@@ -73,6 +87,32 @@ Output:
 od 2026-10-01 do 2026-12-15
 $jan | i $ola |
 -a-ż-
+```
+
+```cpp
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
+#include <string>
+
+using namespace sgcl;
+
+int main() {
+    txt::regex price("(\\d+)\\.(\\d{2}) PLN");
+    println(price.replace(string("chleb 4.50 PLN, masło 12.99 PLN"), [](const txt::match& m) {
+        int zloty = std::stoi(std::string(m[1].as_string_view()));
+        int grosze = zloty * 100 + std::stoi(std::string(m[2].as_string_view()));
+        return txt::format("{} gr", grosze);
+    }));
+    println(txt::regex("\\w+").replace(string("ala ma kota"),
+                                       [](const txt::match& m) { return m.empty() ? "" : "*"; }));
+}
+```
+
+Output:
+
+```text
+chleb 450 gr, masło 1299 gr
+* * *
 ```
 
 ## See also

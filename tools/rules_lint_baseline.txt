@@ -1,0 +1,653 @@
+# The rules lint's findings frozen on the day the lint came (tools/rules_lint.py, DESIGN 641).
+# One line per finding: code, file and the text of its line, white space collapsed, tab-separated;
+# a row may end in a tab and a note naming its owner, which --update-baseline keeps (DESIGN 1042).
+# A finding listed here does not fail the lint; a fix leaves its line to --update-baseline.
+B2	sgcl/core/inplace_vector.h	detail::fill_bytes(static_cast<void*>(p), 0, sizeof(T));
+B2	sgcl/core/vector.h	detail::copy_bytes((void*)(data + index + count), old + index, (s - index) * sizeof(T));
+B2	sgcl/core/vector.h	detail::copy_bytes((void*)data, old, index * sizeof(T));
+B2	src/core/box.cpp	std::memcpy(&v, static_cast<const void*>(&t), sizeof(v)); // the vtable word is what is read
+C1	tests/core/tracked_ptr.cpp	auto copy = unmanaged[0]; // shares the control block: no new holder
+C4	tests/async/dropped_waits.cpp	dropped([a, b] { return on_select(a, b); }, [a, b] {
+C4	tests/async/dropped_waits.cpp	dropped([ch] { return on_receive(ch); }, [ch] { serve_receiver(ch); });
+C4	tests/async/dropped_waits.cpp	dropped([ch] { return on_send(ch); }, [ch] { serve_sender(ch); });
+C4	tests/async/dropped_waits.cpp	dropped([ch] { return on_signal(ch); }, [] { ::kill(::getpid(), SIGUSR2); });
+C4	tests/async/dropped_waits.cpp	dropped([e] { return on_event(e); }, [e] { e.set(); });
+C4	tests/async/dropped_waits.cpp	timeout_loser([ch] { return on_receive(ch); }, [ch] { serve_receiver(ch); });
+C4	tests/async/dropped_waits.cpp	timeout_loser([e] { return on_event(e); }, [e] { e.set(); });
+D3	src/net/mdns_state.h	mdns_unsubscribe(*engine, inbox, true);
+D3	tests/core/dying_checks.cpp	box_ptr<Pair> copy = boxed;
+D3	tests/core/dying_checks.cpp	box_ptr<Pair> moved = std::move(boxed);
+D3	tests/core/dying_checks.cpp	id += (*peer).id;
+D3	tests/core/dying_checks.cpp	id += peer->id;
+D3	tests/core/dying_checks.cpp	items.pop_front();
+D3	tests/core/dying_checks.cpp	local = peer;
+D3	tests/core/dying_checks.cpp	local = std::move(peer);
+D3	tests/core/dying_checks.cpp	moved = live;
+D3	tests/core/dying_checks.cpp	own = live.if_alive();
+D3	tests/core/dying_checks.cpp	own = make_tracked<Payload>(7);
+D3	tests/core/dying_checks.cpp	peer.shade();
+D3	tests/core/dying_checks.cpp	tracked_ptr<Pair> copy = peer;
+D3	tests/core/dying_checks.cpp	tracked_ptr<Pair> moved = std::move(peer);
+D3	tests/core/dying_checks.cpp	tracked_ptr<const Pair> copy = peer;
+D3	tests/core/dying_checks.cpp	w = peer;
+D3	tests/core/dying_checks.cpp	weak_ptr<Pair> w(peer);
+D3	tests/core/teardown.cpp	tracked_ptr<Node> copy = next; // a copy: the barrier's thread data
+G2	src/encoding/detail/json_schema_of.cpp	inner = _schema(ops->emplace(p), in, list, f, depth + 1);
+G2	src/encoding/detail/json_schema_of.cpp	items = _element(first, e, list, f, depth + 1);
+G2	src/encoding/detail/json_schema_of.cpp	json alt = _schema(v, a, nullptr, nullptr, depth + 1);
+G2	src/encoding/detail/json_schema_of.cpp	prefix.push_back(_schema(ops->element(p, i, &e), e, nullptr, nullptr, depth + 1));
+G2	src/encoding/detail/json_schema_of.cpp	return _entries(p, *t, depth);
+G2	src/encoding/detail/json_schema_of.cpp	return _schema(e, in, list, f, depth);
+G2	src/encoding/detail/json_schema_of.cpp	s = _schema(fi.at(p), fi.ops, &t, &fi, depth + 1);
+G2	src/encoding/json.cpp	if (!value(e.at(p), e.ops, fo, m.value, depth + 1)) {
+G2	src/encoding/json.cpp	if (!value(e.at(p), e.ops, r.options, depth + 1)) {
+G2	src/encoding/json.cpp	if (!value(ep, eo, FieldOptions{}, depth + 1)) {
+G2	src/encoding/json.cpp	if (!value(ep, eo, ops->kind == ValueKind::fixed ? opt : FieldOptions{}, depth + 1)) {
+G2	src/encoding/json.cpp	if (!value(ep, eo, ops->kind == ValueKind::fixed ? opt : FieldOptions{}, j[i], depth + 1)) {
+G2	src/encoding/json.cpp	return _fixed(p, ops, opt, depth);
+G2	src/encoding/json.cpp	return _fixed(p, ops, opt, j, depth);
+G2	src/encoding/json.cpp	return _record(p, ops, depth, {});
+G2	src/encoding/json.cpp	return _record(p, ops, j, depth, {});
+G2	src/encoding/json.cpp	return _tuple(p, ops, depth);
+G2	src/encoding/json.cpp	return _viewed(p, ops, t, opt, depth);
+G2	src/encoding/json.cpp	return _viewed(p, ops, t, opt, depth);
+G2	src/encoding/json.cpp	return _viewed(p, ops, t, opt, j, depth);
+G2	src/encoding/json.cpp	return value(p, ops, opt, depth);
+G2	src/encoding/json.cpp	return value(p, ops, opt, depth);
+G2	src/encoding/json.cpp	return value(p, ops, opt, j, depth);
+S1	sgcl/async/coroutine.h	inline void (*on_unhandled(void (*handler)(std::exception_ptr)) noexcept)(std::exception_ptr) {
+S1	sgcl/async/delay_queue.h	bool reset(const key& k, time_point at) const {
+S1	sgcl/async/delay_queue.h	key insert(T value, time_point at) const {
+S1	sgcl/async/delay_queue.h	optional<time_point> deadline(const key& k) const noexcept {
+S1	sgcl/async/delay_queue.h	optional<time_point> next() const noexcept {
+S1	sgcl/async/pool.h	SGCL_INLINE_HOT time_point made() const noexcept {
+S1	sgcl/async/promise.h	SGCL_INLINE_HOT void set_exception(std::exception_ptr e) const {
+S1	sgcl/async/promise.h	SGCL_INLINE_HOT void set_exception(std::exception_ptr e) const {
+S1	sgcl/async/rate_limiter.h	SGCL_INLINE_HOT time_point time() const noexcept {
+S1	sgcl/async/stop_token.h	SGCL_INLINE_HOT void stop_at(time_point when) {
+S1	sgcl/async/timeout.h	task<expected<T, timed_out>> with_deadline(task<T> t, time_point when) {
+S1	sgcl/async/timeout.h	task<expected<T, timed_out>> with_deadline(task<T> t, time_point when, stop_source loser) {
+S1	sgcl/async/timer.h	SGCL_API void advance_to(time_point t) noexcept;
+S1	sgcl/async/timer.h	SGCL_INLINE_HOT auto timeout(time_point t, F f) {
+S1	sgcl/async/timer.h	SGCL_INLINE_HOT channel<void> tick(duration d, time_point first) {
+S1	sgcl/async/timer.h	SGCL_INLINE_HOT event at(time_point t) {
+S1	sgcl/async/timer.h	SGCL_INLINE_HOT explicit sleep_until(time_point t) noexcept
+S1	sgcl/async/timer.h	SGCL_INLINE_HOT time_point now() const noexcept {
+S1	sgcl/async/timer.h	auto timeout(time_point t, F f);
+S1	sgcl/async/timer.h	friend auto timeout(time_point t, G f);
+S1	sgcl/codec/error.h	SGCL_API const std::error_category& codec_category() noexcept;
+S1	sgcl/compress/error.h	SGCL_API const std::error_category& compress_category() noexcept;
+S1	sgcl/concurrent/cache.h	SGCL_INLINE_HOT duration refresh_after() const noexcept {
+S1	sgcl/concurrent/cache.h	SGCL_INLINE_HOT duration ttl() const noexcept {
+S1	sgcl/concurrent/cache.h	SGCL_INLINE_HOT explicit cache(size_type capacity, duration ttl = duration::zero(), unsigned sample = DefaultSample, const Hash& hash = Hash(), const KeyEqual& equal = KeyEqual()) noexcept(std::is_nothrow_copy_constructible_v<Hash> && std::is_nothrow_copy_constructible_v<KeyEqual>)
+S1	sgcl/concurrent/cache.h	duration refresh_after = duration::zero(); // older: get_or_load hands it out and loads it again
+S1	sgcl/concurrent/cache.h	duration ttl = duration::zero(); // as the first constructor's
+S1	sgcl/core/any.h	SGCL_INLINE_HOT const std::type_info& type() const noexcept {
+S1	sgcl/core/array.h	SGCL_INLINE_HOT constexpr const_reverse_iterator crbegin() const noexcept {
+S1	sgcl/core/array.h	SGCL_INLINE_HOT constexpr const_reverse_iterator crbegin() const noexcept {
+S1	sgcl/core/array.h	SGCL_INLINE_HOT constexpr const_reverse_iterator crend() const noexcept {
+S1	sgcl/core/array.h	SGCL_INLINE_HOT constexpr const_reverse_iterator crend() const noexcept {
+S1	sgcl/core/array.h	SGCL_INLINE_HOT constexpr const_reverse_iterator rbegin() const noexcept {
+S1	sgcl/core/array.h	SGCL_INLINE_HOT constexpr const_reverse_iterator rbegin() const noexcept {
+S1	sgcl/core/array.h	SGCL_INLINE_HOT constexpr const_reverse_iterator rend() const noexcept {
+S1	sgcl/core/array.h	SGCL_INLINE_HOT constexpr const_reverse_iterator rend() const noexcept {
+S1	sgcl/core/array.h	SGCL_INLINE_HOT constexpr reverse_iterator rbegin() noexcept {
+S1	sgcl/core/array.h	SGCL_INLINE_HOT constexpr reverse_iterator rbegin() noexcept {
+S1	sgcl/core/array.h	SGCL_INLINE_HOT constexpr reverse_iterator rend() noexcept {
+S1	sgcl/core/array.h	SGCL_INLINE_HOT constexpr reverse_iterator rend() noexcept {
+S1	sgcl/core/box_ptr.h	SGCL_INLINE_HOT const std::type_info& type() const noexcept {
+S1	sgcl/core/box_ptr.h	SGCL_INLINE_HOT std::ostream& operator<<(std::ostream& s, const box_ptr<T>& p) {
+S1	sgcl/core/clock.h	SGCL_INLINE_HOT static time_point now() noexcept {
+S1	sgcl/core/collector.h	SGCL_ALWAYS_INLINE static std::tuple<pause_guard, std::vector<void*>> get_live_objects() noexcept {
+S1	sgcl/core/collector.h	SGCL_ALWAYS_INLINE static std::vector<type_statistics> get_type_statistics() noexcept {
+S1	sgcl/core/collector.h	SGCL_API SGCL_NOINLINE static std::tuple<pause_guard, std::vector<referrer>> get_path_to_root(const void* p) noexcept;
+S1	sgcl/core/collector.h	SGCL_API SGCL_NOINLINE static std::tuple<pause_guard, std::vector<referrer>> get_referrers(const void* p) noexcept;
+S1	sgcl/core/collector.h	SGCL_API SGCL_NOINLINE static void explain(const void* p, std::ostream& out);
+S1	sgcl/core/collector.h	const std::type_info* type;
+S1	sgcl/core/collector.h	const std::type_info* type; // the holder's type, a buffer's element type (typeid(T[])); null for a stack word and the library's own cells (weak, cell, the block of cells)
+S1	sgcl/core/collector.h	std::thread::id thread; // a stack word: the thread whose stack it is on
+S1	sgcl/core/deque.h	SGCL_INLINE_HOT const_reverse_iterator crbegin() const noexcept {
+S1	sgcl/core/deque.h	SGCL_INLINE_HOT const_reverse_iterator crend() const noexcept {
+S1	sgcl/core/deque.h	SGCL_INLINE_HOT const_reverse_iterator rbegin() const noexcept {
+S1	sgcl/core/deque.h	SGCL_INLINE_HOT const_reverse_iterator rend() const noexcept {
+S1	sgcl/core/deque.h	SGCL_INLINE_HOT reverse_iterator rbegin() noexcept {
+S1	sgcl/core/deque.h	SGCL_INLINE_HOT reverse_iterator rend() noexcept {
+S1	sgcl/core/duration.h	SGCL_INLINE_HOT constexpr duration(std::chrono::duration<Rep, Period> d) noexcept
+S1	sgcl/core/duration.h	SGCL_INLINE_HOT constexpr operator std::chrono::nanoseconds() const noexcept {
+S1	sgcl/core/duration.h	SGCL_INLINE_HOT explicit constexpr duration(std::chrono::duration<Rep, Period> d) noexcept
+S1	sgcl/core/duration.h	SGCL_INLINE_HOT friend constexpr auto operator+(const std::chrono::time_point<Clock, D>& t, duration d) noexcept(std::is_arithmetic_v<typename D::rep>) {
+S1	sgcl/core/duration.h	SGCL_INLINE_HOT friend constexpr auto operator+(duration d, const std::chrono::time_point<Clock, D>& t) noexcept(std::is_arithmetic_v<typename D::rep>) {
+S1	sgcl/core/duration.h	SGCL_INLINE_HOT friend constexpr auto operator-(const std::chrono::time_point<Clock, D>& t, duration d) noexcept(std::is_arithmetic_v<typename D::rep>) {
+S1	sgcl/core/duration.h	SGCL_INLINE_HOT friend std::basic_ostream<CharT, Traits>& operator<<(std::basic_ostream<CharT, Traits>& os, duration d) {
+S1	sgcl/core/dynamic_array.h	SGCL_INLINE_HOT const_reverse_iterator crbegin() const noexcept {
+S1	sgcl/core/dynamic_array.h	SGCL_INLINE_HOT const_reverse_iterator crend() const noexcept {
+S1	sgcl/core/dynamic_array.h	SGCL_INLINE_HOT const_reverse_iterator rbegin() const noexcept {
+S1	sgcl/core/dynamic_array.h	SGCL_INLINE_HOT const_reverse_iterator rend() const noexcept {
+S1	sgcl/core/dynamic_array.h	SGCL_INLINE_HOT reverse_iterator rbegin() noexcept {
+S1	sgcl/core/dynamic_array.h	SGCL_INLINE_HOT reverse_iterator rend() noexcept {
+S1	sgcl/core/float16.h	SGCL_INLINE_HOT expected<T, number_error> parse(std::string_view text) noexcept {
+S1	sgcl/core/float16.h	SGCL_INLINE_HOT expected<T, number_error> parse(std::string_view text) noexcept {
+S1	sgcl/core/function.h	SGCL_INLINE_HOT const std::type_info& target_type() const noexcept {
+S1	sgcl/core/function.h	SGCL_INLINE_HOT function& operator=(std::reference_wrapper<F> f) noexcept {
+S1	sgcl/core/inplace_vector.h	SGCL_INLINE_HOT constexpr const_reverse_iterator crbegin() const noexcept { return rbegin(); }
+S1	sgcl/core/inplace_vector.h	SGCL_INLINE_HOT constexpr const_reverse_iterator crend() const noexcept { return rend(); }
+S1	sgcl/core/inplace_vector.h	SGCL_INLINE_HOT constexpr const_reverse_iterator rbegin() const noexcept { return const_reverse_iterator(end()); }
+S1	sgcl/core/inplace_vector.h	SGCL_INLINE_HOT constexpr const_reverse_iterator rend() const noexcept { return const_reverse_iterator(begin()); }
+S1	sgcl/core/inplace_vector.h	SGCL_INLINE_HOT constexpr reverse_iterator rbegin() noexcept { return reverse_iterator(end()); }
+S1	sgcl/core/inplace_vector.h	SGCL_INLINE_HOT constexpr reverse_iterator rend() noexcept { return reverse_iterator(begin()); }
+S1	sgcl/core/inplace_vector.h	SGCL_INLINE_HOT constexpr std::ranges::borrowed_iterator_t<R> try_append_range(R&& r) {
+S1	sgcl/core/list.h	SGCL_INLINE_HOT const_reverse_iterator crbegin() const noexcept {
+S1	sgcl/core/list.h	SGCL_INLINE_HOT const_reverse_iterator crend() const noexcept {
+S1	sgcl/core/list.h	SGCL_INLINE_HOT const_reverse_iterator rbegin() const noexcept {
+S1	sgcl/core/list.h	SGCL_INLINE_HOT const_reverse_iterator rend() const noexcept {
+S1	sgcl/core/list.h	SGCL_INLINE_HOT reverse_iterator rbegin() noexcept {
+S1	sgcl/core/list.h	SGCL_INLINE_HOT reverse_iterator rend() noexcept {
+S1	sgcl/core/mdspan.h	mdspan<T, dextents<size_t, Rank>, layout_stride> view() const noexcept {
+S1	sgcl/core/mixin/text.h	SGCL_INLINE_HOT size_type find_first_not_of(std::u32string_view set, size_type pos = 0) const noexcept(_nothrow()) requires (!std::same_as<CharT, char32_t>) {
+S1	sgcl/core/mixin/text.h	SGCL_INLINE_HOT size_type find_first_of(std::u32string_view set, size_type pos = 0) const noexcept(_nothrow()) requires (!std::same_as<CharT, char32_t>) {
+S1	sgcl/core/mixin/text.h	SGCL_INLINE_HOT size_type find_last_not_of(std::u32string_view set, size_type pos = npos) const noexcept(_nothrow()) requires (!std::same_as<CharT, char32_t>) {
+S1	sgcl/core/mixin/text.h	SGCL_INLINE_HOT size_type find_last_of(std::u32string_view set, size_type pos = npos) const noexcept(_nothrow()) requires (!std::same_as<CharT, char32_t>) {
+S1	sgcl/core/mixin/text.h	SGCL_INLINE_HOT std::basic_string<CharT, Traits> str() const {
+S1	sgcl/core/ordered_map.h	SGCL_INLINE_HOT const_reverse_iterator crbegin() const noexcept {
+S1	sgcl/core/ordered_map.h	SGCL_INLINE_HOT const_reverse_iterator crend() const noexcept {
+S1	sgcl/core/ordered_map.h	SGCL_INLINE_HOT const_reverse_iterator rbegin() const noexcept {
+S1	sgcl/core/ordered_map.h	SGCL_INLINE_HOT const_reverse_iterator rend() const noexcept {
+S1	sgcl/core/ordered_map.h	SGCL_INLINE_HOT reverse_iterator rbegin() noexcept {
+S1	sgcl/core/ordered_map.h	SGCL_INLINE_HOT reverse_iterator rend() noexcept {
+S1	sgcl/core/ordered_set.h	SGCL_INLINE_HOT const_reverse_iterator crbegin() const noexcept {
+S1	sgcl/core/ordered_set.h	SGCL_INLINE_HOT const_reverse_iterator crend() const noexcept {
+S1	sgcl/core/ordered_set.h	SGCL_INLINE_HOT const_reverse_iterator rbegin() const noexcept {
+S1	sgcl/core/ordered_set.h	SGCL_INLINE_HOT const_reverse_iterator rend() const noexcept {
+S1	sgcl/core/root_ptr.h	SGCL_INLINE_HOT const std::type_info& type() const noexcept {
+S1	sgcl/core/root_ptr.h	SGCL_INLINE_HOT std::ostream& operator<<(std::ostream& s, const root_ptr<T>& p) {
+S1	sgcl/core/slice.h	SGCL_INLINE_HOT const_reverse_iterator crbegin() const noexcept { return rbegin(); }
+S1	sgcl/core/slice.h	SGCL_INLINE_HOT const_reverse_iterator crend() const noexcept { return rend(); }
+S1	sgcl/core/slice.h	SGCL_INLINE_HOT operator std::span<T>() const noexcept {
+S1	sgcl/core/slice.h	SGCL_INLINE_HOT reverse_iterator rbegin() const noexcept { return reverse_iterator(_end); }
+S1	sgcl/core/slice.h	SGCL_INLINE_HOT reverse_iterator rend() const noexcept { return reverse_iterator(_begin); }
+S1	sgcl/core/slice.h	SGCL_INLINE_HOT slice trim(std::u32string_view set) const noexcept requires (detail::IsCharacter<value_type> && !std::is_same_v<value_type, char32_t>) {
+S1	sgcl/core/slice.h	SGCL_INLINE_HOT slice trim_left(std::u32string_view set) const noexcept requires (detail::IsCharacter<value_type> && !std::is_same_v<value_type, char32_t>) {
+S1	sgcl/core/slice.h	SGCL_INLINE_HOT slice trim_right(std::u32string_view set) const noexcept requires (detail::IsCharacter<value_type> && !std::is_same_v<value_type, char32_t>) {
+S1	sgcl/core/string.h	SGCL_INLINE_HOT basic_string<CharT, Traits> operator+(const basic_string<CharT, Traits>& a, std::type_identity_t<std::basic_string_view<CharT, Traits>> b) {
+S1	sgcl/core/string.h	SGCL_INLINE_HOT basic_string<CharT, Traits> operator+(std::type_identity_t<std::basic_string_view<CharT, Traits>> a, const basic_string<CharT, Traits>& b) {
+S1	sgcl/core/string.h	SGCL_INLINE_HOT const_reverse_iterator crbegin() const noexcept { return rbegin(); }
+S1	sgcl/core/string.h	SGCL_INLINE_HOT const_reverse_iterator crend() const noexcept { return rend(); }
+S1	sgcl/core/string.h	SGCL_INLINE_HOT const_reverse_iterator rbegin() const noexcept { return const_reverse_iterator(end()); }
+S1	sgcl/core/string.h	SGCL_INLINE_HOT const_reverse_iterator rend() const noexcept { return const_reverse_iterator(begin()); }
+S1	sgcl/core/string.h	SGCL_INLINE_HOT constexpr std::errc code() const noexcept {
+S1	sgcl/core/string.h	SGCL_INLINE_HOT expected<T, number_error> parse(std::string_view text) noexcept {
+S1	sgcl/core/string.h	SGCL_INLINE_HOT expected<T, number_error> parse(std::string_view text) noexcept {
+S1	sgcl/core/string.h	SGCL_INLINE_HOT expected<T, number_error> parse(std::string_view text, int base = 10) noexcept {
+S1	sgcl/core/string.h	SGCL_INLINE_HOT std::basic_ostream<CharT, Traits>& operator<<(std::basic_ostream<CharT, Traits>& os, const basic_string<CharT, Traits>& s) {
+S1	sgcl/core/string.h	SGCL_INLINE_HOT std::basic_ostream<CharT, Traits>& operator<<(std::basic_ostream<CharT, Traits>& os, const slice<const CharT>& v) {
+S1	sgcl/core/thread.h	SGCL_INLINE_HOT id get_id() const noexcept {
+S1	sgcl/core/thread.h	SGCL_INLINE_HOT native_handle_type native_handle() noexcept {
+S1	sgcl/core/tracked_ptr.h	SGCL_INLINE_HOT const std::type_info& type() const noexcept {
+S1	sgcl/core/tracked_ptr.h	SGCL_INLINE_HOT std::ostream& operator<<(std::ostream& s, const tracked_ptr<T>& p) {
+S1	sgcl/core/unique_ptr.h	SGCL_INLINE_HOT const std::type_info& type() const noexcept {
+S1	sgcl/core/unique_ptr.h	SGCL_INLINE_HOT unique_ptr& operator=(std::unique_ptr<U, deleter_type>&& p) noexcept {
+S1	sgcl/core/unique_ptr.h	SGCL_INLINE_HOT unique_ptr(std::unique_ptr<U, deleter_type>&& p) noexcept
+S1	sgcl/core/utf8.h	SGCL_INLINE_HOT constexpr operator std::string_view() const noexcept {
+S1	sgcl/core/utf8.h	SGCL_INLINE_HOT constexpr std::string_view view() const noexcept {
+S1	sgcl/core/utf8.h	SGCL_INLINE_HOT static constexpr bool all_ascii(std::string_view s) noexcept {
+S1	sgcl/core/utf8.h	SGCL_INLINE_HOT static constexpr pair<char32_t, size_t> decode(std::string_view s, size_t i = 0) noexcept {
+S1	sgcl/core/utf8.h	static constexpr bool valid(std::string_view s) noexcept {
+S1	sgcl/core/utf8.h	static constexpr pair<char32_t, size_t> decode_last(std::string_view s, size_t end = std::string_view::npos) noexcept {
+S1	sgcl/core/utf8.h	static constexpr size_t ascii_run(std::string_view s, size_t at = 0) noexcept {
+S1	sgcl/core/utf8.h	static constexpr size_t count(std::string_view s) noexcept {
+S1	sgcl/core/variant.h	SGCL_INLINE_HOT Alt<I>& emplace(A&&... a) noexcept(std::is_nothrow_constructible_v<Alt<I>, A...>) {
+S1	sgcl/core/variant.h	SGCL_INLINE_HOT Alt<I>& emplace(std::initializer_list<U> il, A&&... a) noexcept(std::is_nothrow_constructible_v<Alt<I>, std::initializer_list<U>&, A...>) {
+S1	sgcl/core/vector.h	SGCL_INLINE_HOT const_reverse_iterator crbegin() const noexcept {
+S1	sgcl/core/vector.h	SGCL_INLINE_HOT const_reverse_iterator crend() const noexcept {
+S1	sgcl/core/vector.h	SGCL_INLINE_HOT const_reverse_iterator rbegin() const noexcept {
+S1	sgcl/core/vector.h	SGCL_INLINE_HOT const_reverse_iterator rend() const noexcept {
+S1	sgcl/core/vector.h	SGCL_INLINE_HOT reverse_iterator rbegin() noexcept {
+S1	sgcl/core/vector.h	SGCL_INLINE_HOT reverse_iterator rend() noexcept {
+S1	sgcl/crypto/error.h	SGCL_API const std::error_category& crypto_category() noexcept;
+S1	sgcl/encoding/error.h	SGCL_API const std::error_category& encoding_category() noexcept;
+S1	sgcl/encoding/settings.h	optional<typename settings<T>::error> settings<T>::last_error() const noexcept {
+S1	sgcl/immutable/vector.h	SGCL_INLINE_HOT const_reverse_iterator crbegin() const noexcept {
+S1	sgcl/immutable/vector.h	SGCL_INLINE_HOT const_reverse_iterator crend() const noexcept {
+S1	sgcl/immutable/vector.h	SGCL_INLINE_HOT const_reverse_iterator rbegin() const noexcept {
+S1	sgcl/immutable/vector.h	SGCL_INLINE_HOT const_reverse_iterator rend() const noexcept {
+S1	sgcl/io/error.h	SGCL_API const std::error_category& category() noexcept;
+S1	sgcl/io/exec.h	SGCL_INLINE_HOT std::chrono::microseconds system_time() const noexcept {
+S1	sgcl/io/exec.h	SGCL_INLINE_HOT std::chrono::microseconds user_time() const noexcept {
+S1	sgcl/io/fs.h	SGCL_API expected<void, error> set_modified(string_view path, file_time t) noexcept;
+S1	sgcl/io/fs.h	file_time accessed; // the last access (st_atime)
+S1	sgcl/io/fs.h	file_time modified;
+S1	sgcl/io/fs_file.h	optional<file_time> accessed;
+S1	sgcl/io/fs_file.h	optional<file_time> modified;
+S1	sgcl/io/os.h	SGCL_INLINE_HOT duration env(string_view name, std::chrono::duration<Rep, Period> fallback) {
+S1	sgcl/math/big_float.h	SGCL_API std::ostream& operator<<(std::ostream& os, const big_float& v);
+S1	sgcl/math/big_integer.h	SGCL_API std::ostream& operator<<(std::ostream& os, const big_integer& v);
+S1	sgcl/math/decimal.h	SGCL_API std::ostream& operator<<(std::ostream& os, const decimal& v);
+S1	sgcl/math/rational.h	SGCL_API std::ostream& operator<<(std::ostream& os, const rational& v);
+S1	sgcl/net/acme/error.h	SGCL_API const std::error_category& category() noexcept;
+S1	sgcl/net/amqp/error.h	SGCL_API const std::error_category& category() noexcept;
+S1	sgcl/net/connection.h	SGCL_API time_point read_deadline() const;
+S1	sgcl/net/connection.h	SGCL_API time_point write_deadline() const;
+S1	sgcl/net/connection.h	SGCL_API void set_deadline(time_point t) const;
+S1	sgcl/net/connection.h	SGCL_API void set_read_deadline(time_point t) const;
+S1	sgcl/net/connection.h	SGCL_API void set_write_deadline(time_point t) const;
+S1	sgcl/net/dtls.h	SGCL_API time_point read_deadline() const;
+S1	sgcl/net/dtls.h	SGCL_API time_point write_deadline() const;
+S1	sgcl/net/dtls.h	SGCL_API void set_read_deadline(time_point t) const;
+S1	sgcl/net/dtls.h	SGCL_API void set_write_deadline(time_point t) const;
+S1	sgcl/net/error.h	SGCL_API const std::error_category& category() noexcept;
+S1	sgcl/net/error.h	SGCL_API const std::error_category& lookup_category() noexcept;
+S1	sgcl/net/grpc/server.h	SGCL_INLINE_HOT time_point deadline() const {
+S1	sgcl/net/http/request.h	SGCL_API time_point received_at() const noexcept;
+S1	sgcl/net/imap/error.h	SGCL_API const std::error_category& category() noexcept;
+S1	sgcl/net/jsonrpc/error.h	SGCL_API const std::error_category& category() noexcept;
+S1	sgcl/net/ldap/error.h	SGCL_API const std::error_category& category() noexcept;
+S1	sgcl/net/mixin/datagram_socket.h	void set_deadline(time_point t) const {
+S1	sgcl/net/mqtt/error.h	SGCL_API const std::error_category& category() noexcept;
+S1	sgcl/net/nats/error.h	SGCL_API const std::error_category& category() noexcept;
+S1	sgcl/net/ntp.h	SGCL_API const std::error_category& category() noexcept;
+S1	sgcl/net/pop3/error.h	SGCL_API const std::error_category& category() noexcept;
+S1	sgcl/net/sftp/client.h	SGCL_API async::task<expected<void, io::error>> async_set_modified(const string& path, io::file_time t) const;
+S1	sgcl/net/sftp/client.h	expected<void, io::error> set_modified(const string& path, io::file_time t) const {
+S1	sgcl/net/sftp/types.h	io::file_time accessed;
+S1	sgcl/net/sftp/types.h	io::file_time modified;
+S1	sgcl/net/sftp/types.h	optional<io::file_time> accessed;
+S1	sgcl/net/sftp/types.h	optional<io::file_time> modified;
+S1	sgcl/net/snmp/error.h	SGCL_API const std::error_category& category() noexcept;
+S1	sgcl/net/socket.h	SGCL_API time_point read_deadline() const;
+S1	sgcl/net/socket.h	SGCL_API time_point write_deadline() const;
+S1	sgcl/net/socket.h	SGCL_API void set_read_deadline(time_point t) const;
+S1	sgcl/net/socket.h	SGCL_API void set_write_deadline(time_point t) const;
+S1	sgcl/net/ssh/authorized_keys.h	SGCL_API bool has(std::string_view name) const noexcept;
+S1	sgcl/net/ssh/authorized_keys.h	SGCL_API string option(std::string_view name) const noexcept;
+S1	sgcl/net/tls/error.h	SGCL_API const std::error_category& category() noexcept;
+S1	sgcl/sim/world.h	SGCL_API time_point now() const;
+S1	sgcl/time/date.h	SGCL_INLINE_HOT constexpr date(std::chrono::sys_days days) noexcept
+S1	sgcl/time/date.h	SGCL_INLINE_HOT constexpr date(std::chrono::year_month_day ymd) noexcept
+S1	sgcl/time/date.h	SGCL_INLINE_HOT constexpr explicit operator std::chrono::sys_days() const noexcept {
+S1	sgcl/time/date.h	SGCL_INLINE_HOT constexpr explicit operator std::chrono::year_month_day() const noexcept {
+S1	sgcl/time/date.h	SGCL_INLINE_HOT friend std::basic_ostream<CharT, Traits>& operator<<(std::basic_ostream<CharT, Traits>& os, date d) {
+S1	sgcl/time/date.h	SGCL_INLINE_HOT std::basic_ostream<CharT, Traits>& operator<<(std::basic_ostream<CharT, Traits>& os, month m) {
+S1	sgcl/time/date.h	SGCL_INLINE_HOT std::basic_ostream<CharT, Traits>& operator<<(std::basic_ostream<CharT, Traits>& os, weekday d) {
+S1	sgcl/time/datetime.h	SGCL_INLINE_HOT explicit datetime(std::chrono::sys_time<std::chrono::nanoseconds> t, const time::zone& z = time::zone::local()) noexcept
+S1	sgcl/time/datetime.h	SGCL_INLINE_HOT friend std::basic_ostream<CharT, Traits>& operator<<(std::basic_ostream<CharT, Traits>& os, const datetime& t) {
+S1	sgcl/time/datetime.h	SGCL_INLINE_HOT std::chrono::sys_time<std::chrono::nanoseconds> to_sys() const noexcept {
+S1	sgcl/time/layout.h	SGCL_API static void write(format_sink& out, const std::chrono::weekday& d, const format_spec& spec, std::string_view pattern) noexcept;
+S1	sgcl/time/layout.h	SGCL_API static void write(format_sink& out, const std::chrono::year_month_day& d, const format_spec& spec, std::string_view pattern);
+S1	sgcl/time/layout.h	SGCL_API static void write(format_sink& out, time::month mo, const format_spec& spec, std::string_view pattern) noexcept;
+S1	sgcl/time/layout.h	SGCL_API static void write(format_sink& out, time::weekday d, const format_spec& spec, std::string_view pattern) noexcept;
+S1	sgcl/time/layout.h	SGCL_INLINE_HOT static constexpr bool takes_layout(std::string_view pattern) noexcept {
+S1	sgcl/time/layout.h	SGCL_INLINE_HOT static constexpr bool takes_layout(std::string_view pattern) noexcept {
+S1	sgcl/time/layout.h	SGCL_INLINE_HOT static constexpr bool takes_layout(std::string_view pattern) noexcept {
+S1	sgcl/time/layout.h	SGCL_INLINE_HOT static constexpr bool takes_layout(std::string_view pattern) noexcept {
+S1	sgcl/time/layout.h	SGCL_INLINE_HOT static constexpr bool takes_layout(std::string_view pattern) noexcept {
+S1	sgcl/time/layout.h	SGCL_INLINE_HOT static constexpr bool takes_layout(std::string_view pattern) noexcept {
+S1	sgcl/time/layout.h	SGCL_INLINE_HOT static constexpr bool takes_layout(std::string_view pattern) noexcept {
+S1	sgcl/time/layout.h	SGCL_INLINE_HOT static constexpr bool takes_layout(std::string_view pattern) noexcept {
+S1	sgcl/time/layout.h	SGCL_INLINE_HOT static void write(format_sink& out, const std::chrono::hh_mm_ss<D>& h, const format_spec& spec, std::string_view pattern) noexcept {
+S1	sgcl/time/layout.h	SGCL_INLINE_HOT static void write(format_sink& out, const std::chrono::time_point<std::chrono::local_t, std::chrono::duration<Rep, Period>>& t,
+S1	sgcl/time/layout.h	SGCL_INLINE_HOT static void write(format_sink& out, const std::chrono::time_point<std::chrono::system_clock, std::chrono::duration<Rep, Period>>& t,
+S1	sgcl/time/layout.h	SGCL_INLINE_HOT static void write(format_sink& out, const time::date& d, const format_spec& spec, std::string_view pattern) noexcept {
+S1	sgcl/time/layout.h	SGCL_INLINE_HOT static void write(format_sink& out, const time::datetime& t, const format_spec& spec, std::string_view pattern) noexcept {
+S1	sgcl/time/layout.h	const format_spec& spec, std::string_view pattern) noexcept {
+S1	sgcl/time/layout.h	const format_spec& spec, std::string_view pattern) noexcept {
+S1	sgcl/time/layout.h	static constexpr bool takes_layout(std::string_view pattern) noexcept {
+S1	sgcl/time/layout.h	static constexpr bool takes_layout(std::string_view pattern) noexcept {
+S1	sgcl/time/layout.h	static void write(format_sink& out, const std::chrono::duration<Rep, Period>& d, const format_spec& spec, std::string_view pattern) noexcept {
+S1	sgcl/time/period.h	friend std::basic_ostream<CharT, Traits>& operator<<(std::basic_ostream<CharT, Traits>& os, const interval& i) {
+S1	sgcl/time/period.h	friend std::basic_ostream<CharT, Traits>& operator<<(std::basic_ostream<CharT, Traits>& os, const period& p) {
+S1	sgcl/txt/format.h	SGCL_INLINE_HOT constexpr std::string_view view() const noexcept {
+S1	sgcl/txt/format.h	SGCL_INLINE_HOT constexpr std::string_view view() const noexcept {
+S1	sgcl/txt/format.h	SGCL_INLINE_HOT constexpr void put(std::string_view text) noexcept {
+S1	sgcl/txt/format.h	SGCL_INLINE_HOT constexpr void write_padded(format_sink& out, std::string_view text, const format_spec& spec) noexcept {
+S1	sgcl/txt/format.h	SGCL_INLINE_HOT static constexpr bool takes_layout(std::string_view layout) noexcept
+S1	sgcl/txt/format.h	SGCL_INLINE_HOT static constexpr bool takes_nested(std::string_view nested) noexcept
+S1	sgcl/txt/format.h	SGCL_INLINE_HOT static constexpr bool takes_nested(std::string_view nested) noexcept {
+S1	sgcl/txt/format.h	SGCL_INLINE_HOT static constexpr bool takes_nested(std::string_view nested) noexcept {
+S1	sgcl/txt/format.h	SGCL_INLINE_HOT static void write(format_sink& out, std::string_view value, const format_spec& spec) noexcept {
+S1	sgcl/txt/format.h	SGCL_INLINE_HOT std::string_view view() const noexcept {
+S1	sgcl/txt/format.h	std::string_view nested) noexcept(detail::nothrow_write<T>()) {
+S1	sgcl/txt/format.h	std::string_view nested) noexcept(nothrow) {
+S1	sgcl/txt/format.h	std::string_view nested) noexcept(nothrow) {
+S1	sgcl/txt/locale.h	SGCL_INLINE_HOT constexpr std::string_view calendar_keyword() const noexcept {
+S1	sgcl/txt/stencil.h	SGCL_INLINE_HOT static constexpr bool takes_nested(std::string_view) noexcept {
+S1	sgcl/txt/stencil.h	std::string_view nested = {}) const noexcept;
+S1	sgcl/txt/stencil.h	std::string_view nested) noexcept {
+V1	sgcl/compress/detail/files.h	ArchiveLinks _links;
+V1	sgcl/compress/detail/files.h	ArchiveLinks _links;
+V1	sgcl/compress/detail/files.h	mutable std::vector<std::string_view> _scratch_parts;
+V1	sgcl/compress/detail/files.h	std::vector<std::string_view> _parts; // scratch: an entry's parts
+V1	sgcl/core/detail/json_number.h	std::string_view fraction; // after it
+V1	sgcl/core/detail/json_number.h	std::string_view integer; // the digits before the point
+V1	sgcl/core/detail/keyed_hash.h	Entry _inline[Inline];
+V1	sgcl/core/detail/keyed_hash.h	std::string_view key;
+V1	sgcl/core/detail/keyed_hash.h	std::unordered_map<std::string_view, size_t, KeyedHash, std::equal_to<>> _table;
+V1	sgcl/core/detail/value_ops.h	std::string_view name;
+V1	sgcl/core/field_list.h	detail::SmallList<detail::MapperEntry, 16> _fields;
+V1	sgcl/core/slice.h	std::string_view _text;
+V1	sgcl/crypto/detail/jose_text.h	std::string_view key_text; // with its quotes, as written
+V1	sgcl/crypto/detail/jose_text.h	std::string_view value; // as written, a string with its quotes
+V1	sgcl/crypto/detail/key_pem.h	std::string_view label; // "PRIVATE KEY", "EC PRIVATE KEY", "RSA PRIVATE KEY"
+V1	sgcl/crypto/jose.h	std::string_view name;
+V1	sgcl/crypto/jose.h	std::string_view name;
+V1	sgcl/encoding/detail/cbor_graph.h	std::string_view name;
+V1	sgcl/encoding/detail/cbor_graph.h	std::vector<PathPart> path;
+V1	sgcl/encoding/detail/graph.h	std::string_view name; // a field's or a key's (valid during the call)
+V1	sgcl/encoding/detail/json_relaxed.h	std::string_view _in;
+V1	sgcl/encoding/detail/mail_text.h	std::string_view charset;
+V1	sgcl/encoding/detail/mail_text.h	std::string_view s;
+V1	sgcl/encoding/detail/xml_fields.h	std::string_view local;
+V1	sgcl/encoding/detail/xml_fields.h	std::string_view name; // an element's or an attribute's
+V1	sgcl/encoding/detail/xml_fields.h	std::string_view uri;
+V1	sgcl/encoding/detail/xml_fields.h	std::vector<pair<std::string_view, std::string>> declared; // uri, prefix
+V1	sgcl/encoding/email.h	std::string_view input; // the whole text parsed
+V1	sgcl/encoding/graph.h	sgcl::detail::SmallVector<std::string_view, 32> _names; // their fields' names
+V1	sgcl/encoding/ini.h	std::string_view name; // in the text
+V1	sgcl/encoding/ini.h	std::vector<Section> _sections;
+V1	sgcl/encoding/json.h	field_list fields; // a type described object by object: its fields
+V1	sgcl/encoding/json.h	std::unordered_map<std::string_view, size_t, sgcl::detail::KeyedHash, std::equal_to<>> index; // an object's keys in use
+V1	sgcl/encoding/json_path.h	::sgcl::detail::KeyIndex _patterns;
+V1	sgcl/encoding/json_path.h	std::string_view _p;
+V1	sgcl/encoding/json_path.h	std::string_view _q;
+V1	sgcl/encoding/json_schema.h	sgcl::detail::FrameStack<Frame, 8> _frames;
+V1	sgcl/encoding/json_schema.h	std::string_view base;
+V1	sgcl/encoding/json_schema.h	std::string_view res_uri;
+V1	sgcl/encoding/json_schema.h	std::string_view text;
+V1	sgcl/encoding/json_schema.h	std::vector<Ref> _refs;
+V1	sgcl/encoding/json_schema.h	std::vector<std::string_view> _scope; // the dynamic scope: the resources entered, outermost first (the frames' URIs)
+V1	sgcl/encoding/mime.h	std::string_view ext;
+V1	sgcl/encoding/protobuf.h	field_list list; // the message's fields
+V1	sgcl/encoding/protobuf.h	std::vector<std::string_view> _path; // the fields' names: of the types' tables, kept for the call
+V1	sgcl/encoding/toml.h	std::unordered_map<std::string_view, size_t, sgcl::detail::KeyedHash, std::equal_to<>> index; // past 8 members; keys of the input: keyed
+V1	sgcl/encoding/toml.h	std::vector<Node> _nodes;
+V1	sgcl/encoding/toml.h	std::vector<pair<std::string_view, size_t>> members; // keys in _keys
+V1	sgcl/encoding/toml.h	std::vector<std::string_view> _parts;
+V1	sgcl/encoding/xpath.h	Token _tok; // the token the parser is at, unless _end
+V1	sgcl/encoding/xpath.h	std::string_view _e;
+V1	sgcl/encoding/xpath.h	std::string_view name;
+V1	sgcl/encoding/xpath.h	std::string_view text;
+V1	sgcl/encoding/xpath.h	std::string_view text; // a name, a literal, an operator's name
+V1	sgcl/encoding/xpath.h	std::unordered_multimap<std::string_view, uint32_t, sgcl::detail::KeyedHash, std::equal_to<>> _ids;
+V1	sgcl/encoding/yaml.h	std::string_view _text;
+V1	sgcl/net/acme/error.h	std::string_view name; // after urn:ietf:params:acme:error:
+V1	sgcl/net/ip.h	std::string_view host;
+V1	sgcl/net/ip.h	std::string_view port;
+V1	sgcl/net/url.h	std::string_view _in;
+V1	sgcl/slog/collector_log.h	std::string_view cycle;
+V1	sgcl/time/detail/posix_rule.h	std::string_view _s;
+V1	sgcl/time/layout.h	std::string_view abbreviation;
+V1	sgcl/time/layout.h	std::string_view abbreviation;
+V1	sgcl/time/layout.h	std::string_view count;
+V1	sgcl/time/layout.h	std::string_view s;
+V1	sgcl/time/layout.h	std::string_view unit;
+V1	sgcl/time/period.h	std::string_view _s;
+V1	sgcl/txt/collate.h	std::string_view _text;
+V1	sgcl/txt/currency.h	std::string_view text;
+V1	sgcl/txt/detail/regex_ast.h	std::string_view _text;
+V1	sgcl/txt/detail/regex_ast.h	std::string_view code;
+V1	sgcl/txt/detail/regex_ast.h	std::string_view name;
+V1	sgcl/txt/detail/regex_tables.h	std::string_view name;
+V1	sgcl/txt/detail/regex_vm.h	std::string_view _text;
+V1	sgcl/txt/format.h	std::string_view _text;
+V1	sgcl/txt/html_stencil.h	std::string_view list[8];
+V1	sgcl/txt/message_format.h	number_format format;
+V1	sgcl/txt/message_format.h	number_format symbols; // a pattern with ¤: the currency's format, for its symbol
+V1	sgcl/txt/number.h	std::string_view _symbol;
+V1	sgcl/txt/number_parse.h	std::string_view _decimal, _group, _digits;
+V1	sgcl/txt/number_parse.h	std::string_view _s;
+V1	sgcl/txt/number_parse.h	std::string_view text;
+V1	sgcl/txt/number_parse.h	std::vector<Entry> by_first, by_last; // plain memory: texts of the static tables, values
+V1	sgcl/txt/regex.h	std::string_view _text;
+V1	sgcl/txt/spell.h	Rule negative_rule, improper_rule, proper_rule, infinity_rule, nan_rule;
+V1	sgcl/txt/spell.h	std::string_view name; // with its % or %%
+V1	sgcl/txt/spell.h	std::string_view text;
+V1	sgcl/txt/spell.h	std::string_view what; // empty, a rule set's name, a decimal pattern
+V1	sgcl/txt/spell.h	std::vector<Rule> rules;
+V1	sgcl/txt/stencil.h	std::string_view nonce; // html_stencil: written into its own <script> and <style> tags
+V1	src/codec/detail/exr_codec.h	std::string_view name; // a view into the file's header: the decoder's bytes outlive the header (memory survey E13)
+V1	src/codec/detail/exr_codec.h	std::string_view type; // a view into the header, as the names
+V1	src/codec/detail/exr_codec.h	std::vector<Channel> channels;
+V1	src/codec/detail/exr_dwa.cpp	std::string_view text; // a rule's suffix (or its lowered copy), a channel's
+V1	src/codec/detail/metadata_reader.cpp	std::string_view ns, local;
+V1	src/compress/sevenzip_state.h	compress::detail::WrittenNames _names; // the names written, against the archive's symbolic links (as extract checks them)
+V1	src/compress/tar_state.h	WrittenNames _names;
+V1	src/compress/zip_state.h	WrittenNames names;
+V1	src/core/float16.cpp	std::string_view a, b; // a then b, the leading zeros skipped
+V1	src/core/float16.cpp	std::string_view fraction; // after it
+V1	src/core/float16.cpp	std::string_view integer; // the digits before the point
+V1	src/core/mapper.cpp	MapperEntry entry; // the name, the type, the options (the side tables' indexes are the new state's)
+V1	src/core/mapper.cpp	std::vector<MapperEntry> entries;
+V1	src/core/stacktrace/dwarf.cpp	std::string_view text;
+V1	src/core/stacktrace/dwarf.h	std::string_view comp_dir; // DW_AT_comp_dir
+V1	src/core/stacktrace/dwarf.h	std::string_view name;
+V1	src/core/stacktrace/dwarf.h	std::string_view name; // DW_AT_name
+V1	src/core/stacktrace/dwarf.h	std::vector<LineFile> files;
+V1	src/core/stacktrace/dwarf.h	std::vector<std::string_view> directories;
+V1	src/core/stacktrace/object_file.h	DebugMap map;
+V1	src/core/stacktrace/object_file.h	std::string_view build_id; // ELF: NT_GNU_BUILD_ID's bytes
+V1	src/core/stacktrace/object_file.h	std::string_view debuglink; // ELF: .gnu_debuglink's file name
+V1	src/core/stacktrace/object_file.h	std::string_view name;
+V1	src/core/stacktrace/object_file.h	std::string_view name;
+V1	src/core/stacktrace/object_file.h	std::string_view name;
+V1	src/core/stacktrace/object_file.h	std::string_view segment; // Mach-O only
+V1	src/core/stacktrace/object_file.h	std::vector<MapFunction> functions; // sorted by address
+V1	src/core/stacktrace/object_file.h	std::vector<SectionInfo> sections;
+V1	src/core/stacktrace/object_file.h	std::vector<Symbol> symbols;
+V1	src/core/stacktrace/object_file.h	std::vector<std::string_view> objects; // the N_OSO paths
+V1	src/core/stacktrace/stacktrace.cpp	detail::object::File file;
+V1	src/core/stacktrace/stacktrace.cpp	std::vector<detail::dwarf::Unit> units;
+V1	src/crypto/cades.cpp	ec::BytesSet certs, crls, in_base;
+V1	src/crypto/detail/esig_core.h	std::unordered_set<std::string_view, sgcl::detail::KeyedHash, std::equal_to<>> _s;
+V1	src/crypto/detail/key_pem_block.h	std::string_view body; // between the BEGIN and the END line: headers (RFC 1421) and base64
+V1	src/crypto/detail/key_pem_block.h	std::string_view label; // one of KeyLabels, or "ENCRYPTED PRIVATE KEY"
+V1	src/crypto/detail/pbe.h	std::string_view each_name = "max_iterations";
+V1	src/crypto/detail/pbe.h	std::string_view left_name = "max_total_iterations";
+V1	src/crypto/detail/pbe.h	std::string_view who; // "sgcl::crypto::pkcs8: "
+V1	src/crypto/detail/pbe.h	std::string_view wrong; // "the key does not decrypt (a wrong password?)"
+V1	src/crypto/detail/xmldsig.h	std::string_view method;
+V1	src/crypto/jades.cpp	Payload payload;
+V1	src/crypto/jades.cpp	std::string_view b64; // empty and !attached: detached
+V1	src/crypto/xades.cpp	ec::BytesSet subjects, serials;
+V1	src/encoding/avro.cpp	std::string_view name;
+V1	src/encoding/avro.cpp	std::string_view name; // a field's name or a map's key (named), else
+V1	src/encoding/avro.cpp	std::string_view name; // unqualified
+V1	src/encoding/csv_state.h	field_list fields;
+V1	src/encoding/detail/pem_block.h	std::string_view label; // the type, a view of the text
+V1	src/encoding/detail/xml_c14n.cpp	std::string_view uri;
+V1	src/encoding/detail/xsd_regex.cpp	std::string_view _p;
+V1	src/encoding/detail/xsd_types.cpp	std::string_view frac; // no trailing zeros
+V1	src/encoding/detail/xsd_types.cpp	std::string_view whole; // no leading zeros ("" for 0)
+V1	src/encoding/detail/xsd_validate.cpp	std::string_view _text;
+V1	src/encoding/detail/xsd_validate.cpp	std::string_view local;
+V1	src/encoding/detail/xsd_validate.cpp	std::string_view local;
+V1	src/encoding/detail/xsd_validate.cpp	std::string_view ns;
+V1	src/encoding/detail/xsd_validate.cpp	std::string_view ns;
+V1	src/encoding/detail/xsd_validate.cpp	std::string_view qname;
+V1	src/encoding/detail/xsd_validate.cpp	std::string_view value;
+V1	src/encoding/detail/xsd_validate.cpp	std::string_view value;
+V1	src/encoding/detail/xsd_validate.cpp	std::vector<Attr> _plain; // an element's attributes but its namespace declarations
+V1	src/encoding/detail/xsd_validate.cpp	std::vector<AttrKey> _attr_keys;
+V1	src/encoding/json.cpp	detail::KeyIndex index; // out's keys (views of the keys out holds): their places
+V1	src/io/fs_server.cpp	std::string_view _dir;
+V1	src/io/fs_server.cpp	std::string_view dir;
+V1	src/io/fs_server.cpp	std::string_view root;
+V1	src/net/amqp/detail/codec.h	std::string_view _b;
+V1	src/net/detail/mail_auth.h	std::string_view body;
+V1	src/net/detail/mail_auth.h	std::string_view name;
+V1	src/net/detail/mail_auth.h	std::string_view name;
+V1	src/net/detail/mail_auth.h	std::string_view raw;
+V1	src/net/detail/mail_auth.h	std::string_view value;
+V1	src/net/detail/mail_auth.h	vector<MailHeaderField> fields;
+V1	src/net/dkim_state.h	std::string_view view;
+V1	src/net/dkim_state.h	vector<std::string_view> names;
+V1	src/net/dns_server/detail/master_file.h	std::string_view _s;
+V1	src/net/dns_server/detail/master_file.h	std::vector<DnsToken> tokens;
+V1	src/net/dns_server/detail/rdata.h	std::string_view text;
+V1	src/net/http/detail/auth.h	std::string_view body_hash; // H(entity-body), for auth-int
+V1	src/net/http/detail/auth.h	std::string_view cnonce;
+V1	src/net/http/detail/auth.h	std::string_view method;
+V1	src/net/http/detail/auth.h	std::string_view nc; // 8 hex digits
+V1	src/net/http/detail/auth.h	std::string_view nonce;
+V1	src/net/http/detail/auth.h	std::string_view password;
+V1	src/net/http/detail/auth.h	std::string_view qop; // "auth", "auth-int", or "" (RFC 2069's form)
+V1	src/net/http/detail/auth.h	std::string_view realm;
+V1	src/net/http/detail/auth.h	std::string_view uri; // the request-target as sent
+V1	src/net/http/detail/auth.h	std::string_view user; // the name as it is (userhash applies to the field, not here)
+V1	src/net/http/detail/h2/hpack.h	std::string_view name;
+V1	src/net/http/detail/h2/hpack.h	std::string_view value;
+V1	src/net/http/detail/h2/hpack_tables.h	std::string_view name;
+V1	src/net/http/detail/h2/hpack_tables.h	std::string_view value;
+V1	src/net/http/detail/js_imports.cpp	std::string_view _s;
+V1	src/net/http/detail/negotiate.cpp	std::string_view params;
+V1	src/net/http/detail/negotiate.cpp	std::string_view subtype;
+V1	src/net/http/detail/negotiate.cpp	std::string_view type;
+V1	src/net/http/detail/negotiate.h	std::string_view params; // "level=1;charset=utf-8;q=0.5" as written after the value's ";", q among them; empty: none
+V1	src/net/http/detail/negotiate.h	std::string_view value;
+V1	src/net/http/detail/router.h	sgcl::detail::SmallVector<std::string_view, Inline + 1> _views; // n + 1 of them, the last for with_empty_end
+V1	src/net/http/form_state.h	std::string_view _cur; // what is being given: _text, or a field's text in the form
+V1	src/net/http/problem.cpp	std::string_view name;
+V1	src/net/imap/detail/mime.h	Part root;
+V1	src/net/imap/detail/mime.h	std::string_view name;
+V1	src/net/imap/detail/mime.h	std::string_view value; // raw, folded as written
+V1	src/net/imap/detail/mime.h	std::vector<Field> fields;
+V1	src/net/imap/detail/response.h	std::string_view code; // the response code's atom ("UIDNEXT")
+V1	src/net/imap/detail/response.h	std::string_view code_data; // what follows it inside the brackets
+V1	src/net/imap/detail/response.h	std::string_view name; // a data response's name ("FETCH", "LIST")
+V1	src/net/imap/detail/response.h	std::string_view tag; // tagged
+V1	src/net/imap/detail/response.h	std::string_view text; // the human-readable text (a continuation's base64)
+V1	src/net/imap/detail/search.h	std::string_view bytes;
+V1	src/net/imap/detail/session.cpp	std::string_view text;
+V1	src/net/imap/detail/syntax.h	std::string_view _s;
+V1	src/net/ldap/detail/filter.h	std::string_view s;
+V1	src/net/mqtt/detail/codec.h	std::string_view in;
+V1	src/net/mqtt/detail/codec.h	std::string_view payload;
+V1	src/net/nats/detail/protocol.h	std::string_view reply;
+V1	src/net/nats/detail/protocol.h	std::string_view subject;
+V1	src/net/nats/detail/protocol.h	std::string_view text; // -ERR's text, INFO's JSON: a view of the buffer
+V1	src/net/saml_state.h	std::string_view alg;
+V1	src/net/saml_state.h	std::string_view field; // "SAMLRequest" or "SAMLResponse"
+V1	src/net/saml_state.h	std::string_view message;
+V1	src/net/saml_state.h	std::string_view relay;
+V1	src/net/saml_state.h	std::string_view signature;
+V1	src/net/ssh/client_state.h	return tracked_ptr<ChannelImpl>(make_tracked<ChannelImpl>(self, id, type, settings.window, settings.max_packet));
+V1	src/net/ssh/detail/cipher.h	std::string_view name;
+V1	src/net/ssh/detail/cipher.h	std::string_view name;
+V1	src/net/ssh/detail/kex.h	std::string_view client_version; // without CR LF
+V1	src/net/ssh/detail/kex.h	std::string_view name;
+V1	src/net/ssh/detail/kex.h	std::string_view server_version;
+V1	src/net/ssh/detail/keys.h	std::string_view name;
+V1	src/net/ssh/detail/keys.h	std::string_view name;
+V1	src/net/ssh/detail/keys.h	std::string_view signature;
+V1	src/net/tls/detail/handshake.h	std::string_view sni;
+V1	src/net/webdav/server.cpp	std::string_view ext, type;
+V1	src/office/arrow_typed.cpp	std::vector<Level> levels;
+V1	src/office/arrow_typed.cpp	std::vector<std::pair<std::string_view, uint32_t>> names; // the level's columns by name, in order where alike
+V1	src/slog/audit.cpp	std::string_view file; // an "audit continue" line's previous file (escaped as written), else empty
+V1	src/slog/audit.cpp	std::string_view prev;
+V1	src/slog/audit.cpp	std::string_view sig; // empty: not a checkpoint
+V1	src/time/localized.h	std::string_view pattern;
+V1	src/time/localized.h	std::string_view zone_name; // "Europe/Warsaw"
+V1	src/txt/catalog.cpp	std::string_view context, id;
+V1	src/txt/collate.cpp	std::string_view name;
+V1	src/txt/css.cpp	CssSpan<CssComplex> list;
+V1	src/txt/css_sheet.cpp	std::string_view _s;
+V1	src/txt/css_sheet.cpp	std::string_view name;
+V1	src/txt/css_sheet.cpp	std::string_view property; // a value's; empty in @property's descriptors: no rewrites
+V1	src/txt/css_sheet.cpp	std::string_view text;
+V1	src/txt/css_state.h	CssSpan<CssComplex> list;
+V1	src/txt/css_state.h	CssSpan<CssComplex> list; // in block
+V1	src/txt/css_state.h	CssSpan<CssCompound> compounds;
+V1	src/txt/css_state.h	CssSpan<CssSimpleSelector> simple;
+V1	src/txt/css_state.h	std::string_view _s;
+V1	src/txt/css_state.h	std::string_view name;
+V1	src/txt/css_state.h	std::string_view value;
+V1	src/txt/detail/catalog.h	std::string_view _s;
+V1	src/txt/detail/catalog.h	std::string_view _s;
+V1	src/txt/detail/diff.h	std::string_view text; // without its line feed
+V1	src/txt/detail/diff.h	std::vector<Line> lines;
+V1	src/txt/detail/html_entities.h	std::string_view name;
+V1	src/txt/detail/html_tokenizer.h	std::string_view _s;
+V1	src/txt/detail/html_tree.h	Tokenizer _tok;
+V1	src/txt/detail/markdown.h	std::string_view ln;
+V1	src/txt/detail/markdown.h	std::string_view s;
+V1	src/txt/list_format.cpp	std::string_view first;
+V1	src/txt/list_format.cpp	std::string_view text; // in the patterns' table
+V1	src/txt/message_format_state.h	number_format operands; // the plain digits a plural rule reads (root, no grouping)
+V1	src/txt/message_format_state.h	number_format plain; // the locale's decimal format: {n}, #
+V1	src/txt/message_format_state.h	std::string_view s;
+V1	src/txt/message_format_state.h	std::unordered_map<std::string_view, Name, sgcl::detail::KeyedHash, std::equal_to<>> name_index;
+V1	src/txt/message_format_state.h	std::vector<std::string_view> names;
+V1	src/txt/message_format_state.h	vector<MfNumber> numbers;
+V1	src/txt/multi_search_state.h	std::string_view _text;
+V1	src/txt/regex_set_state.h	std::string_view _text;
+V1	src/txt/stencil_state.h	detail::Lent<scratch> work{}; // braced, so that the aggregate below names four fields and not ten
+V1	src/txt/stencil_state.h	detail::ScratchVector<std::string_view> names; // the names' bytes in the source
+V1	src/txt/stencil_state.h	std::string_view text;
+V1	src/txt/stencil_state.h	std::unordered_map<std::string_view, uint32_t, sgcl::detail::KeyedHash, std::equal_to<>> name_ids;
+V1	src/txt/transliterate.cpp	std::string_view name;
+V1	src/txt/transliterate.cpp	std::string_view name;
+V1	src/txt/transliterate.cpp	std::vector<std::u32string_view> after;
+V1	src/txt/transliterate.cpp	std::vector<std::u32string_view> before;
+V2	sgcl/crypto/x509.h	span<const byte> input; // the caller's bytes, for the parse alone: the parser lives on the stack of certificate::parse
+V2	sgcl/encoding/xpath.h	std::span<const uint32_t> nodes;
+V2	src/crypto/cose.cpp	span<const byte> payload; // the caller's, for the call: a ToBeSigned lives on the stack of a sign or a verify
+V2	src/crypto/detail/signed_data.h	span<const byte> _content; // the caller's, on the stack of the verification that made this object
+V2	src/crypto/sealer.cpp	span<const byte> body;
+V2	src/net/http/detail/h2/frame.h	Frame frame;
+V2	src/net/http/detail/h2/frame.h	span<const byte> payload; // a view into the bytes parsed (DESIGN 827)
+V2	src/net/tls/detail/ech.h	Bytes enc;
+V2	src/net/tls/detail/ech.h	Bytes payload;
+V2	src/net/tls/detail/handshake.h	Bytes ech_enc; // 2: enc (empty in a second hello)
+V2	src/net/tls/detail/handshake.h	Bytes session_id;
+V2	src/net/tls/detail/messages.h	Bytes binders; // the entries, each binder<32..255>
+V2	src/net/tls/detail/messages.h	Bytes body;
+V2	src/net/tls/detail/messages.h	Bytes body;
+V2	src/net/tls/detail/messages.h	Bytes compression; // the methods, 1 to 255
+V2	src/net/tls/detail/messages.h	Bytes context;
+V2	src/net/tls/detail/messages.h	Bytes context;
+V2	src/net/tls/detail/messages.h	Bytes cookie; // DTLS's (RFC 6347 §4.2.1): 0 to 255; empty in TLS
+V2	src/net/tls/detail/messages.h	Bytes der;
+V2	src/net/tls/detail/messages.h	Bytes identities; // the entries, each identity<1..2^16-1> and a 32-bit age
+V2	src/net/tls/detail/messages.h	Bytes identity;
+V2	src/net/tls/detail/messages.h	Bytes key;
+V2	src/net/tls/detail/messages.h	Bytes mki;
+V2	src/net/tls/detail/messages.h	Bytes nonce;
+V2	src/net/tls/detail/messages.h	Bytes params; // curve_type, the curve and the point: what is signed after the randoms
+V2	src/net/tls/detail/messages.h	Bytes point;
+V2	src/net/tls/detail/messages.h	Bytes random;
+V2	src/net/tls/detail/messages.h	Bytes random; // 32 bytes
+V2	src/net/tls/detail/messages.h	Bytes raw;
+V2	src/net/tls/detail/messages.h	Bytes raw;
+V2	src/net/tls/detail/messages.h	Bytes raw;
+V2	src/net/tls/detail/messages.h	Bytes raw; // the entries, each ASN.1Cert<1..2^24-1>
+V2	src/net/tls/detail/messages.h	Bytes raw; // the entries, each DistinguishedName<1..2^16-1>
+V2	src/net/tls/detail/messages.h	Bytes raw; // the entries, without the list's length
+V2	src/net/tls/detail/messages.h	Bytes raw; // the entries, without the vector's length
+V2	src/net/tls/detail/messages.h	Bytes session_id;
+V2	src/net/tls/detail/messages.h	Bytes session_id; // 0 to 32
+V2	src/net/tls/detail/messages.h	Bytes signature;
+V2	src/net/tls/detail/messages.h	Bytes signature;
+V2	src/net/tls/detail/messages.h	Bytes ticket;
+V2	src/net/tls/detail/messages.h	Bytes ticket;
+V2	src/net/tls/detail/messages.h	Bytes types;
+V2	src/net/tls/detail/messages.h	Extensions extensions;
+V2	src/net/tls/detail/messages.h	Extensions extensions;
+V2	src/net/tls/detail/messages.h	Extensions extensions;
+V2	src/net/tls/detail/messages.h	Extensions extensions;
+V2	src/net/tls/detail/messages.h	Extensions extensions; // empty: none (or an empty list)
+V2	src/net/tls/detail/messages.h	NameDers authorities;
+V2	src/net/tls/detail/messages.h	U16List cipher_suites;
+V2	src/net/tls/detail/messages.h	U16List profiles;
+V2	src/net/tls/detail/messages.h	U16List schemes;
+V2	src/net/tls/detail/record.h	span<const byte> fragment;
+V2	src/net/tls/detail/server_handshake.h	EchOuter outer;
+V2	src/net/tls/detail/session.h	Bytes certificates; // the client's chain: entries of a 24-bit length and the DER, the leaf first
+V2	src/net/tls/detail/session.h	Bytes certificates; // the client's chain: entries of a 24-bit length and the DER, the leaf first
+V2	src/net/tls/detail/session.h	Bytes master; // the extended master secret, MasterSize12 bytes
+V2	src/net/tls/detail/session.h	Bytes psk;
+V2	src/net/tls/detail/session.h	Bytes server_name; // the SNI of the full handshake, empty: none (RFC 6066 §3: another name is not resumed)
+V2	src/net/tls/detail/session.h	Bytes trust; // what the server trusted the client under (TicketTrustSize bytes)
+V2	src/net/tls/detail/session.h	Bytes trust; // what the server trusted the client under (TicketTrustSize bytes)
+V3	src/net/ssh/client.cpp	const std::string_view alg = auth_alg(*c, k.key);
+W2	src/net/detail/system_resolver.h	if (::getaddrinfo(host.c_str(), nullptr, &hints, &list) != 0) {
+W2	src/sim/world.cpp	d->cv.wait_for(lock, std::chrono::milliseconds(20));
+X1	src/core/inplace_vector.cpp	throw std::bad_alloc();

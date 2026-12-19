@@ -15,21 +15,30 @@
 // question and compares, so the two cannot drift. And that a source
 // nobody meant is refused with a place and a reason rather than
 // crashing, which is what the fuzzer at the end is for.
-#include "tests/types.h"
-#include "tests/txt/stencil_tests.h"
+#include <tests/types.h>
+#include <tests/txt/stencil_tests.h>
 
 // Directly, and not through txt.h: the module's own header takes this in
 // once the name of the type is settled, and the line that goes there is
 // in .agent/template.md
-#include "sgcl/txt/stencil.h"
+#include <sgcl/txt/stencil.h>
+#include <sgcl/txt/html_stencil.h>
+#include <tests/common/linearity.h>
 
 #include <chrono>
 #include <cstdio>
 #include <random>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
 namespace {
+    // A template and the value it is rendered with, made together
+    struct leveled {
+        txt::stencil t;
+        txt::object data;
+    };
+
     // The same shape of data tools/stencil_oracle.go builds, field for
     // field: the oracle's answers are only worth anything if the
     // question is the same one.
@@ -297,8 +306,8 @@ TEST(StencilTest, ACharacterFieldIsACodePointAndNeverThrows) {
     EXPECT_EQ(render("{{.cjk:c}}", data), txt::format("{:c}", char32_t(12345)));
     EXPECT_EQ(render("{{.top:c}}", data), txt::format("{:c}", char32_t(0x10FFFF)));
     // and every page that comes out of it is text a reader can read
-    EXPECT_TRUE(utf8::valid(render("{{.e:c}}", data).view()));
-    EXPECT_TRUE(utf8::valid(render("{{.cjk:c}}", data).view()));
+    EXPECT_TRUE(utf8::valid(render("{{.e:c}}", data).as_string_view()));
+    EXPECT_TRUE(utf8::valid(render("{{.cjk:c}}", data).as_string_view()));
     // The numbers that are no code point: the letter goes, the field stays
     EXPECT_EQ(render("[{{.neg:c}}]", data), "[-1]");
     EXPECT_EQ(render("[{{.neg:>6c}}]", data), "[    -1]");
@@ -308,7 +317,7 @@ TEST(StencilTest, ACharacterFieldIsACodePointAndNeverThrows) {
     auto t = txt::stencil::parse(string("{{.cjk:c}}{{.neg:c}}"));
     ASSERT_TRUE(t.has_value());
     char room[64];
-    EXPECT_GT(t->render_to(slice<char>(room, sizeof room), data), 0u);
+    EXPECT_GT(t->render_to(span<char>(room, sizeof room), data), 0u);
 }
 
 TEST(StencilTest, AFieldMadeOfFieldsIsWrittenOnceAtEveryLevel) {
@@ -321,28 +330,29 @@ TEST(StencilTest, AFieldMadeOfFieldsIsWrittenOnceAtEveryLevel) {
     // a page of fifty characters, exactly two to the power of the depth,
     // out of a template of a hundred characters. One walk and the shape
     // is the depth.
-    txt::value v(7);
-    std::string spec = ">2";
-    for (int i = 0; i < 24; ++i) {
-        vector<txt::value> one;
-        one.push_back(v);
-        v = txt::list(one);
-        spec += ":>2";
-    }
-    std::string src = "{{ v:" + spec + " }}";
-    auto t = txt::stencil::parse(string(src.c_str()));
-    ASSERT_TRUE(t.has_value());
-    auto data = txt::object{{"v", v}};
-    auto started = std::chrono::steady_clock::now();
-    auto page = t->render(data);
-    auto took = std::chrono::duration<double, std::milli>(
-        std::chrono::steady_clock::now() - started).count();
-    EXPECT_LT(took, 100.0) << "twenty-four levels took " << took << " ms";
+    auto levels_of = [](size_t levels) {
+        txt::value v(7);
+        std::string spec = ">2";
+        for (size_t i = 0; i < levels; ++i) {
+            vector<txt::value> one;
+            one.push_back(v);
+            v = txt::list(one);
+            spec += ":>2";
+        }
+        return leveled{txt::stencil::parse(string(("{{ v:" + spec + " }}").c_str())).value(), txt::object{{"v", v}}};
+    };
+    const leveled deep = levels_of(24);
+    auto page = deep.t.render(deep.data);
+    // once a level as growth, not against the clock (RULES, tests
+    // under load): 12 levels and 24, about twice the time; 2^12 times
+    // before. Times under 0.1 ms count as 0.1 ms
+    EXPECT_LINEAR(levels_of, [](const leveled& l) { return l.t.render(l.data).size(); },
+                  linearity::Options{.n = 12, .factor = 2, .max_ratio = 4, .max_n = 24, .resolution = 1e-4});
     // and the page is the one it always was: every level a bracket, the
     // seven at the bottom, and every field padded to two
     EXPECT_EQ(page.size(), 50u);
-    EXPECT_EQ(page.view().substr(0, 3), "[[[");
-    EXPECT_NE(page.view().find(" 7"), std::string_view::npos);
+    EXPECT_EQ(page.as_string_view().substr(0, 3), "[[[");
+    EXPECT_NE(page.as_string_view().find(" 7"), std::string_view::npos);
 }
 
 TEST(StencilTest, AFieldMadeOfLargeFieldsIsWrittenOnceAtEveryLevel) {
@@ -360,36 +370,47 @@ TEST(StencilTest, AFieldMadeOfLargeFieldsIsWrittenOnceAtEveryLevel) {
         numbers += (i ? ", " : "") + std::to_string(123456 + i);
     }
     numbers += "]";
-    txt::value v(7);
-    std::string spec = ">2";
-    for (int i = 0; i < 16; ++i) {
-        vector<txt::value> two;
-        two.push_back(txt::list(forty));
-        two.push_back(v);
-        v = txt::list(two);
-        spec += ":>2";
-    }
-    auto t = txt::stencil::parse(string(("{{ v:" + spec + " }}").c_str()));
-    ASSERT_TRUE(t.has_value());
-    auto data = txt::object{{"v", v}};
-    auto started = std::chrono::steady_clock::now();
-    auto page = t->render(data);
-    auto took = std::chrono::duration<double, std::milli>(
-        std::chrono::steady_clock::now() - started).count();
-    EXPECT_LT(took, 100.0) << "sixteen large levels took " << took << " ms";
+    auto levels_of = [&forty](size_t levels) {
+        txt::value v(7);
+        std::string spec = ">2";
+        for (size_t i = 0; i < levels; ++i) {
+            vector<txt::value> two;
+            two.push_back(txt::list(forty));
+            two.push_back(v);
+            v = txt::list(two);
+            spec += ":>2";
+        }
+        return leveled{txt::stencil::parse(string(("{{ v:" + spec + " }}").c_str())).value(), txt::object{{"v", v}}};
+    };
+    const leveled deep = levels_of(16);
+    auto page = deep.t.render(deep.data);
+    // once a level as growth, not against the clock (RULES, tests
+    // under load): 8 levels and 32, about 4 times the work; 2^24 times
+    // before the shared room. And not counted again at every level: each
+    // level measured the width of everything under it, the depth times
+    // the page, and 4 levels and 16 did 7.4 times the work in Release,
+    // 6.7 in Debug (FieldArena::level::close counts up to the field's
+    // width now). Work under 0.01 ms (80 000 instructions) counts as
+    // 0.01 ms; 8 levels are about 0.025 ms
+    EXPECT_LINEAR(levels_of, [](const leveled& l) { return l.t.render(l.data).size(); },
+                  linearity::Options{.n = 8, .max_n = 32, .resolution = 1e-5});
     // Every level is its forty numbers, a comma and the level under it,
     // and the fields are too narrow to pad anything but the seven
     std::string want = " 7";
     for (int i = 0; i < 16; ++i) {
         want = "[" + numbers + ", " + want + "]";
     }
-    EXPECT_EQ(std::string(page.view()), want);
+    EXPECT_EQ(std::string(page.as_string_view()), want);
     // and a field wide enough to pad the outermost
-    auto wide = txt::stencil::parse(string(("{{ v:*<9000" + spec.substr(2) + " }}").c_str()));
+    std::string spec;
+    for (int i = 0; i < 16; ++i) {
+        spec += ":>2";
+    }
+    auto wide = txt::stencil::parse(string(("{{ v:*<9000" + spec + " }}").c_str()));
     ASSERT_TRUE(wide.has_value());
-    auto padded = wide->render(data);
+    auto padded = wide->render(deep.data);
     ASSERT_LT(want.size(), 9000u);
-    EXPECT_EQ(std::string(padded.view()), want + std::string(9000 - want.size(), '*'));
+    EXPECT_EQ(std::string(padded.as_string_view()), want + std::string(9000 - want.size(), '*'));
 }
 
 TEST(StencilTest, AValueThatHoldsItselfIsWrittenAndNotFollowedForever) {
@@ -400,11 +421,11 @@ TEST(StencilTest, AValueThatHoldsItselfIsWrittenAndNotFollowedForever) {
     // where it has been, and used to walk it until the stack ran out.
     txt::object o;
     o.set("name", "ada");
-    o.set("self", o);               // the same value_object, now inside itself
+    o.set("self", o);               // the same ValueObject, now inside itself
     auto page = render("{{.}}", o);
     EXPECT_GT(page.size(), 0u);
-    EXPECT_NE(page.view().find("ada"), std::string_view::npos);
-    EXPECT_NE(page.view().find("..."), std::string_view::npos);
+    EXPECT_NE(page.as_string_view().find("ada"), std::string_view::npos);
+    EXPECT_NE(page.as_string_view().find("..."), std::string_view::npos);
     // and the same value handed to format directly
     EXPECT_EQ(txt::format("{}", txt::value(o)), page);
     // twice running is the same page: the count is given back on the way out
@@ -422,7 +443,7 @@ TEST(StencilTest, AValueThatHoldsItselfIsWrittenAndNotFollowedForever) {
     auto t = txt::stencil::parse(string("{{.}}"));
     ASSERT_TRUE(t.has_value());
     char room[8];
-    EXPECT_EQ(t->render_to(slice<char>(room, sizeof room), o), page.size());
+    EXPECT_EQ(t->render_to(span<char>(room, sizeof room), o), page.size());
 
     // A tree that is deep but not a ring is written whole, right up to
     // the last level the walk allows
@@ -433,8 +454,8 @@ TEST(StencilTest, AValueThatHoldsItselfIsWrittenAndNotFollowedForever) {
         deep = txt::list(one);
     }
     auto whole = render("{{.}}", deep);
-    EXPECT_NE(whole.view().find('7'), std::string_view::npos);
-    EXPECT_EQ(whole.view().find("..."), std::string_view::npos);
+    EXPECT_NE(whole.as_string_view().find('7'), std::string_view::npos);
+    EXPECT_EQ(whole.as_string_view().find("..."), std::string_view::npos);
 }
 
 TEST(StencilTest, AWidthNoFieldCouldHaveIsRefusedWhereTheSourceIsRead) {
@@ -489,7 +510,7 @@ TEST(StencilTest, EscapeHtmlIsAskedForByNameAndNeverGiven) {
 
 TEST(StencilTest, AFunctionOfTheCallersJoinsTheOthers) {
     txt::stencil_functions table;           // starts with the six
-    table.add("repeat", [](const txt::value& v, slice<const txt::value> args) {
+    table.add("repeat", [](const txt::value& v, span<const txt::value> args) {
         long long n = args.empty() ? 2 : 0;
         if (!args.empty()) {
             auto t = args[0].to_string();
@@ -503,7 +524,7 @@ TEST(StencilTest, AFunctionOfTheCallersJoinsTheOthers) {
         return txt::value(string(room.data(), room.size()));
     });
     // One of the six replaced by a name of the caller's
-    table.add("upper", [](const txt::value& v, slice<const txt::value>) {
+    table.add("upper", [](const txt::value& v, span<const txt::value>) {
         return txt::value(string("<") + v.to_string() + string(">"));
     });
 
@@ -525,7 +546,7 @@ TEST(StencilTest, LiteralsConstruct) {
     EXPECT_EQ(t.render(data), "Hello, AB!");
     EXPECT_EQ(t.render(data), value_of(txt::stencil::parse("Hello, {{.s | upper}}!")).render(data));
     txt::stencil_functions table;
-    table.add("twice", [](const txt::value& v, slice<const txt::value>) {
+    table.add("twice", [](const txt::value& v, span<const txt::value>) {
         return txt::value(v.to_string() + v.to_string());
     });
     txt::stencil own("{{.s | twice}}", table);
@@ -567,7 +588,7 @@ TEST(StencilTest, AStageWithNoArgumentsIsGivenNoneAndBuildsNoRoomForThem) {
     txt::stencil_functions table;
     size_t seen = size_t(-1);
     bool had_data = true;
-    table.add("look", [&](const txt::value& v, slice<const txt::value> args) {
+    table.add("look", [&](const txt::value& v, span<const txt::value> args) {
         seen = args.size();
         had_data = args.data() != nullptr;
         return v;
@@ -581,7 +602,7 @@ TEST(StencilTest, AStageWithNoArgumentsIsGivenNoneAndBuildsNoRoomForThem) {
     EXPECT_FALSE(had_data);
 
     // and one that was written arguments still gets them, in order
-    table.add("look", [&](const txt::value& v, slice<const txt::value> args) {
+    table.add("look", [&](const txt::value& v, span<const txt::value> args) {
         seen = args.size();
         string made = v.to_string();
         for (auto& a : args) {
@@ -809,15 +830,15 @@ TEST(StencilTest, RenderToSaysWhatTheWholeWouldHaveTaken) {
     ASSERT_TRUE(t.has_value());
     auto data = txt::object{{"a", "hello"}, {"b", "world"}};
 
-    size_t whole = t->render_to(slice<char>(nullptr, size_t(0)), data);
+    size_t whole = t->render_to(span<char>(), data);
     EXPECT_EQ(whole, 11u);
 
     char room[64];
-    EXPECT_EQ(t->render_to(slice<char>(room, sizeof room), data), 11u);
+    EXPECT_EQ(t->render_to(span<char>(room, sizeof room), data), 11u);
     EXPECT_EQ(std::string(room, 11), "hello-world");
 
     char tight[5];
-    EXPECT_EQ(t->render_to(slice<char>(tight, sizeof tight), data), 11u);
+    EXPECT_EQ(t->render_to(span<char>(tight, sizeof tight), data), 11u);
     EXPECT_EQ(std::string(tight, 5), "hello");
 }
 
@@ -863,7 +884,7 @@ TEST(StencilTest, EveryLengthAroundTheRoomOnTheStackComesOutWhole) {
         auto page = t->render(data);
         ASSERT_EQ(page.size(), n);
         EXPECT_EQ(std::string(page.data(), page.size()), std::string(n, 'x'));
-        EXPECT_EQ(t->render_to(slice<char>(nullptr, size_t(0)), data), n);
+        EXPECT_EQ(t->render_to(span<char>(), data), n);
     }
 }
 
@@ -912,7 +933,7 @@ TEST(StencilTest, ALiteralRunTooBigForTheRoomIsCarriedOverFromWhereItBegan) {
     ASSERT_EQ(page.size(), want.size());
     EXPECT_EQ(std::string(page.data(), page.size()), want);
     // The road that cannot take more room says the same number
-    EXPECT_EQ(t->render_to(slice<char>(nullptr, size_t(0)), data), want.size());
+    EXPECT_EQ(t->render_to(span<char>(), data), want.size());
 }
 
 TEST(StencilTest, AStepWrittenAgainIsWrittenOnceAndNotTwice) {
@@ -924,7 +945,7 @@ TEST(StencilTest, AStepWrittenAgainIsWrittenOnceAndNotTwice) {
     // thousand.
     long calls = 0;
     txt::stencil_functions fs;              // starts with the six
-    fs.add("tally", [&calls](const txt::value& v, slice<const txt::value>) {
+    fs.add("tally", [&calls](const txt::value& v, span<const txt::value>) {
         ++calls;
         return v;
     });
@@ -1067,7 +1088,7 @@ TEST(StencilTest, TheParserSurvivesWhateverItIsGiven) {
         // is the road that counts and never takes more room, and into
         // one that grows until it does
         char tight[8];
-        (void)t->render_to(slice<char>(tight, sizeof tight), data);
+        (void)t->render_to(span<char>(tight, sizeof tight), data);
         auto page = t->render(data);
         (void)page.size();
     }
@@ -1139,15 +1160,15 @@ TEST(StencilTest, TheEdges) {
     EXPECT_EQ(none.source(), string());
     EXPECT_EQ(none.render(txt::value()), string());
     char room[4];
-    EXPECT_EQ(none.render_to(slice<char>(room, sizeof room), txt::object{{"a", 1}}), 0u);
+    EXPECT_EQ(none.render_to(span<char>(room, sizeof room), txt::object{{"a", 1}}), 0u);
     auto empty = txt::stencil::parse(string());
     ASSERT_TRUE(empty);
     EXPECT_EQ(empty->render(txt::object{{"a", 1}}), string());
-    EXPECT_EQ(empty->render_to(slice<char>(), txt::value()), 0u);
+    EXPECT_EQ(empty->render_to(span<char>(), txt::value()), 0u);
     // render_to into no room at all says what the whole takes
     auto hello = txt::stencil::parse(string("hello {{.}}"));
     ASSERT_TRUE(hello);
-    EXPECT_EQ(hello->render_to(slice<char>(), txt::value("ada")), 9u);
+    EXPECT_EQ(hello->render_to(span<char>(), txt::value("ada")), 9u);
     // Moved from: still one to render, whatever it renders
     auto moved = std::move(*hello);
     EXPECT_EQ(moved.render(txt::value("ada")), string("hello ada"));
@@ -1221,7 +1242,7 @@ TEST(StencilTest, TheEdges) {
     // the stencil and the table answer as before afterwards
     txt::stencil_functions table;
     int calls = 0;
-    table.add("boom", [&calls](const txt::value& v, slice<const txt::value>) -> txt::value {
+    table.add("boom", [&calls](const txt::value& v, span<const txt::value>) -> txt::value {
         if (++calls == 2) {
             throw std::runtime_error("boom");
         }
@@ -1232,15 +1253,15 @@ TEST(StencilTest, TheEdges) {
     EXPECT_THROW((void)t->render(txt::list{1, 2, 3}), std::runtime_error);
     char small[2];
     calls = 0;
-    EXPECT_THROW((void)t->render_to(slice<char>(small, sizeof small), txt::list{1, 2, 3}), std::runtime_error);
+    EXPECT_THROW((void)t->render_to(span<char>(small, sizeof small), txt::list{1, 2, 3}), std::runtime_error);
     EXPECT_EQ(t->render(txt::list{4}), string("[4]"));
     EXPECT_NE(table.find(string("boom")), nullptr);
     EXPECT_EQ(table.find(string("nobody")), nullptr);
     EXPECT_EQ(table.find(string()), nullptr);
     EXPECT_NE(txt::stencil_functions::builtin().find(string("upper")), nullptr);
     // a function added under a name twice: the last one is called
-    table.add("twice", [](const txt::value&, slice<const txt::value>) { return txt::value(1); });
-    table.add("twice", [](const txt::value&, slice<const txt::value>) { return txt::value(2); });
+    table.add("twice", [](const txt::value&, span<const txt::value>) { return txt::value(1); });
+    table.add("twice", [](const txt::value&, span<const txt::value>) { return txt::value(2); });
     EXPECT_EQ(txt::stencil::parse(string("{{. | twice}}"), table)->render(txt::value()), string("2"));
 
     // Blocks nested far past any room, and a source of one unclosed one
@@ -1297,10 +1318,12 @@ TEST(StencilTest, ARingOfAnyBreadthStopsAtOnce) {
             o.set(string("self") + txt::format("{}", i), o);
         }
         string page;
+        // the defect never ends (3^64 walks): the clock only a generous net
+        // (RULES, tests under load); the page's size below is the signal
         double ms = timed([&] { page = render("{{.}}", o); });
-        EXPECT_LT(ms, 2000.0) << breadth;
-        EXPECT_NE(page.view().find("..."), std::string_view::npos);
-        EXPECT_NE(page.view().find("ada"), std::string_view::npos);
+        EXPECT_LT(ms, 60000.0) << breadth;
+        EXPECT_NE(page.as_string_view().find("..."), std::string_view::npos);
+        EXPECT_NE(page.as_string_view().find("ada"), std::string_view::npos);
         EXPECT_LT(page.size(), 1024u) << breadth;               // one level, not 3^64 of them
         // the same in a field wider than the value, written into room that grows
         EXPECT_EQ(render("{{.:>3000}}", o).size(), 3000u);
@@ -1318,8 +1341,8 @@ TEST(StencilTest, ARingOfAnyBreadthStopsAtOnce) {
             holder.set(string("l") + txt::format("{}", i), ring);
         }
         ms = timed([&] { page = render("{{.}}", ring); });
-        EXPECT_LT(ms, 2000.0) << breadth;
-        EXPECT_NE(page.view().find("..."), std::string_view::npos);
+        EXPECT_LT(ms, 60000.0) << breadth;   // a net, as above
+        EXPECT_NE(page.as_string_view().find("..."), std::string_view::npos);
         EXPECT_LT(page.size(), 1024u) << breadth;
     }
 
@@ -1332,17 +1355,332 @@ TEST(StencilTest, ARingOfAnyBreadthStopsAtOnce) {
         deep = txt::list(one);
     }
     auto whole = render("{{.}}", deep);
-    EXPECT_EQ(whole.view().find("..."), std::string_view::npos);
+    EXPECT_EQ(whole.as_string_view().find("..."), std::string_view::npos);
     EXPECT_EQ(whole.size(), 64u + 1 + 64u);                          // 64 brackets, the 7, 64 brackets
     // one level past it is the ellipsis
     vector<txt::value> one;
     one.push_back(deep);
     auto past = render("{{.}}", txt::list(one));
-    EXPECT_NE(past.view().find("..."), std::string_view::npos);
+    EXPECT_NE(past.as_string_view().find("..."), std::string_view::npos);
     // and a value written after a stopped one is written afresh
     EXPECT_EQ(render("{{.}}", txt::list{1, 2}), string("[1, 2]"));
     // the same object twice side by side, which is no ring, is written twice
     txt::object leaf{{"a", 1}};
     auto twice = txt::object{{"x", leaf}, {"y", leaf}};
     EXPECT_EQ(render("{{.}}", twice), string("{\"x\": {\"a\": 1}, \"y\": {\"a\": 1}}"));
+}
+
+//------------------------------------------------------------------------------
+// Rendering within stencil_options (DESIGN 540, P5: txt-markup 21)
+//------------------------------------------------------------------------------
+TEST(StencilTest, OptionsHaveDefaultsForATemplateReadFromOutside) {
+    txt::stencil_options o;
+    EXPECT_EQ(o.max_output, size_t(16) << 20);
+    EXPECT_EQ(o.max_steps, uint64_t(1) << 24);
+}
+
+TEST(StencilTest, APageWithinItsLimitsIsThePageAndOnePastThemIsAnError) {
+    auto t = txt::stencil::parse(string("a{{ x }}b"));
+    ASSERT_TRUE(t.has_value());
+    auto data = txt::object{{"x", "yz"}};
+    string page = t->render(data);
+    ASSERT_EQ(page, "ayzb");
+    ASSERT_EQ(t->steps(), 3u);
+    // the limits exactly
+    auto fits = t->render(data, txt::stencil_options{.max_output = page.size(), .max_steps = t->steps()});
+    ASSERT_TRUE(fits.has_value());
+    EXPECT_EQ(*fits, page);
+    // a byte less
+    auto longer = t->render(data, txt::stencil_options{.max_output = page.size() - 1});
+    ASSERT_FALSE(longer.has_value());
+    EXPECT_EQ(longer.error().message(), "the page is longer than max_output");
+    EXPECT_EQ(longer.error().offset(), 0u);
+    EXPECT_EQ(longer.error().line(), 1u);
+    EXPECT_EQ(longer.error().column(), 1u);
+    // a step less
+    auto slower = t->render(data, txt::stencil_options{.max_output = SIZE_MAX, .max_steps = t->steps() - 1});
+    ASSERT_FALSE(slower.has_value());
+    EXPECT_EQ(slower.error().message(), "the render took more steps than max_steps");
+    // render_to: the size, what fits written; past max_output an error, what fitted before it written
+    char room[2];
+    auto sized = t->render_to(span<char>(room, sizeof room), data, txt::stencil_options{});
+    ASSERT_TRUE(sized.has_value());
+    EXPECT_EQ(*sized, page.size());
+    EXPECT_EQ(std::string(room, sizeof room), "ay");
+    auto cut = t->render_to(span<char>(room, sizeof room), data, txt::stencil_options{.max_output = 3});
+    ASSERT_FALSE(cut.has_value());
+    EXPECT_EQ(cut.error().message(), "the page is longer than max_output");
+    auto none = t->render_to(span<char>(), data, txt::stencil_options{.max_output = page.size()});
+    ASSERT_TRUE(none.has_value());
+    EXPECT_EQ(*none, page.size());
+    // the empty template within no room and no steps; a template of steps within none
+    txt::stencil empty;
+    auto nothing = empty.render(data, txt::stencil_options{.max_output = 0, .max_steps = 0});
+    ASSERT_TRUE(nothing.has_value());
+    EXPECT_EQ(*nothing, "");
+    EXPECT_FALSE(t->render(data, txt::stencil_options{.max_output = SIZE_MAX, .max_steps = 0}).has_value());
+    // a page that grows past the room on the stack within the limits is the same page
+    std::string big;
+    for (int i = 0; i < 300; ++i) {
+        big += "row {{ x }}\n";
+    }
+    auto many = txt::stencil::parse(string(std::string_view(big)));
+    ASSERT_TRUE(many.has_value());
+    auto grown = many->render(data, txt::stencil_options{});
+    ASSERT_TRUE(grown.has_value());
+    EXPECT_EQ(*grown, many->render(data));
+    auto stopped = many->render(data, txt::stencil_options{.max_output = 2000});
+    ASSERT_FALSE(stopped.has_value());
+    EXPECT_EQ(stopped.error().message(), "the page is longer than max_output");
+}
+
+TEST(StencilTest, NestedRangesStopAtTheLimitsAndNotAtTheMachines) {
+    vector<txt::value> items;
+    for (int i = 0; i < 100; ++i) {
+        items.push_back(txt::value(i));
+    }
+    auto data = txt::object{{"xs", txt::list(items)}};
+    // 100^4 rows: 10^8 bytes and twice as many steps, from a hundred bytes
+    // of source; stopped by the steps (a million here, to keep a Debug run
+    // short; the default's 2^24 stops it the same, before 16 MiB of page)
+    auto four = txt::stencil::parse(string(
+        "{{ range xs }}{{ range $.xs }}{{ range $.xs }}{{ range $.xs }}x{{ end }}{{ end }}{{ end }}{{ end }}"));
+    ASSERT_TRUE(four.has_value());
+    auto r = four->render(data, txt::stencil_options{.max_steps = 1 << 20});
+    ASSERT_FALSE(r.has_value());
+    EXPECT_EQ(r.error().message(), "the render took more steps than max_steps");
+    // the widest field in a loop: the page reaches its limit long before the steps
+    auto wide = txt::stencil::parse(string("{{ range xs }}{{ range $.xs }}{{ .:>65535 }}{{ end }}{{ end }}"));
+    ASSERT_TRUE(wide.has_value());
+    auto w = wide->render(data, txt::stencil_options{});
+    ASSERT_FALSE(w.has_value());
+    EXPECT_EQ(w.error().message(), "the page is longer than max_output");
+    // past InlineDepth blocks the walk takes its deep road, bounded the same
+    vector<txt::value> ten;
+    for (int i = 0; i < 10; ++i) {
+        ten.push_back(txt::value(i));
+    }
+    auto small = txt::object{{"xs", txt::list(ten)}};
+    auto five = txt::stencil::parse(string("{{ range xs }}{{ range $.xs }}{{ range $.xs }}{{ range $.xs }}"
+                                           "{{ range $.xs }}x{{ end }}{{ end }}{{ end }}{{ end }}{{ end }}"));
+    ASSERT_TRUE(five.has_value());
+    auto whole = five->render(small, txt::stencil_options{});
+    ASSERT_TRUE(whole.has_value());
+    EXPECT_EQ(whole->size(), 100000u);
+    EXPECT_EQ(*whole, five->render(small));
+    auto bounded = five->render(small, txt::stencil_options{.max_output = SIZE_MAX, .max_steps = 1000});
+    ASSERT_FALSE(bounded.has_value());
+    EXPECT_EQ(bounded.error().message(), "the render took more steps than max_steps");
+}
+
+//------------------------------------------------------------------------------
+// The limits at their boundaries (DESIGN 408; the P5 review)
+//------------------------------------------------------------------------------
+TEST(StencilTest, AStepWrittenAgainIntoGrownRoomCountsOnce) {
+    // a page past the kilobyte of room on the stack grows it, and the step
+    // that did not fit is written again: within max_steps = the steps walked
+    // it is the page, as render_to into a lent buffer (which never grows)
+    // has it; one step fewer is refused by both
+    std::string big;
+    for (int i = 0; i < 300; ++i) {
+        big += "row {{ x }}\n";
+    }
+    auto many = txt::stencil::parse(string(std::string_view(big)));
+    ASSERT_TRUE(many.has_value());
+    auto data = txt::object{{"x", "yz"}};
+    string page = many->render(data);
+    ASSERT_GT(page.size(), 1024u);
+    uint64_t walked = many->steps();   // no block: every step once
+    auto exact = many->render(data, txt::stencil_options{.max_output = SIZE_MAX, .max_steps = walked});
+    ASSERT_TRUE(exact.has_value());
+    EXPECT_EQ(*exact, page);
+    auto lent = many->render_to(span<char>(), data, txt::stencil_options{.max_output = SIZE_MAX, .max_steps = walked});
+    ASSERT_TRUE(lent.has_value());
+    EXPECT_EQ(*lent, page.size());
+    EXPECT_FALSE(many->render(data, txt::stencil_options{.max_output = SIZE_MAX, .max_steps = walked - 1}).has_value());
+    EXPECT_FALSE(
+        many->render_to(span<char>(), data, txt::stencil_options{.max_output = SIZE_MAX, .max_steps = walked - 1})
+            .has_value());
+}
+
+TEST(StencilTest, TheOutputLimitAtItsBoundaries) {
+    auto t = txt::stencil::parse(string("a{{ x }}b"));
+    ASSERT_TRUE(t.has_value());
+    auto data = txt::object{{"x", "yz"}};
+    // no room at all for a page that has some
+    auto none = t->render(data, txt::stencil_options{.max_output = 0});
+    ASSERT_FALSE(none.has_value());
+    EXPECT_EQ(none.error().message(), "the page is longer than max_output");
+    EXPECT_FALSE(t->render_to(span<char>(), data, txt::stencil_options{.max_output = 0}).has_value());
+    // exactly the page across the growth of the room, and a byte less
+    std::string big;
+    for (int i = 0; i < 300; ++i) {
+        big += "row {{ x }}\n";
+    }
+    auto many = txt::stencil::parse(string(std::string_view(big)));
+    ASSERT_TRUE(many.has_value());
+    string page = many->render(data);
+    ASSERT_GT(page.size(), 2048u);   // the room doubles twice
+    auto fits = many->render(data, txt::stencil_options{.max_output = page.size()});
+    ASSERT_TRUE(fits.has_value());
+    EXPECT_EQ(*fits, page);
+    EXPECT_FALSE(many->render(data, txt::stencil_options{.max_output = page.size() - 1}).has_value());
+    // render_to past max_output: the page up to and including the step
+    // that passed it is in the buffer, as far as it holds (more than
+    // max_output bytes here)
+    char room[8] = {};
+    auto cut = t->render_to(span<char>(room, sizeof room), data, txt::stencil_options{.max_output = 3});
+    ASSERT_FALSE(cut.has_value());
+    EXPECT_EQ(cut.error().message(), "the page is longer than max_output");
+    EXPECT_EQ(std::string(room, 4), "ayzb");
+    // the deep road (past InlineDepth blocks) stops at the page's limit too
+    vector<txt::value> ten;
+    for (int i = 0; i < 10; ++i) {
+        ten.push_back(txt::value(i));
+    }
+    auto small = txt::object{{"xs", txt::list(ten)}};
+    auto five = txt::stencil::parse(string("{{ range xs }}{{ range $.xs }}{{ range $.xs }}{{ range $.xs }}"
+                                           "{{ range $.xs }}x{{ end }}{{ end }}{{ end }}{{ end }}{{ end }}"));
+    ASSERT_TRUE(five.has_value());
+    auto whole = five->render(small, txt::stencil_options{.max_output = 100000});
+    ASSERT_TRUE(whole.has_value());
+    EXPECT_EQ(whole->size(), 100000u);
+    auto over = five->render(small, txt::stencil_options{.max_output = 99999});
+    ASSERT_FALSE(over.has_value());
+    EXPECT_EQ(over.error().message(), "the page is longer than max_output");
+}
+
+TEST(StencilTest, AFunctionThatThrowsInALimitedRenderThrowsOut) {
+    txt::stencil_functions fs;
+    fs.add("boom", [](const txt::value&, span<const txt::value>) -> txt::value {
+        throw std::runtime_error("boom");
+    });
+    auto t = txt::stencil::parse(string("a{{ x | boom }}b"), fs);
+    ASSERT_TRUE(t.has_value());
+    auto data = txt::object{{"x", 1}};
+    EXPECT_THROW((void)t->render(data, txt::stencil_options{}), std::runtime_error);
+    char room[4];
+    EXPECT_THROW((void)t->render_to(span<char>(room, sizeof room), data, txt::stencil_options{}), std::runtime_error);
+    // the template is as it was: another render within the limits is whole
+    auto fine = txt::stencil::parse(string("a{{ x }}b"));
+    ASSERT_TRUE(fine.has_value());
+    auto page = fine->render(data, txt::stencil_options{});
+    ASSERT_TRUE(page.has_value());
+    EXPECT_EQ(*page, "a1b");
+}
+
+// The names of the paths are looked up in place while a template has few of
+// them and through a map past sixteen (src/txt/stencil_state.h: name_id):
+// both roads give every name one index, so 40 names, each used twice and
+// the first ones again after the switch, render as written; and a path of
+// names past the switch (a.b.c with all three new) still resolves.
+TEST(StencilTest, PathSegmentsOnBothSidesOfTheInlineRoom) {
+    // A template's path segments were kept in the template itself up to
+    // sixteen and in a buffer of their own past that (since regress-txt2
+    // all of them in the program's one buffer): 15, 16 and 17 segments,
+    // as one deep path and as many fields sharing names, read the same
+    // data and write the same
+    txt::object leaf{{"z", "end"}};
+    txt::value chain(leaf);
+    for (int i = 0; i < 20; ++i) {
+        chain = txt::value(txt::object{{"a", chain}});
+    }
+    for (size_t segments : {15u, 16u, 17u}) {
+        // one path: a.a....a.z, `segments` names long
+        std::string source = "{{ ";
+        for (size_t k = 0; k + 1 < segments; ++k) {
+            source += "a.";
+        }
+        source += "z }}";
+        txt::value data = leaf;
+        for (size_t k = 0; k + 1 < segments; ++k) {
+            data = txt::value(txt::object{{"a", data}});
+        }
+        auto t = txt::stencil::parse(string(source.c_str()));
+        ASSERT_TRUE(t) << segments;
+        EXPECT_EQ(std::string(t->render(data).as_string_view()), "end") << segments;
+
+        // fields of one and two names, `segments` in all, the last one
+        // past the room when there are seventeen
+        std::string fields, want;
+        txt::object flat;
+        size_t used = 0;
+        for (int i = 0; used < segments; ++i) {
+            std::string digit = std::to_string(i % 5);
+            if (used + 2 <= segments && i % 2) {
+                fields += "{{ g.f" + digit + " }};";
+                want += "G" + digit + ";";
+                used += 2;
+            } else {
+                fields += "{{ f" + digit + " }};";
+                want += "F" + digit + ";";
+                used += 1;
+            }
+        }
+        for (int i = 0; i < 5; ++i) {
+            flat.set(string(("f" + std::to_string(i)).c_str()), txt::value(("F" + std::to_string(i)).c_str()));
+        }
+        txt::object g;
+        for (int i = 0; i < 5; ++i) {
+            g.set(string(("f" + std::to_string(i)).c_str()), txt::value(("G" + std::to_string(i)).c_str()));
+        }
+        flat.set(string("g"), g);
+        auto u = txt::stencil::parse(string(fields.c_str()));
+        ASSERT_TRUE(u) << segments;
+        EXPECT_EQ(std::string(u->render(flat).as_string_view()), want) << segments << " " << fields;
+    }
+}
+
+TEST(StencilTest, ManyNamesEachResolvedOnce) {
+    std::string source, want;
+    txt::object data;
+    for (int round = 0; round < 2; ++round) {
+        for (int i = 0; i < 40; ++i) {
+            source += "{{ n" + std::to_string(i) + " }},";
+            want += std::to_string(i * 7) + ",";
+        }
+    }
+    for (int i = 0; i < 40; ++i) {
+        data.set(string(("n" + std::to_string(i)).c_str()), txt::value(i * 7));
+    }
+    source += "{{ deep.er.est }}";
+    want += "x";
+    data.set(string("deep"), txt::object{{"er", txt::object{{"est", "x"}}}});
+    auto t = txt::stencil::parse(string(source.c_str()));
+    ASSERT_TRUE(t);
+    EXPECT_EQ(std::string(t->render(data).as_string_view()), want);
+}
+
+// n defines and n calls of them in one source (short names, DESIGN 614):
+// linked in time linear in n, plain and html. A define was compared by
+// name with every define before it and a call with every define, and an
+// html call with every (template, context) wanted before it: 5 000 /
+// 10 000 / 20 000 of each took 61 / 270 / 807 ms (html 65 / 284 / 901);
+// counted here (instructions, linearity.h). The defines are sorted once
+// by name now, a call found by a binary search, and the copies wanted by
+// their template and context number
+TEST(StencilDefineWork, ManyDefinesAndCallsAreLinkedInLinearTime) {
+    auto gen = [](size_t n) {
+        std::string src;
+        for (size_t k = 0; k < n; ++k) {
+            src += "{{ define \"" + std::to_string(k) + "\" }}.{{ end }}";
+        }
+        for (size_t k = 0; k < n; ++k) {
+            src += "{{ template \"" + std::to_string(n - 1 - k) + "\" }}";
+        }
+        return string(src);
+    };
+    EXPECT_LINEAR(gen, [](const string& s) { return txt::stencil::parse(s).has_value(); },
+                  linearity::Options{.n = 1000, .max_n = size_t(1) << 16, .repeats = 3});
+    EXPECT_LINEAR(gen, [](const string& s) { return txt::html_stencil::parse(s).has_value(); },
+                  linearity::Options{.n = 1000, .max_n = size_t(1) << 16, .repeats = 3});
+    // linked to the template of their name: n dots
+    auto t = txt::html_stencil::parse(gen(300));
+    ASSERT_TRUE(t.has_value()) << t.error().message();
+    EXPECT_EQ(t->render(txt::value()), string(std::string(300, '.')));
+    // a name defined twice is still found, at its second define
+    auto twice = txt::stencil::parse(string(R"({{ define "b" }}{{ end }}{{ define "a" }}{{ end }}{{ define "b" }}{{ end }}{{ define "a" }}{{ end }})"));
+    ASSERT_FALSE(twice.has_value());
+    EXPECT_EQ(twice.error().message(), "a template defined twice in one file");
+    EXPECT_EQ(twice.error().column(), 54u);
 }

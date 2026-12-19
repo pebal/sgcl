@@ -30,11 +30,11 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
-#include "sgcl/net/smtp.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
+#include <sgcl/net/smtp.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -46,7 +46,7 @@ int main() {
     net::listener l = net::tcp::listen("127.0.0.1:0");
     auto serving = async::spawn(srv.async_serve(l));
     string url = string::concat("smtp://", l.local_endpoint().to_string());
-    encoding::email m("alice@example.com", "bob@example.org", "Hello", "Hi, Bob.");
+    encoding::email m("alice@example.com", {"bob@example.org"}, "Hello", "Hi, Bob.");
 
     auto r = net::smtp::send(url, m);
     println("{}", r.error().message());

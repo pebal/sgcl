@@ -3,14 +3,14 @@
 # sgcl::slog::logger
 
 ```cpp
-#include "sgcl/slog/logger.h"   // or "sgcl/slog.h"
+#include <sgcl/slog/logger.h>   // or <sgcl/slog.h>
 
 namespace sgcl::slog {
     class logger;
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::slog::logger` is slog's `Logger`: what a record is written as — text or JSON on a [writer](../../io/writer/README.md),
 or given to a [handler](../handler/README.md) of the program — from which level, with which attributes of its own. It is made
@@ -29,7 +29,9 @@ by the compiler. The logger the free functions write through is the [default log
 - **The output is shared.** The copies of a logger and the loggers made from it by `with` and `group` share its
   output: the writer, its batches when buffered, the count of the records lost. Each constructor makes an output of
   its own.
-- **The default logger** is the module's own, kept in a [rooted](../../core/rooted/README.md).
+- **Never empty.** A logger made by the default constructor writes text lines on `io::stderr` from `info` up, every
+  method working; a logger moved from is the same logger (a move copies the word).
+- **The default logger** is the module's own, kept in a [box](../../core/box/README.md).
 - **From every thread.** The verbs may be called from any thread at once; a record is one write to the writer, or
   one call of the handler ([The rules](../README.md#the-rules)).
 
@@ -70,8 +72,8 @@ by the compiler. The logger the free functions write through is the [default log
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/slog.h"
+#include <sgcl/io.h>
+#include <sgcl/slog.h>
 
 using namespace sgcl;
 

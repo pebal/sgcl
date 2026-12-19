@@ -44,13 +44,14 @@ have grown.
 ## Notes
 
 A shrinking resize keeps the buffer; [shrink_to_fit](shrink_to_fit.md) releases it. The buffer a growth leaves is
-collected, not freed at once: a [slice](../slice/README.md) taken before still reads the old elements.
+collected, not freed at once: a [slice](../slice/README.md) taken before keeps it, and what it reads there depends
+on the type of the elements ([as_slice](as_slice.md)).
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

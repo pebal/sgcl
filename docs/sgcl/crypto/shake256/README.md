@@ -3,7 +3,7 @@
 # sgcl::crypto::shake256
 
 ```cpp
-#include "sgcl/crypto/sha3.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/sha3.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto {
     class shake256;
@@ -22,7 +22,7 @@ Written from FIPS 202 and tested against its examples and against OpenSSL.
 
 ## Rules
 
-- **Not a hasher**: its output has no fixed length, so it has no `value()` and is not a `hash::req::hasher`.
+- **Not a hasher**: its output has no fixed length, so it has no `value()` and is no member of [hash::family::hasher](../../hash/family/hasher.md).
   [read](read.md) gives the next `n` bytes and [read_to](read_to.md) fills a buffer; the first read
   closes the input, and every read goes on where the last one stopped, so two reads of 16 bytes give what one read of
   32 gives. `update` after a read is a broken contract: `std::invalid_argument`. [reset](reset.md) opens the
@@ -33,8 +33,11 @@ Written from FIPS 202 and tested against its examples and against OpenSSL.
   [secret_bytes](../secret_bytes/README.md), up to 64 bytes in the object itself, past that in plain memory zeroed when it goes,
   never in managed memory; `read_to` writes into a buffer of the caller's.
 - **A copy is a branch**, and a copy that is reading reads on alike. Each holds the 200 bytes of the state and a
-  position, trivially copyable and nothing for the collector, so it lives anywhere a plain struct does. The state is
-  not zeroed when it dies.
+  position, trivially copyable and nothing for the collector, so it lives anywhere a plain struct does.
+- **A secret absorbed here is left behind** by an object of the program: its state is not zeroed when it dies, and after
+  a read its rate holds the output's last block; [secure_zero](../secure_zero.md) over the object's bytes clears it. The
+  one-shot [of](of.md) zeroes the sponge it made before it returns. The forms made for a secret:
+  [kmac128](../kmac128/README.md), and [hkdf](../hkdf/README.md) over a hasher.
 
 ## Member objects
 
@@ -53,7 +56,7 @@ Written from FIPS 202 and tested against its examples and against OpenSSL.
 
 | Function | Description |
 |---|---|
-| [update](update.md) | absorbs bytes or text, until the first read |
+| [update](update.md) | absorbs bytes, a text through its `as_span()`, until the first read |
 | [read](read.md) | the next bytes of the output, as a `secret_bytes` |
 | [read_to](read_to.md) | the next bytes of the output, into a buffer |
 | [reset](reset.md) | as new: the input open again |
@@ -67,21 +70,21 @@ SHA-3 instructions of ARMv8.2 where the processor has them, as for the [digests]
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     // as many bytes as asked, and more after them
     crypto::shake256 x;
-    x.update("seed");
+    x.update(string("seed").as_span());
     auto first = x.read(16);
     auto next = x.read(16);
     println(encoding::hex::encode(first));
     println(encoding::hex::encode(next));
-    println(encoding::hex::encode(crypto::shake256::of("seed", 32)));
+    println(encoding::hex::encode(crypto::shake256::of(string("seed").as_span(), 32).as_span()));
 }
 ```
 

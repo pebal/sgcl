@@ -3,14 +3,18 @@
 # sgcl::net::query_params::parse
 
 ```cpp
-static expected<query_params, io::error> parse(const string& text) noexcept;
+static expected<query_params, io::error> parse(string_view text) noexcept;
 ```
 
-Reads the pairs of a query or of a form's body, `application/x-www-form-urlencoded`, as the standard reads them; Go's
-`url.ParseQuery`, which keeps no order. A leading `?` is taken off first, as `URLSearchParams` does. The text is cut
+Reads the pairs of a query or of a form's body, `application/x-www-form-urlencoded`, as the standard reads them (the
+WHATWG URL Standard §5.1). A leading `?` is taken off first, as `URLSearchParams` does. The text is cut
 at each `&`, an empty piece skipped, and each piece at its first `=` into a name and a value (a piece without one is a
 name with the empty value). In both, a `+` is a space, an escape `%XX` is the byte it names and one that is not stays
 as it is written, and bytes that are not UTF-8 after the unescaping become U+FFFD.
+
+Go's `url.ParseQuery` reads otherwise where the standard and this one agree: it keeps no order, refuses a text that
+holds a `;` or a `%` that is not an escape (an error, and the pair dropped), and keeps bytes that are not UTF-8 as
+they are. A text both read without such a case gives the same pairs.
 
 Every text is a list of pairs, as in the standard; the one refusal is [the limit](README.md#rules) of 512 MiB,
 of the text and of the pairs as [to_string](to_string.md) would write them.
@@ -38,8 +42,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

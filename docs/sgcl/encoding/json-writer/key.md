@@ -3,8 +3,7 @@
 # sgcl::encoding::json::writer::key
 
 ```cpp
-writer& key(const string& name) noexcept;                          // (1)
-template<size_t N> writer& key(const char (&name)[N]) noexcept;    // (2)
+const writer& key(string_view name) const;
 ```
 
 The key of the next member of the object open, written with the escapes it needs, as a string is; the member's
@@ -12,8 +11,9 @@ value follows it. A key outside an object and a key after a key are mistakes, ke
 [flush](flush.md). The writer does not look for a key written twice in one object: what it is given is what it
 writes.
 
-1. A key held in a [string](../../core/string/README.md).
-2. A literal or a character array, to its first NUL, written from where it lies with no string made.
+The key is given as a [string_view](../../core/aliases.md), which every text converts to: a string or a piece of one,
+a `std::string`, a literal, a `char*` or a `const char*` up to its NUL. It is written from where it lies, with no
+string made of it.
 
 ## Parameters
 
@@ -31,13 +31,13 @@ Linear in the length of `name`.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

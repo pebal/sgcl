@@ -3,7 +3,7 @@
 # sgcl::io::reader::has_read
 
 ```cpp
-bool has_read() const noexcept;
+bool has_read() const;
 ```
 
 Checks whether [read](read.md) is the stream's own: the stream has a `read` method, or is a callable of its shape.
@@ -15,8 +15,7 @@ None.
 
 ## Return value
 
-`true` when the stream has a blocking read of its own; `false` when it has only `async_read`, and for an empty
-reader.
+`true` when the stream has a blocking read of its own; `false` when it has only `async_read`.
 
 ## Complexity
 
@@ -24,27 +23,28 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the reader is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 struct Ticker {  // async_read alone
+    using families = sgcl::families<io::family::reader>;
+
     async::task<expected<size_t, io::error>> async_read(slice<byte>) {
         co_return 0;
     }
 };
 
 int main() {
-    Ticker ticker;
     io::reader both = io::buffer("both");
-    io::reader async_only = ticker;
-    io::reader blocking = [](slice<byte>) -> size_t { return 0; };
+    io::reader async_only = make_tracked<Ticker>();
+    io::reader blocking = [](span<byte>) -> size_t { return 0; };
     println("{} {} {}", both.has_read(), async_only.has_read(), blocking.has_read());
 }
 ```

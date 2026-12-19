@@ -3,7 +3,7 @@
 # sgcl::crypto::p256::ecdh_key::from_bytes
 
 ```cpp
-static expected<ecdh_key, error> from_bytes(const slice<const byte>& scalar) noexcept;
+static expected<ecdh_key, error> from_bytes(span<const byte> scalar) noexcept;
 ```
 
 The key of its scalar d, big-endian, Go's `ecdh.P256().NewPrivateKey`: `size` bytes (32 on P-256, 48 on P-384) whose
@@ -37,9 +37,9 @@ zeroing.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -48,8 +48,8 @@ int main() {
     auto key = crypto::p256::ecdh_key::from_bytes(encoding::hex::decode(
         "7d7dc5f71eb29ddaf80d6214632eeae03d9058af1fb6d22ed80badb62bc1a534"));
     auto point = key->public_key().bytes();
-    println("QIUTx {}", encoding::hex::encode(point.as_slice(1, 32)));
-    println("QIUTy {}", encoding::hex::encode(point.as_slice(33, 32)));
+    println("QIUTx {}", encoding::hex::encode(point.as_span().subspan(1, 32)));
+    println("QIUTy {}", encoding::hex::encode(point.as_span().subspan(33, 32)));
 
     auto zero = crypto::p256::ecdh_key::from_bytes(vector<byte>(32));
     println("{}", zero.error().message());

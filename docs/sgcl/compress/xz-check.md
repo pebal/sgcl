@@ -3,7 +3,7 @@
 # sgcl::compress::xz::check
 
 ```cpp
-#include "sgcl/compress/xz.h"   // or "sgcl/compress.h"
+#include <sgcl/compress/xz.h>   // or <sgcl/compress.h>
 
 namespace sgcl::compress {
     class xz {
@@ -36,8 +36,8 @@ The ids the format reserves but does not define are read as `errc::unsupported` 
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

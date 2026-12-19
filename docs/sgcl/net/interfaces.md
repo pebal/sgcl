@@ -3,7 +3,7 @@
 # sgcl::net::interfaces
 
 ```cpp
-#include "sgcl/net/interface.h"   // or "sgcl/net.h"
+#include <sgcl/net/interface.h>   // or <sgcl/net.h>
 
 namespace sgcl::net {
     expected<vector<network_interface>, io::error> interfaces() noexcept;
@@ -13,7 +13,10 @@ namespace sgcl::net {
 Returns the network interfaces of this machine, each once, in the system's order: Go's `net.Interfaces` with each
 one's `Addrs`. They come from `getifaddrs`, which gives an entry per address; the entries of one name are gathered
 into one [network_interface](network_interface.md), its index from `if_nametoindex`. An interface without an IP
-address (one that is down, a tunnel not configured) is listed with none.
+address (one that is down, a tunnel not configured) is listed with none. In a [simulated run](../sim/README.md), on
+its thread, the machine is the run's and the real one is never read: one interface, `sim0`, index 1, up and
+multicast, holding the address the simulated network gave the machine, its prefix 0, since every host of that
+network is on the machine's one link.
 
 ## Parameters
 
@@ -26,7 +29,8 @@ The interfaces; or the [io::error](../io/error/README.md), its operation `interf
 
 ## Complexity
 
-One call of `getifaddrs`, linear in its entries, and one `if_nametoindex` per interface.
+One call of `getifaddrs`, linear in its entries, and one `if_nametoindex` per interface; in a simulated run, on its
+thread, none.
 
 ## Exceptions
 
@@ -35,9 +39,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

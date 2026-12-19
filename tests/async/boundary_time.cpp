@@ -7,7 +7,8 @@
 // negative one and the most negative one, a point at the start of the
 // clock, for every timer, deadline and stop. The far end (duration::max(),
 // time_point::max()) is far_deadline.cpp's.
-#include "tests/types.h"
+#include <tests/types.h>
+#include <tests/common/eventually.h>
 
 #include <atomic>
 #include <chrono>
@@ -17,16 +18,11 @@ namespace {
     using namespace std::chrono_literals;
     using Steady = std::chrono::steady_clock;
 
+    // "At once" as a condition that comes, with a hang net (RULES,
+    // tests under load: 5 s before)
     template<class F>
     bool soon(F&& f) {
-        auto until = Steady::now() + 5s;
-        while (!f()) {
-            if (Steady::now() > until) {
-                return false;
-            }
-            std::this_thread::yield();
-        }
-        return true;
+        return test_wait::eventually(std::forward<F>(f));
     }
 
     const sgcl::duration spans[] = {sgcl::duration::zero(), -1ms, -24h, sgcl::duration::min()};
@@ -38,13 +34,27 @@ namespace {
 }
 
 // A sleep of zero or less returns at once, a task's and a thread's; a
-// point at the start of the clock is a point passed
+// point at the start of the clock is a point passed. "At once" under a
+// manual clock that nothing advances: a sleep that waited for any time at
+// all would never end, and the hang net says so (a bound of a second on
+// the real clock before)
 TEST(TimeBoundary_Tests, ASleepOfZeroOrLessReturnsAtOnce) {
-    auto t0 = Steady::now();
-    for (auto d : spans) {
-        sgcl::async::sleep(d).wait();
+    sgcl::async::manual_clock clock;
+    clock.install();
+    std::atomic<bool> returned = {false};
+    std::thread waiter([&] {
+        for (auto d : spans) {
+            sgcl::async::sleep(d).wait();
+        }
+        sgcl::async::sleep_until(sgcl::time_point::min()).wait();
+        returned = true;
+    });
+    EXPECT_TRUE(soon([&] { return returned.load(); }));
+    if (returned.load()) {
+        waiter.join();
+    } else {
+        waiter.detach();   // waits for good: the failure is reported
     }
-    sgcl::async::sleep_until(sgcl::time_point::min()).wait();
     auto t = sgcl::async::spawn([]() -> sgcl::async::task<int> {
         int n = 0;
         for (auto d : spans) {
@@ -54,8 +64,8 @@ TEST(TimeBoundary_Tests, ASleepOfZeroOrLessReturnsAtOnce) {
         co_await sgcl::async::sleep_until(sgcl::time_point::min());
         co_return n + 1;
     }());
+    ASSERT_TRUE(soon([&] { return t.done(); }));
     EXPECT_EQ(t.wait(), 5);
-    EXPECT_LT(Steady::now() - t0, 1s);
     sgcl::async::scheduler::stop();
 }
 

@@ -3,7 +3,7 @@
 # sgcl::txt::without_marks
 
 ```cpp
-#include "sgcl/txt/normalize.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/normalize.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     string without_marks(const string& text);
@@ -60,8 +60,8 @@ own: it is the normalization's walk with one filter in it. Its cost is measured 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

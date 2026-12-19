@@ -36,8 +36,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -77,4 +77,5 @@ Output:
 
 - [retained](../collector-retained.md): the fields
 - [explain](explain.md): what holds an object and what it retains, as text
+- [write_heap_snapshot](write_heap_snapshot.md): the whole graph at once, for Chrome DevTools
 - [sgcl::collector](README.md)

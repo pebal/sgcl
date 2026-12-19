@@ -5,16 +5,18 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/aliases.h"
-#include "../core/dynamic_array.h"
-#include "../core/string.h"
-#include "../core/tracked_ptr.h"
-#include "../core/vector.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/handle_word.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/dynamic_array.h>
+#include <sgcl/core/string.h>
+#include <sgcl/core/tracked_ptr.h>
 
 #include <cstdint>
-#include <string>
-#include <string_view>
-#include <vector>
+#include <utility>
 
 // Markdown as CommonMark 0.31.2 reads it, with the extensions of GitHub
 // Flavored Markdown: tables, strikethrough, extended autolinks, task list
@@ -26,7 +28,7 @@
 // Safe by default: raw HTML is left out (as cmark leaves it, a comment in
 // its place) and links to javascript:, vbscript:, file: and data: (but
 // images) lose their URL, unless the options say otherwise.
-namespace sgcl::txt {
+namespace sgcl::inline v1::txt {
     enum class markdown_kind : uint8_t {
         document,
         block_quote,
@@ -78,11 +80,7 @@ namespace sgcl::txt {
         struct MarkdownDocData;
         struct MarkdownBuilder;
     }
-}
 
-#include "detail/markdown.h"
-
-namespace sgcl::txt {
     // A node of a parsed document: a handle of one word to an immutable
     // node, shared by copies; the empty handle is no node
     class markdown_node {
@@ -132,10 +130,10 @@ namespace sgcl::txt {
         bool header() const noexcept;
 
         // The text of every descendant, line breaks as '\n'
-        string text() const;
+        SGCL_API string text() const;
 
         // The node and its descendants as HTML
-        string to_html(const markdown_options& o = {}) const;
+        SGCL_API string to_html(const markdown_options& o = {}) const;
 
     private:
         friend struct detail::MarkdownBuilder;
@@ -152,19 +150,47 @@ namespace sgcl::txt {
         markdown_document() noexcept = default;
 
         // Never fails: every text is a document
-        static markdown_document parse(const string& text, const markdown_options& o = {});
+        SGCL_API static markdown_document parse(string_view text, const markdown_options& o = {});
 
-        markdown_node root() const noexcept;
+        SGCL_API markdown_node root() const noexcept;
 
         // The HTML, with the options it was parsed with
-        string to_html() const;
+        SGCL_API string to_html() const;
+
+        // The same document: a copy of it, not another of the same
+        // content (RULES 4 "Shape of types")
+        SGCL_INLINE_HOT friend bool operator==(const markdown_document& a, const markdown_document& b) noexcept {
+            return a._d == b._d;
+        }
 
     private:
         friend struct detail::MarkdownBuilder;
         tracked_ptr<const detail::MarkdownDocData> _d;
+
+        // The handle's word, for the atomics (core/detail/handle_word.h)
+        friend struct sgcl::detail::HandleWord;
+
+        SGCL_INLINE_HOT markdown_document(sgcl::detail::FromWord, const tracked_ptr<const detail::MarkdownDocData>& w) noexcept
+        : _d(w) {
+        }
+
+        SGCL_INLINE_HOT tracked_ptr<const detail::MarkdownDocData>& _handle_word() noexcept {
+            return _d;
+        }
+
+        SGCL_INLINE_HOT const tracked_ptr<const detail::MarkdownDocData>& _handle_word() const noexcept {
+            return _d;
+        }
+
     };
 
     namespace detail {
+        // A link's, an image's and a code block's fields, beside the node
+        // that has them (close-txt T16: three string words in every node)
+        struct MarkdownExtraData {
+            string url, title, info;
+        };
+
         struct MarkdownNodeData {
             markdown_kind kind = markdown_kind::document;
             markdown_align align = markdown_align::none;
@@ -175,171 +201,11 @@ namespace sgcl::txt {
             int level = 0;
             int start = 1;
             uint32_t index = 0;
-            string literal, url, title, info;
+            string literal;
+            tracked_ptr<const MarkdownExtraData> extra;   // a link's, an image's, a code block's; null for the rest
             dynamic_array<markdown_node> children;
             tracked_ptr<const MarkdownNodeData> parent;
         };
-
-        struct MarkdownDocData {
-            markdown_node root;
-            markdown_options options;
-        };
-
-        // The managed nodes seen by the HTML writer
-        struct ManagedMarkdownView {
-            using node = const MarkdownNodeData*;
-
-            bool valid(node n) const noexcept {
-                return n != nullptr;
-            }
-            md::kind k(node n) const noexcept {
-                return n->kind;
-            }
-            node parent(node n) const noexcept {
-                return n->parent.get();
-            }
-            node previous(node n) const noexcept;
-            node first(node n) const noexcept;
-            node next(node n) const noexcept;
-            void children(node n, std::vector<node>& out) const;
-            std::string_view literal(node n) const noexcept {
-                return n->literal.view();
-            }
-            std::string_view url(node n) const noexcept {
-                return n->url.view();
-            }
-            std::string_view title(node n) const noexcept {
-                return n->title.view();
-            }
-            std::string_view info(node n) const noexcept {
-                return n->info.view();
-            }
-            int level(node n) const noexcept {
-                return n->level;
-            }
-            bool ordered(node n) const noexcept {
-                return n->ordered;
-            }
-            int start(node n) const noexcept {
-                return n->start;
-            }
-            bool tight(node n) const noexcept {
-                return n->tight;
-            }
-            int checked(node n) const noexcept {
-                return n->checked;
-            }
-            markdown_align align(node n) const noexcept {
-                return n->align;
-            }
-            bool header(node n) const noexcept {
-                return n->header;
-            }
-        };
-
-        // The arena turned into managed nodes, without recursion
-        struct MarkdownBuilder {
-            const md::Tree& t;
-
-            static string str(const std::string& s) {
-                return s.empty() ? string() : string(std::string_view(s));
-            }
-
-            tracked_ptr<MarkdownNodeData> one(int i, const tracked_ptr<const MarkdownNodeData>& parent,
-                                              uint32_t index) const {
-                const md::Node& src = t.nodes[size_t(i)];
-                auto d = make_tracked<MarkdownNodeData>();
-                d->kind = src.k;
-                d->align = src.align;
-                d->checked = src.checked;
-                d->ordered = src.ordered;
-                d->tight = src.tight;
-                d->header = (src.k == markdown_kind::table_row || src.k == markdown_kind::table_cell) && src.level == 1;
-                d->level = src.k == markdown_kind::heading ? src.level : 0;
-                d->start = src.start;
-                d->index = index;
-                std::string_view lit = t.literal(i);
-                d->literal = lit.empty() ? string() : string(lit);
-                if (src.extra >= 0) {
-                    const md::Extra& x = t.extras[size_t(src.extra)];
-                    d->url = str(x.url);
-                    d->title = str(x.title);
-                    d->info = str(x.info);
-                }
-                d->parent = parent;
-                size_t count = 0;
-                for (int c = src.first; c >= 0; c = t.nodes[size_t(c)].next) {
-                    ++count;
-                }
-                if (count) {
-                    d->children = dynamic_array<markdown_node>(count);
-                }
-                return d;
-            }
-
-            tracked_ptr<MarkdownNodeData> tree(int root) const {
-                tracked_ptr<MarkdownNodeData> top = one(root, tracked_ptr<const MarkdownNodeData>(), 0);
-                vector<pair<int, tracked_ptr<MarkdownNodeData>>> todo;   // in managed memory, seen by the collector
-                todo.push_back(pair<int, tracked_ptr<MarkdownNodeData>>(root, top));
-                while (!todo.empty()) {
-                    int i = todo.back().first;
-                    tracked_ptr<MarkdownNodeData> d = todo.back().second;
-                    todo.pop_back();
-                    tracked_ptr<const MarkdownNodeData> self(d);
-                    uint32_t k = 0;
-                    for (int c = t.nodes[size_t(i)].first; c >= 0; c = t.nodes[size_t(c)].next, ++k) {
-                        tracked_ptr<MarkdownNodeData> child = one(c, self, k);
-                        d->children[k] = markdown_node(tracked_ptr<const MarkdownNodeData>(child));
-                        todo.push_back(pair<int, tracked_ptr<MarkdownNodeData>>(c, child));
-                    }
-                }
-                return top;
-            }
-
-            // a document of text where it lies (a fuzzer's buffer)
-            static markdown_document parse(std::string_view text, const markdown_options& o) {
-                md::Tree t;
-                t.nodes.reserve(text.size() / 8 + 16);
-                int root = md::parse_document(t, text, o);
-                MarkdownBuilder b{t};
-                auto d = make_tracked<MarkdownDocData>();
-                d->root = markdown_node(tracked_ptr<const MarkdownNodeData>(b.tree(root)));
-                d->options = o;
-                markdown_document doc;
-                doc._d = tracked_ptr<const MarkdownDocData>(std::move(d));
-                return doc;
-            }
-
-            static const MarkdownNodeData* data(const markdown_node& n) noexcept {
-                return n._n.get();
-            }
-        };
-
-        inline ManagedMarkdownView::node ManagedMarkdownView::previous(node n) const noexcept {
-            const MarkdownNodeData* p = n->parent.get();
-            if (p == nullptr || n->index == 0) {
-                return nullptr;
-            }
-            return MarkdownBuilder::data(p->children[n->index - 1]);
-        }
-
-        inline ManagedMarkdownView::node ManagedMarkdownView::first(node n) const noexcept {
-            return n->children.size() ? MarkdownBuilder::data(n->children[0]) : nullptr;
-        }
-
-        inline ManagedMarkdownView::node ManagedMarkdownView::next(node n) const noexcept {
-            const MarkdownNodeData* p = n->parent.get();
-            if (p == nullptr || n->index + 1 >= p->children.size()) {
-                return nullptr;
-            }
-            return MarkdownBuilder::data(p->children[n->index + 1]);
-        }
-
-        inline void ManagedMarkdownView::children(node n, std::vector<node>& out) const {
-            for (size_t k = 0; k < n->children.size(); ++k) {
-                out.push_back(MarkdownBuilder::data(n->children[k]));
-            }
-        }
     }
 
     SGCL_INLINE_HOT markdown_kind markdown_node::kind() const noexcept {
@@ -363,15 +229,15 @@ namespace sgcl::txt {
     }
 
     SGCL_INLINE_HOT string markdown_node::url() const noexcept {
-        return _n ? _n->url : string();
+        return _n && _n->extra ? _n->extra->url : string();
     }
 
     SGCL_INLINE_HOT string markdown_node::title() const noexcept {
-        return _n ? _n->title : string();
+        return _n && _n->extra ? _n->extra->title : string();
     }
 
     SGCL_INLINE_HOT string markdown_node::info() const noexcept {
-        return _n ? _n->info : string();
+        return _n && _n->extra ? _n->extra->info : string();
     }
 
     SGCL_INLINE_HOT int markdown_node::level() const noexcept {
@@ -405,61 +271,38 @@ namespace sgcl::txt {
         return _n && _n->header;
     }
 
-    inline string markdown_node::text() const {
-        if (!_n) {
-            return string();
-        }
-        std::string out;
-        std::vector<const detail::MarkdownNodeData*> stack{_n.get()};
-        while (!stack.empty()) {
-            const detail::MarkdownNodeData* d = stack.back();
-            stack.pop_back();
-            switch (d->kind) {
-                case markdown_kind::text:
-                case markdown_kind::code:
-                case markdown_kind::code_block:
-                case markdown_kind::html_block:
-                case markdown_kind::html_inline:
-                    out.append(d->literal.view());
-                    break;
-                case markdown_kind::soft_break:
-                case markdown_kind::line_break:
-                    out.push_back('\n');
-                    break;
-                default:
-                    break;
-            }
-            for (size_t k = d->children.size(); k-- > 0;) {
-                stack.push_back(detail::MarkdownBuilder::data(d->children[k]));
-            }
-        }
-        return string(std::string_view(out));
-    }
-
-    inline string markdown_node::to_html(const markdown_options& o) const {
-        if (!_n) {
-            return string();
-        }
-        std::string out;
-        detail::ManagedMarkdownView view;
-        detail::md::HtmlWriter<detail::ManagedMarkdownView>(view, o, out).run(_n.get());
-        return string(std::string_view(out));
-    }
-
-    inline markdown_document markdown_document::parse(const string& text, const markdown_options& o) {
-        return detail::MarkdownBuilder::parse(text.view(), o);
-    }
-
-    SGCL_INLINE_HOT markdown_node markdown_document::root() const noexcept {
-        return _d ? _d->root : markdown_node();
-    }
-
-    inline string markdown_document::to_html() const {
-        return _d ? _d->root.to_html(_d->options) : string();
-    }
-
     // The HTML of a Markdown text: the document parsed and written at once
-    inline string markdown_to_html(const string& text, const markdown_options& o = {}) {
-        return string(std::string_view(detail::md::to_html(text.view(), o)));
-    }
+    SGCL_API string markdown_to_html(string_view text, const markdown_options& o = {});
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+#include <cstddef>
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Winvalid-offsetof"
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::txt::markdown_options) == 8);
+    static_assert(alignof(sgcl::txt::markdown_options) == 1);
+    static_assert(sizeof(sgcl::txt::markdown_node) == 8);
+    static_assert(alignof(sgcl::txt::markdown_node) == 8);
+    static_assert(sizeof(sgcl::txt::markdown_document) == 8);
+    static_assert(alignof(sgcl::txt::markdown_document) == 8);
+    static_assert(sizeof(sgcl::txt::detail::MarkdownNodeData) == 64);
+    static_assert(alignof(sgcl::txt::detail::MarkdownNodeData) == 8);
+    static_assert(offsetof(sgcl::txt::detail::MarkdownNodeData, kind) == 0);
+    static_assert(offsetof(sgcl::txt::detail::MarkdownNodeData, align) == 1);
+    static_assert(offsetof(sgcl::txt::detail::MarkdownNodeData, checked) == 2);
+    static_assert(offsetof(sgcl::txt::detail::MarkdownNodeData, ordered) == 3);
+    static_assert(offsetof(sgcl::txt::detail::MarkdownNodeData, tight) == 4);
+    static_assert(offsetof(sgcl::txt::detail::MarkdownNodeData, header) == 5);
+    static_assert(offsetof(sgcl::txt::detail::MarkdownNodeData, level) == 8);
+    static_assert(offsetof(sgcl::txt::detail::MarkdownNodeData, start) == 12);
+    static_assert(offsetof(sgcl::txt::detail::MarkdownNodeData, index) == 16);
+    static_assert(offsetof(sgcl::txt::detail::MarkdownNodeData, literal) == 24);
+    static_assert(offsetof(sgcl::txt::detail::MarkdownNodeData, extra) == 32);
+    static_assert(offsetof(sgcl::txt::detail::MarkdownNodeData, children) == 40);
+    static_assert(offsetof(sgcl::txt::detail::MarkdownNodeData, parent) == 56);
+}
+#pragma GCC diagnostic pop
+#endif
+// ABI layout end

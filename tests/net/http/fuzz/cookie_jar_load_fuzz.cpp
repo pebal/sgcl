@@ -13,7 +13,7 @@
 //     cookies' own domains.
 // Built with libFuzzer (tests/fuzz/run.sh tests/net/http/fuzz/cookie_jar_load_fuzz.cpp)
 // or replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/net/http/cookie_jar.h"
+#include <sgcl/net/http/cookie_jar.h>
 
 #include <cstdint>
 #include <string>
@@ -37,7 +37,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     net::url home("http://example.com/");
     jar.set_cookies(home, {net::http::cookie("keep", "1")});
     std::string_view input(reinterpret_cast<const char*>(data), size);
-    auto r = jar.load_json(string(input));
+    auto r = jar.load_json(input);   // the input where it lies (load_json reads a view)
     if (!r) {
         check(jar.size() == 1 && jar.header(home) == "keep=1");
         return 0;
@@ -48,7 +48,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     check(bool(back.load_json(text)));
     check(back.to_json(true) == text);
     for (auto& c : jar.all()) {
-        auto d = c.domain.view();
+        auto d = c.domain.as_string_view();
         if (!d.empty() && d.front() == '.') {
             d.remove_prefix(1);
         }

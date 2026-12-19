@@ -3,7 +3,7 @@
 # sgcl::encoding::ini::section
 
 ```cpp
-#include "sgcl/encoding/ini.h"   // or "sgcl/encoding.h"
+#include <sgcl/encoding/ini.h>   // or <sgcl/encoding.h>
 
 namespace sgcl::encoding {
     class ini {
@@ -16,7 +16,7 @@ namespace sgcl::encoding {
 }
 ```
 
-**Requires [rooted](../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::encoding::ini::section` is a section of an [ini](ini/README.md): its name (`""` for the keys before the
 first header) and its [entries](ini-member.md) in order, what [sections](ini/sections.md) gives; it works with
@@ -32,8 +32,8 @@ first header) and its [entries](ini-member.md) in order, what [sections](ini/sec
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -9,8 +9,10 @@
 // oriented() as the same transforms; the metadata copied; the contracts
 // (a rectangle outside, a side of zero, an angle not a multiple of 90); a
 // moved-from image; and the vector road against the plain one over every
-// pixel size, transform and size around the blocks.
-#include "common.h"
+// pixel size (1 to 16 bytes, rgba_f32 the last), transform and size around
+// the blocks.
+#include <tests/codec/common.h>
+#include <src/codec/detail/orient.h>   // the orientation's transforms (the library's, DESIGN 571)
 
 #include <random>
 #include <string>
@@ -20,6 +22,9 @@ using namespace sgcl;
 using codec::pixel_format;
 
 namespace {
+    // every pixel format, gray8 (1 byte) to rgba_f32 (16)
+    constexpr unsigned FormatCount = unsigned(pixel_format::rgba_f32) + 1;
+
     codec::image noise(uint32_t w, uint32_t h, pixel_format f, uint32_t seed = 1) {
         codec::image im(w, h, f);
         std::mt19937 rng(seed);
@@ -43,7 +48,7 @@ namespace {
 }
 
 TEST(CodecImageTransforms_Tests, CroppedIsTheRectangle) {
-    for (unsigned f = 0; f < 9; ++f) {
+    for (unsigned f = 0; f < FormatCount; ++f) {
         codec::image im = noise(37, 23, pixel_format(f), f);
         for (auto [x, y, w, h] : {std::array<uint32_t, 4>{0, 0, 37, 23}, {5, 3, 10, 7}, {36, 22, 1, 1}, {0, 22, 37, 1}, {12, 0, 1, 23}}) {
             codec::image c = im.cropped(x, y, w, h);
@@ -73,7 +78,7 @@ TEST(CodecImageTransforms_Tests, CroppedRefusesWhatIsNotInside) {
 }
 
 TEST(CodecImageTransforms_Tests, FlippedMirrors) {
-    for (unsigned f = 0; f < 9; ++f) {
+    for (unsigned f = 0; f < FormatCount; ++f) {
         codec::image im = noise(29, 17, pixel_format(f), f + 9);
         codec::image h = im.flipped();
         codec::image v = im.flipped(codec::flip::vertical);
@@ -90,7 +95,7 @@ TEST(CodecImageTransforms_Tests, FlippedMirrors) {
 }
 
 TEST(CodecImageTransforms_Tests, RotatedTurnsClockwise) {
-    for (unsigned f = 0; f < 9; ++f) {
+    for (unsigned f = 0; f < FormatCount; ++f) {
         codec::image im = noise(19, 11, pixel_format(f), f + 20);
         codec::image r90 = im.rotated(90), r180 = im.rotated(180), r270 = im.rotated(270);
         ASSERT_EQ(r90.width(), 11u);
@@ -118,12 +123,37 @@ TEST(CodecImageTransforms_Tests, RotatedTurnsClockwise) {
     }
 }
 
+// rgb_f32 and rgba_f32 (12 and 16 bytes a pixel) were taken as pixels of
+// 8 bytes: scrambled, and the last third or half of a copy left zero
+TEST(CodecImageTransforms_Tests, FloatPixelsOfTwelveAndSixteenBytes) {
+    for (pixel_format f : {pixel_format::rgb_f32, pixel_format::rgba_f32}) {
+        codec::image im = noise(5, 3, f, 77);
+        codec::image r = im.rotated(90);
+        ASSERT_EQ(r.width(), 3u);
+        ASSERT_EQ(r.height(), 5u);
+        for (uint32_t y = 0; y < 3; ++y) {
+            for (uint32_t x = 0; x < 5; ++x) {
+                ASSERT_EQ(at(r, 2 - y, x), at(im, x, y)) << int(f);
+            }
+        }
+        codec::image t = im.clone();
+        t.set_orientation(1);
+        EXPECT_EQ(pixels_of(t.oriented()), pixels_of(im));
+        codec::image fl = im.flipped();
+        for (uint32_t y = 0; y < 3; ++y) {
+            for (uint32_t x = 0; x < 5; ++x) {
+                ASSERT_EQ(at(fl, x, y), at(im, 4 - x, y)) << int(f);
+            }
+        }
+    }
+}
+
 TEST(CodecImageTransforms_Tests, MetadataComesAlong) {
     codec::image im = noise(6, 4, pixel_format::rgba8);
     const std::string icc = "profile";
     im.set_icc(codec_test::bytes(icc));
     const unsigned char exif[] = {'I', 'I', 42, 0, 8, 0, 0, 0, 1, 0, 0x12, 0x01, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0};
-    im.set_exif(slice<const std::byte>(reinterpret_cast<const std::byte*>(exif), sizeof(exif)));
+    im.set_exif(span<const std::byte>(reinterpret_cast<const std::byte*>(exif), sizeof(exif)));
     for (const codec::image& t : {im.cropped(1, 1, 2, 2), im.flipped(), im.rotated(90)}) {
         EXPECT_EQ(t.orientation(), 6);
         EXPECT_EQ(t.exif().size(), sizeof(exif));
@@ -167,7 +197,7 @@ TEST(CodecImageTransforms_Tests, Boundaries) {
 
 TEST(CodecImageTransforms_Tests, VectorRoadAgainstThePlainOne) {
     std::mt19937 rng(5);
-    for (unsigned bytes : {1u, 2u, 3u, 4u, 6u, 8u}) {
+    for (unsigned bytes : {1u, 2u, 3u, 4u, 6u, 8u, 12u, 16u}) {
         for (auto [w, h] : {std::pair<size_t, size_t>{1, 1}, {7, 9}, {8, 8}, {9, 7}, {16, 16}, {17, 33}, {64, 64}, {65, 130}, {200, 3}, {3, 200}}) {
             std::vector<uint8_t> src(w * h * bytes), a(src.size()), b(src.size());
             for (auto& v : src) {

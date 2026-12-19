@@ -3,10 +3,15 @@
 # sgcl::hash::fnv128a
 
 ```cpp
-#include "sgcl/hash/fnv.h"   // or "sgcl/hash.h"
+#include <sgcl/hash/fnv.h>   // or <sgcl/hash.h>
 
 namespace sgcl::hash {
-    class fnv128a;  // FNV-1a, 128 bits
+    // FNV-1a, 128 bits
+    class fnv128a
+    : public mixin::hasher<fnv128a> {
+    public:
+        using families = sgcl::families<hash::family::hasher>;
+    };
 }
 ```
 
@@ -71,7 +76,7 @@ Something new that only needs a hash whose values do not change takes [xxh3_64](
 | [value](value.md) | the hash of the bytes so far |
 | [digest](digest.md) | the hash as bytes, the most significant first |
 
-#### From mixin::hasher
+#### From hash::mixin::hasher
 
 The rest of the shape every hasher shares ([mixin::hasher](../mixin/hasher/README.md)).
 
@@ -85,9 +90,9 @@ The rest of the shape every hasher shares ([mixin::hasher](../mixin/hasher/READM
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/hash.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/hash.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -120,4 +125,5 @@ true
 
 - [xxh3_64](../xxh3_64/README.md): a fast hash with fixed values, for anything new
 - [mixin::hasher](../mixin/hasher/README.md): the shape every hasher shares
+- [family::hasher](../family/hasher.md): the family it declares
 - [sgcl::hash](../README.md)

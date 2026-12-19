@@ -3,7 +3,7 @@
 # sgcl::crypto::jose::algorithm
 
 ```cpp
-#include "sgcl/crypto/jose.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/jose.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::jose {
     enum class algorithm : uint8_t {
@@ -48,28 +48,28 @@ this value. A signature algorithm given where a key management one is asked, or 
 | `rs256`, `rs384`, `rs512` | RS256, RS384, RS512: RSASSA-PKCS1-v1_5, an RSA key of 2048 bits or more |
 | `ps256`, `ps384`, `ps512` | PS256, PS384, PS512: RSASSA-PSS, MGF1 over the same digest, the salt as long as the digest |
 | `es256`, `es384`, `es512` | ES256, ES384, ES512: ECDSA on P-256, P-384 and P-521, the signature r ‖ s of fixed size |
-| `eddsa` | EdDSA: Ed25519 (RFC 8037) |
+| `eddsa` | EdDSA: Ed25519 or Ed448, by the key (RFC 8037) |
 | `rsa_oaep`, `rsa_oaep_256` | RSA-OAEP (SHA-1), RSA-OAEP-256 (SHA-256): the content key encrypted to an RSA key |
 | `a128kw`, `a192kw`, `a256kw` | A128KW, A192KW, A256KW: the content key wrapped under an oct key of 16, 24 or 32 bytes (AES key wrap, RFC 3394) |
 | `a128gcmkw`, `a192gcmkw`, `a256gcmkw` | A128GCMKW, A192GCMKW, A256GCMKW: the content key sealed by AES-GCM, its iv and tag in the header |
 | `dir` | dir: the key is the content key |
-| `ecdh_es` | ECDH-ES: the content key agreed with an ephemeral key (P-256, P-384, X25519) through the Concat KDF |
+| `ecdh_es` | ECDH-ES: the content key agreed with an ephemeral key (P-256, P-384, P-521, X25519, X448) through the Concat KDF |
 | `ecdh_es_a128kw`, `ecdh_es_a192kw`, `ecdh_es_a256kw` | ECDH-ES+A128KW, +A192KW, +A256KW: a key agreed with an ephemeral key (the Concat KDF of the alg) that wraps the content key |
 
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     auto key = crypto::jose::jwk::generate(crypto::jose::algorithm::ps256);
-    auto token = crypto::jose::jws::sign("payload", key);
+    auto token = crypto::jose::jws::sign(string("payload").as_span(), key);
     auto read = crypto::jose::jws::parse(token);
     println("{}", read->alg() == crypto::jose::algorithm::ps256);
-    println("{}", read->header()["alg"].as_string("?"));
+    println("{}", read->header()["alg"].as_string());
 }
 ```
 

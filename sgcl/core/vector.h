@@ -5,38 +5,54 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "aliases.h"
-#include "detail/bytes.h"
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/bytes.h>
 
-#include "detail/contiguous_iterator.h"
-#include "make_tracked.h"
-#include "mixin/mixin.h"
-#include "slice.h"
-#include "tracked_ptr.h"
+#include <sgcl/core/detail/array_base.h>
+#include <sgcl/core/detail/contiguous_iterator.h>
+#include <sgcl/core/detail/from_range.h>
+#include <sgcl/core/detail/held_access.h>
+#include <sgcl/core/detail/nested_destroy.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/page.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/detail/type_info.h>
+#include <sgcl/core/detail/types.h>
+#include <sgcl/core/mixin/mixin.h>
+#include <sgcl/core/slice.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/core/types.h>
+#include <sgcl/core/unique_ptr.h>
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <functional>
+#include <initializer_list>
 #include <iterator>
 #include <limits>
 #include <memory>
-#include <stdexcept>
+#include <new>
+#include <type_traits>
 #include <vector>
 #include <ranges>
 
-namespace sgcl {
+namespace sgcl::inline v1 {
     namespace detail {
         struct VectorOverwrite;
+        struct VectorRelease;
     }
 
     // std::vector over a managed buffer. The object is three words: a
     // tracked pointer to the first element, and copies of the size and
     // the capacity (below, _size); the buffer's header (detail::ArrayBase,
-    // just before the elements) holds the number of constructed elements
-    // and the capacity. The collector reads that count when it reclaims a
-    // buffer that nobody holds any more, so it always equals the number of
-    // live elements: elements are constructed and destroyed one at a time
-    // and the count follows every step.
+    // just before the elements) holds the capacity, by which the collector
+    // traces the buffer. Which elements are constructed is the vector's
+    // count: elements are constructed and destroyed in address order, and
+    // the count equals the number of live elements whenever an operation
+    // returns or throws (a batch of constructions, in a constructor,
+    // assign, resize or an insertion, raises it once, after the last).
     //
     // An explicit removal (erase, pop_back, clear, resize, assign) destroys
     // the elements at once, like in std::vector. The vector destroys its
@@ -50,15 +66,10 @@ namespace sgcl {
     // may: on a stack or inside a managed object.
     template<class T>
     class vector
-    : public mixin::bidirectional<vector<T>>
-    , public mixin::comparable<vector<T>>
-    , public mixin::contiguous<vector<T>>
-    , public mixin::enumerable<vector<T>>
-    , public mixin::equatable<vector<T>>
-    , public mixin::ordered<vector<T>>
-    , public mixin::random_access<vector<T>>
-    , public mixin::sequence<vector<T>> {
+    : public mixin::comparable<vector<T>, T>
+    , public mixin::container_ops<vector<T>, T> {
     public:
+        using families = detail::BufferFamilies<T>;   // contiguous, sequence, ordered, elements<T>; bytes for byte elements (DESIGN 744)
         using value_type = T;
         using reference = T&;
         using const_reference = const T&;
@@ -91,13 +102,11 @@ namespace sgcl {
         }
 
         // From a range of what the elements are made of (the pieces of a
-        // string, a view, another container), as C++23's from_range: a
-        // container is copied by its own constructor, not this one
-        template<std::ranges::input_range R>
-        requires (!std::is_same_v<std::remove_cvref_t<R>, vector>) && std::is_constructible_v<T, std::ranges::range_reference_t<R>>
-        SGCL_INLINE_HOT explicit vector(R&& r)
-        : vector(std::ranges::begin(r), std::ranges::end(r)) {
-        }
+        // string, a view, another container), as C++23's from_range, its
+        // one form (DESIGN 1021): the elements convert implicitly, so
+        // vector<vector<int>>(from_range, v) of a vector<int> is refused.
+        // The end may be a sentinel; a sized or forward range is one buffer
+        template<detail::CompatibleRange<T> R> SGCL_INLINE_HOT vector(from_range_t, R&& r) { _construct_range(std::ranges::begin(r), std::ranges::end(r)); }
 
         SGCL_INLINE_HOT vector(const vector& other)
         : vector(other.begin(), other.end()) {
@@ -117,7 +126,7 @@ namespace sgcl {
         // to free, never to destroy (array_base.h), so the elements are
         // intact until this runs, whatever thread the sweep is on.
         SGCL_INLINE_HOT ~vector() {
-            _destroy_range(_data(), _size);
+            _destroy_all([this]() noexcept { _destroy_range(_data(), _size); });
         }
 
         SGCL_INLINE_HOT vector& operator=(const vector& other) {
@@ -129,7 +138,7 @@ namespace sgcl {
 
         vector& operator=(vector&& other) noexcept {
             if (this != &other) {
-                _destroy_range(_data(), _size);
+                _destroy_all([this]() noexcept { _destroy_range(_data(), _size); });
                 _ptr = other._ptr;
                 _size = other._size;
                 _capacity = other._capacity;
@@ -163,43 +172,15 @@ namespace sgcl {
                 data[i] = value;
             }
             if (count > s) {
-                for (auto i = s; i < count; ++i) {
-                    _construct(data + i, value);
-                }
+                _build_fill<true>(data + s, count - s, value);
             } else {
                 _destroy(data + count, s - count);
             }
         }
 
-        template<std::input_iterator InputIt>
-        void assign(InputIt first, InputIt last) {
-            if constexpr(std::forward_iterator<InputIt>) {
-                auto count = (size_type)std::distance(first, last);
-                if (count > capacity()) {
-                    vector fresh(first, last);
-                    swap(fresh);
-                    return;
-                }
-                auto data = _data();
-                auto s = size();
-                auto n = std::min(s, count);
-                for (size_type i = 0; i < n; ++i, ++first) {
-                    data[i] = *first;
-                }
-                if (count > s) {
-                    for (auto i = s; i < count; ++i, ++first) {
-                        _construct(data + i, *first);
-                    }
-                } else {
-                    _destroy(data + count, s - count);
-                }
-            } else {
-                clear();
-                for (; first != last; ++first) {
-                    emplace_back(*first);
-                }
-            }
-        }
+        template<std::input_iterator InputIt> SGCL_INLINE_HOT void assign(InputIt first, InputIt last) { _assign_range(std::move(first), std::move(last)); }
+
+        template<detail::CompatibleRange<T> R> SGCL_INLINE_HOT void assign_range(R&& r) { _assign_range(std::ranges::begin(r), std::ranges::end(r)); }
 
         SGCL_INLINE_HOT void assign(std::initializer_list<T> ilist) {
             assign(ilist.begin(), ilist.end());
@@ -251,29 +232,40 @@ namespace sgcl {
             return _values();
         }
 
-        // The elements as a slice that holds the buffer (slice.h): valid
-        // whatever the vector does next — a reallocation leaves the slice
-        // on the old buffer, alive and unchanged, not on freed memory
+        // The elements as a slice that holds the buffer (slice.h): never on
+        // freed memory, whatever the vector does next. The elements in it
+        // are the vector's: a reallocation leaves the old buffer as it was
+        // only for trivially copyable elements without tracked words and
+        // for tracked pointers (_relocate copies their bytes); any other
+        // element is moved (or copied) out and destroyed there, as the destructor,
+        // erase and clear destroy theirs, so its slice is read only while
+        // the vector neither reallocates nor removes it (a span's rule)
         SGCL_INLINE_HOT slice<T> as_slice() noexcept {
-            return slice<T>(tracked_ptr<const void>(_ptr), _values(), _values() + _size);
+            return sgcl::detail::SliceAccess::held(_ptr, _values(), _values() + _size);
         }
 
         SGCL_INLINE_HOT slice<const T> as_slice() const noexcept {
-            return slice<const T>(tracked_ptr<const void>(_ptr), _values(), _values() + _size);
+            return sgcl::detail::SliceAccess::held(_ptr, static_cast<const T*>(_values()), static_cast<const T*>(_values() + _size));
+        }
+
+        // The bytes of a buffer of bytes as a span (family::bytes' as_span()),
+        // living as long as the elements do
+        SGCL_INLINE_HOT span<const byte> as_span() const noexcept requires std::is_same_v<T, byte> {
+            return span<const byte>(_values(), _size);   // no slice made: no owner copied, no barrier
         }
 
         SGCL_INLINE_HOT slice<T> as_slice(size_type pos, size_type n = size_type(-1)) {
             if (pos > _size) {
                 throw out_of_range("sgcl::vector::as_slice");
             }
-            return slice<T>(tracked_ptr<const void>(_ptr), _values() + pos, _values() + pos + std::min(n, _size - pos));
+            return sgcl::detail::SliceAccess::held(_ptr, _values() + pos, _values() + pos + std::min(n, _size - pos));
         }
 
         SGCL_INLINE_HOT slice<const T> as_slice(size_type pos, size_type n = size_type(-1)) const {
             if (pos > _size) {
                 throw out_of_range("sgcl::vector::as_slice");
             }
-            return slice<const T>(tracked_ptr<const void>(_ptr), _values() + pos, _values() + pos + std::min(n, _size - pos));
+            return sgcl::detail::SliceAccess::held(_ptr, static_cast<const T*>(_values() + pos), static_cast<const T*>(_values() + pos + std::min(n, _size - pos)));
         }
 
         SGCL_INLINE_HOT operator slice<T>() noexcept {
@@ -368,8 +360,11 @@ namespace sgcl {
             }
         }
 
+        // Past the nesting depth (an element's destructor clearing a vector
+        // 16 levels down) the buffer goes with the elements: the capacity
+        // is then 0 (_destroy_all)
         SGCL_INLINE_HOT void clear() noexcept {
-            _destroy(_data(), size());
+            _destroy_all([this]() noexcept { _destroy(_data(), size()); });
         }
 
         SGCL_INLINE_HOT iterator insert(const_iterator pos, const T& value) noexcept(_nothrow_insert<const T&>()) {
@@ -414,62 +409,11 @@ namespace sgcl {
             return begin() + index;
         }
 
-        template<std::input_iterator InputIt>
-        iterator insert(const_iterator pos, InputIt first, InputIt last) {
-            auto index = (size_type)(pos - cbegin());
-            if constexpr(std::forward_iterator<InputIt>) {
-                auto count = (size_type)std::distance(first, last);
-                if (!count) {
-                    return begin() + index;
-                }
-                auto s = size();
-                _check_growth(s, count);
-                if (s + count > capacity()) {
-                    tracked_ptr<T> lock = _ptr;   // the old buffer held from this frame
-                            auto data = _allocate_at_least(s + count);
-                    size_type constructed = 0;
-                    try {
-                        for (auto it = first; constructed < count; ++constructed, ++it) {
-                            _make_at(data + index + constructed, *it);
-                        }
-                    } catch (...) {
-                        _destroy_range(data + index, constructed);
-                        _restore(lock);
-                        throw;
-                    }
-                    _relocate(lock, data, index, count, s);
-                    return begin() + index;
-                }
-                auto data = _data();
-                auto tail = s - index;
-                // an append of plain bytes from contiguous memory: one copy
-                // and the count raised once. Raised per element below, the
-                // count is a store the compiler must redo after every
-                // element of a byte type (a byte may alias it): 4 KB
-                // appended to an io::buffer was a byte loop of 7
-                // instructions per byte
-                if constexpr(std::contiguous_iterator<InputIt> && std::is_same_v<std::iter_value_t<InputIt>, std::remove_cv_t<T>> && std::is_trivially_copyable_v<T> && !detail::TypeInfo<T>::MayContainTracked) {
-                    if (!tail) {
-                        detail::copy_bytes(static_cast<void*>(data + s), std::to_address(first), count * sizeof(T));
-                        _size = s + count;
-                        return begin() + index;
-                    }
-                }
-                // the elements past the old end are constructed before the
-                // ones over the tail are assigned (_insert_in_place): a
-                // cursor for each
-                auto mid = tail < count ? std::next(first, (difference_type)tail) : first;
-                _insert_in_place(data, s, index, count, [&](T* p) { _make_at(p, *mid); ++mid; }, [&](T& e) { e = *first; ++first; });
-                return begin() + index;
-            } else {
-                // single pass: collect first, then insert by moving
-                vector collected;
-                for (; first != last; ++first) {
-                    collected.emplace_back(*first);
-                }
-                return insert(pos, std::make_move_iterator(collected.begin()), std::make_move_iterator(collected.end()));
-            }
-        }
+        template<std::input_iterator InputIt> SGCL_INLINE_HOT iterator insert(const_iterator pos, InputIt first, InputIt last) { return _insert_range(pos, std::move(first), std::move(last)); }
+
+        template<detail::CompatibleRange<T> R> SGCL_INLINE_HOT iterator insert_range(const_iterator pos, R&& r) { return _insert_range(pos, std::ranges::begin(r), std::ranges::end(r)); }
+
+        template<detail::CompatibleRange<T> R> SGCL_INLINE_HOT void append_range(R&& r) { _insert_range(cend(), std::ranges::begin(r), std::ranges::end(r)); }
 
         SGCL_INLINE_HOT iterator insert(const_iterator pos, std::initializer_list<T> ilist) {
             return insert(pos, ilist.begin(), ilist.end());
@@ -576,17 +520,10 @@ namespace sgcl {
                 }
                 auto data = _data();
                 if constexpr(_zero_is_value()) {
-                    // memset and not fill_bytes: growing by a few elements
-                    // into a buffer in cache, fill_bytes measured 4.7 -> 6.1
-                    // ns at 128 bytes (2026-10-03)
-                    std::memset(static_cast<void*>(data + s), 0, (count - s) * sizeof(T));
+                    detail::fill_bytes(static_cast<void*>(data + s), 0, (count - s) * sizeof(T));
                     _size = count;
                 } else {
-                    _guarded_above(data, s, [&] {
-                        for (auto i = s; i < count; ++i) {
-                            _construct(data + i);
-                        }
-                    });
+                    _build<false>(data + s, count - s, [](T* p) { _make_at(p); }, [] {});
                 }
             }
         }
@@ -632,6 +569,26 @@ namespace sgcl {
 
     private:
         friend struct detail::VectorOverwrite;
+        friend struct detail::VectorRelease;
+        friend struct detail::HeldAccess;
+
+        // The count's and the first element's words, for a walk that finds
+        // an element's place again with no call (detail::HeldAccess,
+        // detail::contiguous_place; DESIGN 1511). SgclContiguous names the
+        // class whose offsets these are: a class derived from this one
+        // (another layout) is not taken for it
+        using SgclContiguous = vector;
+
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Winvalid-offsetof"
+        static constexpr signed char _sgcl_count_at() noexcept {
+            return static_cast<signed char>(offsetof(vector, _size));
+        }
+
+        static constexpr signed char _sgcl_data_at() noexcept {
+            return static_cast<signed char>(offsetof(vector, _ptr));
+        }
+#pragma GCC diagnostic pop
 
         using Header = detail::ArrayBase;
 
@@ -773,11 +730,84 @@ namespace sgcl {
             _relocate(lock, data, s, 0, s);
         }
 
-        // One more element, at p, the count raised after it is constructed
-        template<class... A>
-        SGCL_INLINE_HOT void _construct(T* p, A&&... a) {
-            _make_at(p, std::forward<A>(a)...);
-            ++_size;
+        // Whether a range of It may be built as one copy of bytes:
+        // contiguous elements of T itself, plain ones (insert: the append)
+        template<class It>
+        SGCL_INLINE_HOT static constexpr bool _bytes_from() noexcept {
+            return std::contiguous_iterator<It> && std::is_same_v<std::iter_value_t<It>, std::remove_cv_t<T>> && std::is_trivially_copyable_v<T> && !detail::TypeInfo<T>::MayContainTracked;
+        }
+
+        // Whether copies of a value are one fill of bytes
+        SGCL_INLINE_HOT static constexpr bool _fill_as_bytes() noexcept {
+            return sizeof(T) == 1 && std::is_trivially_copyable_v<T> && !detail::TypeInfo<T>::MayContainTracked;
+        }
+
+        // `count` elements built at `data`, the end of the constructed
+        // ones, by make(p), with step() after each: the count raised once,
+        // after the last. Counted in a local, not in _size: an element of a
+        // byte type may alias the count, and a count raised per element is
+        // a store the compiler must redo after every element (4 KB of
+        // std::byte built in 2 us, a byte loop that never vectorized; the
+        // allocation took 190 ns). What a throw from make or step leaves
+        // built is destroyed again and the count stays (a constructor,
+        // resize, an insertion), or with Keep it stays in the vector,
+        // counted (assign: the elements appended before the throw)
+        template<bool Keep, class Make, class Step>
+        void _build(T* data, size_type count, Make make, Step step) {
+            size_type i = 0;
+            try {
+                for (; i < count; step()) {
+                    make(data + i);
+                    ++i;
+                }
+            } catch (...) {
+                if constexpr(Keep) {
+                    _size += i;
+                } else {
+                    _destroy_built(data, i);
+                }
+                throw;
+            }
+            _size += count;
+        }
+
+        // `count` elements made from the range at `first`, built at `data`
+        // (_build). The iterator is a local: the parameter may be the
+        // caller's memory, which an element of a byte type may alias. With
+        // the count and the iterator in registers the loop of a plain type
+        // is vectorized, bytes as well as ints. One copy of bytes in its
+        // place lost where the destination is warm, as within the capacity
+        // (ints copied over the same buffer: 4 to 16 KB 1.03x, 64 KB
+        // 1.13x), so only a fresh buffer takes it (_construct_range)
+        template<bool Keep, class It>
+        void _build_from(T* data, size_type count, It first) {
+            auto it = first;
+            _build<Keep>(data, count, [&](T* p) { _make_at(p, *it); }, [&] { ++it; });
+        }
+
+        // `count` copies of `value` (not one of the elements) built at
+        // `data` (_build): a type of one plain byte as one fill
+        template<bool Keep>
+        void _build_fill(T* data, size_type count, const T& value) {
+            if constexpr(_fill_as_bytes()) {
+                unsigned char byte;
+                std::memcpy(&byte, std::addressof(value), 1);
+                detail::fill_bytes(static_cast<void*>(data), byte, count);
+                _size += count;
+            } else {
+                _build<Keep>(data, count, [&](T* p) { _make_at(p, value); }, [] {});
+            }
+        }
+
+        // The elements a _build made before a throw, the count not raised
+        // for them: destroyed as _destroy destroys (the words of tracked
+        // pointers null again, the slots raw as the buffer had them)
+        static void _destroy_built(T* first, size_type n) noexcept {
+            if constexpr(!std::is_trivially_destructible_v<T>) {
+                for (auto i = n; i > 0; --i) {
+                    detail::Maker<T>::destroy(first + i - 1);
+                }
+            }
         }
 
         // An element at p from the arguments; with none, value-initialized
@@ -805,13 +835,61 @@ namespace sgcl {
 
         // Destroys the last `n` elements starting at `first` (which must be
         // the tail of the constructed elements), keeping the count exact.
+        // Tracked pointers: the count lowered once, before their nulls; a
+        // tracked_ptr's destructor runs nothing that reads it, and the
+        // compiler's fence before each null (detail/types.h: drop_fence,
+        // DESIGN 567) would otherwise keep the count in memory at every
+        // element (the buffer is traced to its capacity, not to the count).
         void _destroy(T* first, size_type n) noexcept {
-            for (auto i = n; i > 0; --i) {
-                --_size;
-                if constexpr(!std::is_trivially_destructible_v<T>) {
+            if constexpr(detail::TypeInfo<T>::IsTracked) {
+                _size -= n;
+                for (auto i = n; i > 0; --i) {
                     detail::Maker<T>::destroy(first + i - 1);
                 }
+            } else {
+                for (auto i = n; i > 0; --i) {
+                    --_size;
+                    if constexpr(!std::is_trivially_destructible_v<T>) {
+                        detail::Maker<T>::destroy(first + i - 1);
+                    }
+                }
             }
+        }
+
+        // Every element destroyed by now() (the destructor, clear, a move
+        // assignment). An element that holds a container destroys it inside
+        // this call: past the nesting depth the buffer goes to the thread's
+        // work list in a vector of its own, this one left empty, without a
+        // buffer (detail/nested_destroy.h); on a sweeping thread too, the
+        // words moved without the barrier (_detach_in_sweep)
+        template<class Now>
+        SGCL_INLINE_HOT void _destroy_all(Now now) noexcept {
+            if constexpr(detail::DestroysNested<T>) {
+                if (_size) {
+                    detail::destroy_nested<vector, &vector::_destroy_detached>(now,
+                        [this](vector& to) noexcept { swap(to); },
+                        [this](vector& to) noexcept { _detach_in_sweep(to); });
+                }
+            } else {
+                now();
+            }
+        }
+
+        // The buffer moved into the empty `to` in a sweep, where it dies
+        // with this vector's managed object: no barrier, which would make
+        // the dying buffer Reachable (no marking runs during a sweep)
+        void _detach_in_sweep(vector& to) noexcept {
+            to._ptr.store(_ptr, barrier::off);
+            _ptr = nullptr;
+            to._size = _size;
+            to._capacity = _capacity;
+            _size = 0;
+            _capacity = 0;
+        }
+
+        // The elements of a vector handed to the work list
+        static void _destroy_detached(vector& v) noexcept {
+            v._destroy(v._data(), v._size);
         }
 
         // The elements of a buffer the vector abandons (an old buffer after
@@ -904,25 +982,33 @@ namespace sgcl {
         // assigned where old elements were and constructed where the
         // storage is raw (`construct` and `assign` take the new elements
         // in order, the constructed ones first when the tail is shorter
-        // than the count). Nothing is ever alive and unaccounted: every
-        // construction into raw storage raises the count as it lands, in
-        // address order, so a constructor that throws finds the vector
-        // consistent; what was built above the old end is destroyed again
-        // and the count is `s` (a copy that throws leaves its source
-        // intact: the vector is as it was). An assignment that throws
+        // than the count). Nothing is left alive and unaccounted: the
+        // constructions into raw storage go in address order, in batches
+        // (_build) that raise the count once they are done and destroy what
+        // they built when one throws; what was built above the old end is
+        // destroyed again and the count is `s` (a copy that throws leaves
+        // its source intact: the vector is as it was). An assignment that throws
         // leaves the size at s + count and the values as far as they got,
         // as std::vector does (vector.md, insert).
         template<class Construct, class Assign>
         void _insert_in_place(T* data, size_type s, size_type index, size_type count, Construct construct, Assign assign) {
             auto tail = s - index;
+            if constexpr(std::is_trivially_copyable_v<T> && !detail::TypeInfo<T>::MayContainTracked) {
+                // plain elements, as erase moves them: the tail moved up in
+                // one move, the new elements written into the gap in order
+                // (an element per slot, construction and assignment alike)
+                (void)construct;
+                detail::move_bytes((void*)(data + index + count), data + index, tail * sizeof(T));
+                _size += count;
+                for (auto i = index; i < index + count; ++i) {
+                    assign(data[i]);
+                }
+                return;
+            }
             if (tail >= count) {
                 // the top `count` of the tail into raw storage, the rest of
                 // it assigned upwards, the new elements assigned into the gap
-                _guarded_above(data, s, [&] {
-                    for (auto i = s - count; i < s; ++i) {
-                        _construct(data + i + count, std::move(data[i]));
-                    }
-                });
+                _build<false>(data + s, count, [count](T* p) { _make_at(p, std::move(*(p - count))); }, [] {});
                 for (auto i = s - count; i > index; --i) {
                     data[i - 1 + count] = std::move(data[i - 1]);
                 }
@@ -934,13 +1020,8 @@ namespace sgcl {
                 // whole tail above them, the other new elements assigned
                 // over the moved-from tail
                 _guarded_above(data, s, [&] {
-                    for (auto i = s; i < index + count; ++i) {
-                        construct(data + i);
-                        ++_size;
-                    }
-                    for (auto i = index; i < s; ++i) {
-                        _construct(data + i + count, std::move(data[i]));
-                    }
+                    _build<false>(data + s, index + count - s, construct, [] {});
+                    _build<false>(data + index + count, tail, [count](T* p) { _make_at(p, std::move(*(p - count))); }, [] {});
                 });
                 for (auto i = index; i < s; ++i) {
                     assign(data[i]);
@@ -949,7 +1030,7 @@ namespace sgcl {
         }
 
         // Constructions above the old end `s` (an insertion within the
-        // capacity, a resize): what a throw leaves built there is destroyed
+        // capacity): what a throw leaves built there is destroyed
         // again, the count back at `s`
         template<class F>
         void _guarded_above(T* data, size_type s, F fill) {
@@ -977,11 +1058,9 @@ namespace sgcl {
                 detail::fill_bytes(static_cast<void*>(data), 0, count * sizeof(T));
                 _size = count;
             } else {
-                _guarded([&] {
-                    for (size_type i = 0; i < count; ++i) {
-                        _construct(data + i);
-                    }
-                });
+                // one that throws takes those built before it along (the
+                // destructor will not run)
+                _build<false>(data, count, [](T* p) { _make_at(p); }, [] {});
             }
         }
 
@@ -991,63 +1070,194 @@ namespace sgcl {
             }
             _check_size(count);
             auto data = _allocate(count);
-            _guarded([&] {
-                for (size_type i = 0; i < count; ++i) {
-                    _construct(data + i, value);
-                }
-            });
+            _build_fill<false>(data, count, value);
         }
 
-        // A constructor's loop: an element that throws takes the ones
-        // constructed before it with it (the destructor will not run).
-        template<class F>
-        void _guarded(F fill) {
-            try {
-                fill();
-            } catch (...) {
-                _destroy_range(_data(), _size);
-                _size = 0;
-                throw;
+        // The elements of a range in place of these: assigned over the
+        // old ones, the rest built or destroyed; past the capacity, a
+        // fresh buffer. The end may be a sentinel; the range does not
+        // point into this buffer (as _insert_range)
+        template<class It, class S>
+        void _assign_range(It first, S last) {
+            if constexpr(std::forward_iterator<It>) {
+                auto count = (size_type)std::ranges::distance(first, last);
+                if (count > capacity()) {
+                    vector fresh;
+                    fresh._construct_range(first, last);
+                    swap(fresh);
+                    return;
+                }
+                auto data = _data();
+                auto s = size();
+                auto n = std::min(s, count);
+                // through a local: the parameter may be the caller's
+                // memory, and a byte that may alias it is a reload and a
+                // store of the iterator per element (4 KB of std::byte
+                // assigned at 1 ns a byte; through the local, 0.013 ns,
+                // as an int)
+                auto it = first;
+                for (size_type i = 0; i < n; ++i, ++it) {
+                    data[i] = *it;
+                }
+                first = it;
+                if (count > s) {
+                    _build_from<true>(data + s, count - s, first);
+                } else {
+                    _destroy(data + count, s - count);
+                }
+            } else {
+                clear();
+                for (; first != last; ++first) {
+                    emplace_back(*first);
+                }
             }
         }
 
-        template<std::input_iterator InputIt>
-        void _construct_range(InputIt first, InputIt last) {
-            if constexpr(std::forward_iterator<InputIt>) {
-                auto count = (size_type)std::distance(first, last);
+        // The elements of a range inserted before pos (insert,
+        // insert_range, append_range); the end may be a sentinel. The
+        // range does not point into this buffer (its iterators, a slice's
+        // or a span's of it, which after a clear() view the room past
+        // size()): the copy into place is not safe for overlap
+        template<class It, class S>
+        iterator _insert_range(const_iterator pos, It first, S last) {
+            auto index = (size_type)(pos - cbegin());
+            if constexpr(std::forward_iterator<It>) {
+                auto count = (size_type)std::ranges::distance(first, last);
+                if (!count) {
+                    return begin() + index;
+                }
+                auto s = size();
+                _check_growth(s, count);
+                if (s + count > capacity()) {
+                    tracked_ptr<T> lock = _ptr;   // the old buffer held from this frame
+                            auto data = _allocate_at_least(s + count);
+                    size_type constructed = 0;
+                    try {
+                        for (auto it = first; constructed < count; ++constructed, ++it) {
+                            _make_at(data + index + constructed, *it);
+                        }
+                    } catch (...) {
+                        _destroy_range(data + index, constructed);
+                        _restore(lock);
+                        throw;
+                    }
+                    _relocate(lock, data, index, count, s);
+                    return begin() + index;
+                }
+                auto data = _data();
+                auto tail = s - index;
+                // an append of plain bytes from contiguous memory: one copy
+                // and the count raised once. Raised per element below, the
+                // count is a store the compiler must redo after every
+                // element of a byte type (a byte may alias it): 4 KB
+                // appended to an io::buffer was a byte loop of 7
+                // instructions per byte
+                if constexpr(_bytes_from<It>()) {
+                    if (!tail) {
+                        detail::copy_bytes(static_cast<void*>(data + s), std::to_address(first), count * sizeof(T));
+                        _size = s + count;
+                        return begin() + index;
+                    }
+                }
+                // the elements past the old end are constructed before the
+                // ones over the tail are assigned (_insert_in_place): a
+                // cursor for each
+                auto mid = tail < count ? std::ranges::next(first, (difference_type)tail) : first;
+                _insert_in_place(data, s, index, count, [&](T* p) { _make_at(p, *mid); ++mid; }, [&](T& e) { e = *first; ++first; });
+                return begin() + index;
+            } else {
+                // single pass: collect first, then insert by moving
+                vector collected;
+                for (; first != last; ++first) {
+                    collected.emplace_back(*first);
+                }
+                return insert(pos, std::make_move_iterator(collected.begin()), std::make_move_iterator(collected.end()));
+            }
+        }
+
+        // The elements of a range, into a vector being constructed; the end
+        // may be a sentinel (a range constructor)
+        template<class It, class S>
+        void _construct_range(It first, S last) {
+            if constexpr(std::forward_iterator<It>) {
+                auto count = (size_type)std::ranges::distance(first, last);
                 if (!count) {
                     return;
                 }
                 _check_size(count);
                 auto data = _allocate(count);
-                _guarded([&] {
-                    for (size_type i = 0; i < count; ++i, ++first) {
-                        _construct(data + i, *first);
+                if constexpr(_bytes_from<It>()) {
+                    // a fresh buffer is often cold, and there libc's copy
+                    // beat the element loop from its lengths on (4 to 64 KB
+                    // of ints into 4096 buffers in turn: 0.43 to 0.75x of
+                    // the loop's time); below them the loop, which the
+                    // compiler vectorizes and inlines in place of the call
+                    if (count * sizeof(T) >= detail::CopyLibcFrom) {
+                        detail::copy_bytes(static_cast<void*>(data), std::to_address(first), count * sizeof(T));
+                        _size = count;
+                        return;
                     }
-                });
+                }
+                _build_from<false>(data, count, first);
             } else {
                 // appended as they come: one that throws takes those
                 // appended before it along (the destructor will not run)
-                _guarded([&] {
+                try {
                     for (; first != last; ++first) {
                         emplace_back(*first);
                     }
-                });
+                } catch (...) {
+                    _destroy_range(_data(), _size);
+                    _size = 0;
+                    throw;
+                }
             }
         }
     };
 
-    template<std::input_iterator InputIt>
-    vector(InputIt, InputIt) -> vector<std::iter_value_t<InputIt>>;
+    template<std::input_iterator InputIt> vector(InputIt, InputIt) -> vector<std::iter_value_t<InputIt>>;
+
+    template<std::ranges::input_range R> vector(from_range_t, R&&) -> vector<std::ranges::range_value_t<R>>;
 
     namespace detail {
         // The library's access to vector::_resize_for_overwrite: the new
         // elements left as the buffer holds them, every one written by the
-        // caller before the vector leaves its hands
+        // caller before the vector leaves its hands. Only for the types a
+        // zero fill would value-initialize (trivial, without tracked
+        // pointers)
         struct VectorOverwrite {
             template<class T>
+            requires (vector<T>::_zero_is_value())
             SGCL_INLINE_HOT static void resize(vector<T>& v, typename vector<T>::size_type count) {
                 v._resize_for_overwrite(count);
+            }
+
+            // The same within the room already held, size() <= count <=
+            // capacity(): a store of the count, no call
+            template<class T>
+            requires (vector<T>::_zero_is_value())
+            SGCL_INLINE_HOT static void grow_within_capacity(vector<T>& v, typename vector<T>::size_type count) noexcept {
+                v._size = count;
+            }
+        };
+
+        // A vector's elements handed over with their buffer, as the slice
+        // of them, the vector left empty without destroying them: they die
+        // with the buffer, which the collector frees running nothing. Only
+        // for elements shared with no single owner (RULES 3.7's exception)
+        // whose words are managed pointers and plain values alone, so that
+        // an element never destroyed leaves nothing behind: an opened zip's
+        // or 7z's entries, a slice of which the program keeps past the
+        // archive (DESIGN 1023; kept in the vector, the sweep of the
+        // archive's state destroyed them under that slice)
+        struct VectorRelease {
+            template<class T>
+            SGCL_INLINE_HOT static slice<const T> release(vector<T>& v) noexcept {
+                slice<const T> all = v.as_slice();
+                v._ptr = nullptr;
+                v._size = 0;
+                v._capacity = 0;
+                return all;
             }
         };
     }
@@ -1094,3 +1304,12 @@ namespace std {
     using sgcl::erase;
     using sgcl::erase_if;
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::vector<int>) == 24);
+    static_assert(alignof(sgcl::vector<int>) == 8);
+}
+#endif
+// ABI layout end

@@ -3,7 +3,7 @@
 # sgcl::net::ldap::attribute
 
 ```cpp
-#include "sgcl/net/ldap/types.h"   // or "sgcl/net/ldap.h"
+#include <sgcl/net/ldap/types.h>   // or <sgcl/net/ldap.h>
 
 namespace sgcl::net::ldap {
     struct attribute {
@@ -15,7 +15,7 @@ namespace sgcl::net::ldap {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::ldap::attribute` is an attribute of an [entry](entry/README.md): its description and its values. A value is bytes in a string, a binary one (a certificate, a photo) as it is.
 
@@ -29,8 +29,8 @@ namespace sgcl::net::ldap {
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/ldap.h"
+#include <sgcl/io.h>
+#include <sgcl/net/ldap.h>
 
 using namespace sgcl;
 

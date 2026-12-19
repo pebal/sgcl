@@ -3,20 +3,30 @@
 # sgcl::encoding::xml::parse, async_parse
 
 ```cpp
-static expected<xml, error> parse(const string& text);                                        // (1)
-static expected<xml, error> parse(const string& text, const options& o);                      // (2)
-static expected<xml, error> parse(const io::reader& in);                                      // (3)
-static expected<xml, error> parse(const io::reader& in, const options& o);                    // (4)
-static async::task<expected<xml, error>> async_parse(const io::reader& in) noexcept;          // (5)
-static async::task<expected<xml, error>> async_parse(io::reader in, options o) noexcept;      // (6)
-template<class T> static expected<T, error> parse(const string& text);                        // (7)
-template<class T> static expected<T, error> parse(const string& text, const options& o);      // (8)
-template<class T> static expected<T, error> parse(const io::reader& in);                      // (9)
-template<class T> static expected<T, error> parse(const io::reader& in, const options& o);    // (10)
+static expected<xml, error> parse(string_view text);                                            // (1)
+static expected<xml, error> parse(string_view text, const options& o);                          // (2)
+static expected<xml, error> parse(const io::reader& in);                                        // (3)
+static expected<xml, error> parse(const io::reader& in, const options& o);                      // (4)
+static async::task<expected<xml, error>> async_parse(const io::reader& in) noexcept;            // (5)
+static async::task<expected<xml, error>> async_parse(io::reader in, options o) noexcept;        // (6)
+template<class T> static expected<T, error> parse(string_view text);                            // (7)
+template<class T> static expected<T, error> parse(string_view text, const options& o);          // (8)
+template<class T> static expected<T, error> parse(const io::reader& in);                        // (9)
+template<class T> static expected<T, error> parse(const io::reader& in, const options& o);      // (10)
 template<class T>
-static async::task<expected<T, error>> async_parse(const io::reader& in) noexcept;            // (11)
+static async::task<expected<T, error>> async_parse(const io::reader& in) noexcept;              // (11)
 template<class T>
-static async::task<expected<T, error>> async_parse(io::reader in, options o) noexcept;        // (12)
+static async::task<expected<T, error>> async_parse(io::reader in, options o) noexcept;          // (12)
+template<class T> static expected<T, error> parse(string_view text, const mapper<T>& m);        // (13)
+template<class T>
+static expected<T, error> parse(string_view text, const mapper<T>& m, const options& o);        // (14)
+template<class V, class T>
+static expected<V, error> parse(string_view text, const mapper<T>& m);                          // (15)
+template<class V, class T>
+static expected<V, error> parse(string_view text, const mapper<T>& m, const options& o);        // (16)
+template<class T> static expected<T, error> parse(const io::reader& in, const mapper<T>& m);    // (17)
+template<class T>
+static async::task<expected<T, error>> async_parse(io::reader in, mapper<T> m) noexcept;        // (18)
 ```
 
 Reads a document whole.
@@ -25,7 +35,16 @@ Reads a document whole.
   comments, instructions, white space — is read and checked, and left out.
 - (7–12) The root element as a value of a program's type `T`, described by `describe(field_list&)` and mapped as
   [A program's types](README.md#a-programs-types) says. The document is read into a tree and the tree mapped; `T`
-  needs a default constructor.
+  needs a default constructor. A field's constraints (`min`, `max`, the lengths, `pattern`, `one_of`) are not
+  checked: a program checks the value it read with [validate](../validate.md).
+- (13–18) The root element read through a [mapper](../../core/mapper/README.md) of `T`: its writable entries (the
+  attributes, the text and the child elements of their names, as their options say) through their setters, a
+  refusal `invalid_value` at the entry's path; every `T` under the root read through `m` too. An element with child
+  elements is read into the entries whatever kind `T` is — a record, and a pair, a tuple, a fixed array or a container
+  alike, what [stringify](stringify.md) writes for a view with a readable entry, by a described record's rules — and
+  any other element as `T`'s kind reads it; a scalar's named entries are its representations, read from an element of
+  exactly one of them, or from its own text in an element of text alone ([as](as.md)). (15–16) read a `V` holding `T`s (taking part when `V` is not `T`); (17) a stream,
+  (18) a stream in a task.
 
 1. and 7. The document in `text`, with the default [options](../xml-options.md).
 2. and 8. The same with the options `o`.
@@ -48,6 +67,7 @@ not.
 | `text` | the document, in UTF-8, UTF-16 or an encoding its declaration names |
 | `in` | the stream that brings the document |
 | `o` | what is accepted and kept: the limits, the comments, the white space |
+| `m` | the mapper the `T`s are read through |
 
 ## Return value
 
@@ -66,15 +86,21 @@ Linear in the length of the document; (7–12) and in the size of the tree mappe
 - (1–4, 7–10) `length_error` when a string the reading makes would pass `string::max_size()`: a document in an
   encoding other than UTF-8 is turned into UTF-8 whole, a token is one string. (3–4, 9–10) What the read of the
   stream throws. (7–10) What the default constructor of `T` and its `describe` throw.
-- (5–6, 11–12) None: what (3–4) and (9–10) throw, the task's `co_await` or `wait()` throws again.
+- (13–17) What (1–4) throw, the default constructor of `T` and its `describe`, and the setters of `m`: the value
+  read so far is dropped.
+- (7–17) `logic_error`, "xml::parse, xml::as: … gone", when the program's code (a setter, a value form, a type's
+  `from_text`, a `describe` run on each object, a container of the program's own) empties the optional that holds a
+  value being read, as [as](as.md) says: nothing is written into what it destroyed, but for the limits of core's
+  [A program's types](README.md#a-programs-types) names, and the value read so far is dropped.
+- (5–6, 11–12, 18) None: what (3–4), (9–10) and (17) throw, the task's `co_await` or `wait()` throws again.
 
 ## Example
 
 A document that is not well formed:
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -100,8 +126,8 @@ true
 A program's own type, described once for every format:
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -111,7 +137,7 @@ struct book {
     vector<string> tags;
     optional<double> price;
 
-    void describe(encoding::field_list& f) {
+    void describe(field_list& f) {
         f.add("id", id).attribute().required();
         f.add("title", title);
         f.add("tag", tags);
@@ -139,9 +165,9 @@ Output:
 A stream, on a thread and in a task:
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -175,4 +201,5 @@ a1
 - [reader](../xml-reader/README.md): a document a token at a time
 - [to_string](to_string.md), [stringify](stringify.md): the way back
 - [options](../xml-options.md), [error](../error/README.md)
+- [mapper](../../core/mapper/README.md): a type read through setters
 - [sgcl::encoding::xml](README.md)

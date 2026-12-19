@@ -3,7 +3,7 @@
 # sgcl::net::dns_sd
 
 ```cpp
-#include "sgcl/net/mdns.h"   // namespace sgcl::net::dns_sd, or "sgcl/net.h"
+#include <sgcl/net/mdns.h>   // namespace sgcl::net::dns_sd, or <sgcl/net.h>
 ```
 
 DNS-based service discovery, RFC 6763, over multicast DNS ([mdns](../mdns/README.md), RFC 6762): the services of the

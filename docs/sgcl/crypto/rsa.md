@@ -3,7 +3,7 @@
 # sgcl::crypto::rsa
 
 ```cpp
-#include "sgcl/crypto/rsa.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/rsa.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::rsa {
     using public_key = /* unspecified */;
@@ -33,7 +33,9 @@ fuzzed. **The implementation has not been through an independent cryptographic a
 
 - **A message, or a digest and the hash that made it**: `sign(hash_id::sha256, message)` hashes the message
   itself, and is `sign_digest(hash_id::sha256, sha256::of(message))`; `sign_pss`, `verify` and `verify_pss` are the
-  same to `sign_digest_pss`, `verify_digest` and `verify_digest_pss`. The [hash_id](hash_id.md) is part of the
+  same to `sign_digest_pss`, `verify_digest` and `verify_digest_pss`. `sign(message)` and `verify(message,
+  signature)`, the forms of every signing and verifying key of the module ([family::signer](family/signer.md), [family::verifier](family/verifier.md)), are
+  those with `hash_id::sha256`: RS256, the default of the protocols that sign with RSA. The [hash_id](hash_id.md) is part of the
   signature (PKCS #1 v1.5 writes its identifier into the signed block; PSS hashes the digest again with it and masks
   with MGF1 over it), so it is given with every call. A digest of another
   length than the hash's is `invalid_argument` when signing (the program's own data) and `false` when verifying,
@@ -83,8 +85,8 @@ fuzzed. **The implementation has not been through an independent cryptographic a
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -111,13 +113,16 @@ int main() {
 
     // OAEP: a key for a symmetric cipher sent to the key's owner
     auto session = crypto::random::secret(32);
-    auto sealed = pub->encrypt_oaep(crypto::hash_id::sha256, session, "session key");
+    auto sealed =
+        pub->encrypt_oaep(crypto::hash_id::sha256, session, string("session key").as_span());
     // a vector<byte>; a key to keep goes to decrypt_oaep_to
-    auto opened = key->decrypt_oaep(crypto::hash_id::sha256, sealed, "session key");
+    auto opened =
+        key->decrypt_oaep(crypto::hash_id::sha256, sealed, string("session key").as_span());
     println(opened && crypto::constant_time::equal(opened, session) ? "the key arrived" : "lost");
 
     // another label, or a ciphertext changed: the one error
-    auto wrong = key->decrypt_oaep(crypto::hash_id::sha256, sealed, "another label");
+    auto wrong =
+        key->decrypt_oaep(crypto::hash_id::sha256, sealed, string("another label").as_span());
     println(wrong ? "opened" : wrong.error().message());
 }
 ```

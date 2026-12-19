@@ -3,7 +3,7 @@
 # sgcl::encoding::quoted_printable::encoder_to
 
 ```cpp
-encoder encoder_to(const io::writer& out) const noexcept;
+encoder encoder_to(const io::writer& out) const;
 ```
 
 A writer that encodes what is written to it into `out`, in this codec's form: Go's `quotedprintable.NewWriter`.
@@ -26,13 +26,14 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::invalid_argument` when `out` is an empty writer (default-constructed, or made of an empty stream or a null
+pointer); nothing is made.
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -42,7 +43,7 @@ int main() {
     auto enc = encoding::quoted_printable::standard.encoder_to(out);
     enc.write("Zażółć ");
     enc.write("gęślą\n");
-    enc.close();
+    if (auto done = enc.close(); !done) println("{}", done.error().message());
     print("{}", out.text());
 }
 ```

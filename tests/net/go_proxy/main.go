@@ -167,9 +167,18 @@ func socks5Conn(c net.Conn, user, pass string) {
 		c.Close()
 		return
 	}
+	// the bound address in its own family: a connection from ::1 (a name
+	// that resolved to both loopbacks, DESIGN 1482) has no IPv4 form, and a
+	// reply of type 1 without its four bytes leaves the client waiting
 	bound := t.LocalAddr().(*net.TCPAddr)
-	reply := []byte{5, 0, 0, 1}
-	reply = append(reply, bound.IP.To4()...)
+	reply := []byte{5, 0, 0}
+	if ip4 := bound.IP.To4(); ip4 != nil {
+		reply = append(reply, 1)
+		reply = append(reply, ip4...)
+	} else {
+		reply = append(reply, 4)
+		reply = append(reply, bound.IP.To16()...)
+	}
 	reply = binary.BigEndian.AppendUint16(reply, uint16(bound.Port))
 	c.Write(reply)
 	if n := r.Buffered(); n > 0 {
@@ -297,7 +306,20 @@ func get(proxyURL, target, ca string) {
 	fmt.Printf("%d %s", res.StatusCode, b)
 }
 
+// exitWithParent ends this helper when the test program that started it is
+// gone (killed by an alarm, crashed), which no destructor of the test sees:
+// its parent is the time cap's wrapper the test execs, which ends with the
+// test (tests/net/helper_process.h)
+func exitWithParent() {
+	p := os.Getppid()
+	for os.Getppid() == p {
+		time.Sleep(200 * time.Millisecond)
+	}
+	os.Exit(0)
+}
+
 func main() {
+	go exitWithParent()
 	arg := func(i int) string {
 		if len(os.Args) > i {
 			return os.Args[i]

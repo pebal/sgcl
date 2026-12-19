@@ -3,14 +3,17 @@
 # sgcl::net::listener
 
 ```cpp
-#include "sgcl/net/connection.h"   // or "sgcl/net.h"
+#include <sgcl/net/connection.h>   // or <sgcl/net.h>
 
 namespace sgcl::net {
-    class listener;
+    class listener {
+    public:
+        using families = sgcl::families<net::family::listener>;
+    };
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::listener` is a listening socket and the [connections](../connection/README.md) it accepts: what
 [tcp::listen](../tcp/listen.md), [unix_domain::listen](../unix_domain/listen.md) and [tls::listen](../tls/listen.md) give.
@@ -23,8 +26,12 @@ copy is the same listener, and a handle passed by value into a task keeps it ali
 
 ## Rules
 
-- A listener made by the default constructor holds none (`!l`); an operation on it is a contract violation (debug
-  builds assert).
+- A listener made by the default constructor holds none (`!l`), nor does a copy of one: `operator bool` and `==` work
+  on it, and every other operation throws `std::logic_error` at the call, an async form before its task is made. So
+  does a function that takes a listener and goes on over it (a server's serve, as
+  [http::server::serve](../http/server/serve.md), [tls::listen](../tls/listen.md),
+  [proxy_protocol::listen](../proxy_protocol/listen.md), [ssh::client::serve_socks5](../ssh/client/serve_socks5.md)),
+  before any task is made and keeping nothing of it.
 - [accept](accept.md) has no deadline of its own: [close](close.md) from another task is how a
   wait for the next connection is ended (Go's `SetDeadline` on a listener, which a server uses for the same, is not
   here). The accepts in progress then end with `io::errc::closed`.
@@ -66,16 +73,16 @@ copy is the same listener, and a handle passed by value into a task keeps it ali
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
 async::task<> greet(net::connection c) {
     co_await c.async_write("hello\n");
-    co_await c.async_close();
+    if (auto done = co_await c.async_close(); !done) println("{}", done.error().message());
 }
 
 // Accepts until the listener is closed, a task per connection
@@ -91,9 +98,10 @@ int main() {
     for (int i : range(3)) {
         net::connection c = net::tcp::connect(l.local_endpoint());
         println("{}: {}", i, c.read_line()->value());
-        c.close();
+        if (auto done = c.close(); !done) println("{}", done.error().message());
     }
-    l.close();  // the accept in progress ends, and so does the loop
+    // the accept in progress ends, and so does the loop
+    if (auto done = l.close(); !done) println("{}", done.error().message());
     server.wait();
 }
 ```
@@ -108,6 +116,8 @@ Output:
 
 ## See also
 
+- [family::listener](../family/listener.md): the family it declares
 - [tcp::listen](../tcp/listen.md), [unix_domain::listen](../unix_domain/listen.md): what makes a listener
 - [connection](../connection/README.md): what it accepts
+- [tls::listen](../tls/listen.md), [proxy_protocol::listen](../proxy_protocol/listen.md): listeners over a listener
 - `tests/net/socket.cpp`

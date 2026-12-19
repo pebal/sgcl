@@ -3,9 +3,11 @@
 # sgcl::encoding::json::writer::value
 
 ```cpp
-writer& value(std::nullptr_t) noexcept;                                   // (1)
-writer& value(const char* text) noexcept;                                 // (2)
-template<class T> writer& value(const T& v) noexcept(/* see below */);    // (3)
+const writer& value(std::nullptr_t) const;                            // (1)
+const writer& value(const char* text) const;                          // (2)
+template<class T> const writer& value(const T& v) const;              // (3)
+template<class V, class T>
+const writer& value(const V& v, const mapper_view<T>& view) const;    // (4)
 ```
 
 Writes a value: an element of the array open, the value of the member whose [key](key.md) came last, or a value
@@ -18,13 +20,15 @@ a json.
 3. A value of one of the types a json is made of — a [json](../json/README.md) as it is, a `bool`, an integer of any type
    but `bool` and the characters (exactly, `uint64_t` and `int64_t` whole), a `float`, a `double` or a
    `long double` (a `float` with its own shortest digits, a `long double` as a `double`), a
-   [string](../../core/string/README.md), a `slice<const char>`, a `std::string` or a `std::string_view` — or a value of
+   [string](../../core/string/README.md), a `string_slice`, a `std::string` or a `string_view`
+   (`std::string_view`) — or a value of
    any other type a field may have, written by its fields as [json::stringify](../json/stringify.md) writes it
-   ([field_list](../field_list/README.md)): a type with `describe`, a container, a map (a hash map with its keys sorted
+   ([field_list](../../core/field_list/README.md)): a type with `describe`, a container, a map (a hash map with its keys sorted
    unless [style](../json-style.md)`::sort_keys` is `false`), an optional. NaN or an infinity is a mistake, and
    so is a value of a type of the program that has no text — an enum's value past its names, a cycle of pointers
-   past 512 levels — reported with its path inside the value. noexcept when `T` is one of the types a json is
-   made of.
+   past 512 levels — reported with its path inside the value.
+4. A value through a [view](../../core/mapper_view/README.md) of `T`, as
+   [json::stringify](../json/stringify.md)`(v, view)` writes it: every `T` it reaches by the view's entries.
 
 ## Parameters
 
@@ -32,6 +36,7 @@ a json.
 |---|---|
 | `text` | the characters of a string |
 | `v` | the value |
+| `view` | the view the `T`s are written through |
 
 ## Return value
 
@@ -43,15 +48,15 @@ Linear in the length of the value's text.
 
 ## Exceptions
 
-- (1–2) None.
-- (3) None for the types a json is made of; for a type of the program, what its `describe`, a field's `to_text`
-  or `to_json` throw.
+- (1–4) `std::logic_error` when the handle is empty (default-constructed).
+- (3) For a type of the program, what its `describe`, a field's `to_text` or `to_json` throw; nothing more for the
+  types a json is made of.
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 #include <cmath>
 
@@ -61,7 +66,7 @@ struct point {
     double x = 0;
     double y = 0;
 
-    void describe(encoding::field_list& f) {
+    void describe(field_list& f) {
         f.add("x", x);
         f.add("y", y);
     }
@@ -69,7 +74,8 @@ struct point {
 
 int main() {
     encoding::json::writer out(io::stdout);
-    out.begin_array().value(nullptr).value("tab\t").value(true).value(UINT64_MAX).value(0.1f).value(1e21);
+    out.begin_array().value(nullptr).value("tab\t").value(true);
+    out.value(UINT64_MAX).value(0.1f).value(1e21);
     out.value(encoding::json::parse(R"({"raw": [1]})").value()).end_array();
     out.value(vector<point>{{1, 2}, {3, 4.5}});
     out.value(map<string, int>{{"b", 2}, {"a", 1}});
@@ -94,5 +100,5 @@ json: /1/x: NaN is not a JSON number: unsupported value
 
 - [key](key.md): the key of a member
 - [json::stringify](../json/stringify.md): a value whole, into a string
-- [field_list](../field_list/README.md): how a type of the program is written
+- [field_list](../../core/field_list/README.md): how a type of the program is written
 - [sgcl::encoding::json::writer](README.md)

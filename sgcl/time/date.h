@@ -5,29 +5,35 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/aliases.h"
-#include "../core/expected.h"
-#include "../core/string.h"
-#include "error.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/core/string.h>
+#include <sgcl/time/error.h>
 
 #include <algorithm>
 #include <chrono>
 #include <compare>
 #include <cstdint>
 #include <iosfwd>
-#include <string>
+#include <string_view>
 
-namespace sgcl::txt {
+namespace sgcl::inline v1::txt {
     class locale;
 }
 
-namespace sgcl::time {
+namespace sgcl::inline v1::time {
     class datetime;
     class layout;
+    class period;
     class zone;
 
     namespace detail {
-        struct layout_writer;
+        struct LayoutWriter;
+        struct DateReader;
     }
 
     // The four lengths of CLDR's patterns of a date or a time (CLDR's
@@ -71,11 +77,7 @@ namespace sgcl::time {
     };
 
     // The month's English name, as Go's Month.String() writes it: "January"
-    inline string to_string(month m) noexcept {
-        static constexpr const char* Names[] = {"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"};
-        unsigned i = static_cast<unsigned>(m) - 1;
-        return i < 12 ? string(Names[i]) : string("%!Month(" + std::to_string(static_cast<unsigned>(m)) + ")");
-    }
+    SGCL_API string to_string(month m) noexcept;
 
     template<class CharT, class Traits>
     SGCL_INLINE_HOT std::basic_ostream<CharT, Traits>& operator<<(std::basic_ostream<CharT, Traits>& os, month m) {
@@ -95,11 +97,7 @@ namespace sgcl::time {
     };
 
     // The day's English name, as Go's Weekday.String() writes it: "Monday"
-    inline string to_string(weekday d) noexcept {
-        static constexpr const char* Names[] = {"Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"};
-        unsigned i = static_cast<unsigned>(d) - 1;
-        return i < 7 ? string(Names[i]) : string("%!Weekday(" + std::to_string(static_cast<unsigned>(d)) + ")");
-    }
+    SGCL_API string to_string(weekday d) noexcept;
 
     template<class CharT, class Traits>
     SGCL_INLINE_HOT std::basic_ostream<CharT, Traits>& operator<<(std::basic_ostream<CharT, Traits>& os, weekday d) {
@@ -125,14 +123,21 @@ namespace sgcl::time {
             return (a % b != 0 && (a < 0) != (b < 0)) ? q - 1 : q;
         }
 
-        // The days from 1970-01-01 to the first of a month of any year:
-        // the year brought into [0, 400) by whole cycles of 146097 days
-        // (the Gregorian calendar repeats every 400 years), the calendar
-        // of <chrono> asked there
+        // The days from 1970-01-01 to the first of a month (1 to 12) of
+        // any year: the year counted from March, so that the leap day is
+        // its last, brought into [0, 400) by whole cycles of 146097 days
+        // (the Gregorian calendar repeats every 400 years); in the cycle,
+        // 365 days a year and a leap day every fourth but the centuries',
+        // and the months from March by 153 days to five of them (31, 30,
+        // 31, 30, 31). Every month of years -40000 to 40000 is checked
+        // against <chrono> in the tests.
         SGCL_INLINE_HOT constexpr int64_t days_from_civil(int64_t year, unsigned month) noexcept {
-            int64_t cycles = floor_div(year, 400);
-            auto first = std::chrono::year(static_cast<int>(year - cycles * 400)) / std::chrono::month(month) / std::chrono::day(1);
-            return std::chrono::sys_days(first).time_since_epoch().count() + cycles * 146097;
+            int64_t y = year - (month <= 2 ? 1 : 0);
+            int64_t cycles = floor_div(y, 400);
+            int64_t year_of_cycle = y - cycles * 400;
+            int64_t from_march = month > 2 ? int64_t(month) - 3 : int64_t(month) + 9;
+            int64_t day_of_cycle = year_of_cycle * 365 + year_of_cycle / 4 - year_of_cycle / 100 + (153 * from_march + 2) / 5;
+            return cycles * 146097 + day_of_cycle - 719468;   // 1970-01-01 is day 719468 from March of year 0
         }
 
         // The year, month and day of a count of days since 1970-01-01, by
@@ -253,26 +258,33 @@ namespace sgcl::time {
         // "2026267". A year of four digits, or of five with the extended
         // forms, with a sign or none ("-0044-03-15", "+10000-01-01"). The
         // date must exist (not "2026-02-30") and be the whole text.
-        static expected<date, error> parse(const string& text) noexcept;
+        static expected<date, error> parse(string_view text) noexcept;
 
         // A date in a pattern of std::format's specifiers for <chrono>,
         // read as std::chrono::parse reads one (layout.h): "%d.%m.%Y",
         // "%B %e, %Y", "%G-W%V-%u". The date must exist and the pattern
         // take the whole text; a specifier of a time of day or of a zone
         // is refused, a date having neither
-        static expected<date, error> parse(const string& text, const string& pattern) noexcept;
+        static expected<date, error> parse(string_view text, string_view pattern) noexcept;
 
         // The date a literal in the program spells, in either of parse's
         // forms: parse's value, or bad_expected_access<time::error> with
         // parse's message. Input is parsed; a text the program itself
         // wrote is constructed (DESIGN 234)
-        SGCL_INLINE_HOT explicit date(const string& text)
+        SGCL_INLINE_HOT explicit date(string_view text)
         : date(parse(text).value()) {
         }
 
-        SGCL_INLINE_HOT explicit date(const string& text, const string& pattern)
+        SGCL_INLINE_HOT explicit date(string_view text, string_view pattern)
         : date(parse(text, pattern).value()) {
         }
+
+        // A null pointer or a literal 0 is no text, neither the date's nor
+        // the pattern's (a string_view would take either in C++20, DESIGN
+        // 962)
+        date(std::nullptr_t) = delete;
+        date(std::nullptr_t, string_view) = delete;
+        date(string_view, std::nullptr_t) = delete;
 
         SGCL_INLINE_HOT constexpr int year() const noexcept {
             return detail::civil_from_days(_days).year;
@@ -376,16 +388,16 @@ namespace sgcl::time {
         // <chrono> (layout.h): "%A, %d %B %Y" is "Thursday, 24 September
         // 2026"; a specifier of a time of day or of a zone is written as
         // it stands
-        string format(const string& pattern) const noexcept;
+        string format(string_view pattern) const noexcept;
 
         // The date as a locale writes it (localized.h): in one of its four
         // patterns, or in its pattern for the fields of a skeleton ("yMMMd")
-        string format(const txt::locale& l, style date = style::medium) const;
-        string format(const txt::locale& l, const string& skeleton) const;
+        SGCL_API string format(const txt::locale& l, style date = style::medium) const;
+        SGCL_API string format(const txt::locale& l, string_view skeleton) const;
 
         // ISO 8601's extended calendar date, as std::format's %F writes
         // it: "2026-09-24", "-0044-03-15", "10000-01-01"
-        string to_string() const noexcept;
+        SGCL_API string to_string() const noexcept;
 
         // Written as to_string() writes it
         template<class CharT, class Traits>
@@ -424,6 +436,8 @@ namespace sgcl::time {
         friend constexpr std::strong_ordering operator<=>(const date&, const date&) noexcept = default;
 
     private:
+        friend struct detail::DateReader;
+
         static constexpr int MinYear = -32767;
         static constexpr int MaxYear = 32767;
         static constexpr int64_t MinDays = -12687428;   // -32767-01-01
@@ -467,13 +481,7 @@ namespace sgcl::time {
         }
 
         // The length of the run of digits at i
-        static size_t _digits_at(const char* s, size_t n, size_t i) noexcept {
-            size_t j = i;
-            while (j < n && s[j] >= '0' && s[j] <= '9') {
-                ++j;
-            }
-            return j - i;
-        }
+        SGCL_API static size_t _digits_at(const char* s, size_t n, size_t i) noexcept;
 
         SGCL_INLINE_HOT constexpr std::chrono::sys_days _sys() const noexcept {
             return std::chrono::sys_days(std::chrono::days(_days));
@@ -487,159 +495,32 @@ namespace sgcl::time {
         int32_t _days = 0;
     };
 
-    inline string date::to_string() const noexcept {
-        auto f = _fields();
-        int y = static_cast<int>(f.year());
-        unsigned m = static_cast<unsigned>(f.month());
-        unsigned d = static_cast<unsigned>(f.day());
-        char text[16];   // "-32767-12-31", 12 bytes
-        char* out = text;
-        if (y < 0) {
-            *out++ = '-';
-            y = -y;
-        }
-        char digits[8];
-        int n = 0;
-        do {
-            digits[n++] = static_cast<char>('0' + y % 10);
-            y /= 10;
-        } while (y != 0);
-        for (int pad = n; pad < 4; ++pad) {
-            *out++ = '0';
-        }
-        while (n != 0) {
-            *out++ = digits[--n];
-        }
-        *out++ = '-';
-        *out++ = static_cast<char>('0' + m / 10);
-        *out++ = static_cast<char>('0' + m % 10);
-        *out++ = '-';
-        *out++ = static_cast<char>('0' + d / 10);
-        *out++ = static_cast<char>('0' + d % 10);
-        return string(text, static_cast<size_t>(out - text));
+    namespace detail {
+        // date::parse(text) over the bytes of a text wherever they lie
+        // (a fuzz harness reads them from a buffer of exactly their size)
+        struct DateReader {
+            SGCL_API static expected<date, error> parse(std::string_view text) noexcept;
+        };
     }
 
-    inline expected<date, error> date::parse(const string& text) noexcept {
-        const char* s = text.data();
-        size_t n = text.size();
-        size_t i = 0;
-        auto is_digit = [&](size_t at) { return at < n && s[at] >= '0' && s[at] <= '9'; };
-        auto fail = [](const char* message, size_t at) { return expected<date, error>(unexpect, error(message, at)); };
-        // The number of `count` digits at `at`, or -1 when they are not all digits
-        auto number = [&](size_t at, size_t count) {
-            int v = 0;
-            for (size_t k = 0; k < count; ++k) {
-                if (!is_digit(at + k)) {
-                    return -1;
-                }
-                v = v * 10 + (s[at + k] - '0');
-            }
-            return v;
-        };
-
-        // The year: a sign or none, then the digits up to the first
-        // character that is not one
-        bool negative = false;
-        if (i < n && (s[i] == '+' || s[i] == '-')) {
-            negative = s[i] == '-';
-            ++i;
-        }
-        size_t year_at = i;
-        size_t run = year_at;
-        while (is_digit(run)) {
-            ++run;
-        }
-        size_t digits = run - year_at;
-        bool extended = run < n && s[run] == '-';
-        bool basic_week = run == year_at + 4 && run < n && s[run] == 'W';
-        size_t year_digits = 4;
-        if (extended) {
-            if (digits != 4 && digits != 5) {
-                return fail("a year of four or five digits expected", year_at);
-            }
-            year_digits = digits;
-        } else if (!basic_week && digits != 8 && digits != 7) {
-            return fail(digits < 4 ? "a year of four digits expected" : "a date expected: 2026-09-24, 2026-W39-4 or 2026-267", year_at);
-        }
-        int year = number(year_at, year_digits);
-        if (negative && year == 0) {
-            return fail("a year of zero has no minus sign", year_at - 1);   // ISO 8601 forbids -0000
-        }
-        if (negative) {
-            year = -year;
-        }
-        if (year < MinYear || year > MaxYear) {
-            return fail("a year from -32767 to 32767 expected", year_at);
-        }
-        i = year_at + year_digits;
-        if (extended) {
-            ++i;   // the hyphen
-        }
-
-        int64_t days = 0;
-        if (i < n && s[i] == 'W') {
-            // The week date: the Monday of week 1 is the Monday on or
-            // before the 4th of January, which is always in week 1
-            size_t week_at = ++i;
-            int week = number(week_at, 2);
-            if (week < 1 || week > detail::iso_weeks_in(year)) {
-                return fail("a week from 01 to 52, or 53 in a long year, expected", week_at);
-            }
-            i += 2;
-            if (extended) {
-                if (i >= n || s[i] != '-') {
-                    return fail("a hyphen and a day of the week expected", i);
-                }
-                ++i;
-            }
-            size_t weekday_at = i;
-            int wd = number(weekday_at, 1);
-            if (wd < 1 || wd > 7) {
-                return fail("a day of the week from 1 to 7 expected", weekday_at);
-            }
-            i += 1;
-            int64_t jan4 = detail::days_from_civil(year, 1) + 3;
-            int64_t jan4_weekday = static_cast<int64_t>(std::chrono::weekday(std::chrono::sys_days(std::chrono::days(jan4))).iso_encoding());
-            days = jan4 - (jan4_weekday - 1) + int64_t(week - 1) * 7 + (wd - 1);
-            if (days < MinDays || days > MaxDays) {
-                return fail("a date from -32767-01-01 to 32767-12-31 expected", year_at);
-            }
-        } else if (_digits_at(s, n, i) == 3) {
-            // The ordinal date: the day of the year, three digits where a
-            // calendar date has two and two
-            size_t ordinal_at = i;
-            int ordinal = number(ordinal_at, 3);
-            int length = std::chrono::year(year).is_leap() ? 366 : 365;
-            if (ordinal < 1 || ordinal > length) {
-                return fail(length == 366 ? "a day of the year from 001 to 366 expected" : "a day of the year from 001 to 365 expected", ordinal_at);
-            }
-            i += 3;
-            days = detail::days_from_civil(year, 1) + ordinal - 1;
-        } else {
-            // The calendar date
-            size_t month_at = i;
-            int month = number(month_at, 2);
-            if (month < 1 || month > 12) {
-                return fail("a month from 01 to 12 expected", month_at);
-            }
-            i += 2;
-            if (extended) {
-                if (i >= n || s[i] != '-') {
-                    return fail("a hyphen and a day of the month expected", i);
-                }
-                ++i;
-            }
-            size_t day_at = i;
-            int day = number(day_at, 2);
-            if (day < 1 || !is_valid(year, month, day)) {
-                return fail("a day that the month has expected", day_at);
-            }
-            i += 2;
-            days = detail::days_from_civil(year, static_cast<unsigned>(month)) + day - 1;
-        }
-        if (i != n) {
-            return fail("the end of the date expected", i);
-        }
-        return _of(static_cast<int32_t>(days));
+    inline expected<date, error> date::parse(string_view text) noexcept {
+        return detail::DateReader::parse(text);
     }
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+#include <cstddef>
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Winvalid-offsetof"
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::time::date) == 4);
+    static_assert(alignof(sgcl::time::date) == 4);
+    static_assert(sizeof(sgcl::time::iso_week) == 8);
+    static_assert(alignof(sgcl::time::iso_week) == 4);
+    static_assert(offsetof(sgcl::time::iso_week, year) == 0);
+    static_assert(offsetof(sgcl::time::iso_week, week) == 4);
+}
+#pragma GCC diagnostic pop
+#endif
+// ABI layout end

@@ -3,7 +3,7 @@
 # sgcl::net::imap::criteria::unkeyword
 
 ```cpp
-static criteria unkeyword(const string& k) noexcept;
+static criteria unkeyword(string_view k) noexcept;
 ```
 
 Returns the search key of the messages without the keyword `k`: IMAP's `UNKEYWORD`.
@@ -29,8 +29,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/imap.h"
+#include <sgcl/io.h>
+#include <sgcl/net/imap.h>
 
 using namespace sgcl;
 

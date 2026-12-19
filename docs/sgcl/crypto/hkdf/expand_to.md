@@ -3,10 +3,10 @@
 # sgcl::crypto::hkdf\<H\>::expand_to
 
 ```cpp
-static void expand_to(const slice<byte>& out, const prk& key,                  // (1)
-                      const slice<const byte>& info);
-static void expand_to(const slice<byte>& out, const slice<const byte>& key,    // (2)
-                      const slice<const byte>& info);
+static void expand_to(span<byte> out, const prk& key,          // (1)
+                      span<const byte> info);
+static void expand_to(span<byte> out, span<const byte> key,    // (2)
+                      span<const byte> info);
 ```
 
 [expand](expand.md) into a buffer of the caller's: `out.size()` bytes of output keying material from the PRK, bound
@@ -41,18 +41,18 @@ overlaps `info`; nothing is written.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     // RFC 5869, test case 3: no salt, no info
     vector<byte> ikm(22, byte(0x0b));
-    auto master = crypto::hkdf_sha256::extract("", ikm);
+    auto master = crypto::hkdf_sha256::extract({}, ikm);
     byte okm[42];
-    crypto::hkdf_sha256::expand_to(okm, master, "");
+    crypto::hkdf_sha256::expand_to(okm, master, {});
     println(encoding::hex::encode(okm));
     crypto::secure_zero(okm);
 }

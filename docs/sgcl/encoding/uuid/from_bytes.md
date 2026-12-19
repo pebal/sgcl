@@ -3,7 +3,7 @@
 # sgcl::encoding::uuid::from_bytes
 
 ```cpp
-static expected<uuid, error> from_bytes(const slice<const byte>& bytes) noexcept;
+static expected<uuid, error> from_bytes(span<const byte> bytes) noexcept;
 ```
 
 A UUID of sixteen bytes as they are written, the first the top of `time_low`: a UUID read from a binary column or
@@ -30,8 +30,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

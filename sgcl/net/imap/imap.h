@@ -10,10 +10,12 @@
 // maildir_backend, or a program's own), the values of the protocol
 // (sequence_set, message, envelope, body_structure, criteria ...); the
 // parsers under them are in detail/.
-#include "backend.h"
-#include "client.h"
-#include "criteria.h"
-#include "error.h"
-#include "maildir.h"
-#include "server.h"
-#include "types.h"
+// IWYU pragma: begin_exports (the module's umbrella: every header it includes is its API)
+#include <sgcl/net/imap/backend.h>
+#include <sgcl/net/imap/client.h>
+#include <sgcl/net/imap/criteria.h>
+#include <sgcl/net/imap/error.h>
+#include <sgcl/net/imap/maildir.h>
+#include <sgcl/net/imap/server.h>
+#include <sgcl/net/imap/types.h>
+// IWYU pragma: end_exports

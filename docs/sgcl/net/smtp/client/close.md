@@ -3,7 +3,7 @@
 # sgcl::net::smtp::client::close
 
 ```cpp
-expected<void, io::error> close() const noexcept;
+expected<void, io::error> close() const;
 ```
 
 The connection closed without QUIT; the session ends.
@@ -22,16 +22,16 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
-#include "sgcl/net/smtp.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
+#include <sgcl/net/smtp.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -42,7 +42,7 @@ int main() {
     auto serving = async::spawn(srv.async_serve(l));
     string url = string::concat("smtp://", l.local_endpoint().to_string());
     net::smtp::client c = net::smtp::client::connect(url);
-    c.close();
+    if (auto done = c.close(); !done) println("{}", done.error().message());
     println("{}", c.noop().error().is_closed());
     srv.close();
     serving.wait();

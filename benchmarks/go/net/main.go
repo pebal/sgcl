@@ -3,10 +3,19 @@
 // Prints one line, ns per operation.
 //
 //	pingpong [n]   64 B there and back over one TCP connection, both ends goroutines: per round trip
+//	pingpongmany [n] [k]  pingpong over k connections at once (2 x the cores): per round trip of all
+//	pingpong_thread [n], pingpong_threadmany [n] [k]: thread.go
 //	stream [mb]    mb megabytes (1024 by default) one way over one connection, 32 KB writes: per byte, and GB/s
-//	connect [n]    net.Dial and Accept on the loopback, then both closed: per connection
+//	duplex [mb]    mb megabytes (64 by default) each way over one connection at once, both ends a writing
+//	               goroutine and a reading goroutine on the one connection, 1 KB writes and reads of up to 1 KB:
+//	               per byte moved (both ways counted), and GB/s
+//	connect [n]    net.Dial and Accept on the loopback, the server's side closed, the client's read of
+//	               its end, the client's close: per connection
+//	http_accept [n]  GET of a 13-byte body on a connection of its own (net.Dial, Connection: close,
+//	               read to net/http's close): per connection; http_accept_share the same (no share in Go)
 //	parse [n]      netip.ParseAddr of a mix of IPv4 and IPv6 text: per address
 //	format [n]     netip.Addr.String of the same mix: per address
+//	format_endpoint [n]  netip.AddrPort.String of the same mix, each with a port: per endpoint
 //	dns_parse, dns_https_parse, dns_lookup: dns.go
 //	socks5_connect [n]  a minimal SOCKS5 client by hand (the standard library has no SOCKS
 //	               dialer of its own) to an IPv4 target through a minimal SOCKS5 server on
@@ -27,6 +36,12 @@
 //	               HKDF-SHA256 and AES-128-GCM, the public name public.example, the client given its ECHConfigList
 //	tls_stream [mb]  stream over one TLS 1.3 connection (the configs of tls_handshake, AES-128-GCM): mb
 //	               megabytes (1024 by default) from the client to the server, 32 KB writes and reads: per byte
+//	tls12_server_handshake [n]  tls_handshake of TLS 1.2: the client kept to 1.2 (MaxVersion) against a server of
+//	               the same config taking 1.2 (MinVersion 1.2): per connection
+//	tls12_server_resume [n]  the same, every handshake resuming the session of the one before by the server's ticket
+//	tls12_stream [mb]  tls_stream over TLS 1.2 (ECDHE-ECDSA-AES128-GCM-SHA256): per byte
+//	tls_duplex [mb]  duplex over one TLS 1.3 connection (the configs of tls_stream), 64 MB each way by default:
+//	               per byte moved, and GB/s
 //	ws_echo [n]    a WebSocket text message of 64 B there and back over one connection: per round
 //	               trip; both sides a minimal peer written by hand from RFC 6455 with the standard
 //	               library alone (no gorilla, no x/net)
@@ -48,12 +63,14 @@
 //	imap_*: imap.go
 //	dot_lookup, doh_lookup: dnssecure.go
 //	mdns_parse, mdns_build, mdns_roundtrip: mdns.go
+//	amqp_get_reader, amqp_confirm_reader, nats_request_reader: reader.go
 package main
 
 import (
 	"bufio"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -67,6 +84,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"math/big"
 	"mime/multipart"
 	"net"
@@ -78,9 +96,11 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -89,14 +109,116 @@ var urls = []string{"http://example.com/", "https://user:pass@example.com:8443/a
 
 var addresses = []string{"127.0.0.1", "10.1.2.3", "192.168.100.200", "8.8.8.8", "::1", "2001:db8::1", "fe80::1:2:3:4", "2001:db8:85a3::8a2e:370:7334", "::ffff:192.0.2.128", "2606:4700:4700::1111"}
 
+// A slog handler that takes every record and drops it, so that the record is made as a logging server makes it
+// (slog.DiscardHandler is not enabled, which skips the record's making)
+type droppedHandler struct{}
+
+func (droppedHandler) Enabled(context.Context, slog.Level) bool  { return true }
+func (droppedHandler) Handle(context.Context, slog.Record) error { return nil }
+func (h droppedHandler) WithAttrs([]slog.Attr) slog.Handler      { return h }
+func (h droppedHandler) WithGroup(string) slog.Handler           { return h }
+
+// The status and the body's bytes of a response, for its record
+type recordingWriter struct {
+	http.ResponseWriter
+	status int
+	bytes  int
+}
+
+func (w *recordingWriter) WriteHeader(code int) {
+	w.status = code
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *recordingWriter) Write(p []byte) (int, error) {
+	n, err := w.ResponseWriter.Write(p)
+	w.bytes += n
+	return n, err
+}
+
+// The record of each exchange written twice once its response is done: the
+// attributes of the C++ side's access log and request_log
+func loggedTwice(next http.Handler, log *slog.Logger) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		rw := &recordingWriter{ResponseWriter: w, status: 200}
+		next.ServeHTTP(rw, r)
+		for i := 0; i < 2; i++ {
+			log.LogAttrs(r.Context(), slog.LevelInfo, "request", slog.String("method", r.Method), slog.String("path", r.URL.Path),
+				slog.String("proto", r.Proto), slog.Int("status", rw.status), slog.Int("bytes", rw.bytes),
+				slog.Duration("duration", time.Since(start)), slog.String("remote", r.RemoteAddr),
+				slog.String("user_agent", r.UserAgent()))
+		}
+	})
+}
+
 func cpuSeconds() float64 {
 	var ru syscall.Rusage
 	syscall.Getrusage(syscall.RUSAGE_SELF, &ru)
 	return float64(ru.Utime.Sec) + float64(ru.Utime.Usec)*1e-6 + float64(ru.Stime.Sec) + float64(ru.Stime.Usec)*1e-6
 }
 
+// A case's figure lines, printed at the end of main only when the case's
+// check passed: a loop that broke early reports a failure and no figure
+// (DESIGN 808, 1146), as the C++ side does
+var figures string
+
 func report(what string, wall float64, ops float64, extra string) {
-	fmt.Printf("net %s ns/op=%.1f ops/s=%.0f wall=%.2fs cpu=%.2fs%s\n", what, wall*1e9/ops, ops/wall, wall, cpuSeconds(), extra)
+	figures += fmt.Sprintf("net %s ns/op=%.1f ops/s=%.0f wall=%.2fs cpu=%.2fs%s\n", what, wall*1e9/ops, ops/wall, wall, cpuSeconds(), extra)
+}
+
+// duplexEnd is one end of duplex: a goroutine writes `bytes` in writes of
+// 1 KB while this one reads `bytes` in reads of up to 1 KB; the bytes
+// moved (sent and received), the connection closed once both are done
+func duplexEnd(c net.Conn, bytes int64) int64 {
+	sent := make(chan int64)
+	go func() {
+		buf := make([]byte, 1024)
+		var s int64
+		for s < bytes {
+			w, err := c.Write(buf)
+			s += int64(w)
+			if err != nil {
+				break
+			}
+		}
+		sent <- s
+	}()
+	buf := make([]byte, 1024)
+	var got int64
+	for got < bytes {
+		r, err := c.Read(buf)
+		got += int64(r)
+		if err != nil {
+			break
+		}
+	}
+	s := <-sent
+	c.Close()
+	return got + s
+}
+
+// duplexRun is duplex over a listener and a dialled connection: the bytes
+// moved, both ways counted
+func duplexRun(what string, l net.Listener, dial func() net.Conn, bytes int64) bool {
+	served := make(chan int64)
+	go func() {
+		c, err := l.Accept()
+		if err != nil {
+			served <- 0
+			return
+		}
+		served <- duplexEnd(c, bytes)
+	}()
+	c := dial()
+	t0 := time.Now()
+	moved := duplexEnd(c, bytes)
+	other := <-served
+	wall := time.Since(t0).Seconds()
+	total := float64(moved+other) / 2
+	report(what, wall, total, fmt.Sprintf(" GB/s=%.2f", total/wall/1e9))
+	l.Close()
+	return moved == 2*bytes && other == 2*bytes
 }
 
 func listen() net.Listener {
@@ -403,7 +525,7 @@ func wsDial(addr string) (*wsConn, error) {
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: net <pingpong|stream|connect|parse|format|url|http_parse|http_hello|serve_range|serve_ranges|serve_etag|serve_handler_range|serve_handler_etag|mw_none|mw_chain_filter|mw_chain_around|mw_csrf|auth_basic|oauth2_get|oidc_verify|compress_json|compress_stream|dns_parse|dns_https_parse|dns_lookup|socks5_connect|proxy_get|multipart_parse|multipart_write|udp_multicast|tls_handshake|tls_resume|tls_mtls|tls_ech|tls_stream|ws_echo|ws_throughput|sse_events|tls12_server|tls12_handshake|tls12_resume|cookie_jar|reverse_proxy_get|reverse_proxy_stream|dot_lookup|doh_lookup|mdns_parse|mdns_roundtrip> [n]")
+		fmt.Fprintln(os.Stderr, "usage: net <pingpong|pingpongmany|pingpong_deadline|pingpong_thread|pingpong_threadmany|stream|duplex|connect|parse|format|format_endpoint|url|url_ctext|url_kept|url_scheme|url_userinfo|http_get|http_bearer|h2_get|h2_bearer|http_post|http_post_secret|h2_post|h2_post_secret|oauth2_token|h2_timeouts|h2_upload|h2_download|http_logged|h2_logged|query_get_ctext|query_get_kept|dns_ip_ctext|dns_ip_kept|http_parse|http_hello|http_accept|http_accept_share|serve_range|serve_ranges|serve_etag|serve_handler_range|serve_handler_etag|mw_none|mw_chain_filter|mw_chain_around|mw_csrf|auth_basic|oauth2_get|oidc_verify|compress_json|compress_stream|dns_parse|dns_https_parse|dns_lookup|socks5_connect|proxy_get|multipart_parse|multipart_write|udp_multicast|tls_handshake|tls_resume|tls_mtls|tls_identity_for|tls_ech|tls_stream|tls12_server_handshake|tls12_server_resume|tls12_stream|tls_duplex|ws_echo|ws_throughput|sse_events|tls12_server|tls12_handshake|tls12_resume|cookie_jar|reverse_proxy_get|reverse_proxy_stream|dot_lookup|doh_lookup|mdns_parse|mdns_roundtrip> [n]")
 		os.Exit(2)
 	}
 	what := os.Args[1]
@@ -412,6 +534,7 @@ func main() {
 		n, _ = strconv.ParseInt(os.Args[2], 10, 64)
 	}
 	ok := true
+	failure := "" // what a case that failed its check says beside its FAILED line
 	switch what {
 	case "pingpong":
 		if n == 0 {
@@ -448,6 +571,112 @@ func main() {
 		}()
 		k := <-done
 		report("pingpong", time.Since(t0).Seconds(), float64(n), "")
+		l.Close()
+		ok = k == n
+	case "pingpongmany":
+		if n == 0 {
+			n = 200000
+		}
+		k := int64(2 * runtime.NumCPU())
+		if len(os.Args) > 3 {
+			if v, _ := strconv.ParseInt(os.Args[3], 10, 64); v > 0 {
+				k = v
+			}
+		}
+		n -= n % k
+		l := listen()
+		go func() {
+			for i := int64(0); i < k; i++ {
+				c, err := l.Accept()
+				if err != nil {
+					return
+				}
+				go func() {
+					io.Copy(c, c)
+					c.Close()
+				}()
+			}
+		}()
+		conns := make([]net.Conn, k)
+		for i := range conns {
+			c, err := net.Dial("tcp", l.Addr().String())
+			if err != nil {
+				panic(err)
+			}
+			conns[i] = c
+		}
+		var total atomic.Int64
+		var wg sync.WaitGroup
+		t0 := time.Now()
+		for _, c := range conns {
+			wg.Add(1)
+			go func(c net.Conn) {
+				defer wg.Done()
+				buf := make([]byte, 64)
+				var j int64
+				for ; j < n/k; j++ {
+					if _, err := c.Write(buf); err != nil {
+						break
+					}
+					if _, err := io.ReadFull(c, buf); err != nil {
+						break
+					}
+				}
+				c.Close()
+				total.Add(j)
+			}(c)
+		}
+		wg.Wait()
+		report("pingpongmany", time.Since(t0).Seconds(), float64(n), fmt.Sprintf(" pairs=%d", k))
+		l.Close()
+		ok = total.Load() == n
+	case "pingpong_thread", "pingpong_threadmany":
+		if n == 0 {
+			n = 100000
+		}
+		k := int64(1)
+		if what == "pingpong_threadmany" {
+			k = int64(2 * runtime.NumCPU())
+			if len(os.Args) > 3 {
+				if v, _ := strconv.ParseInt(os.Args[3], 10, 64); v > 0 {
+					k = v
+				}
+			}
+		}
+		n -= n % k
+		ok = n > 0 && pingpongOnGoroutines(what, n, k)
+	case "pingpong_deadline":
+		if n == 0 {
+			n = 50000
+		}
+		l := listen()
+		go func() {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			io.Copy(c, c)
+			c.Close()
+		}()
+		c, err := net.Dial("tcp", l.Addr().String())
+		if err != nil {
+			panic(err)
+		}
+		buf := make([]byte, 64)
+		t0 := time.Now()
+		end := t0.Add(time.Hour)
+		var k int64
+		for ; k < n; k++ {
+			c.SetReadDeadline(end.Add(-time.Duration(k) * time.Millisecond))
+			if _, err := c.Write(buf); err != nil {
+				break
+			}
+			if _, err := io.ReadFull(c, buf); err != nil {
+				break
+			}
+		}
+		c.Close()
+		report("pingpong_deadline", time.Since(t0).Seconds(), float64(n), "")
 		l.Close()
 		ok = k == n
 	case "stream":
@@ -497,8 +726,12 @@ func main() {
 		l.Close()
 		ok = got == sent
 	case "connect":
+		// each connection closed once the server has closed its side (the
+		// read of the end of the stream), so that the server's side keeps
+		// the TIME_WAIT and the client's ephemeral port is free again at
+		// once, as the C++ side (DESIGN 1146)
 		if n == 0 {
-			n = 2000 // RUNS of both variants inside the 16384 ephemeral ports a TIME_WAIT of 30 s leaves
+			n = 2000
 		}
 		l := listen()
 		taken := make(chan int64)
@@ -507,6 +740,7 @@ func main() {
 			for ; k < n; k++ {
 				c, err := l.Accept()
 				if err != nil {
+					l.Close() // the queued connections reset: a client waiting for the end fails at once
 					break
 				}
 				c.Close()
@@ -515,21 +749,27 @@ func main() {
 		}()
 		t0 := time.Now()
 		var made int64
+		var end [16]byte
 		for ; made < n; made++ {
 			c, err := net.Dial("tcp", l.Addr().String())
 			if err != nil {
 				break
 			}
+			r, err := c.Read(end[:])
 			c.Close()
+			if r != 0 || err != io.EOF {
+				break // the server sent bytes or the read failed: not the end it closes with
+			}
 		}
 		if made < n {
-			l.Close() // a dial failed (the ports ran out): the accepts end rather than wait for connections that will not come
+			l.Close() // a dial failed: the accepts end rather than wait for connections that will not come
 		}
 		k := <-taken
 		report("connect", time.Since(t0).Seconds(), float64(n), "")
 		l.Close()
 		ok = made == n && k == n
-	case "parse", "format":
+		failure = fmt.Sprintf(" (%d of %d connections made, %d accepted)", made, n, k)
+	case "parse", "format", "format_endpoint":
 		if n == 0 {
 			n = 20000000
 		}
@@ -546,9 +786,18 @@ func main() {
 					check++
 				}
 			}
-		} else {
+		} else if what == "format" {
 			for i := int64(0); i < n; i++ {
 				check += len(parsed[i%int64(len(parsed))].String())
+			}
+		} else {
+			ends := make([]netip.AddrPort, len(parsed))
+			for i, a := range parsed {
+				ends[i] = netip.AddrPortFrom(a, uint16(443+1000*i))
+			}
+			t0 = time.Now()
+			for i := int64(0); i < n; i++ {
+				check += len(ends[i%int64(len(ends))].String())
 			}
 		}
 		report(what, time.Since(t0).Seconds(), float64(n), "")
@@ -565,6 +814,67 @@ func main() {
 		}
 		report("url", time.Since(t0).Seconds(), float64(n), "")
 		ok = check > 0
+	case "url_scheme", "url_userinfo":
+		// url_scheme and url_userinfo of the C++ side (DESIGN 1033): schemes that are not special, without and with a userinfo
+		if n == 0 {
+			n = 2000000
+		}
+		texts := []string{"amqp://broker.example.com:5672/vhost", "nats://nats.example.com:4222", "mqtt://mqtt.example.com:1883/t",
+			"ldap://ldap.example.com:389/dc=example,dc=com"}
+		if what == "url_userinfo" {
+			texts = []string{"amqp://guest:s3cret-pass-0123456789@broker.example.com:5672/vhost",
+				"nats://alice:s3cret-pass-0123456789@nats.example.com:4222",
+				"mqtt://bob:s3cret-pass-0123456789@mqtt.example.com:1883/t",
+				"ldap://admin:s3cret-pass-0123456789@ldap.example.com:389/dc=example,dc=com"}
+		}
+		check := 0
+		t0 := time.Now()
+		for i := int64(0); i < n; i++ {
+			u, _ := url.Parse(texts[i%int64(len(texts))])
+			p, _ := u.User.Password()
+			check += len(u.Host) + len(p)
+		}
+		report(what, time.Since(t0).Seconds(), float64(n), "")
+		ok = check > 0
+	case "url_ctext", "url_kept":
+		// url_ctext and url_kept of the C++ side (DESIGN 971): one Go case, a Go string being both
+		if n == 0 {
+			n = 5000000
+		}
+		short := []string{"https://example.com/a", "http://example.org/b?q=1", "https://api.example.net/v1", "http://host.example/x#y"}
+		check := 0
+		t0 := time.Now()
+		for i := int64(0); i < n; i++ {
+			u, _ := url.Parse(short[i%int64(len(short))])
+			check += len(u.Port()) + 1
+		}
+		report(what, time.Since(t0).Seconds(), float64(n), "")
+		ok = check == int(n)
+	case "query_get_ctext", "query_get_kept":
+		if n == 0 {
+			n = 10000000
+		}
+		q, _ := url.ParseQuery("a=1&b=2&name=alice&lang=en")
+		names := []string{"name", "lang", "b", "zz"}
+		check := 0
+		t0 := time.Now()
+		for i := int64(0); i < n; i++ {
+			check += len(q.Get(names[i%int64(len(names))]))
+		}
+		report(what, time.Since(t0).Seconds(), float64(n), "")
+		ok = check > 0
+	case "dns_ip_ctext", "dns_ip_kept":
+		if n == 0 {
+			n = 5000000
+		}
+		check := 0
+		t0 := time.Now()
+		for i := int64(0); i < n; i++ {
+			ips, _ := net.LookupIP("127.0.0.1")
+			check += len(ips)
+		}
+		report(what, time.Since(t0).Seconds(), float64(n), "")
+		ok = check == int(n)
 	case "http_parse":
 		if n == 0 {
 			n = 2000000
@@ -584,6 +894,41 @@ func main() {
 		}
 		report("http_parse", time.Since(t0).Seconds(), float64(n), "")
 		ok = check == int(n)*12
+	case "http_accept", "http_accept_share":
+		// a connection per GET (Connection: close), the server's accept path
+		// each time; Go's server has no share per address, so
+		// http_accept_share runs the same work
+		if n == 0 {
+			n = 2000
+		}
+		l := listen()
+		mux := http.NewServeMux()
+		mux.HandleFunc("GET /hello", func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "hello, world\n") })
+		srv := &http.Server{Handler: mux}
+		go srv.Serve(l)
+		addr := l.Addr().String()
+		req := []byte("GET /hello HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+		check := 0
+		t0 := time.Now()
+		for i := int64(0); i < n; i++ {
+			c, err := net.Dial("tcp", addr)
+			if err != nil {
+				break
+			}
+			if _, err := c.Write(req); err != nil {
+				c.Close()
+				break
+			}
+			b, _ := io.ReadAll(c)
+			c.Close()
+			if at := bytes.Index(b, []byte("\r\n\r\n")); at >= 0 {
+				check += len(b) - at - 4
+			}
+		}
+		report(what, time.Since(t0).Seconds(), float64(n), "")
+		srv.Close()
+		ok = check == int(n)*13
+		failure = fmt.Sprintf(" (%d of %d bodies received)", check/13, n)
 	case "http_hello":
 		if n == 0 {
 			n = 50000
@@ -608,6 +953,271 @@ func main() {
 		report("http_hello", time.Since(t0).Seconds(), float64(n), "")
 		srv.Close()
 		ok = check == int(n)*13
+	case "http_get", "http_bearer", "h2_get", "h2_bearer", "h2_timeouts", "http_logged", "h2_logged":
+		// the C++ side's cases of the same names (DESIGN 1033): a GET over one kept connection, HTTP/1.1 or
+		// HTTP/2 by prior knowledge (unencrypted HTTP/2 of net/http), without and with Authorization: Bearer;
+		// h2_timeouts: h2_get on a server with ReadTimeout and WriteTimeout of 30 s (DESIGN 1091); http_logged,
+		// h2_logged: the record of the exchange written twice, as the C++ side's access log and request_log
+		// write it, through log/slog into a handler that drops it (DESIGN 1244)
+		if n == 0 {
+			n = 50000
+		}
+		h2 := what == "h2_get" || what == "h2_bearer" || what == "h2_timeouts" || what == "h2_logged"
+		bearer := what == "http_bearer" || what == "h2_bearer"
+		l := listen()
+		mux := http.NewServeMux()
+		mux.HandleFunc("GET /hello", func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Authorization") == "" {
+				io.WriteString(w, "hello, world\n")
+			} else {
+				io.WriteString(w, "hello, token\n")
+			}
+		})
+		var handler http.Handler = mux
+		if what == "http_logged" || what == "h2_logged" {
+			handler = loggedTwice(mux, slog.New(droppedHandler{}))
+		}
+		srv := &http.Server{Handler: handler}
+		if what == "h2_timeouts" {
+			srv.ReadTimeout = 30 * time.Second
+			srv.WriteTimeout = 30 * time.Second
+		}
+		tr := &http.Transport{}
+		if h2 {
+			var p http.Protocols
+			p.SetUnencryptedHTTP2(true)
+			srv.Protocols = &p
+			tr.Protocols = &p
+		}
+		go srv.Serve(l)
+		url := "http://" + l.Addr().String() + "/hello"
+		c := &http.Client{Transport: tr}
+		token := "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJiZW5jaCJ9.c2lnbmF0dXJlLWJ5dGVzLTAxMjM0NTY3ODk"
+		check := 0
+		t0 := time.Now()
+		for i := int64(0); i < n; i++ {
+			req, _ := http.NewRequest("GET", url, nil)
+			if bearer {
+				req.Header.Set("Authorization", "Bearer "+token)
+			}
+			res, err := c.Do(req)
+			if err == nil {
+				b, _ := io.ReadAll(res.Body)
+				res.Body.Close()
+				check += len(b)
+			}
+		}
+		report(what, time.Since(t0).Seconds(), float64(n), "")
+		srv.Close()
+		ok = check == int(n)*13
+	case "http_post", "http_post_secret", "h2_post", "h2_post_secret":
+		// the C++ side's cases of the same names (DESIGN 1608): a form of 166 bytes POSTed over one kept
+		// connection, HTTP/1.1 or HTTP/2 by prior knowledge, read whole by the handler, and a JSON answer of 143
+		// bytes read whole by the client. Go has no secret form: the _secret cases do the plain work
+		if n == 0 {
+			n = 50000
+		}
+		h2 := what == "h2_post" || what == "h2_post_secret"
+		const form = "grant_type=refresh_token&refresh_token=rt-0123456789abcdef0123456789abcdef0123456789abcdef0123456789ab" +
+			"&client_id=bench&client_secret=cs-0123456789abcdef0123456789abcd"
+		const answer = `{"access_token":"at-0123456789abcdef0123456789abcdef0123456789abcdef0123456789ab",` +
+			`"token_type":"Bearer","expires_in":3600,"scope":"read write"}`
+		l := listen()
+		mux := http.NewServeMux()
+		mux.HandleFunc("POST /token", func(w http.ResponseWriter, r *http.Request) {
+			b, _ := io.ReadAll(r.Body)
+			w.Header().Set("Content-Type", "application/json")
+			if len(b) == len(form) {
+				io.WriteString(w, answer)
+			} else {
+				io.WriteString(w, "{}")
+			}
+		})
+		srv := &http.Server{Handler: mux}
+		tr := &http.Transport{}
+		if h2 {
+			var p http.Protocols
+			p.SetUnencryptedHTTP2(true)
+			srv.Protocols = &p
+			tr.Protocols = &p
+		}
+		go srv.Serve(l)
+		url := "http://" + l.Addr().String() + "/token"
+		c := &http.Client{Transport: tr}
+		check := 0
+		t0 := time.Now()
+		for i := int64(0); i < n; i++ {
+			req, _ := http.NewRequest("POST", url, strings.NewReader(form))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			res, err := c.Do(req)
+			if err == nil {
+				b, _ := io.ReadAll(res.Body)
+				res.Body.Close()
+				check += len(b)
+			}
+		}
+		report(what, time.Since(t0).Seconds(), float64(n), "")
+		srv.Close()
+		ok = check == int(n)*len(answer)
+	case "oauth2_token":
+		// the C++ side's oauth2_token (DESIGN 1608): a token of the client credentials grant, client_secret_post,
+		// from an endpoint on the loopback; the form built by net/url, POSTed with net/http, the answer through
+		// encoding/json into a struct (x/oauth2's road written with the standard library)
+		if n == 0 {
+			n = 50000
+		}
+		const answer = `{"access_token":"at-0123456789abcdef0123456789abcdef0123456789abcdef0123456789ab",` +
+			`"token_type":"Bearer","expires_in":3600,"scope":"read write"}`
+		l := listen()
+		mux := http.NewServeMux()
+		mux.HandleFunc("POST /token", func(w http.ResponseWriter, r *http.Request) {
+			b, _ := io.ReadAll(r.Body)
+			w.Header().Set("Content-Type", "application/json")
+			if len(b) > 0 {
+				io.WriteString(w, answer)
+			} else {
+				io.WriteString(w, "{}")
+			}
+		})
+		srv := &http.Server{Handler: mux}
+		go srv.Serve(l)
+		endpoint := "http://" + l.Addr().String() + "/token"
+		c := &http.Client{}
+		type tokenJSON struct {
+			AccessToken  string `json:"access_token"`
+			TokenType    string `json:"token_type"`
+			RefreshToken string `json:"refresh_token"`
+			ExpiresIn    int64  `json:"expires_in"`
+			Scope        string `json:"scope"`
+		}
+		check := 0
+		t0 := time.Now()
+		for i := int64(0); i < n; i++ {
+			v := url.Values{"grant_type": {"client_credentials"}, "client_id": {"bench"}, "client_secret": {"cs-0123456789abcdef0123456789abcd"}}
+			req, _ := http.NewRequest("POST", endpoint, strings.NewReader(v.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			res, err := c.Do(req)
+			if err != nil {
+				continue
+			}
+			b, _ := io.ReadAll(res.Body)
+			res.Body.Close()
+			var t tokenJSON
+			if json.Unmarshal(b, &t) == nil && res.StatusCode == 200 {
+				check += len(t.AccessToken)
+			}
+		}
+		report("oauth2_token", time.Since(t0).Seconds(), float64(n), "")
+		srv.Close()
+		ok = check == int(n)*63
+	case "http_dial", "http_dial_fn":
+		// the C++ side's cases of the same names (DESIGN 1351): a GET whose answer closes its connection, so that
+		// the client dials for every request; http_dial_fn through Transport.DialContext of the program's
+		if n == 0 {
+			n = 2000
+		}
+		l := listen()
+		mux := http.NewServeMux()
+		mux.HandleFunc("GET /hello", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Connection", "close")
+			io.WriteString(w, "hello, world\n")
+		})
+		srv := &http.Server{Handler: mux}
+		go srv.Serve(l)
+		at := l.Addr().String()
+		tr := &http.Transport{}
+		if what == "http_dial_fn" {
+			var d net.Dialer
+			tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+				return d.DialContext(ctx, "tcp", at)
+			}
+		}
+		c := &http.Client{Transport: tr}
+		url := "http://" + at + "/hello"
+		check := 0
+		t0 := time.Now()
+		for i := int64(0); i < n; i++ {
+			res, err := c.Get(url)
+			if err == nil {
+				b, _ := io.ReadAll(res.Body)
+				res.Body.Close()
+				check += len(b)
+			}
+		}
+		report(what, time.Since(t0).Seconds(), float64(n), "")
+		srv.Close()
+		ok = check == int(n)*13
+	case "h2_upload", "h2_download":
+		// the C++ side's cases of the same names (DESIGN 1388): a body of k bytes (32768 by default) over HTTP/2
+		// by prior knowledge, one kept connection; h2_upload a POST the handler reads whole, its answer the count;
+		// h2_download a GET the client reads whole
+		if n == 0 {
+			n = 8000
+		}
+		k := 32768
+		if len(os.Args) > 3 {
+			if v, err := strconv.Atoi(os.Args[3]); err == nil && v > 0 {
+				k = v
+			}
+		}
+		up := what == "h2_upload"
+		blob := make([]byte, k)
+		for i := range blob {
+			blob[i] = byte('a' + i%26)
+		}
+		count := strconv.Itoa(k)
+		l := listen()
+		mux := http.NewServeMux()
+		mux.HandleFunc("POST /up", func(w http.ResponseWriter, r *http.Request) {
+			b, err := io.ReadAll(r.Body)
+			if err != nil {
+				io.WriteString(w, "failed")
+				return
+			}
+			io.WriteString(w, strconv.Itoa(len(b)))
+		})
+		mux.HandleFunc("GET /down", func(w http.ResponseWriter, r *http.Request) {
+			w.Write(blob)
+		})
+		var p http.Protocols
+		p.SetUnencryptedHTTP2(true)
+		srv := &http.Server{Handler: mux, Protocols: &p}
+		tr := &http.Transport{Protocols: &p}
+		go srv.Serve(l)
+		url := "http://" + l.Addr().String() + "/down"
+		if up {
+			url = "http://" + l.Addr().String() + "/up"
+		}
+		c := &http.Client{Transport: tr}
+		check := 0
+		once := func() {
+			var req *http.Request
+			if up {
+				req, _ = http.NewRequest("POST", url, bytes.NewReader(blob))
+			} else {
+				req, _ = http.NewRequest("GET", url, nil)
+			}
+			res, err := c.Do(req)
+			if err != nil {
+				return
+			}
+			b, _ := io.ReadAll(res.Body)
+			res.Body.Close()
+			if (up && string(b) == count) || (!up && len(b) == k) {
+				check++
+			}
+		}
+		for i := 0; i < 20; i++ { // warm-up: the connection made
+			once()
+		}
+		check = 0
+		t0 := time.Now()
+		for i := int64(0); i < n; i++ {
+			once()
+		}
+		report(what, time.Since(t0).Seconds(), float64(n), fmt.Sprintf(" bytes=%d", k))
+		srv.Close()
+		ok = check == int(n)
 	case "compress_json", "compress_stream":
 		if n == 0 {
 			n = 3000
@@ -1014,7 +1624,7 @@ func main() {
 		ok = made == n && k == n
 	case "udp_multicast":
 		ok = benchMulticast(n)
-	case "tls_handshake", "tls_resume", "tls_mtls", "tls_ech":
+	case "tls_handshake", "tls_resume", "tls_mtls", "tls_ech", "tls12_server_handshake", "tls12_server_resume", "tls_identity_for":
 		if n == 0 {
 			n = 2000
 		}
@@ -1032,8 +1642,13 @@ func main() {
 		curves := []tls.CurveID{tls.X25519}
 		scfg := &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS13, CurvePreferences: curves}
 		ccfg := &tls.Config{RootCAs: roots, ServerName: "localhost", MinVersion: tls.VersionTLS13, CurvePreferences: curves}
-		if what == "tls_resume" {
+		if what == "tls_resume" || what == "tls12_server_resume" {
 			ccfg.ClientSessionCache = tls.NewLRUClientSessionCache(64)
+		}
+		if what == "tls12_server_handshake" || what == "tls12_server_resume" {
+			scfg.MinVersion = tls.VersionTLS12
+			ccfg.MinVersion = tls.VersionTLS12
+			ccfg.MaxVersion = tls.VersionTLS12
 		}
 		if what == "tls_ech" {
 			config, key := echConfig("public.example")
@@ -1048,6 +1663,11 @@ func main() {
 			scfg.ClientAuth = tls.RequireAndVerifyClientCert
 			scfg.ClientCAs = roots
 			ccfg.Certificates = []tls.Certificate{cpair}
+		}
+		if what == "tls_identity_for" {
+			// the identity chosen per hello, as the C++ side's config::identity_for
+			scfg.Certificates = nil
+			scfg.GetCertificate = func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return &pair, nil }
 		}
 		l, err := tls.Listen("tcp", "127.0.0.1:0", scfg)
 		if err != nil {
@@ -1092,7 +1712,53 @@ func main() {
 		got := <-served
 		l.Close()
 		ok = warm == 1 && done == n && got == n+1
-	case "tls_stream":
+	case "duplex":
+		mb := n
+		if mb == 0 {
+			mb = 64
+		}
+		l := listen()
+		ok = duplexRun(what, l, func() net.Conn {
+			c, err := net.Dial("tcp", l.Addr().String())
+			if err != nil {
+				panic(err)
+			}
+			return c
+		}, mb<<20)
+	case "tls_duplex":
+		mb := n
+		if mb == 0 {
+			mb = 64
+		}
+		dir := "tests/net/tls_testdata/"
+		pair, err := tls.LoadX509KeyPair(dir+"ecdsa.pem", dir+"ecdsa.key")
+		if err != nil {
+			panic(err)
+		}
+		pem, err := os.ReadFile(dir + "ca.pem")
+		if err != nil {
+			panic(err)
+		}
+		roots := x509.NewCertPool()
+		roots.AppendCertsFromPEM(pem)
+		curves := []tls.CurveID{tls.X25519}
+		scfg := &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS13, CurvePreferences: curves}
+		ccfg := &tls.Config{RootCAs: roots, ServerName: "localhost", MinVersion: tls.VersionTLS13, CurvePreferences: curves}
+		l, err := tls.Listen("tcp", "127.0.0.1:0", scfg)
+		if err != nil {
+			panic(err)
+		}
+		ok = duplexRun(what, l, func() net.Conn {
+			c, err := tls.Dial("tcp", l.Addr().String(), ccfg)
+			if err != nil {
+				panic(err)
+			}
+			if err := c.Handshake(); err != nil {
+				panic(err)
+			}
+			return c
+		}, mb<<20)
+	case "tls_stream", "tls12_stream":
 		mb := n
 		if mb == 0 {
 			mb = 1024
@@ -1112,6 +1778,12 @@ func main() {
 		curves := []tls.CurveID{tls.X25519}
 		scfg := &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS13, CurvePreferences: curves}
 		ccfg := &tls.Config{RootCAs: roots, ServerName: "localhost", MinVersion: tls.VersionTLS13, CurvePreferences: curves}
+		if what == "tls12_stream" {
+			scfg.MinVersion = tls.VersionTLS12
+			ccfg.MinVersion = tls.VersionTLS12
+			ccfg.MaxVersion = tls.VersionTLS12
+			ccfg.CipherSuites = []uint16{tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256}
+		}
 		l, err := tls.Listen("tcp", "127.0.0.1:0", scfg)
 		if err != nil {
 			panic(err)
@@ -1152,7 +1824,7 @@ func main() {
 		c.Close()
 		got := <-received
 		wall := time.Since(t0).Seconds()
-		report("tls_stream", wall, float64(got), fmt.Sprintf(" GB/s=%.2f", float64(got)/wall/1e9))
+		report(what, wall, float64(got), fmt.Sprintf(" GB/s=%.2f", float64(got)/wall/1e9))
 		l.Close()
 		ok = got == sent
 	case "ws_echo", "ws_throughput":
@@ -1330,6 +2002,10 @@ func main() {
 		ok = warm == 1 && done == n
 	case "imap_noop", "imap_fetch_flags", "imap_fetch_body", "imap_fetch_envelope", "imap_search", "imap_append", "imap_pipeline":
 		ok = imapCase(what, n)
+	case "amqp_get_reader", "amqp_confirm_reader":
+		ok = amqpReaderCase(what, n)
+	case "nats_request_reader":
+		ok = natsReaderCase(what, n)
 	case "cookie_jar":
 		if n == 0 {
 			n = 1000000
@@ -1438,8 +2114,11 @@ func main() {
 		os.Exit(2)
 	}
 	if !ok {
+		fmt.Printf("%s FAILED: the case's check failed, no figure%s\n", what, failure)
+		fmt.Fprintf(os.Stderr, "%s FAILED: the case's check failed, no figure%s\n", what, failure)
 		os.Exit(1)
 	}
+	fmt.Print(figures)
 }
 
 // x/oauth2's Transport with the standard library alone: the token read under

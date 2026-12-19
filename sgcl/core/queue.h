@@ -5,27 +5,36 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "deque.h"
-#include "detail/nothrow_function.h"
-#include "vector.h"
+#include <sgcl/core/deque.h>
+#include <sgcl/core/detail/from_range.h>
+#include <sgcl/core/detail/nothrow_function.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/family.h>
+#include <sgcl/core/mixin/container_adapter.h>
+#include <sgcl/core/vector.h>
 
 #include <algorithm>
 #include <compare>
 #include <concepts>
-#include <functional>
 #include <iterator>
+#include <ranges>
 #include <type_traits>
 #include <utility>
 
-namespace sgcl {
+namespace sgcl::inline v1 {
     // std::queue and std::priority_queue over managed containers. The
     // containers hold tracked pointers, so an adapter lives where a
     // tracked_ptr may: on a thread's stack or inside a managed object.
+    // empty() and size() are mixin::container_adapter's, over c.
     template<class T, class Container = deque<T>>
-    class queue {
+    class queue
+    : public mixin::container_adapter<queue<T, Container>> {
+        friend class mixin::container_adapter<queue>;   // c, for empty and size
+
     public:
         using container_type = Container;
         using value_type = typename Container::value_type;
+        using families = sgcl::families<family::container_adapter<value_type>>;
         using size_type = typename Container::size_type;
         using reference = typename Container::reference;
         using const_reference = typename Container::const_reference;
@@ -47,6 +56,12 @@ namespace sgcl {
         : c(first, last) {
         }
 
+        // From a range, as C++23's from_range: the container made of it
+        template<detail::CompatibleRange<T> R>
+        SGCL_INLINE_HOT queue(from_range_t, R&& r)
+        : c(detail::container_of<Container>(std::forward<R>(r))) {
+        }
+
         SGCL_INLINE_HOT reference front() noexcept(noexcept(c.front())) {
             return c.front();
         }
@@ -63,14 +78,6 @@ namespace sgcl {
             return c.back();
         }
 
-        SGCL_INLINE_HOT bool empty() const noexcept(noexcept(c.empty())) {
-            return c.empty();
-        }
-
-        SGCL_INLINE_HOT size_type size() const noexcept(noexcept(c.size())) {
-            return c.size();
-        }
-
         SGCL_INLINE_HOT void push(const value_type& value) noexcept(noexcept(c.push_back(value))) {
             c.push_back(value);
         }
@@ -83,6 +90,10 @@ namespace sgcl {
         SGCL_INLINE_HOT decltype(auto) emplace(A&&... a) noexcept(noexcept(c.emplace_back(std::forward<A>(a)...))) {
             return c.emplace_back(std::forward<A>(a)...);
         }
+
+        // The elements of a range pushed in order (C++23): by the
+        // container's append_range when it has one
+        template<detail::CompatibleRange<T> R> SGCL_INLINE_HOT void push_range(R&& r) { detail::append_to(c, std::forward<R>(r)); }
 
         SGCL_INLINE_HOT void pop() noexcept(noexcept(c.pop_front())) {
             c.pop_front();
@@ -111,12 +122,16 @@ namespace sgcl {
         lhs.swap(rhs);
     }
 
-    template<class T, class Container = vector<T>, class Compare = std::less<typename Container::value_type>>
-    class priority_queue {
+    template<class T, class Container = vector<T>, class Compare = sgcl::less<typename Container::value_type>>
+    class priority_queue
+    : public mixin::container_adapter<priority_queue<T, Container, Compare>> {
+        friend class mixin::container_adapter<priority_queue>;   // c, for empty and size
+
     public:
         using container_type = Container;
         using value_compare = Compare;
         using value_type = typename Container::value_type;
+        using families = sgcl::families<family::container_adapter<value_type>>;
         using size_type = typename Container::size_type;
         using reference = typename Container::reference;
         using const_reference = typename Container::const_reference;
@@ -153,6 +168,15 @@ namespace sgcl {
             std::make_heap(c.begin(), c.end(), comp);
         }
 
+        // From a range, as C++23's from_range: the container made of it,
+        // then the heap made once
+        template<detail::CompatibleRange<T> R>
+        SGCL_INLINE_HOT priority_queue(from_range_t, R&& r, const Compare& compare = Compare())
+        : c(detail::container_of<Container>(std::forward<R>(r)))
+        , comp(compare) {
+            std::make_heap(c.begin(), c.end(), comp);
+        }
+
         template<std::input_iterator InputIt>
         SGCL_INLINE_HOT priority_queue(InputIt first, InputIt last, const Compare& compare, const Container& cont)
         : c(cont)
@@ -173,14 +197,6 @@ namespace sgcl {
             return c.front();
         }
 
-        SGCL_INLINE_HOT bool empty() const noexcept(noexcept(c.empty())) {
-            return c.empty();
-        }
-
-        SGCL_INLINE_HOT size_type size() const noexcept(noexcept(c.size())) {
-            return c.size();
-        }
-
         SGCL_INLINE_HOT void push(const value_type& value) noexcept(noexcept(c.push_back(value)) && _nothrow_heap()) {
             c.push_back(value);
             std::push_heap(c.begin(), c.end(), comp);
@@ -195,6 +211,14 @@ namespace sgcl {
         SGCL_INLINE_HOT void emplace(A&&... a) noexcept(noexcept(c.emplace_back(std::forward<A>(a)...)) && _nothrow_heap()) {
             c.emplace_back(std::forward<A>(a)...);
             std::push_heap(c.begin(), c.end(), comp);
+        }
+
+        // The elements of a range appended, then the heap made again once
+        // (C++23: make_heap over the whole container)
+        template<detail::CompatibleRange<T> R>
+        SGCL_INLINE_HOT void push_range(R&& r) {
+            detail::append_to(c, std::forward<R>(r));
+            std::make_heap(c.begin(), c.end(), comp);
         }
 
         SGCL_INLINE_HOT void pop() noexcept(noexcept(c.pop_back()) && _nothrow_heap()) {
@@ -233,12 +257,11 @@ namespace sgcl {
     // Deduction, as for std::queue and std::priority_queue
     template<class Container>
     queue(Container) -> queue<typename Container::value_type, Container>;
-    template<class InputIt>
-    queue(InputIt, InputIt) -> queue<std::iter_value_t<InputIt>>;
+    template<class InputIt> queue(InputIt, InputIt) -> queue<std::iter_value_t<InputIt>>;
     template<class Compare, class Container>
     priority_queue(Compare, Container) -> priority_queue<typename Container::value_type, Container, Compare>;
-    template<class InputIt, class Compare = std::less<std::iter_value_t<InputIt>>>
-    priority_queue(InputIt, InputIt, Compare = Compare()) -> priority_queue<std::iter_value_t<InputIt>, vector<std::iter_value_t<InputIt>>, Compare>;
-    template<class InputIt, class Compare, class Container>
-    priority_queue(InputIt, InputIt, Compare, Container) -> priority_queue<typename Container::value_type, Container, Compare>;
+    template<class InputIt, class Compare = sgcl::less<std::iter_value_t<InputIt>>> priority_queue(InputIt, InputIt, Compare = Compare()) -> priority_queue<std::iter_value_t<InputIt>, vector<std::iter_value_t<InputIt>>, Compare>;
+    template<class InputIt, class Compare, class Container> priority_queue(InputIt, InputIt, Compare, Container) -> priority_queue<typename Container::value_type, Container, Compare>;
+    template<std::ranges::input_range R> queue(from_range_t, R&&) -> queue<std::ranges::range_value_t<R>>;
+    template<std::ranges::input_range R, class Compare = sgcl::less<std::ranges::range_value_t<R>>> priority_queue(from_range_t, R&&, Compare = Compare()) -> priority_queue<std::ranges::range_value_t<R>, vector<std::ranges::range_value_t<R>>, Compare>;
 }

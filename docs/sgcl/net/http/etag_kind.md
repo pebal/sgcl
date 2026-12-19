@@ -3,7 +3,7 @@
 # sgcl::net::http::etag_kind
 
 ```cpp
-#include "sgcl/net/http/serve.h"   // or "sgcl/net/http.h"
+#include <sgcl/net/http/serve.h>   // or <sgcl/net/http.h>
 
 namespace sgcl::net::http {
     enum class etag_kind : uint8_t {
@@ -29,9 +29,9 @@ that resumes a download by its tag needs a strong one; with a weak one it resume
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 

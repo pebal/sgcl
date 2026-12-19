@@ -27,15 +27,15 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     auto key = crypto::hpke::private_key::generate(crypto::hpke::kem::dhkem_x25519);
-    auto s = crypto::hpke::sender::setup(key.public_key(), {}, "app");
-    auto r = crypto::hpke::recipient::setup(s->enc(), key, {}, "app");
+    auto s = crypto::hpke::sender::setup(key.public_key(), {}, string("app").as_span());
+    auto r = crypto::hpke::recipient::setup(s->enc(), key, {}, string("app").as_span());
     println("{}", r->suite() == s->suite());
 }
 ```

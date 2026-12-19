@@ -3,15 +3,18 @@
 # sgcl::concurrent::queue\<T\>
 
 ```cpp
-#include "sgcl/concurrent/queue.h"   // or "sgcl/concurrent.h"
+#include <sgcl/concurrent/queue.h>   // or <sgcl/concurrent.h>
 
 namespace sgcl::concurrent {
     template<class T>
-    class queue;
+    class queue {
+    public:
+        using families = sgcl::families<family::queue<T>>;
+    };
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::concurrent::queue<T>` is an unbounded lock-free FIFO queue shared by any number of producers and
 consumers: the Michael–Scott queue in the form Java's `ConcurrentLinkedQueue` gives it, written as it is written
@@ -101,9 +104,9 @@ A node is allocated per element, and the unbounded queue is ten times the time o
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -157,3 +160,4 @@ Output:
 - [queue](../../core/queue/README.md): the sequential adapter
 - [atomic](../../core/atomic.md): what the head, the tail and the links are
 - [README: Lock-free containers](../README.md#lock-free-containers)
+- [concurrent::family::queue](../family/queue.md): the family of the queues

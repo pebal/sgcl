@@ -18,7 +18,8 @@ matches as itself and never as a filter of its own ("a*b" is `a\2ab`).
 
 ## Return value
 
-The escaped text.
+The escaped text: `value` itself, the same object, when nothing in it is escaped, with no string made;
+otherwise a new string.
 
 ## Complexity
 
@@ -31,8 +32,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/ldap.h"
+#include <sgcl/io.h>
+#include <sgcl/net/ldap.h>
 
 using namespace sgcl;
 
@@ -56,4 +57,5 @@ Output:
 
 ## See also
 
+- [dn_escape](dn_escape.md)
 - [search](client/search.md)

@@ -3,7 +3,7 @@
 # sgcl::collector::stepper
 
 ```cpp
-#include "sgcl/core/collector.h"   // or "sgcl/core.h"
+#include <sgcl/core/collector.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     class collector {
@@ -28,10 +28,10 @@ What the tests of the engine assert with it (`tests/core/stepping.cpp`): an obje
 into an old object is neither swept this cycle nor lost by the next; one made before the flip and released after
 the roots were traced is reachable by the state of its release alone; a store into an old, marked object after its
 page was traced is found by the next young cycle through the card; a `weak_ptr` locked before the weak phase holds
-its object through the cycle and reads null after it; a pointer loaded from an `atomic` after the stacks were
+its object through the cycle and locks null after it; a pointer loaded from an `atomic` after the stacks were
 scanned, its only other reference dropped, is a root by the state of the copy; a thread exiting before the scan
 takes its objects with it, one exiting after keeps them for the cycle; an object watched by an `expiry_queue` is
-kept for the drain; a block of cells is freed by the cycle after the one that saw its last cell go.
+published by the cycle that finds it unreachable, after its weak pointers are settled and before its sweep; a block of cells is freed by the cycle after the one that saw its last cell go.
 
 ## Rules
 
@@ -62,8 +62,8 @@ kept for the drain; a block of cells is freed by the cycle after the one that sa
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

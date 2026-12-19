@@ -6,7 +6,8 @@
 // The writer: what it writes, compact and indented; the mistakes it keeps
 // and flush() gives; a stream that fails under it; the async form; what it
 // writes reads back as the same tokens.
-#include "xml_common.h"
+#include <tests/encoding/xml_common.h>
+#include <tests/common/linearity.h>
 
 #include <chrono>
 
@@ -71,7 +72,7 @@ TEST(XmlWriter_Tests, Mistakes) {
         c.write(w);
         w.start("after").end();
         ASSERT_TRUE(w.last_error().has_value());
-        EXPECT_EQ(w.last_error()->code(), c.code) << w.last_error()->message().view();
+        EXPECT_EQ(w.last_error()->code(), c.code) << w.last_error()->message().as_string_view();
         auto r = w.flush();
         ASSERT_FALSE(r.has_value());
         EXPECT_EQ(r.error().code(), make_error_code(c.code));
@@ -109,19 +110,24 @@ TEST(XmlWriter_Tests, MistakesHaveNoPlace) {
     }
 }
 
-// One writer for its text: moved, as the reader is, never copied (two
-// writers would hold the same pending text)
-TEST(XmlWriter_Tests, MovedNotCopied) {
-    EXPECT_FALSE(std::is_copy_constructible_v<xml::writer>);
-    EXPECT_FALSE(std::is_copy_assignable_v<xml::writer>);
+// A handle (DESIGN 866, 870): a copy is the same writer, so its text is
+// written once whichever copy flushes it; a writer moved from is the same
+// writer too
+TEST(XmlWriter_Tests, ACopyIsTheSameWriter) {
+    EXPECT_TRUE(std::is_nothrow_copy_constructible_v<xml::writer>);
+    EXPECT_TRUE(std::is_nothrow_copy_assignable_v<xml::writer>);
     EXPECT_TRUE(std::is_nothrow_move_constructible_v<xml::writer>);
     EXPECT_TRUE(std::is_nothrow_move_assignable_v<xml::writer>);
     sgcl::tracked_ptr out = make_tracked<sink>();
     xml::writer w(out);
     w.start("a").text("t");
+    xml::writer copy = w;
     xml::writer moved(std::move(w));
-    moved.end();
+    EXPECT_TRUE(moved == w && copy == w);
+    copy.end();
+    EXPECT_EQ(w.depth(), 0u);
     EXPECT_TRUE(moved.flush().has_value());
+    EXPECT_TRUE(copy.flush().has_value());
     EXPECT_EQ(out->text, "<a>t</a>");
 }
 
@@ -134,6 +140,33 @@ TEST(XmlWriter_Tests, AFailingStream) {
     w.start("b").end();
     EXPECT_FALSE(w.flush().has_value());   // the stream's failure kept
     EXPECT_FALSE(w.last_error().has_value());     // no mistake of the document's
+}
+
+// After the stream failed every call is dropped, the mistakes among them
+// (an end with no element open, a name that is not one, a value with no
+// form): the writing stopped, no mistake was made, and every flush gives
+// the stream's failure (DESIGN 644: the stop is the core's own, not a
+// failure planted in it)
+TEST(XmlWriter_Tests, AFailedStreamStopsEveryCall) {
+    struct with_map {
+        map<string, int> m;
+        void describe(field_list& f) {
+            f.add("m", m);
+        }
+    };
+    xml::writer w(make_tracked<enc_test::broken>());
+    w.start("a").end();
+    ASSERT_FALSE(w.flush().has_value());
+    w.declaration();
+    w.end();
+    w.start("1b").start("c").attribute("d", "e").text("f").comment("g--").cdata("h").instruction("i", "j");
+    w.value("k", with_map{}).node(xml("l"));
+    EXPECT_EQ(w.depth(), 0u);
+    EXPECT_FALSE(w.last_error().has_value());
+    auto r = w.flush();
+    ASSERT_FALSE(r.has_value());
+    EXPECT_EQ(r.error().code(), std::errc::broken_pipe);
+    EXPECT_FALSE(w.last_error().has_value());
 }
 
 TEST(XmlWriter_Tests, AsyncFlush) {
@@ -190,19 +223,24 @@ TEST(XmlWriter_Tests, TokensWrittenReadBack) {
 }
 
 // A tag of many attributes: checked for a repeated name through a set, so
-// that a tree read from somewhere is written back in linear time
+// that a tree read from somewhere is written back in linear time. The
+// writing's growth checked (tests/common/linearity.h: n and 4n timed in one
+// run), not the clock: a bound of 3 s read 13.7 s under TSan (cm-test,
+// 2026-10-13) for what is linear there too
 TEST(XmlWriter_Tests, ManyAttributes) {
-    std::string doc = "<a";
-    for (int i = 0; i < 100000; ++i) {
-        doc += " a" + std::to_string(i) + "='" + std::to_string(i) + "'";
-    }
-    doc += "/>";
-    auto t0 = std::chrono::steady_clock::now();
+    auto tag = [](size_t n) {
+        std::string doc = "<a";
+        for (size_t i = 0; i < n; ++i) {
+            doc += " a" + std::to_string(i) + "='" + std::to_string(i) + "'";
+        }
+        return doc + "/>";
+    };
+    const std::string doc = tag(100000);
     auto tree = xml::parse(string(doc)).value();
     EXPECT_EQ(tree.to_string().size(), doc.size());   // the same but for the quotes, one for one
     EXPECT_EQ(value_of(xml::parse(tree.to_string())), tree);
-    auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
-    EXPECT_LT(ms, 3000);
+    EXPECT_LINEAR([&](size_t n) { return xml::parse(string(tag(n))).value(); },
+                  [](const auto& t) { return t.to_string().size(); }, linearity::Options{.n = 2000, .max_n = size_t(1) << 18, .repeats = 3});
     sgcl::tracked_ptr out = make_tracked<sink>();
     xml::writer w(out);
     w.start("a");

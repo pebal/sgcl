@@ -3,7 +3,7 @@
 # sgcl::net::imap::flag_update
 
 ```cpp
-#include "sgcl/net/imap/types.h"   // or "sgcl/net/imap.h"
+#include <sgcl/net/imap/types.h>   // or <sgcl/net/imap.h>
 
 namespace sgcl::net::imap {
     struct flag_update {
@@ -13,7 +13,7 @@ namespace sgcl::net::imap {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 The new flags of a message, as the server asks a [backend](backend/README.md)'s `store` to keep them: the whole set,
 not a change of it.
@@ -28,8 +28,8 @@ not a change of it.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/imap.h"
+#include <sgcl/io.h>
+#include <sgcl/net/imap.h>
 
 using namespace sgcl;
 

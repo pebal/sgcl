@@ -5,7 +5,7 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "sgcl/sgcl.h"
+#include <sgcl/core.h>
 
 #include <gtest/gtest.h>
 

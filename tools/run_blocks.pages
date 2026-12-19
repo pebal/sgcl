@@ -4,14 +4,45 @@
 # --echo URL, --tls HOST:PORT[=TEXT], --skip N for program N of the page,
 # page_N, that is not compiled: a fragment, a server with no request block,
 # a program that needs arguments or the network). Pages not named here run with none.
+README.md --tmp --skip 0 --skip 5
 docs/sgcl/io/mapping/README.md --tmp
 docs/sgcl/io/working_dir.md --tmp
 docs/sgcl/io/chdir.md --tmp
 docs/sgcl/io/seek_from.md --tmp
+docs/sgcl/io/stream/README.md --tmp
+docs/sgcl/io/stream/stream.md --tmp
+docs/sgcl/io/stream/as_reader.md --tmp
+docs/sgcl/io/stream/read.md --tmp
+docs/sgcl/io/stream/write.md --tmp
+docs/sgcl/io/stream/close.md --tmp
+docs/sgcl/io/stream/read_full.md --tmp
+docs/sgcl/io/stream/read_all.md --tmp
+docs/sgcl/io/stream/read_all_text.md --tmp
+docs/sgcl/io/stream/copy_to.md --tmp
+docs/sgcl/io/stream/copy_from.md --tmp
+docs/sgcl/io/stream/has_read.md --tmp
+docs/sgcl/io/stream/has_async_read.md --tmp
+docs/sgcl/io/stream/has_write.md --tmp
+docs/sgcl/io/stream/has_async_write.md --tmp
+docs/sgcl/io/stream/fd.md --tmp
+docs/sgcl/io/stream/operator_bool.md --tmp
+docs/sgcl/io/stream/operator_cmp.md --tmp
+docs/sgcl/io/random_source/README.md --tmp
+docs/sgcl/io/random_source/random_source.md --tmp
+docs/sgcl/io/random_source/read_at.md --tmp
+docs/sgcl/io/random_source/seek.md --tmp
+docs/sgcl/io/random_source/stream_size.md --tmp
+docs/sgcl/io/random_source/tell.md --tmp
+docs/sgcl/io/random_source/rewind.md --tmp
+docs/sgcl/io/random_source/has_async_read_at.md --tmp
+docs/sgcl/io/random_source/operator_bool.md --tmp
+docs/sgcl/io/random_source/operator_cmp.md --tmp
 docs/sgcl/io/mixin/seeker/tell.md --tmp
-docs/sgcl/io/mixin/seeker/size.md --tmp
+docs/sgcl/io/mixin/seeker/stream_size.md --tmp
 docs/sgcl/io/mixin/seeker/rewind.md --tmp
 docs/sgcl/io/file/README.md --tmp
+docs/sgcl/io/file/allocate.md --tmp
+docs/sgcl/io/file/barrier.md --tmp
 docs/sgcl/io/file/chmod.md --tmp
 docs/sgcl/io/file/close.md --tmp
 docs/sgcl/io/file/fd.md --tmp
@@ -27,6 +58,7 @@ docs/sgcl/io/file/read_at.md --tmp
 docs/sgcl/io/file/seek.md --tmp
 docs/sgcl/io/file/stat.md --tmp
 docs/sgcl/io/file/sync.md --tmp
+docs/sgcl/io/file/sync_data.md --tmp
 docs/sgcl/io/file/truncate.md --tmp
 docs/sgcl/io/file/write.md --tmp
 docs/sgcl/io/file/write_at.md --tmp
@@ -64,9 +96,13 @@ docs/sgcl/io/permissions.md --tmp
 docs/sgcl/io/file_type.md --tmp
 docs/sgcl/io/walk_action.md --tmp
 docs/sgcl/io/file_info/README.md --tmp
-docs/sgcl/io/file_info/is_regular.md --tmp
-docs/sgcl/io/file_info/is_directory.md --tmp
-docs/sgcl/io/file_info/is_symlink.md --tmp
+docs/sgcl/io/mixin/file_status/README.md --tmp
+docs/sgcl/io/family/file_status.md --tmp
+docs/sgcl/io/family/seeker.md --tmp
+docs/sgcl/io/file/stream_size.md --tmp
+docs/sgcl/io/mixin/file_status/is_regular.md --tmp
+docs/sgcl/io/mixin/file_status/is_directory.md --tmp
+docs/sgcl/io/mixin/file_status/is_symlink.md --tmp
 docs/sgcl/io/directory_entry/README.md --tmp
 docs/sgcl/io/directory_entry/is_directory.md --tmp
 docs/sgcl/io/directory_entry/info.md --tmp
@@ -88,18 +124,11 @@ docs/sgcl/io/last_error.md --tmp
 docs/sgcl/encoding/json/parse.md --tmp
 docs/sgcl/encoding/json/load.md --tmp
 docs/sgcl/encoding/json/save.md --tmp
-docs/sgcl/encoding/icalendar/load.md --tmp
-docs/sgcl/encoding/icalendar/save.md --tmp
-docs/sgcl/encoding/vcard/load.md --tmp
-docs/sgcl/encoding/vcard/save.md --tmp
-docs/sgcl/encoding/dotenv/load.md --tmp
-docs/sgcl/encoding/dotenv/save.md --tmp
-docs/sgcl/encoding/ini/load.md --tmp
-docs/sgcl/encoding/ini/save.md --tmp
-docs/sgcl/encoding/toml/load.md --tmp
-docs/sgcl/encoding/toml/save.md --tmp
-docs/sgcl/encoding/yaml/load.md --tmp
-docs/sgcl/encoding/yaml/save.md --tmp
+docs/sgcl/encoding/vcard/load_all.md --tmp
+docs/sgcl/encoding/family/file_format.md --tmp
+docs/sgcl/encoding/mixin/file_format/load.md --tmp
+docs/sgcl/encoding/mixin/file_format/save.md --tmp
+docs/sgcl/encoding/mixin/file_format/README.md --tmp
 docs/sgcl/hash/mixin/hasher/copy_from.md --tmp
 docs/sgcl/hash/mixin/hasher/of_file.md --tmp
 docs/sgcl/crypto/digest_file.md --tmp
@@ -110,6 +139,9 @@ docs/sgcl/encoding/xml-reader/next.md --tmp
 docs/sgcl/encoding/xml-reader/xml-reader.md --tmp
 docs/sgcl/encoding/csv/load.md --tmp
 docs/sgcl/encoding/csv/save.md --tmp
+docs/sgcl/encoding/compound_file/open.md --tmp
+docs/sgcl/encoding/compound_file/load.md --tmp
+docs/sgcl/encoding/compound_file_writer/README.md --tmp
 docs/sgcl/codec/image/save.md --tmp
 docs/sgcl/codec/load.md --tmp
 docs/sgcl/codec/save.md --tmp
@@ -140,6 +172,7 @@ docs/sgcl/compress/zip-archive/open.md --tmp
 docs/sgcl/compress/zip-create.md --tmp
 docs/sgcl/compress/zip-extract.md --tmp
 docs/sgcl/compress/zip-options.md --tmp
+docs/sgcl/compress/zip-encryption.md --tmp
 docs/sgcl/compress/zip-writer/README.md --tmp
 docs/sgcl/compress/zip-writer/add_file.md --tmp
 docs/sgcl/compress/tar-writer/add_file.md --tmp
@@ -250,14 +283,12 @@ docs/sgcl/net/sftp/file/read_at.md --tmp
 docs/sgcl/net/sftp/file/seek.md --tmp
 docs/sgcl/net/sftp/file/set_stat.md --tmp
 docs/sgcl/net/sftp/file/stat.md --tmp
+docs/sgcl/net/sftp/file/stream_size.md --tmp
 docs/sgcl/net/sftp/file/sync.md --tmp
 docs/sgcl/net/sftp/file/truncate.md --tmp
 docs/sgcl/net/sftp/file/write.md --tmp
 docs/sgcl/net/sftp/file/write_at.md --tmp
 docs/sgcl/net/sftp/file_info/README.md --tmp
-docs/sgcl/net/sftp/file_info/is_directory.md --tmp
-docs/sgcl/net/sftp/file_info/is_regular.md --tmp
-docs/sgcl/net/sftp/file_info/is_symlink.md --tmp
 docs/sgcl/net/sftp/file_system_info.md --tmp
 docs/sgcl/net/sftp/limits.md --tmp
 docs/sgcl/net/sftp/serve.md --tmp
@@ -271,6 +302,7 @@ docs/sgcl/net/imap/maildir_backend/create.md --tmp
 docs/sgcl/net/imap/maildir_backend/expunge.md --tmp
 docs/sgcl/net/imap/maildir_backend/mailboxes.md --tmp
 docs/sgcl/net/imap/maildir_backend/maildir_backend.md --tmp
+docs/sgcl/net/imap/maildir_backend/operator_cmp.md --tmp
 docs/sgcl/net/imap/maildir_backend/open.md --tmp
 docs/sgcl/net/imap/maildir_backend/path.md --tmp
 docs/sgcl/net/imap/maildir_backend/quota.md --tmp
@@ -348,6 +380,7 @@ docs/sgcl/net/ldap/client/start_tls.md --slapd localhost:3890
 docs/sgcl/net/ldap/client/unbind.md --slapd localhost:3890
 docs/sgcl/net/ldap/client/who_am_i.md --slapd localhost:3890
 docs/sgcl/net/ldap/deref.md --slapd localhost:3890
+docs/sgcl/net/ldap/dn_escape.md --slapd localhost:3890
 docs/sgcl/net/ldap/entry/README.md --slapd localhost:3890
 docs/sgcl/net/ldap/entry/get.md --slapd localhost:3890
 docs/sgcl/net/ldap/entry/get_all.md --slapd localhost:3890
@@ -428,6 +461,7 @@ docs/sgcl/net/nats/client/server_id.md --nats localhost:4222
 docs/sgcl/net/nats/client/subscribe.md --nats localhost:4222
 docs/sgcl/net/nats/errc.md --nats localhost:4222
 docs/sgcl/net/nats/message/README.md --nats localhost:4222
+docs/sgcl/net/nats/message/text.md --nats localhost:4222
 docs/sgcl/net/nats/subscription/README.md --nats localhost:4222
 docs/sgcl/net/nats/subscription/dropped.md --nats localhost:4222
 docs/sgcl/net/nats/subscription/operator_bool.md --nats localhost:4222
@@ -460,7 +494,166 @@ docs/sgcl/net/webdav/client_options.md --tmp
 docs/sgcl/net/webdav/resource.md --tmp
 docs/sgcl/net/webdav/server/README.md --tmp
 docs/sgcl/net/webdav/server/async_serve.md --tmp
+docs/sgcl/net/webdav/server/close.md --tmp
 docs/sgcl/net/webdav/server/operator_bool.md --tmp
 docs/sgcl/net/webdav/server/operator_cmp.md --tmp
 docs/sgcl/net/webdav/server/server.md --tmp
 docs/sgcl/net/webdav/server_options.md --tmp
+docs/sgcl/encoding/plist/load.md --tmp
+docs/sgcl/encoding/settings/README.md --tmp
+docs/sgcl/io/write_options.md --tmp
+docs/sgcl/io/copy_dir.md --tmp
+docs/sgcl/io/copy_dir_options.md --tmp
+docs/sgcl/io/umask.md --tmp
+docs/sgcl/io/move_to_trash.md --tmp
+docs/sgcl/io/dir_fs.md --tmp
+docs/sgcl/io/launch.md --tmp --skip 0
+docs/sgcl/io/reveal.md --tmp --skip 0
+docs/sgcl/core/collector/write_heap_snapshot.md --tmp
+docs/sgcl/net/peer_credentials.md --tmp
+docs/sgcl/net/connection/peer_credentials.md --tmp
+docs/sgcl/net/ssh/config/load.md --tmp
+docs/sgcl/net/s3/client/download.md --tmp
+docs/sgcl/net/s3/client/upload.md --tmp
+docs/sgcl/net/s3/serve.md --tmp
+docs/sgcl/net/s3/storage/README.md --tmp
+docs/sgcl/net/s3/storage/directory.md --tmp
+docs/sgcl/net/sigv4/chunked_writer.md --tmp
+docs/sgcl/net/sigv4/chunked_reader.md --tmp
+docs/sgcl/net/dns-zone/load.md --tmp
+docs/sgcl/net/dns-blocklist/load.md --tmp
+docs/sgcl/net/dns-name_server-secondary_options.md --tmp
+docs/sgcl/office/arrow_reader/open.md --tmp
+docs/sgcl/office/arrow_writer/README.md --tmp
+docs/sgcl/office/avro_file_reader/open.md --tmp
+docs/sgcl/office/avro_file_writer/README.md --tmp
+docs/sgcl/office/read_avro.md --tmp
+docs/sgcl/office/read_sheet.md --tmp
+docs/sgcl/office/workbook/open.md --tmp
+docs/sgcl/office/workbook_write_options.md --tmp
+docs/sgcl/office/workbook_writer/README.md --tmp
+docs/sgcl/office/workbook_writer/create.md --tmp
+docs/sgcl/office/write_avro.md --tmp
+docs/sgcl/office/write_sheet.md --tmp
+docs/sgcl/io/watch_text_files.md --tmp
+# sgcl::sim (DESIGN 609): compiled for the library's simulation variant (sgcl_sim)
+docs/sgcl/sim/check_failed.md --sim
+docs/sgcl/sim/explore.md --sim
+docs/sgcl/sim/explore_options.md --sim
+docs/sgcl/sim/explore_summary.md --sim
+docs/sgcl/sim/failure/README.md --sim
+docs/sgcl/sim/failure/failure.md --sim
+docs/sgcl/sim/failure/at.md --sim
+docs/sgcl/sim/failure/faults.md --sim
+docs/sgcl/sim/failure/kind.md --sim
+docs/sgcl/sim/failure/message.md --sim
+docs/sgcl/sim/failure/scenario.md --sim
+docs/sgcl/sim/failure/seed.md --sim
+docs/sgcl/sim/failure/signature.md --sim
+docs/sgcl/sim/failure/step.md --sim
+docs/sgcl/sim/failure/trace_path.md --sim
+docs/sgcl/sim/failure_kind.md --sim
+docs/sgcl/sim/init.md --sim
+docs/sgcl/sim/machine/README.md --sim
+docs/sgcl/sim/machine/crash.md --sim
+docs/sgcl/sim/machine/disk.md --sim
+docs/sgcl/sim/machine/host.md --sim
+docs/sgcl/sim/machine/is_up.md --sim
+docs/sgcl/sim/machine/machine.md --sim
+docs/sgcl/sim/machine/name.md --sim
+docs/sgcl/sim/machine/operator_bool.md --sim
+docs/sgcl/sim/machine/operator_cmp.md --sim
+docs/sgcl/sim/machine/restart.md --sim
+docs/sgcl/sim/machine/run.md --sim
+docs/sgcl/sim/machine/set_faults.md --sim
+docs/sgcl/sim/machine/signal.md --sim
+docs/sgcl/sim/machine_options.md --sim
+docs/sgcl/sim/options.md --sim
+docs/sgcl/sim/run.md --sim
+docs/sgcl/sim/scenario/README.md --sim
+docs/sgcl/sim/scenario/name.md --sim
+docs/sgcl/sim/scenario/scenario.md --sim
+docs/sgcl/sim/scenario/test.md --sim
+docs/sgcl/sim/schedule.md --sim
+docs/sgcl/sim/summary.md --sim
+docs/sgcl/sim/trace.md --sim
+docs/sgcl/sim/trace_level.md --sim
+docs/sgcl/sim/world/README.md --sim
+docs/sgcl/sim/world/add_machine.md --sim
+docs/sgcl/sim/world/check.md --sim
+docs/sgcl/sim/world/main_machine.md --sim
+docs/sgcl/sim/world/network.md --sim
+docs/sgcl/sim/world/now.md --sim
+docs/sgcl/sim/world/operator_bool.md --sim
+docs/sgcl/sim/world/operator_cmp.md --sim
+docs/sgcl/sim/world/random.md --sim
+docs/sgcl/sim/world/seed.md --sim
+docs/sgcl/sim/world/set_faults.md --sim
+docs/sgcl/sim/world/sometimes.md --sim
+docs/sgcl/sim/world/world.md --sim
+docs/sgcl/io/follow.md --tmp
+docs/sgcl/io/follow_options.md --tmp
+docs/sgcl/io/follower/README.md --tmp
+docs/sgcl/io/follower/close.md --tmp
+docs/sgcl/io/follower/offset.md --tmp
+docs/sgcl/io/follower/operator_cmp.md --tmp
+docs/sgcl/io/follower/path.md --tmp
+docs/sgcl/io/follower/read.md --tmp
+docs/sgcl/io/follower/rotations.md --tmp
+docs/sgcl/io/fs_file/sync.md --tmp
+docs/sgcl/slog/audit_file/README.md --tmp
+docs/sgcl/slog/audit_file/open.md --tmp
+docs/sgcl/slog/audit_file/write.md --tmp
+docs/sgcl/slog/audit_file/checkpoint.md --tmp
+docs/sgcl/slog/audit_file/close.md --tmp
+docs/sgcl/slog/audit_file/path.md --tmp
+docs/sgcl/slog/audit_file/sequence.md --tmp
+docs/sgcl/slog/audit_file/operator_cmp.md --tmp
+docs/sgcl/slog/audit_options.md --tmp
+docs/sgcl/slog/audit_report.md --tmp
+docs/sgcl/slog/audit_report-break_point.md --tmp
+docs/sgcl/slog/verify_audit.md --tmp
+docs/sgcl/net/sftp/access.md --tmp
+docs/sgcl/crypto/pkcs11.md --pkcs11 /usr/local/lib/softhsm/libsofthsm2.so
+docs/sgcl/crypto/pkcs11-slot.md --pkcs11 /usr/local/lib/softhsm/libsofthsm2.so
+docs/sgcl/crypto/pkcs11-token_info.md --pkcs11 /usr/local/lib/softhsm/libsofthsm2.so
+docs/sgcl/crypto/pkcs11-object_class.md --pkcs11 /usr/local/lib/softhsm/libsofthsm2.so
+docs/sgcl/crypto/pkcs11-object.md --pkcs11 /usr/local/lib/softhsm/libsofthsm2.so
+docs/sgcl/crypto/pkcs11-generate_options.md --pkcs11 /usr/local/lib/softhsm/libsofthsm2.so
+docs/sgcl/crypto/pkcs11-module/README.md --pkcs11 /usr/local/lib/softhsm/libsofthsm2.so
+docs/sgcl/crypto/pkcs11-module/close.md --pkcs11 /usr/local/lib/softhsm/libsofthsm2.so
+docs/sgcl/crypto/pkcs11-module/description.md --pkcs11 /usr/local/lib/softhsm/libsofthsm2.so
+docs/sgcl/crypto/pkcs11-module/load.md --pkcs11 /usr/local/lib/softhsm/libsofthsm2.so
+docs/sgcl/crypto/pkcs11-module/manufacturer.md --pkcs11 /usr/local/lib/softhsm/libsofthsm2.so
+docs/sgcl/crypto/pkcs11-module/pkcs11-module.md --pkcs11 /usr/local/lib/softhsm/libsofthsm2.so
+docs/sgcl/crypto/pkcs11-module/open.md --pkcs11 /usr/local/lib/softhsm/libsofthsm2.so
+docs/sgcl/crypto/pkcs11-module/slots.md --pkcs11 /usr/local/lib/softhsm/libsofthsm2.so
+docs/sgcl/crypto/pkcs11-module/token.md --pkcs11 /usr/local/lib/softhsm/libsofthsm2.so
+docs/sgcl/crypto/pkcs11-module/version.md --pkcs11 /usr/local/lib/softhsm/libsofthsm2.so
+docs/sgcl/crypto/pkcs11-session/README.md --pkcs11 /usr/local/lib/softhsm/libsofthsm2.so
+docs/sgcl/crypto/pkcs11-session/certificate.md --pkcs11 /usr/local/lib/softhsm/libsofthsm2.so
+docs/sgcl/crypto/pkcs11-session/certificates.md --pkcs11 /usr/local/lib/softhsm/libsofthsm2.so
+docs/sgcl/crypto/pkcs11-session/close.md --pkcs11 /usr/local/lib/softhsm/libsofthsm2.so
+docs/sgcl/crypto/pkcs11-session/destroy.md --pkcs11 /usr/local/lib/softhsm/libsofthsm2.so
+docs/sgcl/crypto/pkcs11-session/generate.md --pkcs11 /usr/local/lib/softhsm/libsofthsm2.so
+docs/sgcl/crypto/pkcs11-session/key.md --pkcs11 /usr/local/lib/softhsm/libsofthsm2.so
+docs/sgcl/crypto/pkcs11-session/key_by_id.md --pkcs11 /usr/local/lib/softhsm/libsofthsm2.so
+docs/sgcl/crypto/pkcs11-session/login.md --pkcs11 /usr/local/lib/softhsm/libsofthsm2.so
+docs/sgcl/crypto/pkcs11-session/login_with_reader.md --pkcs11 /usr/local/lib/softhsm/libsofthsm2.so
+docs/sgcl/crypto/pkcs11-session/logout.md --pkcs11 /usr/local/lib/softhsm/libsofthsm2.so
+docs/sgcl/crypto/pkcs11-session/objects.md --pkcs11 /usr/local/lib/softhsm/libsofthsm2.so
+docs/sgcl/crypto/pkcs11-session/random.md --pkcs11 /usr/local/lib/softhsm/libsofthsm2.so
+docs/sgcl/crypto/pkcs11-session/store.md --pkcs11 /usr/local/lib/softhsm/libsofthsm2.so
+docs/sgcl/crypto/pkcs11-private_key/README.md --pkcs11 /usr/local/lib/softhsm/libsofthsm2.so
+docs/sgcl/crypto/pkcs11-private_key/decrypt_oaep.md --pkcs11 /usr/local/lib/softhsm/libsofthsm2.so
+docs/sgcl/crypto/pkcs11-private_key/derive.md --pkcs11 /usr/local/lib/softhsm/libsofthsm2.so
+docs/sgcl/crypto/pkcs11-private_key/from_uri.md --pkcs11 /usr/local/lib/softhsm/libsofthsm2.so
+docs/sgcl/crypto/pkcs11-private_key/id.md --pkcs11 /usr/local/lib/softhsm/libsofthsm2.so
+docs/sgcl/crypto/pkcs11-private_key/kind.md --pkcs11 /usr/local/lib/softhsm/libsofthsm2.so
+docs/sgcl/crypto/pkcs11-private_key/label.md --pkcs11 /usr/local/lib/softhsm/libsofthsm2.so
+docs/sgcl/crypto/pkcs11-private_key/public_key.md --pkcs11 /usr/local/lib/softhsm/libsofthsm2.so
+docs/sgcl/crypto/pkcs11-private_key/sign.md --pkcs11 /usr/local/lib/softhsm/libsofthsm2.so
+docs/sgcl/crypto/pkcs11-private_key/sign_digest.md --pkcs11 /usr/local/lib/softhsm/libsofthsm2.so
+docs/sgcl/crypto/pkcs11-private_key/sign_pss.md --pkcs11 /usr/local/lib/softhsm/libsofthsm2.so
+docs/sgcl/net/tls/identity/from_key.md --pkcs11 /usr/local/lib/softhsm/libsofthsm2.so
+docs/sgcl/net/dkim/signer/from_key.md --pkcs11 /usr/local/lib/softhsm/libsofthsm2.so

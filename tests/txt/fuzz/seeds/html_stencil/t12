@@ -1,0 +1,1 @@
+<script>x = a -{{/* c */}}- /{{ .x }}/i; while (i-->0) {{ .x }};</script>

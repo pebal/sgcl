@@ -7,8 +7,9 @@ encoder() noexcept;                        // (1)
 encoder(const encoder& other) noexcept;    // (2)
 ```
 
-1. An encoder that holds no stream: `!e` is `true`, and any other operation on it is a contract violation,
-   checked by `assert`. An encoder with a stream is made by [ascii85::encoder_to](../ascii85/encoder_to.md).
+1. An encoder that holds no stream: `!e` is `true`; `operator bool` and `==` work on it, and every other operation
+   throws `std::logic_error` at the call, an async form before its task is made. An encoder with a stream is made by
+   [ascii85::encoder_to](../ascii85/encoder_to.md).
 2. A handle of the stream `other` holds: the two are one encoder, and what one writes the other's `close()`
    ends.
 
@@ -29,8 +30,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -43,7 +44,7 @@ int main() {
     encoding::ascii85::encoder copy = a85;
     a85.write("h");
     copy.write("i");
-    copy.close();
+    if (auto done = copy.close(); !done) println("{}", done.error().message());
     println("{} {}", out.text(), a85.is_closed());
 }
 ```

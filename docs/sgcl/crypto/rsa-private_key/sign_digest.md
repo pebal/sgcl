@@ -3,7 +3,7 @@
 # sgcl::crypto::rsa::private_key::sign_digest
 
 ```cpp
-vector<byte> sign_digest(hash_id id, const slice<const byte>& digest) const;
+vector<byte> sign_digest(hash_id id, span<const byte> digest) const;
 ```
 
 Returns the PKCS #1 v1.5 signature (RFC 8017 §8.2.1) of a digest the program made by the hash `id` names:
@@ -37,9 +37,9 @@ Cubic in the bits of the modulus: two exponentiations by numbers of half its len
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

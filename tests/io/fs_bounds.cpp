@@ -9,7 +9,9 @@
 // or change type during a walk, a file copied onto itself, times before
 // 1970, a mapping and a region of size 0, variables with empty names and
 // values, patterns malformed after a separator.
-#include "tests/types.h"
+#include <tests/types.h>
+#include <tests/common/temp_dir.h>
+#include <src/io/detail/c_text.h>   // holds_nul_or, env_name_valid: the check of a name handed to the system
 
 using namespace sgcl::async;
 
@@ -27,7 +29,7 @@ namespace {
         std::string _dir;
 
         void SetUp() override {
-            auto d = make_temp_dir({}, "sgcl-fs-bounds-*");
+            auto d = make_temp_dir(sgcl_test::temp_root_str(), "sgcl-fs-bounds-*");
             ASSERT_TRUE(d) << d.error().message();
             _dir = d->str();
         }
@@ -168,7 +170,7 @@ TEST_F(IoFsBounds_Tests, AWalkWhoseEntriesChange) {
     std::vector<std::string> seen;
     string a = at("root/a"), b = at("root/b");
     auto r = walk_dir(at("root"), [&](const directory_entry& e, const optional<io::error>& err) {
-        seen.push_back(std::string(e.name.view()) + (err ? (err->is_not_found() ? "!gone" : "!err") : ""));
+        seen.push_back(std::string(e.name.as_string_view()) + (err ? (err->is_not_found() ? "!gone" : "!err") : ""));
         if (!err && e.path == a) {
             (void)io::remove(a);
         }
@@ -182,10 +184,10 @@ TEST_F(IoFsBounds_Tests, AWalkWhoseEntriesChange) {
     std::vector<std::string> want = {"a", "a!gone", "b", "b!err", "c"};
     EXPECT_EQ(seen, want);
 
-    auto async_seen = std::make_shared<std::vector<std::string>>();
+    sgcl::tracked_ptr async_seen = sgcl::make_tracked<std::vector<std::string>>();   // shared with the walk's callback
     ASSERT_TRUE(mkdir(at("root/a")));
     auto ar = spawn(async_walk_dir(at("root"), [async_seen, a](const directory_entry& e, const optional<io::error>& err) {
-        async_seen->push_back(std::string(e.name.view()) + (err ? "!err" : ""));
+        async_seen->push_back(std::string(e.name.as_string_view()) + (err ? "!err" : ""));
         if (!err && e.path == a) {
             (void)io::remove(a);
         }
@@ -283,6 +285,55 @@ TEST_F(IoFsBounds_Tests, SharedMemoryAtItsBounds) {
     EXPECT_TRUE(zero->is_closed());
     EXPECT_TRUE(zero->close());
     ASSERT_TRUE(io::shared_memory::remove(string(zero_name.c_str() + 1)));
+}
+
+// The test of a name (src/io/detail/c_text.h), its NEON form from 16 bytes
+// and its portable word form, against a plain byte loop over the domain up to
+// 80 bytes: every length, every byte value at every position of a text of
+// 'a's, the two bytes it looks for at two positions at once; and
+// env_name_valid against its definition. The lengths cross the eight-byte
+// step and its overlapping last word (7, 8, 9, 15) and NEON's step of 16 and
+// its overlapping last one (16, 17, 31, 32, 33) (DESIGN 1512)
+TEST(IoOsBounds_Tests, TheNameCheckEqualsAByteLoop) {
+    auto plain = [](std::string_view s, char other) {
+        for (char c : s) {
+            if (c == 0 || c == other) {
+                return true;
+            }
+        }
+        return false;
+    };
+    long checked = 0;
+    for (size_t n = 0; n <= 80; ++n) {   // the words under 16 bytes, NEON's steps of 16 and its overlapping last one above
+        std::string text(n, 'a');
+        EXPECT_FALSE(sgcl::io::detail::holds_nul_or<'='>(text));
+        EXPECT_FALSE(sgcl::io::detail::holds_nul_or_words<'='>(text));
+        for (size_t at = 0; at < n; ++at) {
+            for (int b = 0; b < 256; ++b) {
+                text[at] = char(b);
+                const std::string_view v(text);
+                ASSERT_EQ(sgcl::io::detail::holds_nul_or<'='>(v), plain(v, '=')) << n << " " << at << " " << b;
+                ASSERT_EQ(sgcl::io::detail::holds_nul_or<0>(v), plain(v, 0)) << n << " " << at << " " << b;
+                ASSERT_EQ(sgcl::io::detail::holds_nul_or_words<'='>(v), plain(v, '=')) << n << " " << at << " " << b;   // the portable form, against the same loop
+                ASSERT_EQ(sgcl::io::detail::holds_nul_or_words<0>(v), plain(v, 0)) << n << " " << at << " " << b;
+                ASSERT_EQ(sgcl::io::detail::env_name_valid(v), !v.empty() && !plain(v, '=')) << n << " " << at << " " << b;
+                ++checked;
+            }
+            text[at] = 'a';
+            for (size_t at2 = at + 1; at2 < n; ++at2) {
+                for (char x : {char(0), '='}) {
+                    text[at] = x == 0 ? '=' : char(0);
+                    text[at2] = x;
+                    ASSERT_TRUE(sgcl::io::detail::holds_nul_or<'='>(text)) << n << " " << at << " " << at2;
+                    ASSERT_TRUE(sgcl::io::detail::holds_nul_or_words<'='>(text)) << n << " " << at << " " << at2;
+                    text[at2] = 'a';
+                }
+                text[at] = 'a';
+            }
+        }
+    }
+    EXPECT_EQ(checked, 256L * (80 * 81 / 2));
+    EXPECT_FALSE(sgcl::io::detail::env_name_valid(std::string_view()));
 }
 
 // Variables: an empty name and one with '=' refused; an empty value is a
@@ -444,7 +495,7 @@ TEST(IoOsBounds_Tests, PrintAtItsBounds) {
         std::string text(n, 'p');
         println(b, "{}", std::string_view(text));
         EXPECT_EQ(b.size(), n + 1);
-        EXPECT_EQ(b.text().view().substr(0, n), text);
+        EXPECT_EQ(b.text().as_string_view().substr(0, n), text);
     }
     auto closed = pipe();
     ASSERT_TRUE(closed);

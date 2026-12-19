@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
 // The TXT record of DNS-SD (RFC 6763 §6: net::dns_sd::txt_record and the
-// key/value reading of sgcl/net/detail/mdns_message.h) on any bytes,
+// key/value reading of src/net/detail/mdns_message.h) on any bytes,
 // without an oracle. The first byte chooses: even, the rest is a TXT rdata
 // as it comes off the wire; odd, the rest is a list of edits of a record
 // (set with a value, set alone, remove), each a byte of kind, a key and a
@@ -19,7 +19,8 @@
 //     were.
 // Built with libFuzzer (tests/fuzz/run.sh tests/net/fuzz/dns_sd_txt_fuzz.cpp)
 // or replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/net/mdns.h"
+#include <sgcl/net/mdns.h>
+#include <src/net/detail/mdns_message.h>
 
 #include <cstdint>
 #include <stdexcept>
@@ -41,12 +42,12 @@ namespace {
         auto& e = t.entries();
         check(e.size() == t.size());
         for (size_t i = 0; i < e.size(); ++i) {
-            std::string_view v = e[i].view();
+            std::string_view v = e[i].as_string_view();
             check(v.size() <= 255);
             std::string_view key = nd::mdns_txt_key(v);
             check(nd::mdns_txt_key_valid(key));
             for (size_t j = 0; j < i; ++j) {
-                check(!nd::mdns_txt_key_equal(key, nd::mdns_txt_key(e[j].view())));
+                check(!nd::mdns_txt_key_equal(key, nd::mdns_txt_key(e[j].as_string_view())));
             }
             string k(key);
             check(t.contains(k));
@@ -54,13 +55,13 @@ namespace {
             size_t eq = v.find('=');
             check(value.has_value() == (eq != std::string_view::npos));
             if (value) {
-                check(value->view() == v.substr(eq + 1));
+                check(value->as_string_view() == v.substr(eq + 1));
             }
         }
         // the record as an rdata, read back
         std::vector<std::string> entries;
         for (auto& x : e) {
-            entries.emplace_back(x.view());
+            entries.emplace_back(x.as_string_view());
         }
         std::vector<std::string> strings;
         check(nd::mdns_txt_strings(nd::mdns_txt_rdata(entries), strings));

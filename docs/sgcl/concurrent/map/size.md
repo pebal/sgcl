@@ -30,15 +30,15 @@ None.
 
 Wait-free. The stripes are read one after another while other threads change them, so under concurrent insertions
 and erasures the sum is a snapshot of no particular moment, and a stripe may hold a negative count (a thread that
-erased what another inserted); the sum is exact once the other threads are quiet. The same sum decides the growth
-of the bucket array ([bucket_count](bucket_count.md)).
+erased what another inserted); the sum is exact once the other threads are quiet. The same sum decides when the
+buckets in use double and when they fall ([bucket_count](bucket_count.md)).
 
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -74,5 +74,5 @@ Output:
 ## See also
 
 - [empty](empty.md): checks whether the map holds an element, without the count
-- [bucket_count](bucket_count.md): the number of buckets, which follows the count
+- [bucket_count](bucket_count.md): the buckets in use, which follow the count
 - [sgcl::concurrent::map\<Key, T, Hash, KeyEqual\>](README.md)

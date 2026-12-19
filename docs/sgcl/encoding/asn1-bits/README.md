@@ -3,7 +3,7 @@
 # sgcl::encoding::asn1::bits
 
 ```cpp
-#include "sgcl/encoding/asn1.h"   // or "sgcl/encoding.h"
+#include <sgcl/encoding/asn1.h>   // or <sgcl/encoding.h>
 
 namespace sgcl::encoding {
     class asn1 {
@@ -16,7 +16,7 @@ namespace sgcl::encoding {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::encoding::asn1::bits` is a BIT STRING read by [as_bits](../asn1/as_bits.md): its bytes, a slice of the
 element (nothing copied), and how many of their bits it holds, the first bit the top bit of the first byte —
@@ -45,8 +45,8 @@ asked one by one with [operator\[\]](operator_at.md).
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

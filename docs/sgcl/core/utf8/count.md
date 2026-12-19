@@ -36,8 +36,8 @@ A string's `rune_count()` ([mixin::text](../mixin/text/README.md)) is this over 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

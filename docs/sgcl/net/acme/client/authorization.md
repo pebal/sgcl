@@ -3,9 +3,8 @@
 # sgcl::net::acme::client::authorization, async_authorization
 
 ```cpp
-expected<acme::authorization, io::error> authorization(const string& url) const;    // (1)
-async::task<expected<acme::authorization, io::error>>                               // (2)
-    async_authorization(string url) const noexcept;
+expected<acme::authorization, io::error> authorization(const string& url) const;                         // (1)
+async::task<expected<acme::authorization, io::error>> async_authorization(string url) const noexcept;    // (2)
 ```
 
 The authorization of a URL as it is now (RFC 8555 §7.5): its identifier, its status, its challenges.
@@ -36,8 +35,8 @@ One request to the CA, and its waits.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/acme.h"
+#include <sgcl/io.h>
+#include <sgcl/net/acme.h>
 
 using namespace sgcl;
 

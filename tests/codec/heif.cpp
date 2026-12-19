@@ -11,9 +11,11 @@
 // the conversions, the limits, the streams and the errors.
 #include <gtest/gtest.h>
 
-#include "common.h"
-#include "tests/source_root.h"
-#include "oracle.h"
+#include <sgcl/io/stream.h>
+#include <tests/codec/common.h>
+#include <tests/source_root.h>
+#include <tests/codec/oracle.h>
+#include <sgcl/core/thread.h>
 
 #include <algorithm>
 #include <cmath>
@@ -54,30 +56,22 @@ namespace {
     // A PngSuite image as HEIC made by sips; "" when sips cannot
     std::string sips_heic(const std::string& png) {
         const std::string src = oracle_path("pngsuite/" + png);
-        if (!std::filesystem::exists(src) || std::system("command -v sips > /dev/null 2>&1") != 0) {
+        if (!std::filesystem::exists(src) || !have_program("sips")) {
             return "";
         }
         const std::string out = temp(png + ".heic");
-        const std::string cmd = "sips -s format heic '" + src + "' --out '" + out + "' > /dev/null 2>&1";
-        if (std::system(cmd.c_str()) != 0) {
+        const std::string cmd = "sips -s format heic '" + src + "' --out '" + out + "'";
+        if (run_status(cmd, convert_cap) != 0) {
             return "";
         }
         return read_file(out);
     }
 
+    // What the oracle printed, whatever its status; "" when the cap ended
+    // it (a dropped query, which fails the test)
     std::string text_of(const std::string& cmd) {
-        FILE* p = popen(cmd.c_str(), "r");
-        if (!p) {
-            return "";
-        }
-        std::string out;
-        char buf[4096];
-        size_t n;
-        while ((n = fread(buf, 1, sizeof buf, p)) > 0) {
-            out.append(buf, n);
-        }
-        pclose(p);
-        return out;
+        capped_run r = run_capped(cmd, query_cap);
+        return dropped(r, cmd, query_cap) ? std::string() : std::move(r.out);
     }
 
     // A value of the oracle's meta output ("orientation 6" …)
@@ -87,11 +81,13 @@ namespace {
     }
 
     struct pieces {
+        using families = sgcl::families<io::family::reader>;
+
         const std::string* data;
         size_t step;
         size_t at = 0;
 
-        expected<size_t, io::error> read(const slice<std::byte>& b) {
+        expected<size_t, io::error> read(span<std::byte> b) {
             size_t n = std::min({step, b.size(), data->size() - at});
             std::memcpy(b.data(), data->data() + at, n);
             at += n;
@@ -100,9 +96,11 @@ namespace {
     };
 
     struct collect {
+        using families = sgcl::families<io::family::writer>;
+
         std::string bytes;
 
-        expected<size_t, io::error> write(const slice<const std::byte>& b) {
+        expected<size_t, io::error> write(span<const std::byte> b) {
             bytes.append(reinterpret_cast<const char*>(b.data()), b.size());
             return b.size();
         }
@@ -218,18 +216,18 @@ TEST(CodecHeif_Tests, SniffHeifAndAvif) {
 // Into and from a stream they throw what the stream throws.
 TEST(CodecHeif_Tests, BytesInAndOutCannotThrow) {
     codec::image picture(4, 4, pixel_format::rgb8);
-    static_assert(noexcept(codec::heif::decode(slice<const byte>())));
+    static_assert(noexcept(codec::heif::decode(span<const byte>())));
     static_assert(noexcept(codec::heif::encode(picture)));
     static_assert(noexcept(codec::heif::encode(picture, codec::heif::options{})));
-    static_assert(noexcept(codec::decode(slice<const byte>())));
-    static_assert(noexcept(codec::decode(slice<const byte>(), codec::decode_options())));
+    static_assert(noexcept(codec::decode(span<const byte>())));
+    static_assert(noexcept(codec::decode(span<const byte>(), codec::decode_options())));
     static_assert(!noexcept(codec::heif::encode(picture, std::declval<const io::writer&>())));
     static_assert(!noexcept(codec::heif::decode(std::declval<const io::reader&>())));
     // the boundaries: no file, a file of one byte, a cut file, one pixel
-    EXPECT_FALSE(codec::heif::decode(slice<const byte>()));   // an error, not the end of the program
+    EXPECT_FALSE(codec::heif::decode(span<const byte>()));   // an error, not the end of the program
     const byte one{0};
-    EXPECT_FALSE(codec::heif::decode(slice<const byte>(&one, 1)));
-    EXPECT_FALSE(codec::decode(slice<const byte>(&one, 1)));
+    EXPECT_FALSE(codec::heif::decode(span<const byte>(&one, 1)));
+    EXPECT_FALSE(codec::decode(span<const byte>(&one, 1)));
     codec::image dot(1, 1, pixel_format::rgb8);
     auto file = codec::heif::encode(dot);
 #if defined(__APPLE__)
@@ -275,7 +273,7 @@ TEST(CodecHeif_Tests, SipsFilesAgainstImageIO) {
         const std::string path = write_file(std::string(png) + ".heic", file);
         EXPECT_EQ(codec::sniff(bytes(file)), codec::format::heif) << png;
         auto ours = codec::heif::decode(bytes(file));
-        ASSERT_TRUE(ours) << png << ": " << ours.error().message().view();
+        ASSERT_TRUE(ours) << png << ": " << ours.error().message().as_string_view();
         const std::string meta = text_of("'" + oracle + "' meta '" + path + "'");
         auto theirs = run_oracle(oracle, "heif", path);
         ASSERT_TRUE(theirs) << png;
@@ -298,7 +296,7 @@ TEST(CodecHeif_Tests, SipsFilesAgainstImageIO) {
         }
         // the stream the memory, in pieces of any size
         for (size_t step : {size_t(1), size_t(7), size_t(4096)}) {
-            pieces p{&file, step};
+            tracked_ptr<pieces> p = make_tracked<pieces>(&file, step);
             auto streamed = codec::heif::decode(io::reader(p));
             ASSERT_TRUE(streamed) << png;
             EXPECT_TRUE(std::equal(streamed->pixels().begin(), streamed->pixels().end(), ours->pixels().begin(), ours->pixels().end())) << png;
@@ -330,14 +328,14 @@ TEST(CodecHeif_Tests, AvifAsImageIOReadsIt) {
     }
     for (const char* png : {"basn2c08.png", "basn6a08.png"}) {
         const std::string out = temp(std::string(png) + ".avif");
-        const std::string cmd = "'" + oracle + "' make '" + oracle_path(std::string("pngsuite/") + png) + "' '" + out + "' public.avif 80 2>/dev/null";
-        if (std::system(cmd.c_str()) != 0) {
+        const std::string cmd = "'" + oracle + "' make '" + oracle_path(std::string("pngsuite/") + png) + "' '" + out + "' public.avif 80";
+        if (run_status(cmd, convert_cap) != 0) {
             GTEST_SKIP() << "no AVIF encoder in this system's ImageIO";
         }
         const std::string file = read_file(out);
         EXPECT_EQ(codec::sniff(bytes(file)), codec::format::avif) << png;
         auto ours = codec::decode(bytes(file));
-        ASSERT_TRUE(ours) << png << ": " << ours.error().message().view();
+        ASSERT_TRUE(ours) << png << ": " << ours.error().message().as_string_view();
         auto theirs = run_oracle(oracle, "heif", out);
         ASSERT_TRUE(theirs);
         const long worst = largest_difference(*ours, *theirs);
@@ -352,13 +350,13 @@ TEST(CodecHeif_Tests, TheModulesOwnFilesRoundTrip) {
         const codec::image picture = gradient(96, 64, f);
         auto file = codec::heif::encode(picture);
         if (!file && file.error().code() == codec::errc::unsupported) {
-            GTEST_SKIP() << "no HEIC encoder: " << file.error().message().view();
+            GTEST_SKIP() << "no HEIC encoder: " << file.error().message().as_string_view();
         }
         ASSERT_TRUE(file) << int(f);
         const std::string data(reinterpret_cast<const char*>(file->data()), file->size());
         EXPECT_EQ(codec::sniff(bytes(data)), codec::format::heif);
         auto back = codec::heif::decode(bytes(data));
-        ASSERT_TRUE(back) << int(f) << ": " << back.error().message().view();
+        ASSERT_TRUE(back) << int(f) << ": " << back.error().message().as_string_view();
         EXPECT_EQ(back->width(), 96u);
         EXPECT_EQ(back->height(), 64u);
         EXPECT_EQ(has_alpha(back->format()), has_alpha(f)) << int(f);
@@ -370,10 +368,10 @@ TEST(CodecHeif_Tests, TheModulesOwnFilesRoundTrip) {
             ASSERT_TRUE(theirs) << int(f);
         }
         // into a writer: the same file
-        collect sink;
+        tracked_ptr<collect> sink = make_tracked<collect>();
         auto written = codec::heif::encode(picture, io::writer(sink));
         ASSERT_TRUE(written);
-        auto again = codec::heif::decode(bytes(sink.bytes));
+        auto again = codec::heif::decode(bytes(sink->bytes));
         ASSERT_TRUE(again);
         EXPECT_TRUE(std::equal(again->pixels().begin(), again->pixels().end(), back->pixels().begin(), back->pixels().end())) << int(f);
     }
@@ -393,11 +391,11 @@ TEST(CodecHeif_Tests, QualityOrientationAndProfile) {
         auto bad = codec::heif::encode(picture, {.quality = q});
         ASSERT_FALSE(bad);
         EXPECT_EQ(bad.error().code(), codec::errc::invalid_argument);
-        collect sink;
+        tracked_ptr<collect> sink = make_tracked<collect>();
         auto bad_out = codec::heif::encode(picture, io::writer(sink), {.quality = q});
         ASSERT_FALSE(bad_out);
         EXPECT_EQ(bad_out.error().code(), codec::errc::invalid_argument);
-        EXPECT_TRUE(sink.bytes.empty());
+        EXPECT_TRUE(sink->bytes.empty());
     }
     // the default is 85
     auto a = codec::heif::encode(picture, {.quality = 85}), b = codec::heif::encode(picture), c = codec::heif::encode(picture, {.quality = 20});
@@ -409,7 +407,7 @@ TEST(CodecHeif_Tests, QualityOrientationAndProfile) {
     turned.set_orientation(6);
     auto file = codec::heif::encode(turned);
     ASSERT_TRUE(file);
-    auto back = codec::heif::decode(slice<const std::byte>(file->data(), file->size()));
+    auto back = codec::heif::decode(span<const std::byte>(file->data(), file->size()));
     ASSERT_TRUE(back);
     EXPECT_EQ(back->orientation(), 6);
     if (!heif_oracle().empty()) {
@@ -424,7 +422,7 @@ TEST(CodecHeif_Tests, QualityOrientationAndProfile) {
         ASSERT_FALSE(with_profile->icc().empty());
         auto rewritten = codec::heif::encode(*with_profile);
         ASSERT_TRUE(rewritten);
-        auto reread = codec::heif::decode(slice<const std::byte>(rewritten->data(), rewritten->size()));
+        auto reread = codec::heif::decode(span<const std::byte>(rewritten->data(), rewritten->size()));
         ASSERT_TRUE(reread);
         EXPECT_TRUE(std::equal(reread->icc().begin(), reread->icc().end(), with_profile->icc().begin(), with_profile->icc().end()));
     }
@@ -466,18 +464,62 @@ TEST(CodecHeif_Tests, LimitsAndDamage) {
     }
 }
 
+// heif::decode takes decode_options as every format does (DESIGN 1021 point
+// 6): the defaults decode, a pixel limit below the image is too_large from
+// the size the file's properties give, before ImageIO makes the image (the
+// limit exactly at it decodes), from bytes and from a stream; an empty input
+// is an error with options as without; the options reach max_size and want
+TEST(CodecHeif_Tests, DecodeTakesItsOptions) {
+    static_assert(noexcept(codec::heif::decode(span<const byte>(), codec::decode_options())));
+    static_assert(!noexcept(codec::heif::decode(std::declval<const io::reader&>(), codec::decode_options())));
+    codec::decode_options few;
+    few.limits.max_pixels = 0;
+    EXPECT_FALSE(codec::heif::decode(span<const byte>(), few));
+    io::buffer empty{vector<byte>()};
+    EXPECT_FALSE(codec::heif::decode(io::reader(empty), few));
+    const std::string file = sips_heic("basn2c08.png");
+    if (file.empty()) {
+        GTEST_SKIP() << "no sips";
+    }
+    auto whole = codec::heif::decode(bytes(file), codec::decode_options{});
+    ASSERT_TRUE(whole);
+    EXPECT_EQ(whole->width(), 32u);
+    few.limits.max_pixels = 32 * 32 - 1;
+    auto refused = codec::heif::decode(bytes(file), few);
+    ASSERT_FALSE(refused);
+    EXPECT_EQ(refused.error().code(), codec::errc::too_large);
+    io::buffer in(bytes(file));
+    auto refused_streamed = codec::heif::decode(io::reader(in), few);
+    ASSERT_FALSE(refused_streamed);
+    EXPECT_EQ(refused_streamed.error().code(), codec::errc::too_large);
+    few.limits.max_pixels = 32 * 32;
+    EXPECT_TRUE(codec::heif::decode(bytes(file), few));
+    codec::decode_options gray;
+    gray.want = pixel_format::gray8;
+    auto converted = codec::heif::decode(bytes(file), gray);
+    ASSERT_TRUE(converted);
+    EXPECT_EQ(converted->format(), pixel_format::gray8);
+}
+
 // An HEVC slice whose entry point lies past the slice's data: VideoToolbox
 // (macOS 26.5) waits for ever on its decoding service on it, so the module
 // refuses the file before ImageIO sees it. Each decoding runs on a thread
 // of its own with a deadline: a hang fails the test instead of stopping
 // the suite (the stuck thread is left behind)
 TEST(CodecHeif_Tests, EntryPointPastTheSliceRefused) {
+    // the file and the answer, shared with a thread that may outlive the
+    // test: a managed object the thread's closure holds (sgcl::thread keeps
+    // it in a managed node)
+    struct Decoding {
+        explicit Decoding(const std::string& f) : data(f) {}
+        const std::string data;
+        std::promise<codec::errc> done;
+    };
     auto within = [](const std::string& file) -> std::optional<codec::errc> {
-        auto data = std::make_shared<const std::string>(file);
-        auto done = std::make_shared<std::promise<codec::errc>>();
-        auto answer = done->get_future();
-        std::thread([data, done] {
-            done->set_value(code_of(codec::heif::decode(bytes(*data))));
+        tracked_ptr job = make_tracked<Decoding>(file);
+        auto answer = job->done.get_future();
+        sgcl::thread([job] {
+            job->done.set_value(code_of(codec::heif::decode(bytes(job->data))));
         }).detach();
         if (answer.wait_for(std::chrono::seconds(30)) != std::future_status::ready) {
             return std::nullopt;
@@ -518,7 +560,7 @@ TEST(CodecHeif_Tests, EntryPointPastTheSliceRefused) {
     EXPECT_EQ(direct.error().offset(), 1013u);
     EXPECT_EQ(code_of(codec::decode(bytes(moved("\xaf\xa1\x87\xcf")))), codec::errc::corrupt);
     const std::string past = moved("\xaf\xa1\x87\xcf");
-    pieces p{&past, 7};
+    tracked_ptr<pieces> p = make_tracked<pieces>(&past, 7);
     EXPECT_EQ(code_of(codec::heif::decode(io::reader(p))), codec::errc::corrupt);
 }
 #endif

@@ -7,12 +7,15 @@
 // every wait; run(task), poll from a loop of the program's own, stop and
 // run again, an executor gone; on(ex) and on_workers round trips; the
 // strand: tasks one at a time, in order, a wait leaving the strand.
-#include "tests/types.h"
+#include <tests/types.h>
+#include <tests/common/eventually.h>
 
 using namespace sgcl::async;
 
 #include <chrono>
 #include <coroutine>
+#include <memory>
+#include <optional>
 #include <stdexcept>
 #include <thread>
 #include <vector>
@@ -26,13 +29,6 @@ namespace {
         int value;
         inline static sgcl::atomic<int> alive = {0};
     };
-
-    SGCL_ALWAYS_INLINE void settle() {
-        collector::clear_stack();
-        for (int i = 0; i < 3; ++i) {
-            collector::force_collect(true);
-        }
-    }
 
     task<int> square(int v) {
         co_return v * v;
@@ -248,9 +244,162 @@ TEST(Executor_Tests, AnExecutorGoneLeavesItsTasksSuspended) {
     go.send().wait();                           // the wake lands on the queue nobody runs
     std::this_thread::sleep_for(5ms);
     EXPECT_EQ(seen.load(), 0);
-    settle();                            // the frame, the queue and the node: a cycle nothing holds
+    settle_heap();                       // the frame, the queue and the node: a cycle nothing holds
     EXPECT_EQ(Node::alive.load(), 0);
     sgcl::async::scheduler::stop();
+}
+
+// DESIGN 600: an executor kept in a coroutine's frame, the frame queued on
+// that executor's own queue, which nobody runs: the frame holds the
+// executor, the executor's queue the frame. The queue held through a
+// box_ptr is a traced word in the frame, so the cycle is collected and the
+// sweep destroys the abandoned frame with its locals; held through a
+// root_ptr (the executor before) the root kept the queue, the queue the
+// frame, and nothing was collected
+namespace {
+    task<> parks_on_its_own_executor() {
+        Node node(7);
+        sgcl::async::executor ex;
+        co_await sgcl::async::on(ex);    // queued on ex, which nobody runs
+        ADD_FAILURE() << "never resumed";
+    }
+}
+
+TEST(Executor_Tests, AnExecutorInAFrameItsQueueHoldsIsCollected) {
+    settle_heap();
+    const int before = Node::alive.load();
+    off_frame([&] {
+        sgcl::async::executor outer;
+        outer.go(parks_on_its_own_executor());
+        outer.poll();                    // to the move onto its own executor
+        EXPECT_EQ(Node::alive.load(), before + 1);
+    });
+    settle_heap();
+    EXPECT_EQ(Node::alive.load(), before);
+}
+
+// An executor destroyed inside a managed object that lives on (a
+// std::optional reset): its queue, and the task queued on it, are the
+// collector's (review box-2026-10-17 D1: the box_ptr's dead word kept the
+// queue, and with it the frame, for the object's life)
+namespace {
+    struct OptionalExecutor {
+        std::optional<sgcl::async::executor> ex;
+    };
+
+    task<> holds_a_node(tracked_ptr<Node> node) {   // the parameter in the frame from its making
+        co_return;
+    }
+}
+
+TEST(Executor_Tests, AnExecutorResetInAManagedObjectKeepsNothing) {
+    settle_heap();
+    const int before = Node::alive.load();
+    tracked_ptr holder = make_tracked<OptionalExecutor>();
+    off_frame([&] {
+        holder->ex.emplace();
+        holder->ex->go(holds_a_node(make_tracked<Node>(9)));   // queued, never run: the frame on the queue
+    });
+    settle_heap();
+    EXPECT_EQ(Node::alive.load(), before + 1);
+    const size_t queues = live_objects_named("ExecutorQueue");
+    EXPECT_GE(queues, 1u);
+    holder->ex.reset();
+    settle_heap();
+    EXPECT_EQ(live_objects_named("ExecutorQueue"), queues - 1);
+    EXPECT_EQ(Node::alive.load(), before);
+}
+
+// DESIGN 645 (RULES section 11, point 10): an object of the program holds
+// the executor, and the executor's state reaches back to it: the queue
+// holds a task queued and never run, whose frame holds the object. The
+// queue is a tracked word of the executor inside the object, so the cycle
+// is the collector's: the object, its executor's queue and the frame die
+// together, and the sweep destroys the abandoned frame with its parameter
+namespace {
+    struct ExecutorHolder {
+        sgcl::async::executor ex;
+        Node node{11};   // counted: alive while the holder is
+    };
+
+    task<> holds_its_holder(tracked_ptr<ExecutorHolder> h) {
+        co_return;
+    }
+}
+
+TEST(Executor_Tests, AnObjectHoldingAnExecutorWhoseQueueReachesBackIsCollected) {
+    settle_heap();
+    const int before = Node::alive.load();
+    const size_t queues = live_objects_named("ExecutorQueue");
+    off_frame([&] {
+        tracked_ptr h = make_tracked<ExecutorHolder>();
+        h->ex.go(holds_its_holder(h));   // queued on h's executor, which nobody runs
+    });
+    settle_heap();
+    EXPECT_EQ(Node::alive.load(), before);
+    EXPECT_EQ(live_objects_named("ExecutorQueue"), queues);
+}
+
+// The same for a strand. A strand hands its head to the workers at once,
+// so a frame lies on its queue only while another of its tasks runs (the
+// running frame names the queue from a worker's stack): at rest the
+// strand's state is reached back to through a task of the strand, whose
+// frame names the queue in its header. The object holds the strand and a
+// channel; a task on the strand waits on the channel, holding the object:
+// object -> channel -> frame -> object, and frame -> the strand's queue
+namespace {
+    struct StrandHolder {
+        sgcl::async::strand s;
+        sgcl::async::channel<void> ch;
+        Node node{12};
+    };
+
+    task<> waits_on_its_holder(tracked_ptr<StrandHolder> h) {
+        co_await h->ch.receive();
+        ADD_FAILURE() << "never resumed";
+    }
+}
+
+TEST(Executor_Tests, AnObjectHoldingAStrandWhoseTaskReachesBackIsCollected) {
+    settle_heap();
+    const int before = Node::alive.load();
+    const size_t queues = live_objects_named("ExecutorQueue");
+    off_frame([&] {
+        tracked_ptr h = make_tracked<StrandHolder>();
+        h->s.go(waits_on_its_holder(h));
+        EXPECT_TRUE(test_wait::eventually([&] { return !h->s.busy(); }));   // its run ended: suspended on the receive
+        EXPECT_EQ(Node::alive.load(), before + 1);
+    });
+    EXPECT_TRUE(test_wait::eventually([&] {
+        for (int i = 0; i < 16; ++i) {   // the workers' stacks written over by other tasks
+            sgcl::async::spawn([]() -> task<int> { co_return 1; }()).wait();
+        }
+        settle_heap();
+        return Node::alive.load() == before;
+    }));
+    EXPECT_EQ(live_objects_named("ExecutorQueue"), queues);
+    sgcl::async::scheduler::stop();
+}
+
+// An executor in unmanaged memory is held by a box (DESIGN 645): the
+// executor in a managed object of its own, a root while the box lives, so
+// its queue and the task queued on it outlive a collection; the box
+// destroyed, the queue and the task are the collector's
+TEST(Executor_Tests, AnExecutorInUnmanagedMemoryIsHeldByABox) {
+    settle_heap();
+    const int before = Node::alive.load();
+    const size_t queues = live_objects_named("ExecutorQueue");
+    auto held = std::make_unique<sgcl::box<sgcl::async::executor>>();
+    off_frame([&] {
+        (*held)->go(holds_a_node(make_tracked<Node>(13)));   // queued, never run
+    });
+    settle_heap();
+    EXPECT_EQ(Node::alive.load(), before + 1);
+    EXPECT_EQ(live_objects_named("ExecutorQueue"), queues + 1);
+    held.reset();
+    settle_heap();
+    EXPECT_EQ(Node::alive.load(), before);
+    EXPECT_EQ(live_objects_named("ExecutorQueue"), queues);
 }
 
 TEST(Executor_Tests, SpawnedFromAWorkerAndAwaitedThere) {
@@ -284,9 +433,7 @@ TEST(Executor_Tests, StrandRunsOneTaskAtATime) {
     }
     EXPECT_EQ(counter, 800000);
     EXPECT_EQ(overlaps.load(), 0);
-    for (int i = 0; i < 1000 && s.busy(); ++i) {   // the last run is counted until the worker's epilogue
-        std::this_thread::sleep_for(1ms);
-    }
+    (void)test_wait::eventually([&] { return !s.busy(); });   // the last run is counted until the worker's epilogue
     EXPECT_FALSE(s.busy());
     sgcl::async::scheduler::stop();
 }

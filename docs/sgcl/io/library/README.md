@@ -3,14 +3,14 @@
 # sgcl::io::library
 
 ```cpp
-#include "sgcl/io/library.h"   // or "sgcl/io.h"
+#include <sgcl/io/library.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
     class library final;
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::io::library` is a dynamic library loaded at run time — a plug-in, an optional codec, a library of the system the
 program may do without — as [open_library](../open_library.md) loads it (`dlopen`; `LoadLibraryExW` on Windows), with
@@ -20,12 +20,18 @@ Go's `plugin` package loads Go's own plug-ins only and never unloads them; this 
 
 ## Rules
 
-- A handle of one word, its copies the same library. One made by its default constructor holds none (`!lib`); an
-  operation on it is a contract violation.
+- A handle of one word, its copies the same library. One made by its default constructor holds none (`!lib`), nor does
+  a copy of one: `operator bool` and `==` work on it, and every other operation throws `std::logic_error` at the call.
 - [close](close.md) unloads, explicitly; the collector does not: a function pointer taken from a library is a plain
   pointer, nothing ties it to the handle, and a library unloaded by a sweep under a call through one would leave it in
   unmapped code. A library never closed stays loaded to the end of the process, as every plug-in of Go's does.
 - The type given to [symbol](symbol.md) is the caller's word: nothing checks it against the library.
+
+## How it works
+
+Every operation reaches the state through the handle's one word, and its test for an empty handle is one comparison of
+that word with null, on the word the call loads anyway. The throw is a call out of line, which an operation on a
+handle that holds a library never makes: the test is one comparison and a branch never taken.
 
 ## Member functions
 
@@ -63,7 +69,7 @@ Go's `plugin` package loads Go's own plug-ins only and never unloads them; this 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 #include <cstdlib>
 
 using namespace sgcl;
@@ -75,7 +81,7 @@ int main() {
     auto twice = plugin.symbol<int(int)>("twice").value();
     println("{}", twice(21));
     println("{}", plugin.symbol<int(int)>("thrice").error().code() == io::errc::library);
-    plugin.close();
+    if (auto done = plugin.close(); !done) println("{}", done.error().message());
 }
 ```
 

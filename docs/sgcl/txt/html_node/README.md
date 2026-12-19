@@ -3,14 +3,14 @@
 # sgcl::txt::html_node
 
 ```cpp
-#include "sgcl/txt/html.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/html.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     class html_node;
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::txt::html_node` is a node of a parsed [html_document](../html_document/README.md): the document, a DOCTYPE,
 an element, a text, a comment or a template's contents, with its parent, its children and, for an element, its name,
@@ -62,11 +62,20 @@ namespace and attributes. A handle to an immutable node: the tree does not chang
 | [inner_html](inner_html.md) | the children serialized |
 | [outer_html](outer_html.md) | the node serialized |
 
+
+#### Selectors
+
+| Function | Description |
+|---|---|
+| [select](select.md) | the descendant elements a CSS selector matches, in document order |
+| [select_first](select_first.md) | the first descendant element a CSS selector matches |
+| [matches](matches.md) | checks whether the element matches a CSS selector |
+
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 
@@ -98,6 +107,7 @@ svg: <svg viewBox="0 0 9 9"><circle r="4"></circle></svg>
 
 ## See also
 
+- [css_selector](../css_selector/README.md): a selector read once
 - [html_document](../html_document/README.md)
 - [html_attribute](../html_attribute.md)
 - [sgcl::txt](../README.md)

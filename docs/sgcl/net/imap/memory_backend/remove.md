@@ -3,7 +3,7 @@
 # sgcl::net::imap::memory_backend::remove
 
 ```cpp
-expected<void, io::error> remove(const string& user, const string& name) const;
+expected<void, io::error> remove(string_view user, string_view name) const;
 ```
 
 Removes a mailbox and its messages; those under it stay. INBOX is `errc::cannot`.
@@ -30,8 +30,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/imap.h"
+#include <sgcl/io.h>
+#include <sgcl/net/imap.h>
 
 using namespace sgcl;
 

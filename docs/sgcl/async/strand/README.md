@@ -3,12 +3,18 @@
 # sgcl::async::strand
 
 ```cpp
-#include "sgcl/async/executor.h"   // or "sgcl/async.h"
+#include <sgcl/async/executor.h>   // or <sgcl/async.h>
 
 namespace sgcl::async {
-    class strand;
+    class strand
+    : public mixin::task_queue<strand> {
+    public:
+        using families = sgcl::families<family::task_queue>;
+    };
 }
 ```
+
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::async::strand` is an [executor](../executor/README.md) with no thread of its own, Boost.Asio's strand: its tasks run on
 the workers of the [scheduler](../scheduler/README.md), never two at once, in the order they were queued. It is serial access
@@ -31,8 +37,10 @@ never across one, so a task that reads a structure, awaits, and writes it does n
   is.
 - A strand destroyed leaves its tasks as an [executor](../executor/README.md) leaves them: the queue is a managed object the
   frames on it hold, and the tasks queued on it are never run again.
-- The strand holds its queue through a root: it lives anywhere (a local, a global, a member). Neither copyable nor
-  movable.
+- The strand holds its queue by a tracked pointer, so a strand in a task's frame or a managed object that its queue
+  reaches back to is collected with it. Neither copyable nor movable, and so neither is its box: a
+  `std::vector<box<async::strand>>` cannot grow, while `std::deque::emplace_back`, a `std::list` or a
+  `std::unique_ptr<box<async::strand>>` never move one.
 
 ## Member functions
 
@@ -52,20 +60,30 @@ never across one, so a task that reads a structure, awaits, and writes it does n
 | Function | Description |
 |---|---|
 | [spawn](spawn.md) | starts a task on the strand |
-| [go](go.md) | starts a task on the strand and lets go of it |
+
+#### From async::mixin::task_queue
+
+The forms over `spawn` of a task, the same on an executor and a strand
+([mixin::task_queue](../mixin/task_queue/README.md)).
+
+| Function | Description |
+|---|---|
+| [go](../mixin/task_queue/go.md) | starts a task, or the task of a coroutine function, on the strand and lets go of it |
+| [spawn](../mixin/task_queue/spawn.md) | starts the task of a coroutine function on the strand |
 
 ## Complexity
 
-A strand costs its queue and one count, and nothing while nothing is queued. A push is an exchange of the tail and
-a store of a link, with no allocation; the push that finds the strand idle hands the frame to the workers, as an
-enqueue does.
+A strand is one word, the pointer to its queue. The constructor makes the queue, the one an executor has: one
+managed object of 152 bytes, with the count of what is queued, and the frame header that starts its list. Nothing of
+the strand runs while nothing is queued. A push is an exchange of the tail and a store of a link, with no
+allocation; the push that finds the strand idle hands the frame to the workers, as an enqueue does.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -103,3 +121,5 @@ Output:
 - [on](../on.md): a task moved to a strand
 - [mutex](../mutex/README.md): exclusion that holds across a wait
 - [README: Coroutines](../README.md#coroutines)
+- [family::task_queue](../family/task_queue.md),
+  [mixin::task_queue](../mixin/task_queue/README.md): the family it declares and its provider

@@ -15,7 +15,7 @@
 //
 //   SGCL_FUZZ_LIBS="-I/opt/homebrew/opt/blake3/include /opt/homebrew/opt/blake3/lib/libblake3.dylib" \
 //       sh tests/fuzz/run.sh tests/crypto/fuzz/blake3_fuzz.cpp 300
-#include "sgcl/crypto/blake3.h"
+#include <sgcl/crypto/blake3.h>
 
 #include <blake3.h>
 
@@ -29,8 +29,8 @@
 namespace {
     using namespace sgcl;
 
-    slice<const byte> view(const uint8_t* p, size_t n) {
-        return slice<const byte>(reinterpret_cast<const byte*>(p), n);
+    span<const byte> view(const uint8_t* p, size_t n) {
+        return span<const byte>(reinterpret_cast<const byte*>(p), n);
     }
 
     void check(bool ok, const char* what) {
@@ -78,13 +78,13 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     }
     std::vector<uint8_t> expected(out_len), got(out_len);
     blake3_hasher_finalize_seek(&ref, position, expected.data(), out_len);
-    h.value_to(slice<byte>(reinterpret_cast<byte*>(got.data()), out_len), position);
+    h.value_to(span<byte>(reinterpret_cast<byte*>(got.data()), out_len), position);
     check(got == expected, "the output");
     crypto::blake3 copy = h;
     copy.reset();
     copy.update(view(message.data(), message.size()));
     std::fill(got.begin(), got.end(), 0);
-    copy.value_to(slice<byte>(reinterpret_cast<byte*>(got.data()), out_len), position);
+    copy.value_to(span<byte>(reinterpret_cast<byte*>(got.data()), out_len), position);
     check(got == expected, "the output after a reset");
     return 0;
 }

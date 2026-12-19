@@ -6,8 +6,8 @@
 // The tree: a node read, walked, changed into new versions, built, compared
 // and written; what it keeps and leaves out; a tree deeper than a thread's
 // stack; the collector and threads around it.
-#include "xml_common.h"
-#include "xml_go_tests.h"
+#include <tests/encoding/xml_common.h>
+#include <tests/encoding/xml_go_tests.h>
 
 #include <atomic>
 #include <thread>
@@ -33,7 +33,7 @@ namespace {
 
 TEST(XmlTree_Tests, Walking) {
     auto doc = xml::parse(string(Catalog));
-    ASSERT_TRUE(doc.has_value()) << doc.error().message().view();
+    ASSERT_TRUE(doc.has_value()) << doc.error().message().as_string_view();
     xml catalog = *doc;
     EXPECT_EQ(catalog.type(), xml::kind::element);
     EXPECT_TRUE(catalog.is_element());
@@ -45,12 +45,12 @@ TEST(XmlTree_Tests, Walking) {
     EXPECT_EQ(catalog.children().size(), 3u);   // white space between elements left out
     std::vector<std::string> ids;
     for (auto book : catalog.children("book")) {
-        ids.push_back(std::string(book.attribute("id").value_or("?").view()));
+        ids.push_back(std::string(book.attribute("id").value_or("?").as_string_view()));
     }
     EXPECT_EQ(ids, (std::vector<std::string>{"1", "2"}));
     ids.clear();
     for (auto book : catalog.children("{urn:books}book")) {
-        ids.push_back(std::string(book.attribute("id").value_or("?").view()));
+        ids.push_back(std::string(book.attribute("id").value_or("?").as_string_view()));
     }
     EXPECT_EQ(ids, (std::vector<std::string>{"1", "2"}));
     EXPECT_EQ(catalog.children("{urn:other}book").begin(), catalog.children("x").end());
@@ -237,8 +237,8 @@ TEST(XmlTree_Tests, WrittenAndReadAgain) {
         for (auto& s : {xml::compact, xml::pretty, xml::style{3, true}}) {
             auto text = t->to_string(s);
             auto again = xml::parse(text);
-            ASSERT_TRUE(again.has_value()) << text.view();
-            EXPECT_EQ(*again, *t) << shown(doc) << " as " << text.view();
+            ASSERT_TRUE(again.has_value()) << text.as_string_view();
+            EXPECT_EQ(*again, *t) << shown(doc) << " as " << text.as_string_view();
             EXPECT_EQ(again->to_string(s), text);
         }
     }
@@ -281,7 +281,7 @@ TEST(XmlTree_Tests, CollectorAndThreads) {
             for (int round = 0; round < 5; ++round) {
                 long sum = 0;
                 for (auto& c : tree.children()) {
-                    sum += std::stol(std::string(c.text().view()));
+                    sum += std::stol(std::string(c.text().as_string_view()));
                 }
                 if (sum != 1999L * 2000 * 3999 / 6) {
                     ++failures;

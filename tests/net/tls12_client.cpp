@@ -42,11 +42,11 @@
 //     suite no longer offered, of the other version; a NewSessionTicket not
 //     announced, announced and missing, empty, past MaxTicket, malformed;
 //     a SessionTicket extension with a body.
-#include "tests/types.h"
+#include <tests/types.h>
 
-#include "sgcl/net/tls/detail/handshake.h"
-#include "tls12_prf_vectors.h"
-#include "tls12_server.h"
+#include <src/net/tls/detail/handshake.h>
+#include <tests/net/tls12_prf_vectors.h>
+#include <tests/net/tls12_server.h>
 
 #include <functional>
 #include <map>
@@ -71,11 +71,11 @@ namespace {
         return v;
     }
 
-    sgcl::slice<const sgcl::byte> view(const bytes_t& v) {
-        return sgcl::slice<const sgcl::byte>(reinterpret_cast<const sgcl::byte*>(v.data()), v.size());
+    sgcl::span<const sgcl::byte> view(const bytes_t& v) {
+        return sgcl::span<const sgcl::byte>(reinterpret_cast<const sgcl::byte*>(v.data()), v.size());
     }
 
-    bytes_t of(const sgcl::slice<const sgcl::byte>& s) {
+    bytes_t of(sgcl::span<const sgcl::byte> s) {
         auto p = reinterpret_cast<const uint8_t*>(s.data());
         return bytes_t(p, p + s.size());
     }
@@ -699,6 +699,54 @@ TEST(Tls12Client, OutOfOrder) {
         run.take(run.client.start());
         run.take(run.client.change_cipher_spec());
         EXPECT_TRUE(run.alerts.empty());
+    }
+}
+
+// RFC 5246 §7.4.1.1 (net-tls 9 of the audit): a HelloRequest while the
+// handshake runs is ignored by the client and is no part of the handshake's
+// hash; fed before the ServerHello (1.2 offered) and after each message of
+// the server's flight, the handshake still ends, and its Finished verifies
+// at the server
+TEST(Tls12Client, AHelloRequestDuringTheHandshakeIsPassedOver) {
+    const bytes_t hello_request = {0, 0, 0, 0};
+    Server12 server;
+    Driven run(settings12());
+    run.take(run.client.start());
+    ASSERT_EQ(run.sent.size(), 1u);
+    run.take(run.client.feed(view(hello_request)));
+    ASSERT_TRUE(run.alerts.empty());
+    for (auto& m : server.hello(run.sent[0])) {
+        run.take(run.client.feed(view(m)));
+        run.take(run.client.feed(view(hello_request)));
+        ASSERT_TRUE(run.alerts.empty()) << int(run.alert());
+    }
+    bytes_t fin = server.flight(std::vector<bytes_t>(run.sent.begin() + 1, run.sent.end()));
+    ASSERT_FALSE(fin.empty()) << server.error;   // the client's Finished verified: no HelloRequest in its hash
+    run.take(run.client.feed(view(hello_request)));   // waiting for the server's change_cipher_spec
+    ASSERT_TRUE(run.alerts.empty());
+    run.take(run.client.change_cipher_spec());
+    run.take(run.client.feed(view(fin)));
+    EXPECT_TRUE(run.alerts.empty());
+    EXPECT_TRUE(run.client.established());
+    // one with a body is no HelloRequest: refused as before
+    {
+        Server12 other;
+        Driven bad(settings12());
+        bad.take(bad.client.start());
+        auto msgs = other.hello(bad.sent[0]);
+        bad.take(bad.client.feed(view(msgs[0])));
+        bytes_t with_body = {0, 0, 0, 1, 0};
+        bad.take(bad.client.feed(view(with_body)));
+        EXPECT_EQ(bad.alert(), AlertDescription::unexpected_message);
+    }
+    // a client of TLS 1.3 alone: no HelloRequest in that version
+    {
+        tls::ClientSettings s = settings12();
+        s.tls12 = false;
+        Driven run13(s);
+        run13.take(run13.client.start());
+        run13.take(run13.client.feed(view(hello_request)));
+        EXPECT_EQ(run13.alert(), AlertDescription::unexpected_message);
     }
 }
 

@@ -3,7 +3,7 @@
 # sgcl::time
 
 ```cpp
-#include "sgcl/time.h"   // namespace sgcl::time
+#include <sgcl/time.h>   // namespace sgcl::time
 ```
 
 What Go has in `time`, less what the [async](../async/README.md) module already has: dates of the calendar, the
@@ -42,16 +42,19 @@ a text from a person, a file or the network, a zone the system may not have — 
    `bad_expected_access<time::error>` with the message of `parse` or `load`.
 3. A text or a name that comes from outside the program (a setting, the user, a header) is read by `parse`,
    `load`, `from_tzif` or `from_posix` into an `expected<T, time::error>`: the value, or an [error](error/README.md) with a
-   sentence and the byte of the text or of the file the reading stopped on, `message()` and `offset()`.
+   sentence and the byte of the text or of the file the reading stopped on, `message()` and `offset()`. The error
+   declares [family::error](../core/family/error.md), the family of the library's errors (`const req::declares<family::error> auto&`).
 4. A [date](date/README.md) is a plain value, trivially copyable: it lives anywhere. A [zone](zone/README.md) is a `tracked_ptr`
    to its data, and a [datetime](datetime/README.md) holds one, so both live where a `tracked_ptr` may — on a stack, in a
    managed object, in a container of the library — as a [string](../core/string/README.md) does
    ([the rules of core](../core/README.md#the-rules), 1), and a function takes them as `const zone&` and
-   `const datetime&`.
+   `const datetime&`. So do a [cron](cron/README.md), an [interval](interval/README.md), a
+   [date_format](date_format/README.md) and an [error](error/README.md), which hold a pointer of the collector's too.
 5. The zones are read from the files of the system's tz database, `/usr/share/zoneinfo` and the other places Unix
-   systems keep it, once per name. Windows has no such directory: there `zone::load` finds nothing, and
-   `zone::from_tzif` takes a database one carries; Go's `time/tzdata`, a database built into the program, has no
-   counterpart yet.
+   systems keep it, once per name, and a name is the database's own spelling: any other, a case variant included, is
+   an unknown zone ([zone::load](zone/load.md)). A program that includes [sgcl/time/tzdata.h](tzdata.md), Go's `time/tzdata`,
+   carries the database in itself, and `zone::load` turns to it for what the system does not have: Windows, which
+   keeps no database, and a container with no `/usr/share/zoneinfo`. `zone::from_tzif` takes a database of one's own.
 
 ### Patterns
 
@@ -81,7 +84,15 @@ with no letters to quote; Go's and CLDR's both have their traps of a silent wron
   case and as prefixes (`%a%b` reads `SunSep`); a number is read to its specifier's width, `%Y` four digits after a
   sign (`%5Y` five); `%S` reads a fraction of at most nine digits after a point or a comma; `%z` takes `+hh` or
   `+hhmm`, the sign optional, `%Ez` a colon; `%y` alone is 1969 to 2068, as POSIX has it, with `%C` its century.
-- The fields read must agree: a day of the week, a month or a day of the year that are not the date's are an error.
+  `%C` is the floored century and `%y` the last two digits without the sign, both ways: -9899 is written `-99 99`
+  and read back from it. `%C` reads two digits after a sign, as `std::chrono::parse` does: the century of a year
+  outside -9900 to 9999 (`-100` for -9901, `327` for 32767) takes a width, `%3C`; and a century of -1 is written
+  `-1`, one digit, so `%C%y` with nothing between them does not read the years -99 to -1 back. Read with `%g`, `%C`
+  is taken for the century of the year of weeks, as Howard Hinnant's date library takes it, so at a century's edge a
+  date's text may read as another date (2000-01-01, `20 99 W52 6`, reads as 2099-12-26) or be refused when that year
+  of weeks has no week 53 (2100-01-01, `21 99 W53 5`).
+- The fields read must agree: a day of the week, a month, a day of the year, a year (`%Y`, `%y`, `%C`), a week
+  (`%U`, `%W`, `%V`) or a year of weeks (`%G`, `%g`) that are not the date's are an error.
   A date is needed — by year, month and day, by a day of the year, by a week and a day of it — and the text must
   end where the pattern does. A date's pattern refuses the specifiers of a time and of a zone.
 - An offset in the text makes a fixed zone (`+00:00` UTC). Without one the text is a time of the zone given (UTC
@@ -102,9 +113,13 @@ What a reader expects in a language — `"czwartek, 24 września 2026 14:05"`, `
 patterns of a date and a time ([style](style.md)), `t.format(txt::locale("pl"), time::style::full)`; its pattern for
 the fields of a skeleton, `t.format(l, "MMMd")`; intervals, `t.format_interval(t2, l, "yMMMd")` `"24–26 wrz 2026"`;
 the names of months and days, `time::to_string(m, l)`; and patterns of CLDR's letters,
-[date_format](date_format/README.md), which keeps a locale's format resolved. The calendar is the Gregorian one of
-the module; the names of zones (`CEST`, "Central European Summer Time") are display names, outside this, and without
-them a zone is written in the localized GMT format (`GMT+2`).
+[date_format](date_format/README.md), which keeps a locale's format resolved. The calendar is the locale's
+([calendar_of](calendar_of.md)): the Gregorian one of the module, or the Buddhist, the Japanese, the Persian, the
+Islamic or the Hebrew where the locale's `-u-ca-` asks for it or its region prefers it (Thailand the Buddhist, Iran and
+Afghanistan the Persian), with that calendar's names of months and eras and its patterns, and the numbering its date
+styles ask for (the day and the year in Hebrew numerals in Hebrew, `י״ג בטבת תשצ״א`; the first year of a Japanese era as
+`元年`); an interval keeps the Gregorian patterns of intervals. The names of zones (`CEST`, "Central European Summer
+Time") are display names, outside this, and without them a zone is written in the localized GMT format (`GMT+2`).
 
 ### Formatting with txt
 
@@ -123,22 +138,29 @@ nothing allocated ([txt::format](../txt/format.md)).
 
 | Function | Header | Description |
 |---|---|---|
+| [between](between.md) | `period.h` | the period from one date or datetime to another, so that `a + between(a, b) == b` |
+| [calendar_of](calendar_of.md) | `calendar.h` | the calendar a locale writes dates in: its `-u-ca-`, its region's preference, the Gregorian |
 | [every](every.md) | `cron.h` | calls a function at every time of a cron until a stop |
+| [from_calendar](from_calendar.md) | `calendar.h` | the date of a date of another calendar, or why there is none |
 | [now](now.md) | `datetime.h` | the time now, on the system's clock, in the local zone; follows a test's `manual_clock` |
+| [to_calendar](to_calendar.md) | `calendar.h` | a date in the Buddhist, Japanese, Persian, Islamic or Hebrew calendar |
 | [to_string, operator\<\<](to_string.md) | `date.h` | the name of a month or a day of the week, in English as Go writes it (`"September"`) or in a locale (`"września"`) |
 
 ## Classes
 
 | Class | Header | Description |
 |---|---|---|
+| [calendar_date](calendar_date.md) | `calendar.h` | a date of a calendar: its era, year, month and day |
 | [cron](cron/README.md) | `cron.h` | a cron expression and the zone its times are read in: the next times across the changes of the clock, ISC cron's rule; Quartz's L, W and # |
 | [date](date/README.md) | `date.h` | a date of the Gregorian calendar, with no time of day and no zone: the fields, the ISO week, the calendar's arithmetic (`add_months` cut to the month's end), ISO 8601 and patterns of `%` read and written, `at(9, 30, zone)` |
 | [date_format](date_format/README.md) | `localized.h` | a locale's format of dates and times, resolved once: its styles, a skeleton matched to its patterns, or a pattern of CLDR's letters |
 | [datetime](datetime/README.md) | `datetime.h` | an instant and the zone it is seen in (Go's `time.Time`): the fields of the zone's clock, `t + d` and `t2 - t1`, the calendar's arithmetic across a change of the clock, `truncate`, `round`, the layouts and patterns |
 | [earlier_t, later_t](earlier_t.md) | `date.h` | the tags that choose which instant a time of the clock shown twice, or skipped, is read as |
 | [error](error/README.md) | `error.h` | why a text is not a date or a file not a zone: `message()` and `offset()` |
+| [interval](interval/README.md) | `period.h` | a stretch between two instants, ISO 8601's `start/end`, `start/period`, `period/end`: contains, overlaps, the length |
 | [iso_week](iso_week/README.md) | `date.h` | a week of ISO 8601: the year it belongs to and its number |
 | [layout](layout/README.md) | `layout.h` | a format known by name, written and read by code of its own: `rfc3339`, `rfc3339_nano`, `http`, `email`, `iso8601` |
+| [period](period/README.md) | `period.h` | a span of the calendar and the clock, ISO 8601's `P1Y2M10DT2H30M`: added to a date or a datetime by the calendar's rules |
 | [stopwatch](stopwatch/README.md) | `stopwatch.h` | the time elapsed since a start, on the library's monotonic clock; `measure(f)` |
 | [zone](zone/README.md) | `zone.h` | a time zone: UTC, a fixed offset, a zone of the system's tz database, one from a TZif file or a POSIX TZ string, the local one; the offset, the abbreviation and daylight saving time at an instant, the changes around it |
 
@@ -146,9 +168,17 @@ nothing allocated ([txt::format](../txt/format.md)).
 
 | Enumeration | Header | Description |
 |---|---|---|
+| [calendar](calendar.md) | `calendar.h` | the calendars beside the Gregorian: Buddhist, Japanese, Persian, Islamic (tabular, Umm al-Qura), Hebrew |
 | [month](month.md) | `date.h` | a month of the year, January 1 to December 12, as Go's `time.Month` |
 | [style](style.md) | `date.h` | the four lengths of a locale's patterns of a date or a time, and none: brief, medium, detailed, full |
 | [weekday](weekday.md) | `date.h` | a day of the week in ISO's numbering, Monday 1 to Sunday 7 |
+
+## Headers
+
+| Header | Description |
+|---|---|
+| [message_dates.h](message_dates.md) | the date and time arguments of `txt::message_format`: optional, not part of `sgcl/time.h` |
+| [tzdata.h](tzdata.md) | the tz database built into the program, Go's `time/tzdata`: optional, not part of `sgcl/time.h` |
 
 ## Constants
 
@@ -161,6 +191,7 @@ nothing allocated ([txt::format](../txt/format.md)).
 | `later` | `date.h` | the tag of the second of a time shown twice ([earlier_t](earlier_t.md)) |
 | `rfc3339` | `layout.h` | RFC 3339 to the second: `2026-09-24T12:41:15+02:00` ([layout](layout/README.md)) |
 | `rfc3339_nano` | `layout.h` | RFC 3339 with the fraction of a second: `2026-09-24T12:41:15.122575+02:00` ([layout](layout/README.md)) |
+| `tzdata_version` | `tzdata.h` | the release of the tz database built in, `"2026f"` ([tzdata.h](tzdata.md)) |
 
 ## See also
 

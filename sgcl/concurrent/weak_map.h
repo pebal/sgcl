@@ -5,15 +5,22 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/detail/weak_iterator.h"
-#include "map.h"
-#include "detail/concurrent_weak_table.h"
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/weak_iterator.h>
+#include <sgcl/core/family.h>
+#include <sgcl/core/mixin/weak_container.h>
+#include <sgcl/concurrent/map.h>
+#include <sgcl/concurrent/detail/concurrent_weak_table.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/core/weak_ptr.h>
 
 #include <cassert>
+#include <cstddef>
 #include <tuple>
 #include <utility>
 
-namespace sgcl::concurrent {
+namespace sgcl::inline v1::concurrent {
     namespace detail { using namespace sgcl::detail; }
     // The weak_map shared by any number of threads: a map from objects to
     // values that does not keep its objects alive (weak_map.h has the
@@ -24,9 +31,10 @@ namespace sgcl::concurrent {
     // (map.h has the rules of the table). Metadata
     // attached to objects from several threads, a cache keyed by the
     // object that the workers share, a registry that forgets.
-    // find, contains and count are wait-free and write nothing once the
-    // object's bucket has its dummy node (the first lookup in a bucket
-    // makes it, as in map); insert,
+    // find, contains and count are lock-free and write nothing of the
+    // map once the object's bucket has its dummy node (the first lookup
+    // in a bucket makes it, as in map; map.h has why lock-free), but the
+    // dead dummies a lookup takes out after passing eight of them; insert,
     // emplace, try_emplace and erase are lock-free and linearizable at
     // the compare-exchange of the table; the iteration is weakly
     // consistent, an iterator holding its node and, on a live entry,
@@ -44,12 +52,14 @@ namespace sgcl::concurrent {
     // program shares goes into a managed object under a root_ptr.
     template<class Key, class T>
     class weak_map
-    : public detail::ConcurrentWeakTable<Key, map<detail::WeakKey<Key>, T, detail::ConcurrentWeakHash<Key>, detail::ConcurrentWeakEqual<Key>>> {
-        using Base = detail::ConcurrentWeakTable<Key, map<detail::WeakKey<Key>, T, detail::ConcurrentWeakHash<Key>, detail::ConcurrentWeakEqual<Key>>>;
+    : public detail::ConcurrentWeakTable<Key, map<weak_ptr<Key>, T, detail::ConcurrentWeakHash<Key>, detail::ConcurrentWeakEqual<Key>>>
+    , public sgcl::mixin::weak_container<weak_map<Key, T>> {
+        using Base = detail::ConcurrentWeakTable<Key, map<weak_ptr<Key>, T, detail::ConcurrentWeakHash<Key>, detail::ConcurrentWeakEqual<Key>>>;
         using Table = typename Base::table_type;
         using Base::_table;
 
     public:
+        using families = sgcl::families<sgcl::family::weak_container<Key>>;
         using key_type = Key;
         using key_pointer = tracked_ptr<Key>;
         using mapped_type = T;
@@ -78,10 +88,10 @@ namespace sgcl::concurrent {
         }
 
         // The entry of the object, or end(); a null pointer has none.
-        // Wait-free once the object's bucket has its dummy node; the
-        // iterator holds the node and the object.
+        // Lock-free (map's find); the iterator holds the node and the
+        // object.
         SGCL_INLINE_HOT iterator find(const key_pointer& object) noexcept {
-            return object ? iterator(_table.find(object), _table.end()) : end();
+            return object ? iterator(_table.find(object), _table.end(), object) : end();
         }
 
         // A value for the object, T(a...), unless it has one: the entry
@@ -98,7 +108,7 @@ namespace sgcl::concurrent {
             if (inserted) {
                 this->_inserted_one();
             }
-            return {iterator(it, _table.end()), inserted};
+            return {iterator(it, _table.end(), object), inserted};
         }
 
         template<class... A>

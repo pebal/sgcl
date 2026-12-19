@@ -23,18 +23,33 @@
 //     certificate of ours verified by Go (RequireAndVerifyClientCert) and by
 //     s_server (-Verify), Go's and s_client's (-cert) by our server, a
 //     missing one refused with certificate_required, and a resumed session
-//     that keeps the client's chain.
+//     that keeps the client's chain;
+//   - the server's TLS 1.2 (the restricted profile, on by default) to Go's
+//     client (-tls12) and to s_client -tls1_2: every suite × curve × leaf,
+//     Go's ExportKeyingMaterial equal to ours, ALPN h2, client
+//     certificates, resumption by ticket (Go's cache, -sess_out/-sess_in;
+//     -no_ticket a full handshake), the refusals of the profile as OpenSSL
+//     sees them (-no_ems, -fallback_scsv, RSA key transport, CBC), a
+//     renegotiation (s_client's "R") answered with no_renegotiation, and
+//     http::server over 1.2 to Go's net/http client (HTTP/2 and HTTP/1.1).
 //
 // A test whose program is not on this machine is skipped with the reason.
 // The certificates are tests/net/tls_testdata (tools/tls_testdata.sh).
-#include "tests/types.h"
-#include "tests/source_root.h"
+#include <tests/types.h>
+#include <tests/net/capped_starts.h>
+#include <tests/net/loopback_target.h>
+#include <tests/common/temp_dir.h>
+#include <tests/source_root.h>
 
-#include "sgcl/io/exec.h"
-#include "sgcl/net/tls.h"
+#include <sgcl/io/exec.h>
+#include <sgcl/net/http/http.h>
+#include <sgcl/net/tls.h>
+// the library's own states the test reads (DESIGN 571 point 2: src/, never installed)
+#include <src/net/connection_state.h>
 
 #include <array>
 #include <chrono>
+#include <csignal>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -75,10 +90,8 @@ namespace {
     }
 
     std::string scratch() {
-        static int n = 0;
-        auto d = std::filesystem::temp_directory_path() / ("sgcl_tls_" + std::to_string(::getpid()) + "_" + std::to_string(n++));
-        std::filesystem::create_directories(d);
-        return d.string();
+        // removed with the process's directory when the program ends (tests/common/temp_dir.h)
+        return sgcl_test::scratch_dir("sgcl_tls").string();
     }
 
     uint16_t free_port() {
@@ -96,7 +109,7 @@ namespace {
         bool started = false;
 
         Child(const std::string& program, sgcl::vector<sgcl::string> args)
-        : cmd(sgcl::string(program), std::move(args)) {
+        : cmd(test_helpers::capped(test_helpers::ServeCap, program, args)) {   // under the cap of a program that serves (tests/net/capped_starts.h)
         }
 
         bool start() {
@@ -112,8 +125,9 @@ namespace {
             return started;
         }
 
-        // The output once it holds `what` (empty: nothing found in time)
-        std::string wait_for(const std::string& what, int ms = 10000) {
+        // The output once it holds `what` (empty: nothing found within ms, a net
+        // for a peer that never writes it, RULES tests under load, not a measure)
+        std::string wait_for(const std::string& what, int ms = 30000) {
             for (int i = 0; i < ms / 10; ++i) {
                 std::string s = slurp(log);
                 if (s.find(what) != std::string::npos) {
@@ -126,7 +140,7 @@ namespace {
 
         void finish() {
             if (started) {
-                (void)cmd.process.kill();
+                (void)cmd.process.signal(SIGTERM);   // to the cap's wrapper, which kills the program's group
                 (void)cmd.wait();
                 started = false;
             }
@@ -160,6 +174,7 @@ namespace {
             case tls::group::secp256r1: return "P-256";
             case tls::group::secp384r1: return "P-384";
             case tls::group::secp521r1: return "P-521";
+            case tls::group::x448: return "X448";
         }
         return "";
     }
@@ -188,11 +203,11 @@ namespace {
     // A line written and its reversal read back
     void echo(const net::connection& c, const std::string& line) {
         auto w = c.write(sgcl::string(line + "\n"));
-        ASSERT_TRUE(w.has_value()) << std::string(w.error().message().view());
+        ASSERT_TRUE(w.has_value()) << std::string(w.error().message().as_string_view());
         auto r = c.read_line();
-        ASSERT_TRUE(r.has_value()) << std::string(r.error().message().view());
+        ASSERT_TRUE(r.has_value()) << std::string(r.error().message().as_string_view());
         ASSERT_TRUE(r->has_value());
-        std::string back(r->value().view());
+        std::string back(r->value().as_string_view());
         std::string expected(line.rbegin(), line.rend());
         EXPECT_EQ(back.size(), expected.size());
         EXPECT_TRUE(back == expected);
@@ -216,12 +231,12 @@ TEST(TlsInterop, OpenSslMatrix) {
                 // every group offered, the shares of the first two: the
                 // server's one group met at once or after a HelloRetryRequest
                 auto conn = tls::connect(sgcl::string(s.address()), cfg);
-                ASSERT_TRUE(conn.has_value()) << std::string(conn.error().message().view());
+                ASSERT_TRUE(conn.has_value()) << std::string(conn.error().message().as_string_view());
                 auto st = tls::state_of(*conn);
                 ASSERT_TRUE(st.has_value());
                 EXPECT_EQ(st->cipher, c);
                 EXPECT_EQ(st->group, g);
-                EXPECT_EQ(std::string(st->server_name.view()), "localhost");
+                EXPECT_EQ(std::string(st->server_name.as_string_view()), "localhost");
                 EXPECT_EQ(st->peer_certificates.size(), 1u);
                 echo(*conn, "hello sgcl");
                 (void)conn->close();
@@ -242,7 +257,7 @@ TEST(TlsInterop, OpenSslLongLinesAndClose) {
         ASSERT_TRUE(s.start());
         ASSERT_FALSE(s.wait_for("ACCEPT").empty());
         auto conn = tls::async_connect(sgcl::string(s.address()), trusted()).wait();
-        ASSERT_TRUE(conn.has_value()) << std::string(conn.error().message().view());
+        ASSERT_TRUE(conn.has_value()) << std::string(conn.error().message().as_string_view());
         conn->set_max_line(1 << 20);
         // (s_server -rev answers at most 16 KB per line: the long lines are Go's)
         echo(*conn, "in a task");
@@ -259,7 +274,7 @@ TEST(TlsInterop, OpenSslLongLinesAndClose) {
         auto t = net::tcp::connect(sgcl::string(s.address()));
         ASSERT_TRUE(t.has_value());
         auto conn = tls::client(*t, trusted());
-        ASSERT_TRUE(conn.has_value()) << std::string(conn.error().message().view());
+        ASSERT_TRUE(conn.has_value()) << std::string(conn.error().message().as_string_view());
         echo(*conn, "blocking");
         EXPECT_TRUE(conn->close().has_value());
         EXPECT_FALSE(s.wait_for("warning close_notify").empty()) << slurp(s.log);
@@ -283,16 +298,16 @@ TEST(TlsInterop, OpenSslKeyUpdate) {
     ASSERT_TRUE(s.start());
     ASSERT_FALSE(s.wait_for("ACCEPT").empty());
     auto conn = tls::connect(sgcl::string("127.0.0.1:" + std::to_string(port)), trusted());
-    ASSERT_TRUE(conn.has_value()) << std::string(conn.error().message().view());
+    ASSERT_TRUE(conn.has_value()) << std::string(conn.error().message().as_string_view());
     ASSERT_TRUE(conn->write(sgcl::string("before\n")).has_value());
     ASSERT_FALSE(s.wait_for("before").empty());
     ASSERT_TRUE(in->write(sgcl::string("K\n")).has_value());   // KeyUpdate, update_requested
     ASSERT_FALSE(s.wait_for("KeyUpdate").empty());
     ASSERT_TRUE(in->write(sgcl::string("from the server\n")).has_value());
     auto line = conn->read_line();   // the KeyUpdate taken on the way, answered
-    ASSERT_TRUE(line.has_value()) << std::string(line.error().message().view());
+    ASSERT_TRUE(line.has_value()) << std::string(line.error().message().as_string_view());
     ASSERT_TRUE(line->has_value());
-    EXPECT_EQ(std::string(line->value().view()), "from the server");
+    EXPECT_EQ(std::string(line->value().as_string_view()), "from the server");
     ASSERT_TRUE(conn->write(sgcl::string("after the update\n")).has_value());
     std::string log = s.wait_for("after the update");
     ASSERT_FALSE(log.empty()) << slurp(s.log);
@@ -336,10 +351,10 @@ TEST(TlsInterop, OpenSslCertificateChecks) {
             ASSERT_FALSE(conn.has_value());
             EXPECT_EQ(tls::certificate_reason(conn.error()), k.reason);
             EXPECT_EQ(conn.error().code().category(), tls::category());
-            EXPECT_EQ(std::string(conn.error().message().view()).find("handshake tls "), 0u) << std::string(conn.error().message().view());
+            EXPECT_EQ(std::string(conn.error().message().as_string_view()).find("handshake tls "), 0u) << std::string(conn.error().message().as_string_view());
             EXPECT_FALSE(s.wait_for("Alert").empty());   // the server was told
         } else {
-            ASSERT_TRUE(conn.has_value()) << std::string(conn.error().message().view());
+            ASSERT_TRUE(conn.has_value()) << std::string(conn.error().message().as_string_view());
             echo(*conn, "checked");
         }
     }
@@ -347,11 +362,11 @@ TEST(TlsInterop, OpenSslCertificateChecks) {
     io::error remote(std::error_code(256 + 42, tls::category()), "read", "x");
     EXPECT_TRUE(tls::is_remote(remote));
     EXPECT_EQ(tls::alert_of(remote), tls::alert::bad_certificate);
-    EXPECT_EQ(std::string(remote.message().view()), "read x: remote error: tls: bad certificate");
+    EXPECT_EQ(std::string(remote.message().as_string_view()), "read x: remote error: tls: bad certificate");
     io::error local(tls::alert::decode_error, "handshake", "x");
     EXPECT_EQ(local.code(), tls::alert::decode_error);
     EXPECT_FALSE(tls::is_remote(local));
-    EXPECT_EQ(std::string(local.message().view()), "handshake x: tls: error decoding message");
+    EXPECT_EQ(std::string(local.message().as_string_view()), "handshake x: tls: error decoding message");
 }
 
 namespace {
@@ -363,8 +378,8 @@ namespace {
             }
             std::string src = (source_root() / "tools/tls_oracle.go").string();
             std::string bin = scratch() + "/tls_oracle";
-            io::command b(sgcl::string(go_path()), sgcl::string("build"), sgcl::string("-o"), sgcl::string(bin), sgcl::string(src));
-            auto r = b.combined_output();
+            io::command b = test_helpers::capped(test_helpers::BuildCap, go_path(), {sgcl::string("build"), sgcl::string("-o"), sgcl::string(bin), sgcl::string(src)});
+            auto r = test_helpers::combined_output_of(b);
             return r.has_value() ? bin : std::string();
         }();
         return built;
@@ -404,7 +419,7 @@ TEST(TlsInterop, GoMatrix) {
                 tls::config cfg = trusted();
                 cfg.ciphers = {c};
                 auto conn = tls::connect(sgcl::string(address), cfg);
-                ASSERT_TRUE(conn.has_value()) << std::string(conn.error().message().view());
+                ASSERT_TRUE(conn.has_value()) << std::string(conn.error().message().as_string_view());
                 auto st = tls::state_of(*conn);
                 ASSERT_TRUE(st.has_value());
                 EXPECT_EQ(st->cipher, c);
@@ -435,7 +450,7 @@ TEST(TlsInterop, GoLongLines) {
     std::string address = s.address();
     ASSERT_FALSE(address.empty());
     auto conn = tls::connect(sgcl::string(address), trusted());
-    ASSERT_TRUE(conn.has_value()) << std::string(conn.error().message().view());
+    ASSERT_TRUE(conn.has_value()) << std::string(conn.error().message().as_string_view());
     conn->set_max_line(2 << 20);
     for (size_t size : {size_t(100000), size_t(1) << 20}) {
         std::string line;
@@ -449,7 +464,7 @@ TEST(TlsInterop, GoLongLines) {
     std::vector<uint8_t> got;
     std::vector<uint8_t> buf(70000);
     while (got.size() < 40001) {
-        auto n = conn->read(slice<byte>(reinterpret_cast<byte*>(buf.data()), got.empty() ? 100 : buf.size()));
+        auto n = conn->read(span<byte>(reinterpret_cast<byte*>(buf.data()), got.empty() ? 100 : buf.size()));
         ASSERT_TRUE(n.has_value());
         ASSERT_GT(*n, 0u);
         got.insert(got.end(), buf.begin(), buf.begin() + long(*n));
@@ -472,7 +487,7 @@ TEST(TlsInterop, CloseDuringAWrite) {
     std::string address = s.address();
     ASSERT_FALSE(address.empty());
     auto conn = tls::connect(sgcl::string(address), trusted());
-    ASSERT_TRUE(conn.has_value()) << std::string(conn.error().message().view());
+    ASSERT_TRUE(conn.has_value()) << std::string(conn.error().message().as_string_view());
     net::connection c = *conn;
     sgcl::string big(std::string(64 << 20, 'z'));   // one line the server buffers without answering
     std::atomic<bool> ended = false;
@@ -500,10 +515,10 @@ TEST(TlsInterop, GoAlpn) {
     tls::config cfg = trusted();
     cfg.alpn = {sgcl::string("http/1.1"), sgcl::string("h2")};
     auto conn = tls::connect(sgcl::string(address), cfg);
-    ASSERT_TRUE(conn.has_value()) << std::string(conn.error().message().view());
+    ASSERT_TRUE(conn.has_value()) << std::string(conn.error().message().as_string_view());
     auto st = tls::state_of(*conn);
     ASSERT_TRUE(st.has_value());
-    EXPECT_EQ(std::string(st->alpn.view()), "h2");   // the server's preference among the offered
+    EXPECT_EQ(std::string(st->alpn.as_string_view()), "h2");   // the server's preference among the offered
     EXPECT_NE(s.wait_for("STATE ").find(" h2"), std::string::npos);
     echo(*conn, "alpn");
     (void)conn->close();
@@ -518,7 +533,7 @@ TEST(TlsInterop, NoTlsState) {
     cfg.handshake_timeout = 200 * sgcl::millisecond;
     auto r = tls::client(a, cfg);
     ASSERT_FALSE(r.has_value());
-    EXPECT_TRUE(r.error().is_timeout()) << std::string(r.error().message().view());
+    EXPECT_TRUE(r.error().is_timeout()) << std::string(r.error().message().as_string_view());
     EXPECT_TRUE(a.is_closed());
 }
 
@@ -526,7 +541,7 @@ TEST(TlsInterop, NoTlsState) {
 
 namespace {
     tls::identity identity_of(const std::string& leaf) {
-        return tls::identity(sgcl::string(slurp(testdata() + leaf + ".pem")), sgcl::string(slurp(testdata() + leaf + ".key")));
+        return tls::identity(sgcl::string(slurp(testdata() + leaf + ".pem")), sgcl::string(slurp(testdata() + leaf + ".key")).as_span());
     }
 
     tls::config server_config(const std::string& leaf) {
@@ -546,6 +561,8 @@ namespace {
         std::string server_name, alpn;
         bool resumed = false;
         std::string peer;   // the client's leaf's common name, empty: none
+        tls::version version = tls::version::tls13;
+        std::string exported;   // 32 bytes of export_keying_material("EXPERIMENTAL sgcl", none), hex
     };
 
     struct Served {
@@ -557,30 +574,38 @@ namespace {
     void serve_one(const net::listener& l, const tls::config& cfg, Served& out) {
         auto t = l.accept();
         if (!t) {
-            out.error = std::string(t.error().message().view());
+            out.error = std::string(t.error().message().as_string_view());
             return;
         }
         auto c = tls::server(*t, cfg);
         if (!c) {
-            out.error = std::string(c.error().message().view());
+            out.error = std::string(c.error().message().as_string_view());
             return;
         }
         if (auto st = tls::state_of(*c)) {
-            out.state = Seen{st->cipher, st->group, std::string(st->server_name.view()), std::string(st->alpn.view()), st->resumed,
-                             st->peer_certificates.empty() ? std::string() : std::string(st->peer_certificates[0].subject().common_name().view())};
+            out.state = Seen{st->cipher, st->group, std::string(st->server_name.as_string_view()), std::string(st->alpn.as_string_view()), st->resumed,
+                             st->peer_certificates.empty() ? std::string() : std::string(st->peer_certificates[0].subject().common_name().as_string_view()),
+                             st->version, std::string()};
+            if (auto e = tls::export_keying_material(*c, sgcl::string("EXPERIMENTAL sgcl"), sgcl::slice<const sgcl::byte>(), 32)) {
+                static const char* digits = "0123456789abcdef";
+                for (auto b : e->as_span()) {
+                    out.state->exported += digits[uint8_t(b) >> 4];
+                    out.state->exported += digits[uint8_t(b) & 15];
+                }
+            }
         }
         auto line = c->read_line();
         if (!line || !line->has_value()) {
-            out.error = line ? "no line" : std::string(line.error().message().view());
+            out.error = line ? "no line" : std::string(line.error().message().as_string_view());
             return;
         }
-        out.line = std::string(line->value().view());
+        out.line = std::string(line->value().as_string_view());
         std::string back(out.line.rbegin(), out.line.rend());
         (void)c->write(sgcl::string(back + "\n"));
         auto end = c->read_line();
         out.eof = end.has_value() && !end->has_value();
         if (!end) {
-            out.error = std::string(end.error().message().view());
+            out.error = std::string(end.error().message().as_string_view());
         }
         (void)c->close();
     }
@@ -616,7 +641,7 @@ TEST(TlsInterop, OurClientOurServer) {
                 }
                 server.join();
                 (void)l->close();
-                ASSERT_TRUE(conn.has_value()) << std::string(conn.error().message().view()) << " / server: " << served.error;
+                ASSERT_TRUE(conn.has_value()) << std::string(conn.error().message().as_string_view()) << " / server: " << served.error;
                 EXPECT_TRUE(served.error.empty()) << served.error;
                 ASSERT_TRUE(served.state.has_value());
                 EXPECT_EQ(served.state->cipher, c);
@@ -779,12 +804,17 @@ TEST(TlsInterop, GoClientAlpn) {
 
 // tls::listen: accept gives connections whose handshake is done; a client
 // that never speaks holds nobody up and is dropped after the timeout; a
-// client that fails its handshake is dropped too; close ends the accepts
+// client that fails its handshake is dropped too; close ends the accepts.
+// The handshake timeout of the first listener is two minutes, so that a
+// listener whose accepts waited for the silent one's handshake would hold
+// the two others past the 30 s net (with a short timeout the two could not
+// be told from a slow machine); the drop after the timeout is the second
+// listener's, of 300 ms
 TEST(TlsInterop, Listener) {
     tls::config scfg = server_config("ecdsa");
-    scfg.handshake_timeout = 300 * sgcl::millisecond;
+    scfg.handshake_timeout = 120 * sgcl::second;
     auto l = tls::listen("127.0.0.1:0", scfg);
-    ASSERT_TRUE(l.has_value()) << std::string(l.error().message().view());
+    ASSERT_TRUE(l.has_value()) << std::string(l.error().message().as_string_view());
     const std::string address = address_of(*l);
     // one that connects and says nothing, one whose client refuses the
     // server (no roots), then two that complete
@@ -800,7 +830,7 @@ TEST(TlsInterop, Listener) {
     std::thread clients([&] {
         for (int i = 0; i < 2; ++i) {
             auto c = tls::connect(sgcl::string(address), trusted());
-            ASSERT_TRUE(c.has_value()) << std::string(c.error().message().view());
+            ASSERT_TRUE(c.has_value()) << std::string(c.error().message().as_string_view());
             echo(*c, "through the listener " + std::to_string(i));
             (void)c->close();
         }
@@ -808,23 +838,42 @@ TEST(TlsInterop, Listener) {
     auto start = std::chrono::steady_clock::now();
     for (int i = 0; i < 2; ++i) {
         auto c = l->accept();
-        ASSERT_TRUE(c.has_value()) << std::string(c.error().message().view());
+        ASSERT_TRUE(c.has_value()) << std::string(c.error().message().as_string_view());
         auto st = tls::state_of(*c);
         ASSERT_TRUE(st.has_value());   // a TLS connection, its handshake done
         auto line = c->read_line();
         ASSERT_TRUE(line.has_value() && line->has_value());
-        std::string text(line->value().view());
+        std::string text(line->value().as_string_view());
         ASSERT_TRUE(c->write(sgcl::string(std::string(text.rbegin(), text.rend()) + "\n")).has_value());
     }
     clients.join();
-    // the silent one did not hold the others up
-    EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(5));
-    // the silent one: dropped by the server after the timeout (its end reads 0)
-    byte b[1];
-    silent->set_read_deadline(sgcl::clock::now() + 5 * sgcl::second);
-    auto r = silent->read(b);
-    EXPECT_TRUE(r.has_value() && *r == 0);
+    // the silent one did not hold the others up: held, they would have
+    // waited for its handshake's two minutes (a net, RULES tests
+    // under load, and the check: 30 s is a quarter of that timeout)
+    EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(30));
     (void)silent->close();
+    {
+        // the silent one of a listener of 300 ms: dropped by the server
+        // after the timeout (its end reads 0; the deadline a net); an
+        // accept waits meanwhile, as the loop above did
+        tls::config quick = server_config("ecdsa");
+        quick.handshake_timeout = 300 * sgcl::millisecond;
+        auto l2 = tls::listen("127.0.0.1:0", quick);
+        ASSERT_TRUE(l2.has_value()) << std::string(l2.error().message().as_string_view());
+        auto mute = net::tcp::connect(sgcl::string(address_of(*l2)));
+        ASSERT_TRUE(mute.has_value());
+        std::thread acceptor([&] {
+            auto none = l2->accept();   // nothing completes a handshake: it ends with the close below
+            EXPECT_FALSE(none.has_value());
+        });
+        byte b[1];
+        mute->set_read_deadline(sgcl::clock::now() + 30 * sgcl::second);
+        auto r = mute->read(b);
+        EXPECT_TRUE(r.has_value() && *r == 0);
+        (void)mute->close();
+        (void)l2->close();
+        acceptor.join();
+    }
     // the accepts end with the close
     std::thread closer([&] {
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -849,11 +898,11 @@ TEST(TlsInterop, ListenerInATaskWithOpenSsl) {
     ASSERT_TRUE(in.has_value());
     ASSERT_TRUE(s.start());
     auto c = l->async_accept().wait();
-    ASSERT_TRUE(c.has_value()) << std::string(c.error().message().view());
+    ASSERT_TRUE(c.has_value()) << std::string(c.error().message().as_string_view());
     ASSERT_TRUE(in->write(sgcl::string("a task's\n")).has_value());
     auto line = c->async_read_line().wait();
     ASSERT_TRUE(line.has_value() && line->has_value());
-    EXPECT_EQ(std::string(line->value().view()), "a task's");
+    EXPECT_EQ(std::string(line->value().as_string_view()), "a task's");
     ASSERT_TRUE(c->async_write(sgcl::string("s'ksat a\n")).wait().has_value());
     EXPECT_FALSE(s.wait_for("s'ksat a").empty()) << slurp(s.log);
     (void)in->close();
@@ -877,7 +926,7 @@ namespace {
 // batch of records in part again and again: the rest of each write goes
 // on from the record it cut, and no record goes twice
 TEST(TlsInterop, CopyOfAFileOverTls) {
-    const std::string path = (std::filesystem::temp_directory_path() / ("sgcl_tls_file_" + std::to_string(::getpid()))).string();
+    const std::string path = (sgcl_test::temp_root() / ("sgcl_tls_file_" + std::to_string(::getpid()))).string();
     std::string content(20 << 20, '\0');
     uint32_t x = 12345;
     for (auto& ch : content) {
@@ -908,7 +957,7 @@ TEST(TlsInterop, CopyOfAFileOverTls) {
             }
             auto c = tls::server(*t, scfg);
             if (!c) {
-                error = std::string(c.error().message().view());
+                error = std::string(c.error().message().as_string_view());
                 return;
             }
             if (small) {
@@ -923,7 +972,7 @@ TEST(TlsInterop, CopyOfAFileOverTls) {
             }
             auto r = in_task ? sgcl::async::spawn(copy_file_in_task(*c, *f)).wait() : io::copy(*c, *f);
             if (!r) {
-                error = std::string(r.error().message().view());
+                error = std::string(r.error().message().as_string_view());
             } else {
                 sent = *r;
             }
@@ -937,7 +986,7 @@ TEST(TlsInterop, CopyOfAFileOverTls) {
             std::array<std::byte, 4096> piece;
             size_t since = 0;
             for (;;) {
-                auto n = conn->read(slice<byte>(piece.data(), piece.size()));
+                auto n = conn->read(span<byte>(piece.data(), piece.size()));
                 if (!n || *n == 0) {
                     break;
                 }
@@ -1005,7 +1054,7 @@ TEST(TlsInterop, GoServerResumesOurClient) {
     cfg.session_cache = tls::session_cache();
     for (int i = 0; i < 2; ++i) {
         auto c = tls::connect(sgcl::string(address), cfg);
-        ASSERT_TRUE(c.has_value()) << std::string(c.error().message().view());
+        ASSERT_TRUE(c.has_value()) << std::string(c.error().message().as_string_view());
         EXPECT_EQ(tls::state_of(*c)->resumed, i == 1);
         echo(*c, "hello go");   // the ticket comes before the answer
         EXPECT_TRUE(c->async_close().wait().has_value());
@@ -1061,7 +1110,7 @@ TEST(TlsInterop, GoServerAsksOurClientForACertificate) {
             cfg.identities = {identity_of(kind)};
         }
         auto c = tls::connect(sgcl::string(address), cfg);
-        ASSERT_TRUE(c.has_value()) << std::string(c.error().message().view());
+        ASSERT_TRUE(c.has_value()) << std::string(c.error().message().as_string_view());
         if (*kind) {
             echo(*c, "hello go");
             std::string out = go.wait_for("STATE ");
@@ -1071,8 +1120,8 @@ TEST(TlsInterop, GoServerAsksOurClientForACertificate) {
             (void)c->write(sgcl::string("hello go\n"));
             auto r = c->read_line();
             ASSERT_FALSE(r.has_value());
-            EXPECT_EQ(std::string(r.error().message().view()).find("remote error: tls: certificate required") != std::string::npos, true)
-                << std::string(r.error().message().view());
+            EXPECT_EQ(std::string(r.error().message().as_string_view()).find("remote error: tls: certificate required") != std::string::npos, true)
+                << std::string(r.error().message().as_string_view());
             EXPECT_FALSE(go.wait_for("ERROR").empty()) << slurp(go.log);
         }
         (void)c->close();
@@ -1121,7 +1170,7 @@ TEST(TlsInterop, OpenSslServerResumesOurClient) {
     cfg.session_cache = tls::session_cache();
     for (int i = 0; i < 2; ++i) {
         auto c = tls::connect(sgcl::string("127.0.0.1:" + std::to_string(port)), cfg);
-        ASSERT_TRUE(c.has_value()) << std::string(c.error().message().view());
+        ASSERT_TRUE(c.has_value()) << std::string(c.error().message().as_string_view());
         EXPECT_EQ(tls::state_of(*c)->resumed, i == 1);
         echo(*c, "hello openssl");
         if (i == 0) {
@@ -1176,7 +1225,7 @@ TEST(TlsInterop, OpenSslServerVerifiesOurClientCertificate) {
             cfg.identities = {identity_of(kind)};
         }
         auto c = tls::connect(sgcl::string("127.0.0.1:" + std::to_string(port)), cfg);
-        ASSERT_TRUE(c.has_value()) << std::string(c.error().message().view());
+        ASSERT_TRUE(c.has_value()) << std::string(c.error().message().as_string_view());
         if (*kind) {
             echo(*c, "hello openssl");
             std::string out = slurp(s.log);
@@ -1185,7 +1234,7 @@ TEST(TlsInterop, OpenSslServerVerifiesOurClientCertificate) {
             (void)c->write(sgcl::string("hello\n"));
             auto r = c->read_line();
             ASSERT_FALSE(r.has_value());
-            EXPECT_NE(std::string(r.error().message().view()).find("remote error: tls: certificate required"), std::string::npos) << std::string(r.error().message().view());
+            EXPECT_NE(std::string(r.error().message().as_string_view()).find("remote error: tls: certificate required"), std::string::npos) << std::string(r.error().message().as_string_view());
         }
         (void)c->close();
     }
@@ -1291,7 +1340,7 @@ TEST(TlsInterop, Tls12GoMatrix) {
                 std::string address = go_address(go);
                 ASSERT_FALSE(address.empty()) << slurp(go.log);
                 auto conn = tls::connect(sgcl::string(address), trusted());
-                ASSERT_TRUE(conn.has_value()) << std::string(conn.error().message().view());
+                ASSERT_TRUE(conn.has_value()) << std::string(conn.error().message().as_string_view());
                 auto st = tls::state_of(*conn);
                 EXPECT_EQ(st->version, tls::version::tls12);
                 EXPECT_EQ(st->cipher, c);
@@ -1323,7 +1372,7 @@ TEST(TlsInterop, Tls12OpenSslMatrix) {
                 ASSERT_TRUE(s.start());
                 ASSERT_FALSE(s.wait_for("ACCEPT").empty()) << slurp(s.log);
                 auto conn = tls::connect(sgcl::string(s.address()), trusted());
-                ASSERT_TRUE(conn.has_value()) << std::string(conn.error().message().view());
+                ASSERT_TRUE(conn.has_value()) << std::string(conn.error().message().as_string_view());
                 auto st = tls::state_of(*conn);
                 EXPECT_EQ(st->version, tls::version::tls12);
                 EXPECT_EQ(st->cipher, c);
@@ -1353,7 +1402,7 @@ TEST(TlsInterop, Tls12SignatureSchemes) {
         ASSERT_TRUE(s.start());
         ASSERT_FALSE(s.wait_for("ACCEPT").empty()) << slurp(s.log);
         auto conn = tls::connect(sgcl::string(s.address()), trusted());
-        ASSERT_TRUE(conn.has_value()) << std::string(conn.error().message().view());
+        ASSERT_TRUE(conn.has_value()) << std::string(conn.error().message().as_string_view());
         EXPECT_EQ(tls::state_of(*conn)->version, tls::version::tls12);
         echo(*conn, "schemes");
         (void)conn->close();
@@ -1373,7 +1422,7 @@ TEST(TlsInterop, Tls12AlpnH2) {
     tls::config cfg = trusted();
     cfg.alpn = {sgcl::string("h2"), sgcl::string("http/1.1")};
     auto conn = tls::connect(sgcl::string(address), cfg);
-    ASSERT_TRUE(conn.has_value()) << std::string(conn.error().message().view());
+    ASSERT_TRUE(conn.has_value()) << std::string(conn.error().message().as_string_view());
     EXPECT_EQ(tls::state_of(*conn)->alpn, "h2");
     EXPECT_EQ(tls::state_of(*conn)->version, tls::version::tls12);
     echo(*conn, "h2 over 1.2");
@@ -1394,7 +1443,7 @@ TEST(TlsInterop, Tls12ClientCertificates) {
         tls::config cfg = trusted();
         cfg.identities = {identity_of(kind)};
         auto c = tls::connect(sgcl::string(address), cfg);
-        ASSERT_TRUE(c.has_value()) << std::string(c.error().message().view());
+        ASSERT_TRUE(c.has_value()) << std::string(c.error().message().as_string_view());
         echo(*c, "hello go");
         std::string out = go.wait_for("STATE ");
         EXPECT_NE(out.find(std::string("peer=sgcl_test_client_") + (kind + 7)), std::string::npos) << out;
@@ -1410,7 +1459,7 @@ TEST(TlsInterop, Tls12ClientCertificates) {
         tls::config cfg = trusted();
         cfg.identities = {identity_of(kind)};
         auto c = tls::connect(sgcl::string(s.address()), cfg);
-        ASSERT_TRUE(c.has_value()) << std::string(c.error().message().view());
+        ASSERT_TRUE(c.has_value()) << std::string(c.error().message().as_string_view());
         echo(*c, "hello openssl");
         std::string out = slurp(s.log);
         EXPECT_NE(out.find(std::string("CN=sgcl test client ") + (kind + 7)), std::string::npos) << out;
@@ -1423,7 +1472,7 @@ TEST(TlsInterop, Tls12ClientCertificates) {
     auto c = tls::connect(sgcl::string(address), trusted());
     EXPECT_FALSE(c.has_value());   // in 1.2 the server's Finished never comes
     if (!c) {
-        EXPECT_TRUE(tls::is_remote(c.error())) << std::string(c.error().message().view());
+        EXPECT_TRUE(tls::is_remote(c.error())) << std::string(c.error().message().as_string_view());
     }
 }
 
@@ -1442,7 +1491,7 @@ TEST(TlsInterop, Tls12VersionSettings) {
         cfg.min_version = tls::version::tls13;
         auto c = tls::connect(sgcl::string(address), cfg);
         ASSERT_FALSE(c.has_value());
-        EXPECT_NE(std::string(c.error().message().view()).find("protocol version"), std::string::npos) << std::string(c.error().message().view());
+        EXPECT_NE(std::string(c.error().message().as_string_view()).find("protocol version"), std::string::npos) << std::string(c.error().message().as_string_view());
     }
     {
         // the oracle's server without -tls12 takes 1.3 alone (MinVersion 1.3)
@@ -1453,7 +1502,7 @@ TEST(TlsInterop, Tls12VersionSettings) {
         cfg.max_version = tls::version::tls12;
         auto c = tls::connect(sgcl::string(address), cfg);
         ASSERT_FALSE(c.has_value());
-        EXPECT_NE(std::string(c.error().message().view()).find("protocol version"), std::string::npos) << std::string(c.error().message().view());
+        EXPECT_NE(std::string(c.error().message().as_string_view()).find("protocol version"), std::string::npos) << std::string(c.error().message().as_string_view());
     }
     // OpenSSL of both versions, the client limited to 1.2: 1.2 (its sentinel, sent, is not checked by a client of 1.2 alone)
     if (!openssl_path().empty()) {
@@ -1464,34 +1513,49 @@ TEST(TlsInterop, Tls12VersionSettings) {
         tls::config cfg = trusted();
         cfg.max_version = tls::version::tls12;
         auto c = tls::connect(sgcl::string("127.0.0.1:" + std::to_string(port)), cfg);
-        ASSERT_TRUE(c.has_value()) << std::string(c.error().message().view());
+        ASSERT_TRUE(c.has_value()) << std::string(c.error().message().as_string_view());
         EXPECT_EQ(tls::state_of(*c)->version, tls::version::tls12);
         echo(*c, "both");
         (void)c->close();
     }
 }
 
-// Our server speaks 1.3 alone: Go's client of 1.2 is refused with
-// protocol_version. (The downgrade sentinel, which a real server sends only
-// when something between strips 1.3 from the hello, is tested at the level
-// of messages, tls12_client.cpp.)
+// Go's client of 1.2 alone against our server: served in 1.2 by default,
+// refused with protocol_version by a server of 1.3 alone (min_version =
+// tls13). (The downgrade sentinel is tested at the level of messages,
+// tls12_client.cpp and tls12_server.cpp.)
 TEST(TlsInterop, Tls12ClientToOurServer) {
     if (go_path().empty()) {
         GTEST_SKIP() << "no go (Go's crypto/tls is the oracle)";
     }
     ASSERT_FALSE(go_oracle().empty());
-    auto l = net::tcp::listen("127.0.0.1:0");
-    ASSERT_TRUE(l.has_value());
-    tls::config scfg = server_config("ecdsa");
-    Served served;
-    std::thread server([&] { serve_one(*l, scfg, served); });
-    Child go(go_oracle(), args({"-connect", address_of(*l), "-ca", testdata() + "ca.pem", "-tls12"}));
-    ASSERT_TRUE(go.start());
-    std::string out = go.wait_for("ERROR");
-    server.join();
-    (void)l->close();
-    EXPECT_NE(out.find("protocol version"), std::string::npos) << out;
-    EXPECT_NE(served.error.find("protocol version"), std::string::npos) << served.error;
+    for (bool only13 : {false, true}) {
+        SCOPED_TRACE(only13);
+        auto l = net::tcp::listen("127.0.0.1:0");
+        ASSERT_TRUE(l.has_value());
+        tls::config scfg = server_config("ecdsa");
+        if (only13) {
+            scfg.min_version = tls::version::tls13;
+        }
+        Served served;
+        std::thread server([&] { serve_one(*l, scfg, served); });
+        Child go(go_oracle(), args({"-connect", address_of(*l), "-ca", testdata() + "ca.pem", "-tls12"}));
+        ASSERT_TRUE(go.start());
+        std::string out = go.wait_for(only13 ? "ERROR" : "CLOSED");
+        server.join();
+        (void)l->close();
+        if (only13) {
+            EXPECT_NE(out.find("protocol version"), std::string::npos) << out;
+            EXPECT_NE(served.error.find("protocol version"), std::string::npos) << served.error;
+            continue;
+        }
+        EXPECT_NE(out.find("version=303"), std::string::npos) << out;
+        EXPECT_NE(out.find("GOT og olleh"), std::string::npos) << out;
+        EXPECT_TRUE(served.error.empty()) << served.error;
+        ASSERT_TRUE(served.state.has_value());
+        EXPECT_EQ(served.state->version, tls::version::tls12);
+        EXPECT_TRUE(served.eof);
+    }
 }
 
 // --- TLS 1.2 resumption: the client's session_cache against servers of 1.2 -----------
@@ -1546,7 +1610,7 @@ TEST(TlsInterop, Tls12GoServerResumesByTicket) {
     for (int i = 0; i < 3; ++i) {
         SCOPED_TRACE(i);
         auto c = tls::connect(sgcl::string(address), cfg);
-        ASSERT_TRUE(c.has_value()) << std::string(c.error().message().view());
+        ASSERT_TRUE(c.has_value()) << std::string(c.error().message().as_string_view());
         auto st = tls::state_of(*c);
         EXPECT_EQ(st->version, tls::version::tls12);
         EXPECT_EQ(st->resumed, i > 0);
@@ -1561,8 +1625,8 @@ TEST(TlsInterop, Tls12GoServerResumesByTicket) {
         echo(*c, "hello go 1.2");
         EXPECT_TRUE(c->async_close().wait().has_value());
     }
-    std::string out = go.wait_for("resumed=true", 10000);
-    for (int i = 0; i < 100 && count(out, "CLOSE_NOTIFY") < 3; ++i) {
+    std::string out = go.wait_for("resumed=true");
+    for (int i = 0; i < 1500 && count(out, "CLOSE_NOTIFY") < 3; ++i) {   // the three ends logged; 30 s a net, not a measure
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
         out = slurp(go.log);
     }
@@ -1587,7 +1651,7 @@ TEST(TlsInterop, Tls12OpenSslServerResumes) {
         for (int i = 0; i < 3; ++i) {
             SCOPED_TRACE(i);
             auto c = tls::connect(sgcl::string("127.0.0.1:" + std::to_string(port)), cfg);
-            ASSERT_TRUE(c.has_value()) << std::string(c.error().message().view());
+            ASSERT_TRUE(c.has_value()) << std::string(c.error().message().as_string_view());
             auto st = tls::state_of(*c);
             EXPECT_EQ(st->version, tls::version::tls12);
             EXPECT_EQ(st->resumed, i > 0);
@@ -1623,7 +1687,7 @@ TEST(TlsInterop, Tls12ResumptionDeclined) {
             ASSERT_TRUE(s.start());
             ASSERT_FALSE(s.wait_for("ACCEPT").empty()) << slurp(s.log);
             auto c = tls::connect(sgcl::string(address), cfg);
-            ASSERT_TRUE(c.has_value()) << std::string(c.error().message().view());
+            ASSERT_TRUE(c.has_value()) << std::string(c.error().message().as_string_view());
             EXPECT_FALSE(tls::state_of(*c)->resumed);
             echo(*c, "first");
             (void)c->close();
@@ -1635,7 +1699,7 @@ TEST(TlsInterop, Tls12ResumptionDeclined) {
         ASSERT_TRUE(s.start());
         ASSERT_FALSE(s.wait_for("ACCEPT").empty()) << slurp(s.log);
         auto c = tls::connect(sgcl::string(address), cfg);
-        ASSERT_TRUE(c.has_value()) << std::string(c.error().message().view());
+        ASSERT_TRUE(c.has_value()) << std::string(c.error().message().as_string_view());
         auto st = tls::state_of(*c);
         EXPECT_FALSE(st->resumed);
         EXPECT_FALSE(st->peer_certificates.empty());
@@ -1667,7 +1731,7 @@ TEST(TlsInterop, P521) {
             ASSERT_TRUE(s.start());
             ASSERT_FALSE(s.wait_for("ACCEPT").empty());
             auto conn = tls::connect(sgcl::string(s.address()), client_config());
-            ASSERT_TRUE(conn.has_value()) << std::string(conn.error().message().view());
+            ASSERT_TRUE(conn.has_value()) << std::string(conn.error().message().as_string_view());
             auto st = tls::state_of(*conn);
             EXPECT_EQ(st->version, tls::version::tls13);
             EXPECT_EQ(st->group, tls::group::secp521r1);
@@ -1680,7 +1744,7 @@ TEST(TlsInterop, P521) {
             ASSERT_TRUE(s.start());
             ASSERT_FALSE(s.wait_for("ACCEPT").empty()) << slurp(s.log);
             auto conn = tls::connect(sgcl::string(s.address()), client_config());
-            ASSERT_TRUE(conn.has_value()) << std::string(conn.error().message().view());
+            ASSERT_TRUE(conn.has_value()) << std::string(conn.error().message().as_string_view());
             auto st = tls::state_of(*conn);
             EXPECT_EQ(st->version, tls::version::tls12);
             EXPECT_EQ(st->group, tls::group::secp521r1);
@@ -1722,7 +1786,7 @@ TEST(TlsInterop, P521) {
             std::string address = s.address();
             ASSERT_FALSE(address.empty()) << slurp(s.log);
             auto conn = tls::connect(sgcl::string(address), client_config());
-            ASSERT_TRUE(conn.has_value()) << std::string(conn.error().message().view());
+            ASSERT_TRUE(conn.has_value()) << std::string(conn.error().message().as_string_view());
             EXPECT_EQ(tls::state_of(*conn)->group, tls::group::secp521r1);
             echo(*conn, "hello go p521");
             EXPECT_TRUE(conn->async_close().wait().has_value());
@@ -1735,7 +1799,7 @@ TEST(TlsInterop, P521) {
             std::string address = go_address(g);
             ASSERT_FALSE(address.empty()) << slurp(g.log);
             auto conn = tls::connect(sgcl::string(address), client_config());
-            ASSERT_TRUE(conn.has_value()) << std::string(conn.error().message().view());
+            ASSERT_TRUE(conn.has_value()) << std::string(conn.error().message().as_string_view());
             auto st = tls::state_of(*conn);
             EXPECT_EQ(st->version, tls::version::tls12);
             EXPECT_EQ(st->group, tls::group::secp521r1);
@@ -1766,4 +1830,468 @@ TEST(TlsInterop, P521) {
         }
     }
     EXPECT_EQ(n, size_t(openssl) * 3 + size_t(go) * 3);
+}
+
+// --- the server's TLS 1.2 against Go's and OpenSSL's clients --------------------------
+
+namespace {
+    sgcl::vector<sgcl::string> argv(const std::vector<std::string>& a) {
+        sgcl::vector<sgcl::string> v;
+        for (auto& x : a) {
+            v.push_back(sgcl::string(x));
+        }
+        return v;
+    }
+
+    // The client's groups for a key exchange of `g` and a leaf: an ECDSA
+    // leaf's curve (P-256) must be among them too (RFC 8422 §5.1, as Go's
+    // server asks), after the one of the exchange
+    std::string curves12(tls::group g, const std::string& leaf, bool names) {
+        std::string first = names ? group_name(g) : std::to_string(int(g));
+        if (leaf != "ecdsa" || g == tls::group::secp256r1) {
+            return first;
+        }
+        return first + (names ? ":P-256" : ",23");
+    }
+
+    // s_client of TLS 1.2 alone against a server of ours
+    std::vector<std::string> s_client12(const std::string& address, const std::vector<std::string>& extra) {
+        std::vector<std::string> a = {"s_client", "-connect", address, "-tls1_2", "-CAfile", testdata() + "ca.pem", "-servername", "localhost", "-verify_return_error", "-msg"};
+        a.insert(a.end(), extra.begin(), extra.end());
+        return a;
+    }
+
+    // One s_client of 1.2 against one connection of serve_one: its line
+    // written when the handshake is done (`line` empty: only its input
+    // closed), its output once `until` is in it
+    std::string run_s_client12(const net::listener& l, const tls::config& scfg, const std::vector<std::string>& extra, Served& served, const std::string& line,
+                               const std::string& until) {
+        std::thread server([&] { serve_one(l, scfg, served); });
+        Child s(openssl_path(), argv(s_client12(address_of(l), extra)));
+        auto in = s.cmd.stdin_pipe();
+        std::string out;
+        if (in && s.start()) {
+            if (!line.empty()) {
+                (void)s.wait_for("Verify return code");
+                (void)in->write(sgcl::string(line));
+            }
+            out = s.wait_for(until);
+            (void)in->close();
+        }
+        server.join();
+        if (out.empty()) {
+            out = slurp(s.log);
+        }
+        return out;
+    }
+}
+
+// Go's client of 1.2 alone against our default server: every suite ×
+// curve × leaf, the state on both sides, and Go's ExportKeyingMaterial
+// equal to ours (RFC 5705 over the extended master secret and both
+// randoms: the master secret as Go derived it)
+TEST(TlsInterop, Tls12GoClientMatrix) {
+    if (go_path().empty()) {
+        GTEST_SKIP() << "no go (Go's crypto/tls is the oracle)";
+    }
+    ASSERT_FALSE(go_oracle().empty());
+    size_t n = 0;
+    for (const char* leaf : leaves) {
+        for (auto c : suites12_of(leaf)) {
+            for (auto g : groups12) {
+                SCOPED_TRACE(std::string(leaf) + " " + std::to_string(int(c)) + " " + group_name(g));
+                auto l = net::tcp::listen("127.0.0.1:0");
+                ASSERT_TRUE(l.has_value());
+                tls::config scfg = server_config(leaf);
+                scfg.groups = {g};
+                Served served;
+                std::thread server([&] { serve_one(*l, scfg, served); });
+                Child go(go_oracle(), argv({"-connect", address_of(*l), "-ca", testdata() + "ca.pem", "-tls12", "-ciphers", std::to_string(int(c)), "-curves",
+                                            curves12(g, leaf, false), "-export", "EXPERIMENTAL sgcl"}));
+                ASSERT_TRUE(go.start());
+                std::string out = go.wait_for("CLOSED");
+                server.join();
+                (void)l->close();
+                EXPECT_NE(out.find("STATE " + std::to_string(int(c)) + " " + std::to_string(int(g)) + " "), std::string::npos) << out << " / server: " << served.error;
+                EXPECT_NE(out.find("version=303"), std::string::npos) << out;
+                EXPECT_NE(out.find("GOT og olleh"), std::string::npos) << out;
+                ASSERT_TRUE(served.state.has_value()) << served.error;
+                EXPECT_EQ(served.state->version, tls::version::tls12);
+                EXPECT_EQ(served.state->cipher, c);
+                EXPECT_EQ(served.state->group, g);
+                ASSERT_EQ(served.state->exported.size(), 64u);
+                EXPECT_NE(out.find("EXPORT " + served.state->exported), std::string::npos) << out << " / ours: " << served.state->exported;
+                EXPECT_TRUE(served.eof);
+                ++n;
+            }
+        }
+    }
+    EXPECT_EQ(n, 27u);
+}
+
+// Go's client of 1.2: ALPN h2 (outside RFC 9113's block list, every suite
+// of the profile), a client certificate verified, and its
+// ClientSessionCache resuming our ticket
+TEST(TlsInterop, Tls12GoClientAlpnCertificateResumption) {
+    if (go_path().empty()) {
+        GTEST_SKIP() << "no go (Go's crypto/tls is the oracle)";
+    }
+    ASSERT_FALSE(go_oracle().empty());
+    {
+        auto l = net::tcp::listen("127.0.0.1:0");
+        ASSERT_TRUE(l.has_value());
+        tls::config scfg = server_config("ecdsa");
+        scfg.alpn = {sgcl::string("h2"), sgcl::string("http/1.1")};
+        Served served;
+        std::thread server([&] { serve_one(*l, scfg, served); });
+        Child go(go_oracle(), argv({"-connect", address_of(*l), "-ca", testdata() + "ca.pem", "-tls12", "-alpn", "h2,http/1.1"}));
+        ASSERT_TRUE(go.start());
+        std::string out = go.wait_for("CLOSED");
+        server.join();
+        (void)l->close();
+        EXPECT_NE(out.find(" h2 resumed=false version=303"), std::string::npos) << out;
+        ASSERT_TRUE(served.state.has_value()) << served.error;
+        EXPECT_EQ(served.state->alpn, "h2");
+    }
+    {
+        auto l = net::tcp::listen("127.0.0.1:0");
+        ASSERT_TRUE(l.has_value());
+        tls::config scfg = server_config("ecdsa");
+        scfg.client_auth = tls::client_auth::require;
+        scfg.client_roots = crypto::x509::certificate_pool::from_pem(sgcl::string(slurp(testdata() + "ca.pem")));
+        Served served;
+        std::thread server([&] { serve_one(*l, scfg, served); });
+        Child go(go_oracle(), argv({"-connect", address_of(*l), "-ca", testdata() + "ca.pem", "-tls12", "-cert", testdata() + "client_ecdsa.pem", "-key",
+                                    testdata() + "client_ecdsa.key"}));
+        ASSERT_TRUE(go.start());
+        std::string out = go.wait_for("CLOSED");
+        server.join();
+        (void)l->close();
+        EXPECT_NE(out.find("version=303"), std::string::npos) << out;
+        ASSERT_TRUE(served.state.has_value()) << served.error;
+        EXPECT_EQ(served.state->peer, "sgcl test client ecdsa");
+    }
+    {
+        auto l = net::tcp::listen("127.0.0.1:0");
+        ASSERT_TRUE(l.has_value());
+        tls::config scfg = server_config("rsa");
+        Served first, second;
+        std::thread server([&] {
+            serve_one(*l, scfg, first);
+            serve_one(*l, scfg, second);
+        });
+        Child go(go_oracle(), argv({"-connect", address_of(*l), "-ca", testdata() + "ca.pem", "-tls12", "-n", "2"}));
+        ASSERT_TRUE(go.start());
+        std::string out = go.wait_for("CLOSED");
+        server.join();
+        (void)l->close();
+        EXPECT_NE(out.find("resumed=false version=303"), std::string::npos) << out;
+        EXPECT_NE(out.find("resumed=true version=303"), std::string::npos) << out;
+        ASSERT_TRUE(first.state && second.state) << first.error << " / " << second.error;
+        EXPECT_FALSE(first.state->resumed);
+        EXPECT_TRUE(second.state->resumed);
+        EXPECT_EQ(second.state->group, first.state->group);
+        EXPECT_TRUE(second.eof);
+    }
+}
+
+// s_client -tls1_2 against our default server: every suite × curve × leaf
+TEST(TlsInterop, Tls12OpenSslClientMatrix) {
+    if (openssl_path().empty()) {
+        GTEST_SKIP() << "no OpenSSL";
+    }
+    size_t n = 0;
+    for (const char* leaf : leaves) {
+        for (auto c : suites12_of(leaf)) {
+            for (auto g : groups12) {
+                SCOPED_TRACE(std::string(leaf) + " " + openssl_name12(c) + " " + group_name(g));
+                auto l = net::tcp::listen("127.0.0.1:0");
+                ASSERT_TRUE(l.has_value());
+                tls::config scfg = server_config(leaf);
+                scfg.groups = {g};
+                Served served;
+                std::string out = run_s_client12(*l, scfg, {"-cipher", openssl_name12(c), "-groups", curves12(g, leaf, true)}, served, "hello from openssl 1.2\n",
+                                                  "2.1 lssnepo morf olleh");
+                (void)l->close();
+                EXPECT_NE(out.find(std::string("New, TLSv1.2, Cipher is ") + openssl_name12(c)), std::string::npos) << out;
+                EXPECT_NE(out.find("Verification: OK"), std::string::npos) << out;
+                EXPECT_NE(out.find("Extended master secret: yes"), std::string::npos) << out;
+                EXPECT_NE(out.find("Secure Renegotiation IS supported"), std::string::npos) << out;
+                ASSERT_TRUE(served.state.has_value()) << served.error;
+                EXPECT_EQ(served.state->version, tls::version::tls12);
+                EXPECT_EQ(served.state->cipher, c);
+                EXPECT_EQ(served.state->group, g);
+                EXPECT_EQ(served.line, "hello from openssl 1.2");
+                EXPECT_TRUE(served.eof);
+                ++n;
+            }
+        }
+    }
+    EXPECT_EQ(n, 27u);
+}
+
+// s_client -tls1_2: its session resumed by our ticket (-sess_out, then
+// -sess_in: "Reused"), none without tickets (-no_ticket: our server keeps
+// no session cache); a client certificate; ALPN h2
+TEST(TlsInterop, Tls12OpenSslClientResumptionCertificateAlpn) {
+    if (openssl_path().empty()) {
+        GTEST_SKIP() << "no OpenSSL";
+    }
+    const std::string session = scratch() + "/s12.sess";
+    for (bool tickets : {true, false}) {
+        SCOPED_TRACE(tickets);
+        auto l = net::tcp::listen("127.0.0.1:0");
+        ASSERT_TRUE(l.has_value());
+        tls::config scfg = server_config("ecdsa");
+        std::vector<std::string> extra = {"-sess_out", session};
+        if (!tickets) {
+            extra.push_back("-no_ticket");
+        }
+        Served a, b;
+        std::string first = run_s_client12(*l, scfg, extra, a, "", "Verify return code");
+        extra[0] = "-sess_in";
+        std::string second = run_s_client12(*l, scfg, extra, b, "", "Verify return code");
+        (void)l->close();
+        EXPECT_NE(first.find("New, TLSv1.2"), std::string::npos) << first;
+        if (tickets) {
+            EXPECT_NE(second.find("Reused, TLSv1.2"), std::string::npos) << second;
+            ASSERT_TRUE(b.state.has_value()) << b.error;
+            EXPECT_TRUE(b.state->resumed);
+        } else {
+            EXPECT_NE(second.find("New, TLSv1.2"), std::string::npos) << second;
+            ASSERT_TRUE(b.state.has_value()) << b.error;
+            EXPECT_FALSE(b.state->resumed);
+        }
+    }
+    {
+        auto l = net::tcp::listen("127.0.0.1:0");
+        ASSERT_TRUE(l.has_value());
+        tls::config scfg = server_config("ecdsa");
+        scfg.client_auth = tls::client_auth::require;
+        scfg.client_roots = crypto::x509::certificate_pool::from_pem(sgcl::string(slurp(testdata() + "ca.pem")));
+        Served served;
+        std::string out = run_s_client12(*l, scfg, {"-cert", testdata() + "client_ecdsa.pem", "-key", testdata() + "client_ecdsa.key"}, served, "hello\n", "olleh");
+        (void)l->close();
+        ASSERT_TRUE(served.state.has_value()) << served.error << out;
+        EXPECT_EQ(served.state->peer, "sgcl test client ecdsa");
+    }
+    {
+        auto l = net::tcp::listen("127.0.0.1:0");
+        ASSERT_TRUE(l.has_value());
+        tls::config scfg = server_config("rsa");
+        scfg.alpn = {sgcl::string("h2"), sgcl::string("http/1.1")};
+        Served served;
+        std::string out = run_s_client12(*l, scfg, {"-alpn", "h2"}, served, "", "Verify return code");
+        (void)l->close();
+        EXPECT_NE(out.find("ALPN protocol: h2"), std::string::npos) << out;
+        ASSERT_TRUE(served.state.has_value()) << served.error;
+        EXPECT_EQ(served.state->alpn, "h2");
+    }
+}
+
+// The refusals of the profile as OpenSSL's client sees them: no extended
+// master secret, a fallback (the server has 1.3), RSA key transport and
+// CBC (no suite in common)
+TEST(TlsInterop, Tls12OpenSslClientRefused) {
+    if (openssl_path().empty()) {
+        GTEST_SKIP() << "no OpenSSL";
+    }
+    struct Case {
+        std::vector<std::string> extra;
+        const char *theirs, *ours;
+    };
+    for (auto& c : {Case{{"-no_ems"}, "handshake failure", "handshake failure"}, Case{{"-fallback_scsv"}, "inappropriate fallback", "inappropriate fallback"},
+                    Case{{"-cipher", "AES128-GCM-SHA256"}, "handshake failure", "handshake failure"},
+                    Case{{"-cipher", "ECDHE-RSA-AES128-SHA"}, "handshake failure", "handshake failure"}}) {
+        SCOPED_TRACE(c.extra[0] + (c.extra.size() > 1 ? " " + c.extra[1] : ""));
+        auto l = net::tcp::listen("127.0.0.1:0");
+        ASSERT_TRUE(l.has_value());
+        Served served;
+        std::string out = run_s_client12(*l, server_config("rsa"), c.extra, served, "", c.theirs);
+        (void)l->close();
+        EXPECT_NE(out.find(c.theirs), std::string::npos) << out;
+        EXPECT_FALSE(served.state.has_value());
+        EXPECT_NE(served.error.find(c.ours), std::string::npos) << served.error;
+    }
+}
+
+// s_client's "R" (a renegotiation, RFC 5746 secure renegotiation offered):
+// our server answers with no_renegotiation, a warning, and ends the
+// connection; its read fails with that alert
+TEST(TlsInterop, Tls12OpenSslClientRenegotiation) {
+    if (openssl_path().empty()) {
+        GTEST_SKIP() << "no OpenSSL";
+    }
+    auto l = net::tcp::listen("127.0.0.1:0");
+    ASSERT_TRUE(l.has_value());
+    Served served;
+    std::string out = run_s_client12(*l, server_config("ecdsa"), {}, served, "R\n", "no_renegotiation");
+    (void)l->close();
+    EXPECT_NE(out.find("RENEGOTIATING"), std::string::npos) << out;
+    EXPECT_NE(out.find("warning no_renegotiation"), std::string::npos) << out;
+    EXPECT_NE(served.error.find("no renegotiation"), std::string::npos) << served.error;
+}
+
+// http::server over TLS 1.2 (the server's default config: 1.2 beside 1.3)
+// to Go's net/http client kept to 1.2: HTTP/2 (ALPN h2) and HTTP/1.1
+TEST(TlsInterop, Tls12HttpServerToGoNetHttp) {
+    if (go_path().empty()) {
+        GTEST_SKIP() << "no go (Go's crypto/tls is the oracle)";
+    }
+    ASSERT_FALSE(go_oracle().empty());
+    net::http::server hs;
+    hs.route("GET /hello", [](net::http::request, net::http::response_writer w) {
+        w.set_header("Content-Type", "text/plain");
+        w.write("hello over 1.2\n");
+    });
+    tls::config scfg = server_config("ecdsa");
+    scfg.alpn = {sgcl::string("h2"), sgcl::string("http/1.1")};
+    auto l = tls::listen("127.0.0.1:0", scfg);
+    ASSERT_TRUE(l.has_value());
+    auto serving = async::spawn(hs.async_serve(*l));
+    const std::string url(sgcl_test::url_of("https", *l, "/hello").as_string_view());
+    for (bool h2 : {true, false}) {
+        SCOPED_TRACE(h2);
+        std::vector<std::string> a = {"-http", url, "-ca", testdata() + "ca.pem", "-tls12"};
+        if (h2) {
+            a.push_back("-h2");
+        }
+        Child go(go_oracle(), argv(a));
+        ASSERT_TRUE(go.start());
+        std::string out = go.wait_for("HTTP ");
+        EXPECT_NE(out.find(std::string("HTTP ") + (h2 ? "HTTP/2.0" : "HTTP/1.1") + " 200 version=303 hello over 1.2"), std::string::npos) << out;
+    }
+    hs.close();
+    (void)serving.wait();
+}
+
+// Ed448 (RFC 8446 §4.2.3, RFC 8422 §5.1.1) and X448 (§4.2.7) both ways with
+// OpenSSL, 1.3 and 1.2: a leaf and a client leaf of an Ed448 CA
+// (tests/net/tls_testdata, tools/tls_testdata.sh ... ed448), so that the
+// chains verify by Ed448 signatures, CertificateVerify and ServerKeyExchange
+// signed with ed448, the shares of X448; and ours to ours
+TEST(TlsInterop, Ed448AndX448) {
+    if (openssl_path().empty()) {
+        GTEST_SKIP() << "no OpenSSL";
+    }
+    auto client_config = [] {
+        tls::config cfg;
+        cfg.roots = crypto::x509::certificate_pool::from_pem(sgcl::string(slurp(testdata() + "ed448_ca.pem")));
+        cfg.server_name = sgcl::string("localhost");
+        cfg.groups = {tls::group::x448};
+        return cfg;
+    };
+    // our client to s_server, 1.3
+    {
+        SServer s("ed448", "X448");
+        ASSERT_TRUE(s.start());
+        ASSERT_FALSE(s.wait_for("ACCEPT").empty());
+        auto conn = tls::connect(sgcl::string(s.address()), client_config());
+        ASSERT_TRUE(conn.has_value()) << std::string(conn.error().message().as_string_view());
+        auto st = tls::state_of(*conn);
+        EXPECT_EQ(st->version, tls::version::tls13);
+        EXPECT_EQ(st->group, tls::group::x448);
+        ASSERT_EQ(st->peer_certificates.size(), 1u);
+        EXPECT_EQ(st->peer_certificates[0].public_key().kind(), crypto::x509::key_kind::ed448);
+        echo(*conn, "hello ed448");
+        (void)conn->close();
+    }
+    // our client to s_server, 1.2 (ECDHE_ECDSA with an Ed448 leaf, X448)
+    {
+        SServer12 s("ed448", {"-groups", "X448", "-sigalgs", "ed448"});
+        ASSERT_TRUE(s.start());
+        ASSERT_FALSE(s.wait_for("ACCEPT").empty()) << slurp(s.log);
+        auto conn = tls::connect(sgcl::string(s.address()), client_config());
+        ASSERT_TRUE(conn.has_value()) << std::string(conn.error().message().as_string_view());
+        auto st = tls::state_of(*conn);
+        EXPECT_EQ(st->version, tls::version::tls12);
+        EXPECT_EQ(st->group, tls::group::x448);
+        echo(*conn, "hello ed448 1.2");
+        (void)conn->close();
+    }
+    // s_client to our server of an Ed448 identity, 1.3 and 1.2
+    for (const char* version : {"-tls1_3", "-tls1_2"}) {
+        SCOPED_TRACE(version);
+        auto l = net::tcp::listen("127.0.0.1:0");
+        ASSERT_TRUE(l.has_value());
+        Served served;
+        tls::config scfg = server_config("ed448");
+        scfg.groups = {tls::group::x448};
+        std::thread server([&] { serve_one(*l, scfg, served); });
+        Child c(openssl_path(), args({"s_client", "-connect", address_of(*l), version, "-CAfile", testdata() + "ed448_ca.pem", "-servername", "localhost",
+                                      "-verify_return_error", "-groups", "X448", "-sigalgs", "ed448"}));
+        auto in = c.cmd.stdin_pipe();
+        ASSERT_TRUE(in.has_value());
+        ASSERT_TRUE(c.start());
+        ASSERT_TRUE(in->write(sgcl::string("hello from openssl\n")).has_value());
+        std::string out = c.wait_for("lssnepo morf olleh");
+        (void)in->close();
+        server.join();
+        (void)l->close();
+        EXPECT_FALSE(out.empty()) << slurp(c.log);
+        EXPECT_NE(out.find("Verification: OK"), std::string::npos) << out;
+        EXPECT_TRUE(served.error.empty()) << served.error;
+        ASSERT_TRUE(served.state.has_value());
+        EXPECT_EQ(served.state->group, tls::group::x448);
+        EXPECT_EQ(served.state->version, std::string(version) == "-tls1_3" ? tls::version::tls13 : tls::version::tls12);
+        EXPECT_EQ(served.line, "hello from openssl");
+    }
+    // a client certificate of Ed448: ours verified by s_server, s_client's by ours
+    {
+        const uint16_t port = free_port();
+        Child s(openssl_path(), args({"s_server", "-accept", "127.0.0.1:" + std::to_string(port), "-cert", testdata() + "ed448.pem", "-key", testdata() + "ed448.key",
+                                      "-tls1_3", "-groups", "X448", "-naccept", "1", "-rev", "-Verify", "1", "-CAfile", testdata() + "ed448_ca.pem",
+                                      "-verify_return_error"}));
+        ASSERT_TRUE(s.start());
+        ASSERT_FALSE(s.wait_for("ACCEPT").empty()) << slurp(s.log);
+        tls::config cfg = client_config();
+        cfg.identities = {identity_of("client_ed448")};
+        auto c = tls::connect(sgcl::string("127.0.0.1:" + std::to_string(port)), cfg);
+        ASSERT_TRUE(c.has_value()) << std::string(c.error().message().as_string_view());
+        echo(*c, "hello openssl");
+        EXPECT_NE(slurp(s.log).find("CN=sgcl test client ed448"), std::string::npos) << slurp(s.log);
+        (void)c->close();
+    }
+    {
+        auto l = net::tcp::listen("127.0.0.1:0");
+        ASSERT_TRUE(l.has_value());
+        tls::config scfg = server_config("ed448");
+        scfg.groups = {tls::group::x448};
+        scfg.client_auth = tls::client_auth::require;
+        scfg.client_roots = crypto::x509::certificate_pool::from_pem(sgcl::string(slurp(testdata() + "ed448_ca.pem")));
+        Served served;
+        std::thread server([&] { serve_one(*l, scfg, served); });
+        Child c(openssl_path(), args({"s_client", "-connect", address_of(*l), "-tls1_3", "-CAfile", testdata() + "ed448_ca.pem", "-servername", "localhost",
+                                      "-verify_return_error", "-groups", "X448", "-cert", testdata() + "client_ed448.pem", "-key", testdata() + "client_ed448.key"}));
+        auto in = c.cmd.stdin_pipe();
+        ASSERT_TRUE(in.has_value());
+        ASSERT_TRUE(c.start());
+        ASSERT_TRUE(in->write(sgcl::string("hello from openssl\n")).has_value());
+        std::string out = c.wait_for("lssnepo morf olleh");
+        (void)in->close();
+        server.join();
+        (void)l->close();
+        EXPECT_FALSE(out.empty()) << slurp(c.log);
+        ASSERT_TRUE(served.state.has_value()) << served.error;
+        EXPECT_EQ(served.state->peer, "sgcl test client ed448");
+    }
+    // ours to ours
+    {
+        auto l = net::tcp::listen("127.0.0.1:0");
+        ASSERT_TRUE(l.has_value());
+        tls::config scfg = server_config("ed448");
+        scfg.groups = {tls::group::x448};
+        Served served;
+        std::thread server([&] { serve_one(*l, scfg, served); });
+        auto conn = tls::connect(sgcl::string(address_of(*l)), client_config());
+        if (conn) {
+            echo(*conn, "ours both ways");
+            EXPECT_EQ(tls::state_of(*conn)->group, tls::group::x448);
+            (void)conn->async_close().wait();
+        }
+        server.join();
+        (void)l->close();
+        ASSERT_TRUE(conn.has_value()) << std::string(conn.error().message().as_string_view()) << " / server: " << served.error;
+        EXPECT_TRUE(served.error.empty()) << served.error;
+    }
 }

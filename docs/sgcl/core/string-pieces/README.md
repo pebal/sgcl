@@ -3,7 +3,7 @@
 # sgcl::string::pieces
 
 ```cpp
-#include "sgcl/core/string.h"   // or "sgcl/core.h"
+#include <sgcl/core/string.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     template<class CharT, class Traits = std::char_traits<CharT>>
@@ -14,7 +14,7 @@ namespace sgcl {
 }
 ```
 
-**Requires [rooted](../rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../box/README.md) outside a stack or a managed object.**
 
 `sgcl::string::pieces` is what [split](../string/split.md) and [fields](../string/fields.md) return: a forward range of
 [slices](../slice/README.md) into a string, the pieces between the occurrences of a separator, the words between runs of white
@@ -23,12 +23,15 @@ allocated, as with `std::views::split` and Go's `strings.SplitSeq`.
 
 A piece is a `slice<const CharT>`, a `string_slice` of a `string`, that holds the string's object, so it is valid on
 its own wherever it is kept: a range-for walks the pieces, a container of slices keeps them (every sequence of the
-library has a constructor from a range), a container of strings makes a string of each, and
-[join](../string/join.md) takes the range as it is.
+library has a constructor from a range, `vector<string_slice>(from_range, pieces)`), a container of strings makes a
+string of each, and [join](../string/join.md) takes the range as it is. An empty piece of `split` (where two
+separators meet, or a separator begins or ends the string) is the empty slice, without an owner: it keeps nothing
+alive.
 
-The range is a value of a few words: the string, the separator and the limit of `split`. The separator is a copy, so
-a temporary separator in the head of a range-for cannot dangle: one of up to 16 bytes inside the value, a longer one
-in a string of its own, and a string given as the separator held as it is.
+The range is a value of a few words: the string, the separator and the limit of `split`. The separator is kept by
+the range, so a temporary separator in the head of a range-for cannot dangle: a text as a string, the separator's
+own object when it is a string or the whole of one, at any length, a string made at the call otherwise; a literal
+of up to 16 bytes inside the value, a longer one as a string.
 
 ## Rules
 
@@ -82,8 +85,8 @@ previous piece: the whole walk is linear in the length of the string.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -96,8 +99,8 @@ int main() {
     }
     println("");
 
-    vector<string_slice> kept(cells);  // slices: each holds the string's object
-    vector<string> copied(cells);      // a string made of each piece
+    vector<string_slice> kept(from_range, cells);  // slices: each holds the string's object
+    vector<string> copied(from_range, cells);      // a string made of each piece
     println("{} {} {}", kept.size(), copied[3], string::join(cells, "; "));
 }
 ```

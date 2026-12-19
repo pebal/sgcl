@@ -3,7 +3,7 @@
 # sgcl::net::ip_network
 
 ```cpp
-#include "sgcl/net/ip.h"   // or "sgcl/net.h"
+#include <sgcl/net/ip.h>   // or <sgcl/net.h>
 
 namespace sgcl::net {
     class ip_network;
@@ -103,8 +103,8 @@ the text, and the text members, linear in the length of the text written.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

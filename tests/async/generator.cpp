@@ -3,14 +3,16 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-#include "tests/types.h"
+#include <tests/types.h>
 
 using namespace sgcl::async;
 
 #include <chrono>
+#include <coroutine>
 #include <memory>
 #include <stdexcept>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -144,6 +146,7 @@ TEST(AsyncGenerator_Test, AYieldedUniquePtrIsMovedToTheConsumer) {
 }
 
 TEST(AsyncGenerator_Test, SchedulerStatistics) {
+    sgcl::async::scheduler::stop();   // its own precondition: a test before it in a shuffled order may leave the workers running (Run_Test.AnotherRegistrationStays, seed 636)
     auto before = sgcl::async::scheduler::get_statistics();
     EXPECT_EQ(before.workers, 0u);                           // not started
     sgcl::async::channel<void> gate;
@@ -215,4 +218,20 @@ TEST(AsyncGenerator_Test, RunsAsPartOfItsConsumer) {
         EXPECT_TRUE(seen_inside[i]);                         // and the generator under it
     }
     sgcl::async::scheduler::stop();
+}
+
+// The core generator (sgcl::generator) refuses the async module's awaiters:
+// a sleep, a channel's receive and a task cannot be awaited in it (it runs
+// on no scheduler: async::generator is the one that waits), while the
+// async generator takes them
+namespace {
+    template<class P, class A>
+    concept AwaitableIn = requires(P& p, A a) {
+        p.await_transform(std::move(a));
+    };
+
+    using CorePromise = sgcl::generator<int>::promise_type;
+    static_assert(!AwaitableIn<CorePromise, decltype(sgcl::async::sleep(std::chrono::milliseconds(1)))>);
+    static_assert(!AwaitableIn<CorePromise, decltype(std::declval<sgcl::async::channel<int>&>().receive())>);
+    static_assert(!AwaitableIn<CorePromise, sgcl::async::task<int>>);
 }

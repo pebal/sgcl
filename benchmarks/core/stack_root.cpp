@@ -10,8 +10,8 @@
 //   mode copy: tracked_ptr<Node> p = src;  (constructor + barrier + destructor)
 //   mode null: tracked_ptr<Node> p;        (constructor + destructor only)
 // Prints nanoseconds per construction.
-#include "benchmarks/common.h"
-#include "sgcl/sgcl.h"
+#include <benchmarks/common.h>
+#include <sgcl/core.h>
 
 struct Node { long v; };
 

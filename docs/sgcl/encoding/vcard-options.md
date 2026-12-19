@@ -3,7 +3,7 @@
 # sgcl::encoding::vcard::options
 
 ```cpp
-#include "sgcl/encoding/vcard.h"   // or "sgcl/encoding.h"
+#include <sgcl/encoding/vcard.h>   // or <sgcl/encoding.h>
 
 namespace sgcl::encoding {
     class vcard {
@@ -26,13 +26,13 @@ struct: set the fields that differ and pass it.
 
 | Object | Description |
 |---|---|
-| `max_size` | the text's bytes: `limit_exceeded` past it; 64 MiB |
+| `max_size` | the text's bytes: `limit_exceeded` past it; of a stream at most `max_size` + 1 bytes read, the error without a place; 64 MiB |
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

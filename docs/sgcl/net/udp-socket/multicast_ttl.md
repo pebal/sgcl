@@ -3,7 +3,7 @@
 # sgcl::net::udp::socket::multicast_ttl
 
 ```cpp
-expected<int, io::error> multicast_ttl() const noexcept;
+expected<int, io::error> multicast_ttl() const;
 ```
 
 Returns the TTL of the socket's datagrams to multicast groups, the hop limit of an IPv6 socket's: what
@@ -24,13 +24,13 @@ One system call.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -39,7 +39,7 @@ int main() {
     net::udp::socket v6 = net::udp::bind("[::1]:0");
     v6.set_multicast_ttl(5);
     println("{} {}", v4.multicast_ttl().value(), v6.multicast_ttl().value());
-    v4.close();
+    if (auto done = v4.close(); !done) println("{}", done.error().message());
     println("{}", v4.multicast_ttl().error().is_closed());
 }
 ```

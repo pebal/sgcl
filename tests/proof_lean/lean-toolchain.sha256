@@ -1,0 +1,9 @@
+# SGCL: a C++20 application platform
+# Copyright (c) 2022-2026 Sebastian Nibisz
+# SPDX-License-Identifier: Apache-2.0
+#
+# The pinned toolchain held to its files (DESIGN 1546, round 3): per pin and platform, the count of the files under
+# the toolchain's directory and the digest of their manifest, as `python3 -I tools/proof_lean.py digest --project
+# tests/proof_lean` prints it. tools/proof_lean.py refuses a build whose toolchain differs or has no line here. A
+# line is recorded once, from a toolchain as elan installed it, before any project code ran with it.
+leanprover/lean4:v4.37.0-rc1 darwin-arm64 18687 a39cb1c9b111a046e0652e52fa1f4e60517511a9cdb26f70da6d8257a6f70a48

@@ -8,12 +8,13 @@
 // Decode reads them, the labels of sections 5 to 13, the lax grammar a
 // parser is to accept, and the errors — with their lines and columns — of
 // a block that is there and malformed.
-#include "common.h"
-#include "encoding_tests.h"
+#include <tests/encoding/common.h>
+#include <tests/encoding/encoding_tests.h>
 
 using namespace sgcl::encoding;
 
 #include <string>
+#include <type_traits>
 
 using namespace enc_test;
 
@@ -33,7 +34,7 @@ namespace {
     std::string sorted_headers(const pem& p) {
         std::vector<std::string> lines;
         for (auto& [k, v] : p.headers()) {
-            lines.push_back(std::string(k.view()) + ": " + std::string(v.view()) + "\n");
+            lines.push_back(std::string(k.as_string_view()) + ": " + std::string(v.as_string_view()) + "\n");
         }
         std::sort(lines.begin(), lines.end());
         std::string out;
@@ -151,7 +152,7 @@ TEST(Pem_Tests, LabelsOfRfc7468) {
     std::string chain = "Subject: CN=Atlantis\nIssuer: CN=Atlantis\n";
     for (size_t i = 0; i < std::size(labels); ++i) {
         pem block(labels[i], managed(input(30 + 17 * i)));
-        chain += std::string(block.to_string().view()) + "text between the blocks\n";
+        chain += std::string(block.to_string().as_string_view()) + "text between the blocks\n";
     }
     auto all = pem::parse_all(string(chain));
     ASSERT_TRUE(all.has_value()) << all.error().message();
@@ -172,7 +173,7 @@ TEST(Pem_Tests, LabelsOfRfc7468) {
 // any length, CRLF, white space after the dashes, an empty body
 TEST(Pem_Tests, LaxGrammar) {
     auto in = input(100);
-    auto b64 = std::string(base64::standard.encode(as_slice(in)).view());
+    auto b64 = std::string(base64::standard.encode(as_span(in)).as_string_view());
     std::string lax = "-----BEGIN PRIVATE KEY-----  \r\n";
     for (size_t i = 0; i < b64.size(); i += 13) {
         lax += " " + b64.substr(i, 13) + "\t\r\n";
@@ -275,7 +276,7 @@ TEST(Pem_Tests, AHeaderNameThatReadsAsABoundary) {
         ASSERT_FALSE(r) << text;
         EXPECT_EQ(r.error().code(), encoding::errc::syntax);
         EXPECT_EQ(r.error().line(), 2u);
-        EXPECT_NE(r.error().message().view().find("a header name that reads as a boundary line"), std::string_view::npos) << r.error().message();
+        EXPECT_NE(r.error().message().as_string_view().find("a header name that reads as a boundary line"), std::string_view::npos) << r.error().message();
     }
     // a header that only holds dashes further on is a header
     auto fine = pem::parse("-----BEGIN A-----\nX-----: v\n\nQUJD\n-----END A-----\n");
@@ -321,7 +322,7 @@ TEST(Pem_Tests, InvalidBlocks) {
     ASSERT_TRUE(back.has_value()) << back.error().message();
     EXPECT_EQ(back->headers().size(), 4u);
     for (auto& [k, v] : kept) {
-        EXPECT_EQ(back->headers().at(k), v) << k.view();
+        EXPECT_EQ(back->headers().at(k), v) << k.as_string_view();
     }
 }
 
@@ -341,4 +342,50 @@ TEST(Pem_Tests, AHeaderValueEndingInCarriageReturnsRoundTrips) {
     ASSERT_TRUE(again.has_value());
     EXPECT_EQ(again->headers().at(string("Proc-Type")), "4,ENCRYPTED");
     EXPECT_EQ(again->to_string(), written);
+}
+
+// A move takes the type, the bytes and the headers and leaves the source
+// empty in all three, as a value is after a move (RULES 4); a copy is a
+// value of its own. On 7348e34ea the move left the type behind and emptied
+// the rest: the source wrote "-----BEGIN A-----\n-----END A-----\n" (the
+// module review's D8, probe p4)
+TEST(Pem_Tests, AMoveLeavesTheSourceEmpty) {
+    static_assert(std::is_nothrow_move_constructible_v<pem> && std::is_nothrow_move_assignable_v<pem>);
+    static_assert(std::is_nothrow_move_constructible_v<ordered_map<string, string>> && std::is_nothrow_move_assignable_v<ordered_map<string, string>>);
+    const char* text = "-----BEGIN A-----\nName: v\n\nQUJD\n-----END A-----\n";
+    auto expect_empty = [](const pem& p) {
+        EXPECT_TRUE(p.type().empty());
+        EXPECT_TRUE(p.bytes().empty());
+        EXPECT_TRUE(p.headers().empty());
+    };
+    auto expect_whole = [&](const pem& p) {
+        EXPECT_EQ(p.type(), "A");
+        EXPECT_EQ(std::string(view_of(bytes_of(p.bytes()))), "ABC");
+        ASSERT_EQ(p.headers().size(), 1u);
+        EXPECT_EQ(p.to_string(), text);
+    };
+    pem a(text);
+    pem b(std::move(a));
+    expect_whole(b);
+    expect_empty(a);
+    // assigned over a value of its own
+    pem c("-----BEGIN B-----\nQUJD\n-----END B-----\n");
+    c = std::move(b);
+    expect_whole(c);
+    expect_empty(b);
+    // the same object on both sides keeps its value
+    pem& same = c;
+    c = std::move(same);
+    expect_whole(c);
+    // a copy is a value of its own: the source keeps all three
+    pem d(c);
+    expect_whole(d);
+    expect_whole(c);
+    pem e("-----BEGIN B-----\nQUJD\n-----END B-----\n");
+    e = c;
+    expect_whole(e);
+    expect_whole(c);
+    // the moved-from value takes a value again
+    a = pem(text);
+    expect_whole(a);
 }

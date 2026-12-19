@@ -11,9 +11,10 @@
 // pieces) read and written as DER is byte for byte the DER `openssl cms
 // -cmsout` writes of it. Then BER's forms one by one, the boundaries of
 // every member, the stream reading, and the OBJECT IDENTIFIER.
-#include "common.h"
-#include "asn1_tests.h"
-#include "tests/source_root.h"
+#include <tests/encoding/common.h>
+#include <tests/common/temp_dir.h>
+#include <tests/encoding/asn1_tests.h>
+#include <tests/source_root.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -27,7 +28,7 @@ using namespace enc_test;
 using sgcl::encoding::asn1;
 
 namespace {
-    std::string hex_of(sgcl::slice<const byte> b) {
+    std::string hex_of(sgcl::span<const byte> b) {
         static constexpr char digits[] = "0123456789abcdef";
         std::string s;
         for (auto x : b) {
@@ -38,7 +39,7 @@ namespace {
     }
 
     std::string hex_of(std::string_view t) {
-        return hex_of(sgcl::slice<const byte>(reinterpret_cast<const byte*>(t.data()), t.size()));
+        return hex_of(sgcl::span<const byte>(reinterpret_cast<const byte*>(t.data()), t.size()));
     }
 
     sgcl::vector<byte> managed(std::string_view hex) {
@@ -69,9 +70,9 @@ namespace {
         } else {
             switch (e.tag()) {
                 case 1: out += *e.as_bool() ? "true" : "false"; break;
-                case 2: out += std::string(e.as_big_integer()->to_string().view()); break;
+                case 2: out += std::string(e.as_big_integer()->to_string().as_string_view()); break;
                 case 10: out += std::to_string(*e.as_int()); break;
-                case 6: out += std::string(e.as_oid()->to_string().view()); break;
+                case 6: out += std::string(e.as_oid()->to_string().as_string_view()); break;
                 case 3: {
                     auto b = *e.as_bits();
                     out += std::to_string(b.length) + " " + hex_of(b.bytes);
@@ -82,13 +83,13 @@ namespace {
                 case 18:
                 case 19:
                 case 22:
-                case 30: out += hex_of(e.as_string()->view()); break;
+                case 30: out += hex_of(e.as_string()->as_string_view()); break;
                 case 23:
                 case 24: {
                     auto t = *e.as_time();
                     char ns[16];
                     std::snprintf(ns, sizeof ns, "%09d", t.nanosecond());
-                    out += std::to_string(t.unix()) + "." + ns;
+                    out += std::to_string(t.unix_seconds()) + "." + ns;
                     break;
                 }
                 default: out += hex_of(e.content()); break;
@@ -135,7 +136,7 @@ TEST(Asn1_Tests, IntegersAsGoWritesThem) {
         auto bytes = managed(c.der);
         auto e = asn1::parse(bytes);
         ASSERT_TRUE(e) << c.decimal;
-        EXPECT_EQ(std::string(e->as_big_integer()->to_string().view()), c.decimal);
+        EXPECT_EQ(std::string(e->as_big_integer()->to_string().as_string_view()), c.decimal);
         if (v >= sgcl::math::big_integer(INT64_MIN) && v <= sgcl::math::big_integer(INT64_MAX)) {
             int64_t small = std::stoll(std::string(c.decimal));
             EXPECT_EQ(hex_of(asn1::integer(small).bytes()), c.der) << c.decimal;
@@ -167,7 +168,7 @@ TEST(Asn1_Tests, EnumeratedAsGoWritesIt) {
 TEST(Asn1_Tests, BitStringsAsGoWritesThem) {
     for (auto& c : asn1_oracle::bit_strings) {
         auto bytes = from_hex(c.bytes);
-        EXPECT_EQ(hex_of(asn1::bit_string(as_slice(bytes), c.length).bytes()), c.der) << c.length;
+        EXPECT_EQ(hex_of(asn1::bit_string(as_span(bytes), c.length).bytes()), c.der) << c.length;
         auto der = managed(c.der);
         auto e = asn1::parse(der);
         ASSERT_TRUE(e);
@@ -179,12 +180,12 @@ TEST(Asn1_Tests, BitStringsAsGoWritesThem) {
             ASSERT_EQ((*b)[i], want) << c.length << " " << i;
         }
         if (c.length % 8 == 0) {
-            EXPECT_EQ(hex_of(asn1::bit_string(as_slice(bytes)).bytes()), c.der);
+            EXPECT_EQ(hex_of(asn1::bit_string(as_span(bytes)).bytes()), c.der);
         }
     }
     std::vector<byte> two(2);
-    EXPECT_THROW(asn1::bit_string(as_slice(two), 17), std::invalid_argument);
-    EXPECT_EQ(hex_of(asn1::bit_string(as_slice(two), 16).bytes()), "0303000000");
+    EXPECT_THROW(asn1::bit_string(as_span(two), 17), std::invalid_argument);
+    EXPECT_EQ(hex_of(asn1::bit_string(as_span(two), 16).bytes()), "0303000000");
 }
 
 TEST(Asn1_Tests, OctetStringsAsGoWritesThem) {
@@ -194,7 +195,7 @@ TEST(Asn1_Tests, OctetStringsAsGoWritesThem) {
         for (size_t i = 0; i < n; ++i) {
             b[i] = byte(uint8_t(i * 31));
         }
-        auto e = asn1::octet_string(as_slice(b));
+        auto e = asn1::octet_string(as_span(b));
         EXPECT_EQ(hex_of(e.bytes()).substr(0, c.der.size()), c.der) << n;
         EXPECT_EQ(e.bytes().size(), c.der.size() / 2 + n);
         auto back = asn1::parse(e.bytes());
@@ -213,12 +214,12 @@ TEST(Asn1_Tests, ObjectIdentifiersAsGoWritesThem) {
         auto bytes = managed(c.der);
         auto e = asn1::parse(bytes);
         ASSERT_TRUE(e);
-        EXPECT_EQ(std::string(e->as_oid()->to_string().view()), c.dotted);
+        EXPECT_EQ(std::string(e->as_oid()->to_string().as_string_view()), c.dotted);
         EXPECT_EQ(*e->as_oid(), *id);
         // the arcs one by one, and from them
         std::vector<uint64_t> arcs;
         for (auto part : sgcl::string(c.dotted).split('.')) {
-            arcs.push_back(std::stoull(std::string(part.view())));
+            arcs.push_back(std::stoull(std::string(part.as_string_view())));
         }
         ASSERT_EQ(id->size(), arcs.size()) << c.dotted;
         for (size_t i = 0; i < arcs.size(); ++i) {
@@ -251,7 +252,7 @@ TEST(Asn1_Tests, TimesAsGoWritesThem) {
         auto bytes = managed(c.der);
         auto back = asn1::parse(bytes);
         ASSERT_TRUE(back);
-        EXPECT_EQ(back->as_time()->unix(), c.seconds);
+        EXPECT_EQ(back->as_time()->unix_seconds(), c.seconds);
         EXPECT_EQ(back->as_time()->zone(), sgcl::time::zone::utc());
     }
 }
@@ -267,7 +268,7 @@ TEST(Asn1_Tests, TaggedStructureAsGoWritesIt) {
         asn1::implicit_tag(1, asn1::integer(300)),
         asn1::implicit_tag(5, asn1::utf8_string("żółw"), asn1::tag_class::application),
         asn1::explicit_tag(31, asn1::boolean(true), asn1::tag_class::private_use),
-        asn1::implicit_tag(200, asn1::octet_string(as_slice(f))),
+        asn1::implicit_tag(200, asn1::octet_string(as_span(f))),
         asn1::explicit_tag(3, asn1()),   // an absent OPTIONAL
         asn1::set({asn1::integer(300), asn1::integer(2), asn1::integer(1), asn1::integer(70000), asn1::integer(-1)}),
     });
@@ -343,7 +344,7 @@ TEST(Asn1_Tests, StreamedCmsAsOpenSslReencodesIt) {
     if (!std::filesystem::exists(openssl)) {
         GTEST_SKIP() << "no " << openssl;
     }
-    auto dir = std::filesystem::temp_directory_path() / ("sgcl_asn1_" + std::to_string(::getpid()));
+    auto dir = sgcl_test::temp_root() / ("sgcl_asn1_" + std::to_string(::getpid()));
     std::filesystem::create_directories(dir);
     auto d = dir.string();
     std::string sh = "cd '" + d + "' && " + openssl + " req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout k.pem -out c.pem -subj /CN=t -days 1 2>/dev/null"
@@ -502,7 +503,7 @@ TEST(Asn1_Tests, BerLengthsAndValues) {
         ASSERT_TRUE(r) << t.text << ": " << r.error().message();
         auto when = r->as_time();
         ASSERT_TRUE(when) << t.text;
-        EXPECT_EQ(when->unix(), t.seconds) << t.text;
+        EXPECT_EQ(when->unix_seconds(), t.seconds) << t.text;
         EXPECT_EQ(uint32_t(when->nanosecond()), t.ns) << t.text;
         EXPECT_EQ(when->zone() == sgcl::time::zone::utc(), t.offset == 0) << t.text;
         EXPECT_EQ(*r->as_string(), sgcl::string(text));
@@ -559,8 +560,8 @@ TEST(Asn1_Tests, IndefiniteInsideDefinite) {
     for (auto& c : cases) {
         auto* exact = static_cast<std::byte*>(std::malloc(c.bytes.size()));
         std::copy(c.bytes.begin(), c.bytes.end(), reinterpret_cast<uint8_t*>(exact));
-        auto r = asn1::parse(slice<const std::byte>(exact, c.bytes.size()), asn1::ber);
-        EXPECT_EQ(bool(r), c.ok) << (r ? std::string() : std::string(r.error().message().view()));
+        auto r = asn1::parse(sgcl::vector<std::byte>(sgcl::from_range, span<const std::byte>(exact, c.bytes.size())), asn1::ber);
+        EXPECT_EQ(bool(r), c.ok) << (r ? std::string() : std::string(r.error().message().as_string_view()));
         if (!r) {
             EXPECT_LE(r.error().offset(), c.bytes.size());
         }
@@ -724,9 +725,9 @@ TEST(Asn1_Tests, ValuesOfTheWrongType) {
     EXPECT_FALSE(asn1::implicit_tag(2, asn1::octet_string(sgcl::vector<byte>(2))).as_int());   // 00 00
     EXPECT_FALSE(asn1::implicit_tag(2, asn1::octet_string(sgcl::vector<byte>(1, byte(0x80)))).as_oid());
     auto when = asn1::implicit_tag(4, asn1::generalized_time(sgcl::time::datetime::from_unix(5, sgcl::time::zone::utc())));
-    EXPECT_EQ(when.as_time()->unix(), 5);
+    EXPECT_EQ(when.as_time()->unix_seconds(), 5);
     auto when2 = asn1::implicit_tag(4, asn1::utc_time(sgcl::time::datetime::from_unix(5, sgcl::time::zone::utc())));
-    EXPECT_EQ(when2.as_time()->unix(), 5);
+    EXPECT_EQ(when2.as_time()->unix_seconds(), 5);
     // a big INTEGER is no int64_t
     EXPECT_FALSE(asn1::integer(sgcl::math::big_integer(1) << 63).as_int());
     EXPECT_EQ(*asn1::integer(sgcl::math::big_integer(-1) << 63).as_int(), INT64_MIN);
@@ -767,8 +768,8 @@ TEST(Asn1_Tests, TimesWritten) {
     using sgcl::time::datetime;
     using sgcl::time::zone;
     auto t = datetime::from_unix_nano(1700000000123450000, zone::fixed(sgcl::duration(std::chrono::hours(2))));
-    EXPECT_EQ(std::string(asn1::generalized_time(t).as_string()->view()), "20231114221320.12345Z");
-    EXPECT_EQ(std::string(asn1::utc_time(t).as_string()->view()), "231114221320Z");
+    EXPECT_EQ(std::string(asn1::generalized_time(t).as_string()->as_string_view()), "20231114221320.12345Z");
+    EXPECT_EQ(std::string(asn1::utc_time(t).as_string()->as_string_view()), "231114221320Z");
     EXPECT_THROW(asn1::utc_time(datetime::from_unix(-631152001, zone::utc())), std::invalid_argument);
     EXPECT_THROW(asn1::utc_time(datetime::from_unix(2524608000, zone::utc())), std::invalid_argument);
     EXPECT_NO_THROW(asn1::utc_time(datetime::from_unix(2524607999, zone::utc())));
@@ -777,7 +778,7 @@ TEST(Asn1_Tests, TimesWritten) {
         auto g = asn1::generalized_time(datetime::from_unix(s, zone::utc()));
         auto back = asn1::parse(g.bytes());
         ASSERT_TRUE(back);
-        EXPECT_EQ(back->as_time()->unix(), s);
+        EXPECT_EQ(back->as_time()->unix_seconds(), s);
     }
 }
 
@@ -802,10 +803,10 @@ TEST(Asn1_Tests, TagsAndRaw) {
     EXPECT_THROW(asn1::implicit_tag(1, asn1::octet_string(sgcl::vector<byte>(2)), asn1::tag_class::universal), std::invalid_argument);
     // raw
     std::vector<byte> two{byte(0), byte(5)};
-    EXPECT_THROW(asn1::raw(asn1::tag_class::universal, 2, false, as_slice(two)), std::invalid_argument);
-    EXPECT_THROW(asn1::raw(asn1::tag_class::context_specific, 0, true, as_slice(two)), std::invalid_argument);
-    EXPECT_THROW(asn1::raw(asn1::tag_class::universal, 0, false, as_slice(two)), std::invalid_argument);
-    auto r = asn1::raw(asn1::tag_class::application, 7, false, as_slice(two));
+    EXPECT_THROW(asn1::raw(asn1::tag_class::universal, 2, false, as_span(two)), std::invalid_argument);
+    EXPECT_THROW(asn1::raw(asn1::tag_class::context_specific, 0, true, as_span(two)), std::invalid_argument);
+    EXPECT_THROW(asn1::raw(asn1::tag_class::universal, 0, false, as_span(two)), std::invalid_argument);
+    auto r = asn1::raw(asn1::tag_class::application, 7, false, as_span(two));
     EXPECT_EQ(hex_of(r.bytes()), "47020005");
     EXPECT_FALSE(r.as_int());   // read as the caller asks, held to INTEGER's rules: 00 05 is not
     EXPECT_EQ(hex_of(r.content()), "0005");
@@ -860,7 +861,7 @@ TEST(Asn1_Tests, Dump) {
         asn1::implicit_tag(9, asn1::sequence({}), asn1::tag_class::private_use),
         asn1::raw(asn1::tag_class::universal, 9, false, sgcl::vector<byte>{byte(0x40)}),
         asn1::utc_time(sgcl::time::datetime::from_unix(0, sgcl::time::zone::utc()))});
-    EXPECT_EQ(std::string(s.to_string().view()),
+    EXPECT_EQ(std::string(s.to_string().as_string_view()),
               "SEQUENCE\n"
               "  INTEGER -5\n"
               "  BOOLEAN false\n"
@@ -972,6 +973,59 @@ TEST(Asn1_Tests, AsyncRead) {
     sgcl::async::scheduler::stop();
 }
 
+namespace {
+    // A reader of a few bytes that keeps the largest piece it was asked
+    // for: the room the parse made for what it reads next
+    class asking final : public sgcl::io::mixin::reader<asking> {
+    public:
+        using families = sgcl::families<io::family::reader>;
+
+    public:
+        explicit asking(std::string s) : _s(std::move(s)) {}
+
+        size_t most = 0;
+
+        sgcl::expected<size_t, sgcl::io::error> read(sgcl::slice<sgcl::byte> out) {
+            most = std::max(most, out.size());
+            const size_t k = std::min(out.size(), _s.size() - _at);
+            std::memcpy(out.data(), _s.data() + _at, k);
+            _at += k;
+            return k;
+        }
+
+        sgcl::async::task<sgcl::expected<size_t, sgcl::io::error>> async_read(sgcl::slice<sgcl::byte> out) {
+            co_return read(out);
+        }
+
+    private:
+        std::string _s;
+        size_t _at = 0;
+    };
+}
+
+// A header's length is a claim (DESIGN 560): a SEQUENCE of 0xf9bff3 bytes
+// (16 MB) and two bytes of content made room for 16 MB before the stream
+// ended (the fuzzer's input of 6 bytes). Read in pieces from 64 KiB, the
+// room asked of the reader stays there, in parse and in async_parse
+TEST(Asn1_Tests, StreamClaimsAreReadInPieces) {
+    const std::string claim("\x30\x83\xf9\xbf\xf3\x00\x00", 7);
+    sgcl::tracked_ptr<asking> sync = make_tracked<asking>(claim);
+    sgcl::io::reader in(sync);
+    auto r = asn1::parse(in);
+    ASSERT_FALSE(r);
+    EXPECT_EQ(r.error().code(), errc::unexpected_end);
+    EXPECT_EQ(sync->most, size_t(64) << 10);
+    sgcl::tracked_ptr<asking> async = make_tracked<asking>(claim);
+    auto t = sgcl::async::spawn([](sgcl::tracked_ptr<asking> a) -> sgcl::async::task<int> {
+        sgcl::io::reader in(a);
+        auto x = co_await asn1::async_parse(in);
+        co_return x ? -1 : int(x.error().code() == errc::unexpected_end);
+    }(async));
+    EXPECT_EQ(t.wait(), 1);
+    EXPECT_EQ(async->most, size_t(64) << 10);
+    sgcl::async::scheduler::stop();
+}
+
 // --- oid ---
 
 TEST(Asn1_Tests, OidText) {
@@ -1032,7 +1086,7 @@ TEST(Asn1_Tests, OidText) {
     EXPECT_THROW(asn1::oid{list}, std::invalid_argument);
     // a long OID of the input: an element, no oid
     std::string content(70, '\x01');
-    auto e = asn1::raw(asn1::tag_class::universal, 6, false, sgcl::slice<const byte>(reinterpret_cast<const byte*>(content.data()), content.size()));
+    auto e = asn1::raw(asn1::tag_class::universal, 6, false, sgcl::span<const byte>(reinterpret_cast<const byte*>(content.data()), content.size()));
     EXPECT_FALSE(e.as_oid());
     EXPECT_EQ(e.content().size(), 70u);
     // the default

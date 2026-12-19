@@ -3,7 +3,7 @@
 # sgcl::time::cron
 
 ```cpp
-#include "sgcl/time/cron.h"   // or "sgcl/time.h"
+#include <sgcl/time/cron.h>   // or <sgcl/time.h>
 
 namespace sgcl::time {
     class cron {
@@ -13,7 +13,7 @@ namespace sgcl::time {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::time::cron` is a cron expression and the [zone](../zone/README.md) its times are read in: the times of the
 zone's clock it names, which [next](next.md) finds after an instant and [every](../every.md) calls a function at. Go's
@@ -30,9 +30,10 @@ the last weekday; `5L` the last Friday, `1#2` the second Monday.
 
 ## Rules
 
-- When both day fields are restricted a day matches either: `0 0 13 * FRI` is every 13th and every Friday. A day
-  field is unrestricted when it begins with `*` (so `*/2` in the day of the month leaves the day of the week alone to
-  choose) or is `?`.
+- When neither day field begins with `*` or is `?`, a day matches either: `0 0 13 * FRI` is every 13th and every
+  Friday. When one of them does, a day matches both, as Vixie cron reads them: a plain `*` or `?` leaves the other
+  field alone to choose, and a step still restricts — `0 0 */2 * *` is every other day of the month (the 1st, 3rd,
+  5th, …), `0 0 */10 * MON` a Monday that falls on the 1st, 11th, 21st or 31st.
 - The times are the ones the zone's clock shows, and a change of the clock follows ISC cron's rule. An expression of
   fixed times, whose minute and hour do not begin with `*`, fires once for each time: a time the clock skips fires at
   the instant of the jump (`30 2 * * *` at 03:00 CEST on the day Warsaw moves forward), a time the clock shows twice
@@ -79,13 +80,14 @@ the last weekday; `5L` the last Friday, `1#2` the second Monday.
 ## Complexity
 
 A next time is a search of the calendar from the instant, a few steps a day of the months the expression allows, and a
-look at the zone's next change; a few tens of nanoseconds for an expression that fires every day.
+look at the zone's next change; a few tens of nanoseconds for an expression that fires every day. An expression that
+never fires (`0 0 */31 * 1#5`: the 1st that is a fifth Monday) searches every day to 2262.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/time.h"
+#include <sgcl/io.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 

@@ -3,7 +3,7 @@
 # sgcl::net::dns_sd::txt_record::contains
 
 ```cpp
-bool contains(const string& key) const noexcept;
+bool contains(string_view key) const noexcept;
 ```
 
 Checks whether a key is in the record, with a value or alone, compared without regard to case.
@@ -29,8 +29,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

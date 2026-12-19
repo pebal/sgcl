@@ -3,7 +3,7 @@
 # sgcl::txt::percent
 
 ```cpp
-#include "sgcl/txt/percent.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/percent.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt::percent {
     inline constexpr percent_set unreserved, sub_delims, segment, path, query, fragment, userinfo;
@@ -96,8 +96,8 @@ which is to say the only two whose output reads back as what went in.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

@@ -7,8 +7,9 @@ dumper() noexcept;                       // (1)
 dumper(const dumper& other) noexcept;    // (2)
 ```
 
-1. A dumper that holds no stream: `!d` is `true`, and any other operation on it is a contract violation,
-   checked by `assert`. A dumper with a stream is made by [hex::dumper_to](../hex/dumper_to.md).
+1. A dumper that holds no stream: `!d` is `true`; `operator bool` and `==` work on it, and every other operation
+   throws `std::logic_error` at the call, an async form before its task is made. A dumper with a stream is made by
+   [hex::dumper_to](../hex/dumper_to.md).
 2. A handle of the stream `other` holds: the two are one dumper, and what one writes the other's `close()`
    ends.
 
@@ -29,8 +30,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -43,7 +44,7 @@ int main() {
     encoding::hex::dumper copy = wire;
     wire.write("h");
     copy.write("i");
-    copy.close();
+    if (auto done = copy.close(); !done) println("{}", done.error().message());
     print(out.text());
     println("{}", wire.is_closed());
 }

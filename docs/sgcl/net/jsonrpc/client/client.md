@@ -9,9 +9,11 @@ client(const string& url, const http::client& h);    // (3)
 client(const client& other) noexcept;                // (4)
 ```
 
-1. No client: `operator bool` is false; an operation on it is a contract violation.
-2. A client of the URL through an HTTP client of the default settings.
-3. The same through the program's HTTP client (its TLS, proxy, timeouts and pool).
+1. No client: `operator bool` is false and `==` compares; every other operation throws `std::logic_error`, an async
+   form at the call, before its task is made.
+2. A client of the URL through an HTTP client of the default settings, the handle's own: [close](close.md) closes it.
+3. The same through the program's HTTP client (its TLS, proxy, timeouts and pool): its settings are taken now, its
+   credentials among them, and [close](close.md) ends the handle's use of it, the program's client staying open.
 4. The same client as `other`.
 
 ## Parameters
@@ -21,11 +23,6 @@ client(const client& other) noexcept;                // (4)
 | `url` | the service's URL |
 | `h` | the HTTP client |
 | `other` | the handle copied |
-
-
-## Return value
-
-None.
 
 ## Complexity
 
@@ -38,12 +35,12 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net/jsonrpc.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net/jsonrpc.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

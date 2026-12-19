@@ -21,6 +21,7 @@ import (
 	"bytes"
 	"fmt"
 	"image"
+	"image/color/palette"
 	"image/draw"
 	"image/gif"
 	"image/jpeg"
@@ -143,6 +144,19 @@ func main() {
 		run(c, float64(b.Dx()*b.Dy()), func() {
 			buf.Reset()
 			must(gif.Encode(&buf, im, o))
+		})
+	case c == "png-palette-enc":
+		// png.Encode of the image drawn onto Plan9's 256 colors with
+		// Floyd-Steinberg (Go's quantization; the module's is median cut)
+		im, err := png.Decode(bytes.NewReader(read("rgb8.png")))
+		must(err)
+		b := im.Bounds()
+		var buf bytes.Buffer
+		run(c, float64(b.Dx()*b.Dy()), func() {
+			buf.Reset()
+			p := image.NewPaletted(b, palette.Plan9)
+			draw.FloydSteinberg.Draw(p, b, im, b.Min)
+			must(png.Encode(&buf, p))
 		})
 	case c == "tiff-dec":
 		decodeCase(c, read("lzw.tif"), tiff.Decode)

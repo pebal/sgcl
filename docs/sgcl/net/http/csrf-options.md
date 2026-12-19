@@ -3,7 +3,7 @@
 # sgcl::net::http::csrf::options
 
 ```cpp
-#include "sgcl/net/http/csrf.h"   // or "sgcl/net/http.h"
+#include <sgcl/net/http/csrf.h>   // or <sgcl/net/http.h>
 
 namespace sgcl::net::http {
     class csrf {
@@ -20,7 +20,7 @@ namespace sgcl::net::http {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::http::csrf::options` is what a [csrf](csrf/README.md) asks of a request and how it refuses one: a plain
 struct, its fields set by name (`{.kind = net::http::csrf::tokens::synchronizer}`).
@@ -33,14 +33,14 @@ struct, its fields set by name (`{.kind = net::http::csrf::tokens::synchronizer}
 | `trusted_origins` | origins whose requests pass the origin check, as a browser serializes them (`"https://app.example"`); none by default |
 | `header` | the field a script sends the token in; `"X-CSRF-Token"` by default |
 | `field` | the field of an `application/x-www-form-urlencoded` form that carries the token; `"csrf_token"` by default |
-| `cookie` | the double-submit cookie's name, set `Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/`; `"__Host-csrf"` by default |
+| `cookie` | the double-submit cookie's name, set `Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/`; `"__Host-csrf"` by default. The `__Host-` prefix keeps a sibling subdomain from planting a cookie and token pair; a name without it gives that up |
 | `deny` | the answer to a refused request; 403 Forbidden by default |
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 

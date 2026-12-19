@@ -3,7 +3,7 @@
 # sgcl::codec::save_options
 
 ```cpp
-#include "sgcl/codec/files.h"   // or "sgcl/codec.h"
+#include <sgcl/codec/files.h>   // or <sgcl/codec.h>
 
 namespace sgcl::codec {
     struct save_options {
@@ -37,8 +37,8 @@ QOI and the Netpbm formats, which `save` writes with their own defaults.
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

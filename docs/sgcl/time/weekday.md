@@ -3,7 +3,7 @@
 # sgcl::time::weekday
 
 ```cpp
-#include "sgcl/time/date.h"   // or "sgcl/time.h"
+#include <sgcl/time/date.h>   // or <sgcl/time.h>
 
 namespace sgcl::time {
     enum class weekday : uint8_t {
@@ -40,8 +40,8 @@ does not compile. A value outside 1 to 7 is written `"%!Weekday(0)"`, in whateve
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/time.h"
+#include <sgcl/io.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 

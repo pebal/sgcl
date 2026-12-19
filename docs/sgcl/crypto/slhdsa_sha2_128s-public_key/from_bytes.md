@@ -3,7 +3,7 @@
 # sgcl::crypto::slhdsa_sha2_128s::public_key::from_bytes
 
 ```cpp
-static expected<public_key, error> from_bytes(const slice<const byte>& bytes) noexcept;
+static expected<public_key, error> from_bytes(span<const byte> bytes) noexcept;
 ```
 
 The public key of its 2n bytes, PK.seed ‖ PK.root (FIPS 205 §9.1), as [bytes](bytes.md) gives them and OpenSSL's raw public key holds them.
@@ -29,15 +29,15 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     auto key = crypto::slhdsa_sha2_128s::private_key::generate();
     auto read = crypto::slhdsa_sha2_128s::public_key::from_bytes(key.public_key().bytes());
-    println("{}", read->verify("m", key.sign("m")));
+    println("{}", read->verify(string("m").as_span(), key.sign(string("m").as_span())));
     println("{}", bool(crypto::slhdsa_sha2_128s::public_key::from_bytes(vector<byte>(10))));
 }
 ```

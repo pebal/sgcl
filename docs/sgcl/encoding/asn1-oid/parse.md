@@ -3,7 +3,7 @@
 # sgcl::encoding::asn1::oid::parse
 
 ```cpp
-static expected<oid, error> parse(const string& text) noexcept;
+static expected<oid, error> parse(string_view text) noexcept;
 ```
 
 An identifier of a dotted text from outside — a configuration, a request: two arcs at least, the first 0, 1
@@ -31,8 +31,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -3,7 +3,7 @@
 # sgcl::math::int_point
 
 ```cpp
-#include "sgcl/math/geometry.h"   // or "sgcl/math.h"
+#include <sgcl/math/geometry.h>   // or <sgcl/math.h>
 
 namespace sgcl::math {
     struct int_point;
@@ -12,7 +12,9 @@ namespace sgcl::math {
 
 `sgcl::math::int_point` is a point of whole numbers, two `int32_t`: a pixel of an image, a cell of a grid. It is
 [point](point.md) for what is counted rather than measured, as Go's `image.Point` is; a `point` is made from one
-explicitly, `math::point(p)`. Its arithmetic is `int32_t`'s, an overflow included.
+explicitly, `math::point(p)`. Its arithmetic is `int32_t`'s, and an overflow wraps, as Go's does:
+`int_point(INT32_MAX, 0) + int_point(1, 0)` is `int_point(INT32_MIN, 0)`, defined, where the sum of two `int32_t`
+past the range is undefined in C++.
 
 ## Member objects
 
@@ -39,8 +41,8 @@ explicitly, `math::point(p)`. Its arithmetic is `int32_t`'s, an overflow include
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 using namespace sgcl;
 

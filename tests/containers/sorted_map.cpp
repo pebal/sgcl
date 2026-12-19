@@ -3,10 +3,10 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-#include "tests/types.h"
+#include <tests/types.h>
 
-#include "sgcl/core/sorted_map.h"
-#include "sgcl/core/sorted_multimap.h"
+#include <sgcl/core/sorted_map.h>
+#include <sgcl/core/sorted_multimap.h>
 
 #include <algorithm>
 #include <functional>
@@ -697,9 +697,12 @@ TEST(SortedMap_Test, RawIteratorSurvivesCollection) {
     // collections in between: the element stays, so the iterator stays.
     // Frames: the iterator and its checks never share one with an exact
     // count of nodes erased later, because a raw word left in a frame
-    // retains its node until it is overwritten.
+    // retains its node until it is overwritten. The search and the tree's
+    // check run in frames of their own too: under UBSan the nodes they read
+    // stay in the frame that read them (tests/types.h; 4 for 3, 102 for 101).
     off_frame([&] {
-        auto it = m.find(25);
+        sgcl::sorted_map<int, Holder>::iterator it;
+        off_frame([&] { it = m.find(25); });
         for (int round = 0; round < 3; ++round) {
             off_frame([&] {
                 for (int i = 0; i < 50; ++i) {
@@ -710,7 +713,7 @@ TEST(SortedMap_Test, RawIteratorSurvivesCollection) {
             });
             collector::force_collect(true);
             EXPECT_EQ(collector::get_live_object_count(), 3u);
-            EXPECT_EQ(m.size(), 1u);
+            off_frame([&] { EXPECT_EQ(m.size(), 1u); });
             off_frame([&] {
                 EXPECT_EQ(it->first, 25);
                 EXPECT_EQ(it->second.ptr->value, 25);
@@ -731,8 +734,8 @@ TEST(SortedMap_Test, RawIteratorSurvivesCollection) {
                 EXPECT_EQ(it->first, 25);
                 EXPECT_EQ(std::next(it)->first, 26);
                 EXPECT_EQ(std::prev(it)->second.ptr->value, 24 + 100 * (round + 1));
+                EXPECT_TRUE(tree_is_valid(m));
             });
-            EXPECT_TRUE(tree_is_valid(m));
         }
         m.erase(it);
     });
@@ -1014,17 +1017,21 @@ TEST(SortedMap_Test, MappedTrackedPointer) {
 
 TEST(SortedMap_Test, ContainerInsideManagedObject) {
     off_frame([] {
-        tracked_ptr<Owner> owner = make_tracked<Owner>();
-        off_frame([&] {   // the iterators emplace returns are raw: none may stay in this frame
+        tracked_ptr<Owner> owner;
+        off_frame([&] {   // the iterators emplace returns are raw, and the object's address: none may stay in this frame
+            owner = make_tracked<Owner>();
             for (int i = 0; i < 50; ++i) {
                 owner->values.emplace(i, i);
             }
         });
         EXPECT_EQ(Int::counter, 50u);
         EXPECT_EQ(collector::get_live_object_count(), 52u);
-        tracked_ptr<Owner> copy = make_tracked<Owner>(*owner);
-        EXPECT_EQ(Int::counter, 100u);
-        EXPECT_EQ(copy->values, owner->values);
+        tracked_ptr<Owner> copy;
+        off_frame([&] {   // the copy and the comparison read through owner: its address off this frame
+            copy = make_tracked<Owner>(*owner);
+            EXPECT_EQ(Int::counter, 100u);
+            EXPECT_EQ(copy->values, owner->values);
+        });
         owner = nullptr;
         EXPECT_EQ(collector::get_live_object_count(), 52u);
         EXPECT_EQ(Int::counter, 50u);
@@ -1163,7 +1170,7 @@ static_assert(noexcept(std::declval<sgcl::sorted_map<int, int>&>().take(1)));
 static_assert(noexcept(std::declval<sgcl::sorted_set<int>&>().insert(1)));
 static_assert(noexcept(std::declval<sgcl::sorted_multiset<int>&>().emplace(1)));
 static_assert(noexcept(std::declval<sgcl::sorted_multimap<int, int>&>().emplace(1, 1)));
-static_assert(noexcept(sgcl::sorted_map<int, int>(std::less<int>())));
+static_assert(noexcept(sgcl::sorted_map<int, int>(sgcl::less<int>())));
 static_assert(noexcept(std::declval<const sgcl::sorted_map<int, int>&>().key_comp()));
 static_assert(noexcept(std::declval<const sgcl::sorted_map<int, int>&>().value_comp()));
 static_assert(!noexcept(std::declval<sgcl::sorted_map<std::string, int>&>()[std::declval<const std::string&>()]));

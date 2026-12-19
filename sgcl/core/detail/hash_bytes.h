@@ -5,15 +5,17 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "os.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/detail/os.h>
 
 #include <cstddef>
 #include <cstdint>
-#include <cstdlib>
 #include <cstring>
-#include <random>
 
-namespace sgcl::detail {
+namespace sgcl::inline v1::detail {
     // The key of the hash of bytes: four words drawn once per process, so
     // that which texts collide is not known outside the process, and a
     // table keyed by what a client sends (the names of HTTP headers, the
@@ -32,26 +34,9 @@ namespace sgcl::detail {
         return z ^ (z >> 31);
     }
 
-    inline HashKey make_hash_key() noexcept {
-        uint64_t seed = 0;
-        if (const char* s = std::getenv("SGCL_HASH_SEED"); s && *s) {
-            seed = std::strtoull(s, nullptr, 0);
-        } else {
-            try {
-                std::random_device device;
-                seed = (uint64_t(device()) << 32) ^ device();
-            } catch (...) {   // no source of entropy: the address of the key at least differs between runs
-                seed = uint64_t(reinterpret_cast<uintptr_t>(&make_hash_key)) ^ uint64_t(std::rand());
-            }
-        }
-        HashKey key;
-        for (auto& k : key.k) {
-            k = hash_key_step(seed);
-        }
-        return key;
-    }
+    SGCL_API HashKey make_hash_key() noexcept;
 
-    inline const HashKey& hash_key() noexcept {
+    SGCL_VISIBLE inline const HashKey& hash_key() noexcept {
         static const HashKey key = make_hash_key();
         return key;
     }

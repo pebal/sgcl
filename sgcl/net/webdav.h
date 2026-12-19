@@ -5,4 +5,4 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "webdav/webdav.h"
+#include <sgcl/net/webdav/webdav.h>   // IWYU pragma: export (the short form of the module's umbrella)

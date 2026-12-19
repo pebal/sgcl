@@ -9,26 +9,32 @@
 // lengths, the windows of verify at their edges, codes that are not codes,
 // options out of range; otpauth:// URIs read and written, Google's example
 // and those of other programs, and the URIs refused.
-#include "digest_common.h"
+#include <tests/common/text_bytes.h>
+#include <tests/crypto/digest_common.h>
 
-#include "sgcl/crypto/otp.h"
+#include <sgcl/crypto/otp.h>
 
 #include <gtest/gtest.h>
 
+#include <concepts>
 #include <cstdio>
 #include <stdexcept>
 
 using namespace crypto_test;
 
 namespace {
-    const char rfc_secret[] = "12345678901234567890";
+    const auto rfc_secret = text_bytes("12345678901234567890");
 
-    sgcl::time::datetime at(int64_t unix) {
-        return sgcl::time::datetime::from_unix(unix, sgcl::time::zone::utc());
+    sgcl::time::datetime at(int64_t unix_seconds) {
+        return sgcl::time::datetime::from_unix(unix_seconds, sgcl::time::zone::utc());
     }
 
     std::string s(const sgcl::string& x) {
         return std::string(x.data(), x.size());
+    }
+
+    std::string s(const crypto::secret_text& x) {
+        return std::string(x.as_string_view());
     }
 
     // Python's hmac: the codes of a secret over counters, the oracle written by hand
@@ -176,7 +182,7 @@ TEST(Crypto_Otp, UriReadAndWritten) {
     EXPECT_EQ(hex(k->secret), "48656c6c6f21deadbeef");
     EXPECT_EQ(k->options.digits, 6u);
     EXPECT_EQ(k->options.period, 30u);
-    EXPECT_EQ(s(k->to_string()), "otpauth://totp/Example:alice@google.com?secret=JBSWY3DPEHPK3PXP&issuer=Example");
+    EXPECT_EQ(s(k->to_uri()), "otpauth://totp/Example:alice@google.com?secret=JBSWY3DPEHPK3PXP&issuer=Example");
     // every parameter, an HOTP key, percent-encoding, the issuer only in the label, lower case
     auto h = crypto::otp_key::parse("otpauth://hotp/ACME%20Co:%20john%2Bdoe@x.org?secret=jbswy3dpehpk3pxp====&algorithm=sha256&digits=8&counter=42");
     ASSERT_TRUE(h.has_value());
@@ -186,7 +192,7 @@ TEST(Crypto_Otp, UriReadAndWritten) {
     EXPECT_EQ(h->options.algorithm, crypto::hash_id::sha256);
     EXPECT_EQ(h->options.digits, 8u);
     EXPECT_EQ(h->counter, 42u);
-    EXPECT_EQ(s(h->to_string()), "otpauth://hotp/ACME%20Co:john%2Bdoe@x.org?secret=JBSWY3DPEHPK3PXP&issuer=ACME%20Co&algorithm=SHA256&digits=8&counter=42");
+    EXPECT_EQ(s(h->to_uri()), "otpauth://hotp/ACME%20Co:john%2Bdoe@x.org?secret=JBSWY3DPEHPK3PXP&issuer=ACME%20Co&algorithm=SHA256&digits=8&counter=42");
     EXPECT_EQ(s(h->code()), s(crypto::hotp::generate(h->secret, 42, {.algorithm = crypto::hash_id::sha256, .digits = 8})));
     EXPECT_EQ(h->verify(h->code()).value_or(0), 42u);
     // the issuer as a parameter only, a period, '+' as a space in a value
@@ -195,11 +201,11 @@ TEST(Crypto_Otp, UriReadAndWritten) {
     EXPECT_EQ(s(p->issuer), "Big Corp");
     EXPECT_EQ(s(p->account), "bob");
     EXPECT_EQ(p->options.period, 60u);
-    EXPECT_EQ(s(p->to_string()), "otpauth://totp/Big%20Corp:bob?secret=JBSWY3DPEHPK3PXP&issuer=Big%20Corp&period=60");
+    EXPECT_EQ(s(p->to_uri()), "otpauth://totp/Big%20Corp:bob?secret=JBSWY3DPEHPK3PXP&issuer=Big%20Corp&period=60");
     // read back what was written
     crypto::otp_key g = crypto::otp_key::generate("Example Inc.", "carol@example.com", {.algorithm = crypto::hash_id::sha512, .digits = 7});
     EXPECT_EQ(g.secret.size(), 20u);
-    auto back = crypto::otp_key::parse(g.to_string());
+    auto back = crypto::otp_key::parse(g.to_uri().as_string_view());
     ASSERT_TRUE(back.has_value());
     EXPECT_EQ(hex(back->secret), hex(g.secret));
     EXPECT_EQ(s(back->issuer), "Example Inc.");
@@ -214,7 +220,7 @@ TEST(Crypto_Otp, UriReadAndWritten) {
     crypto::otp_key colon = e->clone();
     colon.issuer = "";
     colon.account = "x:y";
-    auto again = crypto::otp_key::parse(colon.to_string());
+    auto again = crypto::otp_key::parse(colon.to_uri().as_string_view());
     ASSERT_TRUE(again.has_value());
     EXPECT_EQ(s(again->issuer), "");
     EXPECT_EQ(s(again->account), "x:y");
@@ -223,6 +229,26 @@ TEST(Crypto_Otp, UriReadAndWritten) {
     crypto::otp_key d = c.clone();
     EXPECT_EQ(hex(d.secret), hex(c.secret));
     EXPECT_THROW(crypto::otp_key(sgcl::string("otpauth://totp/a")), sgcl::bad_expected_access<crypto::error>);
+}
+
+// The URI holds the secret, so it is a secret_text (RULES 3.17): to_uri()
+// returns one, zeroed when it goes, and the old to_string(), a managed
+// string nobody zeroed, is gone (DESIGN 968); both ways at compile time
+template<class K>
+concept writes_its_uri_as_a_secret = requires(const K& k) {
+    { k.to_uri() } -> std::same_as<crypto::secret_text>;
+};
+template<class K>
+concept writes_its_uri_as_a_string = requires(const K& k) { k.to_string(); };
+
+TEST(Crypto_Otp, TheUriIsASecretText) {
+    static_assert(writes_its_uri_as_a_secret<crypto::otp_key>);
+    static_assert(!writes_its_uri_as_a_string<crypto::otp_key>);
+    crypto::otp_key k;
+    k.secret = crypto::secret_bytes(10);
+    k.account = "a";
+    const crypto::secret_text uri = k.to_uri();
+    EXPECT_EQ(uri.as_string_view(), "otpauth://totp/a?secret=AAAAAAAAAAAAAAAA");
 }
 
 TEST(Crypto_Otp, UrisRefused) {

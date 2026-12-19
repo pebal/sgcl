@@ -3,7 +3,7 @@
 # sgcl::net::smtp::client::greeting
 
 ```cpp
-string greeting() const noexcept;
+string greeting() const;
 ```
 
 The text of the server's greeting, its lines joined by `"\n"`, without the code.
@@ -22,16 +22,16 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
-#include "sgcl/net/smtp.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
+#include <sgcl/net/smtp.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

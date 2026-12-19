@@ -3,7 +3,7 @@
 # sgcl::txt::collator::match
 
 ```cpp
-#include "sgcl/txt/collate.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/collate.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     class collator {
@@ -32,8 +32,8 @@ names `at` and `size`.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

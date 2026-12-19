@@ -3,10 +3,11 @@
 # sgcl::duration::parse
 
 ```cpp
-static expected<duration, duration_error> parse(const string& text) noexcept;
+static expected<duration, duration_error> parse(string_view text) noexcept;
 ```
 
-Reads Go's text of a duration: whatever Go's `time.ParseDuration` reads, and nothing else. A sign, then one or more
+Reads Go's text of a duration, given as a [string_view](../aliases.md), which every text converts to (a string, a
+text slice, a literal, a `std::string`): whatever Go's `time.ParseDuration` reads, and nothing else. A sign, then one or more
 numbers, each with a unit and a fraction or none (`"1.5h"`, `".5s"`, `"1.s"`), in any order and repeated
 (`"1h30m"`, `"-1.5h"`, `"2h45m0.5s"`); `"0"` alone is zero. The units are `ns`, `us` or `µs` (the micro sign or the
 Greek mu), `ms`, `s`, `m` and `h`. No spaces and no days: a day of the calendar is 23, 24 or 25 hours, and that is a
@@ -47,8 +48,8 @@ itself writes is constructed, `duration d("1h30m")` ([constructor](duration.md))
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

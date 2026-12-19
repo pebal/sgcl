@@ -5,15 +5,21 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/aliases.h"
-#include "../core/string.h"
-#include "../io/error.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API, SGCL_TYPE_VISIBLE
+
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/string.h>
+#include <sgcl/io/error.h>
+#include <sgcl/core/family.h>
 
 #include <cstdint>
 #include <string>
 #include <system_error>
+#include <type_traits>
 
-namespace sgcl::compress {
+namespace sgcl::inline v1::compress {
     namespace detail { using namespace sgcl::detail; }
     // What went wrong in compressed data or in an archive. One list for
     // every format of the module, as encoding has one for its formats; a
@@ -21,7 +27,7 @@ namespace sgcl::compress {
     // at 1: an error_code of 0 is success, and a code of this list travels
     // as an error_code inside an io::error when a reader of the module is
     // read as a stream.
-    enum class errc : uint8_t {
+    enum class SGCL_TYPE_VISIBLE errc : uint8_t {
         corrupt = 1,         // data the format does not allow: a bad Huffman code, a distance before the start
         checksum,            // a CRC-32, an Adler-32 or a bzip2 block's CRC does not match
         unexpected_end,      // the data ends in the middle
@@ -33,7 +39,7 @@ namespace sgcl::compress {
         io,                  // the source or the sink failed: io_error() says how
         password_required,   // encrypted data (a 7z entry or header) read without a password
         wrong_password,      // encrypted data that does not decrypt under the password given (or is damaged: the two look alike)
-        insecure_path        // an entry extracted whose name (or a link's target) would leave the directory: compress's code of io::errc::insecure_path (io::path::is_local's rule)
+        insecure_path        // an entry extracted whose name (or a link's target) would leave the directory, or go through a symbolic link: compress's code of io::errc::insecure_path (io::path::is_local's rule)
     };
 
     namespace detail {
@@ -44,30 +50,11 @@ namespace sgcl::compress {
                 return "compress";
             }
 
-            std::string message(int c) const noexcept override {
-                switch (static_cast<errc>(c)) {
-                    case errc::corrupt: return "corrupt data";
-                    case errc::checksum: return "checksum mismatch";
-                    case errc::unexpected_end: return "unexpected end of data";
-                    case errc::unsupported: return "unsupported feature";
-                    case errc::too_large: return "size limit exceeded";
-                    case errc::invalid_header: return "invalid header";
-                    case errc::invalid_argument: return "invalid argument";
-                    case errc::dictionary_required: return "preset dictionary required";
-                    case errc::io: return "input/output error";
-                    case errc::password_required: return "password required";
-                    case errc::wrong_password: return "wrong password";
-                    case errc::insecure_path: return "insecure path";
-                }
-                return "unknown compress error";
-            }
+            SGCL_API std::string message(int c) const noexcept override;
         };
     }
 
-    inline const std::error_category& compress_category() noexcept {
-        static const detail::CompressCategory instance;
-        return instance;
-    }
+    SGCL_API const std::error_category& compress_category() noexcept;
 
     inline error_code make_error_code(errc e) noexcept {
         return error_code(static_cast<int>(e), compress_category());
@@ -77,7 +64,7 @@ namespace sgcl::compress {
 template<>
 struct std::is_error_code_enum<sgcl::compress::errc> : std::true_type {};
 
-namespace sgcl::compress {
+namespace sgcl::inline v1::compress {
     namespace detail {
         struct ErrorAccess;
     }
@@ -93,8 +80,9 @@ namespace sgcl::compress {
     // failure of what a writer writes into, a mistake of the calls to a
     // writer, a name the archive does not hold, a limit the caller set.
     // Its message is the words alone.
-    class error {
+    class SGCL_TYPE_VISIBLE error {
     public:
+        using families = sgcl::families<sgcl::family::error>;
         error() noexcept = default;
 
         // The code at the offset; the detail, when given, is what
@@ -131,25 +119,7 @@ namespace sgcl::compress {
         // stream", "offset 512: input/output error: read: ..."; with no
         // place in the data "zip: no entry a.txt", "input/output error:
         // open a.zip: No such file or directory"
-        string message() const noexcept {
-            std::string m;
-            if (!_no_place) {
-                m += "offset ";
-                m += std::to_string(_offset);
-                m += ": ";
-            }
-            if (!_detail.empty()) {
-                m.append(_detail.data(), _detail.size());
-            } else {
-                m += compress_category().message(static_cast<int>(_code));
-            }
-            if (_io) {
-                m += ": ";
-                auto t = _io->message();
-                m.append(t.data(), t.size());
-            }
-            return string(m);
-        }
+        SGCL_API string message() const noexcept;
 
         // Everything it says: the code, the place (none differs from
         // offset 0), the words and the stream's error
@@ -186,31 +156,27 @@ namespace sgcl::compress {
 
         // An error with no place in the data: the code and the words (a
         // writer's mistake, a name the archive does not hold)
-        inline error no_place(errc code, const string& detail) noexcept {
-            error e(code, 0, detail);
-            return std::move(ErrorAccess::without_place(e));
-        }
+        SGCL_API error no_place(errc code, const string& detail) noexcept;
 
         // A failure of a file, or of what a writer writes into
-        inline error no_place(const io::error& e) noexcept {
-            error f(e, 0);
-            return std::move(ErrorAccess::without_place(f));
-        }
+        SGCL_API error no_place(const io::error& e) noexcept;
 
         // An error made elsewhere, kept without its place
-        inline error no_place(error e) noexcept {
-            return std::move(ErrorAccess::without_place(e));
-        }
+        SGCL_API error no_place(error e) noexcept;
 
         // The error as a stream reports it: a reader of the module read
         // through io::reader fails with an io::error of the compress
         // category ("read gzip: checksum mismatch"), the one of its source
         // passed on as it was
-        inline io::error to_io_error(const error& e, const char* format) noexcept {
-            if (e.io_error()) {
-                return *e.io_error();
-            }
-            return io::error(make_error_code(e.code()), "read", format);
-        }
+        SGCL_API io::error to_io_error(const error& e, const char* format) noexcept;
     }
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::compress::error) == 64);
+    static_assert(alignof(sgcl::compress::error) == 8);
+}
+#endif
+// ABI layout end

@@ -3,7 +3,7 @@
 # sgcl::net::amqp::publish_options
 
 ```cpp
-#include "sgcl/net/amqp/types.h"   // or "sgcl/net/amqp.h"
+#include <sgcl/net/amqp/types.h>   // or <sgcl/net/amqp.h>
 
 namespace sgcl::net::amqp {
     struct publish_options {
@@ -23,8 +23,8 @@ namespace sgcl::net::amqp {
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/amqp.h"
+#include <sgcl/io.h>
+#include <sgcl/net/amqp.h>
 
 using namespace sgcl;
 

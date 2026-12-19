@@ -28,15 +28,15 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
 int main() {
     net::connection none;
     auto [a, b] = net::connection::in_memory();
-    a.close();
+    if (auto done = a.close(); !done) println("{}", done.error().message());
     println("{} {}", static_cast<bool>(none), static_cast<bool>(a));
 }
 ```

@@ -7,7 +7,8 @@ int digits() const noexcept;
 ```
 
 Returns the fraction digits an amount of the currency is written with (CLDR's `currencyData`): two for most, none
-for the yen, three for the Kuwaiti dinar; two for a currency CLDR does not list and for no currency.
+for the yen, three for the Kuwaiti dinar, four for the Chilean Unidad de Fomento (CLF); two for a currency CLDR does
+not list and for no currency. It is 0 to 4: no currency of CLDR 46 has more.
 
 ## Parameters
 
@@ -28,8 +29,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

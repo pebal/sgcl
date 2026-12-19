@@ -3,10 +3,10 @@
 # sgcl::io::setenv
 
 ```cpp
-#include "sgcl/io/os.h"   // or "sgcl/io.h"
+#include <sgcl/io/os.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
-    expected<void, error> setenv(const string& name, const string& value) noexcept;
+    expected<void, error> setenv(string_view name, string_view value) noexcept;
 }
 ```
 
@@ -18,13 +18,15 @@ Sets the environment variable `name` to `value`, replacing what it held: Go's `o
 
 | Parameter | Description |
 |---|---|
-| `name` | the name of the variable: not empty, without `=` |
-| `value` | its new value; an empty one sets the variable to `""` |
+| `name` | the name of the variable: not empty, without `=` and NUL |
+| `value` | its new value, without NUL; an empty one sets the variable to `""` |
 
 ## Return value
 
 Nothing, or the [error](error/README.md) of the call: `std::errc::invalid_argument` for a name that is empty or holds
-`=`. The operation is `setenv` and the path the name.
+`=` or a NUL byte, and for a value that holds a NUL byte. These are refused before the system is asked, which would
+set the name or the value cut at the NUL and answer success; nothing is set, and a simulated run answers the same.
+The operation is `setenv` and the path the name, a NUL in it written `\x00` by the message.
 
 ## Complexity
 
@@ -42,7 +44,7 @@ every platform, as in C. A program sets its variables before it starts its threa
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -38,9 +38,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -49,7 +49,7 @@ int main() {
     net::http::form f{net::http::form::file("table", "data.csv", "text/csv")};
     f.add(net::http::form::file("again", "data.csv"));
     vector<byte> body = f.reader().value().read_all().value();
-    string text(slice<const char>(reinterpret_cast<const char*>(body.data()), body.size()));
+    string text(body.as_span());
     for (auto& line : text.split("\r\n")) {
         if (line.starts_with("Content-")) {
             println("{}", line);

@@ -3,7 +3,7 @@
 # sgcl::crypto::x509::ocsp_request::url
 
 ```cpp
-string url(const string& responder) const;
+string url(string_view responder) const;
 ```
 
 Returns the GET of the request (RFC 6960 Appendix A.1): the responder's URL, a `/` when it does not end with one,
@@ -31,8 +31,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

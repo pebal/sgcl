@@ -5,16 +5,20 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../../core/aliases.h"
-#include "../../core/detail/bytes.h"
-#include "../../core/slice.h"
-#include "../../core/string.h"
-#include "../secret.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/bytes.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/string.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/crypto/secret.h>
 
 #include <cstddef>
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // The text under JOSE (RFC 7515-7519): base64url without padding in both
@@ -23,7 +27,7 @@
 // that the private members of a JWK are decoded from the caller's bytes
 // straight into a secret_bytes and never pass through managed memory (the
 // public members go on to encoding::json, which validates them).
-namespace sgcl::crypto::detail {
+namespace sgcl::inline v1::crypto::detail {
     // --- base64url ---------------------------------------------------------
 
     // The value of one character of the alphabet of RFC 4648 §5 and whether
@@ -70,91 +74,23 @@ namespace sgcl::crypto::detail {
 
     // n bytes as base64url into out (b64url_size(n) characters), every
     // character made without a table: the bytes may be a secret
-    inline void b64url_encode(char* out, const unsigned char* in, size_t n) noexcept {
-        size_t i = 0;
-        for (; i + 3 <= n; i += 3) {
-            const uint32_t w = uint32_t(in[i]) << 16 | uint32_t(in[i + 1]) << 8 | in[i + 2];
-            *out++ = b64url_char(w >> 18);
-            *out++ = b64url_char(w >> 12 & 63);
-            *out++ = b64url_char(w >> 6 & 63);
-            *out++ = b64url_char(w & 63);
-        }
-        if (n - i == 1) {
-            const uint32_t w = uint32_t(in[i]) << 16;
-            *out++ = b64url_char(w >> 18);
-            *out++ = b64url_char(w >> 12 & 63);
-        } else if (n - i == 2) {
-            const uint32_t w = uint32_t(in[i]) << 16 | uint32_t(in[i + 1]) << 8;
-            *out++ = b64url_char(w >> 18);
-            *out++ = b64url_char(w >> 12 & 63);
-            *out++ = b64url_char(w >> 6 & 63);
-        }
-    }
+    SGCL_API void b64url_encode(char* out, const unsigned char* in, size_t n) noexcept;
 
     // base64url without padding decoded into out (b64url_decoded_size(n)
     // bytes): false for a character outside the alphabet, a length of 4k +
     // 1, or bits left over that are not zero (the strict, canonical form).
     // Every character goes through the same steps, the verdict is read once
     // at the end: the text may be a secret
-    inline bool b64url_decode(unsigned char* out, const char* in, size_t n) noexcept {
-        if (n % 4 == 1) {
-            return false;
-        }
-        uint32_t bad = 0;
-        size_t i = 0;
-        for (; i + 4 <= n; i += 4) {
-            const uint32_t w = b64url_value(uint8_t(in[i]), bad) << 18 | b64url_value(uint8_t(in[i + 1]), bad) << 12
-                             | b64url_value(uint8_t(in[i + 2]), bad) << 6 | b64url_value(uint8_t(in[i + 3]), bad);
-            *out++ = static_cast<unsigned char>(w >> 16);
-            *out++ = static_cast<unsigned char>(w >> 8);
-            *out++ = static_cast<unsigned char>(w);
-        }
-        if (n - i == 2) {
-            const uint32_t w = b64url_value(uint8_t(in[i]), bad) << 18 | b64url_value(uint8_t(in[i + 1]), bad) << 12;
-            bad |= (w >> 8 & 0xFF) != 0;
-            *out++ = static_cast<unsigned char>(w >> 16);
-        } else if (n - i == 3) {
-            const uint32_t w = b64url_value(uint8_t(in[i]), bad) << 18 | b64url_value(uint8_t(in[i + 1]), bad) << 12
-                             | b64url_value(uint8_t(in[i + 2]), bad) << 6;
-            bad |= (w & 0xFF) != 0;
-            *out++ = static_cast<unsigned char>(w >> 16);
-            *out++ = static_cast<unsigned char>(w >> 8);
-        }
-        return bad == 0;
-    }
+    SGCL_API bool b64url_decode(unsigned char* out, const char* in, size_t n) noexcept;
 
     // Public bytes as a base64url string
-    inline string b64url(const slice<const byte>& data) {
-        std::string s(b64url_size(data.size()), '\0');
-        b64url_encode(s.data(), reinterpret_cast<const unsigned char*>(data.data()), data.size());
-        return string(std::string_view(s));
-    }
+    SGCL_API string b64url(span<const byte> data);
 
     // Public text decoded; nullopt for anything but strict base64url
-    inline optional<vector<byte>> b64url_bytes(std::string_view text) noexcept {
-        const size_t n = b64url_decoded_size(text.size());
-        if (n == SIZE_MAX) {
-            return nullopt;
-        }
-        vector<byte> out(n);
-        if (!b64url_decode(reinterpret_cast<unsigned char*>(out.data()), text.data(), text.size())) {
-            return nullopt;
-        }
-        return out;
-    }
+    SGCL_API optional<vector<byte>> b64url_bytes(std::string_view text) noexcept;
 
     // Secret text decoded into a secret_bytes; nullopt as above
-    inline optional<secret_bytes> b64url_secret(std::string_view text) noexcept {
-        const size_t n = b64url_decoded_size(text.size());
-        if (n == SIZE_MAX) {
-            return nullopt;
-        }
-        secret_bytes out(n);
-        if (!b64url_decode(reinterpret_cast<unsigned char*>(out.as_slice().data()), text.data(), text.size())) {
-            return nullopt;
-        }
-        return out;
-    }
+    SGCL_API optional<secret_bytes> b64url_secret(std::string_view text) noexcept;
 
     // --- a writer of text that holds a secret -----------------------------
 
@@ -164,14 +100,14 @@ namespace sgcl::crypto::detail {
     public:
         SGCL_INLINE_HOT void put(std::string_view s) noexcept {
             _room(s.size());
-            sgcl::detail::copy_bytes(_buf.as_slice().data() + _n, s.data(), s.size());
+            sgcl::detail::copy_bytes(_buf.as_span().data() + _n, s.data(), s.size());
             _n += s.size();
         }
 
-        SGCL_INLINE_HOT void put_b64(const slice<const byte>& data) noexcept {
+        SGCL_INLINE_HOT void put_b64(span<const byte> data) noexcept {
             const size_t k = b64url_size(data.size());
             _room(k);
-            b64url_encode(reinterpret_cast<char*>(_buf.as_slice().data()) + _n, reinterpret_cast<const unsigned char*>(data.data()), data.size());
+            b64url_encode(reinterpret_cast<char*>(_buf.as_span().data()) + _n, reinterpret_cast<const unsigned char*>(data.data()), data.size());
             _n += k;
         }
 
@@ -213,77 +149,17 @@ namespace sgcl::crypto::detail {
 
         // The members of the one object that is the whole text (white space
         // around it); false for anything else, a key given twice included
-        // (the private members of a key must have one meaning)
-        static bool read(std::string_view text, std::vector<JsonPlace>& out) noexcept {
-            JsonPlaces s(text);
-            s._ws();
-            if (!s._object_members(out)) {
-                return false;
-            }
-            s._ws();
-            if (s._p != s._end) {
-                return false;
-            }
-            for (size_t i = 0; i < out.size(); ++i) {
-                for (size_t j = i + 1; j < out.size(); ++j) {
-                    if (out[i].key == out[j].key) {
-                        return false;
-                    }
-                }
-            }
-            return true;
-        }
+        // (the private members of a key must have one meaning). The keys
+        // are checked through an index once all are read (their strings no
+        // longer move): linear in the members, however many the text has
+        SGCL_API static bool read(std::string_view text, std::vector<JsonPlace>& out) noexcept;
 
         // The values of an array's text, as written; false for anything else
-        static bool elements(std::string_view text, std::vector<std::string_view>& out) noexcept {
-            JsonPlaces s(text);
-            s._ws();
-            if (s._p == s._end || *s._p != '[') {
-                return false;
-            }
-            ++s._p;
-            s._ws();
-            if (s._p != s._end && *s._p == ']') {
-                ++s._p;
-                s._ws();
-                return s._p == s._end;
-            }
-            for (;;) {
-                s._ws();
-                const char* from = s._p;
-                if (!s._value(1)) {
-                    return false;
-                }
-                out.push_back(std::string_view(from, size_t(s._p - from)));
-                s._ws();
-                if (s._p == s._end) {
-                    return false;
-                }
-                if (*s._p == ',') {
-                    ++s._p;
-                    continue;
-                }
-                if (*s._p != ']') {
-                    return false;
-                }
-                ++s._p;
-                s._ws();
-                return s._p == s._end;
-            }
-        }
+        SGCL_API static bool elements(std::string_view text, std::vector<std::string_view>& out) noexcept;
 
         // The characters of a string value without its quotes, when it has
         // no escape (what every base64url member is); nullopt otherwise
-        static optional<std::string_view> plain_string(std::string_view value) noexcept {
-            if (value.size() < 2 || value.front() != '"' || value.back() != '"') {
-                return nullopt;
-            }
-            std::string_view inner = value.substr(1, value.size() - 2);
-            if (inner.find('\\') != std::string_view::npos) {
-                return nullopt;
-            }
-            return inner;
-        }
+        SGCL_API static optional<std::string_view> plain_string(std::string_view value) noexcept;
 
     private:
         const char* _p;
@@ -299,52 +175,7 @@ namespace sgcl::crypto::detail {
             }
         }
 
-        bool _object_members(std::vector<JsonPlace>& out) noexcept {
-            if (_p == _end || *_p != '{') {
-                return false;
-            }
-            ++_p;
-            _ws();
-            if (_p != _end && *_p == '}') {
-                ++_p;
-                return true;
-            }
-            for (;;) {
-                _ws();
-                JsonPlace m;
-                const char* kfrom = _p;
-                if (!_string(&m.key)) {
-                    return false;
-                }
-                m.key_text = std::string_view(kfrom, size_t(_p - kfrom));
-                _ws();
-                if (_p == _end || *_p != ':') {
-                    return false;
-                }
-                ++_p;
-                _ws();
-                const char* vfrom = _p;
-                if (!_value(1)) {
-                    return false;
-                }
-                m.value = std::string_view(vfrom, size_t(_p - vfrom));
-                m.kind = *vfrom;
-                out.push_back(std::move(m));
-                _ws();
-                if (_p == _end) {
-                    return false;
-                }
-                if (*_p == ',') {
-                    ++_p;
-                    continue;
-                }
-                if (*_p != '}') {
-                    return false;
-                }
-                ++_p;
-                return true;
-            }
-        }
+        SGCL_API bool _object_members(std::vector<JsonPlace>& out) noexcept;
 
         // A string; its characters decoded into key when one is asked (a
         // key: \uXXXX of the Basic Multilingual Plane and of a surrogate
@@ -352,173 +183,14 @@ namespace sgcl::crypto::detail {
         // reads the public ones, the private ones are base64url without
         // escapes. The comparisons are with '"', '\\' and the control
         // characters, the same verdict for every character of base64url
-        bool _string(std::string* key) noexcept {
-            if (_p == _end || *_p != '"') {
-                return false;
-            }
-            ++_p;
-            while (_p != _end) {
-                const unsigned char c = static_cast<unsigned char>(*_p);
-                if (c == '"') {
-                    ++_p;
-                    return true;
-                }
-                if (c < 0x20) {
-                    return false;
-                }
-                if (c != '\\') {
-                    if (key) {
-                        key->push_back(char(c));
-                    }
-                    ++_p;
-                    continue;
-                }
-                ++_p;
-                if (_p == _end) {
-                    return false;
-                }
-                const char e = *_p++;
-                char simple = 0;
-                switch (e) {
-                    case '"': simple = '"'; break;
-                    case '\\': simple = '\\'; break;
-                    case '/': simple = '/'; break;
-                    case 'b': simple = '\b'; break;
-                    case 'f': simple = '\f'; break;
-                    case 'n': simple = '\n'; break;
-                    case 'r': simple = '\r'; break;
-                    case 't': simple = '\t'; break;
-                    case 'u': break;
-                    default: return false;
-                }
-                if (e != 'u') {
-                    if (key) {
-                        key->push_back(simple);
-                    }
-                    continue;
-                }
-                uint32_t cp = 0;
-                if (!_hex4(cp)) {
-                    return false;
-                }
-                if (cp >= 0xD800 && cp < 0xDC00) {
-                    uint32_t lo = 0;
-                    if (_end - _p < 6 || _p[0] != '\\' || _p[1] != 'u') {
-                        return false;
-                    }
-                    _p += 2;
-                    if (!_hex4(lo) || lo < 0xDC00 || lo >= 0xE000) {
-                        return false;
-                    }
-                    cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
-                } else if (cp >= 0xDC00 && cp < 0xE000) {
-                    return false;
-                }
-                if (key) {
-                    _utf8(*key, cp);
-                }
-            }
-            return false;
-        }
+        SGCL_API bool _string(std::string* key) noexcept;
 
-        bool _hex4(uint32_t& v) noexcept {
-            if (_end - _p < 4) {
-                return false;
-            }
-            for (int i = 0; i < 4; ++i) {
-                const char h = *_p++;
-                uint32_t d;
-                if (h >= '0' && h <= '9') {
-                    d = uint32_t(h - '0');
-                } else if (h >= 'a' && h <= 'f') {
-                    d = uint32_t(h - 'a' + 10);
-                } else if (h >= 'A' && h <= 'F') {
-                    d = uint32_t(h - 'A' + 10);
-                } else {
-                    return false;
-                }
-                v = v << 4 | d;
-            }
-            return true;
-        }
+        SGCL_API bool _hex4(uint32_t& v) noexcept;
 
-        static void _utf8(std::string& s, uint32_t cp) noexcept {
-            if (cp < 0x80) {
-                s.push_back(char(cp));
-            } else if (cp < 0x800) {
-                s.push_back(char(0xC0 | cp >> 6));
-                s.push_back(char(0x80 | (cp & 0x3F)));
-            } else if (cp < 0x10000) {
-                s.push_back(char(0xE0 | cp >> 12));
-                s.push_back(char(0x80 | (cp >> 6 & 0x3F)));
-                s.push_back(char(0x80 | (cp & 0x3F)));
-            } else {
-                s.push_back(char(0xF0 | cp >> 18));
-                s.push_back(char(0x80 | (cp >> 12 & 0x3F)));
-                s.push_back(char(0x80 | (cp >> 6 & 0x3F)));
-                s.push_back(char(0x80 | (cp & 0x3F)));
-            }
-        }
+        SGCL_API static void _utf8(std::string& s, uint32_t cp) noexcept;
 
         // Any value, passed over; a literal or a number is the run of the
         // characters they are made of (encoding::json judges it later)
-        bool _value(int depth) noexcept {
-            if (_p == _end || depth > max_depth) {
-                return false;
-            }
-            const char c = *_p;
-            if (c == '"') {
-                return _string(nullptr);
-            }
-            if (c == '{' || c == '[') {
-                const char close = c == '{' ? '}' : ']';
-                ++_p;
-                _ws();
-                if (_p != _end && *_p == close) {
-                    ++_p;
-                    return true;
-                }
-                for (;;) {
-                    _ws();
-                    if (c == '{') {
-                        if (!_string(nullptr)) {
-                            return false;
-                        }
-                        _ws();
-                        if (_p == _end || *_p != ':') {
-                            return false;
-                        }
-                        ++_p;
-                        _ws();
-                    }
-                    if (!_value(depth + 1)) {
-                        return false;
-                    }
-                    _ws();
-                    if (_p == _end) {
-                        return false;
-                    }
-                    if (*_p == ',') {
-                        ++_p;
-                        continue;
-                    }
-                    if (*_p != close) {
-                        return false;
-                    }
-                    ++_p;
-                    return true;
-                }
-            }
-            const char* from = _p;
-            while (_p != _end) {
-                const char d = *_p;
-                const bool part = (d >= '0' && d <= '9') || (d >= 'a' && d <= 'z') || d == '-' || d == '+' || d == '.' || d == 'E';
-                if (!part) {
-                    break;
-                }
-                ++_p;
-            }
-            return _p != from;
-        }
+        SGCL_API bool _value(int depth) noexcept;
     };
 }

@@ -3,24 +3,34 @@
 # sgcl::concurrent::queue\<T\>::queue
 
 ```cpp
-queue() noexcept;                // (1)
-queue(const queue&) = delete;    // (2)
+queue() noexcept;                       // (1)
+queue(const queue&) = delete;           // (2)
+template<std::ranges::input_range R>
+explicit queue(R&& r);                  // (3)
 ```
 
 1. An empty queue: one node on the managed heap whose element is taken, addressed by the head and the tail.
 2. The queue is not copyable, and not movable: a structure shared by threads has one place.
+3. The elements of the range `r` enqueued in its order, on the thread that makes the queue, before anyone shares it;
+   the end of `r` may be a sentinel of another type than its iterator. Takes part when a `T` is made of the
+   elements of `r`.
 
 ## Parameters
 
-None.
+| Parameter | Description |
+|---|---|
+| `r` | the range the elements are made from |
 
 ## Complexity
 
-Constant: one allocation.
+- (1) Constant: one allocation.
+- (3) Linear in the size of `r`: a node each.
 
 ## Exceptions
 
-None.
+- (1) None.
+- (3) What the construction of `T` from an element of `r` throws, and the iteration of `r`; the elements
+  pushed before it are destroyed with the container.
 
 ## Notes
 
@@ -31,9 +41,9 @@ collector's.
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <type_traits>
 
 using namespace sgcl;

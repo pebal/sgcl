@@ -3,7 +3,7 @@
 # sgcl::crypto::x509::key_usage
 
 ```cpp
-#include "sgcl/crypto/x509.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/x509.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::x509 {
     enum class key_usage : uint16_t {
@@ -42,8 +42,8 @@ for with [allows](x509-certificate/allows.md).
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

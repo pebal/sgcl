@@ -3,7 +3,7 @@
 # sgcl::net::acme::renewal_info
 
 ```cpp
-#include "sgcl/net/acme/types.h"   // or "sgcl/net/acme.h"
+#include <sgcl/net/acme/types.h>   // or <sgcl/net/acme.h>
 
 namespace sgcl::net::acme {
     struct renewal_info {
@@ -15,7 +15,7 @@ namespace sgcl::net::acme {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 When the CA suggests a certificate be renewed (RFC 9773 §4.2): a window, a point in which, chosen at random, spreads
 the CA's load, and which a CA moves into the past to have a certificate replaced at once (a revocation coming, a key
@@ -32,8 +32,8 @@ compromised). What [renewal_info](client/renewal_info.md) gives; the [manager](m
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/acme.h"
+#include <sgcl/io.h>
+#include <sgcl/net/acme.h>
 
 using namespace sgcl;
 
@@ -46,14 +46,15 @@ int main() {
     auto key = crypto::p256::private_key::generate();
     crypto::x509::certificate_request_template t;
     t.dns_names = {"example.com"};
-    auto csr = crypto::x509::create_certificate_request(t, key);
+    auto csr = crypto::x509::create_certificate_request(t, key).value();
     net::acme::order done = acme.finalize(acme.wait_order(o.url), csr);
     auto leaf = acme.certificate(done.certificate)->certificates[0];
     net::acme::renewal_info info = acme.renewal_info(leaf);
-    auto life = leaf.not_after().unix() - leaf.not_before().unix();
+    auto life = leaf.not_after().unix_seconds() - leaf.not_before().unix_seconds();
     println("from {:.2f} to {:.2f} of the lifetime, ask again in {}",
-            double(info.start.unix() - leaf.not_before().unix()) / double(life),
-            double(info.end.unix() - leaf.not_before().unix()) / double(life), info.retry_after);
+            double(info.start.unix_seconds() - leaf.not_before().unix_seconds()) / double(life),
+            double(info.end.unix_seconds() - leaf.not_before().unix_seconds()) / double(life),
+            info.retry_after);
 }
 ```
 

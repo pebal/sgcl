@@ -3,7 +3,7 @@
 # sgcl::txt::collated_matches::iterator
 
 ```cpp
-#include "sgcl/txt/collate.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/collate.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     class collated_matches {
@@ -13,7 +13,7 @@ namespace sgcl::txt {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::txt::collated_matches::iterator` is the forward iterator of [collated_matches](../collated_matches/README.md): its `*`
 is the slice of the original text an occurrence covers, made when it is asked for, and it knows the byte position
@@ -31,9 +31,9 @@ of that occurrence and its size — the text's own, which need not be the patter
 | Type | Definition |
 |---|---|
 | `iterator_category` | `std::forward_iterator_tag` |
-| `value_type` | `slice<const char>` |
+| `value_type` | `string_slice` |
 | `difference_type` | `ptrdiff_t` |
-| `reference` | `slice<const char>` |
+| `reference` | `string_slice` |
 | `pointer` | `void` |
 
 ## Member functions
@@ -55,8 +55,8 @@ of that occurrence and its size — the text's own, which need not be the patter
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

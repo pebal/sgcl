@@ -5,14 +5,14 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "bytes.h"
-#include "paths.h"
-#include "md.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
 
-#include <bit>
+#include <sgcl/core/detail/cpu.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/crypto/detail/paths.h>
+
 #include <cstddef>
 #include <cstdint>
-#include <utility>
 
 // The compression function of SHA-224 and SHA-256 (FIPS 180-4 §6.2.2): 64
 // steps over eight words. Two paths: plain C++, and on arm64 the SHA-256
@@ -22,7 +22,7 @@
 // parts of the cube roots of the first 64 primes (§4.2.2), the initial
 // values those of the square roots of the first 8 primes (§5.3.3) and, for
 // SHA-224, the second 32 bits of those of the 9th to 16th (§5.3.2).
-namespace sgcl::crypto::detail {
+namespace sgcl::inline v1::crypto::detail {
     alignas(16) inline constexpr uint32_t sha256_k[64] = {
         0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u, 0x3956c25bu, 0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u,
         0xd807aa98u, 0x12835b01u, 0x243185beu, 0x550c7dc3u, 0x72be5d74u, 0x80deb1feu, 0x9bdc06a7u, 0xc19bf174u,
@@ -42,42 +42,7 @@ namespace sgcl::crypto::detail {
         0xc1059ed8u, 0x367cd507u, 0x3070dd17u, 0xf70e5939u, 0xffc00b31u, 0x68581511u, 0x64f98fa7u, 0xbefa4fa4u,
     };
 
-    inline void sha256_compress_portable(uint32_t* h, const unsigned char* p, size_t blocks) noexcept {
-        for (; blocks != 0; --blocks, p += 64) {
-            uint32_t w[16];
-            for (int i = 0; i < 16; ++i) {
-                w[i] = load_be32(p + 4 * i);
-            }
-            uint32_t a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], hh = h[7];
-            for (int t = 0; t < 64; ++t) {
-                if (t >= 16) {
-                    uint32_t w15 = w[(t - 15) & 15], w2 = w[(t - 2) & 15];
-                    uint32_t s0 = std::rotr(w15, 7) ^ std::rotr(w15, 18) ^ (w15 >> 3);
-                    uint32_t s1 = std::rotr(w2, 17) ^ std::rotr(w2, 19) ^ (w2 >> 10);
-                    w[t & 15] += s0 + w[(t - 7) & 15] + s1;
-                }
-                uint32_t t1 = hh + (std::rotr(e, 6) ^ std::rotr(e, 11) ^ std::rotr(e, 25)) + ((e & f) ^ (~e & g))
-                            + sha256_k[t] + w[t & 15];
-                uint32_t t2 = (std::rotr(a, 2) ^ std::rotr(a, 13) ^ std::rotr(a, 22)) + ((a & b) ^ (a & c) ^ (b & c));
-                hh = g;
-                g = f;
-                f = e;
-                e = d + t1;
-                d = c;
-                c = b;
-                b = a;
-                a = t1 + t2;
-            }
-            h[0] += a;
-            h[1] += b;
-            h[2] += c;
-            h[3] += d;
-            h[4] += e;
-            h[5] += f;
-            h[6] += g;
-            h[7] += hh;
-        }
-    }
+    SGCL_API void sha256_compress_portable(uint32_t* h, const unsigned char* p, size_t blocks) noexcept;
 
 #if defined(SGCL_CRYPTO_ARM64)
     // Sixteen rounds of four steps, the state in two registers, abcd and
@@ -86,35 +51,8 @@ namespace sgcl::crypto::detail {
     // new efgh from the old abcd. The first twelve rounds make the words of
     // round q + 4 in the register they used: SHA256SU0 with the next
     // register, SHA256SU1 with the two after it.
-    SGCL_TARGET_ARM64_CRYPTO
-    inline void sha256_compress_arm64(uint32_t* h, const unsigned char* p, size_t blocks) noexcept {
-        uint32x4_t abcd = vld1q_u32(h);
-        uint32x4_t efgh = vld1q_u32(h + 4);
-        for (; blocks != 0; --blocks, p += 64) {
-            const uint32x4_t abcd0 = abcd;
-            const uint32x4_t efgh0 = efgh;
-            uint32x4_t m[4];
-            for (int i = 0; i < 4; ++i) {
-                m[i] = vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(p + 16 * i)));
-            }
-            [&]<size_t... Q>(std::index_sequence<Q...>) SGCL_INLINE_ARM64_CRYPTO {
-                auto round = [&]<size_t R>(std::integral_constant<size_t, R>) SGCL_INLINE_ARM64_CRYPTO {
-                    uint32x4_t t = vaddq_u32(m[R % 4], vld1q_u32(sha256_k + 4 * R));
-                    uint32x4_t old = abcd;
-                    abcd = vsha256hq_u32(abcd, efgh, t);
-                    efgh = vsha256h2q_u32(efgh, old, t);
-                    if constexpr (R < 12) {
-                        m[R % 4] = vsha256su1q_u32(vsha256su0q_u32(m[R % 4], m[(R + 1) % 4]), m[(R + 2) % 4], m[(R + 3) % 4]);
-                    }
-                };
-                (round(std::integral_constant<size_t, Q>()), ...);
-            }(std::make_index_sequence<16>());
-            abcd = vaddq_u32(abcd, abcd0);
-            efgh = vaddq_u32(efgh, efgh0);
-        }
-        vst1q_u32(h, abcd);
-        vst1q_u32(h + 4, efgh);
-    }
+    SGCL_API SGCL_TARGET_ARM64_CRYPTO
+    void sha256_compress_arm64(uint32_t* h, const unsigned char* p, size_t blocks) noexcept;
 #endif
 
 #if defined(SGCL_CRYPTO_X86)
@@ -124,42 +62,15 @@ namespace sgcl::crypto::detail {
     // W[t-16] + σ0(W[t-15]) by MSG1, W[t-7] by an ALIGNR of the two groups
     // before, σ1(W[t-2]) by MSG2. Compiled, and unverified until the x86
     // machine: the processors Rosetta emulates have no SHA-NI.
-    SGCL_TARGET_X86_SHA
-    inline void sha256_compress_x86(uint32_t* h, const unsigned char* p, size_t blocks) noexcept {
-        const __m128i swap = _mm_set_epi64x(0x0c0d0e0f08090a0bll, 0x0405060700010203ll);   // each word's bytes reversed
-        __m128i t = _mm_loadu_si128(reinterpret_cast<const __m128i*>(h));                   // DCBA
-        __m128i state1 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(h + 4));          // HGFE
-        t = _mm_shuffle_epi32(t, 0xB1);                                                     // CDAB
-        state1 = _mm_shuffle_epi32(state1, 0x1B);                                           // EFGH
-        __m128i state0 = _mm_alignr_epi8(t, state1, 8);                                     // ABEF
-        state1 = _mm_blend_epi16(state1, t, 0xF0);                                          // CDGH
-        for (; blocks > 0; --blocks, p += 64) {
-            const __m128i save0 = state0, save1 = state1;
-            __m128i m[4];
-            for (int g = 0; g < 16; ++g) {
-                __m128i& x = m[g % 4];
-                if (g < 4) {
-                    x = _mm_shuffle_epi8(_mm_loadu_si128(reinterpret_cast<const __m128i*>(p + 16 * g)), swap);
-                } else {
-                    x = _mm_sha256msg1_epu32(x, m[(g + 1) % 4]);
-                    x = _mm_add_epi32(x, _mm_alignr_epi8(m[(g + 3) % 4], m[(g + 2) % 4], 4));
-                    x = _mm_sha256msg2_epu32(x, m[(g + 3) % 4]);
-                }
-                __m128i wk = _mm_add_epi32(x, _mm_load_si128(reinterpret_cast<const __m128i*>(sha256_k + 4 * g)));
-                state1 = _mm_sha256rnds2_epu32(state1, state0, wk);
-                wk = _mm_shuffle_epi32(wk, 0x0E);
-                state0 = _mm_sha256rnds2_epu32(state0, state1, wk);
-            }
-            state0 = _mm_add_epi32(state0, save0);
-            state1 = _mm_add_epi32(state1, save1);
-        }
-        t = _mm_shuffle_epi32(state0, 0x1B);                                                // FEBA
-        state1 = _mm_shuffle_epi32(state1, 0xB1);                                           // DCHG
-        state0 = _mm_blend_epi16(t, state1, 0xF0);                                          // DCBA
-        state1 = _mm_alignr_epi8(state1, t, 8);                                             // HGFE
-        _mm_storeu_si128(reinterpret_cast<__m128i*>(h), state0);
-        _mm_storeu_si128(reinterpret_cast<__m128i*>(h + 4), state1);
-    }
+    SGCL_API SGCL_TARGET_X86_SHA
+    void sha256_compress_x86(uint32_t* h, const unsigned char* p, size_t blocks) noexcept;
+
+    // Without SHA-NI, behind cpu::wide(): the schedule four words a vector
+    // (σ0 of four words at once, σ1 of two and then of the two just made),
+    // its words plus the constants stored for the block; the 64 steps in
+    // scalar code, the rotations RORX (BMI2) and ~e & g ANDN
+    SGCL_API SGCL_TARGET_X86_WIDE
+    void sha256_compress_wide(uint32_t* h, const unsigned char* p, size_t blocks) noexcept;
 #endif
 
     struct Sha256Traits {
@@ -167,6 +78,41 @@ namespace sgcl::crypto::detail {
         static constexpr size_t words = 8;
         static constexpr size_t block = 64;
         static constexpr size_t length_bytes = 8;
+
+        // Whether hmac.h clears the stack under this digest's compressions
+        // (DESIGN 588): only on a fallback road, whose message schedule is
+        // memory (the portable w[16], the wide road's wk[64]); the main
+        // roads, ARMv8's instructions and SHA-NI, keep it in registers
+        // (Crypto_HmacKeyBlocks searches the stack on each road). Known
+        // when compiled where the target fixes the road (0 never, 1
+        // always), else -1 and asked of the processor (stack_cleared)
+        static constexpr int stack_cleared_fixed() noexcept {
+#if defined(SGCL_CRYPTO_ARM64)
+#if defined(__ARM_FEATURE_AES) && defined(__ARM_FEATURE_SHA2) && defined(__ARM_FEATURE_CRC32)
+            return 0;
+#else
+            return -1;
+#endif
+#elif defined(SGCL_CRYPTO_X86)
+#if defined(__SHA__) && defined(__SSE4_1__)
+            return 0;
+#else
+            return -1;
+#endif
+#else
+            return 1;
+#endif
+        }
+
+        SGCL_INLINE_HOT static bool stack_cleared() noexcept {
+#if defined(SGCL_CRYPTO_ARM64)
+            return !sgcl::detail::cpu::crypto();
+#elif defined(SGCL_CRYPTO_X86)
+            return !sgcl::detail::cpu::sha();
+#else
+            return true;
+#endif
+        }
 
         SGCL_INLINE_HOT static void compress(uint32_t* h, const unsigned char* p, size_t blocks) noexcept {
 #if defined(SGCL_CRYPTO_ARM64)
@@ -178,6 +124,10 @@ namespace sgcl::crypto::detail {
 #if defined(SGCL_CRYPTO_X86)
             if (sgcl::detail::cpu::sha()) {
                 sha256_compress_x86(h, p, blocks);
+                return;
+            }
+            if (sgcl::detail::cpu::wide()) {
+                sha256_compress_wide(h, p, blocks);
                 return;
             }
 #endif

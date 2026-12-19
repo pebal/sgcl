@@ -3,7 +3,7 @@
 # sgcl::crypto::x509::verify_options
 
 ```cpp
-#include "sgcl/crypto/x509.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/x509.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::x509 {
     struct verify_options {
@@ -17,7 +17,7 @@ namespace sgcl::crypto::x509 {
 }
 ```
 
-**Requires [rooted](../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::crypto::x509::verify_options` is what [certificate::verify](x509-certificate/verify.md) checks against, Go's
 `x509.VerifyOptions`: the roots and the intermediates of the chain, the name or the address the certificate must be
@@ -26,7 +26,8 @@ order: `cert.verify({.roots = pool, .dns_name = "example.com"})`.
 
 ## Rules
 
-- `ip` is a view of the program's bytes, read during the call.
+- `ip` is a slice: it holds the bytes of the address with their owner (a `vector<byte>`, a slice of one); a C array
+  or a `std::array` makes none.
 
 ## Member objects
 
@@ -42,9 +43,9 @@ order: `cert.verify({.roots = pool, .dns_name = "example.com"})`.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
-#include "sgcl/time.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 
@@ -106,7 +107,7 @@ int main() {
     options.key_usages = {crypto::x509::ext_key_usage::code_signing};
     auto refused = leaf.verify(options);
     println("{}", refused.error().reason() == crypto::x509::reason::incompatible_usage);
-    const unsigned char ip[] = {10, 0, 0, 7};
+    vector<byte> ip = {byte(10), byte(0), byte(0), byte(7)};
     options.key_usages = {crypto::x509::ext_key_usage::client_auth};
     options.ip = ip;
     println("{}", leaf.verify(options).has_value());

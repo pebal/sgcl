@@ -5,9 +5,8 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/aliases.h"
-#include "../core/slice.h"
-#include "secure_zero.h"
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/os.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -17,7 +16,7 @@
 // crypto/subtle: what a tag, a MAC or a password hash is checked with, so
 // that an attacker who measures how long a check takes does not learn how
 // many leading bytes of a forgery were right.
-namespace sgcl::crypto {
+namespace sgcl::inline v1::crypto {
     namespace detail {
         // A value the optimizer may not reason about: an empty asm that
         // says it may have changed the register. It keeps the compiler
@@ -62,7 +61,7 @@ namespace sgcl::crypto {
         // has it (a tag is compared with one of its own length, which the
         // protocol fixes). [[nodiscard]]: a comparison whose result is
         // dropped is a check that was never made.
-        [[nodiscard]] SGCL_INLINE_HOT bool equal(const slice<const byte>& a, const slice<const byte>& b) noexcept {
+        [[nodiscard]] SGCL_INLINE_HOT bool equal(span<const byte> a, span<const byte> b) noexcept {
             if (a.size() != b.size()) {
                 return false;
             }

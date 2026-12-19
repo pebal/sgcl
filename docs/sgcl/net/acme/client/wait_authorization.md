@@ -3,9 +3,8 @@
 # sgcl::net::acme::client::wait_authorization, async_wait_authorization
 
 ```cpp
-expected<acme::authorization, io::error> wait_authorization(const string& url) const;    // (1)
-async::task<expected<acme::authorization, io::error>>                                    // (2)
-    async_wait_authorization(string url) const noexcept;
+expected<acme::authorization, io::error> wait_authorization(const string& url) const;                         // (1)
+async::task<expected<acme::authorization, io::error>> async_wait_authorization(string url) const noexcept;    // (2)
 ```
 
 The authorization polled until it is no longer `pending` (RFC 8555 §7.5.1), after its challenge was
@@ -38,8 +37,8 @@ A request per poll, and the pauses between.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/acme.h"
+#include <sgcl/io.h>
+#include <sgcl/net/acme.h>
 
 using namespace sgcl;
 

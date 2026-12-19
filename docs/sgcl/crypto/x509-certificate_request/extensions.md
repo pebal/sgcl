@@ -28,8 +28,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -42,7 +42,7 @@ crypto::x509::certificate_request request() {
     t.ip_addresses = {{.bytes = {byte(192), byte(0), byte(2), byte(1)}, .size = 4}};
     t.email_addresses = {"admin@example.com"};
     t.uris = {"https://example.com/"};
-    return crypto::x509::create_certificate_request(t, key);
+    return crypto::x509::create_certificate_request(t, key).value();
 }
 
 int main() {

@@ -5,18 +5,27 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/root_ptr.h"
-#include "../core/detail/backoff.h"
-#include "channel.h"
-#include "event.h"
-#include "scheduler.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+#include <sgcl/core/detail/settings.h>   // SGCL_REACTOR_IN_WORKERS
+
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/frame_word.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/park_lock.h>
+#include <sgcl/core/root_ptr.h>
+#include <sgcl/async/channel.h>
+#include <sgcl/async/event.h>
+#include <sgcl/async/scheduler.h>
+#include <sgcl/core/tracked_ptr.h>
 
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <condition_variable>
+#include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <mutex>
 #include <thread>
 #include <unordered_map>
@@ -53,7 +62,7 @@
 #define SGCL_REACTOR_WORKERS_POLL 0
 #endif
 
-namespace sgcl::async {
+namespace sgcl::inline v1::async {
     namespace detail { using namespace sgcl::detail; }
     // The reactor: the readiness of file descriptors. Two ways in.
     //
@@ -67,7 +76,10 @@ namespace sgcl::async {
     // with its rg and wg, in this library's terms. A read that would block
     // tries the call, then parks on the word; an edge that comes between
     // the try and the park is kept on the word (Ready) and the park takes
-    // it instead of sleeping, and the call is tried again.
+    // it instead of sleeping, and the call is tried again. A plain thread
+    // (not a task) waiting for a descriptor the library owns blocks instead
+    // in a kernel queue of its own, on kqueue: the kernel wakes it for the
+    // readiness, not the reactor's thread (PollSlot, its thread lists).
     //
     // `readable(fd)` and `writable(fd)`, for any other descriptor: an
     // event set when fd can be read (or written) without blocking, or
@@ -93,13 +105,23 @@ namespace sgcl::async {
     // sleeps otherwise.
     namespace detail {
         class Reactor;
-        inline Reactor& reactor_instance();
+        SGCL_API Reactor& reactor_instance();
 
         // One wait of the one-shot way: the channel to signal, held through
-        // the object that holds it
+        // the object that holds it. The wait keeps itself (RULES 3.4, the
+        // shared form): `self` is set to it before it enters the reactor's
+        // table, which names it by its address, and cleared by whoever takes
+        // it out of the table, once its channel is closed (Reactor::_end, a
+        // wait given up dropped by _join), after which the collector takes
+        // it. The table's lock is one a destructor of the sweep takes
+        // (~WatchSource through cancel_waits), so nothing under it may take
+        // a root's cell (a block of cells is a managed allocation): the cell
+        // is taken when the wait is made, before the lock, and the table
+        // moves addresses alone (DESIGN 1233)
         struct IoWait {
             tracked_ptr<void> keep;
-            ChannelState<void>* ch = nullptr;
+            ChannelState<void>* ch = nullptr;   // a raw word read by the reactor's thread, its object kept by `keep` in this IoWait for as long as the wait is (RULES 3.5)
+            root_ptr<IoWait> self;              // this wait, from its registration to its end
         };
 
         // One registration with the kernel of the one-shot way: the waits on
@@ -116,12 +138,14 @@ namespace sgcl::async {
         // it.
         struct IoNode {
             uint64_t number = 0;
-            std::vector<root_ptr<IoWait>> waits;
+            std::vector<IoWait*> waits;   // each kept by its own root (IoWait::self) while it is here (RULES 3.5)
             size_t sweep_at = 8;   // the count of waits at which the given-up ones are dropped
         };
 
         // A wait on a registered descriptor that is not a coroutine in its
-        // slot's own record: a thread (woken through its word), a channel
+        // slot's own record: a thread that has no kernel queue of its own,
+        // or waits for a number the library does not own (woken through
+        // its word; ThreadWait for the others), a channel
         // (closed at the wake, with a signal before it for readiness: a case
         // of a select), or a coroutine behind another waiter in the same
         // direction (on the overflow list). A managed object: a thread holds
@@ -130,7 +154,7 @@ namespace sgcl::async {
         struct PollWaiter {
             tracked_ptr<FrameWord> frame;          // a coroutine's frame, else null
             tracked_ptr<void> keep;                // what holds the channel
-            ChannelState<void>* ch = nullptr;           // a channel's, else null
+            ChannelState<void>* ch = nullptr;           // a channel's, else null: a raw word read by the reactor's thread, its object kept by `keep` in this PollWaiter (RULES 3.5)
             tracked_ptr<PollWaiter> next;          // the overflow list's link
             std::atomic<uint32_t> signal = {0};    // a thread's: 1 once woken
         };
@@ -140,9 +164,12 @@ namespace sgcl::async {
         // kernel's udata names a slot by its number and generation, and an
         // event taken from the kernel just before a close may be handled
         // after it, so a slot's memory is never given back; a stale event
-        // finds another generation there and is dropped (or, in the window
-        // between its look and its step, makes a wait on the new descriptor
-        // try its call once more, which an edge-triggered wait allows).
+        // finds another generation there and is dropped. The generation is
+        // in the direction's word itself (PollSlot::state), so the event's
+        // look at it and its step are one compare-exchange: a close that
+        // lands between the event's take from the queue and its step moves
+        // the word, and the step fails, never landing on the next
+        // descriptor with the number.
         inline constexpr unsigned PollChunkBits = 10;
         inline constexpr unsigned PollChunkSize = 1u << PollChunkBits;
         inline constexpr unsigned PollChunkCount = 4096;   // descriptor numbers below 4M
@@ -150,7 +177,78 @@ namespace sgcl::async {
         // The first number past the table: PollChunkSize * PollChunkCount,
         // lowered only by a test, which has no way to open a descriptor
         // with a number that high (tests/net/poll.cpp)
-        inline std::atomic<unsigned> poll_number_limit = {PollChunkSize * PollChunkCount};
+        SGCL_API extern constinit std::atomic<unsigned> poll_number_limit;
+
+        // Called by PollSlot::push before it links the waiter, when set: a
+        // test's way to put a close between a waiter's claim, which found
+        // the direction held, and its push (tests/net/poll.cpp)
+        SGCL_API extern constinit std::atomic<void (*)(int)> poll_push_test_hook;
+
+        // Called by PollSlot::fire (an event's step) before it looks at the
+        // word, when set: a test's way to put a close between an event's
+        // take from the queue and its step (tests/net/poll.cpp)
+        struct PollSlot;
+        SGCL_API extern constinit std::atomic<void (*)(PollSlot&, int)> poll_fire_test_hook;
+
+        // Called by a waiter right after its publication, before its look
+        // at the causes (`after` false), and once more after the look
+        // (`after` true, `taken` whether it took a park back), when set: a
+        // test's way to put a wake and another park between a waiter's
+        // publication and its look (tests/net/poll.cpp)
+        SGCL_API extern constinit std::atomic<void (*)(PollSlot&, int, bool, bool)> poll_look_test_hook;
+
+        // Called by Reactor::arm right before the kernel's registration of
+        // a number, with the number, when set: a test's way to put a close
+        // between a wait's look at its descriptor and the registration
+        // (tests/net/poll.cpp)
+        SGCL_API extern constinit std::atomic<void (*)(int)> poll_arm_test_hook;
+
+        // One wait of a plain thread blocked in a kernel queue of its own
+        // (src/async/thread_wait.h): a record on the waiter's stack, plain
+        // memory, on its slot's list of the direction while it waits
+        struct ThreadWait;
+
+        // The steps of a plain thread's wait in its own kernel queue at
+        // which a test's hook is called (poll_thread_test_hook); the ones
+        // marked so are called under the slot's lock, where the hook takes
+        // no lock and allocates nothing managed
+        enum class ThreadWaitStep {
+            queue,       // before the thread's queue is made, at its first wait: true refuses it (the wait goes the slot's way, as when kqueue() fails)
+            joined,      // the record on the list, before the look at the causes
+            blocking,    // right before the call that blocks (and registers the number in the thread's queue, when it does)
+            fired,       // the call returned the descriptor's event (or a refused registration): before the leave
+            taken,       // the user event: the record taken off the list by an interrupt; before the leave
+            made_head,   // the user event: the record made registered by a nudge, its wait made again with the number
+            stray,       // a user event naming nothing of the wait, or an event of another number or direction (never: the wait goes on)
+            handing,     // under the lock: the last registered record left, the list's first about to be made registered by a registration in its queue; true refuses it, as the kernel may (it is nudged)
+            triggered,   // under the lock: a listed thread's user event triggered by an interrupt
+            settled      // after the leave: a trigger of the wait read from the queue
+        };
+
+        // Called at the steps above, when set: a test's way to count a
+        // thread's wakes and to put a close, a deadline or a stop between its
+        // steps (tests/net/poll_thread.cpp). Its answer is read at `queue` and
+        // `handing` alone
+        SGCL_API extern constinit std::atomic<bool (*)(PollSlot&, int, ThreadWaitStep)> poll_thread_test_hook;
+
+        // The edges' count a thread read before its last try, with the
+        // number's generation (PollSlot::reset, by the descriptor's
+        // prepare), for the wait that follows the try on the same thread
+        // with no suspension between: the wait takes it (and clears it)
+        // when it names its slot and direction. A try that read or wrote
+        // what it asked for is followed by no wait, and its mark stays on
+        // the thread: a later wait there that made no prepare of its own
+        // takes it, and counts it only under the generation it was read in
+        // (PollSlot::counted_since), never for another descriptor's life
+        // on the number short of 2^31 closes of it (the generation's
+        // width; past them at most one ready for nothing, a try of the
+        // call more)
+        struct PollEdgeMark {
+            PollSlot* slot = nullptr;
+            int dir = 0;
+            uint64_t edge = 0;
+        };
+        SGCL_API extern constinit thread_local PollEdgeMark poll_edge_mark;
 
         // The tracked words of a chunk's slots, in one managed object that
         // the chunk roots (the slots themselves are plain memory, which
@@ -181,22 +279,7 @@ namespace sgcl::async {
         // apart from a wait ended with nothing, and the event is set by the
         // close alone, so that a wait woken by it finds it set), a
         // thread's word set
-        inline void poll_wake(PollWaiter& w, bool ready, WakeBatch* batch) {
-            if (w.frame) {
-                tracked_ptr<FrameWord> f = w.frame;
-                w.frame = nullptr;
-                poll_wake(std::move(f), batch);
-            } else if (w.ch) {
-                if (ready) {
-                    w.ch->close_ready();
-                } else {
-                    w.ch->close();
-                }
-            } else {
-                w.signal.store(1, std::memory_order_release);   // the thread's wait reads it with acquire
-                w.signal.notify_one();                          // the record is held by the waker's pointer, alive under the call
-            }
-        }
+        SGCL_API void poll_wake(PollWaiter& w, bool ready, WakeBatch* batch);
 
         // The waits on one descriptor number, a word per direction (Read 0,
         // Write 1), the bits of which say:
@@ -216,8 +299,19 @@ namespace sgcl::async {
         // tried again). The reactor's event (fire) takes Parked and wakes
         // the record; with a claim not yet parked it sets Ready, which the
         // publish then sees; with nobody there it sets Ready for the next
-        // wait. So an edge is never lost between a waiter's try and its
-        // park, and no lock is taken by either side.
+        // wait; with waiters behind and nobody ahead (Overflow alone, which
+        // a push that found the direction free also leaves) it wakes them
+        // and sets Ready as well, for a waiter between its try and its
+        // claim, whose try came before the edge. So an edge is never lost
+        // between the try and the park of the waiter that holds the
+        // direction, and no lock is taken by either side. With several
+        // waiters in a direction, another may take the edge (its wake, or
+        // the Ready) while one is between its try and its claim: each event
+        // is counted in the word, the waiter read the count before its try
+        // (prepare), and its claim or push finds it moved and answers
+        // ready, so it tries its call again rather than sleep on what the
+        // edge brought (a waiter whose caller did not prepare has no count
+        // and is not told).
         //
         // The one that takes Parked reads the record and clears it while
         // Claim still holds the direction, then gives up Claim (and takes
@@ -241,11 +335,47 @@ namespace sgcl::async {
         // sequentially consistent, so either the interrupter sees the
         // waiter parked, or the waiter sees the cause and takes itself back
         // (take_back, remove).
-        struct alignas(64) PollSlot {
-            static constexpr uint32_t Ready = 1;
-            static constexpr uint32_t Claim = 2;
-            static constexpr uint32_t Parked = 4;
-            static constexpr uint32_t Overflow = 8;
+        //
+        // A plain thread waiting for a descriptor the library owns takes
+        // nothing of the word, and its number is not registered with the
+        // reactor's queue for it: the thread joins a list of the direction's
+        // threads (thread_first, thread_last, under the lock) and blocks in
+        // a kernel queue of its own (src/async/thread_wait.h), where the
+        // kernel wakes it for the readiness. The list's first two at most
+        // have the number registered in their queues; the others sleep on
+        // their queues' user events until the last registered one leaves and
+        // hands the registration to the first of them. `threads`, the list's
+        // length, is the publication: stored under the lock, read without it
+        // by an interrupt's first look, sequentially consistent on both
+        // sides, against the waiter's look at the causes after its join. An
+        // interrupt takes the whole list and triggers each thread's user
+        // event under the lock.
+        //
+        // The look takes back the waiter's own park and no other. A waiter
+        // delayed between its publication and its look (a worker preempted
+        // under load) may find its park gone, taken by a wake, and the
+        // direction parked again, by another waiter or by its own coroutine
+        // resumed on another worker and come round to its next wait: that
+        // park is not its to take. So a publication gives the waiter a
+        // token, the word's count and generation as the publication left
+        // them, and take_back takes Parked only while the word still
+        // carries the token; every wake of a parked record (fire, interrupt)
+        // steps the count, so a park consumed and made again never matches.
+        // Without it a waiter took back the later park (its waiter lost its
+        // wake) and went on as if its own wait had ended, while its
+        // coroutine had run on, or to its end and been destroyed, on
+        // another worker: a destroyed frame resumed (DESIGN 776).
+        struct alignas(config::cache_line_size) PollSlot {
+            static constexpr uint64_t Ready = 1;
+            static constexpr uint64_t Claim = 2;
+            static constexpr uint64_t Parked = 4;
+            static constexpr uint64_t Overflow = 8;
+            static constexpr uint64_t Flags = 15;                 // the bits above
+            static constexpr uint64_t EdgeOne = 16;               // the wakes' count, bits 4..31: one more per event (fire) and per parked record woken without one (interrupt)
+            static constexpr uint64_t EdgeMask = 0xfffffff0;
+            static constexpr unsigned GenShift = 32;              // the generation, bits 32..62 (the udata's 31)
+            static constexpr uint32_t GenMask = 0x7fffffff;
+            static constexpr uint64_t NoEdge = ~uint64_t(0);      // a waiter with no count from before its try (no prepare)
 
             enum class Claimed {
                 ready,   // Ready taken: the call is tried again
@@ -253,12 +383,28 @@ namespace sgcl::async {
                 busy     // another waiter holds the direction: the overflow list
             };
 
-            std::atomic<uint32_t> state[2] = {{0}, {0}};
-            std::atomic<uint32_t> lock = {0};      // the overflow lists'
-            std::atomic<uint32_t> gen = {0};       // moved by every close of an owned descriptor with this number
+            // Per direction: the bits above; the count of the kernel's
+            // events (fire), which a waiter read before its try (prepare:
+            // reset) compares at its claim and push, so that an edge that
+            // came after its try is never lost to it when another waiter
+            // took it (the wake, the Ready); and the number's generation,
+            // moved by every close of an owned descriptor with this number
+            // (clear), the same in both words: an event would have to wait
+            // out 2^31 closes of its number to be taken for a later
+            // descriptor's.
+            std::atomic<uint64_t> state[2] = {{0}, {0}};
+            sgcl::detail::ParkLock lock;           // the overflow lists' and the thread lists' (_lock), and the generation's move (clear)
             std::atomic<uint64_t> armed = {0};     // the reactor's incarnation << 2, and a bit per direction registered in it
             PollRoots* roots = nullptr;            // rooted by the chunk
             unsigned index = 0;
+            std::atomic<uint32_t> threads[2] = {{0}, {0}};       // the thread lists' lengths: stored under the lock, read without it by an interrupt (seq_cst)
+            ThreadWait* thread_first[2] = {nullptr, nullptr};    // the thread lists, first to last, under the lock: records on the waiting threads' stacks, each listed only inside its thread's wait (plain memory, no tracked word)
+            ThreadWait* thread_last[2] = {nullptr, nullptr};
+
+            // The generation now (registrations carry it in their udata)
+            SGCL_INLINE_HOT uint32_t generation() const noexcept {
+                return uint32_t(state[0].load(std::memory_order_acquire) >> GenShift) & GenMask;
+            }
 
             SGCL_INLINE_HOT tracked_ptr<FrameWord>& frame(int dir) noexcept {
                 return roots->frame[index][dir];
@@ -278,181 +424,131 @@ namespace sgcl::async {
             // try sets it again. Without it a wait after the try's EAGAIN
             // took the stale Ready and made one more call for nothing (a
             // stream 4 per cent slower, measured). Left when a waiter holds
-            // the direction: the Ready is its publication's.
-            void reset(int dir) noexcept {
-                auto& st = state[dir];
-                uint32_t s = st.load(std::memory_order_relaxed);
-                while ((s & (Ready | Claim)) == Ready) {
-                    // acquire: the try's reads of the kernel's buffers come after
-                    // the Ready is dropped, never before it (an edge the try
-                    // missed would then be dropped with the stale one)
-                    if (st.compare_exchange_weak(s, s & ~Ready, std::memory_order_acquire, std::memory_order_relaxed)) {
-                        return;
-                    }
-                }
+            // the direction: the Ready is its publication's. Returns the
+            // edges' count the try comes after, with the generation it was
+            // read in (claim, push: counted_since).
+            SGCL_API uint64_t reset(int dir) noexcept;
+
+            // Whether the word `s` counts an event since the mark `edge`
+            // (reset's count and generation): the counts differ under the
+            // same generation. A mark of another generation is no mark: it
+            // was read in an earlier descriptor's life on the number (a
+            // try that needed no wait left it on its thread, and the
+            // number was closed and given again since), whose count says
+            // nothing of this life's events; nor is NoEdge, whose top bit
+            // no word carries
+            SGCL_INLINE_HOT static bool counted_since(uint64_t s, uint64_t edge) noexcept {
+                return ((s ^ edge) >> GenShift) == 0 && ((s ^ edge) & EdgeMask) != 0;
             }
 
             // A waiter comes: Ready taken, or the direction claimed, or
             // held by another. Acquire on the claim: the record was
             // cleared by the last one to read it before it gave up Claim
             // with release, and this waiter's writes come after that.
-            Claimed claim(int dir) noexcept {
-                auto& st = state[dir];
-                uint32_t s = st.load(std::memory_order_relaxed);
-                for (;;) {
-                    if (s & Claim) {
-                        return Claimed::busy;   // Ready, if there, is for the one ahead: its publish takes it and it tries again
-                    }
-                    if (s & Ready) {
-                        if (st.compare_exchange_weak(s, s & ~Ready, std::memory_order_acquire, std::memory_order_relaxed)) {
-                            return Claimed::ready;
-                        }
-                    } else if (st.compare_exchange_weak(s, s | Claim, std::memory_order_acquire, std::memory_order_relaxed)) {
-                        return Claimed::ours;
-                    }
-                }
-            }
+            // `edge`: the count read before the waiter's try (reset); an
+            // event counted since (counted_since) came after the try, and another waiter
+            // may have taken it (woken by it, or the Ready): answered
+            // ready, the word left as it is (the call is tried again)
+            SGCL_API Claimed claim(int dir, uint64_t edge = NoEdge) noexcept;
 
             // The record filled, published: true when parked (a wake will
             // come), false when Ready came while it was filled, taken here
             // with the claim given up and the waiters behind woken (the
             // call is tried again). Sequentially consistent: the store of
             // Parked releases the record to the waker, and orders the
-            // waiter's look at the causes after it (interrupt)
-            bool publish(int dir) {
-                auto& st = state[dir];
-                uint32_t s = st.load(std::memory_order_relaxed);
-                while (!(s & Ready)) {
-                    if (st.compare_exchange_weak(s, s | Parked, std::memory_order_seq_cst, std::memory_order_relaxed)) {
-                        return true;
-                    }
-                }
-                _clear_record(dir);   // still this waiter's: Claim is held
-                s = st.fetch_and(~(Ready | Claim | Overflow), std::memory_order_acq_rel);   // release: the record cleared before the next claim
-                if (s & Overflow) {
-                    _wake_overflow(dir, true, nullptr);
-                }
-                return false;
-            }
+            // waiter's look at the causes after it (interrupt). `token`:
+            // the word's count and generation as the publication left
+            // them, which the waiter gives its take_back
+            SGCL_API bool publish(int dir, uint64_t& token);
 
             // A parked waiter taken back by itself (its look after the
             // publication found a cause): true when no wake will come,
-            // false when a waker has taken it and the wake is on its way
-            bool take_back(int dir) {
-                auto& st = state[dir];
-                uint32_t s = st.load(std::memory_order_relaxed);
-                do {
-                    if (!(s & Parked)) {
-                        return false;
-                    }
-                } while (!st.compare_exchange_weak(s, s & ~Parked, std::memory_order_acquire, std::memory_order_relaxed));
-                _clear_record(dir);
-                s = st.fetch_and(~(Claim | Overflow), std::memory_order_acq_rel);
-                if (s & Overflow) {
-                    _wake_overflow(dir, true, nullptr);
-                }
-                return true;
-            }
+            // false when a waker has taken it and the wake is on its way.
+            // Only the waiter's own park, the one `token` names (publish):
+            // a word that carries another count or generation says the park
+            // was taken by a wake (which stepped the count) or the number
+            // closed (clear), and whatever is parked there now is another
+            // waiter's (or this coroutine's next wait, made on another
+            // worker), left as it is
+            SGCL_API bool take_back(int dir, uint64_t token);
+
+            // The same for a noexcept caller (io's end of a wait made beside
+            // a select, Descriptor::_take_back): the waiters behind, woken to
+            // try again, woken quietly (QuietWakes, taken only when they are
+            // there), so that a start of the workers that fails queues their
+            // tasks for the next start and throws nothing (DESIGN 1151)
+            SGCL_API bool take_back_quietly(int dir, uint64_t token) noexcept;
 
             // A waiter behind the one that holds the direction: on the
             // overflow list, true when it waits there; false when it should
             // try its call again instead (the direction free, or Ready not
-            // taken yet), and it is not on the list. A level waiter (the
+            // taken yet), and it is not on the list. On false the waiter
+            // looks at the causes first, as one woken from the list does: a
+            // close that woke the one ahead freed the direction, and its
+            // answer is closed, not another try. A level waiter (the
             // one-shot way on epoll, which looks at the level itself after
             // the push) always stays.
-            bool push(int dir, const tracked_ptr<PollWaiter>& w, bool level = false) noexcept {
-                _lock();
-                w->next = overflow(dir);
-                overflow(dir) = w;
-                uint32_t s = state[dir].fetch_or(Overflow, std::memory_order_seq_cst);   // the publication, as publish's
-                if (!level && (!(s & Claim) || (s & Ready))) {
-                    overflow(dir) = w->next;   // still the head: pushed under the lock
-                    w->next = nullptr;
-                    _unlock();
-                    return false;
-                }
-                _unlock();
-                return true;
-            }
+            // An event counted since `edge` (claim) is the same: not listed,
+            // the call tried again.
+            SGCL_API bool push(int dir, const tracked_ptr<PollWaiter>& w, bool level = false, uint64_t edge = NoEdge) noexcept;
 
             // A waiter of the overflow list taken off by itself: true when
             // it was still there (no wake will come)
-            bool remove(int dir, PollWaiter* w) noexcept {
-                _lock();
-                for (tracked_ptr<PollWaiter>* link = &overflow(dir); *link; link = &(*link)->next) {
-                    if (link->get() == w) {
-                        *link = w->next;
-                        w->next = nullptr;
-                        _unlock();
-                        return true;
-                    }
-                }
-                _unlock();
-                return false;
-            }
+            SGCL_API bool remove(int dir, PollWaiter* w) noexcept;
 
             // The kernel's event for the direction, on the thread that took
             // it from the queue (the reactor's, or a worker's: two events
             // of one descriptor may be handled at once by two threads, and
             // the second then finds the first's taker between its steps,
             // Claim without Parked, and leaves Ready: one try of the call
-            // more, which an edge-triggered wait allows)
-            void fire(int dir, WakeBatch* batch) {
-                auto& st = state[dir];
-                uint32_t s = st.load(std::memory_order_relaxed);
-                uint32_t n;
-                do {
-                    if (s & Parked) {
-                        n = s & ~Parked;            // the parked one woken: its record read below, the claim given up after
-                    } else if (s & Claim) {
-                        n = s | Ready;              // one filling its record: its publish takes the readiness
-                    } else if (s & Overflow) {
-                        n = s & ~Overflow;          // waiters with nobody ahead: all woken, each tries again
-                    } else {
-                        n = s | Ready;              // nobody waits: the next wait takes the readiness
-                    }
-                    if (n == s) {
-                        return;                     // Ready there already
-                    }
-                } while (!st.compare_exchange_weak(s, n, std::memory_order_acq_rel, std::memory_order_relaxed));
-                if (s & Parked) {
-                    _wake_parked(dir, true, batch);
-                } else if (!(s & Claim) && (s & Overflow)) {
-                    _wake_overflow(dir, true, batch);
-                }
-            }
+            // more, which an edge-triggered wait allows). `gen` is the
+            // event's generation: the word is changed only while it is
+            // still the word's (the look and the step one compare-exchange),
+            // so an event of a descriptor closed meanwhile does nothing.
+            SGCL_API void fire(int dir, uint32_t gen, WakeBatch* batch);
+
+            // The same for the generation now: a readiness the library makes
+            // itself (a registration the kernel refused)
+            SGCL_API void fire(int dir, WakeBatch* batch);
 
             // The waiters of the direction woken without readiness, their
             // cause set before this (a close, a deadline, the reactor's
             // stop). A waiter between its claim and its publication is
-            // left: it looks at the causes after its publication.
-            void interrupt(int dir) {
-                auto& st = state[dir];
-                uint32_t s = st.load(std::memory_order_seq_cst);   // after the cause's store: the other half of the waiter's publish and look
-                do {
-                    if (!(s & (Parked | Overflow))) {
-                        return;
-                    }
-                } while (!st.compare_exchange_weak(s, s & ~(Parked | Overflow), std::memory_order_seq_cst, std::memory_order_seq_cst));
-                if (s & Parked) {
-                    _wake_parked(dir, false, nullptr);
-                }
-                if (s & Overflow) {
-                    _wake_overflow(dir, false, nullptr);
-                }
-            }
+            // left: it looks at the causes after its publication. A parked
+            // record woken steps the count, as fire does: the woken
+            // waiter's token no longer matches (take_back). The plain
+            // threads of the direction's list first (their wakes throw
+            // nothing): the list taken whole and each thread's user event
+            // triggered under the lock, one system call a thread.
+            SGCL_API void interrupt(int dir);
+
+            // The same for a noexcept caller (a descriptor's close, a
+            // deadline's change): its wakes quiet (QuietWakes), so that a
+            // start of the workers that fails queues the tasks for their
+            // next start and throws nothing (DESIGN 1119); the quiet scope
+            // only when a waiter is there
+            SGCL_API void interrupt_quietly(int dir) noexcept;
 
             // The number given back to the kernel (an owned descriptor's
-            // close, before the ::close): a new generation, so that the
-            // kernel's events still on their way for the old one are
-            // dropped; nothing registered, so that the next descriptor with
-            // the number registers again; no readiness kept. No waiter is
-            // there: the close is made by the last operation.
+            // close, before the ::close): a new generation in both words, so
+            // that the kernel's events still on their way for the old one
+            // are dropped, even one between its take and its step (fire);
+            // nothing registered, so that the next descriptor with the
+            // number registers again; no readiness kept. No waiter is there
+            // (the close is made by the last operation), and one close of a
+            // number at a time: the number is the kernel's to give again
+            // only after it. Under the lock: a thread that takes its kept
+            // registration of the number out of its own queue does so under
+            // the lock while the generation is the one it was made in
+            // (src/async/thread_wait.cpp), so its call naming the number comes
+            // before this, and before the ::close that follows it
             SGCL_INLINE_HOT void clear() noexcept {
-                gen.fetch_add(1, std::memory_order_acq_rel);
+                lock.lock();
+                uint64_t g = uint64_t((uint32_t(state[0].load(std::memory_order_relaxed) >> GenShift) + 1) & GenMask) << GenShift;
                 armed.store(0, std::memory_order_release);
-                state[0].store(0, std::memory_order_release);
-                state[1].store(0, std::memory_order_release);
+                state[0].store(g, std::memory_order_release);
+                state[1].store(g, std::memory_order_release);
+                lock.unlock();
             }
 
         private:
@@ -468,63 +564,48 @@ namespace sgcl::async {
             // Parked taken by this waker (Claim still set): the record
             // read and cleared, Claim given up (and Overflow taken, the
             // waiters behind woken to try again), then the parked one woken
-            void _wake_parked(int dir, bool ready, WakeBatch* batch) {
-                tracked_ptr<FrameWord> f = frame(dir);
-                tracked_ptr<PollWaiter> w = waiter(dir);
-                _clear_record(dir);
-                uint32_t s = state[dir].fetch_and(~(Claim | Overflow), std::memory_order_acq_rel);   // release: the record cleared before the next claim
-                if (f) {
-                    poll_wake(std::move(f), batch);
-                } else if (w) {
-                    poll_wake(*w, ready, batch);
-                }
-                if (s & Overflow) {
-                    _wake_overflow(dir, true, batch);
-                }
-            }
+            SGCL_API void _wake_parked(int dir, bool ready, WakeBatch* batch);
 
             // The overflow list taken whole and every waiter on it woken
-            void _wake_overflow(int dir, bool ready, WakeBatch* batch) {
-                _lock();
-                tracked_ptr<PollWaiter> w = overflow(dir);
-                if (w) {
-                    overflow(dir) = nullptr;
-                }
-                _unlock();
-                while (w) {
-                    tracked_ptr<PollWaiter> next = w->next;
-                    w->next = nullptr;
-                    poll_wake(*w, ready, batch);
-                    w = next;
-                }
-            }
+            SGCL_API void _wake_overflow(int dir, bool ready, WakeBatch* batch);
 
-            // A spin lock: held for a link or an unlink, taken only by the
-            // waiters behind another and by the ones waking them
-            void _lock() noexcept {
-                Backoff<64> backoff;
-                uint32_t e = 0;
-                while (!lock.compare_exchange_weak(e, 1, std::memory_order_acquire, std::memory_order_relaxed)) {
-                    e = 0;
-                    backoff();
-                }
+            // take_back's step without its wake: false when the park is not
+            // the token's; true when taken back and the claim given up, with
+            // `behind` set when the waiters behind are to be woken
+            SGCL_API bool _untake(int dir, uint64_t token, bool& behind) noexcept;
+
+            // The library's lock of a short hold (core/detail/park_lock.h):
+            // held for a link, an unlink or the take of the whole list,
+            // taken only by the waiters behind another (push, remove) and
+            // by the ones waking them (_wake_overflow); by a plain thread's
+            // join and leave of its list, and an interrupt's take of it,
+            // each with a system call or one a listed thread under it (a
+            // registration handed on, one taken out of the joiner's own
+            // queue, a trigger); and by a
+            // close's move of the generation (clear), which a destructor the
+            // collector runs makes too: nothing under the lock makes a
+            // managed object or waits for one. A taker that finds
+            // it held spins a bounded while, then parks until the release:
+            // more waiters in one direction than cores, a holder taken off
+            // its processor among them, cost each waiter that spin and no
+            // more. The compare-exchange loop it replaced only paused: in
+            // the optimized build a wait of 1.4 to 7.8 ms behind a hold of a
+            // few stores, under the thread sanitizer a holder's release kept
+            // waiting by the spinners for minutes (DESIGN 1123, 1430, 1431)
+            SGCL_INLINE_HOT void _lock() noexcept {
+                lock.lock();
             }
 
             SGCL_INLINE_HOT void _unlock() noexcept {
-                lock.store(0, std::memory_order_release);
+                lock.unlock();
             }
         };
+        static_assert(sizeof(PollSlot) == config::cache_line_size, "a slot is one line: the thread lists' fields fit beside the words");
 
         // A chunk of slots, plain memory, never given back; the roots of
         // its tracked words beside it
         struct PollChunk {
-            PollChunk() noexcept
-            : roots(make_tracked<PollRoots>()) {
-                for (unsigned i = 0; i < PollChunkSize; ++i) {
-                    slots[i].roots = roots.get();
-                    slots[i].index = i;
-                }
-            }
+            SGCL_API PollChunk() noexcept;
 
             PollSlot slots[PollChunkSize];
             root_ptr<PollRoots> roots;
@@ -532,35 +613,14 @@ namespace sgcl::async {
 
         class Reactor {
         public:
-            SGCL_INLINE_HOT Reactor() {
-                scheduler_instance();   // made after the scheduler, so destroyed before it (timer.h: Timers)
-#if SGCL_REACTOR_WORKERS_POLL
-                // the seat's calls, set before the queue is ever opened to the
-                // workers (`enabled`, stored with release at the start)
-                poll_seat.wait = &_seat_wait;
-                poll_seat.dispatch = &_seat_dispatch;
-                poll_seat.wake_poller = &_seat_wake_poller;
-                poll_seat.wake_backstop = &_seat_wake_backstop;
-#endif
-            }
+            SGCL_API Reactor();
 
             // The chunks are kept (PollChunk): a descriptor destroyed by the
             // collector at the end of the program may still look at its slot
-            SGCL_INLINE_HOT ~Reactor() {
-                stop();
-            }
+            SGCL_API ~Reactor();
 
             // A one-shot registration: the channel signalled and closed when fd is ready
-            void watch(int fd, bool write, const tracked_ptr<void>& keep, ChannelState<void>* ch) {
-#if SGCL_REACTOR_KQUEUE
-                _watch(fd, write ? EVFILT_WRITE : EVFILT_READ, 0, keep, ch);
-#elif SGCL_REACTOR_EPOLL
-                _watch_level(fd, write ? 1 : 0, keep, ch);
-#else
-                (void)fd; (void)write; (void)keep; (void)ch;
-                static_assert(SGCL_REACTOR_KQUEUE || SGCL_REACTOR_EPOLL, "the reactor is kqueue and epoll only for now; IOCP is to come");
-#endif
-            }
+            SGCL_API void watch(int fd, bool write, const tracked_ptr<void>& keep, ChannelState<void>* ch);
 
             // The same for the exit of a process: the channel signalled
             // when the process with this id has ended (its status still
@@ -568,23 +628,15 @@ namespace sgcl::async {
             // already, or never existed (the registration fails with
             // ESRCH). What Go 1.23 does with a pidfd on Linux, done here
             // with kqueue's EVFILT_PROC.
-            void watch_exit(int pid, const tracked_ptr<void>& keep, ChannelState<void>* ch) {
-#if SGCL_REACTOR_KQUEUE
-                _watch(pid, EVFILT_PROC, NOTE_EXIT, keep, ch);
-#elif SGCL_REACTOR_EPOLL
-                // For now a thread per process, in waitid with WNOWAIT (the
-                // status left for waitpid); a pidfd on the reactor is to
-                // come with the Linux machine
-                std::thread([hold = root_ptr<void>(keep), ch, pid] {
-                    siginfo_t si;
-                    while (::waitid(P_PID, (id_t)pid, &si, WEXITED | WNOWAIT) < 0 && errno == EINTR) {
-                    }
-                    ch->close_ready();   // the process ended
-                }).detach();
-#else
-                (void)pid; (void)keep; (void)ch;
-#endif
-            }
+            SGCL_API void watch_exit(int pid, const tracked_ptr<void>& keep, ChannelState<void>* ch);
+
+            // The same for a change of the file or directory fd names, as
+            // kqueue's EVFILT_VNODE reports it (`notes` its NOTE_ bits): the
+            // channel signalled at the first change after the registration.
+            // kqueue only (io::detail::watch_unlisted's second wake on macOS,
+            // DESIGN 1051); elsewhere the wait ends with nothing at once.
+            // cancel_waits(fd) ends it, as it ends a read's
+            SGCL_API void watch_vnode(int fd, unsigned notes, const tracked_ptr<void>& keep, ChannelState<void>* ch);
 
             // The waits on fd ended with nothing, before it is
             // closed: the kernel drops the registration of a closed
@@ -593,49 +645,12 @@ namespace sgcl::async {
             // closed by a wait_delay, its number reused by the next pipe).
             // The kernel's entry is left to the close: an event it gives
             // meanwhile carries a number that names nothing and is dropped.
-            void cancel(int fd) {
-#if SGCL_REACTOR_KQUEUE
-                if (runtime_exiting()) {
-                    return;   // the queue is gone or going, nothing to cancel, and the mutex may be destroyed (scheduler.h: runtime_exit)
-                }
-                std::vector<root_ptr<IoWait>> ended;
-                {
-                    std::lock_guard lock(_m);
-                    for (short filter : {EVFILT_READ, EVFILT_WRITE}) {
-                        auto it = _pending.find(Key(fd, filter));
-                        if (it != _pending.end()) {
-                            _take(it, ended);
-                        }
-                    }
-                }
-                _end(ended, false);
-#else
-                if (auto s = find(fd)) {
-                    s->interrupt(0);
-                    s->interrupt(1);
-                }
-#endif
-            }
+            SGCL_API void cancel(int fd);
 
             // The slot of a descriptor number, its chunk made on the first
             // call; null for a number past the table (a wait on it fails:
             // io::errc::unsupported)
-            PollSlot* slot(int fd) noexcept {
-                if (fd < 0 || unsigned(fd) >= poll_number_limit.load(std::memory_order_relaxed)) {
-                    return nullptr;
-                }
-                if (auto s = find(fd)) [[likely]] {
-                    return s;
-                }
-                auto& top = _chunks[unsigned(fd) >> PollChunkBits];
-                auto made = new PollChunk();
-                PollChunk* seen = nullptr;
-                if (!top.compare_exchange_strong(seen, made, std::memory_order_acq_rel, std::memory_order_acquire)) {
-                    delete made;   // another thread made it first
-                    return &seen->slots[unsigned(fd) & (PollChunkSize - 1)];
-                }
-                return &made->slots[unsigned(fd) & (PollChunkSize - 1)];
-            }
+            SGCL_API PollSlot* slot(int fd) noexcept;
 
             // The slot if its chunk is made, else null
             SGCL_INLINE_HOT PollSlot* find(int fd) const noexcept {
@@ -674,54 +689,35 @@ namespace sgcl::async {
             // wait), which the wait gives as its error: answered as a
             // readiness, as the one-shot way has it, a call that answers
             // EAGAIN on such a descriptor would be tried again forever.
-            int arm(int fd, PollSlot& s, int dir, uint64_t inc) {
-                uint64_t bit = uint64_t(1) << dir;
+            SGCL_API int arm(int fd, PollSlot& s, int dir, uint64_t inc);
+
+            // Whether the number is registered for the direction in this
+            // incarnation: arm's first look, no system call; a wait that
+            // finds it so makes no registration
+            SGCL_INLINE_HOT static bool registered(const PollSlot& s, int dir, uint64_t inc) noexcept {
                 uint64_t a = s.armed.load(std::memory_order_acquire);
-                for (;;) {
-                    bool current = (a >> 2) == inc;
-                    if (current && (a & bit)) [[likely]] {
-                        return 0;
-                    }
-#if SGCL_REACTOR_EPOLL
-                    uint64_t n = (inc << 2) | 3;   // epoll: one entry per descriptor, both directions in it
-#else
-                    uint64_t n = (current ? a : (inc << 2)) | bit;
-#endif
-                    if (s.armed.compare_exchange_weak(a, n, std::memory_order_acq_rel, std::memory_order_acquire)) {
-                        break;
-                    }
+                return (a >> 2) == inc && (a & (uint64_t(1) << dir));
+            }
+
+            // The kernel's udata of a slot's registration: the tag, the
+            // slot's generation, the number
+            SGCL_INLINE_HOT static uint64_t udata(int fd, const PollSlot& s) noexcept {
+                return PollTag | (uint64_t(s.generation()) << 32) | uint32_t(fd);
+            }
+
+            // An event of a slot's registration, on the thread that took it
+            // from the queue: the slot fired for the event's generation
+            // (PollSlot::fire drops it when the word has another)
+            SGCL_INLINE_HOT void dispatch(uint64_t u, int dir, WakeBatch& batch) {
+                if (auto s = find(int(uint32_t(u)))) {
+                    s->fire(dir, uint32_t(u >> 32) & PollSlot::GenMask, &batch);
                 }
-                int e = _register(fd, s, dir);
-                if (e) {
-#if SGCL_REACTOR_EPOLL
-                    s.armed.fetch_and(~uint64_t(3), std::memory_order_acq_rel);   // the next wait tries again
-                    s.fire(0, nullptr);
-                    s.fire(1, nullptr);   // a waiter of either direction that took the bits for a registration
-#else
-                    s.armed.fetch_and(~bit, std::memory_order_acq_rel);   // the next wait tries again
-                    s.fire(dir, nullptr);   // and a waiter that took the bit for a registration and parked is woken: it tries its call, and its own wait registers and fails
-#endif
-                }
-                return e;
             }
 
             // An owned descriptor's number given back to the kernel: called
             // right before its ::close, with no wait on it (the slot says
             // why: PollSlot::clear)
-            SGCL_INLINE_HOT void release(int fd) noexcept {
-                if (auto s = find(fd)) {
-#if SGCL_REACTOR_EPOLL
-                    // epoll keeps an entry while any descriptor refers to the
-                    // file (a dup, a child's copy before its exec): taken out
-                    // before the close, as Go does
-                    int q = _queue.load(std::memory_order_acquire);
-                    if (q >= 0 && (s->armed.load(std::memory_order_acquire) & 3)) {
-                        ::epoll_ctl(q, EPOLL_CTL_DEL, fd, nullptr);
-                    }
-#endif
-                    s->clear();
-                }
-            }
+            SGCL_API void release(int fd) noexcept;
 
             // The thread joined and the queue closed; a registration still
             // pending is dropped (its channel closed: a wait ends with
@@ -731,114 +727,33 @@ namespace sgcl::async {
             // starts the reactor again. Without `wake`, the end of the
             // program's (runtime_exit): the waits are left as they are,
             // none woken, and no wait starts the reactor again.
-            void stop(bool wake = true) {
-#if SGCL_REACTOR_KQUEUE || SGCL_REACTOR_EPOLL
-                std::lock_guard stopping(_stop_m);   // one stop at a time: a second (two threads stopping the scheduler, the destructor at exit beside a stop) would join the thread again; it waits and finds the reactor stopped
-#if SGCL_REACTOR_WORKERS_POLL
-                {
-                    std::lock_guard lock(_m);
-                    if (!_running) {
-                        return;
-                    }
-                }
-                _close_to_workers();   // first, outside the lock: a worker handling its events may wait for it; the stop's wake below is then the thread's alone
-#endif
-                {
-                    std::lock_guard lock(_m);
-                    if (!_running) {
-                        return;
-                    }
-                    _stop = true;
-                    _wake_thread();
-                }
-                _thread.join();
-                std::vector<root_ptr<IoWait>> ended;
-                {
-                    std::lock_guard lock(_m);
-                    _close_queue();
-                    _running = false;
-#if SGCL_REACTOR_KQUEUE
-                    if (wake) {
-                        _take_all(ended);   // the waits still registered: ended with nothing
-                    }
-#endif
-                }
-                if (wake) {
-                    _end(ended, false);
-                    _sweep();
-                }
-#endif
-            }
+            SGCL_API void stop(bool wake = true);
 
         private:
             static constexpr uint64_t PollTag = uint64_t(1) << 63;   // a udata of a slot's registration, not of a one-shot one
 
             // No queue running: one started, unless the program is ending
             // (0: a wait ends cancelled; scheduler.h: runtime_exit)
-            SGCL_NOINLINE uint64_t _running_slow() {
-                RuntimeStart starting;
-                if (!starting) {
-                    return 0;
-                }
-                std::lock_guard lock(_m);
-                return _start() ? _live.load(std::memory_order_relaxed) : 0;
-            }
+            SGCL_API SGCL_NOINLINE uint64_t _running_slow();
 
-            // The kernel's udata of a slot's registration: the tag, the
-            // slot's generation, the number
-            SGCL_INLINE_HOT static uint64_t _udata(int fd, const PollSlot& s) noexcept {
-                return PollTag | (uint64_t(s.gen.load(std::memory_order_relaxed) & 0x7fffffff) << 32) | uint32_t(fd);
-            }
-
-            // An event of a slot's registration, on the reactor's thread: the
-            // slot fired when its generation is still the event's
-            SGCL_INLINE_HOT void _dispatch(uint64_t u, int dir, WakeBatch& batch) {
-                int fd = int(uint32_t(u));
-                uint32_t g = uint32_t(u >> 32) & 0x7fffffff;
-                if (auto s = find(fd); s && (s->gen.load(std::memory_order_acquire) & 0x7fffffff) == g) {
-                    s->fire(dir, &batch);
-                }
-            }
 
             // Every slot's waiters woken without readiness: the stop, or a
             // queue that failed, after the incarnation was taken back
-            void _sweep() {
-                for (auto& c : _chunks) {
-                    if (auto chunk = c.load(std::memory_order_acquire)) {
-                        for (auto& s : chunk->slots) {
-                            s.interrupt(0);
-                            s.interrupt(1);
-                        }
-                    }
-                }
-            }
+            SGCL_API void _sweep();
 
             // Under _m: the queue closed, the incarnation taken back first
             // (sequentially consistent: the waiters' look after their
             // publication, against the sweep that follows)
-            void _close_queue() noexcept {
-                _live.store(0, std::memory_order_seq_cst);
-                if (_kq >= 0) {
-                    _queue.store(-1, std::memory_order_release);
-                    ::close(_kq);
-                    _kq = -1;
-                }
-#if SGCL_REACTOR_EPOLL
-                if (_wake_fd >= 0) {
-                    ::close(_wake_fd);
-                    _wake_fd = -1;
-                }
-#endif
-            }
+            SGCL_API void _close_queue() noexcept;
 
 #if SGCL_REACTOR_KQUEUE
-            using Key = std::pair<int, short>;
-            using Waits = std::vector<root_ptr<IoWait>>;
+            using Key = pair<int, short>;
+            using Waits = std::vector<IoWait*>;   // the waits taken out of the table, each still kept by its own root until _end
 
             // 0, or the errno of the registration
             SGCL_INLINE_HOT int _register(int fd, PollSlot& s, int dir) noexcept {
                 struct kevent ev;
-                EV_SET(&ev, fd, dir ? EVFILT_WRITE : EVFILT_READ, EV_ADD | EV_CLEAR, 0, 0, (void*)(uintptr_t)_udata(fd, s));
+                EV_SET(&ev, fd, dir ? EVFILT_WRITE : EVFILT_READ, EV_ADD | EV_CLEAR, 0, 0, (void*)(uintptr_t)udata(fd, s));
                 return ::kevent(_queue.load(std::memory_order_acquire), &ev, 1, nullptr, 0, nullptr) == 0 ? 0 : errno;
             }
 
@@ -867,21 +782,7 @@ namespace sgcl::async {
             // consistent): a wait either sees the queue closed, or is
             // waited for, and the queue's descriptor is never closed under
             // one (its number could be another descriptor's by then)
-            static int _seat_wait(void* events, int capacity, bool block) noexcept {
-                auto& seat = poll_seat;
-                seat.inside.fetch_add(1, std::memory_order_seq_cst);
-                seat.polls.fetch_add(1, std::memory_order_relaxed);
-                int n = -1;
-                if (seat.enabled.load(std::memory_order_seq_cst)) {
-                    static constexpr struct timespec zero = {0, 0};
-                    n = ::kevent(reactor_instance()._queue.load(std::memory_order_acquire), nullptr, 0, static_cast<struct kevent*>(events), capacity, block ? nullptr : &zero);
-                    if (n < 0 && errno == EINTR) {
-                        n = 0;
-                    }
-                }
-                seat.inside.fetch_sub(1, std::memory_order_release);
-                return n;
-            }
+            SGCL_API static int _seat_wait(void* events, int capacity, bool block) noexcept;
 
             // The events a worker took, handled as the thread handles its
             // own (_run), with the first task made ready kept for the
@@ -893,72 +794,27 @@ namespace sgcl::async {
             // stop's is the thread's, given back to the queue (the stop
             // closes the queue to the workers before it sends it, so this
             // is a safety, never the path)
-            static void _seat_dispatch(void* events, int n, tracked_ptr<FrameWord>& first) {
-                auto& r = reactor_instance();
-                auto* ev = static_cast<struct kevent*>(events);
-                Scheduler::DispatchScope scope(&first);   // each task to its last worker, the first kept, the rest to the global queue
-                bool one_shot = false;
-                {
-                    WakeBatch batch;
-                    batch.affine();
-                    for (int i = 0; i < n; ++i) {
-                        if (ev[i].filter == EVFILT_USER) {
-                            if (ev[i].ident == StopIdent) {
-                                struct kevent again;
-                                EV_SET(&again, StopIdent, EVFILT_USER, 0, NOTE_TRIGGER, 0, nullptr);
-                                ::kevent(r._queue.load(std::memory_order_acquire), &again, 1, nullptr, 0, nullptr);
-                            }
-                            continue;
-                        }
-                        uint64_t u = (uint64_t)(uintptr_t)ev[i].udata;
-                        if (!(u & PollTag)) {
-                            one_shot = true;
-                            continue;
-                        }
-                        r._dispatch(u, ev[i].filter == EVFILT_WRITE ? 1 : 0, batch);
-                    }
-                }
-                if (one_shot) {
-                    Waits ready;
-                    {
-                        std::lock_guard lock(r._m);
-                        r._take_one_shot(ev, n, ready);
-                    }
-                    _end(ready, true);
-                }
-            }
+            SGCL_API static void _seat_dispatch(void* events, int n, tracked_ptr<FrameWord>& first);
 
             // The worker asleep in the queue woken: its user event triggered.
             // A trigger that finds nobody asleep stays until the next wait,
-            // which returns at once and finds nothing for it
-            static void _seat_wake_poller() noexcept {
-                int q = reactor_instance()._queue.load(std::memory_order_acquire);
-                if (q >= 0) {
-                    struct kevent ev;
-                    EV_SET(&ev, WorkerIdent, EVFILT_USER, 0, NOTE_TRIGGER, 0, nullptr);
-                    ::kevent(q, &ev, 1, nullptr, 0, nullptr);
-                }
-            }
+            // which returns at once and finds nothing for it. Not excluded
+            // against _close_queue (as _register's kevent is not): during a
+            // stop a call may still reach the queue's number after it was
+            // closed, EBADF, or at worst one spurious wake of another kqueue
+            // given that number; excluding it would cost two atomic
+            // operations a wake and a registration (audit async 14, kept by
+            // the owner's decision, DESIGN 547)
+            SGCL_API static void _seat_wake_poller() noexcept;
 
             // The thread told that the seat is free with every worker busy
             // (Scheduler::_keep_looking): woken into its watch when it is
             // not watching (the program was idle), else nothing: the watch
             // sees the seat at its next look
-            static void _seat_wake_backstop() noexcept {
-                auto& r = reactor_instance();
-                if (!r._watching.load(std::memory_order_seq_cst)) {
-                    r._wake_watch();
-                }
-            }
+            SGCL_API static void _seat_wake_backstop() noexcept;
 
             // The thread's watch woken: told to watch, or stopped
-            void _wake_watch() noexcept {
-                {
-                    std::lock_guard lock(_watch_m);
-                    _watch_wake = true;
-                }
-                _watch_cv.notify_one();
-            }
+            SGCL_API void _wake_watch() noexcept;
 
             static constexpr auto WatchPeriod = std::chrono::milliseconds(1);   // the watch's look at the seat (Go's sysmon polls the network after 10 ms)
             static constexpr unsigned WatchIdle = 10;                           // the looks that find the program idle before the watch ends
@@ -981,89 +837,20 @@ namespace sgcl::async {
             // against the worker's release, fence and look at `_watching`
             // (Scheduler::_keep_looking): one of the two sees the other.
             // True with the seat, false for a stop
-            bool _watch() {
-                bool watching = _watching.load(std::memory_order_relaxed);
-                uint32_t last = poll_seat.polls.load(std::memory_order_relaxed);
-                unsigned idle = 0;
-                for (;;) {
-                    {
-                        std::unique_lock lock(_watch_m);
-                        if (watching) {
-                            _watch_cv.wait_for(lock, WatchPeriod, [this] { return _watch_wake; });
-                        } else {
-                            _watch_cv.wait(lock, [this] { return _watch_wake; });
-                        }
-                        _watch_wake = false;
-                    }
-                    {
-                        std::lock_guard lock(_m);
-                        if (_stop) {
-                            return false;
-                        }
-                    }
-                    auto& sched = scheduler_instance();
-                    if (!watching) {
-                        watching = true;
-                        _watching.store(true, std::memory_order_seq_cst);
-                        last = poll_seat.polls.load(std::memory_order_relaxed);
-                        idle = 0;
-                        continue;
-                    }
-                    uint32_t h = poll_seat.holder.load(std::memory_order_seq_cst);
-                    const uint32_t polls = poll_seat.polls.load(std::memory_order_relaxed);
-                    if (h == PollSeat::Reactor) {
-                        return true;
-                    }
-                    if (h == PollSeat::Free && polls == last && poll_seat.holder.compare_exchange_strong(h, PollSeat::Reactor, std::memory_order_acq_rel, std::memory_order_acquire)) {
-                        return true;
-                    }
-                    last = polls;
-                    if (!sched.holder_asleep_in_queue(h)) {
-                        idle = 0;
-                    } else if (++idle >= WatchIdle) {
-                        _watching.store(false, std::memory_order_seq_cst);
-                        std::atomic_thread_fence(std::memory_order_seq_cst);
-                        if (sched.holder_asleep_in_queue(poll_seat.holder.load(std::memory_order_seq_cst))) {
-                            watching = false;   // asleep until told
-                        } else {
-                            _watching.store(true, std::memory_order_seq_cst);   // a worker left the queue meanwhile: watched on
-                            idle = 0;
-                        }
-                    }
-                }
-            }
+            SGCL_API bool _watch();
 
             // The queue closed to the workers: no wait starts, and the one
             // in the queue is woken, until none is inside (the stop, a
             // queue that failed). A worker that held the seat finds it so
             // at its next look
-            void _close_to_workers() noexcept {
-                poll_seat.enabled.store(false, std::memory_order_seq_cst);
-                for (unsigned i = 0; poll_seat.inside.load(std::memory_order_seq_cst) != 0; ++i) {
-                    if (i % 64 == 0) {
-                        _seat_wake_poller();
-                    }
-                    std::this_thread::yield();
-                }
-            }
+            SGCL_API void _close_to_workers() noexcept;
 #endif
 
             // Under _m: the one-shot registrations named by the events,
             // taken (an event whose number is not the number of the node
             // the table holds for its pair is dropped: cancelled, or fired
             // and registered again since)
-            void _take_one_shot(const struct kevent* events, int n, Waits& ready) noexcept {
-                for (int i = 0; i < n; ++i) {
-                    auto& ev = events[i];
-                    if (ev.filter == EVFILT_USER || ((uint64_t)(uintptr_t)ev.udata & PollTag)) {
-                        continue;
-                    }
-                    auto it = _pending.find(Key(int(ev.ident), ev.filter));
-                    if (it != _pending.end() && it->second.number == (uint64_t)(uintptr_t)ev.udata) {
-                        _take(it, ready);
-                    }
-                }
-            }
+            SGCL_API void _take_one_shot(const struct kevent* events, int n, Waits& ready) noexcept;
 
             // One registration for an identifier (a descriptor, a process
             // id) and a filter: a second wait on the pair rides on the
@@ -1079,43 +866,7 @@ namespace sgcl::async {
             // holds for the pair: an EV_ADD made after the lock would race
             // a cancel and a new wait on the pair, and could leave the
             // kernel naming a node gone and the new one never signalled.
-            void _watch(int ident, short filter, unsigned fflags, const tracked_ptr<void>& keep, ChannelState<void>* ch) {
-                RuntimeStart in;   // the program ending: no queue started, the wait ends with nothing
-                if (!in) {
-                    ch->close();
-                    return;
-                }
-                root_ptr<IoWait> wait = make_tracked<IoWait>();
-                wait->keep = keep;
-                wait->ch = ch;
-                Waits ended;
-                bool ready = false;
-                {
-                    std::lock_guard lock(_m);
-                    if (_start()) {
-                        Key key(ident, filter);
-                        auto it = _pending.find(key);
-                        if (it != _pending.end()) {   // registered already: this wait rides on it
-                            _join(it->second, std::move(wait));
-                        } else {   // the node made whole before it enters the table
-                            IoNode node;
-                            node.number = ++_numbers;
-                            node.waits.push_back(std::move(wait));
-                            it = _pending.emplace(key, std::move(node)).first;
-                        }
-                        struct kevent ev;
-                        EV_SET(&ev, ident, filter, EV_ADD | EV_ONESHOT, fflags, 0, (void*)(uintptr_t)it->second.number);
-                        if (::kevent(_kq, &ev, 1, nullptr, 0, nullptr) == 0) {
-                            return;
-                        }
-                        _take(it, ended);   // a descriptor the kernel cannot watch, a process that is gone: ready at once, the call after will say what is
-                        ready = true;
-                    } else {   // no queue (kqueue() failed: descriptors exhausted): the wait ends with nothing, and the next one tries again
-                        ended.push_back(std::move(wait));
-                    }
-                }
-                _end(ended, ready);
-            }
+            SGCL_API void _watch(int ident, short filter, unsigned fflags, const tracked_ptr<void>& keep, ChannelState<void>* ch);
 
             // A wait added to a registration. A wait given up (its channel
             // closed by the one who waited, which is how a wait is given
@@ -1125,31 +876,31 @@ namespace sgcl::async {
             // count reaches twice what was left the time before. The
             // registration then holds at most about twice the waits still
             // open, at a constant cost per wait.
-            SGCL_INLINE_HOT static void _join(IoNode& node, root_ptr<IoWait> wait) noexcept {
+            // Under _m: the dropped ones let go of by their roots (a store
+            // into the cell, nothing made)
+            SGCL_INLINE_HOT static void _join(IoNode& node, IoWait* wait) noexcept {
                 if (node.waits.size() >= node.sweep_at) {
-                    std::erase_if(node.waits, [](const root_ptr<IoWait>& w) { return w->ch->closed(); });
+                    std::erase_if(node.waits, [](IoWait* w) {
+                        if (!w->ch->closed()) {
+                            return false;
+                        }
+                        w->self.reset();
+                        return true;
+                    });
                     node.sweep_at = std::max<size_t>(8, 2 * node.waits.size());
                 }
-                node.waits.push_back(std::move(wait));
+                node.waits.push_back(wait);
             }
 
-            // Under _m: the node's waits moved out and the node gone
+            // Under _m: the node's waits moved out and the node gone (their
+            // addresses: the roots stay with the waits)
             template<class It>
             void _take(It it, Waits& out) noexcept {
-                for (auto& w : it->second.waits) {
-                    out.push_back(std::move(w));
-                }
+                out.insert(out.end(), it->second.waits.begin(), it->second.waits.end());
                 _pending.erase(it);
             }
 
-            void _take_all(Waits& out) noexcept {
-                for (auto& [key, node] : _pending) {
-                    for (auto& w : node.waits) {
-                        out.push_back(std::move(w));
-                    }
-                }
-                _pending.clear();
-            }
+            SGCL_API void _take_all(Waits& out) noexcept;
 
             struct KeyHash {
                 SGCL_INLINE_HOT size_t operator()(const Key& k) const noexcept {
@@ -1164,51 +915,7 @@ namespace sgcl::async {
             // (_run) is joined here and made again. A stop being joined
             // takes no new queue: its waits end with nothing, as stop()
             // says.
-            bool _start() {
-                if (_running) {
-                    if (_stop) {
-                        return false;
-                    }
-                    if (_kq >= 0) {
-                        return true;
-                    }
-                    _thread.join();   // _run ended on a failed queue: its last step under _m set _kq
-                    _running = false;
-                }
-                int kq = ::kqueue();
-                if (kq < 0) {
-                    return false;
-                }
-                struct kevent ev[2];
-                EV_SET(&ev[0], StopIdent, EVFILT_USER, EV_ADD | EV_CLEAR, 0, 0, nullptr);     // the wake for stop()
-                EV_SET(&ev[1], WorkerIdent, EVFILT_USER, EV_ADD | EV_CLEAR, 0, 0, nullptr);   // the wake of a worker asleep in the queue
-                if (::kevent(kq, ev, 2, nullptr, 0, nullptr) < 0) {
-                    ::close(kq);
-                    return false;
-                }
-                _kq = kq;
-                _stop = false;
-#if SGCL_REACTOR_WORKERS_POLL
-                poll_seat.holder.store(PollSeat::Reactor, std::memory_order_release);   // the thread starts with the seat, before any worker can have it
-                _watching.store(true, std::memory_order_relaxed);
-                _watch_wake = false;
-#endif
-                try {
-                    _thread = std::thread([this] { _run(); });
-                } catch (...) {
-                    ::close(kq);
-                    _kq = -1;
-                    throw;
-                }
-                _running = true;
-                _queue.store(kq, std::memory_order_release);
-                _live.store(++_incarnations, std::memory_order_release);
-#if SGCL_REACTOR_WORKERS_POLL
-                poll_seat.enabled.store(true, std::memory_order_release);
-#endif
-                scheduler_stop_hook2.store([] { reactor_instance().stop(); }, std::memory_order_release);
-                return true;
-            }
+            SGCL_API bool _start();
 
             // The kernel's events. A slot's (the tag in its udata) is
             // handled at once, no lock taken, its wakes gathered into one
@@ -1230,96 +937,7 @@ namespace sgcl::async {
             // look for work, and takes it back at once when none looks after
             // the release (the release's fence against the looker's after
             // its count goes down: one of the two sees the other)
-            void _run() {
-                struct kevent events[64];
-                Waits ready;
-#if !defined(NDEBUG)
-                const uintptr_t floor = dead_stack_floor();
-#endif
-                for (;;) {
-#if SGCL_REACTOR_WORKERS_POLL
-                    if (poll_seat.holder.load(std::memory_order_acquire) != PollSeat::Reactor) {
-                        if (!_watch()) {
-                            return;
-                        }
-                    }
-#endif
-#if !defined(NDEBUG)
-                    // A build without NDEBUG: the dead stack zeroed before the
-                    // wait, as the other threads of the library do theirs
-                    // (scheduler.h: clear_dead_stack). The -O0 frames of a
-                    // dispatch leave copies of the frames it woke (a wake
-                    // batch's words, its temporaries) that an optimized
-                    // build keeps in registers or nulls; the conservative
-                    // scan of the parked reactor would keep them alive. A
-                    // build with NDEBUG is left as it was (note 254)
-                    clear_dead_stack(floor);
-#endif
-                    int n = ::kevent(_kq, nullptr, 0, events, 64, nullptr);
-                    if (n < 0 && errno == EINTR) {
-                        continue;
-                    }
-                    bool locked = n < 0;
-                    if (n > 0) {
-#if SGCL_REACTOR_WORKERS_POLL
-                        Scheduler::DispatchScope scope(nullptr);   // each task to its last worker while it looks (Scheduler::DispatchScope)
-#endif
-                        WakeBatch batch;
-#if SGCL_REACTOR_WORKERS_POLL
-                        batch.affine();
-#endif
-                        for (int i = 0; i < n; ++i) {
-                            auto& ev = events[i];
-                            uint64_t u = (uint64_t)(uintptr_t)ev.udata;
-                            if (ev.filter == EVFILT_USER) {
-                                locked |= ev.ident == StopIdent;   // a worker's wake (a stale one) is nothing here
-                                continue;
-                            }
-                            if (!(u & PollTag)) {
-                                locked = true;
-                                continue;
-                            }
-                            _dispatch(u, ev.filter == EVFILT_WRITE ? 1 : 0, batch);
-                        }
-                    }
-                    if (locked) {
-                        bool stop;
-#if SGCL_REACTOR_WORKERS_POLL
-                        if (n < 0) {
-                            _close_to_workers();   // before the lock: a worker handling its events may wait for it
-                        }
-#endif
-                        {
-                            std::lock_guard lock(_m);
-                            if (n < 0) {   // the queue has failed: the waits end with nothing, and the next wait joins this thread and makes a queue again (_start)
-                                _take_all(ready);
-                                _close_queue();
-                                stop = true;
-                            } else {
-                                _take_one_shot(events, n, ready);
-                                stop = _stop;
-                            }
-                        }
-                        _end(ready, n >= 0);
-                        if (n < 0) {
-                            _sweep();
-                        }
-                        if (stop) {
-                            return;
-                        }
-                    }
-#if SGCL_REACTOR_WORKERS_POLL
-                    if (scheduler_instance().looking() != 0) {
-                        poll_seat.holder.store(PollSeat::Free, std::memory_order_seq_cst);
-                        std::atomic_thread_fence(std::memory_order_seq_cst);
-                        if (scheduler_instance().looking() == 0) {
-                            uint32_t h = PollSeat::Free;
-                            poll_seat.holder.compare_exchange_strong(h, PollSeat::Reactor, std::memory_order_acq_rel, std::memory_order_relaxed);   // nobody took it: kept (or a worker that did keeps it)
-                        }
-                    }
-#endif
-                }
-            }
+            SGCL_API void _run();
 
             uint64_t _numbers = 0;   // the last registration's number (under _m)
             std::unordered_map<Key, IoNode, KeyHash> _pending;   // guarded by _m
@@ -1330,7 +948,7 @@ namespace sgcl::async {
             std::atomic<bool> _watching = {true};      // the watch looks at the seat every WatchPeriod (false: asleep until told)
 #endif
 #elif SGCL_REACTOR_EPOLL
-            using Waits = std::vector<root_ptr<IoWait>>;
+            using Waits = std::vector<IoWait*>;   // the waits taken out of the table, each still kept by its own root until _end
 
             // One entry per descriptor, both directions, edge-triggered
             // (Go's netpollopen); EEXIST: the entry made already (by a
@@ -1340,7 +958,7 @@ namespace sgcl::async {
                 (void)dir;
                 struct epoll_event ev = {};
                 ev.events = EPOLLIN | EPOLLOUT | EPOLLRDHUP | EPOLLET;
-                ev.data.u64 = _udata(fd, s);
+                ev.data.u64 = udata(fd, s);
                 int q = _queue.load(std::memory_order_acquire);
                 if (::epoll_ctl(q, EPOLL_CTL_ADD, fd, &ev) == 0) {
                     return 0;
@@ -1363,155 +981,22 @@ namespace sgcl::async {
             // descriptors'), the level looked at after the push, so that a
             // descriptor ready already signals at once and one that becomes
             // ready after the look wakes the list
-            void _watch_level(int fd, int dir, const tracked_ptr<void>& keep, ChannelState<void>* ch) {
-                uint64_t inc = running();
-                PollSlot* s = inc ? slot(fd) : nullptr;
-                if (!s) {
-                    if (inc) {
-                        ch->close_ready();   // a number past the table: ready at once, the call after says what is
-                    } else {
-                        ch->close();
-                    }
-                    return;
-                }
-                if (arm(fd, *s, dir, inc)) {
-                    ch->close_ready();   // not watched: ready at once, the call after says what is (the one-shot way's rule)
-                    return;
-                }
-                tracked_ptr<PollWaiter> w = make_tracked<PollWaiter>();
-                w->keep = keep;
-                w->ch = ch;
-                s->push(dir, w, true);
-                struct pollfd p = {fd, short(dir ? POLLOUT : POLLIN), 0};
-                bool now = ::poll(&p, 1, 0) > 0;
-                if ((now || live() != inc) && s->remove(dir, w.get())) {
-                    if (now) {
-                        ch->close_ready();
-                    } else {
-                        ch->close();
-                    }
-                }
-            }
+            SGCL_API void _watch_level(int fd, int dir, const tracked_ptr<void>& keep, ChannelState<void>* ch);
 
-            bool _start() {
-                if (_running) {
-                    if (_stop) {
-                        return false;
-                    }
-                    if (_kq >= 0) {
-                        return true;
-                    }
-                    _thread.join();
-                    _running = false;
-                }
-                int q = ::epoll_create1(EPOLL_CLOEXEC);
-                if (q < 0) {
-                    return false;
-                }
-                int w = ::eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
-                struct epoll_event ev = {};
-                ev.events = EPOLLIN;
-                ev.data.u64 = 0;   // the wake for stop()
-                if (w < 0 || ::epoll_ctl(q, EPOLL_CTL_ADD, w, &ev) < 0) {
-                    if (w >= 0) {
-                        ::close(w);
-                    }
-                    ::close(q);
-                    return false;
-                }
-                _kq = q;
-                _wake_fd = w;
-                _stop = false;
-                try {
-                    _thread = std::thread([this] { _run(); });
-                } catch (...) {
-                    ::close(q);
-                    ::close(w);
-                    _kq = _wake_fd = -1;
-                    throw;
-                }
-                _running = true;
-                _queue.store(q, std::memory_order_release);
-                _live.store(++_incarnations, std::memory_order_release);
-                scheduler_stop_hook2.store([] { reactor_instance().stop(); }, std::memory_order_release);
-                return true;
-            }
+            SGCL_API bool _start();
 
             // The kernel's events, no lock but for the wake of stop(): a
             // hang-up or an error is a readiness of both directions (the
             // call says what is)
-            void _run() {
-                struct epoll_event events[64];
-#if !defined(NDEBUG)
-                const uintptr_t floor = dead_stack_floor();
-#endif
-                for (;;) {
-#if !defined(NDEBUG)
-                    // A build without NDEBUG: the dead stack zeroed before the
-                    // wait, as the other threads of the library do theirs
-                    // (scheduler.h: clear_dead_stack). The -O0 frames of a
-                    // dispatch leave copies of the frames it woke (a wake
-                    // batch's words, its temporaries) that an optimized
-                    // build keeps in registers or nulls; the conservative
-                    // scan of the parked reactor would keep them alive. A
-                    // build with NDEBUG is left as it was (note 254)
-                    clear_dead_stack(floor);
-#endif
-                    int n = ::epoll_wait(_kq, events, 64, -1);
-                    if (n < 0 && errno == EINTR) {
-                        continue;
-                    }
-                    if (n < 0) {
-                        {
-                            std::lock_guard lock(_m);
-                            _close_queue();
-                        }
-                        _sweep();
-                        return;
-                    }
-                    bool woken = false;
-                    {
-                        WakeBatch batch;
-                        for (int i = 0; i < n; ++i) {
-                            uint64_t u = events[i].data.u64;
-                            if (u == 0) {
-                                woken = true;
-                                continue;
-                            }
-                            uint32_t e = events[i].events;
-                            if (e & (EPOLLIN | EPOLLRDHUP | EPOLLHUP | EPOLLERR)) {
-                                _dispatch(u, 0, batch);
-                            }
-                            if (e & (EPOLLOUT | EPOLLHUP | EPOLLERR)) {
-                                _dispatch(u, 1, batch);
-                            }
-                        }
-                    }
-                    if (woken) {
-                        std::lock_guard lock(_m);
-                        if (_stop) {
-                            return;
-                        }
-                    }
-                }
-            }
+            SGCL_API void _run();
 
             int _wake_fd = -1;
 #endif
 #if SGCL_REACTOR_KQUEUE || SGCL_REACTOR_EPOLL
             // The waits of the one-shot way ended, ready (the ready bit) or
-            // with nothing, their channels closed; outside _m, since a
-            // close wakes whoever waits on the channel
-            static void _end(std::vector<root_ptr<IoWait>>& waits, bool ready) {
-                for (auto& w : waits) {
-                    if (ready) {
-                        w->ch->close_ready();
-                    } else {
-                        w->ch->close();
-                    }
-                }
-                waits.clear();
-            }
+            // with nothing, their channels closed and their roots cleared;
+            // outside _m, since a close wakes whoever waits on the channel
+            SGCL_API static void _end(std::vector<IoWait*>& waits, bool ready);
 #endif
 
             int _kq = -1;                               // the queue (under _m)
@@ -1531,19 +1016,7 @@ namespace sgcl::async {
         // hook set here and wakes no wait: a task parked here stays
         // parked, and one woken would run on into a destroyed singleton
         // (DESIGN 478); the stop of ~Reactor then finds nothing to do
-        inline Reactor& reactor_instance() {
-            struct Instance : Reactor {
-                Instance() {
-                    reactor_exit_hook.store([] { reactor_instance().stop(false); }, std::memory_order_release);
-                }
-
-                ~Instance() {
-                    runtime_exit();
-                }
-            };
-            static Instance reactor;
-            return reactor;
-        }
+        SGCL_API Reactor& reactor_instance();
     }
 
     // An event set when fd can be read without blocking (event.h:
@@ -1568,7 +1041,15 @@ namespace sgcl::async {
     }
 
     // The waits on fd ended with nothing: what a close of the descriptor
-    // calls, before the number can be another descriptor's
+    // calls, before the number can be another descriptor's.
+    // readable, writable, cancel_waits: a close of fd on one thread while
+    // another registers a wait on it is not caught (the registration is
+    // under the reactor's lock, not under any hold of the program's): on
+    // macOS such a close() can stay asleep in the kernel until the
+    // reactor's queue is closed, and the process cannot end meanwhile
+    // (DESIGN 930); the program ends its waits before the close. Lifting
+    // it would take a hold of the descriptor the registration and the
+    // close both take, which only the io and net descriptors have
     SGCL_INLINE_HOT void cancel_waits(int fd) {
         detail::reactor_instance().cancel(fd);
     }

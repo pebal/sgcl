@@ -165,6 +165,25 @@ var sources = []string{
 	"{{range .tags}}{{. | upper}} {{end}}",
 	// a doubled brace is one brace, on both sides through a literal
 	"{{.n}}%",
+	// define, template and block in one source (DESIGN 614): a named
+	// template, called with the pipeline's value as its dot or with
+	// nothing, its $ the value it was called with
+	"{{define \"x\"}}[{{.}}]{{end}}{{template \"x\" .n}}",
+	"{{define \"x\"}}X{{end}}a{{template \"x\"}}b",
+	"a{{template \"x\"}}b{{define \"x\"}}X{{end}}",
+	"{{define \"x\"}}{{if .}}some{{else}}none{{end}}{{end}}{{template \"x\"}}",
+	"{{define \"row\"}}{{.who}}{{if .on}}+{{end}}{{end}}{{range .rows}}{{template \"row\" .}};{{end}}",
+	"{{define \"t2\"}}{{$.first}}{{end}}{{template \"t2\" .user}}",
+	"{{define \"a\"}}A{{template \"b\" .}}{{end}}{{define \"b\"}}B{{.n}}{{end}}{{template \"a\" .}}",
+	"{{define \"x\" -}}  X  {{- end}}<{{template \"x\"}}>",
+	"{{define \"tags\"}}({{range .}}{{.}},{{end}}){{end}}{{template \"tags\" .tags}}{{template \"tags\" .nolist}}",
+	"{{define \"u\"}}{{.first | upper}}{{end}}{{with .user}}{{template \"u\" .}}{{end}}",
+	"{{define \"z\"}}{{.}}{{end}}{{template \"z\" .zero}}|{{template \"z\" .empty}}|",
+	"{{block \"b\" .user}}{{.first}}{{end}}!",
+	"{{block \"b\" .}}{{.n}}{{end}}-{{template \"b\" .}}",
+	"{{range .tags}}{{block \"item\" .}}<{{.}}>{{end}}{{end}}",
+	"{{if .admin}}{{block \"yes\" .name}}{{.}}{{end}}{{else}}no{{end}}",
+	"{{template \"inner\" .}}{{define \"inner\"}}{{range .tags}}{{template \"leaf\" .}}{{end}}{{end}}{{define \"leaf\"}}[{{.}}]{{end}}",
 }
 
 func cppQuote(s string) string {

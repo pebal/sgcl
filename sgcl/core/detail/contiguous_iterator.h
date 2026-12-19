@@ -5,14 +5,14 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "os.h"
+#include <sgcl/core/detail/os.h>
 
 #include <compare>
 #include <cstddef>
 #include <iterator>
 #include <type_traits>
 
-namespace sgcl::detail {
+namespace sgcl::inline v1::detail {
     // Iterator over the elements of a managed buffer (vector, array): a raw
     // pointer, so copying it costs nothing.
     template<class U>

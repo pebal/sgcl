@@ -26,9 +26,9 @@
 //                    ia64, riscv, delta) over the program in place; sgcl only
 //
 // Each case runs for about two seconds after a quarter of a second thrown away.
-#include "benchmarks/common.h"
-#include "sgcl/compress/lzma.h"
-#include "sgcl/compress/xz.h"
+#include <benchmarks/common.h>
+#include <sgcl/compress/lzma.h>
+#include <sgcl/compress/xz.h>
 
 #if SGCL_BENCH_LIBLZMA
 #include <lzma.h>
@@ -69,8 +69,8 @@ namespace {
         return all;
     }
 
-    sgcl::slice<const std::byte> view(const std::string& s) {
-        return sgcl::slice<const std::byte>(reinterpret_cast<const std::byte*>(s.data()), s.size());
+    sgcl::span<const std::byte> view(const std::string& s) {
+        return sgcl::span<const std::byte>(reinterpret_cast<const std::byte*>(s.data()), s.size());
     }
 
     template<class F>

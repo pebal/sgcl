@@ -3,7 +3,7 @@
 # sgcl::crypto::argon2::variant
 
 ```cpp
-#include "sgcl/crypto/argon2.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/argon2.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto {
     class argon2 {
@@ -31,16 +31,18 @@ does both, and is the one RFC 9106 recommends.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    crypto::argon2::options o{.variant = crypto::argon2::variant::i, .memory = 65536, .iterations = 2,
-                              .parallelism = 1};
-    println(encoding::hex::encode(crypto::argon2::derive("password", "somesalt", 32, o)));
+    crypto::argon2::options o{.variant = crypto::argon2::variant::i, .iterations = 2,
+                              .memory = 65536, .parallelism = 1};
+    println(encoding::hex::encode(crypto::argon2::derive(crypto::secret_text("password").as_span(),
+                                                         string("somesalt").as_span(), 32, o)
+                                      .as_span()));
 }
 ```
 

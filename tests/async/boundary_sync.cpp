@@ -13,7 +13,7 @@
 // fresh group as a case (Sync_Test.AFreshWaitGroupIsDoneAsACase), a once
 // that throws (Sync_Test.AOnceThatThrowsIsDoneAndGivesItsException), the
 // second setter of a promise (Promise_Tests.TheFirstSetterWins).
-#include "tests/types.h"
+#include <tests/types.h>
 
 #include <atomic>
 #include <chrono>

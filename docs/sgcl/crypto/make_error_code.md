@@ -3,7 +3,7 @@
 # sgcl::crypto::make_error_code
 
 ```cpp
-#include "sgcl/crypto/error.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/error.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto {
     error_code make_error_code(errc e) noexcept;
@@ -36,8 +36,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 #include <system_error>
 

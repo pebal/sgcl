@@ -3,7 +3,7 @@
 # sgcl::io::mapping::size
 
 ```cpp
-size_t size() const noexcept;
+size_t size() const;
 ```
 
 Returns the length of the mapped range, fixed when the file was mapped: a file that grows afterwards is not seen
@@ -23,19 +23,19 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::write_file("grows.txt", string("start"));
+    io::write_file("grows.txt", string("start"));
     io::mapping m = io::map("grows.txt");
-    (void)io::append_file("grows.txt", string(" and more"));
+    io::append_file("grows.txt", string(" and more"));
     println("{} {}", m.size(), string(m.data()));
     println("{}", io::map("grows.txt").value().size());
 }

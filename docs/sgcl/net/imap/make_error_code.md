@@ -3,7 +3,7 @@
 # sgcl::net::imap::make_error_code
 
 ```cpp
-#include "sgcl/net/imap/error.h"   // or "sgcl/net/imap.h"
+#include <sgcl/net/imap/error.h>   // or <sgcl/net/imap.h>
 
 namespace sgcl::net::imap {
     error_code make_error_code(errc e) noexcept;
@@ -35,8 +35,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/imap.h"
+#include <sgcl/io.h>
+#include <sgcl/net/imap.h>
 
 using namespace sgcl;
 

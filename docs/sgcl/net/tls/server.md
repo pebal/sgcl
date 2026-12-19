@@ -3,13 +3,13 @@
 # sgcl::net::tls::server, async_server
 
 ```cpp
-#include "sgcl/net/tls.h"
+#include <sgcl/net/tls.h>
 
 namespace sgcl::net::tls {
     expected<net::connection, io::error> server(const net::connection& transport,    // (1)
                                                 const config& c);
     async::task<expected<net::connection, io::error>> async_server(                  // (2)
-        net::connection transport, config c) noexcept;
+        net::connection transport, config c);
 }
 ```
 
@@ -21,14 +21,21 @@ is for a connection accepted from a listener of TCP or of another transport, or 
 1. On the calling thread, which waits for the transport meanwhile.
 2. The same for a task, which holds no worker while it waits.
 
+With `c.identity_for`, a choice that passes `c.identity_for_timeout` ends the handshake: the transport is closed at
+the bound (no alert: the peer is let go at once) and `on_error` told, and the call returns `ETIMEDOUT` only when the
+function's task has ended. Nothing else holds a place for a choice left running here, as a [listener](listen.md)'s
+places do, so the caller's wait is its place: a server that runs the call inside a session (the STARTTLS of the mail
+servers) keeps the session's `max_connections` and address share for as long as the choice runs, and a choice that
+never ends holds the caller for good.
+
 `c` needs at least one identity; its `groups`, `ciphers` and `alpn` are the server's preferences, in order, and
 `roots`, `server_name` and `insecure_skip_verify` are the client's and are not read ([config](config.md)). What the
 server chooses of what the client offers is in [the rules](README.md#the-rules) of the namespace: the suite, the
 group (a HelloRetryRequest when the client sent no share of one the server takes), the identity by the name the
 client sent, the ALPN protocol.
 
-The handshake replaces the transport's deadlines with its own, `c.handshake_timeout` from the call, and removes them
-when it ends. From then on the transport carries the records: the program reads and writes the connection returned,
+The handshake replaces the transport's deadlines with its own, `c.handshake_timeout` from the call, moved on by the
+wait for `c.identity_for`'s answer (which `c.identity_for_timeout` bounds), and removes them when it ends. From then on the transport carries the records: the program reads and writes the connection returned,
 and its `close` closes the transport. A handshake that fails closes the transport, after the alert it sends; a
 config refused before the handshake leaves it as it was.
 
@@ -45,10 +52,15 @@ The TLS connection over `transport`, its handshake done. Or the [io::error](../.
 
 - `EINVAL` for a config the handshake cannot start with: no identity, no group or no cipher suite, an ALPN protocol
   of 0 or more than 255 bytes;
-- `ETIMEDOUT` when `c.handshake_timeout` passed (`is_timeout()`): a client slow, or one that never speaks;
+- `ETIMEDOUT` when `c.handshake_timeout` passed (`is_timeout()`): a client slow, or one that never speaks; or when
+  `c.identity_for` gave no answer within `c.identity_for_timeout`;
 - an error of the category `"tls"` for an alert of either side ([alert_of](alert_of.md)): `handshake_failure` for
   no common suite, group or signature scheme, `no_application_protocol` for no common ALPN protocol,
-  `protocol_version` for a client without TLS 1.3;
+  `protocol_version` for a client of TLS 1.1 or older, or of 1.2 to a config whose `min_version` is `tls13`; to a
+  client of 1.2 the refusals of its profile ([version](version.md)): `handshake_failure` for a client without the
+  extended master secret, without `signature_algorithms`, of RSA key transport, DHE or CBC alone, or without a
+  client certificate the config requires, `illegal_parameter` for compression or point formats without the null
+  or uncompressed one, `inappropriate_fallback` for TLS_FALLBACK_SCSV;
 - the transport's own errors (`io::errc::closed`, `ECONNRESET`).
 
 ## Complexity
@@ -57,20 +69,21 @@ One round trip of the handshake, two with a HelloRetryRequest; one signature of 
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when `transport` is empty (default-constructed); (2) throws it at the call, before a task
+  is made.
 - (1) `std::system_error` when the handshake has to wait and the thread of the reactor, or of the timers, which its
   first use starts, cannot be made.
-- (2) None.
 
 ## Example
 
 A server on the calling thread, over a connection a TCP listener accepted, and a client in a task:
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
-#include "sgcl/net/tls.h"
+#include <sgcl/async.h>
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
+#include <sgcl/net/tls.h>
 
 using namespace sgcl;
 
@@ -80,18 +93,19 @@ async::task<string> fetch(string address, net::tls::config cfg) {
         co_return c.error().message();
     }
     auto line = co_await c->async_read_line();
-    co_await c->async_close();
+    if (auto done = co_await c->async_close(); !done) println("{}", done.error().message());
     co_return **line;
 }
 
 int main() {
     net::listener incoming = net::tcp::listen("127.0.0.1:0");
     net::tls::config cfg;
+    cfg.server_name = "localhost";  // the test certificate's name, dialled by address
     cfg.roots = crypto::x509::certificate_pool::from_pem(
         io::read_text("tests/net/tls_testdata/ca.pem"));
     cfg.alpn = {"h2", "http/1.1"};
     auto fetching = async::spawn(
-        fetch("localhost:" + to_string(incoming.local_endpoint().port()), cfg));
+        fetch(incoming.local_endpoint().to_string(), cfg));
 
     net::tls::config server_cfg;
     server_cfg.identities = {
@@ -107,9 +121,9 @@ int main() {
     auto s = net::tls::state_of(*c);
     println("{} {}", s->server_name, s->alpn);
     c->write("welcome\n");
-    c->close();
+    if (auto done = c->close(); !done) println("{}", done.error().message());
     println("{}", fetching.wait());
-    incoming.close();
+    if (auto done = incoming.close(); !done) println("{}", done.error().message());
 }
 ```
 
@@ -123,11 +137,11 @@ welcome
 A server in a task refuses a client whose protocols it does not speak; both sides see the alert:
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
-#include "sgcl/net/tls.h"
+#include <sgcl/async.h>
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
+#include <sgcl/net/tls.h>
 
 using namespace sgcl;
 

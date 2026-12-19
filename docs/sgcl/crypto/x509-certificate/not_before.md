@@ -31,9 +31,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
-#include "sgcl/time.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 
@@ -42,7 +42,7 @@ int main() {
     crypto::x509::certificate cert = crypto::x509::certificate::from_pem(text);
 
     println("{}", cert.not_before());
-    println("{}", cert.not_before().unix());
+    println("{}", cert.not_before().unix_seconds());
 }
 ```
 

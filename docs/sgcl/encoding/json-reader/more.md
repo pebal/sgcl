@@ -3,8 +3,8 @@
 # sgcl::encoding::json::reader::more, async_more
 
 ```cpp
-bool more();                                // (1)
-async::task<bool> async_more() noexcept;    // (2)
+bool more() const;                       // (1)
+async::task<bool> async_more() const;    // (2)
 ```
 
 Checks whether the array or the object open has another element: whether what comes next is not its end. At the
@@ -13,7 +13,8 @@ element is read by what comes next ([next](next.md), [read](read.md), [skip](ski
 gives the same answer. Go's `Decoder.More`.
 
 1. Reads on the thread that calls it, as much of the stream as it takes to see the next character.
-2. The same in a task: `co_await r.async_more()`.
+2. The same in a task: `co_await r.async_more()`; on a thread, `r.async_more().wait()`. The task holds the reader's
+   state, not the handle.
 
 ## Parameters
 
@@ -30,15 +31,16 @@ Linear in the white space before the next character, and a read of the stream fo
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a
+  task is made.
 - (1) What the read of the stream throws; none for a reader of a text.
-- (2) None from the call, which makes the task; what the read of the stream throws inside it comes out of its
-  `co_await`.
+- (2) What the read of the stream throws inside the task comes out of its `co_await`.
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

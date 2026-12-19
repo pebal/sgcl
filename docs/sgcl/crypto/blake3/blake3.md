@@ -3,9 +3,9 @@
 # sgcl::crypto::blake3::blake3
 
 ```cpp
-blake3() noexcept;                                // (1)
-explicit blake3(const slice<const byte>& key);    // (2)
-blake3(const blake3& other) noexcept;             // (3)
+blake3() noexcept;                        // (1)
+explicit blake3(span<const byte> key);    // (2)
+blake3(const blake3& other) noexcept;     // (3)
 ```
 
 1. Makes a hasher in the hash mode that has hashed nothing: its `value()` is the hash of the empty input.
@@ -34,10 +34,10 @@ Constant.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

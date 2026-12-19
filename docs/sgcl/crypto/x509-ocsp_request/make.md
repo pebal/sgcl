@@ -22,7 +22,7 @@ hash of `o` (SHA-1 by default, what a responder must take), and a nonce of 16 ra
 
 ## Return value
 
-The request, or `errc::verification` with `reason::unknown_authority` when `issuer` is not `cert`'s issuer by name, `errc::malformed` when the issuer's key cannot be read.
+The request, or `errc::verification` with `reason::unknown_authority` when `issuer` is not `cert`'s issuer by name, `errc::unsupported` when `cert`'s serial number is longer than 64 bytes (RFC 5280 allows 20; a certificate's parser takes any, as Go's does), `errc::malformed` when the issuer's key cannot be read.
 
 ## Complexity
 
@@ -35,8 +35,8 @@ Linear in the sizes of the issuer's name and key (their hashes).
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

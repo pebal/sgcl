@@ -1,10 +1,9 @@
-
 [sgcl](../../README.md) › [net](../README.md) › acme
 
 # sgcl::net::acme
 
 ```cpp
-#include "sgcl/net/acme.h"   // namespace sgcl::net::acme
+#include <sgcl/net/acme.h>   // namespace sgcl::net::acme
 ```
 
 ACME (RFC 8555), the protocol of Let's Encrypt and of every CA that issues certificates without a human: Go's
@@ -37,8 +36,14 @@ it makes at its start and fails on demand. The examples of these pages run again
 2. **Errors are values.** A problem document of the CA is an `io::error` of the category `"acme"`: its code the
    problem's type ([errc](errc.md): `rate_limited`, `bad_csr`, `unauthorized`, …), its operation the request
    (`acme new-order`), its text the detail and every subproblem's with its identifier. The transport's failures stay
-   what they are (`ECONNREFUSED`, the TLS errors); a response that breaks the RFC is `errc::malformed_response`; a wait
-   past its time is `ETIMEDOUT`.
+   what they are (`ECONNREFUSED`, the TLS errors); a response that breaks the RFC is `errc::malformed_response`; a
+   wait past its time is `ETIMEDOUT`. An error quotes the URL without its user and password. A URL that parses with
+   a host loses exactly the user, the password and the `@` its parse found, and where it had them the rest is shown
+   as its `to_string()` writes it, so `https://joe:s3cret@example.com/` reads `https://example.com/`; an `@` of its
+   path, query or fragment stays. A text that does not parse, or parses without a host, loses everything from after
+   the scheme's `://` (from its start without one) through its last `@`, so there an `@` of a path or query takes
+   the host with it. The error drops what the URL's form marks as user information, nothing else: a URL mistyped so
+   that its password parses as a path, `http://u://x:pw@host/`, is shown whole, the password in it.
 3. **The CA's pacing is honoured.** A badNonce is sent again with the nonce of its answer (5 times by default); a
    rate limit or a 503 whose Retry-After is within `client::options::max_retry_after` (a minute) is waited for and the
    request sent again; a longer one is the error, the wait in its text; polling goes at the CA's Retry-After, else at
@@ -48,7 +53,7 @@ it makes at its start and fails on demand. The examples of these pages run again
    keeps its key in an unmanaged block, never copied; the manager writes keys to its cache through `secret_bytes`, at
    0600, in a directory of 0700.
 5. **A handle holds a `tracked_ptr`**, so it lives where one may: on a stack, in a task, in a managed object; in a
-   global or a `std` container, a [rooted](../../core/rooted/README.md) of it. A copy of a [client](client/README.md),
+   global or a `std` container, a [box](../../core/box/README.md) of it. A copy of a [client](client/README.md),
    a [manager](manager/README.md) or an [account_key](account_key/README.md) is the same one; a
    [test_server](test_server/README.md) is not copied, and stops when it is destroyed.
 6. **Names as the CA wants them.** The client writes a name's identifier itself: an IP address as RFC 5952 writes it

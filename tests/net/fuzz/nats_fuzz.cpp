@@ -5,16 +5,26 @@
 //------------------------------------------------------------------------------
 // net::nats's protocol on any bytes; the first byte picks what the rest is:
 //   0  a server's bytes to the client's parser: each unit read; a message
-//      with headers written back as HPUB reads the same headers
+//      with headers written back as HPUB reads the same headers; a
+//      message's data the bytes after its header block, in a string of its
+//      own that text() gives back (DESIGN 1037)
 //   1  a header block: one that reads is written and reads the same
 //   2  subjects: "filter\nsubject", validated and matched (a valid subject
 //      matches itself, ">" every subject of a token or more)
-//   3  an nkey seed's text, read; one that reads signs a nonce
+//   3  an nkey seed's text, read; one that reads signs a nonce; the seed
+//      reads exactly when encoding's codec (base32 without padding,
+//      strict) gives 36 bytes of the seed's prefix and CRC-16, and every
+//      line and last word decodes through net's constant-time road as
+//      through the codec (DESIGN 1582)
 // The parsers run on libFuzzer's own bytes (their end the input's) or a
 // malloc'd block of exactly the bytes written, never a managed copy.
 // Built with libFuzzer (tests/fuzz/run.sh tests/net/fuzz/nats_fuzz.cpp) or
 // replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/net/nats.h"
+#include <sgcl/net/nats.h>
+#include <src/net/nats/client_state.h>
+#include <src/net/nats/detail/protocol.h>
+#include <sgcl/encoding/base32.h>
+#include <tests/net/fuzz/secret_text_same.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -79,6 +89,16 @@ namespace {
                 return;
             }
             check(size_t(used) <= bytes.size());
+            if (f.k == nd::NatsFrame::kind::msg) {
+                // the reader's head of a large message (nats_msg_head) reads the line as the parser did
+                nd::NatsMsgHead h;
+                const char* why_head = nullptr;
+                long line = nd::nats_msg_head(bytes, 1 << 20, h, why_head);
+                check(line > 0 && h.sid == f.sid && size_t(line) + h.total + 2 == size_t(used) && h.subject == f.m.subject.as_string_view() && h.reply == f.m.reply.as_string_view());
+                // the data, after the header block, is a string of its own: text() is that string, no copy
+                check(f.m.data.size() == size_t(h.total - h.hlen) && (f.m.data.empty() || f.m.text().data() == reinterpret_cast<const char*>(f.m.data.data())));
+                check(std::string_view(reinterpret_cast<const char*>(f.m.data.data()), f.m.data.size()) == bytes.substr(size_t(line) + size_t(h.hlen), f.m.data.size()));
+            }
             bytes.remove_prefix(size_t(used));
             if (f.k == nd::NatsFrame::kind::msg && (!f.m.headers.empty() || f.m.status)) {
                 headers_round_trip(f.m);
@@ -110,6 +130,25 @@ namespace {
     }
 
     void seed(std::string_view text) {
+        sgcl_fuzz_secret_text::base32_lines(text);
+        // the model: encoding's codec, the prefix, the CRC-16/XMODEM bit by bit
+        bool model = false;
+        if (text.size() <= 64) {
+            auto raw = sgcl::encoding::base32::standard.without_padding().decode(text);
+            if (raw && raw->size() == 36) {
+                const auto* b = reinterpret_cast<const uint8_t*>(raw->data());
+                uint16_t crc = 0;
+                for (size_t i = 0; i < 34; ++i) {
+                    crc ^= uint16_t(b[i] << 8);
+                    for (int k = 0; k < 8; ++k) {
+                        crc = (crc & 0x8000) != 0 ? uint16_t((crc << 1) ^ 0x1021) : uint16_t(crc << 1);
+                    }
+                }
+                model = crc == uint16_t(b[34] | b[35] << 8) && (b[0] & 0xF8) == nd::NkeySeedPrefix;
+            }
+        }
+        uint8_t kind = 0;
+        check(nd::nats_seed(text, kind).has_value() == model);
         sgcl::string pub, sig;
         if (nd::nats_sign_nonce(text, "nonce", pub, sig)) {
             check(pub.size() == 56 && sig.size() == 86);

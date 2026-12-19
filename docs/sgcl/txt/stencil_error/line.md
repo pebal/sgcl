@@ -7,6 +7,7 @@ size_t line() const noexcept;
 ```
 
 The line of the source the reading stopped on, counted from 1: the new lines before the [offset](offset.md), and one.
+For a render that reached a limit of [stencil_options](../stencil_options.md), 1.
 
 ## Parameters
 
@@ -27,8 +28,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

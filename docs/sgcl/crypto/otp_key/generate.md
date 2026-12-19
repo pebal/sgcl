@@ -7,7 +7,7 @@ static otp_key generate(const string& issuer, const string& account, const otp_o
 ```
 
 A new TOTP key for `account` at `issuer`: 20 random bytes of secret ([random::secret](../random/secret.md), RFC 4226's
-160 bits), the options `o`. Its [to_string](to_string.md) goes to the user's app, in a QR code; the server keeps the
+160 bits), the options `o`. Its [to_uri](to_uri.md) goes to the user's app, in a QR code; the server keeps the
 key, encrypted.
 
 ## Parameters
@@ -33,14 +33,14 @@ Constant.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     crypto::otp_key key = crypto::otp_key::generate("Example", "alice@example.com");
-    println("{}", key.to_string());
+    println("{}", key.to_uri().as_string_view());
 }
 ```
 
@@ -52,5 +52,5 @@ otpauth://totp/Example:alice@example.com?secret=L5KTR6Y3UQGK5HXTMY3YIZ5BXHQ2UGBX
 
 ## See also
 
-- [to_string](to_string.md): the URI
+- [to_uri](to_uri.md): the URI
 - [sgcl::crypto::otp_key](README.md)

@@ -3,15 +3,18 @@
 # sgcl::concurrent::priority_queue\<T, Compare\>
 
 ```cpp
-#include "sgcl/concurrent/priority_queue.h"   // or "sgcl/concurrent.h"
+#include <sgcl/concurrent/priority_queue.h>   // or <sgcl/concurrent.h>
 
 namespace sgcl::concurrent {
-    template<class T, class Compare = std::less<T>>
-    class priority_queue;
+    template<class T, class Compare = sgcl::less<T>>
+    class priority_queue {
+    public:
+        using families = sgcl::families<family::queue<T>>;
+    };
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::concurrent::priority_queue<T, Compare>` is a priority queue shared by any number of producers and
 consumers: a binary heap under a lock, the counterpart of Java's `PriorityBlockingQueue`, which is the same design
@@ -21,18 +24,23 @@ element up the heap and a pop takes the front and sifts the last element down, b
 lock; `try_top` copies the front under it; `empty` and `size` read a count kept beside the heap, without the lock.
 
 Not lock-free, on purpose. This class was first the skip-list priority queue of Shavit and Lotan over the list of
-[sorted_map](../sorted_map/README.md), and it lost to every heap under a lock it was measured against, two to fourteen
-times per operation at one to sixteen threads
+[sorted_map](../sorted_map/README.md), and it lost to every heap under a lock it was measured against, two to
+fourteen times per operation at one to sixteen threads
 ([Benchmarks](../benchmarks.md#the-priority-queue-against-the-skip-list-it-replaced)): the front of a priority queue
-is one place every consumer writes, a lock-free structure pays for every pop with a race on the cache lines of
-that front, and a heap under a lock keeps them in one thread's cache at a time; the authors of
-`java.util.concurrent` found the same, and `PriorityBlockingQueue` is a heap under a `ReentrantLock`. The lock here
-is a test-and-test-and-set with the exponential backoff of the [stack](../stack/README.md) (`config::backoff_max`) and a park
-on the word after the spin: a thread that finds the lock taken for the few dozen nanoseconds of another's push or
-pop spins through it, and only one that would wait longer goes to the kernel; an unlock wakes a parked thread only
-when there is one. What the lock costs the program: a thread descheduled while it holds the lock holds the others
-up for the length of its time slice, which the lock-free containers of this module never do; for a queue whose
-consumers are many and whose front is hot that is the price of being several times faster.
+is one place every consumer writes, a lock-free structure pays for every pop with a race on the cache lines of that
+front, and a heap under a lock keeps them in one thread's cache at a time; the authors of `java.util.concurrent`
+found the same, and `PriorityBlockingQueue` is a heap under a `ReentrantLock`. The lock here is the library's one
+lock of a short hold, which the weighted [cache](../cache/README.md)'s entries and the shards of
+[singleflight](../../async/singleflight/README.md) use too: a test-and-test-and-set with the exponential backoff of
+the [stack](../stack/README.md) (`config::backoff_max`) and a park on the word after the spin. A thread that finds
+the lock taken for the few dozen nanoseconds of another's push or pop spins through it, out of line, and only one
+that would wait longer, about 2 ms of a core, goes to the kernel; a free lock costs one compare-exchange and an
+unlock one exchange, and the unlock wakes a parked thread only when there is one. What the lock costs the program: a
+thread descheduled while it holds the lock holds every other thread's push and pop up for the length of its time
+slice. In the stack, the queue and the maps of this module such a thread holds nobody up; in the ring of
+[bounded_queue](../bounded_queue/README.md), a thread descheduled inside its cell holds up only the other side, at
+that one cell (the consumers stop there, the producers go on until the ring is full). For a queue whose consumers are
+many and whose front is hot that is the price of being several times faster.
 
 Equal elements come out in the order they went in: every element carries the number its push took from a
 counter, and the heap orders by the value and then the number, FIFO among equals, which a plain heap does not
@@ -60,7 +68,7 @@ containers; there is no `top()` by reference, and `pop` returns the element.
 | Parameter | Description |
 |---|---|
 | `T` | The type of the elements: any move-constructible object type. `try_top` requires it to be copy-constructible; its move constructor should not throw. |
-| `Compare` | A strict weak order over `T`: `comp(a, b)` is `true` when `a` comes out before `b`. `std::less<T>` by default, the smallest first. Its call must be noexcept: one that is not is rejected at compile time, but for the function objects of `std` (`std::hash`, `std::equal_to`, `std::less`, …), taken as they are. |
+| `Compare` | A strict weak order over `T`: `comp(a, b)` is `true` when `a` comes out before `b`. [sgcl::less](../../core/less/README.md)`<T>` by default, the smallest first, `char` elements in unsigned order (`std::less<char>` for the platform's). Its call must be noexcept: one that is not is rejected at compile time, but for the function objects of `std` (`std::hash`, `std::equal_to`, `std::less`, …), taken as they are. |
 
 ## Member types
 
@@ -119,9 +127,9 @@ elements the sift of seventeen levels is, 70 ns at any number of threads
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -183,5 +191,6 @@ priority 0: 1336, 1: 1332, 2: 1332
 
 - [queue](../queue/README.md): the FIFO queue; [stack](../stack/README.md): the LIFO one; [bounded_queue](../bounded_queue/README.md): a ring
 - [vector](../../core/vector/README.md): the heap's buffer
-- [priority_queue](../../core/queue/README.md): the sequential adapter, the largest first as `std::priority_queue`
+- [priority_queue](../../core/priority_queue/README.md): the sequential adapter, the largest first as `std::priority_queue`
 - [README: Lock-free containers](../README.md#lock-free-containers)
+- [concurrent::family::queue](../family/queue.md): the family of the queues

@@ -3,7 +3,7 @@
 # sgcl::encoding::json::member
 
 ```cpp
-#include "sgcl/encoding/json.h"   // or "sgcl/encoding.h"
+#include <sgcl/encoding/json.h>   // or <sgcl/encoding.h>
 
 namespace sgcl::encoding {
     class json {
@@ -18,7 +18,7 @@ namespace sgcl::encoding {
 }
 ```
 
-**Requires [rooted](../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::encoding::json::member` is a member of a JSON object: its key and its value. An aggregate of two fields, it
 is what [members](json/members.md) gives a slice of, taken apart as `[key, value]`, and what
@@ -38,8 +38,8 @@ is what [members](json/members.md) gives a slice of, taken apart as `[key, value
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

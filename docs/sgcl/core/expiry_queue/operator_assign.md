@@ -7,16 +7,17 @@ expiry_queue& operator=(expiry_queue&& other) noexcept;    // (1)
 expiry_queue& operator=(const expiry_queue&) = delete;     // (2)
 ```
 
-1. Drops the entries this queue held, as `clear()` does: without a call, and the objects they kept are no longer
-   kept, whatever handles or weak pointers of theirs live on; then takes the entries of `other` over, with the count
-   of the automatic drain. `other` is left empty, as after `clear()`. An assignment to itself does nothing.
-2. A queue is not copied: two queues would call one entry's function.
+1. Lets go of the container this queue held, as `clear()` does: what it watched is no longer observed and what
+   expired and was not handed out is dropped, nothing called; then takes the container of `other` over, with what
+   `other` took from it and has not handed out yet. `other` is left a new empty queue. An assignment to itself does
+   nothing.
+2. A queue is not copied.
 
 ## Parameters
 
 | Parameter | Description |
 |---|---|
-| `other` | the queue whose entries are taken over |
+| `other` | the queue whose container is taken over |
 
 ## Return value
 
@@ -24,7 +25,7 @@ expiry_queue& operator=(const expiry_queue&) = delete;     // (2)
 
 ## Complexity
 
-Linear in the number of entries this queue held.
+Constant.
 
 ## Exceptions
 
@@ -33,8 +34,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -43,39 +44,33 @@ struct Texture {
 };
 
 // Run on a thread of its own: no word of the objects stays on main's stack
-static weak_ptr<Texture> watch_two(expiry_queue<Texture>& a, expiry_queue<Texture>& b) {
+static void watch_two(expiry_queue<Texture>& a, expiry_queue<Texture>& b) {
     tracked_ptr first = make_tracked<Texture>(1);
     tracked_ptr second = make_tracked<Texture>(2);
-    auto entry = a.watch(first, [](tracked_ptr<Texture> t) { println("texture {}", t->id); });
-    b.watch(second, [](tracked_ptr<Texture> t) { println("texture {}", t->id); });
-    return entry.weak();
+    a.watch(first);
+    b.watch(second);
 }
 
 int main() {
     expiry_queue<Texture> a;
     expiry_queue<Texture> b;
-    weak_ptr<Texture> dropped;
-    thread([&] { dropped = watch_two(a, b); }).join();
-    a = std::move(b);  // texture 1's entry dropped, texture 2's taken over
-    println("{} {}", a.size(), b.size());
+    thread([&] { watch_two(a, b); }).join();
+    a = std::move(b);  // texture 1's observation dropped, texture 2's taken over
 
     collector::force_collect(true);  // optional, for the demonstration
-    println("{}", dropped.expired());
-    println("{} drained", a.drain());
+    println("{} drained from a, {} from b", a.drain([](const weak_ptr<Texture>&) {}),
+            b.drain([](const weak_ptr<Texture>&) {}));
 }
 ```
 
 Output:
 
 ```text
-1 0
-true
-texture 2
-1 drained
+1 drained from a, 0 from b
 ```
 
 ## See also
 
-- [clear](clear.md): drops every entry without calling its function
-- [(constructor)](expiry_queue.md): takes the entries of another queue over
+- [clear](clear.md): drops every observation
+- [(constructor)](expiry_queue.md): takes the container of another queue over
 - [sgcl::expiry_queue\<T\>](README.md)

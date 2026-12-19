@@ -3,16 +3,19 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-// Snappy on any bytes, three ways, with no oracle (no reference library is
-// on this machine): the bytes as framed data, decompress in memory and the
-// reader fed in pieces of every size the last byte picks must agree; the
-// bytes as a block, decompress_block must make exactly the length its head
-// says or fail, and decompressed_size must say that length; the bytes as
-// data, compressed both ways (compress, compress_block, the writer in
-// pieces, flushed where the first byte says) and decoded back to the same.
+// Snappy on any bytes, three ways, with no oracle (no reference library to
+// link is on this machine; the one reference, the Go package
+// github.com/klauspost/compress/snappy of the module cache, is a program
+// the tests run: Snappy_Tests.KlauspostReadsOursAndWeReadItsOwn): the
+// bytes as framed data, decompress in memory and the reader fed in pieces
+// of every size the last byte picks must agree; the bytes as a block,
+// decompress_block must make exactly the length its head says or fail, and
+// decompressed_size must say that length; the bytes as data, compressed
+// both ways (compress, compress_block, the writer in pieces, flushed where
+// the first byte says) and decoded back to the same.
 //
 //   tests/fuzz/run.sh tests/compress/fuzz/snappy_fuzz.cpp 300
-#include "sgcl/compress/compress.h"
+#include <sgcl/compress/compress.h>
 
 #include <cstring>
 #include <string>
@@ -28,12 +31,15 @@ namespace {
     }
 
     struct pieces {
+    public:
+        using families = sgcl::families<io::family::reader>;
+
         const uint8_t* data;
         size_t size;
         size_t step;
         size_t at = 0;
 
-        expected<size_t, io::error> read(slice<std::byte> b) {
+        expected<size_t, io::error> read(span<std::byte> b) {
             size_t n = std::min({step, b.size(), size - at});
             std::memcpy(b.data(), data + at, n);
             at += n;
@@ -47,8 +53,8 @@ namespace {
         return std::string(reinterpret_cast<const char*>(v.data()), v.size());
     }
 
-    slice<const std::byte> view(const uint8_t* p, size_t n) {
-        return slice<const std::byte>(reinterpret_cast<const std::byte*>(p), n);
+    span<const std::byte> view(const uint8_t* p, size_t n) {
+        return span<const std::byte>(reinterpret_cast<const std::byte*>(p), n);
     }
 }
 
@@ -67,7 +73,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         std::string got;
         bool failed = false;
         for (;;) {
-            auto n = r.read(slice<std::byte>(buf, sizeof buf));
+            auto n = r.read(span<std::byte>(buf, sizeof buf));
             if (!n) {
                 failed = true;
                 break;

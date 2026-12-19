@@ -3,7 +3,7 @@
 # sgcl::txt::nfc_t, sgcl::txt::nfd_t, sgcl::txt::nfkc_t, sgcl::txt::nfkd_t
 
 ```cpp
-#include "sgcl/txt/normalize.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/normalize.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     struct nfc_t {};
@@ -50,8 +50,8 @@ for comparing and indexing, not for storing.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 #include <type_traits>
 
 using namespace sgcl;

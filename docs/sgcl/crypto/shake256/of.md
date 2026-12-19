@@ -3,18 +3,21 @@
 # sgcl::crypto::shake256::of
 
 ```cpp
-static secret_bytes of(const slice<const byte>& data, size_t n) noexcept;
+static secret_bytes of(span<const byte> data, size_t n) noexcept;
 ```
 
-The first `n` bytes of the output over `data`, in one call: a sponge made, `data` absorbed and `n` bytes read, what
-Go's `sha3.SumSHAKE256(data, n)` gives. `shake128::of` is the same over SHAKE128. The data is bytes or text, which
-the slice takes both. The bytes are a [secret_bytes](../secret_bytes/README.md), as [read](read.md) gives them.
+The first `n` bytes of the output over `data`, in one call: a sponge made, `data` absorbed and `n` bytes read, what Go's
+`sha3.SumSHAKE256(data, n)` gives. `shake128::of` is the same over SHAKE128. The data is bytes, a text through its
+`as_span()`. The bytes are a [secret_bytes](../secret_bytes/README.md), as [read](read.md) gives them. The sponge it
+made is zeroed before it returns: its state holds the output's first block, a key when the output is one. Where Keccak
+runs its portable road (`SGCL_CRYPTO_PORTABLE`, or arm64 without its SHA3 instructions, and x86-64), the stack under the
+call is zeroed too, 2 KB on arm64 and 4 KB elsewhere, once: the permutation's frames keep lanes of the state there.
 
 ## Parameters
 
 | Parameter | Description |
 |---|---|
-| `data` | the input, bytes or text |
+| `data` | the input, bytes (a text through `as_span()`) |
 | `n` | the number of bytes of output, any |
 
 ## Return value
@@ -32,15 +35,15 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    println(encoding::hex::encode(crypto::shake128::of("abc", 32)));
-    println(encoding::hex::encode(crypto::shake256::of("abc", 64)));
+    println(encoding::hex::encode(crypto::shake128::of(string("abc").as_span(), 32).as_span()));
+    println(encoding::hex::encode(crypto::shake256::of(string("abc").as_span(), 64).as_span()));
 }
 ```
 

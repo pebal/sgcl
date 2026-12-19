@@ -3,10 +3,10 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-#include "sgcl/core/deque.h"
-#include "sgcl/core/queue.h"
-#include "sgcl/core/stack.h"
-#include "tests/types.h"
+#include <sgcl/core/deque.h>
+#include <sgcl/core/queue.h>
+#include <sgcl/core/stack.h>
+#include <tests/types.h>
 
 #include <climits>
 #include <functional>
@@ -585,13 +585,13 @@ TEST(Adapters_Test, ComparisonsOnlyWhereTheContainerHasThem) {
 TEST(Adapters_Test, PriorityQueueMadeEmptyMovesNothing) {
     using Queue = sgcl::priority_queue<MoveMayThrow>;
     static_assert(std::is_nothrow_default_constructible_v<Queue>);
-    static_assert(std::is_nothrow_constructible_v<Queue, const std::less<MoveMayThrow>&>);
-    static_assert(!std::is_nothrow_constructible_v<Queue, const std::less<MoveMayThrow>&, const sgcl::vector<MoveMayThrow>&>);
+    static_assert(std::is_nothrow_constructible_v<Queue, const sgcl::less<MoveMayThrow>&>);   // the default Compare is sgcl::less (DESIGN 725, 755)
+    static_assert(!std::is_nothrow_constructible_v<Queue, const sgcl::less<MoveMayThrow>&, const sgcl::vector<MoveMayThrow>&>);
     static_assert(!noexcept(std::declval<Queue&>().push(std::declval<const MoveMayThrow&>())));
 
     Queue q;
     EXPECT_TRUE(q.empty());
-    Queue r{std::less<MoveMayThrow>()};
+    Queue r{sgcl::less<MoveMayThrow>()};
     EXPECT_EQ(r.size(), 0u);
     for (int v : {3, 1, 2}) {
         q.push(v);
@@ -634,7 +634,7 @@ TEST(Adapters_Test, MovedFromAndEmptyWorkAsEmpty) {
     std::vector<int> none;
     sgcl::priority_queue<int> from_nothing(none.begin(), none.end());
     EXPECT_TRUE(from_nothing.empty());
-    sgcl::priority_queue<int> from_empty{std::less<int>(), sgcl::vector<int>()};
+    sgcl::priority_queue<int> from_empty{sgcl::less<int>(), sgcl::vector<int>()};
     EXPECT_TRUE(from_empty.empty());
     sgcl::stack<int> stack_of_nothing(none.begin(), none.end());
     EXPECT_TRUE(stack_of_nothing.empty());

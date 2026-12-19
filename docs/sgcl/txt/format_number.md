@@ -39,8 +39,8 @@ keeps a [number_format](number_format/README.md), which resolves the locale once
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

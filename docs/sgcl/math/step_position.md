@@ -3,7 +3,7 @@
 # sgcl::math::step_position
 
 ```cpp
-#include "sgcl/math/interpolation.h"   // or "sgcl/math.h"
+#include <sgcl/math/interpolation.h>   // or <sgcl/math.h>
 
 namespace sgcl::math {
     enum class step_position : uint8_t {
@@ -28,8 +28,8 @@ Where the jumps of [easing](easing.md)`::steps(count, position)` fall, CSS's ste
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 using namespace sgcl;
 

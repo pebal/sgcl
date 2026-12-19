@@ -6,7 +6,7 @@
 // in the same form, for tools/html_vectors.py:
 //
 //	clang++ -std=c++20 -O1 -I. tools/html_driver.cpp -o /tmp/html_driver
-#include "tests/txt/html_dump.h"
+#include <tests/txt/html_dump.h>
 
 #include <cstdio>
 #include <iostream>

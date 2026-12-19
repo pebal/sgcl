@@ -3,7 +3,7 @@
 # sgcl::net::imap::mailbox_contents
 
 ```cpp
-#include "sgcl/net/imap/types.h"   // or "sgcl/net/imap.h"
+#include <sgcl/net/imap/types.h>   // or <sgcl/net/imap.h>
 
 namespace sgcl::net::imap {
     struct mailbox_contents {
@@ -15,7 +15,7 @@ namespace sgcl::net::imap {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 A mailbox as a [backend](backend/README.md)'s `open` gives it: UIDVALIDITY, the next UID, the highest mod-sequence and
 the [messages](stored_message.md) in ascending order of UID.
@@ -32,8 +32,8 @@ the [messages](stored_message.md) in ascending order of UID.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/imap.h"
+#include <sgcl/io.h>
+#include <sgcl/net/imap.h>
 
 using namespace sgcl;
 

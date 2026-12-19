@@ -1,0 +1,208 @@
+# The facts proof_sizes.py may use for sgcl/math/decimal.h and src/math/decimal.cpp (DESIGN 1298 part 4, 1337,
+# 1574). Every fact names, after `->`, the step of tests/math/proof/decimal.proof that carries it
+# (tools/proof_check.py checks that each label stands there); a site the tool leaves untranslated is carried by an
+# `argued` line the same way.
+header sgcl/math/decimal.h
+source src/math/decimal.cpp
+filter decimal round_away round_div pow10 strip_zeros magnitude_wide checked_scale wide_digits append format_value
+
+# The facts z3 needs where a value's bound comes from a path or a text it does not follow
+assume decimal_digits (bvuge bits (_ bv1 64)) -> L-digits
+assume _parse (bvule whole_first whole_last) -> L-parse
+assume _parse (bvule whole_last fraction_first) -> L-parse
+assume _parse (bvule fraction_first fraction_last) -> L-parse
+assume _parse (bvule fraction_last size) -> L-parse
+assume _parse (bvult size (_ bv4611686018427387904 64)) -> P-target
+assume _parse (bvule whole size) -> L-parse
+assume _parse (bvule fraction size) -> L-parse
+assume to_scientific (bvult {size:digits} (_ bv72057594037927936 64)) -> P-target
+assume to_scientific (bvuge {size:digits} (_ bv1 64)) -> L-text
+assume format_value each 2 (bvule places (_ bv2147483647 64)) -> L-format
+
+# The limb division writes its quotient over the count of limbs it is given (mutation run, DESIGN 1574: a count
+# past a two-limb array was ended by no other part)
+region div_1 0 2 elements
+
+argued decimal_digits: 64 - std::countl_zero(m | 1) -> L-digits
+argued decimal_digits: bits * 1233 -> L-digits
+argued decimal_digits: Pow10[d] -> L-digits
+argued decimal_digits_wide: 128 - std::countl_zero(uint64_t(m >> 64)) -> L-digits
+argued decimal_digits_wide: bits * 1233 -> L-digits
+argued decimal_digits_wide: Pow10Wide[size_t(d)] -> L-digits
+argued decimal_digits_wide: d + 1 -> L-digits
+argued decimal_digit_estimate: size_t((unsigned __int128)(bits - 1) * 1936274u / 6432163u) + 1 -> C-estimate
+argued decimal_digit_estimate: (unsigned __int128)(bits - 1) * 1936274u -> C-estimate
+argued decimal_digit_estimate: bits - 1 -> C-estimate
+argued decimal_digits: int64_t(d) -> L-digits
+argued round_div_pow10: int64_t(decimal_digits(n)) + 1 -> L-digits
+argued round_div_pow10: int64_t(decimal_digits(n)) -> L-digits
+argued round_div_pow10: int64_t(decimal_digits(d)) + k -> L-digits
+argued round_div_pow10: int64_t(decimal_digits(d)) -> L-digits
+argued pow10: Pow10[k] -> L-digits
+argued pow10: Pow10Wide[size_t(k)] -> L-digits
+argued strip_zeros: scale - lowest -> L-digits
+argued strip_zeros: int64_t(k) -> L-digits
+
+argued times_pow10: __int128(*v) * Pow10[k] -> L-word
+argued times_pow10: Pow10[k] -> L-word
+argued magnitude_wide: p[1] -> L-word
+argued magnitude_wide: p[0] -> L-word
+argued decimal_digits: uint64_t(0) - uint64_t(*v) -> L-word
+argued _add: int64_t(y->_scale) - x->_scale -> L-word
+argued _add: __int128(*xs) * detail::Pow10[k] -> L-word
+argued _add: detail::Pow10[k] -> L-word
+argued _add: yv - xv -> L-word
+argued _add: xv - yv -> L-word
+argued _add: xv + yv -> L-word
+argued _compare: __int128(*as) * detail::Pow10[-k] -> L-word
+argued _compare: detail::Pow10[-k] -> L-word
+argued _compare: __int128(*bs) * detail::Pow10[k] -> L-word
+argued _compare: detail::Pow10[k] -> L-word
+argued to_double: uint64_t(0) - uint64_t(*v) -> L-word
+argued to_int64: __int128(*v) * detail::Pow10[-_scale] -> L-word
+argued to_int64: int64_t(w) -> L-word
+# to_int64's and to_double's table reads at _scale: the tool reads a member of this as one value only in a const
+# body that writes nothing but its own locals (DESIGN 1574, fix round 3); these bodies read `*v`, a reference an
+# optional's operator* gives, and a tuple's bindings `[q, r]`, so the index is the steps' to argue
+argued to_int64: detail::Pow10[-_scale] -> L-word
+argued to_int64: detail::Pow10[_scale] -> L-word
+argued round_div: 2 * ar -> L-word
+
+argued _hash: 0x9e3779b97f4a7c15ull * (uint64_t(_kind) + 1) -> L-hash
+argued _hash: uint64_t(_kind) + 1 -> L-hash
+argued _hash: (unsigned __int128)x * y -> L-hash
+argued _hash: uint64_t(p & P) + uint64_t(p >> 61) -> L-hash
+argued _hash: r - P -> L-hash
+argued _hash: p[0] -> L-hash
+argued _hash: P - h -> L-hash
+
+argued _compare: double(a._unscaled.bit_length()) * 0.30102999566398120 - double(a._scale) -> L-compare
+argued _compare: double(a._unscaled.bit_length()) * 0.30102999566398120 -> L-compare
+argued _compare: double(b._unscaled.bit_length()) * 0.30102999566398120 - double(b._scale) -> L-compare
+argued _compare: double(b._unscaled.bit_length()) * 0.30102999566398120 -> L-compare
+argued _compare: ea - eb -> L-compare
+argued _compare: eb - ea -> L-compare
+
+argued operator*: int64_t(a._scale) + b._scale -> L-scale
+argued checked_scale: int32_t(scale) -> L-scale
+argued _compare: int64_t(a._scale) - b._scale -> L-scale
+argued div: int64_t(scale) - _scale + by._scale -> L-scale
+argued div: int64_t(scale) - _scale -> L-scale
+argued div_precision: int64_t(_scale) - by._scale -> L-scale
+argued div_precision: int64_t(x.precision()) - 1 - x._scale -> L-scale
+argued div_precision: int64_t(x.precision()) - 1 -> L-scale
+argued div_precision: int64_t(x.precision()) -> L-scale
+argued div_precision: adjusted(*this) - adjusted(by) -> L-scale
+argued div_precision: int64_t(digits) - adj -> L-scale
+argued div_precision: t - _scale + by._scale -> L-scale
+argued div_precision: t - _scale -> L-scale
+argued div_rem: int64_t(s) - _scale -> L-scale
+argued div_rem: int64_t(s) - by._scale -> L-scale
+argued rescale: int64_t(scale) - _scale -> L-scale
+argued rescale: int64_t(_scale) - scale -> L-scale
+argued round_precision: int64_t(precision()) -> L-scale
+argued round_precision: p - digits -> L-scale
+argued round_precision: int64_t(_scale) - drop -> L-scale
+argued trim_scale: int32_t(t) -> L-scale
+argued sqrt: int64_t(_scale) + 1 -> L-scale
+argued sqrt: int32_t(ideal) -> L-scale
+argued sqrt: int64_t(precision()) - 1 - _scale -> L-scale
+argued sqrt: int64_t(precision()) - 1 -> L-scale
+argued sqrt: int64_t(precision()) -> L-scale
+argued sqrt: -adj + 1 -> L-scale
+argued sqrt: int64_t(digits) - 1 - root_adj -> L-scale
+argued sqrt: int64_t(digits) - 1 -> L-scale
+argued sqrt: 2 * t - _scale -> L-scale
+argued sqrt: 2 * t -> L-scale
+argued sqrt: -k + 1 -> L-scale
+argued sqrt: 2 * extra -> L-scale
+
+argued _div_precision_wide: int64_t(digits) - ((da - 1 - sa) - (db - 1 - sb)) -> L-wide-div
+argued _div_precision_wide: (da - 1 - sa) - (db - 1 - sb) -> L-wide-div
+argued _div_precision_wide: da - 1 - sa -> L-wide-div
+argued _div_precision_wide: da - 1 -> L-wide-div
+argued _div_precision_wide: db - 1 - sb -> L-wide-div
+argued _div_precision_wide: db - 1 -> L-wide-div
+argued _div_precision_wide: int64_t(digits) - da + db -> L-wide-div
+argued _div_precision_wide: int64_t(digits) - da -> L-wide-div
+argued _div_precision_wide: x[xn] -> L-wide-div
+argued _div_precision_wide: detail::Pow10Wide[size_t(std::min<int64_t>(k, 19))] -> L-wide-div
+argued _div_precision_wide: nn * sizeof(Limb) -> L-wide-div
+argued _div_precision_wide: detail::div_1(q, n, nn, detail::Divisor(d[0])) -> L-wide-div
+argued _div_precision_wide: twice[dn] -> L-wide-div
+argued _div_precision_wide: dn + 1 -> L-wide-div
+argued _div_precision_wide: detail::Pow10Wide[size_t(digits)] -> L-wide-div
+argued _div_precision_wide: detail::Pow10Wide[size_t(digits) - 1] -> L-wide-div
+argued _div_precision_wide: size_t(digits) - 1 -> L-wide-div
+argued _div_precision_wide: sa - sb -> L-wide-div
+
+argued _parse: p[0] -> L-parse
+argued _parse: size - at -> L-parse
+argued _parse: p[at + i] -> L-parse
+argued _parse: at + i -> L-parse
+argued _parse: w[i] -> L-parse
+argued _parse: p[at] -> L-parse
+argued _parse: exponent * 10 + (p[at] - '0') -> L-parse
+argued _parse: exponent * 10 -> L-parse
+argued _parse: p[at] - '0' -> L-parse
+argued _parse: int64_t(fraction_last - fraction_first) - exponent -> L-parse
+argued _parse: p[first] -> L-parse
+argued _parse: int64_t(fraction_last - first) - (first < whole_last && fraction_first > whole_last) -> L-parse
+argued _parse: int64_t(fraction_last - first) -> L-parse
+argued _parse: fraction_last - first -> L-parse
+argued _parse: significant - 1 - scale -> L-parse
+argued _parse: significant - 1 -> L-parse
+argued _parse: m * 10 + (p[i] - '0') -> L-parse
+argued _parse: m * 10 -> L-parse
+argued _parse: p[i] - '0' -> L-parse
+argued _parse: p[i] -> L-parse
+argued _parse: int32_t(scale) -> L-parse
+argued _parse: m * 10 + unsigned(p[i] - '0') -> L-parse
+argued _parse: unsigned(p[i] - '0') -> L-parse
+argued _parse: p + whole_first -> L-parse
+argued _parse: p + fraction_first -> L-parse
+
+argued shortest: buf + sizeof buf -> L-shortest
+argued shortest: m * 10 + uint64_t(*p - '0') -> L-shortest
+argued shortest: m * 10 -> L-shortest
+argued shortest: *p - '0' -> L-shortest
+argued shortest: p + 1 + (p[1] == '+') -> L-shortest
+argued shortest: p + 1 -> L-shortest
+argued shortest: p[1] -> L-shortest
+argued shortest: int64_t(fraction) - exponent -> L-shortest
+argued shortest: int32_t(scale) -> L-shortest
+
+argued decimal_text: room + 40 -> L-text
+argued decimal_text: room + 40 - first -> L-text
+argued append: room + size -> L-text
+argued to_string: negative + (_scale <= 0 ? uint64_t(n) + (zero ? 0 : uint64_t(-int64_t(_scale))) : size_t(_scale) >= n ? uint64_t(_scale) + 2 : uint64_t(n) + 1) -> L-text
+argued to_string: uint64_t(n) + (zero ? 0 : uint64_t(-int64_t(_scale))) -> L-text
+argued to_string: uint64_t(_scale) + 2 -> L-text
+argued to_string: uint64_t(n) + 1 -> L-text
+argued to_string: size_t(_scale) - n -> L-text
+argued to_string: n - size_t(_scale) -> L-text
+argued to_string: digits.data() + n - size_t(_scale) -> L-text
+argued to_string: digits.data() + n -> L-text
+argued to_scientific: int64_t(digits.size()) - 1 - _scale -> L-text
+argued to_scientific: tail + sizeof tail -> L-text
+argued to_scientific: tail + 2 -> L-text
+argued to_scientific: digits.data() + 1 -> L-text
+argued to_scientific: at - tail -> L-text
+argued to_scientific: (_unscaled.sign() < 0) + digits.size() + (digits.size() > 1) + size_t(at - tail) -> L-text
+argued to_scientific: (_unscaled.sign() < 0) + digits.size() + (digits.size() > 1) -> L-text
+argued to_scientific: (_unscaled.sign() < 0) + digits.size() -> L-text
+argued wide_digits: '0' + rem % 10 -> L-text
+argued wide_digits: '0' + v % 10 -> L-text
+
+argued to_double: double(m) * Powers[-_scale] -> L-double
+argued to_double: Powers[_scale] -> L-double
+argued to_double: Powers[-_scale] -> L-double
+argued to_double: int64_t(precision()) -> L-double
+argued to_double: p - 1 - _scale -> L-double
+argued to_double: p - 1 -> L-double
+argued to_double: p - 800 -> L-double
+
+argued format_value: int64_t(places) - a.scale() -> L-format
+argued format_value: int32_t(std::min<size_t>(places + 1, INT32_MAX)) -> L-format
+argued format_value: int64_t(r.scale()) + int64_t(places + 1 - have) -> L-format
+argued format_value: head[head_size++] -> L-format

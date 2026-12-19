@@ -7,10 +7,14 @@
 // test file, every case of it (break_tests.h, generated with the tables);
 // the rest checks the interface over the algorithm — the range, the cursor
 // and the text held by a slice.
-#include "tests/types.h"
-#include "tests/txt/break_tests.h"
+#include <tests/common/linearity.h>
+#include <tests/types.h>
+#include <tests/txt/break_tests.h>
 
+#include <random>
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace {
     // A case of the UCD file as UTF-8, and the byte position of every
@@ -148,7 +152,7 @@ TEST(Segment_Tests, TheSentencesOfAText) {
     }
     EXPECT_EQ(joined, std::string(s.data(), s.size()));
     EXPECT_TRUE(txt::sentences(string()).empty());
-    static_assert(req::enumerable<txt::sentences>);
+    static_assert(req::declares<txt::sentences, family::enumerable<>>);
 }
 
 TEST(Segment_Tests, TheWordsOfATextAndWhatIsBetweenThem) {
@@ -162,7 +166,7 @@ TEST(Segment_Tests, TheWordsOfATextAndWhatIsBetweenThem) {
     EXPECT_EQ(segments, (std::vector<std::string>{"Ala", " ", "ma", " ", "kota", "."}));
 
     // The words themselves: the segments with something alphanumeric in them
-    auto is_word = [](slice<const char> w) { return w.runes().exists(txt::is_alnum); };
+    auto is_word = [](string_slice w) { return w.runes().exists(txt::is_alnum); };
     EXPECT_EQ(txt::word_breaks(s).count_of(is_word), 3u);
 
     // What the rules keep inside a word
@@ -183,7 +187,7 @@ TEST(Segment_Tests, TheWordsOfATextAndWhatIsBetweenThem) {
     EXPECT_EQ(txt::word_breaks(string("\U0001F1F5\U0001F1F1")).count(), 1u);
 
     // The same range machinery as the graphemes
-    static_assert(req::enumerable<txt::word_breaks>);
+    static_assert(req::declares<txt::word_breaks, family::enumerable<>>);
     EXPECT_EQ((*txt::word_breaks(s).begin()).data(), s.data());
 
     // words: the words alone, the same segments without the runs between
@@ -199,7 +203,7 @@ TEST(Segment_Tests, TheWordsOfATextAndWhatIsBetweenThem) {
     EXPECT_FALSE(txt::word_breaks(string(" . ")).empty());
     EXPECT_EQ(txt::words(string(" 3.14 ")).count(), 1u);
     EXPECT_EQ((*txt::words(string("  x")).begin()).size(), 1u);   // the first word, past the spaces before it
-    static_assert(req::enumerable<txt::words>);
+    static_assert(req::declares<txt::words, family::enumerable<>>);
 }
 
 TEST(Segment_Tests, WhatAHumanCountsAsACharacter) {
@@ -236,7 +240,7 @@ TEST(Segment_Tests, TheRangeIsARangeOfTheLibrary) {
     EXPECT_EQ(g.count(), 3u);
     EXPECT_FALSE(g.empty());
     EXPECT_TRUE(txt::graphemes(string()).empty());
-    static_assert(req::enumerable<txt::graphemes>);
+    static_assert(req::declares<txt::graphemes, family::enumerable<>>);
 
     // Every element is a slice of the text, with its position and size
     std::vector<std::pair<size_t, size_t>> at;
@@ -246,9 +250,9 @@ TEST(Segment_Tests, TheRangeIsARangeOfTheLibrary) {
     EXPECT_EQ(at, (std::vector<std::pair<size_t, size_t>>{{0, 3}, {3, 3}, {6, 1}}));
 
     // The mixin's operations, on slices
-    EXPECT_EQ(g.count_of([](slice<const char> c) { return c.size() > 1; }), 2u);
-    EXPECT_TRUE(g.exists([](slice<const char> c) { return c == "b"; }));
-    EXPECT_EQ(g.find_index([](slice<const char> c) { return c == "b"; }), 2u);
+    EXPECT_EQ(g.count_of([](string_slice c) { return c.size() > 1; }), 2u);
+    EXPECT_TRUE(g.exists([](string_slice c) { return c == "b"; }));
+    EXPECT_EQ(g.find_index([](string_slice c) { return c == "b"; }), 2u);
 
     // A range over a temporary holds the text: the slices stay good
     size_t n = 0;
@@ -308,7 +312,7 @@ TEST(Segment_Tests, WhereALineMayBeBroken) {
     EXPECT_EQ(txt::line_breaks(string("e-mail me")).count(), 3u);       // after the hyphen a line may break
     EXPECT_EQ(txt::line_breaks(string("漢字")).count(), 2u);    // between two ideographs it may
     EXPECT_TRUE(txt::line_breaks(string()).empty());
-    static_assert(req::enumerable<txt::line_breaks>);
+    static_assert(req::declares<txt::line_breaks, family::enumerable<>>);
 }
 
 TEST(Segment_Tests, WrappingToAWidth) {
@@ -485,21 +489,27 @@ TEST(Segment_Tests, TheCursorAtItsEdges) {
     EXPECT_EQ(txt::grapheme_next(crlf, 1), 2u);
     EXPECT_EQ(txt::grapheme_prev(crlf, 1), 0u);
 
-    // A C text: a null pointer is empty, an array is read to its first NUL
-    const char* null = nullptr;
-    EXPECT_EQ(txt::grapheme_count(null), 0u);
-    EXPECT_EQ(txt::grapheme_next(null, 3), 0u);
-    EXPECT_EQ(txt::grapheme_prev(null, 3), 0u);
-    EXPECT_EQ(txt::grapheme_start(null, 3), 0u);
+    // A C text. The cursor and the count read a string_view (DESIGN 672):
+    // a view of nothing (its data a null pointer) is empty, an array is
+    // read to its first NUL, one with none is given as a view of its size
+    EXPECT_EQ(txt::grapheme_count(string_view()), 0u);
+    EXPECT_EQ(txt::grapheme_next(string_view(), 3), 0u);
+    EXPECT_EQ(txt::grapheme_prev(string_view(), 3), 0u);
+    EXPECT_EQ(txt::grapheme_start(string_view(), 3), 0u);
     const char stopped[] = {'a', 'b', '\0', 'c'};
     EXPECT_EQ(txt::grapheme_count(stopped), 2u);
     EXPECT_EQ(txt::grapheme_next(stopped, 2), 2u);
     const char full[] = {'a', 'b'};                           // no NUL at all
-    EXPECT_EQ(txt::grapheme_count(full), 2u);
-    EXPECT_EQ(txt::grapheme_prev(full, 9), 1u);
-    EXPECT_TRUE(txt::graphemes(null).empty());
-    EXPECT_TRUE(txt::line_breaks(null).empty());
-    EXPECT_TRUE(txt::wrap(null, 10).empty());
+    EXPECT_EQ(txt::grapheme_count(string_view(full, sizeof full)), 2u);
+    EXPECT_EQ(txt::grapheme_prev(string_view(full, sizeof full), 9), 1u);
+    // the ranges keep the text, a slice with its owner: a C text is copied
+    // into a string first — a null pointer the empty string, an array read
+    // to its end
+    const char* null = nullptr;
+    EXPECT_EQ(txt::graphemes(string(full)).count(), 2u);
+    EXPECT_TRUE(txt::graphemes(string(null)).empty());
+    EXPECT_TRUE(txt::line_breaks(string(null)).empty());
+    EXPECT_TRUE(txt::wrap(string(null), 10).empty());
 
     // A very long cluster: one letter and ten thousand marks is one grapheme
     std::string marks = "a";
@@ -514,7 +524,7 @@ TEST(Segment_Tests, TheCursorAtItsEdges) {
 }
 
 TEST(Segment_Tests, WrapAndTruncateAtTheirLimits) {
-    auto texts = [](const vector<slice<const char>>& lines) {
+    auto texts = [](const vector<string_slice>& lines) {
         std::vector<std::string> out;
         for (auto& line : lines) {
             out.emplace_back(line.data(), line.size());
@@ -613,3 +623,149 @@ TEST(Segment_Tests, AMovedFromRangeIsTheEmptyOne) {
     expect_moved_from_is_empty<txt::sentences>("sentences");
     expect_moved_from_is_empty<txt::line_breaks>("line_breaks");
 }
+
+//------------------------------------------------------------------------------
+// The audit of 2026-10-09, txt-unicode 3 and 12: words looked ahead past the
+// marks after every code point, sentences looked for a lower case letter
+// from every position of an open tail — both quadratic in a run; and GB11
+// kept ExtPict ZWJ ZWJ ExtPict in one grapheme.
+//------------------------------------------------------------------------------
+namespace {
+    string run_of(const char* head, char32_t c, size_t n, const char* tail = "") {
+        std::string out = head;
+        char buf[utf8::max_width];
+        size_t w = utf8::encode(c, buf);
+        for (size_t i = 0; i < n; ++i) {
+            out.append(buf, w);
+        }
+        out += tail;
+        return string(out.data(), out.size());
+    }
+}
+
+TEST(Segment_Tests, LongRunsAreSegmentedInLinearTime) {
+    // "a" and a run of marks, of soft hyphens (Format) and of joiners
+    for (char32_t mark : {char32_t(0x0301), char32_t(0x00AD), char32_t(0x200D)}) {
+        EXPECT_LINEAR([mark](size_t n) { return run_of("a", mark, n); },
+                      [](const string& s) { return txt::words(s).count(); });
+        EXPECT_LINEAR([mark](size_t n) { return run_of("a", mark, n); },
+                      [](const string& s) { return txt::word_breaks(s).count(); });
+    }
+    // a mid letter before the run, where the look ahead is asked: once
+    EXPECT_LINEAR([](size_t n) { return run_of("a'", 0x0301, n, "b"); },
+                  [](const string& s) { return txt::words(s).count(); });
+    // "x." and a million spaces: the tail stays open over every one of them
+    EXPECT_LINEAR([](size_t n) { return run_of("x.", U' ', n, "y"); },
+                  [](const string& s) { return txt::sentences(s).count(); });
+    EXPECT_LINEAR([](size_t n) { return run_of("x.", U')', n, " y"); },
+                  [](const string& s) { return txt::sentences(s).count(); });
+}
+
+// The answers over the runs stay what the rules say
+TEST(Segment_Tests, TheAnswersOverLongRuns) {
+    // WB4: the marks belong to the letter, one word
+    EXPECT_EQ(txt::words(run_of("a", 0x0301, 1000)).count(), 1u);
+    // WB6/WB7 across the marks: "a'" + marks + "b" is one word
+    EXPECT_EQ(txt::words(run_of("a'", 0x0301, 1000, "b")).count(), 1u);
+    // SB8: a lower case letter after the spaces keeps the sentence open
+    EXPECT_EQ(txt::sentences(run_of("x.", U' ', 1000, "y")).count(), 1u);
+    // and an upper case one ends it
+    EXPECT_EQ(txt::sentences(run_of("x.", U' ', 1000, "Y")).count(), 2u);
+}
+
+TEST(Segment_Tests, TwoJoinersBetweenPicturesBreak) {
+    // GB11 is ExtPict Extend* ZWJ × ExtPict: the second joiner follows no
+    // picture, so the second picture begins a grapheme of its own
+    EXPECT_EQ(txt::grapheme_count(string("\U0001F6D1\u200D\u200D\U0001F6D1")), 2u);
+    EXPECT_EQ(txt::grapheme_count(string("\U0001F6D1\u200D\U0001F6D1")), 1u);
+    EXPECT_EQ(txt::grapheme_count(string("\U0001F6D1\u0301\u200D\U0001F6D1")), 1u);   // Extend before the joiner
+    EXPECT_EQ(txt::grapheme_count(string("\U0001F6D1\u200D\u0301\U0001F6D1")), 2u);   // and not after it
+}
+
+// The cursor starts from the nearest place before pos where a boundary is
+// certain whatever came before (close-txt: it walked from the start of the
+// text, and a walk of grapheme_next over 196 KB took 124 s in the fuzzing of
+// 2026-10-14). Against the iterator, which walks from the start: every byte
+// position of random texts of the classes whose rules look back (regional
+// indicators, the emoji joiner, the Indic conjuncts), marks, Hangul, CR LF,
+// controls and broken UTF-8
+TEST(Segment_Tests, TheCursorIsTheIterators) {
+    std::mt19937 rng(20261014);
+    const char* alphabet[] = {"a", "\r", "\n", "\x01", "\xCC\x81", "\xE2\x80\x8D", "\xF0\x9F\x87\xB5", "\xF0\x9F\x87\xB1",
+                              "\xF0\x9F\x91\xA9", "\xF0\x9F\x91\xA8", "\xE0\xA4\x95", "\xE0\xA5\x8D", "\xE0\xA4\xB7",
+                              "\xE1\x84\x80", "\xE1\x85\xA1", "\xE1\x86\xA8", "\xEA\xB0\x80", "\xFF", "\xC3", "\xE2\x82",
+                              "\x80", "\xE0\xA4\xBF", "\xF0\x9F\x8F\xBB", "\xD8\x80"};
+    for (int round = 0; round < 2000; ++round) {
+        std::string raw;
+        int n = int(rng() % 40);
+        for (int i = 0; i < n; ++i) {
+            raw += alphabet[rng() % std::size(alphabet)];
+        }
+        string text(raw.data(), raw.size());
+        std::vector<size_t> starts;
+        size_t at = 0;
+        for (auto g : txt::graphemes(text)) {
+            starts.push_back(at);
+            at += g.size();
+        }
+        starts.push_back(text.size());
+        size_t k = 0;
+        for (size_t pos = 0; pos < text.size(); ++pos) {
+            while (starts[k + 1] <= pos) {
+                ++k;
+            }
+            ASSERT_EQ(txt::grapheme_start(text, pos), starts[k]) << "round " << round << " pos " << pos;
+            ASSERT_EQ(txt::grapheme_next(text, pos), starts[k + 1]) << "round " << round << " pos " << pos;
+            ASSERT_EQ(txt::grapheme_prev(text, pos + 1), starts[k]) << "round " << round << " pos " << pos;
+        }
+    }
+}
+
+// A walk of the cursor over a text, forward and back, is linear in it
+TEST(Segment_Tests, ACursorWalkIsLinear) {
+    auto gen = [](size_t n) {
+        std::string t;
+        while (t.size() < n) {
+            t += "zażółć \xF0\x9F\x91\xA9\xE2\x80\x8D\xF0\x9F\x92\xBB e\xCC\x81 \xE0\xA4\x95\xE0\xA5\x8D\xE0\xA4\xB7 ";
+        }
+        return string(std::string_view(t));
+    };
+    EXPECT_LINEAR(gen, [](const string& text) {
+        size_t n = 0;
+        for (size_t at = 0; at < text.size(); at = txt::grapheme_next(text, at)) {
+            ++n;
+        }
+        for (size_t at = text.size(); at > 0; at = txt::grapheme_prev(text, at)) {
+            --n;
+        }
+        return n;
+    }, linearity::Options{.n = 4096});
+}
+
+// Without a dictionary in the program (tests_txt includes none of
+// sgcl/txt/dictionaries/; tests_txt_dictionaries does): no script has one,
+// and a run of Thai is what the rules alone make of it — every letter a
+// segment of word_breaks (WB999), the whole run one piece of line_breaks
+// (SA resolved to AL, LB28)
+TEST(Segment_Tests, WithoutADictionaryTheRulesAloneCutARun) {
+    for (auto s : {txt::script::thai, txt::script::lao, txt::script::khmer, txt::script::myanmar, txt::script::han,
+                   txt::script::hiragana, txt::script::katakana, txt::script::latin, txt::script::unknown}) {
+        EXPECT_FALSE(txt::has_dictionary(s)) << int(s);
+    }
+    string thai("ภาษาไทยง่ายนิดเดียว");
+    size_t lines = 0;
+    for (auto piece : txt::line_breaks(thai)) {
+        EXPECT_EQ(piece.size(), thai.size());
+        ++lines;
+    }
+    EXPECT_EQ(lines, 1u);
+    size_t segments = 0, clusters = 0;
+    for (auto it = txt::word_breaks(thai).begin(); it != txt::word_breaks(thai).end(); ++it) {
+        ++segments;
+    }
+    for (auto it = txt::graphemes(thai).begin(); it != txt::graphemes(thai).end(); ++it) {
+        ++clusters;
+    }
+    EXPECT_EQ(segments, clusters);
+}
+

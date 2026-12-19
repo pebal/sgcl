@@ -3,9 +3,9 @@
 # sgcl::txt::osa_distance
 
 ```cpp
-#include "sgcl/txt/distance.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/distance.h>   // or <sgcl/txt.h>
 
-size_t osa_distance(const string& a, const string& b, const distance_options& o = {});
+size_t osa_distance(string_view a, string_view b, const distance_options& o = {});
 ```
 
 Returns the optimal string alignment distance: Levenshtein's edits and the transposition of two neighbouring units,
@@ -28,7 +28,7 @@ by more).
 
 ## Complexity
 
-O(⌈m/64⌉·n) as [levenshtein](levenshtein.md): Hyyrö's bit-parallel algorithm.
+O(⌈m/64⌉·n) as [levenshtein](levenshtein.md): Hyyrö's bit-parallel algorithm, in the memory levenshtein takes.
 
 ## Exceptions
 
@@ -37,8 +37,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

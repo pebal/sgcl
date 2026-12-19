@@ -13,7 +13,9 @@ module's own (`bench_imap server`). The pairs therefore compare the two clients 
 ## Single operations
 
 `CASES=imap VARIANTS="sgcl go" benchmarks/compare.sh build-release`: one server for both sides (INBOX of 1000 messages
-of about 1 KB, "Big" of 100 messages of 10 KB, a memory_backend), every case one process a side, the best of three.
+of about 1 KB, "Big" of 100 messages of 10 KB, a memory_backend), every case one process a side, the best of three. The
+module's program ends a case that gets no answer with a `FAILED` line past its deadline, and the script ends any
+run, Go's too, at its time cap with a `TIMEOUT` line, as [the benchmarks of the engine](../../../garbage_collector/benchmarks.md) say.
 Nanoseconds per operation, less is better; the last column is SGCL's time over Go's. The cases:
 
 - `imap_noop`: NOOP and its answer, per command;

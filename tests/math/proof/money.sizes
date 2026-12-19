@@ -1,0 +1,49 @@
+# The facts proof_sizes.py may use for sgcl/math/money.h and src/math/money.cpp (DESIGN 1298 part 4, 1337). Every
+# fact names, after `->`, the step of tests/math/proof/money.proof that carries it (tools/proof_check.py checks that
+# each label stands there); a site the tool leaves untranslated is carried by an `argued` line the same way.
+# money's sizes are few: the text parse reads (positions in it, the length to_string would write), the count of
+# parts allocate and split make and the positions it sorts, and the narrowing of positions, counts and minor units
+# to fixed widths. The amounts themselves are decimals and big integers, exact at any size: no site.
+header sgcl/math/money.h
+source src/math/money.cpp
+filter money units_of common code_of mismatch convert operator+ operator- operator* format_value
+
+noreturn mismatch -> P-std
+
+# a currency's digits are 0 to 4 (CLDR's; two for a code it does not list)
+assume _parse (bvule currency_digits (_ bv4 64)) -> P-currency
+# the scan of the amount ends inside the text: whole_end and the digits after the point lie within it
+assume _parse (bvule whole_end {size:t}) -> L-scan
+assume _parse (bvule fraction {size:t}) -> L-scan
+
+# the scan of _parse: i and first are written in its loops, each step under its bound
+argued _parse: t[i] -> L-scan
+argued _parse: i - fraction_at -> L-scan
+argued _parse: first + 1 -> L-first
+argued _parse: t[first] -> L-first
+argued _parse: whole_end - first -> L-first
+argued _parse: size_t(nonzero && digits_at > amount_at) + (whole_end - first) + (scale ? 1 + scale : 0) + 4 -> L-written
+argued _parse: size_t(nonzero && digits_at > amount_at) + (whole_end - first) + (scale ? 1 + scale : 0) -> L-written
+argued _parse: size_t(nonzero && digits_at > amount_at) + (whole_end - first) -> L-written
+argued _parse: amount_at + a.error().offset() -> L-offset
+
+# allocate's order: the positions 0 to n - 1, permuted
+argued allocate: remainders[a] -> L-order
+argued allocate: remainders[b] -> L-order
+argued allocate: units[order[size_t(k)]] -> L-order
+argued allocate: order[size_t(k)] -> L-order
+
+# format_value: the digits are a text in memory, the scale an int32_t or the currency's digits, the field's left pad
+# at most the pad
+assume format_value (bvult {size:digits} (_ bv72057594037927936 64)) -> P-target
+assume format_value (bvule zeros (_ bv2147483652 64)) -> L-field
+assume format_value (bvule places (_ bv2147483647 64)) -> L-field
+assume format_value (bvule before pad) -> L-field
+argued format_value: int64_t(m._currency.digits()) - scale -> L-field
+argued format_value: n + (zero ? 0 : size_t(-scale)) -> L-field
+argued format_value: size_t(a.sign() < 0) + body + (m._currency ? 4 : 0) -> L-field
+argued format_value: size_t(a.sign() < 0) + body -> L-field
+argued format_value: digits.substr(from, to - from) -> L-field
+argued format_value: to - from -> L-field
+argued format_value: to - std::max(from, digits.size()) -> L-field
+argued format_value: spec.width - length -> L-field

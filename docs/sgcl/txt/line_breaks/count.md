@@ -26,19 +26,20 @@ None.
 
 ## Notes
 
-`count()` counts every element; `count_of(pred)` of [mixin::enumerable](../../core/mixin/enumerable/README.md) counts those a
+`count()` counts every element; `count_of(pred)` of [mixin::container_ops](../../core/mixin/container_ops/README.md) counts those a
 predicate accepts.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 
 int main() {
-    println("{} pieces", txt::line_breaks("Zażółć gęślą jaźń — a potem 漢字").count());
+    string text = "Zażółć gęślą jaźń — a potem 漢字";
+    println("{} pieces", txt::line_breaks(text).count());
 }
 ```
 

@@ -8,12 +8,9 @@ template<class Pred>
 auto wait(mutex::guard& g, Pred pred)                         // (2)
     noexcept(std::is_nothrow_copy_constructible_v<Pred> &&
              std::is_nothrow_move_constructible_v<Pred>);
-template<class Lock>
-    requires (!std::is_same_v<Lock, mutex::guard>)
-void wait(Lock& lock);                                        // (3)
-template<class Lock, class Pred>
-    requires (!std::is_same_v<Lock, mutex::guard>)
-void wait(Lock& lock, Pred pred);                             // (4)
+void wait(auto&& lock);                                       // (3)
+template<class Pred>
+void wait(auto&& lock, Pred pred);                            // (4)
 ```
 
 Lets go of the mutex, waits for a notify and takes the mutex back. The waiter is put on the queue before the mutex
@@ -25,10 +22,18 @@ is let go of, so no notify made under the mutex after the wait began is lost.
    for the notify and for the mutex holding no thread, and `cv.wait(g).wait()` on a thread, which blocks.
 2. The same until `pred()` is `true`: the predicate is checked under the mutex before every wait, and a wait is
    made only while it is `false`. The operation keeps a copy of `pred`.
-3. A thread's wait with a lock over the mutex that has `unlock()` and `lock()`, such as
-   `std::unique_lock<sgcl::async::mutex>`: blocks the thread.
+3. A thread's wait with a lock of its own over the mutex: any type with `lock()` and `unlock()`, the two calls the
+   wait makes (the standard's BasicLockable, as `std::condition_variable_any` takes) — a
+   `std::unique_lock<sgcl::async::mutex>`, the [mutex](../mutex/README.md) itself, a lock of the program's own,
+   with or without `try_lock()`. It blocks the thread. The lock is taken as it is given, by reference, since its
+   `unlock()` and `lock()` change it, a temporary too (`cv.wait(std::unique_lock(m, std::adopt_lock))`, whose end
+   gives the mutex back). A type without `lock()` or `unlock()` does not compile; nor does a guard, which takes
+   (1).
 4. The same until `pred()` is `true`, checked under the mutex before every wait.
 
+- (3–4) A thread's alone: a task on a worker writes `co_await cv.wait(g)` or `co_await cv.wait(g, pred)`, and a
+  build with assertions says so at the call, whether or not it would wait (`wait(lock) blocks the worker: co_await
+  cv.wait(guard) from a task`), as at the `.wait()` of (1) and (2).
 - (1–4) When the wait returns, the mutex is held again, by the guard or by the lock. There is no spurious wakeup,
   but the condition may have changed between the notify and the mutex taken back: (2) and (4) check it again, and a
   use of (1) or (3) checks it in a loop of its own.
@@ -38,7 +43,7 @@ is let go of, so no notify made under the mutex after the wait began is lost.
 | Parameter | Description |
 |---|---|
 | `g` | the guard that holds the mutex locked; it holds it again when the wait ends |
-| `lock` | a lock over the mutex, locked; locked again when the wait ends |
+| `lock` | a lock over the mutex, any type with `lock()` and `unlock()`, locked; locked again when the wait ends |
 | `pred` | the condition waited for, called under the mutex with no arguments, returning a value tested as `bool` |
 
 ## Return value
@@ -49,9 +54,9 @@ is let go of, so no notify made under the mutex after the wait began is lost.
 
 ## Complexity
 
-A wait makes a channel of one signal for its waiter and pushes it on the queue, unlocks the mutex and locks it again
-once notified; (2) and (4) as many times as the predicate is `false`. In a task, (1) and (2) carried out make a task
-of their own, one frame on the managed heap.
+A wait makes its waiter, two words on the managed heap, and pushes it on the queue, unlocks the mutex and locks it
+again once notified; (2) and (4) as many times as the predicate is `false`. In a task, (1) and (2) carried out make
+a task of their own, one frame on the managed heap.
 
 ## Exceptions
 
@@ -61,12 +66,19 @@ of their own, one frame on the managed heap.
   waiting task, the wake must start the scheduler's workers and a thread cannot be started
   ([README: The rules](../README.md#the-rules), 5).
 
+## Notes
+
+In a destructor the collector runs (a member of garbage, a local of an abandoned task), on a condition variable that
+dies in the same sweep, every form of `wait` returns at once, as a spurious wake: the lock or the guard still held,
+the predicate not looked at: nothing of its state is read ([the rules of core](../../core/README.md#the-rules), rule
+5).
+
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <mutex>
 
 using namespace sgcl;
@@ -114,4 +126,5 @@ all played
 
 - [notify_one](notify_one.md), [notify_all](notify_all.md): what ends the wait
 - [scoped_lock](../mutex/scoped_lock.md): the guard of a task
+- [family::lockable](../family/lockable.md): the mutexes declared Lockable; (3) and (4) ask no family
 - [sgcl::async::condition_variable](README.md)

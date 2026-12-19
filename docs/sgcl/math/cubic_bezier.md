@@ -3,18 +3,20 @@
 # sgcl::math::cubic_bezier
 
 ```cpp
-#include "sgcl/math/bezier.h"   // or "sgcl/math.h"
+#include <sgcl/math/bezier.h>   // or <sgcl/math.h>
 
 namespace sgcl::math {
-    struct cubic_bezier;
+    struct cubic_bezier {
+        using families = sgcl::families<family::bezier>;
+    };
 }
 ```
 
 `sgcl::math::cubic_bezier` is a cubic Bézier curve of the plane: from `p0`, leaving towards `p1`, arriving from the
 direction of `p2`, at `p3` — the `C` of an SVG path, the curve of a PostScript or CFF glyph, of a vector drawing.
 What a renderer asks of one is here: the point and the tangent at a parameter `t` from 0 to 1, a split into two
-cubics, the tight bounding box, a polyline within a tolerance and the length. A value of four [point](point.md)s;
-[quadratic_bezier](quadratic_bezier.md) is the curve of one control point.
+cubics, the tight bounding box, a polyline within a tolerance and the length. A value of four [point](point.md)s,
+32 bytes, trivially copyable; [quadratic_bezier](quadratic_bezier.md) is the curve of one control point.
 
 ## Rules
 
@@ -31,6 +33,9 @@ cubics, the tight bounding box, a polyline within a tolerance and the length. A 
   coordinate is zero, the roots of a quadratic.
 
 ## Member objects
+
+An aggregate of its control points: `{p0, p1, p2, p3}`, `cubic_bezier(p0, p1, p2, p3)` or designated,
+`{.p0 = …, .p3 = …}`; a point not given is at the origin.
 
 | Member | Description |
 |---|---|
@@ -60,9 +65,9 @@ cubics, the tight bounding box, a polyline within a tolerance and the length. A 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 using namespace sgcl;
 
@@ -97,4 +102,5 @@ Output:
 - [quadratic_bezier](quadratic_bezier.md): the curve of one control point
 - [easing](easing.md): CSS's cubic-bezier(), a cubic of the progress
 - [point](point.md), [rect](rect.md): what the curve is made of and its bounds
+- [family::bezier](family/bezier.md): the family of the curves, and a function over any of them
 - [README: math](README.md)

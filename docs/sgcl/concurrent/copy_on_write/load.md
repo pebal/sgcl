@@ -31,16 +31,19 @@ None.
 
 ## Notes
 
-Wait-free, and never blocked by a writer: a writer builds its value apart and swings the pointer, so a reader sees
-the old value whole or the new value whole, never a part of one. Two loads may see two values; what has to be read
+Lock-free, not wait-free, and never blocked by a writer: the load reads the word again while a writer replaces it
+between the load's two reads, but it never waits for a writer in progress, since a writer builds its value apart and
+swings the pointer, so a reader sees the old value whole or the new value whole, never a part of one. It writes
+nothing of the container: only the collector's words, the thread's own hazard pointer and the barrier of the
+snapshot it copies. Two loads may see two values; what has to be read
 as one is read through one snapshot.
 
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

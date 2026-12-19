@@ -9,10 +9,10 @@
 // without its catch-alls, each answered by the pattern that serves it (and
 // the values of its wildcards), a 404, a 405 with Allow, or a 307 with
 // Location. Then the patterns that do not parse.
-#include "tests/types.h"
-#include "sgcl/net/http/detail/router.h"
-#include "route_oracle.h"
-#include "router_legacy.h"
+#include <tests/types.h>
+#include <src/net/http/detail/router.h>
+#include <tests/net/http/route_oracle.h>
+#include <tests/net/http/router_legacy.h>
 
 #include <random>
 #include <string>
@@ -30,7 +30,7 @@ namespace {
                 EXPECT_EQ(t.pattern(f.index).text, q.pattern) << where;
                 std::string values;
                 for (auto& v : f.values) {
-                    values += (values.empty() ? "" : "&") + std::string(v.first.view()) + "=" + std::string(v.second.view());
+                    values += (values.empty() ? "" : "&") + std::string(v.first.as_string_view()) + "=" + std::string(v.second.as_string_view());
                 }
                 EXPECT_EQ(values, q.values) << where;
                 break;
@@ -164,8 +164,8 @@ TEST(HttpRouter_Tests, TheLookupOfViewsAnswersAsTheOneOfStrings) {
                     EXPECT_EQ(now.index, was.index) << where;
                     ASSERT_EQ(now.values.size(), was.values.size()) << where;
                     for (size_t v = 0; v < was.values.size(); ++v) {
-                        EXPECT_EQ(std::string(now.values[v].first.view()), was.values[v].first) << where;
-                        EXPECT_EQ(std::string(now.values[v].second.view()), was.values[v].second) << where;
+                        EXPECT_EQ(std::string(now.values[v].first.as_string_view()), was.values[v].first) << where;
+                        EXPECT_EQ(std::string(now.values[v].second.as_string_view()), was.values[v].second) << where;
                     }
                 }
                 ++compared;

@@ -3,20 +3,20 @@
 # sgcl::txt::collator::operator==
 
 ```cpp
-bool operator==(const collator&) const noexcept = default;
+bool operator==(const collator& other) const noexcept;
 ```
 
 Checks whether two collators put text in the same order: the same language's table, the same strength and the same
 settings settled on. It is what a prepared searcher and a prepared text have to agree on before one can answer
-about the other ([collated_text::find](../collated_text/find.md)). Every member takes part, and the two that are
-worked out rather than given follow from the ones that are, so the comparison costs a few words and cannot say no
-where the rest said yes. `!=` is its negation.
+about the other ([collated_text::find](../collated_text/find.md)). A copy shares what its collator was made with
+and is equal to it at once; two collators made apart are compared by their settings, a few words, so two made with
+the same settings are equal. `!=` is its negation.
 
 ## Parameters
 
 | Parameter | Description |
 |---|---|
-| The unnamed parameter | the collator compared with this one |
+| `other` | the collator compared with this one |
 
 ## Return value
 
@@ -33,8 +33,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

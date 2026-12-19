@@ -15,8 +15,8 @@
 // (dgettext, dngettext over the same .mo) and ICU 78's MessageFormat, C
 // programs over the same inputs, run in a scratch directory: neither is in
 // the tree.
-#include "benchmarks/common.h"
-#include "sgcl/txt.h"
+#include <benchmarks/common.h>
+#include <sgcl/txt.h>
 
 #include <cstdio>
 #include <cstring>
@@ -92,7 +92,7 @@ int main(int argc, char** argv) {
             return c.translate(ids[k * 10], plurals[k], uint64_t(i % 30)).size();
         });
     } else if (!std::strcmp(variant, "parse")) {
-        slice<const byte> bytes(mo.data(), mo.size());
+        span<const byte> bytes(mo.data(), mo.size());
         ns = per_op(200, [&](size_t) { return txt::catalog::parse_mo(bytes)->size(); }) / 1000.0;
     } else {
         txt::message_format m(string("{n, plural, one {# plik} few {# pliki} other {# plików}} w katalogu {dir}, "

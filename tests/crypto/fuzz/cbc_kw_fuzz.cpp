@@ -16,7 +16,7 @@
 //
 //   SGCL_FUZZ_LIBS="-I/opt/homebrew/opt/openssl@3/include /opt/homebrew/opt/openssl@3/lib/libcrypto.dylib" \
 //       sh tests/fuzz/run.sh tests/crypto/fuzz/cbc_kw_fuzz.cpp 300
-#include "sgcl/crypto/crypto.h"
+#include <sgcl/crypto/crypto.h>
 
 #include <openssl/evp.h>
 
@@ -29,8 +29,8 @@ namespace {
     using namespace sgcl;
     using bytes = std::vector<uint8_t>;
 
-    slice<const byte> view(const uint8_t* p, size_t n) {
-        return slice<const byte>(reinterpret_cast<const byte*>(p), n);
+    span<const byte> view(const uint8_t* p, size_t n) {
+        return span<const byte>(reinterpret_cast<const byte*>(p), n);
     }
 
     void check(bool ok, const char* what) {
@@ -59,7 +59,7 @@ namespace {
     }
 
     bool same(const crypto::secret_bytes& v, const bytes& b) {
-        return v.size() == b.size() && (b.empty() || std::memcmp(v.as_slice().data(), b.data(), b.size()) == 0);
+        return v.size() == b.size() && (b.empty() || std::memcmp(v.as_span().data(), b.data(), b.size()) == 0);
     }
 }
 
@@ -81,7 +81,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         vector<byte> ct = enc.encrypt(view(p, n));
         check(same(ct, expected), "the padded encryption");
         crypto::aes_cbc dec(view(key, ks), view(iv, 16));
-        auto back = dec.decrypt(slice<const byte>(ct.data(), ct.size()));
+        auto back = dec.decrypt(span<const byte>(ct.data(), ct.size()));
         check(back && back->size() == n && (n == 0 || std::memcmp(back->data(), p, n) == 0), "the round trip");
         // whole blocks in pieces
         size_t whole = n / 16 * 16;
@@ -91,7 +91,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         crypto::aes_cbc pieces(view(key, ks), view(iv, 16));
         for (size_t at = 0, k = 0; at < whole; ++k) {
             size_t take = std::min(whole - at, size_t(16) * (1 + data[(k % 16) + 1] % 9));
-            pieces.encrypt_blocks(slice<byte>(reinterpret_cast<byte*>(mine.data() + at), take), view(mine.data() + at, take));
+            pieces.encrypt_blocks(span<byte>(reinterpret_cast<byte*>(mine.data() + at), take), view(mine.data() + at, take));
             at += take;
         }
         check(mine == raw, "the blocks in pieces");
@@ -114,8 +114,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         check(ossl(wp, key, nullptr, p, n, true, true, expected), "OpenSSL refused to wrap with padding");
         vector<byte> mine = kek.wrap_padded(view(p, n));
         check(same(mine, expected), "wrap_padded");
-        auto back = kek.unwrap_padded(slice<const byte>(mine.data(), mine.size()));
-        check(back && back->size() == n && std::memcmp(back->as_slice().data(), p, n) == 0, "the padded round trip");
+        auto back = kek.unwrap_padded(span<const byte>(mine.data(), mine.size()));
+        check(back && back->size() == n && std::memcmp(back->as_span().data(), p, n) == 0, "the padded round trip");
     }
     if (n >= 16 && n % 8 == 0) {
         check(ossl(w, key, nullptr, p, n, true, true, expected), "OpenSSL refused to wrap");

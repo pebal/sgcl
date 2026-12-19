@@ -1,0 +1,1 @@
+{"identifier":{"type":"dns","value":"a.test"},"status":"pending","wildcard":true,"expines":"2026-10-05T10:00:00Z","challenges":[{"type":"","url":"httPs://ca/ch/1","status":"pending","token":"a0!"}]}

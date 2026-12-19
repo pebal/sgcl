@@ -28,8 +28,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <limits>
 
 using namespace sgcl;
@@ -37,7 +37,7 @@ using namespace sgcl;
 int main() {
     ordered_set<int> s;
     println("{}", s.max_size() == size_t(std::numeric_limits<ptrdiff_t>::max()));
-    println("{}", s.max_bucket_count() == s.max_size());
+    println("{}", s.max_bucket_count() < s.max_size());
 }
 ```
 

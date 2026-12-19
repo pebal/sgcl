@@ -3,7 +3,7 @@
 # sgcl::encoding::asn1::oid
 
 ```cpp
-#include "sgcl/encoding/asn1.h"   // or "sgcl/encoding.h"
+#include <sgcl/encoding/asn1.h>   // or <sgcl/encoding.h>
 
 namespace sgcl::encoding {
     class asn1 {
@@ -29,6 +29,11 @@ an arc at most 31 bits; an arc here is of any size (`2.25.<a UUID>` has 128 bits
   (`2.25.<a UUID>` takes 20).
 - **The order is arc by arc**, a prefix first (`1.2` < `1.2.3` < `1.10`), which is the order of the DER bytes;
   [starts_with](starts_with.md) asks whether one names a subtree of another.
+- **The project's arc**: [encoding::sgcl_arc](../README.md#constants) is `1.3.6.1.4.1.67295`, the arc of the SGCL
+  Project's IANA Private Enterprise Number, a constant made by the compiler. Its sub-arc `.1` is the examples' (of
+  the docs and the tests), with no meaning outside them, as the time-stamping policy `1.3.6.1.4.1.67295.1.1` of
+  [tsp](../../crypto/tsp.md); `.2` onward is what the library defines for itself (none yet).
+  `id.starts_with(encoding::sgcl_arc)` asks whether an identifier is the project's.
 - `oid` holds no tracked word: it lives anywhere. `println("{}", id)` writes it dotted.
 
 ## Member functions
@@ -53,8 +58,8 @@ an arc at most 31 bits; an arc here is of any size (`2.25.<a UUID>` has 128 bits
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

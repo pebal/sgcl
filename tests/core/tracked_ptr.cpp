@@ -3,7 +3,8 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-#include "tests/types.h"
+#include <tests/types.h>
+#include <tests/common/type_name.h>
 
 TEST(TrackedGcTrackedPtr_Tests, DefaultConstructor) {
     { // stack
@@ -221,6 +222,38 @@ TEST(TrackedGcTrackedPtr_Tests, is) {
     EXPECT_FALSE(alias.is<int>());
 }
 
+// is<U>() of an object the library made, asked in the program (DESIGN 580,
+// same-type): the text of collector::heap_snapshot() is a string the
+// library builds (src/core/collector.cpp: string(std::string_view)), past
+// a page a buffer of StringByte made by the library's code, which records
+// the library's typeinfo of StringByte[]. In the shared build (SGCL_SHARED)
+// that hidden type has a typeinfo per image, unique and compared by
+// address, so typeid's == with the program's typeid(StringByte[]) is false
+// for the very type; one image in the static build.
+namespace {
+    struct SnapshotLink {
+        tracked_ptr<SnapshotLink> next;
+    };
+}
+
+TEST(TrackedGcTrackedPtr_Tests, IsSeesATypeTheLibraryMade) {
+    tracked_ptr<SnapshotLink> chain;
+    for (int i = 0; i < 4000; ++i) {   // nodes and edges enough for the text to pass a page (64 KB)
+        tracked_ptr<SnapshotLink> link = make_tracked<SnapshotLink>();
+        link->next = chain;
+        chain = link;
+    }
+    string text = collector::heap_snapshot();
+    ASSERT_GT(text.size(), 70000u) << "the snapshot is a slot, not a buffer: the case is not reached";
+    tracked_ptr<const void> owner = string_slice(text).owner();
+    ASSERT_TRUE(is_type(&owner.type(), typeid(detail::StringByte[]))) << owner.type().name();
+    EXPECT_TRUE(owner.is<detail::StringByte[]>());
+    EXPECT_FALSE(owner.is<detail::StringByte>());
+    EXPECT_FALSE(owner.is<unsigned char[]>());
+    tracked_ptr<const SnapshotLink> held = chain;
+    EXPECT_TRUE(held.is<SnapshotLink>());
+}
+
 TEST(TrackedGcTrackedPtr_Tests, as) {
     tracked_ptr<Bar> bar = make_tracked<Foo>(8);
     tracked_ptr<Baz> baz = bar.as<Baz>();
@@ -301,7 +334,7 @@ TEST(TrackedGcTrackedPtr_Tests, ToSharedHoldsTheObjectFromUnmanagedMemory) {
     };
     collector::force_collect(true);
     auto live0 = collector::get_live_object_count();
-    std::vector<std::shared_ptr<Node>> unmanaged;   // a std container: where no tracked_ptr may live
+    std::vector<std::shared_ptr<Node>> unmanaged;   // a std container: where no tracked_ptr may live // std-shared: to_shared keeps the object from it
     off_frame([&] {
         tracked_ptr node = make_tracked<Node>();
         node->next = make_tracked<Node>();
@@ -335,7 +368,7 @@ TEST(TrackedGcTrackedPtr_Tests, ToSharedOfNullAndOfAnAlias) {
     };
     tracked_ptr<Node> null;
     EXPECT_EQ(null.to_shared(), nullptr);
-    std::shared_ptr<int> value;
+    std::shared_ptr<int> value;   // std-shared: to_shared of an alias keeps the whole object
     {
         tracked_ptr node = make_tracked<Node>();
         tracked_ptr<int> alias(&node->value);
@@ -351,7 +384,7 @@ TEST(TrackedGcTrackedPtr_Tests, ToSharedAcrossThreads) {
     struct Node {
         sgcl::atomic<int> hits = {0};
     };
-    std::shared_ptr<Node> shared;
+    std::shared_ptr<Node> shared;   // std-shared: to_shared's holder shared across threads as std shares it
     {
         tracked_ptr node = make_tracked<Node>();
         shared = node.to_shared();

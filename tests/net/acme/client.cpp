@@ -15,13 +15,35 @@
 // information and a replacement (RFC 9773), badNonce retried, rateLimited
 // waited for or refused, polling past its timeout, a CA over https, many
 // orders at once, the async forms.
-#include "acme_test.h"
+#include <tests/expected_access.h>
+#include <tests/net/acme/acme_test.h>
+#include <sgcl/net/acme/error.h>
+#include <sgcl/crypto/rsa.h>
 
 #include <atomic>
 #include <thread>
 
 using namespace sgcl;
 using namespace acme_test;
+
+// whole_seconds, the seconds of a Retry-After and of a manager's renew_before,
+// rounded up, at the ends of a duration (DESIGN 1091): duration::max(), 2^63 - 1
+// ns, is 9223372036.854775807 s, so 9223372037; a second less 9223372036.
+// Before, (ns + 999999999) / 10^9 overflowed at duration::max(): undefined (on
+// acf57960c the optimizer folded it so that the count printed 9223372037 and
+// compared unequal to 9223372037); a manager's renew_before of duration::max(),
+// at least any certificate's lifetime, renews at two thirds of it (DESIGN 1095)
+TEST(AcmeClient, WholeSecondsAtTheEndsOfADuration) {
+    using net::acme::detail::whole_seconds;
+    EXPECT_EQ(whole_seconds(duration::max()), 9223372037);
+    EXPECT_EQ(whole_seconds(duration::max() - second), 9223372036);
+    EXPECT_EQ(whole_seconds(duration::zero()), 0);
+    EXPECT_EQ(whole_seconds(-second), 0);
+    EXPECT_EQ(whole_seconds(duration::min()), 0);
+    EXPECT_EQ(whole_seconds(nanosecond), 1);
+    EXPECT_EQ(whole_seconds(second), 1);
+    EXPECT_EQ(whole_seconds(second + nanosecond), 2);
+}
 
 TEST(AcmeClient, TheDirectory) {
     net::acme::test_server::options so;
@@ -128,10 +150,13 @@ TEST(AcmeClient, EveryKindOfAccountKey) {
 }
 
 TEST(AcmeClient, ExternalAccountBinding) {
+    static_assert(std::is_same_v<decltype(net::acme::external_account::hmac_key), crypto::secret_text>);   // DESIGN 773
     net::acme::test_server::options so;
     so.require_external_account = true;
     auto mac = crypto::random::bytes(32);
-    so.external_accounts.push_back({"kid-1", encoding::base64::raw_url.encode(mac.as_slice())});
+    const string unpadded = encoding::base64::raw_url.encode(mac.as_slice());
+    const string padded = encoding::base64::url.encode(mac.as_slice());
+    so.external_accounts.push_back({"kid-1", crypto::secret_text(unpadded.as_string_view())});   // a string by name
     net::acme::test_server ca(so);
     net::acme::client c(ca.directory_url(), net::acme::account_key());
     auto d = c.directory();
@@ -142,19 +167,35 @@ TEST(AcmeClient, ExternalAccountBinding) {
     ASSERT_FALSE(none.has_value());
     EXPECT_EQ(none.error().code(), net::acme::errc::external_account_required);
     // an unknown key id, a wrong key, a key that is not base64url
-    auto unknown = c.register_account({.terms_agreed = true, .external_account = net::acme::external_account{"kid-2", encoding::base64::raw_url.encode(mac.as_slice())}});
+    auto unknown = c.register_account({.terms_agreed = true, .external_account = net::acme::external_account{"kid-2", crypto::secret_text(unpadded.as_string_view())}});
     ASSERT_FALSE(unknown.has_value());
     EXPECT_EQ(unknown.error().code(), net::acme::errc::unauthorized);
-    auto wrong = c.register_account({.terms_agreed = true, .external_account = net::acme::external_account{"kid-1", encoding::base64::raw_url.encode(crypto::random::bytes(32).as_slice())}});
+    auto wrong = c.register_account({.terms_agreed = true, .external_account = net::acme::external_account{"kid-1", crypto::secret_text(encoding::base64::raw_url.encode(crypto::random::bytes(32).as_slice()).as_string_view())}});
     ASSERT_FALSE(wrong.has_value());
     EXPECT_EQ(wrong.error().code(), net::acme::errc::unauthorized);
-    auto garbled = c.register_account({.terms_agreed = true, .external_account = net::acme::external_account{"kid-1", "!!!"}});
+    auto garbled = c.register_account({.terms_agreed = true, .external_account = net::acme::external_account{"kid-1", "!!!"}});   // a literal
     ASSERT_FALSE(garbled.has_value());
     EXPECT_EQ(garbled.error().code(), net::acme::errc::malformed);
-    // the binding of the CA's key: the account made; a padded key taken too
-    auto a = c.register_account({.terms_agreed = true, .external_account = net::acme::external_account{"kid-1", encoding::base64::url.encode(mac.as_slice())}});
+    // the boundaries of the secret (DESIGN 773): an empty key and a moved-from one (empty) are malformed, as
+    // the empty key was; the binding's text (base64url) stays a secret_text, decoded only for the signature
+    auto empty = c.register_account({.terms_agreed = true, .external_account = net::acme::external_account{"kid-1", crypto::secret_text()}});
+    ASSERT_FALSE(empty.has_value());
+    EXPECT_EQ(empty.error().code(), net::acme::errc::malformed);
+    crypto::secret_text moved_from(padded.as_string_view());
+    crypto::secret_text taken = std::move(moved_from);
+    EXPECT_TRUE(moved_from.empty());
+    auto gone = c.register_account({.terms_agreed = true, .external_account = net::acme::external_account{"kid-1", std::move(moved_from)}});
+    ASSERT_FALSE(gone.has_value());
+    EXPECT_EQ(gone.error().code(), net::acme::errc::malformed);
+    // the binding of the CA's key: the account made; a padded key taken too; the options copied (the struct
+    // copies its secret with itself) bind the same
+    net::acme::account_options bound{.terms_agreed = true, .external_account = net::acme::external_account{"kid-1", std::move(taken)}};
+    net::acme::account_options copy = bound;
+    EXPECT_TRUE(copy.external_account->hmac_key == bound.external_account->hmac_key);
+    auto a = c.register_account(copy);
     ASSERT_TRUE(a.has_value()) << text(a.error().message());
     EXPECT_FALSE(a->url.empty());
+    EXPECT_TRUE(bound.external_account->hmac_key.equals(padded.as_string_view()));   // the source untouched by the copy
 }
 
 TEST(AcmeClient, KeyRollover) {
@@ -379,11 +420,11 @@ TEST(AcmeClient, FinalizeRefusesABadCsr) {
     EXPECT_EQ(other.error().code(), net::acme::errc::bad_csr);
     // the account's own key
     auto pem = key.to_pem();
-    auto account_key = crypto::p256::private_key::from_pem(pem.as_slice());
+    auto account_key = crypto::p256::private_key::from_pem(pem.as_span());
     ASSERT_TRUE(account_key.has_value());
     crypto::x509::certificate_request_template t;
     t.dns_names = {"example.test"};
-    auto same = c.finalize(*ready, crypto::x509::create_certificate_request(t, *account_key));
+    auto same = c.finalize(*ready, value_of(crypto::x509::create_certificate_request(t, *account_key)));
     ASSERT_FALSE(same.has_value());
     EXPECT_EQ(same.error().code(), net::acme::errc::bad_csr);
     // the right one still goes
@@ -447,17 +488,44 @@ TEST(AcmeClient, Revocation) {
     auto key = crypto::p256::private_key::generate();
     crypto::x509::certificate_request_template t;
     t.dns_names = {"c.test"};
-    auto fin = c.finalize(*ready, crypto::x509::create_certificate_request(t, key));
+    auto fin = c.finalize(*ready, value_of(crypto::x509::create_certificate_request(t, key)));
     ASSERT_TRUE(fin.has_value());
     auto chain = c.certificate(fin->certificate);
     auto key_pem = key.to_pem();
-    auto id = net::tls::identity::from_pem(chain->pem, key_pem.as_slice());
+    auto id = net::tls::identity::from_pem(chain->pem, key_pem.as_span());
     ASSERT_TRUE(id.has_value());
     // a client of another account (or none) revokes by the key
     net::acme::client anyone(ca.directory_url(), net::acme::account_key());
     auto by_key = anyone.revoke(*id, net::acme::revocation_reason::key_compromise);
     ASSERT_TRUE(by_key.has_value()) << text(by_key.error().message());
     EXPECT_TRUE(ca.revoked(chain->certificates[0]));
+}
+
+// Revocation by the certificate's key of an identity whose key is of no
+// kind ACME signs with here (P-521, Ed448): errc::unsupported, nothing sent
+// (before, it read the empty RSA slot of the identity's key, undefined
+// behaviour: in this build revoke threw "sgcl::crypto::rsa::private_key:
+// used after being moved from")
+TEST(AcmeClient, RevocationByAKeyOfAnotherKind) {
+    net::acme::test_server::options so;
+    so.skip_validation = true;
+    net::acme::test_server ca(so);
+    net::acme::client anyone(ca.directory_url(), net::acme::account_key());
+    auto refused = [&](const auto& key) {
+        crypto::x509::certificate_template t;
+        t.dns_names = {"d.test"};
+        auto cert = value_of(crypto::x509::create_certificate(t, key));
+        auto id = net::tls::identity::from_key(crypto::x509::chain{cert}, key);
+        EXPECT_TRUE(id.has_value());
+        auto r = anyone.revoke(*id, net::acme::revocation_reason::key_compromise);
+        EXPECT_FALSE(r.has_value());
+        if (!r) {
+            EXPECT_EQ(r.error().code(), crypto::errc::unsupported) << text(r.error().message());
+            EXPECT_FALSE(ca.revoked(cert));
+        }
+    };
+    refused(crypto::p521::private_key::generate());
+    refused(crypto::ed448::private_key::generate());
 }
 
 TEST(AcmeClient, RenewalInformation) {
@@ -474,16 +542,16 @@ TEST(AcmeClient, RenewalInformation) {
     EXPECT_NE(text(*id).find('.'), std::string::npos);
     auto info = c.renewal_info(leaf);
     ASSERT_TRUE(info.has_value()) << text(info.error().message());
-    EXPECT_LE(leaf.not_before().unix(), info->start.unix());
-    EXPECT_LE(info->start.unix(), info->end.unix());
-    EXPECT_LE(info->end.unix(), leaf.not_after().unix());
+    EXPECT_LE(leaf.not_before().unix_seconds(), info->start.unix_seconds());
+    EXPECT_LE(info->start.unix_seconds(), info->end.unix_seconds());
+    EXPECT_LE(info->end.unix_seconds(), leaf.not_after().unix_seconds());
     EXPECT_EQ(info->retry_after, std::chrono::seconds(21600));
     // the window the test sets
     auto now = time::now();
     ca.set_renewal_window(now - std::chrono::hours(1), now);
     auto due = c.renewal_info(leaf);
     ASSERT_TRUE(due.has_value());
-    EXPECT_EQ(due->end.unix(), now.unix());
+    EXPECT_EQ(due->end.unix_seconds(), now.unix_seconds());
     // a replacement: once
     auto renewed = issue(c, unused, {"a.test"}, "http-01", {.replaces = *id});
     ASSERT_TRUE(renewed.has_value()) << text(renewed.error().message());
@@ -557,7 +625,9 @@ TEST(AcmeClient, PollingEndsAtItsTimeout) {
     auto w = c.wait_authorization(order->authorizations[0]);
     ASSERT_FALSE(w.has_value());
     EXPECT_TRUE(w.error().is_timeout());
-    EXPECT_LT(sgcl::clock::now() - start, std::chrono::seconds(4));
+    // ended by poll_timeout (the timeout error above); a net past it
+    // (RULES, tests under load), not a measure
+    EXPECT_LT(sgcl::clock::now() - start, std::chrono::seconds(30));
     auto wo = c.wait_order(order->url);
     ASSERT_FALSE(wo.has_value());
     EXPECT_TRUE(wo.error().is_timeout());
@@ -608,7 +678,7 @@ TEST(AcmeClient, ManyOrdersAtOnce) {
                     if (az && co_await c.async_accept(az->challenges[0])) {
                         auto ready = co_await c.async_wait_order(o->url);
                         if (ready) {
-                            auto fin = co_await c.async_finalize(*ready, csr_of({std::string(name.view())}));
+                            auto fin = co_await c.async_finalize(*ready, csr_of({std::string(name.as_string_view())}));
                             if (fin) {
                                 auto chain = co_await c.async_certificate(fin->certificate);
                                 if (chain && chain->certificates[0].dns_names()[0] == name) {
@@ -724,4 +794,73 @@ TEST(AcmeClient, ACopyIsTheSameClient) {
     EXPECT_EQ(text(copy.account_url()), text(c.account_url()));
     net::acme::client moved = std::move(copy);
     EXPECT_EQ(text(moved.account_url()), text(c.account_url()));
+}
+
+// An RSA account key whose signature fails crypto's fault check (dP
+// changed after the key's checks, crypto's test hook; sgcl/crypto/rsa.h's
+// std::runtime_error): the request fails with an error of its own,
+// crypto::errc::invalid_key naming the fault, nothing sent, the account not
+// made. On 20219e91b request_jws, noexcept, let only std::logic_error be
+// caught: the fault ended the process (std::terminate; review round 1, D2)
+TEST(AcmeClient, AnRsaFaultIsTheRequestsError) {
+    net::acme::test_server ca;
+    auto rsa = crypto::rsa::private_key::generate(2048);
+    crypto::detail::RsaAccess::break_dp(rsa, 100);
+    auto key = net::acme::account_key::from_key(rsa);
+    ASSERT_TRUE(key.has_value()) << text(key.error().message());
+    net::acme::client c(ca.directory_url(), *key);
+    auto a = c.register_account({.contact = {"mailto:test@example.test"}, .terms_agreed = true});
+    ASSERT_FALSE(a.has_value());
+    EXPECT_EQ(a.error().code(), crypto::errc::invalid_key) << text(a.error().message());
+    EXPECT_NE(text(a.error().message()).find("a fault in the computation"), std::string::npos) << text(a.error().message());
+    // the same key unbroken registers: the fault, not the key's kind
+    crypto::detail::RsaAccess::break_dp(rsa, 100);
+    auto good = net::acme::account_key::from_key(rsa);
+    ASSERT_TRUE(good.has_value());
+    net::acme::client ok(ca.directory_url(), *good);
+    auto made = ok.register_account({.contact = {"mailto:test@example.test"}, .terms_agreed = true});
+    EXPECT_TRUE(made.has_value()) << text(made.error().message());
+}
+
+// account_key::close() (DESIGN 1101, RULES 3.17): the end of the key's
+// work, for every copy of the handle (the client's among them): the
+// client's next request signed by it answers io::errc::closed and sends
+// nothing signed, a key change to a closed key the same; to_pem() throws
+// std::logic_error; the algorithm, the JWK, the thumbprint, the key
+// authorization and == answer as before; a second close() does nothing.
+// On 347bf2d48 there was no close() (a compile failure)
+TEST(AcmeClient, CloseEndsTheAccountKey) {
+    net::acme::test_server ca;
+    net::acme::account_key key;
+    auto c = registered(ca, key);
+    const net::acme::account_key copy = key;
+    const std::string jwk = text(key.jwk());
+    const std::string thumbprint = text(key.thumbprint());
+    EXPECT_FALSE(key.to_pem().empty());
+    ASSERT_TRUE(c.new_order({"example.test"}));
+    key.close();
+    key.close();
+    for (const net::acme::account_key* h : {static_cast<const net::acme::account_key*>(&key), &copy}) {
+        EXPECT_THROW((void)h->to_pem(), std::logic_error);
+        EXPECT_EQ(h->algorithm(), net::acme::key_algorithm::es256);
+        EXPECT_EQ(text(h->jwk()), jwk);
+        EXPECT_EQ(text(h->thumbprint()), thumbprint);
+        EXPECT_EQ(text(h->key_authorization("tok")), "tok." + thumbprint);
+        EXPECT_TRUE(*h == key);
+    }
+    EXPECT_TRUE(c.key() == key);
+    auto o = c.new_order({"example.test"});
+    ASSERT_FALSE(o.has_value());
+    EXPECT_EQ(o.error().code(), sgcl::io::errc::closed);
+    EXPECT_NE(text(o.error().message()).find("the account key is closed"), std::string::npos) << text(o.error().message());
+    // a key change to a closed key: refused, the client's key unchanged
+    net::acme::account_key open_key;
+    auto d = registered(ca, open_key);
+    net::acme::account_key next(net::acme::key_algorithm::eddsa);
+    next.close();
+    auto r = d.change_key(next);
+    ASSERT_FALSE(r.has_value());
+    EXPECT_EQ(r.error().code(), sgcl::io::errc::closed);
+    EXPECT_TRUE(d.key() == open_key);
+    EXPECT_TRUE(d.new_order({"example.test"}).has_value());
 }

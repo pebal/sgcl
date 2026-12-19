@@ -3,8 +3,8 @@
 # sgcl::encoding::json::reader::next, async_next
 
 ```cpp
-optional<token> next();                                // (1)
-async::task<optional<token>> async_next() noexcept;    // (2)
+optional<token> next() const;                       // (1)
+async::task<optional<token>> async_next() const;    // (2)
 ```
 
 The next [token](../json-token/README.md) of the input: a bracket that opens or closes an array or an object, a key, a
@@ -14,7 +14,9 @@ by the end of a block is gone on with when the next block comes. Go's `Decoder.T
 `Decoder.ReadToken`.
 
 1. Reads on the thread that calls it; a reader of a stream waits there for the stream's next block.
-2. The same in a task: `co_await r.async_next()` gives the worker back while the stream has nothing to read.
+2. The same in a task: `co_await r.async_next()` gives the worker back while the stream has nothing to read. On a
+   thread, `r.async_next().wait()`: the task holds the reader's state, not the handle, so it is right wherever `r`
+   lies.
 
 ## Parameters
 
@@ -31,15 +33,16 @@ for each block they take.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a
+  task is made.
 - (1) What the read of the stream throws; none for a reader of a text.
-- (2) None from the call, which makes the task; what the read of the stream throws inside it comes out of its
-  `co_await`.
+- (2) What the read of the stream throws inside the task comes out of its `co_await`.
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -70,9 +73,9 @@ active: true
 ```
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

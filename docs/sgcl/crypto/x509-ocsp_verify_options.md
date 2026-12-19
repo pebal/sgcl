@@ -3,7 +3,7 @@
 # sgcl::crypto::x509::ocsp_verify_options
 
 ```cpp
-#include "sgcl/crypto/x509_revocation.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/x509_revocation.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::x509 {
     struct ocsp_verify_options {
@@ -15,7 +15,7 @@ namespace sgcl::crypto::x509 {
 }
 ```
 
-**Requires [rooted](../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::crypto::x509::ocsp_verify_options` is what [ocsp_response::verify](x509-ocsp_response/verify.md) checks the
 times and the nonce of a response against. Every field has a default; a call names what differs:
@@ -33,9 +33,9 @@ times and the nonce of a response against. Every field has a default; a call nam
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
-#include "sgcl/time.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 

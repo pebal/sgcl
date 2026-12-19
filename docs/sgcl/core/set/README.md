@@ -3,15 +3,18 @@
 # sgcl::set\<Key, Hash, KeyEqual\>
 
 ```cpp
-#include "sgcl/core/set.h"   // or "sgcl/core.h"
+#include <sgcl/core/set.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     template<class Key, class Hash = std::hash<Key>, class KeyEqual = std::equal_to<Key>>
-    class set;
+    class set {
+    public:
+        using families = sgcl::families<family::enumerable<value_type>>;
+    };
 }
 ```
 
-**Requires [rooted](../rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../box/README.md) outside a stack or a managed object.**
 
 `sgcl::set<Key, Hash, KeyEqual>` is `std::unordered_set` over managed nodes: the same hash table as
 [map](../map/README.md), holding keys alone. The interface is the one of `std::unordered_set` — the constructors,
@@ -39,9 +42,11 @@ randomizes the order of every iteration, while here the order is the chain's and
 
 - The elements may be, or hold, tracked pointers: the nodes are managed objects, so those pointers are traced.
 - An element is destroyed the moment it is erased, cleared, assigned over, or the set is destroyed, exactly as in
-  `std`. The one exception is a set dying in a sweep, inside a managed object nobody refers to any more: its
-  nodes are garbage of the same sweep, and each destroys its element when the sweep reaches it, on a collector
-  thread.
+  `std`. A set dying in a sweep, inside a managed object nobody refers to any more, is no exception: its destructor
+  destroys the elements there, on a collector thread; a destructor the collector runs may clear a member set or
+  leave it to die, but never erase from it, extract from it or merge it ([The rules](../README.md#the-rules), 5).
+  The nodes are the collector's: it frees them running nothing, and an erased node's memory stays until the next
+  cycle, one cycle longer when the node is erased while a cycle runs.
 - An iterator, a reference or a pointer to an element is valid while the element is in the set, across
   insertions, rehashes, erasures of other elements, `swap`, `merge` and a move of the set. An iterator to an
   erased element is invalid as in `std`.
@@ -57,7 +62,7 @@ randomizes the order of every iteration, while here the order is the chain's and
 | Parameter | Description |
 |---|---|
 | `Key` | The type of the elements, the keys: any object type that `Hash` hashes and `KeyEqual` compares. An operation that copies or moves elements requires `Key` to be copyable or movable. |
-| `Hash` | A function object returning the `size_t` hash of a key. Its call must be noexcept: one that is not is rejected at compile time, but for the function objects of `std` (`std::hash`, `std::equal_to`, `std::less`, …), taken as they are. With `is_transparent` declared, as by `KeyEqual`, the lookups, `erase`, `extract` and `bucket` take a key of another type. |
+| `Hash` | A function object returning the `size_t` hash of a key. Its call must be noexcept: one that is not is rejected at compile time, but for the function objects of `std` (`std::hash`, `std::equal_to`, `std::less`, …), taken as they are. With `is_transparent` declared, as by `KeyEqual`, the lookups, `erase`, `extract` and `bucket` take a key of another type. `std::hash` of an integer, an enumeration, a pointer or a `std::string` is not keyed: which keys share a bucket can be worked out outside the process, so keys a peer chooses (ids, numbers read from the network) take a keyed `Hash`, one over [hash::siphash](../../hash/siphash/README.md) with a key drawn once; a [string](../string/README.md) key is keyed already. |
 | `KeyEqual` | A function object comparing two keys for equality, consistent with `Hash`. Its call must be noexcept: one that is not is rejected at compile time, but for the function objects of `std` (`std::hash`, `std::equal_to`, `std::less`, …), taken as they are. |
 
 ## Member types
@@ -86,7 +91,7 @@ randomizes the order of every iteration, while here the order is the chain's and
 | Function | Description |
 |---|---|
 | [(constructor)](set.md) | constructs the set |
-| `(destructor)` | destroys the elements, or leaves them to the sweep the set dies in ([Rules](#rules)); the nodes, the bucket array and the sentinel are reclaimed by the collector |
+| `(destructor)` | destroys the elements, wherever the set dies, a sweep included ([Rules](#rules)); the nodes, the bucket array and the sentinel are reclaimed by the collector |
 | [operator=](operator_assign.md) | assigns the elements of another set or of a list |
 
 #### Iterators
@@ -110,6 +115,7 @@ randomizes the order of every iteration, while here the order is the chain's and
 |---|---|
 | [clear](clear.md) | destroys every element, keeps the buckets |
 | [insert](insert.md) | inserts elements, or nodes, unless their keys are there |
+| [insert_range](insert_range.md) | inserts the elements of a range (C++23) |
 | [emplace](emplace.md) | constructs an element in place unless its key is there |
 | [emplace_hint](emplace_hint.md) | the same, with a hint that is ignored |
 | [erase](erase.md) | erases elements |
@@ -133,7 +139,7 @@ randomizes the order of every iteration, while here the order is the chain's and
 | [begin(size_type), cbegin(size_type)](begin.md) | an iterator to the first element of a bucket |
 | [end(size_type), cend(size_type)](end.md) | an iterator past the last element of a bucket |
 | [bucket_count](bucket_count.md) | the number of buckets |
-| [max_bucket_count](max_bucket_count.md) | the largest number of buckets |
+| [max_bucket_count](max_bucket_count.md) | the most buckets the table makes, 2^59 |
 | [bucket_size](bucket_size.md) | the number of elements in a bucket |
 | [bucket](bucket.md) | the bucket of a key |
 
@@ -153,22 +159,25 @@ randomizes the order of every iteration, while here the order is the chain's and
 | [hash_function](hash_function.md) | a copy of the hash function |
 | [key_eq](key_eq.md) | a copy of the equality of the keys |
 
-#### From mixin::enumerable
+#### From mixin::container_ops
 
 The questions asked of the elements, carried by every container of the library
-([mixin::enumerable](../mixin/enumerable/README.md)); `contains` is the set's own, by the key.
+([mixin::container_ops](../mixin/container_ops/README.md)); `contains` is the set's own, by the key. The searches of a
+sorted range, [binary_search](../mixin/container_ops/binary_search.md), [sorted_index_of](../mixin/container_ops/sorted_index_of.md), [lower_bound](../mixin/container_ops/lower_bound.md) and [upper_bound](../mixin/container_ops/upper_bound.md), are not members: no program orders the walk of a hash
+table, and a call does not compile. `std::set` is [sorted_set](../sorted_set/README.md) here, the keys in order with
+a `lower_bound` of its own; [flat_set](../flat_set/README.md) keeps them in a sorted vector.
 
 | Function | Description |
 |---|---|
-| `index_of` | the position of the first element equal to a value, in the order of iteration |
-| `last_index_of` | the position of the last element equal to a value |
-| `find_if` | a pointer to the first element the predicate accepts |
-| `find_index` | the position of the first element the predicate accepts |
-| `exists` | checks whether the predicate accepts some element |
-| `all` | checks whether the predicate accepts every element |
-| `count_of` | the number of elements the predicate accepts |
-| `min`, `max` | the smallest, the largest element |
-| `for_each` | calls a function with every element |
+| [index_of](../mixin/container_ops/index_of.md) | the position of the first element equal to a value, in the order of iteration |
+| [last_index_of](../mixin/container_ops/last_index_of.md) | the position of the last element equal to a value |
+| [find_if](../mixin/container_ops/find_if.md) | a pointer to the first element the predicate accepts |
+| [find_index](../mixin/container_ops/find_index.md) | the position of the first element the predicate accepts |
+| [exists](../mixin/container_ops/exists.md) | checks whether the predicate accepts some element |
+| [all](../mixin/container_ops/all.md) | checks whether the predicate accepts every element |
+| [count_of](../mixin/container_ops/count_of.md) | the number of elements the predicate accepts |
+| [min](../mixin/container_ops/min.md), [max](../mixin/container_ops/max.md) | the smallest, the largest element |
+| [for_each](../mixin/container_ops/for_each.md) | calls a function with every element |
 
 ## Non-member functions
 
@@ -190,6 +199,12 @@ set(InputIt, InputIt, size_t = 0, Hash = Hash(), KeyEqual = KeyEqual())
 template<class Key, class Hash = std::hash<Key>, class KeyEqual = std::equal_to<Key>>
 set(std::initializer_list<Key>, size_t = 0, Hash = Hash(), KeyEqual = KeyEqual())
     -> set<Key, Hash, KeyEqual>;
+
+template<std::ranges::input_range R,
+         class Hash = std::hash<std::ranges::range_value_t<R>>,
+         class KeyEqual = std::equal_to<std::ranges::range_value_t<R>>>
+set(from_range_t, R&&, size_t = 0, Hash = Hash(), KeyEqual = KeyEqual())
+    -> set<std::ranges::range_value_t<R>, Hash, KeyEqual>;
 ```
 
 ## Complexity
@@ -212,8 +227,8 @@ set(std::initializer_list<Key>, size_t = 0, Hash = Hash(), KeyEqual = KeyEqual()
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

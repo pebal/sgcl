@@ -3,10 +3,11 @@
 # sgcl::net::ldap::client::rename, async_rename
 
 ```cpp
-expected<void, io::error> rename(const string& dn, const string& new_rdn, bool delete_old_rdn = true,         // (1)
-                                 const string& new_superior = {}) const;
-async::task<expected<void, io::error>> async_rename(string dn, string new_rdn, bool delete_old_rdn = true,    // (2)
-                                                    string new_superior = {}) const noexcept;
+expected<void, io::error> rename(const string& dn, const string& new_rdn,                               // (1)
+                                 bool delete_old_rdn = true, const string& new_superior = {}) const;
+async::task<expected<void, io::error>> async_rename(string dn, string new_rdn,                          // (2)
+                                                    bool delete_old_rdn = true,
+                                                    string new_superior = {}) const;
 ```
 
 ModifyDNRequest (RFC 4511 §4.9): the entry renamed to the new RDN, the old RDN's value dropped from its attributes
@@ -23,10 +24,11 @@ or kept, and moved under another parent when one is named.
 | `delete_old_rdn` | whether the old RDN's value leaves the attributes |
 | `new_superior` | the new parent; empty: the same |
 
-
 ## Return value
 
-Nothing; `errc::no_such_object`, `errc::entry_already_exists`, the server's other results.
+Nothing; `errc::no_such_object`, `errc::entry_already_exists`, the server's other results. `errc::malformed` where
+the server sends an entry, a reference or an intermediate response under the operation's id (RFC 4511 answers it by
+one message alone): that ends the session, nothing of it kept, and the client's later calls answer the same error.
 
 ## Complexity
 
@@ -34,14 +36,15 @@ A round trip.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task
+  is made.
 - (1) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- (2) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/ldap.h"
+#include <sgcl/io.h>
+#include <sgcl/net/ldap.h>
 
 using namespace sgcl;
 

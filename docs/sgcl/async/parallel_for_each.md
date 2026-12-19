@@ -3,7 +3,7 @@
 # sgcl::async::parallel_for_each
 
 ```cpp
-#include "sgcl/async/parallel.h"   // or "sgcl/async.h"
+#include <sgcl/async/parallel.h>   // or <sgcl/async.h>
 
 namespace sgcl::async {
     template<class R, class F>
@@ -51,9 +51,9 @@ calls it, and the range's `size`, `begin` and subscript.
 Every element multiplied in place:
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -73,9 +73,9 @@ Output:
 The letters of words counted on scratch space of each lane, in a task:
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

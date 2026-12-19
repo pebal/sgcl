@@ -14,7 +14,7 @@ None.
 
 ## Return value
 
-The pool (a handle: its copies the same pool).
+The pool (a handle: its copies the same pool); an empty one on a moved-from server.
 
 ## Complexity
 
@@ -27,8 +27,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/acme.h"
+#include <sgcl/io.h>
+#include <sgcl/net/acme.h>
 
 using namespace sgcl;
 

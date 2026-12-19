@@ -3,14 +3,14 @@
 # sgcl::net::acme::client
 
 ```cpp
-#include "sgcl/net/acme/client.h"   // or "sgcl/net/acme.h"
+#include <sgcl/net/acme/client.h>   // or <sgcl/net/acme.h>
 
 namespace sgcl::net::acme {
     class client;
 }
 ```
 
-**Requires [rooted](../../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::acme::client` is the protocol of ACME (RFC 8555) from the client's side, for one CA and one
 [account key](../account_key/README.md): Go's `golang.org/x/crypto/acme.Client`. Every request is a JWS of the key —
@@ -44,6 +44,9 @@ ready; [finalize](finalize.md) with a CSR of the certificate's key; [certificate
 - **The URLs** the CA gives (Location, Link, the fields of the objects) are made absolute against the request's.
 - **Every request goes through `options::http`**, an [http::client](../../http/client/README.md): its TLS roots, proxy
   and timeouts are the program's; a CA on `http://` (a test server) is spoken to as it is.
+- **The end of the work.** [close](close.md), through any copy, zeroes the client's copy of the HTTP credentials and
+  refuses every later request with `io::errc::closed`. The client of `options::http`, its default one too, stays the
+  program's to close: its idle connections are closed, and a request in flight through it ends with its exchange.
 
 ## Member types
 
@@ -56,6 +59,7 @@ ready; [finalize](finalize.md) with a CSR of the certificate's key; [certificate
 | Function | Description |
 |---|---|
 | [(constructor)](client.md) | a client of a CA's directory and an account key |
+| [close](close.md) | ends the client's work for every copy |
 
 #### Observers
 
@@ -112,8 +116,9 @@ ready; [finalize](finalize.md) with a CSR of the certificate's key; [certificate
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/acme.h"
+#include <sgcl/io.h>
+#include <sgcl/net/acme.h>
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 
@@ -146,11 +151,11 @@ int main() {
     auto key = crypto::p256::private_key::generate();
     crypto::x509::certificate_request_template t;
     t.dns_names = {"example.com"};
-    auto csr = crypto::x509::create_certificate_request(t, key);
+    auto csr = crypto::x509::create_certificate_request(t, key).value();
     net::acme::order done = acme.finalize(acme.wait_order(o.url), csr);
     net::acme::certificate_chain chain = acme.certificate(done.certificate);
     println("{} until {}", chain.certificates[0].dns_names()[0],
-            chain.certificates[0].not_after().unix() > time::now().unix());
+            chain.certificates[0].not_after().unix_seconds() > time::now().unix_seconds());
     http.close();
     serving.wait();
 }

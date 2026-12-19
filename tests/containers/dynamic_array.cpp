@@ -3,14 +3,16 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-#include "tests/types.h"
+#include <tests/types.h>
 
 #include <functional>
 #include <array>
+#include <cstddef>
 #include <cstring>
 #include <iterator>
 #include <numeric>
 #include <ranges>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -283,28 +285,30 @@ namespace {
 }
 
 TEST(DynamicArray_Test, FromARangeOfWhatTheElementsAreMadeOf) {
-    static_assert(std::is_constructible_v<sgcl::dynamic_array<long>, std::vector<int>&>);
-    static_assert(std::is_constructible_v<sgcl::dynamic_array<std::string>, const std::vector<const char*>&>);
-    static_assert(!std::is_convertible_v<std::vector<int>&, sgcl::dynamic_array<int>>);   // explicit
-    static_assert(!std::is_constructible_v<sgcl::dynamic_array<int>, std::vector<std::string>&>);
+    // from_range, the one spelling (DESIGN 1021, 1025): the short form is gone
+    static_assert(std::is_constructible_v<sgcl::dynamic_array<long>, sgcl::from_range_t, std::vector<int>&>);
+    static_assert(!std::is_constructible_v<sgcl::dynamic_array<long>, std::vector<int>&>);
+    static_assert(std::is_constructible_v<sgcl::dynamic_array<std::string>, sgcl::from_range_t, const std::vector<const char*>&>);
+    static_assert(!std::is_constructible_v<sgcl::dynamic_array<std::string>, const std::vector<const char*>&>);
+    static_assert(!std::is_constructible_v<sgcl::dynamic_array<int>, sgcl::from_range_t, std::vector<std::string>&>);
 
     std::vector<int> v = {1, 2, 3};
-    sgcl::dynamic_array<long> longs(v);
+    sgcl::dynamic_array<long> longs(sgcl::from_range, v);
     ASSERT_EQ(longs.size(), 3u);
     EXPECT_EQ(longs[2], 3);
-    EXPECT_TRUE(sgcl::dynamic_array<int>(std::vector<int>()).empty());
-    sgcl::dynamic_array<int> squares(std::views::iota(0, 5) | std::views::transform([](int x) { return x * x; }));
+    EXPECT_TRUE(sgcl::dynamic_array<int>(sgcl::from_range, std::vector<int>()).empty());
+    sgcl::dynamic_array<int> squares(sgcl::from_range, std::views::iota(0, 5) | std::views::transform([](int x) { return x * x; }));
     EXPECT_EQ(squares.size(), 5u);
     EXPECT_EQ(squares[4], 16);
     std::istringstream in("8 9");
     auto words = std::ranges::subrange(std::istream_iterator<int>(in), std::istream_iterator<int>());   // single pass
-    sgcl::dynamic_array<int> read(words);
+    sgcl::dynamic_array<int> read(sgcl::from_range, words);
     EXPECT_EQ(read.size(), 2u);
     EXPECT_EQ(read[1], 9);
-    sgcl::dynamic_array<int> copy(squares);              // the copy constructor, not the range's
+    sgcl::dynamic_array<int> copy(squares);              // the copy constructor
     EXPECT_EQ(copy.size(), 5u);
 
-    EXPECT_THROW(sgcl::dynamic_array<ThrowsAtThree>(std::vector<int>{1, 2, 3, 4}), std::runtime_error);
+    EXPECT_THROW(sgcl::dynamic_array<ThrowsAtThree>(sgcl::from_range, std::vector<int>{1, 2, 3, 4}), std::runtime_error);
     EXPECT_EQ(ThrowsAtThree::alive, 0);                  // the two made before the throw destroyed
 }
 
@@ -431,4 +435,150 @@ TEST(DynamicArray_Tests, IteratorsAsThePageStatesThem) {
     b = sgcl::dynamic_array<int>{7};
     EXPECT_EQ(slice.size(), 3u);
     EXPECT_EQ(slice[2], 6);
+}
+
+// The constructors count the elements in a local and store the count
+// once; contiguous plain elements of T itself are one copy of bytes,
+// copies of a one-byte value one fill (vector.cpp: the bulk builds).
+// Every source kind at the lengths where copy_bytes and fill_bytes change
+// their blocks, a page and a buffer past many pages.
+namespace {
+    constexpr size_t BulkLengths[] = {0, 1, 2, 3, 4, 7, 8, 15, 16, 17, 31, 32, 33, 63, 64, 65, 4095, 4096, 4097, size_t(1) << 20};
+
+    std::vector<std::byte> byte_pattern(size_t n) {
+        std::vector<std::byte> out(n);
+        for (size_t i = 0; i < n; ++i) {
+            out[i] = std::byte((i * 131 + n) & 0xFF);
+        }
+        return out;
+    }
+
+    // Built from an int, copied: each throws at the k-th call, every live
+    // one counts
+    struct Tally {
+        static inline int alive = 0;
+        static inline int calls = 0;
+        static inline int throw_at = -1;
+        int v;
+        static void tick() {
+            if (calls++ == throw_at) {
+                throw std::runtime_error("tally");
+            }
+        }
+        Tally(int x) : v(x) { tick(); ++alive; }
+        Tally(const Tally& o) : v(o.v) { tick(); ++alive; }
+        Tally& operator=(const Tally& o) { tick(); v = o.v; return *this; }
+        ~Tally() { --alive; }
+    };
+
+    struct Flag {
+        char c = 'f';
+    };
+}
+
+TEST(DynamicArray_Tests, BulkBuildFromEverySourceAtTheCopyLengths) {
+    for (size_t n : BulkLengths) {
+        SCOPED_TRACE(n);
+        const auto src = byte_pattern(n);
+        sgcl::dynamic_array<std::byte> from_iterators(src.begin(), src.end());
+        EXPECT_TRUE(std::ranges::equal(from_iterators, src));
+        sgcl::dynamic_array<std::byte> from_range(sgcl::from_range, src);
+        EXPECT_TRUE(std::ranges::equal(from_range, src));
+        sgcl::dynamic_array<std::byte> from_const(sgcl::from_range, std::span<const std::byte>(src.data(), n));
+        EXPECT_TRUE(std::ranges::equal(from_const, src));
+        sgcl::dynamic_array<std::byte> copy(from_iterators);
+        EXPECT_TRUE(std::ranges::equal(copy, src));
+        EXPECT_TRUE(n == 0 || copy.data() != from_iterators.data());
+        sgcl::dynamic_array<std::byte> from_vector(sgcl::from_range, sgcl::vector<std::byte>(src.begin(), src.end()));
+        EXPECT_TRUE(std::ranges::equal(from_vector, src));
+        auto flip = [](std::byte b) { return b ^ std::byte{0x5A}; };
+        sgcl::dynamic_array<std::byte> from_view(sgcl::from_range, src | std::views::transform(flip));
+        EXPECT_TRUE(std::ranges::equal(from_view, src | std::views::transform(flip)));
+        std::string text(n, 'q');
+        sgcl::string managed{std::string_view(text)};
+        sgcl::dynamic_array<char> from_string(managed.begin(), managed.end());
+        EXPECT_TRUE(std::ranges::equal(from_string, text));
+        std::istringstream in(text);
+        sgcl::dynamic_array<char> single_pass{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+        EXPECT_TRUE(std::ranges::equal(single_pass, text));
+        sgcl::dynamic_array<char> filled(n, 'z');
+        EXPECT_EQ(std::ranges::count(filled, 'z'), ptrdiff_t(n));
+        sgcl::dynamic_array<bool> flags(n, true);
+        EXPECT_EQ(std::ranges::count(flags, true), ptrdiff_t(n));
+        std::vector<int> ints(n / 4 + 1, 3);
+        sgcl::dynamic_array<int> from_ints(ints.begin(), ints.end());
+        EXPECT_TRUE(std::ranges::equal(from_ints, ints));
+        sgcl::dynamic_array<double> converted(ints.begin(), ints.end());
+        EXPECT_EQ(converted.size(), ints.size());
+        EXPECT_EQ(converted[0], 3.0);
+        sgcl::dynamic_array<Flag> defaults(n);
+        EXPECT_TRUE(std::ranges::all_of(defaults, [](const Flag& f) { return f.c == 'f'; }));
+    }
+    std::array<long, 4> fixed = {4, 3, 2, 1};
+    sgcl::dynamic_array<long> from_array(sgcl::from_range, fixed);
+    EXPECT_TRUE(std::ranges::equal(from_array, fixed));
+}
+
+TEST(DynamicArray_Tests, BulkBuildThatThrowsHalfWay) {
+    Tally::alive = 0;
+    {
+        std::vector<Tally> src;
+        for (int i = 0; i < 6; ++i) {
+            src.emplace_back(i);
+        }
+        const int base = Tally::alive;
+        Tally::calls = 0;
+        Tally::throw_at = 3;
+        EXPECT_THROW(sgcl::dynamic_array<Tally> a(src.begin(), src.end()), std::runtime_error);
+        EXPECT_EQ(Tally::alive, base);
+        Tally::calls = 0;
+        EXPECT_THROW(sgcl::dynamic_array<Tally> a(5, src[0]), std::runtime_error);
+        EXPECT_EQ(Tally::alive, base);
+        Tally::calls = 0;
+        EXPECT_THROW(sgcl::dynamic_array<Tally> a(sgcl::from_range, std::views::iota(0, 6)), std::runtime_error);
+        EXPECT_EQ(Tally::alive, base);
+        Tally::throw_at = -1;
+        sgcl::dynamic_array<Tally> whole(src.begin(), src.end());
+        Tally::calls = 0;
+        Tally::throw_at = 5;   // the last copy
+        EXPECT_THROW(sgcl::dynamic_array<Tally> copy(whole), std::runtime_error);
+        EXPECT_EQ(Tally::alive, base + 6);
+        Tally::throw_at = -1;
+    }
+    EXPECT_EQ(Tally::alive, 0);   // every element built was destroyed once
+}
+
+TEST(DynamicArray_Tests, BulkBuildOfTrackedElementsKeepsTheTargets) {
+    sgcl::dynamic_array<tracked_ptr<Node>> copy;
+    off_frame([&] {
+        sgcl::dynamic_array<tracked_ptr<Node>> original(300);
+        for (int i = 0; i < 300; ++i) {
+            original[i] = make_tracked<Node>();
+            original[i]->v = i;
+        }
+        copy = sgcl::dynamic_array<tracked_ptr<Node>>(original);
+    });
+    collector::force_collect(true);
+    ASSERT_EQ(copy.size(), 300u);
+    for (int i = 0; i < 300; ++i) {
+        ASSERT_TRUE(copy[i] != nullptr);
+        EXPECT_EQ(copy[i]->v, i);
+    }
+}
+
+// as_span() of an array of bytes: its data and size, no slice made (DESIGN
+// 1025); the empty span for a default and a moved-from array
+TEST(DynamicArray_Tests, BytesAsASpanFromDataAndSize) {
+    sgcl::dynamic_array<std::byte> d(3, std::byte{7});
+    span<const byte> s = d.as_span();
+    EXPECT_EQ(s.data(), d.data());
+    EXPECT_EQ(s.size(), 3u);
+    EXPECT_EQ(s[1], std::byte{7});
+    static_assert(noexcept(d.as_span()));
+    sgcl::dynamic_array<std::byte> none;
+    EXPECT_TRUE(none.as_span().empty());
+    auto to = std::move(d);
+    EXPECT_TRUE(d.as_span().empty());
+    EXPECT_EQ(to.as_span().size(), 3u);
+    EXPECT_EQ(to.as_span().data(), to.data());
 }

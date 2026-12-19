@@ -3,7 +3,7 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-// The client's handshake machine (sgcl/net/tls/detail/handshake.h) against
+// The client's handshake machine (src/net/tls/detail/handshake.h) against
 // the traces of RFC 8448 (~/Programming/oracles/rfc8448/rfc8448.txt or
 // $SGCL_ORACLES), on the randomness of the trace given as its entropy:
 //
@@ -18,10 +18,10 @@
 //     a suite not offered, a certificate that does not verify against the
 //     roots; a KeyUpdate after the handshake; a CertificateRequest (§6)
 //     answered with an empty Certificate.
-#include "tests/types.h"
+#include <tests/types.h>
 
-#include "sgcl/net/tls/detail/handshake.h"
-#include "tls_rfc8448.h"
+#include <src/net/tls/detail/handshake.h>
+#include <tests/net/tls_rfc8448.h>
 
 #include <string>
 #include <vector>
@@ -33,11 +33,11 @@ namespace {
     using tls::Action;
     using tls::AlertDescription;
 
-    sgcl::slice<const sgcl::byte> view(const bytes_t& v) {
-        return sgcl::slice<const sgcl::byte>(reinterpret_cast<const sgcl::byte*>(v.data()), v.size());
+    sgcl::span<const sgcl::byte> view(const bytes_t& v) {
+        return sgcl::span<const sgcl::byte>(reinterpret_cast<const sgcl::byte*>(v.data()), v.size());
     }
 
-    bytes_t of(const sgcl::slice<const sgcl::byte>& s) {
+    bytes_t of(sgcl::span<const sgcl::byte> s) {
         auto p = reinterpret_cast<const uint8_t*>(s.data());
         return bytes_t(p, p + s.size());
     }
@@ -256,7 +256,7 @@ TEST(TlsClient, Rfc8448Traces) {
         EXPECT_EQ(r.retried, section == 5);
         EXPECT_EQ(r.record_size_limit, 0x4001);
         EXPECT_EQ(r.peer_certificates.size(), 1u);
-        EXPECT_EQ(std::string(r.server_name.view()), "server");
+        EXPECT_EQ(std::string(r.server_name.as_string_view()), "server");
         EXPECT_TRUE(r.alpn.empty());
     }
 }
@@ -454,4 +454,38 @@ TEST(TlsClient, CertificateRequestAnsweredEmpty) {
     EXPECT_EQ(log.sent[2][0], 20);                                 // then Finished
     EXPECT_EQ(log.installs.at(0).second, t.secrets.at("s hs traffic"));
     EXPECT_EQ(log.installs.at(1).second, t.secrets.at("s ap traffic"));
+}
+
+// RFC 6066 §3 (net-tls 6 of the audit): HostName without a trailing dot.
+// The dots at the end are left out of the server_name extension; a name of
+// an address (dots and digits, one at the end too) sends none
+TEST(TlsClient, TheServerNameWithoutATrailingDot) {
+    auto sni_of = [](const char* name) -> std::string {
+        tls::ClientSettings s;
+        s.server_name = name;
+        s.insecure_skip_verify = true;
+        tls::ClientHandshake client(s);
+        Log log;
+        log.take(client.start());
+        EXPECT_EQ(log.sent.size(), 1u);
+        if (log.sent.empty()) {
+            return "?";
+        }
+        auto ch = tls::read_client_hello(tls::read_handshake(view(log.sent[0]))->body);
+        EXPECT_TRUE(ch);
+        auto e = ch->extensions.find(tls::ExtensionType::server_name);
+        if (!e) {
+            return "";
+        }
+        auto host = tls::read_server_name(*e);
+        EXPECT_TRUE(host);
+        return std::string(reinterpret_cast<const char*>(host->data()), host->size());
+    };
+    EXPECT_EQ(sni_of("example.test."), "example.test");
+    EXPECT_EQ(sni_of("example.test"), "example.test");
+    EXPECT_EQ(sni_of("x."), "x");
+    EXPECT_EQ(sni_of("x.."), "x");   // every trailing dot, as Go
+    EXPECT_EQ(sni_of("192.0.2.1."), "");
+    EXPECT_EQ(sni_of("192.0.2.1"), "");
+    EXPECT_EQ(sni_of("."), "");   // nothing left: no extension
 }

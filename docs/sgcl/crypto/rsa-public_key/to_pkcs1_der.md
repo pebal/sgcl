@@ -28,9 +28,9 @@ Linear in the bits of the modulus.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -40,7 +40,7 @@ int main() {
 
     auto der = key.public_key().to_pkcs1_der();
     println("{} bytes: {}...", der.size(), encoding::hex::encode(der.as_slice().subslice(0, 8)));
-    println("{}", encoding::pem("RSA PUBLIC KEY", der).to_string().view().substr(0, 30));
+    println("{}", encoding::pem("RSA PUBLIC KEY", der).to_string().as_string_view().substr(0, 30));
 }
 ```
 

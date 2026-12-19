@@ -3,14 +3,14 @@
 # sgcl::txt::markdown_document
 
 ```cpp
-#include "sgcl/txt/markdown.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/markdown.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     class markdown_document;
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::txt::markdown_document` is a Markdown text read into a tree — CommonMark 0.31.2 and GitHub's extensions — of
 immutable [markdown_node](../markdown_node/README.md)s, to walk (the headings of a page, its links, its code) or to
@@ -18,7 +18,10 @@ write as HTML. [markdown_to_html](../markdown_to_html.md) is the same in one ste
 
 ## Rules
 
-- A handle of one word, shared by copies; the tree does not change once read.
+- A handle of one word, shared by copies ([operator==](operator_cmp.md) says whether two are one); the tree does not
+  change once read.
+- A `markdown_document` takes part in the atomics by its word ([atomic](../../core/atomic-handle/README.md)),
+  `atomic<txt::markdown_document>` and `atomic_ref<txt::markdown_document>`, compared by identity.
 - Nothing recurses: a document nested as deep as its text says is read, walked and written.
 
 ## Member functions
@@ -35,11 +38,17 @@ write as HTML. [markdown_to_html](../markdown_to_html.md) is the same in one ste
 | [root](root.md) | the document node |
 | [to_html](to_html.md) | the HTML |
 
+## Non-member functions
+
+| Function | Description |
+|---|---|
+| [operator==](operator_cmp.md) | whether two handles share one document |
+
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

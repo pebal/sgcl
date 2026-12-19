@@ -3,7 +3,7 @@
 # sgcl::encoding::email::part
 
 ```cpp
-#include "sgcl/encoding/email.h"   // or "sgcl/encoding.h"
+#include <sgcl/encoding/email.h>   // or <sgcl/encoding.h>
 
 namespace sgcl::encoding {
     class email {
@@ -13,7 +13,7 @@ namespace sgcl::encoding {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::encoding::email::part` is a part of a message's MIME tree (RFC 2045, RFC 2046): its head, and its content
 (a leaf), its [parts](parts.md) (a multipart) or the [message](message.md) it holds (message/rfc822). What
@@ -87,8 +87,8 @@ RFC 2231 continuations and charsets decoded) have calls of their own.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -101,7 +101,7 @@ void show(const encoding::email::part& p, int depth) {
 }
 
 int main() {
-    encoding::email m("a@example.com", "b@example.com", "Report", "See the file.");
+    encoding::email m("a@example.com", {"b@example.com"}, "Report", "See the file.");
     m.set_html("<p>See the file.</p>");
     m.attach("data.csv", vector<byte>(3, byte('x')));
     show(m.body(), 0);

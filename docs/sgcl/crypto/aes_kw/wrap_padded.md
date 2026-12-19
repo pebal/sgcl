@@ -3,7 +3,7 @@
 # sgcl::crypto::aes_kw::wrap_padded
 
 ```cpp
-vector<byte> wrap_padded(const slice<const byte>& key) const;
+vector<byte> wrap_padded(span<const byte> key) const;
 ```
 
 Wraps `key` by RFC 5649's algorithm: a key of any length, padded with zeros to a multiple of 8, its length kept in
@@ -31,9 +31,9 @@ Linear in `key.size()`.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

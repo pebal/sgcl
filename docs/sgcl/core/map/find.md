@@ -44,8 +44,8 @@ A lookup pays no write barrier and constructs no `tracked_ptr`: the map roots ev
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

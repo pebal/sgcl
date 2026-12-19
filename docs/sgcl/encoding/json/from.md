@@ -4,19 +4,26 @@
 
 ```cpp
 template<class T>
-static expected<json, error> from(const T& value);
+static expected<json, error> from(const T& value);                                // (1)
+template<class V, class T>
+static expected<json, error> from(const V& value, const mapper_view<T>& view);    // (2)
 ```
 
 The value of a program's `T` as a json, as [xml::from](../xml/from.md) makes an element of one: what
 [stringify](stringify.md) writes, read back as a value. It goes through the text, so it is for a value made once,
 for a tree to go on building or to hand on; [as](as.md)`<T>` is the way back. `T` is a type described by its
-fields ([field_list](../field_list/README.md)) or any kind a field may have.
+fields ([field_list](../../core/field_list/README.md)) or any kind a field may have.
+
+1. By the default views of the types.
+2. Every `T` the value reaches through `view` ([mapper_view](../../core/mapper_view/README.md)), as
+   [stringify](stringify.md)`(value, view)` writes it.
 
 ## Parameters
 
 | Parameter | Description |
 |---|---|
 | `value` | the value to turn into a json |
+| `view` | the view the `T`s are written through |
 
 ## Return value
 
@@ -36,8 +43,8 @@ Linear in the size of the text of `value`.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -45,7 +52,7 @@ struct point {
     int x = 0;
     int y = 0;
 
-    void describe(encoding::field_list& f) {
+    void describe(field_list& f) {
         f.add("x", x);
         f.add("y", y);
     }

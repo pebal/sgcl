@@ -46,8 +46,8 @@ even into a multiset of `pair<const K, T>`, whose elements have the map's type.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

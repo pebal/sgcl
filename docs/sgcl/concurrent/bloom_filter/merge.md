@@ -31,8 +31,8 @@ Linear in *m*: a word written only where `other` has a bit this one lacks.
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

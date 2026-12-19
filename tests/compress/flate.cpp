@@ -3,7 +3,7 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-#include "common.h"
+#include <tests/compress/common.h>
 
 using namespace compress_test;
 using compress::flate;
@@ -57,6 +57,46 @@ TEST(Flate_Tests, AStoredBlockBetweenCodedOnes) {
             auto all = r.read_all();
             ASSERT_TRUE(all) << level << " feed " << feed;
             ASSERT_EQ(text(*all), t) << level << " feed " << feed;
+        }
+    }
+}
+
+// Noise next to text at every level, in each of the three formats, in
+// memory and through the writer, read by ours and by zlib (RULES pitfall
+// 13: large inputs of high-entropy bytes next to compressible ones)
+TEST(Flate_Tests, NoiseNextToTextAtEveryLevel) {
+    for (auto& [name, plain] : mixed_inputs()) {
+        for (int level = 0; level <= 9; ++level) {
+            SCOPED_TRACE(name + " level " + std::to_string(level));
+            std::string back;
+            const std::string raw = text(flate::compress(bytes(plain), {.level = level}));
+            const std::string raw_streamed = written_in_pieces<flate::writer>(plain, flate::options{.level = level});
+            ASSERT_FALSE(raw_streamed.empty());
+            for (const std::string* c : {&raw, &raw_streamed}) {
+                ASSERT_TRUE(z_inflate(*c, -15, back));
+                EXPECT_EQ(back, plain);
+                auto ours = flate::decompress(bytes(*c));
+                ASSERT_TRUE(ours) << ours.error().message();
+                EXPECT_EQ(text(*ours), plain);
+            }
+            const std::string z = text(zlib::compress(bytes(plain), {.level = level}));
+            const std::string z_streamed = written_in_pieces<zlib::writer>(plain, zlib::options{.level = level});
+            for (const std::string* c : {&z, &z_streamed}) {
+                ASSERT_TRUE(z_inflate(*c, 15, back));
+                EXPECT_EQ(back, plain);
+                auto ours = zlib::decompress(bytes(*c));
+                ASSERT_TRUE(ours) << ours.error().message();
+                EXPECT_EQ(text(*ours), plain);
+            }
+            const std::string g = text(gzip::compress(bytes(plain), {.level = level}));
+            const std::string g_streamed = written_in_pieces<gzip::writer>(plain, gzip::options{.level = level});
+            for (const std::string* c : {&g, &g_streamed}) {
+                ASSERT_TRUE(z_inflate(*c, 31, back));
+                EXPECT_EQ(back, plain);
+                auto ours = gzip::decompress(bytes(*c));
+                ASSERT_TRUE(ours) << ours.error().message();
+                EXPECT_EQ(text(*ours), plain);
+            }
         }
     }
 }
@@ -427,7 +467,7 @@ TEST(Gzip_Tests, TheHeaderInLatin1BothWays) {
     EXPECT_EQ(got->name, h.name);
     EXPECT_EQ(got->comment, h.comment);
     ASSERT_TRUE(got->modified);
-    EXPECT_EQ(got->modified->unix(), 1700000000);
+    EXPECT_EQ(got->modified->unix_seconds(), 1700000000);
     EXPECT_EQ(got->extra.size(), 3u);
     EXPECT_EQ(got->os, 3);
     EXPECT_EQ(text(value_of(r.read_all())), "body");
@@ -459,8 +499,8 @@ TEST(Gzip_Tests, TextPastLatin1IsWrittenAsUtf8) {
         gzip::reader r(dribble{raw, 2});
         auto got = r.header();
         ASSERT_TRUE(got) << got.error().message();
-        EXPECT_EQ(std::string(got->name.view()), c.text);
-        EXPECT_EQ(std::string(got->comment.view()), c.text);
+        EXPECT_EQ(std::string(got->name.as_string_view()), c.text);
+        EXPECT_EQ(std::string(got->comment.as_string_view()), c.text);
         EXPECT_EQ(text(value_of(r.read_all())), "body");
     }
     // the headers of other writers: gzip(1)'s UTF-8, Go's ISO 8859-1, and
@@ -476,25 +516,26 @@ TEST(Gzip_Tests, TextPastLatin1IsWrittenAsUtf8) {
         gzip::reader r(dribble{member, 3});
         auto got = r.header();
         ASSERT_TRUE(got) << got.error().message();
-        EXPECT_EQ(std::string(got->name.view()), read);
+        EXPECT_EQ(std::string(got->name.as_string_view()), read);
         EXPECT_EQ(text(value_of(r.read_all())), "");
     }
 }
 
 // What cannot throw is declared so: gzip's compress with the default
-// header, and the readers' async_close, which return the task of in's
-static_assert(noexcept(gzip::compress(std::declval<sgcl::slice<const std::byte>>())));
+// header. The streams' async forms throw std::logic_error for an empty
+// handle at the call (DESIGN 781, 872), so none is noexcept
+static_assert(noexcept(gzip::compress(std::declval<sgcl::span<const std::byte>>())));
 static_assert(noexcept(gzip::compress(std::declval<sgcl::string>())));
-static_assert(noexcept(gzip::compress("text")));
+static_assert(noexcept(gzip::compress(std::declval<std::string_view>())));   // the text form; from a literal the view's constructor from a pointer is not noexcept in libc++ (DESIGN 967)
 static_assert(!noexcept(gzip::compress("text", gzip::options{})));
-static_assert(noexcept(std::declval<flate::reader&>().async_close()));
-static_assert(noexcept(std::declval<zlib::reader&>().async_close()));
-static_assert(noexcept(std::declval<gzip::reader&>().async_close()));
-static_assert(noexcept(std::declval<compress::bzip2::reader&>().async_close()));
-static_assert(noexcept(std::declval<compress::lzw::reader&>().async_close()));
-static_assert(noexcept(std::declval<compress::lzma::reader&>().async_close()));
-static_assert(noexcept(std::declval<compress::xz::reader&>().async_close()));
-static_assert(noexcept(std::declval<compress::tar::reader&>().async_close()));
+static_assert(!noexcept(std::declval<flate::reader&>().async_close()));
+static_assert(!noexcept(std::declval<zlib::reader&>().async_close()));
+static_assert(!noexcept(std::declval<gzip::reader&>().async_close()));
+static_assert(!noexcept(std::declval<compress::bzip2::reader&>().async_close()));
+static_assert(!noexcept(std::declval<compress::lzw::reader&>().async_close()));
+static_assert(!noexcept(std::declval<compress::lzma::reader&>().async_close()));
+static_assert(!noexcept(std::declval<compress::xz::reader&>().async_close()));
+static_assert(!noexcept(std::declval<compress::tar::reader&>().async_close()));
 
 // A header gzip cannot write is refused, never a stream without it
 TEST(Gzip_Tests, AHeaderItCannotWriteIsRefused) {
@@ -513,14 +554,14 @@ TEST(Gzip_Tests, AHeaderItCannotWriteIsRefused) {
     ASSERT_FALSE(e);
     EXPECT_EQ(e.error().code(), compress::errc::invalid_argument);
     // the error says what is wrong with the header, the close gives it too
-    EXPECT_EQ(std::string(e.error().message().view()), "write gzip: a name with a NUL: invalid argument");
+    EXPECT_EQ(std::string(e.error().message().as_string_view()), "write gzip: a name with a NUL: invalid argument");
     auto c = w.close();
     ASSERT_FALSE(c);
-    EXPECT_EQ(std::string(c.error().message().view()), "write gzip: a name with a NUL: invalid argument");
+    EXPECT_EQ(std::string(c.error().message().as_string_view()), "write gzip: a name with a NUL: invalid argument");
     gzip::writer quiet(sink, {.header = comment_nul});
     auto closed = quiet.close();   // nothing written: the close finds it
     ASSERT_FALSE(closed);
-    EXPECT_EQ(std::string(closed.error().message().view()), "close gzip: a comment with a NUL: invalid argument");
+    EXPECT_EQ(std::string(closed.error().message().as_string_view()), "close gzip: a comment with a NUL: invalid argument");
     try {
         (void)gzip::compress(bytes(std::string("hello")), {.header = extra});
     } catch (const std::invalid_argument& x) {
@@ -573,12 +614,12 @@ TEST(Gzip_Tests, AFailingSinkIsKeptToTheClose) {
     for (auto& c : data) {
         c = char(rng());   // incompressible: out is written before the close
     }
-    auto check = [&](auto& w, failing_after& f, const char* name) {
+    auto check = [&](auto& w, const sgcl::tracked_ptr<failing_after>& f, const char* name) {
         EXPECT_FALSE(w.last_error()) << name;
         auto first = w.write(bytes(data));
         ASSERT_FALSE(first) << name;
         EXPECT_TRUE(is_eio(first.error())) << name;
-        int calls = f.calls;
+        int calls = f->calls;
         auto more = w.write(std::string("more"));
         ASSERT_FALSE(more) << name;
         EXPECT_TRUE(is_eio(more.error())) << name;
@@ -591,11 +632,13 @@ TEST(Gzip_Tests, AFailingSinkIsKeptToTheClose) {
         auto second = w.close();
         ASSERT_FALSE(second) << name;
         EXPECT_TRUE(is_eio(second.error())) << name;
-        EXPECT_EQ(f.calls, calls) << name;   // nothing tried after the failure
+        EXPECT_EQ(f->calls, calls) << name;   // nothing tried after the failure
         ASSERT_TRUE(w.last_error()) << name;
         EXPECT_TRUE(is_eio(*w.last_error())) << name;
     };
-    failing_after f1(100), f2(100), f3(100);
+    sgcl::tracked_ptr<failing_after> f1 = make_tracked<failing_after>(100);
+    sgcl::tracked_ptr<failing_after> f2 = make_tracked<failing_after>(100);
+    sgcl::tracked_ptr<failing_after> f3 = make_tracked<failing_after>(100);
     gzip::writer g(f1);
     check(g, f1, "gzip");
     zlib::writer z(f2);
@@ -604,18 +647,18 @@ TEST(Gzip_Tests, AFailingSinkIsKeptToTheClose) {
     check(d, f3, "flate");
     // the task's forms
     auto t = sgcl::async::spawn([](std::string data) -> sgcl::async::task<std::string> {
-        failing_after f(100);
+        sgcl::tracked_ptr<failing_after> f = make_tracked<failing_after>(100);
         gzip::writer w(f);
         auto first = co_await w.async_write(bytes(data));
         if (first || !is_eio(first.error())) co_return "write";
-        int calls = f.calls;
+        int calls = f->calls;
         auto more = co_await w.async_write(std::string("more"));
         if (more || !is_eio(more.error())) co_return "write after";
         auto flushed = co_await w.async_flush();
         if (flushed || !is_eio(flushed.error())) co_return "flush after";
         auto closed = co_await w.async_close();
         if (closed || !is_eio(closed.error())) co_return "close";
-        co_return f.calls == calls ? "ok" : "written after";
+        co_return f->calls == calls ? "ok" : "written after";
     }(data));
     EXPECT_EQ(t.wait(), "ok");
     sgcl::async::scheduler::stop();
@@ -671,17 +714,17 @@ TEST(Gzip_Tests, AWriteAfterCloseIsKept) {
 }
 
 // A writer and a reader of the module (whose write and read are
-// overloaded by io's mixins) given to io's handles by reference
-TEST(Gzip_Tests, TheStreamsGoIntoIoHandlesByReference) {
+// overloaded by io's mixins) given to io's values through a tracked_ptr
+TEST(Gzip_Tests, TheStreamsGoIntoIoValues) {
     sgcl::io::buffer sink;
-    gzip::writer w(sink);
+    sgcl::tracked_ptr<gzip::writer> w = make_tracked<gzip::writer>(sink);
     sgcl::io::writer h(w);
-    ASSERT_TRUE(h.write(std::string("through the handle")));
-    ASSERT_TRUE(w.close());
+    ASSERT_TRUE(h.write(std::string("through the value")));
+    ASSERT_TRUE(w->close());
     std::string c(reinterpret_cast<const char*>(sink.data().data()), sink.size());
-    gzip::reader r(dribble{c, 5});
+    sgcl::tracked_ptr<gzip::reader> r = make_tracked<gzip::reader>(dribble{c, 5});
     sgcl::io::reader rh(r);
-    EXPECT_EQ(text(value_of(rh.read_all())), "through the handle");
+    EXPECT_EQ(text(value_of(rh.read_all())), "through the value");
 }
 
 TEST(Gzip_Tests, ResetReusesTheWriterAndTheReader) {
@@ -735,6 +778,51 @@ namespace {
         return out;
     }
 
+    // Rows in which nearly every position starts with the same three bytes:
+    // a row of `length` bytes is `head` and then one byte repeated, so a
+    // run's positions fill its chain and the long match lies a row back,
+    // past a run's worth of them (DESIGN 1172, round 1: a period a little
+    // longer than a level's probes left the walk short of it)
+    std::string run_rows(const std::string& head, char fill, size_t length, size_t rows) {
+        std::string t;
+        t.reserve(length * rows);
+        for (size_t r = 0; r < rows; ++r) {
+            t += head;
+            t.append(length - head.size(), fill);
+        }
+        return t;
+    }
+
+    // PNG's rows of a smooth gradient as the codec page's example draws it
+    // (RGBA, red rising along a row, green down the rows, blue and alpha
+    // even), width pixels and 128 rows, each filtered by Paeth: the filter
+    // byte, green's step in the first pixel, then differences of 0
+    std::string gradient_rows(size_t width) {
+        return run_rows(std::string{'\4', '\0', '\x08'}, '\0', 1 + 4 * width, 128);
+    }
+
+    // Lines of spaces: 1024 lines of 255 spaces and "x\n"
+    std::string space_lines() {
+        std::string t;
+        for (int i = 0; i < 1024; ++i) {
+            t.append(255, ' ');
+            t += "x\n";
+        }
+        return t;
+    }
+
+    // The class above at periods a little longer than each chain level's
+    // probes (7: 192 positions, and the 258 bytes of a longest match; 8:
+    // 1000; 9: 4000), as gradients, and as text
+    std::vector<std::pair<std::string, std::string>> run_class() {
+        return {
+            {"gradient rows of 64 pixels", gradient_rows(64)},
+            {"gradient rows of 252 pixels", gradient_rows(252)},
+            {"gradient rows of 1018 pixels", gradient_rows(1018)},
+            {"lines of spaces", space_lines()},
+        };
+    }
+
     std::string deflate_with(const std::string& t, int level, bool filtered) {
         compress::detail::Deflater d(level, filtered);
         std::vector<uint8_t> out;
@@ -745,13 +833,26 @@ namespace {
 }
 
 // The filtered strategy (zlib's Z_FILTERED, what PNG's encoder asks for):
-// at the chain levels (7 to 9) no match of 5 bytes or fewer, and the output
-// no more than 1 % past zlib's with Z_FILTERED on the same data; the table
-// levels (1 to 6) unchanged by it; zlib inflating all of it
+// at the chain levels (7 to 9) a short match is taken only where it costs
+// fewer bits than its bytes as literals at the block's prices (DESIGN
+// 1172), and the output is no more than 1 % past zlib's with Z_FILTERED on
+// the same data (a reference, not a rule of the encoder: what the levels
+// measured); the table levels (1 to 6) unchanged by it; zlib inflating all
+// of it. The rows of a run (run_class) are among the data, within 7 %
+// (and 16 bytes) of zlib's, the margin TheLevelsInOrder gives for them: a
+// chain level whose walk spent its probes inside a run came out up to
+// 50 % past zlib's there (the lines of spaces at level 7: 1773 bytes
+// against 1184; DESIGN 1172, round 1)
 TEST(Flate_Tests, TheFilteredStrategyAsZlibs) {
     auto sources = corpus();
     sources.push_back({"filtered rows", filtered_rows()});
-    for (auto& [name, t] : sources) {
+    const size_t plain = sources.size();
+    for (auto& source : run_class()) {
+        sources.push_back(source);
+    }
+    for (size_t i = 0; i < sources.size(); ++i) {
+        const auto& [name, t] = sources[i];
+        const double margin = i < plain ? 1.01 : 1.07;
         for (int level : {1, 2, 3, 4, 5, 6, 7, 8, 9}) {
             const std::string ours = deflate_with(t, level, true);
             std::string back;
@@ -765,7 +866,7 @@ TEST(Flate_Tests, TheFilteredStrategyAsZlibs) {
                 continue;
             }
             const size_t zlib_size = z_deflate(t, level, -15, Z_FILTERED).size();
-            EXPECT_LE(double(ours.size()), double(zlib_size) * 1.01 + 16) << name << " level " << level << ": ours " << ours.size() << ", zlib " << zlib_size;
+            EXPECT_LE(double(ours.size()), double(zlib_size) * margin + 16) << name << " level " << level << ": ours " << ours.size() << ", zlib " << zlib_size;
         }
     }
     // on filtered data it is what makes the difference: smaller than the
@@ -779,8 +880,18 @@ TEST(Flate_Tests, TheFilteredStrategyAsZlibs) {
 // The levels in order: from 1 to 9 the output does not grow (the table
 // encoder of 1 to 6, the chains of 7 to 9, a step at most 1 % the wrong
 // way where a corpus favours the table's longer hashes), and the chain
-// levels are no more than 1 % past zlib's of the same level (their tuning
-// is zlib's), on text, PNG's filtered rows, and binary data
+// levels are no more than 1 % past zlib's of the same level (a reference:
+// their tuning is their own, measured against zlib's sizes, DESIGN 1172),
+// on text, PNG's filtered rows and binary data. Then the rows of a run
+// (run_class), on which a walk spending its probes inside a run left
+// level 7 larger than 6 and levels 8 and 9 past zlib's (DESIGN 1172, round
+// 1): from level 6 on, each level no more than 1 % past the one below and
+// 7 % (and 16 bytes) past zlib's. The 7 %: on rows that repeat exactly,
+// 128 rows of 1009 bytes, levels 8 and 9 make 295 bytes and zlib's 276,
+// the 295 of a walk that tries every position and of the code before
+// DESIGN 1172 alike. The table levels' order on these rows is not held:
+// lines of spaces come out 2.7 % larger at level 3 than at 2, as before
+// DESIGN 1172
 TEST(Flate_Tests, TheLevelsInOrder) {
     std::mt19937 rng(11);
     std::string binary;
@@ -810,6 +921,176 @@ TEST(Flate_Tests, TheLevelsInOrder) {
             if (level >= 7) {
                 const size_t z = z_deflate(t, level, -15, Z_DEFAULT_STRATEGY).size();
                 EXPECT_LE(double(n), double(z) * 1.01 + 16) << name << " level " << level << ": ours " << n << ", zlib " << z;
+            }
+        }
+    }
+    for (auto& [name, t] : run_class()) {
+        size_t previous = flate::compress(bytes(t), {.level = 6}).size();
+        for (int level = 7; level <= 9; ++level) {
+            const size_t n = flate::compress(bytes(t), {.level = level}).size();
+            EXPECT_LE(double(n), double(previous) * 1.01) << name << " level " << level << " is larger than level " << level - 1;
+            previous = n;
+            const size_t z = z_deflate(t, level, -15, Z_DEFAULT_STRATEGY).size();
+            EXPECT_LE(double(n), double(z) * 1.07 + 16) << name << " level " << level << ": ours " << n << ", zlib " << z;
+        }
+    }
+}
+
+// The table levels (1 to 6) stop TableReach bytes short of the window's
+// end while more input may come, as before DESIGN 1172, not at the chain
+// levels' StepReach: a table level drops a position inside a match whose
+// 8 bytes are not yet in, and the nearer stop changed its matches at each
+// fill of the window (review R1-2). Lines of spaces and "x", 1024 of them,
+// are at levels 4 to 6 no larger than the code before the package made
+// them (run: 1258 bytes for 255 spaces, 1942 for 300); the stop of the
+// chain levels gave 1302 and 2072. They decode to their input
+TEST(Flate_Tests, TheTableLevelsStopWhereTheyDid) {
+    struct Lines {
+        size_t spaces;
+        size_t before;   // the code before DESIGN 1172, levels 4 to 6
+    };
+    for (const Lines l : {Lines{255, 1258}, Lines{300, 1942}}) {
+        std::string t;
+        for (int i = 0; i < 1024; ++i) {
+            t.append(l.spaces, ' ');
+            t += "x\n";
+        }
+        for (int level = 4; level <= 6; ++level) {
+            const std::string ours = deflate_with(t, level, false);
+            std::string back;
+            ASSERT_TRUE(z_inflate(ours, -15, back)) << l.spaces << " level " << level;
+            ASSERT_EQ(back, t) << l.spaces << " level " << level;
+            EXPECT_LE(ours.size(), l.before) << l.spaces << " spaces, level " << level;
+        }
+    }
+}
+
+// The rows of a run (a 1, then zeros) over a sweep of their period around
+// each chain level's probes (7: 160 to 320 bytes, past its 192 positions
+// and the longest match's 258; 8: 960 to 1088; 9: 3968 to 4160), 128 rows,
+// unfiltered and filtered: each level's output no more than 1 % past the
+// level below and 1 % (and 16 bytes) past zlib's of the same level and
+// strategy. A walk spending its probes inside a run (DESIGN 1172, round 1)
+// left level 7 6 to 7 % larger than 6 at periods 260 and 264, level 8 26
+// to 27 % past zlib's at 1008 to 1024 and level 9 11 to 12 % past it at
+// 4032 to 4096
+TEST(Flate_Tests, TheLevelsInOrderOverAPeriodOfRuns) {
+    struct Sweep {
+        size_t from, to, step;
+    };
+    for (const Sweep s : {Sweep{160, 320, 4}, Sweep{960, 1088, 8}, Sweep{3968, 4160, 32}}) {
+        for (size_t period = s.from; period <= s.to; period += s.step) {
+            const std::string t = run_rows("\1", '\0', period, 128);
+            for (bool filtered : {false, true}) {
+                size_t previous = deflate_with(t, 6, filtered).size();
+                for (int level = 7; level <= 9; ++level) {
+                    const std::string ours = deflate_with(t, level, filtered);
+                    std::string back;
+                    ASSERT_TRUE(z_inflate(ours, -15, back)) << period << " level " << level;
+                    ASSERT_EQ(back, t) << period << " level " << level;
+                    EXPECT_LE(double(ours.size()), double(previous) * 1.01) << "period " << period << " filtered " << filtered << ": level " << level << " larger than level " << level - 1;
+                    const size_t z = z_deflate(t, level, -15, filtered ? Z_FILTERED : Z_DEFAULT_STRATEGY).size();
+                    EXPECT_LE(double(ours.size()), double(z) * 1.01 + 16) << "period " << period << " filtered " << filtered << " level " << level << ": ours " << ours.size() << ", zlib " << z;
+                    previous = ours.size();
+                }
+            }
+        }
+    }
+}
+
+// The chain levels' work is bounded by their input (DESIGN 1172): each
+// position is searched at most once (a match's deferral searches the next
+// position, which is then never searched again) and a search tries at most
+// the level's probes positions of its chain (a run's positions stepped
+// over count by the bytes read), so the work (Deflater::chain_steps, in
+// probes) stays below probes a byte whatever the data, and
+// grow linearly, n against 4n. The inputs: a run of one byte (one chain, a
+// search ended at once by a match as long as the input allows); three bytes
+// recurring every four with a fourth from noise (every fourth position on a
+// chain as long as the window, its matches short: the walk runs to its
+// cut); noise (chains of collisions only); runs of one byte of lengths
+// from 1 to 600 between single others (the walk steps over a run's
+// positions, its bytes read counted at a 64th of a probe past the first
+// 16, round 1). The second must reach far into the bound, or it would test
+// nothing
+TEST(Flate_Tests, TheChainSearchIsBoundedPerByte) {
+    constexpr size_t N = size_t(64) << 10;
+    auto make = [](int kind, size_t n) {
+        std::mt19937 rng(17);
+        std::string t(n, '\0');
+        for (size_t i = 0; i < n; ++i) {
+            t[i] = kind == 0 || kind == 3 ? 'z' : kind == 1 ? (i % 4 == 3 ? char(rng()) : "abc"[i % 4]) : char(rng());
+        }
+        if (kind == 3) {
+            for (size_t i = 1 + rng() % 600; i < n; i += 2 + rng() % 600) {
+                t[i] = 'y';
+            }
+        }
+        return t;
+    };
+    for (int level : {7, 8, 9}) {
+        const uint64_t probes = compress::detail::level_config(level).chain.probes;
+        for (int kind = 0; kind < 4; ++kind) {
+            uint64_t steps[3] = {};
+            for (int k = 0; k < 3; ++k) {
+                const size_t n = N << k;
+                const std::string t = make(kind, n);
+                compress::detail::Deflater d(level);
+                std::vector<uint8_t> out;
+                d.write(reinterpret_cast<const uint8_t*>(t.data()), t.size(), out);
+                d.finish(out);
+                auto back = flate::decompress(bytes(std::string(out.begin(), out.end())));
+                ASSERT_TRUE(back) << level << " " << kind;
+                ASSERT_EQ(text(*back), t) << level << " " << kind;
+                steps[k] = d.chain_steps();
+                EXPECT_LE(steps[k], probes * n) << "level " << level << " input " << kind << " n " << n;
+            }
+            // linear: the steps of n, 2n and 4n bytes are s n - D, the D of
+            // the first window (whose chains start empty) the same for all
+            // three, so the last 2n bytes cost twice the n before them
+            // (5 % for the data's own variation)
+            const double first = double(steps[1] - steps[0]);
+            const double last = double(steps[2] - steps[1]);
+            EXPECT_LE(last, 2.0 * first * 1.05 + 1024) << "level " << level << " input " << kind;
+            if (kind == 1) {
+                // the matches taken (positions inside them not searched)
+                // and the deferral's halved searches leave from 1/8 (level
+                // 7) to 1/18 (level 9) of probes a byte (measured on 256 KB
+                // of this input): probes / 32 a byte still says the walks
+                // run to their cut
+                EXPECT_GE(steps[2], probes * 4 * N / 32) << "level " << level;
+            }
+        }
+    }
+}
+
+// A chain level's stream written in pieces, without a flush, is the
+// stream of one write of the same bytes. write() gathers the pieces and
+// codes them only when the window is full (and at the end), so the coding
+// runs at the same points however the bytes come: what this holds is that
+// gathering, for pieces of 1 byte to 64 KB and inputs past the window's
+// slide (96 KB). It does not hold the step's stop where the window's end
+// would cut a match short, which one write reaches the same way; the
+// streams cut by flushes are AFlushAfterEveryPiece's
+TEST(Flate_Tests, AChainLevelInPiecesIsOneWrite) {
+    auto sources = mixed_inputs();
+    sources.push_back({"e.txt", read_oracle("compress/e.txt")});
+    for (auto& [name, t] : sources) {
+        for (int level : {7, 8, 9}) {
+            for (bool filtered : {false, true}) {
+                const std::string whole = deflate_with(t, level, filtered);
+                for (size_t piece : {size_t(1), size_t(257), size_t(4093), size_t(65536)}) {
+                    if (piece == 1 && t.size() > 40000) {
+                        continue;
+                    }
+                    compress::detail::Deflater d(level, filtered);
+                    std::vector<uint8_t> out;
+                    for (size_t at = 0; at < t.size(); at += piece) {
+                        d.write(reinterpret_cast<const uint8_t*>(t.data()) + at, std::min(piece, t.size() - at), out);
+                    }
+                    d.finish(out);
+                    ASSERT_EQ(std::string(out.begin(), out.end()), whole) << name << " level " << level << " filtered " << filtered << " piece " << piece;
+                }
             }
         }
     }

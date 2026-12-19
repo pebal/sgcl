@@ -10,7 +10,8 @@
 // into the main thread's freed line (logger.h: Scratch) and the program
 // ended on SIGTRAP or SIGABRT in about a third of the runs.
 #define SGCL_LOG_PRINT_LEVEL 1
-#include "sgcl/slog/slog.h"
+#include <sgcl/core/collector.h>
+#include <sgcl/slog/slog.h>
 
 using namespace sgcl;
 

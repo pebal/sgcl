@@ -3,7 +3,7 @@
 # sgcl::net::http::form
 
 ```cpp
-#include "sgcl/net/http/form.h"   // or "sgcl/net/http.h"
+#include <sgcl/net/http/form.h>   // or <sgcl/net/http.h>
 
 namespace sgcl::net::http {
     class form {
@@ -13,7 +13,7 @@ namespace sgcl::net::http {
 }
 ```
 
-**Requires [rooted](../../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::http::form` is a `multipart/form-data` body to send (RFC 7578, RFC 2046 §5.1): fields and files in their
 order, what an HTML form with a file input sends. `web.post(url, net::http::form{{"name", "value"},
@@ -61,10 +61,10 @@ reached and its size taken when the body is made, the `Content-Length` the sum o
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -81,9 +81,9 @@ int main() {
             w.write((*p)->name + " " + (*p)->filename + " " + to_string(content.size()) + "\n");
         }
     });
-    net::listener listener = net::tcp::listen("127.0.0.1:0");
-    auto serving = async::spawn(srv.async_serve(listener));
-    string url = "http://127.0.0.1:" + to_string(listener.local_endpoint().port()) + "/upload";
+    net::listener l = net::tcp::listen("127.0.0.1:0");
+    auto serving = async::spawn(srv.async_serve(l));
+    string url = "http://127.0.0.1:" + to_string(l.local_endpoint().port()) + "/upload";
 
     io::write_file("notes.txt", "a file of 21 bytes.\n\n");
     net::http::client web;

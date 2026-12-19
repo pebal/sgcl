@@ -4,7 +4,7 @@
 
 ```cpp
 expected<void, io::error> join_source_group(const ip_address& group, const ip_address& source,
-                                          const network_interface& ifi = {}) const noexcept;
+                                          const network_interface& ifi = {}) const;
 ```
 
 Joins the multicast `group` for the datagrams of one `source` alone: a source-specific membership (RFC 4607, IGMPv3 of
@@ -38,14 +38,14 @@ One system call.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;
@@ -70,12 +70,12 @@ int main() {
     vector<byte> room(64);
 
     member.join_source_group(group, net::ip_address("192.0.2.7"), lo);  // another sender
-    sender.send_to("filtered", to);
+    sender.send_to(string("filtered").as_span(), to);
     member.set_read_deadline(clock::now() + 200ms);
     println("{}", member.receive_from(room).error().is_timeout());
 
     member.join_source_group(group, net::ip_address::loopback_v4(), lo);
-    sender.send_to("passed", to);
+    sender.send_to(string("passed").as_span(), to);
     member.set_read_deadline(clock::now() + 2s);
     println("{}", member.receive_from(room)->size);
 }

@@ -3,14 +3,16 @@
 # sgcl::crypto::hpke::sender::setup
 
 ```cpp
-static expected<sender, error> setup(const public_key& to, const suite& s);
-static expected<sender, error> setup(const public_key& to, const suite& s, const slice<const byte>& info);
-static expected<sender, error> setup(const public_key& to, const suite& s, const slice<const byte>& info,
-                                     const options& o);
-static expected<sender, error> setup(const public_key& to, const suite& s, const slice<const byte>& info,
+static expected<sender, error> setup(const public_key& to, const suite& s);                    // (1)
+static expected<sender, error> setup(const public_key& to, const suite& s,                     // (2)
+                                     span<const byte> info);
+static expected<sender, error> setup(const public_key& to, const suite& s,                     // (3)
+                                     span<const byte> info, const options& o);
+static expected<sender, error> setup(const public_key& to, const suite& s,                     // (4)
+                                     span<const byte> info, const private_key& sender_key);
+static expected<sender, error> setup(const public_key& to, const suite& s,                     // (5)
+                                     span<const byte> info, const options& o,
                                      const private_key& sender_key);
-static expected<sender, error> setup(const public_key& to, const suite& s, const slice<const byte>& info,
-                                     const options& o, const private_key& sender_key);
 ```
 
 A context sealing to `to` (RFC 9180 §5.1): a fresh ephemeral key of the KEM, the shared secret of it and `to` (and of
@@ -30,7 +32,7 @@ SetupAuthPSKS with both.
 
 ## Return value
 
-The context, or `errc::invalid_key` for an X25519 key of small order, whose shared secret is zero.
+The context, or `errc::invalid_key` for an X25519 or X448 key of small order, whose shared secret is zero.
 
 ## Complexity
 
@@ -39,22 +41,23 @@ Constant: a key generated and one or two Diffie-Hellman operations.
 ## Exceptions
 
 `std::invalid_argument` for a sender's key of another KEM than the recipient's, a PSK without its id
-or the reverse, and a suite of ids of no value.
+or the reverse, a PSK shorter than 32 bytes, and a suite of ids of no value.
 
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     auto key = crypto::hpke::private_key::generate(crypto::hpke::kem::dhkem_x25519);
     auto mine = crypto::hpke::private_key::generate(crypto::hpke::kem::dhkem_x25519);
-    auto s = crypto::hpke::sender::setup(key.public_key(), {}, "app/v1", mine);
-    auto sealed = s->seal("from the one key");
-    auto r = crypto::hpke::recipient::setup(s->enc(), key, {}, "app/v1", mine.public_key());
+    auto s = crypto::hpke::sender::setup(key.public_key(), {}, string("app/v1").as_span(), mine);
+    auto sealed = s->seal(string("from the one key").as_span());
+    auto r = crypto::hpke::recipient::setup(s->enc(), key, {}, string("app/v1").as_span(),
+                                            mine.public_key());
     println("{}", string(r->open(sealed).value()));
 }
 ```

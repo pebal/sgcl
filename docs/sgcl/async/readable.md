@@ -3,7 +3,7 @@
 # sgcl::async::readable
 
 ```cpp
-#include "sgcl/async/reactor.h"   // or "sgcl/async.h"
+#include <sgcl/async/reactor.h>   // or <sgcl/async.h>
 
 namespace sgcl::async {
     event readable(int fd);
@@ -56,7 +56,7 @@ several waits on one descriptor in one direction share one registration.
   code that waited checks the result of its operation, never the event alone. A descriptor the kernel cannot watch
   (a regular file, on kqueue) is set at once, and the read says what is what.
 - The event is a handle ([event](event/README.md)): one word, a tracked word, on a stack, in a task, in a managed object; in
-  a global or a `std` container, a `rooted<async::event>`. Its state lives as long as something holds it, the
+  a global or a `std` container, a `box<async::event>`. Its state lives as long as something holds it, the
   reactor's registration included.
 - The kernel's queue is made by the first wait; when it cannot be (`kqueue()` failing with the descriptors
   exhausted) that wait ends with nothing, and the next one tries again.
@@ -64,15 +64,60 @@ several waits on one descriptor in one direction share one registration.
   (their events set), and so is a wait registered while the reactor is stopping; the next wait starts it again.
 - A descriptor closed with a wait registered: the kernel drops the registration with the descriptor and nothing would
   signal the wait, and the reactor's record of it would take the waits of the next descriptor with the same number.
-  So a program that closes a descriptor it waits on this way calls [cancel_waits](cancel_waits.md) first.
-- The descriptors of the `io` and `net` modules (a file, a socket, a pipe) do not wait this way: each is registered
-  with the kernel once, at its first wait in a direction, edge-triggered (kqueue's `EV_CLEAR`, epoll's `EPOLLET`),
-  and stays registered until it is closed. A read that would block parks the task in the descriptor's slot, one word
-  per direction that the task and the reactor's thread change with compare-exchanges: no system call and no lock per
-  wait, and an edge that comes between the call's `EAGAIN` and the park is kept in the word (Go's `pollDesc`).
-  Several waiters in one direction wait behind the first. A close, a deadline or a stop of the reactor wakes them
-  without readiness (a stop fails the operation with `ECANCELED`), and a close releases the descriptor's slot on the
-  reactor before the number goes back to the kernel. A descriptor the kernel refuses to register, or
+  So a program that closes a descriptor it waits on this way calls [cancel_waits](cancel_waits.md) first, and closes
+  it only once no other thread may be registering a wait on it: on macOS a close racing the kernel's registration of
+  the same number on another thread can stay asleep in the kernel until the reactor's queue is closed, and the
+  process cannot end meanwhile.
+- The descriptors of the `io` and `net` modules (a file, a socket, a pipe) do not wait this way. Each is registered
+  with the kernel once, at a task's first wait in a direction, edge-triggered (kqueue's `EV_CLEAR`, epoll's
+  `EPOLLET`), and stays registered until it is closed. A read that would block parks the task in the descriptor's slot,
+  one word per direction that the task and the reactor's thread change with compare-exchanges: no system call and no
+  lock per wait, and an edge that comes between the call's `EAGAIN` and the park is kept in the word (Go's
+  `pollDesc`). Several tasks in one direction wait behind the first, on a list of the slot's under a lock held for a
+  few stores (a waiter that leaves on its own walks the list to take itself off: n steps behind n waiters); a thread
+  that finds the lock taken tries again for up to about 2 ms, then sleeps until the holder lets go, so a crowd waiting
+  on one descriptor takes no processor time while one holds it. An edge wakes every task of its direction at once;
+  each tries its call again and those that find nothing wait again, so k tasks on one descriptor cost k wakes an edge
+  where one of them can take what came.
+- A thread outside the pool that waits for such a descriptor blocks, with kqueue (macOS), in a kernel queue of its
+  own, made at the thread's first wait: one descriptor more for each thread that has waited, until the thread ends.
+  The threads waiting in one direction are on another list of the slot's, under the same lock, and two of them have
+  the descriptor registered, each in its own queue, by edges, which reports an edge that came after the call's
+  `EAGAIN`; the others sleep without it. An edge is reported in both queues: the thread whose queue returns it is
+  woken, and when both wait, the second is woken too if what came is still unread as its queue looks. So a byte may
+  return two waiting threads, the second one's call answers `EAGAIN` and it waits again, and a program that counts
+  the wakes of its threads sees it (k threads reading a byte a round: 1.32 wakes a round with two threads, 1.05 with
+  four to 48). A thread that waits again on the same descriptor keeps its registration from its last wait, one system
+  call a wait, and one that comes back while the other registered thread still waits takes its place again without a
+  system call: a reader that reads what came and waits again makes one kernel wait a round, as one thread alone.
+  Only the last registered thread to leave the list, with others still waiting, registers the descriptor in the next
+  one's queue (when the kernel refuses that registration, it wakes the next one to make it itself), and that thread
+  keeps it: none a round with two threads reading, about one round in five with four to 48 (0.22 a round), and then
+  one system call more under the slot's lock, and one in the queue of a thread that comes back to find two others
+  registered. The second registered thread is a trade, against one registered thread that handed the registration on
+  at every leave and took it back: where a reader comes back at once, a round takes 0.63 to 0.85 of the time on the
+  mean, the median round 0.70 to 0.94, and 0.72 to 0.96 of the processor time (two to 48 threads; three series at a
+  load of 4.5 to 26); where many threads wait and the reader stays away (a pool of threads on one descriptor: 48
+  threads, a reader away while the others read 1 to 24 bytes), the mean time a round stays within the measurement's
+  spread (0.92 to 1.01), the median round about a tenth longer (1.09 to 1.12 with 4 to 24 bytes away) and the slow
+  rounds fewer (the 90th percentile 0.86 to 0.98), while the processor time rises to 1.09 to 1.19 and the system time
+  to 1.19 to 1.27 (two series at a load of 4.3 to 10.6), the second registered thread being woken where no reader
+  comes back to take the byte. A thread whose queue cannot be made (the descriptors
+  exhausted) waits in the slot's word as a task does, for the rest of its life, and so does a thread waiting for a
+  descriptor io does not close (a [standard stream](../io/standard_stream/README.md) over a non-blocking one): its
+  close may come from outside the library, which the kept registration must not outlive. A thread's wait makes no
+  managed object. On Linux and Windows a thread waits in the slot's word: it sleeps in the kernel on
+  its own word, and the reactor's thread, asleep in the kernel's queue, wakes it, two wakes by the kernel an edge
+  where a task whose worker holds the kernel's queue takes one.
+- A close, a deadline or a stop of the reactor wakes the waits without readiness (a stop fails the operation with
+  `ECANCELED`): a task through the slot's word, a thread in its own queue by its user event, which the waker sets
+  under the slot's lock, one system call a thread waiting. A close releases the descriptor's slot on the reactor
+  before the number goes back to the kernel. Every registration is made while the wait holds the descriptor, and a
+  thread's wait in its own queue holds it from its start to its end, so a close on another thread meanwhile makes its
+  `::close` after it, once the thread is out of the kernel's call, and the operation ends with `io::errc::closed`:
+  the limit of a close above is not theirs. A descriptor of the program's given to [io::from_fd](../io/from_fd.md) is
+  io's from then on: one non-blocking already waits this way, and a blocking one, or on macOS a non-blocking FIFO,
+  waits in its calls and on the blocking pool, never registered. A descriptor the kernel refuses to register, or
   whose number is past the reactor's table (four million), fails the wait with the reason. `readable` and `writable`
   are for everything else; the two ways do not mix on one descriptor number, since the kernel keeps one entry per
   number and filter.
@@ -81,8 +126,8 @@ several waits on one descriptor in one direction share one registration.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 #include <unistd.h>
 
 using namespace sgcl;

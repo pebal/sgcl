@@ -1,0 +1,18 @@
+:: [a-z\u0430-\u044F] ;
+:: NFD (NFC) ;
+$v = [aeiou] ;
+$w = 'x y' ;
+# a comment
+^ a > X ;
+a } $ > Y ;
+[$\ ] { b > Z ;
+( $v+ ) c > $1 | d ;
+d > @| e ;
+ab <> cd ;
+'q' < r ;
+(x+) > &Any-Upper($1) '!' ;
+\u0041 > \x{1F600} ;
+[[a-z] & [^aeiou] - [x]] > K ;
+\p{script=Greek} > G ;
+:: Lower () ;
+:: ([a-z]) ;

@@ -5,8 +5,12 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "inflate.h"
-#include "../../core/detail/bytes.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/compress/detail/block.h>
+#include <sgcl/compress/detail/inflate.h>
+#include <sgcl/core/detail/bytes.h>
+#include <sgcl/core/detail/os.h>
 
 #include <algorithm>
 #include <array>
@@ -16,18 +20,16 @@
 #include <cstring>
 #include <vector>
 
-#if defined(__ARM_NEON)
-#include <arm_neon.h>
-#endif
-
-namespace sgcl::compress::detail {
+namespace sgcl::inline v1::compress::detail {
     // The encoder of DEFLATE (RFC 1951): LZ77 over a window of 32 KB. Levels
     // 1 to 6 (6 the default) look a position up in tables of the latest
     // position under a hash of four bytes (and of seven from level 3), no
     // chains, with one step of lazy matching from level 4: the kind of
-    // encoder Go's levels 1 to 6 are. Levels 7 to 9 walk chains of positions
-    // under a hash of three bytes with lazy matching (a match taken only when
-    // the next position has no longer one), zlib's 7 to 9.
+    // encoder Go's levels 1 to 6 are. Levels 7 to 9 search chains of
+    // positions under a hash of three bytes, written from RFC 1951 §4 and
+    // tuned by measurement (ChainSearch): the newest position first, a chain
+    // cut short at a count of positions, a match weighed against the next
+    // position's before it is taken.
     // The positions in the tables are absolute, so a move of the window
     // copies its last 32 KB and touches no table. The symbols of a block are
     // gathered with their frequencies, and the block written with the
@@ -129,106 +131,7 @@ namespace sgcl::compress::detail {
     // frequency 0 get no code. At least two codes are made, so that every
     // code the encoder writes is complete (a table of no symbol, the
     // distances of a block without a match, gets symbols 0 and 1).
-    inline void huffman_table(const uint32_t* freq, unsigned count, unsigned max_bits, HuffmanTable& t) noexcept {
-        std::fill(t.lengths, t.lengths + count, uint8_t(0));
-        std::fill(t.codes, t.codes + count, uint16_t(0));
-        // a leaf as one word, its frequency above its symbol: sorted as
-        // plain integers, by frequency and then by symbol; the symbols with
-        // a frequency gathered without a branch
-        uint64_t leaves[288];
-        unsigned n = 0;
-        for (unsigned i = 0; i < count; ++i) {
-            leaves[n] = (uint64_t(freq[i]) << 16) | i;
-            t.used[n] = uint16_t(i);
-            n += freq[i] != 0;
-        }
-        if (n < 2) {
-            // a second code beside the only one (or two beside none): 0 and 1 by symbol order
-            const unsigned only = n ? t.used[0] : 0;
-            const unsigned other = only == 0 ? 1 : 0;
-            const unsigned low = std::min(only, other), high = std::max(only, other);
-            t.lengths[low] = t.lengths[high] = 1;
-            t.codes[low] = 0;
-            t.codes[high] = 1;
-            t.used[0] = uint16_t(low);
-            t.used[1] = uint16_t(high);
-            t.used_n = 2;
-            return;
-        }
-        t.used_n = n;
-        std::sort(leaves, leaves + n);
-        // The two-queue construction over the sorted leaves: the internal
-        // nodes come out in order of weight, so the smallest two are
-        // always at the heads of the two queues
-        uint32_t weight[576];
-        int16_t parent[576];
-        for (unsigned i = 0; i < n; ++i) {
-            weight[i] = uint32_t(leaves[i] >> 16);
-        }
-        unsigned leaf = 0, node = n, next = n;
-        auto smallest = [&]() noexcept {
-            if (leaf < n && (node >= next || weight[leaf] <= weight[node])) {
-                return leaf++;
-            }
-            return node++;
-        };
-        for (unsigned k = 0; k < n - 1; ++k) {
-            unsigned a = smallest();
-            unsigned b = smallest();
-            weight[next] = weight[a] + weight[b];
-            parent[a] = int16_t(next);
-            parent[b] = int16_t(next);
-            ++next;
-        }
-        // depths from the root down: the root is the last node
-        uint8_t depth[576];
-        depth[next - 1] = 0;
-        for (int i = int(next) - 2; i >= 0; --i) {
-            depth[i] = uint8_t(std::min(depth[parent[i]] + 1, 63));
-        }
-        // how many leaves at each length, clamped, then the Kraft sum fixed
-        unsigned bl_count[64] = {};
-        for (unsigned i = 0; i < n; ++i) {
-            ++bl_count[std::min<unsigned>(depth[i], max_bits)];
-        }
-        uint64_t total = 0;
-        for (unsigned len = 1; len <= max_bits; ++len) {
-            total += uint64_t(bl_count[len]) << (max_bits - len);
-        }
-        while (total > (uint64_t(1) << max_bits)) {
-            // one code of the longest length goes, and a shorter code is
-            // split in two one level down: the sum drops by one unit
-            --bl_count[max_bits];
-            for (unsigned len = max_bits - 1; len > 0; --len) {
-                if (bl_count[len]) {
-                    --bl_count[len];
-                    bl_count[len + 1] += 2;
-                    break;
-                }
-            }
-            --total;
-        }
-        // the longest codes to the least frequent symbols
-        unsigned i = 0;
-        for (unsigned len = max_bits; len >= 1; --len) {
-            for (unsigned c = 0; c < bl_count[len]; ++c) {
-                t.lengths[leaves[i++] & 0xFFFF] = uint8_t(len);
-            }
-        }
-        // the canonical codes (RFC 1951 §3.2.2), of the symbols that have one, in symbol order
-        // (bl_count[0] is 0: every leaf is below the root)
-        uint32_t next_code[16] = {};
-        uint32_t code = 0;
-        for (unsigned len = 1; len <= max_bits; ++len) {
-            code = (code + bl_count[len - 1]) << 1;
-            next_code[len] = code;
-        }
-        for (unsigned k = 0; k < n; ++k) {
-            const unsigned s = t.used[k];
-            const unsigned len = t.lengths[s];
-            t.codes[s] = uint16_t(reverse_bits(next_code[len]++, len));
-        }
-    }
+    SGCL_API void huffman_table(const uint32_t* freq, unsigned count, unsigned max_bits, HuffmanTable& t) noexcept;
 
     // The fixed codes (RFC 1951 §3.2.6): the lengths and the codes of the
     // literal/length symbols and of the distances, and the extra bits of
@@ -311,22 +214,32 @@ namespace sgcl::compress::detail {
         return distance <= 256 ? DistanceCodes.small[distance] : DistanceCodes.large[(distance - 1) >> 7];
     }
 
+    // How the chain levels (7 to 9) search, RFC 1951 §4: the chain of the
+    // three bytes at a position walked from its newest position, cut short
+    // after probes positions (or at the longest match the input allows); a
+    // match shorter than defer_below is weighed against the next
+    // position's (the deferred choice), whose search tries fewer positions
+    // the longer the match in hand is (_defer_probes). The values of the
+    // three levels are measured (DESIGN 1172).
+    struct ChainSearch {
+        uint16_t probes = 0;        // the positions a search tries at most
+        uint16_t defer_below = 0;   // a match shorter is weighed against the next position's
+    };
+
     // The tuning of a level. Levels 1 to 6 are the table encoder: one
     // table of the latest position under a hash of four bytes (hash_bits)
     // and from level 3 one under seven (long_bits), one or two candidates a
     // position and no chains, the positions inside a match inserted every
     // insert_step-th (0: none), a run of misses skipped faster at levels 1
     // and 2, one step of lazy matching from 4, two positions a bucket of the
-    // long table at 6. Levels 7 to 9 are chains
-    // under a hash of three bytes (hash_bits of heads, the previous
-    // position of each in a ring of 32 KB; four bytes made binary data 2 %
-    // larger, the matches of three bytes lost), zlib's tuning: matches this long
-    // (good) are good enough to search a quarter as hard, the lazy search
-    // stops above max_lazy, a match of nice length ends the search, at most
-    // max_chain positions are tried, zlib's own 7 to 9. Go 1.27's levels 1
-    // to 6 are table encoders too: Go's 6 is this 6, in speed and in size.
+    // long table at 6. Go 1.27's levels 1 to 6 are table encoders too: Go's
+    // 6 is this 6, in speed and in size. Levels 7 to 9 are the chains
+    // (chain), under a hash of three bytes, the shortest match (hash_bits
+    // of heads, the previous position of each in a ring of 32 KB; 17 bits
+    // of heads at levels 8 and 9 changed no size on the measured corpora,
+    // and made compressed input 25 % faster than 16, its chains holding
+    // half the collisions).
     struct LevelConfig {
-        uint16_t good, max_lazy, nice, max_chain;
         bool lazy;
         bool fast;
         uint8_t hash_bits;
@@ -334,64 +247,52 @@ namespace sgcl::compress::detail {
         uint8_t insert_step;
         bool skip;
         uint8_t ways = 1;   // the positions a bucket of the long table keeps, newest first
+        ChainSearch chain = {};
     };
 
     inline constexpr LevelConfig level_config(int level) noexcept {
         switch (level) {
-            case 1: return {0, 0, 258, 0, false, true, 14, 0, 4, true};
-            case 2: return {0, 0, 258, 0, false, true, 15, 0, 2, true};
-            case 3: return {0, 0, 258, 0, false, true, 15, 15, 2, false};
-            case 4: return {0, 0, 258, 0, true, true, 16, 15, 1, false};
-            case 5: return {0, 0, 258, 0, true, true, 16, 16, 1, false};
-            case 7: return {8, 32, 128, 256, true, false, 16, 0, 0, false};
-            case 8: return {32, 128, 258, 1024, true, false, 17, 0, 0, false};
-            case 9: return {32, 258, 258, 4096, true, false, 17, 0, 0, false};
-            default: return {0, 0, 258, 0, true, true, 16, 16, 1, false, 2};   // 6, the default
+            case 1: return {false, true, 14, 0, 4, true};
+            case 2: return {false, true, 15, 0, 2, true};
+            case 3: return {false, true, 15, 15, 2, false};
+            case 4: return {true, true, 16, 15, 1, false};
+            case 5: return {true, true, 16, 16, 1, false};
+            case 7: return {true, false, 16, 0, 0, false, 1, {.probes = 192, .defer_below = 64}};
+            case 8: return {true, false, 17, 0, 0, false, 1, {.probes = 1000, .defer_below = 258}};
+            case 9: return {true, false, 17, 0, 0, false, 1, {.probes = 4000, .defer_below = 258}};
+            default: return {true, true, 16, 16, 1, false, 2};   // 6, the default
         }
     }
 
     // How many bytes of b match a from byte start on, at most max_len:
     // sixteen at a step where NEON is, eight (XOR, trailing zeros) else
-    inline uint32_t match_length(const uint8_t* a, const uint8_t* b, uint32_t start, uint32_t max_len) noexcept {
-        uint32_t len = start;
-#if defined(__ARM_NEON)
-        // sixteen bytes a step: the bytes equal as a mask of four bits
-        // each (vshrn), the first that differs its trailing zeros / 4
-        while (len + 16 <= max_len) {
-            uint8x16_t eq = vceqq_u8(vld1q_u8(a + len), vld1q_u8(b + len));
-            uint64_t mask = vget_lane_u64(vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(eq), 4)), 0);
-            if (mask != ~uint64_t(0)) {
-                return std::min(len + (uint32_t(std::countr_zero(~mask)) >> 2), max_len);
-            }
-            len += 16;
-        }
-#endif
-        while (len + 8 <= max_len) {
-            uint64_t x, y;
-            std::memcpy(&x, a + len, 8);
-            std::memcpy(&y, b + len, 8);
-            if (uint64_t d = x ^ y) {
-                return std::min(len + (uint32_t(std::countr_zero(d)) >> 3), max_len);
-            }
-            len += 8;
-        }
-        while (len < max_len && a[len] == b[len]) {
-            ++len;
-        }
-        return len;
-    }
+    SGCL_API uint32_t match_length(const uint8_t* a, const uint8_t* b, uint32_t start, uint32_t max_len) noexcept;
 
     class Deflater {
     public:
         static constexpr uint32_t WindowMask = WindowSize - 1;
         static constexpr uint32_t MinMatch = 3;
-        static constexpr uint32_t MinLookahead = MaxMatch + MinMatch + 1;
+        // The bytes a step needs past the position it codes while more
+        // input may come: a match of up to MaxMatch bytes from it, which
+        // the window's end must not cut short (the hashes of the positions
+        // inside it wait until their three bytes are in: _chain_search). A
+        // position below _end - StepReach is coded only once those bytes are
+        // there
+        static constexpr uint32_t StepReach = MaxMatch - 1;
+        // The same for the table encoder (levels 1 to 6) and Huffman only:
+        // the reach they had before the chain levels were rewritten (DESIGN
+        // 1172), kept so that their output does not move. A table level
+        // drops a position inside a match whose 8 bytes are not yet in, so
+        // a stop 5 bytes nearer the end changed its matches at each fill of
+        // the window (lines of 255 spaces 3.5 % larger at 4 to 6)
+        static constexpr uint32_t TableReach = MaxMatch + MinMatch + 1;
         static constexpr uint32_t InputSize = uint32_t(64) << 10;       // the input matched between two moves of the window
         static constexpr uint32_t BufferSize = WindowSize + InputSize;   // the history and the input
         static constexpr uint32_t Slack = 16;                            // read past the end by the loads of 8 and 16 bytes
         static constexpr uint32_t StoredMax = 65535;
+        static constexpr uint32_t FirstWindow = 4096;                    // the window's first size (it grows with the data)
         static constexpr uint32_t MaxSymbols = 16384;
-        static inline uint32_t rebase_at = uint32_t(1) << 31;          // absolute positions brought back to 0 past this (lowered by a test)
+        SGCL_API static constinit uint32_t rebase_at;          // absolute positions brought back to 0 past this (lowered by a test)
         static constexpr int HuffmanOnly = -2;
 
         // level: 0 stores, 1..9, HuffmanOnly; the dictionary's last 32 KB
@@ -401,28 +302,14 @@ namespace sgcl::compress::detail {
         }
 
         // filtered: data of small differences, as PNG's filtered rows (zlib's
-        // Z_FILTERED): the chain levels (7 to 9) take no match of 5 bytes or
-        // fewer, the bytes going as literals, whose codes such data makes
-        // short; the table levels (1 to 6) as without it
-        Deflater(int level, bool filtered, const uint8_t* dictionary = nullptr, size_t dictionary_size = 0) noexcept
-        : _level(level)
-        , _filtered(filtered)
-        , _config(level_config(level))
-        , _window((level == 0 ? StoredMax : BufferSize) + Slack) {
-            if (level >= 1) {
-                _head.assign(size_t(1) << _config.hash_bits, 0u);
-                if (_config.fast) {
-                    if (_config.long_bits) {
-                        _long.assign(size_t(_config.ways) << _config.long_bits, 0u);
-                    }
-                } else {
-                    _prev.assign(WindowSize, 0u);
-                }
-            }
-            _lit.reserve(MaxSymbols + 1);
-            _dist.reserve(MaxSymbols + 1);
-            _seed(dictionary, dictionary_size);
-        }
+        // Z_FILTERED): the chain levels (7 to 9) take a match of 9 bytes or
+        // fewer only where its codes are priced shorter than its bytes' as
+        // literals, whose codes such data makes short (_pays); the table
+        // levels (1 to 6) as without it. input_size: the
+        // data's size when the caller knows it (PNG's rows), so that the
+        // window and the symbols' buffers are made once at what it needs;
+        // UINT64_MAX: they grow with the data
+        SGCL_API Deflater(int level, bool filtered, const uint8_t* dictionary = nullptr, size_t dictionary_size = 0, uint64_t input_size = UINT64_MAX) noexcept;
 
         // Back to the start with the same memory, and a dictionary again
         SGCL_INLINE_HOT void reset(const uint8_t* dictionary, size_t dictionary_size) noexcept {
@@ -439,55 +326,40 @@ namespace sgcl::compress::detail {
         // every match. They are cleared, and the positions begin at 0, when
         // the stream could reach the rebase: the rebase moves the chains'
         // ring by an amount not a multiple of its size, which one made for
-        // the stream would not have met there. A table of another size is
-        // resized, its new part zero; the window only grows (level 0 uses
-        // its first StoredMax).
-        void reset(int level, const uint8_t* dictionary, size_t dictionary_size, uint64_t input_size) noexcept {
-            _reset(std::min<uint64_t>(dictionary_size, WindowSize) + input_size);
-            _level = level;
-            _filtered = false;
-            _config = level_config(level);
-            const size_t window = (level == 0 ? StoredMax : BufferSize) + Slack;
-            if (_window.size() < window) {
-                _window.resize(window);
-            }
-            if (level >= 1) {
-                _head.resize(size_t(1) << _config.hash_bits);
-                if (_config.fast) {
-                    if (_config.long_bits) {
-                        _long.resize(size_t(_config.ways) << _config.long_bits);
-                    }
-                } else {
-                    _prev.resize(WindowSize);
-                }
-            }
-            _seed(dictionary, dictionary_size);
-        }
+        // the stream would not have met there. The tables are sized for
+        // input_size as a stream's are (_make_tables), only ever grown, their
+        // new part zero; the window only grows (level 0 uses its first
+        // StoredMax).
+        SGCL_API void reset(int level, const uint8_t* dictionary, size_t dictionary_size, uint64_t input_size) noexcept;
 
-        // The dictionary's last 32 KB as the history, in the tables
-        void _seed(const uint8_t* dictionary, size_t dictionary_size) noexcept {
-            if (dictionary_size && _level != 0) {
-                if (dictionary_size > WindowSize) {
-                    dictionary += dictionary_size - WindowSize;
-                    dictionary_size = WindowSize;
-                }
-                sgcl::detail::copy_bytes(_window.data(), dictionary, dictionary_size);
-                _end = uint32_t(dictionary_size);
-                _pos = _end;
-                _block_start = _end;
-                if (_level == HuffmanOnly) {
-                    return;   // the history is never looked at (a kept Deflater may still hold tables of another level)
-                }
-                for (uint32_t p = 0; p + 8 <= _end; ++p) {
-                    _config.fast ? _insert_fast(p) : (void)_insert(p);
-                }
-                if (!_config.fast) {
-                    for (uint32_t p = _end >= 8 ? _end - 7 : 0; p + MinMatch <= _end; ++p) {
-                        _insert(p);   // the last positions, which the chains take from 3 bytes
-                    }
-                }
-            }
-        }
+        // The tables of a level from 1, made when the data's size is known
+        // (the end came first, or a whole compress) or the window filled
+        // (or a flush, for twice the data so far, grown with it:
+        // _grow_tables): their hashes no wider than the data needs, so that
+        // a short stream gets tables of its own size; then the dictionary's
+        // positions in them.
+        SGCL_API void _make_tables(uint64_t input_size) noexcept;
+
+        // The level's tables, their hashes narrowed to input_size bytes
+        // (UINT64_MAX: the level's), grown, never shrunk: a kept Deflater
+        // uses the first entries of its larger tables, whatever they hold
+        // being out of reach (reset()), and no table is cleared again for a
+        // short stream
+        SGCL_API void _size_tables(uint64_t input_size) noexcept;
+
+        // The window's positions [lo, hi) put in the tables
+        SGCL_API void _insert_history(uint32_t lo, uint32_t hi) noexcept;
+
+        // A stream made its tables at a flush for less data than it now
+        // has: made again for twice it, the window's history put in them
+        // (at most 32 KB of positions; their old hashes no longer place
+        // them)
+        SGCL_API void _grow_tables() noexcept;
+
+        // The dictionary's last 32 KB as the history, put in the tables
+        // when they are made (_make_tables); the history is never looked at
+        // by Huffman only
+        SGCL_API void _seed(const uint8_t* dictionary, size_t dictionary_size) noexcept;
 
         // Back to the start: the same level, no history, nothing pending.
         // The tables are not cleared: the positions of the new stream begin
@@ -498,34 +370,34 @@ namespace sgcl::compress::detail {
             _reset(0);
         }
 
+        // The stream's plaintext zeroed in place (RULES 3.17), for a holder
+        // whose data is a secret (ssh's zlib@openssh.com): the window (the
+        // history and the input), the symbols of the block in progress (the
+        // literals among them), the bits not yet written; then reset(). The
+        // tables hold positions only. Called before the Deflater is let go
+        // of or reused for another stream: wipe() and set_wiping(true)
+        // together leave no block of the stream's data unzeroed
+        SGCL_API void wipe() noexcept;
+
+        // The work of the chain levels' searches since the Deflater was
+        // made, in probes: the positions tried and a run's bytes stepped
+        // over (_chain_walk; the bound on a step's work: tests)
+        SGCL_INLINE_HOT uint64_t chain_steps() const noexcept {
+            return _chain_steps;
+        }
+
+        // From now on a growth of the window or the symbols zeroes the
+        // block it leaves before letting it go (the growth's one zeroing,
+        // nothing per byte); off by default, where the data is no secret
+        SGCL_INLINE_HOT void set_wiping(bool on) noexcept {
+            _wiping = on;
+        }
+
         // reset(), the tables cleared also when the next stream's first
         // ahead bytes would bring its positions to the rebase; without
         // tables (level 0, Huffman only) the positions begin at 0, where
         // tables made for the next level start
-        void _reset(uint64_t ahead) noexcept {
-            if (_head.empty()) {
-                _offset = 0;
-            } else {
-                uint64_t next = uint64_t(_offset) + _end + WindowSize + 1;
-                if (next + ahead >= rebase_at) {
-                    std::fill(_head.begin(), _head.end(), 0u);
-                    std::fill(_prev.begin(), _prev.end(), 0u);
-                    std::fill(_long.begin(), _long.end(), 0u);
-                    next = 0;
-                }
-                _offset = uint32_t(next);
-            }
-            _end = _pos = _block_start = 0;
-            _lit.clear();
-            _dist.clear();
-            std::fill(std::begin(_lit_freq), std::end(_lit_freq), 0u);
-            std::fill(std::begin(_dist_freq), std::end(_dist_freq), 0u);
-            _match_available = false;
-            _prev_length = MinMatch - 1;
-            _misses = 0;
-            _bits_value = 0;
-            _bits_count = 0;
-        }
+        SGCL_API void _reset(uint64_t ahead) noexcept;
 
         // Compresses what the window holds of data and appends to out the
         // blocks it completes; the rest waits for more input, flush or finish
@@ -541,10 +413,27 @@ namespace sgcl::compress::detail {
                 }
                 size_t room = BufferSize - _end;
                 size_t take = std::min(room, n);
+                _room_for(_end + take);
                 sgcl::detail::copy_bytes(_window.data() + _end, data, take);
                 _end += uint32_t(take);
+                _written += take;
                 data += take;
                 n -= take;
+                if (_level >= 1) {
+                    // gathered: coded when the window fills, at a flush or at
+                    // the end, so that a stream codes as one compress of the
+                    // same bytes does however it is written (the parse's
+                    // skipping of a run of misses stops at a call's end);
+                    // the tables wait for the same point
+                    if (_end < BufferSize) {
+                        continue;
+                    }
+                    if (!_tables) {
+                        _make_tables(UINT64_MAX);
+                    } else if (_written > _tables_for) {
+                        _grow_tables();
+                    }
+                }
                 _compress(false, out);
             }
         }
@@ -554,6 +443,13 @@ namespace sgcl::compress::detail {
         template<class Out>
         void flush(Out& out) noexcept {
             if (_level != 0) {
+                if (_level >= 1) {
+                    if (!_tables) {
+                        _make_tables(std::max<uint64_t>(2 * _written, FirstTables));   // the stream goes on: grown with it
+                    } else if (_written > _tables_for) {
+                        _grow_tables();
+                    }
+                }
                 _compress(true, out);
             }
             auto w = _writer(out);
@@ -584,6 +480,13 @@ namespace sgcl::compress::detail {
                 _save(w);
                 return;
             }
+            if (_level >= 1) {
+                if (!_tables) {
+                    _make_tables(0);   // the data is all in the window: its size is _end
+                } else if (_written > _tables_for) {
+                    _grow_tables();
+                }
+            }
             _compress(true, out);
             auto w = _writer(out);
             _flush_block(true, w);
@@ -604,187 +507,169 @@ namespace sgcl::compress::detail {
             return v;
         }
 
+        static constexpr uint32_t ShortHashFactor = 0x9E3779B1u;
+
         SGCL_INLINE_HOT uint32_t _hash4(uint32_t v) const noexcept {
-            return (v * 0x9E3779B1u) >> (32 - _config.hash_bits);
+            return (v * ShortHashFactor) >> (32 - _config.hash_bits);
         }
 
+        // The multiplier of the hash of seven bytes: the fractional part of
+        // the square root of 3 in 64 bits, odd (an odd factor maps the
+        // seven bytes onto the product one to one; the hash is its top
+        // bits). On the benchmark's inputs (text, source code, binary,
+        // compressed, runs; 2 MB each) the sum of squared bucket loads at
+        // 14 and 16 bits is within 0.4 % of a random function's
+        static constexpr uint64_t LongHashFactor = 0xBB67AE8584CAA73Bull;
+
         SGCL_INLINE_HOT uint32_t _hash7(uint64_t v) const noexcept {
-            return uint32_t(((v << 8) * 0xCF1BBCDCB7A56463ull) >> (64 - _config.long_bits));
+            return uint32_t(((v << 8) * LongHashFactor) >> (64 - _config.long_bits));
         }
 
         // position p under its hash (chains); the head and the ring keep
         // the absolute position + 1, 0 is none
-        uint32_t _insert(uint32_t p) noexcept {
-            const uint32_t abs = _offset + p;
-            uint32_t h = _hash4(_load32(_window.data() + p) & 0xFFFFFF);   // three bytes: the word's fourth is masked off
-            uint32_t prev = _head[h];
-            _prev[abs & WindowMask] = prev;
-            _head[h] = abs + 1;
-            return prev;
+        SGCL_INLINE_HOT uint32_t _insert(uint32_t p) noexcept {
+            return _links().insert(p);
+        }
+
+        // The chains' tables taken into locals for a run of insertions: a
+        // store into the heads or the ring, words like the Deflater's own,
+        // would otherwise have every member read again after it
+        struct ChainLinks {
+            const uint8_t* window;
+            uint32_t* head;
+            uint32_t* ring;
+            uint32_t offset;
+            uint32_t mask;
+            uint32_t shift;
+
+            SGCL_INLINE_HOT uint32_t insert(uint32_t p) const noexcept {
+                const uint32_t abs = offset + p;
+                const uint32_t h = ((_load32(window + p) & 0xFFFFFF) * ShortHashFactor) >> shift;   // three bytes: the word's fourth is masked off
+                const uint32_t prev = head[h];
+                ring[abs & mask] = prev;
+                head[h] = abs + 1;
+                return prev;
+            }
+        };
+
+        SGCL_INLINE_HOT ChainLinks _links() noexcept {
+            return {_window.data(), _head.data(), _prev.data(), _offset, _prev_mask, uint32_t(32 - _config.hash_bits)};
         }
 
         // position p in the tables of the table encoder (8 bytes readable)
-        void _insert_fast(uint32_t p) noexcept {
-            const uint64_t v = _load64(_window.data() + p);
-            const uint32_t e = _offset + p + 1;
-            _head[_hash4(uint32_t(v))] = e;
-            if (_config.long_bits) {
-                uint32_t* bucket = &_long[size_t(_hash7(v)) * _config.ways];
-                if (_config.ways == 2) {
-                    bucket[1] = bucket[0];
-                }
-                bucket[0] = e;
+        SGCL_API void _insert_fast(uint32_t p) noexcept;
+
+        // A match the chain search found: length 0 is none
+        struct ChainMatch {
+            uint32_t length;
+            uint32_t distance;
+        };
+
+        // The chain levels' search at p (none when fewer than MinMatch
+        // bytes are left): the positions before p not yet in the chains put
+        // in, then p, whose chain (the newest position first) is walked when
+        // its newest position is within the window (_chain_walk)
+        SGCL_INLINE_HOT ChainMatch _chain_search(uint32_t p, uint32_t floor, uint32_t probes) noexcept {
+            if (p + MinMatch > _end) {
+                return {0, 0};   // the stream's last bytes: no three to hash
             }
+            // the positions skipped inside matches (and those a flush left
+            // without their third byte) join their chains first, in order
+            const ChainLinks links = _links();
+            for (uint32_t q = _chained; q < p; ++q) {
+                (void)links.insert(q);
+            }
+            const uint32_t link = links.insert(p);
+            // the next position's head, which the next step reads: a miss
+            // there is most of a short step's time on data of few matches
+            // (measured: some 7 % of the time on literal-heavy data)
+            __builtin_prefetch(links.head + (((_load32(links.window + p + 1) & 0xFFFFFF) * ShortHashFactor) >> links.shift));
+            _chained = p + 1;
+            const uint32_t at = links.offset + p;
+            if (link == 0 || link > at || at - (link - 1) > WindowSize) {
+                return {0, 0};
+            }
+            return _chain_walk(p, link, floor, probes);
         }
 
-        // The longest match at p among the chain starting at candidate
-        // (an absolute position + 1), longer than best; its distance in
-        // *distance. A candidate is turned away by two loads when it cannot
-        // win: its first three bytes (the hash's collisions) and the two
-        // bytes where the best match so far ends.
-        uint32_t _longest_match(uint32_t p, uint32_t candidate, uint32_t best, uint32_t& distance) const noexcept {
-            uint32_t chain = _config.max_chain;
-            if (best >= _config.good) {
-                chain >>= 2;
-            }
-            const uint32_t abs = _offset + p;
-            const uint32_t limit = abs > WindowSize ? abs - WindowSize : 0;
-            uint32_t max_len = std::min<uint32_t>(MaxMatch, _end - p);
-            if (best >= max_len || max_len < MinMatch) {
-                return best;
-            }
-            uint32_t nice = std::min<uint32_t>(_config.nice, max_len);
-            const uint8_t* w = _window.data();
-            const uint8_t* cur = w + p;
-            auto load16 = [](const uint8_t* q) noexcept {
-                uint16_t v;
-                std::memcpy(&v, q, 2);
-                return v;
-            };
-            // the window has slack past its end, so the word at the start reads in bounds
-            const uint32_t start = _load32(cur) & 0xFFFFFF;
-            uint16_t tail = best >= 1 ? load16(cur + best - 1) : 0;
-            while (candidate > limit && chain--) {
-                uint32_t c = candidate - 1;
-                const uint8_t* m = w + (c - _offset);
-                candidate = _prev[c & WindowMask];
-                // a slot overwritten by a newer position (32 KB on) would lead
-                // the chain round again: it goes only to older positions
-                if (candidate > c) {
-                    candidate = 0;
-                }
-                if ((best >= 1 && load16(m + best - 1) != tail) || (_load32(m) & 0xFFFFFF) != start) {
-                    continue;
-                }
-                uint32_t len = match_length(cur, m, MinMatch, max_len);
-                if (len > best) {
-                    best = len;
-                    distance = abs - c;
-                    if (len >= nice) {
-                        break;
-                    }
-                    tail = load16(cur + best - 1);
-                }
-            }
-            return best;
-        }
+        // The walk of p's chain from link (an absolute position + 1) for at
+        // most probes positions, for the longest match longer than floor;
+        // the first of the longest wins, so a tie goes to the nearest. A
+        // position is turned away by one load of four bytes from each side
+        // when it cannot win: the four ending where a longer match must
+        // still agree (the first three while nothing is found: the hash's
+        // collisions). The walk ends at a position past the window, one not
+        // older than the last (a link a reset, a rebase or a short ring left
+        // behind), or a match as long as the input allows. Where p starts
+        // a run of one byte, a run of that byte on the chain is tried at
+        // its one position that can match past p's run, the rest stepped
+        // over by reading the run's bytes (a probe for each of the first
+        // 16, a 64th past them). A short match that would cost more bits
+        // than its bytes as literals is none (_pays). The work, in probes,
+        // is counted in _chain_steps
+        SGCL_API ChainMatch _chain_walk(uint32_t p, uint32_t link, uint32_t floor, uint32_t probes) noexcept;
 
         // The match at p of the table encoder: the long table's candidate
         // (level 3 on), then the short one's; at least 4 bytes, within the
         // window. The tables get p meanwhile when insert is asked
-        uint32_t _table_match(uint32_t p, uint32_t& distance, bool insert) noexcept {
-            const uint8_t* w = _window.data();
-            const uint64_t v = _load64(w + p);
-            const uint32_t abs = _offset + p;
-            const uint32_t max_len = std::min<uint32_t>(MaxMatch, _end - p);
-            uint32_t best = 0;
-            auto consider = [&](uint32_t e) noexcept {
-                if (e == 0) {
-                    return;
-                }
-                const uint32_t c = e - 1;
-                if (c >= abs || abs - c > WindowSize) {
-                    return;
-                }
-                const uint8_t* m = w + (c - _offset);
-                if (_load32(m) != uint32_t(v)) {
-                    return;
-                }
-                uint32_t len = match_length(w + p, m, 4, max_len);
-                if (len > best) {
-                    best = len;
-                    distance = abs - c;
-                }
-            };
-            if (_config.long_bits) {
-                uint32_t* bucket = &_long[size_t(_hash7(v)) * _config.ways];
-                consider(bucket[0]);
-                if (_config.ways == 2) {
-                    consider(bucket[1]);
-                }
-                if (insert) {
-                    if (_config.ways == 2) {
-                        bucket[1] = bucket[0];
-                    }
-                    bucket[0] = abs + 1;
-                }
+        SGCL_API uint32_t _table_match(uint32_t p, uint32_t& distance, bool insert) noexcept;
+
+        // A symbol into the block's lists, their room doubled when it is
+        // full (as the vectors they were grew)
+        SGCL_INLINE_HOT void _symbol(uint16_t lit, uint16_t dist) noexcept {
+            if (_symbol_count == _lit.size()) [[unlikely]] {
+                _more_symbols();
             }
-            uint32_t& slot = _head[_hash4(uint32_t(v))];
-            if (best < 16) {
-                consider(slot);
-            }
-            if (insert) {
-                slot = abs + 1;
-            }
-            return best;
+            _lit[_symbol_count] = lit;
+            _dist[_symbol_count] = dist;
+            ++_symbol_count;
         }
 
+        SGCL_API void _more_symbols() noexcept;
+
         SGCL_INLINE_HOT void _literal(uint8_t b) noexcept {
-            _lit.push_back(b);
-            _dist.push_back(0);
+            _symbol(b, 0);
             ++_lit_freq[b];
         }
 
         SGCL_INLINE_HOT void _match(uint32_t length, uint32_t distance) noexcept {
             uint32_t lc = length_code(length);
-            _lit.push_back(uint16_t(253 + length));   // 256.. for 3..258: a value of 256 or more is a match
-            _dist.push_back(uint16_t(distance));
+            _symbol(uint16_t(253 + length), uint16_t(distance));   // 256.. for 3..258: a value of 256 or more is a match
             ++_lit_freq[257 + lc];
             ++_dist_freq[distance_code(distance)];
+            ++_block_matches;
         }
+
+        // The window holds `end` bytes and the slack past them: it grows with
+        // the data (doubling, from FirstWindow, up to its whole size), so
+        // that a short stream holds what it was given, not 96 KB zeroed
+        // (quality-1 Q6: a zip writer's entry of a few bytes made 0.3-0.5
+        // MB; Q14: PNG's encoder of a small image)
+        SGCL_INLINE_HOT void _room_for(size_t end) noexcept {
+            if (end + Slack > _window.size()) {
+                _grow_window(end);
+            }
+        }
+
+        SGCL_API void _grow_window(size_t end) noexcept;
 
         // The window's last 32 KB before the next byte to match moved to
         // the front, with what follows it; the tables keep absolute
         // positions and are not touched (brought back to 0 only past the
         // rebase). The two runs never overlap: the window slides only when
-        // it is full, and _compress has then matched to within MinLookahead
-        // of its end, so what is moved (32 KB and the lookahead) starts past
-        // 64 KB less the lookahead
-        void _slide() noexcept {
-            const uint32_t keep = std::min(_pos, WindowSize);
-            const uint32_t delta = _pos - keep;
-            sgcl::detail::copy_bytes(_window.data(), _window.data() + delta, _end - delta);
-            _offset += delta;
-            _end -= delta;
-            _pos -= delta;
-            _block_start -= delta;
-            if (_offset >= rebase_at) {
-                const uint32_t r = _offset;
-                for (auto* t : {&_head, &_prev, &_long}) {
-                    for (auto& e : *t) {
-                        e = e > r ? e - r : 0;
-                    }
-                }
-                _offset = 0;
-            }
-        }
+        // it is full, and _compress has then coded every position below
+        // _end - TableReach (StepReach at the chain levels), so what is
+        // moved (32 KB and at most TableReach) starts past 64 KB less
+        // TableReach, and lands below 32 KB and TableReach
+        SGCL_API void _slide() noexcept;
 
-        // Matches over the window up to MinLookahead from its end (or to
-        // its end when there is no more input), writing out the blocks
-        // that fill up
+        // Matches over the window up to StepReach from its end at the chain
+        // levels, TableReach at the others (or to its end when there is no
+        // more input), writing out the blocks that fill up
         template<class Out>
         void _compress(bool final, Out& out) noexcept {
-            uint32_t stop = final ? _end : (_end > MinLookahead ? _end - MinLookahead : 0);
+            const uint32_t reach = _config.fast || _level == HuffmanOnly ? TableReach : StepReach;
+            uint32_t stop = final ? _end : (_end > reach ? _end - reach : 0);
             if (_level == HuffmanOnly) {
                 while (_pos < stop) {
                     _literal(_window[_pos++]);
@@ -796,45 +681,64 @@ namespace sgcl::compress::detail {
                 _compress_fast(stop, out);
                 return;
             }
+            _compress_chains(stop, out);
+        }
+
+        // The positions the deferred choice's search tries, after a match
+        // of length in hand: the level's probes, halved for each doubling of
+        // the length past MinMatch, as a longer match is less likely to be
+        // beaten and its beating is worth less
+        SGCL_INLINE_HOT uint32_t _defer_probes(uint32_t length) const noexcept {
+            const uint32_t halvings = uint32_t(std::bit_width(length)) - 2;   // 0 for 3, 1 for 4..7, 2 for 8..15
+            return std::max<uint32_t>(_config.chain.probes >> halvings, 1);
+        }
+
+        // The chain levels (7 to 9) from _pos to stop. At each position the
+        // longest match its chain gives (RFC 1951 §4); while that match is
+        // shorter than defer_below and another position follows, the next
+        // position is searched for a longer one: found, the byte goes out
+        // as a literal and the longer match is weighed in turn; not found,
+        // the match is taken and the positions inside it skipped. Each
+        // position is searched once, so a step costs at most probes
+        // positions of a chain, whatever the data. No match is held over
+        // the call's end: the symbols always end at _pos
+        template<class Out>
+        void _compress_chains(uint32_t stop, Out& out) noexcept {
+            const uint8_t* w = _window.data();
+            const uint32_t defer_below = _config.chain.defer_below;
             while (_pos < stop) {
-                uint32_t candidate = _pos + MinMatch <= _end ? _insert(_pos) : 0;
-                uint32_t distance = 0;
-                uint32_t len = MinMatch - 1;
-                if (candidate && _prev_length < _config.max_lazy) {
-                    len = _longest_match(_pos, candidate, _prev_length, distance);
-                    // a match of three bytes far away costs more than three
-                    // literals; filtered data takes none of 5 bytes or fewer
-                    if ((len == MinMatch && distance > 256) || (_filtered && len <= 5)) {
-                        len = MinMatch - 1;
-                    }
+                ChainMatch m = _chain_search(_pos, MinMatch - 1, _config.chain.probes);
+                if (m.length == 0) {
+                    _literal(w[_pos++]);
+                    _full(out);
+                    continue;
                 }
-                if (_prev_length >= MinMatch && len <= _prev_length) {
-                    // the match at the previous position is the better one
-                    _match(_prev_length, _prev_distance);
-                    uint32_t last = _pos - 1 + _prev_length;
-                    for (uint32_t q = _pos + 1; q < last && q + MinMatch <= _end; ++q) {
-                        _insert(q);
+                while (m.length < defer_below && _pos + 1 < stop) {
+                    const ChainMatch next = _chain_search(_pos + 1, m.length, _defer_probes(m.length));
+                    if (next.length == 0) {
+                        break;
                     }
-                    _pos = last;
-                    _match_available = false;
-                    _prev_length = MinMatch - 1;
-                } else {
-                    if (_match_available) {
-                        _literal(_window[_pos - 1]);
-                    }
-                    _match_available = true;
-                    _prev_length = len;
-                    _prev_distance = distance;
-                    ++_pos;
+                    _literal(w[_pos++]);
+                    _full(out);
+                    m = next;
                 }
+                _match(m.length, m.distance);
+                _pos += m.length;
                 _full(out);
             }
-            if (final && _match_available) {
-                _literal(_window[_pos - 1]);
-                _match_available = false;
-                _prev_length = MinMatch - 1;
-            }
         }
+
+        // The prices of the symbols (_price): from the code lengths of
+        // the block just written, from the fixed codes' (a new stream), or
+        // from the counts of the block so far (_pays: once the block has
+        // WarmSymbols, again at each doubling of its symbols, at most
+        // RepriceCap apart; deflate.cpp)
+        SGCL_API void _price_by_codes(const HuffmanTable& lit, const HuffmanTable& dist) noexcept;
+        SGCL_API void _price_fixed() noexcept;
+
+        // Whether a short match of length at p, distance back, costs fewer
+        // bits than its bytes as literals, at the current prices
+        SGCL_API bool _pays(uint32_t p, uint32_t length, uint32_t distance) noexcept;
 
         // The table encoder (levels 1 to 5) from _pos to stop
         template<class Out>
@@ -884,7 +788,7 @@ namespace sgcl::compress::detail {
         // A block written out when the symbols fill it
         template<class Out>
         SGCL_INLINE_HOT void _full(Out& out) noexcept {
-            if (_lit.size() >= MaxSymbols) {
+            if (_symbol_count >= MaxSymbols) {
                 auto w = _writer(out);
                 _flush_block(false, w);
                 _save(w);
@@ -905,6 +809,7 @@ namespace sgcl::compress::detail {
                     continue;
                 }
                 size_t take = std::min<size_t>(StoredMax - _end, n);
+                _room_for(_end + take);
                 sgcl::detail::copy_bytes(_window.data() + _end, data, take);
                 _end += uint32_t(take);
                 data += take;
@@ -934,17 +839,17 @@ namespace sgcl::compress::detail {
         // since the block's start), in its shortest form
         template<class Out>
         void _flush_block(bool last, BitWriter<Out>& w) noexcept {
-            // the bytes the block covers: the symbols end where _pos is,
-            // less a literal the lazy search still holds back
-            uint32_t end = _pos - (_match_available ? 1 : 0);
-            uint64_t raw = uint64_t(int64_t(end) - _block_start);
-            if (_lit.empty() && !last) {
+            // the bytes the block covers: its symbols end where _pos is
+            const uint64_t end = _window_at + _pos;
+            const uint64_t raw = end - _block_at;
+            if (_symbol_count == 0 && !last) {
                 return;
             }
             _lit_freq[256] = 1;
             HuffmanTable lit, dist;
             huffman_table(_lit_freq, 286, 15, lit);
             huffman_table(_dist_freq, 30, 15, dist);   // a block without a match: two codes of one bit
+            _price_by_codes(lit, dist);
             const uint8_t* lit_len = lit.lengths;
             const uint8_t* dist_len = dist.lengths;
             unsigned hlit = 286;
@@ -1037,9 +942,9 @@ namespace sgcl::compress::detail {
             dynamic_bits += extra_bits;
             fixed_bits += extra_bits;
             // stored: only while the bytes the block covers are all in the window
-            uint64_t stored_bits = raw && _block_start >= 0 ? raw * 8 + ((raw + 65534) / 65535) * 40 + 8 : UINT64_MAX;
+            uint64_t stored_bits = raw && _block_at >= _window_at ? raw * 8 + ((raw + 65534) / 65535) * 40 + 8 : UINT64_MAX;
             if (stored_bits < dynamic_bits && stored_bits < fixed_bits) {
-                _stored(last, w, _window.data() + _block_start, uint32_t(raw));
+                _stored(last, w, _window.data() + (_block_at - _window_at), uint32_t(raw));
             } else if (fixed_bits <= dynamic_bits) {
                 w.put(last ? 1 : 0, 1);
                 w.put(1, 2);
@@ -1061,11 +966,11 @@ namespace sgcl::compress::detail {
                 }
                 _symbols(w, lit_len, lit.codes, dist_len, dist.codes, dynamic_bits);
             }
-            _lit.clear();
-            _dist.clear();
+            _symbol_count = 0;
+            _block_matches = 0;
             std::fill(std::begin(_lit_freq), std::end(_lit_freq), 0u);
             std::fill(std::begin(_dist_freq), std::end(_dist_freq), 0u);
-            _block_start = end;
+            _block_at = end;
         }
 
         // The symbols of the block and its end, block_bits at most: written
@@ -1089,7 +994,7 @@ namespace sgcl::compress::detail {
             spill();   // a BitWriter leaves fewer than 32
             const uint16_t* lits = _lit.data();
             const uint16_t* dists = _dist.data();
-            const size_t symbols = _lit.size();
+            const size_t symbols = _symbol_count;
             for (size_t i = 0; i < symbols; ++i) {
                 const uint32_t v = lits[i];
                 if (v < 256) {
@@ -1138,24 +1043,46 @@ namespace sgcl::compress::detail {
 
         int _level;
         bool _filtered = false;
-        LevelConfig _config;
-        std::vector<uint8_t> _window;     // the history (32 KB) and the input being matched (64 KB); level 0: a stored block's remainder
-        std::vector<uint32_t> _head;      // the latest absolute position (+1) under each hash (chains: 3 bytes; the table encoder: 4) (0: none)
-        std::vector<uint32_t> _prev;      // chains: the position before it (+1) under the same hash, by position mod 32 KB
-        std::vector<uint32_t> _long;      // the table encoder from level 3: the latest position (+1) under each hash of 7 bytes
+        LevelConfig _config;              // the level's (its hashes narrowed to a short stream's size: _make_tables)
+        bool _tables = false;             // the tables made for this stream
+        uint64_t _tables_for = UINT64_MAX;  // the bytes they were made for (UINT64_MAX: the level's whole tables)
+        uint64_t _written = 0;            // the stream's bytes so far
+        static constexpr uint64_t FirstTables = uint64_t(4) << 10;   // a flushed stream's first tables: for at least this much
+        // The window, the tables and the symbols: managed (block.h,
+        // DESIGN 885), so that a stream's Deflater let go of with its
+        // writer, or kept by a thread, counts towards the collector's
+        // trigger; a table grows by resize, its contents kept and the new
+        // part zero, as the vectors they were did
+        ManagedTable<uint8_t> _window;     // the history (32 KB) and the input being matched (64 KB); level 0: a stored block's remainder
+        ManagedTable<uint32_t> _head;      // the latest absolute position (+1) under each hash (chains: 3 bytes; the table encoder: 4) (0: none)
+        ManagedTable<uint32_t> _prev;      // chains: the position before it (+1) under the same hash, by position mod its size (32 KB at most)
+        uint32_t _prev_mask = WindowMask;
+        ManagedTable<uint32_t> _long;      // the table encoder from level 3: the latest position (+1) under each hash of 7 bytes
         uint32_t _offset = 0;             // the absolute position of the window's first byte
         uint32_t _misses = 0;             // the table encoder's positions without a match in a row
         uint32_t _end = 0;                // the bytes in the window
         uint32_t _pos = 0;                // the next byte to match
-        int64_t _block_start = 0;         // the first byte of the current block; below 0 once it slid out of the window
-        std::vector<uint16_t> _lit;       // a literal byte, or 253 + length for a match (256..511)
-        std::vector<uint16_t> _dist;      // a match's distance
+        // The stream's positions (never brought back, unlike the tables'):
+        // the window's first byte, and the current block's first; the block
+        // can be stored while its first byte is still in the window
+        uint64_t _window_at = 0;
+        uint64_t _block_at = 0;
+        uint32_t _chained = 0;            // the chain levels: the window's positions below it are in the chains
+        uint64_t _chain_steps = 0;        // the chain levels: the searches' work in probes, for the tests of the bound
+        ManagedTable<uint16_t> _lit;       // a literal byte, or 253 + length for a match (256..511); _symbol_count of them
+        ManagedTable<uint16_t> _dist;      // a match's distance
+        size_t _symbol_count = 0;
         uint32_t _lit_freq[286] = {};
         uint32_t _dist_freq[30] = {};
-        bool _match_available = false;    // the lazy search holds the byte before _pos
-        uint32_t _prev_length = MinMatch - 1;
-        uint32_t _prev_distance = 0;
+        uint32_t _block_matches = 0;      // the matches among the block's symbols
+        // The chain levels' price of each symbol in sixteenths of a bit,
+        // the literals and lengths and then the distances: a short match
+        // is taken only where it costs fewer bits than its bytes as
+        // literals (_pays)
+        uint16_t _price[286 + 30];
+        uint32_t _repriced_at = 0;        // _price is next made from the block's counts at this many symbols
         uint64_t _bits_value = 0;         // the bits of the last block not yet a whole byte
         uint32_t _bits_count = 0;
+        bool _wiping = false;             // a growth zeroes the block it leaves (set_wiping)
     };
 }

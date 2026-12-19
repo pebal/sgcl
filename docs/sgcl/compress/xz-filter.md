@@ -3,7 +3,7 @@
 # sgcl::compress::xz::filter
 
 ```cpp
-#include "sgcl/compress/xz.h"   // or "sgcl/compress.h"
+#include <sgcl/compress/xz.h>   // or <sgcl/compress.h>
 
 namespace sgcl::compress {
     class xz {
@@ -42,8 +42,8 @@ those of xz; each is a single pass over the bytes. The [options](xz-options.md)'
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

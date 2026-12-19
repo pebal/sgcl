@@ -30,15 +30,15 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     io::command one("true");
     io::command two("true");
-    (void)one.run();
-    (void)two.run();
+    one.run();
+    two.run();
     io::process copy = one.process;
     println("{} {}", copy == one.process, copy != two.process);
 }

@@ -19,7 +19,9 @@ Returns the names of `address`.
 - (3–4) Through the module's own resolver with the servers of `o` ([dns::options](../dns-options.md)): the PTR
   records of the address's name under `in-addr.arpa.` or `ip6.arpa.` (RFC 1035 §3.5, RFC 3596 §2.5), each name
   absolute, with its trailing dot, in the answer's order; a link-local address's (`169.254.0.0/16`, `fe80::/10`) by
-  multicast DNS (RFC 6762 §4).
+  multicast DNS (RFC 6762 §4). The address is checked first, as (1–2) check it: the empty address and an address
+  whose zone names no interface are refused before any query; an address whose zone names an interface is asked
+  as its address.
 
 1. On the calling thread, which the resolver blocks. It takes no stop, as [lookup](lookup.md).
 2. The same for a task: the call runs on the [blocking pool](../../async/spawn_blocking.md), from the task's first
@@ -43,8 +45,9 @@ The names: (1–2) one, (3–4) at least one. Or the [io::error](../../io/error/
 - (1–2) its path the address: `net::errc::invalid_address` for the empty address and for a zone that names no
   interface, neither asked of the resolver; `net::errc::host_not_found` for an address with no name, an `EAI_*`
   code in [lookup_category](../lookup_category.md) for a failure of the resolver, `ECANCELED` for the stop (2);
-- (3–4) its path the PTR's name (`"1.0.0.127.in-addr.arpa."`): the errors of [lookup_mx](lookup_mx.md),
-  `net::errc::no_data` for an address whose name has no PTR.
+- (3–4) `net::errc::invalid_address` for the empty address and for a zone that names no interface, its path the
+  address, nothing asked; else its path the PTR's name (`"1.0.0.127.in-addr.arpa."`): the errors of
+  [lookup_mx](lookup_mx.md), `net::errc::no_data` for an address whose name has no PTR.
 
 ## Complexity
 
@@ -62,9 +65,9 @@ The names: (1–2) one, (3–4) at least one. Or the [io::error](../../io/error/
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -93,8 +96,8 @@ lookup 127.0.0.1: Operation canceled
 Through the module's own resolver, the names of a PTR:
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;
@@ -109,6 +112,7 @@ int main() {
     println("{}", names.error().message());
     auto six = net::dns::reverse_lookup(net::ip_address("2001:db8::1"), o);
     println("{}", six.error().message());
+    println("{}", net::dns::reverse_lookup(net::ip_address(), o).error().message());  // asks nothing
 }
 ```
 
@@ -117,6 +121,7 @@ Output:
 ```text
 lookup 1.2.0.192.in-addr.arpa.: Operation timed out
 lookup 1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa.: Operation timed out
+lookup invalid IP: invalid address
 ```
 
 ## See also

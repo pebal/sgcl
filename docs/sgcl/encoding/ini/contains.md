@@ -3,12 +3,17 @@
 # sgcl::encoding::ini::contains
 
 ```cpp
-bool contains(const string& section) const noexcept;                       // (1)
-bool contains(const string& section, const string& key) const noexcept;    // (2)
+bool contains(string_view section) const noexcept;                               // (1)
+bool contains(string_view section, string_view key) const noexcept;              // (2)
+bool contains(std::same_as<std::nullptr_t> auto) const = delete;                 // (3)
+bool contains(std::same_as<std::nullptr_t> auto, string_view) const = delete;    // (4)
+bool contains(string_view, std::same_as<std::nullptr_t> auto) const = delete;    // (5)
 ```
 
 1. Whether there is the section, entries in it or not.
 2. Whether there is the key in the section.
+- (3–5) Deleted: `nullptr` does not compile, which would otherwise reach the key's view: the keys are text, and a null
+  pointer is none.
 
 ## Parameters
 
@@ -32,8 +37,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -51,8 +56,8 @@ motd = Welcome!
 [paths]
 data = /var/lib/app
 )").value();
-    println("{} {} {} {}", config.contains("server"), config.contains("Server"), config.contains("server", "host"),
-            config.contains("paths", "host"));
+    println("{} {} {} {}", config.contains("server"), config.contains("Server"),
+            config.contains("server", "host"), config.contains("paths", "host"));
 }
 ```
 

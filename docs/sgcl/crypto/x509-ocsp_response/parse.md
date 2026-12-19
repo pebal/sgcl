@@ -3,7 +3,7 @@
 # sgcl::crypto::x509::ocsp_response::parse
 
 ```cpp
-static expected<ocsp_response, error> parse(const slice<const byte>& der) noexcept;
+static expected<ocsp_response, error> parse(span<const byte> der) noexcept;
 ```
 
 Reads an OCSP response in DER (RFC 6960 §4.2): its status, and of a successful one the BasicOCSPResponse inside —
@@ -33,8 +33,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

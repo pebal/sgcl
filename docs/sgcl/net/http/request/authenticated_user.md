@@ -28,20 +28,23 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 
 int main() {
     net::http::server srv;
-    srv.use(net::http::basic_auth("x", [](const string& u, const string& p) { return p == "pw"; }));
-    srv.route("GET /", [](net::http::request req, net::http::response_writer w) { w.write("[" + req.authenticated_user() + "]"); });
+    srv.use(net::http::basic_auth("x", [](const string& u, string_view p) { return p == "pw"; }));
+    srv.route("GET /", [](net::http::request req, net::http::response_writer w) {
+        w.write("[" + req.authenticated_user() + "]");
+    });
     auto req = net::http::test_request("GET", "/");
     req.set_basic_auth("eve", "pw");
     net::http::response_recorder rec;
     rec.serve(srv, req);
-    println("{} {}", rec.body(), "[" + net::http::test_request("GET", "/").authenticated_user() + "]");
+    string nobody = net::http::test_request("GET", "/").authenticated_user();
+    println("{} {}", rec.body(), "[" + nobody + "]");
 }
 ```
 

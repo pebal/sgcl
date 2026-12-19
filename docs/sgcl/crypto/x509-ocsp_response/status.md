@@ -27,8 +27,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -40,7 +40,7 @@ int main() {
         io::read_file(dir + "ocsp_good.der").value()).value();
     unsigned char later[] = {0x30, 0x03, 0x0a, 0x01, 0x03};   // tryLater
     auto busy = crypto::x509::ocsp_response::parse(
-        slice<const byte>(reinterpret_cast<const byte*>(later), 5)).value();
+        span<const byte>(reinterpret_cast<const byte*>(later), 5)).value();
     println("{} {}", response.status() == crypto::x509::ocsp_response_status::successful,
             busy.status() == crypto::x509::ocsp_response_status::try_later);
 }

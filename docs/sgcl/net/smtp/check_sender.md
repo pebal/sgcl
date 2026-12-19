@@ -3,14 +3,15 @@
 # sgcl::net::smtp::check_sender, async_check_sender
 
 ```cpp
-sender_verdict check_sender(const string& message, const envelope& e, const sender_checks& o = {});
-async::task<sender_verdict> async_check_sender(string message, envelope e, sender_checks o = {}) noexcept;
+sender_verdict check_sender(const string& message, const envelope& e, const sender_checks& o = {});    // (1)
+async::task<sender_verdict> async_check_sender(string message, envelope e,                             // (2)
+                                               sender_checks o = {}) noexcept;
 ```
 
 The checks of a message's origin as a receiver makes them, on the envelope its server got and the message's bytes:
 [SPF](../spf/check.md) of the client's address for MAIL FROM (HELO's name for the null sender),
 [DKIM](../dkim/verify.md) of every signature, [DMARC](../dmarc/check.md) of From's domain with what the other two
-found. A check the options turn off is nullopt in the [sender_verdict](sender_verdict/README.md); DKIM is verified
+found, [ARC](../arc/verify.md) of the chain of the hops that forwarded it. A check the options turn off is nullopt in the [sender_verdict](sender_verdict/README.md); DKIM is verified
 for DMARC even when its own result is not wanted. A [server](server/README.md) whose `sender_checks` is set makes
 these checks for every message before its handler runs.
 
@@ -37,16 +38,16 @@ SPF's lookups, a lookup and a verification for each signature, DMARC's one or tw
 
 ## Exceptions
 
-- `check_sender`: `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- `async_check_sender`: none.
+- (1) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
+- (2) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net/smtp.h"
-#include "sgcl/net.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net/smtp.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

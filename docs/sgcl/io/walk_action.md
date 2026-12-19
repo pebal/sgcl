@@ -3,7 +3,7 @@
 # sgcl::io::walk_action
 
 ```cpp
-#include "sgcl/io/fs.h"   // or "sgcl/io.h"
+#include <sgcl/io/fs.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
     enum class walk_action { next, skip_dir, stop };
@@ -22,15 +22,15 @@ says it with an error, `nil`, `fs.SkipDir` or `fs.SkipAll`.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::mkdir_all("tree/a/deep");
-    (void)io::mkdir_all("tree/b");
-    (void)io::mkdir_all("tree/c");
-    (void)io::walk_dir("tree", [](const io::directory_entry& e, const optional<io::error>&) {
+    io::mkdir_all("tree/a/deep");
+    io::mkdir_all("tree/b");
+    io::mkdir_all("tree/c");
+    io::walk_dir("tree", [](const io::directory_entry& e, const optional<io::error>&) {
         println("{}", e.path);
         if (e.name == "a") {
             return io::walk_action::skip_dir;

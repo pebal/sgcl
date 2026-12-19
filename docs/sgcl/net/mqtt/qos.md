@@ -3,7 +3,7 @@
 # sgcl::net::mqtt::qos
 
 ```cpp
-#include "sgcl/net/mqtt/types.h"   // or "sgcl/net/mqtt.h"
+#include <sgcl/net/mqtt/types.h>   // or <sgcl/net/mqtt.h>
 
 namespace sgcl::net::mqtt {
     enum class qos : uint8_t { at_most_once = 0, at_least_once = 1, exactly_once = 2 };
@@ -21,11 +21,11 @@ The quality of service of a delivery (MQTT 5 §4.3): how often a message may arr
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net/mqtt.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net/mqtt.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

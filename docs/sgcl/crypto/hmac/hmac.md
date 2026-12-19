@@ -3,16 +3,16 @@
 # sgcl::crypto::hmac\<H\>::hmac
 
 ```cpp
-explicit hmac(const slice<const byte>& key) noexcept;    // (1)
-hmac(hmac&& other) noexcept;                             // (2)
-hmac(const hmac&) = delete;                              // (3)
+explicit hmac(span<const byte> key) noexcept;    // (1)
+hmac(hmac&& other) noexcept;                     // (2)
+hmac(const hmac&) = delete;                      // (3)
 ```
 
-1. Makes an hmac under `key`, ready for a message. The key is bytes or text of any length: one longer than the
-   digest's block is hashed first, a shorter one padded with zeros (RFC 2104 §2). An empty key is allowed, as the
-   standard has it, and is no secret. The key is not kept: what is kept is the digest's state after the key XOR ipad
-   (where every message starts) and after the key XOR opad, and the buffers the pads were made in are zeroed before
-   the constructor returns.
+1. Makes an hmac under `key`, ready for a message. The key is bytes of any length, a text through its `as_span()`:
+   one longer than the digest's block is hashed first, a shorter one padded with zeros (RFC 2104 §2). An empty key
+   is allowed, as the standard has it, and is no secret. The key is not kept: what is kept is the digest's state
+   after the key XOR ipad (where every message starts) and after the key XOR opad, and the buffers the pads were
+   made in are zeroed before the constructor returns.
 2. Takes over the states of `other` and zeroes them in `other`, which gives no tag of any use until it is assigned
    again.
 3. No copy: the states are the key's equivalent. A second hmac under the same key, at the same point of its message,
@@ -22,7 +22,7 @@ hmac(const hmac&) = delete;                              // (3)
 
 | Parameter | Description |
 |---|---|
-| `key` | the secret key, bytes or text |
+| `key` | the secret key, bytes (a text through `as_span()`) |
 | `other` | the hmac moved from |
 
 ## Complexity
@@ -37,9 +37,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

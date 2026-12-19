@@ -5,18 +5,22 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "constant_time.h"
-#include "detail/keys.h"
-#include "detail/slhdsa_core.h"
-#include "error.h"
-#include "random.h"
-#include "secret.h"
-#include "secure_zero.h"
-#include "../core/aliases.h"
-#include "../core/expected.h"
-#include "../core/slice.h"
-#include "../core/string.h"
-#include "../core/vector.h"
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/family.h>
+#include <sgcl/crypto/constant_time.h>
+#include <sgcl/crypto/detail/keys.h>
+#include <sgcl/crypto/detail/slhdsa_core.h>
+#include <sgcl/crypto/error.h>
+#include <sgcl/crypto/family.h>
+#include <sgcl/crypto/mixin/private_key.h>
+#include <sgcl/crypto/random.h>
+#include <sgcl/crypto/secret.h>
+#include <sgcl/crypto/secure_zero.h>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/core/slice.h>
+#include <sgcl/core/string.h>
+#include <sgcl/core/vector.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -35,7 +39,7 @@
 // when it goes. Signatures are the pure SLH-DSA of §10.2 with an optional
 // context string, hedged (n bytes of crypto::random) or deterministic
 // (opt_rand = PK.seed); OpenSSL 3.6's keys and signatures are the same bytes.
-namespace sgcl::crypto {
+namespace sgcl::inline v1::crypto {
     namespace detail::slhdsa {
         struct Access;
 
@@ -45,7 +49,7 @@ namespace sgcl::crypto {
             bool deterministic = false;         // opt_rand = PK.seed (§10.2.1) instead of n bytes of crypto::random
         };
 
-        SGCL_INLINE_HOT Message message_of(const slice<const byte>& m, const Options& o) noexcept {
+        SGCL_INLINE_HOT Message message_of(span<const byte> m, const Options& o) noexcept {
             return Message{{0, uint8_t(o.context.size())}, reinterpret_cast<const uint8_t*>(o.context.data()), o.context.size(),
                            reinterpret_cast<const uint8_t*>(m.data()), m.size()};
         }
@@ -53,8 +57,10 @@ namespace sgcl::crypto {
         template<class P, class Self>
         class PublicKeyOf {
         public:
+            using families = sgcl::families<family::public_key, family::verifier>;
+
             // pk = PK.seed ‖ PK.root, 2n bytes, else errc::invalid_key
-            static expected<Self, error> from_bytes(const slice<const byte>& bytes) noexcept {
+            static expected<Self, error> from_bytes(span<const byte> bytes) noexcept {
                 if (bytes.size() != P::public_key) {
                     return unexpected<error>(error(errc::invalid_key, string(Self::name) + string(": a public key of the wrong length")));
                 }
@@ -69,11 +75,11 @@ namespace sgcl::crypto {
 
             // slh_verify (Algorithm 24): false for a signature of another
             // length, a context over 255 bytes, anything that does not verify
-            [[nodiscard]] bool verify(const slice<const byte>& message, const slice<const byte>& signature) const noexcept {
+            [[nodiscard]] bool verify(span<const byte> message, span<const byte> signature) const noexcept {
                 return verify(message, signature, Options());
             }
 
-            [[nodiscard]] bool verify(const slice<const byte>& message, const slice<const byte>& signature, const Options& o) const noexcept {
+            [[nodiscard]] bool verify(span<const byte> message, span<const byte> signature, const Options& o) const noexcept {
                 if (signature.size() != P::signature || o.context.size() > 255) {
                     return false;
                 }
@@ -100,27 +106,30 @@ namespace sgcl::crypto {
         };
 
         template<class P, class Self, class Public>
-        class PrivateKeyOf {
+        class PrivateKeyOf
+        : public mixin::private_key<Self> {
         public:
+            using families = sgcl::families<family::private_key, family::signer>;
+
             // slh_keygen (Algorithm 21): SK.seed, SK.prf, PK.seed of
             // crypto::random, PK.root computed
             static Self generate() noexcept {
                 Self k;
-                random::fill(slice<byte>(reinterpret_cast<byte*>(k._sk), 3 * P::n));
+                random::fill(span<byte>(reinterpret_cast<byte*>(k._sk), 3 * P::n));
                 k._made();
                 return k;
             }
 
             // The private key's 4n bytes (OpenSSL's raw form); another
             // length, or a PK.root that is not the seeds', is errc::invalid_key
-            static expected<Self, error> from_bytes(const slice<const byte>& bytes) noexcept {
+            static expected<Self, error> from_bytes(span<const byte> bytes) noexcept {
                 if (bytes.size() != P::private_key) {
                     return unexpected<error>(error(errc::invalid_key, string(Self::name) + string(": a private key of the wrong length")));
                 }
                 Self k;
                 std::memcpy(k._sk, bytes.data(), 3 * P::n);
                 k._made();
-                if (!constant_time::equal(slice<const byte>(reinterpret_cast<const byte*>(k._sk + 3 * P::n), P::n), bytes.subslice(3 * P::n, P::n))) {
+                if (!constant_time::equal(span<const byte>(reinterpret_cast<const byte*>(k._sk + 3 * P::n), P::n), bytes.subspan(3 * P::n, P::n))) {
                     return unexpected<error>(error(errc::invalid_key, string(Self::name) + string(": a PK.root that is not the seeds'")));
                 }
                 return k;
@@ -173,11 +182,11 @@ namespace sgcl::crypto {
             // slh_sign (Algorithm 22) of message: hedged by default.
             // std::invalid_argument for a context over 255 bytes,
             // std::logic_error for a key moved from
-            vector<byte> sign(const slice<const byte>& message) const {
+            vector<byte> sign(span<const byte> message) const {
                 return sign(message, Options());
             }
 
-            vector<byte> sign(const slice<const byte>& message, const Options& o) const {
+            vector<byte> sign(span<const byte> message, const Options& o) const {
                 _check();
                 if (o.context.size() > 255) {
                     throw std::invalid_argument(std::string(Self::name) + "::private_key::sign: a context over 255 bytes");
@@ -186,7 +195,7 @@ namespace sgcl::crypto {
                 if (o.deterministic) {
                     std::memcpy(rnd, _sk + 2 * P::n, P::n);
                 } else {
-                    random::fill(slice<byte>(reinterpret_cast<byte*>(rnd), P::n));
+                    random::fill(span<byte>(reinterpret_cast<byte*>(rnd), P::n));
                 }
                 vector<byte> sig(P::signature);
                 slhdsa::sign<P>(reinterpret_cast<uint8_t*>(sig.data()), _sk, _hash, message_of(message, o), rnd);
@@ -199,8 +208,8 @@ namespace sgcl::crypto {
             friend bool operator==(const PrivateKeyOf& a, const PrivateKeyOf& b) {
                 a._check();
                 b._check();
-                return constant_time::equal(slice<const byte>(reinterpret_cast<const byte*>(a._sk), P::private_key),
-                                            slice<const byte>(reinterpret_cast<const byte*>(b._sk), P::private_key));
+                return constant_time::equal(span<const byte>(reinterpret_cast<const byte*>(a._sk), P::private_key),
+                                            span<const byte>(reinterpret_cast<const byte*>(b._sk), P::private_key));
             }
 
         protected:

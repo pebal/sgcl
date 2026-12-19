@@ -1,10 +1,10 @@
 [sgcl](../../../README.md) › [core](../../README.md) › [mixin](../README.md) › [lookup](README.md)
 
-# sgcl::mixin::lookup\<Derived\>::value_or
+# sgcl::mixin::lookup\<D\>::value_or
 
 ```cpp
 template<class K, class U>
-auto value_or(const K& key, U&& fallback) const noexcept(/* see below */);
+mapped_type value_or(const K& key, U&& fallback) const noexcept(/* see below */);
 ```
 
 Returns the value under `key`, copied, or `fallback` converted to `mapped_type` when the map has none: one search,
@@ -38,8 +38,8 @@ calls with `K` are noexcept too.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -64,4 +64,4 @@ none
 
 - [get](get.md): a copy of the value in an optional
 - [try_get](try_get.md): a pointer to the value, null when absent
-- [sgcl::mixin::lookup\<Derived\>](README.md)
+- [sgcl::mixin::lookup\<D\>](README.md)

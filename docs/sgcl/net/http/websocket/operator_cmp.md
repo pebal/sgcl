@@ -30,10 +30,10 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -43,16 +43,16 @@ int main() {
         net::http::websocket ws = (co_await net::http::websocket::async_accept(req, w)).value();
         co_await ws.async_receive();
     });
-    net::listener listener = net::tcp::listen("127.0.0.1:0");
-    auto serving = async::spawn(srv.async_serve(listener));
-    string url = "ws://127.0.0.1:" + to_string(listener.local_endpoint().port()) + "/ws";
+    net::listener l = net::tcp::listen("127.0.0.1:0");
+    auto serving = async::spawn(srv.async_serve(l));
+    string url = "ws://127.0.0.1:" + to_string(l.local_endpoint().port()) + "/ws";
 
     net::http::websocket a = net::http::websocket::connect(url).value();
     net::http::websocket b = net::http::websocket::connect(url).value();
     net::http::websocket copy = a;
     println("{} {}", a == copy, a != b);
-    a.close();
-    b.close();
+    if (auto done = a.close(); !done) println("{}", done.error().message());
+    if (auto done = b.close(); !done) println("{}", done.error().message());
     srv.close();
 }
 ```

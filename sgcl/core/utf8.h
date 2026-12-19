@@ -5,19 +5,29 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "detail/os.h"
-#include "aliases.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/aliases.h>
 
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <string_view>
 #include <type_traits>
 
-namespace sgcl {
+namespace sgcl::inline v1 {
     namespace mixin {
         template<class Derived, class CharT, class Traits>
         class text;
+    }
+
+    namespace detail {
+        // The bodies of utf8::valid and of the long runs of utf8::ascii_run,
+        // sixteen bytes and more a step (src/core/text_simd.cpp): whether
+        // the n bytes at p are UTF-8, and how many of them are ASCII
+        SGCL_API bool utf8_valid(const char* p, size_t n) noexcept;
+        SGCL_API size_t ascii_prefix(const char* p, size_t n) noexcept;
     }
 
     // utf8: the encoding of Unicode in bytes, as the functions of Go's
@@ -27,7 +37,7 @@ namespace sgcl {
     // them — and these are the primitives its runes(), rune_count() and
     // the char32_t overloads of find and the rest stand on. Every
     // function is constexpr and takes the bytes as a std::string_view
-    // (a string, a slice<const char> and a literal convert), keeping
+    // (a string, a string_slice and a literal convert), keeping
     // nothing alive: it looks and returns.
     //
     // A byte that does not begin a valid sequence, a truncated sequence,
@@ -44,8 +54,15 @@ namespace sgcl {
             return c <= max_code_point && (c < 0xD800 || c > 0xDFFF);
         }
 
-        // Whether every sequence of s is valid
+        // Whether every sequence of s is valid: a check of sixteen bytes a
+        // step by the nibble tables of Keiser and Lemire (2021) where the
+        // processor has a table lookup (NEON; SSSE3 under the `wide` gate on
+        // x86), and ASCII runs
+        // a block at a time with sequences one by one elsewhere
         static constexpr bool valid(std::string_view s) noexcept {
+            if (!std::is_constant_evaluated()) {
+                return detail::utf8_valid(s.data(), s.size());
+            }
             for (size_t i = 0; i < s.size();) {
                 i += ascii_run(s, i);              // a byte under 128 is a sequence of its own
                 if (i >= s.size()) {
@@ -193,8 +210,9 @@ namespace sgcl {
             return n;
         }
 
-        // How many bytes from `at` are plain ASCII, read eight at a
-        // time. Most text is a long run of them, and for such a run the
+        // How many bytes from `at` are plain ASCII: under 32 bytes in
+        // words inline, a longer run (its first eight ASCII) sixteen bytes
+        // and more a step out of line. Most text is a long run of them, and for such a run the
         // questions the library asks about a character mostly have one
         // answer — two ASCII characters are always separate graphemes, a
         // run of Latin letters is one word, the case of one is a single
@@ -208,14 +226,41 @@ namespace sgcl {
             }
             size_t i = at;
             if (!std::is_constant_evaluated()) {
+                // the first byte over 127 by the lowest flagged byte of a
+                // word (little-endian); the tail as the last word again,
+                // overlapping bytes already known to be ASCII, and a text
+                // under eight bytes as two words of four: no byte loop
+                // over a short name (bench_identifier marks, format five)
                 constexpr uint64_t high = 0x8080808080808080ull;
-                while (i + 8 <= s.size()) {
+                const char* p = s.data() + at;
+                const size_t n = s.size() - at;
+                if (n >= 8) {
                     uint64_t word;
-                    std::memcpy(&word, s.data() + i, 8);
-                    if (word & high) {
-                        break;
+                    std::memcpy(&word, p, 8);
+                    if (n >= 32 && !(word & high)) {
+                        return 8 + detail::ascii_prefix(p + 8, n - 8);
                     }
-                    i += 8;
+                    size_t k = 0;
+                    for (; k + 8 <= n; k += 8) {
+                        std::memcpy(&word, p + k, 8);
+                        if (uint64_t m = word & high) {
+                            return k + (size_t(std::countr_zero(m)) >> 3);
+                        }
+                    }
+                    std::memcpy(&word, p + n - 8, 8);
+                    const uint64_t m = word & high;
+                    return m ? n - 8 + (size_t(std::countr_zero(m)) >> 3) : n;
+                }
+                if (n >= 4) {
+                    constexpr uint32_t high4 = 0x80808080u;
+                    uint32_t a, b;
+                    std::memcpy(&a, p, 4);
+                    std::memcpy(&b, p + n - 4, 4);
+                    if (const uint32_t m = a & high4) {
+                        return size_t(std::countr_zero(m)) >> 3;
+                    }
+                    const uint32_t m = b & high4;
+                    return m ? n - 4 + (size_t(std::countr_zero(m)) >> 3) : n;
                 }
             }
             while (i < s.size() && static_cast<unsigned char>(s[i]) < 0x80) {

@@ -5,10 +5,13 @@
 //------------------------------------------------------------------------------
 #pragma once
 
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
@@ -21,23 +24,16 @@
 // environment over the constant of the build. A value that does not read
 // is ignored, with one line on stderr, and the default taken: a setting
 // of the environment never stops a program.
-namespace sgcl::detail {
+namespace sgcl::inline v1::detail {
+    // Whether a variable's first character is a digit: what both readers
+    // ask before strtoull, which would skip white space and take a sign
+    inline bool env_digit(char c) noexcept {
+        return c >= '0' && c <= '9';
+    }
+
     // An unsigned number from the variable, or `fallback` when it is not
     // set or does not read (a line on stderr then)
-    inline unsigned env_unsigned(const char* name, unsigned fallback) noexcept {
-        const char* text = std::getenv(name);
-        if (!text || !*text) {
-            return fallback;
-        }
-        char* end = nullptr;
-        errno = 0;
-        unsigned long long value = std::strtoull(text, &end, 10);
-        if (errno || end == text || *end || text[0] == '-' || value > 0xFFFFFFFFull) {
-            std::fprintf(stderr, "[sgcl] %s=%s ignored: not a number\n", name, text);
-            return fallback;
-        }
-        return unsigned(value);
-    }
+    SGCL_API unsigned env_unsigned(const char* name, unsigned fallback) noexcept;
 
     // What a size in the environment says: bytes, or a percentage of a
     // base the caller knows
@@ -50,43 +46,5 @@ namespace sgcl::detail {
     // "536870912", "512K", "512M", "2G" (powers of 1024; lower case too),
     // or "50%" (1..100); anything else, and 0, is ignored with a line on
     // stderr
-    inline EnvSize env_size_or_percent(const char* name) noexcept {
-        EnvSize out;
-        const char* text = std::getenv(name);
-        if (!text || !*text) {
-            return out;
-        }
-        char* end = nullptr;
-        errno = 0;
-        unsigned long long value = std::strtoull(text, &end, 10);
-        bool ok = !errno && end != text && text[0] != '-' && value != 0;
-        uint64_t scale = 1;
-        bool percent = false;
-        if (ok && *end) {
-            switch (*end) {
-                case 'k': case 'K': scale = uint64_t(1) << 10; break;
-                case 'm': case 'M': scale = uint64_t(1) << 20; break;
-                case 'g': case 'G': scale = uint64_t(1) << 30; break;
-                case '%': percent = true; break;
-                default: ok = false; break;
-            }
-            if (ok && end[1]) {
-                ok = false;   // one suffix, nothing after it
-            }
-        }
-        if (ok && percent && value > 100) {
-            ok = false;
-        }
-        if (ok && !percent && value > ~uint64_t(0) / scale) {
-            ok = false;
-        }
-        if (!ok) {
-            std::fprintf(stderr, "[sgcl] %s=%s ignored: bytes (K, M, G) or a percentage (1%%..100%%)\n", name, text);
-            return out;
-        }
-        out.set = true;
-        out.percent = percent;
-        out.value = percent ? value : value * scale;
-        return out;
-    }
+    SGCL_API EnvSize env_size_or_percent(const char* name) noexcept;
 }

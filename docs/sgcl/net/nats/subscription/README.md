@@ -3,14 +3,14 @@
 # sgcl::net::nats::subscription
 
 ```cpp
-#include "sgcl/net/nats/client.h"   // or "sgcl/net/nats.h"
+#include <sgcl/net/nats/client.h>   // or <sgcl/net/nats.h>
 
 namespace sgcl::net::nats {
     class subscription;
 }
 ```
 
-**Requires [rooted](../../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::nats::subscription` is a subscription of a [client](../client/README.md)
 ([subscribe](../client/subscribe.md)): the [messages](../message/README.md) of its subject in the order the server
@@ -18,7 +18,11 @@ sent them, read by [receive](receive.md). `nats.Subscription` of nats.go read by
 
 ## Rules
 
-- A handle of one word: a copy is the same subscription.
+- A handle of two words, the subscription's state and its client's: a copy shares both, the same subscription, and
+  `==` compares which subscription two handles hold.
+- A subscription made by the default constructor holds none (`!sub`), nor does a copy of one, nor one moved from it
+  (a move copies the words): `operator bool` and `==` work on it, and every other operation throws `std::logic_error`
+  at the call, an async form before its task is made.
 - It keeps `client::options::queue` messages; a message past them is dropped and counted by [dropped](dropped.md).
 - It ends with [unsubscribe](unsubscribe.md) (at once, or after a count of its messages), the server's refusal of
   its subject, [drain](../client/drain.md) or the connection's end: what it received stays to be read, then receive
@@ -43,8 +47,8 @@ sent them, read by [receive](receive.md). `nats.Subscription` of nats.go read by
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/nats.h"
+#include <sgcl/io.h>
+#include <sgcl/net/nats.h>
 
 using namespace sgcl;
 
@@ -56,7 +60,7 @@ int main() {
     nc.publish("events.logout", "bob").value();
     for (int i = 0; i < 2; ++i) {
         auto m = sub.receive().value();
-        println("{} {}", m.subject, m.data);
+        println("{} {}", m.subject, m.text());
     }
 }
 ```

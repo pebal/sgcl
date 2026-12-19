@@ -3,14 +3,17 @@
 # sgcl::encoding::error
 
 ```cpp
-#include "sgcl/encoding/error.h"   // or "sgcl/encoding.h"
+#include <sgcl/encoding/error.h>   // or <sgcl/encoding.h>
 
 namespace sgcl::encoding {
-    class error;
+    class error {
+    public:
+        using families = sgcl::families<sgcl::family::error>;
+    };
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::encoding::error` is why an input is not what its format says: the [code](code.md) of what went wrong
 (an [errc](../errc.md)), the byte of the input it was found at, the line and the column when the format has lines, the
@@ -31,6 +34,9 @@ its `last_error()`.
 
 ## Rules
 
+- Declares [family::error](../../core/family/error.md), the family of the library's errors: a function over any of them,
+  `const req::declares<family::error> auto&`, takes it, and the text they share is the error's own
+  [message](message.md).
 - An error is a value: copied, compared, held in an `expected`.
 - **The offset is where the input stops being the start of something valid**: the character outside the alphabet,
   the padding where the data cannot end, the first character after the padding, and the end of the input when it is
@@ -101,8 +107,8 @@ its `last_error()`.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -133,3 +139,4 @@ true 3 offset 3: invalid character '*'
 - [io::error](../../io/error/README.md): what a decoder read as a stream fails with, its code an `errc`
 - [expected](../../core/expected/README.md): the value or the error
 - [sgcl::encoding](../README.md)
+- [family::error](../../core/family/error.md): the family of the library's errors, taken by `const req::declares<family::error> auto&`

@@ -3,7 +3,7 @@
 # sgcl::encoding::error::locate
 
 ```cpp
-error& locate(const string& text) noexcept;
+error& locate(string_view text) noexcept;
 ```
 
 Sets the line and the column of [offset()](offset.md) in `text`, the input the error was found in: the lines are
@@ -33,8 +33,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

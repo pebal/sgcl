@@ -8,7 +8,7 @@ template<class K> bool contains(const K& key) const noexcept(/* see below */);  
 ```
 
 Checks whether the set has an element equal to `key`, by the hash. It hides the `contains` of
-[mixin::enumerable](../../core/mixin/enumerable/contains.md), which would compare every element.
+[mixin::container_ops](../../core/mixin/container_ops/contains.md), which would compare every element.
 
 1. Looks up `key`.
 2. Looks up a key of another type without building a `Key`. Takes part only when `Hash::is_transparent` and
@@ -38,8 +38,8 @@ the last bit.
 ## Example
 
 ```cpp
-#include "sgcl/immutable.h"
-#include "sgcl/io.h"
+#include <sgcl/immutable.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

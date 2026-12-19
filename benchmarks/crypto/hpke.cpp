@@ -21,8 +21,8 @@
 //       32 bytes exported from a context made once
 //
 // About two seconds a run after a quarter of a second thrown away.
-#include "benchmarks/common.h"
-#include "sgcl/crypto/crypto.h"
+#include <benchmarks/common.h>
+#include <sgcl/crypto/crypto.h>
 
 #include <cstdint>
 #include <cstdio>
@@ -63,8 +63,8 @@ int main(int argc, char** argv) {
     }
     const std::string what = argv[1];
     const std::string data(1024, 'x');
-    const slice<const byte> pt(reinterpret_cast<const byte*>(data.data()), data.size());
-    const slice<const byte> info(reinterpret_cast<const byte*>("info"), 4);
+    const span<const byte> pt(reinterpret_cast<const byte*>(data.data()), data.size());
+    const span<const byte> info(reinterpret_cast<const byte*>("info"), 4);
     const bool p256 = what.find("p256") != std::string::npos, p384 = what.find("p384") != std::string::npos,
                p521 = what.find("p521") != std::string::npos;
     const hpke::kem k = p256 ? hpke::kem::dhkem_p256 : p384 ? hpke::kem::dhkem_p384 : p521 ? hpke::kem::dhkem_p521 : hpke::kem::dhkem_x25519;
@@ -83,7 +83,7 @@ int main(int argc, char** argv) {
         measure(what.c_str(), [&] { return c.seal(pt).size(); });
     } else if (what == "export") {
         auto c = std::move(*hpke::sender::setup(pub, s, info));
-        const slice<const byte> ctx(reinterpret_cast<const byte*>("context"), 7);
+        const span<const byte> ctx(reinterpret_cast<const byte*>("context"), 7);
         measure(what.c_str(), [&] { return c.export_secret(ctx, 32).size(); });
     } else {
         std::fprintf(stderr, "hpke: unknown case %s\n", what.c_str());

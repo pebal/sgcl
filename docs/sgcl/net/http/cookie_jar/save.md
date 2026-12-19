@@ -3,18 +3,21 @@
 # sgcl::net::http::cookie_jar::save, async_save
 
 ```cpp
-expected<void, io::error> save(const string& path, bool session_cookies = false) const;            // (1)
+expected<void, io::error> save(string_view path, bool session_cookies = false) const;              // (1)
 async::task<expected<void, io::error>> async_save(string path,                                     // (2)
                                                   bool session_cookies = false) const noexcept;
 ```
 
 The jar written to the file at `path` as [to_json](to_json.md) writes it, so that a program keeps its logins across
-runs and [load](load.md) gives them back. The file is written as `path` + `.tmp`, readable and writable by its owner
-alone (mode 0600: cookies are credentials), and renamed over `path`, so a crash leaves the old file or the new one,
-never half of one.
+runs and [load](load.md) gives them back. The file is written as a temporary beside `path`, readable and writable by
+its owner alone (mode 0600: cookies are credentials), synced and renamed over `path`, so a crash leaves the old file or
+the new one, never half of one: [io::write_file](../../../io/write_file.md) with `atomic`. The temporary is made under
+a name of its own with `O_EXCL`, never a file or a symbolic link somebody put beside `path`, which the cookies would be
+written into.
 
-1. On the calling thread.
-2. The same in a task, the file written on the blocking pool.
+1. On the calling thread. The path is only read, so it is taken as a [string_view](../../../core/aliases.md), which
+   every text converts to.
+2. The same in a task, the file written on the blocking pool; the task holds the path, a string.
 
 The file is a JSON object, `version` 1 and `cookies`, an array of objects in the order of the cookies' domains and
 creation: `name`, `value`, `domain` (no dot in front), `host_only`, `path`, `expires` (RFC 3339 in UTC; left out for a
@@ -44,9 +47,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

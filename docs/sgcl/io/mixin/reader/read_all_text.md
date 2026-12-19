@@ -1,19 +1,27 @@
 [sgcl](../../../README.md) › [io](../../README.md) › [mixin](../README.md) › [reader](README.md)
 
-# sgcl::io::mixin::reader\<Derived\>::read_all_text, async_read_all_text
+# sgcl::io::mixin::reader\<D\>::read_all_text, async_read_all_text
 
 ```cpp
-expected<string, error> read_all_text();                               // (1)
-async::task<expected<string, error>> async_read_all_text() noexcept    // (2)
-    requires req::async_reader<Derived&>;
+expected<string, error> read_all_text() const;                                                 // (1)
+expected<string, error> read_all_text();                                                       // (2)
+async::task<expected<string, error>> async_read_all_text() const noexcept(/* see below */);    // (3)
+async::task<expected<string, error>> async_read_all_text() noexcept(/* see below */);          // (4)
 ```
 
 Reads this stream to its end and returns its bytes as a [string](../../../core/string/README.md), taken as they are. It is
-[io::read_all_text](../../read_all_text.md) over this stream: the bytes gathered, then one string of their size.
+[io::read_all_text](../../read_all_text.md) over a value of this stream: the bytes gathered, then one string of
+their size. Where `D` has `async_read` alone, or is a wrapper of the library over such a stream, (1–2) run the form
+for a task once and wait for it.
 
-1. Reads on the calling thread.
-2. The same for a task, with `Derived`'s `async_read`; takes part only when `Derived` has it. The stream is held by
-   reference while the task runs: the caller keeps it alive until the task is done.
+- (1–2) Read on the calling thread: (1) on a handle, or on a class whose `read` is `const`; (2) on a mutable
+  object of any class.
+- (3–4) The same for a task, with `D`'s `async_read`; they take part only when `D` has it. A plain class is held by
+  reference while the task runs: the caller keeps it alive until the task is done.
+- (1–4) On an empty handle of the library (the list is on
+  [mixin::reader](README.md)): `std::logic_error` at the call, before a value or a task is made, as the class's own
+  operations throw it; (3–4) are declared noexcept for every other `D`. A [serial_port](../../serial_port/README.md)
+  of nothing fails as a closed port, `errc::closed`.
 
 ## Parameters
 
@@ -30,14 +38,16 @@ Linear in the number of bytes read.
 
 ## Exceptions
 
-- (1) `length_error` when the text passes 4 294 967 295 bytes, the most a string holds; what `Derived`'s `read`
-  throws.
-- (2) None. What is thrown while it runs is the task's: its `co_await` rethrows it.
+- (1–4) `std::logic_error` when `D` is an empty handle of the library
+  ([mixin::reader](README.md)), at the call.
+- (1–2) `length_error` when the text passes 4 294 967 295 bytes, the most a string holds; what `D`'s `read`
+  throws; where `D` has `async_read` alone, what its task throws, rethrown by the wait.
+- (3–4) Nothing else: what is thrown while it runs is the task's, and its `co_await` rethrows it.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -66,4 +76,4 @@ to the end.
 
 - [io::read_all_text](../../read_all_text.md): the same over any stream
 - [read_all](read_all.md): the same as bytes
-- [sgcl::io::mixin::reader\<Derived\>](README.md)
+- [sgcl::io::mixin::reader\<D\>](README.md)

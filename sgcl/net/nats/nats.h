@@ -6,6 +6,8 @@
 #pragma once
 
 // NATS: a client of a NATS server's subjects (net::nats)
-#include "client.h"
-#include "error.h"
-#include "types.h"
+// IWYU pragma: begin_exports (the module's umbrella: every header it includes is its API)
+#include <sgcl/net/nats/client.h>
+#include <sgcl/net/nats/error.h>
+#include <sgcl/net/nats/types.h>
+// IWYU pragma: end_exports

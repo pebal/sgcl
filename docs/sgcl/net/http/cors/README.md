@@ -3,14 +3,14 @@
 # sgcl::net::http::cors
 
 ```cpp
-#include "sgcl/net/http/middleware.h"   // or "sgcl/net/http.h"
+#include <sgcl/net/http/middleware.h>   // or <sgcl/net/http.h>
 
 namespace sgcl::net::http {
     class cors;
 }
 ```
 
-**Requires [rooted](../../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../../core/box/README.md) outside a stack or a managed object.**
 
 Cross-origin requests by the Fetch standard's CORS protocol (§3.2), a [middleware](../middleware.md): what lets a script
 of one origin read the answers of a server of another. Go's standard library has none (rs/cors and gorilla/handlers are
@@ -24,8 +24,11 @@ it is still served, and the browser keeps the answer from the script.
 ## Rules
 
 - `Access-Control-Allow-Origin` is `*` for any origin without credentials; with credentials, or a list of origins, it is
-  the request's origin echoed, with `Vary: Origin` so that a cache keys the answer by it (the standard forbids `*`
-  with credentials).
+  the request's origin echoed, with `Vary: Origin` so that a cache keys the answer by it (once: not when a `Vary` of
+  the response names it already; the standard forbids `*` with credentials).
+- Credentials need the origins named, or `allow_origin`: with `"*"` among the origins the constructor throws
+  `invalid_argument`, since echoing every origin with credentials would let any site read what the user's cookies
+  open.
 - `"*"` among the origins is every origin but `null`, the opaque origin of a sandboxed frame or a file, which must be
   named to be allowed.
 - The CORS-safelisted methods (GET, HEAD, POST) and request headers (Accept, Accept-Language, Content-Language) are
@@ -48,15 +51,17 @@ it is still served, and the browser keeps the answer from the script.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 
 int main() {
     net::http::server srv;
     srv.use(net::http::cors({.origins = {"https://app.example"}, .credentials = true}));
-    srv.route("POST /orders", [](net::http::request, net::http::response_writer w) { w.write("ordered"); });
+    srv.route("POST /orders", [](net::http::request, net::http::response_writer w) {
+        w.write("ordered");
+    });
 
     auto preflight = net::http::test_request("OPTIONS", "/orders");
     preflight.set_header("Origin", "https://app.example");

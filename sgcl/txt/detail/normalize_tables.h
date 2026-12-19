@@ -2,6 +2,7 @@
 // SGCL: a C++20 application platform
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
+// Data: the Unicode Character Database 16.0.0, Copyright Unicode, Inc.; Unicode-3.0, see NOTICE
 //------------------------------------------------------------------------------
 #pragma once
 
@@ -11,9 +12,9 @@
 // check properties. The Hangul syllables are not here — they decompose
 // and compose by arithmetic.
 
-#include "tables.h"
+#include <sgcl/txt/detail/tables.h>
 
-namespace sgcl::txt::detail {
+namespace sgcl::inline v1::txt::detail {
     // Two bits a form, in the order NFC, NFD, NFKC, NFKD: 0 the text is
     // in that form, 1 it is not, 2 it may be and only the full
     // normalization can say

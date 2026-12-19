@@ -5,9 +5,14 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../constant_time.h"
-#include "words.h"
-#include "../../core/detail/bytes.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/detail/os.h>
+#include <sgcl/crypto/detail/bytes.h>
+#include <sgcl/crypto/detail/paths.h>
+#include <sgcl/crypto/detail/words.h>
+#include <sgcl/core/detail/bytes.h>
+#include <sgcl/crypto/secure_zero.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -38,7 +43,7 @@
 // block in general registers in the same loop, which the integer units
 // compute while the vector units are full: nine blocks a step. Elsewhere
 // a block at a time in C++.
-namespace sgcl::crypto::detail {
+namespace sgcl::inline v1::crypto::detail {
     // "expand 32-byte k"
     inline constexpr uint32_t chacha_constants[4] = {0x61707865, 0x3320646e, 0x79622d32, 0x6b206574};
 
@@ -54,7 +59,9 @@ namespace sgcl::crypto::detail {
         c += d; b ^= c; b = rotl32(b, 7);
     }
 
-    inline void chacha_rounds(uint32_t (&x)[16]) noexcept {
+    // Inlined, so that a block's sixteen words stay in registers through
+    // the rounds instead of going to memory around a call per block
+    SGCL_INLINE_HOT void chacha_rounds(uint32_t (&x)[16]) noexcept {
         for (int i = 0; i < 10; ++i) {
             chacha_quarter(x[0], x[4], x[8], x[12]);
             chacha_quarter(x[1], x[5], x[9], x[13]);
@@ -80,12 +87,23 @@ namespace sgcl::crypto::detail {
         x[15] = s.nonce[2];
     }
 
+    // The initial words read from s again after the rounds. Words kept from
+    // before the rounds across them are spilled by the compiler to slots of
+    // its own, which nothing wipes, the key's words among them; the empty
+    // asm makes the second read loads, never the values of the first
+    inline void chacha_initial_again(const ChachaState& s, uint32_t counter, uint32_t (&x)[16]) noexcept {
+#if defined(__GNUC__) || defined(__clang__)
+        __asm__ __volatile__("" : : : "memory");
+#endif
+        chacha_initial(s, counter, x);
+    }
+
     // §2.3: one block of keystream
     inline void chacha_block(const ChachaState& s, uint32_t counter, unsigned char* out) noexcept {
         uint32_t x[16], in[16];
-        chacha_initial(s, counter, in);
-        std::memcpy(x, in, sizeof x);
+        chacha_initial(s, counter, x);
         chacha_rounds(x);
+        chacha_initial_again(s, counter, in);
         for (int i = 0; i < 16; ++i) {
             store_le32(out + 4 * i, x[i] + in[i]);
         }
@@ -96,24 +114,7 @@ namespace sgcl::crypto::detail {
     // HChaCha20 (draft-irtf-cfrg-xchacha §2.2): the state with the first 16
     // bytes of the nonce in words 12..15, the twenty rounds, and words 0..3
     // and 12..15 — without the final addition — as a new 256-bit key
-    inline void hchacha20(const unsigned char* key, const unsigned char* nonce16, uint32_t (&subkey)[8]) noexcept {
-        uint32_t x[16];
-        for (int i = 0; i < 4; ++i) {
-            x[i] = chacha_constants[i];
-        }
-        for (int i = 0; i < 8; ++i) {
-            x[4 + i] = load_le32(key + 4 * i);
-        }
-        for (int i = 0; i < 4; ++i) {
-            x[12 + i] = load_le32(nonce16 + 4 * i);
-        }
-        chacha_rounds(x);
-        for (int i = 0; i < 4; ++i) {
-            subkey[i] = x[i];
-            subkey[4 + i] = x[12 + i];
-        }
-        secure_zero(x, sizeof x);
-    }
+    SGCL_API void hchacha20(const unsigned char* key, const unsigned char* nonce16, uint32_t (&subkey)[8]) noexcept;
 
 #if SGCL_CRYPTO_NEON
     SGCL_INLINE_HOT uint32x4_t rotl16_v(uint32x4_t v) noexcept {
@@ -148,13 +149,31 @@ namespace sgcl::crypto::detail {
         chacha_quarter_v(x[3], x[4], x[9], x[14]);
     }
 
-    // The four blocks of x after the rounds: the initial state added, words
-    // 4q..4q+3 of the four transposed (block j's 16 bytes at 64j + 16q)
-    // and XORed into 256 bytes of in
-    inline void chacha_store4(uint32x4_t (&x)[16], const uint32_t (&init)[16], uint32x4_t counters, const unsigned char* in, unsigned char* out) noexcept {
-        for (int i = 0; i < 16; ++i) {
-            x[i] = vaddq_u32(x[i], i == 12 ? counters : vdupq_n_u32(init[i]));
+    // The initial state added to the four blocks of x after the rounds,
+    // read from s word by word as it is added (LD1R), so that no copy of
+    // the key's words is kept across the rounds or gathered before the
+    // additions, where the compiler would spill it to slots of its own that
+    // nothing wipes; the empty asm keeps the loads after the rounds
+    inline void chacha_add_initial(uint32x4_t (&x)[16], const ChachaState& s, uint32x4_t counters) noexcept {
+#if defined(__GNUC__) || defined(__clang__)
+        __asm__ __volatile__("" : : : "memory");
+#endif
+        for (int i = 0; i < 4; ++i) {
+            x[i] = vaddq_u32(x[i], vdupq_n_u32(chacha_constants[i]));
         }
+        for (int i = 0; i < 8; ++i) {
+            x[4 + i] = vaddq_u32(x[4 + i], vld1q_dup_u32(&s.key[i]));
+        }
+        x[12] = vaddq_u32(x[12], counters);
+        for (int i = 0; i < 3; ++i) {
+            x[13 + i] = vaddq_u32(x[13 + i], vld1q_dup_u32(&s.nonce[i]));
+        }
+    }
+
+    // The four blocks of x with their initial state added: words 4q..4q+3
+    // of the four transposed (block j's 16 bytes at 64j + 16q) and XORed
+    // into 256 bytes of in
+    inline void chacha_store4(const uint32x4_t (&x)[16], const unsigned char* in, unsigned char* out) noexcept {
         for (int q = 0; q < 4; ++q) {
             uint32x4_t a = x[4 * q], b = x[4 * q + 1], c = x[4 * q + 2], d = x[4 * q + 3];
             uint32x4_t t0 = vtrn1q_u32(a, b), t1 = vtrn2q_u32(a, b), t2 = vtrn1q_u32(c, d), t3 = vtrn2q_u32(c, d);
@@ -192,22 +211,28 @@ namespace sgcl::crypto::detail {
         if constexpr (G == 2) {
             y[12] = c1;
         }
+        secure_zero(init, sizeof init);
         for (int i = 0; i < 10; ++i) {
             chacha_double_round_v(x);
             if constexpr (G == 2) {
                 chacha_double_round_v(y);
             }
         }
-        chacha_store4(x, init, c0, in, out);
+        chacha_add_initial(x, s, c0);
+        chacha_store4(x, in, out);
         if constexpr (G == 2) {
-            chacha_store4(y, init, c1, in + 256, out + 256);
+            chacha_add_initial(y, s, c1);
+            chacha_store4(y, in + 256, out + 256);
         }
-        secure_zero(init, sizeof init);
+        // x and y in registers: no named memory to wipe (aes_core.h, "Round
+        // keys in registers"; a wipe of them cost chachapoly-seal.1k 29 ns)
     }
 
     // Nine blocks: eight in NEON registers and a ninth in general
     // registers, its rounds in the same loop, so that the integer units work
-    // while the vector units are full (576 bytes)
+    // while the vector units are full (576 bytes). The initial state is
+    // added after the rounds as the groups add it, read from s again: no copy
+    // of it is kept across the rounds
     inline void chacha_xor_nine(const ChachaState& s, uint32_t counter, const unsigned char* in, unsigned char* out) noexcept {
         uint32_t init[16];
         chacha_initial(s, counter, init);
@@ -224,6 +249,7 @@ namespace sgcl::crypto::detail {
         x[12] = c0;
         y[12] = c1;
         z[12] = counter + 8;
+        secure_zero(init, sizeof init);
         for (int i = 0; i < 10; ++i) {
             chacha_double_round_v(x);
             chacha_double_round_v(y);
@@ -236,14 +262,18 @@ namespace sgcl::crypto::detail {
             chacha_quarter(z[2], z[7], z[8], z[13]);
             chacha_quarter(z[3], z[4], z[9], z[14]);
         }
-        chacha_store4(x, init, c0, in, out);
-        chacha_store4(y, init, c1, in + 256, out + 256);
-        init[12] = counter + 8;
+        chacha_add_initial(x, s, c0);
+        chacha_store4(x, in, out);
+        chacha_add_initial(y, s, c1);
+        chacha_store4(y, in + 256, out + 256);
+        chacha_initial_again(s, counter + 8, init);
         for (int i = 0; i < 16; ++i) {
             store_le32(out + 512 + 4 * i, load_le32(in + 512 + 4 * i) ^ (z[i] + init[i]));
         }
         secure_zero(init, sizeof init);
         secure_zero(z, sizeof z);
+        // x and y in registers (as above; a wipe of them cost 21 ns a call,
+        // random.4096 +8 %)
     }
 #endif
 
@@ -298,9 +328,7 @@ namespace sgcl::crypto::detail {
                 _mm_storeu_si128(reinterpret_cast<__m128i*>(out + at), _mm_xor_si128(v, r[j]));
             }
         }
-        for (auto& v : x) {
-            v = _mm_setzero_si128();
-        }
+        secure_zero_object(x);
         secure_zero(init, sizeof init);
     }
 
@@ -327,127 +355,18 @@ namespace sgcl::crypto::detail {
     }
 
     // Eight blocks from counter XORed into in (512 bytes)
-    SGCL_TARGET_X86_WIDE
-    inline void chacha_xor_eight_x86(const ChachaState& s, uint32_t counter, const unsigned char* in, unsigned char* out) noexcept {
-        uint32_t init[16];
-        chacha_initial(s, counter, init);
-        const __m256i counters = _mm256_add_epi32(_mm256_set1_epi32(int(counter)), _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7));
-        __m256i x[16];
-        for (int i = 0; i < 16; ++i) {
-            x[i] = _mm256_set1_epi32(int(init[i]));
-        }
-        x[12] = counters;
-        for (int i = 0; i < 10; ++i) {
-            chacha_quarter_y(x[0], x[4], x[8], x[12]);
-            chacha_quarter_y(x[1], x[5], x[9], x[13]);
-            chacha_quarter_y(x[2], x[6], x[10], x[14]);
-            chacha_quarter_y(x[3], x[7], x[11], x[15]);
-            chacha_quarter_y(x[0], x[5], x[10], x[15]);
-            chacha_quarter_y(x[1], x[6], x[11], x[12]);
-            chacha_quarter_y(x[2], x[7], x[8], x[13]);
-            chacha_quarter_y(x[3], x[4], x[9], x[14]);
-        }
-        for (int i = 0; i < 16; ++i) {
-            x[i] = _mm256_add_epi32(x[i], i == 12 ? counters : _mm256_set1_epi32(int(init[i])));
-        }
-        // within each 128-bit lane as in the four-block path: the low lane
-        // holds blocks 0..3, the high lane blocks 4..7
-        for (int q = 0; q < 4; ++q) {
-            const __m256i t0 = _mm256_unpacklo_epi32(x[4 * q], x[4 * q + 1]), t1 = _mm256_unpackhi_epi32(x[4 * q], x[4 * q + 1]);
-            const __m256i t2 = _mm256_unpacklo_epi32(x[4 * q + 2], x[4 * q + 3]), t3 = _mm256_unpackhi_epi32(x[4 * q + 2], x[4 * q + 3]);
-            const __m256i r[4] = {_mm256_unpacklo_epi64(t0, t2), _mm256_unpackhi_epi64(t0, t2), _mm256_unpacklo_epi64(t1, t3), _mm256_unpackhi_epi64(t1, t3)};
-            for (int j = 0; j < 4; ++j) {
-                for (int half = 0; half < 2; ++half) {
-                    const size_t at = 64 * size_t(j + 4 * half) + 16 * size_t(q);
-                    const __m128i k = half ? _mm256_extracti128_si256(r[j], 1) : _mm256_castsi256_si128(r[j]);
-                    const __m128i v = _mm_loadu_si128(reinterpret_cast<const __m128i*>(in + at));
-                    _mm_storeu_si128(reinterpret_cast<__m128i*>(out + at), _mm_xor_si128(v, k));
-                }
-            }
-        }
-        for (auto& v : x) {
-            v = _mm256_setzero_si256();
-        }
-        secure_zero(init, sizeof init);
-    }
+    SGCL_API SGCL_TARGET_X86_WIDE
+    void chacha_xor_eight_x86(const ChachaState& s, uint32_t counter, const unsigned char* in, unsigned char* out) noexcept;
 #endif
 
     // n bytes (any number) of keystream from the start of block `counter`
     // XORed into in, to out (which may be in). The counter wraps modulo
     // 2^32 inside; the caller keeps it from doing so. With NEON: nine
-    // blocks a step, then eight; a tail of more than two blocks through the
-    // vector groups on a copy (a group of four costs less than three blocks
+    // blocks a step, then eight; a tail of more than four blocks through
+    // the vector groups on a copy, of three or four through one group whose
+    // stores stop at the end (a group of four costs less than three blocks
     // one at a time), one or two blocks in general registers.
-    inline void chacha_xor(const ChachaState& s, uint32_t counter, const unsigned char* in, unsigned char* out, size_t n) noexcept {
-#if SGCL_CRYPTO_NEON
-        while (n >= 576) {
-            chacha_xor_nine(s, counter, in, out);
-            counter += 9;
-            in += 576;
-            out += 576;
-            n -= 576;
-        }
-        if (n >= 512) {
-            chacha_xor_groups<2>(s, counter, in, out);
-            counter += 8;
-            in += 512;
-            out += 512;
-            n -= 512;
-        }
-        if (n > 128) {
-            // The bytes past n are XORed too and thrown away: zeros, so
-            // that nothing reads memory never written
-            unsigned char buffer[512] = {};
-            sgcl::detail::copy_bytes(buffer, in, n);
-            if (n > 256) {
-                chacha_xor_groups<2>(s, counter, buffer, buffer);
-            } else {
-                chacha_xor_groups<1>(s, counter, buffer, buffer);
-            }
-            sgcl::detail::copy_bytes(out, buffer, n);
-            secure_zero(buffer, sizeof buffer);
-            return;
-        }
-#elif defined(SGCL_CRYPTO_X86)
-        if (n >= 512 && sgcl::detail::cpu::wide()) {
-            do {
-                chacha_xor_eight_x86(s, counter, in, out);
-                counter += 8;
-                in += 512;
-                out += 512;
-                n -= 512;
-            } while (n >= 512);
-        }
-        while (n >= 256) {
-            chacha_xor_four_x86(s, counter, in, out);
-            counter += 4;
-            in += 256;
-            out += 256;
-            n -= 256;
-        }
-        if (n > 128) {
-            // as on NEON: the bytes past n XORed too, zeros, thrown away
-            unsigned char buffer[256] = {};
-            sgcl::detail::copy_bytes(buffer, in, n);
-            chacha_xor_four_x86(s, counter, buffer, buffer);
-            sgcl::detail::copy_bytes(out, buffer, n);
-            secure_zero(buffer, sizeof buffer);
-            return;
-        }
-#endif
-        unsigned char block[64];
-        while (n > 0) {
-            chacha_block(s, counter++, block);
-            const size_t m = n < 64 ? n : 64;
-            for (size_t i = 0; i < m; ++i) {
-                out[i] = (unsigned char)(in[i] ^ block[i]);
-            }
-            in += m;
-            out += m;
-            n -= m;
-        }
-        secure_zero(block, sizeof block);
-    }
+    SGCL_API void chacha_xor(const ChachaState& s, uint32_t counter, const unsigned char* in, unsigned char* out, size_t n) noexcept;
 
     // n whole blocks
     SGCL_INLINE_HOT void chacha_xor_blocks(const ChachaState& s, uint32_t counter, const unsigned char* in, unsigned char* out, size_t n) noexcept {
@@ -463,9 +382,7 @@ namespace sgcl::crypto::detail {
 #if SGCL_CRYPTO_NEON
         if (n > 64) {
             const size_t made = n > 448 ? 576 : n > 192 ? 512 : 256;
-            // libc, not fill_bytes: 256 to 576 zeros in cache on every
-            // message, where libc zeroes whole cache lines (DESIGN 393)
-            std::memset(ks, 0, made);
+            sgcl::detail::fill_bytes(ks, 0, made);
             if (made == 576) {
                 chacha_xor_nine(s, 0, ks, ks);
             } else if (made == 512) {

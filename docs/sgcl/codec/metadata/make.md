@@ -3,7 +3,7 @@
 # sgcl::codec::metadata::make
 
 ```cpp
-optional<string> make() const noexcept;
+const optional<string>& make() const noexcept;
 ```
 
 The maker of the camera: EXIF's Make (0x010F), else XMP's `tiff:Make`. The text as the file writes it, its trailing spaces and NULs trimmed (cameras pad some fields, `"Canon   "`);
@@ -15,7 +15,8 @@ None.
 
 ## Return value
 
-The text, or `nullopt` when neither block has it or it is blank.
+The text the metadata keeps, or `nullopt` when neither block has it or it is blank: a reference into the metadata,
+valid while the metadata or a copy of it lives, so a program keeps the text by copying the result, which shares it.
 
 ## Complexity
 
@@ -28,8 +29,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

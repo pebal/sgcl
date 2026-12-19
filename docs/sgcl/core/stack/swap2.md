@@ -3,7 +3,7 @@
 # sgcl::swap (sgcl::stack)
 
 ```cpp
-#include "sgcl/core/stack.h"   // or "sgcl/core.h"
+#include <sgcl/core/stack.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     template<class T, class Container>
@@ -37,8 +37,8 @@ otherwise.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

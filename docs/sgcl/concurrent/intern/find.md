@@ -13,6 +13,16 @@ Returns the canonical object of `value` when one is alive, and never makes one.
 2. Looks up a value of another type, with no `T` built for the search: a `string_view` or a literal for a pool of
    strings. Takes part only when `Hash` and `KeyEqual` both have `is_transparent`.
 
+## How it works
+
+The walk of [of](of.md#how-it-works), and nothing after it: the value's hash is computed once, and one walk goes from
+the dummy node of the hash's bucket over the entries of that hash, each entry met locked once, into the handle `find`
+hands back, and the object it locked to compared with `value`. The first live object equal to it is the answer; an
+entry whose object has died locks to nothing and is passed over, so it is not found, even before a sweep drops it.
+Nothing is allocated and nothing in the table is written, but for the bucket's dummy node when the bucket has none
+yet. The cost is the value's hash, the walk and a comparison of the contents for each live entry of that hash; for a
+string, the hash and the comparison of its characters, linear in its length.
+
 ## Parameters
 
 | Parameter | Description |
@@ -34,16 +44,18 @@ None.
 
 ## Notes
 
-Wait-free, and it writes nothing once the value's bucket has its dummy node, which the first lookup in a bucket
-makes (lock-free, as in [set](../set/find.md)): a reader that asks whether a value is known costs the other threads
-nothing. An entry whose object has died is not found, even before a sweep drops it.
+Lock-free, not wait-free: a link it follows is read again while another thread changes that very link. It writes
+nothing of the pool but the dummy of the value's bucket when it has none, which the first lookup in a bucket makes
+(lock-free, as in [set](../set/find.md)), and beside that only the collector's words, the thread's own hazard
+pointer and the barrier of the pointers it copies: a reader that asks whether a value is known costs the other threads
+nothing.
 
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -25,8 +25,8 @@
 //
 // Seeds: seeds/local_path/, the cases of Go's filepath.IsLocal tests and of
 // archive/tar's and archive/zip's ErrInsecurePath, as names and as links.
-#include "sgcl/io/detail/path.h"
-#include "tests/fuzz/input.h"
+#include <sgcl/io/detail/path.h>
+#include <tests/fuzz/input.h>
 
 #include <cstdio>
 #include <cstdlib>

@@ -3,8 +3,8 @@
 # sgcl::net::listener::accept, async_accept
 
 ```cpp
-expected<connection, io::error> accept() const;                                // (1)
-async::task<expected<connection, io::error>> async_accept() const noexcept;    // (2)
+expected<connection, io::error> accept() const;                       // (1)
+async::task<expected<connection, io::error>> async_accept() const;    // (2)
 ```
 
 Waits for the next connection and returns it: Go's `Listener.Accept`. A connection aborted before it was taken
@@ -16,7 +16,10 @@ There is no deadline: [close](close.md) from another task or thread ends a wait 
 accepted TCP connection has Nagle's algorithm off and keep-alive probes after 15 s, as a dialed one; an IPv4 peer
 of a listener of both families has its IPv4 address as its [remote_endpoint](../connection/remote_endpoint.md).
 
-1. On the calling thread, which waits on the [reactor](../../async/readable.md) meanwhile.
+1. On the calling thread, which waits on the [reactor](../../async/readable.md) meanwhile. Not for a task on a worker,
+   which awaits (2): where the call waits for the socket, a build with assertions says so
+   ([The rules of net](../README.md#the-rules), 2); a call that finds the socket ready waits for nothing and is not
+   asserted.
 2. The same for a task, which holds no worker while it waits.
 
 ## Parameters
@@ -35,16 +38,17 @@ One system call per connection, and one more per wait for readiness.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task
+  is made.
 - (1) `std::system_error` when the accept has to wait and the thread of the reactor, or of the timers, which its
   first use starts, cannot be made.
-- (2) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -56,7 +60,7 @@ async::task<> serve(net::listener l) {
             co_return;
         }
         co_await c->async_write("welcome\n");
-        c->close();
+        if (auto done = c->close(); !done) println("{}", done.error().message());
     }
 }
 
@@ -65,8 +69,8 @@ int main() {
     auto server = async::spawn(serve(l));
     net::connection c = net::tcp::connect(l.local_endpoint());
     println("{}", c.read_line()->value());
-    c.close();
-    l.close();
+    if (auto done = c.close(); !done) println("{}", done.error().message());
+    if (auto done = l.close(); !done) println("{}", done.error().message());
     server.wait();
 }
 ```

@@ -13,9 +13,11 @@
 // text (tools/public_suffix_list.dat, its rules converted by the txt
 // module's IDNA rather than the generator's Python punycode): every rule's
 // domain, a label under it and two, both sections and the ICANN one alone.
-#include "tests/types.h"
-#include "tests/source_root.h"
-#include "sgcl/net/http/public_suffix.h"
+#include <tests/types.h>
+#include <sgcl/txt/idna.h>
+#include <tests/source_root.h>
+#include <sgcl/net/http/public_suffix.h>
+#include <src/net/http/detail/public_suffix_table.h>   // PslDate (the library reads the table; the header no longer includes it)
 
 #include <fstream>
 #include <set>
@@ -275,7 +277,9 @@ TEST(HttpPublicSuffix_Tests, MixedCaseAndADotAtTheEnd) {
 
 TEST(HttpPublicSuffix_Tests, WhatIsNoHostHasNoSuffix) {
     for (const char* none : {"", ".", "..", ".com", ".example", ".example.com", ".example.example", "a..com", "example..",
-                             "127.0.0.1", "10.1", "0x7f.1", "1.2.3.04", "::1", "[::1]", "2001:db8::1", "a\xff.com"}) {
+                             "127.0.0.1", "10.1", "0x7f.1", "1.2.3.04", "::1", "[::1]", "2001:db8::1", "a\xff.com",
+                             // a bracket in a label (the fuzzer's "a.[.awk]": its registrable domain "[.awk]" read as an IP literal)
+                             "a.[.awk]", "[.awk]", "a.[b].com", "[a.com", "a.com]", "a]b.com", "[]"}) {
         EXPECT_EQ(suffix(none), "") << none;
         EXPECT_EQ(reg(none), "") << none;
         EXPECT_FALSE(net::http::is_public_suffix(none)) << none;
@@ -337,7 +341,7 @@ TEST(HttpPublicSuffix_Tests, TheWholeListAgainstTheReference) {
 // The table of the header is the list of the tree: its date and that every
 // rule's domain is a key the table knows
 TEST(HttpPublicSuffix_Tests, TheTableIsTheListOfTheTree) {
-    EXPECT_STREQ(net::http::detail::PslDate, "2024-01-07");
+    EXPECT_STREQ(net::http::detail::PslDate, "2026-10-07");
     size_t missing = 0;
     for (auto& kv : reference().all) {
         uint32_t h = 2166136261u;

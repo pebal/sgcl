@@ -3,11 +3,16 @@
 # sgcl::txt::regex::group_index
 
 ```cpp
-optional<size_t> group_index(const string& name) const noexcept;
+optional<size_t> group_index(string_view name) const;
 ```
 
 Returns the number of the group of that name, `(?<name> )` or `(?P<name> )`: groups are numbered by their opening
 parenthesis, from 1, named or not.
+
+The name is only read, so it is taken as a [string_view](../../core/aliases.md), the standard's view, and read where
+it lies: a string or a piece of one, a `std::string`, a literal, a `char*` or a `const char*`, each up to its NUL. A
+null pointer and an array without a NUL are not texts here, as for `std::string_view`. A string or a slice passed
+costs no barrier at the call: its data and size are read.
 
 ## Parameters
 
@@ -25,13 +30,13 @@ Linear in the number of named groups.
 
 ## Exceptions
 
-None.
+`std::logic_error` on an empty regex (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

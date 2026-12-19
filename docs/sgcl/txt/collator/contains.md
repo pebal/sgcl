@@ -3,7 +3,7 @@
 # sgcl::txt::collator::contains
 
 ```cpp
-bool contains(const string& text, const string& pattern) const noexcept;
+bool contains(string_view text, string_view pattern) const noexcept;
 ```
 
 Checks whether the pattern is found in the text counting as equal what this collator counts as equal: whether
@@ -23,8 +23,8 @@ not look at.
 
 ## Complexity
 
-Linear in the length of the text for the weighing; the search is linear in the text on ordinary text and the text
-times the pattern at worst.
+Linear in the length of the text for the weighing; the search is linear in the text and the pattern, as
+[find](find.md) says.
 
 ## Exceptions
 
@@ -37,8 +37,8 @@ The text is weighed on every call: a text asked many questions is a [collated_te
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

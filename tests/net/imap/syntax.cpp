@@ -9,8 +9,9 @@
 // and INTERNALDATE, the date of SEARCH; the writing of strings as atoms,
 // quoted strings or literals; literal heads at the end of a line; the
 // public values: sequence_set and criteria.
-#include "tests/types.h"
-#include "sgcl/net/imap.h"
+#include <tests/types.h>
+#include <src/net/imap/detail/syntax.h>
+#include <sgcl/net/imap.h>
 
 #include <string>
 
@@ -141,7 +142,7 @@ TEST(ImapSyntax, DateTime) {
     d::DateTime t;
     ASSERT_TRUE(d::parse_date_time("17-Jul-1996 02:44:25 -0700", t));
     EXPECT_EQ(t.offset, -420);
-    EXPECT_EQ(t.unix, 837596665);
+    EXPECT_EQ(t.unix_seconds, 837596665);
     EXPECT_EQ(d::format_date_time(t), "17-Jul-1996 02:44:25 -0700");
     ASSERT_TRUE(d::parse_date_time(" 5-Oct-2026 09:00:00 +0200", t));
     EXPECT_EQ(d::format_date_time(t), " 5-Oct-2026 09:00:00 +0200");

@@ -33,8 +33,8 @@ heap refuses ends the program ([collector](../collector/README.md#the-memory-lim
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <limits>
 
 using namespace sgcl;

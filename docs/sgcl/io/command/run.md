@@ -33,8 +33,8 @@ The time of the child.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -46,8 +46,8 @@ int main() {
         println("{}: {}", ran.error().message(), build.state ? build.state->to_string() : string());
     }
 
-    io::command later("true");
-    auto ran = async::run(later.async_run());
+    tracked_ptr later = make_tracked<io::command>("true");  // the task writes it on a worker
+    auto ran = async::run(later->async_run());
     println("{}", bool(ran));
 }
 ```

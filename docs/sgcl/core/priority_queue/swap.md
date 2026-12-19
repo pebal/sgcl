@@ -32,14 +32,14 @@ of `std`.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    priority_queue<int> a(std::less<int>(), vector{1, 2, 3});
-    priority_queue<int> b(std::less<int>(), vector{9});
+    priority_queue<int> a(less<int>(), vector{1, 2, 3});
+    priority_queue<int> b(less<int>(), vector{9});
     a.swap(b);
     println("{} {}, {} {}", a.size(), a.top(), b.size(), b.top());
 }

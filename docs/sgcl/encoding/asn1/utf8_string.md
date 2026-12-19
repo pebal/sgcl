@@ -3,7 +3,7 @@
 # sgcl::encoding::asn1::utf8_string
 
 ```cpp
-static asn1 utf8_string(const string& text);
+static asn1 utf8_string(string_view text);
 ```
 
 A UTF8String of the text: what X.509's names and most new schemas write.
@@ -29,8 +29,8 @@ Linear in the length of the text.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -41,8 +41,8 @@ value in place ([operator+=](operator_arith.md#notes)).
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 #include <cstdint>
 
 using namespace sgcl;

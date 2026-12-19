@@ -10,14 +10,14 @@
 // This file is compiled, not run: a variable of the program's named as one
 // of those macros, between io and codec, and then the whole platform with
 // none of them defined. It includes nothing before sgcl/io.h.
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 namespace no_platform_macros {
     int B0, ECHO, VMIN;
 }
 
-#include "sgcl/codec.h"
-#include "sgcl/sgcl.h"
+#include <sgcl/codec.h>
+#include <sgcl/sgcl.h>
 
 #if defined(B0) || defined(B9600) || defined(B38400) || defined(ECHO) || defined(ECHONL) || defined(ICANON) || defined(ISIG) \
     || defined(IEXTEN) || defined(ICRNL) || defined(IXON) || defined(OPOST) || defined(VMIN) || defined(VTIME) || defined(VEOF) \

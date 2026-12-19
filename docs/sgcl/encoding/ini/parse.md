@@ -3,8 +3,8 @@
 # sgcl::encoding::ini::parse, async_parse
 
 ```cpp
-static expected<ini, error> parse(const string& text) noexcept;                             // (1)
-static expected<ini, error> parse(const string& text, const options& o) noexcept;           // (2)
+static expected<ini, error> parse(string_view text) noexcept;                               // (1)
+static expected<ini, error> parse(string_view text, const options& o) noexcept;             // (2)
 static expected<ini, error> parse(const io::reader& in);                                    // (3)
 static expected<ini, error> parse(const io::reader& in, const options& o);                  // (4)
 static async::task<expected<ini, error>> async_parse(io::reader in) noexcept;               // (5)
@@ -15,9 +15,12 @@ The sections of an INI text, by the [rules](README.md#rules).
 
 1. Of the text, with the default [options](../ini-options.md).
 2. The same with the options given.
-3. Of the text of the stream, read to its end.
+3. Of the text of the stream, read to its end: at most `max_size` + 1 bytes of it, and past `max_size`
+   `limit_exceeded` before the rest of the stream is read or held. Over a stream that has `async_read` alone,
+   directly or through one of io's wrappers, the read is (5)'s, run once and waited for: its reads go into one
+   block made for the whole read, with no block of io's [bounce](../../io/reader/read.md#how-it-works) a read.
 4. The same with the options given.
-5. (3) for a task.
+5. (3) for a task: past `max_size` the same error, no more than `max_size` bytes held.
 6. (4) for a task.
 
 ## Parameters
@@ -30,9 +33,10 @@ The sections of an INI text, by the [rules](README.md#rules).
 
 ## Return value
 
-The sections, or the [error](../error/README.md) with its line and column: `syntax` for a line that is no header,
-no entry and no comment, an entry without its key, or more after a header's `]`; `duplicate_key` for a section or a
-key given twice; `invalid_utf8`; `invalid_character` for a null character; `io` for a stream that failed.
+The sections, or the [error](../error/README.md) with its line and column: `syntax` for a line that is no header, no
+entry and no comment, an entry without its key, or more after a header's `]`; `duplicate_key` for a section or a key
+given twice; `invalid_utf8`; `invalid_character` for a null character; `out_of_range` for a text of 4 GiB or more;
+`limit_exceeded` for a text past `max_size` (of a stream, without a place); `io` for a stream that failed.
 
 ## Complexity
 
@@ -46,8 +50,8 @@ Linear in the length of the text.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -73,6 +77,6 @@ continued] [two]
 
 ## See also
 
-- [load](load.md)
+- [load](../mixin/file_format/load.md)
 - [ini::options](../ini-options.md)
 - [sgcl::encoding::ini](README.md)

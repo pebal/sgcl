@@ -29,15 +29,15 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     encoding::json doc = encoding::json::parse(R"({"tags": ["a", "b", "c"], "name": "Ala"})");
     for (auto& tag : doc["tags"].elements()) {
-        println(tag.as_string(""));
+        println(tag.as_string());
     }
     slice<const encoding::json> tags = doc["tags"].elements();
     println("{} {}", tags.size(), doc["name"].elements().size());

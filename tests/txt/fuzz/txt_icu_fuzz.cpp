@@ -22,19 +22,27 @@
 //     the root and for a language picked by a byte, under the strengths
 //     and the settings; and the keys compare as the texts do.
 // Where the two differ by design or by version — UCA 16 against 17 (Han by
-// radical and stroke, properties Unicode 17 changed), the DUCET against
-// CLDR's root (U+FFFE/FFFF, the variable groups, some marks), UAX #29
-// against ICU's dictionaries, a language's [reorder] the library does not
-// honour, ICU's own bounds — the case is left out, each named where it is;
+// radical and stroke, properties Unicode 17 changed), CLDR 46 against 48,
+// UAX #29 against ICU's dictionaries, ICU's own bounds — the case is left
+// out, each named where it is (the root is CLDR's on both sides since
+// DESIGN 538, and the languages that reorder the scripts are asked too);
 // the two findings once held for the auditor (a language's contraction
 // past a mark, the case of each element of a letter that expands) are
 // fixed and asked again (DESIGN 248 and the note after it).
+// The text made from the input is read from a buffer of exactly its size
+// (tests/fuzz/input.h) by the readers normalize and the case mappings
+// forward to, and the answer compared with the public forms' over a
+// managed copy; IDNA and the collator have string forms only and read the
+// managed copy.
 // Built with libFuzzer and ICU:
 //   SGCL_FUZZ_LIBS="-I/opt/homebrew/opt/icu4c/include -L/opt/homebrew/opt/icu4c/lib -licuuc -licui18n" \
 //       tests/fuzz/run.sh tests/txt/fuzz/txt_icu_fuzz.cpp 300
-#include "sgcl/txt/txt.h"
+#include <sgcl/txt/collation/all.h>
+#include <sgcl/txt/txt.h>
+#include <tests/fuzz/input.h>
 
 #include <unicode/ucol.h>
+#include <unicode/uloc.h>
 #include <unicode/uchar.h>
 #include <unicode/uidna.h>
 #include <unicode/unorm2.h>
@@ -42,12 +50,14 @@
 #include <unicode/ucasemap.h>
 #include <unicode/uscript.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace {
     using namespace sgcl;
@@ -209,7 +219,7 @@ namespace {
     }
 
     std::string text(const string& s) {
-        return std::string(s.view());
+        return std::string(s.as_string_view());
     }
 
     void normalization(const std::u16string& in16, const std::string& in) {
@@ -219,6 +229,21 @@ namespace {
         string s(in);
         string ours[4] = {txt::normalize(s, txt::nfc), txt::normalize(s, txt::nfd), txt::normalize(s, txt::nfkc), txt::normalize(s, txt::nfkd)};
         bool normal[4] = {txt::is_normalized(s, txt::nfc), txt::is_normalized(s, txt::nfd), txt::is_normalized(s, txt::nfkc), txt::is_normalized(s, txt::nfkd)};
+        // the readers over the bytes where they lie
+        sgcl_fuzz::exact bytes(in);
+        auto exact_form = [&](auto form, int k) {
+            bool maybe = false;
+            bool quick = txt::detail::quick_check_text(bytes.view(), txt::detail::form_index(form), maybe);
+            txt::detail::Lent<txt::detail::CodePoints> points;
+            txt::detail::normalized_points(bytes.view(), form, *points);
+            string made = txt::detail::encoded(*points);
+            check(made == ours[k]);
+            check(!quick || maybe || made.as_string_view() == bytes.view());
+        };
+        exact_form(txt::nfc, 0);
+        exact_form(txt::nfd, 1);
+        exact_form(txt::nfkc, 2);
+        exact_form(txt::nfkd, 3);
         for (int k = 0; k < 4; ++k) {
             auto theirs = icu16(in16, [&](UChar* d, int32_t cap, UErrorCode* err) {
                 return unorm2_normalize(forms[k], in16.data(), int32_t(in16.size()), d, cap, err);
@@ -257,28 +282,28 @@ namespace {
     // Other in 16 (a break on each side: "G¸G" is two words, "G¸G" in
     // title case) and ALetter in 17 (one word, "G¸g")
     bool same_word_break(const std::u16string& s) {
-        using txt::detail::wb;
-        auto icu_of = [](wb x) -> int32_t {
+        using txt::detail::Wb;
+        auto icu_of = [](Wb x) -> int32_t {
             switch (x) {
-                case wb::other: return U_WB_OTHER;
-                case wb::cr: return U_WB_CR;
-                case wb::lf: return U_WB_LF;
-                case wb::newline: return U_WB_NEWLINE;
-                case wb::extend: return U_WB_EXTEND;
-                case wb::zwj: return U_WB_ZWJ;
-                case wb::regional_indicator: return U_WB_REGIONAL_INDICATOR;
-                case wb::format: return U_WB_FORMAT;
-                case wb::katakana: return U_WB_KATAKANA;
-                case wb::aletter: return U_WB_ALETTER;
-                case wb::hebrew_letter: return U_WB_HEBREW_LETTER;
-                case wb::mid_letter: return U_WB_MIDLETTER;
-                case wb::mid_num: return U_WB_MIDNUM;
-                case wb::mid_num_let: return U_WB_MIDNUMLET;
-                case wb::single_quote: return U_WB_SINGLE_QUOTE;
-                case wb::double_quote: return U_WB_DOUBLE_QUOTE;
-                case wb::numeric: return U_WB_NUMERIC;
-                case wb::extend_num_let: return U_WB_EXTENDNUMLET;
-                case wb::wseg_space: return U_WB_WSEGSPACE;
+                case Wb::other: return U_WB_OTHER;
+                case Wb::cr: return U_WB_CR;
+                case Wb::lf: return U_WB_LF;
+                case Wb::newline: return U_WB_NEWLINE;
+                case Wb::extend: return U_WB_EXTEND;
+                case Wb::zwj: return U_WB_ZWJ;
+                case Wb::regional_indicator: return U_WB_REGIONAL_INDICATOR;
+                case Wb::format: return U_WB_FORMAT;
+                case Wb::katakana: return U_WB_KATAKANA;
+                case Wb::aletter: return U_WB_ALETTER;
+                case Wb::hebrew_letter: return U_WB_HEBREW_LETTER;
+                case Wb::mid_letter: return U_WB_MIDLETTER;
+                case Wb::mid_num: return U_WB_MIDNUM;
+                case Wb::mid_num_let: return U_WB_MIDNUMLET;
+                case Wb::single_quote: return U_WB_SINGLE_QUOTE;
+                case Wb::double_quote: return U_WB_DOUBLE_QUOTE;
+                case Wb::numeric: return U_WB_NUMERIC;
+                case Wb::extend_num_let: return U_WB_EXTENDNUMLET;
+                case Wb::wseg_space: return U_WB_WSEGSPACE;
             }
             return -1;
         };
@@ -290,6 +315,21 @@ namespace {
             }
         }
         return true;
+    }
+
+    // to_upper_full's and to_lower_full's walk over the bytes where they
+    // lie: case_one, which looks around the letter (the final sigma, the
+    // dot above of Lithuanian), reading a buffer of exactly their size
+    std::string exact_cased(const std::string& in, txt::detail::Casing how, const txt::locale& where) {
+        sgcl_fuzz::exact bytes(in);
+        std::string_view v = bytes.view();
+        txt::detail::Lent<txt::detail::CodePoints> out;
+        for (size_t i = 0; i < v.size();) {
+            auto [c, n] = utf8::decode(v, i);
+            txt::detail::case_one(*out, v, i, i + n, c, how, where);
+            i += n;
+        }
+        return text(txt::detail::encoded(*out));
     }
 
     void casing(uint8_t mode, const std::u16string& in16, const std::string& in) {
@@ -304,10 +344,12 @@ namespace {
             return u_strToUpper(d, cap, in16.data(), int32_t(in16.size()), tag, err);
         });
         same_text(text(txt::to_upper_full(s, where)), to8(upper), "upper");
+        same_text(exact_cased(in, txt::detail::Casing::upper, where), to8(upper), "upper (exact)");
         auto lower = icu16(in16, [&](UChar* d, int32_t cap, UErrorCode* err) {
             return u_strToLower(d, cap, in16.data(), int32_t(in16.size()), tag, err);
         });
         same_text(text(txt::to_lower_full(s, where)), to8(lower), "lower");
+        same_text(exact_cased(in, txt::detail::Casing::lower, where), to8(lower), "lower (exact)");
         auto fold = icu16(in16, [&](UChar* d, int32_t cap, UErrorCode* err) {
             return u_strFoldCase(d, cap, in16.data(), int32_t(in16.size()), U_FOLD_CASE_DEFAULT, err);
         });
@@ -446,7 +488,12 @@ namespace {
 
     UCollator* icu_collator(const char* tag) {
         UErrorCode e = U_ZERO_ERROR;
-        UCollator* c = ucol_open(tag, &e);
+        char id[96] = "";
+        if (tag[0]) {
+            uloc_forLanguageTag(tag, id, sizeof(id), nullptr, &e);   // BCP 47, -u-co- included
+            check(U_SUCCESS(e));
+        }
+        UCollator* c = ucol_open(id, &e);
         check(U_SUCCESS(e));
         return c;
     }
@@ -455,20 +502,32 @@ namespace {
         return (x > 0) - (x < 0);
     }
 
+    // ICU's order of two texts by their sort keys
+    int icu_key_sign(const UCollator* icu, const std::string& a, const std::string& b) {
+        std::u16string a16 = to16(a), b16 = to16(b);
+        auto key = [&](const std::u16string& s) {
+            std::vector<uint8_t> k(size_t(ucol_getSortKey(icu, reinterpret_cast<const UChar*>(s.data()), int32_t(s.size()), nullptr, 0)));
+            ucol_getSortKey(icu, reinterpret_cast<const UChar*>(s.data()), int32_t(s.size()), k.data(), int32_t(k.size()));
+            return k;
+        };
+        auto ka = key(a16), kb = key(b16);
+        size_t n = std::min(ka.size(), kb.size());
+        int r = sign(std::memcmp(ka.data(), kb.data(), n));
+        return r ? r : sign(int(ka.size()) - int(kb.size()));
+    }
+
     void collation(uint8_t mode, uint8_t pick, const std::string& a, const std::string& b) {
-        // the languages whose rules reorder the scripts ([reorder], read
-        // and not honoured by the library: collate.md) are not among them
-        static const char* tags[] = {"", "de", "sv", "da", "tr", "pl", "cs", "es", "fi", "ro", "lt", "vi", "sq", "lv", "ln", "sk", "hu", "is", "mt", "tk", "cy", "fil", "et", "se"};
+        // the languages whose rules reorder the scripts among them, and the
+        // CJK collations of sgcl/txt/collation/ (their ideographs left out
+        // with the root's below: UCA 17 against 16, CLDR 48 against 46)
+        static const char* tags[] = {"", "de", "sv", "da", "tr", "pl", "cs", "es", "fi", "ro", "lt", "vi", "sq", "lv", "ln", "sk", "hu", "is", "mt", "tk", "cy", "fil", "et", "se",
+                                     "uk", "ru", "el", "hi", "bn", "ar", "he", "ka", "hy", "sr", "sr-Latn", "hr", "fr-CA", "ja", "ko", "zh", "zh-u-co-stroke", "zh-u-co-zhuyin"};
         const char* tag = tags[pick % (sizeof(tags) / sizeof(tags[0]))];
         txt::collator::options how;
         how.strength = txt::strength(mode & 3);
         UCollator* icu = icu_collator(tag);
         UErrorCode e = U_ZERO_ERROR;
         static const UColAttributeValue strengths[4] = {UCOL_PRIMARY, UCOL_SECONDARY, UCOL_TERTIARY, UCOL_QUATERNARY};
-        // the DUCET's variable elements, which the library shifts (asked,
-        // or by a language's rules, Thai's): the spaces, the punctuation
-        // and the symbols, where CLDR's root stops at the punctuation
-        ucol_setMaxVariable(icu, UCOL_REORDER_CODE_SYMBOL, &e);
         ucol_setAttribute(icu, UCOL_STRENGTH, strengths[mode & 3], &e);
         if ((mode >> 2) & 1) {
             how.punctuation = txt::punctuation::shifted;
@@ -520,11 +579,20 @@ namespace {
             ucol_close(icu);
             return;
         }
-        txt::collator ours(tag[0] ? txt::locale(string(tag)) : txt::locale(), how);
+        txt::collator ours = tag[0] ? txt::collator(string(tag), how) : txt::collator(how);
         string sa(a), sb(b);
         int mine = sign(ours.compare(sa, sb));
         int theirs = sign(ucol_strcollUTF8(icu, a.data(), int32_t(a.size()), b.data(), int32_t(b.size()), &e));
         check(U_SUCCESS(e));
+        // ICU 78's strcoll parts from its own sort keys under numeric
+        // ordering in a tailored language on digits outside ASCII: sv,
+        // "U+06F3 U+06F3" against "U+06F3 I" (33 against 3 and a letter),
+        // strcoll -1 and the keys 1, as the root's strcoll and as the
+        // library (the fuzz run of 2026-10-11). The keys are ICU's order
+        // there; elsewhere the two agree
+        if (how.numeric) {
+            theirs = icu_key_sign(icu, a, b);
+        }
         ucol_close(icu);
         if (mine != theirs && std::getenv("SGCL_FUZZ_EXPLAIN")) {
             std::fprintf(stderr, "compare differs: locale '%s' options %02X: ours %d, icu %d\n", tag, mode, mine, theirs);
@@ -544,7 +612,7 @@ namespace {
 }
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
-    if (size < 2 || size > 2048) {
+    if (size < 2 || size > (size_t(1) << 20)) {
         return 0;
     }
     uint8_t mode = data[0];
@@ -592,12 +660,6 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
             // order of its own (U+05B3 before U+0334, the DUCET the other
             // way round), a difference of the two roots, not of the code
             if (odd_marks(a16) || odd_marks(b16)) {
-                return 0;
-            }
-            // U+FFFE and U+FFFF: CLDR's root gives them the lowest and the
-            // highest first weight, the DUCET (the library's root) an
-            // implicit one as any noncharacter
-            if (a16.find_first_of(u"\uFFFE\uFFFF") != std::u16string::npos || b16.find_first_of(u"\uFFFE\uFFFF") != std::u16string::npos) {
                 return 0;
             }
             collation(options, pick, to8(a16), to8(b16));

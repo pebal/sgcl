@@ -3,14 +3,14 @@
 # sgcl::txt::markdown_node
 
 ```cpp
-#include "sgcl/txt/markdown.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/markdown.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     class markdown_node;
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::txt::markdown_node` is a node of a parsed [markdown_document](../markdown_document/README.md): a block — a
 paragraph, a heading, a list and its items, a code block, a table — or an inline — text, emphasis, a code span, a
@@ -70,8 +70,8 @@ link — with its parent, its children and what its kind holds. A handle to an i
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

@@ -14,12 +14,17 @@ Return the URI subtrees of the nameConstraints:
 
 A subtree is a domain that the host of a URI must be in (`.example.com`) or be (`example.com`). A SAN URI with no
 host, or with an IP address as its host, fails under every CA with name constraints, as in Go 1.27 (RFC 5280 and
-OpenSSL fail it only under a CA with a URI subtree). Directory names are not constrained: a critical extension with
+OpenSSL fail it only under a CA with a URI subtree). Under a CA with a URI subtree the host must be a fully qualified
+domain name, labels of letters, digits and hyphens (RFC 5280 §4.2.1.10): a host percent-encoded
+(`https://ex%61mple.com/`, which is `example.com` once decoded), with a `*` or an underscore fails, where OpenSSL
+compares the text. Directory names are not constrained: a critical extension with
 such a subtree is unhandled, and the constraints do not reach the subject's distinguished name.
 
-A CA's name constraints (RFC 5280 §4.2.1.10, checked by Go's rules) apply to every name of every certificate below
-it, intermediates' too. A permitted list of a kind lets through only what one of its entries covers, an excluded one
-stops what any covers, and a kind no list names passes.
+A CA's name constraints (RFC 5280 §4.2.1.10, checked as RFC 5280 has them; where Go differs, [verify](verify.md) says)
+apply to every name of every certificate below it, intermediates' too, but a self-issued intermediate's (a CA's new
+key signed by its old one, RFC 5280 §6.1.3). A permitted list of a kind lets through only what one of its entries
+covers, an excluded one stops what any covers, and a kind no list names passes. A subtree whose minimum is not zero,
+or which has a maximum, is not processed: a critical nameConstraints with one is unhandled.
 
 ## Parameters
 
@@ -40,8 +45,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

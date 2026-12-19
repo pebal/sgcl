@@ -34,15 +34,16 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/core/ranges.h>
+#include <sgcl/io.h>
 #include <algorithm>
 
 using namespace sgcl;
 
 int main() {
     forward_list l = {3, 1, 2};
-    auto it = std::ranges::find(l, 1);
+    auto it = ranges::find(l, 1);
     *it = 10;
     println("{}", l);
 

@@ -3,7 +3,7 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-#include "tests/types.h"
+#include <tests/types.h>
 
 using namespace sgcl::async;
 
@@ -23,9 +23,11 @@ namespace {
     // A reader that hands out its text in pieces of at most n bytes
     class dribble final : public io::mixin::reader<dribble> {
     public:
+        using families = sgcl::families<io::family::reader>;
+
         dribble(std::string_view s, size_t n) : _s(s), _n(n) {}
 
-        expected<size_t, io::error> read(slice<byte> out) {
+        expected<size_t, io::error> read(span<byte> out) {
             size_t k = std::min({out.size(), _n, _s.size()});
             std::memcpy(out.data(), _s.data(), k);
             _s.remove_prefix(k);
@@ -44,9 +46,11 @@ namespace {
     // A reader that fails after its text
     class failing final : public io::mixin::reader<failing> {
     public:
+        using families = sgcl::families<io::family::reader>;
+
         explicit failing(std::string_view s) : _s(s) {}
 
-        expected<size_t, io::error> read(slice<byte> out) {
+        expected<size_t, io::error> read(span<byte> out) {
             if (_s.empty()) {
                 return sgcl::unexpected(error(std::make_error_code(std::errc::io_error), "read", "failing"));
             }
@@ -129,7 +133,7 @@ TEST(IoStream_Tests, ABufferSeeksAsAFile) {
     EXPECT_EQ(value_of(b.seek(-1, seek_from::current)), 15u);
     ASSERT_TRUE(b.rewind());
     ASSERT_TRUE(b.write("#"));
-    EXPECT_EQ(b.text().view().substr(0, 3), "#1a");
+    EXPECT_EQ(b.text().as_string_view().substr(0, 3), "#1a");
     byte out[4];
     ASSERT_EQ(value_of(b.read(out)), 4u);   // the position (1) moves back with them, to the front
     EXPECT_EQ(value_of(b.tell()), 0u);
@@ -185,7 +189,7 @@ TEST(IoStream_Tests, CharArraysStopAtTheirEnd) {
     ASSERT_EQ(value_of(b.write(mutable_pointer)), 2u);          // a pointer to its NUL
     ASSERT_EQ(value_of(b.write(pointer)), 2u);
     char room[8] = {'i', 'j'};
-    ASSERT_EQ(value_of(b.write(slice<char>(room, 2))), 2u);     // a slice of mutable characters
+    ASSERT_EQ(value_of(b.write(string_view(room, 2))), 2u);    // a view of mutable characters
     EXPECT_EQ(b.text(), "abcdefgefefij");
     auto t = sgcl::async::spawn([b, &s]() -> task<size_t> {
         co_return *co_await b.async_write(s.full);
@@ -203,6 +207,227 @@ TEST(IoStream_Tests, WriteByteOnAThreadAndInATask) {
     EXPECT_EQ(t.wait(), 1u);
     EXPECT_EQ(b.text(), "ab");
     sgcl::async::scheduler::stop();
+}
+
+// One-byte writes take their own road while the buffer has room (a store,
+// no range insert): the same bytes as through a slice, at the capacity's
+// edge (the room full, then grown), after reads consumed the front (the
+// slide), and at a write position a seek moved back (an overwrite, never an
+// append). Expected values: the bytes written, in order, by construction
+TEST(IoStream_Tests, OneByteWritesAtTheEdgesOfTheRoom) {
+    buffer b;
+    b.reserve(4);
+    std::string want;
+    for (int i = 0; i < 40; ++i) {   // past the reserved room, through the growths
+        ASSERT_EQ(value_of(b.write(byte('a' + i % 26))), 1u);
+        want += char('a' + i % 26);
+    }
+    EXPECT_EQ(b.text(), want);
+    byte out[30];
+    ASSERT_EQ(value_of(b.read(span<byte>(out, 30))), 30u);   // the front consumed: the next writes may slide
+    want.erase(0, 30);
+    for (int i = 0; i < 100; ++i) {
+        ASSERT_EQ(value_of(b.write(byte('0' + i % 10))), 1u);
+        want += char('0' + i % 10);
+    }
+    EXPECT_EQ(b.text(), want);
+    EXPECT_EQ(b.size(), want.size());
+    ASSERT_EQ(value_of(b.seek(2)), 2u);   // a write position inside: overwrites
+    ASSERT_EQ(value_of(b.write(byte('X'))), 1u);
+    want[2] = 'X';
+    EXPECT_EQ(b.text(), want);
+    EXPECT_EQ(b.size(), want.size());
+}
+
+// Writes of many bytes take the same road while they fit the room (a copy
+// into the capacity, no range insert): an empty write, a write that fills
+// the room exactly, one byte past it (the growth), a write after reads
+// consumed the front and wider than the room (the slide), the buffer's own
+// bytes with room to spare and without, and a write at a position a seek
+// moved back. Expected values: the bytes written, in order, by construction
+TEST(IoStream_Tests, WritesAtTheEdgesOfTheRoom) {
+    const std::string_view letters = "abcdefghijklmnopqrstuvwxyz";
+    auto piece = [&](size_t from, size_t n) {
+        return std::span<const byte>(reinterpret_cast<const byte*>(letters.data()) + from, n);
+    };
+    buffer b;
+    b.reserve(16);
+    std::string want;
+    EXPECT_EQ(value_of(b.write(std::span<const byte>())), 0u);   // nothing: nothing changes
+    EXPECT_EQ(b.size(), 0u);
+    ASSERT_EQ(value_of(b.write(piece(0, 10))), 10u);
+    ASSERT_EQ(value_of(b.write(piece(10, 6))), 6u);   // the room filled exactly
+    want = "abcdefghijklmnop";
+    EXPECT_EQ(b.text(), want);
+    EXPECT_EQ(value_of(b.write(std::span<const byte>())), 0u);   // a full room, nothing written
+    ASSERT_EQ(value_of(b.write(piece(16, 1))), 1u);   // one byte past the room: grown
+    want += 'q';
+    EXPECT_EQ(b.text(), want);
+    byte out[12];
+    ASSERT_EQ(value_of(b.read(out)), 12u);   // the front consumed
+    want.erase(0, 12);
+    ASSERT_EQ(value_of(b.write(piece(0, 26))), 26u);   // wider than any room left
+    want += letters;
+    EXPECT_EQ(b.text(), want);
+    EXPECT_EQ(b.size(), want.size());
+
+    buffer c;
+    c.reserve(64);
+    ASSERT_EQ(value_of(c.write(piece(0, 5))), 5u);
+    ASSERT_EQ(value_of(c.write(c.data())), 5u);   // its own bytes, with room to spare
+    EXPECT_EQ(c.text(), "abcdeabcde");
+    for (int i = 0; i < 4; ++i) {   // its own bytes, until the room runs out and it grows
+        const size_t held = c.size();
+        ASSERT_EQ(value_of(c.write(c.data())), held);
+    }
+    std::string fives;
+    for (int i = 0; i < 32; ++i) {
+        fives += "abcde";
+    }
+    EXPECT_EQ(c.text(), fives);
+    ASSERT_EQ(value_of(c.seek(1)), 1u);   // a write position inside: overwrites, never appends
+    ASSERT_EQ(value_of(c.write(piece(23, 3))), 3u);
+    fives.replace(1, 3, "xyz");
+    EXPECT_EQ(c.text(), fives);
+}
+
+namespace {
+    // n bytes of a pattern with no short period, so a byte copied from the
+    // wrong place shows
+    std::string pattern_of(size_t n) {
+        std::string s(n, '\0');
+        for (size_t i = 0; i < n; ++i) {
+            s[i] = char((i * 131 + i / 251 + 7) & 0xff);
+        }
+        return s;
+    }
+
+    std::span<const byte> bytes_in(std::string_view s) {
+        return std::span<const byte>(reinterpret_cast<const byte*>(s.data()), s.size());
+    }
+
+    // The lengths: the inline copies below 32 bytes, 32 and past it (the
+    // out-of-line copy), past 128 and 4096 (its loop, libc), and past a
+    // block of 64 KiB (a large object)
+    constexpr size_t AliasLengths[] = {1, 3, 20, 31, 32, 33, 40, 100, 129, 300, 5000, 70000};
+}
+
+// A slice of a buffer's own bytes written back into it (an argument that is
+// part of the object, RULES §7): the slice holds the buffer's block as its
+// owner, so after clear(), or after reads took every byte (the buffer clears
+// itself), it still views that block past the buffer's new size, where the
+// write puts its bytes; the bytes written are the ones the slice held at the
+// call, as Go's copy and pwrite give, whether they lie after the place they
+// go to (a clear(), then the slice) or before it (some bytes written first),
+// through write, a write at a position a seek set (inside what is held, and
+// past it, where the gap of zeros covers the slice) and async_write.
+// Expected values: the bytes the slice held, copied just before the call
+TEST(IoStream_Tests, ItsOwnBytesWrittenBackAfterClear) {
+    for (size_t n : AliasLengths) {
+        SCOPED_TRACE(n);
+        for (size_t off : {size_t(0), size_t(1), size_t(10)}) {
+            SCOPED_TRACE(off);
+            buffer b(bytes_in(pattern_of(off + n + 5)));
+            auto s = b.data().subslice(off, n);
+            b.clear();
+            std::string want(as_text(s));
+            ASSERT_EQ(value_of(b.write(s)), n);   // the slice after the place it goes to
+            EXPECT_TRUE(b.text().as_string_view() == want);
+        }
+        {
+            buffer b(bytes_in(pattern_of(n + 10)));
+            auto s = b.data().subslice(10);
+            std::vector<byte> out(n + 10);
+            ASSERT_EQ(value_of(b.read_full(out)), n + 10);   // every byte read: the buffer cleared itself
+            std::string want(as_text(s));
+            ASSERT_EQ(value_of(b.write(s)), n);
+            EXPECT_TRUE(b.text().as_string_view() == want);
+        }
+        {
+            buffer b(bytes_in(pattern_of(n + 20)));
+            auto s = b.data().subslice(0, n);
+            b.clear();
+            ASSERT_EQ(value_of(b.write("0123456789")), 10u);   // over the slice's first bytes
+            std::string want = "0123456789" + std::string(as_text(s));
+            ASSERT_EQ(value_of(b.write(s)), n);   // the slice before the place it goes to
+            EXPECT_TRUE(b.text().as_string_view() == want);
+        }
+        for (size_t at : {size_t(2), size_t(30)}) {   // inside the ten bytes held; past them, a gap over the slice
+            SCOPED_TRACE(at);
+            buffer b(bytes_in(pattern_of(n + 40)));
+            auto s = b.data().subslice(10, n);
+            b.clear();
+            ASSERT_EQ(value_of(b.write("0123456789")), 10u);
+            ASSERT_EQ(value_of(b.seek(int64_t(at))), at);
+            std::string want = "0123456789";   // what is held, zeros up to the position, the slice over it from there
+            want.resize(std::max(want.size(), at + n), '\0');
+            want.replace(at, n, as_text(s));
+            ASSERT_EQ(value_of(b.write(s)), n);
+            EXPECT_TRUE(b.text().as_string_view() == want);
+            EXPECT_EQ(value_of(b.tell()), at + n);
+        }
+        {
+            buffer b(bytes_in(pattern_of(n + 15)));
+            auto s = b.data().subslice(15);
+            b.clear();
+            std::string want(as_text(s));
+            auto t = sgcl::async::spawn([b, s]() -> task<size_t> {
+                co_return value_of(co_await b.async_write(s));
+            });
+            EXPECT_EQ(t.wait(), n);
+            EXPECT_TRUE(b.text().as_string_view() == want);
+        }
+    }
+    sgcl::async::scheduler::stop();
+}
+
+// A slice of the bytes a buffer holds appended to it, or written at a
+// position inside them: with room to spare (the copy into the tail), without
+// it (the growth), after reads took the front (the slide), and over
+// themselves at a position a seek set. Expected values: the bytes the slice
+// held, copied just before the call
+TEST(IoStream_Tests, ItsLiveBytesWrittenBack) {
+    for (size_t n : AliasLengths) {
+        SCOPED_TRACE(n);
+        {
+            buffer b(bytes_in(pattern_of(n)));
+            b.reserve(4 * n);   // room to spare
+            std::string want = pattern_of(n);
+            ASSERT_EQ(value_of(b.write(b.data())), n);
+            want += want;
+            EXPECT_TRUE(b.text().as_string_view() == want);
+            auto s = b.data().subslice(n / 2, n);
+            want += std::string(as_text(s));
+            ASSERT_EQ(value_of(b.write(s)), n);
+            EXPECT_TRUE(b.text().as_string_view() == want);
+        }
+        {
+            buffer b(bytes_in(pattern_of(n)));   // no room: the vector grows
+            std::string want = pattern_of(n);
+            ASSERT_EQ(value_of(b.write(b.data())), n);
+            want += want;
+            EXPECT_TRUE(b.text().as_string_view() == want);
+        }
+        {
+            buffer b(bytes_in(pattern_of(n + 8)));
+            std::vector<byte> out(8);
+            ASSERT_EQ(value_of(b.read_full(out)), 8u);   // the front taken: an append past the room slides
+            std::string want = pattern_of(n + 8).substr(8);
+            ASSERT_EQ(value_of(b.write(b.data())), n);
+            want += want;
+            EXPECT_TRUE(b.text().as_string_view() == want);
+        }
+        {
+            buffer b(bytes_in(pattern_of(n + 4)));
+            b.reserve(4 * n + 8);
+            ASSERT_EQ(value_of(b.seek(2)), 2u);   // over themselves, two bytes on
+            auto s = b.data();
+            std::string want = pattern_of(n + 4);
+            want = want.substr(0, 2) + want;
+            ASSERT_EQ(value_of(b.write(s)), n + 4);
+            EXPECT_TRUE(b.text().as_string_view() == want);
+        }
+    }
 }
 
 // Go's ReadFull: the buffer filled, its size; the stream ending part way,
@@ -230,7 +455,7 @@ TEST(IoStream_Tests, ReadFullAndUnexpectedEof) {
     std::string seen;
     for (;;) {
         byte rec[2];
-        auto n = io::read_full(*records, rec);
+        auto n = io::read_full(records, rec);
         ASSERT_TRUE(n);
         if (*n == 0) {
             break;
@@ -258,7 +483,7 @@ TEST(IoStream_Tests, CopyMovesEverything) {
     std::string big(2 * sgcl::config::io_copy_buffer_size + 5, 'y');
     sgcl::tracked_ptr src = make_tracked<dribble>(big, 7000);
     buffer dst;
-    auto n = copy(dst, *src);
+    auto n = copy(dst, src);
     ASSERT_TRUE(n);
     EXPECT_EQ(*n, big.size());
     EXPECT_EQ(dst.size(), big.size());
@@ -304,7 +529,7 @@ TEST(IoStream_Tests, AsyncFormsOnTheScheduler) {
     auto t = sgcl::async::spawn([]() -> task<std::string> {
         sgcl::tracked_ptr src = make_tracked<dribble>("async copy of some text", 5);
         buffer dst;
-        auto n = co_await async_copy(dst, *src);
+        auto n = co_await async_copy(dst, src);
         if (!n || *n != 23) {
             co_return "copy failed";
         }
@@ -312,13 +537,13 @@ TEST(IoStream_Tests, AsyncFormsOnTheScheduler) {
         if (!all) {
             co_return "read failed";
         }
-        byte out[4];
+        vector<byte> out(4);   // an async read keeps its buffer: a managed one
         sgcl::tracked_ptr d2 = make_tracked<dribble>("xy", 1);
-        auto full = co_await d2->async_read_full(out);
+        auto full = co_await d2->async_read_full(out.as_slice());
         if (full || !full.error().is_eof() || full.error().count() != 2) {
             co_return "read_full should fail after 2 bytes";
         }
-        auto end = co_await d2->async_read_full(out);
+        auto end = co_await d2->async_read_full(out.as_slice());
         if (!end || *end != 0) {
             co_return "read_full at the end should be 0";
         }
@@ -347,29 +572,29 @@ TEST(IoStream_Tests, ATasksCopyFromABufferIsOneWrite) {
     sgcl::async::scheduler::stop();
 }
 
-template<class R>
-concept TaskCopies = requires(R& r) { sgcl::io::async_copy(sgcl::io::discard, r); };
-
-// What io takes as a stream: a type with the method, a callable of the
-// same shape, by reference or tracked_ptr; the async forms only where the
-// stream has them
+// What io takes as a stream: a type that declares the family and has the
+// method, a callable of the same shape, by tracked_ptr or as a temporary;
+// the async half a stream lacks is made by the value (DESIGN 763: a task's
+// copy of a source with read alone runs the read on the blocking pool)
 TEST(IoStream_Tests, AnythingWithTheMethodOrACallable) {
     struct only_sync {
-        expected<size_t, io::error> read(slice<byte> b) { return b.empty() ? 0 : (b[0] = byte('s'), n++ < 3 ? 1 : 0); }
+        using families = sgcl::families<io::family::reader>;
+        expected<size_t, io::error> read(span<byte> b) { return b.empty() ? 0 : (b[0] = byte('s'), n++ < 3 ? 1 : 0); }
         int n = 0;
     };
-    static_assert(io::req::reader<only_sync&> && !io::req::async_reader<only_sync&>);
-    static_assert(io::req::writer<buffer&> && io::req::async_writer<sgcl::tracked_ptr<buffer>>);
-    static_assert(!io::req::reader<buffer*>);                      // no raw pointer: a reference or a tracked_ptr
-    static_assert(!TaskCopies<only_sync>);                 // a blocking source is not taken by a task's copy
-    only_sync s;
+    static_assert(sgcl::req::declares<only_sync, io::family::reader> && !io::detail::AsyncReads<only_sync>);
+    static_assert(sgcl::req::declares<buffer, io::family::writer> && io::detail::AsyncWrites<io::detail::BufferState>);
+    static_assert(!std::is_constructible_v<reader, buffer*>);          // no raw pointer: a handle, a tracked_ptr or a temporary
+    static_assert(!std::is_constructible_v<reader, only_sync&>);       // no lvalue of a plain object: make_tracked
+    static_assert(std::is_constructible_v<reader, sgcl::tracked_ptr<only_sync>> && std::is_constructible_v<reader, only_sync&&>);
+    sgcl::tracked_ptr s = make_tracked<only_sync>();
     buffer out;
     ASSERT_EQ(value_of(io::copy(out, s)), 3u);
     EXPECT_EQ(out.text(), "sss");
     int left = 2;
-    ASSERT_EQ(value_of(io::copy(out, [&](slice<byte> b) -> size_t { if (!left) return 0; --left; b[0] = byte('!'); return 1; })), 2u);
+    ASSERT_EQ(value_of(io::copy(out, [&](span<byte> b) -> size_t { if (!left) return 0; --left; b[0] = byte('!'); return 1; })), 2u);
     std::string seen;
-    ASSERT_EQ(value_of(io::copy([&](slice<const byte> b) { seen.append(reinterpret_cast<const char*>(b.data()), b.size()); }, out)), 5u);
+    ASSERT_EQ(value_of(io::copy([&](span<const byte> b) { seen.append(reinterpret_cast<const char*>(b.data()), b.size()); }, out)), 5u);
     EXPECT_EQ(seen, "sss!!");
     // a task's copy between a buffer and a callable returning a task
     buffer src(std::string_view("task"));
@@ -387,15 +612,16 @@ TEST(IoStream_Tests, AnythingWithTheMethodOrACallable) {
 // and only there
 TEST(IoStream_Tests, HandlesAndTheHalfTheyMake) {
     struct only_sync {
-        expected<size_t, io::error> read(slice<byte> b) { return done ? 0 : (done = true, b[0] = byte('x'), size_t(1)); }
+        using families = sgcl::families<io::family::reader>;
+        expected<size_t, io::error> read(span<byte> b) { return done ? 0 : (done = true, b[0] = byte('x'), size_t(1)); }
         bool done = false;
     };
-    only_sync s;
+    sgcl::tracked_ptr s = make_tracked<only_sync>();
     reader r = s;
     EXPECT_TRUE(r.has_read());
     EXPECT_FALSE(r.has_async_read());
-    byte b[4];
-    auto t = sgcl::async::spawn(r.async_read(b));        // on the blocking pool
+    vector<byte> b(4);                                    // an async read keeps its buffer: a managed one
+    auto t = sgcl::async::spawn(r.async_read(b.as_slice()));   // on the blocking pool
     EXPECT_EQ(value_of(t.wait()), 1u);
     EXPECT_EQ(b[0], byte('x'));
     buffer buf(std::string_view("abc"));
@@ -408,8 +634,9 @@ TEST(IoStream_Tests, HandlesAndTheHalfTheyMake) {
     EXPECT_TRUE(w.close());                               // a buffer has no close: nothing to close
     writer w2 = w;
     EXPECT_TRUE(w == w2);                                 // the same stream
-    auto owned = make_tracked<buffer>(std::string_view("own"));   // a unique_ptr keeps it: the handle refers, owns nothing
+    sgcl::tracked_ptr owned = make_tracked<buffer>(std::string_view("own"));   // a tracked_ptr: the value holds the object by it
     reader over_unique = owned;
+    static_assert(!std::is_constructible_v<reader, decltype(make_tracked<buffer>())&>);   // an lvalue unique_ptr does not bind: moved in, or a tracked_ptr
     EXPECT_EQ(value_of(over_unique.read_all_text()), "own");
     writer out = io::stdout;
     EXPECT_EQ(out.fd(), 1);
@@ -417,40 +644,52 @@ TEST(IoStream_Tests, HandlesAndTheHalfTheyMake) {
     sgcl::async::scheduler::stop();
 }
 
-// Every async form of the module's streams is noexcept: a task is made
-// without a throw, what its body throws is the task's
-static_assert(noexcept(std::declval<const io::reader&>().async_read(std::declval<const slice<byte>&>())));
-static_assert(noexcept(std::declval<const io::reader&>().async_close()));
-static_assert(noexcept(std::declval<const io::writer&>().async_write(std::declval<const slice<const byte>&>())));
-static_assert(noexcept(std::declval<const io::writer&>().async_close()));
-static_assert(noexcept(std::declval<const io::buffered_reader&>().async_close()));
-static_assert(noexcept(std::declval<const io::buffered_writer&>().async_close()));
+// A value's async form throws std::logic_error at the call on an empty
+// value, before a task is made, and so is not noexcept (DESIGN 781); what
+// the task's body throws is the task's
+static_assert(!noexcept(std::declval<const io::reader&>().async_read(std::declval<const slice<byte>&>())));
+static_assert(!noexcept(std::declval<const io::reader&>().async_close()));
+static_assert(!noexcept(std::declval<const io::writer&>().async_write(std::declval<const slice<const byte>&>())));
+static_assert(!noexcept(std::declval<const io::writer&>().async_close()));
+// A handle's async form throws std::logic_error at the call on an empty
+// handle, before a task is made, and so is not noexcept (DESIGN 780)
+static_assert(!noexcept(std::declval<const io::buffered_reader&>().async_close()));
+static_assert(!noexcept(std::declval<const io::buffered_writer&>().async_close()));
 
 // A null pointer makes an empty handle, as an empty one does: a pointer to
 // a library's handle (whose state it would read) and to any other stream,
 // a tracked_ptr, a root_ptr and an lvalue unique_ptr from make_tracked
 TEST(IoStream_Tests, ANullPointerMakesAnEmptyHandle) {
+    // empty: false, and every other operation the logic_error of an empty value (DESIGN 781)
     auto empty = [](const reader& r, const writer& w) {
-        return !r && !w && r.fd() == -1 && w.fd() == -1 && r.close() && w.close() && !r.has_read() && !w.has_write();
+        auto throws = [](auto f) {
+            try {
+                (void)f();
+            } catch (const std::logic_error&) {
+                return true;
+            }
+            return false;
+        };
+        return !r && !w && throws([&] { return r.fd(); }) && throws([&] { return w.fd(); }) && throws([&] { return r.close(); })
+               && throws([&] { return w.close(); }) && throws([&] { return r.has_read(); }) && throws([&] { return w.has_write(); });
     };
     sgcl::tracked_ptr<buffer> none;
     EXPECT_TRUE(empty(none, none));
     EXPECT_TRUE(empty(sgcl::tracked_ptr<buffer>(), sgcl::tracked_ptr<buffer>()));
     sgcl::root_ptr<buffer> rooted;
     EXPECT_TRUE(empty(rooted, rooted));
-    decltype(make_tracked<buffer>()) unique;
-    EXPECT_TRUE(empty(unique, unique));
+    EXPECT_TRUE(empty(decltype(make_tracked<buffer>())(), decltype(make_tracked<buffer>())()));   // an empty unique_ptr, moved in
     sgcl::tracked_ptr<io::file> no_file;
     EXPECT_TRUE(empty(no_file, no_file));
     decltype(make_tracked<dribble>("", 1)) no_stream;
-    EXPECT_FALSE(reader(no_stream));
+    EXPECT_FALSE(reader(std::move(no_stream)));
     sgcl::tracked_ptr<dribble> no_tracked;
     EXPECT_FALSE(reader(no_tracked));
 }
 
 TEST(IoStream_Tests, TransformReaderInBothForms) {
     buffer src(std::string_view("abc"));
-    auto upper = [](slice<byte> b) { for (auto& c : b) c = byte(std::toupper(int(c))); };
+    auto upper = [](span<byte> b) { for (auto& c : b) c = byte(std::toupper(int(c))); };
     transform_reader up(src, upper);
     EXPECT_EQ(value_of(up.read_all_text()), "ABC");
     buffer src2(std::string_view("def"));
@@ -464,7 +703,7 @@ TEST(IoStream_Tests, TransformReaderInBothForms) {
 // after println's, one value with no pattern, a pattern read at run time
 // printed only when it fits; the names are sgcl's too
 TEST(IoStream_Tests, PrintAndPrintln) {
-    auto b = sgcl::make_tracked<io::buffer>();
+    sgcl::tracked_ptr b = sgcl::make_tracked<io::buffer>();
     io::println(b, "{} items", 3);
     io::print(b, "a{}", 'b');
     sgcl::println(b, "");

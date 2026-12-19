@@ -7,8 +7,9 @@ bool is_integer() const noexcept;
 ```
 
 Whether the value is a number whose value is an integer that an `int64_t` or an `uint64_t` holds exactly, that is
-whether [as_int](as_int.md) or [as_uint](as_uint.md) gives it: `2.0` and `1e2` are, `2.5`, `-1e19` and a literal
-past 2^64 are not.
+whether [is_int](../mixin/document_ops/is_int.md) or [is_uint](../mixin/document_ops/is_uint.md) is `true` of a
+number: `2.0` and `1e2` are, `2.5`, `-1e19` and a literal past 2^64 are not. It asks of the kind too: the string
+`"5"`, which `as_int()` converts to 5, is no integer.
 
 ## Parameters
 
@@ -29,8 +30,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -60,5 +61,5 @@ missing false
 ## See also
 
 - [type](type.md): the kind of the value
-- [as_int](as_int.md), [as_uint](as_uint.md): the integer
+- [as_int](../mixin/document_ops/as_int.md), [as_uint](../mixin/document_ops/as_uint.md): the integer
 - [sgcl::encoding::json](README.md)

@@ -3,7 +3,7 @@
 # sgcl::async::scheduler::statistics
 
 ```cpp
-#include "sgcl/async/scheduler.h"   // or "sgcl/async.h"
+#include <sgcl/async/scheduler.h>   // or <sgcl/async.h>
 
 namespace sgcl::async {
     struct scheduler {
@@ -36,8 +36,8 @@ after a [stop](scheduler/stop.md), every count is zero.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

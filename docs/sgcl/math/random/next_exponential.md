@@ -11,10 +11,13 @@ events a unit of time. The ziggurat method of Marsaglia and Tsang (2000) over 25
 draw choose the layer and the 56 bits above them are the value, so the two are never the same bits; the bottom
 layer's tail is a logarithm.
 
-The tables are literals in the source (`tools/math_tables.py`), so a seed gives the same numbers on every platform,
-which `std::exponential_distribution` does not promise, but for the rare draw that falls outside the rectangles
-and goes through `std::exp` or `std::log`, whose last bit a platform's library may round otherwise. The method is
-this library's own and not Go's: `ExpFloat64` from the same stream gives other numbers.
+The tables are literals in the source, computed by `tools/gen_ziggurat.py` from the method's equations alone: the edge
+of the tail is the root of the condition that 256 layers of one area, climbed from it, close on the top of the density.
+So a seed gives the same numbers on every platform, which `std::exponential_distribution` does not promise, but for the
+rare draw that falls outside the rectangles and goes through `std::exp` or `std::log`, whose last bit a platform's
+library may round otherwise. They differ from the numbers of versions of the library before the tables were computed so,
+in the low bits of nearly every value. The method is Marsaglia and Tsang's, the implementation this library's own and
+not Go's: `ExpFloat64` from the same stream gives other numbers.
 
 ## Parameters
 
@@ -38,9 +41,9 @@ outside the rectangles.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 using namespace sgcl;
 

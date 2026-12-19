@@ -3,7 +3,7 @@
 # sgcl::net::tls::ech_key
 
 ```cpp
-#include "sgcl/net/tls.h"
+#include <sgcl/net/tls.h>
 
 namespace sgcl::net::tls {
     class ech_key {
@@ -13,7 +13,7 @@ namespace sgcl::net::tls {
 }
 ```
 
-**Requires [rooted](../../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../../core/box/README.md) outside a stack or a managed object.**
 
 `net::tls::ech_key` is a server's key of Encrypted Client Hello (RFC 9849), Go's `tls.EncryptedClientHelloKey`: an
 ECHConfig — its id, the public key of its KEM, the HPKE suites it takes, the public name the outer hello names — and
@@ -24,8 +24,8 @@ it wants, inside an outer hello that names only the public name; a server with t
 hello, and nobody on the path learns the name.
 
 It is a handle of one word whose state is made by [generate](generate.md) or [from_bytes](from_bytes.md): copies share
-one key. The private key sits in an unmanaged block of its own, never copied, zeroed when the last handle's state is
-collected.
+one key. The private key sits in an unmanaged block of its own, never copied, zeroed by [close](close.md), the end of
+the key's work, for every copy.
 
 ## Rules
 
@@ -58,14 +58,20 @@ collected.
 | [public_name](public_name.md) | the public name |
 | [retry](retry.md) | checks whether the config is sent in retry_configs |
 
+#### Closing
+
+| Function | Description |
+|---|---|
+| [close](close.md) | the end of the key's work: its private key zeroed, for every copy |
+
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
-#include "sgcl/net/tls.h"
+#include <sgcl/async.h>
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
+#include <sgcl/net/tls.h>
 
 using namespace sgcl;
 
@@ -79,18 +85,19 @@ int main() {
     net::listener incoming = net::tls::listen("127.0.0.1:0", server_cfg);
     auto serving = async::spawn([](net::listener l) -> async::task<> {
         auto c = co_await l.async_accept();
-        (void)co_await c->async_close();
+        if (auto done = co_await c->async_close(); !done) println("{}", done.error().message());
     }(incoming));
 
     // the client: the server's ECHConfigList, as its DNS would give it
     net::tls::config cfg;
+    cfg.server_name = "localhost";  // the test certificate's name, dialled by address
     cfg.roots = crypto::x509::certificate_pool::from_pem(io::read_text("tests/net/tls_testdata/ca.pem"));
     cfg.ech_config_list = net::tls::ech_config_list({key});
-    auto c = net::tls::connect("localhost:" + to_string(incoming.local_endpoint().port()), cfg);
+    auto c = net::tls::connect(incoming.local_endpoint().to_string(), cfg);
     println("{}", net::tls::state_of(*c)->ech_accepted);
-    c->close();
+    if (auto done = c->close(); !done) println("{}", done.error().message());
     serving.wait();
-    incoming.close();
+    if (auto done = incoming.close(); !done) println("{}", done.error().message());
 }
 ```
 

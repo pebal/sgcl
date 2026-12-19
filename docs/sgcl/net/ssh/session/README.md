@@ -3,14 +3,14 @@
 # sgcl::net::ssh::session
 
 ```cpp
-#include "sgcl/net/ssh/client.h"   // or "sgcl/net/ssh.h"
+#include <sgcl/net/ssh/client.h>   // or <sgcl/net/ssh.h>
 
 namespace sgcl::net::ssh {
     class session;
 }
 ```
 
-**Requires [rooted](../../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../../core/box/README.md) outside a stack or a managed object.**
 
 `net::ssh::session` is a session of a [client](../client/README.md) (RFC 4254 §6), Go's `ssh.Session`: a channel in
 which the server runs one thing — a command ([exec](exec.md)), the user's shell ([shell](shell.md)) or a subsystem
@@ -27,6 +27,8 @@ one-line form of `Output` and `CombinedOutput` together.
 
 ## Rules
 
+- A session made by the default constructor holds none (`!s`), nor does a copy of one: `operator bool` works on it,
+  and every other operation throws `std::logic_error` at the call, an async form before its task is made.
 - The requests (`request_pty`, `set_env`) come before `exec`, `shell` or `subsystem`, and one of those once; each waits
   for the server's answer, and a refusal is `net::errc::ssh_request_refused`. `window_change` and `signal` ask for no
   answer.
@@ -39,6 +41,24 @@ one-line form of `Output` and `CombinedOutput` together.
 - [close](close.md) ends the session at once; the server decides what becomes of its program (OpenSSH's sends it
   SIGHUP).
 - The blocking forms are for a thread; a task awaits the `async_` forms.
+
+## How it works
+
+Every operation reaches the session through the handle's one word, and its test for an empty handle is one comparison
+of that word with null, on the word the call loads anyway. The throw is a call out of line, which an operation on a
+handle that holds one never makes.
+
+What the server sends on a stream (stdout, stderr) waits in a buffer of the session's until the program reads it,
+at most the window the session grants (2 MiB); the window is given back as the program reads. Once a stream's buffer
+is read out, its room past 64 KiB is given back: a session that received a large burst and idles holds 64 KiB a
+stream, not the burst's size. What the program has read stays in the buffer until later data overwrites it, and the
+room given back is not zeroed; a stream read out after its end (the server's EOF, the channel's close, the
+connection's end) gives its block back at once, zeroed; what is left unread is zeroed when the collector frees the
+session's channel. The buffers are unmanaged memory that the collector counts
+([collector::statistics](../../../core/collector-statistics.md)' `plain_bytes`), as it counts managed memory. A blocking
+write to `input` is sealed and written on the calling thread when nothing stands before it. The
+[client](../client/README.md)'s section "How it works" says why the buffer is not zeroed as it is read, and when a
+write goes on the calling thread.
 
 ## Member functions
 
@@ -63,21 +83,23 @@ one-line form of `Output` and `CombinedOutput` together.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/ssh.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/ssh.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
 int main() {
     net::ssh::server srv;
     srv.host_keys = {net::ssh::private_key::generate()};
-    srv.check_password = [](const string& user, const string& password) { return password == "secret"; };
+    srv.check_password = [](const string& user, string_view password) {
+        return password == "secret";
+    };
     srv.handle([](net::ssh::server_session s) {
         string text = s.input().read_all_text().value();
-        (void)s.output().write(to_string(text.size()) + " bytes");
-        (void)s.exit(text.empty() ? 1 : 0);
+        s.output().write(to_string(text.size()) + " bytes");
+        s.exit(text.empty() ? 1 : 0);
     });
     net::listener l = net::tcp::listen("127.0.0.1:0");
     async::go(srv.async_serve(l));

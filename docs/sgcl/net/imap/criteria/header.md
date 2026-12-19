@@ -3,7 +3,7 @@
 # sgcl::net::imap::criteria::header
 
 ```cpp
-static criteria header(const string& field, const string& value) noexcept;
+static criteria header(string_view field, string_view value) noexcept;
 ```
 
 Returns the search key of the messages with a field `field` holding `value`; an empty value: any message with the
@@ -32,8 +32,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/imap.h"
+#include <sgcl/io.h>
+#include <sgcl/net/imap.h>
 
 using namespace sgcl;
 

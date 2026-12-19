@@ -12,9 +12,9 @@
 // flattened polyline within its tolerance of the curve, the counts of
 // Wang's formula, splits that make the same curve, lerp's ends, the edges
 // of the tolerance and of the progress.
-#include "tests/types.h"
-#include "sgcl/math/math.h"
-#include "curves_vectors.h"
+#include <tests/types.h>
+#include <sgcl/math/math.h>
+#include <tests/math/curves_vectors.h>
 
 #include <cmath>
 #include <cstring>

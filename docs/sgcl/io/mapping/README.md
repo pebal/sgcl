@@ -3,14 +3,14 @@
 # sgcl::io::mapping
 
 ```cpp
-#include "sgcl/io/mapping.h"   // or "sgcl/io.h"
+#include <sgcl/io/mapping.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
     class mapping final;
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `io::mapping` is a file mapped into memory: its bytes as a [slice](../../core/slice/README.md), read and written where they
 lie, the operating system bringing the pages in as they are touched (`mmap`; `MapViewOfFile` on Windows). It is made
@@ -52,8 +52,16 @@ and `golang.org/x/exp/mmap`, a reader of a mapped file; here the bytes are a sli
   threads beyond what the program makes (atomics in the region are the program's own business).
 - A `mapping` is a [req::handle](../../core/req/handle.md), so an [atomic](../../core/atomic-handle/README.md) of it
   compares and swaps by identity.
-- A `mapping` made by its default constructor holds none (`!m`); an operation on it is a contract violation,
-  asserted in a debug build.
+- A `mapping` made by its default constructor holds none (`!m`), nor does a copy of one: `operator bool` and `==` work
+  on it, and every other operation throws `std::logic_error` at the call.
+
+## How it works
+
+Every operation reaches the state through the handle's one word, and its test for an empty handle is one comparison of
+that word with null, on the word the call loads anyway. The throw is a call out of line, which an operation on a
+handle that holds a mapping never makes: the test is one comparison and a branch never taken.
+[data](data.md) and [writable_data](writable_data.md) test it once for the slice they return; the bytes are then read
+and written as plain memory, with no cost per byte.
 
 ## Member functions
 
@@ -99,12 +107,12 @@ and `golang.org/x/exp/mmap`, a reader of a mapped file; here the bytes are a sli
 A range of the file from any byte; the slice outlives the handle.
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::write_file("record.txt", string("header:payload:trailer"));
+    io::write_file("record.txt", string("header:payload:trailer"));
     slice<const byte> payload;
     {
         io::mapping m = io::map("record.txt", {.offset = 7, .length = 7});
@@ -129,4 +137,4 @@ payload
 - `tests/io/mapping.cpp`: read, write, `flush` and `close` seen in the file, a private mapping, an offset inside a
   page, an empty file and a file that grows, a mapping of an open `file`, `close` leaving zeros under an old slice, a
   slice kept after the handle, the errors (a missing file, a range past the end read only and writable, a writable
-  mapping of a read-only file), `rooted` handles and slices, copies and an atomic of the handle
+  mapping of a read-only file), handles and slices in a `box`, copies and an atomic of the handle

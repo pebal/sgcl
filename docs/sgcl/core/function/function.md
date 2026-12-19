@@ -44,8 +44,8 @@ Constant: one managed allocation for a closure in a node (3, 5), none for the ot
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

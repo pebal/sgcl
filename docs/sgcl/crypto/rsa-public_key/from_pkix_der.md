@@ -3,7 +3,7 @@
 # sgcl::crypto::rsa::public_key::from_pkix_der
 
 ```cpp
-static expected<public_key, error> from_pkix_der(const slice<const byte>& der) noexcept;
+static expected<public_key, error> from_pkix_der(span<const byte> der) noexcept;
 ```
 
 Reads a SubjectPublicKeyInfo (RFC 5280 §4.1.2.7, RFC 3279 §2.3.1, `PUBLIC KEY` in PEM) of an `rsaEncryption` key: the
@@ -37,8 +37,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

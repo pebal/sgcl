@@ -7,8 +7,8 @@
 // tests/txt/catalog_vectors.h (tools/gettext_vectors.py) read from their .po
 // and from msgfmt's .mo, answering libintl's answers, to_mo writing msgfmt's
 // bytes; libintl's form for random plural rules; then the boundaries.
-#include "tests/types.h"
-#include "tests/txt/catalog_vectors.h"
+#include <tests/types.h>
+#include <tests/txt/catalog_vectors.h>
 
 #include <cstring>
 #include <string>
@@ -20,11 +20,11 @@ namespace {
         return string(t);
     }
 
-    slice<const byte> bytes_of(const char* p, size_t n) {
-        return slice<const byte>(reinterpret_cast<const byte*>(p), n);
+    span<const byte> bytes_of(const char* p, size_t n) {
+        return span<const byte>(reinterpret_cast<const byte*>(p), n);
     }
 
-    slice<const byte> bytes_of(const std::string& b) {
+    span<const byte> bytes_of(const std::string& b) {
         return bytes_of(b.data(), b.size());
     }
 
@@ -76,7 +76,7 @@ namespace {
             case 'n': r = c.translate(s(q.id), s(q.plural), q.n); break;
             default: r = c.translate(s(q.id), s(q.plural), q.n, s(q.context)); break;
         }
-        return std::string(r.view());
+        return std::string(r.as_string_view());
     }
 }
 
@@ -124,7 +124,7 @@ TEST(Catalog_Tests, LibintlPluralRules) {
         cats.push_back(*c);
     }
     for (const auto& r : PluralRuleCases) {
-        std::string got(cats[r.rule].translate(s("x"), s("xs"), r.n).view());
+        std::string got(cats[r.rule].translate(s("x"), s("xs"), r.n).as_string_view());
         std::string want = r.form >= 0 ? "f" + std::to_string(r.form) : "x";
         if (got != want && ++bad <= 20) {
             ADD_FAILURE() << PluralRuleHeaders[r.rule] << " n=" << r.n << " got " << got << " want " << want;
@@ -205,7 +205,7 @@ msgstr ""
     EXPECT_EQ(c.translate(s("Open")).object(), c.translate(s("Open")).object());
     // the round trip through .mo
     auto mo = c.to_mo();
-    auto back = txt::catalog::parse_mo(slice<const byte>(mo.data(), mo.size()));
+    auto back = txt::catalog::parse_mo(span<const byte>(mo.data(), mo.size()));
     ASSERT_TRUE(back.has_value());
     EXPECT_EQ(back->translate(s("Open"), s("")), s("Pusty kontekst"));
     EXPECT_EQ(back->translate(s("file"), s("files"), 3), s("pliki"));
@@ -228,7 +228,7 @@ TEST(Catalog_Tests, Empty) {
     EXPECT_EQ(c.plural_index(1), 0u);
     auto mo = c.to_mo();
     EXPECT_EQ(mo.size(), 28u);
-    auto back = txt::catalog::parse_mo(slice<const byte>(mo.data(), mo.size()));
+    auto back = txt::catalog::parse_mo(span<const byte>(mo.data(), mo.size()));
     ASSERT_TRUE(back.has_value());
     EXPECT_TRUE(back->empty());
     // an empty .po, and one of comments only
@@ -356,6 +356,49 @@ TEST(Catalog_Tests, MoFiles) {
     EXPECT_EQ(twice->size(), 1u);
 }
 
+// Every entry of a table pointing at the same bytes: each would be copied
+// once (4096 entries on one 16 KB string, 128 MB from a 16 KB file); the
+// strings of a .mo msgfmt wrote never add up to more than the file
+TEST(Catalog_Tests, MoOverlappingStrings) {
+    auto put = [](std::string& out, uint32_t v) {
+        for (int k = 0; k < 4; ++k) {
+            out.push_back(char(v >> (8 * k)));
+        }
+    };
+    auto shared = [&](uint32_t n, uint32_t len, bool suffixes) {
+        std::string file;
+        put(file, 0x950412deu);
+        put(file, 0);
+        put(file, n);
+        put(file, 28);
+        put(file, 28 + 8 * n);
+        put(file, 0);
+        put(file, 0);
+        uint32_t at = 28 + 16 * n;
+        for (int table = 0; table < 2; ++table) {
+            for (uint32_t i = 0; i < n; ++i) {
+                uint32_t skip = suffixes ? i % len : 0;   // distinct offsets, the same bytes
+                put(file, len - skip);
+                put(file, at + skip);
+            }
+        }
+        file.append(len, 'a');
+        file.push_back('\0');
+        return file;
+    };
+    auto many = txt::catalog::parse_mo(bytes_of(shared(4096, 16384, false)));
+    ASSERT_FALSE(many.has_value());
+    EXPECT_EQ(many.error().message(), string("strings of the tables overlap"));
+    EXPECT_FALSE(txt::catalog::parse_mo(bytes_of(shared(4096, 16384, true))).has_value());
+    // the boundary: one entry whose key and value share a string of 43
+    // bytes is a file of 28 + 16 + 44 = 88 bytes holding 2 * 44 of strings;
+    // a string of 44 makes 90 in 89
+    auto exact = txt::catalog::parse_mo(bytes_of(shared(1, 43, false)));
+    ASSERT_TRUE(exact.has_value());
+    EXPECT_EQ(exact->translate(string(std::string(43, 'a'))), string(std::string(43, 'a')));
+    EXPECT_FALSE(txt::catalog::parse_mo(bytes_of(shared(1, 44, false))).has_value());
+}
+
 TEST(Catalog_Tests, PluralRules) {
     auto rule = [](const char* r) {
         std::string h = std::string("Plural-Forms: ") + r + "\n";
@@ -385,6 +428,42 @@ TEST(Catalog_Tests, PluralRules) {
     // the expression ends at ';' or a line feed; anything else after it is not a rule
     EXPECT_EQ(rule("nplurals=3; plural=n%3").plural_index(5), 2u);
     EXPECT_EQ(rule("nplurals=3; plural=n%3 x;").plural_forms(), 2u);
+}
+
+// Directive audit 2026-10-14: a rule deeper than the evaluation goes
+// (PluralEvalDepth, 100, libintl's EVAL_MAXDEPTH) gave form 0 for every n
+// in silence: the evaluation took the node past the depth as 0. The parser
+// builds a chain of binary operators in a loop, so its own nesting bound
+// (200 parentheses) never sees n+n+...+n. A chain of k terms is a tree k
+// nodes high (each + over the previous chain and one n): 100 terms evaluate
+// whole, 101 are refused at reading (DESIGN 545/549: no silent wrong
+// result): a .po file is an error, as any rule that is not one; a .mo file
+// takes the Germanic rule, as libintl does for a rule it cannot read
+TEST(Catalog_Tests, PluralRuleDeeperThanTheEvaluationIsRefused) {
+    auto chain = [](size_t terms) {
+        std::string r = "nplurals=200; plural=n";
+        for (size_t i = 1; i < terms; ++i) {
+            r += "+n";
+        }
+        return r + ";";
+    };
+    auto po_of = [](const std::string& r) {
+        return txt::catalog::parse_po(string("msgid \"\"\nmsgstr \"Plural-Forms: " + r + "\\n\"\n"));
+    };
+    auto at_limit = po_of(chain(100));
+    ASSERT_TRUE(at_limit.has_value()) << std::string(at_limit.error().message().as_string_view());
+    EXPECT_EQ(at_limit->plural_index(1), 100u);   // 100 times n of 1
+    auto past = po_of(chain(101));
+    ASSERT_FALSE(past.has_value()) << "form " << past->plural_index(1) << ", not 101";
+    EXPECT_EQ(past.error().message(), string("Plural-Forms is not a plural rule"));
+    auto mo_rule = [](const std::string& r) {
+        return txt::catalog::parse_mo(bytes_of(mo_of({std::string()}, {"Plural-Forms: " + r + "\n"}))).value();
+    };
+    EXPECT_EQ(mo_rule(chain(100)).plural_index(1), 100u);
+    const txt::catalog germanic = mo_rule(chain(101));
+    EXPECT_EQ(germanic.plural_forms(), 2u);
+    EXPECT_EQ(germanic.plural_index(1), 0u);
+    EXPECT_EQ(germanic.plural_index(2), 1u);
 }
 
 TEST(Catalog_Tests, SharedAcrossThreads) {

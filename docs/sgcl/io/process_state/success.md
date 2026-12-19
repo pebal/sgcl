@@ -28,15 +28,15 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     io::command yes("true");
     io::command no("false");
-    (void)yes.run();
-    (void)no.run();
+    yes.run();
+    no.run();
     println("{} {}", yes.state->success(), no.state->success());
 }
 ```

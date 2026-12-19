@@ -3,7 +3,7 @@
 # sgcl::async::every
 
 ```cpp
-#include "sgcl/async/every.h"   // or "sgcl/async.h"
+#include <sgcl/async/every.h>   // or <sgcl/async.h>
 
 namespace sgcl::async {
     template<class F>
@@ -42,7 +42,7 @@ once when it returns past a tick. A period of zero or less never ticks, as for `
 ## Return value
 
 The source that stops the calls: a handle, one tracked word, copied freely, on a stack, in a task or in a managed
-object, and in a global or a std container as a `rooted<async::stop_source>`.
+object, and in a global or a std container as a `box<async::stop_source>`.
 
 ## Complexity
 
@@ -66,9 +66,9 @@ coroutine function that awaits, or a call through [spawn_blocking](spawn_blockin
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;
@@ -100,9 +100,9 @@ beat 3
 A coroutine function, stopped with the token of [run](run.md), in real time:
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;

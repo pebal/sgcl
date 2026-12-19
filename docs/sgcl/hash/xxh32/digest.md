@@ -7,7 +7,7 @@ array<byte, 4> digest() const noexcept;
 ```
 
 `value()` as four bytes, the most significant first, as every digest of the module and as xxhsum writes it: the form a
-function written over any hasher ([req::hasher](../req/hasher.md)) takes. A format that stores XXH32 in its own
+function written over any hasher ([family::hasher](../family/hasher.md)) takes. A format that stores XXH32 in its own
 order (LZ4 and zstd store it little-endian) writes `value()` itself.
 
 ## Parameters
@@ -29,9 +29,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/hash.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/hash.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

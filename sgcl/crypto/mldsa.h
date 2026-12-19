@@ -5,26 +5,31 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "constant_time.h"
-#include "detail/keys.h"
-#include "detail/mldsa_core.h"
-#include "error.h"
-#include "random.h"
-#include "secret.h"
-#include "secure_zero.h"
-#include "../core/aliases.h"
-#include "../core/expected.h"
-#include "../core/make_tracked.h"
-#include "../core/slice.h"
-#include "../core/string.h"
-#include "../core/tracked_ptr.h"
-#include "../core/vector.h"
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/family.h>
+#include <sgcl/crypto/constant_time.h>
+#include <sgcl/crypto/detail/keys.h>
+#include <sgcl/crypto/detail/mldsa_core.h>
+#include <sgcl/crypto/error.h>
+#include <sgcl/crypto/family.h>
+#include <sgcl/crypto/mixin/private_key.h>
+#include <sgcl/crypto/random.h>
+#include <sgcl/crypto/secret.h>
+#include <sgcl/crypto/secure_zero.h>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/core/make_tracked.h>
+#include <sgcl/core/slice.h>
+#include <sgcl/core/string.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/core/vector.h>
 
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <memory>
 #include <stdexcept>
+#include <string>
 
 // ML-DSA, the module-lattice digital signature of FIPS 204, in its three
 // parameter sets, each a namespace of the same types: mldsa44 (category 2),
@@ -37,7 +42,7 @@
 // an optional context string, hedged (32 bytes of crypto::random each) or
 // deterministic. What Go 1.27's crypto/mldsa does; its keys, seeds and
 // signatures are the same bytes.
-namespace sgcl::crypto {
+namespace sgcl::inline v1::crypto {
     namespace detail::mldsa {
         struct Access;
 
@@ -57,9 +62,11 @@ namespace sgcl::crypto {
         template<class P, class Self>
         class PublicKeyOf {
         public:
+            using families = sgcl::families<family::public_key, family::verifier>;
+
             // pkEncode's bytes (§7.2): Sizes<P>::public_key of them, else
             // errc::invalid_key
-            static expected<Self, error> from_bytes(const slice<const byte>& bytes) noexcept {
+            static expected<Self, error> from_bytes(span<const byte> bytes) noexcept {
                 if (bytes.size() != Sizes<P>::public_key) {
                     return unexpected<error>(error(errc::invalid_key, string(P::name) + string(": a public key of the wrong length")));
                 }
@@ -77,11 +84,11 @@ namespace sgcl::crypto {
             // ML-DSA.Verify (Algorithm 3): false for a signature of another
             // length, a context over 255 bytes, hints that do not decode,
             // anything that does not verify
-            [[nodiscard]] bool verify(const slice<const byte>& message, const slice<const byte>& signature) const noexcept {
+            [[nodiscard]] bool verify(span<const byte> message, span<const byte> signature) const noexcept {
                 return verify(message, signature, Options());
             }
 
-            [[nodiscard]] bool verify(const slice<const byte>& message, const slice<const byte>& signature, const Options& o) const noexcept {
+            [[nodiscard]] bool verify(span<const byte> message, span<const byte> signature, const Options& o) const noexcept {
                 if (signature.size() != Sizes<P>::signature || o.context.size() > 255) {
                     return false;
                 }
@@ -110,12 +117,15 @@ namespace sgcl::crypto {
         };
 
         template<class P, class Self, class Public>
-        class PrivateKeyOf {
+        class PrivateKeyOf
+        : public mixin::private_key<Self> {
         public:
+            using families = sgcl::families<family::private_key, family::signer>;
+
             // ML-DSA.KeyGen (Algorithm 1): a seed of crypto::random
             static Self generate() noexcept {
                 uint8_t xi[32];
-                random::fill(slice<byte>(reinterpret_cast<byte*>(xi), sizeof xi));
+                random::fill(span<byte>(reinterpret_cast<byte*>(xi), sizeof xi));
                 Self k(_made(xi));
                 secure_zero(xi, sizeof xi);
                 return k;
@@ -124,7 +134,7 @@ namespace sgcl::crypto {
             // ML-DSA.KeyGen_internal (Algorithm 6) of a 32-byte seed ξ (the
             // private key's form of RFC 9881 and Go's NewPrivateKey);
             // another length is errc::invalid_key
-            static expected<Self, error> from_seed(const slice<const byte>& seed) noexcept {
+            static expected<Self, error> from_seed(span<const byte> seed) noexcept {
                 if (seed.size() != 32) {
                     return unexpected<error>(error(errc::invalid_key, string(P::name) + string(": a seed is 32 bytes")));
                 }
@@ -153,17 +163,17 @@ namespace sgcl::crypto {
 
             Public public_key() const {
                 _check();
-                return Public::from_bytes(slice<const byte>(reinterpret_cast<const byte*>(_s->pk), Sizes<P>::public_key)).value();
+                return Public::from_bytes(span<const byte>(reinterpret_cast<const byte*>(_s->pk), Sizes<P>::public_key)).value();
             }
 
             // ML-DSA.Sign (Algorithm 2) of message: hedged by default.
             // std::invalid_argument for a context over 255 bytes,
             // std::logic_error for a key moved from
-            vector<byte> sign(const slice<const byte>& message) const {
+            vector<byte> sign(span<const byte> message) const {
                 return sign(message, Options());
             }
 
-            vector<byte> sign(const slice<const byte>& message, const Options& o) const {
+            vector<byte> sign(span<const byte> message, const Options& o) const {
                 _check();
                 if (o.context.size() > 255) {
                     throw std::invalid_argument(std::string(P::name) + "::private_key::sign: a context over 255 bytes");
@@ -173,7 +183,7 @@ namespace sgcl::crypto {
                                        reinterpret_cast<const uint8_t*>(message.data()), message.size());
                 uint8_t rnd[32] = {};
                 if (!o.deterministic) {
-                    random::fill(slice<byte>(reinterpret_cast<byte*>(rnd), sizeof rnd));
+                    random::fill(span<byte>(reinterpret_cast<byte*>(rnd), sizeof rnd));
                 }
                 vector<byte> sig(Sizes<P>::signature);
                 mldsa::sign<P>(reinterpret_cast<uint8_t*>(sig.data()), *_s, mu, rnd);
@@ -188,10 +198,10 @@ namespace sgcl::crypto {
             friend bool operator==(const PrivateKeyOf& a, const PrivateKeyOf& b) {
                 a._check();
                 b._check();
-                const int seeds = constant_time::equal(slice<const byte>(reinterpret_cast<const byte*>(a._s->seed), 32),
-                                                       slice<const byte>(reinterpret_cast<const byte*>(b._s->seed), 32));
-                const int keys = constant_time::equal(slice<const byte>(reinterpret_cast<const byte*>(a._s->pk), Sizes<P>::public_key),
-                                                      slice<const byte>(reinterpret_cast<const byte*>(b._s->pk), Sizes<P>::public_key));
+                const int seeds = constant_time::equal(span<const byte>(reinterpret_cast<const byte*>(a._s->seed), 32),
+                                                       span<const byte>(reinterpret_cast<const byte*>(b._s->seed), 32));
+                const int keys = constant_time::equal(span<const byte>(reinterpret_cast<const byte*>(a._s->pk), Sizes<P>::public_key),
+                                                      span<const byte>(reinterpret_cast<const byte*>(b._s->pk), Sizes<P>::public_key));
                 return (seeds & keys) != 0;    // both compared whole, whatever the first gives
             }
 
@@ -221,7 +231,7 @@ namespace sgcl::crypto {
         // bytes (the vectors without a seed), a signature of a given μ
         struct Access {
             template<class Self, class P = typename Self::params>
-            static optional<Self> from_expanded(const slice<const byte>& sk) {
+            static optional<Self> from_expanded(span<const byte> sk) {
                 if (sk.size() != Sizes<P>::private_key) {
                     return nullopt;
                 }

@@ -3,8 +3,8 @@
 # sgcl::io::buffered_reader::read_line, async_read_line
 
 ```cpp
-expected<optional<slice<const char>>, error> read_line() const;                                // (1)
-async::task<expected<optional<slice<const char>>, error>> async_read_line() const noexcept;    // (2)
+expected<optional<string_slice>, error> read_line() const;                       // (1)
+async::task<expected<optional<string_slice>, error>> async_read_line() const;    // (2)
 ```
 
 Reads the next line and returns it as a slice of the reader's block, without its `"\n"` and without a `"\r"` before
@@ -21,6 +21,17 @@ by [set_max_line](set_max_line.md).
 2. The same for a task: the stream's `async_read`, or its `read` on the blocking pool for a stream that has only
    that. The reader is held by the handle the task was made from: the caller keeps it alive until the task is done.
 
+## How it works
+
+(1) looks for the line's end in the block and, when the line lies whole in it, gives the slice of the block, made
+once, in the result: nothing allocated, nothing copied. A line the block's end cuts is read on, the block refilled
+by one read of the stream, and a line longer than the block is assembled in the reader's vector.
+
+(2) gives a line that lies whole in the block in the frame of the call's task, the slice of the block made once as
+in (1): the call costs that one managed frame a line and nothing else. A line past the block waits in two frames
+more, one of [async_read_until](read_until.md)'s and the refill's: the stream's `async_read`, or its `read` on the
+blocking pool. A thread reads its lines by (1), which makes no task.
+
 ## Parameters
 
 None.
@@ -35,20 +46,22 @@ The line; an empty `optional` at the end of the stream; or the error:
 
 ## Complexity
 
-Linear in the length of the line: a `memchr` over the block, a read of the stream per block; a copy into the
-reader's vector for a line longer than the block.
+Linear in the length of the line: a line end found 64 bytes at a time by a mask kept between calls (`memchr` for
+a tail under 64 bytes), a read of the stream per block; a copy into the reader's vector for a line longer than
+the block.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task is made.
 - (1) What the read of the stream underneath throws: a [file](../file/read.md)'s `std::system_error` when the
   reactor's thread cannot be started.
-- (2) None. What the read throws is the task's: its `co_await` rethrows it.
+- (2) What the read throws is the task's: its `co_await` rethrows it.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -7,8 +7,9 @@
 // BidiCharacterTest.txt of the UCD, which gives for every case the level
 // the paragraph resolves to, the level of every character and the order
 // they are drawn in.
-#include "tests/types.h"
-#include "tests/txt/bidi_tests.h"
+#include <tests/common/linearity.h>
+#include <tests/types.h>
+#include <tests/txt/bidi_tests.h>
 
 #include <cstring>
 #include <map>
@@ -81,7 +82,7 @@ namespace {
     // compared with the byte positions the library reports
     std::vector<size_t> offsets(const string& s) {
         std::vector<size_t> out;
-        auto v = s.view();
+        auto v = s.as_string_view();
         for (size_t i = 0; i < v.size();) {
             out.push_back(i);
             i += utf8::decode(v, i).second;
@@ -265,7 +266,7 @@ TEST(Bidi_Tests, WhatIsDrawnAndInWhatOrder) {
     EXPECT_EQ(plain.count(), 1u);
     EXPECT_EQ(plain.begin()->level, 0);
     EXPECT_TRUE(txt::bidi_runs(string()).empty());
-    static_assert(req::enumerable<txt::bidi_runs>);
+    static_assert(req::declares<txt::bidi_runs, family::enumerable<>>);
 }
 
 TEST(Bidi_Tests, TheClassOfACodePointAndTheOrderOfPositions) {
@@ -595,7 +596,7 @@ TEST(Bidi_Tests, TheEdges) {
     (void)copy.count();
     EXPECT_FALSE(txt::bidi_runs::run{}.right_to_left());
     const char* null = nullptr;
-    EXPECT_TRUE(txt::bidi_runs(null).empty());
+    EXPECT_TRUE(txt::bidi_runs(string(null)).empty());   // a C text copied into a string: a null pointer the empty one
 
     // mirrored with levels in hand: none, shorter, into itself
     string self("(a)");
@@ -633,4 +634,68 @@ TEST(Bidi_Tests, MovedFromRunsAreTheEmptyOnes) {
     auto copy = moved;
     EXPECT_EQ(copy.count(), 2u);
     EXPECT_EQ(moved.count(), 2u);
+}
+
+//------------------------------------------------------------------------------
+// The audit of 2026-10-09, txt-unicode 4: three quadratic roads from plain
+// text — W2 walked back from every European number to the strong type
+// before it, every FSI scanned for its PDI to the end, and the run after an
+// isolate was looked for among all the runs.
+//------------------------------------------------------------------------------
+namespace {
+    string repeated(const char* head, const char* unit, size_t n) {
+        std::string out = head;
+        for (size_t i = 0; i < n; ++i) {
+            out += unit;
+        }
+        return string(out.data(), out.size());
+    }
+}
+
+TEST(Bidi_Tests, LongParagraphsResolveInLinearTime) {
+    // digits after a left to right letter, and after an Arabic one
+    EXPECT_LINEAR([](size_t n) { return repeated("", "1", n); },
+                  [](const string& s) { return txt::levels(s); });
+    EXPECT_LINEAR([](size_t n) { return repeated("\u0627", "1", n); },
+                  [](const string& s) { return txt::levels(s); });
+    // and after a Hebrew letter, or in a paragraph asked right to left,
+    // where W7 leaves the numbers as they are (it walked back from each)
+    EXPECT_LINEAR([](size_t n) { return repeated("\u05D0", "1", n); },
+                  [](const string& s) { return txt::levels(s); });
+    EXPECT_LINEAR([](size_t n) { return repeated("\u05D0", "1 ", n); },
+                  [](const string& s) { return txt::levels(s); });
+    EXPECT_LINEAR([](size_t n) { return repeated("", "1", n); },
+                  [](const string& s) { return txt::levels(s, txt::direction::right_to_left); });
+    // FSIs that no PDI closes, and FSIs each closed
+    EXPECT_LINEAR([](size_t n) { return repeated("", "\u2068", n); },
+                  [](const string& s) { return txt::levels(s); });
+    EXPECT_LINEAR([](size_t n) { return repeated("", "\u2068a\u2069", n); },
+                  [](const string& s) { return txt::levels(s); });
+    // LRI a PDI: a run ending in an isolate for every one of them
+    EXPECT_LINEAR([](size_t n) { return repeated("", "\u2066a\u2069", n); },
+                  [](const string& s) { return txt::levels(s); });
+    EXPECT_LINEAR([](size_t n) { return repeated("\u05D0", "\u2067\u05D1\u2069", n); },
+                  [](const string& s) { return txt::visual_order(s); });
+}
+
+// W2 in one pass gives what the walk back gave
+TEST(Bidi_Tests, EuropeanNumbersAfterAnArabicLetter) {
+    auto of = [](const char* text) {
+        auto l = txt::levels(string(text));
+        return std::vector<uint8_t>(l.begin(), l.end());
+    };
+    // after an Arabic letter a number is an Arabic one: level 2 in an RTL paragraph
+    EXPECT_EQ(of("\u0627 12"), (std::vector<uint8_t>{1, 1, 2, 2}));
+    // a Latin letter between turns the next ones back to European numbers
+    EXPECT_EQ(of("\u0627 a 12"), (std::vector<uint8_t>{1, 1, 2, 2, 2, 2}));
+    // and in a left to right paragraph nothing changes
+    EXPECT_EQ(of("a 12"), (std::vector<uint8_t>{0, 0, 0, 0}));
+    // W7: after a Hebrew letter a number stays European, level 2 in an RTL
+    // paragraph; after a Latin one in an RTL paragraph it is L, level 2 too
+    EXPECT_EQ(of("\u05D0 12"), (std::vector<uint8_t>{1, 1, 2, 2}));
+    EXPECT_EQ(of("\u05D0 a 12"), (std::vector<uint8_t>{1, 1, 2, 2, 2, 2}));
+    // FSI resolved by the first strong character up to its own PDI, the
+    // isolates inside skipped
+    EXPECT_EQ(of("a\u2068\u05D0\u2069b"), (std::vector<uint8_t>{0, 0, 1, 0, 0}));
+    EXPECT_EQ(of("a\u2068\u2066b\u2069\u05D0\u2069c"), (std::vector<uint8_t>{0, 0, 1, 2, 1, 1, 0, 0}));
 }

@@ -3,9 +3,9 @@
 # sgcl::crypto::chacha20::chacha20
 
 ```cpp
-chacha20(const slice<const byte>& key, const slice<const byte>& nonce);    // (1)
-chacha20(chacha20&& other) noexcept;                                       // (2)
-chacha20(const chacha20&) = delete;                                        // (3)
+chacha20(span<const byte> key, span<const byte> nonce);    // (1)
+chacha20(chacha20&& other) noexcept;                       // (2)
+chacha20(const chacha20&) = delete;                        // (3)
 ```
 
 1. Sets up the key and the nonce, the keystream at block 0. A nonce of 12 bytes is RFC 8439's cipher; one of 24
@@ -35,9 +35,9 @@ Constant.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -62,7 +62,7 @@ int main() {
     x.seek(1);
     string text = "Ladies and Gentlemen";
     vector<byte> out(text.size());
-    x.xor_key_stream(out, text);
+    x.xor_key_stream(out, text.as_span());
     println("{}", encoding::hex::encode(out));
 
     try {

@@ -3,7 +3,7 @@
 # sgcl::net::listener::close
 
 ```cpp
-expected<void, io::error> close() const noexcept;
+expected<void, io::error> close() const;
 ```
 
 Stops listening, from any thread or task: Go's `Listener.Close`. The accepts in progress end with
@@ -29,14 +29,14 @@ Constant: one system call, and the removal of a unix listener's file.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;
@@ -50,7 +50,7 @@ int main() {
     net::listener l = net::tcp::listen("127.0.0.1:0");
     auto waiting = async::spawn(wait_for_one(l));
     async::sleep(10ms).wait();
-    l.close();
+    if (auto done = l.close(); !done) println("{}", done.error().message());
     waiting.wait();
     println("{} {}", static_cast<bool>(l.close()), l.is_closed());
 }

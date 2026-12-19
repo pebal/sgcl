@@ -3,10 +3,10 @@
 # sgcl::io::getenv
 
 ```cpp
-#include "sgcl/io/os.h"   // or "sgcl/io.h"
+#include <sgcl/io/os.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
-    optional<string> getenv(const string& name) noexcept;
+    optional<string> getenv(string_view name) noexcept;
 }
 ```
 
@@ -23,11 +23,14 @@ for a literal.
 
 ## Return value
 
-The value as a [string](../core/string/README.md), `nullopt` when the variable is not set.
+The value as a [string](../core/string/README.md), `nullopt` when the variable is not set, and for a name no variable
+can have: an empty one, or one holding `=` or a NUL byte. Such a name never reaches the system, which would cut it at
+the NUL or split it at the `=` and read another variable (the C library of macOS gives `A`'s value for `"A=B"`).
 
 ## Complexity
 
-Linear in the size of the environment, as the C library's `getenv`, plus a copy of the value.
+Linear in the size of the environment, as the C library's `getenv`, plus a scan of the name and a copy of the
+value.
 
 ## Exceptions
 
@@ -42,12 +45,12 @@ fallback is [env](env.md).
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::setenv("APP_MODE", "");
+    io::setenv("APP_MODE", "");
     optional<string> mode = io::getenv("APP_MODE");
     println("set: {}, value: \"{}\"", mode.has_value(), mode.value_or("none"));
 

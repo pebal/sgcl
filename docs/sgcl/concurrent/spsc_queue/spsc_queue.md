@@ -38,9 +38,9 @@ join, a mutex); one thread at a time on each side is the whole rule.
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <type_traits>
 
 using namespace sgcl;
@@ -69,5 +69,5 @@ false
 ## See also
 
 - [capacity](capacity.md): the number of cells
-- [try_push](try_push.md), [push](push.md): append an element
+- [try_push](../mixin/bounded_queue/try_push.md), [push](push.md): append an element
 - [sgcl::concurrent::spsc_queue\<T\>](README.md)

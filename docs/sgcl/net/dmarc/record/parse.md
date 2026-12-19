@@ -3,7 +3,7 @@
 # sgcl::net::dmarc::record::parse
 
 ```cpp
-static expected<record, io::error> parse(const string& text);
+static expected<record, io::error> parse(string_view text);
 ```
 
 A record of a TXT record's text, read as RFC 7489 §6.3 and §6.6.3 have it read: the tag list must start with
@@ -33,9 +33,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net/smtp.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net/smtp.h>
 
 using namespace sgcl;
 

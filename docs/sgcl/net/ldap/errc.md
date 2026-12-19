@@ -3,7 +3,7 @@
 # sgcl::net::ldap::errc
 
 ```cpp
-#include "sgcl/net/ldap/error.h"   // or "sgcl/net/ldap.h"
+#include <sgcl/net/ldap/error.h>   // or <sgcl/net/ldap.h>
 
 namespace sgcl::net::ldap {
     enum class errc {
@@ -44,7 +44,8 @@ namespace sgcl::net::ldap {
         affects_multiple_dsas = 71,
         other = 80,
         malformed = 1000,
-        invalid_filter
+        invalid_filter,
+        limit_exceeded
     };
 }
 ```
@@ -91,15 +92,16 @@ compareTrue (6) and saslBindInProgress of a step the client takes are answers, n
 | `entry_already_exists` | 68, "entry already exists": an entry added or renamed to a DN taken |
 | `object_class_mods_prohibited` | 69, "object class modifications prohibited": an entry's structural class changed |
 | `affects_multiple_dsas` | 71, "affects multiple DSAs": an operation across servers |
-| `other` | 80, "other": any other failure of the server |
+| `other` | 80, "other": any other failure of the server, and a result code of the server's past 999, so that it is never taken for one of the client's own |
 | `malformed` | 1000, "malformed LDAP message": a message of the server's that breaks RFC 4511, which ends the session |
 | `invalid_filter` | 1001, "invalid LDAP filter": a filter's text that breaks RFC 4515, refused before anything is sent |
+| `limit_exceeded` | 1002, "limit exceeded": more of a server's answer than the client takes: an [extended](client/extended.md) operation's intermediate responses past 100 000 or 256 MiB of their messages; the operation is abandoned and the session goes on, but [StartTLS](client/start_tls.md) ends the session |
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/ldap.h"
+#include <sgcl/io.h>
+#include <sgcl/net/ldap.h>
 
 using namespace sgcl;
 

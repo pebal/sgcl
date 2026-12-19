@@ -3,7 +3,7 @@
 # sgcl::txt::collator::key_to
 
 ```cpp
-size_t key_to(const slice<byte>& buffer, const string& text) const noexcept;
+size_t key_to(span<byte> buffer, string_view text) const noexcept;
 ```
 
 Writes the sort key of a text, the one [key](key.md) returns, into a buffer the caller owns — the buffer first, as
@@ -37,9 +37,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

@@ -37,8 +37,8 @@ made a version each ([Benchmarks: The builder](../benchmarks.md#the-builder)).
 ## Example
 
 ```cpp
-#include "sgcl/immutable.h"
-#include "sgcl/io.h"
+#include <sgcl/immutable.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

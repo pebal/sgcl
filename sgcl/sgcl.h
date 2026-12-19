@@ -5,21 +5,24 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "async.h"
-#include "codec.h"
-#include "compress.h"
-#include "concurrent.h"
-#include "core.h"
-#include "crypto.h"
-#include "encoding.h"
-#include "hash.h"
-#include "immutable.h"
-#include "io.h"
-#include "math.h"
-#include "net.h"
-#include "net/http.h"
-#include "net/imap.h"
-#include "net/tls.h"
-#include "slog.h"
-#include "time.h"
-#include "txt.h"
+// IWYU pragma: begin_exports (the whole library's umbrella: every module it includes is its API)
+#include <sgcl/async.h>
+#include <sgcl/codec.h>
+#include <sgcl/compress.h>
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/hash.h>
+#include <sgcl/immutable.h>
+#include <sgcl/io.h>
+#include <sgcl/math.h>
+#include <sgcl/net.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net/imap.h>
+#include <sgcl/net/tls.h>
+#include <sgcl/office.h>
+#include <sgcl/slog.h>
+#include <sgcl/time.h>
+#include <sgcl/txt.h>
+// IWYU pragma: end_exports

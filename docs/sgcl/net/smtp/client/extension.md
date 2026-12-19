@@ -3,7 +3,7 @@
 # sgcl::net::smtp::client::extension
 
 ```cpp
-string extension(const string& keyword) const noexcept;
+string extension(string_view keyword) const;
 ```
 
 The parameters of an extension EHLO named: `"35882577"` of SIZE, `"PLAIN LOGIN"` of AUTH.
@@ -24,16 +24,16 @@ Linear in the number of extensions.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
-#include "sgcl/net/smtp.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
+#include <sgcl/net/smtp.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

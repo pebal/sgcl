@@ -5,21 +5,19 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "error.h"
-#include "image.h"
-#include "options.h"
-#include "detail/heif_apple.h"
-#include "detail/input.h"
-#include "../core/aliases.h"
-#include "../core/expected.h"
-#include "../core/slice.h"
-#include "../core/vector.h"
-#include "../io/stream.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
 
-#include <cstdint>
-#include <utility>
+#include <sgcl/codec/error.h>
+#include <sgcl/codec/family.h>
+#include <sgcl/codec/image.h>
+#include <sgcl/codec/options.h>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/core/family.h>
+#include <sgcl/core/vector.h>
+#include <sgcl/io/writer.h>
 
-namespace sgcl::codec {
+namespace sgcl::inline v1::codec {
     // HEIF: HEIC photos (HEVC) and, where the system reads them, AVIF
     // (AV1, the same container), through the system's codec: ImageIO on
     // macOS. The module has no HEVC or AV1 decoder of its own; elsewhere
@@ -43,55 +41,35 @@ namespace sgcl::codec {
     // when the system has no HEVC encoder (some virtual machines).
     class heif {
     public:
+        using families = sgcl::families<family::image_format>;
+
         // What an encoding takes: the quality, 1 to 100; one outside is
         // errc::invalid_argument at encode
         struct options {
             int quality = 85;
         };
 
-        // The image, the file in memory read in place
-        SGCL_INLINE_HOT static expected<image, error> decode(const slice<const byte>& data) noexcept {
-            return detail::heif_decode_bytes(data, decode_options());
-        }
+        // The image, the file in memory read in place; o's limits checked
+        // against the size the file gives before anything is decoded, its
+        // pixel format, metadata and max_size (the thumbnail the file holds)
+        // as for every format
+        SGCL_API static expected<image, error> decode(span<const byte> data, const decode_options& o = {}) noexcept;
 
-        // The image from a stream
-        SGCL_INLINE_HOT static expected<image, error> decode(const io::reader& in) {
-            detail::ReaderInput source(in);
-            return detail::heif_decode_stream(source, decode_options());
-        }
+        // The image from a stream, read to its end first (at most 8 bytes a
+        // pixel of o.limits.max_pixels and 64 MB, errc::too_large past it)
+        SGCL_API static expected<image, error> decode(const io::reader& in, const decode_options& o = {});
 
         // The file as bytes. (The overloads without options stand for a
         // default argument, which a nested struct with member initializers
         // cannot be inside its class.)
-        SGCL_INLINE_HOT static expected<vector<byte>, error> encode(const image& im) noexcept {
-            return encode(im, options{});
-        }
+        SGCL_API static expected<vector<byte>, error> encode(const image& im) noexcept;
 
-        SGCL_INLINE_HOT static expected<vector<byte>, error> encode(const image& im, const options& o) noexcept {
-#if defined(__APPLE__)
-            return detail::heif_encode(im, o.quality);
-#else
-            (void)im;
-            (void)o;
-            return unexpected(detail::heif_unsupported());
-#endif
-        }
+        SGCL_API static expected<vector<byte>, error> encode(const image& im, const options& o) noexcept;
 
         // The file into a stream: errc::io when the stream fails, at the
         // offset of the bytes written before
-        SGCL_INLINE_HOT static expected<void, error> encode(const image& im, const io::writer& out) {
-            return encode(im, out, options{});
-        }
+        SGCL_API static expected<void, error> encode(const image& im, const io::writer& out);
 
-        SGCL_INLINE_HOT static expected<void, error> encode(const image& im, const io::writer& out, const options& o) {
-#if defined(__APPLE__)
-            return detail::heif_encode(im, o.quality, out);
-#else
-            (void)im;
-            (void)out;
-            (void)o;
-            return unexpected(detail::heif_unsupported());
-#endif
-        }
+        SGCL_API static expected<void, error> encode(const image& im, const io::writer& out, const options& o);
     };
 }

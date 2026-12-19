@@ -3,7 +3,7 @@
 # sgcl::as_bytes, sgcl::as_writable_bytes (sgcl::slice)
 
 ```cpp
-#include "sgcl/core/slice.h"   // or "sgcl/core.h"
+#include <sgcl/core/slice.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     template<class T>
@@ -41,8 +41,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <cstdint>
 
 using namespace sgcl;
@@ -52,7 +52,7 @@ int main() {
     slice<std::uint16_t> s = words;
     slice<byte> raw = as_writable_bytes(s);
     raw.fill(byte{0});
-    println("{} {} {}", as_bytes(s).size(), as_bytes(s).owned(), words);
+    println("{} {} {}", as_bytes(s).size(), as_bytes(s).owner() == s.owner(), words);
 }
 ```
 

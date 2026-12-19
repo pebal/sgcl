@@ -5,10 +5,32 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "case.h"
-#include "detail/skip_table.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+#include <sgcl/core/detail/handle_word.h>   // the atomic protocol
 
-#include <algorithm>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/family.h>
+#include <sgcl/core/mixin/container_ops.h>
+#include <sgcl/core/req.h>
+#include <sgcl/core/string.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/core/unicode.h>
+#include <sgcl/core/utf8.h>
+#include <sgcl/core/vector.h>
+#include <sgcl/txt/case.h>
+#include <sgcl/txt/detail/case_tables.h>
+#include <sgcl/txt/detail/lent.h>
+#include <sgcl/txt/family.h>
+#include <sgcl/txt/mixin/matcher.h>
+#include <sgcl/txt/mixin/prepared_text.h>
+#include <sgcl/txt/normalize.h>
+
+#include <cstddef>
+#include <iterator>
+#include <string_view>
+#include <utility>
 
 // Finding a text inside a text. Three ways, for three questions. The
 // bytes as they stand, which is what a parser wants and what `find` on a
@@ -46,7 +68,7 @@
 // both of them ask normalize.h's opens_sequence so that they cannot
 // drift apart: a search blind to the way a text is written may not
 // answer two ways about two spellings of one text.
-namespace sgcl::txt {
+namespace sgcl::inline v1::txt {
     // A text as a search without regard to case, or to the way it was
     // written, sees it (folded_text::points, fold_matches::points): its
     // code points, folded or decomposed and put in canonical order, and
@@ -66,98 +88,81 @@ namespace sgcl::txt {
     // because regex.h's machine uses the same two over the bytes it is
     // already holding, to jump to the next place a match could begin;
     // one implementation means one place for a fault in it to be.
-    class searcher {
+    namespace detail {
+        // A searcher's pattern prepared (searcher::_s)
+        struct SearcherState;   // src/txt/search_state.h (the library's alone)
+    }
+
+    class searcher
+    : public mixin::matcher<searcher> {
     public:
-        SGCL_INLINE_HOT explicit searcher(const string& pattern) noexcept
-        : _pattern(pattern) {
-            _table.prepare(_pattern.view());
-        }
+        using families = sgcl::families<family::matcher>;
+
+        // An empty searcher (DESIGN 782, 1028): operator bool is false and
+        // == compares, every other operation throws std::logic_error
+        // ("sgcl::txt::searcher: an operation on an empty handle
+        // (default-constructed)")
+        searcher() noexcept = default;
+
+        SGCL_API explicit searcher(const string& pattern) noexcept;
+
+        // A copy shares the prepared pattern, which never changes; a move
+        // is a copy, so a searcher moved from finds as it did
+        searcher(const searcher&) noexcept = default;
+        searcher& operator=(const searcher&) noexcept = default;
 
         // The byte position of the first occurrence at or after `from`,
         // or npos. An empty pattern is found at once, as it is in a
-        // std::string.
-        SGCL_INLINE_HOT size_t find(const string& text, size_t from = 0) const noexcept {
-            return _table.find(text.view(), _pattern.view(), from);
-        }
+        // std::string. The text is only read, so it comes as a
+        // string_view (RULES 4 "Text in"), which every text converts to
+        // without its owner: a string, a piece of one, a std::string, a
+        // literal or a pointer (up to its NUL)
+        SGCL_API size_t find(string_view text, size_t from = 0) const;
 
-        // The same over a piece of a text, which is the other way this
-        // module takes one
-        SGCL_INLINE_HOT size_t find(const slice<const char>& text, size_t from = 0) const noexcept {
-            return _table.find({text.data(), text.size()}, _pattern.view(), from);
-        }
-
-        // A C text — a literal among them, which a string and a slice
-        // would both take — as detail::c_text reads it
-        template<size_t N>
-        SGCL_INLINE_HOT size_t find(const char (&text)[N], size_t from = 0) const noexcept {
-            return find(detail::c_text(text), from);
-        }
-
-        template<class P>
-        requires std::same_as<P, const char*> || std::same_as<P, char*>
-        SGCL_INLINE_HOT size_t find(P text, size_t from = 0) const noexcept {
-            return find(detail::c_text(text), from);
-        }
-
-        SGCL_INLINE_HOT bool contains(const string& text) const noexcept {
+        SGCL_INLINE_HOT bool contains(string_view text) const {
             return find(text) != npos;
         }
 
-        SGCL_INLINE_HOT bool contains(const slice<const char>& text) const noexcept {
-            return find(text) != npos;
+        // The occurrences that do not overlap, counted left to right
+        SGCL_INLINE_HOT size_t count(string_view text) const {
+            return _count(text);
         }
 
-        template<size_t N>
-        SGCL_INLINE_HOT bool contains(const char (&text)[N]) const noexcept {
-            return find(text) != npos;
+        SGCL_API const string& pattern() const;
+
+        // Whether the searcher holds a pattern: false for an empty one
+        // (default-constructed)
+        SGCL_INLINE_HOT explicit operator bool() const noexcept {
+            return bool(_s);
         }
 
-        template<class P>
-        requires std::same_as<P, const char*> || std::same_as<P, char*>
-        SGCL_INLINE_HOT bool contains(P text) const noexcept {
-            return find(text) != npos;
-        }
-
-        // The occurrences that do not overlap, counted left to right, in
-        // every text find takes
-        SGCL_INLINE_HOT size_t count(const string& text) const noexcept {
-            return _count(text.view());
-        }
-
-        SGCL_INLINE_HOT size_t count(const slice<const char>& text) const noexcept {
-            return _count({text.data(), text.size()});
-        }
-
-        template<size_t N>
-        SGCL_INLINE_HOT size_t count(const char (&text)[N]) const noexcept {
-            return count(detail::c_text(text));
-        }
-
-        template<class P>
-        requires std::same_as<P, const char*> || std::same_as<P, char*>
-        SGCL_INLINE_HOT size_t count(P text) const noexcept {
-            return count(detail::c_text(text));
-        }
-
-        SGCL_INLINE_HOT const string& pattern() const noexcept {
-            return _pattern;
+        // The same prepared pattern: a copy of it, not another searcher of
+        // the same text (RULES 4 "Shape of types")
+        SGCL_INLINE_HOT friend bool operator==(const searcher& a, const searcher& b) noexcept {
+            return a._s == b._s;
         }
 
     private:
-        size_t _count(std::string_view text) const noexcept {
-            if (_pattern.empty()) {
-                return 0;
-            }
-            size_t n = 0;
-            for (size_t at = _table.find(text, _pattern.view(), 0); at != npos;
-                 at = _table.find(text, _pattern.view(), at + _pattern.size())) {
-                ++n;
-            }
-            return n;
+        SGCL_API size_t _count(std::string_view text) const;
+
+        // The handle's word, for the atomics (core/detail/handle_word.h)
+        friend struct sgcl::detail::HandleWord;
+
+        SGCL_INLINE_HOT searcher(sgcl::detail::FromWord, const tracked_ptr<const detail::SearcherState>& w) noexcept
+        : _s(w) {
         }
 
-        string _pattern;
-        detail::skip_table _table;
+        SGCL_INLINE_HOT tracked_ptr<const detail::SearcherState>& _handle_word() noexcept {
+            return _s;
+        }
+
+        SGCL_INLINE_HOT const tracked_ptr<const detail::SearcherState>& _handle_word() const noexcept {
+            return _s;
+        }
+
+        // the pattern and its table of skips, in the library (DESIGN 571:
+        // detail::SearcherState, src/txt/search_state.h)
+        tracked_ptr<const detail::SearcherState> _s;
     };
 
     namespace detail {
@@ -194,15 +199,15 @@ namespace sgcl::txt {
         // buffers it was 262 KB of garbage for every search through ten
         // kilobytes, and in fresh plain memory the call a quarter slower.
         template<class Points, class At>
-        struct basic_mapped_text {
+        struct BasicMappedText {
             Points points;
             At at;
         };
 
-        using mapped_scratch = basic_mapped_text<code_points, scratch_vector<size_t>>;
+        using MappedScratch = BasicMappedText<CodePoints, ScratchVector<size_t>>;
 
         template<class F>
-        SGCL_INLINE_HOT void lent_each(mapped_scratch& t, F& f) noexcept {
+        SGCL_INLINE_HOT void lent_each(MappedScratch& t, F& f) noexcept {
             f(t.points);
             f(t.at);
         }
@@ -227,7 +232,7 @@ namespace sgcl::txt {
         // done to the whole once it is built. They are types rather than
         // functions so that the classes below are one class over them, as
         // the ranges of segment.h are one class over the end of a segment.
-        struct fold_mapping {
+        struct FoldMapping {
             template<class Points>
             SGCL_INLINE_HOT static void point(Points& out, char32_t c) noexcept {
                 // Nothing below 0x80 has a folding of its own beyond the
@@ -261,7 +266,7 @@ namespace sgcl::txt {
             }
         };
 
-        struct nfd_mapping {
+        struct NfdMapping {
             template<class Points>
             SGCL_INLINE_HOT static void point(Points& out, char32_t c) noexcept {
                 decompose_into<false>(out, c);
@@ -340,6 +345,33 @@ namespace sgcl::txt {
             return i == 0 || (text.at[i] != text.at[i - 1] && opens_sequence(text.points[i]));
         }
 
+        // The first match of a pattern at or after the code point `i`, by
+        // the failure function of Knuth, Morris and Pratt (1977) over the
+        // mapped code points: every place of the text is read once, so the
+        // search is linear in the text and the pattern, where the scan
+        // below compares up to the whole pattern at every place its first
+        // code point stands (a^1000 b in a mebibyte of 'a': 350 ms). The
+        // whole-character test is asked of each place the pattern ends at,
+        // as below, and the first place passing it is the answer the scan
+        // gives (src/txt/search.cpp)
+        SGCL_API size_t match_linear(const char32_t* points, const size_t* at, size_t n, const char32_t* pattern,
+                                     size_t m, size_t i) noexcept;
+
+        // The scan below compares at most ShortPattern code points a place
+        // for a short pattern, which is linear. A longer one is scanned
+        // the same way while the code points it compares past the first of
+        // each place stay within ScanRoom a place it has passed and
+        // ScanFloor patterns: ordinary text, where a place rarely matches
+        // more than a few, is read at the scan's speed (the failure
+        // function's loop measured 4.8 times slower over 64 KB; DESIGN
+        // 1013). Past that room the rest goes to match_linear from the next
+        // place, every place before it asked already, so the whole search
+        // stays linear: the scan's own work is at most the places, ScanRoom
+        // times them and ScanFloor + 1 patterns
+        inline constexpr size_t ShortPattern = 8;
+        inline constexpr size_t ScanRoom = 2;
+        inline constexpr size_t ScanFloor = 4;
+
         // The pattern's code points inside the text's, from the code
         // point `i` on, and the index where the match begins, or npos
         template<class Text, class Pattern>
@@ -359,6 +391,11 @@ namespace sgcl::txt {
             size_t m = pattern.size();
             size_t last = text.points.size() - m;
             const char32_t* p = text.points.data();
+            // the scan's room past the first code points (none counted for
+            // a short pattern)
+            const size_t from = i;
+            size_t compared = 0;
+            const bool counted = m > ShortPattern;
             for (; i <= last; ++i) {
                 if (p[i] != head) {
                     continue;
@@ -366,9 +403,6 @@ namespace sgcl::txt {
                 size_t k = 1;
                 while (k < m && p[i + k] == pattern[k]) {
                     ++k;
-                }
-                if (k != m) {
-                    continue;
                 }
                 // A match may not cut a character in two, and it may not
                 // begin or end inside a combining sequence. Two rules
@@ -393,13 +427,13 @@ namespace sgcl::txt {
                 // Where either fails the search goes on from the next
                 // position rather than giving up, which is the mistake
                 // this is easiest to make.
-                if (!whole_here(text, i)) {
-                    continue;
+                if (k == m && whole_here(text, i) && (i + m >= text.points.size() || whole_here(text, i + m))) {
+                    return i;
                 }
-                if (i + m < text.points.size() && !whole_here(text, i + m)) {
-                    continue;
+                if (counted && (compared += k) > ScanRoom * (i - from) + ScanFloor * m) {
+                    return match_linear(p, text.at.data(), text.points.size(), pattern.data(), m, i + 1);
                 }
-                return i;
+                continue;
             }
             return npos;
         }
@@ -443,9 +477,12 @@ namespace sgcl::txt {
         // contains and count map the text on every call (a text asked
         // more than once is a folded_text or a normalized_text).
         template<class Map>
-        class mapped_searcher {
+        class MappedSearcher
+        : public mixin::matcher<MappedSearcher<Map>> {
         public:
-            SGCL_INLINE_HOT explicit mapped_searcher(const string& pattern) noexcept
+            using families = sgcl::families<family::matcher>;
+
+            SGCL_INLINE_HOT explicit MappedSearcher(const string& pattern) noexcept
             : _pattern(pattern)
             , _points(_mapped_pattern(pattern)) {
             }
@@ -453,16 +490,16 @@ namespace sgcl::txt {
             // A copy is the pattern again; a searcher moved from is the
             // searcher of the empty pattern, its pattern() empty too, and
             // not a pattern that says one thing and finds another
-            mapped_searcher(const mapped_searcher&) = default;
-            mapped_searcher& operator=(const mapped_searcher&) = default;
+            MappedSearcher(const MappedSearcher&) = default;
+            MappedSearcher& operator=(const MappedSearcher&) = default;
 
-            SGCL_INLINE_HOT mapped_searcher(mapped_searcher&& other) noexcept
+            SGCL_INLINE_HOT MappedSearcher(MappedSearcher&& other) noexcept
             : _pattern(other._pattern)
             , _points(std::move(other._points)) {
                 other._reset();
             }
 
-            SGCL_INLINE_HOT mapped_searcher& operator=(mapped_searcher&& other) noexcept {
+            SGCL_INLINE_HOT MappedSearcher& operator=(MappedSearcher&& other) noexcept {
                 if (this != &other) {
                     _pattern = other._pattern;
                     _points = std::move(other._points);
@@ -489,25 +526,26 @@ namespace sgcl::txt {
                 return _points;
             }
 
-            // The first occurrence in the text at or after the byte `from`
-            SGCL_INLINE_HOT optional<occurrence> find(const string& text, size_t from = 0) const noexcept {
-                lent<mapped_scratch> mapped;
-                map_text_into<Map>(*mapped, text.view());
+            // The first occurrence in the text at or after the byte `from`.
+            // The text is only read, a string_view (a string, a piece of
+            // one, a std::string, a literal or a pointer up to its NUL),
+            // where it lies; so contains and count
+            SGCL_INLINE_HOT optional<occurrence> find(string_view text, size_t from = 0) const noexcept {
+                Lent<MappedScratch> mapped;
+                map_text_into<Map>(*mapped, text);
                 return find_occurrence(*mapped, _points, from);
             }
 
-            SGCL_INLINE_HOT bool contains(const string& text) const noexcept {
-                return find(text).has_value();
-            }
+            // contains(text): mixin::matcher's, find from the start
 
             // The occurrences that do not overlap, counted left to right
-            size_t count(const string& text) const noexcept {
+            size_t count(string_view text) const noexcept {
                 if (_points.empty()) {
                     return 0;
                 }
-                lent<mapped_scratch> lent_mapped;
+                Lent<MappedScratch> lent_mapped;
                 auto& mapped = *lent_mapped;
-                map_text_into<Map>(mapped, text.view());
+                map_text_into<Map>(mapped, text);
                 size_t n = 0;
                 for (size_t i = match_from(mapped, _points, 0); i != npos; i = match_from(mapped, _points, i + _points.size())) {
                     ++n;
@@ -524,8 +562,8 @@ namespace sgcl::txt {
             // The pattern mapped in scratch and kept at its size: the
             // positions of its code points are of no use to a pattern
             SGCL_INLINE_HOT static vector<char32_t> _mapped_pattern(const string& pattern) noexcept {
-                lent<mapped_scratch> mapped;
-                map_text_into<Map>(*mapped, pattern.view());
+                Lent<MappedScratch> mapped;
+                map_text_into<Map>(*mapped, pattern.as_string_view());
                 return vector<char32_t>(mapped->points.begin(), mapped->points.end());
             }
 
@@ -539,27 +577,30 @@ namespace sgcl::txt {
         // through it some twenty — so a caller with more than one
         // question builds this and keeps it.
         template<class Map>
-        class mapped_search {
+        class MappedSearch
+        : public mixin::prepared_text<MappedSearch<Map>> {
         public:
-            using searcher_type = mapped_searcher<Map>;
+            using families = sgcl::families<family::prepared_text>;
+
+            using searcher_type = MappedSearcher<Map>;
 
             // An empty text: asked, it answers as one built from ""
-            SGCL_INLINE_HOT mapped_search() noexcept
-            : mapped_search(slice<const char>()) {
+            SGCL_INLINE_HOT MappedSearch() noexcept
+            : MappedSearch(string_slice()) {
             }
 
             // A copy is the text again; a text moved from is the empty
             // text, as the one above
-            mapped_search(const mapped_search&) = default;
-            mapped_search& operator=(const mapped_search&) = default;
+            MappedSearch(const MappedSearch&) = default;
+            MappedSearch& operator=(const MappedSearch&) = default;
 
-            SGCL_INLINE_HOT mapped_search(mapped_search&& other) noexcept
+            SGCL_INLINE_HOT MappedSearch(MappedSearch&& other) noexcept
             : _text(other._text)
             , _mapped(std::move(other._mapped)) {
                 other._reset();
             }
 
-            SGCL_INLINE_HOT mapped_search& operator=(mapped_search&& other) noexcept {
+            SGCL_INLINE_HOT MappedSearch& operator=(MappedSearch&& other) noexcept {
                 if (this != &other) {
                     _text = other._text;
                     _mapped = std::move(other._mapped);
@@ -568,27 +609,13 @@ namespace sgcl::txt {
                 return *this;
             }
 
-            SGCL_INLINE_HOT explicit mapped_search(const string& text) noexcept
-            : mapped_search(text.as_slice()) {
-            }
-
-            SGCL_INLINE_HOT explicit mapped_search(const slice<const char>& text) noexcept
+            // The text held as the matches' slices hold it: the slice
+            // given and its owner (a string, a piece of one), no copy; text
+            // without an owner is copied into a string by the caller
+            // (DESIGN 825)
+            SGCL_INLINE_HOT explicit MappedSearch(const string_slice& text) noexcept
             : _text(text)
-            , _mapped(map_text<Map>(text.view())) {
-            }
-
-            // A C text — a literal among them, which a string and a
-            // slice would both take — as detail::c_text reads it, copied
-            // into a string the text holds: the matches are slices of it
-            template<size_t N>
-            SGCL_INLINE_HOT explicit mapped_search(const char (&text)[N])
-            : mapped_search(c_string(text).as_slice()) {
-            }
-
-            template<class P>
-            requires std::same_as<P, const char*> || std::same_as<P, char*>
-            SGCL_INLINE_HOT explicit mapped_search(P text)
-            : mapped_search(c_string(text).as_slice()) {
+            , _mapped(map_text<Map>(_text.as_string_view())) {
             }
 
             // The first occurrence at or after the byte position `from`,
@@ -599,37 +626,30 @@ namespace sgcl::txt {
                 return find_occurrence(_mapped, pattern.points(), from);
             }
 
-            SGCL_INLINE_HOT optional<occurrence> find(const string& pattern, size_t from = 0) const noexcept {
-                return find(searcher_type(pattern), from);
+            // The same of a text, only read: mapped as a searcher would map
+            // it, into memory the thread lends, and not kept
+            SGCL_INLINE_HOT optional<occurrence> find(string_view pattern, size_t from = 0) const noexcept {
+                Lent<MappedScratch> mapped;
+                map_text_into<Map>(*mapped, pattern);
+                return find_occurrence(_mapped, mapped->points, from);
             }
 
-            SGCL_INLINE_HOT bool contains(const searcher_type& pattern) const noexcept {
-                return find(pattern).has_value();
-            }
-
-            SGCL_INLINE_HOT bool contains(const string& pattern) const noexcept {
-                return find(pattern).has_value();
-            }
+            // contains(pattern), of a searcher_type or a text: from
+            // mixin::prepared_text, find from the start
 
             // The occurrences that do not overlap, counted left to right
             size_t count(const searcher_type& pattern) const noexcept {
-                if (pattern.empty()) {
-                    return 0;
-                }
-                size_t n = 0;
-                for (size_t i = match_from(_mapped, pattern.points(), 0); i != npos;
-                     i = match_from(_mapped, pattern.points(), i + pattern.size())) {
-                    ++n;
-                }
-                return n;
+                return _count(pattern.points());
             }
 
-            SGCL_INLINE_HOT size_t count(const string& pattern) const noexcept {
-                return count(searcher_type(pattern));
+            size_t count(string_view pattern) const noexcept {
+                Lent<MappedScratch> mapped;
+                map_text_into<Map>(*mapped, pattern);
+                return _count(mapped->points);
             }
 
             // The text this was built from, which the matches are slices of
-            SGCL_INLINE_HOT const slice<const char>& text() const noexcept {
+            SGCL_INLINE_HOT const string_slice& text() const noexcept {
                 return _text;
             }
 
@@ -647,12 +667,24 @@ namespace sgcl::txt {
             }
 
         private:
+            template<class Points>
+            size_t _count(const Points& points) const noexcept {
+                if (points.empty()) {
+                    return 0;
+                }
+                size_t n = 0;
+                for (size_t i = match_from(_mapped, points, 0); i != npos; i = match_from(_mapped, points, i + points.size())) {
+                    ++n;
+                }
+                return n;
+            }
+
             SGCL_INLINE_HOT void _reset() noexcept {
-                _text = slice<const char>();
+                _text = string_slice();
                 _mapped = map_text<Map>(std::string_view());
             }
 
-            slice<const char> _text;
+            string_slice _text;
             mapped_text _mapped;
         };
 
@@ -674,31 +706,29 @@ namespace sgcl::txt {
         // The occurrences do not overlap, as searcher::count counts them:
         // the next is looked for past the end of the last.
         template<class Map>
-        class match_range
-        : public mixin::enumerable<match_range<Map>> {
+        class MatchRange
+        : public sgcl::mixin::container_ops<MatchRange<Map>, string_slice> {
         public:
-            using searcher_type = mapped_searcher<Map>;
-            using value_type = slice<const char>;
+            using searcher_type = MappedSearcher<Map>;
+            using value_type = string_slice;
+            using families = sgcl::families<family::occurrences>;
             using size_type = size_t;
 
         private:
             struct state {
-                SGCL_INLINE_HOT state(const string& t, searcher_type p) noexcept
+                SGCL_INLINE_HOT state(const string_slice& t, searcher_type p) noexcept
                 : text(t)
                 , pattern(std::move(p))
-                , mapped(map_text<Map>(t.view())) {
+                , mapped(map_text<Map>(t.as_string_view())) {
                 }
 
-                // The text as the string it is and not as a slice of
-                // it. A slice is two raw pointers into a managed buffer
-                // beside the owner that keeps it alive, which is what a
-                // slice is for and is right on a stack; this one lives
-                // inside a managed object, and a raw pointer from one
-                // managed object into another is the one thing the
-                // collector does not read as data. The slice the
-                // elements of this range are is made where it is asked
-                // for, which is one addition.
-                string text;
+                // The text as it was given, a slice with its owner, so
+                // that the elements are pieces of the caller's object
+                // (DESIGN 978, 1013): a piece of a string kept as that
+                // piece of that string, no copy. The owner is a tracked
+                // word of this managed object and keeps the characters;
+                // the slice's two addresses lie inside them
+                string_slice text;
                 searcher_type pattern;
                 mapped_text mapped;
 
@@ -715,15 +745,16 @@ namespace sgcl::txt {
             class iterator {
             public:
                 using iterator_category = std::forward_iterator_tag;
-                using value_type = slice<const char>;
+                using value_type = string_slice;
                 using difference_type = ptrdiff_t;
-                using reference = slice<const char>;
+                using reference = string_slice;
                 using pointer = void;
 
                 iterator() noexcept = default;
 
-                SGCL_INLINE_HOT slice<const char> operator*() const noexcept {
-                    return _state->text.as_slice(pos(), size());
+                SGCL_INLINE_HOT string_slice operator*() const noexcept {
+                    // rules-lint: ok E5: a dereferenceable iterator's position and size come from its own walk of the text
+                    return _state->text.subslice(pos(), size());
                 }
 
                 SGCL_INLINE_HOT iterator& operator++() noexcept {
@@ -753,7 +784,7 @@ namespace sgcl::txt {
                 }
 
             private:
-                friend class match_range;
+                friend class MatchRange;
 
                 SGCL_INLINE_HOT iterator(tracked_ptr<const state> s, size_t at) noexcept
                 : _state(std::move(s))
@@ -769,55 +800,52 @@ namespace sgcl::txt {
             // An empty text and an empty pattern, held as the other
             // constructors hold theirs: the range has no occurrence, and
             // its text and its pattern are there to be asked
-            SGCL_INLINE_HOT match_range() noexcept
-            : match_range(string(), string()) {
+            SGCL_INLINE_HOT MatchRange() noexcept
+            : MatchRange(string(), string()) {
             }
 
-            SGCL_INLINE_HOT match_range(const string& text, const string& pattern) noexcept
-            : match_range(text, searcher_type(pattern)) {
+            // The matches are pieces of the text: a slice is held as it is,
+            // with its owner, and the elements are slices of that owner
+            // (the positions this answers with are the slice's own), no
+            // copy (DESIGN 978)
+            SGCL_INLINE_HOT MatchRange(const string_slice& text, const string& pattern) noexcept
+            : MatchRange(text, searcher_type(pattern)) {
             }
 
-            SGCL_INLINE_HOT match_range(const string& text, searcher_type pattern) noexcept
+            SGCL_INLINE_HOT MatchRange(const string_slice& text, searcher_type pattern) noexcept
             : _state(make_tracked<state>(text, std::move(pattern))) {
+            }
+
+            // A whole string, held through a slice of all of it: the same
+            // object, no copy; a literal or another array of char (up to
+            // its first NUL or its end), a pointer (up to its NUL, a null
+            // one the empty text), a std::string, a string_view as
+            // string(view): a string made once at the call, which the
+            // range holds
+            SGCL_INLINE_HOT MatchRange(const string& text, const string& pattern) noexcept
+            : MatchRange(text.as_slice(), searcher_type(pattern)) {
+            }
+
+            SGCL_INLINE_HOT MatchRange(const string& text, searcher_type pattern) noexcept
+            : MatchRange(text.as_slice(), std::move(pattern)) {
             }
 
             // A copy shares the walk's state; a range moved from is the
             // empty one, as the one made with nothing
-            match_range(const match_range&) = default;
-            match_range& operator=(const match_range&) = default;
+            MatchRange(const MatchRange&) = default;
+            MatchRange& operator=(const MatchRange&) = default;
 
-            SGCL_INLINE_HOT match_range(match_range&& other) noexcept
+            SGCL_INLINE_HOT MatchRange(MatchRange&& other) noexcept
             : _state(other._state) {
                 other._reset();
             }
 
-            SGCL_INLINE_HOT match_range& operator=(match_range&& other) noexcept {
+            SGCL_INLINE_HOT MatchRange& operator=(MatchRange&& other) noexcept {
                 if (this != &other) {
                     _state = other._state;
                     other._reset();
                 }
                 return *this;
-            }
-
-            // A piece of a text is kept as that piece, which copies
-            // those bytes: the positions this answers with are the
-            // piece's own, and there is no way to name a piece of a
-            // managed buffer without a raw pointer into it
-            SGCL_INLINE_HOT match_range(const slice<const char>& text, searcher_type pattern)
-            : match_range(string(text.data(), text.size()), std::move(pattern)) {
-            }
-
-            // A C text — a literal among them, which a string and a
-            // slice would both take — as detail::c_text reads it
-            template<size_t N>
-            SGCL_INLINE_HOT match_range(const char (&text)[N], searcher_type pattern)
-            : match_range(c_string(text), std::move(pattern)) {
-            }
-
-            template<class P>
-            requires std::same_as<P, const char*> || std::same_as<P, char*>
-            SGCL_INLINE_HOT match_range(P text, searcher_type pattern)
-            : match_range(c_string(text), std::move(pattern)) {
             }
 
             SGCL_INLINE_HOT iterator begin() const noexcept {
@@ -845,8 +873,8 @@ namespace sgcl::txt {
                 return n;
             }
 
-            SGCL_INLINE_HOT slice<const char> text() const noexcept {
-                return _state->text.as_slice();
+            SGCL_INLINE_HOT string_slice text() const noexcept {
+                return _state->text;
             }
 
             SGCL_INLINE_HOT const searcher_type& pattern() const noexcept {
@@ -859,7 +887,7 @@ namespace sgcl::txt {
 
         private:
             SGCL_INLINE_HOT void _reset() noexcept {
-                _state = make_tracked<state>(string(), searcher_type(string()));
+                _state = make_tracked<state>(string_slice(), searcher_type(string()));
             }
 
             tracked_ptr<state> _state;
@@ -868,18 +896,18 @@ namespace sgcl::txt {
 
     // fold_searcher: a pattern folded once, for the loop that asks the
     // same question of many texts
-    using fold_searcher = detail::mapped_searcher<detail::fold_mapping>;
+    using fold_searcher = detail::MappedSearcher<detail::FoldMapping>;
 
     // normalized_searcher: a pattern decomposed and put in canonical
     // order once, likewise
-    using normalized_searcher = detail::mapped_searcher<detail::nfd_mapping>;
+    using normalized_searcher = detail::MappedSearcher<detail::NfdMapping>;
 
     // folded_text: a text folded once and asked many times — find,
     // contains and count over it cost only the search
-    using folded_text = detail::mapped_search<detail::fold_mapping>;
+    using folded_text = detail::MappedSearch<detail::FoldMapping>;
 
     // normalized_text: a text decomposed once, likewise
-    using normalized_text = detail::mapped_search<detail::nfd_mapping>;
+    using normalized_text = detail::MappedSearch<detail::NfdMapping>;
 
     // fold_matches: every occurrence of the pattern in the text without
     // regard to case, the text folded a single time for all of them.
@@ -889,11 +917,11 @@ namespace sgcl::txt {
     //
     // The occurrences do not overlap. Where the position rather than the
     // bytes is wanted, the iterator answers pos() and size().
-    using fold_matches = detail::match_range<detail::fold_mapping>;
+    using fold_matches = detail::MatchRange<detail::FoldMapping>;
 
     // normalized_matches: the same without regard to the way either side
     // was written
-    using normalized_matches = detail::match_range<detail::nfd_mapping>;
+    using normalized_matches = detail::MatchRange<detail::NfdMapping>;
 
     // The first occurrence of the pattern without regard to case: the
     // bytes of the text it covers (in the text, not in any folded copy
@@ -902,16 +930,17 @@ namespace sgcl::txt {
     //
     // This folds the text on every call, so a loop over the occurrences
     // of one pattern is quadratic: fold_matches, or a folded_text kept,
-    // is the way to ask more than once.
-    SGCL_INLINE_HOT optional<occurrence> find_fold(const string& text, const string& pattern, size_t from = 0) noexcept {
-        detail::lent<detail::mapped_scratch> t;
-        detail::lent<detail::mapped_scratch> p;
-        detail::map_text_into<detail::fold_mapping>(*t, text.view());
-        detail::map_text_into<detail::fold_mapping>(*p, pattern.view());
+    // is the way to ask more than once. Either side is only read, a
+    // string_view, where it lies; so the three below.
+    SGCL_INLINE_HOT optional<occurrence> find_fold(string_view text, string_view pattern, size_t from = 0) noexcept {
+        detail::Lent<detail::MappedScratch> t;
+        detail::Lent<detail::MappedScratch> p;
+        detail::map_text_into<detail::FoldMapping>(*t, text);
+        detail::map_text_into<detail::FoldMapping>(*p, pattern);
         return detail::find_occurrence(*t, p->points, from);
     }
 
-    SGCL_INLINE_HOT bool contains_fold(const string& text, const string& pattern) noexcept {
+    SGCL_INLINE_HOT bool contains_fold(string_view text, string_view pattern) noexcept {
         return find_fold(text, pattern).has_value();
     }
 
@@ -920,15 +949,28 @@ namespace sgcl::txt {
     // an "é" of one code point finds an "é" of two. The position is in
     // the original text, and its size there. normalized_matches is the
     // way to ask for all of them, for the same reason.
-    SGCL_INLINE_HOT optional<occurrence> find_normalized(const string& text, const string& pattern, size_t from = 0) noexcept {
-        detail::lent<detail::mapped_scratch> t;
-        detail::lent<detail::mapped_scratch> p;
-        detail::map_text_into<detail::nfd_mapping>(*t, text.view());
-        detail::map_text_into<detail::nfd_mapping>(*p, pattern.view());
+    SGCL_INLINE_HOT optional<occurrence> find_normalized(string_view text, string_view pattern, size_t from = 0) noexcept {
+        detail::Lent<detail::MappedScratch> t;
+        detail::Lent<detail::MappedScratch> p;
+        detail::map_text_into<detail::NfdMapping>(*t, text);
+        detail::map_text_into<detail::NfdMapping>(*p, pattern);
         return detail::find_occurrence(*t, p->points, from);
     }
 
-    SGCL_INLINE_HOT bool contains_normalized(const string& text, const string& pattern) noexcept {
+    SGCL_INLINE_HOT bool contains_normalized(string_view text, string_view pattern) noexcept {
         return find_normalized(text, pattern).has_value();
     }
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::txt::mapped_text) == 48);
+    static_assert(alignof(sgcl::txt::mapped_text) == 8);
+    static_assert(sizeof(sgcl::txt::searcher) == 8);
+    static_assert(alignof(sgcl::txt::searcher) == 8);
+    static_assert(sizeof(sgcl::txt::occurrence) == 16);
+    static_assert(alignof(sgcl::txt::occurrence) == 8);
+}
+#endif
+// ABI layout end

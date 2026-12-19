@@ -9,10 +9,14 @@ server& access_log();                                    // (2)
 
 Writes a record of every exchange, when its response is finished, at `info`, and at `error` for a 5xx. The record's
 message is `request` and its attributes `method`, `path`, `proto`, `status`, `bytes` (of the body: 0 for HEAD, 204,
-304), `duration` (from the request's first byte; over HTTP/2 from the handler's start), `remote`, `user_agent` (`""`
-for none), and `request_id` when the request has an `X-Request-ID`. Nothing managed per request: the attributes are
-views of the request, the remote address is written into the line. A request refused before its handler (400, 413,
-417, 431 over HTTP/1.1) and a hijacked connection are not logged.
+304), `duration` (from the request's first byte; over HTTP/2 from the handler's start), `remote`, `user_agent` (`""` for
+none), and `request_id` when the request has an `X-Request-ID`; the `path` is the one the client sent, before a
+middleware's rewrite ([set_url](../request/set_url.md)). Nothing managed per request: the attributes are views of the
+request, the remote address is written into the line. A request refused before its handler (400, 413, 417, 431 over
+HTTP/1.1) and a hijacked connection are not logged. A response the server's `write_idle_timeout` cut (a client whose
+socket took no more for that long) is logged as any other: its status and the body bytes the handler gave, not what
+reached the client; `on_error` says it was cut. A logger whose handler throws loses that record alone: the response
+has gone, `on_error` is told of the exception, and the connection goes on.
 
 1. Through `log`, as it is given: `slog::options{.out = file, .json = true, .buffered = true}` for JSON lines in
    batches ([slog::logger](../../../slog/logger/README.md)).
@@ -42,11 +46,11 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net.h"
-#include "sgcl/slog.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net.h>
+#include <sgcl/slog.h>
 
 using namespace sgcl;
 

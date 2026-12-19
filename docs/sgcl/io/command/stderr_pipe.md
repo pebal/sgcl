@@ -30,14 +30,14 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     io::command check("sh", "-c", "echo 'disk almost full' >&2; exit 1");
     io::file errors = check.stderr_pipe().value();
-    (void)check.start();
+    check.start();
     auto text = errors.read_all_text();
     auto ended = check.wait();
     println("{}: {}", ended.has_value(), text.value_or("").trim());

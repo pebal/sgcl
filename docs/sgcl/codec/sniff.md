@@ -3,10 +3,10 @@
 # sgcl::codec::sniff
 
 ```cpp
-#include "sgcl/codec/format.h"   // or "sgcl/codec.h"
+#include <sgcl/codec/format.h>   // or <sgcl/codec.h>
 
 namespace sgcl::codec {
-    optional<format> sniff(const slice<const byte>& head) noexcept;
+    optional<format> sniff(span<const byte> head) noexcept;
 }
 ```
 
@@ -27,8 +27,10 @@ compatible brands within the first 64 bytes, as many as `decode` of a stream rea
 | `tiff` | `II` and 42 little-endian, or `MM` and 42 big-endian |
 | `ico` | `00 00`, `01 00` (icon) or `02 00` (cursor), a count of entries other than 0, and the first entry's reserved byte 0 |
 | `qoi` | `qoif` |
-| `pnm` | `P` and a digit `1` to `7`, then white space |
+| `pnm` | `P` and a digit `1` to `7`, `F` or `f` (PFM), then white space |
 | `jxl` | `FF 0A`, a bare codestream; or the container's first box, `00 00 00 0C`, `JXL `, `0D 0A 87 0A` |
+| `hdr` | `#?RADIANCE` or `#?RGBE` and a line feed |
+| `exr` | `76 2F 31 01` |
 
 It says what the file claims to be, not what it is: a file with the signature of PNG and a broken body is `png` here,
 and an error of `decode`.
@@ -54,8 +56,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

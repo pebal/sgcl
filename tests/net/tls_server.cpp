@@ -3,7 +3,7 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-// The server's handshake machine (sgcl/net/tls/detail/server_handshake.h):
+// The server's handshake machine (src/net/tls/detail/server_handshake.h):
 //
 //   - RFC 8448 §3 (1-RTT), §5 (HelloRetryRequest to P-256, the cookie) and
 //     §7 (compatibility mode) as the server, on the trace's randomness: the
@@ -20,11 +20,12 @@
 //   - the refusals: no TLS 1.3, nothing in common, extensions missing,
 //     messages out of order, a Finished that does not verify, a second
 //     ClientHello that is not what the HelloRetryRequest asked for.
-#include "tests/types.h"
+#include <tests/common/memory_meter.h>
+#include <tests/types.h>
 
-#include "sgcl/net/tls/detail/server_handshake.h"
-#include "tls_rfc8448.h"
-#include "tls_server_identities.h"
+#include <src/net/tls/detail/server_handshake.h>
+#include <tests/net/tls_rfc8448.h>
+#include <tests/net/tls_server_identities.h>
 
 #include <map>
 #include <string>
@@ -37,11 +38,11 @@ namespace {
     using tls::Action;
     using tls::AlertDescription;
 
-    sgcl::slice<const sgcl::byte> view(const bytes_t& v) {
-        return sgcl::slice<const sgcl::byte>(reinterpret_cast<const sgcl::byte*>(v.data()), v.size());
+    sgcl::span<const sgcl::byte> view(const bytes_t& v) {
+        return sgcl::span<const sgcl::byte>(reinterpret_cast<const sgcl::byte*>(v.data()), v.size());
     }
 
-    bytes_t of(const sgcl::slice<const sgcl::byte>& s) {
+    bytes_t of(sgcl::span<const sgcl::byte> s) {
         auto p = reinterpret_cast<const uint8_t*>(s.data());
         return bytes_t(p, p + s.size());
     }
@@ -212,12 +213,13 @@ namespace {
 
     TraceSigner* trace_signer = nullptr;
 
-    void sign_as_trace(const void*, uint16_t scheme, const tls::Bytes& content, tls::Builder& out) {
+    bool sign_as_trace(const void*, uint16_t scheme, const tls::Bytes& content, tls::Builder& out) {
         auto& t = *trace_signer;
         if (tls::verify(scheme, t.certificate->public_key(), content, view(t.signature))) {
             ++t.verified;
         }
         out.bytes(t.signature.data(), t.signature.size());
+        return true;
     }
 
     struct ServerTrace {
@@ -305,6 +307,34 @@ namespace {
 
     // --- our client and our server --------------------------------------------------
 
+    // The client's first flight, then the messages back and forth until
+    // neither side has any to send
+    void exchange(tls::ClientHandshake& client, tls::ServerHandshake& server, Log& client_log, Log& server_log) {
+        std::vector<bytes_t> to_server, to_client;
+        auto deliver = [](const tls::Step& step, Log& log, std::vector<bytes_t>& to) {
+            size_t before = log.sent.size();
+            log.take(step);
+            for (size_t i = before; i < log.sent.size(); ++i) {
+                for (auto& m : split(log.sent[i])) {
+                    to.push_back(m);
+                }
+            }
+        };
+        deliver(client.start(), client_log, to_server);
+        for (int round = 0; round < 10 && (!to_server.empty() || !to_client.empty()); ++round) {
+            auto s = std::move(to_server);
+            to_server.clear();
+            for (auto& m : s) {
+                deliver(server.feed(view(m)), server_log, to_client);
+            }
+            auto c = std::move(to_client);
+            to_client.clear();
+            for (auto& m : c) {
+                deliver(client.feed(view(m)), client_log, to_server);
+            }
+        }
+    }
+
     struct Pair {
         tls::ClientHandshake client;
         tls::ServerHandshake server;
@@ -317,29 +347,7 @@ namespace {
         // The client's first flight, then the messages back and forth until
         // neither side has any to send
         void run() {
-            std::vector<bytes_t> to_server, to_client;
-            auto deliver = [](const tls::Step& step, Log& log, std::vector<bytes_t>& to) {
-                size_t before = log.sent.size();
-                log.take(step);
-                for (size_t i = before; i < log.sent.size(); ++i) {
-                    for (auto& m : split(log.sent[i])) {
-                        to.push_back(m);
-                    }
-                }
-            };
-            deliver(client.start(), client_log, to_server);
-            for (int round = 0; round < 10 && (!to_server.empty() || !to_client.empty()); ++round) {
-                auto s = std::move(to_server);
-                to_server.clear();
-                for (auto& m : s) {
-                    deliver(server.feed(view(m)), server_log, to_client);
-                }
-                auto c = std::move(to_client);
-                to_client.clear();
-                for (auto& m : c) {
-                    deliver(client.feed(view(m)), client_log, to_server);
-                }
-            }
+            exchange(client, server, client_log, server_log);
         }
     };
 
@@ -400,7 +408,7 @@ namespace {
         auto& all = real_shares();
         for (size_t i = 0; i < all.size(); ++i) {
             if (uint16_t(all.group(i)) == group) {
-                std::vector<tls::KeyShare> s = {{group, all.public_share(i)}};   // lint-handles: ok slices over unmanaged bytes, no owner
+                sgcl::vector<tls::KeyShare> s = {{group, all.public_share(i)}};
                 tls::write_key_shares(w, s);
             }
         }
@@ -734,9 +742,56 @@ TEST(TlsServer, ClientHelloRefusals) {
     check(client_hello([](tls::Builder& w) { share(w); versions(w); schemes(w); }), AlertDescription::missing_extension, "no supported_groups");
     check(client_hello([](tls::Builder& w) { groups(w, {0x001D}); share(w, 0x0017); versions(w); schemes(w); }), AlertDescription::illegal_parameter, "a share of a group not supported");
     check(client_hello([](tls::Builder& w) { groups(w); share(w); versions(w); schemes(w, {0x0401}); }), AlertDescription::handshake_failure, "no scheme the key makes");
+    // TLS 1.3's own rules of the hello (RFC 8446 §4.1.2), the reader taking
+    // any: legacy_version 0x0303, the null compression alone
+    {
+        auto old = client_hello(all);
+        old[5] = 0x01;   // legacy_version 0x0301
+        check(old, AlertDescription::illegal_parameter, "legacy_version 0x0301 with supported_versions");
+        auto two = client_hello(all);
+        const size_t at = 4 + 2 + 32 + 1 + 2 + 2;   // the compression methods (no session id, one suite)
+        ASSERT_EQ(two[at], 1);
+        two[at] = 2;
+        two.insert(two.begin() + long(at) + 1, 1);   // [1, 0]
+        const size_t n = two.size() - 4;
+        two[1] = uint8_t(n >> 16);
+        two[2] = uint8_t(n >> 8);
+        two[3] = uint8_t(n);
+        check(two, AlertDescription::illegal_parameter, "compression [1, 0]");
+    }
     // a Finished before the ClientHello; a Certificate from the client
     tls::ServerHandshake server(s);
     EXPECT_EQ(first_alert(server, unhex("1400000100")), AlertDescription::unexpected_message);
+}
+
+// RFC 8446 Appendix D.5: "Any endpoint receiving a Hello message with
+// ClientHello.legacy_version or ServerHello.legacy_version set to 0x0300 MUST
+// abort the handshake with a "protocol_version" alert", and no TLS sends less
+// (the same section: "MUST NOT send a ClientHello.legacy_version ... set to
+// 0x0300 or less"): the same answer below it, whatever supported_versions
+// offers. 0x0301, 0x0302 and 0x0304 offering 1.3 stay illegal_parameter
+// (section 4.1.2: legacy_version "MUST be set to 0x0303")
+TEST(TlsServer, LegacyVersionOfSsl3OrBelow) {
+    auto all = [](tls::Builder& w) {
+        groups(w);
+        share(w);
+        versions(w);
+        schemes(w);
+    };
+    auto with = [&](uint16_t v) {
+        auto ch = client_hello(all);
+        ch[4] = uint8_t(v >> 8);   // after the handshake header
+        ch[5] = uint8_t(v);
+        tls::ServerHandshake server(server_settings());
+        return first_alert(server, ch);
+    };
+    for (uint16_t v : {0x0300, 0x0200, 0x0103, 0x0100, 0x0002, 0x0000}) {
+        EXPECT_EQ(with(v), AlertDescription::protocol_version) << std::hex << v;
+    }
+    for (uint16_t v : {0x0301, 0x0302, 0x0304}) {
+        EXPECT_EQ(with(v), AlertDescription::illegal_parameter) << std::hex << v;
+    }
+    EXPECT_EQ(with(0x0303), AlertDescription::close_notify);   // no alert: the hello is answered
 }
 
 TEST(TlsServer, TheClientsSecondFlightRefused) {
@@ -766,12 +821,102 @@ TEST(TlsServer, TheClientsSecondFlightRefused) {
         p.server_log.take(p.server.feed(view(p.client_log.sent[0])));
         std::vector<sgcl::byte> c;
         tls::Builder w(c);
-        tls::write_certificate(w, tls::Bytes(), std::vector<tls::Bytes>());   // lint-handles: ok slices over unmanaged bytes, no owner
+        tls::write_certificate(w, tls::Bytes(), sgcl::vector<tls::Bytes>());
         Log log;
         log.take(p.server.feed(tls::bytes_of(c.data(), c.size())));
         ASSERT_EQ(log.alerts.size(), 1u);
         EXPECT_EQ(log.alerts[0], AlertDescription::unexpected_message);
     }
+}
+
+// net-tls 3 of the audit: a HelloRetryRequest's cookie is echoed in the
+// second ClientHello, whose extensions have a 16-bit length (§4.1.2). A
+// cookie that fits is echoed and the handshake goes on; one byte more is
+// illegal_parameter from the client, never a length that wraps (Release)
+// or the Builder's assert (Debug)
+TEST(TlsServer, TheCookieOfAHelloRetryRequestAtItsLimit) {
+    auto c = client_settings();
+    c.groups = {0x001D, 0x0017};
+    c.key_shares = {0x001D};
+    // the first hello's extensions, its key_share among them: what the
+    // second keeps, with a P-256 share in place of the X25519 one
+    size_t limit = 0;
+    {
+        tls::ClientHandshake probe(c);
+        Log log;
+        log.take(probe.start());
+        ASSERT_EQ(log.sent.size(), 1u);
+        auto ch = tls::read_client_hello(tls::read_handshake(view(log.sent[0]))->body);
+        ASSERT_TRUE(ch);
+        auto ks = ch->extensions.find(tls::ExtensionType::key_share);
+        ASSERT_TRUE(ks);
+        const size_t rest = ch->extensions.raw.size() - (4 + ks->size());
+        const size_t p256_share = 4 + 2 + 2 + 2 + 65;
+        limit = 0xFFFF - rest - p256_share - (4 + 2);
+    }
+    auto run = [&](size_t cookie) {
+        auto s = server_settings();
+        s.groups = {0x0017};
+        s.retry_cookie.assign(cookie, sgcl::byte(0xc5));
+        Pair p(c, s);
+        p.run();
+        EXPECT_TRUE(p.server.result().retried);
+        return p.client_log.alerts.empty() && p.client.established() && p.server.established() ? AlertDescription::close_notify
+             : p.client_log.alerts.empty()                                                    ? AlertDescription::internal_error
+                                                                                              : p.client_log.alerts[0];
+    };
+    EXPECT_EQ(run(limit), AlertDescription::close_notify);           // the largest that fits: echoed, the handshake done
+    EXPECT_EQ(run(limit + 1), AlertDescription::illegal_parameter);  // one byte more
+    EXPECT_EQ(run(65517), AlertDescription::illegal_parameter);      // the largest a HelloRetryRequest holds
+    EXPECT_EQ(run(1), AlertDescription::close_notify);
+}
+
+// The same bound without a cookie (a reviewer's finding on net-tls 3): a
+// HelloRetryRequest that asks for X25519MLKEM768 after a first hello with an
+// X25519 share alone grows the key_share by 1184 bytes. A first hello of
+// extensions near 2^16 bytes (a long ALPN list) cannot grow so far:
+// illegal_parameter; one with room enough goes on
+TEST(TlsServer, TheShareOfAHelloRetryRequestAtTheLimit) {
+    auto with_extensions = [](size_t target) {
+        auto c = client_settings();
+        c.groups = {0x001D, 0x11EC};
+        c.key_shares = {0x001D};
+        tls::ClientHandshake probe(c);
+        Log log;
+        log.take(probe.start());
+        auto ch = tls::read_client_hello(tls::read_handshake(view(log.sent.at(0)))->body);
+        const size_t base = ch->extensions.raw.size();
+        size_t rem = target - base - (4 + 2);   // the ALPN extension's header and its list's length
+        auto add = [&](size_t length, int i) {
+            std::string p(length, 'p');
+            p[0] = char('a' + i % 26);
+            p[1] = char('a' + i / 26 % 26);
+            c.alpn.push_back(sgcl::string(p));
+            rem -= 1 + length;
+        };
+        int i = 0;
+        while (rem > 400) {
+            add(200, i++);
+        }
+        const size_t a = rem / 2 - 1;   // the last two: each of 99 to 200 bytes
+        add(a, i++);
+        add(rem - 1, i++);
+        EXPECT_EQ(rem, 0u);
+        return c;
+    };
+    auto run = [&](size_t target) {
+        auto c = with_extensions(target);
+        auto s = server_settings();
+        s.groups = {0x11EC};
+        Pair p(c, s);
+        p.run();
+        EXPECT_TRUE(p.server.result().retried);
+        return p.client_log.alerts.empty() && p.client.established() ? AlertDescription::close_notify
+             : p.client_log.alerts.empty()                         ? AlertDescription::internal_error
+                                                                   : p.client_log.alerts[0];
+    };
+    EXPECT_EQ(run(0xFFFF - 600), AlertDescription::illegal_parameter);
+    EXPECT_EQ(run(0xFFFF - 2000), AlertDescription::close_notify);
 }
 
 TEST(TlsServer, TheSecondClientHelloRefused) {
@@ -799,4 +944,52 @@ TEST(TlsServer, TheSecondClientHelloRefused) {
     // with a cookie: the second must echo it
     s.retry_cookie = bytes(unhex("c0ffee"));
     EXPECT_EQ(run(good), AlertDescription::illegal_parameter);
+}
+
+// What a connection's two machines keep once the handshake is over (DESIGN
+// 814): the handshake's state (the shares' private keys, the transcript, the
+// key schedule: 33 KB a side while the hybrid group's ML-KEM keys stood
+// inline) let go at its end, the buffers of the last step given back
+// (TlsImpl's _release_step). The unit: a client and a server, the client
+// offering the default shares (X25519MLKEM768 and X25519), handshaken and
+// held. Unmanaged (the machines' own blocks; the machines are managed):
+// printed by this code (Release), 496 B a pair held (the copies of the
+// settings' vectors, the peer's schemes), 55296 B allocated a pair on the
+// way (the handshake's state, its ML-KEM key, the flights); the bound of
+// the peak at twice the figure, far under the 48 KB block of the state
+// that stayed before
+TEST(TlsServer, AnEstablishedPairKeepsLittle) {
+    const auto c = client_settings();
+    const auto s = server_settings();
+    struct Held {
+        sgcl::vector<sgcl::tracked_ptr<tls::ClientHandshake>> clients;
+        sgcl::vector<sgcl::tracked_ptr<tls::ServerHandshake>> servers;
+    };
+    auto gen = [](size_t n) { return n; };
+    auto run = [&](size_t n) {
+        sgcl::tracked_ptr<Held> h = sgcl::make_tracked<Held>();
+        for (size_t i = 0; i < n; ++i) {
+            sgcl::tracked_ptr<tls::ClientHandshake> client = sgcl::make_tracked<tls::ClientHandshake>(c);
+            sgcl::tracked_ptr<tls::ServerHandshake> server = sgcl::make_tracked<tls::ServerHandshake>(s);
+            Log client_log, server_log;
+            exchange(*client, *server, client_log, server_log);
+            EXPECT_TRUE(client->established() && server->established());
+            client->release_step();
+            server->release_step();
+            h->clients.push_back(client);
+            h->servers.push_back(server);
+        }
+        return h;
+    };
+    EXPECT_MEMORY_LINEAR(gen, run,
+                         memory_linearity::Options{.n = 20, .peak_per_unit = 1024, .allocated_per_unit = 64 << 10,
+                                                   .which = memory_linearity::memory::unmanaged});
+    // all of it (the managed heap counted in Debug only): the two machines
+    // besides (TlsImpl holds each as an object of its own), the client's
+    // parsed peer certificate, the keys of the traffic; printed by this code
+    // (Debug), 8550 B a pair held, 63350 B allocated a pair on the way; the
+    // bounds at about one and a half times the figures, far under the
+    // 60 KB a server's connection alone kept before (the netmem case
+    // tls_c's malloc, on the base)
+    EXPECT_MEMORY_LINEAR(gen, run, memory_linearity::Options{.n = 20, .peak_per_unit = 12 << 10, .allocated_per_unit = 96 << 10});
 }

@@ -3,7 +3,7 @@
 # sgcl::time::to_string, sgcl::time::operator\<\< (sgcl::time::month, sgcl::time::weekday)
 
 ```cpp
-#include "sgcl/time/date.h"   // or "sgcl/time.h"
+#include <sgcl/time/date.h>   // or <sgcl/time.h>
 
 namespace sgcl::time {
     string to_string(month m) noexcept;                                                     // (1)
@@ -68,9 +68,9 @@ takes a pattern of their specifiers: `{:%b}` is `"Sep"`, `{:%a}` `"Thu"`.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/time.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/time.h>
+#include <sgcl/txt.h>
 #include <iostream>
 
 using namespace sgcl;

@@ -1,0 +1,215 @@
+# The proof of sgcl::math::money, part 5 of five (DESIGN 1297, 1298, 1337): what the other four parts do not
+# decide, in the form tools/proof_check.py reads: argued in prose, or carried by a theorem of the Lean project
+# tests/proof_lean/ that Lean's kernel checks (`checked lean`, DESIGN 1546; the theorem's model of the body is
+# tied to it by the step's body stamp, and the ctest money_proof_lean builds the project and reads its axioms).
+# The other parts:
+#   1 the contracts: every public member's and free function's pre, post and throw clauses, the invariant, as C++
+#     expressions (tests/math/money_contracts.h), checked wherever the domain calls a member through them;
+#   2 the domain: every member in every state of nine currencies by forty-five amounts with every argument form of
+#     the boundaries, every pair, the constructors, the texts around 1024 bytes, sequences (tests/math/proof/);
+#   3 the tie: no public member without its contract, no body (in the header or in src/math/money.cpp), page or
+#     declaration of the source's unnamed namespace changed under an unchanged record (tests/math/proof/money.tie);
+#   4 the sizes: every sum, difference, index and narrowing conversion of the header and the source, for every
+#     value, decided by z3 (tests/math/proof/money.sizes, tools/proof_sizes.py).
+# The amounts are decimals and big integers, exact at every size: what the class computes of them rests on the
+# premises about decimal, big_integer, txt::currency and the roundings below, each a sentence of that type's page,
+# assumed and not checked by this proof (their own tests check them). Notation: M an amount in minor units at the
+# currency's digits d, S the sum of allocate's ratios, |x| the magnitude.
+header sgcl/math/money.h
+source src/math/money.cpp
+class money
+contracts tests/math/money_contracts.h
+domain tests/math/proof
+tie tests/math/proof/money.tie
+sizes tests/math/proof/money.sizes
+lean tests/proof_lean
+
+== premises
+P-decimal [math::decimal]: a decimal's +, - and * are exact, the scale of a sum the larger of the two and of a
+    product the sum of the two (operator_arith.md); div(by, s, mode) throws domain_error for a divisor of zero and
+    for rounding::unnecessary on a quotient not exact, and invalid_argument for one not finite (div.md; the value it
+    gives is P-rounding's); == compares values, identical() also the scale; to_string writes
+    the plain form, never with an exponent (to_string.md): the digits of the unscaled part's magnitude, which
+    detail::decimal_text gives as to_string itself takes them, with a '-' before a value below zero, those digits
+    and -scale zeros at a scale not above zero (a zero alone for a zero), "0." and zeros before them at a scale not
+    below their count, and the point before the last scale of them otherwise; parse reads "-?digits(.digits)?" and its error's offset lies in the text or at its end
+    (parse.md); unscaled() and scale() are the value's parts, scale() an int32_t (scale.md).
+    check: page docs/sgcl/math/decimal/operator_arith.md
+P-big [math::big_integer]: its arithmetic is exact at every size; to_int64 is the value where int64_t holds it and
+    nullopt otherwise (to_int64.md); a / b and a % b cut towards zero.
+    check: page docs/sgcl/math/big_integer/to_int64.md
+P-currency [txt::currency]: digits() is CLDR's for the code, 2 for a code CLDR does not list and for no
+    currency, and 0 to 4 (digits.md; the bound is what money.sizes' assume line on currency_digits rests on, and
+    the class test Money.TheCurrencyFactsItRestsOn reads it over every code of three letters); cash_digits() and
+    cash_increment() are the cash rule, the step 0 where cash is not rounded so, and the increment is 0, 5 or 50
+    (cash_increment.md, the same test: the equivalence of the mutation run's 262, 264 and 265 rests on it); parse of
+    three ASCII letters in any case is
+    always a currency, unknown codes included, and parse refuses every other text, two or four letters, a byte that
+    is no ASCII letter (parse.md: "three ASCII letters in any case"; the equivalence of 165, 168, 169, 170 and 173
+    rests on this direction), the detail entry money calls (cldr::CurrencyAccess::parse) being that same reading;
+    code() is its three upper-case letters, and cldr::CurrencyAccess::text writes the same three into a buffer of
+    the caller's; == compares the codes, no currency equal only to itself (digits.md,
+    cash_increment.md, parse.md).
+    check: page docs/sgcl/txt/currency/digits.md
+P-rounding [math::decimal's rounding, the steps of its proof]: decimal's rescale and div give each mode's result as
+    core's rounding page names it (half_even, half_up, half_down to the nearest with the tie to the even, away from
+    zero, towards zero; up away from zero, down towards zero, ceiling and floor towards the infinities; unnecessary
+    refuses an inexact result): rescale(s, mode) is the value at s places, rounded by mode when that drops digits
+    and exact when it adds zeros (C-rescale, Lean's theorems over round_div_pow10 and round_div, C-round-pow10,
+    C-round-div and C-round), NaN and the infinities as they are (C-rescale-special, argued); div(by, s, mode) is
+    the quotient rounded once by mode at scale s (C-div, an argued step of that proof over the same three).
+    check: proof tests/math/proof/decimal.proof C-round C-round-div C-round-pow10 C-rescale C-rescale-special C-div
+    step: C-round d0bea58c9d88
+    step: C-round-div 3cc71c7c9568
+    step: C-round-pow10 098243889ddb
+    step: C-rescale 2e547594b5bc
+    step: C-rescale-special 37151099bfea
+    step: C-div ed883b984887
+P-number [txt::number_format]: format(text of a decimal) in the currency style writes the amount in the locale's
+    way at the currency's digits, rounded by the options' mode (half-even by default), a negative value that rounds
+    to zero keeping its minus as ICU writes it (sign_display.md, automatic by default), and does not throw; it is
+    what txt::format_currency writes (number_format/format.md, format_currency.md).
+    check: page docs/sgcl/txt/number_format/format.md
+P-pad [txt::detail::pad_with]: pad_with(out, fill, k) puts the fill k times into the sink, each time the one code
+    point's UTF-8 (format.h: format_spec's fill, "one code point, written as UTF-8 as many times as the field
+    pads"), for a fill that is a Unicode scalar value; a char32_t that is none lies outside this premise.
+    check: file sgcl/txt/format.h
+P-target [the supported targets]: size_t is 64 bits and int64_t two's complement of 64 (LP64); no object in
+    memory has 2^56 bytes or more (a user address space has at most 56 bits on arm64 and x86-64).
+    check: named
+P-std [the standard library]: string_view::find gives npos or a position below size(); std::stable_sort keeps the
+    order of equal elements ([alg.sort] stable.sort 4) and permutes its range; a [[noreturn]] function does not
+    return ([dcl.attr.noreturn]).
+    check: spec C++20 [alg.sort], [string.view.find], [dcl.attr.noreturn]
+P-caller [the caller]: one thread writes a money at a time, none while another reads it (a value of 32 bytes,
+    README, Rules); the ratios allocate reads are not written during the call.
+    check: page docs/sgcl/math/money/README.md
+
+== invariant
+I1: the amount is finite.
+    check: contract `"I1: the amount is finite"`
+I2: an amount of no currency is zero.
+    check: contract `"I2: an amount of no currency is zero"`
+
+== steps
+L-scan checked lean Sgcl.Money.parse: in _parse every t[i] reads below t.size(), every substr's position is at
+    most t.size(), and no sum or difference of positions wraps; the scan leaves amount_at <= digits_at <
+    whole_end <= amount_end <= t.size() and fraction <= amount_end. The model of the body elaborates, each index,
+    position, sum and difference carrying its proof. [by P-std, P-currency, P-decimal]
+    body: _parse(string_view) 2c5e7ee44d62
+L-first checked lean Sgcl.Money.parse: the first loop leaves digits_at <= first < whole_end, so every t[first]
+    reads below t.size(), first + 1 does not wrap and whole_end - first >= 1. [by L-scan]
+    body: _parse(string_view) 2c5e7ee44d62
+L-written checked lean Sgcl.Money.writtenAt_counts, Sgcl.Money.moneyToString_length: the count `written` does
+    not wrap (each sum and difference of the model carries its proof) and is the length of to_string's text of
+    the value the text holds, for the digits W of the whole part and F of the fraction the scan read: the sign
+    where the value is not zero and the text has one, the whole digits without the zeros in front (one at
+    least), the point and max(F's count, d) digits where that is not zero, the space and the code; that length
+    is the length of the text C-field's model of to_string writes, for every value at a scale not below zero.
+    [by L-scan, L-first, P-decimal, P-currency]
+    body: _parse(string_view) 2c5e7ee44d62
+    body: to_string() const fcc6e9ab25d6
+L-offset checked lean Sgcl.Money.parse: amount_at + the decimal's error offset does not wrap: the sum is a
+    checked one, its proof taken from the offset lying in the amount's text or at its end and from amount_at <=
+    amount_end <= t.size(). [by P-decimal, L-scan]
+    body: _parse(string_view) 2c5e7ee44d62
+L-order checked lean Sgcl.Money.order_lt: allocate's order holds n positions, each below n = remainders.size() =
+    units.size(), so each a and b the comparator reads and each order[size_t(k)] for k below n lies in range:
+    order is a permutation of the positions 0 to n - 1 its loop wrote (n <= 2^20 fits uint32_t: part 4 decides
+    uint32_t(i)). [by P-std]
+    body: allocate(span<const decimal>) const a56b2633d864
+L-field checked lean Sgcl.Money.formatValueC: in format_value no size_t sum or difference wraps (n, places + 2, n
+    + 1, the body, the length, to - from, to - max(from, digits.size()), n - places, places - n, width - length,
+    pad - before), neither int64_t(digits()) - scale nor -scale overflows, and each int64_t made a size_t (the
+    zeros, the places, size_t(-scale)) is not below zero; every run(from, to) is called with from <= to, and its
+    digits.substr(from, to - from) with from at most digits.size(); zeros <= 2^31 + 4, places <= 2^31 - 1 and
+    before <= pad. The model of the body elaborates, each carrying its proof, where the digits' text has fewer
+    than 2^56 bytes, the scale is an int32_t and the currency's digits are 0 to 4. [by P-target, P-decimal,
+    P-currency]
+    body: friend format_value(txt::format_sink &, const SELF &, const txt::format_spec &) 37699ce4b8e6
+C-text argued: to_string writes the amount at max(scale, d) places as decimal's to_string does after rescale,
+    which only adds zeros (P-rounding), then a space and the code: the contract's text_of builds the same text from
+    the unscaled digits alone; parse reads that text back to an equal value of the same currency, the code's case
+    aside (P-currency). Any value parse gives has a text of at most 1024 bytes: a text of at most 1024 bytes is
+    read only when to_string's text of its value, counted by written, is too (DESIGN 952). [by P-decimal,
+    P-rounding, P-currency, L-written]
+    body: to_string() const fcc6e9ab25d6
+C-field checked lean Sgcl.Money.formatBody_eq, Sgcl.Money.formatLength_eq, Sgcl.Money.formatValue_eq, Sgcl.Money.formatValueC_eq:
+    format_value writes to_string's text in its field without building it: for every digits text, sign, scale
+    and currency, what it puts between the fill is to_string's text (decimal's three shapes over the digits with
+    the zeros a rescale up appends, the '-' before a value below zero, the space and the code's three letters),
+    its `length` is that text's length, and the field puts width - length fill code points where the width is
+    larger, all before the text (right, the default), half ('^') or none ('<'), the rest after it, for a fill
+    that is a Unicode scalar value. [by P-target, P-decimal, P-rounding, P-currency, P-pad, C-text]
+    body: friend format_value(txt::format_sink &, const SELF &, const txt::format_spec &) 37699ce4b8e6
+    body: to_string() const fcc6e9ab25d6
+C-currency checked lean Sgcl.Money.common_spec, Sgcl.Money.plus_I2, Sgcl.Money.minus_I2: + and - take their
+    currency from common(): the shared one, or the other's when one side is of no currency, and otherwise mismatch
+    throws invalid_argument naming both codes before any amount is computed; the amount is decimal's exact sum or
+    difference at the larger scale, and two moneys that hold I2 give one that holds it. [by P-decimal, P-currency,
+    P-std]
+    body: friend operator+(const SELF &, const SELF &) 90008fcff880
+    body: friend operator-(const SELF &, const SELF &) 084241694908
+    body: common(const char *, const SELF &, const SELF &) 3402f9b32da9
+C-assign argued: += and -= are *this = *this + b and *this = *this - b, so where + or - throws (C-currency) the
+    assignment is not reached and *this is as it was. [by C-currency]
+    body: operator+=(const SELF &) 8f40d9072ea1
+    body: operator-=(const SELF &) 7c68e0206759
+C-round argued: round, round_cash, div and convert round only through decimal's rescale and div, whose result is
+    the mode's (P-rounding); round_cash with a step above 1 divides by the unit step x 10^-cash_digits to a whole
+    number of steps by the mode and multiplies back, exactly; money() is returned as it is by round and round_cash
+    and divides to a zero of no currency. [by P-decimal, P-rounding, P-currency]
+    body: round_cash(rounding) const 785cf4215206
+C-units checked lean Sgcl.Money.unitsOf_spec, Sgcl.Money.minorUnits_spec: units_of gives the amount's exact minor
+    units M at d digits (the unscaled part times 10^(d - s) where d >= s; where d < s the part cut towards zero,
+    given exactly when the digits past d are zeros) and throws otherwise; minor_units gives M exactly where
+    int64_t holds it and throws domain_error otherwise. [by P-decimal, P-rounding, P-big]
+    body: minor_units() const 8590e6960cec
+    body: units_of(const decimal &, int, const char *) 8cff395c4634
+C-allocate checked lean Sgcl.Money.left_lt, Sgcl.Money.allocate_sum, Sgcl.Money.allocate_parts, Sgcl.Money.split_sum:
+    with M >= 0 (the sign set apart and given back to each part) and the ratios at one scale, whole numbers a_i of
+    sum A (n >= 1 and A > 0: the body refuses the rest before), part i's units are q_i = floor(M a_i / A) and its
+    remainder M a_i mod A; sum(q_i) <= M and M - sum(q_i) < n, so the units left over fit and are fewer than the
+    parts; given one each to the first of them in the order the sort gives, whatever permutation that is, the
+    parts sum to M, each its q_i or one more. split's parts are M / n each, the first M mod n one more, and sum to
+    M. [by P-decimal, P-big, P-std, L-order]
+    body: allocate(span<const decimal>) const a56b2633d864
+    body: split(size_t) const cdd265f1ca1a
+C-allocate-order argued: the order stable_sort gives puts the largest remainder first, the earlier part first on a
+    tie: the comparator is remainders[a] > remainders[b], the sort is stable, and the remainders share the
+    divisor A, so their order is that of the fractions of the shares. [by P-std, C-allocate]
+    body: allocate(span<const decimal>) const a56b2633d864
+C-domain argued: the bodies branch on the currency (none or not, a cash step above 1 or not), on the sign of the
+    amount, on whether it is whole at the digits, on int64_t's range, on the count of ratios and parts against 0
+    and 2^20, on the rounding mode (passed to decimal), and in _parse on each byte class and the two lengths; the
+    domain's states and arguments take every side of each of these, and the decimal arithmetic under them is exact
+    for every value, so a contract that holds over the domain holds beyond it wherever a premise carries the
+    arithmetic. [by P-decimal, P-currency, P-rounding]
+C-place argued: money holds a decimal and a currency by value, no address and no root; it allocates only through
+    decimal and the vectors of allocate and split, managed; its std::vector<uint32_t> of positions is plain data
+    freed before the call returns (RULES 3.2, 3.11). [by P-caller]
+
+== map
+# The promises of the pages (money/README.md, How it works, and each member's page) and the parts that carry them.
+currency-rule | 1,2,5 | contract `"throw: invalid_argument for two currencies"`; contract `"throw: the message names both codes"`; domain Domain; step C-currency; step C-assign
+zero-of-none | 1,2 | contract `"post: the zero of no currency"`; contract `"post: the shared currency, or the other's when one is money()"`; contract `"I2: an amount of no currency is zero"`
+exact-scale | 1,2,5 | contract `"post: exact, its scale the larger of the two"`; contract `"post: the exact product, its scale the sum of the scales, of a's currency"`; step C-currency
+rounding | 1,2,5 | contract `"post: the amount rounded by r"`; contract `"post: the number of steps rounded by r"`; contract `"post: the quotient rounded by r"`; contract `"post: the product rounded by r"`; step C-round
+allocate | 1,2,5 | contract `"post: each part the whole units of its share or one more, the extra units to the largest remainders, the earlier on a tie, of the currency at its digits, the sign the amount's"`; contract `"post: the parts sum to the amount"`; domain DomainAtThePartLimit; step C-allocate; step C-allocate-order
+minor-units | 1,2,5 | contract `"post: the minor units are the amount at the currency's digits"`; contract `"throw: domain_error when the amount has more digits than the currency's or more units than int64_t holds"`; step C-units
+text-form | 1,2,4,5 | contract `"post: the amount at least at the currency's digits, a space, the code"`; contract `"post: what to_string writes of the value reads back equal"`; sizes L-written; step C-text
+parse-grammar | 1,2,4 | contract `"post: the amount as written (its scale the digits after the point), the code's currency in any case"`; contract `"post: a value written past 1024 bytes refused at the amount's end"`; sizes L-scan
+format-value | 1,2,4,5 | contract `"post: to_string's text in its field: the width, the fill, the alignment (right by default)"`; domain Domain; sizes L-field; step C-field
+format | 1,2 | contract `"post: the currency's number format of the amount"`; contract `"post: rounded half-even to the currency's digits"`; step P-number
+moves | 1,2 | contract `"post: the source left money()"`; contract `"post: the value handed on"`; contract `"post: a copy is the value copied"`; domain Domain
+comparisons | 1,2 | contract `"post: one currency and equal values"`; contract `"post: the values' order within one currency"`
+conversions | 1,2 | contract `"post: to_string's text"`; contract `"post: parse's value, or nullopt"`; contract `"post: of to, at its digits"`
+bounds | 2,5 | domain Domain; step C-domain
+placement | 5 | step C-place
+callers | 5 | step P-caller
+big | 5 | step P-big
+
+== open
+# What the pages leave unsaid or say otherwise than the code does, found while the contracts were written and the
+# domain run; none is a defect of a result, each a sentence a page lacks. The contracts state what the code does in
+# these places and say so at the clause. One line an item (the tool reads no continued line here).

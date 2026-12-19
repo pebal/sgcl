@@ -3,14 +3,14 @@
 # sgcl::crypto::x509::certificate
 
 ```cpp
-#include "sgcl/crypto/x509.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/x509.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::x509 {
     class certificate;
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::crypto::x509::certificate` is an X.509 certificate (RFC 5280) read from DER or PEM: its names, its validity,
 its key and its extensions, each read once into a field of its own, and the verification of the chain from it to a
@@ -145,9 +145,9 @@ certificate may be used for is not a field to be read and trusted but the questi
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
-#include "sgcl/time.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 

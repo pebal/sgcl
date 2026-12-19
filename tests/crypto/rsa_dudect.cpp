@@ -26,7 +26,7 @@
 //
 // Noise, so not run by ctest: DISABLED_, run by hand with
 //   tests_crypto --gtest_also_run_disabled_tests --gtest_filter='*RsaDudect*'
-#include "rsa_common.h"
+#include <tests/crypto/rsa_common.h>
 
 #include <algorithm>
 #include <chrono>

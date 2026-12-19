@@ -3,7 +3,7 @@
 # sgcl::net::nats::message::header
 
 ```cpp
-string header(const string& name) const;
+string header(string_view name) const;
 ```
 
 The first value of the header, its name compared without case.
@@ -30,8 +30,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/nats.h"
+#include <sgcl/io.h>
+#include <sgcl/net/nats.h>
 
 using namespace sgcl;
 
@@ -50,5 +50,4 @@ text/plain []
 
 ## See also
 
-- [message](README.md)
 - [message](README.md)

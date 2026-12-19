@@ -7,7 +7,7 @@ void helpers(unsigned n) noexcept;
 ```
 
 Forces `n` helper threads on every pass of the cycles from here on, however small the heap: the parallel marking
-with its work stealing, the sweep, the stack scan and the states pass, which the policy starts only from a million
+with its work stealing, the sweep, the stack scan and the states pass, which the policy starts only from 64 K
 objects or 256 pages ([config](../config.md): `mark_object_threshold`, `sweep_page_threshold`). `0` is the policy
 again. It is set while the collector stands at a gate; set at `released`, the next cycle runs with them, and at its
 `released` the [statistics](../collector-statistics.md) count them. The library's own scenarios run twice, alone
@@ -34,8 +34,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

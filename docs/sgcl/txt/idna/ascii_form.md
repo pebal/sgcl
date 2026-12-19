@@ -21,7 +21,7 @@ the name it would not look up, with the label the [failure](../idna-failure/READ
 ## Return value
 
 The [outcome](../idna-outcome/README.md): the text as far as it was converted, and the failure, `error::none` when nothing
-was wrong.
+was wrong. A label refused as too long before it was encoded stands in the text as it was mapped, not encoded.
 
 ## Complexity
 
@@ -34,8 +34,8 @@ Linear in the length of the name.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

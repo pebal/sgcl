@@ -27,14 +27,14 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 
 int main() {
-    println("{} {} {}", txt::bidi_runs("").empty(), txt::bidi_runs("\u202E").empty(),
-            txt::bidi_runs("a").empty());
+    println("{} {} {}", txt::bidi_runs("").empty(),
+            txt::bidi_runs("\u202E").empty(), txt::bidi_runs("a").empty());
 }
 ```
 

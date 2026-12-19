@@ -1,0 +1,1 @@
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:element name="r"><xs:complexType><xs:sequence><xs:sequence maxOccurs="2"><xs:element name="a"/><xs:element name="b" minOccurs="0"/></xs:sequence><xs:element name="a"/></xs:sequence></xs:complexType></xs:element></xs:schema>

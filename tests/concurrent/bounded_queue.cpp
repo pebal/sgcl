@@ -3,8 +3,9 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-#include "tests/throwing.h"
-#include "tests/concurrent/together.h"
+#include <tests/throwing.h>
+#include <tests/common/eventually.h>
+#include <tests/concurrent/together.h>
 
 #include <atomic>
 #include <cstdint>
@@ -12,6 +13,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -455,5 +457,154 @@ TEST(ConcurrentBoundedQueue_Test, WaitersAtBothEnds) {
     for (auto& c : seen) {
         ASSERT_EQ(c.load(), 1);
     }
+    EXPECT_TRUE(q.empty());
+}
+
+// The ring's window (DESIGN 1235): an operation that has won its position
+// and not yet finished with its cell holds up the other side at that cell.
+// The two tests stand a thread in that window through the element's own
+// construction or move, which stops at a gate the test opens; the waits
+// are on conditions, each with the hang net after which the test fails,
+// and every way out of a test opens the gate and joins the thread
+namespace {
+    // `entered` once the thread is at the gate, `open` once the test lets it
+    // go on
+    struct Gate {
+        std::atomic<bool> entered = {false};
+        std::atomic<bool> open = {false};
+
+        void pass() noexcept {
+            entered.store(true, std::memory_order_release);
+            open.wait(false, std::memory_order_acquire);
+        }
+
+        // The thread at the gate, within the hang net: false, a failure,
+        // when it never comes
+        bool reached() {
+            return test_wait::eventually([&] { return entered.load(std::memory_order_acquire); });
+        }
+
+        void release() noexcept {
+            open.store(true, std::memory_order_release);
+            open.notify_all();
+        }
+    };
+
+    // On every way out of a test (an ASSERT's return included): the gate
+    // opened and the thread joined, so that no thread is left parked and
+    // joinable
+    struct Opened {
+        Gate& gate;
+        std::thread& thread;
+
+        ~Opened() {
+            gate.release();
+            if (thread.joinable()) {
+                thread.join();
+            }
+        }
+    };
+
+    // An element made from a gate stops at it while it is built (a push
+    // between its position and the publication of its cell); one made with
+    // a gate's address stops at it when it is first moved (a pop between
+    // its position and the release of its cell)
+    struct Gated {
+        explicit Gated(int v) noexcept
+        : value(v) {
+        }
+
+        Gated(int v, Gate& at_construction) noexcept
+        : value(v) {
+            at_construction.pass();
+        }
+
+        Gated(int v, Gate* at_move) noexcept
+        : value(v)
+        , at_move(at_move) {
+        }
+
+        Gated(Gated&& other) noexcept
+        : value(other.value) {
+            if (Gate* g = std::exchange(other.at_move, nullptr)) {
+                g->pass();
+            }
+        }
+
+        int value;
+        Gate* at_move = nullptr;
+    };
+}
+
+// A push that has won position 0 and is still building its element: a later
+// push takes position 1 and returns, size() counts both, and try_pop answers
+// nothing, the cell at the dequeue position not published, though an element
+// stands behind it; once the first push ends both come out, in the order of
+// their positions
+TEST(ConcurrentBoundedQueue_Test, APopStopsAtACellWhosePushHasNotEnded) {
+    sgcl::concurrent::bounded_queue<Gated> q(4);
+    Gate gate;
+    std::atomic<bool> pushed = {false};
+    std::thread first([&] {
+        pushed = q.try_emplace(1, gate);
+    });
+    {
+        Opened opened{gate, first};
+        ASSERT_TRUE(gate.reached());
+        EXPECT_TRUE(q.try_emplace(2));
+        EXPECT_EQ(q.size(), 2u);
+        EXPECT_FALSE(q.empty());
+        EXPECT_FALSE(q.try_pop().has_value());
+        EXPECT_FALSE(q.try_pop().has_value());
+        EXPECT_EQ(q.size(), 2u);   // nothing taken
+    }
+    EXPECT_TRUE(pushed.load());
+    auto a = q.try_pop();
+    ASSERT_TRUE(a.has_value());
+    EXPECT_EQ(a->value, 1);
+    auto b = q.try_pop();
+    ASSERT_TRUE(b.has_value());
+    EXPECT_EQ(b->value, 2);
+    EXPECT_FALSE(q.try_pop().has_value());
+    EXPECT_TRUE(q.empty());
+}
+
+// The other side: a full ring of two, a pop that has won position 0 and is
+// still moving its element out, a later pop that took position 1 and
+// returned. size() is 0, and try_push answers full: the cell at the enqueue
+// position, position 2, is the first pop's, not yet released; once that pop
+// ends, the ring takes two again
+TEST(ConcurrentBoundedQueue_Test, APushStopsAtACellWhosePopHasNotEnded) {
+    sgcl::concurrent::bounded_queue<Gated> q(2);
+    Gate gate;
+    EXPECT_TRUE(q.try_emplace(1, &gate));
+    EXPECT_TRUE(q.try_emplace(2));
+    EXPECT_TRUE(q.full());
+    std::atomic<int> got = {0};
+    std::thread first([&] {
+        auto v = q.try_pop();
+        got = v ? v->value : -1;
+    });
+    {
+        Opened opened{gate, first};
+        ASSERT_TRUE(gate.reached());
+        auto b = q.try_pop();
+        ASSERT_TRUE(b.has_value());
+        EXPECT_EQ(b->value, 2);
+        EXPECT_EQ(q.size(), 0u);
+        EXPECT_TRUE(q.empty());
+        EXPECT_FALSE(q.try_push(Gated(3)));
+        EXPECT_FALSE(q.try_emplace(3));
+    }
+    EXPECT_EQ(got.load(), 1);
+    EXPECT_TRUE(q.try_emplace(3));
+    EXPECT_TRUE(q.try_emplace(4));
+    EXPECT_FALSE(q.try_emplace(5));
+    auto c = q.try_pop();
+    ASSERT_TRUE(c.has_value());
+    EXPECT_EQ(c->value, 3);
+    auto d = q.try_pop();
+    ASSERT_TRUE(d.has_value());
+    EXPECT_EQ(d->value, 4);
     EXPECT_TRUE(q.empty());
 }

@@ -12,12 +12,15 @@
 // through the test server (which the client's tests rest on), the client
 // through a SOCKS5 server written in Go, and Go's net/http through the test
 // server (go_proxy/main.go; skipped where there is no go or curl).
-#include "tests/types.h"
-#include "tests/source_root.h"
-#include "tests/net/socks5_server.h"
-#include "sgcl/net/net.h"
-#include "sgcl/net/socks5.h"
-#include "sgcl/net/http/http.h"
+#include <tests/types.h>
+#include <tests/net/helper_process.h>
+#include <tests/common/temp_dir.h>
+#include <tests/source_root.h>
+#include <tests/net/loopback_target.h>
+#include <tests/net/socks5_server.h>
+#include <sgcl/net/net.h>
+#include <sgcl/net/socks5.h>
+#include <sgcl/net/http/http.h>
 
 #include <atomic>
 #include <chrono>
@@ -57,22 +60,11 @@ namespace {
     }
 
     std::string run(const std::string& cmd) {
-        std::string out;
-        FILE* p = popen(cmd.c_str(), "r");
-        if (!p) {
-            return out;
-        }
-        char buf[4096];
-        size_t n;
-        while ((n = fread(buf, 1, sizeof(buf), p)) > 0) {
-            out.append(buf, n);
-        }
-        pclose(p);
-        return out;
+        return test_helpers::output_of(cmd);
     }
 
     bool have(const char* tool) {
-        return std::system((std::string("command -v ") + tool + " > /dev/null 2>&1").c_str()) == 0;
+        return test_helpers::have_tool(tool);
     }
 
     // The Go helper built once; "" when there is no go to build it with
@@ -82,9 +74,9 @@ namespace {
                 return std::string();
             }
             auto src = source_root() / "tests/net/go_proxy/main.go";
-            auto out = std::filesystem::temp_directory_path() / "sgcl_go_proxy";
+            auto out = sgcl_test::temp_root() / "sgcl_go_proxy";
             std::string cmd = "go build -o '" + out.string() + "' '" + src.string() + "' 2>&1";
-            if (std::system(cmd.c_str()) != 0) {
+            if (test_helpers::status_of(cmd, test_helpers::BuildCap) != 0) {
                 return std::string();
             }
             return out.string();
@@ -110,7 +102,7 @@ namespace {
     net::socks5::options credentials(const char* user, const char* pass) {
         net::socks5::options o;
         o.username = user;
-        o.password = pass;
+        o.password = crypto::secret_text(string_view(pass));   // a secret from a pointer, by name (DESIGN 769)
         return o;
     }
 }
@@ -132,9 +124,15 @@ TEST(Socks5_Tests, ConnectsToAnIpv4Address) {
     echo->close();
 }
 
+// The proxy resolves localhost: the echo holds both loopbacks at its port,
+// so that either address is its own (DESIGN 1482)
 TEST(Socks5_Tests, SendsANameForTheProxyToResolve) {
-    auto echo = EchoServer::start();
+    auto echo = EchoServer::start_on_both_loopbacks();
+    if (!echo->listener) {
+        GTEST_SKIP() << "no port held on 127.0.0.1 and [::1]";
+    }
     auto proxy = Socks5TestServer::start();
+    // lint-rules-grep: ok the name the proxy resolves is the point; the target holds both loopbacks at its port (DESIGN 1482)
     auto c = net::socks5::connect(proxy->address(), sgcl::string("localhost:" + std::to_string(echo->port())));
     ASSERT_TRUE(c) << text(c.error().message());
     EXPECT_EQ(last_atyp(*proxy), 3);
@@ -377,7 +375,7 @@ TEST(Socks5_Tests, TheTimeoutBoundsTheHandshake) {
     EXPECT_TRUE(c.error().is_timeout()) << text(c.error().message());
     EXPECT_EQ(c.error().op(), "socks5");
     EXPECT_GE(took, 140ms);
-    EXPECT_LT(took, 5s);
+    EXPECT_LT(took, 30s);   // a silent proxy without the timeout never ends: a net (RULES, tests under load)
 
     o.timeout = duration::zero();   // none: the stop ends it
     async::stop_source source;
@@ -544,22 +542,68 @@ TEST(Socks5_Tests, OptionsByDefault) {
     EXPECT_FALSE(o.stop.stop_possible());
 }
 
+// DESIGN 769: the password is a crypto::secret_text — a literal sets it,
+// the options copy it with themselves, a moved-from one is empty (sent as
+// a password of no bytes); the handshake's own copy is zeroed with it, and
+// RFC 1929's request is built in a crypto::secret_bytes zeroed once written
+// (DESIGN 999: tests/crypto/net_secrets_freed.cpp scans for what is left)
+TEST(Socks5_Tests, ThePasswordIsASecret) {
+    static_assert(std::is_same_v<decltype(net::socks5::options::password), crypto::secret_text>);
+    static_assert(std::is_copy_constructible_v<net::socks5::options>);
+    net::socks5::options o;
+    o.username = "alice";
+    o.password = "s3cret";
+    const net::socks5::options copy = o;
+    EXPECT_TRUE(copy.password == o.password);
+    EXPECT_NE(copy.password.as_span().data(), o.password.as_span().data());
+    auto echo = EchoServer::start();
+    Socks5TestServer::Behavior b;
+    b.username = "alice";
+    b.password = "s3cret";
+    auto proxy = Socks5TestServer::start(b);
+    auto c = net::socks5::connect(proxy->address(), local(echo->port()), copy);
+    ASSERT_TRUE(c) << text(c.error().message());
+    EXPECT_EQ(round_trip(*c, "secret text"), "secret text");
+    (void)c->close();
+    net::socks5::options moved_from;
+    moved_from.username = "alice";
+    moved_from.password = "s3cret";
+    crypto::secret_text taken = std::move(moved_from.password);
+    EXPECT_TRUE(moved_from.password.empty());
+    auto refused = net::socks5::connect(proxy->address(), local(echo->port()), moved_from);   // an empty password: the server's is not
+    ASSERT_FALSE(refused);
+    EXPECT_EQ(refused.error().code(), net::errc::proxy_auth_required);
+    proxy->close();
+    echo->close();
+}
+
 // curl's SOCKS5 client through the test server: what the client's tests
 // rest on is a server curl agrees with
+// The target on both loopbacks at one port: the proxy resolves the name
+// curl sends (--socks5-hostname), whichever address the race takes is the
+// target's (DESIGN 1482)
 TEST(Socks5Interop_Tests, CurlThroughTheTestServer) {
     if (!have("curl")) {
         GTEST_SKIP() << "no curl";
     }
     net::http::server web;
     web.route("GET /hi", [](net::http::request, net::http::response_writer w) { w.write("hi from the target\n"); });
-    auto l = *net::tcp::listen("127.0.0.1:0");
-    auto serving = async::spawn(web.async_serve(l));
-    std::string port = std::to_string(l.local_endpoint().port());
+    auto both = sgcl_test::listen_both_loopbacks();
+    if (!both.ok) {
+        GTEST_SKIP() << "no port held on 127.0.0.1 and [::1]";
+    }
+    auto serving = async::spawn(web.async_serve(both.v4));
+    async::task<expected<void, io::error>> serving6;
+    if (both.v6) {   // empty on a host without an IPv6 loopback
+        serving6 = async::spawn(web.async_serve(both.v6));
+    }
+    std::string port = std::to_string(both.port);
 
     auto proxy = Socks5TestServer::start();
     std::string p = std::to_string(proxy->port());
     EXPECT_EQ(run("curl -s --max-time 10 --socks5 127.0.0.1:" + p + " http://127.0.0.1:" + port + "/hi"), "hi from the target\n");
     EXPECT_EQ(last_atyp(*proxy), 1);
+    // lint-rules-grep: ok the name the proxy resolves is the point; the target holds both loopbacks at its port (DESIGN 1482)
     EXPECT_EQ(run("curl -s --max-time 10 --socks5-hostname 127.0.0.1:" + p + " http://localhost:" + port + "/hi"), "hi from the target\n");
     EXPECT_EQ(last_atyp(*proxy), 3);
     EXPECT_EQ(last_host(*proxy), "localhost");
@@ -570,13 +614,18 @@ TEST(Socks5Interop_Tests, CurlThroughTheTestServer) {
     b.password = "pw";
     auto authed = Socks5TestServer::start(b);
     std::string a = std::to_string(authed->port());
+    // lint-rules-grep: ok the name the proxy resolves is the point; the target holds both loopbacks at its port (DESIGN 1482)
     EXPECT_EQ(run("curl -s --max-time 10 --socks5-hostname 127.0.0.1:" + a + " --proxy-user carol:pw http://localhost:" + port + "/hi"),
               "hi from the target\n");
+    // lint-rules-grep: ok the name the proxy resolves is the point; the target holds both loopbacks at its port (DESIGN 1482)
     EXPECT_NE(run("curl -s --max-time 10 --socks5-hostname 127.0.0.1:" + a + " --proxy-user carol:no http://localhost:" + port + "/hi"),
               "hi from the target\n");
     authed->close();
     web.close();
     (void)serving.wait();
+    if (both.v6) {
+        (void)serving6.wait();
+    }
 }
 
 // The client through a SOCKS5 server written in Go (go_proxy/main.go:
@@ -585,18 +634,20 @@ TEST(Socks5Interop_Tests, GoServerAndGoClient) {
     if (go_proxy().empty()) {
         GTEST_SKIP() << "no go to build the helper with";
     }
-    auto echo = EchoServer::start();
-    FILE* p = popen(("'" + go_proxy() + "' socks5 alice pw").c_str(), "r");
+    auto echo = EchoServer::start_on_both_loopbacks();   // the proxies resolve localhost: either address is the echo's (DESIGN 1482)
+    if (!echo->listener) {
+        GTEST_SKIP() << "no port held on 127.0.0.1 and [::1]";
+    }
+    test_helpers::helper_process p("'" + go_proxy() + "' socks5 alice pw", test_helpers::ServeCap);   // stopped on every way out
     ASSERT_TRUE(p);
-    char line[64] = {};
-    ASSERT_TRUE(fgets(line, sizeof(line), p));
-    int port = std::atoi(line + 5);
-    ASSERT_GT(port, 0);
+    const int port = p.read_port();
+    ASSERT_GT(port, 0) << p.note();
     auto proxy_at = local(uint16_t(port));
     auto c = net::socks5::connect(proxy_at, local(echo->port()), credentials("alice", "pw"));
     ASSERT_TRUE(c) << text(c.error().message());
     EXPECT_EQ(round_trip(*c, "through go"), "through go");
     (void)c->close();
+    // lint-rules-grep: ok the name the proxy resolves is the point; the target holds both loopbacks at its port (DESIGN 1482)
     auto named = net::socks5::connect(proxy_at, sgcl::string("localhost:" + std::to_string(echo->port())), credentials("alice", "pw"));
     ASSERT_TRUE(named) << text(named.error().message());
     EXPECT_EQ(round_trip(*named, "by name through go"), "by name through go");
@@ -608,23 +659,31 @@ TEST(Socks5Interop_Tests, GoServerAndGoClient) {
     ASSERT_FALSE(refused);
     EXPECT_EQ(refused.error().code(), std::errc::connection_refused);
     (void)net::socks5::connect(proxy_at, "quit.invalid:1", credentials("alice", "pw"));   // the helper's way out
-    pclose(p);
 
     // Go's client (http.Transport with a socks5:// proxy) through the test server
     net::http::server web;
     web.route("GET /hi", [](net::http::request, net::http::response_writer w) { w.write("hi to go\n"); });
-    auto l = *net::tcp::listen("127.0.0.1:0");
-    auto serving = async::spawn(web.async_serve(l));
+    auto both = sgcl_test::listen_both_loopbacks();   // Go sends the name, the test server resolves it
+    ASSERT_TRUE(both.ok) << "no port held on 127.0.0.1 and [::1]";
+    auto serving = async::spawn(web.async_serve(both.v4));
+    async::task<expected<void, io::error>> serving6;
+    if (both.v6) {   // empty on a host without an IPv6 loopback
+        serving6 = async::spawn(web.async_serve(both.v6));
+    }
     Socks5TestServer::Behavior b;
     b.username = "gopher";
     b.password = "pw";
     auto proxy = Socks5TestServer::start(b);
+    // lint-rules-grep: ok the name the proxy resolves is the point; the target holds both loopbacks at its port (DESIGN 1482)
     auto out = run("'" + go_proxy() + "' get socks5://gopher:pw@127.0.0.1:" + std::to_string(proxy->port()) + " http://localhost:" +
-                   std::to_string(l.local_endpoint().port()) + "/hi");
+                   std::to_string(both.port) + "/hi");
     EXPECT_EQ(out, "200 hi to go\n");
     EXPECT_EQ(last_atyp(*proxy), 3);   // Go sends the name
     proxy->close();
     web.close();
     (void)serving.wait();
+    if (both.v6) {
+        (void)serving6.wait();
+    }
     echo->close();
 }

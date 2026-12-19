@@ -5,32 +5,22 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../../core/aliases.h"
-#include "../../core/duration.h"
-#include "../../core/string.h"
-#include "../../core/vector.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
 
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/duration.h>
+#include <sgcl/core/string.h>
+#include <sgcl/core/vector.h>
+
+#include <cstddef>
 #include <cstdint>
-#include <string>
 #include <string_view>
 
 // The values of LDAP's operations (RFC 4511)
-namespace sgcl::net::ldap {
+namespace sgcl::inline v1::net::ldap {
     namespace detail {
-        inline bool ldap_iequal(std::string_view a, std::string_view b) noexcept {
-            if (a.size() != b.size()) {
-                return false;
-            }
-            for (size_t i = 0; i < a.size(); ++i) {
-                char x = a[i], y = b[i];
-                x = char(x + (unsigned(x - 'A') < 26u) * 32);
-                y = char(y + (unsigned(y - 'A') < 26u) * 32);
-                if (x != y) {
-                    return false;
-                }
-            }
-            return true;
-        }
+        SGCL_API bool ldap_iequal(std::string_view a, std::string_view b) noexcept;
     }
 
     // How a client protects its connection: TLS from the first byte
@@ -66,24 +56,10 @@ namespace sgcl::net::ldap {
 
         // The first value of the attribute (its name compared without
         // case); "" for none
-        string get(const string& name) const {
-            for (auto& a : attributes) {
-                if (detail::ldap_iequal(a.name.view(), name.view()) && !a.values.empty()) {
-                    return a.values[0];
-                }
-            }
-            return string();
-        }
+        SGCL_API string get(string_view name) const;
 
         // Every value of the attribute; none for an attribute the entry lacks
-        vector<string> get_all(const string& name) const {
-            for (auto& a : attributes) {
-                if (detail::ldap_iequal(a.name.view(), name.view())) {
-                    return a.values;
-                }
-            }
-            return vector<string>();
-        }
+        SGCL_API vector<string> get_all(string_view name) const;
 
         friend bool operator==(const entry&, const entry&) noexcept = default;
     };
@@ -100,6 +76,10 @@ namespace sgcl::net::ldap {
         duration time_limit = {};           // whole seconds; zero: the server's
         ldap::deref deref = ldap::deref::never;
         uint32_t page_size = 0;             // pages of this size requested until the last; 0: one request
+        size_t max_entries = 100000;        // entries and references kept at most, over every page; past it
+                                            // the rest dropped and the result truncated; 0: no cap
+        size_t max_bytes = 256 * 1024 * 1024;   // the bytes of the entries and references kept at most (their
+                                                // messages as received), over every page; past it the same; 0: no cap
     };
 
     // What a search gives: the entries, the URLs of the references to
@@ -108,7 +88,8 @@ namespace sgcl::net::ldap {
     struct search_result {
         vector<entry> entries;
         vector<string> referrals;
-        bool truncated = false;   // the size or the time limit reached (result 4 or 3): the entries found until then
+        bool truncated = false;   // the entries found until a limit: the size or the time limit (result 4 or 3), max_entries,
+                                  // max_bytes, or a paged search whose pages stopped bringing anything
     };
 
     // How a modification changes an attribute (RFC 4511 §4.6, RFC 4525)
@@ -128,3 +109,20 @@ namespace sgcl::net::ldap {
         friend bool operator==(const modification&, const modification&) noexcept = default;
     };
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::net::ldap::attribute) == 32);
+    static_assert(alignof(sgcl::net::ldap::attribute) == 8);
+    static_assert(sizeof(sgcl::net::ldap::entry) == 32);
+    static_assert(alignof(sgcl::net::ldap::entry) == 8);
+    static_assert(sizeof(sgcl::net::ldap::search_request) == 96);
+    static_assert(alignof(sgcl::net::ldap::search_request) == 8);
+    static_assert(sizeof(sgcl::net::ldap::search_result) == 56);
+    static_assert(alignof(sgcl::net::ldap::search_result) == 8);
+    static_assert(sizeof(sgcl::net::ldap::modification) == 40);
+    static_assert(alignof(sgcl::net::ldap::modification) == 8);
+}
+#endif
+// ABI layout end

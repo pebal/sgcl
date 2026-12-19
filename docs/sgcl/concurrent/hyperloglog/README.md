@@ -3,17 +3,19 @@
 # sgcl::concurrent::hyperloglog
 
 ```cpp
-#include "sgcl/concurrent/hyperloglog.h"   // or "sgcl/concurrent.h"
+#include <sgcl/concurrent/hyperloglog.h>   // or <sgcl/concurrent.h>
 
 namespace sgcl::concurrent {
     class hyperloglog {
     public:
+        using families = sgcl::families<family::sketch>;
+
         friend bool operator==(const hyperloglog& a, const hyperloglog& b) noexcept;
     };
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::concurrent::hyperloglog` counts the distinct keys added, approximately, in a fixed few kilobytes whatever their
 number: HyperLogLog (Flajolet, Fusy, Gandouet and Meunier, 2007). Each key's 64-bit XXH3 picks one of 2^*p* registers
@@ -33,10 +35,21 @@ concurrent adds would need a lock.
 
 - A hyperloglog is a handle: one word, a tracked word to the registers, which copies share;
   [operator==](operator_cmp.md) says whether two are the same sketch, and [clone](clone.md) copies the registers.
+- A sketch takes part in the atomics by its word ([atomic](../../core/atomic-handle/README.md)):
+  `atomic<concurrent::hyperloglog>` and `atomic_ref<concurrent::hyperloglog>` load, store, exchange and
+  compare-exchange the handle, compared by identity, and a sketch loaded shares the state of the one stored.
+  `atomic<concurrent::hyperloglog>` made by default holds a sketch of its own, `hyperloglog()`.
 - A key is text, bytes or a number, as a [bloom_filter](../bloom_filter/README.md)'s; a key added again changes
   nothing.
 - The hash is XXH3 with the seed 0 in every process: the bytes of [to_bytes](to_bytes.md) merge with a sketch of
   another program.
+- **A limit for keys an adversary chooses.** That hash is known to everyone, so keys can be computed offline with
+  many leading zeros in chosen registers, one of which raises the estimate by a large factor, or keys that all fall
+  into registers already high, any number of them counted as none. The sketch does not catch either. The decision
+  holds while the keys come from the program, or while a wrong count gives an outsider nothing; for keys from outside
+  where it does, the program hashes each key with a keyed function of its own first
+  ([hash::siphash](../../hash/siphash/README.md), a MAC under its secret) and adds that. Lifting it in the sketch
+  takes a keyed seed per sketch, which breaks the format of `to_bytes` and the test that pins the hash.
 
 ## Member functions
 
@@ -76,8 +89,8 @@ An add is one hash and one register, constant. An estimate and a merge read ever
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -101,3 +114,4 @@ within 3%: true
 
 - [bloom_filter](../bloom_filter/README.md): whether a key was added
 - [count_min_sketch](../count_min_sketch/README.md): how often a key
+- [concurrent::family::sketch](../family/sketch.md): the family of the sketches

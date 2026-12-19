@@ -5,25 +5,36 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "handler.h"
-#include "level.h"
-#include "record.h"
-#include "detail/output.h"
-#include "detail/owned.h"
-#include "../core/aliases.h"
-#include "../core/atomic.h"
-#include "../core/detail/handle_word.h"
-#include "../core/duration.h"
-#include "../core/make_tracked.h"
-#include "../core/rooted.h"
-#include "../core/tracked_ptr.h"
-#include "../io/os.h"
-#include "../io/stream.h"
-#include "../time/datetime.h"
-#include "../time/zone.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/core/family.h>
+#include <sgcl/core/string.h>
+#include <sgcl/io/detail/bind.h>
+#include <sgcl/io/error.h>
+#include <sgcl/io/family.h>
+#include <sgcl/io/writer.h>
+#include <sgcl/slog/detail/render.h>
+#include <sgcl/slog/detail/value.h>
+#include <sgcl/slog/handler.h>
+#include <sgcl/slog/level.h>
+#include <sgcl/slog/record.h>
+#include <sgcl/slog/detail/output.h>
+#include <sgcl/slog/detail/owned.h>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/atomic.h>
+#include <sgcl/core/decision.h>
+#include <sgcl/core/detail/handle_word.h>
+#include <sgcl/core/duration.h>
+#include <sgcl/core/function.h>
+#include <sgcl/core/make_tracked.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/async/task_local.h>
+#include <sgcl/io/os.h>
 
 #include <atomic>
-#include <climits>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -32,7 +43,7 @@
 #include <utility>
 #include <vector>
 
-namespace sgcl::slog {
+namespace sgcl::inline v1::slog {
     class logger;
 
     namespace detail {
@@ -51,128 +62,67 @@ namespace sgcl::slog {
             size_t n = 0;
         };
 
+        // First, the context's own block of its arena, holds a with() of
+        // two attributes whole (about 280 bytes: the two, their keys and
+        // a short text, and the tree's three), so a per-request
+        // with("request_id", id) is this one managed object and its
+        // levels; a larger one goes on into blocks sized to it
         struct Context {
+            static constexpr size_t First = 320;
+
+            Context() noexcept {
+                arena.start(first, First);
+            }
+
             Arena arena;
-            std::vector<ContextLevel> levels;
+            // plain, the four below: built once and kept; a with() let go of holds less of them than of its managed copy,
+            // whose pages bring the cycle (0.05 of it for one short attribute, 1.06 for eight of 192 bytes: DESIGN 1419)
+            std::vector<ContextLevel> levels;   // plain: the logger's context (with() and group() of the program), as above
             const Attr* tree = nullptr;     // levels as groups, a Splice where the call's go
             size_t tree_n = 0;
+            // plain: the logger's context rendered once, the program's fields, as above
             std::string pre_text;           // " a=1 g.b=2"
+            // plain: the logger's group prefix, the program's names, as above
             std::string prefix_text;        // "g.h." for the call's keys
+            // plain: the logger's context rendered once, the program's fields, as above
             std::string pre_json;           // ",\"a\":1,\"g\":{\"b\":2"
             size_t opened = 0;              // the groups pre_json opened
             bool json_open = false;         // pre_json ends in an object just opened: no comma before the next
+            alignas(16) char first[First];
+        };
+
+        // The redaction and the hook a context is written with (a logger's;
+        // with_context's: the default redaction, no hook)
+        struct ContextRules {
+            const Redact* redact = nullptr;
+            const void* hook = nullptr;
         };
 
         // The groups of levels 1..G as a tree whose innermost group ends in
         // the Splice, and the two renderings, from the copied levels (data
         // alone: a copy reads nothing of the program's)
-        inline void build_context(Context& c) noexcept {
-            const size_t g = c.levels.size() - 1;
-            Attr* below = nullptr;
-            size_t below_n = 0;
-            for (size_t k = g + 1; k-- > 0;) {
-                const ContextLevel& l = c.levels[k];
-                Attr* list = c.arena.attrs(l.n + 1);
-                for (size_t i = 0; i < l.n; ++i) {
-                    list[i] = l.a[i];
-                }
-                Attr& last = list[l.n];
-                if (k == g) {
-                    last.value.kind = Kind::Splice;
-                } else {
-                    const ContextLevel& next = c.levels[k + 1];
-                    last.key = next.name;
-                    last.key_n = next.name_n;
-                    last.value.kind = Kind::Group;
-                    last.value.g = below;
-                    last.value.count = uint32_t(below_n);
-                }
-                below = list;
-                below_n = l.n + 1;
-            }
-            c.tree = below;
-            c.tree_n = below_n;
+        SGCL_API void build_context(Context& c, const ContextRules& rules) noexcept;
 
-            Lines w;      // the text, and the prefix of the groups
-            Lines j;      // the JSON
-            bool first = false;   // after "msg": a comma first
-            c.opened = 0;
-            for (size_t k = 0; k <= g; ++k) {
-                const ContextLevel& l = c.levels[k];
-                if (k) {
-                    w.prefix.put(l.name, l.name_n);
-                    w.prefix.put('.');
-                }
-                text_attrs(w, l.a, l.n);
-                // JSON: the groups not yet opened, opened only when the
-                // level writes something (slog's withAttrs)
-                const size_t mark = j.line.size();
-                bool f = first;
-                for (size_t i = c.opened + 1; i <= k; ++i) {
-                    if (!f) {
-                        j.line.put(',');
-                    }
-                    json_string(j.line, c.levels[i].name, c.levels[i].name_n);
-                    j.line.put(":{", 2);
-                    f = true;
-                }
-                if (json_attrs(j, l.a, l.n, f)) {
-                    c.opened = k;
-                    first = f;
-                } else {
-                    j.line.resize_down(mark);
-                }
-            }
-            c.pre_text.assign(w.line.data(), w.line.size());
-            c.prefix_text.assign(w.prefix.data(), w.prefix.size());
-            c.pre_json.assign(j.line.data(), j.line.size());
-            c.json_open = first;
-        }
+        SGCL_API void copy_levels(Context& c, const Context* old, Lines& w) noexcept;
 
-        inline void copy_levels(Context& c, const Context* old, Lines& w) noexcept {
-            if (!old) {
-                c.levels.push_back(ContextLevel{});
-                return;
-            }
-            for (const ContextLevel& l : old->levels) {
-                ContextLevel k;
-                k.name = c.arena.copy(l.name, l.name_n);
-                k.name_n = l.name_n;
-                k.a = copy_list(c.arena, w, l.a, l.n);
-                k.n = l.n;
-                c.levels.push_back(k);
-            }
-        }
+        SGCL_API tracked_ptr<Context> context_with(const Context* old, const Attr* a, size_t n, const ContextRules& rules = {});
 
-        inline tracked_ptr<Context> context_with(const Context* old, const Attr* a, size_t n) {
-            auto c = make_tracked<Context>();
-            Lines w;
-            copy_levels(*c, old, w);
-            ContextLevel& last = c->levels.back();
-            Attr* both = c->arena.attrs(last.n + n);
-            for (size_t i = 0; i < last.n; ++i) {
-                both[i] = last.a[i];
-            }
-            for (size_t i = 0; i < n; ++i) {
-                copy_attr(c->arena, w, a[i], both[last.n + i], Tail{}, 0);
-            }
-            last.a = both;
-            last.n += n;
-            build_context(*c);
-            return c;
-        }
+        SGCL_API tracked_ptr<Context> context_group(const Context* old, const char* name, size_t name_n, const ContextRules& rules = {}) noexcept;
 
-        inline tracked_ptr<Context> context_group(const Context* old, const char* name, size_t name_n) noexcept {
-            auto c = make_tracked<Context>();
-            Lines w;
-            copy_levels(*c, old, w);
-            ContextLevel k;
-            k.name = c->arena.copy(name, name_n);
-            k.name_n = name_n;
-            c->levels.push_back(k);
-            build_context(*c);
-            return c;
-        }
+        // The default redaction compiled once (options::redact as
+        // default_redact() gives it): what with_context's attributes are
+        // written with, and a logger of the default list shares; its
+        // address, for the look at whether a logger's is it
+        SGCL_API tracked_ptr<Redact> default_redact_state() noexcept;
+
+        SGCL_API const Redact* default_redact_address() noexcept;
+
+        // A list of keys compiled (any number, any length; empty keys left
+        // out), null for an empty list
+        SGCL_API tracked_ptr<Redact> compile_redact(const vector<string>& keys) noexcept;
+
+        // Whether a list is default_redact()'s, as it gives it
+        SGCL_API bool is_default_redact(const vector<string>& keys) noexcept;
 
         //----------------------------------------------------------------
         // Sampling: the first records of a (level, message) in a window,
@@ -183,7 +133,7 @@ namespace sgcl::slog {
             uint64_t count = 0;
         };
 
-        struct alignas(64) SampleSlot {
+        struct alignas(config::cache_line_size) SampleSlot {
             static constexpr size_t Buckets = 256;
 
             SlotLock lock;
@@ -200,51 +150,12 @@ namespace sgcl::slog {
             Sampler(const Sampler&) = delete;
             Sampler& operator=(const Sampler&) = delete;
 
-            ~Sampler() {
-                for (unsigned i = 0; i < Slots; ++i) {
-                    delete[] slots[i].counts;
-                }
-                delete[] slots;
-            }
+            SGCL_API ~Sampler();
 
             // Whether the record goes on; `report` the records left out in
             // the thread's last window, when this is the first record
             // after it
-            bool admit(slog::level l, const char* msg, size_t n, int64_t ns, uint64_t& report) noexcept {
-                const int64_t window = ns >= 0 ? ns / per : -((-ns + per - 1) / per);
-                uint64_t h = 1469598103934665603ull ^ uint64_t(uint8_t(l));
-                for (size_t i = 0; i < n; ++i) {
-                    h = (h ^ uint8_t(msg[i])) * 1099511628211ull;
-                }
-                SampleSlot& s = slots[Scheduler::worker_index()];
-                s.lock.lock();
-                if (!s.counts) [[unlikely]] {
-                    s.counts = new (std::nothrow) SampleCount[SampleSlot::Buckets];
-                    if (!s.counts) {
-                        s.lock.unlock();
-                        return true;
-                    }
-                }
-                if (s.dropped && s.drop_window != window) {
-                    report = s.dropped;
-                    s.dropped = 0;
-                }
-                SampleCount& c = s.counts[h % SampleSlot::Buckets];
-                if (c.window != window) {
-                    c.window = window;
-                    c.count = 0;
-                }
-                const uint64_t k = ++c.count;
-                const bool in = k <= first || (then && (k - first) % then == 0);
-                if (!in) {
-                    if (s.drop_window != window) {
-                        s.drop_window = window;
-                    }
-                    ++s.dropped;
-                }
-                s.lock.unlock();
-                return in;
-            }
+            SGCL_API bool admit(slog::level l, const char* msg, size_t n, int64_t ns, uint64_t& report) noexcept;
 
             const uint32_t first;
             const uint32_t then;
@@ -256,6 +167,31 @@ namespace sgcl::slog {
         // The logger's state
         //----------------------------------------------------------------
         struct LoggerState {
+            // ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+            static void _abi_layout() noexcept {
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Winvalid-offsetof"
+                static_assert(sizeof(LoggerState) == 152);
+                static_assert(alignof(LoggerState) == 8);
+                static_assert(offsetof(LoggerState, out) == 0);
+                static_assert(offsetof(LoggerState, ctx) == 8);
+                static_assert(offsetof(LoggerState, var) == 16);
+                static_assert(offsetof(LoggerState, sampler) == 24);
+                static_assert(offsetof(LoggerState, writer) == 32);
+                static_assert(offsetof(LoggerState, custom) == 56);
+                static_assert(offsetof(LoggerState, min) == 80);
+                static_assert(offsetof(LoggerState, format) == 81);
+                static_assert(offsetof(LoggerState, source) == 82);
+                static_assert(offsetof(LoggerState, utc) == 83);
+                static_assert(offsetof(LoggerState, buffered) == 84);
+                static_assert(offsetof(LoggerState, color) == 85);
+                static_assert(offsetof(LoggerState, fan) == 88);
+                static_assert(offsetof(LoggerState, redact) == 112);
+#pragma GCC diagnostic pop
+            }
+#endif
+            // ABI layout end
             tracked_ptr<Output> out;
             tracked_ptr<Context> ctx;
             tracked_ptr<LevelVarState> var;
@@ -267,33 +203,60 @@ namespace sgcl::slog {
             bool source = false;
             bool utc = false;
             bool buffered = false;
+            bool color = false;                         // text lines in colour (options::color, and the writer shows it)
+            vector<tracked_ptr<LoggerState>> fan;       // a fanout's loggers (Format::Fan), each with its level and output
+            tracked_ptr<Redact> redact;                 // options::redact compiled; null: nothing redacted
+            function<decision<slog::attr>(const slog::attr_path&, const slog::attr&)> replace;   // options::replace_attr
+
+            SGCL_INLINE_HOT ContextRules rules() const noexcept {
+                return ContextRules{redact.get(), replace ? &replace : nullptr};
+            }
 
             SGCL_INLINE_HOT bool enabled(slog::level l) const {
+                if (format == Format::Fan) [[unlikely]] {
+                    return fan_enabled(l);
+                }
                 const int least = var ? int(var->value.load(std::memory_order_relaxed)) : int(min);
                 if (int(l) < least) {
                     return false;
                 }
                 return format != Format::Custom || out->custom.enabled(l);
             }
+
+            SGCL_API bool fan_enabled(slog::level l) const;
         };
 
         // What a logger given an empty io::writer writes to: every write
         // fails, so its records are counted as lost and said once on
         // stderr, as a failed write's are
         struct NoWriter {
-            SGCL_INLINE_HOT expected<size_t, io::error> write(const slice<const byte>&) const noexcept {
+            using families = sgcl::families<io::family::writer>;
+
+            SGCL_INLINE_HOT expected<size_t, io::error> write(span<const byte>) const noexcept {
                 return unexpected(io::error(io::errc::closed, "write to an empty io::writer"));
             }
         };
 
-        inline NoWriter no_writer;
+        SGCL_API extern constinit NoWriter no_writer;
 
+    }
+}
+
+namespace sgcl::inline v1::io::detail {
+    // The library's writer of nothing lives for the life of the process: a
+    // value made of it needs no owner (io/detail/bind.h)
+    template<>
+    inline constexpr bool ProcessLifetime<slog::detail::NoWriter> = true;
+}
+
+namespace sgcl::inline v1::slog {
+    namespace detail {
         SGCL_INLINE_HOT tracked_ptr<LoggerState> copy_state(const LoggerState& s) noexcept {
             return make_tracked<LoggerState>(s);
         }
 
         SGCL_INLINE_HOT void set_output(LoggerState& s) noexcept {
-            if (s.format == Format::Custom) {
+            if (s.format == Format::Custom || s.format == Format::Fan) {
                 s.out = make_tracked<Output>(s.custom);
             } else {
                 s.out = make_tracked<Output>(s.format, s.writer, s.buffered);
@@ -303,29 +266,18 @@ namespace sgcl::slog {
         SGCL_INLINE_HOT tracked_ptr<LoggerState> default_state() noexcept {
             auto s = make_tracked<LoggerState>();
             s->writer = io::writer(io::stderr);
+            s->redact = default_redact_state();
             set_output(*s);
             return s;
         }
 
         // The local offset of a second, remembered for the second: the
         // zone's rules are looked up once a second on each thread
-        inline int32_t local_offset(int64_t ns) noexcept {
-            struct Cache {
-                int64_t second = INT64_MIN;
-                int32_t offset = 0;
-            };
-            thread_local Cache cache;
-            const int64_t s = floor_div(ns, 1000000000);
-            if (s != cache.second) {
-                cache.offset = time::detail::zone_access::offset_at(time::detail::local_data(), s);
-                cache.second = s;
-            }
-            return cache.offset;
-        }
+        SGCL_API int32_t local_offset(int64_t ns) noexcept;
 
-        // The line a record is made in: the thread's, grown once to the
-        // largest record; plain memory, no tracked word (condition 2 of
-        // the auditor). A record made while one is being made on the same
+        // The line a record is made in: the thread's, grown to the record
+        // and given back after one past 64 KiB (Lines::release_large);
+        // plain memory, no tracked word (condition 2 of the auditor). A record made while one is being made on the same
         // thread (a to_text that logs) gets lines of its own, and so does a
         // record made after the thread's Scratch is gone: exit() destroys
         // the main thread's thread_locals before it runs the atexit
@@ -333,10 +285,7 @@ namespace sgcl::slog {
         // may still come (the collector's lines drained at exit, a record
         // from a static's destructor); the flag outlives it, it has no
         // destructor
-        inline bool& scratch_gone() noexcept {
-            thread_local bool gone = false;
-            return gone;
-        }
+        SGCL_API bool& scratch_gone() noexcept;
 
         struct Scratch {
             Lines lines;
@@ -352,123 +301,54 @@ namespace sgcl::slog {
         };
 
         // The thread's Scratch; null once it is gone
-        inline Scratch* scratch() noexcept {
-            if (scratch_gone()) [[unlikely]] {
-                return nullptr;
-            }
-            thread_local Scratch s;
-            return &s;
+        SGCL_API Scratch* scratch() noexcept;
+
+        SGCL_API void source_text(Lines& w, const source_location& where) noexcept;
+
+        SGCL_API void colorize_text(Lines& w, slog::level l) noexcept;
+
+        SGCL_API void render_text(Lines& w, const LoggerState& st, slog::level l, const message& m, int64_t ns, int32_t offset, const Attr* a, size_t n, const Context* task = nullptr);
+
+        SGCL_API void render_json(Lines& w, const LoggerState& st, slog::level l, const message& m, int64_t ns, int32_t offset, const Attr* a, size_t n, const Context* task = nullptr);
+
+        SGCL_API void emit(const LoggerState& st, slog::level l, const message& m, const Attr* a, size_t n, bool sample = true);
+
+        // r to the logger's handler of the program: as it is when nothing in
+        // it is redacted or touched by the hook and the look reached all of
+        // it (the stack's net, DESIGN 1622), else a copy with both done,
+        // valid for the call as r is; with a hook, a record whose reading runs
+        // the program's code (reads_plain false for a value of it, or a value
+        // that writes itself) is copied first and the hook given the copy
+        // (src/slog/redact.cpp)
+        SGCL_API void handle_applied(const record& r, const LoggerState& st);
+
+        // The copies handle_applied made (the tests: an untouched record is
+        // passed on as it is)
+        SGCL_API extern std::atomic<uint64_t> rules_copies;
+
+        //----------------------------------------------------------------
+        // The attributes of a task (with_context)
+        //----------------------------------------------------------------
+        // A context of one level, in a task_local: what with_context set
+        // for the task and the tasks it starts, rendered once there
+        SGCL_API extern constinit async::task_local<tracked_ptr<Context>> task_context;
+
+        // The task's context now: null outside a task and in a task that
+        // has none (one load of the frame and a walk of its few nodes)
+        SGCL_INLINE_HOT const Context* task_context_now() noexcept {
+            const async::detail::TaskLocals* n = async::detail::find_task_local(&task_context);
+            return n ? static_cast<const async::detail::TaskLocalValue<tracked_ptr<Context>>*>(n)->value.get() : nullptr;
         }
 
-        inline void source_text(Lines& w, const std::source_location& where) noexcept {
-            Buf& t = w.tmp;
-            t.clear();
-            t.put(where.file_name());
-            t.put(':');
-            put_uint(t, where.line());
-            text_string(w.line, t.data(), t.size());
-        }
-
-        inline void render_text(Lines& w, const LoggerState& st, slog::level l, const message& m, int64_t ns, int32_t offset, const Attr* a, size_t n) {
-            Buf& b = w.line;
-            char* o = b.reserve(5 + TimeTextSize + 7 + 16);
-            std::memcpy(o, "time=", 5);
-            size_t k = 5 + time_text(o + 5, ns, offset);
-            std::memcpy(o + k, " level=", 7);
-            k += 7;
-            k += level_text(o + k, l);
-            b.commit(k);
-            if (st.source) {
-                b.put(" source=", 8);
-                source_text(w, m.where());
-            }
-            b.put(" msg=", 5);
-            text_string(b, Access::text(m), Access::size(m));
-            w.prefix.clear();
-            if (st.ctx) {
-                b.put(st.ctx->pre_text);
-                w.prefix.put(st.ctx->prefix_text);
-            }
-            text_attrs(w, a, n);
-            b.put('\n');
-        }
-
-        inline void render_json(Lines& w, const LoggerState& st, slog::level l, const message& m, int64_t ns, int32_t offset, const Attr* a, size_t n) {
-            Buf& b = w.line;
-            char* o = b.reserve(9 + TimeTextSize + 12 + 16);
-            std::memcpy(o, "{\"time\":\"", 9);
-            size_t k = 9 + time_json(o + 9, ns, offset);
-            std::memcpy(o + k, "\",\"level\":\"", 11);
-            k += 11;
-            k += level_text(o + k, l);
-            o[k++] = '"';
-            b.commit(k);
-            if (st.source) {
-                const std::source_location& s = m.where();
-                b.put(",\"source\":{", 11);
-                bool first = true;
-                const size_t fn = std::strlen(s.function_name());
-                if (fn) {
-                    b.put("\"function\":", 11);
-                    json_string(b, s.function_name(), fn);
-                    first = false;
-                }
-                const size_t file = std::strlen(s.file_name());
-                if (file) {
-                    if (!first) {
-                        b.put(',');
-                    }
-                    b.put("\"file\":", 7);
-                    json_string(b, s.file_name(), file);
-                    first = false;
-                }
-                if (s.line()) {
-                    if (!first) {
-                        b.put(',');
-                    }
-                    b.put("\"line\":", 7);
-                    put_uint(b, s.line());
-                }
-                b.put('}');
-            }
-            b.put(",\"msg\":", 7);
-            json_string(b, Access::text(m), Access::size(m));
-            bool first = false;
-            size_t opened = 0;
-            const Context* c = st.ctx.get();
-            if (c) {
-                b.put(c->pre_json);
-                opened = c->opened;
-                first = c->json_open;
-            }
-            if (n) {
-                const size_t mark = b.size();
-                bool f = first;
-                const size_t groups = c ? c->levels.size() - 1 : 0;
-                for (size_t j = opened + 1; j <= groups; ++j) {
-                    if (!f) {
-                        b.put(',');
-                    }
-                    json_string(b, c->levels[j].name, c->levels[j].name_n);
-                    b.put(":{", 2);
-                    f = true;
-                }
-                if (json_attrs(w, a, n, f)) {
-                    opened = groups;
-                } else {
-                    b.resize_down(mark);
-                }
-            }
-            char* e = b.reserve(opened + 2);
-            for (size_t i = 0; i < opened; ++i) {
-                e[i] = '}';
-            }
-            e[opened] = '}';
-            e[opened + 1] = '\n';
-            b.commit(opened + 2);
-        }
-
-        inline void emit(const LoggerState& st, slog::level l, const message& m, const Attr* a, size_t n, bool sample = true);
+        //----------------------------------------------------------------
+        // Colour of a text line (options::color)
+        //----------------------------------------------------------------
+        // The line as written, coloured afterwards: each key and its "="
+        // dim, the level's value in the level's colour (DEBUG bright black,
+        // INFO green, WARN yellow, ERROR and above red, bold), the time
+        // dim. A key or a value in quotes is read to its closing quote, an
+        // escaped quote inside; the line is SGR, nothing else changed
+        SGCL_API void colorize_text(Lines& w, slog::level l) noexcept;
 
         // The line of the records a sampler left out, before the first
         // record after their window
@@ -478,66 +358,21 @@ namespace sgcl::slog {
             emit(st, slog::level::warn, m, pack.attrs, 1, false);
         }
 
-        SGCL_NOINLINE inline void emit(const LoggerState& st, slog::level l, const message& m, const Attr* a, size_t n, bool sample) {
-            drain_collector_if_pending();   // the collector's lines first, when collector_log has some waiting
-            const int64_t ns = time::detail::now_nanos();
-            if (sample && st.sampler) {
-                uint64_t report = 0;
-                const bool in = st.sampler->admit(l, Access::text(m), Access::size(m), ns, report);
-                if (report) {
-                    report_sampled(st, report);
-                }
-                if (!in) {
-                    return;
-                }
-            }
-            const int32_t offset = st.utc ? 0 : local_offset(ns);
-            if (st.format == Format::Custom) {
-                RecordData d;
-                d.ns = ns;
-                d.offset = offset;
-                d.utc = st.utc;
-                d.has_source = st.source;
-                d.lvl = l;
-                d.msg = Access::text(m);
-                d.msg_n = Access::size(m);
-                d.where = m.where();
-                if (st.ctx) {
-                    d.attrs = st.ctx->tree;
-                    d.n = st.ctx->tree_n;
-                    d.tail = Tail{a, n};
-                } else {
-                    d.attrs = a;
-                    d.n = n;
-                }
-                st.out->custom.handle(Access::make(d));
-                return;
-            }
-            Scratch* s = scratch();
-            Lines own;
-            const bool nested = !s || s->busy;
-            Lines& w = nested ? own : s->lines;
-            if (!nested) {
-                s->busy = true;
-            }
-            struct Release {
-                Scratch* s;
-                bool nested;
-                ~Release() {
-                    if (!nested) {
-                        s->busy = false;
-                    }
-                }
-            } release{s, nested};
-            w.line.clear();
-            if (st.format == Format::Json) {
-                render_json(w, st, l, m, ns, offset, a, n);
-            } else {
-                render_text(w, st, l, m, ns, offset, a, n);
-            }
-            st.out->write(st.out, w.line.data(), w.line.size(), l);
-        }
+        SGCL_API SGCL_NOINLINE void emit(const LoggerState& st, slog::level l, const message& m, const Attr* a, size_t n, bool sample);
     }
+
+    // The keys whose values a logger writes as [REDACTED] by default
+    // (options::redact): the OWASP Logging Cheat Sheet's secrets — password,
+    // passwd, secret, token, api_key, apikey, authorization, cookie,
+    // set-cookie, private_key, client_secret, access_token, refresh_token
+    SGCL_API vector<string> default_redact();
+
+    // The keys of the record's own fields, as options::replace_attr sees
+    // them (Go's slog.TimeKey, LevelKey, MessageKey, SourceKey)
+    inline constexpr const char* time_key = "time";
+    inline constexpr const char* level_key = "level";
+    inline constexpr const char* message_key = "msg";
+    inline constexpr const char* source_key = "source";
 
     // What a logger is made with (slog.HandlerOptions and the choice of
     // handler): text lines on io::stderr at info, in the local time, by
@@ -552,6 +387,11 @@ namespace sgcl::slog {
         bool json = false;                         // JSON lines (slog.JSONHandler), text lines otherwise (slog.TextHandler)
         bool source = false;                       // where the call is, file:line, as `source` (slog's AddSource)
         bool utc = false;                          // the time in UTC, not the local zone
+        // Text lines in colour, the time and the keys dim and the level in
+        // its colour, when the writer is a terminal that shows colour and
+        // the environment allows it (io::terminal_colors: NO_COLOR,
+        // FORCE_COLOR, TERM); plain text otherwise, and always for JSON
+        bool color = false;
         // Lines gathered per worker and written a batch at a time (32 KB):
         // when the batch is full, at a record of warn and up, when the
         // worker goes to sleep, at flush() and at exit. The order across
@@ -568,6 +408,52 @@ namespace sgcl::slog {
         uint32_t sample_first = 0;
         uint32_t sample_then = 0;
         sgcl::duration sample_per = {};
+        // Keys whose values are written as [REDACTED], compared without
+        // case, at any depth (a group's attributes, a described type's
+        // fields, a view's entries, with()'s and with_context's): the
+        // default list (default_redact()); empty: nothing redacted by key.
+        // Inside a container value (a container, a variant or a document
+        // held by a described type's field, a view's entry or another
+        // container) and inside an encoding::json given as an attribute's
+        // own value (its compact text, made when written) the look covers
+        // a map's keys, the fields of a described type held in it and a
+        // document's member names (encoding::json, a type with to_json):
+        // the value under a key on the list is written as [REDACTED], by
+        // the text and JSON writers, in with()'s copies, and when a handler
+        // reads the value (text(), json(), as_string(), as_group(), a
+        // clone(): the program's handler and hook, memory, syslog, journald,
+        // os_log), at the cost of the look only when a list is set (a
+        // document's members once each; one with a name on the list copied
+        // with the mark: DESIGN 1005). Not covered: keys inside a value's
+        // own text (a string, a type with to_text or to_string other than
+        // encoding::json). A group, a described type or a view under such a
+        // key is written whole as [REDACTED] (its fields never looked at); a
+        // logger's own group(name) is a prefix, not a value: its name is not
+        // checked.
+        // Any number of keys, of any length. with_context's attributes are
+        // written with the default list whatever a logger's (a logger of
+        // another list writes them again for each record)
+        vector<string> redact = default_redact();
+        // Each attribute (a group's attributes one by one, never the group;
+        // on a text or JSON writer also time, level, msg and source under
+        // their keys, as Go's ReplaceAttr — a handler of the program gets
+        // the record's own fields as they are and applies its own rules to
+        // them), after redact: the hook sees [REDACTED] as the value of an
+        // attribute whose key is on the list (a group under such a key: one
+        // attribute, [REDACTED]), never the secret; a container or a document
+        // in its value reads with the list's look, and an attribute made of
+        // the record's values (slog::attr(key, a.value()), a group of them,
+        // replace(a)) is copied with it (DESIGN 1005). allow keeps it, deny drops it, replace writes
+        // the decision's attribute instead (a new key, a new value, a group
+        // in its place; redacted again by key; never given to the hook
+        // again). `groups` is a view of the
+        // writing's own stack: kept by nothing past the call. Called on the
+        // thread that logs, for every attribute of every record that passes
+        // the level (a with()'s once, when it is made): return quickly,
+        // never block. An exception from it: the attribute written as it is
+        // and the exception's text added under "!replace_attr" (a log call
+        // never throws because of a hook)
+        function<decision<slog::attr>(const slog::attr_path& groups, const slog::attr& a)> replace_attr;
     };
 
     namespace detail {
@@ -590,28 +476,7 @@ namespace sgcl::slog {
         : _s(detail::default_state()) {
         }
 
-        explicit logger(const options& o) noexcept
-        : _s(make_tracked<detail::LoggerState>()) {
-            detail::LoggerState& s = *_s;
-            s.min = o.level;
-            if (o.level_var) {
-                s.var = detail::Access::state(*o.level_var);
-            }
-            s.source = o.source;
-            s.utc = o.utc;
-            s.buffered = o.buffered;
-            if (o.sample_per.nanoseconds() > 0) {
-                s.sampler = make_tracked<detail::Sampler>(o.sample_first, o.sample_then, o.sample_per.nanoseconds());
-            }
-            if (o.handler) {
-                s.format = detail::Format::Custom;
-                s.custom = o.handler;
-            } else {
-                s.format = o.json ? detail::Format::Json : detail::Format::Text;
-                s.writer = o.out ? o.out : io::writer(detail::no_writer);
-            }
-            detail::set_output(s);
-        }
+        SGCL_API explicit logger(const options& o) noexcept;
 
         // Text lines on out from level l
         SGCL_INLINE_HOT explicit logger(const io::writer& out, slog::level l = slog::level::info) noexcept
@@ -627,24 +492,45 @@ namespace sgcl::slog {
         // With), rendered once, now
         template<class... A>
         SGCL_INLINE_HOT logger with(const A&... kv) const {
+            if (_s->format == detail::Format::Fan) [[unlikely]] {   // each logger of a fanout with them
+                auto s = detail::copy_state(*_s);
+                for (auto& f : s->fan) {
+                    f = logger(f).with(kv...)._s;
+                }
+                return logger(std::move(s));
+            }
             detail::Pack<A...> pack(kv...);
             auto s = detail::copy_state(*_s);
-            s->ctx = detail::context_with(_s->ctx.get(), pack.attrs, pack.Count);
+            s->ctx = detail::context_with(_s->ctx.get(), pack.attrs, pack.Count, _s->rules());
             return logger(std::move(s));
         }
 
         // A logger whose later attributes, its with()'s and its records',
         // are in a group of this name (slog's WithGroup); an empty name
-        // is no group
-        SGCL_INLINE_HOT logger group(const char* name) const noexcept {
+        // is no group. The name is kept (copied into the logger's context)
+        SGCL_INLINE_HOT logger group(const string& name) const noexcept {
+            if (_s->format == detail::Format::Fan) [[unlikely]] {
+                auto s = detail::copy_state(*_s);
+                for (auto& f : s->fan) {
+                    f = logger(f).group(name)._s;
+                }
+                return logger(std::move(s));
+            }
             auto s = detail::copy_state(*_s);
-            const size_t n = name ? std::strlen(name) : 0;
-            if (n) {
-                s->ctx = detail::context_group(_s->ctx.get(), name, n);
+            if (!name.empty()) {
+                s->ctx = detail::context_group(_s->ctx.get(), name.data(), name.size(), _s->rules());
             }
             return logger(std::move(s));
         }
 
+        // The verbs: a record of the message and the attributes, written
+        // now. A text argument is read where it lies, never copied: the
+        // arguments stay alive and unchanged by the code the call runs (a
+        // getter, a hook). A value of the program the call's own code
+        // changes while it is written (slog::value) is written as
+        // "!ERROR:slog: the program's code changed the value while it was
+        // written", an inline group's attribute keyed "!ERROR"; nothing is
+        // thrown. Its limits are slog::value's (record.h)
         template<class... A>
         SGCL_INLINE_HOT void debug(message m, const A&... kv) const {
             _log(slog::level::debug, m, kv...);
@@ -679,18 +565,26 @@ namespace sgcl::slog {
         // The batches written now (a buffered logger)
         SGCL_INLINE_HOT void flush() const {
             detail::drain_collector_if_pending();
+            for (const auto& f : _s->fan) {
+                logger(f).flush();
+            }
             _s->out->flush();
         }
 
-        // The records whose write failed
+        // The records whose write failed (of every logger of a fanout)
         SGCL_INLINE_HOT uint64_t dropped() const noexcept {
-            return _s->out->dropped.load(std::memory_order_relaxed);
+            uint64_t n = _s->out->dropped.load(std::memory_order_relaxed);
+            for (const auto& f : _s->fan) {
+                n += logger(f).dropped();
+            }
+            return n;
         }
 
     private:
         friend struct detail::Access;
         friend struct sgcl::detail::HandleWord;
         friend logger detail::buffered_copy(const logger& l) noexcept;
+        friend logger fanout(const vector<logger>& loggers) noexcept;
 
         SGCL_INLINE_HOT explicit logger(tracked_ptr<detail::LoggerState> s) noexcept
         : _s(std::move(s)) {
@@ -734,13 +628,10 @@ namespace sgcl::slog {
         }
 
         // The default logger: a handle in an atomic of its word
-        // (core/atomic.h over handle_word.h), kept by a rooted made once
+        // (core/atomic.h over handle_word.h), kept by a box made once
         // and never destroyed: a record may come from a static's
-        // destructor, after a static rooted would be gone
-        inline sgcl::atomic<logger>& default_word() noexcept {
-            static rooted<sgcl::atomic<logger>>* word = new rooted<sgcl::atomic<logger>>(std::in_place);
-            return **word;
-        }
+        // destructor, after a static box would be gone
+        SGCL_API sgcl::atomic<logger>& default_word() noexcept;
     }
 
     // The logger the free functions write through: text on io::stderr at
@@ -752,6 +643,33 @@ namespace sgcl::slog {
     // The default logger from now on, for every thread; atomic
     SGCL_INLINE_HOT void set_default(const logger& l) noexcept {
         detail::default_word().store(l, std::memory_order_release);
+    }
+
+    // One logger over several (Go 1.26's slog.NewMultiHandler): a record
+    // goes to each logger whose level takes it, written by it as it writes
+    // (its output, text or JSON, its own with() attributes); with() and
+    // group() of the fanout are each logger's. JSON to a file at debug and
+    // text on the console at warn:
+    //
+    //     slog::logger log = slog::fanout({slog::logger(slog::options{.out = file, .level = slog::level::debug, .json = true}),
+    //                                      slog::logger(io::stderr, slog::level::warn)});
+    SGCL_API logger fanout(const vector<logger>& loggers) noexcept;
+
+    // The attributes every record logged in this task from now on gets,
+    // and in every task it starts from then (Java's MDC, .NET's logging
+    // scopes, a Go handler reading its context): a request's id set once
+    // at its start is in the lines of everything its handler logs.
+    // `co_await slog::with_context("request_id", id);` — a task_local of
+    // the async module, so a child's are the child's and the parent keeps
+    // its own; a second call adds to what the task has. They come after
+    // the message, before the logger's own attributes, at the top level
+    // (outside the logger's groups); a handler of the program gets them
+    // first in the record's attributes. Outside a task nothing is set
+    template<class... A>
+    [[nodiscard]] SGCL_INLINE_HOT auto with_context(const A&... kv) {
+        detail::Pack<A...> pack(kv...);
+        tracked_ptr<detail::Context> c = detail::context_with(detail::task_context_now(), pack.attrs, pack.Count, detail::ContextRules{detail::default_redact_address(), nullptr});
+        return detail::task_context.set(std::move(c));
     }
 
     template<class... A>

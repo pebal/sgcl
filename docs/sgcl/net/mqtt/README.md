@@ -3,7 +3,7 @@
 # sgcl::net::mqtt
 
 ```cpp
-#include "sgcl/net/mqtt.h"   // namespace sgcl::net::mqtt
+#include <sgcl/net/mqtt.h>   // namespace sgcl::net::mqtt
 ```
 
 MQTT, the publish and subscribe protocol of devices and services (OASIS MQTT 5.0 and 3.1.1), both sides: a
@@ -21,7 +21,8 @@ topic, correlation data), the reason codes of every refusal. Under 3.1.1 the pro
 
 1. A URL names the broker: `mqtt://host[:1883]`, `mqtts://host[:8883]` (TLS from the first byte),
    `ws://host/path` and `wss://host/path` (a WebSocket of subprotocol `mqtt`); the user and the password in it are
-   the credentials when the [options](client-options.md) have none.
+   the credentials when the [options](client-options.md) have none. They go in CONNECT alone: the WebSocket's
+   request names the URL without them, and an error quotes the URL without them.
 2. A [message](message/README.md) is a topic, a payload of bytes, a QoS, a retain flag and MQTT 5's properties. A
    topic has no wildcard; a filter may have `+` for one level and `#` for the rest; a topic starting with `$` is not
    matched by a wildcard at its first level.
@@ -31,7 +32,19 @@ topic, correlation data), the reason codes of every refusal. Under 3.1.1 the pro
    ("0x87 Not authorized"); [reason_of](reason_of.md) reads the code back.
 5. Every call that waits has two forms, `publish(...)` on a thread and `co_await async_publish(...)` in a task. A
    client is safe from many tasks at once: each call waits only for its own acknowledgement.
-6. The broker keeps sessions, queued messages and retained messages in memory: they go with the process.
+6. The broker keeps sessions, queued messages and retained messages in memory: they go with the process. Each is
+   bounded, and with `authenticate` set one user holds at most a share of the sessions and of the retained messages, a
+   tenth of each by default; a share by peer address is the program's choice, off by default
+   ([broker](broker/README.md)).
+7. A [client](client/README.md) is a handle of one word: a copy is the same session. An empty one
+   (default-constructed) throws `std::logic_error` from every operation but `operator bool` and `==`.
+8. A payload is bytes, in four forms: an object of the [bytes](../../core/family/bytes.md) family (a `string`, a
+   `vector<byte>`, a slice, a class of the program) kept with its owner, no copy; a `span<const byte>` or a
+   `string_view` (a literal, a `std::string`) copied once, into a byte buffer of its size class (at most about 1.55
+   times the bytes below 32 752 bytes, twice up to 128 KiB), where a message is made; `nullptr` refused at compile time.
+   [publish](client/publish.md) on a thread makes the PUBLISH of the caller's bytes and copies nothing else;
+   `async_publish` makes the message at the call, so a task's arguments may be temporaries. A received payload is a
+   string of its own: its [text](message/text.md) is that string.
 
 ## Functions
 

@@ -3,11 +3,10 @@
 # sgcl::encoding::varint::read_signed, async_read_signed
 
 ```cpp
-static expected<pair<int64_t, size_t>, error> read_signed(const slice<const byte>& at)       // (1)
-    noexcept;
+static expected<pair<int64_t, size_t>, error> read_signed(span<const byte> at) noexcept;     // (1)
 static expected<optional<int64_t>, io::error> read_signed(const io::buffered_reader& in);    // (2)
 static async::task<expected<optional<int64_t>, io::error>>
-    async_read_signed(const io::buffered_reader& in) noexcept;                               // (3)
+    async_read_signed(const io::buffered_reader& in);                                        // (3)
 ```
 
 The signed forms of [read](read.md): the varint read as `read` reads it, and its zigzag undone — 0, 1, 2, 3 to 0,
@@ -39,15 +38,17 @@ Linear in the bytes of the number, ten at most.
 ## Exceptions
 
 - (1) None.
+- (2–3) `std::logic_error` when `in` is empty (default-constructed); (3) throws it at the call, before a task is
+  made.
 - (2) What the read of the stream under `in` throws; the streams of the library throw nothing.
-- (3) None.
+- (3) The task's own exceptions are the task's: its `co_await` rethrows them.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

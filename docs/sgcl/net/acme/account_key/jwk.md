@@ -29,17 +29,17 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/acme.h"
+#include <sgcl/io.h>
+#include <sgcl/net/acme.h>
 
 using namespace sgcl;
 
 int main() {
     net::acme::account_key key;
     auto jwk = encoding::json::parse(key.jwk());
-    string kty = (*jwk)["kty"].as_string(string());
-    string crv = (*jwk)["crv"].as_string(string());
-    println("{} {} {}", kty, crv, (*jwk)["x"].as_string(string()).size());
+    string kty = (*jwk)["kty"].as_string();
+    string crv = (*jwk)["crv"].as_string();
+    println("{} {} {}", kty, crv, (*jwk)["x"].as_string().size());
 }
 ```
 

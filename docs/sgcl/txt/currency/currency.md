@@ -4,16 +4,20 @@
 
 ```cpp
 constexpr currency() noexcept = default;    // (1)
-explicit currency(const string& code);      // (2)
+explicit currency(string_view code);        // (2)
+currency(std::nullptr_t) = delete;          // (3)
 ```
 
 Constructs a currency.
 
 1. No currency: its [operator bool](operator_bool.md) is `false`, and a [number_format](../number_format/README.md)
    of a currency style then takes the locale's region's.
-2. The currency of the code `code`, three ASCII letters in any case, as [parse](parse.md) reads it: a code the
+2. The currency of the code `code`, three ASCII letters in any case, given as a
+   [string_view](../../core/aliases.md), which every text converts to, as [parse](parse.md) reads it: a code the
    program itself writes. A code ISO 4217 does not list is a currency still, with two digits and its code for a
    symbol.
+3. Deleted: `currency(nullptr)` does not compile, nor does `currency(0)`, which would otherwise reach the code's
+   view.
 
 ## Parameters
 
@@ -32,8 +36,8 @@ Constant.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

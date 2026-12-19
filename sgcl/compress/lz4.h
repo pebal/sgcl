@@ -5,14 +5,29 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "detail/codec_stream.h"
-#include "detail/lz4_frame.h"
-#include "../io/detail/bytes.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
 
+#include <sgcl/compress/detail/codec_stream.h>
+#include <sgcl/compress/family.h>
+#include <sgcl/compress/detail/lz4_frame.h>
+#include <sgcl/compress/limits.h>
+#include <sgcl/compress/mixin/compressor.h>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/core/family.h>
+#include <sgcl/core/slice.h>
+#include <sgcl/core/vector.h>
+#include <sgcl/io/detail/bind.h>
+#include <sgcl/io/reader.h>
+#include <sgcl/io/writer.h>
+
+#include <cstddef>
+#include <cstdint>
 #include <stdexcept>
-#include <string>
 
-namespace sgcl::compress {
+namespace sgcl::inline v1::compress {
     // LZ4 (.lz4): the frame format of lz4 1.6 and later, and the block
     // format alone. The fastest of the module's formats both ways, at a
     // lower ratio than DEFLATE: a byte-aligned LZ77 with no entropy coding.
@@ -23,8 +38,11 @@ namespace sgcl::compress {
     // content's checksum. Frames one after another are read as one, as
     // lz4 -d reads them, skippable frames passed over, and the legacy
     // frames of lz4 -l read.
-    class lz4 {
+    class lz4
+    : public mixin::compressor<lz4> {
     public:
+        using families = sgcl::families<family::compressor>;
+
         using error = compress::error;
 
         // How hard the compressor works, on lz4's scale (1 fast, 2 two
@@ -83,107 +101,48 @@ namespace sgcl::compress {
         class writer;
         class reader;
 
-        SGCL_INLINE_HOT static vector<byte> compress(const slice<const byte>& data) noexcept {
-            return _compress(data, options{});
-        }
+        SGCL_API static vector<byte> compress(span<const byte> data) noexcept;
 
         // One frame, the content's size in its header. Options out of range
         // are the program's mistake: std::invalid_argument (the writer's
         // first write reports it as errc::invalid_argument)
-        static vector<byte> compress(const slice<const byte>& data, const options& o) {
-            auto s = detail::Lz4Settings::of(o);
-            if (s.error) {
-                throw std::invalid_argument(std::string("compress::lz4: ") + s.error);
-            }
-            return _compress(data, o);
-        }
+        SGCL_API static vector<byte> compress(span<const byte> data, const options& o);
 
-        SGCL_INLINE_HOT static vector<byte> compress(const string& text) noexcept {
-            return _compress(io::detail::bytes_of(text), options{});
-        }
+        // Text — a string, a text slice, a std::string, a literal, a
+        // std::string_view: the provider's compress(string_view) and its
+        // form with the options (mixin/compressor.h), the text's bytes
+        // where they lie
+        using compressor::compress;
 
-        SGCL_INLINE_HOT static vector<byte> compress(const string& text, const options& o) {
-            return compress(io::detail::bytes_of(text), o);
-        }
+        SGCL_API static expected<vector<byte>, error> decompress(span<const byte> data) noexcept;
 
-        // A literal, a character array, a std::string_view: the text's
-        // bytes as the string's overload takes them
-        template<sgcl::detail::TextArgument T>
-        SGCL_INLINE_HOT static vector<byte> compress(const T& text) noexcept {
-            return _compress(slice<const byte>(text), options{});
-        }
+        SGCL_API static expected<vector<byte>, error> decompress(span<const byte> data, const limits& l) noexcept;
 
-        template<sgcl::detail::TextArgument T>
-        SGCL_INLINE_HOT static vector<byte> compress(const T& text, const options& o) {
-            return compress(slice<const byte>(text), o);
-        }
-
-        SGCL_INLINE_HOT static expected<vector<byte>, error> decompress(const slice<const byte>& data) noexcept {
-            return decompress(data, options{}, limits{});
-        }
-
-        SGCL_INLINE_HOT static expected<vector<byte>, error> decompress(const slice<const byte>& data, const limits& l) noexcept {
-            return decompress(data, options{}, l);
-        }
-
-        SGCL_INLINE_HOT static expected<vector<byte>, error> decompress(const slice<const byte>& data, const options& o) noexcept {
-            return decompress(data, o, limits{});
-        }
+        SGCL_API static expected<vector<byte>, error> decompress(span<const byte> data, const options& o) noexcept;
 
         // Every frame, one after another, up to the limit's size; every
         // checksum the frames carry checked. Of the options only the
         // dictionary and its id are read
-        static expected<vector<byte>, error> decompress(const slice<const byte>& data, const options& o, const limits& l) noexcept {
-            const uint8_t* p = detail::bytes(data);
-            if (o.dictionary.empty()) {
-                return detail::lz4_decompress_all(p, data.size(), l);
-            }
-            detail::Lz4FrameDecoder d(o, l);
-            return detail::decompress_with(d, p, data.size(), l, data.size() * 4);
-        }
+        SGCL_API static expected<vector<byte>, error> decompress(span<const byte> data, const options& o, const limits& l) noexcept;
 
         // The block format alone: no header, no checksum, no size, what
         // LZ4_compress_default and LZ4_compress_HC make. Of the options the
-        // level and the dictionary are read
-        SGCL_INLINE_HOT static vector<byte> compress_block(const slice<const byte>& data) noexcept {
-            return compress_block(data, options{});
-        }
+        // level and the dictionary are read. More than 0x7E000000 bytes
+        // (LZ4_MAX_INPUT_SIZE) is std::invalid_argument, as the reference
+        // refuses them: a block's 32-bit positions do not reach past it
+        SGCL_API static vector<byte> compress_block(span<const byte> data);
 
-        static vector<byte> compress_block(const slice<const byte>& data, const options& o) noexcept {
-            auto s = detail::Lz4Settings::of(o);
-            return detail::lz4_compress_raw(detail::bytes(data), data.size(), s.level, s.dictionary);
-        }
+        SGCL_API static vector<byte> compress_block(span<const byte> data, const options& o);
 
         // A block of the block format, into at most max_size bytes (the
         // size the caller kept beside it, as LZ4_decompress_safe's
         // capacity): more is errc::too_large
-        SGCL_INLINE_HOT static expected<vector<byte>, error> decompress_block(const slice<const byte>& data, size_t max_size) noexcept {
-            return decompress_block(data, max_size, options{});
-        }
+        SGCL_API static expected<vector<byte>, error> decompress_block(span<const byte> data, size_t max_size) noexcept;
 
-        static expected<vector<byte>, error> decompress_block(const slice<const byte>& data, size_t max_size, const options& o) noexcept {
-            auto s = detail::Lz4Settings::of(o);
-            return detail::lz4_decompress_raw(detail::bytes(data), data.size(), max_size, s.dictionary);
-        }
+        SGCL_API static expected<vector<byte>, error> decompress_block(span<const byte> data, size_t max_size, const options& o) noexcept;
 
     private:
-        static vector<byte> _compress(const slice<const byte>& data, const options& o) noexcept {
-            const uint8_t* p = detail::bytes(data);
-            const size_t n = data.size();
-            detail::LentOutput lent;   // the thread's room, kept from call to call
-            std::vector<uint8_t>& out = lent.out();
-            out.reserve(detail::lz4_bound(n) + 64);
-            if (o.dictionary.empty()) {
-                detail::lz4_compress_frame(out, detail::Lz4Settings::of(o), p, n);
-            } else {
-                detail::Lz4FrameEncoder enc(o);
-                const uint64_t size = n;
-                enc.start(out, &size);
-                enc.write(p, n, out);
-                enc.finish(out);
-            }
-            return detail::to_vector(out.data(), out.size());
-        }
+        SGCL_API static vector<byte> _compress(span<const byte> data, const options& o) noexcept;
     };
 
     // What is written, compressed into out as one LZ4 frame, a block at a
@@ -194,51 +153,89 @@ namespace sgcl::compress {
     // written freely and checked once, at the close, which writes the end
     // mark and the content's checksum and leaves out open.
     class lz4::writer final
-    : public detail::CodecWriter<detail::Lz4FrameEncoder, lz4::options> {
+    : public detail::CodecWriter<lz4::writer, detail::Lz4FrameEncoder, lz4::options> {
     public:
-        writer(writer&&) noexcept = default;   // the other left closed (detail/codec_stream.h)
+        using families = sgcl::families<family::stream_writer>;
 
-        SGCL_INLINE_HOT writer& operator=(writer&& o) noexcept {
-            return detail::move_into(*this, std::move(o));
-        }
+        using CodecWriter::CodecWriter;
 
-        SGCL_INLINE_HOT explicit writer(const io::writer& out) noexcept
+        writer() noexcept = default;
+
+        SGCL_INLINE_HOT explicit writer(const io::writer& out)
         : CodecWriter(out, options{}) {
         }
 
-        SGCL_INLINE_HOT writer(const io::writer& out, const options& o) noexcept
+        SGCL_INLINE_HOT writer(const io::writer& out, const options& o)
         : CodecWriter(out, o) {
         }
     };
 
     // What the data read from in decompresses to, every frame of it. It
-    // reads its input 64 KB at a time, so it may read past the end of the
-    // LZ4 data. A block comes out once the whole of it has been read; a
+    // reads its input up to 32 KB at a time (1 KB first, then 8 KB and 32 KB
+    // after reads that fill it), so it may read past the end of the LZ4
+    // data. A block comes out once the whole of it has been read; a
     // failure is the error of the read that reaches it and of every read
     // after, last_error() the whole of it.
     class lz4::reader final
-    : public detail::CodecReader<detail::Lz4FrameDecoder, lz4::options> {
+    : public detail::CodecReader<lz4::reader, detail::Lz4FrameDecoder, lz4::options> {
     public:
-        reader(reader&&) noexcept = default;   // the other left closed (detail/codec_stream.h)
+        using families = sgcl::families<family::stream_reader>;
 
-        SGCL_INLINE_HOT reader& operator=(reader&& o) noexcept {
-            return detail::move_into(*this, std::move(o));
-        }
+        using CodecReader::CodecReader;
 
-        SGCL_INLINE_HOT explicit reader(const io::reader& in) noexcept
+        reader() noexcept = default;
+
+        SGCL_INLINE_HOT explicit reader(const io::reader& in)
         : CodecReader(in, options{}, limits{}) {
         }
 
-        SGCL_INLINE_HOT reader(const io::reader& in, const options& o) noexcept
+        SGCL_INLINE_HOT reader(const io::reader& in, const options& o)
         : CodecReader(in, o, limits{}) {
         }
 
-        SGCL_INLINE_HOT reader(const io::reader& in, const limits& l) noexcept
+        SGCL_INLINE_HOT reader(const io::reader& in, const limits& l)
         : CodecReader(in, options{}, l) {
         }
 
-        SGCL_INLINE_HOT reader(const io::reader& in, const options& o, const limits& l) noexcept
+        SGCL_INLINE_HOT reader(const io::reader& in, const options& o, const limits& l)
         : CodecReader(in, o, l) {
         }
     };
 }
+
+// The streams are handles: a stream made of one binds its state (io/detail/bind.h)
+namespace sgcl::inline v1::io::detail {
+    template<>
+    inline constexpr bool IsStreamHandle<compress::lz4::writer> = true;
+
+    template<>
+    struct EmptyHandle<compress::lz4::writer> {
+        static constexpr const char* name = "compress::lz4::writer";
+    };
+
+    template<>
+    inline constexpr bool IsStreamHandle<compress::lz4::reader> = true;
+
+    template<>
+    struct EmptyHandle<compress::lz4::reader> {
+        static constexpr const char* name = "compress::lz4::reader";
+    };
+
+    // the states' tables, made by the library where the states are complete (src/compress/lz4.cpp)
+    template<>
+    SGCL_API const WriterTable& writer_table<compress::detail::CodecWriterState<compress::detail::Lz4FrameEncoder, compress::lz4::options>>() noexcept;
+
+    template<>
+    SGCL_API const ReaderTable& reader_table<compress::detail::CodecReaderState<compress::detail::Lz4FrameDecoder, compress::lz4::options>>() noexcept;
+}
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::compress::lz4::writer) == 8);
+    static_assert(alignof(sgcl::compress::lz4::writer) == 8);
+    static_assert(sizeof(sgcl::compress::lz4::reader) == 8);
+    static_assert(alignof(sgcl::compress::lz4::reader) == 8);
+}
+#endif
+// ABI layout end

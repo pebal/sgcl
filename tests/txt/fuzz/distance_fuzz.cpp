@@ -14,7 +14,9 @@
 //     caps at max + 1, Jaro and Jaro-Winkler lie in [0, 1].
 // Built with libFuzzer (tests/fuzz/run.sh tests/txt/fuzz/distance_fuzz.cpp)
 // or replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/txt/txt.h"
+#include <sgcl/txt/txt.h>
+#include <src/txt/detail/distance.h>   // the units and the measures checked directly (the library's)
+#include <tests/fuzz/memory.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -129,7 +131,7 @@ namespace {
 }
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
-    if (size < 1 || size > 2048) {
+    if (size < 1 || size > (size_t(1) << 20)) {
         return 0;
     }
     uint8_t mode = data[0];
@@ -139,6 +141,32 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     bool bytes = mode & 1;
     txt::distance_options o{.bytes = bytes};
     using M = d::Measure;
+    // Inputs up to 1 MB: the measures of linear memory and quadratic time
+    // (OSA, Damerau) and the textbook tables only while the two texts'
+    // product is small, the bit-parallel ones (a word a 64 units of the
+    // shorter, its rows of masks: close-txt T17) while that product over 64
+    // is, Jaro's (each unit of one against the window of the other, half
+    // the longer) while the product is. The tables' rows are a vector each:
+    // a text past 4096 bytes takes the large road whatever the other's
+    // length (a megabyte against an empty text made a million rows, past
+    // the 5 s timeout under ASan)
+    const size_t product = a.view().size() * b.view().size();
+    if (product > (size_t(1) << 20) || std::max(a.view().size(), b.view().size()) > 4096) {
+        if (product / 64 <= (size_t(1) << 24)) {
+            size_t lev = d::run(M::levenshtein, a.view(), b.view(), o), lcs = d::run(M::lcs, a.view(), b.view(), o);
+            check(lev == d::run(M::levenshtein, b.view(), a.view(), o));
+            check(lcs == d::run(M::lcs, b.view(), a.view(), o));
+            size_t la = units(a.view(), bytes).size(), lb = units(b.view(), bytes).size();
+            check(lev <= std::max(la, lb) && lev >= (la > lb ? la - lb : lb - la));
+            check(lcs <= std::min(la, lb));
+        }
+        if (product <= (size_t(1) << 26)) {
+            txt::jaro_options j{.bytes = bytes};
+            double jr = d::jaro_run(a.view(), b.view(), j, false), jw = d::jaro_run(a.view(), b.view(), j, true);
+            check(jr >= 0 && jr <= 1 && jw >= jr && jw <= 1);
+        }
+        return 0;
+    }
     size_t lev = d::run(M::levenshtein, a.view(), b.view(), o), osa = d::run(M::osa, a.view(), b.view(), o),
            dam = d::run(M::damerau, a.view(), b.view(), o), lcs = d::run(M::lcs, a.view(), b.view(), o);
     check(lev == d::run(M::levenshtein, b.view(), a.view(), o));
@@ -146,11 +174,16 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     check(dam == d::run(M::damerau, b.view(), a.view(), o));
     check(lcs == d::run(M::lcs, b.view(), a.view(), o));
     check(dam <= osa && osa <= lev);
-    std::vector<char32_t> ua = units(a.view(), bytes), ub = units(b.view(), bytes);
-    check(lev == lev_table(ua, ub, false));
-    check(osa == lev_table(ua, ub, true));
-    check(dam == damerau_table(ua, ub));
-    check(lcs == lcs_table(ua, ub));
+    {
+        // the textbook tables are the harness's own (Damerau's a whole
+        // table of the two texts): out of the count
+        sgcl_fuzz::unmetered off;
+        std::vector<char32_t> ua = units(a.view(), bytes), ub = units(b.view(), bytes);
+        check(lev == lev_table(ua, ub, false));
+        check(osa == lev_table(ua, ub, true));
+        check(dam == damerau_table(ua, ub));
+        check(lcs == lcs_table(ua, ub));
+    }
     // the cutoff
     size_t max = mode >> 1;
     txt::distance_options capped{.max = max, .bytes = bytes};

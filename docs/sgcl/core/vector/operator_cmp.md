@@ -12,11 +12,12 @@ Compares two vectors by their elements.
 1. `true` when `a` and `b` have the same size and equal elements in the same order. `!=` follows from it.
 2. Compares the elements lexicographically, as `std::lexicographical_compare_three_way`: the first pair of
    elements that differ decides, and a vector that is a prefix of the other is less. The elements are compared
-   by their `<=>`, or, without one, by their `<` (a weak ordering, as `std` builds it). `<`, `<=`, `>` and `>=`
+   by their `<=>`, or, without one, by their `<` (a weak ordering, as `std` builds it); two `char`s as
+   `unsigned char`. `<`, `<=`, `>` and `>=`
    follow from it.
 
-The operators are friends of [mixin::equatable](../mixin/equatable/README.md) (1) and
-[mixin::comparable](../mixin/comparable/README.md) (2), found through the vector's type. (1) takes part only when `T`
+The operators are hidden friends of [mixin::comparable](../mixin/comparable/README.md), templates of the vector's own
+type found through it: a class derived from `vector` compares through neither. (1) takes part only when `T`
 is [req::equatable](../req/equatable.md), (2) only when `T` is [req::comparable](../req/comparable.md): a vector
 of elements without `==` has no `==` either.
 
@@ -30,7 +31,9 @@ of elements without `==` has no `==` either.
 
 1. `true` when the vectors are equal, `false` otherwise.
 2. The order of the first elements that differ, or of the sizes when one vector is a prefix of the other: the
-   comparison category of `T`'s `<=>`, `std::weak_ordering` when `T` has only `<`.
+   category of `T`'s `<=>` (`std::strong_ordering` for `int`, `std::partial_ordering` for `double`), `std::weak_ordering`
+   when `T` has only `<`, `std::strong_ordering` for `char`, compared as `unsigned char` on every platform, unlike
+   `std::vector<char>`, where `char` is the platform's ([the table](../mixin/comparable/README.md#rules)).
 
 ## Complexity
 
@@ -50,8 +53,8 @@ exception specification to compute the vector's.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -66,6 +69,9 @@ int main() {
     println("{} {} {} {}", a == a, a != b, a < b, c < a);
     println("{}", req::equatable<vector<int>>);
     println("{}", req::equatable<vector<Point>>);
+
+    vector<char> d = {'\x7f'}, e = {'\x80'};  // 0x80 above 0x7f, whatever the platform's char
+    println("{}", d < e);
 }
 ```
 
@@ -75,10 +81,11 @@ Output:
 true true true true
 true
 false
+true
 ```
 
 ## See also
 
-- [mixin::equatable](../mixin/equatable/README.md), [mixin::comparable](../mixin/comparable/README.md): the operators of every
+- [mixin::comparable](../mixin/comparable/README.md): the operators of every
   sequence of the library
 - [sgcl::vector\<T\>](README.md)

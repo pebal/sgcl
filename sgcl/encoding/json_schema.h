@@ -5,32 +5,38 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "error.h"
-#include "json.h"
-#include "detail/files.h"
-#include "detail/json_number.h"
-#include "../core/aliases.h"
-#include "../core/expected.h"
-#include "../core/make_tracked.h"
-#include "../core/map.h"
-#include "../core/string.h"
-#include "../core/tracked_ptr.h"
-#include "../core/utf8.h"
-#include "../core/vector.h"
-#include "../txt/regex.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
 
-#include <algorithm>
-#include <charconv>
-#include <cmath>
+#include <sgcl/core/detail/frame_stack.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/mapper.h>
+#include <sgcl/encoding/error.h>
+#include <sgcl/encoding/json.h>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/keyed_hash.h>
+#include <sgcl/core/detail/work_budget.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/core/mixin/text.h>   // detail::array_text
+#include <sgcl/core/string.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/core/vector.h>
+#include <sgcl/txt/regex.h>
+
+#include <bit>
+#include <cassert>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
-namespace sgcl::encoding {
+namespace sgcl::inline v1::encoding {
     namespace detail {
         struct JsonSchemaData;
         class JsonSchemaValidator;
@@ -52,46 +58,145 @@ namespace sgcl::encoding {
             string keyword_location;    // the path through the schema, $refs included: "/properties/items/items/$ref/required"
             string absolute_location;   // the schema resource's URI and the keyword's pointer in it
             string message;
+            // what failed: invalid_value, a keyword the value fails;
+            // depth_limit, schemas nested past max_depth or a $ref cycle that
+            // reads nothing; limit_exceeded, the validation stopped by its
+            // work budget or max_violations (options), the last violation
+            errc code = errc::invalid_value;
         };
 
         // What compile does
         struct options {
             bool format_assertion = false;   // "format" asserts (2020-12: an annotation unless asked)
-            uint32_t max_depth = 512;        // schemas inside one another while validating, $refs counted
+            // schemas inside one another while validating, $refs counted. A
+            // level is a frame on the heap past the first eight, not a call
+            // (DESIGN 545): the depth is bounded by memory, not by the
+            // thread's stack, and the default bounds the memory of one walk
+            // (under 0.5 KB a level: 100 000 levels, under 50 MB). A cycle of
+            // references that reads nothing is refused where it closes
+            uint32_t max_depth = 100000;
+            // The steps one validation may take: a step a schema object
+            // entered ($refs and applicators re-entering it counted each
+            // time), and the steps of a keyword's work over the value where
+            // it is done, each about a schema object's time (enum and const
+            // a step a pair of values compared and one more for every 64
+            // bytes of strings, an enum of more than 16 values looked up by
+            // its values' hashes; uniqueItems twice the array's units;
+            // maxLength and minLength a step and one for every 64 bytes;
+            // pattern and patternProperties a step and one for every 64
+            // bytes (times 1 + the length of the run of bytes every match
+            // contains, when it is 2 or more), and one for every 32 steps
+            // the regex's run took (each instruction it stood on and each
+            // thread it stepped;
+            // patternProperties a member and pattern tried, and a step and
+            // one for every 16 patterns where it is entered); format a step and
+            // one for every 8 bytes ("regex" a step a unit of the program
+            // too, each string of the instance compiled once a run);
+            // type a step a type it lists; required
+            // and dependentRequired a step a name; properties a step and one
+            // for every 16 members, dependentSchemas one for every 16 keys;
+            // additionalProperties, unevaluatedProperties and
+            // unevaluatedItems a step a member or item; a resource entered a
+            // step for every 16 of its $dynamicAnchor names; the
+            // annotations merged a step a name or item).
+            // Past it the validation stops, valid() is false and validate()'s
+            // last violation is a limit_exceeded naming the bound. 0: 16 a
+            // unit of the schema and of the instance (a unit a value and a
+            // byte of each string and key: about a byte of their compact
+            // text) and 65 536, which a schema of fan-outs (k references to a
+            // target holding k, a subschema of k branches applied to every
+            // item) passes only for a small k; work_budget(instance) answers
+            // the number in effect (DESIGN 955)
+            uint64_t work_budget = 0;
+            // validate() holds so many violations at most: the one past them
+            // that no applicator can drop any more stops the validation, its
+            // last violation a limit_exceeded naming the count and the
+            // option (0 acts as 1). Under an open anyOf, oneOf, not, if or
+            // contains, whose failing subschemas' violations go when it
+            // holds, the ones past the cap are counted, not kept: a value
+            // gives no violation exactly when valid() is true (but at the
+            // work budget's stop)
+            size_t max_violations = 100;   // stop after this many (1: the first alone)
         };
 
         // The schema true: every instance valid
-        json_schema() noexcept;
+        SGCL_API json_schema() noexcept;
 
-        // compile(schema).value(): a schema written in the program
-        explicit json_schema(const json& schema);
+        // compile(schema).value(): a schema written in the program. A json
+        // exactly: a text reaches the text form below and constructs the
+        // schema it spells (json's own constructors from a string, a slice
+        // or a char pointer, a JSON string value, never a schema, are not
+        // taken), and a value that is no json is spelled json(...)
+        template<class J>
+        requires std::same_as<J, json>
+        explicit json_schema(const J& schema)
+        : json_schema(compile(schema).value()) {
+        }
+
+        // parse(text).value(): a schema written in the program as text,
+        // bad_expected_access<encoding::error> with parse's error
+        explicit json_schema(string_view text);
+
+        // A char array is read up to its first NUL or its end, never past
+        // (RULES 4, DESIGN 980): the better match for an array, which never
+        // decays into the view's strlen, and the exact match for a literal,
+        // which json's const char* form would otherwise take as a string
+        template<size_t N>
+        explicit json_schema(const char (&text)[N])
+        : json_schema(sgcl::detail::array_text<char, std::char_traits<char>>(text)) {
+        }
+
+        // A null pointer is no text (a std::string_view would take it and
+        // read address 0), nor a schema (json's null): refused at compile
+        // time, as a literal 0 is
+        json_schema(std::nullptr_t) = delete;
 
         // The schema, and the other documents its $refs reach (each by its
         // $id). An error for what is no schema: a keyword of the wrong type,
         // a $ref no resource has, a pattern txt::regex refuses (a
         // backreference or a lookaround: unsupported_value), a $schema of
         // another draft
-        static expected<json_schema, error> compile(const json& schema) noexcept;
-        static expected<json_schema, error> compile(const json& schema, const options& o) noexcept;
-        static expected<json_schema, error> compile(const json& schema, const vector<json>& resources) noexcept;
-        static expected<json_schema, error> compile(const json& schema, const vector<json>& resources, const options& o) noexcept;
+        SGCL_API static expected<json_schema, error> compile(const json& schema) noexcept;
+        SGCL_API static expected<json_schema, error> compile(const json& schema, const options& o) noexcept;
+        SGCL_API static expected<json_schema, error> compile(const json& schema, const vector<json>& resources) noexcept;
+        SGCL_API static expected<json_schema, error> compile(const json& schema, const vector<json>& resources, const options& o) noexcept;
+
+        // The schema of the JSON json::stringify writes of a T, made from T's
+        // description (describe(field_list&)): its fields and their options
+        // and constraints; a type met inside itself under $defs
+        // (detail/json_schema_of.h). The walk goes into T 64 levels at most
+        // (a field, an element, an optional, a pointer, an alternative or a
+        // value form a level; a type met again is a $ref, no level more):
+        // std::invalid_argument for a type nested past them
+        template<class T>
+        static json of();
+
+        // The schema of what json::stringify(v, view) writes of a T: the
+        // view's readable entries; the same 64 levels
+        template<class T>
+        static json of(const mapper_view<T>& view);
 
         // json::parse of the text, then compile
-        static expected<json_schema, error> parse(const string& text) noexcept;
+        SGCL_API static expected<json_schema, error> parse(string_view text) noexcept;
 
         // The schema of a file
-        static expected<json_schema, error> load(const string& path);
+        SGCL_API static expected<json_schema, error> load(string_view path);
 
         // Whether the instance is valid: the first failure ends the walk
-        bool valid(const json& instance) const noexcept;
+        SGCL_API bool valid(const json& instance) const noexcept;
 
         // Every keyword the instance fails, in the schema's order; empty
         // when it is valid
-        vector<violation> validate(const json& instance) const;
+        SGCL_API vector<violation> validate(const json& instance) const;
 
         // The root's $id resolved, or the base URI given to a schema
         // without one (https://schema.invalid/root.json)
-        string id() const noexcept;
+        SGCL_API string id() const noexcept;
+
+        // The schema objects a validation of the instance may enter
+        // (options::work_budget, or the bound it stands for when 0): a walk
+        // of the instance when the option is 0
+        SGCL_API uint64_t work_budget(const json& instance) const noexcept;
 
     private:
         friend class detail::JsonSchemaValidator;
@@ -107,187 +212,34 @@ namespace sgcl::encoding {
             bool has_scheme = false, has_authority = false, has_query = false, has_fragment = false;
         };
 
-        inline UriParts uri_split(std::string_view s) {
-            UriParts u;
-            size_t i = 0;
-            size_t colon = s.find(':');
-            size_t stop = s.find_first_of("/?#");
-            if (colon != std::string_view::npos && colon > 0 && (stop == std::string_view::npos || colon < stop)) {
-                bool ok = (s[0] | 32) >= 'a' && (s[0] | 32) <= 'z';
-                for (size_t k = 1; k < colon && ok; ++k) {
-                    char c = s[k];
-                    ok = ((c | 32) >= 'a' && (c | 32) <= 'z') || (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.';
-                }
-                if (ok) {
-                    u.scheme.assign(s.substr(0, colon));
-                    u.has_scheme = true;
-                    i = colon + 1;
-                }
-            }
-            if (s.substr(i, 2) == "//") {
-                size_t end = s.find_first_of("/?#", i + 2);
-                if (end == std::string_view::npos) {
-                    end = s.size();
-                }
-                u.authority.assign(s.substr(i + 2, end - i - 2));
-                u.has_authority = true;
-                i = end;
-            }
-            size_t end = s.find_first_of("?#", i);
-            if (end == std::string_view::npos) {
-                end = s.size();
-            }
-            u.path.assign(s.substr(i, end - i));
-            i = end;
-            if (i < s.size() && s[i] == '?') {
-                end = s.find('#', i);
-                if (end == std::string_view::npos) {
-                    end = s.size();
-                }
-                u.query.assign(s.substr(i + 1, end - i - 1));
-                u.has_query = true;
-                i = end;
-            }
-            if (i < s.size() && s[i] == '#') {
-                u.fragment.assign(s.substr(i + 1));
-                u.has_fragment = true;
-            }
-            return u;
-        }
+        SGCL_API UriParts uri_split(std::string_view s);
 
-        inline std::string uri_remove_dots(std::string_view in) {
-            std::string out;
-            std::string s(in);
-            while (!s.empty()) {
-                if (s.compare(0, 3, "../") == 0) {
-                    s.erase(0, 3);
-                } else if (s.compare(0, 2, "./") == 0) {
-                    s.erase(0, 2);
-                } else if (s.compare(0, 3, "/./") == 0) {
-                    s.replace(0, 3, "/");
-                } else if (s == "/.") {
-                    s = "/";
-                } else if (s.compare(0, 4, "/../") == 0 || s == "/..") {
-                    s = s.size() == 3 ? std::string("/") : s.substr(3);
-                    size_t last = out.rfind('/');
-                    out.erase(last == std::string::npos ? 0 : last);
-                } else if (s == "." || s == "..") {
-                    s.clear();
-                } else {
-                    size_t start = s[0] == '/' ? 1 : 0;
-                    size_t next = s.find('/', start);
-                    if (next == std::string::npos) {
-                        next = s.size();
-                    }
-                    out.append(s, 0, next);
-                    s.erase(0, next);
-                }
-            }
-            return out;
-        }
+        SGCL_API std::string uri_remove_dots(std::string_view in);
 
-        inline std::string uri_join(const UriParts& u) {
-            std::string r;
-            if (u.has_scheme) {
-                r += u.scheme + ':';
-            }
-            if (u.has_authority) {
-                r += "//" + u.authority;
-            }
-            r += u.path;
-            if (u.has_query) {
-                r += '?' + u.query;
-            }
-            if (u.has_fragment) {
-                r += '#' + u.fragment;
-            }
-            return r;
-        }
+        SGCL_API std::string uri_join(const UriParts& u);
 
         // The reference resolved against the base
-        inline std::string uri_resolve(std::string_view base, std::string_view ref) {
-            UriParts b = uri_split(base), r = uri_split(ref), t;
-            if (r.has_scheme) {
-                t = r;
-                t.path = uri_remove_dots(r.path);
-            } else {
-                if (r.has_authority) {
-                    t.authority = r.authority;
-                    t.has_authority = true;
-                    t.path = uri_remove_dots(r.path);
-                    t.query = r.query;
-                    t.has_query = r.has_query;
-                } else {
-                    if (r.path.empty()) {
-                        t.path = b.path;
-                        t.query = r.has_query ? r.query : b.query;
-                        t.has_query = r.has_query || b.has_query;
-                    } else {
-                        if (r.path[0] == '/') {
-                            t.path = uri_remove_dots(r.path);
-                        } else {
-                            std::string merged;
-                            if (b.has_authority && b.path.empty()) {
-                                merged = "/" + r.path;
-                            } else {
-                                size_t last = b.path.rfind('/');
-                                merged = (last == std::string::npos ? std::string() : b.path.substr(0, last + 1)) + r.path;
-                            }
-                            t.path = uri_remove_dots(merged);
-                        }
-                        t.query = r.query;
-                        t.has_query = r.has_query;
-                    }
-                    t.authority = b.authority;
-                    t.has_authority = b.has_authority;
-                }
-                t.scheme = b.scheme;
-                t.has_scheme = b.has_scheme;
-            }
-            t.fragment = r.fragment;
-            t.has_fragment = r.has_fragment;
-            return uri_join(t);
-        }
+        SGCL_API std::string uri_resolve(std::string_view base, std::string_view ref);
 
-        inline std::string uri_without_fragment(std::string_view u) {
-            size_t h = u.find('#');
-            return std::string(h == std::string_view::npos ? u : u.substr(0, h));
-        }
+        SGCL_API std::string uri_without_fragment(std::string_view u);
 
         // %xx in a fragment read
-        inline std::string uri_unpercent(std::string_view s) {
-            std::string out;
-            for (size_t i = 0; i < s.size(); ++i) {
-                auto hex = [](char c) { return c >= '0' && c <= '9' ? c - '0' : (c | 32) >= 'a' && (c | 32) <= 'f' ? (c | 32) - 'a' + 10 : -1; };
-                if (s[i] == '%' && i + 2 < s.size() && hex(s[i + 1]) >= 0 && hex(s[i + 2]) >= 0) {
-                    out += char(hex(s[i + 1]) * 16 + hex(s[i + 2]));
-                    i += 2;
-                } else {
-                    out += s[i];
-                }
-            }
-            return out;
-        }
+        SGCL_API std::string uri_unpercent(std::string_view s);
 
-        inline std::string pointer_token(std::string_view key) {
-            std::string out;
-            for (char c : key) {
-                if (c == '~') {
-                    out += "~0";
-                } else if (c == '/') {
-                    out += "~1";
-                } else {
-                    out += c;
-                }
-            }
-            return out;
-        }
+        SGCL_API std::string pointer_token(std::string_view key);
+
+        // No URI of the compiled schema's list (SchemaPlace, the validator's frames)
+        inline constexpr uint32_t NoUri = UINT32_MAX;
 
         struct SchemaPlace {
             json node;
             string base;       // the base URI in force at the node
             string resource;   // the URI of the resource holding it (no fragment)
             string pointer;    // the node's pointer inside that resource
+            // base and resource as places of the compiled schema's list of
+            // distinct URIs (JsonSchemaData::uris, one a text), or NoUri: a
+            // URI is told from another by its place, not by its characters
+            uint32_t base_id = NoUri, resource_id = NoUri;
         };
 
         // A schema object's keywords, found once at compile: by index, no
@@ -339,549 +291,123 @@ namespace sgcl::encoding {
 
         inline constexpr const char* SchemaKwNames[] = {"$dynamicRef", "$id", "$ref", "additionalProperties", "allOf", "anyOf", "const", "contains", "dependentRequired", "dependentSchemas", "else", "enum", "exclusiveMaximum", "exclusiveMinimum", "format", "if", "items", "maxContains", "maxItems", "maxLength", "maxProperties", "maximum", "minContains", "minItems", "minLength", "minProperties", "minimum", "multipleOf", "not", "oneOf", "pattern", "patternProperties", "prefixItems", "properties", "propertyNames", "required", "then", "type", "unevaluatedItems", "unevaluatedProperties", "uniqueItems"};
 
+        // The values of the keywords it has, in SchemaKw's order, are the
+        // compiled schema's list of keyword values (JsonSchemaData::values)
+        // from first on: a keyword's is at first + the number of keywords
+        // before it that the node has. 48 bytes a schema object and 24 a
+        // keyword it holds, where a slot for every keyword made 1 KB of an
+        // object of one (DESIGN 955)
         struct SchemaNode {
             uint64_t has = 0;
-            json kw[K_count];
+            uint32_t first = 0;
+            // its $id resolved once, at compile: the URI's place in the list
+            // and the base's it was resolved against (a level of that base
+            // takes it as it is; another, a tree shared under two bases,
+            // resolves it)
+            uint32_t uri = NoUri, uri_from = NoUri;
+            // the targets of its $ref (JsonSchemaData::ref_places) and of its
+            // $dynamicRef (JsonSchemaData::dynamic_targets), found at compile
+            // against the base ref_base: a level of that base follows them
+            // with no lookup (a table by the reference's address was an
+            // entry and a lookup a reference)
+            uint32_t ref = NoUri, dynamic_ref = NoUri, ref_base = NoUri;
             optional<txt::regex> pattern;   // the compiled "pattern", when there is one
 
             SGCL_INLINE_HOT bool contains(SchemaKw k) const noexcept {
                 return has >> k & 1;
             }
+
+            // where the value of a keyword it has is in the list
+            SGCL_INLINE_HOT size_t slot(SchemaKw k) const noexcept {
+                return first + size_t(std::popcount(has & ((uint64_t(1) << k) - 1)));
+            }
         };
 
-        struct JsonSchemaData {
-            json root;
-            string base;
-            json_schema::options o;
-            bool annotations = false;            // an unevaluated* keyword somewhere: annotations tracked
-            map<string, SchemaPlace> resources;  // a resource's URI: its root
-            map<string, SchemaPlace> anchors;    // "uri#name": $anchor and $dynamicAnchor
-            map<string, bool> dynamic;           // "uri#name" of a $dynamicAnchor
-            map<string, txt::regex> regexes;     // every pattern and patternProperties key
-            // the target of each $ref, by its text's characters (one per $ref of the
-            // schema) and the base it resolves against
-            struct RefTarget {
-                std::string base;
-                size_t index;
-            };
-            std::unordered_map<const char*, RefTarget> ref_cache;
-            vector<SchemaPlace> ref_places;
-            // every schema object's keywords, by its members' address
-            std::unordered_map<const void*, uint32_t> node_index;
-            vector<SchemaNode> nodes;   // nodes[0]: an object of no keywords
-        };
+        struct JsonSchemaData;   // src/encoding/json_schema_state.h (the library's alone)
 
         inline const char* const SchemaDraft = "https://json-schema.org/draft/2020-12/schema";
 
         // --- the formats (format_assertion) ---
 
-        inline bool fmt_digits(std::string_view s, size_t at, size_t n) noexcept {
-            if (at + n > s.size()) {
-                return false;
-            }
-            for (size_t i = 0; i < n; ++i) {
-                if (s[at + i] < '0' || s[at + i] > '9') {
-                    return false;
-                }
-            }
-            return true;
-        }
+        SGCL_API bool fmt_digits(std::string_view s, size_t at, size_t n) noexcept;
 
-        inline int fmt_num(std::string_view s, size_t at, size_t n) noexcept {
-            int v = 0;
-            for (size_t i = 0; i < n; ++i) {
-                v = v * 10 + (s[at + i] - '0');
-            }
-            return v;
-        }
+        SGCL_API int fmt_num(std::string_view s, size_t at, size_t n) noexcept;
 
-        inline bool fmt_date(std::string_view s) noexcept {
-            if (s.size() != 10 || !fmt_digits(s, 0, 4) || s[4] != '-' || !fmt_digits(s, 5, 2) || s[7] != '-' || !fmt_digits(s, 8, 2)) {
-                return false;
-            }
-            int y = fmt_num(s, 0, 4), m = fmt_num(s, 5, 2), d = fmt_num(s, 8, 2);
-            static constexpr int days[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
-            bool leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
-            return m >= 1 && m <= 12 && d >= 1 && d <= days[m - 1] + (m == 2 && leap);
-        }
+        SGCL_API bool fmt_date(std::string_view s) noexcept;
 
         // RFC 3339's full-time: HH:MM:SS[.frac](Z|±HH:MM); a leap second only at 23:59:60 UTC
-        inline bool fmt_time(std::string_view s) noexcept {
-            if (s.size() < 9 || !fmt_digits(s, 0, 2) || s[2] != ':' || !fmt_digits(s, 3, 2) || s[5] != ':' || !fmt_digits(s, 6, 2)) {
-                return false;
-            }
-            int h = fmt_num(s, 0, 2), m = fmt_num(s, 3, 2), sec = fmt_num(s, 6, 2);
-            size_t i = 8;
-            if (i < s.size() && s[i] == '.') {
-                size_t f = ++i;
-                while (i < s.size() && s[i] >= '0' && s[i] <= '9') {
-                    ++i;
-                }
-                if (i == f) {
-                    return false;
-                }
-            }
-            if (i >= s.size()) {
-                return false;
-            }
-            int off = 0;
-            if ((s[i] | 32) == 'z') {
-                ++i;
-            } else if ((s[i] == '+' || s[i] == '-') && fmt_digits(s, i + 1, 2) && i + 6 == s.size() && s[i + 3] == ':' && fmt_digits(s, i + 4, 2)) {
-                int oh = fmt_num(s, i + 1, 2), om = fmt_num(s, i + 4, 2);
-                if (oh > 23 || om > 59) {
-                    return false;
-                }
-                off = (s[i] == '-' ? -1 : 1) * (oh * 60 + om);
-                i += 6;
-            } else {
-                return false;
-            }
-            if (i != s.size() || h > 23 || m > 59 || sec > 60) {
-                return false;
-            }
-            if (sec == 60) {
-                int utc = ((h * 60 + m - off) % 1440 + 1440) % 1440;
-                return utc == 23 * 60 + 59;
-            }
-            return true;
-        }
+        SGCL_API bool fmt_time(std::string_view s) noexcept;
 
         inline bool fmt_datetime(std::string_view s) noexcept {
             return s.size() > 11 && (s[10] == 'T' || s[10] == 't') && fmt_date(s.substr(0, 10)) && fmt_time(s.substr(11));
         }
 
         // ISO 8601 durations as RFC 3339 appendix A writes them
-        inline bool fmt_duration(std::string_view s) noexcept {
-            if (s.size() < 3 || s[0] != 'P') {
-                return false;
-            }
-            size_t i = 1;
-            auto num = [&]() {
-                size_t f = i;
-                while (i < s.size() && s[i] >= '0' && s[i] <= '9') {
-                    ++i;
-                }
-                return i > f;
-            };
-            if (s[i] != 'T') {
-                // weeks alone, or Y M D in order
-                const char order[] = {'Y', 'M', 'D'};
-                int next = 0;
-                bool any = false;
-                while (i < s.size() && s[i] != 'T') {
-                    if (!num() || i >= s.size()) {
-                        return false;
-                    }
-                    if (s[i] == 'W') {
-                        return !any && i + 1 == s.size();
-                    }
-                    int k = -1;
-                    for (int j = next; j < 3; ++j) {
-                        if (s[i] == order[j]) {
-                            k = j;
-                        }
-                    }
-                    if (k < 0) {
-                        return false;
-                    }
-                    next = k + 1;
-                    any = true;
-                    ++i;
-                }
-                if (i == s.size()) {
-                    return any;
-                }
-            }
-            ++i;   // T
-            const char order[] = {'H', 'M', 'S'};
-            int next = 0;
-            bool any = false;
-            while (i < s.size()) {
-                if (!num() || i >= s.size()) {
-                    return false;
-                }
-                int k = -1;
-                for (int j = next; j < 3; ++j) {
-                    if (s[i] == order[j]) {
-                        k = j;
-                    }
-                }
-                if (k < 0) {
-                    return false;
-                }
-                next = k + 1;
-                any = true;
-                ++i;
-            }
-            return any;
-        }
+        SGCL_API bool fmt_duration(std::string_view s) noexcept;
 
-        inline bool fmt_ipv4(std::string_view s) noexcept {
-            int parts = 0;
-            size_t i = 0;
-            while (parts < 4) {
-                size_t f = i;
-                while (i < s.size() && s[i] >= '0' && s[i] <= '9' && i - f < 3) {
-                    ++i;
-                }
-                if (i == f || (i - f > 1 && s[f] == '0') || fmt_num(s, f, i - f) > 255) {
-                    return false;
-                }
-                ++parts;
-                if (parts < 4) {
-                    if (i >= s.size() || s[i] != '.') {
-                        return false;
-                    }
-                    ++i;
-                }
-            }
-            return i == s.size();
-        }
+        SGCL_API bool fmt_ipv4(std::string_view s) noexcept;
 
-        inline bool fmt_ipv6(std::string_view s) noexcept {
-            if (s.empty()) {
-                return false;
-            }
-            int groups = 0;
-            bool gap = false;
-            size_t i = 0;
-            if (s.substr(0, 2) == "::") {
-                gap = true;
-                i = 2;
-                if (i == s.size()) {
-                    return true;
-                }
-            } else if (s[0] == ':') {
-                return false;
-            }
-            while (i < s.size()) {
-                size_t f = i;
-                while (i < s.size() && std::isxdigit(uint8_t(s[i])) && i - f < 4) {
-                    ++i;
-                }
-                if (i < s.size() && s[i] == '.') {
-                    // an IPv4 address in the last 32 bits
-                    if (!fmt_ipv4(s.substr(f))) {
-                        return false;
-                    }
-                    groups += 2;
-                    i = s.size();
-                    break;
-                }
-                if (i == f) {
-                    return false;
-                }
-                ++groups;
-                if (i == s.size()) {
-                    break;
-                }
-                if (s[i] != ':') {
-                    return false;
-                }
-                ++i;
-                if (i < s.size() && s[i] == ':') {
-                    if (gap) {
-                        return false;
-                    }
-                    gap = true;
-                    ++i;
-                    if (i == s.size()) {
-                        break;
-                    }
-                } else if (i == s.size()) {
-                    return false;
-                }
-            }
-            return gap ? groups < 8 : groups == 8;
-        }
+        SGCL_API bool fmt_ipv6(std::string_view s) noexcept;
 
-        inline bool fmt_hostname(std::string_view s) noexcept {
-            if (s.empty() || s.size() > 253) {
-                return false;
-            }
-            size_t i = 0;
-            while (i <= s.size()) {
-                size_t end = s.find('.', i);
-                if (end == std::string_view::npos) {
-                    end = s.size();
-                }
-                std::string_view label = s.substr(i, end - i);
-                if (label.empty() || label.size() > 63 || label.front() == '-' || label.back() == '-') {
-                    return false;
-                }
-                for (char c : label) {
-                    if (!(std::isalnum(uint8_t(c)) || c == '-')) {
-                        return false;
-                    }
-                }
-                i = end + 1;
-                if (end == s.size()) {
-                    break;
-                }
-            }
-            return true;
-        }
+        SGCL_API bool fmt_hostname(std::string_view s) noexcept;
 
-        inline bool fmt_email(std::string_view s) noexcept {
-            size_t at = s.rfind('@');
-            if (at == std::string_view::npos || at == 0 || at + 1 >= s.size()) {
-                return false;
-            }
-            std::string_view local = s.substr(0, at), domain = s.substr(at + 1);
-            if (local.front() == '.' || local.back() == '.' || local.find("..") != std::string_view::npos) {
-                return false;
-            }
-            for (char c : local) {
-                if (!(std::isalnum(uint8_t(c)) || std::string_view("!#$%&'*+/=?^_`{|}~-.").find(c) != std::string_view::npos)) {
-                    return false;
-                }
-            }
-            if (domain.front() == '[' && domain.back() == ']') {
-                std::string_view lit = domain.substr(1, domain.size() - 2);
-                return lit.substr(0, 5) == "IPv6:" ? fmt_ipv6(lit.substr(5)) : fmt_ipv4(lit);
-            }
-            return fmt_hostname(domain);
-        }
+        SGCL_API bool fmt_email(std::string_view s) noexcept;
 
-        inline bool fmt_uri_chars(std::string_view s) noexcept {
-            for (size_t i = 0; i < s.size(); ++i) {
-                auto c = uint8_t(s[i]);
-                if (c == '%') {
-                    if (i + 2 >= s.size() || !std::isxdigit(uint8_t(s[i + 1])) || !std::isxdigit(uint8_t(s[i + 2]))) {
-                        return false;
-                    }
-                    continue;
-                }
-                if (c <= 0x20 || c >= 0x7F || std::string_view("\"<>\\^`{|}").find(char(c)) != std::string_view::npos) {
-                    return false;
-                }
-            }
-            return true;
-        }
+        SGCL_API bool fmt_uri_chars(std::string_view s) noexcept;
 
-        inline bool fmt_uri_reference(std::string_view s) noexcept {
-            if (!fmt_uri_chars(s)) {
-                return false;
-            }
-            UriParts u = uri_split(s);
-            return u.fragment.find('#') == std::string::npos;
-        }
+        SGCL_API bool fmt_uri_reference(std::string_view s) noexcept;
 
         inline bool fmt_uri(std::string_view s) noexcept {
             return fmt_uri_reference(s) && uri_split(s).has_scheme;
         }
 
-        inline bool fmt_uuid(std::string_view s) noexcept {
-            if (s.size() != 36) {
-                return false;
-            }
-            for (size_t i = 0; i < 36; ++i) {
-                if (i == 8 || i == 13 || i == 18 || i == 23 ? s[i] != '-' : !std::isxdigit(uint8_t(s[i]))) {
-                    return false;
-                }
-            }
-            return true;
-        }
+        SGCL_API bool fmt_uuid(std::string_view s) noexcept;
 
-        inline bool fmt_json_pointer(std::string_view s) noexcept {
-            if (!s.empty() && s[0] != '/') {
-                return false;
-            }
-            for (size_t i = 0; i < s.size(); ++i) {
-                if (s[i] == '~' && (i + 1 >= s.size() || (s[i + 1] != '0' && s[i + 1] != '1'))) {
-                    return false;
-                }
-            }
-            return true;
-        }
+        SGCL_API bool fmt_json_pointer(std::string_view s) noexcept;
 
-        inline bool fmt_relative_json_pointer(std::string_view s) noexcept {
-            size_t i = 0;
-            while (i < s.size() && s[i] >= '0' && s[i] <= '9') {
-                ++i;
-            }
-            if (i == 0 || (i > 1 && s[0] == '0')) {
-                return false;
-            }
-            return (i + 1 == s.size() && s[i] == '#') || fmt_json_pointer(s.substr(i));
-        }
+        SGCL_API bool fmt_relative_json_pointer(std::string_view s) noexcept;
 
         // An unknown format passes: formats are open (2020-12 §7.2.3)
-        inline bool fmt_check(std::string_view format, std::string_view s) noexcept {
-            if (format == "date-time") return fmt_datetime(s);
-            if (format == "date") return fmt_date(s);
-            if (format == "time") return fmt_time(s);
-            if (format == "duration") return fmt_duration(s);
-            if (format == "email" || format == "idn-email") return fmt_email(s);
-            if (format == "hostname" || format == "idn-hostname") return fmt_hostname(s);
-            if (format == "ipv4") return fmt_ipv4(s);
-            if (format == "ipv6") return fmt_ipv6(s);
-            if (format == "uri" || format == "iri") return fmt_uri(s);
-            if (format == "uri-reference" || format == "iri-reference") return fmt_uri_reference(s);
-            if (format == "uuid") return fmt_uuid(s);
-            if (format == "json-pointer") return fmt_json_pointer(s);
-            if (format == "relative-json-pointer") return fmt_relative_json_pointer(s);
-            if (format == "regex") return bool(txt::regex::compile(string(std::string(s))));
-            return true;
-        }
+        SGCL_API bool fmt_check(std::string_view format, std::string_view s) noexcept;
 
         // --- numbers ---
 
-        // A number's decimal digits and exponent: value = digits * 10^exp
-        inline bool schema_decimal(const json& n, __int128& digits, int& exp) noexcept {
-            std::string text;
-            if (auto t = n.number_text()) {
-                text.assign(t->view());
-            } else if (auto i = n.as_int()) {
-                text = std::to_string(*i);
-            } else if (auto u = n.as_uint()) {
-                text = std::to_string(*u);
-            } else {
-                char b[64];
-                auto r = std::to_chars(b, b + sizeof b, n.as_double(0.0));
-                text.assign(b, r.ptr);
-            }
-            bool neg = !text.empty() && text[0] == '-';
-            size_t i = neg ? 1 : 0;
-            digits = 0;
-            exp = 0;
-            int ndig = 0;
-            bool frac = false;
-            for (; i < text.size(); ++i) {
-                char c = text[i];
-                if (c == '.') {
-                    frac = true;
-                } else if (c >= '0' && c <= '9') {
-                    if (ndig > 36) {
-                        return false;
-                    }
-                    digits = digits * 10 + (c - '0');
-                    if (digits != 0) {
-                        ++ndig;
-                    }
-                    if (frac) {
-                        --exp;
-                    }
-                } else if (c == 'e' || c == 'E') {
-                    int e = 0;
-                    auto r = std::from_chars(text.data() + i + 1 + (text[i + 1] == '+'), text.data() + text.size(), e);
-                    if (r.ec != std::errc()) {
-                        return false;
-                    }
-                    exp += e;
-                    break;
-                } else {
-                    return false;
-                }
-            }
-            if (neg) {
-                digits = -digits;
-            }
-            return true;
-        }
+        // A number's decimal digits and exponent: value = digits * 10^exp;
+        // the exponent in 64 bits, a literal's own within 2^61 either way,
+        // so that no sum or difference of two overflows (past that, false:
+        // the callers compare the doubles, as for any number this does not
+        // hold)
+        SGCL_API bool schema_decimal(const json& n, __int128& digits, int64_t& exp) noexcept;
 
         // Whether a is a multiple of b: exactly by the decimal digits when
         // they fit 128 bits, else by the doubles
-        inline bool schema_multiple(const json& a, const json& b) noexcept {
-            __int128 da, db;
-            int ea, eb;
-            if (schema_decimal(a, da, ea) && schema_decimal(b, db, eb) && db != 0) {
-                if (da == 0) {
-                    return true;
-                }
-                // scale to the smaller exponent
-                bool fits = true;
-                auto scale = [&](__int128& d, int by) {
-                    for (int k = 0; k < by; ++k) {
-                        if (d > (__int128(1) << 120) / 10 || d < -((__int128(1) << 120) / 10)) {
-                            fits = false;
-                            return;
-                        }
-                        d *= 10;
-                    }
-                };
-                if (ea > eb) {
-                    if (ea - eb > 40) {
-                        fits = false;
-                    } else {
-                        scale(da, ea - eb);
-                    }
-                } else if (eb > ea) {
-                    if (eb - ea > 40) {
-                        // b is far larger than a: a multiple only of 0
-                        return false;
-                    }
-                    scale(db, eb - ea);
-                }
-                if (fits) {
-                    return da % db == 0;
-                }
-            }
-            double x = a.as_double(0.0), m = b.as_double(0.0);
-            if (m == 0) {
-                return false;
-            }
-            double q = x / m;
-            if (!std::isfinite(q)) {
-                return false;
-            }
-            return std::fabs(q - std::nearbyint(q)) <= 1e-9 * std::max(1.0, std::fabs(q));
-        }
+        SGCL_API bool schema_multiple(const json& a, const json& b) noexcept;
 
         // A number of no fraction: "integer" (1.0 is one)
-        inline bool schema_integer(const json& n) noexcept {
-            if (!n.is_number()) {
-                return false;
-            }
-            if (n.as_int() || n.as_uint()) {
-                return true;
-            }
-            __int128 d;
-            int e;
-            if (schema_decimal(n, d, e)) {
-                if (e >= 0) {
-                    return true;
-                }
-                for (; e < 0; ++e) {
-                    if (d % 10 != 0) {
-                        return false;
-                    }
-                    d /= 10;
-                }
-                return true;
-            }
-            double v = n.as_double(0.5);
-            return std::isfinite(v) && std::trunc(v) == v;
-        }
+        SGCL_API bool schema_integer(const json& n) noexcept;
 
-        inline int schema_compare(const json& a, const json& b) noexcept {
-            __int128 da, db;
-            int ea, eb;
-            if (schema_decimal(a, da, ea) && schema_decimal(b, db, eb) && std::abs(ea - eb) <= 30) {
-                // the same exponent, when it fits
-                bool ok = true;
-                auto up = [&](__int128& d, int by) {
-                    for (int k = 0; k < by; ++k) {
-                        if (d > (__int128(1) << 120) / 10 || d < -((__int128(1) << 120) / 10)) {
-                            ok = false;
-                            return;
-                        }
-                        d *= 10;
-                    }
-                };
-                if (ea > eb) {
-                    up(da, ea - eb);
-                } else {
-                    up(db, eb - ea);
-                }
-                if (ok) {
-                    return da < db ? -1 : da > db ? 1 : 0;
-                }
-            }
-            double x = a.as_double(0.0), y = b.as_double(0.0);
-            return x < y ? -1 : x > y ? 1 : 0;
-        }
+        SGCL_API int schema_compare(const json& a, const json& b) noexcept;
+
+        // Names from an instance (its properties): under the keyed hash
+        using SchemaNames = std::unordered_set<std::string, sgcl::detail::KeyedHash, std::equal_to<>>;
+
+        // A number kept as text by its value: sign, significant digits and
+        // the power of ten of the first, as == compares two such
+        SGCL_API std::string schema_number_key(std::string_view literal) noexcept;
+
+        // The first two items of an array that are equal (json's ==), for
+        // uniqueItems. A number's json::hash is its double's, so numbers
+        // that share a double share a bucket: numbers kept as text (past 64
+        // bits, or keep_number_text: 50 000 integers of 24 digits are one
+        // double) and integers past 2^53 (1024 to 2048 of them a double)
+        // would each be compared with all of their double before them. Those
+        // ("wide" numbers) are kept by their exact value instead, and
+        // compared with the others as == compares them: with a double as
+        // doubles (the double's bucket of the table, or the first wide
+        // number of a double for a double that comes after), with an integer
+        // by its digits. The table by hash holds the rest: non-numbers,
+        // doubles and integers within 2^53, each double one of them
+        SGCL_API optional<pair<size_t, size_t>> schema_equal_items(const json& a) noexcept;
 
         // --- compiling ---
 
@@ -891,1078 +417,753 @@ namespace sgcl::encoding {
             : _d(d) {
             }
 
-            bool add_document(const json& doc, const std::string& base, error& e) {
-                if (!_scan(doc, base, base, "", 0, e)) {
-                    return false;
-                }
-                return true;
-            }
+            SGCL_API bool add_document(const json& doc, const std::string& base, error& e);
 
             // Every $ref and $dynamicRef resolves
-            bool check_refs(error& e);
+            SGCL_API bool check_refs(error& e);
 
         private:
             JsonSchemaData& _d;
-            std::vector<std::pair<std::string, std::string>> _refs;   // (resolved URI, where)
-            struct RefNode {
-                const char* text;
-                std::string base;
-                std::string uri;
+            bool _late = false;   // a scan of a $ref's target no keyword reads as a schema: its $id and anchors name no resource
+            // A $ref or $dynamicRef met: its text (the characters of the
+            // schema's string, which the schema keeps), its base and its
+            // node, resolved one at a time by check_refs (a resolved URI
+            // kept per reference was the base's length each: 250
+            // references under a $id of 3000 bytes held 750 KB); a
+            // fragment alone is looked up in the base's resource by its
+            // place, the base never copied (DESIGN 955)
+            struct Ref {
+                std::string_view text;
+                uint32_t base;      // JsonSchemaData::uris[base]
+                std::string where;  // its keyword's pointer, for an error
+                bool dynamic = false;   // a $dynamicRef
+                uint32_t node = 0;      // its object's node (JsonSchemaData::nodes), which keeps its target
             };
-            std::vector<RefNode> _ref_nodes;   // text: the $ref's characters in the schema, which the schema keeps
+            std::vector<Ref> _refs;
 
-            bool _fail(errc code, const std::string& where, const std::string& why, error& e) {
-                e = error(code, 0, string(why + (where.empty() ? std::string() : " (at " + where + ")")));
-                ErrorAccess::without_place(e);
-                return false;
-            }
+            // The compile's budget of URIs (DESIGN 955): every URI a compile
+            // resolves ($ids, references past a fragment, the $ids a
+            // pointer passes) is the length of its base and more, so a base
+            // of L bytes under n of them is L x n bytes made and kept from
+            // L + n bytes of text. The bytes resolved are held to 32 bytes
+            // a byte of the $id, $ref and $dynamicRef strings met and of the
+            // documents' base URIs, and 64 KiB; past it the compile fails
+            // with limit_exceeded. 32, not the fuzzing's 64 a byte: the URIs
+            // kept are some of those resolved, and the text and its parse
+            // are a few bytes a byte more
+            static constexpr size_t UriBudgetRatio = 32;
+            size_t _uri_budget = size_t(64) << 10;
+            size_t _uri_spent = 0;
+
+            // n bytes of URI resolved: false (e set) past the budget
+            SGCL_API bool _spend(size_t n, const std::string& where, error& e);
+
+            // A schema object being scanned: its place, and how far its
+            // members have been read (member, and sub: the subschema of a
+            // member's array or object). Its pointer in its resource, where
+            // it was met, is _sp from p_start to p_end (a level's pointer is
+            // its parent's and one step more: the buffer holds every live
+            // level's at once); with an $id of its own, its parts' pointers
+            // start anew past p_end
+            // The base and the resource are places in the compiled schema's
+            // list of distinct URIs (JsonSchemaData::uris), a new one only
+            // where an $id makes it: an $id of 4 KiB under 64 levels is held
+            // once, not twice a level
+            struct ScanFrame {
+                const json* s = nullptr;
+                uint32_t base = 0, resource = 0;
+                size_t p_start = 0;
+                size_t p_end = 0;
+                bool own = false;
+                size_t member = 0;
+                size_t sub = 0;
+            };
+
+            sgcl::detail::FrameStack<ScanFrame, 4> _frames;
+            std::string _sp;
+
+            SGCL_API bool _fail(errc code, const std::string& where, const std::string& why, error& e);
 
             static bool _is_schema(const json& j) noexcept {
-                return j.is_object() || j.is_bool();
+                return j.is_object() || j.type() == json::kind::boolean;
             }
 
-            bool _scan(const json& s, std::string base, const std::string& resource_in, const std::string& pointer, uint32_t depth, error& e) {
-                if (depth > 10000) {
-                    return _fail(errc::depth_limit, pointer, "a schema nested deeper than 10000", e);
-                }
-                if (s.is_bool()) {
-                    if (pointer.empty()) {
-                        _d.resources.insert_or_assign(string(resource_in), SchemaPlace{s, string(base), string(resource_in), string()});
-                    }
-                    return true;
-                }
-                if (!s.is_object()) {
-                    return _fail(errc::type_mismatch, pointer, "a schema that is no object and no boolean", e);
-                }
-                _index_node(s);
-                std::string resource = resource_in;
-                std::string ptr = pointer;
-                if (s.contains("$schema")) {
-                    auto v = s["$schema"].as_string();
-                    if (!v) {
-                        return _fail(errc::type_mismatch, pointer, "$schema that is no string", e);
-                    }
-                    std::string u(v->view());
-                    if (uri_without_fragment(u) != SchemaDraft || (u.find('#') != std::string::npos && u.back() != '#')) {
-                        return _fail(errc::unsupported_value, pointer, "$schema of another draft than 2020-12: " + u, e);
-                    }
-                }
-                if (s.contains("$id")) {
-                    auto v = s["$id"].as_string();
-                    if (!v) {
-                        return _fail(errc::type_mismatch, pointer, "$id that is no string", e);
-                    }
-                    std::string id = uri_resolve(base, v->view());
-                    size_t hash = id.find('#');
-                    if (hash != std::string::npos) {
-                        if (hash + 1 != id.size()) {
-                            return _fail(errc::syntax, pointer, "$id with a fragment", e);
-                        }
-                        id.erase(hash);
-                    }
-                    base = id;
-                    resource = id;
-                    ptr.clear();
-                }
-                if (!_d.resources.contains(string(resource)) || ptr.empty()) {
-                    if (ptr.empty()) {
-                        _d.resources.insert_or_assign(string(resource), SchemaPlace{s, string(base), string(resource), string()});
-                    }
-                }
-                for (const char* kw : {"$anchor", "$dynamicAnchor"}) {
-                    if (s.contains(kw)) {
-                        auto v = s[kw].as_string();
-                        if (!v) {
-                            return _fail(errc::type_mismatch, pointer, std::string(kw) + " that is no string", e);
-                        }
-                        std::string name(v->view());
-                        bool ok = !name.empty() && (std::isalpha(uint8_t(name[0])) || name[0] == '_');
-                        for (char c : name) {
-                            ok = ok && (std::isalnum(uint8_t(c)) || c == '-' || c == '_' || c == '.');
-                        }
-                        if (!ok) {
-                            return _fail(errc::syntax, pointer, std::string(kw) + " that is no plain name: " + name, e);
-                        }
-                        string key(base + "#" + name);
-                        _d.anchors.insert_or_assign(key, SchemaPlace{s, string(base), string(resource), string(ptr)});
-                        if (std::string_view(kw) == "$dynamicAnchor") {
-                            _d.dynamic.insert_or_assign(key, true);
-                        }
-                    }
-                }
-                for (const char* kw : {"$ref", "$dynamicRef"}) {
-                    if (s.contains(kw)) {
-                        auto v = s[kw].as_string();
-                        if (!v) {
-                            return _fail(errc::type_mismatch, pointer, std::string(kw) + " that is no string", e);
-                        }
-                        _refs.push_back({uri_resolve(base, v->view()), pointer + "/" + kw});
-                        if (std::string_view(kw) == "$ref") {
-                            _ref_nodes.push_back({v->data(), base, _refs.back().first});
-                        }
-                    }
-                }
-                if (s.contains("unevaluatedProperties") || s.contains("unevaluatedItems")) {
-                    _d.annotations = true;
-                }
-                for (const char* kw : {"pattern"}) {
-                    if (s.contains(kw)) {
-                        auto v = s[kw].as_string();
-                        if (!v) {
-                            return _fail(errc::type_mismatch, pointer, "pattern that is no string", e);
-                        }
-                        if (!_regex(*v, pointer + "/pattern", e)) {
-                            return false;
-                        }
-                    }
-                }
-                // the type of each keyword's value, and the subschemas inside
-                for (const auto& m : s.members()) {
-                    std::string_view k = m.key.view();
-                    const json& v = m.value;
-                    std::string at = ptr + "/" + pointer_token(k);
-                    std::string where = pointer + "/" + pointer_token(k);
-                    if (k == "additionalProperties" || k == "propertyNames" || k == "items" || k == "contains" || k == "not" || k == "if" || k == "then" ||
-                        k == "else" || k == "unevaluatedItems" || k == "unevaluatedProperties") {
-                        if (!_is_schema(v)) {
-                            return _fail(errc::type_mismatch, where, std::string(k) + " that is no schema", e);
-                        }
-                        if (!_scan_at(v, base, resource, at, where, depth, e)) {
-                            return false;
-                        }
-                    } else if (k == "allOf" || k == "anyOf" || k == "oneOf" || k == "prefixItems") {
-                        if (!v.is_array() || (v.empty() && k != "prefixItems")) {
-                            return _fail(errc::type_mismatch, where, std::string(k) + " that is no non-empty array of schemas", e);
-                        }
-                        for (size_t i = 0; i < v.size(); ++i) {
-                            if (!_is_schema(v[i])) {
-                                return _fail(errc::type_mismatch, where, std::string(k) + " with an element that is no schema", e);
-                            }
-                            if (!_scan_at(v[i], base, resource, at + "/" + std::to_string(i), where + "/" + std::to_string(i), depth, e)) {
-                                return false;
-                            }
-                        }
-                    } else if (k == "properties" || k == "patternProperties" || k == "dependentSchemas" || k == "$defs" || k == "definitions") {
-                        if (!v.is_object()) {
-                            return _fail(errc::type_mismatch, where, std::string(k) + " that is no object", e);
-                        }
-                        for (const auto& p : v.members()) {
-                            if (!_is_schema(p.value)) {
-                                return _fail(errc::type_mismatch, where, std::string(k) + " with a member that is no schema", e);
-                            }
-                            if (k == "patternProperties" && !_regex(p.key, where, e)) {
-                                return false;
-                            }
-                            std::string tok = "/" + pointer_token(p.key.view());
-                            if (!_scan_at(p.value, base, resource, at + tok, where + tok, depth, e)) {
-                                return false;
-                            }
-                        }
-                    } else if (k == "type") {
-                        auto ok_type = [](const json& t) {
-                            auto n = t.as_string();
-                            if (!n) {
-                                return false;
-                            }
-                            std::string_view x = n->view();
-                            return x == "null" || x == "boolean" || x == "object" || x == "array" || x == "number" || x == "string" || x == "integer";
-                        };
-                        bool ok = v.is_array() ? !v.empty() : ok_type(v);
-                        if (v.is_array()) {
-                            for (const auto& t : v.elements()) {
-                                ok = ok && ok_type(t);
-                            }
-                        }
-                        if (!ok) {
-                            return _fail(errc::type_mismatch, where, "type that is none of the seven, or no array of them", e);
-                        }
-                    } else if (k == "enum") {
-                        if (!v.is_array()) {
-                            return _fail(errc::type_mismatch, where, "enum that is no array", e);
-                        }
-                    } else if (k == "multipleOf") {
-                        if (!v.is_number() || v.as_double(0.0) <= 0) {
-                            return _fail(errc::type_mismatch, where, "multipleOf that is no positive number", e);
-                        }
-                    } else if (k == "maximum" || k == "minimum" || k == "exclusiveMaximum" || k == "exclusiveMinimum") {
-                        if (!v.is_number()) {
-                            return _fail(errc::type_mismatch, where, std::string(k) + " that is no number", e);
-                        }
-                    } else if (k == "maxLength" || k == "minLength" || k == "maxItems" || k == "minItems" || k == "maxContains" || k == "minContains" ||
-                               k == "maxProperties" || k == "minProperties") {
-                        if (!schema_integer(v) || v.as_double(-1.0) < 0) {
-                            return _fail(errc::type_mismatch, where, std::string(k) + " that is no non-negative integer", e);
-                        }
-                    } else if (k == "uniqueItems") {
-                        if (!v.is_bool()) {
-                            return _fail(errc::type_mismatch, where, "uniqueItems that is no boolean", e);
-                        }
-                    } else if (k == "required") {
-                        bool ok = v.is_array();
-                        if (ok) {
-                            for (const auto& r : v.elements()) {
-                                ok = ok && r.is_string();
-                            }
-                        }
-                        if (!ok) {
-                            return _fail(errc::type_mismatch, where, "required that is no array of strings", e);
-                        }
-                    } else if (k == "dependentRequired") {
-                        bool ok = v.is_object();
-                        if (ok) {
-                            for (const auto& p : v.members()) {
-                                ok = ok && p.value.is_array();
-                                if (ok) {
-                                    for (const auto& r : p.value.elements()) {
-                                        ok = ok && r.is_string();
-                                    }
-                                }
-                            }
-                        }
-                        if (!ok) {
-                            return _fail(errc::type_mismatch, where, "dependentRequired that is no object of arrays of strings", e);
-                        }
-                    } else if (k == "format") {
-                        if (!v.is_string()) {
-                            return _fail(errc::type_mismatch, where, "format that is no string", e);
-                        }
-                    }
-                }
-                return true;
-            }
+            // The schema s and every subschema inside it, depth first in the
+            // order of their members (a later $id or anchor of a name
+            // replaces an earlier one): each keyword's type checked, the
+            // resources, anchors and references noted. A level is a frame of
+            // _frames, not a call (DESIGN 545): a schema of any depth on a
+            // thread of any stack
+            SGCL_API bool _scan(const json& s, uint32_t base, uint32_t resource, const std::string& pointer, error& e);
 
-            // A subschema at its pointer in the resource (where: in the document, for errors)
-            bool _scan_at(const json& v, const std::string& base, const std::string& resource, const std::string& at, const std::string& where, uint32_t depth,
-                          error& e) {
-                (void)where;
-                return _scan(v, base, resource, at, depth + 1, e);
-            }
+            // A URI's place in the schema's list, added when it is new (have:
+            // a string of it to keep, else one is made)
+            SGCL_API uint32_t _uri(std::string_view uri, const string* have = nullptr);
 
-            void _index_node(const json& s) {
-                if (_d.nodes.empty()) {
-                    _d.nodes.push_back(SchemaNode{});
-                }
-                auto ms = s.members();
-                if (ms.empty() || _d.node_index.count(ms.data())) {
-                    return;
-                }
-                SchemaNode n;
-                for (const auto& m : ms) {
-                    for (uint8_t k = 0; k < K_count; ++k) {
-                        if (m.key.view() == SchemaKwNames[k]) {
-                            n.has |= uint64_t(1) << k;
-                            n.kw[k] = m.value;
-                            if (k == K_pattern && m.value.is_string()) {
-                                if (auto r = txt::regex::compile(*m.value.as_string())) {
-                                    n.pattern = *r;
-                                }
-                            }
-                            break;
-                        }
-                    }
-                }
-                _d.nodes.push_back(n);
-                _d.node_index[ms.data()] = uint32_t(_d.nodes.size() - 1);
-            }
+            // A schema met: what it is checked and noted, and an object
+            // pushed for its members (its place in the resource: _sp from
+            // p_start to p_end)
+            SGCL_API bool _enter(const json& s, uint32_t base_in, uint32_t resource_in, size_t p_start, size_t p_end, error& e);
 
-            bool _regex(const string& pattern, const std::string& where, error& e) {
-                if (_d.regexes.contains(pattern)) {
-                    return true;
-                }
-                auto r = txt::regex::compile(pattern);
-                if (!r) {
-                    return _fail(errc::unsupported_value, where, "a pattern txt::regex does not take: " + std::string(r.error().message().view()), e);
-                }
-                _d.regexes.insert_or_assign(pattern, *r);
-                return true;
-            }
+            // The type of each keyword's value, up to the next subschema
+            // inside one: 1 with child set and its place in the resource
+            // written into _sp from start to the end, 0 at the end of the
+            // members, -1 for an error
+            SGCL_API int _next(ScanFrame& f, const json*& child, size_t& start, error& e);
+
+            SGCL_API void _index_node(const json& s);
+
+            SGCL_API bool _regex(const string& pattern, const std::string& where, error& e);
         };
 
         // The node a URI names: a resource and a fragment (a JSON Pointer or
         // an anchor's name); nullptr for none. place gets its place
-        inline bool schema_lookup(const JsonSchemaData& d, const std::string& uri, SchemaPlace& place) noexcept {
-            std::string res = uri_without_fragment(uri);
-            size_t hash = uri.find('#');
-            std::string frag = hash == std::string::npos ? std::string() : uri_unpercent(std::string_view(uri).substr(hash + 1));
-            if (!frag.empty() && frag[0] != '/') {
-                auto a = d.anchors.find(string(res + "#" + frag));
-                if (a == d.anchors.end()) {
-                    return false;
-                }
-                place = a->second;
-                return true;
-            }
-            auto r = d.resources.find(string(res));
-            if (r == d.resources.end()) {
-                return false;
-            }
-            place = r->second;
-            if (frag.empty()) {
-                return true;
-            }
-            auto node = place.node.at_path(string(frag));
-            if (!node) {
-                return false;
-            }
-            // the base at the node: the $ids on the way
-            std::string base(place.base.view());
-            json at = place.node;
-            size_t i = 1;
-            while (i <= frag.size()) {
-                size_t end = frag.find('/', i);
-                if (end == std::string::npos) {
-                    end = frag.size();
-                }
-                std::string token = frag.substr(i, end - i);
-                std::string key;
-                for (size_t k = 0; k < token.size(); ++k) {
-                    if (token[k] == '~' && k + 1 < token.size()) {
-                        key += token[k + 1] == '1' ? '/' : '~';
-                        ++k;
-                    } else {
-                        key += token[k];
-                    }
-                }
-                if (at.is_object()) {
-                    at = at[string(key)];
-                } else if (at.is_array()) {
-                    size_t idx = 0;
-                    std::from_chars(key.data(), key.data() + key.size(), idx);
-                    at = at[idx];
-                }
-                if (at.is_object() && at.contains("$id")) {
-                    if (auto id = at["$id"].as_string()) {
-                        base = uri_without_fragment(uri_resolve(base, id->view()));
-                    }
-                }
-                i = end + 1;
-            }
-            place.node = *node;
-            place.base = string(base);
-            place.pointer = string(frag);
-            return true;
-        }
+        SGCL_API bool schema_lookup(const JsonSchemaData& d, const std::string& uri, SchemaPlace& place) noexcept;
 
-        inline bool JsonSchemaCompiler::check_refs(error& e) {
-            for (auto& [uri, where] : _refs) {
-                SchemaPlace p;
-                if (!schema_lookup(_d, uri, p)) {
-                    return _fail(errc::missing_field, where, "a reference no resource has: " + uri, e);
-                }
-            }
-            for (auto& r : _ref_nodes) {
-                SchemaPlace p;
-                if (schema_lookup(_d, r.uri, p)) {
-                    _d.ref_places.push_back(p);
-                    _d.ref_cache[r.text] = JsonSchemaData::RefTarget{r.base, _d.ref_places.size() - 1};
-                }
-            }
-            return true;
-        }
+        // The same of a resource by its place in the list (a fragment
+        // resolved against a base: the base's own resource) and the
+        // fragment's text after '#'; resolved gets the bytes of the URIs the
+        // $ids on a pointer's way made
+        SGCL_API bool schema_lookup_at(const JsonSchemaData& d, uint32_t resource, std::string_view fragment, SchemaPlace& place, size_t* resolved = nullptr) noexcept;
 
         // --- validating ---
 
-// the paths of a violation, made only when violations are collected
-#define SGCL_JS_PATH(e) (_collect ? std::string(e) : std::string())
-
+        // The walk of a schema over an instance (DESIGN 545, 546): a level of
+        // the evaluation — one schema on one instance — is a frame of an
+        // explicit stack, not a call, so a schema and an instance of any depth
+        // are validated on a thread of any stack, the depth bounded by
+        // options::max_depth and the memory of the frames alone. A level's
+        // keywords are evaluated in the order of the specification's
+        // vocabularies, as before; a keyword whose subschemas are evaluated
+        // pushes the first one and goes on from where it was when its result
+        // comes back (Frame::stage and the indexes).
         class JsonSchemaValidator {
         public:
             JsonSchemaValidator(const JsonSchemaData& d, bool collect) noexcept
             : _d(d), _collect(collect) {
             }
 
-            vector<json_schema::violation> errors;
+            // The violations collected so far: each a place of _places (its
+            // level's, made when it was reported) and its keyword and message
+            // in _texts. Kept so, not as strings: a violation's paths are as
+            // deep as its level, and the ones an applicator drops (anyOf,
+            // oneOf, not, if, contains) cost no copy of them (DESIGN 560);
+            // violations() makes the strings of the ones that are left.
+            // texts and places: the sizes of _texts and _places before it,
+            // what dropping it gives back
+            struct Pending {
+                uint32_t place = 0;
+                uint32_t places = 0;
+                uint32_t serial = 0;   // its number among the violations reported (a cycle's, OpenRef::reported)
+                errc code = errc::invalid_value;   // violation::code
+                size_t texts = 0;
+                size_t kw_b = 0, kw_e = 0;
+                size_t msg_b = 0, msg_e = 0;
+            };
+            std::vector<Pending> errors;
 
-            static json_schema make(tracked_ptr<JsonSchemaData> d) noexcept {
-                json_schema s;
-                s._data = std::move(d);
-                return s;
-            }
+            // The violations left at the end of a run, their strings made
+            SGCL_API vector<json_schema::violation> violations() const;
+
+            SGCL_API static json_schema make(tracked_ptr<JsonSchemaData> d) noexcept;
 
             // What an evaluation saw: valid or not, and what it evaluated
             // (for unevaluatedItems and unevaluatedProperties)
             struct Result {
-                bool ok = true;
-                std::unordered_set<std::string> props;
+                SchemaNames props;
                 size_t items = 0;          // the first items evaluated
+                std::unique_ptr<std::unordered_set<size_t>> item_set;   // by contains, made when an unevaluatedItems asks for them
+                bool ok = true;
                 bool all_items = false;    // every item
-                std::unordered_set<size_t> item_set;   // by contains
 
-                void merge(const Result& r) {
-                    props.insert(r.props.begin(), r.props.end());
-                    items = std::max(items, r.items);
-                    all_items = all_items || r.all_items;
-                    item_set.insert(r.item_set.begin(), r.item_set.end());
+                SGCL_API void merge(const Result& r);
+
+                // A frame's result made anew for its next use (the sets keep their room)
+                SGCL_INLINE_HOT void reset() noexcept {
+                    ok = true;
+                    if (!props.empty()) {
+                        props.clear();
+                    }
+                    items = 0;
+                    all_items = false;
+                    if (item_set && !item_set->empty()) {
+                        item_set->clear();
+                    }
                 }
             };
 
-            Result run(const json& instance) {
-                SchemaPlace root;
-                schema_lookup(_d, std::string(_d.base.view()), root);
-                std::string ipath, kpath;
-                return _eval(root.node, instance, std::string(root.base.view()), std::string(root.resource.view()), "", ipath, kpath, 0, true);
+            SGCL_API Result run(const json& instance);
+
+        private:
+            // What a level's step did: pushed a level below (its result
+            // comes back to the same stage), went on to the next stage, or
+            // ended the level (a failure that ends the walk, or its last keyword)
+            enum class Act : uint8_t {
+                push,
+                next,
+                end
+            };
+
+            // Where a level is: the keyword (or the part of one) evaluated
+            // next, or whose subschema's result it waits for
+            enum Stage : uint8_t {
+                S_ref,
+                S_dynamic_ref,
+                S_assertions,
+                S_all_of,
+                S_any_of,
+                S_one_of,
+                S_not,
+                S_if,
+                S_arrays,
+                S_prefix_items,
+                S_items,
+                S_contains,
+                S_arrays_end,
+                S_objects,
+                S_properties,
+                S_pattern_properties,
+                S_additional_properties,
+                S_property_names,
+                S_dependent_schemas,
+                S_unevaluated,
+                S_unevaluated_items,
+                S_unevaluated_properties,
+                S_done
+            };
+
+            // A level's own URIs
+            struct Uris {
+                std::string base, res;
+            };
+
+            // No place kept (Frame::place, Place::parent)
+            static constexpr uint32_t NoPlace = UINT32_MAX;
+
+            // One schema evaluated against one instance: the state of a level.
+            // The strings a level shares with its parent (the base, the
+            // resource) are pointers to the parent's, which stays where it is
+            // (FrameStack). Its paths are where they end in the walk's path
+            // buffers (_ip, _kp, _pp: a level's path is its parent's and one
+            // step more, so a buffer holds every live level's at once, and a
+            // walk 10 000 deep keeps 10 000 steps, not 10 000 paths), made
+            // only when violations are collected
+            struct Frame {
+                const json* inst = nullptr;
+                const SchemaNode* nd = nullptr;
+                // the base URI in force and the resource's URI: the parent's,
+                // a reference's target's (the compiled schema's strings), or
+                // the level's own (own: an $id resolved, a target looked up
+                // past the cache, made the first time the frame needs it)
+                std::string_view base;
+                std::string_view res_uri;
+                // their places in the compiled schema's list (NoUri: the
+                // level's own, not in it): two URIs compared by place, the
+                // characters only where one has none
+                uint32_t base_id = NoUri;
+                uint32_t res_id = NoUri;
+                std::unique_ptr<Uris> own;
+                size_t i_end = 0;     // the instance's place: _ip up to i_end
+                size_t k_end = 0;     // the path through the schema, $refs included: _kp up to k_end
+                size_t p_start = 0;   // the schema's pointer in its resource: _pp from p_start to p_end
+                size_t p_end = 0;
+                uint32_t depth = 0;
+                uint32_t place = NoPlace;   // its place in _places once a violation below it is reported
+                Stage stage = S_done;
+                bool fast = false;       // nothing collected and no annotations: anyOf ends at its first match
+                bool pushed = false;     // its resource entered the dynamic scope
+                bool ref_open = false;   // an entry of _refs_open taken back when the target's result comes
+                bool any = false;        // anyOf: a subschema matched; if: then or else under way
+                size_t i = 0;            // the item, member or subschema under way
+                size_t mark = 0;         // the violations before an applicator whose own are dropped
+                size_t count = 0;        // contains: the matches; oneOf: the matches
+                // The fields of one keyword at a time, in one place: the
+                // stages that use them never overlap within a level, and
+                // each writes its own before it reads them (oneOf: first
+                // and second, written as the first two matches come and
+                // read past them; prefixItems and items: prefix, from the
+                // arrays' stage; patternProperties: j and re, from the
+                // properties' stage). 16 bytes, not 40, a level
+                union Keyword {
+                    struct {
+                        size_t first;    // oneOf: the first two matches
+                        size_t second;
+                    } one_of;
+                    size_t prefix;       // the items prefixItems took
+                    struct {
+                        size_t j;                 // patternProperties: the pattern under way
+                        const txt::regex* re;     // and its regex
+                    } patterns;
+                } k = {.one_of = {0, 0}};
+                Result res;
+                // the fields of a few keywords, made the first time the frame
+                // meets one: a level holds what every level needs
+                std::unique_ptr<Result> kept;        // oneOf: the annotations of the matches
+                std::unique_ptr<SchemaNames> local;  // properties and patternProperties matched here (for additionalProperties and the annotations)
+            };
+
+            SGCL_API static Uris& _own(Frame& f);
+
+            // A level's place kept for the violations below it (made only
+            // when one is reported, once a level, its parent's first): its
+            // parent's place and the steps it adds to the instance's and the
+            // keywords' paths; its pointer in its resource, the parent's and
+            // a step more, or (fresh) its own with the resource's URI (a
+            // $ref's target, an $id). Ranges of _texts.
+            struct Place {
+                uint32_t parent = NoPlace;
+                bool fresh = false;
+                size_t i_b = 0, i_e = 0, k_b = 0, k_e = 0, p_b = 0, p_e = 0, u_b = 0, u_e = 0;
+            };
+            std::vector<Place> _places;
+            std::string _texts;
+
+            SGCL_API std::string_view _text(size_t b, size_t e) const noexcept;
+
+            SGCL_API pair<size_t, size_t> _keep(std::string_view t);
+
+            // The place of the top level, made with the places of its
+            // ancestors that have none: each level's made once, so the
+            // places of a walk are as many as its levels, not as the
+            // violations times their depth
+            SGCL_API uint32_t _place();
+
+            // The violations from mark on dropped (an applicator's that
+            // matched, or whose result reverses them), and with them the
+            // texts and the places made for them but the places of the live
+            // levels: the applicator's level (the top) and its ancestors.
+            // Those were made first of all after the mark (a report makes
+            // the places of a chain from its outermost level without one),
+            // so they are kept by cutting after the top's, and the next
+            // violation below costs its own levels, not the chain again
+            SGCL_API void _drop(size_t mark);
+
+            const JsonSchemaData& _d;
+            bool _collect;
+            sgcl::detail::FrameStack<Frame, 8> _frames;
+            // The work (DESIGN 955): a step a schema object entered (_start)
+            // and the steps of a keyword's work over the value where it is
+            // done (_charge: the values enum and const compare, the items
+            // uniqueItems reads, the bytes the string keywords read, the
+            // names and members the object keywords look up, the annotations
+            // merged), the budget's steps left after the ones charged, and
+            // the count at which the budget is next charged (its steps left
+            // past it): one addition and one comparison a charge, the budget
+            // settled only at that count. The instance's share of the default
+            // bound is counted (a walk of it) only once the schema's and the
+            // floor are spent, so a run that stays within them never walks
+            // the instance twice
+            uint64_t _steps = 0;
+            uint64_t _charged = 0;
+            uint64_t _check_at = 0;
+            sgcl::detail::WorkBudget _budget{0};
+            bool _instance_counted = false;
+            bool _stopped = false;
+            bool _unlimited = false;   // steps_of: counted, never stopped (neither budget nor max_violations)
+            const json* _instance = nullptr;
+            // the stop's violation, made when it happened (no applicator
+            // drops it: the last of validate())
+            std::string _stop_ip, _stop_kp, _stop_ap, _stop_message;
+
+            // At _check_at: true while the budget lasts; false once it is
+            // spent, the run stopped (its violation made, nothing collected
+            // past it)
+            SGCL_API bool _settle(const Frame& c, std::string_view kw = {});
+
+            // n steps of a keyword's work over the value, charged where it is
+            // done: false once the budget is spent (the level failed, the run
+            // stopped there, of the keyword kw)
+            SGCL_INLINE_HOT bool _charge(Frame& c, uint64_t n, std::string_view kw) {
+                _steps += n;
+                if (_steps > _check_at) [[unlikely]] {
+                    if (!_settle(c, kw)) {
+                        c.res.ok = false;
+                        return false;
+                    }
+                }
+                return true;
+            }
+
+            // A pattern asked of a text (pattern, a patternProperties key),
+            // charged by the work its run does (fix round 5): a step and one
+            // for every 64 bytes where it starts, times 1 + the regex's
+            // required run when it is 2 bytes or more (the scans to where a
+            // match may begin, which the machine counts nothing for, a
+            // candidate compared up to the run's length; fix round 6), then one for
+            // every 32 steps the machine took (RegexAccess::contains), the
+            // run capped at the budget left. 1 a match, 0 none, -1 the
+            // budget spent (the level failed, the run stopped there)
+            SGCL_API int _pattern(Frame& c, const txt::regex& re, std::string_view text, std::string_view kw);
+
+            // The run stopped at c (the work budget, max_violations): its
+            // violation made there, of the keyword kw
+            SGCL_API void _stop(const Frame& c, std::string_view kw, const std::string& message);
+            // A violation kept (_report past its checks): its Pending made
+            SGCL_API void _record(const Frame& f, std::string_view kw, std::string_view message, errc code);
+            size_t _max_violations = 100;   // options::max_violations, at least 1
+            // max_violations counts the violations an applicator cannot drop
+            // any more (DESIGN 955): while one that drops what fails below it
+            // is open (anyOf, oneOf, not, if, contains: one entry of
+            // _held_at each), a violation past the cap is held as a count
+            // (_held, saved in _held_at as the applicator opens, with its
+            // mark, and restored with its drop), not kept; past the cap with
+            // none open, the run stops. A stack of its own, not a field of
+            // Frame: a level of the walk stays 232 bytes (EncodingMemory.
+            // DeepJsonSchemaValidation); a collecting walk closes every
+            // applicator it opens (one that ends early collects nothing)
+            size_t _held = 0;
+            sgcl::detail::FrameStack<size_t, 8> _held_at;
+            SGCL_INLINE_HOT void _open_drop(Frame& f) {
+                f.mark = errors.size();
+                _held_at.push() = _held;
+            }
+            // drop: what failed below the applicator is dropped (else kept)
+            SGCL_API void _close_drop(Frame& f, bool drop);
+
+            // A Pending's paths
+            SGCL_API void _paths_of(const Pending& e, std::string& ip, std::string& kp, std::string& ap) const;
+
+        public:
+            // The schema objects a run enters (no budget: tests count a
+            // fan-out's work by it)
+            SGCL_API static uint64_t steps_of(const json_schema& s, const json& instance, bool collect);
+
+            bool stopped() const noexcept {
+                return _stopped;
             }
 
         private:
-            const JsonSchemaData& _d;
-            bool _collect;
-            std::vector<const std::string*> _scope;   // the dynamic scope: the resources entered, outermost first (strings of the frames)
+            std::vector<std::string_view> _scope;   // the dynamic scope: the resources entered, outermost first (the frames' URIs)
+            std::vector<uint32_t> _scope_ids;       // and their places in the list (NoUri: a level's own)
+            // the dynamic scope indexed (only for a schema with a $dynamicRef):
+            // by a $dynamicAnchor name's id, 1 + the outermost entry of _scope
+            // whose resource has one of it (0: none), sized to the schema's
+            // names when a resource of names is first entered; the ids each
+            // entry set, in order, and where each entry's begin: entering and
+            // leaving cost an index a name, no allocation (DESIGN 955)
+            std::vector<uint32_t> _outer;
+            std::vector<uint32_t> _outer_names;
+            std::vector<size_t> _outer_marks;
 
-            void _report(const std::string& ipath, const std::string& kpath, const std::string& resource, const std::string& sptr, const std::string& message) {
+            // A resource entered: the names of its dynamic anchors that no
+            // resource further out has are its; the number of its names
+            // (each one a lookup now and, if added, an erase at the leave)
+            SGCL_API size_t _enter_scope(std::string_view resource, uint32_t id);
+
+            SGCL_API void _leave_scope();
+            // the $refs and $dynamicRefs being followed: the target's members,
+            // the instance, and the place of the entry in its run (the entries
+            // of one instance, which lie together at the top: a step into the
+            // instance starts a run, and a run ends before its instance's
+            // parent goes on), for a cycle of references that reads nothing
+            // A cycle closing while its target is open on its instance is
+            // reported once: reported, the serial of the violation that
+            // reported it (0: none), while that violation stands (an
+            // applicator may drop it); the closings after it add none, so
+            // k references to an open target report k, not k^2 (DESIGN 955)
+            struct OpenRef {
+                const void* target;
+                const json* inst;
+                uint32_t run;
+                uint32_t reported;
+            };
+
+            struct OpenRefHash {
+                SGCL_API size_t operator()(const pair<const void*, const json*>& k) const noexcept;
+            };
+
+            // the first entries of a run are scanned; the rest, past them, in a
+            // table, so that a chain of n references costs n, not n^2
+            static constexpr size_t RunScan = 16;
+            std::vector<OpenRef> _refs_open;
+            // the entries past RunScan: their places in _refs_open (one
+            // entry a pair: a run's targets are distinct, its instance its own)
+            std::unordered_map<pair<const void*, const json*>, size_t, OpenRefHash> _refs_long;
+            uint32_t _serial = 0;   // the violations reported so far (Pending::serial)
+            // format "regex": the verdict of each string of the instance
+            // checked, by its node's address, and of each property name
+            // propertyNames checks, by its member's address in the instance
+            // (DESIGN 1378): at most the instance's strings and members, each
+            // compiled once a run
+            std::unordered_map<const void*, bool> _regex_verdicts;
+            // propertyNames' instance: a property's name as a string, and the
+            // member it is the name of. One at a time: below it nothing is an
+            // object, so no propertyNames is met
+            json _name;
+            const void* _name_member = nullptr;
+            // the paths of the live levels (Frame): the instance's, the
+            // keywords', the schema pointers'
+            std::string _ip, _kp, _pp;
+
+            SGCL_API static const std::string& _empty() noexcept;
+
+            // The levels run until the first one ends: each step either
+            // pushes a level below, whose result comes back to it when that
+            // one ends, or ends its own
+            SGCL_API Result _walk();
+
+            // A level's keywords from its stage on, until it pushes a level
+            // below (true) or ends (false). below: the result of the level it
+            // pushed, back at the stage that pushed it
+            SGCL_API bool _step(Frame& f, const Result* below);
+
+            SGCL_INLINE_HOT static Act _to(Frame& f, Stage s) noexcept {
+                f.stage = s;
+                return Act::next;
+            }
+
+            // A violation at a level, of its keyword kw (none: of the level
+            // itself). message a view: valid() collects nothing, and a literal
+            // makes no string for it
+            //
+            // f is the top level. Its place and its ancestors' are kept, not
+            // its paths: those strings are made for the violations left at
+            // the end (violations())
+            SGCL_API void _report([[maybe_unused]] const Frame& f, std::string_view kw, std::string_view message, errc code = errc::invalid_value);
+
+            // A value as a message shows it: its JSON, cut at 80 characters
+            // ("..." at the end), written only so far (an instance of
+            // 10 MB is not written whole for its first 80 characters)
+            SGCL_API static std::string _text(const json& j) noexcept;
+
+            SGCL_API static std::string _type_of(const json& j);
+
+            SGCL_API static bool _type_ok(const json& j, std::string_view t);
+
+            // A keyword failed; the message (a callable) made only when
+            // violations are collected: valid() asks for none, and a message
+            // writes the values it names
+            template<class M>
+            void _fail(Frame& f, const char* kw, M&& message) {
+                f.res.ok = false;
                 if (_collect) {
-                    errors.push_back(json_schema::violation{string(ipath), string(kpath), string(resource + "#" + sptr), string(message)});
+                    if (errors.size() >= _max_violations && _held_at.size()) [[unlikely]] {
+                        ++_held;   // past the cap under an open applicator: counted, its message never made
+                        return;
+                    }
+                    _report(f, kw, std::string(message()));
                 }
             }
 
-            static std::string _text(const json& j) {
-                std::string t(j.to_string().view());
-                return t.size() > 80 ? t.substr(0, 77) + "..." : t;
+            SGCL_INLINE_HOT bool _done(const Frame& f) const noexcept {
+                return !f.res.ok && !_collect;
             }
 
-            static std::string _type_of(const json& j) {
-                switch (j.type()) {
-                    case json::kind::null: return "null";
-                    case json::kind::boolean: return "boolean";
-                    case json::kind::number: return schema_integer(j) ? "integer" : "number";
-                    case json::kind::string: return "string";
-                    case json::kind::array: return "array";
-                    default: return "object";
+            // A subschema's result merged into the level's: true when the
+            // evaluation stops (it failed and nothing is collected)
+            SGCL_API bool _merge(Frame& f, const Result& r);
+
+            // A subschema of a keyword pushed: on the level's own instance
+            // (step: nullptr) or on inst at the place step() names under the
+            // level's; kw() its place under the schema ("allOf/2"). The paths
+            // are made only when violations are collected
+            template<class K>
+            void _sub(Frame& f, const json& schema, K&& kw) {
+                Frame& c = _frames.push();
+                c.inst = f.inst;
+                c.i_end = f.i_end;
+                _sub_paths(f, c, kw);
+                _sub_start(f, c, schema);
+            }
+
+            template<class K, class S>
+            void _sub(Frame& f, const json& schema, const json& inst, K&& kw, S&& step) {
+                Frame& c = _frames.push();
+                c.inst = &inst;
+                c.i_end = f.i_end;
+                if (_collect) {
+                    _ip.resize(f.i_end);
+                    _ip += '/';
+                    _ip += step();
+                    c.i_end = _ip.size();
+                }
+                _sub_paths(f, c, kw);
+                _sub_start(f, c, schema);
+            }
+
+            template<class K>
+            void _sub_paths(const Frame& f, Frame& c, K&& kw) {
+                if (_collect) {
+                    const std::string rel = kw();
+                    _kp.resize(f.k_end);
+                    _kp += '/';
+                    _kp += rel;
+                    c.k_end = _kp.size();
+                    _pp.resize(f.p_end);
+                    _pp += '/';
+                    _pp += rel;
+                    c.p_start = f.p_start;
+                    c.p_end = _pp.size();
+                } else {
+                    c.k_end = c.p_start = c.p_end = 0;
                 }
             }
 
-            static bool _type_ok(const json& j, std::string_view t) {
-                if (t == "integer") {
-                    return schema_integer(j);
-                }
-                if (t == "number") {
-                    return j.is_number();
-                }
-                return _type_of(j) == t || (t == "number" && j.is_number());
+            SGCL_INLINE_HOT void _sub_start(const Frame& f, Frame& c, const json& schema) {
+                c.base = f.base;
+                c.res_uri = f.res_uri;
+                c.base_id = f.base_id;
+                c.res_id = f.res_id;
+                c.depth = f.depth + 1;
+                _start(c, schema, false);
             }
 
-            // own_base: base_in is the node's own (a place looked up), its $id already in it
-            Result _eval(const json& s, const json& inst, const std::string& base_in, const std::string& resource, const std::string& sptr, const std::string& ipath,
-                         const std::string& kpath, uint32_t depth, bool own_base = false) {
-                Result res;
-                if (s.is_bool()) {
-                    if (!*s.as_bool()) {
-                        res.ok = false;
-                        _report(ipath, kpath, resource, sptr, "the schema false accepts nothing");
-                    }
-                    return res;
-                }
-                if (depth > _d.o.max_depth) {
-                    res.ok = false;
-                    _report(ipath, kpath, resource, sptr, "schemas nested deeper than max_depth (a $ref cycle that reads nothing?)");
-                    return res;
-                }
-                const SchemaNode& nd = _node(s);
-                // the base, the resource and the pointer: the caller's, or this node's own
-                std::string own_base_text, empty;
-                const std::string* base_p = &base_in;
-                const std::string* res_p = &resource;
-                const std::string* ptr_p = &sptr;
-                bool pushed = false;
-                if (nd.contains(K_d_id)) {
-                    if (!own_base) {
-                        own_base_text = uri_without_fragment(uri_resolve(base_in, nd.kw[K_d_id].as_string("").view()));
-                        base_p = &own_base_text;
-                    }
-                    res_p = base_p;
-                    ptr_p = &empty;
-                }
-                const std::string& base = *base_p;
-                const std::string& res_uri = *res_p;
-                const std::string& ptr = *ptr_p;
-                if (_scope.empty() || *_scope.back() != res_uri) {
-                    _scope.push_back(&res_uri);
-                    pushed = true;
-                }
-                bool fast = !_collect && !_d.annotations;
-                auto fail = [&](const std::string& kw, const std::string& message) {
-                    res.ok = false;
-                    _report(ipath, kpath + "/" + kw, res_uri, ptr + "/" + kw, message);
-                };
-                auto sub = [&](const json& schema, const json& instance, const std::string& kw_rel, const std::string& ipath2) {
-                    return _eval(schema, instance, base, res_uri, SGCL_JS_PATH(ptr + "/" + kw_rel), ipath2, SGCL_JS_PATH(kpath + "/" + kw_rel), depth + 1);
-                };
-                auto done = [&]() -> bool { return !res.ok && !_collect; };
-                // --- references ---
-                if (nd.contains(K_d_ref)) {
-                    string ref = nd.kw[K_d_ref].as_string("");
-                    SchemaPlace p;
-                    bool found = false;
-                    std::string uri;
-                    if (auto c = _d.ref_cache.find(ref.data()); c != _d.ref_cache.end() && c->second.base == base) {
-                        p = _d.ref_places[c->second.index];
-                        found = true;
-                    } else {
-                        uri = uri_resolve(base, ref.view());
-                        found = schema_lookup(_d, uri, p);
-                    }
-                    if (found) {
-                        Result r = _eval(p.node, inst, std::string(p.base.view()), std::string(p.resource.view()), std::string(p.pointer.view()), ipath,
-                                         kpath + "/$ref", depth + 1, true);
-                        if (r.ok) {
-                            res.merge(r);
-                        } else {
-                            res.ok = false;
-                        }
-                    } else {
-                        fail("$ref", "a reference no resource has: " + uri);
-                    }
-                    if (done()) {
-                        return _leave(res, pushed);
-                    }
-                }
-                if (nd.contains(K_d_dynamicRef)) {
-                    std::string uri = uri_resolve(base, nd.kw[K_d_dynamicRef].as_string("").view());
-                    SchemaPlace p;
-                    if (schema_lookup(_d, uri, p)) {
-                        // the target names a $dynamicAnchor of the fragment: the
-                        // outermost resource of the scope with one of the name wins
-                        size_t hash = uri.find('#');
-                        std::string name = hash == std::string::npos ? std::string() : uri.substr(hash + 1);
-                        if (!name.empty() && name[0] != '/' && _d.dynamic.contains(string(uri_without_fragment(uri) + "#" + name))) {
-                            for (const std::string* scope : _scope) {
-                                string key(*scope + "#" + name);
-                                if (_d.dynamic.contains(key)) {
-                                    schema_lookup(_d, *scope + "#" + name, p);
-                                    break;
-                                }
-                            }
-                        }
-                        Result r = _eval(p.node, inst, std::string(p.base.view()), std::string(p.resource.view()), std::string(p.pointer.view()), ipath,
-                                         kpath + "/$dynamicRef", depth + 1, true);
-                        if (r.ok) {
-                            res.merge(r);
-                        } else {
-                            res.ok = false;
-                        }
-                    } else {
-                        fail("$dynamicRef", "a reference no resource has: " + uri);
-                    }
-                    if (done()) {
-                        return _leave(res, pushed);
-                    }
-                }
-                // --- assertions of any type ---
-                if (nd.contains(K_type)) {
-                    const json& t = nd.kw[K_type];
-                    bool ok = false;
-                    if (t.is_array()) {
-                        for (const auto& x : t.elements()) {
-                            ok = ok || _type_ok(inst, x.as_string("").view());
-                        }
-                    } else {
-                        ok = _type_ok(inst, t.as_string("").view());
-                    }
-                    if (!ok) {
-                        std::string what = _type_of(inst);
-                        fail("type", (std::string("aeiou").find(what[0]) == std::string::npos ? "a " : "an ") + what + " where the type is " + _text(t));
-                        if (done()) {
-                            return _leave(res, pushed);
-                        }
-                    }
-                }
-                if (nd.contains(K_enum)) {
-                    bool ok = false;
-                    for (const auto& x : nd.kw[K_enum].elements()) {
-                        ok = ok || x == inst;
-                    }
-                    if (!ok) {
-                        fail("enum", "a value none of the enum's: " + _text(inst));
-                    }
-                }
-                if (nd.contains(K_const) && !(nd.kw[K_const] == inst)) {
-                    fail("const", "a value other than the const " + _text(nd.kw[K_const]));
-                }
-                if (done()) {
-                    return _leave(res, pushed);
-                }
-                // --- numbers ---
-                if (inst.is_number()) {
-                    if (nd.contains(K_multipleOf) && !schema_multiple(inst, nd.kw[K_multipleOf])) {
-                        fail("multipleOf", _text(inst) + " is no multiple of " + _text(nd.kw[K_multipleOf]));
-                    }
-                    if (nd.contains(K_maximum) && schema_compare(inst, nd.kw[K_maximum]) > 0) {
-                        fail("maximum", _text(inst) + " is greater than the maximum " + _text(nd.kw[K_maximum]));
-                    }
-                    if (nd.contains(K_exclusiveMaximum) && schema_compare(inst, nd.kw[K_exclusiveMaximum]) >= 0) {
-                        fail("exclusiveMaximum", _text(inst) + " is not less than " + _text(nd.kw[K_exclusiveMaximum]));
-                    }
-                    if (nd.contains(K_minimum) && schema_compare(inst, nd.kw[K_minimum]) < 0) {
-                        fail("minimum", _text(inst) + " is less than the minimum " + _text(nd.kw[K_minimum]));
-                    }
-                    if (nd.contains(K_exclusiveMinimum) && schema_compare(inst, nd.kw[K_exclusiveMinimum]) <= 0) {
-                        fail("exclusiveMinimum", _text(inst) + " is not greater than " + _text(nd.kw[K_exclusiveMinimum]));
-                    }
-                    if (done()) {
-                        return _leave(res, pushed);
-                    }
-                }
-                // --- strings ---
-                if (inst.is_string()) {
-                    string str = *inst.as_string();
-                    size_t cps = 0;
-                    if (nd.contains(K_maxLength) || nd.contains(K_minLength)) {
-                        for (unsigned char c : str.view()) {
-                            cps += (c & 0xC0) != 0x80;
-                        }
-                    }
-                    if (nd.contains(K_maxLength) && double(cps) > nd.kw[K_maxLength].as_double(0.0)) {
-                        fail("maxLength", "a string of " + std::to_string(cps) + " characters, more than " + _text(nd.kw[K_maxLength]));
-                    }
-                    if (nd.contains(K_minLength) && double(cps) < nd.kw[K_minLength].as_double(0.0)) {
-                        fail("minLength", "a string of " + std::to_string(cps) + " characters, fewer than " + _text(nd.kw[K_minLength]));
-                    }
-                    if (nd.contains(K_pattern)) {
-                        if (nd.pattern && !nd.pattern->contains(str)) {
-                            fail("pattern", "a string the pattern " + _text(nd.kw[K_pattern]) + " does not match");
-                        }
-                    }
-                    if (_d.o.format_assertion && nd.contains(K_format)) {
-                        std::string f(nd.kw[K_format].as_string("").view());
-                        if (!fmt_check(f, str.view())) {
-                            fail("format", "a string that is no " + f);
-                        }
-                    }
-                    if (done()) {
-                        return _leave(res, pushed);
-                    }
-                }
-                // --- in-place applicators ---
-                if (nd.contains(K_allOf)) {
-                    const json& v = nd.kw[K_allOf];
-                    for (size_t i = 0; i < v.size(); ++i) {
-                        Result r = sub(v[i], inst, SGCL_JS_PATH("allOf/" + std::to_string(i)), SGCL_JS_PATH(ipath));
-                        if (r.ok) {
-                            res.merge(r);
-                        } else {
-                            res.ok = false;
-                            if (!_collect) {
-                                return _leave(res, pushed);
-                            }
-                        }
-                    }
-                }
-                if (nd.contains(K_anyOf)) {
-                    const json& v = nd.kw[K_anyOf];
-                    size_t mark = errors.size();
-                    bool any = false;
-                    for (size_t i = 0; i < v.size(); ++i) {
-                        Result r = sub(v[i], inst, SGCL_JS_PATH("anyOf/" + std::to_string(i)), SGCL_JS_PATH(ipath));
-                        if (r.ok) {
-                            any = true;
-                            res.merge(r);
-                            if (fast) {
-                                break;
-                            }
-                        }
-                    }
-                    if (any) {
-                        errors.erase(errors.begin() + ptrdiff_t(mark), errors.end());
-                    } else {
-                        fail("anyOf", "no subschema of anyOf matches");
-                        if (done()) {
-                            return _leave(res, pushed);
-                        }
-                    }
-                }
-                if (nd.contains(K_oneOf)) {
-                    const json& v = nd.kw[K_oneOf];
-                    size_t mark = errors.size();
-                    std::vector<size_t> matched;
-                    Result kept;
-                    for (size_t i = 0; i < v.size(); ++i) {
-                        Result r = sub(v[i], inst, SGCL_JS_PATH("oneOf/" + std::to_string(i)), SGCL_JS_PATH(ipath));
-                        if (r.ok) {
-                            matched.push_back(i);
-                            kept.merge(r);
-                        }
-                    }
-                    if (matched.size() == 1) {
-                        errors.erase(errors.begin() + ptrdiff_t(mark), errors.end());
-                        res.merge(kept);
-                    } else if (matched.empty()) {
-                        fail("oneOf", "no subschema of oneOf matches");
-                    } else {
-                        errors.erase(errors.begin() + ptrdiff_t(mark), errors.end());
-                        fail("oneOf", "subschemas " + std::to_string(matched[0]) + " and " + std::to_string(matched[1]) + " of oneOf both match");
-                    }
-                    if (done()) {
-                        return _leave(res, pushed);
-                    }
-                }
-                if (nd.contains(K_not)) {
-                    size_t mark = errors.size();
-                    Result r = sub(nd.kw[K_not], inst, SGCL_JS_PATH("not"), SGCL_JS_PATH(ipath));
-                    errors.erase(errors.begin() + ptrdiff_t(mark), errors.end());
-                    if (r.ok) {
-                        fail("not", "the subschema of not matches");
-                        if (done()) {
-                            return _leave(res, pushed);
-                        }
-                    }
-                }
-                if (nd.contains(K_if)) {
-                    size_t mark = errors.size();
-                    Result r = sub(nd.kw[K_if], inst, SGCL_JS_PATH("if"), SGCL_JS_PATH(ipath));
-                    errors.erase(errors.begin() + ptrdiff_t(mark), errors.end());
-                    if (r.ok) {
-                        res.merge(r);
-                        if (nd.contains(K_then)) {
-                            Result t = sub(nd.kw[K_then], inst, SGCL_JS_PATH("then"), SGCL_JS_PATH(ipath));
-                            if (t.ok) {
-                                res.merge(t);
-                            } else {
-                                res.ok = false;
-                            }
-                        }
-                    } else if (nd.contains(K_else)) {
-                        Result t = sub(nd.kw[K_else], inst, SGCL_JS_PATH("else"), SGCL_JS_PATH(ipath));
-                        if (t.ok) {
-                            res.merge(t);
-                        } else {
-                            res.ok = false;
-                        }
-                    }
-                    if (done()) {
-                        return _leave(res, pushed);
-                    }
-                }
-                // --- arrays ---
-                if (inst.is_array()) {
-                    size_t n = inst.size();
-                    if (nd.contains(K_maxItems) && double(n) > nd.kw[K_maxItems].as_double(0.0)) {
-                        fail("maxItems", "an array of " + std::to_string(n) + " items, more than " + _text(nd.kw[K_maxItems]));
-                    }
-                    if (nd.contains(K_minItems) && double(n) < nd.kw[K_minItems].as_double(0.0)) {
-                        fail("minItems", "an array of " + std::to_string(n) + " items, fewer than " + _text(nd.kw[K_minItems]));
-                    }
-                    if (nd.contains(K_uniqueItems) && nd.kw[K_uniqueItems].as_bool(false)) {
-                        std::unordered_multimap<size_t, size_t> seen;
-                        for (size_t i = 0; i < n && res.ok; ++i) {
-                            size_t h = inst[i].hash();
-                            auto range = seen.equal_range(h);
-                            for (auto it = range.first; it != range.second; ++it) {
-                                if (inst[it->second] == inst[i]) {
-                                    fail("uniqueItems", "items " + std::to_string(it->second) + " and " + std::to_string(i) + " are equal");
-                                    break;
-                                }
-                            }
-                            seen.emplace(h, i);
-                        }
-                    }
-                    size_t prefix = 0;
-                    if (nd.contains(K_prefixItems)) {
-                        const json& v = nd.kw[K_prefixItems];
-                        prefix = std::min(n, v.size());
-                        for (size_t i = 0; i < prefix; ++i) {
-                            if (!sub(v[i], inst[i], SGCL_JS_PATH("prefixItems/" + std::to_string(i)), SGCL_JS_PATH(ipath + "/" + std::to_string(i))).ok) {
-                                res.ok = false;
-                                if (!_collect) {
-                                    return _leave(res, pushed);
-                                }
-                            }
-                        }
-                        res.items = std::max(res.items, prefix);
-                    }
-                    if (nd.contains(K_items)) {
-                        for (size_t i = prefix; i < n; ++i) {
-                            if (!sub(nd.kw[K_items], inst[i], SGCL_JS_PATH("items"), SGCL_JS_PATH(ipath + "/" + std::to_string(i))).ok) {
-                                res.ok = false;
-                                if (!_collect) {
-                                    return _leave(res, pushed);
-                                }
-                            }
-                        }
-                        res.all_items = true;
-                    }
-                    if (nd.contains(K_contains)) {
-                        size_t mark = errors.size();
-                        size_t count = 0;
-                        for (size_t i = 0; i < n; ++i) {
-                            if (sub(nd.kw[K_contains], inst[i], SGCL_JS_PATH("contains"), SGCL_JS_PATH(ipath + "/" + std::to_string(i))).ok) {
-                                ++count;
-                                res.item_set.insert(i);
-                            }
-                        }
-                        errors.erase(errors.begin() + ptrdiff_t(mark), errors.end());
-                        double lo = nd.contains(K_minContains) ? nd.kw[K_minContains].as_double(1.0) : 1.0;
-                        if (double(count) < lo) {
-                            fail("contains", "an array with " + std::to_string(count) + " items the contains subschema matches, fewer than " +
-                                                 (nd.contains(K_minContains) ? _text(nd.kw[K_minContains]) : std::string("1")));
-                        }
-                        if (nd.contains(K_maxContains) && double(count) > nd.kw[K_maxContains].as_double(0.0)) {
-                            fail("maxContains", "an array with " + std::to_string(count) + " items the contains subschema matches, more than " +
-                                                    _text(nd.kw[K_maxContains]));
-                        }
-                    }
-                    if (done()) {
-                        return _leave(res, pushed);
-                    }
-                }
-                // --- objects ---
-                if (inst.is_object()) {
-                    size_t n = inst.size();
-                    if (nd.contains(K_maxProperties) && double(n) > nd.kw[K_maxProperties].as_double(0.0)) {
-                        fail("maxProperties", "an object of " + std::to_string(n) + " properties, more than " + _text(nd.kw[K_maxProperties]));
-                    }
-                    if (nd.contains(K_minProperties) && double(n) < nd.kw[K_minProperties].as_double(0.0)) {
-                        fail("minProperties", "an object of " + std::to_string(n) + " properties, fewer than " + _text(nd.kw[K_minProperties]));
-                    }
-                    if (nd.contains(K_required)) {
-                        for (const auto& r : nd.kw[K_required].elements()) {
-                            if (!inst.contains(*r.as_string())) {
-                                fail("required", "a required property is missing: " + std::string(r.as_string("").view()));
-                            }
-                        }
-                    }
-                    if (nd.contains(K_dependentRequired)) {
-                        for (const auto& d : nd.kw[K_dependentRequired].members()) {
-                            if (inst.contains(d.key)) {
-                                for (const auto& r : d.value.elements()) {
-                                    if (!inst.contains(*r.as_string())) {
-                                        fail("dependentRequired", "the property " + std::string(r.as_string("").view()) + " is required with " +
-                                                                      std::string(d.key.view()));
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if (done()) {
-                        return _leave(res, pushed);
-                    }
-                    std::unordered_set<std::string> local;   // properties and patternProperties matched here
-                    if (nd.contains(K_properties)) {
-                        const json& props = nd.kw[K_properties];
-                        for (const auto& m : inst.members()) {
-                            if (props.contains(m.key)) {
-                                std::string k(m.key.view());
-                                local.insert(k);
-                                if (!sub(props[m.key], m.value, SGCL_JS_PATH("properties/" + pointer_token(k)), SGCL_JS_PATH(ipath + "/" + pointer_token(k))).ok) {
-                                    res.ok = false;
-                                    if (!_collect) {
-                                        return _leave(res, pushed);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if (nd.contains(K_patternProperties)) {
-                        for (const auto& pp : nd.kw[K_patternProperties].members()) {
-                            auto re = _d.regexes.find(pp.key);
-                            if (re == _d.regexes.end()) {
-                                continue;
-                            }
-                            for (const auto& m : inst.members()) {
-                                if (re->second.contains(m.key)) {
-                                    std::string k(m.key.view());
-                                    local.insert(k);
-                                    if (!sub(pp.value, m.value, SGCL_JS_PATH("patternProperties/" + pointer_token(pp.key.view())), SGCL_JS_PATH(ipath + "/" + pointer_token(k))).ok) {
-                                        res.ok = false;
-                                        if (!_collect) {
-                                            return _leave(res, pushed);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if (nd.contains(K_additionalProperties)) {
-                        for (const auto& m : inst.members()) {
-                            std::string k(m.key.view());
-                            if (local.count(k)) {
-                                continue;
-                            }
-                            res.props.insert(k);
-                            if (!sub(nd.kw[K_additionalProperties], m.value, SGCL_JS_PATH("additionalProperties"), SGCL_JS_PATH(ipath + "/" + pointer_token(k))).ok) {
-                                res.ok = false;
-                                if (!_collect) {
-                                    return _leave(res, pushed);
-                                }
-                            }
-                        }
-                    }
-                    res.props.insert(local.begin(), local.end());
-                    if (nd.contains(K_propertyNames)) {
-                        for (const auto& m : inst.members()) {
-                            if (!sub(nd.kw[K_propertyNames], json(m.key), SGCL_JS_PATH("propertyNames"), SGCL_JS_PATH(ipath + "/" + pointer_token(m.key.view()))).ok) {
-                                res.ok = false;
-                                if (!_collect) {
-                                    return _leave(res, pushed);
-                                }
-                            }
-                        }
-                    }
-                    if (nd.contains(K_dependentSchemas)) {
-                        for (const auto& d : nd.kw[K_dependentSchemas].members()) {
-                            if (inst.contains(d.key)) {
-                                Result r = sub(d.value, inst, SGCL_JS_PATH("dependentSchemas/" + pointer_token(d.key.view())), SGCL_JS_PATH(ipath));
-                                if (r.ok) {
-                                    res.merge(r);
-                                } else {
-                                    res.ok = false;
-                                    if (!_collect) {
-                                        return _leave(res, pushed);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                // --- unevaluated: after every other keyword of this schema ---
-                if (inst.is_array() && nd.contains(K_unevaluatedItems) && !res.all_items) {
-                    for (size_t i = res.items; i < inst.size(); ++i) {
-                        if (res.item_set.count(i)) {
-                            continue;
-                        }
-                        if (!sub(nd.kw[K_unevaluatedItems], inst[i], SGCL_JS_PATH("unevaluatedItems"), SGCL_JS_PATH(ipath + "/" + std::to_string(i))).ok) {
-                            res.ok = false;
-                            if (!_collect) {
-                                return _leave(res, pushed);
-                            }
-                        }
-                    }
-                    res.all_items = true;
-                }
-                if (inst.is_object() && nd.contains(K_unevaluatedProperties)) {
-                    for (const auto& m : inst.members()) {
-                        std::string k(m.key.view());
-                        if (res.props.count(k)) {
-                            continue;
-                        }
-                        if (!sub(nd.kw[K_unevaluatedProperties], m.value, SGCL_JS_PATH("unevaluatedProperties"), SGCL_JS_PATH(ipath + "/" + pointer_token(k))).ok) {
-                            res.ok = false;
-                            if (!_collect) {
-                                return _leave(res, pushed);
-                            }
-                        }
-                        res.props.insert(k);
-                    }
-                }
-                return _leave(res, pushed);
+            // The target of a $ref or a $dynamicRef pushed, on the level's
+            // instance: its own base, resource and pointer; a URI of the
+            // compiled schema's list read where it lies, another copied
+            SGCL_API void _sub_ref(Frame& f, const SchemaPlace& p, const char* kw);
+
+            // A level's base and resource set from a place: views of the
+            // list's URIs where p has places, else copies of its own
+            SGCL_API void _uris_of(Frame& c, const SchemaPlace& p);
+
+            // Whether two URIs of levels are the same: by their places, by
+            // the characters only where one has none
+            SGCL_INLINE_HOT static bool _same_uri(std::string_view a, uint32_t ia, std::string_view b, uint32_t ib) noexcept {
+                return ia != NoUri && ib != NoUri ? ia == ib : a == b;
             }
 
-            const SchemaNode& _node(const json& s) const noexcept {
-                auto ms = s.members();
-                auto it = ms.empty() ? _d.node_index.end() : _d.node_index.find(ms.data());
-                return it == _d.node_index.end() ? _d.nodes[0] : _d.nodes[it->second];
+            // A level begun: a boolean schema and a level past max_depth end
+            // at once, an object's base, resource and scope set. own_base:
+            // c.base is the node's own (a place looked up), its $id already in it
+            SGCL_API void _start(Frame& c, const json& s, bool own_base);
+
+            // A level ended: its resource out of the scope, and a failed
+            // schema gives no annotations. Its place, when it is the last
+            // one made and no violation kept holds it or one below it (a
+            // drop kept it for the violations to come below it), goes with
+            // its texts: the places a walk keeps are those of its live
+            // levels and of the violations kept, not one for every item an
+            // applicator dropped a violation in (cut as each parent ends)
+            SGCL_API void _leave(Frame& f);
+
+            SGCL_API const SchemaNode& _node(const json& s) const noexcept;
+
+            // The value of a keyword the node has (contains(k)); defined
+            // where JsonSchemaData is, the library's unit
+            const json& _kw(const SchemaNode& n, SchemaKw k) const noexcept;
+
+            // Whether the target (its members) is being followed on the
+            // instance with no step into the instance between: a cycle of
+            // references that reads nothing (2020-12: an error), refused
+            // where it closes, not after max_depth levels of it
+            // the place in _refs_open of the open entry it closes, or NoOpen
+            SGCL_API size_t _cycle(const void* target, const json* inst) const;
+            static constexpr size_t NoOpen = SIZE_MAX;
+
+            SGCL_API void _open_ref(const void* target, const json* inst);
+
+            SGCL_API void _close_ref();
+
+            static const void* _target(const SchemaPlace& p) noexcept {
+                return p.node.is_object() && !p.node.empty() ? static_cast<const void*>(p.node.members().data()) : nullptr;
             }
 
-            Result _leave(Result& r, bool pushed) {
-                if (pushed) {
-                    _scope.pop_back();
-                }
+            // A reference's target pushed, or the cycle it closes failed;
+            // kw: "$ref" or "$dynamicRef"
+            SGCL_API Act _follow(Frame& f, const SchemaPlace& p, const char* kw, Stage next);
+
+            // A reference's target's result
+            SGCL_API Act _followed(Frame& f, const Result& r, Stage next);
+
+            // --- references ---
+            SGCL_API Act _ref(Frame& f, const Result* below);
+
+            SGCL_API Act _dynamic_ref(Frame& f, const Result* below);
+
+            // --- assertions of any type ---
+            SGCL_API SGCL_NOINLINE bool _any_type(Frame& e);
+            // enum: 1 the value is one of the enum's, 0 it is not, -1 the
+            // budget ran out comparing (the run stopped)
+            SGCL_API int _in_enum(Frame& e, const SchemaNode& nd);
+
+            // --- numbers ---
+            SGCL_API SGCL_NOINLINE bool _numbers(Frame& e);
+
+            // --- strings ---
+            SGCL_API SGCL_NOINLINE bool _strings(Frame& e);
+
+            // --- in-place applicators ---
+            SGCL_API Act _all_of(Frame& f, const Result* below);
+
+            SGCL_API Act _any_of(Frame& f, const Result* below);
+
+            SGCL_API Act _one_of(Frame& f, const Result* below);
+
+            SGCL_API Act _not(Frame& f, const Result* below);
+
+            SGCL_API Act _if(Frame& f, const Result* below);
+
+            // --- arrays ---
+            SGCL_API Act _arrays(Frame& f);
+
+            // maxItems, minItems, uniqueItems: nothing that recurses
+            SGCL_API SGCL_NOINLINE void _array_counts(Frame& e);
+
+            // A level below that failed: true when the evaluation stops there
+            // (nothing collected)
+            SGCL_INLINE_HOT bool _item_failed(Frame& f, const Result& r) noexcept {
                 if (!r.ok) {
-                    // a failed schema gives no annotations
-                    r.props.clear();
-                    r.items = 0;
-                    r.all_items = false;
-                    r.item_set.clear();
+                    f.res.ok = false;
+                    return !_collect;
                 }
-                return std::move(r);
+                return false;
             }
+
+            SGCL_API Act _prefix_items(Frame& f, const Result* below);
+
+            SGCL_API Act _items(Frame& f, const Result* below);
+
+            SGCL_API Act _contains(Frame& f, const Result* below);
+
+            // --- objects ---
+            SGCL_API Act _objects(Frame& f);
+
+            // maxProperties, minProperties, required, dependentRequired: nothing that recurses
+            SGCL_API SGCL_NOINLINE bool _object_counts(Frame& e);
+
+            // properties, patternProperties and additionalProperties: the
+            // properties the first two match are no additional ones
+            SGCL_API Act _properties(Frame& f, const Result* below);
+
+            SGCL_API Act _pattern_properties(Frame& f, const Result* below);
+
+            SGCL_API Act _additional_properties(Frame& f, const Result* below);
+
+            // A property properties or patternProperties matched, kept for
+            // additionalProperties and the annotations when one reads it
+            SGCL_API void _matched(Frame& f, const string& key);
+
+            // The properties matched here are the level's evaluated ones
+            // (for unevaluatedProperties)
+            SGCL_API void _evaluated(Frame& f);
+
+            SGCL_API Act _property_names(Frame& f, const Result* below);
+
+            SGCL_API Act _dependent_schemas(Frame& f, const Result* below);
+
+            // --- unevaluated: after every other keyword of this schema ---
+            SGCL_API Act _unevaluated(Frame& f);
+
+            SGCL_API Act _unevaluated_items(Frame& f, const Result* below);
+
+            SGCL_API Act _unevaluated_properties(Frame& f, const Result* below);
         };
     }
 
-#undef SGCL_JS_PATH
-
-    inline json_schema::json_schema() noexcept
-    : _data([] {
-          auto d = make_tracked<detail::JsonSchemaData>();
-          d->root = json(true);
-          d->base = string("https://schema.invalid/root.json");
-          d->resources.insert_or_assign(d->base, detail::SchemaPlace{d->root, d->base, d->base, string()});
-          return d;
-      }()) {
-    }
-
-    inline json_schema::json_schema(const json& schema)
-    : json_schema(compile(schema).value()) {
-    }
-
-    inline expected<json_schema, json_schema::error> json_schema::compile(const json& schema) noexcept {
-        return compile(schema, vector<json>(), options());
-    }
-
-    inline expected<json_schema, json_schema::error> json_schema::compile(const json& schema, const options& o) noexcept {
-        return compile(schema, vector<json>(), o);
-    }
-
-    inline expected<json_schema, json_schema::error> json_schema::compile(const json& schema, const vector<json>& resources) noexcept {
-        return compile(schema, resources, options());
-    }
-
-    inline expected<json_schema, json_schema::error> json_schema::compile(const json& schema, const vector<json>& resources, const options& o) noexcept {
-        auto d = make_tracked<detail::JsonSchemaData>();
-        d->o = o;
-        d->root = schema;
-        error e;
-        detail::JsonSchemaCompiler c(*d);
-        const std::string fallback = "https://schema.invalid/root.json";
-        if (!schema.is_object() && !schema.is_bool()) {
-            e = error(errc::type_mismatch, 0, string("a schema that is no object and no boolean"));
-            detail::ErrorAccess::without_place(e);
-            return unexpected<error>(std::move(e));
-        }
-        std::string base = fallback;
-        if (schema.is_object() && schema.contains("$id")) {
-            if (auto id = schema["$id"].as_string()) {
-                base = detail::uri_without_fragment(detail::uri_resolve(fallback, id->view()));
-            }
-        }
-        d->base = string(base);
-        for (size_t i = 0; i < resources.size(); ++i) {
-            std::string rb = "https://schema.invalid/resource" + std::to_string(i) + ".json";
-            if (!resources[i].is_object() || !resources[i].contains("$id")) {
-                e = error(errc::missing_field, 0, string("a resource without $id"));
-                detail::ErrorAccess::without_place(e);
-                return unexpected<error>(std::move(e));
-            }
-            if (!c.add_document(resources[i], rb, e)) {
-                return unexpected<error>(std::move(e));
-            }
-        }
-        if (!c.add_document(schema, fallback, e)) {
-            return unexpected<error>(std::move(e));
-        }
-        if (!c.check_refs(e)) {
-            return unexpected<error>(std::move(e));
-        }
-        return detail::JsonSchemaValidator::make(std::move(d));
-    }
-
-    inline expected<json_schema, json_schema::error> json_schema::parse(const string& text) noexcept {
-        auto j = json::parse(text);
-        if (!j) {
-            return unexpected<error>(std::move(j.error()));
-        }
-        return compile(*j);
-    }
-
-    inline expected<json_schema, json_schema::error> json_schema::load(const string& path) {
-        auto j = json::load(path);
-        if (!j) {
-            return unexpected<error>(std::move(j.error()));
-        }
-        return compile(*j);
-    }
-
-    inline bool json_schema::valid(const json& instance) const noexcept {
-        detail::JsonSchemaValidator v(*_data, false);
-        return v.run(instance).ok;
-    }
-
-    inline vector<json_schema::violation> json_schema::validate(const json& instance) const {
-        detail::JsonSchemaValidator v(*_data, true);
-        auto r = v.run(instance);
-        (void)r;
-        return std::move(v.errors);
-    }
-
-    inline string json_schema::id() const noexcept {
-        return _data->base;
+    inline json_schema::json_schema(string_view text)
+    : json_schema(parse(text).value()) {
     }
 }
+
+// json_schema::of<T>: the schema of a described type
+#include <sgcl/encoding/detail/json_schema_of.h>   // IWYU pragma: export (json_schema::of<T>, declared here: one API)
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::encoding::json_schema) == 8);
+    static_assert(alignof(sgcl::encoding::json_schema) == 8);
+}
+#endif
+// ABI layout end

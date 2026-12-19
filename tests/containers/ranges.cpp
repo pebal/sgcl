@@ -5,8 +5,8 @@
 //------------------------------------------------------------------------------
 // Every container of core is a range of the category it declares, and the
 // views of the standard library take it (tests/ranges.h)
-#include "tests/types.h"
-#include "tests/ranges.h"
+#include <tests/types.h>
+#include <tests/ranges.h>
 
 #include <vector>
 

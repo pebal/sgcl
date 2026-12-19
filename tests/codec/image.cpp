@@ -6,7 +6,7 @@
 // codec: the image in memory (image.h), its pixel formats and their
 // conversions (detail/pixels.h), the eight orientations of EXIF, the
 // signatures (format.h), the error and the limits.
-#include "common.h"
+#include <tests/codec/common.h>
 
 #include <cmath>
 #include <cstring>
@@ -133,7 +133,7 @@ TEST(CodecImage_Tests, SizeFormatAndRows) {
 TEST(CodecImage_Tests, TheContractThrows) {
     EXPECT_THROW(codec::image(0, 5, pixel_format::rgb8), std::invalid_argument);
     EXPECT_THROW(codec::image(5, 0, pixel_format::rgb8), std::invalid_argument);
-    EXPECT_THROW(codec::image(5, 5, static_cast<pixel_format>(9)), std::invalid_argument);
+    EXPECT_THROW(codec::image(5, 5, static_cast<pixel_format>(13)), std::invalid_argument);
     EXPECT_THROW(codec::image(0xFFFFFFFFu, 0xFFFFFFFFu, pixel_format::rgba16), std::length_error);
     codec::image picture(2, 2, pixel_format::rgb8);
     EXPECT_THROW((void)picture.convert(static_cast<pixel_format>(200)), std::invalid_argument);
@@ -294,7 +294,7 @@ TEST(CodecImage_Tests, TheMetadataSetters) {
     EXPECT_EQ(picture.orientation(), 6u);
     // the ICC profile and the EXIF block, copies of the bytes given
     std::vector<std::byte> profile(300, std::byte{7});
-    picture.set_icc(slice<const byte>(profile.data(), profile.size()));
+    picture.set_icc(span<const byte>(profile.data(), profile.size()));
     profile[0] = std::byte{1};
     ASSERT_EQ(picture.icc().size(), 300u);
     EXPECT_EQ(picture.icc()[0], std::byte{7});
@@ -304,7 +304,7 @@ TEST(CodecImage_Tests, TheMetadataSetters) {
         // a block with the tag: orientation() becomes its value, and the
         // tag follows set_orientation
         const auto block = exif_block(3, big);
-        picture.set_exif(slice<const byte>(block.data(), block.size()));
+        picture.set_exif(span<const byte>(block.data(), block.size()));
         ASSERT_EQ(picture.exif().size(), block.size());
         EXPECT_EQ(picture.orientation(), 3u);
         picture.set_orientation(8);
@@ -312,7 +312,7 @@ TEST(CodecImage_Tests, TheMetadataSetters) {
         EXPECT_EQ(picture.exif().size(), block.size());
         // a block without it leaves orientation() as it was
         const auto bare = exif_block(0, big);
-        picture.set_exif(slice<const byte>(bare.data(), bare.size()));
+        picture.set_exif(span<const byte>(bare.data(), bare.size()));
         EXPECT_EQ(picture.orientation(), 8u);
         picture.set_orientation(2);
         EXPECT_EQ(std::memcmp(picture.exif().data(), bare.data(), bare.size()), 0);
@@ -349,7 +349,7 @@ TEST(CodecImage_Tests, AnOrientationOutsideOneToEightIsOne) {
             block[19] = static_cast<std::byte>(big ? v & 0xFF : v >> 8);
             codec::image tagged(3, 2, pixel_format::rgb8);
             tagged.set_orientation(6);
-            tagged.set_exif(slice<const byte>(block.data(), block.size()));
+            tagged.set_exif(span<const byte>(block.data(), block.size()));
             EXPECT_EQ(tagged.orientation(), 1u) << v;
             // written with the tag as it is, read again as 1
             auto png = codec::png::decode(codec::png::encode(tagged));
@@ -364,6 +364,41 @@ TEST(CodecImage_Tests, AnOrientationOutsideOneToEightIsOne) {
     }
 }
 
+// A block of 8 to 11 bytes whose IFD0 says it has entries: the bound of an
+// entry, e > n - 12, wrapped (n - 12 past zero) and the entry was read past
+// the block (the png_encode fuzzer's heap overflow, png_decoder reading the
+// eXIf chunk). Here the bytes past the block hold an orientation of 6: the
+// old code returned it; a block too short for its entry is 1
+TEST(CodecImage_Tests, ExifShorterThanItsEntryIsOne) {
+    for (bool big : {true, false}) {
+        const auto whole = exif_block(6, big);   // 26 bytes: header, count 1, the entry, the next IFD
+        const auto* p = reinterpret_cast<const uint8_t*>(whole.data());
+        ASSERT_EQ(codec::detail::exif_orientation(p, whole.size()), 6u);
+        for (size_t n = 8; n < 22; ++n) {
+            EXPECT_EQ(codec::detail::exif_orientation(p, n), 1u) << big << " " << n;
+            bool little = false;
+            EXPECT_EQ(codec::detail::exif_orientation_at(p, n, little), n) << big << " " << n;
+        }
+        EXPECT_EQ(codec::detail::exif_orientation(p, 22), 6u);   // the entry whole: read
+        // the same block cut, given to an image: its orientation stays
+        codec::image im(2, 2, pixel_format::rgb8);
+        im.set_orientation(3);
+        im.set_exif(span<const byte>(whole.data(), 10));
+        EXPECT_EQ(im.orientation(), 3u);
+        EXPECT_EQ(exif_tag(im), 1u);
+    }
+    // a block of 10 bytes alone through PNG (the fuzzer's path; under ASan
+    // the old code read past it)
+    const auto cut = exif_block(6, true);
+    std::vector<std::byte> ten(cut.begin(), cut.begin() + 10);
+    codec::image small(2, 2, pixel_format::rgb8);
+    small.set_exif(span<const byte>(ten.data(), ten.size()));
+    auto back = codec::png::decode(codec::png::encode(small));
+    ASSERT_TRUE(back);
+    EXPECT_EQ(back->exif().size(), 10u);
+    EXPECT_EQ(back->orientation(), 1u);
+}
+
 TEST(CodecImage_Tests, OrientedSaysNormalInItsExif) {
     // the tag of the oriented image's EXIF block is 1, so that a file
     // written from it is not turned twice; the source's block as it was
@@ -371,7 +406,7 @@ TEST(CodecImage_Tests, OrientedSaysNormalInItsExif) {
         codec::image picture(3, 2, pixel_format::rgb8);
         fill_random(picture, 5);
         const auto block = exif_block(6, big);
-        picture.set_exif(slice<const byte>(block.data(), block.size()));
+        picture.set_exif(span<const byte>(block.data(), block.size()));
         ASSERT_EQ(picture.orientation(), 6u);
         codec::image upright = picture.oriented();
         EXPECT_EQ(upright.orientation(), 1u);
@@ -470,9 +505,9 @@ TEST(CodecImage_Tests, AMovedFromImageIsStillTheImage) {
     codec::image source(3, 2, pixel_format::rgb8);
     fill_random(source, 7);
     const auto block = exif_block(6, true);
-    source.set_exif(slice<const byte>(block.data(), block.size()));
+    source.set_exif(span<const byte>(block.data(), block.size()));
     std::vector<std::byte> profile(5, std::byte{9});
-    source.set_icc(slice<const byte>(profile.data(), profile.size()));
+    source.set_icc(span<const byte>(profile.data(), profile.size()));
     codec::image target = std::move(source);
     codec::image assigned(1, 1, pixel_format::gray8);
     codec::image from_assign = target;
@@ -493,7 +528,7 @@ TEST(CodecImage_Tests, AMovedFromImageIsStillTheImage) {
         EXPECT_TRUE(same_pixels(m.clone(), target));
         EXPECT_TRUE(same_pixels(m.convert(pixel_format::gray8), target.convert(pixel_format::gray8)));
         EXPECT_TRUE(same_pixels(m.oriented(), target.oriented()));
-        EXPECT_THROW((void)m.convert(static_cast<pixel_format>(9)), std::invalid_argument);
+        EXPECT_THROW((void)m.convert(static_cast<pixel_format>(13)), std::invalid_argument);
     }
     EXPECT_EQ(assigned.pixels().data(), target.pixels().data());
     // the setters through a moved-from image reach the image
@@ -538,7 +573,7 @@ TEST(CodecFormat_Tests, SniffBySignature) {
     EXPECT_EQ(sniff(std::string("RIFF\0\0\0\0WEB", 11)), nullopt);   // one short
     EXPECT_EQ(sniff(std::string("RIFF\0\0\0\0WEBP", 12)), codec::format::webp);
     EXPECT_EQ(sniff(""), nullopt);
-    EXPECT_EQ(codec::sniff(slice<const byte>()), nullopt);
+    EXPECT_EQ(codec::sniff(span<const byte>()), nullopt);
 }
 
 TEST(CodecFormat_Tests, SniffTheCorpora) {
@@ -560,7 +595,7 @@ TEST(CodecFormat_Tests, SniffTheCorpora) {
     CODEC_ORACLE(ppm, "libjpeg-turbo/libjpeg-turbo-3.2.0/testimages/testorig.ppm");
     EXPECT_EQ(codec::sniff(codec_test::bytes(ppm)), codec::format::pnm);
     static constexpr char text[] = "hello, world";
-    EXPECT_EQ(codec::sniff(slice<const byte>(reinterpret_cast<const byte*>(text), sizeof(text) - 1)), nullopt);
+    EXPECT_EQ(codec::sniff(span<const byte>(reinterpret_cast<const byte*>(text), sizeof(text) - 1)), nullopt);
 }
 
 TEST(CodecError_Tests, CodeOffsetAndMessage) {
@@ -624,11 +659,11 @@ TEST(CodecLimits_Tests, TheSizeAFileClaims) {
     auto huge = codec::detail::check_size(0xFFFFFFFFu, 0xFFFFFFFFu, l, 0);   // no overflow in the product
     ASSERT_TRUE(huge);
     EXPECT_EQ(huge->code(), codec::errc::too_large);
-    // with no limit, the size an image's buffer can be at 8 bytes a pixel
-    // (rgba16) and no more: too_large past it, never the image's length_error
+    // with no limit, the size an image's buffer can be at 16 bytes a pixel
+    // (rgba_f32) and no more: too_large past it, never the image's length_error
     const codec::limits none{.max_pixels = UINT64_MAX};
-    EXPECT_FALSE(codec::detail::check_size(1u << 30, (1u << 30) - 1, none, 0));
-    auto past = codec::detail::check_size(1u << 30, 1u << 30, none, 8);
+    EXPECT_FALSE(codec::detail::check_size(1u << 30, (1u << 29) - 1, none, 0));
+    auto past = codec::detail::check_size(1u << 30, 1u << 29, none, 8);
     ASSERT_TRUE(past);
     EXPECT_EQ(past->code(), codec::errc::too_large);
     EXPECT_EQ(past->offset(), 8u);

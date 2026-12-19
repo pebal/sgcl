@@ -7,7 +7,8 @@ private_key() noexcept;                       // (1)
 private_key(const private_key&) = default;    // (2), implicitly declared
 ```
 
-1. No key: an operation on it is a contract violation; `operator bool` is `false`.
+1. A handle that holds no key: `!k`. `operator bool` works on it, and every other operation throws `std::logic_error`
+   at the call; it is given a key by an assignment.
 2. The same key: a copy shares it, its bytes never copied.
 
 ## Parameters
@@ -25,8 +26,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/ssh.h"
+#include <sgcl/io.h>
+#include <sgcl/net/ssh.h>
 
 using namespace sgcl;
 

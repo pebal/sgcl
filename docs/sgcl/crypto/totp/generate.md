@@ -3,8 +3,9 @@
 # sgcl::crypto::totp::generate
 
 ```cpp
-static string generate(const slice<const byte>& secret, const otp_options& o = {});                              // (1)
-static string generate(const slice<const byte>& secret, const time::datetime& at, const otp_options& o = {});    // (2)
+static string generate(span<const byte> secret, const otp_options& o = {});    // (1)
+static string generate(span<const byte> secret, const time::datetime& at,      // (2)
+                       const otp_options& o = {});
 ```
 
 The TOTP code under `secret`: the [hotp](../hotp/README.md) code of the Unix time divided by `o.period`.
@@ -16,7 +17,7 @@ The TOTP code under `secret`: the [hotp](../hotp/README.md) code of the Unix tim
 
 | Parameter | Description |
 |---|---|
-| `secret` | the shared secret, bytes or text |
+| `secret` | the shared secret, bytes (a text through `as_span()`) |
 | `at` | the time, not before the Unix epoch |
 | `o` | the algorithm, the digits and the period ([otp_options](../otp_options.md)) |
 
@@ -35,14 +36,16 @@ Constant: one HMAC.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    println("{}", crypto::totp::generate("12345678901234567890").size());
-    println("{}", crypto::totp::generate("12345678901234567890", time::datetime::from_unix(59), {.digits = 8}));
+    println("{}",
+            crypto::totp::generate(crypto::secret_text("12345678901234567890").as_span()).size());
+    println("{}", crypto::totp::generate(crypto::secret_text("12345678901234567890").as_span(),
+                                         time::datetime::from_unix(59), {.digits = 8}));
 }
 ```
 

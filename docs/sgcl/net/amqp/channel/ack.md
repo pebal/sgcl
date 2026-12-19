@@ -3,8 +3,9 @@
 # sgcl::net::amqp::channel::ack, async_ack
 
 ```cpp
-expected<void, io::error> ack(uint64_t delivery_tag, bool multiple = false) const;                                // (1)
-async::task<expected<void, io::error>> async_ack(uint64_t delivery_tag, bool multiple = false) const noexcept;    // (2)
+expected<void, io::error> ack(uint64_t delivery_tag, bool multiple = false) const;    // (1)
+async::task<expected<void, io::error>> async_ack(uint64_t delivery_tag,               // (2)
+                                                 bool multiple = false) const;
 ```
 
 basic.ack: the delivery done, the broker forgets it; with `multiple`, every delivery of the channel up to it too.
@@ -30,14 +31,15 @@ Constant.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task
+  is made.
 - (1) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- (2) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/amqp.h"
+#include <sgcl/io.h>
+#include <sgcl/net/amqp.h>
 
 using namespace sgcl;
 

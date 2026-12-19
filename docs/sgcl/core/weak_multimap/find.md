@@ -8,7 +8,7 @@ const_iterator find(const key_pointer& object) const noexcept;    // (2)
 ```
 
 Finds the first entry of `object`, the newest: a search of the table by the object's address. A null pointer has
-no entry. A dead entry equals nothing, so it is never found, and the entries of an object that later takes the same
+no entry. A dead entry equals no strong pointer, so it is never found, and the entries of an object that later takes the same
 address are different ones.
 
 ## Parameters
@@ -38,8 +38,8 @@ The iterator walks on to the end of the table, past the object's run; the entrie
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -72,5 +72,5 @@ true
 ## See also
 
 - [equal_range](equal_range.md): the entries of an object
-- [contains](contains.md): checks whether an object has an entry
+- [contains](../mixin/weak_container/contains.md): checks whether an object has an entry
 - [sgcl::weak_multimap\<Key, T\>](README.md)

@@ -8,7 +8,8 @@ void set() const;
 
 Sets the event: the close of its channel, which wakes every thread and task waiting for it and serves every select
 with an [on_set](on_set.md) case on it. Every wait after the set returns at once. A second set does nothing: an
-event is set once, and there is no reset.
+event is set once, and there is no reset. A set by a destructor the collector runs (a local of an abandoned task, a
+member of garbage) on an event that dies in the same sweep does nothing either: its waiters die with it.
 
 ## Parameters
 
@@ -30,9 +31,9 @@ started ([README: The rules](../README.md#the-rules), 5).
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

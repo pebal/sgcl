@@ -3,8 +3,8 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-#include "tests/throwing.h"
-#include "tests/concurrent/together.h"
+#include <tests/throwing.h>
+#include <tests/concurrent/together.h>
 
 #include <algorithm>
 #include <atomic>
@@ -88,7 +88,7 @@ TEST(ConcurrentPriorityQueue_Test, ConstructorsAndTypes) {
     EXPECT_EQ(*s.try_pop(), "b");
     EXPECT_EQ(*s.try_pop(), "xxx");
     static_assert(std::is_same_v<sgcl::concurrent::priority_queue<int>::value_type, int>);
-    static_assert(std::is_same_v<sgcl::concurrent::priority_queue<int>::value_compare, std::less<int>>);
+    static_assert(std::is_same_v<sgcl::concurrent::priority_queue<int>::value_compare, sgcl::less<int>>);   // DESIGN 725, 755: the library's order
 }
 
 TEST(ConcurrentPriorityQueue_Test, CustomComparator) {
@@ -223,14 +223,16 @@ TEST(ConcurrentPriorityQueue_Test, ObjectsHeldByTheHeapAndReleasedAtThePop) {
     EXPECT_EQ(q.size(), 100u);
     off_frame([&] {
         tracked_ptr<Baz> kept;
-        for (int i = 0; i < 100; ++i) {
-            auto v = q.try_pop();
-            ASSERT_TRUE(v);
-            EXPECT_EQ((*v)->value, i);
-            if (i == 0) {
-                kept = *v;
+        off_frame([&] {   // the popped objects' pointers off the frame of the count
+            for (int i = 0; i < 100; ++i) {
+                auto v = q.try_pop();
+                ASSERT_TRUE(v);
+                EXPECT_EQ((*v)->value, i);
+                if (i == 0) {
+                    kept = *v;
+                }
             }
-        }
+        });
         EXPECT_TRUE(q.empty());
         collector::force_collect(true);
         collector::force_collect(true);

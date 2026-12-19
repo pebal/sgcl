@@ -3,7 +3,8 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-#include "tests/types.h"
+#include <tests/types.h>
+#include <tests/common/watchdog.h>
 
 // The stack is scanned conservatively: a pointer left in a frame by the
 // previous test, however deep, would keep whatever now occupies that heap
@@ -23,8 +24,14 @@ struct ClearStackListener : ::testing::EmptyTestEventListener {
     }
 };
 
+// A test that runs longer than its limit ends the program, named on stderr
+// (tests/common/watchdog.h: SGCL_TEST_WATCHDOG_MINUTES, 10 by default)
 int main(int argc, char** argv) {
+    test_watchdog::start(argc, argv);
     ::testing::InitGoogleTest(&argc, argv);
     ::testing::UnitTest::GetInstance()->listeners().Append(new ClearStackListener);
-    return RUN_ALL_TESTS();
+    ::testing::UnitTest::GetInstance()->listeners().Append(new test_watchdog::Listener);
+    const int result = RUN_ALL_TESTS();
+    test_watchdog::stop();
+    return result;
 }

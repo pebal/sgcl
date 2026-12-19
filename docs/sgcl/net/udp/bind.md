@@ -3,7 +3,7 @@
 # sgcl::net::udp::bind, async_bind
 
 ```cpp
-static expected<udp::socket, io::error> bind(const string& address) noexcept;                       // (1)
+static expected<udp::socket, io::error> bind(string_view address) noexcept;                         // (1)
 static async::task<expected<udp::socket, io::error>> async_bind(const string& address) noexcept;    // (2)
 ```
 
@@ -44,8 +44,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

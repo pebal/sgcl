@@ -30,8 +30,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -58,6 +58,6 @@ Output:
 
 ## See also
 
-- [contains](contains.md): the same question as a `bool`
+- [contains](../mixin/weak_container/contains.md): the same question as a `bool`
 - [find](find.md): the entry of an object
 - [sgcl::weak_set\<Key\>](README.md)

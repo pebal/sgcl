@@ -7,8 +7,8 @@
 // next to it, the edges of a limb, the arguments of the number theory at
 // their limits, the errors of the program and of data, a value moved from,
 // an argument that is the value itself.
-#include "tests/types.h"
-#include "sgcl/math/math.h"
+#include <tests/types.h>
+#include <sgcl/math/math.h>
 
 #include <cfloat>
 #include <climits>
@@ -140,7 +140,7 @@ TEST(BigIntBoundary_Tests, NegativeZero) {
     EXPECT_EQ(dec((-two_to(100)) % two_to(50)), "0");
     EXPECT_EQ(big_integer(-1) >> 0, -1);
     EXPECT_EQ(dec(-two_to(100) * 0), "0");
-    EXPECT_EQ(big_integer::from_bytes(slice<const byte>()), 0);
+    EXPECT_EQ(big_integer::from_bytes(span<const byte>()), 0);
 }
 
 // Every pair of the edges in every operation of two values, against the
@@ -219,6 +219,26 @@ TEST(BigIntBoundary_Tests, TheEdgesOfALimbInEveryOperation) {
             ASSERT_EQ(big_integer::parse(a.to_string(base), base), a) << dec(a) << " in base " << base;
         }
         ASSERT_EQ(big_integer::from_bytes(a.to_bytes()), a.abs());
+    }
+}
+
+// from_bytes over every length to 80 bytes, with and without leading
+// zeros, against the hexadecimal text of the same bytes read by parse (the
+// value of the bytes as a base-256 numeral is that of their hex digits)
+TEST(BigIntBoundary_Tests, FromBytesEveryLength) {
+    for (size_t zeros : {size_t(0), size_t(1), size_t(9)}) {
+        for (size_t len = 0; len <= 80; ++len) {
+            std::vector<byte> v(zeros, byte{0});
+            std::string hex = "0";
+            for (size_t i = 0; i < len; ++i) {
+                unsigned b = unsigned((i * 151 + len * 7 + 1) & 0xff);
+                v.push_back(byte(b));
+                hex += "0123456789abcdef"[b >> 4];
+                hex += "0123456789abcdef"[b & 15];
+            }
+            big_integer expected = big_integer::parse(string(hex), 16).value();
+            ASSERT_EQ(big_integer::from_bytes(span<const byte>(v.data(), v.size())), expected) << "len=" << len << " zeros=" << zeros;
+        }
     }
 }
 
@@ -517,8 +537,8 @@ TEST(BigIntBoundary_Tests, TextAndBytesAtTheirLimits) {
     EXPECT_EQ(text((two_to(64) - 1).to_string(36)), "3w5e11264sgsf");
     EXPECT_EQ(text(two_to(64).to_string(16)), "10000000000000000");
     // Bytes
-    EXPECT_EQ(big_integer::from_bytes(slice<const byte>()), 0);
-    auto bytes = [](const std::vector<byte>& v) { return slice<const byte>(v.data(), v.size()); };
+    EXPECT_EQ(big_integer::from_bytes(span<const byte>()), 0);
+    auto bytes = [](const std::vector<byte>& v) { return span<const byte>(v.data(), v.size()); };
     std::vector<byte> zeros(100, byte{0});
     EXPECT_EQ(big_integer::from_bytes(bytes(zeros)), 0);
     zeros.push_back(byte{1});
@@ -929,7 +949,7 @@ TEST(RandomBoundary_Tests, TheDistributionsAtTheirLimits) {
 TEST(RandomBoundary_Tests, EmptyAndSingleRanges) {
     math::random g(3);
     math::random same = g;
-    auto out = [](std::vector<byte>& v) { return slice<byte>(v.data(), v.size()); };
+    auto out = [](std::vector<byte>& v) { return span<byte>(v.data(), v.size()); };
     std::vector<byte> none;
     g.next_bytes(out(none));   // no draw for no bytes
     EXPECT_EQ(g.next_uint64(), same.next_uint64());

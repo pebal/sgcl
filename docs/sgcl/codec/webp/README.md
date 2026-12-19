@@ -3,10 +3,13 @@
 # sgcl::codec::webp
 
 ```cpp
-#include "sgcl/codec/webp.h"   // or "sgcl/codec.h"
+#include <sgcl/codec/webp.h>   // or <sgcl/codec.h>
 
 namespace sgcl::codec {
-    class webp;
+    class webp {
+    public:
+        using families = sgcl::families<family::image_format>;
+    };
 }
 ```
 
@@ -40,7 +43,7 @@ the same specifications: Go has none, and what it writes libwebp decodes to the 
   the bilinear definition, not from the RFC (neither RFC 6386 nor RFC 9649 defines it): the weights 9, 3, 3 and 1 over
   16, rounded to the nearest. The colors are BT.601's in its limited range, in 14-bit fixed point, derived from the
   standard. Two of the rounding constants are calibrated to the reference decoder's output, since the standard leaves
-  them open. `sgcl/codec/detail/vp8_yuv.h` gives the derivation.
+  them open. `src/codec/detail/vp8_yuv.h` gives the derivation.
 - **Alpha.** An ALPH chunk is applied whatever VP8X's alpha flag says. For a still image the module follows libwebp's
   `WebPDecode` (`WebPDecodeRGBA`, dwebp), which applies it; its `WebPAnimDecoder` leaves such a still opaque. The
   native format then is `rgb8`, as the flag says. An animation's frames follow `WebPAnimDecoder`, which applies an
@@ -75,9 +78,10 @@ the same specifications: Go has none, and what it writes libwebp decodes to the 
   time and the bitstream is never copied whole. The decoder's buffers are kept from one frame to the next: after the
   first frame, nothing is allocated per frame but the image handed out.
 - **SIMD.** The lossless decoder's inverse transforms, the lossy one's upsampling and conversion of colors, the
-  conversion of words to RGBA, and the lossy encoder's forward DCT, quantization and squared errors use 128-bit
-  vectors: NEON on arm64, SSE2 on x86-64, which is what the compiler assumes without a flag. `SGCL_CODEC_PORTABLE`
-  builds the plain loops instead, and the tests run both.
+  conversion of words to RGBA and RGB, the lossless encoder's residuals, and the lossy encoder's quantization and
+  squared errors use 128-bit vectors: NEON on arm64, SSE2 on x86-64, which is what the compiler assumes without a
+  flag; the lossy encoder's forward DCT too on NEON (on x86-64 an SSE2 form measured no faster than the plain loop).
+  `SGCL_CODEC_PORTABLE` builds the plain loops instead, and the tests run both.
 - **Writing.** Lossless is exact: every pixel comes back as it was, the color of a transparent one too. Lossy keeps
   the alpha exact (an ALPH chunk compressed by VP8L) and sets the color's quality as cwebp's `-q` does. The image's
   EXIF block and ICC profile are written with it. A stream gets the file once it is whole, since RIFF's size comes
@@ -100,8 +104,8 @@ the same specifications: Go has none, and what it writes libwebp decodes to the 
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -138,4 +142,5 @@ animation: 16x12, 4 frames
 - [frames](../frames/README.md), [frame](../frame.md): an animation read frame by frame
 - [decode](../decode.md), [decode_frames](../decode_frames.md): any format, told by its signature
 - [gif](../gif/README.md): the other animated format
+- [family::image_format](../family/image_format.md): the family it declares
 - [image](../image/README.md), [error](../error/README.md)

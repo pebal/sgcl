@@ -3,7 +3,7 @@
 # sgcl::encoding::quoted_printable::decoder_from
 
 ```cpp
-decoder decoder_from(const io::reader& in) const noexcept;
+decoder decoder_from(const io::reader& in) const;
 ```
 
 A reader of the bytes the text of `in` decodes to, by this codec's decoding: Go's `quotedprintable.NewReader`.
@@ -26,13 +26,14 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::invalid_argument` when `in` is an empty reader (default-constructed, or made of an empty stream or a null
+pointer); nothing is made.
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

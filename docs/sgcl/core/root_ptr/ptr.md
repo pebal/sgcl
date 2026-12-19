@@ -43,8 +43,8 @@ its own constructor ([tracked_ptr](../tracked_ptr/tracked_ptr.md)).
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

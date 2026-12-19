@@ -3,8 +3,8 @@
 # sgcl::net::sftp::client::remove_all, async_remove_all
 
 ```cpp
-expected<void, io::error> remove_all(const string& path) const;                                // (1)
-async::task<expected<void, io::error>> async_remove_all(const string& path) const noexcept;    // (2)
+expected<void, io::error> remove_all(const string& path) const;                       // (1)
+async::task<expected<void, io::error>> async_remove_all(const string& path) const;    // (2)
 ```
 
 Removes `path` with everything under it, as [io::remove_all](../../../io/remove_all.md) does locally: the
@@ -22,7 +22,7 @@ no error.
 
 ## Return value
 
-Nothing. Or the server's status as an [io::error](../../../io/error/README.md): `is_not_found()` for no such file, `is_permission()` for a refusal, `ENOTSUP` for an operation the server does not have, `net::errc::sftp_failure` for any other failure (the server's message after the path), `io::errc::closed` once the session ended; what was removed before an error stays removed.
+Nothing. Or the server's status as an [io::error](../../../io/error/README.md): `is_not_found()` for no such file, `is_permission()` for a refusal, `ENOTSUP` for an operation the server does not have, `ELOOP` (`std::errc::too_many_symbolic_link_levels`) for a tree more than 256 directories deep, `net::errc::sftp_failure` for any other failure (the server's message after the path), `io::errc::closed` once the session ended; what was removed before an error stays removed.
 
 ## Complexity
 
@@ -30,28 +30,31 @@ Linear in the entries under the path, a round trip or more each.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task
+  is made.
 - (1) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- (2) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/sftp.h"
-#include "sgcl/net/ssh.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/sftp.h>
+#include <sgcl/net/ssh.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::mkdir_all("files");  // the directory the server serves
+    io::mkdir_all("files");  // the directory the server serves
     net::ssh::server srv;
     srv.host_keys = {net::ssh::private_key::generate()};
-    srv.check_password = [](const string& user, const string& password) { return password == "secret"; };
+    srv.check_password = [](const string& user, string_view password) {
+        return password == "secret";
+    };
     srv.handle([](net::ssh::server_session s) {
         if (s.subsystem() == "sftp") {
-            (void)net::sftp::serve(s, "files");
+            net::sftp::serve(s, "files");
         }
     });
     net::listener l = net::tcp::listen("127.0.0.1:0");

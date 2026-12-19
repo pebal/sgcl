@@ -7,17 +7,27 @@
 // module's on the loopback, an echo server, shell commands.
 #pragma once
 
-#include "tests/types.h"
-#include "tests/source_root.h"
-#include "sgcl/net/ssh.h"
+#include <tests/types.h>
+#include <tests/net/capped_starts.h>
+#include <tests/common/eventually.h>
+#include <tests/common/temp_dir.h>
+#include <sgcl/io/exec.h>
+#include <tests/source_root.h>
+#include <sgcl/net/ssh.h>
+#include <tests/net/loopback_target.h>
 
+#include <csignal>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <thread>
 #include <unistd.h>
+#include <utility>
+#include <vector>
 
 namespace sgcl_ssh_test {
     using namespace sgcl;
@@ -42,18 +52,7 @@ namespace sgcl_ssh_test {
     }
 
     inline std::string shell(const std::string& cmd) {
-        std::string out;
-        FILE* p = ::popen(cmd.c_str(), "r");
-        if (!p) {
-            return out;
-        }
-        char buf[4096];
-        size_t n;
-        while ((n = fread(buf, 1, sizeof buf, p)) > 0) {
-            out.append(buf, n);
-        }
-        ::pclose(p);
-        return out;
+        return test_helpers::output_of(cmd);
     }
 
     inline bool have(const char* path) {
@@ -61,7 +60,7 @@ namespace sgcl_ssh_test {
     }
 
     inline std::filesystem::path temp_dir(const std::string& name) {
-        auto p = std::filesystem::temp_directory_path() / ("sgcl_ssh_" + name + "_" + std::to_string(::getpid()));
+        auto p = sgcl_test::temp_root() / ("sgcl_ssh_" + name);
         std::filesystem::remove_all(p);
         std::filesystem::create_directories(p);
         return p;
@@ -108,7 +107,7 @@ namespace sgcl_ssh_test {
     inline net::ssh::server echo_server() {
         net::ssh::server srv;
         srv.host_keys = {key("ed25519")};
-        srv.check_password = [](const sgcl::string& user, const sgcl::string& pw) { return user == "user" && pw == "secret"; };
+        srv.check_password = [](const sgcl::string& user, sgcl::string_view pw) { return user == "user" && pw == "secret"; };
         srv.check_public_key = [](const sgcl::string&, const net::ssh::public_key&) { return true; };
         srv.handle([](net::ssh::server_session s) -> async::task<> {
             auto in = co_await s.input().async_read_all();
@@ -128,7 +127,7 @@ namespace sgcl_ssh_test {
         o.insecure_ignore_host_key = true;
         o.agent = false;
         o.keys = {key("ed25519")};
-        o.timeout = 20 * second;
+        o.timeout = 30 * second;   // a net (RULES, tests under load), not a measure
         return o;
     }
 
@@ -150,6 +149,7 @@ namespace sgcl_ssh_test {
     // A TCP echo server on 127.0.0.1
     struct EchoServer {
         net::listener l;
+        net::listener l6;
         uint16_t port = 0;
 
         EchoServer() {
@@ -158,8 +158,33 @@ namespace sgcl_ssh_test {
             async::go(echo_loop(l));
         }
 
+        // On 127.0.0.1 and [::1] at one port, for a test whose server
+        // resolves the name localhost: whichever address its race takes is
+        // this echo's, never another test's listener (DESIGN 1482); 127.0.0.1
+        // alone on a host without an IPv6 loopback. port 0 when no port was
+        // held (the test skips)
+        struct BothLoopbacks {};
+        explicit EchoServer(BothLoopbacks) {
+            auto both = sgcl_test::listen_both_loopbacks();
+            if (!both.ok) {
+                return;
+            }
+            l = both.v4;
+            l6 = both.v6;
+            port = uint16_t(both.port);
+            async::go(echo_loop(l));
+            if (l6) {   // empty on a host without an IPv6 loopback
+                async::go(echo_loop(l6));
+            }
+        }
+
         ~EchoServer() {
-            (void)l.close();
+            if (l) {
+                (void)l.close();
+            }
+            if (l6) {
+                (void)l6.close();
+            }
         }
     };
 
@@ -175,14 +200,17 @@ namespace sgcl_ssh_test {
         return p;
     }
 
+    // Whether a server listens on the port: asked until it does or the hang
+    // net (30 s, RULES tests under load) passes
     inline bool wait_port(uint16_t port) {
-        for (int i = 0; i < 300; ++i) {
-            if (net::tcp::connect(net::endpoint(*net::ip_address::parse(sgcl::string("127.0.0.1")), port))) {
-                return true;
+        return test_wait::eventually([port] {
+            auto c = net::tcp::connect(net::endpoint(*net::ip_address::parse(sgcl::string("127.0.0.1")), port));
+            if (!c) {
+                return false;
             }
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
-        return false;
+            (void)c->close();
+            return true;
+        });
     }
 
     inline void copy_key(const std::filesystem::path& dir, const std::string& name) {
@@ -223,13 +251,14 @@ namespace sgcl_ssh_test {
                 << "Subsystem sftp /usr/libexec/sftp-server\n"
                 << extra;
             cfg.close();
-            cmd.args = {sgcl::string("-D"), sgcl::string("-e"), sgcl::string("-f"), sgcl::string((dir / "sshd_config").string())};
+            // under the cap of a program that serves (tests/net/capped_starts.h)
+            cmd = test_helpers::capped(test_helpers::ServeCap, "/usr/sbin/sshd", {sgcl::string("-D"), sgcl::string("-e"), sgcl::string("-f"), sgcl::string((dir / "sshd_config").string())});
             running = cmd.start().has_value() && wait_port(port);
         }
 
         ~Sshd() {
             if (cmd.process) {
-                (void)cmd.process.kill();
+                (void)cmd.process.signal(SIGTERM);   // to the cap's wrapper, which kills the group
                 (void)cmd.wait();
             }
             std::filesystem::remove_all(dir);
@@ -237,6 +266,96 @@ namespace sgcl_ssh_test {
 
         sgcl::string address() const {
             return sgcl::string("127.0.0.1:" + std::to_string(port));
+        }
+    };
+
+    // Ends a child the test started under the cap (tests/net/capped_starts.h)
+    // on every path out of the test, a failed ASSERT's return and an
+    // exception included (RULES 14, pitfall 29): SIGTERM to the cap's
+    // wrapper, which kills the child's group; a signal to a process the
+    // test already waited for answers process_done
+    struct EndsChild {
+        io::command& cmd;
+
+        ~EndsChild() {
+            if (cmd.process) {
+                (void)cmd.process.signal(SIGTERM);   // to the cap's wrapper, which kills the group
+                (void)cmd.wait();
+            }
+        }
+    };
+
+    // Environment variables set or unset for a test, each put back as it was
+    // when the object ends
+    struct Env {
+        std::vector<std::pair<std::string, std::optional<std::string>>> saved;
+
+        void set(const char* name, const std::string& value) {
+            save(name);
+            ::setenv(name, value.c_str(), 1);
+        }
+
+        void unset(const char* name) {
+            save(name);
+            ::unsetenv(name);
+        }
+
+        Env() = default;
+        Env(const Env&) = delete;
+        Env& operator=(const Env&) = delete;
+
+        ~Env() {
+            for (auto it = saved.rbegin(); it != saved.rend(); ++it) {
+                if (it->second) {
+                    ::setenv(it->first.c_str(), it->second->c_str(), 1);
+                } else {
+                    ::unsetenv(it->first.c_str());
+                }
+            }
+        }
+
+    private:
+        void save(const char* name) {
+            const char* old = std::getenv(name);
+            saved.emplace_back(name, old ? std::optional<std::string>(old) : std::nullopt);
+        }
+    };
+
+    // /usr/bin/ssh-agent -D on a socket in a directory of its own, for the
+    // duration of a test. Ready once a connect to it succeeds, within the
+    // hang net: the agent makes the socket's file when it binds, before it
+    // listens, and a connect in between is refused, so the file's existence
+    // is not the condition. The agent and the directory end with the object,
+    // on every path out of the test.
+    struct SshAgent {
+        std::filesystem::path dir;
+        std::string sock;
+        io::command cmd{sgcl::string("/usr/bin/ssh-agent")};
+        bool running = false;
+
+        explicit SshAgent(const std::string& name) {
+            dir = temp_dir(name);
+            sock = (dir / "agent.sock").string();
+            cmd = test_helpers::capped(test_helpers::ServeCap, "/usr/bin/ssh-agent", {sgcl::string("-D"), sgcl::string("-a"), sgcl::string(sock)});   // under the cap
+            running = cmd.start().has_value() && test_wait::eventually([&] {
+                auto a = net::ssh::agent::connect(sgcl::string(sock));
+                if (!a) {
+                    return false;
+                }
+                (void)a->close();
+                return true;
+            });
+        }
+
+        SshAgent(const SshAgent&) = delete;
+        SshAgent& operator=(const SshAgent&) = delete;
+
+        ~SshAgent() {
+            if (cmd.process) {
+                (void)cmd.process.signal(SIGTERM);   // to the cap's wrapper, which kills the group
+                (void)cmd.wait();
+            }
+            std::filesystem::remove_all(dir);
         }
     };
 

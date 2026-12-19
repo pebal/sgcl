@@ -5,33 +5,40 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "bytes.h"
-#include "der.h"
-#include "key_pem.h"
-#include "ec_curve.h"
-#include "keys.h"
-#include "../error.h"
-#include "../hash_id.h"
-#include "../hmac.h"
-#include "../random.h"
-#include "../secret.h"
-#include "../secure_zero.h"
-#include "../sha1.h"
-#include "../sha256.h"
-#include "../sha512.h"
-#include "../../core/aliases.h"
-#include "../../core/array.h"
-#include "../../core/detail/bytes.h"
-#include "../../core/expected.h"
-#include "../../core/slice.h"
-#include "../../core/string.h"
-#include "../../core/vector.h"
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/family.h>
+#include <sgcl/crypto/detail/bytes.h>
+#include <sgcl/crypto/detail/der.h>
+#include <sgcl/crypto/detail/ec_field.h>
+#include <sgcl/crypto/detail/key_pem.h>
+#include <sgcl/crypto/detail/ec_curve.h>
+#include <sgcl/crypto/detail/ec_inverse_public.h>
+#include <sgcl/crypto/detail/keys.h>
+#include <sgcl/crypto/deterministic.h>   // deterministic_t
+#include <sgcl/crypto/error.h>
+#include <sgcl/crypto/hash_id.h>
+#include <sgcl/crypto/hmac.h>
+#include <sgcl/crypto/family.h>
+#include <sgcl/crypto/mixin/private_key.h>
+#include <sgcl/crypto/random.h>
+#include <sgcl/crypto/secret.h>
+#include <sgcl/crypto/secure_zero.h>
+#include <sgcl/crypto/sha1.h>
+#include <sgcl/crypto/sha256.h>
+#include <sgcl/crypto/sha512.h>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/array.h>
+#include <sgcl/core/detail/bytes.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/core/string.h>
+#include <sgcl/core/vector.h>
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <string_view>
 
 // The keys of the NIST curves, generic over the curve, named per curve by
 // p256.h and p384.h: a public key (a point, for ECDSA verification and as
@@ -48,16 +55,7 @@
 // the curve and verifying a signature may take time that depends on them.
 // The outcome of a check on a secret (a candidate k out of range, a
 // scalar of zero) is public too: it only makes the loop draw again.
-namespace sgcl::crypto {
-    // The tag of ECDSA's deterministic signature (RFC 6979 without the
-    // random bytes): sign_digest(digest, crypto::deterministic)
-    struct deterministic_t {
-        explicit deterministic_t() = default;
-    };
-    inline constexpr deterministic_t deterministic{};
-}
-
-namespace sgcl::crypto::detail {
+namespace sgcl::inline v1::crypto::detail {
     // id-ecPublicKey, 1.2.840.10045.2.1 (RFC 5480 §2.1.1)
     inline constexpr unsigned char oid_ec_public_key[] = {0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01};
 
@@ -70,8 +68,8 @@ namespace sgcl::crypto::detail {
     template<class C>
     class EcdhKey;
 
-    SGCL_INLINE_HOT slice<const byte> view(const unsigned char* p, size_t n) noexcept {
-        return slice<const byte>(reinterpret_cast<const byte*>(p), n);
+    SGCL_INLINE_HOT span<const byte> view(const unsigned char* p, size_t n) noexcept {
+        return span<const byte>(reinterpret_cast<const byte*>(p), n);
     }
 
     // The digest the hedged signature's HMAC-DRBG runs on: of the curve's
@@ -93,6 +91,14 @@ namespace sgcl::crypto::detail {
     struct EcdsaDrbgHash<P521> {
         using type = sha512;
     };
+
+    // The hash of a message the family's forms sign and verify
+    // (sign(message), verify(message, signature)): the curve's own, the
+    // same as the generator's, as TLS 1.3 pairs them
+    // (ecdsa_secp256r1_sha256, ecdsa_secp384r1_sha384,
+    // ecdsa_secp521r1_sha512) and JWS (ES256, ES384, ES512)
+    template<class C>
+    using EcdsaHash = typename EcdsaDrbgHash<C>::type;
 
     // HMAC-DRBG as RFC 6979 §3.2 runs it (steps b to h) over the private
     // key x and the reduced digest h1, with additional data k' after them
@@ -178,14 +184,15 @@ namespace sgcl::crypto::detail {
         using E = Curve<C>;
         using F = typename E::F;
         using S = typename E::S;
-        using sc = limbs<C::words>;
+        using sc = Limbs<C::words>;
         static constexpr size_t size = C::size;
 
         // The leftmost bits of a digest, as many as n has (C::bits: 256,
         // 384, 521): the first size bytes of a longer digest, all of a
         // shorter one, and P-521's 66 bytes shifted down by the 7 bits past
         // its 521 (FIPS 186-5 §6.4.1 step 4, RFC 6979 §2.3.2); below
-        // 2^bits, so below 2n
+        // 2^bits, so below 2n. The copy is zeroed: sign() gives it the
+        // DRBG's T, every bit of the nonce
         SGCL_INLINE_HOT static sc bits2int(const unsigned char* digest, size_t len) noexcept {
             unsigned char b[size] = {};
             if (len >= size) {
@@ -194,6 +201,7 @@ namespace sgcl::crypto::detail {
                 sgcl::detail::copy_bytes(b + size - len, digest, len);
             }
             sc r = ec_from_be<C>(b);
+            secure_zero(b, sizeof b);
             if constexpr (8 * size != C::bits) {
                 if (8 * len > C::bits) {
                     constexpr unsigned shift = unsigned(8 * size - C::bits);
@@ -246,9 +254,14 @@ namespace sgcl::crypto::detail {
                 if (!in_range(k)) {
                     continue;
                 }
+                // k·G's projective coordinates tell of k's top digit
+                // (base_mult zeroes its own sum for it): zeroed here with
+                // the affine point (DESIGN 1484)
                 typename E::point p = E::base_mult(kb);
                 typename E::affine a = E::to_affine(p);
                 r = reduce_n(F::from_mont(a.x));
+                secure_zero(&p, sizeof p);
+                secure_zero(&a, sizeof a);
                 if (limbs_zero_mask(r) != 0) {
                     continue;
                 }
@@ -279,7 +292,7 @@ namespace sgcl::crypto::detail {
         // The hedged signature of the public API: k' is size random bytes
         SGCL_INLINE_HOT static void sign_hedged(unsigned char* sig, const sc& d, const unsigned char* digest, size_t dlen) noexcept {
             unsigned char extra[size];
-            random::fill(slice<byte>(reinterpret_cast<byte*>(extra), size));
+            random::fill(span<byte>(reinterpret_cast<byte*>(extra), size));
             sign<typename EcdsaDrbgHash<C>::type>(sig, d, digest, dlen, extra, size);
             secure_zero(extra, size);
         }
@@ -319,7 +332,10 @@ namespace sgcl::crypto::detail {
                 return false;
             }
             sc e = reduce_n(bits2int(digest, dlen));
-            sc w = S::inverse(S::to_mont(s));   // s^-1 in Montgomery form
+            // s^-1 in Montgomery form. s is public: the variable-time
+            // inverse (ec_inverse_public.h), 6x (P-256) to 13x (P-521)
+            // faster than the exponentiation signing keeps for k^-1
+            sc w = S::to_mont(inverse_public_vartime<C::words>(s, S::k.m));
             // a plain number times a Montgomery one is the plain product
             sc u1, u2;
             S::mul(u1, e, w);
@@ -392,7 +408,7 @@ namespace sgcl::crypto::detail {
     struct EcKeyCore {
         using E = Curve<C>;
         using F = typename E::F;
-        using sc = limbs<C::words>;
+        using sc = Limbs<C::words>;
         static constexpr size_t size = C::size;
         static constexpr size_t point_size = 1 + 2 * size;
 
@@ -457,7 +473,14 @@ namespace sgcl::crypto::detail {
                 wipe();
                 return false;
             }
-            typename E::affine a = E::to_affine(E::base_mult(bytes));
+            // d·G projective tells of d's top digit: zeroed (DESIGN 1484),
+            // and so are the frames of the calls that made it, where the
+            // inversion's copy of Z stays (no work follows to overwrite it,
+            // as a signature's does); the affine point is the public key
+            typename E::point p = E::base_mult(bytes);
+            typename E::affine a = E::to_affine(p);
+            secure_zero(&p, sizeof p);
+            secure_zero_stack<4096>();
             pub[0] = 0x04;
             ec_to_be<C>(pub.data() + 1, F::from_mont(a.x));
             ec_to_be<C>(pub.data() + 1 + size, F::from_mont(a.y));
@@ -492,7 +515,7 @@ namespace sgcl::crypto::detail {
             EcKeyCore c;
             unsigned char b[size];
             do {
-                random::fill(slice<byte>(reinterpret_cast<byte*>(b), size));
+                random::fill(span<byte>(reinterpret_cast<byte*>(b), size));
                 if constexpr (8 * size != C::bits) {
                     b[0] &= static_cast<unsigned char>((1u << (C::bits - 8 * (size - 1))) - 1);
                 }
@@ -501,7 +524,7 @@ namespace sgcl::crypto::detail {
             return c;
         }
 
-        SGCL_INLINE_HOT static expected<EcKeyCore, error> from_bytes(const slice<const byte>& data) noexcept {
+        SGCL_INLINE_HOT static expected<EcKeyCore, error> from_bytes(span<const byte> data) noexcept {
             if (data.size() != size) {
                 return unexpected<error>(key_error(errc::invalid_key, "a private key is " + std::to_string(size) + " bytes"));
             }
@@ -538,20 +561,32 @@ namespace sgcl::crypto::detail {
             }
             if (seq.peek(der::context0)) {
                 DerReader params;
-                seq.read(der::context0, params);
+                size_t element = seq.offset();
+                if (!seq.read(der::context0, params)) {
+                    return unexpected<error>(der_error(errc::malformed, element, "DER: an ECPrivateKey's parameters cannot be read"));
+                }
                 size_t at = params.offset();
                 if (!params.read_exact(der::object_identifier, C::oid, sizeof C::oid) || !params.empty()) {
                     return unexpected<error>(der_error(errc::unsupported, at, "the key's parameters are not this curve's"));
                 }
             }
+            // the public key, when there, compared with the one d gives
+            // below: a file whose halves are two keys' is refused, as the
+            // 25519 keys refuse it
+            DerReader given;
+            bool has_public = false;
+            size_t public_at = 0;
             if (seq.peek(der::context1)) {
                 DerReader pk;
-                seq.read(der::context1, pk);
-                DerReader bits;
+                public_at = seq.offset();
+                if (!seq.read(der::context1, pk)) {
+                    return unexpected<error>(der_error(errc::malformed, public_at, "DER: an ECPrivateKey's publicKey cannot be read"));
+                }
                 size_t at = pk.offset();
-                if (!pk.read(der::bit_string, bits) || !pk.empty()) {
+                if (!pk.read(der::bit_string, given) || !pk.empty()) {
                     return unexpected<error>(der_error(errc::malformed, at, "DER: an ECPrivateKey's publicKey is a BIT STRING"));
                 }
+                has_public = true;
             }
             if (!seq.empty()) {
                 return unexpected<error>(der_error(errc::malformed, seq.offset(), "DER: data after an ECPrivateKey's fields"));
@@ -569,10 +604,26 @@ namespace sgcl::crypto::detail {
             if (!ok) {
                 return unexpected<error>(der_error(errc::invalid_key, key_offset, "the private scalar is not in [1, n - 1]"));
             }
+            if (has_public && !c.public_is(given.data(), given.size())) {
+                return unexpected<error>(der_error(errc::invalid_key, public_at, "the public key is not the private key's"));
+            }
             return c;
         }
 
-        SGCL_INLINE_HOT static expected<EcKeyCore, error> from_sec1_der(const slice<const byte>& data) noexcept {
+        // Whether the contents of a BIT STRING (the unused bits' byte 0,
+        // then a point of SEC 1 §2.3.3, uncompressed or compressed) are this
+        // key's public point. Public data: compared as it comes
+        bool public_is(const unsigned char* bits, size_t n) const noexcept {
+            if (n == 1 + point_size && bits[0] == 0) {
+                return std::memcmp(bits + 1, pub.data(), point_size) == 0;
+            }
+            if (n == 2 + size && bits[0] == 0 && (bits[1] == 0x02 || bits[1] == 0x03)) {
+                return bits[1] == (0x02 | (pub[point_size - 1] & 1)) && std::memcmp(bits + 2, pub.data() + 1, size) == 0;
+            }
+            return false;
+        }
+
+        SGCL_INLINE_HOT static expected<EcKeyCore, error> from_sec1_der(span<const byte> data) noexcept {
             DerReader in(bytes(data.data()), data.size());
             auto c = read_ec_private_key(in);
             if (c && !in.empty()) {
@@ -610,9 +661,11 @@ namespace sgcl::crypto::detail {
         }
 
         // PKCS#8 PrivateKeyInfo (RFC 5208), or its version 2
-        // OneAsymmetricKey (RFC 5958) with attributes and a public key after
-        // the private one, which are skipped
-        static expected<EcKeyCore, error> from_pkcs8_der(const slice<const byte>& data) noexcept {
+        // OneAsymmetricKey (RFC 5958) with attributes, which are skipped,
+        // and a public key after the private one, which must be the one d
+        // gives. A public key in a version 1 (v1, 0) structure is malformed
+        // (RFC 5958 §2: v2 alone has it), as the 25519 keys have it
+        static expected<EcKeyCore, error> from_pkcs8_der(span<const byte> data) noexcept {
             DerReader in(bytes(data.data()), data.size());
             DerReader seq;
             if (!in.read(der::sequence, seq) || !in.empty()) {
@@ -620,7 +673,10 @@ namespace sgcl::crypto::detail {
             }
             static constexpr unsigned char v0[] = {0x00};
             static constexpr unsigned char v1[] = {0x01};
-            if (!seq.read_exact(der::integer, v0, 1) && !seq.read_exact(der::integer, v1, 1)) {
+            bool version2 = false;
+            if (seq.read_exact(der::integer, v1, 1)) {
+                version2 = true;
+            } else if (!seq.read_exact(der::integer, v0, 1)) {
                 return unexpected<error>(der_error(errc::malformed, seq.offset(), "DER: a PKCS#8 version is 0 or 1"));
             }
             if (auto a = read_algorithm(seq); !a) {
@@ -640,10 +696,23 @@ namespace sgcl::crypto::detail {
             }
             DerReader skip;
             if (seq.peek(der::context0)) {
-                seq.read(der::context0, skip);
+                size_t element = seq.offset();
+                if (!seq.read(der::context0, skip)) {
+                    return unexpected<error>(der_error(errc::malformed, element, "DER: a PKCS#8 key's attributes cannot be read"));
+                }
             }
-            if (seq.peek(0x81)) {   // [1] IMPLICIT BIT STRING, primitive
-                seq.read(0x81, skip);
+            if (seq.peek(der::implicit1)) {   // [1] IMPLICIT BIT STRING, primitive
+                size_t element = seq.offset();
+                if (!version2) {
+                    return unexpected<error>(der_error(errc::malformed, element, "DER: a PKCS#8 key of version 0 has no publicKey"));
+                }
+                DerReader bits;
+                if (!seq.read(der::implicit1, bits)) {
+                    return unexpected<error>(der_error(errc::malformed, element, "DER: a PKCS#8 key's publicKey cannot be read"));
+                }
+                if (!c->public_is(bits.data(), bits.size())) {
+                    return unexpected<error>(der_error(errc::invalid_key, element, "the public key is not the private key's"));
+                }
             }
             if (!seq.empty()) {
                 return unexpected<error>(der_error(errc::malformed, seq.offset(), "DER: data after a PKCS#8 key's fields"));
@@ -718,6 +787,8 @@ namespace sgcl::crypto::detail {
         using Core = EcKeyCore<C>;
 
     public:
+        using families = sgcl::families<family::public_key, family::verifier>;
+
         static constexpr size_t size = 1 + 2 * C::size;          // SEC 1, uncompressed: 04 || X || Y
         static constexpr size_t compressed_size = 1 + C::size;   // 02 or 03 (the parity of Y) || X
         static constexpr size_t signature_size = 2 * C::size;    // r || s, as verify_digest_raw takes it
@@ -726,7 +797,7 @@ namespace sgcl::crypto::detail {
         // errc::invalid_key for any other length or first byte, the point
         // at infinity (a single 00), a coordinate not below p, a point off
         // the curve, an x with no y on it
-        static expected<EcPublicKey, error> from_bytes(const slice<const byte>& data) noexcept {
+        static expected<EcPublicKey, error> from_bytes(span<const byte> data) noexcept {
             const unsigned char* p = detail::bytes(data.data());
             size_t n = data.size();
             using fe = typename E::fe;
@@ -774,7 +845,7 @@ namespace sgcl::crypto::detail {
         // curve: errc::malformed for DER that is not one, errc::unsupported
         // for another algorithm or curve, errc::invalid_key for a point
         // from_bytes refuses
-        static expected<EcPublicKey, error> from_pkix_der(const slice<const byte>& data) noexcept {
+        static expected<EcPublicKey, error> from_pkix_der(span<const byte> data) noexcept {
             DerReader in(detail::bytes(data.data()), data.size());
             DerReader seq;
             if (!in.read(der::sequence, seq) || !in.empty()) {
@@ -828,7 +899,7 @@ namespace sgcl::crypto::detail {
         // for a signature that is not strict DER, r or s out of [1, n - 1],
         // or one that does not verify; never an exception. [[nodiscard]]: a
         // check whose result is dropped was never made
-        [[nodiscard]] SGCL_INLINE_HOT bool verify_digest(const slice<const byte>& digest, const slice<const byte>& signature) const noexcept {
+        [[nodiscard]] SGCL_INLINE_HOT bool verify_digest(span<const byte> digest, span<const byte> signature) const noexcept {
             if (digest.size() == 0) {
                 return false;   // as sign_digest refuses it
             }
@@ -842,11 +913,21 @@ namespace sgcl::crypto::detail {
         // As verify_digest, the signature r || s of signature_size bytes
         // (the IEEE P1363 form of JWS, WebAuthn and PKCS#11); another
         // length is false
-        [[nodiscard]] SGCL_INLINE_HOT bool verify_digest_raw(const slice<const byte>& digest, const slice<const byte>& signature) const noexcept {
+        [[nodiscard]] SGCL_INLINE_HOT bool verify_digest_raw(span<const byte> digest, span<const byte> signature) const noexcept {
             if (digest.size() == 0 || signature.size() != signature_size) {
                 return false;
             }
             return _verify(digest, detail::bytes(signature.data()));
+        }
+
+        // Whether signature, an ECDSA-Sig-Value in DER (what sign(message)
+        // gives), signs message (bytes or text) under this key: verify_digest
+        // of the message's digest by the curve's hash (SHA-256, SHA-384,
+        // SHA-512), the form of family::verifier. False, never an exception,
+        // for a signature that does not verify
+        [[nodiscard]] SGCL_INLINE_HOT bool verify(span<const byte> message, span<const byte> signature) const noexcept {
+            const auto d = EcdsaHash<C>::of(message);
+            return verify_digest(span<const byte>(d.data(), d.size()), signature);
         }
 
         SGCL_INLINE_HOT friend bool operator==(const EcPublicKey& a, const EcPublicKey& b) noexcept {
@@ -869,7 +950,7 @@ namespace sgcl::crypto::detail {
             return a;
         }
 
-        SGCL_INLINE_HOT bool _verify(const slice<const byte>& digest, const unsigned char* sig) const noexcept {
+        SGCL_INLINE_HOT bool _verify(span<const byte> digest, const unsigned char* sig) const noexcept {
             return Ecdsa<C>::verify(_affine(), detail::bytes(digest.data()), digest.size(), sig, sig + C::size);
         }
     };
@@ -878,10 +959,20 @@ namespace sgcl::crypto::detail {
     // d and the public point d*G. Move-only: clone() copies by name, a move
     // zeroes the source, the destructor zeroes d
     template<class C>
-    class EcdsaPrivateKey {
+    class EcdsaPrivateKey
+    : public mixin::private_key<EcdsaPrivateKey<C>> {
         using Core = EcKeyCore<C>;
+        friend struct KeyPemForms<EcdsaPrivateKey>;
 
     public:
+        using families = sgcl::families<family::private_key, family::signer>;
+
+        // The PEM and the encrypted forms are mixin::private_key's, over
+        // to_pkcs8_der and from_pkcs8_der, with "EC PRIVATE KEY" (SEC 1,
+        // from_sec1_der) beside PRIVATE KEY
+        using mixin::private_key<EcdsaPrivateKey>::from_pkcs8_der;
+        using mixin::private_key<EcdsaPrivateKey>::to_pkcs8_der;
+
         static constexpr size_t size = C::size;                                   // the scalar's bytes
         static constexpr size_t signature_size = 2 * C::size;                     // r || s
         static constexpr size_t max_signature_size = Ecdsa<C>::max_der_size;      // the longest DER signature
@@ -893,17 +984,17 @@ namespace sgcl::crypto::detail {
 
         // A key from its scalar: size bytes, big-endian, in [1, n - 1];
         // errc::invalid_key otherwise
-        SGCL_INLINE_HOT static expected<EcdsaPrivateKey, error> from_bytes(const slice<const byte>& scalar) noexcept {
+        SGCL_INLINE_HOT static expected<EcdsaPrivateKey, error> from_bytes(span<const byte> scalar) noexcept {
             return _wrap(Core::from_bytes(scalar));
         }
 
         // A PKCS#8 PrivateKeyInfo ("PRIVATE KEY" in PEM) of this curve
-        SGCL_INLINE_HOT static expected<EcdsaPrivateKey, error> from_pkcs8_der(const slice<const byte>& der) noexcept {
+        SGCL_INLINE_HOT static expected<EcdsaPrivateKey, error> from_pkcs8_der(span<const byte> der) noexcept {
             return _wrap(Core::from_pkcs8_der(der));
         }
 
         // A SEC 1 ECPrivateKey ("EC PRIVATE KEY" in PEM) of this curve
-        SGCL_INLINE_HOT static expected<EcdsaPrivateKey, error> from_sec1_der(const slice<const byte>& der) noexcept {
+        SGCL_INLINE_HOT static expected<EcdsaPrivateKey, error> from_sec1_der(span<const byte> der) noexcept {
             return _wrap(Core::from_sec1_der(der));
         }
 
@@ -947,7 +1038,7 @@ namespace sgcl::crypto::detail {
         // for every signature when they are good. An empty digest is
         // std::invalid_argument, as Go refuses it: the signature of nothing
         // is a program's mistake (arguments swapped, a digest never made)
-        SGCL_INLINE_HOT vector<byte> sign_digest(const slice<const byte>& digest) const {
+        SGCL_INLINE_HOT vector<byte> sign_digest(span<const byte> digest) const {
             unsigned char sig[signature_size];
             _sign(sig, digest, false);
             return _der(sig);
@@ -958,20 +1049,20 @@ namespace sgcl::crypto::detail {
         // the digests were equal, and a fault of the hardware during
         // signing is not masked by fresh random bytes; for test vectors
         // and protocols that ask for it. The hedged form stays the default
-        SGCL_INLINE_HOT vector<byte> sign_digest(const slice<const byte>& digest, deterministic_t) const {
+        SGCL_INLINE_HOT vector<byte> sign_digest(span<const byte> digest, deterministic_t) const {
             unsigned char sig[signature_size];
             _sign(sig, digest, true);
             return _der(sig);
         }
 
         // As sign_digest, r || s of signature_size bytes (IEEE P1363)
-        SGCL_INLINE_HOT array<byte, signature_size> sign_digest_raw(const slice<const byte>& digest) const {
+        SGCL_INLINE_HOT array<byte, signature_size> sign_digest_raw(span<const byte> digest) const {
             array<byte, signature_size> out;
             _sign(detail::bytes(out.data()), digest, false);
             return out;
         }
 
-        SGCL_INLINE_HOT array<byte, signature_size> sign_digest_raw(const slice<const byte>& digest, deterministic_t) const {
+        SGCL_INLINE_HOT array<byte, signature_size> sign_digest_raw(span<const byte> digest, deterministic_t) const {
             array<byte, signature_size> out;
             _sign(detail::bytes(out.data()), digest, true);
             return out;
@@ -981,16 +1072,27 @@ namespace sgcl::crypto::detail {
         // named, as RFC 6979 has it: needed for SHA-3 and SHA-512/256,
         // whose lengths the two-argument form reads as SHA-2's. A digest of
         // another length than the hash's is std::invalid_argument
-        SGCL_INLINE_HOT vector<byte> sign_digest(const slice<const byte>& digest, deterministic_t, hash_id id) const {
+        SGCL_INLINE_HOT vector<byte> sign_digest(span<const byte> digest, deterministic_t, hash_id id) const {
             unsigned char sig[signature_size];
             _sign(sig, digest, id);
             return _der(sig);
         }
 
-        SGCL_INLINE_HOT array<byte, signature_size> sign_digest_raw(const slice<const byte>& digest, deterministic_t, hash_id id) const {
+        SGCL_INLINE_HOT array<byte, signature_size> sign_digest_raw(span<const byte> digest, deterministic_t, hash_id id) const {
             array<byte, signature_size> out;
             _sign(detail::bytes(out.data()), digest, id);
             return out;
+        }
+
+        // The signature of message (bytes or text), the form of
+        // family::signer: sign_digest of its digest by the curve's hash
+        // (SHA-256 for P-256, SHA-384 for P-384, SHA-512 for P-521), an
+        // ECDSA-Sig-Value in DER (Go's SignASN1 of the hash), hedged as
+        // sign_digest is. An empty message is signed (its digest is not
+        // empty)
+        SGCL_INLINE_HOT vector<byte> sign(span<const byte> message) const {
+            const auto d = EcdsaHash<C>::of(message);
+            return sign_digest(span<const byte>(d.data(), d.size()));
         }
 
         // PKCS#8 PrivateKeyInfo, as Go's x509.MarshalPKCS8PrivateKey
@@ -1008,33 +1110,6 @@ namespace sgcl::crypto::detail {
             return _core.to_sec1_der();
         }
 
-        // The key from PEM text (a file's bytes, read_secret's or the
-        // program's): the first private key block, "PRIVATE KEY" or "EC PRIVATE KEY",
-        // its base64 decoded straight into a secret_bytes (encoding::pem
-        // would put the DER in managed memory). Text around the block is
-        // passed over; an encrypted key is errc::unsupported
-        SGCL_INLINE_HOT static expected<EcdsaPrivateKey, error> from_pem(const slice<const byte>& text) noexcept {
-            auto p = detail::read_key_pem(text, Core::prefix());
-            if (!p) {
-                return unexpected<error>(p.error());
-            }
-            if (p->label == "PRIVATE KEY") {
-                return from_pkcs8_der(p->der);
-            }
-            if (p->label == "EC PRIVATE KEY") {
-                return from_sec1_der(p->der);
-            }
-            return unexpected<error>(Core::key_error(errc::malformed, "PEM: a block of another key's type"));
-        }
-
-        // The key as PEM, "PRIVATE KEY" over its PKCS #8, as Go's
-        // pem.Encode of x509.MarshalPKCS8PrivateKey and OpenSSL's genpkey
-        // write it: a secret_bytes, never managed memory
-        SGCL_INLINE_HOT secret_bytes to_pem() const {
-            return detail::write_key_pem("PRIVATE KEY", to_pkcs8_der());
-        }
-
-
     private:
         friend class EcdhKey<C>;
 
@@ -1044,11 +1119,23 @@ namespace sgcl::crypto::detail {
         : _core(std::move(core)) {
         }
 
+        // What mixin::private_key's bodies (KeyPemForms) ask: the prefix of
+        // the messages, the second PEM label and its reader
+        static constexpr std::string_view _legacy_pem_label = "EC PRIVATE KEY";
+
+        SGCL_INLINE_HOT static std::string _key_prefix() noexcept {
+            return Core::prefix();
+        }
+
+        SGCL_INLINE_HOT static expected<EcdsaPrivateKey, error> _from_legacy_der(span<const byte> der) noexcept {
+            return from_sec1_der(der);
+        }
+
         SGCL_INLINE_HOT void _check() const {
             _core.check("private_key");
         }
 
-        SGCL_INLINE_HOT void _sign(unsigned char* sig, const slice<const byte>& digest, bool deterministic) const {
+        SGCL_INLINE_HOT void _sign(unsigned char* sig, span<const byte> digest, bool deterministic) const {
             _check();
             if (digest.size() == 0) {
                 throw invalid_argument("sgcl::crypto::ecdsa: an empty digest");
@@ -1060,7 +1147,7 @@ namespace sgcl::crypto::detail {
             }
         }
 
-        SGCL_INLINE_HOT void _sign(unsigned char* sig, const slice<const byte>& digest, hash_id id) const {
+        SGCL_INLINE_HOT void _sign(unsigned char* sig, span<const byte> digest, hash_id id) const {
             _check();
             if (digest.size() != digest_size(id)) {
                 throw invalid_argument("sgcl::crypto::ecdsa: the digest is not of the hash's length");
@@ -1087,23 +1174,32 @@ namespace sgcl::crypto::detail {
     // crypto/ecdh): the secret scalar and the public point. Move-only, as
     // the ECDSA key; shared_secret is the x-coordinate of d*Q
     template<class C>
-    class EcdhKey {
+    class EcdhKey
+    : public mixin::private_key<EcdhKey<C>> {
         using Core = EcKeyCore<C>;
         using E = Curve<C>;
         using F = typename E::F;
+        friend struct KeyPemForms<EcdhKey>;
 
     public:
+        using families = sgcl::families<family::key_agreement, family::private_key>;
+
+        // The PEM and the encrypted forms are mixin::private_key's, over
+        // to_pkcs8_der and from_pkcs8_der
+        using mixin::private_key<EcdhKey>::from_pkcs8_der;
+        using mixin::private_key<EcdhKey>::to_pkcs8_der;
+
         static constexpr size_t size = C::size;
 
         SGCL_INLINE_HOT static EcdhKey generate() noexcept {
             return EcdhKey(Core::generate());
         }
 
-        SGCL_INLINE_HOT static expected<EcdhKey, error> from_bytes(const slice<const byte>& scalar) noexcept {
+        SGCL_INLINE_HOT static expected<EcdhKey, error> from_bytes(span<const byte> scalar) noexcept {
             return _wrap(Core::from_bytes(scalar));
         }
 
-        SGCL_INLINE_HOT static expected<EcdhKey, error> from_pkcs8_der(const slice<const byte>& der) noexcept {
+        SGCL_INLINE_HOT static expected<EcdhKey, error> from_pkcs8_der(span<const byte> der) noexcept {
             return _wrap(Core::from_pkcs8_der(der));
         }
 
@@ -1158,31 +1254,14 @@ namespace sgcl::crypto::detail {
             return _core.to_pkcs8_der();
         }
 
-        // The key from PEM text (a file's bytes, read_secret's or the
-        // program's): the first private key block, "PRIVATE KEY",
-        // its base64 decoded straight into a secret_bytes (encoding::pem
-        // would put the DER in managed memory). Text around the block is
-        // passed over; an encrypted key is errc::unsupported
-        SGCL_INLINE_HOT static expected<EcdhKey, error> from_pem(const slice<const byte>& text) noexcept {
-            auto p = detail::read_key_pem(text, Core::prefix());
-            if (!p) {
-                return unexpected<error>(p.error());
-            }
-            if (p->label == "PRIVATE KEY") {
-                return from_pkcs8_der(p->der);
-            }
-            return unexpected<error>(Core::key_error(errc::malformed, "PEM: a block of another key's type"));
-        }
-
-        // The key as PEM, "PRIVATE KEY" over its PKCS #8, as Go's
-        // pem.Encode of x509.MarshalPKCS8PrivateKey and OpenSSL's genpkey
-        // write it: a secret_bytes, never managed memory
-        SGCL_INLINE_HOT secret_bytes to_pem() const {
-            return detail::write_key_pem("PRIVATE KEY", to_pkcs8_der());
-        }
-
     private:
         friend class EcdsaPrivateKey<C>;
+
+        // What mixin::private_key's bodies (KeyPemForms) ask: the prefix of
+        // the messages
+        SGCL_INLINE_HOT static std::string _key_prefix() noexcept {
+            return Core::prefix();
+        }
 
         Core _core;
 

@@ -1,9 +1,9 @@
-[sgcl](../../README.md) › [net](../README.md) › [smtp](README.md) › rejection
+[sgcl](../../README.md) › [net](../README.md) › [smtp](README.md)
 
 # sgcl::net::smtp::rejection
 
 ```cpp
-#include "sgcl/net/smtp/envelope.h"   // or "sgcl/net/smtp.h"
+#include <sgcl/net/smtp/envelope.h>   // or <sgcl/net/smtp.h>
 
 namespace sgcl::net::smtp {
     struct rejection {
@@ -13,7 +13,7 @@ namespace sgcl::net::smtp {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::smtp::rejection` is a recipient a server refused, with its reply; what a [receipt](receipt.md) lists.
 [deliver](deliver.md) lists a recipient of a domain it could not reach at all with a reply of code 0 and the
@@ -29,11 +29,11 @@ error's text.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
-#include "sgcl/net/smtp.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
+#include <sgcl/net/smtp.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

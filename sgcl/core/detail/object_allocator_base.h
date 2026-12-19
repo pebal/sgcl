@@ -5,9 +5,12 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "types.h"
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/types.h>
 
-namespace sgcl::detail {
+#include <atomic>
+
+namespace sgcl::inline v1::detail {
     // What the two allocators of a thread's type share (object_allocator.h
     // for large objects, object_pool_allocator.h for the pool): the
     // thread's list of new pages, on which both publish theirs for the

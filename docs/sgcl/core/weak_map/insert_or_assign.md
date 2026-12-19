@@ -28,8 +28,7 @@ already there, its value assigned, and `false`.
 
 ## Complexity
 
-Constant on average, plus, every so many insertions, a [sweep](sweep.md) linear in the number of entries:
-amortized constant, as [emplace](emplace.md).
+Constant on average, the erasure of the entries of at most 8 dead objects included, as [emplace](emplace.md).
 
 ## Exceptions
 
@@ -40,13 +39,15 @@ stays, its value as the assignment of `T` left it.
 
 ## Notes
 
-Every entry added counts towards the next sweep; an assignment does not.
+After it has inserted or assigned, the call erases the entries of at most 8 dead objects whose keys have come, as
+every call that changes the map does ([sweep](sweep.md)): `value` is read before anything is erased, so it may be the
+value of an entry whose object is gone and whose key has come.
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

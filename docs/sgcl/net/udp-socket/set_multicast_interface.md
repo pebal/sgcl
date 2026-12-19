@@ -3,7 +3,7 @@
 # sgcl::net::udp::socket::set_multicast_interface
 
 ```cpp
-expected<void, io::error> set_multicast_interface(const network_interface& ifi) const noexcept;
+expected<void, io::error> set_multicast_interface(const network_interface& ifi) const;
 ```
 
 Sets the interface the socket's datagrams to a multicast group leave by: `IP_MULTICAST_IF` on an IPv4 socket, which
@@ -31,14 +31,14 @@ One system call.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

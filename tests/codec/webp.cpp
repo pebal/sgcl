@@ -14,10 +14,12 @@
 // container's order, which the module takes or refuses as libwebp's demuxer
 // does; metadata, limits, negatives of the right code; a stream in pieces as
 // memory; decode_options for every format.
-#include "md5.h"
-#include "tests/source_root.h"
-#include "oracle.h"
-#include "webp_builder.h"
+#include <tests/codec/md5.h>
+#include <tests/source_root.h>
+#include <src/codec/detail/input.h>   // the container read over memory (the library's, DESIGN 571)
+#include <src/codec/detail/webp_container.h>
+#include <tests/codec/oracle.h>
+#include <tests/codec/webp_builder.h>
 
 #include <algorithm>
 #include <cstring>
@@ -131,11 +133,13 @@ namespace {
     }
 
     struct pieces {
+        using families = sgcl::families<io::family::reader>;
+
         const std::string* data;
         size_t step;
         size_t at = 0;
 
-        expected<size_t, io::error> read(const slice<std::byte>& b) {
+        expected<size_t, io::error> read(span<std::byte> b) {
             size_t n = std::min({step, b.size(), data->size() - at});
             std::memcpy(b.data(), data->data() + at, n);
             at += n;
@@ -153,7 +157,7 @@ namespace {
     Read read_all(expected<codec::frames, codec::error> f) {
         Read r;
         if (!f) {
-            r.failure = std::string(f.error().message().view());
+            r.failure = std::string(f.error().message().as_string_view());
             return r;
         }
         r.width = f->width();
@@ -161,7 +165,7 @@ namespace {
         for (;;) {
             auto n = f->next();
             if (!n) {
-                r.failure = std::string(n.error().message().view());
+                r.failure = std::string(n.error().message().as_string_view());
                 return r;
             }
             if (!*n) {
@@ -205,7 +209,7 @@ TEST(CodecWebp_Tests, TheTestDataAgainstLibwebpGoAndMd5) {
         const std::string name = std::filesystem::path(path).filename().string();
         const std::string data = read_file(path);
         auto ours = codec::decode(bytes(data), {.want = pixel_format::rgba8});
-        ASSERT_TRUE(ours) << name << ": " << ours.error().message().view();
+        ASSERT_TRUE(ours) << name << ": " << ours.error().message().as_string_view();
         const bool is_lossy = has_vp8(data);
         ++(is_lossy ? lossy : lossless);
         // RGBA against libwebp (WebPDecodeRGBA) byte for byte, lossy too
@@ -310,7 +314,7 @@ TEST(CodecWebp_Tests, PredictorModes14And15AreMode0) {
     const std::string with = file_of(14, 15);
     const std::string as_zero = file_of(0, 0);
     auto ours = codec::decode(bytes(with), {.want = pixel_format::rgba8});
-    ASSERT_TRUE(ours) << ours.error().message().view();
+    ASSERT_TRUE(ours) << ours.error().message().as_string_view();
     auto zero = codec::decode(bytes(as_zero), {.want = pixel_format::rgba8});
     ASSERT_TRUE(zero);
     EXPECT_TRUE(rgba_of(*ours) == rgba_of(*zero));
@@ -365,7 +369,7 @@ TEST(CodecWebp_Tests, EveryTransformMadeHere) {
                 }
                 const std::string file = simple(w, h, indices, {{3, 0, palette}});
                 auto ours = codec::decode(bytes(file), {.want = pixel_format::rgba8});
-                ASSERT_TRUE(ours) << ours.error().message().view();
+                ASSERT_TRUE(ours) << ours.error().message().as_string_view();
                 auto theirs = run_oracle(c_oracle(), "webp", write_file("palette.webp", file));
                 ASSERT_TRUE(theirs) << "colors " << colors;
                 EXPECT_TRUE(theirs->pixels == rgba_of(*ours)) << w << "x" << h << " colors " << colors;
@@ -373,7 +377,7 @@ TEST(CodecWebp_Tests, EveryTransformMadeHere) {
             for (size_t k = 0; k < sets.size(); ++k) {
                 const std::string file = simple(w, h, px, sets[k]);
                 auto ours = codec::decode(bytes(file), {.want = pixel_format::rgba8});
-                ASSERT_TRUE(ours) << ours.error().message().view();
+                ASSERT_TRUE(ours) << ours.error().message().as_string_view();
                 auto theirs = run_oracle(c_oracle(), "webp", write_file("transforms.webp", file));
                 ASSERT_TRUE(theirs) << w << "x" << h << " set " << k;
                 EXPECT_TRUE(theirs->pixels == rgba_of(*ours)) << w << "x" << h << " set " << k;
@@ -459,21 +463,23 @@ namespace {
                 }
             }
         }
-        FILE* p = popen(("'" + c_oracle() + "' webpmeta '" + path + "' 2>/dev/null").c_str(), "r");
+        // what the oracle printed, whatever its status, as before; a run
+        // the cap ended fails the test (a dropped query)
+        const std::string cmd = "'" + c_oracle() + "' webpmeta '" + path + "'";
+        const capped_run r = run_capped(cmd, query_cap);
+        dropped(r, cmd, query_cap);
         uint32_t plays = 0;
         std::vector<int64_t> delays;
-        char line[128];
-        while (p && fgets(line, sizeof(line), p)) {
+        std::istringstream lines(r.capped ? std::string() : r.out);
+        std::string line;
+        while (std::getline(lines, line)) {
             unsigned v;
             int d;
-            if (std::sscanf(line, "plays %u", &v) == 1) {
+            if (std::sscanf(line.c_str(), "plays %u", &v) == 1) {
                 plays = v;
-            } else if (std::sscanf(line, "delay %d", &d) == 1) {
+            } else if (std::sscanf(line.c_str(), "delay %d", &d) == 1) {
                 delays.push_back(d);
             }
-        }
-        if (p) {
-            pclose(p);
         }
         if (plays != ours.plays || delays != ours.delays_ms) {
             return "loop count or delays";
@@ -696,7 +702,7 @@ TEST(CodecWebp_Tests, Metadata) {
     EXPECT_EQ(bare.orientation(), 1);
     EXPECT_EQ(code_of(codec::decode(bytes(file), {.limits = {.max_metadata = 100}})), codec::errc::too_large);
     // from a stream too
-    pieces p{&file, 7};
+    tracked_ptr<pieces> p = make_tracked<pieces>(&file, 7);
     codec::image streamed = *codec::webp::decode(io::reader(p));
     EXPECT_EQ(streamed.orientation(), 6);
     EXPECT_EQ(streamed.icc().size(), icc.size());
@@ -845,18 +851,18 @@ TEST(CodecWebp_Tests, AStreamInPiecesIsMemory) {
     for (const auto& data : files) {
         auto whole = codec::decode(bytes(data), {.want = pixel_format::rgba8});
         ASSERT_TRUE(whole);
-        pieces p{&data, step};
+        tracked_ptr<pieces> p = make_tracked<pieces>(&data, step);
         auto streamed = codec::decode(io::reader(p), {.want = pixel_format::rgba8});
-        ASSERT_TRUE(streamed) << streamed.error().message().view();
+        ASSERT_TRUE(streamed) << streamed.error().message().as_string_view();
         EXPECT_TRUE(rgba_of(*whole) == rgba_of(*streamed));
-        pieces q{&data, step + 5};
+        tracked_ptr<pieces> q = make_tracked<pieces>(&data, step + 5);
         const Read a = read_all(codec::webp::frames(bytes(data)));
         const Read b = read_all(codec::webp::frames(io::reader(q)));
         EXPECT_EQ(a.failure, "");
         EXPECT_EQ(b.failure, "");
         EXPECT_TRUE(a.canvases == b.canvases);
         EXPECT_EQ(a.plays, b.plays);
-        pieces r{&data, 999};
+        tracked_ptr<pieces> r = make_tracked<pieces>(&data, 999);
         EXPECT_TRUE(codec::decode_frames(io::reader(r)));
         step = step % 97 + 4;
     }
@@ -913,7 +919,7 @@ TEST(CodecWebp_Tests, TheLoopCountBeforeTheFirstFrame) {
     for (const std::string* data : {&plain, &extended}) {
         codec::frames clip = *codec::webp::frames(bytes(*data));
         EXPECT_EQ(clip.loop_count(), 7u);
-        pieces p{data, 5};
+        tracked_ptr<pieces> p = make_tracked<pieces>(data, 5);
         codec::frames streamed = *codec::decode_frames(io::reader(p));
         EXPECT_EQ(streamed.loop_count(), 7u);
         const Read a = read_all(codec::webp::frames(bytes(*data)));
@@ -1370,9 +1376,95 @@ TEST(CodecWebp_Tests, LossyNativeFormat) {
     EXPECT_TRUE(rgba_of(rgb.convert(pixel_format::rgba8)) == rgba_of(rgba));
     // from a stream in pieces, the same
     for (const std::string* data : {&plain, &with_alpha}) {
-        pieces p{data, 13};
+        tracked_ptr<pieces> p = make_tracked<pieces>(data, 13);
         auto streamed = codec::decode(io::reader(p), {.want = pixel_format::rgba8});
-        ASSERT_TRUE(streamed) << streamed.error().message().view();
+        ASSERT_TRUE(streamed) << streamed.error().message().as_string_view();
         EXPECT_TRUE(rgba_of(*streamed) == rgba_of(*codec::decode(bytes(*data), {.want = pixel_format::rgba8})));
+    }
+}
+
+// Vp8lBits::finish took from the input only the bytes up to what the bits
+// held, so that the input stood short of the chunk's end by the bytes in
+// the bit buffer and the unread rest of the chunk. The chunk is taken
+// whole now: the input stands at its end, whatever follows untouched
+TEST(CodecWebp_Tests, Vp8lTakesItsWholeChunk) {
+    const std::string payload = wb::vp8l(4, 3, wb::pattern(4, 3, 9, true));
+    for (size_t extra : {size_t(0), size_t(1), size_t(6), size_t(40)}) {
+        // the chunk (its 5-byte header, the bitstream, `extra` bytes the
+        // image does not use), then bytes past it
+        const std::string chunk = payload + std::string(extra, '\0');
+        const std::string data = chunk + "after";
+        codec::detail::MemoryInput in(bytes(data));
+        in.consume(5);
+        codec::detail::Vp8lDecoder d;
+        optional<codec::error> err;
+        ASSERT_TRUE(d.decode(in, chunk.size() - 5, 4, 3, err, 0)) << extra;
+        EXPECT_EQ(in.offset(), chunk.size()) << extra;
+    }
+}
+
+// Data shorter than its RIFF size: memory refuses it at once
+// (unexpected_end, as libwebp), a stream, which cannot know where the data
+// ends, where it gets there; before that it may meet another defect. The
+// formats_decode fuzzer held the two to one answer and stopped on this
+// input (integration run 2): the rule is the module's, written in
+// webp/README.md, and the harness now holds it
+TEST(CodecWebp_Tests, ShortOfItsRiffSizeMemoryAtOnceStreamWhereItGets) {
+    // the fuzzer's input: a RIFF size of 1.2 GB, a chunk "BE\xf1\x0e" where the image belongs
+    std::string fuzz("RIFF#?RGWEBPBE\xf1\x0e\x07I#\x08", 20);
+    fuzz += std::string(165, '\0');
+    auto memory = codec::decode(bytes(fuzz));
+    ASSERT_FALSE(memory);
+    EXPECT_EQ(memory.error().code(), codec::errc::unexpected_end);
+    tracked_ptr<pieces> p = make_tracked<pieces>(&fuzz, 7);
+    auto stream = codec::decode(io::reader(p));
+    ASSERT_FALSE(stream);
+    EXPECT_EQ(stream.error().code(), codec::errc::corrupt);
+    // a whole image under a RIFF size 100 bytes past the data: both at the end
+    std::string whole = wb::riff(wb::chunk("VP8L", wb::vp8l(4, 3, wb::pattern(4, 3, 2, true))));
+    const uint32_t riff = uint32_t(whole.size() - 8 + 100);
+    whole.replace(4, 4, wb::le32(riff));
+    auto cut = codec::decode(bytes(whole));
+    ASSERT_FALSE(cut);
+    EXPECT_EQ(cut.error().code(), codec::errc::unexpected_end);
+    tracked_ptr<pieces> q = make_tracked<pieces>(&whole, 5);
+    auto later = codec::decode(io::reader(q));   // the image read, then the chunks after it to the RIFF size
+    ASSERT_FALSE(later);
+    EXPECT_EQ(later.error().code(), codec::errc::unexpected_end);
+}
+
+// A still image whose VP8X has no alpha flag and whose ALPH chunk (a VP8L
+// stream) does not decode: libwebp answers twice. WebPAnimDecoder leaves
+// the image opaque and takes it; WebPDecode applies the ALPH chunk
+// whatever the flag says and refuses it. The module reads a still image as
+// WebPDecode does, and refuses it; with the alpha flag set both libwebp
+// readers refuse it too. The differential fuzzer held the module to
+// WebPAnimDecoder alone and stopped on it (integration run 4)
+TEST(CodecWebp_Tests, AlphaWithoutTheFlagAsWebPDecodeReadsIt) {
+    const std::string here = (source_root() / "tests/codec").string();
+    std::string data = read_file(here + "/fuzz/seeds/webp_decode/regress_alph_without_flag_undecodable");
+    ASSERT_FALSE(data.empty());
+    ASSERT_EQ(data.compare(12, 4, "VP8X"), 0);
+    ASSERT_EQ(uint8_t(data[20]) & 0x10, 0);   // no alpha flag
+    EXPECT_FALSE(codec::decode(bytes(data)));
+    EXPECT_FALSE(read_all(codec::webp::frames(bytes(data))).failure.empty());
+    std::string flagged = data;
+    flagged[20] = char(uint8_t(flagged[20]) | 0x10);
+    EXPECT_FALSE(codec::decode(bytes(flagged)));
+    if (!c_oracle().empty()) {
+        const auto path = write_file("alph_without_flag.webp", data);
+        EXPECT_FALSE(run_oracle(c_oracle(), "webp", path));      // WebPDecodeRGBA
+        EXPECT_TRUE(run_oracle(c_oracle(), "webpanim", path));   // WebPAnimDecoder
+    }
+}
+
+// An empty reader is refused at the call with the function's own message
+// (DESIGN 782; on 3877f085c the empty value's logic_error at the first read)
+TEST(CodecWebp_Tests, FramesOfAnEmptyReaderAreRefusedAtTheCall) {
+    try {
+        (void)codec::webp::frames(io::reader{});
+        ADD_FAILURE() << "nothing thrown";
+    } catch (const std::invalid_argument& e) {
+        EXPECT_STREQ(e.what(), "sgcl::codec::webp::frames: an empty reader");
     }
 }

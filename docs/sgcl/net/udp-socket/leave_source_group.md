@@ -4,7 +4,7 @@
 
 ```cpp
 expected<void, io::error> leave_source_group(const ip_address& group, const ip_address& source,
-                                           const network_interface& ifi = {}) const noexcept;
+                                           const network_interface& ifi = {}) const;
 ```
 
 Leaves the source-specific membership of `group` for `source` that [join_source_group](join_source_group.md) made
@@ -36,14 +36,14 @@ One system call.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

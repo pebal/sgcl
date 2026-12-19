@@ -41,6 +41,9 @@ Constructs a thread object.
 - (2) What the copy or the move of the callable and of the arguments throws, and `std::system_error` when the
   thread cannot be started, as `std::thread` throws it.
 
+When the thread cannot be started, the closure already in the node is destroyed before the exception propagates,
+on the calling thread.
+
 An exception the function lets out on the new thread is not passed to the caller: it ends the program with
 `std::terminate`, as with `std::thread`.
 
@@ -56,8 +59,8 @@ The node is one managed object: a closure whose node does not fit in a page of t
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

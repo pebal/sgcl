@@ -3,22 +3,31 @@
 # sgcl::crypto::mldsa65::public_key
 
 ```cpp
-#include "sgcl/crypto/mldsa.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/mldsa.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::mldsa65 {
-    class public_key;
+    class public_key final {
+    public:
+        using families = sgcl::families<family::public_key, family::verifier>;
+    };
 }
 
 namespace sgcl::crypto::mldsa44 {
-    class public_key;
+    class public_key final {
+    public:
+        using families = sgcl::families<family::public_key, family::verifier>;
+    };
 }
 
 namespace sgcl::crypto::mldsa87 {
-    class public_key;
+    class public_key final {
+    public:
+        using families = sgcl::families<family::public_key, family::verifier>;
+    };
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::crypto::mldsa65::public_key` is the public half of an [ML-DSA](../mldsa.md) key pair, Go's `mldsa.PublicKey`: it
 [verifies](verify.md) the signatures of its [private_key](../mldsa65-private_key/README.md). It is read from its bytes
@@ -72,19 +81,19 @@ class over the other parameter sets.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     auto key = crypto::mldsa65::private_key::generate();
     vector<byte> published = key.public_key().bytes();
-    auto signature = key.sign("pay 10 to Bob");
+    auto signature = key.sign(string("pay 10 to Bob").as_span());
 
     auto verifier = crypto::mldsa65::public_key::from_bytes(published).value();
-    println("{}", verifier.verify("pay 10 to Bob", signature));
-    println("{}", verifier.verify("pay 99 to Bob", signature));
+    println("{}", verifier.verify(string("pay 10 to Bob").as_span(), signature));
+    println("{}", verifier.verify(string("pay 99 to Bob").as_span(), signature));
 }
 ```
 
@@ -99,4 +108,6 @@ false
 
 - [mldsa65::private_key](../mldsa65-private_key/README.md): the secret half
 - [ML-DSA](../mldsa.md): the parameter sets, the sizes, the rules
+- [family::public_key](../family/public_key.md): the public keys, and a function over any of them
+- [family::verifier](../family/verifier.md): the keys that verify, and a function over any of them
 - [ed25519::public_key](../ed25519-public_key/README.md): the classical counterpart

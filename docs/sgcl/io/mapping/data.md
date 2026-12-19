@@ -3,7 +3,7 @@
 # sgcl::io::mapping::data
 
 ```cpp
-slice<const byte> data() const noexcept;
+slice<const byte> data() const;
 ```
 
 Returns the mapped bytes, read only: the range of the file the mapping was made of, from the byte `offset` named.
@@ -24,7 +24,7 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Notes
 
@@ -34,12 +34,12 @@ never left a hole.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::write_file("record.txt", string("header:payload:trailer"));
+    io::write_file("record.txt", string("header:payload:trailer"));
     io::mapping m = io::map("record.txt");
     slice<const byte> bytes = m.data();
     println("{} {}", bytes.size(), string(bytes.subslice(7, 7)));

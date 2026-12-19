@@ -29,9 +29,9 @@ Constant.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -40,8 +40,8 @@ int main() {
     auto key = crypto::p256::private_key::from_bytes(encoding::hex::decode(
         "c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721"));
     auto point = key->public_key().bytes();
-    println("Ux {}", encoding::hex::encode(point.as_slice(1, 32)));
-    println("Uy {}", encoding::hex::encode(point.as_slice(33, 32)));
+    println("Ux {}", encoding::hex::encode(point.as_span().subspan(1, 32)));
+    println("Uy {}", encoding::hex::encode(point.as_span().subspan(33, 32)));
 }
 ```
 

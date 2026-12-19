@@ -17,8 +17,8 @@
 // theirs.txt, for the references: diff -u, git diff --no-index, patch and
 // git merge-file over the same files (process time, the files being large
 // enough to make the start of a process negligible).
-#include "benchmarks/common.h"
-#include "sgcl/txt.h"
+#include <benchmarks/common.h>
+#include <sgcl/txt.h>
 
 #include <cstdio>
 #include <cstring>

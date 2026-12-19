@@ -3,7 +3,7 @@
 # sgcl::txt::plural
 
 ```cpp
-#include "sgcl/txt/plural.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/plural.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     enum class plural : uint8_t {
@@ -34,8 +34,8 @@ what decides is the number as it is written: in English "1 file" is `one` and "1
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

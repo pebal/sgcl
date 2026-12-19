@@ -3,7 +3,7 @@
 # sgcl::slog::debug, info, warn, error
 
 ```cpp
-#include "sgcl/slog/logger.h"   // or "sgcl/slog.h"
+#include <sgcl/slog/logger.h>   // or <sgcl/slog.h>
 
 namespace sgcl::slog {
     template<class... A>
@@ -52,8 +52,8 @@ writer of the program set as the default throws.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/slog.h"
+#include <sgcl/io.h>
+#include <sgcl/slog.h>
 
 using namespace sgcl;
 

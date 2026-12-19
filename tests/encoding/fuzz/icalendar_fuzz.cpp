@@ -14,7 +14,7 @@
 // most the limit; a text refused is refused at a place within it. Built with
 // libFuzzer (tests/fuzz/run.sh tests/encoding/fuzz/icalendar_fuzz.cpp) or
 // replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/encoding/encoding.h"
+#include <sgcl/encoding/encoding.h>
 
 #include <cstdint>
 #include <cstdio>
@@ -67,7 +67,7 @@ namespace {
 }
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
-    if (size < 1 || size > 32768) {
+    if (size < 1 || size > (size_t(1) << 20)) {   // inputs up to 1 MiB (DESIGN 566 point 3: SGCL_FUZZ_MAX_LEN reaches them)
         return 0;
     }
     int mode = data[0] % 3;
@@ -78,8 +78,10 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         int64_t seconds = 0;
         std::memcpy(&seconds, data + 1, 8);
         seconds = seconds % (int64_t(200) * 365 * 86400);   // within 1770 to 2170
-        std::string text(reinterpret_cast<const char*>(data + 9), size - 9);
-        auto r = recurrence::parse(string(text));
+        // the rule where it lies: libFuzzer's buffer ends where the input
+        // does, so a read past the text is ASan's to see (tests/fuzz/input.h)
+        const std::string_view text(reinterpret_cast<const char*>(data + 9), size - 9);
+        auto r = recurrence::parse(text);
         if (!r) {
             check(r.error().offset() <= text.size());
             return 0;
@@ -97,9 +99,9 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         }
         return 0;
     }
-    std::string text(reinterpret_cast<const char*>(data + 1), size - 1);
+    const std::string_view text(reinterpret_cast<const char*>(data + 1), size - 1);   // where it lies, as above
     if (mode == 0) {
-        auto all = icalendar::parse_all(string(text));
+        auto all = icalendar::parse_all(text);
         if (!all) {
             check(all.error().offset() <= text.size());
             return 0;
@@ -120,7 +122,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         }
         return 0;
     }
-    auto all = vcard::parse_all(string(text));
+    auto all = vcard::parse_all(text);
     if (!all) {
         check(all.error().offset() <= text.size());
         return 0;

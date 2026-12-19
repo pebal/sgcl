@@ -6,7 +6,8 @@
 // Stress tests: many threads mutating cyclic graphs while the collector runs.
 // Scale with SGCL_STRESS_SCALE (default 1); run under ASan/TSan via
 // -DSGCL_SANITIZER=address|thread.
-#include "tests/types.h"
+#include <tests/types.h>
+#include <tests/common/watchdog.h>
 
 #include <atomic>
 #include <cstdlib>
@@ -14,9 +15,15 @@
 #include <thread>
 
 namespace {
+    // Past 1 a long mode: the running test without the watchdog's limit
+    // (tests/common/watchdog.h: long_mode)
     int stress_scale() {
         if (auto s = std::getenv("SGCL_STRESS_SCALE")) {
-            return std::max(1, std::atoi(s));
+            const int scale = std::max(1, std::atoi(s));
+            if (scale > 1) {
+                test_watchdog::long_mode("SGCL_STRESS_SCALE");
+            }
+            return scale;
         }
         return 1;
     }
@@ -312,7 +319,7 @@ TEST(Stress_Tests, LockFreeStackProducersConsumers) {
 TEST(Stress_Tests, ThreadChurn) {
     const int rounds = 30 * stress_scale();
     const size_t before = collector::get_live_object_count();
-    {
+    off_frame([&] {   // the pointers the checks leave behind (keep->slot[t]) off this frame
         tracked_ptr<Roots> keep = make_tracked<Roots>();
         sgcl::atomic<int> next_id = {0};
         for (int r = 0; r < rounds; ++r) {
@@ -339,6 +346,6 @@ TEST(Stress_Tests, ThreadChurn) {
                 }
             }
         }
-    }
+    });
     EXPECT_EQ(collector::get_live_object_count(), before);
 }

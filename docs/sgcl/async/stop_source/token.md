@@ -25,11 +25,17 @@ Constant.
 
 None.
 
+## Notes
+
+In a destructor the collector runs (a member of garbage, a local of an abandoned task), on a source that dies in the
+same sweep, `token()` gives an empty token (`stop_possible()` false), the state's word not copied: nothing of its
+state is read ([the rules of core](../../core/README.md#the-rules), rule 5).
+
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

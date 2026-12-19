@@ -3,7 +3,7 @@
 # sgcl::crypto::x509::certificate_request_template
 
 ```cpp
-#include "sgcl/crypto/x509.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/x509.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::x509 {
     struct certificate_request_template {
@@ -18,7 +18,7 @@ namespace sgcl::crypto::x509 {
 }
 ```
 
-**Requires [rooted](../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../core/box/README.md) outside a stack or a managed object.**
 
 The fields of a certificate request to make (PKCS #10), what
 [create_certificate_request](x509-create_certificate_request.md) writes: the subject and the names a certificate is
@@ -40,8 +40,8 @@ subjectAltName, as every CA reads them (ACME's finalize among them).
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -50,7 +50,7 @@ int main() {
     crypto::x509::certificate_request_template t;
     t.common_name = "example.com";
     t.dns_names = {"example.com", "www.example.com"};
-    auto csr = crypto::x509::create_certificate_request(t, key);
+    auto csr = crypto::x509::create_certificate_request(t, key).value();
     println("{}: {} names", csr.subject().common_name(), csr.dns_names().size());
 }
 ```

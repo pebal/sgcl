@@ -3,8 +3,8 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-#include "tests/types.h"
-#include "tests/concurrent/together.h"
+#include <tests/types.h>
+#include <tests/concurrent/together.h>
 
 #include <algorithm>
 #include <atomic>
@@ -277,5 +277,46 @@ TEST(ConcurrentSortedSet_Test, TwoThreadsAtTheLastKey) {
         });
         EXPECT_TRUE(s.empty());
         EXPECT_EQ(s.begin(), s.end());
+    }
+}
+
+// An erase that meets its key while the key's inserter raises the levels
+// in use: the eraser's search saw fewer levels than the node has, and the
+// unlinking read the predecessors of the levels above it, which the
+// search never filled (audit conc-imm 1: stack garbage, an assertion in
+// Debug, a wild read in Release). A fresh set each round, since the
+// levels grow while a set is young; the eraser chases the key being
+// inserted. Probabilistic: the old code fails in some rounds, not every
+// run (Debug, ASan)
+TEST(ConcurrentSortedSet_Test, EraseOfAKeyRisingAboveTheLevelsItsSearchSaw) {
+    constexpr int Keys = 64;
+    for (int round = 0; round < 4000; ++round) {
+        sgcl::concurrent::sorted_set<int> s;
+        std::atomic<int> current = {0};
+        std::atomic<bool> done = {false};
+        std::atomic<int> inserted = {0}, erased = {0};
+        together::run(2, [&](int i) {
+            if (i == 0) {
+                for (int k = 0; k < Keys; ++k) {
+                    current.store(k, std::memory_order_relaxed);
+                    inserted += int(s.insert(k).second);
+                }
+                done.store(true, std::memory_order_release);
+            } else {
+                while (!done.load(std::memory_order_acquire)) {
+                    erased += int(s.erase(current.load(std::memory_order_relaxed)));
+                }
+            }
+        });
+        ASSERT_EQ(inserted.load(), Keys);
+        auto keys = keys_of(s);
+        ASSERT_EQ(keys.size(), size_t(Keys - erased.load())) << round;
+        ASSERT_TRUE(std::is_sorted(keys.begin(), keys.end())) << round;
+        ASSERT_EQ(s.size(), keys.size()) << round;
+        for (int k : keys) {
+            ASSERT_TRUE(s.contains(k)) << round;
+            ASSERT_EQ(s.erase(k), 1u) << round;
+        }
+        ASSERT_TRUE(s.empty()) << round;
     }
 }

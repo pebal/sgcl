@@ -27,14 +27,14 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 
 int main() {
     txt::folded_text none;
-    txt::folded_text some("a");
+    txt::folded_text some(string("a"));
     println("{} {} {}", none.empty(), some.empty(), some.find("")->pos == 0);
 }
 ```

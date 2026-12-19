@@ -3,21 +3,24 @@
 # sgcl::txt::regex::all
 
 ```cpp
-regex_matches all(const slice<const char>& text) const noexcept;                     // (1)
-regex_matches all(const string& text) const noexcept;                                // (2)
-template<size_t N> regex_matches all(const char (&text)[N]) const;                   // (3)
-template<class P> requires std::same_as<P, const char*> || std::same_as<P, char*>
-regex_matches all(P text) const;                                                     // (4)
+regex_matches all(const string& text) const;          // (1)
+regex_matches all(const string_slice& text) const;    // (2)
 ```
 
 Returns every match of the pattern in the text, one after another and never overlapping, as a range of the library
 ([regex_matches](../regex_matches/README.md)): decided as it is walked rather than gathered into a container first, like
 [words](../words/README.md) and [graphemes](../graphemes/README.md). Python's `re.finditer`, Go's `FindAllStringSubmatchIndex`.
 
-1. The text as a slice; the range holds it.
-2. The text as a string; the range holds it.
-3. An array of `char` up to its first NUL or its end, copied into a string the range holds.
-4. The characters at a pointer up to their NUL, copied into a string the range holds.
+1. The text is a [string](../../core/string/README.md), taken whole as a slice of itself and walked as (2) walks it:
+   the same object, nothing copied. A literal, a pointer up to its NUL, a `std::string` or a text with only an
+   `as_string()` comes here as a string made once at the call, which the range holds; a `std::string_view` comes as
+   the copy the call spells, `string(view)`.
+2. The text is a [slice](../../core/slice/README.md), as [find](find.md) takes it, and the range holds it with the
+   object the characters lie in, nothing copied.
+
+- (1–2) A range made of a temporary text may be walked after the statement that made it. A text of
+  [family::text](../../core/family/text.md) with an `as_slice()` of its own converts to both and makes the call
+  ambiguous: it is written `re.all(x.as_slice())`.
 
 The next match is looked for from the end of the last. A match of no width — what `x*` or `\b` finds — moves the
 search on by one code point, or the walk would stand still.
@@ -34,20 +37,19 @@ The range of the matches.
 
 ## Complexity
 
-Constant: nothing is searched until the range is walked. A walk is linear in the length of the text times the
-length of the pattern.
+Constant: nothing is searched until the range is walked. A walk is a search a match, each from where the last one
+ended: linear in the length of the text times the length of the pattern when the matches end where the searches stop,
+quadratic in the length of the text at worst ([Complexity](README.md#complexity)).
 
 ## Exceptions
 
-- (1–2) None.
-- (3–4) `length_error` when the text is longer than 4294967295 bytes, the most a [string](../../core/string/README.md)
-  holds.
+`std::logic_error` on an empty regex (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

@@ -7,7 +7,8 @@ H operator=(const H& h) noexcept;                     // (1)
 atomic_ref& operator=(const atomic_ref&) = delete;    // (2)
 ```
 
-1. `store(h)`, with `std::memory_order_seq_cst`: the handle viewed holds the object `h` holds.
+1. `store` of a copy of `h` made first, with `std::memory_order_seq_cst`: the handle viewed holds the object `h` held at the
+   call, and the copy is returned.
 2. A view is not assignable: it refers to one handle for its life.
 
 ## Parameters
@@ -18,7 +19,7 @@ atomic_ref& operator=(const atomic_ref&) = delete;    // (2)
 
 ## Return value
 
-`h`.
+A handle to the object stored: the one `h` held at the call.
 
 ## Complexity
 
@@ -31,8 +32,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

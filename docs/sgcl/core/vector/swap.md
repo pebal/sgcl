@@ -36,8 +36,8 @@ to the other vector, as with `std::vector`; an `end()` taken before is the end o
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

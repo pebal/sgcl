@@ -13,7 +13,9 @@
 // and tests_http (the client's proxies).
 #pragma once
 
-#include "sgcl/net/net.h"
+#include <sgcl/core/vector.h>
+#include <sgcl/net/net.h>
+#include <tests/net/loopback_target.h>
 
 #include <atomic>
 #include <mutex>
@@ -48,6 +50,8 @@ namespace sgcl_test {
         std::string last_host;                 // its host: an address as text, a name as sent
         int last_port = 0;
         std::string last_methods;              // the methods the greeting offered
+        sgcl::vector<net::connection> open;    // what close() closes, under `lock`
+        bool closed = false;
 
         // "127.0.0.1:port"
         sgcl::string address() const {
@@ -58,10 +62,37 @@ namespace sgcl_test {
             return listener.local_endpoint().port();
         }
 
+        // The listener closed and every connection the server holds (the
+        // clients' and the tunnels' to their targets): the tasks of a tunnel
+        // end with them, never left relaying into the next test (RULES §14
+        // pitfall 17; the form of DESIGN 1107 F2's proxy helper, DESIGN 1146).
+        // A connection accepted or made after it is closed at once
         void close() {
             if (listener) {
                 listener.close();
             }
+            sgcl::vector<net::connection> all;
+            {
+                std::lock_guard g(lock);
+                closed = true;
+                all = std::move(open);
+                open.clear();
+            }
+            for (auto& c : all) {
+                (void)c.close();
+            }
+        }
+
+        // A connection kept to be closed by close()
+        static void keep(const sgcl::tracked_ptr<Socks5TestServer>& s, const net::connection& c) {
+            {
+                std::lock_guard g(s->lock);
+                if (!s->closed) {
+                    s->open.push_back(c);
+                    return;
+                }
+            }
+            (void)c.close();
         }
 
         static sgcl::tracked_ptr<Socks5TestServer> start() {
@@ -87,6 +118,7 @@ namespace sgcl_test {
                     co_return;
                 }
                 ++s->connections;
+                keep(s, *c);
                 async::go(serve(s, *c));
             }
         }
@@ -194,7 +226,7 @@ namespace sgcl_test {
                     (void)c.close();
                     co_return;
                 }
-                host = net::ip_address::v4(at(0), at(1), at(2), at(3)).to_string().view();
+                host = net::ip_address::v4(at(0), at(1), at(2), at(3)).to_string().as_string_view();
             } else if (atyp == 4) {
                 if (!co_await read(16)) {
                     (void)c.close();
@@ -204,7 +236,7 @@ namespace sgcl_test {
                 for (size_t i = 0; i < 16; ++i) {
                     a[i] = at(i);
                 }
-                host = net::ip_address::v6(a).to_string().view();
+                host = net::ip_address::v6(a).to_string().as_string_view();
             } else if (atyp == 3) {
                 if (!co_await read(1)) {
                     (void)c.close();
@@ -246,6 +278,7 @@ namespace sgcl_test {
                     rep = t.error().code() == std::errc::connection_refused ? 5 : 4;
                 } else {
                     target = *t;
+                    keep(s, target);
                 }
             }
             std::string reply{char(b.reply_version), char(rep), 0};
@@ -293,17 +326,29 @@ namespace sgcl_test {
     // An echo server on the loopback: what each connection sends comes back
     struct EchoServer {
         net::listener listener;
+        net::listener listener6;               // start_on_both_loopbacks: [::1] at the same port
+        std::mutex lock;
+        sgcl::vector<net::connection> open;    // what close() closes, under `lock`
+        bool closed = false;
 
         static async::task<> echo(net::connection c) {
             (void)co_await c.async_copy_to(c);
             (void)c.close();
         }
 
-        static async::task<> loop(sgcl::tracked_ptr<EchoServer> s) {
+        static async::task<> loop(sgcl::tracked_ptr<EchoServer> s, net::listener l) {
             for (;;) {
-                auto c = co_await s->listener.async_accept();
+                auto c = co_await l.async_accept();
                 if (!c) {
                     co_return;
+                }
+                {
+                    std::lock_guard g(s->lock);
+                    if (s->closed) {
+                        (void)c->close();
+                        continue;
+                    }
+                    s->open.push_back(*c);
                 }
                 async::go(echo(*c));
             }
@@ -316,7 +361,27 @@ namespace sgcl_test {
                 return s;
             }
             s->listener = *l;
-            async::go(loop(s));
+            async::go(loop(s, s->listener));
+            return s;
+        }
+
+        // On 127.0.0.1 and [::1] at one port, for a test whose proxy resolves
+        // the name localhost: whichever address its race takes is this
+        // server's, never another test's listener (DESIGN 1482); 127.0.0.1
+        // alone on a host without an IPv6 loopback. No listener when no port
+        // was held (the test skips on !listener)
+        static sgcl::tracked_ptr<EchoServer> start_on_both_loopbacks() {
+            sgcl::tracked_ptr s = make_tracked<EchoServer>();
+            auto both = sgcl_test::listen_both_loopbacks();
+            if (!both.ok) {
+                return s;
+            }
+            s->listener = both.v4;
+            s->listener6 = both.v6;
+            async::go(loop(s, s->listener));
+            if (s->listener6) {   // empty on a host without an IPv6 loopback
+                async::go(loop(s, s->listener6));
+            }
             return s;
         }
 
@@ -324,9 +389,24 @@ namespace sgcl_test {
             return listener.local_endpoint().port();
         }
 
+        // The listener closed and every connection it echoes on, as
+        // Socks5TestServer::close does
         void close() {
             if (listener) {
                 listener.close();
+            }
+            if (listener6) {
+                listener6.close();
+            }
+            sgcl::vector<net::connection> all;
+            {
+                std::lock_guard g(lock);
+                closed = true;
+                all = std::move(open);
+                open.clear();
+            }
+            for (auto& c : all) {
+                (void)c.close();
             }
         }
     };

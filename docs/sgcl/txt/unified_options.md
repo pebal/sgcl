@@ -3,7 +3,7 @@
 # sgcl::txt::unified_options
 
 ```cpp
-#include "sgcl/txt/diff.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/diff.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     struct unified_options {
@@ -12,11 +12,12 @@ namespace sgcl::txt {
         string new_name = string("b");
         diff_algorithm algorithm = diff_algorithm::myers;
         bool ignore_whitespace = false;
+        size_t max_cost = 0;
     };
 }
 ```
 
-**Requires [rooted](../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::txt::unified_options` is how [unified_diff](unified_diff.md) writes a patch.
 
@@ -28,12 +29,13 @@ namespace sgcl::txt {
 | `old_name`, `new_name` | the names on the `---` and `+++` lines; `a` and `b` by default (git writes `a/path` and `b/path`) |
 | `algorithm` | the [diff_algorithm](diff_algorithm.md); Myers by default |
 | `ignore_whitespace` | lines that differ only in white space count as equal; `false` by default |
+| `max_cost` | how far Myers' search for the shortest script goes before it cuts, as [diff_options](diff_options.md) has it, beside the call's work budget; `0`, git's own bound, by default |
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

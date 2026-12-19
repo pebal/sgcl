@@ -3,7 +3,7 @@
 # sgcl::net::http::sessions::options
 
 ```cpp
-#include "sgcl/net/http/session.h"   // or "sgcl/net/http.h"
+#include <sgcl/net/http/session.h>   // or <sgcl/net/http.h>
 
 namespace sgcl::net::http {
     class sessions {
@@ -17,17 +17,18 @@ namespace sgcl::net::http {
             bool secure = true;
             bool http_only = true;
             string same_site = "Lax";
+            size_t max_sessions = 100000;
         };
     };
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
-`sgcl::net::http::sessions::options` is the cookie of a [sessions](sessions/README.md) store and the lifetime of its
-sessions: a plain struct, its fields set by name. The defaults are the secure ones RFC 6265bis and OWASP advise; a
-`__Host-` name (the default) is set by a browser only from a secure origin, for the path `/`, without a domain, so no
-other site of the domain can set or shadow it.
+`sgcl::net::http::sessions::options` is the cookie of a [sessions](sessions/README.md) store, the lifetime of its
+sessions and the bound of the memory store: a plain struct, its fields set by name. The defaults are the secure ones
+RFC 6265bis and OWASP advise; a `__Host-` name (the default) is set by a browser only from a secure origin, for the
+path `/`, without a domain, so no other site of the domain can set or shadow it.
 
 ## Member objects
 
@@ -41,12 +42,13 @@ other site of the domain can set or shadow it.
 | `secure` | `Secure`: sent over https alone (browsers allow it on `localhost`); `true` by default |
 | `http_only` | `HttpOnly`: no script reads the cookie; `true` by default |
 | `same_site` | `SameSite`: `"Lax"` (the default: the cookie goes with a top-level navigation from another site, not with its POST), `"Strict"`, `"None"` (needs `secure`), or `""` for none |
+| `max_sessions` | the most sessions the [in_memory](sessions/in_memory.md) store holds; past it a new session ends the least recently used one (a load or a save makes a session the most recently used): an eviction, not a refusal, so that a flood of new sessions forces logins again instead of refusing every login. 0 counts as 1; the [in_cookie](sessions/in_cookie.md) store, which holds none, ignores it. 100 000 by default |
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 

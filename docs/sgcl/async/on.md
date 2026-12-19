@@ -3,13 +3,15 @@
 # sgcl::async::on
 
 ```cpp
-#include "sgcl/async/executor.h"   // or "sgcl/async.h"
+#include <sgcl/async/executor.h>   // or <sgcl/async.h>
 
 namespace sgcl::async {
     class [[nodiscard]] on {
     public:
-        explicit on(executor& ex) noexcept;
-        explicit on(strand& s) noexcept;
+        template<class Q>
+        explicit on(Q& q) noexcept;
+        template<class Q>
+        on(const Q&&) = delete;
 
         bool await_ready() const noexcept;
 
@@ -31,16 +33,23 @@ to the pool.
 The frame's header is set to the executor and the frame is pushed on its queue; from the push on, the executor's
 thread may run it, so the task is never on two threads at once.
 
+The queue is the library's member of [family::task_queue](family/task_queue.md), an executor or a strand, taken by
+reference, `const` too: `on` reads the word of the queue and changes nothing of the object. Both constructors take
+part only for those two: the frame goes onto the queue's own state, which no contract names, so a queue of the
+program's, a member of the family that the free [spawn](spawn.md) and [go](go.md) take, does not compile here, and
+neither does a class outside the family, a [task_group](task_group/README.md) among them. A temporary does not
+compile, a `const` one too (the deleted constructor takes it), since it would be a queue nobody runs, the task
+suspended there for good.
+
 ## Parameters
 
 | Parameter | Description |
 |---|---|
-| `ex` | the executor the task goes on on |
-| `s` | the strand the task goes on on |
+| `q` | the executor or the strand the task goes on on |
 
 ## Return value
 
-An awaitable. `co_await async::on(ex)` gives nothing; the task is on `ex` when it returns. There is no form for a
+An awaitable. `co_await async::on(q)` gives nothing; the task is on `q` when it returns. There is no form for a
 thread.
 
 ## Complexity
@@ -57,9 +66,9 @@ wake of its thread or, for a strand, the hand-off to the workers when the strand
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -93,4 +102,5 @@ shown on the main thread: true
 
 - [on_workers](on_workers.md): back to the pool
 - [executor](executor/README.md), [strand](strand/README.md): where a task goes
+- [family::task_queue](family/task_queue.md): the queues, and which of them `on` takes
 - [yield](yield.md): to the back of the queue it is on

@@ -3,7 +3,7 @@
 # sgcl::io::process::kill
 
 ```cpp
-expected<void, error> kill() const noexcept;
+expected<void, error> kill() const;
 ```
 
 Ends the process now, Go's `Process.Kill`: [signal](signal.md) with `SIGKILL`, which the process cannot catch.
@@ -22,19 +22,19 @@ Constant: one call to the system.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     io::command sleeper("sleep", "10");
-    (void)sleeper.start();
-    (void)sleeper.process.kill();
+    sleeper.start();
+    sleeper.process.kill();
     auto ran = sleeper.wait();
     println("{}, exit code {}", ran.error().is_exit_status(), sleeper.state->exit_code());
 }

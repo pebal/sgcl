@@ -1,0 +1,15 @@
+# The immutable module's headers (tools/header_budget.py; DESIGN 571 addendum, 572)
+check sgcl/immutable.h sgcl/immutable/**.h
+
+# Budget rows (Apple clang 21, libc++, arm64; -std=c++20, nothing defined): tools/header_budget.py --rows after the include
+# diet of the module, 2026-10-13 (the most preprocessed lines: measured + 5%; the most CPU milliseconds of a parse:
+# measured x1.5, the least of three runs, on a loaded machine). A row is raised only with the reason in the commit
+sgcl/immutable.h                                   92800    950
+sgcl/immutable/detail/hamt.h                       90100    900
+sgcl/immutable/detail/nothrow_iteration.h          15600    200
+sgcl/immutable/diff.h                              92600    950
+sgcl/immutable/immutable.h                         92800    950
+sgcl/immutable/list.h                              88600    850
+sgcl/immutable/map.h                               90400    850
+sgcl/immutable/set.h                               90300    850
+sgcl/immutable/vector.h                            73800    800

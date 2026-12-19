@@ -3,16 +3,11 @@
 # sgcl::txt::wrap
 
 ```cpp
-#include "sgcl/txt/segment.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/segment.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
-    vector<slice<const char>> wrap(const slice<const char>& text, size_t width) noexcept;    // (1)
-    vector<slice<const char>> wrap(const string& text, size_t width) noexcept;               // (2)
-    template<size_t N>
-    vector<slice<const char>> wrap(const char (&text)[N], size_t width);                     // (3)
-    template<class P>
-    requires std::same_as<P, const char*> || std::same_as<P, char*>
-    vector<slice<const char>> wrap(P text, size_t width);                                    // (4)
+    vector<string_slice> wrap(const string& text, size_t width) noexcept;          // (1)
+    vector<string_slice> wrap(const string_slice& text, size_t width) noexcept;    // (2)
 }
 ```
 
@@ -21,14 +16,20 @@ and not code points), cut only where [UAX #14](https://www.unicode.org/reports/t
 ([line_breaks](line_breaks/README.md)) and at the hard breaks the text already has. What a monospaced renderer and a table of
 columns need.
 
-A line is a slice of the text with its trailing spaces dropped, so nothing is copied. A piece wider than the limit on
-its own takes a line of its own and overflows it, because the alternative is cutting a word in half.
+A line is a slice of the text with its trailing spaces dropped, so no line is copied. A piece wider than the limit on
+its own takes a line of its own and overflows it, because the alternative is cutting a word in half. A run of Thai,
+Lao, Khmer or Burmese is such a piece unless the program includes the language's
+[dictionary](dictionaries.md), which lets [line_breaks](line_breaks/README.md) break it between its words.
 
-1. Of a slice of UTF-8 bytes; the lines hold the slice's object.
-2. Of a string; the lines hold the string's object.
-3. Of an array of `char`, a literal among them, read up to its first NUL or its end and copied into a string the lines
-   hold.
-4. Of a C text, `const char*` or `char*`, read up to its NUL and copied likewise.
+1. The text is a [string](../core/string/README.md), taken whole as a slice of itself and laid out as (2) lays it
+   out: the same object, nothing copied. A literal, a pointer up to its NUL, a `std::string` or a text with only an
+   `as_string()` comes here as a string made once at the call, which the lines hold; a `std::string_view` comes as
+   the copy the call spells, `string(view)`.
+2. The text is a [slice](../core/slice/README.md), a string or a piece of one, and the lines hold it: they are slices
+   of its object, nothing copied.
+
+- (1–2) A text of [family::text](../core/family/text.md) with an `as_slice()` of its own converts to both and makes
+  the call ambiguous: it is written `txt::wrap(x.as_slice(), width)`.
 
 ## Parameters
 
@@ -47,15 +48,14 @@ Linear in the length of the text.
 
 ## Exceptions
 
-- (1–2) None.
-- (3–4) `length_error` when the text is longer than the [max_size()](../core/string/max_size.md) of a string.
+None.
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

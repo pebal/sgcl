@@ -3,7 +3,7 @@
 # sgcl::io::pty::resize
 
 ```cpp
-expected<void, error> resize(const terminal_size& size) const noexcept;
+expected<void, error> resize(const terminal_size& size) const;
 ```
 
 Sets the size of the terminal (`TIOCSWINSZ` on the master): the rows and the columns a program on the terminal
@@ -29,12 +29,12 @@ Constant: one system call.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

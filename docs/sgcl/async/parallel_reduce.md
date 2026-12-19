@@ -3,7 +3,7 @@
 # sgcl::async::parallel_reduce
 
 ```cpp
-#include "sgcl/async/parallel.h"   // or "sgcl/async.h"
+#include <sgcl/async/parallel.h>   // or <sgcl/async.h>
 
 namespace sgcl::async {
     template<class T, class R, class Map>
@@ -78,8 +78,8 @@ of [parallel_for](parallel_for.md#notes).
 The sum of the squares of 1 to 100, with the default `+`:
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -98,9 +98,9 @@ Output:
 A combine that does not commute: the digits come out in the order of the indices, whatever lane took which.
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -121,8 +121,8 @@ Output:
 In a task, the largest of the values a function gives:
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 #include <algorithm>
 

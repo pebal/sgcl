@@ -21,7 +21,7 @@ other systems it is `errc::unsupported`.
 
 | Parameter | Description |
 |---|---|
-| `im` | the image to encode, of any pixel format |
+| `im` | the image to encode, of any pixel format (a float one at 16 bits through the sRGB curve) |
 | `out` | the stream the file is written to |
 | `o` | the quality of the encoding |
 
@@ -56,8 +56,8 @@ the system's encoder writes 16-bit gray and 8-bit gray with alpha, not the two t
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

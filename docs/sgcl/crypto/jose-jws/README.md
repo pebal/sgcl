@@ -3,14 +3,14 @@
 # sgcl::crypto::jose::jws
 
 ```cpp
-#include "sgcl/crypto/jose.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/jose.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::jose {
     class jws;
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::crypto::jose::jws` is a JSON Web Signature (RFC 7515): a payload, a protected header and a signature over both,
 in the compact serialization (`header.payload.signature`, what a JWT is) or as JSON, flattened with one signature or
@@ -27,7 +27,9 @@ under a key; the one-line `jws::verify(text, key)` does both and gives the paylo
 - **The algorithm is the key's** ([the rules of jose](../jose.md#rules)): a signature verifies only with an algorithm
   the key allows, whatever its header names.
 - **A JSON form's headers.** The protected header and the unprotected one are read together and must not share a
-  member; `crit` in either, or a `b64` other than true, is `errc::unsupported`.
+  member. `crit` in the unprotected header is `errc::malformed`; in the protected one it is `errc::unsupported` (no
+  extension is understood), or `errc::malformed` when it is not a list of names. A `b64` other than true is
+  `errc::unsupported`.
 
 ## Member functions
 
@@ -52,8 +54,8 @@ under a key; the one-line `jws::verify(text, key)` does both and gives the paylo
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -61,7 +63,7 @@ int main() {
     // RFC 8037 A.1's key, A.4's JWS
     auto key = crypto::jose::jwk::parse(R"({"kty":"OKP","crv":"Ed25519",
         "d":"nWGxne_9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A","x":"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"})");
-    auto token = crypto::jose::jws::sign("Example of Ed25519 signing", *key);
+    auto token = crypto::jose::jws::sign(string("Example of Ed25519 signing").as_span(), *key);
     println("{}", token);
     auto payload = crypto::jose::jws::verify(token, key->public_key());
     println("{}", string(payload.value()));

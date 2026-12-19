@@ -3,9 +3,8 @@
 # sgcl::codec::qr::encode
 
 ```cpp
-static expected<qr, error> encode(const string& text, const options& o = {});               // (1)
-static expected<qr, error> encode(const char* text, const options& o = {});                 // (2)
-static expected<qr, error> encode(const slice<const byte>& data, const options& o = {});    // (3)
+static expected<qr, error> encode(string_view text, const options& o = {});         // (1)
+static expected<qr, error> encode(span<const byte> data, const options& o = {});    // (2)
 ```
 
 Makes the QR code of a text or of bytes.
@@ -14,11 +13,20 @@ Makes the QR code of a text or of bytes.
    characters (numeric 10 bits a 3 digits, alphanumeric 11 a 2 characters, byte 8 a byte, Kanji 13 a character,
    each segment's mode and count in front), once for each of the three groups of versions whose counts differ in
    length (1 to 9, 10 to 26, 27 to 40). An ECI of UTF-8 goes in front when a byte segment holds what is not ASCII
-   and `o.eci` is on. A text that is not UTF-8 is taken as bytes.
-2. A literal, as (1): so that `encode("...")` does not also match (3).
-3. Bytes as they are, in one byte segment, no ECI.
+   and `o.eci` is on. A text that is not UTF-8 is taken as bytes. The text is only read, so it is taken as a
+   [string_view](../../core/aliases.md), which every text converts to: a string or a piece of one, a `std::string`, a
+   `std::string_view`, a literal, a `char*`, a `const char*` or an array of `char`, each up to its NUL, as
+   `std::string_view` reads them (a null pointer and an array without a NUL are not texts here), and a class of the
+   program's that declares [family::text](../../core/family/text.md) over characters it keeps (an
+   `as_string_view()` or an `as_slice()` of its own). A text built per call, a document's node, gives its
+   `.as_string()` at the call.
+2. Bytes as they are, in one byte segment, no ECI, read where they lie: a `vector<byte>`, an
+   [array](../../core/array/README.md)`<byte, N>`, a `slice<const byte>`, a `span`, a `std::vector<byte>`.
 
-- (1–3) The version is the smallest of `o.min_version` to `o.max_version` whose capacity at `o.level` holds the
+- (1–2) No argument converts to both forms: a text goes to (1) and bytes to (2).
+- (1–2) With `o.micro` the symbol is Micro QR, M1 to M4 ([micro](micro.md)): the smallest whose modes and capacity
+  hold the segments at the level, Micro QR's own indicator and count lengths, no ECI, the mask of the darkest edges.
+- (1–2) The version is the smallest of `o.min_version` to `o.max_version` whose capacity at `o.level` holds the
   bits; with `o.boost_level` the level is then raised as far as that version still holds them. The bit stream ends
   with its terminator and the pad codewords 11101100 and 00010001, is cut into blocks with their Reed-Solomon
   codewords and interleaved, placed in the symbol around its function patterns, and masked by `o.mask`, or by the
@@ -35,8 +43,8 @@ Makes the QR code of a text or of bytes.
 
 ## Return value
 
-The QR code, or the [error](../error/README.md) `errc::too_large` when a symbol of `o.max_version` does not hold the
-data at `o.level`.
+The QR code, or the [error](../error/README.md) `errc::too_large` when a symbol of `o.max_version` (M4 for Micro QR)
+does not hold the data at `o.level`.
 
 ## Complexity
 
@@ -45,13 +53,14 @@ Linear in the length of the data and in the modules of the symbol, eight times o
 ## Exceptions
 
 `invalid_argument` for options outside their ranges: a level outside the list, `o.min_version` below 1, `o.max_version`
-past 40 or below `o.min_version`, `o.mask` outside −1 to 7.
+past 40 or below `o.min_version`, `o.mask` outside −1 to 7; with `o.micro`, the level `high` or a mask outside −1 to 3;
+without it, the level `detection`.
 
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

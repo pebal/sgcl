@@ -19,7 +19,9 @@ Constructs a weak pointer from one of the sources below.
 
 1. An empty `weak_ptr`, with no cell: expired.
 2. The same as (1).
-3. A cell of its own holding the object of `p`, `U*` convertible to `T*`; an empty `weak_ptr` when `p` is null.
+3. A cell of its own holding the object of `p`, `U*` convertible to `T*`; an empty `weak_ptr` when `p` is null. The
+   object gets the state a copy of `p` would give it: made while a cycle runs, it outlives that cycle, and when the
+   object was made before the cycle began, the young cycles after it too ([How it works](README.md#how-it-works)).
 4. The same as (3) for the pointer of a root: `weak_ptr w = root;`.
 5. Shares the cell of the other `weak_ptr`.
 6. The same as (5): a move is a copy of the word, the source keeps its cell.
@@ -36,7 +38,7 @@ Constructs a weak pointer from one of the sources below.
 
 ## Complexity
 
-Constant: (3–4) one managed allocation, the cell of 16 bytes.
+Constant: (3–4) one managed allocation, the cell of 8 bytes, and the object's state; (5–7) no allocation.
 
 ## Exceptions
 
@@ -56,8 +58,8 @@ follow to use it. A `weak_ptr` of a base is made from a strong pointer, (3) or (
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

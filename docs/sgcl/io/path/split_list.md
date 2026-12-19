@@ -3,7 +3,7 @@
 # sgcl::io::path::split_list
 
 ```cpp
-vector<string> split_list(const string& path_list) noexcept;
+vector<string> split_list(string_view path_list) noexcept;
 ```
 
 Splits a list of paths joined by `list_separator` (`:`), as `PATH` is, Go's `filepath.SplitList`. Empty elements
@@ -30,7 +30,7 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

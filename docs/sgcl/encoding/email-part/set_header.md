@@ -12,7 +12,7 @@ The field `name` with the text `value`, in the place of the first field of the n
 
 | Parameter | Description |
 |---|---|
-| `name` | the field's name |
+| `name` | the field's name: printable ASCII but the colon, at most 900 characters |
 | `value` | its text |
 
 ## Return value
@@ -25,13 +25,13 @@ Linear in the number of fields.
 
 ## Exceptions
 
-`invalid_argument` when `name` is not a field name (RFC 5322 §3.6.8).
+`invalid_argument` when `name` is not a field name (RFC 5322 §3.6.8) or is longer than 900 characters.
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -3,7 +3,7 @@
 # sgcl::crypto::jose::jwt::verify_options
 
 ```cpp
-#include "sgcl/crypto/jose.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/jose.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::jose {
     class jwt {
@@ -19,7 +19,7 @@ namespace sgcl::crypto::jose {
 }
 ```
 
-**Requires [rooted](../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::crypto::jose::jwt::verify_options` is what [jwt::verify](jose-jwt/verify.md) checks a token's claims against once
 its signature verifies (RFC 7519 §4.1): who issued it, whom it is for, and when it is valid, with the skew two clocks
@@ -38,10 +38,10 @@ may have. Every field has a default: `jwt::verify(token, key, {.audience = "api"
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
-#include "sgcl/time.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 

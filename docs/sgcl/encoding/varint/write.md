@@ -3,7 +3,7 @@
 # sgcl::encoding::varint::write
 
 ```cpp
-static size_t write(const slice<byte>& at, uint64_t v) noexcept;
+static size_t write(span<byte> at, uint64_t v) noexcept;
 ```
 
 Writes the varint of `v` into the front of `at`: Go's `binary.PutUvarint`. `at` holds the bytes the number takes,
@@ -32,15 +32,15 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     array<byte, encoding::varint::max_size> buffer = {};
     size_t n = encoding::varint::write(buffer, 150);
-    println("{} {}", n, encoding::hex::encode(buffer.as_slice(0, n)));
+    println("{} {}", n, encoding::hex::encode(buffer.as_span().first(n)));
 }
 ```
 

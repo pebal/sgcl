@@ -12,7 +12,9 @@ friend std::basic_ostream<CharT, Traits>& operator<<(std::basic_ostream<CharT, T
 1. RFC 3339 with the fraction of a second only where there is one, its trailing zeros left out, and `Z` for an
    offset of zero: Go's `RFC3339Nano`, `2026-09-24T12:41:15.122575+02:00`, `2026-09-24T10:41:15.5Z`. An offset with
    seconds (the local mean times of the 19th century) is written to the minute, as Go writes it; RFC 3339 has no
-   seconds there. The other texts are the [layouts](../layout/README.md) and the patterns of [format](format.md).
+   seconds there. Such a text does not read back to the same instant: parsed, it is up to 59 seconds away, the
+   seconds of the offset; [utc](utc.md) first, or [unix_nano](unix_nano.md), keeps the instant. The other texts are
+   the [layouts](../layout/README.md) and the patterns of [format](format.md).
 2. Writes `t.to_string()` to `os`.
 
 ## Parameters
@@ -38,15 +40,15 @@ Logarithmic in the number of the zone's changes; constant in UTC and in a fixed 
 
 ## Notes
 
-[parse](parse.md) with `time::rfc3339` or `time::rfc3339_nano` reads back every text `to_string` writes but one with
-an offset cut to the minute, and [txt::format](../../txt/format.md) writes a datetime as `to_string()` does under
-`{}` ([README: Formatting with txt](../README.md#formatting-with-txt)).
+[parse](parse.md) with `time::rfc3339` or `time::rfc3339_nano` reads every text `to_string` writes back to the same
+instant but one with an offset cut to the minute, and [txt::format](../../txt/format.md) writes a datetime as
+`to_string()` does under `{}` ([README: Formatting with txt](../README.md#formatting-with-txt)).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/time.h"
+#include <sgcl/io.h>
+#include <sgcl/time.h>
 #include <iostream>
 
 using namespace sgcl;

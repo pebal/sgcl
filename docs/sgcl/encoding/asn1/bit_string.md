@@ -3,8 +3,8 @@
 # sgcl::encoding::asn1::bit_string
 
 ```cpp
-static asn1 bit_string(const slice<const byte>& bytes) noexcept;          // (1)
-static asn1 bit_string(const slice<const byte>& bytes, size_t length);    // (2)
+static asn1 bit_string(span<const byte> bytes) noexcept;          // (1)
+static asn1 bit_string(span<const byte> bytes, size_t length);    // (2)
 ```
 
 A BIT STRING: a count of unused bits, then the bits, the first one the top bit of the first byte.
@@ -35,9 +35,9 @@ Linear in the bytes written.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

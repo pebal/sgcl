@@ -3,7 +3,7 @@
 # sgcl::codec::tiff::options
 
 ```cpp
-#include "sgcl/codec/tiff.h"   // or "sgcl/codec.h"
+#include <sgcl/codec/tiff.h>   // or <sgcl/codec.h>
 
 namespace sgcl::codec {
     class tiff {
@@ -29,8 +29,8 @@ some older programs lack it. [save](save.md) writes `.tif` and `.tiff` with LZW.
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -45,7 +45,7 @@ int main() {
 Output:
 
 ```text
-210 bytes; a page: 1
+254 bytes; a page: 1
 ```
 
 ## See also

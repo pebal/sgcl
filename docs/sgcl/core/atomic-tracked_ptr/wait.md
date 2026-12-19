@@ -3,8 +3,9 @@
 # sgcl::atomic\<tracked_ptr\<T\>\>::wait
 
 ```cpp
-void wait(std::nullptr_t, std::memory_order m = std::memory_order_seq_cst) const noexcept;      // (1)
-void wait(tracked_ptr<T> p, std::memory_order m = std::memory_order_seq_cst) const noexcept;    // (2)
+void wait(std::nullptr_t, std::memory_order m = std::memory_order_seq_cst) const noexcept;    // (1)
+void wait(const tracked_ptr<T>& p,                                                            // (2)
+          std::memory_order m = std::memory_order_seq_cst) const noexcept;
 ```
 
 The waiting of `std::atomic`: blocks while the word equals the pointer given, until a
@@ -18,7 +19,7 @@ changed. As with `std::atomic`, a wake may also be spurious; the call returns on
 
 | Parameter | Description |
 |---|---|
-| `p` | the pointer waited away from |
+| `p` | the pointer waited away from, read once at the call: the caller's own (a local, a parameter, a temporary, a member of an object the caller holds, a value loaded from an atomic), never a pointer another thread may write meanwhile, which is loaded first |
 | `m` | the memory order of the reads, as for `std::atomic::wait` |
 
 ## Return value
@@ -40,8 +41,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

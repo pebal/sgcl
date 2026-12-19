@@ -3,7 +3,7 @@
 # sgcl::io::shared_memory::remove
 
 ```cpp
-static expected<void, error> remove(const string& name) noexcept;
+static expected<void, error> remove(string_view name) noexcept;
 ```
 
 Takes the name away (`shm_unlink`). The processes that mapped the object keep it, and its bytes, until their regions
@@ -34,12 +34,12 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::shared_memory::remove("sgcl-example-remove");
+    io::shared_memory::remove("sgcl-example-remove");
     io::shared_memory region = io::shared_memory::create("sgcl-example-remove", 64);
     region.data()[0] = byte(7);
     println("{}", bool(io::shared_memory::remove("sgcl-example-remove")));

@@ -3,10 +3,14 @@
 # sgcl::compress::snappy
 
 ```cpp
-#include "sgcl/compress/snappy.h"   // or "sgcl/compress.h"
+#include <sgcl/compress/snappy.h>   // or <sgcl/compress.h>
 
 namespace sgcl::compress {
-    class snappy;
+    class snappy
+    : public mixin::compressor<snappy> {
+    public:
+        using families = sgcl::families<family::compressor>;
+    };
 }
 ```
 
@@ -24,13 +28,18 @@ class of static functions: the framing format in memory either way ([compress](c
 
 - **No levels and no options.** Snappy has one compressor by design: the data cut into fragments of 64 KB, each
   compressed on its own against a table of four-byte prefixes, so no copy reaches past its fragment.
-- **The framing format** begins with its stream identifier (`errc::invalid_header` without it); a chunk that would not
-  shrink by an eighth is stored as it is; every chunk's masked CRC-32C is compared (`errc::checksum`); padding and the
-  skippable chunks (0x80 to 0xFD) are passed over, and a reserved chunk that may not be skipped (0x02 to 0x7F) is
-  `errc::corrupt`. The identifier may come again, so streams one after another are read as one.
+- **The framing format** begins with its stream identifier and has no end mark, so a stream ends after any chunk.
+  Data that ends before a first chunk's header is whole, no data included, is `errc::unexpected_end`; a first chunk of
+  another kind is `errc::invalid_header` to the [reader](../snappy-reader/README.md) at its header, and to
+  [decompress](decompress.md) once the chunk is whole, a first chunk of another kind cut short being
+  `errc::unexpected_end` to it. A chunk that would not shrink by an eighth is stored as it is; every chunk's masked
+  CRC-32C is compared (`errc::checksum`); padding and the skippable chunks (0x80 to 0xFD) are passed over, and a
+  reserved chunk that may not be skipped (0x02 to 0x7F) is `errc::corrupt`. The identifier may come again, so streams
+  one after another are read as one.
 - **The block format** carries its length: [decompress_block](decompress_block.md) holds it against the
   [limits](../limits.md)' `max_size` before anything is made, and the data must be exactly that long (`errc::corrupt`);
-  [decompressed_size](decompressed_size.md) reads it alone.
+  [decompressed_size](decompressed_size.md) reads it alone. The length is below 2^32: [compress_block](compress_block.md)
+  throws `std::invalid_argument` for 4 GiB or more.
 - A copy before the start of the data or of offset 0 is `errc::corrupt`; data cut short `errc::unexpected_end`.
 
 ## Member types
@@ -53,11 +62,21 @@ class of static functions: the framing format in memory either way ([compress](c
 | [decompress_block](decompress_block.md) | a block of the block format, against the limits (static) |
 | [decompressed_size](decompressed_size.md) | the length a block decompresses to, from its head (static) |
 
+#### From compress::mixin::compressor
+
+The form of compress for any text, the same in every compressor of the module
+([mixin::compressor](../mixin/compressor/README.md)), the provider of the family the class declares,
+[family::compressor](../family/compressor.md).
+
+| Function | Description |
+|---|---|
+| [compress](../mixin/compressor/compress.md) | a text compressed, taken as a `string_view` (a string or a piece of one, a `std::string`, a literal) (static) |
+
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -90,4 +109,5 @@ Output:
 - [lz4](../lz4/README.md): the other fast format, with levels
 - `tests/compress/snappy.cpp`: blocks and streams written by hand from the specification (no reference library is on
   the machine the tests were written on); `tests/compress/fuzz/snappy_fuzz.cpp`
+- [family::compressor](../family/compressor.md): the family it declares
 - [sgcl::compress](../README.md)

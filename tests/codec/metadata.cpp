@@ -14,10 +14,11 @@
 // ISO 8601 dates; EXIF's precedence; the boundaries: empty and default
 // values, blocks broken at every byte, impossible dates, zero
 // denominators, loops of IFD pointers, the limits, streams and load.
-#include "oracle.h"
+#include <tests/codec/oracle.h>
+#include <tests/common/small_stack.h>
 
-#include "sgcl/compress/zlib.h"
-#include "sgcl/time/layout.h"
+#include <sgcl/compress/zlib.h>
+#include <sgcl/time/layout.h>
 
 #include <cmath>
 #include <cstring>
@@ -685,7 +686,7 @@ TEST(CodecMetadata_Tests, HeifWrittenByImageIO) {
     // HEIC that ImageIO itself writes (sips), its EXIF and XMP items read
     // and held against ImageIO's reading of them
 #if defined(__APPLE__)
-    if (std::system("command -v sips > /dev/null 2>&1") != 0) {
+    if (!have_program("sips")) {
         GTEST_SKIP() << "no sips";
     }
     const std::string sources[] = {save_bytes("for_heic_camera.jpg", jpeg_with(camera(true, 2).build(), {})),
@@ -693,8 +694,8 @@ TEST(CodecMetadata_Tests, HeifWrittenByImageIO) {
     int read = 0;
     for (const auto& src : sources) {
         const std::string out = src + ".heic";
-        const std::string cmd = "sips -s format heic '" + src + "' --out '" + out + "' > /dev/null 2>&1";
-        if (std::system(cmd.c_str()) != 0 || !std::filesystem::exists(out)) {
+        const std::string cmd = "sips -s format heic '" + src + "' --out '" + out + "'";
+        if (run_status(cmd, convert_cap) != 0 || !std::filesystem::exists(out)) {
             continue;   // a system without an HEVC encoder
         }
         SCOPED_TRACE(out);
@@ -838,7 +839,7 @@ TEST(CodecMetadata_Tests, DefaultAndEmpty) {
     EXPECT_FALSE(codec::metadata::read(view(text_of(*codec::png::encode(codec::image(4, 4, pixel_format::gray8)))))->make());
     EXPECT_FALSE(codec::metadata::read(view(text_of(*codec::gif::encode(codec::image(4, 4, pixel_format::rgb8)))))->make());
     EXPECT_FALSE(codec::metadata::read(view(text_of(*codec::bmp::encode(codec::image(4, 4, pixel_format::rgb8)))))->make());
-    EXPECT_EQ(codec::metadata::read(slice<const byte>()).error().code(), codec::errc::unsupported);
+    EXPECT_EQ(codec::metadata::read(span<const byte>()).error().code(), codec::errc::unsupported);
     EXPECT_EQ(codec::metadata::read(view("hello, world")).error().code(), codec::errc::unsupported);
     EXPECT_EQ(codec::metadata::load("/nonexistent/sgcl/photo.jpg").error().code(), codec::errc::io);
     // empty blocks
@@ -943,4 +944,65 @@ TEST(CodecMetadata_Tests, BrokenContainersAndLimits) {
     io::buffer in(view(files[0]));
     auto limited = codec::metadata::read(in, {.max_pixels = 0, .max_metadata = 1 << 20});
     ASSERT_TRUE(limited);   // 64 MB of room past the pixels
+}
+
+// exif:Flash's Fired at the bottom of a structure as deep as xml::parse takes
+// (max_depth 512: the packet's four levels to exif:Flash, 507 rdf:Description
+// in it, exif:Fired the 512th), found by a loop over the open elements and
+// not a call a level (DESIGN 545), on a thread of 128 KB; one level more and
+// the packet does not parse. The recursion before ended the process here in
+// Debug and under the sanitizers; in Release its 507 frames fit 128 KB
+// (measured with a copy of it at -O3), as DESIGN 546 pt 3 allows. And the walk's order as before: attributes
+// first, then the children depth first, the first Fired ending it, and a
+// Fired already read by an exif:Flash before ending a later one's walk after
+// its first children down
+TEST(CodecMetadata_Tests, FlashFiredAtTheDepthXmlTakesOnASmallStack) {
+    auto packet = [](size_t levels, const std::string& fired) {
+        std::string x = R"(<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">)"
+                        R"(<rdf:Description xmlns:exif="http://ns.adobe.com/exif/1.0/"><exif:Flash>)";
+        for (size_t i = 0; i < levels; ++i) {
+            x += "<rdf:Description>";
+        }
+        x += fired;
+        for (size_t i = 0; i < levels; ++i) {
+            x += "</rdf:Description>";
+        }
+        x += "</exif:Flash></rdf:Description></rdf:RDF></x:xmpmeta>";
+        return string(x.c_str());
+    };
+    const string deepest = packet(507, "<exif:Fired>True</exif:Fired>");
+    const string too_deep = packet(508, "<exif:Fired>True</exif:Fired>");
+    const string attribute = packet(507, "<rdf:Description exif:Fired=\"true\"/>");
+    optional<bool> a, b, c;
+    small_stack::on_stack([&] {
+        a = codec::metadata::from_exif({}, deepest).flash_fired();
+        b = codec::metadata::from_exif({}, too_deep).flash_fired();
+        c = codec::metadata::from_exif({}, attribute).flash_fired();
+    }, 128 * 1024);
+    EXPECT_EQ(a, optional<bool>(true));
+    EXPECT_EQ(b, optional<bool>());   // 513 levels: xml::parse refuses the packet
+    EXPECT_EQ(c, optional<bool>(true));
+    auto fired = [](const std::string& flashes) {
+        const std::string x = R"(<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">)"
+                              R"(<rdf:Description xmlns:exif="http://ns.adobe.com/exif/1.0/">)" + flashes +
+                              "</rdf:Description></rdf:RDF></x:xmpmeta>";
+        return codec::metadata::from_exif({}, string(x.c_str())).flash_fired();
+    };
+    // the first Fired depth first: in the first child's structure, before a
+    // later sibling's
+    EXPECT_EQ(fired("<exif:Flash><rdf:Description><rdf:Description exif:Fired=\"False\"/></rdf:Description>"
+                    "<exif:Fired>True</exif:Fired></exif:Flash>"),
+              optional<bool>(false));
+    // the Flash's own attribute before its children
+    EXPECT_EQ(fired("<exif:Flash exif:Fired=\"True\"><exif:Fired>False</exif:Fired></exif:Flash>"), optional<bool>(true));
+    // no Fired: none
+    EXPECT_EQ(fired("<exif:Flash><rdf:Description><rdf:Seq/></rdf:Description></exif:Flash>"), optional<bool>());
+    // a second Flash after a first that set Fired: its walk ends with its
+    // first children down (an empty rdf:Seq), its later Fired not read
+    EXPECT_EQ(fired("<exif:Flash exif:Fired=\"False\"/><exif:Flash><rdf:Description><rdf:Seq/></rdf:Description>"
+                    "<rdf:Description exif:Fired=\"True\"/></exif:Flash>"),
+              optional<bool>(false));
+    // ... and a Fired among those first children is read again
+    EXPECT_EQ(fired("<exif:Flash exif:Fired=\"False\"/><exif:Flash><rdf:Description exif:Fired=\"True\"/></exif:Flash>"),
+              optional<bool>(true));
 }

@@ -5,21 +5,21 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "error.h"
-#include "detail/codec.h"
-#include "detail/radix.h"
-#include "../core/vector.h"
-#include "../core/aliases.h"
-#include "../core/expected.h"
-#include "../core/make_tracked.h"
-#include "../core/slice.h"
-#include "../core/string.h"
-#include "../io/stream.h"
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/family.h>
+#include <sgcl/encoding/error.h>
+#include <sgcl/encoding/detail/codec.h>
+#include <sgcl/encoding/detail/radix.h>
+#include <sgcl/encoding/family.h>
+#include <sgcl/encoding/mixin/binary_text.h>
+#include <sgcl/core/aliases.h>
+#include <sgcl/io/detail/bind.h>
 
 #include <cstddef>
-#include <string_view>
+#include <cstdint>
 
-namespace sgcl::encoding {
+namespace sgcl::inline v1::encoding {
     namespace detail { using namespace sgcl::detail; }
     // Base64 (RFC 4648 sections 4 and 5): three bytes as four characters of
     // an alphabet of 64. A codec is a value — the alphabet, the padding or
@@ -37,9 +37,14 @@ namespace sgcl::encoding {
     // decode to the same bytes (section 3.5) — what a signature or a key
     // cannot have. lenient() lets both through, for MIME and the older
     // encoders that wrap lines. A padded codec wants its padding; a codec
-    // without_padding() refuses it.
-    class base64 {
+    // without_padding() refuses it. The forms (encode, decode, encode_to,
+    // decode_to, the sizes, the streams, without_padding, lenient) are
+    // mixin::binary_text's, over the radix the codec holds; a member of
+    // encoding::family::binary_text.
+    class base64
+    : public mixin::binary_text<base64> {
     public:
+        using families = sgcl::families<encoding::family::binary_text>;
         using error = encoding::error;
 
         class encoder;
@@ -57,98 +62,22 @@ namespace sgcl::encoding {
         // that breaks this is invalid_argument (in a constant, an
         // error at compile time).
         SGCL_INLINE_HOT constexpr base64(const char (&alphabet)[65], optional<char> padding = '=')
-        : _radix("base64", alphabet, padding ? int(uint8_t(*padding)) : -1) {
+        : _r("base64", alphabet, padding ? int(uint8_t(*padding)) : -1) {
         }
-
-        SGCL_INLINE_HOT constexpr base64 without_padding() const noexcept {
-            return base64(_radix.without_padding());
-        }
-
-        // A decoding that skips '\r' and '\n' anywhere and takes any bits
-        // past the data in the last character
-        SGCL_INLINE_HOT constexpr base64 lenient() const noexcept {
-            return base64(_radix.lenient());
-        }
-
-        SGCL_INLINE_HOT constexpr bool padded() const noexcept {
-            return _radix.padded();
-        }
-
-        SGCL_INLINE_HOT constexpr bool is_lenient() const noexcept {
-            return _radix.is_lenient();
-        }
-
-        SGCL_INLINE_HOT string encode(const slice<const byte>& data) const {
-            return detail::encode_text(_radix, reinterpret_cast<const uint8_t*>(data.data()), data.size());
-        }
-
-        // The bytes of a text: "user:password" for Basic authentication
-        SGCL_INLINE_HOT string encode(const string& text) const {
-            return detail::encode_text(_radix, reinterpret_cast<const uint8_t*>(text.data()), text.size());
-        }
-
-        // A literal, a character array, a std::string_view: as the
-        // string's overload (an exact match, else the conversions to a
-        // string and to bytes tie)
-        template<sgcl::detail::TextArgument T>
-        SGCL_INLINE_HOT string encode(const T& text) const {
-            return encode(slice<const byte>(text));
-        }
-
-        SGCL_INLINE_HOT expected<vector<byte>, error> decode(const string& text) const noexcept {
-            return detail::decode_text(_radix, text);
-        }
-
-        // The characters n bytes take (SIZE_MAX when no size_t holds them),
-        // and the most bytes n characters decode to
-        SGCL_INLINE_HOT constexpr size_t encoded_size(size_t n) const noexcept {
-            return _radix.encoded_size(n);
-        }
-
-        SGCL_INLINE_HOT constexpr size_t max_decoded_size(size_t n) const noexcept {
-            return _radix.max_decoded_size(n);
-        }
-
-        // Into the caller's buffer, nothing allocated: out holds at least
-        // encoded_size(data.size()) characters, or max_decoded_size of the
-        // text's size bytes — a smaller one is length_error. The
-        // characters or the bytes written.
-        SGCL_INLINE_HOT size_t encode_to(const slice<char>& out, const slice<const byte>& data) const {
-            return detail::encode_into(_radix, out, reinterpret_cast<const uint8_t*>(data.data()), data.size());
-        }
-
-        SGCL_INLINE_HOT expected<size_t, error> decode_to(const slice<byte>& out, const string& text) const {
-            return detail::decode_to(_radix, out, text);
-        }
-
-        // The same from characters read where they lie, no string made: a
-        // file's bytes, a secret's (a private key's PEM, whose DER must not
-        // pass through managed memory: crypto's from_pem)
-        SGCL_INLINE_HOT expected<size_t, error> decode_to(const slice<byte>& out, const slice<const char>& text) const {
-            return detail::decode_to(_radix, out, text.data(), text.size());
-        }
-
-        // A literal, a character array, a std::string_view: read where it
-        // lies (an exact match, else the conversions to a string and to a
-        // slice tie)
-        template<sgcl::detail::TextArgument T>
-        SGCL_INLINE_HOT expected<size_t, error> decode_to(const slice<byte>& out, const T& text) const {
-            const std::string_view v(text);   // a literal to its first NUL, not past it
-            return decode_to(out, slice<const char>(v.data(), v.size()));
-        }
-
-        // A writer that encodes what is written to it into out (close()
-        // writes the last group and leaves out open), and a reader of the
-        // bytes the text of in decodes to
-        encoder encoder_to(const io::writer& out) const noexcept;
-        decoder decoder_from(const io::reader& in) const noexcept;
 
     private:
+        // The radix the forms of mixin::binary_text read, and a codec made of one
+        friend class mixin::binary_text<base64>;
+
         SGCL_INLINE_HOT constexpr explicit base64(const detail::Radix<6>& r) noexcept
-        : _radix(r) {
+        : _r(r) {
         }
 
-        detail::Radix<6> _radix;
+        SGCL_INLINE_HOT constexpr const detail::Radix<6>& _radix() const noexcept {
+            return _r;
+        }
+
+        detail::Radix<6> _r;
     };
 
     inline constexpr base64 base64::standard {"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"};
@@ -169,21 +98,36 @@ namespace sgcl::encoding {
     public:
         using ReaderHandle::ReaderHandle;
     };
-
-    SGCL_INLINE_HOT base64::encoder base64::encoder_to(const io::writer& out) const noexcept {
-        return detail::CodecAccess::make<encoder>(make_tracked<detail::CodecWriter<detail::Radix<6>>>(_radix, out));
-    }
-
-    SGCL_INLINE_HOT base64::decoder base64::decoder_from(const io::reader& in) const noexcept {
-        return detail::CodecAccess::make<decoder>(make_tracked<detail::CodecReader<detail::Radix<6>>>(_radix, in));
-    }
 }
 
 // The streams of the codec are handles: a stream made of one binds its state
-namespace sgcl::io::detail {
+namespace sgcl::inline v1::io::detail {
     template<>
     inline constexpr bool IsStreamHandle<encoding::base64::encoder> = true;
 
     template<>
+    struct EmptyHandle<encoding::base64::encoder> {
+        static constexpr const char* name = "encoding::base64::encoder";
+    };
+
+    template<>
     inline constexpr bool IsStreamHandle<encoding::base64::decoder> = true;
+
+    template<>
+    struct EmptyHandle<encoding::base64::decoder> {
+        static constexpr const char* name = "encoding::base64::decoder";
+    };
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::encoding::base64) == 336);
+    static_assert(alignof(sgcl::encoding::base64) == 8);
+    static_assert(sizeof(sgcl::encoding::base64::decoder) == 8);
+    static_assert(alignof(sgcl::encoding::base64::decoder) == 8);
+    static_assert(sizeof(sgcl::encoding::base64::encoder) == 8);
+    static_assert(alignof(sgcl::encoding::base64::encoder) == 8);
+}
+#endif
+// ABI layout end

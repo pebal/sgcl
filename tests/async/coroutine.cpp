@@ -5,13 +5,18 @@
 //------------------------------------------------------------------------------
 // Coroutines whose frames live on the managed heap: tracked pointers in a
 // suspended frame are roots.
-#include "tests/types.h"
+#include <tests/types.h>
+#include <tests/common/eventually.h>
 
 using namespace sgcl::async;
 
+#include <atomic>
+#include <chrono>
 #include <coroutine>
 #include <stdexcept>
+#include <thread>
 #include <type_traits>
+#include <utility>
 
 namespace {
     struct Node {
@@ -51,12 +56,6 @@ namespace {
         return t;                        // moved out: the frame goes with the task
     }
 
-    void settle() {
-        for (int i = 0; i < 3; ++i) {
-            collector::force_collect(true);
-        }
-    }
-
     // What a program can reach of a task and of an operation
     template<class T>
     concept CanLetGo = requires (T& t) { t._let_go(); };
@@ -68,22 +67,22 @@ namespace {
 }
 
 TEST(Coroutine_Tests, ALocalOfASuspendedFrameIsARoot) {
-    settle();                            // the garbage of the previous test, before the baseline
+    settle_heap();                       // the garbage of the previous test, before the baseline
     const int before = Node::alive.load();
     task<int> t = hold(7);
     t.resume();                          // to the suspension: the node exists only in the frame
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), before + 1);
     t.resume();
     EXPECT_TRUE(t.done());
     EXPECT_EQ(t.result(), 7);
     t.destroy();
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), before);
 }
 
 TEST(Coroutine_Tests, AParameterOfASuspendedFrameIsARoot) {
-    settle();                            // the garbage of the previous test, before the baseline
+    settle_heap();                       // the garbage of the previous test, before the baseline
     const int before = Node::alive.load();
     task<int> t;
     off_frame([&] {
@@ -91,7 +90,7 @@ TEST(Coroutine_Tests, AParameterOfASuspendedFrameIsARoot) {
         t = hold_parameter(node);
         t.resume();
     });
-    settle();                            // the caller's copy is gone: the frame's copy keeps the node
+    settle_heap();                       // the caller's copy is gone: the frame's copy keeps the node
     EXPECT_EQ(Node::alive.load(), before + 1);
     t.resume();
     EXPECT_EQ(t.result(), 42);
@@ -99,44 +98,44 @@ TEST(Coroutine_Tests, AParameterOfASuspendedFrameIsARoot) {
 
 TEST(Coroutine_Tests, TheFrameGoesWithTheTask) {
     sgcl::async::detail::cell_allocator.release();   // the block of the cells of the earlier tasks' root_ptrs (root_ptr.h) let go of, before the baseline
-    settle();                            // the garbage of the previous test, before the baseline
+    settle_heap();                       // the garbage of the previous test, before the baseline
     const int before = Node::alive.load();
     const size_t objects = collector::get_live_object_count();
     off_frame([&] {
         task<int> t = hold(1);
         t.resume();
-        settle();
+        settle_heap();
         EXPECT_EQ(Node::alive.load(), before + 1);
     });                                  // the task destroys the coroutine: its local is gone
     sgcl::async::detail::cell_allocator.release();   // the block of the task's root_ptr cell let go of (root_ptr.h): freed once the cell is back
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), before);
     EXPECT_EQ(collector::get_live_object_count(), objects);   // the frame too
 }
 
 TEST(Coroutine_Tests, AFrameOutlivesTheFunctionThatMadeIt) {
-    settle();                            // the garbage of the previous test, before the baseline
+    settle_heap();                       // the garbage of the previous test, before the baseline
     const int before = Node::alive.load();
     task<int> t = make_resumed(9);
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), before + 1);
     t.resume();
     EXPECT_EQ(t.result(), 9);
 }
 
 TEST(Coroutine_Tests, AnExceptionComesOutOfResult) {
-    settle();                            // the garbage of the previous test, before the baseline
+    settle_heap();                       // the garbage of the previous test, before the baseline
     const int before = Node::alive.load();
     {
         task<int> t = throws();
         t.resume();
-        settle();
+        settle_heap();
         EXPECT_EQ(Node::alive.load(), before + 1);
         t.resume();
         EXPECT_TRUE(t.done());
         EXPECT_THROW(t.result(), std::runtime_error);
     }
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), before);
     task<void> n = nothing();
     n.resume();
@@ -145,7 +144,7 @@ TEST(Coroutine_Tests, AnExceptionComesOutOfResult) {
 }
 
 TEST(Coroutine_Tests, ManySuspendedFramesWithCycles) {
-    settle();                            // the garbage of the previous test, before the baseline
+    settle_heap();                       // the garbage of the previous test, before the baseline
     const int before = Node::alive.load();
     sgcl::vector<task<int>> tasks;        // tasks hold tracked pointers: a managed container
     off_frame([&] {
@@ -154,10 +153,10 @@ TEST(Coroutine_Tests, ManySuspendedFramesWithCycles) {
             tasks.back().resume();
         }
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), before + 1000);
     tasks.resize(500);                   // half destroyed
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), before + 500);
     int sum = 0;
     for (auto& t : tasks) {
@@ -166,13 +165,13 @@ TEST(Coroutine_Tests, ManySuspendedFramesWithCycles) {
     }
     EXPECT_EQ(sum, 499 * 500 / 2);
     tasks.clear();
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), before);
 }
 
 // A frame in a managed object: a coroutine owned by another object
 TEST(Coroutine_Tests, AFrameInsideAManagedObject) {
-    settle();                            // the garbage of the previous test, before the baseline
+    settle_heap();                       // the garbage of the previous test, before the baseline
     struct Owner {
         task<int> t;
     };
@@ -182,12 +181,12 @@ TEST(Coroutine_Tests, AFrameInsideAManagedObject) {
         owner->t = hold(3);
         owner->t.resume();
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), before + 1);
     owner->t.resume();
     EXPECT_EQ(owner->t.result(), 3);
     owner = nullptr;
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), before);
 }
 
@@ -231,13 +230,13 @@ TEST(Coroutine_Tests, AFramePtrsReleaseGivesTheHandleBack) {
 namespace {
     // The start of a worker's thread refused, as std::thread refuses one
     // (the scheduler's test hook)
-    void refuse_thread(unsigned) {
-        throw std::system_error(std::make_error_code(std::errc::resource_unavailable_try_again), "thread");
+    bool refuse_thread(unsigned) noexcept {
+        return true;   // refused: the start throws what std::thread throws
     }
 
     template<class F>
     bool soon(F&& f) {
-        auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        auto until = std::chrono::steady_clock::now() + test_wait::hang_net();
         while (!f()) {
             if (std::chrono::steady_clock::now() > until) {
                 return false;
@@ -316,4 +315,99 @@ TEST(Coroutine_Tests, AnOperationIsMadeOnlyByTheLibrary) {
     auto kept = std::move(send);
     EXPECT_TRUE(std::move(kept).wait());
     EXPECT_EQ(*ch.receive().wait(), 5);
+}
+
+// A task let go of after it was seen done is destroyed by the drop, its
+// parameters with it, when the drop returns (task/detach.md: a task
+// detached after it is done is destroyed at once). Its end is held inside
+// its final suspension, between the done it publishes and its last touch
+// of the frame, by a continuation that waits on a gate there (the race's
+// form of an awaiter, coroutine.h: Continuation, installed through the
+// friendship a task gives detail::TimeoutRace, specialized here for a tag
+// of this test). The drop came there and left the destruction to the
+// worker, which ran it after the drop had returned: a broadcast still
+// counted a subscription of a task dropped after its wait() (2 runs in
+// 3000 of Broadcast_Test.ThreeSubscribersReceiveEveryValueInOrder).
+namespace {
+    struct EndGateTag {};
+
+    // A parameter that counts its destruction; the moved-from counts nothing
+    struct CountedEnd {
+        explicit CountedEnd(std::atomic<int>* n) noexcept : ends(n) {}
+        CountedEnd(CountedEnd&& o) noexcept : ends(std::exchange(o.ends, nullptr)) {}
+        ~CountedEnd() {
+            if (ends) {
+                ends->fetch_add(1);
+            }
+        }
+        std::atomic<int>* ends;
+    };
+
+    task<int> ends_after(CountedEnd counted, const sgcl::async::event& go) {
+        co_await go;
+        co_return counted.ends ? 7 : 0;
+    }
+}
+
+namespace sgcl::inline v1::async::detail {
+    template<>
+    struct TimeoutRace<EndGateTag> : Continuation {
+        TimeoutRace() noexcept : Continuation{&on_done} {}
+
+        static void on_done(Continuation* c) noexcept {   // on the worker, in the task's final suspension
+            auto& gate = *static_cast<TimeoutRace*>(c);
+            gate.phase.store(1);
+            gate.phase.notify_all();
+            for (int v = gate.phase.load(); v != 2; v = gate.phase.load()) {
+                gate.phase.wait(v);
+            }
+        }
+
+        template<class T>
+        bool install(task<T>& t) noexcept {
+            return t._frame.promise().await(this, nullptr);
+        }
+
+        std::atomic<int> phase = {0};   // 1: the end is held at the gate; 2: it goes on
+    };
+}
+
+TEST(Coroutine_Tests, ATaskDroppedAfterItsEndIsDestroyedByTheDrop) {
+    std::atomic<int> ends = {0};
+    sgcl::async::event go;
+    sgcl::async::detail::TimeoutRace<EndGateTag> gate;
+    std::atomic<bool> dropped = {false};
+    int ends_at_drop = -1;
+    {
+        auto t = sgcl::async::spawn(ends_after(CountedEnd(&ends), go));
+        ASSERT_TRUE(gate.install(t));      // the task waits for `go`: still running
+        go.set();
+        for (int v = gate.phase.load(); v != 1; v = gate.phase.load()) {
+            gate.phase.wait(v);            // the end at the gate: done, its last touch not yet made
+        }
+        ASSERT_TRUE(t.done());
+        EXPECT_EQ(t.result(), 7);
+        EXPECT_EQ(ends.load(), 0);
+        // The gate opens once the drop has returned (the old drop: at once,
+        // the destruction left to the worker held here), or after a while
+        // without it (the drop waits for the end's last touch, behind the
+        // gate). The while only decides when the gate opens: a drop that
+        // returns sooner is checked all the same, and a drop that waits is
+        // never failed for it
+        std::thread opener([&] {
+            auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(200);
+            while (!dropped.load() && std::chrono::steady_clock::now() < until) {
+                std::this_thread::yield();
+            }
+            gate.phase.store(2);
+            gate.phase.notify_all();
+        });
+        t = task<int>();                    // the drop of a task seen done
+        ends_at_drop = ends.load();
+        dropped.store(true);
+        opener.join();
+    }
+    EXPECT_EQ(ends_at_drop, 1) << "the parameter was destroyed after the drop returned";
+    EXPECT_EQ(ends.load(), 1);
+    sgcl::async::scheduler::stop();
 }

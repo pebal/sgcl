@@ -5,11 +5,19 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "detail/skip_list.h"
+#include <sgcl/concurrent/detail/skip_list.h>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/nothrow_function.h>   // IWYU pragma: keep (detail::nothrow_function_object of a static_assert over the class's template arguments, which the tool does not attribute)
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/family.h>
+#include <sgcl/core/less.h>
+#include <sgcl/concurrent/family.h>
+#include <sgcl/concurrent/mixin/lookup.h>
 
-#include <functional>
+#include <utility>
 
-namespace sgcl::concurrent {
+namespace sgcl::inline v1::concurrent {
     namespace detail { using namespace sgcl::detail; }
     // A lock-free ordered map shared by any number of threads: a skip list
     // with the algorithm of Herlihy and Shavit (The Art of Multiprocessor
@@ -40,23 +48,34 @@ namespace sgcl::concurrent {
     // linearizable: an insertion takes effect at the compare-exchange that
     // links the node into the bottom list, an erasure at the one that
     // marks it there; find, contains, lower_bound and upper_bound are
-    // wait-free and never write. The iterators are weakly consistent, as
+    // lock-free and write nothing of the map (skip_list.h: _search). The
+    // iterators are weakly consistent, as
     // Java's: an iterator holds its node by a tracked pointer, so it is
     // valid whatever the other threads do, it skips the elements erased
     // since it passed them, and it may or may not see the ones inserted
     // meanwhile; the element it addresses stays alive for as long as the
     // iterator does, its key immutable, its mapped value what the
-    // threads make of it. An element is destroyed by the collector with
+    // threads make of it. An erased node keeps its links at every level,
+    // frozen at its erasure, so an iterator left on an erased element
+    // also keeps what those links reach: elements that lie after it in
+    // key order and were erased after it, along the bottom level up to
+    // the first element still in the map and along an upper level past
+    // it; at most every element erased after it that lay after it, a
+    // node and its markers each (skip_list.h: Iterator, _mark). An
+    // element is destroyed by the collector with
     // its node, once nothing holds it: not at the erase, which other
     // threads may be reading it across. size() counts, in linear time,
     // as Java's does.
-    template<class Key, class T, class Compare = std::less<Key>>
+    template<class Key, class T, class Compare = sgcl::less<Key>>
     class sorted_map
-    : public detail::SkipList<detail::ConcurrentSortedMapTraits<Key, T, Compare>> {
+    : public detail::SkipList<detail::ConcurrentSortedMapTraits<Key, T, Compare>>
+    , public mixin::lookup<sorted_map<Key, T, Compare>> {
         using Base = detail::SkipList<detail::ConcurrentSortedMapTraits<Key, T, Compare>>;
         static_assert(detail::nothrow_function_object<Compare, const Key&, const Key&>, "sgcl::concurrent::sorted_map: Compare must be noexcept");
 
     public:
+        using families = sgcl::families<family::lookup<pair<const Key, T>>>;
+
         using mapped_type = T;
         using typename Base::value_type;
         using typename Base::iterator;
@@ -83,20 +102,7 @@ namespace sgcl::concurrent {
             });
         }
 
-        // The value under the key, or fallback when the key is absent: a
-        // copy (one word for a tracked value), read wait-free as find is (mixin::lookup's
-        // value_or of the other maps);
-        // an element erased meanwhile is read as it was when found
-        SGCL_INLINE_HOT T value_or(const Key& key, const T& fallback) const noexcept(std::is_nothrow_copy_constructible_v<T>) {
-            auto it = this->find(key);
-            return it != this->end() ? it->second : fallback;
-        }
-
-        template<class K> requires detail::TransparentCompare<Compare>
-        SGCL_INLINE_HOT T value_or(const K& key, const T& fallback) const noexcept(std::is_nothrow_copy_constructible_v<T>) {
-            auto it = this->find(key);
-            return it != this->end() ? it->second : fallback;
-        }
+        // value_or is mixin::lookup's, over find and end
 
         // A pair whose first is of the key type is searched by that key
         // first, as the element is, and left as it was when the key is
@@ -107,3 +113,12 @@ namespace sgcl::concurrent {
         }
     };
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::concurrent::sorted_map<int, int>) == 16);
+    static_assert(alignof(sgcl::concurrent::sorted_map<int, int>) == 8);
+}
+#endif
+// ABI layout end

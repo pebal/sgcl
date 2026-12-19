@@ -5,8 +5,8 @@
 //------------------------------------------------------------------------------
 // The concurrent containers that are ranges (tests/ranges.h); the queues,
 // stacks, cache and intern are not: they are taken from, not walked
-#include "tests/types.h"
-#include "tests/ranges.h"
+#include <tests/types.h>
+#include <tests/ranges.h>
 
 SGCL_CHECK_RANGE(std::ranges::forward_range, concurrent::map<int, int>);
 SGCL_CHECK_RANGE(std::ranges::forward_range, concurrent::set<int>);

@@ -3,7 +3,7 @@
 # sgcl::encoding::xml::attr
 
 ```cpp
-#include "sgcl/encoding/xml.h"   // or "sgcl/encoding.h"
+#include <sgcl/encoding/xml.h>   // or <sgcl/encoding.h>
 
 namespace sgcl::encoding {
     class xml {
@@ -19,7 +19,7 @@ namespace sgcl::encoding {
 }
 ```
 
-**Requires [rooted](../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::encoding::xml::attr` is an attribute as the document writes it: the name with its prefix, the value
 with its references replaced and its white space normalized (XML 1.0, 3.3.3), and the namespace the prefix stands
@@ -46,8 +46,8 @@ same, with its name split into the namespace and the local part.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -3,7 +3,7 @@
 # sgcl::io::buffered_writer::last_error
 
 ```cpp
-const optional<error>& last_error() const noexcept;
+const optional<error>& last_error() const;
 ```
 
 Returns the first error the writer gave, kept: a failure of the stream underneath (in a write, a flush or the close),
@@ -26,12 +26,12 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 #include <system_error>
 
 using namespace sgcl;
@@ -39,7 +39,7 @@ using namespace sgcl;
 int main() {
     // A stream that takes 10 000 bytes, then fails as a full disk does
     size_t room = 10000;
-    auto disk = [&](slice<const byte> b) -> expected<size_t, io::error> {
+    io::writer disk = [&](span<const byte> b) -> expected<size_t, io::error> {
         if (b.size() > room) {
             auto full = std::make_error_code(std::errc::no_space_on_device);
             return unexpected(io::error(full, "write"));

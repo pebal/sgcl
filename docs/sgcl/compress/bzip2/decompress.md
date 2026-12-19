@@ -3,9 +3,8 @@
 # sgcl::compress::bzip2::decompress
 
 ```cpp
-static expected<vector<byte>, error> decompress(const slice<const byte>& data) noexcept;    // (1)
-static expected<vector<byte>, error> decompress(const slice<const byte>& data,              // (2)
-                                                const limits& l) noexcept;
+static expected<vector<byte>, error> decompress(span<const byte> data) noexcept;                     // (1)
+static expected<vector<byte>, error> decompress(span<const byte> data, const limits& l) noexcept;    // (2)
 ```
 
 Decompresses the whole of the bzip2 data at once: every stream, one after another, every block's CRC and every
@@ -39,9 +38,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

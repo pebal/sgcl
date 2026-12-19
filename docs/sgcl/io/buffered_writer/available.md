@@ -3,7 +3,7 @@
 # sgcl::io::buffered_writer::available
 
 ```cpp
-size_t available() const noexcept;
+size_t available() const;
 ```
 
 Returns the room left in the block: the bytes a write takes before the block is full and goes to the stream. It is
@@ -24,12 +24,12 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

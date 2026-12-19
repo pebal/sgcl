@@ -4,11 +4,13 @@
 
 ```cpp
 template<class Handler>
-server& route(const string& pattern, Handler handler);
+server& route(string_view pattern, Handler handler);
 ```
 
-Registers `handler` for the requests `pattern` matches, as Go 1.22's `ServeMux.HandleFunc`. Routes are registered
-before [serve](serve.md); the copies of the server share them.
+Registers `handler` for the requests `pattern` matches, as Go 1.22's `ServeMux.HandleFunc`. Routes are registered before
+the first [serve](serve.md) of the server or of a copy, which share them; one registered after it throws. The pattern is
+a [string_view](../../../core/aliases.md), which every text converts to: it is parsed into the route table's own
+strings, and nothing of it is kept.
 
 A pattern is `"[METHOD ][HOST]/PATH"`. A segment of the path is a literal, `{name}` (one segment, not empty),
 `{name...}` (the rest of the path, last) or `{$}` (the end of a path ending in `/`, last); a path ending in `/`
@@ -43,16 +45,17 @@ Linear in the number of routes: the new pattern is compared with each for a conf
 `invalid_argument` for a pattern that is not one (no path, a method that is not a token, an empty segment, a
 wildcard that is not a whole segment or whose name is not an identifier, a name used twice, a segment after
 `{name...}` or `{$}`), and for one that conflicts with a pattern already registered: both match some request and
-neither is more specific. That is a broken program, a panic in Go. What the move of `handler` throws. The routes are
-left as they were.
+neither is more specific. That is a broken program, a panic in Go. `logic_error` when a serve of the server or of a
+copy began, one that then failed included: the route would reach no request. What the move of `handler` throws. The
+routes are left as they were.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

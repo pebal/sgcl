@@ -38,8 +38,8 @@ ASCII is one of two to four. The code points are walked by `runes()` ([runes](..
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -6,10 +6,16 @@
 // net::spf: RFC 7208 §7.4's macro examples, every mechanism and modifier
 // against a zone on the loopback, the qualifiers, the limits of §4.6.4,
 // the records that are no record or more than one, DNS failures, the null
-// sender, IPv6.
-#include "common.h"
+// sender, IPv6; a target that is no domain after expansion, names under
+// .local never asked of the link, the check's time bounding each query
+// (the audit's net-dns 10, 9, 11); a long expansion cut to 253 characters
+// in linear time.
+#include <tests/net/mail/common.h>
+#include <src/net/spf_state.h>
+#include <tests/common/linearity.h>
 
 using namespace mail_test;
+using namespace std::chrono_literals;
 namespace spf = sgcl::net::spf;
 
 namespace {
@@ -266,4 +272,183 @@ TEST(MailSpf, ToStringAndAsync) {
     o.dns = srv.options();
     auto t = spf::async_check(net::ip_address("192.0.2.1"), "x@ip.test", "h.test", o);
     EXPECT_EQ(t.wait().status, spf::status::pass);
+}
+
+// spf::query: check and async_check by name give the positional forms'
+// results; each field left out its default; braces without names keep the
+// order client, sender, helo; a swap of sender and helo is another check
+TEST(MailSpf, QueryFields) {
+    Behaviour b;
+    b.zone.push_back(txt_rr("ip.test.", "v=spf1 ip4:192.0.2.0/24 -all"));
+    b.zone.push_back(txt_rr("helo.test.", "v=spf1 -all"));
+    Server srv(b);
+    ASSERT_TRUE(srv.ok());
+    spf::options o;
+    o.dns = srv.options();
+    auto same = [](const spf::result& a, const spf::result& c) {
+        EXPECT_EQ(a.status, c.status);
+        EXPECT_EQ(str(a.domain), str(c.domain));
+        EXPECT_EQ(str(a.mechanism), str(c.mechanism));
+        EXPECT_EQ(str(a.reason), str(c.reason));
+    };
+    // every field
+    auto named = spf::check({.client = net::ip_address("192.0.2.1"), .sender = "x@ip.test", .helo = "helo.test"}, o);
+    EXPECT_EQ(named.status, spf::status::pass);
+    EXPECT_EQ(str(named.domain), "ip.test");
+    same(named, spf::check(net::ip_address("192.0.2.1"), "x@ip.test", "helo.test", o));
+    // swapped by name the other way: the HELO's domain decides
+    auto swapped = spf::check({.client = net::ip_address("192.0.2.1"), .sender = "x@helo.test", .helo = "ip.test"}, o);
+    EXPECT_EQ(swapped.status, spf::status::fail);
+    // the null sender left out: postmaster@ the HELO name
+    auto bounce = spf::check({.client = net::ip_address("192.0.2.1"), .helo = "helo.test"}, o);
+    EXPECT_EQ(bounce.status, spf::status::fail);
+    EXPECT_EQ(str(bounce.domain), "helo.test");
+    same(bounce, spf::check(net::ip_address("192.0.2.1"), "", "helo.test", o));
+    // nothing set: no client address, as the positional form says
+    spf::query none;
+    auto empty = spf::check(none, o);
+    EXPECT_EQ(empty.status, spf::status::none);
+    same(empty, spf::check(net::ip_address(), "", "", o));
+    // bad input: a sender of a domain that is no name, as the positional form
+    auto bad = spf::check({.client = net::ip_address("192.0.2.1"), .sender = "a@bad..example", .helo = "h"}, o);
+    EXPECT_EQ(bad.status, spf::status::none);
+    same(bad, spf::check(net::ip_address("192.0.2.1"), "a@bad..example", "h", o));
+    // braces without names: the positional order
+    same(spf::check({net::ip_address("192.0.2.1"), "x@ip.test", "helo.test"}, o), named);
+    static_assert(std::is_aggregate_v<spf::query>);
+    // set one after another; async
+    spf::query q;
+    q.client = net::ip_address("192.0.2.200");
+    q.sender = "x@ip.test";
+    q.helo = "h.test";
+    auto t = spf::async_check(q, o);
+    q.sender = "changed@helo.test";   // the task took its own copy
+    auto r = t.wait();
+    EXPECT_EQ(r.status, spf::status::pass);
+    same(r, spf::async_check(net::ip_address("192.0.2.200"), "x@ip.test", "h.test", o).wait());
+    EXPECT_EQ(spf::async_check({.client = net::ip_address("198.51.100.1"), .sender = "x@ip.test"}, o).wait().status, spf::status::fail);
+}
+
+// A target of a, mx or exists that is no domain after its macros are
+// expanded (an empty label of %{l}) matches nothing and asks no DNS: not a
+// temperror that would defer the mail again and again (the audit's net-dns
+// 10, RFC 7208 §4.8)
+TEST(MailSpf, AnExpandedTargetThatIsNoDomainMatchesNothing) {
+    Behaviour b;
+    b.zone.push_back(txt_rr("empty.test.", "v=spf1 exists:%{l}.empty.test a:%{l}.empty.test mx:%{l}.empty.test -all"));
+    b.zone.push_back(rr_a("ok.empty.test.", 192, 0, 2, 3));
+    Server srv(b);
+    ASSERT_TRUE(srv.ok());
+    spf::options o;
+    o.dns = srv.options();
+    auto r = spf::check(net::ip_address("192.0.2.3"), "a..b@empty.test", "h.test", o);
+    EXPECT_EQ(r.status, spf::status::fail) << str(r.reason);
+    EXPECT_EQ(str(r.mechanism), "-all");
+    EXPECT_EQ(r.lookups, 3u);   // the terms still count against the limit of ten
+    for (auto& q : srv.b.queries()) {
+        EXPECT_EQ(q.find(".."), std::string::npos) << q;
+    }
+    // a local part that makes a name: the same record matches (ok.empty.test has an A)
+    auto ok = spf::check(net::ip_address("192.0.2.3"), "ok@empty.test", "h.test", o);
+    EXPECT_EQ(ok.status, spf::status::pass) << str(ok.reason);
+    EXPECT_EQ(str(ok.mechanism), "exists:%{l}.empty.test");
+    // a quoted local part with a backslash (RFC 5321's quoted-pair): labels
+    // of the right lengths, but no name DNS reads (a backslash not followed
+    // by three digits): the same, no match and no temperror
+    size_t asked = srv.b.queries().size();
+    auto quoted = spf::check(net::ip_address("192.0.2.3"), "\"a\\1\"@empty.test", "h.test", o);
+    EXPECT_EQ(quoted.status, spf::status::fail) << str(quoted.reason);
+    EXPECT_EQ(str(quoted.mechanism), "-all");
+    auto all = srv.b.queries();
+    for (size_t i = asked; i < all.size(); ++i) {
+        EXPECT_EQ(all[i].rfind("empty.test", 0), 0u) << all[i];   // the record alone
+    }
+}
+
+// A name under .local in a sender's record is not asked of the link by
+// multicast DNS (anyone on the link could answer it): it is a void lookup
+// at once, and no unicast server is asked either (the audit's net-dns 9)
+TEST(MailSpf, NamesUnderLocalAreNotAskedOfTheLink) {
+    Behaviour b;
+    b.zone.push_back(txt_rr("lan.test.", "v=spf1 a:foo.local mx:bar.local -all"));
+    b.zone.push_back(txt_rr("lan3.test.", "v=spf1 a:foo.local mx:bar.local exists:baz.local -all"));
+    Server srv(b);
+    ASSERT_TRUE(srv.ok());
+    spf::options o;
+    // a multicast lookup would wait the options' 60 s each (the check's
+    // time longer still): the net of 30 s below stands between that wait and
+    // an answer at once on any machine (RULES, tests under load; it was
+    // 5 s against 15 s)
+    o.dns = srv.options(60000ms);
+    o.timeout = 120s;
+    auto t0 = std::chrono::steady_clock::now();
+    auto r = spf::check(net::ip_address("192.0.2.3"), "a@lan.test", "h.test", o);
+    auto took = std::chrono::steady_clock::now() - t0;
+    EXPECT_EQ(r.status, spf::status::fail) << str(r.reason);   // two void lookups: within the limit of two
+    EXPECT_LT(took, 30s);   // a net, not a measure
+    for (auto& q : srv.b.queries()) {
+        EXPECT_EQ(q.find("local"), std::string::npos) << q;
+    }
+    // a third such name: past the void limit, as an NXDOMAIN would be
+    EXPECT_EQ(spf::check(net::ip_address("192.0.2.3"), "a@lan3.test", "h.test", o).status, spf::status::permerror);
+}
+
+// The check's time bounds every query in it: a server that never answers
+// takes the time left, not the resolver's timeout times its attempts (the
+// audit's net-dns 11)
+TEST(MailSpf, TheCheckTimeBoundsEveryQuery) {
+    Behaviour b;
+    b.drop = 1000000;   // every UDP query unanswered
+    Server srv(b);
+    ASSERT_TRUE(srv.ok());
+    spf::options o;
+    // 180 s for one query by the resolver's own settings, 60 s its first
+    // attempt alone: the reason says which ended the check ("the check took
+    // too long" only when its own time did), and the net of 30 s stands
+    // between the check's 0.7 s and the resolver's wait on any machine
+    // (RULES, tests under load; it was a bound of 5 s against 10 s)
+    o.dns = srv.options(60000ms, 3);
+    o.timeout = 700ms;
+    auto t0 = std::chrono::steady_clock::now();
+    auto r = spf::check(net::ip_address("192.0.2.3"), "a@silent.test", "h.test", o);
+    auto took = std::chrono::steady_clock::now() - t0;
+    EXPECT_EQ(r.status, spf::status::temperror);
+    EXPECT_EQ(str(r.reason), "the check took too long");
+    EXPECT_GE(took, 600ms);   // not before its time
+    EXPECT_LT(took, 30s);     // a net, not a measure
+    // a check time of zero: the default 20 s, the resolver's settings decide
+    // (one attempt of 300 ms here): the query's own timeout ends the check,
+    // not the check's time (zero taken as no time at all, or the default's
+    // 20 s run out, would say "the check took too long")
+    o.dns = srv.options(300ms, 1);
+    o.timeout = {};
+    auto t1 = std::chrono::steady_clock::now();
+    auto d = spf::check(net::ip_address("192.0.2.3"), "a@silent.test", "h.test", o);
+    EXPECT_EQ(d.status, spf::status::temperror);
+    EXPECT_NE(str(d.reason), "the check took too long") << str(d.reason);
+    EXPECT_LT(std::chrono::steady_clock::now() - t1, 30s);   // a net, not a measure
+}
+
+// A domain past 253 characters loses labels from its left (RFC 7208 §7.3),
+// cut once: an expansion of thousands of labels in time linear in it (each
+// label cut was a move of the rest, O(n^2): a record of %{d} many times
+// over a domain of 126 labels, any sender's to write)
+TEST(MailSpf, ALongExpansionIsCutInLinearTime) {
+    std::string d = "a";
+    for (int i = 0; i < 125; ++i) {
+        d += ".a";   // 251 characters, 126 labels
+    }
+    EXPECT_EQ(expand("192.0.2.3", "x@example.test", d.c_str(), "%{d}.%{d}"), "a." + d);
+    // a label longer than 253 stays whole, what is before its dot cut
+    std::string label(260, 'x');
+    EXPECT_EQ(expand("192.0.2.3", "x@example.test", "b.c", ("%{d}." + label).c_str()), label);
+    EXPECT_LINEAR([](size_t n) {
+        std::string spec;
+        for (size_t i = 0; i < n; ++i) {
+            spec += "%{d}.";
+        }
+        return spec;
+    }, [&d](const std::string& spec) {
+        return expand("192.0.2.3", "x@example.test", d.c_str(), spec.c_str()).size();
+    }, linearity::Options{.n = 16});
 }

@@ -3,10 +3,15 @@
 # sgcl::hash::crc32c
 
 ```cpp
-#include "sgcl/hash/crc32.h"   // or "sgcl/hash.h"
+#include <sgcl/hash/crc32.h>   // or <sgcl/hash.h>
 
 namespace sgcl::hash {
-    class crc32c;  // CRC-32/ISCSI
+    // CRC-32/ISCSI
+    class crc32c
+    : public mixin::hasher<crc32c> {
+    public:
+        using families = sgcl::families<hash::family::hasher>;
+    };
 }
 ```
 
@@ -81,7 +86,7 @@ hashed on several threads.
 |---|---|
 | [combine](combine.md) | the CRC of two pieces from their CRCs (static) |
 
-#### From mixin::hasher
+#### From hash::mixin::hasher
 
 The rest of the shape every hasher shares ([mixin::hasher](../mixin/hasher/README.md)).
 
@@ -95,8 +100,8 @@ The rest of the shape every hasher shares ([mixin::hasher](../mixin/hasher/READM
 ## Example
 
 ```cpp
-#include "sgcl/hash.h"
-#include "sgcl/io.h"
+#include <sgcl/hash.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -132,4 +137,5 @@ true true
 - [crc32](../crc32/README.md): the CRC of zlib, gzip and zip
 - [crc64](../crc64/README.md): a 64-bit CRC
 - [mixin::hasher](../mixin/hasher/README.md): the shape every hasher shares
+- [family::hasher](../family/hasher.md): the family it declares
 - [sgcl::hash](../README.md)

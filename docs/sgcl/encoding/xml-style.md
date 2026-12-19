@@ -3,7 +3,7 @@
 # sgcl::encoding::xml::style
 
 ```cpp
-#include "sgcl/encoding/xml.h"   // or "sgcl/encoding.h"
+#include <sgcl/encoding/xml.h>   // or <sgcl/encoding.h>
 
 namespace sgcl::encoding {
     class xml {
@@ -34,8 +34,8 @@ the common cases. Go's `MarshalIndent(v, prefix, indent)` takes a prefix too, wh
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

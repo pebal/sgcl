@@ -10,7 +10,10 @@ Checks whether the name, and the link's target where there is one, stay inside t
 to: Go's `filepath.IsLocal`, the rule of [io::path::is_local](../../io/path/README.md). Not empty, not absolute, no `..` that
 climbs out of the directory, no backslash (a separator on Windows). A symlink's target is taken from the directory
 of the link, a hard link's from the archive's root. An archive from outside names its entries as it likes: a program
-writing them to disk checks each with this first, as [extract](../tar-extract.md) does.
+writing them to disk checks each with this first, as [extract](../tar-extract.md) does. The text alone is not all
+`extract` checks: a name or a link's target that goes through a symbolic link of the same archive is refused too
+(`a` → `.` and `t` → `a/..` are each local, and `t` is the directory's parent), and every entry is made with no link
+followed.
 
 ## Parameters
 
@@ -31,8 +34,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

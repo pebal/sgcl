@@ -8,7 +8,7 @@ template<class K> bool contains(const K& key) const noexcept(/* see below */);  
 ```
 
 Checks whether the multiset holds an element with the key `key`, by a lookup in its bucket. It hides the
-`contains` of [mixin::enumerable](../mixin/enumerable/contains.md), which would walk every element.
+`contains` of [mixin::container_ops](../mixin/container_ops/contains.md), which would walk every element.
 
 - (2) The key is of any type the hash and the equality take, and no `Key` is built for the search. Takes part
   only when `Hash` and `KeyEqual` both declare `is_transparent`, as `std::hash` and `std::equal_to` of a
@@ -37,8 +37,8 @@ Constant on average, the walk of one bucket.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

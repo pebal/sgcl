@@ -3,7 +3,7 @@
 # sgcl::net::tls::state_of
 
 ```cpp
-#include "sgcl/net/tls.h"
+#include <sgcl/net/tls.h>
 
 namespace sgcl::net::tls {
     optional<state> state_of(const net::connection& c) noexcept;
@@ -36,11 +36,11 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
-#include "sgcl/net/tls.h"
+#include <sgcl/async.h>
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
+#include <sgcl/net/tls.h>
 
 using namespace sgcl;
 
@@ -50,7 +50,7 @@ async::task<> serve(net::listener incoming) {
         auto s = net::tls::state_of(*c);
         println("server: name {}, {} certificates of the client", s->server_name,
                 s->peer_certificates.size());
-        co_await c->async_close();
+        if (auto done = co_await c->async_close(); !done) println("{}", done.error().message());
     }
 }
 
@@ -63,15 +63,16 @@ int main() {
     auto serving = async::spawn(serve(incoming));
 
     net::tls::config cfg;
+    cfg.server_name = "localhost";  // the test certificate's name, dialled by address
     cfg.roots = crypto::x509::certificate_pool::from_pem(
         io::read_text("tests/net/tls_testdata/ca.pem"));
-    auto c = net::tls::connect("localhost:" + to_string(incoming.local_endpoint().port()), cfg);
+    auto c = net::tls::connect(incoming.local_endpoint().to_string(), cfg);
     serving.wait();
     auto s = net::tls::state_of(*c);
     println("client: name {}, the leaf for {}", s->server_name,
             s->peer_certificates[0].dns_names()[0]);
-    c->close();
-    incoming.close();
+    if (auto done = c->close(); !done) println("{}", done.error().message());
+    if (auto done = incoming.close(); !done) println("{}", done.error().message());
 
     auto [near, far] = net::connection::in_memory();
     println("{}", net::tls::state_of(near).has_value());

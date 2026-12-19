@@ -3,11 +3,11 @@
 # sgcl::net::udp::socket::read_deadline
 
 ```cpp
-time_point read_deadline() const noexcept;
+time_point read_deadline() const;
 ```
 
 Returns the deadline of the receives, set by [set_read_deadline](set_read_deadline.md) or
-[set_deadline](set_deadline.md); `time_point()` when there is none.
+[set_deadline](../mixin/datagram_socket/set_deadline.md); `time_point()` when there is none.
 
 ## Parameters
 
@@ -23,14 +23,14 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;

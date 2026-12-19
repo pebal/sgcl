@@ -1,0 +1,12 @@
+[Adblock Plus 2.0]
+! comment
+# comment
+127.0.0.1 localhost
+0.0.0.0 ads.example.com tracker.example.com # trailing
+||doubleclick.net^
+@@||ok.doubleclick.net^
+*.wild.example
+plain.example
+@@plain.example
+||withmodifier.example^$important
+bücher.example

@@ -3,7 +3,7 @@
 # sgcl::codec::tiff::compression
 
 ```cpp
-#include "sgcl/codec/tiff.h"   // or "sgcl/codec.h"
+#include <sgcl/codec/tiff.h>   // or <sgcl/codec.h>
 
 namespace sgcl::codec {
     class tiff {
@@ -25,8 +25,8 @@ its [options](tiff-options.md). [decode](tiff/decode.md) reads these and PackBit
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -44,9 +44,9 @@ int main() {
 Output:
 
 ```text
-4242 bytes
-264 bytes
-184 bytes
+4286 bytes
+308 bytes
+228 bytes
 ```
 
 ## See also

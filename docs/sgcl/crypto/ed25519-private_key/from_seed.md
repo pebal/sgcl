@@ -3,7 +3,7 @@
 # sgcl::crypto::ed25519::private_key::from_seed
 
 ```cpp
-static expected<private_key, error> from_seed(const slice<const byte>& seed) noexcept;
+static expected<private_key, error> from_seed(span<const byte> seed) noexcept;
 ```
 
 Makes the key of a seed of 32 bytes, RFC 8032's private key (§5.1.5): SHA-512 of the seed gives the secret scalar,
@@ -31,9 +31,9 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -7,7 +7,7 @@ array<byte, 4> digest() const noexcept;
 ```
 
 `value()` as four bytes, the most significant first: Go's `h.Sum(nil)`, and the form a function written over any
-hasher ([req::hasher](../req/hasher.md)) takes, [crypto::sha256](../../crypto/sha256/README.md) among them. A gzip member
+hasher ([family::hasher](../family/hasher.md)) takes, [crypto::sha256](../../crypto/sha256/README.md) among them. A gzip member
 and a zip entry store the CRC the other way round, the least significant byte first, and PNG this way: a format
 writes [value](value.md) in its own order rather than taking `digest()`.
 
@@ -30,10 +30,10 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/encoding.h"
-#include "sgcl/hash.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/encoding.h>
+#include <sgcl/hash.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

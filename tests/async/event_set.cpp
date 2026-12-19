@@ -11,8 +11,8 @@
 // ready at once, many times over. Whether a wait ended because its source
 // was ready stays the library's to read (EventAccess::ready: a bit written
 // before the close).
-#include "tests/types.h"
-#include "sgcl/async/async.h"
+#include <tests/types.h>
+#include <sgcl/async/async.h>
 
 #include <cassert>
 #include <unistd.h>

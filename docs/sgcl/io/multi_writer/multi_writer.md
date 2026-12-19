@@ -3,7 +3,7 @@
 # sgcl::io::multi_writer::multi_writer
 
 ```cpp
-explicit multi_writer(vector<io::writer> writers) noexcept;
+explicit multi_writer(vector<io::writer> writers);
 ```
 
 Constructs a writer to every one of `writers`, in their order. The vector is taken by value and moved in: a
@@ -23,12 +23,13 @@ Constant: the vector is moved in.
 
 ## Exceptions
 
-None.
+`std::invalid_argument` when an element of `writers` is an empty writer (default-constructed, or made of an empty
+stream or a null pointer); nothing is made.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

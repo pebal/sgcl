@@ -3,7 +3,7 @@
 # sgcl::slog::collector_log
 
 ```cpp
-#include "sgcl/slog/collector_log.h"   // or "sgcl/slog.h"
+#include <sgcl/slog/collector_log.h>   // or <sgcl/slog.h>
 
 namespace sgcl::slog {
     void collector_log(const logger& log) noexcept;    // (1)
@@ -57,11 +57,11 @@ None.
 ## Example
 
 ```cpp
-// the collector's lines of level 1: its start and stop, every force_collect
-#define SGCL_LOG_PRINT_LEVEL 1
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/slog.h"
+// the library built with SGCL_LOG_PRINT_LEVEL=1, the collector's start and stop and every force_collect
+// (config: -DSGCL_DEFINITIONS=SGCL_LOG_PRINT_LEVEL=1)
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/slog.h>
 
 using namespace sgcl;
 

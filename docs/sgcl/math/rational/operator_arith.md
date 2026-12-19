@@ -60,8 +60,8 @@ by itself: `r + 0.5` does not compile, `r + rational(0.5)` adds the double's exa
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 using namespace sgcl;
 

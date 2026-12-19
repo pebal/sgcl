@@ -1,10 +1,10 @@
 [sgcl](../../../README.md) › [core](../../README.md) › [mixin](../README.md) › [lookup](README.md)
 
-# sgcl::mixin::lookup\<Derived\>::get
+# sgcl::mixin::lookup\<D\>::get
 
 ```cpp
 template<class K>
-auto get(const K& key) const noexcept(/* see below */);
+optional<mapped_type> get(const K& key) const noexcept(/* see below */);
 ```
 
 Returns a copy of the value under `key` in an optional, or an empty optional when the map has none: one search,
@@ -42,8 +42,8 @@ place, without a copy, [try_get](try_get.md).
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -68,4 +68,4 @@ a
 
 - [try_get](try_get.md): a pointer to the value, null when absent
 - [value_or](value_or.md): the value, or a default
-- [sgcl::mixin::lookup\<Derived\>](README.md)
+- [sgcl::mixin::lookup\<D\>](README.md)

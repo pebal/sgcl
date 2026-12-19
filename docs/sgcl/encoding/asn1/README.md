@@ -3,14 +3,14 @@
 # sgcl::encoding::asn1
 
 ```cpp
-#include "sgcl/encoding/asn1.h"   // or "sgcl/encoding.h"
+#include <sgcl/encoding/asn1.h>   // or <sgcl/encoding.h>
 
 namespace sgcl::encoding {
     class asn1;
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::encoding::asn1` is one element of ASN.1's Basic and Distinguished Encoding Rules
 ([X.690](https://www.itu.int/rec/T-REC-X.690)): a tag and its content, which is bytes or more elements — what
@@ -28,24 +28,29 @@ read, and a walk after it cannot fail; only the value asked of the wrong type is
 
 ## Rules
 
-- **DER by default, BER when asked**: [parse](parse.md) of DER takes exactly what X.690 §10–11 allows — a length
-  in its shortest form, a BOOLEAN of `00` or `FF`, an INTEGER in its shortest form, a BIT STRING whose unused bits
-  are zero, the one form of each time, strings in one piece. With [asn1::ber](../asn1-options.md) it takes BER's
+- **DER by default, BER when asked**: [parse](parse.md) of DER takes what X.690 §10–11 allows — a length in its
+  shortest form, a BOOLEAN of `00` or `FF`, an INTEGER in its shortest form, a BIT STRING whose unused bits are
+  zero, the one form of each time, strings in one piece. A SET's elements are taken in any order and kept as they
+  are encoded, as Go and OpenSSL read them: a SET and a SET OF share the tag 17, and only the schema tells which
+  order DER asks. The schema's reading checks it: [as_set](as_set.md) a SET's (by tags), [as_set_of](as_set_of.md) a
+  SET OF's (by encodings), an implicitly tagged one too. With [asn1::ber](../asn1-options.md) it takes BER's
   forms as well: the indefinite length, strings in pieces, lengths in a longer form than they need (Active Directory
   writes four bytes always), a BOOLEAN of any byte, the times without their seconds or with an offset.
 - **BER is turned into DER's form once**: an input with an indefinite length or a string in pieces is written
   again, definite, into a buffer of its own, which its elements view; an input with neither is viewed where it
   lies. The bytes of a CMS that OpenSSL streams come out as the DER `openssl cms -cmsout` writes of it. A
   constructed element of a class other than universal (CMS's `[0] IMPLICIT OCTET STRING` in pieces) stays
-  constructed — its type is the schema's, not the encoding's — and [as_bytes](as_bytes.md) joins its pieces.
+  constructed — its type is the schema's, not the encoding's — and [as_bytes](as_bytes.md) joins its pieces. A SET
+  keeps the order its elements came in, from BER or DER: an element read is written again as it was read.
 - **An implicit tag is read as the type asked**: an element of a class other than universal and primitive
   (`[1] IMPLICIT INTEGER`) gives whatever `as_*` is asked of it, its content held to that type's rules. An
   explicit tag is a constructed element; its value is its first element, `e[0]`.
-- **What is made is DER**: an INTEGER in its shortest form, a SET in DER's order (X.690 §11.6), the bits past a
-  BIT STRING's length zero, a time in UTC. A component left out is [asn1()](asn1.md): [sequence](sequence.md) and
-  [set](set.md) skip it, so an OPTIONAL component is a condition in the list. A string outside its character set,
-  a UTCTime outside 1950–2049, a tag number past 2^28 are `invalid_argument`: a mistake in the program throws, a
-  mistake in the input is an [error](../error/README.md).
+- **What is made is DER**: an INTEGER in its shortest form, a SET in DER's order (its components by their tags, X.690
+  §10.3), a SET OF in DER's order (its elements by their encodings, X.690 §11.6), whatever order they are given in (a
+  [raw](raw.md) SET as given), the bits past a BIT STRING's length zero, a time in UTC. A component left out is
+  [asn1()](asn1.md): [sequence](sequence.md), [set](set.md) and [set_of](set_of.md) skip it, so an OPTIONAL component
+  is a condition in the list. A string outside its character set, a UTCTime outside 1950–2049, a tag number past 2^28
+  are `invalid_argument`: a mistake in the program throws, a mistake in the input is an [error](../error/README.md).
 - **Where Go and X.690 differ, X.690 is kept** and the tests name each case against Go's `encoding/asn1`: DER's
   UTCTime has its seconds and a `Z` (Go reads `YYMMDDhhmmZ` and offsets), GeneralizedTime ends in `Z`, a
   PrintableString has no `*` or `&`, an arc of an OBJECT IDENTIFIER may pass 31 bits (`2.25.<UUID>` has 128); a time
@@ -64,7 +69,7 @@ read, and a walk after it cannot fail; only the value asked of the wrong type is
 | `asn1.ObjectIdentifier` | [asn1::oid](../asn1-oid/README.md), a plain value; a literal checked at compile time |
 | `asn1.BitString` | [asn1::bits](../asn1-bits/README.md) |
 | `asn1:"explicit,tag:0"`, `asn1:"tag:1"` | [explicit_tag](explicit_tag.md), [implicit_tag](implicit_tag.md); read by `e[0]` and `as_*` |
-| `asn1:"set"` | [set](set.md), sorted as DER sorts |
+| `asn1:"set"` | [set](set.md) or [set_of](set_of.md), sorted as DER sorts |
 
 ## Member types
 
@@ -112,7 +117,8 @@ read, and a walk after it cannot fail; only the value asked of the wrong type is
 | [utc_time](utc_time.md) | a UTCTime (static) |
 | [generalized_time](generalized_time.md) | a GeneralizedTime (static) |
 | [sequence](sequence.md) | a SEQUENCE of elements (static) |
-| [set](set.md) | a SET of elements in DER's order (static) |
+| [set](set.md) | a SET of elements in DER's order, by their tags (static) |
+| [set_of](set_of.md) | a SET OF elements in DER's order, by their encodings (static) |
 | [explicit_tag](explicit_tag.md) | `[n] EXPLICIT`: an element around another (static) |
 | [implicit_tag](implicit_tag.md) | `[n] IMPLICIT`: another element's content under a tag (static) |
 | [raw](raw.md) | any tag over a content (static) |
@@ -157,6 +163,8 @@ read, and a walk after it cannot fail; only the value asked of the wrong type is
 | [as_oid](as_oid.md) | an OBJECT IDENTIFIER |
 | [as_string](as_string.md) | a string of any type, as UTF-8 |
 | [as_time](as_time.md) | a UTCTime or GeneralizedTime |
+| [as_set](as_set.md) | read as a SET, its components in DER's order of a SET |
+| [as_set_of](as_set_of.md) | read as a SET OF, its elements in DER's order of a SET OF |
 
 #### Conversions
 
@@ -174,8 +182,8 @@ read, and a walk after it cannot fail; only the value asked of the wrong type is
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -5,12 +5,11 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "types.h"
+#include <sgcl/core/detail/types.h>
 
-#include <atomic>
 #include <cstddef>
 
-namespace sgcl::detail {
+namespace sgcl::inline v1::detail {
     // The header of a managed buffer; the elements follow it at
     // sizeof(ArrayBase): 16 bytes, aligned to 16, so that elements with
     // alignas(16) (SIMD vectors, __int128) are placed correctly and every

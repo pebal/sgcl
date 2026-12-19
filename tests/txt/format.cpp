@@ -10,7 +10,8 @@
 // whole would have taken when it did not fit, and that a type of the
 // caller's teaches this how to write it through a format_value found
 // beside it.
-#include "tests/types.h"
+#include <tests/types.h>
+#include <sgcl/immutable.h>
 
 #include <bit>
 #include <charconv>
@@ -75,6 +76,16 @@ namespace {
     void format_value(txt::format_sink& out, const Tally&, const txt::format_spec& spec) {
         ++tallied;
         txt::detail::write_text(out, TallyText, spec);
+    }
+
+    // A value that writes its text as it is, with no quotes and nothing
+    // escaped, so that a body in a field can hold any bytes at all
+    struct Raw {
+        std::string text;
+    };
+
+    void format_value(txt::format_sink& out, const Raw& r, const txt::format_spec& spec) {
+        txt::detail::write_text(out, r.text, spec);
     }
 
     // Whether a pattern can be built at all, asked without it being an
@@ -175,21 +186,21 @@ TEST(Format_Tests, APrecisionStopsOnACodePoint) {
     EXPECT_EQ(txt::format("{:.2}", "abcdef"), "ab");
     EXPECT_EQ(txt::format("{:.9}", "abc"), "abc");
     EXPECT_EQ(txt::format("[{:>6.2}]", "abcdef"), "[    ab]");
-    EXPECT_TRUE(utf8::valid(txt::format("{:.3}", "żółć").view()));
+    EXPECT_TRUE(utf8::valid(txt::format("{:.3}", "żółć").as_string_view()));
 }
 
 TEST(Format_Tests, WritingIntoABufferOfTheCallers) {
     char room[64];
-    auto whole = slice<char>(room, room + sizeof room);
+    auto whole = span<char>(room, room + sizeof room);
     EXPECT_EQ(txt::format_to(whole, "{} left", 42), 7u);
     EXPECT_EQ(std::string(room, 7), "42 left");
     // Too small: what fits is written and what the whole takes is said
     char small[8];
-    auto part = slice<char>(small, small + sizeof small);
+    auto part = span<char>(small, small + sizeof small);
     EXPECT_EQ(txt::format_to(part, "{} and {} left", 42, 7), 13u);
     EXPECT_EQ(std::string(small, 8), "42 and 7");
     // Nothing at all still says how much room it would want
-    auto none = slice<char>(room, room);
+    auto none = span<char>(room, room);
     EXPECT_EQ(txt::format_to(none, "{}", 1234), 4u);
 }
 
@@ -281,7 +292,7 @@ TEST(Format_Tests, EveryWholeNumberIsWrittenAsTheStandardWritesIt) {
     char ours[64];
     char theirs[64];
     auto agrees = [&](auto v) {
-        size_t n = txt::format_to(slice<char>(ours, ours + sizeof ours), "{}", v);
+        size_t n = txt::format_to(span<char>(ours, ours + sizeof ours), "{}", v);
         auto r = std::to_chars(theirs, theirs + sizeof theirs, v);
         return n == size_t(r.ptr - theirs) && !std::memcmp(ours, theirs, n);
     };
@@ -317,7 +328,7 @@ TEST(Format_Tests, AWholeNumberIsWrittenAsTheStandardWritesIt) {
     char ours[64];
     char theirs[64];
     auto agrees = [&](double v) {
-        size_t n = txt::format_to(slice<char>(ours, ours + sizeof ours), "{}", v);
+        size_t n = txt::format_to(span<char>(ours, ours + sizeof ours), "{}", v);
         auto r = std::to_chars(theirs, theirs + sizeof theirs, v);
         return n == size_t(r.ptr - theirs) && !std::memcmp(ours, theirs, n);
     };
@@ -373,7 +384,7 @@ TEST(Format_Tests, AFloatIsWrittenAsAFloat) {
     char ours[64];
     char theirs[64];
     auto agrees = [&](float v) {
-        size_t n = txt::format_to(slice<char>(ours, ours + sizeof ours), "{}", v);
+        size_t n = txt::format_to(span<char>(ours, ours + sizeof ours), "{}", v);
         auto r = std::to_chars(theirs, theirs + sizeof theirs, v);
         return n == size_t(r.ptr - theirs) && !std::memcmp(ours, theirs, n);
     };
@@ -445,7 +456,7 @@ TEST(Format_Tests, TheCornersTheReviewFound) {
     // A precision the room on the stack cannot hold is not a reason to
     // write what the stack happened to contain
     EXPECT_EQ(txt::format("{:.100f}", 1.0).size(), 102u);
-    EXPECT_EQ(txt::format("{:.100f}", 1.0).view().substr(0, 3), "1.0");
+    EXPECT_EQ(txt::format("{:.100f}", 1.0).as_string_view().substr(0, 3), "1.0");
     EXPECT_EQ(txt::format("{:.40f}", 1e30).size(), 72u);
     EXPECT_EQ(txt::format("{:.200e}", 1.0).size(), 206u);   // "1." + 200 digits + "e+00"
 
@@ -493,7 +504,7 @@ TEST(Format_Tests, AFieldOfTextIsMeasuredAsTheStandardMeasuresIt) {
         for (const char* pat : {"[{:>12}]", "[{:<6}]", "[{:^9}]", "[{:*>3}]", "[{:.1}]", "[{:.2}]", "[{:.3}]", "[{:10.2}]"}) {
             auto ours = txt::format(txt::runtime(string(pat)), string(t));
             ASSERT_TRUE(ours) << pat;
-            EXPECT_EQ(ours->view(), std::vformat(pat, std::make_format_args(t))) << pat << " of " << testing::PrintToString(t);
+            EXPECT_EQ(ours->as_string_view(), std::vformat(pat, std::make_format_args(t))) << pat << " of " << testing::PrintToString(t);
         }
     }
     // CR LF is one cluster (UAX #29, GB3), which libc++ counts as two:
@@ -521,7 +532,7 @@ TEST(Format_Tests, AMarkAfterAControlOfSeveralBytesIsAClusterOfItsOwn) {
         for (const char* pat : {"[{:>12}]", "[{:<6}]", "[{:^9}]", "[{:.2}]", "[{:10.3}]"}) {
             auto ours = txt::format(txt::runtime(string(pat)), string(t));
             ASSERT_TRUE(ours) << pat;
-            EXPECT_EQ(ours->view(), std::vformat(pat, std::make_format_args(t))) << pat << " of " << testing::PrintToString(t);
+            EXPECT_EQ(ours->as_string_view(), std::vformat(pat, std::make_format_args(t))) << pat << " of " << testing::PrintToString(t);
         }
     }
     EXPECT_EQ(txt::grapheme_count(string("\x02\u202A\u05C7")), 3u);
@@ -543,7 +554,7 @@ TEST(Format_Tests, TheWidthOfTextAtItsBoundaries) {
     auto field = [](const char* pattern, const std::string& t) {
         auto ours = txt::format(txt::runtime(string(pattern)), string(t));
         EXPECT_TRUE(ours.has_value()) << pattern;
-        return ours ? std::string(ours->view()) : std::string();
+        return ours ? std::string(ours->as_string_view()) : std::string();
     };
     auto std_field = [](const char* pattern, const std::string& t) {
         return std::vformat(pattern, std::make_format_args(t));
@@ -576,7 +587,7 @@ TEST(Format_Tests, TheWidthOfTextAtItsBoundaries) {
     // a field that does not fit the room a caller lends: the whole size
     // comes back and what fits is written
     char room[4];
-    auto size = txt::format_to(slice<char>(tracked_ptr<const void>(), room, sizeof room), txt::runtime(string("{:>6}")), string(three));
+    auto size = txt::format_to(span<char>(room, sizeof room), txt::runtime(string("{:>6}")), string(three));
     ASSERT_TRUE(size.has_value());
     EXPECT_EQ(*size, 3u + three.size());
     EXPECT_EQ(std::string_view(room, 4), std::string_view("   \x02", 4));
@@ -602,12 +613,12 @@ TEST(Format_Tests, TheWidthOfTextAtItsBoundaries) {
 // 0.500000. That is checked in TheCornersTheReviewFound.
 TEST(Format_Tests, TheStandardIsTheOracleOverTheCornersAsWell) {
     auto same = [](string ours, const std::string& theirs, const char* pat, double v) {
-        EXPECT_EQ(ours.view(), theirs) << " pattern " << pat << " of " << v;
+        EXPECT_EQ(ours.as_string_view(), theirs) << " pattern " << pat << " of " << v;
     };
     auto by_printf = [&](string ours, const char* form, const char* pat, double v) {
         char theirs[600];
         std::snprintf(theirs, sizeof theirs, form, v);
-        EXPECT_EQ(ours.view(), std::string_view(theirs)) << " pattern " << pat << " of " << v;
+        EXPECT_EQ(ours.as_string_view(), std::string_view(theirs)) << " pattern " << pat << " of " << v;
     };
     auto check = [&](double v) {
 #define SAME(pat) same(txt::format(pat, v), std::format(pat, v), pat, v)
@@ -671,10 +682,10 @@ TEST(Format_Tests, TheStandardIsTheOracleOverTheCornersAsWell) {
     // And the same for a float, which is its own type here
     for (float f : {1.1f, 0.1f, 3.14f, 1e20f, 1.0f, 100000.0f,
                     std::numeric_limits<float>::infinity()}) {
-        EXPECT_EQ(txt::format("{}", f).view(), std::format("{}", f));
-        EXPECT_EQ(txt::format("{:F}", f).view(), std::format("{:F}", f));
-        EXPECT_EQ(txt::format("{:#}", f).view(), std::format("{:#}", f));
-        EXPECT_EQ(txt::format("{:.60f}", f).view(), std::format("{:.60f}", f));
+        EXPECT_EQ(txt::format("{}", f).as_string_view(), std::format("{}", f));
+        EXPECT_EQ(txt::format("{:F}", f).as_string_view(), std::format("{:F}", f));
+        EXPECT_EQ(txt::format("{:#}", f).as_string_view(), std::format("{:#}", f));
+        EXPECT_EQ(txt::format("{:.60f}", f).as_string_view(), std::format("{:.60f}", f));
     }
 }
 
@@ -688,7 +699,7 @@ TEST(Format_Tests, APatternTooLongForItsTableIsReadWhereItRuns) {
     // The widest field a step can hold, which is also the widest there
     // is: past this the pattern is refused rather than read again
     EXPECT_EQ(txt::format("{:65535}", 1).size(), 65535u);
-    EXPECT_EQ(txt::format("{:>65535}", 1).view().substr(65534), "1");
+    EXPECT_EQ(txt::format("{:>65535}", 1).as_string_view().substr(65534), "1");
     // And a doubled brace, whose two runs do not touch
     EXPECT_EQ(txt::format("{{{}}} {{{}}} {{{}}} {{{}}} {{{}}}", 1, 2, 3, 4, 5),
               "{1} {2} {3} {4} {5}");
@@ -712,8 +723,9 @@ TEST(Format_Tests, ARangeIsWrittenInBrackets) {
     EXPECT_EQ(txt::format("{:n}", v), "1, 2, 3");
 
     // Every other shape of range this library has
+    EXPECT_EQ(txt::format("{}", slice<const int>(v)), "[1, 2, 3]");   // a slice holds its owner (DESIGN 825)
     int raw[3] = {1, 2, 3};
-    EXPECT_EQ(txt::format("{}", slice<const int>(raw, raw + 3)), "[1, 2, 3]");
+    EXPECT_EQ(txt::format("{}", span<const int>(raw)), "[1, 2, 3]");
     EXPECT_EQ(txt::format("{}", array<int, 3>{1, 2, 3}), "[1, 2, 3]");
     EXPECT_EQ(txt::format("{}", std::array<int, 3>{1, 2, 3}), "[1, 2, 3]");
     EXPECT_EQ(txt::format("{}", std::vector<int>{1, 2, 3}), "[1, 2, 3]");
@@ -798,7 +810,7 @@ TEST(Format_Tests, TheSpecificationAfterTheSecondColonReachesTheElements) {
         std::string theirs = std::string("{:") + elem + "}";
         auto made = txt::format(txt::runtime(string(ours.c_str())), v);
         ASSERT_TRUE(made.has_value()) << " over " << ours;
-        EXPECT_EQ(made.value().view(), joined(v, theirs.c_str(), "[", "]")) << " over " << ours;
+        EXPECT_EQ(made.value().as_string_view(), joined(v, theirs.c_str(), "[", "]")) << " over " << ours;
     }
 
     // The field of a range is the whole of it, measured in columns like
@@ -828,13 +840,13 @@ TEST(Format_Tests, TheSpecificationAfterTheSecondColonReachesTheElements) {
         auto bare = txt::format("{}", few);
         EXPECT_EQ(bare.size(), 192u);
         EXPECT_EQ(txt::format("[{:>200}]", few).size(), 202u);
-        EXPECT_EQ(txt::format("[{:>200}]", few).view().substr(1, 8), "        ");
+        EXPECT_EQ(txt::format("[{:>200}]", few).as_string_view().substr(1, 8), "        ");
         std::vector<int> more(100, 7);                  // past the 256 the call keeps
         auto wide = txt::format("[{:*>400}]", more);
         EXPECT_EQ(wide.size(), 402u);
-        EXPECT_EQ(wide.view().substr(1, 3), "***");
-        EXPECT_EQ(wide.view().substr(401), "]");
-        EXPECT_NE(wide.view().find("[7, 7"), std::string_view::npos);
+        EXPECT_EQ(wide.as_string_view().substr(1, 3), "***");
+        EXPECT_EQ(wide.as_string_view().substr(401), "]");
+        EXPECT_NE(wide.as_string_view().find("[7, 7"), std::string_view::npos);
     }
 
     // As deep as the type goes, one colon read at every level
@@ -869,7 +881,7 @@ TEST(Format_Tests, TheSpecificationAfterTheSecondColonReachesTheElements) {
 
     // What fits in a buffer of the caller's, and what the whole takes
     char room[64];
-    auto whole = slice<char>(room, room + sizeof room);
+    auto whole = span<char>(room, room + sizeof room);
     EXPECT_EQ(txt::format_to(whole, "{}", v), 12u);
     EXPECT_EQ(std::string(room, 12), "[1, 42, 255]");
 }
@@ -967,12 +979,12 @@ TEST(Format_Tests, TheDebugFormWritesTextAsAProgramWould) {
     std::vector<std::string> seen;
     for (const char* t : every) {
         auto made = txt::format("{:?}", t);
-        std::string out(made.view());
+        std::string out(made.as_string_view());
         for (const std::string& before : seen) {
             EXPECT_NE(out, before) << " two texts came out the same: " << out;
         }
         seen.push_back(out);
-        EXPECT_TRUE(utf8::valid(made.view())) << " over " << out;
+        EXPECT_TRUE(utf8::valid(made.as_string_view())) << " over " << out;
         ASSERT_GE(out.size(), 2u);
         EXPECT_EQ(out.front(), '"');
         EXPECT_EQ(out.back(), '"');
@@ -982,7 +994,7 @@ TEST(Format_Tests, TheDebugFormWritesTextAsAProgramWould) {
         }
         // And the library's own text goes down the road the standard's
         // text goes down
-        EXPECT_EQ(txt::format("{:?}", string(t)).view(), out);
+        EXPECT_EQ(txt::format("{:?}", string(t)).as_string_view(), out);
     }
 }
 
@@ -1028,7 +1040,7 @@ TEST(Format_Tests, AnEnumerationIsWrittenAsTheNumberItIs) {
     // The standard as the oracle over the underlying value, which is the
     // same question asked of a type it does know
     auto same = [](string ours, const std::string& theirs, const char* pat, long long v) {
-        EXPECT_EQ(ours.view(), theirs) << " pattern " << pat << " of " << v;
+        EXPECT_EQ(ours.as_string_view(), theirs) << " pattern " << pat << " of " << v;
     };
 #define SAME(pat, e) same(txt::format(pat, e), \
                           std::format(pat, static_cast<std::underlying_type_t<decltype(e)>>(e)), \
@@ -1093,7 +1105,7 @@ TEST(Format_Tests, APatternReadWhereTheProgramRuns) {
 
     // Into a buffer of the caller's, with the same answer about the size
     char room[64];
-    auto whole = slice<char>(room, room + sizeof room);
+    auto whole = span<char>(room, room + sizeof room);
     EXPECT_EQ(txt::format_to(whole, at_run("{} left"), 42).value(), 7u);
     EXPECT_EQ(std::string(room, 7), "42 left");
     EXPECT_FALSE(txt::format_to(whole, at_run("{} {}"), 1));
@@ -1102,7 +1114,7 @@ TEST(Format_Tests, APatternReadWhereTheProgramRuns) {
     // is walked a second time
     string long_one(std::string(400, 'x'));
     EXPECT_EQ(txt::format(at_run("[{}]"), long_one).value().size(), 402u);
-    EXPECT_EQ(txt::format(at_run("[{}]"), long_one).value().view().substr(0, 2), "[x");
+    EXPECT_EQ(txt::format(at_run("[{}]"), long_one).value().as_string_view().substr(0, 2), "[x");
 
     // The question asked of a catalogue as it is loaded, with no values
     // in hand
@@ -1199,7 +1211,7 @@ TEST(Format_Tests, ATextLongerThanTheRoomOnTheStack) {
     EXPECT_EQ(made.size(), 402u);
     EXPECT_EQ(made[0], '[');
     EXPECT_EQ(made[401], ']');
-    EXPECT_EQ(made.view().substr(1, 400), std::string(400, 'x'));
+    EXPECT_EQ(made.as_string_view().substr(1, 400), std::string(400, 'x'));
 }
 
 // A thing made of other things in a field is written before it is padded,
@@ -1233,7 +1245,7 @@ TEST(Format_Tests, ANestWhoseEveryLevelIsLargeIsWrittenOnce) {
     // what it makes passes its own room, which is a different matter and
     // measured on its own
     std::string room(4096, '#');
-    auto into = slice<char>(room.data(), room.size());
+    auto into = span<char>(room.data(), room.size());
     tallied = 0;
     size_t n = txt::format_to(into, "{:>2:>2:>2:>2:>2:>2:>2:>2:>2}", nest);
     EXPECT_LE(tallied, 2);
@@ -1292,14 +1304,14 @@ TEST(Format_Tests, AFieldThatRanOffBeforeTheRoomGrewIsWrittenAgain) {
     std::thread([&] {
         std::vector<std::vector<int>> g{{1}, std::vector<int>(150, 1234)};
         std::string room(8192, '#');
-        size_t n = txt::format_to(slice<char>(room.data(), room.size()), "{:>1:>511}", g);
+        size_t n = txt::format_to(span<char>(room.data(), room.size()), "{:>1:>511}", g);
         first = room.substr(0, n);
         second = want(g, 511);
         // and every width round it, over a room that has grown by now
         for (size_t w = 0; w <= 1100; ++w) {
             std::vector<std::vector<int>> h{{1}, {2, 3}, std::vector<int>(w % 170, 1234), {5}};
             std::string spec = "{:>1:>" + std::to_string(w) + "}";
-            auto got = txt::format_to(slice<char>(room.data(), room.size()),
+            auto got = txt::format_to(span<char>(room.data(), room.size()),
                                       txt::runtime(string(spec.c_str())), h);
             if (!got || room.substr(0, *got) != want(h, w)) {
                 ++mismatched;
@@ -1308,6 +1320,40 @@ TEST(Format_Tests, AFieldThatRanOffBeforeTheRoomGrewIsWrittenAgain) {
     }).join();
     EXPECT_EQ(first, second);
     EXPECT_EQ(mismatched, 0u);
+}
+
+// A body in a field is measured only as far as the field's width (a body
+// as wide or wider is not padded, by how much does not matter), which
+// made a nest of fields measure the depth times the page before. The
+// count is cut inside runs of ASCII, so the bodies here put a CR LF, a
+// letter with a mark after it, wide characters and an emoji across every
+// place a cut can fall, and every width round them: each must be padded
+// exactly as the same text is when it is a string, which is measured
+// whole
+TEST(Format_Tests, ABodyIsMeasuredUpToItsFieldsWidth) {
+    static constexpr const char* pieces[] = {"a", "bc", "\r\n", "\r", "\n", "e\xCC\x81", "\xCC\x81",
+                                             "\xE6\x97\xA5", "\xF0\x9F\x98\x80", " ", "xyz"};
+    std::mt19937 random(2026'10'17);
+    size_t mismatched = 0;
+    size_t tried = 0;
+    for (int round = 0; round < 300; ++round) {
+        std::vector<Raw> body(1 + random() % 4);
+        for (auto& r : body) {
+            for (size_t k = random() % 6; k > 0; --k) {
+                r.text += pieces[random() % std::size(pieces)];
+            }
+        }
+        const string whole = txt::format("{}", body);
+        for (size_t w = 0; w <= whole.size() + 2; ++w) {
+            const std::string spec = "{:*>" + std::to_string(w) + "}";
+            const auto pattern = txt::runtime(string(spec.c_str()));
+            if (txt::format(pattern, body) != txt::format(pattern, whole)) {
+                ++mismatched;
+            }
+            ++tried;
+        }
+    }
+    EXPECT_EQ(mismatched, 0u) << "of " << tried;
 }
 
 // A width or a precision a value gives, as std::format has them: {:>{}}
@@ -1327,7 +1373,7 @@ TEST(Format_Tests, AWidthOrAPrecisionAValueGives) {
     // every road agrees with std::format
     for (int w : {0, 1, 3, 10}) {
         for (int p : {0, 1, 4}) {
-            EXPECT_EQ(std::string(txt::format("{:>{}.{}f}|{:<{}}", 2.5, w, p, "ab", w).view()),
+            EXPECT_EQ(std::string(txt::format("{:>{}.{}f}|{:<{}}", 2.5, w, p, "ab", w).as_string_view()),
                       std::format("{:>{}.{}f}|{:<{}}", 2.5, w, p, "ab", w));
         }
     }
@@ -1413,7 +1459,7 @@ TEST(Format_Tests, FormatValueAtItsEdges) {
     // Writing nothing: the field is empty whatever its specification
     EXPECT_EQ(txt::format("[{}]", Silent{}), "[]");
     EXPECT_EQ(txt::format("[{:*>8.3x}]", Silent{}), "[]");      // any specification is taken
-    EXPECT_EQ(txt::format_to(slice<char>(), "{}", Silent{}), 0u);
+    EXPECT_EQ(txt::format_to(span<char>(), "{}", Silent{}), 0u);
     EXPECT_EQ(txt::format(txt::runtime(string("[{:>4}]")), Silent{}).value(), "[]");
     EXPECT_TRUE(txt::fits<Silent>(txt::runtime(string("{:#Q}"))));
     // inside the values made of others
@@ -1424,7 +1470,7 @@ TEST(Format_Tests, FormatValueAtItsEdges) {
 
     // noexcept follows the format_value
     auto nothrow = []<class T>(const T*) {
-        return noexcept(txt::format_to(std::declval<const slice<char>&>(),
+        return noexcept(txt::format_to(std::declval<const span<char>&>(),
                                        std::declval<const txt::format_pattern<T>&>(), std::declval<const T&>()));
     };
     static_assert(nothrow((const Silent*)nullptr));
@@ -1438,7 +1484,7 @@ TEST(Format_Tests, FormatValueAtItsEdges) {
     EXPECT_THROW((void)txt::format("{}", Loud{}), std::runtime_error);
     EXPECT_THROW((void)txt::format(txt::runtime(string("a{}")), Loud{}), std::runtime_error);
     char room[16] = {};
-    EXPECT_THROW((void)txt::format_to(slice<char>(room, sizeof room), "ab{}", Loud{}), std::runtime_error);
+    EXPECT_THROW((void)txt::format_to(span<char>(room, sizeof room), "ab{}", Loud{}), std::runtime_error);
     EXPECT_EQ(std::string(room, 6), "abhalf");
     std::string long_text(400, 'q');
     EXPECT_THROW((void)txt::format("{}{}", long_text, Loud{}), std::runtime_error);   // in the first pass
@@ -1450,7 +1496,7 @@ TEST(Format_Tests, FormatValueAtItsEdges) {
     EXPECT_EQ(txt::format("{}", Long{}).size(), 1000u);
     EXPECT_EQ(long_calls, 2);
     char ten[10];
-    EXPECT_EQ(txt::format_to(slice<char>(ten, sizeof ten), "{:>1002}", Long{}), 1002u);
+    EXPECT_EQ(txt::format_to(span<char>(ten, sizeof ten), "{:>1002}", Long{}), 1002u);
     EXPECT_EQ(std::string(ten, 10), "  zzzzzzzz");
     EXPECT_EQ(txt::format("{:.5}", Long{}), "zzzzz");                       // a precision through write_padded
 }
@@ -1514,9 +1560,9 @@ TEST(Format_Tests, TheSinksAndTheEmptyPattern) {
 
     // The empty pattern, and one of braces alone, on both roads
     EXPECT_EQ(txt::format(""), "");
-    EXPECT_EQ(txt::format_to(slice<char>(), ""), 0u);
+    EXPECT_EQ(txt::format_to(span<char>(), ""), 0u);
     EXPECT_EQ(txt::format(txt::runtime(string())).value(), "");
-    EXPECT_EQ(txt::format_to(slice<char>(), txt::runtime(string())).value(), 0u);
+    EXPECT_EQ(txt::format_to(span<char>(), txt::runtime(string())).value(), 0u);
     EXPECT_TRUE(txt::fits<>(txt::runtime(string())));
     EXPECT_EQ(txt::format("{{}}"), "{}");
     EXPECT_EQ(txt::format(txt::runtime(string("}}{{"))).value(), "}{");
@@ -1549,7 +1595,7 @@ TEST(Format_Tests, TheSinksAndTheEmptyPattern) {
     EXPECT_EQ(txt::format(txt::runtime(string("{:😀^4}")), 7).value(), "😀7😀😀");
     EXPECT_EQ(txt::format(txt::runtime(string("{:\xEF\xBF\xBD>3}")), 7).value(), "\uFFFD\uFFFD" "7");
     char ten[10];
-    EXPECT_EQ(txt::format_to(slice<char>(ten, sizeof ten), "{:😀>3}", 7), 9u);
+    EXPECT_EQ(txt::format_to(span<char>(ten, sizeof ten), "{:😀>3}", 7), 9u);
     EXPECT_EQ(std::string(ten, 9), "😀😀7");
     // refused: a lone byte above ASCII, a sequence cut short, an overlong
     // or encoded surrogate, two code points, a code point with no alignment
@@ -1577,7 +1623,7 @@ TEST(Format_Tests, EveryIntegerAtItsLimitsInEveryShape) {
             std::string theirs = std::vformat(p, std::make_format_args(v));
             auto ours = txt::format(txt::runtime(string(p)), v);
             ASSERT_TRUE(ours) << p;
-            EXPECT_EQ(std::string(ours->view()), theirs) << p << " " << +v;
+            EXPECT_EQ(std::string(ours->as_string_view()), theirs) << p << " " << +v;
         }
     };
     auto limits = [&check]<class T>(T) {
@@ -1618,7 +1664,7 @@ TEST(Format_Tests, EveryIntegerAtItsLimitsInEveryShape) {
 // a fill above ASCII, which goes its own way, round a sign, zeros asked
 // for with an alignment, and a buffer that ends inside the fill
 TEST(Format_Tests, TheSinkOnBothSidesOfItsInlineCopy) {
-    auto std_of = [](const string& s) { return std::string(s.view()); };
+    auto std_of = [](const string& s) { return std::string(s.as_string_view()); };
     std::string text;
     for (size_t i = 0; i < 80; ++i) {
         text += char('a' + i % 26);
@@ -1644,6 +1690,6 @@ TEST(Format_Tests, TheSinkOnBothSidesOfItsInlineCopy) {
     EXPECT_EQ(txt::format("{:ż^06}", -7), "żż-7żż");                            // an alignment: no zeros
     EXPECT_EQ(txt::format("{:*^06}", -7), "**-7**");
     char five[5];
-    EXPECT_EQ(txt::format_to(slice<char>(five, sizeof five), "{:ż>4}", 7), 7u);
+    EXPECT_EQ(txt::format_to(span<char>(five, sizeof five), "{:ż>4}", 7), 7u);
     EXPECT_EQ(std::string(five, 4), "żż");                                     // what fits
 }

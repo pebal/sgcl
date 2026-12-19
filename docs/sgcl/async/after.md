@@ -3,7 +3,7 @@
 # sgcl::async::after
 
 ```cpp
-#include "sgcl/async/timer.h"   // or "sgcl/async.h"
+#include <sgcl/async/timer.h>   // or <sgcl/async.h>
 
 namespace sgcl::async {
     event after(duration d);
@@ -29,7 +29,7 @@ is a channel of signals that the timer closes. A span too long for the clock sat
 ## Return value
 
 The event, set after `d`: a handle, one tracked word, living on a stack, in a task or in a managed object, and in
-a global or a std container as a `rooted<async::event>` ([Handles](README.md#handles)). The state lives as long
+a global or a std container as a `box<async::event>` ([Handles](README.md#handles)). The state lives as long
 as something holds it, the timer included.
 
 ## Complexity
@@ -49,9 +49,9 @@ served by another case. The timer thread and what the timers share are on [sleep
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;

@@ -8,7 +8,7 @@ template<class K> bool contains(const K& key) const noexcept(/* see below */);  
 ```
 
 Checks whether the multiset holds an element equivalent to `key`, by a search of the tree. It is the multiset's own
-and takes the place of [mixin::enumerable](../mixin/enumerable/README.md)'s `contains`, which would walk every element.
+and takes the place of [mixin::container_ops](../mixin/container_ops/README.md)'s `contains`, which would walk every element.
 
 - (2) The key is of any type the comparison takes with a `Key`, and no `Key` is built for the search. Takes part
   only when `Compare` declares `is_transparent`, as `std::less` of a [string](../string/README.md) does.
@@ -36,8 +36,8 @@ Logarithmic in the size of the multiset.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <string_view>
 
 using namespace sgcl;

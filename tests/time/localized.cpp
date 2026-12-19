@@ -8,10 +8,11 @@
 // ICU 78 through the vectors of tools/cldr_vectors.py (the cases where its
 // CLDR 48 and the library's CLDR 46 agree); the rest is held here by hand from
 // the XML of CLDR 46.
-#include "tests/types.h"
-#include "tests/time/cldr_answer.h"
-#include "tests/time/cldr_date_vectors.h"
+#include <tests/types.h>
+#include <tests/time/cldr_answer.h>
+#include <tests/time/cldr_date_vectors.h>
 
+#include <algorithm>
 #include <string>
 
 namespace {
@@ -125,6 +126,77 @@ TEST(Localized_Tests, Patterns) {
     EXPECT_EQ(time::date_format::from_pattern(loc("en"), many).format(t).size(), 300u);
 }
 
+// Skeletons and patterns past the fixed buffers the skeleton code had (audit
+// time 9): 512 bytes cut a pattern of two fields of 255 letters, and the 64
+// bytes of an interval's grown skeleton kept 56 letters of it
+TEST(Localized_Tests, LongSkeletons) {
+    std::string y255(255, 'y'), d255(255, 'd');
+    string resolved = time::date_format::from_skeleton(loc("en"), string((std::string(300, 'y') + "M" + std::string(300, 'd')).c_str())).pattern();
+    std::string pattern(resolved.data(), resolved.size());
+    EXPECT_EQ(std::count(pattern.begin(), pattern.end(), 'y'), 255) << pattern.size();
+    EXPECT_EQ(std::count(pattern.begin(), pattern.end(), 'd'), 255) << pattern.size();
+    EXPECT_NE(pattern.find(y255), std::string::npos);
+    EXPECT_NE(pattern.find(d255), std::string::npos);
+    EXPECT_GT(pattern.size(), 512u);
+    // an interval over a change of the month whose skeleton lacks the
+    // month: the skeleton grown by M, all its 60 letters d kept
+    auto t = when();
+    string written = t.format_interval(t + duration(std::chrono::hours(24 * 40)), loc("en"), string(std::string(60, 'd').c_str()));
+    std::string i(written.data(), written.size());
+    EXPECT_NE(i.find(std::string(58, '0') + "24"), std::string::npos) << i;   // the 24th in 60 digits
+    EXPECT_NE(i.find(std::string(59, '0') + "3"), std::string::npos) << i;    // the 3rd
+    EXPECT_EQ(i.find(std::string(60, '0')), std::string::npos) << i;
+}
+
+// The other buffers of the skeleton code past their old sizes (audit time 9):
+// the date and the time joined (1024 bytes), the fraction after the seconds
+// (512), the two halves of an interval (1024) and the fallback of an
+// interval of a date and a time (1024); each also takes a text past the room
+// on the stack whole (PatternText::put of a text)
+TEST(Localized_Tests, LongSkeletonsInEveryBuffer) {
+    auto count = [](const string& s, char c) {
+        std::string_view v = s.as_string_view();
+        return std::count(v.begin(), v.end(), c);
+    };
+    // a date and a time no one pattern has: matched apart and joined. Only
+    // fields adjust lengthens are long (the minutes and the seconds keep the
+    // pattern's two letters): the year, the weekday and the day of the date,
+    // the period and the zone of the time
+    string joined = time::date_format::from_skeleton(loc("en"), string((std::string(300, 'y') + "M" + std::string(300, 'E')
+                                                                        + std::string(300, 'd') + "hms" + std::string(300, 'a')
+                                                                        + std::string(300, 'v')).c_str())).pattern();
+    EXPECT_EQ(count(joined, 'y'), 255) << joined.size();
+    EXPECT_EQ(count(joined, 'd'), 255) << joined.size();
+    EXPECT_GT(joined.size(), 1024u);
+    // 255 fractions of a second put after the seconds, then a zone of 255
+    // letters: the text past the room. The minutes and the seconds are
+    // lengthened only where the pattern matched has the count of its own
+    // skeleton (adjust), which "HH:mm:ss" for Hms has not, so the long fields
+    // are S and the zone, whose count is always the one asked
+    string fraction = time::date_format::from_skeleton(loc("en"), string(("Hms" + std::string(300, 'S')
+                                                                          + std::string(300, 'v')).c_str())).pattern();
+    EXPECT_EQ(count(fraction, 'S'), 255) << fraction.size();
+    EXPECT_EQ(count(fraction, 'v'), 255) << fraction.size();
+    EXPECT_GT(fraction.size(), 512u);
+    // an interval of 255 digits a day: its two halves past the room
+    auto t = when();
+    string days = t.format_interval(t + duration(std::chrono::hours(24 * 40)), loc("en"), string(std::string(255, 'd').c_str()));
+    std::string i(days.data(), days.size());
+    EXPECT_NE(i.find(std::string(253, '0') + "24"), std::string::npos) << i.size();
+    EXPECT_NE(i.find(std::string(254, '0') + "3"), std::string::npos) << i.size();
+    EXPECT_EQ(i.find(std::string(255, '0')), std::string::npos) << i.size();
+    EXPECT_GT(i.size(), 512u);
+    // a date and a time over days: the fallback joins two texts past the room
+    // (the year and the day lengthened; the minutes as the pattern has them)
+    string both = t.format_interval(t + duration(std::chrono::hours(24 * 40)), loc("en"),
+                                    string((std::string(255, 'y') + "M" + std::string(255, 'd') + "Hm").c_str()));
+    std::string f(both.data(), both.size());
+    EXPECT_NE(f.find(std::string(253, '0') + "24"), std::string::npos) << f.size();
+    EXPECT_NE(f.find(std::string(254, '0') + "3"), std::string::npos) << f.size();
+    EXPECT_NE(f.find(std::string(251, '0') + "2026"), std::string::npos) << f.size();
+    EXPECT_GT(f.size(), 1024u);
+}
+
 TEST(Localized_Tests, Intervals) {
     auto t = when();
     auto pl = loc("pl");
@@ -143,6 +215,30 @@ TEST(Localized_Tests, Intervals) {
     // the second time in the first's zone
     auto ny = t.in(*time::zone::load(string("America/New_York")));
     EXPECT_EQ(t.format_interval(ny + duration(std::chrono::hours(1)), pl, string("Hm")), string("14:05\xE2\x80\x93" "15:05"));
+}
+
+// date_format is a handle of one word (DESIGN 571 point 2): the calendar and
+// the pattern it resolved live in the library (src/time/localized.h, which
+// the public header no longer carries: 176 bytes of calendar inline, 184 in
+// all, before close-encio); copies share them, a moved-from one stays usable
+TEST(Localized_Tests, DateFormatIsAHandle) {
+    static_assert(sizeof(time::date_format) == sizeof(void*));
+    auto pl = loc("pl");
+    auto t = when();
+    time::date_format f(pl, time::style::full, time::style::brief);
+    const string want("czwartek, 24 wrze\xC5\x9Bnia 2026 14:05");
+    time::date_format copy = f;
+    EXPECT_EQ(&copy.pattern(), &f.pattern());   // shared, not copied
+    time::date_format moved = std::move(f);
+    EXPECT_EQ(moved.format(t), want);
+    EXPECT_EQ(f.format(t), want);   // NOLINT(bugprone-use-after-move): a moved-from one stays as it was
+    f = time::date_format::from_pattern(pl, string("HH:mm"));
+    EXPECT_EQ(f.format(t), string("14:05"));
+    EXPECT_EQ(copy.format(t), want);
+    // the one-line forms resolve as a date_format does
+    EXPECT_EQ(t.format(pl, time::style::full, time::style::brief), want);
+    EXPECT_EQ(t.date().format(pl, time::style::brief), string("24.09.2026"));
+    EXPECT_EQ(t.date().format(pl, string("yMMMd")), string("24 wrz 2026"));
 }
 
 TEST(Localized_Tests, Names) {

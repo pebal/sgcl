@@ -3,8 +3,10 @@
 # sgcl::net::amqp::channel::declare_exchange, async_declare_exchange
 
 ```cpp
-expected<void, io::error> declare_exchange(const string& name, const exchange_options& o = {}) const;                  // (1)
-async::task<expected<void, io::error>> async_declare_exchange(string name, exchange_options o = {}) const noexcept;    // (2)
+expected<void, io::error> declare_exchange(const string& name,                                   // (1)
+                                           const exchange_options& o = {}) const;
+async::task<expected<void, io::error>> async_declare_exchange(string name,                       // (2)
+                                                              exchange_options o = {}) const;
 ```
 
 exchange.declare: the exchange made with the [options](../exchange_options.md), or found as it is (declaring one
@@ -22,7 +24,7 @@ that exists with the same type does nothing). With `passive`, only checked that 
 
 ## Return value
 
-Nothing; `errc::precondition_failed` for an exchange of another type, `errc::not_found` for a passive one that is not there, `errc::access_refused` for a name of the broker's prefix. The channel closes with any of them.
+Nothing; `errc::precondition_failed` for an exchange of another type, `errc::not_found` for a passive one that is not there, `errc::access_refused` for a name of the broker's prefix. The channel closes with any of them; `errc::syntax_error` for a name or a table's field name past 255 bytes, `errc::frame_error` for an arguments table that would pass the connection's `frame_max`; both refused before anything is sent, and the channel goes on.
 
 ## Complexity
 
@@ -30,14 +32,15 @@ A round trip.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task
+  is made.
 - (1) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- (2) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/amqp.h"
+#include <sgcl/io.h>
+#include <sgcl/net/amqp.h>
 
 using namespace sgcl;
 

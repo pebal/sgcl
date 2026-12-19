@@ -3,8 +3,8 @@
 # sgcl::crypto::shake256::shake256
 
 ```cpp
-shake256() noexcept;
-shake128() noexcept;
+shake256() noexcept;    // (1)
+shake128() noexcept;    // (2)
 ```
 
 Makes a sponge that has absorbed nothing, its input open: the 200 bytes of the state zero and the position at the
@@ -26,17 +26,17 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     crypto::shake128 x;
-    println(encoding::hex::encode(x.read(32)));
+    println(encoding::hex::encode(x.read(32).as_span()));
     crypto::shake256 y;
-    println(encoding::hex::encode(y.read(32)));
+    println(encoding::hex::encode(y.read(32).as_span()));
 }
 ```
 

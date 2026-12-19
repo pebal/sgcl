@@ -8,8 +8,12 @@
 // timeout, the async form, the guard; two opens of one file in this process
 // exclude each other as two processes do, and Python's fcntl in another
 // process is the other side of the cross-process cases.
-#include "tests/types.h"
+#include <tests/types.h>
+#include <tests/io/capped_command.h>   // empty on Windows
+#include <tests/common/eventually.h>
+#include <tests/common/temp_dir.h>
 
+#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <fcntl.h>
@@ -26,7 +30,7 @@ namespace {
         std::string _dir;
 
         void SetUp() override {
-            _dir = io::make_temp_dir({}, "sgcl-lock-*").value().str();
+            _dir = io::make_temp_dir(sgcl_test::temp_root_str(), "sgcl-lock-*").value().str();
         }
 
         void TearDown() override {
@@ -167,7 +171,7 @@ TEST_F(IoLock_Tests, ATimeout) {
         EXPECT_EQ(r.error().code(), std::errc::timed_out);
         EXPECT_TRUE(r.error().is_timeout());
         EXPECT_GE(took, 90ms);
-        EXPECT_LT(took, 5s);
+        EXPECT_LT(took, 30s);   // timed_out is the signal; held for good without the timeout: a net (RULES, tests under load)
     }
 }
 
@@ -182,8 +186,14 @@ TEST_F(IoLock_Tests, AWaitEndsWhenTheHolderLetsGo) {
         }
         io::file_lock held = io::lock_file(a, o).value();
         const int fd = a.fd();
-        std::thread letting_go([fd, range] {   // a descriptor and a flag: nothing of the library's
+        // the order told by a flag set before the release and not by the
+        // time (at least 90 ms, measured from a moment after the thread
+        // began its 100 ms, which a slow start of the measure cut short):
+        // a lock got before the release finds it unset
+        std::atomic<bool> releasing = false;
+        std::thread letting_go([fd, range, &releasing] {   // a descriptor and a flag: nothing of the library's
             std::this_thread::sleep_for(100ms);
+            releasing = true;
             if (range) {
                 struct flock fl = {};
                 fl.l_type = F_UNLCK;
@@ -195,11 +205,11 @@ TEST_F(IoLock_Tests, AWaitEndsWhenTheHolderLetsGo) {
                 ::flock(fd, LOCK_UN);
             }
         });
-        auto started = std::chrono::steady_clock::now();
         auto mine = io::lock_file(b, o);
+        const bool after_the_release = releasing.load();
         letting_go.join();
         ASSERT_TRUE(mine) << mine.error().message();
-        EXPECT_GE(std::chrono::steady_clock::now() - started, 90ms);
+        EXPECT_TRUE(after_the_release);
         ASSERT_TRUE(mine->unlock());
     }
 }
@@ -208,7 +218,7 @@ namespace {
     sgcl::async::task<std::string> lock_in_a_task(io::file f, io::lock_options o) {
         auto r = co_await io::async_lock_file(f, o);
         if (!r) {
-            co_return std::string(r.error().message().view());
+            co_return std::string(r.error().message().as_string_view());
         }
         co_return r->unlock() ? "locked" : "unlock failed";
     }
@@ -253,32 +263,141 @@ TEST_F(IoLock_Tests, ThePathForm) {
 }
 
 // Another process, Python's fcntl: its flock against the whole file, its
-// lockf (a classic fcntl lock, bytes 10 to 110) against a range
+// lockf (a classic fcntl lock, bytes 10 to 110) against a range. python3
+// under the tests' time cap (tests/io/capped_command.h; DESIGN 1604): 30 s
+// for the probe; the holder, which ends a minute after it started when
+// the test never lets it go, 120 s, and it is let go and waited for on
+// every way out of the test
 TEST_F(IoLock_Tests, AcrossProcesses) {
-    if (std::system("python3 -c 'import fcntl' > /dev/null 2>&1") != 0) {
-        GTEST_SKIP() << "no python3";
+#if defined(_WIN32)
+    GTEST_SKIP() << "no fcntl on Windows; the capped run is POSIX-only";
+#else
+    {
+        io::command probe = io_capped::command(io_capped::probe_cap, "python3", "-c", "import fcntl");
+        const bool found = bool(probe.run());
+        ASSERT_FALSE(io_capped::dropped(probe, io_capped::probe_cap));
+        if (!found) {
+            GTEST_SKIP() << "no python3";
+        }
     }
     for (bool range : {false, true}) {
         string file = at(range ? "x.range" : "x.whole");
         string ready = string(file.str() + ".ready");
+        string release = string(file.str() + ".release");
+        // the holder holds until the test lets it go (a file it waits for,
+        // a minute at most), not for 0.4 s: a test slower than that found
+        // the lock free
         std::string script = "import fcntl, os, time\n"
                              "f = open('" + file.str() + "', 'a+')\n" +
                              (range ? "fcntl.lockf(f, fcntl.LOCK_EX, 100, 10)\n" : "fcntl.flock(f, fcntl.LOCK_EX)\n") +
                              "open('" + ready.str() + "', 'w').close()\n"
-                             "time.sleep(0.4)\n";
+                             "end = time.time() + 60\n"
+                             "while not os.path.exists('" + release.str() + "') and time.time() < end:\n"
+                             "    time.sleep(0.01)\n";
         io::write_file(at("hold.py"), string(script)).value();
-        io::command holder("python3", at("hold.py"));
+        io::command holder = io_capped::command(io_capped::query_cap, "python3", at("hold.py"));
         ASSERT_TRUE(holder.start());
-        for (int i = 0; i < 500 && !io::exists(ready); ++i) {
-            std::this_thread::sleep_for(10ms);
-        }
+        // the holder let go and waited for on every way out, an ASSERT's too
+        struct LetGo {
+            io::command& holder;
+            const string& release;
+            bool done = false;
+            ~LetGo() {
+                if (!done) {
+                    (void)io::write_file(release, string(""));
+                    (void)holder.wait();
+                }
+            }
+        } let_go{holder, release};
+        (void)test_wait::eventually([&] { return io::exists(ready); });   // a hang net (5 s before)
         ASSERT_TRUE(io::exists(ready));
         io::lock_options o = range ? try_as(io::lock_mode::exclusive, 50, 10) : Try;
         EXPECT_TRUE(busy(io::lock_file(file, o))) << range;
+        ASSERT_TRUE(io::write_file(release, string("")));
         io::lock_options later = o;
-        later.timeout = 5 * sgcl::second;
+        later.timeout = sgcl::duration(test_wait::hang_net());   // a net (5 s before)
         auto mine = io::lock_file(file, later);   // the holder ends, its lock with it
-        EXPECT_TRUE(mine) << range << ": " << (mine ? "" : mine.error().message().view());
+        EXPECT_TRUE(mine) << range << ": " << (mine ? "" : mine.error().message().as_string_view());
         (void)holder.wait();
+        let_go.done = true;
+        io_capped::dropped(holder, io_capped::query_cap);
     }
+#endif
+}
+
+// A task that holds a lock across a wait on what was dropped with it, its
+// file opened by the task and held by nothing else (DESIGN 597): the frame,
+// the guard and the file die in one sweep, which destroys the coroutine; the
+// guard's destructor leaves the dying file alone (rule 5), and the file's
+// own destructor closes the descriptor, which gives the lock back. Through
+// the destroyed file, the guard would unlock a closed number, which another
+// file may have taken in between: here the strangers, files locked by
+// another thread while the collections run. What the test checks is the
+// guarantee: every abandoned file can be locked again through a new
+// descriptor, and every stranger's lock is still held. It cannot be made to
+// fail on the code without the check every run: the sweep destroys the
+// guard's frame and the file's state in an order of its own, and a number
+// is reused inside the sweep only if a stranger's open lands in that
+// window; the unchecked unlock is then an EBADF nobody sees
+namespace {
+    sgcl::async::task<> holds_a_lock(string path, sgcl::async::channel<int> ch, std::atomic<int>* reached) {
+        io::file f = io::open(path, io::open_flags::read | io::open_flags::write | io::open_flags::create).value();
+        auto held = io::lock_file(f).value();
+        ++*reached;
+        (void)co_await ch.receive();   // never: the channel is dropped, the task abandoned with the lock held
+    }
+
+    SGCL_NOINLINE void abandon_holder(const string& path, std::atomic<int>* reached) {
+        sgcl::async::channel<int> ch;
+        sgcl::async::go(holds_a_lock(path, ch, reached));
+    }
+}
+
+TEST_F(IoLock_Tests, AnAbandonedTasksLockOfAFileThatDiesWithIt) {
+    constexpr int N = 32;
+    std::atomic<int> reached = 0;
+    for (int i = 0; i < N; ++i) {
+        abandon_holder(at(("abandoned-" + std::to_string(i)).c_str()), &reached);
+    }
+    for (int i = 0; i < 30000 && reached.load() < N; ++i) {   // a net of 30 s: the wait is on the count
+        std::this_thread::sleep_for(1ms);
+    }
+    ASSERT_EQ(reached.load(), N);
+    // a stranger thread opens and locks files while the collections run
+    std::atomic<bool> stop = false;
+    std::atomic<int> strangers = 0;
+    std::thread stranger([&] {
+        sgcl::vector<io::file_lock> held;   // managed: the guards hold their files
+        while (!stop) {
+            auto lock = io::lock_file(at(("stranger-" + std::to_string(strangers.load())).c_str()));
+            if (lock) {
+                held.push_back(std::move(*lock));
+                ++strangers;
+            }
+        }
+        for (auto& l : held) {
+            EXPECT_TRUE(busy(io::lock_file(io::open(l.file().path(), io::open_flags::read | io::open_flags::write).value(), Try)))
+                << "a stranger's lock was released: " << l.file().path().str();
+        }
+    });
+    auto all_free = [&] {
+        for (int i = 0; i < N; ++i) {
+            auto again = io::lock_file(opened(("abandoned-" + std::to_string(i)).c_str()), Try);
+            if (!again) {
+                return false;
+            }
+        }
+        return true;
+    };
+    bool freed = false;
+    for (int i = 0; i < 30 && !(freed = all_free()); ++i) {
+        collector::clear_stack(SIZE_MAX);
+        collector::force_collect(true);
+    }
+    while (strangers.load() < 8) {   // the check below always has strangers to look at
+        std::this_thread::yield();
+    }
+    stop = true;
+    stranger.join();
+    EXPECT_TRUE(freed) << "an abandoned task's file kept its lock";
 }

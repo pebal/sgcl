@@ -3,7 +3,7 @@
 # sgcl::io::permissions
 
 ```cpp
-#include "sgcl/io/fs.h"   // or "sgcl/io.h"
+#include <sgcl/io/fs.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
     enum class permissions : unsigned {
@@ -45,7 +45,7 @@ of the shell, `permissions(0644)`, or as the names joined by `|`; `&` tests a bi
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -54,8 +54,8 @@ int main() {
     io::permissions mode = owner_read | owner_write | group_read | others_read;
     println("{:o} {}", unsigned(mode), mode == io::permissions(0644));
 
-    (void)io::write_file("shared.txt", "x");
-    (void)io::chmod("shared.txt", io::permissions(0666));
+    io::write_file("shared.txt", "x");
+    io::chmod("shared.txt", io::permissions(0666));
     if (auto info = io::stat("shared.txt")) {
         println("world-writable: {}", (info->mode & others_write) != none);
     }

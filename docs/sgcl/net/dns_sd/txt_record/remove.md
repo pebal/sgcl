@@ -3,7 +3,7 @@
 # sgcl::net::dns_sd::txt_record::remove
 
 ```cpp
-bool remove(const string& key) noexcept;
+bool remove(string_view key) noexcept;
 ```
 
 Takes a key out of the record, found without regard to case; the others keep their order.
@@ -29,8 +29,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

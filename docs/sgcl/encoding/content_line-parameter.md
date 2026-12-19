@@ -3,7 +3,7 @@
 # sgcl::encoding::content_line::parameter
 
 ```cpp
-#include "sgcl/encoding/content_line.h"   // or "sgcl/encoding.h"
+#include <sgcl/encoding/content_line.h>   // or <sgcl/encoding.h>
 
 namespace sgcl::encoding {
     class content_line {
@@ -16,7 +16,7 @@ namespace sgcl::encoding {
 }
 ```
 
-**Requires [rooted](../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::encoding::content_line::parameter` is a parameter of a [content_line](content_line/README.md): its name,
 upper-cased, and its values, quotes taken off and RFC 6868's escapes read; it works with `[name, values]`.
@@ -31,8 +31,8 @@ upper-cased, and its values, quotes taken off and RFC 6868's escapes read; it wo
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

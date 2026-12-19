@@ -1,0 +1,22 @@
+# SGCL: a C++20 application platform
+# Copyright (c) 2022-2026 Sebastian Nibisz
+# SPDX-License-Identifier: Apache-2.0
+#
+# The Lean project of the classes' proofs (DESIGN 1546): models of the library's bodies and the theorems
+# that carry the steps of a proof file marked `checked lean`. It names no package: Lean's core library
+# alone, the toolchain pinned by lean-toolchain. Built only through tools/proof_lean.py, in a copy under
+# the build tree, under a cap of memory and time (docs/tools/proof_lean.md); never in this directory.
+name = "sgclproof"
+version = "0.1.0"
+defaultTargets = ["Sgcl"]
+
+[leanOptions]
+relaxedAutoImplicit = false
+autoImplicit = false
+
+[[lean_lib]]
+name = "Sgcl"
+
+[[lean_exe]]
+name = "oracle"
+root = "Oracle"

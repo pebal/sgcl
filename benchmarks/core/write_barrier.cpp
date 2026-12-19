@@ -7,14 +7,19 @@
 // reference count, for unique_ptr the raw pointer a program built on it
 // hands around (unique_ptr itself has no copy). Tight loops, no
 // allocation in the loop.
-//   write_barrier <sgcl|unique|shared> [threads=1] [mode=stack|heap] [targets=1] [shared]
-//   mode stack: local = objs[i]         (root store)
-//   mode heap:  holder->next = objs[i]  (field store)
+//   write_barrier <sgcl|unique|shared> [threads=1] [mode=stack|heap|locals|fields] [targets=1] [shared]
+//   mode stack:  local = objs[i]                  (root store)
+//   mode heap:   holder->next = objs[i]           (field store)
+//   mode locals: locals[i % 64] = objs[i]         (root stores to 64 places)
+//   mode fields: holders[i % 1024]->next = objs[i] (field stores to 1024 objects)
+//   (stack and heap store to one place, which the compiler may treat as
+//   loop-invariant; locals and fields, sgcl's variant only, move the
+//   destination every copy)
 //   targets: number of distinct pointees cycled through (1 = one hot line)
 //   shared: every thread copies pointers to the same objects (contention)
 // Prints nanoseconds per copy.
-#include "benchmarks/common.h"
-#include "sgcl/sgcl.h"
+#include <benchmarks/common.h>
+#include <sgcl/core.h>
 
 #include <memory>
 
@@ -60,6 +65,19 @@ namespace {
                     sgcl::tracked_ptr<Node> dst;
                     for (long i = 0; i < iters; ++i) {
                         dst = objs[i % targets];
+                    }
+                } else if (!std::strcmp(mode, "locals")) {
+                    sgcl::tracked_ptr<Node> dst[64];
+                    for (long i = 0; i < iters; ++i) {
+                        dst[i % 64] = objs[i % targets];
+                    }
+                } else if (!std::strcmp(mode, "fields")) {
+                    sgcl::vector<sgcl::tracked_ptr<Node>> holders;
+                    for (int i = 0; i < 1024; ++i) {
+                        holders.push_back(sgcl::make_tracked<Node>());
+                    }
+                    for (long i = 0; i < iters; ++i) {
+                        holders[i % 1024]->next = objs[i % targets];
                     }
                 } else {
                     for (long i = 0; i < iters; ++i) {
@@ -154,11 +172,15 @@ namespace {
 int main(int argc, char** argv) {
     const char* variant = argc > 1 ? argv[1] : "sgcl";
     if (!bench::has_variant(variant, {"sgcl", "unique", "shared"})) {
-        std::fprintf(stderr, "usage: write_barrier <sgcl|unique|shared> [threads] [stack|heap] [targets] [shared]\n");
+        std::fprintf(stderr, "usage: write_barrier <sgcl|unique|shared> [threads] [stack|heap|locals|fields] [targets] [shared]\n");
         return 2;
     }
     int threads = argc > 2 ? std::atoi(argv[2]) : 1;
     const char* mode = argc > 3 ? argv[3] : "stack";
+    if (std::strcmp(variant, "sgcl") && (!std::strcmp(mode, "locals") || !std::strcmp(mode, "fields"))) {
+        std::fprintf(stderr, "write_barrier: locals and fields are sgcl's modes only\n");
+        return 2;
+    }
     int targets = argc > 4 ? std::atoi(argv[4]) : 1;
     bool shared = argc > 5 && !std::strcmp(argv[5], "shared");
     double ns = !std::strcmp(variant, "sgcl") ? run_sgcl(threads, mode, targets, shared)

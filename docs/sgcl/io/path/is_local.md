@@ -3,7 +3,7 @@
 # sgcl::io::path::is_local
 
 ```cpp
-bool is_local(const string& name) noexcept;
+bool is_local(string_view name) noexcept;
 ```
 
 Checks whether the name may be joined to a directory without leaving it, Go's `filepath.IsLocal`: it is not empty,
@@ -35,7 +35,7 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

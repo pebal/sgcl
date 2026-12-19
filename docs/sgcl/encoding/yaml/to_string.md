@@ -9,7 +9,8 @@ string to_string() const;
 The node as one document in block style, two spaces a level, every line ended: a string plain when it reads back
 as the same string, a literal block (`|`, with its chomping and, for a first line of spaces, its indentation
 indicator) for text of several lines, double quotes with escapes otherwise; `[]` and `{}` for empty collections; a
-key that is a collection, or one past 1000 characters, after `? `; an application's tag before its node. A scalar
+key that is a collection not empty, or one past 1000 bytes as written (its quotes, escapes and tag counted: an
+implicit key holds at most 1024), after `? `; an application's tag before its node. A scalar
 read keeps its text (`0o14`, `~`, `1e3`). A node shared by aliases is written at every place, so a text past 4 GiB
 is `length_error`. Written without recursion, however deep.
 
@@ -32,8 +33,8 @@ Linear in the size of the node as written.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

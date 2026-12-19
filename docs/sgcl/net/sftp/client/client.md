@@ -6,7 +6,9 @@
 client() noexcept;
 ```
 
-No session: `false` as a bool. A client is made by [connect](connect.md); this one is only a place to assign one to.
+No session: `false` as a bool. `operator bool` works on it, and every other operation throws `std::logic_error` at
+the call, an async form before its task is made. A client is made by [connect](connect.md); this one is only a place
+to assign one to.
 
 ## Parameters
 
@@ -23,8 +25,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/sftp.h"
+#include <sgcl/io.h>
+#include <sgcl/net/sftp.h>
 
 using namespace sgcl;
 

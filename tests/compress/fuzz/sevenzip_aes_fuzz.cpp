@@ -6,16 +6,20 @@
 // A 7z archive with a password from any bytes: opened from memory with the
 // password "fuzz" and without one, every entry read whole and through the
 // walk, the two agreeing where both succeed. The key derivation is held to
-// 2^10 rounds here (SGCL_COMPRESS_7ZAES_FUZZ), so that an input costs
-// microseconds and a k past it is refused as it is past 2^24 otherwise.
+// 2^10 rounds here, so that an input costs microseconds and a k past it is
+// refused as it is past 2^24 otherwise: SGCL_COMPRESS_7ZAES_FUZZ, a setting
+// of the library's build (DESIGN 573), which tests/fuzz/run.sh gives to a
+// library of this harness's own from the line below.
 // The seeds have plain headers (and one a packed header, encrypted), so
 // that the mutations reach the 7zAES properties — k, the salt, the IV,
 // their sizes — and the encrypted data; each input is read as it is and
 // again with the signature header's and the header's CRC-32s made right.
 //
-//   build-lzma/fuzz.sh sevenzip_aes 300
-#define SGCL_COMPRESS_7ZAES_FUZZ 1
-#include "sgcl/compress/sevenzip.h"
+//   tests/fuzz/run.sh tests/compress/fuzz/sevenzip_aes_fuzz.cpp 60
+//
+// fuzz library: SGCL_COMPRESS_7ZAES_FUZZ=1
+#include <sgcl/compress/sevenzip.h>
+#include <tests/fuzz/input.h>
 
 #include <string>
 #include <vector>
@@ -28,9 +32,10 @@ namespace {
         compress::sevenzip::options o;
         o.limit = l;
         if (password) {
-            o.password = string("fuzz");
+            o.password = "fuzz";
         }
-        auto a = compress::sevenzip::archive::from(slice<const std::byte>(reinterpret_cast<const std::byte*>(data), size), o);
+        const sgcl_fuzz::exact input(data, size);   // the owner the kept slice holds (DESIGN 825, 832)
+        auto a = compress::sevenzip::archive::from(input.bytes(), o);
         if (!a) {
             auto c = a.error().code();
             if (!password && c == compress::errc::wrong_password) {
@@ -62,7 +67,7 @@ namespace {
     }
 
     uint32_t crc(const uint8_t* p, size_t n) {
-        return hash::crc32::of(slice<const byte>(reinterpret_cast<const byte*>(p), n));
+        return hash::crc32::of(span<const byte>(reinterpret_cast<const byte*>(p), n));
     }
 
     void put32(uint8_t* p, uint32_t v) {

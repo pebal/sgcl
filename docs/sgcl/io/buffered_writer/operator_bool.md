@@ -6,8 +6,9 @@
 explicit operator bool() const noexcept;
 ```
 
-Checks whether the handle holds a writer. It holds none when default-constructed, and every operation on it is then a
-contract violation; a writer made over a stream is held from its constructor on, closed or not.
+Checks whether the handle holds a writer. It holds none when default-constructed, and every operation on it but
+`operator bool` and `==` then throws `std::logic_error`; a writer made over a stream is held from its constructor on,
+closed or not.
 
 ## Parameters
 
@@ -28,7 +29,7 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -36,7 +37,7 @@ int main() {
     io::buffered_writer out;
     println("{}", bool(out));
     out = io::buffered_writer(io::stdout);
-    out.close();
+    if (auto done = out.close(); !done) println("{}", done.error().message());
     println("{}", bool(out));
 }
 ```

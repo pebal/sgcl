@@ -8,6 +8,8 @@ void close() const;
 
 At once: every listener and connection closed; the sessions end removing nothing, and `serve` returns `net::errc::server_closed`.
 
+A connection accepted but not yet started when `close` begins is closed without a greeting (no `+OK`).
+
 ## Parameters
 
 None.
@@ -27,11 +29,11 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/imap.h"
-#include "sgcl/net/pop3.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/imap.h>
+#include <sgcl/net/pop3.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

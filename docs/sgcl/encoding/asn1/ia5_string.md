@@ -3,7 +3,7 @@
 # sgcl::encoding::asn1::ia5_string
 
 ```cpp
-static asn1 ia5_string(const string& text);
+static asn1 ia5_string(string_view text);
 ```
 
 An IA5String of the text: ASCII, what X.509 writes an e-mail address, a DNS name and a URI in.
@@ -29,8 +29,8 @@ Linear in the length of the text.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

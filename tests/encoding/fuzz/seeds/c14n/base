@@ -1,0 +1,2 @@
+<root xmlns:p="urn:p"><p:a id="s" xml:base="http://e.com/x/" attr="tab	
+nl"><p:b xmlns:p="urn:p">x</p:b><c xml:base="y/z" xmlns:q="urn:q" q:k="v"/></p:a></root>

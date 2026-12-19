@@ -28,7 +28,7 @@ The setup, the machine and how the timers are read are described with [the bench
 | decaps768 | 19 210 (19 170–19 261) | 33 556 (33 183–33 568) | 45 338 (45 038–45 505) | 0.57 | 0.42 |
 | decaps1024 | 25 661 (25 636–25 687) | 44 924 (44 819–45 112) | 72 068 (71 869–72 076) | 0.57 | 0.36 |
 
-The code is the portable one: plain C++ that the compiler vectorizes where it can, no intrinsics in the transform (NEON for it is deferred: the table above leaves it little to win, and intrinsics would need the constant-time review again). SHAKE and SHA-3 run on the processor's SHA-3 instructions.
+The numbers above were taken with the transform in plain C++. Since then the transform, its inverse and the products run eight coefficients a vector (NEON; SSE2 on x86-64), with no branch and no table index on a coefficient, and the SHAKE128 sponges of the matrix go side by side (two states a pass on the SHA-3 instructions); the table above predates that and is measured again in the next quiet window. SHAKE and SHA-3 run on the processor's SHA-3 instructions.
 
 **Where the time of an encapsulation went.** A first version made the matrix Â — k² polynomials sampled from SHAKE128 — in every encapsulation and every decapsulation, as the standard writes it; a profile of ML-KEM-1024's encapsulation gave that sampling 43 % of the time, and the encapsulation was 5 to 21 % slower than OpenSSL's. OpenSSL and Go make the matrix once, when a key is read, and keep it in the key; so do the keys here now (the encapsulation key is 2, 4.5 or 8 KB for that). The same series before and after:
 
@@ -41,14 +41,15 @@ The code is the portable one: plain C++ that the compiler vectorizes where it ca
 
 The cost moved to reading a key, where OpenSSL and Go pay it too: for a key used once, reading it and encapsulating costs what it did (ML-KEM-768 26.4 µs before, 26.3 µs after; ML-KEM-1024 38.5 µs both); every further encapsulation to the same key is the gain.
 
-**The random bytes.** An encapsulation takes 32 bytes from [random](random/README.md). When that was a call into the system each time, fixing the message instead (the derandomized form the tests have) made an encapsulation 1.3 to 1.5 µs faster in every set (512: 15 146 → 13 640 ns, 768: 23 064 → 21 551, 1024: 34 027 → 32 749, measured before the matrix was kept). Since 2026-09-27 `random` is a ChaCha20 generator in the process, one per thread, seeded from the system (DESIGN 273), as OpenSSL's and Go's are: in the run of 2026-09-29 the encapsulations were 4 to 10 % under the run of 2026-09-27 while every other case was 3 to 4 % over it with the load.
+**The random bytes.** An encapsulation takes 32 bytes from [random](random/README.md). When that was a call into the system each time, fixing the message instead (the derandomized form the tests have) made an encapsulation 1.3 to 1.5 µs faster in every set (512: 15 146 → 13 640 ns, 768: 23 064 → 21 551, 1024: 34 027 → 32 749, measured before the matrix was kept). Since 2026-09-27 `random` is a generator in the process, one per thread, seeded from the system (DESIGN 273; ChaCha20 then, and still for a request of 32 bytes), as OpenSSL's and Go's are: in the run of 2026-09-29 the encapsulations were 4 to 10 % under the run of 2026-09-27 while every other case was 3 to 4 % over it with the load.
 
 ## random
 
-[random](random/README.md) is a ChaCha20 generator in the process, one per thread, seeded from the system. A request of 32
-bytes costs about 21 ns, where a system call cost 1.5 µs and OpenSSL's `RAND_bytes` takes 200 ns, so a key, a nonce,
-an ML-KEM encapsulation or an ECDSA signature no longer pays a trip to the kernel. Large requests run at the speed of
-ChaCha20, about 2.4 GB/s on one core.
+[random](random/README.md) is a generator in the process, one per thread, seeded from the system: ChaCha20 fills its
+buffer, and a request over 1 KiB runs AES-256-CTR on the processor's AES instructions, ChaCha20 where it has none
+(DESIGN 957). A request of 32 bytes costs about 21 ns, where a system call cost 1.5 µs and OpenSSL's `RAND_bytes` takes
+200 ns, so a key, a nonce, an ML-KEM encapsulation or an ECDSA signature no longer pays a trip to the kernel. A large
+request runs at the pace of its cipher; its row is measured again with the next run of these tables.
 
 ## The AEADs without the instructions
 

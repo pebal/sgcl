@@ -7,9 +7,11 @@
 // ~/Programming/oracles/go-compress/lzw are inputs of each literal width
 // and what Go's writer makes of them in both bit orders (made by the
 // program in ~/Programming/oracles/go-compress/lzw-oracle): we decompress
-// them and make the same bytes, so Go decompresses what we make.
-#include "common.h"
+// them and make the same bytes, so Go decompresses what we make; and Go's
+// reader itself, run by the test, over what a cut or failed writer leaves.
+#include <tests/compress/common.h>
 
+#include <optional>
 #include <stdexcept>
 
 using namespace compress_test;
@@ -97,7 +99,7 @@ TEST(Lzw_Tests, GoBothWaysAtEveryWidthAndOrder) {
                 std::string go = read_oracle(base + "." + order_name(o) + ".lzw");
                 ASSERT_FALSE(go.empty()) << base;
                 auto got = lzw::decompress(bytes(go), o, w);
-                ASSERT_TRUE(got) << base << " " << order_name(o) << ": " << got.error().message().view();
+                ASSERT_TRUE(got) << base << " " << order_name(o) << ": " << got.error().message().as_string_view();
                 ASSERT_EQ(text(*got), in) << base << " " << order_name(o);
                 auto ours = lzw::compress(bytes(in), o, w);
                 ASSERT_EQ(text(ours), go) << base << " " << order_name(o);
@@ -188,7 +190,7 @@ TEST(Lzw_Tests, TheEndAndCorruptData) {
     ok.code('a');
     ok.code(258);
     auto good = lzw::decompress(bytes(ok.end()), lzw::order::msb, 8);
-    ASSERT_TRUE(good) << good.error().message().view();
+    ASSERT_TRUE(good) << good.error().message().as_string_view();
     EXPECT_EQ(text(*good), "aaa");
     // every bit flipped: an error or other bytes, never a crash (ASan)
     std::string small = text(lzw::compress(bytes(std::string("abracadabra abracadabra abracadabra")), lzw::order::lsb, 8));
@@ -225,19 +227,56 @@ TEST(Lzw_Tests, AFullTableStaysFullUntilAClear) {
             packer more = full;
             packer cleared = full;
             auto filled = lzw::decompress(bytes(full.end()), o, w);
-            ASSERT_TRUE(filled) << filled.error().message().view();
+            ASSERT_TRUE(filled) << filled.error().message().as_string_view();
             EXPECT_EQ(text(*filled), want);
             more.code(1);
             more.code(clear + 2);   // an entry of the full table: the first string made after the clear
             auto over = lzw::decompress(bytes(more.end()), o, w);
-            ASSERT_TRUE(over) << over.error().message().view();
+            ASSERT_TRUE(over) << over.error().message().as_string_view();
             EXPECT_EQ(text(*over), want + char(1) + want.substr(0, 2));
             // with a clear between, it goes on
             cleared.code(clear);
             cleared.code(1);
             auto again = lzw::decompress(bytes(cleared.end()), o, w);
-            ASSERT_TRUE(again) << again.error().message().view();
+            ASSERT_TRUE(again) << again.error().message().as_string_view();
             EXPECT_EQ(text(*again), want + char(1));
+        }
+    }
+}
+
+// Input on which every byte misses the table: the cyclic de Bruijn
+// sequence of order 2 over the 256 bytes (every pair of adjacent bytes
+// once), so each byte makes a code and a clear comes every 3838 of them.
+// A block of 8192 such bytes holds three clears; the encoder gathered a
+// block's codes in room for two (audit compress-enc 1: a stack buffer
+// overflow, seen by ASan, on 65537 bytes, the 8th block). The stream
+// decompresses to the input, at once and through the writer in pieces.
+TEST(Lzw_Tests, InputThatMissesTheTableOnEveryByte) {
+    std::string cycle;   // the least de Bruijn sequence: the Lyndon words i and ij (i < j) in order
+    for (int i = 0; i < 256; ++i) {
+        cycle += char(i);
+        for (int j = i + 1; j < 256; ++j) {
+            cycle += char(i);
+            cycle += char(j);
+        }
+    }
+    ASSERT_EQ(cycle.size(), 65536u);
+    std::string once = cycle + cycle[0];   // every one of the 65536 pairs, the last block holding three clears
+    std::string thrice = cycle + cycle + cycle;
+    for (auto o : {lzw::order::lsb, lzw::order::msb}) {
+        for (const std::string* in : {&once, &thrice}) {
+            auto c = lzw::compress(bytes(*in), o, 8);
+            EXPECT_GT(c.size(), in->size());   // a code of 9..12 bits a byte
+            auto back = lzw::decompress(bytes(text(c)), o, 8);
+            ASSERT_TRUE(back) << order_name(o) << ": " << back.error().message().as_string_view();
+            EXPECT_EQ(text(*back), *in) << order_name(o);
+            sgcl::io::buffer sink;
+            lzw::writer w(sink, o, 8);
+            for (size_t at = 0; at < in->size(); at += 20000) {   // blocks that start elsewhere
+                ASSERT_TRUE(w.write(bytes(in->substr(at, 20000))));
+            }
+            ASSERT_TRUE(w.close());
+            EXPECT_EQ(std::string(reinterpret_cast<const char*>(sink.data().data()), sink.size()), text(c)) << order_name(o);
         }
     }
 }
@@ -303,11 +342,14 @@ TEST(Lzw_Tests, TheAsyncForms) {
 
 namespace {
     struct closable {
+    public:
+        using families = sgcl::families<io::family::closer, io::family::reader>;
+
         std::string data;
-        std::shared_ptr<bool> closed;
+        sgcl::tracked_ptr<bool> closed;   // the test's flag, shared with the copy the reader keeps
         size_t at = 0;
 
-        sgcl::expected<size_t, sgcl::io::error> read(sgcl::slice<std::byte> b) {
+        sgcl::expected<size_t, sgcl::io::error> read(sgcl::span<std::byte> b) {
             size_t n = std::min(b.size(), data.size() - at);
             std::memcpy(b.data(), data.data() + at, n);
             at += n;
@@ -322,7 +364,7 @@ namespace {
 }
 
 TEST(Lzw_Tests, CloseClosesTheSource) {
-    auto closed = std::make_shared<bool>(false);
+    sgcl::tracked_ptr closed = sgcl::make_tracked<bool>(false);
     lzw::reader r(closable{text(lzw::compress(bytes(std::string("xyz")), lzw::order::lsb, 8)), closed}, lzw::order::lsb, 8);
     EXPECT_EQ(text(value_of(r.read_all())), "xyz");
     ASSERT_TRUE(r.close());
@@ -384,6 +426,153 @@ TEST(Lzw_Tests, ResetReusesTheWriterAndTheReader) {
     r.reset(dribble{text(lzw::compress(bytes(std::string("fine")), lzw::order::lsb, 8)), 2});
     EXPECT_FALSE(r.last_error());
     EXPECT_EQ(text(value_of(r.read_all())), "fine");
-    static_assert(noexcept(narrow.reset(std::declval<sgcl::io::writer>())));
-    static_assert(noexcept(r.reset(std::declval<sgcl::io::reader>())));
+    static_assert(!noexcept(narrow.reset(std::declval<sgcl::io::writer>())));   // an empty writer refused (DESIGN 782)
+    static_assert(!noexcept(r.reset(std::declval<sgcl::io::reader>())));   // an empty reader refused (DESIGN 782)
+}
+
+namespace {
+    // Go's compress/lzw run, not read back from files: a program of this
+    // file's own text over the standard library alone, built by the test.
+    // `go_lzw <lsb|msb> <width> <file>` reads the stream to its end code;
+    // with a fourth argument n, exactly n bytes and no further (a reader
+    // that stops at a known size, as a TIFF strip's). A refusal is "ERROR
+    // <what>" on standard error and status 1
+    const char* const GoLzwSource = R"GO(package main
+
+import (
+	"bytes"
+	"compress/lzw"
+	"fmt"
+	"io"
+	"os"
+	"strconv"
+)
+
+func main() {
+	order := lzw.LSB
+	if os.Args[1] == "msb" {
+		order = lzw.MSB
+	}
+	width, _ := strconv.Atoi(os.Args[2])
+	in, err := os.ReadFile(os.Args[3])
+	if err != nil {
+		fail(err)
+	}
+	r := lzw.NewReader(bytes.NewReader(in), order, width)
+	var out []byte
+	if len(os.Args) > 4 {
+		n, _ := strconv.Atoi(os.Args[4])
+		out = make([]byte, n)
+		_, err = io.ReadFull(r, out)
+	} else {
+		out, err = io.ReadAll(r)
+	}
+	if err != nil {
+		fail(err)
+	}
+	os.Stdout.Write(out)
+}
+
+func fail(err error) {
+	fmt.Fprintln(os.Stderr, "ERROR", err)
+	os.Exit(1)
+}
+)GO";
+
+    const go_built& go_lzw() {
+        static const go_built b = build_go_program("lzw_oracle", GoLzwSource, "");
+        return b;
+    }
+
+    std::optional<std::string> go_lzw_run(lzw::order o, int width, const std::string& in, int& capped, size_t known = SIZE_MAX) {
+        const std::string args = order_name(o) + " " + std::to_string(width) + " '" + oracle_input("lzw_oracle_in", in) + "'" +
+                                 (known == SIZE_MAX ? std::string() : " " + std::to_string(known));
+        const capped_run r = run_capped("'" + go_lzw().path + "' " + args);
+        capped += r.capped ? 1 : 0;
+        return r.status == 0 ? std::optional<std::string>(r.out) : std::nullopt;
+    }
+}
+
+// The end code comes only at the close (lzw.h), so what a writer whose
+// output failed leaves has none: the module and Go's reader refuse every
+// prefix of a stream (unexpected_end; Go's "unexpected EOF"). A reader
+// that stops at a known size without asking for the end code (a TIFF
+// strip's) takes a prefix that lacks only the end code as the whole data,
+// Go's and the module's alike (the module's read_full of that size), and
+// the module's next read gives unexpected_end: the data was whole, the
+// stream was not. About 80 runs of Go's reader
+TEST(Lzw_Tests, APrefixWithoutTheEndCodeAsGoReadsIt) {
+    std::mt19937 rng(17);
+    std::string nibbles(30000, '\0');
+    for (auto& c : nibbles) {
+        c = char(rng() % 16);
+    }
+    const std::string mixed = mixed_inputs()[2].second.substr(0, 120000);
+    const bool reference = !go_lzw().path.empty();
+    int capped = 0;
+    for (auto [width, plain] : {std::pair<int, std::string>{8, mixed}, std::pair<int, std::string>{4, nibbles}}) {
+        for (auto o : {lzw::order::lsb, lzw::order::msb}) {
+            SCOPED_TRACE(std::to_string(width) + " " + order_name(o));
+            const std::string whole = text(lzw::compress(bytes(plain), o, width));
+            if (reference) {
+                EXPECT_EQ(go_lzw_run(o, width, whole, capped).value_or("refused"), plain);
+            }
+            for (size_t n = 0; n < whole.size(); n += n < 8 ? 1 : whole.size() / 17 + 1) {
+                const std::string prefix = whole.substr(0, n);
+                auto ours = lzw::decompress(bytes(prefix), o, width);
+                ASSERT_FALSE(ours) << n;
+                EXPECT_EQ(ours.error().code(), compress::errc::unexpected_end) << n;
+                if (reference) {
+                    EXPECT_FALSE(go_lzw_run(o, width, prefix, capped)) << n;
+                }
+            }
+            // the last byte gone: with literals of 8 bits every code has 9
+            // to 12, of which the last byte holds at most 8, so every code of
+            // the data is whole and the end code is not
+            const std::string no_end = whole.substr(0, whole.size() - 1);
+            ASSERT_FALSE(lzw::decompress(bytes(no_end), o, width));
+            lzw::reader r(dribble{no_end, 1000}, o, width);
+            std::string got(plain.size(), '\0');
+            auto full = r.read_full(sgcl::span<std::byte>(reinterpret_cast<std::byte*>(got.data()), got.size()));
+            if (width == 8) {
+                ASSERT_TRUE(full) << full.error().message();
+                EXPECT_EQ(*full, plain.size());
+                EXPECT_EQ(got, plain);
+                std::byte one[1];
+                ASSERT_FALSE(r.read(one));
+                ASSERT_TRUE(r.last_error());
+                EXPECT_EQ(r.last_error()->code(), compress::errc::unexpected_end);
+            }
+            if (reference) {
+                // of 4 bits the end code may have 5 to 8: whether the data is whole there is Go's to say
+                auto known = go_lzw_run(o, width, no_end, capped, plain.size());
+                EXPECT_EQ(known.has_value(), bool(full));
+                if (width == 8) {
+                    EXPECT_EQ(known.value_or("refused"), plain);
+                }
+                EXPECT_FALSE(go_lzw_run(o, width, no_end, capped));
+            }
+            // a writer whose output fails half-way: no end code, refused by both
+            sgcl::tracked_ptr<keeping_failing_after> out = make_tracked<keeping_failing_after>(whole.size() / 2);
+            lzw::writer w(out, o, width);
+            for (size_t at = 0; at < plain.size(); at += 7000) {
+                (void)w.write(bytes(plain.substr(at, 7000)));
+            }
+            auto c = w.close();
+            ASSERT_FALSE(c);
+            EXPECT_TRUE(is_eio(c.error()));
+            EXPECT_EQ(out->calls_after, 0);
+            EXPECT_EQ(out->kept, whole.substr(0, out->kept.size()));
+            auto kept = lzw::decompress(bytes(out->kept), o, width);
+            ASSERT_FALSE(kept);
+            EXPECT_EQ(kept.error().code(), compress::errc::unexpected_end);
+            if (reference) {
+                EXPECT_FALSE(go_lzw_run(o, width, out->kept, capped));
+            }
+        }
+    }
+    EXPECT_EQ(capped, 0);
+    if (!reference) {
+        GTEST_SKIP() << "the module's half run; Go's reader not built: " << go_lzw().why;
+    }
 }

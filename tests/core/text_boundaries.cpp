@@ -8,14 +8,17 @@
 // points at the edges of each encoding's widths, the values that are no
 // code point, a position that cuts one, the empty text, positions at and
 // past the end and npos.
-#include "tests/types.h"
+#include <tests/core/case_folding_tests.h>
+#include <tests/types.h>
 
 #include <compare>
+#include <map>
 #include <ranges>
 #include <sstream>
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <unordered_map>
 #include <vector>
 
 namespace {
@@ -155,7 +158,7 @@ namespace {
             EXPECT_EQ(s.find_last_not_of(bad), s.size() - units_of<CharT>(U"\U0001F600").size());
             size_t pieces = 0;
             for (auto piece : s.split(bad)) {
-                EXPECT_EQ(piece.view(), s.view());
+                EXPECT_EQ(piece.as_string_view(), s.as_string_view());
                 ++pieces;
             }
             EXPECT_EQ(pieces, 1u);
@@ -238,7 +241,7 @@ TEST(TextBoundary_Tests, EqualFoldTakesAnIllFormedByteForItself) {
     EXPECT_TRUE(string("a\xC5Ł").equal_fold("A\xC5ł"));
     EXPECT_TRUE(string("�").equal_fold("�"));
     EXPECT_TRUE(string().equal_fold(""));
-    EXPECT_TRUE(slice<const char>().equal_fold(string()));
+    EXPECT_TRUE(string_slice().equal_fold(string()));
     EXPECT_FALSE(string().equal_fold("\xC5"));
     EXPECT_FALSE(string("\xC5").equal_fold(""));
     // a wide text by its units: a lone surrogate equals itself alone
@@ -299,10 +302,12 @@ TEST(TextBoundary_Tests, Utf8AtTheEdgesOfEachWidth) {
     }
 }
 
-// ascii_run reads eight bytes at a time: a byte over 127 at each place of
-// the word and of the tail, a start at and past the end, npos
+// ascii_run reads eight bytes at a time, a tail as the last word again,
+// a text under eight as two words of four and one of 32 or more out of
+// line: a byte over 127 at each place of the words, the overlapping tail
+// and the long run, a start at and past the end, npos
 TEST(TextBoundary_Tests, AnAsciiRunAtEachPlaceAndPastTheEnd) {
-    for (size_t size : {0, 1, 7, 8, 9, 15, 16, 17, 24}) {
+    for (size_t size : {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 15, 16, 17, 23, 24, 25, 31, 32, 33, 40, 47, 48, 64, 65}) {
         std::string text(size, 'a');
         EXPECT_EQ(utf8::ascii_run(text), size);
         EXPECT_TRUE(utf8::all_ascii(text));
@@ -454,7 +459,7 @@ TEST(StringBoundary_Tests, PositionsAtAndPastTheEnd) {
     EXPECT_TRUE(s.substr(s.size()).empty());
     EXPECT_THROW(s.substr(s.size() + 1), out_of_range);
     EXPECT_THROW(s.substr(npos), out_of_range);
-    EXPECT_EQ(s.substr(0, npos).object(), s.object());
+    EXPECT_EQ(string(s.substr(0, npos)).object(), s.object());
     EXPECT_EQ(s.substr(1, npos).size(), s.size() - 1);
     EXPECT_TRUE(s.as_slice(s.size()).empty());
     EXPECT_THROW(s.as_slice(s.size() + 1), out_of_range);
@@ -514,7 +519,7 @@ namespace {
         EXPECT_EQ(e.find(V()), 0u);
         EXPECT_EQ(e.rfind(V()), 0u);
         EXPECT_EQ(e.find(CharT('a')), npos);
-        EXPECT_TRUE(e.split(CharT(',')).empty() && e.split(V()).empty() && e.fields().empty());
+        EXPECT_TRUE(e.split(CharT(',')).empty() && e.split(S()).empty() && e.fields().empty());
         EXPECT_TRUE(e.trim().empty() && e.trim_left().empty() && e.trim_right().empty());
         EXPECT_TRUE(e.trim_prefix(V()).empty() && e.trim_suffix(V()).empty());
         EXPECT_TRUE(e.to_lower().empty() && e.to_upper().empty());
@@ -594,7 +599,7 @@ TEST(StringBoundary_Tests, ANulInsideALiteral) {
     EXPECT_EQ(whole.replace('\0', 'x'), "axb");
     EXPECT_EQ(whole.replace(U'\0', U'ż'), "ażb");
     EXPECT_EQ(string(std::string_view("\0a\0", 3)).trim(std::string_view("\0", 1)), "a");
-    EXPECT_EQ(whole.trim("\0").object(), whole.object());   // an empty set trims nothing
+    EXPECT_EQ(string(whole.trim("\0")).object(), whole.object());   // an empty set trims nothing
     EXPECT_EQ(whole.trim_prefix("a\0x"), std::string_view("\0b", 2));
     EXPECT_EQ(whole + "c\0d", std::string_view("a\0bc", 4));
     EXPECT_EQ(string::concat(whole, "\0z"), whole);
@@ -627,16 +632,16 @@ TEST(StringBoundary_Tests, AStringMadeFromItself) {
         s = s + s;
         EXPECT_EQ(s, twice);
         s = string(base);
-        s = s + s.view();
+        s = s + s.as_string_view();
         EXPECT_EQ(s, twice);
         s = string(base);
-        s = string::concat(s, s.as_slice(), s.view(), '!');
+        s = string::concat(s, s.as_slice(), s.as_string_view(), '!');
         EXPECT_EQ(s, base + base + base + "!");
         s = string(base);
         s = s.replace(s, s + s);
         EXPECT_EQ(s, twice);
         s = string(base);
-        s = s.replace(s.view().substr(0, 1), s);
+        s = s.replace(s.as_string_view().substr(0, 1), s);
         std::string expected;
         for (char ch : base) {
             expected += ch == base[0] ? base : std::string(1, ch);
@@ -644,7 +649,7 @@ TEST(StringBoundary_Tests, AStringMadeFromItself) {
         EXPECT_EQ(s, expected);
         s = string(base);
         EXPECT_TRUE(s.replace(s, "").empty());
-        s = s.view().substr(1);
+        s = s.as_string_view().substr(1);
         EXPECT_EQ(s, base.substr(1));
         s = string(base);
         s = s.as_slice(1);
@@ -654,13 +659,13 @@ TEST(StringBoundary_Tests, AStringMadeFromItself) {
         EXPECT_EQ(s, twice);
         s = string(base);
         EXPECT_TRUE(s.trim_prefix(s).empty() && s.trim_suffix(s).empty());
-        s = string::join(s.split(s.view().substr(0, 1)), s.view().substr(0, 1));
+        s = string::join(s.split(string(s.substr(0, 1))), s.as_string_view().substr(0, 1));
         EXPECT_EQ(s, base);
         s = string::join(sgcl::vector<string>{s, s}, s);
         EXPECT_EQ(s, base + base + base);
         s = string(base);
         EXPECT_EQ(collect(s.split(s)), (Pieces{"", ""}));
-        EXPECT_EQ(s.substr(0).object(), s.object());
+        EXPECT_EQ(string(s.substr(0)).object(), s.object());
         EXPECT_TRUE(s.equal_fold(s) && s.compare(s) == 0 && s.starts_with(s) && s.ends_with(s) && s.find(s) == 0);
     }
 }
@@ -683,12 +688,15 @@ TEST(StringBoundary_Tests, SplitAndJoinWithEmptyPieces) {
     EXPECT_EQ(collect(string("żó").split("", 3)), (Pieces{"ż", "ó"}));
     EXPECT_EQ(collect(string("\xC5x").split("")), (Pieces{"\xC5", "x"}));   // an ill-formed byte a piece of its own
     EXPECT_EQ(collect(string("a😀b").split(U'😀', 1)), (Pieces{"a😀b"}));
-    // the separator kept inside up to 16 bytes, in a string of its own past them
+    // a std::string separator makes a string at the call at any length (the
+    // 16 bytes kept inside are the array overload's alone): 16 and 17 bytes
+    // split alike; a literal separator past what the pieces keep inside
+    // (4 char32_t) is kept in a string of its own
     const std::string sep16(16, '-'), sep17(17, '-');
-    EXPECT_EQ(collect(string("a" + sep16 + "b" + sep16).split(std::string_view(sep16))), (Pieces{"a", "b", ""}));
-    EXPECT_EQ(collect(string("a" + sep17 + "b").split(std::string_view(sep17))), (Pieces{"a", "b"}));
+    EXPECT_EQ(collect(string("a" + sep16 + "b" + sep16).split(sep16)), (Pieces{"a", "b", ""}));
+    EXPECT_EQ(collect(string("a" + sep17 + "b").split(sep17)), (Pieces{"a", "b"}));
     std::vector<size_t> sizes;
-    for (auto piece : u32string(U"a----b-----c").split(std::u32string_view(U"-----"))) {   // past the 4 kept inside
+    for (auto piece : u32string(U"a----b-----c").split(U"-----")) {   // past the 4 kept inside
         sizes.push_back(piece.size());
     }
     EXPECT_EQ(sizes, (std::vector<size_t>{6, 1}));
@@ -739,10 +747,10 @@ TEST(StringBoundary_Tests, TheSlicesOfAString) {
     EXPECT_EQ(none.rune_count(), 0u);
     EXPECT_TRUE(none.runes().empty());
     EXPECT_TRUE(none.is_valid_utf8());
-    // an empty slice of a string holds it and makes the empty string
+    // an empty piece of a string holds nothing (DESIGN 1025) and makes the empty string
     auto end = s.as_slice(s.size());
     EXPECT_TRUE(end.empty());
-    EXPECT_EQ(end.owner().get(), s.object());
+    EXPECT_EQ(end.owner().get(), nullptr);
     EXPECT_EQ(string(end).object(), nullptr);
     // the whole slice is the same object again; a part is a copy
     EXPECT_EQ(string(s.as_slice()).object(), s.object());
@@ -840,13 +848,13 @@ namespace {
         u16string s{units};
         std::u32string points = points_of(units);
         u32string wide{std::u32string_view(points)};
-        EXPECT_EQ(points_of(s.to_lower().view()), wide.to_lower().view());
-        EXPECT_EQ(points_of(s.to_upper().view()), wide.to_upper().view());
+        EXPECT_EQ(points_of(s.to_lower().as_string_view()), wide.to_lower().as_string_view());
+        EXPECT_EQ(points_of(s.to_upper().as_string_view()), wide.to_upper().as_string_view());
         EXPECT_EQ(s.to_lower().size(), s.size());
         EXPECT_EQ(s.to_upper().size(), s.size());
         if (well_formed) {
-            EXPECT_EQ(text_of<char>(points).to_lower(), text_of<char>(wide.to_lower().view()));
-            EXPECT_EQ(text_of<char>(points).to_upper(), text_of<char>(wide.to_upper().view()));
+            EXPECT_EQ(text_of<char>(points).to_lower(), text_of<char>(wide.to_lower().as_string_view()));
+            EXPECT_EQ(text_of<char>(points).to_upper(), text_of<char>(wide.to_upper().as_string_view()));
         }
         // a text is its own lower and upper case, and its case changes are
         // each other's
@@ -914,12 +922,12 @@ TEST(StringBoundary_Tests, TheCaseOfUtf16SurrogatePairs) {
     for (auto units : lone) {
         same_case_in_every_encoding(units, false);
     }
-    EXPECT_EQ(u16string(lone[0]).to_lower().view(), std::u16string_view(u"a𐐨\xD801", 4));
-    EXPECT_EQ(u16string(lone[2]).to_lower().view(), std::u16string_view(u"\xD801" "a", 2));
-    EXPECT_EQ(u16string(lone[3]).to_lower().view(), std::u16string_view(u"\xD801" "\xD801" "\xDC28", 3));
-    EXPECT_EQ(u16string(lone[4]).to_lower().view(), std::u16string_view(u"\xDC00" "a", 2));
-    EXPECT_EQ(u16string(lone[6]).to_lower().view(), std::u16string_view(u"\xDC00" "\xD801" "a", 3));
-    EXPECT_EQ(u16string(lone[7]).to_lower().view(), std::u16string_view(u"\xDC28" "\xDC00" "𐐨", 4));
+    EXPECT_EQ(u16string(lone[0]).to_lower().as_string_view(), std::u16string_view(u"a𐐨\xD801", 4));
+    EXPECT_EQ(u16string(lone[2]).to_lower().as_string_view(), std::u16string_view(u"\xD801" "a", 2));
+    EXPECT_EQ(u16string(lone[3]).to_lower().as_string_view(), std::u16string_view(u"\xD801" "\xD801" "\xDC28", 3));
+    EXPECT_EQ(u16string(lone[4]).to_lower().as_string_view(), std::u16string_view(u"\xDC00" "a", 2));
+    EXPECT_EQ(u16string(lone[6]).to_lower().as_string_view(), std::u16string_view(u"\xDC00" "\xD801" "a", 3));
+    EXPECT_EQ(u16string(lone[7]).to_lower().as_string_view(), std::u16string_view(u"\xDC28" "\xDC00" "𐐨", 4));
     u16string alone{lone[1]};
     EXPECT_EQ(alone.to_lower().object(), alone.object());
     EXPECT_EQ(alone.to_upper().object(), alone.object());
@@ -975,6 +983,17 @@ TEST(StringBoundary_Tests, EveryCasedCodePointInUtf16) {
         auto s = text_of<char16_t>(std::u32string_view(&c, 1));
         ASSERT_EQ(s.to_lower(), text_of<char16_t>(std::u32string_view(&lo, 1))) << uint32_t(c);
         ASSERT_EQ(s.to_upper(), text_of<char16_t>(std::u32string_view(&up, 1))) << uint32_t(c);
+        // A letter equals its own case changes, but for U+0130 İ and U+0131
+        // ı: their simple mappings reach i and I, and the simple case folding
+        // (CaseFolding.txt, C and S, as Go's EqualFold) has no entry joining
+        // them, only F and T ones, so each is equal to itself alone (DESIGN
+        // 540, decision 2). They are the only two cased code points whose
+        // mappings leave their folding (checked against CaseFolding.txt 16.0
+        // over every code point, 2026-10-11).
+        if ((c | 1) == 0x131) {
+            ASSERT_FALSE(s.equal_fold(s.to_lower()) && s.equal_fold(s.to_upper())) << uint32_t(c);
+            continue;
+        }
         ASSERT_TRUE(s.equal_fold(s.to_lower()) && s.equal_fold(s.to_upper())) << uint32_t(c);
     }
     EXPECT_GT(cased, 2000u);
@@ -984,17 +1003,17 @@ TEST(StringBoundary_Tests, EveryCasedCodePointInUtf16) {
 // prefix or suffix that is the string or longer
 TEST(StringBoundary_Tests, TrimAtItsEdges) {
     string s = "«x»";
-    EXPECT_EQ(s.trim(U"").object(), s.object());
-    EXPECT_EQ(s.trim("").object(), s.object());
+    EXPECT_EQ(string(s.trim(U"")).object(), s.object());
+    EXPECT_EQ(string(s.trim("")).object(), s.object());
     EXPECT_EQ(s.trim(U"«»"), "x");
     EXPECT_TRUE(s.trim(U"«»x").empty());
     EXPECT_TRUE(s.trim_left(U"«»x").empty());
     EXPECT_TRUE(s.trim_right(U"«»x").empty());
-    EXPECT_EQ(s.trim_prefix("").object(), s.object());
-    EXPECT_EQ(s.trim_suffix("").object(), s.object());
+    EXPECT_EQ(string(s.trim_prefix("")).object(), s.object());
+    EXPECT_EQ(string(s.trim_suffix("")).object(), s.object());
     EXPECT_TRUE(s.trim_prefix(s).empty());
-    EXPECT_EQ(s.trim_prefix(s + "x").object(), s.object());
-    EXPECT_EQ(s.trim_suffix("x" + s).object(), s.object());
+    EXPECT_EQ(string(s.trim_prefix(s + "x")).object(), s.object());
+    EXPECT_EQ(string(s.trim_suffix("x" + s)).object(), s.object());
     u16string u = u"😀x😀";
     EXPECT_EQ(u.trim(U"😀"), u"x");
     EXPECT_TRUE(u.trim(U"😀x").empty());
@@ -1028,7 +1047,107 @@ TEST(StringBoundary_Tests, ParseAndToStringAtTheLimitsOfEachType) {
     EXPECT_EQ(to_string(UINT64_MAX), "18446744073709551615");
     EXPECT_EQ(to_string(int8_t(-128)), "-128");
     EXPECT_EQ(to_string('\0').size(), 1u);
-    EXPECT_EQ(parse<int8_t>(to_string(int8_t(INT8_MIN)).view()), INT8_MIN);
-    EXPECT_EQ(parse<uint16_t>(to_string(uint16_t(UINT16_MAX)).view()), UINT16_MAX);
-    EXPECT_EQ(parse<int32_t>(to_string(INT32_MIN).view()), INT32_MIN);
+    EXPECT_EQ(parse<int8_t>(to_string(int8_t(INT8_MIN)).as_string_view()), INT8_MIN);
+    EXPECT_EQ(parse<uint16_t>(to_string(uint16_t(UINT16_MAX)).as_string_view()), UINT16_MAX);
+    EXPECT_EQ(parse<int32_t>(to_string(INT32_MIN).as_string_view()), INT32_MIN);
+}
+
+// The audit of 2026-10-09, core-containers 2 (DESIGN 540, decision 2):
+// U+0130 İ and U+0131 ı have simple mappings to i and I, but the simple case
+// folding (CaseFolding.txt C and S, Go's EqualFold) leaves each equal to
+// itself alone; taken by their mappings, "admın" was equal to "ADMIN"
+TEST(TextBoundary_Tests, TheDottedAndDotlessIAreEqualOnlyToThemselves) {
+    static_assert(!unicode::equal_fold(U'ı', U'i') && !unicode::equal_fold(U'ı', U'I'));
+    static_assert(!unicode::equal_fold(U'İ', U'i') && !unicode::equal_fold(U'İ', U'I'));
+    static_assert(!unicode::equal_fold(U'i', U'ı') && !unicode::equal_fold(U'I', U'İ'));   // either way about
+    static_assert(!unicode::equal_fold(U'İ', U'ı'));
+    static_assert(unicode::equal_fold(U'ı', U'ı') && unicode::equal_fold(U'İ', U'İ'));
+    static_assert(unicode::equal_fold(U'i', U'I'));                                       // the ASCII pair stays
+    // the mappings themselves are unchanged
+    static_assert(unicode::to_upper(U'ı') == U'I' && unicode::to_lower(U'İ') == U'i');
+    EXPECT_FALSE(string("admın").equal_fold("ADMIN"));
+    EXPECT_FALSE(string("İSTANBUL").equal_fold("istanbul"));
+    EXPECT_TRUE(string("İSTANBUL").equal_fold("İstanbul"));
+    EXPECT_FALSE(u16string(std::u16string_view(u"admın")).equal_fold(std::u16string_view(u"ADMIN")));
+    EXPECT_FALSE(u32string(std::u32string_view(U"admın")).equal_fold(std::u32string_view(U"ADMIN")));
+    // the rest of the relation is untouched: Σ, σ and ς; k, K and the Kelvin sign
+    EXPECT_TRUE(unicode::equal_fold(U'ς', U'Σ') && unicode::equal_fold(U'σ', U'Σ') && unicode::equal_fold(U'ς', U'σ'));
+    EXPECT_TRUE(unicode::equal_fold(U'k', U'K') && unicode::equal_fold(U'K', U'K'));
+}
+
+// The simple case folding (CaseFolding.txt, C and S) joins four pairs that
+// share neither a lower nor an upper case, and Go's strings.EqualFold with
+// it: U+03D1 and U+03F4 (both fold to U+03B8), U+0390 and U+1FD3, U+03B0 and
+// U+1FE3, U+FB05 and U+FB06. equal_fold answered no to each (the owner's
+// ruling of 2026-10-10).
+TEST(TextBoundary_Tests, TheFourPairsTheMappingsMissAreEqual) {
+    const char32_t pairs[][2] = {{0x03D1, 0x03F4}, {0x0390, 0x1FD3}, {0x03B0, 0x1FE3}, {0xFB05, 0xFB06}};
+    for (const auto& p : pairs) {
+        EXPECT_TRUE(unicode::equal_fold(p[0], p[1])) << std::hex << uint32_t(p[0]);
+        EXPECT_TRUE(unicode::equal_fold(p[1], p[0])) << std::hex << uint32_t(p[0]);
+        char a[utf8::max_width], b[utf8::max_width];
+        string sa{std::string_view(a, utf8::encode(p[0], a))};
+        string sb{std::string_view(b, utf8::encode(p[1], b))};
+        EXPECT_TRUE(sa.equal_fold(sb.as_string_view())) << std::hex << uint32_t(p[0]);
+        EXPECT_TRUE(u32string(std::u32string_view(&p[0], 1)).equal_fold(std::u32string_view(&p[1], 1)));
+        // and the pairs stay apart from each other
+        for (const auto& q : pairs) {
+            if (&q != &p) {
+                EXPECT_FALSE(unicode::equal_fold(p[0], q[1])) << std::hex << uint32_t(p[0]) << " " << uint32_t(q[1]);
+            }
+        }
+    }
+    // U+03D1 and U+03F4, each with U+03B8 and U+0398 as before: the four are one letter
+    const char32_t thetas[] = {0x03D1, 0x03F4, 0x03B8, 0x0398};
+    for (char32_t c : thetas) {
+        for (char32_t d : thetas) {
+            EXPECT_TRUE(unicode::equal_fold(c, d)) << std::hex << uint32_t(c) << " " << uint32_t(d);
+        }
+    }
+    // in a text: "ϑεός" against "ϴΕΌΣ"
+    EXPECT_TRUE(string("ϑεός").equal_fold("ϴΕΌΣ"));
+    EXPECT_TRUE(string("ﬅ").equal_fold("ﬆ"));
+    // nothing else moved: the ASCII pair, two letters apart, a pair against another
+    EXPECT_TRUE(unicode::equal_fold(U'a', U'A'));
+    EXPECT_FALSE(unicode::equal_fold(U'a', U'b'));
+    EXPECT_FALSE(unicode::equal_fold(char32_t(0x03D1), char32_t(0x0390)));
+}
+
+// equal_fold against CaseFolding.txt itself (C and S, generated into
+// tests/core/case_folding_tests.h): every class of the folding is one
+// letter, and every code point is equal to its own case mappings exactly
+// when they fold alike. A new Unicode that joins two code points sharing no
+// case mapping (as the four pairs above) fails here, which the regex's
+// table of fold partners, checked against equal_fold itself, would not.
+TEST(TextBoundary_Tests, EqualFoldIsTheSimpleCaseFolding) {
+    std::unordered_map<char32_t, char32_t> folds;
+    std::map<char32_t, std::vector<char32_t>> classes;
+    for (const auto& e : ucd::CaseFoldings) {
+        folds[e.from] = e.to;
+        classes[e.to].push_back(e.from);
+    }
+    auto fold = [&](char32_t c) {
+        auto it = folds.find(c);
+        return it == folds.end() ? c : it->second;
+    };
+    size_t pairs = 0;
+    for (auto& [to, members] : classes) {
+        members.push_back(to);
+        for (char32_t a : members) {
+            for (char32_t b : members) {
+                ASSERT_TRUE(unicode::equal_fold(a, b)) << std::hex << uint32_t(a) << " " << uint32_t(b);
+                ++pairs;
+            }
+        }
+    }
+    EXPECT_GT(pairs, 2800u);
+    for (char32_t c = 0; c <= 0x10FFFF; ++c) {
+        if (c >= 0xD800 && c <= 0xDFFF) {
+            continue;
+        }
+        for (char32_t d : {unicode::to_lower(c), unicode::to_upper(c)}) {
+            ASSERT_EQ(unicode::equal_fold(c, d), fold(c) == fold(d)) << std::hex << uint32_t(c) << " " << uint32_t(d);
+            ASSERT_EQ(unicode::equal_fold(d, c), fold(c) == fold(d)) << std::hex << uint32_t(c) << " " << uint32_t(d);
+        }
+    }
 }

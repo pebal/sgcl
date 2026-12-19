@@ -12,8 +12,9 @@
 // persistence, the handle's copies and moves, and threads sharing one jar.
 // The IETF httpwg cookie test corpus is not on this machine (and nothing is
 // downloaded): the cases are written from the RFCs.
-#include "tests/types.h"
-#include "sgcl/net/http/http.h"
+#include <tests/types.h>
+#include <tests/common/temp_dir.h>
+#include <sgcl/net/http/http.h>
 
 #include <atomic>
 #include <filesystem>
@@ -48,7 +49,7 @@ namespace {
     }
 
     std::string temp_path(const char* name) {
-        return (std::filesystem::temp_directory_path() / ("sgcl_cookie_jar_" + std::to_string(::getpid()) + "_" + name)).string();
+        return (sgcl_test::temp_root() / ("sgcl_cookie_jar_" + std::to_string(::getpid()) + "_" + name)).string();
     }
 }
 
@@ -183,7 +184,7 @@ TEST(HttpCookieJar_Tests, CookiesExpireOnTheClock) {
     async::manual_clock clock;
     clock.install();
     net::http::cookie_jar jar;
-    int64_t start = time::now().unix();
+    int64_t start = time::now().unix_seconds();
     put(jar, "http://example.com/", {"a=1; Max-Age=10", "b=2", "c=3; Max-Age=20"});
     auto in = time::datetime::from_unix(start + 15, time::zone::utc()).format(time::http);
     put(jar, "http://example.com/", {sgcl::string::concat("d=4; Expires=", in).c_str()});
@@ -201,10 +202,10 @@ TEST(HttpCookieJar_Tests, AgesAreHeldTo400Days) {
     net::http::cookie_jar jar;
     put(jar, "http://example.com/", {"a=1; Max-Age=999999999999999999999", "b=2; Expires=Fri, 01 Jan 2100 00:00:00 GMT",
                                     "c=3; Max-Age=3600"});
-    int64_t now = time::now().unix();
+    int64_t now = time::now().unix_seconds();
     for (auto& c : jar.all()) {
         ASSERT_TRUE(c.expires);
-        int64_t left = c.expires->unix() - now;
+        int64_t left = c.expires->unix_seconds() - now;
         if (c.name == "c") {
             EXPECT_NEAR(double(left), 3600.0, 5.0);
         } else {
@@ -332,7 +333,7 @@ TEST(HttpCookieJar_Tests, HttpOnlyPartitionedAndExpiresAreShown) {
     EXPECT_TRUE(got[0].secure);
     ASSERT_TRUE(got[0].expires);
     EXPECT_FALSE(got[0].max_age);
-    EXPECT_NEAR(double(got[0].expires->unix() - time::now().unix()), 60.0, 3.0);
+    EXPECT_NEAR(double(got[0].expires->unix_seconds() - time::now().unix_seconds()), 60.0, 3.0);
     // a session cookie has no Expires, a host-only one its host as the domain
     put(jar, "http://www.example.com/", {"b=2"});
     got = jar.cookies(net::url("http://www.example.com/"));
@@ -738,7 +739,7 @@ TEST(HttpCookieJar_Tests, ResponseCookiesReadEverySetCookie) {
 // Threads sharing one jar, setting and reading at once (TSan reads this)
 TEST(HttpCookieJar_Tests, ThreadsShareOneJar) {
     net::http::cookie_jar jar;
-    rooted<net::http::cookie_jar> shared(jar);
+    box<net::http::cookie_jar> shared(jar);
     std::atomic<int> bad{0};
     std::vector<std::thread> threads;
     for (int t : range(8)) {
@@ -749,7 +750,7 @@ TEST(HttpCookieJar_Tests, ThreadsShareOneJar) {
                 std::string field = "k" + std::to_string(t) + "=" + std::to_string(i) + "; Domain=example.com";
                 j.set_cookies(net::url(sgcl::string(host)), {net::http::cookie(sgcl::string(field))});
                 auto h = j.header(net::url(sgcl::string(host)));
-                if (h.view().find("k" + std::to_string(t) + "=" + std::to_string(i)) == std::string_view::npos) {
+                if (h.as_string_view().find("k" + std::to_string(t) + "=" + std::to_string(i)) == std::string_view::npos) {
                     bad.fetch_add(1);
                 }
                 if (i % 50 == 0) {
@@ -765,4 +766,41 @@ TEST(HttpCookieJar_Tests, ThreadsShareOneJar) {
     }
     EXPECT_EQ(bad.load(), 0);
     EXPECT_EQ(jar.size(), 8u);
+}
+
+// save wrote through path + ".tmp", a name others know: a link planted there
+// got the cookies (the session's secrets) written into its target, which
+// keeps its own owner and mode (DESIGN 540, P12, the pattern of audit
+// codec-enc 1). Fails before: the sentinel holds the jar. The temporary is
+// a name of its own made with O_EXCL now (io's atomic write_file)
+TEST(HttpCookieJar_Tests, SaveNeverWritesThroughAPlantedName) {
+    net::http::cookie_jar jar;
+    put(jar, "https://example.com/", {"login=secret; Max-Age=3600"});
+    const std::string path = temp_path("planted-jar.json");
+    const std::string sentinel = temp_path("planted-jar.sentinel");
+    std::filesystem::remove(path);
+    std::filesystem::remove(path + ".tmp");
+    ASSERT_TRUE(io::write_file(sgcl::string(sentinel), sgcl::string("sentinel")));
+    std::filesystem::create_symlink(sentinel, path + ".tmp");
+    ASSERT_TRUE(jar.save(sgcl::string(path)));
+    EXPECT_EQ(io::read_text(sgcl::string(sentinel)).value(), "sentinel");
+    EXPECT_TRUE(std::filesystem::is_symlink(path + ".tmp"));   // not ours: left
+    net::http::cookie_jar back;
+    ASSERT_TRUE(back.load(sgcl::string(path)));
+    EXPECT_EQ(sent(back, "https://example.com/"), "login=secret");
+    // the async form the same; a link at the path itself replaced, never written through
+    std::filesystem::remove(path);
+    std::filesystem::create_symlink(sentinel, path);
+    auto saved = async::spawn([](net::http::cookie_jar j, sgcl::string p) -> async::task<bool> {
+        co_return bool(co_await j.async_save(p));
+    }(jar, sgcl::string(path)));
+    EXPECT_TRUE(saved.wait());
+    EXPECT_FALSE(std::filesystem::is_symlink(path));
+    EXPECT_EQ(io::read_text(sgcl::string(sentinel)).value(), "sentinel");
+    struct stat st;
+    ASSERT_EQ(::stat(path.c_str(), &st), 0);
+    EXPECT_EQ(st.st_mode & 0777, 0600);
+    std::filesystem::remove(path);
+    std::filesystem::remove(path + ".tmp");
+    std::filesystem::remove(sentinel);
 }

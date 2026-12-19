@@ -3,10 +3,10 @@
 # sgcl::io::chdir
 
 ```cpp
-#include "sgcl/io/os.h"   // or "sgcl/io.h"
+#include <sgcl/io/os.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
-    expected<void, error> chdir(const string& path) noexcept;
+    expected<void, error> chdir(string_view path) noexcept;
 }
 ```
 
@@ -36,12 +36,12 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::mkdir_all("site/static");
+    io::mkdir_all("site/static");
     if (auto r = io::chdir("site/static"); r) {
         println("{}", io::path::base(*io::working_dir()));
     }

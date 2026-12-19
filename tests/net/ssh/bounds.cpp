@@ -7,7 +7,8 @@
 // the client's limit of channels, writes of nothing, a connection that dies
 // half-way through a transfer, a server that stops answering keepalives,
 // calls after a close, the public types' values at their ends.
-#include "tests/net/ssh/helpers.h"
+#include <tests/net/ssh/helpers.h>
+#include <tests/common/text_bytes.h>
 
 #include <atomic>
 #include <chrono>
@@ -30,7 +31,7 @@ TEST(SshBounds, DefaultAndMovedFromHandles) {
     EXPECT_TRUE(net::ssh::public_key().bytes().empty());
     EXPECT_FALSE(net::ssh::public_key().is_certificate());
     EXPECT_FALSE(net::ssh::public_key().certificate());
-    EXPECT_FALSE(net::ssh::public_key().verify(slice<const byte>("x"), slice<const byte>("y")));
+    EXPECT_FALSE(net::ssh::public_key().verify(text_bytes("x"), text_bytes("y")));
     auto k = net::ssh::private_key::generate();
     auto moved = std::move(k);
     EXPECT_TRUE(moved);
@@ -46,7 +47,7 @@ TEST(SshBounds, EmptyInput) {
     EXPECT_FALSE(net::ssh::private_key::parse(slice<const byte>()));
     EXPECT_FALSE(net::ssh::public_key::parse(sgcl::string()));
     EXPECT_FALSE(net::ssh::public_key::from_bytes(slice<const byte>()));
-    EXPECT_EQ(net::ssh::known_hosts::parse(sgcl::string()).size(), 0u);
+    EXPECT_EQ(net::ssh::known_hosts::parse(sgcl::string()).value().size(), 0u);
     EXPECT_EQ(net::ssh::authorized_keys::parse(sgcl::string()).size(), 0u);
     LocalServer s(echo_server());
     auto c = *net::ssh::client::connect(s.address(), client_options());
@@ -58,7 +59,7 @@ TEST(SshBounds, EmptyInput) {
     auto sess = *c.open_session();
     EXPECT_TRUE(sess.set_env(sgcl::string(), sgcl::string()));   // the server takes it; the handler decides
     ASSERT_TRUE(sess.exec(sgcl::string("x")));
-    EXPECT_EQ(*sess.input().write(slice<const byte>()), 0u);     // nothing written: no packet
+    EXPECT_EQ(*sess.input().write(span<const byte>()), 0u);     // nothing written: no packet
     ASSERT_TRUE(sess.close_input());
     ASSERT_TRUE(sess.close_input());   // twice: nothing
     vector<byte> none;
@@ -84,9 +85,10 @@ TEST(SshBounds, TheClientsLimitOfChannels) {
     ASSERT_FALSE(over);
     EXPECT_EQ(over.error().code(), net::errc::ssh_channel_refused);
     // one closed: its id is free again once the server's CLOSE is through
+    // (asked until then, within the hang net; a sleep of 100 ms was too short
+    // under load, RULES tests under load)
     ASSERT_TRUE(open[0].close());
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    EXPECT_TRUE(c.open_session());
+    EXPECT_TRUE(test_wait::eventually([&] { return c.open_session().has_value(); }));
 }
 
 TEST(SshBounds, AConnectionThatDiesHalfWay) {
@@ -110,9 +112,12 @@ TEST(SshBounds, AConnectionThatDiesHalfWay) {
         std::this_thread::sleep_for(std::chrono::milliseconds(30));
         s.srv.close();
     });
+    // written until a write fails (within the hang net): a fixed count of
+    // writes could all be through before a late close under load
+    // (RULES, tests under load)
     vector<byte> block(1 << 20);
     expected<size_t, io::error> w = size_t(0);
-    for (int i = 0; i < 1000 && w; ++i) {
+    for (const auto end = std::chrono::steady_clock::now() + test_wait::hang_net(); w && std::chrono::steady_clock::now() < end;) {
         w = sess.input().write(block.as_slice());
     }
     killer.join();
@@ -234,11 +239,18 @@ TEST(SshBounds, SessionsClosedBeforeTheyStart) {
     srv.max_sessions = 2;
     LocalServer s(srv);
     auto c = *net::ssh::client::connect(s.address(), client_options());
+    // each open asked again while the room of the one closed before is not
+    // back yet (the server's CLOSE in flight), within the hang net: a sleep
+    // of 5 ms between them was too short under load (RULES, tests
+    // under load); a room never given back fails at the third
     for (int i = 0; i < 20; ++i) {
         auto sess = c.open_session();
+        for (const auto end = std::chrono::steady_clock::now() + test_wait::hang_net(); !sess && std::chrono::steady_clock::now() < end;) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            sess = c.open_session();
+        }
         ASSERT_TRUE(sess) << i << ": " << text(sess.error().message());
         ASSERT_TRUE(sess->close());
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
     EXPECT_EQ(text(c.run(sgcl::string("still"))->out), "cmd=still sub= in=");
 }

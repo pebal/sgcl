@@ -36,8 +36,8 @@ vector is destroyed. It does not keep the buffer alive; a [slice](../slice/READM
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -7,11 +7,13 @@
 // an unsynchronized clock, a stray answer, no answer) and against an SNTP
 // server of Python's (python/server.py), and the timestamps' conversions
 // of RFC 5905 (the eras of 2036) on their own; net::ping on the loopback.
-#include "tests/types.h"
-#include "tests/source_root.h"
-#include "sgcl/net/net.h"
-#include "sgcl/net/ntp.h"
-#include "sgcl/net/ping.h"
+#include <tests/types.h>
+#include <tests/net/helper_process.h>
+#include <tests/source_root.h>
+#include <sgcl/net/net.h>
+#include <sgcl/net/ntp.h>
+#include <sgcl/net/ping.h>
+#include <tests/common/text_bytes.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -20,7 +22,25 @@ namespace {
     namespace nd = sgcl::net::ntp::detail;
 
     std::string str(const sgcl::string& s) {
-        return std::string(s.view());
+        return std::string(s.as_string_view());
+    }
+
+    // A query whose answer comes: its wait a net (RULES, tests under
+    // load), not a measure
+    net::ntp::options patient() {
+        net::ntp::options o;
+        o.timeout = std::chrono::seconds(30);
+        return o;
+    }
+
+    // NTP's own bound (RFC 5905 §8): with the server's clock exactly `want_ms`
+    // ahead of this one, the offset found is off by at most half the delay,
+    // however the two ways shared it (a loaded machine's late task moves the
+    // offset, never past this); 1 ms for the timestamps' rounding. It was
+    // 50 ms around the offset, which an uneven 100 ms on a loaded machine passed
+    void expect_offset(const net::ntp::response& r, int64_t want_ms) {
+        const int64_t off = r.offset.nanoseconds() - want_ms * 1000000;
+        EXPECT_LE(off < 0 ? -off : off, r.delay.nanoseconds() / 2 + 1000000) << "offset " << r.offset.nanoseconds() << " ns, delay " << r.delay.nanoseconds() << " ns";
     }
 
     // A server of one behaviour: its clock off by the offset, or a KoD, or unsynchronized, or silent
@@ -32,9 +52,11 @@ namespace {
         Ntpd(mode m, int64_t offset_ms = 0) {
             sock = net::udp::bind(sgcl::string("127.0.0.1:0")).value();
             serving = async::spawn([](net::udp::socket u, mode m, int64_t offset_ms) -> async::task<> {
-                uint8_t in[128];
+                // an asynchronous receive keeps its buffer: owned (DESIGN 682)
+                sgcl::vector<byte> in_buf(128);
+                const uint8_t* in = reinterpret_cast<const uint8_t*>(in_buf.data());
                 for (;;) {
-                    auto d = co_await u.async_receive_from(slice<byte>(reinterpret_cast<byte*>(in), sizeof in));
+                    auto d = co_await u.async_receive_from(in_buf.as_slice());
                     if (!d) {
                         co_return;
                     }
@@ -71,9 +93,9 @@ namespace {
                         uint8_t stray[48];
                         std::copy(out, out + 48, stray);
                         stray[24] ^= 0xFF;   // an answer to another query: passed over
-                        (void)co_await u.async_send_to(slice<const byte>(reinterpret_cast<const byte*>(stray), 48), d->from);
+                        (void)co_await u.async_send_to(kept_bytes(span<const byte>(reinterpret_cast<const byte*>(stray), 48)), d->from);
                     }
-                    (void)co_await u.async_send_to(slice<const byte>(reinterpret_cast<const byte*>(out), 48), d->from);
+                    (void)co_await u.async_send_to(kept_bytes(span<const byte>(reinterpret_cast<const byte*>(out), 48)), d->from);
                 }
             }(sock, m, offset_ms));
         }
@@ -107,33 +129,40 @@ TEST(Ntp, Timestamps) {
 
 TEST(Ntp, QueryAndOffset) {
     Ntpd server(Ntpd::mode::good, 2500);
-    auto r = net::ntp::query(server.address());
+    const int64_t before = time::now().unix_nano();
+    auto r = net::ntp::query(server.address(), patient());
+    const int64_t after = time::now().unix_nano();
     ASSERT_TRUE(r) << str(r.error().message());
-    EXPECT_NEAR(double(r->offset.milliseconds()), 2500.0, 50.0);
+    expect_offset(*r, 2500);
+    // the delay is part of the query's own time on this clock (it was under
+    // 1 s, a latency a loaded machine could pass)
     EXPECT_GE(r->delay.nanoseconds(), 0);
-    EXPECT_LT(r->delay.milliseconds(), 1000);
+    EXPECT_LE(r->delay.nanoseconds(), after - before + 1000000);
     EXPECT_EQ(r->stratum, 2);
     EXPECT_EQ(r->version, 4);
     EXPECT_EQ(r->poll, 6);
     EXPECT_NEAR(r->precision, 1.0 / (1 << 20), 1e-9);
     EXPECT_EQ(str(r->reference_id), "10.0.0.1");
-    EXPECT_NEAR(double(r->time.unix() - time::now().unix()), 2.5, 1.5);
-    EXPECT_NEAR(double(r->time.unix() - r->reference_time.unix()), 60.0, 1.0);
+    // the server's clock when it answered: within the query on this clock,
+    // 2.5 s ahead (it was read against a later now, ±1.5 s)
+    EXPECT_GE(r->time.unix_nano(), before + int64_t(2500) * 1000000 - 1000000);
+    EXPECT_LE(r->time.unix_nano(), after + int64_t(2500) * 1000000 + 1000000);
+    EXPECT_NEAR(double(r->time.unix_seconds() - r->reference_time.unix_seconds()), 60.0, 1.0);
     // a stray answer first: passed over, the right one taken
     Ntpd stray(Ntpd::mode::stray_first);
-    auto s = net::ntp::query(stray.address());
+    auto s = net::ntp::query(stray.address(), patient());
     ASSERT_TRUE(s) << str(s.error().message());
-    EXPECT_NEAR(double(s->offset.milliseconds()), 0.0, 50.0);
+    expect_offset(*s, 0);
 }
 
 TEST(Ntp, Refusals) {
     Ntpd kod(Ntpd::mode::kod);
-    auto k = net::ntp::query(kod.address());
+    auto k = net::ntp::query(kod.address(), patient());
     ASSERT_FALSE(k);
     EXPECT_EQ(k.error().code(), net::ntp::errc::kiss_of_death);
     EXPECT_EQ(str(k.error().path()), "RATE");
     Ntpd unsync(Ntpd::mode::unsync);
-    EXPECT_EQ(net::ntp::query(unsync.address()).error().code(), net::ntp::errc::unsynchronized);
+    EXPECT_EQ(net::ntp::query(unsync.address(), patient()).error().code(), net::ntp::errc::unsynchronized);
     Ntpd silent(Ntpd::mode::silent);
     net::ntp::options o;
     o.timeout = std::chrono::milliseconds(200);
@@ -154,18 +183,19 @@ TEST(Ntp, Refusals) {
 }
 
 TEST(Ntp, PythonServer) {
-    if (std::system("command -v python3 > /dev/null 2>&1") != 0) {
+    if (!test_helpers::have_tool("python3")) {
         GTEST_SKIP() << "no python3";
     }
     std::string script = (source_root() / "tests/net/ntp/python/server.py").string();
-    FILE* p = popen(("python3 " + script + " -1.25").c_str(), "r");
+    // stopped on every way out, under the cap of a program that serves
+    test_helpers::helper_process p("python3 " + script + " -1.25", test_helpers::ServeCap);
     ASSERT_TRUE(p);
-    char line[64] = {};
-    ASSERT_TRUE(fgets(line, sizeof line, p));
-    auto r = net::ntp::query(sgcl::string("127.0.0.1:" + std::string(line, std::strlen(line) - 1)));
-    pclose(p);
+    std::string port;
+    ASSERT_TRUE(p.read_line(port)) << p.note();
+    auto r = net::ntp::query(sgcl::string("127.0.0.1:" + port), patient());
+    p.stop();
     ASSERT_TRUE(r) << str(r.error().message());
-    EXPECT_NEAR(double(r->offset.milliseconds()), -1250.0, 50.0);
+    expect_offset(*r, -1250);
     EXPECT_EQ(r->stratum, 2);
     EXPECT_EQ(str(r->reference_id), "192.0.2.1");
     EXPECT_EQ(r->root_delay.nanoseconds(), 3906250);       // 0x100 / 65536 s
@@ -173,15 +203,23 @@ TEST(Ntp, PythonServer) {
 }
 
 TEST(Ping, Loopback) {
-    auto r = net::ping("127.0.0.1");
+    // the replies' waits nets (RULES, tests under load), not measures
+    net::ping_options patient;
+    patient.timeout = std::chrono::seconds(30);
+    const auto start = sgcl::clock::now();
+    auto r = net::ping("127.0.0.1", patient);
+    const auto took = sgcl::clock::now() - start;
     if (!r && (r.error().code() == std::errc::permission_denied || r.error().code() == std::errc::operation_not_permitted)) {
         GTEST_SKIP() << "no ICMP socket here: " << str(r.error().message());
     }
     ASSERT_TRUE(r) << str(r.error().message());
     EXPECT_EQ(str(r->from.to_string()), "127.0.0.1");
-    EXPECT_LT(r->rtt.milliseconds(), 1000);
+    // the round trip is part of the call's own time on the same clock (it
+    // was under 1 s, a latency a loaded machine could pass)
+    EXPECT_GE(r->rtt.nanoseconds(), 0);
+    EXPECT_LE(r->rtt.nanoseconds(), std::chrono::duration_cast<std::chrono::nanoseconds>(took).count());
     EXPECT_EQ(r->bytes, 64u);
-    net::ping_options o;
+    net::ping_options o = patient;
     o.size = 1000;
     o.ttl = 5;
     auto big = net::ping("localhost", o);
@@ -194,10 +232,10 @@ TEST(Ping, Loopback) {
     // many at once, each its own reply
     vector<async::task<bool>> all;
     for (int i = 0; i < 16; ++i) {
-        all.push_back(async::spawn([]() -> async::task<bool> {
-            auto r = co_await net::async_ping(sgcl::string("127.0.0.1"));
+        all.push_back(async::spawn([](net::ping_options o) -> async::task<bool> {
+            auto r = co_await net::async_ping(sgcl::string("127.0.0.1"), o);
             co_return bool(r);
-        }()));
+        }(patient)));
     }
     for (auto& t : all) {
         EXPECT_TRUE(t.wait());

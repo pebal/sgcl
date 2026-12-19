@@ -3,7 +3,7 @@
 # sgcl::async::parallel_options
 
 ```cpp
-#include "sgcl/async/parallel.h"   // or "sgcl/async.h"
+#include <sgcl/async/parallel.h>   // or <sgcl/async.h>
 
 namespace sgcl::async {
     struct parallel_options {
@@ -30,8 +30,8 @@ differs: `async::parallel_for(n, f, {.lanes = 4})`, `{.grain = 1}`.
 One lane is the caller alone, as lane `0`; two lanes give lane numbers below two:
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 #include <atomic>
 

@@ -3,7 +3,7 @@
 # sgcl::net::ssh::authorized_keys::parse
 
 ```cpp
-static authorized_keys parse(const string& text) noexcept;
+static authorized_keys parse(string_view text) noexcept;
 ```
 
 The lines of a text in the file's format; lines that cannot be read are passed over.
@@ -29,14 +29,16 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/ssh.h"
+#include <sgcl/io.h>
+#include <sgcl/net/ssh.h>
 
 using namespace sgcl;
 
 int main() {
-    net::ssh::public_key key = net::ssh::public_key::parse(io::read_text("tests/net/ssh/testdata/p256.pub"));
-    net::ssh::authorized_keys keys = net::ssh::authorized_keys::parse("# comment\ncommand=\"uptime\" " + key.to_string());
+    net::ssh::public_key key =
+        net::ssh::public_key::parse(io::read_text("tests/net/ssh/testdata/p256.pub"));
+    net::ssh::authorized_keys keys =
+        net::ssh::authorized_keys::parse("# comment\ncommand=\"uptime\" " + key.to_string());
     println("{}", keys.find(key)->option("command"));
 }
 ```

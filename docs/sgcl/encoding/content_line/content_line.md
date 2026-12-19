@@ -3,9 +3,9 @@
 # sgcl::encoding::content_line::content_line
 
 ```cpp
-content_line() noexcept;                                                                            // (1)
-content_line(const string& name, const string& value) noexcept;                                     // (2)
-content_line(const string& name, const vector<parameter>& params, const string& value) noexcept;    // (3)
+content_line() noexcept;                                                                          // (1)
+content_line(string_view name, const string& value) noexcept;                                     // (2)
+content_line(string_view name, const vector<parameter>& params, const string& value) noexcept;    // (3)
 ```
 
 1. No name, no value: a line [to_string](to_string.md) refuses until a name is given.
@@ -34,8 +34,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

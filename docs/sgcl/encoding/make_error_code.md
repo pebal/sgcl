@@ -3,7 +3,7 @@
 # sgcl::encoding::make_error_code
 
 ```cpp
-#include "sgcl/encoding/error.h"   // or "sgcl/encoding.h"
+#include <sgcl/encoding/error.h>   // or <sgcl/encoding.h>
 
 namespace sgcl::encoding {
     error_code make_error_code(errc e) noexcept;
@@ -37,8 +37,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

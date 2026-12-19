@@ -31,8 +31,8 @@ An empty set may still have buckets: [clear](clear.md) and the erasures keep the
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

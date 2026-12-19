@@ -3,12 +3,13 @@
 # sgcl::encoding::xml::writer::cdata
 
 ```cpp
-writer& cdata(const string& t) noexcept;
+const writer& cdata(string_view t) const;
 ```
 
 Writes `t` as a CDATA section, `<![CDATA[t]]>`, nothing in it escaped. A text holding `]]>`, which would end the
-section, is written as two sections, split inside it; a character XML cannot hold is written as U+FFFD. A reader
-gives the section as text.
+section, is written as two sections, split inside it; a carriage return, which a reader would make a line feed inside
+a section, is written between two sections as `&#xD;`; a character XML cannot hold is written as U+FFFD. A reader
+gives the sections as one text, the one given.
 
 ## Parameters
 
@@ -26,13 +27,13 @@ Linear in the length of `t`.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

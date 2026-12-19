@@ -34,8 +34,8 @@ guarantee ([Stack roots](../../../garbage_collector/overview.md#stack-roots)).
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

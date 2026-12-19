@@ -10,7 +10,7 @@
 // checked against what the operation's page says in its Exceptions: the
 // size the elements walked, none twice, none lost, none moved from, the
 // argument as it was.
-#include "tests/throwing.h"
+#include <tests/throwing.h>
 
 #include <algorithm>
 #include <set>

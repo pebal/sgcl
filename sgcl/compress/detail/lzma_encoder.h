@@ -5,8 +5,12 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "lzma_decoder.h"
-#include "../../core/detail/bytes.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/compress/detail/lzma_decoder.h>
+#include <sgcl/compress/detail/match_count.h>
+#include <sgcl/compress/detail/range_coder.h>
+#include <sgcl/core/detail/os.h>
 
 #include <algorithm>
 #include <bit>
@@ -14,10 +18,9 @@
 #include <cstdint>
 #include <cstring>
 #include <memory>
-#include <stdexcept>
 #include <vector>
 
-namespace sgcl::compress::detail {
+namespace sgcl::inline v1::compress::detail {
     // Where LzmaEncoder::run stopped: everything it could code done (all
     // of the data when finishing; else what the lookahead allows), the
     // budget spent, or an LZMA2 chunk full
@@ -41,38 +44,7 @@ namespace sgcl::compress::detail {
         uint32_t nice = 64;
         uint32_t depth = 48;
 
-        static LzmaEncoderSettings of(int level, bool extreme) {
-            static constexpr uint8_t dict_bits[] = {18, 20, 21, 22, 22, 23, 23, 24, 25, 26};
-            static constexpr uint8_t fast_depth[] = {4, 8, 24, 48};
-            if (level < 0 || level > 9) {
-                throw std::invalid_argument("compress::lzma: level 0..9");
-            }
-            LzmaEncoderSettings s;
-            s.props.dictionary = uint32_t(1) << dict_bits[level];
-            if (level <= 3) {
-                s.optimal = false;
-                s.tree = false;
-                s.nice = level <= 1 ? 128 : 273;
-                s.depth = fast_depth[level];
-            } else {
-                s.optimal = true;
-                s.tree = true;
-                s.nice = level == 4 ? 16 : level == 5 ? 32 : 64;
-                s.depth = 16 + s.nice / 2;
-            }
-            if (extreme) {
-                s.optimal = true;
-                s.tree = true;
-                if (level == 3 || level == 5) {
-                    s.nice = 192;
-                    s.depth = 16 + s.nice / 2;
-                } else {
-                    s.nice = 273;
-                    s.depth = 512;
-                }
-            }
-            return s;
-        }
+        SGCL_API static LzmaEncoderSettings of(int level, bool extreme);
     };
 
     // The finder of repeats: every position of the data goes in, in order,
@@ -99,30 +71,27 @@ namespace sgcl::compress::detail {
         size_t read = 0;
         size_t end = 0;
 
-        void init(uint32_t dictionary, uint32_t nice, uint32_t depth, bool tree) noexcept {
-            _cyclic = dictionary + 1;
-            _nice = nice;
-            _depth = depth;
-            _tree = tree;
-            uint32_t bits = std::clamp<uint32_t>(uint32_t(std::bit_width(dictionary - 1)) - 1, 16, 24);
-            _hash4_shift = 32 - bits;
-            size_t hash_entries = Hash2Size + Hash3Size + (size_t(1) << bits);
-            _hash.reset(new uint32_t[hash_entries]());
-            _hash3 = _hash.get() + Hash2Size;
-            _hash4 = _hash3 + Hash3Size;
-            _son.reset(new uint32_t[size_t(_cyclic) * (tree ? 2 : 1)]);
-            _hash_entries = hash_entries;
-            _pos = _cyclic;
-            _cyc = 0;
+        // The tables for a dictionary: the four-byte hash of about half
+        // its positions (2^10 to 2^24 entries), the two- and three-byte ones
+        // of as many up to 2^16, and the links of every position
+        SGCL_API void init(uint32_t dictionary, uint32_t nice, uint32_t depth, bool tree) noexcept;
+
+        // The dictionary the tables are for (0: none yet)
+        SGCL_INLINE_HOT uint32_t dictionary() const noexcept {
+            return _cyclic ? _cyclic - 1 : 0;
         }
 
-        // A new stream: the tables emptied, their memory kept
+        // The plain memory the tables hold (the hashes and the links)
+        SGCL_INLINE_HOT size_t held_bytes() const noexcept {
+            return _hash_entries ? (_hash_entries + size_t(_cyclic) * (_tree ? 2 : 1)) * sizeof(uint32_t) : 0;
+        }
+
+        // A new stream: the tables emptied, their memory kept; the window's
+        // bytes (read, end) left to the caller
         SGCL_INLINE_HOT void restart() noexcept {
             std::fill(_hash.get(), _hash.get() + _hash_entries, 0u);
             _pos = _cyclic;
             _cyc = 0;
-            read = 0;
-            end = 0;
         }
 
         // The matches at the current position, into m; the position moves on
@@ -137,8 +106,8 @@ namespace sgcl::compress::detail {
             const uint8_t* cur = data + read;
             uint32_t v;
             std::memcpy(&v, cur, 4);
-            uint32_t h2 = v & 0xFFFF;
-            uint32_t h3 = ((v & 0xFFFFFF) * 0x9E3779B1u) >> (32 - 16);
+            uint32_t h2 = v & _hash2_mask;
+            uint32_t h3 = ((v & 0xFFFFFF) * 0x9E3779B1u) >> _hash3_shift;
             uint32_t h4 = (v * 0x9E3779B1u) >> _hash4_shift;
             uint32_t d2 = _pos - _hash[h2];
             uint32_t d3 = _pos - _hash3[h3];
@@ -149,7 +118,7 @@ namespace sgcl::compress::detail {
             uint32_t count = 0;
             uint32_t best = 1;
             uint32_t best_delta = 0;
-            if (d2 < _cyclic && *(cur - d2) == cur[0]) {
+            if (d2 < _cyclic && _two(cur - d2) == _two(cur)) {   // the table of a small dictionary keeps fewer bits of the two bytes
                 best = 2;
                 best_delta = d2;
                 m[count++] = {2, d2 - 1};
@@ -197,8 +166,8 @@ namespace sgcl::compress::detail {
                 const uint8_t* cur = data + read;
                 uint32_t v;
                 std::memcpy(&v, cur, 4);
-                uint32_t h2 = v & 0xFFFF;
-                uint32_t h3 = ((v & 0xFFFFFF) * 0x9E3779B1u) >> (32 - 16);
+                uint32_t h2 = v & _hash2_mask;
+                uint32_t h3 = ((v & 0xFFFFFF) * 0x9E3779B1u) >> _hash3_shift;
                 uint32_t h4 = (v * 0x9E3779B1u) >> _hash4_shift;
                 uint32_t next = _hash4[h4];
                 _hash[h2] = _pos;
@@ -220,24 +189,15 @@ namespace sgcl::compress::detail {
         }
 
     private:
-        static constexpr uint32_t Hash2Size = uint32_t(1) << 16;
-        static constexpr uint32_t Hash3Size = uint32_t(1) << 16;
+        static SGCL_LZMA_INLINE uint16_t _two(const uint8_t* p) noexcept {
+            uint16_t x;
+            std::memcpy(&x, p, 2);
+            return x;
+        }
 
         // The bytes of a and b equal from len on, up to limit
         static SGCL_LZMA_INLINE uint32_t _extend(const uint8_t* a, const uint8_t* b, uint32_t len, uint32_t limit) noexcept {
-            while (len + 8 <= limit) {
-                uint64_t x, y;
-                std::memcpy(&x, a + len, 8);
-                std::memcpy(&y, b + len, 8);
-                if (uint64_t d = x ^ y) {
-                    return len + uint32_t(std::countr_zero(d) >> 3);
-                }
-                len += 8;
-            }
-            while (len < limit && a[len] == b[len]) {
-                ++len;
-            }
-            return len;
+            return uint32_t(match_count(a, b, len, limit));
         }
 
         // A longest match at the nice length goes on as far as it may
@@ -260,125 +220,20 @@ namespace sgcl::compress::detail {
 
         // Every entry moved down so that the position is the dictionary's
         // size again; entries out of reach become 0
-        void _normalize() noexcept {
-            uint32_t sub = _pos - _cyclic;
-            auto fix = [sub](uint32_t* p, size_t n) noexcept {
-                for (size_t i = 0; i < n; ++i) {
-                    p[i] = p[i] <= sub ? 0 : p[i] - sub;
-                }
-            };
-            fix(_hash.get(), _hash_entries);
-            fix(_son.get(), size_t(_cyclic) * (_tree ? 2 : 1));
-            _pos -= sub;
-        }
+        SGCL_API void _normalize() noexcept;
 
         SGCL_LZMA_INLINE uint32_t _slot(uint32_t delta) const noexcept {
             return _cyc - delta + (delta > _cyc ? _cyclic : 0);
         }
 
-        uint32_t _chain_find(const uint8_t* cur, uint32_t next, uint32_t limit, uint32_t best, Match* m, uint32_t count) noexcept {
-            _son[_cyc] = next;
-            uint32_t depth = _depth;
-            for (;;) {
-                uint32_t delta = _pos - next;
-                if (depth-- == 0 || delta >= _cyclic) {
-                    return count;
-                }
-                const uint8_t* p = cur - delta;
-                next = _son[_slot(delta)];
-                if (p[best] == cur[best] && p[0] == cur[0]) {
-                    uint32_t len = _extend(cur, p, 1, limit);
-                    if (len > best) {
-                        best = len;
-                        m[count++] = {len, delta - 1};
-                        if (len == limit) {
-                            return count;
-                        }
-                    }
-                }
-            }
-        }
+        SGCL_API uint32_t _chain_find(const uint8_t* cur, uint32_t next, uint32_t limit, uint32_t best, Match* m, uint32_t count) noexcept;
 
         // The search down the tree: every node visited is put on the side
         // of the new position its bytes sort to, so that the new position
         // becomes the root with the old tree split under it
-        uint32_t _tree_find(const uint8_t* cur, uint32_t next, uint32_t limit, uint32_t best, Match* m, uint32_t count) noexcept {
-            uint32_t* left = _son.get() + size_t(_cyc) * 2 + 1;    // where the next node greater than cur goes
-            uint32_t* right = _son.get() + size_t(_cyc) * 2;       // and the next node less
-            uint32_t len_left = 0, len_right = 0;
-            uint32_t depth = _depth;
-            for (;;) {
-                uint32_t delta = _pos - next;
-                if (depth-- == 0 || delta >= _cyclic) {
-                    *left = 0;
-                    *right = 0;
-                    return count;
-                }
-                uint32_t* pair = _son.get() + size_t(_slot(delta)) * 2;
-                const uint8_t* p = cur - delta;
-                uint32_t len = std::min(len_left, len_right);
-                if (p[len] == cur[len]) {
-                    len = _extend(cur, p, len + 1, limit);
-                    if (len > best) {
-                        best = len;
-                        m[count++] = {len, delta - 1};
-                        if (len == limit) {
-                            *right = pair[0];
-                            *left = pair[1];
-                            return count;
-                        }
-                    }
-                }
-                if (p[len] < cur[len]) {
-                    *right = next;
-                    right = pair + 1;
-                    next = *right;
-                    len_right = len;
-                } else {
-                    *left = next;
-                    left = pair;
-                    next = *left;
-                    len_left = len;
-                }
-            }
-        }
+        SGCL_API uint32_t _tree_find(const uint8_t* cur, uint32_t next, uint32_t limit, uint32_t best, Match* m, uint32_t count) noexcept;
 
-        void _tree_insert(const uint8_t* cur, uint32_t next, uint32_t limit) noexcept {
-            uint32_t* left = _son.get() + size_t(_cyc) * 2 + 1;
-            uint32_t* right = _son.get() + size_t(_cyc) * 2;
-            uint32_t len_left = 0, len_right = 0;
-            uint32_t depth = _depth;
-            for (;;) {
-                uint32_t delta = _pos - next;
-                if (depth-- == 0 || delta >= _cyclic) {
-                    *left = 0;
-                    *right = 0;
-                    return;
-                }
-                uint32_t* pair = _son.get() + size_t(_slot(delta)) * 2;
-                const uint8_t* p = cur - delta;
-                uint32_t len = std::min(len_left, len_right);
-                if (p[len] == cur[len]) {
-                    len = _extend(cur, p, len + 1, limit);
-                    if (len == limit) {
-                        *right = pair[0];
-                        *left = pair[1];
-                        return;
-                    }
-                }
-                if (p[len] < cur[len]) {
-                    *right = next;
-                    right = pair + 1;
-                    next = *right;
-                    len_right = len;
-                } else {
-                    *left = next;
-                    left = pair;
-                    next = *left;
-                    len_left = len;
-                }
-            }
-        }
+        SGCL_API void _tree_insert(const uint8_t* cur, uint32_t next, uint32_t limit) noexcept;
 
         std::unique_ptr<uint32_t[]> _hash;   // the two-byte table, then the three- and the four-byte ones
         uint32_t* _hash3 = nullptr;
@@ -386,6 +241,8 @@ namespace sgcl::compress::detail {
         size_t _hash_entries = 0;
         std::unique_ptr<uint32_t[]> _son;    // per position of the dictionary: the chain's link, or the tree's two
         uint32_t _hash4_shift = 16;
+        uint32_t _hash3_shift = 16;
+        uint32_t _hash2_mask = 0xFFFF;
         uint32_t _cyclic = 0;
         uint32_t _cyc = 0;
         uint32_t _pos = 0;
@@ -418,57 +275,30 @@ namespace sgcl::compress::detail {
             return _dictionary;
         }
 
-        // A new stream with the same settings: the window and the tables kept
-        void restart() noexcept {
-            _reset_model();
-            _rc.reset();
-            _total = 0;
-            _at = 0;
-            _have_look = false;
-            _path_at = _path_len = 0;
-            _prices_ready = false;
-            _match_count = _align_count = 0;
-            if (_ready) {
-                _mf.restart();
-            }
+        // The plain memory the encoder holds besides its object: the match
+        // finder's tables, the window, the parser's positions, the literal
+        // probabilities and its own sink (a stream's holder counts it,
+        // CountedEngine)
+        SGCL_INLINE_HOT size_t held_bytes() const noexcept {
+            size_t parser = _parser_room ? (_s.optimal ? _parser_room * sizeof(Opt) : 0) + (_parser_room + 2) * sizeof(Step) : 0;
+            return _mf.held_bytes() + _allocated + parser + size_t(_s.props.literal_probs()) * sizeof(uint16_t) + _sink.capacity();
         }
+
+        // A new stream with the same settings: the window and the tables
+        // kept (the tables for the settings' dictionary; smaller ones
+        // made again when the next stream needs more)
+        SGCL_API void restart() noexcept;
 
         // The whole of the data, in place (the caller keeps it alive); the
         // dictionary no larger than the data needs
-        void attach(const uint8_t* p, size_t n) noexcept {
-            if (n < _dictionary) {
-                _dictionary = std::max(_round_dictionary(uint32_t(n)), lzma_model::DictionaryMin);
-            }
-            _mf.init(_dictionary, _s.nice, _s.depth, _s.tree);
-            _mf.data = p;
-            _mf.read = 0;
-            _mf.end = n;
-            _ready = true;
-        }
+        SGCL_API void attach(const uint8_t* p, size_t n) noexcept;
 
         // Bytes of a stream into the window: as many as there is room for
-        // (0: run first, then write again)
-        size_t append(const uint8_t* p, size_t n) noexcept {
-            if (!_ready) {
-                // LZMA2 may store a chunk as it is: its bytes stay in the window
-                _keep = std::max<size_t>(_dictionary, _chunked ? ChunkUnpacked : 0) + 64;
-                _capacity = _keep + std::max<size_t>(_dictionary / 4, size_t(1) << 20) + Lookahead;
-                _window.reset(new uint8_t[_capacity]);
-                _mf.init(_dictionary, _s.nice, _s.depth, _s.tree);
-                _mf.data = _window.get();
-                _ready = true;
-            }
-            if (_mf.end == _capacity && _at > _keep) {
-                size_t shift = _at - _keep;
-                sgcl::detail::move_bytes(_window.get(), _window.get() + shift, _mf.end - shift);
-                _mf.shifted(shift);
-                _at -= shift;
-            }
-            size_t k = std::min(n, _capacity - _mf.end);
-            sgcl::detail::copy_bytes(_window.get() + _mf.end, p, k);
-            _mf.end += k;
-            return k;
-        }
+        // (0: run first, then write again). The window grows with the data,
+        // doubling, up to its full size; the match finder's tables wait
+        // until the data passes the dictionary or ends (run), so that a
+        // short stream gets tables of its own size.
+        SGCL_API size_t append(const uint8_t* p, size_t n) noexcept;
 
         // Codes what can be coded, into out: to the end of the data when
         // finishing. budget: the input bytes to go through at most (0: no
@@ -477,6 +307,12 @@ namespace sgcl::compress::detail {
             _rc_out(out);
             if (!_ready) {
                 return LzmaRun::done;
+            }
+            if (!_finder_ready) {
+                if (!finish && _mf.end < _dictionary) {
+                    return LzmaRun::done;   // nothing coded before the data reaches the dictionary's size
+                }
+                _start_finder(finish);
             }
             if (!_prices_ready && _s.optimal) {
                 _update_prices();
@@ -522,17 +358,7 @@ namespace sgcl::compress::detail {
         }
 
         // The end: the marker when asked, and the coder's last bytes
-        void finish(bool marker, std::vector<uint8_t>& out) noexcept {
-            _rc_out(out);
-            if (marker) {
-                uint32_t ps = uint32_t(_total) & _pb_mask();
-                _rc.bit(_probs.is_match[_state][ps], 1);
-                _rc.bit(_probs.is_rep[_state], 0);
-                _encode_len(_probs.len, lzma_model::MatchMin, ps, false);
-                _encode_dist(lzma_model::EndMarker, lzma_model::MatchMin);
-            }
-            _rc.finish();
-        }
+        SGCL_API void finish(bool marker, std::vector<uint8_t>& out) noexcept;
 
     private:
         // A step of the parse, with its distance: coded as planned while the
@@ -555,6 +381,29 @@ namespace sgcl::compress::detail {
             uint8_t state;
             uint32_t reps[4];
         };
+
+        // The window to hold `need` bytes: twice what it held, at least
+        // 64 KiB, at most its full size
+        SGCL_API void _grow_window(size_t need) noexcept;
+
+        // The match finder for a stream: its dictionary no larger than the
+        // data when the stream ended within it (the tables of the settings'
+        // dictionary, kept from a stream before, emptied)
+        SGCL_API void _start_finder(bool finish) noexcept;
+
+        // The parser's room for data of n bytes (SIZE_MAX: not known): the
+        // optimal parser prices at most Opts positions ahead and never past
+        // the data's end (an index at most one past it), its path a step
+        // or three a node; the fast parser's path only
+        SGCL_API void _parser_for(size_t n) noexcept;
+
+        // The distance the match finder's tables reach for data of n bytes
+        // in all: the dictionary, or less when the data is shorter (no
+        // match reaches past its start; the header's dictionary stays 4 KiB
+        // at least, the tables of 60 bytes take 3 KB, not 57)
+        SGCL_INLINE_HOT uint32_t _finder_reach(size_t n) const noexcept {
+            return uint32_t(std::clamp<size_t>(n, 1, _dictionary));
+        }
 
         SGCL_INLINE_HOT static uint32_t _round_dictionary(uint32_t n) noexcept {
             // the next 2^k or 3 * 2^(k-1), as decoders size their windows
@@ -593,143 +442,17 @@ namespace sgcl::compress::detail {
             return _literal.get() + size_t(0x300) * ctx;
         }
 
-        void _encode_literal() noexcept {
-            const uint8_t* cur = _mf.data + _at;
-            uint32_t ps = uint32_t(_total) & _pb_mask();
-            _rc.bit(_probs.is_match[_state][ps], 0);
-            uint16_t* probs = _literal_probs(_total, _total ? cur[-1] : 0);
-            uint32_t byte = cur[0];
-            if (_state < lzma_model::LiteralStates) {
-                _rc.tree(probs, 8, byte);
-            } else {
-                uint32_t match = cur[-ptrdiff_t(_reps[0]) - 1];
-                uint32_t s = 1, offs = 0x100;
-                for (int i = 7; i >= 0; --i) {
-                    uint32_t bit = (byte >> i) & 1;
-                    match <<= 1;
-                    uint32_t mb = match & offs;
-                    _rc.bit(probs[offs + mb + s], bit);
-                    s = (s << 1) | bit;
-                    offs &= bit ? mb : ~mb;
-                }
-            }
-            _state = lzma_model::after_literal(_state);
-        }
+        SGCL_API void _encode_literal() noexcept;
 
-        void _encode_len(LzmaLengthProbs& p, uint32_t len, uint32_t ps, bool rep) noexcept {
-            len -= lzma_model::MatchMin;
-            if (len < 8) {
-                _rc.bit(p.choice, 0);
-                _rc.tree(p.low[ps], 3, len);
-            } else if (len < 16) {
-                _rc.bit(p.choice, 1);
-                _rc.bit(p.choice2, 0);
-                _rc.tree(p.mid[ps], 3, len - 8);
-            } else {
-                _rc.bit(p.choice, 1);
-                _rc.bit(p.choice2, 1);
-                _rc.tree(p.high, 8, len - 16);
-            }
-            if (_s.optimal && --(rep ? _rep_len_count : _len_count)[ps] == 0) {
-                _update_len_prices(p, rep ? _rep_len_prices[ps] : _len_prices[ps], ps);
-                (rep ? _rep_len_count : _len_count)[ps] = LenPriceUpdate;
-            }
-        }
+        SGCL_API void _encode_len(LzmaLengthProbs& p, uint32_t len, uint32_t ps, bool rep) noexcept;
 
-        void _encode_dist(uint32_t dist, uint32_t len) noexcept {
-            uint32_t ls = std::min<uint32_t>(len - lzma_model::MatchMin, lzma_model::LenStates - 1);
-            uint32_t slot = lzma_model::dist_slot(dist);
-            _rc.tree(_probs.dist_slot[ls], lzma_model::DistSlotBits, slot);
-            if (slot >= lzma_model::StartPosModel) {
-                uint32_t bits = (slot >> 1) - 1;
-                uint32_t base = (2 | (slot & 1)) << bits;
-                uint32_t reduced = dist - base;
-                if (slot < lzma_model::EndPosModel) {
-                    _rc.reverse_tree(_probs.dist_special + base - slot, bits, reduced);
-                } else {
-                    _rc.direct(reduced >> lzma_model::AlignBits, bits - lzma_model::AlignBits);
-                    _rc.reverse_tree(_probs.align, lzma_model::AlignBits, reduced & (lzma_model::AlignSize - 1));
-                    ++_align_count;
-                }
-            }
-            ++_match_count;
-        }
+        SGCL_API void _encode_dist(uint32_t dist, uint32_t len) noexcept;
 
-        void _encode_match(uint32_t dist, uint32_t len) noexcept {
-            uint32_t ps = uint32_t(_total) & _pb_mask();
-            _rc.bit(_probs.is_match[_state][ps], 1);
-            _rc.bit(_probs.is_rep[_state], 0);
-            _encode_len(_probs.len, len, ps, false);
-            _encode_dist(dist, len);
-            _reps[3] = _reps[2];
-            _reps[2] = _reps[1];
-            _reps[1] = _reps[0];
-            _reps[0] = dist;
-            _state = lzma_model::after_match(_state);
-        }
+        SGCL_API void _encode_match(uint32_t dist, uint32_t len) noexcept;
 
-        void _encode_rep(uint32_t index, uint32_t len) noexcept {
-            uint32_t ps = uint32_t(_total) & _pb_mask();
-            _rc.bit(_probs.is_match[_state][ps], 1);
-            _rc.bit(_probs.is_rep[_state], 1);
-            if (index == 0) {
-                _rc.bit(_probs.is_rep_g0[_state], 0);
-                _rc.bit(_probs.is_rep0_long[_state][ps], len == 1 ? 0 : 1);
-            } else {
-                _rc.bit(_probs.is_rep_g0[_state], 1);
-                if (index == 1) {
-                    _rc.bit(_probs.is_rep_g1[_state], 0);
-                } else {
-                    _rc.bit(_probs.is_rep_g1[_state], 1);
-                    _rc.bit(_probs.is_rep_g2[_state], index - 2);
-                }
-            }
-            if (len == 1) {
-                _state = lzma_model::after_short_rep(_state);
-                return;
-            }
-            _encode_len(_probs.rep_len, len, ps, true);
-            uint32_t d = _reps[index];
-            for (uint32_t i = index; i > 0; --i) {
-                _reps[i] = _reps[i - 1];
-            }
-            _reps[0] = d;
-            _state = lzma_model::after_rep(_state);
-        }
+        SGCL_API void _encode_rep(uint32_t index, uint32_t len) noexcept;
 
-        void _emit(const Step& s) noexcept {
-            uint32_t len = s.len;
-            if (s.back == Literal) {
-                _encode_literal();
-            } else if (s.back < 4 && _reps[s.back] == s.dist) {
-                _encode_rep(s.back, len);
-            } else if (len == 1) {
-                // a short repeat whose distance is no longer rep0
-                _encode_literal();
-            } else if (s.back < 4) {
-                uint32_t i = 0;
-                while (i < 4 && _reps[i] != s.dist) {
-                    ++i;
-                }
-                if (i < 4) {
-                    _encode_rep(i, len);
-                } else {
-                    _encode_match(s.dist, len);
-                }
-            } else {
-                _encode_match(s.dist, len);
-            }
-            _at += len;
-            _total += len;
-            if (_s.optimal) {
-                if (_match_count >= MatchPriceUpdate) {
-                    _update_dist_prices();
-                }
-                if (_align_count >= lzma_model::AlignSize) {
-                    _update_align_prices();
-                }
-            }
-        }
+        SGCL_API void _emit(const Step& s) noexcept;
 
         // --- prices
 
@@ -737,67 +460,13 @@ namespace sgcl::compress::detail {
         static constexpr uint32_t LenPriceUpdate = 64;
         static constexpr uint32_t MatchPriceUpdate = 128;
 
-        void _update_len_prices(const LzmaLengthProbs& p, uint32_t* out, uint32_t ps) noexcept {
-            const uint32_t* t = _price;
-            uint32_t a0 = rc::price0(t, p.choice);
-            uint32_t a1 = rc::price1(t, p.choice);
-            uint32_t b0 = a1 + rc::price0(t, p.choice2);
-            uint32_t b1 = a1 + rc::price1(t, p.choice2);
-            for (uint32_t i = 0; i < LenPrices; ++i) {
-                if (i < 8) {
-                    out[i] = a0 + rc::tree_price(t, p.low[ps], 3, i);
-                } else if (i < 16) {
-                    out[i] = b0 + rc::tree_price(t, p.mid[ps], 3, i - 8);
-                } else {
-                    out[i] = b1 + rc::tree_price(t, p.high, 8, i - 16);
-                }
-            }
-        }
+        SGCL_API void _update_len_prices(const LzmaLengthProbs& p, uint32_t* out, uint32_t ps) noexcept;
 
-        void _update_dist_prices() noexcept {
-            const uint32_t* t = _price;
-            uint32_t slots = lzma_model::dist_slot(_dictionary - 1) + 1;
-            for (uint32_t ls = 0; ls < lzma_model::LenStates; ++ls) {
-                for (uint32_t slot = 0; slot < slots; ++slot) {
-                    uint32_t price = rc::tree_price(t, _probs.dist_slot[ls], lzma_model::DistSlotBits, slot);
-                    if (slot >= lzma_model::EndPosModel) {
-                        price += (((slot >> 1) - 1) - lzma_model::AlignBits) << rc::PriceShift;
-                    }
-                    _slot_prices[ls][slot] = price;
-                }
-                for (uint32_t d = 0; d < lzma_model::StartPosModel; ++d) {
-                    _dist_prices[ls][d] = _slot_prices[ls][d];
-                }
-            }
-            for (uint32_t d = lzma_model::StartPosModel; d < lzma_model::FullDistances; ++d) {
-                uint32_t slot = lzma_model::dist_slot(d);
-                uint32_t bits = (slot >> 1) - 1;
-                uint32_t base = (2 | (slot & 1)) << bits;
-                uint32_t price = rc::reverse_tree_price(t, _probs.dist_special + base - slot, bits, d - base);
-                for (uint32_t ls = 0; ls < lzma_model::LenStates; ++ls) {
-                    _dist_prices[ls][d] = _slot_prices[ls][slot] + price;
-                }
-            }
-            _match_count = 0;
-        }
+        SGCL_API void _update_dist_prices() noexcept;
 
-        void _update_align_prices() noexcept {
-            for (uint32_t i = 0; i < lzma_model::AlignSize; ++i) {
-                _align_prices[i] = rc::reverse_tree_price(_price, _probs.align, lzma_model::AlignBits, i);
-            }
-            _align_count = 0;
-        }
+        SGCL_API void _update_align_prices() noexcept;
 
-        void _update_prices() noexcept {
-            _price = rc::prices().v;
-            _update_dist_prices();
-            _update_align_prices();
-            for (uint32_t ps = 0; ps <= _pb_mask(); ++ps) {
-                _update_len_prices(_probs.len, _len_prices[ps], ps);
-                _update_len_prices(_probs.rep_len, _rep_len_prices[ps], ps);
-                _len_count[ps] = _rep_len_count[ps] = LenPriceUpdate;
-            }
-        }
+        SGCL_API void _update_prices() noexcept;
 
         SGCL_LZMA_INLINE uint32_t _literal_price(uint64_t at_total, uint32_t prev, uint32_t state, uint32_t match, uint32_t byte) noexcept {
             const uint16_t* probs = _literal_probs(at_total, prev);
@@ -900,19 +569,7 @@ namespace sgcl::compress::detail {
         }
 
         static SGCL_LZMA_INLINE uint32_t _extend(const uint8_t* a, const uint8_t* b, uint32_t len, uint32_t limit) noexcept {
-            while (len + 8 <= limit) {
-                uint64_t x, y;
-                std::memcpy(&x, a + len, 8);
-                std::memcpy(&y, b + len, 8);
-                if (uint64_t d = x ^ y) {
-                    return len + uint32_t(std::countr_zero(d) >> 3);
-                }
-                len += 8;
-            }
-            while (len < limit && a[len] == b[len]) {
-                ++len;
-            }
-            return len;
+            return uint32_t(match_count(a, b, len, limit));
         }
 
         SGCL_INLINE_HOT void _one_step(uint32_t len, uint32_t back) noexcept {
@@ -1000,47 +657,13 @@ namespace sgcl::compress::detail {
         }
 
         // The state and the repeats at a node, from the node it is reached from
-        void _settle(Opt& o) const noexcept {
-            const Opt& q = _opts[o.prev];
-            uint32_t state = q.state;
-            uint32_t r[4] = {q.reps[0], q.reps[1], q.reps[2], q.reps[3]};
-            auto step = [&](uint32_t len, uint32_t back) noexcept {
-                if (back == Literal) {
-                    state = lzma_model::after_literal(state);
-                } else if (back < 4) {
-                    if (len == 1) {
-                        state = lzma_model::after_short_rep(state);
-                    } else {
-                        uint32_t d = r[back];
-                        for (uint32_t i = back; i > 0; --i) {
-                            r[i] = r[i - 1];
-                        }
-                        r[0] = d;
-                        state = lzma_model::after_rep(state);
-                    }
-                } else {
-                    r[3] = r[2];
-                    r[2] = r[1];
-                    r[1] = r[0];
-                    r[0] = back - 4;
-                    state = lzma_model::after_match(state);
-                }
-            };
-            uint32_t len = uint32_t(&o - _opts.get()) - o.prev;
-            if (o.chain == 0) {
-                step(len, o.back);
-            } else {
-                if (o.chain == 2) {
-                    step(o.first, o.back);
-                }
-                state = lzma_model::after_literal(state);
-                state = lzma_model::after_rep(state);
-            }
-            o.state = uint8_t(state);
-            std::memcpy(o.reps, r, sizeof(r));
-        }
+        SGCL_API void _settle(Opt& o) const noexcept;
 
-        void _set(uint32_t at, uint32_t price, uint32_t prev, uint32_t back, uint8_t chain = 0, uint32_t first = 0) noexcept {
+        // A node's price and the step that reaches it: called for every
+        // candidate the optimal parser prices, so it stays inline (a call
+        // into the library here cost 8.5 % more instructions at level 6,
+        // later-perf L11)
+        SGCL_INLINE_HOT void _set(uint32_t at, uint32_t price, uint32_t prev, uint32_t back, uint8_t chain = 0, uint32_t first = 0) noexcept {
             Opt& o = _opts[at];
             o.price = price;
             o.prev = prev;
@@ -1050,30 +673,7 @@ namespace sgcl::compress::detail {
         }
 
         // The steps from node 0 to node end, into the path
-        void _backtrack(uint32_t end) noexcept {
-            uint32_t n = 0;
-            uint32_t node = end;
-            while (node > 0) {
-                const Opt& o = _opts[node];
-                const Opt& from = _opts[o.prev];
-                uint32_t span = node - o.prev;
-                uint32_t dist = o.back == Literal ? 0 : o.back < 4 ? from.reps[o.back] : o.back - 4;
-                if (o.chain == 0) {
-                    _path[n++] = {span, o.back, dist};
-                } else if (o.chain == 1) {
-                    _path[n++] = {span - 1, 0, from.reps[0]};
-                    _path[n++] = {1, Literal, 0};
-                } else {
-                    _path[n++] = {span - o.first - 1, 0, dist};
-                    _path[n++] = {1, Literal, 0};
-                    _path[n++] = {o.first, o.back, dist};
-                }
-                node = o.prev;
-            }
-            std::reverse(_path.get(), _path.get() + n);
-            _path_len = n;
-            _path_at = 0;
-        }
+        SGCL_API void _backtrack(uint32_t end) noexcept;
 
         // The optimal parser: the cheapest way to code the bytes ahead, node
         // by node — node k the cheapest way found to reach k bytes on, each
@@ -1341,15 +941,18 @@ namespace sgcl::compress::detail {
         std::unique_ptr<uint8_t[]> _window;   // a stream's own window
         size_t _capacity = 0;
         size_t _keep = 0;              // the bytes before _at kept when the window moves down
-        bool _ready = false;
+        size_t _allocated = 0;         // the window's size so far (up to _capacity)
+        bool _ready = false;           // data given (attach, append)
+        bool _finder_ready = false;    // the match finder made for this stream
         bool _chunked = false;         // LZMA2's chunks
         uint64_t _chunk_start = 0;     // the total at the chunk's start
         std::vector<uint8_t>* _rc_sink = &_sink;
         LzmaMatchFinder::Match _m[LzmaMatchFinder::MaxMatches];
         uint32_t _look_count = 0;
         bool _have_look = false;       // _m holds the matches at _at, found ahead of time
-        std::unique_ptr<Opt[]> _opts{new Opt[Opts + 1]};
-        std::unique_ptr<Step[]> _path{new Step[Opts + 4]};
+        std::unique_ptr<Opt[]> _opts;    // the optimal parser's positions (_parser_for)
+        std::unique_ptr<Step[]> _path;
+        size_t _parser_room = 0;         // the positions they hold
         uint32_t _path_at = 0;
         uint32_t _path_len = 0;
         const uint32_t* _price = rc::prices().v;

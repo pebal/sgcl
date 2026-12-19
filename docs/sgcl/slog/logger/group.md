@@ -3,7 +3,7 @@
 # sgcl::slog::logger::group
 
 ```cpp
-logger group(const char* name) const noexcept;
+logger group(const string& name) const noexcept;
 ```
 
 Returns a logger that puts every later attribute, of its [with](with.md) and of its records, in a group named
@@ -18,7 +18,7 @@ The new logger shares this one's output; this one writes as it did.
 
 | Parameter | Description |
 |---|---|
-| `name` | the name of the group; an empty or a null one is no group, and the logger is a copy |
+| `name` | the name of the group, copied into the new logger's attributes; an empty one is no group, and the logger is a copy |
 
 ## Return value
 
@@ -35,8 +35,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/slog.h"
+#include <sgcl/io.h>
+#include <sgcl/slog.h>
 
 using namespace sgcl;
 

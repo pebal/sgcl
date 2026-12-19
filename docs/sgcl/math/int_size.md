@@ -3,7 +3,7 @@
 # sgcl::math::int_size
 
 ```cpp
-#include "sgcl/math/geometry.h"   // or "sgcl/math.h"
+#include <sgcl/math/geometry.h>   // or <sgcl/math.h>
 
 namespace sgcl::math {
     struct int_size;
@@ -36,8 +36,8 @@ pixels or cells. [size](size.md) is the form in floats, made from one explicitly
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 using namespace sgcl;
 

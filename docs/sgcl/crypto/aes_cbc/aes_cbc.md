@@ -3,9 +3,9 @@
 # sgcl::crypto::aes_cbc::aes_cbc
 
 ```cpp
-aes_cbc(const slice<const byte>& key, const slice<const byte>& iv);    // (1)
-aes_cbc(aes_cbc&& other) noexcept;                                     // (2)
-aes_cbc(const aes_cbc&) = delete;                                      // (3)
+aes_cbc(span<const byte> key, span<const byte> iv);    // (1)
+aes_cbc(aes_cbc&& other) noexcept;                     // (2)
+aes_cbc(const aes_cbc&) = delete;                      // (3)
 ```
 
 1. Sets up the key schedules of `key` for both directions, and the chain at `iv`.
@@ -32,8 +32,8 @@ Constant.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

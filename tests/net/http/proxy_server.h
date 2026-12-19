@@ -14,9 +14,10 @@
 // given a listener of net::tls.
 #pragma once
 
-#include "sgcl/encoding.h"
-#include "sgcl/net/http/http.h"
-#include "sgcl/net/net.h"
+#include <sgcl/core/vector.h>
+#include <sgcl/encoding.h>
+#include <sgcl/net/http/http.h>
+#include <sgcl/net/net.h>
 
 #include <atomic>
 #include <mutex>
@@ -43,7 +44,10 @@ namespace sgcl_test {
         std::mutex lock;
         std::vector<std::string> request_lines;
         std::string last_authorization;         // the last Proxy-Authorization received
+        std::vector<std::vector<std::string>> request_authorizations;   // every Proxy-Authorization line of each request, in order
         std::string last_host_field;
+        sgcl::vector<net::connection> open;     // what close() closes, under `lock`
+        bool closed = false;
 
         uint16_t port() const {
             return listener.local_endpoint().port();
@@ -54,10 +58,38 @@ namespace sgcl_test {
             return sgcl::string(std::string(scheme) + "://" + host + ":" + std::to_string(port()));
         }
 
+        // The listener closed and every connection the proxy holds (the
+        // clients', the tunnels' and the forwarded requests' to their
+        // origins): the tasks of a tunnel end with them, never left copying
+        // the rest of a body into the next test (RULES §14 pitfall 17;
+        // DESIGN 1107 F2). A connection accepted or made after it is
+        // closed at once
         void close() {
             if (listener) {
                 listener.close();
             }
+            sgcl::vector<net::connection> all;
+            {
+                std::lock_guard g(lock);
+                closed = true;
+                all = std::move(open);
+                open.clear();
+            }
+            for (auto& c : all) {
+                (void)c.close();
+            }
+        }
+
+        // A connection kept to be closed by close()
+        static void keep(const sgcl::tracked_ptr<HttpProxyServer>& s, const net::connection& c) {
+            {
+                std::lock_guard g(s->lock);
+                if (!s->closed) {
+                    s->open.push_back(c);
+                    return;
+                }
+            }
+            (void)c.close();
         }
 
         std::vector<std::string> lines() {
@@ -68,6 +100,11 @@ namespace sgcl_test {
         std::string authorization() {
             std::lock_guard g(lock);
             return last_authorization;
+        }
+
+        std::vector<std::vector<std::string>> authorizations() {
+            std::lock_guard g(lock);
+            return request_authorizations;
         }
 
         static sgcl::tracked_ptr<HttpProxyServer> start() {
@@ -95,6 +132,7 @@ namespace sgcl_test {
                     co_return;
                 }
                 ++s->connections;
+                keep(s, *c);
                 async::go(serve(s, *c));
             }
         }
@@ -164,6 +202,13 @@ namespace sgcl_test {
                     std::lock_guard g(s->lock);
                     s->request_lines.push_back(line);
                     s->last_authorization = field(fields, "Proxy-Authorization");
+                    std::vector<std::string> each;
+                    for (auto& f : fields) {
+                        if (net::http::detail::iequal(f.first, "proxy-authorization")) {
+                            each.push_back(f.second);
+                        }
+                    }
+                    s->request_authorizations.push_back(std::move(each));
                     s->last_host_field = field(fields, "Host");
                 }
                 if (b.silent) {
@@ -193,7 +238,7 @@ namespace sgcl_test {
                 std::string body = pending.substr(0, length);
                 pending.erase(0, length);
                 if (!b.username.empty()) {
-                    std::string want = "Basic " + std::string(encoding::base64::standard.encode(sgcl::string(b.username + ":" + b.password)).view());
+                    std::string want = "Basic " + std::string(encoding::base64::standard.encode(sgcl::string(b.username + ":" + b.password)).as_string_view());
                     if (field(fields, "Proxy-Authorization") != want) {
                         if (!co_await send(c, "HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"test\"\r\nContent-Length: 0\r\n\r\n")) {
                             co_return;
@@ -220,6 +265,7 @@ namespace sgcl_test {
                         (void)c.close();
                         co_return;
                     }
+                    keep(s, *t);
                     if (!co_await send(c, "HTTP/1.1 " + std::to_string(b.connect_status) + " Connection established\r\n\r\n")) {
                         (void)t->close();
                         co_return;
@@ -260,6 +306,9 @@ namespace sgcl_test {
                 }
                 out += "Connection: close\r\n\r\n" + body;
                 auto origin = co_await net::tcp::async_connect(sgcl::string(authority), 5 * second);
+                if (origin) {
+                    keep(s, *origin);
+                }
                 if (!origin || !co_await send(*origin, out)) {
                     if (origin) {
                         (void)origin->close();

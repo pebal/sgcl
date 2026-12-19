@@ -9,9 +9,10 @@
 // HTTP/1.1 and HTTP/2; the client's own session cache shared by its
 // connections, none (nullopt), one given to two clients; request::tls() of
 // a plain request and of a client's.
-#include "tests/types.h"
-#include "tests/source_root.h"
-#include "sgcl/net/http/http.h"
+#include <tests/types.h>
+#include <tests/net/loopback_target.h>
+#include <tests/source_root.h>
+#include <sgcl/net/http/http.h>
 
 #include <fstream>
 #include <sstream>
@@ -36,7 +37,7 @@ namespace {
     }
 
     net::tls::identity identity_of(const std::string& name) {
-        return net::tls::identity(sgcl::string(slurp(testdata(name + ".pem"))), sgcl::string(slurp(testdata(name + ".key"))));
+        return net::tls::identity(sgcl::string(slurp(testdata(name + ".pem"))), sgcl::string(slurp(testdata(name + ".key"))).as_span());
     }
 
     crypto::x509::certificate_pool ca() {
@@ -78,7 +79,7 @@ namespace {
         }
 
         sgcl::string url(const char* scheme = "https") const {
-            return sgcl::string(std::string(scheme) + "://localhost:" + std::to_string(port) + "/whoami");
+            return sgcl_test::loopback_url(scheme, port, "/whoami");
         }
 
         ~Running() {

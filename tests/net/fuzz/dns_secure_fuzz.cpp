@@ -3,8 +3,8 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-// The answers of DNS over TLS and DNS over HTTPS (sgcl/net/detail/dns_tls.h,
-// sgcl/net/http/detail/doh.h) on any bytes, without an oracle. The first
+// The answers of DNS over TLS and DNS over HTTPS (src/net/detail/dns_tls.h,
+// src/net/http/detail/doh.h) on any bytes, without an oracle. The first
 // byte chooses. Even: DoT — the rest is what the server's side of a
 // connection in memory sends, read by the transport's reader (dot_read)
 // while four queries wait, their ids the first four of the input's frames
@@ -21,7 +21,10 @@
 //     its question with id 0 or is the server's fault.
 // Built with libFuzzer (tests/fuzz/run.sh tests/net/fuzz/dns_secure_fuzz.cpp)
 // or replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/net/http/http.h"
+#include <sgcl/net/http/http.h>
+#include <src/net/http/detail/doh.h>
+#include <src/net/detail/dns_tls.h>
+#include <src/net/detail/dns_message.h>
 
 #include <cstdint>
 #include <string>

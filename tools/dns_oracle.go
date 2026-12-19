@@ -16,11 +16,16 @@
 //	cname www.example.test. | CNAME host.example.test.
 //
 // or "<query> | ERR notfound" (IsNotFound: NXDOMAIN, NODATA), "ERR timeout"
-// or "ERR other". Built by the test with `go build`.
+// or "ERR other". Built by the test with `go build`. With -tls the server is
+// asked over TLS (DNS over TLS, RFC 7858: Go frames a stream connection as
+// TCP), its certificate checked against -ca for -name; "host NAME" asks for
+// its addresses.
 package main
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"flag"
 	"fmt"
 	"net"
@@ -43,10 +48,29 @@ func failure(err error) string {
 
 func main() {
 	server := flag.String("server", "", "the DNS server, host:port")
+	useTLS := flag.Bool("tls", false, "DNS over TLS")
+	ca := flag.String("ca", "", "the roots of the server's certificate, PEM (with -tls)")
+	name := flag.String("name", "localhost", "the name the certificate is checked for (with -tls)")
 	flag.Parse()
+	var conf *tls.Config
+	if *useTLS {
+		pool := x509.NewCertPool()
+		if *ca != "" {
+			pem, err := os.ReadFile(*ca)
+			if err != nil || !pool.AppendCertsFromPEM(pem) {
+				fmt.Fprintln(os.Stderr, "bad -ca")
+				os.Exit(2)
+			}
+		}
+		conf = &tls.Config{RootCAs: pool, ServerName: *name, NextProtos: []string{"dot"}}
+	}
 	r := &net.Resolver{
 		PreferGo: true,
 		Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
+			if conf != nil {
+				d := tls.Dialer{Config: conf}
+				return d.DialContext(ctx, "tcp", *server)
+			}
 			var d net.Dialer
 			return d.DialContext(ctx, network, *server)
 		},
@@ -86,6 +110,12 @@ func main() {
 			c, err = r.LookupCNAME(ctx, f[1])
 			if err == nil {
 				lines = append(lines, "CNAME "+c)
+			}
+		case "host":
+			var addrs []string
+			addrs, err = r.LookupHost(ctx, f[1])
+			for _, a := range addrs {
+				lines = append(lines, "HOST "+a)
 			}
 		default:
 			fmt.Fprintln(os.Stderr, "unknown query", q)

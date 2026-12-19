@@ -3,7 +3,7 @@
 # sgcl::net::ssh::public_key::parse
 
 ```cpp
-static expected<public_key, io::error> parse(const string& text) noexcept;
+static expected<public_key, io::error> parse(string_view text) noexcept;
 ```
 
 A key from its line, as authorized_keys and .pub files write it: its type's name, its blob in base64 and a comment
@@ -31,15 +31,19 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/ssh.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
+#include <sgcl/net/ssh.h>
 
 using namespace sgcl;
 
 int main() {
-    auto key = net::ssh::public_key::parse("ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBM+eckEpfCOeJZMcX1FmptBgIfy2B/rWV4LgnFmSc9kibUF9HN7kPDVjolnArYhYABe/AgxoIE51x6SlDpIayds= test-p256");
+    auto key = net::ssh::public_key::parse(
+        "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBM+eckEpfCOeJZ"
+        "McX1FmptBgIfy2B/rWV4LgnFmSc9kibUF9HN7kPDVjolnArYhYABe/AgxoIE51x6SlDpIayds= test-p256");
     println("{} {}", key->type_name(), key->comment());
-    println("{}", net::ssh::public_key::parse("ssh-dss AAAA").error().code() == crypto::errc::malformed);
+    auto dss = net::ssh::public_key::parse("ssh-dss AAAA");
+    println("{}", dss.error().code() == crypto::errc::malformed);
 }
 ```
 

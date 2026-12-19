@@ -9,6 +9,13 @@ string to_html() const;
 Returns the document's HTML, written with the options it was parsed with: what
 [markdown_to_html](../markdown_to_html.md) returns for its text.
 
+## How it works
+
+The text is written once, straight into the string returned: no `std::string` between, and no copy at the end but for a
+text that fills less than half of its room, which goes into a string of its exact size. Its room doubles as it grows,
+each doubling copying what was written so far into the new room (fewer than 2n characters copied in all), the rooms of a
+text of n characters adding up to less than 4n, and the string returned keeps at most as much room again as its length.
+
 ## Parameters
 
 None.
@@ -28,8 +35,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

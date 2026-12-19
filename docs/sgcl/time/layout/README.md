@@ -3,7 +3,7 @@
 # sgcl::time::layout
 
 ```cpp
-#include "sgcl/time/layout.h"   // or "sgcl/time.h"
+#include <sgcl/time/layout.h>   // or <sgcl/time.h>
 
 namespace sgcl::time {
     class layout;
@@ -35,10 +35,10 @@ language of `std::format` for `<chrono>`.
 
 | Layout | Written | Read as well |
 |---|---|---|
-| `rfc3339` | `2026-09-24T12:41:15+02:00`: RFC 3339 to the second, in the datetime's zone, `Z` for an offset of zero (Go's `RFC3339`) | a fraction of a second of any length (the nanoseconds kept), `t` and `z` in small letters (RFC 3339 5.6), a leap second at 23:59:60 UTC |
+| `rfc3339` | `2026-09-24T12:41:15+02:00`: RFC 3339 to the second, in the datetime's zone, `Z` for an offset of zero (Go's `RFC3339`); an offset with seconds (a local mean time) written to the minute, as Go writes it, so that text reads back up to 59 seconds away | a fraction of a second of any length (the nanoseconds kept), `t` and `z` in small letters (RFC 3339 5.6), a leap second at 23:59:60 UTC |
 | `rfc3339_nano` | `2026-09-24T12:41:15.122575+02:00`: the same with the fraction of a second, its trailing zeros left out and none where it is zero (Go's `RFC3339Nano`) | as `rfc3339` |
 | `http` | `Thu, 24 Sep 2026 10:41:15 GMT`: RFC 9110's IMF-fixdate, always in GMT, what `Date:`, `Expires:`, `Last-Modified:` and a cookie's `Expires` carry | the two obsolete forms a recipient must take: RFC 850's (`Thursday, 24-Sep-26 10:41:15 GMT`) and asctime's (`Thu Sep 24 10:41:15 2026`, the day padded with a space or a nought); names in any case; the day of the week is read and not checked against the date, as Go and the recipients RFC 9110 has in mind do |
-| `email` | `Thu, 24 Sep 2026 12:41:15 +0200`: RFC 5322, in the datetime's zone | the obsolete forms of RFC 5322: no day of the week, no seconds, a year of two digits or three (1900 on), the zone as one of ten names (`UT`, `GMT`, `EST`, `EDT`, `CST`, `CDT`, `MST`, `MDT`, `PST`, `PDT`) or a military letter, which is `-0000`, UTC; comments in parentheses and folding white space between the parts |
+| `email` | `Thu, 24 Sep 2026 12:41:15 +0200`: RFC 5322, in the datetime's zone; an offset with seconds written to the minute, as for `rfc3339` | the obsolete forms of RFC 5322: no day of the week, no seconds, a year of two digits or three (1900 on), the zone as one of ten names (`UT`, `GMT`, `EST`, `EDT`, `CST`, `CDT`, `MST`, `MDT`, `PST`, `PDT`) or a military letter, which is `-0000`, UTC; comments in parentheses and folding white space between the parts |
 | `iso8601` | as `rfc3339_nano` | the broad profile of ISO 8601: the three forms of a date (`2026-09-24`, `2026-W39-4`, `2026-267`), each basic or extended (`20260924`, `2026W394`, `2026267`); a date alone (its midnight), or with `T` and a time of hours, of hours and minutes or of all three, basic or extended (`12`, `1241`, `124115`, `12:41`, `12:41:15`); a fraction on the last of them with a point or a comma (`12:41:15,5`; `12.5` is half past twelve); `24:00` for the end of a day; an offset `Z`, `±hh`, `±hhmm` or `±hh:mm`, UTC where there is none |
 
 - A second of 60 is read only where it is the last second of a day in UTC, a leap second, and then as the first
@@ -92,8 +92,8 @@ where Go's `Kitchen` writes `3:04PM`.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/time.h"
+#include <sgcl/io.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 

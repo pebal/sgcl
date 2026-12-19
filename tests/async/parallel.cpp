@@ -11,7 +11,7 @@
 // plain thread as the caller, every worker a caller at once, a reduction
 // whose combine does not commute, and every index visited exactly once.
 // Each loop runs inside its call and returns when it is done.
-#include "tests/types.h"
+#include <tests/types.h>
 
 #include <atomic>
 #include <chrono>

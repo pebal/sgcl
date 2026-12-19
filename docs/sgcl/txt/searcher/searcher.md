@@ -3,12 +3,15 @@
 # sgcl::txt::searcher::searcher
 
 ```cpp
-explicit searcher(const string& pattern) noexcept;
+searcher() noexcept;                                  // (1)
+explicit searcher(const string& pattern) noexcept;    // (2)
 ```
 
-Prepares a pattern: keeps it and builds the table of skips from it, how far the search may move on when the byte
-under the end of the pattern is any given byte. The pattern is bytes; it need not be valid UTF-8, and an empty
-pattern is found at once wherever it is looked for.
+1. An empty searcher, which holds no pattern: `!s`. `operator bool` and `==` work on it, and every other operation
+   throws `std::logic_error` at the call; it is given a pattern by an assignment.
+2. Prepares a pattern: keeps it and builds the table of skips from it, how far the search may move on when the byte
+   under the end of the pattern is any given byte. The pattern is bytes; it need not be valid UTF-8, and an empty
+   pattern is found at once wherever it is looked for.
 
 ## Parameters
 
@@ -18,7 +21,8 @@ pattern is found at once wherever it is looked for.
 
 ## Complexity
 
-Linear in the length of the pattern.
+- (1) Constant.
+- (2) Linear in the length of the pattern.
 
 ## Exceptions
 
@@ -27,8 +31,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

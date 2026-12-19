@@ -3,7 +3,7 @@
 # sgcl::crypto::otp_type
 
 ```cpp
-#include "sgcl/crypto/otp.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/otp.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto {
     enum class otp_type : uint8_t {
@@ -23,8 +23,8 @@ Which kind of one-time password an [otp_key](otp_key/README.md) makes: the type 
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

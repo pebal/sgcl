@@ -3,7 +3,7 @@
 # sgcl::crypto::hpke::suite
 
 ```cpp
-#include "sgcl/crypto/hpke.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/hpke.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::hpke {
     struct suite {
@@ -31,8 +31,8 @@ default, HKDF-SHA256 with AES-128-GCM, is the suite of ECH and MLS; a call names
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

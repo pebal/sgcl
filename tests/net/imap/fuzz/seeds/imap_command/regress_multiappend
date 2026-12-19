@@ -1,0 +1,5 @@
+A1 APPEND INBOX {1+}
+a {1+}
+b {0+}
+
+A2 STATUS INBOX (MESSAGES)

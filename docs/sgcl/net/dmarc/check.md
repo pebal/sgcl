@@ -13,7 +13,9 @@ DMARC for a message whose From is of `from_domain` (RFC 7489 §6.6): the record 
 else `_dmarc.<organizational domain>` — the identifiers aligned with From's domain (SPF's domain when SPF passed,
 each DKIM signature's `d=` that passed; relaxed: the same organizational domain, strict: the same name), the result
 `pass` when either is aligned, `fail` when neither is. The [result](result.md) says which record, which alignment,
-the policy for the name and what to do with the message.
+the policy for the name and what to do with the message. A From domain under `.local` is asked of the link by
+multicast DNS neither for its record nor for whether it exists (`np=`, RFC 9091): the domain is the sender's to
+write, and anyone on the link could answer. Such a domain has no record, and the status is `none`.
 
 `check` waits on the calling thread; a task awaits `async_check`.
 
@@ -42,9 +44,9 @@ One or two TXT lookups; three more to learn whether a failing name exists when t
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net/smtp.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net/smtp.h>
 
 using namespace sgcl;
 
@@ -53,7 +55,8 @@ int main() {
     spf.status = net::spf::status::pass;
     spf.domain = "bounces.example.net";
     net::dmarc::result r = net::dmarc::check("example.com", spf, {});
-    println("{} {} {}", net::dmarc::to_string(r.status), r.spf_aligned, net::dmarc::to_string(r.disposition));
+    println("{} {} {}", net::dmarc::to_string(r.status), r.spf_aligned,
+            net::dmarc::to_string(r.disposition));
 }
 ```
 

@@ -3,7 +3,7 @@
 # sgcl::net::ssh::certificate
 
 ```cpp
-#include "sgcl/net/ssh/keys.h"   // or "sgcl/net/ssh.h"
+#include <sgcl/net/ssh/keys.h>   // or <sgcl/net/ssh.h>
 
 namespace sgcl::net::ssh {
     struct certificate {
@@ -21,7 +21,7 @@ namespace sgcl::net::ssh {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `net::ssh::certificate` is an OpenSSH certificate's fields (PROTOCOL.certkeys), as
 [public_key::certificate](public_key/certificate.md) reads them from a certificate whose signature verifies: a key
@@ -39,17 +39,17 @@ list of authorities. Go's `ssh.Certificate`. A plain struct; the module reads ce
 | `type` | what it is for, a user or a host ([certificate_type](certificate_type.md)) |
 | `serial` | the authority's serial number of it |
 | `key_id` | the authority's name of it (ssh-keygen's `-I`), what logs show |
-| `principals` | the users or host names it is for; empty: any |
+| `principals` | the users or host names it is for; a host certificate's are patterns with `*` and `?` (ssh's wildcard principals), an empty list any host; a user certificate without principals is refused, as sshd refuses it |
 | `valid_after`, `valid_before` | its validity, in seconds since 1970; `0` and `UINT64_MAX` for always and forever |
-| `critical_options` | names and values a server must understand (`force-command`, `source-address`) |
-| `extensions` | names and values a server may take (`permit-pty`, `permit-port-forwarding` …) |
+| `critical_options` | names and values a verifier must understand, or refuse the certificate: a user certificate's `force-command` (the session's [forced_command](server_session/forced_command.md), which the [server](server/README.md) runs in place of what the client asked) and `source-address` (the addresses and CIDR blocks the client must come from), each once; a host certificate has none |
+| `extensions` | what the certificate permits; [server](server/README.md) holds a session to them as sshd does: no terminal without `permit-pty`, no forwarding without `permit-port-forwarding`, no agent without `permit-agent-forwarding` |
 | `signature_key` | the authority's key, which signed it |
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/ssh.h"
+#include <sgcl/io.h>
+#include <sgcl/net/ssh.h>
 
 using namespace sgcl;
 

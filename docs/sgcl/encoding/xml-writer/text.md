@@ -3,7 +3,7 @@
 # sgcl::encoding::xml::writer::text
 
 ```cpp
-writer& text(const string& t) noexcept;
+const writer& text(string_view t) const;
 ```
 
 Writes text, escaped: `&lt;`, `&amp;` and `&gt;`, a carriage return as `&#xD;`, which a reader would otherwise
@@ -15,7 +15,7 @@ and with an indentation no line is broken in the element from there on: its whit
 
 | Parameter | Description |
 |---|---|
-| `t` | the text, as it is |
+| `t` | the text, as it is: any text, as a [string_view](../../core/aliases.md) (a string or a piece of one, a literal, a `std::string`, a `char*` or a `const char*` up to its NUL), read where it lies, its characters written escaped into the writer's text |
 
 ## Return value
 
@@ -27,13 +27,13 @@ Linear in the length of `t`.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

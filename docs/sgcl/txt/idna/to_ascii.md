@@ -15,7 +15,9 @@ use by mistake. [ascii_form](ascii_form.md) gives the text as well.
 
 With `verify_dns_length`, the default, every label is held to 1 to 63 bytes, the last one included, so the trailing
 dot of a fully qualified name, `example.com.`, is refused here as `IdnaTestV2.txt` has it, and the whole name to 253
-bytes, the root label and its dot not counted. A name that is already what the DNS carries, lower case letters,
+bytes, the root label and its dot not counted; a label of more than 59 code points, any of them above ASCII, is
+refused, its punycode being longer than 63 bytes whatever it is. With it or without it, such a label of more than
+1024 code points is refused before it is encoded. A name that is already what the DNS carries, lower case letters,
 digits, hyphens and stops and no `xn--` label, is checked over its bytes and comes back as the same object.
 
 ## Parameters
@@ -40,8 +42,8 @@ Linear in the length of the name.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

@@ -6,7 +6,8 @@
 int version() const noexcept;
 ```
 
-The version of the symbol, 1 to 40: the smallest of the options' range that holds the data at its level.
+The version of the symbol, 1 to 40: the smallest of the options' range that holds the data at its level; of a Micro QR
+symbol ([micro](micro.md)), 1 to 4 for M1 to M4.
 
 ## Parameters
 
@@ -14,7 +15,7 @@ None.
 
 ## Return value
 
-1 to 40.
+1 to 40; 1 to 4 for Micro QR.
 
 ## Complexity
 
@@ -27,8 +28,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

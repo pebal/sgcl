@@ -3,7 +3,7 @@
 # sgcl::net::jsonrpc::batch_entry
 
 ```cpp
-#include "sgcl/net/jsonrpc/peer.h"   // or "sgcl/net/jsonrpc.h"
+#include <sgcl/net/jsonrpc/peer.h>   // or <sgcl/net/jsonrpc.h>
 
 namespace sgcl::net::jsonrpc {
     struct batch_entry {
@@ -14,7 +14,7 @@ namespace sgcl::net::jsonrpc {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::jsonrpc::batch_entry` is one call or notification of a [batch](peer/batch.md).
 
@@ -29,11 +29,11 @@ namespace sgcl::net::jsonrpc {
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
-#include "sgcl/net/jsonrpc.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
+#include <sgcl/net/jsonrpc.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

@@ -7,7 +7,7 @@ int64_t unix_micro() const noexcept;
 ```
 
 The microseconds since 1970-01-01T00:00:00Z: Go's `t.UnixMicro()`. The division rounds down, toward the past, as
-[unix](unix.md)'s does.
+[unix_seconds](unix_seconds.md)'s does.
 
 ## Parameters
 
@@ -28,8 +28,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/time.h"
+#include <sgcl/io.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 
@@ -50,5 +50,5 @@ Output:
 ## See also
 
 - [from_unix_micro](from_unix_micro.md): the datetime of the microseconds
-- [unix](unix.md), [unix_milli](unix_milli.md), [unix_nano](unix_nano.md): the other units
+- [unix_seconds](unix_seconds.md), [unix_milli](unix_milli.md), [unix_nano](unix_nano.md): the other units
 - [sgcl::time::datetime](README.md)

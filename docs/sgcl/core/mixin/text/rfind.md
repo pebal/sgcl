@@ -1,18 +1,19 @@
 [sgcl](../../../README.md) › [core](../../README.md) › [mixin](../README.md) › [text](README.md)
 
-# sgcl::mixin::text\<Derived, CharT, Traits\>::rfind
+# sgcl::mixin::text\<D, CharT, Traits\>::rfind
 
 ```cpp
-size_type rfind(view_type s, size_type pos = npos) const noexcept;                     // (1)
-size_type rfind(CharT c, size_type pos = npos) const noexcept;                         // (2)
-size_type rfind(const CharT* s, size_type pos, size_type n) const noexcept;            // (3)
+size_type rfind(view_type s, size_type pos = npos) const noexcept(/* see below */);             // (1)
+size_type rfind(CharT c, size_type pos = npos) const noexcept(/* see below */);                 // (2)
+size_type rfind(const CharT* s, size_type pos, size_type n) const noexcept(/* see below */);    // (3)
 template<size_t N>
-size_type rfind(const CharT (&s)[N], size_type pos = npos) const noexcept;             // (4)
+size_type rfind(const CharT (&s)[N], size_type pos = npos) const noexcept(/* see below */);     // (4)
 template<class P> requires std::same_as<P, const CharT*> || std::same_as<P, CharT*>
-size_type rfind(P s, size_type pos = npos) const noexcept;                             // (5)
-size_type rfind(char32_t c, size_type pos = npos) const noexcept                       // (6)
+size_type rfind(P s, size_type pos = npos) const noexcept(/* see below */);                     // (5)
+size_type rfind(char32_t c, size_type pos = npos) const noexcept(/* see below */)               // (6)
     requires (!std::same_as<CharT, char32_t>);
-size_type rfind(int, size_type = npos) const = delete;                                 // (7)
+size_type rfind(int, size_type = npos) const = delete;                                          // (7)
+size_type rfind(std::nullptr_t, size_type = npos) const = delete;                               // (8)
 ```
 
 Finds the last occurrence of a substring or a character that begins at or before `pos`, as
@@ -30,6 +31,8 @@ Finds the last occurrence of a substring or a character that begins at or before
    the character of (2).
 7. Deleted: `'ł'` in a UTF-8 source is a multi-character literal of type `int`, which would be cut to one byte. The
    call does not compile; the character is written `U'ł'`, or as text, `"ł"`.
+8. Deleted: `rfind(nullptr)` does not compile, which would otherwise reach (1) through a null `const CharT*` and be
+   read as a C string; `rfind(0)` is refused by (7).
 
 ## Parameters
 
@@ -51,13 +54,15 @@ Linear in the size of the text, times the length of the substring at worst.
 
 ## Exceptions
 
-None.
+None for a string, a text slice and a class with `as_string_view()` or an own `as_slice()`, where the member is
+`noexcept`; what the class's `as_string()` throws for a text built on each call, the member `noexcept` when that
+`as_string()` is.
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -79,4 +84,4 @@ Output:
 
 - [find](find.md): the first occurrence
 - [find_last_of](find_last_of.md): the last character that is in a set
-- [sgcl::mixin::text\<Derived, CharT, Traits\>](README.md)
+- [sgcl::mixin::text\<D, CharT, Traits\>](README.md)

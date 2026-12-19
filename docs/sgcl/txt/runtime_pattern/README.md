@@ -3,14 +3,14 @@
 # sgcl::txt::runtime_pattern
 
 ```cpp
-#include "sgcl/txt/format.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/format.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     class runtime_pattern;
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 A pattern of [format](../format.md) that the compiler never saw: a catalogue of translations read from a file when the
 program starts, the text of a message chosen by the language of whoever reads it — `"{} left"` in one file and
@@ -28,20 +28,22 @@ falls back on a pattern of its own.
 
 - Nothing is read when it is made: the pattern is read by the call that takes it, every time, and [fits](../fits.md)
   asks the question once.
+- A value, not a handle: a default-constructed runtime_pattern is the empty pattern, which formats to the empty
+  text.
 
 ## Member functions
 
 | Function | Description |
 |---|---|
-| [(constructor)](runtime_pattern.md) | makes the pattern of a text |
+| [(constructor)](runtime_pattern.md) | the empty pattern, or the pattern of a text |
 | [view](view.md) | the characters of the pattern |
 | [text](text.md) | the string the pattern keeps |
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

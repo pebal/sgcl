@@ -1,0 +1,400 @@
+# The proof of sgcl::math::decimal, part 5 of five (DESIGN 1297, 1298, 1337, 1573, 1574): what the other four parts
+# do not decide, in the form tools/proof_check.py reads: argued in prose, or carried by a theorem of the Lean project
+# tests/proof_lean/ that Lean's kernel checks (`checked lean`). The other parts:
+#   1 the contracts: every public member's and free function's pre, post and throw clauses, the invariant, as C++
+#     expressions (tests/math/decimal_contracts.h), checked wherever the domain calls a member through them;
+#   2 the domain: every member over NaN, the two infinities and 180 numbers (thirty-five unscaled parts from zero to
+#     past 2^128 at four scales, and forty ties and edge values at their own scales), values of more than 800 digits
+#     through the unary members, the edges of the scale, every pair, the constructors, the texts, the sequences
+#     (tests/math/proof/decimal_domain.cpp, test DecimalProof.Domain);
+#   3 the tie: no public member without its contract, no body (in the header or in src/math/decimal.cpp), page or
+#     declaration of the header's and the source's detail namespace changed under an unchanged record
+#     (tests/math/proof/decimal.tie);
+#   4 the sizes: every sum, difference, index and narrowing conversion of the header and the source, for every value,
+#     decided by z3 or argued by a step below (tests/math/proof/decimal.sizes, tools/proof_sizes.py).
+# The values are big integers scaled by powers of ten, exact at every size: what the class computes of them rests on
+# the premises about big_integer, rational, the limb routines, txt's field and the standard library below, each a
+# sentence of that type's page or of the standard, assumed and not checked by this proof (their own tests check
+# them). The rounding modes are a definition here, not a premise: decimal's own rounding (round_away, round_div,
+# round_div_pow10, rescale) is proved against core/rounding.md's sentences by the steps C-round to C-rescale.
+# Notation: a value u·10^-s, u the unscaled part, s the scale; |x| the magnitude; digits(x) the decimal digits of |x|,
+# 1 for zero.
+header sgcl/math/decimal.h
+source src/math/decimal.cpp
+class decimal
+contracts tests/math/decimal_contracts.h
+domain tests/math/proof
+tie tests/math/proof/decimal.tie
+sizes tests/math/proof/decimal.sizes
+lean tests/proof_lean
+
+== premises
+P-big [math::big_integer]: its arithmetic (+, -, *, <<, pow, negation) is exact at every size; div_rem and / and %
+    cut towards zero, the remainder taking the dividend's sign (div_rem.md); sqrt() is the whole part of the square
+    root of a value not below zero (sqrt.md); to_int64 is the value where int64_t holds it and nullopt otherwise
+    (to_int64.md); bit_length, trailing_zeros, bit(0) and sign() are what their pages say; parse reads a text of
+    decimal digits to its value (parse.md); to_double is the nearest double, a tie to the even one (to_double.md);
+    a value built from an int64_t or an __int128 is that value. The detail entry BigIntAccess::magnitude gives the
+    magnitude's limbs, least significant first, their count n without high zero limbs (0 for zero), a pointer to
+    the caller's `room` where the value lives in the object's own word, which holds |u| < 2^64 exactly when
+    to_int64 holds u or its magnitude is one limb.
+    check: page docs/sgcl/math/big_integer/div_rem.md
+P-rational [math::rational]: rational(n, d) with d not zero is the fraction n/d; its to_double is the nearest
+    double, a tie to the even one (to_double.md).
+    check: page docs/sgcl/math/rational/to_double.md
+P-limbs [math::detail, the limb routines]: mul_1, div_1, div_knuth, mod_1, shift_left, compare, normalized and
+    remove_power do what their declarations say over little-endian limbs: mul_1 writes x·m over n limbs and returns
+    the carry; div_1 writes the quotient by one limb and returns the remainder; div_knuth writes the quotient of nn
+    limbs by dn >= 2 into q (nn - dn + 1 limbs) and the remainder into r (dn limbs); mod_1 is the remainder by one
+    limb; shift_left shifts n limbs and returns what leaves the top; compare orders two normalized numbers;
+    normalized is the count without high zero limbs; remove_power(m, b, most) divides b out of m at most `most`
+    times and returns how many.
+    check: file src/math/detail/div.h
+P-field [txt::detail::put_padded]: put_padded(out, body, spec, head, '>') puts head then body in the spec's field:
+    the width, the fill as UTF-8, the alignment, right where the spec gives none (format.h, put_padded and
+    format_spec).
+    check: file sgcl/txt/format.h
+P-std [the standard library and the compiler]: std::to_chars(first, last, double, scientific) writes the shortest
+    digits that read back to the double, d.ddde±x with no zero at the end of the digits and at most 24 characters,
+    and from_chars reads the exponent back ([charconv]); frexp, ldexp and fabs are exact for finite doubles, and
+    multiplication or division of two doubles is rounded once to the nearest, a tie to the even one (IEEE 754
+    binary64, [cmath], the target's double); countl_zero and countr_zero count bits ([bit]); unsigned and __int128
+    arithmetic is modulo 2^64 and 2^128 where it is unsigned and exact where it does not overflow;
+    char_traits<char>::length counts to the NUL; string_view's data() and size() are the text; std::string's append
+    and an ostream's << of a string_view write the characters.
+    check: spec C++20 [charconv], [bit], [cmath], [string.view]
+P-target [the supported targets]: size_t is 64 bits, int is 32, int64_t two's complement of 64 (LP64); no object in
+    memory has 2^56 bytes or more (a user address space has at most 56 bits on arm64 and x86-64), so a big_integer
+    has fewer than 2^59 bits and fewer than 2^58 decimal digits, and a text fewer than 2^56 bytes.
+    check: named
+P-caller [the caller]: one thread writes a decimal at a time, none while another reads it (a value of 24 bytes,
+    README, Rules).
+    check: page docs/sgcl/math/decimal/README.md
+P-modes [core's rounding, the definition the class proves itself against]: rounding.md's eight sentences: half_even,
+    half_up and half_down to the nearest, the tie to the even, away from zero and towards zero; up away from zero and
+    down towards zero; ceiling towards +infinity and floor towards -infinity; unnecessary refuses a result that is
+    not exact. A definition: no code of core is assumed by it.
+    check: page docs/sgcl/core/rounding.md
+
+== invariant
+I1: NaN and the infinities have a zero unscaled part and scale 0.
+    check: contract `"I1: NaN and the infinities have a zero unscaled part and scale 0"`
+I2: one of a number, NaN, an infinity, with its sign.
+    check: contract `"I2: one of a number, NaN, an infinity, with its sign"`
+I3: an unscaled part of up to eighteen digits lives in the big_integer's own word.
+    check: contract `"I3: an unscaled part of up to eighteen digits lives in the big_integer's own word"`
+I4: equal values hash alike.
+    check: contract `"I4: equal values hash alike"`
+
+== steps
+L-digits argued: decimal_digits(m) of a uint64_t: bits = 64 - countl_zero(m | 1) is 1 to 64, d = bits·1233 >> 12
+    is 0 to 19 (64·1233 = 78912 < 20·4096), Pow10[d] is read only where d < 19, and the result is the count of m's
+    digits: for every bit length b the counts of 2^(b-1) and 2^b - 1 are d or d + 1 (1233/4096 = 0.3010254 lies
+    below log10 2 = 0.3010300 by less than 5·10^-6, b·5·10^-6 < 0.001 for b <= 128, and no b up to 128 puts
+    b·log10 2 within 0.001 above a whole number), so one look at 10^d decides; decimal_digits_wide does the same
+    for 65 to 128 bits, d 19 to 38, Pow10Wide[d] within its 39 entries and d + 1 within int. decimal_digits of a
+    big_integer reaches its estimate only past 128 bits (to_int64 and magnitude_wide failed), so bits - 1 >= 128 (the
+    sizes' assume line on bits, true of both overloads: the uint64_t one's bits is 1 to 64); the estimate
+    decimal_digit_estimate(bits) is at least 1 and never above the count for every bit length (C-estimate), so the
+    loop raising it by tens while 10^d is at most |u| ends at the count. How often it raises it: |u| < 2^bits holds
+    at most one digit more than 2^(bits - 1) (2^bits < 10·2^(bits - 1)), and the estimate is floor((bits -
+    1)·1936274/6432163) + 1, the fraction 3.2·10^-15 below log10 2, so at most one below 2^(bits - 1)'s count while
+    (bits - 1)·3.2·10^-15 < 1: below about 3·10^14 bits (a 40 TB value) the loop raises it at most twice, past it at
+    most 1 + ceil((bits - 1)·3.2·10^-15) times, under 1900 below P-target's 2^59 bits; each raise multiplies the
+    power by ten (the double estimate before fix round 1 was one too many at 28851004951 bits, where the
+    product and the subtraction round once as arm64's fused multiply-add does, and at 69137221244, where they round
+    apart). pow10(k): Pow10[k] for k <= 18, Pow10Wide[k] for 19 to 38, 5^k·2^k past it, all for k >= 0, which
+    every caller gives. round_div_pow10's int64_t casts of digit counts (below 2^58, P-target) and their sums with k
+    (an int64_t difference of two int32_t) do not overflow. strip_zeros:
+    scale - lowest is taken only where scale > lowest, both within 2^33 of zero, and the k zeros removed are at most
+    `most` <= scale - lowest, so int64_t(k) fits and the scale stays at or above lowest. [by P-big, P-target,
+    P-limbs, P-std, C-estimate]
+    body: decimal_digits(const big_integer &) 901285670a16
+    body: pow10(int64_t) 5193f7433cba
+    body: round_div_pow10(const big_integer &, const big_integer &, int64_t, rounding) cdc913394635
+    body: strip_zeros(big_integer &, int64_t &, int64_t) 4a8dc178e5e7
+L-word argued: the processor's own numbers where the values fit: times_pow10 for k <= 18 multiplies an int64_t
+    (below 2^63) by 10^k (below 2^60) in __int128, under 2^123; _add brings x up by 10^k, k <= 18, and adds or
+    subtracts y, both under 2^123 in magnitude, the result under 2^124; _compare's two products the same; round_div
+    on two int64_t computes q and r in __int128, |r| < |b| <= 2^63, so 2|r| < 2^64 fits unsigned __int128 and
+    q ± 1 stays within 2^64; to_int64 multiplies an int64_t by 10^-scale, -scale <= 18, under 2^123, and narrows to
+    int64_t only after the range test; it reads Pow10[-scale] only where -18 <= scale <= 0 and Pow10[scale] only
+    where 0 < scale <= 18, within the table's 19 entries, scale a member of the const object that the body does
+    not write; the magnitudes uint64_t(0) - uint64_t(v) of a negative int64_t (decimal_digits,
+    to_double) are |v| modulo 2^64, exact for every v including INT64_MIN; magnitude_wide reads p[0] where n >= 1
+    and p[1] where n == 2 of the n limbs BigIntAccess::magnitude gives. [by P-big, P-std, P-target]
+    body: _add(const SELF &, const SELF &, bool) 97fa4bdab339
+    body: _compare(const SELF &, const SELF &) 074e1687401e
+    body: round_div(const big_integer &, const big_integer &, rounding, bool) da49c967cf33
+    body: to_int64() const 95eedc204986
+L-hash argued: _hash computes u·10^-s modulo P = 2^61 - 1: the product of two residues below P lies under 2^122 in
+    unsigned __int128, its low 61 bits plus the rest is below 2^62 and congruent to it (2^61 ≡ 1), one subtraction of
+    P brings it below P; h is below P where read (p[0] < P, mod_1's remainder, or a product), so P - h does not wrap;
+    the inverse of ten 2075258708292324556 satisfies 10·it ≡ 1 (mod P), checked by hand; the multiplications by the
+    two mixing constants and the special kinds' product are meant modulo 2^64. So hash(u, s) = hash(10u, s + 1):
+    10u·10^-(s+1) ≡ u·10^-s, a negative value maps to P - h on both sides, and zero to 0 at every scale; equal values
+    differ only by such factors of ten (I4). [by P-big, P-limbs, P-std]
+    body: _hash() const e6f781a56693
+L-compare argued: _compare's estimate of where each value's first digit lies, bit_length·log10 2 - scale in doubles,
+    decides only where the two differ by more than 2: the first digits then lie at least one whole place apart (the
+    bit length gives digits within one), so the order is the sign's; otherwise the exact comparison of the two
+    brought to one scale runs. The margin holds while the roundings stay below its slack of 2 - log10 2, about 1.7:
+    the product, the subtraction of the scale (within int32_t) and the difference of the two estimates are each
+    rounded to the ulp of their size, about 2.5 ulp in all, which stays below 1.7 only while bit_length·log10 2 is
+    below 2^53, so for bit lengths below about 3·10^16 (3.7 PB of magnitude), not the 2^59 that P-target allows. Past
+    that bound two values whose first digits lie in the reverse order may differ by more than 2 in the estimate (each
+    error up to 32 at 2^59 bits) and the order is not proved; no machine holds such a value, and widening the margin
+    with the ulp, or a premise that no big_integer passes 2^54 bits, would close it. [by P-big, P-std, P-target]
+    body: _compare(const SELF &, const SELF &) 074e1687401e
+L-scale argued: every scale computed from scales is an int64_t sum or difference of at most three int32_t values and
+    digit counts below 2^58 (precision(), decimal_digits, P-target), so none overflows: div's s - sa + sb,
+    div_precision's ideal, adj, t and e, div_rem's s - sa and s - sb, rescale's two differences, round_precision's
+    p - digits and _scale - drop, sqrt's ideal, adj, root_adj, t, 2t - s and 2·extra (|t| below 2^59), operator*'s
+    sum of two int32_t; each becomes an int32_t only through checked_scale, which throws length_error outside
+    int32_t, or where the value is shown inside it: trim_scale's t lies between 0 and _scale, sqrt's ideal of a zero
+    is about half an int32_t. [by P-target, L-digits]
+    body: div(const SELF &, int32_t, rounding) const 535eee64ca13
+    body: div_precision(const SELF &, int32_t, rounding) const fe1bc53876bc
+    body: div_rem(const SELF &) const 512d9c3bd1b8
+    body: rescale(int32_t, rounding) const 27009df4a58a
+    body: round_precision(int32_t, rounding) const 95804cbcf579
+    body: trim_scale() const 22368304f30f
+    body: sqrt(int32_t, rounding) const b4cffe71606a
+L-wide-div argued: _div_precision_wide runs with digits <= 37 and both magnitudes below 2^128, so da and db are 1 to
+    39 and e = digits - da + db lies within -38 and 75: scale_up adds at most ceil(75/19) = 4 limbs to n's 2, or
+    ceil(38/19) = 2 to d's, so x[xn] writes below 8, div_1 writes nn <= 6 quotient limbs into q[8] (and 2 into
+    each two-limb qq, which the sizes file's region line checks), nn·sizeof(Limb) <= 64 bytes copies within r[8],
+    twice[dn] with dn <= 4 lies within its 9 limbs, and the quotient, which e brings to digits or digits + 1 digits
+    (at most 38, below 10^38 < 2^127), lies in q[0] and q[1], the other limbs zero; Pow10Wide[min(k, 19)] and
+    Pow10Wide[digits], Pow10Wide[digits - 1] read within 0 to 37 since digits >= 1; sa - sb is a difference of two
+    int32_t. [by P-limbs, L-digits, P-target]
+    body: _div_precision_wide(detail::Wide, detail::Wide, bool, int64_t, int64_t, int32_t, rounding) cfed23901531
+L-parse argued: _parse reads p[at] only where at < size, the word test reads p[at + i] for i below n where
+    size - at == n (at <= size there) and w[i] below its length; the sizes' assume lines hold of every value each
+    position is given (src/math/decimal.cpp): at is 0 or 1 at 371-375 with size >= 1 (the empty text returned at
+    368), and each later step of at (403-404, 410-412, 422-432) runs only where at < size, so at <= size throughout;
+    whole_first = at (402) and whole_last = at (406) after the loop that only raises at, so whole_first <=
+    whole_last <= size; fraction_first = at and fraction_last = at (407, 408) equal whole_last; in the arm of 409,
+    fraction_first = ++at (410) is whole_last + 1 with whole_last < size there (the test at < size), and
+    fraction_last = at (414) is the scan's end, not below it and at most size; so whole_first <= whole_last <=
+    fraction_first <= fraction_last <= size at every value, on both paths of the if (the join keeps the pair of one
+    path); whole = whole_last - whole_first and fraction = fraction_last - fraction_first (467, 468) are then each
+    at most size, the two facts on them; size is below 2^56 (P-target), the fact 2^62 above it; the exponent is held to 2^50 before each step, so
+    exponent·10 + 9 stays below 2^54; scale = fraction count - exponent and place = significant - 1 - scale are
+    sums of numbers below 2^57; the int32_t(scale) conversions stand behind the test of scale against INT32_MIN and
+    INT32_MAX; the int64_t accumulation runs over at most 18 digits (below 10^18 < 2^63), the Wide one over at most
+    38 (below 10^38 < 2^127, so __int128(m) and its negation fit); p + whole_first and p + fraction_first lie within
+    the text. The digit loops (the int64_t, Wide and big_integer paths read as the value of the digits) were
+    attempted in Lean and parked at the package's time box: closing them takes, for decimal's own scan, the lemmas
+    on byte positions that money's Written.lean has for its scan (digs, digs_cons, digs_lt, the first loop's
+    spec), with the scan's points and the exponent's steps in place of money's. [by P-std, P-target, P-big]
+    body: _parse(string_view) c2ae7ca35eca
+L-shortest argued: shortest reads the 64-byte buffer to_chars wrote (at most 24 characters, P-std) up to its 'e',
+    which scientific form always writes, so p[1] after it lies in the buffer; the digits are at most 17, so m·10 + d
+    stays below 10^17; fraction (at most 16) less the exponent (-324 to 308) fits int64_t, and the int32_t(scale)
+    conversion is of a value from 0 to 340. [by P-std]
+    body: shortest(double) 60eba9907772
+L-text argued: decimal_text writes the digits of a magnitude below 2^128 backwards from room + 40 (wide_digits writes
+    at most 39), so room + 40 - first is the count; past 128 bits it gives append_digits' text, at least one digit
+    (the value is not zero); wide_digits' '0' + d is a digit for d below 10. to_string's length is negative + n plus
+    -scale zeros, or scale + 2, or n + 1, each below 2^57 (n is a digit count of a text below 2^56 bytes: P-target;
+    -scale and scale below 2^31), so no uint64_t sum wraps, and the three arms read digits.data() + n - scale only where scale < n; a length past
+    string::max_size() throws length_error before anything is written. to_scientific's digits are at least one
+    (the sizes' assume line), the exponent count - 1 - scale fits int64_t, its text after "e±" is at most 20 bytes in
+    tail[24], at - tail is that length; ShortText's 96 bytes are used only where the length is at most 96 (to_string's
+    test, and digits + 26 for to_scientific, whose text is sign + digits + point + at most 22), so room + size stays
+    within it. [by P-std, P-target, P-big]
+    body: to_string() const 1a0407003626
+    body: to_scientific() const 79fe2015adb9
+L-double argued: to_double's fast path reads Powers[s] or Powers[-s] only where -22 <= s <= 22, within the table's
+    23 entries (s the const object's scale, which the body does not write), of a magnitude below 2^53: both exact
+    doubles, so one operation rounds once (P-std); p - 1 - s and p - 800 are int64_t of a precision
+    below 2^58. [by P-std, P-target]
+    body: to_double() const bbe770e4a25c
+L-format argued: format_value declares `places = size_t(spec.precision)` twice (src/math/decimal.cpp:1033 and
+    1040), the first inside `if (spec.precision >= 0 && a.sign() == 0)` (1030) and the second inside `else if
+    (spec.precision >= 0)` (1039), with spec.precision an int, so each value is 0 to 2^31 - 1, the sizes' `assume
+    format_value each 2` line; places + 1 then does not wrap and fits int32_t at most by one, which
+    the min with INT32_MAX takes; have <= places + 1 where the difference is taken; head holds one byte and at most
+    one of the two writes runs. [by P-field, P-target]
+C-estimate checked lean Sgcl.Decimal.estimate_le_ndigits, Sgcl.Decimal.estimate_fits:
+    decimal_digit_estimate(bits), floor((bits - 1)·1936274/6432163) + 1 on unsigned __int128, is never above the count
+    of decimal digits of any magnitude of `bits` bits (one not below 2^(bits - 1)), for every bit length from 1 up;
+    its product (bits - 1)·1936274 never wraps 128 bits. The model reads bits - 1 for bits >= 1 (decimal_digits passes
+    bit lengths past 128, L-digits) and the count as Sgcl.ndigits; the theorem rests on 10^1936274 <= 2^6432163,
+    which the kernel decides. [by P-big, P-target]
+    body: decimal_digit_estimate(uint64_t) f81967548e4a
+C-round checked lean Sgcl.Decimal.roundDiv_eq_specZ, Sgcl.Decimal.roundDivThrows_iff: round_away(mode, negative,
+    odd, cmp, inexact), applied as round_div applies it to the quotient of n by d cut towards zero (q, its remainder
+    r with n's sign, cmp the sign of 2|r| - |d|, inexact r not zero, negative the signs differing, odd q's parity),
+    gives for every n and every d above zero the mode's rounding of n/d as P-modes defines it, wherever it returns:
+    floor and ceiling the whole numbers at or below and at or above n/d, down and up the one towards and the one
+    away from zero, half_up, half_down and half_even the nearer of the two and on a tie the one away from zero, the
+    one towards zero and the even one; it throws exactly for rounding::unnecessary when d does not divide n, and no
+    other mode throws. [by P-modes, P-big]
+    body: round_away(rounding, bool, bool, int, bool) f446420e0c20
+    body: round_div(const big_integer &, const big_integer &, rounding, bool) da49c967cf33
+C-round-div checked lean Sgcl.Decimal.roundDiv_of_neg, Sgcl.Decimal.roundDivThrows_neg_neg, Sgcl.Decimal.roundDiv_sticky, Sgcl.Decimal.roundDiv_sticky_unnecessary, Sgcl.Decimal.roundDivWord_exact, Sgcl.Decimal.roundDivWord_eq:
+    round_div(n, d, mode, sticky) with d below zero gives the mode's rounding of
+    (-n)/(-d), the same quotient, wherever it returns, and throws exactly where it throws for -n and -d; with sticky,
+    n not below zero and d above zero (sqrt's call), it gives the mode's rounding of a value a little more than
+    n/d, never exact and never a tie, and returns for every mode but unnecessary, which always throws; its first
+    branch, both operands within int64_t, computes on __int128 a quotient, a remainder, twice the remainder's
+    magnitude and the quotient one step further that each lie within 128 bits, and gives what the big path gives.
+    [by P-big, L-word, C-round]
+    body: round_away(rounding, bool, bool, int, bool) f446420e0c20
+    body: round_div(const big_integer &, const big_integer &, rounding, bool) da49c967cf33
+C-round-pow10 checked lean Sgcl.Decimal.roundDivPow10_eq_ne, Sgcl.Decimal.roundDivPow10Throws_eq_ne, Sgcl.Decimal.shortcut_bound:
+    round_div_pow10(n, d, k, mode) for every d but zero and k not below zero gives,
+    and throws where, round_div(n, d·10^k, mode) does: the shortcut for k > 18 with digits(n) + 1 < digits(d) + k
+    puts 10|n| below |d|·10^k, where round_div's cut quotient is 0 and the dropped part below a half, so the
+    shortcut's 0 or ±1 is round_div's result (RULES section 5, fast paths: the shortcut never changes it); the
+    model reads decimal_digits as the count of the magnitude's decimal digits (L-digits) and times_pow10 as the
+    product by 10^k (P-big). [by P-big, L-digits, C-round, C-round-div]
+    body: round_away(rounding, bool, bool, int, bool) f446420e0c20
+    body: round_div(const big_integer &, const big_integer &, rounding, bool) da49c967cf33
+    body: round_div_pow10(const big_integer &, const big_integer &, int64_t, rounding) cdc913394635
+C-rescale checked lean Sgcl.Decimal.rescale_down, Sgcl.Decimal.rescale_up, Sgcl.Decimal.rescaleThrows_iff:
+    rescale(s', mode) of the finite decimal with unscaled part u at scale s gives at s' < s the mode's rounding of
+    u/10^(s - s'), wherever it returns, and throws exactly for rounding::unnecessary when 10^(s - s') does not
+    divide u; at s' >= s it gives u·10^(s' - s), exactly, and never throws. [by C-round-pow10, P-big, L-scale]
+    body: round_away(rounding, bool, bool, int, bool) f446420e0c20
+    body: round_div(const big_integer &, const big_integer &, rounding, bool) da49c967cf33
+    body: round_div_pow10(const big_integer &, const big_integer &, int64_t, rounding) cdc913394635
+    body: rescale(int32_t, rounding) const 27009df4a58a
+C-rescale-special argued: rescale(s', mode) of NaN or an infinity returns the value as it is, at any s' and in every
+    mode, and never throws: the body's first test returns *this for every kind but a finite number (and for a finite
+    number already at s'), before any arithmetic; the Lean theorems of C-rescale model the finite value alone. [by
+    P-modes]
+    body: rescale(int32_t, rounding) const 27009df4a58a
+C-whole argued: to_big_integer(mode) is rescale(0, mode)'s unscaled part, so the value rounded by mode to a whole
+    number (C-rescale), refused with domain_error for NaN and the infinities, which the body tests first. [by
+    C-rescale, P-big]
+    body: to_big_integer(rounding) const 290af2e8c880
+C-arith argued: +, - and * of two numbers are exact (P-big): _add brings the one at the smaller scale up to the
+    larger by 10^k and adds the unscaled parts; * multiplies them at the sum of the scales through checked_scale;
+    % is div_rem's remainder; the special kinds follow the tables of operator_arith.md (NaN with anything NaN, an
+    infinity plus the other NaN, an infinity times zero NaN, else the sign's infinity), each branch read against the
+    page; the compound forms assign the result of the plain one, so a throw leaves *this as it was. [by P-big,
+    L-word, L-scale]
+    body: friend operator+(const SELF &, const SELF &) 168f12f090df
+    body: friend operator*(const SELF &, const SELF &) bb587ff4a6e9
+    body: _special_mul(const SELF &, const SELF &) 80c23aaa5937
+C-div argued: div(by, s, mode) is a·10^(s - sa + sb)/b rounded once at scale s: for an exponent e >= 0 round_div
+    of a·10^e by b, else round_div_pow10 of a by b·10^-e (C-round-div, C-round-pow10). div_precision brings the
+    quotient's first digit to place adj or adj - 1 and computes it cut to digits + 1 or digits digits, rounds once
+    from the last digit and the remainder as a sticky part (the one digit over goes with cmp from it and the
+    remainder), a carry to 10^digits divided by ten exactly, and an exact quotient's zeros stripped down to the ideal
+    scale sa - sb (L-digits' strip_zeros); _div_precision_wide is the same on limbs for magnitudes below 2^128 and
+    digits <= 37 (L-wide-div). div_rem brings both to the larger scale and divides the unscaled parts cut towards
+    zero, the remainder at that scale (P-big). [by C-round, C-round-div, C-round-pow10, L-digits, L-wide-div, P-big]
+    body: div(const SELF &, int32_t, rounding) const 535eee64ca13
+    body: div_precision(const SELF &, int32_t, rounding) const fe1bc53876bc
+    body: _div_precision_wide(detail::Wide, detail::Wide, bool, int64_t, int64_t, int32_t, rounding) cfed23901531
+    body: div_rem(const SELF &) const 512d9c3bd1b8
+C-precision argued: round_precision(digits, mode) of a value of p > digits digits drops p - digits of them by
+    round_div with 10^(p - digits) (C-round-div); a carry gives exactly 10^digits, divided by ten with the scale one
+    lower; trim_scale strips the zeros down to scale 0 (strip_zeros) and brings a negative scale up to 0. [by
+    C-round-div, L-digits, L-scale]
+    body: round_precision(int32_t, rounding) const 95804cbcf579
+    body: trim_scale() const 22368304f30f
+C-sqrt argued: sqrt brings the radicand to u·10^k with k = 2t - s not below zero for the scale t that gives digits +
+    some digits, takes the whole root (P-big) and its rest; where t had to be raised by extra the root is rounded
+    over 10^extra by round_div with the rest as the sticky part (a tie is possible here: 2.25 to one digit is 1.5,
+    C-round-div's tie); where extra is 0 the true root lies above the whole root by less than a half exactly when the
+    rest is at most the root (n < (r + 1/2)^2 = r^2 + r + 1/4), never at a half (the rest is a whole number), so cmp
+    is ±1; a carry to 10^digits is divided by ten; an exact root's zeros are stripped to the ideal scale. [by P-big,
+    C-round, C-round-div, L-digits, L-scale]
+    body: sqrt(int32_t, rounding) const b4cffe71606a
+C-text argued: to_string writes the digits of |u| (decimal_text) with a '-' before a value below zero, then -s zeros at
+    a scale not above zero (none for zero), or "0." and s - n zeros before them at a scale not below their count n,
+    or the point before the last s of them; parse reads that text back to the same value at the same scale wherever
+    its place lies within a million either way (the page's limit on the exponent). to_scientific writes the first
+    digit, the point and the others, 'e' and the signed exponent n - 1 - s. _parse reads the grammar of parse.md: a
+    sign, NaN (no sign), Inf and Infinity in any case, digits with at most one point and at least one digit, an
+    exponent; the value is the digits as one whole number (int64_t, Wide or big_integer::parse) at scale fraction
+    count - exponent, refused past int32_t or with its first digit's place past a million. That _parse's digit loops
+    give the value of the digits stays argued: their Lean proof was parked at the time box (L-parse says what
+    closing it takes). [by L-text, L-parse, C-digits, P-big, P-std]
+    body: to_string() const 1a0407003626
+    body: to_scientific() const 79fe2015adb9
+    body: _parse(string_view) c2ae7ca35eca
+C-digits checked lean Sgcl.Decimal.wideDigits_spec, Sgcl.Decimal.wideDigits_length_le, Sgcl.Decimal.toStringText_length, Sgcl.Decimal.toStringText_parts:
+    wide_digits(end, m) writes m's decimal digits most significant first: their value is m, they are as many as the
+    count of m's digits (no zero in front, one for zero), each below 10, and below 2^128 at most 39 of them;
+    to_string's length, computed before anything is written, is the length of what its write appends; that text is
+    the sign, the whole digits and, where there are any, the point and the fraction digits, whose value at the scale
+    of the fraction's count is |u|·10^-s at scale 0 for a scale s not above zero (|u| alone for zero) and |u| at
+    scale s above zero. [by P-limbs, L-text]
+    body: wide_digits(char *, Wide) 957e5e187816
+    body: to_string() const 1a0407003626
+C-double argued: decimal(double) splits a finite double into m·2^e with m odd (frexp, ldexp, countr_zero exact):
+    m·2^e at scale 0 for e >= 0, m·5^-e at scale -e for e < 0, the value exactly (2^-k = 5^k/10^k). shortest takes
+    to_chars' shortest digits that read back and makes them the unscaled part at fraction - exponent places, raised
+    to scale 0 when that is negative (no zero at the end of to_chars' digits: the smallest scale). to_double is the
+    one rounding of Clinger's fast path where both factors are exact, else zero or an infinity past the exponent
+    range, else the first 800 digits with a sticky last digit for the rest (a midpoint between two doubles has at most
+    767 significant digits, so the rounding of the two is alike) rounded once by P-big's or P-rational's to_double.
+    [by P-std, P-big, P-rational, L-shortest, L-double]
+    body: to_double() const bbe770e4a25c
+    body: shortest(double) 60eba9907772
+C-order argued: _compare is the total order of operator_cmp.md: by rank (-Infinity, numbers, +Infinity, NaN), then
+    by sign, then by the unscaled parts at one scale (the int64_t fast path, the estimate of L-compare where it
+    decides, the exact comparison otherwise); == is _compare == 0, so NaN equals NaN and values equal whatever their
+    scales; identical() also compares the scale. [by L-compare, L-word, P-big]
+    body: _compare(const SELF &, const SELF &) 074e1687401e
+C-hash argued: the std::hash and the hash the containers read give _hash, equal for equal values (L-hash, I4). [by
+    L-hash]
+    body: _hash() const e6f781a56693
+C-format argued: format_value writes to_string's text, or to_scientific's ('e'), of the magnitude, with precision
+    rescaled to that many places (plain) or rounded to that many digits after the first and padded with zeros ('e'),
+    a zero with 'e' and a precision written as Python writes it (0.000e+1), the sign in the head ('-' below zero,
+    the spec's '+' or ' ' otherwise), into the field (P-field); operator<< writes to_string's text. [by P-field,
+    L-format, C-text, C-precision, C-rescale]
+C-domain argued: the bodies branch on the kinds (NaN, each infinity, a number), on zero and the sign, on the scales'
+    order and their difference against 18 and 38 digits, on int64_t's and 128 bits' range of the unscaled parts
+    (the fast paths), on digits against 1, 37 and the precision, on the rounding mode and the dropped part against a
+    half, on int32_t's range of a computed scale, and in _parse on each byte class, the lengths 18 and 38 and the
+    limits of the exponent; the domain's states and arguments take every side of each of these (its report counts
+    each fast and big path by member), and the arithmetic under them is exact for every value, so a contract that
+    holds over the domain holds beyond it wherever a step carries the arithmetic. [by P-big, C-round, C-arith, C-div]
+C-place argued: decimal holds a big_integer (a tracked word, RULES 3.1) by value with its scale and kind: it lives
+    where a tracked_ptr may, as its page says; it keeps no address and no root; to_string's and to_scientific's
+    std::string `big` and format_value's std::string are a call's working memory, freed before it returns (RULES
+    3.6 d); a moved-from decimal is decimal(), the contracts' "post: the source left decimal()". [by P-caller]
+
+== map
+# The promises of the pages (decimal/README.md, How it works, and each member's page) and the parts that carry them.
+kinds | 1,2,5 | contract `"I2: one of a number, NaN, an infinity, with its sign"`; contract `"I1: NaN and the infinities have a zero unscaled part and scale 0"`; domain Domain; step C-arith
+small-form | 1,2 | contract `"I3: an unscaled part of up to eighteen digits lives in the big_integer's own word"`; domain Domain
+construct | 1,2,5 | contract `"post: the whole number at scale 0"`; contract `"post: unscaled times ten to minus scale, as given"`; contract `"post: the double exactly"`; contract `"post: the fraction rounded by mode to scale places"`; step C-double; step C-round-div
+exact-arith | 1,2,5 | contract `"post: exact, at the larger of the two scales"`; contract `"post: the exact product at the sum of the scales"`; contract `"throw: length_error when the sum of the scales is past int32_t"`; step C-arith; sizes L-scale
+specials | 1,2,5 | contract `"post: NaN with anything is NaN"`; contract `"post: an infinity times zero NaN, times a value of a sign the infinity of the product's sign"`; step C-arith
+division | 1,2,5 | contract `"post: the quotient rounded once by mode, at scale"`; contract `"throw: domain_error when digits is below 1, by is zero, or for rounding::unnecessary on a quotient of more digits"`; contract `"post: the quotient cut towards zero, a whole number at scale 0"`; contract `"post: the remainder at the larger scale"`; contract `"throw: domain_error when by is zero"`; step C-div
+rounding | 1,2,5 | contract `"post: the value at scale, rounded by mode where digits are dropped"`; contract `"post: rounded by mode to digits significant digits, a carry one place higher"`; contract `"post: the value rounded by mode to a whole number"`; step C-round; step C-rescale; step C-rescale-special; step C-precision
+sqrt | 1,2,5 | contract `"throw: domain_error for rounding::unnecessary on a root of more digits"`; contract `"throw: domain_error when the value is below zero"`; step C-sqrt
+order | 1,2,5 | contract `"post: the order of the values: -Infinity, the numbers, +Infinity, NaN"`; step C-order
+hash | 1,2,5 | contract `"I4: equal values hash alike"`; contract `"post: equal values hash alike"`; step C-hash; sizes L-hash
+text | 1,2,4,5 | contract `"post: every digit, a point before the last scale of them, zeros after at a negative scale"`; contract `"post: parse reads it back to the same value at the same scale"`; contract `"post: the first digit, a point and the others, e, the sign and the exponent"`; sizes L-text; step C-text; step C-digits
+parse | 1,2,4,5 | contract `"post: a value only of a text of the grammar"`; contract `"post: a text outside the grammar refused with the page's reason at the byte where the reading stopped"`; sizes L-parse; step C-text
+doubles | 1,2,5 | contract `"post: the nearest double, a tie to the even one, of the value's sign"`; contract `"post: the shortest digits that read back, at the smallest scale not below zero"`; step C-double; sizes L-double; sizes L-shortest
+conversions | 1,2,5 | contract `"post: the value when it is whole and int64_t holds it, else nullopt"`; contract `"post: the value as a fraction, exactly"`; contract `"post: the big_integer at scale 0"`; sizes L-word; step C-whole
+format-value | 1,2,4,5 | contract `"post: the text the type and precision name, the sign, in its field: the width, the fill, the alignment (right by default)"`; contract `"post: writes to_string() to the stream"`; sizes L-format; step C-format
+moves | 1,2,5 | contract `"post: the source left decimal()"`; contract `"post: the value handed on"`; contract `"post: a copy is the value copied, its scale with it"`; step C-place
+precision-of | 1,2,5 | contract `"post: the decimal digits of the unscaled part, 1 for zero"`; sizes L-digits; step C-estimate
+bounds | 2,5 | domain Domain; step C-domain
+placement | 5 | step C-place
+callers | 5 | step P-caller
+limbs | 4 | sizes L-wide-div
+
+== open
+# What the pages or the comments leave unsaid or say otherwise than the code does, found while the contracts were
+# written and the domain run; none is a defect of a result, each a sentence a page or a comment lacks or has wrong.
+# The contracts state what the code does in these places and say so at the clause. One line an item.
+O-nan-by-zero: div, div_precision and div_rem give NaN for NaN divided by zero (NaN is tested first); their pages say domain_error for a divisor of zero without the exception.
+O-parse-offset: parse's exponent_out_of_range of a text without 'e' is at the byte after the sign (the first byte of the number, '.' for ".000…1"), not at "the first digit" parse.md names.
+O-zero-text: to_string of zero at a negative scale writes "0" alone; to_string.md's "zeros after at a negative scale" reads as if it wrote them.
+O-sci-readback: to_scientific.md says parse reads its text back; past a first digit's place of a million parse refuses it (the domain bounds the clause to that place).
+O-sqrt-half: sqrt.md and decimal.h's comment say a square root is never exactly at a half of its last digit; 2.25 to one digit is 1.5, a tie, which round_div rounds by the mode correctly.
+O-text-length: to_string.md names a scale of -4·10^9, which an int32_t cannot hold; its length_error needs an unscaled part past 2^31 digits and no reachable value raises it for to_string, to_scientific or format_value (a domain input would take about 0.9 GB of limbs and a text of 4 GB); the contracts' throw clauses name the bound. to_scientific throws where the digits and 16 more pass string::max_size(), up to 13 characters before its text itself would; to_scientific.md says "when the text has more characters than a string holds".
+O-format-nan-sign: format_value writes the spec's '+' or ' ' before NaN and +Infinity; format_value.md does not say whether NaN takes a sign.

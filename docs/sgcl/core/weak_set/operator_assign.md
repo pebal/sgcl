@@ -9,8 +9,9 @@ weak_set& operator=(const weak_set&) = delete;     // (2)
 
 Replaces the entries of the set.
 
-1. Erases the entries of this set and takes the table of `other` over, no entry copied or moved; `other` is empty
-   after. Assigning a set to itself changes nothing.
+1. Erases the entries of this set and takes the table of `other` over, with its queue, no entry copied or moved;
+   `other` is empty after, with a new queue of its own. The nodes that watched this set's objects are freed by the
+   cycle that frees the queue they watched for. Assigning a set to itself changes nothing.
 2. The set is not copyable, as its [constructor](weak_set.md) says.
 
 ## Parameters
@@ -38,8 +39,8 @@ Every iterator to this set is invalid after the assignment.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

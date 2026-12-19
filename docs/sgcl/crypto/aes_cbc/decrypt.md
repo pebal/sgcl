@@ -3,7 +3,7 @@
 # sgcl::crypto::aes_cbc::decrypt
 
 ```cpp
-[[nodiscard]] expected<vector<byte>, error> decrypt(const slice<const byte>& ciphertext);
+[[nodiscard]] expected<vector<byte>, error> decrypt(span<const byte> ciphertext);
 ```
 
 Decrypts `ciphertext`, after what the object decrypted before, and takes its PKCS #7 padding off. The padding is
@@ -35,15 +35,15 @@ Linear in `ciphertext.size()`; eight blocks at a time on the AES instructions.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     vector<byte> key(16), iv(16);
     crypto::aes_cbc encryptor(key, iv);
-    vector<byte> sealed = encryptor.encrypt("attack at dawn");
+    vector<byte> sealed = encryptor.encrypt(string("attack at dawn").as_span());
 
     crypto::aes_cbc decryptor(key, iv);
     println("{}", string(decryptor.decrypt(sealed).value()));

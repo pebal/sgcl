@@ -3,11 +3,13 @@
 # sgcl::encoding::xml::reader::offset
 
 ```cpp
-uint64_t offset() const noexcept;
+uint64_t offset() const;
 ```
 
-The byte of the input where the next token starts, counted in the input as it was (a document in UTF-16 counts
-its own bytes): Go's `Decoder.InputOffset`. The line and the column are counted only for an error, which has them.
+The byte of the input where the next token starts, counted in the input as it was (a document in UTF-16 counts its
+own bytes): Go's `Decoder.InputOffset`. The line and the column are counted only for an error, which has them.
+Before the first token is looked at ([peek](peek.md), [next](next.md)) it is the front of the input, before a byte
+order mark; once the first token is in front, past it (2 in UTF-16, 3 in UTF-8).
 
 ## Parameters
 
@@ -23,13 +25,13 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

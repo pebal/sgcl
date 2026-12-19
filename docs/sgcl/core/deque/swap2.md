@@ -3,7 +3,7 @@
 # sgcl::swap (sgcl::deque)
 
 ```cpp
-#include "sgcl/core/deque.h"   // or "sgcl/core.h"
+#include <sgcl/core/deque.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     template<class T>
@@ -39,8 +39,8 @@ elements, now in the other deque.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

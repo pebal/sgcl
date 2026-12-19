@@ -28,8 +28,8 @@ An exception the coroutine lets out of its promise's `unhandled_exception` propa
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <coroutine>
 
 using namespace sgcl;

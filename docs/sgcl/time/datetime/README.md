@@ -3,14 +3,14 @@
 # sgcl::time::datetime
 
 ```cpp
-#include "sgcl/time/datetime.h"   // or "sgcl/time.h"
+#include <sgcl/time/datetime.h>   // or <sgcl/time.h>
 
 namespace sgcl::time {
     class datetime;
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::time::datetime` is an instant on the time line and the zone it is seen in: Go's `time.Time`. The instant is
 the nanoseconds since 1970-01-01T00:00:00Z in 64 bits — the years 1677 to 2262, the range and the unit of
@@ -43,8 +43,8 @@ clock becomes a datetime by a date's [at](../date/at.md) (Go's `time.Date`), and
 - The range is 1677-09-21T00:12:43.145224192Z to 2262-04-11T23:47:16.854775807Z. A date beyond it
   (`date(3000, 1, 1).at(0, 0, z)`), a sum or a difference past it, and `from_unix` of more seconds than it holds
   give its end; a text of an instant beyond it is refused by [parse](parse.md).
-- `unix()`, `unix_milli()`, `unix_micro()` and `nanosecond()` round down: half a second before 1970 is
-  `unix() == -1` and `nanosecond() == 500000000`, 1969-12-31T23:59:59.5Z.
+- `unix_seconds()`, `unix_milli()`, `unix_micro()` and `nanosecond()` round down: half a second before 1970 is
+  `unix_seconds() == -1` and `nanosecond() == 500000000`, 1969-12-31T23:59:59.5Z.
 - A datetime made without a zone (`from_unix(s)`, `datetime(sys_time)`) is in the local zone, as in Go;
   `datetime()` is 1970-01-01T00:00:00Z in UTC.
 - `truncate(d)` and `round(d)` count steps from Go's zero time, 0001-01-01T00:00:00Z, as Go does — for a step that
@@ -76,7 +76,7 @@ pattern read without an offset ([parse](parse.md)) read a time of the clock by t
 | `time.Time` | `datetime`: an instant and a zone, 16 bytes (Go's 24 carry a monotonic reading: here a [stopwatch](../stopwatch/README.md)) |
 | `time.Now()` | [time::now()](../now.md): in the local zone, as in Go; it follows a test's `manual_clock` |
 | `time.Date(y, m, d, h, mi, s, ns, loc)` | `date(y, m, d).at(h, mi, s, zone)`: fields out of range carried as in Go; a skipped or repeated time by the compatible rule, `earlier`, `later` or `try_at` (Go: "not guaranteed") |
-| `time.Unix`, `UnixMilli`, `t.Unix()`, `t.UnixNano()` | `from_unix`, `from_unix_milli`, `from_unix_nano`, `unix()`, `unix_milli()`, `unix_nano()` |
+| `time.Unix`, `UnixMilli`, `t.Unix()`, `t.UnixNano()` | `from_unix`, `from_unix_milli`, `from_unix_nano`, `unix_seconds()`, `unix_milli()`, `unix_nano()` |
 | `t.Year()` … `t.Nanosecond()`, `Weekday`, `YearDay`, `ISOWeek`, `Date`, `Clock` | `year()` … `nanosecond()`, `weekday()`, `year_day()`, `iso_week()`, `date()`; the weekday in ISO's numbering, Monday 1 |
 | `t.In(loc)`, `t.UTC()`, `t.Local()`, `t.Zone()`, `t.IsDST()` | `in(z)`, `utc()`, `local()`, `abbreviation()` and `offset()`, `is_dst()` |
 | `t.Add(d)`, `t.Sub(u)`, `t.AddDate(y, m, d)` | `t + d`, `t - u`, `add_years`, `add_months`, `add_days`: months cut to the month's end (Go carries: 31 January plus a month is 3 March); saturated (Go wraps) |
@@ -98,7 +98,7 @@ pattern read without an offset ([parse](parse.md)) read a time of the clock by t
 | [from_unix_milli](from_unix_milli.md) | the datetime of the milliseconds since 1970 (static) |
 | [from_unix_micro](from_unix_micro.md) | the datetime of the microseconds since 1970 (static) |
 | [from_unix_nano](from_unix_nano.md) | the datetime of the nanoseconds since 1970 (static) |
-| [unix](unix.md) | the seconds since 1970, rounded down |
+| [unix_seconds](unix_seconds.md) | the seconds since 1970, rounded down |
 | [unix_milli](unix_milli.md) | the milliseconds since 1970, rounded down |
 | [unix_micro](unix_micro.md) | the microseconds since 1970, rounded down |
 | [unix_nano](unix_nano.md) | the nanoseconds since 1970 |
@@ -180,9 +180,9 @@ binary search), constant in UTC and in a fixed zone.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/time.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 
@@ -214,7 +214,7 @@ int main() {
 
     // Before 1970 the division goes down
     auto half = time::datetime::from_unix_milli(-500, time::zone::utc());
-    println("{} {}", half, half.unix());
+    println("{} {}", half, half.unix_seconds());
 
     // The time now follows a test's clock
     async::manual_clock clock;
@@ -241,6 +241,7 @@ true
 
 ## See also
 
+- [period](../period/README.md), [interval](../interval/README.md): spans of the calendar and stretches of time
 - [zone](../zone/README.md): the zones a datetime is seen in
 - [date](../date/README.md): a date with no time of day, and [at](../date/at.md), [try_at](../date/try_at.md) that make a datetime
   of it

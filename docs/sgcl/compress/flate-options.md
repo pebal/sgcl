@@ -3,7 +3,7 @@
 # sgcl::compress::flate::options
 
 ```cpp
-#include "sgcl/compress/flate.h"   // or "sgcl/compress.h"
+#include <sgcl/compress/flate.h>   // or <sgcl/compress.h>
 
 namespace sgcl::compress {
     class flate {
@@ -16,7 +16,7 @@ namespace sgcl::compress {
 }
 ```
 
-**Requires [rooted](../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::compress::flate::options` is how DEFLATE data is made and read: the [level](level/README.md) of the encoder and a
 preset dictionary, data both sides agree on in advance, which the first matches may refer to (Go's
@@ -42,8 +42,8 @@ preset dictionary, data both sides agree on in advance, which the first matches 
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

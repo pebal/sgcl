@@ -12,8 +12,9 @@
 // 2^20; analytic transforms (an impulse, a sinusoid); convolution against
 // the direct sum; the NEON stages against the plain ones; the errors of
 // lengths; a plan shared by threads.
-#include "tests/types.h"
-#include "sgcl/math/math.h"
+#include <tests/types.h>
+#include <tests/common/plain_per_object.h>
+#include <sgcl/math/math.h>
 
 #include <cmath>
 #include <complex>
@@ -294,6 +295,11 @@ TEST(Fft_Tests, VectorStagesAgainstPlain) {
     for (size_t n : {size_t(8), size_t(16), size_t(32), size_t(64), size_t(512), size_t(1024), size_t(1) << 15}) {
         math::detail::FftEngine e;
         math::detail::fft_build(e, n);
+        // the float twiddles a plan makes at its first transform of floats,
+        // from the double ones (fft_build makes those alone)
+        math::detail::FftTables<float> twiddles_f;
+        twiddles_f.re.assign(e.twiddles_d.re.begin(), e.twiddles_d.re.end());
+        twiddles_f.im.assign(e.twiddles_d.im.begin(), e.twiddles_d.im.end());
         for (bool inverse : {false, true}) {
             auto x = random_complex<double>(rng, n);
             std::vector<cf> xf(x.begin(), x.end());
@@ -304,8 +310,8 @@ TEST(Fft_Tests, VectorStagesAgainstPlain) {
                 std::vector<cf> fast_f(n);
                 const double* wr = e.twiddles_d.re.data() + st.offset;
                 const double* wi = e.twiddles_d.im.data() + st.offset;
-                const float* wrf = e.twiddles_f.re.data() + st.offset;
-                const float* wif = e.twiddles_f.im.data() + st.offset;
+                const float* wrf = twiddles_f.re.data() + st.offset;
+                const float* wif = twiddles_f.im.data() + st.offset;
                 auto d = [](auto& v) { return reinterpret_cast<double*>(v.data()); };
                 auto f = [](auto& v) { return reinterpret_cast<float*>(v.data()); };
                 auto cdp = [](const auto& v) { return reinterpret_cast<const double*>(v.data()); };
@@ -423,4 +429,53 @@ TEST(Fft_Tests, PlanSharedByThreads) {
         th.join();
     }
     EXPECT_EQ(wrong.load(), 0);
+}
+
+// A plan's float tables are made by its first transform of floats: plans
+// whose first float transforms (complex, real, and through Bluestein) come
+// from four threads at once give each thread what a plan used on one thread
+// gives, bit for bit (the tables made once, under a lock, seen made by the
+// others; TSan checks the handover)
+TEST(Fft_Tests, FloatTablesMadeByTheFirstFloatTransform) {
+    for (size_t n : {size_t(1000), size_t(1009), size_t(4096)}) {
+        std::vector<cf> x(n);
+        std::vector<float> real(n);
+        for (size_t i = 0; i < n; ++i) {
+            x[i] = cf(float(std::sin(double(i))), float(std::cos(double(i) * 0.3)));
+            real[i] = float(std::sin(double(i) * 0.7));
+        }
+        fft serial(n);
+        auto want = x;
+        serial.forward(want);
+        std::vector<cf> want_real(n / 2 + 1);
+        serial.forward_real(real, want_real);
+        fft plan(n);
+        std::atomic<int> wrong{0};
+        std::vector<std::thread> threads;
+        for (int t = 0; t < 4; ++t) {
+            threads.emplace_back([&plan, &x, &want, &real, &want_real, &wrong, t, n] {
+                if (t % 2) {
+                    std::vector<cf> out(n / 2 + 1);
+                    plan.forward_real(real, out);
+                    wrong.fetch_add(out != want_real);
+                } else {
+                    auto y = x;
+                    plan.forward(y);
+                    wrong.fetch_add(y != want);
+                }
+            });
+        }
+        for (auto& th : threads) {
+            th.join();
+        }
+        EXPECT_EQ(wrong.load(), 0) << n;
+    }
+}
+
+// A plan keeps its tables in managed memory (DESIGN 886): the plain memory
+// an fft keeps, held, for a power of two and for a Bluestein length (on the
+// base, ef05910dd, 48 B a point of the double tables)
+TEST(FftMemory, APlanKeepsItsTablesInManagedMemory) {
+    EXPECT_LT(plain_bytes_per_object("fft 4096", 50, [](size_t) { return fft(4096); }), 256.0);
+    EXPECT_LT(plain_bytes_per_object("fft 1000 (Bluestein)", 50, [](size_t) { return fft(1000); }), 256.0);
 }

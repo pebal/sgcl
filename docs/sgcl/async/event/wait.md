@@ -33,15 +33,21 @@ until the set wakes it.
 
 ## Exceptions
 
-- (1) None. A receive of a channel may wake a waiting sender, whose wake may start the scheduler's workers, but
+- (1) None: the receive of a channel of signals throws nothing (a sender it releases is woken without throwing), and
   nobody sends on an event's channel: [set](set.md) closes it.
 - (2) None from the call; the `co_await` is the same receive, and is not declared `noexcept`.
+
+## Notes
+
+In a destructor the collector runs (a member of garbage, a local of an abandoned task), on a event that dies in the
+same sweep, `wait()` returns at once, as on a set event: nothing of its state is read ([the rules of
+core](../../core/README.md#the-rules), rule 5).
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

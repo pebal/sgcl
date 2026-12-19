@@ -43,12 +43,13 @@ The spawn of a process.
 
 ## Exceptions
 
-What [command::start](../command/README.md) throws.
+- `std::logic_error` when the handle is empty (default-constructed).
+- What [command::start](../command/README.md) throws.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

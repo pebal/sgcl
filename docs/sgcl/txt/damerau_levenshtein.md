@@ -3,9 +3,9 @@
 # sgcl::txt::damerau_levenshtein
 
 ```cpp
-#include "sgcl/txt/distance.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/distance.h>   // or <sgcl/txt.h>
 
-size_t damerau_levenshtein(const string& a, const string& b, const distance_options& o = {});
+size_t damerau_levenshtein(string_view a, string_view b, const distance_options& o = {});
 ```
 
 Returns Damerau's distance (Lowrance and Wagner): Levenshtein's edits and transpositions of neighbours, with units
@@ -37,8 +37,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

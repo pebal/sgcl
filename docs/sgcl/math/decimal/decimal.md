@@ -17,9 +17,10 @@ decimal(const rational& value, int32_t scale, rounding mode = rounding::half_eve
 template<std::same_as<bool> B>
 decimal(B) = delete;                                                                   // (8)
 explicit decimal(long double) = delete;                                                // (9)
-explicit decimal(const string& text);                                                  // (10)
-decimal(const decimal&) noexcept;                                                      // (11), implicitly declared
-decimal(decimal&&) noexcept;                                                           // (12), implicitly declared
+explicit decimal(string_view text);                                                    // (10)
+decimal(std::nullptr_t) = delete;                                                      // (11)
+decimal(const decimal&) noexcept;                                                      // (12)
+decimal(decimal&&) noexcept;                                                           // (13)
 ```
 
 Constructs a decimal.
@@ -45,9 +46,11 @@ Constructs a decimal.
 10. The number a literal in the program writes, `math::decimal price("19.99")`: the value [parse](parse.md) reads,
     at the text's scale, or `bad_expected_access<parse_error>` with `parse`'s message. A text from outside the
     program is parsed, and its error is a value.
-11. A copy: the unscaled part's object is shared.
-12. A move: the unscaled part's object is handed on; the decimal moved from is zero at its scale (NaN and the
-    infinities stay as they were).
+11. Deleted: `decimal(nullptr)` does not compile; a null pointer would otherwise reach the text's view. A literal `0`
+    is the whole number zero, (2).
+12. A copy: the unscaled part's object is shared.
+13. A move: the unscaled part's object is handed on; the decimal moved from is `decimal()`, zero at scale 0, as a
+    default-constructed decimal, whatever it held (a value of any scale, NaN, an infinity).
 
 ## Parameters
 
@@ -61,14 +64,14 @@ Constructs a decimal.
 
 ## Complexity
 
-- (1–5), (11–12) Constant.
+- (1–5), (12–13) Constant.
 - (6) A power of five of up to 1074 and a product: the value has at most 767 significant digits.
 - (7) A power of ten of `scale` digits, a product and a division of the fraction's parts.
 - (10) As [parse](parse.md).
 
 ## Exceptions
 
-- (1–6), (11–12) None.
+- (1–6), (12–13) None.
 - (7) `domain_error` when `mode` is `rounding::unnecessary` and the fraction does not end within `scale` places.
 - (10) `bad_expected_access<parse_error>` when `text` is not a decimal; its `error()` is the
   [parse_error](../parse_error/README.md) of `parse`.
@@ -76,8 +79,8 @@ Constructs a decimal.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 using namespace sgcl;
 

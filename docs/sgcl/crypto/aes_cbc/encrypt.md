@@ -3,7 +3,7 @@
 # sgcl::crypto::aes_cbc::encrypt
 
 ```cpp
-vector<byte> encrypt(const slice<const byte>& plaintext);
+vector<byte> encrypt(span<const byte> plaintext);
 ```
 
 Pads `plaintext` by PKCS #7 to the next whole block — 1 to 16 bytes, each the count of them, a whole block of 16 when
@@ -14,7 +14,7 @@ one). The ciphertext is 1 to 16 bytes longer than the message.
 
 | Parameter | Description |
 |---|---|
-| `plaintext` | the message, bytes or text, of any length |
+| `plaintext` | the message, bytes (a text through `as_span()`), of any length |
 
 ## Return value
 
@@ -31,20 +31,20 @@ Linear in `plaintext.size()`.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     vector<byte> key(16), iv(16);
     crypto::aes_cbc cbc(key, iv);
-    println("{}", cbc.encrypt("").size());
+    println("{}", cbc.encrypt({}).size());
     cbc.reset(iv);
-    println("{}", cbc.encrypt("fifteen bytes!!").size());
+    println("{}", cbc.encrypt(string("fifteen bytes!!").as_span()).size());
     cbc.reset(iv);
-    println("{}", cbc.encrypt("sixteen bytes!!!").size());
+    println("{}", cbc.encrypt(string("sixteen bytes!!!").as_span()).size());
 }
 ```
 

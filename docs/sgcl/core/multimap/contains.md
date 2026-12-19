@@ -8,7 +8,7 @@ template<class K> bool contains(const K& key) const noexcept(/* see below */);  
 ```
 
 Checks whether an element is under `key`: the search of [find](find.md). It hides the `contains` of
-[mixin::enumerable](../mixin/enumerable/contains.md), which would compare every element with a pair.
+[mixin::container_ops](../mixin/container_ops/contains.md), which would compare every element with a pair.
 
 1. The key is of the key type.
 2. The key is of any type the hash and the equality take. Takes part only when `Hash` and `KeyEqual` both declare
@@ -37,8 +37,8 @@ Constant on average, linear in the size when every key falls into one bucket.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

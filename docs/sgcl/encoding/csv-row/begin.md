@@ -7,7 +7,7 @@ iterator begin() const noexcept;
 ```
 
 An iterator to the first field, for a range-for over the fields: `for (auto field : row)`. The iterator is a forward
-one; dereferenced, it gives the field as a `slice<const char>`, by value. It refers to the row, which outlives it.
+one; dereferenced, it gives the field as a `string_slice`, by value. It refers to the row, which outlives it.
 
 ## Parameters
 
@@ -28,8 +28,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

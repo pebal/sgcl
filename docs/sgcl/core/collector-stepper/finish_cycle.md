@@ -28,8 +28,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -37,7 +37,6 @@ struct Item {
     int value = 0;
 };
 
-// the pointer in a frame of its own: the stack is scanned conservatively
 static weak_ptr<Item> make_and_drop() {
     tracked_ptr item = make_tracked<Item>();
     return item;
@@ -45,8 +44,10 @@ static weak_ptr<Item> make_and_drop() {
 
 int main() {
     collector::stepper s;
-    weak_ptr<Item> weak = make_and_drop();
-    collector::clear_stack();
+    weak_ptr<Item> weak;
+    // on a thread of its own: the stacks and registers are scanned conservatively,
+    // and no word of the object stays in main's
+    thread([&] { weak = make_and_drop(); }).join();
     s.finish_cycle();
     s.finish_cycle();
     println("{}", weak.expired());

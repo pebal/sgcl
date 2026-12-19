@@ -3,7 +3,7 @@
 # sgcl::codec::webp::options
 
 ```cpp
-#include "sgcl/codec/webp.h"   // or "sgcl/codec.h"
+#include <sgcl/codec/webp.h>   // or <sgcl/codec.h>
 
 namespace sgcl::codec {
     class webp {
@@ -36,9 +36,9 @@ forever, n times; a still image has none.
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

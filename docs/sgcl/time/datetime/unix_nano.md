@@ -28,8 +28,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/time.h"
+#include <sgcl/io.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 
@@ -51,5 +51,5 @@ Output:
 
 - [from_unix_nano](from_unix_nano.md): the datetime of the nanoseconds
 - [to_sys](to_sys.md): the same count as a `std::chrono::sys_time`
-- [unix](unix.md), [unix_milli](unix_milli.md), [unix_micro](unix_micro.md): the coarser units
+- [unix_seconds](unix_seconds.md), [unix_milli](unix_milli.md), [unix_micro](unix_micro.md): the coarser units
 - [sgcl::time::datetime](README.md)

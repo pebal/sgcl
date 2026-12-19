@@ -10,9 +10,9 @@
 // the normal and the subnormal range, the edges), the fraction a double
 // is, parsing; to_decimal against the definition of rounding half away
 // from zero.
-#include "tests/types.h"
-#include "sgcl/math/math.h"
-#include "rational_vectors.h"
+#include <tests/types.h>
+#include <sgcl/math/math.h>
+#include <tests/math/rational_vectors.h>
 
 #include <bit>
 #include <cmath>

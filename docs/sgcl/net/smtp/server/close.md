@@ -8,6 +8,8 @@ void close() const;
 
 At once: every listener and connection closed, the sessions in progress ended.
 
+A connection accepted but not yet started when `close` begins is closed without a greeting (no 220).
+
 ## Parameters
 
 None.
@@ -27,11 +29,11 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
-#include "sgcl/net/smtp.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
+#include <sgcl/net/smtp.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -42,7 +44,7 @@ int main() {
     auto serving = async::spawn(srv.async_serve(l));
     string url = string::concat("smtp://", l.local_endpoint().to_string());
     srv.close();
-    println("{}", serving.wait().error().message().view().ends_with("server closed"));
+    println("{}", serving.wait().error().message().as_string_view().ends_with("server closed"));
 }
 ```
 

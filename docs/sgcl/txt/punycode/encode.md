@@ -3,7 +3,7 @@
 # sgcl::txt::punycode::encode
 
 ```cpp
-optional<string> encode(const string& label);
+optional<string> encode(string_view label);
 ```
 
 Returns one label written in punycode, by [RFC 3492](https://www.rfc-editor.org/rfc/rfc3492), without the `xn--`
@@ -24,8 +24,9 @@ characters with a supplementary code point in it reaches.
 
 ## Complexity
 
-Quadratic in the number of code points of the label at worst: a pass over the label for each distinct code point
-above ASCII.
+Linear in the length of the label times the number of its distinct code points above ASCII up to 64 code points,
+the RFC's own loop; past 64, O(n log n) in its n code points: the deltas are counted with a tree of the places
+already taken rather than by a pass over the label for each distinct code point.
 
 ## Exceptions
 
@@ -34,8 +35,8 @@ above ASCII.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

@@ -3,10 +3,10 @@
 # sgcl::crypto::digest_file, async_digest_file
 
 ```cpp
-#include "sgcl/crypto/hash_id.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/hash_id.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto {
-    expected<vector<byte>, io::error> digest_file(hash_id id, const string& path);                   // (1)
+    expected<vector<byte>, io::error> digest_file(hash_id id, string_view path);                     // (1)
     async::task<expected<vector<byte>, io::error>> async_digest_file(hash_id id,                     // (2)
                                                                     const string& path) noexcept;
 }
@@ -41,23 +41,23 @@ Linear in the size of the file.
 
 ## Exceptions
 
-- (1) `std::invalid_argument` when `id` is none of the values of `hash_id` (a number cast to it). A FIFO or a device
-  is read through io's reactor, and a read there throws `std::system_error` when it has to start the reactor's
-  thread and cannot.
+- (1) `std::invalid_argument` when `id` is none of the values of `hash_id` (a number cast to it). A device, or a FIFO on
+  a system other than macOS, is read through io's reactor, and a read there throws `std::system_error` when it has to
+  start the reactor's thread and cannot.
 - (2) None from the call; the same exceptions come out of the `co_await` of the task.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::write_file("release.tar", "first line\nsecond line\n");
+    io::write_file("release.tar", "first line\nsecond line\n");
 
     auto id = crypto::hash_id::sha256;  // as a manifest names it
     auto d = crypto::digest_file(id, "release.tar");

@@ -12,9 +12,12 @@
 // (/usr/bin/ldapsearch and the others) check it in tests/net/ldap/interop.cpp.
 #pragma once
 
-#include "tests/types.h"
-#include "tests/source_root.h"
-#include "sgcl/net/ldap.h"
+#include <tests/types.h>
+#include <tests/common/eventually.h>
+#include <src/net/ldap/detail/filter.h>
+#include <src/net/ldap/detail/protocol.h>
+#include <tests/source_root.h>
+#include <sgcl/net/ldap.h>
 
 #include <algorithm>
 #include <atomic>
@@ -31,7 +34,7 @@ namespace ldap_test {
     namespace ld = sgcl::net::ldap::detail;
 
     inline std::string str(const sgcl::string& s) {
-        return std::string(s.view());
+        return std::string(s.as_string_view());
     }
 
     inline std::string lower(std::string s) {
@@ -89,6 +92,8 @@ namespace ldap_test {
         std::map<std::string, Entry> entries;   // by normalized DN
         std::atomic<int> searches{0};
         std::atomic<int> connections{0};
+        std::atomic<int> binds{0};          // bind requests read
+        std::atomic<int> last_page{-1};     // the page size of the last paged search request (0: RFC 2696's end of a paged search)
 
         void add(const std::string& dn, std::vector<std::pair<std::string, std::vector<std::string>>> attrs) {
             std::lock_guard g(m);
@@ -262,7 +267,7 @@ namespace ldap_test {
 
         explicit Server(bool tls_listener = false) {
             dir.populate();
-            tls.identities = {net::tls::identity(sgcl::string(slurp(testdata("ecdsa.pem"))), sgcl::string(slurp(testdata("ecdsa.key"))))};
+            tls.identities = {net::tls::identity(sgcl::string(slurp(testdata("ecdsa.pem"))), sgcl::string(slurp(testdata("ecdsa.key"))).as_span())};
             listener = tls_listener ? net::tls::listen("127.0.0.1:0", tls).value() : net::tcp::listen("127.0.0.1:0").value();
             serving = async::spawn(accept_loop(this, listener));
         }
@@ -276,9 +281,9 @@ namespace ldap_test {
                     (void)c.close();
                 }
             }
-            for (int i = 0; i < 500 && dir.connections.load() > 0; ++i) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(5));
-            }
+            // their tasks gone before the server is (within the hang net,
+            // RULES tests under load: 2.5 s was short of it)
+            (void)test_wait::eventually([this] { return dir.connections.load() <= 0; });
         }
 
         uint16_t port() const {
@@ -318,13 +323,13 @@ namespace ldap_test {
 
         static async::task<bool> send(net::connection c, int32_t id, asn1 op, vector<asn1> controls = {}) {
             auto bytes = ld::ldap_message(id, op, controls);
-            co_return bool(co_await c.async_write(slice<const byte>(bytes.data(), bytes.size())));
+            co_return bool(co_await c.async_write(slice<const byte>(bytes)));
         }
 
         static async::task<> serve(Server* self, net::connection c) {
             Session sess;
             std::string buf;
-            std::vector<char> block(16384);
+            sgcl::vector<byte> block(16384);   // an async read keeps its buffer: a managed one
             for (;;) {
                 size_t total = 0;
                 int f = ld::ldap_frame(buf, total);
@@ -332,11 +337,11 @@ namespace ldap_test {
                     break;
                 }
                 if (f == 0 || buf.size() < total) {
-                    auto r = co_await c.async_read(slice<byte>(reinterpret_cast<byte*>(block.data()), block.size()));
+                    auto r = co_await c.async_read(block.as_slice());
                     if (!r || *r == 0) {
                         break;
                     }
-                    buf.append(block.data(), *r);
+                    buf.append(reinterpret_cast<const char*>(block.data()), *r);
                     continue;
                 }
                 vector<byte> bytes(reinterpret_cast<const byte*>(buf.data()), reinterpret_cast<const byte*>(buf.data()) + total);
@@ -380,6 +385,7 @@ namespace ldap_test {
             Directory& d = self->dir;
             switch (op.tag()) {
                 case ld::op::bind_request: {
+                    ++d.binds;
                     std::string name = ld::ldap_text(op[1]);
                     asn1 auth = op[2];
                     if (auth.is_context(0)) {
@@ -471,6 +477,30 @@ namespace ldap_test {
                     if (base.rfind("ou=never,", 0) == 0) {
                         co_return true;   // a search this server never answers: the client's timeout
                     }
+                    if (base.rfind("ou=code1001,", 0) == 0) {
+                        co_return co_await send(c, id, result_op(ld::op::search_done, 1001, "a code past RFC 4511's"));   // the library's own codes begin at 1000
+                    }
+                    if (base.rfind("ou=loop,", 0) == 0 || base.rfind("ou=stall,", 0) == 0 || base.rfind("ou=fresh,", 0) == 0) {
+                        // a hostile server's paged search: ou=loop one entry a page and the same
+                        // cookie for ever, ou=stall no entry and the same cookie, ou=fresh no entry
+                        // and a new cookie each page
+                        static std::atomic<long> fresh{0};
+                        for (auto& ctl : controls) {
+                            if (ld::ldap_text(ctl[0]) == ld::OidPagedResults) {
+                                auto v = asn1::parse(*ctl[ctl.size() - 1].as_bytes(), asn1::ber);
+                                d.last_page = int((*v)[0].as_int().value_or(0));
+                            }
+                        }
+                        if (base.rfind("ou=loop,", 0) == 0) {
+                            vector<asn1> attrs{asn1::sequence({ld::ldap_str("cn"), ld::ldap_cons(asn1::tag_class::universal, 17, vector<asn1>{ld::ldap_str("again")})})};
+                            if (!co_await send(c, id, ld::ldap_app(ld::op::search_entry, vector<asn1>{ld::ldap_str("cn=again," + base), asn1::sequence(attrs)}))) {
+                                co_return false;
+                            }
+                        }
+                        std::string cookie = base.rfind("ou=fresh,", 0) == 0 ? std::to_string(++fresh) : std::string("same");
+                        vector<asn1> out_controls{ld::ldap_control(ld::OidPagedResults, false, asn1::sequence({asn1::integer(0), ld::ldap_str(cookie)}))};
+                        co_return co_await send(c, id, result_op(ld::op::search_done, 0), out_controls);
+                    }
                     if (base.size() >= 16 && base.find("ou=elsewhere") != std::string::npos) {
                         co_return co_await send(c, id, result_op(ld::op::search_done, 10, "elsewhere", "", {"ldap://other.example.com/ou=elsewhere,dc=example,dc=com"}));
                     }
@@ -480,6 +510,7 @@ namespace ldap_test {
                         if (ld::ldap_text(ctl[0]) == ld::OidPagedResults) {
                             auto v = asn1::parse(*ctl[ctl.size() - 1].as_bytes(), asn1::ber);
                             page = (*v)[0].as_int().value_or(0);
+                            d.last_page = int(page);
                             std::string cookie = ld::ldap_text((*v)[1]);
                             offset = cookie.empty() ? 0 : std::stoll(cookie);
                         }

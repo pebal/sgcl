@@ -43,8 +43,8 @@ Nothing here takes the same time whatever the value: the exponent and the modulu
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 using namespace sgcl;
 

@@ -1,0 +1,42 @@
+BASE: @BASE@
+widget-macros (a fixture of tests/tools/progress_check_test.py): functions under macros whose definitions are all x86, untested; those under macros a definition of another place or none leaves unplaced, measured
+SELF-CHECK 12.1: n/a: nothing grows with input
+SELF-CHECK 12.2: n/a: no keyed structure
+SELF-CHECK 12.3: n/a: no parser of outside data
+SELF-CHECK 12.4: n/a: no defect fixed
+SELF-CHECK 12.5: Widget_Tests.* in Release, once (the x86 forms on the Windows and Linux machine)
+SELF-CHECK 12.6: n/a: no page changed
+SELF-CHECK 12.7: the SIMD: lines below
+SELF-CHECK 12.8: n/a: no tracked word
+SELF-CHECK 12.9: n/a: no root added
+SELF-CHECK 12.10: n/a: no raw pointer to a managed object
+SELF-CHECK 12.11: n/a: no destructor added
+SELF-CHECK 12.12: n/a: no public signature
+SELF-CHECK 12.13: n/a: no byte copy
+AB: none: the scans are new and reached by no caller yet
+ASSERTED: none: no part of section 3 in the diff
+COMPILE: sgcl/core/detail/widget_impl.h before 0.10 s after 0.11 s
+SIMD: macro_cpu_x86 scalar untested simd untested std none kept simd
+SIMD: macro_chain_x86 scalar untested simd untested std none kept simd
+SIMD: macro_text_x86 scalar untested simd untested std none kept simd
+SIMD: macro_continued_x86 scalar untested simd untested std none kept simd
+SIMD: macro_helper_x86 scalar untested simd untested std none kept simd
+SIMD: macro_cpu_pair scalar 4.0 ns simd 1.5 ns std none kept simd seat 01797000000000000000-widget-scan-7
+SIMD: macro_chain_pair scalar 4.0 ns simd 1.5 ns std none kept simd seat 01797000000000000000-widget-scan-7
+SIMD: macro_text_pair scalar 4.0 ns simd 1.5 ns std none kept simd seat 01797000000000000000-widget-scan-7
+SIMD: macro_two_targets scalar 4.0 ns simd 1.5 ns std none kept simd seat 01797000000000000000-widget-scan-7
+SIMD: macro_redefined_sse scalar 4.0 ns simd 1.5 ns std none kept simd seat 01797000000000000000-widget-scan-7
+SIMD: macro_redefined_crc scalar 4.0 ns simd 1.5 ns std none kept simd seat 01797000000000000000-widget-scan-7
+SIMD: macro_continued_pair scalar 4.0 ns simd 1.5 ns std none kept simd seat 01797000000000000000-widget-scan-7
+SIMD: macro_function_like scalar 4.0 ns simd 1.5 ns std none kept simd seat 01797000000000000000-widget-scan-7
+SIMD: macro_header_pair scalar 4.0 ns simd 1.5 ns std none kept simd seat 01797000000000000000-widget-scan-7
+SIMD: macro_empty_pair scalar 4.0 ns simd 1.5 ns std none kept simd seat 01797000000000000000-widget-scan-7
+SIMD: macro_unknown_pair scalar 4.0 ns simd 1.5 ns std none kept simd seat 01797000000000000000-widget-scan-7
+SIMD: macro_guarded scalar 4.0 ns simd 1.5 ns std none kept simd seat 01797000000000000000-widget-scan-7
+SIMD: macro_cpu_redefined scalar 4.0 ns simd 1.5 ns std none kept simd seat 01797000000000000000-widget-scan-7
+SIMD: macro_gnu_pair scalar 4.0 ns simd 1.5 ns std none kept simd seat 01797000000000000000-widget-scan-7
+SIMD: macro_helper_mixed scalar 4.0 ns simd 1.5 ns std none kept simd seat 01797000000000000000-widget-scan-7
+SIMD: macro_comment_pair scalar 4.0 ns simd 1.5 ns std none kept simd seat 01797000000000000000-widget-scan-7
+SIMD: macro_self scalar 4.0 ns simd 1.5 ns std none kept simd seat 01797000000000000000-widget-scan-7
+SIMD: macro_helper_arm64 scalar 3.0 ns simd 1.1 ns std none kept simd seat 01797000000000000000-widget-scan-7
+SHARED_EXPORTS: 01794771255881680001-widget-pkg-1 passed

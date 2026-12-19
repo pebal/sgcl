@@ -3,7 +3,7 @@
 # sgcl::net::jsonrpc
 
 ```cpp
-#include "sgcl/net/jsonrpc.h"   // namespace sgcl::net::jsonrpc
+#include <sgcl/net/jsonrpc.h>   // namespace sgcl::net::jsonrpc
 ```
 
 JSON-RPC 2.0 both ways, on [encoding::json](../../encoding/json/README.md). A table of [methods](methods/README.md)
@@ -24,7 +24,9 @@ in `net/rpc/jsonrpc`; LSP's libraries carry 2.0 with its framing.
 4. Requests that come in to a peer are served as they come, their responses written as they are ready (the
    specification does not order them); a batch's answers go back together in one array.
 5. Every call that waits has two forms, `call()` on a thread and `co_await async_call()` in a task.
-6. [methods](methods/README.md), [peer](peer/README.md) and [client](client/README.md) are handles of one word.
+6. [methods](methods/README.md), [peer](peer/README.md) and [client](client/README.md) are handles of one word. An
+   empty [peer](peer/README.md) or [client](client/README.md) (default-constructed) throws `std::logic_error` from
+   every operation but `operator bool` and `==`.
 
 ## Functions
 
@@ -43,8 +45,9 @@ in `net/rpc/jsonrpc`; LSP's libraries carry 2.0 with its framing.
 | [client](client/README.md) | `client.h` | JSON-RPC over HTTP POST |
 | [error](error.md) | `error.h` | an error object: code, message, data |
 | [methods](methods/README.md) | `methods.h` | the methods a peer or an HTTP route serves |
+| [methods::options](methods-options.md) | `methods.h` | the limits of a batch: its size, its requests that wait running at once |
 | [peer](peer/README.md) | `peer.h` | JSON-RPC over a stream or a WebSocket, both ways |
-| [peer::options](peer-options.md) | `peer.h` | the framing, the methods served, the cancel method, the size limit |
+| [peer::options](peer-options.md) | `peer.h` | the framing, the methods served, the cancel method, the size limit, the requests served at once |
 
 ## Enumerations
 

@@ -3,8 +3,8 @@
 # sgcl::net::ssh::session::wait, async_wait
 
 ```cpp
-expected<exit_status, io::error> wait() const;                                // (1)
-async::task<expected<exit_status, io::error>> async_wait() const noexcept;    // (2)
+expected<exit_status, io::error> wait() const;                       // (1)
+async::task<expected<exit_status, io::error>> async_wait() const;    // (2)
 ```
 
 How the program ended (RFC 4254 §6.10), once the server closed the session: its exit code, or the signal that ended
@@ -28,28 +28,31 @@ Constant: woken by the close.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task
+  is made.
 - (1) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- (2) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/ssh.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/ssh.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
 int main() {
     net::ssh::server srv;
     srv.host_keys = {net::ssh::private_key::generate()};
-    srv.check_password = [](const string& user, const string& password) { return password == "secret"; };
+    srv.check_password = [](const string& user, string_view password) {
+        return password == "secret";
+    };
     srv.handle([](net::ssh::server_session s) {
         if (s.command() == "crash") {
-            (void)s.exit_signal("SEGV", true, "segmentation fault");
+            s.exit_signal("SEGV", true, "segmentation fault");
         } else {
-            (void)s.exit(7);
+            s.exit(7);
         }
     });
     net::listener l = net::tcp::listen("127.0.0.1:0");

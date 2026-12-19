@@ -22,7 +22,7 @@
 //
 //   SGCL_FUZZ_LIBS="-I/opt/homebrew/opt/openssl@3/include /opt/homebrew/opt/openssl@3/lib/libcrypto.dylib" \
 //       sh tests/fuzz/run.sh tests/crypto/fuzz/crl_fuzz.cpp 300
-#include "revocation_fuzz_common.h"
+#include <tests/crypto/fuzz/revocation_fuzz_common.h>
 
 #include <openssl/x509.h>
 
@@ -44,14 +44,14 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         auto e = (*r)[i];
         auto found = r->lookup(e.serial_number);
         check(found.has_value() && found->serial_number.size() == e.serial_number.size(), "an entry's serial not found");
-        (void)e.revocation_time.unix();
+        (void)e.revocation_time.unix_seconds();
     }
     (void)r->issuer().to_string();
     (void)r->next_update();
-    static const rooted<x509::certificate> good(std::in_place, fixture("good"));
-    static const rooted<x509::certificate> revoked(std::in_place, fixture("revoked"));
-    static const rooted<x509::certificate> issuer(std::in_place, fixture("int"));
-    static const rooted<x509::certificate> root(std::in_place, fixture("root"));
+    static const box<x509::certificate> good(std::in_place, fixture("good"));
+    static const box<x509::certificate> revoked(std::in_place, fixture("revoked"));
+    static const box<x509::certificate> issuer(std::in_place, fixture("int"));
+    static const box<x509::certificate> root(std::in_place, fixture("root"));
     const std::pair<const x509::certificate*, const x509::certificate*> pairs[] = {{good.get(), issuer.get()}, {revoked.get(), issuer.get()}, {issuer.get(), root.get()}};
     const auto t = time::datetime::from_unix(1800000000, time::zone::utc());
     for (auto [cert, iss] : pairs) {

@@ -5,19 +5,23 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/aliases.h"
-#include "../core/vector.h"
-#include "channel.h"
-#include "coroutine.h"
-#include "scheduler.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
 
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/make_tracked.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/core/vector.h>
+#include <sgcl/async/channel.h>
+#include <sgcl/async/coroutine.h>
+
+#include <coroutine>
 #include <cstddef>
+#include <cstdint>
 #include <exception>
-#include <optional>
-#include <tuple>
 #include <utility>
 
-namespace sgcl::async {
+namespace sgcl::inline v1::async {
     namespace detail { using namespace sgcl::detail; }
     // The composition of tasks: `co_await when_all(a, b, c)` waits for
     // every task and gives their results as a tuple (a vector for a range
@@ -38,9 +42,9 @@ namespace sgcl::async {
         // cost a frame, a start and two hops of the scheduler each
         // (831 ns per task against about 300, measured)
         template<class T>
-        class await_into {
+        class AwaitInto {
         public:
-            SGCL_INLINE_HOT await_into(task<T>& t, optional<T>& out, std::exception_ptr& error) noexcept
+            SGCL_INLINE_HOT AwaitInto(task<T>& t, optional<T>& out, std::exception_ptr& error) noexcept
             : _a(t.operator co_await())
             , _out(out)
             , _error(error) {
@@ -51,7 +55,7 @@ namespace sgcl::async {
             }
 
             template<class P>
-            SGCL_INLINE_HOT bool await_suspend(std::coroutine_handle<P> h) {   // the task's own: its start may throw (coroutine.h: task::awaiter)
+            SGCL_INLINE_HOT std::coroutine_handle<> await_suspend(std::coroutine_handle<P> h) {   // the task's own: its start may throw, and may be a transfer (coroutine.h: task::awaiter)
                 return _a.await_suspend(h);
             }
 
@@ -71,9 +75,9 @@ namespace sgcl::async {
             std::exception_ptr& _error;
         };
 
-        class await_into_void {
+        class AwaitIntoVoid {
         public:
-            SGCL_INLINE_HOT await_into_void(task<>& t, std::exception_ptr& error) noexcept
+            SGCL_INLINE_HOT AwaitIntoVoid(task<>& t, std::exception_ptr& error) noexcept
             : _a(t.operator co_await())
             , _error(error) {
             }
@@ -83,19 +87,11 @@ namespace sgcl::async {
             }
 
             template<class P>
-            SGCL_INLINE_HOT bool await_suspend(std::coroutine_handle<P> h) {   // the task's own: its start may throw (coroutine.h: task::awaiter)
+            SGCL_INLINE_HOT std::coroutine_handle<> await_suspend(std::coroutine_handle<P> h) {   // the task's own: its start may throw, and may be a transfer (coroutine.h: task::awaiter)
                 return _a.await_suspend(h);
             }
 
-            void await_resume() noexcept {
-                try {
-                    _a.await_resume();
-                } catch (...) {
-                    if (!_error) {
-                        _error = std::current_exception();
-                    }
-                }
-            }
+            SGCL_API void await_resume() noexcept;
 
         private:
             decltype(std::declval<task<>&>().operator co_await()) _a;
@@ -108,7 +104,7 @@ namespace sgcl::async {
         tuple<optional<T>...> results;
         std::exception_ptr error;
         co_await [&]<size_t... Is>(std::index_sequence<Is...>) -> task<> {
-            (co_await detail::await_into(std::get<Is>(tie(ts...)), std::get<Is>(results), error), ...);
+            (co_await detail::AwaitInto(std::get<Is>(tie(ts...)), std::get<Is>(results), error), ...);
         }(std::index_sequence_for<T...>());
         if (error) {
             std::rethrow_exception(error);
@@ -122,7 +118,7 @@ namespace sgcl::async {
     requires (std::is_void_v<Void> && ...)
     task<> when_all(task<Void>... ts) {
         std::exception_ptr error;
-        (co_await detail::await_into_void(ts, error), ...);
+        (co_await detail::AwaitIntoVoid(ts, error), ...);
         if (error) {
             std::rethrow_exception(error);
         }
@@ -133,7 +129,7 @@ namespace sgcl::async {
         vector<optional<T>> results(ts.size());
         std::exception_ptr error;
         for (size_t i = 0; i < ts.size(); ++i) {
-            co_await detail::await_into(ts[i], results[i], error);
+            co_await detail::AwaitInto(ts[i], results[i], error);
         }
         if (error) {
             std::rethrow_exception(error);
@@ -146,15 +142,7 @@ namespace sgcl::async {
         co_return out;
     }
 
-    inline task<> when_all(vector<task<>> ts) {
-        std::exception_ptr error;
-        for (auto& t : ts) {
-            co_await detail::await_into_void(t, error);
-        }
-        if (error) {
-            std::rethrow_exception(error);
-        }
-    }
+    SGCL_API task<> when_all(vector<task<>> ts);
 
     namespace detail {
         // The first to finish reports its index and what it threw, if it
@@ -173,13 +161,7 @@ namespace sgcl::async {
             done->try_send(Finished(index, std::move(error)));
         }
 
-        inline task<size_t> first_finished(tracked_ptr<detail::ChannelState<Finished>> done) {
-            auto [index, error] = *co_await done->receive();
-            if (error) {
-                std::rethrow_exception(error);
-            }
-            co_return index;
-        }
+        SGCL_API task<size_t> first_finished(tracked_ptr<detail::ChannelState<Finished>> done);
     }
 
     // The index of the first task to finish, or what it threw; the others

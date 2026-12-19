@@ -3,7 +3,7 @@
 # sgcl::io::mapping::is_closed
 
 ```cpp
-bool is_closed() const noexcept;
+bool is_closed() const;
 ```
 
 Checks whether the mapping was [closed](close.md), through this handle or any copy of it: the copies are one
@@ -23,21 +23,21 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::write_file("shared.txt", string("shared"));
+    io::write_file("shared.txt", string("shared"));
     io::mapping a = io::map("shared.txt");
     io::mapping b = a;
     println("{}", a.is_closed());
-    (void)b.close();
+    if (auto done = b.close(); !done) println("{}", done.error().message());
     println("{}", a.is_closed());
 }
 ```

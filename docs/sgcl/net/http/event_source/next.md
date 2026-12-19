@@ -3,14 +3,16 @@
 # sgcl::net::http::event_source::next, async_next
 
 ```cpp
-expected<event, io::error> next() const;                                // (1)
-async::task<expected<event, io::error>> async_next() const noexcept;    // (2)
+expected<event, io::error> next() const;                       // (1)
+async::task<expected<event, io::error>> async_next() const;    // (2)
 ```
 
 The next [event](../event.md), connecting and reconnecting as a browser's `EventSource` does (WHATWG HTML §9.2.3): a
-`GET` with `Accept: text/event-stream`, `Cache-Control: no-cache`, the options' fields and `Last-Event-ID` when an
-event had an id; when the stream ends or the connection fails, another after the reconnection time (the stream's
-`retry`, or `options::retry`), the reader of the new stream starting from the last event id. It gives up for good,
+`GET` with `Accept: text/event-stream`, `Cache-Control: no-cache`, the options' fields and `Last-Event-ID` when the
+stream set an id: the stream's [last_event_id](last_event_id.md) as of the events given, never the id of an event the
+end cut (cut inside event 42, it sends 41); when the stream ends or the connection fails, another after the
+reconnection time (the stream's `retry`, one in a block without data included, or `options::retry`), the reader of
+the new stream starting from the last event id. It gives up for good,
 and every next after gives the same error: on a status other than 200 (204 is the server's way to tell it to stop),
 a `Content-Type` other than `text/event-stream`, `options::max_reconnects` reconnections in a row with no event, an
 event past the limit, the stop, or [close](close.md).
@@ -28,23 +30,32 @@ The event; or the [io::error](../../../io/error/README.md) it gave up with: `net
 its path), `net::errc::malformed_response` (another `Content-Type`), `io::errc::unexpected_eof` (no more
 reconnections), `net::errc::body_too_large`, `ECANCELED` for the stop, `io::errc::closed` after close.
 
+An error quotes the URL without its user and password. A URL that parses with a host loses exactly the user, the
+password and the `@` its parse found, and where it had them the rest is shown as its `to_string()` writes it, so
+`https://joe:s3cret@example.com/` reads `https://example.com/`; an `@` of its path, query or fragment stays. A text
+that does not parse, or parses without a host, loses everything from after the scheme's `://` (from its start
+without one) through its last `@`, so there an `@` of a path or query takes the host with it. The error drops what
+the URL's form marks as user information, nothing else: a URL mistyped so that its password parses as a path,
+`http://u://x:pw@host/`, is shown whole, the password in it.
+
 ## Complexity
 
 One request a connection; the reading, linear in the stream.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task
+  is made.
 - (1) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- (2) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -60,9 +71,9 @@ int main() {
             co_await events.async_send(e);
         }
     });
-    net::listener listener = net::tcp::listen("127.0.0.1:0");
-    auto serving = async::spawn(srv.async_serve(listener));
-    string url = "http://127.0.0.1:" + to_string(listener.local_endpoint().port()) + "/events";
+    net::listener l = net::tcp::listen("127.0.0.1:0");
+    auto serving = async::spawn(srv.async_serve(l));
+    string url = "http://127.0.0.1:" + to_string(l.local_endpoint().port()) + "/events";
     net::http::client web;
     web.proxy = net::http::proxy();
 

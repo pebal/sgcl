@@ -33,13 +33,14 @@ holds already, which the module never takes twice.
 
 ## Notes
 
-Called from a thread that is not a worker, as [advance](advance.md#notes) is.
+Called from a thread that is not a worker, as [advance](advance.md#notes) is: a build with assertions says so at a
+call from a worker.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;

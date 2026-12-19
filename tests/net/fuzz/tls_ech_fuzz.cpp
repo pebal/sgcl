@@ -3,8 +3,8 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-// Encrypted Client Hello (sgcl/net/tls/detail/ech.h and the server's
-// machine with a key, sgcl/net/tls/detail/server_handshake.h), without an
+// Encrypted Client Hello (src/net/tls/detail/ech.h and the server's
+// machine with a key, src/net/tls/detail/server_handshake.h), without an
 // oracle. The first byte picks what the rest is:
 //   0 (mod 4): an ECHConfigList. Each config that reads, written again of
 //     what was read, reads again to the same fields, and choose_ech picks
@@ -23,7 +23,7 @@
 // HelloRetryRequest, and sealed to another key (rejected).
 // Built with libFuzzer (tests/fuzz/run.sh tests/net/fuzz/tls_ech_fuzz.cpp)
 // or replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "tests/net/fuzz/tls_fuzz_settings.h"
+#include <tests/net/fuzz/tls_fuzz_settings.h>
 
 #include <cstring>
 #include <memory>
@@ -94,7 +94,7 @@ namespace {
                     check(at + 4 <= b.size());
                     size_t n = size_t(uint8_t(b[at + 1])) << 16 | size_t(uint8_t(b[at + 2])) << 8 | uint8_t(b[at + 3]);
                     check(at + 4 + n <= b.size());
-                    check(bool(tls::read_handshake(b.subslice(at, 4 + n))));
+                    check(bool(tls::read_handshake(b.subspan(at, 4 + n))));
                     at += 4 + n;
                 }
             }

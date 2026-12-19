@@ -3,7 +3,7 @@
 # sgcl::net::sftp::attributes
 
 ```cpp
-#include "sgcl/net/sftp/types.h"   // or "sgcl/net/sftp.h"
+#include <sgcl/net/sftp/types.h>   // or <sgcl/net/sftp.h>
 
 namespace sgcl::net::sftp {
     struct attributes {
@@ -25,7 +25,9 @@ changes: each field set is sent, the rest left as the file has it. Go's `sftp.Ch
 
 - SFTP version 3 sends the owner's two ids together and the two times together: one set alone is sent with the
   other as the file has it (the times read first).
-- The times go in whole seconds.
+- The times go in whole seconds since 1970, in 32 bits: a time before 1970-01-01T00:00:00Z or after
+  2106-02-07T06:28:15Z (taken to the second below) is refused with `std::invalid_argument` at the call that sets it,
+  never sent as another time.
 
 ## Member objects
 
@@ -41,22 +43,24 @@ changes: each field set is sent, the rest left as the file has it. Go's `sftp.Ch
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/sftp.h"
-#include "sgcl/net/ssh.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/sftp.h>
+#include <sgcl/net/ssh.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::mkdir_all("files");  // the directory the server serves
+    io::mkdir_all("files");  // the directory the server serves
     net::ssh::server srv;
     srv.host_keys = {net::ssh::private_key::generate()};
-    srv.check_password = [](const string& user, const string& password) { return password == "secret"; };
+    srv.check_password = [](const string& user, string_view password) {
+        return password == "secret";
+    };
     srv.handle([](net::ssh::server_session s) {
         if (s.subsystem() == "sftp") {
-            (void)net::sftp::serve(s, "files");
+            net::sftp::serve(s, "files");
         }
     });
     net::listener l = net::tcp::listen("127.0.0.1:0");

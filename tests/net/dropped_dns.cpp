@@ -10,8 +10,9 @@
 // until released, so that the task that waits for it is dropped first; the
 // frame's locals must be destroyed once (the task runs on to its end:
 // DESIGN 302).
-#include "tests/types.h"
-#include "sgcl/net/net.h"
+#include <tests/types.h>
+#include <src/net/detail/system_resolver.h>
+#include <sgcl/net/net.h>
 
 #include <atomic>
 #include <chrono>
@@ -50,14 +51,19 @@ namespace {
         sgcl::async::stop_source src;
         {
             auto t = sgcl::async::spawn(lookup(with_stop ? src.token() : sgcl::async::stop_token(), with_deadline));
-            for (int i = 0; i < 2000 && !entered; ++i) {
+            for (int i = 0; i < 30000 && !entered; ++i) {   // 30 s: a net, not a measure
                 std::this_thread::sleep_for(1ms);
             }
             std::this_thread::sleep_for(20ms);
             ASSERT_TRUE(entered);
         }
         released = true;
-        std::this_thread::sleep_for(100ms);
+        // the job's end, then the dropped task's (its locals destroyed): a
+        // pause of 100 ms stood for it; 30 s a net. The collections after
+        // it would find a second destruction
+        for (int i = 0; i < 30000 && destroyed.load() == 0; ++i) {
+            std::this_thread::sleep_for(1ms);
+        }
         for (int i = 0; i < 3; ++i) {
             collector::force_collect(true);
         }

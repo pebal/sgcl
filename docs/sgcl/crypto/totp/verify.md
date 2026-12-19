@@ -3,9 +3,9 @@
 # sgcl::crypto::totp::verify
 
 ```cpp
-[[nodiscard]] static optional<uint64_t> verify(const slice<const byte>& secret, const string& code,     // (1)
+[[nodiscard]] static optional<uint64_t> verify(span<const byte> secret, string_view code,               // (1)
                                                const otp_options& o = {});
-[[nodiscard]] static optional<uint64_t> verify(const slice<const byte>& secret, const string& code,     // (2)
+[[nodiscard]] static optional<uint64_t> verify(span<const byte> secret, string_view code,               // (2)
                                                const time::datetime& at, const otp_options& o = {});
 ```
 
@@ -39,17 +39,23 @@ Linear in `o.skew`: one HMAC a step of the window.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     time::datetime now = time::datetime::from_unix(1111111111);
     time::datetime late = time::datetime::from_unix(1111111111 + 30);
-    string code = crypto::totp::generate("12345678901234567890", now);
-    println("{}", crypto::totp::verify("12345678901234567890", code, late).value());  // one period late: still good
-    println("{}", crypto::totp::verify("12345678901234567890", code, late, {.skew = 0}).has_value());
+    string code =
+        crypto::totp::generate(crypto::secret_text("12345678901234567890").as_span(), now);
+    // one period late: still good
+    println("{}",
+            crypto::totp::verify(crypto::secret_text("12345678901234567890").as_span(), code, late)
+                .value());
+    println("{}", crypto::totp::verify(crypto::secret_text("12345678901234567890").as_span(), code,
+                                       late, {.skew = 0})
+                      .has_value());
 }
 ```
 

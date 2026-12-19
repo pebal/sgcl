@@ -3,7 +3,7 @@
 # sgcl::get (sgcl::array)
 
 ```cpp
-#include "sgcl/core/array.h"   // or "sgcl/core.h"
+#include <sgcl/core/array.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     template<size_t I, class T, size_t N> constexpr T& get(array<T, N>& a) noexcept;                // (1)
@@ -44,8 +44,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <utility>
 
 using namespace sgcl;

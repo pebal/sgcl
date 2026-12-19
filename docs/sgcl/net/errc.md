@@ -3,7 +3,7 @@
 # sgcl::net::errc
 
 ```cpp
-#include "sgcl/net/error.h"   // or "sgcl/net.h"
+#include <sgcl/net/error.h>   // or <sgcl/net.h>
 
 namespace sgcl::net {
     enum class errc {
@@ -41,7 +41,7 @@ namespace sgcl::net {
         ssh_protocol,
         ssh_disconnected,
         ssh_channel_refused,
-        ssh_request_refused
+        ssh_request_refused,
         smtp_reply,
         smtp_auth_failed,
         smtp_tls_required,
@@ -50,7 +50,25 @@ namespace sgcl::net {
         sftp_failure,
         sftp_protocol,
         malformed_message,
-        malformed_dmarc
+        malformed_dmarc,
+        malformed_proxy_header,
+        invalid_ssh_config,
+        sasl_failed,
+        malformed_mta_sts,
+        malformed_tls_report,
+        sigv4_rejected,
+        malformed_saml,
+        saml_rejected,
+        malformed_zone,
+        dnssec_bogus,
+        dns_prerequisite_failed,
+        dns_refused,
+        tsig_failed,
+        invalid_tsig_key,
+        render_failed,
+        limit_exceeded,
+        saml_replay_cache_full,
+        invalid_known_hosts
     };
 }
 
@@ -75,11 +93,11 @@ the program, `is_not_found()` for a unix socket's path that is not there.
 
 | Value | Description |
 |---|---|
-| `invalid_address` | "invalid address": a text that [ip_address](ip_address/README.md), [ip_network](ip_network/README.md) or [endpoint](endpoint/README.md)`::parse` does not read as one; a `"host:port"` that cannot be taken apart (no port, a port past 65535 or not a number, an IPv6 host without brackets); a unix path too long for `sun_path` |
+| `invalid_address` | "invalid address": a text that [ip_address](ip_address/README.md), [ip_network](ip_network/README.md) or [endpoint](endpoint/README.md)`::parse` does not read as one; a `"host:port"` that cannot be taken apart (no port, a port past 65535 or not a number, an IPv6 host without brackets); a unix path too long for `sun_path`; an LDAP client's `"host[:port]"` with an `@`, or whose host holds a control byte, a space, `/`, `?`, `#` or `\` |
 | `host_not_found` | "no such host": the resolver knows no address of the name (`EAI_NONAME`), a DNS server says the name does not exist (NXDOMAIN); an empty host to look up, a text that is no DNS name |
 | `no_suitable_address` | "no suitable address found": a dial with nothing to dial, every address the name resolved to of no use |
 | `invalid_url` | "invalid URL": a text [url](url/README.md)`::parse` does not read as one, or a value a setter of `url` refuses; a text past 512 MiB, or one whose URL would pass it ([the limit](url/README.md#rules)); a query text past 512 MiB, or pairs [query_params](query_params/README.md) would write past it ([its limit](query_params/README.md#rules)); a request's URL that is not one, reported by the send |
-| `unsupported_scheme` | "unsupported protocol scheme": a URL whose scheme the client cannot speak, neither `http` nor `https` |
+| `unsupported_scheme` | "unsupported protocol scheme": a URL whose scheme the client cannot speak: an HTTP client's neither `http` nor `https`, an LDAP client's neither `ldap` nor `ldaps` (in any case) |
 | `malformed_response` | "malformed HTTP response": a response that breaks RFC 9112, its head or its framing |
 | `header_too_large` | "header too large": a head past its limit |
 | `body_too_large` | "body too large": a read of a body past its limit |
@@ -119,12 +137,30 @@ the program, `is_not_found()` for a unix socket's path that is not there.
 | `sftp_protocol` | "SFTP protocol error": an SFTP packet that breaks the protocol, a version other than 3, no answer to INIT in time |
 | `malformed_message` | "malformed mail message": a message [dkim::signer::sign](dkim/signer/sign.md) cannot sign (no head, no From, a line of the head that is no field, `l=` past the body), an Authentication-Results value that breaks RFC 8601 ([smtp::authentication_results::parse](smtp/authentication_results/parse.md)) |
 | `malformed_dmarc` | "malformed DMARC record": a record that breaks RFC 7489 ([dmarc::record::parse](dmarc/record/parse.md)), an aggregate report that cannot be read ([dmarc::report::parse](dmarc/report/parse.md)) |
+| `malformed_proxy_header` | "malformed PROXY protocol header": a header of the PROXY protocol, version 1 or 2, that breaks its specification ([proxy_protocol](proxy_protocol/README.md)) |
+| `invalid_ssh_config` | "invalid ssh_config": an `ssh_config` file that does not read ([ssh::config](ssh/config/README.md)) |
+| `sasl_failed` | "SASL authentication failed": a SCRAM exchange refused or broken ([sasl](sasl/README.md)) |
+| `malformed_mta_sts` | "malformed MTA-STS record or policy": a record or a policy file that breaks RFC 8461 ([mta_sts::record::parse](mta_sts/record/parse.md), [mta_sts::policy::parse](mta_sts/policy/parse.md)), a policy not served as `text/plain` ([mta_sts::lookup](mta_sts/lookup.md)) |
+| `malformed_tls_report` | "malformed TLS-RPT record or report": a record or a report that breaks RFC 8460 ([tls_rpt::record::parse](tls_rpt/record/parse.md), [tls_rpt::report::parse](tls_rpt/report/parse.md)), a message without a report ([tls_rpt::report::from_email](tls_rpt/report/from_email.md)) |
+| `sigv4_rejected` | "AWS Signature Version 4 rejected": a signature that does not verify ([sigv4::verify](sigv4/verify.md): malformed, an unknown key, a time out of its window, another region or service, a signature that does not match), a chunk of aws-chunked that does not ([sigv4::chunked_reader](sigv4/chunked_reader.md)) |
+| `malformed_saml` | "malformed SAML message": a SAML message that is not base64, not XML or of the wrong shape ([saml::service_provider::accept](saml/service_provider/accept.md)), metadata that is no IdP's ([saml::identity_provider::parse](saml/identity_provider/parse.md)) |
+| `saml_rejected` | "SAML message rejected": a SAML message refused — its signature, its issuer, its destination, its times, its audience, a replay, its status ([saml::service_provider::accept](saml/service_provider/accept.md)) |
+| `malformed_zone` | "malformed DNS zone": a master file, a record or a zone that does not read or check ([dns::zone::parse](dns-zone/parse.md), [dns::record::parse](dns-record/parse.md), [dns::zone::apply](dns-zone/apply.md)), a zone transfer that is no zone |
+| `dnssec_bogus` | "DNSSEC validation failed": an answer validation found bogus, the reason in the path ([dns::options](dns-options.md)`::dnssec`, [dns::ask](dns/ask.md), [dns::lookup_tlsa](dns/lookup_tlsa.md)) |
+| `dns_prerequisite_failed` | "DNS UPDATE prerequisite failed": YXDOMAIN, YXRRSET, NXDOMAIN or NXRRSET to an update, the rcode's name in the path ([dns::send_update](dns/send_update.md)) |
+| `dns_refused` | "DNS UPDATE refused": REFUSED, NOTAUTH or NOTZONE to an update, the rcode's name in the path |
+| `tsig_failed` | "TSIG verification failed": the server refused the key or the signature (BADKEY, BADSIG, BADTIME), or its answer's TSIG did not verify |
+| `invalid_tsig_key` | "invalid TSIG key": a text that is no TSIG key ([dns::tsig_key::parse](dns-tsig_key/parse.md)), the reason in the path |
+| `render_failed` | "template render failed": a page's template that did not render ([http::response_writer::html](http/response_writer/html.md)), the reason and its place in the path |
+| `limit_exceeded` | "limit exceeded": a bound the client or the library keeps on what a peer sends, passed where the peer broke no rule of its protocol: an EHLO reply past what an [smtp::client](smtp/client/README.md) keeps of one ([connect](smtp/client/connect.md#notes)), the operation `smtp EHLO`, the counts in the path. Unlike `malformed_smtp_reply`, which says the reply broke RFC 5321's form, it says the reply was well formed and only more than the client keeps |
+| `saml_replay_cache_full` | "SAML replay cache full": a SAML message that verified, refused because the [replay cache](saml/replay_cache/README.md) holds its capacity of ids not yet expired; the cache drops none of them, which would let its message be taken again ([saml::service_provider::accept](saml/service_provider/accept.md), [accept_logout](saml/service_provider/accept_logout.md)) |
+| `invalid_known_hosts` | "invalid known_hosts": a known_hosts line marked `@revoked` or `@cert-authority` that does not read, or a line of another marker, the file's name and the line in the error's path ([ssh::known_hosts::load](ssh/known_hosts/load.md), [parse](ssh/known_hosts/parse.md)) |
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
@@ -137,6 +173,7 @@ int main() {
 
     error_code code = net::errc::too_many_redirects;
     println("{}: {}", code.category().name(), code.message());
+    println("{}", error_code(net::errc::limit_exceeded).message());
 }
 ```
 
@@ -146,6 +183,7 @@ Output:
 true dial tcp 127.0.0.1: invalid address
 true
 net: stopped after too many redirects
+limit exceeded
 ```
 
 ## See also

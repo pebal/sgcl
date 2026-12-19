@@ -1,0 +1,1 @@
+concat(substring-before('a-b','-'), translate(normalize-space(' x  y '),'xy','XY'))

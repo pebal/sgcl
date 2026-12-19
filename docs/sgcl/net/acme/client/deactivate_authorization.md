@@ -3,9 +3,8 @@
 # sgcl::net::acme::client::deactivate_authorization, async_deactivate_authorization
 
 ```cpp
-expected<acme::authorization, io::error> deactivate_authorization(const string& url) const;    // (1)
-async::task<expected<acme::authorization, io::error>>                                          // (2)
-    async_deactivate_authorization(string url) const noexcept;
+expected<acme::authorization, io::error> deactivate_authorization(const string& url) const;                         // (1)
+async::task<expected<acme::authorization, io::error>> async_deactivate_authorization(string url) const noexcept;    // (2)
 ```
 
 The authorization deactivated (RFC 8555 §7.5.2): what proved control of a name the holder gives up, a `pending` one so
@@ -37,8 +36,8 @@ One request to the CA, and its waits.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/acme.h"
+#include <sgcl/io.h>
+#include <sgcl/net/acme.h>
 
 using namespace sgcl;
 

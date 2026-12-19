@@ -5,17 +5,26 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "big_integer.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
 
-#include <cmath>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/core/string.h>
+#include <sgcl/math/big_integer.h>
+#include <sgcl/math/parse_error.h>
+#include <sgcl/txt/format.h>
+
 #include <compare>
 #include <concepts>
+#include <cstddef>
+#include <cstdint>
 #include <functional>
-#include <ostream>
-#include <string>
-#include <string_view>
+#include <iosfwd>     // operator<< (std::ostream), defined in the library
 #include <tuple>
 #include <type_traits>
+#include <utility>
 
 // A fraction of two whole numbers of any size, always in lowest terms:
 // what Go's math/big.Rat is, with the manners of a number. The operators
@@ -35,7 +44,21 @@
 // A denominator of zero, the inverse of zero, NaN and the infinities made
 // into a fraction are errors of the program (domain_error); text that is
 // not a fraction is an expected with the reason.
-namespace sgcl::math {
+namespace sgcl::inline v1::math {
+    class big_float;
+
+    namespace detail {
+        // n (not zero) divided by f as many times as f divides it, at most
+        // `limit` times; the count returned. The powers f, f², f⁴, … while
+        // they divide, then back down, as GMP's mpz_remove: about 2·log2 k
+        // divisions for a count k, where one division by f at a time would
+        // be k passes over a number of the text's length (quadratic: the
+        // zeros of a decimal with a million of them)
+        SGCL_API uint64_t remove_power(big_integer& n, const big_integer& f, uint64_t limit) noexcept;
+
+        struct RationalAccess;   // src/math/number_access.h (the library's alone)
+    }
+
     class rational {
     public:
         // Zero
@@ -73,7 +96,7 @@ namespace sgcl::math {
         // denominator is a power of two, and that is the one given: so
         // rational(0.1) is 3602879701896397/36028797018963968 and not 1/10.
         // NaN and the infinities are domain_error.
-        explicit rational(double value);
+        SGCL_API explicit rational(double value);
 
         // Not from a bool (which would arrive as a whole number), nor from
         // a long double (which would arrive rounded to a double); the bool
@@ -82,7 +105,7 @@ namespace sgcl::math {
         // conversion, which beats the user-defined one to string), as big_integer's
         template<std::same_as<bool> B>
         rational(B) = delete;
-        explicit rational(long double) = delete;
+        SGCL_API explicit rational(long double) = delete;
 
         // A fraction "3/4", "-5", "+0/7", or a decimal "-0.125", "1.5e-3",
         // ".5", "7.", "2E10": an optional sign, then digits and a slash
@@ -91,21 +114,25 @@ namespace sgcl::math {
         // and an exponent past a million either way are errors of the data
         // — the second because a few bytes would ask for megabytes — at the
         // offset of the denominator or the exponent.
-        static expected<rational, parse_error> parse(const string& text) noexcept;
+        SGCL_API static expected<rational, parse_error> parse(string_view text) noexcept;
 
         // The number a literal in the program writes: parse's value, or
         // bad_expected_access<parse_error> with parse's message. Input is
         // parsed; a text the program itself wrote is constructed
         // (DESIGN 234)
-        SGCL_INLINE_HOT explicit rational(const string& text)
+        SGCL_INLINE_HOT explicit rational(string_view text)
         : rational(parse(text).value()) {
         }
+
+        // A null pointer is no number (a string_view would take it in
+        // C++20, DESIGN 962); a literal 0 is the integer's
+        rational(std::nullptr_t) = delete;
 
         // A move is the copy: the parts' limbs are shared words, so the
         // copy costs what the move would, less the clearing of the source,
         // and the source keeps its value (a big_integer moved from is
         // zero, and 0/0 or n/0 is no rational)
-        rational(const rational&) noexcept = default;
+        SGCL_API rational(const rational&) noexcept = default;
         rational& operator=(const rational&) noexcept = default;
 
         SGCL_INLINE_HOT rational(rational&& other) noexcept
@@ -208,20 +235,7 @@ namespace sgcl::math {
         // is 9/4; zero to a negative power is domain_error, and 0^0 is 1.
         // The parts are raised each (a power of a fraction in lowest terms
         // is in lowest terms).
-        rational pow(int64_t exponent) const {
-            if (exponent < 0) {
-                rational r = inverse();
-                // -INT64_MIN does not fit; the magnitude as unsigned is split
-                // into a power of 2^62 and the rest
-                uint64_t m = uint64_t(0) - uint64_t(exponent);
-                if (m > uint64_t(INT64_MAX)) {
-                    rational half = r.pow(int64_t(m / 2));
-                    return half * half;
-                }
-                return r.pow(int64_t(m));
-            }
-            return rational(Reduced{}, _numerator.pow(exponent), _denominator.pow(exponent));
-        }
+        SGCL_API rational pow(int64_t exponent) const;
 
         // The largest whole number not above, and the smallest not below
         SGCL_INLINE_HOT big_integer floor() const noexcept {
@@ -235,19 +249,7 @@ namespace sgcl::math {
         }
 
         // "3/4", "-5" for a whole number
-        string to_string() const {
-            if (_denominator == 1) {
-                return _numerator.to_string();
-            }
-            std::string s;
-            auto n = _numerator.to_string();
-            auto d = _denominator.to_string();
-            s.reserve(n.size() + 1 + d.size());
-            s.append(n.data(), n.size());
-            s += '/';
-            s.append(d.data(), d.size());
-            return string(s);
-        }
+        SGCL_API string to_string() const;
 
         // The value with `places` digits after the point, rounded to the
         // nearest and a half away from zero, as Go's FloatString and the
@@ -256,16 +258,34 @@ namespace sgcl::math {
         // it rounds to zero ("-0.00"), as printf does; no places, no point.
         // More places than a string holds is length_error, before anything
         // is computed.
-        string to_decimal(size_t places) const;
+        SGCL_API string to_decimal(size_t places) const;
 
         // The nearest double, a tie to the even one — rounded once, from the
         // exact value (so not the quotient of the two parts' doubles, which
         // rounds three times); past the largest double an infinity of the
         // sign, below the smallest a zero of the sign
-        double to_double() const noexcept;
+        SGCL_API double to_double() const noexcept;
 
     private:
         struct Reduced {};
+
+        // A text as parse reads it, before any reduction: the value is
+        // numerator / denominator / 10^scale, the sign on the numerator. A
+        // fraction ("3/4") has its denominator as written and a scale of 0;
+        // a decimal a denominator of 1 and the length of its fraction less
+        // the exponent as the scale, never below 0 (a whole number's tens
+        // are in the numerator), the zeros at the end of its digits already
+        // taken off the scale while it lasts
+        struct Parts {
+            big_integer numerator;
+            big_integer denominator;
+            int64_t scale = 0;
+        };
+
+        SGCL_API static expected<Parts, parse_error> _read(string_view text) noexcept;
+
+        // parse's body over the characters where they lie (DESIGN 952)
+        SGCL_API static expected<rational, parse_error> _parse(string_view text) noexcept;
 
         // The parts already in lowest terms, the denominator above zero
         SGCL_INLINE_HOT rational(Reduced, big_integer numerator, big_integer denominator) noexcept
@@ -278,52 +298,13 @@ namespace sgcl::math {
         , _denominator(1) {
         }
 
-        void _reduce() noexcept {
-            if (_denominator.sign() < 0) {
-                _numerator = -_numerator;
-                _denominator = -_denominator;
-            }
-            if (_numerator.sign() == 0) {
-                _denominator = 1;
-                return;
-            }
-            if (_denominator == 1) {
-                return;
-            }
-            big_integer g = _numerator.gcd(_denominator);
-            if (g != 1) {
-                _numerator /= g;
-                _denominator /= g;
-            }
-        }
+        SGCL_API void _reduce() noexcept;
 
         // a/b ± c/d, Knuth's way: with g = gcd(b, d), the numerator
         // t = a·(d/g) ± c·(b/g) and the denominator (b/g)·d, of which only
         // a factor of g can be common with t — so the second gcd is of t
         // and g, not of t and the whole product
-        static rational _add(const rational& x, const rational& y, bool subtract) noexcept {
-            const big_integer& a = x._numerator;
-            const big_integer& b = x._denominator;
-            const big_integer& d = y._denominator;
-            big_integer c = subtract ? -y._numerator : y._numerator;
-            if (b == 1 && d == 1) {
-                return rational(a + c, Reduced{});
-            }
-            big_integer g = b.gcd(d);
-            if (g == 1) {
-                return rational(Reduced{}, a * d + c * b, b * d);
-            }
-            big_integer bg = b / g;
-            big_integer t = a * (d / g) + c * bg;
-            if (t.sign() == 0) {
-                return rational();
-            }
-            big_integer h = t.gcd(g);
-            if (h == 1) {
-                return rational(Reduced{}, std::move(t), bg * d);
-            }
-            return rational(Reduced{}, t / h, bg * (d / h));
-        }
+        SGCL_API static rational _add(const rational& x, const rational& y, bool subtract) noexcept;
 
         SGCL_INLINE_HOT size_t _hash() const noexcept {
             std::hash<big_integer> h;
@@ -335,263 +316,23 @@ namespace sgcl::math {
         big_integer _denominator;
 
         friend struct std::hash<rational>;
+        friend struct detail::RationalAccess;
+        friend class big_float;   // parse reads a decimal through _read, without the reduction
     };
-
-    inline rational::rational(double value) {
-        if (!std::isfinite(value)) {
-            throw domain_error("sgcl::math::rational: a NaN or an infinity is no fraction");
-        }
-        if (value == 0) {
-            _denominator = 1;
-            return;
-        }
-        // value = m · 2^(e - 53) with m a whole number of 53 bits
-        int e;
-        double m = std::frexp(std::fabs(value), &e);
-        auto mantissa = int64_t(std::ldexp(m, 53));
-        int shift = e - 53;
-        // The twos of the mantissa come off the power of two first
-        int twos = std::countr_zero(uint64_t(mantissa));
-        mantissa >>= twos;
-        shift += twos;
-        big_integer n = value < 0 ? -mantissa : mantissa;
-        if (shift >= 0) {
-            _numerator = n << shift;
-            _denominator = 1;
-        } else {
-            _numerator = std::move(n);
-            _denominator = big_integer(1) << -shift;
-        }
-    }
-
-    inline string rational::to_decimal(size_t places) const {
-        if (places >= string::max_size()) {   // the point and the digits would not fit
-            throw length_error("sgcl::math::rational::to_decimal: more places than a string holds");
-        }
-        // |x|·10^places, rounded half away from zero
-        big_integer scale = big_integer(10).pow(int64_t(places));
-        auto [q, r] = (_numerator.abs() * scale).div_rem(_denominator);
-        if (2 * r >= _denominator) {
-            q += 1;
-        }
-        auto digits = q.to_string();
-        std::string s;
-        if (_numerator.sign() < 0) {
-            s += '-';
-        }
-        if (!places) {
-            s.append(digits.data(), digits.size());
-            return string(s);
-        }
-        if (digits.size() <= places) {
-            s += "0.";
-            s.append(places - digits.size(), '0');
-            s.append(digits.data(), digits.size());
-        } else {
-            s.append(digits.data(), digits.size() - places);
-            s += '.';
-            s.append(digits.data() + digits.size() - places, places);
-        }
-        return string(s);
-    }
 
     // The exponent E of the value (2^E <= |x| < 2^(E+1)) decides how many
     // bits the double keeps: 53, or fewer for a subnormal; the quotient of
     // |n|·2^k by d to that many bits, its remainder against half the
     // divisor for the rounding, and a scaling that is exact
-    inline double rational::to_double() const noexcept {
-        if (_numerator.sign() == 0) {
-            return 0.0;
-        }
-        if (_denominator == 1) {
-            return _numerator.to_double();
-        }
-        bool negative = _numerator.sign() < 0;
-        big_integer n = _numerator.abs();
-        const big_integer& d = _denominator;
-        auto e = int64_t(n.bit_length()) - int64_t(d.bit_length());
-        // n/d < 2^e is the one case of the two lengths where E = e - 1
-        if (e >= 0 ? n < (d << e) : (n << -e) < d) {
-            --e;
-        }
-        auto signed_zero = [negative] {
-            return negative ? -0.0 : 0.0;
-        };
-        auto infinity = [negative] {
-            return negative ? -HUGE_VAL : HUGE_VAL;
-        };
-        if (e > 1023) {
-            return infinity();
-        }
-        int64_t precision = e >= -1022 ? 53 : e + 1075;
-        if (precision < 0) {
-            return signed_zero();   // below half the smallest subnormal
-        }
-        if (precision == 0) {
-            // [2^-1075, 2^-1074): the smallest subnormal, but for the tie
-            // at 2^-1075 itself, which goes to the even zero
-            bool tie = (n << 1075) == d;
-            return tie ? signed_zero() : (negative ? -0x1p-1074 : 0x1p-1074);
-        }
-        int64_t shift = precision - 1 - e;
-        big_integer q;
-        big_integer r;
-        big_integer divisor = d;
-        if (shift >= 0) {
-            std::tie(q, r) = (n << shift).div_rem(d);
-        } else {
-            divisor = d << -shift;
-            std::tie(q, r) = n.div_rem(divisor);
-        }
-        auto c = (r << 1) <=> divisor;
-        auto m = *q.to_uint64();
-        if (c > 0 || (c == 0 && (m & 1))) {
-            ++m;
-            if (m == uint64_t(1) << precision) {
-                m >>= 1;
-                ++e;
-                if (e > 1023) {
-                    return infinity();
-                }
-            }
-        }
-        double v = std::ldexp(double(m), int(e - precision + 1));
-        return negative ? -v : v;
-    }
-
-    inline expected<rational, parse_error> rational::parse(const string& text) noexcept {
-        using Reason = parse_error::Reason;
-        auto fail = [](Reason reason, size_t at) {
-            return unexpected<parse_error>(parse_error(reason, at, 10));
-        };
-        const char* p = text.data();
-        size_t size = text.size();
-        if (!size) {
-            return fail(Reason::empty, 0);
-        }
-        size_t at = 0;
-        bool negative = false;
-        if (p[0] == '+' || p[0] == '-') {
-            negative = p[0] == '-';
-            at = 1;
-        }
-        auto is_digit = [](char c) {
-            return c >= '0' && c <= '9';
-        };
-        size_t whole_first = at;
-        while (at < size && is_digit(p[at])) {
-            ++at;
-        }
-        size_t whole_last = at;
-        // A fraction: digits, a slash, digits
-        if (at < size && p[at] == '/') {
-            if (whole_first == whole_last) {
-                return fail(Reason::no_digits, at);
-            }
-            size_t denominator_first = ++at;
-            while (at < size && is_digit(p[at])) {
-                ++at;
-            }
-            if (at < size) {
-                return fail(Reason::invalid_digit, at);
-            }
-            if (denominator_first == size) {
-                return fail(Reason::no_digits, size);
-            }
-            std::string numerator(p + whole_first, whole_last - whole_first);
-            std::string denominator(p + denominator_first, size - denominator_first);
-            auto n = big_integer::parse(string(numerator));
-            auto d = big_integer::parse(string(denominator));
-            if (d->sign() == 0) {
-                return fail(Reason::zero_denominator, denominator_first);
-            }
-            return rational(negative ? -*n : *n, *d);
-        }
-        // A decimal: digits, a point and digits (either side may be empty,
-        // not both), an exponent
-        size_t fraction_first = at;
-        size_t fraction_last = at;
-        if (at < size && p[at] == '.') {
-            fraction_first = ++at;
-            while (at < size && is_digit(p[at])) {
-                ++at;
-            }
-            fraction_last = at;
-        }
-        if (whole_first == whole_last && fraction_first == fraction_last) {
-            return fail(at < size ? Reason::invalid_digit : Reason::no_digits, at);
-        }
-        int64_t exponent = 0;
-        if (at < size && (p[at] == 'e' || p[at] == 'E')) {
-            size_t exponent_at = ++at;
-            bool exponent_negative = false;
-            if (at < size && (p[at] == '+' || p[at] == '-')) {
-                exponent_negative = p[at] == '-';
-                ++at;
-            }
-            size_t digits_first = at;
-            constexpr int64_t Limit = 1'000'000;
-            bool past = false;
-            while (at < size && is_digit(p[at])) {
-                exponent = exponent * 10 + (p[at] - '0');
-                if (exponent > Limit) {
-                    past = true;
-                    exponent = Limit + 1;   // held, so that it cannot overflow
-                }
-                ++at;
-            }
-            if (at < size) {
-                return fail(Reason::invalid_digit, at);
-            }
-            if (digits_first == at) {
-                return fail(Reason::no_digits, at);
-            }
-            if (past) {
-                return fail(Reason::exponent_out_of_range, exponent_at);
-            }
-            if (exponent_negative) {
-                exponent = -exponent;
-            }
-        }
-        if (at < size) {
-            return fail(Reason::invalid_digit, at);
-        }
-        // The digits of both sides as one whole number, over 10 to the
-        // length of the fraction less the exponent
-        std::string digits(p + whole_first, whole_last - whole_first);
-        digits.append(p + fraction_first, fraction_last - fraction_first);
-        auto value = big_integer::parse(string(digits));
-        big_integer n = negative ? -*value : *value;
-        int64_t scale = int64_t(fraction_last - fraction_first) - exponent;
-        if (scale <= 0) {
-            return rational(n * big_integer(10).pow(-scale), Reduced{});
-        }
-        return rational(std::move(n), big_integer(10).pow(scale));
-    }
 
     // txt::format: {} is to_string ("3/4"), {:f} and {:.Nf} (and {:.N})
     // to_decimal with N places, six when none is given, as for a double;
     // + and a space for the sign of a value not negative, the width, the
     // fill and the alignment (right by default, as for any number), the
     // zeros of {:010.3f} after the sign
-    inline void format_value(txt::format_sink& out, const rational& v, const txt::format_spec& spec) {
-        string text = spec.type == 'f' || spec.precision >= 0
-                          ? v.abs().to_decimal(spec.precision >= 0 ? size_t(spec.precision) : 6)
-                          : v.abs().to_string();
-        char head[1];
-        size_t head_size = 0;
-        if (v.numerator().sign() < 0) {
-            head[head_size++] = '-';
-        } else if (spec.sign == '+' || spec.sign == ' ') {
-            head[head_size++] = spec.sign;
-        }
-        txt::detail::put_padded(out, {text.data(), text.size()}, spec, {head, head_size}, '>');
-    }
+    SGCL_API void format_value(txt::format_sink& out, const rational& v, const txt::format_spec& spec);
 
-    SGCL_INLINE_HOT std::ostream& operator<<(std::ostream& os, const rational& v) {
-        auto s = v.to_string();
-        return os << std::string_view(s.data(), s.size());
-    }
+    SGCL_API std::ostream& operator<<(std::ostream& os, const rational& v);
 }
 
 // Which specifications a rational takes, for the pattern checked where it
@@ -613,3 +354,12 @@ struct std::hash<sgcl::math::rational> {
         return v._hash();
     }
 };
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::math::rational) == 32);
+    static_assert(alignof(sgcl::math::rational) == 8);
+}
+#endif
+// ABI layout end

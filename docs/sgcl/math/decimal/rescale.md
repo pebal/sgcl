@@ -35,8 +35,8 @@ own numbers. A value far below the last place kept is known to round from zero w
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 
 using namespace sgcl;
 

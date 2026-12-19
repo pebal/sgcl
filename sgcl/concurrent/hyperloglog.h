@@ -5,28 +5,32 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/aliases.h"
-#include "../core/dynamic_array.h"
-#include "../core/expected.h"
-#include "../core/make_tracked.h"
-#include "../core/slice.h"
-#include "../core/tracked_ptr.h"
-#include "../core/vector.h"
-#include "detail/sketch.h"
-#include "error.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+#include <sgcl/core/detail/handle_word.h>   // the atomic protocol
+
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/dynamic_array.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/core/family.h>
+#include <sgcl/core/slice.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/core/vector.h>
+#include <sgcl/concurrent/detail/sketch.h>
+#include <sgcl/concurrent/error.h>
+#include <sgcl/concurrent/family.h>
 
 #include <atomic>
 #include <bit>
-#include <cmath>
+#include <cstddef>
 #include <cstdint>
-#include <stdexcept>
-#include <string_view>
 
 #if defined(__aarch64__)
 #include <arm_neon.h>
 #endif
 
-namespace sgcl::concurrent {
+namespace sgcl::inline v1::concurrent {
     // HyperLogLog (Flajolet, Fusy, Gandouet, Meunier 2007): the count of
     // distinct elements estimated from 2^p registers, each the most
     // leading zeros (plus one) seen among the 64-bit XXH3 hashes routed to
@@ -42,8 +46,34 @@ namespace sgcl::concurrent {
     // dense from the start: no sparse form, whose conversion under
     // concurrent adds would need a lock. A handle: one tracked word to the
     // registers, copies sharing them, clone() copying them.
+    //
+    // A limit for keys an adversary chooses: the hash is XXH3 with seed 0,
+    // the same in every process, so that a sketch written by to_bytes reads
+    // back anywhere. Whoever knows that may compute keys offline with many
+    // leading zeros in chosen registers (one key raises the estimate by a
+    // large factor) or keys that all fall into registers already high
+    // (any number of distinct keys counted as none). The sketch does not
+    // catch it. The decision holds while the keys come from the program or
+    // a wrong count gives an outsider nothing; for keys from outside where
+    // it does, the program hashes each key with a keyed function of its own
+    // first and adds that. Lifting it here would take a keyed seed per
+    // sketch, which breaks the pinned format of to_bytes and the test that
+    // pins the hash.
     namespace detail {
         struct HllState {
+            // ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+            static void _abi_layout() noexcept {
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Winvalid-offsetof"
+                static_assert(sizeof(HllState) == 24);
+                static_assert(alignof(HllState) == 8);
+                static_assert(offsetof(HllState, precision) == 0);
+                static_assert(offsetof(HllState, registers) == 8);
+#pragma GCC diagnostic pop
+            }
+#endif
+            // ABI layout end
             unsigned precision = 14;
             dynamic_array<uint8_t> registers;
         };
@@ -64,82 +94,30 @@ namespace sgcl::concurrent {
         // tables of counts so that the increments of neighbours do not wait
         // for each other (4x the loop of a byte and one table: 5.7 us for
         // 2^14 registers against 23.9)
-        inline void hll_histogram(const uint8_t* r, size_t m, uint32_t out[66]) noexcept {
-            uint32_t c[4][66] = {};
-            size_t i = 0;
-            for (; i < m && (reinterpret_cast<uintptr_t>(r + i) & 7) != 0; ++i) {
-                ++c[0][hll_load(r[i])];
-            }
-            for (; i + 8 <= m; i += 8) {
-                uint64_t w = sketch_load(*reinterpret_cast<const uint64_t*>(r + i));   // the registers' bytes, little-endian
-                ++c[0][w & 0xff];
-                ++c[1][w >> 8 & 0xff];
-                ++c[2][w >> 16 & 0xff];
-                ++c[3][w >> 24 & 0xff];
-                ++c[0][w >> 32 & 0xff];
-                ++c[1][w >> 40 & 0xff];
-                ++c[2][w >> 48 & 0xff];
-                ++c[3][w >> 56];
-            }
-            for (; i < m; ++i) {
-                ++c[0][hll_load(r[i])];
-            }
-            for (int k = 0; k < 66; ++k) {
-                out[k] = c[0][k] + c[1][k] + c[2][k] + c[3][k];
-            }
-        }
+        SGCL_API void hll_histogram(const uint8_t* r, size_t m, uint32_t out[66]) noexcept;
 
         // Ertl's sigma and tau (2017, algorithm 6)
-        inline double hll_sigma(double x) noexcept {
-            if (x == 1) {
-                return std::numeric_limits<double>::infinity();
-            }
-            double y = 1, z = x, previous;
-            do {
-                x *= x;
-                previous = z;
-                z += x * y;
-                y += y;
-            } while (z != previous);
-            return z;
-        }
+        SGCL_API double hll_sigma(double x) noexcept;
 
-        inline double hll_tau(double x) noexcept {
-            if (x == 0 || x == 1) {
-                return 0;
-            }
-            double y = 1, z = 1 - x, previous;
-            do {
-                x = std::sqrt(x);
-                previous = z;
-                y *= 0.5;
-                z -= (1 - x) * (1 - x) * y;
-            } while (z != previous);
-            return z / 3;
-        }
+        SGCL_API double hll_tau(double x) noexcept;
     }
 
     class hyperloglog {
     public:
+        using families = sgcl::families<family::sketch>;
+
         // 2^precision registers, precision from 4 to 18 (invalid_argument
         // otherwise): 14 by default, an error of 0.81% in 16 KB
-        explicit hyperloglog(unsigned precision = 14)
-        : _s(make_tracked<detail::HllState>()) {
-            if (precision < 4 || precision > 18) {
-                throw std::invalid_argument("sgcl::concurrent::hyperloglog: a precision from 4 to 18");
-            }
-            _s->precision = precision;
-            _s->registers = dynamic_array<uint8_t>(size_t(1) << precision);
-        }
+        SGCL_API explicit hyperloglog(unsigned precision = 14);
 
-        SGCL_INLINE_HOT void add(std::string_view key) noexcept {
+        SGCL_INLINE_HOT void add(string_view key) noexcept {
             _add(detail::sketch_hash64(key.data(), key.size()));
         }
 
-        template<class Bytes>
-        requires detail::SketchBytes<Bytes>
-        SGCL_INLINE_HOT void add(const Bytes& bytes) noexcept {
-            const slice<const byte>& key = bytes;
+        // The key's bytes, contiguous bytes (sgcl::byte): a slice of
+        // bytes, a vector<byte>, a std::vector or std::array of bytes, an
+        // array of bytes; a text gives its bytes by as_span()
+        SGCL_INLINE_HOT void add(span<const byte> key) noexcept {
             _add(detail::sketch_hash64(key.data(), key.size()));
         }
 
@@ -150,21 +128,7 @@ namespace sgcl::concurrent {
         }
 
         // The distinct elements added, estimated: zero for an empty sketch
-        double estimate() const noexcept {
-            const unsigned p = _s->precision;
-            const unsigned q = 64 - p;
-            uint32_t counts[66] = {};
-            const size_t m = _s->registers.size();
-            detail::hll_histogram(_s->registers.data(), m, counts);
-            double dm = double(m);
-            double z = dm * detail::hll_tau(1 - double(counts[q + 1]) / dm);
-            for (unsigned k = q; k >= 1; --k) {
-                z = 0.5 * (z + double(counts[k]));
-            }
-            z += dm * detail::hll_sigma(double(counts[0]) / dm);
-            constexpr double AlphaInf = 0.7213475204444817;   // 1 / (2 ln 2)
-            return AlphaInf * dm * dm / z;
-        }
+        SGCL_API double estimate() const noexcept;
 
         SGCL_INLINE_HOT unsigned precision() const noexcept {
             return _s->precision;
@@ -173,96 +137,21 @@ namespace sgcl::concurrent {
         // The union: each register the higher of the two, the estimate of
         // the elements added to either. invalid_argument for another
         // precision. A sketch merged into itself is left as it is
-        void merge(const hyperloglog& other) {
-            if (other._s->precision != _s->precision) {
-                throw std::invalid_argument("sgcl::concurrent::hyperloglog::merge: a sketch of another precision");
-            }
-            uint8_t* mine = _s->registers.data();
-            const uint8_t* theirs = other._s->registers.data();
-            const size_t m = _s->registers.size();
-            size_t i = 0;
-#if defined(__aarch64__) && !defined(SGCL_CONCURRENT_PORTABLE) && !SGCL_SKETCH_TSAN
-            for (; i + 16 <= m; i += 16) {   // the 16 registers compared at once, a CAS only where the other is higher (plain loads beside the adds: a register only ever rises, and the CAS below settles it)
-                uint8x16_t t = vld1q_u8(theirs + i);
-                uint8x16_t higher = vcgtq_u8(t, vld1q_u8(mine + i));
-                if (vmaxvq_u8(higher) == 0) {
-                    continue;
-                }
-                for (size_t j = i; j < i + 16; ++j) {
-                    detail::hll_raise(mine[j], detail::hll_load(theirs[j]));
-                }
-            }
-#endif
-            for (; i < m; ++i) {
-                detail::hll_raise(mine[i], detail::hll_load(theirs[i]));
-            }
-        }
+        SGCL_API void merge(const hyperloglog& other);
 
         // Every register zero
-        void clear() noexcept {
-            uint8_t* r = _s->registers.data();
-            for (size_t i = 0, m = _s->registers.size(); i < m; ++i) {
-                std::atomic_ref<uint8_t>(r[i]).store(0, std::memory_order_relaxed);
-            }
-        }
+        SGCL_API void clear() noexcept;
 
         // A sketch of its own with the same registers
-        hyperloglog clone() const {
-            hyperloglog c(_s->precision);
-            c.merge(*this);
-            return c;
-        }
+        SGCL_API hyperloglog clone() const;
 
         // The sketch as bytes: "SGHL", the version 1, p, two zero bytes,
         // then the 2^p registers
-        vector<byte> to_bytes() const {
-            size_t m = _s->registers.size();
-            vector<byte> out(8 + m);
-            unsigned char* o = reinterpret_cast<unsigned char*>(out.data());
-            o[0] = 'S';
-            o[1] = 'G';
-            o[2] = 'H';
-            o[3] = 'L';
-            o[4] = detail::SketchVersion;
-            o[5] = (unsigned char)_s->precision;
-            const uint8_t* r = _s->registers.data();
-            for (size_t i = 0; i < m; ++i) {
-                o[8 + i] = detail::hll_load(r[i]);
-            }
-            return out;
-        }
+        SGCL_API vector<byte> to_bytes() const;
 
         // A sketch from to_bytes' bytes: the precision and the size checked
         // before the registers are allocated, every register's rank after
-        static expected<hyperloglog, error> from_bytes(const slice<const byte>& bytes) noexcept {
-            if (auto e = detail::sketch_check_header(bytes, "SGHL", 8)) {
-                return unexpected(*e);
-            }
-            const unsigned char* p = reinterpret_cast<const unsigned char*>(bytes.data());
-            unsigned precision = p[5];
-            if (precision < 4 || precision > 18) {
-                return unexpected(error("a HyperLogLog's precision from 4 to 18", 5));
-            }
-            if (p[6] != 0 || p[7] != 0) {
-                return unexpected(error("a reserved byte of a HyperLogLog not zero", p[6] ? 6 : 7));
-            }
-            size_t m = size_t(1) << precision;
-            if (bytes.size() - 8 != m) {
-                return unexpected(error("a HyperLogLog's size does not match its precision", bytes.size()));
-            }
-            unsigned most = 64 - precision + 1;
-            for (size_t i = 0; i < m; ++i) {
-                if (p[8 + i] > most) {
-                    return unexpected(error("a HyperLogLog's register past the most a hash gives", 8 + i));
-                }
-            }
-            hyperloglog h(precision);
-            uint8_t* r = h._s->registers.data();
-            for (size_t i = 0; i < m; ++i) {
-                r[i] = p[8 + i];
-            }
-            return h;
-        }
+        SGCL_API static expected<hyperloglog, error> from_bytes(const slice<const byte>& bytes) noexcept;
 
         SGCL_INLINE_HOT friend bool operator==(const hyperloglog& a, const hyperloglog& b) noexcept {
             return a._s == b._s;
@@ -282,6 +171,30 @@ namespace sgcl::concurrent {
             }
         }
 
+        // The handle's word, for the atomics (core/detail/handle_word.h)
+        friend struct sgcl::detail::HandleWord;
+
+        SGCL_INLINE_HOT hyperloglog(sgcl::detail::FromWord, const tracked_ptr<detail::HllState>& w) noexcept
+        : _s(w) {
+        }
+
+        SGCL_INLINE_HOT tracked_ptr<detail::HllState>& _handle_word() noexcept {
+            return _s;
+        }
+
+        SGCL_INLINE_HOT const tracked_ptr<detail::HllState>& _handle_word() const noexcept {
+            return _s;
+        }
+
         tracked_ptr<detail::HllState> _s;
     };
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::concurrent::hyperloglog) == 8);
+    static_assert(alignof(sgcl::concurrent::hyperloglog) == 8);
+}
+#endif
+// ABI layout end

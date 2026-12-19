@@ -15,7 +15,7 @@ from moving with From.
 
 | Parameter | Description |
 |---|---|
-| `name` | the field's name: printable ASCII but the colon (RFC 5322 §3.6.8) |
+| `name` | the field's name: printable ASCII but the colon (RFC 5322 §3.6.8), at most 900 characters |
 | `value` | its text |
 
 ## Return value
@@ -28,25 +28,25 @@ Linear in the number of fields.
 
 ## Exceptions
 
-`invalid_argument` when `name` is not a field name; the message is unchanged.
+`invalid_argument` when `name` is not a field name or is longer than 900 characters; the message is unchanged.
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
-#include "sgcl/time.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 
 
 int main() {
-    encoding::email m("a@example.com", "b@example.com", "s", "t");
+    encoding::email m("a@example.com", {"b@example.com"}, "s", "t");
     m.set_header("X-Note", "zażółć\r\nX-Injected: no");
     m.set_header("X-Note", "café");
     auto text = m.to_string();
     println("{}", encoding::email::parse(text)->header("X-Note"));
-    println("{}", text.view().find("X-Injected") == std::string_view::npos);
+    println("{}", text.as_string_view().find("X-Injected") == std::string_view::npos);
 }
 ```
 

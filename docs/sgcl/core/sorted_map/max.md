@@ -7,7 +7,7 @@ const value_type& max() const noexcept;
 ```
 
 Returns the element with the largest key, `*rbegin()`: the last element in the order of `Compare`, read in
-constant time. It hides [mixin::enumerable](../mixin/enumerable/README.md)'s `max`, a walk of the elements, and its
+constant time. It hides [mixin::container_ops](../mixin/container_ops/README.md)'s `max`, a walk of the elements, and its
 `max(cmp)` with a comparator too: a map is ordered by its own comparator.
 
 The map must not be empty: on an empty map the call is undefined, as `back()` is on an empty vector; nothing is
@@ -32,8 +32,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

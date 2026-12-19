@@ -3,14 +3,14 @@
 # sgcl::net::ssh::known_hosts
 
 ```cpp
-#include "sgcl/net/ssh/known_hosts.h"   // or "sgcl/net/ssh.h"
+#include <sgcl/net/ssh/known_hosts.h>   // or <sgcl/net/ssh.h>
 
 namespace sgcl::net::ssh {
     class known_hosts;
 }
 ```
 
-**Requires [rooted](../../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../../core/box/README.md) outside a stack or a managed object.**
 
 `net::ssh::known_hosts` is OpenSSH's known_hosts file: the host keys a client trusts, by the names of their hosts. A
 line is `[marker] patterns key`: the patterns a comma's list of names with `*` and `?` (`!` in front of one excludes
@@ -24,13 +24,19 @@ A handle of one word: copies are the same set, safe from many threads.
 
 ## Rules
 
-- The name a host is known by is `host` on port 22 and `[host]:port` on any other, as OpenSSH writes it; a host's
-  name and its address are different names.
+- The name a host is known by is `host` on port 22 and `[host]:port` on any other, as OpenSSH writes it, in lower
+  case (a hashed line holds the hash of the name in lower case); a host's name and its address are different names.
 - A plain key is known when a line of the host's names holds it; a host certificate when a `@cert-authority` line of
-  the host's names holds the authority that signed it, and the certificate is of the host type, valid now, and names
-  the host (its name without the port) among its principals.
+  the host's names holds the authority that signed it, and the certificate is of the host type, valid now, with no
+  critical option, and names the host (its name without the port) among its principals, patterns with `*` and `?`;
+  or, as ssh retries it, when a plain line holds the key it certifies.
 - A key (or an authority) a `@revoked` line names is refused whatever else the file says.
-- Lines that cannot be read (a key of a kind not read here, a broken line) are passed over, as OpenSSH passes them.
+- A line marked `@revoked` or `@cert-authority` that does not read (its host patterns, a hashed name, its key), and a
+  line of a marker that is neither, refuse the file: [load](load.md) and [parse](parse.md) answer
+  `net::errc::invalid_known_hosts` with the file and the line, where OpenSSH passes the line over and loses what it
+  says. An unmarked line that does not read (a key of a kind not read here, a broken line) is passed over, as OpenSSH
+  passes it; so is a marked line of a well-formed key of a kind not read here, which [check](check.md) could never
+  accept.
 
 ## Member functions
 
@@ -49,8 +55,8 @@ A handle of one word: copies are the same set, safe from many threads.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/ssh.h"
+#include <sgcl/io.h>
+#include <sgcl/net/ssh.h>
 
 using namespace sgcl;
 

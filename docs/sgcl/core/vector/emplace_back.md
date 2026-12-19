@@ -47,8 +47,8 @@ a store of the size, inlined into the caller's loop; the growth is a call of its
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -3,7 +3,7 @@
 # sgcl::txt::time_unit
 
 ```cpp
-#include "sgcl/txt/relative_time.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/relative_time.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     enum class time_unit : uint8_t {
@@ -35,8 +35,8 @@ The unit of a time relative to now ([format_relative](format_relative.md)): CLDR
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

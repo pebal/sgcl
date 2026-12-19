@@ -6,9 +6,9 @@
 size_t size() const noexcept;
 ```
 
-Returns the number of bytes held: written and not yet read. It hides the `size` of
-[mixin::seeker](../mixin/seeker/size.md), which would seek to the end and back to measure; the write position
-plays no part.
+Returns the number of bytes held: written and not yet read, as a plain count; the write position plays no part.
+[stream_size](../mixin/seeker/stream_size.md) of [mixin::seeker](../mixin/seeker/README.md) is the same number as the
+family of the seekers gives it, an `expected`, by three seeks.
 
 ## Parameters
 
@@ -29,7 +29,7 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

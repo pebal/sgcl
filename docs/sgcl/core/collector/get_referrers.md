@@ -11,8 +11,9 @@ Every word that points at the object `p` points into, as a [referrer](../collect
 - the members of objects (`object`, with the holder's type and the word's offset);
 - the elements of buffers (`buffer`, the element type as `typeid(T[])`, the offset from the buffer's start, header
   included);
-- the cells of [root_ptr](../root_ptr/README.md)s in unmanaged memory (`cell`: the block and the cell's offset; the
-  `root_ptr` that owns the cell is not known to the collector);
+- the cells of [root_ptr](../root_ptr/README.md)s, wherever they lie: in unmanaged memory, or in a field of an
+  object that keeps itself alive (`cell`: the block and the cell's offset; the `root_ptr` that owns the cell is not
+  known to the collector);
 - the words of every thread's stack (`stack`: the word's address and the thread's id; on the calling thread, the
   frames above the call, so a local that holds the object is listed);
 - the object itself when a `unique_ptr` owns it (`unique`);
@@ -49,8 +50,8 @@ live local. One guard at a time: a call made while a guard lives waits for a cyc
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -92,4 +93,5 @@ Output:
 
 - [get_path_to_root](get_path_to_root.md): one chain up to a root
 - [referrer](../collector-referrer.md): the fields of a referrer
+- [write_heap_snapshot](write_heap_snapshot.md): the whole graph at once, for Chrome DevTools
 - [sgcl::collector](README.md)

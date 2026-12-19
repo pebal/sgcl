@@ -1,0 +1,58 @@
+// The messages of tests/encoding/protobuf.cpp: every type of field of proto3,
+// repeated, packed, maps, a oneof, explicit presence, nesting, a tree.
+// tools/sgcl_protoc.py writes test.pb.h of it; tools/protobuf_oracle.py has
+// protoc encode messages of it.
+syntax = "proto3";
+
+package sgcl_test;
+
+enum Color {
+  COLOR_UNSPECIFIED = 0;
+  RED = 1;
+  GREEN = 2;
+}
+
+message Inner {
+  int32 a = 1;
+  string s = 2;
+}
+
+message All {
+  int32 i32 = 1;
+  int64 i64 = 2;
+  uint32 u32 = 3;
+  uint64 u64 = 4;
+  sint32 s32 = 5;
+  sint64 s64 = 6;
+  fixed32 f32 = 7;
+  fixed64 f64 = 8;
+  sfixed32 sf32 = 9;
+  sfixed64 sf64 = 10;
+  float fl = 11;
+  double db = 12;
+  bool b = 13;
+  string str = 14;
+  bytes by = 15;
+  Color color = 16;
+  Inner inner = 17;
+  repeated int32 ri32 = 18;
+  repeated string rstr = 19;
+  repeated Inner rinner = 20;
+  repeated sint64 rs64 = 21;
+  repeated double rdb = 22;
+  map<string, int32> m = 23;
+  map<int64, Inner> mi = 24;
+  oneof choice {
+    string name = 25;
+    int32 number = 26;
+    Inner sub = 27;
+  }
+  optional int32 opt = 28;
+  repeated Color rcolor = 29;
+  int32 big_number_field = 30;
+}
+
+message Tree {
+  string label = 1;
+  repeated Tree kids = 2;
+}

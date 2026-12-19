@@ -3,7 +3,7 @@
 # sgcl::io::create, async_create
 
 ```cpp
-#include "sgcl/io/file.h"   // or "sgcl/io.h"
+#include <sgcl/io/file.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
     expected<file, error> create(const string& path,                                      // (1)
@@ -44,18 +44,18 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     io::file f = io::create("out.txt");
     f.write("a long first version");
-    f.close();
+    if (auto done = f.close(); !done) println("{}", done.error().message());
 
     f = io::create("out.txt");  // emptied
     f.write("second");
-    f.close();
+    if (auto done = f.close(); !done) println("{}", done.error().message());
     println("{}", *io::read_text("out.txt"));
 
     println("{}", io::create("no/such/dir/out.txt").error().message());

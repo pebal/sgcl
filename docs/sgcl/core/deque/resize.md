@@ -44,8 +44,8 @@ A growth invalidates the iterators and keeps the references valid; a shrink inva
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

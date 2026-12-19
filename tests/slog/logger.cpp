@@ -7,12 +7,30 @@
 // the logger as a value, one write per record, the buffered batches, a
 // failed write, the source, the local time, the handlers of the program
 // and memory with the record's views and clone(), the kinds of values,
-// the default logger, sampling.
-#include "common.h"
+// the default logger, sampling. A sink that fails after part of a line
+// (tests/slog/common.h CutSink), at every byte of three records: what
+// lies in it read by a reader of the text handler's lines written from
+// its page, and the JSON handler's by python3's json (inventory 1273,
+// slog.1).
+#include <tests/slog/common.h>
+#include <tests/common/eventually.h>
+#include <tests/encoding/document_values.h>
+#include <sgcl/net.h>
+#include <sgcl/encoding.h>
 
+#if !defined(_WIN32)
+#include <tests/common/capped_run.h>
+#endif
+#include <tests/common/temp_dir.h>
+
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -24,10 +42,13 @@ using slog_test::text_of;
 namespace {
     // A writer that counts its writes and keeps what they wrote
     struct Counting {
+    public:
+        using families = sgcl::families<io::family::writer>;
+
         std::atomic<int> writes{0};
         std::string bytes;
 
-        expected<size_t, io::error> write(const slice<const byte>& d) {
+        expected<size_t, io::error> write(span<const byte> d) {
             bytes.append(reinterpret_cast<const char*>(d.data()), d.size());
             ++writes;   // after the bytes: a reader that saw the count sees them
             return d.size();
@@ -35,7 +56,10 @@ namespace {
     };
 
     struct Failing {
-        expected<size_t, io::error> write(const slice<const byte>&) {
+    public:
+        using families = sgcl::families<io::family::writer>;
+
+        expected<size_t, io::error> write(span<const byte>) {
             return unexpected(io::error(std::make_error_code(std::errc::broken_pipe), "write"));
         }
     };
@@ -52,7 +76,7 @@ namespace {
         int id = 5;
         string path = "/a";
 
-        void describe(encoding::field_list& f) {
+        void describe(field_list& f) {
             f.add("id", id);
             f.add("path", path);
         }
@@ -74,6 +98,24 @@ namespace {
         }
     };
 
+    // Types whose to_text() gives a view of text they keep, alone and beside
+    // a to_string(): to_text's text, copied into the record (DESIGN 985)
+    struct ViewTagged {
+        std::string_view to_text() const {
+            return "view-tag";
+        }
+    };
+
+    struct ViewTaggedAndNamed {
+        std::string_view to_text() const {
+            return "view-both";
+        }
+
+        string to_string() const {
+            return string("from-to-string");
+        }
+    };
+
     struct Point {
         int x, y;
     };
@@ -90,6 +132,7 @@ namespace {
 
     // A handler of the program: what it was given
     struct Collect {
+        using families = sgcl::families<slog::family::handler>;   // DESIGN 783: a handler of the program's declares the family
         std::vector<std::string> messages;
         slog::level least = slog::level::debug;
 
@@ -172,7 +215,7 @@ TEST(Slog_Tests, ALoggerIsAValue) {
 }
 
 TEST(Slog_Tests, ARecordIsOneWriteOfOneLine) {
-    Counting w;
+    sgcl::tracked_ptr<Counting> w = make_tracked<Counting>();
     auto lg = slog::logger(w);
     for (int i = 0; i < 10; ++i) {
         lg.info("line", "i", i, "text", "a b c", "more", 1.5);
@@ -181,50 +224,50 @@ TEST(Slog_Tests, ARecordIsOneWriteOfOneLine) {
     for (int i = 0; i < 5; ++i) {
         js.info("line", "i", i);
     }
-    EXPECT_EQ(w.writes.load(), 15);
-    EXPECT_EQ(lines_in(w.bytes), 15u);
+    EXPECT_EQ(w->writes.load(), 15);
+    EXPECT_EQ(lines_in(w->bytes), 15u);
 }
 
 TEST(Slog_Tests, BufferedLinesWaitForTheBatch) {
-    Counting w;
+    sgcl::tracked_ptr<Counting> w = make_tracked<Counting>();
     auto lg = slog::logger(slog::options{.out = w, .buffered = true});
     for (int i = 0; i < 10; ++i) {
         lg.info("batched", "i", i);
     }
-    EXPECT_EQ(w.writes.load(), 0);
+    EXPECT_EQ(w->writes.load(), 0);
     lg.flush();
-    EXPECT_EQ(w.writes.load(), 1);
-    EXPECT_EQ(lines_in(w.bytes), 10u);
+    EXPECT_EQ(w->writes.load(), 1);
+    EXPECT_EQ(lines_in(w->bytes), 10u);
     // a warn writes its batch at once, itself included
     lg.info("before");
     lg.warn("now");
-    EXPECT_EQ(w.writes.load(), 2);
-    EXPECT_EQ(lines_in(w.bytes), 12u);
+    EXPECT_EQ(w->writes.load(), 2);
+    EXPECT_EQ(lines_in(w->bytes), 12u);
     // a full batch is written before the line that does not fit
     std::string big(1000, 'x');
     for (int i = 0; i < 40; ++i) {
         lg.info("big", "x", big);
     }
-    EXPECT_GE(w.writes.load(), 3);
+    EXPECT_GE(w->writes.load(), 3);
     lg.flush();
-    EXPECT_EQ(lines_in(w.bytes), 52u);
+    EXPECT_EQ(lines_in(w->bytes), 52u);
     // a line longer than a batch is written alone
     std::string huge(40000, 'y');
     lg.info("huge", "y", huge);
     lg.flush();
-    EXPECT_EQ(lines_in(w.bytes), 53u);
+    EXPECT_EQ(lines_in(w->bytes), 53u);
     // the loggers made from it share its batches
     auto child = lg.with("c", 1);
     child.info("one");
     lg.info("two");
-    int before = w.writes.load();
+    int before = w->writes.load();
     child.flush();
-    EXPECT_EQ(w.writes.load(), before + 1);
-    EXPECT_EQ(lines_in(w.bytes), 55u);
+    EXPECT_EQ(w->writes.load(), before + 1);
+    EXPECT_EQ(lines_in(w->bytes), 55u);
 }
 
 TEST(Slog_Tests, AWorkerWritesItsBatchBeforeItSleeps) {
-    Counting w;
+    sgcl::tracked_ptr<Counting> w = make_tracked<Counting>();
     auto lg = slog::logger(slog::options{.out = w, .buffered = true});
     async::spawn([lg]() -> async::task<> {
         for (int i = 0; i < 5; ++i) {
@@ -233,15 +276,13 @@ TEST(Slog_Tests, AWorkerWritesItsBatchBeforeItSleeps) {
         co_return;
     }).wait();
     // the worker goes to sleep once it has nothing to run
-    for (int i = 0; i < 2000 && w.writes.load() == 0; ++i) {   // the count first: the bytes are the writer's until its write is done
-        std::this_thread::sleep_for(1ms);
-    }
-    EXPECT_EQ(lines_in(w.bytes), 5u);
-    EXPECT_EQ(w.writes.load(), 1);
+    (void)test_wait::eventually([&] { return w->writes.load() != 0; });   // the count first: the bytes are the writer's until its write is done
+    EXPECT_EQ(lines_in(w->bytes), 5u);
+    EXPECT_EQ(w->writes.load(), 1);
 }
 
 TEST(Slog_Tests, AFailedWriteIsCounted) {
-    Failing w;
+    sgcl::tracked_ptr<Failing> w = make_tracked<Failing>();
     auto lg = slog::logger(w);
     lg.info("lost");
     lg.info("lost too");
@@ -267,9 +308,9 @@ TEST(Slog_Tests, SourceIsWhereTheCallIs) {
     js.info("m");
     auto json = encoding::json::parse(string(text_of(out)));
     ASSERT_TRUE(json.has_value());
-    EXPECT_EQ(std::string((*json)["source"]["file"].as_string()->view()), there.file_name());
-    EXPECT_EQ((*json)["source"]["line"].as_int(), int64_t(there.line() + 1));
-    EXPECT_FALSE((*json)["source"]["function"].as_string()->empty());
+    EXPECT_EQ(std::string(exact_string((*json)["source"]["file"])->as_string_view()), there.file_name());
+    EXPECT_EQ(exact_int((*json)["source"]["line"]), int64_t(there.line() + 1));
+    EXPECT_FALSE(exact_string((*json)["source"]["function"])->empty());
 }
 
 TEST(Slog_Tests, TheTimeIsLocalUnlessUtc) {
@@ -296,7 +337,7 @@ TEST(Slog_Tests, TheKindsOfValues) {
     std::string s = "std string";
     std::string_view v = "a view";
     string ss = "sgcl string";
-    lg.info("m", "s", s, "v", v, "ss", ss, "sl", slice<const char>(ss), "c", "literal");
+    lg.info("m", "s", s, "v", v, "ss", ss, "sl", string_slice(ss), "c", "literal");
     EXPECT_EQ(after_msg(text_of(out)), "m s=\"std string\" v=\"a view\" ss=\"sgcl string\" sl=\"sgcl string\" c=literal");
     out.clear();
     lg.info("m", "i8", int8_t(-5), "u8", uint8_t(200), "i16", short(-3), "u", 7u, "f", 2.5f, "b", false, "ms", 250ms, "null", nullptr);
@@ -329,6 +370,19 @@ TEST(Slog_Tests, TheKindsOfValues) {
     EXPECT_EQ(after_msg(text_of(out)), "m remote=[2001:db8::1]:443 ip=10.0.0.1 net=10.0.0.1/8 bad=\"invalid AddrPort\"");
 }
 
+// A to_text() giving a std::string_view is a text of the type's own, as one
+// giving a string is: the record prints to_text's text, also beside a
+// to_string()
+TEST(Slog_Tests, AToTextGivingAViewIsTheTypesText) {
+    static_assert(slog::detail::category_of<ViewTagged>() == slog::detail::Category::ToText);
+    static_assert(slog::detail::category_of<ViewTaggedAndNamed>() == slog::detail::Category::ToText);
+    static_assert(slog::detail::category_of<Tagged>() == slog::detail::Category::ToText);
+    io::buffer out;
+    auto lg = slog::logger(out);
+    lg.info("m", "vt", ViewTagged(), "vb", ViewTaggedAndNamed());
+    EXPECT_EQ(after_msg(text_of(out)), "m vt=view-tag vb=view-both");
+}
+
 TEST(Slog_Tests, GroupsAndAttrs) {
     io::buffer out;
     auto lg = slog::logger(out);
@@ -348,7 +402,7 @@ TEST(Slog_Tests, MessagesOfEveryTextType) {
     lg.info(a);
     lg.info(b);
     lg.info(c);
-    lg.info(slice<const char>(b));
+    lg.info(string_slice(b));
     auto text = text_of(out);
     EXPECT_NE(text.find("msg=\"from std\"\n"), std::string::npos);
     EXPECT_NE(text.find("msg=\"from sgcl\"\n"), std::string::npos);
@@ -419,15 +473,17 @@ TEST(Slog_Tests, TheAttributesAreARangeOfTheirOwnName) {
 }
 
 TEST(Slog_Tests, AHandlerOfTheProgram) {
-    Collect c;
+    // a handler of the program's is made with make_tracked (an lvalue of a
+    // plain object does not bind, DESIGN 783)
+    tracked_ptr<Collect> c = make_tracked<Collect>();
     auto lg = slog::logger(c, slog::level::debug);
     lg.debug("one");
     lg.info("two", "k", 1);
-    ASSERT_EQ(c.messages.size(), 2u);
-    c.least = slog::level::warn;   // its enabled() is asked
+    ASSERT_EQ(c->messages.size(), 2u);
+    c->least = slog::level::warn;   // its enabled() is asked
     EXPECT_FALSE(lg.enabled(slog::level::info));
     lg.info("three");
-    EXPECT_EQ(c.messages.size(), 2u);
+    EXPECT_EQ(c->messages.size(), 2u);
     // by tracked_ptr
     tracked_ptr<Collect> held = make_tracked<Collect>();
     auto by_ptr = slog::logger(held);
@@ -435,6 +491,7 @@ TEST(Slog_Tests, AHandlerOfTheProgram) {
     EXPECT_EQ(held->messages.size(), 1u);
     // a record's time, level and attributes as the handler sees them
     struct Check {
+        using families = sgcl::families<slog::family::handler>;   // DESIGN 783: a handler of the program's declares the family
         int* seen;
 
         void handle(const slog::record& r) const {
@@ -442,7 +499,7 @@ TEST(Slog_Tests, AHandlerOfTheProgram) {
             EXPECT_EQ(r.level(), slog::level::warn);
             EXPECT_TRUE(r.has_source());
             EXPECT_GT(r.source().line(), 0u);
-            EXPECT_GT(r.time().unix(), 1700000000);
+            EXPECT_GT(r.time().unix_seconds(), 1700000000);
             size_t n = 0;
             for (auto a : r) {
                 (void)a;
@@ -521,7 +578,7 @@ TEST(Slog_Tests, ManyAttributesAndDeepGroups) {
             "n", 14, "o", 15, "p", 16, "q", 17, "r", 18, "s", 19, "t", 20);
     auto json = encoding::json::parse(string(text_of(out)));
     ASSERT_TRUE(json.has_value());
-    EXPECT_EQ((*json)["t"].as_int(), 20);
+    EXPECT_EQ(exact_int((*json)["t"]), 20);
     out.clear();
     auto deep = lg;
     for (int i = 0; i < 20; ++i) {
@@ -534,6 +591,326 @@ TEST(Slog_Tests, ManyAttributesAndDeepGroups) {
     for (int i = 1; i < 20; ++i) {
         node = node["g"];
     }
-    EXPECT_EQ(node["i"].as_int(), 19);
-    EXPECT_TRUE(node["last"].as_bool());
+    EXPECT_EQ(exact_int(node["i"]), 19);
+    EXPECT_TRUE(exact_bool(node["last"]));
+}
+
+// --- a value written through a view (slog::value(v, view)) ---
+
+namespace {
+    struct Login {
+        string user;
+        string password;
+        int attempts = 0;
+
+        void describe(field_list& f) {
+            f.add("user", user);
+            f.add("password", password);
+            f.add("attempts", attempts);
+        }
+    };
+}
+
+TEST(SlogMapper_Tests, AValueThroughAView) {
+    auto public_view = mapper_view<Login>({{"user", &Login::user}, {"tries", [](const Login& l) { return l.attempts + 1; }}});
+    Login l{string("ala"), string("secret"), 2};
+    auto [text, js] = slog_test::both([&](slog::logger lg) {
+        lg.info("m", "login", slog::value(l, public_view));
+    });
+    EXPECT_EQ(after_msg(text), "m login.user=ala login.tries=3");
+    EXPECT_NE(js.find("\"login\":{\"user\":\"ala\",\"tries\":3}"), std::string::npos) << js;
+    EXPECT_EQ(js.find("secret"), std::string::npos);
+    // the default view logs every field; the default redaction hides the
+    // password's value (DESIGN 625), a logger without it does not
+    io::buffer out;
+    slog::logger(out).info("m", "login", l);
+    EXPECT_NE(text_of(out).find("login.password=[REDACTED]"), std::string::npos);
+    out.clear();
+    slog::logger(slog::options{.out = out, .redact = {}}).info("m", "login", l);
+    EXPECT_NE(text_of(out).find("login.password=secret"), std::string::npos);
+    // kept by with(): the view's fields copied
+    out.clear();
+    slog::logger(out).with("login", slog::value(l, public_view)).info("m");
+    EXPECT_EQ(after_msg(text_of(out)), "m login.user=ala login.tries=3");
+    // a view of one value: its text
+    auto by_user = mapper_view<Login>([](const Login& x) { return x.user; });
+    out.clear();
+    slog::logger(out).info("m", "who", slog::value(l, by_user));
+    EXPECT_EQ(after_msg(text_of(out)), "m who=ala");
+    // a handler's value: a group of the view's fields
+    slog::value v(l, public_view);
+    EXPECT_EQ(v.type(), slog::value::kind::group);
+    EXPECT_EQ(v.json(), "{\"user\":\"ala\",\"tries\":3}");
+}
+
+namespace {
+    // A line of the text handler read as its page writes it (docs/sgcl/slog/
+    // README.md, "The formats", Go's TextHandler): pairs key=value one space
+    // apart and a line feed at the end; a key or a value bare (one byte or
+    // more, none of them a space, `=`, `"` or a control) or in the quotes of
+    // Go's strconv.Quote (closed, no control inside, the escapes \a \b \f \n
+    // \r \t \v \\ \" \xHH \uHHHH \UHHHHHHHH); the first three keys time,
+    // level and msg, which the handler always writes. The keys in order, or
+    // nothing for a line the handler does not write
+    std::optional<std::vector<std::string>> text_record(std::string_view line) {
+        std::vector<std::string> keys;
+        size_t i = 0;
+        auto control = [](char c) { return uint8_t(c) < 0x20 || uint8_t(c) == 0x7f; };
+        auto hex_digit = [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'); };
+        auto token = [&](std::string& out) {
+            const size_t start = i;
+            if (i < line.size() && line[i] == '"') {
+                for (++i; i < line.size() && line[i] != '"'; ++i) {
+                    if (control(line[i])) {
+                        return false;
+                    }
+                    if (line[i] == '\\') {
+                        if (++i == line.size()) {
+                            return false;
+                        }
+                        const char e = line[i];
+                        const size_t digits = e == 'x' ? 2 : e == 'u' ? 4 : e == 'U' ? 8 : 0;
+                        if (digits == 0 && std::string_view("abfnrtv\\\"").find(e) == std::string_view::npos) {
+                            return false;
+                        }
+                        for (size_t k = 0; k < digits; ++k) {
+                            if (++i == line.size() || !hex_digit(line[i])) {
+                                return false;
+                            }
+                        }
+                    }
+                }
+                if (i == line.size()) {
+                    return false;
+                }
+                ++i;   // the closing quote
+            } else {
+                while (i < line.size() && line[i] != ' ' && line[i] != '=' && line[i] != '"' && !control(line[i])) {
+                    ++i;
+                }
+                if (i == start) {
+                    return false;
+                }
+            }
+            out.assign(line.substr(start, i - start));
+            return true;
+        };
+        for (;;) {
+            std::string key, value;
+            if (!token(key) || i == line.size() || line[i] != '=') {
+                return std::nullopt;
+            }
+            ++i;
+            if (!token(value)) {
+                return std::nullopt;
+            }
+            keys.push_back(key);
+            if (i < line.size() && line[i] == ' ') {
+                ++i;
+                continue;
+            }
+            if (i + 1 == line.size() && line[i] == '\n') {
+                break;
+            }
+            return std::nullopt;
+        }
+        if (keys.size() < 3 || keys[0] != "time" || keys[1] != "level" || keys[2] != "msg") {
+            return std::nullopt;
+        }
+        return keys;
+    }
+
+    // The lines of a stream, each with its line feed, and the bytes after
+    // the last line feed apart
+    std::pair<std::vector<std::string>, std::string> lines_and_rest(const std::string& s) {
+        std::vector<std::string> out;
+        size_t b = 0;
+        for (size_t e = s.find('\n'); e != std::string::npos; e = s.find('\n', b)) {
+            out.push_back(s.substr(b, e + 1 - b));
+            b = e + 1;
+        }
+        return {out, s.substr(b)};
+    }
+
+    // Three records of the forms a line holds: a message and a value in
+    // quotes, bare values, a group, an empty value, `=` in a message
+    void three_records(const slog::logger& l) {
+        l.info("server started", "port", 8080, "host", "a b");
+        l.warn("disk", "free", 1024, slog::group("req", "id", 5));
+        l.error("x=1", "k", "", "path", "/a");
+    }
+
+    // A sink cut at byte k of the three records' stream `all`, failing for
+    // good or going on: what the sink must hold, the page's count of
+    // records lost, and the logger's run
+    struct CutRun {
+        std::string taken;
+        uint64_t dropped = 0;
+        size_t cut_line = 0;   // the line the cut falls in
+    };
+
+    CutRun cut_run(const std::string& all, const std::vector<std::string>& lines, size_t k, bool goes_on, bool json) {
+        sgcl::tracked_ptr<slog_test::CutSink> w = make_tracked<slog_test::CutSink>(k, goes_on);
+        slog::logger lg(slog::options{.out = io::writer(w), .json = json, .utc = true});
+        three_records(lg);
+        CutRun r;
+        r.taken = w->taken;
+        r.dropped = lg.dropped();
+        size_t start = 0;
+        while (r.cut_line < lines.size() && start + lines[r.cut_line].size() <= k) {
+            start += lines[r.cut_line].size();
+            ++r.cut_line;
+        }
+        std::string want = all.substr(0, k);
+        for (size_t m = r.cut_line + 1; goes_on && m < lines.size(); ++m) {
+            want += lines[m];
+        }
+        EXPECT_EQ(r.taken, want) << "cut at " << k << (goes_on ? ", going on" : "");
+        // dropped: the record cut and, when the sink failed for good, every
+        // record after it (docs/sgcl/slog/logger/dropped.md)
+        EXPECT_EQ(r.dropped, goes_on ? 1u : uint64_t(lines.size() - r.cut_line)) << "cut at " << k;
+        return r;
+    }
+}
+
+// The text handler over a sink that fails after part of a line, at every
+// byte of three records, the sink failing for good or taking writes again
+// after the failure. A sink failed for good: every record that reads is a
+// line the handler wrote whole, and the cut line never reads as a record.
+// A sink that goes on: the cut line's start and the next record's whole
+// line can make one line of the page's grammar (keys time, level, msg, then
+// the next record's time, level, msg as attributes), where the cut falls
+// after a space or inside a key (inventory 1273, slog.1). That is a named
+// difference, counted and printed, not refused: the text form has no frame
+// a reader could check, a line is known whole only by its line feed, and
+// the handler cannot take back bytes the sink took. What the page promises
+// instead is the count: dropped counts the cut record
+// (docs/sgcl/slog/logger/dropped.md says what a reader of the text form
+// must not assume after it; the JSON form, next test, cannot merge so). The
+// reader is the page's (text_record above)
+TEST(Slog_Tests, ATextLineCutByItsSinkNeverReadsAsARecord) {
+    slog_test::FixedTime at(int64_t(1767225600) * 1000000000);   // 2026-01-01T00:00:00Z
+    io::buffer whole;
+    three_records(slog::logger(slog::options{.out = whole, .utc = true}));
+    const std::string all = text_of(whole);
+    const auto [lines, none] = lines_and_rest(all);
+    ASSERT_EQ(lines.size(), 3u) << all;
+    ASSERT_TRUE(none.empty());
+    for (const auto& l : lines) {
+        ASSERT_TRUE(text_record(l)) << l;   // the reader takes what the handler writes
+    }
+    size_t merged_for_good = 0, merged_going_on = 0, cut_tails = 0, tails_without_feed = 0;
+    std::string example;
+    for (size_t k = 0; k < all.size(); ++k) {
+        for (bool goes_on : {false, true}) {
+            const CutRun r = cut_run(all, lines, k, goes_on, false);
+            const auto [read, rest] = lines_and_rest(r.taken);
+            for (const auto& l : read) {
+                if (std::find(lines.begin(), lines.end(), l) == lines.end() && text_record(l)) {
+                    ++(goes_on ? merged_going_on : merged_for_good);
+                    if (example.empty()) {
+                        example = "cut at byte " + std::to_string(k) + " of\n" + all + "the sink then going on, holding\n" + r.taken +
+                                  "a line read as one record:\n" + l;
+                    }
+                }
+            }
+            if (!rest.empty()) {
+                ++cut_tails;
+                EXPECT_FALSE(text_record(rest)) << rest;   // no line feed: no record
+                tails_without_feed += bool(text_record(rest + "\n"));
+            }
+        }
+    }
+    std::printf("[ cut text lines ] %zu cuts; the named difference: %zu cut lines read as one record with the next "
+                "where the sink went on (each counted in dropped); %zu cut tails of which %zu would read as a record "
+                "with fewer pairs to a reader that took a line without its line feed\n",
+                all.size() * 2, merged_going_on, cut_tails, tails_without_feed);
+    EXPECT_EQ(merged_for_good, 0u) << "a cut line read as a record from a sink failed for good:\n" << example;
+}
+
+// The JSON handler over the same sinks, every line read by python3's json:
+// a line that reads is one the handler wrote whole, or, at the end of the
+// stream, one whose line feed alone was cut (every member there); a cut
+// line, alone or followed by the next record, never reads
+TEST(Slog_Tests, AJsonLineCutByItsSinkNeverReadsAsARecord) {
+#if defined(_WIN32)
+    GTEST_SKIP() << "python3 is run through tests/common/capped_run.h, POSIX only";
+#else
+    if (std::system("command -v python3 > /dev/null 2>&1") != 0) {
+        GTEST_SKIP() << "no python3: its json reads the lines";
+    }
+    slog_test::FixedTime at(int64_t(1767225600) * 1000000000);
+    io::buffer whole;
+    three_records(slog::logger(slog::options{.out = whole, .json = true, .utc = true}));
+    const std::string all = text_of(whole);
+    const auto [lines, none] = lines_and_rest(all);
+    ASSERT_EQ(lines.size(), 3u) << all;
+    // every line of every cut stream, in hex, for one run of python3
+    struct Line {
+        std::string text;
+        bool whole;
+    };
+    std::vector<Line> asked;
+    for (const auto& l : lines) {
+        asked.push_back({l, true});   // the handler's own lines first: they must read
+    }
+    for (size_t k = 0; k < all.size(); ++k) {
+        for (bool goes_on : {false, true}) {
+            const CutRun r = cut_run(all, lines, k, goes_on, true);
+            const auto [read, rest] = lines_and_rest(r.taken);
+            for (const auto& l : read) {
+                asked.push_back({l, true});
+            }
+            if (!rest.empty()) {
+                asked.push_back({rest, false});
+            }
+        }
+    }
+    const auto dir = sgcl_test::scratch_dir("slog_json_cut");
+    {
+        std::ofstream q(dir / "lines.txt", std::ios::binary);
+        static const char* digits = "0123456789abcdef";
+        for (const auto& l : asked) {
+            std::string h;
+            for (unsigned char c : l.text) {
+                h += digits[c >> 4];
+                h += digits[c & 15];
+            }
+            q << "x" << h << "\n";
+        }
+        std::ofstream(dir / "read.py", std::ios::binary) << "import json, sys\n"
+                                                           "for q in open(sys.argv[1]):\n"
+                                                           "    try:\n"
+                                                           "        v = json.loads(bytes.fromhex(q.strip()[1:]).decode('utf-8'))\n"
+                                                           "        print('ok' if isinstance(v, dict) else 'bad')\n"
+                                                           "    except Exception:\n"
+                                                           "        print('bad')\n";
+    }
+    const auto r = sgcl_test::run_capped("python3 -I '" + (dir / "read.py").string() + "' '" + (dir / "lines.txt").string() + "'", 120);
+    ASSERT_FALSE(r.capped) << "a dropped query: python3 past its cap of 120 s";
+    ASSERT_EQ(r.status, 0) << r.err;
+    const auto [verdicts, tail] = lines_and_rest(r.out);
+    ASSERT_EQ(verdicts.size(), asked.size());
+    size_t read_whole = 0, read_without_feed = 0, refused = 0;
+    for (size_t i = 0; i < asked.size(); ++i) {
+        const bool ok = verdicts[i] == "ok\n";
+        const auto& a = asked[i];
+        if (!ok) {
+            ++refused;
+            EXPECT_TRUE(i >= lines.size()) << "the handler's own line refused: " << a.text;
+            EXPECT_TRUE(std::find(lines.begin(), lines.end(), a.text) == lines.end()) << a.text;
+            continue;
+        }
+        if (a.whole) {
+            ++read_whole;
+            EXPECT_TRUE(std::find(lines.begin(), lines.end(), a.text) != lines.end()) << "a cut line read as a record: " << a.text;
+        } else {
+            ++read_without_feed;
+            EXPECT_TRUE(std::find(lines.begin(), lines.end(), a.text + "\n") != lines.end()) << "a cut line read as a record: " << a.text;
+        }
+    }
+    std::printf("[ cut JSON lines ] python3's json over %zu lines: %zu whole lines read, %zu read whose line feed alone "
+                "was cut, %zu refused; 0 dropped queries\n",
+                asked.size(), read_whole, read_without_feed, refused);
+#endif
 }

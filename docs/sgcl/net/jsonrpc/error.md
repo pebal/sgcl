@@ -3,7 +3,7 @@
 # sgcl::net::jsonrpc::error
 
 ```cpp
-#include "sgcl/net/jsonrpc/error.h"   // or "sgcl/net/jsonrpc.h"
+#include <sgcl/net/jsonrpc/error.h>   // or <sgcl/net/jsonrpc.h>
 
 namespace sgcl::net::jsonrpc {
     struct error {
@@ -18,7 +18,7 @@ namespace sgcl::net::jsonrpc {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::jsonrpc::error` is an error object of JSON-RPC 2.0 (§5.1): what a handler returns to refuse a call, and
 what [error_of](error_of.md) reads back from a call's error. The codes from -32768 to -32000 are the specification's
@@ -35,9 +35,9 @@ what [error_of](error_of.md) reads back from a call's error. The codes from -327
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
-#include "sgcl/net/jsonrpc.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
+#include <sgcl/net/jsonrpc.h>
 
 using namespace sgcl;
 

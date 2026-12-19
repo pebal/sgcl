@@ -5,4 +5,4 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "jsonrpc/jsonrpc.h"
+#include <sgcl/net/jsonrpc/jsonrpc.h>   // IWYU pragma: export (the short form of the module's umbrella)

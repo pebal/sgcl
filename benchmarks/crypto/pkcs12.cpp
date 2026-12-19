@@ -20,8 +20,8 @@
 //       the certificate read
 //
 // About two seconds a run after a quarter of a second thrown away.
-#include "benchmarks/common.h"
-#include "sgcl/crypto/pkcs12.h"
+#include <benchmarks/common.h>
+#include <sgcl/crypto/pkcs12.h>
 
 #include <cstdint>
 #include <cstdio>
@@ -56,12 +56,12 @@ namespace {
         crypto::x509::certificate_template t;
         t.common_name = "bench";
         crypto::x509::chain chain;
-        chain.push_back(crypto::x509::create_certificate(t, key));
-        auto file = crypto::pkcs12::encode(key, chain, "password");
+        chain.push_back(crypto::x509::create_certificate(t, key).value());
+        auto file = crypto::pkcs12::encode(key, chain, crypto::secret_text("password").as_span());
         if (what.rfind("encode_", 0) == 0) {
-            measure(what.c_str(), [&] { return crypto::pkcs12::encode(key, chain, "password").size(); });
+            measure(what.c_str(), [&] { return crypto::pkcs12::encode(key, chain, crypto::secret_text("password").as_span()).size(); });
         } else {
-            measure(what.c_str(), [&] { return crypto::pkcs12::parse(file, "password")->certificates().size(); });
+            measure(what.c_str(), [&] { return crypto::pkcs12::parse(file, crypto::secret_text("password").as_span())->certificates().size(); });
         }
         return 0;
     }

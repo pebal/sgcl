@@ -3,7 +3,7 @@
 # sgcl::net::tls::revocation_mode
 
 ```cpp
-#include "sgcl/net/tls.h"
+#include <sgcl/net/tls.h>
 
 namespace sgcl::net::tls {
     enum class revocation_mode : uint8_t {
@@ -36,10 +36,10 @@ Must-Staple (RFC 7633) without one. What the check found is the [state](state.md
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
-#include "sgcl/net.h"
-#include "sgcl/net/tls.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
+#include <sgcl/net.h>
+#include <sgcl/net/tls.h>
 
 using namespace sgcl;
 
@@ -53,7 +53,7 @@ int main() {
     net::tls::config server_cfg;
     server_cfg.identities = {revoked};
     net::listener incoming = net::tls::listen("127.0.0.1:0", server_cfg);
-    string address = "localhost:" + to_string(incoming.local_endpoint().port());
+    string address = incoming.local_endpoint().to_string();
 
     net::tls::config cfg;
     cfg.roots = crypto::x509::certificate_pool::from_pem(io::read_text(dir + "root.pem"));
@@ -62,7 +62,7 @@ int main() {
         auto c = net::tls::connect(address, cfg);
         println("{}", c ? string("connected") : c.error().message());
     }
-    incoming.close();
+    if (auto done = incoming.close(); !done) println("{}", done.error().message());
 }
 ```
 

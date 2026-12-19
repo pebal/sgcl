@@ -3,8 +3,8 @@
 # sgcl::net::jsonrpc::client::call, async_call
 
 ```cpp
-expected<json, io::error> call(const string& method, const json& params = json()) const;                  // (1)
-async::task<expected<json, io::error>> async_call(string method, json params = json()) const noexcept;    // (2)
+expected<json, io::error> call(const string& method, const json& params = json()) const;         // (1)
+async::task<expected<json, io::error>> async_call(string method, json params = json()) const;    // (2)
 ```
 
 A call and its result: a POST of the request, the response read.
@@ -29,18 +29,19 @@ A round trip.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task
+  is made.
 - (1) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- (2) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net/jsonrpc.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net/jsonrpc.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

@@ -1,0 +1,37 @@
+# The time module (tools/header_budget.py; DESIGN 571 addendum, 572)
+check sgcl/time.h sgcl/time/**.h
+
+# <chrono> where it is the API (libc++'s brings its formatter, the locales and the time zones' database)
+via sgcl/time/date.h chrono           # API: time::date converts from and to std::chrono::year_month_day and sys_days
+via sgcl/time/datetime.h chrono       # API: time::datetime converts from and to std::chrono::sys_time
+via sgcl/time/layout.h chrono         # API: txt::format of <chrono>'s time points, durations and calendar types (the formatters' templates)
+
+# The inline rule: per element (move_bodies.d/time.py: "Kept")
+inline sgcl/time/zone.h type_at               # the zone's local time type at an instant: per field of a datetime (its offset), a binary search
+inline sgcl/time/datetime.h instants_of       # the instants a wall time shows: per datetime made from a date and a clock in a zone
+inline sgcl/time/datetime.h _remainder        # the instant's place in a step from Go's zero time: per truncate and round
+
+# Budget rows (Apple clang 21, libc++, arm64; -std=c++20): the most preprocessed lines (measured + 5%), 2026-10-13
+# after the include diet of package C, io's headers not dieted yet (io/path.h brings <filesystem>); the
+# parse milliseconds are left to the measurement of the final state (the owner: no interim compile-time
+# measurements). A row is raised only with the reason in the commit.
+sgcl/time.h                                       118800      -
+sgcl/time/calendar.h                               95900      -
+sgcl/time/cron.h                                  104300      -
+sgcl/time/date.h                                   94600      -
+sgcl/time/datetime.h                               98500      -
+sgcl/time/detail/cldr_calendars.h                  47000      -
+sgcl/time/detail/persian.h                           200      -
+sgcl/time/detail/posix_rule.h                      94700      -
+sgcl/time/detail/tzdata_tables.h                     200      -
+sgcl/time/detail/tzif.h                            90900      -
+sgcl/time/detail/umalqura.h                          300      -
+sgcl/time/error.h                                  90900      -
+sgcl/time/layout.h                                111100      -
+sgcl/time/localized.h                             112800      -
+sgcl/time/message_dates.h                         128100      -
+sgcl/time/period.h                                111300      -
+sgcl/time/stopwatch.h                              94600      -
+sgcl/time/time.h                                  118800      -
+sgcl/time/tzdata.h                                 98200      -
+sgcl/time/zone.h                                   98100      -

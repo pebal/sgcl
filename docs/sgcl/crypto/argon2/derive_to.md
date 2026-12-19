@@ -3,9 +3,9 @@
 # sgcl::crypto::argon2::derive_to
 
 ```cpp
-static void derive_to(const slice<byte>& out, const slice<const byte>& password, const slice<const byte>& salt);    // (1)
-static void derive_to(const slice<byte>& out, const slice<const byte>& password, const slice<const byte>& salt,
-                      const options& o);                                                                            // (2)
+static void derive_to(span<byte> out, span<const byte> password, span<const byte> salt);    // (1)
+static void derive_to(span<byte> out, span<const byte> password, span<const byte> salt,
+                      const options& o);                                                    // (2)
 ```
 
 [derive](derive.md) into the program's own buffer: `out.size()` bytes, nothing allocated for the result. The
@@ -17,7 +17,7 @@ lie over any of them.
 | Parameter | Description |
 |---|---|
 | `out` | where the key goes, at least 4 bytes: a `secret_bytes`, an `array`, the program's buffer |
-| `password` | the password, bytes or text |
+| `password` | the password, bytes (a text through `as_span()`) |
 | `salt` | the salt, at least 8 bytes |
 | `o` | the variant, the costs, the secret and the associated data ([options](../argon2-options.md); (1) the defaults) |
 
@@ -37,17 +37,22 @@ is written then.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
+#include <utility>
 
 using namespace sgcl;
 
 int main() {
     crypto::secret_bytes key(32);
-    vector<byte> pepper(32, byte(7));
-    crypto::argon2::derive_to(key, "password", "somesalt",
-                              {.memory = 8192, .iterations = 1, .parallelism = 1, .secret = pepper});
+    crypto::secret_bytes pepper(32);  // zeros here; a program reads its own
+    crypto::argon2::derive_to(key, crypto::secret_text("password").as_span(),
+                              string("somesalt").as_span(),
+                              {.iterations = 1,
+                               .memory = 8192,
+                               .parallelism = 1,
+                               .secret = std::move(pepper)});
     println(encoding::hex::encode(key));
 }
 ```
@@ -55,7 +60,7 @@ int main() {
 Output:
 
 ```text
-0d78eea9d82886c55ee534e6f88750a01e0b8f32e5f73d56b8c88567f44def09
+3561b238ebdd6105ad88c67fb50762397d1b5ae996a33b98ca47d58952a92d8e
 ```
 
 ## See also

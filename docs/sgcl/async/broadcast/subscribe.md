@@ -31,11 +31,15 @@ into the list the senders walk.
 
 A subscription made after the close receives nothing: its receives give nothing at once.
 
+In a destructor the collector runs (a member of garbage, a local of an abandoned task), on a broadcast that dies in
+the same sweep, `subscribe()` gives an empty subscription: nothing of its state is read ([the rules of
+core](../../core/README.md#the-rules), rule 5).
+
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

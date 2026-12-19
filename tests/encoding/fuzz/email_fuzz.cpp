@@ -15,7 +15,7 @@
 //   - every line written ends with CRLF.
 // Built with libFuzzer (tests/fuzz/run.sh tests/encoding/fuzz/email_fuzz.cpp)
 // or replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/encoding/email.h"
+#include <sgcl/encoding/email.h>
 
 #include <cstdint>
 #include <string>
@@ -32,11 +32,11 @@ namespace {
     }
 
     void tree(const email::part& p, std::string& out, int depth) {
-        out += std::string(p.content_type().view());
+        out += std::string(p.content_type().as_string_view());
         out += '|';
-        out += std::string(p.filename().view());
+        out += std::string(p.filename().as_string_view());
         out += '|';
-        out += std::string(p.content_id().view());
+        out += std::string(p.content_id().as_string_view());
         out += '|';
         if (p.is_multipart() && !p.parts().empty()) {
             out += '{';
@@ -49,21 +49,21 @@ namespace {
             tree(m->body(), out, depth + 1);
             out += ']';
         } else {
-            out += std::string(p.text().view());
+            out += std::string(p.text().as_string_view());
         }
         out += ';';
     }
 
     std::string summary(const email& m) {
-        std::string out = std::string(m.subject().view()) + "\n";
+        std::string out = std::string(m.subject().as_string_view()) + "\n";
         if (auto f = m.from()) {
-            out += std::string(f->to_string().view());
+            out += std::string(f->to_string().as_string_view());
         }
         out += "\n";
         for (auto& a : m.to()) {
-            out += std::string(a.name().view()) + "<" + std::string(a.addr().view()) + ">";
+            out += std::string(a.name().as_string_view()) + "<" + std::string(a.addr().as_string_view()) + ">";
         }
-        out += "\n" + std::string(m.text().view()) + "\n" + std::string(m.html().view()) + "\n";
+        out += "\n" + std::string(m.text().as_string_view()) + "\n" + std::string(m.html().as_string_view()) + "\n";
         out += std::to_string(m.attachments().size()) + "\n";
         tree(m.body(), out, 0);
         return out;
@@ -94,7 +94,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         l.max_parts = 16;
     }
     std::string_view in(reinterpret_cast<const char*>(data + 1), size - 1);
-    auto m = email::parse(slice<const byte>(reinterpret_cast<const byte*>(in.data()), in.size()), l);
+    auto m = email::parse(span<const byte>(reinterpret_cast<const byte*>(in.data()), in.size()), l);
     if (!m) {
         check(m.error().code() == errc::limit_exceeded || m.error().code() == errc::depth_limit);
         return 0;
@@ -112,7 +112,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     check(b.has_value());
     check(summary(*a) == summary(*b));
     if (!o.allow_8bit && !o.allow_utf8) {
-        lines_end_with_crlf(second.view());
+        lines_end_with_crlf(second.as_string_view());
     }
     return 0;
 }

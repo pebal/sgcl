@@ -3,8 +3,8 @@
 # sgcl::net::ssh::agent::remove, async_remove
 
 ```cpp
-expected<void, io::error> remove(const public_key& key) const;                                // (1)
-async::task<expected<void, io::error>> async_remove(const public_key& key) const noexcept;    // (2)
+expected<void, io::error> remove(const public_key& key) const;                       // (1)
+async::task<expected<void, io::error>> async_remove(const public_key& key) const;    // (2)
 ```
 
 The key taken out of the agent (REMOVE_IDENTITY), as `ssh-add -d` takes it.
@@ -28,15 +28,16 @@ A round trip.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task
+  is made.
 - (1) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- (2) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/ssh.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/ssh.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;
@@ -52,7 +53,7 @@ int main() {
     a.add(key);
     a.remove(key.public_key());
     println("{} {}", a.list()->size(), a.remove(key.public_key()).error().code() == net::errc::ssh_request_refused);
-    a.close();
+    if (auto done = a.close(); !done) println("{}", done.error().message());
     agent.process.kill();
     agent.wait();
 }

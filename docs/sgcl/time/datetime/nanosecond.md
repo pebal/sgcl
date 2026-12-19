@@ -7,7 +7,7 @@ int nanosecond() const noexcept;
 ```
 
 The part of the second at the instant, in nanoseconds, Go's `t.Nanosecond()`: 0 to 999999999. It rounds down, as
-[unix](unix.md) does: half a second before 1970, 1969-12-31T23:59:59.5Z, is second 59 and nanosecond 500000000.
+[unix_seconds](unix_seconds.md) does: half a second before 1970, 1969-12-31T23:59:59.5Z, is second 59 and nanosecond 500000000.
 
 ## Parameters
 
@@ -28,8 +28,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/time.h"
+#include <sgcl/io.h>
+#include <sgcl/time.h>
 
 using namespace sgcl;
 

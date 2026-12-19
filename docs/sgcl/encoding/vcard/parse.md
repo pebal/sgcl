@@ -3,8 +3,8 @@
 # sgcl::encoding::vcard::parse, async_parse
 
 ```cpp
-static expected<vcard, error> parse(const string& text) noexcept;                             // (1)
-static expected<vcard, error> parse(const string& text, const options& o) noexcept;           // (2)
+static expected<vcard, error> parse(string_view text) noexcept;                               // (1)
+static expected<vcard, error> parse(string_view text, const options& o) noexcept;             // (2)
 static expected<vcard, error> parse(const io::reader& in);                                    // (3)
 static expected<vcard, error> parse(const io::reader& in, const options& o);                  // (4)
 static async::task<expected<vcard, error>> async_parse(io::reader in) noexcept;               // (5)
@@ -15,9 +15,12 @@ A text of exactly one card, by the [rules](README.md#rules) ([parse_all](parse_a
 
 1. Of the text, with the default [options](../vcard-options.md).
 2. The same with the options given.
-3. Of the text of the stream, read to its end.
+3. Of the text of the stream, read to its end: at most `max_size` + 1 bytes of it, and past `max_size`
+   `limit_exceeded` before the rest of the stream is read or held. Over a stream that has `async_read` alone,
+   directly or through one of io's wrappers, the read is (5)'s, run once and waited for: its reads go into one
+   block made for the whole read, with no block of io's [bounce](../../io/reader/read.md#how-it-works) a read.
 4. The same with the options given.
-5. (3) for a task.
+5. (3) for a task: past `max_size` the same error, no more than `max_size` bytes held.
 6. (4) for a task.
 
 ## Parameters
@@ -32,7 +35,8 @@ A text of exactly one card, by the [rules](README.md#rules) ([parse_all](parse_a
 
 The card, or the [error](../error/README.md) with its line and column: `syntax` for a line that is no content line,
 a component that is no VCARD, none or two cards; `mismatched_tag`; `unexpected_end`; `depth_limit` for a BEGIN inside
-a card; `invalid_character`; `invalid_utf8`; `limit_exceeded`; `io` for a stream that failed.
+a card; `invalid_character`; `invalid_utf8`; `limit_exceeded` for a text past `max_size` (of a stream, without a
+place); `io` for a stream that failed.
 
 ## Complexity
 
@@ -46,8 +50,8 @@ Linear in the length of the text.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

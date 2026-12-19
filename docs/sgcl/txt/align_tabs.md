@@ -3,9 +3,9 @@
 # sgcl::txt::align_tabs
 
 ```cpp
-#include "sgcl/txt/tab_writer.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/tab_writer.h>   // or <sgcl/txt.h>
 
-string align_tabs(const string& text, const tab_options& o = {});
+string align_tabs(string_view text, const tab_options& o = {});
 ```
 
 Returns the text with its cells aligned in columns, as Go's `text/tabwriter` aligns them (elastic tabstops). Cells
@@ -15,6 +15,16 @@ ended by its line break, is in no column. A line without a tab ends the columns 
 column (it is written as a line feed). Text between two 0xFF bytes is one piece of a cell, its tabs and line breaks
 included. A cell is as wide as a terminal shows it — an East Asian wide character two columns, a combining mark none
 — where Go counts code points; for text of one column a character the output is Go's.
+
+## How it works
+
+The text is read once into its cells: each cell's bytes stay in one buffer of the text (a copy of it), and a cell is
+its size and width beside them, about 30 bytes, and an index a line. When a block of columns ends (a line without a
+tab, a form feed, the end) the block's widths are worked out, the size of its lines counted, and the lines written
+once into a string of that size: what a call holds beyond the text and its cells is the output itself, never a
+growing copy of it. The output is as wide as each column's widest cell, on every line of the block, as Go's: one cell
+of ten thousand characters over ten thousand lines that keep its column is a hundred megabytes of padding, which is
+what was asked for; a program that aligns text from outside bounds the width of its cells first.
 
 ## Parameters
 
@@ -29,7 +39,8 @@ The aligned text.
 
 ## Complexity
 
-Linear in the length of the text.
+Linear in the length of the text and of the output. The output is a column's widest cell and the padding on every
+line of its block, so it may be the text's length squared (see How it works).
 
 ## Exceptions
 
@@ -38,8 +49,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

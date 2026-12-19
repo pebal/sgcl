@@ -3,7 +3,7 @@
 # sgcl::async::parallel_for
 
 ```cpp
-#include "sgcl/async/parallel.h"   // or "sgcl/async.h"
+#include <sgcl/async/parallel.h>   // or <sgcl/async.h>
 
 namespace sgcl::async {
     template<class T, class F>
@@ -97,9 +97,9 @@ other lanes are tasks of their own.
 The squares of the first ten integers, each written by the lane that took its index:
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -119,9 +119,9 @@ Output:
 A sum without a lock: a partial sum per lane, added up at the end.
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -145,8 +145,8 @@ Output:
 A step, in a task: the multiples of seven below a thousand.
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 #include <atomic>
 
@@ -172,9 +172,9 @@ Output:
 A loop inside a loop: the rows of a table spread over the lanes, and the cells of each row over them again.
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -200,8 +200,8 @@ Output:
 An exception stops the loop and comes out of the call:
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

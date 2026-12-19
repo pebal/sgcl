@@ -21,8 +21,9 @@ and `NewTLSServer` in one; the serving goes on on the scheduler. Without TLS the
    response_writer)` that returns `void` or `async::task<>`, as a [route](../server/route.md)'s. Plain HTTP/1.1.
 2. The same, served as `o` says ([options](../test_server-options.md)): TLS, HTTP/2, the requests kept.
 3. The routes of a server the program made, with its fields (timeouts, limits, `on_error`) as they are, but
-   `http2` and `h2c`, which the options decide. Routes added to it later reach the test server too: the copies
-   share them.
+   `http2` and `h2c`, which the options decide. The copies share the routes, and the serve that begins here fixes
+   them: a [route](../server/route.md), [use](../server/use.md) or [not_found](../server/not_found.md) on `s` or a
+   copy afterwards throws `std::logic_error`.
 4. The same, served as `o` says.
 5. The server of `other` taken over: `other` is left without one (no URL, its close does nothing).
 6. Not copyable: the server is closed when its object goes, once.
@@ -50,8 +51,8 @@ and `NewTLSServer` in one; the serving goes on on the scheduler. Without TLS the
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
 
 using namespace sgcl;
 

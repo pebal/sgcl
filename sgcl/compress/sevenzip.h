@@ -5,23 +5,59 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../io/detail/path.h"
-#include "../io/path.h"
-#include "detail/block.h"
-#include "detail/files.h"
-#include "detail/sevenzip_folder.h"
-#include "detail/sevenzip_writer.h"
-#include "../async/blocking.h"
-#include "../async/generator.h"
-#include "../core/generator.h"
-#include "../io/file.h"
-#include "../io/fs.h"
-#include "../io/functions.h"
-#include "../time/datetime.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
 
+#include <sgcl/async/coroutine.h>
+#include <sgcl/compress/detail/sevenzip_aes.h>
+#include <sgcl/compress/detail/sevenzip_header.h>
+#include <sgcl/compress/detail/sevenzip_writer.h>   // IWYU pragma: keep (the namespace sevenzip_writing, aliased as writing: a namespace the tool does not count as a use)
+#include <sgcl/compress/detail/source.h>
+#include <sgcl/compress/detail/stream.h>
+#include <sgcl/compress/error.h>
+#include <sgcl/compress/level.h>
+#include <sgcl/compress/limits.h>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/core/family.h>
+#include <sgcl/core/make_tracked.h>
+#include <sgcl/core/slice.h>
+#include <sgcl/core/string.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/core/vector.h>
+#include <sgcl/hash/crc32.h>
+#include <sgcl/io/detail/path.h>
+#include <sgcl/compress/detail/counted_engine.h>
+#include <sgcl/compress/detail/keys_hold.h>
+#include <sgcl/compress/detail/sevenzip_folder.h>
+#include <sgcl/compress/family.h>
+#include <sgcl/async/blocking.h>
+#include <sgcl/async/generator.h>
+#include <sgcl/core/generator.h>
+#include <sgcl/crypto/secret.h>
+#include <sgcl/io/error.h>
+#include <sgcl/io/family.h>
+#include <sgcl/io/file.h>
+#include <sgcl/io/fs.h>
+#include <sgcl/io/mixin/reader.h>
+#include <sgcl/io/mixin/writer.h>
+#include <sgcl/io/stream.h>
+#include <sgcl/time/datetime.h>
+#include <sgcl/core/detail/handle_word.h>
+#include <sgcl/core/detail/stored_exception.h>
+#include <sgcl/time/zone.h>
+
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <exception>
 #include <memory>
+#include <string>
+#include <utility>
+#include <vector>
 
-namespace sgcl::compress::sevenzip {
+namespace sgcl::inline v1::compress::sevenzip {
     using error = compress::error;
 
     // One entry of an archive: what its header says
@@ -49,20 +85,21 @@ namespace sgcl::compress::sevenzip {
         // empty, not absolute, no NUL, no '\' (7z's names use '/'), no ".."
         // that climbs above the start
         SGCL_INLINE_HOT bool is_local() const noexcept {
-            return sgcl::io::detail::is_local_path(name.view());
+            return sgcl::io::detail::is_local_path(name.as_string_view());
         }
     };
 }
 
-namespace sgcl::compress::sevenzip {
-    // The coder of a written archive's folders (BZip2 is read, not written:
-    // the module has no compressor of it)
+namespace sgcl::inline v1::compress::sevenzip {
+    // The coder of a written archive's folders. BZip2's block is 100 KB
+    // times the level (0 and 1: 100 KB, 9: 900 KB)
     enum class method : uint8_t {
         lzma2,
         lzma,
         ppmd,
         deflate,
-        copy
+        copy,
+        bzip2
     };
 
     // How an archive is written, and what reading one needs (the password,
@@ -74,13 +111,13 @@ namespace sgcl::compress::sevenzip {
         uint64_t solid_block = 0;    // the data a folder takes before a new one starts; 0: 7-Zip's for the settings
         bool auto_filters = true;    // a branch converter or Delta by what the entry's first bytes are (not with Copy)
         // 7zAES, UTF-8: to read encrypted entries and headers; to write,
-        // every folder encrypted. The caller's bytes (a crypto::secret_bytes,
-        // a buffer, a literal), pointed to and never copied into managed
-        // memory: read when the archive is opened or the writer made, and
-        // turned then into the key derivation's UTF-16LE in plain memory,
-        // zeroed when the archive or the writer goes. They live until that
-        // call, not after it
-        optional<slice<const byte>> password;
+        // every folder encrypted. A secret of the options' own
+        // ({.password = "..."}; crypto::secret_text(s) from a string),
+        // zeroed when the options go and copied with them; read when the
+        // archive is opened or the writer made, and turned then into the
+        // key derivation's UTF-16LE in plain memory, zeroed when the
+        // archive goes (a writer's: once its key is made)
+        optional<crypto::secret_text> password;
         bool encrypt_header = true;  // with a password, the header too (the names hidden), as 7-Zip's -mhe=on
         limits limit;                // reading: max_size, max_memory, max_entries
     };
@@ -96,34 +133,26 @@ namespace sgcl::compress::sevenzip {
     };
 }
 
-namespace sgcl::compress::sevenzip::detail {
+namespace sgcl::inline v1::compress::sevenzip::detail {
     using namespace sgcl::compress::detail;
     namespace fmt = sevenzip_format;
 
-    struct Archive {
-        Source source;
-        fmt::Streams streams;
-        vector<entry> entries;
-        std::unique_ptr<sevenzip_aes::Keys> keys;   // the password's keys (plain memory, the password zeroed when dropped)
-    };
+    struct Archive;   // src/compress/sevenzip_state.h (the library's alone)
+    struct ArchiveAccess;   // src/compress/sevenzip_state.h: the tests' look at what the state still holds
 
     // A failure of the data of an encrypted folder whose decoders were
     // made (a password given, the properties sound): damaged data and a
     // wrong password decrypt alike, so every failure of the data there is
     // one error, the same words in every path, and the place of the
     // failure (none for an entry's checksum)
-    inline error password_error(const error& e) noexcept {
-        switch (e.code()) {
-            case errc::corrupt:
-            case errc::checksum:
-            case errc::unexpected_end: {
-                error w(errc::wrong_password, e.offset(), string("7z: wrong password"));
-                return compress::detail::ErrorAccess::has_place(e) ? w : compress::detail::no_place(w);
-            }
-            default:
-                return e;
-        }
-    }
+    SGCL_API error password_error(const error& e) noexcept;
+
+    // Called, when set, with each size an open's header block takes (the
+    // next header read, a packed header's output: plain memory grown by
+    // realloc, which tests/common/memory_meter.h counts only under a
+    // sanitizer): the tests' figure of that memory. One relaxed load per
+    // growth, never per byte (src/compress/sevenzip.cpp: HeaderBlock)
+    SGCL_API extern constinit std::atomic<void (*)(size_t)> header_block_test_hook;
 
     // FILETIME: 100 ns since 1601-01-01 UTC
     SGCL_INLINE_HOT time::datetime from_filetime(uint64_t t) noexcept {
@@ -150,35 +179,7 @@ namespace sgcl::compress::sevenzip::detail {
         }
 
         // The signature header: where the header lies
-        bool signature(const uint8_t* p, size_t n) noexcept {
-            if (n < fmt::SignatureSize) {
-                return _fail(errc::unexpected_end, 0, "7z: shorter than the signature header");
-            }
-            if (std::memcmp(p, fmt::Signature, 6) != 0) {
-                return _fail(errc::invalid_header, 0, "7z: not a 7z archive");
-            }
-            if (p[6] != 0) {
-                return _fail(errc::unsupported, 6, "7z: an archive of a later major version");
-            }
-            if (xz_crc(p + 12, 20) != le32(p + 8)) {
-                return _fail(errc::checksum, 8, "7z: signature header CRC-32 mismatch");
-            }
-            _next_offset = le64(p + 12);
-            _next_size = le64(p + 20);
-            _next_crc = le32(p + 28);
-            if (_next_size == 0) {
-                _empty = true;
-                return true;
-            }
-            uint64_t at = fmt::SignatureSize + _next_offset;
-            if (_next_offset > _size || at > _size || _next_size > _size - at) {
-                return _fail(errc::unexpected_end, 12, "7z: the header lies past the archive's end");
-            }
-            if (_next_size > MaxHeader) {
-                return _fail(errc::too_large, 20, "7z: a header past 64 MiB");
-            }
-            return true;
-        }
+        SGCL_API bool signature(const uint8_t* p, size_t n) noexcept;
 
         SGCL_INLINE_HOT bool empty() const noexcept {
             return _empty;
@@ -206,60 +207,16 @@ namespace sgcl::compress::sevenzip::detail {
 
         // The header a packed one decodes to (from `source`, whose first
         // byte is the archive's byte `base`)
-        bool decode(const Source& source, bool& plain, uint64_t base = 0) noexcept {
-            if (++_rounds > 4) {
-                return _fail(errc::corrupt, header_offset(), "7z: a header packed too many times");
-            }
-            const auto& s = _packed;
-            if (s.folders.empty()) {
-                return _fail(errc::corrupt, header_offset(), "7z: a packed header without its folder");
-            }
-            const bool encrypted = s.folders[0].encrypted();
-            uint64_t size = s.folders[0].size();
-            if (size > MaxHeader) {
-                return _fail(errc::too_large, header_offset(), "7z: a packed header past 64 MiB decompressed");
-            }
-            limits l = _limits;
-            fmt::Streams copy = s;
-            for (auto& off : copy.pack_offsets) {
-                if (off < base) {
-                    return _fail(errc::corrupt, header_offset(), "7z: a packed header before its streams");
-                }
-                off -= base;
-            }
-            sevenzip_folder::Decoder d(source, copy, 0, l, _keys);
-            bool decrypting = false;
-            auto failed = [&](const error& e) noexcept {
-                _error = decrypting ? password_error(e) : e;
-                return false;
-            };
-            if (d.failure()) {
-                return failed(d.failure()->to_error());
-            }
-            decrypting = encrypted;
-            std::vector<uint8_t> out(static_cast<size_t>(size));
-            size_t got = 0;
-            while (got < out.size()) {
-                size_t k;
-                if (!d.read(out.data() + got, out.size() - got, k)) {
-                    return failed(d.failure()->to_error());
-                }
-                if (k == 0) {
-                    return failed(error(errc::corrupt, header_offset(), string("7z: a packed header shorter than its size")));
-                }
-                got += k;
-            }
-            if (s.folders[0].has_crc && xz_crc(out.data(), out.size()) != s.folders[0].crc) {
-                return failed(error(errc::checksum, header_offset(), string("7z: the packed header's CRC-32 does not match")));
-            }
-            if (!_header(out.data(), out.size(), header_offset(), plain)) {
-                return decrypting ? failed(*_error) : false;
-            }
-            return true;
-        }
+        SGCL_API bool decode(const Source& source, bool& plain, uint64_t base = 0) noexcept;
 
         SGCL_INLINE_HOT const fmt::Streams& packed() const noexcept {
             return _packed;
+        }
+
+        // What the source's class threw under decode's read of a packed
+        // header (behind failure()); null when it threw none
+        SGCL_INLINE_HOT const std::exception_ptr& thrown() const noexcept {
+            return _thrown;
         }
 
         SGCL_INLINE_HOT fmt::Streams& streams() noexcept {
@@ -267,135 +224,27 @@ namespace sgcl::compress::sevenzip::detail {
         }
 
         // The entries of the files read
-        bool entries(vector<entry>& out) noexcept {
-            out.clear();
-            out.reserve(_files.size());
-            size_t sub = 0;
-            size_t folder = 0;
-            uint64_t in_folder = 0;   // substreams of the current folder taken
-            uint64_t offset = 0;
-            auto& s = _streams;
-            for (auto& f : _files) {
-                entry e;
-                auto name = fmt::utf16_to_utf8(f.name);
-                if (!name) {
-                    return _fail(errc::corrupt, header_offset(), "7z: a name with an unpaired surrogate");
-                }
-                e.name = string(*name);
-                if (f.has_attributes) {
-                    e.attributes = f.attributes;
-                }
-                if (f.has_time[0]) e.created = from_filetime(f.time[0]);
-                if (f.has_time[1]) e.accessed = from_filetime(f.time[1]);
-                if (f.has_time[2]) e.modified = from_filetime(f.time[2]);
-                if (f.empty_stream) {
-                    // no data: a directory, unless the header says an empty file
-                    e.is_directory = !f.empty_file;
-                    e.is_anti = f.anti;
-                } else {
-                    while (folder < s.folders.size() && in_folder == s.folders[folder].substreams) {
-                        ++folder;
-                        in_folder = 0;
-                        offset = 0;
-                    }
-                    if (folder == s.folders.size()) {
-                        return _fail(errc::corrupt, header_offset(), "7z: the files do not match the streams");
-                    }
-                    e.folder = uint32_t(folder);
-                    e.offset = offset;
-                    e.size = s.sub_sizes[sub];
-                    if (s.sub_has_crc[sub]) {
-                        e.crc = s.sub_crc[sub];
-                    }
-                    e.encrypted = s.folders[folder].encrypted();
-                    offset += e.size;
-                    ++in_folder;
-                    ++sub;
-                    if (f.has_attributes && (f.attributes & 0x10)) {
-                        e.is_directory = true;
-                    }
-                }
-                out.push_back(std::move(e));
-            }
-            return true;
+        SGCL_API bool entries(vector<entry>& out) noexcept;
+
+        // The limits the open was given: the archive's for its reads
+        SGCL_INLINE_HOT const limits& limit() const noexcept {
+            return _limits;
         }
 
     private:
         static constexpr uint64_t MaxHeader = uint64_t(64) << 20;
 
         SGCL_INLINE_HOT static uint32_t xz_crc(const uint8_t* p, size_t n) noexcept {
-            return hash::crc32::of(slice<const byte>(reinterpret_cast<const byte*>(p), n));
+            return hash::crc32::of(span<const byte>(reinterpret_cast<const byte*>(p), n));
         }
 
         SGCL_INLINE_HOT static uint64_t le64(const uint8_t* p) noexcept {
             return uint64_t(le32(p)) | uint64_t(le32(p + 4)) << 32;
         }
 
-        bool _fail(errc code, uint64_t at, const char* text) noexcept {
-            if (!_error) {
-                _error = error(code, at, string(text));
-            }
-            return false;
-        }
+        SGCL_API bool _fail(errc code, uint64_t at, const char* text) noexcept;
 
-        bool _header(const uint8_t* p, size_t n, uint64_t origin, bool& plain) noexcept {
-            fmt::HeaderReader r(p, n, origin, _limits);
-            uint8_t id;
-            if (!r.byte(id)) {
-                _error = *r.failure();
-                return false;
-            }
-            if (id == fmt::kEncodedHeader) {
-                _packed = fmt::Streams();
-                if (!r.streams(_packed)) {
-                    _error = *r.failure();
-                    return false;
-                }
-                plain = false;
-                return true;
-            }
-            if (id != fmt::kHeader) {
-                return _fail(errc::corrupt, origin, "7z: not a header");
-            }
-            plain = true;
-            for (;;) {
-                if (!r.byte(id)) {
-                    break;
-                }
-                if (id == fmt::kEnd) {
-                    return true;
-                }
-                if (id == fmt::kArchiveProperties) {
-                    for (;;) {
-                        uint64_t type, size;
-                        if (!r.number(type) || type == 0) {
-                            break;
-                        }
-                        if (!r.number(size) || !r.skip(size)) {
-                            break;
-                        }
-                    }
-                } else if (id == fmt::kAdditionalStreamsInfo) {
-                    fmt::Streams extra;
-                    if (!r.streams(extra)) {
-                        break;
-                    }
-                } else if (id == fmt::kMainStreamsInfo) {
-                    if (!r.streams(_streams)) {
-                        break;
-                    }
-                } else if (id == fmt::kFilesInfo) {
-                    if (!r.files(_streams, _files)) {
-                        break;
-                    }
-                } else {
-                    r.fail(errc::corrupt, "7z: an unexpected property in the header");
-                    break;
-                }
-            }
-            _error = r.failure() ? *r.failure() : error(errc::corrupt, origin, string("7z: corrupt header"));
-            return false;
-        }
+        SGCL_API bool _header(const uint8_t* p, size_t n, uint64_t origin, bool& plain) noexcept;
 
         uint64_t _size;
         limits _limits;
@@ -409,10 +258,11 @@ namespace sgcl::compress::sevenzip::detail {
         fmt::Streams _streams;
         std::vector<fmt::File> _files;
         optional<error> _error;
+        std::exception_ptr _thrown;
     };
 
     SGCL_INLINE_HOT std::string entry_text(const entry& e, const char* what) noexcept {
-        return "7z: entry " + std::string(e.name.view()) + ": " + what;
+        return "7z: entry " + std::string(e.name.as_string_view()) + ": " + what;
     }
 
     // What reads an entry's data from its folder's decoder: a count of the
@@ -435,11 +285,20 @@ namespace sgcl::compress::sevenzip::detail {
         }
     };
 
+    // Whether reading e decodes more than the limit: its folder from the
+    // start to the entry's end, the bytes before it (the entries before it
+    // in a solid folder) decoded and dropped too (audit compress-b 6)
+    SGCL_INLINE_HOT bool past_limit(const entry& e, const limits& l) noexcept {
+        return e.size > l.max_size || e.offset > l.max_size - e.size;
+    }
+
     // The data of one entry: its folder decoded from the start, the bytes
     // before the entry dropped
     class EntryReader final
     : public io::mixin::reader<EntryReader> {
     public:
+        using families = sgcl::families<io::family::reader>;
+
         SGCL_INLINE_HOT EntryReader(const tracked_ptr<Archive>& archive, const entry& e, const limits& l) noexcept
         : _archive(archive), _entry(e), _limits(l) {
             _portion.left = e.size;
@@ -448,93 +307,73 @@ namespace sgcl::compress::sevenzip::detail {
         EntryReader(const EntryReader&) = delete;
         EntryReader& operator=(const EntryReader&) = delete;
 
-        expected<size_t, io::error> read(const slice<byte>& out) noexcept {
-            if (_error) {
-                return io::detail::fail(to_io_error(*_error, "7z"));
-            }
-            if (!_opened) {
-                _opened = true;
-                if (_entry.folder != UINT32_MAX) {
-                    _decoder = std::make_unique<sevenzip_folder::Decoder>(_archive->source, _archive->streams, _entry.folder, _limits, _archive->keys.get());
-                    _decrypting = _entry.encrypted && !_decoder->failure();
-                    if (_decoder->failure() || !_decoder->skip(_entry.offset)) {
-                        return _fail(_decoder->failure()->to_error());
-                    }
-                }
-            }
-            if (_portion.left == 0 || out.empty()) {
-                if (auto e = _portion.finish(_entry)) {
-                    return _fail(*e);
-                }
-                return 0;
-            }
-            size_t got;
-            size_t n = size_t(std::min<uint64_t>(out.size(), _portion.left));
-            if (!_decoder->read(reinterpret_cast<uint8_t*>(out.data()), n, got)) {
-                return _fail(_decoder->failure()->to_error());
-            }
-            if (got == 0) {
-                return _fail(compress::detail::no_place(errc::corrupt, string(entry_text(_entry, "the folder ends before the entry"))));
-            }
-            _portion.crc.update(slice<const byte>(out.data(), got));
-            _portion.left -= got;
-            if (_portion.left == 0) {
-                _decoder.reset();   // its plain memory now, not when the collector takes the reader
-                if (auto e = _portion.finish(_entry)) {
-                    return _fail(*e);
-                }
-            }
-            return got;
-        }
+        // An exception the archive's source threw under a read of the
+        // folder (kept by the decoder, a read failure on its way) is
+        // rethrown here, at this read and at every one after it (DESIGN 790)
+        SGCL_API expected<size_t, io::error> read(span<byte> out);
 
         // A task's: an archive in memory decodes on the worker, letting it
         // go every 64 KB; an archive in a file decodes on the blocking pool,
         // where its reads of the file wait (the job holds this reader and
         // the slice of the caller's buffer, so a task let go of meanwhile
         // leaves the job nothing freed)
-        async::task<expected<size_t, io::error>> async_read(slice<byte> out) noexcept {
-            if (!_archive->source.file) {
-                auto n = read(out);
-                if (n && (_since_yield += *n) >= YieldEvery) {
-                    _since_yield = 0;
-                    co_await async::yield();
-                }
-                co_return n;
-            }
-            tracked_ptr<EntryReader> self(this);
-            // on the pool: into out when it holds its owner, else through a
-            // managed block (never plain memory without its owner there)
-            co_return co_await io::detail::read_via_pool(out, [self](const slice<byte>& b) {
-                return self->read(b);
-            });
-        }
+        SGCL_API async::task<expected<size_t, io::error>> async_read(slice<byte> out) noexcept;
 
         SGCL_INLINE_HOT const optional<error>& last_error() const noexcept {
             return _error;
         }
 
+        // The bytes the reader counts now (the tests: the folder's decoder)
+        SGCL_INLINE_HOT size_t counted_bytes() const noexcept {
+            return _decoder.noted();
+        }
+
+        // The archive's close(), from any thread: an encrypted folder's
+        // decoder (its CBC state) dropped now and the reader's later reads
+        // answer io::errc::closed, unless a read holds it, which then does
+        // so itself when it ends (KeysHold; DESIGN 1023 B2)
+        SGCL_API void close_keys() noexcept;
+
     private:
         static constexpr size_t YieldEvery = size_t(64) << 10;
 
-        expected<size_t, io::error> _fail(const error& e) noexcept {
-            _error = _decrypting ? password_error(e) : e;
-            _decoder.reset();
-            return io::detail::fail(to_io_error(*_error, "7z"));
-        }
+        SGCL_API expected<size_t, io::error> _read(span<byte> out) noexcept;
+
+        // A read's hold given back; the archive closed meanwhile (close()
+        // found the hold taken): the decoder dropped here
+        SGCL_API void _leave() noexcept;
+
+        SGCL_API expected<size_t, io::error> _fail(const error& e) noexcept;
 
         tracked_ptr<Archive> _archive;
         entry _entry;
         limits _limits;
-        std::unique_ptr<sevenzip_folder::Decoder> _decoder;
+        // The folder's coders, made per read, counted (counted_engine.h:
+        // each read noted; managed, the same coders cost a small stream
+        // 6-14 %, DESIGN 885); let go of at the entry's end, its first
+        // error, the archive's close
+        compress::detail::CountedEngine<sevenzip_folder::Decoder> _decoder;
         Portion _portion;
         bool _opened = false;
         bool _decrypting = false;   // an encrypted folder's decoders made: its failures are a wrong password
+        KeysHold _hold;             // a read's or the archive's close(): who touches the decoder now
         size_t _since_yield = 0;
         optional<error> _error;
+        // What the source threw under a read of this entry's folder,
+        // rethrown by read: taken out of the decoder at the failure and kept
+        // as the library keeps an exception in managed memory, so a
+        // bad_expected_access whose error reaches back to what holds this
+        // reader is an ordinary cycle, collected (RULES 3.4)
+        sgcl::detail::StoredException _thrown;
     };
 
     // The walk's one decoder per folder, shared by the readers it hands
-    // out; a reader serves only while its entry is the current one
+    // out; a reader serves only while its entry is the current one. A
+    // reader's read and the walk's step hold the walk in turn (busy): a
+    // read let go of still runs on the blocking pool while the program
+    // goes on with the walk, and the step waits for it to end before it
+    // drops the entry's rest or replaces the decoder (DESIGN 677; the
+    // decoder was destroyed under the read)
     class Walk {
     public:
         SGCL_INLINE_HOT explicit Walk(const tracked_ptr<Archive>& a, const limits& l) noexcept
@@ -543,37 +382,55 @@ namespace sgcl::compress::sevenzip::detail {
 
         // The decoder brought to entry e: the rest of the entry before it
         // dropped, a new decoder at a new folder
-        void advance(const entry& e) noexcept {
-            ++generation;
-            current = e;
-            portion = Portion();
-            portion.left = e.size;
-            if (e.folder == UINT32_MAX) {
-                return;
-            }
-            if (!decoder || folder != e.folder) {
-                folder = e.folder;
-                decoder = std::make_unique<sevenzip_folder::Decoder>(archive->source, archive->streams, e.folder, limits_, archive->keys.get());
-                decrypting = e.encrypted && !decoder->failure();
-            }
-            if (!decoder->failure() && decoder->done() < e.offset) {
-                (void)decoder->skip(e.offset - decoder->done());
-            }
-        }
+        SGCL_API void advance(const entry& e) noexcept;
+
+        SGCL_API void _advance(const entry& e) noexcept;
+
+        // The walk's end: no reader serves any more, the decoder released
+        SGCL_API void finish() noexcept;
+
+        // The walk held for a step or a read: 0 free, 1 held, 2 held with
+        // a thread waiting (parked) for it. release() is sequentially
+        // consistent: a step or a read then loads the archive's `closed`
+        // (after_hold), as close() stores it and then tries the hold
+        SGCL_API void hold() noexcept;
+        SGCL_API void release() noexcept;
+
+        // The archive's close(): the decoder of an encrypted folder dropped
+        // now, the current entry's reader answering closed, unless a step
+        // or a read holds the walk, which then does so itself (DESIGN 1023
+        // B2)
+        SGCL_API void close_keys() noexcept;
+
+        // After a step's or a read's hold: the archive closed under it
+        SGCL_API void after_hold() noexcept;
 
         tracked_ptr<Archive> archive;
         limits limits_;
-        std::unique_ptr<sevenzip_folder::Decoder> decoder;
+        // The folder's coders, counted (counted_engine.h: each step and
+        // read noted; managed, the same coders cost a small stream 6-14 %,
+        // DESIGN 885); let go of at the walk's end and the archive's close
+        compress::detail::CountedEngine<sevenzip_folder::Decoder> decoder;
         uint32_t folder = UINT32_MAX;
         bool decrypting = false;
+        bool registered = false;   // in the archive's registry of walks (DESIGN 1023 B2)
         uint64_t generation = 0;
         entry current;
         Portion portion;
+        optional<error> refused;   // the current entry's end past max_size: its reader's error
+        // What the source threw under the decoder (the step's drop of an
+        // entry's rest, a reader's read): taken out of the decoder under
+        // the walk's hold, kept while the decoder serves, each reader that
+        // meets the failure rethrowing it (RULES 3.4, as EntryReader's)
+        sgcl::detail::StoredException thrown;
+        std::atomic<uint32_t> busy{0};
     };
 
     class WalkReader final
     : public io::mixin::reader<WalkReader> {
     public:
+        using families = sgcl::families<io::family::reader>;
+
         SGCL_INLINE_HOT WalkReader(const tracked_ptr<Walk>& walk) noexcept
         : _walk(walk), _generation(walk->generation) {
         }
@@ -581,77 +438,31 @@ namespace sgcl::compress::sevenzip::detail {
         WalkReader(const WalkReader&) = delete;
         WalkReader& operator=(const WalkReader&) = delete;
 
-        expected<size_t, io::error> read(const slice<byte>& out) noexcept {
-            if (_error) {
-                return io::detail::fail(to_io_error(*_error, "7z"));
-            }
-            Walk& w = *_walk;
-            if (w.generation != _generation) {
-                return io::detail::fail(io::error(io::errc::closed, "read", "7z"));   // the walk went on
-            }
-            const entry& e = w.current;
-            if (w.portion.left == 0 || out.empty()) {
-                if (auto err = w.portion.finish(e)) {
-                    return _fail(*err);
-                }
-                return 0;
-            }
-            if (w.decoder->failure()) {
-                return _fail(w.decoder->failure()->to_error());
-            }
-            size_t got;
-            size_t n = size_t(std::min<uint64_t>(out.size(), w.portion.left));
-            if (!w.decoder->read(reinterpret_cast<uint8_t*>(out.data()), n, got)) {
-                return _fail(w.decoder->failure()->to_error());
-            }
-            if (got == 0) {
-                return _fail(compress::detail::no_place(errc::corrupt, string(entry_text(e, "the folder ends before the entry"))));
-            }
-            w.portion.crc.update(slice<const byte>(out.data(), got));
-            w.portion.left -= got;
-            if (w.portion.left == 0) {
-                if (auto err = w.portion.finish(e)) {
-                    return _fail(*err);
-                }
-            }
-            return got;
-        }
+        // As EntryReader's: an exception of the source under the walk's
+        // decoder (a read, or the step that dropped an entry's rest) is
+        // rethrown by the reader that meets the failure (DESIGN 790)
+        SGCL_API expected<size_t, io::error> read(span<byte> out);
 
-        async::task<expected<size_t, io::error>> async_read(slice<byte> out) noexcept {
-            if (!_walk->archive->source.file) {
-                auto n = read(out);
-                if (n && (_since_yield += *n) >= (size_t(64) << 10)) {
-                    _since_yield = 0;
-                    co_await async::yield();
-                }
-                co_return n;
-            }
-            tracked_ptr<WalkReader> self(this);
-            // on the pool: into out when it holds its owner, else through a
-            // managed block (never plain memory without its owner there)
-            co_return co_await io::detail::read_via_pool(out, [self](const slice<byte>& b) {
-                return self->read(b);
-            });
-        }
+        SGCL_API async::task<expected<size_t, io::error>> async_read(slice<byte> out) noexcept;
 
         SGCL_INLINE_HOT const optional<error>& last_error() const noexcept {
             return _error;
         }
 
     private:
-        expected<size_t, io::error> _fail(const error& e) noexcept {
-            _error = _walk->current.encrypted && _walk->decrypting ? password_error(e) : e;
-            return io::detail::fail(to_io_error(*_error, "7z"));
-        }
+        SGCL_API expected<size_t, io::error> _read(span<byte> out) noexcept;
+
+        SGCL_API expected<size_t, io::error> _fail(const error& e) noexcept;
 
         tracked_ptr<Walk> _walk;
         uint64_t _generation;
         size_t _since_yield = 0;
         optional<error> _error;
+        sgcl::detail::StoredException _thrown;   // the walk's, as it met this reader: rethrown by read
     };
 }
 
-namespace sgcl::compress::sevenzip {
+namespace sgcl::inline v1::compress::sevenzip {
     // An archive to read: its header read when it is opened, the entries
     // then open in any order and any number of times at once. A value,
     // copied cheaply (the entries are shared); it lives where a tracked_ptr
@@ -659,207 +470,141 @@ namespace sgcl::compress::sevenzip {
     // the entries before it: reader(e) and read(e) decode the folder from
     // its start, so reading every entry that way costs the square of a
     // folder's size; walk() reads them all in the archive's order with one
-    // decoder a folder.
+    // decoder a folder. The forms of reader, read, walk and async_walk
+    // given no limits read with those the archive was opened with (the
+    // defaults where the open took none).
     class archive {
     public:
-        SGCL_INLINE_HOT static expected<archive, error> open(const string& path) noexcept {
-            return open(path, limits{});
-        }
+        using families = sgcl::families<family::archive>;
 
-        SGCL_INLINE_HOT static expected<archive, error> open(const string& path, const limits& l) noexcept {
-            return open(path, _with(l));
-        }
+        [[nodiscard]] SGCL_API static expected<archive, error> open(const string& path) noexcept;
+
+        [[nodiscard]] SGCL_API static expected<archive, error> open(const string& path, const limits& l) noexcept;
 
         // With a password (encrypted entries and headers, 7zAES) and the
         // limits; the rest of the options is the writer's
-        SGCL_INLINE_HOT static expected<archive, error> open(const string& path, const options& o) noexcept {
-            return _open_path(path, o.limit, _keys(o));
-        }
+        [[nodiscard]] SGCL_API static expected<archive, error> open(const string& path, const options& o) noexcept;
 
-        SGCL_INLINE_HOT static async::task<expected<archive, error>> async_open(string path) noexcept {
-            return async_open(std::move(path), limits{});
-        }
+        SGCL_API static async::task<expected<archive, error>> async_open(string path) noexcept;
 
-        SGCL_INLINE_HOT static async::task<expected<archive, error>> async_open(string path, limits l) noexcept {
-            return async_open(std::move(path), _with(l));
-        }
+        SGCL_API static async::task<expected<archive, error>> async_open(string path, limits l) noexcept;
 
         // (the password's keys made at the call, the task holding them:
         // the options' password read before the task runs)
-        SGCL_INLINE_HOT static async::task<expected<archive, error>> async_open(string path, options o) noexcept {
-            return _async_open_path(std::move(path), o.limit, _keys(o));
-        }
+        SGCL_API static async::task<expected<archive, error>> async_open(string path, options o) noexcept;
 
-        SGCL_INLINE_HOT static expected<archive, error> open(const io::file& file) noexcept {
-            return open(file, limits{});
-        }
+        // From any source read at positions that knows its size: an
+        // io::file (its state bound), an SFTP file, a class of the
+        // program's that reads at offsets and seeks, made with make_tracked
+        // (DESIGN 790). The archive holds the source as long as it lives,
+        // and reads it with one call through the value per buffer; a source
+        // the caller gave is the caller's to close. An empty source is the
+        // program's mistake: std::invalid_argument at the call, before
+        // anything is read (an async form before its task). An exception
+        // the source's class throws reaches the caller of the open or of
+        // the read that met it; the archive goes on serving its entries
+        [[nodiscard]] SGCL_API static expected<archive, error> open(const io::random_source& source);
 
-        SGCL_INLINE_HOT static expected<archive, error> open(const io::file& file, const limits& l) noexcept {
-            return open(file, _with(l));
-        }
+        [[nodiscard]] SGCL_API static expected<archive, error> open(const io::random_source& source, const limits& l);
 
-        SGCL_INLINE_HOT static expected<archive, error> open(const io::file& file, const options& o) noexcept {
-            return _open_file(file, o.limit, _keys(o));
-        }
+        [[nodiscard]] SGCL_API static expected<archive, error> open(const io::random_source& source, const options& o);
 
-        SGCL_INLINE_HOT static async::task<expected<archive, error>> async_open(io::file file) noexcept {
-            return async_open(std::move(file), limits{});
-        }
+        SGCL_API static async::task<expected<archive, error>> async_open(io::random_source source);
 
         // The reads of the signature header and the header into managed
-        // memory (they run on the pool, the slices hold it); a packed
-        // header's streams read the same way, then decoded from memory
-        SGCL_INLINE_HOT static async::task<expected<archive, error>> async_open(io::file file, limits l) noexcept {
-            return async_open(std::move(file), _with(l));
-        }
+        // memory (through the source's async_read_at: its own, or on the
+        // pool; the slices hold the memory); a packed header's streams read
+        // the same way, then decoded from memory
+        SGCL_API static async::task<expected<archive, error>> async_open(io::random_source source, limits l);
 
-        SGCL_INLINE_HOT static async::task<expected<archive, error>> async_open(io::file file, options opt) noexcept {
-            return _async_open_file(std::move(file), opt.limit, _keys(opt));
-        }
+        SGCL_API static async::task<expected<archive, error>> async_open(io::random_source source, options opt);
 
     private:
         using Keys = std::unique_ptr<detail::sevenzip_aes::Keys>;
 
-        static expected<archive, error> _open_path(const string& path, const limits& l, Keys keys) noexcept {
-            auto f = io::open(path);
-            if (!f) {
-                return unexpected<error>(compress::detail::no_place(f.error()));
-            }
-            auto a = _open_file(*f, l, std::move(keys));
-            if (a) {
-                a->_impl->source.owned = true;
-            } else {
-                (void)f->close();
-            }
-            return a;
-        }
+        SGCL_API static expected<archive, error> _open_path(const string& path, const limits& l, Keys keys) noexcept;
 
-        static async::task<expected<archive, error>> _async_open_path(string path, limits l, Keys keys) noexcept {
-            auto f = co_await io::async_open(path);
-            if (!f) {
-                co_return unexpected<error>(compress::detail::no_place(f.error()));
-            }
-            auto a = co_await _async_open_file(*f, l, std::move(keys));
-            if (a) {
-                a->_impl->source.owned = true;
-            } else {
-                (void)f->close();
-            }
-            co_return a;
-        }
+        SGCL_API static async::task<expected<archive, error>> _async_open_path(string path, limits l, Keys keys) noexcept;
 
-        static expected<archive, error> _open_file(const io::file& file, const limits& l, Keys keys) noexcept {
-            auto st = file.stat();
-            if (!st) {
-                return unexpected<error>(compress::detail::no_place(st.error()));
-            }
-            detail::Source s;
-            s.file = file;
-            s.size = st->size;
-            return _open(s, l, std::move(keys));
-        }
+        SGCL_API static expected<archive, error> _open_source(const io::random_source& source, const limits& l, Keys keys);
 
-        static async::task<expected<archive, error>> _async_open_file(io::file file, limits l, Keys keys) noexcept {
-            auto st = file.stat();
-            if (!st) {
-                co_return unexpected<error>(compress::detail::no_place(st.error()));
-            }
-            detail::Source s;
-            s.file = file;
-            s.size = st->size;
-            detail::Opener o(s.size, l, keys.get());
-            vector<byte> head(detail::fmt::SignatureSize);
-            auto got = co_await s.async_read_at(head.as_slice(), 0);
-            if (!got) {
-                co_return unexpected<error>(error(got.error(), 0));
-            }
-            if (!o.signature(reinterpret_cast<const uint8_t*>(head.data()), *got)) {
-                co_return unexpected<error>(*o.failure());
-            }
-            if (!o.empty()) {
-                vector<byte> h(size_t(o.header_size()));
-                auto hg = co_await s.async_read_at(h.as_slice(), o.header_offset());
-                if (!hg) {
-                    co_return unexpected<error>(error(hg.error(), o.header_offset()));
-                }
-                bool plain = false;
-                if (!o.header(reinterpret_cast<const uint8_t*>(h.data()), *hg, plain)) {
-                    co_return unexpected<error>(*o.failure());
-                }
-                while (!plain) {
-                    // the packed header's streams into memory, at the offsets they have
-                    const auto& p = o.packed();
-                    uint64_t first = p.pack_offsets.empty() ? 0 : p.pack_offsets.front();
-                    uint64_t total = 0;
-                    for (auto v : p.pack_sizes) {
-                        total += v;
-                    }
-                    if (first > s.size || total > s.size - first || total > (uint64_t(64) << 20)) {
-                        co_return unexpected<error>(error(errc::corrupt, o.header_offset(), string("7z: a packed header past the archive's end")));
-                    }
-                    vector<byte> packed(static_cast<size_t>(total));
-                    auto pg = co_await s.async_read_at(packed.as_slice(), first);
-                    if (!pg) {
-                        co_return unexpected<error>(error(pg.error(), first));
-                    }
-                    // what was read, not what was asked for: a file that
-                    // shrank since its size was taken gives fewer bytes,
-                    // and the decoder sees the stream end there, as the
-                    // synchronous open's reads from the file do
-                    detail::Source m;
-                    m.memory = packed.as_slice().first(size_t(*pg));
-                    m.size = *pg;
-                    if (!o.decode(m, plain, first)) {
-                        co_return unexpected<error>(*o.failure());
-                    }
-                }
-            }
-            co_return _finish(s, o, std::move(keys));
-        }
+        // own_file: the source is the archive's own io::file (the path
+        // forms), its size taken in place (fstat); else on the blocking
+        // pool, since a source's stream_size may wait (DESIGN 846)
+        SGCL_API static async::task<expected<archive, error>> _async_open_source(io::random_source source, limits l, Keys keys, bool own_file) noexcept;
 
     public:
-        // An archive in memory; a buffer of unmanaged memory is the
-        // caller's to keep while the archive is used
-        SGCL_INLINE_HOT static expected<archive, error> from(const slice<const byte>& data) noexcept {
-            return from(data, limits{});
+        // An archive in memory, kept by the archive for its life: the
+        // bytes of an object that gives them (family::bytes: a
+        // slice<const byte>, a vector<byte>, a string, a class of the
+        // program) kept with their owner, no copy, where the object has an
+        // as_slice() of its own, copied once where it has none (an
+        // array<byte, N>); a piece keeps its whole owner alive while the
+        // archive lives (DESIGN 887, 1023). Text without an owner (a
+        // string_view, a literal, a std::string) does not compile: an
+        // archive is bytes
+        template<class B>
+        requires sgcl::detail::ListsFamilies<B> && req::declares<B, sgcl::family::bytes>
+        static expected<archive, error> from(const B& data) noexcept(noexcept(slice<const byte>(data))) {
+            return _from(slice<const byte>(data), _with(limits{}));
         }
 
-        SGCL_INLINE_HOT static expected<archive, error> from(const slice<const byte>& data, const limits& l) noexcept {
-            return from(data, _with(l));
+        template<class B>
+        requires sgcl::detail::ListsFamilies<B> && req::declares<B, sgcl::family::bytes>
+        static expected<archive, error> from(const B& data, const limits& l) noexcept(noexcept(slice<const byte>(data))) {
+            return _from(slice<const byte>(data), _with(l));
         }
 
-        SGCL_INLINE_HOT static expected<archive, error> from(const slice<const byte>& data, const options& o) noexcept {
-            detail::Source s;
-            s.memory = data;
-            s.size = data.size();
-            return _open(s, o);
+        template<class B>
+        requires sgcl::detail::ListsFamilies<B> && req::declares<B, sgcl::family::bytes>
+        static expected<archive, error> from(const B& data, const options& o) noexcept(noexcept(slice<const byte>(data))) {
+            return _from(slice<const byte>(data), o);
         }
 
-        SGCL_INLINE_HOT slice<const entry> entries() const noexcept {
-            return _impl->entries.as_slice();
+        // An expected of such an object, passed whole
+        // (from(io::read_file(p))), is taken as its value: kept as the object
+        // is; without a value, bad_expected_access<E> with the error's
+        // message, as from(*e) throws (DESIGN 1079)
+        template<class B, class E>
+        requires sgcl::detail::ListsFamilies<B> && req::declares<B, sgcl::family::bytes>
+        static expected<archive, error> from(const expected<B, E>& data) {
+            return from(data.value());
         }
+
+        template<class B, class E>
+        requires sgcl::detail::ListsFamilies<B> && req::declares<B, sgcl::family::bytes>
+        static expected<archive, error> from(const expected<B, E>& data, const limits& l) {
+            return from(data.value(), l);
+        }
+
+        template<class B, class E>
+        requires sgcl::detail::ListsFamilies<B> && req::declares<B, sgcl::family::bytes>
+        static expected<archive, error> from(const expected<B, E>& data, const options& o) {
+            return from(data.value(), o);
+        }
+
+        // Bytes from anywhere else (a std::vector, a std::array, a buffer
+        // on the stack): copied once into a buffer the archive keeps
+        SGCL_API static expected<archive, error> from(span<const byte> data) noexcept;
+
+        SGCL_API static expected<archive, error> from(span<const byte> data, const limits& l) noexcept;
+
+        SGCL_API static expected<archive, error> from(span<const byte> data, const options& o) noexcept;
+
+        SGCL_API slice<const entry> entries() const noexcept;
 
         // The first entry of that name
-        optional<entry> find(const string& name) const noexcept {
-            for (auto& e : _impl->entries) {
-                if (e.name == name) {
-                    return e;
-                }
-            }
-            return nullopt;
-        }
+        SGCL_API optional<entry> find(string_view name) const noexcept;
 
         // A reader of the entry's data, decompressed and checked (its
         // folder decoded from the start: see the class's note)
-        SGCL_INLINE_HOT expected<io::reader, error> reader(const entry& e) const noexcept {
-            return reader(e, limits{});
-        }
+        SGCL_API expected<io::reader, error> reader(const entry& e) const noexcept;
 
         SGCL_INLINE_HOT expected<io::reader, error> reader(const entry& e, const limits& l) const noexcept {
             return io::reader(make_tracked<detail::EntryReader>(_impl, e, l));
         }
 
-        SGCL_INLINE_HOT expected<io::reader, error> reader(const string& name) const noexcept {
+        SGCL_INLINE_HOT expected<io::reader, error> reader(string_view name) const noexcept {
             auto e = find(name);
             if (!e) {
                 return unexpected<error>(_missing(name));
@@ -867,41 +612,17 @@ namespace sgcl::compress::sevenzip {
             return reader(*e);
         }
 
-        // The entry's data whole; its size against the limit before anything
-        // is read (with no limit, a size the archive gives past PTRDIFF_MAX
+        // The entry's data whole; its end in its folder (offset and size:
+        // what is decoded) against the limit before anything is read (with
+        // no limit, data that grows past what a vector holds, PTRDIFF_MAX,
         // is the vector's length_error: the forms with limits may throw)
-        SGCL_INLINE_HOT expected<vector<byte>, error> read(const entry& e) const noexcept {
-            return read(e, limits{});
-        }
+        SGCL_API expected<vector<byte>, error> read(const entry& e) const;
 
-        expected<vector<byte>, error> read(const entry& e, const limits& l) const {
-            if (e.size > l.max_size) {
-                return unexpected<error>(compress::detail::no_place(errc::too_large, string(detail::entry_text(e, "larger than the limit"))));
-            }
-            detail::EntryReader r(_impl, e, l);
-            vector<byte> out;
-            out.resize(size_t(e.size));
-            size_t got = 0;
-            std::byte probe[1];
-            for (;;) {
-                auto room = got < out.size() ? slice<byte>(out.data() + got, out.size() - got) : slice<byte>(probe, 1);
-                auto n = r.read(room);
-                if (!n) {
-                    return unexpected<error>(r.last_error() ? *r.last_error() : compress::detail::no_place(n.error()));
-                }
-                if (*n == 0) {
-                    break;
-                }
-                got += *n;
-            }
-            return out;
-        }
+        SGCL_API expected<vector<byte>, error> read(const entry& e, const limits& l) const;
 
-        SGCL_INLINE_HOT expected<vector<byte>, error> read(const string& name) const noexcept {
-            return read(name, limits{});
-        }
+        SGCL_API expected<vector<byte>, error> read(string_view name) const;
 
-        SGCL_INLINE_HOT expected<vector<byte>, error> read(const string& name, const limits& l) const {
+        SGCL_INLINE_HOT expected<vector<byte>, error> read(string_view name, const limits& l) const {
             auto e = find(name);
             if (!e) {
                 return unexpected<error>(_missing(name));
@@ -911,93 +632,61 @@ namespace sgcl::compress::sevenzip {
 
         // A task's: an archive in a file read on the blocking pool (the job
         // holds the archive and the result), one in memory on the worker
-        SGCL_INLINE_HOT async::task<expected<vector<byte>, error>> async_read(const entry& e) const noexcept {
-            return async_read(e, limits{});
-        }
+        SGCL_API async::task<expected<vector<byte>, error>> async_read(const entry& e) const noexcept;
 
-        async::task<expected<vector<byte>, error>> async_read(entry e, limits l) const noexcept {
-            archive self = *this;
-            if (!_impl->source.file) {
-                co_return self.read(e, l);
-            }
-            co_return co_await async::spawn_blocking([self, e, l]() {
-                return self.read(e, l);
-            });
-        }
+        SGCL_API async::task<expected<vector<byte>, error>> async_read(entry e, limits l) const noexcept;
 
         // Every entry in the archive's order, each with a reader of its
         // data, one decoder a folder: `for (auto& [e, r] : a.walk())`. A
         // reader serves until the walk goes on (then errc::closed); what
-        // it has not read of its entry is decoded and dropped then. An
+        // it has not read of its entry is decoded and dropped then. A read
+        // under way when the walk goes on (a task's read let go of, still
+        // on the blocking pool) ends first: the step waits for it. An
         // entry that cannot be read (encrypted with no password or a wrong
         // one, an unsupported method, a damaged folder) has a reader that
         // fails, and the walk goes on.
-        SGCL_INLINE_HOT generator<pair<entry, io::reader>> walk() const noexcept {
-            return _walk(_impl, limits{});
-        }
+        SGCL_API generator<pair<entry, io::reader>> walk() const noexcept;
 
-        SGCL_INLINE_HOT generator<pair<entry, io::reader>> walk(const limits& l) const noexcept {
-            return _walk(_impl, l);
-        }
+        SGCL_API generator<pair<entry, io::reader>> walk(const limits& l) const noexcept;
 
         // The same for a task: `while (auto v = co_await g.next())`
-        SGCL_INLINE_HOT async::generator<pair<entry, io::reader>> async_walk() const noexcept {
-            return _async_walk(_impl, limits{});
-        }
+        SGCL_API async::generator<pair<entry, io::reader>> async_walk() const noexcept;
 
-        SGCL_INLINE_HOT async::generator<pair<entry, io::reader>> async_walk(const limits& l) const noexcept {
-            return _async_walk(_impl, l);
-        }
+        SGCL_API async::generator<pair<entry, io::reader>> async_walk(const limits& l) const noexcept;
 
         // Closes the file the archive opened itself (from a path); a file
         // given to open() is the caller's to close
-        SGCL_INLINE_HOT expected<void, error> close() noexcept {
-            if (_impl->source.owned && _impl->source.file) {
-                auto r = _impl->source.file.close();
-                if (!r) {
-                    return unexpected<error>(compress::detail::no_place(r.error()));
-                }
-            }
-            return {};
-        }
+        SGCL_API expected<void, error> close() noexcept;
 
     private:
+        friend struct detail::ArchiveAccess;
+
         SGCL_INLINE_HOT explicit archive(const tracked_ptr<detail::Archive>& impl) noexcept
         : _impl(impl) {
         }
 
-        static error _missing(const string& name) noexcept {
-            return compress::detail::no_place(errc::invalid_argument, string("7z: no entry " + std::string(name.view())));
+        // The handle's word, for the atomics (core/detail/handle_word.h)
+        friend struct sgcl::detail::HandleWord;
+
+        SGCL_INLINE_HOT archive(sgcl::detail::FromWord, const tracked_ptr<detail::Archive>& w) noexcept
+        : _impl(w) {
         }
 
-        static generator<pair<entry, io::reader>> _walk(tracked_ptr<detail::Archive> impl, limits l) noexcept {
-            tracked_ptr<detail::Walk> w = make_tracked<detail::Walk>(impl, l);
-            for (auto& e : impl->entries) {
-                w->advance(e);
-                co_yield pair<entry, io::reader>(e, io::reader(make_tracked<detail::WalkReader>(w)));
-            }
-            ++w->generation;
-            w->decoder.reset();
+        SGCL_INLINE_HOT tracked_ptr<detail::Archive>& _handle_word() noexcept {
+            return _impl;
         }
 
-        static async::generator<pair<entry, io::reader>> _async_walk(tracked_ptr<detail::Archive> impl, limits l) noexcept {
-            tracked_ptr<detail::Walk> w = make_tracked<detail::Walk>(impl, l);
-            for (size_t i = 0; i < impl->entries.size(); ++i) {
-                entry e = impl->entries[i];
-                if (impl->source.file) {
-                    // the drop of the last entry's rest reads the file: on the pool
-                    co_await async::spawn_blocking([w, e]() {
-                        w->advance(e);
-                        return 0;
-                    });
-                } else {
-                    w->advance(e);
-                }
-                co_yield pair<entry, io::reader>(e, io::reader(make_tracked<detail::WalkReader>(w)));
-            }
-            ++w->generation;
-            w->decoder.reset();
+        SGCL_INLINE_HOT const tracked_ptr<detail::Archive>& _handle_word() const noexcept {
+            return _impl;
         }
+
+        static error _missing(string_view name) noexcept {
+            return compress::detail::no_place(errc::invalid_argument, string("7z: no entry " + std::string(name)));
+        }
+
+        SGCL_API static generator<pair<entry, io::reader>> _walk(tracked_ptr<detail::Archive> impl, limits l) noexcept;
+
+        SGCL_API static async::generator<pair<entry, io::reader>> _async_walk(tracked_ptr<detail::Archive> impl, limits l) noexcept;
 
         SGCL_INLINE_HOT static options _with(const limits& l) noexcept {
             options o;
@@ -1010,55 +699,19 @@ namespace sgcl::compress::sevenzip {
             if (!o.password) {
                 return nullptr;
             }
-            return std::make_unique<detail::sevenzip_aes::Keys>(std::string_view(reinterpret_cast<const char*>(o.password->data()), o.password->size()));
+            return std::make_unique<detail::sevenzip_aes::Keys>(o.password->as_string_view());
         }
 
-        SGCL_INLINE_HOT static expected<archive, error> _open(const detail::Source& s, const options& opt) noexcept {
-            return _open(s, opt.limit, _keys(opt));
-        }
+        // The header read through s (an exception of the source's class
+        // rethrown once the read is over)
+        SGCL_API static expected<archive, error> _open(const detail::Source& s, const options& opt);
 
-        static expected<archive, error> _open(const detail::Source& s, const limits& l, std::unique_ptr<detail::sevenzip_aes::Keys> keys) noexcept {
-            detail::Opener o(s.size, l, keys.get());
-            uint8_t head[detail::fmt::SignatureSize];
-            auto got = s.read_at(head, sizeof(head), 0);
-            if (!got) {
-                return unexpected<error>(error(got.error(), 0));
-            }
-            if (!o.signature(head, *got)) {
-                return unexpected<error>(*o.failure());
-            }
-            if (!o.empty()) {
-                std::vector<uint8_t> h(size_t(o.header_size()));
-                auto hg = s.read_at(h.data(), h.size(), o.header_offset());
-                if (!hg) {
-                    return unexpected<error>(error(hg.error(), o.header_offset()));
-                }
-                bool plain = false;
-                if (!o.header(h.data(), *hg, plain)) {
-                    return unexpected<error>(*o.failure());
-                }
-                while (!plain) {
-                    if (!o.decode(s, plain)) {
-                        return unexpected<error>(*o.failure());
-                    }
-                }
-            }
-            return _finish(s, o, std::move(keys));
-        }
+        // The archive over bytes in memory (nothing throws: no source of the program's)
+        SGCL_API static expected<archive, error> _from(const slice<const byte>& data, const options& o) noexcept;
 
-        static expected<archive, error> _finish(const detail::Source& s, detail::Opener& o, std::unique_ptr<detail::sevenzip_aes::Keys> keys) noexcept {
-            if (o.failure()) {
-                return unexpected<error>(*o.failure());
-            }
-            auto impl = make_tracked<detail::Archive>();
-            impl->source = s;
-            if (!o.entries(impl->entries)) {
-                return unexpected<error>(*o.failure());
-            }
-            impl->streams = std::move(o.streams());
-            impl->keys = std::move(keys);
-            return archive(tracked_ptr<detail::Archive>(std::move(impl)));
-        }
+        SGCL_API static expected<archive, error> _open(const detail::Source& s, const limits& l, std::unique_ptr<detail::sevenzip_aes::Keys> keys);
+
+        SGCL_API static expected<archive, error> _finish(const detail::Source& s, detail::Opener& o, std::unique_ptr<detail::sevenzip_aes::Keys> keys) noexcept;
 
         tracked_ptr<detail::Archive> _impl;
     };
@@ -1069,150 +722,57 @@ namespace sgcl::compress::sevenzip {
         // place in the archive does not come back with it (an entry's
         // offset is a byte of its folder's output, not of the archive), so
         // it has none; neither has a failure of the file written
-        inline error from_reader(const io::error& e) noexcept {
-            if (&e.code().category() == &compress_category()) {
-                const auto code = static_cast<errc>(e.code().value());
-                return code == errc::wrong_password ? compress::detail::no_place(errc::wrong_password, string("7z: wrong password"))
-                       : code == errc::password_required ? compress::detail::no_place(errc::password_required, string("7z: password required"))
-                                                         : compress::detail::no_place(code, string());
-            }
-            return compress::detail::no_place(e);
-        }
+        SGCL_API error from_reader(const io::error& e) noexcept;
 
         // Every entry of the archive under the directory, in the archive's
         // order (one decoder a folder): directories made, files written
-        // with their mode and time, symbolic links made last (no file is
-        // written through a link the archive made); anti-items passed over.
-        // Every name is checked before anything is written: one that would
-        // leave the directory (an absolute path, a ".." climbing out, a
-        // '\\') is errc::insecure_path and nothing is written; a link whose
-        // target leaves the directory is errc::insecure_path when it is
-        // reached.
-        inline expected<void, error> extract_into(const archive& a, const string& directory, uint64_t max_size = limits{}.max_size) {
-            uint64_t total = 0;
-            for (const auto& e : a.entries()) {
-                if (!e.is_anti && !e.is_local()) {
-                    return unexpected<error>(compress::detail::no_place(errc::insecure_path, string("7z: an entry's name leaves the directory: ") + e.name));
-                }
-                // against what is left of the bound: a sum past 2^64 would wrap below it
-                if (max_size && e.size > max_size - total) {
-                    return unexpected<error>(compress::detail::no_place(errc::too_large, string("7z: the files are larger than max_size")));
-                }
-                total += e.size;
-            }
-            std::string root(directory.view());
-            if (!root.empty() && root.back() != '/') {
-                root += '/';
-            }
-            if (auto made = io::mkdir_all(string(root)); !made) {
-                return unexpected<error>(compress::detail::no_place(made.error()));
-            }
-            struct Link {
-                std::string path;
-                std::string target;
-            };
-            std::vector<Link> links;
-            for (auto [e, r] : a.walk()) {
-                if (e.is_anti) {
-                    continue;
-                }
-                const std::string path = root + std::string(e.name.view());
-                const uint32_t posix = (e.attributes & 0x8000) ? (e.attributes >> 16) & 0777 : 0;
-                if (e.is_directory) {
-                    if (auto made = io::mkdir_all(string(path), io::permissions(posix ? posix | 0700 : 0755)); !made) {
-                        return unexpected<error>(compress::detail::no_place(made.error()));
-                    }
-                    continue;
-                }
-                const auto slash = path.rfind('/');
-                if (auto made = io::mkdir_all(string(path.substr(0, slash))); !made) {
-                    return unexpected<error>(compress::detail::no_place(made.error()));
-                }
-                if (e.is_symlink()) {
-                    std::string target;
-                    byte buf[4096];
-                    for (;;) {
-                        auto n = r.read(buf);
-                        if (!n) {
-                            return unexpected<error>(from_reader(n.error()));
-                        }
-                        if (*n == 0) {
-                            break;
-                        }
-                        target.append(reinterpret_cast<const char*>(buf), *n);
-                        if (target.size() > 4096) {
-                            return unexpected<error>(compress::detail::no_place(errc::too_large, string("7z: a link's target of more than 4096 bytes")));
-                        }
-                    }
-                    if (!sgcl::io::detail::link_stays_inside(e.name.view(), target)) {
-                        return unexpected<error>(compress::detail::no_place(errc::insecure_path, string("7z: a link's target leaves the directory: ") + e.name));
-                    }
-                    links.push_back(Link{path, target});
-                    continue;
-                }
-                auto f = io::create(string(path), io::permissions(posix ? posix : 0644));
-                if (!f) {
-                    return unexpected<error>(compress::detail::no_place(f.error()));
-                }
-                auto copied = io::copy(*f, r);
-                if (!copied) {
-                    (void)f->close();
-                    return unexpected<error>(from_reader(copied.error()));
-                }
-                if (auto closed = f->close(); !closed) {
-                    return unexpected<error>(compress::detail::no_place(closed.error()));
-                }
-                if (e.modified) {
-                    (void)io::set_modified(string(path), io::file_time(e.modified->to_sys()));
-                }
-            }
-            for (const auto& l : links) {
-                if (auto made = io::symlink(string(l.target), string(l.path)); !made) {
-                    return unexpected<error>(compress::detail::no_place(made.error()));
-                }
-            }
-            return {};
-        }
+        // with their mode (no set-id bits) and time, symbolic links made
+        // last (no file is written through a link the archive made);
+        // anti-items passed over. Every entry is made under the directory's
+        // descriptor with no link followed (compress/detail/files.h,
+        // TreeWriter). Every name is checked before anything is written:
+        // one that would leave the directory (an absolute path, a ".."
+        // climbing out, a '\\') or go through a symbolic link of the archive
+        // is errc::insecure_path and nothing is written; a link whose target
+        // leaves the directory, or goes through another link of the archive,
+        // is errc::insecure_path when it is reached, and then no link is made.
+        // The limits are the options': max_size the files together (0:
+        // none), and the walk's, each folder's decoders under max_memory
+        // and an entry's end in its folder under max_size (0: no bound)
+        SGCL_API expected<void, error> extract_into(const archive& a, string_view directory, const limits& l);
     }
 
     // Every entry of the archive under the directory (made when it is not
-    // there): directories, files with their mode and modification time,
-    // symbolic links; a file there already is written over. A name that
-    // would leave the directory is errc::insecure_path, and then nothing
-    // is written; a link whose target leaves it is too. The options give
+    // there): directories, files with their mode (without setuid and setgid)
+    // and modification time, symbolic links; a file there already is
+    // replaced. A name that would leave the directory, or go through a
+    // symbolic link of the archive, is errc::insecure_path, and then nothing
+    // is written; a link whose target leaves it is too, when the link is
+    // reached, the files before it written (no link made), and so is a link
+    // there already on the way of an entry. A name longer than the system's
+    // PATH_MAX is the system's ENAMETOOLONG when it is reached. The options give
     // the password (options::password) and the limits: past
     // limit.max_size of the files together (1 GiB by default: an archive
-    // comes from outside; 0: none) nothing is written, errc::too_large.
+    // comes from outside; 0: none) nothing is written, errc::too_large;
+    // limit.max_memory bounds each folder's decoders (a dictionary, a PPMd
+    // model the header asks for: errc::too_large before it is made).
     //
-    //     compress::sevenzip::extract("backup.7z", "restored", {.password = secret});
-    SGCL_INLINE_HOT expected<void, error> extract(const string& archive_path, const string& directory, const options& o = {}) {
-        auto a = archive::open(archive_path, o);
-        if (!a) {
-            return unexpected<error>(a.error());
-        }
-        return detail::extract_into(*a, directory, o.limit.max_size);
-    }
+    //     compress::sevenzip::extract("backup.7z", "restored", {.password = "correct horse"});
+    // The archive is closed on every way out, its file and the keys made
+    // from the password let go before the return (RULES 3.13, 3.17).
+    SGCL_API expected<void, error> extract(string_view archive_path, string_view directory, const options& o = {});
 
     namespace detail {
-        inline async::task<expected<void, error>> async_extract(async::task<expected<archive, error>> opening, string directory, uint64_t max_size) noexcept {
-            auto a = co_await std::move(opening);
-            if (!a) {
-                co_return unexpected<error>(a.error());
-            }
-            archive opened = *a;
-            co_return co_await async::spawn_blocking([opened, directory, max_size] { return extract_into(opened, directory, max_size); });
-        }
+        SGCL_API async::task<expected<void, error>> async_extract(async::task<expected<archive, error>> opening, string directory, limits l) noexcept;
     }
 
     // The same in a task, the files written on the blocking pool; the
-    // password's keys made at the call, so the task needs nothing of the
-    // caller's bytes
-    SGCL_INLINE_HOT async::task<expected<void, error>> async_extract(string archive_path, string directory, options o = {}) noexcept {
-        return detail::async_extract(archive::async_open(std::move(archive_path), o), std::move(directory), o.limit.max_size);
-    }
+    // password's keys made at the call, so the task holds no copy of the
+    // password
+    SGCL_API async::task<expected<void, error>> async_extract(string archive_path, string directory, options o = {}) noexcept;
 }
 
-namespace sgcl::compress::sevenzip::detail {
+namespace sgcl::inline v1::compress::sevenzip::detail {
     namespace writing = sevenzip_writing;
 
     // Where a written archive goes: a file, written in order and its
@@ -1224,396 +784,41 @@ namespace sgcl::compress::sevenzip::detail {
         uint64_t base = 0;
         bool owned = false;
 
-        SGCL_INLINE_HOT expected<size_t, io::error> write(const slice<const byte>& b) {
+        SGCL_INLINE_HOT expected<size_t, io::error> write(span<const byte> b) {
             return file ? file.write(b) : buffer.write(b);
         }
 
-        async::task<expected<size_t, io::error>> async_write(slice<const byte> b) noexcept {
-            if (file) {
-                co_return co_await file.async_write(b);
-            }
-            co_return buffer.write(b);
-        }
+        SGCL_API async::task<expected<size_t, io::error>> async_write(slice<const byte> b) noexcept;
 
-        expected<void, io::error> write_start(const std::vector<uint8_t>& s) noexcept {
-            slice<const byte> b(reinterpret_cast<const byte*>(s.data()), s.size());
-            if (file) {
-                auto r = file.write_at(b, base);
-                if (!r) {
-                    return io::detail::fail(r);
-                }
-                return {};
-            }
-            auto at = buffer.seek(int64_t(base));
-            if (!at) {
-                return io::detail::fail(at);
-            }
-            (void)buffer.write(b);
-            (void)buffer.seek(0, io::seek_from::end);
-            return {};
-        }
+        SGCL_API expected<void, io::error> write_start(const std::vector<uint8_t>& s) noexcept;
     };
 
     // A writer's key and salt, made from the password once (2^19 rounds of
-    // SHA-256) in plain memory: by the writer when it is made, or at the
-    // call of async_create, on the caller's thread, so that the password's
-    // bytes never go to the blocking pool (DESIGN 300)
+    // SHA-256) in plain memory of one owner: by the writer when it is made,
+    // or at the call of async_create, on the caller's thread, so that the
+    // password's bytes never go to the blocking pool (DESIGN 300); moved
+    // from there into the job and the writer it makes
     struct WriteKey {
         crypto::secret<32> key;
         uint8_t salt[16] = {};
     };
 
-    inline std::shared_ptr<WriteKey> make_write_key(const slice<const byte>& password) noexcept {
-        sevenzip_aes::Props p;
-        p.k = sevenzip_aes::WriteRounds;
-        p.salt_size = 16;
-        sevenzip_aes::random_bytes(p.salt, 16);
-        sevenzip_aes::Password pw(std::string_view(reinterpret_cast<const char*>(password.data()), password.size()));
-        auto k = std::make_shared<WriteKey>(WriteKey{sevenzip_aes::derive(pw, p), {}});
-        for (int i = 0; i < 16; ++i) {
-            k->salt[i] = p.salt[i];
-        }
-        return k;
-    }
+    SGCL_API std::unique_ptr<WriteKey> make_write_key(const crypto::secret_text& password) noexcept;
 
     struct WriterAccess;
 
     // The state of a writer: its sink, its encoder (plain memory), the
     // records of what was written (std strings in plain memory), the entry
     // and the folder being written, the first error
-    class WriterState {
-    public:
-        static constexpr size_t FlushAt = size_t(256) << 10;
-        static constexpr size_t Head = 4096;   // the first bytes an entry's filter is judged by
-
-        SGCL_INLINE_HOT WriterState(Sink sink, const options& o, std::shared_ptr<WriteKey> key = nullptr) noexcept
-        : _sink(std::move(sink)), _o(o), _key(std::move(key)) {
-        }
-
-        optional<error> error_;
-
-        // e kept, unless an error is kept already: a failure of the sink or
-        // the caller's mistake, neither with a place (no data is read)
-        void fail(const error& e) noexcept {
-            if (!error_) {
-                error_ = e;
-            }
-        }
-
-        SGCL_INLINE_HOT bool ok() const noexcept {
-            return !error_;
-        }
-
-        bool closed = false;
-        uint64_t current = 0;   // the id of the entry being written (0: none)
-
-        // The options checked and the encoder made, the signature header's
-        // place taken
-        void start() noexcept {
-            int level = _o.level.value();
-            if (level < 0) {
-                fail(compress::detail::no_place(errc::invalid_argument, string("7z: a level of 0..9")));
-                return;
-            }
-            if (uint8_t(_o.method) > uint8_t(method::copy)) {
-                fail(compress::detail::no_place(errc::invalid_argument, string("7z: an unknown method")));
-                return;
-            }
-            _encoder = std::make_unique<writing::FolderEncoder>(writing::Method(_o.method), level);
-            _block = _o.solid_block ? _o.solid_block : _encoder->solid_block();
-            if (!_key && _o.password) {
-                _key = make_write_key(*_o.password);
-            }
-            _o.password.reset();   // the caller's bytes not pointed to past this
-            if (_key) {
-                _encoder->encrypt(std::move(_key->key), _key->salt);
-                _key.reset();
-            }
-            _out.assign(fmt::SignatureSize, 0);   // the signature header, written again at the end
-        }
-
-        // A new entry (the one before ended); its id
-        uint64_t begin(const string& name, const entry_info& info, bool directory) noexcept {
-            end();
-            if (!ok()) {
-                return 0;
-            }
-            if (closed) {
-                fail(compress::detail::no_place(io::error(io::errc::closed, "create", "7z")));
-                return 0;
-            }
-            std::string n(name.view());
-            while (n.size() > 1 && n.back() == '/') {
-                n.pop_back();
-            }
-            writing::FileRecord r;
-            if (n.empty() || n.find('\0') != std::string::npos || !writing::utf8_to_utf16(n, r.name)) {
-                fail(compress::detail::no_place(errc::invalid_argument, string("7z: an entry name that is empty, has a NUL or is not UTF-8")));
-                return 0;
-            }
-            r.directory = directory;
-            r.has_time[2] = true;
-            r.time[2] = info.modified ? writing::filetime_of_unix_nano(info.modified->unix_nano()) : writing::filetime_now();
-            if (info.created) {
-                r.has_time[0] = true;
-                r.time[0] = writing::filetime_of_unix_nano(info.created->unix_nano());
-            }
-            if (info.accessed) {
-                r.has_time[1] = true;
-                r.time[1] = writing::filetime_of_unix_nano(info.accessed->unix_nano());
-            }
-            if (info.attributes) {
-                r.attributes = *info.attributes;
-            } else {
-                unsigned mode = info.mode ? unsigned(*info.mode) : directory ? 0755u : info.symlink ? 0777u : 0644u;
-                uint32_t type = directory ? 040000 : info.symlink ? 0120000 : 0100000;
-                r.attributes = (directory ? 0x10u : 0x20u) | ((mode & 0200) ? 0u : 1u) | 0x8000u | ((type | (mode & 07777)) << 16);
-            }
-            _entry = std::move(r);
-            _entry_crc = hash::crc32();
-            _head.clear();
-            _decided = false;
-            _open = true;
-            current = ++_ids;
-            if (directory) {
-                end();
-            }
-            return current;
-        }
-
-        // Data of entry id
-        optional<io::error> write(uint64_t id, const uint8_t* p, size_t n) noexcept {
-            if (!ok()) {
-                return _io_error();
-            }
-            if (id != current || !_open || closed) {
-                return io::error(io::errc::closed, "write", "7z");   // the entry's own: the archive goes on
-            }
-            if (_entry.directory && n) {
-                fail(compress::detail::no_place(errc::invalid_argument, string("7z: data for a directory")));
-                return _io_error();
-            }
-            _entry_crc.update(slice<const byte>(reinterpret_cast<const byte*>(p), n));
-            _entry.size += n;
-            if (!_decided) {
-                size_t k = std::min(n, Head - _head.size());
-                _head.insert(_head.end(), p, p + k);
-                p += k;
-                n -= k;
-                if (_head.size() < Head) {
-                    return nullopt;
-                }
-                _decide();
-            }
-            if (n) {
-                _code(p, n);
-            }
-            return nullopt;
-        }
-
-        // The entry being written ended: its record made
-        void end() noexcept {
-            if (!_open) {
-                return;
-            }
-            _open = false;
-            current = 0;
-            if (!ok()) {
-                return;
-            }
-            if (_entry.size || !_head.empty()) {
-                if (!_decided) {
-                    _decide();
-                }
-                _entry.stream = true;
-                _entry.crc = _entry_crc.value();
-                _folder.sizes.push_back(_entry.size);
-                _folder.crcs.push_back(_entry.crc);
-            }
-            _files.push_back(std::move(_entry));
-            _entry = writing::FileRecord();
-        }
-
-        // The bytes made and not yet written
-        SGCL_INLINE_HOT std::vector<uint8_t>& out() noexcept {
-            return _out;
-        }
-
-        optional<io::error> flush() {
-            if (_out.empty() || !ok()) {
-                return ok() ? optional<io::error>() : _io_error();
-            }
-            auto r = _sink.write(slice<const byte>(reinterpret_cast<const byte*>(_out.data()), _out.size()));
-            _written += _out.size();
-            _out.clear();
-            if (!r) {
-                fail(compress::detail::no_place(r.error()));
-                return _io_error();
-            }
-            return nullopt;
-        }
-
-        // A task's: the bytes through a managed block the write's slice holds
-        async::task<optional<io::error>> async_flush() noexcept {
-            if (_out.empty() || !ok()) {
-                co_return ok() ? optional<io::error>() : _io_error();
-            }
-            size_t at = 0;
-            while (at < _out.size()) {
-                if (!_managed) {
-                    _managed = make_tracked<ByteBlock<32768>>();
-                }
-                size_t k = std::min<size_t>(_out.size() - at, 32768);
-                sgcl::detail::copy_bytes(_managed->data(), _out.data() + at, k);
-                auto r = co_await _sink.async_write(slice<const byte>(tracked_ptr<const void>(_managed), _managed->data(), k));
-                if (!r) {
-                    _written += at;
-                    _out.clear();
-                    fail(compress::detail::no_place(r.error()));
-                    co_return _io_error();
-                }
-                at += k;
-            }
-            _written += _out.size();
-            _out.clear();
-            co_return nullopt;
-        }
-
-        // The last folder, the header packed, the signature header at the start
-        void finish() noexcept {
-            end();
-            if (!ok()) {
-                return;
-            }
-            _end_folder();
-            auto plain = writing::header(_folders, _files);
-            uint64_t pack = _position() - fmt::SignatureSize;
-            std::vector<uint8_t> encoded;
-            if (!_files.empty()) {
-                std::vector<uint8_t> packed;
-                bool hide = _encoder->key() && _o.encrypt_header;
-                writing::packed_header(plain, pack, packed, encoded, hide ? _encoder->key() : nullptr, _encoder->salt());
-                _out.insert(_out.end(), packed.begin(), packed.end());
-                pack += packed.size();
-                _out.insert(_out.end(), encoded.begin(), encoded.end());
-            } else {
-                pack = 0;
-            }
-            _start = writing::signature(pack, encoded);
-        }
-
-        SGCL_INLINE_HOT optional<io::error> write_start() noexcept {
-            if (!ok()) {
-                return _io_error();
-            }
-            auto r = _sink.write_start(_start);
-            if (!r) {
-                fail(compress::detail::no_place(r.error()));
-                return _io_error();
-            }
-            return nullopt;
-        }
-
-        // The encoder and the records given back: plain memory the collector
-        // does not see, which would wait for it otherwise
-        SGCL_INLINE_HOT void release() noexcept {
-            _encoder.reset();
-            std::vector<writing::FileRecord>().swap(_files);
-            std::vector<writing::FolderRecord>().swap(_folders);
-            std::vector<uint8_t>().swap(_out);
-            std::vector<uint8_t>().swap(_head);
-        }
-
-        SGCL_INLINE_HOT optional<error> close_sink() noexcept {
-            if (_sink.owned && _sink.file) {
-                auto r = _sink.file.close();
-                if (!r && ok()) {
-                    fail(compress::detail::no_place(r.error()));
-                }
-            }
-            return error_;
-        }
-
-        io::error _io_error() const noexcept {
-            return to_io_error(*error_, "7z");
-        }
-
-    private:
-        SGCL_INLINE_HOT uint64_t _position() const noexcept {
-            return _written + _out.size();
-        }
-
-        // The entry's filter judged by its first bytes, and the folder it
-        // goes into: a new one when the archive is not solid, the filter
-        // differs from the folder's, or the folder took its block
-        void _decide() noexcept {
-            _decided = true;
-            writing::FilterChoice f;
-            bool coded = _o.method != method::copy;   // as 7-Zip: a filter before every coder but Copy
-            if (_o.auto_filters && coded && !_entry.directory && (_entry.attributes >> 16 & 0170000) != 0120000) {
-                f = writing::detect(_head.data(), _head.size());
-            }
-            if (_folder_open && (!_o.solid || !(f == _folder_filter) || _encoder->unpacked() >= _block)) {
-                _end_folder();
-            }
-            if (!_folder_open) {
-                _encoder->start(f);
-                _folder_filter = f;
-                _folder_open = true;
-                _folder = writing::FolderRecord();
-                _folder_start = _position();
-            }
-            if (!_head.empty()) {
-                _code(_head.data(), _head.size());
-            }
-        }
-
-        SGCL_INLINE_HOT void _code(const uint8_t* p, size_t n) noexcept {
-            _encoder->write(p, n, _out);
-        }
-
-        void _end_folder() noexcept {
-            if (!_folder_open) {
-                return;
-            }
-            _encoder->finish(_out);
-            _folder.coders = _encoder->coders();
-            _folder.coder_sizes = _encoder->coder_sizes();
-            _folder.unpacked = _encoder->unpacked();
-            _folder.packed = _position() - _folder_start;
-            _folders.push_back(std::move(_folder));
-            _folder = writing::FolderRecord();
-            _folder_open = false;
-        }
-
-        Sink _sink;
-        options _o;
-        std::shared_ptr<WriteKey> _key;   // a key made before the writer (async_create), plain memory
-        std::unique_ptr<writing::FolderEncoder> _encoder;
-        uint64_t _block = 0;
-        std::vector<uint8_t> _out;
-        uint64_t _written = 0;
-        tracked_ptr<ByteBlock<32768>> _managed;
-        std::vector<writing::FileRecord> _files;
-        std::vector<writing::FolderRecord> _folders;
-        writing::FileRecord _entry;
-        hash::crc32 _entry_crc;
-        std::vector<uint8_t> _head;
-        bool _decided = false;
-        bool _open = false;
-        uint64_t _ids = 0;
-        bool _folder_open = false;
-        writing::FilterChoice _folder_filter;
-        writing::FolderRecord _folder;
-        uint64_t _folder_start = 0;
-        std::vector<uint8_t> _start;
-    };
+    class WriterState;   // src/compress/sevenzip_state.h (the library's alone)
 
     // The writer of one entry's data: a managed object of its own holding
     // the writer's state; its writes end when the next entry begins
     class EntryWriter final
     : public io::mixin::writer<EntryWriter> {
     public:
+        using families = sgcl::families<io::family::writer>;
+
         using io::mixin::writer<EntryWriter>::write;
         using io::mixin::writer<EntryWriter>::async_write;
 
@@ -1621,51 +826,14 @@ namespace sgcl::compress::sevenzip::detail {
         : _state(s), _id(id) {
         }
 
-        SGCL_INLINE_HOT expected<size_t, io::error> write(const slice<const byte>& data) {
-            auto& s = *_state;
-            if (auto e = s.write(_id, reinterpret_cast<const uint8_t*>(data.data()), data.size())) {
-                return io::detail::fail(*e);
-            }
-            if (s.out().size() >= WriterState::FlushAt) {
-                if (auto e = s.flush()) {
-                    return io::detail::fail(*e);
-                }
-            }
-            return data.size();
-        }
+        SGCL_API expected<size_t, io::error> write(span<const byte> data);
 
         // A task's: the work in portions of 64 KB, the worker let go
         // between them, the output written through a managed block
-        async::task<expected<size_t, io::error>> async_write(slice<const byte> data) noexcept {
-            size_t at = 0;
-            do {
-                size_t k = std::min<size_t>(data.size() - at, Portion);
-                if (auto e = _state->write(_id, reinterpret_cast<const uint8_t*>(data.data()) + at, k)) {
-                    co_return io::detail::fail(*e);
-                }
-                at += k;
-                if (_state->out().size() >= WriterState::FlushAt) {
-                    if (auto e = co_await _state->async_flush()) {
-                        co_return io::detail::fail(*e);
-                    }
-                }
-                if (at < data.size()) {
-                    co_await async::yield();
-                }
-            } while (at < data.size());
-            co_return data.size();
-        }
+        SGCL_API async::task<expected<size_t, io::error>> async_write(slice<const byte> data) noexcept;
 
         // Ends the entry (the next create ends it too)
-        SGCL_INLINE_HOT expected<void, io::error> close() noexcept {
-            if (_state->current == _id) {
-                _state->end();
-            }
-            if (!_state->ok()) {
-                return io::detail::fail(_state->_io_error());
-            }
-            return {};
-        }
+        SGCL_API expected<void, io::error> close() noexcept;
 
     private:
         static constexpr size_t Portion = size_t(64) << 10;
@@ -1675,54 +843,38 @@ namespace sgcl::compress::sevenzip::detail {
     };
 }
 
-namespace sgcl::compress::sevenzip {
+namespace sgcl::inline v1::compress::sevenzip {
     // An archive written entry after entry, as 7-Zip writes it: the data of
     // entries into folders (solid by default, a new folder at a new filter
     // or past the block), encoded as it comes, never held whole; at close
     // the header, packed with LZMA, and the signature header at the start,
     // which is why the output must seek (a file, or an io::buffer).
     // Every error is kept as the first — a failure of the output, and the
-    // caller's own (a name that is not UTF-8, data for a directory, anything
-    // after close): everything after it is refused and close() returns it.
+    // caller's own (a name that is not UTF-8 or leaves the directory, data
+    // for a directory, anything after close): every add, add_file,
+    // add_directory and close after it returns it and writes nothing, and
+    // create gives an entry writer whose writes give it.
     // A write to an entry that ended is that write's own io::errc::closed,
     // not kept: the archive goes on. No error of the writer has a place:
     // its message is the words alone. Moved, not copied.
     class writer {
     public:
+        using families = sgcl::families<family::archive_writer>;
+
         SGCL_INLINE_HOT explicit writer(const string& path) noexcept
         : writer(path, options{}) {
         }
 
         // A file made at the path (closed by close()); failing to make it
         // is the writer's first error
-        writer(const string& path, const options& o) noexcept {
-            detail::Sink s;
-            auto f = io::create(path);
-            if (f) {
-                s.file = *f;
-                s.owned = true;
-            }
-            _init(std::move(s), o);
-            if (!f) {
-                _state->fail(compress::detail::no_place(f.error()));
-            }
-        }
+        SGCL_API writer(const string& path, const options& o) noexcept;
 
-        SGCL_INLINE_HOT explicit writer(const io::file& file) noexcept
+        SGCL_INLINE_HOT explicit writer(const io::file& file)
         : writer(file, options{}) {
         }
 
         // Into a file from where it stands; the file is the caller's to close
-        writer(const io::file& file, const options& o) noexcept {
-            detail::Sink s;
-            s.file = file;
-            auto at = file.seek(0, io::seek_from::current);
-            s.base = at ? *at : 0;
-            _init(std::move(s), o);
-            if (!at) {
-                _state->fail(compress::detail::no_place(at.error()));
-            }
-        }
+        SGCL_API writer(const io::file& file, const options& o);
 
         SGCL_INLINE_HOT explicit writer(const io::buffer& b) noexcept
         : writer(b, options{}) {
@@ -1756,219 +908,133 @@ namespace sgcl::compress::sevenzip {
             return *this;
         }
 
-        // A writer of the entry's data (the entry before it ended). No
-        // error here: one is kept, and the entry writer's writes give it.
-        SGCL_INLINE_HOT io::writer create(const string& name) noexcept {
+        // A writer of the entry's data (the entry before it ended); a name
+        // ending in '/' a directory, which takes no data. The error of this
+        // entry (a name refused, a create after the close) is kept and
+        // returned; once an error was kept before, an entry writer whose
+        // writes give it, so that a program writing freely and checking at
+        // the close never throws from `*w` (zip's form, DESIGN 1023). No
+        // async_create: a 7z entry's start writes nothing to the output
+        // (the one before it ends into the folder's records), so it does
+        // not wait, and RULES §4 "Waiting" gives no task form to what does
+        // not wait; zip's create writes the entry's local header
+        SGCL_INLINE_HOT expected<io::writer, error> create(string_view name) noexcept {
             return create(name, entry_info{});
         }
 
-        SGCL_INLINE_HOT io::writer create(const string& name, const entry_info& info) noexcept {
-            uint64_t id = _state->begin(name, info, false);
-            return io::writer(make_tracked<detail::EntryWriter>(_state, id));
+        SGCL_API expected<io::writer, error> create(string_view name, const entry_info& info) noexcept;
+
+        // A whole entry; a name ending in '/' a directory (data for it is
+        // errc::invalid_argument, kept). The writer's kept error, of this
+        // call or of one before it: a name refused, an entry after the
+        // close (the io error io::errc::closed in the compress error), a
+        // failure of the output when this add's data took the gathered
+        // output past a quarter of a megabyte and it was written. A success
+        // says the entry was taken and coded, not that its bytes reached
+        // the output: the last quarter megabyte, the header and the
+        // signature header are written at close(), whose result says that
+        SGCL_INLINE_HOT expected<void, error> add(string_view name, span<const byte> data) {
+            return add(name, data, entry_info{});
         }
 
-        // A whole entry
-        SGCL_INLINE_HOT void add(const string& name, const slice<const byte>& data) {
-            add(name, data, entry_info{});
-        }
+        SGCL_API expected<void, error> add(string_view name, span<const byte> data, const entry_info& info);
 
-        SGCL_INLINE_HOT void add(const string& name, const slice<const byte>& data, const entry_info& info) {
-            uint64_t id = _state->begin(name, info, false);
-            if (id) {
-                detail::EntryWriter w(_state, id);
-                (void)w.write(data);
-                _state->end();
-            }
-        }
+        // The task's forms: the data coded in portions of 64 KB, the worker
+        // let go between them, the output written through a managed block;
+        // the task holds the writer's state, never the writer, which may be
+        // moved or let go of meanwhile
+        SGCL_API async::task<expected<void, error>> async_add(string name, slice<const byte> data) noexcept;
+
+        SGCL_API async::task<expected<void, error>> async_add(string name, slice<const byte> data, entry_info info) noexcept;
 
         // The file at path as a whole entry, with its mode and its time,
         // read a block at a time: named by the file's own name
-        // (path::base), or by `name`. Unlike add, it gives its error: a
-        // path that is not a regular file (links followed) or does not
-        // open is the error of this call alone, nothing begun and the
-        // archive going on; a writer that failed or is closed gives its
-        // error, and a read that fails once the entry has begun is kept,
-        // as every error of the archive
-        SGCL_INLINE_HOT expected<void, error> add_file(const string& path) {
-            return add_file(path, io::path::base(path));
+        // (path::base), or by `name`. A path that is not a regular file
+        // (links followed) or does not open is the error of this call
+        // alone, nothing begun and the archive going on; a writer that
+        // failed or is closed gives its error, and a read that fails once
+        // the entry has begun is kept, as every error of the archive
+        SGCL_API expected<void, error> add_file(string_view path);
+
+        SGCL_API expected<void, error> add_file(string_view path, string_view name);
+
+        // The task's forms: the file's stat, open and close on the blocking
+        // pool, its data read by the file's async_read
+        SGCL_API async::task<expected<void, error>> async_add_file(string path) noexcept;
+
+        SGCL_API async::task<expected<void, error>> async_add_file(string path, string name) noexcept;
+
+        // A directory; the writer's kept error, as add's. No task form: it
+        // writes nothing to the output, so it does not wait (RULES §4
+        // "Waiting")
+        SGCL_INLINE_HOT expected<void, error> add_directory(string_view name) noexcept {
+            return add_directory(name, entry_info{});
         }
 
-        expected<void, error> add_file(const string& path, const string& name) {
-            auto& s = *_state;
-            if (!s.ok() || s.closed) {
-                (void)s.begin(name, entry_info{}, false);   // the kept error, or the one of an entry after close
-                return unexpected<error>(*s.error_);
-            }
-            auto source = compress::detail::open_source(path, name, "7z");
-            if (!source) {
-                return unexpected<error>(source.error());
-            }
-            entry_info info;
-            info.modified = compress::detail::datetime_of(source->info.modified);
-            info.mode = io::permissions(unsigned(source->info.mode) & 07777);
-            uint64_t id = s.begin(name, info, false);
-            if (id) {
-                detail::EntryWriter w(_state, id);
-                auto copied = io::copy(w, source->file);
-                if (!copied && s.ok()) {
-                    s.fail(compress::detail::archive_error(copied.error()));   // the read failed: the entry would end short
-                }
-                s.end();
-            }
-            (void)source->file.close();
-            if (!s.ok()) {
-                return unexpected<error>(*s.error_);
-            }
-            return {};
-        }
-
-        SGCL_INLINE_HOT void add_directory(const string& name) noexcept {
-            add_directory(name, entry_info{});
-        }
-
-        SGCL_INLINE_HOT void add_directory(const string& name, const entry_info& info) noexcept {
-            (void)_state->begin(name, info, true);
-        }
+        SGCL_API expected<void, error> add_directory(string_view name, const entry_info& info) noexcept;
 
         // The last entry and folder ended, the header and the signature
         // header written; a file made from a path closed. The first error,
         // if any. A second close does nothing more.
-        expected<void, error> close() {
-            auto& s = *_state;
-            if (!s.closed) {
-                s.finish();
-                (void)s.flush();
-                (void)s.write_start();
-                s.closed = true;
-                (void)s.close_sink();
-                s.release();
-            }
-            if (s.error_) {
-                return unexpected<error>(*s.error_);
-            }
-            return {};
-        }
+        SGCL_API expected<void, error> close();
 
-        async::task<expected<void, error>> async_close() noexcept {
-            tracked_ptr<detail::WriterState> keep = _state;
-            auto& s = *keep;
-            if (!s.closed) {
-                s.finish();
-                (void)co_await s.async_flush();
-                (void)s.write_start();
-                s.closed = true;
-                (void)s.close_sink();
-                s.release();
-            }
-            if (s.error_) {
-                co_return unexpected<error>(*s.error_);
-            }
-            co_return expected<void, error>();
-        }
+        // The task's form, holding the writer's state, never the writer
+        SGCL_API async::task<expected<void, error>> async_close() noexcept;
 
         // Whether close() was called (it ran, whether or not it succeeded)
-        SGCL_INLINE_HOT bool is_closed() const noexcept {
-            return _state->closed;
-        }
+        SGCL_API bool is_closed() const noexcept;
 
         // The first error, kept
-        SGCL_INLINE_HOT const optional<error>& last_error() const noexcept {
-            return _state->error_;
-        }
+        SGCL_API const optional<error>& last_error() const noexcept;
 
     private:
         friend struct detail::WriterAccess;
 
-        writer() = default;
+        // async_create's writer, its key made at the call: every constructor
+        // makes the state, and a move leaves the other a closed one of its
+        // own (_left_closed), so no writer is ever empty
+        SGCL_INLINE_HOT writer(detail::Sink s, const options& o, std::unique_ptr<detail::WriteKey> key) noexcept {
+            _init(std::move(s), o, std::move(key));
+        }
 
         // Moved from: a state of its own, closed, with no sink and no encoder
-        SGCL_INLINE_HOT void _left_closed() noexcept {
-            _state = make_tracked<detail::WriterState>(detail::Sink(), options());
-            _state->closed = true;
-        }
+        SGCL_API void _left_closed() noexcept;
 
-        SGCL_INLINE_HOT void _init(detail::Sink s, const options& o, std::shared_ptr<detail::WriteKey> key = nullptr) noexcept {
-            _state = make_tracked<detail::WriterState>(std::move(s), o, std::move(key));
-            _state->start();
-        }
+        SGCL_API void _init(detail::Sink s, const options& o, std::unique_ptr<detail::WriteKey> key = nullptr) noexcept;
+
+        // The task's forms: the state held by value for the whole of the
+        // task, never this (the writer may be moved or let go of before
+        // the task first runs: DESIGN 866, 1023)
+        SGCL_API static async::task<expected<void, error>> _co_add(tracked_ptr<detail::WriterState> s, string name, slice<const byte> data, entry_info info) noexcept;
+
+        SGCL_API static async::task<expected<void, error>> _co_add_file(tracked_ptr<detail::WriterState> s, string path, string name) noexcept;
+
+        SGCL_API static async::task<expected<void, error>> _co_close(tracked_ptr<detail::WriterState> s) noexcept;
 
         tracked_ptr<detail::WriterState> _state;
     };
 }
 
-namespace sgcl::compress::sevenzip::detail {
-    // A writer at a path with a key made before it (async_create)
+namespace sgcl::inline v1::compress::sevenzip::detail {
+    struct WriterHeld;   // src/compress/sevenzip_state.h
+
+    // A writer at a path with a key made before it (async_create); the
+    // tests' look at what its state still holds
     struct WriterAccess {
-        static writer make(const string& path, const options& o, std::shared_ptr<WriteKey> key) noexcept {
-            if (!key) {
-                return writer(path, o);
-            }
-            writer w;
-            Sink s;
-            auto f = io::create(path);
-            if (f) {
-                s.file = *f;
-                s.owned = true;
-            }
-            w._init(std::move(s), o, std::move(key));
-            if (!f) {
-                w._state->fail(compress::detail::no_place(f.error()));
-            }
-            return w;
-        }
+        SGCL_API static writer make(const string& path, const options& o, std::unique_ptr<WriteKey> key) noexcept;
+        SGCL_API static WriterHeld held(const writer& w) noexcept;
     };
 }
 
-namespace sgcl::compress::detail {
-    inline expected<void, error> sevenzip_create(const string& directory, const string& archive_path, const sevenzip::options& o,
-                                                 std::shared_ptr<sevenzip::detail::WriteKey> key = nullptr) {
-        auto tree = list_tree(directory);
-        if (!tree) {
-            return unexpected(tree.error());
-        }
-        sevenzip::writer w = sevenzip::detail::WriterAccess::make(archive_path, o, std::move(key));
-        for (const auto& t : *tree) {
-            sevenzip::entry_info info;
-            info.modified = datetime_of(t.modified);
-            info.mode = io::permissions(unsigned(t.mode) & 07777);
-            if (t.type == io::file_type::directory) {
-                w.add_directory(string(t.name), info);
-                continue;
-            }
-            info.symlink = t.type == io::file_type::symlink;
-            io::writer out = w.create(string(t.name), info);
-            if (info.symlink) {
-                (void)out.write(slice<const byte>(reinterpret_cast<const byte*>(t.target.data()), t.target.size()));
-                continue;
-            }
-            auto in = io::open(string(t.path));
-            if (!in) {
-                (void)w.close();
-                (void)io::remove(archive_path);
-                return unexpected(no_place(in.error()));
-            }
-            auto copied = io::copy(out, *in);
-            (void)in->close();
-            if (!copied) {
-                // the writer's own failure is its first error; otherwise the read failed
-                error e = w.last_error() ? *w.last_error() : archive_error(copied.error());
-                (void)w.close();
-                (void)io::remove(archive_path);
-                return unexpected(std::move(e));
-            }
-        }
-        auto r = w.close();
-        if (!r) {
-            (void)io::remove(archive_path);
-        }
-        return r;
-    }
+namespace sgcl::inline v1::compress::detail {
+    SGCL_API expected<void, error> sevenzip_create(string_view directory, string_view archive_path, const sevenzip::options& o,
+                                                 std::unique_ptr<sevenzip::detail::WriteKey> key = nullptr);
 }
 
-namespace sgcl::compress::sevenzip {
+namespace sgcl::inline v1::compress::sevenzip {
     namespace detail {
-        inline async::task<expected<void, error>> sevenzip_create_task(string directory, string archive_path, options o, std::shared_ptr<WriteKey> key) noexcept {
-            co_return co_await async::spawn_blocking([directory, archive_path, o, key] { return compress::detail::sevenzip_create(directory, archive_path, o, key); });
+        inline async::task<expected<void, error>> sevenzip_create_task(string directory, string archive_path, options o, std::unique_ptr<WriteKey> key) noexcept {
+            co_return co_await async::spawn_blocking([directory, archive_path, o, key = std::move(key)]() mutable { return compress::detail::sevenzip_create(directory, archive_path, o, std::move(key)); });
         }
     }
 
@@ -1978,16 +1044,32 @@ namespace sgcl::compress::sevenzip {
     // entries named from the directory, in lexical order, with their mode
     // and time; symbolic links as links; a socket, a device or a fifo left
     // out. A failure removes the file.
-    SGCL_INLINE_HOT expected<void, error> create(const string& directory, const string& archive_path, const options& o = {}) {
-        return compress::detail::sevenzip_create(directory, archive_path, o);
-    }
+    SGCL_API expected<void, error> create(string_view directory, string_view archive_path, const options& o = {});
 
     // The same in a task, on the blocking pool. A password's key is made
     // at the call, on this thread (about 12 ms), as async_extract makes
-    // its keys: the caller's bytes never go to the pool (DESIGN 300)
+    // its keys: the password never goes to the pool (DESIGN 300), the
+    // options' copy zeroed here
     SGCL_INLINE_HOT async::task<expected<void, error>> async_create(string directory, string archive_path, options o = {}) noexcept {
-        std::shared_ptr<detail::WriteKey> key = o.password ? detail::make_write_key(*o.password) : nullptr;
+        std::unique_ptr<detail::WriteKey> key = o.password ? detail::make_write_key(*o.password) : nullptr;
         o.password.reset();
         return detail::sevenzip_create_task(std::move(directory), std::move(archive_path), std::move(o), std::move(key));
     }
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::compress::sevenzip::entry) == 128);
+    static_assert(alignof(sgcl::compress::sevenzip::entry) == 8);
+    static_assert(sizeof(sgcl::compress::sevenzip::options) == 160);
+    static_assert(alignof(sgcl::compress::sevenzip::options) == 8);
+    static_assert(sizeof(sgcl::compress::sevenzip::entry_info) == 96);
+    static_assert(alignof(sgcl::compress::sevenzip::entry_info) == 8);
+    static_assert(sizeof(sgcl::compress::sevenzip::archive) == 8);
+    static_assert(alignof(sgcl::compress::sevenzip::archive) == 8);
+    static_assert(sizeof(sgcl::compress::sevenzip::writer) == 8);
+    static_assert(alignof(sgcl::compress::sevenzip::writer) == 8);
+}
+#endif
+// ABI layout end

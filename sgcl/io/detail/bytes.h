@@ -5,38 +5,67 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../../core/array.h"
-#include "../../core/config.h"
-#include "../../core/detail/bytes.h"
-#include "../../core/make_tracked.h"
-#include "../../core/vector.h"
-#include "../../core/slice.h"
-#include "../../core/string.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/array.h>
+#include <sgcl/core/detail/bytes.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/family.h>
+#include <sgcl/core/vector.h>
+#include <sgcl/core/slice.h>
+#include <sgcl/core/string.h>
 
 #include <array>
 #include <cstddef>
-#include <memory>
 #include <string>
 #include <string_view>
+#include <type_traits>
 
-namespace sgcl::io {
+namespace sgcl::inline v1::io {
     namespace detail {
         // The bytes of a string, as a slice that holds it; of a text
-        // slice, the same owner; of a literal, none
+        // slice, the same owner; of a C string or a view, which have no
+        // owner, a span (DESIGN 825)
         SGCL_INLINE_HOT slice<const byte> bytes_of(const string& s) noexcept {
             return as_bytes(s.as_slice());
         }
 
-        SGCL_INLINE_HOT slice<const byte> bytes_of(const slice<const char>& s) noexcept {
+        SGCL_INLINE_HOT slice<const byte> bytes_of(const string_slice& s) noexcept {
             return as_bytes(s);
         }
 
-        SGCL_INLINE_HOT slice<const byte> bytes_of(const char* s) noexcept {
-            return slice<const byte>(reinterpret_cast<const byte*>(s), std::char_traits<char>::length(s));
+        SGCL_INLINE_HOT span<const byte> bytes_of(const char* s) noexcept {
+            return span<const byte>(reinterpret_cast<const byte*>(s), std::char_traits<char>::length(s));
         }
 
-        SGCL_INLINE_HOT slice<const byte> bytes_of(std::string_view s) noexcept {
-            return slice<const byte>(reinterpret_cast<const byte*>(s.data()), s.size());
+        SGCL_INLINE_HOT span<const byte> bytes_of(std::string_view s) noexcept {
+            return span<const byte>(reinterpret_cast<const byte*>(s.data()), s.size());
+        }
+
+        // The bytes of a text argument (sgcl::detail::TextArgument: a
+        // literal or another array of char up to its first NUL or its end,
+        // a std::string_view, a text slice, a std::string) where they lie,
+        // for a call that reads them and keeps nothing
+        template<class T>
+        requires sgcl::detail::TextArgument<T>
+        SGCL_INLINE_HOT span<const byte> text_span(const T& t) noexcept {
+            if constexpr (std::is_array_v<T>) {
+                const char* nul = std::char_traits<char>::find(t, std::extent_v<T>, '\0');
+                return span<const byte>(reinterpret_cast<const byte*>(t), nul ? size_t(nul - t) : std::extent_v<T>);
+            } else {
+                return span<const byte>(reinterpret_cast<const byte*>(t.data()), t.size());
+            }
+        }
+
+        // Bytes copied into a managed block of their own, which the slice
+        // returned holds: what a task keeps past the call when it was given
+        // memory without an owner; any length (a text past a string's
+        // UINT32_MAX characters too)
+        SGCL_INLINE_HOT slice<const byte> copied_bytes(span<const byte> b) {
+            const vector<byte> copy(b.begin(), b.end());
+            return copy.as_slice();
         }
 
         // The bytes as characters: a std view (for the algorithms), a
@@ -45,8 +74,8 @@ namespace sgcl::io {
             return std::string_view(reinterpret_cast<const char*>(b.data()), b.size());
         }
 
-        SGCL_INLINE_HOT slice<const char> text_slice_of(const slice<const byte>& b) noexcept {
-            return slice<const char>(b.owner(), reinterpret_cast<const char*>(b.data()), b.size());
+        SGCL_INLINE_HOT string_slice text_slice_of(const slice<const byte>& b) noexcept {
+            return string_slice(b.owner(), reinterpret_cast<const char*>(b.data()), b.size());
         }
 
         SGCL_INLINE_HOT string text_of(const slice<const byte>& b) {
@@ -78,7 +107,7 @@ namespace sgcl::io {
         // (done()), a new one made while it may still be read.
         class AsyncStage {
         public:
-            SGCL_INLINE_HOT slice<const byte> stage(const slice<const byte>& data) noexcept {
+            SGCL_INLINE_HOT slice<const byte> stage(span<const byte> data) noexcept {
                 const size_t n = data.size();
                 if (_in_flight || _block.size() < n) {
                     _block = _room(n);
@@ -101,18 +130,7 @@ namespace sgcl::io {
             }
 
         private:
-            static slice<byte> _room(size_t n) noexcept {
-                if (n <= config::io_buffer_size) {
-                    tracked_ptr b = make_tracked<IoBlock>();
-                    return slice<byte>(tracked_ptr<const void>(b), b->data(), b->size());
-                }
-                if (n <= config::io_copy_buffer_size) {
-                    tracked_ptr b = make_tracked<CopyBlock>();
-                    return slice<byte>(tracked_ptr<const void>(b), b->data(), b->size());
-                }
-                vector<byte> v(n);
-                return v.as_slice();
-            }
+            SGCL_API static slice<byte> _room(size_t n) noexcept;
 
             slice<byte> _block;
             bool _in_flight = false;

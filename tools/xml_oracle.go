@@ -379,6 +379,11 @@ func main() {
 		fuzz(n)
 		return
 	}
+	fmt.Println("//------------------------------------------------------------------------------")
+	fmt.Println("// SGCL: a C++20 application platform")
+	fmt.Println("// Copyright (c) 2022-2026 Sebastian Nibisz")
+	fmt.Println("// SPDX-License-Identifier: Apache-2.0")
+	fmt.Println("//------------------------------------------------------------------------------")
 	fmt.Println("// Made by tools/xml_oracle.go (Go's encoding/xml as the oracle of the tokens); do not edit.")
 	fmt.Println("#pragma once")
 	fmt.Println()

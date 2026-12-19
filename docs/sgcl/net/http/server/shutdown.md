@@ -3,7 +3,7 @@
 # sgcl::net::http::server::shutdown, async_shutdown
 
 ```cpp
-void shutdown() const;                            // (1)
+void shutdown() const;                            // (1), from net::mixin::server
 async::task<> async_shutdown() const noexcept;    // (2)
 ```
 
@@ -21,6 +21,8 @@ There is no limit on the wait: a handler that never returns holds it. A limit is
 
 1. Blocks the calling thread, a thread of the program's, never a worker.
 2. The same for a task.
+
+(1) comes from [net::mixin::server](../../mixin/server/shutdown.md), the form for a thread: (2) waited for.
 
 ## Parameters
 
@@ -44,10 +46,10 @@ Linear in the number of connections, and the time the active ones take to finish
 A handler still at work when the shutdown comes finishes its response:
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;

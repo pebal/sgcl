@@ -3,7 +3,7 @@
 # sgcl::net::oauth2::endpoints
 
 ```cpp
-#include "sgcl/net/oauth2/oauth2.h"   // or "sgcl/net/oauth2.h"
+#include <sgcl/net/oauth2/oauth2.h>   // or <sgcl/net/oauth2.h>
 
 namespace sgcl::net::oauth2 {
     struct endpoints {
@@ -16,7 +16,7 @@ namespace sgcl::net::oauth2 {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 The URLs of an authorization server, named as RFC 8414's metadata names them (`authorization_endpoint`, …): a
 [config](config/README.md)'s `endpoints` member. A call whose endpoint is empty fails with `invalid_argument` in the
@@ -35,8 +35,8 @@ error's `transport()`, before anything is sent.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/oauth2.h"
+#include <sgcl/io.h>
+#include <sgcl/net/oauth2.h>
 
 using namespace sgcl;
 

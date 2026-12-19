@@ -3,7 +3,7 @@
 # sgcl::io::process::release
 
 ```cpp
-expected<void, error> release() const noexcept;
+expected<void, error> release() const;
 ```
 
 Lets the process go without a wait, Go's `Process.Release`: its resources are the system's once it ends, and the
@@ -24,18 +24,18 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     io::command background("true");
-    (void)background.start();
+    background.start();
     println("{}", background.process.release().has_value());
     println("{}", background.process.wait().error().message());
 }

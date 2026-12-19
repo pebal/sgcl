@@ -3,17 +3,18 @@
 # sgcl::math::big_integer::big_integer
 
 ```cpp
-big_integer() noexcept;                                     // (1)
+big_integer() noexcept;                                   // (1)
 template<std::integral T>
 requires (!std::is_same_v<std::remove_cv_t<T>, bool>)
-big_integer(T value) noexcept;                              // (2)
-explicit big_integer(double value);                         // (3)
+big_integer(T value) noexcept;                            // (2)
+explicit big_integer(double value);                       // (3)
 template<std::same_as<bool> B>
-big_integer(B) = delete;                                    // (4)
-explicit big_integer(long double) = delete;                 // (5)
-explicit big_integer(const string& text, int base = 10);    // (6)
-big_integer(const big_integer& other) noexcept;             // (7)
-big_integer(big_integer&& other) noexcept;                  // (8)
+big_integer(B) = delete;                                  // (4)
+explicit big_integer(long double) = delete;               // (5)
+explicit big_integer(string_view text, int base = 10);    // (6)
+big_integer(std::nullptr_t, int base = 10) = delete;      // (7)
+big_integer(const big_integer& other) noexcept;           // (8)
+big_integer(big_integer&& other) noexcept;                // (9)
 ```
 
 Constructs a whole number.
@@ -29,7 +30,7 @@ Constructs a whole number.
    double and is taken by this one too. Explicit.
 4. Deleted: a `bool` is not a number, and would otherwise arrive as a double. A template, so that it takes a
    `bool` alone: a plain `big_integer(bool)` would take a pointer as well, and `big_integer("123")` would reach it
-   before (6), since `const char*` to `bool` is a standard conversion and beats the user-defined one to `string`.
+   before (6), since `const char*` to `bool` is a standard conversion and beats the user-defined one to `string_view`.
 5. Deleted: a `long double` would arrive rounded to a double. On x86-64 it holds 64 bits of mantissa, and
    2^64 - 1 would come out as 2^64.
 6. The number that a text the program itself writes spells in `base`, `big_integer mask("ffff0000", 16)`:
@@ -37,11 +38,13 @@ Constructs a whole number.
    `0` still goes to (2). A text from outside the program is parsed, and its error is a value. The literal
    [_big](literals.md) is the other way to write a constant, in decimal or after `0x`, `0b` or `0`, its digits
    checked by the compiler.
-7. A copy: two words and a barrier. The object of limbs is shared, not copied, and marked shared, with one atomic
+7. Deleted: `big_integer(nullptr)` and `big_integer(nullptr, 16)` do not compile; a null pointer would otherwise
+   reach the text's view.
+8. A copy: two words and a barrier. The object of limbs is shared, not copied, and marked shared, with one atomic
    write the first time; from then on neither value writes into it, and a copy never changes with the value it
    was taken from. Go copies the words, `new(big.Int).Set(x)`.
-8. Takes the object of limbs of `other` over, and leaves `other` zero. A value within `int64_t`, which has no
-   object, is copied, and `other` keeps it.
+9. Takes the value of `other` over, its object of limbs with it where it has one; the value moved from is zero, as a
+   default-constructed `big_integer`, whatever it held.
 
 ## Parameters
 
@@ -54,12 +57,12 @@ Constructs a whole number.
 
 ## Complexity
 
-- (1–3), (7–8) Constant.
+- (1–3), (8–9) Constant.
 - (6) That of [parse](parse.md).
 
 ## Exceptions
 
-- (1–2), (7–8) None.
+- (1–2), (8–9) None.
 - (3) `domain_error` when `value` is a NaN or an infinity.
 - (6) `invalid_argument` when `base` is outside 2 to 36; `bad_expected_access<parse_error>` when `text` is not a
   number in `base`, its `error()` the [parse_error](../parse_error/README.md) of `parse`.
@@ -72,8 +75,8 @@ Go's `big.Int` keeps even a small value in a slice of words, allocated; here a v
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/math.h"
+#include <sgcl/io.h>
+#include <sgcl/math.h>
 #include <cstdint>
 
 using namespace sgcl;

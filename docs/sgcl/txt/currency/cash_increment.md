@@ -7,7 +7,8 @@ int cash_increment() const noexcept;
 ```
 
 Returns the step cash is rounded to, in units of the last cash digit: 5 for the Swiss franc (0.05), 50 for the
-Danish krone (0.50), 0 for a currency whose cash is not rounded so.
+Danish krone (0.50), 0 for a currency whose cash is not rounded so, for a currency CLDR does not list and for no
+currency. The steps CLDR 46 gives are 5 and 50, so the result is 0, 5 or 50.
 
 ## Parameters
 
@@ -28,8 +29,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

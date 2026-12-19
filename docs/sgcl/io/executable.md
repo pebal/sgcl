@@ -3,7 +3,7 @@
 # sgcl::io::executable
 
 ```cpp
-#include "sgcl/io/os.h"   // or "sgcl/io.h"
+#include <sgcl/io/os.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
     expected<string, error> executable() noexcept;
@@ -11,8 +11,9 @@ namespace sgcl::io {
 ```
 
 Returns the path of the running program's binary with its symbolic links resolved, Go's `os.Executable`: on macOS
-the loader's path (`_NSGetExecutablePath`) through `realpath`, on Linux the link `/proc/self/exe`. A program finds
-the files it ships beside itself from there.
+the loader's path (`_NSGetExecutablePath`) through `realpath`, on Linux the link `/proc/self/exe` (the
+` (deleted)` that link ends in once the binary was removed taken off, as Go takes it off). A program finds the files it
+ships beside itself from there.
 
 ## Parameters
 
@@ -34,7 +35,7 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

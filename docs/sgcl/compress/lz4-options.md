@@ -3,7 +3,7 @@
 # sgcl::compress::lz4::options
 
 ```cpp
-#include "sgcl/compress/lz4.h"   // or "sgcl/compress.h"
+#include <sgcl/compress/lz4.h>   // or <sgcl/compress.h>
 
 namespace sgcl::compress {
     class lz4 {
@@ -21,7 +21,7 @@ namespace sgcl::compress {
 }
 ```
 
-**Requires [rooted](../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::compress::lz4::options` is how an LZ4 frame is made: the [level](lz4-level/README.md), the largest block
 ([block_size](lz4-block_size.md)), whether a block may refer to the 64 KB before it, the XXH32 checksums of every block
@@ -56,8 +56,8 @@ id, the rest coming from the frame's header.
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

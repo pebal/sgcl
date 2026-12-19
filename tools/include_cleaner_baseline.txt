@@ -1,0 +1,3 @@
+# The findings of tools/include_cleaner.py frozen (DESIGN 1097): one per line, remove or add,
+# the file and the included name, tab-separated, without the line so an edit above it does not
+# move it. The pass of DESIGN 1097 left it empty; a row here does not fail the gate.

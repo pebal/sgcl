@@ -3,9 +3,8 @@
 # sgcl::net::acme::client::register_account, async_register_account
 
 ```cpp
-expected<acme::account, io::error> register_account(const account_options& o = {}) const;    // (1)
-async::task<expected<acme::account, io::error>>                                              // (2)
-    async_register_account(account_options o = {}) const noexcept;
+expected<acme::account, io::error> register_account(const account_options& o = {}) const;                         // (1)
+async::task<expected<acme::account, io::error>> async_register_account(account_options o = {}) const noexcept;    // (2)
 ```
 
 A new account of the key (RFC 8555 §7.3), or the account the key has, which the CA answers with: its URL becomes the
@@ -41,8 +40,8 @@ One request to the CA, and its waits.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/acme.h"
+#include <sgcl/io.h>
+#include <sgcl/net/acme.h>
 
 using namespace sgcl;
 

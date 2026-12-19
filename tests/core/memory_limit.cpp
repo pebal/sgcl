@@ -6,7 +6,7 @@
 // The memory ceiling (collector::set_memory_limit): what the pool allocator
 // is left in when the heap refuses it a page and the maker's collection
 // (maker.h: MakerBase::allocate) frees enough for the second try.
-#include "tests/types.h"
+#include <tests/types.h>
 
 #include <vector>
 

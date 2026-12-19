@@ -3,7 +3,7 @@
 # sgcl::parse\<T\>
 
 ```cpp
-#include "sgcl/core/string.h"   // or "sgcl/core.h"
+#include <sgcl/core/string.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     template<class T>
@@ -15,6 +15,14 @@ namespace sgcl {
     template<class T>
     requires std::is_same_v<T, bool>
     expected<T, number_error> parse(std::string_view text) noexcept;                   // (3)
+}
+
+#include <sgcl/core/float16.h>   // (4), not in <sgcl/core.h>
+
+namespace sgcl {
+    template<class T>
+    requires std::is_same_v<T, float16> || std::is_same_v<T, bfloat16>
+    expected<T, number_error> parse(std::string_view text) noexcept;                   // (4)
 }
 ```
 
@@ -30,6 +38,9 @@ and nothing is allocated.
 2. A floating-point number as `std::from_chars` reads it in its general form: a decimal with an optional exponent,
    `inf`, `nan`. A hexadecimal form is not read.
 3. `true` from `"true"` and `false` from `"false"`, nothing else.
+4. A [float16](float16/README.md) or a [bfloat16](bfloat16/README.md), read as (2) reads a number and rounded
+   once from the text's exact decimal to the nearest value of the type, ties to even. `out_of_range` also for a
+   finite number past the type's largest value and for a nonzero one that rounds to zero.
 
 ## Parameters
 
@@ -65,16 +76,16 @@ A string converts to `std::string_view`, so `parse<int>(s)` reads a string as it
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     string fields = "42,ff,2.5,true,12px, 7";
-    vector<string_slice> parts(fields.split(','));
-    println("{} {} {} {}", *parse<int>(parts[0]), *parse<int>(parts[1], 16), *parse<double>(parts[2]),
-            *parse<bool>(parts[3]));
+    vector<string_slice> parts(from_range, fields.split(','));
+    println("{} {} {} {}", *parse<int>(parts[0]), *parse<int>(parts[1], 16),
+            *parse<double>(parts[2]), *parse<bool>(parts[3]));
 
     for (string_slice part : {parts[4], parts[5]}) {
         auto n = parse<int>(part);

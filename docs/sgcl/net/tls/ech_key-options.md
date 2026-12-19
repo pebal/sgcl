@@ -3,7 +3,7 @@
 # sgcl::net::tls::ech_key::options
 
 ```cpp
-#include "sgcl/net/tls.h"
+#include <sgcl/net/tls.h>
 
 namespace sgcl::net::tls {
     class ech_key {
@@ -19,7 +19,7 @@ namespace sgcl::net::tls {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `net::tls::ech_key::options` is what [generate](ech_key/generate.md) makes a new key of. Every field has a default:
 `ech_key::generate("public.example", {.config_id = 2})`.
@@ -37,9 +37,9 @@ namespace sgcl::net::tls {
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
-#include "sgcl/net/tls.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
+#include <sgcl/net/tls.h>
 
 using namespace sgcl;
 

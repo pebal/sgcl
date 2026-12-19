@@ -8,8 +8,10 @@
 // 3501's BODYSTRUCTURE, RFC 5256's THREAD, RFC 4731's ESEARCH, RFC 2342's
 // NAMESPACE, RFC 7162's VANISHED, RFC 4315's COPYUID and APPENDUID, RFC
 // 9208's QUOTA; then responses that break the grammar.
-#include "tests/types.h"
-#include "sgcl/net/imap.h"
+#include <tests/types.h>
+#include <src/net/imap/detail/syntax.h>
+#include <src/net/imap/detail/response.h>
+#include <sgcl/net/imap.h>
 
 #include <string>
 
@@ -97,7 +99,7 @@ TEST(ImapResponse, Rfc9051SessionFetch) {
     EXPECT_EQ(text(m.flags[0]), "\\Seen");
     EXPECT_EQ(m.size, 4286u);
     ASSERT_TRUE(m.internal_date);
-    EXPECT_EQ(m.internal_date->unix(), 837596665);
+    EXPECT_EQ(m.internal_date->unix_seconds(), 837596665);
     ASSERT_TRUE(m.envelope);
     EXPECT_EQ(text(m.envelope->subject), "IMAP4rev2 WG mtg summary and minutes");
     ASSERT_EQ(m.envelope->from.size(), 1u);
@@ -339,16 +341,15 @@ TEST(ImapResponse, SearchEsearchSortThread) {
 
 TEST(ImapResponse, ExtensionCodes) {
     imap::copy_result c;
-    ASSERT_TRUE(d::parse_copyuid("38505 304,319:320 3956:3958", c));
+    ASSERT_TRUE(d::parse_copyuid("38505 304,319:320 3956:3958", c, 3));   // the three UIDs a UID COPY named
     EXPECT_EQ(c.uid_validity, 38505u);
-    ASSERT_EQ(c.source.size(), 3u);
-    EXPECT_EQ(c.source[1], 319u);
-    EXPECT_EQ(c.destination[2], 3958u);
+    EXPECT_EQ(std::string(c.source.to_string().as_string_view()), "304,319:320");   // as written: ranges, the pairs in their order
+    EXPECT_EQ(std::string(c.destination.to_string().as_string_view()), "3956:3958");
     imap::copy_result bad;
-    EXPECT_FALSE(d::parse_copyuid("38505 304 3956:3958", bad));   // pairs that do not pair
+    EXPECT_FALSE(d::parse_copyuid("38505 304 3956:3958", bad, 3));   // pairs that do not pair
     uint32_t validity;
     sgcl::vector<uint32_t> uids;
-    ASSERT_TRUE(d::parse_appenduid("38505 3955", validity, uids));
+    ASSERT_TRUE(d::parse_appenduid("38505 3955", validity, uids, 1));   // one message appended
     EXPECT_EQ(uids[0], 3955u);
     std::string scratch;
     std::string s = "* VANISHED (EARLIER) 41,43:116,118,120:211,214:540";

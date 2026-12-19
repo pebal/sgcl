@@ -3,22 +3,27 @@
 # sgcl::encoding::icalendar
 
 ```cpp
-#include "sgcl/encoding/icalendar.h"   // or "sgcl/encoding.h"
+#include <sgcl/encoding/icalendar.h>   // or <sgcl/encoding.h>
 
 namespace sgcl::encoding {
-    class icalendar;
+    class icalendar
+    : public mixin::file_format<icalendar> {
+    public:
+        using families = sgcl::families<encoding::family::file_format>;
+    };
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::encoding::icalendar` is one component of iCalendar ([RFC 5545](https://www.rfc-editor.org/rfc/rfc5545)) — a
 VCALENDAR, or a VEVENT, VTODO, VJOURNAL, VFREEBUSY, VTIMEZONE (with its STANDARD and DAYLIGHT), VALARM or any other
 inside it — with its properties ([content_line](../content_line/README.md)s) and the components inside it, in order.
-Immutable, one word shared by copying. [parse](parse.md) and [load](load.md) read a calendar,
-[to_string](to_string.md) and [save](save.md) write one; a calendar reads the times of its components with its own
-VTIMEZONEs ([datetime_of](datetime_of.md)) and expands their recurrences ([occurrences](occurrences.md)). Go's
-standard library has no iCalendar.
+Immutable, one word shared by copying and by moving (the calendar moved from is the same), never empty (the default
+constructor makes a VCALENDAR of a VERSION and a PRODID). [parse](parse.md) and [load](../mixin/file_format/load.md) read a calendar,
+[to_string](to_string.md) and [save](../mixin/file_format/save.md) write one; a calendar reads the times of its
+components with its own VTIMEZONEs ([datetime_of](datetime_of.md)) and expands their recurrences
+([occurrences](occurrences.md)). Go's standard library has no iCalendar.
 
 ## Rules
 
@@ -33,7 +38,8 @@ standard library has no iCalendar.
   floating time and a DATE in the zone the program gives.
 - **Occurrences**: DTSTART, its RRULEs (by [recurrence](../recurrence/README.md)'s rules), its RDATEs (DATE-TIMEs,
   DATEs and the starts of PERIODs), less its EXDATEs; a time the zone skips moves on by the skip, one it shows twice
-  is the first.
+  is the first. The work of one call is bounded, the VTIMEZONEs' onsets and every RRULE within one budget, a
+  VTIMEZONE has at most 10 000 onsets and the zones of one call 100 000 ([occurrences](occurrences.md)).
 - **Written**: each line folded at 75 octets and ended by CRLF.
 
 ## Member types
@@ -52,8 +58,6 @@ standard library has no iCalendar.
 | [parse, async_parse](parse.md) | a calendar of a text or a stream (static) |
 | [parse_all](parse_all.md) | every calendar of a text (static) |
 | [to_string](to_string.md) | the component as a file holds it |
-| [load, async_load](load.md) | the calendar of a file (static) |
-| [save, async_save](save.md) | the component into a file |
 
 #### Observers
 
@@ -79,6 +83,17 @@ standard library has no iCalendar.
 | [set](set.md) | with a property replacing those of its name |
 | [erase](erase.md) | without the properties of a name |
 
+#### From encoding::mixin::file_format
+
+The file's forms, the same in every format of the module kept in a file
+([mixin::file_format](../mixin/file_format/README.md)); a function over
+[family::file_format](../family/file_format.md) takes the class.
+
+| Function | Description |
+|---|---|
+| [load, async_load](../mixin/file_format/load.md) | the value of a file, and in a task (static) |
+| [save, async_save](../mixin/file_format/save.md) | the value into a file, and in a task |
+
 ## Non-member functions
 
 | Function | Description |
@@ -88,9 +103,9 @@ standard library has no iCalendar.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/time.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/time.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -126,4 +141,5 @@ Stand-up, daily
 
 - [content_line](../content_line/README.md), [recurrence](../recurrence/README.md), [vcard](../vcard/README.md)
 - [sgcl::time](../../time/README.md)
+- [family::file_format](../family/file_format.md): the family it declares
 - [sgcl::encoding](../README.md)

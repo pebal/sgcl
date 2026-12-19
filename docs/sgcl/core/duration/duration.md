@@ -10,7 +10,8 @@ constexpr duration(std::chrono::duration<Rep, Period> d) noexcept;              
 template<class Rep, class Period>
 requires std::is_floating_point_v<Rep>
 explicit constexpr duration(std::chrono::duration<Rep, Period> d) noexcept;             // (3)
-explicit duration(const string& text);                                                  // (4)
+explicit duration(string_view text);                                                    // (4)
+duration(std::nullptr_t) = delete;                                                      // (5)
 ```
 
 Constructs a duration.
@@ -22,9 +23,12 @@ Constructs a duration.
    `duration_cast<std::chrono::nanoseconds>` first.
 3. From a `std::chrono::duration` of a floating count, which may carry a part of a nanosecond: explicit, truncated
    toward zero as `duration_cast` does, saturated at the ends of the range, a NaN zero.
-4. From Go's text, a literal the program itself spells (`duration("1h30m")`): what [parse](parse.md) reads, or
+4. From Go's text, a literal the program itself spells (`duration("1h30m")`), given as a
+   [string_view](../aliases.md), which every text converts to: what [parse](parse.md) reads, or
    `bad_expected_access<duration_error>` with `parse`'s message. A text from outside the program is parsed, and
    its error is a value.
+5. Deleted: `duration(nullptr)` does not compile, nor does `duration(0)`, which would otherwise reach the text's
+   view through a null pointer.
 
 A duration never comes from a bare number: `duration(5)` does not compile, `5 * second` does.
 
@@ -49,8 +53,8 @@ A duration never comes from a bare number: `duration(5)` does not compile, `5 * 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <chrono>
 
 using namespace sgcl;

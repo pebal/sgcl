@@ -8,7 +8,7 @@ slice subspan(size_type pos, size_type n = npos) const;
 
 [subslice](subslice.md) under `std::span`'s name: the elements `[pos, pos + n)` as a slice of the same owner, `n`
 cut to what is left after `pos`. Unlike `std::span::subspan`, a count past the end is cut, not undefined, and a
-`pos` past the end throws.
+`pos` past the end throws. A piece of no elements is the empty slice, without an owner.
 
 ## Parameters
 
@@ -19,7 +19,7 @@ cut to what is left after `pos`. Unlike `std::span::subspan`, a count past the e
 
 ## Return value
 
-A slice of the elements, with the same owner.
+A slice of the elements, with the same owner; the empty slice, without one, when there are none.
 
 ## Complexity
 
@@ -32,8 +32,8 @@ Constant.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

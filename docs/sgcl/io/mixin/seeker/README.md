@@ -1,63 +1,78 @@
 [sgcl](../../../README.md) › [io](../../README.md) › [mixin](../README.md)
 
-# sgcl::io::mixin::seeker\<Derived\>
+# sgcl::io::mixin::seeker\<D\>
 
 ```cpp
-#include "sgcl/io/mixin/seeker.h"   // or "sgcl/io.h"
+#include <sgcl/io/mixin/seeker.h>   // or <sgcl/io.h>
 
 namespace sgcl::io::mixin {
-    template<class Derived>
+    template<class D>
     class seeker;
 }
 ```
 
-`mixin::seeker<Derived>` gives a class with `seek(offset, from)`, which returns the position after the seek, the
-questions asked of a position, as members over that `seek`: where the stream is (`tell`), how long it is (`size`),
-and back to the start (`rewind`). Each is one or three seeks: `tell()` is `seek(0, seek_from::current)`, `size()`
-seeks to the end and back, `rewind()` is `seek(0, seek_from::begin)`.
+`mixin::seeker<D>` gives a class with `seek(offset, from)`, which returns the position after the seek, the
+questions asked of a position, as members over that `seek`: where the stream is (`tell`), how long it is
+(`stream_size`), and back to the start (`rewind`). Each is one or three seeks: `tell()` is
+`seek(0, seek_from::current)`, `stream_size()` seeks to the end and back, `rewind()` is `seek(0, seek_from::begin)`.
+It is the provider of [family::seeker](../../family/seeker.md), whose contract asks for `seek` and `stream_size`:
+a class that derives it meets the contract with the provider's `stream_size`, or hides it with a cheaper one of its
+own, as [io::file](../../file/README.md) does by `fstat`.
 
 Go has `Seek` alone, and `Seek(0, io.SeekCurrent)` is how a Go program asks for the position; `std::fstream` has
-`tellg` and `seekg`. Here the three are members of every stream that seeks: a `file`, a `buffer` (whose own `size()`
-hides the mixin's), and a class of your own that derives from the mixin.
+`tellg` and `seekg`. Here the three are members of every stream that seeks: a `file`, a `buffer`, a
+`net::sftp::file`, and a class of your own that derives the provider.
 
 ## Rules
 
-- `Derived` names itself as the argument (`class file : public mixin::seeker<file>`) and has
-  `seek(int64_t, seek_from)` of the shape of [req::seeker](../../req/seeker.md).
-- A member is noexcept when `Derived`'s `seek` is.
-- The mixin has no state and nothing virtual; its constructor and destructor are protected, so that it exists
-  only as a base.
+- `D` names itself as the argument (`class file : public mixin::seeker<file>`), declares
+  [family::seeker](../../family/seeker.md) in its own line and has `seek(int64_t, seek_from)` of the contract's
+  shape; the provider declares nothing.
+- Each member comes in two forms and takes the constness of `D`'s `seek`: the `const` form exists on a handle
+  (its `seek` is `const`: it moves the state, not the handle) and on a plain class whose `seek` is `const`; the
+  non-`const` form on every mutable object. A `const` plain object whose `seek` is not `const` has none of the
+  members, as for [reader](../reader/README.md) and [writer](../writer/README.md).
+- A class's own `stream_size` hides the provider's, and so does any member of the same name; `size()` is each
+  class's own, in its own form (`io::file`'s `expected`, `io::buffer`'s count of the bytes held), not the family's.
+- A member is noexcept when `D`'s `seek` is.
+- The provider has no state and nothing virtual; its default constructor is public, its copy constructor and
+  assignment protected, so that nothing takes it by value.
+- **The families it looks at.** None: it calls the class's own members by name, whatever else the class declares.
 
 ## Template parameters
 
 | Parameter | Description |
 |---|---|
-| `Derived` | The class that carries the mixin and names itself as the argument. It has `seek(int64_t, seek_from)`, returning the position after the seek. |
+| `D` | The class that derives the provider and names itself as the argument. It declares `family::seeker` and has `seek(int64_t, seek_from)`, `const` or not, returning the position after the seek. |
 
 ## Member functions
 
 | Function | Description |
 |---|---|
-| `(constructor)`, `(destructor)` | protected: the mixin exists only as a base |
+| `(constructor)` | public and default; the copy constructor and the assignment protected |
 
 #### Position
 
 | Function | Description |
 |---|---|
 | [tell](tell.md) | the position |
-| [size](size.md) | the size of the stream, the position kept |
+| [stream_size](stream_size.md) | the size of the stream, the position kept |
 | [rewind](rewind.md) | back to the first byte |
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
-// A seeker of its own: a position over a device of 1000 bytes, seek alone
+// A seeker of its own: a position over a device of 1000 bytes, seek alone,
+// as a plain class writes it (not const): the provider's members take its
+// constness, so they exist on a mutable device
 class device : public io::mixin::seeker<device> {
 public:
+    using families = sgcl::families<io::family::seeker>;
+
     expected<uint64_t, io::error> seek(int64_t offset, io::seek_from from) {
         int64_t base = 0;
         if (from == io::seek_from::current) {
@@ -76,7 +91,7 @@ private:
 int main() {
     device d;
     d.seek(300, io::seek_from::begin);
-    println("{} {}", *d.tell(), *d.size());
+    println("{} {}", *d.tell(), *d.stream_size());
     d.rewind();
     println("{}", *d.tell());
 }
@@ -91,6 +106,7 @@ Output:
 
 ## See also
 
-- [req::seeker](../../req/seeker.md): what `Derived` has
+- [family::seeker](../../family/seeker.md): what `D` declares and has
 - [seek_from](../../seek_from.md): where an offset counts from
+- [io::random_source](../../random_source/README.md): a seeker read at positions, as a value
 - [the mixins of io](../README.md)

@@ -3,26 +3,23 @@
 # sgcl::txt::columns
 
 ```cpp
-#include "sgcl/txt/properties.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/properties.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     inline constexpr /* unspecified */ columns {};   // called as columns(c) or columns(text)
 
     constexpr size_t operator()(char32_t c) const noexcept;               // (1)
-    size_t operator()(const slice<const char>& text) const noexcept;      // (2)
-    size_t operator()(const string& text) const noexcept;                 // (3)
+    constexpr size_t operator()(string_view text) const noexcept;         // (2)
     template<size_t N>
-    constexpr size_t operator()(const char (&text)[N]) const noexcept;    // (4)
+    constexpr size_t operator()(const char (&text)[N]) const noexcept;    // (3)
     template<class P>
     requires std::same_as<P, const char*> || std::same_as<P, char*>
-    constexpr size_t operator()(P text) const noexcept;                   // (5)
-    size_t operator()(std::string_view) const = delete;                   // (6)
+    constexpr size_t operator()(P text) const noexcept;                   // (4)
     template<class T>
     requires (!std::same_as<std::remove_cvref_t<T>, char32_t>
-              && !std::convertible_to<T, slice<const char>>
-              && !std::convertible_to<T, const string&>
+              && !std::convertible_to<T, string_view>
               && !std::convertible_to<T, const char*>)
-    size_t operator()(T) const = delete;                                  // (7)
+    size_t operator()(T) const = delete;                                  // (5)
 }
 ```
 
@@ -34,15 +31,18 @@ outside a CJK locale. This is the width of a monospaced cell, for a terminal and
 by the one that draws it.
 
 1. The cells of the code point `c`: 0, 1 or 2.
-2. The sum over the code points of a text slice.
-3. The sum over the code points of a [string](../core/string/README.md).
-4. The sum over a literal or another array of `char`, up to its first NUL or its end, whichever comes first: a
+2. The sum over the code points of any text that is only read, taken as a [string_view](../core/aliases.md), the
+   standard's view, and read where it lies: a [string](../core/string/README.md) or a piece of one, a
+   `std::string`. A string or a slice passed costs no barrier at the call.
+3. The sum over a literal or another array of `char`, up to its first NUL or its end, whichever comes first: a
    literal does not count its terminating zero.
-5. The sum over a C text, up to its NUL; a null pointer is the empty text, and `nullptr` itself does not compile.
-6. A `std::string_view` is refused rather than left ambiguous between (2) and (3): the module's texts are the
-   library's, which hold what they point at.
-7. Every other argument is refused: a `char` (a byte of UTF-8), an `int` (a multi-character literal), the other
+4. The sum over a C text, up to its NUL; a null pointer is the empty text.
+5. Every other argument is refused: a `char` (a byte of UTF-8), an `int` (a multi-character literal), the other
    character types.
+- (2–4) `constexpr`: `static_assert(txt::columns("abc") == 3)` compiles.
+- (3–4) The two forms of a C text that (2) would take too, kept for what a view made of one does not give: an array
+  is not read past its end, and a null pointer is a text. Each is an exact match, so a literal or a pointer never
+  meets the view's conversion and nothing is ambiguous.
 
 ## Parameters
 
@@ -58,7 +58,7 @@ The number of cells.
 ## Complexity
 
 - (1) Constant: none below U+0300, otherwise up to three lookups, each two reads of a table below U+10000, a binary search over sorted ranges above.
-- (2–5) Linear in the length of the text.
+- (2–4) Linear in the length of the text.
 
 ## Exceptions
 
@@ -71,8 +71,8 @@ The first column of the example is as wide on a terminal as it is in the output 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

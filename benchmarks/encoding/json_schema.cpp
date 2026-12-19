@@ -16,8 +16,8 @@
 //              annotations of each kept
 //
 // Prints nanoseconds per operation and megabytes of the instance a second.
-#include "benchmarks/common.h"
-#include "sgcl/encoding/encoding.h"
+#include <benchmarks/common.h>
+#include <sgcl/encoding/encoding.h>
 
 #include <cstdlib>
 #include <cstring>

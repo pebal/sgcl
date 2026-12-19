@@ -16,13 +16,25 @@
 //     compared as values; the root rounded down squares to at most the value
 //     and rounded up to at least;
 //   - to_scientific reads back; txt::format's e, f, g and a with a few digits
-//     never fail.
+//     never fail;
+//   - with rounding::unnecessary a text reads to the same value when it is
+//     exact and is an error at its end when not (rounding down and up then
+//     differ): never an exception (audit 2026-10, math-hash 2).
 // Values whose exponents pass a few thousand are read and left: their
-// decimals are of that many digits.
+// decimals are of that many digits. The parser reads a malloc'd block of
+// exactly each text's bytes (tests/fuzz/input.h): a read past the end is
+// ASan's to see. It is big_float::parse's own body,
+// detail::BigFloatAccess::parse over a string_view (src/math/number_access.h,
+// DESIGN 952), since the public form takes a string, a managed copy; the
+// round trips go through the public form.
 // Built with libFuzzer (tests/fuzz/run.sh tests/math/fuzz/big_float_fuzz.cpp)
 // or replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/math/math.h"
+#include <sgcl/math/math.h>
+#include <src/math/number_access.h>   // detail::BigFloatAccess::parse (DESIGN 952)
+#include <tests/fuzz/input.h>
+#include <tests/fuzz/memory.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -42,13 +54,68 @@ namespace {
         return x.is_infinite() || x.sign() == 0 || (e > -3000 && e < 3000);
     }
 
+    // The decimal digits of the exact value a text reads to: its exponent, as
+    // far as a parse reads it (a million at most: past it the text is
+    // refused), and the digits of its mantissa (a long one is a long number
+    // too, fuzz-caps: 131 573 digits read four times, 2.6 MB)
+    uint64_t decimal_exponent(std::string_view t) {
+        if (t.size() > 1 && t[0] == '0' && (t[1] == 'x' || t[1] == 'X')) {
+            return 0;
+        }
+        auto e = t.find_first_of("eE");
+        uint64_t v = 0;
+        if (e != std::string_view::npos) {
+            auto d = t.substr(e + 1);
+            if (!d.empty() && (d[0] == '+' || d[0] == '-')) {
+                d.remove_prefix(1);
+            }
+            for (char c : d) {
+                if (c < '0' || c > '9') {
+                    return 0;
+                }
+                v = v > 1000000 ? v : v * 10 + uint64_t(c - '0');
+            }
+        }
+        const size_t mantissa = std::min(e, t.size());
+        uint64_t digits = 0;
+        for (size_t i = 0; i < mantissa; ++i) {
+            digits += t[i] >= '0' && t[i] <= '9';
+        }
+        return v + digits;
+    }
+
+    // What a decimal's parse works on, which its memory follows (the memory
+    // mode's unit, tests/fuzz/memory_bounds.txt): the exact value of the
+    // text, its mantissa times the power of ten of its exponent (the value
+    // read exactly, then rounded once: DESIGN 564 point 6's rule), d digits
+    // in d·log2(10)/8 bytes, a parse of "9e111000" a number of 46 KB, of a
+    // million 415 KB
+    void report_parse(std::string_view t) {
+        sgcl_fuzz::output(size_t(double(decimal_exponent(t)) * 0.41524));
+    }
+
     void run(std::string_view at, std::string_view bt, bool two, uint32_t precision, rounding mode) {
-        auto a = big_float::parse(string(at), precision, mode);
+        using sgcl::math::detail::BigFloatAccess;
+        const sgcl_fuzz::exact a_in(at);
+        report_parse(at);
+        auto a = BigFloatAccess::parse(a_in.view(), precision, mode);
         if (!a) {
             check(a.error().offset() <= at.size());
             return;
         }
         check(a->precision() == precision);
+        report_parse(at);
+        auto exact_only = BigFloatAccess::parse(a_in.view(), precision, rounding::unnecessary);
+        if (exact_only) {
+            check(*exact_only == *a && exact_only->signbit() == a->signbit());
+        } else {
+            check(exact_only.error().offset() == at.size());
+            report_parse(at);
+            report_parse(at);
+            auto down = BigFloatAccess::parse(a_in.view(), precision, rounding::down);
+            auto up = BigFloatAccess::parse(a_in.view(), precision, rounding::up);
+            check(down && up && (*down != *up || down->is_infinite() || down->sign() == 0));
+        }
         if (!small(*a)) {
             return;
         }
@@ -67,7 +134,9 @@ namespace {
         if (!two || a->is_infinite()) {
             return;
         }
-        auto b = big_float::parse(string(bt), precision);
+        report_parse(bt);
+        const sgcl_fuzz::exact b_in(bt);
+        auto b = BigFloatAccess::parse(b_in.view(), precision);
         if (!b || !small(*b) || b->is_infinite()) {
             return;
         }
@@ -98,7 +167,7 @@ namespace {
 }
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
-    if (size < 2 || size > 2048) {
+    if (size < 2 || size > (size_t(1) << 20)) {   // inputs up to 1 MiB (DESIGN 566 point 3: SGCL_FUZZ_MAX_LEN reaches them)
         return 0;
     }
     constexpr rounding Modes[] = {rounding::half_even, rounding::half_up, rounding::half_down, rounding::up,

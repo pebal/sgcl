@@ -3,11 +3,11 @@
 # sgcl::crypto::hpke::public_key::from_bytes
 
 ```cpp
-static expected<public_key, error> from_bytes(hpke::kem k, const slice<const byte>& bytes) noexcept;
+static expected<public_key, error> from_bytes(hpke::kem k, span<const byte> bytes) noexcept;
 ```
 
-A key of the KEM from its bytes (DeserializePublicKey, RFC 9180 §7.1.1): 32 bytes of X25519, or a point of P-256 or
-P-384 or P-521 uncompressed (65, 97 or 133 bytes) and on its curve.
+A key of the KEM from its bytes (DeserializePublicKey, RFC 9180 §7.1.1): 32 bytes of X25519, 56 of X448, or a point
+of P-256 or P-384 or P-521 uncompressed (65, 97 or 133 bytes) and on its curve.
 
 ## Parameters
 
@@ -32,13 +32,14 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    auto key = crypto::hpke::public_key::from_bytes(crypto::hpke::kem::dhkem_p256, "not a point");
+    auto key = crypto::hpke::public_key::from_bytes(crypto::hpke::kem::dhkem_p256,
+                                                    string("not a point").as_span());
     println("{}", key.error().message());
 }
 ```

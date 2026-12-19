@@ -3,10 +3,14 @@
 # sgcl::compress::lz4
 
 ```cpp
-#include "sgcl/compress/lz4.h"   // or "sgcl/compress.h"
+#include <sgcl/compress/lz4.h>   // or <sgcl/compress.h>
 
 namespace sgcl::compress {
-    class lz4;
+    class lz4
+    : public mixin::compressor<lz4> {
+    public:
+        using families = sgcl::families<family::compressor>;
+    };
 }
 ```
 
@@ -46,7 +50,8 @@ level is the fast compressor with acceleration. Every level makes the same forma
   does not carry.
 - Options out of range (a block size that is not one of the four) are the program's mistake: `compress` throws
   `std::invalid_argument`, and a writer's first write reports `errc::invalid_argument`. A level out of range is refused
-  by [level](../lz4-level/README.md) itself.
+  by [level](../lz4-level/README.md) itself. A block of the block format holds at most 0x7E000000 bytes, as the
+  reference library's: [compress_block](compress_block.md) throws `std::invalid_argument` past it.
 
 ## Member types
 
@@ -70,11 +75,21 @@ level is the fast compressor with acceleration. Every level makes the same forma
 | [compress_block](compress_block.md) | the block format alone: no frame, no checksum, no size (static) |
 | [decompress_block](decompress_block.md) | a block of the block format, into at most the size given (static) |
 
+#### From compress::mixin::compressor
+
+The form of compress for any text, the same in every compressor of the module
+([mixin::compressor](../mixin/compressor/README.md)), the provider of the family the class declares,
+[family::compressor](../family/compressor.md).
+
+| Function | Description |
+|---|---|
+| [compress](../mixin/compressor/compress.md) | a text compressed, taken as a `string_view` (a string or a piece of one, a `std::string`, a literal), with the options or without (static) |
+
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -103,8 +118,10 @@ Output:
 ## See also
 
 - [lz4::writer](../lz4-writer/README.md), [lz4::reader](../lz4-reader/README.md): the streams
+- [tar](../tar.md): `.tar.lz4` archives, [create](../tar-create.md) and [extract](../tar-extract.md)
 - [hash::xxh32](../../hash/xxh32/README.md): the checksum of the frame
 - [benchmarks](../benchmarks.md): against liblz4
 - `tests/compress/lz4.cpp`: liblz4 as the oracle both ways, frames written by hand from the specification;
   `tests/compress/fuzz/lz4_fuzz.cpp`
+- [family::compressor](../family/compressor.md): the family it declares
 - [sgcl::compress](../README.md)

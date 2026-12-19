@@ -193,7 +193,20 @@ func withHints(req *http.Request, out *[]string) context.Context {
 	})
 }
 
+// exitWithParent ends this helper when the test program that started it is
+// gone (killed by an alarm, crashed), which no destructor of the test sees:
+// its parent is the time cap's wrapper the test execs, which ends with the
+// test (tests/net/helper_process.h)
+func exitWithParent() {
+	p := os.Getppid()
+	for os.Getppid() == p {
+		time.Sleep(200 * time.Millisecond)
+	}
+	os.Exit(0)
+}
+
 func main() {
+	go exitWithParent()
 	if len(os.Args) > 1 && os.Args[1] == "backend" {
 		backend()
 		return

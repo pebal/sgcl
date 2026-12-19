@@ -3,7 +3,7 @@
 # sgcl::txt::region::parse
 
 ```cpp
-static expected<region, code_error> parse(const string& code) noexcept;
+static expected<region, code_error> parse(string_view code) noexcept;
 ```
 
 Reads a code from outside the program: two ASCII letters in any case (`"pl"` is PL) or three digits (`"419"`).
@@ -29,10 +29,10 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
-#include "sgcl/txt/names/de.h"
-#include "sgcl/txt/names/pl.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
+#include <sgcl/txt/names/de.h>
+#include <sgcl/txt/names/pl.h>
 
 using namespace sgcl;
 

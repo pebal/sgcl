@@ -132,7 +132,8 @@ func client(base string) {
 			fresh.Add(1)
 		}
 	}}
-	c := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{ExpectContinueTimeout: 5 * time.Second, MaxIdleConnsPerHost: 64}}
+	// the timeout a net for a loaded machine (RULES, tests under load), not a measure
+	c := &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{ExpectContinueTimeout: 5 * time.Second, MaxIdleConnsPerHost: 64}}
 	do := func(req *http.Request) (*http.Response, string, error) {
 		req = req.WithContext(httptrace.WithClientTrace(req.Context(), trace))
 		res, err := c.Do(req)
@@ -228,7 +229,20 @@ func client(base string) {
 	line("parallel", "wrong=%d", wrong.Load())
 }
 
+// exitWithParent ends this helper when the test program that started it is
+// gone (killed by an alarm, crashed), which no destructor of the test sees:
+// its parent is the time cap's wrapper the test execs, which ends with the
+// test (tests/net/helper_process.h)
+func exitWithParent() {
+	p := os.Getppid()
+	for os.Getppid() == p {
+		time.Sleep(200 * time.Millisecond)
+	}
+	os.Exit(0)
+}
+
 func main() {
+	go exitWithParent()
 	if len(os.Args) >= 2 && os.Args[1] == "server" {
 		if len(os.Args) >= 4 {
 			serve(os.Args[2], os.Args[3])

@@ -6,9 +6,15 @@
 // Snappy: blocks and framed streams written by hand from the specification
 // (every kind of element and chunk), both ways through ourselves over the
 // corpus, every kind of damage, the limits, the streams in pieces and in a
-// task. No reference library is on this machine (no Homebrew snappy, none
-// in Go's standard library): the vectors are the format's own rules.
-#include "common.h"
+// task. No reference library to link is on this machine (no Homebrew
+// snappy, none in Go's standard library): the vectors are the format's own
+// rules, and the one reference there is, the Go package
+// github.com/klauspost/compress/snappy of the module cache, is run by a
+// program of the test's own (KlauspostReadsOursAndWeReadItsOwn), skipped
+// with a count where it is absent; what a prefix cut at a chunk reads as.
+#include <tests/compress/common.h>
+
+#include <optional>
 
 using namespace compress_test;
 
@@ -55,7 +61,7 @@ namespace {
 
     std::string block_text(const std::string& block, size_t limit = SIZE_MAX) {
         auto r = snappy::decompress_block(bytes(block), compress::limits{.max_size = limit});
-        return r ? text(*r) : "error: " + std::string(r.error().message().view());
+        return r ? text(*r) : "error: " + std::string(r.error().message().as_string_view());
     }
 }
 
@@ -219,6 +225,35 @@ TEST(Snappy_Tests, DamageIsFound) {
     }
 }
 
+// The two forms read a first chunk that is not the stream identifier in
+// different orders, as their pages say: the framing format's chunk is a type
+// byte, a length of three bytes (little-endian) and the body. 00 10 00 00
+// 61 62 is a compressed chunk of 16 bytes of which 2 are there: decompress
+// takes a chunk whole before it looks at its kind (unexpected_end), the
+// reader looks at the kind at the chunk's header (invalid_header). Whole,
+// 00 02 00 00 61 62, it is invalid_header to both; its header cut, 00 10 00,
+// unexpected_end to both
+TEST(Snappy_Tests, AFirstChunkOfAnotherKindByEachForm) {
+    auto by_memory = [](const std::string& s) {
+        auto r = snappy::decompress(bytes(s));
+        return r ? compress::errc{} : r.error().code();
+    };
+    auto by_reader = [](const std::string& s) {
+        snappy::reader rd(dribble{s, 4096});
+        auto r = rd.read_all();
+        return r ? compress::errc{} : rd.last_error()->code();
+    };
+    const std::string cut("\x00\x10\x00\x00" "ab", 6);
+    EXPECT_EQ(by_memory(cut), compress::errc::unexpected_end);
+    EXPECT_EQ(by_reader(cut), compress::errc::invalid_header);
+    const std::string whole("\x00\x02\x00\x00" "ab", 6);
+    EXPECT_EQ(by_memory(whole), compress::errc::invalid_header);
+    EXPECT_EQ(by_reader(whole), compress::errc::invalid_header);
+    const std::string header_cut("\x00\x10\x00", 3);
+    EXPECT_EQ(by_memory(header_cut), compress::errc::unexpected_end);
+    EXPECT_EQ(by_reader(header_cut), compress::errc::unexpected_end);
+}
+
 TEST(Snappy_Tests, TheLimits) {
     const std::string plain = prose(300000, 3);
     auto b = snappy::compress_block(bytes(plain));
@@ -276,4 +311,271 @@ TEST(Snappy_Tests, TheAsyncForms) {
     }(plain));
     EXPECT_EQ(task.wait(), plain);
     sgcl::async::scheduler::stop();
+}
+
+namespace {
+    // The one reference of Snappy on this machine: the Go package
+    // github.com/klauspost/compress/snappy of the module cache (v1.17.11),
+    // run and never read (RULES section 7), through a program of this
+    // file's own text that the test builds. Its modes: dframe and dblock
+    // read the framing and the block format, eframe and eblock write them;
+    // the input is the file named second, the result standard output; a
+    // refusal is "ERROR <what>" on standard error and status 1
+    const char* const KlauspostSource = R"GO(package main
+
+import (
+	"bytes"
+	"fmt"
+	"io"
+	"os"
+
+	"github.com/klauspost/compress/snappy"
+)
+
+func main() {
+	in, err := os.ReadFile(os.Args[2])
+	if err != nil {
+		fail(err)
+	}
+	var out []byte
+	switch os.Args[1] {
+	case "dframe":
+		out, err = io.ReadAll(snappy.NewReader(bytes.NewReader(in)))
+	case "dblock":
+		out, err = snappy.Decode(nil, in)
+	case "eframe":
+		var b bytes.Buffer
+		w := snappy.NewBufferedWriter(&b)
+		if _, err = w.Write(in); err == nil {
+			err = w.Close()
+		}
+		out = b.Bytes()
+	case "eblock":
+		out = snappy.Encode(nil, in)
+	default:
+		err = fmt.Errorf("unknown mode %s", os.Args[1])
+	}
+	if err != nil {
+		fail(err)
+	}
+	os.Stdout.Write(out)
+}
+
+func fail(err error) {
+	fmt.Fprintln(os.Stderr, "ERROR", err)
+	os.Exit(1)
+}
+)GO";
+
+    const go_built& klauspost() {
+        static const go_built b = build_go_program("snappy_oracle", KlauspostSource, "github.com/klauspost/compress v1.17.11");
+        return b;
+    }
+
+    // What the reference made of `in`, nullopt when it refused it; `capped`
+    // counts the queries its time cap ended
+    std::optional<std::string> klauspost_run(const std::string& mode, const std::string& in, int& capped) {
+        const capped_run r = run_capped("'" + klauspost().path + "' " + mode + " '" + oracle_input("snappy_oracle_in", in) + "'");
+        capped += r.capped ? 1 : 0;
+        return r.status == 0 ? std::optional<std::string>(r.out) : std::nullopt;
+    }
+
+    std::string shown(const std::optional<std::string>& r) {
+        return r ? std::to_string(r->size()) + " bytes" : std::string("refused");
+    }
+
+    // The chunks of a framed stream, by framing_format.txt: where each one
+    // ends and how many bytes of data the stream holds up to there (a
+    // stored chunk's length less its checksum; a compressed one's, the
+    // varint at the head of its block)
+    struct ChunkEnd {
+        size_t at;
+        size_t data;
+    };
+
+    std::vector<ChunkEnd> chunk_ends(const std::string& framed) {
+        std::vector<ChunkEnd> ends;
+        size_t at = 0, data = 0;
+        while (at + 4 <= framed.size()) {
+            const uint8_t type = uint8_t(framed[at]);
+            const size_t length = size_t(uint8_t(framed[at + 1])) | size_t(uint8_t(framed[at + 2])) << 8 | size_t(uint8_t(framed[at + 3])) << 16;
+            if (type == 0x01) {
+                data += length - 4;
+            } else if (type == 0x00) {
+                uint64_t v = 0;
+                for (size_t i = at + 8, shift = 0;; ++i, shift += 7) {
+                    v |= uint64_t(uint8_t(framed[i]) & 0x7f) << shift;
+                    if (!(uint8_t(framed[i]) & 0x80)) {
+                        break;
+                    }
+                }
+                data += size_t(v);
+            }
+            at += 4 + length;
+            ends.push_back({at, data});
+        }
+        return ends;
+    }
+
+    std::string noise(size_t n, unsigned seed) {
+        std::mt19937 rng(seed);
+        std::string s(n, '\0');
+        for (auto& c : s) {
+            c = char(rng());
+        }
+        return s;
+    }
+}
+
+// The reference reads what the module writes, in both formats and through
+// the writer flushed now and then, and the module reads what the reference
+// writes: the corpus, the large inputs of noise next to text, 400 KB of
+// prose; but for no data, which the reference writes as no bytes at all
+// and the module asks its identifier of. About 130 runs of the reference
+TEST(Snappy_Tests, KlauspostReadsOursAndWeReadItsOwn) {
+    auto inputs = corpus();
+    for (auto& m : mixed_inputs()) {
+        inputs.push_back(m);
+    }
+    inputs.push_back({"prose 400000", prose(400000, 9)});
+    if (klauspost().path.empty()) {
+        GTEST_SKIP() << inputs.size() << " inputs not read by a reference: github.com/klauspost/compress v1.17.11 or Go not on this machine (" << klauspost().why << ")";
+    }
+    int capped = 0;
+    for (auto& [name, plain] : inputs) {
+        SCOPED_TRACE(name);
+        EXPECT_EQ(klauspost_run("dframe", text(snappy::compress(bytes(plain))), capped).value_or("refused"), plain);
+        EXPECT_EQ(klauspost_run("dblock", text(snappy::compress_block(bytes(plain))), capped).value_or("refused"), plain);
+        io::buffer sink;
+        snappy::writer w(sink);
+        for (size_t at = 0, i = 0; at < plain.size(); at += 30000, ++i) {
+            ASSERT_TRUE(w.write(bytes(plain.substr(at, 30000))));
+            if (i % 3 == 1) {
+                ASSERT_TRUE(w.flush());
+            }
+        }
+        ASSERT_TRUE(w.close());
+        EXPECT_EQ(klauspost_run("dframe", contents(sink), capped).value_or("refused"), plain);
+        auto framed = klauspost_run("eframe", plain, capped);
+        ASSERT_TRUE(framed);
+        auto ours = snappy::decompress(bytes(*framed));
+        if (plain.empty()) {
+            // the reference writes nothing for no data, not even the identifier,
+            // which the module asks for: no data is a stream that ends before
+            // its identifier (the deliberate difference below)
+            EXPECT_EQ(framed->size(), 0u);
+            ASSERT_FALSE(ours);
+            EXPECT_EQ(ours.error().code(), compress::errc::unexpected_end);
+            continue;
+        }
+        ASSERT_TRUE(ours) << ours.error().message();
+        EXPECT_EQ(text(*ours), plain);
+        auto block = klauspost_run("eblock", plain, capped);
+        ASSERT_TRUE(block);
+        auto from_block = snappy::decompress_block(bytes(*block));
+        ASSERT_TRUE(from_block) << from_block.error().message();
+        EXPECT_EQ(text(*from_block), plain);
+    }
+    EXPECT_EQ(capped, 0);
+}
+
+// The framing format has no end mark (framing_format.txt): a stream cut at
+// the end of a chunk is a whole stream of less data, to the module and to
+// the reference alike, and so is what a writer whose output failed leaves
+// where the failure fell between two chunks; a cut anywhere else is
+// unexpected_end, refused by the reference too. A writer's first error is
+// still its close's, so the program that checks the close knows. One
+// difference, deliberate: no bytes at all are an empty stream to the
+// reference, which a stream without its identifier is not to the module
+// (no bytes are data that ends before the identifier: unexpected_end; a
+// stream that starts with another chunk is invalid_header, snappy's
+// page). The block format
+// carries its length, so every prefix of a block is refused by both.
+// About 60 runs of the reference
+TEST(Snappy_Tests, APrefixEndingAtAChunkIsAShorterStream) {
+    const std::string plain = prose(150000, 6) + noise(70000, 6) + prose(50000, 7);
+    auto write = [&](const io::writer& out) {
+        snappy::writer w(out);
+        (void)w.write(bytes(plain.substr(0, 30000)));
+        (void)w.flush();
+        (void)w.write(bytes(plain.substr(30000, 120000)));
+        (void)w.flush();
+        (void)w.write(bytes(plain.substr(150000)));
+        return w;
+    };
+    io::buffer sink;
+    snappy::writer whole_writer = write(sink);
+    ASSERT_TRUE(whole_writer.close());
+    const std::string whole = contents(sink);
+    const std::vector<ChunkEnd> ends = chunk_ends(whole);
+    ASSERT_GE(ends.size(), 6u);
+    ASSERT_EQ(ends.front().at, 10u);   // the identifier
+    ASSERT_EQ(ends.back().at, whole.size());
+    ASSERT_EQ(ends.back().data, plain.size());
+    const bool reference = !klauspost().path.empty();
+    int capped = 0;
+    for (size_t k = 0; k < ends.size(); ++k) {
+        const std::string at_end = whole.substr(0, ends[k].at);
+        auto ours = snappy::decompress(bytes(at_end));
+        ASSERT_TRUE(ours) << ends[k].at << ": " << ours.error().message();
+        EXPECT_EQ(text(*ours), plain.substr(0, ends[k].data)) << ends[k].at;
+        if (reference) {
+            EXPECT_EQ(klauspost_run("dframe", at_end, capped).value_or("refused"), plain.substr(0, ends[k].data)) << ends[k].at;
+        }
+        if (k + 1 == ends.size()) {
+            break;
+        }
+        const size_t a = ends[k].at, b = ends[k + 1].at;
+        for (size_t cut : {a + 1, a + 4, a + 8, (a + b) / 2, b - 1}) {
+            if (cut <= a || cut >= b) {
+                continue;
+            }
+            auto r = snappy::decompress(bytes(whole.substr(0, cut)));
+            ASSERT_FALSE(r) << cut;
+            EXPECT_EQ(r.error().code(), compress::errc::unexpected_end) << cut << ": " << r.error().message();
+            if (reference) {
+                EXPECT_EQ(shown(klauspost_run("dframe", whole.substr(0, cut), capped)), "refused") << cut;
+            }
+        }
+    }
+    for (size_t cut = 0; cut < 10; ++cut) {
+        EXPECT_FALSE(snappy::decompress(bytes(whole.substr(0, cut)))) << cut;
+        if (reference) {
+            EXPECT_EQ(shown(klauspost_run("dframe", whole.substr(0, cut), capped)), cut == 0 ? "0 bytes" : "refused") << cut;
+        }
+    }
+    // a writer whose output fails, at a room at a chunk's end and at rooms
+    // past one: the sink takes whole writes and the writer writes whole
+    // chunks, so what it leaves ends at a chunk's end each time, a shorter
+    // stream to both readers (a cut inside a chunk is the loop above's)
+    for (size_t room : {ends[2].at, ends[2].at + 3, ends[4].at + 100}) {
+        sgcl::tracked_ptr<keeping_failing_after> out = make_tracked<keeping_failing_after>(room);
+        snappy::writer w = write(out);
+        auto c = w.close();
+        ASSERT_FALSE(c) << room;
+        EXPECT_TRUE(is_eio(c.error()));
+        EXPECT_EQ(out->calls_after, 0);
+        EXPECT_EQ(out->kept, whole.substr(0, out->kept.size()));
+        auto ours = snappy::decompress(bytes(out->kept));
+        const bool at_a_chunk = std::any_of(ends.begin(), ends.end(), [&](const ChunkEnd& e) { return e.at == out->kept.size(); });
+        EXPECT_TRUE(at_a_chunk) << out->kept.size();
+        ASSERT_TRUE(ours) << out->kept.size() << ": " << ours.error().message();
+        EXPECT_LT(ours->size(), plain.size());
+        EXPECT_EQ(text(*ours), plain.substr(0, ours->size()));
+        if (reference) {
+            EXPECT_EQ(shown(klauspost_run("dframe", out->kept, capped)), std::to_string(ours->size()) + " bytes") << room;
+        }
+    }
+    // the block format: every prefix refused
+    const std::string block = text(snappy::compress_block(bytes(plain)));
+    for (size_t cut = 0; cut < block.size(); cut += block.size() / 23 + 1) {
+        EXPECT_FALSE(snappy::decompress_block(bytes(block.substr(0, cut)))) << cut;
+        if (reference) {
+            EXPECT_EQ(shown(klauspost_run("dblock", block.substr(0, cut), capped)), "refused") << cut;
+        }
+    }
+    EXPECT_EQ(capped, 0);
+    if (!reference) {
+        GTEST_SKIP() << "the module's half run; the reference's not: github.com/klauspost/compress v1.17.11 or Go not on this machine (" << klauspost().why << ")";
+    }
 }

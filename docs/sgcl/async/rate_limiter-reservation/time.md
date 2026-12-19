@@ -30,8 +30,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;
@@ -41,7 +41,7 @@ int main() {
     clock.install();
     async::rate_limiter lim(10, 1);
     time_point start = clock.now();
-    (void)lim.allow();
+    lim.allow();
     auto r = lim.reserve();
     println("{}", r.time() == start + 100ms);
 }

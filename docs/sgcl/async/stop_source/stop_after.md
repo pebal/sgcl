@@ -41,11 +41,15 @@ The timer holds the deadline and not the source's state, which a cancel lets go 
 not kept alive by its cancelled timer while it waits in its heap for a sweep, as Go's `cancel()` stops the timer
 of a `WithDeadline`. The deadline goes by the module's clock, so a [manual_clock](../manual_clock/README.md) serves it.
 
+In a destructor the collector runs (a member of garbage, a local of an abandoned task), on a source that dies in the
+same sweep, `stop_after` arms nothing: nothing of its state is read ([the rules of
+core](../../core/README.md#the-rules), rule 5).
+
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;

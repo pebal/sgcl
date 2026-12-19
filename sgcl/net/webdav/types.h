@@ -5,13 +5,14 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../../core/aliases.h"
-#include "../../core/string.h"
-#include "../../time/datetime.h"
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/string.h>
+#include <sgcl/time/datetime.h>
 
 #include <cstdint>
 
-namespace sgcl::net::webdav {
+namespace sgcl::inline v1::net::webdav {
     // A resource as a PROPFIND tells of it: its path (the href decoded), a
     // collection or a file, and the live properties the server gave
     struct resource {
@@ -25,3 +26,12 @@ namespace sgcl::net::webdav {
         friend bool operator==(const resource&, const resource&) noexcept = default;
     };
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::net::webdav::resource) == 64);
+    static_assert(alignof(sgcl::net::webdav::resource) == 8);
+}
+#endif
+// ABI layout end

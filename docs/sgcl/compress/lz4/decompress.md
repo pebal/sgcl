@@ -3,26 +3,37 @@
 # sgcl::compress::lz4::decompress
 
 ```cpp
-static expected<vector<byte>, error> decompress(const slice<const byte>& data) noexcept;        // (1)
-static expected<vector<byte>, error> decompress(const slice<const byte>& data,                  // (2)
+static expected<vector<byte>, error> decompress(span<const byte> data) noexcept;                      // (1)
+static expected<vector<byte>, error> decompress(span<const byte> data, const limits& l) noexcept;     // (2)
+static expected<vector<byte>, error> decompress(span<const byte> data, const options& o) noexcept;    // (3)
+static expected<vector<byte>, error> decompress(span<const byte> data, const options& o,              // (4)
                                                 const limits& l) noexcept;
-static expected<vector<byte>, error> decompress(const slice<const byte>& data,                  // (3)
-                                                const options& o) noexcept;
-static expected<vector<byte>, error> decompress(const slice<const byte>& data,                  // (4)
-                                                const options& o, const limits& l) noexcept;
 ```
 
 Decompresses the whole of LZ4 data at once: every frame there is, one after another, skippable frames passed over,
 legacy frames (`lz4 -l`) read, every checksum a frame asks for compared and its content's size, when it gives one,
 held to the size decoded. A frame's header is checked against the limits first: its block size against `max_memory`,
-its content size, when it gives one, against `max_size`, so data past them fails before any work; an output that
-grows past `max_size` stops there. Without a dictionary every block is decoded straight into the result.
+its content size, when it gives one, against `max_size`, so data past them fails before any work; the room set aside
+for that content size is no more than the frame's bytes can make (255 times them), so a header saying a gigabyte over
+nothing takes none of it, and an output that grows past `max_size` stops there. Without a dictionary every block is
+decoded straight into the result, into room for four bytes a byte of the block (or what the result holds already) that
+grows where a sequence does not fit, the block going on from that sequence: a block of a few kilobytes in a frame of
+4 MB blocks sets aside what it makes, not the block size.
 
 1. With the default [limits](../limits.md) and no dictionary.
 2. With the limits given.
 3. With the dictionary of the options (the only part read) and its id, checked against the frame's when both are
    given.
 4. Both.
+
+## How it works
+
+The output is decoded into one vector, sized as above or by a guess and doubled as the data needs. The vector returned
+keeps a capacity of at most the largest of twice its size, 8 times the input and 4 KiB, and up to a sixteenth more for
+the allocator's size classes: a room past that (a first room of more than a hundred kilobytes past a short result) is
+given back at the return, by one copy of the result into a block of its size, and within it nothing is copied. Ordinary
+data stays within it: a megabyte decompressed from text or from noise is returned with no copy. A result of a few
+kilobytes, decoded into the first room, is copied once: a few kilobytes.
 
 ## Parameters
 
@@ -51,8 +62,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

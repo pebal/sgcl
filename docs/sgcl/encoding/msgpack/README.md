@@ -3,7 +3,7 @@
 # sgcl::encoding::msgpack
 
 ```cpp
-#include "sgcl/encoding/msgpack.h"   // or "sgcl/encoding.h"
+#include <sgcl/encoding/msgpack.h>   // or <sgcl/encoding.h>
 
 namespace sgcl::encoding {
     class msgpack;
@@ -42,8 +42,8 @@ looked at, changed and compared the same way. Go's standard library has no Messa
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

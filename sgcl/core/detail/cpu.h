@@ -5,6 +5,10 @@
 //------------------------------------------------------------------------------
 #pragma once
 
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
 // The instructions above each family's minimum, asked of the processor once
 // per process: the gates of every fast path in the library (crypto, hash,
 // compress, codec). The rule (DESIGN 297, .agent/cpu-baseline.md):
@@ -17,19 +21,26 @@
 //     bool from one query, asked at the first call and never again;
 //   - where the target itself promises the features (__ARM_FEATURE_AES,
 //     __AVX2__… — the default target of macOS on Apple silicon promises
-//     every arm64 one), a gate is a constant and the choice folds away at
-//     compile time.
+//     every arm64 one), a gate is a constant in the unit's inline code and
+//     the choice folds away at compile time; only the run-time detection
+//     lies in the library (crypto_detected, wide_detected; the other gates'
+//     queries are still inline).
 //
-// Every translation unit compiles the same bodies whatever its flags, so a
-// program may mix units built with different -march (no two bodies of one
-// inline function). A gate is asked after a path's length check, never on a
-// short path; a fast path's whole loop sits inside its target function.
+// Every translation unit compiles the same fast paths whatever its flags,
+// each under its target attribute. What a unit's target promises folds its
+// gates, though: an inline function that asks one has, in a unit built for
+// more than the minimum, a body that takes the fast path without asking, and
+// the linker keeps one body of an inline function for the whole program. So
+// a program whose units differ in -march runs where the highest of their
+// targets does, as code compiled for that target needs anyway. A gate is
+// asked after a path's length check, never on a short path; a fast path's
+// whole loop sits inside its target function.
 //
 // Four gates a family, no more:
 //
 //   x86-64  wide     SSSE3, SSE4.1, SSE4.2, POPCNT, AVX2, BMI1, BMI2, LZCNT,
-//                    and the system saving the YMM registers (Haswell 2013+,
-//                    Zen 2017+)
+//                    F16C, and the system saving the YMM registers (Haswell
+//                    2013+, Zen 2017+; every AVX2 processor has F16C)
 //           aes      AES-NI, PCLMULQDQ, SSSE3, SSE4.1
 //           sha      SHA-NI, SSSE3, SSE4.1
 //           avx512   F, BW, VL, VAES, VPCLMULQDQ and the ZMM state (no path
@@ -40,23 +51,26 @@
 //
 // The queries: cpuid (leaves 1, 7 and 0x80000001) and XGETBV on x86-64;
 // sysctlbyname("hw.optional...") on macOS and getauxval(AT_HWCAP) on Linux
-// for arm64. Only the compiler's own headers are included (<cpuid.h>), and
-// sysctlbyname is declared here, as <sys/sysctl.h> would bring <sys/proc.h>
-// and its `struct user` into every program (the rule for platform headers).
+// for arm64, the latter in the library (cpu.cpp), since <sys/auxv.h> is a
+// platform header. Only the compiler's own headers are included (<cpuid.h>),
+// and sysctlbyname is declared here (as sgcl_sysctlbyname), as <sys/sysctl.h>
+// would bring <sys/proc.h> and its `struct user` into every program (the
+// rule for platform headers).
 // Elsewhere (MSVC, other systems until the platform step) every gate above
 // the minimum is false.
-#include "os.h"
+#include <sgcl/core/detail/os.h>
 
 #include <cstddef>
-#include <cstdint>
-#include <initializer_list>
+#include <cstdint>   // IWYU pragma: keep (needed by x86-64)
+#include <initializer_list>   // IWYU pragma: keep (needed by x86-64)
 
 #if defined(__aarch64__) && defined(__AARCH64EL__) && (defined(__clang__) || defined(__GNUC__))
 #define SGCL_CPU_ARM64 1
 #if defined(__APPLE__)
-extern "C" int sysctlbyname(const char*, void*, size_t*, void*, size_t);
-#elif defined(__linux__)
-#include <sys/auxv.h>
+// `sgcl_` and the system's C name, the label binding the symbol: a C-linkage
+// name is one entity in every namespace (DESIGN 1231); io/system.h and
+// core/detail/resource_limit.h declare it with the same signature
+extern "C" int sgcl_sysctlbyname(const char* name, void* old, size_t* old_size, void* value, size_t size) noexcept __asm__("_sysctlbyname");
 #endif
 #elif defined(__x86_64__) && (defined(__clang__) || defined(__GNUC__))
 #define SGCL_CPU_X86 1
@@ -78,42 +92,54 @@ extern "C" int sysctlbyname(const char*, void*, size_t*, void*, size_t);
 #define SGCL_INLINE_ARM64_SHA3 __attribute__((target("+sha3"), always_inline))
 #endif
 #if defined(SGCL_CPU_X86)
-#define SGCL_TARGET_X86_WIDE __attribute__((target("avx2,bmi,bmi2,lzcnt,popcnt,sse4.2")))
-#define SGCL_INLINE_X86_WIDE __attribute__((target("avx2,bmi,bmi2,lzcnt,popcnt,sse4.2"), always_inline))
+#define SGCL_TARGET_X86_WIDE __attribute__((target("avx2,bmi,bmi2,f16c,lzcnt,popcnt,sse4.2")))
+#define SGCL_INLINE_X86_WIDE __attribute__((target("avx2,bmi,bmi2,f16c,lzcnt,popcnt,sse4.2"), always_inline))
 #define SGCL_TARGET_X86_AES __attribute__((target("aes,pclmul,ssse3,sse4.1")))
 #define SGCL_INLINE_X86_AES __attribute__((target("aes,pclmul,ssse3,sse4.1"), always_inline))
 #define SGCL_TARGET_X86_SHA __attribute__((target("sha,ssse3,sse4.1")))
 #define SGCL_INLINE_X86_SHA __attribute__((target("sha,ssse3,sse4.1"), always_inline))
 #endif
 
-namespace sgcl::detail::cpu {
+namespace sgcl::inline v1::detail::cpu {
 #if defined(SGCL_CPU_ARM64)
+#if defined(__linux__)
+    // Whether AT_HWCAP has every one of the bits (cpu.cpp; UNTESTED)
+    SGCL_API bool hwcap_has(unsigned long bits) noexcept;
+#endif
+
     // One feature asked of the system: its name in sysctl on macOS, its bit
     // of AT_HWCAP on Linux; false anywhere else
     SGCL_INLINE_HOT bool query([[maybe_unused]] const char* apple_name, [[maybe_unused]] unsigned long hwcap_bits) noexcept {
 #if defined(__APPLE__)
         int value = 0;
         size_t size = sizeof value;
-        return ::sysctlbyname(apple_name, &value, &size, nullptr, 0) == 0 && value != 0;
+        return ::sgcl_sysctlbyname(apple_name, &value, &size, nullptr, 0) == 0 && value != 0;
 #elif defined(__linux__)
-        return (::getauxval(AT_HWCAP) & hwcap_bits) == hwcap_bits;
+        return hwcap_has(hwcap_bits);
 #else
         return false;
 #endif
     }
 
-    // AESE/AESD/AESMC/AESIMC, PMULL, SHA1*, SHA256*, CRC32*
-    inline bool crypto() noexcept {
+    // The processor asked, once a process, in the library (src/core/detail/
+    // cpu.cpp): the run-time detection of crypto() below, whatever the
+    // target of the unit that asks
+    SGCL_API bool crypto_detected() noexcept;
+
+    // AESE/AESD/AESMC/AESIMC, PMULL, SHA1*, SHA256*, CRC32*: a constant
+    // where the target promises them (the default target of macOS on Apple
+    // silicon), which the program's inline paths fold (DESIGN 1645: out of
+    // line, every gate was a call, asked before the length check of a
+    // CRC of 16 bytes); the library's detection otherwise
 #if defined(__ARM_FEATURE_AES) && defined(__ARM_FEATURE_SHA2) && defined(__ARM_FEATURE_CRC32)
+    SGCL_INLINE_HOT constexpr bool crypto() noexcept {
         return true;
-#else
-        // HWCAP_AES, HWCAP_PMULL, HWCAP_SHA1, HWCAP_SHA2, HWCAP_CRC32: bits 3 to 7
-        static const bool has = query("hw.optional.arm.FEAT_AES", 1ul << 3) && query("hw.optional.arm.FEAT_PMULL", 1ul << 4) &&
-                                query("hw.optional.arm.FEAT_SHA1", 1ul << 5) && query("hw.optional.arm.FEAT_SHA256", 1ul << 6) &&
-                                query("hw.optional.armv8_crc32", 1ul << 7);
-        return has;
-#endif
     }
+#else
+    SGCL_INLINE_HOT bool crypto() noexcept {
+        return crypto_detected();
+    }
+#endif
 
     // SHA512H/H2 and SHA512SU0/SU1
     inline bool sha512() noexcept {
@@ -172,16 +198,22 @@ namespace sgcl::detail::cpu {
         return true;
     }
 
-    // SSSE3, SSE4.1, SSE4.2, POPCNT, AVX2, BMI1, BMI2, LZCNT, YMM saved
-    inline bool wide() noexcept {
-#if defined(__AVX2__) && defined(__BMI__) && defined(__BMI2__) && defined(__LZCNT__) && defined(__POPCNT__) && defined(__SSE4_2__)
+    // The processor asked, once a process, in the library (src/core/detail/
+    // cpu.cpp): the run-time detection of wide() below
+    SGCL_API bool wide_detected() noexcept;
+
+    // SSSE3, SSE4.1, SSE4.2, POPCNT, AVX2, BMI1, BMI2, LZCNT, F16C, YMM
+    // saved: a constant where the target promises them (-march=haswell and
+    // later), the library's detection otherwise
+#if defined(__AVX2__) && defined(__BMI__) && defined(__BMI2__) && defined(__F16C__) && defined(__LZCNT__) && defined(__POPCNT__) && defined(__SSE4_2__)
+    SGCL_INLINE_HOT constexpr bool wide() noexcept {
         return true;
-#else
-        static const bool has = bits(cpuid(1).c, {9, 19, 20, 23, 28}) && bits(cpuid(7).b, {3, 5, 8}) && bits(cpuid(0x80000001u).c, {5}) &&
-                                (saved_state() & 0x6) == 0x6;
-        return has;
-#endif
     }
+#else
+    SGCL_INLINE_HOT bool wide() noexcept {
+        return wide_detected();
+    }
+#endif
 
     // AES-NI, PCLMULQDQ, SSSE3, SSE4.1
     inline bool aes() noexcept {

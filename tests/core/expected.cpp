@@ -8,7 +8,7 @@
 // The accesses of an expected are what this file tests (a value read
 // where an error is, on purpose, among them): the rule of
 // tests/expected_access.h, a check before a read, does not apply here.
-#include "tests/types.h"
+#include <tests/types.h>
 
 #include <string>
 
@@ -33,13 +33,6 @@ namespace {
         expected<tracked_ptr<Node>, int> result;
         tracked_ptr<Holder> next;
     };
-
-    SGCL_ALWAYS_INLINE void settle() {
-        collector::clear_stack();
-        for (int i = 0; i < 3; ++i) {
-            collector::force_collect(true);
-        }
-    }
 }
 
 TEST(Expected_Tests, TheInterfaceOfStdExpected) {
@@ -162,7 +155,7 @@ TEST(Expected_Tests, TheVoidValue) {
 }
 
 TEST(Expected_Tests, ThePointerValueIsFollowedNextToErrors) {
-    settle();
+    settle_heap();
     const int before = Node::alive.load();
     constexpr int Count = 1000;
     tracked_ptr<Holder> list;
@@ -178,7 +171,7 @@ TEST(Expected_Tests, ThePointerValueIsFollowedNextToErrors) {
             list = holder;
         }
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), before + Count / 2);
     int seen = 0;
     off_frame([&] {
@@ -191,7 +184,7 @@ TEST(Expected_Tests, ThePointerValueIsFollowedNextToErrors) {
     });
     EXPECT_EQ(seen, Count / 2);
     list = nullptr;
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), before);
 }
 
@@ -478,19 +471,19 @@ TEST(Expected_Tests, AnErrorUsedAsTheValueIsThrownWithItsMessage) {
 }
 
 // The exception makes the error's message when what() asks for it, not
-// when it is made: a throw nobody reads the text of allocates the rooted
-// error and no string (message() made a managed string at every throw)
+// when it is made: a throw nobody reads the text of allocates the error's
+// object and no string (message() made a managed string at every throw)
 TEST(Expected_Tests, TheExceptionMakesItsMessageOnlyWhenAsked) {
     const number_error e(number_error::reason::not_a_number, 3);
-    const size_t rooted_error = managed_bytes_of(20000, [&] {
-        rooted<number_error> r(e);
+    const size_t error_object = managed_bytes_of(20000, [&] {
+        tracked_ptr<number_error> r = make_tracked<number_error>(e);
         EXPECT_EQ(r->offset(), 3u);
     });
     const size_t exception = managed_bytes_of(20000, [&] {
         bad_expected_access<number_error> x(e);
         EXPECT_EQ(x.error().offset(), 3u);
     });
-    EXPECT_LE(exception, rooted_error + config::page_size);   // a page of slack for where the pages of either start
+    EXPECT_LE(exception, error_object + config::page_size);   // a page of slack for where the pages of either start
     bad_expected_access<number_error> x(e);
     auto copy = x;                                               // a copy asks on its own
     EXPECT_STREQ(x.what(), "not a number");
@@ -538,7 +531,7 @@ TEST(Aliases_Tests, TheStandardTypesSafeWithAPointerUnderTheLibrarysNames) {
     static_assert(std::is_same_v<sgcl::optional<int>, std::optional<int>>);
     static_assert(std::is_same_v<sgcl::pair<int, tracked_ptr<Node>>, std::pair<int, tracked_ptr<Node>>>);
     static_assert(std::is_same_v<sgcl::tuple<tracked_ptr<Node>>, std::tuple<tracked_ptr<Node>>>);
-    settle();
+    settle_heap();
     const int before = Node::alive.load();
     struct Bag {
         optional<tracked_ptr<Node>> maybe;
@@ -552,7 +545,7 @@ TEST(Aliases_Tests, TheStandardTypesSafeWithAPointerUnderTheLibrarysNames) {
         bag->pair = {2, make_tracked<Node>(2)};
         bag->tuple = {make_tracked<Node>(3), 3};
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), before + 3);
     off_frame([&] {
         EXPECT_EQ((*bag->maybe)->value, 1);
@@ -560,9 +553,44 @@ TEST(Aliases_Tests, TheStandardTypesSafeWithAPointerUnderTheLibrarysNames) {
         EXPECT_EQ(std::get<0>(bag->tuple)->value, 3);
         bag->maybe = nullopt;
     });
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), before + 2);
     bag = nullptr;
-    settle();
+    settle_heap();
     EXPECT_EQ(Node::alive.load(), before);
+}
+
+// The error of a bad_expected_access is shared by every copy of the
+// exception (box_ptr, DESIGN 600): a copy, an exception_ptr, a rethrow and
+// a catch by value read the same object, and E is never copied for them
+namespace {
+    struct CountedError {
+        CountedError() = default;
+        CountedError(const CountedError&) { ++copies; }
+        CountedError(CountedError&&) noexcept { ++moves; }
+        string text = string("counted");
+        inline static int copies = 0;
+        inline static int moves = 0;
+    };
+}
+
+TEST(Expected_Tests, TheErrorIsSharedNotCopied) {
+    bad_expected_access<CountedError> x{CountedError()};
+    CountedError::copies = 0;
+    auto copy = x;
+    auto moved = std::move(copy);
+    std::exception_ptr p = std::make_exception_ptr(x);
+    const CountedError* seen = nullptr;
+    try {
+        std::rethrow_exception(p);
+    } catch (bad_expected_access<CountedError> by_value) {
+        seen = &by_value.error();
+        EXPECT_EQ(seen, &x.error());
+    }
+    EXPECT_EQ(&moved.error(), &x.error());
+    EXPECT_EQ(x.error().text, "counted");
+    EXPECT_EQ(CountedError::copies, 0);
+    collector::force_collect(true);
+    EXPECT_EQ(x.error().text, "counted");
+    static_assert(std::is_nothrow_copy_constructible_v<bad_expected_access<CountedError>>);
 }

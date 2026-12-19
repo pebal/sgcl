@@ -31,8 +31,8 @@ The raw pointer is valid while the `unique_ptr` owns the object.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -3,27 +3,33 @@
 # sgcl::async::receive_channel\<T\>
 
 ```cpp
-#include "sgcl/async/channel.h"   // or "sgcl/async.h"
+#include <sgcl/async/channel.h>   // or <sgcl/async.h>
 
 namespace sgcl::async {
     template<class T>
-    class receive_channel;
+    class receive_channel {
+    public:
+        using families = sgcl::families<family::receiver>;
+    };
 
     template<>
-    class receive_channel<void>;
+    class receive_channel<void> {
+    public:
+        using families = sgcl::families<family::receiver>;
+    };
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::async::receive_channel<T>` is a [channel](../channel/README.md) seen from its receiving end, Go's `<-chan T`: a handle
 of the same channel as the one it was made from, with the receive, its case of a select and the looks, and with no
 send and no close. A `channel<T>` converts to it, as a Go channel converts to its receive-only type, so a function
 that only receives takes a `receive_channel<T>` and is given either.
 
-The library hands one out where the program only listens: [stop_token::channel](../stop_token/channel.md) is the
-receiving end of the stop's channel, which only the stop may close. Through a full handle a `close()` would read
-as a stop that stopped nothing, neither the children of the source nor its deadline.
+The receiving end of a stop's channel is a type of its own, [stop_channel](../stop_channel/README.md), whose waits
+hold the source while they wait; it converts to a `receive_channel<void>` by an explicit conversion, for a function
+that takes one.
 
 ## Rules
 
@@ -114,9 +120,9 @@ waiter, one managed object. Making a `receive_channel` copies one tracked word.
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/async.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -148,6 +154,7 @@ Output:
 ## See also
 
 - [channel](../channel/README.md): the channel with both ends
-- [stop_token::channel](../stop_token/channel.md): the receiving end of a stop
+- [stop_channel](../stop_channel/README.md): the receiving end of a stop
 - [select](../select.md): a wait on several channels at once
 - [README: Handles](../README.md#handles), [README: Waiting operations](../README.md#waiting-operations)
+- [family::receiver](../family/receiver.md): the family it declares

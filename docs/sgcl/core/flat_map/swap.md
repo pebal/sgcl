@@ -1,0 +1,55 @@
+[sgcl](../../README.md) › [core](../README.md) › [flat_map](README.md)
+
+# sgcl::flat_map\<Key, T, Compare\>::swap
+
+```cpp
+void swap(flat_map& other) noexcept(std::is_nothrow_swappable_v<key_compare>);
+```
+
+Exchanges the contents of the map and `other`, the comparators with them: the vectors are exchanged, not
+their elements.
+
+## Parameters
+
+| Parameter | Description |
+|---|---|
+| `other` | the map to exchange the contents with |
+
+## Return value
+
+None.
+
+## Complexity
+
+Constant.
+
+## Exceptions
+
+What the swap of `Compare` throws; none when it is noexcept.
+
+## Example
+
+```cpp
+#include <sgcl/core.h>
+#include <sgcl/io.h>
+
+using namespace sgcl;
+
+int main() {
+    flat_map<int, string> a = {{1, "a"}, {2, "b"}};
+    flat_map<int, string> b = {{3, "c"}};
+    a.swap(b);
+    println("{} {}", a, b);
+}
+```
+
+Output:
+
+```text
+{3: "c"} {1: "a", 2: "b"}
+```
+
+## See also
+
+- [swap](swap.md) (the non-member) swaps two maps
+- [sgcl::flat_map\<Key, T, Compare\>](README.md)

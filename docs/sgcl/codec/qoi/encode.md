@@ -13,7 +13,7 @@ Encodes an image as a QOI file.
 2. Writes the file into a stream.
 
 An image of a format with alpha is written with 4 channels, any other with 3; 16-bit channels are narrowed to 8,
-gray written as RGB and `cmyk8` through [convert](../image/convert.md)'s conversion. The color space byte says
+gray written as RGB, `cmyk8` and the float formats through [convert](../image/convert.md)'s conversion. The color space byte says
 sRGB. The coder is QOI's one way: a pixel equal to the one before extends a run, one found at its hash in the 64
 colors seen last is its index, one close to the pixel before is a difference of 1 or 2 bytes, any other the color
 in full; the file ends with QOI's 8 bytes of end marker.
@@ -47,8 +47,8 @@ The memory is a row converted and a row of output, made once; (1) adds the file,
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

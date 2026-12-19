@@ -5,22 +5,29 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "xml_names.h"
-#include "../error.h"
-#include "../../core/aliases.h"
-#include "../../core/array.h"
-#include "../../core/config.h"
-#include "../../core/detail/bytes.h"
-#include "../../core/dynamic_array.h"
-#include "../../core/make_tracked.h"
-#include "../../core/map.h"
-#include "../../core/set.h"
-#include "../../core/slice.h"
-#include "../../core/string.h"
-#include "../../core/utf8.h"
-#include "../../core/vector.h"
-#include "../../io/error.h"
-#include "../../txt/encoding.h"
+#include <sgcl/core/detail/hash_bytes.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/encoding/detail/element_block.h>
+#include <sgcl/encoding/detail/text_scan.h>
+#include <sgcl/encoding/detail/xml_names.h>
+#include <sgcl/encoding/error.h>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/array.h>
+#include <sgcl/core/detail/bytes.h>
+#include <sgcl/core/detail/collected_array.h>
+#include <sgcl/core/dynamic_array.h>
+#include <sgcl/core/make_tracked.h>
+#include <sgcl/core/map.h>
+#include <sgcl/core/slice.h>
+#include <sgcl/core/string.h>
+#include <sgcl/core/utf8.h>
+#include <sgcl/core/vector.h>
+#include <sgcl/io/error.h>
+#include <sgcl/txt/detail/multibyte.h>
+#include <sgcl/txt/encoding.h>
 
 #include <algorithm>
 #include <cstddef>
@@ -28,8 +35,10 @@
 #include <cstring>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
-namespace sgcl::encoding::detail {
+namespace sgcl::inline v1::encoding::detail {
     using namespace sgcl::detail;
 
     // An element open in the document: its names, for the end tag to be
@@ -79,6 +88,10 @@ namespace sgcl::encoding::detail {
     // (options::max_token_size).
     template<class Xml>
     class XmlScanner {
+        // the characters a token is decoded into: plain memory in the
+        // scanner's mode (make_counted; DESIGN 1418)
+        using Chars = ElementBlock<char>;
+
     public:
         using attr = typename Xml::attr;
         using token = typename Xml::token;
@@ -101,11 +114,24 @@ namespace sgcl::encoding::detail {
             _eof = true;
         }
 
+        // The same of characters its caller holds for the scanner's whole
+        // life (a parse on the caller's stack): not kept, read where they lie
+        struct Viewed {};
+        static constexpr Viewed viewed{};
+
+        SGCL_INLINE_HOT XmlScanner(Viewed, std::string_view text, const options& o) noexcept
+        : _options(o), _memory(true) {
+            _init();
+            _base = text.data() ? text.data() : "";   // an empty view may have no address
+            _end = text.size();
+            _eof = true;
+        }
+
         // A document a stream brings: room() and received() feed it
         SGCL_INLINE_HOT explicit XmlScanner(const options& o) noexcept
         : _options(o) {
             _init();
-            _buffer.resize(config::io_buffer_size);
+            _size_buffer(_buffer, config::io_buffer_size);
             _base = _buffer.data();
         }
 
@@ -143,7 +169,7 @@ namespace sgcl::encoding::detail {
                         return Step::failed;
                     }
                     if (!_open.empty()) {
-                        _fail(errc::unexpected_end, _end, "the document ends inside <" + std::string(_open.back().name.view()) + ">");
+                        _fail(errc::unexpected_end, _end, "the document ends inside <" + std::string(_open.back().name.as_string_view()) + ">");
                         return Step::failed;
                     }
                     if (!_root_done) {
@@ -178,6 +204,9 @@ namespace sgcl::encoding::detail {
         // the buffer, or the block a document in another encoding is read
         // into before it becomes UTF-8
         SGCL_INLINE_HOT slice<byte> room() noexcept {
+            if (_buffer.size() > KeepRoom || _scratch.capacity() > KeepRoom) [[unlikely]] {
+                _give_back();
+            }
             if (_transcode != Transcode::none) {
                 if (!_raw) {
                     _raw = make_tracked<array<byte, config::io_buffer_size>>();
@@ -205,6 +234,10 @@ namespace sgcl::encoding::detail {
                         _deferred = error(errc::unexpected_end, _raw_count, "the document ends inside a UTF-16 character");
                     }
                 }
+                if (_transcode == Transcode::multi) {
+                    // a character cut by the end of the document is U+FFFD
+                    _append(_multi->finish());
+                }
                 return;
             }
             if (_transcode == Transcode::none) {
@@ -223,8 +256,44 @@ namespace sgcl::encoding::detail {
             return _original(_pos);
         }
 
+        // Whether the encoding has been told from the first bytes: before,
+        // offset() is the input's front, not yet past a byte order mark
+        SGCL_INLINE_HOT bool sniffed() const noexcept {
+            return _sniffed;
+        }
+
+        // The byte of the input where the document's first token starts:
+        // past a byte order mark (3 for UTF-8's, 2 for UTF-16's)
+        SGCL_INLINE_HOT uint64_t first_offset() const noexcept {
+            return _first_offset;
+        }
+
         SGCL_INLINE_HOT uint32_t depth() const noexcept {
             return uint32_t(_open.size());
+        }
+
+        // The working blocks of a token (the characters it is decoded into,
+        // the places of a tag's attributes) in counted plain memory from
+        // here on: a scanner of a reader's state the collector destroys,
+        // before the first token (DESIGN 1418). A scanner a synchronous
+        // parse keeps on its stack keeps them on the ordinary allocator
+        // (RULES 3.6 d)
+        SGCL_INLINE_HOT void make_counted() noexcept {
+            _scratch.make_counted();
+            _attribute_at.make_counted();
+        }
+
+        // The two blocks into a report
+        void report(BlockReport& r) const noexcept {
+            _scratch.report(r);
+            _attribute_at.report(r);
+        }
+
+        // The reader's work ended: the token's working blocks given back
+        // (RULES 3.6 e)
+        SGCL_INLINE_HOT void let_go_room() noexcept {
+            _scratch.clear_keeping(0);
+            _attribute_at.clear_keeping(0);
         }
 
         // "/catalog/book": the elements open, for a message
@@ -249,7 +318,8 @@ namespace sgcl::encoding::detail {
             none,
             utf16le,
             utf16be,
-            single
+            single,
+            multi          // a multi byte encoding of txt (Shift_JIS, EUC-KR...): a decoder that carries its state
         };
 
         // What the finder is inside of, while a token cut by the end of
@@ -290,6 +360,29 @@ namespace sgcl::encoding::detail {
             return Step::more;
         }
 
+        // The room a reader keeps between tokens (DESIGN 561 (2)): after a
+        // token past it, the buffer the token grew and the scratch it was
+        // decoded in go back to an io block, once what is left unread fits
+        // half of one; one compare a read of the stream
+        static constexpr size_t KeepRoom = size_t(64) << 10;
+
+        void _give_back() noexcept {
+            if (_scratch.capacity() > KeepRoom) {
+                _scratch.clear_keeping(0);   // used within a token only
+            }
+            if (_buffer.size() <= KeepRoom || _end - _pos > config::io_buffer_size / 2) {
+                return;   // a long token is still being read
+            }
+            if (_pos > 0) {
+                _drop();
+            }
+            vector<char> b;
+            _size_buffer(b, config::io_buffer_size);
+            copy_bytes(b.data(), _buffer.data(), _end);
+            _buffer = std::move(b);
+            _base = _buffer.data();
+        }
+
         // At least n bytes of room past the end: the bytes already read
         // moved to the front first, the buffer grown only when a token
         // fills it
@@ -301,10 +394,24 @@ namespace sgcl::encoding::detail {
                 _drop();
             }
             if (_buffer.size() - _end < n) {
-                size_t size = std::max(_buffer.size() * 2, _end + n);
-                _buffer.resize(size);
+                _size_buffer(_buffer, _end + n);
                 _base = _buffer.data();
             }
+        }
+
+        // A buffer of at least n bytes, its size all the room it holds:
+        // the vector grows to the larger of n and twice its capacity, into
+        // the size class's room, and past a page what its whole pages hold
+        // (vector reads that back from the buffer's header). Taken by its
+        // size, the room stopped at the size asked for: 8 KB of a class of
+        // 10.6 KB, 16 KB of 21.3 KB, 32 KB of 64 KB, 64 KB of 2 pages, and
+        // each range after that half used. The bytes past the end are not
+        // zeroed: nothing reads them before a read of the stream or a
+        // decoding writes them, and the end moves only over what was
+        // written
+        static void _size_buffer(vector<char>& b, size_t n) noexcept {
+            VectorOverwrite::resize(b, n);
+            VectorOverwrite::resize(b, b.capacity());
         }
 
         // The bytes before the token being read are gone for good: what a
@@ -323,11 +430,10 @@ namespace sgcl::encoding::detail {
             if (_transcode != Transcode::none) {
                 _dropped_points += _code_points(d, d + n);
                 _dropped_supplementary += _supplementary(d, d + n);
+                _uncount();
             }
-            // memmove (note 313): the rest may overlap the bytes dropped,
-            // and move_bytes inlined here grew _drop by 212 bytes, which
-            // moved the scanner's hot functions and cost the stream 0.6%
-            std::memmove(_buffer.data(), d + n, _end - n);
+            // move_bytes: the rest may overlap the bytes dropped
+            move_bytes(_buffer.data(), d + n, _end - n);
             _dropped += n;
             _end -= n;
             _pos = 0;
@@ -355,18 +461,48 @@ namespace sgcl::encoding::detail {
 
         // The byte of the input a position of the buffer stands for: the
         // same byte for UTF-8, and counted back through the characters for
-        // a document that was turned into UTF-8
+        // a document that was turned into UTF-8. The characters are counted
+        // on from the position asked last (the next token's start is past
+        // the last one's), so a document costs its bytes once and not once
+        // a token (the audit's enc-text-rest 1: every offset() counted from
+        // the buffer's front, quadratic once a document in memory was
+        // transcoded and never dropped); a position before it, an error's,
+        // is counted back from there.
         uint64_t _original(size_t at) const noexcept {
             uint64_t utf8 = _dropped + at;
             if (_transcode == Transcode::none) {
                 return utf8;
             }
-            uint64_t points = _dropped_points + _code_points(_base, _base + at) - _origin_points;
-            if (_transcode == Transcode::single) {
+            // (a multi byte encoding counts a character as one: the position
+            // is the character's past the declaration, as for a single byte
+            // one, not its byte)
+            bool sixteen = _transcode != Transcode::single && _transcode != Transcode::multi;
+            uint64_t points = _counted_points;
+            uint64_t supplementary = _counted_supplementary;
+            if (at >= _counted_at) {
+                points += _code_points(_base + _counted_at, _base + at);
+                supplementary += sixteen ? _supplementary(_base + _counted_at, _base + at) : 0;
+                _counted_at = at;
+                _counted_points = points;
+                _counted_supplementary = supplementary;
+            } else {
+                points -= _code_points(_base + at, _base + _counted_at);
+                supplementary -= sixteen ? _supplementary(_base + at, _base + _counted_at) : 0;
+            }
+            points = _dropped_points + points - _origin_points;
+            if (!sixteen) {
                 return _origin_bytes + points;
             }
-            uint64_t supplementary = _dropped_supplementary + _supplementary(_base, _base + at) - _origin_supplementary;
+            supplementary = _dropped_supplementary + supplementary - _origin_supplementary;
             return _origin_bytes + 2 * points + 2 * supplementary;
+        }
+
+        // The count of _original starts again at the buffer's front: its
+        // bytes were dropped or replaced
+        SGCL_INLINE_HOT void _uncount() const noexcept {
+            _counted_at = 0;
+            _counted_points = 0;
+            _counted_supplementary = 0;
         }
 
         // --- errors ----------------------------------------------------
@@ -494,8 +630,13 @@ namespace sgcl::encoding::detail {
             return slot;
         }
 
-        SGCL_INLINE_HOT string _string(const std::string& s) {
+        SGCL_INLINE_HOT string _string(const Chars& s) {
             return _string(s.data(), s.size());
+        }
+
+        // An append to the scratch of a token
+        SGCL_INLINE_HOT static void _add(Chars& s, const char* p, size_t n) {
+            s.append(p, n);
         }
 
         // Bytes with their line endings as XML 1.0 2.11 has them: CR LF
@@ -504,17 +645,17 @@ namespace sgcl::encoding::detail {
             if (!std::memchr(p, '\r', n)) {
                 return string(std::string_view(p, n));
             }
-            std::string& t = _scratch;
+            Chars& t = _scratch;
             t.clear();
             for (size_t k = 0; k < n; ++k) {
                 if (p[k] == '\r') {
-                    t += '\n';
+                    t.push_back('\n');
                     k += k + 1 < n && p[k + 1] == '\n';
                 } else {
-                    t += p[k];
+                    t.push_back(p[k]);
                 }
             }
-            return string(t);
+            return string(std::string_view(t.data(), t.size()));
         }
 
         // --- where the document starts ---------------------------------
@@ -535,6 +676,7 @@ namespace sgcl::encoding::detail {
                 _pos = 3;
                 _utf8_bom = true;
                 _start = 3;
+                _first_offset = 3;
                 return true;
             }
             if ((b0 == 0 && b1 == 0 && ((b2 == 0xFE && b3 == 0xFF) || (b2 == 0 && b3 == 0x3C)))
@@ -547,6 +689,7 @@ namespace sgcl::encoding::detail {
                 return false;
             }
             if ((b0 == 0xFE && b1 == 0xFF) || (b0 == 0xFF && b1 == 0xFE)) {
+                _first_offset = 2;
                 _begin_transcoding(b0 == 0xFE ? Transcode::utf16be : Transcode::utf16le, 2);
                 return !_error;
             }
@@ -564,41 +707,73 @@ namespace sgcl::encoding::detail {
             // A single byte encoding starts past the declaration, whose
             // ASCII was read as UTF-8 and stays; UTF-16 starts at the front
             // (past its byte order mark), and nothing before it is text
-            std::string raw(_base + from, _end - from);
-            size_t keep = t == Transcode::single ? from : 0;
+            // The bytes to decode: a document in memory read where they lie
+            // (the text is held); a stream's are in the buffer the decoding
+            // writes over, so they are copied aside (a block at most)
+            const size_t n = _end - from;
+            const uint8_t* src = reinterpret_cast<const uint8_t*>(_base + from);
+            std::string raw;
+            if (!_memory) {
+                raw.assign(_base + from, n);
+                src = reinterpret_cast<const uint8_t*>(raw.data());
+            }
+            size_t keep = t == Transcode::single || t == Transcode::multi ? from : 0;
             _origin_bytes = _original(from);
             _origin_points = _dropped_points + _code_points(_base, _base + keep);
             _origin_supplementary = _dropped_supplementary + _supplementary(_base, _base + keep);
             _raw_count = _origin_bytes;
             if (_memory) {
                 _memory = false;
-                _buffer.resize(std::max<size_t>(keep + raw.size() * 3 + 16, config::io_buffer_size));
+                // sized by the encoding: UTF-16 is at most 3 bytes of UTF-8
+                // for 2 (_utf16_room); a single byte encoding's text is
+                // decoded whole first, and the buffer grows to hold it
+                // (_decode's _reserve: its size, or twice the room when
+                // that is more). Either way the size is then raised to all
+                // the room the buffer holds, the size class's or its whole
+                // pages' (_size_buffer), so it ends at or past what was asked
+                const size_t room = t == Transcode::single || t == Transcode::multi ? 0 : _utf16_room(n);
+                _size_buffer(_buffer, std::max<size_t>(keep + room, config::io_buffer_size));
                 copy_bytes(_buffer.data(), _base, keep);
                 _base = _buffer.data();
             }
             _end = keep;
-            if (t != Transcode::single) {
+            if (t != Transcode::single && t != Transcode::multi) {
                 _pos = 0;
                 _start = 0;
             }
+            _uncount();
             _transcode = t;
-            _decode(reinterpret_cast<const uint8_t*>(raw.data()), raw.size());
+            _decode(src, n);
             if (_eof && _carry_size && !_deferred) {
                 _deferred = error(errc::unexpected_end, _raw_count, "the document ends inside a UTF-16 character");
             }
         }
 
+        // The UTF-8 that n bytes of UTF-16 may become: a unit of 2 bytes 3
+        // at most, a pair of 4 bytes 4, and the carry of a cut character
+        // (a high surrogate and its pair: 4 more)
+        SGCL_INLINE_HOT static size_t _utf16_room(size_t n) noexcept {
+            return n + n / 2 + 8;
+        }
+
+        void _append(const string& text) {
+            _reserve(text.size());
+            copy_bytes(_buffer.data() + _end, text.data(), text.size());
+            _end += text.size();
+        }
+
         // Bytes of the input's encoding appended as UTF-8
         void _decode(const uint8_t* p, size_t n) {
-            if (_transcode == Transcode::single) {
-                auto text = txt::decode(slice<const byte>(reinterpret_cast<const byte*>(p), n), _single);
-                _reserve(text.size());
-                copy_bytes(_buffer.data() + _end, text.data(), text.size());
-                _end += text.size();
+            if (_transcode == Transcode::single || _transcode == Transcode::multi) {
+                span<const byte> bytes(reinterpret_cast<const byte*>(p), n);
+                _append(_transcode == Transcode::single ? txt::decode(bytes, _single) : _multi->decode(bytes));
                 _raw_count += n;
+                if (_eof && _transcode == Transcode::multi) {
+                    _append(_multi->finish());
+                }
                 return;
             }
-            _reserve(n * 2 + 8);
+            _reserve(_utf16_room(n));
             char* o = _buffer.data() + _end;
             bool big = _transcode == Transcode::utf16be;
             auto unit = [big](const uint8_t* q) { return big ? uint32_t(q[0]) << 8 | q[1] : uint32_t(q[1]) << 8 | q[0]; };
@@ -979,7 +1154,7 @@ namespace sgcl::encoding::detail {
 
         // A reference from i (the '&'), its character appended to out: the
         // index past its ';', Short or Failed
-        size_t _reference(size_t i, std::string& out) noexcept {
+        size_t _reference(size_t i, Chars& out) noexcept {
             const char* d = _base;
             size_t j = i + 1;
             if (j >= _end) {
@@ -1017,7 +1192,7 @@ namespace sgcl::encoding::detail {
                         + std::string(d + i, j + 1 - i));
                 }
                 char buf[4];
-                out.append(buf, utf8::encode(char32_t(v), buf));
+                _add(out, buf, utf8::encode(char32_t(v), buf));
                 return j + 1;
             }
             size_t n = _name(j);
@@ -1038,7 +1213,7 @@ namespace sgcl::encoding::detail {
             if (!c) {
                 return _failed(errc::undefined_entity, i, "undefined entity &" + std::string(name) + "; (only the five of XML are known: no DTD is read)");
             }
-            out += c;
+            out.push_back(c);
             return n + 1;
         }
 
@@ -1046,22 +1221,21 @@ namespace sgcl::encoding::detail {
         Parse _character_data(token& out) {
             const char* d = _base;
             size_t i = _pos;
-            std::string& s = _scratch;
+            Chars& s = _scratch;
             bool plain = true;     // nothing changed yet: the text is the bytes [_pos, i)
             auto change = [&] {
                 if (plain) {
-                    s.assign(d + _pos, i - _pos);
+                    s.clear();
+                    _add(s, d + _pos, i - _pos);
                     plain = false;
                 }
             };
             bool outside = _open.empty();
+            size_t unchecked = i;   // the end of the last run the whole-run check refused
             for (;;) {
-                size_t run = i;
-                while (run < _end && (XmlBytes[uint8_t(d[run])] & XmlText)) {
-                    ++run;
-                }
+                size_t run = size_t(xml_text_stop(d + i, d + _end) - d);
                 if (!plain) {
-                    s.append(d + i, run - i);
+                    _add(s, d + i, run - i);
                 }
                 i = run;
                 if (i >= _end) {
@@ -1094,7 +1268,7 @@ namespace sgcl::encoding::detail {
                     // a CR LF cut between two reads needs no care: text is
                     // read again whole once the '<' after it is there
                     change();
-                    s += '\n';
+                    s.push_back('\n');
                     i += (i + 1 < _end && d[i + 1] == '\n') ? 2 : 1;
                     continue;
                 }
@@ -1106,17 +1280,35 @@ namespace sgcl::encoding::detail {
                         return _parse_fail(errc::syntax, i, "']]>' in character data");
                     }
                     if (!plain) {
-                        s += ']';
+                        s.push_back(']');
                     }
                     ++i;
                     continue;
+                }
+                if (uint8_t(b) >= 0x80 && i >= unchecked) {
+                    // the run of UTF-8 to the next byte to look at, whole
+                    // when the validator takes it (0xEF, which begins
+                    // U+FFFE and U+FFFF, ends it: that character is
+                    // _character's); else one character at a time to the
+                    // run's end, never checked again from a later byte
+                    // (that is quadratic). A stream's text is read whole
+                    // once the '<' after it is there, so no cut sequence
+                    size_t r = size_t(xml_text_end(d + i, d + _end) - d);
+                    if (r > i && sgcl::detail::utf8_valid(d + i, r - i)) {
+                        if (!plain) {
+                            _add(s, d + i, r - i);
+                        }
+                        i = r;
+                        continue;
+                    }
+                    unchecked = r;
                 }
                 size_t w = _character(i);
                 if (_bad(w)) {
                     return _status(w);
                 }
                 if (!plain) {
-                    s.append(d + i, w);
+                    _add(s, d + i, w);
                 }
                 i += w;
             }
@@ -1137,15 +1329,12 @@ namespace sgcl::encoding::detail {
         // The data of a comment, a CDATA section or an instruction, to the
         // terminator; the index past the terminator, Short or Failed. In a
         // comment, "--" before the end is an error.
-        size_t _until(size_t i, std::string_view terminator, bool comment, std::string& s, const char* inside) noexcept {
+        size_t _until(size_t i, std::string_view terminator, bool comment, Chars& s, const char* inside) noexcept {
             const char* d = _base;
             s.clear();
             for (;;) {
-                size_t run = i;
-                while (run < _end && (XmlBytes[uint8_t(d[run])] & XmlPlain)) {
-                    ++run;
-                }
-                s.append(d + i, run - i);
+                size_t run = size_t(xml_plain_stop(d + i, d + _end) - d);
+                _add(s, d + i, run - i);
                 i = run;
                 if (i >= _end) {
                     return _short(i, inside);
@@ -1161,17 +1350,17 @@ namespace sgcl::encoding::detail {
                     if (comment && d[i + 1] == '-') {
                         return _failed(errc::syntax, i, "'--' inside a comment");
                     }
-                    s += b;
+                    s.push_back(b);
                     ++i;
                     continue;
                 }
                 if (b == '-' || b == '?' || b == ']') {
-                    s += b;
+                    s.push_back(b);
                     ++i;
                     continue;
                 }
                 if (b == '\r') {
-                    s += '\n';
+                    s.push_back('\n');
                     i += (i + 1 < _end && d[i + 1] == '\n') ? 2 : 1;
                     continue;
                 }
@@ -1179,7 +1368,7 @@ namespace sgcl::encoding::detail {
                 if (_bad(w)) {
                     return w;
                 }
-                s.append(d + i, w);
+                _add(s, d + i, w);
                 i += w;
             }
         }
@@ -1206,6 +1395,7 @@ namespace sgcl::encoding::detail {
             }
             out = token();
             out._kind = token_kind::text;
+            out._cdata = true;
             out._text = _string(_scratch);
             _pos = r;
             return Parse::done;
@@ -1259,9 +1449,16 @@ namespace sgcl::encoding::detail {
             const char* d = _base;
             // read only once the whole of it is there: a value cut by the
             // end of the data must not look like a declaration without it
-            if (std::string_view(d + i, _end - i).find("?>") == std::string_view::npos) {
+            const size_t stop = std::string_view(d + i, _end - i).find("?>");
+            if (stop == std::string_view::npos) {
                 return _parse_short(_end, "the XML declaration");
             }
+            // and it ends at the first "?>", where the finder ends it (no
+            // value of it may hold a '?'): a quote not closed before it is
+            // an error, never a wait for more, which made the finder find
+            // that end again on every read of a stream (the token scanned
+            // once a read: quadratic, fix-fuzz-five 2)
+            const size_t last = i + stop;
             size_t content = _spaces(i);
             auto pseudo = [&](size_t& k, std::string_view name, std::string_view& value) -> size_t {
                 // S name S? = S? quoted; returns 1 if there, 0 if absent
@@ -1290,9 +1487,9 @@ namespace sgcl::encoding::detail {
                 if (q != '"' && q != '\'') {
                     return _failed(errc::syntax, j, "a value in quotes expected in the XML declaration");
                 }
-                auto close = static_cast<const char*>(std::memchr(d + j + 1, q, _end - j - 1));
+                auto close = static_cast<const char*>(std::memchr(d + j + 1, q, last - j - 1));
                 if (!close) {
-                    return _short(_end, "the XML declaration");
+                    return _failed(errc::syntax, j, "a value in the XML declaration without its closing quote before '?>'");
                 }
                 value = std::string_view(d + j + 1, size_t(close - d) - j - 1);
                 k = size_t(close - d) + 1;
@@ -1383,13 +1580,24 @@ namespace sgcl::encoding::detail {
             if (_utf8_bom) {
                 return _parse_fail(errc::unsupported_encoding, at, "the declaration names " + std::string(name) + " for a document with the byte order mark of UTF-8");
             }
-            auto e = txt::encoding_from_name(string(name));
+            // the names as IANA has them: XML means ISO-8859-1 and US-ASCII
+            // by theirs, where txt::encoding_from_name reads them as the
+            // WHATWG does, as windows-1252 (DESIGN 540, decision 4)
+            // A multi byte encoding of txt is known by name only where the
+            // program included its tables (sgcl/txt/encodings/)
+            auto e = txt::detail::encoding_from_iana_name(string(name));
             bool single = e && (txt::detail::single_byte(*e) || *e == txt::encoding::ascii || *e == txt::encoding::latin1);
-            if (!single) {
+            bool multi = e && txt::detail::multi_byte(*e);
+            if (!single && !multi) {
                 return _parse_fail(errc::unsupported_encoding, at, "an encoding this reader does not read: " + std::string(name));
             }
-            _single = *e;
-            _begin_transcoding(Transcode::single, after);
+            if (multi) {
+                _multi.emplace(*e);
+                _begin_transcoding(Transcode::multi, after);
+            } else {
+                _single = *e;
+                _begin_transcoding(Transcode::single, after);
+            }
             return _error ? Parse::failed : Parse::done;
         }
 
@@ -1480,7 +1688,7 @@ namespace sgcl::encoding::detail {
             out._local = top.local;
             out._uri = top.uri;
             if (!_attributes.empty()) {
-                out._attributes = dynamic_array<attr>(_attributes.begin(), _attributes.end());
+                out._attributes = sgcl::detail::CollectedArray<attr>::copied(_attributes.data(), _attributes.size());
             }
             _close_pending = self;
             _pos = i;
@@ -1491,14 +1699,11 @@ namespace sgcl::encoding::detail {
         // _scratch: the index past the closing quote, Short or Failed
         size_t _value(size_t i, char q) noexcept {
             const char* d = _base;
-            std::string& s = _scratch;
+            Chars& s = _scratch;
             s.clear();
             for (;;) {
-                size_t run = i;
-                while (run < _end && (XmlBytes[uint8_t(d[run])] & XmlValue)) {
-                    ++run;
-                }
-                s.append(d + i, run - i);
+                size_t run = size_t(xml_value_stop(d + i, d + _end) - d);
+                _add(s, d + i, run - i);
                 i = run;
                 if (i >= _end) {
                     return _short(i, "an attribute's value");
@@ -1508,7 +1713,7 @@ namespace sgcl::encoding::detail {
                     return i + 1;
                 }
                 if (b == '"' || b == '\'') {
-                    s += b;
+                    s.push_back(b);
                     ++i;
                     continue;
                 }
@@ -1524,12 +1729,12 @@ namespace sgcl::encoding::detail {
                     continue;
                 }
                 if (b == '\t' || b == '\n') {
-                    s += ' ';
+                    s.push_back(' ');
                     ++i;
                     continue;
                 }
                 if (b == '\r') {
-                    s += ' ';
+                    s.push_back(' ');
                     i += (i + 1 < _end && d[i + 1] == '\n') ? 2 : 1;
                     continue;
                 }
@@ -1537,7 +1742,7 @@ namespace sgcl::encoding::detail {
                 if (_bad(w)) {
                     return w;
                 }
-                s.append(d + i, w);
+                _add(s, d + i, w);
                 i += w;
             }
         }
@@ -1562,7 +1767,10 @@ namespace sgcl::encoding::detail {
             if (_prefixes.empty()) {
                 return nullopt;
             }
-            auto p = _prefixes.find(_string(prefix.data(), prefix.size()));
+            // by the view (string's hash and equality are transparent): a
+            // string made only to be looked up was a managed string per
+            // prefixed name past the cache's few (Q1)
+            auto p = _prefixes.find(prefix);
             if (p == _prefixes.end()) {
                 return nullopt;
             }
@@ -1592,7 +1800,7 @@ namespace sgcl::encoding::detail {
             uint32_t declared = 0;
             for (size_t k = 0; k < count; ++k) {
                 auto& a = _attributes[k];
-                std::string_view n = a.name.view();
+                std::string_view n = a.name.as_string_view();
                 if (!xml_qname_of_name(n)) {
                     _fail(errc::syntax, _attribute_at[k], "'" + std::string(n) + "' is not a qualified name (Namespaces in XML)");
                     return false;
@@ -1602,7 +1810,7 @@ namespace sgcl::encoding::detail {
                     continue;
                 }
                 std::string_view prefix = default_declaration ? std::string_view() : n.substr(6);
-                if (const char* wrong = xml_declaration_wrong(n, a.value.view())) {
+                if (const char* wrong = xml_declaration_wrong(n, a.value.as_string_view())) {
                     _fail(errc::syntax, _attribute_at[k], wrong);
                     return false;
                 }
@@ -1637,7 +1845,7 @@ namespace sgcl::encoding::detail {
             bool prefixed = false;
             for (size_t k = 0; k < count; ++k) {
                 auto& a = _attributes[k];
-                std::string_view n = a.name.view();
+                std::string_view n = a.name.as_string_view();
                 auto p = _prefix(n);
                 if (n == "xmlns") {
                     a.namespace_uri = string(XmlnsNamespace);
@@ -1660,26 +1868,35 @@ namespace sgcl::encoding::detail {
         }
 
         // No two attributes of the tag alike: by name, or by namespace and
-        // local name. Pairwise for a few, through a set for more, so that
+        // local name. Pairwise for a few, through a table for more, so that
         // a tag of a hundred thousand attributes is not 10^10 comparisons.
+        // The table holds the attributes' indexes (4 bytes a slot, a power
+        // of two of at least 1.5 slots an attribute, unmanaged, made once
+        // for the call) and compares the attributes' own strings: no copy
+        // of a key (the set of copies this replaced held a managed string
+        // and the set's slots per attribute, Q1). The hash is the strings'
+        // own, keyed per process (string::hash, kept in the string), the
+        // namespace's and the local name's through the keyed hash again,
+        // so which keys share a slot is not known outside the process. The
+        // attributes go in in document order: the one reported is the first
+        // whose key came before.
         bool _unique(bool expanded) noexcept {
             size_t count = _attributes.size();
-            auto key = [&](size_t k) -> std::string {
-                auto& a = _attributes[k];
-                if (!expanded) {
-                    return std::string(a.name.view());
-                }
-                auto n = a.name.view();
+            auto local = [&](size_t k) noexcept {
+                auto n = _attributes[k].name.as_string_view();
                 auto c = n.find(':');
-                std::string s(a.namespace_uri.view());
-                s += '\0';
-                s += c == std::string_view::npos ? n : n.substr(c + 1);
-                return s;
+                return c == std::string_view::npos ? n : n.substr(c + 1);
+            };
+            auto equal = [&](size_t k, size_t m) noexcept {
+                if (!expanded) {
+                    return _attributes[k].name.as_string_view() == _attributes[m].name.as_string_view();
+                }
+                return _attributes[k].namespace_uri.as_string_view() == _attributes[m].namespace_uri.as_string_view() && local(k) == local(m);
             };
             auto duplicate = [&](size_t k) {
                 _fail(errc::duplicate_key, _attribute_at[k], expanded
-                    ? "two attributes of one namespace and local name: " + std::string(_attributes[k].name.view())
-                    : "the attribute " + std::string(_attributes[k].name.view()) + " twice in one tag");
+                    ? "two attributes of one namespace and local name: " + std::string(_attributes[k].name.as_string_view())
+                    : "the attribute " + std::string(_attributes[k].name.as_string_view()) + " twice in one tag");
                 return false;
             };
             if (count <= 16) {
@@ -1688,23 +1905,50 @@ namespace sgcl::encoding::detail {
                         if (expanded && (_attributes[k].namespace_uri.empty() || _attributes[m].namespace_uri.empty())) {
                             continue;
                         }
-                        if (key(k) == key(m)) {
+                        if (equal(k, m)) {
                             return duplicate(k);
                         }
                     }
                 }
                 return true;
             }
-            sgcl::set<string> seen;
-            for (size_t k = 0; k < count; ++k) {
-                if (expanded && _attributes[k].namespace_uri.empty()) {
-                    continue;
+            auto hash = [&](size_t k) noexcept -> size_t {
+                if (!expanded) {
+                    return _attributes[k].name.hash();
                 }
-                if (!seen.insert(string(key(k))).second) {
-                    return duplicate(k);
-                }
+                const uint64_t parts[2] = {uint64_t(_attributes[k].namespace_uri.hash()), uint64_t(string::hash_of(local(k)))};
+                return size_t(hash_bytes(parts, sizeof parts)) * size_t(0x9E3779B97F4A7C15ull);
+            };
+            unsigned bits = 1;
+            while ((size_t(1) << bits) < count + count / 2) {
+                ++bits;
             }
-            return true;
+            // the first attribute whose key is in the table already; count
+            // when none. A slot holds an index + 1, 0 when empty; the high
+            // bits of the hash pick it (string::hash and the mix above
+            // multiply by an odd constant, so they carry every bit's change)
+            auto first = [&](auto slot) noexcept {
+                using Slot = decltype(slot);
+                std::vector<Slot> table(size_t(1) << bits);
+                const size_t mask = table.size() - 1;
+                for (size_t k = 0; k < count; ++k) {
+                    if (expanded && _attributes[k].namespace_uri.empty()) {
+                        continue;
+                    }
+                    for (size_t i = hash(k) >> (sizeof(size_t) * 8 - bits);; i = (i + 1) & mask) {
+                        if (!table[i]) {
+                            table[i] = Slot(k + 1);
+                            break;
+                        }
+                        if (equal(size_t(table[i]) - 1, k)) {
+                            return k;
+                        }
+                    }
+                }
+                return count;
+            };
+            size_t k = count < size_t(UINT32_MAX) ? first(uint32_t()) : first(size_t());
+            return k == count || duplicate(k);
         }
 
         // [42] ETag
@@ -1729,8 +1973,8 @@ namespace sgcl::encoding::detail {
             if (_open.empty()) {
                 return _parse_fail(errc::mismatched_tag, _pos, "</" + std::string(name) + "> with no element open");
             }
-            if (_open.back().name.view() != name) {
-                return _parse_fail(errc::mismatched_tag, _pos, "</" + std::string(name) + "> closes <" + std::string(_open.back().name.view()) + ">");
+            if (_open.back().name.as_string_view() != name) {
+                return _parse_fail(errc::mismatched_tag, _pos, "</" + std::string(name) + "> closes <" + std::string(_open.back().name.as_string_view()) + ">");
             }
             _pos = s + 1;
             _end_element(out);
@@ -2024,6 +2268,7 @@ namespace sgcl::encoding::detail {
         bool _eof = false;
         bool _sniffed = false;
         bool _utf8_bom = false;
+        uint64_t _first_offset = 0;          // first_offset(): past a byte order mark
         bool _first = true;                  // nothing read yet: an XML declaration may come
         bool _doctype_seen = false;
         bool _root_done = false;
@@ -2041,6 +2286,7 @@ namespace sgcl::encoding::detail {
         // another encoding turned into UTF-8
         Transcode _transcode = Transcode::none;
         txt::encoding _single = txt::encoding::utf8;
+        optional<txt::decoder> _multi;       // made where a declaration names a multi byte encoding
         tracked_ptr<array<byte, config::io_buffer_size>> _raw;
         uint8_t _carry[4] {};
         uint8_t _carry_size = 0;
@@ -2050,6 +2296,12 @@ namespace sgcl::encoding::detail {
         uint64_t _origin_supplementary = 0;
         uint64_t _dropped_points = 0;
         uint64_t _dropped_supplementary = 0;
+        // what _original counted last: the buffer's bytes [0, _counted_at)
+        // hold _counted_points characters, _counted_supplementary of them
+        // past U+FFFF
+        mutable size_t _counted_at = 0;
+        mutable uint64_t _counted_points = 0;
+        mutable uint64_t _counted_supplementary = 0;
 
         // the finder
         bool _waiting = false;
@@ -2064,10 +2316,16 @@ namespace sgcl::encoding::detail {
         map<string, int32_t> _prefixes;
         int32_t _default = -1;
 
-        // scratch of one token
-        std::string _scratch;
+        // scratch of one token, and the places of a tag's attributes: in
+        // the scanner's mode (make_counted), counted in a reader's state so
+        // that a reader let go of after a long token brings its cycle (RULES
+        // 3.6 e); the scratch's room past KeepRoom (64 KiB) given back
+        // between tokens, both where the work ends (let_go_room;
+        // EncodingCountedHolders.AnXmlReadersScratchIsCounted,
+        // AnXmlReaderReadToItsEndGivesItsScratchBack)
+        Chars _scratch;
         vector<attr> _attributes;
-        std::vector<size_t> _attribute_at;
+        ElementBlock<size_t> _attribute_at;
         dynamic_array<string> _cache;
     };
 }

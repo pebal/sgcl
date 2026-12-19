@@ -27,13 +27,13 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     io::command cmd("true");
-    (void)cmd.run();
+    cmd.run();
     auto total = cmd.state->user_time() + cmd.state->system_time();
     println("{} us of processor time", total.count());
 }

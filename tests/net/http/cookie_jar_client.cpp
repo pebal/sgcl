@@ -9,8 +9,9 @@
 // pairs (those a response of the exchange set again left out, as Go's client
 // does), across hosts by the jar's rules, over HTTP/1.1 and HTTP/2 (h2c),
 // shared by clients and by concurrent requests, and the WebSocket handshake.
-#include "tests/types.h"
-#include "sgcl/net/http/http.h"
+#include <tests/types.h>
+#include <sgcl/net/http/http.h>
+#include <tests/net/http/loopback_dial.h>
 
 #include <cstdio>
 #include <string>
@@ -146,12 +147,15 @@ TEST(HttpCookieJarClient_Tests, EveryRedirectsCookieIsKeptAndSentOn) {
     EXPECT_EQ(body(c.get(site.at("/go?c=" + q("p=1; Path=/elsewhere") + "&to=" + q("/echo")))), "a=1; b=2");
 }
 
+// The host localhost by its name, the connections to the address the site
+// listens on (tests/net/http/loopback_dial.h, DESIGN 1482)
 TEST(HttpCookieJarClient_Tests, AcrossHostsTheJarDecides) {
     Site site;
     net::http::client c = make_client();
-    EXPECT_EQ(body(c.get(site.at("localhost", "/set?c=" + q("there=1")))), "set");
+    c.dial = sgcl_test::dial_loopback_v4();
+    EXPECT_EQ(body(c.get(sgcl_test::named_url("http", "localhost", site.port, "/set?c=" + q("there=1")))), "set");
     // 127.0.0.1 sets mine and redirects to localhost: localhost's own cookie goes, not 127.0.0.1's
-    std::string to = text(site.at("localhost", "/echo"));
+    std::string to = text(sgcl_test::named_url("http", "localhost", site.port, "/echo"));
     EXPECT_EQ(body(c.get(site.at("/go?c=" + q("mine=1") + "&to=" + q(to)))), "there=1");
     EXPECT_EQ(body(c.get(site.at("/echo"))), "mine=1");
     // the request's own Cookie does not follow to another host (the client's rule), the jar's does
@@ -215,7 +219,7 @@ TEST(HttpCookieJarClient_Tests, ConcurrentRequestsShareTheJar) {
             co_return false;
         }
         auto t = co_await e->async_text();
-        co_return t && t->view().find("k" + std::to_string(i) + "=") != std::string_view::npos;
+        co_return t && t->as_string_view().find("k" + std::to_string(i) + "=") != std::string_view::npos;
     };
     auto all = [&]() -> async::task<int> {
         vector<async::task<bool>> tasks;

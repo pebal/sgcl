@@ -40,8 +40,9 @@ The iterator keeps nothing alive: like a pointer to an element, it is valid as l
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/core/ranges.h>
+#include <sgcl/io.h>
 #include <algorithm>
 #include <numeric>
 
@@ -53,7 +54,7 @@ int main() {
     int sum = std::accumulate(v.cbegin(), v.cend(), 0);
     println("{} sum {}", v, sum);
 
-    auto it = std::ranges::find(v, 5);
+    auto it = ranges::find(v, 5);
     println("5 at {}", it - v.begin());
 }
 ```

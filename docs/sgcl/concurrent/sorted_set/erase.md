@@ -54,9 +54,9 @@ reading the key, so it does not destroy it: the collector does, once nothing hol
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <iterator>
 
 using namespace sgcl;

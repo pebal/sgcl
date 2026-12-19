@@ -3,10 +3,10 @@
 # sgcl::txt::equal_normalized
 
 ```cpp
-#include "sgcl/txt/normalize.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/normalize.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
-    bool equal_normalized(const string& a, const string& b) noexcept;
+    bool equal_normalized(string_view a, string_view b) noexcept;
 }
 ```
 
@@ -36,8 +36,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

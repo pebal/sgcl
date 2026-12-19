@@ -3,58 +3,58 @@
 # sgcl::expiry_queue\<T\>::watch
 
 ```cpp
-template<class F>
-entry watch(const value_type& object, F&& on_expire);
+void watch(const tracked_ptr<T>& object) noexcept;
 ```
 
-Adds an entry for `object`: a fresh weak cell marked as watched, with `on_expire` stored as a `function_type`, and
-returns the entry's handle, which the caller may keep or discard. A pointer of another kind that converts to
-`value_type` (a `root_ptr<T>`, a `tracked_ptr` to a derived class) converts on the way in. A null `object` gets no
-entry, and an empty handle is returned; so does an `on_expire` that is empty (a null function pointer, an empty
-`function` or `std::function`), which [drain()](drain.md) would have nothing to call.
+Watches `object`: a node of 16 bytes is made for it and let go of. Nothing is kept alive and the queue keeps no table
+of what it watches. A null `object` makes no node. A pointer to a derived class, or a `root_ptr<T>`, converts at the
+call.
 
-When a cycle finds the object unreachable, it keeps the object alive for the queue, and the next
-[drain()](drain.md) calls `on_expire` with it. An object may be watched by several entries or several queues; the
-cycle that finds it unreachable marks every one of them expired, and each function gets the object.
+When the cycle that finds the object unreachable has settled the object's weak pointers, it hands the node to the
+queue, and [pop()](pop.md) or [drain()](drain.md) hands it out as an expired weak pointer of the object. Watched
+twice, the object is handed out twice; watched by two queues, once by each; every weak pointer handed out for it is
+equal to the others and to every expired weak pointer of the object. A watch is not withdrawn.
 
-Once every so many calls (as many as the queue had entries after its last drain, at least 16) the call runs
-`drain()` itself, after adding its entry, so `on_expire` functions of earlier entries may run inside `watch()`.
+`watch()` may be called from any threads at once, also while another thread reads the queue and while a cycle runs.
+An object watched while a cycle runs survives that cycle, as a copy of its pointer would make it, and is handed out by
+the next cycle that finds it unreachable; the queue's container survives that cycle too, so a `clear()` right after
+the call drops the observation with the rest.
 
 ## Parameters
 
 | Parameter | Description |
 |---|---|
 | `object` | the object to watch |
-| `on_expire` | what to call with the object once it is found unreachable: a callable that takes a `value_type` (or anything a `value_type` converts to) and returns nothing, copyable, converted into a `function_type` |
 
 ## Return value
 
-The [entry](../expiry_queue-entry/README.md) of the object, a handle that shares the entry's cell; an empty handle for a
-null `object` or an empty `on_expire`.
+None.
 
 ## Complexity
 
-Amortized constant: the entry is appended; every so many calls, a drain linear in the number of entries, after as
-many calls as the queue had entries.
+Constant: one managed allocation of 16 bytes and the tests a copy of a pointer makes of two states, the queue's
+container's and the object's ([How it works](README.md#how-it-works)). Every
+cycle then reads the node once, for as long as the object and the queue live: a full collection costs about 8 ns more
+a watched object ([How it works](README.md#how-it-works)).
 
 ## Exceptions
 
-- What the construction of the `function_type` throws, the copy or the move of `on_expire`. The function is made
-  before the cell, so the queue is then as it was.
-- When the call drains the queue, what [drain](drain.md) throws: the new entry is in the queue then, and the handle
-  is not returned.
+None.
 
 ## Notes
 
-`on_expire` is an [sgcl::function](../function/README.md): its closure may capture tracked pointers, followed by the
-collector. A closure that holds a strong pointer to the watched object itself keeps the object alive, and the entry
-never expires: the object comes as the argument instead.
+`watch()` gives the object and the queue's container the state a copy of a pointer gives, so a build with assertions
+checks the call as it checks a copy: in a destructor the collector runs, watching an object that dies in the same
+sweep, or through a queue whose container dies in it (a queue of the dying object, whose members rule 5 keeps the
+destructor from using), stops the program,
+and on every thread so does watching a dangling object, destroyed or with its slot free
+([The rules](../README.md#the-rules), 5). An object a `unique_ptr` owns is not watched (an assertion says so).
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -62,46 +62,38 @@ struct Texture {
     int id;
 };
 
-static int released = 0;
-
-// Objects nothing else holds: they die when the frame does
-static void watch_dropped(expiry_queue<Texture>& gone, int count) {
-    for (int id : range(count)) {
-        tracked_ptr texture = make_tracked<Texture>(id);
-        gone.watch(texture, [](tracked_ptr<Texture>) { ++released; });
-    }
+// Run on a thread of its own: no word of the objects stays on main's stack
+static void watch_twice(expiry_queue<Texture>& a, expiry_queue<Texture>& b) {
+    tracked_ptr texture = make_tracked<Texture>(1);
+    a.watch(texture);
+    a.watch(texture);
+    b.watch(texture);
+    a.watch(nullptr);  // no node
 }
 
 int main() {
-    expiry_queue<Texture> gone;
-    tracked_ptr kept = make_tracked<Texture>(100);
-    auto entry = gone.watch(kept, [](tracked_ptr<Texture>) { ++released; });
-    println("{} {}", bool(entry), entry.weak().lock() == kept);
+    expiry_queue<Texture> a;
+    expiry_queue<Texture> b;
+    thread([&] { watch_twice(a, b); }).join();
 
-    auto none = gone.watch(nullptr, [](tracked_ptr<Texture>) { ++released; });
-    println("{} {}", bool(none), gone.size());
-
-    // on a thread of its own, so that no word of the objects stays on main's stack
-    thread([&] { watch_dropped(gone, 15); }).join();  // 16 entries made, no drain yet
     collector::force_collect(true);  // optional, for the demonstration
-    println("{} {}", gone.size(), released);
-
-    watch_dropped(gone, 1);  // the 17th call drains the queue
-    println("{} {}", gone.size(), released);
+    weak_ptr<Texture> first = a.pop();
+    weak_ptr<Texture> second = a.pop();
+    weak_ptr<Texture> third = b.pop();
+    println("{} {} {}", first.expired(), first == second, second == third);
+    println("{} {}", a.empty(), b.empty());
 }
 ```
 
 Output:
 
 ```text
+true true true
 true true
-false 1
-16 0
-2 15
 ```
 
 ## See also
 
-- [drain](drain.md): calls the functions of the entries whose objects were found unreachable
-- [entry](../expiry_queue-entry/README.md): the handle `watch` returns
+- [pop](pop.md), [drain](drain.md): hand out what expired
+- [weak_ptr](../weak_ptr/README.md): what is handed out
 - [sgcl::expiry_queue\<T\>](README.md)

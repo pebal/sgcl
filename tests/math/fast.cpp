@@ -9,9 +9,10 @@
 // seeds on both sides), and the schoolbook algorithms themselves, which
 // every fast road must agree with when the thresholds are lowered to a
 // few limbs so that each is taken on small numbers.
-#include "tests/types.h"
-#include "sgcl/math/math.h"
-#include "fast_vectors.h"
+#include <tests/types.h>
+#include <sgcl/math/math.h>
+#include <src/math/detail/mul.h>   // detail::Thresholds, the library's own
+#include <tests/math/fast_vectors.h>
 
 #include <random>
 #include <string>
@@ -57,7 +58,7 @@ namespace {
                 bytes[n * 8 - 1 - (i * 8 + b)] = byte(limbs[i] >> (8 * b));
             }
         }
-        big_integer v = big_integer::from_bytes(slice<const byte>(bytes.data(), bytes.data() + bytes.size()));
+        big_integer v = big_integer::from_bytes(span<const byte>(bytes.data(), bytes.data() + bytes.size()));
         return negative ? -v : v;
     }
 

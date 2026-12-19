@@ -1,0 +1,287 @@
+# The headers' budget (tools/header_budget.py; DESIGN 571 addendum). Each
+# module adds its lines: the headers it checks alone, its rows, its edges.
+check sgcl/core.h sgcl/core/*.h sgcl/core/mixin/**.h sgcl/core/detail/*.h sgcl/core/detail/ranges/*.h
+
+# The engine
+via sgcl/core/config.h chrono       # API: config::long_sleep_time, short_sleep_time, pressure_sleep_time are std::chrono durations (the library's headers include detail/settings.h, without them)
+via sgcl/core/duration.h chrono     # API: sgcl::duration converts from and to std::chrono durations and moves std::chrono time points
+via sgcl/core/clock.h chrono        # API: sgcl::time_point is std::chrono::steady_clock::time_point
+via sgcl/core/thread.h thread       # API: sgcl::thread wraps std::thread; this_thread is std::this_thread
+via sgcl/core/collector.h thread    # API: collector::referrer::thread is a std::thread::id
+
+# The inline rule (DESIGN 572): bodies over 3 lines that may stay in a header
+hot SGCL_INLINE_HOT SGCL_ALWAYS_INLINE   # a hot path, inlined into its caller by decision (DESIGN 452); the marker is the reason
+inline * _abi_layout                     # the generated static_asserts of a frozen layout (tools/layout_asserts.py): never emitted, nothing to compile but the asserts
+inline sgcl/core/detail/page.h barrier_current        # the barrier test of tracked_ptr's registering constructor (pointer.h), inlined into it: the engine's store path
+inline sgcl/core/detail/page.h set_state_releasing    # the release of every object a unique_ptr gives up (make_tracked): the slot found once, inline (a call cost the allocation benchmark 7%)
+inline sgcl/core/detail/bytes.h copy_bytes            # the library's own copy of small buffers, inline at every variable-size copy (DESIGN 313, 403): a call is what it replaces
+inline sgcl/core/detail/bytes.h fill_bytes            # the same, for fills (DESIGN 313, 403)
+inline sgcl/core/detail/bytes.h move_bytes            # the same, for overlapping moves (DESIGN 313, 403)
+inline sgcl/core/detail/os.h lowest_touched           # run by stack_clear_limit in the frame of the trampoline's caller (collector.h): out of line it moved the callers' spills and the conservative tests saw dead words (2026-10-13)
+inline sgcl/core/detail/object_pool_allocator_base.h _refill   # the pool's refill: once per word of 64 slots on the allocation path, the only call of a fast path into the library before (move_bodies.d/core.py KEEP)
+inline sgcl/core/detail/page_allocator.h alloc        # a page for the pool from the thread's cache: once per page of the allocation path, inline in the refill
+inline sgcl/core/detail/rb_tree.h rb_minimum           # the trees' iteration and lookup, per node (the rebalancing is in rb_tree.cpp)
+inline sgcl/core/detail/rb_tree.h rb_maximum           # the same
+inline sgcl/core/detail/rb_tree.h rb_increment         # an iterator's ++, per element
+inline sgcl/core/detail/rb_tree.h rb_decrement         # an iterator's --, per element
+inline sgcl/core/detail/hash_bytes.h hash_bytes        # the keyed hash of the hash tables' byte keys, per lookup
+inline sgcl/core/detail/hash_bytes.h hash_key          # the process key the hash reads, per lookup
+inline sgcl/core/detail/sip_hash.h round              # SipHash-2-4's round, two a word of the message (hash::siphash, zone::from_tzif): the hash's inner loop, moved from sgcl/hash/siphash.h unchanged (DESIGN 905)
+inline sgcl/core/detail/sip_hash.h finish             # the last word and the four finishing rounds, once a hash, inlined into it (DESIGN 905)
+inline sgcl/core/detail/sip_hash.h sip_tail           # up to seven bytes of the last word, once a hash (DESIGN 905)
+inline sgcl/core/detail/sip_hash.h siphash            # the one-shot hash, a loop over the words: hash::siphash::of and the DNS server's cookies inline it (DESIGN 905)
+inline sgcl/core/detail/cpu.h sha512                   # a feature test read per call by crypto's dispatch (a static, one guard)
+inline sgcl/core/detail/cpu.h sha3                     # the same
+inline sgcl/core/detail/ticks.h ticks_per_second       # the counter's rate read per spin and timer (a static, one guard)
+inline sgcl/core/string.h _advance                     # string::pieces' iterator, per piece
+inline sgcl/core/variant.h operator()                  # the lambda a variable template's constant is computed by (compile time only)
+inline sgcl/core/field_list.h index_of                 # a field found by its name in a type's description: per key decoded
+inline sgcl/core/detail/value_ops.h find              # a table's entry found by its name (MapperTable): per key a reader decodes
+inline sgcl/core/tracked_ptr.h debug_dangling           # DESIGN 636: the Debug checks of every copy and dereference, compiled only without NDEBUG; inline so that a Debug program links with an NDEBUG library and the library's code stays as it is
+inline sgcl/core/tracked_ptr.h debug_check_copy         # the same
+inline sgcl/core/tracked_ptr.h debug_check_unbarriered  # the same
+inline sgcl/core/tracked_ptr.h debug_check_shade        # the same
+inline sgcl/core/tracked_ptr.h debug_check_store_into   # the same
+inline sgcl/core/tracked_ptr.h debug_check_access       # the same
+inline sgcl/core/tracked_ptr.h debug_placed             # DESIGN 1156: the place of a word for the assertion of the three constructors that skip _init(), compiled only without NDEBUG, as the checks above
+
+# Budget rows (Apple clang 21, libc++, arm64; -std=c++20, nothing defined): the most preprocessed lines
+# (measured + 3%) and the most CPU milliseconds of a parse (measured x2, the least of three runs, at least
+# 150), 2026-10-13 after the include diet of core. A row is raised only with the reason in the commit;
+# tools/header_budget.py --rows prints the numbers measured now.
+sgcl/core.h                                       108900  1400   # DESIGN 1650 (package core-close-list-2): 108862 lines measured by the seat (request 01797165241362904000-core-close-list-2-80636), above the row's 108800: value_ops.h's one iteration of a program's own map with the walk's test after its begin() and end() (_each_entry) and the tests of its size, find and copies; parse time 783 ms; before: DESIGN 1568 (package core-open-read, core's open element, marks, read test and single-pass refusal): 108718 lines measured by the seat at b233a9cd7 with the package (request 01796031691058938000-core-open-read-84287), above the row's 108600: value_ops.h's callbacks with the node and the held templates passing it, the concurrent and read_calls_program marks and what computes them, read_elements' test in its four forms (_read_apart, the gathered form's test), the MultiPassSequence, MultiPassSet and MultiPassMap concepts and their asserts; no new standard header, no new include in the umbrella's tree; parse 826 ms within the row. DESIGN 1562, 1563 (package 1562, core's check points): 108563 lines measured by the seat at 17b7a5f28 with the package and entry 1563's three points (request 01795374022511575000-core-check-points-74157): for_each_checked and take_checked with their forms, the held key order's key read again, HeldValue; no new standard header; parse 764 ms within the row. Before entry 1563: 108411 lines measured by the seat at 4445ffdc4 with the package (request 01795367381330251000-core-check-points-30670), above the row's 108200 (108195 after package 1550): value_ops.h's walks with a caller's test (the held own order, the test through the key-ordered forms, key_order_form, the checked byte entries) and the table's three new entries; family.h was in the umbrella's tree; no new standard header; parse 740 ms within the row. DESIGN 1511 (package 1511, core's ValueOps holds an element, round 1): 108175 lines measured by the seat at 0dedaa193 with the package (request 01795290263435198000-core-valueops-holds-52517), above the row's 107600, which the tip held: the package's code in the umbrella's tree, value_ops.h's held walks, the key-ordered forms and their frames, the marks (LibraryKeyOps) and the table's new entries, held_access.h, the node containers' hooks (list.h, forward_list.h, vector.h, dynamic_array.h, hash_table.h, rb_tree.h), field_list.h's and mapper.h's plain; no new standard header (<functional> was in the tree); parse 0.88 against 0.86 s (seat, the compiler's CPU, one series, request 01795293047040428000-core-valueops-holds-4903). DESIGN 1411 (package 1411, the weak containers on their expiry queue): 107566 lines, 107516 measured by the coordinator at e86012e3c (+82 over the tip's 107434) and +50 by round 1 counted from the diff's code lines, the count that gave round 0's +82 exactly; the class templates' own code: weak_table.h's purge, its erased keys and its walk, weak_map.h's and weak_set.h's calls of them, inline as templates; no new include in the umbrella's tree (expiry_queue.h and set.h were in it already); parse 0.81 against 0.83 s (seat, the compiler's CPU, one series). DESIGN 1410 (package 1381, the list): 107434 lines measured 2026-11-14 (107347 at c3b67f3ab, which holds package 1400; +87 by package 1381 on that base: the weak phase in two steps and the list form of expiry_queue, its node, container and the collector's statistics; no new standard header; parse 775 against 766 ms at c3b67f3ab, Apple clang -j 3, load 2.5 to 3.3). DESIGN 1381: 107370 lines measured 2026-11-13 (107284 at 79a9adba4; +86 by package 1381, the weak phase in two steps: weak_ptr.h's comparisons, hash and the lock's two reads, expiry_queue.h's records, weak_table.h's lookup by a strong pointer, weak_cell.h's two bits; no new standard header: weak_ptr.h takes std::hash from <memory>, not <functional>; parse 763 against 762 ms, Apple clang -j 3). DESIGN 1400: 107347 lines measured 2026-11-13 (the row's 107300 held the tip a71ea886b; at most +48: memory_counters.h's counted plain words, the wake rule as one function with its readers and plain_freed_much, collector.h's statistics field plain_bytes; no new standard header, no new include in the umbrella's tree). DESIGN 1288, 1289: 107299 lines measured 2026-11-11 (107144 at 2a7caa030, the last figure within the row; +155 by five merges of 2026-11-10 and 11, each counted at its merge: atomic-store-by-reference 18f0f35e4 +46 (DESIGN 1137: the atomic's and atomic_ref's store by reference, atomic_word.h's protocol, thread.h's helpers), assert-placement-ctors 5e69f3716 +10 (DESIGN 1156: tracked_ptr.h's placement assertions in its constructors), core-main-thread-statistics 2a1cd35f3 +51 (DESIGN 1161: collector.h's statistics of the main thread, heap.h), fix-weak-cell-shade e8f8dd1bb +3 (DESIGN 1175: weak_ptr.h, weak_cell.h, weak_table.h), weak-lock-mark b7fdda0e1 +45 (DESIGN 1277: weak_ptr's lock mark, weak_cell.h, page.h, pointer.h, thread.h); no new standard header, every include line they added names a header already in the umbrella; 931 to 1007 ms under load 32). DESIGN 1025: 107108 lines measured 2026-11-06 (107059 at 34ecd489d; +49: tracked_ptr.h's operators to tracked_ptr<const void>& and their layout probe, slice.h's _held, _part and count constructor, mixin/text.h's _trimmed family, hash_table.h's throw helper and _rehash_within, lookup.h's named results, the containers' comment lines; no new standard header; 843 against 823 ms under load 15). DESIGN 755: 107041 lines measured 2026-10-27 (106885 before the merge of families-containers, fb9ee35e0: container_ops.h with less.h in place of eight providers, the last_index_of block walk; no new standard header). DESIGN 744: the data families (family.h with <span>, the text provider over the contract, the slice constructor from a member); 106853 lines measured (106601 before). DESIGN 735: family.h in every container header
+sgcl/core/aliases.h                                 51500   800   # DESIGN 712 point 4, 744: `span` (<span>, 14 020 lines) beside string_view and byte; 48985 lines measured (34965 before), -fsyntax-only alone 266 -> 357 ms CPU (the least of three interleaved rounds, load 12-14, 2026-10-26); <span> reaches every header that includes aliases.h: seven of core parse it only through it (generator.h, utf8.h, utility.h, detail/json_number.h, small_vector.h, string_data.h, text_checks.h; their rows raised 2026-10-26), the rest through slice.h or <ranges>
+sgcl/core/any.h                                    54800   650
+sgcl/core/array.h                                  61100   750
+sgcl/core/atomic.h                                 79300   900
+sgcl/core/atomic_ref.h                             49800   600
+sgcl/core/box.h                                    49400   550
+sgcl/core/box_ptr.h                                49800   550
+sgcl/core/clock.h                                  92800  1250
+sgcl/core/collector.h                              89300  1200
+sgcl/core/config.h                                 64900   850
+sgcl/core/core.h                                  108900  1350   # DESIGN 1650 (package core-close-list-2): 108862 lines measured by the seat (request 01797165241362904000-core-close-list-2-80636), above the row's 108800: value_ops.h's one iteration of a program's own map with the walk's test after its begin() and end() (_each_entry) and the tests of its size, find and copies; parse time 783 ms; before: DESIGN 1568 (package core-open-read, core's open element, marks, read test and single-pass refusal): 108718 lines measured by the seat at b233a9cd7 with the package (request 01796031691058938000-core-open-read-84287), above the row's 108600: value_ops.h's callbacks with the node and the held templates passing it, the concurrent and read_calls_program marks and what computes them, read_elements' test in its four forms (_read_apart, the gathered form's test), the MultiPassSequence, MultiPassSet and MultiPassMap concepts and their asserts; no new standard header, no new include in the umbrella's tree; parse 836 ms within the row. DESIGN 1562, 1563 (package 1562, core's check points): 108563 lines measured by the seat at 17b7a5f28 with the package and entry 1563's three points (request 01795374022511575000-core-check-points-74157): for_each_checked and take_checked with their forms, the held key order's key read again, HeldValue; no new standard header; parse 769 ms within the row. Before entry 1563: 108411 lines measured by the seat at 4445ffdc4 with the package (request 01795367381330251000-core-check-points-30670), above the row's 108200 (108195 after package 1550): value_ops.h's walks with a caller's test (the held own order, the test through the key-ordered forms, key_order_form, the checked byte entries) and the table's three new entries; family.h was in the umbrella's tree; no new standard header; parse 779 ms within the row. DESIGN 1511 (package 1511, core's ValueOps holds an element, round 1): 108175 lines measured by the seat at 0dedaa193 with the package (request 01795290263435198000-core-valueops-holds-52517), above the row's 107600, which the tip held: the package's code in the umbrella's tree, value_ops.h's held walks, the key-ordered forms and their frames, the marks (LibraryKeyOps) and the table's new entries, held_access.h, the node containers' hooks (list.h, forward_list.h, vector.h, dynamic_array.h, hash_table.h, rb_tree.h), field_list.h's and mapper.h's plain; no new standard header (<functional> was in the tree); parse 797 ms within the row (seat, request 01795290263435198000-core-valueops-holds-52517). DESIGN 1411 (package 1411, the weak containers on their expiry queue): 107566 lines, 107516 measured by the coordinator at e86012e3c (+82 over the tip's 107434) and +50 by round 1 counted from the diff's code lines, the count that gave round 0's +82 exactly; the class templates' own code: weak_table.h's purge, its erased keys and its walk, weak_map.h's and weak_set.h's calls of them, inline as templates; no new include in the umbrella's tree (expiry_queue.h and set.h were in it already); parse 0.74 against 0.74 s (seat, the compiler's CPU, one series). DESIGN 1410 (package 1381, the list): 107434 lines measured 2026-11-14 (107347 at c3b67f3ab, which holds package 1400; +87 by package 1381 on that base: the weak phase in two steps and the list form of expiry_queue, its node, container and the collector's statistics; no new standard header; parse 770 against 767 ms at c3b67f3ab, as sgcl/core.h). DESIGN 1381: 107370 lines measured 2026-11-13 (107284 at 79a9adba4; +86 by package 1381, as sgcl/core.h; parse 771 against 767 ms). DESIGN 1400: 107347 lines measured 2026-11-13 (the row's 107300 held the tip a71ea886b; at most +48: memory_counters.h's counted plain words, the wake rule as one function with its readers and plain_freed_much, collector.h's statistics field plain_bytes; no new standard header, no new include in the umbrella's tree). DESIGN 1288, 1289: 107299 lines measured 2026-11-11 (107144 at 2a7caa030, the last figure within the row; +155 by five merges of 2026-11-10 and 11, each counted at its merge: atomic-store-by-reference 18f0f35e4 +46 (DESIGN 1137: the atomic's and atomic_ref's store by reference, atomic_word.h's protocol, thread.h's helpers), assert-placement-ctors 5e69f3716 +10 (DESIGN 1156: tracked_ptr.h's placement assertions in its constructors), core-main-thread-statistics 2a1cd35f3 +51 (DESIGN 1161: collector.h's statistics of the main thread, heap.h), fix-weak-cell-shade e8f8dd1bb +3 (DESIGN 1175: weak_ptr.h, weak_cell.h, weak_table.h), weak-lock-mark b7fdda0e1 +45 (DESIGN 1277: weak_ptr's lock mark, weak_cell.h, page.h, pointer.h, thread.h); no new standard header, every include line they added names a header already in the umbrella; the same lines as sgcl/core.h). DESIGN 1036: 107116 lines measured 2026-11-07 (107108 at 335bdbb98, already above the old row, which DESIGN 1025 raised for sgcl/core.h alone; +8: sorted_tags.h's guard and include, slice's and string's basic_iterator and view_type aliases, container_ops' found; no new standard header). DESIGN 755 and 744, as sgcl/core.h
+sgcl/core/coroutine.h                              49900   650
+sgcl/core/decision.h                               79500   950
+sgcl/core/deque.h                                  62800   750
+sgcl/core/detail/anchor.h                          48400   600
+sgcl/core/detail/api.h                               100   150
+sgcl/core/detail/array.h                           46800   600
+sgcl/core/detail/array_base.h                      46100   600
+sgcl/core/detail/array_metadata.h                  46100   550
+sgcl/core/detail/atomic_word.h                     49600   600
+sgcl/core/detail/backoff.h                         46000   550
+sgcl/core/detail/byte_class.h                      46900   500
+sgcl/core/detail/bytes.h                           60600   700
+sgcl/core/detail/cell_allocator.h                  49200   600
+sgcl/core/detail/cell_block.h                      46000   550
+sgcl/core/detail/checked.h                         46000   600
+sgcl/core/detail/child_pointers.h                  46100   550
+sgcl/core/detail/collector.h                       46800   600
+sgcl/core/detail/connection_buffer.h               46000   600
+sgcl/core/detail/contiguous_iterator.h             46000   550
+sgcl/core/detail/cpu.h                             46000   550
+sgcl/core/detail/diagnostics.h                     46000   600
+sgcl/core/detail/env.h                              1600   150
+sgcl/core/detail/expiry_list.h                     49200   600   # DESIGN 1410 (package 1381): new, 47748 lines measured 2026-11-14; parse 346 ms, Apple clang -j 3, load 2.5 to 3.3
+sgcl/core/detail/expiry_node.h                     47900   550   # DESIGN 1410 (package 1381): new, 46478 lines measured 2026-11-14; parse 326 ms, Apple clang -j 3, load 2.5 to 3.3
+sgcl/core/detail/flat_tree.h                       78000   850
+sgcl/core/detail/float16_fwd.h                       400   150
+sgcl/core/detail/frame_stack.h                     46900      -   # DESIGN 1650 (package core-close-list-2): moved from sgcl/encoding/detail/
+sgcl/core/detail/frame_word.h                      46000   550
+sgcl/core/detail/from_range.h                      55000    600
+sgcl/core/detail/half.h                            47000   500
+sgcl/core/detail/handle_word.h                     49500   600
+sgcl/core/detail/hash_bytes.h                      46000   550
+sgcl/core/detail/hash_table.h                      58100   650   # raised 2026-10-18 (DESIGN 528; owner: „Zatwierdzam według rekomendacji”): the range constructors and insert_range need <ranges> (through detail/from_range.h), which every header including this one parsed already: sgcl/core.h unchanged (105991)
+sgcl/core/detail/header_slab.h                     46000   550
+sgcl/core/detail/heap.h                            46300   550
+sgcl/core/detail/held_access.h                      6100   150   # DESIGN 1511 (package 1511): new; 6038 lines and 62 ms measured by the seat (request 01795290263435198000-core-valueops-holds-52517)
+sgcl/core/detail/ingress_string.h                  79100   900
+sgcl/core/detail/json_number.h                      67200   700   # DESIGN 744 (fix round 2026-10-26): <span> through aliases.h (the `span` alias), included here without slice.h or <ranges>; 63963 lines measured (59484 before)
+sgcl/core/detail/keyed_hash.h                      50400   600
+sgcl/core/detail/lent.h                            79700   850
+sgcl/core/detail/maker.h                           48700   600
+sgcl/core/detail/mdspan.h                          52300   500
+sgcl/core/detail/memory_counters.h                 46000   550
+sgcl/core/detail/merge_sort.h                        100   150
+sgcl/core/detail/metadata.h                        46300   600
+sgcl/core/detail/nothrow_function.h                50200   600
+sgcl/core/detail/object_allocator.h                47000   600
+sgcl/core/detail/object_allocator_base.h           46100   550
+sgcl/core/detail/object_pool_allocator.h           47100   600
+sgcl/core/detail/object_pool_allocator_base.h      47100   600
+sgcl/core/detail/os.h                              46000   550
+sgcl/core/detail/page.h                            46800   600
+sgcl/core/detail/page_allocator.h                  46400   600
+sgcl/core/detail/page_info.h                       46800   600
+sgcl/core/detail/park_lock.h                       46000   550
+sgcl/core/detail/parse_stack.h                      66700     -   # DESIGN 744 (fix round 2026-10-26): <span> through core/aliases.h (the `span` alias), included here without slice.h or <ranges>; 63489 lines measured (59010 before); DESIGN 1650 (package core-close-list-2): moved from sgcl/encoding/detail/
+sgcl/core/detail/pointer.h                         48700   600
+sgcl/core/detail/pointer_word.h                    49600   550
+sgcl/core/detail/ranges/adjacent.h                 56000    600
+sgcl/core/detail/ranges/algorithms.h               55600    600
+sgcl/core/detail/ranges/as_const.h                 55700    600
+sgcl/core/detail/ranges/as_rvalue.h                55400    600
+sgcl/core/detail/ranges/base.h                     55300    600
+sgcl/core/detail/ranges/cartesian_product.h        55700    600
+sgcl/core/detail/ranges/chunk.h                    55700    600
+sgcl/core/detail/ranges/chunk_by.h                 55400    600
+sgcl/core/detail/ranges/enumerate.h                55600    600
+sgcl/core/detail/ranges/join_with.h                55700    600
+sgcl/core/detail/ranges/repeat.h                   55500    600
+sgcl/core/detail/ranges/slide.h                    55600    550
+sgcl/core/detail/ranges/stride.h                   55600    550
+sgcl/core/detail/ranges/to.h                       55500    550
+sgcl/core/detail/ranges/zip.h                      55900    550
+sgcl/core/detail/ranges/zip_reference.h            46900    450
+sgcl/core/detail/rb_tree.h                         61500   750
+sgcl/core/detail/resource_limit.h                  46000   550
+sgcl/core/detail/settings.h                          400   150
+sgcl/core/detail/slot.h                            46800   600
+sgcl/core/detail/small_vector.h                     66700   700   # DESIGN 744 (fix round 2026-10-26): <span> through aliases.h; 63469 lines measured (58990 before)
+sgcl/core/detail/states.h                          46100   550
+sgcl/core/detail/string_data.h                      69400   800   # DESIGN 744 (fix round 2026-10-26): <span> through aliases.h; 66049 lines measured (61570 before)
+sgcl/core/detail/submdspan.h                       52600   500
+sgcl/core/detail/text_checks.h                      51800   600   # DESIGN 744 (fix round 2026-10-26): <span> through aliases.h; 49329 lines measured (44852 before)
+sgcl/core/detail/thread.h                          48400   600
+sgcl/core/detail/ticks.h                           46000   600
+sgcl/core/detail/tracked.h                          1500   150
+sgcl/core/detail/transparent.h                       100   150
+sgcl/core/detail/type_info.h                       46900   600
+sgcl/core/detail/types.h                           46100   600
+sgcl/core/detail/unicode_tables.h                   1200   150
+sgcl/core/detail/unique_deleter.h                  46800   600
+sgcl/core/detail/unique_ptr.h                      46800   600
+sgcl/core/detail/value_ops.h                       92000  1050
+sgcl/core/detail/value_storage.h                   54300   650
+sgcl/core/detail/weak_cell.h                       46000   550
+sgcl/core/detail/weak_iterator.h                   62200   750
+sgcl/core/detail/weak_table.h                      62100   750
+sgcl/core/detail/work_budget.h                     46000   550
+sgcl/core/duration.h                               92800  1250
+sgcl/core/dynamic_array.h                          76800   800
+sgcl/core/expected.h                               55600   650
+sgcl/core/family.h                                 49700   700   # DESIGN 744: the bytes contract names span<const byte> (<span>) and the text contract std::char_traits (<iosfwd>); 49195 lines measured (14979 before); req.h and mixin/mixin.h, which include it, parse <span> through <ranges> already
+sgcl/core/expiry_queue.h                           49500   850   # DESIGN 1410 (package 1381): 47990 lines measured 2026-11-14 (74697 at c3b67f3ab: the list form includes neither function.h nor vector.h; parse 349 against 490 ms)
+sgcl/core/field_list.h                             92200  1050
+sgcl/core/flat_map.h                               78200   850
+sgcl/core/flat_set.h                               78100   850
+sgcl/core/float16.h                                80000   850
+sgcl/core/forward_list.h                           61900   750
+sgcl/core/function.h                               54500   650
+sgcl/core/generator.h                               55300   650   # DESIGN 744 (fix round 2026-10-26): <span> through aliases.h; 52618 lines measured (48139 before)
+sgcl/core/inplace_vector.h                         76300   750
+sgcl/core/less.h                                    51300   650   # DESIGN 755: sgcl::less, a function object over <functional> (the standard header of std::less, most of its 48807 lines) and <type_traits>; every header that includes it (req.h, the ordered containers) parsed <functional> already (ordered.h did), so no TU of the library grows by it; 48807 lines, 401 ms measured 2026-10-26 under load 10-14
+sgcl/core/list.h                                   62300   750
+sgcl/core/make_tracked.h                           49200   600
+sgcl/core/map.h                                    61700   750
+sgcl/core/mapper.h                                 86000  1100
+sgcl/core/mdspan.h                                 62500   700
+sgcl/core/mixin/comparable.h                       54100   650
+sgcl/core/mixin/container_adapter.h                54100   650
+sgcl/core/mixin/container_ops.h                     57100   650   # DESIGN 755: the one provider of the container ladder (the methods of enumerable, ordered and sequence, with <numeric> and <vector> for the stable sort by positions); measured 2026-10-26 (tools/header_budget.py --rows under load 10-14)
+sgcl/core/mixin/detail/synth_three_way.h           46000   600
+sgcl/core/mixin/lookup.h                           54200   650
+sgcl/core/mixin/mixin.h                            57400   750
+sgcl/core/mixin/text.h                             51500   800   # DESIGN 744: the provider of family::text over the contract (family.h, <span>); 50983 lines measured (46133 before)
+sgcl/core/mixin/weak_container.h                   54100   650
+sgcl/core/multimap.h                               61600   700
+sgcl/core/multiset.h                               61600   700
+sgcl/core/ordered_map.h                            61800   750
+sgcl/core/ordered_set.h                            61700   700
+sgcl/core/queue.h                                  79300   850
+sgcl/core/range.h                                  57600   750
+sgcl/core/ranges.h                                 59500    550
+sgcl/core/req.h                                    54100   650
+sgcl/core/root_ptr.h                               49700   600
+sgcl/core/rounding.h                                 200   150
+sgcl/core/set.h                                    61600   700
+sgcl/core/slice.h                                  60700   700
+sgcl/core/sorted_map.h                             61700   700
+sgcl/core/sorted_multimap.h                        61600   700
+sgcl/core/sorted_multiset.h                        61600   700
+sgcl/core/sorted_set.h                             61600   700
+sgcl/core/stack.h                                  62900   700
+sgcl/core/stacktrace.h                             79600   850
+sgcl/core/string.h                                 79000   850
+sgcl/core/thread.h                                 64900   850
+sgcl/core/tracked_ptr.h                            49500   600
+sgcl/core/types.h                                    210   150   # DESIGN 1410 (package 1381): 203 lines measured 2026-11-14 (193 at c3b67f3ab; +10: detail::NotArray, the array rule weak_ptr and expiry_queue share)
+sgcl/core/unicode.h                                46900   600
+sgcl/core/unique_ptr.h                             48900   550
+sgcl/core/utf8.h                                    51800   600   # DESIGN 744 (fix round 2026-10-26): <span> through aliases.h; 49286 lines measured (44809 before), -fsyntax-only alone 318 -> 350 ms CPU (the least of three interleaved rounds, load 12-14)
+sgcl/core/utility.h                                 51800   600   # DESIGN 744 (fix round 2026-10-26): <span> through aliases.h; 49259 lines measured (44780 before)
+sgcl/core/variant.h                                54600   600
+sgcl/core/vector.h                                 76500   800
+sgcl/core/weak_map.h                               62300   700
+sgcl/core/weak_ptr.h                               49600   550
+sgcl/core/weak_set.h                               62200   650
+
+# net: the DNS server (c1-g9, 2026-10-17; measured beside a build, so the milliseconds are loose)
+check sgcl/net/dns_server.h sgcl/net/dns_server/*.h
+sgcl/net/dns_server.h                             156200  3700
+sgcl/net/dns_server/blocklist.h                   113600  1650
+sgcl/net/dns_server/dns_server.h                  156200  3650
+sgcl/net/dns_server/name_server.h                 156200  3650
+sgcl/net/dns_server/query.h                       113600  1650
+sgcl/net/dns_server/record.h                      113500  1600
+sgcl/net/dns_server/zone.h                        113600  1600
+
+# office (DESIGN 619) and encoding's XML Schema and Avro (DESIGN 619, 620): alone, no forbidden std, no src/, the inline rule
+check sgcl/office.h sgcl/office/*.h sgcl/office/detail/*.h sgcl/encoding/xml_schema.h sgcl/encoding/avro.h
+# math: dense linear algebra, special functions, distributions, tests, solvers (c1-g16b, 2026-10-18; measured +3 %,
+# parse ms x2, beside other builds; sgcl/math/math.h 112400 -> 115100 lines with them)
+via sgcl/math/aliases.h complex      # API: math::complex<T> is std::complex<T>, the element of fft and eigen (DESIGN 1015)
+check sgcl/math/linalg.h sgcl/math/special.h sgcl/math/distributions.h sgcl/math/hypothesis.h sgcl/math/optimize.h sgcl/math/integrate.h sgcl/math/matrix.h sgcl/math/parse_error.h sgcl/math/error.h sgcl/math/aliases.h
+sgcl/math/distributions.h                          52300    650   # DESIGN 789: family.h for the line, core/family.h with <span> and <iterator> (req.h had only detail/declares.h); 49786 lines measured (44876 before), 338 ms (309) under load ~10
+sgcl/math/hypothesis.h                             83800   1400   # DESIGN 1015: matrix.h, so that a view of the program's computes here (the coordinator's condition 2): 60748 -> 79738 lines, 493 -> 738 ms under load 16 (Apple clang 21.0.0, /usr/bin/clang++ with the system libc++, the tool's default; the earlier figures were Homebrew clang's)
+sgcl/math/integrate.h                              96300   1500   # DESIGN 1015: linalg.h without big_integer.h (matrix.h, parse_error.h): 107040 -> 91644 lines, 1081 -> 796 ms (Apple clang 21.0.0, /usr/bin/clang++ with the system libc++, the tool's default; the earlier figures were Homebrew clang's)
+sgcl/math/linalg.h                                 95700   1450   # DESIGN 1015: matrix and parse_error in headers of their own, big_integer.h no longer included: 106538 -> 91141 lines, 1078 -> 814 ms (Apple clang 21.0.0, /usr/bin/clang++ with the system libc++, the tool's default; the earlier figures were Homebrew clang's)
+sgcl/math/matrix.h                                 83300   1450   # DESIGN 1015: matrix and the operators of views; 79244 lines, 685 ms under load 16 (Apple clang 21.0.0, /usr/bin/clang++ with the system libc++, the tool's default; the earlier figures were Homebrew clang's)
+sgcl/math/parse_error.h                            80500   1400   # DESIGN 1015: 76574 lines, 621 ms (Apple clang 21.0.0, /usr/bin/clang++ with the system libc++, the tool's default; the earlier figures were Homebrew clang's)
+sgcl/math/error.h                                  80500   1450   # DESIGN 1015: 76589 lines, 655 ms (Apple clang 21.0.0, /usr/bin/clang++ with the system libc++, the tool's default; the earlier figures were Homebrew clang's)
+sgcl/math/aliases.h                                63400   1250   # DESIGN 1015: <complex>, which brings <sstream> under this libc++; 60313 lines, 560 ms (Apple clang 21.0.0, /usr/bin/clang++ with the system libc++, the tool's default; the earlier figures were Homebrew clang's)
+sgcl/math/optimize.h                               85200   1200
+sgcl/math/special.h                                  150    150
+# math: the families' tags and providers (families-math, DESIGN 653; header_budget.py --rows 2026-10-20, under load ~20;
+# DESIGN 789: req.h and the five codeless providers gone, family.h new)
+check sgcl/math/family.h sgcl/math/mixin/*.h
+sgcl/math/family.h                                 51900    500   # the tags of math (DESIGN 789): core/family.h, aliases.h, types.h, the contracts naming the containers by declaration; 49421 lines measured, 339 ms under load ~10
+sgcl/math/mixin/mat.h                              46900    450
+sgcl/math/mixin/rectangle.h                        46900    450
+sgcl/math/mixin/vec.h                              46900    450
+# encoding: the families' tags and providers (families-encoding, DESIGN 649; encoding-families-a, DESIGN 784:
+# req.h and the codeless providers gone, family.h new; header_budget.py --rows 2026-10-28, load ~2). DESIGN 785
+# (encoding-families-b): family.h's document tag and its contract (+22 preprocessed lines: 79009 -> 79031
+# measured 2026-10-27 with Homebrew clang 23, where the row of 2026-10-28 was already short by 909 lines);
+# mixin/document.h out, mixin/document_ops.h new (the conversions, DocumentNumber, DocumentAccess; 79181 lines)
+check sgcl/encoding/family.h sgcl/encoding/mixin/*.h
+sgcl/encoding/family.h                             83000    900
+sgcl/encoding/mixin/binary_text.h                 105800   1350
+sgcl/encoding/mixin/document_ops.h                 83300    950
+sgcl/encoding/mixin/file_format.h                 108300   1450
+# compress and codec: the families' provider (families-compress-codec, DESIGN 650, 790; header_budget.py --rows
+# 2026-10-20, under load ~20); the tags' rows in header_budget.d/compress.txt and codec.txt
+check sgcl/compress/mixin/*.h
+sgcl/compress/mixin/compressor.h                   76800    700
+# txt: the families' providers (families-txt, DESIGN 654; families-async-txt, DESIGN 791 removed req.h and the codeless two; header_budget.py --rows 2026-10-20, under load ~25)
+check sgcl/txt/mixin/*.h
+sgcl/txt/mixin/matcher.h                            51500   600   # contains(string_view), a complete type by value (DESIGN 672): core/aliases.h, which every member includes anyway; 49030 lines measured (35010 / 240 ms before the `span` alias of DESIGN 744 brought <span> into aliases.h; fix round 2026-10-26: 600 ms = the parse measured x2 under load 26-33)
+sgcl/txt/mixin/prepared_text.h                     79700    850
+sgcl/txt/mixin/renderer.h                          79700    800
+sgcl/txt/mixin/renderer_set.h                     114600   1300
+
+# the families of package families-errors (DESIGN 655; header_budget.py --rows 2026-10-20, under load ~11-20):
+# file_status and net's jsonrpc_caller (the mixin of the errors, core/mixin/error.h, deleted by DESIGN 794: a provider without code)
+# (event_stream_reader and imap_backend deleted by DESIGN 783, hash's consistent_hash by DESIGN 787: providers without code)
+check sgcl/io/mixin/file_status.h sgcl/net/mixin/jsonrpc_caller.h
+sgcl/io/mixin/file_status.h                        46900    650
+sgcl/net/mixin/jsonrpc_caller.h                   133200   2200   # encoding/json.h for notify's default argument, which every member includes anyway
+
+# the providers of net in the form of MIXINS.md §6 (DESIGN 783, net-slog-families; header_budget.py --rows 2026-10-27, load ~5-8)
+check sgcl/net/mixin/datagram_socket.h sgcl/net/mixin/field_map.h sgcl/net/mixin/message_body.h sgcl/net/mixin/server.h
+sgcl/net/mixin/datagram_socket.h                   95300   1150   # core/clock.h for time_point
+sgcl/net/mixin/field_map.h                         46900    550
+sgcl/net/mixin/message_body.h                      46900    550
+sgcl/net/mixin/server.h                            80500    950   # core/string.h, io/error.h for serve's parameter and result

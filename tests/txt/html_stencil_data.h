@@ -9,7 +9,7 @@
 // ({"k": "v<"}). Shared by the tests and tools/html_stencil_driver.cpp.
 #pragma once
 
-#include "sgcl/txt.h"
+#include <sgcl/txt.h>
 
 #include <cstdlib>
 #include <string>

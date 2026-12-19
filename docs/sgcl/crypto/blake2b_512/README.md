@@ -3,14 +3,38 @@
 # sgcl::crypto::blake2b_512
 
 ```cpp
-#include "sgcl/crypto/blake2.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/blake2.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto {
-    class blake2b_512;
-    class blake2b_384;
-    class blake2b_256;
-    class blake2s_256;
-    class blake2s_128;
+    class blake2b_512
+    : public hash::mixin::hasher<blake2b_512> {
+    public:
+        using families = sgcl::families<hash::family::hasher>;
+    };
+
+    class blake2b_384
+    : public hash::mixin::hasher<blake2b_384> {
+    public:
+        using families = sgcl::families<hash::family::hasher>;
+    };
+
+    class blake2b_256
+    : public hash::mixin::hasher<blake2b_256> {
+    public:
+        using families = sgcl::families<hash::family::hasher>;
+    };
+
+    class blake2s_256
+    : public hash::mixin::hasher<blake2s_256> {
+    public:
+        using families = sgcl::families<hash::family::hasher>;
+    };
+
+    class blake2s_128
+    : public hash::mixin::hasher<blake2s_128> {
+    public:
+        using families = sgcl::families<hash::family::hasher>;
+    };
 }
 ```
 
@@ -37,8 +61,8 @@ random data fed at once and in pieces, and against Python's `hashlib` for the sa
 
 - **The shape of a hasher** of the [hash module](../../hash/README.md): `update` takes bytes and text, `value()` is the
   digest and ends nothing, `digest()` is the same bytes, `reset()` is as new, `of(data)` is the one-shot form,
-  `copy_from(reader)` reads a stream to its end. A `crypto::blake2b_512` goes wherever a `hash::req::hasher` is asked
-  for, and each of the five is a digest [hmac](../hmac/README.md), [hkdf](../hkdf/README.md) and
+  `copy_from(reader)` reads a stream to its end. A `crypto::blake2b_512` declares
+  [hash::family::hasher](../../hash/family/hasher.md) and goes wherever a function over any hasher takes one, and each of the five is a digest [hmac](../hmac/README.md), [hkdf](../hkdf/README.md) and
   [pbkdf2](../pbkdf2/README.md) take (`hmac<blake2s_256>`, Noise's and WireGuard's HMAC).
 - **A copy is a branch**: a common prefix hashed once, then two ways. A hasher is the chaining words, a block's
   buffer, the counter and what `reset()` goes back to, about 400 bytes for BLAKE2b and 200 for BLAKE2s, nothing for
@@ -77,15 +101,15 @@ random data fed at once and in pieces, and against Python's `hashlib` for the sa
 | [verify](verify.md) | whether a tag is the digest of the message, in constant time |
 | [of](of.md) | the digest of data in one call, plain or with options (static) |
 
-#### From mixin::hasher
+#### From hash::mixin::hasher
 
 The forms every hasher has ([hash::mixin::hasher](../../hash/mixin/hasher/README.md)).
 
 | Function | Description |
 |---|---|
-| `update` | text (a `string`, a text slice, a literal, a C string, a `std::string_view`), a digest, a `std::span` of bytes |
-| `copy_from`, `async_copy_from` | a stream read to its end into the hasher |
-| `of_file`, `async_of_file` | the digest of a whole file, or the file's error (static) |
+| [update](../../hash/mixin/hasher/update.md) | text (a `string`, a text slice, a literal, a C string, a `std::string_view`), a digest, a `span<byte>` |
+| [copy_from, async_copy_from](../../hash/mixin/hasher/copy_from.md) | a stream read to its end into the hasher |
+| [of_file, async_of_file](../../hash/mixin/hasher/of_file.md) | the digest of a whole file, or the file's error (static) |
 
 ## Complexity
 
@@ -98,9 +122,10 @@ takes the same time for every key and message of one length.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -109,8 +134,11 @@ int main() {
     println(encoding::hex::encode(crypto::blake2s_256::of("abc")));
 
     // a MAC of 16 bytes under a key
-    vector<byte> key = encoding::hex::decode("000102030405060708090a0b0c0d0e0f");
-    println(encoding::hex::encode(crypto::blake2s_128::of("message", {.key = key})));
+    crypto::blake2_options o{.key = crypto::secret_bytes(16)};
+    for (size_t i : range(16)) {
+        o.key.as_span()[i] = byte(i);   // the key 00 01 … 0f
+    }
+    println(encoding::hex::encode(crypto::blake2s_128::of("message", o)));
 }
 ```
 
@@ -128,4 +156,5 @@ ba80a53f981c4d0d6a2797b69f12f6e94c212f14685ac4b74b12bb6fdbffa2d17d87c5392aab792d
 - [sha256](../sha256/README.md), [sha512](../sha512/README.md), [sha3_256](../sha3_256/README.md): the other digests
 - [hmac](../hmac/README.md): a tag over any digest of the module
 - [hash::mixin::hasher](../../hash/mixin/hasher/README.md): the shape every hasher shares
+- [hash::family::hasher](../../hash/family/hasher.md): the family they declare
 - [The module](../README.md)

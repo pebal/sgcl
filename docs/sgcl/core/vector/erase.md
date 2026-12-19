@@ -47,8 +47,8 @@ or every one a predicate accepts, in one pass: [erase, erase_if](erase_if.md).
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

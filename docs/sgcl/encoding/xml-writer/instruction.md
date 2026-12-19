@@ -3,13 +3,14 @@
 # sgcl::encoding::xml::writer::instruction
 
 ```cpp
-writer& instruction(const string& target, const string& data = {}) noexcept;
+const writer& instruction(string_view target, string_view data = {}) const;
 ```
 
 Writes a processing instruction, `<?target data?>` (`<?target?>` without data), a character XML cannot hold as
 U+FFFD. A target that is not a name without a colon, or is `xml` in any case — the declaration is
-[declaration](declaration.md)'s — and data holding `?>` or starting with white space are mistakes (`errc::syntax`), kept and given by
-[flush](flush.md).
+[declaration](declaration.md)'s — and data holding `?>` or starting with white space are mistakes (`errc::syntax`),
+and so is data holding a carriage return, which a reader would make a line feed, an instruction having no character
+reference to keep it; each kept and given by [flush](flush.md).
 
 ## Parameters
 
@@ -28,13 +29,13 @@ Linear in the length of `target` and `data`.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -3,19 +3,18 @@
 # sgcl::codec::decode
 
 ```cpp
-#include "sgcl/codec/decode.h"   // or "sgcl/codec.h"
+#include <sgcl/codec/decode.h>   // or <sgcl/codec.h>
 
 namespace sgcl::codec {
-    expected<image, error> decode(const slice<const byte>& data,                          // (1)
-                                  const decode_options& o = {}) noexcept;
-    expected<image, error> decode(const io::reader& in, const decode_options& o = {});    // (2)
+    expected<image, error> decode(span<const byte> data, const decode_options& o = {}) noexcept;    // (1)
+    expected<image, error> decode(const io::reader& in, const decode_options& o = {});              // (2)
 }
 ```
 
 Decodes a file of any of the module's formats, told by its signature ([sniff](sniff.md)): [png](png/README.md),
 [jpeg](jpeg/README.md), [webp](webp/README.md), the first frame of a [gif](gif/README.md), the first page of a
 [tiff](tiff/README.md), the largest entry of an [ico](ico/README.md), [bmp](bmp/README.md), [qoi](qoi/README.md),
-[pnm](pnm/README.md), and HEIF, AVIF and JPEG XL through the system's codec ([heif](heif/README.md),
+[pnm](pnm/README.md), [hdr](hdr/README.md), [exr](exr/README.md), and HEIF, AVIF and JPEG XL through the system's codec ([heif](heif/README.md),
 [jxl](jxl/README.md)). Once the format is known it is that format's own `decode`, with the same options; a file of no
 format the module reads is `errc::unsupported`. It is Go's `image.Decode` with the decoders registered, and what
 [load](load.md) does with the bytes of a file.
@@ -56,14 +55,21 @@ Linear in the size of the file and of the image.
 ## Notes
 
 A stream is read as it comes, so that the memory a decoding takes is the image and a constant, not the file. Some
-formats keep more: a progressive JPEG keeps its coefficients whole until its last scan, and HEIF, AVIF, JPEG XL, TIFF and
-ICO are read to the end of the stream before they are decoded.
+formats keep more: a progressive JPEG keeps its coefficients whole until its last scan, and HEIF, AVIF, JPEG XL, TIFF,
+ICO and OpenEXR are read to the end of the stream before they are decoded, up to eight bytes a pixel of
+`o.limits.max_pixels` and 64 MB (four bytes a pixel and 64 KB, at least 1 MB, for ICO; sixteen and 64 MB for
+OpenEXR); a longer stream is `errc::too_large`.
+
+(2) asks a stream with only `async_read` at most 32 KB a read, since each read of it takes a managed block of the
+request's size ([bounce](../io/reader/read.md#how-it-works)): a block of 32 KB at most for each piece the stream
+gives, about 8 bytes of block a byte of a stream that gives 4 KB a read, so the blocks grow with the file and not with
+the file times what is read ahead.
 
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

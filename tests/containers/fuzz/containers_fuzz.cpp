@@ -16,7 +16,11 @@
 //   multimap, multiset, sorted_multimap, sorted_multiset   against std::map /
 //     std::set / std::multimap / std::multiset (ordered_*: the model's
 //     insertion order kept beside it);
-//   vector, deque, list                                     against std::deque.
+//   vector, deque, list                                     against std::deque;
+//   flat_map, flat_set, flat_multimap, flat_multiset        against std::map /
+//     std::set / std::multimap / std::multiset, with the flat containers' own
+//     operations beside (a range inserted and merged, a hint, erase_if,
+//     extract and replace).
 //
 // The input: the first byte picks the container, the rest is operations of
 // three bytes (what, a key of 0..63 so that keys meet again, a value).
@@ -25,20 +29,22 @@
 //
 // Built with libFuzzer (tests/fuzz/run.sh tests/containers/fuzz/containers_fuzz.cpp)
 // or replayed by the library's own driver (tests/fuzz/driver.cpp).
-#include "sgcl/core/deque.h"
-#include "sgcl/core/list.h"
-#include "sgcl/core/map.h"
-#include "sgcl/core/multimap.h"
-#include "sgcl/core/multiset.h"
-#include "sgcl/core/ordered_map.h"
-#include "sgcl/core/ordered_set.h"
-#include "sgcl/core/set.h"
-#include "sgcl/core/sorted_map.h"
-#include "sgcl/core/sorted_multimap.h"
-#include "sgcl/core/sorted_multiset.h"
-#include "sgcl/core/sorted_set.h"
-#include "sgcl/core/string.h"
-#include "sgcl/core/vector.h"
+#include <sgcl/core/deque.h>
+#include <sgcl/core/flat_map.h>
+#include <sgcl/core/flat_set.h>
+#include <sgcl/core/list.h>
+#include <sgcl/core/map.h>
+#include <sgcl/core/multimap.h>
+#include <sgcl/core/multiset.h>
+#include <sgcl/core/ordered_map.h>
+#include <sgcl/core/ordered_set.h>
+#include <sgcl/core/set.h>
+#include <sgcl/core/sorted_map.h>
+#include <sgcl/core/sorted_multimap.h>
+#include <sgcl/core/sorted_multiset.h>
+#include <sgcl/core/sorted_set.h>
+#include <sgcl/core/string.h>
+#include <sgcl/core/vector.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -326,6 +332,150 @@ namespace {
         same_multi(copy, model, order);
     }
 
+    // --- the flat containers ---------------------------------------------------------
+
+    // A flat container against a std::multimap (a set's values 0, a
+    // unique container's model holding one element per key): every
+    // operation of the shared runs, and those of the flat ones alone. The
+    // whole contents compared in order: equal keys of a multi container
+    // in the order they came (a hint may place one elsewhere among its
+    // equals, so after a hint the equal keys compare as sorted pairs)
+    template<class C, bool Multi>
+    void run_flat(const Op* ops, size_t n) {
+        C c;
+        std::multimap<int, int> model;
+        bool hinted = false;
+        auto add = [&](int k, int v) {
+            if (Multi || !model.count(k)) {
+                model.insert({k, v});
+            }
+        };
+        auto same = [&] {
+            check(c.size() == model.size());
+            std::vector<std::pair<int, int>> got, want(model.begin(), model.end());
+            for (const auto& e : c) {
+                if constexpr (is_map<C>) {
+                    got.emplace_back(e.first, e.second);
+                } else {
+                    got.emplace_back(e, 0);
+                }
+            }
+            if (hinted) {
+                std::sort(got.begin(), got.end());
+                std::sort(want.begin(), want.end());
+            }
+            check(got == want);
+            for (size_t i = 1; i < got.size(); ++i) {
+                check(Multi ? got[i - 1].first <= got[i].first : got[i - 1].first < got[i].first);
+            }
+        };
+        for (size_t i = 0; i < n; ++i) {
+            const int k = ops[i].key % 64;
+            const int v = is_map<C> ? ops[i].value : 0;
+            switch (ops[i].what % 10) {
+            case 0:
+            case 1:
+                if constexpr (is_map<C>) {
+                    c.insert({k, v});
+                } else {
+                    c.insert(k);
+                }
+                add(k, v);
+                break;
+            case 2: {   // a range: v % 16 keys from k by a stride, merged
+                std::vector<std::pair<int, int>> src;
+                for (int j = 0; j < (ops[i].value % 16); ++j) {
+                    src.emplace_back((k + j * (1 + ops[i].value / 16)) % 64, j);
+                }
+                if constexpr (is_map<C>) {
+                    c.insert(src.begin(), src.end());
+                    for (auto& e : src) {
+                        add(e.first, e.second);
+                    }
+                } else {
+                    std::vector<int> keys;
+                    for (auto& e : src) {
+                        keys.push_back(e.first);
+                        add(e.first, 0);
+                    }
+                    c.insert(keys.begin(), keys.end());
+                }
+                break;
+            }
+            case 3: {   // with a hint at a position
+                auto hint = c.begin() + std::ptrdiff_t(c.empty() ? 0 : ops[i].value % (c.size() + 1));
+                if constexpr (is_map<C>) {
+                    c.insert(hint, {k, v});
+                } else {
+                    c.insert(hint, k);
+                }
+                add(k, v);
+                hinted = hinted || Multi;
+                break;
+            }
+            case 4:
+                check(c.erase(k) == model.erase(k));
+                break;
+            case 5: {
+                check(c.count(k) == model.count(k));
+                auto [a, b] = c.equal_range(k);
+                check(size_t(b - a) == model.count(k));
+                check(size_t(c.lower_bound(k) - c.begin()) == size_t(std::distance(model.begin(), model.lower_bound(k))));
+                break;
+            }
+            case 6: {   // erase_if: the keys of one residue
+                const int r = ops[i].value % 5;
+                if constexpr (is_map<C>) {
+                    erase_if(c, [&](const auto& e) { return e.first % 5 == r; });
+                } else {
+                    erase_if(c, [&](int e) { return e % 5 == r; });
+                }
+                std::erase_if(model, [&](const auto& e) { return e.first % 5 == r; });
+                break;
+            }
+            case 7: {   // the containers out and back
+                auto taken = std::move(c).extract();
+                check(c.empty());
+                if constexpr (is_map<C>) {
+                    c.replace(std::move(taken.keys), std::move(taken.values));
+                } else {
+                    c.replace(std::move(taken));
+                }
+                break;
+            }
+            case 8:     // erase at a position
+                if (!c.empty()) {
+                    auto at = c.begin() + std::ptrdiff_t(ops[i].value % c.size());
+                    int key;
+                    int value = 0;
+                    if constexpr (is_map<C>) {
+                        key = at->first;
+                        value = at->second;
+                    } else {
+                        key = *at;
+                    }
+                    c.erase(at);
+                    auto [a, b] = model.equal_range(key);
+                    for (; a != b; ++a) {
+                        if (a->second == value) {
+                            model.erase(a);
+                            break;
+                        }
+                    }
+                    hinted = hinted || Multi;   // which of equal keys went is the position's
+                }
+                break;
+            default:
+                same();
+                break;
+            }
+            check(c.size() == model.size());
+        }
+        same();
+        C copy(c);
+        check(copy == c);
+    }
+
     // --- sequences ---------------------------------------------------------------------
 
     // The element of a model's value: -1 is a default one (an empty string)
@@ -455,7 +605,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     const Op* ops = reinterpret_cast<const Op*>(data + 1);
     static_assert(sizeof(Op) == 3);
     const size_t n = (size - 1) / 3;
-    switch (data[0] % 13) {
+    switch (data[0] % 17) {
     case 0: run_unique<map<int, int>>(ops, n, Order::hashed); break;
     case 1: run_unique<sorted_map<int, int>>(ops, n, Order::sorted); break;
     case 2: run_unique<ordered_map<int, int>>(ops, n, Order::inserted); break;
@@ -468,6 +618,10 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     case 9: run_multi<sorted_multiset<int>>(ops, n, Order::sorted); break;
     case 10: run_sequence<vector<string>>(ops, n); break;
     case 11: run_sequence<deque<string>>(ops, n); break;
+    case 13: run_flat<flat_map<int, int>, false>(ops, n); break;
+    case 14: run_flat<flat_set<int>, false>(ops, n); break;
+    case 15: run_flat<flat_multimap<int, int>, true>(ops, n); break;
+    case 16: run_flat<flat_multiset<int>, true>(ops, n); break;
     default: run_sequence<list<string>>(ops, n); break;
     }
     return 0;

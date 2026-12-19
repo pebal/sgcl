@@ -16,8 +16,9 @@
 // names a coding the line refuses with q=0.
 // Built with libFuzzer (tests/fuzz/run.sh tests/net/http/fuzz/compression_fuzz.cpp)
 // or the library's own driver.
-#include "sgcl/net/http/http.h"
-#include "sgcl/compress/compress.h"
+#include <sgcl/net/http/http.h>
+#include <src/net/http/compression_state.h>
+#include <sgcl/compress/compress.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -117,7 +118,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     const std::string got = text(rec.body());
     const std::string used = text(rec.header("Content-Encoding"));
     check(used == std::string(coding));
-    const slice<const byte> coded(reinterpret_cast<const byte*>(got.data()), got.size());
+    const span<const byte> coded(reinterpret_cast<const byte*>(got.data()), got.size());
     auto same = [&](const auto& plain) {
         check(plain && std::string(reinterpret_cast<const char*>(plain->data()), plain->size()) == body);
     };

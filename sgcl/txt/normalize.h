@@ -5,10 +5,21 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/vector.h"
-#include "properties.h"
-#include "detail/lent.h"
-#include "detail/normalize_tables.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/bytes.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/string.h>
+#include <sgcl/core/unicode.h>
+#include <sgcl/core/utf8.h>
+#include <sgcl/txt/detail/lent.h>
+#include <sgcl/txt/detail/normalize_tables.h>
+#include <sgcl/txt/detail/tables.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <string_view>
 
 // The same text can be written in more than one way: "é" is one code
 // point or two, and a Korean syllable is one or three. Normalization
@@ -20,7 +31,7 @@
 // like the enum would at the call site, the walk has no runtime switch,
 // and a program that never asks for the compatibility forms does not
 // carry their table, which is the larger half of the data.
-namespace sgcl::txt {
+namespace sgcl::inline v1::txt {
     // nfd, nfkd: decomposed — every character taken apart into its base
     // and its marks, the marks in canonical order. nfc, nfkc: composed —
     // decomposed first and then put back together, which is the form the
@@ -48,7 +59,7 @@ namespace sgcl::txt {
         // managed buffer and its garbage per call — a kilobyte of
         // combining text normalized left 6.8 KB behind it. What leaves is
         // the string encoded() makes of them, which is made once.
-        using code_points = scratch_vector<char32_t>;
+        using CodePoints = ScratchVector<char32_t>;
 
         // The Hangul syllables are not in any table: they decompose and
         // compose by arithmetic, eleven thousand of them from nineteen
@@ -192,18 +203,72 @@ namespace sgcl::txt {
                     x = 0x10000 + ((x - 0xD800) << 10) + (d.units[i + 1] - 0xDC00);
                     ++i;
                 }
+                // rules-lint: ok 4 levels at most: the chains of the tables, the library's data from UnicodeData.txt, a test over every code point holds them (TxtRecursionRows.DecompositionChainsOfTheTables)
                 decompose_into<Compatibility>(out, x);
             }
         }
 
+        // The longest run of marks the insertion sort below orders by
+        // itself. Honest text has a handful (the Stream-Safe Text Format
+        // of UAX #15 allows 30); nothing requires a text to keep to it,
+        // and over a run of k marks the insertion moves up to k²/2 of
+        // them: "a" followed by 100 000 U+0301 and 100 000 U+0316 was
+        // 10¹⁰ moves, tens of seconds in normalize() or in
+        // idna::to_ascii of a host name (the audit of 2026-10-09,
+        // txt-unicode 1).
+        inline constexpr size_t LongMarkRun = 32;
+
+        // A run of marks past LongMarkRun, ordered whole by a counting
+        // sort over the 256 classes: stable, O(k + 256) whatever the
+        // order. The run is the one that holds `i`, from its first mark
+        // to its last; what of it the insertion has already ordered is
+        // ordered again, which a stable sort leaves as it was. Returns
+        // the end of the run.
+        template<class Buffer>
+        SGCL_NOINLINE size_t order_long_run(Buffer& buffer, size_t i) noexcept {
+            size_t begin = i;
+            while (begin > 0 && ccc_fn(buffer[begin - 1]) != 0) {
+                --begin;
+            }
+            size_t end = i + 1;
+            while (end < buffer.size() && ccc_fn(buffer[end]) != 0) {
+                ++end;
+            }
+            size_t start[257] = {};
+            for (size_t k = begin; k < end; ++k) {
+                ++start[ccc_fn(buffer[k]) + 1];
+            }
+            for (size_t c = 1; c < 257; ++c) {
+                start[c] += start[c - 1];
+            }
+            // every slot of the scratch is written once before the copy
+            // back, so it is reserved, not zero-filled
+            Lent<ScratchVector<char32_t>> sorted;
+            sorted->reserve(end - begin);
+            char32_t* to = sorted->data();
+            for (size_t k = begin; k < end; ++k) {
+                to[start[ccc_fn(buffer[k])]++] = buffer[k];
+            }
+            sgcl::detail::copy_bytes(&buffer[begin], to, (end - begin) * sizeof(char32_t));
+            return end;
+        }
+
         // The marks of every combining sequence put in the order the
         // standard fixes: a stable sort by the combining class, which
-        // over runs this short is an insertion sort
+        // over runs this short is an insertion sort, and over a longer
+        // one (LongMarkRun) a counting sort of the whole run
         template<class Buffer>
         void canonical_order(Buffer& buffer, size_t from = 1) noexcept {
+            size_t run = 0;                    // the marks of the current run met so far
             for (size_t i = from < 1 ? 1 : from; i < buffer.size(); ++i) {
                 uint8_t cc = ccc_fn(buffer[i]);
                 if (cc == 0) {
+                    run = 0;
+                    continue;
+                }
+                if (++run > LongMarkRun) [[unlikely]] {
+                    i = order_long_run(buffer, i) - 1;
+                    run = 0;
                     continue;
                 }
                 char32_t c = buffer[i];
@@ -224,31 +289,7 @@ namespace sgcl::txt {
         // the last starter, and put back together what is not blocked
         // from it — a character is blocked when something between it and
         // the starter has a combining class of its own that is not lower
-        inline void compose_buffer(code_points& buffer) noexcept {
-            if (buffer.empty()) {
-                return;
-            }
-            size_t starter = 0;
-            size_t written = 1;
-            int last = -1;
-            for (size_t i = 1; i < buffer.size(); ++i) {
-                char32_t c = buffer[i];
-                int cc = ccc_fn(c);
-                char32_t composite = (last < cc || last == -1) ? compose_pair(buffer[starter], c) : 0;
-                if (composite) {
-                    buffer[starter] = composite;
-                    continue;
-                }
-                if (cc == 0) {
-                    starter = written;
-                    last = -1;
-                } else {
-                    last = cc;
-                }
-                buffer[written++] = c;
-            }
-            buffer.resize(written);
-        }
+        SGCL_API void compose_buffer(CodePoints& buffer) noexcept;
 
         // Whether the text is already in the form, by the quick check
         // properties alone: "no" settles it, "maybe" does not and the
@@ -260,31 +301,7 @@ namespace sgcl::txt {
         // byte normalized two ways and called normalized or not by what
         // stood elsewhere in the text. Now it is in no form, and a text
         // with one is rebuilt with U+FFFD in its place.
-        inline bool quick_check_text(std::string_view text, unsigned form, bool& maybe) noexcept {
-            uint8_t last = 0;
-            maybe = false;
-            // gathered without a branch and asked at the end: a branch on
-            // every code point cost the check a tenth of its time
-            bool invalid = false;
-            for (size_t i = 0; i < text.size();) {
-                auto [c, n] = utf8::decode(text, i);
-                invalid |= (c == utf8::replacement) & (n == 1);
-                i += n;
-                uint8_t cc = ccc_fn(c);
-                if (last > cc && cc != 0) {
-                    return false;          // the marks are out of order
-                }
-                unsigned q = quick_check(c, form);
-                if (q == QuickCheckNo) {
-                    return false;
-                }
-                if (q == QuickCheckMaybe) {
-                    maybe = true;
-                }
-                last = cc;
-            }
-            return !invalid;               // not UTF-8: a byte U+FFFD replaces
-        }
+        SGCL_API bool quick_check_text(std::string_view text, unsigned form, bool& maybe) noexcept;
 
         // The loop below runs at a speed that depends on where it lands
         // against a 64-byte boundary: with the same instructions, NFD of a
@@ -302,7 +319,7 @@ namespace sgcl::txt {
 #endif
 
         template<class Form>
-        void normalized_points(std::string_view text, Form form, code_points& buffer) noexcept {
+        void normalized_points(std::string_view text, Form form, CodePoints& buffer) noexcept {
             buffer.reserve(text.size());
             SGCL_TXT_ALIGN_LOOP
             for (size_t i = 0; i < text.size();) {
@@ -326,36 +343,23 @@ namespace sgcl::txt {
         // must be a scalar value (one decoded from UTF-8 or out of a
         // table): the room counts no bytes for any other, and encode
         // would write three.
-        inline string encoded(const code_points& points) {
-            size_t bytes = 0;
-            for (auto c : points) {
-                bytes += utf8::width(c);
-            }
-            // straight into the string's object: each byte written once
-            return sgcl::detail::StringAccess::bounded<string>(bytes, [&](char* chars) {
-                char* at = chars;
-                for (auto c : points) {
-                    at += utf8::encode(c, at);
-                }
-                return size_t(at - chars);
-            });
-        }
+        SGCL_API string encoded(const CodePoints& points);
     }
 
     // Whether the text is in the form already. The quick check properties
     // answer most texts without looking at a single decomposition; where
     // they say "maybe", the text is normalized and compared.
     template<class Form>
-    bool is_normalized(const string& text, Form form) {
+    bool is_normalized(string_view text, Form form) {
         bool maybe = false;
-        if (!detail::quick_check_text(text.view(), detail::form_index(form), maybe)) {
+        if (!detail::quick_check_text(text, detail::form_index(form), maybe)) {
             return false;
         }
         if (!maybe) {
             return true;
         }
-        detail::lent<detail::code_points> points;
-        detail::normalized_points(text.view(), form, *points);
+        detail::Lent<detail::CodePoints> points;
+        detail::normalized_points(text, form, *points);
         return detail::encoded(*points) == text;
     }
 
@@ -369,11 +373,11 @@ namespace sgcl::txt {
     template<class Form>
     string normalize(const string& text, Form form) {
         bool maybe = false;
-        if (detail::quick_check_text(text.view(), detail::form_index(form), maybe) && !maybe) {
+        if (detail::quick_check_text(text.as_string_view(), detail::form_index(form), maybe) && !maybe) {
             return text;
         }
-        detail::lent<detail::code_points> points;
-        detail::normalized_points(text.view(), form, *points);
+        detail::Lent<detail::CodePoints> points;
+        detail::normalized_points(text.as_string_view(), form, *points);
         auto made = detail::encoded(*points);
         // The same text keeps the object it came in, which a shared and
         // immutable string is worth holding on to
@@ -382,61 +386,30 @@ namespace sgcl::txt {
 
     // Whether two texts are the same text written differently: canonical
     // equivalence, which is what a search and a key of a map want
-    inline bool equal_normalized(const string& a, const string& b) noexcept {
-        if (a == b) {
-            return true;
-        }
-        detail::lent<detail::code_points> x;
-        detail::lent<detail::code_points> y;
-        detail::normalized_points(a.view(), nfd, *x);
-        detail::normalized_points(b.view(), nfd, *y);
-        return *x == *y;
-    }
+    SGCL_API bool equal_normalized(string_view a, string_view b) noexcept;
 
     // The order of two texts, blind to the way they are written: negative
     // when a comes first, zero when they are the same text. Not a
     // language's order — that is what a collator is for
-    inline int compare_normalized(const string& a, const string& b) noexcept {
-        detail::lent<detail::code_points> xs;
-        detail::lent<detail::code_points> ys;
-        detail::normalized_points(a.view(), nfd, *xs);
-        detail::normalized_points(b.view(), nfd, *ys);
-        auto& x = *xs;
-        auto& y = *ys;
-        size_t n = std::min(x.size(), y.size());
-        for (size_t i = 0; i < n; ++i) {
-            if (x[i] != y[i]) {
-                return x[i] < y[i] ? -1 : 1;
-            }
-        }
-        return x.size() == y.size() ? 0 : (x.size() < y.size() ? -1 : 1);
-    }
+    SGCL_API int compare_normalized(string_view a, string_view b) noexcept;
 
     // A hash two texts share when equal_normalized says they are one: the
     // key of a map that must not care which form a name arrived in
-    inline size_t hash_normalized(const string& text) noexcept {
-        size_t h = 14695981039346656037ull;
-        detail::lent<detail::code_points> points;
-        detail::normalized_points(text.view(), nfd, *points);
-        for (auto c : *points) {
-            h = (h ^ size_t(c)) * 1099511628211ull;
-        }
-        return h;
-    }
+    SGCL_API size_t hash_normalized(string_view text) noexcept;
 
     // The canonical combining class: zero for a starter, and for a mark
     // the number that decides the order the marks are put in
-    inline constexpr sgcl::detail::code_point_fn<detail::ccc_fn> combining_class_of {};
+    inline constexpr sgcl::detail::CodePointFn<detail::ccc_fn> combining_class_of {};
 
     // What two code points compose to, or zero when they do not — the
     // Hangul syllables included, which compose by arithmetic
-    inline constexpr sgcl::detail::code_point_fn<detail::compose_pair> compose {};
+    inline constexpr sgcl::detail::CodePointFn<detail::compose_pair> compose {};
 
     // One code point taken apart as far as it goes, canonically. A value
     // that is no code point (a surrogate, one past U+10FFFF) is the
     // replacement character, as a text of the module writes one
     SGCL_INLINE_HOT string decompose(char32_t c) noexcept {
-        detail::lent<detail::code_points> out;
+        detail::Lent<detail::CodePoints> out;
         detail::decompose_into<false>(*out, utf8::valid(c) ? c : utf8::replacement);
         detail::canonical_order(*out);
         return detail::encoded(*out);
@@ -473,25 +446,5 @@ namespace sgcl::txt {
     // vowel sign is spelling and not an accent, and dropping it would
     // take the vowel out of the syllable rather than the accent off a
     // letter.
-    inline string without_marks(const string& text) {
-        auto v = text.view();
-        if (utf8::all_ascii(v)) {
-            return text;
-        }
-        detail::lent<detail::code_points> points;
-        detail::normalized_points(v, nfd, *points);
-        // the marks dropped in place: what is kept never runs ahead of
-        // what is read
-        auto& p = *points;
-        size_t kept = 0;
-        for (auto c : p) {
-            if (detail::category_of_fn(c) != category::nonspacing_mark) {
-                p[kept++] = c;
-            }
-        }
-        p.resize(kept);
-        detail::compose_buffer(p);
-        auto made = detail::encoded(p);
-        return made == text ? text : made;
-    }
+    SGCL_API string without_marks(const string& text);
 }

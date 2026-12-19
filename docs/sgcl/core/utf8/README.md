@@ -3,7 +3,7 @@
 # sgcl::utf8
 
 ```cpp
-#include "sgcl/core/utf8.h"   // or "sgcl/core.h"
+#include <sgcl/core/utf8.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     struct utf8;
@@ -91,8 +91,8 @@ that is not UTF-8 goes through [io](../../io/README.md) as it is.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

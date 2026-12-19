@@ -5,10 +5,10 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../config.h"
-#include "os.h"
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/detail/os.h>
 
-namespace sgcl::detail {
+namespace sgcl::inline v1::detail {
     // The wait between two attempts at a contended word (the backoff of
     // Herlihy and Shavit): one pause after the first failed
     // compare-exchange, twice as many after each next, up to
@@ -18,8 +18,13 @@ namespace sgcl::detail {
     // every operation starts at one pause. Max caps the pauses:
     // config::backoff_max for a word that is the whole structure (the
     // stack's head), less where a long pause leaves work undone that
-    // others wait for (the channel's ring).
-    template<unsigned Max = config::backoff_max>
+    // others wait for (the channel's ring). config::backoff_max is a
+    // setting of the library's build, read from the library (DESIGN 573):
+    // Backoff<> reads it after its pauses, where a load costs nothing
+    // beside them, and a fixed cap is a constant of its own.
+    inline constexpr unsigned LibraryBackoffMax = ~0u;   // Max: config::backoff_max
+
+    template<unsigned Max = LibraryBackoffMax>
     struct Backoff {
         unsigned pauses = 1;
 
@@ -27,7 +32,13 @@ namespace sgcl::detail {
             for (unsigned i = 0; i < pauses; ++i) {
                 os::spin_pause();
             }
-            if (pauses < Max) {
+            unsigned max;
+            if constexpr (Max == LibraryBackoffMax) {
+                max = config::backoff_max;
+            } else {
+                max = Max;
+            }
+            if (pauses < max) {
                 pauses *= 2;
             }
         }

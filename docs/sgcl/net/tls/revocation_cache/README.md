@@ -3,14 +3,14 @@
 # sgcl::net::tls::revocation_cache
 
 ```cpp
-#include "sgcl/net/tls.h"
+#include <sgcl/net/tls.h>
 
 namespace sgcl::net::tls {
     class revocation_cache;
 }
 ```
 
-**Requires [rooted](../../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../../core/box/README.md) outside a stack or a managed object.**
 
 `net::tls::revocation_cache` is where the online checks of revocation ([revocation_mode](../revocation_mode.md)
 `soft_fail` and `hard_fail`) keep what they fetched: the OCSP answer for a certificate, by its issuer and its serial
@@ -55,8 +55,8 @@ first; an entry past its time is dropped when it is next looked up.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/tls.h"
+#include <sgcl/io.h>
+#include <sgcl/net/tls.h>
 
 using namespace sgcl;
 

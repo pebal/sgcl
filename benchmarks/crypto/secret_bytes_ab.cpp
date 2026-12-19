@@ -22,10 +22,10 @@
 //
 // It prints one line: "case T threads: X ns/op a thread, Y Mop/s in all, C
 // cpu s" (the process's CPU time: the collector's work shows there).
-#include "benchmarks/common.h"
-#include "sgcl/crypto/hkdf.h"
-#include "sgcl/crypto/sha256.h"
-#include "sgcl/crypto/x25519.h"
+#include <benchmarks/common.h>
+#include <sgcl/crypto/hkdf.h>
+#include <sgcl/crypto/sha256.h>
+#include <sgcl/crypto/x25519.h>
 
 #include <atomic>
 #include <cstdint>
@@ -44,7 +44,7 @@ namespace {
 
     template<class R>
     uint64_t sum_of(const R& r) {
-        auto s = r.as_slice();
+        auto s = r.as_span();
         uint64_t v = 0;
         for (size_t i = 0; i < s.size(); i += 8) {
             v += uint64_t(s.data()[i]);
@@ -56,9 +56,9 @@ namespace {
         static const uint8_t salt_bytes[16] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
         static const uint8_t ikm_bytes[32] = {7};
         static const uint8_t info_bytes[8] = {'s', 'g', 'c', 'l', ' ', 'a', 'b', 0};
-        const slice<const byte> salt(reinterpret_cast<const byte*>(salt_bytes), sizeof salt_bytes);
-        const slice<const byte> ikm(reinterpret_cast<const byte*>(ikm_bytes), sizeof ikm_bytes);
-        const slice<const byte> info(reinterpret_cast<const byte*>(info_bytes), sizeof info_bytes);
+        const span<const byte> salt(reinterpret_cast<const byte*>(salt_bytes), sizeof salt_bytes);
+        const span<const byte> ikm(reinterpret_cast<const byte*>(ikm_bytes), sizeof ikm_bytes);
+        const span<const byte> info(reinterpret_cast<const byte*>(info_bytes), sizeof info_bytes);
         uint64_t v = 0;
         if (what == "pkcs8") {
             auto key = crypto::x25519::private_key::generate();

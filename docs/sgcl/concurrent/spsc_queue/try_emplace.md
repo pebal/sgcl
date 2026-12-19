@@ -8,7 +8,11 @@ bool try_emplace(A&&... a) noexcept(std::is_nothrow_constructible_v<T, A...>);
 ```
 
 The producer's. Appends an element constructed in place from `a...` when there is room: `T(std::forward<A>(a)...)`
-in the cell at the tail, published as [try_push](try_push.md) publishes it. When the queue is full, nothing is
+in the cell at the tail. When the queue is full, nothing is constructed.
+
+The push looks at the sequence of the cell at the tail: when it is the position, the consumer has taken the
+element of the lap before and the cell is free; the push constructs the element there, moves the tail past it and
+publishes the cell. When the cell still holds the element of the lap before, the queue is full and nothing is
 constructed.
 
 ## Parameters
@@ -32,16 +36,19 @@ queue is as it was.
 
 ## Notes
 
-Called by the producer alone, one thread at a time, and wait-free, as `try_push` is; `try_push` is this function
-with the value as its argument. The blocking [push](push.md) has no emplacing form: construct the element and
-push it, or loop on `try_emplace`.
+Called by the producer alone, one thread at a time; a second producer is a data race on the tail. Wait-free: a
+load of the tail, the producer's own word, a load of the cell's sequence and two stores, no compare-exchange.
+The push reads no word of the consumer's: the cell's sequence says whether it is free. After publishing, it wakes
+the consumer when the consumer waits in [pop](pop.md) on that cell, and only then.
+[try_push](../mixin/bounded_queue/try_push.md) is this function with the value as its argument. The blocking
+[push](push.md) has no emplacing form: construct the element and push it, or loop on `try_emplace`.
 
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -74,6 +81,6 @@ right 21
 
 ## See also
 
-- [try_push](try_push.md): appends a copy or a moved value
+- [try_push](../mixin/bounded_queue/try_push.md): appends a copy or a moved value
 - [push](push.md): waits for room
 - [sgcl::concurrent::spsc_queue\<T\>](README.md)

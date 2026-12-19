@@ -3,7 +3,7 @@
 # sgcl::crypto::jose::key_type
 
 ```cpp
-#include "sgcl/crypto/jose.h"   // or "sgcl/crypto.h"
+#include <sgcl/crypto/jose.h>   // or <sgcl/crypto.h>
 
 namespace sgcl::crypto::jose {
     enum class key_type : uint8_t {
@@ -22,13 +22,13 @@ The `kty` of a [jwk](jose-jwk/README.md) (RFC 7518 §6.1, RFC 8037 §2): the kin
 | `ec` | EC: a P-256, P-384 or P-521 key |
 | `rsa` | RSA |
 | `oct` | oct: a symmetric key, its octets (an HMAC key, a key wrap's, a `dir` content key) |
-| `okp` | OKP: an Ed25519 or X25519 key |
+| `okp` | OKP: an Ed25519, X25519, Ed448 or X448 key (RFC 8037) |
 
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

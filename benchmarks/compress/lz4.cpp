@@ -23,11 +23,15 @@
 //                    into 64 KB
 //   encode-<n>       the text compressed as a frame at level n (1..12)
 //   encode-f<n>      the same with acceleration n (lz4 --fast=n)
+//                    (a file given: its bytes in place of the text, for
+//                    every case; our frame of an encode case is read back
+//                    by our decoder before the line is printed,
+//                    roundtrip=ok, or the run fails)
 //
 // Each case runs for about two seconds after a quarter of a second thrown away.
-#include "benchmarks/common.h"
-#include "sgcl/compress/lz4.h"
-#include "sgcl/io/io.h"
+#include <benchmarks/common.h>
+#include <sgcl/compress/lz4.h>
+#include <sgcl/io/io.h>
 
 #if SGCL_BENCH_LZ4
 #include <lz4.h>
@@ -70,8 +74,8 @@ namespace {
         return all;
     }
 
-    sgcl::slice<const std::byte> view(const std::string& s) {
-        return sgcl::slice<const std::byte>(reinterpret_cast<const std::byte*>(s.data()), s.size());
+    sgcl::span<const std::byte> view(const std::string& s) {
+        return sgcl::span<const std::byte>(reinterpret_cast<const std::byte*>(s.data()), s.size());
     }
 
     template<class F>
@@ -120,10 +124,11 @@ namespace {
 
     // A reader over bytes in memory, read from the start again for each run
     struct memory_reader {
+        using families = sgcl::families<sgcl::io::family::reader>;   // a stream of io's (DESIGN 763: membership is the line)
         const std::string* data;
         size_t at = 0;
 
-        sgcl::expected<size_t, sgcl::io::error> read(sgcl::slice<std::byte> b) {
+        sgcl::expected<size_t, sgcl::io::error> read(sgcl::span<std::byte> b) {
             const size_t n = std::min(b.size(), data->size() - at);
             sgcl::detail::copy_bytes(b.data(), data->data() + at, n);
             at += n;
@@ -146,7 +151,7 @@ int main(int argc, char** argv) {
         return 2;
     }
 #endif
-    std::string data = what == "decode-binary" ? slurp(argc > 3 ? argv[3] : argv[0]) : headers();
+    std::string data = argc > 3 ? slurp(argv[3]) : what == "decode-binary" ? slurp(argv[0]) : headers();
     auto report = [&](double mbs, size_t out_size) {
         std::printf("lz4 %s %s MB/s=%.2f ratio=%.5f size=%zu input=%zu\n", what.c_str(), variant.c_str(), mbs, double(out_size) / double(data.size()), out_size, data.size());
     };
@@ -166,7 +171,7 @@ int main(int argc, char** argv) {
                     compress::lz4::reader r(memory_reader {&c});
                     size_t total = 0;
                     for (;;) {
-                        auto n = r.read(sgcl::slice<std::byte>(chunk.data(), chunk.size()));
+                        auto n = r.read(sgcl::span<std::byte>(chunk.data(), chunk.size()));
                         if (!n || *n == 0) {
                             break;
                         }
@@ -219,6 +224,13 @@ int main(int argc, char** argv) {
         };
         mb_per_s(f, data.size(), 0.25);
         report(mb_per_s(f, data.size(), 2.0), out_size);
+        if (ours) {
+            auto c = compress::lz4::compress(view(data), {.level = level});
+            auto back = compress::lz4::decompress(c);
+            const bool ok = back && back->size() == data.size() && std::equal(back->begin(), back->end(), view(data).begin());
+            std::printf("lz4 %s roundtrip=%s\n", what.c_str(), ok ? "ok" : "FAILED");
+            return ok ? 0 : 1;
+        }
         return 0;
     }
     std::fprintf(stderr, "unknown case %s\n", what.c_str());

@@ -3,12 +3,15 @@
 # sgcl::txt::catalog::parse_mo
 
 ```cpp
-static expected<catalog, catalog_error> parse_mo(const slice<const byte>& data) noexcept;
+static expected<catalog, catalog_error> parse_mo(span<const byte> data) noexcept;
 ```
 
 Reads a .mo file, as msgfmt writes it: either byte order, revision 0 or 1 (a system-dependent string of revision 1
 is not read). Its own hash table is not used. A key held twice keeps one of the two; a Plural-Forms that does not
-parse is the Germanic rule, as libintl takes it.
+parse, or a rule more than 100 levels deep (deeper than libintl evaluates), is the Germanic rule, as libintl takes a
+rule it cannot read. msgfmt writes every string once, so the strings with their NULs
+never add up to more than the file; a file whose entries point at the same bytes, which would be copied once an
+entry, is refused.
 
 ## Parameters
 
@@ -19,7 +22,8 @@ parse is the Germanic rule, as libintl takes it.
 ## Return value
 
 The catalog, or a [catalog_error](../catalog_error/README.md) (its line and column 0) when the magic number or the
-revision is not one this reads, or a table or a string reaches past the end.
+revision is not one this reads, a table or a string reaches past the end, or the strings of the tables overlap (add
+up to more than the file).
 
 ## Complexity
 
@@ -32,8 +36,8 @@ None that the program can cause; running out of memory ends it.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 
@@ -60,7 +64,7 @@ int main() {
     auto mo = txt::catalog::parse_po(po)->to_mo();
     auto c = txt::catalog::parse_mo(mo);
     println("{} | {}", c->translate("Open"), c->translate("{} file", "{} files", 5));
-    auto bad = txt::catalog::parse_mo(slice<const byte>(mo.data(), 10));
+    auto bad = txt::catalog::parse_mo(span<const byte>(mo.data(), 10));
     println("{}", bad.error().message());
 }
 ```

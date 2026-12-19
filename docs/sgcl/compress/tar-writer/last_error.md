@@ -3,7 +3,7 @@
 # sgcl::compress::tar::writer::last_error
 
 ```cpp
-const optional<error>& last_error() const noexcept;
+const optional<error>& last_error() const;
 ```
 
 Returns the first error the writer gave, kept — a failure of `out`, a header or a write it could not take, a call
@@ -26,22 +26,22 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the writer is an empty handle (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     io::buffer archive;
     compress::tar::writer w(archive);
-    (void)w.write_header({.name = "a.txt", .size = 3});
-    (void)w.write_header({.name = "b.txt", .size = 3});  // a.txt's data not written
-    (void)w.write("abc");
+    w.write_header({.name = "a.txt", .size = 3});
+    w.write_header({.name = "b.txt", .size = 3});  // a.txt's data not written
+    w.write("abc");
     println("{}", w.last_error()->message());
     println("{}", w.close().has_value());
 }

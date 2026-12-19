@@ -3,11 +3,11 @@
 # sgcl::io::link, async_link
 
 ```cpp
-#include "sgcl/io/fs.h"   // or "sgcl/io.h"
+#include <sgcl/io/fs.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
-    expected<void, error> link(const string& target, const string& link) noexcept;    // (1)
-    async::task<expected<void, error>> async_link(const string& target,               // (2)
+    expected<void, error> link(string_view target, string_view link) noexcept;     // (1)
+    async::task<expected<void, error>> async_link(const string& target,            // (2)
                                                   const string& link) noexcept;
 }
 ```
@@ -44,7 +44,7 @@ One system call.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

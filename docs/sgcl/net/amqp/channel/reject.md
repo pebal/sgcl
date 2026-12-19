@@ -3,8 +3,9 @@
 # sgcl::net::amqp::channel::reject, async_reject
 
 ```cpp
-expected<void, io::error> reject(uint64_t delivery_tag, bool requeue = true) const;                                // (1)
-async::task<expected<void, io::error>> async_reject(uint64_t delivery_tag, bool requeue = true) const noexcept;    // (2)
+expected<void, io::error> reject(uint64_t delivery_tag, bool requeue = true) const;    // (1)
+async::task<expected<void, io::error>> async_reject(uint64_t delivery_tag,             // (2)
+                                                    bool requeue = true) const;
 ```
 
 basic.reject: one delivery refused, back to its queue or dropped.
@@ -29,14 +30,15 @@ Constant.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task
+  is made.
 - (1) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- (2) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/amqp.h"
+#include <sgcl/io.h>
+#include <sgcl/net/amqp.h>
 
 using namespace sgcl;
 

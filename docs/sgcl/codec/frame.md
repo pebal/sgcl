@@ -3,7 +3,7 @@
 # sgcl::codec::frame
 
 ```cpp
-#include "sgcl/codec/frames.h"   // or "sgcl/codec.h"
+#include <sgcl/codec/frames.h>   // or <sgcl/codec.h>
 
 namespace sgcl::codec {
     struct frame {
@@ -13,7 +13,7 @@ namespace sgcl::codec {
 }
 ```
 
-**Requires [rooted](../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::codec::frame` is one frame of an animation, what [frames::next](frames/next.md) gives: the canvas as it is
 shown with this frame drawn on what came before, and how long it is shown; a slice of them is the animation
@@ -29,8 +29,8 @@ shown with this frame drawn on what came before, and how long it is shown; a sli
 ## Example
 
 ```cpp
-#include "sgcl/codec.h"
-#include "sgcl/io.h"
+#include <sgcl/codec.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

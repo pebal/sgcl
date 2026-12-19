@@ -3,7 +3,7 @@
 # sgcl::net::url::with_fragment
 
 ```cpp
-expected<url, io::error> with_fragment(const string& fragment) const noexcept;
+expected<url, io::error> with_fragment(string_view fragment) const noexcept;
 ```
 
 The URL with the fragment given, by the standard's hash setter: escaped with the standard's fragment set, a leading
@@ -33,8 +33,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net.h"
+#include <sgcl/io.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 

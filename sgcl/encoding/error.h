@@ -5,16 +5,22 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "detail/position.h"
-#include "../core/aliases.h"
-#include "../core/string.h"
-#include "../io/error.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API, SGCL_TYPE_VISIBLE
+
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/encoding/detail/position.h>
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/string.h>
+#include <sgcl/io/error.h>
+#include <sgcl/core/family.h>
 
 #include <cstdint>
 #include <string>
 #include <system_error>
+#include <type_traits>
 
-namespace sgcl::encoding {
+namespace sgcl::inline v1::encoding {
     namespace detail { using namespace sgcl::detail; }
     // What went wrong in the input of a format of the encoding module. One
     // list for every format, so that a program handling the errors of JSON,
@@ -22,7 +28,7 @@ namespace sgcl::encoding {
     // mean something for it and no other. The values start at 1: an
     // error_code of 0 is success, and a code of this list travels as an
     // error_code inside an io::error when a decoder is read as a stream.
-    enum class errc : uint8_t {
+    enum class SGCL_TYPE_VISIBLE errc : uint8_t {
         syntax = 1,             // a character the grammar does not allow here
         unexpected_end,         // the input ends in the middle of a value
         invalid_character,      // a byte outside the alphabet (base64, hex, ...)
@@ -40,7 +46,8 @@ namespace sgcl::encoding {
         undefined_entity,       // XML: &nbsp; with no DTD to define it
         unsupported_encoding,   // XML: encoding="Shift_JIS"
         io,                     // the source or the sink failed: io_error() says how
-        limit_exceeded          // a limit of the reading passed: a mail's head, its parts
+        limit_exceeded,         // a limit of the reading passed: a mail's head, its parts
+        invalid_value           // a value outside its field's constraints (min, max, length, pattern, one_of)
     };
 
     namespace detail {
@@ -51,36 +58,11 @@ namespace sgcl::encoding {
                 return "encoding";
             }
 
-            std::string message(int c) const noexcept override {
-                switch (static_cast<errc>(c)) {
-                    case errc::syntax: return "syntax error";
-                    case errc::unexpected_end: return "unexpected end of input";
-                    case errc::invalid_character: return "invalid character";
-                    case errc::invalid_utf8: return "invalid UTF-8";
-                    case errc::invalid_escape: return "invalid escape sequence";
-                    case errc::depth_limit: return "nesting too deep";
-                    case errc::duplicate_key: return "duplicate key";
-                    case errc::out_of_range: return "value out of range";
-                    case errc::type_mismatch: return "type mismatch";
-                    case errc::missing_field: return "missing field";
-                    case errc::unknown_field: return "unknown field";
-                    case errc::unsupported_value: return "unsupported value";
-                    case errc::field_count: return "wrong number of fields";
-                    case errc::mismatched_tag: return "mismatched tag";
-                    case errc::undefined_entity: return "undefined entity";
-                    case errc::unsupported_encoding: return "unsupported encoding";
-                    case errc::io: return "input/output error";
-                    case errc::limit_exceeded: return "limit exceeded";
-                }
-                return "unknown encoding error";
-            }
+            SGCL_API std::string message(int c) const noexcept override;
         };
     }
 
-    inline const std::error_category& encoding_category() noexcept {
-        static const detail::EncodingCategory instance;
-        return instance;
-    }
+    SGCL_API const std::error_category& encoding_category() noexcept;
 
     inline error_code make_error_code(errc e) noexcept {
         return error_code(static_cast<int>(e), encoding_category());
@@ -90,7 +72,7 @@ namespace sgcl::encoding {
 template<>
 struct std::is_error_code_enum<sgcl::encoding::errc> : std::true_type {};
 
-namespace sgcl::encoding {
+namespace sgcl::inline v1::encoding {
     namespace detail {
         using namespace sgcl::detail;
 
@@ -113,8 +95,9 @@ namespace sgcl::encoding {
     // written, a tree read into a type, a mistake of the calls to an
     // xml::writer, a file of load or save that does not open, read or
     // write. Its message is the path and the words.
-    class error {
+    class SGCL_TYPE_VISIBLE error {
     public:
+        using families = sgcl::families<sgcl::family::error>;
         error() noexcept = default;
 
         // The code at the offset; the detail, when given, is what
@@ -165,42 +148,12 @@ namespace sgcl::encoding {
         // "3:14 /users/3/age: type mismatch"; with no place in a text
         // "/users/3/age: type mismatch", "input/output error: open
         // cfg.json: No such file or directory"
-        string message() const noexcept {
-            std::string m;
-            if (_line) {
-                m += std::to_string(_line);
-                m += ':';
-                m += std::to_string(_column);
-            } else if (!_no_place) {
-                m += "offset ";
-                m += std::to_string(_offset);
-            }
-            if (!_path.empty()) {
-                if (!m.empty()) {
-                    m += ' ';
-                }
-                m.append(_path.data(), _path.size());
-            }
-            if (!m.empty()) {
-                m += ": ";
-            }
-            if (!_detail.empty()) {
-                m.append(_detail.data(), _detail.size());
-            } else {
-                m += encoding_category().message(static_cast<int>(_code));
-            }
-            if (_io) {
-                m += ": ";
-                auto t = _io->message();
-                m.append(t.data(), t.size());
-            }
-            return string(m);
-        }
+        SGCL_API string message() const noexcept;
 
         // The line and the column of offset() in the text the input was:
         // counted now, on the error's path, and never on the good one
-        SGCL_INLINE_HOT error& locate(const string& text) noexcept {
-            auto p = detail::position_of(text.view(), _offset);
+        SGCL_INLINE_HOT error& locate(string_view text) noexcept {
+            auto p = detail::position_of(text, _offset);
             _line = p.line;
             _column = p.column;
             return *this;
@@ -240,6 +193,13 @@ namespace sgcl::encoding {
     namespace detail {
         // The formats' door to what error has no public setter for
         struct ErrorAccess {
+            // The error moved to another offset of the input: what an error
+            // of a translation of the text says of the text itself
+            SGCL_INLINE_HOT static error& move_to(error& e, uint64_t offset) noexcept {
+                e._offset = offset;
+                return e;
+            }
+
             // An error that did not come from an input text: no offset,
             // line or column, none in its message
             SGCL_INLINE_HOT static error& without_place(error& e) noexcept {
@@ -255,21 +215,19 @@ namespace sgcl::encoding {
         // io::reader fails with an io::error of the encoding category
         // ("decode base64: invalid character"), the one of its source
         // passed on as it was
-        inline io::error to_io_error(const error& e, const char* format) noexcept {
-            if (e.io_error()) {
-                return *e.io_error();
-            }
-            return io::error(make_error_code(e.code()), "decode", format);
-        }
+        SGCL_API io::error to_io_error(const error& e, const char* format) noexcept;
 
         // A byte as a message shows it: 'x' when it is printable ASCII,
         // 0xNN otherwise
-        inline std::string quoted_byte(uint8_t b) noexcept {
-            if (b >= 0x20 && b < 0x7F) {
-                return std::string("'") + char(b) + "'";
-            }
-            static constexpr char Digits[] = "0123456789ABCDEF";
-            return std::string("0x") + Digits[b >> 4] + Digits[b & 15];
-        }
+        SGCL_API std::string quoted_byte(uint8_t b) noexcept;
     }
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::encoding::error) == 80);
+    static_assert(alignof(sgcl::encoding::error) == 8);
+}
+#endif
+// ABI layout end

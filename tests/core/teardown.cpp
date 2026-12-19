@@ -14,7 +14,7 @@
 // teardown_thread_local_test (TEARDOWN_THREAD_LOCAL): a thread_local
 // object registered before the Thread (its first use is before the first
 // allocation) whose destructor allocates: destroyed after the Thread.
-#include "sgcl/sgcl.h"
+#include <sgcl/core.h>
 
 #include <cstdio>
 

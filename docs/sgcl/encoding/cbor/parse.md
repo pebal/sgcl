@@ -3,12 +3,12 @@
 # sgcl::encoding::cbor::parse, async_parse
 
 ```cpp
-static expected<cbor, error> parse(const slice<const byte>& bytes) noexcept;                      // (1)
-static expected<cbor, error> parse(const slice<const byte>& bytes, const options& o) noexcept;    // (2)
-static expected<cbor, error> parse(const io::reader& in);                                         // (3)
-static expected<cbor, error> parse(const io::reader& in, const options& o);                       // (4)
-static async::task<expected<cbor, error>> async_parse(io::reader in) noexcept;                    // (5)
-static async::task<expected<cbor, error>> async_parse(io::reader in, options o) noexcept;         // (6)
+static expected<cbor, error> parse(span<const byte> bytes) noexcept;                         // (1)
+static expected<cbor, error> parse(span<const byte> bytes, const options& o) noexcept;       // (2)
+static expected<cbor, error> parse(const io::reader& in);                                    // (3)
+static expected<cbor, error> parse(const io::reader& in, const options& o);                  // (4)
+static async::task<expected<cbor, error>> async_parse(io::reader in) noexcept;               // (5)
+static async::task<expected<cbor, error>> async_parse(io::reader in, options o) noexcept;    // (6)
 ```
 
 One value: well-formed (§3), its text strings UTF-8 and its maps without a key given twice (§5.3.1, §5.6), nested
@@ -19,8 +19,10 @@ cannot make the reading take what they claim. The indefinite lengths are read; t
 2. The same with the options given.
 3. One item of a stream, and no byte past it: a CBOR sequence (RFC 8742) is read an item at a time. The heads are
    read a byte at a time, so a socket goes through a [buffered_reader](../../io/buffered_reader/README.md); an item
-   longer than `max_size` is refused before it is held. A stream that ends before an item is `unexpected_end` at
-   offset 0.
+   longer than `max_size` is refused before it is held. A string's length is a claim until its bytes come: they are
+   read in pieces (64 KB, then as much as is held, the rest at once when what is held is a sixteenth of it), so a head
+   that declares 64 MB over a stream that ends costs what came, sixteen times at most. A stream that ends before an item is `unexpected_end` at offset 0.
+   Over a reader that has only `async_read` (directly, or through one of io's wrappers; a [buffered_reader](../../io/buffered_reader/README.md) over one keeps its own block), the item is read by (5)'s reading, run as a task on the scheduler's workers and waited for on this thread: each read is the source's `async_read` into the item's own buffer, no block of io's bounce; what it costs beyond the value is the item's buffer (about 5 B a small item) and a frame of the source's `async_read` a read — a head or a string's piece — and of a wrapper's besides, made on the worker and left to the collector (352 B a frame for a trivial source, 512 B more through `limit_reader`, in a build with assertions); no byte past the item is read.
 4. The same with the options given.
 5. (3) for a task, each read awaited.
 6. (4) for a task.
@@ -39,7 +41,7 @@ The value, or the [error](../error/README.md) with the offset: `unexpected_end` 
 container past the input; `syntax` for the reserved additional information 28 to 30, a break where nothing of
 indefinite length ends, a chunk of another type in a string of indefinite length, a simple value under 32 in two
 bytes, bytes after the value; `invalid_utf8`; `duplicate_key`; `depth_limit`; `limit_exceeded` for an item of a
-stream past `max_size`; `io` for a stream that failed.
+stream past `max_size` or an array of a stream that counts 2^64 - 1 items; `io` for a stream that failed.
 
 ## Complexity
 
@@ -53,8 +55,8 @@ Linear in the size of the input.
 ## Example
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -75,8 +77,8 @@ offset 0: a key given twice in a map: "a"
 ```
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -95,8 +97,8 @@ Output:
 ```
 
 ```cpp
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

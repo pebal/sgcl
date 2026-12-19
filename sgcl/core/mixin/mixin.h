@@ -3,20 +3,18 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-// The mixins of the library (namespace mixin): a mixin gives a class its
-// methods and declares a trait of it, which a requirement (req.h) asks
-// for. README: docs/sgcl/core/mixin/README.md
+// The providers of the library (namespace mixin): a provider gives a class
+// the shared methods of a family it declares in its `families` line
+// (family.h: the tags, req::declares). README: docs/sgcl/core/mixin/README.md
 #pragma once
 
-#include "../req.h"
-#include "bidirectional.h"
-#include "comparable.h"
-#include "contiguous.h"
-#include "enumerable.h"
-#include "equatable.h"
-#include "immutable.h"
-#include "lookup.h"
-#include "ordered.h"
-#include "random_access.h"
-#include "sequence.h"
-#include "text.h"
+// IWYU pragma: begin_exports (the providers' umbrella: every provider it includes is its API)
+#include <sgcl/core/family.h>
+#include <sgcl/core/req.h>
+#include <sgcl/core/mixin/comparable.h>
+#include <sgcl/core/mixin/container_adapter.h>
+#include <sgcl/core/mixin/container_ops.h>
+#include <sgcl/core/mixin/lookup.h>
+#include <sgcl/core/mixin/text.h>
+#include <sgcl/core/mixin/weak_container.h>
+// IWYU pragma: end_exports

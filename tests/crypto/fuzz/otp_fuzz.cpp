@@ -12,7 +12,8 @@
 // the rest, written and read back the same way. A difference aborts.
 //
 //   sh tests/fuzz/run.sh tests/crypto/fuzz/otp_fuzz.cpp 300
-#include "sgcl/crypto/crypto.h"
+#include <sgcl/core/detail/bytes.h>
+#include <sgcl/crypto/crypto.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -38,8 +39,8 @@ namespace {
     }
 
     void round_trip(const crypto::otp_key& k) {
-        string uri = k.to_string();
-        auto back = crypto::otp_key::parse(uri);
+        crypto::secret_text uri = k.to_uri();
+        auto back = crypto::otp_key::parse(uri.as_string_view());
         check(back.has_value(), "a URI written is not read");
         check(back->type == k.type, "the type");
         check(k.type == crypto::otp_type::totp || back->counter == k.counter, "the counter");   // HOTP's alone: a TOTP URI has none
@@ -80,7 +81,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     crypto::otp_key k;
     k.type = data[3] & 1 ? crypto::otp_type::hotp : crypto::otp_type::totp;
     k.secret = crypto::secret_bytes(a);
-    std::memcpy(k.secret.as_slice().data(), rest, a);
+    sgcl::detail::copy_bytes(k.secret.as_span().data(), rest, a);
     k.issuer = string(rest + a, b);
     k.account = string(rest + a + b, left - a - b);
     const crypto::hash_id ids[3] = {crypto::hash_id::sha1, crypto::hash_id::sha256, crypto::hash_id::sha512};

@@ -5,9 +5,10 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../../core/detail/os.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
 
-#include <bit>
+#include <sgcl/core/detail/os.h>
+
 #include <cstdint>
 #include <cstring>
 
@@ -22,7 +23,7 @@
 // each in turn; and of the 1024 bytes the last 32 are the next key, the
 // other 992 the output. A key is thus used once and forgotten: what was
 // drawn before cannot be worked back from the state.
-namespace sgcl::math::detail {
+namespace sgcl::inline v1::math::detail {
     // Four lanes of 32 bits, one word of each of the four blocks: the
     // compiler's generic vector (clang and gcc; the module needs their
     // __int128 anyway), which it lowers to one NEON or SSE register and
@@ -49,46 +50,10 @@ namespace sgcl::math::detail {
     // of output: the state of the four side by side, one vector of four
     // lanes for each of the sixteen words, which is the interleaving the
     // specification asks for as it lies in memory.
-    inline void chacha8_blocks(const uint64_t (&key)[4], uint32_t counter, uint64_t (&out)[32]) noexcept {
-        const uint32_t k[8] = {
-            uint32_t(key[0]), uint32_t(key[0] >> 32), uint32_t(key[1]), uint32_t(key[1] >> 32),
-            uint32_t(key[2]), uint32_t(key[2] >> 32), uint32_t(key[3]), uint32_t(key[3] >> 32)};
-        Lanes x[16];
-        x[0] = Lanes{0x61707865, 0x61707865, 0x61707865, 0x61707865};
-        x[1] = Lanes{0x3320646e, 0x3320646e, 0x3320646e, 0x3320646e};
-        x[2] = Lanes{0x79622d32, 0x79622d32, 0x79622d32, 0x79622d32};
-        x[3] = Lanes{0x6b206574, 0x6b206574, 0x6b206574, 0x6b206574};
-        for (int w = 0; w < 8; ++w) {
-            x[4 + w] = Lanes{k[w], k[w], k[w], k[w]};
-        }
-        x[12] = Lanes{counter, counter + 1, counter + 2, counter + 3};
-        x[13] = Lanes{0, 0, 0, 0};
-        x[14] = Lanes{0, 0, 0, 0};
-        x[15] = Lanes{0, 0, 0, 0};
-        for (int round = 0; round < 4; ++round) {   // eight rounds: four of columns and diagonals
-            chacha8_quarter(x[0], x[4], x[8], x[12]);
-            chacha8_quarter(x[1], x[5], x[9], x[13]);
-            chacha8_quarter(x[2], x[6], x[10], x[14]);
-            chacha8_quarter(x[3], x[7], x[11], x[15]);
-            chacha8_quarter(x[0], x[5], x[10], x[15]);
-            chacha8_quarter(x[1], x[6], x[11], x[12]);
-            chacha8_quarter(x[2], x[7], x[8], x[13]);
-            chacha8_quarter(x[3], x[4], x[9], x[14]);
-        }
-        // The key added back, and only the key
-        for (int w = 0; w < 8; ++w) {
-            x[4 + w] += Lanes{k[w], k[w], k[w], k[w]};
-        }
-        // Word w of lanes 0 and 1, then of lanes 2 and 3, little-endian:
-        // the bytes as they lie in x
-        for (int w = 0; w < 16; ++w) {
-            out[2 * w] = uint64_t(x[w][0]) | uint64_t(x[w][1]) << 32;
-            out[2 * w + 1] = uint64_t(x[w][2]) | uint64_t(x[w][3]) << 32;
-        }
-    }
+    SGCL_API void chacha8_blocks(const uint64_t (&key)[4], uint32_t counter, uint64_t (&out)[32]) noexcept;
 
     // The state: the key of the current sixteen blocks, the four of them
-    // made last and where the reading is in them. 296 bytes, nothing a
+    // made last and where the reading is in them. 304 bytes, nothing a
     // collector has to look at.
     struct ChaCha8 {
         uint64_t buffer[32];
@@ -105,17 +70,7 @@ namespace sgcl::math::detail {
             end = 32;
         }
 
-        void init(const unsigned char (&bytes)[32]) noexcept {
-            uint64_t k[4];
-            for (int i = 0; i < 4; ++i) {
-                uint64_t w = 0;
-                for (int b = 7; b >= 0; --b) {
-                    w = w << 8 | bytes[i * 8 + b];
-                }
-                k[i] = w;
-            }
-            init(k);
-        }
+        SGCL_API void init(const unsigned char (&bytes)[32]) noexcept;
 
         SGCL_INLINE_HOT uint64_t take() noexcept {
             if (next == end) [[unlikely]] {
@@ -126,15 +81,6 @@ namespace sgcl::math::detail {
 
         // The next four blocks; after the last four of sixteen, the key
         // their last four words made
-        void refill() noexcept {
-            counter += 4;
-            if (counter == 16) {
-                std::memcpy(key, buffer + 28, sizeof key);
-                counter = 0;
-            }
-            chacha8_blocks(key, counter, buffer);
-            next = 0;
-            end = counter == 12 ? 28 : 32;
-        }
+        SGCL_API void refill() noexcept;
     };
 }

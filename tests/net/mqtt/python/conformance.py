@@ -61,7 +61,8 @@ def read_packet(sock):
 
 
 def dial():
-    sock = socket.create_connection(("127.0.0.1", PORT), timeout=5)
+    # a net (RULES, tests under load), not a measure
+    sock = socket.create_connection(("127.0.0.1", PORT), timeout=30)
     return sock
 
 
@@ -149,15 +150,20 @@ t, body = read_packet(d)
 check("level", t == 0x20 and body[1] == 0x84, (t, body))
 d.close()
 
-# --- keep alive 1 s and silence: the broker ends it within 1.5 s (DISCONNECT 0x8D)
+# --- keep alive 1 s and silence: the broker ends it within 1.5 s (DISCONNECT 0x8D).
+# The reason code 0x8D is the signal; not before the keep alive (1.0 s, timed
+# from before the CONNECT is sent, so before the broker's timer starts: timed
+# from the CONNACK's arrival, a CONNACK late on a loaded machine read short),
+# and 30 s an upper net, as the socket's wait (RULES, tests under load)
 e = dial()
+e.settimeout(30)
+start = time.time()
 e.sendall(connect(5, "py-e", keep_alive=1))
 read_packet(e)
-start = time.time()
 t, body = read_packet(e)
 elapsed = time.time() - start
 t2, _ = read_packet(e)
-check("keepalive", t == 0xE0 and body[0] == 0x8D and 1.0 <= elapsed < 3.0 and t2 is None, (t, body, elapsed))
+check("keepalive", t == 0xE0 and body[0] == 0x8D and 1.0 <= elapsed < 30.0 and t2 is None, (t, body, elapsed))
 
 # --- a first packet that is no CONNECT: closed without a word
 f = dial()

@@ -51,8 +51,8 @@ also holds the bucket and the mask of the table: a rehash invalidates it.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

@@ -10,9 +10,11 @@
 // nothing else. Each test failed on the headers before the change: the
 // numbers in the comments are the managed bytes a call took then and takes
 // now (benchmarks/heap).
-#include "tests/managed_pages.h"
+#include <tests/managed_pages.h>
+#include <src/txt/stencil_state.h>   // a stencil's program (the library's, DESIGN 571)
 
 #include <string>
+#include <thread>
 
 namespace {
     string of(std::string_view s) {
@@ -28,6 +30,19 @@ namespace {
         text += "the quick brown fox jumps over the lazy dog";
         return of(text);
     }
+
+    // A stencil's program (stencil::_s, private) named through an explicit
+    // instantiation, whose arguments the access rules do not cover
+    struct StencilProgramTag {
+        friend auto stencil_program(StencilProgramTag);
+    };
+    template<auto M>
+    struct ExposeStencilProgram {
+        friend auto stencil_program(StencilProgramTag) {
+            return M;
+        }
+    };
+    template struct ExposeStencilProgram<&txt::stencil::_s>;
 
     // A kilobyte of left to right and right to left text, digits and brackets
     string mixed_kilobyte() {
@@ -71,7 +86,7 @@ TEST(TxtHeap_Tests, APreparedTextKeepsItsOwnMapping) {
     size_t at = found->pos;
     EXPECT_TRUE(txt::find_fold(of("A DIFFERENT TEXT, LONGER THAN THE PATTERN"), of("text")).has_value());
     EXPECT_EQ(prepared.find(fox), found);
-    EXPECT_EQ(text.view().substr(at, 3), "fox");
+    EXPECT_EQ(text.as_string_view().substr(at, 3), "fox");
 }
 
 // collator::find weighs the text for the call alone: 327 KB for ten
@@ -159,7 +174,7 @@ TEST(TxtHeap_Tests, TheTextMappingsTakeOnlyTheirAnswer) {
 
     string host = of("za\xC5\xBC\xC3\xB3\xC5\x82\xC4\x87-g\xC4\x99\xC5\x9Bl\xC4\x85.example.com");
     string ascii = txt::idna::ascii_form(host).text;
-    ASSERT_EQ(ascii.view().substr(0, 4), "xn--");
+    ASSERT_EQ(ascii.as_string_view().substr(0, 4), "xn--");
     answer = heap_count::pages_of(20000, [&] {
         EXPECT_EQ(string(ascii.data(), ascii.size()).size(), ascii.size());
     });
@@ -181,9 +196,9 @@ TEST(TxtHeap_Tests, ScratchInsideScratchIsItsOwn) {
     EXPECT_EQ(txt::hash_normalized(a), txt::hash_normalized(b));
     EXPECT_LT(txt::compare_normalized(of("abc"), of("abd")), 0);
     // more at once than a thread keeps: every one of them its own
-    std::vector<std::unique_ptr<txt::detail::lent<txt::detail::code_points>>> held;
+    std::vector<std::unique_ptr<txt::detail::Lent<txt::detail::CodePoints>>> held;
     for (size_t i = 0; i < txt::detail::LentSlots + 3; ++i) {
-        held.push_back(std::make_unique<txt::detail::lent<txt::detail::code_points>>());
+        held.push_back(std::make_unique<txt::detail::Lent<txt::detail::CodePoints>>());
         (*held.back())->push_back(char32_t(i));
     }
     for (size_t i = 0; i < held.size(); ++i) {
@@ -193,7 +208,7 @@ TEST(TxtHeap_Tests, ScratchInsideScratchIsItsOwn) {
     EXPECT_EQ(txt::normalize(a, txt::nfc), b);   // with every slot of the thread lent out
     held.clear();
     // and what goes back comes back empty
-    txt::detail::lent<txt::detail::code_points> again;
+    txt::detail::Lent<txt::detail::CodePoints> again;
     EXPECT_TRUE(again->empty());
 }
 
@@ -204,7 +219,7 @@ TEST(TxtHeap_Tests, AMatchKeepsItsGroupsOffTheManagedHeap) {
     auto re4 = *txt::regex::compile(of("(fox)\\s+(\\w+)\\s+(\\w+)\\s+(\\w+)"));
     auto re6 = *txt::regex::compile(of("(f)(o)(x)\\s+(\\w+)\\s+(\\w+)\\s+(\\w+)"));
     string text = of("the quick brown fox jumps over the lazy dog");
-    heap_count::settle();
+    settle_heap();
     size_t before = heap_count::live_buffers_of<size_t>();
     vector<txt::match> kept;
     kept.reserve(20);
@@ -217,14 +232,14 @@ TEST(TxtHeap_Tests, AMatchKeepsItsGroupsOffTheManagedHeap) {
         auto& four = kept[i];
         auto& six = kept[i + 1];
         ASSERT_EQ(four.group_count(), 4u);
-        EXPECT_EQ(four[1].view(), "fox");
-        EXPECT_EQ(four[4].view(), "the");
+        EXPECT_EQ(four[1].as_string_view(), "fox");
+        EXPECT_EQ(four[4].as_string_view(), "the");
         ASSERT_EQ(six.group_count(), 6u);
-        EXPECT_EQ(six[3].view(), "x");
-        EXPECT_EQ(six[6].view(), "the");
+        EXPECT_EQ(six[3].as_string_view(), "x");
+        EXPECT_EQ(six[6].as_string_view(), "the");
         // a copy keeps them, the spilled ones included
         txt::match copy = six;
-        EXPECT_EQ(copy[5].view(), "over");
+        EXPECT_EQ(copy[5].as_string_view(), "over");
         EXPECT_FALSE(copy.group(7).has_value());
     }
     size_t pages = heap_count::pages_of(20000, [&] {
@@ -242,12 +257,16 @@ TEST(TxtHeap_Tests, AStencilProgramIsWrittenOnce) {
     auto parsed = txt::stencil::parse(source);
     ASSERT_TRUE(parsed.has_value());
     txt::value data = txt::object{{"name", "World"}, {"count", 3}, {"items", txt::list{"a", "", "c"}}};
-    EXPECT_EQ(std::string(parsed->render(data).view()), "Hello World, you have 3 items: a ! ?c !");
-    // the copy of a template is its program at its size and no more;
-    // the parse makes that and the source's expected, and nothing else
+    EXPECT_EQ(std::string(parsed->render(data).as_string_view()), "Hello World, you have 3 items: a ! ?c !");
+    // a copy of the program is the program at its size and no more; the
+    // parse makes that and the source's expected, and nothing else. (A
+    // copy of the template shares its program since the program moved into
+    // the library, DESIGN 571, so the reference is a copy of the program
+    // itself: what copying the template made before.)
+    auto program = (*parsed).*stencil_program(StencilProgramTag{});
     auto copies = heap_count::pages_of(5000, [&] {
-        auto copy = *parsed;
-        EXPECT_EQ(copy.steps(), parsed->steps());
+        auto copy = make_tracked<txt::detail::StencilState>(*program);
+        EXPECT_EQ(copy->n_steps, program->n_steps);
     });
     auto parses = heap_count::pages_of(5000, [&] {
         auto p = txt::stencil::parse(source);
@@ -261,56 +280,64 @@ TEST(TxtHeap_Tests, AStencilProgramIsWrittenOnce) {
     ASSERT_TRUE(nested.has_value());
     txt::value d1 = txt::object{{"a", true}, {"xs", txt::list{"y", "", "z"}}};
     txt::value d2 = txt::object{{"a", false}, {"xs", txt::list{"y"}}};
-    EXPECT_EQ(std::string(nested->render(d1).view()), "121");
-    EXPECT_EQ(std::string(nested->render(d2).view()), "4");
+    EXPECT_EQ(std::string(nested->render(d1).as_string_view()), "121");
+    EXPECT_EQ(std::string(nested->render(d2).as_string_view()), "4");
 }
 
 // A slot the thread keeps holds at most LentKeep: one grown past it is let
 // go when the call gives it back, one within it is kept for the next call,
-// and what the thread keeps over all its slots stays within LentThreadKeep
+// and what the thread keeps over all its slots stays within LentThreadKeep.
+// The claims are about a thread's slots from their start, so they run on a
+// thread of their own: on the test's thread the slots and the 2 MB hold
+// what the tests before it left (the TxtHeap suite shuffled, repeated:
+// 2 057 268 bytes kept on entry, so the 128 KB slot given back would take
+// the thread past the bound and is let go, as the rule says)
 TEST(TxtHeap_Tests, ALargeScratchIsLetGoAfterUse) {
-    using txt::detail::code_points;
-    using txt::detail::lent;
-    const size_t small = txt::detail::LentKeep / sizeof(char32_t) / 2;
-    const size_t large = txt::detail::LentKeep / sizeof(char32_t) + 1;
-    {
-        lent<code_points> s;
-        s->resize(small);
-    }
-    {
-        lent<code_points> s;   // the same slot, the first free one
-        EXPECT_TRUE(s->empty());
-        EXPECT_GE(s->capacity(), small);
-        s->resize(large);
-    }
-    {
-        lent<code_points> s;
-        EXPECT_TRUE(s->empty());
-        EXPECT_EQ(s->capacity(), 0u);
-    }
-    // eight slots of a quarter megabyte each are the whole of a thread's
-    // two megabytes, of every kind together
-    {
-        std::vector<std::unique_ptr<lent<code_points>>> held;
-        for (size_t i = 0; i < txt::detail::LentSlots; ++i) {
-            held.push_back(std::make_unique<lent<code_points>>());
-            (*held.back())->resize(txt::detail::LentKeep / sizeof(char32_t));
+    std::thread([] {
+        using txt::detail::CodePoints;
+        using txt::detail::Lent;
+        const size_t small = txt::detail::LentKeep / sizeof(char32_t) / 2;
+        const size_t large = txt::detail::LentKeep / sizeof(char32_t) + 1;
+        EXPECT_EQ(txt::detail::lent_kept_bytes(), 0u);
+        {
+            Lent<CodePoints> s;
+            s->resize(small);
         }
-    }
-    EXPECT_LE(txt::detail::lent_kept_bytes(), txt::detail::LentThreadKeep);
-    {
-        lent<txt::detail::scratch_vector<size_t>> other;
-        other->resize(1000);
-    }
-    EXPECT_LE(txt::detail::lent_kept_bytes(), txt::detail::LentThreadKeep);
+        {
+            Lent<CodePoints> s;   // the same slot, the first free one
+            EXPECT_TRUE(s->empty());
+            EXPECT_GE(s->capacity(), small);
+            s->resize(large);
+        }
+        {
+            Lent<CodePoints> s;
+            EXPECT_TRUE(s->empty());
+            EXPECT_EQ(s->capacity(), 0u);
+        }
+        // eight slots of a quarter megabyte each are the whole of a thread's
+        // two megabytes, of every kind together
+        {
+            std::vector<std::unique_ptr<Lent<CodePoints>>> held;
+            for (size_t i = 0; i < txt::detail::LentSlots; ++i) {
+                held.push_back(std::make_unique<Lent<CodePoints>>());
+                (*held.back())->resize(txt::detail::LentKeep / sizeof(char32_t));
+            }
+        }
+        EXPECT_LE(txt::detail::lent_kept_bytes(), txt::detail::LentThreadKeep);
+        {
+            Lent<txt::detail::ScratchVector<size_t>> other;
+            other->resize(1000);
+        }
+        EXPECT_LE(txt::detail::lent_kept_bytes(), txt::detail::LentThreadKeep);
+    }).join();
 }
 
 // The growth of a scratch array cannot throw: a failed realloc ends the
 // program, as running out of managed memory does, so the loops that
 // append a code point at a time cannot throw either. They threw bad_alloc.
 TEST(TxtHeap_Tests, GrowingScratchCannotThrow) {
-    using txt::detail::scratch_vector;
-    txt::detail::code_points points;
+    using txt::detail::ScratchVector;
+    txt::detail::CodePoints points;
     static_assert(noexcept(points.push_back(U'a')));
     static_assert(noexcept(points.reserve(1)));
     static_assert(noexcept(points.resize(1)));
@@ -318,14 +345,14 @@ TEST(TxtHeap_Tests, GrowingScratchCannotThrow) {
     static_assert(noexcept(points.append(points.begin(), points.end())));
     static_assert(noexcept(points.insert(points.begin(), U'a')));
     static_assert(noexcept(points.emplace_back(U'a')));
-    static_assert(std::is_nothrow_copy_constructible_v<scratch_vector<size_t>>);
-    static_assert(std::is_nothrow_copy_assignable_v<scratch_vector<size_t>>);
+    static_assert(std::is_nothrow_copy_constructible_v<ScratchVector<size_t>>);
+    static_assert(std::is_nothrow_copy_assignable_v<ScratchVector<size_t>>);
     static_assert(noexcept(txt::detail::case_one(points, std::string_view(), 0, 0, U'a',
-                                                 txt::detail::casing::lower, txt::locale())));
+                                                 txt::detail::Casing::lower, txt::locale())));
     static_assert(noexcept(txt::detail::compose_buffer(points)));
     static_assert(noexcept(txt::detail::normalized_points(std::string_view(), txt::nfd, points)));
     static_assert(noexcept(txt::detail::decompose_into<false>(points, U'a')));
-    txt::detail::code_points grown;
+    txt::detail::CodePoints grown;
     for (char32_t c = 0; c < 100000; ++c) {
         grown.push_back(c);
     }
@@ -340,8 +367,8 @@ TEST(TxtHeap_Tests, GrowingScratchCannotThrow) {
 TEST(TxtHeap_Tests, ScratchInsertAndResize) {
     for (size_t n = 0; n <= 40; ++n) {
         for (size_t at = 0; at <= n; ++at) {
-            txt::detail::scratch_vector<uint8_t> bytes;
-            txt::detail::code_points points;
+            txt::detail::ScratchVector<uint8_t> bytes;
+            txt::detail::CodePoints points;
             for (size_t k = 0; k < n; ++k) {
                 bytes.push_back(uint8_t(k + 1));
                 points.push_back(char32_t(k + 1));
@@ -356,7 +383,7 @@ TEST(TxtHeap_Tests, ScratchInsertAndResize) {
                 ASSERT_EQ(points[k], k == at ? U'\x10FFFF' : char32_t(was)) << n << " " << at;
             }
         }
-        txt::detail::code_points grown;
+        txt::detail::CodePoints grown;
         grown.assign(size_t(3), U'\x10FFFF');
         grown.resize(3 + n);
         ASSERT_EQ(grown.size(), 3 + n);

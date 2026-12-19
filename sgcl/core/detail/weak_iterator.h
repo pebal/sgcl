@@ -5,13 +5,15 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "weak_table.h"
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/core/weak_ptr.h>
 
+#include <cstddef>
 #include <iterator>
 #include <type_traits>
-#include <utility>
 
-namespace sgcl::detail {
+namespace sgcl::inline v1::detail {
     // The iterator of a weak container: over the table's nodes, passing
     // over the entries whose objects are gone, up to its own bound (the
     // table's end, or the end of an equal_range). Where it stands it
@@ -24,7 +26,9 @@ namespace sgcl::detail {
     // of the object stand together in the chain, and the walk ends, at
     // the bound, at the first entry that is not the object's. So it ends
     // with the run whatever became of the entry the bound stands on: a
-    // dead one dropped by a sweep, or a growth of the table that put
+    // dead one erased with its key (by sweep, or by any call that changes
+    // the map, an erasure through the range included), or a growth of the
+    // table that put
     // another entry behind the run. Only a weak_multimap has runs
     // (Runs): the iterators of the other weak containers carry no flag
     // and test none.
@@ -56,6 +60,32 @@ namespace sgcl::detail {
         , _end(end)
         , _run(run) {
             _settle();
+        }
+
+        // The iterator at the entry of an object the caller holds: what a
+        // lookup by the object or an insertion of it found. The object is
+        // taken as it was given and the entry's cell is not locked: the
+        // caller's pointer keeps the object, while a lock() through the
+        // cell is null for as long as the collector has the cell blocked
+        // (a cycle found the object unreachable, and a lock() under way
+        // took it back: DESIGN 1382), and the walk would then pass the
+        // object's own entry over. At the bound (no entry): the bound
+        SGCL_INLINE_HOT WeakIterator(Inner at, Inner end, const tracked_ptr<Key>& held) noexcept
+        : _at(at)
+        , _end(end) {
+            if (_at != _end && _at != Inner()) {
+                _object = held;
+            }
+        }
+
+        // The same for a run, from its first entry up to its bound
+        SGCL_INLINE_HOT WeakIterator(Inner at, Inner end, bool run, const tracked_ptr<Key>& held) noexcept requires Runs
+        : _at(at)
+        , _end(end)
+        , _run(run) {
+            if (_at != _end && _at != Inner()) {
+                _object = held;
+            }
         }
 
         // The iterator at `at`, the next node after an erasure through

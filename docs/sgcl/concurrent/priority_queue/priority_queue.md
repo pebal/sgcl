@@ -12,6 +12,8 @@ template<std::input_iterator InputIt>
 priority_queue(InputIt first, InputIt last, const Compare& comp = Compare());       // (3)
 priority_queue(std::initializer_list<T> ilist, const Compare& comp = Compare());    // (4)
 priority_queue(const priority_queue&) = delete;                                     // (5)
+template<std::ranges::input_range R>
+explicit priority_queue(R&& r, const Compare& comp = Compare());                    // (6)
 ```
 
 Constructs a queue from one of the sources below.
@@ -23,12 +25,15 @@ Constructs a queue from one of the sources below.
 4. A queue holding the elements of `ilist`, pushed as in (3).
 5. The queue is not copyable, and not movable: a structure shared by threads has one place.
 
+6. The elements of the range `r`, as (3); the end of `r` may be a sentinel of another type than its iterator. Takes
+   part when a `T` is made of the elements of `r`.
 ## Parameters
 
 | Parameter | Description |
 |---|---|
 | `comp` | the comparator: `comp(a, b)` is `true` when `a` comes out before `b` |
 | `first`, `last` | the range of the elements to push |
+| `r` | the range the elements are made from |
 | `ilist` | the list of the elements to push |
 
 ## Complexity
@@ -36,6 +41,7 @@ Constructs a queue from one of the sources below.
 - (1–2) Constant.
 - (3) Linear in the distance between `first` and `last`, a push each: up to *n* log *n* comparisons.
 - (4) Linear in `ilist.size()`, a push each: up to *n* log *n* comparisons.
+- (6) As (3), over the elements of `r`.
 
 ## Exceptions
 
@@ -46,9 +52,9 @@ Constructs a queue from one of the sources below.
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <functional>
 
 using namespace sgcl;

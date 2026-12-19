@@ -1,0 +1,33 @@
+BASE: @BASE@
+widget-scan (branch widget-scan, a fixture of tests/tools/progress_check_test.py) — the forms of
+tools/progress_check.py among free text, as an author writes them
+STATUS: READY
+DONE:
+- src/core/widget.cpp: the scan stops at the end; a NEON form of the scan
+SELF-CHECK 12.1: tests/core/widget.cpp:40 Widget_Tests.GrowthBounded
+SELF-CHECK 12.2: lint_std_hash 0 findings
+SELF-CHECK 12.3: n/a: no parser of outside data in the diff
+SELF-CHECK 12.4: Widget_Tests.ScanStopsAtTheEnd fails on the base (the OLDCODE: line)
+SELF-CHECK 12.5: Widget_Tests.* in Release, once
+SELF-CHECK 12.6: docs/sgcl/core/widget/README.md:12
+SELF-CHECK 12.7: the AB: lines below
+SELF-CHECK 12.8: python3 -I tools/lint_handles.py: 0 findings
+SELF-CHECK 12.9: n/a: no root_ptr, unique_ptr, box or frame_ptr added
+SELF-CHECK 12.10: src/core/widget.cpp:7 (the scan's pointer; the caller's string keeps the bytes)
+SELF-CHECK 12.11: n/a: no destructor added or changed
+SELF-CHECK 12.12: sgcl/core/widget.h:5 takes a string_view
+- SELF-CHECK 12.13: `grep -n memcpy src/core/widget.cpp` 0 lines
+AB (ABAB, 2 runs a side, env -i):
+AB: widget scan 64 B ns/op base 10.2/10.3 new 7.9/8.0 load 12 seat 01797000000000000000-widget-scan-7
+AB: widget scan 1 MB base 9.8/9.9 ms new 7.1/7.2 ms peak 7.0/7.1 MB load=14.5 seat 01797000000000000000-widget-scan-7
+SIMD: widget_scan_neon scalar 10.2 ns simd 7.9 ns std 12.4 ns kept simd seat 01797000000000000000-widget-scan-7
+SIMD: crc_block scalar 3.1 GB/s simd 9.8 GB/s std none kept simd seat 01797000000000000000-widget-scan-7
+COMPILE: sgcl/core/widget.h before 0.41 s after 0.42 s
+FIXES: widget::scan read one byte past the end
+OLDCODE: Widget_Tests.ScanStopsAtTheEnd on @BASE@: FAIL (build-rel/tests/tests_core --gtest_filter=Widget_Tests.ScanStopsAtTheEnd)
+ESCAPED: widget::scan read one byte past the end missed by the review of the widget package because its boundary tests stopped below n -> a scan test at length n and n + 1 (RULES 7 Boundaries)
+FUZZ: widget_fuzz 60 s 0 crashes, 2210 runs
+DOCS FACTS:
+- widget::scan reads exactly n bytes, never past the end
+ASSERTED: Widget_Tests.* agent-debug 12 passed
+SHARED_EXPORTS: 01794771255881680001-widget-pkg-1 passed

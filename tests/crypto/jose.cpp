@@ -12,14 +12,17 @@
 // promise; and every method at its boundaries. Go (tests/crypto/go_jose, the
 // standard library alone, JOSE written by hand) is the oracle of what the
 // module makes and of tokens it did not make.
-#include "tests/types.h"
+#include <tests/types.h>
+#include <tests/common/temp_dir.h>
 
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
-#include "sgcl/time.h"
-#include "tests/managed_scan.h"
-#include "tests/source_root.h"
+#include <sgcl/crypto.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
+#include <sgcl/time.h>
+#include <tests/common/linearity.h>
+#include <tests/common/memory_meter.h>
+#include <tests/managed_scan.h>
+#include <tests/source_root.h>
 
 #include <gtest/gtest.h>
 
@@ -48,11 +51,15 @@ namespace {
     }
 
     std::string text(const crypto::secret_bytes& b) {
-        return std::string(reinterpret_cast<const char*>(b.as_slice().data()), b.size());
+        return std::string(reinterpret_cast<const char*>(b.as_span().data()), b.size());
     }
 
-    slice<const byte> bytes(const std::string& s) {
-        return slice<const byte>(reinterpret_cast<const byte*>(s.data()), s.size());
+    std::string text(const crypto::secret_text& t) {
+        return std::string(t.as_string_view());
+    }
+
+    span<const byte> bytes(const std::string& s) {
+        return span<const byte>(reinterpret_cast<const byte*>(s.data()), s.size());
     }
 
     std::filesystem::path wycheproof(const char* name) {
@@ -135,10 +142,10 @@ namespace {
             Keys priv = keys_of(priv_json);
             for (const auto& c : group["tests"].elements()) {
                 const int64_t id = c["tcId"].as_int(-1);
-                const std::string result = text(c["result"].as_string(string()));
-                const std::string comment = text(c["comment"].as_string(string()));
+                const std::string result = text(c["result"].as_string());
+                const std::string comment = text(c["comment"].as_string());
                 const bool is_jwe = c.contains(string("jwe"));
-                const std::string token = text(c[is_jwe ? "jwe" : "jws"].as_string(string()));
+                const std::string token = text(c[is_jwe ? "jwe" : "jws"].as_string());
                 std::string flags = text(c["flags"].to_string());
                 if (unsupported_alg(first_part(token))) {
                     ++skipped;
@@ -188,7 +195,7 @@ namespace {
                     if (ok) {
                         // a case without pt asks for the decryption alone
                         auto pt = encoding::hex::encode(r->as_slice());
-                        ok = !c.contains(string("pt")) || text(pt) == text(c["pt"].as_string(string()));
+                        ok = !c.contains(string("pt")) || text(pt) == text(c["pt"].as_string());
                         detail = "plaintext " + text(pt);
                     } else {
                         detail = text(r.error().message());
@@ -282,7 +289,7 @@ namespace {
             if (std::system("command -v go > /dev/null 2>&1") != 0) {
                 return std::string();
             }
-            auto dir = std::filesystem::temp_directory_path() / "sgcl_jose_go";
+            auto dir = sgcl_test::temp_root() / "sgcl_jose_go";
             std::filesystem::create_directories(dir);
             std::filesystem::copy_file(source_root() / "tests/crypto/go_jose/main.go", dir / "main.go", std::filesystem::copy_options::overwrite_existing);
             std::ofstream(dir / "go.mod") << "module joseoracle\n\ngo 1.23\n";
@@ -462,6 +469,8 @@ namespace {
         keys.emplace_back("RSA", jose::jwk(crypto::rsa::private_key::generate(2048), {.kid = "r", .alg = algorithm::ps256, .use = "sig"}));
         keys.emplace_back("Ed25519", jose::jwk(crypto::ed25519::private_key::generate()));
         keys.emplace_back("X25519", jose::jwk(crypto::x25519::private_key::generate(), {.use = "enc"}));
+        keys.emplace_back("Ed448", jose::jwk(crypto::ed448::private_key::generate()));
+        keys.emplace_back("X448", jose::jwk(crypto::x448::private_key::generate(), {.use = "enc"}));
         return keys;
     }
 }
@@ -471,7 +480,7 @@ TEST(Jose, KeysThroughTheirJsonBothWays) {
         const std::string name = text(key_name);
         EXPECT_TRUE(key.is_private()) << name;
         auto priv = key.to_private_json();
-        auto again = jose::jwk::parse(priv);
+        auto again = jose::jwk::parse(priv.as_string_view());
         ASSERT_TRUE(again) << name << ": " << text(again.error().message());
         EXPECT_TRUE(*again == key) << name;
         EXPECT_EQ(text(again->to_private_json()), text(priv)) << name;
@@ -499,10 +508,46 @@ TEST(Jose, KeysThroughTheirJsonBothWays) {
         EXPECT_THROW((void)pub.to_pem(), std::logic_error);
         // the private JSON holds no member the public one lacks but the private ones
         auto pem = key.to_pem();
-        auto from_pem = jose::jwk::from_pem(pem);
+        auto from_pem = jose::jwk::from_pem(pem.as_string_view());
         ASSERT_TRUE(from_pem) << name << ": " << text(from_pem.error().message());
         EXPECT_EQ(text(from_pem->thumbprint()), text(key.thumbprint())) << name;
         EXPECT_EQ(text(from_pem->to_pem()), text(pem)) << name;
+    }
+}
+
+// The public forms hold no private member (RULES 3.17; package 1271): a
+// key's parameters() are the public members alone (the reader keeps d, p,
+// q, dp, dq, qi, k, oth, r and t out of them, into secret_bytes), so
+// to_json(), a string, and a set's to_json() carry none, for a key read from
+// its private JSON as for one made from a key. What the rules lint's marks at
+// jwk::to_json and jwk_set::to_json rest on
+TEST(Jose, PublicFormsHoldNoPrivateMember) {
+    static constexpr std::string_view privates[] = {"d", "p", "q", "dp", "dq", "qi", "k", "oth", "r", "t"};
+    vector<jose::jwk> keys;
+    for (const auto& [key_name, key] : every_key()) {
+        keys.push_back(key);
+        auto read = jose::jwk::parse(key.to_private_json().as_string_view());
+        ASSERT_TRUE(read) << text(key_name);
+        keys.push_back(*read);
+    }
+    jose::jwk_set set;
+    for (const auto& key : keys) {
+        const auto params = key.parameters();
+        for (auto m : privates) {
+            EXPECT_FALSE(params.contains(m)) << text(key.kid()) << ": " << m;
+        }
+        if (key.type() == jose::key_type::oct) {
+            continue;
+        }
+        const std::string pub = text(key.to_json());
+        for (auto m : privates) {
+            EXPECT_EQ(pub.find("\"" + std::string(m) + "\":"), std::string::npos) << pub;
+        }
+        set.push_back(key);
+    }
+    const std::string all = text(set.to_json());
+    for (auto m : privates) {
+        EXPECT_EQ(all.find("\"" + std::string(m) + "\":"), std::string::npos) << m;
     }
 }
 
@@ -526,7 +571,7 @@ TEST(Jose, KeyMembersKeptAndChecked) {
     ASSERT_TRUE(p);
     auto canon = std::string(R"({"k":"AyM1SysPpbyDfgZld3umj1qzKObwVMkoqQ-EstJQLr_T-1qS0gZH75aKtMN3Yj0iPS4hcgUuTwjAzZr1Z9CAow","kty":"oct"})");
     auto d = crypto::sha256::of(bytes(canon));
-    EXPECT_EQ(text(p->thumbprint()), text(encoding::base64::raw_url.encode(slice<const byte>(d.data(), d.size()))));
+    EXPECT_EQ(text(p->thumbprint()), text(encoding::base64::raw_url.encode(span<const byte>(d.data(), d.size()))));
 }
 
 TEST(Jose, Rfc7515AppendixA1) {
@@ -544,7 +589,7 @@ TEST(Jose, Rfc7515AppendixA1) {
     auto then = jose::jwt::verify(string(token), *key, {.issuer = "joe", .at = time::datetime::from_unix(1300819000, time::zone::utc())});
     ASSERT_TRUE(then) << text(then.error().message());
     EXPECT_EQ(text(then->issuer()), "joe");
-    EXPECT_EQ(then->expires_at()->unix(), 1300819380);
+    EXPECT_EQ(then->expires_at()->unix_seconds(), 1300819380);
     EXPECT_TRUE(then->claims()["http://example.com/is_root"].as_bool(false));
 }
 
@@ -563,7 +608,9 @@ TEST(Jose, JwkRefusals) {
         {R"({"kty":"XYZ"})", crypto::errc::unsupported},
         {R"({"kty":"EC","crv":"P-192","x":"AA","y":"AA"})", crypto::errc::unsupported},
         {R"({"kty":"EC","crv":"P-521","x":"AA","y":"AA"})", crypto::errc::invalid_key},
-        {R"({"kty":"OKP","crv":"Ed448","x":"AA"})", crypto::errc::unsupported},
+        {R"({"kty":"OKP","crv":"Ed448","x":"AA"})", crypto::errc::invalid_key},   // Ed448 read since c1-g3b: x of 1 byte
+        {R"({"kty":"OKP","crv":"X448","x":"AA"})", crypto::errc::invalid_key},
+        {R"({"kty":"OKP","crv":"Ed449","x":"AA"})", crypto::errc::unsupported},
         {R"({"kty":"oct"})", crypto::errc::malformed},
         {R"({"kty":"oct","k":"AA=="})", crypto::errc::malformed},
         {R"({"kty":"oct","k":"A\u0041"})", crypto::errc::malformed},
@@ -594,10 +641,41 @@ TEST(Jose, JwkRefusals) {
     ASSERT_FALSE(np);
     EXPECT_EQ(np.error().code(), crypto::errc::unsupported);
     // numbers that do not agree
-    auto wrong = j->set(string("dp"), j->at_path(string("/dq"))->as_string(string()));
+    auto wrong = j->set(string("dp"), j->at_path(string("/dq"))->as_string());
     auto wp = jose::jwk::parse(string(text(wrong.to_string())));
     ASSERT_FALSE(wp);
     EXPECT_EQ(wp.error().code(), crypto::errc::invalid_key);
+}
+
+// The members of a JWK are checked for duplicates in linear time (the
+// audit's crypto-pki 6: every pair was compared, seconds for a key of a
+// megabyte, which a JWKS from a provider's jwks_uri can be): past 16
+// members through an index, a duplicate found wherever it stands
+TEST(Jose, JwkMembersCheckedInLinearTime) {
+    const std::string head = R"({"kty":"oct","k":"AyM1SysPpbyDfgZld3umj1qzKObwVMkoqQ-EstJQLr_T-1qS0gZH75aKtMN3Yj0iPS4hcgUuTwjAzZr1Z9CAow")";
+    std::string t = head;
+    for (int i = 0; i < 40; ++i) {
+        t += ",\"m" + std::to_string(i) + "\":0";
+    }
+    EXPECT_TRUE(jose::jwk::parse(string(t + "}")));
+    for (const char* twice : {",\"m33\":1}", ",\"m0\":1}", ",\"kty\":\"oct\"}", ",\"k\":\"AAAA\"}"}) {
+        auto r = jose::jwk::parse(string(t + twice));
+        ASSERT_FALSE(r) << twice;
+        EXPECT_EQ(r.error().code(), crypto::errc::malformed) << twice;
+    }
+    // a key set of many members, its keys' members the same
+    EXPECT_FALSE(jose::jwk_set::parse(string(R"({"keys":[],"a":1,"b":2,"c":3,"d":4,"e":5,"f":6,"g":7,"h":8,"i":9,"j":10,"k":11,"l":12,"m":13,"n":14,"o":15,"p":16,"q":17,"a":18})")));
+    EXPECT_LINEAR(
+        [&](size_t n) {
+            std::string k = head;
+            k.reserve(head.size() + n * 12);
+            for (size_t i = 0; i < n; ++i) {
+                k += ",\"a" + std::to_string(i) + "\":0";
+            }
+            k += '}';
+            return k;
+        },
+        [](const std::string& k) { return jose::jwk::parse(string(k)).has_value(); });
 }
 
 // --- JWT claims ---------------------------------------------------------------
@@ -665,7 +743,7 @@ TEST(Jose, JwtClaimsAtTheirEdges) {
     ASSERT_TRUE(v);
     EXPECT_EQ(v->audience().size(), 2u);
     EXPECT_EQ(text(v->audience()[1]), "api");
-    EXPECT_EQ(text(v->header()["typ"].as_string(string())), "JWT");
+    EXPECT_EQ(text(v->header()["typ"].as_string()), "JWT");
     EXPECT_FALSE(v->not_before());
     EXPECT_EQ(text(v->subject()), "");
     // claims that are not an object
@@ -684,6 +762,39 @@ TEST(Jose, JwtClaimsAtTheirEdges) {
     auto u = jose::jwt::parse_unverified(jose::jwt::sign(encoding::json::object({{"iss", "x"}}), other));
     ASSERT_TRUE(u);
     EXPECT_EQ(text(u->issuer()), "x");
+}
+
+// A JWT is the compact serialization (RFC 7519 §7.2) and nothing else: a
+// JWS in its JSON form, white space before it included, would bring the
+// members of its unprotected header into jwt::header() unsigned (the audit's
+// crypto-pki 9: "\n" + the JSON form verified)
+TEST(Jose, AJwtIsCompactOnly) {
+    auto key = jose::jwk::generate(algorithm::hs256);
+    const std::string token = text(jose::jwt::sign(encoding::json::object({{"exp", time::now().unix_seconds() + 100}}), key));
+    ASSERT_TRUE(jose::jwt::verify(string(token), key));
+    const size_t a = token.find('.'), b = token.find('.', a + 1);
+    ASSERT_NE(b, std::string::npos);
+    const std::string flattened = "{\"protected\":\"" + token.substr(0, a) + "\",\"payload\":\"" + token.substr(a + 1, b - a - 1) +
+                                  "\",\"header\":{\"role\":\"admin\"},\"signature\":\"" + token.substr(b + 1) + "\"}";
+    // the JSON form is a JWS that verifies, with its unprotected member
+    ASSERT_TRUE(jose::jws::verify(string(flattened), key));
+    for (const char* before : {"", "\n", "\t", "\r\n", " ", "\n\n  \t"}) {
+        auto r = jose::jwt::verify(string(before + flattened), key);
+        ASSERT_FALSE(r) << int(before[0]);
+        EXPECT_EQ(r.error().code(), crypto::errc::malformed) << int(before[0]);
+        auto u = jose::jwt::parse_unverified(string(before + flattened));
+        ASSERT_FALSE(u) << int(before[0]);
+        EXPECT_EQ(u.error().code(), crypto::errc::malformed);
+    }
+    // white space around the compact form: not a token either
+    for (const std::string& t : {"\n" + token, " " + token, token + "\n", token + " "}) {
+        auto r = jose::jwt::verify(string(t), key);
+        ASSERT_FALSE(r);
+        EXPECT_EQ(r.error().code(), crypto::errc::malformed);
+    }
+    // nothing, a dot alone
+    EXPECT_EQ(jose::jwt::verify(string(""), key).error().code(), crypto::errc::malformed);
+    EXPECT_EQ(jose::jwt::verify(string(".."), key).error().code(), crypto::errc::malformed);
 }
 
 // --- what the rules refuse ------------------------------------------------------
@@ -777,8 +888,10 @@ TEST(Jose, JsonSerialization) {
     EXPECT_EQ(pf->signature_count(), 1u);
     EXPECT_EQ(text(pf->kid()), "a");
     EXPECT_EQ(pf->alg(), algorithm::es256);
-    EXPECT_EQ(text(pf->header()["cty"].as_string(string())), "text");
+    EXPECT_EQ(text(pf->header()["cty"].as_string()), "text");
     EXPECT_TRUE(pf->header(1).is_null());
+    EXPECT_EQ(pf->alg(1), std::nullopt);   // past the last signature: no header
+    EXPECT_TRUE(pf->kid(1).empty());
     EXPECT_EQ(text(pf->unverified_payload()), "hello");
     EXPECT_TRUE(jose::jws::verify(flat, a.public_key()));
     jose::jwk_set both{a, b};
@@ -822,7 +935,7 @@ TEST(Jose, KeySets) {
     ASSERT_TRUE(pub);
     EXPECT_EQ(pub->size(), 2u);
     EXPECT_FALSE((*pub)[0].is_private());
-    auto priv = jose::jwk_set::parse(set.to_private_json());
+    auto priv = jose::jwk_set::parse(set.to_private_json().as_string_view());
     ASSERT_TRUE(priv);
     EXPECT_EQ(priv->size(), 3u);
     EXPECT_TRUE((*priv)[2] == h);
@@ -837,7 +950,7 @@ TEST(Jose, KeySets) {
     ASSERT_TRUE(empty);
     EXPECT_TRUE(empty->empty());
     // verification by kid; a mixed set refused, two keys of a kid refused
-    auto token = jose::jwt::sign(encoding::json::object({{"exp", time::now().unix() + 100}}), b);
+    auto token = jose::jwt::sign(encoding::json::object({{"exp", time::now().unix_seconds() + 100}}), b);
     EXPECT_TRUE(jose::jwt::verify(token, *pub));
     EXPECT_FALSE(jose::jwt::verify(token, set));
     jose::jwk_set dup{b.public_key(), jose::jwk(crypto::rsa::private_key::generate(2048), {.kid = "b"}).public_key()};
@@ -857,7 +970,7 @@ TEST(Jose, EncryptionRefusalsAndTampering) {
     ASSERT_TRUE(p);
     EXPECT_EQ(p->alg(), algorithm::rsa_oaep_256);
     EXPECT_EQ(p->enc(), encryption::a128cbc_hs256);
-    EXPECT_EQ(text(p->header()["cty"].as_string(string())), "text");
+    EXPECT_EQ(text(p->header()["cty"].as_string()), "text");
     EXPECT_TRUE(p->decrypt(key));
     // every part changed in turn: the tag fails (a key that does not unwrap goes on with a random one)
     std::string s = text(c);
@@ -907,7 +1020,7 @@ TEST(Jose, EncryptionRefusalsAndTampering) {
     auto rsa15 = jose::jwe::decrypt(string(h(R"({"alg":"RSA1_5","enc":"A128GCM"})") + ".AA.AAAAAAAAAAAAAAAA.AA.AAAAAAAAAAAAAAAAAAAAAA"), key);
     ASSERT_FALSE(rsa15);
     EXPECT_EQ(rsa15.error().code(), crypto::errc::unsupported);
-    for (const char* bad : {"", "a.b.c.d", "a.b.c.d.e.f", "e30.AA.AA.AA.AA"}) {
+    for (const char* bad : {"", "a.b.c.d", "a.b.c.d.e.f", "a.b.c.d.e.", ".....", "e30.AA.AA.AA.AA"}) {
         EXPECT_FALSE(jose::jwe::parse(string(bad))) << bad;
     }
     // the key set: by kid
@@ -979,7 +1092,7 @@ TEST(Jose, Boundaries) {
     ASSERT_TRUE(pt);
     EXPECT_EQ(pt->alg(), algorithm::es256);
     EXPECT_EQ(text(pt->kid()), "mine");
-    EXPECT_EQ(text(pt->header()["typ"].as_string(string())), "at+jwt");
+    EXPECT_EQ(text(pt->header()["typ"].as_string()), "at+jwt");
     // a key set's index
     jose::jwk_set s{b};
     EXPECT_TRUE(s[0] == b);
@@ -1033,20 +1146,20 @@ TEST(Jose, PrivateMembersNeverInManagedMemory) {
         [&] {
             for (const auto* j : {&ec_json, &rsa_json, &oct_json, &ed_json}) {
                 crypto::secret_bytes t(j->size());
-                std::copy(j->begin(), j->end(), reinterpret_cast<char*>(t.as_slice().data()));
+                std::copy(j->begin(), j->end(), reinterpret_cast<char*>(t.as_span().data()));
                 auto k = jose::jwk::parse(t);
                 ASSERT_TRUE(k);
                 auto again = k->to_private_json();
-                EXPECT_TRUE(jose::jwk::parse(again)->thumbprint() == k->thumbprint());
+                EXPECT_TRUE(jose::jwk::parse(again.as_string_view())->thumbprint() == k->thumbprint());
                 auto tok = jose::jws::sign(bytes("x"), *k);
                 EXPECT_TRUE(jose::jws::verify(tok, *k));
                 if (k->type() != jose::key_type::oct) {
                     auto pem = k->to_pem();
-                    EXPECT_TRUE(jose::jwk::from_pem(pem));
+                    EXPECT_TRUE(jose::jwk::from_pem(pem.as_string_view()));
                 }
                 jose::jwk_set set{*k};
                 auto sj = set.to_private_json();
-                EXPECT_TRUE(jose::jwk_set::parse(sj));
+                EXPECT_TRUE(jose::jwk_set::parse(sj.as_string_view()));
             }
         },
         &which);
@@ -1077,7 +1190,7 @@ TEST(Jose, ConstantTimeBase64urlAgreesWithEncoding) {
         auto data = crypto::random::bytes(n);
         auto ours = crypto::detail::b64url(data.as_slice());
         EXPECT_EQ(text(ours), text(encoding::base64::raw_url.encode(data.as_slice()))) << n;
-        auto back = crypto::detail::b64url_bytes(ours.view());
+        auto back = crypto::detail::b64url_bytes(ours.as_string_view());
         ASSERT_TRUE(back) << n;
         EXPECT_TRUE(*back == data) << n;
     }
@@ -1086,7 +1199,415 @@ TEST(Jose, ConstantTimeBase64urlAgreesWithEncoding) {
         auto theirs = encoding::base64::raw_url.decode(string(bad));
         EXPECT_EQ(ours.has_value(), theirs.has_value()) << bad;
     }
+    // a character outside the alphabet at every place of a text long enough
+    // for the vector blocks (64 and 32 characters at a time on arm64) and
+    // its scalar tail: the characters next to each range of the alphabet,
+    // the other base64's '+' and '/', padding, controls and bytes past 0x7f
+    const std::string good = text(crypto::detail::b64url(crypto::random::bytes(171).as_slice()));   // 228 characters
+    for (size_t at = 0; at < good.size(); ++at) {
+        for (char c : {'@', '[', '`', '{', '/', ':', ',', '.', '^', '+', '=', ' ', '\0', '\x7f', '\x80', '\xc1', '\xff'}) {
+            std::string t = good;
+            t[at] = c;
+            EXPECT_FALSE(crypto::detail::b64url_bytes(t)) << at << ' ' << int(static_cast<unsigned char>(c));
+        }
+    }
     // bits left over that are not zero: "AB" is canonical, "AC" is not
     EXPECT_FALSE(crypto::detail::b64url_bytes("AC"));
     EXPECT_FALSE(crypto::detail::b64url_bytes("AAB"));
+}
+
+// --- Ed448 and X448 (RFC 8037) ---------------------------------------------------
+// Wycheproof's x448_jwk_test.json: every key pair's private and public JWK
+// read (a valid case's both; a key that does not read, or reads as
+// another curve's, is no valid case),
+// the shared secret of the keys read equal to the file's; Wycheproof's
+// ed448 key groups' JWKs read to the group's key; EdDSA under an Ed448 JWK
+// verified by ed448 itself (OpenSSL-checked in curve448.cpp); ECDH-ES to
+// an X448 JWK decrypted
+TEST(Jose, X448KeysOfWycheproof) {
+    auto doc = load("x448_jwk_test.json");
+    if (!doc) {
+        GTEST_SKIP() << "x448_jwk_test.json is not under ~/Programming/oracles/wycheproof";
+    }
+    size_t cases = 0, valid = 0;
+    for (const auto& g : (*doc)["testGroups"].elements()) {
+        for (const auto& t : g["tests"].elements()) {
+            ++cases;
+            const std::string result = text(t["result"].as_string());
+            auto priv = jose::jwk::parse(t["private"].to_string());
+            auto pub = jose::jwk::parse(t["public"].to_string());
+            // a key that does not read, or one of another curve (a P-256
+            // key in an X448 case), is no X448 pair
+            if (!priv || !pub || text(pub->crv()) != "X448") {
+                EXPECT_NE(result, "valid") << text(t["tcId"].to_string());
+                continue;
+            }
+            EXPECT_EQ(text(priv->crv()), "X448");
+            // the secret of the two keys read: the file's
+            auto d = encoding::base64::raw_url.decode(t["private"]["d"].as_string());
+            auto x = encoding::base64::raw_url.decode(t["public"]["x"].as_string());
+            ASSERT_TRUE(d && x) << text(t["tcId"].to_string());
+            auto k = crypto::x448::private_key::from_bytes(d->as_slice());
+            auto p = crypto::x448::public_key::from_bytes(x->as_slice());
+            ASSERT_TRUE(k && p) << text(t["tcId"].to_string()) << " " << d->size() << " " << x->size();
+            auto z = k->shared_secret(*p);
+            const std::string want = text(t["shared"].as_string());
+            if (z) {
+                EXPECT_EQ(text(encoding::hex::encode(z->bytes())), want);
+            } else {
+                EXPECT_NE(result, "valid");
+            }
+            valid += result == "valid";
+        }
+    }
+    EXPECT_EQ(cases, 523u);   // the file's count
+    EXPECT_GT(valid, 0u);
+}
+
+TEST(Jose, Ed448KeysOfWycheproofAndEdDsa) {
+    auto doc = load("ed448_test.json");
+    if (!doc) {
+        GTEST_SKIP() << "ed448_test.json is not under ~/Programming/oracles/wycheproof";
+    }
+    size_t groups = 0;
+    for (const auto& g : (*doc)["testGroups"].elements()) {
+        auto k = jose::jwk::parse(g["publicKeyJwk"].to_string());
+        ASSERT_TRUE(k) << text(k.error().message());
+        EXPECT_EQ(text(k->crv()), "Ed448");
+        EXPECT_EQ(text((*encoding::json::parse(k->to_json()))["x"].as_string()), text(g["publicKeyJwk"]["x"].as_string()));
+        ++groups;
+    }
+    EXPECT_GT(groups, 0u);
+    // a JWS of EdDSA under an Ed448 key: R || S of 114 bytes over the signing input
+    auto ed = crypto::ed448::private_key::generate();
+    auto pub = ed.public_key();
+    jose::jwk key(std::move(ed));
+    auto token = jose::jws::sign(bytes("{\"a\":1}"), key);
+    const std::string tv = text(token);
+    const auto dot2 = tv.rfind('.');
+    auto sig = encoding::base64::raw_url.decode(string(tv.substr(dot2 + 1)));
+    ASSERT_TRUE(sig);
+    EXPECT_EQ(sig->size(), 114u);
+    EXPECT_TRUE(pub.verify(bytes(tv.substr(0, dot2)), sig->as_slice()));
+    EXPECT_TRUE(jose::jws::verify(token, key.public_key()).has_value());
+    // an Ed25519 key does not verify it; X448 signs nothing
+    EXPECT_FALSE(jose::jws::verify(token, jose::jwk(crypto::ed25519::private_key::generate().public_key())).has_value());
+    EXPECT_THROW((void)jose::jws::sign(bytes("x"), jose::jwk(crypto::x448::private_key::generate())), std::invalid_argument);
+    // a d or x of another length than the curve's: refused
+    EXPECT_FALSE(jose::jwk::parse(string(R"({"kty":"OKP","crv":"Ed448","x":"AAAA"})")));
+    EXPECT_FALSE(jose::jwk::parse(string(R"({"kty":"OKP","crv":"X448","x":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"})")));
+}
+
+TEST(Jose, EcdhEsToX448) {
+    jose::jwk key(crypto::x448::private_key::generate());
+    for (auto a : {algorithm::ecdh_es, algorithm::ecdh_es_a128kw, algorithm::ecdh_es_a256kw}) {
+        auto jwe = jose::jwe::encrypt(bytes("to X448"), key.public_key(), {.alg = a});
+        auto back = jose::jwe::decrypt(jwe, key);
+        ASSERT_TRUE(back) << text(back.error().message());
+        EXPECT_EQ(text(*back), "to X448");
+        // the epk is an X448 key of 56 bytes
+        auto header = encoding::base64::raw_url.decode(string(text(jwe).substr(0, text(jwe).find('.'))));
+        ASSERT_TRUE(header);
+        auto h = encoding::json::parse(string(std::string_view(reinterpret_cast<const char*>(header->data()), header->size())));
+        ASSERT_TRUE(h);
+        EXPECT_EQ(text((*h)["epk"]["crv"].as_string()), "X448");
+        EXPECT_EQ(encoding::base64::raw_url.decode((*h)["epk"]["x"].as_string())->size(), 56u);
+        // another X448 key does not open it
+        EXPECT_FALSE(jose::jwe::decrypt(jwe, jose::jwk(crypto::x448::private_key::generate())));
+    }
+}
+
+// RFC 8037 A.7 as printed: Dave's X448 JWK and the ephemeral one read, their
+// x the RFC's bytes, and the Z of each side the RFC's
+TEST(Jose, Rfc8037EcdhEsWithX448) {
+    auto dave = jose::jwk::parse(string(R"({"kty":"OKP","crv":"X448","kid":"Dave","x":"PreoKbDNIPW8_AtZm2_sz22kYnEHvbDU80W0MCfYuXL8PjT7QjKhPKcG3LV67D2uB73BxnvzNgk"})"));
+    ASSERT_TRUE(dave) << text(dave.error().message());
+    EXPECT_EQ(text(dave->crv()), "X448");
+    auto epk = jose::jwk::parse(string(R"({"kty":"OKP","crv":"X448","x":"mwj3zDG34-Z9ItWuoSEHSic70rg94Jxj-qc9LCLF2bvINmRyQdlT1AxbEtqIEg1TF3-A5TLEH6A"})"));
+    ASSERT_TRUE(epk) << text(epk.error().message());
+    auto x_of = [](const jose::jwk& k) {
+        auto j = encoding::json::parse(k.to_json());
+        auto x = encoding::base64::raw_url.decode((*j)["x"].as_string());
+        return text(encoding::hex::encode(x->as_slice()));
+    };
+    const std::string recv_pub = "3eb7a829b0cd20f5bcfc0b599b6feccf6da4627107bdb0d4f345b43027d8b972fc3e34fb4232a13ca706dcb57aec3dae07bdc1c67bf33609";
+    const std::string eph_pub = "9b08f7cc31b7e3e67d22d5aea121074a273bd2b83de09c63faa73d2c22c5d9bbc836647241d953d40c5b12da88120d53177f80e532c41fa0";
+    EXPECT_EQ(x_of(*dave), recv_pub);
+    EXPECT_EQ(x_of(*epk), eph_pub);
+    auto eph = crypto::x448::private_key::from_bytes(
+        encoding::hex::decode(string("9a8f4925d1519f5775cf46b04b5800d4ee9ee8bae8bc5565d498c28dd9c9baf574a9419744897391006382a6f127ab1d9ac2d8c0a598726b"))->as_slice());
+    ASSERT_TRUE(eph);
+    EXPECT_EQ(text(encoding::hex::encode(eph->public_key().bytes())), eph_pub);
+    auto z = eph->shared_secret(*crypto::x448::public_key::from_bytes(encoding::hex::decode(string(recv_pub))->as_slice()));
+    ASSERT_TRUE(z);
+    EXPECT_EQ(text(encoding::hex::encode(z->bytes())),
+              "07fff4181ac6cc95ec1c16a94a0f74d12da232ce40a77552281d282bb60c0b56fd2464c335543936521c24403085d59a449a5037514a879d");
+}
+
+// --- the signatures of a general serialization (fix-jose-sigs) -------------------
+
+namespace {
+    // A JWS of the payload under the key, in its three parts
+    struct Parts {
+        std::string protected_b64, payload_b64, signature_b64;
+    };
+
+    Parts parts_of(const std::string& payload, const jose::jwk& key) {
+        const std::string t = text(jose::jws::sign(bytes(payload), key));
+        const size_t a = t.find('.'), b = t.rfind('.');
+        return {t.substr(0, a), t.substr(a + 1, b - a - 1), t.substr(b + 1)};
+    }
+
+    // A value no signature of the tests is: 32 bytes, the first two n's
+    std::string wrong_value(size_t n) {
+        unsigned char v[32] = {static_cast<unsigned char>(n + 1), static_cast<unsigned char>((n + 1) >> 8)};
+        return text(encoding::base64::raw_url.encode(span<const byte>(reinterpret_cast<const byte*>(v), sizeof v)));
+    }
+
+    // The general serialization (RFC 7515 §7.2.1) of n signatures of one
+    // protected header over one payload: value(i) the i-th
+    template<class V>
+    std::string general_of(const std::string& protected_b64, const std::string& payload_b64, size_t n, V value) {
+        std::string out = "{\"payload\":\"" + payload_b64 + "\",\"signatures\":[";
+        for (size_t i = 0; i < n; ++i) {
+            out += (i ? ",{\"protected\":\"" : "{\"protected\":\"") + protected_b64 + "\",\"signature\":\"" + value(i) + "\"}";
+        }
+        return out + "]}";
+    }
+}
+
+// RFC 7515 sets no bound on the signatures of a general serialization; the
+// module reads 64 (each signature of a protected header of its own hashes
+// the whole payload again): 64 read and verified, 65 refused before any is
+// read, sign_json of 65 keys refused
+TEST(Jose, GeneralSerializationOfAtMost64Signatures) {
+    auto code = [](const auto& r) { return r ? 0 : int(r.error().code()); };
+    auto key = jose::jwk::symmetric(crypto::random::secret(32));   // HS256
+    const Parts p = parts_of("the payload", key);
+    for (size_t right : {size_t(0), size_t(63)}) {
+        const std::string g = general_of(p.protected_b64, p.payload_b64, 64, [&](size_t i) { return i == right ? p.signature_b64 : wrong_value(i); });
+        auto j = jose::jws::parse(string(g));
+        ASSERT_TRUE(j) << text(j.error().message());
+        EXPECT_EQ(j->signature_count(), 64u);
+        auto v = jose::jws::verify(string(g), key);
+        ASSERT_TRUE(v) << right << " " << text(v.error().message());
+        EXPECT_EQ(text(*v), "the payload");
+        EXPECT_TRUE(jose::jws::verify(string(g), jose::jwk_set{key}));
+    }
+    // 64 wrong: does not verify
+    const std::string none = general_of(p.protected_b64, p.payload_b64, 64, wrong_value);
+    EXPECT_EQ(code(jose::jws::verify(string(none), key)), int(crypto::errc::verification));
+    EXPECT_EQ(code(jose::jws::verify(string(none), jose::jwk_set{key})), int(crypto::errc::verification));
+    // 65: unsupported, the true signature first
+    const std::string over = general_of(p.protected_b64, p.payload_b64, 65, [&](size_t i) { return i == 0 ? p.signature_b64 : wrong_value(i); });
+    EXPECT_EQ(code(jose::jws::parse(string(over))), int(crypto::errc::unsupported));
+    EXPECT_EQ(code(jose::jws::verify(string(over), key)), int(crypto::errc::unsupported));
+    EXPECT_EQ(code(jose::jws::verify(string(over), jose::jwk_set{key})), int(crypto::errc::unsupported));
+    // the count before any signature is read: 65 that are not signatures are
+    // unsupported, 64 of them malformed
+    auto not_objects = [&](size_t n) {
+        std::string s = "{\"payload\":\"eA\",\"signatures\":[";
+        for (size_t i = 0; i < n; ++i) {
+            s += i ? ",1" : "1";
+        }
+        return string(s + "]}");
+    };
+    EXPECT_EQ(code(jose::jws::parse(not_objects(65))), int(crypto::errc::unsupported));
+    EXPECT_EQ(code(jose::jws::parse(not_objects(64))), int(crypto::errc::malformed));
+    // sign_json: 64 keys make 64 signatures, each verifying under its key; 65 is a broken contract
+    jose::jwk_set many;
+    for (int i = 0; i < 64; ++i) {
+        many.push_back(jose::jwk::symmetric(crypto::random::secret(32)));
+    }
+    const string signed64 = jose::jws::sign_json(bytes("x"), many);
+    auto read64 = jose::jws::parse(signed64);
+    ASSERT_TRUE(read64);
+    EXPECT_EQ(read64->signature_count(), 64u);
+    EXPECT_TRUE(jose::jws::verify(signed64, many[63]));
+    EXPECT_TRUE(jose::jws::verify(signed64, many[0]));
+    many.push_back(jose::jwk::symmetric(crypto::random::secret(32)));
+    EXPECT_THROW((void)jose::jws::sign_json(bytes("x"), many), std::invalid_argument);
+}
+
+// A signature that repeats an earlier one whole is not checked again; one of
+// the same protected header and value beside other unprotected members is
+// read on its own (its own kid here)
+TEST(Jose, RepeatedSignaturesKeepTheirVerdicts) {
+    auto key = jose::jwk::symmetric(crypto::random::secret(32));   // no kid: the protected header is {"alg":"HS256"}
+    const Parts p = parts_of("x", key);
+    auto sig = [&](const std::string& value, const char* header) {
+        return "{\"protected\":\"" + p.protected_b64 + "\"," + (header ? "\"header\":" + std::string(header) + "," : std::string()) + "\"signature\":\"" + value + "\"}";
+    };
+    auto general = [&](std::initializer_list<std::string> sigs) {
+        std::string g = "{\"payload\":\"" + p.payload_b64 + "\",\"signatures\":[";
+        bool first = true;
+        for (const auto& s : sigs) {
+            g += (first ? "" : ",") + s;
+            first = false;
+        }
+        return string(g + "]}");
+    };
+    // the true value under a kid no key of the set has, then without one:
+    // the second is tried under every key and verifies
+    const string g = general({sig(p.signature_b64, R"({"kid":"zz"})"), sig(p.signature_b64, nullptr)});
+    EXPECT_TRUE(jose::jws::verify(g, jose::jwk_set{key}));
+    EXPECT_TRUE(jose::jws::verify(g, key));
+    // copies of a wrong one, then the true one; copies of a wrong one alone
+    EXPECT_TRUE(jose::jws::verify(general({sig(wrong_value(0), nullptr), sig(wrong_value(0), nullptr), sig(p.signature_b64, nullptr)}), key));
+    auto w = jose::jws::verify(general({sig(wrong_value(0), nullptr), sig(wrong_value(0), nullptr)}), key);
+    ASSERT_FALSE(w);
+    EXPECT_EQ(w.error().code(), crypto::errc::verification);
+    // a key set: every key tried for a signature without kid, the tags of
+    // one key never taken for another's
+    auto other = jose::jwk::symmetric(crypto::random::secret(32));
+    const Parts q = parts_of("y", other);
+    const std::string two = general_of(q.protected_b64, q.payload_b64, 3, [&](size_t i) { return i == 2 ? q.signature_b64 : wrong_value(i); });
+    EXPECT_TRUE(jose::jws::verify(string(two), jose::jwk_set{jose::jwk::symmetric(crypto::random::secret(32)), other}));
+    EXPECT_TRUE(jose::jws::verify(string(two), jose::jwk_set{other, jose::jwk::symmetric(crypto::random::secret(32))}));
+    EXPECT_FALSE(jose::jws::verify(string(two), jose::jwk_set{jose::jwk::symmetric(crypto::random::secret(32)), jose::jwk::symmetric(crypto::random::secret(32))}));
+    // the signatures in order: a first one that does not verify, a second
+    // whose kid two keys of the set share: refused for the shared kid
+    jose::jwk_set dup{jose::jwk::symmetric(crypto::random::secret(32), {.kid = "k"}), jose::jwk::symmetric(crypto::random::secret(32), {.kid = "k"})};
+    auto d = jose::jws::verify(general({sig(wrong_value(0), nullptr), sig(p.signature_b64, R"({"kid":"k"})")}), dup);
+    ASSERT_FALSE(d);
+    EXPECT_EQ(d.error().code(), crypto::errc::invalid_key);
+}
+
+// The work of a verification grows with the signatures' bytes, not with the
+// payload once more for each: 16 and 64 signatures of one protected header
+// over 1 MiB, HS256 under a key, copies of one ES256 signature, HS256 under a
+// key set of two. Release: ratios 1.09, 1.09 and 1.08; 3.45, 3.51 and 3.74
+// before (each signature hashed the payload again, and a key set copied it
+// for every signature and key; 1024 signatures over 8 MiB took 5.5 s).
+// Instructions counted (linearity.h)
+TEST(Jose, SignaturesOfOneHeaderHashThePayloadOnce) {
+    const std::string payload(1 << 20, 'p');
+    auto hs = jose::jwk::symmetric(crypto::random::secret(32));
+    auto hs2 = jose::jwk::symmetric(crypto::random::secret(32));
+    const Parts h = parts_of(payload, hs);
+    auto es = jose::jwk::generate(algorithm::es256);
+    const Parts e = parts_of(payload, es);
+    const std::string es_other = parts_of("another payload", es).signature_b64;   // a true signature of other bytes
+    for (int kind = 0; kind < 3; ++kind) {
+        auto make = [&](size_t n) {
+            return kind == 1 ? string(general_of(e.protected_b64, e.payload_b64, n, [&](size_t) { return es_other; }))
+                             : string(general_of(h.protected_b64, h.payload_b64, n, wrong_value));
+        };
+        const string few = make(16), many = make(64);
+        auto run = [&](const string& g) {
+            auto r = kind == 0 ? jose::jws::verify(g, hs) : kind == 1 ? jose::jws::verify(g, es.public_key()) : jose::jws::verify(g, jose::jwk_set{hs2, hs});
+            EXPECT_FALSE(r);
+            return r.has_value();
+        };
+        // 1.5: what 48 more signatures' bytes and checks may add to the
+        // payload read once (about 1.0 with the payload hashed once)
+        SCOPED_TRACE(kind);
+        EXPECT_TIME_RATIO([&] { return run(few); }, [&] { return run(many); }, 1.5);
+    }
+}
+
+// What a signature costs in memory is its own bytes, whatever the payload:
+// 16 and 64 signatures of one protected header over 64 KiB and over 512 KiB,
+// verified under a key and under a key set (the signing input was built for
+// each signature, and a key set copied the payload for every signature and
+// key). Managed memory: counted in Debug only
+TEST(Jose, SignaturesCostTheirBytesNotThePayload) {
+    auto hs = jose::jwk::symmetric(crypto::random::secret(32));
+    auto hs2 = jose::jwk::symmetric(crypto::random::secret(32));
+    for (size_t size : {size_t(64) << 10, size_t(512) << 10}) {
+        const Parts h = parts_of(std::string(size, 'p'), hs);
+        auto gen = [&](size_t n) { return string(general_of(h.protected_b64, h.payload_b64, n, wrong_value)); };
+        auto f = [&](const string& g) {
+            auto a = jose::jws::verify(g, hs);
+            auto b = jose::jws::verify(g, jose::jwk_set{hs2, hs});
+            memory_linearity::keep(&a);
+            memory_linearity::keep(&b);
+            EXPECT_FALSE(a);
+            EXPECT_FALSE(b);
+        };
+        // Debug, managed: 1288 bytes a signature at both sizes (its JSON
+        // read, its header, its value decoded); 657032 and 3344008 before
+        // (the signing input built for each signature under the key, and
+        // for each signature and key of the set, beside a copy of the payload)
+        EXPECT_MEMORY_LINEAR(gen, f, memory_linearity::Options{.n = 16, .peak_per_unit = 8 * 1024, .allocated_per_unit = 8 * 1024,
+                                                               .which = memory_linearity::memory::managed});
+    }
+}
+
+// --- the unprotected header (review F1 of fix-jose-sigs) -------------------------
+
+namespace {
+    // A flattened JWS (RFC 7515 §7.2.2) of a true HS256 signature whose
+    // unprotected header holds n members x0..x(n-1)
+    std::string flattened_with_members(const Parts& p, size_t n) {
+        std::string h = "{";
+        for (size_t i = 0; i < n; ++i) {
+            h += (i ? ",\"x" : "\"x") + std::to_string(i) + "\":" + std::to_string(i);
+        }
+        return "{\"payload\":\"" + p.payload_b64 + "\",\"protected\":\"" + p.protected_b64 + "\",\"header\":" + h + "},\"signature\":\"" + p.signature_b64 + "\"}";
+    }
+}
+
+// The protected and the unprotected members are merged once: each member
+// costs its own bytes. The merge copied the whole object again for every
+// member (json::set): 32000 members, a 342 KB input, took 21 s. Instructions
+// counted, 2000 vs 8000 members: Release ratio 3.93; 16.77 before
+TEST(Jose, UnprotectedHeaderReadInLinearTime) {
+    auto key = jose::jwk::symmetric(crypto::random::secret(32));
+    const Parts p = parts_of("x", key);
+    const string few(flattened_with_members(p, 2000)), many(flattened_with_members(p, 8000));
+    auto v = jose::jws::verify(many, key);
+    ASSERT_TRUE(v) << text(v.error().message());
+    auto j = jose::jws::parse(many);
+    ASSERT_TRUE(j);
+    EXPECT_EQ(j->header()["x7999"].as_int(0), 7999);
+    EXPECT_EQ(j->header()["alg"].as_string(), string("HS256"));
+    EXPECT_TIME_RATIO([&] { return jose::jws::verify(few, key).has_value(); }, [&] { return jose::jws::verify(many, key).has_value(); }, 6.0);
+}
+
+// What a member of the unprotected header costs in memory: its own bytes.
+// Debug, managed: 132 bytes a member (its key and value read, its place in
+// the merged object); 105646 before at 500 vs 2000 members, growth x17.4 (a
+// copy of the whole merged object a member). Managed memory: counted in
+// Debug only
+TEST(Jose, UnprotectedHeaderMembersCostTheirBytes) {
+    auto key = jose::jwk::symmetric(crypto::random::secret(32));
+    const Parts p = parts_of("x", key);
+    auto gen = [&](size_t n) { return string(flattened_with_members(p, n)); };
+    auto f = [&](const string& t) {
+        auto v = jose::jws::verify(t, key);
+        memory_linearity::keep(&v);
+        EXPECT_TRUE(v);
+    };
+    EXPECT_MEMORY_LINEAR(gen, f, memory_linearity::Options{.n = 500, .peak_per_unit = 256, .allocated_per_unit = 256,
+                                                           .which = memory_linearity::memory::managed});
+}
+
+// The signatures of a general serialization under the OKP keys of EdDSA
+// (merge of c1-g3b's Ed448 with fix-jose-sigs's verifier, which read an
+// EdDSA key as Ed25519's private or public half: an Ed448 key threw
+// std::bad_variant_access): Ed25519 and Ed448, private and public halves,
+// the true signature last of 64 verifies; 65 unsupported before any is read
+TEST(Jose, GeneralSerializationOfEdDsaKeys) {
+    auto code = [](const auto& r) { return r ? 0 : int(r.error().code()); };
+    jose::jwk ed448(crypto::ed448::private_key::generate());
+    jose::jwk ed25519(crypto::ed25519::private_key::generate());
+    for (const jose::jwk* key : {&ed448, &ed25519}) {
+        const Parts p = parts_of("the payload", *key);
+        auto value = [&](size_t i) { return i == 63 ? p.signature_b64 : wrong_value(i); };
+        const std::string g = general_of(p.protected_b64, p.payload_b64, 64, value);
+        for (const jose::jwk& k : {*key, key->public_key()}) {
+            auto v = jose::jws::verify(string(g), k);
+            ASSERT_TRUE(v) << text(v.error().message());
+            EXPECT_EQ(text(*v), "the payload");
+            EXPECT_TRUE(jose::jws::verify(string(g), jose::jwk_set{k}));
+        }
+        const std::string none = general_of(p.protected_b64, p.payload_b64, 64, wrong_value);
+        EXPECT_EQ(code(jose::jws::verify(string(none), key->public_key())), int(crypto::errc::verification));
+        const std::string over = general_of(p.protected_b64, p.payload_b64, 65, [&](size_t i) { return i == 0 ? p.signature_b64 : wrong_value(i); });
+        EXPECT_EQ(code(jose::jws::verify(string(over), key->public_key())), int(crypto::errc::unsupported));
+    }
+    // one key's signature does not verify under the other's
+    const Parts p448 = parts_of("x", ed448);
+    EXPECT_FALSE(jose::jws::verify(string(p448.protected_b64 + "." + p448.payload_b64 + "." + p448.signature_b64), ed25519.public_key()));
 }

@@ -3,14 +3,18 @@
 # sgcl::net::http::server::close
 
 ```cpp
-void close() const;
+void close() const noexcept;
 ```
 
 Stops the server at once, Go's `Server.Close`: every listener and connection closed, HTTP/2 ones with their streams,
 the reads and writes in progress ended with `io::errc::closed`, and the [stop](../request/stop.md) token of every
-request stopped, so that a handler at work can tell. It does not wait for the handlers: one that goes on finds its
-reads and writes failing. Every [serve](serve.md) of the server then returns [errc](../../errc.md)`::server_closed`,
-as does a `serve` after it.
+request stopped, so that a handler at work can tell. The connections are closed before the stop is signalled: a
+handler the stop wakes finds its connection closed, and nothing it writes then reaches the client. It does not wait
+for the handlers: one that goes on finds its reads and writes failing, with `io::errc::closed`. Over HTTP/2 the
+connection's end resets every stream still open, whatever the client does with them or with its end of the
+connection: a handler's read in progress fails, and so does its next write, at once, so that a handler writing until
+a write fails (an event stream) ends there and its connection's state goes with its last handler. Every
+[serve](serve.md) of the server then returns [errc](../../errc.md)`::server_closed`, as does a `serve` after it.
 
 `close` is also what follows a [shutdown](shutdown.md) that took too long.
 
@@ -28,15 +32,17 @@ Linear in the number of connections.
 
 ## Exceptions
 
-None.
+None. Where the scheduler's workers cannot be started, a handler's task the stop wakes is queued and runs at
+their next start ([the rules of async](../../../async/README.md#the-rules), 5), and so is the end of an HTTP/2
+connection that resets its streams.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/http.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/http.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 using namespace std::chrono_literals;

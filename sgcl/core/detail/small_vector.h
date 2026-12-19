@@ -5,15 +5,16 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "bytes.h"
-#include "os.h"
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/bytes.h>
+#include <sgcl/core/detail/os.h>
 
 #include <cassert>
 #include <cstddef>
 #include <new>
 #include <type_traits>
 
-namespace sgcl::detail {
+namespace sgcl::inline v1::detail {
     // The default memory of a SmallVector past its inline part: plain
     // memory from ::operator new, nothing zeroed
     struct PlainPolicy {
@@ -131,6 +132,11 @@ namespace sgcl::detail {
             return _capacity;
         }
 
+        // The most elements whose bytes a size_t counts
+        SGCL_INLINE_HOT static constexpr size_t max_size() noexcept {
+            return size_t(-1) / sizeof(T);
+        }
+
         SGCL_INLINE_HOT T* data() noexcept {
             return _heap;
         }
@@ -179,6 +185,9 @@ namespace sgcl::detail {
         // capacity a block of the larger of twice it and what is needed
         SGCL_INLINE_HOT void append(const T* p, size_t n) {
             if (n > capacity() - _size) {
+                if (n > max_size() - _size) [[unlikely]] {
+                    throw length_error("sgcl::detail::SmallVector");   // the sum below would wrap (audit core-cont 6)
+                }
                 size_t need = _size + n;
                 size_t twice = 2 * capacity();
                 _reallocate(need > twice ? need : twice, _size);
@@ -187,6 +196,25 @@ namespace sgcl::detail {
                 detail::copy_bytes(data() + _size, p, n * sizeof(T));
             }
             _size += n;
+        }
+
+        // n elements from p, which is not inside this vector, in place of
+        // everything it holds: into the room there is, else into a block
+        // of exactly n (the old block, or the inline elements, let go of).
+        // Of the old elements nothing stays readable: the ones the copy
+        // overwrites are overwritten, the ones past n are wiped. One
+        // compare on the path where the elements fit, one copy pass (the
+        // text of a secret_text: crypto/secret.h, SecretAccess::bytes)
+        SGCL_INLINE_HOT void assign(const T* p, size_t n) {
+            if (n > capacity()) {
+                _reallocate(n, 0);
+            } else if (n < _size) {
+                Policy::wipe(data() + n, (_size - n) * sizeof(T));
+            }
+            if (n) {
+                detail::copy_bytes(data(), p, n * sizeof(T));
+            }
+            _size = n;
         }
 
         // n elements: the first min(n, size()) kept, the rest
@@ -250,6 +278,12 @@ namespace sgcl::detail {
         // what held them before let go of (the block deallocated, the
         // inline elements wiped)
         void _reallocate(size_t cap, size_t keep) {
+            // once a growth: a count past max_size() wrapped the bytes asked
+            // for, the block came out small and the copies ran past it
+            // (audit core-cont 6); every growth comes through here
+            if (cap > max_size()) [[unlikely]] {
+                throw length_error("sgcl::detail::SmallVector");
+            }
             T* block = static_cast<T*>(Policy::allocate(cap * sizeof(T)));
             if (keep) {
                 detail::copy_bytes(block, _heap, keep * sizeof(T));

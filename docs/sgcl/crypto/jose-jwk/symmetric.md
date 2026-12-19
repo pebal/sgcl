@@ -3,8 +3,8 @@
 # sgcl::crypto::jose::jwk::symmetric
 
 ```cpp
-static jwk symmetric(const slice<const byte>& key);
-static jwk symmetric(const slice<const byte>& key, const options& o);
+static jwk symmetric(span<const byte> key);                      // (1)
+static jwk symmetric(span<const byte> key, const options& o);    // (2)
 ```
 
 A symmetric key (`"kty":"oct"`) of the program's octets, copied into plain memory: an HMAC key of HS256, the key of
@@ -15,7 +15,7 @@ encrypts with the AES key wrap of its size unless `o.alg` says `dir`.
 
 | Parameter | Description |
 |---|---|
-| `key` | the octets, bytes or text |
+| `key` | the octets, bytes (a text through `as_span()`) |
 | `o` | `kid`, `alg` and `use` ([options](../jose-jwk-options.md)) |
 
 ## Return value
@@ -33,14 +33,15 @@ Linear in the length of the key.
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    auto key = crypto::jose::jwk::symmetric("a secret of thirty-two bytes ...");
-    auto token = crypto::jose::jws::sign("hello", key);
+    auto key = crypto::jose::jwk::symmetric(
+        crypto::secret_text("a secret of thirty-two bytes ...").as_span());
+    auto token = crypto::jose::jws::sign(string("hello").as_span(), key);
     println("{}", token);
 }
 ```

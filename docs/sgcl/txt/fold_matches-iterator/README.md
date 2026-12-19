@@ -3,7 +3,7 @@
 # sgcl::txt::fold_matches::iterator
 
 ```cpp
-#include "sgcl/txt/search.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/search.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt {
     class fold_matches {
@@ -13,7 +13,7 @@ namespace sgcl::txt {
 }
 ```
 
-**Requires [rooted](../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::txt::fold_matches::iterator` is the forward iterator of [fold_matches](../fold_matches/README.md), and of
 `normalized_matches` the same way: its `*` is the slice of the original text an occurrence covers, made when it is
@@ -32,9 +32,9 @@ folding and decomposing change lengths.
 | Type | Definition |
 |---|---|
 | `iterator_category` | `std::forward_iterator_tag` |
-| `value_type` | `slice<const char>` |
+| `value_type` | `string_slice` |
 | `difference_type` | `ptrdiff_t` |
-| `reference` | `slice<const char>` |
+| `reference` | `string_slice` |
 | `pointer` | `void` |
 
 ## Member functions
@@ -56,8 +56,8 @@ folding and decomposing change lengths.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

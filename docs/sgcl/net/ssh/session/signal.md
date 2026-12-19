@@ -3,13 +3,17 @@
 # sgcl::net::ssh::session::signal, async_signal
 
 ```cpp
-expected<void, io::error> signal(const string& name) const;                                // (1)
-async::task<expected<void, io::error>> async_signal(const string& name) const noexcept;    // (2)
+expected<void, io::error> signal(string_view name) const;                       // (1)
+async::task<expected<void, io::error>> async_signal(string_view name) const;    // (2)
 ```
 
 A signal to the program (RFC 4254 §6.9) by its name without `SIG`: `TERM`, `INT`, `HUP`, `KILL`, `QUIT`, `USR1` …
 No answer is asked for. OpenSSH's server delivers it since its version 7.9; the module's records it for its handler
 ([last_signal](../server_session/last_signal.md)).
+
+The name is read where it lies, as a [string_view](../../../core/aliases.md), which every text converts to: (2)
+copies it into its request at the call, before the task starts, so nothing of the caller's is read once the call
+returns.
 
 ## Parameters
 
@@ -27,23 +31,26 @@ Constant: sent, no answer awaited.
 
 ## Exceptions
 
+- (1–2) `std::logic_error` when the handle is empty (default-constructed); (2) throws it at the call, before a task
+  is made.
 - (1) `std::system_error` when the wait starts the scheduler and a worker's thread cannot be started.
-- (2) None.
 
 ## Example
 
 ```cpp
-#include "sgcl/async.h"
-#include "sgcl/io.h"
-#include "sgcl/net/ssh.h"
-#include "sgcl/net.h"
+#include <sgcl/async.h>
+#include <sgcl/io.h>
+#include <sgcl/net/ssh.h>
+#include <sgcl/net.h>
 
 using namespace sgcl;
 
 int main() {
     net::ssh::server srv;
     srv.host_keys = {net::ssh::private_key::generate()};
-    srv.check_password = [](const string& user, const string& password) { return password == "secret"; };
+    srv.check_password = [](const string& user, string_view password) {
+        return password == "secret";
+    };
     srv.handle([](net::ssh::server_session s) {
         auto lines = io::buffered_reader(s.input());
         for (;;) {
@@ -52,9 +59,10 @@ int main() {
                 break;  // the end of the input, or of the session
             }
             if (**line == "size") {
-                (void)s.output().write(to_string(s.pty()->columns) + "x" + to_string(s.pty()->rows) + "\n");
+                s.output().write(to_string(s.pty()->columns) + "x"
+                                 + to_string(s.pty()->rows) + "\n");
             } else {
-                (void)s.output().write(s.last_signal() + "\n");
+                s.output().write(s.last_signal() + "\n");
             }
         }
     });

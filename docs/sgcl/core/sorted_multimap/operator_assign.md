@@ -42,13 +42,14 @@ come.
 - (2) What the move assignment of `Compare` throws; none when it is noexcept.
 - (3) What the copy constructor of `value_type` throws.
 
-If an element's copy throws in (1), the multimap is left empty; in (3), it holds the elements inserted before.
+If an element's copy throws in (1), the multimap is left empty, as a default-constructed one; in (3), it holds the
+elements inserted before.
 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

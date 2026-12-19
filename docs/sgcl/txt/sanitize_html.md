@@ -3,9 +3,9 @@
 # sgcl::txt::sanitize_html
 
 ```cpp
-#include "sgcl/txt/html.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/html.h>   // or <sgcl/txt.h>
 
-string sanitize_html(const string& html, const html_sanitizer_options& o = {});
+string sanitize_html(string_view html, const html_sanitizer_options& o = {});
 ```
 
 Returns HTML that can be put into a page: `html` parsed as a fragment of a `body` (as a browser would read it
@@ -28,7 +28,9 @@ The sanitized HTML, well formed: what it says is what a browser reads from it.
 
 ## Complexity
 
-Linear in the length of `html`.
+Linear in the length of `html`: the parse keeps the bounds of [html_document::parse](html_document/parse.md#notes),
+without which a hostile fragment (a hundred thousand nested elements and as many end tags, thousands of formatting
+elements made again for every paragraph) would cost its square.
 
 ## Exceptions
 
@@ -37,8 +39,8 @@ None that the program can cause; running out of memory ends it.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

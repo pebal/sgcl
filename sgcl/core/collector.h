@@ -5,18 +5,44 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "aliases.h"
-#include "detail/collector.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/detail/collector.h>
+#include <sgcl/core/detail/heap.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/detail/thread.h>
+#include <sgcl/core/expected.h>
+#include <sgcl/core/string.h>
 
 #include <cassert>
-#include <ostream>
+#include <cstddef>
+#include <cstdint>
+#include <functional>   // pause_guard's deleter
+#include <iosfwd>       // explain's std::ostream
+#include <memory>       // pause_guard
+#include <mutex>        // pause_guard
+#include <thread>       // referrer::thread
 #include <tuple>
+#include <typeinfo>
 #include <vector>
 
-namespace sgcl {
+namespace sgcl::inline v1 {
+    namespace detail {
+        // A test's call of collector::_statistics with a size of its own
+        // (an older header's struct): the friend collector names, test-only
+        // (tests/core/statistics.cpp; DESIGN 1161)
+        struct StatisticsAccess;
+    }
+
     class collector {
+        friend struct detail::StatisticsAccess;
+
     public:
-        using pause_guard = detail::Collector::PauseGuard;
+        // Holds the collector paused (detail::Collector::PauseGuard, the
+        // same type: src/core/detail/collector.h)
+        using pause_guard = std::unique_ptr<std::mutex, std::function<void(std::mutex*)>>;
 
         // The stack is scanned conservatively, so these three run their work
         // through a trampoline that hides the caller's registers and zeroes
@@ -28,26 +54,19 @@ namespace sgcl {
         // iterator kept there does retain its target (README, "Stack roots").
         SGCL_ALWAYS_INLINE static size_t get_live_object_count() noexcept {
             size_t count = 0;
-            detail::os::hidden_call([](void* out) {
-                *(size_t*)out = std::get<1>(detail::collector_instance().get_live_objects()).size();
-            }, &count, detail::stack_clear_limit(config::stack_clear_size));
+            detail::os::hidden_call(&_count_live_objects, &count, detail::stack_clear_limit(config::stack_clear_size));
             return count;
         }
 
         SGCL_ALWAYS_INLINE static std::tuple<pause_guard, std::vector<void*>> get_live_objects() noexcept {
             std::tuple<pause_guard, std::vector<void*>> result;
-            detail::os::hidden_call([](void* out) {
-                *(std::tuple<pause_guard, std::vector<void*>>*)out = detail::collector_instance().get_live_objects();
-            }, &result, detail::stack_clear_limit(config::stack_clear_size));
+            detail::os::hidden_call(&_take_live_objects, &result, detail::stack_clear_limit(config::stack_clear_size));
             return result;
         }
 
         SGCL_ALWAYS_INLINE static bool force_collect(bool wait = false) noexcept {
             bool args[2] = {wait, false};
-            detail::os::hidden_call([](void* p) {
-                auto args = (bool*)p;
-                args[1] = detail::collector_instance().force_collect(args[0]);
-            }, args, detail::stack_clear_limit(config::stack_clear_size));
+            detail::os::hidden_call(&_force_collect, args, detail::stack_clear_limit(config::stack_clear_size));
             return args[1];
         }
 
@@ -60,18 +79,22 @@ namespace sgcl {
 
         // Stops the collector: the current cycle finishes, then cycles run
         // until nothing dies any more (the objects still reachable are not
-        // destroyed), the helper threads and the collector thread exit, and
+        // destroyed), 32 at most (threads still running may make garbage
+        // for ever), the helper threads and the collector thread exit, and
         // the call returns. Optional: a program may simply end. After it no
         // cycle runs: objects are still allocated and destroyed through
         // unique_ptr, tracked garbage stays until the process exits.
         inline static void terminate() noexcept {
-            detail::Collector::terminate();
+            detail::terminate_collector();
         }
 
         // Counters of the collector's work, read without stopping it: the
-        // values are of the last cycle that completed, except committed_bytes
-        // and live_bytes, which are read now (live_bytes counts the pages in
-        // use by the allocators, garbage not yet swept included).
+        // values are of the last cycle that completed, except committed_bytes,
+        // live_bytes and plain_bytes, which are read now (live_bytes counts the
+        // pages in use by the allocators, garbage not yet swept included), and the
+        // sums since the start (cpu_seconds, returned_bytes, limit_waits,
+        // limit_wait_ms, expiry_published). New fields go at the end only
+        // (get_statistics).
         struct statistics {
             size_t cycles;              // completed since the start
             size_t full_cycles;         // of which full (all of them unless generational)
@@ -83,18 +106,43 @@ namespace sgcl {
             unsigned last_helpers_used; // of which the last cycle used
             bool helpers_enabled;       // the helpers are on for the next cycle
             double phases_ms[8];        // the last cycle's phases: registration, states, roots, marking, updated states, sweep, page release, trim
+            double cpu_seconds;         // CPU time of the collector's threads (its own, its helpers, the page releaser), the cycles since the start
+            double last_cycle_cpu_ms;   // of the last cycle (and of the releaser's batches given back since the cycle before): over last_cycle_ms, the cores it used on average
+            unsigned helpers_budget;    // the helpers a pass of the last cycle could take (the budget's rung); 0 while they are off
+            unsigned helpers_max;       // the most helpers: config::sweep_threads_max, or the hardware threads less one; 1 to 253
+            // the counts the model's costs grow with (DESIGN 1161)
+            size_t root_cells;          // the cells of root_ptrs (and of box_ptrs outside managed memory) in use after the last cycle's sweep
+            size_t weak_cells;          // the cells of weak_ptrs in use after the last cycle's sweep, on the pages of cells that cycle knew
+            size_t registered_threads;  // the program's threads whose stacks the last cycle scanned
+            size_t stack_bytes;         // the bytes of those stacks the scan read
+            size_t kept_bytes;          // whole free chunks the heap keeps committed for reuse, after the last cycle's trim
+            size_t returned_bytes;      // chunks the trim has given back to the system since the start
+            size_t limit_waits;         // allocations refused by the heap that waited for a full collection, since the start
+            double limit_wait_ms;       // the wall time of those waits, summed over the threads that waited, since the start
+            size_t plain_bytes;         // unmanaged memory the library's counted allocator holds now, in the bytes asked for: what the wake rule counts beside the pages (DESIGN 1399)
+            size_t expiry_watching;     // the nodes of expiry_queues still watching after the last cycle, each read by every cycle (DESIGN 1410)
+            size_t expiry_published;    // the nodes the cycles have published to expiry_queues since the start (DESIGN 1410)
         };
 
         static constexpr const char* phase_names[8] = {"registration", "states", "roots", "marking", "updated", "sweep", "release", "trim"};
 
         // The collector's counters as they are: a few atomic reads, never a
-        // wait (docs/sgcl/core/collector-statistics.md)
-        inline static statistics get_statistics() noexcept {
-            auto& c = detail::collector_instance();
-            auto s = c.statistics<statistics>();
-            for (int i = 0; i < 8; ++i) {
-                s.phases_ms[i] = c.phase_ms(i);
-            }
+        // wait (docs/sgcl/core/collector-statistics.md). Inline over
+        // _statistics, which is given this header's size of the struct and
+        // writes no more than that: a program built against this header or
+        // a later one gets, from a later library whose struct has more
+        // fields at its end, the fields its header knows and nothing
+        // written past them (DESIGN 1161). A program built against a header
+        // before this one calls an exported get_statistics the library no
+        // longer has, and is rebuilt. Returned by value from the library
+        // instead, the struct of a newer library would be written whole into
+        // the caller's smaller buffer. Forced inline in every build, not for
+        // speed: each caller must hold its own copy of the body with its own
+        // sizeof, never one definition the linker shares between units
+        // built against two versions of the header.
+        SGCL_ALWAYS_INLINE static statistics get_statistics() noexcept {
+            statistics s{};
+            _statistics(&s, sizeof(s));
             return s;
         }
 
@@ -105,7 +153,9 @@ namespace sgcl {
         // with the slot they occupy as their bytes and no pages (the pages
         // of buffers belong to size classes). Sorted by bytes. Like
         // get_live_objects(): a full cycle runs first, the caller's dead
-        // frames are zeroed.
+        // frames are zeroed. unique_objects: of the live objects, the ones
+        // a unique_ptr owns (roots by their state), counted on this request
+        // only, by no cycle (DESIGN 1161).
         struct type_statistics {
             const std::type_info* type;
             bool buffers;
@@ -113,20 +163,12 @@ namespace sgcl {
             size_t live_objects;
             size_t live_bytes;
             size_t pages;
+            size_t unique_objects;
         };
 
         SGCL_ALWAYS_INLINE static std::vector<type_statistics> get_type_statistics() noexcept {
             std::vector<type_statistics> result;
-            detail::os::hidden_call([](void* out) {
-                auto& collector = detail::collector_instance();
-                auto [guard, objects] = collector.get_live_objects();
-                auto& stats = collector.type_statistics();
-                auto& result = *(std::vector<type_statistics>*)out;
-                result.reserve(stats.size());
-                for (auto& s : stats) {
-                    result.push_back(type_statistics{s.type, s.buffers, s.object_size, s.live_objects, s.live_bytes, s.pages});
-                }
-            }, &result, detail::stack_clear_limit(config::stack_clear_size));
+            detail::os::hidden_call(&_take_type_statistics, &result, detail::stack_clear_limit(config::stack_clear_size));
             return result;
         }
 
@@ -192,17 +234,9 @@ namespace sgcl {
             std::thread::id thread;       // a stack word: the thread whose stack it is on
         };
 
-        SGCL_NOINLINE static std::tuple<pause_guard, std::vector<referrer>> get_referrers(const void* p) noexcept {
-            auto boundary = (uintptr_t)__builtin_frame_address(0);
-            auto [guard, objects] = get_live_objects();
-            return {std::move(guard), _referrers(detail::collector_instance().referrers(p, boundary))};
-        }
+        SGCL_API SGCL_NOINLINE static std::tuple<pause_guard, std::vector<referrer>> get_referrers(const void* p) noexcept;
 
-        SGCL_NOINLINE static std::tuple<pause_guard, std::vector<referrer>> get_path_to_root(const void* p) noexcept {
-            auto boundary = (uintptr_t)__builtin_frame_address(0);
-            auto [guard, objects] = get_live_objects();
-            return {std::move(guard), _referrers(detail::collector_instance().path_to_root(p, boundary))};
-        }
+        SGCL_API SGCL_NOINLINE static std::tuple<pause_guard, std::vector<referrer>> get_path_to_root(const void* p) noexcept;
 
         // What dies with the object: the objects reachable from it and
         // from nowhere else, itself included, and their bytes (the slots
@@ -214,65 +248,78 @@ namespace sgcl {
             size_t bytes;
         };
 
-        SGCL_NOINLINE static retained get_retained(const void* p) noexcept {
-            auto boundary = (uintptr_t)__builtin_frame_address(0);
-            auto [guard, objects] = get_live_objects();
-            auto r = detail::collector_instance().retained(p, boundary);
-            return {r.objects, r.bytes};
-        }
+        SGCL_API SGCL_NOINLINE static retained get_retained(const void* p) noexcept;
 
         // The chain of get_path_to_root as text, a line per link, and what
         // the object retains; or why there is no chain
-        SGCL_NOINLINE static void explain(const void* p, std::ostream& out) {
-            auto boundary = (uintptr_t)__builtin_frame_address(0);
-            auto [guard, objects] = get_live_objects();
-            auto& c = detail::collector_instance();
-            auto path = _referrers(c.path_to_root(p, boundary));
-            if (path.empty()) {
-                out << p << (c.object_of(p).first ? ": held by nothing but the frames of this call: garbage once they are gone\n" : ": not a live managed object\n");
-                return;
-            }
-            auto r = c.retained(p, boundary);
-            out << p << " is held by\n";
-            for (auto& r : path) {
-                switch (r.from) {
-                    case referrer::kind::object: out << "  a " << r.type->name() << " at " << r.holder << ", the word at byte " << r.offset << '\n'; break;
-                    case referrer::kind::buffer: out << "  a buffer of " << r.type->name() << " at " << r.holder << ", the word at byte " << r.offset << '\n'; break;
-                    case referrer::kind::cell: out << "  a cell of a root_ptr in unmanaged memory (block " << r.holder << ", cell " << r.offset / sizeof(void*) << ")\n"; break;
-                    case referrer::kind::stack: out << "  a word on the stack of thread " << r.thread << ", at " << r.holder << (_own_stack(r.holder, boundary) ? " (this thread, above the call)\n" : "\n"); break;
-                    case referrer::kind::unique:
-                        if (!r.type) {
-                            out << "  the block of cells, a root while a cell of it is in use\n";
-                        } else {
-                            out << "  a unique_ptr: the " << r.type->name() << " at " << r.holder << " is its object\n";
-                        }
-                        break;
-                    case referrer::kind::weak: out << "  a weak_ptr's cell at " << r.holder << " (holds nothing)\n"; break;
-                }
-            }
-            out << "and keeps alive " << r.objects << (r.objects == 1 ? " object, " : " objects, ") << r.bytes << " bytes, itself included\n";
+        SGCL_API SGCL_NOINLINE static void explain(const void* p, std::ostream& out);
+
+        // The live heap as a heap snapshot of Chrome DevTools (V8's
+        // .heapsnapshot JSON, Memory -> Load): a node per live managed
+        // object (its type's name, the bytes of its slot, an id from its
+        // address), an edge per word of an object or a buffer that points
+        // into a live object, the roots under the synthetic root's
+        // "(GC roots)": the words of the stacks, the objects unique_ptrs
+        // own, the blocks of root_ptr cells. A full cycle first, the
+        // collector paused while the graph is read (as get_referrers), the
+        // JSON written after the pause from plain memory. The edges come
+        // from the pointer maps of the types, which the collector learns
+        // while the program runs (docs: write_heap_snapshot, Notes). A
+        // string is a `string` node named "(string)": no text of the
+        // program's strings, which may be its secrets, unless the options
+        // ask for it (the node then named by its first 1024 bytes, as V8
+        // names its own; DESIGN 1650).
+        struct heap_snapshot_options {
+            bool strings = false;   // true: a string's node named by its text; false: "(string)", no content
+        };
+
+        // Two overloads, not a default argument: the options' member
+        // initializer is not usable inside the class's own definition.
+        SGCL_NOINLINE static expected<void, error_code> write_heap_snapshot(string_view path) noexcept {
+            return _write_heap_snapshot((uintptr_t)__builtin_frame_address(0), path, heap_snapshot_options().strings);
+        }
+
+        SGCL_NOINLINE static expected<void, error_code> write_heap_snapshot(string_view path, const heap_snapshot_options& o) noexcept {
+            return _write_heap_snapshot((uintptr_t)__builtin_frame_address(0), path, o.strings);
+        }
+
+        // The same JSON as a string
+        SGCL_NOINLINE static string heap_snapshot() noexcept {
+            return _heap_snapshot_text((uintptr_t)__builtin_frame_address(0), heap_snapshot_options().strings);
+        }
+
+        SGCL_NOINLINE static string heap_snapshot(const heap_snapshot_options& o) noexcept {
+            return _heap_snapshot_text((uintptr_t)__builtin_frame_address(0), o.strings);
         }
 
     private:
+        // The work of the trampolines above, run by hidden_call below the
+        // zeroed stack (collector.cpp): `out` the caller's result
+        SGCL_API static void _count_live_objects(void* out) noexcept;
+        SGCL_API static void _take_live_objects(void* out) noexcept;
+        SGCL_API static void _force_collect(void* args) noexcept;
+        SGCL_API static void _take_type_statistics(void* out) noexcept;
+
+        // get_statistics' work: the counters, at most `bytes` of them (the
+        // caller's sizeof(statistics)) written to `out`
+        SGCL_API static void _statistics(void* out, size_t bytes) noexcept;
+
+        SGCL_API static expected<void, error_code> _write_heap_snapshot(uintptr_t boundary, string_view path, bool strings) noexcept;
+
+        SGCL_API static string _heap_snapshot_text(uintptr_t boundary, bool strings) noexcept;
+
+        // The graph read under the pause into plain memory (no managed
+        // allocation while the collector stands), the JSON written to
+        // `out` once the pause is over
+        template<class Out>
+        static void _heap_snapshot(uintptr_t boundary, bool strings, Out&& out) noexcept;   // collector.cpp
+
         // A word of the calling thread's stack above the boundary frame
         // (the diagnostic's own frames lie below it)
         SGCL_INLINE_HOT static bool _own_stack(const void* word, uintptr_t boundary) noexcept {
             return (uintptr_t)word >= boundary && detail::thread_stack.holds(word);
         }
 
-        // The engine's referrers as the public ones. The cells of weak_ptrs
-        // and root_ptrs and their blocks are the library's own types, which
-        // a program cannot name: their type is null, as a stack word's
-        static std::vector<referrer> _referrers(const std::vector<detail::Collector::Referrer>& found) noexcept {
-            using Kind = detail::Collector::Referrer::Kind;
-            std::vector<referrer> result;
-            result.reserve(found.size());
-            for (auto& r : found) {
-                bool own = r.kind == Kind::Weak || r.kind == Kind::Cell || (r.kind == Kind::Unique && *r.type == typeid(detail::CellBlock));
-                result.push_back({referrer::kind(int(r.kind)), r.holder, own ? nullptr : r.type, r.offset, r.thread});
-            }
-            return result;
-        }
 
     public:
         // The collector one gate at a time, for the tests of the engine.
@@ -284,7 +331,7 @@ namespace sgcl {
         // (the epoch flipped, nothing registered yet), `registered` (the
         // pages, objects and threads of before the flip registered),
         // `roots` (the stacks scanned, the dirty pages traced), `marked`
-        // (the marking converged, the weak cells cleared), `swept` (the
+        // (the marking converged, the weak cells settled), `swept` (the
         // garbage destroyed and freed), `released` (the empty pages back
         // in the heap and the cycle in get_statistics: the cycle is
         // over). The cycles are full unless the
@@ -298,30 +345,18 @@ namespace sgcl {
         public:
             enum class phase : int { start, flipped, registered, roots, marked, swept, released };
 
-            SGCL_INLINE_HOT explicit stepper(bool full = true) noexcept {
-                detail::collector_instance().step_begin(full);
-            }
+            SGCL_API explicit stepper(bool full = true) noexcept;
 
-            SGCL_INLINE_HOT ~stepper() noexcept {
-                detail::collector_instance().step_end();
-            }
+            SGCL_API ~stepper() noexcept;
 
             stepper(const stepper&) = delete;
             stepper& operator=(const stepper&) = delete;
 
             // One gate: the phase the collector stands at then
-            SGCL_INLINE_HOT phase step() noexcept {
-                return phase(int(detail::collector_instance().step()));
-            }
+            SGCL_API phase step() noexcept;
 
             // Gates until the collector stands at `p`, the next one of that name
-            phase advance_to(phase p) noexcept {
-                phase s;
-                do {
-                    s = step();
-                } while (s != p);
-                return s;
-            }
+            SGCL_API phase advance_to(phase p) noexcept;
 
             // The rest of the current cycle, to `released`
             SGCL_INLINE_HOT void finish_cycle() noexcept {
@@ -329,21 +364,53 @@ namespace sgcl {
             }
 
             // The kind of the cycles from the next one on
-            SGCL_INLINE_HOT void full(bool full) noexcept {
-                detail::collector_instance().step_full(full);
-            }
+            SGCL_API void full(bool full) noexcept;
 
             // This many helper threads for every pass of the cycles from
             // here on, whatever the amount of work: the parallel marking,
             // sweep, stack scan and states pass on a heap of any size; 0
             // is the policy again. Set while the collector stands at a gate.
-            SGCL_INLINE_HOT void helpers(unsigned n) noexcept {
-                detail::collector_instance().step_helpers(n);
-            }
+            SGCL_API void helpers(unsigned n) noexcept;
 
-            SGCL_INLINE_HOT phase current() const noexcept {
-                return phase(int(detail::collector_instance().step_gate()));
-            }
+            SGCL_API phase current() const noexcept;
         };
     };
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+#include <cstddef>
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Winvalid-offsetof"
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::collector::statistics) == 240);
+    static_assert(alignof(sgcl::collector::statistics) == 8);
+    static_assert(offsetof(sgcl::collector::statistics, cycles) == 0);
+    static_assert(offsetof(sgcl::collector::statistics, full_cycles) == 8);
+    static_assert(offsetof(sgcl::collector::statistics, live_objects) == 16);
+    static_assert(offsetof(sgcl::collector::statistics, live_bytes) == 24);
+    static_assert(offsetof(sgcl::collector::statistics, committed_bytes) == 32);
+    static_assert(offsetof(sgcl::collector::statistics, last_cycle_ms) == 40);
+    static_assert(offsetof(sgcl::collector::statistics, helper_threads) == 48);
+    static_assert(offsetof(sgcl::collector::statistics, last_helpers_used) == 52);
+    static_assert(offsetof(sgcl::collector::statistics, helpers_enabled) == 56);
+    static_assert(offsetof(sgcl::collector::statistics, phases_ms) == 64);
+    static_assert(offsetof(sgcl::collector::statistics, cpu_seconds) == 128);
+    static_assert(offsetof(sgcl::collector::statistics, last_cycle_cpu_ms) == 136);
+    static_assert(offsetof(sgcl::collector::statistics, helpers_budget) == 144);
+    static_assert(offsetof(sgcl::collector::statistics, helpers_max) == 148);
+    static_assert(offsetof(sgcl::collector::statistics, root_cells) == 152);
+    static_assert(offsetof(sgcl::collector::statistics, weak_cells) == 160);
+    static_assert(offsetof(sgcl::collector::statistics, registered_threads) == 168);
+    static_assert(offsetof(sgcl::collector::statistics, stack_bytes) == 176);
+    static_assert(offsetof(sgcl::collector::statistics, kept_bytes) == 184);
+    static_assert(offsetof(sgcl::collector::statistics, returned_bytes) == 192);
+    static_assert(offsetof(sgcl::collector::statistics, limit_waits) == 200);
+    static_assert(offsetof(sgcl::collector::statistics, limit_wait_ms) == 208);
+    static_assert(offsetof(sgcl::collector::statistics, plain_bytes) == 216);
+    static_assert(offsetof(sgcl::collector::statistics, expiry_watching) == 224);
+    static_assert(offsetof(sgcl::collector::statistics, expiry_published) == 232);
+}
+#pragma GCC diagnostic pop
+#endif
+// ABI layout end

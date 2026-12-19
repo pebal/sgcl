@@ -3,7 +3,7 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-#include "tests/types.h"
+#include <tests/types.h>
 
 // The managed heap under the address sanitizer (os.h: SGCL_ASAN): a read
 // one byte past a managed object, past a buffer (one that ends inside its

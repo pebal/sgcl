@@ -3,7 +3,7 @@
 # sgcl::io::library::is_closed
 
 ```cpp
-bool is_closed() const noexcept;
+bool is_closed() const;
 ```
 
 Checks whether the library was closed ([close](close.md)), through this handle or a copy of it.
@@ -22,19 +22,19 @@ Constant.
 
 ## Exceptions
 
-None.
+`std::logic_error` when the handle is empty (default-constructed).
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
     io::library z = io::open_library(io::library_file_name("z")).value();
     println("{}", z.is_closed());
-    z.close();
+    if (auto done = z.close(); !done) println("{}", done.error().message());
     println("{}", z.is_closed());
 }
 ```

@@ -11,12 +11,17 @@
 // not have, against RFC 9180 written by hand in Python
 // (tests/crypto/hpke_oracle.py, its DHKEM checked against Go's vectors);
 // and every method at its boundaries.
-#include "sgcl/crypto.h"
-#include "sgcl/encoding.h"
-#include "sgcl/io.h"
-#include "tests/source_root.h"
+#include <sgcl/crypto.h>
+#include <tests/common/temp_dir.h>
+#include <tests/crypto/secret_of.h>
+#include <sgcl/encoding.h>
+#include <sgcl/io.h>
+#include <tests/source_root.h>
+#include <tests/encoding/document_values.h>
 
 #include <gtest/gtest.h>
+#include <openssl/evp.h>
+#include <openssl/hpke.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -30,7 +35,7 @@ using namespace sgcl;
 namespace hpke = sgcl::crypto::hpke;
 
 namespace {
-    std::string hex(const slice<const byte>& b) {
+    std::string hex(span<const byte> b) {
         auto s = encoding::hex::encode(b);
         return std::string(s.data(), s.size());
     }
@@ -43,12 +48,12 @@ namespace {
         return out;
     }
 
-    slice<const byte> bytes(const std::vector<uint8_t>& v) {
-        return slice<const byte>(reinterpret_cast<const byte*>(v.data()), v.size());
+    span<const byte> bytes(const std::vector<uint8_t>& v) {
+        return span<const byte>(reinterpret_cast<const byte*>(v.data()), v.size());
     }
 
-    slice<const byte> bytes(const std::string& s) {
-        return slice<const byte>(reinterpret_cast<const byte*>(s.data()), s.size());
+    span<const byte> bytes(const std::string& s) {
+        return span<const byte>(reinterpret_cast<const byte*>(s.data()), s.size());
     }
 
     std::string run(const std::string& cmd) {
@@ -82,17 +87,17 @@ namespace {
     // Go's reader of random inputs: a length byte, then that many bytes
     std::vector<uint8_t> draw(crypto::shake128& source) {
         auto l = source.read(1);
-        const size_t n = size_t(l.as_slice()[0]);
+        const size_t n = size_t(l.as_span()[0]);
         auto b = source.read(n);
         std::vector<uint8_t> out(n);
         for (size_t i = 0; i < n; ++i) {
-            out[i] = uint8_t(b.as_slice()[i]);
+            out[i] = uint8_t(b.as_span()[i]);
         }
         return out;
     }
 
     bool supported(int kem, int kdf, int aead) {
-        return (kem == 0x10 || kem == 0x11 || kem == 0x12 || kem == 0x20) && kdf >= 1 && kdf <= 3 && ((aead >= 1 && aead <= 3) || aead == 0xffff);
+        return (kem == 0x10 || kem == 0x11 || kem == 0x12 || kem == 0x20 || kem == 0x21) && kdf >= 1 && kdf <= 3 && ((aead >= 1 && aead <= 3) || aead == 0xffff);
     }
 }
 
@@ -112,10 +117,10 @@ TEST(Hpke, Rfc9180VectorsAsGoKeepsThem) {
     for (const auto& v : doc->elements()) {
         auto num = [&](const char* name) {
             auto s = v[string(name)];
-            return int(s.as_int().value_or(std::stoi(std::string(s.as_string(string("0")).view()))));
+            return int(exact_int(s).value_or(std::stoi(std::string((s.is_string() ? s.as_string() : string("0")).as_string_view()))));
         };
         auto field = [&](const char* name) {
-            return std::string(v[string(name)].as_string(string()).view());
+            return std::string(v[string(name)].as_string().as_string_view());
         };
         const int mode = num("mode"), kem = num("kem_id"), kdf = num("kdf_id"), aead = num("aead_id");
         if (mode != 0 || !supported(kem, kdf, aead)) {
@@ -189,7 +194,7 @@ namespace {
             if (goroot().empty()) {
                 return std::string();
             }
-            auto dir = std::filesystem::temp_directory_path() / "sgcl_hpke_go";
+            auto dir = sgcl_test::temp_root() / "sgcl_hpke_go";
             std::filesystem::create_directories(dir);
             std::filesystem::copy_file(source_root() / "tests/crypto/go_hpke/main.go", dir / "main.go", std::filesystem::copy_options::overwrite_existing);
             std::ofstream(dir / "go.mod") << "module hpkeoracle\n\ngo 1.26\n";
@@ -223,7 +228,7 @@ TEST(HpkeGo, SingleShotBothWays) {
                 // Go's, opened by us
                 auto theirs = run(go_hpke() + " seal " + ids + " " + hex(key.public_key().bytes()) + " " + hex(bytes(info)) + " " + hex(bytes(pt)));
                 auto opened = hpke::open(key, bytes(unhex(theirs)), s, bytes(info));
-                ASSERT_TRUE(opened) << ids << ": " << opened.error().message().view();
+                ASSERT_TRUE(opened) << ids << ": " << opened.error().message().as_string_view();
                 EXPECT_EQ(std::string(reinterpret_cast<const char*>(opened->data()), opened->size()), pt) << ids;
                 // Go's key, read here
                 auto pair = run(go_hpke() + " keygen " + std::to_string(int(k)));
@@ -268,8 +273,10 @@ TEST(Hpke, ModesAgainstThePythonOracle) {
                 hpke::options so;
                 hpke::options ro;
                 if (with_psk) {
-                    so.psk = ro.psk = bytes(psk_b);
-                    so.psk_id = ro.psk_id = bytes(psk_id_b);
+                    so.psk = secret_of(bytes(psk_b));
+                    ro.psk = so.psk.clone();
+                    so.psk_id = secret_of(bytes(psk_id_b));
+                    ro.psk_id = so.psk_id.clone();
                 }
                 auto eph = hpke::private_key::derive(hpke::kem::dhkem_x25519, bytes(unhex(ikmE)));
                 auto sender = crypto::detail::HpkeDerandomized::setup(skR.public_key(), s, bytes(unhex(info)), so, auth ? &skS : nullptr, eph);
@@ -294,7 +301,8 @@ TEST(Hpke, ModesAgainstThePythonOracle) {
                 auto mine = recipient->open(ct, bytes(std::string("aad")));
                 ASSERT_TRUE(mine) << args;
                 // the wrong mode on the other side: nothing opens
-                auto wrong = hpke::recipient::setup(sender->enc(), skR, s, bytes(unhex(info)), mode == 0 ? ro : hpke::options());
+                const hpke::options none;
+                auto wrong = hpke::recipient::setup(sender->enc(), skR, s, bytes(unhex(info)), mode == 0 ? ro : none);
                 if (mode != 0) {
                     ASSERT_TRUE(wrong);
                     auto ct2 = sender->seal(bytes(std::string("second")));
@@ -309,7 +317,7 @@ TEST(Hpke, Boundaries) {
     const hpke::suite s;
     auto key = hpke::private_key::generate(hpke::kem::dhkem_x25519);
     // single shot: empty plaintext, aad and info; a megabyte
-    auto e = hpke::seal(key.public_key(), slice<const byte>());
+    auto e = hpke::seal(key.public_key(), span<const byte>());
     ASSERT_TRUE(e);
     auto eo = hpke::open(key, *e);
     ASSERT_TRUE(eo);
@@ -335,12 +343,12 @@ TEST(Hpke, Boundaries) {
     // moved from: a broken contract
     auto moved = std::move(*snd);
     EXPECT_THROW((void)snd->seal(bytes(std::string("x"))), std::logic_error);
-    EXPECT_THROW((void)snd->export_secret(slice<const byte>(), 1), std::logic_error);
+    EXPECT_THROW((void)snd->export_secret(span<const byte>(), 1), std::logic_error);
     EXPECT_NO_THROW((void)moved.seal(bytes(std::string("x"))));
     // exports: up to 255 Nh, and zero
-    EXPECT_EQ(moved.export_secret(slice<const byte>(), 0).size(), 0u);
-    EXPECT_EQ(moved.export_secret(slice<const byte>(), 255 * 32).size(), 255u * 32);
-    EXPECT_THROW((void)moved.export_secret(slice<const byte>(), 255 * 32 + 1), std::invalid_argument);
+    EXPECT_EQ(moved.export_secret(span<const byte>(), 0).size(), 0u);
+    EXPECT_EQ(moved.export_secret(span<const byte>(), 255 * 32).size(), 255u * 32);
+    EXPECT_THROW((void)moved.export_secret(span<const byte>(), 255 * 32 + 1), std::invalid_argument);
     // keys: wrong sizes, points off the curve, a suite of another KEM
     EXPECT_FALSE(hpke::public_key::from_bytes(hpke::kem::dhkem_x25519, bytes(std::string(31, 'x'))));
     EXPECT_FALSE(hpke::public_key::from_bytes(hpke::kem::dhkem_p256, bytes(std::string(65, '\x04'))));
@@ -351,7 +359,7 @@ TEST(Hpke, Boundaries) {
     EXPECT_FALSE(hpke::private_key::from_bytes(hpke::kem::dhkem_p256, bytes(std::string(32, '\xff'))));
     EXPECT_FALSE(hpke::recipient::setup(moved.enc(), p256, s));   // an X25519 enc to a P-256 key
     auto p256_pub = p256.public_key();
-    EXPECT_FALSE(hpke::recipient::setup(moved.enc(), key, s, slice<const byte>(), p256_pub));
+    EXPECT_FALSE(hpke::recipient::setup(moved.enc(), key, s, span<const byte>(), p256_pub));
     // X25519 of small order: the zero shared secret is refused on both sides
     auto zero = hpke::public_key::from_bytes(hpke::kem::dhkem_x25519, bytes(std::string(32, '\0')));
     ASSERT_TRUE(zero);
@@ -361,12 +369,29 @@ TEST(Hpke, Boundaries) {
     EXPECT_FALSE(hpke::recipient::setup(bytes(std::string(32, '\0')), key, s));
     // PSK given half
     const std::string psk(32, 'p');
-    EXPECT_THROW((void)hpke::sender::setup(key.public_key(), s, slice<const byte>(), {.psk = bytes(psk)}), std::invalid_argument);
-    auto half = hpke::recipient::setup(moved.enc(), key, s, slice<const byte>(), {.psk_id = bytes(psk)});
+    EXPECT_THROW((void)hpke::sender::setup(key.public_key(), s, span<const byte>(), {.psk = secret_of(bytes(psk))}), std::invalid_argument);
+    auto half = hpke::recipient::setup(moved.enc(), key, s, span<const byte>(), {.psk_id = secret_of(bytes(psk))});
     ASSERT_FALSE(half);
     EXPECT_EQ(half.error().code(), crypto::errc::malformed);
+    // a PSK shorter than 32 bytes (RFC 9180 §5.1.2; audit crypto-asym 7): refused on both sides, 32 taken
+    for (size_t n : {size_t(1), size_t(16), size_t(31)}) {
+        const std::string short_psk(n, 'p');
+        EXPECT_THROW((void)hpke::sender::setup(key.public_key(), s, span<const byte>(), {.psk = secret_of(bytes(short_psk)), .psk_id = secret_of(bytes(std::string("id")))}),
+                     std::invalid_argument) << n;
+        auto r = hpke::recipient::setup(moved.enc(), key, s, span<const byte>(), {.psk = secret_of(bytes(short_psk)), .psk_id = secret_of(bytes(std::string("id")))});
+        ASSERT_FALSE(r) << n;
+        EXPECT_EQ(r.error().code(), crypto::errc::malformed) << n;
+    }
+    {
+        const std::string psk_id = "id";
+        auto snd32 = hpke::sender::setup(key.public_key(), s, span<const byte>(), {.psk = secret_of(bytes(psk)), .psk_id = secret_of(bytes(psk_id))});
+        ASSERT_TRUE(snd32);
+        auto rcv32 = hpke::recipient::setup(snd32->enc(), key, s, span<const byte>(), {.psk = secret_of(bytes(psk)), .psk_id = secret_of(bytes(psk_id))});
+        ASSERT_TRUE(rcv32);
+        EXPECT_TRUE(rcv32->open(snd32->seal(bytes(std::string("with a PSK of 32 bytes")))));
+    }
     // an auth sender's key of another KEM
-    EXPECT_THROW((void)hpke::sender::setup(key.public_key(), s, slice<const byte>(), p256), std::invalid_argument);
+    EXPECT_THROW((void)hpke::sender::setup(key.public_key(), s, span<const byte>(), p256), std::invalid_argument);
     // ids of no value
     EXPECT_THROW((void)hpke::private_key::generate(hpke::kem(0x99)), std::invalid_argument);
     EXPECT_FALSE(hpke::recipient::setup(moved.enc(), key, {.kdf = hpke::kdf(9)}));
@@ -379,4 +404,107 @@ TEST(Hpke, Boundaries) {
     EXPECT_TRUE(hpke::private_key::derive(hpke::kem::dhkem_p384, bytes(psk)).public_key() == hpke::private_key::derive(hpke::kem::dhkem_p384, bytes(psk)).public_key());
     EXPECT_TRUE(hpke::private_key::derive(hpke::kem::dhkem_p521, bytes(psk)).public_key() == hpke::private_key::derive(hpke::kem::dhkem_p521, bytes(psk)).public_key());
     EXPECT_FALSE(hpke::public_key::from_bytes(hpke::kem::dhkem_p521, bytes(std::string(132, '\x04'))));
+}
+
+// --- DHKEM(X448, HKDF-SHA512) against OpenSSL's HPKE ---------------------------
+// Neither Go's vectors nor Go's crypto/hpke have X448 (RFC 9180 Appendix A
+// none either): OpenSSL 3's OSSL_HPKE is the oracle. DeriveKeyPair of the
+// same ikm gives the same public key (OSSL_HPKE_keygen); a message sealed
+// here opens there and one sealed there opens here, in every suite and in
+// the base mode and auth mode; the private key's serialization is clamped
+namespace {
+    struct OsslHpke {
+        OSSL_HPKE_CTX* c;
+        OsslHpke(int mode, OSSL_HPKE_SUITE s, int role) : c(OSSL_HPKE_CTX_new(mode, s, role, nullptr, nullptr)) {}
+        ~OsslHpke() { OSSL_HPKE_CTX_free(c); }
+        OsslHpke(const OsslHpke&) = delete;
+        OsslHpke& operator=(const OsslHpke&) = delete;
+    };
+
+    struct OsslKey {
+        EVP_PKEY* k = nullptr;
+        std::vector<uint8_t> pub = std::vector<uint8_t>(56);
+        OsslKey(OSSL_HPKE_SUITE s, const std::vector<uint8_t>& ikm) {
+            size_t n = pub.size();
+            if (OSSL_HPKE_keygen(s, pub.data(), &n, &k, ikm.data(), ikm.size(), nullptr, nullptr) != 1 || n != 56) {
+                throw std::runtime_error("OSSL_HPKE_keygen");
+            }
+        }
+        ~OsslKey() { EVP_PKEY_free(k); }
+        OsslKey(const OsslKey&) = delete;
+        OsslKey& operator=(const OsslKey&) = delete;
+    };
+}
+
+TEST(Hpke, X448AgainstOpenSsl) {
+    const std::vector<uint8_t> ikmR(56, 0x21), ikmS(56, 0x42);
+    for (int mode : {OSSL_HPKE_MODE_BASE, OSSL_HPKE_MODE_AUTH}) {
+        for (auto f : {hpke::kdf::hkdf_sha256, hpke::kdf::hkdf_sha384, hpke::kdf::hkdf_sha512}) {
+            for (auto a : {hpke::aead::aes128_gcm, hpke::aead::aes256_gcm, hpke::aead::chacha20_poly1305}) {
+                const OSSL_HPKE_SUITE os{OSSL_HPKE_KEM_ID_X448, uint16_t(f), uint16_t(a)};
+                const hpke::suite s{f, a};
+                const std::string ids = std::to_string(mode) + " " + std::to_string(int(f)) + " " + std::to_string(int(a));
+                OsslKey their_r(os, ikmR), their_s(os, ikmS);
+                auto skR = hpke::private_key::derive(hpke::kem::dhkem_x448, bytes(ikmR));
+                auto skS = hpke::private_key::derive(hpke::kem::dhkem_x448, bytes(ikmS));
+                ASSERT_EQ(hex(skR.public_key().bytes()), hex(bytes(their_r.pub))) << ids;
+                ASSERT_EQ(hex(skS.public_key().bytes()), hex(bytes(their_s.pub))) << ids;
+                // the serialization clamped, read back to the same key
+                auto ser = skR.bytes();
+                const auto* sb = reinterpret_cast<const unsigned char*>(ser.as_span().data());
+                EXPECT_EQ(sb[0] & 3, 0);
+                EXPECT_EQ(sb[55] & 0x80, 0x80);
+                EXPECT_TRUE(hpke::private_key::from_bytes(hpke::kem::dhkem_x448, ser.as_span())->public_key() == skR.public_key());
+                const std::string info = "info " + ids, aad = "aad", pt = "a message for X448 " + ids;
+                // ours, opened by OpenSSL
+                {
+                    auto snd = mode == OSSL_HPKE_MODE_AUTH ? hpke::sender::setup(skR.public_key(), s, bytes(info), skS)
+                                                           : hpke::sender::setup(skR.public_key(), s, bytes(info));
+                    ASSERT_TRUE(snd) << ids;
+                    auto ct = snd->seal(bytes(pt), bytes(aad));
+                    OsslHpke r(mode, os, OSSL_HPKE_ROLE_RECEIVER);
+                    if (mode == OSSL_HPKE_MODE_AUTH) {
+                        ASSERT_EQ(OSSL_HPKE_CTX_set1_authpub(r.c, their_s.pub.data(), their_s.pub.size()), 1);
+                    }
+                    auto enc = snd->enc();
+                    ASSERT_EQ(OSSL_HPKE_decap(r.c, reinterpret_cast<const unsigned char*>(enc.data()), enc.size(), their_r.k,
+                                              reinterpret_cast<const unsigned char*>(info.data()), info.size()), 1) << ids;
+                    std::vector<unsigned char> out(ct.size());
+                    size_t n = out.size();
+                    ASSERT_EQ(OSSL_HPKE_open(r.c, out.data(), &n, reinterpret_cast<const unsigned char*>(aad.data()), aad.size(),
+                                             reinterpret_cast<const unsigned char*>(ct.data()), ct.size()), 1) << ids;
+                    EXPECT_EQ(std::string(reinterpret_cast<const char*>(out.data()), n), pt) << ids;
+                }
+                // OpenSSL's, opened here
+                {
+                    OsslHpke snd(mode, os, OSSL_HPKE_ROLE_SENDER);
+                    if (mode == OSSL_HPKE_MODE_AUTH) {
+                        ASSERT_EQ(OSSL_HPKE_CTX_set1_authpriv(snd.c, their_s.k), 1);
+                    }
+                    unsigned char enc[56];
+                    size_t enclen = sizeof enc;
+                    ASSERT_EQ(OSSL_HPKE_encap(snd.c, enc, &enclen, their_r.pub.data(), their_r.pub.size(),
+                                              reinterpret_cast<const unsigned char*>(info.data()), info.size()), 1) << ids;
+                    std::vector<unsigned char> ct(pt.size() + 16);
+                    size_t n = ct.size();
+                    ASSERT_EQ(OSSL_HPKE_seal(snd.c, ct.data(), &n, reinterpret_cast<const unsigned char*>(aad.data()), aad.size(),
+                                             reinterpret_cast<const unsigned char*>(pt.data()), pt.size()), 1) << ids;
+                    auto spub = skS.public_key();
+                    auto rcp = mode == OSSL_HPKE_MODE_AUTH ? hpke::recipient::setup(span<const byte>(reinterpret_cast<const byte*>(enc), enclen), skR, s, bytes(info), spub)
+                                                           : hpke::recipient::setup(span<const byte>(reinterpret_cast<const byte*>(enc), enclen), skR, s, bytes(info));
+                    ASSERT_TRUE(rcp) << ids;
+                    auto back = rcp->open(span<const byte>(reinterpret_cast<const byte*>(ct.data()), n), bytes(aad));
+                    ASSERT_TRUE(back) << ids;
+                    EXPECT_EQ(std::string(reinterpret_cast<const char*>(back->data()), back->size()), pt) << ids;
+                }
+            }
+        }
+    }
+    // the boundaries: 55 and 57 bytes refused, the all-zero shared secret of u = 0 refused
+    EXPECT_FALSE(hpke::public_key::from_bytes(hpke::kem::dhkem_x448, bytes(std::string(55, 'x'))));
+    EXPECT_FALSE(hpke::public_key::from_bytes(hpke::kem::dhkem_x448, bytes(std::string(57, 'x'))));
+    EXPECT_FALSE(hpke::private_key::from_bytes(hpke::kem::dhkem_x448, bytes(std::string(57, 'x'))));
+    auto zero = hpke::public_key::from_bytes(hpke::kem::dhkem_x448, bytes(std::string(56, '\0')));
+    ASSERT_TRUE(zero);
+    EXPECT_FALSE(hpke::sender::setup(*zero, hpke::suite{}));
 }

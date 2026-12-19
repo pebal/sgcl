@@ -5,21 +5,26 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "../core/aliases.h"
-#include "../core/detail/bytes.h"
-#include "../core/detail/os.h"
-#include "../core/slice.h"
-#include "../core/tracked_ptr.h"
-#include "../core/vector.h"
+#include <sgcl/core/detail/api.h>   // SGCL_API
+
+#include <sgcl/core/aliases.h>
+#include <sgcl/core/atomic.h>
+#include <sgcl/core/detail/bytes.h>
+#include <sgcl/core/detail/handle_word.h>
+#include <sgcl/core/detail/os.h>
+#include <sgcl/core/detail/settings.h>
+#include <sgcl/core/tracked_ptr.h>
+#include <sgcl/core/unique_ptr.h>
+#include <sgcl/core/vector.h>
+#include <sgcl/math/aliases.h>
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
-#include <cmath>
 #include <complex>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
-#include <string>
 #include <vector>
 
 #if defined(__aarch64__) && defined(__ARM_NEON) && !defined(SGCL_MATH_PORTABLE)
@@ -49,7 +54,7 @@
 // The forward transform is X_k = Σ x_j·e^(-2πi·jk/n), unscaled; the
 // inverse has e^(+2πi·jk/n) and the factor 1/n, so inverse(forward(x)) is x
 // — numpy's convention (FFTW and vDSP scale neither way).
-namespace sgcl::math {
+namespace sgcl::inline v1::math {
     namespace detail {
         constexpr double FftPi = 3.14159265358979323846;
 
@@ -72,112 +77,93 @@ namespace sgcl::math {
             size_t offset;
         };
 
+        // (a plan's tables in managed memory, as the plan that holds them: a
+        // plan let go of is counted by the collector's trigger, DESIGN 886)
         template<class T>
         struct FftTables {
-            std::vector<T> re;
-            std::vector<T> im;
+            vector<T> re;
+            vector<T> im;
+        };
+
+        // An engine's tables in float: its twiddles, Bluestein's chirp and
+        // the transform of its conjugate
+        struct FftFloats {
+            FftTables<float> twiddles;
+            vector<std::complex<float>> chirp;
+            vector<std::complex<float>> spectrum;
         };
 
         // The transform of one length: its stages and their twiddles, or
-        // Bluestein's chirp over the transform of a length that has stages
+        // Bluestein's chirp over the transform of a length that has stages.
+        // The tables in double are made with the plan; their float copies
+        // the first time a transform of floats runs (fft_floats): a plan of
+        // doubles holds no tables of floats (48 B a point were 32, a
+        // Bluestein plan's 280 B a point 144). The copies are made apart and
+        // stored once into an atomic word, the only word of a plan written
+        // after it is shared (RULES 3.14, review opinion 2)
         struct FftEngine {
             size_t n = 0;
-            std::vector<FftStage> stages;
+            vector<FftStage> stages;
             FftTables<double> twiddles_d;
-            FftTables<float> twiddles_f;
-            std::unique_ptr<FftEngine> inner;   // Bluestein's, of length m >= 2n - 1
-            std::vector<std::complex<double>> chirp_d;
-            std::vector<std::complex<double>> spectrum_d;
-            std::vector<std::complex<float>> chirp_f;
-            std::vector<std::complex<float>> spectrum_f;
+            sgcl::unique_ptr<FftEngine> inner;  // Bluestein's, of length m >= 2n - 1 (its engine's only holder)
+            vector<std::complex<double>> chirp_d;
+            vector<std::complex<double>> spectrum_d;
+            sgcl::atomic<tracked_ptr<FftFloats>> floats;   // null until fft_make_floats, never replaced
         };
 
         struct FftPlan {
             FftEngine full;                     // the complex transforms of n
-            std::unique_ptr<FftEngine> half;    // n/2, for the real ones of an even n
+            sgcl::unique_ptr<FftEngine> half;   // n/2, for the real ones of an even n (its engine's only holder)
             FftTables<double> split_d;          // e^(-2πi·k/n), k < n/2
-            FftTables<float> split_f;
+            sgcl::atomic<tracked_ptr<FftTables<float>>> split_f;   // as FftEngine::floats
+            mutable std::atomic<bool> floats{false};   // every float table stored (fft_floats)
         };
+
+        // The float tables of the plan made, once (the plans are shared
+        // between threads: the first float transform makes them under a
+        // lock, the others see them made)
+        SGCL_API void fft_make_floats(const FftPlan& plan);
+
+        SGCL_INLINE_HOT void fft_floats(const FftPlan& plan) {
+            if (!plan.floats.load(std::memory_order_acquire)) [[unlikely]] {
+                fft_make_floats(plan);
+            }
+        }
 
         // n as radices 4, 2, 3 and 5 (in that order of stages), or false
         // when another prime divides it
-        inline bool fft_factor(size_t n, std::vector<uint32_t>& radices) {
-            radices.clear();
-            while (n % 4 == 0) {
-                radices.push_back(4);
-                n /= 4;
-            }
-            if (n % 2 == 0) {
-                radices.push_back(2);
-                n /= 2;
-            }
-            for (uint32_t r : {3u, 5u}) {
-                while (n % r == 0) {
-                    radices.push_back(r);
-                    n /= r;
-                }
-            }
-            return n == 1;
-        }
+        SGCL_API bool fft_factor(size_t n, std::vector<uint32_t>& radices);
 
-        inline void fft_build(FftEngine& e, size_t n);
+        SGCL_API void fft_build(FftEngine& e, size_t n);
 
         // The stages of a length of radices 2, 3, 5 and their twiddles, each
         // from its own angle in double (no recurrence, whose error grows)
-        inline void fft_build_stages(FftEngine& e, const std::vector<uint32_t>& radices) {
-            size_t length = e.n;
-            size_t stride = 1;
-            size_t offset = 0;
-            for (uint32_t r : radices) {
-                size_t m = length / r;
-                e.stages.push_back({r, m, stride, offset});
-                offset += (r - 1) * m;
-                length = m;
-                stride *= r;
-            }
-            e.twiddles_d.re.resize(offset);
-            e.twiddles_d.im.resize(offset);
-            length = e.n;
-            for (const FftStage& s : e.stages) {
-                for (size_t j = 1; j < s.radix; ++j) {
-                    for (size_t p = 0; p < s.m; ++p) {
-                        // w_L^(p·j), the exponent reduced modulo L in integers
-                        uint64_t e_pj = uint64_t(p) * j % length;
-                        double a = -2 * FftPi * double(e_pj) / double(length);
-                        e.twiddles_d.re[s.offset + (j - 1) * s.m + p] = std::cos(a);
-                        e.twiddles_d.im[s.offset + (j - 1) * s.m + p] = std::sin(a);
-                    }
-                }
-                length = s.m;
-            }
-            e.twiddles_f.re.assign(e.twiddles_d.re.begin(), e.twiddles_d.re.end());
-            e.twiddles_f.im.assign(e.twiddles_d.im.begin(), e.twiddles_d.im.end());
-        }
+        SGCL_API void fft_build_stages(FftEngine& e, const std::vector<uint32_t>& radices);
 
         template<class T>
         const FftTables<T>& twiddles_of(const FftEngine& e) noexcept {
             if constexpr (std::is_same_v<T, double>) {
                 return e.twiddles_d;
             } else {
-                return e.twiddles_f;
+                return e.floats.load(std::memory_order_acquire)->twiddles;   // held by the engine's word
             }
         }
 
         template<class T>
-        const std::vector<std::complex<T>>& chirp_of(const FftEngine& e) noexcept {
+        const vector<std::complex<T>>& chirp_of(const FftEngine& e) noexcept {
             if constexpr (std::is_same_v<T, double>) {
                 return e.chirp_d;
             } else {
-                return e.chirp_f;
+                return e.floats.load(std::memory_order_acquire)->chirp;
             }
         }
 
         template<class T>
-        const std::vector<std::complex<T>>& spectrum_of(const FftEngine& e) noexcept {
+        const vector<std::complex<T>>& spectrum_of(const FftEngine& e) noexcept {
             if constexpr (std::is_same_v<T, double>) {
                 return e.spectrum_d;
             } else {
-                return e.spectrum_f;
+                return e.floats.load(std::memory_order_acquire)->spectrum;
             }
         }
 
@@ -677,34 +663,7 @@ namespace sgcl::math {
             }
         }
 
-        inline void fft_build(FftEngine& e, size_t n) {
-            e.n = n;
-            std::vector<uint32_t> radices;
-            if (n < 2 || fft_factor(n, radices)) {
-                fft_build_stages(e, radices);
-                return;
-            }
-            // Bluestein over the next power of two at least 2n - 1
-            size_t m = std::bit_ceil(2 * n - 1);
-            e.inner = std::make_unique<FftEngine>();
-            fft_build(*e.inner, m);
-            e.chirp_d.resize(n);
-            for (size_t k = 0; k < n; ++k) {
-                // k² modulo 2n, so the angle stays small and exact
-                uint64_t q = uint64_t(k) * k % (2 * uint64_t(n));
-                double a = -FftPi * double(q) / double(n);
-                e.chirp_d[k] = {std::cos(a), std::sin(a)};
-            }
-            std::vector<std::complex<double>> b(m);
-            b[0] = conj(e.chirp_d[0]);
-            for (size_t k = 1; k < n; ++k) {
-                b[k] = b[m - k] = conj(e.chirp_d[k]);
-            }
-            fft_run<double, false>(*e.inner, b.data());
-            e.spectrum_d = std::move(b);
-            e.chirp_f.assign(e.chirp_d.begin(), e.chirp_d.end());
-            e.spectrum_f.assign(e.spectrum_d.begin(), e.spectrum_d.end());
-        }
+        SGCL_API void fft_build(FftEngine& e, size_t n);
 
         template<class T>
         void fft_forward(const FftEngine& e, std::complex<T>* x) {
@@ -727,7 +686,7 @@ namespace sgcl::math {
             if constexpr (std::is_same_v<T, double>) {
                 return plan.split_d;
             } else {
-                return plan.split_f;
+                return *plan.split_f.load(std::memory_order_acquire);   // held by the plan's word
             }
         }
 
@@ -788,77 +747,80 @@ namespace sgcl::math {
     public:
         // A plan for transforms of length n; a length past 2^30 is
         // length_error. A plan of length 0 transforms the empty sequence
-        explicit fft(size_t n);
+        SGCL_API explicit fft(size_t n);
 
         // The length of the transforms
         SGCL_INLINE_HOT size_t size() const noexcept {
             return _plan->full.n;
         }
 
-        // The forward transform in place, unscaled; a slice of another
+        // The forward transform in place, unscaled; a span of another
         // length is invalid_argument
-        void forward(const slice<std::complex<double>>& data) const {
-            _check(data.size(), "forward");
-            detail::fft_forward(_plan->full, data.data());
-        }
+        SGCL_API void forward(span<complex<double>> data) const;
 
-        void forward(const slice<std::complex<float>>& data) const {
-            _check(data.size(), "forward");
-            detail::fft_forward(_plan->full, data.data());
-        }
+        SGCL_API void forward(span<complex<float>> data) const;
 
         // The inverse transform in place, scaled by 1/n
-        void inverse(const slice<std::complex<double>>& data) const {
-            _check(data.size(), "inverse");
-            if (data.size()) {
-                detail::fft_inverse(_plan->full, data.data());
-            }
-        }
+        SGCL_API void inverse(span<complex<double>> data) const;
 
-        void inverse(const slice<std::complex<float>>& data) const {
-            _check(data.size(), "inverse");
-            if (data.size()) {
-                detail::fft_inverse(_plan->full, data.data());
-            }
-        }
+        SGCL_API void inverse(span<complex<float>> data) const;
 
         // The n numbers transformed into the n/2 + 1 coefficients of the
         // frequencies 0 … n/2 (the others are their conjugates, X_(n-k) =
         // conj X_k); out must hold n/2 + 1
-        void forward_real(const slice<const double>& in, const slice<std::complex<double>>& out) const {
+        void forward_real(span<const double> in, span<complex<double>> out) const {
             _forward_real(in, out);
         }
 
-        void forward_real(const slice<const float>& in, const slice<std::complex<float>>& out) const {
+        void forward_real(span<const float> in, span<complex<float>> out) const {
             _forward_real(in, out);
         }
 
         // The n numbers back from their n/2 + 1 coefficients, scaled by
         // 1/n; the imaginary parts of in[0], and of in[n/2] for an even n,
         // are taken as zero, as a real sequence has them
-        void inverse_real(const slice<const std::complex<double>>& in, const slice<double>& out) const {
+        void inverse_real(span<const complex<double>> in, span<double> out) const {
             _inverse_real(in, out);
         }
 
-        void inverse_real(const slice<const std::complex<float>>& in, const slice<float>& out) const {
+        void inverse_real(span<const complex<float>> in, span<float> out) const {
             _inverse_real(in, out);
+        }
+
+        // The same plan: the same state (a copy shares it)
+        SGCL_INLINE_HOT friend bool operator==(const fft& a, const fft& b) noexcept {
+            return a._plan == b._plan;
         }
 
     private:
-        void _check(size_t length, const char* what) const {
-            if (length != _plan->full.n) {
-                throw invalid_argument(std::string("sgcl::math::fft::") + what + ": a slice of another length than the plan's");
-            }
+        // The handle's word, for the atomics (core/detail/handle_word.h)
+        friend struct sgcl::detail::HandleWord;
+
+        SGCL_INLINE_HOT fft(sgcl::detail::FromWord, const tracked_ptr<const detail::FftPlan>& w) noexcept
+        : _plan(w) {
         }
 
+        SGCL_INLINE_HOT tracked_ptr<const detail::FftPlan>& _handle_word() noexcept {
+            return _plan;
+        }
+
+        SGCL_INLINE_HOT const tracked_ptr<const detail::FftPlan>& _handle_word() const noexcept {
+            return _plan;
+        }
+
+        SGCL_API void _check(size_t length, const char* what) const;
+
         template<class T>
-        void _forward_real(const slice<const T>& in, const slice<std::complex<T>>& out) const {
+        void _forward_real(span<const T> in, span<std::complex<T>> out) const {
             size_t n = _plan->full.n;
             if (in.size() != n || out.size() != (n ? n / 2 + 1 : 0)) {
                 throw invalid_argument("sgcl::math::fft::forward_real: n numbers in, n/2 + 1 coefficients out");
             }
             if (!n) {
                 return;
+            }
+            if constexpr (std::is_same_v<T, float>) {
+                detail::fft_floats(*_plan);
             }
             if (_plan->half) {
                 detail::fft_forward_real(*_plan, in.data(), out.data());
@@ -874,13 +836,16 @@ namespace sgcl::math {
         }
 
         template<class T>
-        void _inverse_real(const slice<const std::complex<T>>& in, const slice<T>& out) const {
+        void _inverse_real(span<const std::complex<T>> in, span<T> out) const {
             size_t n = _plan->full.n;
             if (out.size() != n || in.size() != (n ? n / 2 + 1 : 0)) {
                 throw invalid_argument("sgcl::math::fft::inverse_real: n/2 + 1 coefficients in, n numbers out");
             }
             if (!n) {
                 return;
+            }
+            if constexpr (std::is_same_v<T, float>) {
+                detail::fft_floats(*_plan);
             }
             if (_plan->half) {
                 detail::fft_inverse_real(*_plan, in.data(), out.data());
@@ -908,32 +873,9 @@ namespace sgcl::math {
         tracked_ptr<const detail::FftPlan> _plan;
     };
 
-    inline fft::fft(size_t n) {
-        if (n > (size_t(1) << 30)) {
-            throw length_error("sgcl::math::fft: a length past 2^30");
-        }
-        tracked_ptr<detail::FftPlan> plan = make_tracked<detail::FftPlan>();
-        detail::fft_build(plan->full, n);
-        if (n >= 2 && n % 2 == 0) {
-            plan->half = std::make_unique<detail::FftEngine>();
-            detail::fft_build(*plan->half, n / 2);
-            size_t half = n / 2;
-            plan->split_d.re.resize(half);
-            plan->split_d.im.resize(half);
-            for (size_t k = 0; k < half; ++k) {
-                double a = -2 * detail::FftPi * double(k) / double(n);
-                plan->split_d.re[k] = std::cos(a);
-                plan->split_d.im[k] = std::sin(a);
-            }
-            plan->split_f.re.assign(plan->split_d.re.begin(), plan->split_d.re.end());
-            plan->split_f.im.assign(plan->split_d.im.begin(), plan->split_d.im.end());
-        }
-        _plan = std::move(plan);
-    }
-
     namespace detail {
         template<class T>
-        vector<T> convolve(const slice<const T>& a, const slice<const T>& b) {
+        vector<T> convolve(span<const T> a, span<const T> b) {
             size_t p = a.size();
             size_t q = b.size();
             if (!p || !q) {
@@ -964,14 +906,14 @@ namespace sgcl::math {
             FftScratch<T> fb(m / 2 + 1);
             std::unique_ptr<T[]> padded = std::make_unique<T[]>(m);
             sgcl::detail::copy_bytes(padded.get(), a.data(), p * sizeof(T));
-            plan.forward_real(slice<const T>(padded.get(), m), slice<std::complex<T>>(fa.get(), m / 2 + 1));
+            plan.forward_real(span<const T>(padded.get(), m), span<std::complex<T>>(fa.get(), m / 2 + 1));
             std::fill(padded.get(), padded.get() + m, T(0));
             sgcl::detail::copy_bytes(padded.get(), b.data(), q * sizeof(T));
-            plan.forward_real(slice<const T>(padded.get(), m), slice<std::complex<T>>(fb.get(), m / 2 + 1));
+            plan.forward_real(span<const T>(padded.get(), m), span<std::complex<T>>(fb.get(), m / 2 + 1));
             for (size_t k = 0; k <= m / 2; ++k) {
                 fa.get()[k] = cmul(fa.get()[k], fb.get()[k]);
             }
-            plan.inverse_real(slice<const std::complex<T>>(fa.get(), m / 2 + 1), slice<T>(padded.get(), m));
+            plan.inverse_real(span<const std::complex<T>>(fa.get(), m / 2 + 1), span<T>(padded.get(), m));
             sgcl::detail::copy_bytes(out.data(), padded.get(), length * sizeof(T));
             return out;
         }
@@ -981,11 +923,16 @@ namespace sgcl::math {
     // + b.size() - 1 numbers, empty when either is empty. Directly while the
     // shorter has at most 48 numbers, by real transforms of the next power
     // of two otherwise
-    inline vector<double> convolve(const slice<const double>& a, const slice<const double>& b) {
-        return detail::convolve(a, b);
-    }
+    SGCL_API vector<double> convolve(span<const double> a, span<const double> b);
 
-    inline vector<float> convolve(const slice<const float>& a, const slice<const float>& b) {
-        return detail::convolve(a, b);
-    }
+    SGCL_API vector<float> convolve(span<const float> a, span<const float> b);
 }
+
+// ABI layout (tools/layout_asserts.py, DESIGN 571): generated
+#if defined(SGCL_ABI_LAYOUT)
+namespace sgcl::inline v1::detail {
+    static_assert(sizeof(sgcl::math::fft) == 8);
+    static_assert(alignof(sgcl::math::fft) == 8);
+}
+#endif
+// ABI layout end

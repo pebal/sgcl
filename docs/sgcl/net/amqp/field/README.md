@@ -3,7 +3,7 @@
 # sgcl::net::amqp::field
 
 ```cpp
-#include "sgcl/net/amqp/types.h"   // or "sgcl/net/amqp.h"
+#include <sgcl/net/amqp/types.h>   // or <sgcl/net/amqp.h>
 
 namespace sgcl::net::amqp {
     class field;
@@ -11,7 +11,7 @@ namespace sgcl::net::amqp {
 }
 ```
 
-**Requires [rooted](../../../core/rooted/README.md) outside a stack or a managed object.**
+**Requires [box](../../../core/box/README.md) outside a stack or a managed object.**
 
 `sgcl::net::amqp::field` is a value of a field table (0-9-1 §4.2.5.5, the types RabbitMQ writes and reads): none, a
 boolean, the integers of 8 to 64 bits, two floats, a decimal, a string, bytes, a timestamp, an array, a table. A
@@ -34,6 +34,7 @@ make the common types, the named functions the exact type on the wire, and `as_*
 | [as_int](as_int.md) | an integer of any size |
 | [as_double](as_double.md) | a float, a double, a decimal, an integer |
 | [as_string](as_string.md) | a string or bytes |
+| [as_bytes](as_bytes.md) | the bytes of bytes or a string, with the string they lie in |
 | [as_timestamp](as_timestamp.md) | a timestamp |
 | [as_array](as_array.md) | an array's values |
 | [as_table](as_table.md) | a table's names and values |
@@ -53,8 +54,8 @@ make the common types, the named functions the exact type on the wire, and `as_*
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/net/amqp.h"
+#include <sgcl/io.h>
+#include <sgcl/net/amqp.h>
 
 using namespace sgcl;
 

@@ -31,7 +31,8 @@ The template, or the error that says where and why `source` is not one.
 
 ## Complexity
 
-Linear in the length of `source`, and a look-up in the table for every function named.
+Linear in the length of `source`, a look-up in the table for every function named, and n log n in its defines
+(sorted once by name; each call linked by a binary search among them).
 
 ## Exceptions
 
@@ -43,8 +44,8 @@ Linear in the length of `source`, and a look-up in the table for every function 
 Parsed once, rendered as often as there is data:
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 
@@ -72,8 +73,8 @@ Hello, Alan!
 A source that is not a template, answered with where and why:
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 
@@ -101,6 +102,6 @@ Output:
 ## See also
 
 - [stencil](stencil.md): the constructor, for a literal of the program's own
-- [parses](parses.md): whether a source parses, with nothing kept
+- [parses](../mixin/renderer/parses.md): whether a source parses, with nothing kept
 - [stencil_error](../stencil_error/README.md): where and why
 - [sgcl::txt::stencil](README.md)

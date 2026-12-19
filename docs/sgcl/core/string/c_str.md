@@ -35,8 +35,8 @@ A C function reads the text up to its first NUL: a string that holds a NUL of it
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 #include <cstdlib>
 #include <cstring>
 

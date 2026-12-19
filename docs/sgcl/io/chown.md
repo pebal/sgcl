@@ -3,10 +3,10 @@
 # sgcl::io::chown, async_chown
 
 ```cpp
-#include "sgcl/io/fs.h"   // or "sgcl/io.h"
+#include <sgcl/io/fs.h>   // or <sgcl/io.h>
 
 namespace sgcl::io {
-    expected<void, error> chown(const string& path, int uid, int gid) noexcept;                       // (1)
+    expected<void, error> chown(string_view path, int uid, int gid) noexcept;                         // (1)
     async::task<expected<void, error>> async_chown(const string& path, int uid, int gid) noexcept;    // (2)
 }
 ```
@@ -42,7 +42,7 @@ One system call.
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

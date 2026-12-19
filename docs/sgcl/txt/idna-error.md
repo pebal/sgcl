@@ -3,7 +3,7 @@
 # sgcl::txt::idna::error
 
 ```cpp
-#include "sgcl/txt/idna.h"   // or "sgcl/txt.h"
+#include <sgcl/txt/idna.h>   // or <sgcl/txt.h>
 
 namespace sgcl::txt::idna {
     enum class error : uint8_t {
@@ -44,14 +44,14 @@ and the codes `IdnaTestV2.txt` writes, so that a failure can be read against the
 | `std3` | U1: an ASCII character that is not a letter, a digit or a hyphen, under `use_std3_ascii_rules` |
 | `punycode` | P4, A3: an `xn--` label that is not punycode |
 | `empty_label` | X4_2, A4_2: a label with nothing in it |
-| `label_too_long` | A4_2: a label of more than 63 bytes |
+| `label_too_long` | A4_2: a label of more than 63 bytes; also, refused before it is encoded, a label of more than 1024 code points with any of them above ASCII, with `verify_dns_length` or without it |
 | `name_too_long` | A4_1: a name of more than 253 bytes |
 
 ## Example
 
 ```cpp
-#include "sgcl/io.h"
-#include "sgcl/txt.h"
+#include <sgcl/io.h>
+#include <sgcl/txt.h>
 
 using namespace sgcl;
 

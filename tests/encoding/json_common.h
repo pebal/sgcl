@@ -8,8 +8,8 @@
 // writes them, and the files of JSONTestSuite.
 #pragma once
 
-#include "common.h"
-#include "json_tests.h"
+#include <tests/encoding/common.h>
+#include <tests/encoding/json_tests.h>
 
 #include <filesystem>
 #include <fstream>
@@ -101,14 +101,14 @@ namespace json_test {
 
     inline void add_token(std::string& out, const json::token& t) {
         char l = letter(t.type());
-        if (l == 't' && t.text().view() == "false") {
+        if (l == 't' && t.text().as_string_view() == "false") {
             l = 'f';
         }
         out += l;
         if (l == '{' || l == '}' || l == '[' || l == ']') {
             out += l;
         } else {
-            out.append(t.text().view());
+            out.append(t.text().as_string_view());
         }
         out += '\n';
     }

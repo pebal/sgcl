@@ -12,7 +12,8 @@ Appends an element at the end of the queue, waiting for room while the queue is 
 1. Appends a copy of `value`.
 2. Appends `value`, moved.
 
-The push tries as [try_push](try_push.md) does; when the queue is full, it waits on the sequence of the cell at
+The push tries as [try_emplace](try_emplace.md) does; when it finds no room (the queue full, or the cell at the
+enqueue position not yet released by the pop of the lap before), it waits on the sequence of the cell at
 the enqueue position, which the consumer releasing that cell notifies, and then tries again. `value` is taken
 only by the attempt that finds room: an attempt that finds the queue full leaves it for the next.
 
@@ -28,7 +29,8 @@ None.
 
 ## Complexity
 
-Constant once there is room, as `try_push`; the wait is as long as the queue stays full.
+Constant once there is room, as `try_push`; the wait is as long as the cell at the enqueue position is not
+released: the queue full, or that cell's pop not ended.
 
 ## Exceptions
 
@@ -48,9 +50,9 @@ There is no emplacing form of `push`: [try_emplace](try_emplace.md) constructs i
 ## Example
 
 ```cpp
-#include "sgcl/concurrent.h"
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/concurrent.h>
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -80,6 +82,6 @@ Output:
 
 ## See also
 
-- [try_push](try_push.md), [try_emplace](try_emplace.md): return at once when the queue is full
+- [try_push](../mixin/bounded_queue/try_push.md), [try_emplace](try_emplace.md): return at once when the queue is full
 - [pop](pop.md): takes the first element, waiting for one
 - [sgcl::concurrent::bounded_queue\<T\>](README.md)

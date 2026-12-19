@@ -3,10 +3,10 @@
 # sgcl::compress::sevenzip::create, async_create
 
 ```cpp
-#include "sgcl/compress/sevenzip.h"   // or "sgcl/compress.h"
+#include <sgcl/compress/sevenzip.h>   // or <sgcl/compress.h>
 
 namespace sgcl::compress::sevenzip {
-    expected<void, error> create(const string& directory, const string& archive_path,         // (1)
+    expected<void, error> create(string_view directory, string_view archive_path,             // (1)
                                  const options& o = {});
     async::task<expected<void, error>> async_create(string directory, string archive_path,    // (2)
                                                     options o = {}) noexcept;
@@ -21,8 +21,8 @@ half-made file.
 
 1. Blocks the calling thread.
 2. Returns a task that writes on the [blocking pool](../async/spawn_blocking.md). A password's key is made at the
-   call, on the caller's thread (about 12 ms), as `async_extract` makes its keys: the caller's bytes never go to the
-   pool, and the task needs nothing of them.
+   call, on the caller's thread (about 12 ms), as `async_extract` makes its keys: the password never goes to the
+   pool, and the task holds no copy of it.
 
 ## Parameters
 
@@ -49,23 +49,23 @@ Linear in the size of the directory's files.
 ## Example
 
 ```cpp
-#include "sgcl/compress.h"
-#include "sgcl/io.h"
+#include <sgcl/compress.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
 int main() {
-    (void)io::mkdir_all("photos/2026");
-    (void)io::write_file("photos/2026/list.txt", "beach.jpg\nhills.jpg\n");
-    (void)compress::sevenzip::create("photos", "photos.7z", {.level = 9, .solid = false});
+    io::mkdir_all("photos/2026");
+    io::write_file("photos/2026/list.txt", "beach.jpg\nhills.jpg\n");
+    compress::sevenzip::create("photos", "photos.7z", {.level = 9, .solid = false});
 
     auto a = compress::sevenzip::archive::open("photos.7z");
     for (auto& e : a->entries()) {
         println("{}", e.name);
     }
-    (void)a->close();
-    (void)io::remove_all("photos");
-    (void)io::remove("photos.7z");
+    if (auto done = a->close(); !done) println("{}", done.error().message());
+    io::remove_all("photos");
+    io::remove("photos.7z");
 }
 ```
 

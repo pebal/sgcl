@@ -3,10 +3,10 @@
 # sgcl::crypto::rsa::public_key::verify_pss
 
 ```cpp
-[[nodiscard]] bool verify_pss(hash_id id, const slice<const byte>& message,                 // (1)
-                          const slice<const byte>& signature) const;
-[[nodiscard]] bool verify_pss(hash_id id, const slice<const byte>& message,                 // (2)
-                          const slice<const byte>& signature, size_t salt_length) const;
+[[nodiscard]] bool verify_pss(hash_id id, span<const byte> message,                 // (1)
+                          span<const byte> signature) const;
+[[nodiscard]] bool verify_pss(hash_id id, span<const byte> message,                 // (2)
+                          span<const byte> signature, size_t salt_length) const;
 ```
 
 Checks that `signature` is a PSS signature (RFC 8017 §8.1, JWS's PS256) of `message` under this key, the message
@@ -43,8 +43,8 @@ Linear in the size of the message for its digest, then as [verify_digest_pss](ve
 ## Example
 
 ```cpp
-#include "sgcl/crypto.h"
-#include "sgcl/io.h"
+#include <sgcl/crypto.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
@@ -54,11 +54,11 @@ int main() {
     crypto::rsa::public_key pub = key.public_key();
 
     string token = "{\"sub\":\"1234567890\"}";
-    auto sig = key.sign_pss(crypto::hash_id::sha256, token);
-    println("{}", pub.verify_pss(crypto::hash_id::sha256, token, sig));
-    println("{}", pub.verify_pss(crypto::hash_id::sha256, token, sig, 32));
-    println("{}", pub.verify_pss(crypto::hash_id::sha256, token, sig, 20));
-    println("{}", pub.verify(crypto::hash_id::sha256, token, sig));
+    auto sig = key.sign_pss(crypto::hash_id::sha256, token.as_span());
+    println("{}", pub.verify_pss(crypto::hash_id::sha256, token.as_span(), sig));
+    println("{}", pub.verify_pss(crypto::hash_id::sha256, token.as_span(), sig, 32));
+    println("{}", pub.verify_pss(crypto::hash_id::sha256, token.as_span(), sig, 20));
+    println("{}", pub.verify(crypto::hash_id::sha256, token.as_span(), sig));
 }
 ```
 

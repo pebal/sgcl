@@ -6,8 +6,8 @@
 slice last(size_type n) const noexcept;
 ```
 
-The last `n` elements as a slice of the same owner, as `std::span::last`. Precondition: `n <= size()`; a debug build
-asserts it.
+The last `n` elements as a slice of the same owner, as `std::span::last`; `last(0)` is the empty slice, without an
+owner, which keeps nothing alive. Precondition: `n <= size()`; a debug build asserts it.
 
 ## Parameters
 
@@ -17,7 +17,7 @@ asserts it.
 
 ## Return value
 
-A slice of the last `n` elements, with the same owner.
+A slice of the last `n` elements, with the same owner; the empty slice, without one, when `n` is 0.
 
 ## Complexity
 
@@ -30,8 +30,8 @@ None.
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 

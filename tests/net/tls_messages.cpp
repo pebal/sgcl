@@ -3,7 +3,7 @@
 // Copyright (c) 2022-2026 Sebastian Nibisz
 // SPDX-License-Identifier: Apache-2.0
 //------------------------------------------------------------------------------
-// The handshake messages of TLS 1.3 (sgcl/net/tls/detail/messages.h) and
+// The handshake messages of TLS 1.3 (src/net/tls/detail/messages.h) and
 // CertificateVerify's signature (signature.h):
 //   - every handshake message of RFC 8448 §3–§7 read and written back byte
 //     for byte, and every extension v1 reads, its body read and written
@@ -14,12 +14,12 @@
 //     end, a vector past its bounds, a duplicate extension, pre_shared_key
 //     not last, compression methods other than null, a key share of the
 //     wrong size, the extensions a message may not carry.
-#include "tests/types.h"
+#include <tests/types.h>
 
-#include "sgcl/net/tls/detail/messages.h"
-#include "sgcl/net/tls/detail/signature.h"
-#include "tls_rfc8448.h"
-#include "tls_roundtrip.h"
+#include <src/net/tls/detail/messages.h>
+#include <src/net/tls/detail/signature.h>
+#include <tests/net/tls_rfc8448.h>
+#include <tests/net/tls_roundtrip.h>
 
 #include <string>
 #include <vector>
@@ -75,7 +75,7 @@ namespace {
     void x25519_share(tls::Builder& w) {
         auto e = w.extension(tls::ExtensionType::key_share);
         uint8_t key[32] = {9};
-        std::vector<tls::KeyShare> shares = {{0x001D, tls::bytes_of(key, 32)}};   // lint-handles: ok slices over unmanaged bytes, no owner
+        sgcl::vector<tls::KeyShare> shares = {{0x001D, tls::bytes_of(key, 32)}};
         tls::write_key_shares(w, shares);
     }
 }
@@ -220,7 +220,11 @@ TEST(TlsMessages_Tests, EverySchemeSignsAndVerifies) {
     auto check = [&](uint16_t scheme, const auto& key, const auto& pub) {
         std::vector<sgcl::byte> out;
         tls::Builder w(out);
-        tls::sign(w, scheme, key, content.view());
+        if constexpr (std::is_same_v<decltype(tls::sign(w, scheme, key, content.view())), bool>) {
+            EXPECT_TRUE(tls::sign(w, scheme, key, content.view())) << scheme;   // RSA's answers whether it signed
+        } else {
+            tls::sign(w, scheme, key, content.view());
+        }
         EXPECT_TRUE(tls::verify(scheme, pub, content.view(), tls::bytes_of(out.data(), out.size()))) << scheme;
     };
     auto ed = sgcl::crypto::ed25519::private_key::generate();
@@ -262,10 +266,20 @@ TEST(TlsMessages_Tests, EveryTruncationIsADecodeError) {
                 default: got = AlertDescription::decode_error; break;
             }
             // a ServerHello cut right after its compression method is a
-            // TLS 1.2 ServerHello without extensions (RFC 5246 §7.4.1.3)
+            // TLS 1.2 ServerHello without extensions (RFC 5246 §7.4.1.3),
+            // and so is a ClientHello cut after its compression methods
+            // (§7.4.1.2: the extensions may be absent)
             if (tls::HandshakeType(m.bytes[0]) == tls::HandshakeType::server_hello && n == size_t(2 + 32 + 1 + body[34] + 2 + 1)) {
                 EXPECT_EQ(got, AlertDescription::close_notify) << m.name;
                 continue;
+            }
+            if (tls::HandshakeType(m.bytes[0]) == tls::HandshakeType::client_hello) {
+                const size_t suites = size_t(body[2 + 32 + 1 + body[34]]) << 8 | body[2 + 32 + 1 + body[34] + 1];
+                const size_t compression = 2 + 32 + 1 + body[34] + 2 + suites;
+                if (n == compression + 1 + body[compression]) {
+                    EXPECT_EQ(got, AlertDescription::close_notify) << m.name;
+                    continue;
+                }
             }
             // an EncryptedExtensions cut to nothing is an EncryptedExtensions
             // without extensions only when its length is gone too: it is not
@@ -322,20 +336,40 @@ TEST(TlsMessages_Tests, TheClientHelloRefusals) {
     });
     EXPECT_EQ(alert_of(tls::read_client_hello(view(body_of(psk)))), AlertDescription::illegal_parameter);
 
-    // compression [1] and [0, 1]; legacy_version 0x0301
+    // compression [1] and [0, 1], legacy_version 0x0301: read as they are
+    // (RFC 5246 §7.4.1.2 and RFC 8446 §4.1.2 both read them); what a version
+    // allows is the server's to decide (TLS 1.3: illegal_parameter for
+    // each, tls_server.cpp; TLS 1.2: null among the methods, tls12_server.cpp)
     auto body = body_of(good);
     size_t compression = 2 + 32 + 1 + 2 + 2;   // after legacy_version, random, session_id, suites
     ASSERT_EQ(body[compression], 1);
     auto one = body;
     one[compression + 1] = 1;
-    EXPECT_EQ(alert_of(tls::read_client_hello(view(one))), AlertDescription::illegal_parameter);
+    auto r1 = tls::read_client_hello(view(one));
+    ASSERT_TRUE(r1);
+    EXPECT_FALSE(r1->null_compression_offered());
     auto two = body;
     two[compression] = 2;
     two.insert(two.begin() + long(compression) + 2, 1);
-    EXPECT_EQ(alert_of(tls::read_client_hello(view(two))), AlertDescription::illegal_parameter);
+    auto r2 = tls::read_client_hello(view(two));
+    ASSERT_TRUE(r2);
+    EXPECT_TRUE(r2->null_compression_offered());
+    EXPECT_FALSE(r2->null_compression_alone());
+    EXPECT_EQ(r2->compression_at, uint32_t(4 + compression));
     auto old = body;
     old[1] = 0x01;
-    EXPECT_EQ(alert_of(tls::read_client_hello(view(old))), AlertDescription::illegal_parameter);
+    auto r3 = tls::read_client_hello(view(old));
+    ASSERT_TRUE(r3);
+    EXPECT_EQ(r3->legacy_version, 0x0301);
+    // no compression method at all: decode_error; no extensions: read, none
+    auto none = body;
+    none[compression] = 0;
+    none.erase(none.begin() + long(compression) + 1);
+    EXPECT_EQ(alert_of(tls::read_client_hello(view(none))), AlertDescription::decode_error);
+    auto bare = bytes_t(body.begin(), body.begin() + long(compression) + 2);
+    auto r4 = tls::read_client_hello(view(bare));
+    ASSERT_TRUE(r4);
+    EXPECT_EQ(r4->extensions.count, 0u);
 
     // cipher suites of an odd length; a session id of 33 bytes
     auto odd = body;
@@ -350,7 +384,7 @@ TEST(TlsMessages_Tests, KeyShareRefusals) {
     auto shares = [](std::vector<std::pair<uint16_t, bytes_t>> list) {
         std::vector<sgcl::byte> out;
         tls::Builder w(out);
-        std::vector<tls::KeyShare> s;   // lint-handles: ok slices over unmanaged bytes, no owner
+        sgcl::vector<tls::KeyShare> s;
         for (auto& [g, k] : list) {
             s.push_back({g, view(k)});
         }

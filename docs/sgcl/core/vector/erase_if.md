@@ -3,7 +3,7 @@
 # sgcl::erase, sgcl::erase_if (sgcl::vector)
 
 ```cpp
-#include "sgcl/core/vector.h"   // or "sgcl/core.h"
+#include <sgcl/core/vector.h>   // or <sgcl/core.h>
 
 namespace sgcl {
     template<class T, class U> size_t erase(vector<T>& v, const U& value);     // (1)
@@ -52,8 +52,8 @@ calls them, and so does `erase(v, x)` written without a namespace, found by the 
 ## Example
 
 ```cpp
-#include "sgcl/core.h"
-#include "sgcl/io.h"
+#include <sgcl/core.h>
+#include <sgcl/io.h>
 
 using namespace sgcl;
 
